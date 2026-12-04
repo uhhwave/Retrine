@@ -44,6 +44,39 @@ mutation APIs share `SAPRuntimeProfileAdmitted`; an unsupported host does not
 rewrite configuration caches, issue offline/library commands or persist settings.
 Jailbreak packaging also uses a private temporary workspace per invocation.
 
+## Porting a new Spotify build
+
+`tools/port_target.py` drafts a target from an older one. It scans the new executable for the
+byte signatures the old target records (setter, request window, provider, mapping, dlsym stub,
+trace and export guards and windows), places the short or duplicated ones by their old offset
+from a site that did match, packs the caves into executable padding, and suggests the manager
+field shift from the setter's own field accesses:
+
+```sh
+python3 -B NativeDownloads/tools/port_target.py \
+  --ipa ipa/Spotify-9.2.6.ipa \
+  --from-ipa ipa/Spotify-9.2.2.ipa \
+  --from NativeDownloads/targets/spotify-9.2.2.json \
+  --out NativeDownloads/targets/spotify-9.2.6.json \
+  --jobs 12
+```
+
+`--from-ipa` is the older build's own IPA. With it, the tool also matches whole functions
+beyond the recorded guards (exact instruction chunks first, then instruction-normalized
+matching that ignores branch targets and field offsets), locates the `dlsym` stub through its
+binding instead of its bytes, and follows virtual methods to the manager vtable. `--jobs`
+runs the per-site scans in parallel; macOS forks so both 260 MB images are shared
+copy-on-write, while Windows workers load their own copies from the two IPAs.
+
+The draft is written with `"enabled": false`, and `<draft>.report.md` marks every site as
+matched, binding, function, vtable, anchored, paired, derived, ambiguous or manual. It cannot
+place a site whose function changed beyond recognition, does not verify the ObjC ABI in
+`targets/runtime-*.json`, and is never device evidence. Complete the report's
+manual rows, register the profile in `tools/pixie_target.py`, add the per-version constants in
+`tests/target_foundation.py`, `tests/profiles.py` and `tests/profile_runtime.py`, then prove
+downloads on a phone before opening the admission flags. `tests/port_target.py` exercises the
+whole scan and cave packer against a synthetic arm64 image.
+
 ## Focused checks
 
 Run under the repository build lock, for example:
@@ -56,7 +89,7 @@ Run under the repository build lock, for example:
 Other focused scripts: `tests/profiles.py`, `tests/track_api_binary.py`,
 `tests/profile_runtime.py`, `tests/native_admission.py`,
 `tests/runtime_effects.py`, `tests/packaging_admission.py`, `tests/golden_mutation.py`,
-`tests/key_mode_runtime.py`, `tests/native_trace_patch.py`, and
+`tests/key_mode_runtime.py`, `tests/native_trace_patch.py`, `tests/port_target.py`, and
 `tests/build_guard.py ipa/Spotify-9.1.90.ipa`. `tests/jailbreak_support.py` checks
 that the DEB bootstrap reports readiness only after both patches and imports succeed.
 They are also included in the
@@ -68,9 +101,9 @@ On a booted disposable iPhone simulator, set `SIMULATOR_UDID` to its UUID.
 and checks init ownership. `tools/test_retrine_settings_ui.py` exercises the
 localized settings UI on iOS 26 or newer.
 
-The 1.4 host runner is `tools/test14.py`: 57 compiled fixtures plus eight script
-fixtures, selected individually with `--fixture`. Its default runs all 65, not
-just the compiled fixtures. The script fixtures cover artwork caching, encrypted
+The 1.4 host runner is `tools/test14.py`: compiled fixtures plus script
+fixtures, selected individually with `--fixture`. Its default runs every suite,
+not just the compiled fixtures. The script fixtures cover artwork caching, encrypted
 export, Apple M4A encoding, library ZIP packaging, native restrictions/trace ABI,
 entitlement preservation and sideload dependency resolution. Pass `--build-dir`
 with a fresh temporary directory and remove its generated artifacts afterwards.

@@ -1,0 +1,1231 @@
+#!/usr/bin/env python3
+"""Draft a Pixie target for a new Spotify build from an older target's signatures.
+
+A target JSON is a map of fixed addresses inside one exact Spotify executable:
+the quota setter, the key-request caller, the export observation guards, the
+caves and the manager field shift. Spotify moves all of that between builds.
+This tool does the mechanical half of the port:
+
+  1. read the new IPA's version, build, main UUID and SpotifyShared UUID;
+  2. search the new executable for every byte signature the old target records;
+  3. where a signature is short or duplicated, place it by its old distance
+     from a site that did match, and only accept a candidate whose bytes match;
+  4. allocate the caves in executable padding and check every branch reaches;
+  5. suggest the manager field shift from the setter's load/store offsets;
+  6. write a draft JSON with admission disabled and a report of what is left.
+
+It cannot decide whether a layout is correct for the account, and it cannot
+infer the C++ vtable or the render callback, which carry no byte signature.
+The draft is always written with "enabled": false so it can be reviewed before
+it patches anything. Nothing here edits pixie_target.py or the test fixture
+constants; the report lists those steps.
+
+Usage:
+    python3 -B NativeDownloads/tools/port_target.py \
+        --ipa ipa/Spotify-9.2.6.ipa \
+        --from targets/spotify-9.2.2.json \
+        --out targets/spotify-9.2.6.json
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import multiprocessing
+import os
+import plistlib
+import struct
+import sys
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOLS = ROOT / "tools"
+if str(TOOLS) not in sys.path:
+    sys.path.insert(0, str(TOOLS))
+
+from patch_layout import text_tail_padding  # noqa: E402
+from patch_native_restrictions import branch, layout  # noqa: E402
+from pixie_target import load_target  # noqa: E402
+
+TEXT = b"__TEXT"
+# The quota block fields in the 9.2.0 layout, before manager_field_shift is added.
+CANONICAL_FIELDS = (0x2C0, 0x2C8, 0x2D0, 0x2D8, 0x2E0)
+# Conservative reservations, larger than any emitted trampoline today. The
+# patchers still enforce the real capacity; these only keep caves from touching.
+RESERVED = {"quota": 48, "key": 256, "trace": 256}
+CHUNK = 40
+CHUNK_STRIDE = 16
+MAIN_BINARY = "Payload/Spotify.app/Spotify"
+SHARED_BINARY = "Payload/Spotify.app/Frameworks/SpotifyShared.framework/SpotifyShared"
+
+
+@dataclass(frozen=True)
+class Image:
+    """A thin arm64 Mach-O, addressed by VM address rather than file offset."""
+
+    raw: bytes
+    segments: tuple
+    uuid: bytes
+    first_section: int
+
+    @classmethod
+    def parse(cls, raw: bytes) -> "Image":
+        _, first_section, segments, uuid = layout(raw)
+        if uuid is None:
+            raise ValueError("Executable has no LC_UUID")
+        return cls(bytes(raw), tuple(segments), uuid, first_section)
+
+    def file_offset(self, address: int, size: int = 1) -> Optional[int]:
+        for _, vm, _, fileoff, filesize, _ in self.segments:
+            if filesize and vm <= address and address + size <= vm + filesize:
+                return fileoff + address - vm
+        return None
+
+    def read(self, address: int, size: int) -> Optional[bytes]:
+        offset = self.file_offset(address, size)
+        return None if offset is None else self.raw[offset:offset + size]
+
+    def find(self, signature: bytes, executable: bool = True, limit: int = 0) -> list:
+        """VM addresses of a signature in file-backed, executable segments.
+
+        Every target signature is code. Restricting the scan to executable
+        segments keeps a short guard from matching identical bytes that happen
+        to sit in __DATA. A positive `limit` stops after that many hits, which
+        matters when a 40-byte function chunk recurs in copied code.
+        """
+        found = []
+        for _, vm, _, fileoff, filesize, protection in self.segments:
+            if not filesize or (executable and protection & 5 != 5):
+                continue
+            # A header or load command can contain a short guard by accident.
+            start = self.first_section if fileoff == 0 else fileoff
+            cursor = self.raw.find(signature, start, fileoff + filesize)
+            while cursor >= 0:
+                found.append(vm + cursor - fileoff)
+                if limit and len(found) >= limit:
+                    return sorted(set(found))
+                cursor = self.raw.find(signature, cursor + 1, fileoff + filesize)
+        return sorted(set(found))
+
+    def data_segments(self):
+        """File-backed segments that can hold pointers (everything but __TEXT)."""
+        return tuple(segment for segment in self.segments
+                     if segment[4] and (segment[5] & 5) != 5)
+
+    def executable_range(self, address: int, size: int = 4) -> bool:
+        return any(filesize and protection & 5 == 5
+                   and vm <= address and address + size <= vm + filesize
+                   for _, vm, _, _, filesize, protection in self.segments)
+
+    def vm_for_file_offset(self, offset: int) -> Optional[int]:
+        for _, vm, _, fileoff, filesize, _ in self.segments:
+            if filesize and fileoff <= offset < fileoff + filesize:
+                return vm + offset - fileoff
+        return None
+
+
+@dataclass(frozen=True)
+class Site:
+    key: str
+    old: int
+    signature: Optional[bytes]
+    original: Optional[bytes]
+    critical: bool
+
+
+@dataclass
+class Resolution:
+    site: Site
+    new: Optional[int]
+    status: str
+    detail: str = ""
+
+
+def source_sites(profile) -> list:
+    """Everything the old target knows how to look for in a new executable."""
+    sites = [
+        Site("native.setter", profile.setter, profile.setter_head, profile.setter_head, True),
+        Site("native.window", profile.window, profile.request_bytes, profile.request_bytes, True),
+        Site("native.provider", profile.provider, profile.provider_head, profile.provider_head, True),
+        Site("native.mapping", profile.mapping, profile.mapping_bytes, profile.mapping_bytes, True),
+        Site("native.dlsym_stub", profile.dlsym, profile.dlsym_head, profile.dlsym_head, True),
+        Site("native.manager_vtable", profile.vtable, None, None, True),
+        Site("native.render_callback", profile.render_callback, None, None, False),
+    ]
+    for name, address, _, original, _ in profile.trace_points[1:]:
+        sites.append(Site(f"trace.{name}", address, original, original, True))
+    for name, address, _, original, _ in profile.export_points:
+        sites.append(Site(f"export.{name}", address, original, original, True))
+    for name, address, code in profile.export_windows:
+        sites.append(Site(f"export.windows.{name}", address, code, code, True))
+    return sites
+
+
+def propose(image: Image, old: int, original: bytes, anchors) -> set:
+    """Offsets are stable inside a function; try every matched site as an anchor.
+
+    Only candidates whose bytes at the computed address still equal the old
+    signature are accepted, and only the closest anchor distance is used: a
+    local anchor keeps the delta meaningful when the whole image shifted.
+    """
+    ranked = []
+    for anchor_old, anchor_new in anchors:
+        candidate = anchor_new + (old - anchor_old)
+        if image.read(candidate, len(original)) == original:
+            ranked.append((abs(old - anchor_old), candidate))
+    if not ranked:
+        return set()
+    ranked.sort()
+    nearest = ranked[0][0]
+    return {candidate for distance, candidate in ranked if distance == nearest}
+
+
+def function_match(old_image: "Image", new_image: "Image", address: int,
+                   span: int = 0x300) -> tuple:
+    """Find the copy of the function at `address` in the new image.
+
+    Recorded guards are often generic prologues that recur thousands of times,
+    so their bytes cannot place a site on their own. Sample 40-byte chunks
+    through the body instead: unchanged instructions vote for one new start
+    address, and the winner is re-checked chunk by chunk. Returns
+    (new address or None, agreeing chunk count, detail).
+    """
+    body = old_image.read(address, span)
+    if body is None:
+        return None, 0, "old function is not file-backed"
+    offsets = list(range(0x10, len(body) - CHUNK + 1, CHUNK_STRIDE))
+    if not offsets:
+        return None, 0, "function is too short to fingerprint"
+    votes = {}
+    for offset in offsets:
+        signature = body[offset:offset + CHUNK]
+        for hit in new_image.find(signature, limit=4):
+            start = hit - offset
+            if start > 0 and not start & 3:
+                votes[start] = votes.get(start, 0) + 1
+
+    scored = []
+    for start in votes:
+        score = sum(1 for offset in offsets
+                    if new_image.read(start + offset, CHUNK) == body[offset:offset + CHUNK])
+        if score >= 2:
+            scored.append((score, start))
+    if not scored:
+        return None, 0, "no two chunks of the old function are in one new place"
+    scored.sort(reverse=True)
+    best_score = scored[0][0]
+    winners = sorted(start for score, start in scored if score == best_score)
+    if len(winners) > 1:
+        shown = ", ".join(f"0x{start:x}" for start in winners[:4])
+        return None, best_score, f"{len(winners)} functions agree ({shown})"
+    return winners[0], best_score, f"{best_score} of {len(offsets)} function chunks agree"
+
+
+try:
+    import numpy as _np
+except ImportError:  # Fuzzy matching is optional; exact matching still works.
+    _np = None
+
+_NORMALIZED = {}
+
+
+def _normalize(words):
+    """Blank the fields that move between builds: branch and memory addresses.
+
+    Field offsets and branch targets change, while opcode, register allocation
+    and constants usually survive a rebuild. Comparing this stream finds a
+    function whose layout moved even when no long run of bytes is identical.
+    """
+    if _np is None:
+        return None
+    out = words.copy()
+    is_branch = (words & 0x7C000000) == 0x14000000           # B, BL
+    is_cond = (words & 0xFF000010) == 0x54000000             # B.cond
+    is_cbz = (words & 0x7E000000) == 0x34000000              # CBZ, CBNZ
+    is_tbz = (words & 0x7E000000) == 0x36000000              # TBZ, TBNZ
+    is_adr = (words & 0x1F000000) == 0x10000000              # ADR, ADRP
+    is_mem = (words & 0x3A000000) == 0x38000000              # LDR/STR, all forms
+    is_lit = (words & 0x3B000000) == 0x18000000              # LDR (literal)
+    out[is_branch] &= _np.uint32(0xFC000000)
+    out[is_cond] &= _np.uint32(0xFF000010)
+    out[is_cbz] &= _np.uint32(0x7F000000)
+    out[is_tbz] &= _np.uint32(0x7F000000)
+    out[is_adr] &= _np.uint32(0x9F00001F)
+    out[is_mem] &= _np.uint32(0xFFC003FF)
+    out[is_lit] &= _np.uint32(0xFF00001F)
+    return out
+
+
+def _normalized_segments(image: "Image"):
+    """Cached normalized instruction streams, still addressed by VM address."""
+    key = (id(image), len(image.raw))
+    cached = _NORMALIZED.get(key)
+    if cached is not None:
+        return cached
+    segments = []
+    for _, vm, _, fileoff, filesize, protection in image.segments:
+        if not filesize or protection & 5 != 5 or filesize % 4:
+            continue
+        words = _np.frombuffer(image.raw[fileoff:fileoff + filesize], dtype="<u4")
+        segments.append((vm, _normalize(words).tobytes()))
+    _NORMALIZED[key] = segments
+    return segments
+
+
+def fuzzy_match(old_image: "Image", new_image: "Image", address: int,
+                span: int = 0x300, width: int = 8) -> tuple:
+    """Match a function ignoring branch targets and load/store displacements."""
+    if _np is None:
+        return None, 0, "numpy is not installed"
+    body = old_image.read(address, span)
+    if body is None or len(body) < width * 4 + 16:
+        return None, 0, "old function is not file-backed"
+    words = _np.frombuffer(body[:len(body) - len(body) % 4], dtype="<u4")
+    normalized = _normalize(words)
+    offsets = list(range(2, len(words) - width, 4))
+    votes = {}
+    streams = _normalized_segments(new_image)
+
+    def verify(start):
+        candidate = new_image.read(start, len(words) * 4)
+        if candidate is None or len(candidate) != len(words) * 4:
+            return 0
+        return int((_normalize(_np.frombuffer(candidate, dtype="<u4")) == normalized).sum())
+
+    needed = max(width * 3, int(len(words) * 0.4))
+    for offset in offsets:
+        pattern = normalized[offset:offset + width].tobytes()
+        for vm, stream in streams:
+            cursor = stream.find(pattern)
+            hits = 0
+            while cursor >= 0 and hits < 8:
+                hits += 1
+                start = vm + cursor - offset * 4
+                votes[start] = votes.get(start, 0) + 1
+                cursor = stream.find(pattern, cursor + 4)
+    scored = []
+    for start, _ in votes.items():
+        score = verify(start)
+        if score >= needed:
+            scored.append((score, start))
+    if not scored:
+        return None, 0, "no instruction-normalized match"
+    scored.sort(reverse=True)
+    best_score = scored[0][0]
+    winners = sorted(start for score, start in scored if score == best_score)
+    if len(winners) > 1:
+        shown = ", ".join(f"0x{start:x}" for start in winners[:4])
+        return None, best_score, f"{len(winners)} identical instruction streams ({shown})"
+    return winners[0], best_score, f"{best_score} of {len(words)} instructions agree"
+
+
+def chained_address(value: int, base: int, image: "Image"):
+    """Decode a chained-fixup slot, falling back to a plain pointer."""
+    for candidate in (value, (value & 0xFFFFFFFFF) + base):
+        if image.executable_range(candidate):
+            return candidate
+    return None
+
+
+def pointer_sites(image: "Image", target: int, limit: int = 64) -> list:
+    """Addresses of pointer slots that hold `target`, plain or chained-fixup.
+
+    A chained slot stores only the low 36 bits of the rebased target, with the
+    chain link in the upper bits, so an exact 8-byte search misses it. Match
+    the low word and check the next nibble instead.
+    """
+    base = next((vm for name, vm, _, _, _, _ in image.segments if name == TEXT), 0x100000000)
+    low = (target - base) & 0xFFFFFFFFF
+    plain = struct.pack("<Q", target)
+    low_word = struct.pack("<I", low & 0xFFFFFFFF)
+    high_nibble = (low >> 32) & 0xF
+    found = []
+    for _, vm, _, fileoff, filesize, _ in image.data_segments():
+        data = image.raw[fileoff:fileoff + filesize]
+        cursor = data.find(plain)
+        while cursor >= 0:
+            found.append(vm + cursor)
+            if len(found) >= limit:
+                return sorted(set(found))
+            cursor = data.find(plain, cursor + 1)
+        cursor = data.find(low_word)
+        while cursor >= 0:
+            if cursor % 8 == 0 and cursor + 8 <= len(data) and data[cursor + 4] & 0xF == high_nibble:
+                found.append(vm + cursor)
+                if len(found) >= limit:
+                    return sorted(set(found))
+            cursor = data.find(low_word, cursor + 1)
+    return sorted(set(found))
+
+
+def find_vtable(old_image: "Image", new_image: "Image", old_vtable: int) -> tuple:
+    """Follow the first methods of the old vtable into the new image.
+
+    The vtable has no byte signature, but its slots point at virtual methods.
+    Match a few of those functions, then look for a data slot whose following
+    entries point at the same functions in the same order.
+    """
+    old_base = next((vm for name, vm, _, _, _, _ in old_image.segments if name == TEXT), 0x100000000)
+    new_base = next((vm for name, vm, _, _, _, _ in new_image.segments if name == TEXT), 0x100000000)
+    old_methods = []
+    for index in range(4):
+        raw = old_image.read(old_vtable + index * 8, 8)
+        if raw is None:
+            return None, f"old vtable slot {index} is not file-backed"
+        target = chained_address(struct.unpack("<Q", raw)[0], old_base, old_image)
+        if target is None:
+            return None, f"old vtable slot {index} does not decode to code"
+        old_methods.append(target)
+
+    new_methods = []
+    for target in old_methods:
+        new, _, detail = function_match(old_image, new_image, target, span=0x100)
+        if new is None:
+            new, _, detail = fuzzy_match(old_image, new_image, target, span=0x100)
+        new_methods.append(new)
+    known = [(index, address) for index, address in enumerate(new_methods) if address is not None]
+    if len(known) < 2:
+        return None, "fewer than two virtual methods could be matched"
+
+    confirmed = []
+    for slot in pointer_sites(new_image, known[0][1]):
+        if slot % 8:
+            continue
+        matches = True
+        for index, address in known[1:]:
+            raw = new_image.read(slot + index * 8, 8)
+            decoded = None if raw is None else chained_address(
+                struct.unpack("<Q", raw)[0], new_base, new_image)
+            if decoded != address:
+                matches = False
+                break
+        if matches:
+            confirmed.append(slot)
+    if len(confirmed) == 1:
+        return confirmed[0], f"followed {len(known)} virtual methods"
+    if confirmed:
+        return None, "several vtables agree: " + ", ".join(f"0x{slot:x}" for slot in confirmed[:4])
+    return None, "no pointer run matches the old methods"
+
+
+def find_dlsym_stub(image: "Image"):
+    """Locate the stub whose chained GOT entry is bound to `_dlsym`.
+
+    The stub's instructions change with every page layout, but its binding does
+    not. Walk __stubs and decode each stub's ADRP/LDR target until the import
+    name is `_dlsym`.
+    """
+    data = image.raw
+    ncmds = struct.unpack_from("<I", data, 16)[0]
+    cursor, symtab, dysym, fixups, stubs = 32, None, None, None, None
+    for _ in range(ncmds):
+        command, length = struct.unpack_from("<II", data, cursor)
+        if command == 2:
+            symtab = struct.unpack_from("<IIII", data, cursor + 8)
+        elif command == 0xB:
+            dysym = struct.unpack_from("<IIIIIIIIIIIIIIIIII", data, cursor + 8)
+        elif command == 0x80000034:
+            fixups = struct.unpack_from("<II", data, cursor + 8)
+        elif command == 0x19:
+            for index in range(struct.unpack_from("<I", data, cursor + 64)[0]):
+                section = cursor + 72 + index * 80
+                if data[section:section + 16].split(b"\0")[0] == b"__stubs":
+                    address, size = struct.unpack_from("<QQ", data, section + 32)
+                    first, width = struct.unpack_from("<II", data, section + 68)
+                    stubs = (address, size, first, width)
+        cursor += length
+    if not (symtab and dysym and fixups and stubs):
+        return None, "missing __stubs or chained fixups"
+
+    address, size, first, width = stubs
+    base, fsize = fixups
+    version, starts, imports, symbols, count, fmt, symbol_fmt = struct.unpack_from("<7I", data, base)
+    if version or fmt != 1 or symbol_fmt or starts + 4 > fsize:
+        return None, "unsupported chained fixup format"
+    for index in range(size // width):
+        stub = address + index * width
+        raw = image.read(stub, 12)
+        if raw is None or len(raw) < 12:
+            continue
+        adrp, ldr = struct.unpack_from("<II", raw)
+        if adrp & 0x9F000000 != 0x90000000 or ldr & 0xFFC00000 != 0xF9400000:
+            continue
+        pages = ((adrp >> 29) & 3) | (((adrp >> 5) & 0x7FFFF) << 2)
+        if pages & (1 << 20):
+            pages -= 1 << 21
+        slot = (stub & ~0xFFF) + pages * 4096 + ((ldr >> 10) & 0xFFF) * 8
+        pointer = image.read(slot, 8)
+        if pointer is None:
+            continue
+        value = struct.unpack("<Q", pointer)[0]
+        if not value >> 63:
+            continue
+        import_index = value & 0xFFFFFF
+        if import_index >= count or imports + 4 * (import_index + 1) > fsize:
+            continue
+        record = struct.unpack_from("<I", data, base + imports + 4 * import_index)[0]
+        start = base + symbols + (record >> 9)
+        end = data.find(b"\0", start, base + fsize)
+        if end < 0:
+            continue
+        if data[start:end] == b"_dlsym":
+            return stub, f"stub {index} is bound to _dlsym"
+    return None, "no stub is bound to _dlsym"
+
+
+_MATCH_STATE = None
+
+
+def load_main_binary(path):
+    """Read just the Spotify executable from an IPA, for a worker process."""
+    with ZipFile(Path(path)) as archive:
+        return Image.parse(archive.read(MAIN_BINARY))
+
+
+def _match_init_images(old_image, new_image):
+    global _MATCH_STATE
+    _MATCH_STATE = (old_image, new_image)
+
+
+def _match_init_paths(old_path, new_path):
+    # Spawned workers cannot inherit the parsed images; they load their own
+    # copies instead of pickling hundreds of megabytes through a pipe.
+    global _MATCH_STATE
+    _MATCH_STATE = (load_main_binary(old_path), load_main_binary(new_path))
+
+
+def _match_site(task):
+    """One site in a worker: exact chunks first, then instruction-normalized."""
+    key, address = task
+    old_image, new_image = _MATCH_STATE
+    base = next((vm for name, vm, _, _, _, _ in new_image.segments if name == TEXT), 0x100000000)
+    candidate, score, detail = function_match(old_image, new_image, address)
+    if candidate is None:
+        candidate, score, detail = fuzzy_match(old_image, new_image, address)
+    return key, candidate if candidate is not None and candidate >= base else None, score, detail
+
+
+def parallel_matches(image, old_image, tasks, jobs, old_path=None, new_path=None):
+    """Resolve several sites at once; each scan of a 260 MB image is independent.
+
+    macOS uses forked processes so the parsed images are shared copy-on-write.
+    Windows has no fork: spawned workers load their own copies from the IPAs,
+    which costs a few seconds but lets every core actually do work.
+    """
+    if jobs <= 1 or len(tasks) <= 1:
+        _match_init_images(old_image, image)
+        return {key: (candidate, score, detail)
+                for key, candidate, score, detail in map(_match_site, tasks)}
+    if os.name == "posix":
+        pool = ProcessPoolExecutor(max_workers=jobs, mp_context=multiprocessing.get_context("fork"),
+                                   initializer=_match_init_images, initargs=(old_image, image))
+    elif old_path is not None and new_path is not None:
+        pool = ProcessPoolExecutor(max_workers=jobs,
+                                   initializer=_match_init_paths, initargs=(str(old_path), str(new_path)))
+    else:
+        pool = ThreadPoolExecutor(max_workers=jobs, initializer=_match_init_images,
+                                  initargs=(old_image, image))
+    with pool:
+        results = pool.map(_match_site, tasks)
+    return {key: (candidate, score, detail) for key, candidate, score, detail in results}
+
+
+def vtable_from_cluster(image: "Image", setter: int, minimum: int = 4) -> tuple:
+    """Find consecutive pointer slots into the setter's code page.
+
+    The virtual methods sit next to the setter in Spotify's own binary. When a
+    few individual methods changed too much to match, the vtable can still be
+    read straight out of the new data segment as a run of code pointers.
+    """
+    if _np is None:
+        return None, "numpy is needed for vtable clustering"
+    base = next((vm for name, vm, _, _, _, _ in image.segments if name == TEXT), 0x100000000)
+    low, high = setter & ~0xFFFF, (setter & ~0xFFFF) + 0x10000
+    runs = []
+    for _, vm, _, fileoff, filesize, _ in image.data_segments():
+        size = filesize - filesize % 8
+        if size < 8:
+            continue
+        words = _np.frombuffer(image.raw[fileoff:fileoff + size], dtype="<u8")
+        chained = (words & _np.uint64(0xFFFFFFFFF)) + _np.uint64(base)
+        ok = ((chained >= low) & (chained < high)) | ((words >= low) & (words < high))
+        index = _np.nonzero(ok)[0]
+        if not len(index):
+            continue
+        start = int(index[0])
+        previous = start
+        for value in index[1:]:
+            value = int(value)
+            if value != previous + 1:
+                if previous - start + 1 >= minimum:
+                    runs.append((previous - start + 1, vm + start * 8))
+                start = value
+            previous = value
+        if previous - start + 1 >= minimum:
+            runs.append((previous - start + 1, vm + start * 8))
+    if not runs:
+        return None, "no run of code pointers near the setter"
+    runs.sort(reverse=True)
+    if len(runs) > 1 and runs[0][0] == runs[1][0]:
+        shown = ", ".join(f"0x{address:x}" for _, address in runs[:4])
+        return None, f"several pointer runs agree ({shown})"
+    count, address = runs[0]
+    return address, f"{count} consecutive code pointers near the setter"
+
+
+def find_ldr_window(image: "Image", masked_word: int, mask: int, anchor: Optional[int],
+                    length: int = 24) -> tuple:
+    """Find code whose second word loads a given immediate displacement.
+
+    `layout1` supplies the owner descriptor offset. When its whole instruction
+    sequence was rewritten, look for the load itself and take the new window
+    from this build so the generator decodes this build's offset.
+    """
+    if _np is None:
+        return None, "numpy is needed for semantic window lookup"
+    candidates = []
+    for _, vm, _, fileoff, filesize, protection in image.segments:
+        if not filesize or protection & 5 != 5 or filesize % 4:
+            continue
+        words = _np.frombuffer(image.raw[fileoff:fileoff + filesize], dtype="<u4")
+        is_ldr = (words & _np.uint32(mask)) == _np.uint32(masked_word)
+        for index in _np.nonzero(is_ldr)[0]:
+            index = int(index)
+            if index and index * 4 + length <= filesize:
+                candidates.append(vm + (index - 1) * 4)
+            if len(candidates) >= 4096:
+                break
+        if len(candidates) >= 4096:
+            break
+    if not candidates:
+        return None, f"no matching load in the new executable"
+    if anchor is not None:
+        candidates.sort(key=lambda address: abs(address - anchor))
+    return candidates[0], f"{len(candidates)} loads, chose 0x{candidates[0]:x}"
+
+
+def find_semantic_window(image: "Image", old_code: bytes, anchor: Optional[int]) -> tuple:
+    """Find a rewritten window by its instruction-normalized shape."""
+    if _np is None:
+        return None, "numpy is needed for semantic window lookup"
+    pattern = _normalize(_np.frombuffer(old_code, dtype="<u4")).tobytes()
+    candidates = []
+    for vm, stream in _normalized_segments(image):
+        cursor = stream.find(pattern)
+        while cursor >= 0 and len(candidates) < 4096:
+            if cursor % 4 == 0 and len(candidates) < 4096:
+                candidates.append(vm + cursor)
+            cursor = stream.find(pattern, cursor + 4)
+    if not candidates:
+        return None, "no matching instruction shape"
+    if anchor is not None:
+        candidates.sort(key=lambda address: abs(address - anchor))
+    return candidates[0], f"{len(candidates)} candidates, chose 0x{candidates[0]:x}"
+
+
+def resolve(image: Image, profile, old_image: "Image" = None, jobs: int = 1,
+            old_path: Optional[Path] = None, new_path: Optional[Path] = None) -> dict:
+    """Locate every recorded signature, then disambiguate the short ones."""
+    sites = source_sites(profile)
+    results = {}
+    for site in sites:
+        if site.signature is None:
+            results[site.key] = Resolution(site, None, "manual", "no byte signature; locate by hand")
+            continue
+        matches = image.find(site.signature)
+        if len(matches) == 1:
+            results[site.key] = Resolution(site, matches[0], "matched", f"unique {len(site.signature)}-byte signature")
+        elif not matches:
+            results[site.key] = Resolution(site, None, "missing", "signature not found")
+        else:
+            shown = ", ".join(f"0x{address:x}" for address in matches[:6])
+            more = "..." if len(matches) > 6 else ""
+            results[site.key] = Resolution(site, None, "ambiguous", f"{len(matches)} matches: {shown}{more}")
+
+    if old_image is not None:
+        tasks = []
+        for result in results.values():
+            if result.new is not None:
+                continue
+            if result.site.key == "native.manager_vtable":
+                vtable, detail = find_vtable(old_image, image, result.site.old)
+                if vtable is not None:
+                    result.new = vtable
+                    result.status = "vtable"
+                    result.detail = detail
+                else:
+                    result.detail = detail
+                continue
+            if result.site.key == "native.dlsym_stub":
+                stub, detail = find_dlsym_stub(image)
+                if stub is not None:
+                    result.new = stub
+                    result.status = "binding"
+                    result.detail = detail
+                else:
+                    result.detail += f"; {detail}"
+                continue
+            if not old_image.executable_range(result.site.old, 16):
+                continue
+            tasks.append((result.site.key, result.site.old))
+        matches = parallel_matches(image, old_image, tasks, jobs, old_path, new_path)
+        for result in results.values():
+            match = matches.get(result.site.key)
+            if match is None or result.new is not None:
+                continue
+            candidate, score, detail = match
+            if candidate is not None:
+                result.new = candidate
+                result.status = "function"
+                result.detail = detail
+            elif score:
+                result.detail += f"; {detail}"
+
+    success = results.get("trace.Success")
+    failure = results.get("trace.Failure")
+    if success is not None and failure is not None and success.new is None and failure.new is not None:
+        success.new = failure.new - (failure.site.old - success.site.old)
+        success.status = "derived"
+        success.detail = "paired with the resolved failure callback at its old distance"
+
+    vtable = results.get("native.manager_vtable")
+    setter = results.get("native.setter")
+    if vtable is not None and vtable.new is None and setter is not None and setter.new is not None:
+        candidate, detail = vtable_from_cluster(image, setter.new)
+        if candidate is not None:
+            vtable.new, vtable.status, vtable.detail = candidate, "vtable", detail
+        else:
+            vtable.detail += f"; {detail}"
+
+    layout1 = results.get("export.windows.layout1")
+    if layout1 is not None and layout1.new is None:
+        window = results.get("native.window")
+        candidate, detail = find_ldr_window(image, 0xF9400268, 0xFFC003FF,
+                                            window.new if window else None)
+        if candidate is not None:
+            layout1.new, layout1.status, layout1.detail = candidate, "semantic", detail
+        else:
+            layout1.detail += f"; {detail}"
+
+    constructor = results.get("export.windows.share_constructor_guard")
+    wrapper = results.get("export.windows.share_wrapper_guard")
+    if constructor is not None and constructor.new is None and old_image is not None:
+        old_code = old_image.read(constructor.site.old, len(constructor.site.signature or b""))
+        if old_code:
+            anchor = None
+            if wrapper is not None and wrapper.new is not None:
+                anchor = wrapper.new + (constructor.site.old - wrapper.site.old)
+            candidate, detail = find_semantic_window(image, old_code, anchor)
+            if candidate is not None:
+                constructor.new, constructor.status, constructor.detail = candidate, "semantic", detail
+            else:
+                constructor.detail += f"; {detail}"
+
+    anchors = [(result.site.old, result.new) for result in results.values()
+               if result.status in ("matched", "function", "vtable", "anchored", "semantic") and result.new is not None]
+    for result in results.values():
+        if result.status not in ("missing", "ambiguous") or result.site.original is None:
+            continue
+        proposed = propose(image, result.site.old, result.site.original, anchors)
+        if len(proposed) == 1:
+            result.new = next(iter(proposed))
+            result.status = "anchored"
+            result.detail = "placed by its old offset from a matched site"
+        elif len(proposed) > 1:
+            shown = ", ".join(f"0x{address:x}" for address in sorted(proposed))
+            result.detail += f"; anchored candidates: {shown}"
+
+    # Short guards can be unique and still wrong once a function is rewritten.
+    # When a nearby matched site disagrees with the direct hit, say so in the
+    # report instead of hiding the doubt.
+    for result in results.values():
+        if result.status != "matched" or result.site.signature is None or len(result.site.signature) > 4:
+            continue
+        nearest = None
+        for other in results.values():
+            if other is result or other.new is None or other.site.key == result.site.key:
+                continue
+            distance = abs(other.site.old - result.site.old)
+            if distance <= 0x1000 and (nearest is None or distance < nearest[0]):
+                nearest = (distance, other)
+        if nearest is not None:
+            expected = nearest[1].new + (result.site.old - nearest[1].site.old)
+            if expected != result.new:
+                result.detail += f"; a nearby matched site expects 0x{expected:x}"
+
+    # Success and Failure prologues are frequently identical. When there are
+    # exactly two and they are the only copies, their address order is the
+    # order the old target recorded.
+    success = results.get("trace.Success")
+    failure = results.get("trace.Failure")
+    if (success and failure and success.new is None and failure.new is None
+            and success.site.original is not None and success.site.original == failure.site.original):
+        matches = image.find(success.site.original)
+        if len(matches) == 2:
+            success.new, failure.new = matches
+            success.status = failure.status = "paired"
+            success.detail = failure.detail = "identical prologue, assigned in address order"
+
+    # The request boundary is the key-request caller itself, never a separate
+    # function: its address is the window's fourth instruction by construction.
+    window = results.get("native.window")
+    call_old = profile.call_site
+    call_site = Site("native.call_site", call_old, None, profile.request_bytes[12:16], True)
+    if window and window.new is not None:
+        results["native.call_site"] = Resolution(call_site, window.new + 12, "derived", "window + 12")
+    else:
+        results["native.call_site"] = Resolution(call_site, None, "missing", "window unresolved")
+    return results
+
+
+def field_shift_hint(image: Image, setter: int, source_shift: int) -> tuple:
+    """Vote on the quota block's movement from the setter's own field accesses."""
+    observed = set()
+    for index in range(0, 0x180, 4):
+        offset = image.file_offset(setter + index, 4)
+        if offset is None:
+            break
+        word = struct.unpack_from("<I", image.raw, offset)[0]
+        displacement = None
+        if word & 0xFFC00000 == 0xF9400000:  # ldr xN
+            displacement = ((word >> 10) & 0xFFF) * 8
+        elif word & 0xFFC00000 == 0xF9000000:  # str xN
+            displacement = ((word >> 10) & 0xFFF) * 8
+        elif word & 0xFFC00000 == 0xB9400000:  # ldr wN
+            displacement = ((word >> 10) & 0xFFF) * 4
+        elif word & 0xFFC00000 == 0xB9000000:  # str wN
+            displacement = ((word >> 10) & 0xFFF) * 4
+        elif word & 0xFFC00000 == 0x3DC00000:  # ldr qN
+            displacement = ((word >> 10) & 0xFFF) * 16
+        elif word & 0xFFC00000 == 0x3D800000:  # str qN
+            displacement = ((word >> 10) & 0xFFF) * 16
+        elif word & 0xFFC00000 == 0x39400000:  # ldrb
+            displacement = (word >> 10) & 0xFFF
+        elif word & 0xFFC00000 == 0x39000000:  # strb
+            displacement = (word >> 10) & 0xFFF
+        elif word & 0xFFC00000 == 0x79400000:  # ldrh
+            displacement = ((word >> 10) & 0xFFF) * 2
+        elif word & 0xFFC00000 == 0x79000000:  # strh
+            displacement = ((word >> 10) & 0xFFF) * 2
+        elif word & 0xFFE00C00 == 0xF8400000:  # ldur xN
+            displacement = (word >> 12) & 0x1FF
+            displacement -= 0x200 if displacement & 0x100 else 0
+        elif word & 0xFFE00C00 == 0xF8000000:  # stur xN
+            displacement = (word >> 12) & 0x1FF
+            displacement -= 0x200 if displacement & 0x100 else 0
+        elif word & 0xFFE00C00 == 0xB8400000:  # ldur wN
+            displacement = (word >> 12) & 0x1FF
+            displacement -= 0x200 if displacement & 0x100 else 0
+        elif word & 0xFFE00C00 == 0xB8000000:  # stur wN
+            displacement = (word >> 12) & 0x1FF
+            displacement -= 0x200 if displacement & 0x100 else 0
+        if displacement is not None and 0x180 <= displacement <= 0x800:
+            observed.add(displacement)
+
+    votes = {}
+    for displacement in observed:
+        for canonical in CANONICAL_FIELDS:
+            delta = displacement - (canonical + source_shift)
+            votes[delta] = votes.get(delta, 0) + 1
+    if not votes:
+        return None, 0, sorted(observed)
+    best = max(votes.values())
+    winners = [delta for delta, count in votes.items() if count == best]
+    if len(winners) != 1 or best < 3:
+        return None, best, sorted(observed)
+    return source_shift + winners[0], best, sorted(observed)
+
+
+def _regions(image: Image) -> list:
+    commands_end, first_section, _, _ = layout(image.raw)
+    text = next(segment for segment in image.segments if segment[0] == TEXT)
+    _, vm, _, fileoff, filesize, protection = text
+    if protection & 5 != 5:
+        raise ValueError("__TEXT is not executable")
+    tail_start, tail_end = text_tail_padding(image.raw)
+    regions = []
+    for name, start, end in (("tail", tail_start, tail_end), ("header", commands_end, first_section)):
+        if end <= start:
+            continue
+        vm_start = image.vm_for_file_offset(start)
+        vm_end = image.vm_for_file_offset(end - 1)
+        if vm_start is None or vm_end is None:
+            continue
+        regions.append((name, start, end, vm_start, vm_end + 1, fileoff, filesize, vm))
+    return regions
+
+
+def plan_caves(image: Image, profile, results: dict) -> dict:
+    """Pack every trampoline into one executable padding region."""
+    stride = profile.cave_capacity
+
+    def address(key):
+        result = results.get(key)
+        if result is None or result.new is None:
+            raise ValueError(f"cave planning needs a resolved {key}")
+        return result.new
+
+    # (label, reserved size, patch site that branches to it)
+    order = [
+        ("setter", RESERVED["quota"], address("native.setter")),
+        ("selector", RESERVED["key"], address("native.call_site")),
+        ("Request", RESERVED["trace"], address("native.call_site")),
+        ("Success", RESERVED["trace"], address("trace.Success")),
+        ("Failure", RESERVED["trace"], address("trace.Failure")),
+    ]
+    for name, _, address_value in results_export(profile, results):
+        order.append((f"export:{name}", stride, address_value))
+
+    cursors = {}
+    placements = {}
+    failures = []
+    regions = {name: (vm_start, vm_end) for name, _, _, vm_start, vm_end, _, _, _ in _regions(image)}
+    # Header padding is large and close to most sites; the tail is the fallback
+    # for anything more than a 128 MiB branch away from the header.
+    for label, size, site in order:
+        placed = False
+        for name in ("header", "tail"):
+            if name not in regions:
+                continue
+            vm_start, vm_end = regions[name]
+            base = cursors.get(name, (vm_start + 15) & ~15)
+            if base + size > vm_end:
+                failures.append(f"{name}: no room for {label}")
+                continue
+            try:
+                branch(site, base)
+            except ValueError:
+                continue
+            offset = image.file_offset(base, size)
+            if offset is None or any(image.raw[offset:offset + size]):
+                failures.append(f"{name}: {label} cave occupied at 0x{base:x}")
+                continue
+            placements[label] = base
+            cursors[name] = base + size
+            placed = True
+            break
+        if not placed:
+            raise ValueError(f"No reachable cave for {label}: " + "; ".join(failures))
+
+    export_caves = {label.split(":", 1)[1]: near for label, near in placements.items()
+                    if label.startswith("export:")}
+    return {"region": ", ".join(f"{name} 0x{cursors[name]:x}" for name in cursors),
+            "caves": placements, "export": export_caves,
+            "export_base": min(export_caves.values()), "stride": stride, "notes": failures}
+
+
+def results_export(profile, results):
+    """(name, old address, new address) for every export point, in target order."""
+    output = []
+    for name, old, _, _, _ in profile.export_points:
+        result = results.get(f"export.{name}")
+        new = result.new if result else None
+        output.append((name, old, new))
+    return output
+
+
+def build_draft(source_json: dict, profile, results: dict, caves: dict, image: Image,
+                version: str, build: str, main_uuid: bytes, shared_uuid: bytes,
+                shift: Optional[int]) -> dict:
+    """Answer sheet in the target schema, deliberately disabled."""
+    draft = copy.deepcopy(source_json)
+    draft["id"] = f"port-spotify-{version}-pixie-1.4"
+    draft["spotify_version"] = version
+    draft["spotify_build"] = build
+    draft["uuid"] = main_uuid.hex()
+    draft["shared_uuid"] = shared_uuid.hex()
+    draft["primary"] = False
+
+    draft["admission"] = {
+        "enabled": False,
+        "reservation_counters_verified": False,
+        "runtime_layout_verified": False,
+        "jailbreak": False,
+        "reason": "Mechanical draft from tools/port_target.py. Finish the manual sites, "
+                  "check the ABI and prove the layout before enabling.",
+    }
+
+    # Addresses with a signature.
+    for key, field in (("native.setter", "setter"), ("native.window", "window"),
+                       ("native.call_site", "call_site"), ("native.provider", "provider"),
+                       ("native.mapping", "mapping"), ("native.dlsym_stub", "dlsym_stub"),
+                       ("native.manager_vtable", "manager_vtable"),
+                       ("native.render_callback", "render_callback")):
+        result = results.get(key)
+        if result is not None and result.new is not None:
+            draft["native"][field] = hex(result.new)
+        elif field in ("manager_vtable", "render_callback"):
+            # Obviously incomplete rather than silently the old build's address.
+            draft["native"][field] = "0x0"
+
+    # Read the confirmed bytes back from the new binary: they are what the
+    # guards will compare, not the old file's copy.
+    for field, key, length in (("setter_original", "native.setter", 16),
+                               ("window_original", "native.window", 20),
+                               ("provider_head", "native.provider", 48),
+                               ("mapping_original", "native.mapping", 18),
+                               ("dlsym_stub_head", "native.dlsym_stub", 12)):
+        result = results.get(key)
+        if result is not None and result.new is not None:
+            value = image.read(result.new, length)
+            if value is not None:
+                draft["native"][field] = value.hex()
+
+    if shift is not None:
+        draft["native"]["manager_field_shift"] = shift
+
+    allocations = caves.get("caves", {})
+    if "selector" in allocations:
+        draft["native"]["selector_cave"] = hex(allocations["selector"])
+    if "setter" in allocations:
+        draft["native"]["setter_cave"] = hex(allocations["setter"])
+
+    trace_points = draft.get("trace_points", [])
+    trace_caves = tuple(allocations.get(label) for label in ("Request", "Success", "Failure"))
+    for index, entry in enumerate(trace_points):
+        key = "native.call_site" if entry.get("kind") == 0 else f"trace.{entry.get('name')}"
+        result = results.get(key)
+        if result is not None and result.new is not None:
+            entry["address"] = hex(result.new)
+            value = image.read(result.new, len(bytes.fromhex(entry.get("original", "")) or b"\0"))
+            if value is not None:
+                entry["original"] = value.hex()
+        if index < len(trace_caves) and trace_caves[index] is not None:
+            entry["cave"] = hex(trace_caves[index])
+
+    export = draft.get("export", {})
+    for name, entry in export.get("points", {}).items():
+        result = results.get(f"export.{name}")
+        if result is not None and result.new is not None:
+            entry["address"] = hex(result.new)
+            value = image.read(result.new, len(bytes.fromhex(entry.get("original", "")) or b"\0"))
+            if value is not None:
+                entry["original"] = value.hex()
+        if name in caves["export"]:
+            entry["cave"] = hex(caves["export"][name])
+    if allocations:
+        export["cave_base"] = hex(caves["export_base"])
+        export["cave_stride"] = caves["stride"]
+
+    for name, entry in export.get("windows", {}).items():
+        result = results.get(f"export.windows.{name}")
+        if result is not None and result.new is not None:
+            entry["address"] = hex(result.new)
+            value = image.read(result.new, len(bytes.fromhex(entry.get("bytes", "")) or b"\0"))
+            if value is not None:
+                entry["bytes"] = value.hex()
+
+    # The source's runtime evidence belongs to the old build; do not carry its
+    # claims forward. Keep only the schema's authorship/license fields.
+    source_provenance = source_json.get("provenance", {})
+    draft["provenance"] = {
+        key: source_provenance[key]
+        for key in ("repository", "license")
+        if key in source_provenance
+    }
+    draft["provenance"]["scope"] = (
+        f"Mechanical draft for Spotify {version} produced from "
+        f"{source_json.get('id', 'an older target')} by tools/port_target.py. "
+        "No runtime layout or device evidence is claimed."
+    )
+    draft["provenance"]["mechanical_port"] = {
+        "tool": "NativeDownloads/tools/port_target.py",
+        "source_target": source_json.get("id", ""),
+        "source_version": profile.version,
+        "manager_field_shift": shift if shift is not None else "unchanged: no evidence",
+        "verified_on_device": False,
+        "notes": "Signatures located by byte scan and by offset from a matched site; "
+                 "the C++ vtable, render callback and runtime ABI were not derived.",
+    }
+    return draft
+
+
+def report_text(source_json: dict, version: str, build: str, main_uuid: bytes, shared_uuid: bytes,
+                results: dict, caves: dict, shift, shift_votes, observed, output: Path) -> str:
+    def status_rank(status):
+        return {"matched": 0, "binding": 1, "function": 2, "vtable": 3, "semantic": 4,
+                "anchored": 5, "paired": 6, "derived": 7, "manual": 8,
+                "ambiguous": 9, "missing": 10}.get(status, 11)
+
+    lines = [
+        f"# Target port report: Spotify {version}",
+        "",
+        f"- Source target: `{source_json.get('id', '?')}` ({source_json.get('spotify_version')})",
+        f"- Build: `{build}`",
+        f"- Main UUID: `{main_uuid.hex()}`",
+        f"- SpotifyShared UUID: `{shared_uuid.hex()}`",
+        f"- Draft: `{output}` (admission disabled)",
+        "",
+        "## Sites",
+        "",
+        "| Site | Status | Old | New | Detail |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for result in sorted(results.values(), key=lambda item: (status_rank(item.status), item.site.key)):
+        old = f"0x{result.site.old:x}"
+        new = f"0x{result.new:x}" if result.new is not None else "-"
+        detail = result.detail.replace("|", "\\|")
+        lines.append(f"| `{result.site.key}` | {result.status} | {old} | {new} | {detail} |")
+
+    lines += ["", "## Caves", "",
+              f"Region `{caves['region']}`, export base `0x{caves['export_base']:x}`, "
+              f"stride `{caves['stride']}`.", "",
+              "| Allocation | Address |", "| --- | --- |"]
+    for label, address in sorted(caves["caves"].items()):
+        lines.append(f"| `{label}` | `0x{address:x}` |")
+    for note in caves.get("notes", []):
+        lines.append(f"| rejected region | {note} |")
+
+    lines += ["", "## Manager field shift", ""]
+    if shift is None:
+        lines.append(f"No consistent movement found ({shift_votes} best votes). "
+                     f"Observed offsets: {', '.join(hex(value) for value in observed) or 'none'}. "
+                     "The draft keeps the source value: set this by hand.")
+    else:
+        source_shift = source_json.get("native", {}).get("manager_field_shift")
+        lines.append(f"Suggested `{shift}` (source was `{source_shift}`), "
+                     f"from {shift_votes} agreeing setter field accesses. Confirm against the counters.")
+
+    manual = [result.site.key for result in results.values() if result.status == "manual"]
+    broken = [result.site.key for result in results.values()
+              if result.site.key != "native.manager_vtable" and result.status in ("missing", "ambiguous")]
+    lines += ["", "## Still needs a person", ""]
+    if broken:
+        lines.append("- Unresolved signatures: " + ", ".join(f"`{key}`" for key in broken) + ".")
+    if manual:
+        lines.append("- No signature, so the tool cannot place: " + ", ".join(f"`{key}`" for key in manual) + ".")
+        lines.append("  - `manager_vtable`: find the C++ vtable whose first slot points at the "
+                     "offline manager's first virtual method (class dump or debugger).")
+        lines.append("  - `render_callback`: read it from the diagnostics/source graph proof, "
+                     "or leave the diagnostics gate closed.")
+    lines.append("- `provider_context_register`: confirm from the provider prologue (was "
+                 f"`{source_json.get('native', {}).get('provider_context_register')}`).")
+    lines.append("- `targets/runtime-*.json`: the ObjC method ABI is not verified by this tool. "
+                 "Run the runtime admission checks against the new binary.")
+    lines.append("- Header generation: `generate_target.layout_headers` decodes the export windows. "
+                 "If one changed instruction shape, `generate_headers` raises instead of guessing; "
+                 "that part still needs a person.")
+    lines.append("- Device: downloads, restart persistence, offline playback and deletion.")
+    lines += ["", "## Next steps", "",
+              "1. Review every `anchored`, `paired` and `manual` row above.",
+              "2. Register the draft: `load_target(ROOT / \"targets/spotify-%s.json\")` and add it to `TARGETS`." % version,
+              "3. Add the version to `tests/target_foundation.py`, `tests/profiles.py` and "
+              "`tests/profile_runtime.py`.",
+              "4. Only then set `admission.enabled` and the runtime flags, after the device proof.",
+              ""]
+    return "\n".join(lines)
+
+
+def draft_target(source_path: Path, raw: bytes, shared_uuid: bytes, version: str, build: str,
+                 allow_incomplete: bool = False, output: Optional[Path] = None,
+                 old_raw: Optional[bytes] = None, jobs: int = 1,
+                 old_path: Optional[Path] = None, new_path: Optional[Path] = None):
+    """Scan one executable and return (draft, report, results, caves, shift)."""
+    profile = load_target(source_path)
+    if not hasattr(profile, "setter"):
+        raise ValueError(f"{source_path} is an admission-only target; pick an enabled one")
+    source_json = json.loads(Path(source_path).read_text())
+    image = Image.parse(raw)
+    old_image = Image.parse(old_raw) if old_raw is not None else None
+    if old_image is not None and old_image.uuid != profile.main_uuid:
+        raise ValueError(f"{source_path} describes UUID {profile.main_uuid.hex()}, "
+                         f"but --from-ipa is {old_image.uuid.hex()}")
+
+    results = resolve(image, profile, old_image, jobs, old_path, new_path)
+    missing = [result.site.key for result in results.values()
+               if result.site.signature is not None and result.site.critical
+               and result.new is None]
+    if missing and not allow_incomplete:
+        raise ValueError("Unresolved critical sites: " + ", ".join(missing))
+
+    shift, votes, observed = field_shift_hint(
+        image, results["native.setter"].new, profile.manager_field_shift
+    ) if results["native.setter"].new is not None else (None, 0, [])
+    if missing:
+        caves = {"region": "none", "caves": {}, "export": {}, "export_base": 0,
+                 "stride": profile.cave_capacity, "notes": ["not planned: unresolved sites"]}
+    else:
+        caves = plan_caves(image, profile, results)
+    draft = build_draft(source_json, profile, results, caves, image, version, build,
+                        image.uuid, shared_uuid, shift)
+    report = report_text(source_json, version, build, image.uuid, shared_uuid, results,
+                         caves, shift, votes, observed,
+                         output or (ROOT / "targets" / f"spotify-{version}.json"))
+    return draft, report, results, caves, shift
+
+
+def read_ipa(path: Path):
+    with ZipFile(path) as archive:
+        info = plistlib.loads(archive.read("Payload/Spotify.app/Info.plist"))
+        raw = archive.read(MAIN_BINARY)
+        shared = archive.read(SHARED_BINARY)
+    main = Image.parse(raw)
+    shared_image = Image.parse(shared)
+    version = info.get("CFBundleShortVersionString")
+    build = info.get("CFBundleVersion")
+    if not isinstance(version, str) or not isinstance(build, str):
+        raise ValueError("Malformed Spotify version metadata")
+    return main, shared_image, version, build
+
+
+def main(argv=None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--ipa", type=Path, required=True, help="clean decrypted Spotify IPA")
+    parser.add_argument("--from", dest="source", type=Path, required=True,
+                        help="enabled target JSON of an older build, e.g. targets/spotify-9.2.2.json")
+    parser.add_argument("--from-ipa", type=Path,
+                        help="the older build's own IPA: matches whole functions and follows the vtable")
+    parser.add_argument("--out", type=Path, help="draft target path (default: targets/spotify-<version>.json)")
+    parser.add_argument("--report", type=Path, help="report path (default: <out>.report.md)")
+    parser.add_argument("--allow-incomplete", action="store_true",
+                        help="write a draft even when a critical signature is unresolved")
+    parser.add_argument("--force", action="store_true", help="overwrite an existing draft")
+    parser.add_argument("--jobs", type=int, default=min(16, os.cpu_count() or 1),
+                        help="parallel site scans (default: up to 16)")
+    args = parser.parse_args(argv)
+    if args.jobs < 1:
+        parser.error("--jobs must be at least 1")
+
+    source = args.source.resolve()
+    if not source.is_file():
+        parser.error(f"source target not found: {source}")
+    if not args.ipa.is_file():
+        parser.error(f"IPA not found: {args.ipa}")
+
+    main_image, shared_image, version, build = read_ipa(args.ipa)
+    old_raw = None
+    if args.from_ipa is not None:
+        if not args.from_ipa.is_file():
+            parser.error(f"older IPA not found: {args.from_ipa}")
+        old_raw = read_ipa(args.from_ipa)[0].raw
+    out = (args.out or (ROOT / "targets" / f"spotify-{version}.json")).resolve()
+    if out == source or out.name.startswith("runtime-"):
+        parser.error("refusing to overwrite the source or a shared runtime target")
+    if out.exists() and not args.force:
+        parser.error(f"{out} exists; pass --force to replace it")
+
+    draft, report, results, caves, shift = draft_target(
+        source, main_image.raw, shared_image.uuid, version, build,
+        args.allow_incomplete, out, old_raw, args.jobs, args.from_ipa, args.ipa)
+
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(draft, indent=2) + "\n")
+    report_path = (args.report or Path(str(out) + ".report.md")).resolve()
+    report_path.write_text(report)
+
+    counts = {}
+    for result in results.values():
+        counts[result.status] = counts.get(result.status, 0) + 1
+    print(f"Draft written: {out}")
+    print(f"Report written: {report_path}")
+    print(f"Spotify {version} ({build}): " + ", ".join(f"{key} {value}" for key, value in sorted(counts.items())))
+    print("Admission stays disabled: finish the report's manual items, then prove the layout on a device.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

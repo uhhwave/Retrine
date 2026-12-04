@@ -42,6 +42,7 @@ class Profile(Target):
     preferred: int
     request_bytes: bytes
     callback_head: bytes
+    trace_heads: tuple
     caves: tuple
     cave_capacity: int
     minimum_tracks: int
@@ -76,8 +77,8 @@ class Profile(Target):
     def trace_points(self):
         return (
             ("Request", self.call_site, self.caves[0], bytes.fromhex("02008052"), 0),
-            ("Success", self.success, self.caves[1], self.callback_head, 1),
-            ("Failure", self.failure, self.caves[2], self.callback_head, 2),
+            ("Success", self.success, self.caves[1], self.trace_heads[1], 1),
+            ("Failure", self.failure, self.caves[2], self.trace_heads[2], 2),
         )
 
 
@@ -112,6 +113,7 @@ def load_target(path):
         runtime_layout_verified=admission["runtime_layout_verified"],
         preferred=int(data["preferred_address"], 16), request_bytes=code("window_original"),
         callback_head=bytes.fromhex(traces[1]["original"]),
+        trace_heads=tuple(bytes.fromhex(t["original"]) for t in traces),
         caves=tuple(int(p["cave"], 16) for p in traces) + (address("selector_cave"), address("setter_cave")),
         manager_field_shift=native["manager_field_shift"], render_callback=address("render_callback"),
         jailbreak=admission["jailbreak"], export_points=points,
@@ -123,7 +125,8 @@ def load_target(path):
 V9190 = load_target(ROOT / "targets/spotify-9.1.90.json")
 V9200 = load_target(ROOT / "targets/spotify-9.2.0.json")
 V9202 = load_target(ROOT / "targets/spotify-9.2.2.json")
-TARGETS = (V9190, V9200, V9202)
+V9206 = load_target(ROOT / "targets/spotify-9.2.6.json")
+TARGETS = (V9190, V9200, V9202, V9206)
 # Only admitted layouts are available to header generation and binary validation.
 PROFILES = tuple(target for target in TARGETS if target.enabled)
 

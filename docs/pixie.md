@@ -21,10 +21,14 @@ The direct pipeline includes Pixie unless given `--no-pixie` or `PIXIE=0`.
 ## Supported targets
 
 Packaging accepts the exact decrypted Spotify **9.2.0** (`920002054`), **9.2.2**
-(`920202587`) and **9.1.90** (`919002269`) profiles. Main and SpotifyShared UUIDs are
-recorded in `NativeDownloads/targets/spotify-<version>.json`.
+(`920202587`), **9.2.6** (`920602785`) and **9.1.90** (`919002269`) profiles. Main and
+SpotifyShared UUIDs are recorded in `NativeDownloads/targets/spotify-<version>.json`.
 Version, build, both UUIDs, instruction windows, import bindings and unused executable
 padding are checked before the base build; requested Pixie mismatches fail closed.
+
+A new build starts with `NativeDownloads/tools/port_target.py`, which drafts the profile by
+scanning for the old target's signatures and marks every site it could not place; see the
+NativeDownloads README, "Porting a new Spotify build".
 
 **Downloads work on the supported 9.2.0 IPA.** Its profile admits the runtime
 using the verified Eevee `0d9feaa` manager layout, including the eight-byte
