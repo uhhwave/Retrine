@@ -4,9 +4,9 @@ name: Mac checks
 # private-checks.yml, gated to oneulddu/Retrine), so the Mac-side Pixie
 # suites run directly on GitHub-hosted macOS runners here instead.
 # Only IPA-free suites run: profiles.py, target_foundation.py,
-# patch_goldens.py, packaging_admission.py, track_api_binary.py,
-# key_mode_runtime.py and native_trace_patch.py need decrypted Spotify
-# IPAs in ipa/, which CI does not have.
+# patch_goldens.py, golden_mutation.py, packaging_admission.py,
+# track_api_binary.py, key_mode_runtime.py and native_trace_patch.py need
+# decrypted Spotify IPAs in ipa/, which CI does not have.
 on:
   workflow_dispatch:
   push:
@@ -33,8 +33,6 @@ jobs:
         run: python3 -B NativeDownloads/tests/port_target.py
       - name: Static target verification
         run: python3 -B NativeDownloads/tests/target_static.py
-      - name: Golden mutation
-        run: python3 -B NativeDownloads/tests/golden_mutation.py
       - name: Profile runtime admission
         run: python3 -B NativeDownloads/tests/profile_runtime.py
       - name: Runtime effects
