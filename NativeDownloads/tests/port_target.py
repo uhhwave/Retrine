@@ -89,7 +89,8 @@ def build_image(omit=None) -> bytes:
     # Decoy for the short MediaContext guard, far from its anchored neighbours.
     payload[0xC00:0xC04] = sites["export.MediaContext"][1]
     # Setter field accesses: the source shift moved further by FIELD_MOVE.
-    for index, canonical in enumerate((0x2C0, 0x2C8, 0x2D0, 0x2D8, 0x2E0)):
+    # Canonical offsets are quota_block_base + 8,16,24,32,40 (see the tool).
+    for index, canonical in enumerate((0x2B8, 0x2C0, 0x2C8, 0x2D0, 0x2D8)):
         displacement = canonical + 8 + FIELD_MOVE
         word = 0xF9000000 | (((displacement // 8) & 0xFFF) << 10) | (19 << 5) | index
         struct.pack_into("<I", payload, 0x140 + index * 4, word)

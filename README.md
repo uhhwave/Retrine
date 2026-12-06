@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Spotify-9.1.90%20%7C%209.2.0%20%7C%209.2.2-16834B" alt="Spotify 9.1.90 | 9.2.0 | 9.2.2">
+  <img src="https://img.shields.io/badge/Spotify-9.1.90%20%7C%209.2.0%20%7C%209.2.2%20%7C%209.2.6-16834B" alt="Spotify 9.1.90 | 9.2.0 | 9.2.2 | 9.2.6">
   <img src="https://img.shields.io/badge/Redesign-iOS%2026%2B-4B5363" alt="Redesign · iOS 26+">
   <img src="https://img.shields.io/badge/Native-iOS%2016.1%2B-4B5363" alt="Native · iOS 16.1+">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-526A86" alt="GPL-3.0"></a>
@@ -117,11 +117,11 @@ Retrine은 [Vitrine](https://github.com/My-Name-Is-Jeff/vitrine)에서 갈라져
 
 | 항목 | 지원 범위 |
 |---|---|
-| Spotify | **9.1.90**, **9.2.0**, **9.2.2**(배포 기준 버전)의 복호화된 IPA. 다른 버전에서는 경고를 표시하지만 실행을 막지는 않습니다. |
+| Spotify | **9.1.90**, **9.2.0**, **9.2.2**(배포 기준 버전), **9.2.6**의 복호화된 IPA. 다른 버전에서는 경고를 표시하지만 실행을 막지는 않습니다. |
 | 재설계 화면 | **iOS 26 이상** |
 | Spotify 기본 화면 | iOS 16.1 이상 |
 | Live Activity | iOS 17 이상 |
-| WireGuard / 프록시 | Spotify 9.1.90, 9.2.0 또는 9.2.2. 프록시 라우팅은 iOS 17 이상 |
+| WireGuard / 프록시 | Spotify 9.1.90, 9.2.0, 9.2.2 또는 9.2.6. 프록시 라우팅은 iOS 17 이상 |
 
 이 모드는 Spotify 내부 클래스를 후킹하는데, 이 클래스들은 버전마다 바뀝니다. 그래서 다른 버전은 빌드는
 되더라도 동작이 깨질 수 있습니다. 재설계 화면은 iOS 26부터 있는 `UIGlassEffect`를 씁니다. 그보다 낮은
@@ -149,7 +149,7 @@ Live Activity, 백그라운드 음악 햅틱, Connect 로컬 기기 검색이 �
 | Where to put the result | `artifacts` | `artifacts`, `filebin`, `both` 중 선택. filebin을 고르면 실행 요약에 filebin.net 링크가 표시되며, 며칠 동안 쓰지 않으면 삭제됩니다. |
 | Remove every app extension (PlugIns/) | 꺼짐 | IPA에서 앱 확장을 모두 제거합니다. [서명](#서명과-번들-id) 항목을 참고하세요. |
 | Include app-local WireGuard / proxy | 켜짐 | 라우팅 요구 사항은 [WireGuard](#wireguard--프록시) 항목을 참고하세요. |
-| Include Pixie native downloads | 켜짐 | 지원 대상인 9.2.0, 9.2.2 또는 9.1.90 빌드와 정확히 일치해야 합니다. |
+| Include Pixie native downloads | 켜짐 | 지원 대상인 9.2.0, 9.2.2, 9.2.6 또는 9.1.90 빌드와 정확히 일치해야 합니다. |
 | Bundle ID | `app.retrine.player` | 서명할 App ID와 같아야 하며, 앱 확장 ID도 이를 따라갑니다. Spotify의 ID를 유지하려면 `com.spotify.client`를 직접 입력합니다. [서명](#서명과-번들-id) 항목을 참고하세요. |
 | macOS runner | `macos-latest` | `macos-latest`(Apple Silicon)와 `macos-26-intel`(Intel)은 모두 Xcode 26.6을 사용합니다. 30초 안에 러너가 배정되지 않으면 같은 커밋으로 다른 러너에서 다시 시도합니다. 최대 다섯 번 전환한 뒤에는 마지막 러너를 기다립니다. |
 
@@ -241,9 +241,9 @@ Mac에서 `make install`을 실행하면 프로비저닝 프로필에 명시된 
 
 ## Pixie 네이티브 다운로드 (실험적)
 
-IPA에는 Pixie의 네이티브 다운로드 관리자가 기본으로 포함됩니다. 지원 대상인 Spotify 9.2.0, 9.2.2
+IPA에는 Pixie의 네이티브 다운로드 관리자가 기본으로 포함됩니다. 지원 대상인 Spotify 9.2.0, 9.2.2, 9.2.6
 또는 9.1.90 빌드와 정확히 일치해야 합니다. 제외하려면 `PIXIE=0`을 지정하세요(파이프라인에서는 `--no-pixie`).
-9.2.0과 9.2.2에서 다운로드, 앱 재시작 후 다운로드 유지, 삭제를 실기기에서 확인했습니다. 9.2.2에서는 앨범 다운로드, 오프라인 재생, m4a·Ogg 내보내기도 확인했습니다.
+9.2.0과 9.2.2에서 다운로드, 앱 재시작 후 다운로드 유지, 삭제를 실기기에서 확인했습니다. 9.2.2에서는 앨범 다운로드, 오프라인 재생, m4a·Ogg 내보내기도 확인했습니다. 9.2.6은 스캐너로 기계적 이식하고 정적 검사를 마쳤지만 아직 실기기에서 확인하지 않았습니다.
 장기 오프라인 라이선스 갱신은 아직 확인하지 않았습니다.
 지원 빌드와 제한 사항은 [docs/pixie.md](docs/pixie.md)(영문)를 참고하세요.
 

@@ -61,6 +61,7 @@ class Profile(Target):
     export_points: tuple
     export_windows: tuple
     export_cave_capacity: int
+    owner_descriptor_offset: int = None
     # Target provenance owns the evidence required to admit these layouts.
     @property
     def unverified_fields(self):
@@ -119,6 +120,7 @@ def load_target(path):
         jailbreak=admission["jailbreak"], export_points=points,
         export_windows=tuple((name, int(w["address"], 16), bytes.fromhex(w["bytes"])) for name, w in export["windows"].items()),
         export_cave_capacity=export["cave_stride"],
+        owner_descriptor_offset=export.get("owner_descriptor_offset"),
         **{**runtime, "objc_abi": tuple(tuple(row) for row in runtime["objc_abi"])})
 
 

@@ -16,7 +16,7 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from pixie_target import V9190, V9200, V9202
+from pixie_target import V9190, V9200, V9202, V9206
 from generate_target import generate_headers, validate_headers
 from build_retrine_9190 import prepare_foundation, verify_caves, reject_native_overlay
 from patch_native_restrictions import layout
@@ -31,11 +31,17 @@ ENTRIES = {
               0x1061407a4, 0x10774139c, 0x10503253c, 0x10774142c, 0x1059344f4),
     "9.2.2": (0x1092c36e8, 0x109ee7bcc, 0x10936b554, 0x10936b8a8,
               0x1098d054c, 0x10993139c, 0x109361888, 0x10993142c, 0x109362d60),
+    "9.2.6": (0x10732ab3c, 0x10211fb8c, 0x107fe823c, 0x107601458,
+              0x104b38340, 0x1003841c4, 0x109fc2d90, 0x100384254, 0x106053588),
 }
 # Eevee tools/port/caves_9.2.2.json: tail-padding caves, in ENTRIES order.
 CAVES_922 = (0x10d11ace0, 0x10d11ae80, 0x10d11b020, 0x10d11b1c0,
              0x10d11b360, 0x10d11b500, 0x10d11b6a0, 0x10d11b830, 0x10d11b9c0)
-DLSYM = {"9.1.90": 0x109b65b68, "9.2.0": 0x10a7bc268, "9.2.2": 0x10a868de0}
+# 9.2.6 caves from targets/spotify-9.2.6.json (port_target.py plan_caves):
+# header padding, except MediaContext in the tail.
+CAVES_926 = (0x1000042b0, 0x1000044b0, 0x1000046b0, 0x1000048b0,
+             0x100004ab0, 0x100004cb0, 0x10d5d6ae0, 0x100004eb0, 0x1000050b0)
+DLSYM = {"9.1.90": 0x109b65b68, "9.2.0": 0x10a7bc268, "9.2.2": 0x10a868de0, "9.2.6": 0x10abe6eb4}
 
 
 def branch_target(word, pc):
@@ -49,7 +55,7 @@ def branch_target(word, pc):
 
 class Foundation(unittest.TestCase):
     def test_every_export_image(self):
-        for profile in (V9190, V9200, V9202):
+        for profile in (V9190, V9200, V9202, V9206):
             with self.subTest(version=profile.version), ZipFile(ROOT.parent / f"ipa/Spotify-{profile.version}.ipa") as z:
                 raw = z.read("Payload/Spotify.app/Spotify")
                 imported, imports = patch_imports.patch(raw)
@@ -78,6 +84,7 @@ class Foundation(unittest.TestCase):
                 for index, entry in enumerate(ENTRIES[profile.version]):
                     kind = index if index < 8 else 10
                     cave = (CAVES_922[index] if profile.version == "9.2.2" else
+                            CAVES_926[index] if profile.version == "9.2.6" else
                             0x10d11f000 if profile.version == "9.2.0" and index == 1 else 0x10001e000 + kind*512)
                     displaced_length = 16 if index < 6 else 4
                     code_length = 407 if index < 6 else 395
@@ -131,7 +138,7 @@ class Foundation(unittest.TestCase):
                         self.assertTrue(all("SpotifyAudioProbe" in line for line in lines))
 
     def test_export_rejections_preserve_input(self):
-        for profile in (V9190, V9200, V9202):
+        for profile in (V9190, V9200, V9202, V9206):
             with ZipFile(ROOT.parent / f"ipa/Spotify-{profile.version}.ipa") as z:
                 raw = z.read("Payload/Spotify.app/Spotify")
             imported = patch_imports.patch(raw)[0]
@@ -172,11 +179,11 @@ class Foundation(unittest.TestCase):
     def test_concurrent_headers_and_compiled_manager_shift(self):
         with tempfile.TemporaryDirectory(prefix="pixie-targets-") as temp:
             root = Path(temp)
-            with ThreadPoolExecutor(max_workers=3) as pool:
-                jobs = [pool.submit(generate_headers, root/p.version, p) for p in (V9190, V9200, V9202)]
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                jobs = [pool.submit(generate_headers, root/p.version, p) for p in (V9190, V9200, V9202, V9206)]
                 for job in jobs:
                     job.result()
-            for profile, expected in ((V9190, "0 688 111"), (V9200, "8 696 222"), (V9202, "136 824 333")):
+            for profile, expected in ((V9190, "0 688 111"), (V9200, "8 696 222"), (V9202, "136 824 333"), (V9206, "152 840 444")):
                 folder = root/profile.version
                 validate_headers(folder, profile)
                 source = root/"read.c"
@@ -186,8 +193,8 @@ class Foundation(unittest.TestCase):
 #include <Generated/TargetProfile.h>
 int main(void) {
     unsigned char manager[900]={0};
-    int first=111,second=222,third=333,value=0;
-    memcpy(manager+688,&first,4);memcpy(manager+696,&second,4);memcpy(manager+824,&third,4);
+    int first=111,second=222,third=333,fourth=444,value=0;
+    memcpy(manager+688,&first,4);memcpy(manager+696,&second,4);memcpy(manager+824,&third,4);memcpy(manager+840,&fourth,4);
     memcpy(&value,manager+SAPProfileQuotaBlockOffset,4);
     printf("%d %d %d",SAP_TARGET_MANAGER_FIELD_SHIFT,SAPProfileQuotaBlockOffset,value);
     return 0;

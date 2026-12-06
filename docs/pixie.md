@@ -43,6 +43,17 @@ zero padding after the last `__TEXT` section. On a real device (iOS 27.2.1) a si
 and a 16-track album downloaded, stayed across a restart, played in Spotify's offline mode,
 exported as M4A and Ogg, and deleted cleanly.
 
+**9.2.6 is admitted on a mechanical port,** drafted by `NativeDownloads/tools/port_target.py`
+from the 9.2.2 target and then checked statically against the clean IPA: every site's bytes
+match, the setter loads sit 0x10 further than 9.2.2's (shift 152), the manager vtable was
+recovered from the setter's slot (69 in both builds), `layout1` was placed by its preceding
+instruction sequence (its descriptor load became a call to a stub helper; the target records
+that helper's field offset, 288, explicitly), and all caves are reachable zero padding.
+Unverified: the render callback (unset, diagnostics only) and the shared ObjC runtime layout
+beyond class/selector presence — one runtime row's class was removed in 9.2.6 entirely, and
+its hook is nil-guarded — which no device has exercised yet. Downloads on 9.2.6 should be
+treated as unproven until checked on a phone.
+
 The queue flags (online, sync level and the like) keep the unshifted base on every target.
 They read `online=0` or invalid on the phone under 9.1.90, 9.2.0 and 9.2.2 alike. Downloads
 do not depend on them, but the compatibility check behind restoring key request mode 0

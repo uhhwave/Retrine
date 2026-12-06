@@ -52,8 +52,13 @@ from patch_native_restrictions import branch, layout  # noqa: E402
 from pixie_target import load_target  # noqa: E402
 
 TEXT = b"__TEXT"
-# The quota block fields in the 9.2.0 layout, before manager_field_shift is added.
-CANONICAL_FIELDS = (0x2C0, 0x2C8, 0x2D0, 0x2D8, 0x2E0)
+# Quota-block field offsets before manager_field_shift is added: the runtime's
+# quota_block_base (0x2b0 in targets/runtime-1.2.json) plus 8,16,24,32,40. The
+# setter loads them relative to the manager, so with shift 8 (9.2.0) they sit
+# at 0x2c0..0x2e0, with 136 (9.2.2) at 0x340..0x360, with 152 (9.2.6) at
+# 0x350..0x370. (The 9.2.0 absolute offsets are base+shift already; adding the
+# source shift to them again voted one field step low: 144 instead of 152.)
+CANONICAL_FIELDS = (0x2B8, 0x2C0, 0x2C8, 0x2D0, 0x2D8)
 # Conservative reservations, larger than any emitted trampoline today. The
 # patchers still enforce the real capacity; these only keep caves from touching.
 RESERVED = {"quota": 48, "key": 256, "trace": 256}
@@ -143,6 +148,7 @@ class Resolution:
     new: Optional[int]
     status: str
     detail: str = ""
+    descriptor: Optional[int] = None
 
 
 def source_sites(profile) -> list:
@@ -321,6 +327,63 @@ def fuzzy_match(old_image: "Image", new_image: "Image", address: int,
         shown = ", ".join(f"0x{start:x}" for start in winners[:4])
         return None, best_score, f"{len(winners)} identical instruction streams ({shown})"
     return winners[0], best_score, f"{best_score} of {len(words)} instructions agree"
+
+
+def _prefix_run(old_image: "Image", new_image: "Image", address: int,
+                candidate: Optional[int], span: int = 0x300) -> int:
+    """Length of the normalized instruction run from `address` at `candidate`."""
+    if candidate is None:
+        return 0
+    body = old_image.read(address, span)
+    fresh = new_image.read(candidate, span)
+    if body is None or fresh is None:
+        return 0
+    run = 0
+    for new_word, old_word in zip(
+            _normalize(_np.frombuffer(fresh, dtype="<u4")),
+            _normalize(_np.frombuffer(body, dtype="<u4"))):
+        if new_word != old_word:
+            break
+        run += 1
+    return run
+
+
+def prefix_match(old_image: "Image", new_image: "Image", address: int,
+                 span: int = 0x300, widths=(24, 16, 12, 8)) -> tuple:
+    """Find a site by a long normalized run starting exactly at the site.
+
+    Block reordering can move a function's body away from its entry block, so
+    whole-span exact and fuzzy scores fail even when the entry instructions
+    are unchanged (Spotify 9.2.6 CacheCipher: the entry block is identical
+    except branch targets, the body blocks moved; its Success callback kept
+    only its first 16 instructions). Search for the site's first instructions
+    as one normalized pattern, largest width first; only a unique hit at some
+    width is accepted, and the agreeing run is measured before reporting it.
+    """
+    if _np is None:
+        return None, 0, "numpy is not installed"
+    body = old_image.read(address, span)
+    if body is None:
+        return None, 0, "old function is not file-backed"
+    words = _np.frombuffer(body, dtype="<u4")
+    counts = []
+    for width in widths:
+        if len(words) < width:
+            continue
+        pattern = _normalize(words[:width]).tobytes()
+        hits = []
+        for vm, stream in _normalized_segments(new_image):
+            cursor = stream.find(pattern)
+            while cursor >= 0:
+                if cursor % 4 == 0:
+                    hits.append(vm + cursor)
+                cursor = stream.find(pattern, cursor + 4)
+        counts.append(len(hits))
+        if len(hits) == 1:
+            run = _prefix_run(old_image, new_image, address, hits[0], span)
+            return hits[0], run, f"first {run} instructions agree (normalized)"
+    detail = ", ".join(f"width {width}: {count}" for width, count in zip(widths, counts))
+    return None, max(counts, default=0), f"no unique prefix ({detail})"
 
 
 def chained_address(value: int, base: int, image: "Image"):
@@ -506,6 +569,17 @@ def _match_site(task):
     candidate, score, detail = function_match(old_image, new_image, address)
     if candidate is None:
         candidate, score, detail = fuzzy_match(old_image, new_image, address)
+    if candidate is not None and candidate < base:
+        candidate = None
+    # A long normalized run starting at the site beats chunk voting at a
+    # shifted alignment (which can land mid-function in a generic lookalike).
+    prefix_candidate, prefix_run, prefix_detail = prefix_match(old_image, new_image, address)
+    if prefix_candidate is not None and prefix_candidate >= base:
+        run = _prefix_run(old_image, new_image, address, candidate)
+        if candidate is None or prefix_run > run:
+            if candidate is not None:
+                prefix_detail += f" (preferred over match at 0x{candidate:x})"
+            candidate, score, detail = prefix_candidate, prefix_run, prefix_detail
     return key, candidate if candidate is not None and candidate >= base else None, score, detail
 
 
@@ -577,35 +651,151 @@ def vtable_from_cluster(image: "Image", setter: int, minimum: int = 4) -> tuple:
     return address, f"{count} consecutive code pointers near the setter"
 
 
-def find_ldr_window(image: "Image", masked_word: int, mask: int, anchor: Optional[int],
-                    length: int = 24) -> tuple:
-    """Find code whose second word loads a given immediate displacement.
+def vtable_from_setter_slot(old_image: "Image", image: "Image", old_vtable: int,
+                            old_setter: int, new_setter: int, limit: int = 512) -> tuple:
+    """Locate the manager vtable through the quota setter's slot.
 
-    `layout1` supplies the owner descriptor offset. When its whole instruction
-    sequence was rewritten, look for the load itself and take the new window
-    from this build so the generator decodes this build's offset.
+    The setter is one of the manager's virtual methods: in the old build its
+    address appears exactly once in the data segments, in the old vtable.
+    The same slot index in the new vtable is therefore its new pointer site
+    minus index*8. Accept only a candidate whose slots all decode into the
+    new executable; a wrong candidate fails closed like an unset vtable.
+    """
+    old_base = next((vm for name, vm, _, _, _, _ in old_image.segments if name == TEXT), 0x100000000)
+    slot = None
+    for index in range(limit):
+        raw = old_image.read(old_vtable + index * 8, 8)
+        if raw is None:
+            break
+        if chained_address(struct.unpack("<Q", raw)[0], old_base, old_image) == old_setter:
+            slot = index
+            break
+    if slot is None:
+        return None, "setter is not among the old vtable's first slots"
+    base = next((vm for name, vm, _, _, _, _ in image.segments if name == TEXT), 0x100000000)
+    good = []
+    for site in pointer_sites(image, new_setter):
+        candidate = site - slot * 8
+        if candidate % 8:
+            continue
+        decoded = 0
+        for index in range(max(slot + 16, 80)):
+            raw = image.read(candidate + index * 8, 8)
+            if raw is None:
+                break
+            target = chained_address(struct.unpack("<Q", raw)[0], base, image)
+            if target is None or not image.executable_range(target):
+                break
+            decoded += 1
+        else:
+            good.append(candidate)
+            continue
+        if decoded == max(slot + 16, 80):
+            good.append(candidate)
+    if len(good) == 1:
+        return good[0], f"setter is slot {slot}; its pointer site gives the vtable"
+    return None, f"setter slot {slot} gave {len(good)} plausible vtables"
+
+
+def _descriptor_from_window(image: "Image", address: int, words) -> Optional[int]:
+    """Owner descriptor offset from a `layout1` window's second instruction.
+
+    Usually it is the load itself (`ldr x8,[x19,#imm]`). Spotify 9.2.6 calls
+    a stub helper instead; follow that BL (bounded) to the same load there.
+    """
+    if len(words) < 2:
+        return None
+    word = words[1]
+    if word & 0xFFC003FF == 0xF9400268:
+        return ((word >> 10) & 4095) * 8
+    if word >> 26 == 0b100101:  # BL helper
+        delta = word & 0x3FFFFFF
+        if delta & (1 << 25):
+            delta -= 1 << 26
+        target = address + 4 + delta * 4
+        for offset in range(0, 32, 4):
+            raw = image.read(target + offset, 4)
+            if raw is None:
+                return None
+            helper = struct.unpack("<I", raw)[0]
+            if helper & 0xFFC003FF == 0xF9400268:
+                return ((helper >> 10) & 4095) * 8
+            if helper == 0xD65F03C0:  # ret: helper ended without the load
+                return None
+    return None
+
+
+def find_ldr_window(image: "Image", old_before: Optional[bytes], old_code: bytes,
+                    anchor: Optional[int]) -> tuple:
+    """Find a rewritten `layout1` window by shape, then by its context.
+
+    `layout1` supplies the owner descriptor offset in its second load. When
+    its whole instruction sequence was rewritten, match the normalized shape
+    of the entire window (memory displacements blanked) over the whole image
+    and take the hit nearest the anchor site, so the generator decodes this
+    build's descriptor. The search is not capped: an early-exit cap fills the
+    pool with low addresses in file order and picks an arbitrary load.
+
+    If no whole-window shape survives (9.2.6 replaced the descriptor load
+    with a call), fall back to the distinctive instructions immediately
+    before the window (`old_before`): a unique context hit whose following
+    window still matches word for word, except the replaced load and any
+    ADD/SUB immediates, places it. Zero hits means manual, never a guess.
+    Returns (address, detail, descriptor-or-None).
     """
     if _np is None:
-        return None, "numpy is needed for semantic window lookup"
+        return None, "numpy is needed for semantic window lookup", None
+    pattern = _normalize(_np.frombuffer(old_code, dtype="<u4")).tobytes()
     candidates = []
-    for _, vm, _, fileoff, filesize, protection in image.segments:
-        if not filesize or protection & 5 != 5 or filesize % 4:
-            continue
-        words = _np.frombuffer(image.raw[fileoff:fileoff + filesize], dtype="<u4")
-        is_ldr = (words & _np.uint32(mask)) == _np.uint32(masked_word)
-        for index in _np.nonzero(is_ldr)[0]:
-            index = int(index)
-            if index and index * 4 + length <= filesize:
-                candidates.append(vm + (index - 1) * 4)
-            if len(candidates) >= 4096:
-                break
-        if len(candidates) >= 4096:
-            break
-    if not candidates:
-        return None, f"no matching load in the new executable"
+    for vm, stream in _normalized_segments(image):
+        cursor = stream.find(pattern)
+        while cursor >= 0:
+            if cursor % 4 == 0:
+                candidates.append(vm + cursor)
+            cursor = stream.find(pattern, cursor + 4)
+    if candidates:
+        if anchor is not None:
+            candidates.sort(key=lambda address: abs(address - anchor))
+        chosen = candidates[0]
+        raw = image.read(chosen, len(old_code))
+        words = ([struct.unpack_from("<I", raw, i * 4)[0] for i in range(len(raw) // 4)]
+                 if raw else [])
+        descriptor = _descriptor_from_window(image, chosen, words)
+        return chosen, (f"{len(candidates)} shape matches, chose 0x{chosen:x} "
+                        f"(descriptor {descriptor})"), descriptor
+    if not old_before:
+        return None, "no normalized-shape match in the new executable", None
+    # The window may have been rewritten around the descriptor load (9.2.6:
+    # load became a call to a helper that still loads the descriptor, and
+    # the following load moved into that helper), so same-index comparison
+    # fails. Accept a context hit when its first word still matches, the
+    # descriptor can still be extracted, and the window's last instruction
+    # (the virtual call) is still present somewhere in the window.
+    before_pattern = _normalize(_np.frombuffer(old_before, dtype="<u4")).tobytes()
+    wanted = _normalize(_np.frombuffer(old_code, dtype="<u4"))
+    accepted = []
+    for vm, stream in _normalized_segments(image):
+        cursor = stream.find(before_pattern)
+        while cursor >= 0:
+            if cursor % 4 == 0:
+                candidate = vm + cursor + len(old_before)
+                raw = image.read(candidate, len(old_code))
+                if raw is not None:
+                    words = [struct.unpack_from("<I", raw, i * 4)[0]
+                             for i in range(len(raw) // 4)]
+                    first = int(_normalize(_np.frombuffer(raw[:4], dtype="<u4"))[0])
+                    descriptor = _descriptor_from_window(image, candidate, words)
+                    if (first == int(wanted[0]) and descriptor is not None
+                            and int(wanted[-1]) in words):
+                        accepted.append((candidate, descriptor))
+            cursor = stream.find(before_pattern, cursor + 4)
+    if not accepted:
+        return None, "no normalized-shape or context match in the new executable", None
     if anchor is not None:
-        candidates.sort(key=lambda address: abs(address - anchor))
-    return candidates[0], f"{len(candidates)} loads, chose 0x{candidates[0]:x}"
+        accepted.sort(key=lambda item: abs(item[0] - anchor))
+    chosen, descriptor = accepted[0]
+    return chosen, (f"context match ({len(accepted)} candidates), chose 0x{chosen:x} "
+                    f"(descriptor {descriptor})"), descriptor
 
 
 def find_semantic_window(image: "Image", old_code: bytes, anchor: Optional[int]) -> tuple:
@@ -695,7 +885,14 @@ def resolve(image: Image, profile, old_image: "Image" = None, jobs: int = 1,
     vtable = results.get("native.manager_vtable")
     setter = results.get("native.setter")
     if vtable is not None and vtable.new is None and setter is not None and setter.new is not None:
-        candidate, detail = vtable_from_cluster(image, setter.new)
+        candidate, detail = (None, "")
+        if old_image is not None:
+            candidate, detail = vtable_from_setter_slot(
+                old_image, image, profile.vtable, profile.setter, setter.new)
+        if candidate is None:
+            cluster, cluster_detail = vtable_from_cluster(image, setter.new)
+            candidate = cluster
+            detail = (detail + "; " + cluster_detail).strip("; ")
         if candidate is not None:
             vtable.new, vtable.status, vtable.detail = candidate, "vtable", detail
         else:
@@ -704,10 +901,18 @@ def resolve(image: Image, profile, old_image: "Image" = None, jobs: int = 1,
     layout1 = results.get("export.windows.layout1")
     if layout1 is not None and layout1.new is None:
         window = results.get("native.window")
-        candidate, detail = find_ldr_window(image, 0xF9400268, 0xFFC003FF,
-                                            window.new if window else None)
+        old_code = (old_image.read(layout1.site.old, len(layout1.site.signature or b""))
+                    if old_image is not None else None)
+        old_before = (old_image.read(layout1.site.old - 16, 16)
+                      if old_image is not None else None)
+        if old_code:
+            candidate, detail, descriptor = find_ldr_window(
+                image, old_before, old_code, window.new if window else None)
+        else:
+            candidate, detail, descriptor = None, "no older image for the semantic lookup", None
         if candidate is not None:
             layout1.new, layout1.status, layout1.detail = candidate, "semantic", detail
+            layout1.descriptor = descriptor
         else:
             layout1.detail += f"; {detail}"
 
@@ -738,6 +943,36 @@ def resolve(image: Image, profile, old_image: "Image" = None, jobs: int = 1,
         elif len(proposed) > 1:
             shown = ", ".join(f"0x{address:x}" for address in sorted(proposed))
             result.detail += f"; anchored candidates: {shown}"
+
+    # Same-function neighbours keep their old spacing in a moved copy (the
+    # unseal guard sits exactly 8 bytes before its point in every proven
+    # target). When the nearest neighbour expects a site whose bytes still
+    # match this site's signature, trust the neighbour over a weak
+    # function match; otherwise record the changed delta for the reviewer.
+    for result in results.values():
+        if result.new is None or result.site.original is None:
+            continue
+        neighbours = []
+        for other in results.values():
+            if other is result or other.new is None:
+                continue
+            delta = result.site.old - other.site.old
+            if delta and abs(delta) <= 0x1000:
+                neighbours.append((abs(delta), delta, other))
+        if not neighbours:
+            continue
+        _, delta, other = min(neighbours)
+        expected = other.new + delta
+        if expected == result.new:
+            continue
+        if abs(delta) <= 0x100 and image.read(expected, len(result.site.original)) == result.site.original:
+            result.detail += (f"; placed by {other.site.key} at old delta {delta:+#x} "
+                              f"(own placement at 0x{result.new:x} disagreed)")
+            result.new = expected
+            result.status = "anchored"
+        else:
+            result.detail += (f"; neighbour {other.site.key} was {delta:+#x} away in the "
+                              f"old build, now expects 0x{expected:x}")
 
     # Short guards can be unique and still wrong once a function is rewritten.
     # When a nearby matched site disagrees with the direct hit, say so in the
@@ -1019,6 +1254,10 @@ def build_draft(source_json: dict, profile, results: dict, caves: dict, image: I
             if value is not None:
                 entry["bytes"] = value.hex()
 
+    layout1 = results.get("export.windows.layout1")
+    if layout1 is not None and getattr(layout1, "descriptor", None) is not None:
+        export["owner_descriptor_offset"] = layout1.descriptor
+
     # The source's runtime evidence belongs to the old build; do not carry its
     # claims forward. Keep only the schema's authorship/license fields.
     source_provenance = source_json.get("provenance", {})
@@ -1044,8 +1283,44 @@ def build_draft(source_json: dict, profile, results: dict, caves: dict, image: I
     return draft
 
 
+def pc_relative(word: int) -> bool:
+    """True for instructions whose meaning depends on their own address."""
+    return ((word & 0x7C000000) == 0x14000000       # B, BL
+            or (word & 0xFF000010) == 0x54000000    # B.cond
+            or (word & 0x7E000000) == 0x34000000    # CBZ, CBNZ
+            or (word & 0x7E000000) == 0x36000000    # TBZ, TBNZ
+            or (word & 0x1F000000) == 0x10000000    # ADR, ADRP
+            or (word & 0x3B000000) == 0x18000000)   # LDR (literal)
+
+
+def replay_unsafe(image, results) -> list:
+    """Sites whose displaced instructions cannot be replayed verbatim at a cave.
+
+    The export and trace patchers replay the displaced entry instructions at
+    the cave address; a PC-relative instruction there branches to the wrong
+    place. The scanner must say so instead of drafting a crashing patch.
+    """
+    unsafe = []
+    if image is None:
+        return unsafe
+    for result in results.values():
+        if result.new is None or result.site.original is None:
+            continue
+        if not (result.site.key.startswith("export.") and ".windows." not in result.site.key
+                or result.site.key.startswith("trace.")):
+            continue
+        code = image.read(result.new, len(result.site.original))
+        if code is None:
+            continue
+        if any(pc_relative(struct.unpack_from("<I", code, offset)[0])
+               for offset in range(0, len(code) - 3, 4)):
+            unsafe.append(result.site.key)
+    return unsafe
+
+
 def report_text(source_json: dict, version: str, build: str, main_uuid: bytes, shared_uuid: bytes,
-                results: dict, caves: dict, shift, shift_votes, observed, output: Path) -> str:
+                results: dict, caves: dict, shift, shift_votes, observed, output: Path,
+                image=None, shared_raw=None) -> str:
     def status_rank(status):
         return {"matched": 0, "binding": 1, "function": 2, "vtable": 3, "semantic": 4,
                 "anchored": 5, "paired": 6, "derived": 7, "manual": 8,
@@ -1102,6 +1377,27 @@ def report_text(source_json: dict, version: str, build: str, main_uuid: bytes, s
                      "offline manager's first virtual method (class dump or debugger).")
         lines.append("  - `render_callback`: read it from the diagnostics/source graph proof, "
                      "or leave the diagnostics gate closed.")
+    unsafe = replay_unsafe(image, results)
+    if unsafe:
+        lines.append("- Replay-unsafe displaced instructions (the patchers replay them verbatim "
+                     "at the cave, so a PC-relative instruction would branch to the wrong place): "
+                     + ", ".join(f"`{key}`" for key in unsafe) + ".")
+    if image is not None:
+        try:
+            runtime = json.loads((ROOT / "targets" / source_json.get("runtime", "runtime-1.2.json")).read_text())
+        except (OSError, ValueError):
+            runtime = {}
+        absent = []
+        for cls, selector, *_ in runtime.get("objc_abi", []):
+            in_main = cls.encode() in image.raw or selector.encode() in image.raw
+            in_shared = (shared_raw is not None
+                         and (cls.encode() in shared_raw or selector.encode() in shared_raw))
+            if not in_main and not in_shared:
+                absent.append(f"{cls}.{selector}")
+        if absent:
+            where = "both executables" if shared_raw is not None else "the main executable (shared image not checked)"
+            lines.append(f"- Runtime ABI strings absent from {where}: "
+                         + ", ".join(f"`{key}`" for key in absent) + ".")
     lines.append("- `provider_context_register`: confirm from the provider prologue (was "
                  f"`{source_json.get('native', {}).get('provider_context_register')}`).")
     lines.append("- `targets/runtime-*.json`: the ObjC method ABI is not verified by this tool. "
@@ -1111,7 +1407,7 @@ def report_text(source_json: dict, version: str, build: str, main_uuid: bytes, s
                  "that part still needs a person.")
     lines.append("- Device: downloads, restart persistence, offline playback and deletion.")
     lines += ["", "## Next steps", "",
-              "1. Review every `anchored`, `paired` and `manual` row above.",
+              "1. Review every `anchored`, `paired`, `semantic` and `manual` row above.",
               "2. Register the draft: `load_target(ROOT / \"targets/spotify-%s.json\")` and add it to `TARGETS`." % version,
               "3. Add the version to `tests/target_foundation.py`, `tests/profiles.py` and "
               "`tests/profile_runtime.py`.",
@@ -1123,7 +1419,8 @@ def report_text(source_json: dict, version: str, build: str, main_uuid: bytes, s
 def draft_target(source_path: Path, raw: bytes, shared_uuid: bytes, version: str, build: str,
                  allow_incomplete: bool = False, output: Optional[Path] = None,
                  old_raw: Optional[bytes] = None, jobs: int = 1,
-                 old_path: Optional[Path] = None, new_path: Optional[Path] = None):
+                 old_path: Optional[Path] = None, new_path: Optional[Path] = None,
+                 shared_raw: Optional[bytes] = None):
     """Scan one executable and return (draft, report, results, caves, shift)."""
     profile = load_target(source_path)
     if not hasattr(profile, "setter"):
@@ -1154,7 +1451,7 @@ def draft_target(source_path: Path, raw: bytes, shared_uuid: bytes, version: str
                         image.uuid, shared_uuid, shift)
     report = report_text(source_json, version, build, image.uuid, shared_uuid, results,
                          caves, shift, votes, observed,
-                         output or (ROOT / "targets" / f"spotify-{version}.json"))
+                         output or (ROOT / "targets" / f"spotify-{version}.json"), image, shared_raw)
     return draft, report, results, caves, shift
 
 
@@ -1210,7 +1507,8 @@ def main(argv=None) -> int:
 
     draft, report, results, caves, shift = draft_target(
         source, main_image.raw, shared_image.uuid, version, build,
-        args.allow_incomplete, out, old_raw, args.jobs, args.from_ipa, args.ipa)
+        args.allow_incomplete, out, old_raw, args.jobs, args.from_ipa, args.ipa,
+        shared_image.raw)
 
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(draft, indent=2) + "\n")

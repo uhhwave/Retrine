@@ -16,9 +16,9 @@
       "tool": "NativeDownloads/tools/port_target.py",
       "source_target": "eevee-spotify-9.2.2-pixie-1.4",
       "source_version": "9.2.2",
-      "manager_field_shift": 144,
+      "manager_field_shift": 152,
       "verified_on_device": false,
-      "notes": "Signatures located by byte scan and by offset from a matched site; the C++ vtable, render callback and runtime ABI were not derived."
+      "notes": "Signatures located by byte scan, function/prefix matching and neighbour offsets with tools/port_target.py; the manager vtable was derived from the quota setter slot (slot 69 in both builds), and layout1 by its preceding context sequence (its descriptor load became a call to a stub helper in 9.2.6; owner_descriptor_offset is that helper load's field, 288). render_callback is unset, so source-graph diagnostics stay unavailable. Runtime ABI was not verified by the scanner; one runtime-1.2 row (SPTFreeTierOfflineStatusUpdatingContentOperation.offlineSyncStatusForURL:) is absent from 9.2.6 entirely, and its hook is nil-guarded, so it is simply not installed."
     }
   },
   "runtime": "runtime-1.2.json",
@@ -27,13 +27,13 @@
     "reservation_counters_verified": true,
     "runtime_layout_verified": true,
     "jailbreak": false,
-    "reason": "Mechanically ported from 9.2.2 with tools/port_target.py using both IPAs; every site and guard was read from the clean 9.2.6 binary. Not yet proven on a device: manager_vtable and render_callback are unset, so source-graph diagnostics and the direct quota read stay unavailable."
+    "reason": "Mechanically ported from 9.2.2 with tools/port_target.py using both IPAs; every site was re-read from the clean 9.2.6 binary (setter loads +0x10 over 9.2.2 give shift 152; vtable via setter slot 69; layout1 descriptor via its BL helper stub). Not yet proven on a device. Unverified: render_callback (unset, so source-graph diagnostics stay unavailable) and the runtime ObjC ABI beyond class/selector presence."
   },
   "native": {
     "setter": "0x109de6074",
     "setter_cave": "0x10d5d69b0",
     "setter_original": "e6031eaae39f3494fe0306aafd7b11a9",
-    "manager_vtable": "0x0",
+    "manager_vtable": "0x10deacc48",
     "window": "0x104b384d0",
     "call_site": "0x104b384dc",
     "window_original": "e4e30191e5c30091e00317aa2200805220013fd6",
@@ -45,7 +45,7 @@
     "dlsym_stub": "0x10abe6eb4",
     "dlsym_stub_head": "b0a20190108e46f900021fd6",
     "render_callback": "0x0",
-    "manager_field_shift": 144,
+    "manager_field_shift": 152,
     "provider_context_register": 28
   },
   "trace_points": [
@@ -58,86 +58,86 @@
     },
     {
       "name": "Success",
-      "address": "0x1046302e8",
+      "address": "0x1008b59e4",
       "cave": "0x1000041b0",
-      "original": "880805f0015944f9e00313aa06dd9695",
+      "original": "ff4301d1f44f03a9fd7b04a9fd030191",
       "kind": 1
     },
     {
       "name": "Failure",
-      "address": "0x104630370",
-      "cave": "0x1000042b0",
-      "original": "a82105f0142541f9c002148be1230091",
+      "address": "0x1088dd694",
+      "cave": "0x10d5d69e0",
+      "original": "ff4301d1f44f03a9fd7b04a9fd030191",
       "kind": 2
     }
   ],
   "export": {
-    "cave_base": "0x1000043b0",
+    "cave_base": "0x1000042b0",
     "cave_stride": 512,
     "points": {
       "CacheKey": {
         "address": "0x10732ab3c",
         "original": "ff0301d1fd7b03a9fdc30091e20308aa",
         "kind": 0,
-        "cave": "0x1000043b0"
+        "cave": "0x1000042b0"
       },
       "StreamKey": {
         "address": "0x10211fb8c",
         "original": "ff0302d1f65705a9f44f06a9fd7b07a9",
         "kind": 1,
-        "cave": "0x1000045b0"
+        "cave": "0x1000044b0"
       },
       "CacheCipher": {
-        "address": "0x108ebf24c",
-        "original": "f0ffff1720008052f50313aafd7b45a9",
+        "address": "0x107fe823c",
+        "original": "f657bda9f44f01a9fd7b02a9fd830091",
         "kind": 2,
-        "cave": "0x10d5d69e0"
+        "cave": "0x1000046b0"
       },
       "CacheCipherApple": {
         "address": "0x107601458",
         "original": "fa67bba9f85f01a9f65702a9f44f03a9",
         "kind": 3,
-        "cave": "0x1000047b0"
+        "cave": "0x1000048b0"
       },
       "MediaKeyPath": {
-        "address": "0x104b38344",
-        "original": "fc6f0fa9fa6710a9f85f11a9f65712a9",
+        "address": "0x104b38340",
+        "original": "ff4305d1fc6f0fa9fa6710a9f85f11a9",
         "kind": 4,
-        "cave": "0x1000049b0"
+        "cave": "0x100004ab0"
       },
       "MediaKeyBlob": {
         "address": "0x1003841c4",
         "original": "f657bda9f44f01a9fd7b02a9fd830091",
         "kind": 5,
-        "cave": "0x100004bb0"
+        "cave": "0x100004cb0"
       },
       "MediaContext": {
         "address": "0x109fc2d90",
         "original": "a15e4039",
         "kind": 6,
-        "cave": "0x10d5d6be0"
+        "cave": "0x10d5d6ae0"
       },
       "MediaRecord": {
         "address": "0x100384254",
         "original": "fd7b42a9",
         "kind": 7,
-        "cave": "0x100004db0"
+        "cave": "0x100004eb0"
       },
       "UnsealedMediaKey": {
-        "address": "0x10a0149a0",
-        "original": "fd7b03a9",
+        "address": "0x106053588",
+        "original": "e003803d",
         "kind": 10,
-        "cave": "0x10d5d6de0"
+        "cave": "0x1000050b0"
       }
     },
     "windows": {
       "layout0": {
-        "address": "0x1046302f8",
-        "bytes": "40010036e00313aadc1d9895fd031daa5edd9695f40300aae00313aa39e19695d4faffb503000014"
+        "address": "0x1008b59f4",
+        "bytes": "130040f92000c03de003803d20c0c03ce0c3803c688640f8000540f9ff2300b9e1030091b5bceb95"
       },
       "layout1": {
-        "address": "0x100a8e5a4",
-        "bytes": "5e7bca95680e40f9e10313aa00013fd6f30300aaf80301aa"
+        "address": "0x1083a4d10",
+        "bytes": "600e40f9e5979d94290940f90211009120013fd6db979d94"
       },
       "layout2": {
         "address": "0x10ab873cc",
@@ -160,17 +160,18 @@
         "bytes": "000540f9080040f9081540f921510091e20313aa00013fd6"
       },
       "share_wrapper_guard": {
-        "address": "0x107f94190",
-        "bytes": "ffc306d1fc6f16a9f85f17a9f65718a9f44f19a9"
+        "address": "0x1013e0318",
+        "bytes": "e00314aad333a595010080d2f40318aa34955595"
       },
       "share_constructor_guard": {
-        "address": "0x107f722e4",
-        "bytes": "e00314aae20313aae30316aa1f4ab294"
+        "address": "0x101344348",
+        "bytes": "e00314aae20313aae30316aa8171a795"
       },
       "cache_key_body": {
         "address": "0x10732ab4c",
         "bytes": "08c842b9e81300b908e00a910001c03de003803d2000c03de043813c"
       }
-    }
+    },
+    "owner_descriptor_offset": 288
   }
 }

@@ -84,10 +84,15 @@ def layout_headers(profile):
                   f"#define {name}FrameOffset UINT64_C(0x{address-profile.preferred+len(code):x})\n"
                   f"static const uint8_t {name}Guard[]={{{values(code)}}};\n")
     word = lambda code, i: struct.unpack_from("<I", code, i*4)[0]
-    owner_load = word(windows["layout1"][1], 1)
-    if owner_load & 0xffc003ff != 0xf9400268:
-        raise ValueError("Unexpected owner descriptor load")
-    descriptor = ((owner_load >> 10) & 4095)*8
+    if getattr(profile, "owner_descriptor_offset", None) is not None:
+        # The descriptor load was rewritten (e.g. Spotify 9.2.6 calls a stub
+        # helper); the target records the offset it finally loads from.
+        descriptor = profile.owner_descriptor_offset
+    else:
+        owner_load = word(windows["layout1"][1], 1)
+        if owner_load & 0xffc003ff != 0xf9400268:
+            raise ValueError("Unexpected owner descriptor load")
+        descriptor = ((owner_load >> 10) & 4095)*8
     body_address, body = windows["cache_key_body"]
     first = word(body, 0)
     if first & 0xffc003ff == 0x3dc00000:

@@ -32,7 +32,7 @@ SCRIPTED = {
         "patch_goldens", "golden_mutation", "profiles", "target_foundation",
         "packaging_admission", "track_api_binary", "profile_runtime",
         "runtime_effects", "native_admission", "package_publication",
-        "port_target")},
+        "port_target", "target_static")},
     "native_share_defaults": ("export", ROOT/"tests/native_share_notifications.py"),
     "offline_delegate_admission": ("admission", ROOT/"tests/offline_delegate_admission.py"),
 }
