@@ -41,7 +41,7 @@
     "provider_head": "ff0306d1fc6f12a9fa6713a9f85f14a9f65715a9f44f16a9fd7b17a9fdc30591f50305aaf40300aafc0308aa08404239",
     "mapping": "0x105f00394",
     "mapping_original": "f60301aa5f080071480080520815881a5f00",
-    "selector_cave": "0x100003fb0",
+    "selector_cave": "0x100004000",
     "dlsym_stub": "0x10abe6eb4",
     "dlsym_stub_head": "b0a20190108e46f900021fd6",
     "render_callback": "0x0",
@@ -52,14 +52,14 @@
     {
       "name": "Request",
       "address": "0x104b384dc",
-      "cave": "0x1000040b0",
+      "cave": "0x100004100",
       "original": "22008052",
       "kind": 0
     },
     {
       "name": "Success",
       "address": "0x1008b59e4",
-      "cave": "0x1000041b0",
+      "cave": "0x100004200",
       "original": "ff4301d1f44f03a9fd7b04a9fd030191",
       "kind": 1
     },
@@ -72,44 +72,44 @@
     }
   ],
   "export": {
-    "cave_base": "0x1000042b0",
+    "cave_base": "0x100004300",
     "cave_stride": 512,
     "points": {
       "CacheKey": {
         "address": "0x10732ab3c",
         "original": "ff0301d1fd7b03a9fdc30091e20308aa",
         "kind": 0,
-        "cave": "0x1000042b0"
+        "cave": "0x100004300"
       },
       "StreamKey": {
         "address": "0x10211fb8c",
         "original": "ff0302d1f65705a9f44f06a9fd7b07a9",
         "kind": 1,
-        "cave": "0x1000044b0"
+        "cave": "0x100004500"
       },
       "CacheCipher": {
         "address": "0x107fe823c",
         "original": "f657bda9f44f01a9fd7b02a9fd830091",
         "kind": 2,
-        "cave": "0x1000046b0"
+        "cave": "0x100004700"
       },
       "CacheCipherApple": {
         "address": "0x107601458",
         "original": "fa67bba9f85f01a9f65702a9f44f03a9",
         "kind": 3,
-        "cave": "0x1000048b0"
+        "cave": "0x100004900"
       },
       "MediaKeyPath": {
         "address": "0x104b38340",
         "original": "ff4305d1fc6f0fa9fa6710a9f85f11a9",
         "kind": 4,
-        "cave": "0x100004ab0"
+        "cave": "0x100004b00"
       },
       "MediaKeyBlob": {
         "address": "0x1003841c4",
         "original": "f657bda9f44f01a9fd7b02a9fd830091",
         "kind": 5,
-        "cave": "0x100004cb0"
+        "cave": "0x100004d00"
       },
       "MediaContext": {
         "address": "0x109fc2d90",
@@ -121,13 +121,13 @@
         "address": "0x100384254",
         "original": "fd7b42a9",
         "kind": 7,
-        "cave": "0x100004eb0"
+        "cave": "0x100004f00"
       },
       "UnsealedMediaKey": {
         "address": "0x106053588",
         "original": "e003803d",
         "kind": 10,
-        "cave": "0x1000050b0"
+        "cave": "0x100005100"
       }
     },
     "windows": {

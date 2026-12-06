@@ -23,6 +23,9 @@ sys.path.insert(0, str(ROOT / "tools"))
 from pixie_target import TARGETS, select_profile  # noqa: E402
 from port_target import Image, field_shift_hint  # noqa: E402
 from generate_target import layout_headers  # noqa: E402
+from patch_imports import patch as patch_imports  # noqa: E402
+from patch_native_restrictions import layout  # noqa: E402
+from patch_layout import text_tail_padding  # noqa: E402
 
 BASE = 0x100000000
 SHARED = "Payload/Spotify.app/Frameworks/SpotifyShared.framework/SpotifyShared"
@@ -104,6 +107,12 @@ class StaticTarget(unittest.TestCase):
                           for name, address, cave, displaced, kind in profile.trace_points]
                 caves += [(address, cave, 407 if len(displaced) > 4 else 395, f"export.{name}")
                           for name, address, cave, displaced, _k in profile.export_points]
+                # Cave bounds are judged against the post-injection layout:
+                # audio-import injection grows the load commands into the
+                # header padding (validate_allocations in the packager).
+                imported, _report = patch_imports(image.raw)
+                head_end, first_section, _segments, _uuid = layout(imported)
+                tail_start, tail_end = text_tail_padding(image.raw)
                 intervals = []
                 for site, cave, size, label in caves:
                     with self.subTest(cave=label):
@@ -113,6 +122,11 @@ class StaticTarget(unittest.TestCase):
                         data = image.read(cave, size)
                         self.assertIsNotNone(data)
                         self.assertFalse(any(data), f"{label} cave is not zero padding")
+                        start = cave - BASE
+                        self.assertTrue(
+                            head_end <= start and start + size <= first_section
+                            or tail_start <= start and start + size <= tail_end,
+                            f"{label} cave outside post-injection padding")
                         intervals.append((cave, cave + size, label))
                 intervals.sort()
                 for (start, stop, label), (next_start, _ns, _nl) in zip(intervals, intervals[1:]):

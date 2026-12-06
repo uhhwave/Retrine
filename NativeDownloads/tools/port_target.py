@@ -1076,7 +1076,18 @@ def field_shift_hint(image: Image, setter: int, source_shift: int) -> tuple:
 
 
 def _regions(image: Image) -> list:
-    commands_end, first_section, _, _ = layout(image.raw)
+    # Header padding starts after the load commands as the packager leaves
+    # them: audio-import injection appends commands and grows that area
+    # (0x48 bytes on 9.2.6, which ate the first planned header cave at the
+    # clean binary's commands_end). Plan against the injected layout.
+    try:
+        from patch_imports import patch as _patch_imports
+        imported, _report = _patch_imports(image.raw)
+        commands_end, first_section, _, _ = layout(imported)
+    except ValueError:
+        # No chained fixups to inject into (synthetic images): the clean
+        # layout is the only header bound available.
+        commands_end, first_section, _, _ = layout(image.raw)
     text = next(segment for segment in image.segments if segment[0] == TEXT)
     _, vm, _, fileoff, filesize, protection = text
     if protection & 5 != 5:
