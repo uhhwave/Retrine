@@ -1,0 +1,49 @@
+name: Mac checks
+
+# This fork never dispatches the upstream private Retrine-CI checks (see
+# private-checks.yml, gated to oneulddu/Retrine), so the Mac-side Pixie
+# suites run directly on GitHub-hosted macOS runners here instead.
+# Only IPA-free suites run: profiles.py, target_foundation.py,
+# patch_goldens.py, packaging_admission.py, track_api_binary.py,
+# key_mode_runtime.py and native_trace_patch.py need decrypted Spotify
+# IPAs in ipa/, which CI does not have.
+on:
+  workflow_dispatch:
+  push:
+    paths: ['NativeDownloads/**', '.github/workflows/mac-checks.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  mac-checks:
+    name: Mac checks
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Compile Pixie tools and tests
+        run: |
+          python3 -B -m py_compile \
+            NativeDownloads/tools/*.py \
+            NativeDownloads/tests/*.py
+      - name: Scanner synthetic suite
+        run: python3 -B NativeDownloads/tests/port_target.py
+      - name: Static target verification
+        run: python3 -B NativeDownloads/tests/target_static.py
+      - name: Golden mutation
+        run: python3 -B NativeDownloads/tests/golden_mutation.py
+      - name: Profile runtime admission
+        run: python3 -B NativeDownloads/tests/profile_runtime.py
+      - name: Runtime effects
+        run: python3 -B NativeDownloads/tests/runtime_effects.py
+      - name: Native admission
+        run: python3 -B NativeDownloads/tests/native_admission.py
+      - name: Offline delegate admission
+        run: python3 -B NativeDownloads/tests/offline_delegate_admission.py
+      - name: Package publication
+        run: python3 -B NativeDownloads/tests/package_publication.py
+      - name: Jailbreak support
+        run: python3 -B NativeDownloads/tests/jailbreak_support.py
