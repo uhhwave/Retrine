@@ -16,7 +16,7 @@
 // stand-ins off and on while the player is open; the row's places, the hidden device name and the touch square stay.
 // Spotify has no lyrics control down here, so that one is the Kit's glyph button, and it turns the
 // lyrics in the player on and off (PlayerLyrics.x): on its disc while they are up, dimmed and dead for a
-// track that has none. With Music app icons off it draws Spotify's Encore microphone instead
+// track that has none. With Music app icons off it draws Spotify's Encore quote pair instead
 // (SGRPlayerFooterGlyph), lit and dimmed the same way. In the iPad two column player (PlayerLyrics.x) Lyrics picks the
 // side column's lines and a queue glyph of the Kit's, where the row puts Spotify's queue button, picks its queue; each
 // is on while its side shows. The same glyph stands in a row Spotify builds without a queue button (a Free account's)
@@ -41,6 +41,12 @@
 #import "Headers/SPTEncoreIconView.h"
 #import "Player.h"
 #import "PlayerQueue.h"
+#import "PlayerConnectVolume.h"
+#import "PlayerRouteModel.h"
+#import "Shared/Navigation/TabIcons.h"
+#import "Shared/Player/PlayerState.h"
+#import <AVFoundation/AVFoundation.h>
+#import <stdatomic.h>
 #import <objc/message.h>
 
 static const CGFloat kLyricsGlyphSize = 20;
@@ -51,9 +57,8 @@ static const UIImageSymbolWeight kFooterGlyphWeight = UIImageSymbolWeightSemibol
 static const CGFloat kFooterPlatter = 44;
 // Filled while the lyrics are up, and cut out of the disc the Music app marks the control that is on with (markActive).
 static NSString *const kLyricsSymbol = @"quote.bubble", *const kLyricsSymbolOpen = @"quote.bubble.fill";
-// Spotify's lyrics glyph, the microphone its other apps mark Lyrics with, drawn instead with Music app icons off.
-// SPTEncoreIcon has no "lyrics" in 9.1.90 (its 571 class methods, SpotifyShared's metadata).
-static NSString *const kLyricsEncore = @"microphone";
+static NSString *lyricsEncore(BOOL open) { return open ? @"quoteActive" : @"quote"; }
+static const CGFloat kQuoteScale = 0.875;
 // Spotify's glyphs in the footer are drawn this size: the queue's SPTEncoreIconView is 18x18 (out/rep/ptree.txt:1228-1279).
 static const CGFloat kEncoreGlyphSide = 18;
 // Where the three glyphs sit, as parts of the footer's width.
@@ -84,7 +89,8 @@ static NSString *const kConnectSymbol = @"airplayaudio", *const kQueueSymbol = @
 
 static char kConnectKey, kShareKey, kTrimmerKey, kSharedByKey, kQueueKey, kQueueIconKey, kLyricsGlyphKey, kReachKey, kRowKey;
 static char kQueueGlyphKey;
-static __weak SGRGlyphButton *sg_lyricsGlyph, *sg_queueGlyph;
+static __weak SGRGlyphButton *sg_queueGlyph;
+static NSHashTable<SGRGlyphButton *> *sg_routeButtons;
 // The glyphs at rest are white ADDED to the backdrop in the Music app's footer (measured 0.46 over a dark blue, a dark
 // pink and a white cover: 115 to 122 of 255 above it, saturating at white over a light one). Under Increase Contrast
 // they are drawn plain, at least the secondary color, rising over a lighter backdrop to what SGRInkPlainAlpha works
@@ -141,20 +147,27 @@ static CGFloat moveTo(UIView *arranged, UIView *view, CGPoint point, UIView *hos
 // With Music app icons off (SGRKeyPlayerMusicIcons), Lyrics and the AI DJ's Queue are Spotify's Encore glyphs drawn in
 // the button, the button's symbol hidden (not cleared: a press puts the symbol's alpha back). Kept on the button, so the
 // switch on again takes it out and shows the symbol, and off again puts the same one back.
-static char kEncoreGlyphKey;
+static char kEncoreGlyphKey, kEncoreNameKey;
+static char kMissingQuotePairKey;
 static NSMutableSet<NSString *> *sg_missingEncore;
 
 // Spotify's Encore glyph `name`, the size of Spotify's own glyph in the footer (the queue's), taking no touches.
-static SPTEncoreIconView *makeEncoreGlyph(NSString *name) {
+static SPTEncoreIconView *updateEncoreGlyph(SPTEncoreIconView *encore, NSString *name) {
     Class icons = NSClassFromString(@"SPTEncoreIcon"), view = NSClassFromString(@"SPTEncoreIconView");
     SEL selector = NSSelectorFromString(name);
     id icon = [icons respondsToSelector:selector] ? ((id (*)(id, SEL))objc_msgSend)(icons, selector) : nil;
-    SPTEncoreIconView *encore = icon && view ? [[view alloc] initWithIcon:icon] : nil;
-    if (!encore) {
+    BOOL quote = [name isEqual:lyricsEncore(NO)] || [name isEqual:lyricsEncore(YES)];
+    SEL other = selector == @selector(quote) ? @selector(quoteActive) : @selector(quote);
+    if (!icon || ![view instancesRespondToSelector:@selector(initWithIcon:)] ||
+        (quote && (![icons respondsToSelector:other] || !((id (*)(id, SEL))objc_msgSend)(icons, other) ||
+                   ![view instancesRespondToSelector:@selector(setIcon:)]))) {
         SGLogOnce(&sg_missingEncore, name, @"redesign player: no Encore glyph %@, the Music app's stays");
         return nil;
     }
-    encore.bounds = CGRectMake(0, 0, kEncoreGlyphSide, kEncoreGlyphSide);
+    if (encore) [encore setIcon:icon];
+    else encore = [[view alloc] initWithIcon:icon];
+    CGFloat side = quote ? kEncoreGlyphSide * kQuoteScale : kEncoreGlyphSide;
+    encore.bounds = CGRectMake(0, 0, side, side);
     encore.userInteractionEnabled = NO;
     encore.isAccessibilityElement = NO;
     encore.accessibilityElementsHidden = YES;
@@ -178,11 +191,10 @@ static void tintFooterGlyph(SGRGlyphButton *button, BOOL on, BOOL animated);
 // The rest color again on every glyph that wears it: Lyrics while it is off, Queue while it is not shown, the stand-ins.
 static void refreshFooterInk(void) {
     // A glyph that is on keeps its glyph clear, and its disc takes the new reading.
-    SGRGlyphButton *lyrics = sg_lyricsGlyph;
-    if (lyrics) {
+    for (SGRGlyphButton *lyrics in sg_routeButtons.allObjects) {
         BOOL open = [lyrics.glyph.symbol isEqualToString:kLyricsSymbolOpen];
         tintFooterGlyph(lyrics, open, NO);
-        markActive(lyrics, SGRPlayerFooterGlyph(lyrics, kLyricsEncore), open, NO, YES);
+        markActive(lyrics, SGRPlayerFooterGlyph(lyrics, lyricsEncore(open)), open, NO, YES);
     }
     markQueueGlyphInk(NO, YES);
     for (SGRGlyphView *glyph in sg_standIns.allObjects) {
@@ -195,15 +207,23 @@ UIView *SGRPlayerFooterGlyph(SGRGlyphButton *button, NSString *encoreName) {
     if (!button) return nil;
     SGRGlyphView *symbol = button.glyph;
     SPTEncoreIconView *encore = objc_getAssociatedObject(button, &kEncoreGlyphKey);
-    if (SGEnabled(SGRKeyPlayerMusicIcons)) {
+    if (SGEnabled(SGRKeyPlayerMusicIcons) || objc_getAssociatedObject(button, &kMissingQuotePairKey)) {
         if (encore.superview) [encore removeFromSuperview];
         if (symbol.hidden) symbol.hidden = NO;
         return symbol;
     }
-    if (!encore) {
-        encore = makeEncoreGlyph(encoreName);
-        if (!encore) return symbol;
+    if (!encore || ![objc_getAssociatedObject(button, &kEncoreNameKey) isEqual:encoreName]) {
+        SPTEncoreIconView *previous = encore;
+        encore = updateEncoreGlyph(previous, encoreName);
+        if (!encore) {
+            if ([encoreName isEqual:lyricsEncore(YES)] || [encoreName isEqual:lyricsEncore(NO)])
+                objc_setAssociatedObject(button, &kMissingQuotePairKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [previous removeFromSuperview];
+            symbol.hidden = NO;
+        }
         objc_setAssociatedObject(button, &kEncoreGlyphKey, encore, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(button, &kEncoreNameKey, encoreName, OBJC_ASSOCIATION_COPY_NONATOMIC);
+        if (!encore) return symbol;
     }
     if (encore.superview != button) [button addSubview:encore];
     CGPoint middle = CGPointMake(CGRectGetMidX(button.bounds), CGRectGetMidY(button.bounds));
@@ -471,18 +491,12 @@ static void markQueueGlyphInk(BOOL animated, BOOL inkOnly) {
     markActive(queue, SGRPlayerFooterGlyph(queue, @"queue"), shown, animated, inkOnly);
 }
 
-void SGRPlayerLyricsChanged(void) {
-    SGRPlayerMotionLyricsChanged();
-    SGRPlayerVisualiserUpdate();
-    SGRShownTitleRestyle();
-    markQueueGlyph(YES);
-    SGRGlyphButton *glyph = sg_lyricsGlyph;
-    if (!glyph) return;
+static void updateLyricsButton(SGRGlyphButton *glyph) {
     BOOL enabled = SGRPlayerLyricsAvailable() || SGRPlayerLyricsOpen(), open = SGRPlayerLyricsOpen();
     BOOL wasOpen = [glyph.glyph.symbol isEqualToString:kLyricsSymbolOpen];
     if (glyph.enabled == enabled && wasOpen == open) {
         // Nothing to animate, but the glyph may be another (a new reading of the backdrop does not look, markActive).
-        markActive(glyph, SGRPlayerFooterGlyph(glyph, kLyricsEncore), open, NO, NO);
+        markActive(glyph, SGRPlayerFooterGlyph(glyph, lyricsEncore(open)), open, NO, NO);
         return;
     }
     // Lyrics turn up once the player has fetched them, well after the footer laid out: a fade, not a pop.
@@ -492,13 +506,27 @@ void SGRPlayerLyricsChanged(void) {
     if (animated) SGRAnimate(SGRMotionFade, ^{ glyph.enabled = enabled; }, nil);
     else glyph.enabled = enabled;
     tintFooterGlyph(glyph, open, animated);
-    markActive(glyph, SGRPlayerFooterGlyph(glyph, kLyricsEncore), open, animated, NO);
+    markActive(glyph, SGRPlayerFooterGlyph(glyph, lyricsEncore(open)), open, animated, NO);
+}
+
+void SGRPlayerLyricsChanged(void) {
+    SGRPlayerMotionLyricsChanged();
+    SGRPlayerVisualiserUpdate();
+    SGRShownTitleRestyle();
+    markQueueGlyph(YES);
+    for (SGRGlyphButton *button in sg_routeButtons.allObjects) updateLyricsButton(button);
 }
 
 @interface SGRLyricsFooterButton : SGRGlyphButton
 @end
 
+static void routeWindowChanged(SGRGlyphButton *button);
 @implementation SGRLyricsFooterButton
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    routeWindowChanged(self);
+    if (self.window) updateLyricsButton(self);
+}
 - (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction
                          configurationForMenuAtLocation:(CGPoint)location {
     UIMenu *menu = SGRPlayerLyricsHoldMenu(self);
@@ -520,8 +548,7 @@ SGRGlyphButton *SGRPlayerLyricsGlyphIn(UIView *host) {
         objc_setAssociatedObject(host, &kLyricsGlyphKey, glyph, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (glyph.superview != host) [host addSubview:glyph];
-    SGRPlayerFooterGlyph(glyph, kLyricsEncore);
-    sg_lyricsGlyph = glyph;
+    if (!glyph.window) updateLyricsButton(glyph);
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         [NSNotificationCenter.defaultCenter addObserverForName:SGRBackdropInkDidChangeNotification object:nil queue:nil
@@ -539,6 +566,23 @@ SGRGlyphButton *SGRPlayerLyricsGlyphIn(UIView *host) {
 // Spotify drew is given back: Connect's last image, the queue's two colors. Each is kept on its view while a stand-in
 // covers it. Switched on again, the next pass of the footer puts the stand-ins back over whatever Spotify draws then.
 static char kStandInKey, kClearKey, kSpotifyImageKey, kQueueRestColorKey, kQueueActiveColorKey;
+static char kConnectLitKey, kConnectInkKey, kConnectNameKey;
+static NSHashTable<UIImageView *> *sg_connectViews;
+static __weak UIView *sg_routeOwner;
+static NSString *sg_portID;
+static NSUInteger sg_routeGeneration;
+static NSString *sg_portSymbol, *sg_remoteSymbol;
+static NSString *sg_portType;
+static NSString *portSymbol(NSString *port);
+typedef NS_ENUM(NSUInteger, ProductSource) {
+    PortSource, FlagSource, NameSource, SystemRouteSource, AVOutputSource, BLESource, DirectSource, RouteKindSource
+};
+static ProductSource sg_portSource;
+static NSString *sg_sheetSymbol;
+static NSUInteger sg_sheetSymbolEpoch;
+static _Atomic BOOL sg_backgrounded;
+static __weak UIViewController *sg_sheet;
+NSNotificationName const SGRLocalProductChanged = @"SGRLocalProductChanged";
 
 // The stand-in over `drawn`, while one is shown there; nil once the Music app's glyphs are switched off.
 static SGRGlyphView *shownStandIn(UIView *drawn) {
@@ -568,16 +612,13 @@ static SGRGlyphView *standIn(UIView *drawn, NSString *symbol) {
     return glyph;
 }
 
-// The color Spotify drew its glyph in (SGRPlayerImageInk, kept on the image, so an image Spotify hands over again costs
-// a lookup). One drawn from the tint answers the tint.
-static UIColor *inkOf(UIImageView *view, UIImage *image) {
-    if (image.renderingMode == UIImageRenderingModeAlwaysTemplate || (image.isSymbolImage && image.renderingMode == UIImageRenderingModeAutomatic)) return view.tintColor;
-    return SGRPlayerImageInk(image) ?: SGRPrimary();
+static BOOL connectUsesTint(UIImage *image) {
+    return image.renderingMode == UIImageRenderingModeAlwaysTemplate ||
+           (image.isSymbolImage && image.renderingMode == UIImageRenderingModeAutomatic);
 }
 
 // UIKit's complete tint keeps the symbol as the base and records a token if the input owns one.
-static void setStandInInk(SGRGlyphView *glyph, UIColor *lit) {
-    UIImage *symbol = [UIImage systemImageNamed:glyph.symbol withConfiguration:glyph.preferredSymbolConfiguration];
+static void setStandInInk(SGRGlyphView *glyph, UIImage *symbol, UIColor *lit) {
     if (lit) {
         glyph.image = [symbol imageWithTintColor:lit renderingMode:UIImageRenderingModeAlwaysOriginal];
         SGRPlayerPaintCover(glyph);
@@ -585,6 +626,410 @@ static void setStandInInk(SGRGlyphView *glyph, UIColor *lit) {
         glyph.tintColor = footerRest(glyph);
         glyph.image = symbol;
     }
+}
+
+static void drawConnect(UIImageView *drawn) {
+    SGRGlyphView *glyph = shownStandIn(drawn);
+    NSNumber *lit = objc_getAssociatedObject(drawn, &kConnectLitKey);
+    if (!glyph || !lit) return;
+    NSString *target = (lit.boolValue ? sg_remoteSymbol : nil) ?: sg_portSymbol ?: portSymbol(sg_portType);
+    UIImage *image = SGSymbolImage(target);
+    if (!image) {
+        target = kConnectSymbol;
+        image = [UIImage systemImageNamed:target];
+    }
+    [glyph setSymbol:target animated:NO];
+    image = [image imageByApplyingSymbolConfiguration:glyph.preferredSymbolConfiguration] ?: image;
+    image = [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    UIColor *ink = lit.boolValue && SGEnabled(SGRKeyPlayerLitDevice) ? objc_getAssociatedObject(drawn, &kConnectInkKey) : nil;
+    setStandInInk(glyph, image, ink);
+    if (glyph.image) {
+        [glyph sizeToFit];
+        glyph.center = CGPointMake(CGRectGetMidX(drawn.bounds), CGRectGetMidY(drawn.bounds));
+    }
+}
+
+void SGRPlayerRefreshConnect(void) {
+    for (UIImageView *drawn in sg_connectViews.allObjects) drawConnect(drawn);
+}
+
+static void setConnectInk(UIImageView *drawn, UIColor *ink) {
+    objc_setAssociatedObject(drawn, &kConnectLitKey, @(SGRPlayerAccentLike(ink)), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(drawn, &kConnectInkKey, ink, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    drawConnect(drawn);
+}
+
+static NSString *remoteSymbol(id entity) {
+    if (![entity respondsToSelector:@selector(deviceType)]) return nil;
+    if ([entity respondsToSelector:@selector(isGroup)] && ((BOOL (*)(id, SEL))objc_msgSend)(entity, @selector(isGroup)))
+        return @"hifispeaker.2.fill";
+    // ConnectAggregatorEntityDeviceType declaration order.
+    static NSString *const types[] = {@"hifispeaker.fill", @"laptopcomputer", @"ipad", @"iphone", @"hifispeaker.fill",
+        @"tv", @"tv.and.hifispeaker.fill", @"tv.and.mediabox", @"hifispeaker.fill", @"gamecontroller.fill",
+        @"tv", @"hifispeaker.fill", @"car.fill", @"applewatch"};
+    NSUInteger type = ((NSUInteger (*)(id, SEL))objc_msgSend)(entity, @selector(deviceType));
+    return type < sizeof(types) / sizeof(*types) ? types[type] : types[0];
+}
+
+static BOOL bluetoothPort(NSString *port) {
+    return [port isEqual:AVAudioSessionPortBluetoothA2DP] || [port isEqual:AVAudioSessionPortBluetoothLE] ||
+           [port isEqual:AVAudioSessionPortBluetoothHFP];
+}
+
+static NSString *portSymbol(NSString *port) {
+    if (bluetoothPort(port)) return @"hifispeaker.fill";
+    if ([port isEqual:AVAudioSessionPortHeadphones]) return @"headphones";
+    if ([port isEqual:AVAudioSessionPortCarAudio]) return @"car.fill";
+    if ([port isEqual:AVAudioSessionPortHDMI] || [port isEqual:AVAudioSessionPortDisplayPort]) return @"tv";
+    if ([port isEqual:AVAudioSessionPortUSBAudio] || [port isEqual:AVAudioSessionPortLineOut]) return @"cable.connector";
+    return kConnectSymbol;
+}
+
+// The output's own glyph, as the Music app's player shows it: AirPods and Beats by their model, a HomePod, a car.
+// Which of the system's answers carries the model differs between iOS versions, and the active route often reaches
+// this app without it (iOS then names a generic Bluetooth speaker), so every source is asked, each only if this iOS
+// has it: the routes, the system's output devices, Apple's Bluetooth product ID, and last the device's name.
+static id sendTo(id target, NSString *selector, id argument) {
+    SEL sel = NSSelectorFromString(selector);
+    if (![target respondsToSelector:sel]) return nil;
+    return argument ? ((id (*)(id, SEL, id))objc_msgSend)(target, sel, argument) : ((id (*)(id, SEL))objc_msgSend)(target, sel);
+}
+
+static BOOL askFlag(id target, NSString *selector) {
+    SEL sel = NSSelectorFromString(selector);
+    return [target respondsToSelector:sel] && ((BOOL (*)(id, SEL))objc_msgSend)(target, sel);
+}
+
+static NSString *drawable(NSArray<NSString *> *names) {
+    for (NSString *name in names) if ([name isKindOfClass:NSString.class] && SGSymbolImage(name)) return name;
+    return nil;
+}
+
+// A glyph that names the kind of device, not the generic speaker iOS falls back to.
+static BOOL namesDevice(NSString *name) {
+    if (![name isKindOfClass:NSString.class]) return NO;
+    NSString *lower = name.lowercaseString;
+    for (NSString *kind in @[@"airpods", @"beats", @"homepod", @"appletv", @"earbuds", @"car", @"tv", @"vision"])
+        if ([lower containsString:kind]) return YES;
+    return NO;
+}
+
+// Apple's Bluetooth product ID in "0x2014", "76,8212", "Device1,8212" or "8212".
+static NSUInteger appleProduct(id text) {
+    if (![text isKindOfClass:NSString.class]) return 0;
+    NSString *string = text;
+    for (NSString *prefix in @[@"76,", @"Device1,"])
+        if ([string hasPrefix:prefix]) { string = [string substringFromIndex:prefix.length]; break; }
+    BOOL hex = [string.lowercaseString hasPrefix:@"0x"];
+    if (hex) string = [string substringFromIndex:2];
+    NSCharacterSet *digits = [NSCharacterSet characterSetWithCharactersInString:hex ? @"0123456789abcdefABCDEF" : @"0123456789"];
+    if (!string.length || [string rangeOfCharacterFromSet:digits.invertedSet].location != NSNotFound) return 0;
+    unsigned long value = strtoul(string.UTF8String, NULL, hex ? 16 : 10);
+    return value >= 0x2000 && value <= 0x20FF ? value : 0;
+}
+
+// Only for an iOS whose own table (bluetoothSymbol) lacks a model: newest symbol name first, older names after it for
+// the iOS versions that lack it, and only names this iOS draws are used. A new model is one more case: its Bluetooth
+// product ID (the log's "Bluetooth LE ... product" line) and its names, listed before iOS ships them if they are known.
+static NSArray<NSString *> *productSymbols(NSUInteger product) {
+    switch (product) {
+        case 0x2002: return @[@"airpods"];
+        case 0x200F: return @[@"airpods.gen2", @"airpods"];
+        case 0x2013: return @[@"airpods.gen3", @"airpods"];
+        case 0x2019: case 0x201B: case 0x201C: return @[@"airpods.gen4", @"airpods.gen3", @"airpods"];
+        case 0x200E: case 0x2014: case 0x2024: case 0x2027: return @[@"airpods.pro", @"airpodspro"];
+        case 0x200A: case 0x201F: return @[@"airpods.max", @"airpodsmax"];
+        case 0x200B: return @[@"beats.powerbeatspro", @"beats.powerbeats", @"beats.earphones"];
+        case 0x2003: return @[@"beats.powerbeats3", @"beats.powerbeats", @"beats.earphones"];
+        case 0x200D: return @[@"powerbeats", @"beats.headphones"];
+        case 0x2011: case 0x2016: return @[@"beats.studiobuds", @"beats.earphones"];
+        case 0x2012: return @[@"beats.fitpro", @"beats.earphones"];
+        case 0x2005: case 0x2010: return @[@"beats.earphones"];
+        case 0x2006: case 0x2009: case 0x2017: return @[@"beats.headphones", @"headphones"];
+    }
+    return nil;
+}
+
+// The device's name, which this app can read when the system keeps the model from it: iOS names AirPods "Kim's
+// AirPods Pro", and a name given in Korean says 에어팟. Its generation is the first number after the product's name
+// ("AirPods 4th gen", "에어팟 프로 3"), and the glyph that generation's or the newest older one this iOS draws, so a
+// future "AirPods 5" draws airpods.gen5 once iOS has it and AirPods 4 until then. A name without one draws plain AirPods.
+static NSArray<NSString *> *generations(NSString *format, NSString *rest, NSInteger oldest, NSArray<NSString *> *then) {
+    NSScanner *scanner = [NSScanner scannerWithString:rest];
+    [scanner scanUpToCharactersFromSet:NSCharacterSet.decimalDigitCharacterSet intoString:nil];
+    NSInteger generation = 0;
+    [scanner scanInteger:&generation];
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    for (NSInteger n = MIN(generation, 20); n >= oldest; n--) [names addObject:[NSString stringWithFormat:format, (long)n]];
+    [names addObjectsFromArray:then];
+    return names;
+}
+
+static NSString *nameSymbol(NSString *name) {
+    if (![name isKindOfClass:NSString.class]) return nil;
+    NSString *lower = name.lowercaseString;
+    NSRange product = [lower rangeOfString:@"airpods"];
+    if (product.location == NSNotFound) product = [lower rangeOfString:@"에어팟"];
+    if (product.location != NSNotFound) {
+        NSString *rest = [lower substringFromIndex:NSMaxRange(product)];
+        if ([rest containsString:@"max"] || [rest containsString:@"맥스"]) return drawable(productSymbols(0x200A));
+        if ([rest containsString:@"pro"] || [rest containsString:@"프로"])
+            return drawable(generations(@"airpods.pro.gen%ld", rest, 3, @[@"airpods.pro", @"airpodspro"]));
+        return drawable(generations(@"airpods.gen%ld", rest, 2, @[@"airpods"]));
+    }
+    if ([lower containsString:@"powerbeats"]) return drawable(productSymbols(0x200B));
+    if ([lower containsString:@"beats fit pro"]) return drawable(productSymbols(0x2012));
+    if ([lower containsString:@"beats"]) return drawable(@[@"beats.headphones", @"headphones"]);
+    return nil;
+}
+
+static NSString *modelSymbol(Class controller, id product, NSString *byProduct) {
+    if (![product isKindOfClass:NSString.class] || ![product length]) return nil;
+    NSString *name = sendTo(controller, byProduct, product);
+    if (namesDevice(name) && drawable(@[name])) return name;
+    return drawable(productSymbols(appleProduct(product)));
+}
+
+static NSString *routeSymbol(Class controller, id route) {
+    for (NSString *name in @[sendTo(controller, @"_symbolNameForRoutes:", @[route]) ?: @"",
+                             sendTo(controller, @"_symbolNameForRoute:", route) ?: @""])
+        if (namesDevice(name) && drawable(@[name])) return name;
+    return modelSymbol(controller, sendTo(route, @"productIdentifier", nil), @"_symbolNameForProductIdentifier:");
+}
+
+// Only the kind of device, not its generation: the last guess before the name.
+static NSString *flagSymbol(id route) {
+    if (askFlag(route, @"isAirpodsRoute")) return drawable(@[@"airpods"]);
+    if (askFlag(route, @"isPowerbeatsRoute")) return drawable(productSymbols(0x200B));
+    if (askFlag(route, @"isBeatsXRoute")) return drawable(@[@"beats.earphones"]);
+    if (askFlag(route, @"isBeatsRoute") || askFlag(route, @"isBeatsSoloRoute") || askFlag(route, @"isBeatsStudioRoute") ||
+        askFlag(route, @"isBeatsStudioProRoute") || askFlag(route, @"isBeatsLegacyRoute"))
+        return drawable(@[@"beats.headphones", @"headphones"]);
+    return nil;
+}
+
+static NSString *outputDevicesSymbol(Class controller) {
+    id system = sendTo(NSClassFromString(@"AVOutputContext"), @"sharedSystemAudioContext", nil);
+    NSArray *devices = sendTo(system, @"outputDevices", nil);
+    for (id device in [devices isKindOfClass:NSArray.class] ? devices : @[]) {
+        NSString *name = modelSymbol(controller, sendTo(device, @"modelID", nil), @"_symbolNameForModelID:")
+                      ?: modelSymbol(controller, sendTo(device, @"productID", nil), @"_symbolNameForProductIdentifier:");
+        if (name) return name;
+    }
+    return nil;
+}
+
+static void addDevices(NSMutableArray *into, id devices) {
+    if ([devices isKindOfClass:NSArray.class]) [into addObjectsFromArray:devices];
+    else if (devices) [into addObject:devices];
+}
+
+// MediaRemote's own records of the devices behind a route, whichever kind of route this iOS hands back: the device
+// it is about to play to first, else every device it plays to.
+static NSArray *mediaRemoteDevices(id route) {
+    NSMutableArray *devices = [NSMutableArray array];
+    id endpoint = sendTo(route, @"endpointObject", nil);
+    addDevices(devices, sendTo(endpoint, @"predictedOutputDevice", nil));
+    if (!devices.count) addDevices(devices, sendTo(endpoint, @"outputDevices", nil));
+    if (!devices.count) addDevices(devices, sendTo(sendTo(route, @"predictedOutputDevice", nil), @"outputDevices", nil));
+    if (!devices.count) addDevices(devices, sendTo(route, @"outputDevices", nil));
+    if (!devices.count) addDevices(devices, sendTo(route, @"outputDevice", nil));
+    return devices;
+}
+
+// The glyph MediaRemote draws for those devices. It knows each by its model and Bluetooth identity, not by its name,
+// so renamed AirPods still draw as their own generation, as they do in the Music app's player. Each device's model
+// is asked too, for an iOS whose MediaRemote has no such answer.
+static NSString *mediaRemoteSymbol(Class controller, NSArray *devices) {
+    if (!devices.count) return nil;
+    NSString *name = sendTo(NSClassFromString(@"MRAVOutputDeviceSymbolProvider"), @"symbolNameForOutputDevices:", devices);
+    if (namesDevice(name) && drawable(@[name])) return name;
+    for (id device in devices) {
+        name = sendTo(NSClassFromString(@"MRAVOutputDeviceSymbolProvider"), @"symbolNameForOutputDevice:", device);
+        if (namesDevice(name) && drawable(@[name])) return name;
+        name = modelSymbol(controller, sendTo(device, @"modelID", nil), @"_symbolNameForModelID:");
+        if (name) return name;
+    }
+    return nil;
+}
+
+// The accessory's product as it reports it over Bluetooth LE, looked up in the system's own table of Apple's and
+// Beats' products ("76,<product>"), so every model has its glyph, as the Music app's player shows it.
+NSString *SGRPlayerBluetoothProductSymbol(NSUInteger product) {
+    NSString *name = sendTo(NSClassFromString(@"MPAVRoutingController"), @"_symbolNameForProductIdentifier:",
+                            [NSString stringWithFormat:@"76,%lu", (unsigned long)product]);
+    if (namesDevice(name) && drawable(@[name])) return name;
+    NSString *fallback = drawable(productSymbols(product));
+    return [fallback isEqual:@"headphones"] ? nil : fallback;
+}
+
+static NSString *directSymbol(Class controller, id route) {
+    return mediaRemoteSymbol(controller, mediaRemoteDevices(route)) ?: routeSymbol(controller, route);
+}
+
+static NSString *deviceSymbol(id active, AVAudioSessionPortDescription *device, ProductSource *source) {
+    Class controller = NSClassFromString(@"MPAVRoutingController");
+    NSString *name;
+    *source = DirectSource;
+    if (active && (name = directSymbol(controller, active))) return name;
+    if (bluetoothPort(device.portType) && (name = SGRAppleProductSymbolForUID(device.UID))) { *source = BLESource; return name; }
+    if ((name = outputDevicesSymbol(controller))) { *source = AVOutputSource; return name; }
+    id system = sendTo(controller, @"systemRoute", nil);
+    if (system && system != active && (name = directSymbol(controller, system))) { *source = SystemRouteSource; return name; }
+    if ((name = nameSymbol(device.portName))) { *source = NameSource; return name; }
+    NSMutableArray *routes = [NSMutableArray array];
+    if (active) [routes addObject:active];
+    if (system && system != active) [routes addObject:system];
+    for (id route in routes) if ((name = flagSymbol(route))) { *source = FlagSource; return name; }
+    *source = PortSource;
+    for (id route in routes) {
+        name = sendTo(controller, @"_symbolNameForRoute:", route);
+        if ([name isKindOfClass:NSString.class] && ![name isEqual:kConnectSymbol] && ![name isEqual:@"airplay.audio"] && drawable(@[name])) return name;
+    }
+    return portSymbol(device.portType);
+}
+
+static NSString *quickProduct(AVAudioSessionPortDescription *device, ProductSource *source) {
+    NSString *port = device.portType;
+    if ([port isEqual:AVAudioSessionPortBuiltInSpeaker] || [port isEqual:AVAudioSessionPortBuiltInReceiver]) return nil;
+    NSString *name = bluetoothPort(port) ? SGRAppleProductSymbolForUID(device.UID) : nil;
+    if (name) { *source = BLESource; return name; }
+    name = nameSymbol(device.portName);
+    if (name) *source = NameSource;
+    return name;
+}
+
+NSString *SGRPlayerLocalProductSymbol(void) {
+    return sg_sheetSymbolEpoch == SGRAppleProductsEpoch() ? sg_sheetSymbol : nil;
+}
+
+static void publishSymbol(NSString *symbol, NSString *port, NSUInteger epoch) {
+    if ([symbol isEqual:portSymbol(port)] || [symbol isEqual:@"headphones"] || [symbol isEqual:kConnectSymbol] ||
+        [symbol isEqual:@"person.2.fill"]) symbol = nil;
+    BOOL sameEpoch = sg_sheetSymbolEpoch == epoch;
+    sg_sheetSymbolEpoch = epoch;
+    if ((!symbol || sameEpoch) && (symbol == sg_sheetSymbol || [symbol isEqual:sg_sheetSymbol])) return;
+    sg_sheetSymbol = [symbol copy];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRLocalProductChanged object:nil];
+}
+
+static void clearPort(NSUInteger epoch) {
+    sg_portID = nil;
+    sg_portSymbol = nil;
+    sg_portSource = PortSource;
+    publishSymbol(nil, nil, epoch);
+    SGRPlayerRefreshConnect();
+}
+
+static void stopHiddenProducts(void) {
+    SGRAppleProductsStop();
+    if (bluetoothPort(sg_portType)) clearPort(SGRAppleProductsEpoch());
+}
+
+static NSString *sheetProduct(void) {
+    return sg_portSource != PortSource && sg_portSource != RouteKindSource ? sg_portSymbol : nil;
+}
+
+static void requestRoute(BOOL resolveProduct) {
+    NSUInteger generation = ++sg_routeGeneration;
+    NSUInteger epoch = SGRAppleProductsEpoch();
+    id remote = SGRRemoteConnectEntity();
+    sg_remoteSymbol = remoteSymbol(remote);
+    if (atomic_load(&sg_backgrounded) || !SGEnabled(SGRKeyPlayerMusicIcons)) {
+        SGRAppleProductsStop();
+        sg_portType = nil;
+        clearPort(epoch);
+        return;
+    }
+    AVAudioSessionPortDescription *device = AVAudioSession.sharedInstance.currentRoute.outputs.firstObject;
+    NSString *port = device.portType;
+    sg_portType = port;
+    BOOL bluetooth = bluetoothPort(port);
+    NSString *currentUID = bluetooth ? (device.UID.length ? device.UID : nil) : (device.UID ?: port);
+    BOOL visible = sg_routeOwner.window || sg_sheet;
+    if (bluetooth && !visible) { stopHiddenProducts(); return; }
+    if (remote || SGRConnectIsPlayingRemotely() || (bluetooth && SGRAppleProductsTerminal(epoch))) resolveProduct = NO;
+    if (resolveProduct && bluetooth) SGRAppleProductsSelect(device.portName, device.UID, epoch, visible);
+    else SGRAppleProductsStop();
+    BOOL local = [port isEqual:AVAudioSessionPortBuiltInSpeaker] || [port isEqual:AVAudioSessionPortBuiltInReceiver];
+    ProductSource quickSource = PortSource;
+    NSString *specific = resolveProduct ? quickProduct(device, &quickSource) : nil;
+    if (!resolveProduct || epoch != sg_sheetSymbolEpoch || !sg_portSymbol || !currentUID ||
+        ![sg_portID isEqual:currentUID] || quickSource > sg_portSource || (sg_portSource == BLESource && quickSource != BLESource)) {
+        sg_portSource = quickSource;
+        sg_portSymbol = specific ?: portSymbol(port);
+    }
+    sg_portID = [currentUID copy];
+    publishSymbol(sheetProduct(), port, epoch);
+    SGRPlayerRefreshConnect();
+    if (!resolveProduct || !visible || local) return;
+    Class controller = NSClassFromString(@"MPAVRoutingController");
+    SEL get = NSSelectorFromString(@"getActiveRouteWithCompletion:");
+    if (![controller respondsToSelector:get]) return;
+    void (^reply)(id) = ^(id route) {
+        // The completion's own queue: the system's routes and output devices may wait on the media server.
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            // Switched off since it was asked: no device is looked up, its Bluetooth product included.
+            if (!SGEnabled(SGRKeyPlayerMusicIcons)) return;
+            NSString *name;
+            ProductSource source = PortSource;
+            BOOL split = askFlag(route, @"isSplitRoute");
+            if (split || askFlag(route, @"isDeviceSpeakerRoute")) {
+                source = RouteKindSource;
+                name = split ? @"person.2.fill" : portSymbol(port);
+            } else name = deviceSymbol(route, device, &source);
+            NSString *line = [NSString stringWithFormat:@"%@ %@ product %@ -> %@ from %lu", NSStringFromClass([route class]),
+                              port, sendTo(route, @"productIdentifier", nil), name, (unsigned long)source];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (SGRConnectIsPlayingRemotely() || SGRRemoteConnectEntity() || generation != sg_routeGeneration ||
+                    epoch != SGRAppleProductsEpoch() || (!sg_routeOwner.window && !sg_sheet)) return;
+                if (sg_portSource == RouteKindSource ? !route : (currentUID && source < sg_portSource)) return;
+                static NSString *logged;
+                if (![logged isEqual:line]) SGLog(@"redesign player: route %@", logged = line);
+                sg_portSymbol = [name copy];
+                sg_portSource = source;
+                publishSymbol(sheetProduct(), port, epoch);
+                SGRPlayerRefreshConnect();
+            });
+        });
+    };
+    ((void (*)(id, SEL, id))objc_msgSend)(controller, get, reply);
+}
+
+void SGRPlayerWatchProduct(UIViewController *sheet, BOOL visible) {
+    if (visible) { sg_sheet = sheet; requestRoute(YES); }
+    else if (sg_sheet == sheet) {
+        sg_sheet = nil;
+        if (!sg_routeOwner.window) stopHiddenProducts();
+    }
+}
+
+static void updateRemote(void) {
+    NSString *remote = remoteSymbol(SGRRemoteConnectEntity());
+    if (remote != sg_remoteSymbol && ![remote isEqual:sg_remoteSymbol]) requestRoute(YES);
+}
+
+void SGRPlayerMusicIconsChanged(void) {
+    if (!SGRedesignedUI()) return;
+    SGRAppleProductsInvalidate();
+    requestRoute(YES);
+}
+
+static void routeWindowChanged(SGRGlyphButton *button) {
+    if (button.window) {
+        if (!sg_routeButtons) sg_routeButtons = NSHashTable.weakObjectsHashTable;
+        [sg_routeButtons addObject:button];
+        sg_routeOwner = button;
+    } else {
+        [sg_routeButtons removeObject:button];
+        if (button != sg_routeOwner) return;
+        sg_routeOwner = sg_routeButtons.anyObject;
+    }
+    NSUInteger generation = ++sg_routeGeneration;
+    if (!sg_routeOwner.window && !sg_sheet) stopHiddenProducts();
+    else dispatch_async(dispatch_get_main_queue(), ^{
+        if (generation == sg_routeGeneration) requestRoute(YES);
+    });
 }
 
 // Spotify's new Connect glyph: its color onto the stand-in, drawn into the stand-in's image so Follow the cover
@@ -601,10 +1046,11 @@ static void takeConnectImage(UIImageView *drawn) {
     if (!image || (!image.isSymbolImage && !image.CGImage && !token) || CGRectIsEmpty((CGRect){.size = image.size})) {
         // Leave an unsupported image to Spotify. An empty assignment clears both glyphs.
         glyph.image = nil;
+        objc_setAssociatedObject(drawn, &kConnectLitKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
     }
-    UIColor *ink = token ?: inkOf(drawn, image);
-    setStandInInk(glyph, SGRPlayerAccentLike(ink) ? ink : nil);
+    setConnectInk(drawn, connectUsesTint(image) ? drawn.tintColor : token ?: SGRPlayerImageInk(image) ?: SGRPrimary());
+    dispatch_async(dispatch_get_main_queue(), ^{ updateRemote(); });
     if (!clear || !CGSizeEqualToSize(clear.size, image.size) || clear.scale != image.scale) {
         UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
         format.scale = image.scale;
@@ -618,6 +1064,18 @@ static void takeConnectImage(UIImageView *drawn) {
 // tells the stand-in; the clear image set back in reports too, and stops there. Each pass looks too, at the cost of a
 // compare, for a view the image cannot be watched on.
 // Off, an image Spotify sets reaches takeConnectImage with no stand-in shown and stays.
+@interface SGRConnectTintObserver : UIView
+@end
+@implementation SGRConnectTintObserver
+- (void)tintColorDidChange {
+    [super tintColorDidChange];
+    UIImageView *drawn = (UIImageView *)self.superview;
+    UIImage *source = objc_getAssociatedObject(drawn, &kSpotifyImageKey);
+    if (source && connectUsesTint(source) && shownStandIn(drawn) && objc_getAssociatedObject(drawn, &kConnectLitKey))
+        setConnectInk(drawn, drawn.tintColor);
+}
+@end
+
 static void standInForConnect(UIImageView *drawn) {
     if (!SGEnabled(SGRKeyPlayerMusicIcons)) {
         SGRGlyphView *glyph = shownStandIn(drawn);
@@ -632,7 +1090,15 @@ static void standInForConnect(UIImageView *drawn) {
     BOOL made = objc_getAssociatedObject(drawn, &kStandInKey) != nil;
     if (!standIn(drawn, kConnectSymbol)) return;
     takeConnectImage(drawn);
-    if (!made) SGRObserveImage(drawn, ^(UIImageView *view) { takeConnectImage(view); });
+    if (!made) {
+        if (!sg_connectViews) sg_connectViews = NSHashTable.weakObjectsHashTable;
+        [sg_connectViews addObject:drawn];
+        SGRConnectTintObserver *watch = [SGRConnectTintObserver new];
+        watch.userInteractionEnabled = NO;
+        watch.accessibilityElementsHidden = YES;
+        [drawn addSubview:watch];
+        SGRObserveImage(drawn, ^(UIImageView *view) { takeConnectImage(view); });
+    }
 }
 
 // The queue's state as Spotify sets it, for the stand-in; Spotify's own glyph is drawn in clear.
@@ -640,7 +1106,7 @@ static void tintQueueStandIn(SPTEncoreIconView *icon) {
     SGRGlyphView *glyph = shownStandIn(icon);
     if (!glyph) return;
     UIColor *active = objc_getAssociatedObject(icon, &kQueueActiveColorKey);
-    setStandInInk(glyph, icon.isActive ? active : nil);
+    setStandInInk(glyph, [UIImage systemImageNamed:glyph.symbol withConfiguration:glyph.preferredSymbolConfiguration], icon.isActive ? active : nil);
 }
 
 static void standInForQueue(SPTEncoreIconView *icon) {
@@ -747,7 +1213,16 @@ UIView *SGRPlayerConnectGlyphIn(UIView *host, UIView *connect) {
         dispatch_async(dispatch_get_main_queue(), ^{ [weakHost setNeedsLayout]; });
     }
     SGForEachView(connect, ^(UIView *view) {
-        if ([view isKindOfClass:UILabel.class] || [NSStringFromClass(view.class) containsString:@"MarqueeLabel"]) SGRVanish(view);
+        if ([view isKindOfClass:UILabel.class] || [NSStringFromClass(view.class) containsString:@"MarqueeLabel"]) {
+            if ([view respondsToSelector:@selector(text)]) {
+                NSString *text = ((UILabel *)view).text, *last = objc_getAssociatedObject(view, &kConnectNameKey);
+                if (text != last && ![text isEqual:last]) {
+                    objc_setAssociatedObject(view, &kConnectNameKey, text, OBJC_ASSOCIATION_COPY_NONATOMIC);
+                    dispatch_async(dispatch_get_main_queue(), ^{ updateRemote(); });
+                }
+            }
+            SGRVanish(view);
+        }
     });
     if (glyph) standInForConnect((UIImageView *)glyph);
     return glyph;
@@ -1186,5 +1661,41 @@ static void placeQueueGlyph(UIView *host, UIView *spotifyQueue, CGPoint center) 
 %ctor {
     if (!SGRedesignedUI()) return;
     %init;
+    [NSNotificationCenter.defaultCenter addObserverForName:SGRConnectEntityChanged object:nil queue:nil usingBlock:^(NSNotification *note) {
+        if (NSThread.isMainThread) requestRoute(YES);
+        else dispatch_async(dispatch_get_main_queue(), ^{ requestRoute(YES); });
+    }];
+    [NSNotificationCenter.defaultCenter addObserverForName:SGRAppleProductChangedNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        requestRoute(YES);
+    }];
+    [NSNotificationCenter.defaultCenter addObserverForName:SGRAppleProductResetNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        if (sg_routeOwner.window || sg_sheet) requestRoute(YES);
+    }];
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        atomic_store(&sg_backgrounded, YES);
+        SGRAppleProductsInvalidate();
+        dispatch_async(dispatch_get_main_queue(), ^{ if (atomic_load(&sg_backgrounded)) requestRoute(NO); });
+    }];
+    for (NSString *name in @[AVAudioSessionRouteChangeNotification, SGPlayerPlaybackLocationDidChangeNotification,
+                             UIApplicationWillEnterForegroundNotification, @"MPAVRoutingControllerActiveSystemRouteDidChangeNotification"])
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+            BOOL foreground = [note.name isEqual:UIApplicationWillEnterForegroundNotification];
+            if (foreground) atomic_store(&sg_backgrounded, NO);
+            else {
+                BOOL unchanged = NO;
+                if ([note.name isEqual:AVAudioSessionRouteChangeNotification] &&
+                    [note.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue] == AVAudioSessionRouteChangeReasonRouteConfigurationChange) {
+                    AVAudioSessionRouteDescription *previous = note.userInfo[AVAudioSessionRouteChangePreviousRouteKey];
+                    AVAudioSessionPortDescription *before = previous.outputs.firstObject;
+                    AVAudioSessionPortDescription *now = AVAudioSession.sharedInstance.currentRoute.outputs.firstObject;
+                    unchanged = before.portType.length && [before.portType isEqual:now.portType] &&
+                                before.UID.length && [before.UID isEqual:now.UID];
+                }
+                if (!unchanged) SGRAppleProductsInvalidate();
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (!foreground || sg_routeOwner.window || sg_sheet) requestRoute(YES);
+            });
+        }];
     SGRequireClasses(@[@"_TtC20NowPlaying_ModesImpl18FooterElementsUnit", @"SPTEncoreIconView"]);
 }

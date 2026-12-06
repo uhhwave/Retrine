@@ -27,6 +27,7 @@
 #import "Shared/Haptics/Haptics.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Player/AudioQuality.h"
+#import "Shared/Player/PlayerSettings.h"
 #import "Shared/SGMediaClock.h"
 #import "Shared/SponsorBlock/SponsorBlock.h"
 #import "Player.h"
@@ -302,7 +303,13 @@ static void refreshPlayGlyph(BOOL animated) {
     SGRGlyphView *glyph = sg_playGlyph;
     SPTPlayerState *state = SGPlayerState();
     if (!glyph || !state) return;
-    glyph.alpha = spinnerShowing(sg_playButton) ? 0 : 1;
+    BOOL held = SGKeepPausedHolding();
+    glyph.alpha = !held && spinnerShowing(sg_playButton) ? 0 : 1;
+    if (held) {
+        sg_tappedUntil = 0;
+        [glyph setSymbol:symbolFor(YES) animated:animated];
+        return;
+    }
     CFTimeInterval now = CACurrentMediaTime();
     if (now < sg_tappedUntil) {
         if (state.isPaused != sg_tappedPaused) return;
@@ -316,7 +323,7 @@ static void refreshPlayGlyph(BOOL animated) {
 // glyph turns at the touch too, to the opposite of what it shows, and the state settles it after.
 static void playTapped(void) {
     SGRGlyphView *glyph = sg_playGlyph;
-    if (!glyph || glyph.alpha == 0) return;
+    if (!glyph || glyph.alpha == 0 || SGKeepPausedHolding()) return;
     sg_tappedPaused = ![glyph.symbol isEqualToString:@"play.fill"];
     sg_tappedUntil = CACurrentMediaTime() + kTapTrust;
     [glyph setSymbol:symbolFor(sg_tappedPaused) animated:YES];
@@ -356,7 +363,7 @@ void SGRPlayerPlayGlyphIn(UIView *host) {
     }
 
     // Inside the button, over the disc it replaces, so it follows the button's own press.
-    SGRGlyphView *glyph = SGRPlayerGlyphFor(play, &kGlyphKey, symbolFor(state.isPaused), kPlayGlyphSize);
+    SGRGlyphView *glyph = SGRPlayerGlyphFor(play, &kGlyphKey, symbolFor(SGKeepPausedHolding() || state.isPaused), kPlayGlyphSize);
     SGRPlayerPlaceGlyph(glyph, button, 0);
     SGRPressGlyph(play, glyph, button, kPlayPlatter, SGRPressScale);
     sg_playView = play;
@@ -1803,6 +1810,8 @@ static Class sg_episodeSlider, sg_episodeAudio;
     Class djDuration = SGRDJClass(@"DJMDurationElementsUnit");
     if (djDuration) { %init(SGRDJControlsDurationHooks, SGRDJControlsDurationUnit = djDuration); }
     sg_controlsWatcher = [SGRPlayerControlsWatcher new];
+    [NSNotificationCenter.defaultCenter addObserverForName:SGKeepPausedDidChangeNotification object:nil queue:nil
+        usingBlock:^(NSNotification *note) { sg_tappedUntil = 0; refreshPlayGlyph(NO); }];
     SGAddPlayerStateObserver(sg_controlsWatcher);
     SGRequireClasses(@[
         @"_TtC20NowPlaying_ModesImpl28PlaybackControlsElementsUnit",

@@ -46,13 +46,23 @@ extern NSNotificationName const SGRNavbarStockDidChange;
 // keeps them and lays the bar out again (SGRRefreshTabBar) when they differ from those kept.
 NSDictionary<NSString *, NSString *> *SGRNavbarStockURIs(void);
 void SGRSetNavbarStockURIs(NSDictionary<NSString *, NSString *> *urisByTitle);
+// The SF Symbol for each page Spotify's tabs open, keyed by every URI Spotify opens that page by (NavbarLayout.m).
+NSDictionary<NSString *, NSString *> *SGRNavbarPageSymbols(void);
+// Whether two spotify: URIs open the same page: the same URI, or two names SGRNavbarPageSymbols gives one page.
+BOOL SGRNavbarSamePage(NSString *uri, NSString *other);
 // What a tab of the mod's own opens: its URI as typed or pasted, share links made spotify: URIs, and
 // the URIs of presets that never opened (spotify:collection:playlists, up to 0.20) moved to the ones
 // that replaced them, so a tab saved back then works without being added again.
 NSURL *SGRNavbarTabURL(NSString *uri);
 
 // Navbar.x, called from the tab bar's layout passes in TabBar.x.
-void SGRComposeTabBar(UIView *tabBar);
+@interface SGRTabItemViews : NSObject
+@property (nonatomic, readonly) UILabel *label;
+@property (nonatomic, readonly) UIView *icon, *sizingIcon;
+@end
+typedef NSMapTable<UIView *, SGRTabItemViews *> SGRTabItemPass;
+SGRTabItemViews *SGRTabViewsFor(UIView *item, SGRTabItemPass *pass);
+void SGRComposeTabBar(UIView *tabBar, SGRTabItemPass *pass);
 // Visible sources in their composed order, including custom tabs awaiting their first stack layout.
 NSArray<UIView *> *SGRComposedTabItems(UIView *tabBar);
 // Lays the bar out again after the Navbar page changes something, so it does not wait for a touch.
@@ -67,6 +77,9 @@ void SGRNavbarForgetTab(void);
 // The glass bar minimizes as a page scrolls down (TabBarMinimize.x): it shrinks to two of its tabs, the
 // now playing card coming down between them. On unless switched off; read as each scroll goes.
 #define SGRKeyNavbarMinimize @"spotifyglass.redesign.navbar.minimize"
+#define SGRKeyNavbarExpandOnScrollUp @"spotifyglass.redesign.navbar.minimize.expandOnScrollUp"
+#define SGRKeyNavbarLensAccent @"spotifyglass.redesign.tabbar.accent"
+BOOL SGRLegacyNowPlayingHeld(void);
 BOOL SGRTabBarMinimized(void);
 // TabBar.x lays both bars out for it, the now playing bar in the same animation, at once; asked for inside an
 // animation, on the main queue's next turn (SGRTabBarMinimized changes then too). `animated` NO is a cut, made
@@ -75,10 +88,8 @@ void SGRSetTabBarMinimized(BOOL minimized, BOOL animated);
 // The room between the minimized bar's two tabs, `height` high and centered on them, in `host`'s
 // coordinates: where the now playing card goes. CGRectNull while the bar is not minimized or not on screen.
 CGRect SGRTabBarInlineSlot(UIView *host, CGFloat height);
-// The expanded bar's glass from the leading edge of its first platter to the trailing edge of its last, in `view`'s
-// coordinates (x only counts), minimized or not: the now playing card above the bar takes these edges, as the Music
-// app's mini player stands as wide as its tab bar. CGRectNull out of a window or in a regular width, where Spotify's
-// bar is not the glass row. TabBar.x calls SGRNowPlayingBarFollowTabBar when it comes, goes or its edges move.
+// The full compact glass row in `view`'s coordinates, even when fewer tabs narrow UIKit's platter or the bar is
+// minimized. The expanded card uses its x edges. CGRectNull without a view, attached compact bar or usable row.
 CGRect SGRTabBarGlassRow(UIView *view);
 
 // A tab's glyph as the glass bar draws it, white, filled when `active` (TabBar.x), Apple symbols' SF Symbol for one of

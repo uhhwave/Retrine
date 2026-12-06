@@ -3,6 +3,7 @@
 #import "Settings/SGPageStyle.h"
 #import "Navbar.h"
 #import "BarGeometry.h"
+#import "TabBarLegacy.h"
 #import "Shared/Navigation/AddTabSheet.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Kit/SGRPagePreview.h"
@@ -34,14 +35,114 @@ static NSArray<NSDictionary *> *tabPresets(void) {
     ];
 }
 
-#pragma mark - the preview
-
-static UIImage *glyphFor(NSDictionary *entry, BOOL active) {
-    return SGRNavbarGlyph(entry, active) ?: [UIImage systemImageNamed:@"square.dashed"];
+// The page each label Spotify 9.1.90-9.2.2 puts under one of its own tabs opens, in every language it has
+// (SPTStrings.bundle: NavigationUI_TabBarItemsImpl sNavTitleHome, sNavTitleSearch, sNavTitleCollection and
+// CreateMenu_TabBarItemImpl sNavTitleCreate). A saved tab of Spotify's is named by its label then, which outlives a
+// change of Spotify's language: nothing on the bar is named so any more.
+static NSString *stockTitlePage(NSString *title) {
+    static NSDictionary<NSString *, NSString *> *pages;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSDictionary<NSString *, NSArray<NSString *> *> *titles = @{
+            @"spotify:home": @[
+                @"Acasă", @"Accueil", @"Ana Sayfa", @"Avaleht", @"Domov", @"Domů", @"Hasiera", @"Heim", @"Hem", @"Hjem",
+                @"Home", @"Ikhaya", @"Inici", @"Inicio", @"Início", @"Kezdőlap", @"Koti", @"Mwanzo", @"Pagrindinis",
+                @"Početna", @"Početna stranica", @"Start", @"Sākums", @"Trang chủ", @"Tuis", @"Utama", @"Əsas səhifə",
+                @"Αρχική", @"Главная", @"Головна", @"Начало", @"Почеток", @"מסך הבית", @"الصفحة الرئيسية", @"صفحه اصلی",
+                @"ہوم", @"मुख्य पृष्ठ", @"होम", @"হোম", @"ਹੋਮ", @"હોમ", @"ହୋମ୍", @"முகப்பு", @"హోమ్", @"ಹೋಮ್", @"ഹോം",
+                @"หน้าหลัก", @"መነሻ ገጽ", @"ホーム", @"主页", @"首頁", @"홈"
+            ],
+            @"spotify:search": @[
+                @"Arama", @"Axtarış", @"Bilaketa", @"Buscar", @"Cari", @"Caută", @"Cerca", @"Haku", @"Hledání",
+                @"Hľadanie", @"Iskanje", @"Keresés", @"Leit", @"Maghanap", @"Meklēšana", @"Otsing", @"Paieška",
+                @"Pretražite", @"Procurar", @"Recherche", @"Ricerca", @"Search", @"Sesha", @"Soek", @"Suche", @"Sök",
+                @"Søg", @"Søk", @"Tafuta", @"Tražilica", @"Tìm kiếm", @"Wyszukiwanie", @"Zoeken", @"Αναζήτηση",
+                @"Поиск", @"Пошук", @"Пребарување", @"Търсете", @"חיפוש", @"ابحث", @"بحث", @"تلاش کرو", @"تلاش کریں",
+                @"جستجو", @"قلّب", @"खोजीं", @"खोजें", @"खोज्नुहोस्", @"शोधा", @"অনুসন্ধান করুন", @"ਖੋਜੋ", @"શોધો",
+                @"ସର୍ଚ୍ଚ କରନ୍ତୁ", @"தேடு", @"వెతకండి", @"ಹುಡುಕಿ", @"തിരയുക", @"ค้นหา", @"ፈልግ", @"搜尋", @"搜索", @"検索",
+                @"검색하기"
+            ],
+            @"spotify:collection": @[
+                @"A tua Biblioteca", @"A túa mediateca", @"Biblioteca ta", @"Biblioteka", @"Bibliotheek", @"Bibliothek",
+                @"Bibliothèque", @"Dit bibliotek", @"Ditt bibliotek", @"Gyűjteményem", @"Jou biblioteek", @"Kitabxanan",
+                @"Kitaplığın", @"Koleksi Kamu", @"La teva biblioteca", @"La tua libreria", @"Library Mo",
+                @"Liburutegia", @"Maktaba Yako", @"Mana bibliotēka", @"Mano biblioteka", @"Moja zbirka",
+                @"Oma kirjasto", @"Pustaka Anda", @"Safnið þitt", @"Sinu teek", @"Sua Biblioteca", @"Thư viện",
+                @"Tu biblioteca", @"Tvoja knižnica", @"Tvoje knihovna", @"Umtapo Wakho", @"Vaša biblioteka",
+                @"Your Library", @"Βιβλιοθήκη", @"Вашата библиотека", @"Моя бібліотека", @"Моя медиатека",
+                @"Твојата збирка", @"הספרייה", @"آپ کی لائبریری", @"تہاڈی لائبریری", @"مكتبتك", @"مكتبتك الموسيقية",
+                @"کتابخانه شما", @"आपकी लाइब्रेरी", @"आपन भंडार", @"तपाईंको लाइब्रेरी", @"तुमची लायब्ररी",
+                @"আপনার লাইব্রেরি", @"ਤੁਹਾਡੀ ਲਾਇਬ੍ਰੇਰੀ", @"તમારી લાઇબ્રેરી", @"ଆପଣଙ୍କର ଲାଇବ୍ରେରୀ", @"உங்கள் லைப்ரரி",
+                @"మీ లైబ్రరీ", @"ನಿಮ್ಮ ಲೈಬ್ರರಿ", @"നിങ്ങളുടെ ലൈബ്രറി", @"คอลเลกชันของคุณ", @"የእርስዎ ማከማቻ", @"マイライブラリ",
+                @"你的音樂庫", @"音乐库", @"내 라이브러리"
+            ],
+            @"spotify:create-menu": @[
+                @"Buat", @"Búa til", @"Crea", @"Crear", @"Create", @"Creează", @"Criar", @"Créer", @"Erstellen",
+                @"Gumawa", @"Izradi", @"Izveidot", @"Kreirajte", @"Kurti", @"Lag", @"Loo", @"Luo", @"Létrehozás",
+                @"Maak", @"Maken", @"Napravite", @"Oluştur", @"Opret", @"Skapa", @"Sortu", @"Tạo", @"Unda", @"Ustvari",
+                @"Utwórz", @"Vytvoriť", @"Vytvořit", @"Yarat", @"Yenza", @"Δημιουργία", @"Создать", @"Создај",
+                @"Створити", @"Създайте", @"יצירה", @"إنشاء", @"ایجاد کردن", @"بناؤ", @"بنائیں", @"دير", @"तयार करा",
+                @"बनाईं", @"बनाएँ", @"सिर्जना गर्नुहोस्", @"তৈরি করুন", @"ਬਣਾਓ", @"બનાવો", @"ତିଆରି କରନ୍ତୁ",
+                @"உருவாக்கு", @"రూపొందించండి", @"ರಚಿಸಿ", @"സൃഷ്ടിക്കുക", @"สร้าง", @"ፍጠር", @"创建", @"制作する", @"建立",
+                @"만들기"
+            ],
+        };
+        NSMutableDictionary<NSString *, NSString *> *byTitle = [NSMutableDictionary dictionary];
+        [titles enumerateKeysAndObjectsUsingBlock:^(NSString *uri, NSArray<NSString *> *names, BOOL *stop) {
+            for (NSString *name in names) byTitle[name] = uri;
+        }];
+        pages = byTitle;
+    });
+    return pages[title];
 }
 
+#pragma mark - the preview
+
+// Drawn for a tab neither its own glyph nor a preset's draws.
+static NSString *const kUnknownTabSymbol = @"music.note";
+
+// A tab whose glyph is not to be had (Spotify's item not built, or gone since the layout was saved) is drawn with the
+// preset for the same page (SGRNavbarSamePage), else for the same name: Spotify's and the mod's languages can differ.
+// A tab of Spotify's opens the page its item on the bar opens, else the one its saved label names.
+static UIImage *glyphFor(NSDictionary *entry, BOOL active) {
+    UIImage *image = SGRNavbarGlyph(entry, active);
+    if (image) return image;
+    NSString *uri = entry[SGRNavbarURI] ?: SGRNavbarStockURIs()[entry[SGRNavbarID]] ?: stockTitlePage(entry[SGRNavbarID]);
+    NSString *title = SGRNavbarEntryTitle(entry);
+    NSDictionary *match = nil;
+    for (NSDictionary *preset in tabPresets()) {
+        if (!SGRNavbarSamePage(preset[SGTabURI], uri)) continue;
+        match = preset;
+        break;
+    }
+    for (NSDictionary *preset in match ? @[] : tabPresets()) {
+        if (![preset[SGTabTitle] isEqual:title]) continue;
+        match = preset;
+        break;
+    }
+    if (match) {
+        NSMutableDictionary *sample = [@{SGRNavbarIcon: match[SGTabIcon]} mutableCopy];
+        sample[SGRNavbarIconSet] = match[SGTabIconSet];
+        image = SGRNavbarGlyph(sample, active);
+        if (image) return image;
+    }
+    return [UIImage systemImageNamed:kUnknownTabSymbol];
+}
+
+@interface SGRLegacyPreviewBar : UITabBar
+@end
+@implementation SGRLegacyPreviewBar {
+    SGRLegacyPlatterView *_platter;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (!_platter) { _platter = [SGRLegacyPlatterView new]; [self addSubview:_platter]; }
+    [_platter layoutForBar:self];
+}
+@end
+
 static UITabBar *previewBar(void) {
-    UITabBar *bar = [UITabBar new];
+    UITabBar *bar = SGBelowiOS26() ? [SGRLegacyPreviewBar new] : [UITabBar new];
     // Dark whatever the system is, as TabBar.x's bars are.
     bar.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     bar.userInteractionEnabled = NO;
@@ -144,6 +245,12 @@ static NSArray<UITabBarItem *> *itemsFor(NSArray<NSDictionary *> *entries, BOOL 
 - (void)showGroups:(NSArray<NSArray<NSDictionary *> *> *)groups {
     BOOL names = !SGHidden(SGRKeyNavbarHideLabels);
     NSArray *main = groups[0], *apart = groups[1];
+    if (SGBelowiOS26()) {
+        NSMutableArray *row = [main mutableCopy], *split = [apart mutableCopy];
+        SGRLimitDetachedPresentation(row,split);
+        main = row;
+        apart = split;
+    }
     if (!main.count) {
         main = apart;
         apart = @[];
@@ -165,6 +272,7 @@ static NSArray<UITabBarItem *> *itemsFor(NSArray<NSDictionary *> *entries, BOOL 
 }
 
 - (CGFloat)barHeight:(CGFloat)width {
+    if (SGBelowiOS26()) return SGRBarApartItemWidthPt;
     return [_main sizeThatFits:CGSizeMake(width, 49)].height;
 }
 
@@ -447,6 +555,7 @@ static BOOL tabSection(NSInteger section) {
 
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
     if (tabSection(section)) return [self group:section].count + 1;
+    if (section == SGRNavbarSectionSymbols && SGBelowiOS26()) return 2;
     return section == SGRNavbarSectionLinks ? 2 : 1;
 }
 
@@ -460,6 +569,8 @@ static BOOL tabSection(NSInteger section) {
         return SGL(@"settings.tabbar.custom_off.footer", @"Off, the bar shows Spotify's own tabs in Spotify's order. Your list is kept for when it is on again.");
     if (section == SGRNavbarSectionApart && _fallback)
         return SGL(@"settings.tabbar.fallback", @"No tabs are visible. The bar shows the available stock tabs until you show a tab.");
+    if (section == SGRNavbarSectionApart && SGBelowiOS26())
+        return SGL(@"settings.tabbar.legacy.apart", @"Only the last visible tab is shown apart. The others stay on the main bar; your saved order is kept.");
     if (section == SGRNavbarSectionApart)
         return SGL(@"settings.tabbar.organize", @"Drag to move a tab. Tap its name to edit, or its check button to show or hide it.");
     return nil;
@@ -576,6 +687,16 @@ static BOOL tabSection(NSInteger section) {
             break;
         }
         case SGRNavbarSectionSymbols: {
+            if (path.row == 1) {
+                SGFillCell(cell, SGL(@"settings.tabbar.lens_accent.title", @"Tabs in the accent"),
+                           SGL(@"settings.tabbar.lens_accent.subtitle", @"Icons and names glow only inside the tab lens; white outside"), nil, nil);
+                UISwitch *toggle = [UISwitch new];
+                toggle.onTintColor = SGGreen();
+                toggle.on = SGHidden(SGRKeyNavbarLensAccent);
+                [toggle addTarget:self action:@selector(lensToggled:) forControlEvents:UIControlEventValueChanged];
+                cell.accessoryView = toggle;
+                break;
+            }
             SGFillCell(cell, SGL(@"settings.tabbar.symbols.title", @"Apple symbols"),
                        SGL(@"settings.tabbar.symbols.subtitle", @"Spotify's tabs drawn with SF Symbols; tabs you added keep their icons"), nil, nil);
             UISwitch *toggle = [UISwitch new];
@@ -779,6 +900,12 @@ static BOOL tabSection(NSInteger section) {
     [UIView performWithoutAnimation:^{
         [self.tableView reloadSections:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(SGRNavbarSectionTabs, 2)] withRowAnimation:UITableViewRowAnimationNone];
     }];
+}
+
+- (void)lensToggled:(UISwitch *)toggle {
+    SGSetEnabled(SGRKeyNavbarLensAccent, toggle.on);
+    SGRRefreshTabBar();
+    [self showChoices];
 }
 
 - (void)fadeToggled:(UISwitch *)toggle {

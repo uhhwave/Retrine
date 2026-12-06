@@ -38,6 +38,7 @@ void SGRSuppress(UIView *view);
 // SGRSuppress uses (only the instances asked for are held); elsewhere it is only set on each call and a log line says so.
 // For a header the redesign keeps solid where Spotify fades it as the page scrolls (Album/AlbumHeader.x).
 void SGRKeepOpaque(UIView *view);
+void SGRHideDropdownPeer(UIView *view, BOOL hide);
 
 // Alpha 0, no touches, hidden from accessibility, set again on every call: for Spotify's Swift views,
 // which SGRSuppress cannot keep.
@@ -64,6 +65,10 @@ void SGRTimeLabelLit(UILabel *label, BOOL lit);
 // This is how a picture that lands after a screen has been laid out reaches it: setting an image lays no
 // ancestor out, so nothing else tells the screen it is there.
 BOOL SGRObserveImage(UIImageView *view, void (^changed)(UIImageView *view));
+// The same under a key of the caller's own, beside SGRObserveImage's block and any other key's: every key's block
+// is called after each setImage:, in no set order. A second call with the same key replaces only that key's block;
+// nil removes it (and answers NO).
+BOOL SGRObserveImageForKey(UIImageView *view, const void *key, void (^changed)(UIImageView *view));
 
 // `changed` after every setText: and setAttributedText: on a plain UILabel, Spotify's included, for as long as the
 // label lives, by a runtime subclass of the instance like SGRSuppress. A second call replaces the block. NO when the

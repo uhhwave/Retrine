@@ -22,6 +22,61 @@
 
 "common.save" = "Save";
 
+"dj.change_failed" = "Couldn't change DJ set";
+
+"dj.changing" = "Changing…";
+
+"dj.load_failed" = "DJ didn't load another segment. Try again.";
+
+"dj.local_wait" = "Local playback isn't ready for the transition yet.";
+
+"dj.mixed_edit" = "Edit queued songs and DJ tracks separately";
+
+"dj.next_set" = "Next DJ Set";
+
+"dj.not_ready" = "DJ isn't ready to accept a request right now.";
+
+"dj.queued_first" = "Play your queued tracks before changing DJ sets.";
+
+"dj.request_hint" = "Ask DJ for a new set using a neutral suggestion";
+
+"dj.send_failed" = "DJ couldn't send the request. Try again.";
+
+"dj.skip_hint" = "Skip to the next DJ segment";
+
+"dj.unavailable" = "Next DJ Set unavailable";
+
+"menu.default" = "Default";
+
+"menu.dropdown.back" = "Back";
+"menu.dropdown.title" = "Menu";
+
+"menu.edit_hint" = "Tap an item to move it between menus. Drag the handle to change its order.";
+
+"menu.hide" = "Hide song";
+
+"menu.icons" = "Show menu icons";
+
+"menu.icons_hint" = "Show icons beside menu items. Changes apply immediately.";
+
+"menu.keywords" = "reorder\nmore\nSpotify options";
+
+"menu.lyrics_pip" = "Lyrics Picture in Picture";
+
+"menu.main" = "Main menu";
+
+"menu.more" = "More";
+
+"menu.more_count" = "%lu in More";
+
+"menu.player" = "Player menu";
+
+"menu.reset" = "Reset to default";
+
+"menu.section" = "Menus";
+
+"menu.spotify" = "Spotify options";
+
 "player.audio_quality.about_kbps" = "About %ld kbps";
 "player.audio_quality.accessibility" = "Audio quality, %@";
 "player.audio_quality.badge.high" = "High Quality";
@@ -225,18 +280,23 @@
 "settings.appearance.glass.header" = "Glass";
 "settings.appearance.glass_material.clear" = "Clear";
 "settings.appearance.glass_material.regular" = "Regular";
-"settings.appearance.glass_material.subtitle" = "Clear lets more of what is behind the buttons through. On iOS 26";
+"settings.appearance.glass_material.subtitle" = "Clear shows more through the buttons. Applies to system and Legacy Liquid Glass.";
 "settings.appearance.glass_material.title" = "Glass material";
 "settings.appearance.glass_tint.dark" = "Dark";
 "settings.appearance.glass_tint.light" = "Light";
 "settings.appearance.glass_tint.none" = "None";
-"settings.appearance.glass_tint.subtitle" = "A light or dark shade in the glass. On iOS 26";
+"settings.appearance.glass_tint.subtitle" = "Add a light or dark shade to system or Legacy Liquid Glass.";
 "settings.appearance.glass_tint.title" = "Glass tint";
 "settings.appearance.glass_touch.subtitle" = "The glass gives under your finger. Its button works either way";
 "settings.appearance.glass_touch.title" = "Glass touch response";
 "settings.appearance.hide_explicit.subtitle" = "Hide the E mark, without changing content restrictions or VoiceOver";
 "settings.appearance.hide_explicit.title" = "Hide explicit badge";
 "settings.appearance.intro" = "Explicit badge applies immediately. Restart Spotify to apply Saved mark and some color and layout changes.";
+"settings.appearance.legacy_glass.pending" = "Restart in Redesigned UI to check device support.";
+"settings.appearance.legacy_glass.restart" = "Restart Spotify to apply the glass setting.";
+"settings.appearance.legacy_glass.subtitle" = "Approximate Liquid Glass on this version of iOS. Off uses a dark blur.";
+"settings.appearance.legacy_glass.title" = "Legacy Liquid Glass";
+"settings.appearance.legacy_glass.unavailable" = "Unavailable on this device. Buttons use a dark blur instead.";
 "settings.appearance.native.intro" = "Hide explicit badge applies immediately. Some color and layout changes require restarting Spotify.";
 "settings.appearance.page_zoom.subtitle" = "Albums and playlists grow from the cover you tap and return to it when you go back. Restart to apply";
 "settings.appearance.page_zoom.title" = "Open pages from their artwork";
@@ -248,9 +308,10 @@
 "settings.appearance.round_artist_play.subtitle" = "On artist pages, Play is a round button with its symbol alone";
 "settings.appearance.round_artist_play.title" = "Round artist Play";
 "settings.appearance.saved_mark.dot" = "Dot";
+"settings.appearance.saved_mark.heart" = "Heart";
 "settings.appearance.saved_mark.plain_checkmark" = "Plain checkmark";
 "settings.appearance.saved_mark.spotify" = "Spotify's";
-"settings.appearance.saved_mark.subtitle" = "How a saved song shows: Spotify's circled tick, or a tick or a dot in the accent";
+"settings.appearance.saved_mark.subtitle" = "Show Spotify's circled tick on saved songs, or a checkmark, dot, or heart in the accent color";
 "settings.appearance.saved_mark.title" = "Saved mark";
 "settings.appearance.scroll_veil.subtitle" = "Album, playlist and artist pictures blur and dim into the page's color as you scroll, and the title is cut off under the top bar";
 "settings.appearance.scroll_veil.title" = "Blur covers on scroll";
@@ -619,6 +680,20 @@
 "settings.cover_viewer.close" = "Close";
 "settings.cover_viewer.share" = "Share";
 
+"settings.dj.action" = "Next DJ Set action";
+"settings.dj.action_detail" = "Choose what the queue button does";
+"settings.dj.button" = "Next DJ Set button";
+"settings.dj.button_detail" = "Show Next DJ Set beside Edit in the DJ queue";
+"settings.dj.footer" = "Reorder or remove tracks on Spotify's DJ queue page. Restart after changing DJ queue. The button and its action update immediately.";
+"settings.dj.keywords" = "AI DJ reorder remove upcoming tracks";
+"settings.dj.queue" = "DJ queue";
+"settings.dj.queue_detail" = "Show the DJ's upcoming tracks in the queue";
+"settings.dj.request" = "Let DJ pick (request)";
+"settings.dj.request_note" = "Ask DJ for a new mix based on your taste. The request is sent in English.";
+"settings.dj.section" = "DJ";
+"settings.dj.skip" = "Skip to next DJ segment";
+"settings.dj.skip_note" = "Start the next segment without sending a request.";
+
 "settings.edit_info.cover.change" = "Change";
 "settings.edit_info.cover.change_a11y" = "Change cover";
 "settings.edit_info.cover.choose_files" = "Choose from Files";
@@ -655,16 +730,16 @@
 
 "settings.environment.app_changes.message" = "Some of what Retrine does needs changes to the app that only its IPA build makes. Without them, %@. Build the IPA with Retrine instead of injecting its .deb.";
 "settings.environment.app_changes.title" = "Installed without Retrine's app changes";
-"settings.environment.chroma.action.keep" = "Keep";
-"settings.environment.chroma.alert.message" = "Its Karaoke voice model and its saved lock screen videos are still in Spotify's storage, and Retrine uses neither. Your listening history and audio effects stay.";
-"settings.environment.chroma.alert.title" = "Chroma left %@ on this iPhone";
-"settings.environment.chroma.subtitle" = "%@ Retrine never uses. Tap to delete";
-"settings.environment.chroma.title" = "Chroma left files behind";
 "settings.environment.current_version.subtitle" = "This is %@. Tap for what that does";
 "settings.environment.eevee.message" = "Retrine already blocks ads and brings lyrics, and EeveeSpotify hooks the same parts of Spotify. With both, Spotify can freeze as it starts or show the wrong lyrics. Sign Spotify again without EeveeSpotify.";
 "settings.environment.eevee.title" = "EeveeSpotify is injected too";
 "settings.environment.fallback.message" = "Spotify did not get going with the redesign on iOS %@, so it is back in Native and Redesigned UI is off. Mod Settings can turn it on again.";
 "settings.environment.fallback.title" = "The redesign did not start";
+"settings.environment.leftovers.action.keep" = "Keep";
+"settings.environment.leftovers.alert.message" = "Its Karaoke voice model and its saved lock screen videos are still in Spotify's storage, and Retrine uses neither. Your listening history and audio effects stay.";
+"settings.environment.leftovers.alert.title" = "A previous tweak left %@ on this iPhone";
+"settings.environment.leftovers.subtitle" = "%@ Retrine never uses. Tap to delete";
+"settings.environment.leftovers.title" = "A previous tweak left files behind";
 "settings.environment.missing.live_activity" = "the Live Activity is missing";
 "settings.environment.missing.music_haptics" = "iOS does not list Spotify for Music Haptics, which stops vibrations in the background";
 "settings.environment.missing.tabbar" = "the tab bar stays Spotify's own, without its glass";
@@ -1481,6 +1556,8 @@
 "settings.lyrics.pixie.unavailable" = "Could not read the download library or queue.";
 "settings.lyrics.prefer_words.subtitle" = "In In order mode, keep looking past line-timed lyrics";
 "settings.lyrics.prefer_words.title" = "Prefer word-by-word timing";
+"settings.lyrics.progressive_backing.subtitle" = "Keep sub-lyrics hidden until they are sung";
+"settings.lyrics.progressive_backing.title" = "Show backing vocals on cue";
 "settings.lyrics.pronunciation.alphabet" = "Pronunciation alphabet";
 "settings.lyrics.pronunciation.alphabet.footer" = "Hangul reads Japanese and Chinese offline, replacing the Japanese reading choice. Other languages keep their usual readings. Applies at once.";
 "settings.lyrics.pronunciation.hangul" = "Hangul";
@@ -1850,6 +1927,8 @@
 "settings.nowplayingbar.bar_to_cover_animation.title" = "Bar to cover art animation";
 "settings.nowplayingbar.device_button.subtitle" = "Kept on the bar between the tabs";
 "settings.nowplayingbar.device_button.title" = "Device button when minimized";
+"settings.nowplayingbar.expand.subtitle" = "Off: only at the top of the page or on a tap on a tab";
+"settings.nowplayingbar.expand.title" = "Expand on scroll up";
 "settings.nowplayingbar.hide_connect.title" = "Hide the device button";
 "settings.nowplayingbar.hide_device_button.subtitle" = "On the full mini player";
 "settings.nowplayingbar.hide_device_button.title" = "Device button";
@@ -2667,6 +2746,12 @@
 "settings.playback.timer_fade" = "Sleep timer fade-out";
 "settings.playback.title" = "Playback & local files";
 
+"settings.player.add_button.heart" = "Heart";
+"settings.player.add_button.off" = "Off";
+"settings.player.add_button.spotify" = "Spotify";
+"settings.player.add_button.star" = "Star";
+"settings.player.add_button.subtitle" = "The player's add button beside the song title, next to the ⋯, as a star, Spotify's checkmark or a heart. The ⋯ menu then leaves out its add item. Applies after you restart Spotify.";
+"settings.player.add_button.title" = "Add button";
 "settings.player.artwork.header" = "Artwork";
 "settings.player.artwork_background.title" = "Artwork background";
 "settings.player.audio_quality.footer" = "Applies at once. Tap the badge for the sample rate and where the song comes from. With Lossless files on, it still shows what Spotify streams, not your file.";
@@ -2700,7 +2785,7 @@
 "settings.player.buttons.video" = "Video";
 "settings.player.connect_bottom_sheet.title" = "Connect as a bottom sheet";
 "settings.player.connect_sheet_switcher.title" = "Connect sheet from the video switcher";
-"settings.player.controls.footer" = "Volume puts a slider under the controls for this iPhone, or the speaker's while Spotify plays on another device. Follow the cover paints the like, shuffle and repeat in the color of the song playing. Restart Spotify to apply all control changes.";
+"settings.player.controls.footer" = "Volume puts a slider under the controls for this iPhone, or the speaker's while Spotify plays on another device. Follow the cover paints the like, shuffle and repeat in the color of the song playing. Music app icons and Color the device button apply immediately. Some other controls require restarting Spotify.";
 "settings.player.controls.header" = "Controls";
 "settings.player.cover_cd.subtitle" = "Spinning CD beside the album cover";
 "settings.player.cover_cd.title" = "With CD";
@@ -2752,12 +2837,17 @@
 "settings.player.ipad.repeat.all" = "All";
 "settings.player.ipad.repeat.one" = "One";
 "settings.player.ipad.shuffle" = "Shuffle";
+"settings.player.keep_paused.subtitle" = "Keep playback paused when skipping on this device";
+"settings.player.keep_paused.title" = "Stay paused on skip";
 "settings.player.landscape.pause" = "Pause";
 "settings.player.landscape.play" = "Play";
 "settings.player.landscape.subtitle" = "Turn your iPhone while the player is open, even with the lyrics closed.";
 "settings.player.landscape.title" = "Landscape player";
 "settings.player.like_dislike.subtitle" = "Off and locked while Switch with the star is on: the star takes their place";
 "settings.player.like_dislike.title" = "Like and dislike buttons";
+"settings.player.lit_device.keywords" = "AirPlay Connect output speaker route tint";
+"settings.player.lit_device.subtitle" = "Use the accent color for the active device in Music app icons.";
+"settings.player.lit_device.title" = "Color the device button";
 "settings.player.lockscreen.title" = "Lock screen";
 "settings.player.lyric_line.hint" = "Opens the lyrics.";
 "settings.player.lyric_line.size" = "Lyrics line size";
@@ -2826,14 +2916,15 @@
 "settings.player.queue_style.subtitle" = "Choose how the queue opens after restart. The two-column iPad player always shows it in the side column.";
 "settings.player.queue_style.title" = "Queue";
 "settings.player.redesigned_header.title" = "Redesigned header";
+"settings.player.remember_speed.keywords" = "playback rate tempo semitones persist sliders";
+"settings.player.remember_speed.subtitle" = "Restore your last slider values when Spotify opens again.";
+"settings.player.remember_speed.title" = "Remember Speed & Pitch";
 "settings.player.rolling_digits.subtitle" = "The digits that change under the progress bar roll into place.";
 "settings.player.rolling_digits.title" = "Rolling time digits";
 "settings.player.sheet_style.title" = "Sheet style player";
 "settings.player.sleep_fade.subtitle" = "While Labs' Fade out is forced on, Spotify's own timer fades its own way.";
 "settings.player.song_card.menu" = "Share Song Card";
 "settings.player.sound_menu" = "Speed, Pitch & Reverb";
-"settings.player.star_add.subtitle" = "The player's add button as a star beside the song title, next to the ⋯: outlined until the song is saved, filled in the accent once it is. The ⋯ menu then leaves out its add item.";
-"settings.player.star_add.title" = "Star add button";
 "settings.player.title" = "Player";
 "settings.player.visualizer_heat.subtitle" = "Keeps the Visualizer moving while the iPhone is hot. Uses more battery.";
 "settings.player.visualizer_heat.title" = "Ignore heat warnings";
@@ -2950,7 +3041,7 @@
 "settings.redesign.restart_off.alert.message" = "Spotify's own look comes back when Spotify starts again. Spotify closes now; open it again to see it.";
 "settings.redesign.restart_on.alert.message" = "The redesign takes over when Spotify starts again. Spotify closes now; open it again to see it.";
 "settings.redesign.title" = "Redesigned UI";
-"settings.redesign.untested.alert.message" = "The redesign is built on iOS 26's Liquid Glass. iOS %@ draws a blur in its place, and nobody has tested the redesign there: pages can be laid out wrongly, and Spotify can freeze as it starts. If Spotify does not start with it, the next launch goes back to Native.";
+"settings.redesign.untested.alert.message" = "On iOS %@ the redesign uses a dark blur. On supported devices you can try Legacy Liquid Glass in Appearance. The redesign is untested here: pages may not fit, and Spotify may freeze at startup. If it cannot start, the next launch goes back to Native.";
 "settings.redesign.untested.subtitle" = "Untested on iOS %@";
 
 "settings.report.action.ok" = "OK";
@@ -3020,6 +3111,7 @@
 "settings.search_tab.cards.header" = "Category cards";
 "settings.search_tab.glass_cards.subtitle" = "Each card as Liquid Glass in its own color. Off, the cards are Spotify's own.";
 "settings.search_tab.glass_cards.title" = "Tinted glass";
+"settings.search_tab.header.header" = "Header";
 "settings.search_tab.hide.header" = "Hide on Search";
 "settings.search_tab.hide.note" = "The category cards always stay.";
 "settings.search_tab.hide.other.subtitle" = "Promos and any other section Spotify sends";
@@ -3027,6 +3119,8 @@
 "settings.search_tab.hide.watch_feeds.subtitle" = "Playlists you can watch, Explore episodes for you";
 "settings.search_tab.hide.watch_feeds.title" = "Video carousels";
 "settings.search_tab.preview.a11y" = "Preview of Search";
+"settings.search_tab.spotify_codes.subtitle" = "Spotify's camera beside the avatar, to scan a Spotify Code";
+"settings.search_tab.spotify_codes.title" = "Spotify Codes";
 "settings.search_tab.title" = "Search";
 
 "settings.signing.action.copy_bundle_id" = "Copy the bundle id";
@@ -3292,6 +3386,9 @@
 "settings.tabbar.item.shown.a11y" = "Shown";
 "settings.tabbar.labels.icons_and_names" = "Icons and names";
 "settings.tabbar.labels.icons_only" = "Icons only";
+"settings.tabbar.legacy.apart" = "Only the last visible tab is shown apart. The others stay on the main bar; your saved order is kept.";
+"settings.tabbar.lens_accent.subtitle" = "Icons and names glow only inside the tab lens; white outside";
+"settings.tabbar.lens_accent.title" = "Tabs in the accent";
 "settings.tabbar.minimized.hint" = "Shows all tabs";
 "settings.tabbar.organize" = "Drag to move a tab. Tap its name to edit, or its check button to show or hide it.";
 "settings.tabbar.placement.apart" = "Apart, on the right";

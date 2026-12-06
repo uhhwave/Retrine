@@ -34,6 +34,7 @@
 #import "Shared/AudioEffects/AudioEffects.h"
 #import "Shared/Haptics/Haptics.h"
 #import "SpeedPitch.h"
+#import "Core/SGGlassThumb.h"
 #import "SpeedPitchSongs.h"
 #import "Core/SGLocalize.h"
 #import "Shared/LyricsPiP/LyricsPiP.h"
@@ -148,7 +149,7 @@ static char kBlockKey, kDecidedKey, kWatchedKey, kShownAtKey, kRowsInKey;
     UISwitch *_animated;
     float _shownSpeed, _shownPitch, _shownReverb;
     NSTimeInterval _speedSentAt;
-    BOOL _speedPending;
+    BOOL _speedPending, _speedEdited;
     NSUInteger _songGeneration;
 }
 
@@ -317,6 +318,7 @@ static void placeTick(UISlider *slider) {
         name:SGLyricsPiPDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(songChanged)
         name:SGSpeedPitchSongDidChange object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refresh) name:SGSpeedPitchDidRestore object:nil];
     [self refresh];
     return self;
 }
@@ -358,6 +360,7 @@ static void placeTick(UISlider *slider) {
         line[2].frame = CGRectMake(side, y + 30, width - 2 * side, 36);
         [line[2] layoutIfNeeded];
         placeTick((UISlider *)line[2]);
+        SGGlassThumbAttach((UISlider *)line[2], CGSizeMake(34, 22));
         y += kSliderBlockHeight;
     }
     CGSize toggle = [_follows sizeThatFits:CGSizeZero];
@@ -572,10 +575,11 @@ static NSString *pitchText(float pitch) {
 - (void)sendSpeed {
     _speedPending = NO;
     _speedSentAt = CACurrentMediaTime();
-    SGSetPlayerSpeed(_shownSpeed);
+    SGPlayerEditSpeed(_shownSpeed);
 }
 
 - (void)sliderStarted:(UISlider *)slider {
+    if (slider == _speed) _speedEdited = NO;
     objc_setAssociatedObject(slider, &kSliderSongGeneration, @(_songGeneration), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
@@ -585,6 +589,7 @@ static NSString *pitchText(float pitch) {
     if (slider == _speed) {
         float speed = snappedSpeed(slider.value);
         if (speed == _shownSpeed) return;
+        _speedEdited = YES;
         if (speed == 1 || _shownSpeed == 1) SGPlayFeedback(SGFeedbackDetent);
         _shownSpeed = speed;
         NSTimeInterval wait = kSpeedInterval - (CACurrentMediaTime() - _speedSentAt);
@@ -609,7 +614,7 @@ static NSString *pitchText(float pitch) {
         if (pitch == _shownPitch) return;
         if (pitch == 0 || _shownPitch == 0) SGPlayFeedback(SGFeedbackDetent);
         _shownPitch = pitch;
-        SGSetPlayerPitch(pitch);
+        SGPlayerEditPitch(pitch);
     }
     [self showValues];
 }
@@ -619,13 +624,15 @@ static NSString *pitchText(float pitch) {
     objc_setAssociatedObject(slider, &kSliderSongGeneration, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (generation && generation.unsignedIntegerValue != _songGeneration) return;
     if (slider == _speed) {
-        slider.value = _shownSpeed;
-        if (_speedPending || snappedSpeed(SGPlayerSpeed()) != _shownSpeed) [self sendSpeed];
+        if (_speedEdited && (_speedPending || snappedSpeed(SGPlayerSpeed()) != _shownSpeed)) [self sendSpeed];
+        _speedEdited = NO;
+        _speed.value = _shownSpeed = snappedSpeed(SGPlayerSpeed());
     } else if (slider == _reverb) {
         slider.value = _shownReverb;
     } else {
-        slider.value = _shownPitch;
+        slider.value = _shownPitch = SGPlayerPitch();
     }
+    [self showValues];
 }
 
 - (void)resetReverb {
@@ -655,7 +662,7 @@ static NSString *pitchText(float pitch) {
 
 - (void)resetPitch {
     _shownPitch = 0;
-    SGSetPlayerPitch(0);
+    SGPlayerEditPitch(0);
     [_pitch setValue:0 animated:YES];
     [self showValues];
 }
@@ -674,6 +681,14 @@ static NSString *pitchText(float pitch) {
     SGSpeedPitchView *block = [SGSpeedPitchView new];
     block.panelOnly = YES;
     self.view = block;
+}
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    SGPlayerStylePanel(self.view);
+}
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    SGPlayerStylePanel(self.view);
 }
 @end
 

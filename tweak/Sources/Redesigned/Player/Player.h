@@ -129,6 +129,15 @@ UIView *SGRPlayerShowingCover(void);
 // The cover on screen as it is drawn, its paused shrink included, in `host`'s coordinates; CGRectNull
 // when no cover has laid out.
 CGRect SGRPlayerCoverFrameIn(UIView *host);
+CGRect SGRPlayerCoverCDFrameIn(UIView *host, CFTimeInterval *phase);
+
+// An attachment to the transitioning view, so detaching it retires the visual in the same turn.
+@interface SGRMorphAttachment : UIView
+@property(nonatomic,copy) dispatch_block_t retired;
+- (void)retireOnStop:(UIViewPropertyAnimator *)animator;
+- (void)retire;
+@end
+BOOL SGRCompactMorphSupported(Class compact);
 // The scale the cover is drawn at: 1 while playing, its shrink while paused, so a stand-in can draw its
 // corners the size the cover's are.
 CGFloat SGRPlayerCoverScale(void);
@@ -317,8 +326,18 @@ void SGRPlayerPaintCover(UIView *stack);
 // the AI DJ's Queue draw Spotify's Encore glyphs (SGRPlayerFooterGlyph), and the DJ button its blue disc. Followed at
 // once (SGRPlayerLookChanged).
 #define SGRKeyPlayerMusicIcons @"spotifyglass.redesign.player.musicIcons"
+#define SGRKeyPlayerLitDevice @"spotifyglass.redesign.player.litDevice"
+void SGRPlayerRefreshConnect(void);
+// The footer's Connect glyph while it names the product this iPhone plays through (AirPods, Beats, a HomePod), for
+// Spotify's Connect sheet (PlayerConnectSheet.x); nil while a Connect device plays, the output has only a generic glyph,
+// it changed since the player last looked, or the switch above is off.
+NSString *SGRPlayerLocalProductSymbol(void);
+BOOL SGRConnectIsPlayingRemotely(void);
+NSString *SGRPlayerBluetoothProductSymbol(NSUInteger product);
+void SGRPlayerWatchProduct(UIViewController *sheet, BOOL visible);
+extern NSNotificationName const SGRLocalProductChanged;
 // What one of the redesign's footer buttons draws (PlayerFooter.x): its own symbol while the switch above is on; while
-// it is off, Spotify's Encore glyph `encoreName` (an SPTEncoreIcon class method: "microphone", "queue") in its place, in the
+// it is off, Spotify's Encore glyph `encoreName` ("quote", "quoteActive" or "queue") in its place, in the
 // symbol's color, the symbol hidden. Asked on every pass of the footer, so the switch reaches it live; hands back the
 // view that draws, for the press. A build without that glyph keeps the symbol.
 @class SGRGlyphButton;
@@ -327,6 +346,8 @@ UIView *SGRPlayerFooterGlyph(SGRGlyphButton *button, NSString *encoreName);
 // Player page (PlayerSettings.m), so the open player follows without a restart. Watching a view again changes nothing.
 void SGRPlayerWatchLook(UIView *unitView);
 void SGRPlayerLookChanged(void);
+// Music app icons flipped: the Connect glyph is looked up again, the connected device's own with them on (PlayerFooter.x).
+void SGRPlayerMusicIconsChanged(void);
 
 // Shuffle and repeat left out of the controls (PlayerControls.x), each on its own switch under Hide on the player, the
 // way the Music app keeps them off its main controls. Off until switched on, read at launch. The buttons go by alpha
@@ -398,6 +419,7 @@ void SGRPlayerMotionCoverLaidOut(void);
 // A clip is playing in place of the cover, which is then hidden: the lyrics' thumbnail and the open's
 // flown cover fade where they are rather than flying to or from it.
 BOOL SGRPlayerMotionShowing(void);
+BOOL SGRPlayerMotionMoving(void);
 // The Visualizer's Poster or Cut shows a line (PlayerVisualiser.m): the cover fades away by the clip's own mask so the
 // type owns its place, and fades back when `takes` is NO, unless a clip holds it.
 void SGRPlayerLyricStageTakesCover(BOOL takes);
@@ -480,6 +502,7 @@ UIViewController *SGRVisualiserSettingsPage(void);
 // The background is the Visualizer, or it stands in for a track's missing clip (SGRPlayerVisualiserFallbackWanted)
 // and the thermal state does not stand it down.
 BOOL SGRPlayerVisualiserShowing(void);
+BOOL SGRPlayerVisualiserMoving(void);
 // Puts the hills on the field or takes them off as the background says, lays them out, and blurs them while the
 // lyrics are open. Called on every layout pass of the field (PlayerField.x), when the lyrics come or go
 // (PlayerFooter.x), and when the ⋯ menu switches the background (PlayerMotion.x and here); cheap when nothing

@@ -30,6 +30,7 @@ Pixie admits all four; 9.2.2's profile (Eevee `8c08046`) was checked on a phone.
 mechanical port by `NativeDownloads/tools/port_target.py`, checked statically against the clean IPA
 (setter loads, vtable slot 69, cave branches, `layout1` by context sequence with its descriptor via a
 BL helper stub) but not yet on a phone.
+Spotify 9.2.4 is listed as likely working, not supported; Pixie is unverified on it, while WireGuard admits 9.2.4 and passed foreground playback/diagnostics on a phone (lock-screen playback and Native UI remain untested).
 Other versions get the generic install warning, not a launch block. A new version goes in one of the two lists
 in `App/Onboarding/Onboarding.h` (`SGSpotifySupportedVersions`, `SGSpotifyLikelyWorksVersions`), and the warning's text
 and About follow. The IPA build reads

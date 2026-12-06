@@ -13,6 +13,7 @@ __weak UIView *sgr_artistRoot = nil;
 // One walk up from the view says which roots it is inside, the way SGIsInside would for each: not past a
 // visual effect view. The roots are then taken in their order, not in the order the walk meets them.
 enum { kInNowPlaying = 1, kInLyrics = 2, kInPage = 4 };
+static BOOL legacyPaint;
 
 %hook CALayer
 - (void)setBackgroundColor:(CGColorRef)color {
@@ -24,6 +25,10 @@ enum { kInNowPlaying = 1, kInLyrics = 2, kInPage = 4 };
         %orig;
         return;
     }
+    if (legacyPaint && objc_getAssociatedObject(self, SGRClearPaintKey())) {
+        %orig(NULL);
+        return;
+    }
     UIView *nowPlaying = sgr_nowPlayingRoot, *lyrics = sgr_lyricsPageRoot;
     UIView *playlist = sgr_playlistRoot, *album = sgr_albumRoot, *artist = sgr_artistRoot;
     // A page only ever loses the base surface, so another color asks after the player and the lyrics alone.
@@ -33,7 +38,7 @@ enum { kInNowPlaying = 1, kInLyrics = 2, kInPage = 4 };
         if ([view isKindOfClass:UIView.class] && view.layer == self && !SGKeepsColor(view)) {
             NSUInteger inside = 0;
             for (UIView *v = view; v && !(inside & kInNowPlaying); v = v.superview) {
-                if ([v isKindOfClass:UIVisualEffectView.class]) break;
+                if (SGIsGlassSurface(v)) break;
                 if (v == nowPlaying) inside |= kInNowPlaying;
                 if (v == lyrics) inside |= kInLyrics;
                 if (v == playlist || v == album || v == artist) inside |= kInPage;
@@ -56,5 +61,6 @@ enum { kInNowPlaying = 1, kInLyrics = 2, kInPage = 4 };
 
 %ctor {
     if (!SGRedesignedUI()) return;
+    legacyPaint = SGBelowiOS26();
     %init;
 }

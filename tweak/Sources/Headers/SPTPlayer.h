@@ -12,6 +12,7 @@
 // Where the track came from in the tracks to come: the album or playlist, a hand queue, autoplay
 // (Shared/Player/SleepTimer.m reads it).
 @property (nonatomic, readonly, copy) NSString *provider;
+@property (nonatomic, readonly, copy) NSString *UID;
 @end
 
 @interface SPTPlayerOptions : NSObject
@@ -45,7 +46,7 @@
 @property (nonatomic, readonly) double playbackSpeed;
 // The track's length, in the same unit as position.
 @property (nonatomic, readonly) double duration;
-// The tracks to come and the ones played, nearest first; SPTPlayerTrack each, read with a type check.
+// Future starts with the next occurrence; reverse is chronological, ending with the nearest past occurrence (not necessarily a song).
 @property (nonatomic, readonly) NSArray *future;
 @property (nonatomic, readonly) NSArray *reverse;
 @end

@@ -54,13 +54,20 @@ NSArray<SGModRow *> *SGRNowPlayingBarRows(void) {
     SGModRow *device = SGShownRow(SGL(@"settings.nowplayingbar.hide_device_button.title", @"Device button"),
         SGL(@"settings.nowplayingbar.hide_device_button.subtitle", @"On the full mini player"), SGRHideBarConnect);
     device.defaultOn = YES;
-    return @[
-        minimize,
+    NSMutableArray *rows = [NSMutableArray arrayWithObject:minimize];
+    if (SGBelowiOS26()) {
+        SGModRow *expand = SGOptionRow(SGL(@"settings.nowplayingbar.expand.title", @"Expand on scroll up"),
+            SGL(@"settings.nowplayingbar.expand.subtitle", @"Off: only at the top of the page or on a tap on a tab"), SGRKeyNavbarExpandOnScrollUp);
+        expand.waitsOn = SGRKeyNavbarMinimize;
+        [rows addObject:expand];
+    }
+    [rows addObjectsFromArray:@[
         inlineConnect,
         inlineArtist,
         artists,
         next,
         shape,
         device, like,
-    ];
+    ]];
+    return rows;
 }

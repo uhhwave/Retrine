@@ -174,7 +174,9 @@ static UIViewController *modSettingsPage(void) {
                 SGL(@"settings.search.appearance.keywords", @"theme colour color typeface font amoled black dark icon")),
         foundByLook(looked, pageRow(SGL(@"settings.main.tabbar.title", @"Tab bar"), @"rectangle.bottomthird.inset.filled", UIColor.systemGrayColor, ^UIViewController *{ return SGNavbarPage(); }),
                 @"tabbar",
-                SGL(@"settings.search.tabbar.keywords", @"navigation bar tabs bottom")),
+                SGBelowiOS26() && SGRedesignedUIStored() ?
+                    [SGL(@"settings.search.tabbar.keywords", @"navigation bar tabs bottom") stringByAppendingFormat:@" %@", SGL(@"settings.tabbar.lens_accent.title", @"Tabs in the accent")] :
+                    SGL(@"settings.search.tabbar.keywords", @"navigation bar tabs bottom")),
     ], SGRestartNote)];
 
     // Each row opens the screen settings of the look currently selected.
@@ -317,6 +319,8 @@ static UIViewController *modSettingsPage(void) {
     SGModPage *page = [[SGModPage alloc] initWithTitle:@"Retrine" intro:nil sections:sections footer:nil];
     page.tiles = YES;
     page.searchable = YES;
+    // Read once, as the rows are: a switch flipped while the page is open does not move it.
+    page.searchStartsHidden = SGRedesignedUIStored();
     SGSettingsIndexMovesWith(page, ^NSArray *(NSArray *place) { return canonicalPlace(place); });
     // The page can stay open as Redesigned UI is flipped and the root is not rebuilt (the restart can be put off), so
     // the search names these rows again whenever it reads the page, with the page each of them opens.

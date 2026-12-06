@@ -128,6 +128,7 @@ static void observedKaraokeDispatch(dispatch_queue_t queue, dispatch_block_t blo
 #undef SGLyricsPrefetch
 #undef SGOptionalWorkMayRun
 static NSString *sg_missingLyrics;
+#import "Shared/Lyrics/KaraokeTiming.h"
 #import "activity-lines.inc"
 // The production watcher, with only its drawing/rest effects replaced. The full player simulator
 // harness needs unrelated AI/view services; this check drives the state machine without those.
@@ -193,8 +194,8 @@ NSString *const SGImportedLRCKey = @"importedlrc";
 + (instancetype)sourceWithKey:(NSString *)key name:(NSString *)name detail:(NSString *)detail { return [self new]; }
 @end
 NSString *SGL(NSString *key, NSString *english) { return english; }
-// Song matching is covered by lyrics-sources/genius-lyrics; this fixture's artist is always Singer.
-NSString *SGLyricsLeadArtist(NSString *artist) { return artist; }
+// Older comparison trees do not define this helper in SongMatch.m.
+__attribute__((weak)) NSString *SGLyricsLeadArtist(NSString *artist) { return artist; }
 static BOOL sg_testTranslations;
 static void (^sg_translationReply)(NSDictionary *);
 static NSArray *sg_translatedLines;
@@ -214,6 +215,7 @@ UIViewController *SGTopController(void) { return nil; }
 UIViewController *SGSourcesPageMake(NSString *title, NSString *note, NSArray *all, NSArray *(^order)(void), void (^setOrder)(NSArray *)) { return nil; }
 void SGRegisterFlagForcer(BOOL beatsOverride, SGFlagForcer launch, SGFlagForcer locked) {}
 BOOL SGRedesignedUI(void) { return sg_testTranslations; }
+BOOL SGRedesignAvailable(void) { return YES; }
 NSString *SGURIString(id uri) {
     return [uri isKindOfClass:NSURL.class] ? [uri absoluteString] :
         ([uri isKindOfClass:NSString.class] ? uri : nil);
@@ -3615,6 +3617,7 @@ static void checkUpNext(void) {
     sg_lastSeen = previousTrack;
 }
 
+#import "Core/SGFileHash.h"
 #import "pixie-check.inc"
 int main(void) {
     @autoreleasepool {
@@ -3804,19 +3807,29 @@ int main(void) {
         SGLyricsUnpin(@"song");
         oldPinReply(chosen);
         CHECK(!answer && !sg_kept[@"song"]);
-        sg_providerReply(SGLrcLibRecordResult(@{@"syncedLyrics": @"[00:03]After unpin"}));
+        SGLyricsResult *afterUnpin = SGLrcLibRecordResult(@{@"syncedLyrics": @"[00:03]After unpin"});
+        sg_providerReply(afterUnpin);
         CHECK([SGKaraokeLineText(answer.karaokeLines.firstObject) isEqual:@"After unpin"]);
+        // The page has its answer; the keeper's queued fetch may miss the walk cache.
+        SGLyricsForgetAnswer(@"song");
+        SGLyricsProvider *provider = SGLyricsProviderFor(@"musixmatch");
+        SGLyricsAsk held = provider.ask;
+        provider.ask = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *)) {
+            if ([query.trackID isEqual:@"song"]) done(afterUnpin);
+            else held(query, done);
+        };
         CHECK(SGLyricsPin(@"fallback", record));
         [sg_kept removeObjectForKey:@"fallback"];
         sg_pinnedReply = nil; sg_providerReply = nil; sg_providerTrack = nil; answer = nil;
         SGLyricsFetch(@"fallback", ^(SGLyricsResult *result) { answer = result; });
         pumpUntil(^BOOL { return sg_pinnedReply != nil; });
-        // A slow run lets "song"'s later work reach the provider meanwhile; only this track must wait for its stored id.
+        CHECK([SGKaraokeLineText(SGKaraokeLinesForTrack(@"song").firstObject) isEqual:@"After unpin"]);
         CHECK(![sg_providerTrack isEqualToString:@"fallback"]);
         sg_pinnedReply(nil);
         CHECK(sg_providerReply != nil && [sg_providerTrack isEqualToString:@"fallback"]);
         sg_providerReply(SGLrcLibRecordResult(@{@"plainLyrics": @"Fallback words"}));
         CHECK([SGKaraokeLineText(answer.karaokeLines.firstObject) isEqual:@"Fallback words"]);
+        provider.ask = held;
         CHECK(SGLyricsPin(@"instrumental", @{@"id": @9, @"instrumental": @YES}));
         CHECK(SGKaraokeLinesForTrack(@"instrumental") && !SGKaraokeLinesForTrack(@"instrumental").count);
         checkHookPins();

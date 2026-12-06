@@ -89,7 +89,8 @@ static SGModRow *row(SGModPage *page, NSString *title) {
         [page viewWillAppear:NO];
         HARNESS_CHECK([row(page, @"Shows").value() isEqualToString:@"Queue"]);
         HARNESS_CHECK([page.tableView numberOfRowsInSection:0] == 2);
-        HARNESS_CHECK([page.tableView numberOfRowsInSection:1] == 3);
+        HARNESS_CHECK([page.tableView numberOfRowsInSection:1] == 4);
+        HARNESS_CHECK([row(page, @"Explicit badge").key isEqualToString:SGKeyLiveActivityExplicitBadge]);
         [choices tableView:choices.tableView didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:2 inSection:0]];
         [page viewWillAppear:NO];
         HARNESS_CHECK([row(page, @"Shows").value() isEqualToString:@"Control menu"]);

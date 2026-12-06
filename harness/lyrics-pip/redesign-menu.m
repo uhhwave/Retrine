@@ -7,8 +7,17 @@
 @interface TestMenuButton : UIButton
 @property (nonatomic, weak) UIView *spotify;
 @end
-@implementation TestMenuButton
-- (UIWindow *)window { return self.spotify.window; }
+@implementation TestMenuButton {
+    NSInteger _hidingWindow;
+}
+- (UIWindow *)window { return _hidingWindow > 0 ? nil : self.spotify.window; }
+// Lazily attaching UIButton's internal imageView calls _willMoveToWindow: with self.window;
+// hide the NSObject stand-in window so UIKit does not send -[UIWindow screen] to it.
+- (UIImageView *)imageView {
+    _hidingWindow++;
+    @try { return [super imageView]; }
+    @finally { _hidingWindow--; }
+}
 @end
 static SGRMenuItems menuItems;
 static TestMenuButton *button;

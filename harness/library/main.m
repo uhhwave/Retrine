@@ -20,6 +20,8 @@
 #import <objc/runtime.h>
 #import "../harness-fail.h"
 #import "Core/SGCore.h"
+#import "Redesigned/Kit/SGRGlass.h"
+#import "Redesigned/Kit/SGRRestyle.h"
 #import "Library.h"
 
 void SGRRunKitChecks(void);
@@ -197,6 +199,10 @@ static CGFloat spotifyHeaderHeight(UIView *view) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     self.content.frame = self.bounds;
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"harness.below26"]) {
+        CGFloat header = spotifyHeaderHeight(self);
+        self.content.frame = CGRectMake(0, header, self.bounds.size.width, self.bounds.size.height - header - 52);
+    }
     self.list.frame = self.content.bounds;
     if (!self.wrapper) self.header.frame = CGRectMake(0, 0, self.bounds.size.width, spotifyHeaderHeight(self));
     if (self.bottomFirst) {
@@ -842,6 +848,29 @@ void SGRRunSettingsChecks(UIWindow *window);
     spin(0.2);
 }
 
+// The +'s Create menu up, from an anchor inside the + as ContextMenu.x opens it, which tells the real Kit's group
+// (SGRGlass.m): Search and the avatar go out of its way, the page laid out again under the menu keeps every place, and
+// once the menu ends the Sort/view button stands where it stood.
+- (void)expectCreateMenuKeepsPlaces {
+    UIView *header = self.page.header, *plus = self.controls[@"plus"], *search = self.controls[@"search"];
+    UIButton *menu = menuButtonIn(header);
+    CGRect before = menu.frame;
+    UIButton *anchor = [[UIButton alloc] initWithFrame:plus.bounds];
+    [plus addSubview:anchor];
+    SGRGlassGroupMenuOpened(anchor, nil);
+    if (search.alpha > 0.01) HARNESS_FAIL(@"the Create menu up: Search at alpha %.2f, its group not held out", search.alpha);
+    [self pass];
+    CGRect during = menu.frame;
+    SGRGlassGroupMenuClosed(anchor);
+    [anchor removeFromSuperview];
+    CGRect after = menu.frame;
+    if (!CGRectEqualToRect(during, before) || !CGRectEqualToRect(after, before) || search.alpha < 0.99) {
+        HARNESS_FAIL(@"the Sort/view button %@ before the Create menu, %@ under it laid out again, %@ after; Search at alpha %.2f",
+                     NSStringFromCGRect(before), NSStringFromCGRect(during), NSStringFromCGRect(after), search.alpha);
+    }
+    printf("PASS the Create menu laid out under and closed: the Sort/view button stays at %s\n", NSStringFromCGRect(before).UTF8String);
+}
+
 // The chips as Spotify draws them and the page under them as Spotify lays it out.
 - (void)expectChipsShown:(NSString *)moment {
     UIView *header = self.page.header, *filters = [header valueForKey:@"filters"];
@@ -943,6 +972,25 @@ void SGRRunSettingsChecks(UIWindow *window);
     NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
     spin(0.3);
     _TtC28YourLibrary_YourLibraryXImpl15YourLibraryView *page = self.page;
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"harness.below26"]) {
+        [self pass];
+        HARNESS_CHECK(CGRectEqualToRect(page.content.frame, page.bounds) && CGRectEqualToRect(page.list.frame, page.content.bounds));
+        HARNESS_CHECK(near(page.list.adjustedContentInset.top, CGRectGetMaxY(page.header.frame)));
+        page.list.contentOffset = CGPointMake(0, 80);
+        [self pass];
+        HARNESS_CHECK(near(page.list.contentOffset.y, 80) && near(page.list.contentInset.top, CGRectGetMaxY(page.header.frame)));
+        UIView *plus = self.controls[@"plus"], *search = self.controls[@"search"];
+        CGRect plusSlot = SGFrameIn(plus, page.header), searchSlot = SGFrameIn(search, page.header);
+        SGRGlassGroupDropdownOpened(plus, SGRHideDropdownPeer);
+        [self pass];
+        HARNESS_CHECK(search.alpha == 0 && CGRectEqualToRect(searchSlot, SGFrameIn(search, page.header)) &&
+                      CGRectEqualToRect(plusSlot, SGFrameIn(plus, page.header)));
+        SGRGlassGroupMenuClosed(plus);
+        HARNESS_CHECK(search.alpha == 1);
+        [self expectRedesignedHeader:@"legacy"];
+        printf("PASS floating library\n");
+        exit(0);
+    }
     if (![args containsObject:@"compact"]) {
         if (menuButtonIn(page.header)) HARNESS_FAIL(@"Compact library off, the header has a menu button");
         [self expectRedesignedHeader:page.wrapper ? @"off, the header in 9.2.0's stack" : @"off"];
@@ -968,6 +1016,7 @@ void SGRRunSettingsChecks(UIWindow *window);
     }
     [self expectChipsFolded:@"loaded"];
     [self expectMenuButton:@"loaded"];
+    [self expectCreateMenuKeepsPlaces];
     expectMenu(page, @"Sort (Recents) | List, Grid*", @"loaded");
     // Spotify states the list's inset again on every pass of its page.
     [self pass];

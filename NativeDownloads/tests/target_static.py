@@ -49,8 +49,11 @@ class StaticTarget(unittest.TestCase):
                 found.append(made_for)
             return set(found)
 
-        self.assertEqual(version_list("SGSpotifySupportedVersions")
-                         | version_list("SGSpotifyLikelyWorksVersions"), versions)
+        # Every Pixie target must skip the install warning; the lists may
+        # legitimately name tweak-only versions (e.g. 9.2.4 likely-works)
+        # that have no Pixie profile.
+        self.assertLessEqual(versions, version_list("SGSpotifySupportedVersions")
+                             | version_list("SGSpotifyLikelyWorksVersions"))
         self.assertIn(made_for, version_list("SGSpotifySupportedVersions"))
         wireguard = (ROOT.parent / "tweak/Sources/Shared/WireGuard/SGWGTargets.inc").read_text()
         self.assertLessEqual(versions,

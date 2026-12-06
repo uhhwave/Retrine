@@ -10,6 +10,7 @@
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Shared/SpotifyMetadata/SGSpotifyAlbumIdentity.h"
 #import "Album.h"
+#import "Redesigned/ContextMenu/SGRDropdownController.h"
 
 // A touch target's side: the finger's place the menu grows from, and Cancel's least height.
 static const CGFloat kTouchTarget = 44;
@@ -496,7 +497,7 @@ UIMenu *SGRAlbumCoverMenu(NSString *albumURI, NSString *artist, NSString *album)
 
 // An invisible button in the hero that only hosts the menu. It takes touches only while the menu is up (UIKit
 // presents no menu from a view that takes none), so the hero's tap and the page's scroll see every other touch.
-@interface SGRCoverMenuAnchor : UIButton
+@interface SGRCoverMenuAnchor : UIButton <SGRDropdownSessionSource>
 @property (nonatomic) BOOL shown;
 @end
 

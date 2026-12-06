@@ -39,12 +39,19 @@ BOOL CoverFixtureAutoplay(void) { return autoplay; }
 @end
 @implementation MeasuredCoverLooper {
     CoverPipeline *_pipeline;
+    _Atomic BOOL _fixtureFailed;
 }
 - (instancetype)initWithPlayer:(AVQueuePlayer *)player templateItem:(AVPlayerItem *)item timeRange:(CMTimeRange)range {
     if ((self = [super initWithPlayer:player templateItem:item timeRange:range])) _pipeline = ((MeasuredCoverPlayer *)player).pipeline;
     return self;
 }
 - (void)disableLooping { [super disableLooping]; _pipeline.stoppedLooping = YES; }
+- (AVPlayerLooperStatus)status { return _fixtureFailed ? AVPlayerLooperStatusFailed : super.status; }
+- (void)failForFixture {
+    [self willChangeValueForKey:@"status"];
+    _fixtureFailed = YES;
+    [self didChangeValueForKey:@"status"];
+}
 @end
 static NSUInteger activeGraphs(void) {
     @autoreleasepool {
@@ -71,6 +78,12 @@ static NSString *const albumA = @"spotify:album:0000000000000000000001";
 static NSString *const albumB = @"spotify:album:0000000000000000000002";
 const CGFloat SGRRadiusArtwork = 12, SGRRadiusCover = 8;
 UIColor *SGRHairline(void) { return UIColor.separatorColor; }
+UIView *SGRGlassInside(UIView *control, const void *key, CGFloat side) {
+    HARNESS_FAIL(@"ordinary Library artwork unexpectedly requested an action pane");
+}
+void SGShapeGlass(UIView *pane, CGFloat radius, BOOL capsule) {
+    HARNESS_FAIL(@"ordinary Library artwork unexpectedly shaped an action pane");
+}
 static NSUInteger reads, matches, deliveries;
 static BOOL holdRead;
 void CoverFixtureBarLayout(UIView *, BOOL);
@@ -122,10 +135,124 @@ static void setting(BOOL on) {
     @autoreleasepool { [NSNotificationCenter.defaultCenter postNotificationName:SGRExtraCoverPreferencesChanged object:nil]; }
     if (!on) { assertInactive(latest.host); CoverFixtureAwaitRelease(); }
 }
-static void turn(void) {
+static void checkpoint(dispatch_block_t check) {
     __block BOOL done = NO;
-    dispatch_async(dispatch_get_main_queue(), ^{ done = YES; });
+    dispatch_async(dispatch_get_main_queue(), ^{ check(); done = YES; });
     HARNESS_AWAIT(done);
+}
+static void turn(void) { checkpoint(^{}); }
+
+typedef void (*CoverObservation)(SGRAnimatedCovers *, SEL, NSString *, id, NSDictionary *, void *);
+static CoverObservation deliverObservation;
+static __weak AVPlayerLayer *recordingLayer;
+static void *recordedReadyContext;
+static void recordObservation(SGRAnimatedCovers *arbiter, SEL selector, NSString *key, id source, NSDictionary *change, void *context) {
+    if (NSThread.isMainThread && source == recordingLayer && [key isEqual:@"readyForDisplay"]) {
+        recordedReadyContext = context;
+        return;
+    }
+    deliverObservation(arbiter, selector, key, source, change, context);
+}
+static dispatch_block_t lateReadyDelivery(SGRAnimatedCovers *arbiter, AVPlayerLayer *layer) {
+    SEL selector = @selector(observeValueForKeyPath:ofObject:change:context:);
+    Method method = class_getInstanceMethod(arbiter.class, selector);
+    deliverObservation = (CoverObservation)method_getImplementation(method);
+    recordingLayer = layer;
+    method_setImplementation(method, (IMP)recordObservation);
+    [layer willChangeValueForKey:@"readyForDisplay"];
+    [layer didChangeValueForKey:@"readyForDisplay"];
+    method_setImplementation(method, (IMP)deliverObservation);
+    recordingLayer = nil;
+    void *context = recordedReadyContext;
+    HARNESS_CHECK(context);
+    return ^{ [arbiter observeValueForKeyPath:@"readyForDisplay" ofObject:layer change:nil context:context]; };
+}
+
+@interface CoverRegistrations : NSObject
+@property(nonatomic, strong) NSMutableSet *added, *removed;
+@end
+@implementation CoverRegistrations
+- (instancetype)init {
+    if ((self = [super init])) { _added = [NSMutableSet set]; _removed = [NSMutableSet set]; }
+    return self;
+}
+@end
+
+#define COVER_REGISTRATION_METHODS \
+- (void)addObserver:(NSObject *)observer forKeyPath:(NSString *)key options:(NSKeyValueObservingOptions)options context:(void *)context { \
+    if (observer == SGRExtraCovers()) { HARNESS_CHECK(![_registrations.added containsObject:key]); [_registrations.added addObject:key]; } \
+    [super addObserver:observer forKeyPath:key options:options context:context]; \
+} \
+- (void)removeObserver:(NSObject *)observer forKeyPath:(NSString *)key context:(void *)context { \
+    [super removeObserver:observer forKeyPath:key context:context]; \
+    if (observer == SGRExtraCovers()) { HARNESS_CHECK(![_registrations.removed containsObject:key]); [_registrations.removed addObject:key]; } \
+} \
+- (void)dealloc { HARNESS_CHECK(!_registrations || [_registrations.added isEqual:_registrations.removed]); }
+
+@interface CoverContainer : CALayer
+@property(nonatomic, strong) CoverRegistrations *registrations;
+@end
+@implementation CoverContainer
+COVER_REGISTRATION_METHODS
+@end
+@interface CoverLeaf : AVPlayerLayer
+@property(nonatomic, strong) CoverRegistrations *registrations;
+@end
+@implementation CoverLeaf
+COVER_REGISTRATION_METHODS
+@end
+#undef COVER_REGISTRATION_METHODS
+
+static void checkRemovedSubtree(UIView *card) {
+    __weak CoverContainer *weakContainer;
+    __weak CoverLeaf *weakLeaf;
+    @autoreleasepool {
+        CoverContainer *container = [CoverContainer new];
+        CoverLeaf *leaf = [CoverLeaf new];
+        container.registrations = [CoverRegistrations new];
+        leaf.registrations = [CoverRegistrations new];
+        weakContainer = container; weakLeaf = leaf;
+        container.hidden = YES;
+        [container addSublayer:leaf]; [card.layer addSublayer:container];
+        checkpoint(^{
+            HARNESS_CHECK(([container.registrations.added isEqual:[NSSet setWithArray:@[@"hidden", @"opacity", @"sublayers"]]]));
+            HARNESS_CHECK(([leaf.registrations.added isEqual:[NSSet setWithArray:@[@"hidden", @"opacity"]]]));
+            HARNESS_CHECK(!container.registrations.removed.count && !leaf.registrations.removed.count);
+        });
+        [container removeFromSuperlayer];
+        [leaf removeFromSuperlayer];
+        [CATransaction flush];
+    }
+    @autoreleasepool { HARNESS_CHECK(weakContainer && weakLeaf); }
+    turn();
+    HARNESS_AWAIT(!weakContainer && !weakLeaf);
+}
+
+typedef NS_ENUM(NSUInteger, CardEnd) { CardDisabled, CardReleased, CardReleasedWhileIdle, CardReplaced };
+static void checkCardEnd(CardEnd end, UIView *replacement) {
+    __weak UIView *weakCard;
+    __weak CALayer *weakProbe;
+    CoverRegistrations *registrations = [CoverRegistrations new];
+    @autoreleasepool {
+        __attribute__((objc_precise_lifetime)) UIView *card = [UIView new];
+        CoverContainer *probe = [CoverContainer new];
+        weakCard = card; weakProbe = probe;
+        probe.registrations = registrations;
+        [card.layer addSublayer:probe];
+        [SGRExtraCovers() barCard:card shape:nil admission:nil];
+        turn();
+        HARNESS_CHECK(registrations.added.count == 3 && !registrations.removed.count);
+        if (end != CardReleasedWhileIdle) probe.hidden = YES;
+        if (end == CardDisabled) setting(NO);
+        if (end == CardReplaced) CoverFixtureBarLayout(replacement, YES);
+        if (end == CardDisabled || end == CardReplaced) {
+            HARNESS_CHECK([registrations.removed isEqual:registrations.added]);
+            turn();
+        }
+    }
+    [CATransaction flush];
+    HARNESS_AWAIT(!weakCard && !weakProbe);
+    if (end == CardDisabled) setting(YES);
 }
 void CoverFixtureAssertVeto(UIView *unit) {
     UIView *art = [[UIImageView alloc] initWithFrame:CGRectMake(30,80,48,48)];
@@ -403,9 +530,10 @@ static void checkRowsAndBar(void) {
     UIScrollView *inner = [[UIScrollView alloc] initWithFrame:outer.bounds];
     inner.scrollEnabled = NO;
     [outer addSubview:inner];
-    UIImageView *lower = rowImage(inner, 150, @"Album.Row.Library");
-    UIImageView *top = rowImage(inner, 80, @"Album.Row.Library");
-    UIImageView *mosaic = rowImage(inner, 10, @"Playlist.Row.Library");
+    // Keep the sampled rows below the simulator's top notification banner area.
+    UIImageView *lower = rowImage(inner, 350, @"Album.Row.Library");
+    UIImageView *top = rowImage(inner, 280, @"Album.Row.Library");
+    UIImageView *mosaic = rowImage(inner, 210, @"Playlist.Row.Library");
     turn();
     HARNESS_CHECK(reads == 0 && matches == 0);
     setting(YES);
@@ -428,9 +556,9 @@ static void checkRowsAndBar(void) {
     HARNESS_AWAIT(video(top).readyForDisplay);
     lower.hidden = NO;
     UIImageView *bar = [[UIImageView alloc] initWithImage:top.image];
-    bar.frame = CGRectMake(0,300,48,48);
+    bar.frame = CGRectMake(0,500,48,48);
     bar.layer.cornerRadius = 24;
-    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(0,300,360,64)];
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(0,500,360,64)];
     [window.rootViewController.view addSubview:card];
     UIView *holder = [[UIView alloc] initWithFrame:CGRectMake(8,8,48,48)];
     holder.layer.cornerRadius = 4;
@@ -496,6 +624,7 @@ static void checkRowsAndBar(void) {
         HARNESS_AWAIT(playing());
         CoverPipeline *beforeCapture = latest;
         @autoreleasepool {
+            [card.layer addSublayer:[CALayer layer]];
             CoverFixtureClose(window.rootViewController.view, interactive, cancel,
                               ^BOOL { return !video(bar) && activeGraphs() == 0; }, playing);
         }
@@ -511,20 +640,89 @@ static void checkRowsAndBar(void) {
     UIView *native = [[UIView alloc] initWithFrame:CGRectMake(8,8,71,40)];
     native.hidden = YES;
     [card addSubview:native];
-    HARNESS_CHECK(video(bar));
-    native.hidden = NO;
-    HARNESS_CHECK(!video(bar));
+    turn();
+    HARNESS_AWAIT(playing());
+    @autoreleasepool { barPlayer = playing(); }
+    AVPlayerLayer *sibling = [AVPlayerLayer layer];
+    @autoreleasepool {
+        [card.layer addSublayer:sibling]; [sibling removeFromSuperlayer];
+        checkpoint(^{ HARNESS_CHECK(barPlayer && playing() == barPlayer); });
+        native.hidden = NO;
+        HARNESS_CHECK(video(bar));
+        checkpoint(^{ HARNESS_CHECK(!video(bar)); });
+    }
     HARNESS_AWAIT(video(top).readyForDisplay);
     native.hidden = YES;
-    HARNESS_AWAIT(video(bar).readyForDisplay);
-    AVPlayerLayer *sibling = [AVPlayerLayer layer];
-    @autoreleasepool { [card.layer addSublayer:sibling]; [CATransaction flush]; }
-    HARNESS_CHECK(!video(bar));
-    @autoreleasepool { native.hidden = NO; [sibling removeFromSuperlayer]; [CATransaction flush]; }
+    HARNESS_AWAIT(playing());
+    @autoreleasepool { barPlayer = playing(); }
+    native.hidden = NO; native.hidden = YES;
+    checkpoint(^{ HARNESS_CHECK(barPlayer && playing() == barPlayer); });
+    @autoreleasepool {
+        [card.layer addSublayer:sibling]; [CATransaction flush];
+        HARNESS_CHECK(video(bar));
+        checkpoint(^{ HARNESS_CHECK(!video(bar)); });
+        sibling.hidden = YES;
+    }
+    HARNESS_AWAIT(playing());
+    turn();
+    dispatch_group_t mutation = dispatch_group_create();
+    dispatch_group_async(mutation, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        sibling.hidden = NO;
+    });
+    HARNESS_CHECK(dispatch_group_wait(mutation, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * NSEC_PER_SEC)) == 0);
+    checkpoint(^{ HARNESS_CHECK(!video(bar)); });
+    [sibling removeFromSuperlayer];
+    HARNESS_AWAIT(playing());
+    checkRemovedSubtree(card);
+    for (CardEnd end = CardDisabled; end <= CardReplaced; end++) checkCardEnd(end, card);
+    HARNESS_AWAIT(playing());
+    native.hidden = NO;
+    HARNESS_CHECK(video(bar));
+    checkpoint(^{ HARNESS_CHECK(!video(bar)); });
+    native.hidden = YES;
+    HARNESS_AWAIT(playing());
+    @autoreleasepool {
+        AVPlayerLayer *layer = video(bar);
+        [layer.player pause]; layer.hidden = YES;
+        [layer willChangeValueForKey:@"readyForDisplay"];
+        [layer didChangeValueForKey:@"readyForDisplay"];
+        HARNESS_CHECK(layer.hidden && layer.player.rate == 0);
+        checkpoint(^{ HARNESS_CHECK(!layer.hidden && playing()); });
+        [layer willChangeValueForKey:@"readyForDisplay"];
+        [layer didChangeValueForKey:@"readyForDisplay"];
+        NSObject *owner = [NSObject new];
+        [card.layer addSublayer:[CALayer layer]];
+        [arbiter claim:owner active:YES];
+        assertInactive(bar);
+        checkpoint(^{ HARNESS_CHECK(!layer.player && !layer.superlayer && !video(bar)); });
+        [arbiter claim:owner active:NO];
+    }
+    HARNESS_AWAIT(playing());
+    dispatch_block_t lateReady = lateReadyDelivery(arbiter, video(bar));
+    @autoreleasepool {
+        MeasuredCoverLooper *looper = [arbiter valueForKey:@"loop"];
+        [looper failForFixture];
+        HARNESS_CHECK(playing());
+        checkpoint(^{ HARNESS_CHECK(!video(bar)); });
+    }
+    [card.layer addSublayer:[CALayer layer]];
+    setting(NO); setting(YES);
+    HARNESS_AWAIT(playing());
+    @autoreleasepool {
+        AVPlayer *replacement = playing();
+        replacement.rate = 0.5;
+        lateReady();
+        checkpoint(^{ HARNESS_CHECK(playing() == replacement && replacement.rate == 0.5); });
+        [replacement play];
+    }
+    native.hidden = NO;
+    HARNESS_CHECK(video(bar));
+    checkpoint(^{ HARNESS_CHECK(!video(bar)); });
     HARNESS_AWAIT(video(top).readyForDisplay);
     SGAlbumCoverBindHost(top, nil, nil);
     SGAlbumCoverBindHost(top, @"row", albumA);
     HARNESS_AWAIT(SGAlbumCoverShowsSelection(top, @"row", albumA));
+    HARNESS_AWAIT(video(top).readyForDisplay && !video(top).hidden);
     unsigned plain = CoverFixtureGreen(top);
     UIView *rowView = top.superview;
     UIView *indicator = [[UIView alloc] initWithFrame:top.frame];
@@ -538,6 +736,7 @@ static void checkRowsAndBar(void) {
     @autoreleasepool { fling(outer, ^BOOL { return !video(top) && !video(lower) && activeGraphs() == 0 && allocatedGraphs == 0 && top.image; }); }
     HARNESS_AWAIT(video(top).readyForDisplay);
     SGRHeaderClip *hero = [[SGRHeaderClip alloc] initWithFile:clip() appearance:^(BOOL shown, BOOL entrance) {}];
+    [card.layer addSublayer:[CALayer layer]];
     @autoreleasepool { [hero updateVisible:YES active:YES mayPlay:NO]; }
     assertInactive(top);
     CoverFixtureAwaitRelease();
@@ -575,6 +774,7 @@ static void checkRowsAndBar(void) {
         [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
         HARNESS_AWAIT(video(top).readyForDisplay);
     }
+    [card.layer addSublayer:[CALayer layer]];
     setting(NO);
     HARNESS_CHECK(!video(top));
     holdRead = YES; setting(YES); [window layoutIfNeeded];
@@ -591,6 +791,7 @@ static void checkRowsAndBar(void) {
     HARNESS_CHECK(!video(top));
     heldRead(); heldRead = nil;
     HARNESS_AWAIT(video(top).readyForDisplay);
+    [card.layer addSublayer:[CALayer layer]];
     @autoreleasepool { outer.hidden = YES; }
     assertInactive(top);
     CoverFixtureAwaitRelease();

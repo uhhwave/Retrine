@@ -10,6 +10,7 @@
 #include <string.h>
 
 BOOL SGRedesignedUI(void) { const char *look = getenv("LOOK"); return look && strcmp(look, "redesign") == 0; }
+BOOL SGRedesignAvailable(void) { return YES; }
 UIColor *SGRSecondary(void) { return UIColor.grayColor; }
 BOOL SGNativeUI(void) { return !SGRedesignedUI(); }
 static NSUInteger checks;

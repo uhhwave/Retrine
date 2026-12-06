@@ -8,7 +8,7 @@ BOOL SGRedesignAvailable(void) {
     return NO;
 }
 
-static NSString *const kStarting = @"spotifyglass.redesign.untested.starting";
+static NSString *const kStarting = SGKeyRedesignStarting;
 static const NSTimeInterval kStarted = 15;
 static BOOL sg_fellBack;
 
@@ -23,27 +23,45 @@ BOOL SGRedesignFellBack(void) {
 // then, counts as a hang; a hang later on is not caught.
 static BOOL startsUntested(void) {
     NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
-    if ([store boolForKey:kStarting]) {
+    id previous = [store objectForKey:kStarting];
+    if (previous) {
         [store removeObjectForKey:kStarting];
         SGSetEnabled(SGKeyRedesign, NO);
         SGSetEnabled(SGKeyRedesignUntested, NO);
+        if (![store synchronize]) SGLog(@"ui: could not persist native recovery");
         sg_fellBack = YES;
-        SGLog(@"ui: the last launch with the redesign on iOS %@ did not get going, so this one is native",
-              NSProcessInfo.processInfo.operatingSystemVersionString);
+        SGLog(@"ui: untested launch stopped at %@; recovering to Native",
+              [previous isKindOfClass:NSString.class] ? previous : @"loaded");
         return NO;
     }
-    [store setBool:YES forKey:kStarting];
+    [store setObject:@"loaded" forKey:kStarting];
     // The watchdog can kill this opt-in launch before an asynchronous defaults flush.
     if (![store synchronize]) SGLog(@"ui: could not persist the untested launch marker");
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kStarted * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    NSMutableArray *tokens = [NSMutableArray array];
+    __block BOOL finished = NO;
+    dispatch_block_t finish = ^{
+        if (finished) return;
+        finished = YES;
+        for (id token in tokens) [center removeObserver:token];
+        [tokens removeAllObjects];
         [store removeObjectForKey:kStarting];
-    });
-    __block id token = [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil
-                                                                  usingBlock:^(NSNotification *note) {
-        [NSNotificationCenter.defaultCenter removeObserver:token];
-        token = nil;
-        [store removeObjectForKey:kStarting];
-    }];
+        if (![store synchronize]) SGLog(@"ui: could not clear the untested launch marker");
+    };
+    for (NSString *name in @[UIApplicationDidFinishLaunchingNotification, UIApplicationDidBecomeActiveNotification,
+                             UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification,
+                             SGWillRestartNotification]) {
+        [tokens addObject:[center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+            if (finished) return;
+            if ([name isEqual:UIApplicationDidBecomeActiveNotification]) {
+                if ([store objectForKey:kStarting]) [store setObject:@"active" forKey:kStarting];
+            } else if ([name isEqual:UIApplicationDidFinishLaunchingNotification] &&
+                       UIApplication.sharedApplication.applicationState != UIApplicationStateBackground) {
+                if ([store objectForKey:kStarting]) [store setObject:@"launched" forKey:kStarting];
+            } else finish();
+        }]];
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kStarted * NSEC_PER_SEC)), dispatch_get_main_queue(), finish);
     return YES;
 }
 

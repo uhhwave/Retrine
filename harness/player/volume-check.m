@@ -5,6 +5,7 @@
 
 BOOL SGRedesignedUI(void) { return YES; }
 BOOL SGRPlayerVolumeOn(void) { return YES; }
+void SGRAppleProductsInvalidate(void) {}
 @protocol HarnessVolumeObserver <NSObject>
 - (void)connectVolumeDidChangeToValue:(double)value;
 - (void)remoteMediaSessionVolumeDidChangeToValue:(double)value;

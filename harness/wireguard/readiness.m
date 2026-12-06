@@ -289,6 +289,7 @@ static void checkLyricsRouting(void) {
         @"https://lyricsplus.binimum.org/v2/lyrics/get", @"https://lyricsplus.prjktla.my.id/v2/lyrics/get",
         @"https://apic-appmobile.musixmatch.com/ws/1.1/", @"https://music.163.com/api/",
         @"https://p1.petitlyrics.com/api/GetPetitLyricsData.php", @"https://u.y.qq.com/cgi-bin/musicu.fcg",
+        @"https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg",
         @"https://api.spicylyrics.org/v1/lyrics/", @"https://unison.boidu.dev/lyrics"];
     NSArray *protected = @[@"https://spclient.wg.spotify.com/color-lyrics/v2/track/123",
         @"https://api.spotify.com/", @"https://example.com/", @"https://genius.com.evil.tld/",
@@ -296,7 +297,7 @@ static void checkLyricsRouting(void) {
         @"http://genius.com/api/search/song", @"https://127.0.0.1/", @"https://localhost/",
         @"https://developers.spicylyrics.org/dashboard", @"https://y.qq.com/",
         @"https://unknown-lyrics-files.example/song.ttml", @"https://user:pass@genius.com/",
-        @"https://genius.com:444/"];
+        @"https://genius.com:444/", @"http://c.y.qq.com/", @"https://c.y.qq.com:444/"];
     Class direct = NSClassFromString(@"SGWGLyricsDirectProtocol");
     for (NSInteger mode = 0; mode <= 2; mode++) {
         [defaults setObject:@{@"lyricsRoute": @(mode)} forKey:@"spotifyglass.wireguard"];

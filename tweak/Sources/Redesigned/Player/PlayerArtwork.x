@@ -615,6 +615,18 @@ CGRect SGRPlayerCoverFrameIn(UIView *host) {
     return cover && host ? [host convertRect:cover.bounds fromView:cover] : CGRectNull;
 }
 
+CGRect SGRPlayerCoverCDFrameIn(UIView *host, CFTimeInterval *phase) {
+    if (!sg_cdEnabled || !host) return CGRectNull;
+    SGRPlayerCoverCDView *cd = sg_lease.disc;
+    if (!cd.superview || cd.hidden || SGRPlayerReplacedCoverList(sg_lease.pager)) {
+        UIView *tilt = showingTilt();
+        cd = cdIn(tilt);
+        if (!cd.superview || cd.hidden || SGRPlayerReplacedCoverList(coverPagerOf(tilt))) return CGRectNull;
+    }
+    if (phase) *phase = cd.rotationPhase;
+    return [host convertRect:cd.bounds fromView:cd];
+}
+
 CGFloat SGRPlayerCoverScale(void) {
     SPTPlayerState *state = SGPlayerState();
     if (!state.isPaused) return 1;
@@ -1001,7 +1013,7 @@ static char kHoldKey, kBadgeGlassKey;
 @end
 
 @implementation SGRCoverHold {
-    double _before;
+    BOOL _holdingSpeed;
     UIView *_badge;
     UILabel *_badgeLabel;
     BOOL _badgeShown;
@@ -1018,15 +1030,15 @@ static char kHoldKey, kBadgeGlassKey;
             return;
         }
         double speed = SGGestureHoldSpeed();
-        _before = SGPlayerSpeed();
-        SGSetPlayerSpeed(speed);
+        _holdingSpeed = SGPlayerBeginSpeedHold(speed);
+        if (!_holdingSpeed) return;
         SGPlayFeedback(SGFeedbackGrab);
         [self showBadge:YES on:cover];
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, SGGestureHoldAnnouncement(speed));
     } else if (self.state == UIGestureRecognizerStateEnded || self.state == UIGestureRecognizerStateCancelled
                || self.state == UIGestureRecognizerStateFailed) {
-        if (_before > 0) SGSetPlayerSpeed(_before);
-        _before = 0;
+        if (_holdingSpeed) SGPlayerEndSpeedHold();
+        _holdingSpeed = NO;
         [self showBadge:NO on:cover];
     }
 }

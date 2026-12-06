@@ -5,6 +5,7 @@
 
 UIViewController *SGLockScreenWidgetPage(void);
 @class SGModRow, SGModSection;
+SGModSection *SGDJSettingsSection(void);
 SGModSection *SGPlaybackRulesSection(SGModRow *blockedArtists, SGModRow *blockedSongs);
 
 // YES hides Spotify's chip. With no override, only the redesigned player hides it.
@@ -19,3 +20,9 @@ static inline BOOL SGVideoSwitchHidden(void) { return SGVideoSwitchHiddenForLook
 // Spotify's flag (cover_art_tilt_enabled) is left alone: with it off the cover has no CoverArtTiltView, which the
 // redesign's cover rounding and the native look's hold to play faster hang on. Off until switched on.
 #define SGKeyHideFullScreenCover @"spotifyglass.hide.fullScreenCover"
+// Next and previous leave a paused song paused, as the Music app does (KeepPaused.x). Off until switched on.
+#define SGKeyKeepPausedOnSkip @"spotifyglass.player.keepPausedOnSkip"
+void SGSetKeepPausedOnSkip(BOOL on);
+// Any thread; presentation updates are posted on main.
+BOOL SGKeepPausedHolding(void);
+FOUNDATION_EXPORT NSNotificationName const SGKeepPausedDidChangeNotification;

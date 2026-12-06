@@ -1,10 +1,12 @@
 // The redesign's ⋯ opens the system menu instead of Spotify's sheet, the way the Music app's does: the
 // player's ⋯ and the ⋯ every redesigned entity page pins to its corner (playlist, album, artist and the
-// pages that share their templates). Always on in the redesign; no setting.
+// pages that share their templates), and the Library header's + with Spotify's Create sheet. Always on in the
+// redesign; no setting.
 //
-//     ContextMenu.x   the takeover: Spotify's sheet presented unseen, its rows read into a UIMenu shown from
-//                     the ⋯, a pick fired on the sheet, and the sheet itself as the fallback
-//     FireControl.m   a control of Spotify's fired from code as a tap would, and which tap events it has actions for
+//     ContextMenu.x          the takeover: Spotify's sheet presented unseen, its rows read into a UIMenu shown from
+//                            the ⋯, a pick fired on the sheet, and the sheet itself as the fallback
+//     SGRContextMenuRows.m   a sheet's rows read off the views Spotify draws them in, and the stored rows' glyphs
+//     FireControl.m          a control of Spotify's fired from code as a tap would, and which tap events it has actions for
 //
 // Spotify's rows come from Swift item factories with nothing to read them from but the cells they fill, so
 // the sheet is still Spotify's and still made, unseen.
@@ -36,11 +38,8 @@
 // Threading: main thread only.
 #import <UIKit/UIKit.h>
 
-// Items of the mod's own for the menu `button` opens, built afresh every time it opens. A lead item that does what
-// a row of Spotify's does has that row's identifier (its accessibility identifier, Spotify's item number) as its
-// UIAction identifier: the menu leaves it out while it shows that row enabled, the stored rows' until the live ones
-// are read, and puts it back if the live rows lack it, have it grayed out or do not come. A pick of the stored row
-// is that of any stored row: the live row of its title, or Spotify's sheet; never this item.
+// Player items carry their stable layout IDs. An enabled Spotify Like or Hide row stands for the corresponding
+// lead item, at the lead item's configured position in any custom layout.
 typedef NSArray<UIMenuElement *> *(^SGRMenuItems)(UIButton *button);
 // What the sheet the ⋯ opens now is for ("track", "episode"...). The menu remembers which quick items the last
 // sheet of each kind had, so the quick row is right before this sheet has its rows.
@@ -53,6 +52,13 @@ typedef NSString *(^SGRMenuKind)(void);
 // `kind`, which may be nil. The pinned ⋯ of the entity pages needs no call: the Kit records its taps
 // (SGRPinnedMoreRecentButton).
 UIButton *SGRSystemMenuButtonIn(UIView *host, UIView *spotify, SGRMenuItems lead, SGRMenuItems items, SGRMenuKind kind);
+
+// The Library header's + (Spotify's control, id=YourLibraryHeader.plus): the Create sheet a touch on it brings up opens
+// as the system menu from it instead, its rows Spotify's Create rows (Components.UI.CreateMenuItemRow) and a pick
+// fired on the hidden sheet, as a page's ⋯ is; a Create sheet no touch on it brought is Spotify's. Its touches are
+// watched beside its own action, which stays Spotify's. Cheap to call on every layout; nil or a view that is no
+// control does nothing.
+void SGRSystemMenuWatchCreate(UIView *button);
 
 // A target of the mod's on a control of Spotify's that only watches its touches (PlayerHeader.x's press on the header
 // buttons, which listens for a touch up inside), so is no action of the control's.

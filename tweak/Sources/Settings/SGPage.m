@@ -12,6 +12,8 @@
 // instead and are registered as conforming at load; if the protocol is gone they are presented
 // rather than pushed, so a rename in some later Spotify costs the push, not the app.
 
+void (^SGSettingsBarLayout)(SGPage *page);
+
 @implementation SGPage {
     NSTimer *_refreshTimer;
     BOOL _refreshVisible, _refreshActive;
@@ -55,8 +57,14 @@
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    if (SGSettingsBarLayout) SGSettingsBarLayout(self);
     _refreshVisible = YES;
     [self updateRefreshTimer];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    if (SGSettingsBarLayout) SGSettingsBarLayout(self);
 }
 
 - (void)viewDidDisappear:(BOOL)animated {

@@ -2,8 +2,11 @@
 #import "Shared/Gestures/Gestures.h"
 #import "Shared/Haptics/Haptics.h"
 #import "Shared/Player/SpeedPitch.h"
+#import "Shared/Player/PlayerState.h"
 
-__weak UIView *sg_npvBackdropRoot;
+id SGPlayer(void) { return nil; }
+id SGPlayerAdvanceRepeat(id<SPTPlayer> player, SPTPlayerOptions *options) { return nil; }
+
 #import "Headers/SPTNowPlayingPlaybackController.h"
 @implementation SPTNowPlayingPlaybackControllerImplementation
 - (id)initWithPlayer:(id)player testManager:(id)manager inStreamClient:(id)client { return [super init]; }
@@ -25,7 +28,10 @@ id harnessPlaybackController(void) {
     return [[SPTNowPlayingPlaybackControllerImplementation alloc] initWithPlayer:nil testManager:nil inStreamClient:nil];
 }
 BOOL SGPlayerSpeedAllowed(void) { return NO; }
+NSNotificationName const SGPlayerSpeedDidChangeNotification = @"harness.speedChanged";
 double SGPlayerSpeed(void) { return 1; }
+BOOL SGPlayerBeginSpeedHold(double speed) { return NO; }
+void SGPlayerEndSpeedHold(void) {}
 void SGSetPlayerSpeed(double speed) {}
 void SGPlayFeedback(SGFeedback feedback) {}
 // The audio quality badge (Shared/Player/AudioQuality.x), off until switched on: off, Player.x's time unit places none.

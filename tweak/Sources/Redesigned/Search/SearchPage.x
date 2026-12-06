@@ -1,8 +1,9 @@
 // Search redesign: the Browse page's header the way Home has it (Redesigned/Home/HomeHeader.x). A large title at the
 // leading edge in place of Spotify's small one; the avatar that opens the side drawer at the trailing edge; the camera
-// that scans Spotify codes gone, and the scrim Spotify lays behind the header, the soft scroll edge
-// (Kit/SGREdgeEffect.x) being what keeps the header clear of the cards scrolling under it. The page's layout pass also
-// closes the gap the collapsed sections leave (SearchSections.x).
+// that scans Spotify codes gone unless asked for (SGRKeySearchSpotifyCodes), when it stands beside the avatar on one
+// glass capsule with it; and the scrim Spotify lays behind the header gone, the soft scroll edge (Kit/SGREdgeEffect.x)
+// being what keeps the header clear of the cards scrolling under it. The page's layout pass also closes the gap the
+// collapsed sections leave (SearchSections.x).
 //
 // Tree (trees/clean/search/01.txt:376-427): BrowsePageViewController's view holds the list (id=BrowsePage.ContentScrollView),
 // a 402x216 UIView around Reprise_LiquidGlassKit LiquidGlass.GradientView (the scrim), and at {0, 62} the header's
@@ -18,11 +19,17 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Search.h"
+#import "Redesigned/Kit/SGRPass.h"
 
 // Layout passes without the header before that is logged.
 static const NSUInteger kMissesLogged = 60;
+static NSString *const kCameraIdentifier = @"SearchToolBar.AccessoryItem.ScannablesButton";
+// The camera this far before the avatar, both on a capsule as tall as Home's pill reaching this far past them.
+static const CGFloat kCameraGap = 4, kGroupHeight = 44, kGroupPad = 4;
+// The capsule's material goes and comes back over this long as Spotify fades the row out and in.
+static const NSTimeInterval kGlassFade = 0.15;
 
-static char kTitleKey;
+static char kTitleKey, kGroupKey;
 
 static __weak UICollectionView *sg_list;
 static __weak UIStackView *sg_row;
@@ -47,7 +54,7 @@ static BOOL findParts(UIView *view) {
         if ([sub isKindOfClass:UICollectionView.class] && [sub.accessibilityIdentifier isEqualToString:SGRSearchListIdentifier]) {
             sg_list = (UICollectionView *)sub;
         }
-        UIView *scrim = SGRChildNamed(sub, @"GradientView");
+        UIView *scrim = SGRChildOfClass(sub, NSClassFromString(@"_TtCO22Reprise_LiquidGlassKit11LiquidGlass12GradientView"));
         if (scrim) sg_scrim = scrim;
     }
     UIView *row = findOutsideList(view, @"SearchToolBar.Header");
@@ -69,16 +76,52 @@ static NSString *titleText(UIStackView *row) {
     for (UIView *sub in label.subviews) {
         if ([sub isKindOfClass:UILabel.class] && ((UILabel *)sub).text.length) return ((UILabel *)sub).text;
     }
-    return @"Search";
+    return SGL(@"settings.search_tab.title", @"Search");
+}
+
+// The capsule's glass takes no alpha (SGRGlass.h), and Spotify fades the row it stands in as the page scrolls: its
+// material goes once the row is half faded and comes back with it, on the page's passes, which follow every step.
+static __weak UIView *sg_groupPane;
+static BOOL sg_groupShown;
+
+static void followFade(UIStackView *row, UIView *pane) {
+    if (pane != sg_groupPane) {
+        sg_groupPane = pane;
+        sg_groupShown = YES;
+    }
+    BOOL shown = row.alpha > 0.5;
+    if (!pane || shown == sg_groupShown) return;
+    sg_groupShown = shown;
+    [UIView animateWithDuration:kGlassFade animations:^{ SGRShowGlass(pane, shown); }];
+}
+
+// Spotify's camera, its action its own, beside the avatar: the row reversed for the avatar arranges it off its leading
+// edge, so it is moved by a transform, which keeps its touches and outlives the stack's next pass. Whether it is there.
+static BOOL placeCamera(UIView *camera, UIView *face) {
+    if (!camera || !face || camera.hidden || !SGHidden(SGRKeySearchSpotifyCodes)) {
+        SGRVanish(camera);
+        if (camera && !CGAffineTransformIsIdentity(camera.transform)) camera.transform = CGAffineTransformIdentity;
+        return NO;
+    }
+    CGFloat x = CGRectGetMinX(face.frame) - kCameraGap - camera.bounds.size.width;
+    // The center is where the stack put it, whatever transform an earlier pass left on it.
+    CGFloat natural = camera.center.x - camera.bounds.size.width / 2;
+    CGAffineTransform move = CGAffineTransformMakeTranslation(x - natural, 0);
+    if (!CGAffineTransformEqualToTransform(camera.transform, move)) camera.transform = move;
+    if (camera.alpha != 1) camera.alpha = 1;
+    camera.userInteractionEnabled = YES;
+    camera.accessibilityElementsHidden = NO;
+    return YES;
 }
 
 static void layoutHeader(UIStackView *row) {
     SGRVanish(sg_scrim);
 
-    UIView *face = nil;
+    UIView *face = nil, *camera = nil;
     NSString *text = titleText(row);
     for (UIView *part in row.arrangedSubviews) {
         if (SGRIsAvatar(part) && !face) face = part;
+        else if (!camera && [part.accessibilityIdentifier isEqualToString:kCameraIdentifier]) camera = part;
         else SGRVanish(part);
     }
     if (row.semanticContentAttribute != UISemanticContentAttributeForceRightToLeft) {
@@ -86,6 +129,21 @@ static void layoutHeader(UIStackView *row) {
         [row setNeedsLayout];
     }
     [row layoutIfNeeded];
+    BOOL codes = placeCamera(camera, face);
+    if (SGBelowiOS26() && face) {
+        static char faceGlass;
+        if (!codes) SGRGlassInside(face, &faceGlass, SGRGlassCircleSize);
+        else {
+            UIView *standalone = objc_getAssociatedObject(face, &faceGlass);
+            if (standalone) {
+                SGGlassDetachTouch(standalone);
+                [standalone removeFromSuperview];
+                objc_setAssociatedObject(face, &faceGlass, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+        }
+    }
+    UIView *pane = SGRGlassGroupPill(row, codes ? @[camera, face] : @[], &kGroupKey, kGroupHeight, kGroupPad);
+    followFade(row, pane);
 
     UILabel *title = SGRLargeTitleIn(row, &kTitleKey);
     if (![title.text isEqualToString:text]) {
@@ -95,7 +153,8 @@ static void layoutHeader(UIStackView *row) {
     UIFont *font = SGCategoryCappedFont(UIFontTextStyleLargeTitle, UIFontWeightBold, UIContentSizeCategoryLarge);
     if (![title.font isEqual:font]) title.font = font;
 
-    CGFloat trailing = face ? CGRectGetMinX(face.frame) - SGRGrid : row.bounds.size.width;
+    CGFloat trailing = codes ? CGRectGetMinX(camera.frame) - kGroupPad - SGRGrid
+                     : face ? CGRectGetMinX(face.frame) - SGRGrid : row.bounds.size.width;
     CGFloat height = ceil(font.lineHeight);
     CGRect frame = CGRectMake(0, round(CGRectGetMidY(row.bounds) - height / 2), MAX(0, trailing), height);
     if (!CGRectEqualToRect(title.frame, frame)) title.frame = frame;
@@ -114,6 +173,16 @@ static void layoutHeader(UIStackView *row) {
     UIView *view = ((UIViewController *)self).viewIfLoaded;
     if (!view || !findParts(view)) return;
     layoutHeader(sg_row);
+    if (SGBelowiOS26()) {
+        UIView *block = sg_row;
+        while (block && block.superview != view) block = block.superview;
+        if (block != sg_row) SGRHoldClear(block);
+        for (UIView *sub in view.subviews) {
+            if ([sub isMemberOfClass:UIView.class] && !sub.subviews.count && CGRectGetMinY(sub.frame) == 0 &&
+                sub.bounds.size.width == view.bounds.size.width && sub.bounds.size.height <= view.safeAreaInsets.top)
+                SGRHoldClear(sub);
+        }
+    }
     SGRSearchCloseGap(sg_list);
 }
 

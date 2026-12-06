@@ -82,6 +82,8 @@ NSString *SGRHomeTopPicksFrom(void);               // the identity stored under 
 
 // Whether HomeSections.x has collapsed the section in this cell.
 BOOL SGRHomeSectionCollapsed(UIView *cell);
+id SGRHomeArtworkSlots(UICollectionView *list, NSIndexPath **banner, NSIndexPath **shelf, NSIndexPath **playlist);
+UIImageView *SGRHomeFridayBannerImage(UIView *root);
 // Has the page's list measure the section around `view` again, on the next turn of the run loop: for a shelf
 // whose heading came in after the list sized it (HomeSections.x).
 void SGRHomeMeasureAgain(UIView *view);
@@ -113,6 +115,10 @@ UIControl *SGRHomeTopPicksShowAll(NSString **title);
 // The page's color from the first large card's cover (HomeHeader.x draws it behind the title, fading to black);
 // nil for none.
 void SGRHomeSetPageTint(UIColor *color);
+// What a Home page shows changed around `view` (a card, a shelf heading, a section's cell laid out or given new
+// content): on a Friday the page holding it reads its New Music Friday artwork again on the next turn of the main
+// queue (HomeHeader.x). Chooses no page; a view in no page is let be.
+void SGRHomeContentChanged(UIView *view);
 
 // FLEX builds only (HomePerf.x): a hook takes the time as it starts and hands it back as it ends; outside
 // a FLEX build Begin returns 0 and End does nothing.
