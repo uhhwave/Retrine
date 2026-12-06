@@ -1138,10 +1138,20 @@ def plan_caves(image: Image, profile, results: dict) -> dict:
             if name not in regions:
                 continue
             vm_start, vm_end = regions[name]
-            base = cursors.get(name, (vm_start + 15) & ~15)
-            if base + size > vm_end:
-                failures.append(f"{name}: no room for {label}")
-                continue
+            if name == "header":
+                # Pack downward from the first section: load-command growth
+                # from import/tweak injection eats the header padding from
+                # its start (the packager revalidates caves on the injected
+                # binary), never from its end.
+                base = (cursors.get(name, vm_end) - size) & ~15
+                if base < vm_start:
+                    failures.append(f"{name}: no room for {label}")
+                    continue
+            else:
+                base = cursors.get(name, (vm_start + 15) & ~15)
+                if base + size > vm_end:
+                    failures.append(f"{name}: no room for {label}")
+                    continue
             try:
                 branch(site, base)
             except ValueError:
@@ -1151,7 +1161,7 @@ def plan_caves(image: Image, profile, results: dict) -> dict:
                 failures.append(f"{name}: {label} cave occupied at 0x{base:x}")
                 continue
             placements[label] = base
-            cursors[name] = base + size
+            cursors[name] = base if name == "header" else base + size
             placed = True
             break
         if not placed:
