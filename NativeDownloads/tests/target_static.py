@@ -11,6 +11,7 @@ also runs on a plain Windows/Linux checkout that has the IPAs.
 """
 import json
 import plistlib
+import re
 import struct
 import sys
 import unittest
@@ -33,6 +34,31 @@ def reachable(site: int, cave: int) -> bool:
 
 
 class StaticTarget(unittest.TestCase):
+    def test_version_lists_agree(self):
+        """Pixie targets, the install-warning lists and WireGuard admission
+        must name the same Spotify versions; a new target that forgets one
+        list fails here instead of shipping a silent warning mismatch."""
+        versions = {profile.version for profile in TARGETS}
+        onboarding = (ROOT.parent / "tweak/Sources/App/Onboarding/Onboarding.h").read_text()
+        made_for = re.search(r'#define SGSpotifyMadeFor @"([^"]+)"', onboarding).group(1)
+
+        def version_list(name):
+            line = re.search(rf"#define {name} @\[([^\]]*)\]", onboarding).group(1)
+            found = re.findall(r'@"([^"]+)"', line)
+            if "SGSpotifyMadeFor" in line:
+                found.append(made_for)
+            return set(found)
+
+        self.assertEqual(version_list("SGSpotifySupportedVersions")
+                         | version_list("SGSpotifyLikelyWorksVersions"), versions)
+        self.assertIn(made_for, version_list("SGSpotifySupportedVersions"))
+        wireguard = (ROOT.parent / "tweak/Sources/Shared/WireGuard/SGWGTargets.inc").read_text()
+        self.assertLessEqual(versions,
+                             set(re.findall(r'SGWG_TARGET\("([^"]+)"', wireguard)))
+        on_disk = {path.name.removeprefix("spotify-").removesuffix(".json")
+                   for path in (ROOT / "targets").glob("spotify-*.json")}
+        self.assertEqual(on_disk, versions)
+
     def test_every_target_against_its_ipa(self):
         for profile in TARGETS:
             ipa = ROOT.parent / "ipa" / f"Spotify-{profile.version}.ipa"
