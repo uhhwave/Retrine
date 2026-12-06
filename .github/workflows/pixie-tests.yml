@@ -1,0 +1,38 @@
+name: Pixie python checks
+
+# This fork never dispatches the upstream private Retrine-CI checks, so the
+# toolchain-free Pixie tests run here on a normal GitHub runner instead:
+# the port_target synthetic scanner suite and target_static (byte/cave/shift
+# verification per target; IPAs are not in the repo, so per-version IPA
+# checks skip until a decrypted IPA is placed in ipa/).
+on:
+  workflow_dispatch:
+  push:
+    paths: ['NativeDownloads/**', '.github/workflows/pixie-tests.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  pixie-tests:
+    name: Pixie python checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Compile Pixie tools and tests
+        run: |
+          python3 -B -m py_compile \
+            NativeDownloads/tools/port_target.py \
+            NativeDownloads/tools/pixie_target.py \
+            NativeDownloads/tools/generate_target.py \
+            NativeDownloads/tests/port_target.py \
+            NativeDownloads/tests/target_static.py \
+            NativeDownloads/tests/profiles.py \
+            NativeDownloads/tests/target_foundation.py
+      - name: Scanner synthetic suite
+        run: python3 -B NativeDownloads/tests/port_target.py
+      - name: Static target verification
+        run: python3 -B NativeDownloads/tests/target_static.py
