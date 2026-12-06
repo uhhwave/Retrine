@@ -39,7 +39,11 @@ jobs:
         run: python3 -B NativeDownloads/tests/runtime_effects.py
       - name: Native admission
         run: python3 -B NativeDownloads/tests/native_admission.py
+      - name: Set up Theos for Logos
+        uses: ./.github/actions/setup-theos
       - name: Offline delegate admission
+        env:
+          THEOS: ${{ github.workspace }}/theos
         run: python3 -B NativeDownloads/tests/offline_delegate_admission.py
       - name: Package publication
         run: python3 -B NativeDownloads/tests/package_publication.py
