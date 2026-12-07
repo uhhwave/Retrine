@@ -51,6 +51,26 @@ UIFont *SGMonospacedDigitsFont(UIFont *font) { return [UIFont monospacedDigitSys
 @implementation _TtC20NowPlaying_ModesImpl23InformationElementsUnit @end
 
 static CFTimeInterval digitTime = 1000;
+static char savedIcon, plusIcon;
+static void *mockCheckAltFill = &savedIcon;
+void **mockAddressor(void) asm("_$s16EncoreFoundation0A0O4IconC12checkAltFillAEvau");
+void **mockAddressor(void) { return &mockCheckAltFill; }
+
+@interface SPTEncoreIconView : UIView { void *icon; }
+- (id)renderIcon:(void *)value;
+@end
+@implementation SPTEncoreIconView
+- (id)renderIcon:(void *)value {
+    icon = value;
+    CGSize size = CGSizeMake(value == mockCheckAltFill ? 2 : 3, 2);
+    UIImage *image = value ? [[[UIGraphicsImageRenderer alloc] initWithSize:size] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [ctx fillRect:(CGRect){CGPointZero, size}];
+    }] : nil;
+    id contents = (__bridge id)image.CGImage;
+    self.layer.contents = contents;
+    return contents;
+}
+@end
 CFTimeInterval SGHarnessDigitsTime(void) { return digitTime; }
 static void advanceDigits(NSTimeInterval seconds) { digitTime += seconds; }
 
@@ -379,7 +399,7 @@ static void checkAddMapping(void) {
     }
 
     // What the launch read (SGRPlainCheck.x), the settings being the launch arguments of the mode.
-    NSDictionary<NSString *, NSNumber *> *chosen = @{@"both": @(star), @"plain": @(off), @"dot": @(off), @"off": @(off), @"heart": @(heart), @"spotify": @(native), @"saved-heart": @(native)};
+    NSDictionary<NSString *, NSNumber *> *chosen = @{@"both": @(star), @"plain": @(off), @"dot": @(off), @"off": @(off), @"heart": @(heart), @"native-rows": @(heart), @"spotify": @(native), @"saved-heart": @(native)};
     SGRPlayerAddStyle want = chosen[sg_mode].integerValue;
     CHECK(SGRPlayerAddStyleChosen() == want, @"the launch's add style: got %ld, want %ld", (long)SGRPlayerAddStyleChosen(), (long)want);
     CHECK(SGRStarAddOn() == (want != off), @"the add button beside the title is %@ with style %ld", SGRStarAddOn() ? @"kept" : @"put away", (long)want);
@@ -406,7 +426,7 @@ static UIButton *addButton(UIView *host, UIView **animation) {
 }
 
 // The button has no image of its own, so its one image view is the Kit's glyph.
-static UIImageView *glyphIn(UIButton *button) {
+static UIImageView *glyphIn(UIView *button) {
     for (UIView *view in button.subviews) {
         if ([view isKindOfClass:UIImageView.class]) return (UIImageView *)view;
     }
@@ -481,12 +501,13 @@ static void checkAddButtons(UIWindow *window) {
     // mark's (`plain`, `dot`, `off`: Off) or Spotify's own whatever Saved mark is (`spotify`).
     NSString *outline = nil, *filled = nil;
     if ([sg_mode isEqualToString:@"both"]) outline = @"star primary", filled = @"star.fill accent";
-    if ([sg_mode isEqualToString:@"heart"]) outline = @"heart primary", filled = @"heart.fill accent";
+    if ([@[@"heart", @"native-rows"] containsObject:sg_mode]) outline = @"heart primary", filled = @"heart.fill accent";
     BOOL savedHeart = [sg_mode isEqualToString:@"saved-heart"];
     BOOL native = [sg_mode isEqualToString:@"spotify"] || savedHeart;
     // `dot` stores Saved mark's Dot beside Plain checkmark's old switch, on: the stored mark wins. `heart` stores Dot too.
     NSString *mark = [@[@"dot", @"heart"] containsObject:sg_mode] ? @"dot accent" : @"checkmark accent";
     if (savedHeart) mark = @"heart.fill accent";
+    if ([sg_mode isEqual:@"native-rows"]) mark = @"spotify";
     NSString *unsaved = outline ?: @"spotify", *saved = filled ?: native ? @"spotify" : mark;
     expectShown(player, playerAnimation, NO, unsaved, @"the player's button, unsaved");
     expectShown(player, playerAnimation, YES, saved, @"the player's button, saved");
@@ -526,6 +547,64 @@ static void checkAddButtons(UIWindow *window) {
 
 #pragma mark - the app
 
+static void expectNativeIcon(SPTEncoreIconView *icon, id contents) {
+    UIImageView *glyph = glyphIn(icon);
+    CHECK(icon.layer.contents == contents && glyph.alpha == 0 && !glyph.image && !glyph.accessibilityIdentifier,
+          @"Native playlist image not restored or replacement still visible");
+}
+
+static void checkCurationButton(UIWindow *window) {
+    UIControl *button = [UIControl new];
+    button.accessibilityIdentifier = @"Components.UI.CurationButton";
+    UIView *background = [UIView new], *content = [UIView new], *stack = [UIView new];
+    [button addSubview:background];
+    [background addSubview:content];
+    [content addSubview:stack];
+    [window addSubview:button];
+    SPTEncoreIconView *icon = [[SPTEncoreIconView alloc] initWithFrame:CGRectMake(0, 0, 24, 24)];
+    UIControl *other = [UIControl new];
+    [button addSubview:other];
+    [other addSubview:icon];
+    id saved = [icon renderIcon:mockCheckAltFill];
+    CHECK(saved && icon.layer.contents == saved && !glyphIn(icon), @"Unrelated control lost its native saved icon");
+    [stack addSubview:icon];
+    [icon setNeedsLayout];
+    [icon layoutIfNeeded];
+    UIImageView *glyph = glyphIn(icon);
+    if ([sg_mode isEqual:@"native-rows"]) {
+        CHECK(icon.layer.contents == saved && !glyph, @"Player Heart replaced Spotify's playlist mark");
+    } else {
+        CHECK(!icon.layer.contents && glyph && glyph.alpha == 1, @"Attached saved playlist icon still shows Spotify's mark");
+        BOOL dot = [@[@"dot", @"heart"] containsObject:sg_mode], heart = [sg_mode isEqual:@"saved-heart"];
+        NSString *symbol = dot ? @"circle.fill" : heart ? @"heart.fill" : @"checkmark";
+        UIImageSymbolConfiguration *config = [[UIImageSymbolConfiguration configurationWithPointSize:dot ? 10 : heart ? 18 : 19
+            weight:dot || heart ? UIImageSymbolWeightMedium : UIImageSymbolWeightBold] configurationWithTraitCollection:glyph.image.symbolConfiguration.traitCollection];
+        CHECK([glyph.image.description containsString:symbol] && [glyph.image.symbolConfiguration isEqualToConfiguration:config]
+              && [glyph.tintColor isEqual:SGRAccent()] && [glyph.accessibilityIdentifier isEqual:SGRPlainCheckIdentifier],
+              @"Playlist row did not show the configured accent %@", symbol);
+        CHECK(!glyph.userInteractionEnabled && !glyph.isAccessibilityElement && !icon.hidden && icon.alpha == 1 && stack.subviews.count == 1,
+              @"Playlist replacement changed visibility, accessibility or hit testing");
+        icon.bounds = CGRectMake(0, 0, 42, 37);
+        [icon setNeedsLayout];
+        [icon layoutIfNeeded];
+        CHECK(CGRectEqualToRect(glyph.frame, icon.bounds) && !icon.layer.contents, @"Playlist glyph failed to follow relayout");
+        [other addSubview:icon];
+        expectNativeIcon(icon, saved);
+        [stack addSubview:icon];
+        id plus = [icon renderIcon:&plusIcon];
+        CHECK(plus != nil, @"Missing native plus fixture");
+        expectNativeIcon(icon, plus);
+        [icon renderIcon:mockCheckAltFill];
+        CHECK(!icon.layer.contents && glyph.alpha == 1, @"Saving a playlist track did not replace the plus");
+        [icon renderIcon:NULL];
+        expectNativeIcon(icon, nil);
+        [icon renderIcon:mockCheckAltFill];
+        CHECK(!icon.layer.contents && glyph.alpha == 1 && glyph.image && [glyph.accessibilityIdentifier isEqual:SGRPlainCheckIdentifier],
+              @"Playlist mark did not return after the micro-interaction");
+    }
+    [button removeFromSuperview];
+}
+
 static void run(UIWindow *window) {
     checkDigitRules();
     // Hold the concrete weak-table method only for this check. After detachment
@@ -552,6 +631,7 @@ static void run(UIWindow *window) {
     checkAddMapping();
     if ([sg_mode isEqualToString:@"both"]) checkRollingLabel(window);
     checkAddButtons(window);
+    checkCurationButton(window);
     printf("[harness] player-refinements %s: %lu checks passed\n", sg_mode.UTF8String, (unsigned long)sg_checks);
     fflush(stdout);
     exit(0);
@@ -575,8 +655,8 @@ static void run(UIWindow *window) {
 int main(int argc, char *argv[]) {
     @autoreleasepool {
         sg_mode = [NSUserDefaults.standardUserDefaults stringForKey:@"harness.mode"];
-        if (![@[@"both", @"plain", @"dot", @"off", @"heart", @"spotify", @"saved-heart"] containsObject:sg_mode ?: @""]) {
-            fprintf(stderr, "usage: -harness.mode both|plain|dot|off|heart|spotify|saved-heart with the settings as launch arguments\n");
+        if (![@[@"both", @"plain", @"dot", @"off", @"heart", @"spotify", @"saved-heart", @"native-rows"] containsObject:sg_mode ?: @""]) {
+            fprintf(stderr, "usage: -harness.mode both|plain|dot|off|heart|spotify|saved-heart|native-rows with the settings as launch arguments\n");
             return 2;
         }
         return UIApplicationMain(argc, argv, nil, NSStringFromClass(PlayerRefinementsApp.class));

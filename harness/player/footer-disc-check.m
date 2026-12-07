@@ -42,6 +42,7 @@ void SGRequireClasses(NSArray<NSString *> *names) {}
 NSString *SGL(NSString *key, NSString *english) { return english; }
 #ifndef SGR_ROUTE_CHECK
 id SGRRemoteConnectEntity(void) { return nil; }
+BOOL SGRConnectObserve(id *entity) { if (entity) *entity = nil; return NO; }
 BOOL SGRConnectIsPlayingRemotely(void) { return NO; }
 #endif
 NSNotificationName const SGPlayerPlaybackLocationDidChangeNotification = @"fixture.playbackLocation";

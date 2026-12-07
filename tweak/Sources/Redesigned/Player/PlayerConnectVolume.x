@@ -39,14 +39,20 @@
 
 NSNotificationName const SGRConnectVolumeChangedNotification = @"SGRConnectVolumeChangedNotification";
 static __weak id<SGRConnectVolume> sg_volume;
-static __weak id<SGRConnectAggregator> sg_aggregator;
 static os_unfair_lock sg_aggregatorLock = OS_UNFAIR_LOCK_INIT;
-static BOOL sg_aggregatorSeen;
-static _Atomic uint64_t sg_providerIngress;
-static uint64_t sg_installedProvider;
+static _Atomic uint64_t nextTicket;
+static uint64_t lastAcceptedTicket;
 typedef NS_ENUM(NSUInteger, Locality) { Unknown, Local, Remote };
-static Locality sg_locality;
-static uint64_t sg_updateSequence;
+@interface SGRConnectBinding : NSObject
+@property(nonatomic, weak) id<SGRConnectAggregator> provider;
+@property(nonatomic) BOOL valid;
+@property(nonatomic) Locality locality;
+@property(nonatomic) uint64_t entitySequence;
+@end
+@implementation SGRConnectBinding
+@end
+static SGRConnectBinding *currentBinding;
+static BOOL sg_abiRejected;
 static BOOL sg_capable;
 
 // Runtime encodings may name an object's class; it is still an Objective-C object, not a block.
@@ -90,20 +96,38 @@ static BOOL acceptsObject(id object, Protocol *contract) {
     return NO;
 }
 
-static id<SGRConnectAggregator> installedAggregator(void) {
+typedef struct {
+    SGRConnectBinding *binding;
+    uint64_t sequence;
+} VolumeTarget;
+
+static BOOL observeRoute(id *remoteEntity, VolumeTarget *target) {
     os_unfair_lock_lock(&sg_aggregatorLock);
-    id<SGRConnectAggregator> aggregator = sg_aggregator;
+    SGRConnectBinding *binding = currentBinding;
+    id<SGRConnectAggregator> provider = binding.valid ? binding.provider : nil;
+    BOOL rejected = target && sg_abiRejected;
+    if (target) {
+        target->binding = binding;
+        target->sequence = binding.entitySequence;
+    }
     os_unfair_lock_unlock(&sg_aggregatorLock);
-    return aggregator;
+    BOOL remote = !rejected && ((binding && !binding.valid) || [provider isPlayingRemotely]);
+    if (remoteEntity) *remoteEntity = remote ? [provider activeConnectEntity] : nil;
+    return remote;
+}
+
+BOOL SGRConnectObserve(id *remoteEntity) {
+    return observeRoute(remoteEntity, NULL);
 }
 
 BOOL SGRConnectIsPlayingRemotely(void) {
-    return [installedAggregator() isPlayingRemotely];
+    return SGRConnectObserve(NULL);
 }
 
 id SGRRemoteConnectEntity(void) {
-    id<SGRConnectAggregator> aggregator = installedAggregator();
-    return [aggregator isPlayingRemotely] ? [aggregator activeConnectEntity] : nil;
+    id entity;
+    SGRConnectObserve(&entity);
+    return entity;
 }
 
 static Locality locality(id<SGRConnectAggregator> aggregator, id<SGRConnectEntity> entity) {
@@ -114,26 +138,35 @@ static Locality locality(id<SGRConnectAggregator> aggregator, id<SGRConnectEntit
     return [entity isSelf] ? Local : Remote;
 }
 
-static NSString *activeDevice(void) {
-    if (!acceptsObject(sg_volume, @protocol(SGRConnectVolume))) return nil;
-    id<SGRConnectEntity> entity = SGRRemoteConnectEntity();
+static id<SGRConnectVolume> readVolume(double *value) {
+    if (!NSThread.isMainThread) return nil;
+    id<SGRConnectVolume> volume = sg_volume;
+    if (!acceptsObject(volume, @protocol(SGRConnectVolume))) return nil;
+    VolumeTarget target;
+    id entity;
+    if (!observeRoute(&entity, &target)) return nil;
     if (!acceptsObject(entity, @protocol(SGRConnectEntity)) || [entity isSelf] || ![entity isVolumeSupported]) return nil;
     NSString *key = [entity connectStateIdentifier];
-    return [key isKindOfClass:NSString.class] && key.length ? key : nil;
+    if (![key isKindOfClass:NSString.class] || !key.length) return nil;
+    double current = [volume connectVolume];
+    if (!isfinite(current) || current < 0 || current > 1) return nil;
+    os_unfair_lock_lock(&sg_aggregatorLock);
+    BOOL authorized = !sg_abiRejected && currentBinding == target.binding && target.binding.entitySequence == target.sequence;
+    os_unfair_lock_unlock(&sg_aggregatorLock);
+    if (!authorized || volume != sg_volume) return nil;
+    if (value) *value = current;
+    return volume;
 }
 
 BOOL SGRConnectReadVolume(double *value) {
-    if (!NSThread.isMainThread) return NO;
-    if (!activeDevice()) return NO;
-    double current = [sg_volume connectVolume];
-    if (!isfinite(current) || current < 0 || current > 1) return NO;
-    if (value) *value = current;
-    return YES;
+    return readVolume(value) != nil;
 }
 
 BOOL SGRConnectSetVolume(double value) {
-    if (!isfinite(value) || !SGRConnectReadVolume(NULL)) return NO;
-    [sg_volume setVolume:MIN(1, MAX(0, value)) reason:@"DevicePickerUIImpl"];
+    if (!isfinite(value)) return NO;
+    id<SGRConnectVolume> volume = readVolume(NULL);
+    if (!volume) return NO;
+    [volume setVolume:MIN(1, MAX(0, value)) reason:@"DevicePickerUIImpl"];
     return YES;
 }
 
@@ -170,36 +203,67 @@ static void provideVolume(id volume) {
     onMain(^{
         if (!sg_capable || volume == sg_volume) return;
         if (volume && !acceptsObject(volume, @protocol(SGRConnectVolume))) return;
+        os_unfair_lock_lock(&sg_aggregatorLock);
+        if (sg_abiRejected) { os_unfair_lock_unlock(&sg_aggregatorLock); return; }
         sg_volume = volume;
+        os_unfair_lock_unlock(&sg_aggregatorLock);
         [sg_volume add:observer()];
         volumeChanged();
     });
 }
 
-static void provideAggregator(id aggregator, uint64_t generation) {
+// Under the lock. Tickets order provider returns, not entity events from the same binding.
+static BOOL needsBinding(id provider, uint64_t ticket) {
+    if (ticket < lastAcceptedTicket) return NO;
+    if (lastAcceptedTicket && (provider ? currentBinding.provider == provider : !currentBinding)) {
+        lastAcceptedTicket = ticket;
+        return NO;
+    }
+    return YES;
+}
+
+static void provideAggregator(id provider, uint64_t ticket) {
+    os_unfair_lock_lock(&sg_aggregatorLock);
+    if (!needsBinding(provider, ticket)) { os_unfair_lock_unlock(&sg_aggregatorLock); return; }
+    SGRConnectBinding *binding = nil;
+    if (provider) {
+        os_unfair_lock_unlock(&sg_aggregatorLock);
+        BOOL valid = matchesContract(object_getClass(provider), @protocol(SGRConnectAggregator));
+        os_unfair_lock_lock(&sg_aggregatorLock);
+        if (!needsBinding(provider, ticket)) { os_unfair_lock_unlock(&sg_aggregatorLock); return; }
+        binding = [SGRConnectBinding new];
+        binding.provider = provider;
+        binding.valid = valid;
+        if (!valid) sg_abiRejected = YES;
+    }
+    currentBinding = binding;
+    lastAcceptedTicket = ticket;
+    SGRAppleProductsInvalidate();
+    os_unfair_lock_unlock(&sg_aggregatorLock);
     onMain(^{
-        BOOL valid = !aggregator || matchesContract(object_getClass(aggregator), @protocol(SGRConnectAggregator));
+        Locality baseline = binding.valid ? locality(provider, [provider activeConnectEntity]) : Unknown;
         os_unfair_lock_lock(&sg_aggregatorLock);
-        if (generation < sg_installedProvider) {
-            os_unfair_lock_unlock(&sg_aggregatorLock);
-            [NSNotificationCenter.defaultCenter postNotificationName:SGRConnectEntityChanged object:nil];
-            return;
-        }
-        sg_installedProvider = generation;
-        sg_aggregatorSeen = YES;
-        sg_aggregator = valid ? aggregator : nil;
-        sg_locality = Unknown;
-        uint64_t sequence = sg_updateSequence;
+        BOOL current = currentBinding == binding;
+        if (current && binding && !binding.entitySequence) binding.locality = baseline;
+        BOOL notifyVolume = sg_capable && (current || sg_abiRejected);
+        if (sg_abiRejected) { sg_capable = NO; sg_volume = nil; }
         os_unfair_lock_unlock(&sg_aggregatorLock);
-        Locality baseline = valid && aggregator ? locality(aggregator, [aggregator activeConnectEntity]) : Unknown;
-        os_unfair_lock_lock(&sg_aggregatorLock);
-        if (generation == sg_installedProvider && sequence == sg_updateSequence) sg_locality = baseline;
-        os_unfair_lock_unlock(&sg_aggregatorLock);
-        [NSNotificationCenter.defaultCenter postNotificationName:SGRConnectEntityChanged object:nil];
-        if (!sg_capable) return;
-        if (!valid) { sg_capable = NO; sg_volume = nil; }
-        volumeChanged();
+        if (current) [NSNotificationCenter.defaultCenter postNotificationName:SGRConnectEntityChanged object:nil];
+        if (notifyVolume) volumeChanged();
     });
+}
+
+static BOOL recordLocality(SGRConnectBinding *binding, uint64_t sequence, Locality value, BOOL refreshed) {
+    os_unfair_lock_lock(&sg_aggregatorLock);
+    if (currentBinding == binding && binding.entitySequence == sequence) {
+        binding.locality = value;
+        if (!refreshed && value != Local) {
+            SGRAppleProductsInvalidate();
+            refreshed = YES;
+        }
+    }
+    os_unfair_lock_unlock(&sg_aggregatorLock);
+    return refreshed;
 }
 
 %group ConnectVolume
@@ -220,56 +284,34 @@ static void provideAggregator(id aggregator, uint64_t generation) {
 %group ConnectEntity
 %hook _TtC22Connect_AggregatorImpl24ConnectAggregatorService
 - (id)provideConnectAggregatorLegacyAPI {
-    uint64_t generation = atomic_fetch_add_explicit(&sg_providerIngress, 1, memory_order_relaxed) + 1;
-    SGRAppleProductsInvalidate();
+    uint64_t ticket = atomic_fetch_add_explicit(&nextTicket, 1, memory_order_relaxed) + 1;
     id aggregator = %orig;
-    provideAggregator(aggregator, generation);
+    provideAggregator(aggregator, ticket);
     return aggregator;
 }
 %end
 %hook _TtC18Connect_VolumeImpl21AggregatorEventSource
 - (void)aggregator:(id)aggregator didUpdateActiveConnectEntity:(id)entity {
     os_unfair_lock_lock(&sg_aggregatorLock);
-    id installed = sg_aggregator;
-    BOOL current = !sg_aggregatorSeen || (installed && installed == aggregator);
-    uint64_t generation = sg_installedProvider;
-    uint64_t sequence = current ? ++sg_updateSequence : 0;
-    BOOL refresh = current && sg_locality != Local;
-    if (current) sg_locality = Unknown;
+    SGRConnectBinding *binding = currentBinding;
+    BOOL preFirst = !lastAcceptedTicket;
+    BOOL matched = binding.valid && aggregator && aggregator == binding.provider;
+    uint64_t sequence = matched ? ++binding.entitySequence : 0;
+    BOOL refresh = preFirst || (matched && binding.locality != Local);
+    if (matched) binding.locality = Unknown;
     if (refresh) SGRAppleProductsInvalidate();
     os_unfair_lock_unlock(&sg_aggregatorLock);
-    if (current) {
-        Locality incoming = installed ? locality(aggregator, entity) : Unknown;
-        os_unfair_lock_lock(&sg_aggregatorLock);
-        if (generation == sg_installedProvider && sequence == sg_updateSequence) {
-            sg_locality = incoming;
-            if (!refresh && incoming != Local) {
-                SGRAppleProductsInvalidate();
-                refresh = YES;
-            }
-        }
-        os_unfair_lock_unlock(&sg_aggregatorLock);
-    }
+    if (matched) refresh = recordLocality(binding, sequence, locality(aggregator, entity), refresh);
     %orig;
-    if (!current) return;
-    Locality after = installed ? locality(aggregator, entity) : Unknown;
-    os_unfair_lock_lock(&sg_aggregatorLock);
-    if (generation == sg_installedProvider && sequence == sg_updateSequence) {
-        sg_locality = after;
-        if (!refresh && after != Local) {
-            SGRAppleProductsInvalidate();
-            refresh = YES;
-        }
-    }
-    os_unfair_lock_unlock(&sg_aggregatorLock);
+    if (!matched && !preFirst) return;
+    if (matched) refresh = recordLocality(binding, sequence, locality(aggregator, entity), refresh);
     onMain(^{
         os_unfair_lock_lock(&sg_aggregatorLock);
-        BOOL ownsProvider = generation == sg_installedProvider;
-        BOOL ownsVolume = aggregator == sg_aggregator;
+        BOOL ownsProvider = preFirst ? !lastAcceptedTicket : currentBinding == binding;
         os_unfair_lock_unlock(&sg_aggregatorLock);
         if (!ownsProvider) return;
         if (refresh) [NSNotificationCenter.defaultCenter postNotificationName:SGRConnectEntityChanged object:nil];
-        if (ownsVolume && sg_capable) volumeChanged();
+        if (matched && sg_capable) volumeChanged();
     });
 }
 %end

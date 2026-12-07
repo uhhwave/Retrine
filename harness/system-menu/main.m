@@ -446,11 +446,22 @@ __attribute__((objc_runtime_name("NavigationUI_SheetImpl.ContainerViewController
 // the sheet, as Spotify's does before its next screen.
 static NSString *sg_created;
 static NSUInteger sg_creates;
+static __weak UITextField *sg_nameField;
 
 @interface SGHarnessCreateRow : UIControl
 @property (nonatomic, copy) NSString *title;
 @end
 @implementation SGHarnessCreateRow
+@end
+
+// Exercise disappearance delivery after UIKit releases the presenter, independently of its animation timing.
+@interface SGHarnessLateNamingSheet : UIViewController
+@end
+@implementation SGHarnessLateNamingSheet
+- (void)viewDidDisappear:(BOOL)animated {
+    __weak UIViewController *create = sg_player.createSheet;
+    waitFor(^BOOL { return !create; }, 3, ^{ [super viewDidDisappear:animated]; });
+}
 @end
 
 @interface _TtC30PlaylistCreation_SheetPageImpl35BICreatePlaylistSheetViewController : UIViewController
@@ -496,6 +507,18 @@ static NSUInteger sg_creates;
     sg_creates++;
     sg_created = row.title;
     NSLog(@"[harness] Spotify's Create row %@ ran", row.title);
+    if ([scenario() hasPrefix:@"create-naming"]) {
+        UIViewController *naming = is(@"create-naming") && sg_creates == 2 ? [SGHarnessLateNamingSheet new] : [UIViewController new];
+        naming.modalPresentationStyle = UIModalPresentationPageSheet;
+        naming.view.backgroundColor = UIColor.systemBackgroundColor;
+        UITextField *field = [[UITextField alloc] initWithFrame:CGRectMake(20, 64, 250, 44)];
+        [naming.view addSubview:field];
+        sg_nameField = field;
+        [self presentViewController:naming animated:NO completion:^{
+            check([field becomeFirstResponder], @"the naming sheet starts editing");
+        }];
+        return;
+    }
     if (is(@"legacy-create-deferred")) {
         dispatch_async(dispatch_get_main_queue(), ^{
             check(!HarnessFocus, @"focus returned before the scheduled dismissal");
@@ -806,7 +829,7 @@ static void pick(NSString *title) {
 // `create-wrapped`, an empty wrapper presented first and the sheet put in once it is up.
 - (void)presentCreateSheet {
     UIViewController *create = [_TtC30PlaylistCreation_SheetPageImpl35BICreatePlaylistSheetViewController new];
-    if (is(@"create-wrapped")) {
+    if (is(@"create-wrapped") || is(@"create-naming-wrapped")) {
         SGHarnessLateWrapper *wrapper = [SGHarnessLateWrapper new];
         self.createSheet = wrapper;
         [self presentViewController:wrapper animated:YES completion:^{
@@ -835,6 +858,82 @@ static void pick(NSString *title) {
 - (BOOL)createShown {
     UIView *container = self.createSheet.presentationController.containerView;
     return self.createSheet.viewIfLoaded.window && container && container.alpha == 1;
+}
+
+- (void)checkWholeCreateDismissalFrom:(UIButton *)plus completion:(dispatch_block_t)finish {
+    CFTimeInterval pickedAt = CACurrentMediaTime();
+    BOOL animations = UIView.areAnimationsEnabled;
+    [UIView setAnimationsEnabled:NO];
+    pick(@"플레이리스트");
+    waitFor(^BOOL { return sg_nameField.isFirstResponder; }, 3, ^{
+        [self dismissViewControllerAnimated:NO completion:^{
+            waitFor(^BOOL { return !self.createSheet; }, 3, ^{
+                [UIView setAnimationsEnabled:animations];
+                check(!self.presentedViewController, @"Spotify dismissed both naming and Create");
+                [self touch:plus];
+                waitFor(^BOOL { return self.createSheet != nil; }, 3, ^{
+                    check(CACurrentMediaTime() - pickedAt < 1, @"the next + presented Create before the old pick settled");
+                    waitFor(^BOOL { return openMenu() || self.createShown; }, 3, ^{
+                        check(openMenu() && !self.createShown, @"a whole-stack dismissal immediately frees + for a new menu");
+                        finish();
+                    });
+                });
+            });
+        }];
+    });
+}
+
+- (void)checkNamingSheetFrom:(UIButton *)plus completion:(dispatch_block_t)finish {
+    pick(@"플레이리스트");
+    waitFor(^BOOL { return sg_nameField.isFirstResponder; }, 3, ^{
+        UIViewController *create = self.createSheet;
+        UIViewController *naming = create.presentedViewController;
+        dispatch_block_t cancel = ^{
+            [naming dismissViewControllerAnimated:NO completion:^{
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    check(!self.presentedViewController || create.isBeingDismissed,
+                          @"cancelling only the name immediately dismisses hidden Create");
+                    waitFor(^BOOL { return !self.presentedViewController; }, 3, ^{
+                        [self touch:plus];
+                        waitFor(^BOOL { return openMenu() != nil; }, 3, ^{
+                            check(self.createRowsUp && !self.createShown, @"the next + tap opens a fresh Create menu");
+                            if (is(@"create-naming")) [self checkWholeCreateDismissalFrom:plus completion:finish];
+                            else finish();
+                        });
+                    });
+                });
+            }];
+        };
+        if (is(@"create-naming-wrapped")) {
+            cancel();
+            return;
+        }
+        after(1.5, ^{
+            UITextField *field = sg_nameField;
+            check(self.presentedViewController == create && create.presentedViewController == naming &&
+                  !self.createShown && field.window == self.view.window && field.isFirstResponder,
+                  @"the naming sheet stays presented and editing past settle");
+            CGPoint point = [field convertPoint:CGPointMake(10, 10) toView:field.window];
+            check([[field.window hitTest:point withEvent:nil] isDescendantOfView:field], @"the name field accepts touches");
+            [field insertText:@"Mix"];
+            check([field.text isEqual:@"Mix"], @"the name field accepts text past settle");
+            UIViewController *cover = [UIViewController new];
+            cover.modalPresentationStyle = UIModalPresentationFullScreen;
+            [naming presentViewController:cover animated:NO completion:^{
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    check(cover.view.window && naming.presentedViewController == cover &&
+                          self.presentedViewController == create, @"covering the naming sheet preserves the stack");
+                    [cover dismissViewControllerAnimated:NO completion:^{
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            check(naming.view.window && create.presentedViewController == naming && !self.createShown,
+                                  @"closing the cover returns to the naming sheet over hidden Create");
+                            cancel();
+                        });
+                    }];
+                });
+            }];
+        });
+    });
 }
 
 - (void)presentSleepOptions {
@@ -1204,7 +1303,8 @@ static BOOL noIcons(UIMenuElement *item) {
     // The Library header's +, Spotify's control between Search and the avatar: a finger on it brings Spotify's Create
     // sheet up, which is taken over and its rows read into the system menu from the +. A Create sheet that no touch on
     // the + brought is Spotify's. `create-wrapped` presents an empty wrapper and puts the sheet in once it is up.
-    if ([run isEqualToString:@"create"] || [run isEqualToString:@"create-wrapped"] || [run hasPrefix:@"legacy-create"]) {
+    if ([run isEqualToString:@"create"] || [run isEqualToString:@"create-wrapped"] ||
+        [run hasPrefix:@"create-naming"] || [run hasPrefix:@"legacy-create"]) {
         UIView *row = [[UIView alloc] initWithFrame:CGRectMake(self.view.bounds.size.width - 152, 62, 144, 48)];
         [self.view addSubview:row];
         NSArray<NSString *> *symbols = @[@"magnifyingglass", @"plus", @"person.crop.circle"];
@@ -1253,6 +1353,10 @@ static BOOL noIcons(UIMenuElement *item) {
             check([sg_groupOpened isDescendantOfView:plus], @"the menu comes from the +, which tells its group the menu opened");
             check(sg_elements[@"플레이리스트"] && sg_elements[@"블렌드"] && !sg_elements[@"새 기능"],
                   @"each Create row is titled by its title, the Korean badge set above one left out");
+            if ([run hasPrefix:@"create-naming"]) {
+                [self checkNamingSheetFrom:plus completion:finish];
+                return;
+            }
             pick(@"블렌드");
             waitFor(^BOOL { return sg_creates == 1 && !self.createSheet.viewIfLoaded.window && !openMenu(); }, 3, ^{
                 check(sg_creates == 1 && [sg_created isEqualToString:@"블렌드"], @"the pick runs Spotify's own Create row, once");

@@ -1690,7 +1690,8 @@ Redesigned:
                   cells (words, glyph, grayed out), and the mod's own rows in its header and footer (Sort, Mix, Edit
                   info) are fired on the hidden sheet once the menu is gone, through the row's own control (scrolled
                   to when it is below the fold); a row that pushes a page shows the sheet on that page, one that
-                  presents a sheet of its own (Sleep timer) leaves that sheet as Spotify's and the card goes unseen,
+                  presents a sheet of its own (Sleep timer) leaves that sheet as Spotify's. If the hidden card hosts
+                  the new sheet (the Library +'s playlist name), it goes unseen only after that sheet closes,
                   and a close with no pick dismisses the hidden sheet. A pending player request accepts only
                   Spotify's context sheet or its known lazy wrapper, never a mod panel, with no presenter-ancestry
                   restriction. The pending request keeps the session alive after a pick or close: a Spotify pick
@@ -2648,9 +2649,11 @@ filled Apple Music-style heart. The list heart is 18 pt Medium, smaller than the
 Spotify's plus (SGRPlainCheck.x, SGRAddGlyphFor). With nothing stored, or an unknown value, it follows the old switch
 (`spotifyglass.redesign.plainCheck`: Plain checkmark when on, Spotify's when not; SGRSavedMarkFrom), which is read and
 never written or removed. The Player page's Add button, on any style but Off, still wins in the player. The button's action, its selected
-state, size and accessibility label stay Spotify's, and the mark follows the selected state on every set and layout, so
-a reused row or a song unsaved gets the right glyph back. Checked against harness/appearance-page/ (rows-check: the
-defaults, out of range values, the old switch carried over and left alone), harness/player-refinements/ (`dot`, `saved-heart`) and
+state, size and accessibility label stay Spotify's. On `Components.UI.AddToButton` the mark follows the selected state.
+On playlist track rows (`Components.UI.CurationButton`) it replaces only the `checkAltFill` image in the Encore icon
+view; the plus and micro-interaction stay native, and a reused icon gets its original image back. Checked against harness/appearance-page/ (rows-check: the
+defaults, out of range values, the old switch carried over and left alone), harness/player-refinements/ (playlist mark
+styles, attachment order, resize, transitions, reuse and isolation from the player's Add style) and
 harness/glass-choices/ (an iOS 26 simulator: each material and tint, touch response on and off judged from screenshots
 held against at rest, Reduce Transparency, and Dot over a list scrolled for reuse, unsaved and saved again). Hide explicit badge
 (off, `spotifyglass.hideExplicit`, Native/Appearance/ExplicitBadge.x) ends the native look's list; in the redesign it is

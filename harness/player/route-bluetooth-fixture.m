@@ -122,4 +122,6 @@ static void captureRadioTimer(dispatch_source_t timer, dispatch_block_t handler)
     radioTimer = handler;
 }
 #define dispatch_source_set_event_handler captureRadioTimer
+dispatch_block_t fixtureValidatedCommit;
+#define SGR_PRODUCT_COMMIT_VALIDATED() do { if (fixtureValidatedCommit) fixtureValidatedCommit(); } while (0)
 #import "PlayerRouteModel.m"

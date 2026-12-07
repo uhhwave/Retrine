@@ -95,12 +95,14 @@ Rules:
   the minor version, so use it only when the user has decided on a minor release; new or removed
   features otherwise go in as `fix:`. Merging its
   release PR tags `vX.Y.Z`; nothing is attached (the Mac compile of `main` runs in the private Retrine-CI
-  repository). Never edit `version.txt` by hand. The notes come out Korean, as the commits are, and the app
-  shows English notes on screens in any other language (`App/About/Update.m`). After merging a release PR, add
-  the same notes in English under them: a `<!-- en -->` line, then `**English**`, then the same `### ` headings
-  and one line per change ending in its commit link, both in the GitHub release's body and in that version's
-  section of `CHANGELOG.md` (a `docs:` commit; the What's new sheet reads the section at build time). A release
-  without them reads Korean everywhere.
+  repository). Never edit `version.txt` by hand. Before merging, check that the release workflow has
+  committed English notes to the PR's `CHANGELOG.md`: What's new reads that file at the tag commit.
+  Gemini translates uncached Korean entries using the `GEMINI_API_KEY` repository secret (optional
+  `GEMINI_MODEL` repository variable). Every release run checks the published version and repairs its
+  GitHub Release body if needed; syncing existing English notes needs no Gemini key. If automation fails, add the section manually
+  before merge and verify the release body afterward: `<!-- en -->`, then `**English**`, then the same
+  `### ` headings and one translated bullet per original, preserving scopes and issue/commit links.
+  Without it, non-Korean screens also show Korean notes (`App/About/Update.m`).
 - Known traps: anything pushed onto Spotify's nav stack must conform to `SPTPageController`
   (`Settings/SGPage.m`). Setting `hidden` on views inside Spotify's `OverflowStackView` or its Encore
   stacks crashes, so use alpha. A `CADisplayLink` capped at 60 Hz drags the player's 120 Hz

@@ -426,6 +426,7 @@ void SGRShownTitleSlide(CGFloat slide) {}
 static double sg_speed = 1, sg_speedBeforeHold;
 double SGPlayerSpeed(void) { return sg_speed; }
 id SGRRemoteConnectEntity(void) { return nil; }
+BOOL SGRConnectObserve(id *entity) { if (entity) *entity = nil; return NO; }
 BOOL SGRConnectIsPlayingRemotely(void) { return NO; }
 BOOL SGPlayerBeginSpeedHold(double speed) { sg_speedBeforeHold = sg_speed; sg_speed = speed; return YES; }
 void SGPlayerEndSpeedHold(void) { sg_speed = sg_speedBeforeHold; }

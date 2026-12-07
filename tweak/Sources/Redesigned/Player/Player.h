@@ -327,6 +327,9 @@ void SGRPlayerPaintCover(UIView *stack);
 // once (SGRPlayerLookChanged).
 #define SGRKeyPlayerMusicIcons @"spotifyglass.redesign.player.musicIcons"
 #define SGRKeyPlayerLitDevice @"spotifyglass.redesign.player.litDevice"
+// Not a setting: each Bluetooth output's Apple product ID read over Bluetooth LE, by port UID (PlayerRouteModel.m). Left
+// out of exported settings, since it describes this phone's accessories.
+#define SGRKeyPlayerBluetoothProducts @"spotifyglass.redesign.player.bluetoothProducts"
 void SGRPlayerRefreshConnect(void);
 // The footer's Connect glyph while it names the product this iPhone plays through (AirPods, Beats, a HomePod), for
 // Spotify's Connect sheet (PlayerConnectSheet.x); nil while a Connect device plays, the output has only a generic glyph,

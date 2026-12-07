@@ -72,10 +72,10 @@ static const NSTimeInterval kLyricsGrace = 3;
 static const CGFloat kLivingHeight = 200;
 // The lines on their own: the controls under them fade after this long without a touch.
 static const NSTimeInterval kRest = 4, kRestSinging = 5;
-// Keeping the title, the lines alone the way the Music app's are (its player on an iPhone 17 Pro, 2026-11-25): the
-// cover, the title row and its ⋯ rise 22 pt together, the title then 12 pt from the cover rather than kThumbGap, and
-// the lines start 16 pt under them and run down the whole safe area, its mic gone with the controls.
-static const CGFloat kAloneRise = 22, kAloneTitleGap = 12, kAloneLinesTop = 16;
+// Keeping the title, the lines alone the way the Music app's are: the cover, the title row and its ⋯ stay where they
+// were (the Music app moves none of them), and the lines start 16 pt under them and run down the whole safe area, its
+// mic gone with the controls.
+static const CGFloat kAloneLinesTop = 16;
 // There the sung line's view stands this far from the top of the player (its first line's capitals 246 pt down on
 // the Music app's), where the lines would otherwise rest at a share of their height, well lower.
 static const CGFloat kAloneLineTop = 238;
@@ -574,15 +574,7 @@ static SGRLyricsLayout layoutIn(UIView *host, BOOL wide) {
     // The Music app's content (its lyrics, its queue) starts at the collapsed artwork's bottom. The lines fade
     // in under it on their own (SGRKaraokeView's edge fade); the queue's toggles stand kQueueTop under it.
     CGFloat lines = MAX(CGRectGetMaxY(l.thumb), top + row.size.height) + (sg_queuePage ? kQueueTop : 0);
-    if (sg_alone && keepsTitle()) {
-        // The header stays with the title, so the rise stops under a live row.
-        CGFloat rise = MAX(0, MIN(kAloneRise, CGRectGetMinY(l.thumb) - underRow));
-        l.thumb.origin.y -= rise;
-        top -= rise;
-        l.lift = top - CGRectGetMinY(row);
-        if (title) l.shift = (rtl ? -1 : 1) * (kThumbSide + kAloneTitleGap);
-        lines = MAX(CGRectGetMaxY(l.thumb), top + row.size.height) + kAloneLinesTop;
-    }
+    if (sg_alone && keepsTitle()) lines = MAX(CGRectGetMaxY(l.thumb), top + row.size.height) + kAloneLinesTop;
     l.clear = rowBottom == -CGFLOAT_MAX ? CGFLOAT_MAX : MIN(CGRectGetMinY(l.thumb), top) - rowBottom;
     // The artwork band belongs to a paging cell: on a skip its x can still be between pages.
     // Only its vertical room belongs to the lyrics. The lyric viewport and its controls belong
@@ -603,7 +595,11 @@ static SGRLyricsLayout layoutIn(UIView *host, BOOL wide) {
         bottom = CGRectGetMinY(drawn) - duration.transform.ty - kLyricsOverBar;
     }
     l.stage = CGRectMake(CGRectGetMinX(host.bounds), stageTop, host.bounds.size.width, bottom - stageTop);
-    l.ok = l.stage.size.height - l.head > kLivingHeight / 2 && l.lift < 0;
+    CGFloat room = l.stage.size.height - l.head;
+    // Alone, the lines start kAloneLinesTop lower and then run down the whole safe area (aloneStage): judged on the room
+    // they had under the controls, so the move is measured wherever going alone was.
+    if (sg_alone && keepsTitle()) room += kAloneLinesTop;
+    l.ok = room > kLivingHeight / 2 && l.lift < 0;
     // A rebuilt artwork cell can leave the previous lyric stage on screen between valid measurements.
     if (l.ok && !sg_queuePage)
         objc_setAssociatedObject(host, &kControlsUpBottomKey, @(CGRectGetMaxY(l.stage)), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
