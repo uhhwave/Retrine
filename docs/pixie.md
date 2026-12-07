@@ -49,10 +49,11 @@ match, the setter loads sit 0x10 further than 9.2.2's (shift 152), the manager v
 recovered from the setter's slot (69 in both builds), `layout1` was placed by its preceding
 instruction sequence (its descriptor load became a call to a stub helper; the target records
 that helper's field offset, 288, explicitly), and all caves are reachable zero padding.
-Unverified: the render callback (unset, diagnostics only) and the shared ObjC runtime layout
-beyond class/selector presence — one runtime row's class was removed in 9.2.6 entirely, and
-its hook is nil-guarded — which no device has exercised yet. Downloads on 9.2.6 should be
-treated as unproven until checked on a phone.
+On a phone (2026-12-07), song downloads and audio export worked through the ported profile.
+Still unverified: the render callback (unset, diagnostics only), the shared ObjC runtime
+layout beyond class/selector presence (one runtime row's class was removed in 9.2.6 entirely,
+and its hook is nil-guarded), and restart persistence, offline playback and deletion, which
+were not separately rechecked for 9.2.6.
 
 The queue flags (online, sync level and the like) keep the unshifted base on every target.
 They read `online=0` or invalid on the phone under 9.1.90, 9.2.0 and 9.2.2 alike. Downloads

@@ -4,7 +4,7 @@
 - Build: `920602785`
 - Main UUID: `e6a02ac3684837989354259cb0f381e9`
 - SpotifyShared UUID: `fd45c813211d3e86a880c9df77ce0d28`
-- Draft: `NativeDownloads/targets/spotify-9.2.6.json` (admission enabled after manual review; not yet device-proven)
+- Draft: `NativeDownloads/targets/spotify-9.2.6.json` (admission enabled after manual review; downloads and export device-checked 2026-12-07)
 
 ## Sites
 
@@ -73,7 +73,7 @@ Suggested `152` (source was `136`), from 5 agreeing setter field accesses. Confi
 - `provider_context_register`: 28 confirmed — provider+0x28 is `mov x28,x8` in 9.2.6 as in 9.2.2.
 - `targets/runtime-*.json`: the ObjC method ABI is not verified by this tool. Run the runtime admission checks against the new binary.
 - Header generation: `generate_target.layout_headers` decodes the export windows. If one changed instruction shape, `generate_headers` raises instead of guessing; that part still needs a person.
-- Device: downloads, restart persistence, offline playback and deletion.
+- Device: downloads and export verified on a phone (2026-12-07); restart persistence, offline playback and deletion not separately rechecked for 9.2.6.
 
 ## Next steps
 

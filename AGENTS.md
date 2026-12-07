@@ -29,7 +29,7 @@ floor. Retrine supports Spotify 9.1.90, 9.2.0, 9.2.2 and 9.2.6; 9.2.2 is the rel
 Pixie admits all four; 9.2.2's profile (Eevee `8c08046`) was checked on a phone. 9.2.6's profile is a
 mechanical port by `NativeDownloads/tools/port_target.py`, checked statically against the clean IPA
 (setter loads, vtable slot 69, cave branches, `layout1` by context sequence with its descriptor via a
-BL helper stub) but not yet on a phone.
+BL helper stub) and on a phone (song downloads and audio export, 2026-12-07).
 Spotify 9.2.4 is listed as likely working, not supported; Pixie is unverified on it, while WireGuard admits 9.2.4 and passed foreground playback/diagnostics on a phone (lock-screen playback and Native UI remain untested).
 Other versions get the generic install warning, not a launch block. A new version goes in one of the two lists
 in `App/Onboarding/Onboarding.h` (`SGSpotifySupportedVersions`, `SGSpotifyLikelyWorksVersions`), and the warning's text

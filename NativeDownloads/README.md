@@ -12,7 +12,7 @@ the exact short version, bundle build, main UUID and SpotifyShared UUID.
 | 9.1.90 | 919002269 | Enabled | Verified old target |
 | 9.2.0 | 920002054 | Primary IPA enabled | Runtime admitted using pinned Eevee layout and static setter proofs below |
 | 9.2.2 | 920202587 | Compatibility IPA enabled | Runtime admitted using pinned Eevee `8c08046` layout (field shift 136, tail-padding caves) and static setter proofs; downloads, persistence, offline play, export and deletion checked on a phone |
-| 9.2.6 | 920602785 | Compatibility IPA enabled | Mechanical port by `tools/port_target.py` (field shift 152, vtable via the setter's slot 69); statically checked against the clean IPA, `layout1` unverified, not yet device-proven |
+| 9.2.6 | 920602785 | Compatibility IPA enabled | Mechanical port by `tools/port_target.py` (field shift 152, vtable via the setter's slot 69, `layout1` by context sequence); statically checked against the clean IPA, downloads and export checked on a phone (2026-12-07) |
 
 IPA packaging may patch an enabled exact-profile executable (9.1.90, 9.2.0, 9.2.2 or 9.2.6). Jailbreak remains 9.1.90-only.
 Changing the profile's enabled flag is not runtime-layout verification.
