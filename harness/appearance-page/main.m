@@ -13,13 +13,15 @@
 // checkmark), close (the sheet dismissed without it), import=<path,path> (those files handed to the font import as
 // Files would), dismiss (whatever is presented goes), dump (the stored keys and every row with what it reads).
 #import <UIKit/UIKit.h>
-#import "../harness-fail.h"
+#import <objc/runtime.h>
+#import "../harness-wait.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Native/Appearance/Appearance.h"
 #import "Redesigned/Kit/SGRAccent.h"
 #import "Redesigned/Kit/SGRGlass.h"
+#import "Redesigned/Pages/Pages.h"
 #import "Redesigned/ContextMenu/MenuLayout.h"
 #import "Shared/Fonts/Fonts.h"
 
@@ -28,10 +30,10 @@
 - (NSURL *)spt_pageURI;
 @end
 
-@interface SPNavigationBar : UINavigationBar
+@interface _TtC28ContainerUI_NavigationBarKit15SPNavigationBar : UINavigationBar
 @property BOOL unknownContent;
 @end
-@implementation SPNavigationBar
+@implementation _TtC28ContainerUI_NavigationBarKit15SPNavigationBar
 - (NSArray *)subviews {
     if (!_unknownContent) return super.subviews;
     NSMutableArray *views = super.subviews.mutableCopy;
@@ -42,6 +44,8 @@
 @end
 @interface SPNavigationController : UINavigationController @end
 @implementation SPNavigationController @end
+@interface SPTArtistAboutViewController : UIViewController @end
+@implementation SPTArtistAboutViewController @end
 
 @interface VisibilityPage : UIViewController @end
 @implementation VisibilityPage
@@ -71,6 +75,15 @@ CGRect SGRLegacyNowPlayingTouchRect(UIView *host) { return [barCard convertRect:
 static void findViews(UIView *root, Class kind, NSMutableArray *found) {
     if ([root isKindOfClass:kind]) [found addObject:root];
     for (UIView *sub in root.subviews) findViews(sub, kind, found);
+}
+
+static UIView *legacyBarFixture(NSString *name, CGRect frame) {
+    Class cls = NSClassFromString(name);
+    if (!cls) {
+        cls = objc_allocateClassPair(UIView.class, name.UTF8String, 0);
+        objc_registerClassPair(cls);
+    }
+    return [[cls alloc] initWithFrame:frame];
 }
 
 static NSInteger hex(NSString *text) {
@@ -182,28 +195,103 @@ static NSInteger hex(NSString *text) {
     self.nav = [[UINavigationController alloc] initWithRootViewController:[self appearancePage]];
     self.window.rootViewController = self.nav;
     [self.window makeKeyAndVisible];
+    if ([args containsObject:@"header-back"]) {
+        extern void HarnessCheckBackButton(UIView *);
+        HarnessCheckBackButton(self.nav.view);
+        puts("PASS legacy header back button");
+        exit(0);
+    }
     if ([args containsObject:@"floating-bar"]) {
         UIViewController *other = [UIViewController new];
-        UINavigationController *nav = [[SPNavigationController alloc] initWithNavigationBarClass:SPNavigationBar.class toolbarClass:nil];
-        [nav setViewControllers:@[other]];
+        UINavigationController *nav = [[SPNavigationController alloc] initWithNavigationBarClass:_TtC28ContainerUI_NavigationBarKit15SPNavigationBar.class toolbarClass:nil];
+        [nav setViewControllers:@[[SPTArtistAboutViewController new]]];
         self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
+        nav.navigationBar.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
         self.window.rootViewController = nav;
-        [nav pushViewController:[self appearancePage] animated:NO];
-        dispatch_async(dispatch_get_main_queue(), ^{
+        HarnessWhen(@"navigation bar mounted", ^BOOL { return nav.navigationBar.window.windowScene != nil; }, ^{
             [nav.view layoutIfNeeded];
-            HARNESS_CHECK(nav.navigationBar.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
-            SPNavigationBar *barView = (id)nav.navigationBar;
+            [nav.navigationBar layoutSubviews];
+            NSMutableArray *rootContents = [NSMutableArray array];
+            findViews(nav.navigationBar, NSClassFromString(@"_UINavigationBarContentView"), rootContents);
+            HARNESS_CHECK(rootContents.count && nav.navigationBar.overrideUserInterfaceStyle == UIUserInterfaceStyleDark);
+            for (UIView *content in rootContents)
+                for (UIView *v in content.subviews) HARNESS_CHECK(!SGRIsGlassShape(v.subviews.firstObject));
+            [nav setViewControllers:@[other]];
+            [nav pushViewController:[self appearancePage] animated:NO];
+            [nav.view layoutIfNeeded];
+            HARNESS_CHECK(nav.navigationBar.overrideUserInterfaceStyle == UIUserInterfaceStyleDark);
+            _TtC28ContainerUI_NavigationBarKit15SPNavigationBar *barView = (id)nav.navigationBar;
             UIView *background = nil;
             for (UIView *v in barView.subviews) if ([v isKindOfClass:NSClassFromString(@"_UIBarBackground")]) background = v;
             HARNESS_CHECK(background);
+            UIView *content = legacyBarFixture(@"_UINavigationBarContentView", barView.bounds);
+            UIView *title = legacyBarFixture(@"_UINavigationBarTitleControl", CGRectMake(80, 0, 26, 44));
+            UIView *stack = legacyBarFixture(@"_UIButtonBarStackView", CGRectMake(0, 0, 44, 44));
+            [stack addSubview:[[UIButton alloc] initWithFrame:stack.bounds]];
+            [content addSubview:stack];
+            [content addSubview:title];
+            [barView addSubview:content];
+            [content layoutSubviews];
+            NSMutableArray *holders = [NSMutableArray array];
+            for (UIView *v in content.subviews)
+                if (SGRIsGlassShape(v.subviews.firstObject)) [holders addObject:v];
+            HARNESS_CHECK(holders.count == 2 && background.layer.mask);
+            UIViewController *about = [SPTArtistAboutViewController new];
+            about.title = @"About";
+            [nav pushViewController:about animated:NO];
+            UIToolbar *toolbar = [[UIToolbar alloc] initWithFrame:barView.bounds];
+            toolbar.items = @[[[UIBarButtonItem alloc] initWithTitle:@"Back" style:UIBarButtonItemStylePlain target:nil action:nil]];
+            [about.view addSubview:toolbar];
+            [toolbar layoutIfNeeded];
+            NSMutableArray *buttons = [NSMutableArray array];
+            findViews(toolbar, NSClassFromString(@"_UIButtonBarButton"), buttons);
+            UIView *back = buttons.firstObject;
+            HARNESS_CHECK(back);
+            [content addSubview:back];
+            back.frame = CGRectMake(5, 0, 60, 44);
+            [content insertSubview:title atIndex:0];
+            [content layoutSubviews];
+            HARNESS_CHECK(content.subviews.count >= 6);
+            UIView *backPlate = content.subviews[2];
+            HARNESS_CHECK(SGRIsGlassShape(backPlate.subviews.firstObject) &&
+                          CGSizeEqualToSize(backPlate.bounds.size, CGSizeMake(MAX(44, back.bounds.size.width), 44)) &&
+                          fabs(backPlate.center.x - back.center.x) <= 0.5 && fabs(backPlate.center.y - back.center.y) <= 0.5);
+            for (UIView *holder in holders) HARNESS_CHECK([content.subviews indexOfObject:holder] < 3);
+            title.frame = CGRectMake(90, 0, 120, 44);
+            [title layoutSubviews];
+            UIView *titlePlate = content.subviews.firstObject;
+            HARNESS_CHECK(CGRectEqualToRect(titlePlate.frame, CGRectMake(78, 0, 144, 44)));
+            title.hidden = YES;
+            [title layoutSubviews];
+            HARNESS_CHECK(!SGRIsGlassShape(content.subviews[2].subviews.firstObject));
+            back.hidden = YES;
+            [title layoutSubviews];
+            HARNESS_CHECK(!SGRIsGlassShape(content.subviews[1].subviews.firstObject));
+            back.hidden = NO;
+            CGRect buttonFrame = back.frame;
+            back.frame = CGRectZero;
+            [title layoutSubviews];
+            HARNESS_CHECK(!SGRIsGlassShape(content.subviews[1].subviews.firstObject));
+            back.frame = buttonFrame;
+            [content removeFromSuperview];
             barView.unknownContent = YES;
-            extern void SGRLayoutPageBar(UINavigationBar *);
-            SGRLayoutPageBar(barView);
+            [barView layoutSubviews];
             HARNESS_CHECK(!background.layer.mask);
             barView.unknownContent = NO;
-            [nav popViewControllerAnimated:NO];
+            [barView addSubview:content];
+            [content layoutSubviews];
+            HARNESS_CHECK(background.layer.mask);
+            NSArray *remaining = [content.subviews subarrayWithRange:NSMakeRange(0, 2)];
+            [nav popToRootViewControllerAnimated:NO];
             [nav.view layoutIfNeeded];
+            [barView layoutSubviews];
+            for (UIView *holder in remaining) HARNESS_CHECK(!holder.superview);
+            HARNESS_CHECK(!background.layer.mask && barView.overrideUserInterfaceStyle == UIUserInterfaceStyleLight);
             HARNESS_CHECK(nav.topViewController == other && nav.navigationBar.traitCollection.userInterfaceStyle == UIUserInterfaceStyleLight);
+            if (SGUseLegacyGlass()) {
+                puts("PASS legacy page bar plates, late title and pop cleanup");
+                exit(0);
+            }
             [nav pushViewController:[VisibilityPage new] animated:NO];
             [nav.view layoutIfNeeded];
             HARNESS_CHECK(nav.navigationBar.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);

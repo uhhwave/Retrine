@@ -42,16 +42,52 @@ typedef struct {
 } SGQualityShown;
 
 static BOOL sg_on;
+static BOOL sg_inactive;
+static BOOL sg_presentationDirty;
+static void (*sg_scanUnits)(void);
 static SGQualityShown sg_shown;
 // The track sg_shown is for, nil while it shows nothing.
 static NSString *sg_shownTrack;
 // The duration units laid out while the switch is on, and every badge made, to hide when it goes off.
 static NSHashTable<UIView *> *sg_units;
 static NSHashTable<UIView *> *sg_badges;
-static NSString *sg_loggedFacts;
 static char kBadgeKey, kTakeKey, kRemainingKey, kTakeLabelKey;
 
 static void checkDetails(void);
+
+static BOOL qualityAppIsActive(void) {
+    UIApplication *app = UIApplication.sharedApplication;
+    return !sg_inactive && (!app || app.applicationState == UIApplicationStateActive);
+}
+
+static void flushQualityPresentation(void) {
+    if (!sg_presentationDirty || !qualityAppIsActive()) return;
+    sg_presentationDirty = NO;
+    checkDetails();
+    if (!sg_on) return;
+    if (sg_scanUnits) {
+        void (*scan)(void) = sg_scanUnits;
+        sg_scanUnits = NULL;
+        scan();
+    } else {
+        for (UIView *unit in sg_units.allObjects) {
+            if (unit.window) [unit setNeedsLayout];
+        }
+    }
+}
+
+static void ensureQualityActivityObserver(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        for (NSString *name in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification, UIApplicationDidBecomeActiveNotification]) {
+            [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                BOOL active = [note.name isEqual:UIApplicationDidBecomeActiveNotification];
+                sg_inactive = !active;
+                if (active) flushQualityPresentation();
+            }];
+        }
+    });
+}
 
 static BOOL sameShown(SGQualityShown a, SGQualityShown b) {
     return a.tier == b.tier && a.source == b.source && a.playingHz == b.playingHz && a.hardwareHz == b.hardwareHz
@@ -60,45 +96,68 @@ static BOOL sameShown(SGQualityShown a, SGQualityShown b) {
 
 #pragma mark - Spotify's report
 
-static long long integerIn(id object, NSString *key) {
-    if (![object respondsToSelector:NSSelectorFromString(key)]) return 0;
-    id value = [object valueForKey:key];
+static long long integerValue(id value) {
     return [value isKindOfClass:NSNumber.class] ? [value longLongValue] : 0;
 }
 
-// Every field of the report once per change, so the values a song really plays at are in the log.
-static void logFacts(NSString *uri, id quality) {
-    NSMutableArray<NSString *> *facts = [NSMutableArray arrayWithObject:uri ?: @"no track"];
-    for (NSString *key in @[@"bitrateLevel", @"hifiStatus", @"strategy", @"fileOrigin", @"playingSampleRateHz",
-                            @"hardwareSampleRateHz", @"isResampled", @"qualityRestrictionReason"]) {
-        id value = [quality respondsToSelector:NSSelectorFromString(key)] ? [quality valueForKey:key] : nil;
-        [facts addObject:[NSString stringWithFormat:@"%@ %@", key, value ?: @"-"]];
-    }
-    NSString *line = [facts componentsJoinedByString:@", "];
-    if ([line isEqualToString:sg_loggedFacts]) return;
-    sg_loggedFacts = line;
-    SGLog(@"audio quality: %@", line);
-}
+enum { Bitrate, HiFi, Strategy, Origin, PlayingRate, HardwareRate, Resampled, Restriction, FactCount };
+static NSString *const keys[FactCount] = {
+    [Bitrate] = @"bitrateLevel", [HiFi] = @"hifiStatus", [Strategy] = @"strategy", [Origin] = @"fileOrigin",
+    [PlayingRate] = @"playingSampleRateHz", [HardwareRate] = @"hardwareSampleRateHz",
+    [Resampled] = @"isResampled", [Restriction] = @"qualityRestrictionReason"
+};
 
 static void update(SPTPlayerState *state) {
+    ensureQualityActivityObserver();
     SGQualityShown shown = {0};
     NSString *track = nil;
+    static BOOL observed, lastLocal, lastRemote;
+    static NSString *lastURI;
+    static id last[FactCount];
     if (sg_on && state) {
         id quality = [state respondsToSelector:NSSelectorFromString(@"playbackQuality")] ? [state valueForKey:@"playbackQuality"] : nil;
         NSString *uri = SGURIString(state.track.URI);
-        logFacts(uri, quality);
-        shown.tier = SGAudioTierShown(YES, SGPlayerPlaybackIsLocal(), uri, integerIn(quality, @"bitrateLevel"));
+        BOOL local = SGPlayerPlaybackIsLocal(), remote = SGPlayerPlaybackIsRemote();
+        BOOL factsChanged = !observed || (uri != lastURI && ![uri isEqual:lastURI]);
+        id values[FactCount];
+        for (NSUInteger i = 0; i < FactCount; i++) {
+            NSString *key = keys[i];
+            values[i] = [quality respondsToSelector:NSSelectorFromString(key)] ? [quality valueForKey:key] : nil;
+            if (values[i] != last[i] && ![values[i] isEqual:last[i]]) factsChanged = YES;
+        }
+        if (!factsChanged && lastLocal == local && lastRemote == remote) return;
+        observed = YES;
+        lastLocal = local;
+        lastRemote = remote;
+        if (factsChanged) {
+            lastURI = [uri copy];
+            NSMutableArray *facts = [NSMutableArray arrayWithObject:uri ?: @"no track"];
+            for (NSUInteger i = 0; i < FactCount; i++) {
+                id value = values[i];
+                last[i] = [value conformsToProtocol:@protocol(NSCopying)] ? [value copy] : value;
+                [facts addObject:[NSString stringWithFormat:@"%@ %@", keys[i], value ?: @"-"]];
+            }
+            SGLog(@"audio quality: %@", [facts componentsJoinedByString:@", "]);
+        }
+        shown.tier = SGAudioTierShown(YES, local, uri, integerValue(values[Bitrate]));
         if (shown.tier != SGAudioTierNone) {
             track = uri;
-            shown.source = SGAudioSourceForStrategy(integerIn(quality, @"strategy"));
-            shown.playingHz = integerIn(quality, @"playingSampleRateHz");
-            shown.hardwareHz = integerIn(quality, @"hardwareSampleRateHz");
-            shown.resampled = integerIn(quality, @"isResampled") != 0;
+            shown.source = SGAudioSourceForStrategy(integerValue(values[Strategy]));
+            shown.playingHz = integerValue(values[PlayingRate]);
+            shown.hardwareHz = integerValue(values[HardwareRate]);
+            shown.resampled = integerValue(values[Resampled]) != 0;
         }
+    } else {
+        if (!observed) return;
+        observed = NO;
     }
-    if (sameShown(shown, sg_shown) && (track == sg_shownTrack || [track isEqualToString:sg_shownTrack])) return;
     sg_shown = shown;
     sg_shownTrack = [track copy];
+    if (!qualityAppIsActive()) {
+        sg_presentationDirty = YES;
+        return;
+    }
+    sg_presentationDirty = NO;
     checkDetails();
     for (UIView *unit in sg_units.allObjects) [unit setNeedsLayout];
 }
@@ -130,9 +189,15 @@ void SGAudioQualitySettingChanged(void) {
     sg_on = on;
     update(SGPlayerState());
     if (on) {
+        if (!qualityAppIsActive()) {
+            sg_presentationDirty = YES;
+            sg_scanUnits = layOutUnitsOnScreen;
+            return;
+        }
         layOutUnitsOnScreen();
         return;
     }
+    sg_scanUnits = NULL;
     // Off, the looks' layout passes return at once, so the badges go here and the units are forgotten.
     for (UIView *badge in sg_badges.allObjects) hideBadge(badge);
     [sg_units removeAllObjects];
@@ -458,7 +523,10 @@ static void checkDetails(void) {
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     // The player closing takes the badge out of the window, and its details with it.
-    if (!self.window) checkDetails();
+    if (!self.window) {
+        if (qualityAppIsActive()) checkDetails();
+        else sg_presentationDirty = YES;
+    }
 }
 
 - (void)setShown:(BOOL)shown {
@@ -653,8 +721,13 @@ static CGFloat onPixels(CGFloat value, CGFloat scale) {
 static void placeBadge(UIView *unit, BOOL redesigned, CGFloat timesDrop) {
     // Off, nothing is looked up or remembered; SGAudioQualitySettingChanged hid the badges made before.
     if (!sg_on || !unit) return;
+    ensureQualityActivityObserver();
     if (!sg_units) sg_units = [NSHashTable weakObjectsHashTable];
     [sg_units addObject:unit];
+    if (!qualityAppIsActive()) {
+        sg_presentationDirty = YES;
+        return;
+    }
     SGAudioQualityBadge *badge = objc_getAssociatedObject(unit, &kBadgeKey);
     SGAudioTier tier = sg_shown.tier;
     if (!badge && tier == SGAudioTierNone) return;
@@ -764,6 +837,7 @@ static SGAudioQualityWatcher *sg_watcher;
 
 %ctor {
     sg_on = SGFlag(SGKeyPlayerAudioQuality, NO);
+    ensureQualityActivityObserver();
     sg_watcher = [SGAudioQualityWatcher new];
     SGAddPlayerStateObserver(sg_watcher);
     // Posted on main (PlayerState.x); another device taking the song over takes the badge away.
@@ -777,6 +851,10 @@ static SGAudioQualityWatcher *sg_watcher;
     [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerTransitionEndedNotification object:nil queue:nil
                                                 usingBlock:^(NSNotification *note) {
         if (!sg_on) return;
+        if (!qualityAppIsActive()) {
+            sg_presentationDirty = YES;
+            return;
+        }
         for (UIView *unit in sg_units.allObjects) [unit setNeedsLayout];
     }];
 }

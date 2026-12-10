@@ -293,6 +293,14 @@ static BOOL sameColor(UIColor *a, UIColor *b) {
 // too: the glyph unpainted, cut out of the circle by its mask, which is white, or with -spotifyglass.redesign.accentPlay
 // YES the accent.
 static void verifyPlay(UIView *root) {
+    extern NSURL *artistHarnessRoute;
+    UIView *artistPage = veilFind(root, @"_TtC32CreativeWorkPlatform_TemplateKit12TemplateView");
+    UIButton *about = nil;
+    for (UIView *view in artistPage.subviews)
+        if ([view isKindOfClass:UIButton.class] && [view.accessibilityLabel isEqual:@"About"]) about = (id)view;
+    HARNESS_CHECK(about && !about.hidden && CGRectContainsRect(artistPage.bounds, about.frame));
+    [about sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
+    HARNESS_CHECK([artistHarnessRoute.absoluteString isEqual:@"spotify:artist:7n2wHs1TKAczGzO7Dd2rGr:about"]);
     // A pass of the header after the photo's color has landed, as the phone has once the page lays out again.
     UIView *header = veilFind(root, @"_TtC35CreativeWorkPlatform_ImageHeaderKit15ImageHeaderView");
     [header setNeedsLayout];
@@ -475,7 +483,8 @@ static void verifyTitle(UIView *root, BOOL rtl) {
     UIView *artwork = box(clip, UIView.class, CGRectMake(-11.33, 0, 424.67, 424.67), @"Components.Header.UI.ArtworkImage");
     UIImageView *picture = [[_TtC19LegacyUI_ECMCoreKitP33_3DFE6A8953CA91BDEBA7A38450631F5815EncoreImageView alloc]
                             initWithFrame:artwork.bounds];
-    if (!late) picture.image = photo();
+    BOOL edges = [NSProcessInfo.processInfo.arguments containsObject:@"veil-edges"];
+    if (!late) picture.image = edges ? veilRedStill() : photo();
     picture.accessibilityIdentifier = @"Components.Header.UI.ArtworkImage.ImageView";
     [artwork addSubview:picture];
     UIView *wash = box(clip, MockGradientView.class, CGRectMake(-11.33, 310.67, 424.67, 257.33), nil);
@@ -783,7 +792,41 @@ static void verifyTitle(UIView *root, BOOL rtl) {
     // `veil` / `veil-off` (../album/hero-veil-check.h): the page scrolled by its own scroll view, the header's container
     // in it.
     NSString *veil = veilMode();
-    if (veil) veilRun(rootView, @"artist", veil, NO, YES, 3.5, nil, ^(CGFloat d) { scroll.contentOffset = CGPointMake(0, d); });
+    if (edges) {
+        stack.frame = CGRectOffset(stack.frame, 0, 180);
+        container.backgroundColor = UIColor.blueColor;
+        HarnessWhen(@"artist page visible", ^BOOL {
+            return veilFind(rootView, @"SGRArtistHero").window && !veilFind(rootView, @"SGRFieldVeil") &&
+                   UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+        }, ^{
+            UIView *hero = veilFind(rootView, @"SGRArtistHero"), *motion = [hero valueForKey:@"motion"];
+            NSURL *clip = [NSBundle.mainBundle URLForResource:@"veil" withExtension:@"mp4"];
+            HARNESS_CHECK(clip);
+            for (NSNumber *playing in @[@NO, @YES]) {
+                if (playing.boolValue) {
+                    [motion showFile:clip];
+                    awaitPlaying(motion);
+                    untilMotion(@"artist video presented and advancing", ^BOOL {
+                        [CATransaction flush];
+                        AVPlayerLayer *video = [motion valueForKeyPath:@"clip.video"];
+                        return video.readyForDisplay && video.presentationLayer.opacity >= 0.999 &&
+                               surface(motion).presentationLayer.opacity >= 0.999 &&
+                               CMTimeGetSeconds(graph(motion).currentTime) >= 1;
+                    });
+                }
+                for (NSNumber *d in @[@0, @90, @320]) {
+                    scroll.contentOffset = CGPointMake(0, d.doubleValue);
+                    [hero layoutIfNeeded];
+                    if (playing.boolValue) HARNESS_CHECK(graph(motion).rate > 0);
+                    veilCheckEdge(hero, d.integerValue, playing.boolValue);
+                }
+            }
+            NSLog(@"[harness] PASS artist veil edges: still and playing at 0/90/320");
+            exit(0);
+        });
+    }
+    if (veil) veilRun(rootView, @"artist", veil, NO, YES, 3.5, ^UIView *(UIView *hero) { return veilPictureSurface(hero); },
+                      ^(CGFloat d) { scroll.contentOffset = CGPointMake(0, d); });
     return YES;
 }
 

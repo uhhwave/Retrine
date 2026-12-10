@@ -50,6 +50,9 @@ UIFont *SGMonospacedDigitsFont(UIFont *font) { return [UIFont monospacedDigitSys
 @interface _TtC20NowPlaying_ModesImpl23InformationElementsUnit : UIViewController @end
 @implementation _TtC20NowPlaying_ModesImpl23InformationElementsUnit @end
 
+@interface _TtC10DJModeImpl32DJMInformationUnitViewController : UIViewController @end
+@implementation _TtC10DJModeImpl32DJMInformationUnitViewController @end
+
 static CFTimeInterval digitTime = 1000;
 static char savedIcon, plusIcon;
 static void *mockCheckAltFill = &savedIcon;
@@ -527,6 +530,31 @@ static void checkAddButtons(UIWindow *window) {
     CHECK([got isEqualToString:saved], @"the player's button, enabled again: shows %@, want %@", got, saved);
     // Unsaved after the toggle: the outline takes the primary color back and drops the identifier Follow the cover paints by.
     expectShown(player, playerAnimation, NO, unsaved, @"the player's button, unsaved after enabled again");
+
+    // Scenario 3b: AI DJ information unit (DJMInformationUnitViewController) shares the player's Add button styling.
+    _TtC10DJModeImpl32DJMInformationUnitViewController *djUnit = [_TtC10DJModeImpl32DJMInformationUnitViewController new];
+    djUnit.view.frame = CGRectMake(0, 260, 300, 60);
+    [window addSubview:djUnit.view];
+    UIView *djTitleRow = [[UIView alloc] initWithFrame:djUnit.view.bounds];
+    [djUnit.view addSubview:djTitleRow];
+    UIView *djAnimation;
+    UIButton *djPlayer = addButton(djTitleRow, &djAnimation);
+    expectShown(djPlayer, djAnimation, NO, unsaved, @"the DJ player's button, unsaved");
+    expectShown(djPlayer, djAnimation, YES, saved, @"the DJ player's button, saved");
+    expectShown(djPlayer, djAnimation, NO, unsaved, @"the DJ player's button, unsaved again");
+    djPlayer.enabled = NO;
+    got = shownNow(djPlayer, djAnimation);
+    CHECK([got isEqualToString:@"spotify"], @"the DJ player's button, disabled: shows %@", got);
+    djPlayer.selected = YES;
+    got = shownNow(djPlayer, djAnimation);
+    CHECK([got isEqualToString:want], @"the DJ player's button, saved and disabled: shows %@, want %@", got, want);
+    CHECK([shown(djPlayer, djAnimation) isEqualToString:want], @"the DJ player's button, saved and disabled, laid out: changed");
+    djPlayer.enabled = YES;
+    got = shownNow(djPlayer, djAnimation);
+    CHECK([got isEqualToString:saved], @"the DJ player's button, enabled again: shows %@, want %@", got, saved);
+    expectShown(djPlayer, djAnimation, NO, unsaved, @"the DJ player's button, unsaved after enabled again");
+    [djUnit.view removeFromSuperview];
+
     expectShown(rowButton, rowAnimation, YES, mark, @"a row's button, saved");
     expectShown(rowButton, rowAnimation, NO, @"spotify", @"a row's button, unsaved");
     CHECK(glyphIn(rowButton).accessibilityIdentifier == nil, @"unsaved row retained glyph identifier %@", glyphIn(rowButton).accessibilityIdentifier);

@@ -15,6 +15,14 @@ from urllib.request import Request, urlopen
 MARKER = "<!-- en -->"
 TITLE = "**English**"
 DIVIDER = re.compile(r"^[^\S\n]*<!-- en -->[^\S\n]*$", re.M)
+LEAD_BLANK = re.compile(r"^(?:[^\S\n]*\n)*")
+TRAIL_BLANK = re.compile(r"\n[^\S\n]*\Z")
+TRAIL_COMMENT = re.compile(
+    r"(?:^|\n)[^\S\n]*<!--(?:(?!-->).)*?-->[^\S\n]*\Z",
+    re.S,
+)
+OTHER_COMMENT = re.compile(r"<!--(?! en -->)")
+DETAILS_TAG = re.compile(r"</?details\b", re.I)
 HANGUL = re.compile(r"[\uac00-\ud7a3\u1100-\u11ff\u3130-\u318f]")
 INLINE = re.compile(r"\[[^\]\n]+\]\([^\s)]+\)")
 ISSUE = r"\[#\d+\]\(https://[^)\s]+\)"
@@ -206,18 +214,81 @@ def pending():
             if (head["repo"] and head["repo"]["full_name"] == os.environ["GITHUB_REPOSITORY"]
                     and head["ref"].startswith("release-please--branches--main")
                     and any(label["name"] == "autorelease: pending" for label in pr["labels"])):
-                yield head["ref"]
+                yield pr
         if len(prs) < 100:
             return
         page += 1
 
 
-def update(branch, cache):
+def render_notes(prefix, notes):
+    return (prefix.splitlines()[-1] + "\n" + notes).rstrip()
+
+
+def parse_pr_body(body, version):
+    if not isinstance(body, str):
+        raise ValueError("Unexpected release PR body format")
+    lines = body.replace("\r\n", "\n").split("\n")
+    dividers = [i for i, line in enumerate(lines) if line == "---"]
+    if len(dividers) != 2:
+        raise ValueError("Unexpected release PR body format")
+    first, last = dividers
+    middle = "\n".join(lines[first + 1:last])
+    if DETAILS_TAG.search(middle):
+        raise ValueError("Unexpected release PR body format")
+    lead_match = LEAD_BLANK.match(middle)
+    lead = lead_match.group(0)
+    core = middle[lead_match.end():]
+    trail = ""
+    while True:
+        blank = TRAIL_BLANK.search(core)
+        if blank:
+            trail = blank.group(0) + trail
+            core = core[:blank.start()]
+            continue
+        comment = TRAIL_COMMENT.search(core)
+        if comment and comment.group(0).strip() != MARKER:
+            trail = comment.group(0) + trail
+            core = core[:comment.start()]
+            continue
+        break
+    if not core or OTHER_COMMENT.search(core):
+        raise ValueError("Unexpected release PR body format")
+    core_text = core + "\n"
+    match = HEADING.match(core_text)
+    if not match or HEADING.search(core_text, match.end()):
+        raise ValueError("Unexpected release PR body format")
+    found = match[1] or match[2]
+    if found != version:
+        raise ValueError(f"Release PR body version mismatch: {found}")
+    blocks = DIVIDER.split(core_text[match.end():])
+    if len(blocks) > 2:
+        raise ValueError("Multiple standalone English dividers")
+    if any(MARKER in block for block in blocks):
+        raise ValueError("Inline English divider would split the app's release notes")
+    parse(blocks[0])
+    if len(blocks) == 2:
+        if not blocks[1].startswith("\n" + TITLE + "\n"):
+            raise ValueError("Unexpected release PR body format")
+        parse(blocks[1][len(TITLE) + 1:])
+    return lines[:first], lead, trail, lines[last + 1:]
+
+
+def render_pr_body(parts, rendered):
+    header, lead, trail, footer = parts
+    return "\n".join([*header, "---", lead + rendered + trail, "---", *footer])
+
+
+def update(branch, cache, pr=None):
     sha = fetch("refs/heads/" + branch)
     version, before, body, after = section(document(sha))
+    pr_parts = parse_pr_body(pr.get("body"), version) if pr is not None else None
     notes = bilingual(body, cache)
     if notes != body:
         publish(branch, sha, before + notes + after, version)
+    if pr_parts is not None:
+        new = render_pr_body(pr_parts, render_notes(before, notes))
+        if new != pr["body"].replace("\r\n", "\n"):
+            api(f"/pulls/{pr['number']}", method="PATCH", data={"body": new})
 
 
 def release(tag, cache):
@@ -245,7 +316,7 @@ def release(tag, cache):
         replacement = notes.rstrip("\n") + current[len(current.rstrip("\n")):]
         if replacement != current:
             publish("main", sha, before + replacement + after, version)
-    new = (prefix.splitlines()[-1] + "\n" + notes).rstrip()
+    new = render_notes(prefix, notes)
     if published["body"] != new:
         api(f"/releases/{published['id']}", method="PATCH", data={"body": new})
 
@@ -255,8 +326,8 @@ def main(mode):
     if mode == "snapshot":
         cache = {}
         try:
-            for branch in pending():
-                cache.update(existing(section(document(fetch("refs/heads/" + branch)))[2])[2])
+            for pr in pending():
+                cache.update(existing(section(document(fetch("refs/heads/" + pr["head"]["ref"])))[2])[2])
         except Exception as error:
             print(f"Warning: could not snapshot release notes ({type(error).__name__}); using empty cache",
                   file=sys.stderr)
@@ -264,8 +335,8 @@ def main(mode):
         path.write_text(json.dumps(cache), encoding="utf-8")
     elif mode == "pr":
         cache = json.loads(path.read_text(encoding="utf-8"))
-        for branch in pending():
-            update(branch, cache)
+        for pr in pending():
+            update(pr["head"]["ref"], cache, pr)
     elif mode == "release":
         release(os.environ.get("TAG_NAME"), json.loads(path.read_text(encoding="utf-8")))
     else:

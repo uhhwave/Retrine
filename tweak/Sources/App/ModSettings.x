@@ -9,6 +9,8 @@
 //   Element_List cells 402x56: 24pt icon at x 12, 13pt white title and 11pt gray subtitle at
 //   x 48, 12pt chevron on the right. A pushed page (trees/settings notifications opened.txt) is a
 //   UITableView bg #121212: header with an 11pt gray description at (16, 24), 53pt cells with the
+#import <os/lock.h>
+#import <stdatomic.h>
 #import "Core/SGCore.h"
 #import "Settings/SGPage.h"
 #import "Settings/SGPageStyle.h"
@@ -49,8 +51,50 @@
 #import "Redesigned/Playlist/Playlist.h"
 #import "Pages.h"
 
+static atomic_bool sg_flagOverrideCountDirty = true;
+static _Atomic(NSUInteger) sg_flagOverrideCount;
+
+static NSUInteger cachedFlagOverrideCount(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification
+                                                        object:nil
+                                                         queue:nil
+                                                    usingBlock:^(NSNotification *note) {
+            atomic_store_explicit(&sg_flagOverrideCountDirty, true, memory_order_release);
+        }];
+    });
+    if (!atomic_load_explicit(&sg_flagOverrideCountDirty, memory_order_acquire))
+        return atomic_load_explicit(&sg_flagOverrideCount, memory_order_acquire);
+    atomic_store_explicit(&sg_flagOverrideCountDirty, false, memory_order_release);
+    NSUInteger forced = 0;
+    for (NSString *key in NSUserDefaults.standardUserDefaults.dictionaryRepresentation) {
+        forced += [key hasPrefix:SGFlagOverridePrefix];
+    }
+    atomic_store_explicit(&sg_flagOverrideCount, forced, memory_order_release);
+    return forced;
+}
+
 static const CGFloat kRowHeight = 56;
 static char kRowKey, kInsetKey;
+
+// Fast-path table of collection views with kRowKey attached (raw addresses, never dereferenced),
+// so unrelated UICollectionViews skip objc_getAssociatedObject during scrolling.
+enum { kAttachedCap = 8 };
+static _Atomic(uintptr_t) sg_attached[kAttachedCap];
+static _Atomic(int) sg_attachedActive;
+static _Atomic(int) sg_attachedOverflow;
+static os_unfair_lock sg_attachedLock = OS_UNFAIR_LOCK_INIT;
+
+static inline BOOL isTrackedList(UICollectionView *list) {
+    if (atomic_load_explicit(&sg_attachedActive, memory_order_acquire) == 0) return NO;
+    if (atomic_load_explicit(&sg_attachedOverflow, memory_order_acquire) > 0) return YES;
+    uintptr_t addr = (uintptr_t)list;
+    for (NSUInteger i = 0; i < kAttachedCap; i++) {
+        if (atomic_load_explicit(&sg_attached[i], memory_order_relaxed) == addr) return YES;
+    }
+    return NO;
+}
 
 // Each part of Spotify on a tile of its own color, as Settings lists its own, so a row is found by its color.
 static SGModRow *pageRow(NSString *title, NSString *symbol, UIColor *color, UIViewController *(^page)(void)) {
@@ -305,8 +349,7 @@ static UIViewController *modSettingsPage(void) {
                               namedFor(@"allflags"),
                               SGL(@"settings.search.all_flags.keywords", @"remote config feature flags overrides"));
     flags.value = ^NSString *{
-        NSUInteger forced = 0;
-        for (NSString *key in NSUserDefaults.standardUserDefaults.dictionaryRepresentation) forced += [key hasPrefix:SGFlagOverridePrefix];
+        NSUInteger forced = cachedFlagOverrideCount();
         return forced ? @(forced).stringValue : nil;
     };
     [sections addObject:SGSection(SGL(@"settings.main.advanced.header", @"Advanced & about"), @[
@@ -336,16 +379,21 @@ static UIViewController *modSettingsPage(void) {
 // drawn like the drawer's own rows: no chevron, icon and title 4pt further in.
 @interface SGModSettingsRow : UIControl
 @property (nonatomic) BOOL drawer;
+- (void)trackForList:(UICollectionView *)list;
+- (void)untrack;
 @end
 
 @implementation SGModSettingsRow {
     UIImageView *_icon;
     UILabel *_title;
     UIImageView *_chevron;
+    int _trackSlot;
+    BOOL _tracked;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
+    _trackSlot = -1;
     _icon = SGSymbolView(@"slider.horizontal.3", 20, UIImageSymbolWeightRegular, 24);
     _title = [UILabel new];
     _title.text = SGL(@"settings.main.entry.title", @"Mod Settings");
@@ -354,6 +402,48 @@ static UIViewController *modSettingsPage(void) {
     for (UIView *v in @[_icon, _title, _chevron]) [self addSubview:v];
     [self addTarget:self action:@selector(open) forControlEvents:UIControlEventTouchUpInside];
     return self;
+}
+
+- (void)trackForList:(UICollectionView *)list {
+    if (!list) return;
+    uintptr_t addr = (uintptr_t)list;
+    os_unfair_lock_lock(&sg_attachedLock);
+    if (_tracked) {
+        os_unfair_lock_unlock(&sg_attachedLock);
+        return;
+    }
+    int slot = -1;
+    for (NSUInteger i = 0; i < kAttachedCap; i++) {
+        if (atomic_load_explicit(&sg_attached[i], memory_order_relaxed) == 0) {
+            atomic_store_explicit(&sg_attached[i], addr, memory_order_release);
+            slot = (int)i;
+            break;
+        }
+    }
+    if (slot < 0) atomic_fetch_add_explicit(&sg_attachedOverflow, 1, memory_order_release);
+    atomic_fetch_add_explicit(&sg_attachedActive, 1, memory_order_release);
+    _trackSlot = slot;
+    _tracked = YES;
+    os_unfair_lock_unlock(&sg_attachedLock);
+}
+
+- (void)untrack {
+    os_unfair_lock_lock(&sg_attachedLock);
+    if (!_tracked) {
+        os_unfair_lock_unlock(&sg_attachedLock);
+        return;
+    }
+    _tracked = NO;
+    int slot = _trackSlot;
+    _trackSlot = -1;
+    if (slot >= 0) atomic_store_explicit(&sg_attached[slot], 0, memory_order_release);
+    else atomic_fetch_sub_explicit(&sg_attachedOverflow, 1, memory_order_release);
+    atomic_fetch_sub_explicit(&sg_attachedActive, 1, memory_order_release);
+    os_unfair_lock_unlock(&sg_attachedLock);
+}
+
+- (void)dealloc {
+    [self untrack];
 }
 
 - (void)layoutSubviews {
@@ -455,12 +545,14 @@ static BOOL isSettingsRoot(UIViewController *list) {
         // A page that laid itself out before it was on the stack looked like the list for as long
         // as that took; the row goes again as soon as it can be seen for what it is.
         if (!root) {
+            [row untrack];
             [row removeFromSuperview];
             objc_setAssociatedObject(sub, &kRowKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             continue;
         }
         if (row) continue;
         row = [[SGModSettingsRow alloc] initWithFrame:CGRectZero];
+        [row trackForList:(UICollectionView *)sub];
         objc_setAssociatedObject(sub, &kRowKey, row, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [sub addSubview:row];
     }
@@ -482,6 +574,7 @@ static void attachDrawerRow(UICollectionView *list) {
     if (!row) {
         row = [[SGModSettingsRow alloc] initWithFrame:CGRectZero];
         row.drawer = YES;
+        [row trackForList:list];
         objc_setAssociatedObject(list, &kRowKey, row, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (row.superview != list) [list addSubview:row];
@@ -504,7 +597,9 @@ static void attachDrawerRow(UICollectionView *list) {
 %hook UICollectionView
 - (void)layoutSubviews {
     %orig;
-    if (sg_drawerList && [self isKindOfClass:sg_drawerList]) attachDrawerRow(self);
+    BOOL drawer = sg_drawerList && [self isKindOfClass:sg_drawerList];
+    if (!drawer && !isTrackedList(self)) return;
+    if (drawer) attachDrawerRow(self);
     SGModSettingsRow *row = objc_getAssociatedObject(self, &kRowKey);
     if (!row) return;
     if (row.superview != self) [self addSubview:row];
@@ -513,6 +608,7 @@ static void attachDrawerRow(UICollectionView *list) {
 %end
 
 %ctor {
+    SGWarmSigningProfile();
     sg_drawerList = SGFileprivateViewClass("_TtC23SideDrawer_ListPageImplP33_EC26843CE7F7B34D401C435D0D00839328SideDrawerListCollectionView", UICollectionView.class);
     %init;
     SGRequireClasses(@[@"_TtC21Settings_PlatformImpl26SettingsListViewController", @"_TtC23SideDrawer_ListPageImpl18ListViewController"]);

@@ -1,7 +1,7 @@
 #import "MenuLayout.h"
 
 static NSArray *defaultOrder(void) {
-    return @[@"save", @"hide", @"spotify", @"sound", @"audioEffects", @"songCard", @"blockSong",
+    return @[@"save", @"hide", @"chapters", @"spotify", @"sound", @"audioEffects", @"songCard", @"blockSong",
              @"lyricsPiP", @"queue", @"lyricsSearch", @"lyricsStyle", @"background", @"lyricsSource"];
 }
 

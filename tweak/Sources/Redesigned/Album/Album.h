@@ -115,6 +115,7 @@ UIView *SGRAlbumPageOf(UIView *view);
 // The color the page's field is showing, SGRNeutralField() before one has been read: what the header's
 // cover has to dissolve into for there to be no seam.
 UIColor *SGRAlbumFieldColor(UIView *view);
+UIColor *SGRAlbumResolvedColor(UIView *view);
 // The cover of the page `view` is on, for its field to take its color from. The same image again is a no-op.
 void SGRAlbumSetArtwork(UIView *view, UIImage *image);
 // The color Spotify picked for the album, read off the wash it paints behind the header: the field shows it

@@ -1,5 +1,6 @@
 /* Retrine's Korean. Historical license and Pixie lookup keys remain stable. Follow existing terminology and tone. */
 
+"menu.chapters" = "챕터";
 "menu.default" = "기본값";
 "menu.dropdown.back" = "뒤로";
 "menu.dropdown.title" = "메뉴";
@@ -201,6 +202,7 @@
 "player.speed_pitch.keep_song" = "이 곡에 유지";
 "player.speed_pitch.off" = "끔";
 "player.speed_pitch.original_pitch" = "원래 피치";
+"player.video_switch.audio" = "오디오로 전환";
 "player.speed_pitch.percent" = "%.0f퍼센트";
 "player.speed_pitch.pitch" = "피치";
 "player.speed_pitch.pitch_follows_speed" = "피치가 속도를 따름";
@@ -360,10 +362,12 @@
 "settings.appearance.legacy_glass.unavailable" = "이 기기에서는 사용할 수 없습니다. 버튼에 어두운 흐림 효과를 사용합니다.";
 "settings.appearance.legacy_glass.restart" = "유리 설정을 적용하려면 Spotify를 재시작하세요.";
 "settings.appearance.glass_material.title" = "유리 재질";
+"settings.appearance.glass_tint.accent" = "강조 색상";
 "settings.appearance.glass_tint.dark" = "어둡게";
 "settings.appearance.glass_tint.light" = "밝게";
 "settings.appearance.glass_tint.none" = "없음";
 "settings.appearance.glass_tint.subtitle" = "시스템 또는 레거시 Liquid Glass에 밝거나 어두운 색조를 더합니다.";
+"settings.appearance.glass_tint.system_subtitle" = "유리에 밝은 색조, 어두운 색조 또는 강조 색상 20%를 더합니다.";
 "settings.appearance.glass_tint.title" = "유리 색조";
 "settings.appearance.glass_touch.subtitle" = "손가락이 닿으면 유리가 반응합니다. 버튼은 어느 쪽이든 그대로 작동합니다";
 "settings.appearance.glass_touch.title" = "유리 터치 반응";
@@ -441,6 +445,7 @@
 "settings.artist.logo.photos" = "사진에서 선택";
 "settings.artist.logo.files" = "파일에서 선택";
 "settings.artist.logo.loading" = "이미지 불러오는 중…";
+"settings.artist.logo.remove_background" = "배경 제거";
 "settings.artist.logo.trim" = "투명한 여백 자르기";
 "settings.artist.logo.scale" = "크기";
 "settings.artist.logo.offset" = "세로 위치";
@@ -454,6 +459,7 @@
 "settings.artist.logo.unavailable" = "사용자 지정 로고 저장 공간을 사용할 수 없습니다.";
 "settings.artist.logo.write_error" = "저장된 로고 설정을 변경하지 못했습니다. 저장 공간을 확인한 후 다시 시도하세요.";
 "settings.artist.logo.image_error" = "이미지를 열지 못했습니다. 다시 시도하거나 다른 이미지를 선택하세요.";
+"settings.artist.logo.no_subject" = "피사체를 분리하지 못했습니다. 원본 로고를 유지합니다.";
 "settings.artist.logo.stale" = "저장된 선택 사항이 변경되었습니다. 이 화면을 닫고 다시 선택하세요.";
 "settings.mod.storage.logos" = "사용자 지정 아티스트 로고";
 "settings.mod.storage.logos.usage" = "아티스트 %lu명 · %@";
@@ -633,6 +639,8 @@
 "settings.audioeffects.liveprog.title" = "Liveprog";
 "settings.audioeffects.maximumgain.title" = "최대 게인";
 "settings.audioeffects.optimization.title" = "최적화";
+"settings.audioeffects.output.factory" = "내장";
+"settings.audioeffects.output.yours" = "내 프리셋";
 "settings.audioeffects.outputcontrol.subtitle" = "게인 및 리미터, 항상 켬";
 "settings.audioeffects.outputcontrol.title" = "출력 제어";
 "settings.audioeffects.postgain.title" = "포스트 게인";
@@ -1033,6 +1041,8 @@
 "settings.home.look.title" = "홈 화면 모양";
 "settings.home.on_home.header" = "홈 화면 표시 항목";
 "settings.home.pill.devices" = "기기";
+"settings.home.playing_color.subtitle" = "홈 제목 뒤에 현재 곡의 커버 색상을 사용합니다";
+"settings.home.playing_color.title" = "재생 중인 곡의 색상";
 "settings.home.playlists.row.title" = "플레이리스트";
 "settings.home.preview.a11y" = "홈 미리보기";
 "settings.home.previews.subtitle" = "홈 화면을 스크롤할 때 재생되는 카드";
@@ -1261,6 +1271,8 @@
 "settings.library.menu.hint" = "라이브러리를 정렬하거나 보기를 전환하고 필터를 지웁니다";
 "settings.library.menu.list" = "목록";
 "settings.library.menu.sort" = "정렬";
+"settings.library.playing_color.subtitle" = "라이브러리 헤더 뒤에 현재 곡의 커버 색상을 사용합니다";
+"settings.library.playing_color.title" = "재생 중인 곡의 색상";
 "settings.library.preview.a11y" = "내 라이브러리 미리보기";
 "settings.library.preview.chips" = "필터 칩";
 "settings.library.preview.menu" = "정렬 및 보기 메뉴";
@@ -1660,6 +1672,7 @@
 "settings.lyricslook.title" = "모양 조정";
 "settings.lyricslook.wave.title" = "파동";
 
+"settings.lyricssources.alsong.subtitle" = "줄 단위 싱크, 발음·한국어 번역 포함 가능";
 "settings.lyricssources.binilyrics.subtitle" = "Apple Music 단어 단위 싱크";
 "settings.lyricssources.bugs.subtitle" = "줄 단위 싱크, 국내 음원";
 "settings.lyricssources.deezer.action.cancel" = "취소";
@@ -1781,7 +1794,7 @@
 "settings.lyricstools.menu.translation.show" = "번역 보기";
 "settings.lyricstools.notes.failed" = "설명 없음";
 "settings.lyricstools.player.search" = "가사 검색";
-"settings.lyricstools.player.search.none" = "아직 찾지 못함, LRCLIB에서";
+"settings.lyricstools.player.search.none" = "아직 찾지 못함, LRCLIB·알송에서";
 "settings.lyricstools.pronounce.failed" = "발음 없음";
 "settings.lyricstools.search.action" = "검색";
 "settings.lyricstools.search.automatic.footer" = "가사 설정의 가사 출처가 다시 고릅니다.";
@@ -1791,13 +1804,18 @@
 "settings.lyricstools.search.field.artist" = "아티스트";
 "settings.lyricstools.search.field.title" = "제목";
 "settings.lyricstools.search.footer" = "LRCLIB는 누구나 쓸 수 있는 가사 모음입니다. 고른 가사는 자동을 선택할 때까지 이 곡에 고정됩니다.";
+"settings.lyricstools.search.footer.alsong" = "알송 가사에는 발음과 한국어 번역이 포함될 수 있습니다. 고른 가사는 자동을 선택할 때까지 이 곡에 고정됩니다.";
 "settings.lyricstools.search.found.format" = "결과 %lu개";
+"settings.lyricstools.search.id.format" = "ID: %@";
 "settings.lyricstools.search.kind.instrumental" = "연주곡";
 "settings.lyricstools.search.kind.plain" = "일반";
 "settings.lyricstools.search.kind.synced" = "싱크";
 "settings.lyricstools.search.results.header" = "결과";
 "settings.lyricstools.search.searching" = "검색 중";
+"settings.lyricstools.search.source.alsong" = "알송";
+"settings.lyricstools.search.source.lrclib" = "LRCLIB";
 "settings.lyricstools.search.title" = "LRCLIB 검색";
+"settings.lyricstools.search.title.alsong" = "알송 검색";
 "settings.lyricstools.search.unusable.message" = "이 가사는 비어 있습니다. 다른 결과를 고르세요.";
 "settings.lyricstools.search.unusable.title" = "표시할 줄이 없음";
 "settings.lyricstools.status.count" = " · %lu/%lu";
@@ -2864,6 +2882,7 @@
 "settings.player.song_card.menu" = "곡 카드 공유";
 "settings.player.sound_menu" = "속도, 음정 및 리버브";
 "settings.player.title" = "플레이어";
+"settings.player.transcript" = "대본";
 "settings.player.visualizer_heat.subtitle" = "iPhone이 뜨거울 때도 비주얼라이저를 계속 움직입니다. 배터리를 더 사용합니다.";
 "settings.player.visualizer_heat.title" = "열 경고 무시";
 "settings.player.visualizer_shuffle.subtitle" = "노래마다 다른 스타일";
@@ -3056,6 +3075,9 @@
 "settings.search_tab.hide.watch_feeds.subtitle" = "볼 수 있는 플레이리스트, 추천 에피소드 둘러보기";
 "settings.search_tab.hide.watch_feeds.title" = "동영상 캐러셀";
 "settings.search_tab.preview.a11y" = "검색 미리보기";
+"settings.search_tab.result_color.subtitle" = "첫 번째 결과의 아트워크로 검색 결과 페이지에 색조를 더합니다";
+"settings.search_tab.result_color.title" = "상위 결과의 색상";
+"settings.search_tab.results.header" = "검색 결과";
 "settings.search_tab.spotify_codes.subtitle" = "Spotify 코드를 스캔하는 Spotify 카메라를 프로필 사진 옆에 표시합니다";
 "settings.search_tab.spotify_codes.title" = "Spotify 코드";
 "settings.search_tab.title" = "검색";

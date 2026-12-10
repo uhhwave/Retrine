@@ -26,6 +26,7 @@
     _titles = @{
         @"save": SGL(@"player.menu.add.save", @"Save to Your Library"),
         @"hide": SGL(@"menu.hide", @"Hide song"),
+        @"chapters": SGL(@"menu.chapters", @"Chapters"),
         @"spotify": SGL(@"menu.spotify", @"Spotify options"),
         @"sound": SGL(@"settings.player.sound_menu", @"Speed, Pitch & Reverb"),
         @"audioEffects": SGL(@"settings.main.audio_effects.title", @"Audio effects"),

@@ -25,6 +25,7 @@
 #import "Library.h"
 
 void SGRRunKitChecks(void);
+void CheckPlayingColour(void (^expect)(UIColor *), void (^scroll)(void));
 void SGHarnessTap(UIWindow *window, CGPoint point);
 
 #define HLog(fmt, ...) os_log(OS_LOG_DEFAULT, "[harness] %{public}s", [NSString stringWithFormat:(fmt), ##__VA_ARGS__].UTF8String)
@@ -988,6 +989,27 @@ void SGRRunSettingsChecks(UIWindow *window);
         SGRGlassGroupMenuClosed(plus);
         HARNESS_CHECK(search.alpha == 1);
         [self expectRedesignedHeader:@"legacy"];
+        if ([NSUserDefaults.standardUserDefaults boolForKey:SGRKeyLibraryPlayingColour]) {
+            CheckPlayingColour(^(UIColor *color) {
+                UIView *wash = nil;
+                for (UIView *view in page.header.subviews)
+                    if ([view.layer isKindOfClass:CAGradientLayer.class]) wash = view;
+                HARNESS_CHECK((wash != nil) == (color != nil));
+                if (!color) return;
+                CAGradientLayer *gradient = (id)wash.layer;
+                HARNESS_CHECK(CGRectEqualToRect(wash.frame, page.header.bounds) && !wash.userInteractionEnabled);
+                HARNESS_CHECK(CGColorEqualToColor((__bridge CGColorRef)gradient.colors.firstObject, color.CGColor));
+                HARNESS_CHECK(CGColorGetAlpha((__bridge CGColorRef)gradient.colors.lastObject) == 0);
+                BOOL floatingFade = NO;
+                for (CALayer *layer in page.header.layer.sublayers)
+                    if (layer != gradient && [layer isKindOfClass:CAGradientLayer.class] && !layer.hidden &&
+                        layer.frame.size.height > 0 && layer.frame.size.height < wash.bounds.size.height) floatingFade = YES;
+                HARNESS_CHECK(floatingFade);
+            }, ^{
+                page.list.contentOffset = CGPointMake(0, page.list.contentOffset.y + 1);
+                [self pass];
+            });
+        }
         printf("PASS floating library\n");
         exit(0);
     }

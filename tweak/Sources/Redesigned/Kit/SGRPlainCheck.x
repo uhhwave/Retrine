@@ -43,7 +43,9 @@ BOOL SGRStarAddOn(void) {
 static BOOL inPlayer(UIView *button) {
     for (UIView *view = button; view; view = view.superview) {
         UIResponder *next = view.nextResponder;
-        if ([next isKindOfClass:UIViewController.class] && [NSStringFromClass(next.class) hasSuffix:@"InformationElementsUnit"]) return YES;
+        if (![next isKindOfClass:UIViewController.class]) continue;
+        NSString *name = NSStringFromClass(next.class);
+        if ([name hasSuffix:@"InformationElementsUnit"] || [name hasSuffix:@"DJMInformationUnitViewController"]) return YES;
     }
     return NO;
 }

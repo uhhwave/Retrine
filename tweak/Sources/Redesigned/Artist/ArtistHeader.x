@@ -34,6 +34,7 @@
 #import "Redesigned/Kit/SGRCoverRead.h"
 #import "Redesigned/Kit/SGRHeroVeil.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
+#import "Shared/Navigation/Links.h"
 #import "Redesigned/Album/Album.h"
 #import "Artist.h"
 #import "ArtistArtwork.h"
@@ -116,6 +117,7 @@ extern UIColor *SGRArtistPaletteColor(UIView *view);
 #ifndef SG_ARTIST_HEADER_ARTWORK_TEST
 {
     __weak UIImageView *_artwork;
+    UIView *_stage;
     UIImage *_applePhoto;
     NSString *_artistIdentity;
     SGRArtistArtworkRequest *_request;
@@ -132,18 +134,19 @@ extern UIColor *SGRArtistPaletteColor(UIView *view);
     self.accessibilityElementsHidden = YES;
     self.clipsToBounds = YES;
 
-    _picture = [[UIImageView alloc] initWithFrame:self.bounds];
+    _stage = [[UIView alloc] initWithFrame:self.restBounds];
+    [self.content addSubview:_stage];
+    _picture = [[UIImageView alloc] initWithFrame:_stage.bounds];
     _picture.contentMode = UIViewContentModeScaleAspectFill;
     _picture.clipsToBounds = YES;
-    _picture.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [self.content addSubview:_picture];
+    [_stage addSubview:_picture];
     _request = [SGRArtistArtworkRequest new];
-    _motion = [[SGRArtistMotionView alloc] initWithFrame:self.bounds];
-    _motion.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [self.content addSubview:_motion];
+    _motion = [[SGRArtistMotionView alloc] initWithFrame:_stage.bounds];
+    [_stage addSubview:_motion];
     if (SGRHeroScrollVeilOn()) {
         _veil = [[SGRHeroVeil alloc] initWithHero:self];
         _veil.stretchesItself = YES;
+        _veil.surface = _stage;
         _veil.art = @[_picture.layer, _motion.layer];
     }
     _adaptive = adaptivePhotoOn();
@@ -177,11 +180,10 @@ extern UIColor *SGRArtistPaletteColor(UIView *view);
     CGRect bounds = self.restBounds;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    // The photo and the clip are resized with the hero, which happened with the veil's placement on them: laid out
-    // again without.
     [_veil artWillLayOut];
-    _picture.frame = bounds;
-    _motion.frame = bounds;
+    _stage.frame = bounds;
+    _picture.frame = _stage.bounds;
+    _motion.frame = _stage.bounds;
     [_veil artDidLayOut];
     [CATransaction commit];
 }
@@ -461,7 +463,29 @@ static void applyContent(UIView *header, UIView *container, SGRHeaderInfo *info,
     // and the page keeps it however far down the list one is (issue #57).
     UIView *more = SGRFindByIdentifier(header, @"Components.UI.ContextMenuButton*", &kMoreKey);
     artistBindHold(info, header, play, shuffle, more.accessibilityIdentifier);
-    SGRPinnedMore(SGRArtistPageOf(container), &kMoreButtonKey, more);
+    UIView *page = SGRArtistPageOf(container);
+    SGRMirrorButton *pinned = SGRPinnedMore(page, &kMoreButtonKey, more);
+    static char aboutKey, glassKey;
+    UIButton *about = objc_getAssociatedObject(page, &aboutKey);
+    if (!about) {
+        __weak UIView *weakPage = page;
+        about = [UIButton buttonWithType:UIButtonTypeSystem primaryAction:[UIAction actionWithHandler:^(UIAction *action) {
+            UIView *live = ((SGRArtistHeaderReference *)objc_getAssociatedObject(weakPage, &kPageHeaderKey)).header;
+            if (!live || SGRArtistPageOf(live) != weakPage) return;
+            UIView *source = SGRFindByIdentifier(live, @"Components.UI.ContextMenuButton*", &kMoreKey);
+            NSString *uri = SGRArtistURI(weakPage, source.accessibilityIdentifier);
+            if (uri) SGOpenSpotifyURI([NSURL URLWithString:[uri stringByAppendingString:@":about"]]);
+        }]];
+        about.accessibilityLabel = SGL(@"settings.artist.hide.about.title", @"About");
+        [about setImage:[UIImage systemImageNamed:@"info.circle"] forState:UIControlStateNormal];
+        about.tintColor = SGRPrimary();
+        [page insertSubview:about belowSubview:pinned];
+        objc_setAssociatedObject(page, &aboutKey, about, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    about.hidden = !SGRArtistURI(page, more.accessibilityIdentifier);
+    BOOL rtl = page.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    about.frame = CGRectOffset(pinned.frame, (rtl ? 1 : -1) * (pinned.bounds.size.width + SGRGrid), 0);
+    if (!about.hidden) SGRGlassInside(about, &glassKey, pinned.bounds.size.width);
 
     // The buttons arrive after the header has laid out, in a row that keeps its size and so lays nothing out
     // again (Native/Artist/Artist.x): the row's own pass is watched, a plain UIStackView.

@@ -31,9 +31,35 @@ static void interleaveSkip(void);
 #undef dispatch_async
 
 static _Atomic uint64_t sourceEpoch = 1;
+static _Atomic uint64_t sourceLifetime = 1;
+static _Atomic int sourceState = SGPlayerSourceStateSounding;
+static _Atomic uint64_t firstSoundingLifetime;
 static SGPlayerSourceSelector installedSelector;
-void SGPlayerSetSourceSelector(SGPlayerSourceSelector select) { atomic_fetch_add(&sourceEpoch, 1); installedSelector = select; }
+static _Atomic BOOL selectorActive;
+static _Atomic(SGPlayerSourceInvalidated) installedObserver;
+static dispatch_queue_t invalidationQueue(void) {
+    static dispatch_queue_t q;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ q = dispatch_queue_create("fixture.sourceInvalidated", DISPATCH_QUEUE_SERIAL); });
+    return q;
+}
+void SGPlayerInvalidateSource(void) {
+    atomic_fetch_add(&sourceEpoch, 1);
+    SGPlayerSourceInvalidated obs = atomic_load(&installedObserver);
+    if (obs) dispatch_async(invalidationQueue(), ^{
+        SGPlayerSourceInvalidated current = atomic_load(&installedObserver);
+        if (current) current();
+    });
+}
+void SGPlayerSetSourceSelector(SGPlayerSourceSelector select) { SGPlayerInvalidateSource(); installedSelector = select; atomic_store(&selectorActive, select != NULL); }
+void SGPlayerSetSourceSelectorActive(BOOL active) { atomic_store(&selectorActive, active && installedSelector != NULL); }
+void SGPlayerSetSourceInvalidatedObserver(SGPlayerSourceInvalidated observer) { atomic_store(&installedObserver, observer); }
 uint64_t SGPlayerSourceEpoch(void) { return atomic_load(&sourceEpoch); }
+SGPlayerSourceState SGPlayerSourceStatus(uint64_t *lifetime) {
+    if (lifetime) *lifetime = atomic_load(&sourceLifetime);
+    return (SGPlayerSourceState)atomic_load(&sourceState);
+}
+uint64_t SGPlayerConsumeFirstSounding(void) { return atomic_exchange(&firstSoundingLifetime, 0); }
 
 static int failures;
 #define CHECK(ok, ...) do { BOOL _ok = (ok); printf("%s ", _ok ? "  ok  " : "  FAIL"); printf(__VA_ARGS__); printf("\n"); if (!_ok) failures++; } while (0)

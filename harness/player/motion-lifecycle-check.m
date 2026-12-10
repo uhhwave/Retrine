@@ -5,6 +5,7 @@
 // is dragged; a song without a clip keeps its Still or Colors field while it is walked again; and the field is Fluid
 // under the Visualizer and the full-screen cover, whatever was stored before them. Fails through harness-fail.h.
 #import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import "Redesigned/Kit/SGRRestyle.h"
 #import "Redesigned/Kit/SGRAnimatedCovers.h"
 #import "Shared/Player/PlayerState.h"
@@ -154,6 +155,80 @@ static void showBehind(NSString *track, NSString *name, void (^draw)(SGRPlayerMo
 }
 
 #include "motion.inc"
+#include "events.inc"
+
+@interface FixtureTransitionContext : NSObject
+@property (nonatomic) BOOL cancelled;
+@end
+@implementation FixtureTransitionContext
+- (BOOL)isCancelled { return self.cancelled; }
+@end
+
+@interface FixtureTransitionCoordinator : NSObject
+@property (nonatomic) NSTimeInterval transitionDuration;
+@property (nonatomic, copy) void (^completion)(id);
+- (BOOL)animateAlongsideTransition:(void (^)(id))animation completion:(void (^)(id))completion;
+@end
+@implementation FixtureTransitionCoordinator
+- (BOOL)animateAlongsideTransition:(void (^)(id))animation completion:(void (^)(id))completion {
+    self.completion = completion;
+    return YES;
+}
+@end
+
+@interface FixtureTransitionController : UIViewController
+@property (nonatomic, strong) id fixtureCoordinator;
+@end
+@implementation FixtureTransitionController
+- (id<UIViewControllerTransitionCoordinator>)transitionCoordinator { return self.fixtureCoordinator; }
+@end
+
+static void transitionProducer(void) {
+    __block int started = 0, ended = 0;
+    id startToken = [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerTransitionNotification object:nil queue:nil
+        usingBlock:^(NSNotification *note) { started++; }];
+    id endToken = [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerTransitionEndedNotification object:nil queue:nil
+        usingBlock:^(NSNotification *note) { ended++; }];
+
+    FixtureTransitionController *vc = [FixtureTransitionController new];
+    // 1. Non-animated open notifies ended once; a duplicate non-animated open does not spam ended.
+    announceTransition(vc, NO, YES, @"opens");
+    HARNESS_CHECK(SGPlayerTransitionEnds() == 0 && started == 0 && ended == 1);
+    announceTransition(vc, NO, YES, @"opens");
+    HARNESS_CHECK(SGPlayerTransitionEnds() == 0 && started == 0 && ended == 1);
+
+    // 2. Animated close interrupted by a coordinator-less open: clears sg_transitionEnds,
+    //    posts ended, and invalidates the stale animated completion.
+    FixtureTransitionCoordinator *closeCoord = [FixtureTransitionCoordinator new];
+    closeCoord.transitionDuration = 0.4;
+    vc.fixtureCoordinator = closeCoord;
+    announceTransition(vc, YES, NO, @"closes");
+    HARNESS_CHECK(SGPlayerTransitionEnds() > 0 && started == 1 && ended == 1 && closeCoord.completion != nil);
+    vc.fixtureCoordinator = nil;
+    announceTransition(vc, YES, YES, @"opens");
+    HARNESS_CHECK(SGPlayerTransitionEnds() == 0 && started == 1 && ended == 2);
+    FixtureTransitionContext *staleCtx = [FixtureTransitionContext new];
+    closeCoord.completion(staleCtx);
+    HARNESS_CHECK(SGPlayerTransitionEnds() == 0 && ended == 2);
+
+    // 3. Cancelled animated close restores open state so a following non-animated close notifies ended.
+    FixtureTransitionCoordinator *cancelCoord = [FixtureTransitionCoordinator new];
+    cancelCoord.transitionDuration = 0.3;
+    vc.fixtureCoordinator = cancelCoord;
+    announceTransition(vc, YES, NO, @"closes");
+    HARNESS_CHECK(SGPlayerTransitionEnds() > 0 && started == 2 && ended == 2);
+    FixtureTransitionContext *cancelledCtx = [FixtureTransitionContext new];
+    cancelledCtx.cancelled = YES;
+    cancelCoord.completion(cancelledCtx);
+    HARNESS_CHECK(SGPlayerTransitionEnds() == 0 && ended == 3);
+    vc.fixtureCoordinator = nil;
+    announceTransition(vc, NO, NO, @"closes");
+    HARNESS_CHECK(SGPlayerTransitionEnds() == 0 && ended == 4);
+
+    [NSNotificationCenter.defaultCenter removeObserver:startToken];
+    [NSNotificationCenter.defaultCenter removeObserver:endToken];
+    puts("motion lifecycle: PlayerEvents transition producer passed");
+}
 
 #pragma mark - the scenarios
 
@@ -536,6 +611,7 @@ int main(void) { @autoreleasepool {
     fieldThroughDrag();
     noClipWalkedAgain();
     fieldUnderStandIns();
+    transitionProducer();
     puts("motion lifecycle: all checks passed");
     return 0;
 } }

@@ -8,7 +8,8 @@
 __asm__(".linker_option \"-framework\", \"Network\"");
 
 typedef struct {
-    BOOL satisfied;
+    BOOL known;
+    nw_path_status_t status;
     BOOL constrained;
     BOOL expensive;
 } SGOptionalNetwork;
@@ -25,13 +26,14 @@ static SGOptionalNetwork networkNow(void) {
         nw_path_monitor_set_queue(sg_monitor, dispatch_queue_create("spotifyglass.optional-work.network", DISPATCH_QUEUE_SERIAL));
         nw_path_monitor_set_update_handler(sg_monitor, ^(nw_path_t path) {
             SGOptionalNetwork network = {
-                nw_path_get_status(path) == nw_path_status_satisfied,
+                YES,
+                nw_path_get_status(path),
                 nw_path_is_constrained(path),
                 nw_path_is_expensive(path),
             };
             os_unfair_lock_lock(&sg_networkLock);
-            BOOL changed = network.satisfied != sg_network.satisfied || network.constrained != sg_network.constrained ||
-                network.expensive != sg_network.expensive;
+            BOOL changed = !sg_network.known || network.status != sg_network.status ||
+                network.constrained != sg_network.constrained || network.expensive != sg_network.expensive;
             sg_network = network;
             os_unfair_lock_unlock(&sg_networkLock);
             if (changed) [NSNotificationCenter.defaultCenter postNotificationName:SGOptionalWorkPathChanged object:nil];
@@ -42,6 +44,11 @@ static SGOptionalNetwork networkNow(void) {
     SGOptionalNetwork network = sg_network;
     os_unfair_lock_unlock(&sg_networkLock);
     return network;
+}
+
+BOOL SGOptionalWorkPathKnownUnsatisfied(void) {
+    SGOptionalNetwork network = networkNow();
+    return network.known && network.status == nw_path_status_unsatisfied;
 }
 
 SGOptionalWorkReason SGOptionalWorkReasonForInputs(BOOL lowPower, NSProcessInfoThermalState thermal,
@@ -60,7 +67,8 @@ BOOL SGOptionalWorkMayRun(BOOL allowsExpensive) {
     SGOptionalNetwork network = networkNow();
     NSProcessInfo *process = NSProcessInfo.processInfo;
     SGOptionalWorkReason reason = SGOptionalWorkReasonForInputs(process.lowPowerModeEnabled, process.thermalState,
-                                                               network.satisfied, network.constrained, network.expensive,
+                                                               network.status == nw_path_status_satisfied,
+                                                               network.constrained, network.expensive,
                                                                allowsExpensive);
     if (reason == SGOptionalWorkAllowed) return YES;
     NSString *message;

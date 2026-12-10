@@ -144,8 +144,11 @@ static void exerciseRing(NSString *directory, int rate) {
     };
     HARNESS_CHECK(runAnchor(admit(), sourceEpoch));
     await(arrived);
-    HARNESS_CHECK(parkDelay > 0 && parkDelay <= NSEC_PER_SEC/2);
     uint64_t end = sg_ringEnd, start = sg_ringStart;
+    uint64_t reading = MAX(atomic_load(&sg_readAt), start);
+    uint64_t expectedPark = (uint64_t)(((end - reading - kRing/2) / (double)rate) * NSEC_PER_SEC);
+    HARNESS_CHECK(llabs((int64_t)parkDelay - (int64_t)expectedPark) < NSEC_PER_SEC/1000);
+    HARNESS_CHECK(parkDelay > (rate == 44100 ? 5*NSEC_PER_SEC : 2*NSEC_PER_SEC));
     HARNESS_CHECK(end - start <= kRing - kChunk && end - start >= kRing - 2*kChunk);
     dispatch_semaphore_t owner = dispatch_semaphore_create(0), release = dispatch_semaphore_create(0);
     dispatch_async(control(), ^{ dispatch_semaphore_signal(owner); await(release); });
@@ -221,16 +224,17 @@ static void runEngineChecks(NSString *directory) {
     fault = Good;
     exerciseRing(directory, 44100);
     exerciseRing(directory, 96000);
-    for (int mode = 0; mode < 4; ++mode) {
+    for (int mode = 0; mode < 5; ++mode) {
         prepare(directory, 44100);
-        parkMode = mode == 0 ? BeforeWait : mode == 2 ? Clock : Cancel;
+        parkMode = (mode == 0 || mode == 2) ? BeforeWait : Cancel;
         token = admit();
         HARNESS_CHECK(runAnchor(token, sourceEpoch));
         await(arrived);
         if (parkMode == Cancel) await(inWait);
         if (mode == 0) SGLosslessStop(NO);
         else if (mode == 1) { ++sourceEpoch; SGLosslessSourceChanged(); }
-        else if (mode == 2) ++sourceEpoch;
+        else if (mode == 2) { SGPlayerInvalidateSource(); dispatch_sync(invalidationQueue(), ^{}); }
+        else if (mode == 3) SGPlayerInvalidateSource();
         else admit();
         blockAt(sg_capNext, NO, NO);
         if (parkMode != Cancel) dispatch_semaphore_signal(resume);
@@ -239,7 +243,26 @@ static void runEngineChecks(NSString *directory) {
         });
         HARNESS_CHECK(!SGLosslessPlaying());
         stop();
+        HARNESS_CHECK(atomic_load(&installedObserver) == NULL);
     }
+    // A delayed bare invalidation from an earlier epoch must not retire a newer committed writer.
+    prepare(directory, 44100);
+    parkMode = Cancel;
+    token = admit();
+    HARNESS_CHECK(runAnchor(token, sourceEpoch));
+    await(inWait);
+    SGPlayerSourceInvalidated delayedInvalidation = atomic_load(&installedObserver);
+    HARNESS_CHECK(delayedInvalidation != NULL);
+    atomic_fetch_add(&sourceEpoch, 1);
+    uint64_t newerEpoch = sourceEpoch;
+    uint64_t newerToken = admit();
+    HARNESS_CHECK(runAnchor(newerToken, newerEpoch));
+    await(inWait);
+    delayedInvalidation();
+    HARNESS_CHECK(SGLosslessCurrent(newerToken, newerEpoch) && SGLosslessPlaying());
+    blockAt(sg_capNext, NO, YES);
+    stop();
+    HARNESS_CHECK(atomic_load(&installedObserver) == NULL);
     for (int stale = 0; stale < 2; ++stale) {
         prepare(directory, 44100);
         uint64_t epoch = sourceEpoch;

@@ -5,9 +5,24 @@
 %ctor {
     if (!SGRedesignedUI()) return;
     if (!SGBelowiOS26()) return;
-    Class spotifyBar = NSClassFromString(@"SPNavigationBar");
-    SGRPassView(spotifyBar, ^(UIView *v) { SGRLayoutPageBar((UINavigationBar *)v); });
+    NSMutableSet<Class> *bars = [NSMutableSet set];
+    for (NSString *name in @[@"SPNavigationBar", @"ContainerUI_NavigationBarKit.SPNavigationBar",
+                             @"_TtC28ContainerUI_NavigationBarKit15SPNavigationBar"]) {
+        Class cls = NSClassFromString(name);
+        if (cls) [bars addObject:cls];
+    }
+    for (Class cls in bars)
+        SGRPassView(cls, ^(UIView *v) { SGRLayoutPageBar((UINavigationBar *)v); });
+    void (^layoutBar)(UIView *) = ^(UIView *bar) {
+        for (Class cls in bars) if ([bar isKindOfClass:cls]) {
+            SGRLayoutPageBar((UINavigationBar *)bar);
+            break;
+        }
+    };
     SGRPassView(NSClassFromString(@"_UINavigationBarContentView"), ^(UIView *v) {
-        if ([v.superview isKindOfClass:spotifyBar]) SGRLayoutPageBar((UINavigationBar *)v.superview);
+        layoutBar(v.superview);
+    });
+    SGRPassView(NSClassFromString(@"_UINavigationBarTitleControl"), ^(UIView *v) {
+        layoutBar(v.superview.superview);
     });
 }

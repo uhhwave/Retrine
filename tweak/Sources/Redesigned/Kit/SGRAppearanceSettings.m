@@ -80,10 +80,13 @@ NSArray<SGModSection *> *SGRAppearanceSections(void) {
     NSArray *tints = @[SGL(@"settings.appearance.glass_tint.none", @"None"),
                        SGL(@"settings.appearance.glass_tint.light", @"Light"),
                        SGL(@"settings.appearance.glass_tint.dark", @"Dark")];
+    BOOL systemGlass = SGRedesignAvailable();
+    if (systemGlass) tints = [tints arrayByAddingObject:SGL(@"settings.appearance.glass_tint.accent", @"Accent")];
     SGModRow *tint = SGMenuRow(SGL(@"settings.appearance.glass_tint.title", @"Glass tint"), tints,
         ^NSString *{ return tints[(NSUInteger)SGRStoredGlassTint()]; },
         ^(NSInteger index) { SGSetInt(SGRKeyGlassTint, index); });
-    tint.subtitle = SGL(@"settings.appearance.glass_tint.subtitle", @"Add a light or dark shade to system or Legacy Liquid Glass.");
+    tint.subtitle = systemGlass ? SGL(@"settings.appearance.glass_tint.system_subtitle", @"Tint the glass with a light shade, a dark shade, or 20% of your accent color.")
+                                : SGL(@"settings.appearance.glass_tint.subtitle", @"Add a light or dark shade to system or Legacy Liquid Glass.");
     SGModRow *touch = SGSwitchRow(SGL(@"settings.appearance.glass_touch.title", @"Glass touch response"),
         SGL(@"settings.appearance.glass_touch.subtitle", @"The glass gives under your finger. Its button works either way"), SGRKeyGlassInteractive);
     // Saved mark took Plain checkmark's place: nothing stored keeps that switch's choice (SGRSavedMarkFrom), and a pick
@@ -103,7 +106,7 @@ NSArray<SGModSection *> *SGRAppearanceSections(void) {
     ]);
     NSMutableArray *sections = [NSMutableArray arrayWithObject:accent];
     NSMutableArray *glass = [NSMutableArray array];
-    BOOL choices = SGRedesignAvailable();
+    BOOL choices = systemGlass;
     if (!choices) {
         NSString *title = SGL(@"settings.appearance.legacy_glass.title", @"Legacy Liquid Glass");
         BOOL running = SGRedesignedUI();

@@ -33,8 +33,9 @@ run() {
     grep -q "$expected" "$OUT/run.log" || { echo "FAILED: $*"; exit 1; }
 }
 
+run "PASS floating library" check -harness.below26 YES -spotifyglass.redesign.untested YES -spotifyglass.redesign.library.playingColor YES
+if [ "${1:-}" = playing-colour ]; then exit 0; fi
 run "PASS all off" check
-run "PASS floating library" check -harness.below26 YES -spotifyglass.redesign.untested YES
 run "PASS all off" check wrapped
 run "PASS all compact" check compact late
 run "PASS all compact" check compact

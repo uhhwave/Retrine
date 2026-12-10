@@ -25,6 +25,14 @@ EN = f"<!-- en -->\n**English**\n\n### Fixes\n\n* **player:** Fixed playback{LIN
 OLDER = "\n\n## [1.0.0](https://example.org)\n\n### Fixes\n\n* 이전 변경\n"
 DOC = "# Changelog\n\n" + TITLE + KO
 FULL = DOC + "\n\n" + EN + OLDER
+PR_NUMBER = 148
+PR_HEADER = ":robot: I have created a release *beep* *boop*"
+PR_FOOTER = ("This PR was generated with [Release Please](https://github.com/googleapis/release-please). "
+             "See [documentation](https://github.com/googleapis/release-please#release-please).")
+
+
+def pr_body_with(notes_block, header=PR_HEADER, footer=PR_FOOTER, lead="\n\n", trail="\n"):
+    return "\n".join([header, "---", lead + notes_block + trail, "---", footer])
 
 
 def git(*args):
@@ -57,6 +65,8 @@ class ReleaseNotes(unittest.TestCase):
         git("push", "origin", "HEAD:refs/heads/" + BRANCH)
         self.model_inputs = []
         self.patches = []
+        self.pr_patches = []
+        self.pr_body = pr_body_with(TITLE + KO)
         self.release_body = TITLE + KO
         self.reply = None
         network = patch.object(notes, "urlopen", side_effect=self.http)
@@ -83,8 +93,13 @@ class ReleaseNotes(unittest.TestCase):
             reply = self.reply if self.reply is not None else json.dumps({k: translations[v] for k, v in values.items()})
             data = {"candidates": [{"content": {"parts": [{"thought": True, "text": "private"}, {"text": reply}]}}]}
         elif "/pulls?" in req.full_url:
-            data = [{"head": {"ref": BRANCH, "repo": {"full_name": "oneulddu/Retrine"}},
+            data = [{"number": PR_NUMBER, "body": self.pr_body,
+                     "head": {"ref": BRANCH, "repo": {"full_name": "oneulddu/Retrine"}},
                      "labels": [{"name": "autorelease: pending"}]}]
+        elif req.full_url.endswith(f"/pulls/{PR_NUMBER}") and req.method == "PATCH":
+            data = json.loads(req.data)
+            self.pr_patches.append(data["body"])
+            self.pr_body = data["body"]
         elif req.full_url.endswith("/releases/tags/" + TAG):
             if self.release_body is None:
                 raise HTTPError(req.full_url, 404, "Not found", {}, None)
@@ -106,6 +121,7 @@ class ReleaseNotes(unittest.TestCase):
         text = self.remote_git("show", BRANCH + ":CHANGELOG.md") + "\n"
         self.assertEqual(text, FULL)
         self.assertEqual(self.model_inputs, [["재생 수정", "로딩 개선"]])
+        self.assertEqual(self.pr_patches, [pr_body_with(TITLE + KO + "\n\n" + EN)])
         self.file.write_text(text, encoding="utf-8")
         header = subprocess.check_output([SCRIPTS / "whats-new.sh", VERSION, self.file], text=True)
         compiled = "".join(json.loads(line.strip()) for line in header.splitlines() if line.startswith('    "'))
@@ -120,16 +136,104 @@ class ReleaseNotes(unittest.TestCase):
         self.assertEqual(self.remote_git("rev-parse", BRANCH), git("rev-parse", "HEAD"))
         self.assertEqual(self.file.stat().st_mtime_ns, mtime)
 
+    def test_complete_changelog_still_syncs_out_of_sync_pr_body_without_commit_or_gemini(self):
+        self.seed(FULL)
+        git("push", "origin", "HEAD:refs/heads/" + BRANCH)
+        tip = git("rev-parse", "HEAD")
+        del os.environ["GEMINI_API_KEY"]
+        notes.main("snapshot")
+        notes.main("pr")
+        self.assertEqual(self.model_inputs, [])
+        self.assertEqual(self.remote_git("rev-parse", BRANCH), tip)
+        self.assertEqual(self.pr_patches, [pr_body_with(TITLE + KO + "\n\n" + EN)])
+
+    def test_pr_body_patch_skipped_when_already_in_sync(self):
+        self.seed(FULL)
+        git("push", "origin", "HEAD:refs/heads/" + BRANCH)
+        tip = git("rev-parse", "HEAD")
+        synced = pr_body_with(TITLE + KO + "\n\n" + EN)
+        extra_blank = pr_body_with(TITLE + KO + "\n\n" + EN, trail="\n\n")
+        extra_comment_blanks = pr_body_with(TITLE + KO + "\n\n" + EN, trail="\n\n<!-- rp-trail-meta -->\n\n")
+        del os.environ["GEMINI_API_KEY"]
+        for name, body in (
+            ("lf", synced),
+            ("crlf", synced.replace("\n", "\r\n")),
+            ("extra_trailing_blank_lines", extra_blank),
+            ("trailing_comment_with_extra_blanks", extra_comment_blanks),
+        ):
+            with self.subTest(case=name):
+                self.pr_body = body
+                self.pr_patches.clear()
+                notes.main("snapshot")
+                notes.main("pr")
+                self.assertEqual(self.model_inputs, [])
+                self.assertEqual(self.remote_git("rev-parse", BRANCH), tip)
+                self.assertEqual(self.pr_patches, [])
+
+    def test_pr_body_preserves_framing_extra_and_metadata_comments(self):
+        self.seed(FULL)
+        git("push", "origin", "HEAD:refs/heads/" + BRANCH)
+        header = "<!-- rp-header-meta -->\n" + PR_HEADER
+        footer = "\nExtra note\n\n" + PR_FOOTER + "\n<!-- rp-footer-meta -->"
+        trail = "\n\n<!--\nrp-trail-meta\n-->\n\n"
+        self.pr_body = pr_body_with(TITLE + KO, header=header, footer=footer, trail=trail)
+        expected = pr_body_with(TITLE + KO + "\n\n" + EN, header=header, footer=footer, trail=trail)
+        notes.main("snapshot")
+        notes.main("pr")
+        self.assertEqual(self.pr_patches, [expected])
+        # Verify Release Please v5 extractSingleRelease compatibility: heading is first after trimming middle.
+        lines = expected.split("\n")
+        middle = "\n".join(lines[lines.index("---") + 1:len(lines) - 1 - lines[::-1].index("---")]).strip()
+        self.assertTrue(middle.startswith(TITLE))
+        # Second pass is a strict no-op even with metadata comments and extra trailing blank lines.
+        self.pr_patches.clear()
+        notes.main("pr")
+        self.assertEqual(self.pr_patches, [])
+
+    def test_unexpected_pr_body_formats_fail_without_translating_committing_or_patching(self):
+        other_title = f"## [9.9.9](https://example.org/compare/v9.9.9) (2026-12-08)"
+        cases = {
+            "none": None,
+            "empty": "",
+            "no_dividers": TITLE + KO,
+            "single_divider": PR_HEADER + "\n---\n\n\n" + TITLE + KO,
+            "three_dividers": pr_body_with(TITLE + KO, footer="---\n" + PR_FOOTER),
+            "overflow": "This release is too large to preview in the pull request body. View the full release notes here: https://example.org/blob/b/release-notes.md",
+            "multi_component_details": pr_body_with(f"<details><summary>retrine: {VERSION}</summary>\n\n{TITLE + KO}\n</details>"),
+            "version_mismatch": pr_body_with(other_title + KO),
+            "duplicate_headings": pr_body_with(TITLE + KO + "\n\n" + other_title + KO),
+            "embedded_foreign_comment": pr_body_with(TITLE + KO + "\n<!-- rp-inner -->\n* 추가"),
+            "non_changelog_prose": pr_body_with(TITLE + "\n\nCustom manual release description"),
+            "leading_metadata_comment": pr_body_with(TITLE + KO, lead="\n<!-- rp-lead-meta -->\n\n"),
+            "leading_en_marker": pr_body_with(TITLE + KO, lead="\n<!-- en -->\n\n"),
+            "malformed_english_without_title": pr_body_with(TITLE + KO + "\n\n<!-- en -->\nManual English prose"),
+            "malformed_english_with_manual_prose": pr_body_with(TITLE + KO + "\n\n<!-- en -->\n**English**\n\nManual English prose"),
+        }
+        notes.main("snapshot")
+        for name, bad_body in cases.items():
+            with self.subTest(case=name):
+                self.pr_body = bad_body
+                self.model_inputs.clear()
+                self.pr_patches.clear()
+                with self.assertRaises(ValueError):
+                    notes.main("pr")
+                self.assertEqual(self.model_inputs, [])
+                self.assertEqual(self.remote_git("rev-parse", BRANCH), self.tip)
+                self.assertEqual(self.pr_patches, [])
+
     def test_force_push_only_translates_new_descriptions(self):
         notes.main("snapshot")
         notes.main("pr")
         notes.main("snapshot")
         self.seed(DOC + "\n* 추가" + OLDER)
         git("push", "--force", "origin", "HEAD:refs/heads/" + BRANCH)
+        self.pr_body = pr_body_with(TITLE + KO + "\n* 추가")
         self.model_inputs.clear()
+        self.pr_patches.clear()
         notes.main("pr")
         self.assertEqual(self.model_inputs, [["추가"]])
         self.assertIn(EN + "\n* Added" + OLDER.rstrip(), self.remote_git("show", BRANCH + ":CHANGELOG.md"))
+        self.assertEqual(self.pr_patches, [pr_body_with(TITLE + KO + "\n* 추가\n\n" + EN + "\n* Added")])
 
     def test_bad_model_output_leaves_pr_unchanged(self):
         for reply in ('{"0":"Fixed"}', '{"0":"Fixed","1":""}', 'not JSON', '{"0":"a","0":"b","1":"c"}'):

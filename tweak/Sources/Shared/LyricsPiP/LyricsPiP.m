@@ -21,8 +21,11 @@
 #import <CoreVideo/CoreVideo.h>
 #import <CoreText/CoreText.h>
 #import <math.h>
+#import <stdatomic.h>
 
 NSNotificationName const SGLyricsPiPDidChangeNotification = @"spotifyglass.lyrics.pip.didChange";
+static const double kPiPClockDriftSeconds = 0.05;
+static const double kPiPClockDriftEpsilonSeconds = 1e-9; // absorbs IEEE-754 rounding at 50 ms
 static BOOL sg_enabled;
 static void *kPossibleContext = &kPossibleContext;
 
@@ -43,6 +46,7 @@ static void *kPossibleContext = &kPossibleContext;
     SGLyricsBackgroundStyle _backdrop;
     NSArray *_backdropIdentity, *_styleIdentity, *_stylePreferences;
     NSString *_fontIdentifier;
+    atomic_bool _defaultsPending;
 }
 @property (nonatomic, strong) SGLyricsPiPHost *host;
 @property (nonatomic, strong) AVPictureInPictureController *pip;
@@ -59,6 +63,9 @@ static void *kPossibleContext = &kPossibleContext;
 @property (nonatomic, strong) NSArray<SGKaraokeLine *> *sourceLines, *preparedLines, *pendingLines;
 @property (nonatomic) BOOL linesDirty;
 @property (nonatomic, copy) NSArray *linePreferences;
+@property (nonatomic, copy) NSArray<NSString *> *armedMetadata;
+@property (nonatomic) NSInteger armedDelayMs, armedStartMs, armedBoundaryMs;
+@property (nonatomic) BOOL armedLoadFailed, reportOnly;
 @property (nonatomic, copy) void (^seekCompletion)(void);
 @property (nonatomic, copy) NSString *seekTrack;
 @property (nonatomic) NSInteger seekTarget;
@@ -106,6 +113,8 @@ void SGLyricsPiPToggle(UIView *from) {
     [sg_engine toggleFrom:from];
 }
 
+extern NSNotificationName const SGKaraokeLookupReadyNotification;
+
 @implementation SGLyricsPiPEngine
 
 - (instancetype)init {
@@ -117,6 +126,7 @@ void SGLyricsPiPToggle(UIView *from) {
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     // No queued notification observer: a posting Spotify thread must never wait for main.
     [center addObserver:self selector:@selector(lyricsChanged:) name:SGKaraokeLinesKeptNotification object:nil];
+    [center addObserver:self selector:@selector(lyricsChanged:) name:SGKaraokeLookupReadyNotification object:nil];
     [center addObserver:self selector:@selector(lyricsChanged:) name:SGLyricsOffsetsDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(lyricsChanged:) name:SGLyricsDidReloadNotification object:nil];
     for (NSString *name in @[SGLyricsTranslationSavedNotification, SGLyricsTranslationsDidChangeNotification,
@@ -165,6 +175,11 @@ void SGLyricsPiPToggle(UIView *from) {
     _attempt++;
     _generation++;
     _refreshPending = NO;
+    _reportOnly = NO;
+    _armedMetadata = nil;
+    _armedStartMs = NSIntegerMin;
+    _armedBoundaryMs = NSIntegerMax;
+    _armedLoadFailed = NO;
     [self cancelFrame];
     _starting = NO;
     _startRequested = NO;
@@ -339,6 +354,24 @@ static NSArray *stylePreferences(void) {
 
 - (void)backgroundChanged:(NSNotification *)note {
     if ([note.name isEqual:SGAlbumCoverChanged] && [note.userInfo[SGAlbumCoverChangeKindKey] isEqual:SGAlbumCoverChangeKeys]) return;
+    if ([note.name isEqual:NSUserDefaultsDidChangeNotification]) {
+        if (atomic_exchange(&_defaultsPending, true)) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            atomic_store(&self->_defaultsPending, false);
+            if (!self.active && !self.starting) return;
+            BOOL styleChanged = ![self->_stylePreferences isEqual:stylePreferences()];
+            if (styleChanged) self.style = nil;
+            BOOL linesChanged = ![self.linePreferences isEqual:[self currentLinePreferences]];
+            if (linesChanged) {
+                self.linesDirty = YES;
+                self.pendingLines = nil;
+            }
+            BOOL delayChanged = SGKaraokeDelayMs() != self.armedDelayMs;
+            if (!styleChanged && !linesChanged && !delayChanged) return;
+            [self scheduleRefresh];
+        });
+        return;
+    }
     // Settings and late artwork must update a paused frame without a polling render timer.
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!self.active && !self.starting) return;
@@ -352,12 +385,6 @@ static NSArray *stylePreferences(void) {
                 [self.style.font isEqual:(SGFontLibraryRegisteredFamily(identifier) ?: @"system")]) return;
             self.shownStyle = nil;
             self.style = nil;
-        } else if ([note.name isEqual:NSUserDefaultsDidChangeNotification] && ![self->_stylePreferences isEqual:stylePreferences()])
-            self.style = nil;
-        if ([note.name isEqual:NSUserDefaultsDidChangeNotification] &&
-            ![self.linePreferences isEqual:[self currentLinePreferences]]) {
-            self.linesDirty = YES;
-            self.pendingLines = nil;
         }
         [self scheduleRefresh];
     });
@@ -370,24 +397,82 @@ static NSArray *stylePreferences(void) {
 }
 
 - (void)playerStateDidChange:(SPTPlayerState *)state { [self scheduleRefresh]; }
-- (void)playerStateDidReport:(SPTPlayerState *)state { [self scheduleRefresh]; }
+- (void)playerStateDidReport:(SPTPlayerState *)state { [self scheduleReportRefresh]; }
 
-- (void)scheduleRefresh {
-    if ((!_active && !_starting) || _refreshPending) return;
+- (NSArray<NSString *> *)metadataSnapshotForTrack:(NSString *)artworkTrack {
+    SGShownTrack *metadata = SGShownTrackNow();
+    BOOL current = metadata.current && [metadata.uri isEqual:artworkTrack];
+    return @[current ? metadata.title ?: @"" : @"",
+             current ? metadata.artist ?: @"" : @"",
+             current ? metadata.artworkURL.absoluteString ?: @"" : @"",
+             current ? metadata.albumURI ?: @"" : @""];
+}
+
+- (BOOL)reportUnchanged {
+    if ((!_active && !_starting) || _seekCompletion || !_shown || !_style || _pendingLines || _linesDirty ||
+        _waitingLayer || _poolObserver || !_timebase) return NO;
+    if (self.displayLayer.status == AVQueuedSampleBufferRenderingStatusFailed) return NO;
+    NSString *track = SGKaraokePlayingTrack();
+    SPTPlayerState *state = [(id<SPTPlayer>)SGKaraokePlayer() state];
+    NSString *artworkTrack = SGURIString(state.track.URI);
+    if ((_track || track) && ![_track isEqualToString:track]) return NO;
+    if ((_artworkTrack || artworkTrack) && ![_artworkTrack isEqualToString:artworkTrack]) return NO;
+    NSArray<SGKaraokeLine *> *lines = track.length ? SGKaraokeLinesForTrack(track) : nil;
+    if (lines != _sourceLines) return NO;
+    if (!lines.count && SGLyricsLoadFailed(track) != _armedLoadFailed) return NO;
+    if (![_armedMetadata isEqualToArray:[self metadataSnapshotForTrack:artworkTrack]]) return NO;
+    BOOL playing = state && state.isPlaying && !state.isPaused && !state.isLoading;
+    double duration = isfinite(state.duration) && state.duration > 0 ? state.duration : 0;
+    double speed = isfinite(state.playbackSpeed) && state.playbackSpeed > 0 ? state.playbackSpeed : 1;
+    if (playing != _playing || duration != _duration || speed != _speed) return NO;
+    NSInteger delayMs = SGKaraokeDelayMs();
+    if (delayMs != _armedDelayMs) return NO;
+    NSInteger positionMs = SGKaraokePositionMs();
+    double position = MAX(0, positionMs) / 1000.0;
+    if (!playing) return position == _position;
+    double clock = CMTimeGetSeconds(CMTimebaseGetTime(_timebase));
+    if (!isfinite(clock) || fabs(clock - position) > kPiPClockDriftSeconds + kPiPClockDriftEpsilonSeconds) return NO;
+    NSInteger lyricsMs = positionMs - delayMs;
+    if (lyricsMs < _armedStartMs) return NO;
+    if (_armedBoundaryMs != NSIntegerMax) {
+        if (lyricsMs >= _armedBoundaryMs) return NO;
+        if (_active && (!_timer || !_timer.valid || clock * 1000.0 - delayMs >= _armedBoundaryMs)) return NO;
+    }
+    return YES;
+}
+
+- (void)enqueueScheduledRefresh {
     _refreshPending = YES;
     NSUInteger generation = _generation;
     // Karaoke's observer may run after ours; read its track/clock after all observers have seen the report.
     dispatch_async(dispatch_get_main_queue(), ^{
         if (generation == self.generation && self.refreshPending) {
+            BOOL reportOnly = self.reportOnly;
             self.refreshPending = NO;
+            self.reportOnly = NO;
+            if (reportOnly && [self reportUnchanged]) return;
             [self refresh];
         }
     });
 }
 
+- (void)scheduleRefresh {
+    if (!_active && !_starting) return;
+    _reportOnly = NO;
+    if (_refreshPending) return;
+    [self enqueueScheduledRefresh];
+}
+
+- (void)scheduleReportRefresh {
+    if ((!_active && !_starting) || _refreshPending) return;
+    _reportOnly = YES;
+    [self enqueueScheduledRefresh];
+}
+
 - (void)resetFrames {
     _generation++;
     _refreshPending = NO;
+    _reportOnly = NO;
     [self cancelFrame];
     _shown = nil;
     [self.displayLayer flushAndRemoveImage];
@@ -506,35 +591,41 @@ static NSArray *stylePreferences(void) {
     BOOL showPronunciation = SGFlag(@"spotifyglass.redesign.lyricsPronunciation", NO);
     lines = _preparedLines;
     NSString *current = nil, *next = nil;
-    NSInteger lyricsMs = positionMs - SGKaraokeDelayMs();
+    NSInteger delayMs = SGKaraokeDelayMs();
+    NSInteger lyricsMs = positionMs - delayMs;
     SGKaraokeLine *selected;
-    NSInteger boundary;
-    SGLyricsPiPTextKind kind = SGLyricsPiPTextFor(lines, lyricsMs, &current, &next, &selected, &boundary);
+    NSInteger startBoundary, boundary;
+    SGLyricsPiPTextKind kind = SGLyricsPiPTextFor(lines, lyricsMs, &current, &next, &selected, &startBoundary, &boundary);
+    _armedDelayMs = delayMs;
+    _armedStartMs = startBoundary;
+    _armedBoundaryMs = boundary;
     if (_active && _playing && !_seekCompletion && boundary != NSIntegerMax) {
         __weak SGLyricsPiPEngine *weakSelf = self;
         _timer = [NSTimer timerWithTimeInterval:(boundary - lyricsMs) / (1000.0 * _speed) repeats:NO
             block:^(NSTimer *timer) { [weakSelf scheduleRefresh]; }];
         [NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];
     }
+    BOOL loadFailed = NO;
     if (kind == SGLyricsPiPTextNoLyrics) {
-        BOOL failed = SGLyricsLoadFailed(track);
-        current = failed ? SGL(@"settings.lyrics.load_failed", @"Couldn't load lyrics · Retry")
+        loadFailed = SGLyricsLoadFailed(track);
+        current = loadFailed ? SGL(@"settings.lyrics.load_failed", @"Couldn't load lyrics · Retry")
             : SGL(@"settings.lyrics.pip.no_lyrics", @"No lyrics available");
-        if (failed) next = SGL(@"settings.lyrics.pip.open_retry", @"Open Spotify to retry");
+        if (loadFailed) next = SGL(@"settings.lyrics.pip.open_retry", @"Open Spotify to retry");
     } else if (kind == SGLyricsPiPTextInstrumental) {
         current = SGL(@"settings.lyrics.pip.instrumental", @"Instrumental");
     } else if (kind == SGLyricsPiPTextUntimed) {
         next = SGL(@"settings.lyrics.pip.untimed", @"These lyrics are not synced");
     }
+    _armedLoadFailed = loadFailed;
     NSString *credit = track.length ? SGLyricsCreditFor(track) : nil;
     // Always credit every provider, a stronger rule than SGLyricsCreditRequired: full Spicy
     // maker/uploader attribution even with Show source off. Linked again on return from PiP.
-    SGShownTrack *metadata = SGShownTrackNow();
-    BOOL currentMetadata = metadata.current && [metadata.uri isEqual:artworkTrack];
+    NSArray<NSString *> *meta = [self metadataSnapshotForTrack:artworkTrack];
+    _armedMetadata = meta;
     NSArray<NSString *> *content = @[current ?: @"", next ?: @"", credit ?: @"",
         showPronunciation ? SGKaraokeLineText(selected.pronunciation) ?: @"" : @"",
         showTranslation ? SGLyricsShownTranslationFor(selected.translation, current) ?: @"" : @"",
-        currentMetadata ? metadata.title ?: @"" : @"", currentMetadata ? metadata.artist ?: @"" : @""];
+        meta[0], meta[1]];
     if (_background.image && (![_shown isEqualToArray:content] || _shownBackgroundRevision != _background.revision ||
         ![_shownStyle isEqual:_styleIdentity])) {
         _pendingFrame = content;

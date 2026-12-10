@@ -712,7 +712,10 @@ static UIMenuElement *withoutIcon(UIMenuElement *item) {
         for (UIAction *action in group.children) {
             NSString *slot = [action.identifier isEqual:@"18"] ? @"save" : [action.identifier isEqual:@"7"] ? @"hide" : nil;
             if (slot && (_groups || (!_failed && !_rowsExhausted))) {
-                if (!(action.attributes & UIMenuElementAttributesDisabled)) slots[slot] = custom ? action : nil;
+                if (!(action.attributes & UIMenuElementAttributesDisabled)) {
+                    if (custom && SGRShowMenuIcons() && !action.image) action.image = ((UIAction *)slots[slot]).image;
+                    slots[slot] = custom ? action : nil;
+                }
                 if (custom) continue;
             }
             [kept addObject:action];

@@ -146,7 +146,6 @@ static void runChecks(void) {
         [late removeFromSuperview];
         EXPECT_INSET(latePage, 100, "late bar removed");
         EXPECT_WALKS(1, "late bar removal");
-        NSUInteger queriesAfterDiscovery = countQueries;
 
         // A bar attached mid-page, beside the one remembered, is measured by the next layout.
         UIView *playing = addBar(bars, kNowPlaying, CGRectMake(0, 640, 400, 60));
@@ -221,9 +220,9 @@ static void runChecks(void) {
         // A table in no window insets nothing.
         [next removeFromSuperview];
         EXPECT_INSET(next, 0, "no window");
-        HARNESS_CHECK(countQueries == queriesAfterDiscovery);
-        if (classScans || nameLookups)
-            HARNESS_FAIL(@"objc_copyClassList: %lu, class_getName: %lu (expected zero)", (unsigned long)classScans, (unsigned long)nameLookups);
+        if (classScans || nameLookups || countQueries)
+            HARNESS_FAIL(@"objc_copyClassList: %lu, class_getName: %lu, objc_getClassList: %lu (expected zero)",
+                         (unsigned long)classScans, (unsigned long)nameLookups, (unsigned long)countQueries);
     }
     TransitionPresenter *top = (id)SGTopController();
     SGPresentInformation(top, @"Information", @"Details");

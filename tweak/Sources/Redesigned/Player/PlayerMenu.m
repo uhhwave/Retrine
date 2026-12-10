@@ -41,6 +41,23 @@
 
 static __weak UIView *sg_moreButton;
 static __weak UIView *sg_spotifyMore;  // Spotify's own ⋯ in the header, whose action brings its sheet up
+static UIControl *(^sg_chaptersLive)(void);
+static BOOL (^sg_chaptersFire)(void);
+
+BOOL SGRPlayerMenuAvailableIn(UIWindow *window) {
+    UIView *more = sg_moreButton;
+    if (!window || !more || more.window != window || CGRectIsEmpty(more.bounds)) return NO;
+    for (UIView *v = more; v; v = v.superview) {
+        if (v.hidden || v.alpha <= 0.01) return NO;
+        if (v == window) break;
+    }
+    return YES;
+}
+
+void SGRPlayerMenuSetChaptersProvider(UIControl *(^live)(void), BOOL (^fire)(void)) {
+    sg_chaptersLive = [live copy];
+    sg_chaptersFire = [fire copy];
+}
 // The title row's buttons the ⋯ took the place of: the add button (a UIButton) and the X (an Encore button, a UIControl).
 static char kAddKey, kBanKey;
 static UIControl *rowControl(UIView *row, NSString *identifier, const void *key) {
@@ -332,6 +349,19 @@ static NSArray<UIMenuElement *> *titleRowItems(UIButton *button) {
     }
     if (ban && shownBySpotify(ban, row) && ban.accessibilityLabel.length)
         [items addObject:titleRowAction(ban, ban.accessibilityLabel, @"xmark.circle", @"hide")];
+    UIControl *chapters = sg_chaptersLive ? sg_chaptersLive() : nil;
+    NSString *actionURI = chapters ? [SGURIString(SGPlayerState().track.URI) copy] : nil;
+    if (chapters && actionURI.length) {
+        NSString *title = chapters.accessibilityLabel.length ? chapters.accessibilityLabel
+            : ([chapters isKindOfClass:UIButton.class] && ((UIButton *)chapters).currentTitle.length ? ((UIButton *)chapters).currentTitle
+            : SGL(@"menu.chapters", @"Chapters"));
+        UIAction *action = [UIAction actionWithTitle:title image:[UIImage systemImageNamed:@"list.bullet"] identifier:@"chapters"
+                                             handler:^(UIAction *picked) {
+                                                 if (![actionURI isEqualToString:SGURIString(SGPlayerState().track.URI)]) return;
+                                                 if (sg_chaptersFire) sg_chaptersFire();
+                                             }];
+        [items addObject:action];
+    }
     return items;
 }
 
@@ -376,7 +406,8 @@ void SGRPlayerMenuInTitleRow(UIView *title) {
     UIControl *ban = rowControl(row, @"feedback_headunit_right_ban_button_accessibility_identifier", &kBanKey);
     UIButton *more = SGRSystemMenuButtonIn(row, sg_spotifyMore, sg_leadItems, sg_playerItems, sg_kind);
     if (!more) return;
-    if (sg_moreButton != more) {
+    BOOL created = (sg_moreButton != more);
+    if (created) {
         sg_moreButton = more;
         UIImageSymbolConfiguration *size = [UIImageSymbolConfiguration configurationWithPointSize:kMoreGlyphSize weight:UIImageSymbolWeightSemibold];
         [more setImage:[UIImage systemImageNamed:@"ellipsis" withConfiguration:size] forState:UIControlStateNormal];
@@ -400,5 +431,9 @@ void SGRPlayerMenuInTitleRow(UIView *title) {
     }
     BOOL rtl = row.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
     more.imageView.transform = CGAffineTransformMakeTranslation(rtl ? kMoreTowardTitle : -kMoreTowardTitle, 0);
-    if (!CGRectEqualToRect(more.frame, frame)) more.frame = frame;
+    BOOL moved = !CGRectEqualToRect(more.frame, frame);
+    if (moved) more.frame = frame;
+    if (created || moved) {
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerTitleMenuDidUpdateNotification object:row];
+    }
 }

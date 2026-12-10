@@ -7,7 +7,7 @@
     if (!SGRedesignedUI()) return;
     if (!SGBelowiOS26()) return;
     SGRPassView(NSClassFromString(@"Profile_CommonImpl.ProfileView"), ^(UIView *page) {
-        static char headerKey, moreKey, trailingKey, pinnedKey;
+        static char headerKey, moreKey, trailingKey, pinnedKey, backKey;
         UIView *header = SGRFindByIdentifier(page, @"Components.UI.ProfileHeader", &headerKey);
         if (!page.window || !header) return;
         UIView *more = SGRFindByIdentifier(header, @"Components.UI.ContextMenuButton*", &moreKey);
@@ -16,6 +16,7 @@
             SGRBlankView(more);
             SGRBlankView(trailing);
         }
-        SGRGlassIdentifiedControls(header, @[@"Components.Header.UI.BackButton", @"Components.UI.ShareButton"]);
+        SGRGlassBackButton(SGRFindByIdentifier(header, @"Components.Header.UI.BackButton", &backKey));
+        SGRGlassIdentifiedControls(header, @[@"Components.UI.ShareButton"]);
     });
 }

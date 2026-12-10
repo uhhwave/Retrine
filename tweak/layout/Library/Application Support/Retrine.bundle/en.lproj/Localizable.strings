@@ -46,6 +46,8 @@
 
 "dj.unavailable" = "Next DJ Set unavailable";
 
+"menu.chapters" = "Chapters";
+
 "menu.default" = "Default";
 
 "menu.dropdown.back" = "Back";
@@ -139,6 +141,8 @@
 "player.speed_pitch.title" = "Speed and pitch";
 "player.speed_pitch.unavailable" = "Unavailable";
 "player.speed_pitch.unavailable_here" = "Unavailable here";
+
+"player.video_switch.audio" = "Switch to audio";
 
 "player.volume" = "Volume";
 
@@ -282,10 +286,12 @@
 "settings.appearance.glass_material.regular" = "Regular";
 "settings.appearance.glass_material.subtitle" = "Clear shows more through the buttons. Applies to system and Legacy Liquid Glass.";
 "settings.appearance.glass_material.title" = "Glass material";
+"settings.appearance.glass_tint.accent" = "Accent";
 "settings.appearance.glass_tint.dark" = "Dark";
 "settings.appearance.glass_tint.light" = "Light";
 "settings.appearance.glass_tint.none" = "None";
 "settings.appearance.glass_tint.subtitle" = "Add a light or dark shade to system or Legacy Liquid Glass.";
+"settings.appearance.glass_tint.system_subtitle" = "Tint the glass with a light shade, a dark shade, or 20% of your accent color.";
 "settings.appearance.glass_tint.title" = "Glass tint";
 "settings.appearance.glass_touch.subtitle" = "The glass gives under your finger. Its button works either way";
 "settings.appearance.glass_touch.title" = "Glass touch response";
@@ -371,11 +377,13 @@
 "settings.artist.logo.files" = "Choose from Files";
 "settings.artist.logo.image_error" = "Couldn’t open this image. Try again or choose another image.";
 "settings.artist.logo.loading" = "Loading image…";
+"settings.artist.logo.no_subject" = "Couldn’t isolate a subject. Keeping the original logo.";
 "settings.artist.logo.offset" = "Vertical offset";
 "settings.artist.logo.original" = "Original";
 "settings.artist.logo.percent" = "%.0f percent";
 "settings.artist.logo.photos" = "Choose from Photos";
 "settings.artist.logo.points" = "%.1f points";
+"settings.artist.logo.remove_background" = "Remove background";
 "settings.artist.logo.scale" = "Scale";
 "settings.artist.logo.stale" = "The saved choice has changed. Close this sheet and choose again.";
 "settings.artist.logo.tint" = "Tint";
@@ -554,6 +562,8 @@
 "settings.audioeffects.liveprog.title" = "Liveprog";
 "settings.audioeffects.maximumgain.title" = "Maximum gain";
 "settings.audioeffects.optimization.title" = "Optimization";
+"settings.audioeffects.output.factory" = "Factory";
+"settings.audioeffects.output.yours" = "Your presets";
 "settings.audioeffects.outputcontrol.subtitle" = "Gain and limiter, always on";
 "settings.audioeffects.outputcontrol.title" = "Output control";
 "settings.audioeffects.postgain.title" = "Post gain";
@@ -967,6 +977,8 @@
 "settings.home.look.title" = "Home look";
 "settings.home.on_home.header" = "On Home";
 "settings.home.pill.devices" = "Devices";
+"settings.home.playing_color.subtitle" = "Use the current song's cover color behind the Home title";
+"settings.home.playing_color.title" = "Playing song's color";
 "settings.home.playlists.row.title" = "Playlists";
 "settings.home.podcasts.subtitle" = "The Podcasts and Audiobooks chips in Home's filter menu";
 "settings.home.podcasts.title" = "Podcasts and audiobooks";
@@ -1206,6 +1218,8 @@
 "settings.library.menu.hint" = "Sorts the library, changes its view or clears its filter";
 "settings.library.menu.list" = "List";
 "settings.library.menu.sort" = "Sort";
+"settings.library.playing_color.subtitle" = "Use the current song's cover color behind the Library header";
+"settings.library.playing_color.title" = "Playing song's color";
 "settings.library.preview.a11y" = "Preview of Your Library";
 "settings.library.preview.chips" = "Filter chips";
 "settings.library.preview.menu" = "Sort and view menu";
@@ -1616,6 +1630,7 @@
 "settings.lyricslook.title" = "Tune look";
 "settings.lyricslook.wave.title" = "Wave";
 
+"settings.lyricssources.alsong.subtitle" = "Line timing, may include pronunciation and Korean translation";
 "settings.lyricssources.binilyrics.subtitle" = "Apple Music word timing";
 "settings.lyricssources.bugs.subtitle" = "Line timing, Korean catalog";
 "settings.lyricssources.deezer.action.cancel" = "Cancel";
@@ -1742,7 +1757,7 @@
 "settings.lyricstools.menu.translation.show" = "Show Translation";
 "settings.lyricstools.notes.failed" = "No Notes";
 "settings.lyricstools.player.search" = "Search Lyrics";
-"settings.lyricstools.player.search.none" = "None found yet, from LRCLIB";
+"settings.lyricstools.player.search.none" = "None found yet, from LRCLIB or ALSong";
 "settings.lyricstools.pronounce.failed" = "No Pronunciation";
 "settings.lyricstools.search.action" = "Search";
 "settings.lyricstools.search.automatic.footer" = "The sources on the Lyrics page choose again.";
@@ -1752,13 +1767,18 @@
 "settings.lyricstools.search.field.artist" = "Artist";
 "settings.lyricstools.search.field.title" = "Title";
 "settings.lyricstools.search.footer" = "LRCLIB is an open library of lyrics. The lyrics you pick stay with this song until you choose Automatic.";
+"settings.lyricstools.search.footer.alsong" = "ALSong's lyrics may include pronunciation and Korean translation. The lyrics you pick stay with this song until you choose Automatic.";
 "settings.lyricstools.search.found.format" = "%lu results";
+"settings.lyricstools.search.id.format" = "ID: %@";
 "settings.lyricstools.search.kind.instrumental" = "Instrumental";
 "settings.lyricstools.search.kind.plain" = "Plain";
 "settings.lyricstools.search.kind.synced" = "Synced";
 "settings.lyricstools.search.results.header" = "Results";
 "settings.lyricstools.search.searching" = "Searching";
+"settings.lyricstools.search.source.alsong" = "ALSong";
+"settings.lyricstools.search.source.lrclib" = "LRCLIB";
 "settings.lyricstools.search.title" = "Search LRCLIB";
+"settings.lyricstools.search.title.alsong" = "Search ALSong";
 "settings.lyricstools.search.unusable.message" = "These lyrics are empty. Pick another result.";
 "settings.lyricstools.search.unusable.title" = "No lines to show";
 "settings.lyricstools.status.count" = " · %lu/%lu";
@@ -2928,6 +2948,7 @@
 "settings.player.song_card.menu" = "Share Song Card";
 "settings.player.sound_menu" = "Speed, Pitch & Reverb";
 "settings.player.title" = "Player";
+"settings.player.transcript" = "Transcript";
 "settings.player.visualizer_heat.subtitle" = "Keeps the Visualizer moving while the iPhone is hot. Uses more battery.";
 "settings.player.visualizer_heat.title" = "Ignore heat warnings";
 "settings.player.visualizer_shuffle.subtitle" = "A different style with each song";
@@ -3121,6 +3142,9 @@
 "settings.search_tab.hide.watch_feeds.subtitle" = "Playlists you can watch, Explore episodes for you";
 "settings.search_tab.hide.watch_feeds.title" = "Video carousels";
 "settings.search_tab.preview.a11y" = "Preview of Search";
+"settings.search_tab.result_color.subtitle" = "Tint the results page with the first result's artwork";
+"settings.search_tab.result_color.title" = "Top result's color";
+"settings.search_tab.results.header" = "Search results";
 "settings.search_tab.spotify_codes.subtitle" = "Spotify's camera beside the avatar, to scan a Spotify Code";
 "settings.search_tab.spotify_codes.title" = "Spotify Codes";
 "settings.search_tab.title" = "Search";

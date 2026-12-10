@@ -20,7 +20,7 @@
 #import "Shared/Player/PlayerState.h"
 #import <objc/runtime.h>
 
-static char kPageGlassKey;
+static char kPageGlassKey, kPageRefreshKey, kFailureRefreshKey, kPiPRefreshKey;
 
 @interface SGLyricsFailureButton : UIButton <SGPlayerStateObserver>
 @end
@@ -38,13 +38,27 @@ static char kPageGlassKey;
     [self addTarget:self action:@selector(retryLyrics) forControlEvents:UIControlEventTouchUpInside];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refresh) name:SGKaraokeLinesKeptNotification object:nil];
     SGAddPlayerStateObserver(self);
-    [self refresh];
+    [self applyRefresh];
     return self;
 }
-- (void)refresh {
+- (void)applyRefresh {
     NSString *track = SGKaraokePlayingTrack();
     self.hidden = !SGLyricsLoadFailed(track);
     self.enabled = !SGKaraokeLooking(track);
+}
+- (void)refresh {
+    if (!SGViewForegroundActive(self)) {
+        SGViewDeferRefresh(self, &kFailureRefreshKey, ^(UIView *host) {
+            [(SGLyricsFailureButton *)host applyRefresh];
+        });
+        return;
+    }
+    SGViewClearPendingRefresh(self, &kFailureRefreshKey);
+    [self applyRefresh];
+}
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    SGViewFlushPendingRefresh(self, &kFailureRefreshKey);
 }
 - (void)retryLyrics { SGLyricsRetry(SGKaraokePlayingTrack()); [self refresh]; }
 - (void)playerStateDidChange:(SPTPlayerState *)state { [self refresh]; }
@@ -81,14 +95,28 @@ static void addFailureButton(UIView *page) {
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     [self addTarget:self action:@selector(togglePiP) forControlEvents:UIControlEventTouchUpInside];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updatePiP) name:SGLyricsPiPDidChangeNotification object:nil];
-    [self updatePiP];
+    [self applyPiP];
     return self;
 }
-- (void)updatePiP {
+- (void)applyPiP {
     BOOL close = SGLyricsPiPActive() || SGLyricsPiPStarting();
     [self setImage:[UIImage systemImageNamed:close ? @"pip.exit" : @"pip.enter"] forState:UIControlStateNormal];
     self.accessibilityLabel = close ? SGL(@"settings.lyrics.pip.close", @"Close Picture in Picture")
                                    : SGL(@"settings.lyrics.pip.show", @"Show in Picture in Picture");
+}
+- (void)updatePiP {
+    if (!SGViewForegroundActive(self)) {
+        SGViewDeferRefresh(self, &kPiPRefreshKey, ^(UIView *host) {
+            [(SGLyricsPiPButton *)host applyPiP];
+        });
+        return;
+    }
+    SGViewClearPendingRefresh(self, &kPiPRefreshKey);
+    [self applyPiP];
+}
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    SGViewFlushPendingRefresh(self, &kPiPRefreshKey);
 }
 - (void)togglePiP { SGLyricsPiPToggle(self); }
 - (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
@@ -123,19 +151,9 @@ static UIView *clearAncestors(UIView *view) {
     return top;
 }
 
-%hook _TtC32Lyrics_FullscreenElementPageImpl14FullscreenView
-// A color kept here is re-applied whenever UIKit feels like it, so it is refused outright.
-- (void)setBackgroundColor:(UIColor *)color {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ SGLog(@"lyrics page paints itself %@ through UIView", color); });
-    %orig(SGFlag(SGKeyLyricsCard, NO) ? nil : color);
-}
-
-- (void)layoutSubviews {
-    %orig;
-    addPiPButton((UIView *)self);
-    addFailureButton((UIView *)self);
-    UIView *host = (UIView *)self;
+static void applyNativeLyricsPage(UIView *host) {
+    addPiPButton(host);
+    addFailureButton(host);
     UIView *retry = objc_getAssociatedObject(host, &kFailureButtonKey);
     UIView *pip = objc_getAssociatedObject(host, &kPiPButtonKey);
     NSArray *children = host.subviews;
@@ -145,19 +163,44 @@ static UIView *clearAncestors(UIView *view) {
     }
     if (retry && host.subviews.lastObject != retry) [host bringSubviewToFront:retry];
     if (!SGFlag(SGKeyLyricsCard, NO)) return;
-    UIView *page = (UIView *)self;
-    if (page.bounds.size.height < 200) return;
+    if (host.bounds.size.height < 200) return;
 
-    sg_lyricsPageRoot = clearAncestors(page);
+    sg_lyricsPageRoot = clearAncestors(host);
 
-    UIView *glass = SGGlassFor(page, &kPageGlassKey);
+    UIView *glass = SGGlassFor(host, &kPageGlassKey);
     // Dark whatever the system is set to, as the player's header panes are (Native/Player/Player.x):
     // light glass under white lyrics otherwise, on a phone in light mode.
     if (glass.overrideUserInterfaceStyle != UIUserInterfaceStyleDark) glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-    glass.frame = page.bounds;
+    glass.frame = host.bounds;
     glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     // Full bleed, so the shape is spelled out: a fresh pane does not promise square corners.
     SGShapeGlass(glass, 0, NO);
+}
+
+%hook _TtC32Lyrics_FullscreenElementPageImpl14FullscreenView
+// A color kept here is re-applied whenever UIKit feels like it, so it is refused outright.
+- (void)setBackgroundColor:(UIColor *)color {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ SGLog(@"lyrics page paints itself %@ through UIView", color); });
+    %orig(SGFlag(SGKeyLyricsCard, NO) ? nil : color);
+}
+
+- (void)didMoveToWindow {
+    %orig;
+    SGViewFlushPendingRefresh((UIView *)self, &kPageRefreshKey);
+}
+
+- (void)layoutSubviews {
+    %orig;
+    UIView *host = (UIView *)self;
+    if (!SGViewForegroundActive(host)) {
+        SGViewDeferRefresh(host, &kPageRefreshKey, ^(UIView *page) {
+            applyNativeLyricsPage(page);
+        });
+        return;
+    }
+    SGViewClearPendingRefresh(host, &kPageRefreshKey);
+    applyNativeLyricsPage(host);
 }
 %end
 

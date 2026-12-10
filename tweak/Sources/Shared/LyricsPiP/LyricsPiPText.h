@@ -15,4 +15,4 @@ typedef NS_ENUM(NSInteger, SGLyricsPiPTextKind) {
 // supplies the localized strings for NoLyrics, Instrumental and Untimed.
 SGLyricsPiPTextKind SGLyricsPiPTextFor(NSArray<SGKaraokeLine *> *lines, NSInteger positionMs,
                                        NSString **current, NSString **next, SGKaraokeLine **selected,
-                                       NSInteger *nextBoundaryMs);
+                                       NSInteger *intervalStartMs, NSInteger *nextBoundaryMs);

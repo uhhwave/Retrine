@@ -9,6 +9,12 @@
 // page shares the cover the header is already showing -- so the hairline runs from the page's own margin,
 // where the text starts.
 //
+// **Track numbers.** As in the Music app: each centred in one column per album from the page margin, as wide as the
+// album's widest number or the playing bars (the bars alone while the numbers are not known), and the title and the
+// artist line start after it at one x in every row, playing or not; the hairline starts under them. Where Spotify's own
+// playing indicator shows instead of the bars, it takes the number's place in the column. A title too narrow to move
+// past the column keeps its place, and its hairline the margin.
+//
 // The row's paint is cleared here rather than left to the Kit's repaint hook, which only hears about a
 // color when Spotify sets it and not when a reused cell already carries one.
 //
@@ -78,7 +84,9 @@ static void clearSurface(UIView *view) {
     if (color && SGIsBaseSurface(color.CGColor)) view.backgroundColor = UIColor.clearColor;
 }
 
-static void applyHairline(UIView *row) {
+// `leading`: how far in from the row's leading edge the line starts, where the text does; it ends SGRSideMargin short of
+// the trailing edge, both mirrored right to left.
+static void applyHairline(UIView *row, CGFloat leading, BOOL rtl) {
     CALayer *line = objc_getAssociatedObject(row, &kLineKey);
     if (!line) {
         line = [CALayer layer];
@@ -88,8 +96,8 @@ static void applyHairline(UIView *row) {
     line.backgroundColor = SGRHairline().CGColor;
     if (line.superlayer != row.layer) [row.layer addSublayer:line];
     CGRect bounds = row.bounds;
-    CGRect frame = CGRectMake(SGRSideMargin, bounds.size.height - kHairline,
-                              MAX(0, bounds.size.width - 2 * SGRSideMargin), kHairline);
+    CGFloat width = MAX(0, bounds.size.width - leading - SGRSideMargin);
+    CGRect frame = CGRectMake(rtl ? SGRSideMargin : leading, bounds.size.height - kHairline, width, kHairline);
     if (CGRectEqualToRect(line.frame, frame)) return;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -101,11 +109,11 @@ static void applyHairline(UIView *row) {
 
 // What a row's credit change touched, and what each was before, to be put back.
 @interface SGRCreditChange : NSObject
-@property (nonatomic, weak) UIView *subtitle, *container, *badge, *otherBadge;
+@property (nonatomic, weak) UIView *subtitle, *container, *badge, *otherBadge, *indicator;
 @property (nonatomic, weak) UILabel *title;
 @property (nonatomic) CGFloat subtitleAlpha, badgeAlpha, otherBadgeAlpha;
 @property (nonatomic) CGRect titleFrame, narrowFrame;
-@property (nonatomic) CGAffineTransform shift;
+@property (nonatomic) CGAffineTransform shift, indicatorShift;
 @property (nonatomic, strong) UIImageView *drawnBadge;
 @end
 
@@ -148,24 +156,29 @@ static UILabel *onlyLabel(UIView *view) {
     return count == 1 ? found : nil;
 }
 
-static char kLoadedTitleKey, kLoadedSubtitleKey, kSubtitleLabelKey;
+static char kSubtitleLabelKey;
 
 // A loading row names its title Granular.Title; a loaded 9.1.90 row has no such identifier and draws it in
 // RetrievalRowKit's TitleView instead (AlbumNotes.m reads both the same way).
-static UILabel *titleOf(UIView *row) {
+static UIView *titleBoxOf(UIView *row) {
     static Class loaded;
     if (!loaded) loaded = NSClassFromString(@"_TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI9TitleView");
-    UIView *title = SGRFindByIdentifier(row, @"EncoreConsumerMobile.View.Granular.Title", &kTitleKey)
-        ?: SGFindRemembered(row, &kLoadedTitleKey, ^BOOL(UIView *v) { return loaded && [v isKindOfClass:loaded]; });
-    return onlyLabel(title);
+    return SGFindRemembered(row, &kTitleKey, ^BOOL(UIView *v) {
+        return [v.accessibilityIdentifier isEqual:@"EncoreConsumerMobile.View.Granular.Title"] || [v isKindOfClass:loaded];
+    });
+}
+
+static UILabel *titleOf(UIView *row) {
+    return onlyLabel(titleBoxOf(row));
 }
 
 // The whole second line, including the badges in a loaded row.
 static UIView *subtitleOf(UIView *row) {
     static Class loaded;
     if (!loaded) loaded = NSClassFromString(@"_TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI12SubtitleView");
-    return SGRFindByIdentifier(row, @"EncoreConsumerMobile.View.Granular.Subtitle", &kSubtitleKey)
-        ?: SGFindRemembered(row, &kLoadedSubtitleKey, ^BOOL(UIView *v) { return loaded && [v isKindOfClass:loaded]; });
+    return SGFindRemembered(row, &kSubtitleKey, ^BOOL(UIView *v) {
+        return [v.accessibilityIdentifier isEqual:@"EncoreConsumerMobile.View.Granular.Subtitle"] || [v isKindOfClass:loaded];
+    });
 }
 
 // The badge as it draws, rendered the moment before it goes: an unplayable row's is grayed, so it is not cached.
@@ -227,6 +240,8 @@ static BOOL restoreCredit(UIView *cell) {
     // a pass of Spotify's since may have put its own there.
     UILabel *title = change.title;
     if (title && CGAffineTransformEqualToTransform(title.transform, change.shift)) title.transform = CGAffineTransformIdentity;
+    if (change.indicator && CGAffineTransformEqualToTransform(change.indicator.transform, change.indicatorShift))
+        change.indicator.transform = CGAffineTransformIdentity;
     if (title && !CGRectIsNull(change.narrowFrame) && CGRectEqualToRect(title.frame, change.narrowFrame)) title.frame = change.titleFrame;
     if (change.subtitle.alpha == 0) change.subtitle.alpha = change.subtitleAlpha;
     if (change.badge.alpha == 0) change.badge.alpha = change.badgeAlpha;
@@ -399,13 +414,9 @@ static BOOL occupiedCreditLine(UIView *row, UIView *container, UIView *subtitle,
     return NO;
 }
 
-static void applyCredit(UIView *cell, UIView *row, UIView *page) {
+static void applyCredit(UIView *cell, UIView *row, UIView *page, UIView *container, UIView *subtitle, UILabel *title, UIView *indicator) {
     NSString *album = objc_getAssociatedObject(page, &kArtistKey);
     if (!album) return;
-    UIView *container = subtitleOf(row);
-    UIView *subtitle = SGRFindByIdentifier(container, @"RetrievalRowElementUI.Subtitle.Label", &kSubtitleLabelKey)
-        ?: SGRFindByIdentifier(row, @"EncoreConsumerMobile.View.Granular.Subtitle", &kSubtitleKey);
-    UILabel *title = titleOf(row);
     UILabel *artist = onlyLabel(subtitle);
     if (!title || !artist || !SGRCreditRepeatsAlbum(album, artist.text, title.text)) return;
     if (container == subtitle) container = nil;
@@ -445,6 +456,15 @@ static void applyCredit(UIView *cell, UIView *row, UIView *page) {
     CGFloat dy = round((CGRectGetMidY(row.bounds) - centre.y) * scale) / scale;
     change.shift = CGAffineTransformMakeTranslation(0, dy);
     title.transform = change.shift;
+    if (indicator && !CGRectIsEmpty(indicator.bounds) && CGAffineTransformIsIdentity(indicator.transform)) {
+        CGFloat offset = CGRectGetMidY([title convertRect:title.bounds toView:row])
+                       - CGRectGetMidY([indicator convertRect:indicator.bounds toView:row]);
+        offset = round(offset * scale) / scale;
+        if (offset != 0) {
+            change.indicator = indicator;
+            indicator.transform = change.indicatorShift = CGAffineTransformMakeTranslation(0, offset);
+        }
+    }
 
     if (badge) {
         UIImageView *drawn = drawnBadgeFor(cell, badge, style);
@@ -671,11 +691,10 @@ static CGRect trailingFrameOf(UIView *menu, UIView *row) {
     return frame;
 }
 
-static void applyCount(UIView *cell, UIView *row, UIView *page) {
+static void applyCount(UIView *cell, UIView *row, UIView *page, UIView *container, UILabel *title) {
     NSString *album = objc_getAssociatedObject(page, &kAlbumKey);
     BOOL spotify = SGRAlbumUsesSpotifyCounts();
     if (!album && !spotify) return;
-    UILabel *title = titleOf(row);
     if (!title) return;
     UIView *menu = SGRFindByIdentifier(row, @"Components.UI.ContextMenuButton*", &kMenuKey);
     if (!menu || menu.alpha < 0.01 || CGRectIsEmpty(menu.bounds)) return;
@@ -713,7 +732,7 @@ static void applyCount(UIView *cell, UIView *row, UIView *page) {
     // The title and every label of the artist line kept clear of the count; a row with no room for the title
     // goes without it.
     NSMutableArray<UILabel *> *labels = [NSMutableArray arrayWithObject:title];
-    SGForEachView(subtitleOf(row), ^(UIView *v) {
+    SGForEachView(container, ^(UIView *v) {
         if ([v isKindOfClass:UILabel.class] && ((UILabel *)v).text.length) [labels addObject:(UILabel *)v];
     });
     NSMapTable<UILabel *, NSArray<NSValue *> *> *frames = [NSMapTable weakToStrongObjectsMapTable];
@@ -910,28 +929,188 @@ static void setTitleGeometry(UILabel *title, SGRTitleGeometry geometry) {
     title.center = geometry.center;
 }
 
+// Between the number's column, or the bars', and the text.
+static const CGFloat kOrdinalGap = 6;
+
+// With track numbers: the album's column for them, from the page margin at the row's leading edge (`start`, an x in the
+// row) and as wide as the album's widest number or the playing bars, whichever is wider -- the bars alone while the
+// album's numbers are loading or could not be read -- so every row's text starts at one x whatever its number and
+// whether it plays. Zero wide while numbers are off.
+typedef struct { CGFloat start, width; } SGRGutter;
+
 @interface SGROrdinal : UILabel
 @property (nonatomic, weak) UILabel *titleLabel;
 @property (nonatomic, weak) UIView *observedOwner;
 @property (nonatomic) SGRTitleGeometry original, inset, settled;
 @property (nonatomic) CGSize ownerSize;
+@property (nonatomic) BOOL inGutter;
+// The artist line moved to the text's column: each view's transform and each label's frame, before and after.
+@property (nonatomic, strong) NSMapTable<UIView *, NSArray<NSValue *> *> *lineShifts, *lineFrames;
+// Spotify's playing indicator moved into the column, made after the artist line's change and put back before it.
+@property (nonatomic, weak) UIView *signal;
+@property (nonatomic) CGAffineTransform signalBefore, signalShift;
 @end
 @implementation SGROrdinal
 @end
 
 static char kOrdinal;
+static NSHashTable<UIView *> *ordinalCells;
+static char kOrdinalSignal;
+
+static void observeOrdinalSignal(UIView *cell, UIView *wrapper) {
+    UIView *old = objc_getAssociatedObject(cell, &kOrdinalSignal);
+    if (old == wrapper) return;
+    if (old) SGRObserveVisibilityForKey(old, &kOrdinalSignal, nil);
+    objc_setAssociatedObject(cell, &kOrdinalSignal, wrapper, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (wrapper) {
+        __weak UIView *weakCell = cell;
+        SGRObserveVisibilityForKey(wrapper, &kOrdinalSignal, ^{ [weakCell setNeedsLayout]; });
+    }
+}
+
+static void forgetOrdinalCell(UIView *cell) {
+    [ordinalCells removeObject:cell];
+    observeOrdinalSignal(cell, nil);
+}
+
+@interface SGROrdinalPlayback : NSObject <SGPlayerStateObserver>
+@end
+@implementation SGROrdinalPlayback
+- (void)playerStateDidChange:(SPTPlayerState *)state {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!SGRPlayingBarsEnabled())
+            for (UIView *cell in ordinalCells.allObjects) [cell setNeedsLayout];
+    });
+}
+@end
+
+static void restoreSignal(UIView *cell) {
+    SGROrdinal *number = objc_getAssociatedObject(cell, &kOrdinal);
+    UIView *signal = number.signal;
+    if (signal && CGAffineTransformEqualToTransform(signal.transform, number.signalShift)) signal.transform = number.signalBefore;
+    number.signal = nil;
+}
+
 static void restoreOrdinal(UIView *cell) {
     SGROrdinal *number = objc_getAssociatedObject(cell, &kOrdinal);
     if (!number.superview) return;
     if (hasTitleGeometry(number.titleLabel, number.inset))
         setTitleGeometry(number.titleLabel, number.original);
+    // Each only where it is still this change's: a pass of Spotify's since may have put its own there.
+    for (UIView *view in number.lineShifts) {
+        NSArray<NSValue *> *shift = [number.lineShifts objectForKey:view];
+        if (CGAffineTransformEqualToTransform(view.transform, shift[1].CGAffineTransformValue)) view.transform = shift[0].CGAffineTransformValue;
+    }
+    for (UIView *label in number.lineFrames) {
+        NSArray<NSValue *> *frames = [number.lineFrames objectForKey:label];
+        if (CGRectEqualToRect(label.frame, frames[1].CGRectValue)) label.frame = frames[0].CGRectValue;
+    }
+    number.lineShifts = number.lineFrames = nil;
     number.titleLabel = nil;
     [number removeFromSuperview];
 }
 
-static SGROrdinal *applyOrdinal(UIView *cell, UIView *row, UIView *page, BOOL bars, UIView *indicator, BOOL *mark) {
+// The second line, as far as it is laid out apart from the title: the artists' line (with the badges in a loaded row),
+// a metadata strip beside it, and a loading row's badges, which are the row's own.
+static NSArray<UIView *> *lineOf(UIView *row, UIView *container) {
+    static char kLineBadgeKeys[2];
+    NSArray<NSString *> *badges = @[@"Components.UI.ExplicitIcon", @"Components.UI.19andOverIcon"];
+    NSMutableArray<UIView *> *line = [NSMutableArray array];
+    if (container) [line addObject:container];
+    for (UIView *sibling in container.superview.subviews)
+        if (sibling != container && SGClassNamed(sibling.class, @"SubtitlePlacementMetadataStripView")) [line addObject:sibling];
+    for (NSUInteger i = 0; i < badges.count; i++) {
+        UIView *badge = SGRFindByIdentifier(row, badges[i], &kLineBadgeKeys[i]);
+        if (badge && !(container && [badge isDescendantOfView:container])) [line addObject:badge];
+    }
+    return line;
+}
+
+static BOOL drawsInLine(UIView *view) {
+    return !view.hidden && !CGRectIsEmpty(view.bounds);
+}
+
+// The numbers' digits, one width each, at the title's size. Not in the title's own face: Spotify sets an emoji-only title
+// in AppleColorEmoji, whose digits are over twice as wide, and that row's column would stand 26pt in from its album's.
+static UIFont *ordinalFont(UILabel *title) {
+    return SGMonospacedDigitsFont([UIFont systemFontOfSize:title.font.pointSize]);
+}
+
+static SGRGutter gutterOf(UIView *page, UIView *row, UILabel *title, BOOL rtl) {
+    if (!sg_trackNumbers) return (SGRGutter){0, 0};
     SGRAlbumTrackIndex *index = objc_getAssociatedObject(page, &kTrackIndex);
-    if (!bars && !(sg_trackNumbers && index)) return nil;
+    CGFloat width = SGRInlineBarsWidth;
+    if (index && title.font) {
+        // The widest number is the one with the most digits.
+        NSDictionary *font = @{NSFontAttributeName: ordinalFont(title)};
+        width = MAX(width, ceil([@(index.highestNumber).stringValue sizeWithAttributes:font].width));
+    }
+    return (SGRGutter){rtl ? CGRectGetWidth(row.bounds) - SGRSideMargin : SGRSideMargin, width};
+}
+
+// How far into its label the title's text starts. Spotify makes room for its playing indicator inside the current track's
+// title, not by moving the label: the label stays under the indicator and its first line is indented by the indicator's
+// width (9.2.2: 16pt), the indent gone again with the indicator.
+static CGFloat titleIndent(UILabel *title) {
+    NSAttributedString *text = title.attributedText;
+    if (!text.length) return 0;
+    NSParagraphStyle *style = [text attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL];
+    return style.firstLineHeadIndent;
+}
+
+// Where the text starts after the gutter: an x in the row, its left edge, or right to left its right edge.
+static CGFloat columnOf(SGRGutter gutter, BOOL rtl) {
+    return rtl ? gutter.start - gutter.width - kOrdinalGap : gutter.start + gutter.width + kOrdinalGap;
+}
+
+// The second line moved by the title's own step to the column, its labels narrowed by what would now run past where the
+// line ended, or past the play count.
+static void shiftLine(SGROrdinal *number, UIView *cell, UIView *row, NSArray<UIView *> *line, CGFloat column, BOOL rtl) {
+    BOOL found = NO;
+    CGFloat edge = 0, limit = 0;
+    for (UIView *view in line) {
+        if (!drawsInLine(view)) continue;
+        CGRect frame = [view.superview convertRect:view.frame toView:row];
+        CGFloat lead = rtl ? CGRectGetMaxX(frame) : CGRectGetMinX(frame), end = rtl ? CGRectGetMinX(frame) : CGRectGetMaxX(frame);
+        edge = !found ? lead : rtl ? MAX(edge, lead) : MIN(edge, lead);
+        limit = !found ? end : rtl ? MIN(limit, end) : MAX(limit, end);
+        found = YES;
+    }
+    if (!found) return;
+    SGRCountChange *counted = objc_getAssociatedObject(cell, &kCountChangeKey);
+    if (counted.count.superview == row) {
+        CGRect count = counted.count.frame;
+        limit = rtl ? MAX(limit, CGRectGetMaxX(count) + kCountTextGap) : MIN(limit, CGRectGetMinX(count) - kCountTextGap);
+    }
+    CGFloat step = column - edge;
+    if (step == 0) return;
+    NSMapTable<UIView *, NSArray<NSValue *> *> *frames = [NSMapTable weakToStrongObjectsMapTable];
+    NSMapTable<UIView *, NSArray<NSValue *> *> *shifts = [NSMapTable weakToStrongObjectsMapTable];
+    for (UIView *view in line) {
+        SGForEachView(view, ^(UIView *v) {
+            if (![v isKindOfClass:UILabel.class] || !CGAffineTransformIsIdentity(v.transform)) return;
+            CGRect inRow = [v.superview convertRect:v.frame toView:row];
+            CGFloat over = rtl ? limit - (CGRectGetMinX(inRow) + step) : CGRectGetMaxX(inRow) + step - limit;
+            if (over <= 0) return;
+            CGRect narrow = v.frame;
+            over = MIN(over, narrow.size.width);
+            narrow.size.width -= over;
+            if (rtl) narrow.origin.x += over;
+            [frames setObject:@[[NSValue valueWithCGRect:v.frame], [NSValue valueWithCGRect:narrow]] forKey:v];
+            v.frame = narrow;
+        });
+        CGAffineTransform shift = CGAffineTransformTranslate(view.transform, step, 0);
+        [shifts setObject:@[[NSValue valueWithCGAffineTransform:view.transform], [NSValue valueWithCGAffineTransform:shift]] forKey:view];
+        view.transform = shift;
+    }
+    number.lineFrames = frames;
+    number.lineShifts = shifts;
+}
+
+static SGROrdinal *applyOrdinal(UIView *cell, UIView *row, UIView *page, BOOL bars, UIView *indicator, SGRGutter gutter,
+                                NSArray<UIView *> *line, BOOL *mark) {
+    SGRAlbumTrackIndex *index = objc_getAssociatedObject(page, &kTrackIndex);
+    if (!bars && !gutter.width) return nil;
     UILabel *title = titleOf(row);
     if (!title.text.length || !CGAffineTransformIsIdentity(title.transform)) return nil;
     UIView *menu = SGRFindByIdentifier(row, @"Components.UI.ContextMenuButton*", &kMenuKey);
@@ -940,56 +1119,97 @@ static SGROrdinal *applyOrdinal(UIView *cell, UIView *row, UIView *page, BOOL ba
     bars = bars && [uri isEqual:SGURIString(SGPlayerState().track.URI)] &&
         (indicator || ([objc_getAssociatedObject(page, &kIndexAlbum) isEqual:pageAlbumURI(page)] &&
                     [index numberForURI:uri title:nil] != nil));
-    if (!position && !bars) return nil;
+    if (!bars && !gutter.width) return nil;
     SGROrdinal *number = objc_getAssociatedObject(cell, &kOrdinal);
     if (!number) {
         number = [SGROrdinal new];
         number.userInteractionEnabled = number.isAccessibilityElement = NO;
+        number.textAlignment = NSTextAlignmentCenter;
         objc_setAssociatedObject(cell, &kOrdinal, number, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    number.text = position.stringValue;
-    number.font = SGMonospacedDigitsFont(title.font);
-    number.textColor = title.textColor;
+    // Spotify's own playing indicator stands in for the number where the bars do not.
+    number.text = indicator && !bars ? nil : position.stringValue;
+    number.font = ordinalFont(title);
+    number.textColor = SGRSecondary();
     if (position) {
         if (SGRHasMountedBars(cell)) SGRApplyOrdinalAlpha(cell, number, title.alpha);
         else if (number.alpha != title.alpha) number.alpha = title.alpha;
     }
-    CGFloat ordinalWidth = position ? ceil(number.intrinsicContentSize.width) : 0;
-    CGFloat width = bars ? MAX(ordinalWidth, SGRInlineBarsWidth) : ordinalWidth;
     CGRect frame = title.frame;
     BOOL rtl = row.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
     number.original = titleGeometry(title);
     CGRect inRow = [title.superview convertRect:frame toView:row];
-    CGFloat reserved = 0;
-    if (bars && indicator) {
-        CGRect signal = [indicator convertRect:indicator.bounds toView:row];
-        if (rtl ? CGRectGetMinX(signal) >= CGRectGetMaxX(inRow) : CGRectGetMaxX(signal) <= CGRectGetMinX(inRow))
-            reserved = MIN(width + 6, rtl ? CGRectGetMaxX(signal) - CGRectGetMaxX(inRow) : CGRectGetMinX(inRow) - CGRectGetMinX(signal));
-    }
-    CGFloat lead = width + 6 - reserved;
-    if (bars && frame.size.width <= lead && position) {
-        bars = NO;
-        reserved = 0;
-        width = ordinalWidth;
-        lead = width + 6;
+    CGFloat width, lead, x;
+    if (gutter.width) {
+        // The title's text to the column, from wherever Spotify has it; the indicator's room in it now lies over the gutter.
+        width = gutter.width;
+        CGFloat column = columnOf(gutter, rtl), indent = titleIndent(title);
+        lead = rtl ? CGRectGetMaxX(inRow) - indent - column : column - CGRectGetMinX(inRow) - indent;
+        if (indent) {
+            static dispatch_once_t once;
+            dispatch_once(&once, ^{ SGLog(@"redesign album: the current track's title indented %.0fpt for Spotify's indicator, its text kept on the column", indent); });
+        }
+        x = rtl ? gutter.start - width : gutter.start;
+    } else {
+        // No numbers: the bars before this title alone, in the room a native indicator leaves before it.
+        width = SGRInlineBarsWidth;
+        CGFloat reserved = 0;
+        if (indicator) {
+            CGRect signal = [indicator convertRect:indicator.bounds toView:row];
+            if (rtl ? CGRectGetMinX(signal) >= CGRectGetMaxX(inRow) : CGRectGetMaxX(signal) <= CGRectGetMinX(inRow))
+                reserved = MIN(width + kOrdinalGap, rtl ? CGRectGetMaxX(signal) - CGRectGetMaxX(inRow) : CGRectGetMinX(inRow) - CGRectGetMinX(signal));
+        }
+        lead = width + kOrdinalGap - reserved;
+        x = rtl ? CGRectGetMaxX(inRow) + reserved - width : CGRectGetMinX(inRow) - reserved;
     }
     if (frame.size.width <= lead || (bars && frame.size.height <= 0)) return nil;
-    number.frame = CGRectMake(rtl ? CGRectGetMaxX(inRow) + reserved - width : CGRectGetMinX(inRow) - reserved, inRow.origin.y, width, inRow.size.height);
+    number.frame = CGRectMake(x, inRow.origin.y, width, inRow.size.height);
+    number.inGutter = gutter.width > 0;
     frame.size.width -= lead;
     if (!rtl) frame.origin.x += lead;
     title.frame = frame; // Identity transform here, before applyCredit.
     number.inset = titleGeometry(title);
+    if (gutter.width) shiftLine(number, cell, row, line, columnOf(gutter, rtl), rtl);
     [row addSubview:number];
     number.titleLabel = title;
     *mark = bars;
     return number;
 }
 
+// The number's box on the title's line: the middle of the row where the artist line's change centred the title there,
+// else of the title's element, which the row measured for its type and not for the glyphs in it.
+static void placeOrdinal(SGROrdinal *number, UIView *row) {
+    CGFloat scale = row.window.screen.scale ?: UIScreen.mainScreen.scale;
+    UILabel *title = number.titleLabel;
+    UIView *box = titleBoxOf(row);
+    CGFloat middle = CGAffineTransformIsIdentity(title.transform) ? CGRectGetMidY([box convertRect:box.bounds toView:row])
+                                                                   : CGRectGetMidY(row.bounds);
+    CGFloat height = ceil(number.font.lineHeight * scale) / scale;
+    CGRect frame = number.frame;
+    frame.origin.y = round((middle - height / 2) * scale) / scale;
+    frame.size.height = height;
+    number.frame = frame;
+}
+
+// Spotify's playing indicator, where it stands in for the number, centred in the number's box.
+static void centreSignal(SGROrdinal *number, UIView *row, UIView *indicator) {
+    CGFloat scale = row.window.screen.scale ?: UIScreen.mainScreen.scale;
+    CGRect signal = [indicator convertRect:indicator.bounds toView:row];
+    CGFloat dx = round((CGRectGetMidX(number.frame) - CGRectGetMidX(signal)) * scale) / scale;
+    if (dx == 0) return;
+    number.signal = indicator;
+    number.signalBefore = indicator.transform;
+    number.signalShift = CGAffineTransformTranslate(indicator.transform, dx, 0);
+    indicator.transform = number.signalShift;
+}
+
 static void applyRow(UIView *cell, UIView *page) {
     clearSurface(cell);
     UIView *row = SGRFindByIdentifier(cell, @"Components.UI.RetrievalRow*", &kRowKey);
     if (!row) {
+        forgetOrdinalCell(cell);
         SGRForgetBarsRow(cell, SGRBarsAlbum);
+        SGRFieldForgetTrack(cell);
         restoreMore(cell);
         return;
     }
@@ -999,33 +1219,47 @@ static void applyRow(UIView *cell, UIView *page) {
         if (v == cell) break;
     }
 
-    UIView *subtitle = SGRFindByIdentifier(row, @"EncoreConsumerMobile.View.Granular.Subtitle", &kSubtitleKey);
-    SGForEachView(subtitle, ^(UIView *v) {
-        if (![v isKindOfClass:UILabel.class]) return;
-        UILabel *label = (UILabel *)v;
-        if (![label.textColor isEqual:SGRSecondary()]) label.textColor = SGRSecondary();
-    });
-
     offerMotionRow((UICollectionViewCell *)cell, row, page);
     // Settle Spotify's text constraints once, before any decorator measures or insets the title.
     SGRWatchBarsRow(cell, SGRBarsAlbum);
     BOOL bars = SGRPlayingBarsEnabled() && cell.window && [row.accessibilityIdentifier isEqual:@"Components.UI.RetrievalRowElementUI_Loaded"];
     if (sg_trackNumbers || bars || hidesCredits() || countsPlace() == SGRAlbumPlayCountsInRow)
         [((UICollectionViewCell *)cell).contentView layoutIfNeeded];
+    UIView *container = subtitleOf(row);
+    UIView *subtitle = [container.accessibilityIdentifier isEqual:@"EncoreConsumerMobile.View.Granular.Subtitle"] ? container
+        : SGRFindByIdentifier(container ?: row, @"RetrievalRowElementUI.Subtitle.Label", &kSubtitleLabelKey);
+    SGForEachView(subtitle, ^(UIView *v) {
+        if (![v isKindOfClass:UILabel.class]) return;
+        UILabel *label = (UILabel *)v;
+        if (![label.textColor isEqual:SGRSecondary()]) label.textColor = SGRSecondary();
+    });
+    UILabel *title = titleOf(row);
+    BOOL rtl = row.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    NSArray<UIView *> *line = sg_trackNumbers ? lineOf(row, container ?: subtitle) : nil;
+    SGRGutter gutter = gutterOf(page, row, title, rtl);
     // Measured once the content has settled, which can resize the row, and kept as the size it was drawn for.
-    applyHairline(row);
     objc_setAssociatedObject(row, &kRowSizeKey, [NSValue valueWithCGSize:row.bounds.size], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (countsPlace() == SGRAlbumPlayCountsInRow) applyCount(cell, row, page);
+    if (countsPlace() == SGRAlbumPlayCountsInRow) applyCount(cell, row, page, container, title);
     else if (countsPlace() == SGRAlbumPlayCountsInMenu) watchMenu(cell, row);
     BOOL mark = NO;
-    UIView *wrapper = bars ? SGRFindByIdentifier(row, @"Components.UI.PlayIndicator", NULL) : nil;
+    UIView *wrapper = SGRFindByIdentifier(row, @"Components.UI.PlayIndicator", NULL);
+    if (sg_trackNumbers) {
+        [ordinalCells addObject:cell];
+        observeOrdinalSignal(cell, SGRPlayingBarsEnabled() ? nil : wrapper);
+    }
     SGRObserveIndicator(cell, wrapper, row, nil, nil, nil);
     UIView *indicator = SGRVisibleThroughRow(wrapper, row) ? wrapper : nil;
-    SGROrdinal *number = sg_trackNumbers || bars ? applyOrdinal(cell, row, page, bars, indicator, &mark) : nil;
-    if (hidesCredits()) applyCredit(cell, row, page);
+    SGROrdinal *number = sg_trackNumbers || bars ? applyOrdinal(cell, row, page, bars, indicator, gutter, line, &mark) : nil;
+    if (hidesCredits()) applyCredit(cell, row, page, container, subtitle, title, wrapper);
+    // Under the text where it is drawn: after the numbers' column where the text was moved past it, else at the margin.
+    CGFloat column = columnOf(gutter, rtl);
+    applyHairline(row, !number.inGutter ? SGRSideMargin : rtl ? CGRectGetWidth(row.bounds) - column : column, rtl);
     if (number) {
         UILabel *title = number.titleLabel;
-        number.center = CGPointMake(number.center.x, CGRectGetMidY([title convertRect:title.bounds toView:row]));
+        if (number.inGutter) {
+            placeOrdinal(number, row);
+            if (indicator && !mark) centreSignal(number, row, indicator);
+        } else number.center = CGPointMake(number.center.x, CGRectGetMidY([title convertRect:title.bounds toView:row]));
         // The Encore label wrapper lays its UILabel out again independently of the cell.
         // Keep the final box (including credit/badge and count geometry), not another
         // incremental inset. Reuse clears titleLabel before the next row takes ownership.
@@ -1047,6 +1281,7 @@ static void applyRow(UIView *cell, UIView *page) {
     }
     if (mark) SGRMountBars(cell, row, number.frame, 0, kCACornerCurveContinuous, YES, indicator, number.text.length ? number : nil);
     else SGRWithdrawBars(cell);
+    SGRFieldStyleTrack(cell, title, wrapper, mark ? row.subviews.lastObject : nil, row, SGRAlbumResolvedColor(cell));
     applyMore(cell, row, page);
 }
 
@@ -1078,6 +1313,23 @@ static void rowLaidOut(UIView *view) {
 }
 
 #pragma mark - the cells
+
+%group SGRAlbumIndicatorInsertion
+%hook UIView
+- (void)didMoveToWindow {
+    %orig;
+    if (!self.window || ![self.accessibilityIdentifier isEqual:@"Components.UI.PlayIndicator"]) return;
+    for (UIView *cell = self.superview; cell; cell = cell.superview) {
+        SGRCreditChange *credit = objc_getAssociatedObject(cell, &kChangeKey);
+        if (!credit.title && ![ordinalCells containsObject:cell]) continue;
+        SGROrdinal *number = objc_getAssociatedObject(cell, &kOrdinal);
+        if (credit.title || (number.superview && !SGRHasMountedBars(cell) && [self isDescendantOfView:number.superview]))
+            [cell setNeedsLayout];
+        break;
+    }
+}
+%end
+%end
 
 // As for album notes, a valid index path during a reload/batch can still name the
 // previous snapshot. Track the album list itself, including when editorial notes are off.
@@ -1113,6 +1365,7 @@ static void motionBatch(UICollectionView *list, NSInteger delta) {
 - (void)layoutSubviews {
     // In the reverse of the order they were made: the artist line's change measured the narrowed title.
     BOOL hadSlot = ((SGROrdinal *)objc_getAssociatedObject(self, &kOrdinal)).superview != nil;
+    restoreSignal((UIView *)self);
     restoreCredit((UIView *)self);
     if (sg_trackNumbers || hadSlot) restoreOrdinal((UIView *)self);
     restoreCount((UIView *)self);
@@ -1123,6 +1376,8 @@ static void motionBatch(UICollectionView *list, NSInteger delta) {
     UIView *page = SGRIsTrackContent(cell.contentView.subviews.firstObject) ? SGRAlbumPageOf(cell) : nil;
     if (page) applyRow(cell, page);
     else {
+        forgetOrdinalCell(cell);
+        SGRFieldForgetTrack(cell);
         SGRForgetBarsRow(cell, SGRBarsAlbum);
         restoreMore(cell);
     }
@@ -1136,11 +1391,14 @@ static void motionBatch(UICollectionView *list, NSInteger delta) {
 }
 - (void)prepareForReuse {
     UICollectionViewCell *cell = (UICollectionViewCell *)self;
+    forgetOrdinalCell(cell);
+    SGRFieldForgetTrack(cell);
     BOOL barsSlot = ((SGROrdinal *)objc_getAssociatedObject(cell, &kOrdinal)).superview && (!sg_trackNumbers || SGRHasMountedBars(cell));
     SGRForgetBarsRow(cell, SGRBarsAlbum);
     if (!barsSlot) %orig;
     unwatch(cell);
     dropDrawnBadge(cell);
+    restoreSignal(cell);
     BOOL changed = restoreCredit(cell);
     if (sg_trackNumbers || barsSlot) restoreOrdinal(cell);
     changed = restoreCount(cell) || changed;
@@ -1174,6 +1432,13 @@ static void motionBatch(UICollectionView *list, NSInteger delta) {
 %ctor {
     if (!SGRedesignedUI()) return;
     sg_trackNumbers = SGFlag(SGRKeyAlbumTrackNumbers, NO);
+    if (sg_trackNumbers) {
+        ordinalCells = [NSHashTable weakObjectsHashTable];
+        static SGROrdinalPlayback *playback;
+        playback = [SGROrdinalPlayback new];
+        SGAddPlayerStateObserver(playback);
+    }
+    if (sg_trackNumbers || hidesCredits()) %init(SGRAlbumIndicatorInsertion);
     %init;
     if (hidesCredits()) %init(SGRLoadedCreditLayouts);
     Class list = SGFileprivateViewClass("_TtC32CreativeWorkPlatform_TemplateKitP33_5F894CA2C02A3F3767683E90D6AA015014CollectionView", UICollectionView.class);

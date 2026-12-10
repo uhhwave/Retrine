@@ -10,10 +10,12 @@
 #import "Native/Appearance/PlayerSurfaces.h"
 
 static const CGFloat kCardRadius = 16;
-static char kCardGlassKey;
+static char kCardGlassKey, kCardRefreshKey;
 static char kCardKey, kPaintKey;
 
 static void releaseCard(UIView *cell) {
+    UIView *card = objc_getAssociatedObject(cell, &kCardKey);
+    if (card) SGViewClearPendingRefresh(card, &kCardRefreshKey);
     UIView *glass = objc_getAssociatedObject(cell, &kCardGlassKey);
     if (!glass) return;
     if (sg_lyricsCardRoot == cell) sg_lyricsCardRoot = nil;
@@ -49,11 +51,9 @@ static UIView *cellAround(UIView *view) {
     return nil;
 }
 
-%hook _TtC22Lyrics_CardElementImpl8CardView
-- (void)layoutSubviews {
-    %orig;
+static void applyCardGlass(UIView *card) {
     if (!SGFlag(SGKeyLyricsCard, NO)) return;
-    UIView *cell = cellAround((UIView *)self);
+    UIView *cell = cellAround(card);
     // A card PlayerDeclutter.x collapsed reports no height; leave it alone.
     if (!cell || cell.bounds.size.height < 40) return;
     // Spotify repaints the card with the album color when the track changes, which is no layout
@@ -63,7 +63,7 @@ static UIView *cellAround(UIView *view) {
         paint = [SGCardPaint new];
         objc_setAssociatedObject(cell, &kPaintKey, paint, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    objc_setAssociatedObject(cell, &kCardKey, self, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(cell, &kCardKey, card, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     sg_lyricsCardRoot = cell;
     SGStripPlayerSurface(cell, paint);
     UIView *glass = SGGlassFor(cell, &kCardGlassKey);
@@ -73,6 +73,25 @@ static UIView *cellAround(UIView *view) {
     glass.frame = cell.bounds;
     glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     SGShapeGlass(glass, kCardRadius, NO);
+}
+
+%hook _TtC22Lyrics_CardElementImpl8CardView
+- (void)didMoveToWindow {
+    %orig;
+    SGViewFlushPendingRefresh((UIView *)self, &kCardRefreshKey);
+}
+- (void)layoutSubviews {
+    %orig;
+    if (!SGFlag(SGKeyLyricsCard, NO)) return;
+    UIView *card = (UIView *)self;
+    if (!SGViewForegroundActive(card)) {
+        SGViewDeferRefresh(card, &kCardRefreshKey, ^(UIView *host) {
+            applyCardGlass(host);
+        });
+        return;
+    }
+    SGViewClearPendingRefresh(card, &kCardRefreshKey);
+    applyCardGlass(card);
 }
 %end
 

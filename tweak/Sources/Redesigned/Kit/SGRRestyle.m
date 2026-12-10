@@ -854,6 +854,7 @@ static char kInkObserverKey;
 static __weak UIView *sg_inkSource;
 static NSTimer *sg_inkTimer;
 static NSHashTable<UIView *> *sg_inkObservers;
+static NSHashTable *sg_inkBackgroundedScenes;
 static float sg_inkRows[kInkRows];
 static float sg_inkCells[kInkRows][kInkColumns];
 // The same cells and rows in color (encoded sRGB), read from the same drawing.
@@ -867,8 +868,44 @@ static CGFloat inkLuma(const uint8_t *p) {
     return (0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2]) / 255.0;
 }
 
+static id inkWindowScene(UIWindow *window) {
+    return [window respondsToSelector:@selector(windowScene)] ? window.windowScene : nil;
+}
+
+static BOOL inkSceneBackgrounded(UIWindow *window) {
+    id scene = inkWindowScene(window);
+    if (!scene) return NO;
+    if ([sg_inkBackgroundedScenes containsObject:scene]) return YES;
+    return [scene respondsToSelector:@selector(activationState)] &&
+        [(UIWindowScene *)scene activationState] == UISceneActivationStateBackground;
+}
+
+static void ensureInkSceneObserver(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        sg_inkBackgroundedScenes = [NSHashTable weakObjectsHashTable];
+        for (NSNotificationName name in @[UISceneDidEnterBackgroundNotification, UISceneWillEnterForegroundNotification, UISceneDidActivateNotification]) {
+            [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+                id scene = note.object;
+                if (!scene) return;
+                BOOL backgrounded = [note.name isEqualToString:UISceneDidEnterBackgroundNotification];
+                dispatch_block_t apply = ^{
+                    if (backgrounded) {
+                        [sg_inkBackgroundedScenes addObject:scene];
+                        if (sg_inkSource && inkWindowScene(sg_inkSource.window) == scene) SGRBackdropInkSetSource(nil, NO);
+                    } else {
+                        [sg_inkBackgroundedScenes removeObject:scene];
+                    }
+                };
+                if (NSThread.isMainThread) apply();
+                else dispatch_async(dispatch_get_main_queue(), apply);
+            }];
+        }
+    });
+}
+
 static BOOL sourceShows(UIView *source) {
-    if (!source.window) return NO;
+    if (!source.window || inkSceneBackgrounded(source.window)) return NO;
     for (UIView *view = source; view; view = view.superview)
         if (view.hidden || view.alpha <= 0.01) return NO;
     return UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
@@ -993,6 +1030,8 @@ static void inkTick(void) {
 static void scheduleInkTree(void);
 
 void SGRBackdropInkSetSource(UIView *source, BOOL moving) {
+    ensureInkSceneObserver();
+    if (source && inkSceneBackgrounded(source.window)) source = nil;
     moving = source && moving;
     if (source && source == sg_inkSource && moving == sg_inkTimer.valid) {
         if (sg_inkRetried && !sg_inkFollowTimer) SGRBackdropInkFollow(0);

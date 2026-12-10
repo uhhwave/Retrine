@@ -10,6 +10,10 @@
 @end
 
 BOOL SGRProbeFailUprightCover(UIImage *image) { return NO; }
+BOOL SGRProbeNoCommandBuffer(CAMetalLayer *layer) { return NO; }
+BOOL SGRProbeDestination(CAMetalLayer *layer, void (^present)(BOOL)) { return NO; }
+BOOL SGRProbeHoldPreparation(UIImage *image, dispatch_block_t publish) { return NO; }
+void SGRProbeLightBlur(UIImage *image) {}
 void SGRProbeFluidPreparation(SGRFluidLayer *layer) {}
 static id<MTLCommandBuffer> frame;
 void SGRProbeFluidFrame(CAMetalLayer *layer, id<CAMetalDrawable> drawable, id<MTLCommandBuffer> command) {
@@ -127,11 +131,21 @@ static void checkPreparation(SGRFluidLayer *layer) {
     preparations.firstObject();
     drainMain();
     HARNESS_CHECK(!layer.hidden);
-    id current = [layer valueForKey:@"cover"];
+    CALayer *copy = [[[layer valueForKey:@"canvas"] sublayers].firstObject sublayers].firstObject;
+    id current = copy.contents;
     HARNESS_CHECK(current != nil);
+    uint8_t rgba[4];
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef pixel = CGBitmapContextCreate(rgba, 1, 1, 8, 4, space,
+                                                kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    CGContextSetBlendMode(pixel, kCGBlendModeCopy);
+    CGContextDrawImage(pixel, CGRectMake(0, 0, 1, 1), (__bridge CGImageRef)current);
+    CGContextRelease(pixel);
+    HARNESS_CHECK(rgba[1] > MAX(rgba[0], rgba[2]) && !copy.superlayer.superlayer.hidden);
     late();
     drainMain();
-    HARNESS_CHECK([layer valueForKey:@"cover"] == current);
+    HARNESS_CHECK(copy.contents == current);
     [preparations removeAllObjects];
 
     layer.hidden = YES;
@@ -148,7 +162,7 @@ static void checkPreparation(SGRFluidLayer *layer) {
     HARNESS_CHECK(layer.hidden && preparations.count == 1 && scheduledCover == blue);
     preparations.firstObject();
     drainMain();
-    HARNESS_CHECK(!layer.hidden && [layer valueForKey:@"cover"] != current);
+    HARNESS_CHECK(!layer.hidden && copy.contents != current);
     [preparations removeAllObjects];
     layer.hidden = YES;
     [NSNotificationCenter.defaultCenter postNotificationName:SGRFluidSettingsDidChangeNotification object:nil];
@@ -179,6 +193,25 @@ static void checkPreparation(SGRFluidLayer *layer) {
     preparations.lastObject();
     drainMain();
     SGRResetFluidSettings();
+
+    // Resign while the accessor still says active: stop immediately, keep GPU held, defer artwork until activation.
+    active = YES;
+    layer.hidden = NO;
+    layer.moving = YES;
+    [preparations removeAllObjects];
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+    HARNESS_CHECK(!layer.artworkMoving && gpu.held && !gpu.moving);
+    [layer setArtwork:red animated:YES];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRFluidSettingsDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+    HARNESS_CHECK(!layer.artworkMoving && gpu.held && !gpu.moving && !preparations.count);
+    activate();
+    HARNESS_CHECK(preparations.count == 1 && scheduledCover == red);
+    preparations.firstObject();
+    drainMain();
+    HARNESS_CHECK(layer.artworkMoving);
+    layer.moving = NO;
+    puts("PASS: resign while accessor stays active stops fluid motion and defers work until activation");
 }
 
 int main(void) {
@@ -210,8 +243,17 @@ int main(void) {
         [field layoutIfNeeded];
         HARNESS_CHECK(CGRectEqualToRect(gpu.visibleRect, CGRectMake(0, 0, 358, 480)));
         checkPreviewPixels(gpu);
-        checkPreparation(field);
+        SGRFluidLayer *cold = [SGRFluidLayer layer];
+        cold.frame = CGRectMake(0, 0, 200, 200);
+        [cold layoutIfNeeded];
+        gpu = (id)cold.sublayers.firstObject;
+        // A shader compilation that never delivers a usable pipeline.
+        [gpu setValue:@NO forKey:@"ready"];
+        checkPreparation(cold);
+        HARNESS_CHECK(!gpu.hasPresentedCover && !gpu.rendering);
         SGRSetFluidRenderer(SGRFluidRendererLight);
+        preparations.lastObject();
+        drainMain();
         HARNESS_CHECK(gpu.superlayer == nil);
     }
     return 0;

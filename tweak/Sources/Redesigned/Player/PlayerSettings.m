@@ -366,7 +366,6 @@ static CGRect mixRect(CGRect a, CGRect b, CGFloat t) {
     if (!active) {
         SGRPlayerMotionPreviewStop();
         SGRPlayerVisualiserPreviewStop();
-        // Off the page: the clip and the hills come off the card, so neither plays for it.
         [_motion removeFromSuperview];
         _motion = nil;
         [_visualiser removeFromSuperview];
@@ -941,6 +940,7 @@ SGModSection *SGRPlayerButtonsSection(void) {
 @end
 
 @implementation SGRPlayerPage {
+    BOOL _pageVisible;
     UIView *_pinned;   // the card's place over the rows, in the page's color around it
     UIView *_header;   // the table's header: the room the card takes expanded, the segments and the note
     UILabel *_note;
@@ -951,6 +951,9 @@ SGModSection *SGRPlayerButtonsSection(void) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserver:self selector:@selector(appActivityChanged:) name:UIApplicationWillResignActiveNotification object:nil];
+    [center addObserver:self selector:@selector(appActivityChanged:) name:UIApplicationDidBecomeActiveNotification object:nil];
     _pinned = [UIView new];
     _pinned.backgroundColor = self.tableView.backgroundColor;   // the rows scroll under it
     [_pinned addSubview:self.preview];
@@ -1034,15 +1037,26 @@ SGModSection *SGRPlayerButtonsSection(void) {
     if (!CGRectEqualToRect(self.preview.frame, card)) self.preview.frame = card;
 }
 
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (void)appActivityChanged:(NSNotification *)note {
+    [self.preview setActive:_pageVisible && [note.name isEqualToString:UIApplicationDidBecomeActiveNotification]];
+}
+
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     self.backgrounds.selectedSegmentIndex = segmentOf(SGRPlayerBackground());
     [self showNote];
-    [self.preview setActive:YES];
+    _pageVisible = YES;
+    UIApplication *app = UIApplication.sharedApplication;
+    [self.preview setActive:app && app.applicationState == UIApplicationStateActive];
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
+    _pageVisible = NO;
     [self.preview setActive:NO];
 }
 

@@ -1,4 +1,5 @@
 #import "../harness-fail.h"
+#import "SGRGlass.h"
 #import "SGRSheetPopups.m"
 #import "ProfilePlaylists.m"
 
@@ -6,6 +7,58 @@
 @implementation HarnessShareMenu @end
 @interface _TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell : UIView @end
 @implementation _TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell @end
+
+@interface _TtC28EncoreConsumerMobile_BaseKit19HeaderNavigationBar : UIView @end
+@implementation _TtC28EncoreConsumerMobile_BaseKit19HeaderNavigationBar @end
+
+@interface BackPaneObserver : NSObject @end
+@implementation BackPaneObserver
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    HARNESS_CHECK(CGPointEqualToPoint([(UIView *)object center], CGPointMake(32, 37)));
+}
+@end
+
+void HarnessCheckBackButton(UIView *host) {
+    UIView *bar = [[_TtC28EncoreConsumerMobile_BaseKit19HeaderNavigationBar alloc] initWithFrame:host.bounds];
+    bar.accessibilityIdentifier = @"PremiumDestinationPage.HeaderNavigationBar";
+    UIView *button = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 48, 64)];
+    button.accessibilityIdentifier = @"Components.Header.UI.BackButton";
+    button.backgroundColor = UIColor.grayColor;
+    button.clipsToBounds = YES;
+    [bar addSubview:button];
+    UIView *disc = [[UIView alloc] initWithFrame:CGRectMake(16, 21, 32, 32)];
+    disc.layer.cornerRadius = 16;
+    disc.backgroundColor = [UIColor colorWithWhite:0 alpha:0.4];
+    [button addSubview:disc];
+    UIImage *image = [UIImage systemImageNamed:@"chevron.left"];
+    UIImageView *icon = [[UIImageView alloc] initWithImage:image];
+    icon.frame = CGRectMake(8, 8, 16, 16);
+    [disc addSubview:icon];
+    [host addSubview:bar];
+    [bar layoutIfNeeded];
+    UIView *pane = button.subviews.firstObject;
+    HARNESS_CHECK(SGRIsGlassShape(pane) && CGSizeEqualToSize(pane.bounds.size, CGSizeMake(44, 44)));
+    HARNESS_CHECK(CGPointEqualToPoint(pane.center, CGPointMake(32, 37)));
+    HARNESS_CHECK([pane isKindOfClass:SGLegacyGlassView.class]);
+    SGLegacyGlassView *glass = (id)pane;
+    HARNESS_CHECK(glass.capsule && glass.cornerRadius == 22);
+    HARNESS_CHECK(!button.clipsToBounds && !button.opaque && !disc.opaque);
+    HARNESS_CHECK(!button.layer.backgroundColor || CGColorGetAlpha(button.layer.backgroundColor) == 0);
+    HARNESS_CHECK(!disc.layer.backgroundColor || CGColorGetAlpha(disc.layer.backgroundColor) == 0);
+    UIView *film = [UIView new];
+    film.backgroundColor = UIColor.whiteColor;
+    [glass.contentView addSubview:film];
+    [button insertSubview:disc atIndex:0];
+    BackPaneObserver *observer = [BackPaneObserver new];
+    [pane addObserver:observer forKeyPath:@"center" options:0 context:NULL];
+    [bar setNeedsLayout];
+    [bar layoutIfNeeded];
+    [pane removeObserver:observer forKeyPath:@"center"];
+    HARNESS_CHECK(button.subviews.firstObject == pane && CGPointEqualToPoint(pane.center, CGPointMake(32, 37)));
+    HARNESS_CHECK([film.backgroundColor isEqual:UIColor.whiteColor]);
+    HARNESS_CHECK(icon.image == image && !icon.hidden && icon.alpha == 1 && icon.window == host.window);
+    [bar removeFromSuperview];
+}
 
 void HarnessSecondarySurfaces(UINavigationController *nav, UIViewController *visibility) {
     UIView *host = visibility.view;

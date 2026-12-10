@@ -279,6 +279,20 @@ static void checkPresetBackups(NSUserDefaults *store, NSString *suite) {
         importSettings(invalid, store, merged);
         HARNESS_CHECK([[store persistentDomainForName:suite] isEqual:merged]);
     }
+    NSDictionary *foreign = @{@"foreign": @{@"preset": @"Bass boost", @"path": @"foreign/hp", @"nodes": @"GraphicEQ: 100 -3"}};
+    NSDictionary *catalog = @{@"Bass boost": @{gain: @4}};
+    NSDictionary *exported = exportSettings(@{key: catalog, SGKeyDSPOutputs: foreign});
+    HARNESS_CHECK(([exported isEqual:@{key: catalog}]));
+    NSDictionary *bindings = @{@"local1": @{@"preset": @{@"factory": @"bass_boost"}, @"path": @"local/hp", @"nodes": @"GraphicEQ: 70 4"},
+                               @"local2": @{@"preset": @"Bass boost", @"path": @"", @"nodes": @""}};
+    NSDictionary *destination = @{SGKeyDSPOutputs: bindings, key: @{@"Bass boost": @{gain: @1}, @"Other": @{gain: @3}}};
+    for (NSDictionary *backup in @[exported, @{key: catalog, SGKeyDSPOutputs: foreign}]) {
+        [store setPersistentDomain:destination forName:suite];
+        importSettings(backup, store, destination);
+        HARNESS_CHECK(([[store persistentDomainForName:suite] isEqual:
+                        @{SGKeyDSPOutputs: bindings, key: @{@"Bass boost": @{gain: @4}, @"Other": @{gain: @3}}}]));
+    }
+    puts("G4: replacement import merges colliding user name and preserves only device-local routes");
     [store removePersistentDomainForName:suite];
 }
 

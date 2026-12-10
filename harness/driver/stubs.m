@@ -22,6 +22,7 @@ SGLibraryFont *SGFontLibraryFont(NSString *identifier) { return nil; }
 
 double SGPlayerSpeed(void) { return 1; }
 void SGSetPlayerSpeed(double speed) {}
+void SGPlayerSetGain(float gain) {}
 
 void SGSetSingOn(BOOL on) {}
 

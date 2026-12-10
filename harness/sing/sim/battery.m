@@ -53,6 +53,14 @@ static unsigned ticks;
 static SGSingSeparator *loaded;
 static SGSingSeparator *harnessSeparator(void) { return loaded ?: SGSingLoaderSeparator(); }
 static AudioStreamBasicDescription clientFormat;
+static unsigned prepareCompletions;
+@protocol HarnessSkip
+- (id)skipToNextTrackWithOptions:(id)options track:(id)track loggingParams:(id)params;
+@end
+static BOOL prepare(NSURL *url, void (^completion)(BOOL)) {
+    return SGSingLoaderPrepareNeural(url, ^(BOOL ok) { ++prepareCompletions; completion(ok); });
+}
+#define SGSingLoaderPrepareNeural prepare
 static BOOL readClientFormat(AudioStreamBasicDescription *format) {
     *format = clientFormat;
     return YES;
@@ -225,9 +233,12 @@ static void checkWorker(void) {
 // tick(), apply(), the loader and the separator all see the actual failed prediction.
 @interface TickModel : MLModel
 @property BOOL fails;
+@property BOOL countWarm;
 @end
+static atomic_uint neuralWindows;
 @implementation TickModel
 - (id<MLFeatureProvider>)predictionFromFeatures:(id<MLFeatureProvider>)input error:(NSError **)error {
+    if (self.countWarm) ++neuralWindows;
     if (self.fails) {
         if (error) *error = [NSError errorWithDomain:@"TickHarness" code:1 userInfo:nil];
         return nil;
@@ -315,14 +326,26 @@ static void nextTick(void) {
 
 static void checkPrepareBeforeEngine(void) {
     HARNESS_CHECK(!SGSingOn() && !atomic_load(&sg_engine));
+    SGKaraokeSeek(2000);
+    [SGKaraokePlayer() skipToNextTrackWithOptions:nil track:nil loggingParams:nil];
+    HARNESS_CHECK(!SGSingCommandRead().at);
+    noTicks();
     [SGPlayerState() setValue:@YES forKey:@"isPaused"];
     [NSUserDefaults.standardUserDefaults removeObjectForKey:kNeuralReadyOn];
     SGSetEnabled(SGKeySingPrepareAhead, YES);
     dispatch_semaphore_t finish = dispatch_semaphore_create(0);
+    dispatch_semaphore_t loading = dispatch_semaphore_create(0);
+    __block atomic_uint neuralLoads = 0;
     Method reader = class_getClassMethod(MLModel.class, @selector(modelWithContentsOfURL:configuration:error:));
     IMP stub = imp_implementationWithBlock(^MLModel *(id cls, NSURL *url, MLModelConfiguration *config, NSError **error) {
-        HARNESS_CHECK(!dispatch_semaphore_wait(finish, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)));
-        return [TickModel alloc];
+        TickModel *model = [TickModel alloc];
+        if (config.computeUnits != MLComputeUnitsCPUOnly) {
+            ++neuralLoads;
+            model.countWarm = YES;
+            dispatch_semaphore_signal(loading);
+            HARNESS_CHECK(!dispatch_semaphore_wait(finish, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)));
+        }
+        return model;
     });
     IMP original = method_setImplementation(reader, stub);
     __block NSString *published;
@@ -331,10 +354,31 @@ static void checkPrepareBeforeEngine(void) {
     prepareAhead();
     NSString *preparing = SGL(@"settings.karaoke.status.off_preparing", @"Off · preparing for the Neural Engine");
     until(^BOOL { return [published isEqualToString:preparing]; }, 2, @"published prepare-ahead");
+    HARNESS_CHECK(!dispatch_semaphore_wait(loading, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)));
     dispatch_semaphore_signal(finish);
     until(^BOOL { return SGSingLoaderPreparingSeconds() < 0; }, 3, @"prepare-ahead completion");
     HARNESS_CHECK([published isEqualToString:SGL(@"common.off", @"Off")] && !atomic_load(&sg_engine));
     noTicks();
+    for (int adopted = 0; adopted <= 1; ++adopted) {
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:kNeuralReadyOn];
+        unsigned warms = neuralWindows, completions = prepareCompletions, loads = neuralLoads;
+        prepareAhead();
+        HARNESS_CHECK(!dispatch_semaphore_wait(loading, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)));
+        if (adopted) {
+            SGSingLoaderWant(SGSingModelURL(), YES);
+            until(^BOOL { return SGSingLoaderFastState() == SGSingFastLoading; }, 2, @"fast-load adoption");
+        }
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+        HARNESS_CHECK(SGSingLoaderPreparingSeconds() < 0 && SGSingLoaderOutstanding() == 1);
+        noTicks();
+        dispatch_semaphore_signal(finish);
+        until(^BOOL { return !SGSingLoaderOutstanding(); }, 3, @"held framework call returns");
+        HARNESS_CHECK(neuralWindows == warms + adopted && neuralLoads == loads + 1 && prepareCompletions == completions);
+        if (adopted) HARNESS_CHECK(SGSingLoaderFastState() == SGSingFastReady);
+        else HARNESS_CHECK(![NSUserDefaults.standardUserDefaults objectForKey:kNeuralReadyOn]);
+        SGSingLoaderPurge(@"end held compile");
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    }
     [NSNotificationCenter.defaultCenter removeObserver:observer];
     method_setImplementation(reader, original);
     imp_removeBlock(stub);
@@ -554,11 +598,9 @@ static void checkHandback(void) {
             report(NO, 20.2);
             routeChanged(AVAudioSessionRouteChangeReasonOldDeviceUnavailable);
         } else report(YES, 20.2);
-        double landed = SGSingCommandRead().target;
-        HARNESS_CHECK(fabs(landed - 20.1) < (route ? 0.005 : 0.0001) && !SGSingHeldLead());
-        report(NO, landed);
+        HARNESS_CHECK(!SGSingCommandRead().at && !SGSingHeldLead());
         SGSingEngineRender(engine, 441, l, r, HarnessPositionPull, NULL);
-        HARNESS_CHECK(fabs(l[0] * 0x1p23 - landed * kSGSingRate) <= 1 && r[0] == l[0]);
+        HARNESS_CHECK(fabs(l[0] * 0x1p23 / kSGSingRate - 20.1) < (route ? 0.005 : 0.0001) && r[0] == l[0]);
     }
     puts("PASS retained sub-threshold lead off/rest/hot; pause and route seek and resume at the heard frame");
 }
@@ -568,6 +610,31 @@ static void checkLandings(void) {
     SGSetSingSpatial(YES);
     report(YES, 0);
     noTicks();
+    float left[441], right[441];
+    for (int pending = 0; pending <= 1; ++pending) {
+        SGSingEngineRender(engine, 441, left, right, tone, NULL);
+        HARNESS_CHECK(SGSingHeldLead() > 0);
+        if (pending) {
+            SGKaraokeSeek(10000);
+            HARNESS_CHECK(SGSingCommandRead().at);
+        }
+        SGSetSingOn(NO);
+        if (!pending) {
+            HARNESS_CHECK(SGSingHeldLead() > 0);
+            [SGKaraokePlayer() skipToNextTrackWithOptions:nil track:nil loggingParams:nil];
+        }
+        HARNESS_CHECK(!SGSingHeldLead() && !SGSingCommandRead().at);
+        float marker = 0.75f;
+        SGSingEngineRender(engine, 441, left, right, tone, &marker);
+        for (unsigned i = 0; i < 441; ++i) HARNESS_CHECK(left[i] == marker && right[i] == marker);
+        report(YES, 0);
+        noTicks();
+        SGSetSingOn(YES);
+        SGSingEngineRender(engine, 441, left, right, tone, NULL);
+        HARNESS_CHECK(SGSingHeldLead() > 0);
+        SGKaraokeSeek(0);
+        report(YES, 0);
+    }
     for (int timeout = 0; timeout <= 1; ++timeout) {
         SGKaraokeSeek(10000);
         // The first main-queue reconciliation cannot run before B supersedes A.
@@ -599,6 +666,9 @@ void HarnessSingBattery(NSSet *listeners) {
     SGSetSingChosenModel(SGSingModelLight);
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil
         usingBlock:^(NSNotification *note) {
+            static BOOL started;
+            if (started) return;
+            started = YES;
             [NSTimer scheduledTimerWithTimeInterval:0 repeats:NO block:^(NSTimer *timer) {
                 checkPrepareBeforeEngine();
                 checkModelReselection();

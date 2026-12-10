@@ -15,6 +15,7 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import "Redesigned/ContextMenu/ContextMenu.h"
+#import "Redesigned/ContextMenu/SGRContextMenuRows.h"
 #import "Redesigned/Album/Album.h"
 #import "Core/SGViewTree.h"
 #import "Headers/SPTPlayer.h"
@@ -79,6 +80,62 @@ static void check(BOOL ok, NSString *what) {
 
 static void after(NSTimeInterval seconds, dispatch_block_t block) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), block);
+}
+
+@interface SGHarnessGlyphCell : UITableViewCell
+@end
+@implementation SGHarnessGlyphCell
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (self.bounds.size.width == 375 && self.bounds.size.height > 0) self.textLabel.text = @"Hide song";
+}
+@end
+
+@interface SGHarnessGlyphSource : NSObject <UITableViewDataSource>
+@property (nonatomic, strong) UIImage *glyph;
+@end
+@implementation SGHarnessGlyphSource
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return 1; }
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
+    UITableViewCell *cell = [SGHarnessGlyphCell new];
+    cell.frame = CGRectZero;
+    UIImageView *icon = [UIImageView new];
+    icon.image = self.glyph;
+    icon.frame = CGRectZero;
+    [cell.contentView addSubview:icon];
+    return cell;
+}
+@end
+
+static void checkRowGlyphs(void) {
+    SGHarnessGlyphSource *source = [SGHarnessGlyphSource new];
+    source.glyph = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(24, 24)] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [context fillRect:CGRectMake(4, 4, 16, 16)];
+    }];
+    UITableView *table = [[UITableView alloc] initWithFrame:CGRectZero];
+    table.dataSource = source;
+    SGRSheetRow *row = SGRContextMenuReadRow(table, [NSIndexPath indexPathForRow:0 inSection:0]);
+    check([row.title isEqual:@"Hide song"] && row.image.CGImage == source.glyph.CGImage &&
+          row.image.renderingMode == UIImageRenderingModeAlwaysTemplate, @"unlaid-out data source glyph reaches the menu as a template");
+
+    UIView *root = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 375, 64)];
+    UIImageView *accessory = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right"]];
+    accessory.frame = CGRectMake(320, 0, 20, 20);
+    [root addSubview:accessory];
+    UIImageView *icon = [[UIImageView alloc] initWithImage:source.glyph];
+    icon.frame = CGRectMake(8, 0, 44, 44);
+    [root addSubview:icon];
+    check(SGRContextMenuGlyph(root, nil).CGImage == source.glyph.CGImage, @"padded leading icon wins over the trailing chevron");
+    [accessory removeFromSuperview];
+    icon.frame = CGRectMake(8, 0, 72, 36);
+    check(!SGRContextMenuGlyph(root, nil), @"banner is not a row glyph");
+    [icon removeFromSuperview];
+    [root addSubview:[[UIView alloc] initWithFrame:CGRectMake(2, 4, 16, 16)]];
+    check(!SGRContextMenuGlyph(root, nil), @"a transparent spacer alone has no glyph");
+    UIView *drawn = [[UIView alloc] initWithFrame:CGRectMake(22, 4, 24, 24)];
+    drawn.backgroundColor = UIColor.whiteColor;
+    [root addSubview:drawn];
+    check(CGSizeEqualToSize(SGRContextMenuGlyph(root, nil).size, CGSizeMake(24, 24)), @"spacer does not shadow the drawn leading glyph");
 }
 
 #import "../harness-wait.h"
@@ -1207,12 +1264,16 @@ static BOOL noIcons(UIMenuElement *item) {
             waitFor(^BOOL { return self.sheetWindow != nil; }, 3, ^{
                 NSArray *cached = @[@"Add to Liked Songs", @"Speed, Pitch & Reverb", @"Hide in this playlist", @"Go to album"];
                 check([moreTitles(visibleMenu(self.front)) isEqual:cached], @"cached Like and Hide occupy their configured slots in More");
+                check([moreMenu(visibleMenu(self.front)).children[2].image isEqual:[UIImage systemImageNamed:@"xmark.circle"]],
+                      @"Hide without a Spotify glyph keeps the lead X");
                 [self.mockSheet giveRows];
                 waitFor(^BOOL { return [moreTitles(visibleMenu(self.front)) containsObject:@"Sleep timer"]; }, 3, ^{
                     NSArray *live = [cached arrayByAddingObjectsFromArray:@[@"Lyrics", @"Row 1", @"Row 2", @"Row 3", @"Row 4",
                         @"Row 5", @"Row 6", @"Row 7", @"Row 8", @"Sleep timer"]];
                     UIMenu *root = visibleMenu(self.front), *more = moreMenu(root);
                     check([moreTitles(root) isEqual:live], @"live Like and Hide are each shown once at the configured positions");
+                    check([more.children[2].image isEqual:[[UIImage systemImageNamed:@"eye.slash"] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate]],
+                          @"Hide uses Spotify's glyph when available");
                     UIMenuElement *firstSlot = more.children.firstObject;
                     pickElement(more);
                     waitFor(^BOOL { return menuShows(@"Speed, Pitch & Reverb"); }, 3, ^{
@@ -1230,12 +1291,17 @@ static BOOL noIcons(UIMenuElement *item) {
     }
     if ([run hasPrefix:@"layout-"]) { [self checkLayout:run finish:finish]; return; }
     if ([run isEqual:@"icons"]) {
+        checkRowGlyphs();
+        sg_inPlaylist = YES;
+        self.banElement.hidden = NO;
+        [self.view layoutIfNeeded];
         NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
         [prefs setBool:NO forKey:SGRKeyMenuIcons];
         [prefs setObject:@{@"more": @[@"lyricsStyle", @"sound"]} forKey:SGRKeyPlayerMenuLayout];
         [self tap:^(CFTimeInterval took) {
             waitFor(^BOOL { return menuShows(@"Go to album"); }, 3, ^{
                 UIMenu *root = visibleMenu(self.front);
+                check([shownOrder(self.front) containsObject:@"Hide in this playlist"], @"icons-off check includes relocated Hide");
                 UIMenu *quick = (UIMenu *)root.children.firstObject;
                 check([[quick.children valueForKey:@"title"] isEqual:quickTitles()] &&
                       quick.preferredElementSize == UIMenuElementSizeMedium, @"quick row remains a three-button palette");
@@ -1338,7 +1404,7 @@ static BOOL noIcons(UIMenuElement *item) {
                     return;
                 }
                 [pick sendActionsForControlEvents:UIControlEventTouchUpInside];
-                waitFor(^BOOL { return !self.createSheet.viewIfLoaded.window; }, 3, ^{
+                waitFor(^BOOL { return !self.createSheet.viewIfLoaded.window && HarnessFocus != nil; }, 3, ^{
                     check(sg_creates == 1 && [sg_created isEqual:@"블렌드"] && sg_groupOpened == sg_groupClosed, @"dropdown fires Spotify's original Create row and closes its group");
                     check(HarnessFocus == plus && plus.isAccessibilityElement && !plus.accessibilityElementsHidden && !plus.hidden,
                           [NSString stringWithFormat:@"Library focus %@, expected %@", HarnessFocus, plus]);
@@ -2003,14 +2069,14 @@ static BOOL noIcons(UIMenuElement *item) {
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     if (is(@"normalize")) {
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-        NSArray *all = @[@"save", @"hide", @"spotify", @"sound", @"audioEffects", @"songCard", @"blockSong",
+        NSArray *all = @[@"save", @"hide", @"chapters", @"spotify", @"sound", @"audioEffects", @"songCard", @"blockSong",
                          @"lyricsPiP", @"queue", @"lyricsSearch", @"lyricsStyle", @"background", @"lyricsSource"];
         for (id corrupt in @[@"not a dictionary", @{@"main": @1, @"more": @{}}]) {
             [defaults setObject:corrupt forKey:SGRKeyPlayerMenuLayout];
             check([SGRPlayerMenuLayout() isEqual:@{@"main":all, @"more":@[]}], @"malformed layout restores default order");
         }
         [defaults setObject:@{@"main":@[@"queue", @17, @"invalid", @"queue"], @"more":@[@"queue", @"sound", @"sound", @{}]} forKey:SGRKeyPlayerMenuLayout];
-        check([SGRPlayerMenuLayout() isEqual:@{@"main":@[@"queue", @"save", @"hide", @"spotify", @"audioEffects", @"songCard", @"blockSong",
+        check([SGRPlayerMenuLayout() isEqual:@{@"main":@[@"queue", @"save", @"hide", @"chapters", @"spotify", @"audioEffects", @"songCard", @"blockSong",
              @"lyricsPiP", @"lyricsSearch", @"lyricsStyle", @"background", @"lyricsSource"], @"more":@[@"sound"]}], @"main wins duplicates and missing known items return in default order");
         exit(0);
     }

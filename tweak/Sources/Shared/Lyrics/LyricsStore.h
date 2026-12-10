@@ -20,6 +20,10 @@ void SGLyricsStoreSize(void (^done)(unsigned long long bytes));
 void SGLyricsStoreDeleteAll(void (^done)(unsigned long long remainingBytes));
 
 @class SGLyricsLease;
+void SGLyricsStoreSaveAnswer(NSString *track, NSArray<SGKaraokeLine *> *lines, NSString *credit,
+                             SGLyricsResult *origin, SGLyricsLease *lease, BOOL (^currentSelection)(void), void (^published)(BOOL));
+@class SGLyricsDiskRecord;
+SGLyricsDiskRecord *SGLyricsStoreNewDestination(void);
 typedef NS_ENUM(NSInteger, SGBulkWrite) { SGBulkFailed, SGBulkWritten, SGBulkAlreadyPresent, SGBulkCapacity };
 // Object is the changed track, or nil if multiple/unknown entries may have changed.
 extern NSNotificationName const SGLyricsStoreChanged;

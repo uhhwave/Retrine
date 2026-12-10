@@ -20,10 +20,30 @@ static const float kAsSungCatch = 0.08f;
 static const CGFloat kMarkWidth = 14;
 static char kButtonGlassKey, kPanelGlassKey;
 
+static BOOL sg_singInactive;
+static NSHashTable<SGRSingButton *> *sg_singButtons;
+static NSHashTable *sg_singBackgroundedScenes;
+
+static id singWindowScene(UIWindow *window) {
+    return [window respondsToSelector:@selector(windowScene)] ? window.windowScene : nil;
+}
+
+static BOOL singViewIsActive(UIView *view) {
+    UIApplication *app = UIApplication.sharedApplication;
+    if (sg_singInactive || (app && app.applicationState != UIApplicationStateActive)) return NO;
+    id scene = singWindowScene(view.window);
+    if (!scene) return YES;
+    if ([sg_singBackgroundedScenes containsObject:scene]) return NO;
+    return !([scene respondsToSelector:@selector(activationState)] &&
+             [(UIWindowScene *)scene activationState] == UISceneActivationStateBackground);
+}
+
 @implementation SGRSingButton {
     UIButton *_button;   // holds no glass, so its alpha is free to fade
     CAShapeLayer *_ring;
     BOOL _ringShown;
+    BOOL _turning;
+    BOOL _paused;
     NSString *_glyph;
     UIView *_panel;
     UISlider *_slider;
@@ -35,8 +55,51 @@ static char kButtonGlassKey, kPanelGlassKey;
     BOOL _panelShown;
 }
 
+static void ensureSingActivityObserver(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        sg_singBackgroundedScenes = [NSHashTable weakObjectsHashTable];
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        for (NSString *name in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification, UIApplicationDidBecomeActiveNotification]) {
+            [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+                BOOL active = [note.name isEqualToString:UIApplicationDidBecomeActiveNotification];
+                dispatch_block_t apply = ^{
+                    sg_singInactive = !active;
+                    for (SGRSingButton *button in [sg_singButtons allObjects]) {
+                        if (active) [button resumeActivity];
+                        else [button pauseActivity];
+                    }
+                };
+                if (NSThread.isMainThread) apply();
+                else dispatch_async(dispatch_get_main_queue(), apply);
+            }];
+        }
+        for (NSString *name in @[UISceneDidEnterBackgroundNotification, UISceneWillEnterForegroundNotification, UISceneDidActivateNotification]) {
+            [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+                id scene = note.object;
+                if (!scene) return;
+                BOOL backgrounded = [note.name isEqualToString:UISceneDidEnterBackgroundNotification];
+                dispatch_block_t apply = ^{
+                    if (backgrounded) [sg_singBackgroundedScenes addObject:scene];
+                    else [sg_singBackgroundedScenes removeObject:scene];
+                    for (SGRSingButton *button in [sg_singButtons allObjects]) {
+                        if (singWindowScene(button.window) != scene) continue;
+                        if (backgrounded) [button pauseActivity];
+                        else [button resumeActivity];
+                    }
+                };
+                if (NSThread.isMainThread) apply();
+                else dispatch_async(dispatch_get_main_queue(), apply);
+            }];
+        }
+    });
+}
+
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
+    ensureSingActivityObserver();
+    if (!sg_singButtons) sg_singButtons = [NSHashTable weakObjectsHashTable];
+    [sg_singButtons addObject:self];
     // The Kit's glass behind a plain button (layoutSubviews), the same material as the pronunciation and
     // translation button across from it, so the glass can be faded by its effect when the controls go.
     UIButtonConfiguration *config = [UIButtonConfiguration plainButtonConfiguration];
@@ -99,13 +162,43 @@ static char kButtonGlassKey, kPanelGlassKey;
     if (_panel) SGRShowGlass([self placePanel], _panelShown);
 }
 
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (!self.window) [_ring removeAnimationForKey:@"turn"];
+    else if (singViewIsActive(self)) [self refreshAnimated:NO];
+    else [self pauseActivity];
+}
+
+- (void)pauseActivity {
+    _paused = YES;
+    [_ring removeAnimationForKey:@"turn"];
+    if (_hide || _panelShown) [self panelGone];
+}
+
+- (void)resumeActivity {
+    if (!singViewIsActive(self)) return;
+    [self refreshAnimated:NO];
+}
+
+- (void)installTurn {
+    if ([_ring animationForKey:@"turn"]) return;
+    CABasicAnimation *turn = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+    turn.fromValue = @0;
+    turn.toValue = @(2 * M_PI);
+    turn.duration = 1;
+    turn.repeatCount = HUGE_VALF;
+    turn.removedOnCompletion = NO;
+    [_ring addAnimation:turn forKey:@"turn"];
+}
+
 // Goes with the host's controls, in the host's animation: the glass dematerializes, the glyph and the ring
 // fade, and an open slider goes with them.
 - (void)setTucked:(BOOL)tucked {
     _tucked = tucked;
     [self updateButtonGlass];
     _button.alpha = tucked ? 0 : 1;
-    [self showRing];
+    if (!tucked && _turning && _ringShown && self.window && singViewIsActive(self)) [self installTurn];
+    [self showRingAnimated:singViewIsActive(self)];
     self.userInteractionEnabled = !tucked;
     if (tucked && _panelShown) [self panelGone];
 }
@@ -113,6 +206,16 @@ static char kButtonGlassKey, kPanelGlassKey;
 #pragma mark - what Sing is doing
 
 - (void)refresh {
+    [self refreshAnimated:!_paused];
+}
+
+- (void)refreshAnimated:(BOOL)animated {
+    if (!singViewIsActive(self)) {
+        [self pauseActivity];
+        return;
+    }
+    BOOL animate = animated && !_paused && self.window != nil;
+    _paused = NO;
     SGSingState state = SGSingCurrentState();
     NSString *glyph = @"mic.fill";
     UIColor *tint = UIColor.whiteColor;
@@ -147,7 +250,7 @@ static char kButtonGlassKey, kPanelGlassKey;
         _glyph = glyph;
         UIButtonConfiguration *config = _button.configuration;
         if (@available(iOS 26.0, *)) {
-            config.symbolContentTransition = SGRReduceMotion() || !self.window ? nil
+            config.symbolContentTransition = SGRReduceMotion() || !animate ? nil
                 : [UISymbolContentTransition transitionWithContentTransition:[NSSymbolReplaceContentTransition replaceDownUpTransition]];
         }
         config.image = [UIImage systemImageNamed:glyph];
@@ -155,7 +258,7 @@ static char kButtonGlassKey, kPanelGlassKey;
     }
     UIColor *color = [tint colorWithAlphaComponent:alpha];
     if (![color isEqual:_button.tintColor]) {
-        if (self.window) SGRAnimate(SGRMotionFade, ^{ self->_button.tintColor = color; }, nil);
+        if (animate) SGRAnimate(SGRMotionFade, ^{ self->_button.tintColor = color; }, nil);
         else _button.tintColor = color;
     }
 
@@ -163,34 +266,40 @@ static char kButtonGlassKey, kPanelGlassKey;
     // to be left out.
     _ringShown = progress >= 0;
     BOOL turns = progress > 1 && !SGRReduceMotion();
+    _turning = turns;
     if (progress > 1) {
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         _ring.strokeEnd = 0.25;
         [CATransaction commit];
     } else if (progress >= 0) {
+        [CATransaction begin];
+        if (!animate) [CATransaction setDisableActions:YES];
         _ring.strokeEnd = progress;
+        [CATransaction commit];
     }
-    if (turns && ![_ring animationForKey:@"turn"]) {
-        CABasicAnimation *turn = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
-        turn.fromValue = @0;
-        turn.toValue = @(2 * M_PI);
-        turn.duration = 1;
-        turn.repeatCount = HUGE_VALF;
-        turn.removedOnCompletion = NO;
-        [_ring addAnimation:turn forKey:@"turn"];
-    } else if (!turns && progress >= 0) {
+    if (turns && !_tucked && self.window) {
+        [self installTurn];
+    } else if (!animate || (!turns && progress >= 0) || _tucked || !self.window) {
         [_ring removeAnimationForKey:@"turn"];
     }
-    [self showRing];
+    [self showRingAnimated:animate];
 }
 
 // The ring fades rather than popping in and out; a turning one keeps turning until it is gone.
-- (void)showRing {
+- (void)showRingAnimated:(BOOL)animated {
     float opacity = _ringShown && !_tucked ? 1 : 0;
-    if (_ring.opacity == opacity) return;
+    if (_ring.opacity == opacity) {
+        if (opacity == 0) [_ring removeAnimationForKey:@"turn"];
+        return;
+    }
     [CATransaction begin];
-    [CATransaction setAnimationDuration:SGRCrossfade];
+    if (!animated || !singViewIsActive(self)) {
+        [CATransaction setDisableActions:YES];
+        [_ring removeAnimationForKey:@"opacity"];
+    } else {
+        [CATransaction setAnimationDuration:SGRCrossfade];
+    }
     [CATransaction setCompletionBlock:^{
         if (self->_ring.opacity == 0) [self->_ring removeAnimationForKey:@"turn"];
     }];
@@ -230,8 +339,7 @@ static char kButtonGlassKey, kPanelGlassKey;
 
 static void tell(NSString *message, NSString *action, void (^then)(void)) {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.karaoke.title", @"Karaoke") message:message preferredStyle:UIAlertControllerStyleAlert];
-    // Over the player, which is dark whatever the system's appearance.
-    alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    SGPresentDark(alert);
     if (action) [alert addAction:[UIAlertAction actionWithTitle:action style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { then(); }]];
     [alert addAction:[UIAlertAction actionWithTitle:action ? SGL(@"common.cancel", @"Cancel") : SGL(@"common.ok", @"OK") style:UIAlertActionStyleCancel handler:nil]];
     [SGTopController() presentViewController:alert animated:YES completion:nil];
@@ -353,6 +461,8 @@ static void tell(NSString *message, NSString *action, void (^then)(void)) {
 
 - (void)letPanelGo {
     [_hide invalidate];
+    _hide = nil;
+    if (!_panelShown || !singViewIsActive(self)) return;
     __weak SGRSingButton *weakSelf = self;
     _hide = [NSTimer scheduledTimerWithTimeInterval:kPanelStays repeats:NO block:^(NSTimer *timer) { [weakSelf hidePanel]; }];
 }

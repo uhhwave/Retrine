@@ -16,7 +16,7 @@ static void dressBar(UIView *bar) {
     }
     if (!page && !SGRPlaylistPageOf(bar) && ![bar.accessibilityIdentifier isEqual:@"PremiumDestinationPage.HeaderNavigationBar"]) return;
     static char back, title;
-    SGRGlassFlatBox(SGRFindByIdentifier(bar, @"Components.Header.UI.BackButton", &back), NO);
+    SGRGlassBackButton(SGRFindByIdentifier(bar, @"Components.Header.UI.BackButton", &back));
     for (UIView *v in bar.subviews) {
         if ([v isKindOfClass:NSClassFromString(@"LegacyUI_ECMCoreKit.GradientView")]) SGRBlankView(v);
         if (![v isKindOfClass:NSClassFromString(@"SPTEncoreLabel")]) continue;

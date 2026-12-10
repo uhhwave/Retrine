@@ -4,12 +4,19 @@
 #import "Native/Appearance/Appearance.h"
 #import "Redesigned/Kit/SGRAccent.h"
 #import "Redesigned/Kit/SGRTokens.h"
+#import "Settings/SGModPage.h"
 #import "Shared/Fonts/Fonts.h"
 
 BOOL harnessSolidGlass;
-BOOL SGRReduceTransparency(void) { return harnessSolidGlass || UIAccessibilityIsReduceTransparencyEnabled(); }
-BOOL SGRReduceMotion(void) { return UIAccessibilityIsReduceMotionEnabled(); }
-UIColor *SGRSolidGlassFill(void) { return [UIColor colorWithWhite:1 alpha:0.16]; }
+#define SGRReduceTransparency systemReduceTransparency
+#define SGRAccent tokenAccent
+#import "Redesigned/Kit/SGRTokens.m"
+#undef SGRAccent
+#undef SGRReduceTransparency
+BOOL SGRReduceTransparency(void) { return harnessSolidGlass || systemReduceTransparency(); }
+UIView *SGRAlbumPageOf(UIView *view) { return nil; }
+UIView *SGRArtistPageOf(UIView *view) { return nil; }
+UIView *SGRPlaylistPageOf(UIView *view) { return nil; }
 
 static NSInteger valid(NSInteger rgb) {
     return rgb >= 0 && rgb <= 0xFFFFFF ? rgb : -1;
@@ -19,6 +26,7 @@ NSInteger SGAccentRGB(void) { NSInteger rgb = valid(SGInt(SGKeyAccent, -1)); ret
 UIColor *SGRAccentColor(void) { return valid(SGInt(SGRKeyAccent, SGRDefaultAccent)) < 0 ? nil : UIColor.redColor; }
 NSInteger SGRAccentRGB(void) { NSInteger rgb = valid(SGInt(SGRKeyAccent, SGRDefaultAccent)); return rgb < 0 ? SGSpotifyGreen : rgb; }
 NSInteger SGRPickedAccentRGB(void) { return SGRAccentRGB(); }
+UIColor *SGRAccent(void) { return SGColorRGB(SGRAccentRGB()); }
 void SGRAccentPreferencesChanged(void) {}
 void SGRefreshExplicitBadges(void) {}
 void SGRRefreshExplicitBadges(void) {}

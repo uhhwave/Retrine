@@ -6,8 +6,8 @@
 // A play with no album -- Spotify's basic export carries none -- matches no row.
 //
 // The counts are added up off the main thread from a snapshot of the log, once when an album row first asks
-// and again whenever the log changes. The log only ever grows at its end except when it is erased or read
-// again, so an unchanged log generation adds only the plays past the ones already counted.
+// and again when active with pending changes. An unchanged log generation adds only the plays past the
+// ones already counted.
 // Threading: main thread only, but for the adding up.
 #import "Core/SGCore.h"
 #import "Shared/ListeningStats/ListeningStats.h"
@@ -19,7 +19,16 @@ NSNotificationName const SGRAlbumPlayCountsDidChangeNotification = @"SGRAlbumPla
 static NSDictionary<NSString *, NSNumber *> *sgr_counts;
 static NSUInteger sgr_generation;     // the log generation the counts were taken from
 static NSUInteger sgr_counted;          // how many of its plays they cover
-static BOOL sgr_started, sgr_busy, sgr_again;
+static BOOL sgr_started, sgr_active, sgr_pending;
+static NSObject *sgr_request;
+
+#ifdef SGR_ALBUM_COUNT_PROBE
+void SGRDeliverAlbumCount(dispatch_block_t completion);
+#else
+static void SGRDeliverAlbumCount(dispatch_block_t completion) {
+    dispatch_async(dispatch_get_main_queue(), completion);
+}
+#endif
 
 static NSString *folded(NSString *text) {
     NSString *clean = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -34,30 +43,27 @@ static NSString *keyOf(NSString *album, NSString *title) {
 
 static void refresh(void);
 
-static void counted(NSUInteger generation, NSUInteger total, NSDictionary *counts) {
-    sgr_busy = NO;
+static void counted(NSObject *request, NSUInteger generation, NSUInteger total, NSDictionary *counts) {
+    if (request != sgr_request) return;
+    sgr_request = nil;
     BOOL changed = ![counts isEqualToDictionary:sgr_counts ?: @{}];
     sgr_counts = counts;
     sgr_generation = generation;
     sgr_counted = total;
     if (changed) [NSNotificationCenter.defaultCenter postNotificationName:SGRAlbumPlayCountsDidChangeNotification object:nil];
-    if (sgr_again) {
-        sgr_again = NO;
-        refresh();
-    }
+    refresh();
 }
 
 static void refresh(void) {
-    if (sgr_busy) {
-        sgr_again = YES;
-        return;
-    }
-    sgr_busy = YES;
+    if (!sgr_active || !sgr_pending || sgr_request) return;
+    sgr_pending = NO;
+    NSObject *request = sgr_request = [NSObject new];
     SGPlayLog *log = SGListeningLog();
     [log loadWithCompletion:^{
+        if (request != sgr_request) return;
         // A failed load has no complete history to count.
         if (log.loadError) {
-            counted(log.playsGeneration, 0, @{});
+            counted(request, log.playsGeneration, 0, @{});
             return;
         }
         NSUInteger generation = log.playsGeneration;
@@ -81,7 +87,7 @@ static void refresh(void) {
                 if (key.length) counts[key] = @(counts[key].unsignedIntegerValue + 1);
             }
             NSDictionary *done = [counts copy];
-            dispatch_async(dispatch_get_main_queue(), ^{ counted(generation, total, done); });
+            SGRDeliverAlbumCount(^{ counted(request, generation, total, done); });
         });
     }];
 }
@@ -89,12 +95,27 @@ static void refresh(void) {
 NSUInteger SGRAlbumPlayCount(NSString *album, NSString *title) {
     if (!sgr_started) {
         sgr_started = YES;
-        // queue:nil and over to main: the log is the main thread's, but a notification observed on the main
-        // queue makes whoever posts it wait (AGENTS.md).
-        [NSNotificationCenter.defaultCenter addObserverForName:SGPlayLogDidChangeNotification object:SGListeningLog()
-                                                         queue:nil usingBlock:^(NSNotification *note) {
-            dispatch_async(dispatch_get_main_queue(), ^{ refresh(); });
+        UIApplication *app = UIApplication.sharedApplication;
+        sgr_active = !app || app.applicationState == UIApplicationStateActive;
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        for (NSNotificationName name in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification]) {
+            [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+                sgr_active = NO;
+                if (sgr_request) {
+                    sgr_request = nil;
+                    sgr_pending = YES;
+                }
+            }];
+        }
+        [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            sgr_active = YES;
+            refresh();
         }];
+        [center addObserverForName:SGPlayLogDidChangeNotification object:SGListeningLog() queue:nil usingBlock:^(NSNotification *note) {
+            sgr_pending = YES;
+            refresh();
+        }];
+        sgr_pending = YES;
         refresh();
     }
     NSString *key = keyOf(album, title);

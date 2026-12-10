@@ -53,20 +53,29 @@ BOOL CoverFixtureAutoplay(void) { return autoplay; }
     [self didChangeValueForKey:@"status"];
 }
 @end
-static NSUInteger activeGraphs(void) {
+static NSString *activeGraphField(void) {
     @autoreleasepool {
         SGRAnimatedCovers *arbiter = SGRExtraCovers();
         for (NSString *key in @[@"player", @"loop", @"layer", @"lease"])
-            if ([arbiter valueForKey:key]) return 1;
-        return latest && (!latest.paused || !latest.emptied || !latest.stoppedLooping || latest.player.rate != 0 ||
-                          latest.player.items.count || latest.layer.player || latest.layer.superlayer);
+            if ([arbiter valueForKey:key]) return key;
+        if (!latest) return nil;
+        if (!latest.paused) return @"!latest.paused";
+        if (!latest.emptied) return @"!latest.emptied";
+        if (!latest.stoppedLooping) return @"!latest.stoppedLooping";
+        if (latest.player.rate != 0) return @"latest.player.rate";
+        if (latest.player.items.count) return @"latest.player.items.count";
+        if (latest.layer.player) return @"latest.layer.player";
+        if (latest.layer.superlayer) return @"latest.layer.superlayer";
+        return nil;
     }
 }
 static AVPlayerLayer *video(UIView *host);
-static void assertInactive(UIView *host) {
-    HARNESS_CHECK(activeGraphs() == 0);
-    HARNESS_CHECK(!video(host));
+static void assertInactiveAt(UIView *host, const char *file, int line) {
+    NSString *field = activeGraphField();
+    if (field) HarnessFail(file, line, @"active cover graph: %@", field);
+    if (video(host)) HarnessFail(file, line, @"!video(host)");
 }
+#define assertInactive(host) assertInactiveAt(host, __FILE__, __LINE__)
 void CoverFixtureAwaitRelease(void) { HARNESS_AWAIT(allocatedGraphs == 0); }
 @interface MeasuredHeroPlayer : AVQueuePlayer
 @end
@@ -626,7 +635,7 @@ static void checkRowsAndBar(void) {
         @autoreleasepool {
             [card.layer addSublayer:[CALayer layer]];
             CoverFixtureClose(window.rootViewController.view, interactive, cancel,
-                              ^BOOL { return !video(bar) && activeGraphs() == 0; }, playing);
+                              ^BOOL { return !video(bar) && !activeGraphField(); }, playing);
         }
         // The bar can own a new graph already; the graph revoked at capture must be gone.
         HARNESS_AWAIT(!beforeCapture.player && !beforeCapture.layer && playing());
@@ -634,7 +643,7 @@ static void checkRowsAndBar(void) {
     close(NO, NO);
     for (NSNumber *cancel in @[@YES, @NO]) {
         close(YES, cancel.boolValue);
-        @autoreleasepool { CoverFixtureAppearance(window.rootViewController.view, cancel.boolValue, ^BOOL { return !video(bar) && activeGraphs() == 0; }); }
+        @autoreleasepool { CoverFixtureAppearance(window.rootViewController.view, cancel.boolValue, ^BOOL { return !video(bar) && !activeGraphField(); }); }
         HARNESS_AWAIT(video(bar).readyForDisplay);
     }
     UIView *native = [[UIView alloc] initWithFrame:CGRectMake(8,8,71,40)];
@@ -733,7 +742,7 @@ static void checkRowsAndBar(void) {
     HARNESS_CHECK(dimmed + 10 < plain);
     SGRWithdrawBars(reused);
     HARNESS_CHECK(CoverFixtureGreen(top) > dimmed + 10);
-    @autoreleasepool { fling(outer, ^BOOL { return !video(top) && !video(lower) && activeGraphs() == 0 && allocatedGraphs == 0 && top.image; }); }
+    @autoreleasepool { fling(outer, ^BOOL { return !video(top) && !video(lower) && !activeGraphField() && allocatedGraphs == 0 && top.image; }); }
     HARNESS_AWAIT(video(top).readyForDisplay);
     SGRHeaderClip *hero = [[SGRHeaderClip alloc] initWithFile:clip() appearance:^(BOOL shown, BOOL entrance) {}];
     [card.layer addSublayer:[CALayer layer]];

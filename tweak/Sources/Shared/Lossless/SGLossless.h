@@ -5,6 +5,7 @@
 //     Lossless.x           anchors again at each track start, seek or resume (the switch below)
 //     SGSourceEvents.x     drops the anchor at a seek, skip, pause or route change
 #import <Foundation/Foundation.h>
+#import "Shared/Player/SpeedPitch.h"
 
 #define SGKeyLossless @"spotifyglass.lossless"   // off unless set
 
@@ -13,6 +14,10 @@ NS_ASSUME_NONNULL_BEGIN
 // it until another path or SGLosslessStop(YES). The search looks within 8 s of hintSeconds, or the whole file when
 // hintSeconds is negative. Nil with *error when Spotify's sound does not match the file or the source changed.
 NSDictionary *_Nullable SGLosslessAnchor(NSString *path, double hintSeconds, NSString *_Nullable *_Nonnull error);
+// Arms observation before reading source state. On Unknown, retains onFirstSounding for a single
+// Unknown -> Sounding wake of that lifetime; the callback returns YES if it takes over the observer.
+SGPlayerSourceState SGLosslessObserveSource(uint64_t *_Nullable lifetime, BOOL (^_Nullable onFirstSounding)(uint64_t lifetime));
+void SGLosslessStopObservingSource(void);
 // Installs the selector before returning the token and its source epoch.
 uint64_t SGLosslessReserve(uint64_t *epoch);
 BOOL SGLosslessCurrent(uint64_t token, uint64_t epoch);

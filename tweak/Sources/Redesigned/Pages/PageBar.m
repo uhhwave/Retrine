@@ -29,7 +29,8 @@ static void place(SGRPageBarPlates *state, NSUInteger index, UIView *content, UI
         [state.plates addObject:holder];
     }
     UIView *holder = state.plates[index];
-    if (holder.superview != content) [content insertSubview:holder atIndex:0];
+    if (holder.superview != content || content.subviews[index] != holder)
+        [content insertSubview:holder atIndex:index];
     CGRect control = [source convertRect:source.bounds toView:content];
     CGRect frame = CGRectMake(round(CGRectGetMidX(control) - size.width/2),
                               round(CGRectGetMidY(control) - size.height/2), size.width, size.height);
@@ -72,6 +73,8 @@ void SGRLayoutPageBar(UINavigationBar *bar) {
         if ([sub isKindOfClass:NSClassFromString(@"_UINavigationBarTitleControl")] && bar.topItem.title.length) {
             CGSize size = CGSizeMake(MIN(sub.bounds.size.width + 24, content.bounds.size.width), 44);
             place(state, used++, content, sub, size);
+        } else if ([sub isKindOfClass:NSClassFromString(@"_UIButtonBarButton")]) {
+            place(state, used++, content, sub, CGSizeMake(MAX(44, sub.bounds.size.width), 44));
         } else if ([sub isKindOfClass:NSClassFromString(@"_UIButtonBarStackView")]) {
             for (UIView *button in sub.subviews)
                 if (!button.hidden && button.alpha > 0 && !CGRectIsEmpty(button.bounds))

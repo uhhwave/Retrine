@@ -21,6 +21,11 @@ static void verifyLoadedCredit(UICollectionViewCell *cell) {
     UIView *top = box(row, _TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI9TitleView.class, CGRectMake(16, 8, 200, 18), nil);
     UILabel *title = label(top, top.bounds, @"Cry For Me", 13, UIColor.whiteColor, nil);
     CGRect original = title.frame;
+    UIView *leading = box(row, UIView.class, CGRectMake(0, 4, 16, 42), nil);
+    BOOL (^onTitle)(UIView *) = ^BOOL(UIView *visual) {
+        return fabs(CGRectGetMidY([title convertRect:title.bounds toView:row]) -
+                    CGRectGetMidY([visual convertRect:visual.bounds toView:row])) <= 1;
+    };
     UIView *sub = box(row, _TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI12SubtitleView.class, CGRectMake(16, 30, 200, 16), nil);
     UIStackView *badges = (id)box(sub, _TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI10BadgesView.class, CGRectMake(0, 0, 32, 16), nil);
     badges.distribution = UIStackViewDistributionFillEqually;
@@ -40,6 +45,15 @@ static void verifyLoadedCredit(UICollectionViewCell *cell) {
         return fabs(CGRectGetMidY([title convertRect:title.bounds toView:row]) - CGRectGetMidY(row.bounds)) < .5;
     };
     HARNESS_CHECK(!layout() && wrapper.alpha == 0 && centered());
+    HARNESS_CHECK(!SGFlag(SGRKeyAlbumTrackNumbers, NO) && !SGRPlayingBarsEnabled());
+    [cell layoutIfNeeded];
+    UIView *indicator = box(leading, UIView.class, CGRectMake(0, 7, 12, 12), @"Components.UI.PlayIndicator");
+    [cell layoutIfNeeded];
+    HARNESS_CHECK(onTitle(indicator));
+    SGRFixturePlayingTrack(@"spotify:track:5673WA8EEUSPx1ir26lhGW");
+    barsToggle(YES);
+    HARNESS_CHECK(centered() && onTitle(barsIn(row)));
+    barsToggle(NO);
     CGRect slot = CGRectMake(0, 0, 14, 14);
     UIView *age = box(badges, _TtCCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI10BadgesViewP33_9D5FF3EB21C9757CC8B47C2445B48C7B17NineteenPlusBadge.class, slot, nil);
     label(age, age.bounds, @"19", 9, UIColor.whiteColor, nil);
@@ -77,6 +91,8 @@ static void verifyLoadedCredit(UICollectionViewCell *cell) {
     HARNESS_CHECK(settle().image && centered());
     artist.text = @"The Weeknd, Justice";
     HARNESS_CHECK(!layout() && wrapper.alpha == 1 && CGRectEqualToRect(title.frame, original));
+    HARNESS_CHECK(CGAffineTransformIsIdentity(indicator.transform) && onTitle(indicator));
+    HARNESS_CHECK([artist.textColor isEqual:[UIColor colorWithWhite:1 alpha:.65]]);
     artist.text = @"The Weeknd";
     [badges addSubview:age];
     e.layer.mask = [CALayer layer];
@@ -88,6 +104,7 @@ static void verifyLoadedCredit(UICollectionViewCell *cell) {
     drawn = layout();
     HARNESS_CHECK(drawn.image && e.alpha == 0 && age.alpha == 0);
     [cell prepareForReuse];
+    HARNESS_CHECK(CGAffineTransformIsIdentity(indicator.transform));
     HARNESS_CHECK(!drawn.superview && wrapper.alpha == 1 && e.alpha == 1 && age.alpha == 1 && CGRectEqualToRect(title.frame, original));
     NSLog(@"[harness] PASS loaded album credit");
     exit(0);

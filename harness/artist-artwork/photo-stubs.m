@@ -17,6 +17,8 @@
 void SGRChooseArtistLogo(UIView *anchor, SGArtistLogoEdit *edit, NSString *name, UIColor *field, BOOL (^current)(void)) {}
 #endif
 NSString *SGRArtistURI(UIView *page, NSString *moreIdentifier) { return nil; }
+BOOL SGOpenSpotifyURI(NSURL *uri) { return NO; }
+UIView *SGRGlassInside(UIView *control, const void *key, CGFloat side) { return nil; }
 
 const CGFloat SGRHeaderInfoBottom = 14;
 const CGFloat SGRHeaderInfoTitleRise = 56;
