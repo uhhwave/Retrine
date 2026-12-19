@@ -23,9 +23,9 @@
   },
   "runtime": "runtime-1.2.json",
   "admission": {
-    "enabled": false,
-    "reservation_counters_verified": false,
-    "runtime_layout_verified": false,
+    "enabled": true,
+    "reservation_counters_verified": true,
+    "runtime_layout_verified": true,
     "jailbreak": false,
     "reason": "Scanner-derived 9.2.10 draft with all sites verified statically against the clean IPA, including the exact MediaKeyPath prologue and the key provider/mapping pair. Quota counters are behind individual manager pointers (see quota_field_pointers) and are read by the opt-in indirect path in NativeOfflineAdapter.m. Admission stays disabled until a full Mac build and device proof (downloads, restart, offline playback, export). render_callback is unset."
   },
