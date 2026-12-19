@@ -164,7 +164,7 @@ class StaticTarget(unittest.TestCase):
                         present = ((cls.encode() in image.raw or cls.encode() in shared.raw)
                                    and (selector.encode() in image.raw
                                         or selector.encode() in shared.raw))
-                        known_absent = (profile.version == "9.2.6" and cls ==
+                        known_absent = (profile.version in ("9.2.6", "9.2.10") and cls ==
                                         "SPTFreeTierOfflineStatusUpdatingContentOperation")
                         self.assertTrue(present or known_absent,
                                         f"{profile.version} ABI row {cls}.{selector} vanished")

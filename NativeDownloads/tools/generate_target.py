@@ -67,10 +67,13 @@ def headers(profile):
             **layout_headers(profile)}
 
 
-def owner_descriptor_offset(windows):
+def owner_descriptor_offset(windows, profile=None):
     """The owner field the runtime reads the descriptor from, decoded from the layout1 window."""
     import struct
     word = lambda code, i: struct.unpack_from("<I", code, i*4)[0]
+    explicit = getattr(profile, "owner_descriptor_offset", None)
+    if explicit is not None:
+        return explicit
     layout1_address, layout1 = windows["layout1"]
     owner_load = word(layout1, 1)
     if owner_load & 0xfc000000 == 0x94000000:
@@ -124,7 +127,7 @@ def layout_headers(profile):
                   f"#define {name}FrameOffset UINT64_C(0x{address-profile.preferred+len(code):x})\n"
                   f"static const uint8_t {name}Guard[]={{{values(code)}}};\n")
     word = lambda code, i: struct.unpack_from("<I", code, i*4)[0]
-    descriptor = owner_descriptor_offset(windows)
+    descriptor = owner_descriptor_offset(windows, profile)
     body_address, body = windows["cache_key_body"]
     first = word(body, 0)
     if first & 0xffc003ff == 0x3dc00000:

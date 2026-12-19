@@ -27,11 +27,11 @@
     "reservation_counters_verified": false,
     "runtime_layout_verified": false,
     "jailbreak": false,
-    "reason": "Scanner-derived draft for Spotify 9.2.10 (not admitted). Provider 0x109dd320c and mapping 0x109dd3344 were located from the prologue/mode-conversion pair; manager quota counters now live behind individual pointers (0x210..0x240), requiring the opt-in indirect quota read in NativeOfflineAdapter.m. Not device-proven; render_callback unset; admission disabled."
+    "reason": "Scanner-derived 9.2.10 draft with all sites verified statically against the clean IPA, including the exact MediaKeyPath prologue and the key provider/mapping pair. Quota counters are behind individual manager pointers (see quota_field_pointers) and are read by the opt-in indirect path in NativeOfflineAdapter.m. Admission stays disabled until a full Mac build and device proof (downloads, restart, offline playback, export). render_callback is unset."
   },
   "native": {
     "setter": "0x109f5f9bc",
-    "setter_cave": "0x10d5d69b0",
+    "setter_cave": "0x10d922a80",
     "setter_original": "e6031eaab4553a94fe0306aafd7b11a9",
     "manager_vtable": "0x10e228240",
     "window": "0x109f45030",
@@ -41,7 +41,7 @@
     "provider_head": "ffc306d1fc6f15a9fa6716a9f85f17a9f65718a9f44f19a9fd7b1aa9fd830691f50305aaf70304aafa0303aaf80302aa",
     "mapping": "0x109dd3344",
     "mapping_original": "1f0b0071480080520815881a1f0300711c15",
-    "selector_cave": "0x100020000",
+    "selector_cave": "0x10d922ab0",
     "dlsym_stub": "0x10af51a64",
     "dlsym_stub_head": "50a301f0106241f900021fd6",
     "render_callback": "0x0",
@@ -82,82 +82,82 @@
     {
       "name": "Request",
       "address": "0x109f4503c",
-      "cave": "0x1000200c0",
+      "cave": "0x10d922bb0",
       "original": "22008052",
       "kind": 0
     },
     {
       "name": "Success",
       "address": "0x109f453a8",
-      "cave": "0x1000201b0",
+      "cave": "0x10d922cb0",
       "original": "ff4301d1f44f03a9fd7b04a9fd030191",
       "kind": 1
     },
     {
       "name": "Failure",
       "address": "0x109f45430",
-      "cave": "0x10d5d69e0",
+      "cave": "0x10d922db0",
       "original": "ff4301d1f44f03a9fd7b04a9fd030191",
       "kind": 2
     }
   ],
   "export": {
-    "cave_base": "0x1000202b0",
+    "cave_base": "0x10d922eb0",
     "cave_stride": 512,
     "points": {
       "CacheKey": {
         "address": "0x1099804c0",
         "original": "ff0301d1fd7b03a9fdc30091e20308aa",
         "kind": 0,
-        "cave": "0x1000202b0"
+        "cave": "0x10d922eb0"
       },
       "StreamKey": {
         "address": "0x10a402844",
         "original": "ff0302d1f65705a9f44f06a9fd7b07a9",
         "kind": 1,
-        "cave": "0x100020450"
+        "cave": "0x10d923050"
       },
       "CacheCipher": {
         "address": "0x109a18be8",
         "original": "f657bda9f44f01a9fd7b02a9fd830091",
         "kind": 2,
-        "cave": "0x1000205f0"
+        "cave": "0x10d9231f0"
       },
       "CacheCipherApple": {
         "address": "0x109a18f3c",
         "original": "fa67bba9f85f01a9f65702a9f44f03a9",
         "kind": 3,
-        "cave": "0x100020790"
+        "cave": "0x10d923390"
       },
       "MediaKeyPath": {
-        "address": "0x109f44ea0",
-        "original": "22b9fc97e00313aac02e4094ff4305d1",
+        "address": "0x109f44eac",
+        "original": "ff4305d1fc6f0fa9fa6710a9f85f11a9",
         "kind": 4,
-        "cave": "0x100020930"
+        "cave": "0x10d923530"
       },
       "MediaKeyBlob": {
         "address": "0x109fadaac",
         "original": "f657bda9f44f01a9fd7b02a9fd830091",
         "kind": 5,
-        "cave": "0x100020ad0"
+        "cave": "0x10d9236d0"
       },
       "MediaContext": {
         "address": "0x109a0ef24",
         "original": "a15e4039",
         "kind": 6,
-        "cave": "0x10d5d6ae0"
+        "cave": "0x10d923870"
       },
       "MediaRecord": {
         "address": "0x109fadb3c",
         "original": "fd7b42a9",
         "kind": 7,
-        "cave": "0x100020c70"
+        "cave": "0x10d923a10"
       },
       "UnsealedMediaKey": {
         "address": "0x109a103fc",
         "original": "e003803d",
         "kind": 10,
-        "cave": "0x100020e10"
+        "cave": "0x10d923bb0"
       }
     },
     "windows": {
@@ -209,6 +209,7 @@
         "address": "0x1099804d0",
         "bytes": "08d843b9e81300b908200f910001c03de003803d2000c03de043813c"
       }
-    }
+    },
+    "owner_descriptor_offset": 288
   }
 }

@@ -65,6 +65,7 @@ class Profile(Target):
     # Newer builds keep each quota counter behind its own pointer in the
     # manager. (field name, manager pointer offset, value size in bytes).
     quota_field_pointers: tuple = None
+    owner_descriptor_offset: int = None
     # Target provenance owns the evidence required to admit these layouts.
     @property
     def unverified_fields(self):
@@ -139,6 +140,7 @@ def target_from_json(data):
         export_cave_capacity=export["cave_stride"],
         quota_field_pointers=tuple((name, int(value[0], 16), int(value[1]))
                                    for name, value in native.get("quota_field_pointers", {}).items()) or None,
+        owner_descriptor_offset=export.get("owner_descriptor_offset"),
         **{**runtime, "objc_abi": tuple(tuple(row) for row in runtime["objc_abi"])})
 
 

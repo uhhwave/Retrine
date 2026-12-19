@@ -1199,8 +1199,12 @@ def plan_caves(image: Image, profile, results: dict) -> dict:
         ("Success", RESERVED["trace"], address("trace.Success")),
         ("Failure", RESERVED["trace"], address("trace.Failure")),
     ]
+    # Emitted export trampolines are 395/407 bytes; a full cave_capacity
+    # reservation (512) can overflow a small tail region (Spotify 9.2.10 has
+    # only 0x158c bytes). Pack by the real maximum plus alignment instead.
+    export_stride = min(stride, 416)
     for name, _, address_value in results_export(profile, results):
-        order.append((f"export:{name}", stride, address_value))
+        order.append((f"export:{name}", export_stride, address_value))
 
     cursors = {}
     placements = {}
