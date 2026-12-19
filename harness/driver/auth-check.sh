@@ -1,6 +1,8 @@
 #!/bin/sh
 # Host migration, header and diagnostic-redaction checks; no simulator, listener or device.
 set -eu
+SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
+export SDKROOT
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SRC=$(cd "$HERE/../../tweak/Sources" && pwd)
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/retrine-driver-auth.XXXXXX")

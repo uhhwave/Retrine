@@ -54,13 +54,14 @@ dispatch_block_t SAPObservePlaylistReleaseDownloads(NSArray *releases,void (^com
 dispatch_block_t SAPObservePlaylistReleaseDownloadsForArtist(NSString *artist,NSArray *releases,void (^completion)(NSDictionary *)){return observePlaylists(artist,releases,completion);}
 static BOOL continuePlaylists(NSString *artist,NSArray *releases,NSString **error){
     NSCAssert(NSThread.isMainThread,@"Playlist Continue belongs to main");NSSet *scope=releaseURIs(releases);
+    BOOL success=YES;
     for(SAPPlaylistDownloadTask *task in [SAPPlaylistTasks copy])if(task.stopped&&!task.cancelled&&!task.active&&!task.resumeBlocked && (artist?[task.artistURI isEqual:artist]:[task.sourceURIs intersectsSet:scope])){
-        if(![task reserve:error])return NO;
+        if(![task reserve:error]){success=NO;break;}
         task.stopped=NO;task.active=YES;task.queued=YES;SAPPlaylistItemTaskRevision++;task.error=nil;task.contextState=nil;task.stoppedVisuals=nil;
         SAP_JOURNAL_ACTION(@"playlist_continue_requested",@{@"operation":task.token,@"playlist_uri":task.uri?:@"",@"resume_existing_context":@(task.submitted),@"replay_creation":@NO});
         task.message=SAPL(@"settings.pixie.playlist.queued",@"Queued to continue…");
     }
-    SAPPlaylistPublishTasks();SAPPlaylistScheduleTasks();return YES;
+    SAPPlaylistPublishTasks();SAPPlaylistScheduleTasks();return success;
 }
 BOOL SAPContinuePlaylistReleaseDownloads(NSArray *releases,NSString **error){return continuePlaylists(nil,releases,error);}
 BOOL SAPContinuePlaylistReleaseDownloadsForArtist(NSString *artist,NSArray *releases,NSString **error){return continuePlaylists(artist,releases,error);}

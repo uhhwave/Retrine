@@ -1,5 +1,6 @@
 #import "pixel-check.h"
 #import "Redesigned/Kit/SGRField.h"
+#import "Redesigned/Kit/SGRPlayingBarsView.h"
 
 @interface InkLabelPair : NSObject
 @property(nonatomic, strong) UILabel *title, *control;
@@ -126,6 +127,11 @@ static void verifyPageInk(UICollectionViewCell *cell, UIView *row, UILabel *titl
         return nil;
     };
     HarnessWhen(@"playing row on field", ^BOOL { return cell.window && field() != nil; }, ^{
+        cell.window.traitOverrides.displayScale = 3;
+        void (^pageInk)(BOOL) = ^(BOOL enabled) {
+            SGSetEnabled(SGRKeyPlayingTrackInPageColour, enabled);
+            [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayingTrackInPageColourDidChangeNotification object:nil];
+        };
         InkLabelPair *pair = [[InkLabelPair alloc] initWithTitle:title];
         UIView *neutral = [[UIView alloc] initWithFrame:row.bounds];
         [cell.window addSubview:neutral];
@@ -241,36 +247,67 @@ static void verifyPageInk(UICollectionViewCell *cell, UIView *row, UILabel *titl
         HARNESS_CHECK([[stopped attribute:NSKernAttributeName atIndex:[stopped.string rangeOfString:@" "].location effectiveRange:NULL] isEqual:@24]);
         HARNESS_CHECK([[stopped attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL] isEqual:hostRed]);
         HARNESS_CHECK([[stopped attribute:NSForegroundColorAttributeName atIndex:stopped.length-1 effectiveRange:NULL] isEqual:UIColor.greenColor]);
+        harnessPageAccent = UIColor.magentaColor;
+        CheckPixel picked = {1,0,1,1};
+        indicator.backgroundColor = harnessPageAccent;
+        [pair edit:^(UILabel *v){
+            NSMutableAttributedString *text = [v.attributedText mutableCopy];
+            [text addAttribute:NSForegroundColorAttributeName value:harnessPageAccent range:[text.string rangeOfString:@"█"]];
+            v.attributedText = text;
+        }];
         indicator.hidden = NO;
         image = render();
         HARNESS_CHECK(redInk(blockPixel(image)));
         SGRArtworkField *art = field();
         UIColor *mutedBlue = [UIColor colorWithRed:.36 green:.38 blue:.40 alpha:1];
-        UIImage *cover = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(32,32)] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+        format.scale = cell.traitCollection.displayScale;
+        UIImage *cover = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(32,32) format:format] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
             [mutedBlue setFill];
             UIRectFill(CGRectMake(0,0,32,32));
         }];
         [art setArtwork:cover identity:@"muted-blue" animated:NO];
         HARNESS_AWAIT(art.paletteColor != nil);
+        pageInk(NO);
+        HARNESS_CHECK(!indicator.layer.filters.count);
+        image = render();
+        HARNESS_CHECK(sameInk(blockPixel(image),picked) && sameInk(checkPixel(image,indicator.center),picked));
         art.overrideColor = nil;
+        image = render();
+        HARNESS_CHECK(sameInk(blockPixel(image),picked) && sameInk(checkPixel(image,indicator.center),picked));
+        pageInk(YES);
+        HARNESS_CHECK(indicator.layer.filters.count);
         image = render();
         HARNESS_CHECK(blueInk(blockPixel(image)) && blueInk(checkPixel(image,indicator.center)));
         rainbow(image);
         indicator.hidden = YES;
-        green = blockPixel(render());
-        HARNESS_CHECK(green.g > .8 && green.r < .2);
+        HARNESS_CHECK(sameInk(blockPixel(render()),picked));
 
-        UIView *bars = [[UIView alloc] initWithFrame:CGRectMake(4,22,10,10)];
-        CALayer *bar = [CALayer layer];
-        bar.frame = bars.bounds;
-        bar.backgroundColor = UIColor.whiteColor.CGColor;
-        [bars.layer addSublayer:bar];
-        [row addSubview:bars];
-        SGRFieldStyleTrack(cell,title,indicator,bars,row,art.resolvedColor);
-        image = checkRender(row);
-        HARNESS_CHECK(blueInk(checkPixel(image,bars.center)) && blueInk(blockPixel(image)));
+        SGSetEnabled(SGRKeyPlayingBars, YES);
+        for (NSNumber *inlineStyle in @[@YES,@NO]) {
+            SGRMountBars(row,row,CGRectMake(2,20,14,14),0,kCACornerCurveCircular,inlineStyle.boolValue,nil,nil);
+            UIView *bars = row.subviews.lastObject;
+            HARNESS_CHECK([bars isKindOfClass:SGRPlayingBarsView.class]);
+            CGPoint sample = CGPointMake(bars.center.x,CGRectGetMaxY(bars.frame)-2);
+            SGRFieldStyleTrack(cell,title,indicator,bars,row,art.resolvedColor);
+            image = checkRender(row);
+            HARNESS_CHECK(blueInk(checkPixel(image,sample)) && blueInk(blockPixel(image)));
+            pageInk(NO);
+            for (CALayer *bar in bars.layer.sublayers) HARNESS_CHECK(!bar.filters.count);
+            image = checkRender(row);
+            CheckPixel restored = checkPixel(image,sample);
+            HARNESS_CHECK(inlineStyle.boolValue ? sameInk(restored,picked) : whiteInk(restored));
+            HARNESS_CHECK(sameInk(blockPixel(image),picked));
+            pageInk(YES);
+            image = checkRender(row);
+            HARNESS_CHECK(blueInk(checkPixel(image,sample)) && blueInk(blockPixel(image)));
+            SGRWithdrawBars(row);
+        }
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyPlayingBars];
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyPlayingTrackInPageColour];
         [pair checkModel];
-        [bars removeFromSuperview];
+        harnessPageAccent = nil;
+        indicator.backgroundColor = UIColor.whiteColor;
         indicator.hidden = NO;
         [pair edit:^(UILabel *v){ v.text = @"█"; }];
         [pair edit:^(UILabel *v){ v.textColor = UIColor.whiteColor; }];

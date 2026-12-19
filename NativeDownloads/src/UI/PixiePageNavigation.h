@@ -11,8 +11,12 @@ static inline UINavigationController *SAPFallbackPageStack(UIViewController *pag
     return nav;
 }
 
+static inline BOOL SAPIsFallbackPageStack(UINavigationController *nav) {
+    return objc_getAssociatedObject(nav,sel_registerName("sap_fallbackPageStack")) != nil;
+}
+
 static inline BOOL SAPCanPushPage(UINavigationController *nav,UIViewController *page) {
-    return nav && (objc_getAssociatedObject(nav,sel_registerName("sap_fallbackPageStack")) || SAPSpotifyPageContract(page.class,NO));
+    return nav && (SAPIsFallbackPageStack(nav) || SAPSpotifyPageContract(page.class,NO));
 }
 
 static inline void SAPShowPixiePage(UIViewController *owner,UIViewController *page) {

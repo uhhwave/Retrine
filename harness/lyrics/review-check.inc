@@ -7,7 +7,7 @@ extern void (^SGHarnessAIRequested)(NSString *kind, NSString *track);
 static atomic_bool reviewReadOffMain;
 
 @interface SGRKaraokeView (PublicationHarness)
-- (void)placeLinesAnimated:(BOOL)animated;
+- (void)placeLinesWithBudget:(NSTimeInterval)budget;
 @end
 
 @interface SGPublicationView : SGRKaraokeView
@@ -17,8 +17,8 @@ static atomic_bool reviewReadOffMain;
 @implementation SGPublicationView
 - (NSInteger)positionMs { return 1500; }
 - (void)startLink {}
-- (void)placeLinesAnimated:(BOOL)animated {
-    [super placeLinesAnimated:animated];
+- (void)placeLinesWithBudget:(NSTimeInterval)budget {
+    [super placeLinesWithBudget:budget];
     if (self.published || ![[self valueForKey:@"tops"] count]) return;
     self.published = YES;
     NSDictionary *shown = [self valueForKey:@"shown"];

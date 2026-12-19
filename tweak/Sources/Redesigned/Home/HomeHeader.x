@@ -11,7 +11,7 @@
 // id=Components.UI.SideDrawerButton) and LiquidGlass.LeadingFadeMaskView {48, 1} 354x32 around
 // Home_PillUIKit.PillScrollView.
 //
-// The avatar moves by the stack's layout direction rather than by a frame of ours. Right to left, the stack
+// The avatar moves by the stack's layout direction rather than by a frame of ours. Opposite the header, the stack
 // lays its first view out at the trailing edge itself on every pass, whatever width the face container
 // takes when friends listening show beside the avatar; its leading margin, 16pt, is the one Spotify gives
 // the header in a right to left language. The pills stay in the stack with no alpha rather than hidden,
@@ -21,21 +21,25 @@
 // so it follows the app's language.
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Kit/SGRHeaderLayout.h"
+#import "Redesigned/Kit/SGRHeroVeil.h"
 #import "Redesigned/Kit/SGRMotionBudget.h"
 #import "Redesigned/Kit/SGRPlayingColour.h"
+#import "Redesigned/Theme/SGRTheme.h"
 #import "Redesigned/Player/Player.h"
 #import "Home.h"
+#import "SGRPageAmbient.h"
 #import "Redesigned/ContextMenu/SGRDropdownController.h"
 
 // Tries at finding the tab's name before settling for the English one: a miss walks the window.
 static const NSUInteger kTitleTries = 8;
 
-static char kTitleKey, kTabKey, kPillGlassKey, kGlassKey, kButtonsKey, kConnectKey, kTintKey, kWatchKey;
+static char kTitleKey, kCompactTitleKey, kTabKey, kPillGlassKey, kGlassKey, kButtonsKey, kConnectKey, kTintKey, kWatchKey;
 // The title row's pill: a glass capsule around the filter button and the avatar, 44pt tall, as the reference has
 // it; the menu drives Spotify's own filter chips, hidden in the stack, and offers the device picker when Spotify
 // has one (a now playing bar) and the large shelf's Show all while its heading is gone (HomeTopPicks.x).
 static const CGFloat kPillHeight = 44, kPillButton = 44, kPillPad = 6;
-// The page's color behind the title (SGRHomeSetPageTint), fading to black over this height.
+// The page's color behind the title, fading to black over this height.
 static const CGFloat kTintHeight = 480;
 
 // The Filter button, whose menu takes the pill's glass and the avatar beside it away while it is up, as an iOS 26
@@ -86,8 +90,9 @@ static NSString *tabName(UIWindow *window) {
     tries++;
     UIView *item = SGRFindByIdentifier(window, @"TabBar.Item.Home", &kTabKey);
     __block NSString *name = nil;
-    if (item) SGForEachView(item, ^(UIView *v) {
-        if (!name && [v isKindOfClass:UILabel.class] && ((UILabel *)v).text.length) name = ((UILabel *)v).text;
+    if (item) SGFirstView(item, ^BOOL(UIView *v) {
+        if ([v isKindOfClass:UILabel.class] && ((UILabel *)v).text.length) name = ((UILabel *)v).text;
+        return name != nil;
     });
     if (!name) {
         if (tries == kTitleTries) SGLog(@"redesign home: the Home tab's name not found, the title stays English");
@@ -123,11 +128,8 @@ static NSArray<UIControl *> *chips(UIStackView *stack) {
 // The chip in effect: selected, or drawn solid with its glass hidden (home-feed-default, trees 2026-10-11).
 static BOOL chosen(UIControl *chip) {
     if (chip.selected) return YES;
-    __block BOOL solid = NO;
-    SGForEachView(chip, ^(UIView *v) {
-        if ([v isKindOfClass:NSClassFromString(@"_TtCO22Reprise_LiquidGlassKit11LiquidGlass13ChipGlassView")] && v.hidden) solid = YES;
-    });
-    return solid;
+    Class glass = NSClassFromString(@"_TtCO22Reprise_LiquidGlassKit11LiquidGlass13ChipGlassView");
+    return SGFirstView(chip, ^BOOL(UIView *v) { return v.hidden && [v isKindOfClass:glass]; }) != nil;
 }
 
 static UIColor *chipAccent(UIView *v) {
@@ -144,7 +146,7 @@ static UIColor *paintedPill(UIView *view) {
 
 static BOOL followingChosen(UIStackView *stack) {
     __block BOOL music = NO, following = NO;
-    BOOL legacy = SGBelowiOS26() && SGUseLegacyGlass();
+    BOOL legacy = SGBelowiOS26();
     SGForEachView(stack, ^(UIView *v) {
         BOOL parent = [v.accessibilityIdentifier isEqual:@"home-feed-music-chip"];
         if (!parent && ![v.accessibilityIdentifier isEqual:@"home-feed-music-following-chip"]) return;
@@ -271,8 +273,8 @@ static NSArray<UIMenuElement *> *menuElements(void) {
 static UIControl *connectButton(UIView *window) {
     UIView *holder = window ? SGRFindByIdentifier(window, @"Components.ConnectButtonOutputSwitcher", &kConnectKey) : nil;
     __block UIControl *button = [holder isKindOfClass:UIControl.class] ? (UIControl *)holder : nil;
-    if (!button) SGForEachView(holder, ^(UIView *v) {
-        if (!button && [v isKindOfClass:UIControl.class]) button = (UIControl *)v;
+    if (!button) button = (UIControl *)SGFirstView(holder, ^BOOL(UIView *v) {
+        return [v isKindOfClass:UIControl.class];
     });
     return button;
 }
@@ -460,11 +462,9 @@ UIImageView *SGRHomeFridayBannerImage(UIView *root) {
     NSIndexPath *confirmed = nil;
     if (!path || !SGRHomeArtworkSlots((id)list, &confirmed, NULL, NULL) || ![confirmed isEqual:path] ||
         ![((UICollectionView *)list).indexPathsForVisibleItems containsObject:path]) return nil;
-    __block UIImageView *picture = nil;
-    SGForEachView(root, ^(UIView *part) {
-        if (!picture && [part isKindOfClass:UIImageView.class]) picture = (id)part;
+    return (UIImageView *)SGFirstView(root, ^BOOL(UIView *part) {
+        return [part isKindOfClass:UIImageView.class];
     });
-    return picture;
 }
 
 static SGRHomeFridayPage *fridayPage(UIView *page, BOOL make) {
@@ -500,14 +500,25 @@ static UIColor *fridayAccent(UIView *page) {
 
 // The ring's turn, on only while it can be seen: on a Friday, laid out (not hidden) and not faded out with the title,
 // so a ring gone with the row keeps no endless animation going under a page scrolled down; never under Reduce Motion.
-static void turnRing(CALayer *ring) {
+static BOOL fridayForTurn(BOOL scrolling) {
+    static CFTimeInterval next;
+    static BOOL friday;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (!scrolling || now >= next) {
+        friday = isFriday();
+        next = now + 1;
+    }
+    return friday;
+}
+
+static void turnRing(CALayer *ring, BOOL scrolling) {
     CALayer *colors = ring.sublayers.firstObject;
     if (!colors) return;
     SGRHomeGlassHolder *holder = (id)ring.superlayer.delegate;
     UIWindow *window = holder.window;
     if (!window || holder.resigning || UIApplication.sharedApplication.applicationState != UIApplicationStateActive ||
         CGRectContainsRect(SGRSettledPlayerRect(window), [holder convertRect:holder.bounds toView:window]) ||
-        ring.hidden || ring.opacity < kFridaySeenOpacity || !isFriday() || SGRReduceMotion() || SGRMotionHeldForPowerOrHeat()) {
+        ring.hidden || ring.opacity < kFridaySeenOpacity || !fridayForTurn(scrolling) || SGRReduceMotion() || SGRMotionHeldForPowerOrHeat()) {
         [colors removeAnimationForKey:@"turn"];
         return;
     }
@@ -525,7 +536,7 @@ static void turnRing(CALayer *ring) {
 @implementation SGRHomeGlassHolder
 - (void)didMoveToWindow {
     [super didMoveToWindow];
-    turnRing(objc_getAssociatedObject(self, &kFridayKey));
+    turnRing(objc_getAssociatedObject(self, &kFridayKey), NO);
 }
 - (void)ringPolicyChanged:(NSNotification *)note {
     if (!NSThread.isMainThread) {
@@ -535,7 +546,7 @@ static void turnRing(CALayer *ring) {
     if ([note.name isEqual:UIApplicationDidBecomeActiveNotification]) self.resigning = NO;
     else if ([note.name isEqual:UIApplicationWillResignActiveNotification] ||
              [note.name isEqual:UIApplicationDidEnterBackgroundNotification]) self.resigning = YES;
-    turnRing(objc_getAssociatedObject(self, &kFridayKey));
+    turnRing(objc_getAssociatedObject(self, &kFridayKey), NO);
 }
 @end
 
@@ -577,7 +588,7 @@ static void layoutFriday(UIView *holder, CGSize size) {
         [CATransaction setDisableActions:YES];
         ring.hidden = YES;
         [CATransaction commit];
-        turnRing(ring);
+        turnRing(ring, NO);
         return;
     }
     CAGradientLayer *colors;
@@ -631,7 +642,7 @@ static void layoutFriday(UIView *holder, CGSize size) {
         outline.path = [UIBezierPath bezierPathWithRoundedRect:line cornerRadius:line.size.height / 2].CGPath;
         [CATransaction commit];
     }
-    turnRing(ring);
+    turnRing(ring, NO);
 }
 
 static void repaintHolder(SGRHomeGlassHolder *holder) {
@@ -815,33 +826,28 @@ static void watchFridayPicture(UIView *page, SGRHomeFridayPicture *place, UIImag
 
 // Whether the cell has a shelf heading (`any`), and one whose text names New Music Friday.
 static BOOL fridayHeadingIn(UIView *content, BOOL *any) {
-    __block BOOL found = NO;
     *any = NO;
-    SGForEachView(content, ^(UIView *part) {
-        if (found || part.hidden || ![part.accessibilityIdentifier isEqualToString:kShelfHeadingID]) return;
+    return SGFirstView(content, ^BOOL(UIView *part) {
+        if (part.hidden || ![part.accessibilityIdentifier isEqualToString:kShelfHeadingID]) return NO;
         *any = YES;
-        SGForEachView(part, ^(UIView *node) {
-            if ([node.accessibilityLabel containsString:kFridayBrand] ||
-                ([node isKindOfClass:UILabel.class] && [((UILabel *)node).text containsString:kFridayBrand])) found = YES;
-        });
-    });
-    return found;
+        return SGFirstView(part, ^BOOL(UIView *node) {
+            return [node.accessibilityLabel containsString:kFridayBrand] ||
+                   ([node isKindOfClass:UILabel.class] && [((UILabel *)node).text containsString:kFridayBrand]);
+        }) != nil;
+    }) != nil;
 }
 
 // The New Music Friday playlist's card in the cell, and its cover: Spotify's image view in the card's picture holder,
 // transparent or not, never a copy drawn over it (Top picks').
 static UIView *fridayCardIn(UIView *content, UIImageView **cover) {
-    __block UIView *card = nil;
-    SGForEachView(content, ^(UIView *part) {
-        if (!card && !part.hidden && [part.accessibilityIdentifier isEqualToString:kHomeCardID] &&
-            [part.accessibilityLabel hasPrefix:kFridayBrand]) card = part;
+    UIView *card = SGFirstView(content, ^BOOL(UIView *part) {
+        return !part.hidden && [part.accessibilityIdentifier isEqualToString:kHomeCardID] &&
+               [part.accessibilityLabel hasPrefix:kFridayBrand];
     });
-    __block UIImageView *source = nil;
-    if (card) SGForEachView(card, ^(UIView *part) {
-        if (source || ![part isKindOfClass:UIImageView.class] || ![part.superview.accessibilityIdentifier isEqualToString:kCoverHolderID]) return;
-        if (part.superview.bounds.size.width >= kFridayCoverMinSide) source = (UIImageView *)part;
+    *cover = (UIImageView *)SGFirstView(card, ^BOOL(UIView *part) {
+        return [part isKindOfClass:UIImageView.class] && [part.superview.accessibilityIdentifier isEqualToString:kCoverHolderID] &&
+               part.superview.bounds.size.width >= kFridayCoverMinSide;
     });
-    *cover = source;
     return card;
 }
 
@@ -850,11 +856,12 @@ static UIImageView *fridayBannerIn(UIView *content) {
     static Class banner;
     if (!banner) banner = NSClassFromString(kFridayBannerClass);
     __block UIImageView *picture = nil;
-    if (banner) SGForEachView(content, ^(UIView *part) {
-        if (picture || ![part isKindOfClass:banner]) return;
-        SGForEachView(part, ^(UIView *node) {
-            if (!picture && [node isKindOfClass:UIImageView.class] && [node.accessibilityLabel hasPrefix:kFridayBrand]) picture = (UIImageView *)node;
+    if (banner) SGFirstView(content, ^BOOL(UIView *part) {
+        if (![part isKindOfClass:banner]) return NO;
+        picture = (UIImageView *)SGFirstView(part, ^BOOL(UIView *node) {
+            return [node isKindOfClass:UIImageView.class] && [node.accessibilityLabel hasPrefix:kFridayBrand];
         });
+        return picture != nil;
     });
     return picture;
 }
@@ -930,8 +937,9 @@ static UIImageView *slotImage(UIView *page, SGRHomeFridayArt *art, SGRHomeFriday
     if (slot == art.banner) {
         UIView *content = visibleAt(list, banner).contentView;
         __block UIImageView *image = nil;
-        SGForEachView(content, ^(UIView *v) {
-            if (!image && [v isKindOfClass:NSClassFromString(kFridayBannerClass)]) image = SGRHomeFridayBannerImage(v);
+        SGFirstView(content, ^BOOL(UIView *v) {
+            if ([v isKindOfClass:NSClassFromString(kFridayBannerClass)]) image = SGRHomeFridayBannerImage(v);
+            return image != nil;
         });
         return image;
     }
@@ -953,9 +961,7 @@ static UIImageView *slotImage(UIView *page, SGRHomeFridayArt *art, SGRHomeFriday
     } else if (slot == art.cover) return nil;
     if (ambiguous || ![card.accessibilityIdentifier isEqual:kHomeCardID]) return nil;
     UIView *holder = SGRFindByIdentifier(card, kCoverHolderID, NULL);
-    __block UIImageView *image = nil;
-    SGForEachView(holder, ^(UIView *v) { if (!image && [v isKindOfClass:UIImageView.class]) image = (id)v; });
-    return image;
+    return (UIImageView *)SGFirstView(holder, ^BOOL(UIView *v) { return [v isKindOfClass:UIImageView.class]; });
 }
 
 static void bindSlot(UIView *page, SGRHomeFridayArt *art, SGRHomeFridayPicture *slot, UIImageView *view) {
@@ -1061,40 +1067,62 @@ static void probeFriday(UIView *page, UICollectionView *list) {
     takeFridayArtwork(page, art);
 }
 
-static CGFloat layoutPill(UIView *header, UIStackView *stack, UIView *face) {
+static CGRect layoutPill(UIView *header, UIStackView *stack, UIView *face, CGRect faceFrame, CGRect safe, BOOL rtl) {
     SGRHomePillButtons *buttons = buttonsIn(header);
     UIView *glass = glassIn(header);
-    CGRect faceFrame = face ? facePlace(stack, face) : CGRectZero;
     CGFloat width = kPillPad + kPillButton + (face ? faceFrame.size.width + kPillPad * 2 : kPillPad);
-    CGFloat maxX = face ? CGRectGetMaxX(faceFrame) + kPillPad : header.bounds.size.width - SGRSideMargin;
+    CGFloat x = face ? (rtl ? CGRectGetMinX(faceFrame) - kPillPad : CGRectGetMaxX(faceFrame) + kPillPad - width)
+                     : SGRHeaderX(safe, !rtl, SGRSideMargin, width);
     CGFloat midY = face ? CGRectGetMidY(faceFrame) : CGRectGetMidY(untransformed(stack));
-    CGRect pill = CGRectMake(round(maxX - width), round(midY - kPillHeight / 2), width, kPillHeight);
+    CGRect pill = CGRectMake(round(x), round(midY - kPillHeight / 2), width, kPillHeight);
     place(glass, pill);
     place(buttons, pill);
-    CGRect filter = CGRectMake(kPillPad, 0, kPillButton, kPillHeight);
+    CGRect filter = CGRectMake(rtl ? width - kPillPad - kPillButton : kPillPad, 0, kPillButton, kPillHeight);
     if (!CGRectEqualToRect(buttons.filter.frame, filter)) buttons.filter.frame = filter;
     // The glass sits in its holder beside the buttons, so it is told the Filter button it backs (touch response). The
     // button and the avatar are one group, which the Filter menu takes away while it is up.
     UIView *shape = SGRGlassGroupPillInside(glass, face ? @[buttons.filter, face] : @[buttons.filter], &kPillGlassKey, pill.size);
     SGRGlassBacks(shape, buttons.filter);
     layoutFriday(glass, pill.size);
-    return CGRectGetMinX(pill);
+    return pill;
 }
 
 #pragma mark - the page's color
 
-static UIColor *sg_pageTint;
+static char kListTintKey;
 static BOOL sg_followsPlayer;
 static __weak SGRHomeTintView *sg_tintView;
 
+@interface SGRHomePageTint ()
+@property (nonatomic, copy) NSString *filter;
+@end
+@implementation SGRHomePageTint
+- (void)setColor:(UIColor *)color {
+    if (color == _color || [color isEqual:_color]) return;
+    _color = color;
+    if (objc_getAssociatedObject(feedListIn(sg_tintView.superview), &kListTintKey) == self) paintTint(sg_tintView, YES);
+}
+@end
+
+SGRHomePageTint *SGRHomeTintForList(UICollectionView *list) {
+    if (!list) return nil;
+    SGRHomePageTint *binding = objc_getAssociatedObject(list, &kListTintKey);
+    if (!binding) {
+        binding = [SGRHomePageTint new];
+        objc_setAssociatedObject(list, &kListTintKey, binding, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return binding;
+}
+
 static void paintTint(SGRHomeTintView *tint, BOOL animated) {
     CAGradientLayer *layer = (CAGradientLayer *)tint.layer;
-    UIColor *top = sg_pageTint ?: UIColor.blackColor;
+    UICollectionView *list = feedListIn(tint.superview);
+    UIColor *top = SGRHomeTintForList(list).color ?: UIColor.blackColor;
     UIColor *playing = sg_followsPlayer ? [SGRPalette playingColour] : nil;
     if (playing) top = playing;
     else if (legacyFeed() && tint.superview) {
         SGRHomeFridayPage *record = fridayPage(tint.superview, NO);
-        SGRHomeFridayArt *art = record.art;
+        SGRHomeFridayArt *art = record.art.list == list ? record.art : nil;
         UIStackView *stack = stackIn(record.holder.superview);
         UIColor *accent = nil;
         BOOL music = [selectedChip(stack, chips(stack), &accent).accessibilityIdentifier isEqual:@"home-feed-music-chip"];
@@ -1103,20 +1131,20 @@ static void paintTint(SGRHomeTintView *tint, BOOL animated) {
         else top = art.banner.color ?: (music ? art.music.color ?: UIColor.blackColor : top);
     }
     NSArray *colors = @[(id)top.CGColor, (id)[top colorWithAlphaComponent:0].CGColor];
+    if (!animated || !tint.window) [layer removeAnimationForKey:@"colors"];
     if ([layer.colors isEqualToArray:colors]) return;
-    if (animated && tint.window) {
+    NSArray *visible = ((CAGradientLayer *)layer.presentationLayer).colors ?: layer.colors;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    layer.colors = colors;
+    if (animated && tint.window && visible.count == colors.count) {
         CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"colors"];
-        fade.fromValue = layer.colors;
+        fade.fromValue = visible;
+        fade.toValue = colors;
         fade.duration = SGRCrossfade;
         [layer addAnimation:fade forKey:@"colors"];
     }
-    layer.colors = colors;
-}
-
-void SGRHomeSetPageTint(UIColor *color) {
-    if (color == sg_pageTint || [color isEqual:sg_pageTint]) return;
-    sg_pageTint = color;
-    if (sg_tintView) paintTint(sg_tintView, YES);
+    [CATransaction commit];
 }
 
 // The gradient at the back of the page's view (HomePageView, which holds the feed), the feed's own black cleared so
@@ -1130,10 +1158,9 @@ static void layoutTint(UIView *page) {
         objc_setAssociatedObject(page, &kTintKey, tint, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (tint.superview != page) [page insertSubview:tint atIndex:0];
-    if (sg_tintView != tint || legacyFeed()) {
-        sg_tintView = tint;
-        paintTint(tint, NO);
-    }
+    BOOL retained = sg_tintView == tint;
+    sg_tintView = tint;
+    paintTint(tint, retained);
     CGRect frame = CGRectMake(0, 0, page.bounds.size.width, kTintHeight);
     if (!CGRectEqualToRect(tint.frame, frame)) tint.frame = frame;
     for (UIView *sub in page.subviews) {
@@ -1149,8 +1176,8 @@ static UIStackView *stackIn(UIView *header) {
     return stack;
 }
 
-// The class of Spotify's header view, so a layout pass can tell a header apart without a lookup on every view.
 static Class sg_headerClass;
+static void observeHeaderLayout(Class cls);
 
 // The page's header, its stack and scrim are published together, only once the header has a stack: the globals never pair
 // one page's header with another page's stack.
@@ -1174,7 +1201,10 @@ static BOOL findHeader(UIView *view) {
         sg_header = header;
         sg_stack = stack;
         sg_scrim = scrim;
-        sg_headerClass = header.class;
+        if (sg_headerClass != header.class) {
+            sg_headerClass = header.class;
+            observeHeaderLayout(sg_headerClass);
+        }
         return YES;
     }
     static dispatch_once_t once;
@@ -1215,20 +1245,24 @@ static void fadeRing(UIView *glass, CGFloat alpha) {
     [CATransaction setDisableActions:YES];
     ring.opacity = alpha;
     [CATransaction commit];
-    turnRing(ring);
+    turnRing(ring, YES);
 }
 
 static char kFirstTop, kWrittenInset, kExtraInset, kWritingInset, kLift;
-static const CGFloat kFeedGap = 12;
+static const CGFloat kLegacyFeedGap = 12;
 
 static CGFloat feedAutoTopInset(UIScrollView *feed) {
     return MAX(0, feed.adjustedContentInset.top - feed.contentInset.top);
 }
 
 static void insetFeed(UIScrollView *feed) {
-    NSNumber *first = objc_getAssociatedObject(feed, &kFirstTop);
-    if (!first || objc_getAssociatedObject(feed, &kWritingInset)) return;
-    CGFloat extra = MAX(0, first.doubleValue - feedAutoTopInset(feed)) + kFeedGap;
+    if (objc_getAssociatedObject(feed, &kWritingInset)) return;
+    CGFloat extra = SGRGrid;
+    if (SGBelowiOS26()) {
+        NSNumber *first = objc_getAssociatedObject(feed, &kFirstTop);
+        if (!first) return;
+        extra = MAX(0, first.doubleValue - feedAutoTopInset(feed)) + kLegacyFeedGap;
+    }
     UIEdgeInsets inset = feed.contentInset;
     NSNumber *written = objc_getAssociatedObject(feed, &kWrittenInset);
     CGFloat prior = written && fabs(written.doubleValue - inset.top) < 0.5 ?
@@ -1275,6 +1309,19 @@ static void liftFeed(UIView *page, UIView *element, UIScrollView *feed) {
     insetFeed(feed);
 }
 
+static void revealCompactTitle(UILabel *title) {
+    UILabel *compact = objc_getAssociatedObject(title.superview, &kCompactTitleKey);
+    if (!compact) return;
+    CGFloat alpha = SGEnabled(SGRKeyPageTitleWhenScrolled) ? SGRHeroVeilRamp(1 - title.alpha) : 0;
+    if (compact.alpha != alpha) [UIView performWithoutAnimation:^{ compact.alpha = alpha; }];
+    BOOL spoken = alpha >= 0.5;
+    if (compact.isAccessibilityElement != spoken) {
+        compact.isAccessibilityElement = spoken;
+        compact.accessibilityElementsHidden = !spoken;
+        title.isAccessibilityElement = !spoken;
+    }
+}
+
 static void followScroll(UIScrollView *scroll) {
     if (SGBelowiOS26()) insetFeed(scroll);
     UILabel *title = sg_header ? objc_getAssociatedObject(sg_header, &kTitleKey) : nil;
@@ -1286,12 +1333,14 @@ static void followScroll(UIScrollView *scroll) {
     CGAffineTransform up = CGAffineTransformMakeTranslation(0, -MIN(scrolled, faded));
     BOOL glassFading = CACurrentMediaTime() < sg_glassFadeEnds || (alpha > 0.5) != sg_glassShown;
     rise(title, up, alpha);
+    revealCompactTitle(title);
     UIView *glass = objc_getAssociatedObject(sg_header, &kGlassKey);
     riseGlass(glass, glassFading ? CGAffineTransformMakeTranslation(0, -scrolled) : up, alpha);
     fadeRing(glass, alpha);
     rise(objc_getAssociatedObject(sg_header, &kButtonsKey), up, alpha);
     UIView *face = sg_face;
     if ([face isDescendantOfView:sg_header]) {
+        up.tx = face.transform.tx;
         if (!CGAffineTransformEqualToTransform(face.transform, up)) face.transform = up;
         // While the Filter menu holds the avatar out, the alpha it comes back at.
         SGRGlassGroupSetAlpha(face, alpha);
@@ -1385,6 +1434,20 @@ static void followFeed(UIScrollView *feed) {
 static void publishFilter(UIView *root, UIStackView *stack, UICollectionView *list) {
     if (!SGRHomeLook()) return;
     NSDictionary *selection = list && followingChosen(stack) ? @{SGRHomeFollowingListKey: list} : nil;
+    if (list && stack) {
+        NSString *filter = selection ? @"home-feed-music-following-chip" : selectedChip(stack, chips(stack), NULL).accessibilityIdentifier ?: kDefaultChip;
+        SGRHomePageTint *binding = SGRHomeTintForList(list);
+        if (binding.filter && ![binding.filter isEqual:filter]) {
+            objc_setAssociatedObject(list, &kListTintKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            binding = SGRHomeTintForList(list);
+            if (legacyFeed()) {
+                fridayPage(list.superview, NO).art = nil;
+                SGRHomeContentChanged(list);
+            }
+            if (list == feedListIn(sg_tintView.superview)) paintTint(sg_tintView, YES);
+        }
+        binding.filter = filter;
+    }
     [NSNotificationCenter.defaultCenter postNotificationName:SGRHomeFilterResolved object:root userInfo:selection];
 }
 
@@ -1402,7 +1465,10 @@ static void reconcileHome(UIView *root) {
     if (root == sg_pageView && list != sg_feed) {
         followFeed(list);
     }
-    if (root == sg_pageView && SGBelowiOS26()) liftFeed(root, sg_header.superview, list);
+    if (root == sg_pageView && list) {
+        if (SGBelowiOS26()) liftFeed(root, sg_header.superview, list);
+        else if (SGRHomeLook()) insetFeed(list);
+    }
     SGRHomeGlassHolder *holder = holderIn(root);
     if (holder) {
         watchUnshown(holder, unshown);
@@ -1410,6 +1476,7 @@ static void reconcileHome(UIView *root) {
     }
     if (root == sg_pageView && SGRHomeLook() && [page.accessibilityIdentifier hasPrefix:@"HomePageView"] &&
         (!legacyFeed() || holder.page == page)) layoutTint(page);
+    if (root == sg_pageView) SGRLayoutPageAmbient(root, page, list);
 }
 
 static void layoutHeader(UIViewController *page);
@@ -1417,11 +1484,52 @@ static void layoutHeader(UIViewController *page);
 // The title row around the avatar where the stack has laid it out. With the Home look off, the avatar stands alone in
 // the stack and the title ends before it; it rises and fades with the title either way.
 static void placeRow(UIView *header, UIStackView *stack, UIView *face, UILabel *title) {
-    CGFloat pillLeading = face ? CGRectGetMinX(facePlace(stack, face)) : header.bounds.size.width - SGRSideMargin + SGRGrid;
-    if (SGRHomeLook()) pillLeading = layoutPill(header, stack, face);
-    CGFloat trailing = pillLeading - SGRGrid;
+    CGRect safe = SGRHeaderBounds(header);
+    // Keep the original right-hand Home stack on phones without side exclusions.
+    BOOL inset = !CGRectEqualToRect(safe, header.bounds);
+    BOOL rtl = inset && header.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    UISemanticContentAttribute direction = rtl ? UISemanticContentAttributeForceLeftToRight : UISemanticContentAttributeForceRightToLeft;
+    if (stack.semanticContentAttribute != direction) {
+        stack.semanticContentAttribute = direction;
+        [stack setNeedsLayout];
+    }
+    CGRect group = CGRectZero;
+    if (face) {
+        group = facePlace(stack, face);
+        // Preserve the stack's own margin when UIKit already included the safe area.
+        CGFloat dx = !inset ? 0 : rtl ? MAX(0, CGRectGetMinX(safe) + SGRSideMargin - CGRectGetMinX(group))
+                         : MIN(0, CGRectGetMaxX(safe) - SGRSideMargin - CGRectGetMaxX(group));
+        CGAffineTransform move = face.transform;
+        if (move.tx != dx) { move.tx = dx; face.transform = move; }
+        group = CGRectOffset(group, dx, 0);
+    }
+    if (SGRHomeLook()) group = layoutPill(header, stack, face, group, safe, rtl);
+    CGFloat trailing = CGRectIsEmpty(group) ? safe.size.width - SGRSideMargin :
+        (rtl ? CGRectGetMaxX(safe) - CGRectGetMaxX(group) : CGRectGetMinX(group) - CGRectGetMinX(safe)) - SGRGrid;
+    CGFloat width = MAX(0, trailing - SGRSideMargin);
     CGFloat height = ceil(title.font.lineHeight);
-    place(title, CGRectMake(SGRSideMargin, round(CGRectGetMidY(untransformed(stack)) - height / 2), MAX(0, trailing - SGRSideMargin), height));
+    place(title, CGRectMake(SGRHeaderX(safe, rtl, SGRSideMargin, width), round(CGRectGetMidY(untransformed(stack)) - height / 2), width, height));
+    if (SGBelowiOS26() || !SGRHomeLook() || keepTitle()) return;
+    UILabel *compact = objc_getAssociatedObject(header, &kCompactTitleKey);
+    if (!compact) {
+        compact = [UILabel new];
+        compact.textAlignment = NSTextAlignmentCenter;
+        compact.userInteractionEnabled = NO;
+        compact.accessibilityTraits = UIAccessibilityTraitHeader;
+        compact.isAccessibilityElement = NO;
+        compact.accessibilityElementsHidden = YES;
+        compact.alpha = 0;
+        [header addSubview:compact];
+        objc_setAssociatedObject(header, &kCompactTitleKey, compact, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (![compact.text isEqual:title.text]) compact.text = title.text;
+    if (![compact.textColor isEqual:title.textColor]) compact.textColor = title.textColor;
+    UIFont *font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleSubheadline]
+        scaledFontForFont:[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold]
+        maximumPointSize:title.font.pointSize compatibleWithTraitCollection:header.traitCollection];
+    if (![compact.font isEqual:font]) compact.font = font;
+    CGFloat compactWidth = MAX(0, safe.size.width - 2 * SGRSideMargin);
+    place(compact, CGRectMake(CGRectGetMidX(safe) - compactWidth / 2, title.center.y - height / 2, compactWidth, height));
 }
 
 static UIView *faceIn(UIStackView *stack) {
@@ -1500,11 +1608,6 @@ static void layoutHeader(UIViewController *page) {
         face.userInteractionEnabled = YES;
         face.accessibilityElementsHidden = NO;
     }
-    if (stack.semanticContentAttribute != UISemanticContentAttributeForceRightToLeft) {
-        stack.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
-        [stack setNeedsLayout];
-    }
-
     UILabel *title = SGRLargeTitleIn(header, &kTitleKey);
     NSString *text = tabName(header.window);
     if (SGBelowiOS26()) {
@@ -1519,6 +1622,7 @@ static void layoutHeader(UIViewController *page) {
     UIFont *font = SGCategoryCappedFont(UIFontTextStyleLargeTitle, UIFontWeightBold, UIContentSizeCategoryLarge);
     if (![title.font isEqual:font]) title.font = font;
     placeRow(header, stack, face, title);
+    revealCompactTitle(title);
     reconcileHome(view);
 
     static dispatch_once_t once;
@@ -1537,12 +1641,19 @@ static void layoutHeader(UIViewController *page) {
 %end
 
 // The header's pass as a whole, after whatever its subclass does in layoutSubviews.
-%hook UIView
-- (void)layoutSublayersOfLayer:(CALayer *)layer {
-    %orig;
-    if ([self isKindOfClass:sg_headerClass]) followStack(self, stackIn(self));
+static void observeHeaderLayout(Class cls) {
+    static char installed;
+    if (cls == UIView.class || objc_getAssociatedObject(cls, &installed)) return;
+    SEL selector = @selector(layoutSublayersOfLayer:);
+    Method method = class_getInstanceMethod(cls, selector);
+    IMP original = method_getImplementation(method);
+    IMP layout = imp_implementationWithBlock(^(UIView *header, CALayer *layer) {
+        ((void (*)(id, SEL, CALayer *))original)(header, selector, layer);
+        followStack(header, stackIn(header));
+    });
+    class_replaceMethod(cls, selector, layout, method_getTypeEncoding(method));
+    objc_setAssociatedObject(cls, &installed, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
-%end
 
 static char kFridayProbeKey;
 
@@ -1591,6 +1702,19 @@ void SGRHomeContentChanged(UIView *view) {
 }
 %end
 
+%group SGRHomeThemeAppearance
+%hook _TtC19Home_FunkisPageImpl20FunkisViewController
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    if (SGRThemeEnabled()) [((UIViewController *)self).viewIfLoaded setNeedsLayout];
+}
+%end
+%end
+
+void SGRInstallHomeThemeAppearance(void) {
+    %init(SGRHomeThemeAppearance);
+}
+
 %hook _TtC19Home_FunkisPageImpl20FunkisViewController
 - (void)viewDidLayoutSubviews {
     %orig;
@@ -1608,6 +1732,13 @@ void SGRHomeContentChanged(UIView *view) {
 %ctor {
     if (!SGRedesignedUI()) return;
     sg_followsPlayer = SGHidden(SGRKeyHomePlayingColour) && SGRHomeLook();
+    if (SGRedesignAvailable() && SGRHomeLook() && !keepTitle()) {
+        [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                revealCompactTitle(objc_getAssociatedObject(sg_header, &kTitleKey));
+            });
+        }];
+    }
     if (sg_followsPlayer) {
         [NSNotificationCenter.defaultCenter addObserverForName:SGRPlayingColourDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
             if (sg_tintView) paintTint(sg_tintView, YES);

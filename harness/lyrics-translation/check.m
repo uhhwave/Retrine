@@ -4,6 +4,7 @@
 #import <UIKit/UIKit.h>
 #import <Security/Security.h>
 #import <objc/runtime.h>
+#import <sys/xattr.h>
 #import "Core/SGDataRoot.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsSources/LyricsSources.h"
@@ -33,20 +34,24 @@ NSURL *SGLyricsTestCacheRoot(void) {
 }
 static BOOL deviceAvailable;
 static NSArray *deviceAnswer;
+static NSArray *intelligenceProgress;
 static NSUInteger deviceCalls;
 static NSMutableArray *heldDeviceReplies;
 static NSTimeInterval titleTestClock = 100;
 NSTimeInterval SGLyricsTitleTestTime(void) { return titleTestClock; }
 @implementation SGOnDeviceTranslation
 + (BOOL)translationAvailable { return deviceAvailable; }
-+ (BOOL)appleIntelligenceAvailable:(NSString *)languageTag { return NO; }
++ (BOOL)appleIntelligenceAvailable:(NSString *)languageTag { return intelligenceProgress != nil; }
 + (void)translate:(NSArray<NSString *> *)lines to:(NSString *)tag done:(void (^)(NSArray<NSString *> *, NSString *))done {
     deviceCalls++;
     if (heldDeviceReplies) { [heldDeviceReplies addObject:[done copy]]; return; }
     NSArray *answer = deviceAnswer;
     dispatch_async(dispatch_get_main_queue(), ^{ done(answer, answer ? nil : @"Languages not installed"); });
 }
-+ (void)translateWithAppleIntelligence:(NSArray<NSString *> *)lines to:(NSString *)tag song:(NSString *)song progress:(void (^)(NSArray<NSString *> *))progress done:(void (^)(NSArray<NSString *> *, NSString *))done { done(nil, @"Not exercised"); }
++ (void)translateWithAppleIntelligence:(NSArray<NSString *> *)lines to:(NSString *)tag song:(NSString *)song progress:(void (^)(NSArray<NSString *> *))progress done:(void (^)(NSArray<NSString *> *, NSString *))done {
+    for (NSArray *rows in intelligenceProgress) progress(rows);
+    done(nil, @"Interrupted");
+}
 @end
 @implementation SGModRow
 @end
@@ -162,10 +167,10 @@ SGModRow *SGStatActionRow(NSString *t, NSString *s, NSString *(^v)(void), void (
 SGModRow *SGOptionRow(NSString *t, NSString *s, NSString *k) { return nil; }
 SGModRow *SGSwitchRow(NSString *t, NSString *s, NSString *k) { SGModRow *r = [SGModRow new]; r.title = t; r.subtitle = s; r.key = k; return r; }
 id SGKaraokeTrackFor(NSString *trackID) { return nil; }
-static BOOL bingEnabled, googleEnabled, titlesEnabled, autoRetryEnabled;
+static BOOL bingEnabled, googleEnabled, titlesEnabled, autoRetryEnabled, studyEnabled;
 NSString *SGKaraokePlayingTrack(void) { return nil; }
 NSInteger SGInt(NSString *key, NSInteger fallback) { return fallback; }
-BOOL SGFlag(NSString *key, BOOL fallback) { return [key isEqual:SGRKeyLyricsAutoTranslation] ? autoRetryEnabled : [key isEqual:SGKeyLyricsBingTranslate] ? bingEnabled : [key isEqual:SGKeyLyricsGoogleTranslate] ? googleEnabled : [key isEqual:SGKeyLyricsTranslateTitles] ? titlesEnabled : fallback; }
+BOOL SGFlag(NSString *key, BOOL fallback) { return [key isEqual:SGRKeyLyricsStudy] ? studyEnabled : [key isEqual:SGRKeyLyricsAutoTranslation] ? autoRetryEnabled : [key isEqual:SGKeyLyricsBingTranslate] ? bingEnabled : [key isEqual:SGKeyLyricsGoogleTranslate] ? googleEnabled : [key isEqual:SGKeyLyricsTranslateTitles] ? titlesEnabled : fallback; }
 BOOL SGHidden(NSString *key) { return SGFlag(key, NO); }
 static UIAlertController *keyPrompt;
 @interface SGKeyPresenter : UIViewController
@@ -373,9 +378,9 @@ void SGLyricsSourceRequest(NSURL *url, NSDictionary<NSString *, NSString *> *hea
 }
 // DeepL.m is compiled with just this transport symbol renamed so the production implementation
 // stays available for the explicit live run, while offline Bing jobs can receive scripted replies.
-void SGLyricsTranslationRealSendRequest(NSURLRequest *, BOOL, BOOL (^)(void), void (^)(NSData *, NSInteger, NSError *));
+void SGLyricsTranslationRealSendRequest(NSURLRequest *, BOOL, BOOL (^)(void), void (^)(NSURLSessionDataTask *), void (^)(NSData *, NSInteger, NSError *));
 static NSMutableArray *googleForms, *googleReplies;
-void SGLyricsTranslationSendRequest(NSURLRequest *request, BOOL retry, BOOL (^allowed)(void), void (^done)(NSData *, NSInteger, NSError *)) {
+void SGLyricsTranslationSendRequest(NSURLRequest *request, BOOL retry, BOOL (^allowed)(void), void (^started)(NSURLSessionDataTask *), void (^done)(NSData *, NSInteger, NSError *)) {
     if ([request.URL.host isEqual:@"translate.googleapis.com"]) {
         CHECK(NSThread.isMainThread && retry && allowed && allowed() && googleReplies.count);
         [googleForms addObject:[[NSString alloc] initWithData:request.HTTPBody encoding:NSUTF8StringEncoding]];
@@ -409,7 +414,7 @@ void SGLyricsTranslationSendRequest(NSURLRequest *request, BOOL retry, BOOL (^al
     CHECK([request.URL.host isEqual:@"www.bing.com"]);
     CHECK([request valueForHTTPHeaderField:@"Origin"] && [request valueForHTTPHeaderField:@"Referer"]);
     bingPosts++;
-    if (bingLive) { SGLyricsTranslationRealSendRequest(request, retry, allowed, done); return; }
+    if (bingLive) { SGLyricsTranslationRealSendRequest(request, retry, allowed, started, done); return; }
     CHECK([request.URL.absoluteString containsString:@"IG=abc%26def&IID=translator.1"]);
     CHECK(([request.URL.absoluteString containsString:[NSString stringWithFormat:@"&SFX=%lu&", (unsigned long)bingPosts]]));
     NSString *body = [[NSString alloc] initWithData:request.HTTPBody encoding:NSUTF8StringEncoding];
@@ -623,6 +628,41 @@ static void checkProviders(void) {
 #include "check-ai-gaps.m"
 #include "check-prompt.m"
 #include "check-gemini-guidance.m"
+#include "check-batches.m"
+#include "check-cache.m"
+
+static void checkTranslationExpiry(void) {
+    NSString *track = @"policy-track";
+    NSArray<SGKaraokeLine *> *lines = aiLines(@[@"Morning"]);
+    NSURL *url = [SGLyricsTestCacheRoot() URLByAppendingPathComponent:@"Translations/policy-track.ko.json"];
+    for (NSString *mode in @[@"age", @"policy", @"legacy"]) {
+        lines[0].translation = @"아침";
+        lines[0].translationMade = YES;
+        __block BOOL saved = NO;
+        SGLyricsSaveTranslationWithCompletion(track, @"ko", lines, ^(BOOL written, NSError *error) {
+            CHECK(written && !error); saved = YES;
+        });
+        waitFor(^BOOL { return saved; });
+        const char *attribute = "app.retrine.translation-policy";
+        if (![mode isEqual:@"legacy"]) {
+            ssize_t length = getxattr(url.fileSystemRepresentation, attribute, NULL, 0, 0, 0);
+            CHECK(length > 0);
+            NSMutableData *bytes = [NSMutableData dataWithLength:length];
+            CHECK(getxattr(url.fileSystemRepresentation, attribute, bytes.mutableBytes, length, 0, 0) == length);
+            NSMutableDictionary *stamp = [NSPropertyListSerialization propertyListWithData:bytes options:NSPropertyListMutableContainers format:nil error:nil];
+            if ([mode isEqual:@"age"]) stamp[@"generated"] = [NSDate dateWithTimeIntervalSince1970:1];
+            else stamp[@"policy"] = @"old";
+            NSData *data = [NSPropertyListSerialization dataWithPropertyList:stamp format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+            CHECK(setxattr(url.fileSystemRepresentation, attribute, data.bytes, data.length, 0, 0) == 0);
+        } else CHECK(removexattr(url.fileSystemRepresentation, attribute, 0) == 0);
+        NSArray<SGKaraokeLine *> *restored = aiLines(@[@"Morning"]);
+        SGLyricsSyncSavedTranslation(track, @"ko", restored);
+        if ([mode isEqual:@"legacy"]) CHECK([restored[0].translation isEqual:@"아침"]);
+        else CHECK(!restored[0].translationMade && !restored[0].translation);
+    }
+    SGLyricsDeleteTranslation(track, @"ko");
+    puts("Saved translations: policy mismatch, expired generated map and legacy map passed");
+}
 
 int main(int argc, const char **argv) {
     @autoreleasepool {
@@ -644,7 +684,9 @@ int main(int argc, const char **argv) {
             return 0;
         }
         if (argc > 1 && strcmp(argv[1], "--auto-retry-only") == 0) { checkAutoRetry(); return 0; }
+        if (argc > 1 && strcmp(argv[1], "--models-only") == 0) { checkModelLists(); return 0; }
         if (argc > 1 && strcmp(argv[1], "--ai-gaps-only") == 0) { checkAIGaps(); return 0; }
+        if (argc > 1 && strcmp(argv[1], "--batches-only") == 0) { checkBatches(); return 0; }
         if (argc > 1 && strcmp(argv[1], "--prompt-only") == 0) { checkTranslationPrompt(); return 0; }
         if (argc > 1 && strcmp(argv[1], "--bing-completion-only") == 0) { checkBing(); checkBingCompletion(); return 0; }
         if (argc > 1 && strcmp(argv[1], "--kept-only") == 0) { checkKeptTranslation(); return 0; }
@@ -697,6 +739,7 @@ int main(int argc, const char **argv) {
         checkBing();
         checkNewAI();
         checkDurableStorage();
+        checkTranslationExpiry();
         checkModelNetworkProblems();
         checkModelFetchErrors();
         checkModelPagination();
@@ -705,6 +748,8 @@ int main(int argc, const char **argv) {
         checkBingCompletion();
         checkAIGaps();
         checkTranslationPrompt();
+        checkTranslationCacheLRU();
+        checkBatches();
         puts("lyrics translation: all checks passed");
     }
     return 0;

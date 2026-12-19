@@ -21,10 +21,11 @@ public final class SGOfflineLyricsStore: NSObject {
         let description: String
     }
 
-    /// Saves the lines (page lines, starts in milliseconds) as the track's row. `done` gets nil when written, else
-    /// why not, on the store's queue.
+    public typealias Rollback = (@escaping (String?) -> Void) -> Void
+
+    /// A failed player write can undo this projection without overwriting a later Spotify row.
     @objc public static func save(_ trackID: String, texts: [String], starts: [NSNumber], synced: Bool,
-                                  provider: String, done: @escaping (String?) -> Void) {
+                                  provider: String, done: @escaping (String?, Rollback?) -> Void) {
         queue.async {
             do {
                 // Kept only once built: Spotify's types may not be loadable yet on the first try.
@@ -32,9 +33,18 @@ public final class SGOfflineLyricsStore: NSObject {
                 codec = built
                 let entity = try built.encode(uri: "spotify:track:" + trackID, texts: texts,
                                                     starts: starts.map(\.int64Value), synced: synced, provider: provider)
-                try openDatabase().save("spotify:track:" + trackID, entity)
-                done(nil)
-            } catch { done(String(describing: error)) }
+                let db = try openDatabase()
+                let uri = "spotify:track:" + trackID
+                let previous = try db.save(uri, entity)
+                done(nil, { completion in
+                    queue.async {
+                        do {
+                            try db.restore(uri, replacing: entity, previous: previous)
+                            completion(nil)
+                        } catch { completion(String(describing: error)) }
+                    }
+                })
+            } catch { done(String(describing: error), nil) }
         }
     }
 
@@ -45,6 +55,34 @@ public final class SGOfflineLyricsStore: NSObject {
                 try openDatabase().remove(trackIDs?.map { "spotify:track:" + $0 })
                 done(nil)
             } catch { done(String(describing: error)) }
+        }
+    }
+
+    /// What the store holds for Pixie's Lyrics page: the track ids with rows of ours and those rows' bytes. `done`
+    /// gets them on the store's queue, empty when the table cannot be read yet.
+    @objc public static func statistics(_ done: @escaping ([String], Int64) -> Void) {
+        queue.async {
+            guard let stats = try? openDatabase().statistics() else { done([], 0); return }
+            done(stats.uris.map { $0.hasPrefix("spotify:track:") ? String($0.dropFirst(14)) : $0 }, stats.bytes)
+        }
+    }
+
+    /// The lines saved for the track by us (page lines, starts in milliseconds, whether they are line-timed, and the
+    /// source named), read back from our own row, for the player when the sources cannot be asked. `done` gets nil
+    /// texts when there is no row of ours, on the store's queue.
+    @objc public static func lines(_ trackID: String,
+                                   done: @escaping ([String]?, [NSNumber], Bool, String?) -> Void) {
+        queue.async {
+            guard let entity = try? openDatabase().injected("spotify:track:" + trackID),
+                  let root = try? JSONSerialization.jsonObject(with: entity) as? [String: Any],
+                  let stored = root["lyricsLines"] as? [[String: Any]], !stored.isEmpty else {
+                done(nil, [], false, nil)
+                return
+            }
+            let texts = stored.map { $0["text"] as? String ?? "" }
+            let starts = stored.map { ($0["startTime"] as? NSNumber) ?? 0 }
+            let provider = (root["provider"] as? [String: Any])?["providerDisplayName"] as? String
+            done(texts, starts, root["syncType"] as? String == Codec.lineSynced, provider)
         }
     }
 
@@ -174,16 +212,45 @@ public final class SGOfflineLyricsStore: NSObject {
 
         deinit { sqlite3_close(db) }
 
-        func save(_ uri: String, _ entity: Data) throws {
+        private func write(_ uri: String, _ entity: Data, original: Data?) throws {
+            try run("INSERT OR REPLACE INTO lyrics_entities (track_uri, entity_data) VALUES (?, ?)", uri, entity)
+            try run("INSERT OR REPLACE INTO vitrine_lyrics_projection_v1 (track_uri, original, injected) VALUES (?, ?, ?)",
+                    uri, original, entity)
+        }
+
+        func save(_ uri: String, _ entity: Data) throws -> Data? {
+            var previous: Data?
             try transaction {
                 let current = try row(uri)
                 // The row to put back: the one we replaced while ours is still there, else whatever is there now.
                 var original = current
-                if let own = try ownership(uri), current == own.injected { original = own.original }
-                try run("INSERT OR REPLACE INTO lyrics_entities (track_uri, entity_data) VALUES (?, ?)", uri, entity)
-                try run("INSERT OR REPLACE INTO vitrine_lyrics_projection_v1 (track_uri, original, injected) VALUES (?, ?, ?)",
-                        uri, original, entity)
+                if let own = try ownership(uri), current == own.injected {
+                    original = own.original
+                    previous = own.injected
+                }
+                try write(uri, entity, original: original)
             }
+            return previous
+        }
+
+        func restore(_ uri: String, replacing entity: Data, previous: Data?) throws {
+            try transaction {
+                guard let own = try ownership(uri), own.injected == entity, try row(uri) == entity else { return }
+                if let previous {
+                    try write(uri, previous, original: own.original)
+                } else {
+                    try removeProjection(uri, original: own.original)
+                }
+            }
+        }
+
+        private func removeProjection(_ uri: String, original: Data?) throws {
+            if let original {
+                try run("INSERT OR REPLACE INTO lyrics_entities (track_uri, entity_data) VALUES (?, ?)", uri, original)
+            } else {
+                try run("DELETE FROM lyrics_entities WHERE track_uri = ?", uri)
+            }
+            try run("DELETE FROM vitrine_lyrics_projection_v1 WHERE track_uri = ?", uri)
         }
 
         func remove(_ uris: [String]?) throws {
@@ -192,13 +259,10 @@ public final class SGOfflineLyricsStore: NSObject {
                     guard let own = try ownership(uri) else { continue }
                     // A row Spotify changed or removed since is Spotify's now.
                     if try row(uri) == own.injected {
-                        if let original = own.original {
-                            try run("INSERT OR REPLACE INTO lyrics_entities (track_uri, entity_data) VALUES (?, ?)", uri, original)
-                        } else {
-                            try run("DELETE FROM lyrics_entities WHERE track_uri = ?", uri)
-                        }
+                        try removeProjection(uri, original: own.original)
+                    } else {
+                        try run("DELETE FROM vitrine_lyrics_projection_v1 WHERE track_uri = ?", uri)
                     }
-                    try run("DELETE FROM vitrine_lyrics_projection_v1 WHERE track_uri = ?", uri)
                 }
             }
         }
@@ -264,6 +328,25 @@ public final class SGOfflineLyricsStore: NSObject {
                 found = (blob($0, 0), blob($0, 1) ?? Data())
             }
             return found
+        }
+
+        /// Our row for the track, while it is still the one Spotify reads (not replaced by Spotify since).
+        func injected(_ uri: String) throws -> Data? {
+            guard let own = try ownership(uri), try row(uri) == own.injected else { return nil }
+            return own.injected
+        }
+
+        func statistics() throws -> (uris: [String], bytes: Int64) {
+            var uris: [String] = []
+            var bytes: Int64 = 0
+            try query("""
+                SELECT track_uri, length(injected) FROM vitrine_lyrics_projection_v1
+                JOIN lyrics_entities USING(track_uri) WHERE entity_data = injected
+                """, []) {
+                if let text = sqlite3_column_text($0, 0) { uris.append(String(cString: text)) }
+                bytes += sqlite3_column_int64($0, 1)
+            }
+            return (uris, bytes)
         }
 
         private func owned() throws -> [String] {

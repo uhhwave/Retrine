@@ -1,8 +1,12 @@
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Settings/SGPageStyle.h"
+#import "Settings/SGLikedColorRow.inc"
 #import "SGRAccent.h"
+#import "Redesigned/Theme/SGRTheme.h"
+#import "SGRField.h"
 #import "SGRGlass.h"
+#import "SGRMotionPolicy.h"
 #import "SGRRefinements.h"
 #import "SGRHeaderInfo.h"
 #import "SGRHeroVeil.h"
@@ -10,8 +14,7 @@
 #import "SGRAnimatedCovers.h"
 #import "Redesigned/Navigation/PageZoom.h"
 #import "Redesigned/Album/SGRCoverBeside.h"
-#import "Redesigned/ContextMenu/MenuLayout.h"
-#import "Redesigned/ContextMenu/PlayerMenuSettings.h"
+#import "Shared/ContextMenu/MenuSettings.h"
 
 // The preset is read off the color stored, so the hooks keep the one key they read and a color set before
 // presets existed stays in effect: Apple Music's red reads as Apple Music, Spotify's own (-1) as Spotify, and
@@ -46,8 +49,7 @@ static void chooseColor(NSInteger rgb) {
 }
 
 // The redesign's rows of the Appearance page (App/Pages.m): the preset from a menu, then the color in effect,
-// which opens the sheet of recent colors and the picker; a color stored from there is Custom. AMOLED has no row:
-// the redesign is always black.
+// which opens the sheet of recent colors and the picker; a color stored from there is Custom.
 NSArray<SGModSection *> *SGRAppearanceSections(void) {
     NSArray *modes = @[SGL(@"settings.appearance.accent.mode.picked", @"Picked"),
                        SGL(@"settings.appearance.accent.mode.automatic", @"Automatic")];
@@ -103,6 +105,7 @@ NSArray<SGModSection *> *SGRAppearanceSections(void) {
         SGWithSymbol(SGSearchIdentified(mode, SGRKeyAccentAuto), @"paintbrush"),
         SGWithSymbol(SGSearchIdentified(menu, @"menu.redesigned.accentPreset"), @"paintpalette"),
         SGWithSymbol(SGSearchIdentified(colour, SGRKeyAccent), @"eyedropper"),
+        SGLikedColorRow(SGRPickedAccentRGB(), SGRPickAccent),
     ]);
     NSMutableArray *sections = [NSMutableArray arrayWithObject:accent];
     NSMutableArray *glass = [NSMutableArray array];
@@ -128,20 +131,37 @@ NSArray<SGModSection *> *SGRAppearanceSections(void) {
         SGWithSymbol(SGSearchIdentified(tint, SGRKeyGlassTint), @"circle.lefthalf.filled"),
         SGWithSymbol(touch, @"hand.tap"),
     ]];
-    [sections addObject:SGSection(SGL(@"settings.appearance.glass.header", @"Glass"), glass)];
-    SGModRow *player = SGPageRow(SGL(@"menu.player", @"Player menu"), ^{ return SGRPlayerMenuSettingsPage(); });
-    player.value = ^NSString *{
-        SGRMenuLayout *layout = SGRPlayerMenuLayout();
-        return SGRPlayerMenuLayoutIsDefault(layout) ? SGL(@"menu.default", @"Default")
-            : [NSString stringWithFormat:SGL(@"menu.more_count", @"%lu in More"), (unsigned long)layout[@"more"].count];
-    };
-    player.searchKeywords = SGL(@"menu.keywords", @"reorder\nmore\nSpotify options");
-    SGModRow *icons = SGSwitchRow(SGL(@"menu.icons", @"Show menu icons"),
-        SGL(@"menu.icons_hint", @"Show icons beside menu items. Changes apply immediately."), SGRKeyMenuIcons);
-    icons.readSwitch = ^BOOL { return SGRShowMenuIcons(); };
-    [sections addObject:SGSection(SGL(@"menu.section", @"Menus"), @[
-        SGWithSymbol(SGSearchIdentified(player, SGRKeyPlayerMenuLayout), @"ellipsis.circle"), SGWithSymbol(icons, @"list.bullet")
+    NSString *glassTitle = SGL(@"settings.appearance.glass.header", @"Glass");
+    [sections addObject:SGSection(glassTitle, glass)];
+    [sections addObject:SGMenuSection(YES)];
+    NSString *standard = SGL(@"settings.appearance.motion.standard", @"Standard");
+    NSArray *motionModes = @[standard, SGL(@"settings.appearance.motion.snappy", @"Snappy"),
+                             SGL(@"settings.appearance.motion.reduced", @"Reduced")];
+    SGModRow *motion = SGMenuRow(SGL(@"settings.appearance.motion.title", @"Motion"), motionModes,
+        ^NSString *{ return motionModes[SGRMotionPreference()]; },
+        ^(NSInteger index) { SGSetInt(SGRKeyMotionMode, index); });
+    motion.subtitle = SGL(@"settings.appearance.motion.subtitle", @"Reduce Motion and Low Power Mode always limit animations.");
+    NSArray *levels = @[standard, SGL(@"settings.appearance.haptics.light", @"Light"), SGL(@"common.off", @"Off")];
+    SGModRow *haptics = SGMenuRow(SGL(@"settings.appearance.haptics.title", @"Haptic feedback"), levels,
+        ^NSString *{ return levels[SGRHapticPreference()]; },
+        ^(NSInteger index) { SGSetInt(SGRKeyHapticPolicy, index); });
+    haptics.subtitle = SGL(@"settings.appearance.haptics.subtitle", @"Light uses selection ticks. Playback and tab bar switches still apply. Music Haptics is unchanged.");
+    [sections addObject:SGSection(SGL(@"settings.appearance.motion.header", @"Motion & haptics"), @[
+        SGWithSymbol(SGSearchIdentified(motion, SGRKeyMotionMode), @"figure.walk.motion"),
+        SGWithSymbol(SGSearchIdentified(haptics, SGRKeyHapticPolicy), @"hand.tap"),
     ])];
+    NSString *theme = SGL(@"settings.theme.title", @"Theme");
+    [sections addObject:SGSection(theme, @[
+        SGWithSymbol(SGSearchIdentified(SGPageRow(SGL(@"settings.theme.choose", @"Choose or edit a theme"),
+            ^UIViewController *{ return SGRThemeSettingsPage(); }), SGRKeyTheme), @"circle.lefthalf.filled")
+    ])];
+    NSArray *styles = @[glassTitle, SGL(@"settings.appearance.header_buttons.flat", @"Flat")];
+    SGModRow *buttons = SGMenuRow(SGL(@"settings.appearance.header_buttons.title", @"Header action buttons"), styles,
+        ^NSString *{ return styles[SGFlag(SGRKeyFlatHeaderButtons, NO) ? 1 : 0]; },
+        ^(NSInteger index) {
+            SGSetEnabled(SGRKeyFlatHeaderButtons, index == 1);
+            [NSNotificationCenter.defaultCenter postNotificationName:SGRHeaderButtonsDidChangeNotification object:nil];
+        });
     SGModRow *beside = SGSwitchRow(SGL(@"settings.pages.cover_beside", @"Cover beside the title"),
         SGL(@"settings.pages.cover_beside.subtitle", @"Albums and playlists in wide iPad windows. Applies immediately."), SGRKeyCoverBeside);
     beside.visible = ^BOOL { return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad; };
@@ -158,12 +178,19 @@ NSArray<SGModSection *> *SGRAppearanceSections(void) {
     moving.changed = ^(BOOL on) {
         [NSNotificationCenter.defaultCenter postNotificationName:SGRExtraCoverPreferencesChanged object:nil];
     };
+    SGModRow *playingTrack = SGSwitchRow(SGL(@"settings.appearance.playing_track_page_color.title", @"Playing track in the page's color"),
+        SGL(@"settings.appearance.playing_track_page_color.subtitle", @"The playing song's title and indicator in albums and playlists take the page's color. Off, they take the accent color"),
+        SGRKeyPlayingTrackInPageColour);
+    playingTrack.changed = ^(BOOL on) {
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayingTrackInPageColourDidChangeNotification object:nil];
+    };
     [sections addObject:SGSection(SGL(@"settings.appearance.pages.header", @"Pages & badges"), @[
         SGWithSymbol(moving, @"play.rectangle"),
         SGWithSymbol(bars, @"waveform"),
         SGWithSymbol(SGSearchIdentified(mark, SGRKeySavedMark), @"checkmark"),
         SGWithSymbol(SGSearchIdentified(explicit, SGRKeyExplicitBadgeStyle), @"e.square"),
         SGWithSymbol(beside, @"rectangle.split.2x1"),
+        SGWithSymbol(SGSearchIdentified(buttons, SGRKeyFlatHeaderButtons), @"play.circle"),
         // The album, playlist and artist headers (Kit/SGRHeroVeil.h, Kit/SGRHeaderInfo.h), read at launch.
         SGWithSymbol(SGOptionRow(SGL(@"settings.appearance.scroll_veil.title", @"Blur covers on scroll"),
             SGL(@"settings.appearance.scroll_veil.subtitle", @"Album, playlist and artist pictures blur and dim into the page's color as you scroll, and the title is cut off under the top bar"),
@@ -177,6 +204,7 @@ NSArray<SGModSection *> *SGRAppearanceSections(void) {
         SGWithSymbol(SGSwitchRow(SGL(@"settings.appearance.play_page_color.title", @"Play in the page's color"),
             SGL(@"settings.appearance.play_page_color.subtitle", @"The Play button's symbol and word take the page's color. Off, they take the accent color"),
             SGRKeyPlayInPageColour), @"play.fill"),
+        SGWithSymbol(playingTrack, @"music.note"),
         // Round artist Play lives on the Artists page with its cut-out (Artist/ArtistSettings.m).
     ])];
     return sections;

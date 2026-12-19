@@ -7,3 +7,4 @@ void SGTitleHarnessUseTranslations(BOOL enabled);
 void SGTitleHarnessSimplify(BOOL enabled);
 NSUInteger SGTitleHarnessObserverCount(void);
 extern BOOL SGTitleHarnessMissingLines;
+extern BOOL SGTitleHarnessLoading, SGTitleHarnessLyricsClosed;

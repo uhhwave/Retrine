@@ -132,7 +132,7 @@ BOOL SGRLyricsTranslationAllowed(NSString *track, NSString *detectedLanguage) {
 }
 
 // Source translations stay; only empty/generated ones take a new answer.
-static BOOL takeTranslations(NSArray<NSString *> *translations, NSArray<SGKaraokeLine *> *lines) {
+BOOL SGRTakeTranslations(NSArray<NSString *> *translations, NSArray<SGKaraokeLine *> *lines) {
     __block BOOL took = NO;
     [lines enumerateObjectsUsingBlock:^(SGKaraokeLine *line, NSUInteger i, BOOL *stop) {
         NSString *translation = i < translations.count ? translations[i] : nil;
@@ -147,22 +147,34 @@ static BOOL takeTranslations(NSArray<NSString *> *translations, NSArray<SGKaraok
     return took;
 }
 
+NSUInteger SGRBeginTranslationJob(NSString *track, NSString *language) {
+    if (!track.length || !language.length || SGRTranslationJobRunning(track, language)) return 0;
+    NSUInteger token = SGLyricsBeginTranslation(track, language);
+    if (!token) return 0;
+    if (!sgr_jobs) sgr_jobs = [NSMutableDictionary dictionary];
+    sgr_jobs[jobKey(track, language)] = @(token);
+    return token;
+}
+void SGREndTranslationJob(NSString *track, NSString *language, NSUInteger token) {
+    SGLyricsEndTranslation(track, language, token);
+    NSString *key = jobKey(track, language);
+    if ([sgr_jobs[key] isEqualToNumber:@(token)]) [sgr_jobs removeObjectForKey:key];
+    SGRTranslationChanged(track, language, nil);
+}
+
 void SGRTranslateLyrics(NSArray<SGKaraokeLine *> *lines, NSString *track, NSString *language,
                         NSUInteger automaticRevision, SGRTranslator translator, dispatch_block_t started, SGRAutoTranslated done) {
-    if (!lines.count || !track.length || !language.length || SGRTranslationJobRunning(track, language)) return;
-    NSUInteger token = SGLyricsBeginTranslation(track, language);
+    if (!lines.count) return;
+    NSUInteger token = SGRBeginTranslationJob(track, language);
     if (!token) return;
     if (automaticRevision) SGRAutoTranslationRegister(track, language, token);
-    NSString *key = jobKey(track, language);
-    if (!sgr_jobs) sgr_jobs = [NSMutableDictionary dictionary];
-    sgr_jobs[key] = @(token);
     BOOL (^current)(void) = ^BOOL {
         return (!automaticRevision || SGRAutoTranslationRevision() == automaticRevision) &&
             SGLyricsTranslationIsCurrent(track, language, token) && [SGLyricsGeminiLanguage() isEqualToString:language];
     };
     // Keep each batch too, so closing Spotify preserves the work already done.
     void (^take)(NSArray<NSString *> *) = ^(NSArray<NSString *> *translations) {
-        if (!takeTranslations(translations, lines)) return;
+        if (!SGRTakeTranslations(translations, lines)) return;
         SGLyricsSaveTranslation(track, language, lines);
         SGRTranslationChanged(track, language, kTranslationLines);
     };
@@ -173,10 +185,8 @@ void SGRTranslateLyrics(NSArray<SGKaraokeLine *> *lines, NSString *track, NSStri
     }, ^(NSArray<NSString *> *translations, NSString *error) {
         BOOL live = current();
         if (live && translations) take(translations);
-        SGLyricsEndTranslation(track, language, token);
         if (automaticRevision) SGRAutoTranslationFinish(track, language, token);
-        if ([sgr_jobs[key] isEqualToNumber:@(token)]) [sgr_jobs removeObjectForKey:key];
-        SGRTranslationChanged(track, language, nil);
+        SGREndTranslationJob(track, language, token);
         if (live && done) done(translations, error);
     });
 }
@@ -304,7 +314,7 @@ static void publishStatus(NSArray *pair, SGRAutoTranslationPhase phase, SGRAutoT
     statuses[pair] = snapshot; [statusOrder removeObject:pair]; [statusOrder addObject:pair]; statusChanged(pair);
 }
 // Match only known local messages. Untrusted server bodies are never exposed as status text.
-static SGRAutoTranslationFailure failureOf(NSString *problem) {
+SGRAutoTranslationFailure SGRTranslationFailureOf(NSString *problem) {
     NSArray *connection = @[
         SGL(@"settings.translation.openai.error.unreachable", @"The translation service could not be reached."),
         SGL(@"settings.translation.error.unreachable", @"Gemini could not be reached."),
@@ -438,7 +448,7 @@ void SGRAutoTranslationUnavailable(NSString *track, NSString *language) {
     if ([suppressed containsObject:pair] || active[pair]) return;
     publishStatus(pair, SGRAutoTranslationPhaseUnavailable, SGRAutoTranslatorOff, SGRAutoTranslationFailureNone, 0, 0, 0);
 }
-static void translateUsing(SGRAutoTranslator provider, NSArray<SGKaraokeLine *> *lines, NSString *track,
+void SGRTranslateUsing(SGRAutoTranslator provider, NSArray<SGKaraokeLine *> *lines, NSString *track,
                       NSString *language, BOOL fresh, SGRAutoTranslated progress, SGRAutoTranslated done) {
     if (!SGRAutoTranslationAvailable(provider, language)) { done(nil, nil); return; }
     NSMutableArray *texts = [NSMutableArray arrayWithCapacity:lines.count];
@@ -549,14 +559,14 @@ static void translateUsing(SGRAutoTranslator provider, NSArray<SGKaraokeLine *> 
         }
     }];
     __block BOOL answered = NO;
-    translateUsing(provider, sent, self.track, self.language, self.fresh, ^(NSArray *values, NSString *error) {
+    SGRTranslateUsing(provider, sent, self.track, self.language, self.fresh, ^(NSArray *values, NSString *error) {
         if (!answered && self.step == step && [self current]) [self take:values indexes:indexes];
     }, ^(NSArray *values, NSString *error) {
         if (answered || self.step != step || self.finished) return;
         answered = YES;
         if (![self current]) { [self finish:YES]; return; }
         [self take:values indexes:indexes];
-        if (self.missing.count) self.failure = failureOf(error);
+        if (self.missing.count) self.failure = SGRTranslationFailureOf(error);
         dispatch_async(dispatch_get_main_queue(), ^{ [self runNext]; });
     });
 }

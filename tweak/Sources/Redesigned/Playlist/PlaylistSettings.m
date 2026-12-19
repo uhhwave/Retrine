@@ -19,7 +19,7 @@ static const CGFloat kPill = 24, kPillPad = 9, kPillGlyph = 11, kPillWord = 18, 
 // its menu, Sort and Mix at its top while they are on it.
 static SGRPagePreview *playlistPreview(NSString *coverName, NSString *pillsName, NSString *sortMixName) {
     SGRPagePreview *card = [[SGRPagePreview alloc] initWithLabel:SGL(@"settings.playlist.preview.a11y", @"Preview of a playlist")];
-    SGRPreviewHeader *header = SGRPreviewAddHeader(card, kCover, @"arrow.up.left.and.arrow.down.right", @"plus");
+    SGRPreviewHeader *header = SGRPreviewAddHeader(card, kCover, @"arrow.up.left.and.arrow.down.right", @"shuffle", @"plus");
 
     // Add, Sort, Edit and Mix over the first track.
     NSArray<NSString *> *pillGlyphs = @[@"plus", @"arrow.up.arrow.down", @"pencil", @"wand.and.stars"];
@@ -82,6 +82,9 @@ UIViewController *SGRPlaylistSettingsPage(void) {
                 SGRPageFullCover(SGRKeyPlaylistFullCover)),
             SGSwitchRow(coverName, SGL(@"settings.playlist.full_screen_cover.subtitle", @"Tap the picture at the top of a playlist to zoom in or share it"),
                         SGRKeyPlaylistCoverViewer),
+            SGSwitchRow(SGL(@"settings.playlist.motion", @"Animated covers"),
+                        SGL(@"settings.playlist.motion.subtitle", @"Touch and hold a playlist cover to choose a video or photo"),
+                        SGRKeyPlaylistMotion),
         ]),
         SGSection(SGL(@"settings.playlist.header_details", @"Playlist details"), @[
             SGSwitchRow(SGL(@"settings.playlist.creator_line", @"Creator and length"), nil, SGRKeyPlaylistCreatorLine),

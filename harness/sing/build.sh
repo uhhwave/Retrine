@@ -7,10 +7,10 @@ set -e
 cd "$(dirname "$0")"
 SING=../../tweak/Sources/Shared/Sing
 SANITIZE=$1
-OUT=build/sing${SANITIZE:+-$SANITIZE}
-mkdir -p build
-xcrun clang -fobjc-arc -O2 -g -Wall -Werror -target $(uname -m)-apple-macos15.0 ${SANITIZE:+-fsanitize=$SANITIZE -O1 -fno-omit-frame-pointer} \
-    -I shim -I ../../tweak/Sources main.m loader-clock.m "$SING"/SGSingSeparator.m "$SING"/SGSingEngine.m "$SING"/SGSingCommands.m \
+OUT=${OUT:-build}/sing${SANITIZE:+-$SANITIZE}
+mkdir -p "$(dirname "$OUT")"
+xcrun --sdk macosx clang -fobjc-arc -O2 -g -Wall -Werror -target $(uname -m)-apple-macos15.0 ${SANITIZE:+-fsanitize=$SANITIZE -O1 -fno-omit-frame-pointer} \
+    -I shim -I ../../tweak/Sources main.m loader-clock.m "$SING"/SGSingCommands.m \
     ../../tweak/Sources/Shared/AudioEffects/SGDSPReverb.m \
     -framework Foundation -framework AudioToolbox -framework Accelerate -framework CoreML -o "$OUT"
 echo "built $OUT"

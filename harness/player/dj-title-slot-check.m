@@ -1,4 +1,4 @@
-// Scenario 4 regression: real PlayerTitle.x + DJPlayer.x through Logos on Mac Catalyst.
+// Scenario 4 regression: real PlayerTitle.x + DJPlayer.x through Logos on the iOS Simulator.
 // Covers:
 // - Long, explicit DJ title where footer settles AFTER title, AND reversed (title settles AFTER footer), AND RTL.
 // - Waveform occupies one auxiliary slot beside Add, clear of title marquee and SGRTitleMark, with NO "...".
@@ -81,6 +81,16 @@ SGRGlyphButton *SGRPlayerLyricsGlyphIn(UIView *host) {
     return b;
 }
 void SGRPlayerLyricsChanged(void) {}
+SGRGlyphButton *SGRPlayerQueueGlyphIn(UIView *host, BOOL djFooter) {
+    HARNESS_CHECK(djFooter);
+    SGRGlyphButton *button = (id)SGRFindByIdentifier(host, @"retrine.player.queue", NULL);
+    if (!button) {
+        button = [SGRGlyphButton buttonWithSymbol:@"list.bullet" pointSize:20 title:@"Queue"];
+        button.accessibilityIdentifier = @"retrine.player.queue";
+        [host addSubview:button];
+    }
+    return button;
+}
 UIView *SGRPlayerConnectGlyphIn(UIView *host, UIView *connect) {
     UIView *g = objc_getAssociatedObject(connect, &kConnectGlyphKey);
     if (!g && connect) {
@@ -192,15 +202,18 @@ static void collectVoiceOver(UIView *view, NSMutableArray<UIView *> *out) {
     for (UIView *c in view.subviews) collectVoiceOver(c, out);
 }
 
-static DJScene buildDJScene(BOOL rtl, BOOL attachTitle) {
+static DJScene buildDJScene(UIWindowScene *scene, BOOL rtl, BOOL attachTitle) {
     DJScene s = {0};
-    s.window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 402, 874)];
+    s.window = [[UIWindow alloc] initWithWindowScene:scene];
+    s.window.frame = CGRectMake(0, 0, 402, 874);
+    s.window.traitOverrides.displayScale = 3;
     s.window.rootViewController = [UIViewController new];
     s.window.traitOverrides.userInterfaceIdiom = UIUserInterfaceIdiomPhone;
     s.window.hidden = NO;
     s.player = [[UIView alloc] initWithFrame:s.window.bounds];
     s.player.traitOverrides.userInterfaceIdiom = UIUserInterfaceIdiomPhone;
     [s.window addSubview:s.player];
+    HARNESS_CHECK(s.window.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone);
 
     s.infoVC = [_TtC19Endless_DJMusicImpl32DJMInformationUnitViewController new];
     s.infoVC.view = [[UIView alloc] initWithFrame:CGRectMake(0, 560, 402, 64)];
@@ -322,7 +335,7 @@ static void verifyRelocated(DJScene s, BOOL rtl, NSString *label) {
     UIView *mark = findByClassName(s.container, @"SGRTitleMark");
     UIView *wave = SGRFindByIdentifier(s.footerVC.view, @"retrine.glyph.waveform", NULL);
     UIView *lyrics = SGRFindByIdentifier(s.footerVC.view, @"retrine.footer.lyrics", NULL);
-    UIView *queue = SGRFindByIdentifier(s.footerVC.view, @"retrine.footer.queue", NULL);
+    UIView *queue = SGRFindByIdentifier(s.footerVC.view, @"retrine.player.queue", NULL);
     UIView *connectGlyph = SGRFindByIdentifier(s.footerVC.view, @"retrine.footer.connectGlyph", NULL);
 
     check(bridge != nil && !bridge.hidden && bridge.bounds.size.width == 44,
@@ -394,10 +407,10 @@ static void verifyRelocated(DJScene s, BOOL rtl, NSString *label) {
     for (UIView *el in vo) {
         if ([el.accessibilityLabel isEqualToString:@"DJ"]) { djVOCount++; djVOEl = el; }
     }
-    CGRect slotScreen = UIAccessibilityConvertFrameToScreenCoordinates(slotInRow, s.row);
-    CGRect djScreen = UIAccessibilityConvertFrameToScreenCoordinates(s.djButton.bounds, s.djButton);
-    CGRect voFrame = djVOEl.accessibilityFrame;
-    if (CGRectIsEmpty(voFrame)) voFrame = djScreen;
+    // accessibilityFrame and screen conversion only work once UIKit's accessibility runtime is loaded, which a harness
+    // process can't count on; the element's frame in the window is what VoiceOver's frame derives from.
+    CGRect slotScreen = [s.row convertRect:slotInRow toView:nil];
+    CGRect voFrame = djVOEl ? [djVOEl convertRect:djVOEl.bounds toView:nil] : CGRectNull;
     CGPoint slotScreenMid = CGPointMake(CGRectGetMidX(slotScreen), CGRectGetMidY(slotScreen));
     CGPoint voFrameMid = CGPointMake(CGRectGetMidX(voFrame), CGRectGetMidY(voFrame));
     check(djVOCount == 1 && djVOEl == s.djButton && !bridge.isAccessibilityElement && bridge.accessibilityElementsHidden
@@ -409,7 +422,7 @@ static void verifyRelocated(DJScene s, BOOL rtl, NSString *label) {
 static void verifyFourSlotFooter(DJScene s, BOOL rtl, CGPoint oldSlotWin, NSString *label) {
     UIView *bridge = findByClassName(s.row, @"SGRTitleDJBridge");
     UIView *lyrics = SGRFindByIdentifier(s.footerVC.view, @"retrine.footer.lyrics", NULL);
-    UIView *queue = SGRFindByIdentifier(s.footerVC.view, @"retrine.footer.queue", NULL);
+    UIView *queue = SGRFindByIdentifier(s.footerVC.view, @"retrine.player.queue", NULL);
     UIView *connectGlyph = SGRFindByIdentifier(s.footerVC.view, @"retrine.footer.connectGlyph", NULL);
     CGFloat W = s.footerVC.view.bounds.size.width;
     CGFloat wantL = round(W * (rtl ? 0.8 : 0.2));
@@ -425,10 +438,10 @@ static void verifyFourSlotFooter(DJScene s, BOOL rtl, CGPoint oldSlotWin, NSStri
           [NSString stringWithFormat:@"%@: no hit target remains at old title slot", label]);
 }
 
-static void runChecks(void) {
+static void runChecks(UIWindowScene *scene) {
     // 1. LTR: Footer settles AFTER title.
     {
-        DJScene s = buildDJScene(NO, YES);
+        DJScene s = buildDJScene(scene, NO, YES);
         SGRShownTitleWatch(s.infoVC.view);
         [s.row layoutIfNeeded];
         [s.footerVC viewDidLayoutSubviews];
@@ -466,7 +479,7 @@ static void runChecks(void) {
 
     // 2. LTR Reversed: Title settles AFTER footer.
     {
-        DJScene s = buildDJScene(NO, NO);
+        DJScene s = buildDJScene(scene, NO, NO);
         [s.footerVC viewDidLayoutSubviews];
         // Footer alone starts in 4-slot layout.
         check(fabs(s.djHolder.transform.ty) <= 0.5, @"LTR title-after-footer: initial footer keeps 4-slot layout before title mounts");
@@ -478,7 +491,7 @@ static void runChecks(void) {
 
     // 3. RTL: Footer settles after title.
     {
-        DJScene s = buildDJScene(YES, YES);
+        DJScene s = buildDJScene(scene, YES, YES);
         SGRShownTitleWatch(s.infoVC.view);
         [s.row layoutIfNeeded];
         [s.footerVC viewDidLayoutSubviews];
@@ -493,7 +506,7 @@ static void runChecks(void) {
 
     // 4. HR B-07: RTL Reversed (title settles AFTER footer).
     {
-        DJScene s = buildDJScene(YES, NO);
+        DJScene s = buildDJScene(scene, YES, NO);
         [s.footerVC viewDidLayoutSubviews];
         check(fabs(s.djHolder.transform.ty) <= 0.5, @"RTL title-after-footer: initial footer keeps 4-slot layout before title mounts");
         [s.player addSubview:s.infoVC.view];
@@ -504,11 +517,12 @@ static void runChecks(void) {
 
     // 5. HR B-05: Compact-width iPad (UIUserInterfaceIdiomPad with SGRPlayerTwoColumns() == NO) MUST NOT relocate DJ.
     {
-        DJScene s = buildDJScene(NO, YES);
+        DJScene s = buildDJScene(scene, NO, YES);
         s.window.traitOverrides.userInterfaceIdiom = UIUserInterfaceIdiomPad;
         s.player.traitOverrides.userInterfaceIdiom = UIUserInterfaceIdiomPad;
         [s.window updateTraitsIfNeeded];
         [s.row updateTraitsIfNeeded];
+        HARNESS_CHECK(s.window.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPad);
         sg_twoColumns = NO;
         SGRShownTitleWatch(s.infoVC.view);
         [s.row layoutIfNeeded];
@@ -520,7 +534,7 @@ static void runChecks(void) {
     // 6. The title row's slot moving inside a layout pass only places the footer: it never runs the footer's rhythm
     // again, which, respacing the stack on every pass, wedged the main thread opening the DJ player.
     {
-        DJScene s = buildDJScene(NO, YES);
+        DJScene s = buildDJScene(scene, NO, YES);
         SGRShownTitleWatch(s.infoVC.view);
         [s.row layoutIfNeeded];
         [s.footerVC viewDidLayoutSubviews];
@@ -541,16 +555,18 @@ static void runChecks(void) {
     exit(failed ? 1 : 0);
 }
 
-@interface DJCheckApp : UIResponder <UIApplicationDelegate>
+@interface DJCheckScene : UIResponder <UIWindowSceneDelegate>
 @end
-@implementation DJCheckApp
-- (void)startChecks { runChecks(); }
-- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
-    [self performSelector:@selector(startChecks) withObject:nil afterDelay:0];
-    return YES;
+@implementation DJCheckScene
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
+    UIApplication *application = UIApplication.sharedApplication;
+    HARNESS_CHECK(application != nil);
+    UIContentSizeCategory category = application.preferredContentSizeCategory;
+    HARNESS_CHECK(category.length && ![category isEqualToString:UIContentSizeCategoryUnspecified]);
+    runChecks((UIWindowScene *)scene);
 }
 @end
 
 int main(int argc, char *argv[]) {
-    @autoreleasepool { return UIApplicationMain(argc, argv, nil, NSStringFromClass(DJCheckApp.class)); }
+    @autoreleasepool { return UIApplicationMain(argc, argv, nil, nil); }
 }

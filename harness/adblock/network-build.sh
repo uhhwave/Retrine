@@ -6,7 +6,7 @@ SRC=$(cd ../../tweak/Sources && pwd)
 OUT=$(mktemp -d /tmp/retrine-adnetwork.XXXXXX)
 trap 'rm -rf "$OUT"' EXIT HUP INT TERM
 "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "${ADNETWORK_SOURCE:-$SRC/Shared/AdBlock/AdNetwork.x}" > "$OUT/AdNetwork.m"
-xcrun clang -fobjc-arc -fblocks -O0 -finstrument-functions -Wall -Werror -I "$OUT" -I shim -I ../shared/foundation -I "$SRC/Shared/AdBlock" \
+xcrun --sdk macosx clang -fobjc-arc -fblocks -O0 -finstrument-functions -Wall -Werror -I "$OUT" -I shim -I ../shared/foundation -I "$SRC/Shared/AdBlock" \
     network-check.m "$SRC/Shared/AdBlock/Protobuf.m" -framework Foundation -o "$OUT/network-check"
 for upsells in 0 1; do
     HIDE_ADS=0 FAKE_PREMIUM=0 HIDE_UPSELLS=$upsells MESSAGES=1 "$OUT/network-check"

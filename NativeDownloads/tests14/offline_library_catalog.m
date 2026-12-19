@@ -76,8 +76,14 @@ static NSArray *fetch(NSString **failure){__block BOOL done=NO;__block NSArray *
  SAPFetchOfflineLibrary(^(NSUInteger a,NSUInteger b){assert(NSThread.isMainThread && a<=b);},^(NSArray *r,NSString *e){assert(NSThread.isMainThread);rows=r;error=e;done=YES;});waitFor(^{return done;});if(failure)*failure=error;return rows;}
 int main(void){@autoreleasepool{
  reset(0,3);SAPUpdateOfflineLibraryCachedTracks(@[@{@"uri":uri(77,@"track")}]);
+ NSMutableArray *progress=NSMutableArray.array;
+ id observer=[NSNotificationCenter.defaultCenter addObserverForName:@"SAPOfflineLyricsScanProgress" object:nil queue:nil usingBlock:^(NSNotification *note){
+  assert(NSThread.isMainThread);[progress addObject:@[note.userInfo[@"completed"],note.userInfo[@"total"]]];
+ }];
  __block NSArray *ids;SAPFetchDownloadedTrackURIs(^(NSArray *result,NSString *error){ids=result;});
  waitFor(^BOOL{return ids!=nil;});
+ [NSNotificationCenter.defaultCenter removeObserver:observer];
+ assert(([progress isEqual:@[@[@0,@2],@[@2,@2]]]));
  assert(([ids isEqual:@[uri(1,@"track")]] && metadataCalls==0 && [SAPOfflineLibraryCachedTracks()[0][@"uri"] isEqual:uri(77,@"track")]));
  __block NSDictionary *named;SAPFetchDownloadedTrackMetadata(uri(1,@"track"),^(NSDictionary *row){named=row;});
  waitFor(^BOOL{return named!=nil;});assert([named[@"artist_name"]isEqual:@"Artist"] && [named[@"name"]isEqual:@"Track 1"]);

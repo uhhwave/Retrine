@@ -10,5 +10,6 @@ void SGAlbumQueueMarkSource(UIView *view);
 void SGAlbumQueueInstall(UIViewController *menu);
 // Resolves the album, then uses Spotify's bulk queue command. Completion is on main.
 void SGAlbumQueueAdd(NSString *uri, void (^done)(NSUInteger count, NSString *error));
+void SGQueueTrackURIs(NSArray<NSString *> *uris, void (^done)(BOOL queued));
 // Strict context response parser: order and repeated tracks are preserved; partial albums fail.
 NSArray<NSString *> *SGAlbumQueueTrackURIs(id context, NSString *uri, NSString **error);

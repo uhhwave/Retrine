@@ -1,5 +1,197 @@
 /* Retrine's English, written by scripts/check-strings.py --sync from SGL(...) and SAPL(...) source calls. Historical license and Pixie lookup keys remain stable. */
 
+"album.countdown.released" = "Released";
+"album.countdown.time" = "%ldd · %02ldh · %02ldm · %02lds";
+
+"album.queue.add_failed" = "Spotify could not add the album to the queue.";
+
+"album.queue.busy" = "An album is already being added to the queue.";
+
+"album.queue.incomplete" = "Spotify did not return a complete album.";
+
+"album.queue.invalid" = "This is not a Spotify album.";
+
+"album.queue.load_failed" = "Spotify could not load the album. Try again.";
+
+"album.queue.no_result" = "Spotify did not return a queue result.";
+
+"album.queue.not_ready" = "Spotify's queue is not ready.";
+
+"album.queue.prepare_failed" = "Spotify could not prepare the album.";
+
+"album.queue.timeout" = "Spotify took too long to load the album. Try again.";
+
+"album.queue.unconfirmed" = "Spotify did not confirm the album was queued. Check the queue before trying again.";
+"album.search" = "Track title or artist";
+
+"bulk.all_saved" = "All songs already have a saved translation in this language.";
+
+"bulk.auth" = "The translator refused access. Check your API key or account.";
+
+"bulk.busy" = "The service is still busy. Please try again later.";
+
+"bulk.cancelled" = "Translation cancelled";
+
+"bulk.changed" = "The translator, API key or language changed. Check your settings and start again.";
+
+"bulk.complete" = "Translation complete";
+
+"bulk.confirm" = "Unique songs: %lu\nTo translate: %lu\nAlready saved: %lu (skipped)";
+
+"bulk.cost" = "API usage: Lyrics for up to %lu songs will be sent to this provider. Each song may require multiple requests, use quota and incur charges.";
+
+"bulk.empty" = "No Spotify songs were found.";
+
+"bulk.kept" = "Translations already saved are kept.";
+
+"bulk.load_error" = "Spotify could not load the complete track list. Try again.";
+
+"bulk.loading" = "Loading tracks…";
+
+"bulk.pages" = "Pages: %lu · Unique songs: %lu";
+
+"bulk.pause" = "Service busy. Retrying in %.0f seconds…";
+
+"bulk.progress" = "Translating %lu / %lu";
+
+"bulk.provider" = "%@ · %@";
+
+"bulk.quota" = "Your translation quota or credit is used up. Check your provider account.";
+
+"bulk.read_error" = "Saved translations could not be checked. Try again after unlocking your iPhone.";
+
+"bulk.setup" = "Enable or configure a translator for this language in Settings › Lyrics › Translation & AI.";
+
+"bulk.spotify" = "Spotify access is unavailable. Play a song online, then try again.";
+
+"bulk.start" = "Start Translation";
+
+"bulk.storage" = "Could not save the translation. Check free space and retry unsaved results in Saved Translations.";
+
+"bulk.summary" = "Translated: %lu · Failed: %lu\nAlready saved: %lu\nSkipped (no lyrics or no translation needed): %lu";
+
+"bulk.title" = "Translate Lyrics in Bulk";
+
+"clover.card.interlude" = "Interlude";
+"clover.card.line" = "LINE";
+"clover.card.next" = "NEXT  %@";
+"clover.card.play" = "▶ PLAY";
+"clover.card.post" = "←   Post";
+"clover.card.rest" = "REST";
+
+"clover.design.native" = "Native";
+"clover.design.original" = "Original";
+"clover.design.title" = "Card design";
+
+"clover.draft.compile" = "WGSL compilation failed.";
+"clover.draft.export" = "This draft needs a Workshop export with generated Metal. Check libraries, images and labels.";
+"clover.draft.feature" = "Unsupported draft feature: %@. Import a generated Workshop JSON instead.";
+"clover.draft.params" = "Invalid parameters or WGSL attributes. Clover supplies the shader entry points and bindings.";
+"clover.draft.source" = "Expected a Contract 1 player manifest and UTF-8 WGSL source.";
+"clover.draft.zip" = "Choose a valid draft ZIP containing manifest.json and shader.wgsl (16 KB and 128 KB maximum).";
+
+"clover.import.added" = "Added %@ to %@.";
+"clover.import.disabled" = "Added %@ to %@. Enable Clover to use it.";
+"clover.import.failure" = "Import failed";
+"clover.import.manifest" = "A manifest alone cannot run. Select a WGSL draft ZIP or a Workshop JSON containing generated Metal.";
+"clover.import.metal" = "Metal is unavailable.";
+"clover.import.size" = "Choose a readable, non-empty file up to 8 MB.";
+"clover.import.success" = "Imported";
+"clover.import.tabbar" = "The tab bar only supports its built-in shader.";
+"clover.import.unsupported" = "Unsupported file. For WGSL, select the entire draft ZIP rather than one file from inside it.";
+"clover.import.use" = "Use now";
+
+"clover.library.contract" = "Unsupported shader contract.";
+"clover.library.fragment" = "No fragment function in the file.";
+"clover.library.image" = "Invalid image slot or filename.";
+"clover.library.images" = "Missing images: %@";
+"clover.library.kind" = "Unknown shader kind.";
+"clover.library.lyrics" = "Synced lyrics (built-in)";
+"clover.library.missing" = "%@ (missing)";
+"clover.library.package" = "Invalid package or missing generated Metal source.";
+"clover.library.prism" = "Prism (built-in)";
+"clover.library.read" = "The file could not be read.";
+"clover.library.sidecar" = "Invalid JSON sidecar.";
+"clover.library.style" = "Invalid or unsupported Lock Screen style.";
+"clover.library.vertex" = "No vertex function in the file (the shader must bring its own).";
+
+"clover.lock.cache" = "Checking cache…";
+"clover.lock.card" = "Card ready";
+"clover.lock.cards" = "Cards ready";
+"clover.lock.clip" = "Clip ready";
+"clover.lock.clip_failed" = "Clip failed";
+"clover.lock.encoding" = "Card encoding failed";
+"clover.lock.foreground" = "Waiting for foreground";
+"clover.lock.partial" = "Partial cache";
+"clover.lock.playback" = "Waiting for playback";
+"clover.lock.preparing_cards" = "Preparing cards";
+"clover.lock.preparing_clip" = "Preparing clip…";
+"clover.lock.preview" = "Preparing preview…";
+"clover.lock.preview_failed" = "Preview failed";
+"clover.lock.support" = "Waiting for 3:4 artwork support";
+"clover.lock.unavailable" = "Card unavailable";
+
+"clover.metal.background" = "Unsupported lyrics background bindings.";
+"clover.metal.binding" = "Unsupported fragment binding: %@";
+"clover.metal.compile" = "Metal source did not compile.";
+"clover.metal.decode" = "Cannot decode %@";
+"clover.metal.frame" = "Could not encode the Metal frame.";
+"clover.metal.functions" = "Expected a Metal vertex and fragment function.";
+"clover.metal.inputs" = "Only read-only float or half texture2d inputs are supported.";
+"clover.metal.layouts" = "Conflicting state frame layouts.";
+"clover.metal.lines" = "Unsupported lyrics line bindings.";
+"clover.metal.map" = "Cannot render lyrics map.";
+"clover.metal.queue" = "Metal command queue unavailable.";
+"clover.metal.reflection" = "Metal pipeline reflection unavailable.";
+"clover.metal.render" = "Metal failed to render this shader.";
+"clover.metal.sampler" = "Could not allocate a sampler.";
+"clover.metal.scale" = "Cannot scale background.";
+"clover.metal.stage" = "Missing lyrics background stage.";
+"clover.metal.state" = "Invalid state pass.";
+"clover.metal.texture" = "Could not allocate a texture.";
+"clover.metal.textures" = "Conflicting state texture bindings.";
+"clover.metal.uniform" = "Expected a constant uniform struct at fragment buffer(0).";
+"clover.metal.vertex" = "The vertex function must generate a triangle from vertex_id alone.";
+
+"clover.performance.auto" = "Automatic";
+"clover.performance.balanced" = "Balanced";
+"clover.performance.device" = "On this device: %@";
+"clover.performance.full" = "Up to %ld FPS · Original shader resolution";
+"clover.performance.note" = "Player and lyrics effects slow down when the device gets warm. Individual shaders may run at lower frame rates.";
+"clover.performance.quality" = "Quality";
+"clover.performance.saver" = "Battery Saver";
+"clover.performance.scaled" = "Up to %ld FPS · %ld%% player resolution";
+"clover.performance.title" = "Performance";
+
+"clover.settings.adjust" = "Adjust selected shader";
+"clover.settings.card" = "Synced Lock Screen card";
+"clover.settings.card_intro" = "Native draws lyrics on demand. Original uses WebKit to reproduce the file’s design. Keep Spotify open while it prepares the cards. This can use more battery. Changing the file resets the design to Native.";
+"clover.settings.count" = "Imported: %lu";
+"clover.settings.discord" = "Discord";
+"clover.settings.enable" = "Enable Clover";
+"clover.settings.formats" = "WGSL draft ZIP, Workshop JSON or Metal source";
+"clover.settings.github" = "GitHub";
+"clover.settings.hdr" = "HDR highlights";
+"clover.settings.hdr.subtitle" = "Make bright areas of live shaders shine more on supported displays";
+"clover.settings.import" = "Import shader from Files";
+"clover.settings.info" = "Import a WGSL draft ZIP, Workshop JSON package or Metal file from Files. Clover compiles shaders on your device. They can react to the music, playback position and cover colors. Lock Screen videos are prepared while Spotify is active.";
+"clover.settings.issues" = "Issues: %lu";
+"clover.settings.lock" = "Lock Screen shader";
+"clover.settings.lock_note" = "Replaces Lock Screen artwork and lyrics until turned off";
+"clover.settings.lyrics" = "Lyrics shader";
+"clover.settings.lyrics_note" = "Styles lyrics or their background in the player, full screen and landscape";
+"clover.settings.no_params" = "Select a shader with adjustable parameters first.";
+"clover.settings.player" = "Player shader";
+"clover.settings.player_note" = "Draws over the player background";
+"clover.settings.power" = "Effects pause in Low Power Mode or when the device gets too hot.";
+"clover.settings.redesign" = "Enable Redesigned UI and restart Spotify for in-app shaders";
+"clover.settings.rescan" = "Rescan library";
+"clover.settings.reset" = "Reset to defaults";
+"clover.settings.search" = "shaders Metal WGSL player lyrics lock screen";
+"clover.settings.select" = "Select a shader for each surface below";
+"clover.settings.telegram" = "Telegram";
+"clover.settings.title" = "Clover";
+
 "common.add" = "Add";
 
 "common.cancel" = "Cancel";
@@ -46,14 +238,55 @@
 
 "dj.unavailable" = "Next DJ Set unavailable";
 
+"folder.cover.edit" = "Edit folder cover";
+"folder.cover.error" = "Couldn’t update the folder cover. Check the photo and available storage.";
+
+"liked.all" = "Select All";
+
+"liked.color" = "Multi-select color";
+
+"liked.confirm" = "Remove from Liked Songs? (%lu)";
+
+"liked.failed" = "Couldn’t update the selected songs.";
+
+"liked.follow" = "Follow Accent";
+
+"liked.none" = "Deselect All";
+
+"liked.queue_failed" = "Couldn’t confirm the selection was queued. Check the queue before trying again.";
+
+"liked.recent" = "Recently Added";
+
+"liked.remove" = "Remove from Liked Songs";
+
+"liked.search" = "Title, artist or album";
+"liked.search.loading" = "Searching…";
+"liked.search.partial" = "Some songs couldn’t be searched.";
+
+"liked.selected" = "Selected: %lu";
+
+"liked.sort" = "Sort by";
+
+"liked.visible" = "Select Visible Songs";
+
+"menu.album" = "Album menu";
+
+"menu.album_discover_hint" = "Open the ⋯ menu on an album to list its Spotify options here.";
+
 "menu.chapters" = "Chapters";
+
+"menu.custom" = "Custom";
 
 "menu.default" = "Default";
 
 "menu.dropdown.back" = "Back";
 "menu.dropdown.title" = "Menu";
 
-"menu.edit_hint" = "Tap an item to move it between menus. Drag the handle to change its order.";
+"menu.edit_hint" = "Tap to move an item from Main menu to More, then Hidden, then back. Drag to reorder or move between sections.";
+
+"menu.hidden" = "Hidden";
+
+"menu.hidden_count" = "%lu hidden";
 
 "menu.hide" = "Hide song";
 
@@ -61,7 +294,7 @@
 
 "menu.icons_hint" = "Show icons beside menu items. Changes apply immediately.";
 
-"menu.keywords" = "reorder\nmore\nSpotify options";
+"menu.keywords" = "reorder\nmore\nhide\nSpotify options";
 
 "menu.lyrics_pip" = "Lyrics Picture in Picture";
 
@@ -73,11 +306,31 @@
 
 "menu.player" = "Player menu";
 
+"menu.playlist" = "Playlist menu";
+
+"menu.playlist_discover_hint" = "Open the ⋯ menu on a playlist to list its Spotify options here.";
+
 "menu.reset" = "Reset to default";
 
 "menu.section" = "Menus";
 
+"menu.sheet_hint" = "Tap to hide or restore an item. Drag to reorder. If no items remain, the original menu is shown.";
+
+"menu.song_album.keywords" = "track context menu subtitle playlist player";
+"menu.song_album.subtitle" = "Show the album name next to the artist in a song’s More menu";
+"menu.song_album.title" = "Album in song menus";
+
 "menu.spotify" = "Spotify options";
+
+"menu.spotify_discover_hint" = "Open the ⋯ menu on a song once to list individual Spotify options here.";
+
+"menu.spotify_item_fallback" = "Spotify option (%@)";
+
+"menu.spotify_other" = "Other Spotify options";
+
+"menu.track" = "Track menu";
+
+"menu.track_discover_hint" = "Open ⋯ next to a track in an album or playlist to list its options here.";
 
 "player.audio_quality.about_kbps" = "About %ld kbps";
 "player.audio_quality.accessibility" = "Audio quality, %@";
@@ -142,9 +395,29 @@
 "player.speed_pitch.unavailable" = "Unavailable";
 "player.speed_pitch.unavailable_here" = "Unavailable here";
 
+"player.video.add" = "Add Video";
+"player.video.confirm" = "Remove this music video?";
+"player.video.error" = "Couldn’t open the video. Choose a playable MP4, MOV, or M4V file.";
+"player.video.fill" = "Fill Screen";
+"player.video.fit" = "Fit to Screen";
+"player.video.hide" = "Hide Music Video";
+"player.video.inline" = "Album Cover";
+"player.video.remove_error" = "Couldn’t remove the music video.";
+"player.video.title" = "Music Video";
+"player.video.watch" = "Watch Full Screen";
+
 "player.video_switch.audio" = "Switch to audio";
 
 "player.volume" = "Volume";
+
+"podcast.back" = "Back 15 seconds";
+"podcast.forward" = "Forward 15 seconds";
+"podcast.native" = "Open Spotify transcript";
+"podcast.no_matches" = "No matches.";
+"podcast.played" = "Played";
+"podcast.remaining" = "%@ left";
+"podcast.speed" = "Playback speed";
+"podcast.unavailable" = "No transcript is available for this episode.";
 
 "settings.addtab.action.use_link" = "Use Link";
 "settings.addtab.add_tab.title" = "Add a Tab";
@@ -189,10 +462,12 @@
 "settings.album.animated_covers.subtitle" = "At the top of an album that has one, about 5 MB each";
 "settings.album.animated_covers.title" = "Animated covers";
 "settings.album.apple_music.header" = "Apple Music";
-"settings.album.apple_music.note" = "Only the album's name is sent to Apple Music. A cover stays still in Low Power Mode.";
+"settings.album.apple_music.note" = "The artist's name and album title are sent to Apple Music. A cover stays still in Low Power Mode.";
 "settings.album.artist_picture.subtitle" = "Shows the artists' pictures beside their names.";
 "settings.album.artist_picture.title" = "Artist picture";
 "settings.album.artwork_background.title" = "Artwork background";
+"settings.album.compact_metadata" = "Compact album metadata";
+"settings.album.countdown" = "Countdown to album release";
 "settings.album.cover.header" = "Cover";
 "settings.album.cover_choice.action" = "Choose cover";
 "settings.album.cover_choice.automatic" = "Automatic";
@@ -215,6 +490,7 @@
 "settings.album.cover_choice.unsupported" = "Choose a picture or a video.";
 "settings.album.cover_layout" = "Cover layout";
 "settings.album.cover_viewer.cover" = "Album cover";
+"settings.album.genre" = "Album genre";
 "settings.album.header" = "Header";
 "settings.album.hide.add_to_library.title" = "Add to library";
 "settings.album.hide.concerts.title" = "Concerts";
@@ -256,6 +532,8 @@
 "settings.album.queue.notice.hint" = "Double-tap to dismiss.";
 "settings.album.queue.one_song" = "1 song";
 "settings.album.queue.songs_format" = "%lu songs";
+"settings.album.search" = "Pull down to search tracks";
+"settings.album.search_hint" = "Pull down at the top of an album or EP to search by track title or artist, including featured artists.";
 "settings.album.title" = "Albums";
 "settings.album.track_numbers" = "Track numbers";
 "settings.album.tracks.header" = "Tracks";
@@ -295,6 +573,11 @@
 "settings.appearance.glass_tint.title" = "Glass tint";
 "settings.appearance.glass_touch.subtitle" = "The glass gives under your finger. Its button works either way";
 "settings.appearance.glass_touch.title" = "Glass touch response";
+"settings.appearance.haptics.light" = "Light";
+"settings.appearance.haptics.subtitle" = "Light uses selection ticks. Playback and tab bar switches still apply. Music Haptics is unchanged.";
+"settings.appearance.haptics.title" = "Haptic feedback";
+"settings.appearance.header_buttons.flat" = "Flat";
+"settings.appearance.header_buttons.title" = "Header action buttons";
 "settings.appearance.hide_explicit.subtitle" = "Hide the E mark, without changing content restrictions or VoiceOver";
 "settings.appearance.hide_explicit.title" = "Hide explicit badge";
 "settings.appearance.intro" = "Explicit badge applies immediately. Restart Spotify to apply Saved mark and some color and layout changes.";
@@ -303,6 +586,12 @@
 "settings.appearance.legacy_glass.subtitle" = "Approximate Liquid Glass on this version of iOS. Off uses a dark blur.";
 "settings.appearance.legacy_glass.title" = "Legacy Liquid Glass";
 "settings.appearance.legacy_glass.unavailable" = "Unavailable on this device. Buttons use a dark blur instead.";
+"settings.appearance.motion.header" = "Motion & haptics";
+"settings.appearance.motion.reduced" = "Reduced";
+"settings.appearance.motion.snappy" = "Snappy";
+"settings.appearance.motion.standard" = "Standard";
+"settings.appearance.motion.subtitle" = "Reduce Motion and Low Power Mode always limit animations.";
+"settings.appearance.motion.title" = "Motion";
 "settings.appearance.native.intro" = "Hide explicit badge applies immediately. Some color and layout changes require restarting Spotify.";
 "settings.appearance.page_zoom.subtitle" = "Albums and playlists grow from the cover you tap and return to it when you go back. Restart to apply";
 "settings.appearance.page_zoom.title" = "Open pages from their artwork";
@@ -311,6 +600,8 @@
 "settings.appearance.play_page_color.title" = "Play in the page's color";
 "settings.appearance.playing_bars.subtitle" = "Mark the current track with animated bars in queues, playlists, artist pages and albums";
 "settings.appearance.playing_bars.title" = "Playing bars in lists";
+"settings.appearance.playing_track_page_color.subtitle" = "The playing song's title and indicator in albums and playlists take the page's color. Off, they take the accent color";
+"settings.appearance.playing_track_page_color.title" = "Playing track in the page's color";
 "settings.appearance.round_artist_play.subtitle" = "On artist pages, Play is a round button with its symbol alone";
 "settings.appearance.round_artist_play.title" = "Round artist Play";
 "settings.appearance.saved_mark.dot" = "Dot";
@@ -340,6 +631,13 @@
 "settings.artist.cut_out_play.footer" = "The triangle is cut out of the button.";
 "settings.artist.cut_out_play.title" = "Cut-out Play";
 "settings.artist.header.header" = "Header";
+"settings.artist.hidden_releases.empty" = "No hidden releases";
+"settings.artist.hidden_releases.footer" = "Touch and hold a release on an artist’s page or its Show all list to hide it there. Swipe one here to show it again.";
+"settings.artist.hidden_releases.hide.action" = "Hide release";
+"settings.artist.hidden_releases.hide.message" = "Only on this artist’s page and its Show all list. Bring it back in Screens › Artists › Hidden releases.";
+"settings.artist.hidden_releases.note" = "Touch and hold a release on an artist’s page to hide it from that artist’s page and Show all list. Spotify itself is not changed.";
+"settings.artist.hidden_releases.show" = "Show";
+"settings.artist.hidden_releases.title" = "Hidden releases";
 "settings.artist.hide.about.title" = "About";
 "settings.artist.hide.appears_on.title" = "Appears on";
 "settings.artist.hide.countdown.subtitle" = "The pre-save of an upcoming release";
@@ -402,6 +700,11 @@
 "settings.artist.play.header" = "Play";
 "settings.artist.preview.a11y" = "Preview of an artist";
 "settings.artist.preview.logos" = "Artist logos";
+"settings.artist.profile.busy" = "Preparing artist artwork…";
+"settings.artist.profile.edit" = "Edit artist photo or video";
+"settings.artist.profile.error" = "Couldn’t update artist artwork. Check the file and available storage.";
+"settings.artist.profile.hint" = "Only for this account on this device. Videos loop silently for up to 30 seconds.";
+"settings.artist.releases.header" = "Releases";
 "settings.artist.share_in_header.title" = "Share button in the header";
 "settings.artist.spotify_own.header" = "Spotify's own";
 "settings.artist.tabs.header" = "Tabs";
@@ -424,6 +727,10 @@
 "settings.artistblock.pick.featured.format" = "%@ (featured)";
 "settings.artistblock.title" = "Blocked Artists";
 
+"settings.artwork.artist.apple" = "The artist’s Apple Music photo";
+"settings.artwork.artist.note" = "Photos are tried in order. Spotify’s photo stays in place if no replacement is available. Animated artist artwork is controlled separately in Artists.";
+"settings.artwork.artist.spotify" = "The artist’s Spotify photo";
+"settings.artwork.artist.title" = "Artist photo";
 "settings.artwork.source.applemusic.detail" = "The album's animated cover";
 "settings.artwork.source.canvas.detail" = "The track's own looping video";
 "settings.artwork.source.canvas.name" = "Spotify Canvas";
@@ -928,6 +1235,13 @@
 "settings.headgestures.try.subtitle" = "Listens after the tone and says what it picked up";
 "settings.headgestures.try.title" = "Try it";
 
+"settings.home.ambient.beat" = "Pulse to the beat";
+"settings.home.ambient.fast" = "Fast";
+"settings.home.ambient.normal" = "Normal";
+"settings.home.ambient.slow" = "Slow";
+"settings.home.ambient.speed" = "Motion speed";
+"settings.home.ambient.subtitle" = "Let the current cover’s colors drift across Home and Your Library";
+"settings.home.ambient.title" = "Flowing background";
 "settings.home.cards_from.title" = "Cards from";
 "settings.home.dj.title" = "DJ";
 "settings.home.filter" = "Filter Home";
@@ -987,6 +1301,10 @@
 "settings.home.previews.title" = "Video and playlist previews";
 "settings.home.pull_to_refresh.title" = "Pull to refresh";
 "settings.home.shelf.first" = "First shelf";
+"settings.home.shelf.hide" = "Hide shelf";
+"settings.home.shelf.reset" = "Reset to First shelf";
+"settings.home.shelf.restore" = "Restore hidden shelves";
+"settings.home.shelf.use" = "Use for Top Picks";
 "settings.home.shelves.header" = "Shelves";
 "settings.home.shelves.none" = "None seen yet";
 "settings.home.shelves.note" = "The shelves Home has shown in the last 30 days. A shelf is known by its heading, so one Spotify names differently in another language is listed again.";
@@ -1024,7 +1342,7 @@
 "settings.karaoke.computeunits.note.auto" = "The Neural Engine, the fastest, with the CPU while it loads";
 "settings.karaoke.computeunits.note.cpu" = "Slower and warmer, and a little less memory";
 "settings.karaoke.computeunits.title" = "Runs on";
-"settings.karaoke.error.format_not_stereo" = "Spotify's output is not 44.1 kHz stereo, which the voice model needs, so the song plays as it is.";
+"settings.karaoke.error.format_not_stereo" = "Spotify's audio format isn't supported by Karaoke, so the song plays as it is.";
 "settings.karaoke.error.needs_model" = "Karaoke needs its voice model, which is downloaded from Mod Settings > Karaoke (%@).";
 "settings.karaoke.error.no_memory_song" = "Karaoke could not set aside memory for the song.";
 "settings.karaoke.error.os_unsupported" = "Karaoke needs iOS 18, the first its voice model runs on. This iPhone has iOS %@.";
@@ -1172,7 +1490,6 @@
 
 "settings.labs.ai_badges.title" = "AI badges";
 "settings.labs.comments_card.title" = "Comments card";
-"settings.labs.dj.header" = "DJ";
 "settings.labs.dj_auto_mix.title" = "Auto mix";
 "settings.labs.dj_auto_mix_menu.title" = "Auto mix in the context menu";
 "settings.labs.intro" = "Unreleased features; some do nothing on your version. A switch that is on forces the feature on; off leaves it to Spotify, which may still turn it on. Changes apply after you restart Spotify.";
@@ -1211,6 +1528,15 @@
 "settings.library.compact.note" = "Folders keep their chips. Whenever the menu cannot reach Spotify's controls, the chips stay.";
 "settings.library.compact.subtitle" = "Hides the filter chips under the title. A menu beside it sorts, switches between list and grid, and clears a filter, through Spotify's own controls.";
 "settings.library.compact.title" = "Compact library";
+"settings.library.liked.cobalt" = "Cobalt";
+"settings.library.liked.default" = "Default";
+"settings.library.liked.light" = "Light Blue";
+"settings.library.liked.navy" = "Navy";
+"settings.library.liked.pin" = "Pin search and sort";
+"settings.library.liked.pin_hint" = "Keep the bar at the top while scrolling through an artist’s Liked Songs.";
+"settings.library.liked.pull" = "Pull down to search playlists and Liked Songs";
+"settings.library.liked.pull_hint" = "Pull down at the top of the list to search by title, artist or album.";
+"settings.library.liked.title" = "Liked Songs artwork";
 "settings.library.menu.a11y" = "Sort and view";
 "settings.library.menu.change_view" = "Change view";
 "settings.library.menu.clear_filter" = "Clear filter";
@@ -1372,7 +1698,7 @@
 "settings.lockscreen.artwork.title" = "Full-screen artwork";
 "settings.lockscreen.dim_artwork.subtitle" = "Blurs and darkens the whole artwork, moving artwork included, and floats the lyrics over it instead of shading only around them.";
 "settings.lockscreen.dim_artwork.title" = "Dim the whole artwork";
-"settings.lockscreen.keep_widget_cover.subtitle" = "Shows the album cover in the widget and Control Center. The cover may flash briefly in full screen when lines change.";
+"settings.lockscreen.keep_widget_cover.subtitle" = "Keeps the original album cover in the lock screen widget, Control Center, and Dynamic Island. It may flash briefly when full-screen artwork or lyrics change.";
 "settings.lockscreen.keep_widget_cover.title" = "Keep original widget cover";
 "settings.lockscreen.lyrics_layout.choice.centered" = "Centered";
 "settings.lockscreen.lyrics_layout.choice.left" = "Left";
@@ -1413,7 +1739,7 @@
 "settings.lyrics.ask_mode.order.subtitle" = "Asks in order and stops at the first timed answer.";
 "settings.lyrics.ask_mode.title" = "Request mode";
 "settings.lyrics.ask_mode.words" = "Word timing first";
-"settings.lyrics.ask_mode.words.subtitle" = "Asks in order, showing timed lines while looking for word timing.";
+"settings.lyrics.ask_mode.words.subtitle" = "Asks up to three sources in parallel, keeping your priority and showing timed lines while looking for word timing.";
 "settings.lyrics.auto_translation.claude" = "Claude";
 "settings.lyrics.auto_translation.claude.note" = "Sends the lyrics to Anthropic on your key";
 "settings.lyrics.auto_translation.deepl" = "DeepL";
@@ -1469,6 +1795,11 @@
 "settings.lyrics.hold.card.line" = "Share as card";
 "settings.lyrics.hold.copy" = "Copy";
 "settings.lyrics.hold.copy.line" = "Copy line";
+"settings.lyrics.hold.edit" = "Edit";
+"settings.lyrics.hold.edit.line" = "Edit line";
+"settings.lyrics.hold.edit.message" = "Changes how this line shows here, for this song only. The lyrics and their files stay as they came.";
+"settings.lyrics.hold.edit.restore" = "Restore Original";
+"settings.lyrics.hold.edit.title" = "Edit Line";
 "settings.lyrics.hold.meaning" = "Meaning";
 "settings.lyrics.hold.share" = "Share";
 "settings.lyrics.hold.share.line" = "Share line";
@@ -1578,6 +1909,8 @@
 "settings.lyrics.pronunciation.latin" = "Latin";
 "settings.lyrics.pronunciation.subtitle" = "Shows readings in your chosen alphabet.";
 "settings.lyrics.retry" = "Retry";
+"settings.lyrics.rhymes.subtitle" = "Underline rhyming words at the ends of nearby lines";
+"settings.lyrics.rhymes.title" = "Highlight English rhymes";
 "settings.lyrics.romanized.title" = "Pronunciation";
 "settings.lyrics.show_source.subtitle" = "Spicy Lyrics is always credited after the last line: its terms ask for it";
 "settings.lyrics.show_source.title" = "Show source";
@@ -1589,6 +1922,11 @@
 "settings.lyrics.sources.header" = "Sources";
 "settings.lyrics.sources.row.title" = "Sources";
 "settings.lyrics.sources.summary.format" = "%@ +%lu";
+"settings.lyrics.study.actions" = "Line actions";
+"settings.lyrics.study.loading" = "Looking up words…";
+"settings.lyrics.study.setup" = "Set up a service in Lyrics › Translation & AI for meanings and usage notes.";
+"settings.lyrics.study.subtitle" = "See readings on the current line. Hold for context. With AI set up, each line is sent for meanings.";
+"settings.lyrics.study.title" = "Word study";
 "settings.lyrics.timing.footer" = "Every line shows this much later than the song, for Bluetooth headphones that play a little behind the lyrics. Applies at once.";
 "settings.lyrics.timing.footer.redesigned" = "Every line shows this much later than the song, for Bluetooth headphones that play a little behind the lyrics. Sync in the lyrics' corner menu adds an offset for one song, and one for the headphones it plays through. Applies at once.";
 "settings.lyrics.timing.header" = "Timing";
@@ -1609,16 +1947,28 @@
 "settings.lyricslook.adjust.a11y" = "Adjust";
 "settings.lyricslook.adjust.hint.a11y" = "Opens the sliders";
 "settings.lyricslook.adjust.value.custom" = "Custom";
+"settings.lyricslook.anchor" = "Active line position";
+"settings.lyricslook.anchor.center" = "Center";
+"settings.lyricslook.anchor.top" = "Top";
+"settings.lyricslook.anchor.upper" = "Upper middle";
 "settings.lyricslook.blur.title" = "Blur";
 "settings.lyricslook.choice.apple_music" = "Apple Music";
 "settings.lyricslook.choice.calm" = "Calm";
 "settings.lyricslook.choice.compact" = "Compact";
 "settings.lyricslook.choice.large" = "Large";
 "settings.lyricslook.choice.vivid" = "Vivid";
+"settings.lyricslook.context" = "Surrounding lines";
+"settings.lyricslook.context.balanced" = "3 lines each side";
+"settings.lyricslook.context.compact" = "1 line each side";
+"settings.lyricslook.context.full" = "All lines";
 "settings.lyricslook.footer" = "Blur is how much the lines away from the one sung soften. Glow and Wave are how strongly a held word glows and its letters rise. 100% is Apple Music's.";
 "settings.lyricslook.format.percent" = "%.0f%%";
 "settings.lyricslook.format.pt" = "%.0f pt";
 "settings.lyricslook.glow.title" = "Glow";
+"settings.lyricslook.motion.choice" = "Word motion: %@";
+"settings.lyricslook.motion.default" = "Default";
+"settings.lyricslook.motion.expressive" = "Expressive";
+"settings.lyricslook.motion.natural" = "Natural";
 "settings.lyricslook.place.default" = "Default";
 "settings.lyricslook.place.footer" = "Default uses Text size. A percentage changes only that place.";
 "settings.lyricslook.place.full_screen" = "Landscape and full screen";
@@ -1647,6 +1997,10 @@
 "settings.lyricssources.deezer.subtitle" = "Word and line timing, your own ARL";
 "settings.lyricssources.genie.subtitle" = "Line timing, Korean catalog";
 "settings.lyricssources.genius.subtitle" = "Untimed, when no other has lyrics";
+"settings.lyricssources.health.cooling" = "Cooling down";
+"settings.lyricssources.health.degraded" = "Slow or unstable";
+"settings.lyricssources.health.disabled" = "Temporarily disabled";
+"settings.lyricssources.health.retry" = "Re-enable servers and clear cooldowns";
 "settings.lyricssources.importedlrc.subtitle" = "Your own LRC, TTML or text files";
 "settings.lyricssources.importedlrc.title" = "Imported lyrics";
 "settings.lyricssources.intro" = "Drag to set source priority. Choose how sources are asked in Request mode & lyric types. In All at once mode, the first word-timed answer wins regardless of order. Deezer uses your own login cookie when you add it.";
@@ -1657,11 +2011,14 @@
 "settings.lyricssources.netease.subtitle" = "Word timing, censored";
 "settings.lyricssources.offers.empty" = "No Source Has Lyrics";
 "settings.lyricssources.offers.loading" = "Asking…";
+"settings.lyricssources.openlyrics.subtitle" = "Word and line timing, including Apple Music";
 "settings.lyricssources.petitlyrics.subtitle" = "Word and line timing, Japanese catalog";
 "settings.lyricssources.pick.automatic" = "Automatic";
 "settings.lyricssources.pick.menu" = "Lyrics Source";
 "settings.lyricssources.pick.order" = "As the order chooses";
 "settings.lyricssources.qqmusic.subtitle" = "Line timing, Chinese catalog";
+"settings.lyricssources.reset" = "Reset to default";
+"settings.lyricssources.reset.subtitle" = "Restore the recommended sources and order, and clear server cooldowns.";
 "settings.lyricssources.spicy.action.open_dashboard" = "Open Dashboard";
 "settings.lyricssources.spicy.alert.instructions" = "Sign up at Spicy Lyrics for Developers, create an application, turn on client access with No origin header allowed, and paste its publishable key (sl_pk_). The key stays on this iPhone.";
 "settings.lyricssources.spicy.alert.invalid_key" = "That is not a publishable key.";
@@ -1712,6 +2069,8 @@
 "settings.lyricstext.weight.choice.regular" = "Regular";
 "settings.lyricstext.weight.choice.semibold" = "Semibold";
 
+"settings.lyricstools.import" = "Import LRC…";
+"settings.lyricstools.import.replace" = "Use the imported file instead of this song’s selected lyrics?";
 "settings.lyricstools.meaning.artist" = "Meaning from the artist";
 "settings.lyricstools.menu.ai.service" = "the service you pick";
 "settings.lyricstools.menu.bing" = "Translate with Bing";
@@ -1739,7 +2098,6 @@
 "settings.lyricstools.menu.reload" = "Reload Lyrics";
 "settings.lyricstools.menu.retranslate" = "Translate Again";
 "settings.lyricstools.menu.retranslate.subtitle" = "Replaces the translation made here";
-"settings.lyricstools.menu.search" = "Search LRCLIB";
 "settings.lyricstools.menu.search.pinned" = "Picked by hand";
 "settings.lyricstools.menu.simulate_words" = "Simulate Word Timing";
 "settings.lyricstools.menu.simulate_words.scope" = "For all songs";
@@ -1756,8 +2114,11 @@
 "settings.lyricstools.menu.translation.scope" = "For all songs";
 "settings.lyricstools.menu.translation.show" = "Show Translation";
 "settings.lyricstools.notes.failed" = "No Notes";
+"settings.lyricstools.panel" = "Lyrics source & sync";
 "settings.lyricstools.player.search" = "Search Lyrics";
 "settings.lyricstools.player.search.none" = "None found yet, from LRCLIB or ALSong";
+"settings.lyricstools.preview.apply" = "Use these lyrics";
+"settings.lyricstools.preview.title" = "Lyrics preview";
 "settings.lyricstools.pronounce.failed" = "No Pronunciation";
 "settings.lyricstools.search.action" = "Search";
 "settings.lyricstools.search.automatic.footer" = "The sources on the Lyrics page choose again.";
@@ -1803,7 +2164,6 @@
 "settings.lyricstools.sync.route.none" = "Playing on this iPhone. Connect headphones or a speaker to give them an offset of their own, kept for every song.";
 "settings.lyricstools.sync.song.title" = "This song";
 "settings.lyricstools.sync.summary.song" = "Song %@";
-"settings.lyricstools.sync.title" = "Sync";
 "settings.lyricstools.sync.value.format" = "%@ ms";
 "settings.lyricstools.translation.kept" = "Lines that could not be translated keep their previous translation.";
 
@@ -1832,6 +2192,7 @@
 "settings.main.privacy.header" = "Privacy, network & downloads";
 "settings.main.proxy.applied" = "Proxy applied";
 "settings.main.proxy.blocked" = "Blocked";
+"settings.main.proxy.paused" = "Paused (offline)";
 "settings.main.proxy.waiting" = "Waiting for unlock";
 "settings.main.screens.header" = "Screens";
 "settings.main.search_library.title" = "Search & Library";
@@ -1845,6 +2206,15 @@
 "settings.mod.backup.import_confirm.alert.title" = "Import settings?";
 "settings.mod.backup.invalid_file.alert.message" = "Pick a file made by Export settings.";
 "settings.mod.backup.invalid_file.alert.title" = "Not a settings file";
+"settings.mod.capture.copy" = "Copy summary";
+"settings.mod.capture.issue" = "Open GitHub issue";
+"settings.mod.capture.preview" = "Bug report preview";
+"settings.mod.capture.recording" = "Screen recording";
+"settings.mod.capture.review" = "Review bug report";
+"settings.mod.capture.screenshot" = "Screenshot";
+"settings.mod.capture.share" = "Share";
+"settings.mod.capture.subtitle" = "Turn on to preview a report after a screenshot or screen recording. Nothing is shared until you choose.";
+"settings.mod.capture.title" = "Offer bug reports after captures";
 "settings.mod.export_settings.title" = "Export settings";
 "settings.mod.import_settings.title" = "Import settings";
 "settings.mod.include_betas.subtitle" = "Offer test builds ahead of each release";
@@ -1855,11 +2225,15 @@
 "settings.mod.keychain.failed.message" = "The Keychain could not remove every key, so some are still stored on this iPhone. Please try again.";
 "settings.mod.keychain.failed.title" = "Keychain not cleared";
 "settings.mod.keychain.title" = "Clear Keychain";
+"settings.mod.language.chinese" = "简体中文";
 "settings.mod.language.english" = "English";
 "settings.mod.language.footer" = "Applies after you restart Spotify.";
 "settings.mod.language.korean" = "한국어";
+"settings.mod.language.russian" = "Русский";
+"settings.mod.language.spanish" = "Español";
 "settings.mod.language.system" = "System";
 "settings.mod.language.title" = "Language";
+"settings.mod.language.vietnamese" = "Tiếng Việt";
 "settings.mod.licenses.autoeq.subtitle" = "Headphone corrections · MIT License";
 "settings.mod.licenses.bs2b.subtitle" = "Crossfeed · MIT License";
 "settings.mod.licenses.eevee.note" = "By whoeevee (whoeevee/EeveeSpotify), under the GNU General Public License v3.0, as Retrine is.\n\nPorted from it, on the Premium, ads & privacy page: Hide ads (the ad services kept from starting, ad components taken out of Home and Search, ad sections out of the feeds, ad requests answered empty), Hide upsells (the Premium pop-ups, and the ad and upsell flags it turns off) and Spoof Premium (the account attributes and flag rules it rewrites, and crossfade under it).";
@@ -1894,6 +2268,11 @@
 "settings.mod.storage.logos.incomplete" = "Your logo choices were removed, but some files remain. Use Remove all again to finish cleanup.";
 "settings.mod.storage.logos.usage" = "Artists: %lu · %@";
 "settings.mod.storage.open" = "Open Spotify storage settings";
+"settings.mod.storage.profiles" = "Custom artist photos and videos";
+"settings.mod.storage.profiles.complete" = "Custom artist photos and videos removed.";
+"settings.mod.storage.profiles.confirm" = "Remove all custom artist photos and videos for this account on this device?";
+"settings.mod.storage.profiles.incomplete" = "Some files remain. Use Remove all again to finish cleanup.";
+"settings.mod.storage.profiles.unavailable" = "Artist artwork is unavailable for this account.";
 "settings.mod.storage.title" = "Storage";
 "settings.mod.support" = "Support & diagnostics";
 "settings.mod.title" = "Mod";
@@ -2048,6 +2427,16 @@
 "settings.pixie.audio.snapshot" = "%@\nCallbacks: %llu · Frames: %llu\nPCM: %llu bytes · Nonzero buffers: %llu\n%.0f Hz · %u ch · %u bit · %@\nSource: %@\nOutput: %@";
 "settings.pixie.auto_like.title" = "Add single-track downloads to Liked Songs";
 "settings.pixie.back" = "Back";
+"settings.pixie.backup.changing" = "Changing…";
+"settings.pixie.backup.count" = "%@ cached tracks · open in Spotify";
+"settings.pixie.backup.no_answer" = "Spotify did not answer";
+"settings.pixie.backup.off" = "Off";
+"settings.pixie.backup.off_confirm.action" = "Turn off";
+"settings.pixie.backup.off_confirm.message" = "You won't be able to play content when you're offline on this device. All your downloads will be removed.";
+"settings.pixie.backup.off_confirm.title" = "Turn off offline access?";
+"settings.pixie.backup.open" = "Open in Spotify";
+"settings.pixie.backup.title" = "Offline Backup";
+"settings.pixie.backup.unchanged" = "Spotify did not change Offline access. %@";
 "settings.pixie.cache.busy" = "Cache clearing is already running.";
 "settings.pixie.cache.clear" = "Clear Spotify cache";
 "settings.pixie.cache.clear_failed" = "Couldn’t clear cache";
@@ -2342,16 +2731,20 @@
 "settings.pixie.export.wait_requested" = "Waiting for Spotify to finish the requested downloads…";
 "settings.pixie.export.wait_selected" = "Waiting for selected files…";
 "settings.pixie.export.zip" = "ZIP archive";
+"settings.pixie.footer.backup" = "New tracks show up in Offline Backup after Spotify is restarted. The switch is Spotify's own Offline access.";
 "settings.pixie.footer.diagnostics" = "Enable Diagnostics for detailed passive events.";
 "settings.pixie.footer.download_export" = "Downloads stay in Spotify. Audio export creates files you can save to Files or share.";
 "settings.pixie.footer.export" = "Export downloaded Spotify audio to external apps or Files from Pixie or Spotify’s Share as file option. Choose a destination in the share sheet. The selected format applies to future exports.";
 "settings.pixie.footer.init_failed" = "Pixie could not initialize downloads (%@). Supported Spotify: %@. Detected: %@. Menu and logs remain available.";
+"settings.pixie.footer.lyrics" = "Download lyrics for downloaded songs and manage the saved lyrics.";
 "settings.pixie.footer.troubleshooting" = "%@\n\nOnly change settings in this menu if downloads are not working.";
-"settings.pixie.footer.version" = "Spotify %@ · Vitrine-Pixie v1.4.";
+"settings.pixie.footer.version" = "Spotify %@ · Vitrine-Pixie v1.5.";
+"settings.pixie.header.about" = "About";
 "settings.pixie.header.compatibility" = "Download compatibility";
 "settings.pixie.header.diagnostics" = "Diagnostics";
 "settings.pixie.header.download" = "Download";
-"settings.pixie.header.me" = "Me";
+"settings.pixie.header.download_backup" = "Download and Offline Backup";
+"settings.pixie.header.lyrics" = "Lyrics";
 "settings.pixie.header.status" = "Status";
 "settings.pixie.journal.add_errors_format" = "AddDownload errors: %@\n";
 "settings.pixie.journal.allowed" = "allowed";
@@ -2464,6 +2857,31 @@
 "settings.pixie.log.reset_recording" = "Previous Pixie logs cleared. A fresh log is now recording.";
 "settings.pixie.log.reset_title" = "Reset log?";
 "settings.pixie.log.unknown_file_error" = "unknown file error";
+"settings.pixie.lyrics.all_saved" = "All lyrics are downloaded";
+"settings.pixie.lyrics.auto_wait" = "Automatic downloads paused";
+"settings.pixie.lyrics.checking" = "Checking saved lyrics…";
+"settings.pixie.lyrics.count" = "Lyrics for %lu songs";
+"settings.pixie.lyrics.delete" = "Delete saved lyrics";
+"settings.pixie.lyrics.delete_confirm.action" = "Delete lyrics";
+"settings.pixie.lyrics.delete_confirm.message" = "Your music stays. Pending lyrics downloads will stop. You can download lyrics again.";
+"settings.pixie.lyrics.delete_confirm.title" = "Delete all saved lyrics?";
+"settings.pixie.lyrics.download_missing" = "Download missing lyrics";
+"settings.pixie.lyrics.footer.saved" = "Deleting lyrics keeps your music. Removing a downloaded song also removes its saved lyrics.";
+"settings.pixie.lyrics.footer.source" = "Source: %@. Lyrics are saved with downloaded songs so Spotify's lyrics page and the player show them offline. Turning this off keeps saved lyrics. Songs are asked for one at a time, in the order of your lyrics sources.";
+"settings.pixie.lyrics.missing" = "Missing lyrics for %@ songs";
+"settings.pixie.lyrics.no_downloads" = "Spotify reported no downloaded songs";
+"settings.pixie.lyrics.no_songs" = "No downloaded songs";
+"settings.pixie.lyrics.no_source" = "Turn on an online lyrics source in Retrine's Lyrics settings first";
+"settings.pixie.lyrics.progress.checking" = "Checking downloads · %lu / %lu";
+"settings.pixie.lyrics.progress.counts" = "Saved %@ · failed %@ · not found %@";
+"settings.pixie.lyrics.progress.downloading" = "Downloading lyrics · %lu / %lu";
+"settings.pixie.lyrics.progress.preparing" = "Preparing lyrics download…";
+"settings.pixie.lyrics.progress.updating" = "Updating lyrics · %lu / %lu";
+"settings.pixie.lyrics.row" = "Lyrics downloads";
+"settings.pixie.lyrics.saved" = "Saved lyrics";
+"settings.pixie.lyrics.scan_failed" = "Could not verify downloaded songs";
+"settings.pixie.lyrics.toggle" = "Download lyrics";
+"settings.pixie.lyrics.unpatched" = "This Spotify version cannot show saved lyrics offline yet";
 "settings.pixie.manager.title" = "Pixie Download Manager";
 "settings.pixie.menu.download" = "Download";
 "settings.pixie.native.album_handler_missing" = "Spotify's native album download handler is unavailable.";
@@ -2735,6 +3153,8 @@
 "settings.pixie.transport.no_verified_stream" = "No Spotify stream candidate passed read-only verification.";
 "settings.pixie.transport.not_verified" = "No verified Spotify transport. Refresh the device state first.";
 "settings.pixie.transport.request_unanswered" = "Spotify did not answer the request";
+"settings.pixie.troubleshooting.detail" = "Quotas, offline devices and logs";
+"settings.pixie.troubleshooting.title" = "Troubleshooting";
 "settings.pixie.ui.allowed" = "Allowed";
 "settings.pixie.ui.audio" = "Audio";
 "settings.pixie.ui.checking" = "Checking…";
@@ -2759,6 +3179,25 @@
 "settings.pixie.ui.unavailable" = "Unavailable";
 "settings.pixie.ui.unknown_error" = "unknown error";
 "settings.pixie.ui.waiting" = "Waiting";
+
+"settings.plan_label.background.title" = "Badge background";
+"settings.plan_label.color.title" = "Text color";
+"settings.plan_label.custom.footer" = "The background changes only the plan badge in the side drawer. With a custom background and Text color set to Default, the badge uses black or white text for contrast.";
+"settings.plan_label.custom.header" = "Custom appearance";
+"settings.plan_label.display.header" = "Display";
+"settings.plan_label.intro" = "Changes how your plan name appears in Account settings and the side drawer. Your Spotify subscription and features stay the same.";
+"settings.plan_label.mode.custom" = "Custom";
+"settings.plan_label.mode.default" = "Default";
+"settings.plan_label.mode.hidden" = "Hidden";
+"settings.plan_label.mode.title" = "Mode";
+"settings.plan_label.reset_color.title" = "Reset colors to default";
+"settings.plan_label.subtitle" = "Customize or hide the plan name in Account settings and the side drawer";
+"settings.plan_label.text.alert.message" = "Enter custom text for the plan label, or leave blank to keep Spotify's original text.";
+"settings.plan_label.text.alert.title" = "Label text";
+"settings.plan_label.text.placeholder" = "e.g. Spotify Premium";
+"settings.plan_label.text.title" = "Label text";
+"settings.plan_label.title" = "Plan label";
+"settings.plan_label.value.default" = "Default";
 
 "settings.playback.data" = "Data & prefetch";
 "settings.playback.local" = "Local audio & lossless";
@@ -2809,6 +3248,9 @@
 "settings.player.controls.header" = "Controls";
 "settings.player.cover_cd.subtitle" = "Spinning CD beside the album cover";
 "settings.player.cover_cd.title" = "With CD";
+"settings.player.device_symbols.keywords" = "AirPods Beats Bluetooth Connect headphones speaker";
+"settings.player.device_symbols.subtitle" = "Show the connected device instead of the AirPlay icon.";
+"settings.player.device_symbols.title" = "Audio output icons";
 "settings.player.disable_canvas.title" = "Disable Canvas";
 "settings.player.expand_sticky_header.title" = "Expand the sticky header on tap";
 "settings.player.fluid.blur" = "Blur";
@@ -2846,9 +3288,12 @@
 "settings.player.hide.share.title" = "Share";
 "settings.player.hide.shuffle.title" = "Shuffle";
 "settings.player.hide.song_dna.title" = "SongDNA";
+"settings.player.hide_ai_chat.title" = "Hide the AI Chat button";
 "settings.player.hide_cards.header" = "Hide cards below the player";
 "settings.player.hide_context.subtitle" = "The artist, album or playlist name at the top of the player.";
 "settings.player.hide_context.title" = "Where it plays from";
+"settings.player.hide_dislike.keywords" = "X minus hide song don't play";
+"settings.player.hide_dislike.title" = "Hide the Dislike button";
 "settings.player.hide_on_player.header" = "Hide on the player";
 "settings.player.hide_video_switch.subtitle" = "The chip over the title of a song with a music video";
 "settings.player.hide_video_switch.title" = "Switch to video";
@@ -2859,9 +3304,20 @@
 "settings.player.ipad.shuffle" = "Shuffle";
 "settings.player.keep_paused.subtitle" = "Keep playback paused when skipping on this device";
 "settings.player.keep_paused.title" = "Stay paused on skip";
+"settings.player.landscape.awake" = "Keep screen on during playback";
+"settings.player.landscape.cinema" = "Cinema";
+"settings.player.landscape.clock" = "Show clock";
+"settings.player.landscape.first" = "Show lyrics when available";
+"settings.player.landscape.layout" = "Layout";
+"settings.player.landscape.left" = "Left";
 "settings.player.landscape.pause" = "Pause";
 "settings.player.landscape.play" = "Play";
+"settings.player.landscape.progress" = "Playback progress";
+"settings.player.landscape.right" = "Right";
+"settings.player.landscape.side" = "Artwork in side-by-side mode";
+"settings.player.landscape.split" = "Side by side";
 "settings.player.landscape.subtitle" = "Turn your iPhone while the player is open, even with the lyrics closed.";
+"settings.player.landscape.tap" = "Hide controls only on tap";
 "settings.player.landscape.title" = "Landscape player";
 "settings.player.like_dislike.subtitle" = "Off and locked while Switch with the star is on: the star takes their place";
 "settings.player.like_dislike.title" = "Like and dislike buttons";
@@ -2916,11 +3372,16 @@
 "settings.player.queue.from" = "From %@";
 "settings.player.queue.header" = "Queue";
 "settings.player.queue.history" = "History";
+"settings.player.queue.jump" = "Jump to Now Playing";
 "settings.player.queue.menu" = "Playing Next";
+"settings.player.queue.no_matches" = "No matching tracks.";
 "settings.player.queue.now" = "Now Playing";
 "settings.player.queue.playing_next" = "Playing Next";
+"settings.player.queue.search" = "Search queue";
 "settings.player.queue.sleep" = "Sleep Timer";
 "settings.player.queue.sleep.album" = "End of Album or Playlist";
+"settings.player.queue.sleep.deadline" = "Stops at %@";
+"settings.player.queue.sleep.extend" = "+%ld min";
 "settings.player.queue.sleep.left" = "Sleep Timer, %@ left";
 "settings.player.queue.sleep.minutes" = "%ld min";
 "settings.player.queue.sleep.track" = "End of Song";
@@ -2937,6 +3398,12 @@
 "settings.player.queue_style.spotify_note" = "Spotify's own queue screen opens over the player, where songs can be reordered and removed.";
 "settings.player.queue_style.subtitle" = "Choose how the queue opens after restart. The two-column iPad player always shows it in the side column.";
 "settings.player.queue_style.title" = "Queue";
+"settings.player.queue_toast.compact" = "Compact";
+"settings.player.queue_toast.duration" = "Display duration";
+"settings.player.queue_toast.footer" = "Applies to the next queue confirmation. Other notifications stay unchanged.";
+"settings.player.queue_toast.seconds" = "%ld s";
+"settings.player.queue_toast.swipe" = "Swipe down to dismiss";
+"settings.player.queue_toast.title" = "“Added to Queue” notification";
 "settings.player.redesigned_header.title" = "Redesigned header";
 "settings.player.remember_speed.keywords" = "playback rate tempo semitones persist sliders";
 "settings.player.remember_speed.subtitle" = "Restore your last slider values when Spotify opens again.";
@@ -2990,6 +3457,8 @@
 "settings.playlist.hide_in_header.header" = "Hide in the playlist header";
 "settings.playlist.hide_on_page.header" = "Hide on a playlist's page";
 "settings.playlist.more_menu.header" = "More menu";
+"settings.playlist.motion" = "Animated covers";
+"settings.playlist.motion.subtitle" = "Touch and hold a playlist cover to choose a video or photo";
 "settings.playlist.open_cover_on_tap.title" = "Open cover on tap";
 "settings.playlist.preview.a11y" = "Preview of a playlist";
 "settings.playlist.preview.mix" = "Mix";
@@ -2998,6 +3467,9 @@
 "settings.playlist.sort_mix.subtitle" = "At the top of a playlist's ⋯ menu";
 "settings.playlist.sort_mix.title" = "Sort and Mix";
 "settings.playlist.title" = "Playlists";
+
+"settings.podcast.subtitle" = "Glass show and episode pages. Tap Transcript in the player to search, jump to chapters, skip 15 seconds or change speed. Restart Spotify to apply.";
+"settings.podcast.title" = "Podcast pages and player";
 
 "settings.privacy.ad_flags.row.title" = "Ad and upsell flags";
 "settings.privacy.ad_flags.title" = "Ad and upsell flags";
@@ -3099,6 +3571,7 @@
 "settings.report.what.placeholder" = "What went wrong?";
 "settings.report.what.title" = "What went wrong";
 
+"settings.search.accept" = "Complete search";
 "settings.search.airpods.keywords" = "head gestures nod shake headphones airpods";
 "settings.search.albums.keywords" = "album cover notes credits";
 "settings.search.all_flags.keywords" = "remote config feature flags overrides";
@@ -3108,6 +3581,7 @@
 "settings.search.artists.keywords" = "artist header photo bio";
 "settings.search.audio_effects.keywords" = "equalizer eq bass treble crossfeed reverb compressor limiter";
 "settings.search.automix.keywords" = "automix crossfade gapless transition mix";
+"settings.search.dj.keywords" = "AI DJ queue next set home card button beta badge auto mix";
 "settings.search.home.keywords" = "home page gradient";
 "settings.search.labs.keywords" = "experimental experiments flags";
 "settings.search.listening_stats.keywords" = "statistics history top songs streaks charts";
@@ -3118,6 +3592,7 @@
 "settings.search.none" = "No Results";
 "settings.search.pip.keywords" = "PiP floating lyrics video";
 "settings.search.placeholder" = "Search";
+"settings.search.plan_label.keywords" = "your plan spotify free premium side drawer badge background label account text color colour contrast hide";
 "settings.search.playback.keywords" = "sleep timer blocked artists songs lossless import load ahead prefetch";
 "settings.search.player.keywords" = "now playing shuffle repeat gestures queue";
 "settings.search.playlists.keywords" = "playlist page album cover";
@@ -3396,6 +3871,7 @@
 
 "settings.tabbar.action.add_tab" = "Add a tab…";
 "settings.tabbar.add_tab.title" = "Add a tab";
+"settings.tabbar.blur" = "Backdrop blur";
 "settings.tabbar.custom.title" = "Custom navbar";
 "settings.tabbar.custom_bar.subtitle" = "Your order, hidden tabs and tabs you add";
 "settings.tabbar.custom_bar.title" = "Custom tab bar";
@@ -3404,12 +3880,14 @@
 "settings.tabbar.fade.subtitle" = "The page darkens toward the foot of the screen, behind the tab bar and the now playing bar";
 "settings.tabbar.fade.title" = "Fade under the bar";
 "settings.tabbar.fallback" = "No tabs are visible. The bar shows the available stock tabs until you show a tab.";
+"settings.tabbar.haptics" = "Vibrate when switching tabs";
 "settings.tabbar.intro" = "Drag to reorder, tap to show or hide.";
 "settings.tabbar.item.hidden.a11y" = "Hidden";
 "settings.tabbar.item.hint_edit" = "Opens the tab to edit it";
 "settings.tabbar.item.hint_toggle" = "Shows or hides the tab";
 "settings.tabbar.item.show_format.a11y" = "Show %@ on the bar";
 "settings.tabbar.item.shown.a11y" = "Shown";
+"settings.tabbar.keyboard" = "Open keyboard on Search";
 "settings.tabbar.labels.icons_and_names" = "Icons and names";
 "settings.tabbar.labels.icons_only" = "Icons only";
 "settings.tabbar.legacy.apart" = "Only the last visible tab is shown apart. The others stay on the main bar; your saved order is kept.";
@@ -3437,11 +3915,15 @@
 "settings.tabbar.preset.your_episodes" = "Your Episodes";
 "settings.tabbar.preset.your_library" = "Your Library";
 "settings.tabbar.preview.a11y" = "Tab bar preview";
+"settings.tabbar.range" = "Height above the bar";
 "settings.tabbar.reset.alert.message" = "Every tab of Spotify's comes back where Spotify put it, the tabs you added go, and no tab is split apart.";
 "settings.tabbar.reset.alert.title" = "Use Spotify's order";
 "settings.tabbar.reset.title" = "Use Spotify's order";
 "settings.tabbar.reset_alert.message" = "Every tab of Spotify's comes back where Spotify put it, the tabs you added go, and no tab is split apart.";
 "settings.tabbar.reset_alert.title" = "Use Spotify's tabs";
+"settings.tabbar.reset_backdrop" = "Reset blur and fade";
+"settings.tabbar.shader.subtitle" = "Show a soft, animated glow behind the tab bar, even when the fade is off";
+"settings.tabbar.shader.title" = "Tab bar shader";
 "settings.tabbar.split.intro" = "Tabs switched on here sit apart from the others at the right end of the bar, the way the Music app sets Search apart. Hidden tabs stay hidden.";
 "settings.tabbar.split.status.default" = "With the others";
 "settings.tabbar.split.status.hidden" = "Hidden";
@@ -3451,6 +3933,7 @@
 "settings.tabbar.split_row.title" = "Split tabs";
 "settings.tabbar.status.hidden" = "Hidden";
 "settings.tabbar.status.stock_tab" = "Spotify's own tab";
+"settings.tabbar.strength" = "Fade strength";
 "settings.tabbar.symbols.subtitle" = "Spotify's tabs drawn with SF Symbols; tabs you added keep their icons";
 "settings.tabbar.symbols.title" = "Apple symbols";
 "settings.tabbar.tab.albums" = "Albums";
@@ -3473,6 +3956,29 @@
 "settings.tabbar.tabs.header" = "Tabs";
 "settings.tabbar.title" = "Tab bar";
 "settings.tabbar.use_spotify_tabs.title" = "Use Spotify's tabs";
+
+"settings.theme.artwork" = "Artwork tint";
+"settings.theme.base" = "All pages";
+"settings.theme.canvas" = "Background";
+"settings.theme.card" = "Card";
+"settings.theme.choose" = "Choose or edit a theme";
+"settings.theme.confirm" = "Delete this theme?";
+"settings.theme.dark" = "Default dark";
+"settings.theme.delete" = "Delete theme";
+"settings.theme.detail" = "Detail pages";
+"settings.theme.duplicate" = "Duplicate theme";
+"settings.theme.hint" = "Choose a page in the preview. Swipe a color to inherit it. Colors adjust for contrast.";
+"settings.theme.inherit" = "Inherit";
+"settings.theme.light" = "Light";
+"settings.theme.limit" = "Delete a custom theme before creating another.";
+"settings.theme.name" = "Theme name";
+"settings.theme.primary" = "Primary text";
+"settings.theme.rename" = "Rename theme";
+"settings.theme.reset_dark" = "Return to default dark";
+"settings.theme.reset_page" = "Reset page colors";
+"settings.theme.reset_template" = "Restore original theme colors";
+"settings.theme.secondary" = "Secondary text";
+"settings.theme.title" = "Theme";
 
 "settings.translation.ai.claude.footer" = "Translations, pronunciations and notes send the song's lyrics to Anthropic, on your own key from the Claude Console. The key stays on this iPhone.";
 "settings.translation.ai.claude.title" = "Claude";
@@ -3608,8 +4114,12 @@
 "settings.translation.models.manual.title" = "Enter a model";
 "settings.translation.models.nomatch" = "No models match";
 "settings.translation.models.openai.footer" = "This is the provider's whole model list. Not every model can translate.";
+"settings.translation.models.reasoning" = "Reasoning may slow translation";
 "settings.translation.models.retry" = "Try Again";
 "settings.translation.models.search" = "Search models";
+"settings.translation.models.text" = "Suitable for translation";
+"settings.translation.models.unknown" = "Text support unknown";
+"settings.translation.models.unsuitable" = "Not ideal for text translation";
 "settings.translation.none.title" = "No translation";
 "settings.translation.notes.subtitle" = "An AI service explains references under the lines when asked from the lyrics' menu";
 "settings.translation.notes.title" = "Cultural notes";
@@ -3746,6 +4256,7 @@
 
 "settings.wireguard.address" = "Address";
 "settings.wireguard.cancel" = "Cancel";
+"settings.wireguard.cannot_enable_title" = "Cannot enable connection";
 "settings.wireguard.check_connection" = "Run connection diagnostics (DNS · HTTPS · 206)";
 "settings.wireguard.check_copy" = "Copy diagnostics";
 "settings.wireguard.check_country" = "Check country and exit IP";
@@ -3774,10 +4285,16 @@
 "settings.wireguard.guards_installed" = "Inspected-path guards installed";
 "settings.wireguard.handshake_ago" = "handshake %lld s ago";
 "settings.wireguard.handshake_none" = "Tunnel health unconfirmed — no handshake";
+"settings.wireguard.import_clipboard_empty" = "The clipboard is empty. Copy a WireGuard .conf file first.";
+"settings.wireguard.import_empty" = "The selected file is empty. Choose a standard WireGuard .conf file.";
+"settings.wireguard.import_encoding" = "The file is not valid UTF-8 text. Export a plain text WireGuard .conf file.";
 "settings.wireguard.import_failed" = "Could not import";
 "settings.wireguard.import_file" = "Import .conf file";
 "settings.wireguard.import_hint" = "Choose a standard WireGuard .conf file (64 KB or smaller).";
 "settings.wireguard.import_pasteboard" = "Import from clipboard";
+"settings.wireguard.import_read_failed" = "Could not read the selected file. Copy it to local storage or try importing from the clipboard.";
+"settings.wireguard.import_too_large" = "The file exceeds the 64 KB limit. Choose a standard WireGuard .conf file.";
+"settings.wireguard.keychain_error_title" = "Keychain unavailable";
 "settings.wireguard.later" = "Later";
 "settings.wireguard.lyrics" = "Lyrics requests";
 "settings.wireguard.lyrics_all" = "All lyrics sources direct";
@@ -3798,7 +4315,29 @@
 "settings.wireguard.options" = "Options";
 "settings.wireguard.password" = "Password";
 "settings.wireguard.password_saved" = "saved (leave empty to keep)";
+"settings.wireguard.paused_message" = "The device is offline. The tunnel will resume automatically when network connectivity returns.";
+"settings.wireguard.paused_title" = "Tunnel paused (offline)";
 "settings.wireguard.port" = "Port";
+"settings.wireguard.reason_engine_incompatible" = "The bundled WireGuard engine is incompatible with this Retrine version. Reinstall a matching IPA.";
+"settings.wireguard.reason_engine_load" = "Could not load the WireGuard engine (libsgwg.dylib). Check app signing or reinstall the IPA.";
+"settings.wireguard.reason_engine_missing" = "The WireGuard engine (libsgwg.dylib) is missing from this app bundle. Reinstall a WireGuard-enabled IPA.";
+"settings.wireguard.reason_images_pending" = "Spotify components are still loading. Wait a moment and try again.";
+"settings.wireguard.reason_keychain_entitlement" = "App signing lacks Keychain access entitlement (-34018). Re-sign the IPA with a valid provisioning profile that allows Keychain access.";
+"settings.wireguard.reason_keychain_error" = "Keychain read/write failed (error %d). Check signing or re-import the profile.";
+"settings.wireguard.reason_keychain_locked" = "Keychain is locked. Unlock the device and reopen Spotify.";
+"settings.wireguard.reason_keychain_rollback" = "Keychain became unavailable while replacing the profile (error %d). Unlock the device and reopen Spotify to restore your previous profile, or re-import your .conf file.";
+"settings.wireguard.reason_kind_changed" = "The connection type was changed after launch. Fully close and reopen Spotify to apply the saved connection.";
+"settings.wireguard.reason_listener_failed" = "Could not reserve a local loopback port for the tunnel. Restart Spotify and try again.";
+"settings.wireguard.reason_loader_host" = "Blocked by loader environment entries embedded in the app binary (LC_DYLD_ENVIRONMENT). Use an unmodified inspected IPA.";
+"settings.wireguard.reason_loader_process" = "Blocked by dynamic loader environment overrides (DYLD_*). Container or tweak-injection loaders that set DYLD variables cannot load the WireGuard engine.";
+"settings.wireguard.reason_missing_record" = "This IPA was built without WireGuard transport verification. Reinstall an inspected IPA before enabling.";
+"settings.wireguard.reason_proxy_clear_failed" = "Could not clear the previous proxy password from Keychain. Unlock the device and try again.";
+"settings.wireguard.reason_proxy_password" = "Proxy authentication is set, but the saved password is missing. Re-enter the password and tap \"Save this connection type\".";
+"settings.wireguard.reason_runtime_unavailable" = "The WireGuard tunnel stopped or became unavailable. Check your network or restart Spotify.";
+"settings.wireguard.reason_start_network" = "Could not reach the WireGuard endpoint on the current network. Check internet access or the endpoint address.";
+"settings.wireguard.reason_start_refused" = "The WireGuard engine rejected the saved profile. Re-import a valid .conf file and restart.";
+"settings.wireguard.reason_uuid_mismatch" = "Loaded Spotify binaries do not match the verified build record. Use an unmodified inspected IPA.";
+"settings.wireguard.reason_version_mismatch" = "This Spotify version does not match the verified build record. Reinstall a matching inspected IPA.";
 "settings.wireguard.recovery_message" = "Installed guards continue blocking unavailable paths. Other transports are not protected. Turn off the in-app VPN and restart Spotify to recover direct access.";
 "settings.wireguard.recovery_title" = "In-app VPN unavailable";
 "settings.wireguard.reimport_file" = "Replace from .conf file";
@@ -3809,6 +4348,7 @@
 "settings.wireguard.save_failed" = "Could not save";
 "settings.wireguard.saved" = "Saved";
 "settings.wireguard.saved_enable" = "Turn on \"Use this connection in the app\", then restart the app.";
+"settings.wireguard.saved_switch_wireguard" = "The WireGuard profile was saved. Tap \"Save this connection type\" to switch to WireGuard, then enable and restart the app.";
 "settings.wireguard.scanning" = "Scanning…";
 "settings.wireguard.section_checks" = "Checks";
 "settings.wireguard.section_profile" = "WireGuard profile";
@@ -3819,6 +4359,7 @@
 "settings.wireguard.state_blocked" = "Settings unusable — proxied requests are blocked";
 "settings.wireguard.state_failed" = "Failed — proxied requests are blocked";
 "settings.wireguard.state_off" = "Off in this launch";
+"settings.wireguard.state_paused" = "Paused — offline (resumes automatically)";
 "settings.wireguard.state_proxy" = "%@ proxy applied";
 "settings.wireguard.state_running" = "Engine started";
 "settings.wireguard.state_starting" = "Starting";
@@ -3826,7 +4367,29 @@
 "settings.wireguard.state_waiting" = "Waiting for Keychain (unlock the device)";
 "settings.wireguard.status" = "Status";
 "settings.wireguard.turn_off" = "Turn off in-app VPN";
+"settings.wireguard.unsaved_kind_message" = "Tap \"Save this connection type\" first, then turn on \"Use this connection in the app\".";
+"settings.wireguard.unsaved_kind_title" = "Connection type not saved";
 "settings.wireguard.unsupported_title" = "Not supported";
 "settings.wireguard.username" = "User name";
-"settings.wireguard.version_unsupported" = "This Spotify version has not passed the WireGuard transport check. Use an inspected IPA before enabling this connection.";
 "settings.wireguard.yes" = "yes";
+
+"studio.album_logo" = "Album logo";
+"studio.album_logos" = "Custom album logos";
+"studio.all" = "All";
+"studio.confirm" = "Delete selected artwork (%lu)?";
+"studio.edit_cover" = "Edit Cover";
+"studio.effect" = "Design effect";
+"studio.empty" = "Hold an album cover or artist name to add artwork.";
+"studio.folder_covers" = "Custom folder covers";
+"studio.glass" = "Glass Tint";
+"studio.glow" = "Soft Glow";
+"studio.keywords" = "custom album covers artist logos artwork photos design effects focus scale";
+"studio.monochrome" = "Monochrome Contrast";
+"studio.no_matches" = "No matching artwork";
+"studio.search" = "Title, artist, URI or effect";
+"studio.shadow" = "Clean Shadow";
+"studio.storage" = "Album logos (%lu) are kept. Manage them in Appearance → Cover & Logo Studio.";
+"studio.title" = "Cover & Logo Studio";
+"studio.vignette" = "Soft Vignette";
+"studio.x" = "Horizontal focus";
+"studio.y" = "Vertical focus";

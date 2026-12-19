@@ -8,7 +8,7 @@ import pathlib, sys
 source = pathlib.Path(sys.argv[1]).read_text()
 pathlib.Path(sys.argv[2]).write_text(source[source.index("static UIViewController *adFlagsPage(void)"):])
 PY
-xcrun clang -fobjc-arc -fblocks -Wall -Werror -I "$OUT" -I "$ROOT/harness/adblock/shim" \
+xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -Werror -I "$OUT" -I "$ROOT/harness/adblock/shim" \
     -I "$ROOT/tweak/Sources" "$ROOT/harness/adblock/settings-check.m" -framework Foundation -o "$OUT/check"
 "$OUT/check"
 SPOTIFY_920=1 "$OUT/check"

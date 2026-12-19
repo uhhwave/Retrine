@@ -1,8 +1,11 @@
 #import "Core/SGCore.h"
 #import "Core/SGOptionalWork.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
+#import "Shared/ArtworkManager/SGArtworkItems.h"
+#import "Redesigned/ArtworkStudio/SGRArtworkStudio.h"
 #import "Shared/AppIcon/AppIcon.h"
 #import "Shared/Fonts/Fonts.h"
+#import "Shared/PlanLabel/PlanLabel.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
 #import "Redesigned/Player/Player.h"
 #import "Settings/SGModPage.h"
@@ -13,6 +16,8 @@
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsMeanings/Meanings.h"
 #import "Shared/Player/PlayerSettings.h"
+#import "Shared/Player/QueueToast.h"
+#import "Shared/Player/SongMenu.h"
 #import "Shared/Player/AudioQuality.h"
 #import "Shared/Player/SpeedPitch.h"
 #import "Shared/Sing/Sing.h"
@@ -34,6 +39,8 @@
 #import "Redesigned/Search/Search.h"
 #import "Redesigned/Library/Library.h"
 #import "Native/Home/Home.h"
+#import "Redesigned/Home/Home.h"
+#import "Shared/Flags/Flags.h"
 #import "Shared/AdBlock/AdBlock.h"
 
 NSString *SGRedesignedUIInfoText(void) {
@@ -100,7 +107,10 @@ SGModRow *SGRedesignedUIRow(void) {
 // The words the search finds these rows by besides their titles (SGModRow.searchKeywords): what the settings are
 // called elsewhere, and what people call what they change, in this language.
 static void foundBy(NSArray<SGModRow *> *rows, NSString *keywords) {
-    for (SGModRow *row in rows) SGSearchKeywords(row, keywords);
+    for (SGModRow *row in rows) {
+        NSString *specific = row.searchKeywords;
+        SGSearchKeywords(row, specific.length ? [NSString stringWithFormat:@"%@\n%@", specific, keywords] : keywords);
+    }
 }
 
 // The name the search remembers a page row of these pages as when its results lead there (SGModRow.searchIdentifier):
@@ -125,8 +135,39 @@ UIViewController *SGAppearancePage(void) {
     NSMutableArray *sections = [(SGRedesignedUIStored() ? SGRAppearanceSections() : SGNativeAppearanceSections()) mutableCopy];
     for (SGModSection *section in sections)
         foundBy(section.rows, SGL(@"settings.search.appearance.look.keywords", @"theme colour color accent typeface amoled black dark"));
+    NSString *menus = SGL(@"menu.section", @"Menus");
+    SGModRow *album = SGOptionRow(SGL(@"menu.song_album.title", @"Album in song menus"),
+        SGL(@"menu.song_album.subtitle", @"Show the album name next to the artist in a song’s More menu"), SGKeySongMenuAlbum);
+    SGSearchKeywords(album, SGL(@"menu.song_album.keywords", @"track context menu subtitle playlist player"));
+    SGWithSymbol(album, @"opticaldisc");
+    SGModSection *menuSection = nil;
+    for (SGModSection *section in sections) {
+        if ([section.title isEqualToString:menus]) menuSection = section;
+    }
+    if (menuSection) menuSection.rows = [menuSection.rows arrayByAddingObject:album];
+    else [sections addObject:SGSection(menus, @[album])];
+    NSString *pagesHeader = SGL(@"settings.appearance.pages.header", @"Pages & badges");
+    SGModRow *planLabel = SGPlanLabelRow();
+    SGModSection *pagesSection = nil;
+    for (SGModSection *section in sections) {
+        if ([section.title isEqualToString:pagesHeader]) {
+            pagesSection = section;
+            break;
+        }
+    }
+    if (pagesSection) {
+        pagesSection.rows = [pagesSection.rows arrayByAddingObject:planLabel];
+    } else {
+        [sections addObject:SGSection(pagesHeader, @[planLabel])];
+    }
     foundBy(everywhere, SGL(@"settings.search.appearance.everywhere.keywords", @"typeface font app icon"));
     [sections addObject:SGSection(SGL(@"settings.appearance.font_icon.header", @"Font & app icon"), everywhere)];
+    SGModRow *studio = named(SGPageRow(SGL(@"studio.title", @"Cover & Logo Studio"), ^UIViewController *{
+        return SGRArtworkManager();
+    }), @"appearance.artworkStudio");
+    studio.value = ^NSString *{ return SGArtworkCount(); };
+    SGSearchKeywords(studio, SGL(@"studio.keywords", @"custom album covers artist logos artwork photos design effects focus scale"));
+    [sections addObject:SGSection(nil, @[SGWithSymbol(studio, @"photo.stack")])];
     return [[SGModPage alloc] initWithTitle:SGL(@"settings.appearance.title", @"Appearance")
         intro:SGRedesignedUIStored()
             ? SGL(@"settings.appearance.intro", @"Explicit badge applies immediately. Restart Spotify to apply Saved mark and some color and layout changes.")
@@ -241,6 +282,26 @@ UIViewController *SGPlaybackSettingsPage(void) {
     ] footer:nil];
 }
 
+static SGModSection *queueToastSection(void) {
+    NSString *heading = SGL(@"settings.player.queue_toast.title", @"“Added to Queue” notification");
+    NSString *standard = SGL(@"menu.default", @"Default");
+    NSArray *styles = @[standard, SGL(@"settings.player.queue_toast.compact", @"Compact"), SGL(@"common.off", @"Off")];
+    SGModRow *style = SGChoiceRow(heading, nil, SGKeyQueueToastStyle, styles, SGQueueToastDefault);
+    SGSearchKeywords(style, [styles componentsJoinedByString:@" "]);
+    NSMutableArray *times = [NSMutableArray arrayWithObject:standard];
+    for (NSInteger seconds = 1; seconds <= SGQueueToastMaxSeconds; seconds++) {
+        [times addObject:[NSString stringWithFormat:SGL(@"settings.player.queue_toast.seconds", @"%ld s"), (long)seconds]];
+    }
+    SGModRow *duration = SGChoiceRow(SGL(@"settings.player.queue_toast.duration", @"Display duration"), nil, SGKeyQueueToastSeconds, times, 0);
+    SGModRow *swipe = SGOptionRow(SGL(@"settings.player.queue_toast.swipe", @"Swipe down to dismiss"), nil, SGKeyQueueToastSwipe);
+    SGSearchIdentified(style, SGKeyQueueToastStyle);
+    SGSearchIdentified(duration, SGKeyQueueToastSeconds);
+    SGSearchKeywords(duration, heading);
+    SGSearchKeywords(swipe, heading);
+    return SGNotedSection(nil, @[style, duration, swipe],
+        SGL(@"settings.player.queue_toast.footer", @"Applies to the next queue confirmation. Other notifications stay unchanged."));
+}
+
 UIViewController *SGPlayerSettingsPage(void) {
     BOOL native = !SGRedesignedUIStored();
     SGModRow *remember = SGSwitchRow(SGL(@"settings.player.remember_speed.title", @"Remember Speed & Pitch"),
@@ -259,6 +320,7 @@ UIViewController *SGPlayerSettingsPage(void) {
         ])];
         [sections addObjectsFromArray:SGNativePlayerScreenSections()];
     }
+    [sections addObject:queueToastSection()];
     // Switch to video is the same chip of Spotify's player under either look: a row here, and in the redesign one of the
     // Buttons chips with its Shuffle and Repeat (the native look's are in its Hide on the player section, with their own keys).
     if (!native) [sections addObject:SGRPlayerButtonsSection()];
@@ -279,9 +341,23 @@ UIViewController *SGPlayerSettingsPage(void) {
 
     // The redesign's page leads with a card of its player and the background's control, the background's
     // rows and the Mini player section under it.
-    [sections addObject:SGDJSettingsSection()];
     if (!native) return SGRPlayerSettingsPage(sections);
     SGModPage *page = [[SGModPage alloc] initWithTitle:SGL(@"settings.player.title", @"Player") intro:SGRestartNote sections:sections footer:nil];
     page.tiles = YES;
     return page;
+}
+
+UIViewController *SGDJSettingsPage(void) {
+    NSString *card = SGL(@"settings.home.hide.dj_card.title", @"DJ card");
+    BOOL redesigned = SGRedesignedUIStored();
+    NSArray *home = redesigned ? @[SGShownRow(card, nil, SGRKeyHomeHideDJ)] : @[
+        SGHideRow(card, nil, SGHideHomeDJ),
+        SGKillRow(SGL(@"settings.home.hide.dj_button.title", @"DJ button"), @"ios-home-evopage-impl.idj_show_dj_button"),
+        SGKillRow(SGL(@"settings.home.hide.dj_beta_badge.title", @"DJ beta badge"), @"ios-home-evopage-impl.dj_mdc_beta_badge_enabled"),
+    ];
+    NSString *heading = redesigned ? SGL(@"settings.home.on_home.header", @"On Home") : SGL(@"settings.home.hide.header", @"Hide on Home");
+    NSMutableArray *sections = [@[SGDJSettingsSection(), SGSection(heading, home)] mutableCopy];
+    SGModSection *labs = SGDJLabsSection();
+    if (labs) [sections addObject:labs];
+    return [[SGModPage alloc] initWithTitle:SGL(@"settings.dj.section", @"DJ") intro:SGRestartNote sections:sections footer:nil];
 }

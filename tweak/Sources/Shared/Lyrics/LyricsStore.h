@@ -3,6 +3,10 @@
 #import <Foundation/Foundation.h>
 @class SGKaraokeLine, SGLyricsResult;
 
+static NSString *const SGLyricsCachePolicy = @"normalized-beats-coverage-catalog";
+static const NSTimeInterval SGLyricsRefreshSeconds = 30 * 24 * 60 * 60;
+static const NSTimeInterval SGLyricsWordRefreshSeconds = 90 * 24 * 60 * 60;
+
 // The codec preserves each translation's own language provenance, independently of preferences.
 NSDictionary *SGLyricsStoreEncode(NSArray<SGKaraokeLine *> *lines, NSString *credit);
 NSArray<SGKaraokeLine *> *SGLyricsStoreDecode(id record, NSString **credit);
@@ -28,7 +32,7 @@ typedef NS_ENUM(NSInteger, SGBulkWrite) { SGBulkFailed, SGBulkWritten, SGBulkAlr
 // Object is the changed track, or nil if multiple/unknown entries may have changed.
 extern NSNotificationName const SGLyricsStoreChanged;
 void SGLyricsStoreInventory(NSArray<NSString *> *tracks, void (^done)(NSSet<NSString *> *present, unsigned long long writableBytes));
-void SGLyricsStoreAddAutomatic(NSString *track, SGLyricsResult *result, SGLyricsLease *lease, void (^done)(SGBulkWrite));
+void SGLyricsStoreSaveAutomatic(NSString *track, SGLyricsResult *result, SGLyricsLease *lease, BOOL refresh, void (^done)(SGBulkWrite));
 void SGLyricsStoreRemoveAutomatic(NSArray<NSString *> *tracks);
 
 // For tests only: enqueue an isolated directory and caps, resetting the prune cooldown.

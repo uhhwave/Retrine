@@ -1,9 +1,29 @@
 #import "SGAlbumCovers.h"
+#import "Shared/ArtistProfile/SGArtistAvatar.h"
 #import "Core/SGUIMode.h"
 #import <objc/runtime.h>
 #import <ImageIO/ImageIO.h>
 
 static char kSGSpotifyImageKey24, kOwned, kBinding;
+static char portraitKey, portraitHost;
+static void (^updateArtist)(UIImageView *, NSString *);
+void SGObserveArtistImages(void (^update)(UIImageView *, NSString *)) {
+    updateArtist = [update copy];
+}
+static NSString *portraitID(id url) {
+    NSString *value = [url isKindOfClass:NSURL.class] ? [url absoluteString] : url;
+    if (![value isKindOfClass:NSString.class]) return nil;
+    for (NSString *prefix in @[@"spotify:image:", @"https://i.scdn.co/image/"])
+        if ([value hasPrefix:prefix]) return SGArtistPortraitKey([value substringFromIndex:prefix.length]);
+    return nil;
+}
+static void artistImageChanged(UIImageView *host) {
+    NSString *key = objc_getAssociatedObject(host.image, &portraitKey);
+    NSString *previous = objc_getAssociatedObject(host, &portraitHost);
+    if (!key && !previous) return;
+    if (previous != key) objc_setAssociatedObject(host, &portraitHost, key, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    updateArtist(host, key);
+}
 static NSDictionary<NSString *, NSURL *> *snapshot;
 static NSHashTable<UIImageView *> *hosts;
 static NSCache<NSString *, UIImage *> *decoded;
@@ -184,7 +204,10 @@ void SGListCoverPublish(NSDictionary<NSString *, NSURL *> *byKey) {
 @end
 %hook SPTImageLoaderImplementation
 - (void)dispatchSuccessCallbackWithImage:(UIImage *)original forURL:(NSURL *)url startTime:(id)start context:(id)context {
-    NSString *key = SGAlbumCoverImageKey(url);
+    NSString *portrait = updateArtist ? portraitID(url) : nil;
+    if (original && (portrait || objc_getAssociatedObject(original, &portraitKey)))
+        objc_setAssociatedObject(original, &portraitKey, portrait, OBJC_ASSOCIATION_COPY);
+    NSString *key = decoded ? SGAlbumCoverImageKey(url) : nil;
     if (original && key) {
         id delegate = self.delegate;
         if (![delegate isKindOfClass:NSClassFromString(@"SPTImageLoaderPersistentOperation")] &&
@@ -201,6 +224,10 @@ void SGListCoverPublish(NSDictionary<NSString *, NSURL *> *byKey) {
 %hook UIImageView
 - (void)setImage:(UIImage *)image {
     %orig;
+    if (updateArtist && (objc_getAssociatedObject(image, &portraitKey) || objc_getAssociatedObject(self, &portraitHost))) {
+        if (NSThread.isMainThread) artistImageChanged(self);
+        else dispatch_async(dispatch_get_main_queue(), ^{ artistImageChanged(self); });
+    }
     if (SGAlbumCoverDigest(image) || objc_getAssociatedObject(self, &kBinding)) {
         if (NSThread.isMainThread) refresh(self);
         else dispatch_async(dispatch_get_main_queue(), ^{ refresh(self); });
@@ -208,21 +235,23 @@ void SGListCoverPublish(NSDictionary<NSString *, NSURL *> *byKey) {
 }
 - (void)didMoveToWindow {
     %orig;
+    if (updateArtist && NSThread.isMainThread) artistImageChanged(self);
     if (NSThread.isMainThread && (objc_getAssociatedObject(self, &kBinding) || SGAlbumCoverDigest(self.image))) refresh(self);
 }
 - (void)layoutSubviews {
     %orig;
+    if (objc_getAssociatedObject(self, &portraitHost)) artistImageChanged(self);
     SGCoverBinding *binding = objc_getAssociatedObject(self, &kBinding);
     placeOverlay(self, binding);
 }
 %end
 
 %ctor {
+    %init;
     if (!SGRedesignedUI()) return;
     hosts = [NSHashTable weakObjectsHashTable];
     decoded = [NSCache new]; decoded.totalCostLimit = 32 * 1024 * 1024;
     pending = [NSMutableDictionary dictionary];
-    %init;
     [NSNotificationCenter.defaultCenter addObserverForName:UISceneDidActivateNotification object:nil queue:nil
         usingBlock:^(NSNotification *note) { dispatch_async(dispatch_get_main_queue(), ^{ refreshHosts(); }); }];
 }

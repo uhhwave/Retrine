@@ -1,4 +1,5 @@
 #import "../harness-fail.h"
+#import "../shared/no-artist-profile.h"
 #import <objc/runtime.h>
 #import "Core/SGViewTree.h"
 #import "Native/Appearance/Repaint.h"

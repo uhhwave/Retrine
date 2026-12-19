@@ -285,6 +285,7 @@ static BOOL looksLikeRowSearch(UIImageView *glyph) {
 @property (nonatomic) BOOL expandsFromRest;
 @property (nonatomic) CGFloat largestStep, comesOutAt, deepestOnRow;
 @property (nonatomic) CGFloat circleCenterErrorY;
+@property (nonatomic) CGFloat returningDiameter;
 @property (nonatomic) CGPoint lastGlyph;          // Search's glyph center the last frame it was known, in the window
 @property (nonatomic) NSTimeInterval lastTick;     // and when
 @end
@@ -313,6 +314,7 @@ static BOOL looksLikeRowSearch(UIImageView *glyph) {
     self.expandsFromRest = YES;
     self.deepestOnRow = 0;
     self.circleCenterErrorY = 0;
+    self.returningDiameter = 0;
     self.unlikeRow = 0;
     self.largestStep = 0;
     self.comesOutAt = NAN;
@@ -406,6 +408,12 @@ static BOOL looksLikeRowSearch(UIImageView *glyph) {
             CGFloat gap = capsuleGap(rowGlass, glass);
             BOOL drawnGlass = shownOpacity(platterOf(bar)) > kDrawnFraction;
             if (drawnGlass) {
+                // A press still growing after lift can move contact between two sampled frames.
+                if (self.expandsFromRest) {
+                    if (!self.returningDiameter) self.returningDiameter = glass.size.width;
+                    if (fabs(glass.size.width - self.returningDiameter) > kOverlapSlackPt)
+                        CASE_FAIL(@"%@: returning circle changed diameter from %.1f to %.1f pt", self.moment, self.returningDiameter, glass.size.width);
+                }
                 self.circleCenterErrorY = MAX(self.circleCenterErrorY, fabs(CGRectGetMidY(glass) - CGRectGetMidY(rowGlass)));
             }
             if (drawnGlass && gap < -kOverlapSlackPt) {

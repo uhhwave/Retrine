@@ -17,33 +17,35 @@
 
 static const NSTimeInterval kSeenFor = 30 * 24 * 3600, kSeenWriteEvery = 3600;
 static char kHeadingKey;
+char SGRHomeHeadingAsideKey;
 
-// The labels found last time, good while the title label is the same one with the same text: a shelf is measured
-// and laid out many times a scroll, and the walk (and the layout it forces first) would run on each.
-@interface SGRHomeHeadingCache : NSObject
-@property (nonatomic, weak) UILabel *title, *over;
-@property (nonatomic, copy) NSString *text;
-@end
-@implementation SGRHomeHeadingCache
-@end
-static char kCacheKey;
+static BOOL readable(UIView *heading, UIView *shelf) {
+    if (!SGShownUnder(heading, shelf)) return NO;
+    return (heading.alpha > 0 && !heading.accessibilityElementsHidden) ||
+        objc_getAssociatedObject(heading, &SGRHomeHeadingAsideKey) != nil;
+}
 
 // The heading's labels: Spotify's only (the Kit's title in HomeHeadings.x has no identifier), the largest being
 // the title and a smaller one above it the line over it.
 static BOOL headingLabels(UIView *shelf, UILabel **title, UILabel **over) {
     if (![shelf isKindOfClass:UICollectionView.class]) return NO;
-    SGRHomeHeadingCache *cache = objc_getAssociatedObject(shelf, &kCacheKey);
-    UILabel *cached = cache.title;
-    if (cached && cached.window && [cached.text isEqualToString:cache.text]) {
-        *title = cached;
-        *over = cache.over;
-        return YES;
-    }
-    [shelf layoutIfNeeded];
     UIView *heading = SGRFindByIdentifier(shelf, @"Components.UI.SectionHeadingHome", &kHeadingKey);
+    if (!heading) {
+        [shelf layoutIfNeeded];
+        heading = SGRFindByIdentifier(shelf, @"Components.UI.SectionHeadingHome", &kHeadingKey);
+    }
+    if (heading && !readable(heading, shelf)) {
+        heading = SGFirstView(shelf, ^BOOL(UIView *v) {
+            return [v.accessibilityIdentifier isEqual:@"Components.UI.SectionHeadingHome"] && readable(v, shelf);
+        });
+    }
     if (!heading) return NO;
+    // Top picks intentionally makes the heading transparent. Its labels still name the shelf.
+    UIView *button = SGFirstView(heading, ^BOOL(UIView *v) {
+        return SGClassNamed(object_getClass(v), @"NoIntrinsicContentSizeButton") && SGShownUnder(v, heading);
+    });
     __block UILabel *largest = nil, *small = nil;
-    SGForEachView(heading, ^(UIView *v) {
+    SGForEachView(button ?: heading, ^(UIView *v) {
         if (![v isKindOfClass:UILabel.class] || ![v.accessibilityIdentifier containsString:@"Encore.Label"]) return;
         UILabel *label = (UILabel *)v;
         if (!label.text.length || !SGShownUnder(label, heading)) return;
@@ -56,13 +58,6 @@ static BOOL headingLabels(UIView *shelf, UILabel **title, UILabel **over) {
     });
     *title = largest;
     *over = small;
-    if (largest) {
-        cache = [SGRHomeHeadingCache new];
-        cache.title = largest;
-        cache.over = small;
-        cache.text = largest.text;
-        objc_setAssociatedObject(shelf, &kCacheKey, cache, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
     return largest != nil;
 }
 
@@ -98,6 +93,16 @@ static NSMutableDictionary<NSString *, NSDictionary<NSString *, NSDate *> *> *se
             NSDate *first = dates[@"first"], *last = dates[@"last"];
             if ([first isKindOfClass:NSDate.class] && [last isKindOfClass:NSDate.class] && [last compare:cutoff] == NSOrderedDescending) table[identity] = dates;
         }
+        // A preference outlives the history window and may have been restored without history.
+        NSMutableArray *saved = [NSMutableArray array];
+        NSString *from = SGRHomeTopPicksFrom();
+        if (from) [saved addObject:from];
+        for (NSString *key in NSUserDefaults.standardUserDefaults.dictionaryRepresentation) {
+            if ([key hasPrefix:SGRKeyHomeShelfHidePrefix] && key.length > SGRKeyHomeShelfHidePrefix.length && SGHidden(key))
+                [saved addObject:[key substringFromIndex:SGRKeyHomeShelfHidePrefix.length]];
+        }
+        for (NSString *identity in saved)
+            if (!table[identity]) table[identity] = @{@"first": cutoff, @"last": cutoff};
     }
     return table;
 }
@@ -127,6 +132,28 @@ NSString *SGRHomeShelfHideKey(NSString *identity) {
 
 BOOL SGRHomeShelfHidden(NSString *identity) {
     return identity.length > 0 && SGHidden(SGRHomeShelfHideKey(identity));
+}
+
+NSArray<NSString *> *SGRHomeHiddenShelves(void) {
+    NSMutableArray *hidden = [NSMutableArray array];
+    for (NSString *identity in seen()) if (SGRHomeShelfHidden(identity)) [hidden addObject:identity];
+    return hidden;
+}
+
+void SGRHomeSelectShelf(NSString *identity) {
+    if (identity) {
+        SGRHomeNoteShelf(identity);
+        [NSUserDefaults.standardUserDefaults setObject:identity forKey:SGRKeyHomeTopPicksFrom];
+    } else [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyHomeTopPicksFrom];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRHomeShelvesChanged object:nil];
+}
+
+void SGRHomeSetShelfShown(NSString *identity, BOOL shown) {
+    for (NSString *name in identity ? @[identity] : SGRHomeHiddenShelves()) {
+        SGRHomeNoteShelf(name);
+        SGSetEnabled(SGRHomeShelfHideKey(name), !shown);
+    }
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRHomeShelvesChanged object:nil];
 }
 
 BOOL SGRHomeLook(void) {

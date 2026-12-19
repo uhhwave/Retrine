@@ -23,6 +23,7 @@ dispatch_block_t SGSpotifyMetadataRequestAllowConstrained(NSString *path, NSData
 #pragma mark - stubs for what the production files take from the rest of the mod
 
 BOOL SGFlag(NSString *key, BOOL fallback) { return fallback; }
+NSDictionary *SGAlbumLogoRevisions(NSError **error) { return @{}; }
 NSString *SGL(NSString *key, NSString *english) { return english; }
 @implementation SGModRow
 @end
@@ -327,7 +328,8 @@ static ArtistResult artistRun(NSString *artist, void (^whileAsked)(void)) {
     __block ArtistResult result;
     __block BOOL finished = NO;
     NSUInteger before = sessions.count;
-    SGMotionArtistArtwork(artist, artistTitles(), 64, YES, YES, ^(UIImage *photo, NSURL *file, SGMotionArtistArtworkOutcome outcome) {
+    SGMotionArtistArtwork(nil, artist, artistTitles(), NO, 64, YES, YES, ^(UIImage *photo, NSURL *file, SGMotionArtistArtworkOutcome outcome) {
+        if (outcome == SGMotionArtistArtworkPartial) return;
         result = (ArtistResult){outcome, photo != nil, file != nil};
         finished = YES;
     });
@@ -553,7 +555,7 @@ int main(void) {
             ArtistResult old = artistClearedWhile(stale[i].artist, stale[i].term, stale[i].addresses, stale[i].waiting);
             NSArray<NSNumber *> *left = trafficAfterClear;
             CHECK(old.outcome == (i == 3 ? SGMotionArtistArtworkFinished : SGMotionArtistArtworkMetadataFailed));
-            CHECK(!old.file && old.image == (i == 3));   // the photo already asked for still reaches its own request
+            CHECK(!old.file && old.image == (i >= 2));   // the photo starts alongside the video resource
             CHECK([artistTraffic() isEqual:left] && sessions.count == transfers);
             ArtistResult next = artistRun(stale[i].artist, nil);
             CHECK(next.outcome == SGMotionArtistArtworkFinished && next.image && next.file);

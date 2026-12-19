@@ -19,5 +19,5 @@ for name in ("SGPlayerAdvanceRepeat",):
     functions.append(matches[0])
 pathlib.Path(sys.argv[2]).write_text("\n\n".join(functions) + "\n")
 PY
-xcrun clang -fobjc-arc -I"$OUT" "$HERE/repeat-check.m" -framework Foundation -o "$OUT/check"
+xcrun --sdk macosx clang -fobjc-arc -I"$OUT" "$HERE/repeat-check.m" -framework Foundation -o "$OUT/check"
 "$OUT/check"

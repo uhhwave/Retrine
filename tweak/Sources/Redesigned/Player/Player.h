@@ -129,6 +129,8 @@ static inline void SGRPlayerNoteRhythmLeaf(UIView *unit, SGRRhythmLeaf role, UIV
 // (PlayerFooter.x) and the volume row stands this far over the footer where the room allows (PlayerVolume.m).
 static const CGFloat SGRPlayerVolumeToRow = 50;
 
+CGFloat SGRPlayerPlayingSlotY(UIView *player);
+
 #pragma mark - the cover (PlayerArtwork.x)
 
 #define SGRKeyPlayerCoverCD @"spotifyglass.redesign.player.coverCD"
@@ -143,6 +145,8 @@ UIView *SGRPlayerCoverList(void);
 // The cover on screen itself (its corners clip, its transform is the paused shrink), nil when none has laid out:
 // a square clip plays inside it (PlayerMotion.x).
 UIView *SGRPlayerShowingCover(void);
+UIView *SGRPlayerTrackMetadata(void);
+void SGRPlayerCancelTrackMotion(void);
 // The cover on screen as it is drawn, its paused shrink included, in `host`'s coordinates; CGRectNull
 // when no cover has laid out.
 CGRect SGRPlayerCoverFrameIn(UIView *host);
@@ -155,6 +159,7 @@ CGRect SGRPlayerCoverCDFrameIn(UIView *host, CFTimeInterval *phase);
 - (void)retire;
 @end
 BOOL SGRCompactMorphSupported(Class compact);
+void SGRPlayerMorphLeavingPage(UIView *player);
 // The scale the cover is drawn at: 1 while playing, its shrink while paused, so a stand-in can draw its
 // corners the size the cover's are.
 CGFloat SGRPlayerCoverScale(void);
@@ -287,6 +292,7 @@ void SGRPlayerLyricsChanged(void);
 // SGRPlayerLyricsChanged, which is the footer on screen: each layout of a footer asks again.
 @class SGRGlyphButton;
 SGRGlyphButton *SGRPlayerLyricsGlyphIn(UIView *host);
+SGRGlyphButton *SGRPlayerQueueGlyphIn(UIView *host, BOOL djFooter);
 // An Endless_DJMusicImpl class of the AI DJ's player by its Swift name, under the mangled spelling or the
 // dotted one the trees print; nil when the app has neither.
 static inline Class SGRDJClass(NSString *name) {
@@ -354,12 +360,17 @@ void SGRPlayerPaintCover(UIView *stack);
 // accessibility, and the grabber stays. Followed at once (SGRPlayerLookChanged).
 #define SGRKeyPlayerHeaderGlass @"spotifyglass.redesign.player.headerGlass"
 #define SGRKeyPlayerHideContext @"spotifyglass.redesign.player.hideContext"
+#define SGRKeyPlayerHideDislike @"spotifyglass.redesign.player.hideDislike"
+#define SGRKeyPlayerHideAIChat @"spotifyglass.redesign.player.hideAIChat"
+#define SGRPlayerDislikeIdentifier @"feedback_headunit_right_ban_button_accessibility_identifier"
+#define SGRPlayerContextChangedNotification @"SGRPlayerContextChanged"
 // The Music app's glyphs in the footer row (PlayerFooter.x) and the AI DJ's (DJPlayer.x): AirPlay audio for Connect and a
 // bulleted list for the queue over Spotify's own, a quote bubble for Lyrics, and the DJ button as a waveform. On until
 // switched off; off, Spotify's Connect and queue glyphs show again in the colors and state Spotify gives them, Lyrics and
 // the AI DJ's Queue draw Spotify's Encore glyphs (SGRPlayerFooterGlyph), and the DJ button its blue disc. Followed at
 // once (SGRPlayerLookChanged).
 #define SGRKeyPlayerMusicIcons @"spotifyglass.redesign.player.musicIcons"
+#define SGRKeyPlayerDeviceSymbols @"spotifyglass.redesign.player.deviceSymbols"
 #define SGRKeyPlayerLitDevice @"spotifyglass.redesign.player.litDevice"
 // Not a setting: each Bluetooth output's Apple product ID read over Bluetooth LE, by port UID (PlayerRouteModel.m). Left
 // out of exported settings, since it describes this phone's accessories.
@@ -399,6 +410,13 @@ void SGRPlayerMusicIconsChanged(void);
 // The player turns onto it too with its lyrics closed, laid out as for a track without lines. Off until switched on
 // (PlayerSettings.m), read at each turn. Either switch on turns a player whose lyrics are open.
 #define SGRKeyPlayerLandscape @"spotifyglass.redesign.player.landscape"
+#define SGRKeyLandscapeCinema SGRKeyPlayerLandscape @".cinema"
+#define SGRKeyLandscapeRight SGRKeyPlayerLandscape @".right"
+#define SGRKeyLandscapeClock SGRKeyPlayerLandscape @".clock"
+#define SGRKeyLandscapeProgress SGRKeyPlayerLandscape @".progress"
+#define SGRKeyLandscapeLyricsFirst SGRKeyPlayerLandscape @".lyricsFirst"
+#define SGRKeyLandscapeAwake SGRKeyPlayerLandscape @".awake"
+#define SGRKeyLandscapeTapOnly SGRKeyPlayerLandscape @".tapOnly"
 // Goes up only over the player on screen, in its scene.
 void SGRPlayerShowLandscape(BOOL show);
 BOOL SGRPlayerLandscapeCovers(UIWindow *window);
@@ -445,23 +463,23 @@ CGRect SGRSettledPlayerRect(UIWindow *window);
 FOUNDATION_EXPORT NSNotificationName const SGRPlayerVisibilityDidChangeNotification;
 @class SGRProgressClock;
 extern __thread __unsafe_unretained SGRProgressClock *SGRWritingProgress;
+BOOL SGRPlayerScrubOwns(UIView *output);
 void SGRProgressSliderWrote(UISlider *slider);
 void SGRProgressOutputMounted(UIView *view);
 void SGRProgressRailChanged(UISlider *slider, BOOL tracking);
 void SGRProgressPlaybackChanged(double seconds, double rate);
 void SGRProgressVisibilityChanged(void);
 void SGRProgressControlsFaded(BOOL finished);
+void SGRPlayerInkHidden(BOOL hidden);
 // A cover in the player laid out: hides it while a clip plays.
 void SGRPlayerMotionCoverLaidOut(void);
-// A clip is playing in place of the cover, which is then hidden: the lyrics' thumbnail and the open's
-// flown cover fade where they are rather than flying to or from it.
+// A clip is playing in place of the cover, which is then hidden.
 BOOL SGRPlayerMotionShowing(void);
 BOOL SGRPlayerMotionMoving(void);
 // The Visualizer's Poster or Cut shows a line (PlayerVisualiser.m): the cover fades away by the clip's own mask so the
 // type owns its place, and fades back when `takes` is NO, unless a clip holds it.
 void SGRPlayerLyricStageTakesCover(BOOL takes);
-// The player's cover card is hidden, by a clip or by a lyric stage's line: the open's and close's flown cover fades
-// out rather than landing on an empty slot (PlayerMorph.x).
+// The player's cover card is hidden by a clip or a lyric stage's line; there is no sleeve to fly.
 BOOL SGRPlayerCoverHidden(void);
 // A view of its own playing that clip, drawn as the player draws it (its foot, the blur under the controls),
 // for the Player page's showcase. It plays only in a window, like the player's. While the player has no clip

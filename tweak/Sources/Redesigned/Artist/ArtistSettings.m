@@ -3,12 +3,89 @@
 // (Kit/SGRPagePreview.h) that follows them.
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
+#import "Settings/SGPage.h"
+#import "Settings/SGPageStyle.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Kit/SGRPagePreview.h"
 #import "Redesigned/Kit/SGRActionRow.h"
 #import "Redesigned/Kit/SGRHeaderInfo.h"
 #import "Artist.h"
+#import "ArtistHiddenReleases.h"
+
+// The releases hidden from an artist's page (ArtistSections.x), by artist and title; swiped to show one again.
+@interface SGRHiddenReleasesPage : SGPage
+@end
+
+@implementation SGRHiddenReleasesPage {
+    NSArray<NSArray<NSString *> *> *_rows;   // artist URI, album URI, title, artist name
+}
+
+- (instancetype)init {
+    if (!(self = [super initWithStyle:UITableViewStyleInsetGrouped])) return nil;
+    self.title = SGL(@"settings.artist.hidden_releases.title", @"Hidden releases");
+    return self;
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self reload];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    SGInsetForBars(self.tableView);
+}
+
+- (void)reload {
+    NSMutableArray<NSArray<NSString *> *> *rows = [NSMutableArray array];
+    [SGRArtistHiddenReleases() enumerateKeysAndObjectsUsingBlock:^(NSString *artist, NSDictionary<NSString *, NSArray<NSString *> *> *releases, BOOL *stop) {
+        [releases enumerateKeysAndObjectsUsingBlock:^(NSString *album, NSArray<NSString *> *names, BOOL *stop) {
+            [rows addObject:@[artist, album, names[0].length ? names[0] : album, names[1]]];
+        }];
+    }];
+    [rows sortUsingComparator:^NSComparisonResult(NSArray<NSString *> *a, NSArray<NSString *> *b) {
+        NSComparisonResult byArtist = [a[3] localizedCaseInsensitiveCompare:b[3]];
+        return byArtist != NSOrderedSame ? byArtist : [a[2] localizedCaseInsensitiveCompare:b[2]];
+    }];
+    _rows = rows;
+    [self.tableView reloadData];
+}
+
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
+    return MAX((NSInteger)_rows.count, 1);
+}
+
+- (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
+    return SGL(@"settings.artist.hidden_releases.footer", @"Touch and hold a release on an artist’s page or its Show all list to hide it there. Swipe one here to show it again.");
+}
+
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
+    UITableViewCell *cell = SGDequeueCell(table, @"release");
+    if (!_rows.count) {
+        SGFillCell(cell, SGL(@"settings.artist.hidden_releases.empty", @"No hidden releases"), nil, SGGrey(), nil);
+    } else {
+        NSArray<NSString *> *row = _rows[(NSUInteger)path.row];
+        SGFillCell(cell, row[2], row[3], nil, nil);
+    }
+    return cell;
+}
+
+- (BOOL)tableView:(UITableView *)table canEditRowAtIndexPath:(NSIndexPath *)path {
+    return _rows.count > 0;
+}
+
+- (NSString *)tableView:(UITableView *)table titleForDeleteConfirmationButtonForRowAtIndexPath:(NSIndexPath *)path {
+    return SGL(@"settings.artist.hidden_releases.show", @"Show");
+}
+
+- (void)tableView:(UITableView *)table commitEditingStyle:(UITableViewCellEditingStyle)style forRowAtIndexPath:(NSIndexPath *)path {
+    if (style != UITableViewCellEditingStyleDelete || !_rows.count) return;
+    NSArray<NSString *> *row = _rows[(NSUInteger)path.row];
+    SGRArtistSetReleaseHidden(row[0], row[1], nil, nil, NO);
+    [self reload];
+}
+@end
 
 // The mock artist's photo, Spotify's and Apple Music's, and the popular tracks under the header.
 static const NSUInteger kPhoto = 6, kApplePhoto = 2, kPopularTracks = 3, kAboutLines = 3;
@@ -120,7 +197,7 @@ static void showCutOut(UIView *play, UIColor *fill) {
 // the ⋯.
 static SGRPagePreview *artistPreview(NSDictionary<NSString *, NSString *> *names) {
     SGRPagePreview *card = [[SGRPagePreview alloc] initWithLabel:SGL(@"settings.artist.preview.a11y", @"Preview of an artist")];
-    SGRPreviewHeader *header = SGRPreviewAddHeader(card, kPhoto, @"livephoto", @"person.badge.plus");
+    SGRPreviewHeader *header = SGRPreviewAddHeader(card, kPhoto, @"livephoto", @"info", @"star");
 
     NSMutableArray<UIView *> *tabViews = [NSMutableArray array];
     for (NSUInteger i = 0; i < kTabs; i++) {
@@ -157,9 +234,9 @@ static SGRPagePreview *artistPreview(NSDictionary<NSString *, NSString *> *names
     card.state = ^id<NSObject> {
         NSMutableDictionary *state = [NSMutableDictionary dictionary];
         state[SGRKeyArtistLogo] = @(SGEnabled(SGRKeyArtistLogo));
-        // As ArtistHeader.x asks: the switch, and Apple Music among the animated artwork's sources.
-        state[SGRKeyArtistMotion] = @(SGEnabled(SGRKeyArtistMotion) && SGMotionAppleMusicOn());
-        state[SGRKeyArtistApplePhoto] = @(SGHidden(SGRKeyArtistApplePhoto));
+        NSArray *sources = SGArtistSourceOrder();
+        state[SGRKeyArtistMotion] = @(SGEnabled(SGRKeyArtistMotion));
+        state[SGRKeyArtistApplePhoto] = @([sources.firstObject isEqual:SGArtworkApple]);
         state[SGRKeyArtistHideVideos] = @(SGEnabled(SGRKeyArtistHideVideos));
         state[SGRKeyArtistHideTabs] = @(SGEnabled(SGRKeyArtistHideTabs));
         state[SGRKeyArtistHidePick] = @(SGHidden(SGRKeyArtistHidePick));
@@ -202,7 +279,6 @@ UIViewController *SGRArtistSettingsPage(void) {
     NSArray<SGModRow *> *appleMusic = @[
         SGSwitchRow(SGL(@"settings.artist.logos.title", @"Use Apple Music logos"), SGL(@"settings.artist.logos.subtitle", @"Touch and hold an artist’s name or logo to choose your own."), SGRKeyArtistLogo),
         SGSwitchRow(SGL(@"settings.artist.motion.title", @"Animated artist artwork"), nil, SGRKeyArtistMotion),
-        SGOptionRow(SGL(@"settings.artist.apple_photo.title", @"Apple Music artist photo"), nil, SGRKeyArtistApplePhoto),
     ];
     NSArray<SGModRow *> *hide = @[
         SGSwitchRow(SGL(@"settings.artist.hide.videos.title", @"Videos"), SGL(@"settings.artist.hide.videos.subtitle", @"In the Music list, and in the Video tab"), SGRKeyArtistHideVideos),
@@ -222,6 +298,7 @@ UIViewController *SGRArtistSettingsPage(void) {
     accentPlay.visible = ^BOOL { return SGFlag(SGRKeyArtistRoundPlay, NO) && SGFlag(SGRKeyArtistCutOutPlay, NO); };
     NSArray<SGModRow *> *play = @[roundPlay, cutOut, accentPlay];
     NSArray<SGModRow *> *header = @[
+        SGSearchIdentified(SGArtistSourcesRow(), SGKeyArtistPhotoSources),
         SGOptionRow(SGL(@"settings.artist.adaptive_photo.title", @"Picture-aware photo"),
             SGL(@"settings.artist.adaptive_photo.subtitle", @"Picks the page colour from the photo, leaving faces out"), SGRKeyArtistAdaptivePhoto),
         SGOptionRow(SGL(@"settings.artist.listeners_in_about.title", @"Monthly listeners in About"),
@@ -229,7 +306,15 @@ UIViewController *SGRArtistSettingsPage(void) {
     ];
     // The card names what it shows by the rows' own titles, by their keys.
     NSMutableDictionary<NSString *, NSString *> *names = [NSMutableDictionary dictionary];
+    names[SGRKeyArtistApplePhoto] = SGL(@"settings.artist.apple_photo.title", @"Apple Music artist photo");
     for (NSArray<SGModRow *> *rows in @[appleMusic, play, hide]) for (SGModRow *row in rows) names[row.key] = row.title;
+    SGModRow *hiddenReleases = SGPageRow(SGL(@"settings.artist.hidden_releases.title", @"Hidden releases"),
+                                         ^UIViewController *{ return [SGRHiddenReleasesPage new]; });
+    hiddenReleases.value = ^NSString *{
+        NSUInteger count = 0;
+        for (NSDictionary *releases in SGRArtistHiddenReleases().allValues) count += releases.count;
+        return @(count).stringValue;
+    };
 
     return SGRPagePreviewPage(SGL(@"settings.artist.title", @"Artists"), artistPreview(names), SGRestartNote, @[
         SGNotedSection(SGL(@"settings.artist.apple_music.header", @"Apple Music"), appleMusic,
@@ -239,5 +324,7 @@ UIViewController *SGRArtistSettingsPage(void) {
         SGSection(SGL(@"settings.artist.header.header", @"Header"), header),
         SGNotedSection(SGL(@"settings.artist.hide_on_page.header", @"Hide on an artist's page"), hide,
                        SGL(@"settings.artist.hide_on_page.footer", @"Videos and the tabs start hidden; switch one off to show it. The rest start shown.")),
+        SGNotedSection(SGL(@"settings.artist.releases.header", @"Releases"), @[hiddenReleases],
+                       SGL(@"settings.artist.hidden_releases.note", @"Touch and hold a release on an artist’s page to hide it from that artist’s page and Show all list. Spotify itself is not changed.")),
     ]);
 }

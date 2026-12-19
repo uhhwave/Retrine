@@ -30,6 +30,7 @@ BOOL SGOpenAIKeySet(void) { return hasKey; }
 NSString *SGLyricsGeminiLanguage(void) { return target; }
 UIViewController *SGTopController(void) { return topController; }
 UIColor *SGPageBackground(void) { return UIColor.blackColor; }
+id<SGPageTheme> SGPageColors;
 void SGPresentDark(UIViewController *controller) { controller.overrideUserInterfaceStyle = UIUserInterfaceStyleDark; }
 NSNotificationName const SGLyricsTranslationsDidChangeNotification = @"FixtureTranslationsChanged";
 NSNotificationName const SGLyricsTranslationServiceSettingsDidChangeNotification = @"FixtureServiceSettingsChanged";

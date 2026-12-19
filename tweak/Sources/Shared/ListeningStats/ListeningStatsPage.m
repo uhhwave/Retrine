@@ -242,7 +242,7 @@ void SGStatsPrepareCard(UITableViewCell *cell) {
     UIStackView *top = [[UIStackView alloc] initWithArrangedSubviews:@[_icon, _caption]];
     top.spacing = 5;
     top.alignment = UIStackViewAlignmentCenter;
-    _value = SGStatsLabel(UIColor.whiteColor);
+    _value = SGStatsLabel(SGPagePrimary());
     _note = SGStatsLabel(SGGrey());
     [self addArrangedSubview:top];
     [self addArrangedSubview:_value];
@@ -252,6 +252,8 @@ void SGStatsPrepareCard(UITableViewCell *cell) {
     return self;
 }
 - (void)showValue:(NSString *)value note:(NSString *)note {
+    _value.textColor = SGPagePrimary();
+    _caption.textColor = _note.textColor = SGGrey();
     _caption.font = SGSubtitleFont();
     _note.font = SGSubtitleFont();
     _value.font = SGStatsStrongFont(24, 40);
@@ -295,7 +297,6 @@ void SGStatsPrepareCard(UITableViewCell *cell) {
 static UIButton *stepButton(NSString *symbol) {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
     [button setImage:[UIImage systemImageNamed:symbol] forState:UIControlStateNormal];
-    button.tintColor = UIColor.whiteColor;
     button.translatesAutoresizingMaskIntoConstraints = NO;
     [NSLayoutConstraint activateConstraints:@[[button.widthAnchor constraintEqualToConstant:44], [button.heightAnchor constraintEqualToConstant:44]]];
     return button;
@@ -309,7 +310,7 @@ static UIButton *stepButton(NSString *symbol) {
     _kinds.accessibilityLabel = SGL(@"settings.stats.a11y.period", @"Period");
     _previous = stepButton(@"chevron.left");
     _next = stepButton(@"chevron.right");
-    _title = SGStatsLabel(UIColor.whiteColor);
+    _title = SGStatsLabel(SGPagePrimary());
     _title.textAlignment = NSTextAlignmentCenter;
     _title.accessibilityTraits = UIAccessibilityTraitHeader;
     [_title setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
@@ -325,6 +326,7 @@ static UIButton *stepButton(NSString *symbol) {
 }
 - (void)render {
     [_kinds setTitleTextAttributes:@{NSFontAttributeName: SGCappedFont(SGTitleFont(), 22)} forState:UIControlStateNormal];
+    _previous.tintColor = _next.tintColor = _title.textColor = SGPagePrimary();
     _title.font = SGStatsStrongFont(17, 34);
     UIImageSymbolConfiguration *arrow = [UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightSemibold];
     [_previous setPreferredSymbolConfiguration:arrow forImageInState:UIControlStateNormal];
@@ -378,7 +380,7 @@ static UIButton *stepButton(NSString *symbol) {
         UILabel *label = _labels[i];
         label.text = labels[i];
         label.font = self.labelFont;
-        label.textColor = (NSInteger)i == highlighted ? UIColor.whiteColor : SGGrey();
+        label.textColor = (NSInteger)i == highlighted ? SGPagePrimary() : SGGrey();
         UIAccessibilityElement *element = [[UIAccessibilityElement alloc] initWithAccessibilityContainer:self];
         element.accessibilityLabel = spokenLabels[i];
         element.accessibilityValue = spokenValues[i];
@@ -406,7 +408,7 @@ static UIButton *stepButton(NSString *symbol) {
         CALayer *bar = _bars[i];
         bar.frame = CGRectMake(round(slot * i + (slot - barWidth) / 2), area - height, barWidth, height);
         bar.cornerRadius = MIN(barWidth / 2, 3);
-        bar.backgroundColor = (bucket.ms > 0 ? SGAccentMark() : [UIColor colorWithWhite:1 alpha:0.14]).CGColor;
+        bar.backgroundColor = (bucket.ms > 0 ? SGAccentMark() : [SGPagePrimary() colorWithAlphaComponent:0.14]).CGColor;
         // Wider than its slot so a month's day numbers fit; only every seventh has one.
         CGFloat labelWidth = MAX(slot, 24);
         _labels[i].frame = CGRectMake(slot * i + (slot - labelWidth) / 2, area + 4, labelWidth, labelHeight - 4);
@@ -438,6 +440,7 @@ static UIButton *stepButton(NSString *symbol) {
     return self;
 }
 - (void)render {
+    _caption.textColor = SGGrey();
     _caption.font = SGSubtitleFont();
     _height.constant = 88 + _chart.labelHeight;
 }
@@ -460,7 +463,7 @@ static UIButton *stepButton(NSString *symbol) {
     return self;
 }
 - (UIView *)lineWithTitle:(NSString *)title detail:(NSString *)detail trailing:(NSString *)trailing {
-    UILabel *name = SGStatsLabel(UIColor.whiteColor), *under = SGStatsLabel(SGGrey()), *count = SGStatsLabel(SGGrey());
+    UILabel *name = SGStatsLabel(SGPagePrimary()), *under = SGStatsLabel(SGGrey()), *count = SGStatsLabel(SGGrey());
     name.font = SGTitleFont();
     name.text = title;
     under.font = SGSubtitleFont();
@@ -504,7 +507,7 @@ static UIButton *stepButton(NSString *symbol) {
         SGStatEntry *entry = self.entries[i];
         if (i) {
             UIView *hairline = [UIView new];
-            hairline.backgroundColor = [UIColor colorWithWhite:1 alpha:0.1];
+            hairline.backgroundColor = SGPageColors.hairline ?: [UIColor colorWithWhite:1 alpha:0.1];
             [hairline.heightAnchor constraintEqualToConstant:1 / MAX(1, self.traitCollection.displayScale)].active = YES;
             [_stack addArrangedSubview:hairline];
         }
@@ -576,6 +579,7 @@ static UIButton *stepButton(NSString *symbol) {
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     UITableViewCell *card = [self cardAt:path];
     if (!card) return [super tableView:table cellForRowAtIndexPath:path];
+    card.backgroundColor = SGCardBackground();
     // Fonts again on every pass, for a text size changed while the page was open.
     [(id)card render];
     if (card == self.streakCell) [self showStreaks];

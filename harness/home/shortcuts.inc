@@ -1,0 +1,277 @@
+@interface _TtC16Home_CarouselKit29TouchCancellingCollectionView : UICollectionView @end
+@implementation _TtC16Home_CarouselKit29TouchCancellingCollectionView @end
+@interface _TtCOOOE11Home_ECMKitO19LegacyUI_ECMCoreKit10Components18SectionHeadingHome2UI7Private28NoIntrinsicContentSizeButton : UIButton @end
+@implementation _TtCOOOE11Home_ECMKitO19LegacyUI_ECMCoreKit10Components18SectionHeadingHome2UI7Private28NoIntrinsicContentSizeButton @end
+@interface FixtureHome_EvoPageImpl13HomeStructure : UIView @end
+@implementation FixtureHome_EvoPageImpl13HomeStructure @end
+
+static SGModRow *settingsRow(NSString *name) {
+#include "shelves.inc"
+    if (!name) return from;
+    for (SGModRow *row in rows) if ([row.title isEqual:name]) return row;
+    return nil;
+}
+
+static NSIndexPath *slot(NSInteger section) {
+    return [NSIndexPath indexPathForItem:0 inSection:section];
+}
+
+static UIView *headingButton(UICollectionView *list, NSInteger section) {
+    return SGFirstView([list cellForItemAtIndexPath:slot(section)], ^BOOL(UIView *v) {
+        return SGClassNamed(v.class, @"NoIntrinsicContentSizeButton");
+    });
+}
+
+static UIContextMenuConfiguration *menuAt(UIView *button, CGPoint point) {
+    for (id interaction in button.interactions) {
+        if (![interaction isKindOfClass:UIContextMenuInteraction.class]) continue;
+        UIContextMenuInteraction *menu = interaction;
+        UIContextMenuConfiguration *config = [menu.delegate contextMenuInteraction:menu configurationForMenuAtLocation:point];
+        if (config) return config;
+    }
+    return nil;
+}
+
+static UIAccessibilityCustomAction *choice(UIView *button, NSString *name) {
+    [button layoutIfNeeded];
+    for (UIAccessibilityCustomAction *action in button.accessibilityCustomActions) if ([action.name isEqual:name]) return action;
+    return nil;
+}
+
+static void perform(UIView *button, NSString *name) {
+    UIAccessibilityCustomAction *action = choice(button, name);
+    if (!action || !action.actionHandler(action)) HARNESS_FAIL(@"%@ unavailable on %@: %@, hidden %@", name,
+        ((UILabel *)[button viewWithTag:2]).text, [button.accessibilityCustomActions valueForKey:@"name"], SGRHomeHiddenShelves());
+}
+
+static void checkShortcuts(_TtC19Home_FunkisPageImpl20FunkisViewController *home, UIControl *music, UIControl *following) {
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    BOOL top = SGRHomeLook() && SGEnabled(SGRKeyHomeTopPicks);
+    BOOL aside = top && !SGHidden(SGRKeyHomeTopPicksHeading);
+    NSString *use = @"Use for Top Picks", *reset = @"Reset to First shelf", *hide = @"Hide shelf", *restore = @"Restore hidden shelves";
+    NSString *group = @"More like …";
+    [prefs removeObjectForKey:SGRKeyHomeTopPicksFrom];
+    [prefs removeObjectForKey:SGRHomeShelfHideKey(@"First")];
+    [prefs removeObjectForKey:SGRHomeShelfHideKey(group)];
+    SGPrefsChanged();
+    selectChip(following, NO);
+    feed = @[@[@"shortcuts"], @[@"shelf", @[@"", @"First"]], @[@"shelf", @[@"More like", @"Artist"]]];
+    UICollectionViewLayout *layout = [[UICollectionViewCompositionalLayout alloc]
+        initWithSectionProvider:^NSCollectionLayoutSection *(NSInteger section, id<NSCollectionLayoutEnvironment> env) {
+            NSCollectionLayoutSize *size = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1]
+                heightDimension:[NSCollectionLayoutDimension estimatedDimension:84]];
+            return [NSCollectionLayoutSection sectionWithGroup:[NSCollectionLayoutGroup verticalGroupWithLayoutSize:size
+                subitems:@[[NSCollectionLayoutItem itemWithLayoutSize:size]]]];
+        }];
+    UICollectionView *list = addFeed(home, layout);
+    list.traitOverrides.displayScale = 2;
+    list.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryAccessibilityLarge;
+    list.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
+    [list registerClass:_TtC12Element_List18CollectionViewCell.class forCellWithReuseIdentifier:@"shelf"];
+    __block BOOL opened = NO;
+    UICollectionViewDiffableDataSource *source = [[UICollectionViewDiffableDataSource alloc] initWithCollectionView:list
+        cellProvider:^UICollectionViewCell *(UICollectionView *collection, NSIndexPath *path, id item) {
+            UICollectionViewCell *cell = [collection dequeueReusableCellWithReuseIdentifier:@"shelf" forIndexPath:path];
+            [cell.contentView.subviews.firstObject removeFromSuperview];
+            UIView *element = [[FixtureHome_EvoPageImpl13HomeStructure alloc] initWithFrame:CGRectMake(0, 0, 320, 84)];
+            [cell.contentView addSubview:element];
+            Class cls = path.section ? _TtC16Home_CarouselKit29TouchCancellingCollectionView.class : UICollectionView.class;
+            UICollectionView *shelf = [[cls alloc] initWithFrame:element.bounds collectionViewLayout:[UICollectionViewFlowLayout new]];
+            [element addSubview:shelf];
+            if (!path.section) return cell;
+            UIView *heading = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 64)];
+            heading.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
+            heading.accessibilityIdentifier = @"Components.UI.SectionHeadingHome";
+            [shelf addSubview:heading];
+            UIButton *button = [[_TtCOOOE11Home_ECMKitO19LegacyUI_ECMCoreKit10Components18SectionHeadingHome2UI7Private28NoIntrinsicContentSizeButton alloc] initWithFrame:heading.bounds];
+            [heading addSubview:button];
+            for (NSInteger i = 0; i < 2; i++) {
+                UILabel *line = [[UILabel alloc] initWithFrame:CGRectMake(50, i ? 20 : 0, 270, i ? 36 : 18)];
+                line.accessibilityIdentifier = @"Encore.Label-internal";
+                line.font = [UIFont systemFontOfSize:i ? 22 : 12];
+                line.text = feed[path.section][1][i];
+                line.tag = i + 1;
+                [button addSubview:line];
+            }
+            if (path.section == 2) {
+                UIButton *info = [[UIButton alloc] initWithFrame:CGRectMake(0, 20, 44, 44)];
+                info.accessibilityIdentifier = @"Encore.Button.Tertiary";
+                [heading addSubview:info];
+                UIControl *all = [[UIControl alloc] initWithFrame:info.frame];
+                all.accessibilityIdentifier = @"Components.UI.NavigationButtonHome";
+                all.accessibilityLabel = @"Show all";
+                [all addAction:[UIAction actionWithHandler:^(UIAction *a) { opened = YES; }] forControlEvents:UIControlEventPrimaryActionTriggered];
+                [heading addSubview:all];
+            }
+            return cell;
+        }];
+    void (^apply)(NSInteger) = ^(NSInteger start) {
+        NSDiffableDataSourceSnapshot *snapshot = [NSDiffableDataSourceSnapshot new];
+        for (NSInteger i = 0; i < (NSInteger)feed.count; i++) {
+            [snapshot appendSectionsWithIdentifiers:@[@(start+i)]];
+            [snapshot appendItemsWithIdentifiers:@[@(start+i)]];
+        }
+        __block BOOL applied = NO;
+        [source applySnapshot:snapshot animatingDifferences:NO completion:^{ applied = YES; }];
+        waitFor(@"shelf snapshot", ^BOOL{ [list layoutIfNeeded]; return applied && headingButton(list, 2) != nil; });
+    };
+    void (^expectTop)(NSInteger) = ^(NSInteger section) {
+        waitFor([NSString stringWithFormat:@"live Top Picks at %ld", (long)section], ^BOOL{
+            [list layoutIfNeeded];
+            for (NSInteger i = 1; i <= 2; i++) {
+                UIView *button = headingButton(list, i);
+                if (!button || SGRHomeInTopPicks(button) != (i == section)) return NO;
+                if (SGRHomeSectionCollapsed([list cellForItemAtIndexPath:slot(i)]) ||
+                    [layout layoutAttributesForItemAtIndexPath:slot(i)].size.height <= 0) return NO;
+                if ((button.superview.alpha == 0) != (aside && i == section)) return NO;
+            }
+            if (section && !SGHidden(SGRKeyHomeHideShortcuts)) {
+                CGRect grid = [layout layoutAttributesForItemAtIndexPath:slot(0)].frame;
+                CGRect large = [layout layoutAttributesForItemAtIndexPath:slot(section)].frame;
+                if (CGRectGetMaxY(large) > CGRectGetMinY(grid)) return NO;
+            }
+            return YES;
+        });
+    };
+    apply(0);
+    [home viewDidLayoutSubviews];
+    expectTop(top ? 1 : 0);
+    HARNESS_CHECK(([layout layoutAttributesForItemAtIndexPath:slot(0)].size.height == 0) == SGHidden(SGRKeyHomeHideShortcuts));
+    UIView *button = headingButton(list, 2);
+    CGPoint titlePoint = CGPointMake(180, 32);
+    if (!SGRHomeLook()) {
+        HARNESS_CHECK(!menuAt(button, titlePoint) && !choice(button, use) && !choice(button, reset));
+        return;
+    }
+    UIView *info = SGFirstView(button.superview, ^BOOL(UIView *v) { return [v.accessibilityIdentifier isEqual:@"Encore.Button.Tertiary"]; });
+    HARNESS_CHECK(info && !menuAt(button, [info convertPoint:CGPointMake(22, 22) toView:button]));
+    UIContextMenuConfiguration *config = menuAt(button, titlePoint);
+    HARNESS_CHECK(config);
+    UIContextMenuActionProvider provider = [config valueForKey:@"actionProvider"];
+    NSArray *titles = [provider(@[]).children valueForKey:@"title"];
+    HARNESS_CHECK(([titles isEqual:top ? @[use, hide] : @[hide]]));
+    HARNESS_CHECK([[button.accessibilityCustomActions valueForKey:@"name"] isEqual:[@[@"Show all"] arrayByAddingObjectsFromArray:titles]]);
+    perform(button, @"Show all");
+    HARNESS_CHECK(opened);
+    UIAccessibilityCustomAction *stale = choice(button, hide);
+    CGPoint offset = list.contentOffset;
+    list.contentOffset = CGPointMake(0, CGRectGetMaxY([layout layoutAttributesForItemAtIndexPath:slot(2)].frame));
+    HARNESS_CHECK(!stale.actionHandler(stale));
+    list.contentOffset = offset;
+    UILabel *over = (id)[button viewWithTag:1];
+    over.text = @"For fans of";
+    HARNESS_CHECK(!stale.actionHandler(stale) && !provider(@[]));
+    over.hidden = YES;
+    HARNESS_CHECK([SGRHomeShelfIdentity(button.superview.superview) isEqual:@"Artist"]);
+    over.hidden = NO;
+    over.text = @"More like";
+    button.superview.accessibilityElementsHidden = YES;
+    HARNESS_CHECK(!menuAt(button, titlePoint) && !stale.actionHandler(stale));
+    button.superview.accessibilityElementsHidden = NO;
+    button.superview.alpha = 0;
+    HARNESS_CHECK(!SGRHomeShelfIdentity(button.superview.superview) && !stale.actionHandler(stale));
+    button.superview.alpha = 1;
+    button.superview.hidden = YES;
+    HARNESS_CHECK(!stale.actionHandler(stale));
+    button.superview.hidden = NO;
+    [button setNeedsLayout];
+    selectChip(music, YES);
+    selectChip(following, YES);
+    [home viewDidLayoutSubviews];
+    HARNESS_CHECK(!menuAt(button, titlePoint) && !stale.actionHandler(stale));
+    selectChip(following, NO);
+    [home viewDidLayoutSubviews];
+    if (top) {
+        perform(button, use);
+        expectTop(2);
+        HARNESS_CHECK([settingsRow(nil).value() isEqual:group] && [[prefs stringForKey:SGRKeyHomeTopPicksFrom] isEqual:group]);
+        HARNESS_CHECK([settingsRow(nil).menu containsObject:group] && [prefs dictionaryForKey:SGRKeyHomeShelvesSeen][group]);
+        if (aside) HARNESS_CHECK(!menuAt(headingButton(list, 2), titlePoint));
+        else HARNESS_CHECK(!choice(headingButton(list, 2), use) && choice(headingButton(list, 2), reset));
+        perform(headingButton(list, 1), reset);
+        expectTop(1);
+        HARNESS_CHECK([settingsRow(nil).value() isEqual:@"First shelf"] && ![prefs objectForKey:SGRKeyHomeTopPicksFrom]);
+        perform(headingButton(list, 2), use);
+        expectTop(2);
+        feed = @[@[@"shortcuts"], @[@"shelf", @[@"", @"First"]], @[@"shelf", @[@"", @"Today"]]];
+        apply(10);
+        expectTop(0);
+        HARNESS_CHECK(!stale.actionHandler(stale));
+        perform(headingButton(list, 2), reset);
+        expectTop(1);
+    }
+    if (!aside) {
+        perform(headingButton(list, 2), hide);
+        waitFor(@"live hide", ^BOOL{ [list layoutIfNeeded]; return [layout layoutAttributesForItemAtIndexPath:slot(2)].size.height == 0; });
+        NSString *name = top ? @"Today" : group;
+        SGModRow *row = settingsRow(name);
+        HARNESS_CHECK(row.inverted && [prefs boolForKey:row.key]);
+        perform(headingButton(list, 1), restore);
+        expectTop(top ? 1 : 0);
+        HARNESS_CHECK(![prefs boolForKey:row.key]);
+        perform(headingButton(list, 2), hide);
+        perform(headingButton(list, 1), hide);
+        waitFor(@"last shelf hidden", ^BOOL{
+            [list layoutIfNeeded];
+            return [layout layoutAttributesForItemAtIndexPath:slot(1)].size.height == 0 &&
+                [layout layoutAttributesForItemAtIndexPath:slot(2)].size.height == 0;
+        });
+        SGModRow *bulk = settingsRow(restore);
+        HARNESS_CHECK(bulk.visible());
+        bulk.action();
+        expectTop(top ? 1 : 0);
+        HARNESS_CHECK(!bulk.visible() && ![prefs boolForKey:row.key]);
+        settingsRow(@"First").storeSwitch(NO);
+        waitFor(@"Settings hide", ^BOOL{ [list layoutIfNeeded]; return [layout layoutAttributesForItemAtIndexPath:slot(1)].size.height == 0; });
+        settingsRow(@"First").storeSwitch(YES);
+        waitFor(@"Settings restore", ^BOOL{
+            [list layoutIfNeeded];
+            return [layout layoutAttributesForItemAtIndexPath:slot(1)].size.height > 0 && choice(headingButton(list, 1), hide) != nil;
+        });
+        expectTop(top ? 1 : 0);
+    }
+    if (aside && !SGHidden(SGRKeyHomeHideShortcuts)) {
+        NSMutableArray *longFeed = [feed mutableCopy];
+        for (NSInteger i = 3; i < 24; i++)
+            [longFeed addObject:@[@"shelf", @[@"", [NSString stringWithFormat:@"Shelf %ld", (long)i]]]];
+        feed = longFeed;
+        apply(20);
+        expectTop(1);
+        perform(headingButton(list, 2), use);
+        expectTop(2);
+        [list scrollToItemAtIndexPath:slot(13) atScrollPosition:UICollectionViewScrollPositionCenteredVertically animated:NO];
+        waitFor(@"offscreen first shelf", ^BOOL{
+            [list layoutIfNeeded];
+            return ![list.indexPathsForVisibleItems containsObject:slot(1)] && choice(headingButton(list, 13), reset) != nil;
+        });
+        void (^expectOffscreen)(NSInteger, BOOL, NSString *) = ^(NSInteger first, BOOL hidden, NSString *event) {
+            waitFor(event, ^BOOL{
+                [list layoutIfNeeded];
+                CGRect grid = [layout layoutAttributesForItemAtIndexPath:slot(0)].frame;
+                CGRect topFrame = [layout layoutAttributesForItemAtIndexPath:slot(first)].frame;
+                CGRect unrelated = [layout layoutAttributesForItemAtIndexPath:slot(14)].frame;
+                if (topFrame.size.height <= 0 || CGRectGetMaxY(topFrame) > CGRectGetMinY(grid) ||
+                    (unrelated.size.height == 0) != hidden) return NO;
+                if (![list.indexPathsForVisibleItems containsObject:slot(13)] || [list.indexPathsForVisibleItems containsObject:slot(first)]) return NO;
+                for (NSIndexPath *path in list.indexPathsForVisibleItems) {
+                    UIView *visible = headingButton(list, path.section);
+                    if (!visible || SGRHomeInTopPicks(visible) || visible.superview.alpha != 1 ||
+                        [layout layoutAttributesForItemAtIndexPath:path].size.height != 84) return NO;
+                }
+                return YES;
+            });
+        };
+        perform(headingButton(list, 13), reset);
+        expectOffscreen(1, NO, @"reset from deep in the feed");
+        perform(headingButton(list, 14), hide);
+        expectOffscreen(1, YES, @"unrelated hide preserves offscreen first shelf");
+        perform(headingButton(list, 13), restore);
+        expectOffscreen(1, NO, @"unrelated restore preserves offscreen first shelf");
+        settingsRow(@"First").storeSwitch(NO);
+        expectOffscreen(2, NO, @"first eligible shelf advances when hidden");
+        settingsRow(@"First").storeSwitch(YES);
+        expectOffscreen(1, NO, @"restored first shelf wins without scrolling");
+        puts("PASS offscreen first shelf after reset, hide and restore");
+    }
+    puts("PASS shelf shortcuts");
+}

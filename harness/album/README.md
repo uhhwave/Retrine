@@ -188,6 +188,18 @@ which the AMOLED rule paints black. The scanned sleeve checks the
 pale border and reflected square edge, including the actual layer composition: adjacent-row mean absolute linear
 sRGB luminance difference must not exceed 0.02 within 24pt of the edge. The layer composition also checks
 24pt above the scanned sleeve's stripe at 94% through the square's extension; the drawing must be opaque.
+`dissolve` (once with the setting off, once on) draws flat bright, dark, neutral and vibrant covers dissolving into
+the page at 2x, field and hero together, and reads every channel down the rows (`dissolve-profile.h`): one way only
+(back by 1.5 levels at most), no row step over an eighth of the change (or 3 levels), no seam where the hero meets the
+field, and, for a channel that changes by 96 levels or more (`kDissolveCreaseLevels`; smaller changes are too few 8-bit
+levels to tell a bend from rounding), no crease -- the slope, over a tenth of the change's span, turns nowhere (the
+dissolve's start and the hero's foot included) by more than half its steepest, which a straight ramp does at both ends.
+Off, every cover has such a channel; on, the light sleeve does. Off, the page gets a colour far from the cover and the
+title's top row shows at most 18% of the cover. `tall-page`'s live pages and the tall still check the artwork's own
+alpha the same way at 1x. `pulled` (on) pulls the light sleeve's square hero, its title scrim on, 160pt and 300pt down,
+the foot inside the field's fade to black (checked darker than at rest), then lets go: the page's rows just above and
+just below the foot at most 2 levels apart, the title's area at most 10% over L 0.58, and once let go every row within
+a level of the page before the pull.
 `rebuilt` hands the hero a replacement artwork view and requires the retired one's later pictures ignored, then rebuilds
 a header under the page's own header pass: the cover element gone for one pass, then back with the replacement still
 under the lookup's 80pt. A picture landing in the retired view after either pass is ignored, and the replacement's is

@@ -1201,7 +1201,8 @@ static void productChecks(UIWindow *window, UIView *footer, FixtureService *serv
     port = AVAudioSessionPortBuiltInSpeaker;
     outputUID = @"phone";
     changed(AVAudioSessionRouteChangeNotification);
-    HARNESS_CHECK([button.symbol isEqual:@"airplayaudio"]);
+    HARNESS_CHECK([button.symbol isEqual:UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? @"ipad" : @"iphone"]);
+    HARNESS_CHECK(!SGRPlayerLocalProductSymbol());
     [footer removeFromSuperview];
     service.remote = NO;
     port = AVAudioSessionPortBluetoothA2DP;
@@ -1362,6 +1363,13 @@ static void runChecks(UIWindow *window) {
         sg_litDevice = YES;
         SGRPlayerRefreshConnect();
         HARNESS_CHECK([glyph.symbol isEqual:@"tv"] && glyph.image.renderingMode == UIImageRenderingModeAlwaysOriginal);
+        sg_deviceSymbols = NO;
+        SGRPlayerRefreshConnect();
+        HARNESS_CHECK([glyph.symbol isEqual:@"airplayaudio"] && glyph.image.renderingMode == UIImageRenderingModeAlwaysOriginal);
+        checkGeometry();
+        sg_deviceSymbols = YES;
+        SGRPlayerRefreshConnect();
+        HARNESS_CHECK([glyph.symbol isEqual:@"tv"]);
         dispatch_group_t posted = dispatch_group_create();
         dispatch_semaphore_t entered = dispatch_semaphore_create(0), release = dispatch_semaphore_create(0);
         _TtC22Connect_AggregatorImpl24ConnectAggregatorService *older = [_TtC22Connect_AggregatorImpl24ConnectAggregatorService new];
@@ -1401,7 +1409,14 @@ static void runChecks(UIWindow *window) {
         port = AVAudioSessionPortBuiltInSpeaker;
         [window addSubview:routeHost];
         drain();
+        NSString *localGlyph = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? @"ipad" : @"iphone";
+        HARNESS_CHECK([glyph.symbol isEqual:localGlyph] && glyph.image);
+        sg_deviceSymbols = NO;
+        SGRPlayerRefreshConnect();
         HARNESS_CHECK([glyph.symbol isEqual:@"airplayaudio"] && glyph.image);
+        sg_deviceSymbols = YES;
+        SGRPlayerRefreshConnect();
+        HARNESS_CHECK([glyph.symbol isEqual:localGlyph] && !SGRPlayerLocalProductSymbol());
         checkGeometry();
         port = AVAudioSessionPortHeadphones;
         changed(UIApplicationDidBecomeActiveNotification);
@@ -1567,10 +1582,16 @@ static void runChecks(UIWindow *window) {
     port = nil;
     outputUID = nil;
     self.window = [[UIWindow alloc] initWithFrame:CGRectMake(0,0,200,200)];
+    self.window.traitOverrides.displayScale = 2;
     self.window.rootViewController = [UIViewController new];
     [self.window makeKeyAndVisible];
-    [NSTimer scheduledTimerWithTimeInterval:0 repeats:NO block:^(NSTimer *timer) { runChecks(self.window); }];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(startChecks:)
+                                              name:UIApplicationDidBecomeActiveNotification object:nil];
     return YES;
+}
+- (void)startChecks:(NSNotification *)note {
+    [NSNotificationCenter.defaultCenter removeObserver:self name:note.name object:nil];
+    [NSTimer scheduledTimerWithTimeInterval:0 repeats:NO block:^(NSTimer *timer) { runChecks(self.window); }];
 }
 @end
 int main(int argc, char **argv) {

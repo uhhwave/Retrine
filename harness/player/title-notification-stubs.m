@@ -8,6 +8,8 @@
 #import "Redesigned/Player/Player.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
 #import "Shared/Fonts/Fonts.h"
+#import "Shared/Lyrics/Lyrics.h"
+#include "awake.inc"
 
 @implementation SPTPlayerTrack
 @end
@@ -28,9 +30,16 @@ void SGTitleHarnessState(id uri, NSString *title, NSString *artist, BOOL paused)
     [state setValue:track forKey:@"track"];
     [state setValue:@(paused) forKey:@"isPaused"];
     [state setValue:@(!paused) forKey:@"isPlaying"];
+    [state setValue:@180 forKey:@"duration"];
+    [state setValue:@30 forKey:@"positionAsOfTimestamp"];
+    [state setValue:@30 forKey:@"position"];
+    [state setValue:@2 forKey:@"playbackSpeed"];
     for (id<SGPlayerStateObserver> observer in observers.allObjects) [observer playerStateDidChange:state];
 }
-void SGTitleHarnessClearState(void) { state = nil; }
+void SGTitleHarnessClearState(void) {
+    state = nil;
+    for (id<SGPlayerStateObserver> observer in observers.allObjects) [observer playerStateDidChange:nil];
+}
 SPTPlayerState *SGPlayerState(void) { return state; }
 void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) {
     if (!observers) observers = [NSHashTable weakObjectsHashTable];
@@ -72,11 +81,13 @@ BOOL SGEnabled(NSString *key) {
     return [key isEqualToString:SGRKeyLyricsAutoHide];
 }
 SGRLyricsHide SGRLyricsHideMode(void) { return SGRLyricsHideAll; }
-BOOL SGTitleHarnessMissingLines;
-BOOL SGRPlayerLyricsAvailable(void) { return !SGTitleHarnessMissingLines; }
+BOOL SGTitleHarnessMissingLines, SGTitleHarnessLoading, SGTitleHarnessLyricsClosed;
+BOOL SGRPlayerLyricsAvailable(void) { return !SGTitleHarnessMissingLines && !SGTitleHarnessLoading; }
 BOOL SGRPlayerLyricsNone(void) { return SGTitleHarnessMissingLines; }
+NSString *SGKaraokePlayingTrack(void) { return SGURIString(state.track.URI); }
+NSArray *SGKaraokeLinesForTrack(NSString *trackID) { return trackID && SGRPlayerLyricsAvailable() ? @[(id)@"Verse"] : nil; }
 // The lyrics turned sideways: with them closed the screen is the player's, laid out without lines.
-BOOL SGRPlayerLyricsOpen(void) { return YES; }
+BOOL SGRPlayerLyricsOpen(void) { return !SGTitleHarnessLyricsClosed; }
 BOOL SGRPlayerPageOpen(void) { return SGRPlayerLyricsOpen(); }
 void SGRBackdropInkObserve(UIView *view, void (^changed)(void)) {}
 UIColor *SGRInkFor(UIView *view, CGFloat alpha, CGFloat lightAlpha, BOOL *plusL) {
@@ -84,7 +95,7 @@ UIColor *SGRInkFor(UIView *view, CGFloat alpha, CGFloat lightAlpha, BOOL *plusL)
     return [UIColor.whiteColor colorWithAlphaComponent:alpha];
 }
 BOOL SGFlag(NSString *key, BOOL fallback) {
-    if ([key isEqual:SGRKeyPlayerLandscape]) return [NSUserDefaults.standardUserDefaults boolForKey:key];
+    if ([key hasPrefix:SGRKeyPlayerLandscape]) return [NSUserDefaults.standardUserDefaults boolForKey:key];
     if ([key isEqual:SGRKeyPlayerCoverCD]) return YES;
     if ([key isEqual:SGKeyLyricsSimplifyTitles]) return simplify;
     if ([key isEqual:SGKeyLyricsTranslateTitles]) return translations;
@@ -95,9 +106,20 @@ void SGRPlayerPreparePortraitLyricsForReveal(void) {}
 NSNotificationName const SGRPlayerVisibilityDidChangeNotification = @"harness.visibility";
 NSString *const SGPlayerTransitionEndedNotification = @"harness.playerTransitionEnded";
 void SGRequireClasses(NSArray<NSString *> *names) {}
-id SGKaraokePlayer(void) { return nil; }
+double landscapeSeek = -1;
+@interface LandscapePlayer : NSObject
+@end
+@implementation LandscapePlayer
+- (id)pause:(id)options { return nil; }
+- (void)seekTo:(double)seconds { landscapeSeek = seconds; }
+@end
+id SGKaraokePlayer(void) { return [LandscapePlayer new]; }
 UIImage *SGTitleHarnessArtwork;
 NSString *SGTitleHarnessArtworkOwner;
+NSString *SGRTrackArtworkSource(SPTPlayerTrack *track, NSURL **url) {
+    NSString *uri = SGURIString(track.URI);
+    return [uri isEqual:@"spotify:track:no-source"] ? nil : uri;
+}
 UIImage *SGRNowPlayingArtwork(NSString **uri, NSString **identity) {
     if (uri) *uri = SGTitleHarnessArtwork ? (SGTitleHarnessArtworkOwner ?: SGURIString(state.track.URI)) : nil;
     return SGTitleHarnessArtwork;

@@ -63,25 +63,41 @@ static NSInteger secondsIn(id record) {
 // carries three digits (SGLyricsLRCStamp in LyricsSources.h). A line may be stamped more than once when
 // it is sung more than once, and the tags LRC opens with ([ar:…], [length:…]) are not timestamps, so
 // they fall out on their own.
-static NSArray<SGKaraokeLine *> *linesFromLRC(NSString *lrc) {
+static NSArray<SGKaraokeLine *> *linesFromLRC(NSString *lrc, BOOL strict) {
     NSRegularExpression *stamp = SGLyricsLRCStamp();
     NSMutableArray<NSDictionary *> *stamped = [NSMutableArray array];
-    for (NSString *row in [lrc componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+    BOOL hasText = NO;
+    NSArray<NSString *> *rows = [lrc componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet];
+    NSInteger offsetMs = SGLyricsLRCOffsetMs(rows);
+    for (NSString *raw in rows) {
+        NSString *row = [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
         NSArray<NSTextCheckingResult *> *found = [stamp matchesInString:row options:0 range:NSMakeRange(0, row.length)];
         // Only the stamps a line opens with are its own; one further in is part of the words.
         NSUInteger end = 0;
         NSMutableArray<NSNumber *> *at = [NSMutableArray array];
         for (NSTextCheckingResult *match in found) {
-            if (match.range.location != end) break;
+            if (!SGLyricsLRCContinuesPrefix(row, end, match)) break;
+            if (strict && [[row substringWithRange:[match rangeAtIndex:2]] integerValue] >= 60) return nil;
             end = NSMaxRange(match.range);
             if (stamped.count + at.count >= kMostTimedRows) return nil;
             [at addObject:@(SGLyricsLRCStampMs(row, match))];
         }
-        if (!at.count) continue;
-        NSString *text = [[row substringFromIndex:end] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if (!at.count) {
+            if (strict && row.length && [row rangeOfString:@"^\\[[a-zA-Z]+:[^\\]]*\\]$" options:NSRegularExpressionSearch].location == NSNotFound)
+                return nil;
+            continue;
+        }
+        NSString *text = [row substringFromIndex:end];
+        if (strict && [text containsString:@"<"]) {
+            text = [text stringByReplacingOccurrencesOfString:@"<[0-9]{1,3}:[0-5][0-9](?:[.:][0-9]{1,3})?>" withString:@""
+                options:NSRegularExpressionSearch range:NSMakeRange(0, text.length)];
+            if ([text rangeOfString:@"<(?:[0-9]+:|/?[a-zA-Z]+[ >])" options:NSRegularExpressionSearch].location != NSNotFound) return nil;
+        }
+        text = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        if (text.length) hasText = YES;
         for (NSNumber *ms in at) [stamped addObject:@{@"ms": ms, @"text": text}];
     }
-    if (!stamped.count) return nil;
+    if (!stamped.count || (strict && !hasText)) return nil;
     [stamped sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
         return [a[@"ms"] compare:b[@"ms"]];
     }];
@@ -89,7 +105,9 @@ static NSArray<SGKaraokeLine *> *linesFromLRC(NSString *lrc) {
     NSMutableArray<NSNumber *> *starts = [NSMutableArray array];
     NSMutableArray<NSString *> *texts = [NSMutableArray array];
     for (NSDictionary *row in stamped) {
-        [starts addObject:row[@"ms"]];
+        NSInteger start = MAX(0, [row[@"ms"] integerValue] - offsetMs);
+        if (start > SGKaraokeMaxTimeMs) return nil;
+        [starts addObject:@(start)];
         [texts addObject:row[@"text"]];
     }
     return SGKaraokeEstimatedLines(starts, texts);
@@ -103,7 +121,11 @@ static BOOL timesWords(NSDictionary *record) {
 }
 
 SGLyricsResult *SGLyricsLRCResult(NSString *lrc) {
-    return SGLyricsResultWithLines([lrc isKindOfClass:NSString.class] ? linesFromLRC(lrc) : nil, nil);
+    return SGLyricsResultWithLines([lrc isKindOfClass:NSString.class] ? linesFromLRC(lrc, NO) : nil, nil);
+}
+
+SGLyricsResult *SGLyricsStrictLRCResult(NSString *lrc) {
+    return SGLyricsResultWithLines(linesFromLRC(lrc, YES), nil);
 }
 
 SGLyricsResult *SGLyricsPlainResult(NSArray<NSString *> *rows) {
@@ -232,7 +254,9 @@ void SGLrcLibSearch(NSString *title, NSString *artist, NSInteger seconds, void (
         NSMutableDictionary *query = [NSMutableDictionary dictionary];
         if (title.length) query[@"track_name"] = title;
         if (artist.length) query[@"artist_name"] = artist;
-        getJSON(nil, SGLyricsURL(kSearch, query), NO, ^id(id reply) { return searchRecords(reply, seconds); }, done);
+        SGLyricsRequestContext *context = [SGLyricsRequestContext new];
+        context.userInitiated = YES;
+        getJSON(context, SGLyricsURL(kSearch, query), NO, ^id(id reply) { return searchRecords(reply, seconds); }, done);
     };
     if (NSThread.isMainThread) search();
     else dispatch_async(dispatch_get_main_queue(), search);
@@ -349,9 +373,13 @@ SGLyricsAsk SGLrcLibAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *r
     NSMutableDictionary<NSString *, NSString *> *exact = [search mutableCopy];
     exact[@"duration"] = @(query.seconds).stringValue;
     getJSON(query.requestContext, SGLyricsURL(kGet, exact), YES, ^id(id record) {
-        return resultFor([record isKindOfClass:NSDictionary.class] ? @[record] : @[], seconds);
+        if (![record isKindOfClass:NSDictionary.class]) return nil;
+        NSInteger duration = secondsIn(record);
+        if ((duration > 0 && labs(duration - seconds) > kLengthSlack) ||
+            (record[@"trackName"] && !SGLyricsSameTitle(title, record[@"trackName"]))) return nil;
+        return resultFor(@[record], seconds);
     }, ^(SGLyricsResult *result) {
-            if (!result) {
+            if (!result && !query.requestContext.failed && !query.requestContext.cancelled) {
                 bySearch();
                 return;
             }

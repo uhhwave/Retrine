@@ -15,6 +15,12 @@ static __weak UIView *sg_liveDisc;
 static BOOL sg_reduced, sg_stage, sg_coverHeld;
 static NSMutableSet *sg_claims;
 
+@interface MorphField : UIView @end
+@implementation MorphField
+- (UIColor *)fieldColor { return UIColor.blackColor; }
+@end
+static __weak MorphField *liveField;
+
 @interface SGRAnimatedCovers : NSObject @end
 @implementation SGRAnimatedCovers
 + (instancetype)shared {
@@ -51,7 +57,7 @@ CGRect SGRPlayerCoverFrameIn(UIView *host) {
 }
 void SGRPlayerSetCoverHidden(BOOL hidden) {
     sg_coverHeld = hidden;
-    sg_cover.alpha = hidden ? 0 : 1;
+    sg_cover.alpha = hidden || sg_stage ? 0 : 1;
     sg_liveDisc.alpha = hidden ? 0 : 1;
 }
 CGRect SGRPlayerCoverCDFrameIn(UIView *host, CFTimeInterval *phase) {
@@ -62,7 +68,7 @@ CGRect SGRPlayerCoverCDFrameIn(UIView *host, CFTimeInterval *phase) {
 CGFloat SGRPlayerCoverScale(void) { return 1; }
 BOOL SGRPlayerMotionShowing(void) { return NO; }
 BOOL SGRPlayerCoverHidden(void) { return sg_stage; }
-id SGRPlayerField(void) { return nil; }
+id SGRPlayerField(void) { return liveField; }
 BOOL SGRPlayerBackdropShowing(void) { return NO; }
 NSNotificationName const SGRNowPlayingArtworkDidChangeNotification = @"morph.artwork";
 UIImage *SGRNowPlayingArtwork(NSString **uri, NSString **identity) { return sg_art; }
@@ -72,9 +78,13 @@ BOOL SGRedesignedUI(void) { return YES; }
 BOOL SGRedesignAvailable(void) { return getenv("MORPH_LEGACY") == NULL; }
 UIVisualEffect *SGRGlassEffect(void) { return SGGlassEffect(); }
 static __weak UIView *sg_pane;
+UIView *SGRNowPlayingCardSource(UIView **glass) {
+    *glass = sg_pane;
+    return sg_card;
+}
 static BOOL inlineCard = YES, imageTab;
 UIView *SGRInlineGlassSource(CGFloat *shift) {
-    if (!inlineCard || !sg_pane.window) return nil;
+    if (SGRedesignAvailable() || !inlineCard || !sg_pane.window) return nil;
     if (shift) *shift = sg_card.transform.ty;
     return sg_pane;
 }

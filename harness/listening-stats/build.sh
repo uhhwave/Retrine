@@ -5,7 +5,7 @@ cd "$(dirname "$0")"
 OUT=${BUILD_DIR:-build}
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
-xcrun clang -fobjc-arc -O2 -Wall -Werror -I ../../tweak/Sources -framework Foundation \
+xcrun --sdk macosx clang -fobjc-arc -O2 -Wall -Werror -I ../../tweak/Sources -framework Foundation \
     main.m ../../tweak/Sources/Shared/ListeningStats/SGPlayLog.m ../../tweak/Sources/Shared/ListeningStats/SGTopCharts.m \
     ../../tweak/Sources/Shared/ListeningStats/SGRecap.m ../../tweak/Sources/Core/SGLocalize.m -o "$OUT/listening-stats"
 SRC=$(cd ../../tweak/Sources && pwd)

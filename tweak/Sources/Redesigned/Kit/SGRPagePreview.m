@@ -592,7 +592,8 @@ static UIView *centered(UIView *view, CGFloat width, CGFloat y, CGFloat share, C
     return view;
 }
 
-SGRPreviewHeader *SGRPreviewAddHeader(SGRPagePreview *card, NSUInteger cover, NSString *badgeSymbol, NSString *trailingSymbol) {
+SGRPreviewHeader *SGRPreviewAddHeader(SGRPagePreview *card, NSUInteger cover, NSString *badgeSymbol, NSString *leadingSymbol,
+                                      NSString *trailingSymbol) {
     SGRPreviewHeader *header = [SGRPreviewHeader new];
     header.fullCover = YES;
     UIImageView *artwork = SGRPreviewCover(cover);
@@ -609,7 +610,7 @@ SGRPreviewHeader *SGRPreviewAddHeader(SGRPagePreview *card, NSUInteger cover, NS
     UIView *controls = [SGRPreviewFixedRow new];
     controls.accessibilityIdentifier = @"retrine.preview.header.controls";
     for (UIView *view in @[shuffle, play, trailing]) [controls addSubview:view];
-    UIImageView *shuffleGlyph = SGRPreviewAddSymbol(shuffle, @"shuffle", SGRPrimary());
+    UIImageView *shuffleGlyph = SGRPreviewAddSymbol(shuffle, leadingSymbol, SGRPrimary());
     UIImageView *trailingGlyph = SGRPreviewAddSymbol(trailing, trailingSymbol, SGRPrimary());
     UIImageView *playGlyph = SGRPreviewAddSymbol(play, @"play.fill", UIColor.blackColor);
     UIView *part = [card addPartWithLayout:^CGFloat(UIView *view, CGFloat width, CGFloat unit) {

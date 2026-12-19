@@ -34,10 +34,12 @@ static void check(UIView *host, Class cls, BOOL rtl, CGFloat x, CGFloat width, C
     [column removeFromSuperview];
 }
 
-@interface MarginApp : UIResponder <UIApplicationDelegate> @end
+@interface MarginApp : UIResponder <UIWindowSceneDelegate> @end
 @implementation MarginApp
-- (void)applicationDidBecomeActive:(UIApplication *)application {
-        UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 402, 800)];
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        UIWindow *window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+        window.frame = CGRectMake(0, 0, 402, 800);
         UIViewController *player = [_TtC19NowPlaying_ViewImpl24NowPlayingViewController new];
         player.view.frame = window.bounds;
         [window addSubview:player.view];
@@ -55,11 +57,12 @@ static void check(UIView *host, Class cls, BOOL rtl, CGFloat x, CGFloat width, C
         }
         puts("Player lyric preview margin: passed");
         exit(0);
+    }];
 }
 @end
 
 int main(int argc, char **argv) {
     @autoreleasepool {
-        return UIApplicationMain(argc, argv, nil, NSStringFromClass(MarginApp.class));
+        return UIApplicationMain(argc, argv, nil, nil);
     }
 }

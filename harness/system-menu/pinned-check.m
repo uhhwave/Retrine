@@ -77,6 +77,7 @@ static NSArray<NSString *> *sheetRows(UIViewController *sheet) {
 }
 
 static void runCheck(UIWindow *window) {
+    window.traitOverrides.displayScale = 3;
     sg_root = window.rootViewController;
     UIView *page = [[UIView alloc] initWithFrame:window.bounds];
     [window.rootViewController.view addSubview:page];
@@ -104,6 +105,27 @@ static void runCheck(UIWindow *window) {
     [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerVisibilityDidChangeNotification object:nil];
     HARNESS_CHECK(reads == before + 1 && [[state valueForKey:@"downloadTimer"] isValid]);
     [state removeFromSuperview];
+
+    __block UIView *anchor;
+    for (NSNumber *rtl in @[@YES, @NO]) {
+        page.semanticContentAttribute = rtl.boolValue ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
+        SGRPinnedMore(page, &key, spotify);
+        SGRPinnedShare(page, @"Share", ^(UIView *sender) { anchor = sender; });
+        [page layoutIfNeeded];
+        CGPoint center = CGPointMake(more.center.x + (rtl.boolValue ? 44 : -44), more.center.y);
+        UIControl *share = (id)[page hitTest:center withEvent:nil];
+        HARNESS_CHECK([share.accessibilityLabel isEqual:@"Share"] && [page hitTest:more.center withEvent:nil] == more);
+        UIView *glass = share.subviews.firstObject;
+        HARNESS_CHECK(CGRectEqualToRect([glass convertRect:glass.bounds toView:page], CGRectUnion(share.frame, more.frame)));
+        anchor = nil;
+        if (rtl.boolValue) HARNESS_CHECK([share accessibilityActivate]);
+        else [share sendActionsForControlEvents:UIControlEventTouchUpInside];
+        HARNESS_CHECK(anchor == share && !SGRPinnedMoreRecentButton() && !SGRPinnedMoreRecentPage());
+        SGRPinnedShare(page, @"Share", nil);
+        [page layoutIfNeeded];
+        HARNESS_CHECK(share.hidden && !more.subviews.firstObject.hidden && more.subviews.firstObject.bounds.size.width == 44);
+    }
+    NSLog(@"[harness] PASS paired Share hit, anchor, independent menu claim and unpair in both directions");
 
     // A finger pressed on the ⋯, dragged off it and lifted: UIKit sends the touch down, then a touch up outside.
     [more sendActionsForControlEvents:UIControlEventTouchDown];

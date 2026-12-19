@@ -14,10 +14,8 @@ static void publish(UIColor *next) {
 }
 
 static void refresh(void) {
-    NSString *owner = nil, *identity = nil;
-    UIImage *image = SGRNowPlayingArtwork(&owner, &identity);
-    if (![owner isEqual:SGURIString(SGPlayerState().track.URI)]) image = nil;
-    if (!image) identity = nil;
+    NSString *identity = nil;
+    UIImage *image = SGRCurrentTrackArtwork(&identity);
     if (sampledImage == image && (picture == identity || [picture isEqual:identity])) return;
     sampledImage = image;
     picture = identity;

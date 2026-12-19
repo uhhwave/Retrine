@@ -62,11 +62,13 @@ static NSArray *songs(NSData *data) {
     return items.count <= 100 ? items : nil;
 }
 
-static SGLyricsResult *sheet(NSDictionary *song) {
+static SGLyricsResult *sheet(NSDictionary *song, BOOL *binary) {
     NSData *data = [[NSData alloc] initWithBase64EncodedString:field(song, @"lyricsData") ?: @"" options:0];
-    NSString *text = data.length <= 262144 ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
-    if (!text.length) return nil;
+    if (!data.length || data.length > 262144) return nil;
     NSString *type = field(song, @"lyricsType");
+    NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+    *binary = [type isEqual:@"2"] || !text || [text hasPrefix:@"MHDROBJT"];
+    if (*binary || !text.length) return nil;
     if ([type isEqual:@"1"]) return SGLyricsPlainTextResult(text, @"PetitLyrics");
     if (![type isEqual:@"3"]) return nil;
     NSDictionary *root = xml(data);
@@ -130,54 +132,81 @@ static void request(SGLyricsRequestContext *context, NSDictionary *parameters, i
     });
 }
 
-static void fetch(SGLyricsRequestContext *context, NSArray *candidates, NSUInteger index, void (^done)(SGLyricsResult *)) {
+static void fetch(SGLyricsRequestContext *context, NSArray *candidates, NSUInteger index, BOOL plain, void (^done)(SGLyricsResult *)) {
     if (index >= MIN(candidates.count, 3u)) {
         if (!context.failed && !context.emptyNameSearch) context.definiteMiss = YES;
         done(nil);
         return;
     }
-    NSDictionary *song = candidates[index];
+    NSDictionary *candidate = candidates[index];
+    NSDictionary *song = candidate[@"song"];
     NSString *identifier = field(song, @"lyricsId");
     // Type 2 is a binary MHDROBJT sheet, not LRC. Like Eevee, request its
     // plain representation rather than inventing clocks or treating binary as text.
-    NSString *type = field(song, @"availableLyricsType");
-    request(context, @{@"key_lyricsId": identifier, @"lyricsType": [type isEqual:@"2"] ? @"1" : type},
+    BOOL wsy = !plain && [field(song, @"availableLyricsType") isEqual:@"3"];
+    __block BOOL binary = NO;
+    request(context, @{@"key_lyricsId": identifier, @"lyricsType": wsy ? @"3" : @"1"},
         ^id(NSArray *items) {
             for (NSDictionary *item in items) {
                 if (![field(item, @"lyricsId") isEqual:identifier]) continue;
-                SGLyricsResult *result = sheet(item);
+                SGLyricsResult *result = sheet(item, &binary);
+                result.doubtful = ![candidate[@"rank"] integerValue];
+                if (wsy && binary) return nil;
                 if (field(item, @"lyricsData").length && !result) [context noteFailure:YES];
                 return result;
             }
             return nil;
         }, ^(SGLyricsResult *result) {
             if (result || context.failed) done(result);
-            else fetch(context, candidates, index + 1, done);
+            else if (wsy && binary) fetch(context, candidates, index, YES, done);
+            else fetch(context, candidates, index + 1, NO, done);
+        });
+}
+
+static void search(SGLyricsQuery *query, BOOL byArtist, void (^done)(SGLyricsResult *)) {
+    NSString *lead = SGLyricsLeadArtist(query.artist);
+    NSMutableDictionary *parameters = [@{@"key_title": query.title, @"max_count": @"30"} mutableCopy];
+    if (byArtist) parameters[@"key_artist"] = lead;
+    request(query.requestContext, parameters,
+        ^id(NSArray *items) {
+            if (!items.count && byArtist && query.seconds > 0 && [lead canBeConvertedToEncoding:NSASCIIStringEncoding]) return nil;
+            if (!items.count) query.requestContext.emptyNameSearch = SGPetitLyricsAsk;
+            NSMutableArray *matches = [NSMutableArray array];
+            NSMutableArray *otherScript = [NSMutableArray array];
+            NSMutableSet *otherCredits = [NSMutableSet set];
+            const double lengthSlackSeconds = 8;
+            for (NSDictionary *song in items) {
+                NSString *title = field(song, @"title"), *credit = field(song, @"artist") ?: @"";
+                NSInteger rank = SGLyricsSongRank(query.title, query.artist, title, @[credit]);
+                double duration = 0;
+                NSString *length = field(song, @"duration");
+                if (length.length && !SGLyricsNumber(length, &duration)) continue;
+                BOOL timed = duration > 0 && query.seconds > 0;
+                double distance = timed ? fabs(duration / 1000 - query.seconds) : DBL_MAX;
+                if (timed && distance > lengthSlackSeconds) continue;
+                if (!SGLyricsDecimalID(field(song, @"lyricsId"))) continue;
+                if (![@[@"1", @"2", @"3"] containsObject:field(song, @"availableLyricsType") ?: @""]) continue;
+                if (!rank) {
+                    if (!timed || !SGLyricsOtherScriptCredit(credit, lead) || !SGLyricsSameTitle(title, query.title)) continue;
+                    [otherCredits addObject:SGLyricsMatchKey(credit)];
+                }
+                [(rank ? matches : otherScript) addObject:@{@"song": song, @"rank": @(rank), @"distance": @(distance)}];
+            }
+            // A transliterated lead is only a fallback, never a tie-break between covers.
+            if (!matches.count && otherCredits.count == 1) matches = otherScript;
+            [matches sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+                NSComparisonResult rank = [b[@"rank"] compare:a[@"rank"]];
+                return rank == NSOrderedSame ? [a[@"distance"] compare:b[@"distance"]] : rank;
+            }];
+            return matches;
+        }, ^(NSArray *candidates) {
+            if (!candidates && !query.requestContext.failed) search(query, NO, done);
+            else fetch(query.requestContext, candidates, 0, NO, done);
         });
 }
 
 SGLyricsAsk SGPetitLyricsAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *)) {
     if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(), ^{ SGPetitLyricsAsk(query, done); }); return; }
     if (!query.title.length || !query.artist.length) { done(nil); return; }
-    request(query.requestContext, @{@"key_title": query.title, @"key_artist": SGLyricsLeadArtist(query.artist), @"max_count": @"30"},
-        ^id(NSArray *items) {
-            if (!items.count) query.requestContext.emptyNameSearch = SGPetitLyricsAsk;
-            NSMutableArray *matches = [NSMutableArray array];
-            for (NSDictionary *song in items) {
-                NSInteger rank = SGLyricsSongRank(query.title, query.artist, field(song, @"title"), @[field(song, @"artist") ?: @""]);
-                double duration = 0;
-                NSString *length = field(song, @"duration");
-                if (length.length && !SGLyricsNumber(length, &duration)) continue;
-                if (!rank || (duration > 0 && query.seconds > 0 && fabs(duration / 1000 - query.seconds) > 4)) continue;
-                if (!SGLyricsDecimalID(field(song, @"lyricsId"))) continue;
-                if (![@[@"1", @"2", @"3"] containsObject:field(song, @"availableLyricsType") ?: @""]) continue;
-                [matches addObject:@{@"song": song, @"rank": @(rank),
-                    @"distance": @(duration > 0 && query.seconds > 0 ? fabs(duration / 1000 - query.seconds) : DBL_MAX)}];
-            }
-            [matches sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-                NSComparisonResult rank = [b[@"rank"] compare:a[@"rank"]];
-                return rank == NSOrderedSame ? [a[@"distance"] compare:b[@"distance"]] : rank;
-            }];
-            return [matches valueForKey:@"song"];
-        }, ^(NSArray *candidates) { fetch(query.requestContext, candidates, 0, done); });
+    search(query, YES, done);
 };

@@ -1,5 +1,6 @@
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
+#import "Shared/AlbumSearch/AlbumSearchRow.inc"
 #import "Album.h"
 
 UIViewController *SGAlbumSettingsPage(void) {
@@ -7,6 +8,7 @@ UIViewController *SGAlbumSettingsPage(void) {
         SGSection(SGL(@"settings.album.header", @"Header"), @[
             SGOptionRow(SGL(@"settings.album.artwork_background.title", @"Artwork background"), nil, SGKeyAlbumBackdrop),
         ]),
+        SGSection(SGL(@"settings.album.tracks.header", @"Tracks"), @[SGAlbumSearchRow()]),
         SGSection(SGL(@"settings.album.hide_in_header.header", @"Hide in the header"), @[
             SGHideRow(SGL(@"settings.album.hide.explore.title", @"Explore (video deck)"), nil, SGHideAlbumExplore),
             SGHideRow(SGL(@"settings.album.hide.add_to_library.title", @"Add to library"), nil, SGHideAlbumAddTo),

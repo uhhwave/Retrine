@@ -1,4 +1,5 @@
 #import "OfflineFlags.h"
+#import "OfflineBackup.h"
 #import "OfflineLimits.h"
 #import "DiagnosticTrace.h"
 #import <objc/runtime.h>
@@ -49,8 +50,10 @@ void SAPInstallOfflineFlags(void) {
     if(!SAPRuntimeProfileAdmitted())return;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        flags = @{@"offline": @"1", @"can-use-offline": @"1",
-                  @"max-offline-downloads-per-device": @(SAPMinimumTrackLimit).stringValue, @"max-offline-tracks": @(SAPMinimumTrackLimit).stringValue};
+        NSMutableDictionary *forced = [@{@"offline": @"1", @"can-use-offline": @"1",
+                  @"max-offline-downloads-per-device": @(SAPMinimumTrackLimit).stringValue, @"max-offline-tracks": @(SAPMinimumTrackLimit).stringValue} mutableCopy];
+        forced[@"offline-backup"] = SAPOfflineBackupValue();
+        flags = forced;
         NSMutableArray *list = [NSMutableArray array];
         // Product-state-specific selectors only; no NSObject/dictionary-wide hooks.
         Class cls = NSClassFromString(@"SPTCoreProductState");

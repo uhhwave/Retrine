@@ -9,6 +9,7 @@
 // strength; at 100% it stays the system's own tick.
 #import "Core/SGCore.h"
 #import "Haptics.h"
+#import "FeedbackPolicy.h"
 #import <objc/runtime.h>
 
 typedef struct {
@@ -54,17 +55,26 @@ static UIFeedbackGenerator *generatorFor(NSInteger style) {
     return generator;
 }
 
+static BOOL controlTap(SGFeedback feedback, Tap *tap) {
+    SGRHapticPolicy policy = SGRedesignedUI() ? SGRHapticPreference() : SGRHapticStandard;
+    SGRHapticTier requested = feedback == SGFeedbackAdd ? SGRHapticConfirmation : SGRHapticImpact;
+    SGRHapticTier tier = SGRResolveHaptic(policy, requested, SGEnabled(SGKeyControlHaptics));
+    if (tier == SGRHapticNone) return NO;
+    *tap = tapAtStrength(tier == SGRHapticSelection ? SGFeedbackDetent : feedback);
+    return YES;
+}
+
 void SGPlayFeedback(SGFeedback feedback) {
-    if (!SGEnabled(SGKeyControlHaptics)) return;
-    Tap tap = tapAtStrength(feedback);
+    Tap tap;
+    if (!controlTap(feedback, &tap)) return;
     UIFeedbackGenerator *generator = generatorFor(tap.style);
     if (tap.style == kSelection) [(UISelectionFeedbackGenerator *)generator selectionChanged];
     else [(UIImpactFeedbackGenerator *)generator impactOccurredWithIntensity:tap.intensity];
 }
 
 void SGPrepareFeedback(SGFeedback feedback) {
-    if (!SGEnabled(SGKeyControlHaptics)) return;
-    [generatorFor(tapAtStrength(feedback).style) prepare];
+    Tap tap;
+    if (controlTap(feedback, &tap)) [generatorFor(tap.style) prepare];
 }
 
 // The hardware buttons' sixteen steps, with hysteresis so resting a finger on a boundary does not chatter.

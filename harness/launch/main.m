@@ -1,6 +1,6 @@
 // What the mod adds to every remote-config flag Spotify reads as it starts: Flags.x hands each read to
 // SGForcedFlagValue, which asks every forcer and the All flags override. Run on the Mac (Mac Catalyst,
-// so the tweak's UIKit headers compile) over the flag table generated from the input IPA,
+// so the tweak's UIKit headers compile) over a bundled flag fixture,
 // with the forcers registered the way the tweak registers them: AdBlock.m's from its constructor, the
 // redesign's through SGRedesignForceFlags, and one standing in for LyricsSources.m's (a dispatch_once
 // and a nil, which is what it costs with the lyrics sources off).
@@ -98,6 +98,10 @@ static int checkLaunches(char *executable, char *option) {
 
 int main(int argc, char **argv) {
     @autoreleasepool {
+        if (argc == 2 && !strcmp(argv[1], "--check-empty")) {
+            SGFlagCatalog catalog = SGGetFlagCatalog();
+            return catalog.entries != NULL || catalog.count != 0;
+        }
         NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
         for (NSString *key in [store dictionaryRepresentation]) {
             if ([key hasPrefix:@"spotifyglass."]) [store removeObjectForKey:key];
@@ -131,8 +135,14 @@ int main(int argc, char **argv) {
         }, nil);
         SGRedesignForceFlags(@"harness", @{@"ios-feature-nowplaying.sheet_style": @YES});
 
-        NSMutableArray<NSString *> *keys = [NSMutableArray arrayWithCapacity:SGFlagCount];
-        for (NSUInteger i = 0; i < SGFlagCount; i++) [keys addObject:@(SGFlagTable[i].key)];
+        SGFlagCatalog catalog;
+        @autoreleasepool { catalog = SGGetFlagCatalog(); }
+        if (!catalog.count) {
+            fprintf(stderr, "empty flag catalog\n");
+            return 1;
+        }
+        NSMutableArray<NSString *> *keys = [NSMutableArray arrayWithCapacity:catalog.count];
+        for (NSUInteger i = 0; i < catalog.count; i++) [keys addObject:@(catalog.entries[i].key)];
 
         // Every answer, for the check after the passes; this first pass also reads what is read once.
         NSMutableDictionary<NSString *, id> *answers = [NSMutableDictionary dictionary];

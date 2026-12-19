@@ -32,16 +32,18 @@ for src in [*SOURCES, root.parent/'tweak/Sources/Core/SGLocalize.m']:
  run('xcrun','clang','-c','-target','arm64-apple-ios26.0-simulator','-isysroot',sdk,'-fobjc-arc','-std=gnu11',*includes,'-DSAP_UI_FIXTURE',src,'-o',obj)
 run('xcrun','swiftc','-swift-version','5','-parse-as-library','-target','arm64-apple-ios26.0-simulator','-sdk',sdk,'-import-objc-header','tests/SettingsFixtureBridge.h','tests/SettingsFixture.swift',*objects,'-Xlinker','-export_dynamic','-framework','UIKit','-framework','SwiftUI','-o',app/'SpotifySettingsPreview')
 bundle='local.spotify.settingspreview.v4'
-info={'CFBundleIdentifier':bundle,'CFBundleExecutable':'SpotifySettingsPreview','CFBundleName':'Settings Preview','CFBundleVersion':'24','CFBundleShortVersionString':'24','CFBundlePackageType':'APPL','CFBundleLocalizations':['ru','en','ko'],'CFBundleDevelopmentRegion':'en','LSRequiresIPhoneOS':True,'UIDeviceFamily':[1],'UILaunchScreen':{},'UIApplicationSceneManifest':{'UIApplicationSupportsMultipleScenes':False,'UISceneConfigurations':{'UIWindowSceneSessionRoleApplication':[{'UISceneConfigurationName':'Default','UISceneDelegateClassName':'SAPFixtureSceneDelegate'}]}},'UISupportedInterfaceOrientations':['UIInterfaceOrientationPortrait']}
+languages=['ko','en','ru','es','vi','zh-Hans','fr']
+info={'CFBundleIdentifier':bundle,'CFBundleExecutable':'SpotifySettingsPreview','CFBundleName':'Settings Preview','CFBundleVersion':'24','CFBundleShortVersionString':'24','CFBundlePackageType':'APPL','CFBundleLocalizations':languages,'CFBundleDevelopmentRegion':'en','LSRequiresIPhoneOS':True,'UIDeviceFamily':[1],'UILaunchScreen':{},'UIApplicationSceneManifest':{'UIApplicationSupportsMultipleScenes':False,'UISceneConfigurations':{'UIWindowSceneSessionRoleApplication':[{'UISceneConfigurationName':'Default','UISceneDelegateClassName':'SAPFixtureSceneDelegate'}]}},'UISupportedInterfaceOrientations':['UIInterfaceOrientationPortrait']}
 (app/'Info.plist').write_bytes(plistlib.dumps(info))
 shutil.copytree(root.parent/'tweak/layout/Library/Application Support/Retrine.bundle',app/'Retrine.bundle',dirs_exist_ok=True)
 run('codesign','--force','--sign','-','--timestamp=none',app)
 run('xcrun','simctl','install',udid,app)
-for language in ['ko','en','ru']:
+for language in languages:
  run('xcrun','simctl','terminate',udid,bundle,check=False)
  container=Path(run('xcrun','simctl','get_app_container',udid,bundle,'data'))
  result=container/'Documents/result.log';result.unlink(missing_ok=True)
- print(run('xcrun','simctl','launch',udid,bundle,'-AppleLanguages','('+language+')'),flush=True)
+ print(run('xcrun','simctl','launch',udid,bundle,'-AppleLanguages','('+language+')',
+           '-ExpectedLanguage','en' if language=='fr' else language),flush=True)
  deadline=time.monotonic()+20
  while time.monotonic()<deadline:
   text=result.read_text() if result.exists() else ''
@@ -54,4 +56,4 @@ for language in ['ko','en','ru']:
  for file in (container/'Documents').iterdir():
   if file.suffix in ['.log','.png']:shutil.copy2(file,target/file.name)
  print(language+': '+text,flush=True)
-print('PASS: KO/EN and RU fallback settings UI; real Retrine localization; protocols; no WAV; switch; navigation; mini-player clearance')
+print('PASS: KO/EN/RU/ES/VI/ZH-Hans and FR fallback settings UI; real Retrine localization; protocols; no WAV; switch; navigation; mini-player clearance')

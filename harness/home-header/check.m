@@ -37,21 +37,21 @@ static const CGFloat kWideAvatarWidth = 56;
 // A cell of the feed's list, a shelf's size (reach-9.2.0-baseline-visible-appearance-only-tree.txt), and its card's
 // cover (149pt square in a 153x194 card, 39pt under the shelf's heading).
 static const CGFloat kFeedCellWidth = 402, kFeedCellHeight = 233, kCardTop = 39, kCardWidth = 153, kCardHeight = 194, kCoverSide = 149;
-// A card as wide as Top picks draws large (HomeTopPicks.x's kLargeCard is 200), and a shortcut tile.
 static const CGFloat kLargeCardWidth = 240, kTileWidth = 181, kTileHeight = 48;
-// The doubles of Top picks' and the tiles' watching (stubs.m): the large card's copy of its cover, what a card or tile was
-// tinted with, and whether Top picks colors are on.
+extern UIView *harnessTopPicksShelf(CGRect frame);
 extern UIImageView *harnessTopPicksCopy(UIView *card);
 extern UIImage *harnessTinted(UIView *card);
 extern BOOL harnessTopPicksColour;
-@interface HarnessTopPicksShelf : UIView
-@end
 
 // Spotify's card (Components.UI.HomeCard, Shortcut.Card.Home) and shelf heading button, under the names HomeCards.x and
 // HomeHeadings.x hook, so their passes are the ones the device runs.
 @interface _TtC19LegacyUI_ECMCoreKit31InteractableLayoutBackingButton : UIButton
 @end
 @implementation _TtC19LegacyUI_ECMCoreKit31InteractableLayoutBackingButton
+@end
+@interface _TtC11Home_ECMKit36ShortcutCardHomePlayingIndicatorView : UIView
+@end
+@implementation _TtC11Home_ECMKit36ShortcutCardHomePlayingIndicatorView
 @end
 @interface _TtCOOOE11Home_ECMKitO19LegacyUI_ECMCoreKit10Components18SectionHeadingHome2UI7Private28NoIntrinsicContentSizeButton : UIButton
 @end
@@ -123,11 +123,20 @@ typedef void (^HarnessCellContent)(UIView *content);
 }
 @end
 
+@interface HarnessHomeWindow : UIWindow
+@property UIEdgeInsets exclusions;
+@end
+@implementation HarnessHomeWindow
+- (UIEdgeInsets)safeAreaInsets { return self.exclusions; }
+@end
+
 @interface HarnessHomeHeaderView : UIView
 @property (nonatomic, strong) UIStackView *stack;
 @property BOOL recentersAfterStackPass;
+@property UIEdgeInsets exclusions;
 @end
 @implementation HarnessHomeHeaderView
+- (UIEdgeInsets)safeAreaInsets { return self.exclusions; }
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGRect frame = CGRectMake(0, kStackTop, self.bounds.size.width, kStackHeight);
@@ -362,6 +371,36 @@ static NSString *rowError(HarnessHomePage *page) {
     return nil;
 }
 
+static void checkHorizontalInsets(void) {
+    HarnessHomePage *page = openPage(CGSizeMake(390, 844), YES);
+    HarnessHomeHeaderView *header = page.element.header;
+    HarnessHomeWindow *window = (id)header.window;
+    for (NSNumber *direction in @[@NO, @YES]) {
+        header.semanticContentAttribute = direction.boolValue ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
+        for (NSNumber *edge in @[@59, @-59, @0]) {
+            BOOL rtl = direction.boolValue && edge.doubleValue != 0;
+            CGFloat left = MAX(0, -edge.doubleValue), right = 390 - MAX(0, edge.doubleValue);
+            UIEdgeInsets insets = UIEdgeInsetsMake(0, left, 0, 390 - right);
+            window.exclusions = direction.boolValue ? insets : UIEdgeInsetsZero;
+            header.exclusions = direction.boolValue ? UIEdgeInsetsZero : insets;
+            [header setNeedsLayout];
+            [header layoutIfNeeded];
+            [header.stack layoutIfNeeded];
+            SGRHomePillButtons *buttons = objc_getAssociatedObject(header, &kButtonsKey);
+            CGRect filter = inPage(buttons.filter, page), face = inPage(page.avatar, page);
+            CGRect pill = inPage(objc_getAssociatedObject(header, &kGlassKey), page);
+            CGRect title = inPage(objc_getAssociatedObject(header, &kTitleKey), page);
+            HARNESS_CHECK(pill.size.width == 94 && pill.size.height == 44 && CGRectContainsRect(pill, face) && CGRectContainsRect(pill, filter));
+            HARNESS_CHECK((rtl ? CGRectGetMinX(pill) - left : right - CGRectGetMaxX(pill)) == kExpectedTrailingInset);
+            HARNESS_CHECK((rtl ? CGRectGetMinX(filter) - CGRectGetMaxX(face) : CGRectGetMinX(face) - CGRectGetMaxX(filter)) == kExpectedGap);
+            HARNESS_CHECK((rtl ? right - CGRectGetMaxX(title) : CGRectGetMinX(title) - left) == 16);
+            HARNESS_CHECK((rtl ? CGRectGetMinX(title) - CGRectGetMaxX(pill) : CGRectGetMinX(pill) - CGRectGetMaxX(title)) == kExpectedTitleGap);
+        }
+    }
+    closePage(page);
+    puts("[harness] PASS Home horizontal insets 59 left/right and portrait, LTR/RTL");
+}
+
 static void checkRow(HarnessHomePage *page, NSString *when) {
     NSString *error = rowError(page);
     if (error) HARNESS_FAIL(@"%@: %@", when, error);
@@ -523,11 +562,17 @@ static CGFloat hueOf(UIColor *color) {
     return hue;
 }
 
-static UIImage *picture(UIColor *color) {
-    return [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(8, 8)] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+static UIImage *artwork(UIColor *color, CGSize size) {
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = 2;
+    return [[[UIGraphicsImageRenderer alloc] initWithSize:size format:format] imageWithActions:^(UIGraphicsImageRendererContext *context) {
         [color setFill];
-        [context fillRect:CGRectMake(0, 0, 8, 8)];
+        [context fillRect:(CGRect){CGPointZero, size}];
     }];
+}
+
+static UIImage *picture(UIColor *color) {
+    return artwork(color, CGSizeMake(8, 8));
 }
 
 // Spotify's picture holder with its image view (10.txt:2280-2286), the one given or a new one with no picture yet.
@@ -554,6 +599,199 @@ static void addHeading(UIView *content, NSString *heading) {
     [content addSubview:headingView];
 }
 
+@interface HeadingTouch : NSObject
+@property (nonatomic, weak) UIView *view;
+@end
+@implementation HeadingTouch
+@end
+
+static void checkPlainHeading(CGFloat height, UIContentSizeCategory category) {
+    UIView *heading = [[UIView alloc] initWithFrame:CGRectMake(0, 32, 320, height)];
+    heading.accessibilityIdentifier = @"Components.UI.SectionHeadingHome";
+    heading.traitOverrides.displayScale = 2;
+    heading.traitOverrides.preferredContentSizeCategory = category;
+    [host().view addSubview:heading];
+    UIButton *button = [[_TtCOOOE11Home_ECMKitO19LegacyUI_ECMCoreKit10Components18SectionHeadingHome2UI7Private28NoIntrinsicContentSizeButton alloc]
+        initWithFrame:heading.bounds];
+    [heading addSubview:button];
+    UILabel *source = [[UILabel alloc] initWithFrame:button.bounds];
+    source.text = @"Recently played";
+    source.font = [UIFont systemFontOfSize:17];
+    [button addSubview:source];
+    [button layoutSubviews];
+    [heading layoutIfNeeded];
+    UILabel *line = (id)SGFirstView(button, ^BOOL(UIView *view) {
+        return [view isKindOfClass:UILabel.class] && view.accessibilityElementsHidden;
+    });
+    HARNESS_CHECK(line.font.pointSize >= 20 && !line.hidden && line.alpha == 1);
+    HARNESS_CHECK(line.bounds.size.height >= line.intrinsicContentSize.height && line.bounds.size.height >= line.font.lineHeight);
+    HARNESS_CHECK(!button.clipsToBounds && !heading.clipsToBounds);
+    HARNESS_CHECK(fabs(CGRectGetMidY(line.frame) - CGRectGetMidY(source.frame)) <= 0.5);
+    [heading removeFromSuperview];
+}
+
+static void drainMainQueue(void);
+
+@interface LateHeadingButton : _TtCOOOE11Home_ECMKitO19LegacyUI_ECMCoreKit10Components18SectionHeadingHome2UI7Private28NoIntrinsicContentSizeButton
+@property (nonatomic) BOOL finished;
+@end
+@implementation LateHeadingButton
+- (void)layoutSubviews {
+    if (!self.finished) [super layoutSubviews];
+}
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {}
+@end
+
+static void checkLateHeading(BOOL overline) {
+    UIView *heading = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 48)];
+    heading.accessibilityIdentifier = @"Components.UI.SectionHeadingHome";
+    heading.traitOverrides.displayScale = 2;
+    heading.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryLarge;
+    [host().view addSubview:heading];
+    LateHeadingButton *button = [[LateHeadingButton alloc] initWithFrame:heading.bounds];
+    [heading addSubview:button];
+    UIControl *show = [[UIControl alloc] initWithFrame:CGRectMake(276, 0, 44, 48)];
+    show.accessibilityIdentifier = @"Components.UI.NavigationButtonHome";
+    show.accessibilityLabel = @"Show all";
+    __block BOOL opened = NO;
+    [show addAction:[UIAction actionWithHandler:^(__unused UIAction *a) { opened = YES; }] forControlEvents:UIControlEventPrimaryActionTriggered];
+    [heading addSubview:show];
+    UIView *stack = [[UIView alloc] initWithFrame:CGRectMake(56, 0, 264, 48)];
+    [button addSubview:stack];
+    UILabel *title = [UILabel new], *caption = [UILabel new];
+    title.text = @"Artist";
+    title.font = [UIFont systemFontOfSize:17];
+    caption.text = @"For fans of";
+    caption.font = [UIFont systemFontOfSize:11];
+    for (UILabel *line in @[title, caption]) {
+        UIView *wrapper = [UIView new];
+        [wrapper addObserver:button forKeyPath:@"alpha" options:0 context:NULL];
+        HARNESS_CHECK([NSStringFromClass(object_getClass(wrapper)) hasPrefix:@"NSKVONotifying_"]);
+        [stack addSubview:wrapper];
+        [wrapper addSubview:line];
+    }
+    [button layoutSubviews];
+    button.finished = YES;
+    drainMainQueue();
+    HARNESS_CHECK(title.alpha == 1 && caption.alpha == 1);
+    HARNESS_CHECK(!button.accessibilityCustomActions.count);
+    title.frame = CGRectMake(0, 0, 160, 21);
+    caption.frame = CGRectMake(0, 0, 160, 14);
+    drainMainQueue();
+    HARNESS_CHECK(title.alpha == 1 && caption.alpha == 1);
+    title.superview.frame = CGRectMake(0, overline ? 22 : 4, 160, 21);
+    caption.superview.frame = CGRectMake(0, overline ? 3 : 30, 160, 14);
+    drainMainQueue();
+    HARNESS_CHECK(title.alpha == 0 && caption.alpha == 0);
+    UIAccessibilityCustomAction *action = button.accessibilityCustomActions.firstObject;
+    HARNESS_CHECK([action.name isEqual:@"Show all"]);
+    HARNESS_CHECK(action.actionHandler(action));
+    HARNESS_CHECK(opened);
+    HARNESS_CHECK(heading.gestureRecognizers.firstObject.enabled);
+    [heading layoutIfNeeded];
+    UILabel *drawn = nil, *secondary = nil;
+    for (UILabel *line in button.subviews) {
+        if (![line isKindOfClass:UILabel.class] || !line.accessibilityElementsHidden) continue;
+        if ([line.text isEqual:title.text]) drawn = line;
+        if ([line.text isEqual:caption.text]) secondary = line;
+    }
+    HARNESS_CHECK(drawn.font.pointSize == 20 && secondary.bounds.size.height > 0);
+    HARNESS_CHECK(CGRectGetMinX(drawn.frame) >= 56 && CGRectGetMinX(secondary.frame) >= 56);
+    HARNESS_CHECK(overline ? CGRectGetMaxY(secondary.frame) <= CGRectGetMinY(drawn.frame)
+                           : CGRectGetMaxY(drawn.frame) <= CGRectGetMinY(secondary.frame));
+    for (UIView *wrapper in stack.subviews) [wrapper removeObserver:button forKeyPath:@"alpha"];
+    [heading removeFromSuperview];
+}
+
+static void checkShelfHeading(BOOL rtl, UIContentSizeCategory category, BOOL beside, BOOL inlineInfo, CGFloat scale) {
+    BOOL ax = UIContentSizeCategoryIsAccessibilityCategory(category);
+    CGFloat height = ax ? 72 : 48;
+    UIView *heading = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, height)];
+    heading.accessibilityIdentifier = @"Components.UI.SectionHeadingHome";
+    heading.semanticContentAttribute = rtl ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
+    heading.traitOverrides.displayScale = scale;
+    heading.traitOverrides.preferredContentSizeCategory = category;
+    [host().view addSubview:heading];
+    UIButton *button = [[_TtCOOOE11Home_ECMKitO19LegacyUI_ECMCoreKit10Components18SectionHeadingHome2UI7Private28NoIntrinsicContentSizeButton alloc]
+        initWithFrame:heading.bounds];
+    [heading addSubview:button];
+    CGFloat line = beside ? height / 2 : ax ? 49 : 33;
+    UILabel *over = [[UILabel alloc] initWithFrame:CGRectMake(0, 2, 320, ax ? 24 : 14)];
+    over.text = ax ? @"For fans of an artist with a very long name" : @"For fans of";
+    over.font = [UIFont systemFontOfSize:ax ? 18 : 11];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 320, ax ? 40 : 21)];
+    title.text = ax ? @"A long shelf title that cannot fit on this screen" : @"SongDNA";
+    title.font = [UIFont systemFontOfSize:ax ? 30 : 17];
+    CGFloat width = inlineInfo ? ceil(title.intrinsicContentSize.width) : 320;
+    title.bounds = CGRectMake(0, 0, width, title.bounds.size.height);
+    title.center = CGPointMake(rtl ? 320 - width / 2 : width / 2, line);
+    if (beside) over.center = CGPointMake(rtl ? 60 : 260, line);
+    button.accessibilityLabel = title.text;
+    title.accessibilityIdentifier = over.accessibilityIdentifier = @"Encore.Label-internal";
+    [button addSubview:over];
+    [button addSubview:title];
+    CGFloat x = inlineInfo ? width : 276;
+    UIButton *info = [[UIButton alloc] initWithFrame:CGRectMake(rtl ? 276 - x : x, height - 44, 44, 44)];
+    info.accessibilityIdentifier = @"Encore.Button.Tertiary";
+    [heading addSubview:info];
+    UIControl *show = [[UIControl alloc] initWithFrame:info.frame];
+    show.accessibilityIdentifier = @"Components.UI.NavigationButtonHome";
+    show.accessibilityLabel = @"Show all";
+    __block BOOL opened = NO;
+    [show addAction:[UIAction actionWithHandler:^(__unused UIAction *a) { opened = YES; }] forControlEvents:UIControlEventPrimaryActionTriggered];
+    [heading addSubview:show];
+    [button layoutSubviews];
+    [heading layoutIfNeeded];
+    UILabel *drawn = nil, *caption = nil;
+    for (UILabel *line in button.subviews) {
+        if (![line isKindOfClass:UILabel.class] || !line.accessibilityElementsHidden) continue;
+        if ([line.text isEqual:title.text]) drawn = line;
+        if ([line.text isEqual:over.text]) caption = line;
+    }
+    UIView *arrow = SGFirstView(heading, ^BOOL(UIView *v) { return v.superview == heading && [v isKindOfClass:UIImageView.class]; });
+    if (ax) HARNESS_CHECK(drawn.font.pointSize > 20);
+    else HARNESS_CHECK(drawn.font.pointSize == 20 && (drawn.font.fontDescriptor.symbolicTraits & UIFontDescriptorTraitBold));
+    HARNESS_CHECK(drawn.bounds.size.width > 0 && caption.bounds.size.width > 0 && [caption.textColor isEqual:SGRSecondary()]);
+    HARNESS_CHECK(!CGRectIntersectsRect(caption.frame, drawn.frame) && !CGRectIntersectsRect(caption.frame, arrow.frame));
+    if (beside) HARNESS_CHECK(fabs(CGRectGetMidY(caption.frame) - CGRectGetMidY(drawn.frame)) <= 0.5);
+    else HARNESS_CHECK(CGRectGetMaxY(caption.frame) <= CGRectGetMinY(drawn.frame));
+    if (!ax) HARNESS_CHECK(drawn.bounds.size.width >= drawn.intrinsicContentSize.width);
+    HARNESS_CHECK(CGRectContainsRect(heading.bounds, info.frame));
+    if (!inlineInfo) HARNESS_CHECK(info.transform.tx == 0);
+    HARNESS_CHECK(arrow.bounds.size.width > 0 && !arrow.hidden && !CGRectIntersectsRect(arrow.frame, drawn.frame));
+    for (UIView *part in @[arrow, drawn, caption]) {
+        if (!CGRectContainsRect(heading.bounds, part.frame) || CGRectIntersectsRect(info.frame, part.frame))
+            HARNESS_FAIL(@"%@ rtl %d beside %d: %@ outside %@ or behind %@", category, rtl, beside, part,
+                         NSStringFromCGRect(heading.bounds), NSStringFromCGRect(info.frame));
+        if ([part alignmentRectForFrame:part.frame].size.height < floor(part.intrinsicContentSize.height))
+            HARNESS_FAIL(@"%@ %@ frame %@ intrinsic %@", category, part, NSStringFromCGRect(part.frame), NSStringFromCGSize(part.intrinsicContentSize));
+    }
+    HARNESS_CHECK(rtl ? CGRectGetMaxX(arrow.frame) <= CGRectGetMinX(drawn.frame) : CGRectGetMinX(arrow.frame) >= CGRectGetMaxX(drawn.frame));
+    HARNESS_CHECK([button.accessibilityLabel isEqual:title.text] && [button.accessibilityCustomActions.firstObject.name isEqual:@"Show all"]);
+    HARNESS_CHECK(button.accessibilityCustomActions.count == 1);
+    CGPoint infoTap = CGPointMake(CGRectGetMidX(info.frame), CGRectGetMidY(info.frame));
+    HARNESS_CHECK([heading hitTest:infoTap withEvent:nil] == info);
+    UITapGestureRecognizer *tap = (id)heading.gestureRecognizers.firstObject;
+    HeadingTouch *touch = [HeadingTouch new];
+    touch.view = info;
+    HARNESS_CHECK(![tap.delegate gestureRecognizer:tap shouldReceiveTouch:(id)touch]);
+    touch.view = button;
+    HARNESS_CHECK([tap.delegate gestureRecognizer:tap shouldReceiveTouch:(id)touch]);
+    UIAccessibilityCustomAction *action = button.accessibilityCustomActions.firstObject;
+    HARNESS_CHECK(action.actionHandler(action));
+    HARNESS_CHECK(opened);
+    over.hidden = info.hidden = show.hidden = YES;
+    [button layoutSubviews];
+    [heading layoutIfNeeded];
+    HARNESS_CHECK(arrow.hidden && caption.hidden && over.alpha == 1 && info.transform.tx == 0 && !tap.enabled);
+    if (ax) HARNESS_CHECK(drawn.bounds.size.width == 320);
+    HARNESS_CHECK(!button.accessibilityCustomActions.count);
+    title.text = nil;
+    [button layoutSubviews];
+    HARNESS_CHECK(drawn.hidden && title.alpha == 1);
+    [heading removeFromSuperview];
+}
+
 static UIButton *addCard(UIView *content, NSString *identifier, NSString *label, CGRect frame, UIImageView *cover) {
     UIButton *card = [[_TtC19LegacyUI_ECMCoreKit31InteractableLayoutBackingButton alloc] initWithFrame:frame];
     card.accessibilityIdentifier = identifier;
@@ -574,14 +812,13 @@ static HarnessCellContent shelf(NSString *heading, NSString *card, UIImage *cove
     };
 }
 
-// The same card `width` wide holding the image view given, in the shelf Top picks draws large (whose double styles a card
-// as wide as its large ones, stubs.m) or in an ordinary shelf.
+// The same card in the large shelf or an ordinary shelf.
 static HarnessCellContent cardShelf(NSString *heading, NSString *card, CGFloat width, BOOL topPicks, UIImageView *cover) {
     return ^(UIView *content) {
-        UIView *shelfView = topPicks ? [[HarnessTopPicksShelf alloc] initWithFrame:content.bounds] : content;
+        UIView *shelfView = topPicks ? harnessTopPicksShelf(content.bounds) : content;
         if (topPicks) [content addSubview:shelfView];
         addHeading(shelfView, heading);
-        addCard(shelfView, @"Components.UI.HomeCard", card, CGRectMake(16, kCardTop, width, kCardHeight), cover);
+        addCard(shelfView, @"Components.UI.HomeCard", card, CGRectMake(16, kCardTop, width, topPicks ? width + 76 : kCardHeight), cover);
     };
 }
 
@@ -867,6 +1104,172 @@ static void checkFridayHomes(void) {
     answerWeekday(0);
 }
 
+extern __weak UIView *harnessSettledPlayerField;
+static void checkCoveredShortcut(void) {
+    HarnessHomePage *page = openPage(kPortrait, NO);
+    UIImageView *cover = [UIImageView new];
+    arrive(page, @[tileRow(kOtherCard, cover)]);
+    UIView *tile = cover.superview.superview;
+    UIView *indicator = [[_TtC11Home_ECMKit36ShortcutCardHomePlayingIndicatorView alloc] initWithFrame:CGRectMake(0, 0, 12, 12)];
+    [tile addSubview:indicator];
+    UIView *field = [[UIView alloc] initWithFrame:tile.window.bounds];
+    [tile.window addSubview:field];
+    void (^settlePlayer)(UIView *) = ^(UIView *player) {
+        harnessSettledPlayerField = player;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerVisibilityDidChangeNotification object:nil];
+    };
+    settlePlayer(field);
+    HARNESS_CHECK(indicator.layer.speed == 0);
+    UIView *replacement = [_TtC19LegacyUI_ECMCoreKit31InteractableLayoutBackingButton new];
+    replacement.accessibilityIdentifier = @"Shortcut.Card.Home";
+    [replacement addSubview:indicator];
+    HARNESS_CHECK(indicator.layer.speed == 1);
+    [tile addSubview:replacement];
+    HARNESS_CHECK(indicator.layer.speed == 0);
+    settlePlayer(nil);
+    HARNESS_CHECK(indicator.layer.speed == 1);
+    indicator.layer.speed = 0;
+    settlePlayer(field);
+    settlePlayer(nil);
+    HARNESS_CHECK(indicator.layer.speed == 0);
+    [field removeFromSuperview];
+    closePage(page);
+}
+
+static void checkCardReuse(void) {
+    UIView *shelf = harnessTopPicksShelf(CGRectMake(0, 0, 320, 300));
+    UIImageView *source = [UIImageView new];
+    UIButton *card = addCard(shelf, @"Components.UI.HomeCard", @"Mix", CGRectMake(0, 0, 192, 268), source);
+    NSMutableArray<UILabel *> *native = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 3; i++) {
+        UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(0, 192 + i * 20, 192, 20)];
+        [card addSubview:label];
+        [native addObject:label];
+    }
+    NSArray<UILabel *> *(^show)(NSArray<NSString *> *, NSArray<NSString *> *) = ^NSArray *(NSArray<NSString *> *lines, NSArray<NSString *> *expected) {
+        for (NSUInteger i = 0; i < native.count; i++) native[i].text = i < lines.count ? lines[i] : nil;
+        HARNESS_CHECK(SGRHomeStyleLargeCard(card));
+        NSMutableArray *shown = [NSMutableArray array];
+        for (UIView *view in card.subviews) {
+            if (![view isKindOfClass:UILabel.class] || !view.alpha || !((UILabel *)view).text.length) continue;
+            HARNESS_CHECK(CGRectContainsRect(card.bounds, view.frame) && !view.hidden && !CGRectIsEmpty(view.frame));
+            [shown addObject:view];
+        }
+        HARNESS_CHECK([[shown valueForKey:@"text"] isEqual:(expected ?: lines)]);
+        return shown;
+    };
+    extern __weak UIImage *harnessPaletteImage;
+    source.image = artwork(UIColor.redColor, CGSizeMake(200, 200));
+    harnessPaletteImage = source.image;
+    NSArray<UILabel *> *album = show(@[@"Night", @"Album • Dawn"], nil);
+    UIImageView *copy = harnessTopPicksCopy(card);
+    HARNESS_CHECK(CGRectGetHeight(copy.frame) == 192 && CGRectGetMinY(album.firstObject.frame) >= 192);
+    HARNESS_CHECK(album.firstObject.font.fontDescriptor.symbolicTraits & UIFontDescriptorTraitBold);
+    waitFor(@"the red cover's palette", ^BOOL {
+        CGFloat r, g, b, alpha;
+        if (![card.subviews.firstObject.backgroundColor getRed:&r green:&g blue:&b alpha:&alpha] || r <= g || r <= b) return NO;
+        HARNESS_CHECK(alpha == 1 && r < 0.5);
+        return YES;
+    });
+    show(@[@"Dawn"], nil);
+    NSArray *ordinary = @[@"Album", @"Night", @"Dawn"];
+    NSArray<UILabel *> *standard = show(ordinary, @[@"Night", @"Album • Dawn"]);
+    HARNESS_CHECK(CGRectGetMinY(standard.firstObject.frame) >= 192 && (standard.firstObject.font.fontDescriptor.symbolicTraits & UIFontDescriptorTraitBold));
+    UIImage *square = source.image;
+    source.image = artwork(UIColor.whiteColor, CGSizeMake(320, 180));
+    HARNESS_CHECK(CGRectGetHeight(copy.frame) == 192 && CGRectGetMinY(standard.firstObject.frame) >= 192);
+    source.image = square;
+    native[2].accessibilityIdentifier = @"description";
+    NSArray<UILabel *> *playlist = show(@[@"Featured", @"Late Shift", @"After dark selections"], nil);
+    HARNESS_CHECK(CGRectGetMinY(playlist.firstObject.frame) >= 192);
+    source.image = artwork(UIColor.whiteColor, CGSizeMake(320, 180));
+    HARNESS_CHECK(CGRectEqualToRect(copy.frame, card.bounds) && CGRectGetMaxY(playlist.firstObject.frame) < 48);
+    NSUInteger shades = 0;
+    for (CALayer *layer in copy.layer.sublayers) {
+        if (![layer isKindOfClass:CAGradientLayer.class] || layer.hidden) continue;
+        HARNESS_CHECK(!CGRectContainsPoint(layer.frame, CGPointMake(96, 134)));
+        shades++;
+    }
+    HARNESS_CHECK(shades == 2);
+    native[2].accessibilityIdentifier = nil;
+    native[1].accessibilityIdentifier = @"description";
+    NSArray<UILabel *> *noBadge = show(@[@"Late Shift", @"After dark selections"], nil);
+    HARNESS_CHECK(CGRectEqualToRect(copy.frame, card.bounds) && CGRectGetMinY(noBadge.firstObject.frame) > 134);
+    NSUInteger lower = 0;
+    for (CALayer *layer in copy.layer.sublayers) {
+        if (![layer isKindOfClass:CAGradientLayer.class] || layer.hidden) continue;
+        HARNESS_CHECK(CGRectGetMinY(layer.frame) > 134);
+        lower++;
+    }
+    HARNESS_CHECK(lower == 1);
+    source.image = artwork(UIColor.blueColor, CGSizeMake(40, 20));
+    HARNESS_CHECK(CGRectGetHeight(copy.frame) == 192);
+    source.image = nil;
+    HARNESS_CHECK(!copy.image && CGColorGetAlpha(card.subviews.firstObject.backgroundColor.CGColor) == 1);
+    source.image = artwork(UIColor.whiteColor, CGSizeMake(320, 180));
+    native[1].accessibilityIdentifier = nil;
+    show(@[@"Radio", @"Podcast • Dawn"], nil);
+    HARNESS_CHECK(CGRectGetHeight(copy.frame) == 192);
+    for (CALayer *layer in copy.layer.sublayers) if ([layer isKindOfClass:CAGradientLayer.class]) HARNESS_CHECK(layer.hidden);
+    card.accessibilityIdentifier = @"Shortcut.Card.Home";
+    HARNESS_CHECK(!SGRHomeStyleLargeCard(card) && !copy.superview && source.superview.alpha == 1 && native.firstObject.alpha == 1);
+}
+
+static void checkFieldSwitch(void) {
+    HarnessHomePage *page = openPage(kPortrait, NO);
+    UICollectionView *shelf = (id)harnessTopPicksShelf(CGRectMake(0, 0, 320, 300));
+    ((UICollectionViewFlowLayout *)shelf.collectionViewLayout).itemSize = CGSizeMake(192, 268);
+    [shelf registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"cell"];
+    HarnessFeedList *items = [HarnessFeedList new];
+    UIImageView *art = [UIImageView new];
+    items.items = @[^ (UIView *content) {
+        addCard(content, @"Components.UI.HomeCard", @"Mix", CGRectMake(0, 0, 192, 268), art);
+    }];
+    shelf.dataSource = items;
+    arrive(page, @[^ (UIView *content) { [content addSubview:shelf]; [shelf layoutIfNeeded]; }]);
+    UIView *card = art.superview.superview;
+    HARNESS_CHECK(card && SGRHomeStyleLargeCard(card));
+    CAGradientLayer *field = (id)((UIView *)objc_getAssociatedObject(page.feed.view, &kTintKey)).layer;
+    waitFor(@"the initial black field", ^BOOL { return ((CAGradientLayer *)field.presentationLayer).colors.count == 2; });
+    SGRHomePageTint *all = SGRHomeTintForList(page.feedList);
+    all.color = UIColor.redColor;
+    NSArray *visible = ((CAGradientLayer *)field.presentationLayer).colors;
+    all.color = UIColor.blueColor;
+    CABasicAnimation *fade = (id)[field animationForKey:@"colors"];
+    HARNESS_CHECK([fade.fromValue isEqual:visible] && CGColorEqualToColor((__bridge CGColorRef)field.colors.firstObject, UIColor.blueColor.CGColor));
+    UIButton *music = [UIButton new];
+    music.accessibilityIdentifier = @"home-feed-music-chip";
+    [page.element.header.stack addSubview:music];
+    harnessHeldTints = [NSMutableArray array];
+    art.image = picture(UIColor.redColor);
+    NSArray<dispatch_block_t> *oldSamples = harnessHeldTints;
+    harnessHeldTints = nil;
+    HARNESS_CHECK(oldSamples.count == 1);
+    music.selected = YES;
+    [page viewDidLayoutSubviews];
+    HARNESS_CHECK(SGRHomeStyleLargeCard(card));
+    oldSamples.firstObject();
+    HARNESS_CHECK(SGRHomeStyleLargeCard(card));
+    HARNESS_CHECK(CGColorEqualToColor((__bridge CGColorRef)field.colors.firstObject, UIColor.blackColor.CGColor));
+    art.image = picture(UIColor.greenColor);
+    drainMainQueue();
+    HARNESS_CHECK(fabs(hueOf([UIColor colorWithCGColor:(__bridge CGColorRef)field.colors.firstObject]) - kGreenHue) < kHueTolerance);
+    music.selected = NO;
+    [page viewDidLayoutSubviews];
+    HARNESS_CHECK(SGRHomeStyleLargeCard(card));
+    HARNESS_CHECK(CGColorEqualToColor((__bridge CGColorRef)field.colors.firstObject, UIColor.blackColor.CGColor));
+    art.image = picture(UIColor.blueColor);
+    drainMainQueue();
+    HARNESS_CHECK(fabs(hueOf([UIColor colorWithCGColor:(__bridge CGColorRef)field.colors.firstObject]) - kBlueHue) < kHueTolerance);
+    SGRHomePageTint *before = SGRHomeTintForList(page.feedList);
+    before.color = UIColor.orangeColor;
+    [page replaceListWithItems:@[]];
+    [page viewDidLayoutSubviews];
+    before.color = UIColor.redColor;
+    HARNESS_CHECK(CGColorEqualToColor((__bridge CGColorRef)field.colors.firstObject, UIColor.blackColor.CGColor));
+    closePage(page);
+}
+
 // One Spotify image view taken from a large New Music Friday card in Top picks into a shortcut tile, then into an
 // ordinary-width New Music Friday card; Top picks and the tile each watch it in the view's one default place (stubs.m).
 // The ring reads Spotify's image view, which Top picks has made transparent, never its copy, by a watcher of its own
@@ -882,12 +1285,13 @@ static void checkFridayCoverShared(BOOL colours) {
     expectRing(page, pinkHue(), [setting stringByAppendingString:@": a large Friday card in Top picks before its cover lands"]);
     UIView *card = cover.superview.superview;
     UIImageView *copy = harnessTopPicksCopy(card);
-    if (!copy || cover.superview.alpha != 0) HARNESS_FAIL(@"%@: Top picks' double drew no copy over the large card's cover", setting);
+    if (!copy || cover.superview.alpha != 0) HARNESS_FAIL(@"%@: Top picks drew no copy over the large card's cover", setting);
 
     cover.image = picture(UIColor.greenColor);
     expectRing(page, kGreenHue, [setting stringByAppendingString:@": the large Friday card's cover landing after the last pass"]);
-    if (copy.image != cover.image || (harnessTinted(card) == cover.image) != colours)
-        HARNESS_FAIL(@"%@: Top picks' watcher left the copy %@ and the card tinted with %@ for the cover's %@", setting, copy.image, harnessTinted(card), cover.image);
+    UIColor *surface = card.subviews.firstObject.backgroundColor;
+    if (copy.image != cover.image || (fabs(hueOf(surface) - kGreenHue) < kHueTolerance) != colours)
+        HARNESS_FAIL(@"%@: Top picks' watcher left the copy %@ and the card tinted with %@ for the cover's %@", setting, copy.image, surface, cover.image);
     sg_checks++;
 
     __block NSUInteger told = 0;
@@ -1263,7 +1667,7 @@ static void run(void) {
         SGRHomeContentChanged(page.feedList);
         drainMainQueue();
         HARNESS_CHECK(fridayAccent(page.feed.view) == nil && !shownRing(page));
-        SGRHomeSetPageTint(UIColor.greenColor);
+        SGRHomeTintForList(page.feedList).color = UIColor.greenColor;
         HARNESS_CHECK(tint.colors.count && CGColorEqualToColor((__bridge CGColorRef)tint.colors.firstObject, UIColor.blackColor.CGColor));
         harnessEpochUnavailable = NO;
         harnessFridaySection = NO;
@@ -1348,8 +1752,32 @@ static void run(void) {
         puts("[harness] PASS Korean Home filter");
         exit(0);
     }
+    extern void CheckPageAmbient(UIView *, void (*)(NSString *, BOOL (^)(void)));
+    CheckPageAmbient(host().view, waitFor);
+    for (NSNumber *height in @[@20.7, @23]) {
+        checkPlainHeading(height.doubleValue, UIContentSizeCategoryLarge);
+        checkPlainHeading(height.doubleValue, UIContentSizeCategoryAccessibilityExtraExtraExtraLarge);
+    }
+    checkLateHeading(YES);
+    checkLateHeading(NO);
+    puts("PASS plain 20.7/23pt headings at Large and AX5, late overline and subtitle");
+    for (NSNumber *rtl in @[@NO, @YES]) for (CGFloat scale = 1; scale <= 2; scale++) {
+        checkShelfHeading(rtl.boolValue, UIContentSizeCategoryLarge, NO, YES, scale);
+        checkShelfHeading(rtl.boolValue, UIContentSizeCategoryLarge, YES, NO, scale);
+        for (UIContentSizeCategory category in @[UIContentSizeCategoryAccessibilityMedium, UIContentSizeCategoryAccessibilityLarge,
+            UIContentSizeCategoryAccessibilityExtraLarge, UIContentSizeCategoryAccessibilityExtraExtraLarge,
+            UIContentSizeCategoryAccessibilityExtraExtraExtraLarge]) {
+            checkShelfHeading(rtl.boolValue, category, NO, NO, scale);
+            checkShelfHeading(rtl.boolValue, category, YES, NO, scale);
+        }
+    }
+    puts("PASS shelf headings Title3, AX1–AX5, stacked/inline, info, Show all, RTL and reuse");
+    checkCardReuse();
+    withPage(^{ checkFieldSwitch(); });
+    withPage(^{ checkHorizontalInsets(); });
     withPage(^{ checkFriday(); });
     withPage(^{ checkFridayHomes(); });
+    withPage(^{ checkCoveredShortcut(); });
     withPage(^{ checkFridayCoverShared(YES); });
     withPage(^{ checkFridayCoverShared(NO); });
     withPage(^{ checkFridayFilterSwap(); });
@@ -1378,7 +1806,7 @@ static void run(void) {
 @end
 @implementation HomeHeaderApp
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
-    self.window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 390, 844)];
+    self.window = [[HarnessHomeWindow alloc] initWithFrame:CGRectMake(0, 0, 390, 844)];
     self.window.rootViewController = [UIViewController new];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sceneActivated:) name:UISceneDidActivateNotification object:nil];
     return YES;

@@ -7,8 +7,9 @@
 //                       cards below move up by the spacing the collapsed ones leave
 //     SearchPage.x      the header the way Home has it: a large title, the avatar at the trailing edge, Spotify's camera
 //                       only when asked for, no scrim; and the page's layout pass, which measures that spacing
-//     SearchCards.x     each category card as Liquid Glass tinted by its own color, at the card radius, giving under a press
-//     SearchResultColor.x  the first result's cover colors the results list
+//     SearchCards.x     a featured opening row over compact category cards, giving under a press
+//     SearchResultColor.x  the top result's cover colors the results list and the header behind it, the top result
+//                       stands on a card, and the live suggestions are inked by what is typed
 //     SearchSettings.m  the redesign's Search settings page
 //
 // Every hook installs only while Redesigned UI is on (SGRedesignedUI).
@@ -31,6 +32,10 @@ NSArray<SGModSection *> *SGRSearchSections(void);
 
 // The page's list (trees/clean/search/01.txt:24).
 extern NSString *const SGRSearchListIdentifier;
+void SGRRefreshSearchResults(UIView *view);
+
+// The recorded Browse grid and the settings miniature both fit two cards across.
+static const NSInteger SGRSearchColumns = 2;
 
 // SearchSections.x: measures how far the cards sit below the top of the list because of the sections collapsed above
 // them, and moves every cell of the list up by that much and the end of its content with them. Cheap to call on every

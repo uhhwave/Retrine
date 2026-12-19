@@ -82,10 +82,10 @@ static OSStatus mixerRender(AudioUnit unit, AudioUnitRenderActionFlags *flags, c
 #undef dispatch_source_create
 #undef dispatch_source_set_event_handler
 
-static OSStatus straight(UInt32 frames, AudioBufferList *data, SGPlayerPull pull, void *context) {
+static OSStatus straight(UInt32 frames, AudioBufferList *data, SGPlayerPull pull, void *context, bool gap) {
     return pull(context, frames, data, NULL);
 }
-static OSStatus drained(UInt32 frames, AudioBufferList *data, SGPlayerPull pull, void *context) {
+static OSStatus drained(UInt32 frames, AudioBufferList *data, SGPlayerPull pull, void *context, bool gap) {
     HARNESS_CHECK(data->mNumberBuffers == 2);
     struct { AudioBufferList list; AudioBuffer second; } lanes = {{2, {data->mBuffers[0]}}, data->mBuffers[1]};
     return pull(context, frames, &lanes.list, NULL);

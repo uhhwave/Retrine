@@ -4,13 +4,31 @@
 // view there is, the Lyrics page's own preview among them (LyricsLookSettings.m).
 #import <UIKit/UIKit.h>
 #import "Shared/Lyrics/Lyrics.h"
+#import "Shared/LyricsTranslation/LyricsTranslation.h"
 
-// size and spacing in points; blur, glow and wave as shares of Apple Music's, 1 being theirs and 0 none.
+typedef NS_ENUM(NSInteger, SGRLyricsMotion) {
+    SGRLyricsMotionDefault,
+    SGRLyricsMotionNatural,
+    SGRLyricsMotionExpressive,
+};
+
+typedef NS_ENUM(NSInteger, SGRLyricsAnchor) {
+    SGRLyricsAnchorDefault, SGRLyricsAnchorTop, SGRLyricsAnchorUpperMiddle, SGRLyricsAnchorCenter,
+};
+
+typedef NS_ENUM(NSInteger, SGRLyricsContext) {
+    SGRLyricsContextFull, SGRLyricsContextCompact, SGRLyricsContextBalanced,
+};
+
+// Size and spacing in points; blur, glow and wave as shares of the original. Motion is independent of the five sliders.
 typedef struct {
     CGFloat size, spacing, blur, glow, wave;
+    SGRLyricsMotion motion;
+    SGRLyricsAnchor anchor;
+    SGRLyricsContext context;
 } SGRLyricsLook;
 
-// The five as one dictionary; unset is the first preset, Apple Music's.
+// One dictionary; unset is the first preset with default motion.
 #define SGRKeyLyricsLook @"spotifyglass.redesign.lyricsLook"
 
 // Posted on the main queue when the look changes; the object is whoever changed it, nil for none named.
@@ -18,6 +36,7 @@ extern NSNotificationName const SGRLyricsLookDidChangeNotification;
 
 // Independent of the five look sliders. Missing or unknown IDs use the original drawing.
 #define SGRKeyLyricsStyle @"spotifyglass.redesign.lyricsStyle"
+#define SGRKeyLyricsRhymes @"spotifyglass.redesign.lyrics.rhymes"
 typedef NS_ENUM(NSUInteger, SGRLyricsDrawingStyle) {
     SGRLyricsDrawingAppleMusic,
     SGRLyricsDrawingAurora,

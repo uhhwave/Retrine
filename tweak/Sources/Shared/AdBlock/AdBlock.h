@@ -45,8 +45,13 @@ NSData *SGPatchBootstrap(NSData *body);
 // nil when the bytes are not that message.
 NSData *SGPatchAccountAttributes(NSData *body);
 NSData *SGPatchRemoteConfiguration(NSData *body);
+// The ResolveResponse with scope.name set to true, added when the server sent none; nil when the bytes are not
+// that message.
+NSData *SGForceRemoteBool(NSData *body, NSString *scope, NSString *name);
 // OfflineCompanion.m: Pixie's standalone nebula transformer; no envelope interception.
 BOOL SGOfflineCompanionLoaded(void);
+// Whether the loaded Pixie companion's build patched Spotify for Offline Backup.
+BOOL SGOfflineBackupPatched(void);
 NSData *SGPatchOfflineAccountAttributes(NSData *body, BOOL *recognized);
 
 // Feeds.m: a browsita, casita or scrollsita feed with its ad sections taken out; nil when there

@@ -44,6 +44,7 @@ void SGRSetLyricsTextShown(SGRLyricsText text, BOOL shown) {
 // Style substitutes use real UIKit cells/labels; no product row ordering or status logic here.
 UIColor *SGGrey(void) { return UIColor.grayColor; }
 UIColor *SGPageBackground(void) { return UIColor.blackColor; }
+id<SGPageTheme> SGPageColors;
 void SGPresentDark(UIViewController *controller) { controller.overrideUserInterfaceStyle = UIUserInterfaceStyleDark; }
 UIView *SGNote(NSString *text) { UILabel *label = [UILabel new]; label.text = text; label.numberOfLines = 0; return label; }
 void SGFitNote(UITableView *table, UIView *note, CGFloat top, CGFloat bottom) {

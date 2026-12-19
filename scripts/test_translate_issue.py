@@ -4,12 +4,13 @@ import importlib.util
 import io
 import json
 import os
+import socket
 import tempfile
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
 from unittest.mock import patch
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 
 SCRIPTS = Path(__file__).resolve().parent
@@ -249,6 +250,51 @@ class TranslateIssueTests(unittest.TestCase):
         self.assertEqual(mod.process_issue(151), "unchanged")
         self.assertEqual(len(self.patches), 1)
 
+    def test_details_across_sections_translate_as_markdown_without_changing_source(self):
+        source = (
+            '<details open><summary title="1 > 0">완료된 항목 (1~3단계 요약)</summary>\r\n'
+            "### 1단계: 시작\r\n첫 줄<br>둘째 줄<br/>끝<hr>\r\n"
+            "### 2단계: 확인\r\n예시 `<details><summary>`\r\n"
+            "### 3단계: 완료\r\n```html\r\n<details><summary>예시</summary>\r\n```\r\n"
+            "</details>  \r\n"
+        )
+        issue = self.add_issue(169, "진행 상황", source)
+
+        def handler(inp):
+            self.assertEqual(
+                inp["body"],
+                "**완료된 항목 (1~3단계 요약)**\n\n"
+                "### 1단계: 시작\n\n첫 줄\n둘째 줄\n끝\n\n---\n\n"
+                "### 2단계: 확인\n\n예시 [[RETRINE_SPAN_0]]\n\n"
+                "### 3단계: 완료\n\n[[RETRINE_SPAN_1]]",
+            )
+            return {
+                "target": "en",
+                "title": "Progress",
+                "body": (
+                    "**Completed items (steps 1–3)**\n\n"
+                    "### Step 1: Start\n\nFirst line\nSecond line\nEnd\n\n---\n\n"
+                    "### Step 2: Check\n\nExample [[RETRINE_SPAN_0]]\n\n"
+                    "### Step 3: Done\n\n[[RETRINE_SPAN_1]]"
+                ),
+            }
+
+        self.gemini_handler = handler
+        self.assertEqual(mod.process_issue(169), "updated")
+        self.assertEqual(mod.strip_auto_translate_block(issue["body"])[0], source)
+        translation = issue["body"][len(source):]
+        self.assertIn("**Completed items (steps 1–3)**", translation)
+        self.assertIn("Example `<details><summary>`", translation)
+        self.assertIn("```html\r\n<details><summary>예시</summary>\r\n```", translation)
+
+    def test_multiline_summary_becomes_one_bold_line_and_empty_or_stray_tags_disappear(self):
+        source = (
+            "<summary>\n  완료된\n  항목 `a  b`  \n</summary>"
+            "<summary></summary><summary> \r\n </summary>"
+            "첫 줄</summary><summary>둘째 줄"
+        )
+        self.assertEqual(mod.extract_translatable_body(source), "**완료된 항목 `a  b`**\n\n첫 줄\n둘째 줄")
+
     def test_english_feature_request_translates_to_korean(self):
         self.add_issue(152, "[Feature Request] Add lyrics button toggle", FEATURE_REQUEST_EN)
 
@@ -407,6 +453,7 @@ class TranslateIssueTests(unittest.TestCase):
         bad_bodies = {
             "nonterminal_text": valid_block + "\n사용자가 아래에 추가한 글",
             "nonterminal_newline": valid_block + "\n",
+            "embedded_closing_details": valid_block.replace("Translated", "Translated </details> text"),
             "duplicate_start": "<!-- retrine-auto-translate:v1:0123456789abcdef title=fedcba9876543210 -->\n\n" + valid_block,
             "duplicate_end": valid_block + "\n<!-- /retrine-auto-translate -->",
             "unclosed_start": "본문\n\n<!-- retrine-auto-translate:v1:0123456789abcdef title=fedcba9876543210 -->\n<details>",
@@ -417,6 +464,8 @@ class TranslateIssueTests(unittest.TestCase):
         }
         for name, body in bad_bodies.items():
             with self.subTest(case=name):
+                with self.assertRaises(mod.MarkerError):
+                    mod.strip_auto_translate_block(body)
                 self.add_issue(200, "[Bug] 테스트", body)
                 self.gemini_handler = None
                 log = io.StringIO()
@@ -452,7 +501,8 @@ class TranslateIssueTests(unittest.TestCase):
         base_body = "재생 문제입니다. [문서](https://example.org/docs) `code` @oneulddu"
         bad_replies = [
             ("raw_html_script", {"target": "en", "title": "Bug", "body": "Issue <script>alert(1)</script> [[RETRINE_SPAN_0]] [[RETRINE_SPAN_1]]"}),
-            ("raw_html_details", {"target": "en", "title": "Bug", "body": "Issue </details> [[RETRINE_SPAN_0]] [[RETRINE_SPAN_1]]"}),
+            ("raw_html_open_details", {"target": "en", "title": "Bug", "body": "Issue <details> [[RETRINE_SPAN_0]] [[RETRINE_SPAN_1]]"}),
+            ("raw_html_close_details", {"target": "en", "title": "Bug", "body": "Issue </details> [[RETRINE_SPAN_0]] [[RETRINE_SPAN_1]]"}),
             ("html_comment", {"target": "en", "title": "Bug", "body": "Issue <!-- hi --> [[RETRINE_SPAN_0]] [[RETRINE_SPAN_1]]"}),
             ("event_handler", {"target": "en", "title": "Bug", "body": "Issue onclick=alert(1) [[RETRINE_SPAN_0]] [[RETRINE_SPAN_1]]"}),
             ("javascript_uri", {"target": "en", "title": "Bug", "body": "Issue javascript:alert(1) [[RETRINE_SPAN_0]] [[RETRINE_SPAN_1]]"}),
@@ -560,6 +610,37 @@ class TranslateIssueTests(unittest.TestCase):
         sleep_mock.assert_called_once_with(mod.MAX_RETRY_AFTER_SECONDS)
         self.assertEqual(mod.parse_retry_after({"Retry-After": "not-a-number"}), 1)
         self.assertEqual(mod.parse_retry_after({"Retry-After": "-5"}), 1)
+
+    def test_gemini_recovers_from_direct_and_wrapped_timeouts(self):
+        reply = {"target": "en", "title": "", "body": "Done"}
+        errors = [TimeoutError(), URLError(TimeoutError())]
+        if socket.timeout is not TimeoutError:
+            errors.append(URLError(socket.timeout()))
+        for error in errors:
+            with self.subTest(error=error), patch.object(mod.time, "sleep") as sleep:
+                responses = iter([error, reply])
+                self.gemini_handler = lambda _: next(responses)
+                self.assertEqual(mod.call_gemini("", "완료"), reply)
+                sleep.assert_called_once_with(1)
+
+    def test_gemini_propagates_second_timeout(self):
+        for second in (TimeoutError(), URLError(TimeoutError())):
+            with self.subTest(second=second), patch.object(mod.time, "sleep"):
+                responses = iter([TimeoutError(), second])
+                self.gemini_handler = lambda _: next(responses)
+                with self.assertRaises(type(second)) as caught:
+                    mod.call_gemini("", "완료")
+                self.assertIs(caught.exception, second)
+
+    def test_gemini_does_not_retry_non_timeout_url_or_client_errors(self):
+        for error in (URLError(ConnectionRefusedError()), HTTPError("", 400, "Bad Request", {}, None)):
+            with self.subTest(error=error), patch.object(mod.time, "sleep") as sleep:
+                responses = iter([error])
+                self.gemini_handler = lambda _: next(responses)
+                with self.assertRaises(type(error)) as caught:
+                    mod.call_gemini("", "완료")
+                self.assertIs(caught.exception, error)
+                sleep.assert_not_called()
 
     def test_pr_and_bot_issues_are_skipped(self):
         self.add_issue(191, "[Bug] PR title", "본문", is_pr=True)

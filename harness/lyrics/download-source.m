@@ -7,4 +7,8 @@ void HarnessFinishGlyphClose(void) {
 }
 #define dispatch_time HarnessTime
 #define dispatch_after HarnessAfter
+#ifdef SG_LYRICS_TRANSLATION_ACTIVITY
+#define SG_LYRICS_FIXTURE_ACTIVITY
+#import "translation-activity.h"
+#endif
 #import "Redesigned/Kit/SGRDownload.m"

@@ -30,6 +30,7 @@ cat <<'OBJC'
 #import "Core/SGCore.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Lyrics/Lyrics.h"
+#import "Shared/LyricsSources/LyricsSources.h"
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Player/Player.h"
@@ -134,8 +135,9 @@ def slice_between(start_marker, end_marker):
     return src[i:j]
 print(slice_between("static UIImage *thumbPicture(", "// Issue #33:"))
 print(slice_between("static void syncThumb(void) {", "#pragma mark - the measurements"))
+print(slice_between("BOOL SGRPlayerLyricsOpen(void) {", "BOOL SGRPlayerPageOpen(void) {"))
 print(slice_between("static void deferLyricsHostRefresh(UIView *host, SGRLyricsPending flags) {", "// A layout pass, a new track"))
-print(slice_between("%hook _TtC19NowPlaying_ViewImpl24NowPlayingViewController", "// The bar morphs back") + "\n%end\n")
+print(slice_between("%hook _TtC19NowPlaying_ViewImpl24NowPlayingViewController", "- (void)viewWillDisappear:") + "\n%end\n")
 print(slice_between("#pragma mark - the track changing under them", "%ctor {"))
 PY
 cat <<'OBJC'
@@ -189,6 +191,9 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     -Wall -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations \
     "$OUT/LyricsPage.m" "$OUT/PlayerLyricLine.m" "$OUT/PlayerLyricsGate.m" "$OUT/KaraokeGate.m" \
     "$HERE/lyrics-scene-gate-check.m" \
+    $( [ -f "$SRC/Redesigned/Lyrics/SGRKaraokeLayout.m" ] && echo "$SRC/Redesigned/Lyrics/SGRKaraokeLayout.m" ) \
+    $( [ -f "$SRC/Redesigned/Lyrics/SGRKaraokeRows.m" ] && echo "$SRC/Redesigned/Lyrics/SGRKaraokeRows.m" ) \
+    $( [ -f "$SRC/Redesigned/Lyrics/WordStudy.m" ] && echo "$SRC/Redesigned/Lyrics/WordStudy.m" "$HERE/../lyrics/study-stubs.m" ) \
     "$SRC/Redesigned/Lyrics/LyricsText.m" "$SRC/Redesigned/Lyrics/LyricsLook.m" \
     "$SRC/Redesigned/Lyrics/LyricsStyle.m" "$SRC/Redesigned/Lyrics/SGRSingButton.m" \
     "$SRC/Redesigned/Lyrics/MeaningSheet.m" "$SRC/Redesigned/Lyrics/AutoTranslatorName.m" \
@@ -213,6 +218,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleVersion</key><string>1</string>
 </dict></plist>
 PLIST
+sh "$HERE/../catalyst-scene.sh" "$APP" SceneGateApp
 codesign -f -s - "$APP" >/dev/null 2>&1
 "$APP/Contents/MacOS/SceneGate"
 SG_GATE_LINE_OFF=1 "$APP/Contents/MacOS/SceneGate"

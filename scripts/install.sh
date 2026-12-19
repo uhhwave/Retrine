@@ -54,19 +54,19 @@ if [ -n "$_signing_env" ] && [ -f "$_signing_env" ]; then
   fi
 fi
 unset _signing_env _signing_dir _had_p12 _saved_p12 _had_profile _saved_profile
-# .phone.env also holds your phone's Tailscale address and bundle id for scripts/phone.py, and a
-# PHONE_UDID already exported here wins over the file.
+. "$ROOT/scripts/with-phone"
 _exported_udid="${PHONE_UDID-}"
-_phone_env="$(retrine_find_local "$ROOT" .phone.env || true)"
-[ -n "$_phone_env" ] && [ -f "$_phone_env" ] && . "$_phone_env"
+load_phone_env "${PHONE_ENV:-.phone.env}"
+SIGN_PROFILE="${PHONE_SIGN_PROFILE:-${SIGN_PROFILE-}}"
 # A copy of .phone.env.example keeps the comment after the value; only the UDID before it counts.
 PHONE_UDID="${_exported_udid:-${PHONE_UDID-}}"
 PHONE_UDID="$(printf '%s' "${PHONE_UDID%%#*}" | tr -d '[:space:]')"
-unset _exported_udid _phone_env
-cd "$ROOT"
+unset _exported_udid
 : "${SIGN_P12:?set SIGN_P12 in .signing.env}" "${SIGN_PROFILE:?set SIGN_PROFILE in .signing.env}" "${SIGN_P12_PASSWORD:?set SIGN_P12_PASSWORD in .signing.env}"
 
 IN="${1:?usage: $0 <ipa or .app folder>}"
+[[ "$IN" = /* ]] || IN="$PWD/$IN"
+cd "$ROOT"
 # A folder is signed where it is, and zsign then re-signs only what changed since its last signing.
 if [ -d "$IN" ]; then SIGNED="$IN"; else SIGNED="${IN%.ipa}-signed.ipa"; fi
 
@@ -77,9 +77,9 @@ command -v zsign >/dev/null || { echo "missing zsign -> brew install zsign" >&2;
 # CFBundleIdentifier, so tapping the lock screen card then asks for a bundle that does not exist and
 # nothing opens. A wildcard App ID needs no rewrite: the entitlement takes the IPA's own bundle id.
 PROFILE_PLIST="$(mktemp)"
+trap 'rm -f "$PROFILE_PLIST"' EXIT
 security cms -D -i "$SIGN_PROFILE" > "$PROFILE_PLIST" 2>/dev/null
 APP_ID="$(plutil -extract Entitlements.application-identifier raw -o - "$PROFILE_PLIST" 2>/dev/null || true)"
-rm -f "$PROFILE_PLIST"
 APP_ID="${APP_ID#*.}"
 
 sign() {  # sign [bundle id]
@@ -91,7 +91,6 @@ sign() {  # sign [bundle id]
   fi
 }
 
-if [ -n "$APP_ID" ] && [ "$APP_ID" != "*" ]; then sign "$APP_ID"; else sign; fi
 # devicectl promises its table only to humans; scripts read the JSON, which it keeps stable.
 # One tab separated line per paired, physical iPhone: hardware UDID, marketing name, and its tunnel state,
 # which reads "connected" over USB and "disconnected" when the phone is only paired, over the network.
@@ -156,6 +155,16 @@ PY
 
 UDID="$(phone)" || exit 1
 [ -n "$UDID" ] || { echo "no paired iPhone over USB or the network" >&2; exit 1; }
+python3 - "$PROFILE_PLIST" "$UDID" <<'PY'
+import plistlib, sys
+with open(sys.argv[1], "rb") as stream:
+    profile = plistlib.load(stream) or {}
+if "ProvisionedDevices" in profile:
+    devices = profile["ProvisionedDevices"]
+    if not isinstance(devices, list) or sys.argv[2] not in devices:
+        sys.exit("Selected iPhone UDID is not in the signing profile's ProvisionedDevices")
+PY
+if [ -n "$APP_ID" ] && [ "$APP_ID" != "*" ]; then sign "$APP_ID"; else sign; fi
 quit_app
 echo "==> installing $SIGNED to $UDID"
 out="$(xcrun devicectl device install app --device "$UDID" "$SIGNED" 2>&1)" || { printf '%s\n' "$out" | grep -iE "error|reason|description" | head -5 >&2; exit 1; }

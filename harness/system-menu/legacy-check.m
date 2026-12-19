@@ -24,6 +24,16 @@ __attribute__((objc_runtime_name("_TtC7Fixture4Peer")))
 
 static void check(BOOL ok, NSString *message) { if (!ok) HARNESS_FAIL(@"%@", message); }
 
+// UIKit adds a label's text and a button's trait only once its accessibility runtime is loaded, which a harness
+// process can't count on.
+static NSString *spokenLabel(UIView *view) {
+    return view.accessibilityLabel ?: ([view isKindOfClass:UILabel.class] ? ((UILabel *)view).text : nil);
+}
+
+static UIAccessibilityTraits spokenTraits(UIView *view) {
+    return view.accessibilityTraits | ([view isKindOfClass:UIButton.class] ? UIAccessibilityTraitButton : 0);
+}
+
 static NSHashTable *activeLinks;
 static void watchDisplayLinks(void) {
     activeLinks = [NSHashTable weakObjectsHashTable];
@@ -357,6 +367,32 @@ static void checkOpening(UIView *window, UIView *anchor, UIButton *item) {
     }
 }
 
+static void testHostedReturn(UIWindow *window, UIButton *anchor) {
+    __block NSInteger previews = 0;
+    UIAction *back = [UIAction actionWithTitle:@"돌아가기" image:nil identifier:SGRDropdownDJBackAction
+        handler:^(UIAction *item) { check(SGRDropdownReturnHostedRows(anchor), @"hosted back failed"); }];
+    UIAction *voice = [UIAction actionWithTitle:@"음성" image:nil identifier:[SGRDropdownDJVoicePrefix stringByAppendingString:@"1"]
+        handler:^(UIAction *item) { HARNESS_FAIL(@"preview selected a voice"); }];
+    UIAction *preview = [UIAction actionWithTitle:@"미리 듣기" image:nil identifier:[SGRDropdownDJPreviewPrefix stringByAppendingString:@"1"]
+        handler:^(UIAction *item) { previews++; }];
+    NSString *changed = @"harness.voices";
+    UIAction *open = [UIAction actionWithTitle:@"선택" image:nil identifier:SGRDropdownDJPickerAction handler:^(UIAction *item) {
+        check(SGRDropdownHoldForRows(anchor), @"picker did not hold its source");
+        check(SGRDropdownMorphToRows(anchor, ^{ return [UIMenu menuWithChildren:@[back, voice, preview]]; }, changed, nil), @"picker did not open");
+    }];
+    UIMenu *more = [UIMenu menuWithTitle:@"더 보기" children:@[open]];
+    check(SGRDropdownPresent(anchor, anchor, [UIMenu menuWithChildren:@[more]], nil), @"hosted source did not open");
+    [row(window, @"더 보기") sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [row(window, @"선택") sendActionsForControlEvents:UIControlEventTouchUpInside];
+    UIButton *button = (id)SGFirstView(window, ^BOOL(UIView *v) { return [v isKindOfClass:UIButton.class] && [v.accessibilityLabel isEqual:@"미리 듣기"]; });
+    [button sendActionsForControlEvents:UIControlEventTouchUpInside];
+    check(previews == 1 && row(window, @"음성"), @"preview closed the picker");
+    [row(window, @"돌아가기") sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [NSNotificationCenter.defaultCenter postNotificationName:changed object:nil];
+    check(row(window, @"선택") && !row(window, @"돌아가기"), @"late picker refresh replaced the returned submenu");
+    SGRDropdownDismissFrom(anchor);
+}
+
 void runLegacyCheck(UIWindow *window) {
     UIView *host = window.rootViewController.view;
     watchDisplayLinks();
@@ -373,6 +409,7 @@ void runLegacyCheck(UIWindow *window) {
     [host addSubview:opaque];
     [host addSubview:transparent];
     [host addSubview:anchor];
+    if (legacyExpected()) testHostedReturn(window, anchor);
     SGRKeepOpaque(opaque);
     SGRSuppress(transparent);
     static char group;
@@ -402,7 +439,7 @@ void runLegacyCheck(UIWindow *window) {
         if (i == 0) {
             __block BOOL header = NO;
             SGForEachView(window, ^(UIView *view) {
-                if ((view.accessibilityTraits & UIAccessibilityTraitHeader) && [view.accessibilityLabel isEqual:@"타이밍"]) header = YES;
+                if ((view.accessibilityTraits & UIAccessibilityTraitHeader) && [spokenLabel(view) isEqual:@"타이밍"]) header = YES;
             });
             check(header, @"localized inline section title missing");
             checkOpening(window, anchor, row(window, @"음악"));
@@ -425,7 +462,7 @@ void runLegacyCheck(UIWindow *window) {
             testDeferredCommand(window, anchor);
         }), @"could not reopen menu");
         UIButton *pick = row(window, @"음악");
-        check(pick.enabled && (pick.accessibilityTraits & UIAccessibilityTraitButton), @"rendered row not accessible");
+        check(pick.enabled && (spokenTraits(pick) & UIAccessibilityTraitButton), @"rendered row not accessible");
         [pick sendActionsForControlEvents:UIControlEventTouchUpInside];
     }), @"outside-tap menu didn't open");
     during();

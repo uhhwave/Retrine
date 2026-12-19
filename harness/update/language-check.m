@@ -16,7 +16,10 @@ int main(int argc, const char *argv[]) {
         NSMutableDictionary *defaults = [@{@"AppleLanguages": @[@(argv[3])]} mutableCopy];
         if (![choice isEqualToString:@"absent"]) defaults[SGKeyLanguage] = @([choice integerValue]);
         [NSUserDefaults.standardUserDefaults setVolatileDomain:defaults forName:NSArgumentDomain];
-        NSString *expected = @(argv[2]);
+        NSString *language = @(argv[2]);
+        NSString *expected = @{@"en": @"Cancel", @"ko": @"취소", @"es": @"Cancelar",
+                               @"vi": @"Hủy", @"ru": @"Отмена", @"zh-Hans": @"取消"}[language];
+        HARNESS_CHECK([SGLanguage() isEqualToString:language]);
         HARNESS_CHECK([SGL(@"common.cancel", @"Cancel") isEqualToString:expected]);
         // A preference change waits for the next process, rather than mixing languages mid-launch.
         defaults[SGKeyLanguage] = @1;
@@ -76,7 +79,7 @@ int main(int argc, const char *argv[]) {
                 }
             });
         }
-        NSLog(@"[harness] language %@ PASS", choice);
+        NSLog(@"[harness] language %@ system %s -> %@ PASS", choice, argv[3], language);
     }
     return 0;
 }

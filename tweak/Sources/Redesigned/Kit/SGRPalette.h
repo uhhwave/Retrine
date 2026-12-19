@@ -22,6 +22,8 @@ typedef struct {
     // edge: for a page, whose cover dissolves into the field across its whole width, where the bottom edge
     // is a scanned cover's pale border or whatever strip happens to sit at the foot of the picture.
     BOOL mainColor;
+    // Portraits dissolve through the subject, not the more saturated scenery behind it.
+    BOOL artistPhoto;
 } SGRPaletteRequest;
 
 @interface SGRPalette : NSObject

@@ -106,7 +106,7 @@ source = fixture + helpers + "\n@interface Popup : UIViewController\n@end\n@impl
 with tempfile.TemporaryDirectory(prefix="dj-dialog-") as temp:
     out = Path(temp)
     (out / "check.m").write_text(source)
-    subprocess.run(["xcrun", "clang", "-fobjc-arc", "-fblocks", str(out / "check.m"),
+    subprocess.run(["xcrun", "--sdk", "macosx", "clang", "-fobjc-arc", "-fblocks", str(out / "check.m"),
                     "-framework", "Foundation", "-o", str(out / "dj-check")], check=True)
     for scenario in range(7):
         subprocess.run([str(out / "dj-check"), str(scenario)], check=True)

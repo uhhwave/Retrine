@@ -348,16 +348,44 @@ static void markSelector(AudioUnit output,uint64_t epoch,double frame,double rat
     float *lane = data->mBuffers[0].mData;
     for (UInt32 i=0; i<frames; ++i) lane[i] = .125f;
 }
-static OSStatus markedStage(UInt32 frames, AudioBufferList *data, SGPlayerPull pull, void *context) {
+static bool heardGap;
+static OSStatus markedStage(UInt32 frames, AudioBufferList *data, SGPlayerPull pull, void *context, bool gap) {
+    heardGap = gap;
     OSStatus status = pull(context,frames,data,NULL);
     float *lane = data->mBuffers[0].mData;
     for (UInt32 i=0; i<frames; ++i) lane[i] *= 2;
     return status;
 }
 static void rollbackCases(NSUserDefaults *d) {
+    // Identical buffer layout: only the settled generation distinguishes these pulls.
+    Output *output = music();
+    marker = .125f;
+    float samples[1024];
+    SGPlayerSetStage(markedStage);
+    invalidateFormat(output, NULL, sampleRate);
+    render(samples);
+    HARNESS_CHECK(samples[0] == .125f);
+    pthread_mutex_lock(&sg_outputsLock);
+    AudioStreamBasicDescription client, hardware;
+    HARNESS_CHECK(!settle(output, &client, &hardware, NULL, NULL));
+    HARNESS_CHECK(verifiedFormat(output));
+    render(samples);
+    HARNESS_CHECK(samples[0] == .125f);
+    reselect(YES, nil);
+    pthread_mutex_unlock(&sg_outputsLock);
+    render(samples);
+    HARNESS_CHECK(samples[0] == .25f && heardGap);
+    invalidateFormat(output, NULL, sampleRate);
+    pthread_mutex_lock(&sg_outputsLock);
+    HARNESS_CHECK(!settle(output, &client, &hardware, NULL, NULL));
+    reselect(YES, nil);
+    pthread_mutex_unlock(&sg_outputsLock);
+    render(samples);
+    HARNESS_CHECK(samples[0] == .25f && !heardGap);
+    marker = 0;
+    drainMain();
     HARNESS_CHECK(SGTrySetPlayerSpeed(2));
     SGPlayerSetSourceSelector(markSelector);
-    SGPlayerSetStage(markedStage);
     rateWritten = ^{
         dispatch_semaphore_t finished = dispatch_semaphore_create(0);
         dispatch_async(writerQueue(), ^{

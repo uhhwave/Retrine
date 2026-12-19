@@ -1,0 +1,86 @@
+{
+  "id": "retrine-spotify-9.2.4-pixie-1.4",
+  "spotify_version": "9.2.4",
+  "spotify_build": "920402656",
+  "uuid": "d7a6a3ae1b3a3f7c9f9029d39340d28e",
+  "shared_uuid": "73a42afbd57239bb89918e47a9911fcd",
+  "pixie_version": "1.4",
+  "primary": false,
+  "minimum_ios": "15.0",
+  "preferred_address": "0x100000000",
+  "provenance": {
+    "repository": "My-Name-Is-Jeff/vitrine",
+    "commit": "f4cb8584a9a444ed77d039f86f85752889225f45",
+    "license": "GPL-3.0",
+    "scope": "Native, trace, export, offline-success layout (including entry and outlined-helper guards), cache-map and cache-storage sites come from upstream vendor/vitrine-pixie/NativeDownloads/tools/discover_target.py run on the clean IPA. Caves are allocated for Retrine trampolines in header or __TEXT tail padding within branch range. Share guards (wrapper second callee + 0x60), cache_key_body, render_callback, SpotifyShared UUID and the field shift were read locally from the same IPA.",
+    "runtime_layout": {
+      "basis": "Upstream discovery validates the reservation counters by data flow; the quota block is the 9.2.2 block moved by the same delta as the setter loads.",
+      "upstream_fields": {
+        "shift": "manager_field_shift=144: setter loads moved +0x8 over 9.2.2; upstream discovery reports reservation counters 0x340 = 0x2b0+0x90.",
+        "render": "render_callback is the one exact match of 9.2.2's first 88 callback bytes."
+      },
+      "local_static_proof": "NativeDownloads/tests/profiles.py:StaticProfile92x pins clean IPA setter bytes: LDR at setter+0x30 -> +0x350, +0x34 -> +0x348, +0x44 -> +0x360, +0x54 -> +0x358, +0x64 -> +0x368 (9.2.2 offsets +0x8), and provider+0x28 mov x28,x8.",
+      "device_check": "iPhone 13 Pro, 2026-12-12: the quota read 1/1000000 at the shifted block (the track kept from the 9.2.6 run, after reinstalling) and a single-track download worked.",
+      "unverified": "Queue flags keep the unshifted 0x220 base as on 9.2.2; they remain unproven on every target and downloads do not depend on them."
+    }
+  },
+  "runtime": "runtime-1.2.json",
+  "admission": {
+    "enabled": true,
+    "reservation_counters_verified": true,
+    "runtime_layout_verified": true,
+    "jailbreak": false
+  },
+  "native": {
+    "setter": "0x104dc5bec",
+    "setter_cave": "0x100020000",
+    "setter_original": "e6031eaaaf607095fe0306aafd7b11a9",
+    "manager_vtable": "0x10dd41760",
+    "window": "0x10643c454",
+    "call_site": "0x10643c460",
+    "window_original": "e4e30191e5c30091e00317aa2200805220013fd6a18301d1",
+    "provider": "0x106e3367c",
+    "provider_head": "ff0306d1fc6f12a9fa6713a9f85f14a9f65715a9f44f16a9fd7b17a9fdc30591f50305aaf40300aafc0308aa08404239",
+    "mapping": "0x106e336e0",
+    "mapping_original": "f60301aa5f080071480080520815881a5f00007113159f1a",
+    "selector_cave": "0x100020030",
+    "dlsym_stub": "0x10aab7640",
+    "dlsym_stub_head": "d0a00190103242f900021fd6",
+    "render_callback": "0x104cc51bc",
+    "manager_field_shift": 144,
+    "provider_context_register": 28
+  },
+  "trace_points": [
+    {"name":"Request","address":"0x10643c460","cave":"0x1000200f0","original":"02008052","kind":0},
+    {"name":"Success","address":"0x105af1cc0","cave":"0x1000201e0","original":"ff4301d1f44f03a9fd7b04a9fd030191","kind":1},
+    {"name":"Failure","address":"0x108b4a318","cave":"0x10d47a8a0","original":"ff4301d1f44f03a9fd7b04a9fd030191","kind":2}
+  ],
+  "export": {
+    "cave_base": "0x1000202e0",
+    "cave_stride": 512,
+    "points": {
+      "CacheKey":{"address":"0x103764128","original":"ff0301d1fd7b03a9fdc30091e20308aa","kind":0,"cave":"0x1000202e0"},
+      "StreamKey":{"address":"0x109406844","original":"ff0302d1f65705a9f44f06a9fd7b07a9","kind":1,"cave":"0x10d47a9a0"},
+      "CacheCipher":{"address":"0x102e35c7c","original":"f657bda9f44f01a9fd7b02a9fd830091","kind":2,"cave":"0x100020480"},
+      "CacheCipherApple":{"address":"0x100492484","original":"fa67bba9f85f01a9f65702a9f44f03a9","kind":3,"cave":"0x100020620"},
+      "MediaKeyPath":{"address":"0x10643c2c8","original":"ff4305d1fc6f0fa9fa6710a9f85f11a9","kind":4,"cave":"0x1000207c0"},
+      "MediaKeyBlob":{"address":"0x105fbd35c","original":"f657bda9f44f01a9fd7b02a9fd830091","kind":5,"cave":"0x100020960"},
+      "MediaContext":{"address":"0x1053ad598","original":"a15e4039","kind":6,"cave":"0x100020b00"},
+      "MediaRecord":{"address":"0x105fbd3ec","original":"fd7b42a9","kind":7,"cave":"0x100020ca0"},
+      "UnsealedMediaKey":{"address":"0x1064eca88","original":"e003803d","kind":10,"cave":"0x100020e40"}
+    },
+    "windows": {
+      "layout0":{"address":"0x105af1cd0","bytes":"130040f92000c03de003803d20c0c03ce0c3803c688640f8000540f9ff2300b9e103009137e4e296"},
+      "layout1":{"address":"0x1013aadf4","bytes":"600e40f9689240f9090040f9290940f90111009120013fd6"},
+      "layout2":{"address":"0x10aa57f2c","bytes":"150040f9e00315aa130442f8"},
+      "layout3":{"address":"0x10aa58084","bytes":"a022009161420291c6510217"},
+      "layout_entry":{"address":"0x1013aadd0","bytes":"f44fbea9fd7b01a9fd430091e20301aaf30300aa282040b91f09007120020054c8020035"},
+      "cache_storage_owner":{"address":"0x10a8b1dd0","bytes":"e2b30291e02340f9e1031caa81be5097e81740f9000140f9fb1b0394991c0394000340f9f81b0394961c0394e023019176be509734008052b4831638e0230191a16302d12200805264703896e0230191e1b302918202805260703896e023019161e20a916abe5097"},
+      "unseal_guard":{"address":"0x1064eca80","bytes":"dd591295c04af83ce003803d"},
+      "unseal_caller":{"address":"0x105fbd3bc","bytes":"000540f9080040f9081540f921510091e20313aa00013fd6"},
+      "share_wrapper_guard":{"address":"0x101253508","bytes":"e00314aaa340ab95010080d2f40318aa6108d894"},
+      "share_constructor_guard":{"address":"0x1048556fc","bytes":"e00314aae20313aae30316aa7af68995"},
+      "cache_key_body":{"address":"0x103764138","bytes":"08c842b9e81300b908e00a910001c03de003803d2000c03de043813c"}
+    }
+  }
+}

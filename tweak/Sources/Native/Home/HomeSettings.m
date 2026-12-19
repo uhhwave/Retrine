@@ -1,5 +1,6 @@
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
+#import "Shared/LikedSongs/ArtistSettings.inc"
 #import "Home.h"
 
 static SGModRow *choiceRow(NSString *title, NSString *subtitle, SGHomeChoice choice) {
@@ -22,6 +23,7 @@ UIViewController *SGHomeGradientPage(void) {
 
 SGModSection *SGNativeLibrarySection(void) {
     return SGSection(SGL(@"settings.home.library.header", @"Library"), @[
+            SGArtistSearchPinnedRow(),
             SGFlagRow(SGL(@"settings.home.library.denser_rows.title", @"Denser rows"), @"ios-feature-yourlibaryx.denser_rows_enabled"),
             SGFlagRow(SGL(@"settings.home.library.sort_playlists_recent.title", @"Sort playlists by recently updated"), @"ios-feature-yourlibaryx.recently_updated_playlists_sort_enabled"),
             SGFlagRow(SGL(@"settings.home.library.sort_artists_recent.title", @"Sort artists by recently updated"), @"ios-feature-yourlibaryx.recently_updated_artists_sort_enabled"),
@@ -50,9 +52,6 @@ UIViewController *SGHomeSettingsPage(void) {
             SGHideRow(SGL(@"settings.home.hide.shortcuts.title", @"Shortcuts grid"), nil, SGHideHomeShortcuts),
             SGHideRow(SGL(@"settings.home.hide.promo.title", @"Promo cards"), nil, SGHideHomePromo),
             SGHideRow(SGL(@"settings.home.hide.previews.title", @"Preview cards"), nil, SGHideHomePreviews),
-            SGHideRow(SGL(@"settings.home.hide.dj_card.title", @"DJ card"), nil, SGHideHomeDJ),
-            SGKillRow(SGL(@"settings.home.hide.dj_button.title", @"DJ button"), @"ios-home-evopage-impl.idj_show_dj_button"),
-            SGKillRow(SGL(@"settings.home.hide.dj_beta_badge.title", @"DJ beta badge"), @"ios-home-evopage-impl.dj_mdc_beta_badge_enabled"),
         ]),
     ];
     return [[SGModPage alloc] initWithTitle:SGL(@"settings.main.home.title", @"Home") intro:SGRestartNote sections:sections footer:nil];

@@ -5,7 +5,7 @@
 // (Album/AlbumHeader.x); the artist page's picture-aware photo reads its photo with the artist variant (SGRPhotoRead,
 // below).
 //
-// The image is aspect-filled into a 256x256 bitmap and averaged in 4x4 blocks to a 64x64 sample, read in OKLab;
+// The image is fitted to a 256-pixel long side and averaged into a 64x64 sample, read in OKLab;
 // pixels under half opaque are left out of every measure. Measured: the border (the outer 3 rows and columns, the
 // corners in both) and its per-component median, the foot (the bottom 9 rows), the mean lightness and chroma, the
 // share of pixels with L under 0.25, and six k-means clusters (12 iterations) with their coverage, lightness and
@@ -13,14 +13,14 @@
 //
 //     solid        85% of the border within 0.05 of its median and 55% of all pixels within 0.06 of it: dark
 //                  under L 0.35, light over L 0.85 with chroma under 0.04, else coloured; the border's colour
-//     dark accent  mean L under 0.33 or 60% of pixels under L 0.25, and a cluster of chroma 0.08 or more covering
-//                  15% or more with L between 0.15 and 0.9: the widest such cluster, then the most chromatic
 //     portrait     faces covering 5% or more, the lowest face edge at or below half the height: the foot's colour
 //                  outside the faces, while any of the foot is outside them
-//     colourful    mean chroma 0.06 or more: the cluster with the most coverage times chroma
+//     dark accent  mean L under 0.33 or 60% of pixels under L 0.25, and the widest cluster at the foot has
+//                  chroma 0.08 or more, covers 15% or more and has L between 0.15 and 0.9: that cluster
+//     colourful    mean chroma 0.06 or more: the widest cluster at the foot
 //     foot         the foot's colour
 //
-// A picture that is not solid is also given to Vision on the 256x256 bitmap: faces, and salient objects above 0.5
+// A picture that is not solid is also given to Vision on the bitmap: faces, and salient objects above 0.5
 // confidence. Its pixel-only reading is delivered first and the final one replaces it; a Vision error makes the pixel
 // reading final, so a cover is never held up by it.
 //

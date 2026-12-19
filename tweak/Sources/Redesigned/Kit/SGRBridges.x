@@ -15,6 +15,7 @@
 #pragma mark - now playing artwork
 
 NSNotificationName const SGRNowPlayingArtworkDidChangeNotification = @"spotifyglass.redesign.nowPlayingArtworkDidChange";
+NSNotificationName const SGRNowPlayingArtworkWillResumeNotification = @"spotifyglass.redesign.nowPlayingArtworkWillResume";
 
 @interface SGRWantedArtwork : NSObject
 @property(nonatomic, copy) NSString *track, *album, *source, *revision;
@@ -35,12 +36,23 @@ NSNotificationName const SGRNowPlayingArtworkDidChangeNotification = @"spotifygl
 static SGRWantedArtwork *wanted;
 static SGRDisplayedArtwork *displayed;
 static __weak UIImageView *sg_barCover;
+static __weak UIView *sg_barView, *sg_playerArtworkHost;
 static NSURLSessionDataTask *sg_fetch;
 static atomic_ulong sg_fetchGeneration;
 static BOOL sg_resignedActive;
+static BOOL sg_enteringForeground;
+static BOOL sg_wasBackgrounded;
+
+void SGRSetNowPlayingArtworkHost(UIView *host) {
+    sg_playerArtworkHost = host;
+}
+
+static UIWindow *artworkWindow(void) {
+    return sg_playerArtworkHost.window ?: sg_barView.window;
+}
 
 static BOOL artworkIsActive(void) {
-    return !sg_resignedActive && SGRArtworkAppIsActive();
+    return SGRArtworkAppCanPrepare(sg_resignedActive, sg_enteringForeground) && SGRArtworkSceneCanPrepare(artworkWindow());
 }
 
 static void cancelFetch(void) {
@@ -83,7 +95,7 @@ static NSString *choiceKey(NSString *album, NSString *token) {
 // The picture a track names, largest first, and where it can be fetched from. A local file's cover the
 // user picked (Shared/LocalFiles) is a file of its own, named afresh for every new one, so its name is
 // the picture.
-static NSString *pictureOf(SPTPlayerTrack *track, NSURL **url) {
+NSString *SGRTrackArtworkSource(SPTPlayerTrack *track, NSURL **url) {
     NSString *album = SGTrackAlbumURI(track);
     NSURL *custom = SGAlbumCoverStillURL(album);
     if (custom) {
@@ -231,11 +243,12 @@ static void followPlayer(BOOL force) {
     NSString *album = SGTrackAlbumURI(track);
     SGAlbumCoverBindHost(sg_barCover, uri, album);
     NSURL *url = nil;
-    NSString *key = pictureOf(track, &url) ?: [@"track:" stringByAppendingString:uri];
+    NSString *key = SGRTrackArtworkSource(track, &url) ?: [@"track:" stringByAppendingString:uri];
     NSSet *keys = [NSSet setWithArray:SGAlbumCoverMetadataKeys(track.metadata)];
     [SGRExtraCovers() barImage:sg_barCover track:uri album:album keys:keys];
     if (!force && [wanted.track isEqual:uri] && (wanted.album == album || [wanted.album isEqual:album]) &&
         [wanted.source isEqual:key] && [wanted.metadataKeys isEqual:keys]) {
+        if (sg_wasBackgrounded && displayed && ![displayed.source isEqual:wanted.source]) display(nil);
         if (artworkIsActive()) publishLocalCover();
         return;
     }
@@ -244,6 +257,7 @@ static void followPlayer(BOOL force) {
     wanted.track = uri; wanted.album = album; wanted.source = key; wanted.metadataKeys = keys;
     wanted.revision = [key hasPrefix:@"choice:"] ? url.lastPathComponent : nil;
     wanted.generation = atomic_load(&sg_fetchGeneration);
+    if (sg_wasBackgrounded && displayed && ![displayed.source isEqual:wanted.source]) display(nil);
     if (!artworkIsActive()) return;
     if ([key isEqual:displayed.source] && displayed.quality == SGRArtworkQualityExact) {
         publish(displayed.image, key, SGRArtworkQualityExact);
@@ -296,7 +310,6 @@ UIImage *SGRNowPlayingArtwork(NSString **trackURI, NSString **identity) {
 static SGRArtworkFollower *sg_follower;
 
 static char kBarCardKey, kBarImageKey;
-static __weak UIView *sg_barView;
 
 static void publishBarArtwork(void) {
     if (!artworkIsActive()) return;
@@ -374,6 +387,16 @@ void SGRObservePlayerTransition(id owner, void (^changed)(id owner)) {
     [kept addObject:observation];
 }
 
+static void resumeArtwork(void) {
+    if (!artworkIsActive()) return;
+    followPlayer(!sg_fetch);
+    publishBarArtwork();
+    if (sg_wasBackgrounded) {
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRNowPlayingArtworkWillResumeNotification object:nil];
+        if (!sg_resignedActive) sg_wasBackgrounded = NO;
+    }
+}
+
 %ctor {
     if (!SGRedesignedUI()) return;
     // Ahead of the watchers, so the picture a track wants is known before any screen is read for it.
@@ -388,13 +411,27 @@ void SGRObservePlayerTransition(id owner, void (^changed)(id owner)) {
     for (NSNotificationName name in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification]) {
         [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
             sg_resignedActive = YES;
+            sg_enteringForeground = NO;
+            if ([note.name isEqualToString:UIApplicationDidEnterBackgroundNotification]) sg_wasBackgrounded = YES;
             cancelFetch();
         }];
     }
+    [center addObserverForName:UIApplicationWillEnterForegroundNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        if (!sg_wasBackgrounded || sg_enteringForeground) return;
+        sg_enteringForeground = YES;
+        resumeArtwork();
+    }];
     [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         sg_resignedActive = NO;
-        followPlayer(YES);
-        publishBarArtwork();
+        sg_enteringForeground = NO;
+        resumeArtwork();
+    }];
+    [center addObserverForName:SGRArtworkSceneDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        if (note.object != artworkWindow().windowScene) return;
+        if (!SGRArtworkSceneCanPrepare(artworkWindow())) {
+            sg_wasBackgrounded = YES;
+            cancelFetch();
+        } else if (sg_wasBackgrounded) resumeArtwork();
     }];
     // A cover picked or removed for the local file playing changes the picture with no new track, so the
     // track is looked at again. Posted on the main thread.

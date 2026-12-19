@@ -31,9 +31,13 @@ the Pitch and the row read "−3 st".
   closed and again with it open, and reports where its row sits each time, `PASS` when the row is inside
   the block and the switch shows what was set.
 
-- `sleep` opens the ⋯ card, checks it has the block, then pushes a second sheet into it with no tap, as
+- `sleep` delivers the header hit to the gesture delegates without sending `UIControlEventTouchDown`,
+  checks the ⋯ card has Speed and pitch and Music Video, then pushes a second sheet into it with no tap, as
   the card's Sleep timer row does: `PASS` when that sheet has no block.
-- `notap` presents a sheet from the player with no tap on the more button: `PASS` when it has no block.
+- `notap` touches the adjacent minimize button, then opens a track's `Context menu` outside the header:
+  `PASS` when neither touch marks it as the player's sheet.
+  Add `free` to either case to use the Reinvented Free navigation bar instead of `HeaderElementsUnit`,
+  and `check-run` to exit after the assertions.
 - `minute` runs `MinuteLabel.x` on Spotify's two sleep timer cells, mocked under their class names: a label
   reading "1 minutes" in each reads "1 minute" in the font it had, and "5 minutes", "1 minuto" and a label
   outside those cells stay as they were.

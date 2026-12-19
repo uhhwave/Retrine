@@ -67,6 +67,14 @@ void guard_run(void *state, float *l, float *r, uint32_t count) {
     if (synthetic) ticks += runTicks;
 }
 
+extern void SGDSPLiveprogRunPair(SGDSPLiveprog *leaving, float *fromLeft, float *fromRight,
+                                 SGDSPLiveprog *state, float *left, float *right, uint32_t frames);
+void guard_pair(SGDSPLiveprog *leaving, float *fromLeft, float *fromRight,
+                SGDSPLiveprog *state, float *l, float *r, uint32_t count) {
+    SGDSPLiveprogRunPair(leaving, fromLeft, fromRight, state, l, r, count);
+    if (synthetic) ticks += 2 * runTicks;
+}
+
 SGDSPLiveprog *guard_create(const char *script, double rate, bool *slow, char *error, size_t errorSize) {
     SGDSPLiveprog *vm = SGDSPLiveprogCreate(script, rate, slow, error, errorSize);
     if (script && !strncmp(script, "desc: held\n", 11)) {
@@ -309,6 +317,39 @@ static void abandonment(void) {
             "the worker frees its abandoned VM after returning, even after engine destruction");
 }
 
+static void renderBudget(void) {
+    synthetic = true;
+    cost(0.1, 48000);
+    SGDSPEngine *engine = SGDSPEngineCreate(48000);
+    load(engine, "@block\ng=0.5;\n@sample\nloop(64,x+=1);spl0*=g;spl1*=g;");
+    for (int i = 0; i < 3; i++) block(engine);
+    require(!SGDSPEngineLiveprogError(engine), "a trivial block leaves room for 64 iterations per sample");
+    level(0.125f, -0.0625f);
+    load(engine, "@block\nloop(34464,_global.steps+=1);\n@sample\nspl0*=0.5;spl1*=0.5;");
+    block(engine);
+    require(!SGDSPEngineLiveprogError(engine), "a replacement using exactly 65536 + 34464 steps succeeds");
+    load(engine, "@init\n_global.steps=0;\n@block\nloop(1025,_global.steps+=1);\n@sample\nloop(63,_global.steps+=1);");
+    block(engine);
+    require(SGDSPEngineLiveprogError(engine) != NULL, "a replacement exceeding the shared budget by one trips in the fade");
+
+    // Shared variables disappear with the last VM that references them.
+    bool slow = false;
+    char error[128] = "";
+    SGDSPLiveprog *probe = SGDSPLiveprogCreate("@sample\nspl0=_global.steps;", 48000, &slow, error, sizeof error);
+    require(probe != NULL, "crossfade counter reader loads");
+    float l = 0, r = 0;
+    SGDSPLiveprogRun(probe, &l, &r, 1);
+    require(l == 100000, "the first excess loop body never executes");
+    SGDSPLiveprogFree(probe);
+    SGDSPEngineFree(engine);
+
+    engine = SGDSPEngineCreate(48000);
+    load(engine, "@sample\nloop(128,x+=1);");
+    block(engine);
+    require(SGDSPEngineLiveprogError(engine) != NULL, "aggregate sample work trips in its first block");
+    SGDSPEngineFree(engine);
+}
+
 static void limits(void) {
     bool slow = false;
     char message[128] = "";
@@ -378,8 +419,9 @@ static void limits(void) {
     load(engine, "@sample\n//#eel-no-optimize:2\na=2;b=3;spl0*=((a+b)*(a-b))/-10;spl1*=((a*b)-(b-a))/10;");
     for (int i = 0; i < 3; i++) block(engine);
     level(0.125f, -0.0625f);
-    for (NSString *body in @[@"loop(320,loop(320,x+=1));", @"while((x+=1)<100100);"]) {
-        load(engine, [[@"@sample\n" stringByAppendingString:body] UTF8String]);
+    for (NSString *script in @[@"@sample\nloop(320,loop(320,x+=1));", @"@sample\nwhile((x+=1)<100100);",
+                               @"@block\nloop(45000,x+=1);\n@sample\nloop(64,x+=1);"]) {
+        load(engine, script.UTF8String);
         // The previous trip's cached tail plays out in the first block after a reload, before this script runs.
         block(engine);
         if (!SGDSPEngineLiveprogError(engine)) block(engine);
@@ -547,7 +589,7 @@ int main(int argc, char **argv) {
             thresholds(96000);
         } else if (!strcmp(argv[1], "normal")) normalScript();
         else if (!strcmp(argv[1], "heavy")) heavy();
-        else if (!strcmp(argv[1], "limits")) limits();
+        else if (!strcmp(argv[1], "limits")) { limits(); renderBudget(); }
         else if (!strcmp(argv[1], "deadline")) deadline();
         else if (!strcmp(argv[1], "abandonment")) abandonment();
         else if (!strcmp(argv[1], "messages")) messages();

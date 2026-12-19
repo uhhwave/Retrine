@@ -11,8 +11,9 @@ SDK=$(xcrun --sdk macosx --show-sdk-path)
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$SRC" \
     -Wno-deprecated-declarations \
-    "$SRC/Redesigned/Player/PlayerQueue.m" "$HERE/check.m" \
+    "$SRC/Redesigned/Player/PlayerQueue.m" "$HERE/check.m" "$HERE/../scene.m" \
     "$SRC/Redesigned/Kit/SGRPlayingBarsView.m" \
+    "$SRC/Redesigned/Kit/SGRMotionPolicy.m" \
     -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics \
     -o "$APP/Contents/MacOS/Check"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
@@ -24,5 +25,6 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleVersion</key><string>1</string>
 </dict></plist>
 PLIST
+sh "$HERE/../catalyst-scene.sh" "$APP" SGRHarnessScene
 codesign -f -s - "$APP" >/dev/null 2>&1
 "$APP/Contents/MacOS/Check"

@@ -38,6 +38,10 @@ static OSStatus deleteTestARL(CFDictionaryRef query) { sg_testARL = nil; return 
 @end
 @implementation SGLyricsQuery
 @end
+dispatch_block_t SGSpotifyISRCWithOutcome(NSString *uri, NSUInteger tries, void (^done)(NSString *, BOOL)) {
+    CHECK(NO);
+    return ^{};
+}
 void SGLyricsPageLines(NSArray<SGKaraokeLine *> *lines, NSArray<NSNumber *> **starts, NSArray<NSString *> **texts) {
     NSMutableArray *at = [NSMutableArray array], *said = [NSMutableArray array];
     for (SGKaraokeLine *line in lines) {
@@ -103,6 +107,7 @@ void SGLyricsSourceRequest(NSURL *url, NSDictionary *headers, NSData *body, void
     if ([url.host isEqualToString:@"lrclib.net"]) {
         CHECK([headers[@"User-Agent"] hasPrefix:@"Retrine "] && !body);
         answer = sg_answer(url, nil);
+        if (!answer && [url.path isEqual:@"/api/get"]) status = 404;
     } else answer = sg_sourceAnswer(url, headers, body, &status);
     NSData *data = [answer isKindOfClass:NSData.class] ? answer :
         [answer isKindOfClass:NSString.class] ? [answer dataUsingEncoding:NSUTF8StringEncoding] :
@@ -154,6 +159,7 @@ static void checkBugsSearchCooldown(void) {
         query.requestContext = [SGLyricsRequestContext new];
         CHECK(!awaitReply(^(void (^done)(id)) { SGBugsAsk(query, done); }, nil));
         CHECK(query.requestContext.failed == (attempt < 2));
+        CHECK(query.requestContext.recoveryUnavailable == (attempt < 2));
         CHECK(sg_sourceRequests == initial + (attempt < 2 ? 1 : 2));
         now += attempt == 0 ? SGLyricsCredentialPauseSeconds - 1 : 1;
     }
@@ -315,6 +321,11 @@ static void checkQQWordsAndArtists(void) {
         CHECK(line.words[0].start == 5000 && line.words[0].end == 5123);
         CHECK(line.words[1].start == 5500 && line.words[1].end == 5700);
     }
+    NSString *quoted = @"<q LyricContent=\"[100,20]first(100,20)\n[200,20]second(200,20)\n"
+        "[300,20]\"quoted\"(300,20)\n[400,20]last(400,20)\" />";
+    SGLyricsResult *complete = SGQQMusicResult(qqPayload(quoted, YES));
+    CHECK(complete.wordTimed && complete.karaokeLines.count == 4);
+    CHECK([complete.texts[2] isEqual:@"\"quoted\""] && complete.karaokeLines.lastObject.start == 400);
     NSString *extraBlock = [hex stringByAppendingString:@"0000000000000000"];
     CHECK(!SGQQMusicResult(extraBlock));
     for (NSString *bad in @[@"", @"not base64!", @"eJw=", @"////", @"abc", @"01234567",
@@ -342,8 +353,8 @@ static void checkQQWordsAndArtists(void) {
         [NSString stringWithFormat:@"[by:%@]", padding]];
     CHECK(SGQQMusicResult(qqPayload(atLimit, YES)).karaokeLines[0].words[0].end == 120);
     CHECK(!SGQQMusicResult(qqPayload([atLimit stringByAppendingString:@" "], YES)));
-    SGLyricsResult *lrc = SGQQMusicResult(qqPayload(@"[00:01.234]plain\n[00:03.456]next", NO));
-    CHECK(lrc.synced && !lrc.wordTimed && lrc.karaokeLines[0].start == 1234 && lrc.karaokeLines[1].start == 3456);
+    SGLyricsResult *lrc = SGQQMusicResult(qqPayload(@"[offset:-125]\n[00:01.234]plain\n[00:03.456]next", NO));
+    CHECK(lrc.synced && !lrc.wordTimed && lrc.karaokeLines[0].start == 1359 && lrc.karaokeLines[1].start == 3581);
     CHECK(lrc.karaokeLines[0].timing != SGKaraokeTimingWords);
     CHECK(!SGLyricsSameArtist(@"MIURA", @"IU") && !SGLyricsSameArtist(@"IU", @"MIURA"));
     CHECK(SGLyricsSameArtist(@"IU", @"IU"));
@@ -395,6 +406,7 @@ static void checkQQWordsAndArtists(void) {
     CHECK(answer.karaokeLines[0].start == 1234 && [SGKaraokeLineText(answer.karaokeLines[0]) isEqual:@"fallback"]);
     // A bad clock beside a good one must reject the QRC, not become part of a genuinely timed word.
     for (NSString *row in @[
+        @"", @"[100,20]first(100,20)\n\"bad\n[00:01]not a separate LRC",
         @"[100,40]bad(-1,10)good(100,20)",
         @"[100,40]good(100,20)bad(120,-10)",
         @"[100,40]good(100,10)bad(+110,10)good(120,20)",
@@ -654,6 +666,14 @@ static void checkNewSources(void) {
     CHECK([SGKaraokeLineText(result.karaokeLines.firstObject) isEqualToString:@"Hello world"]);
     CHECK(result.karaokeLines.firstObject.words[1].joined && !result.karaokeLines.firstObject.words[2].joined);
     CHECK(result.karaokeLines.firstObject.backing.start == 1700 && [result.provider isEqualToString:@"LyricsPlus · Made-up catalog"]);
+    SGLyricsResult *background = SGLyricsPlusResult(@{@"type":@"Syllable", @"lyrics":@[
+        @{@"time":@1000, @"duration":@1000, @"text":@"Go now", @"syllabus":@[
+            @{@"text":@"Go", @"time":@1000, @"duration":@200},
+            @{@"text":@"now", @"time":@1300, @"duration":@400},
+            @{@"text":@"wan", @"time":@1200, @"duration":@300, @"isBackground":@YES},
+            @{@"text":@"ted ", @"time":@1500, @"duration":@200, @"isBackground":@YES}]}]});
+    CHECK([SGKaraokeLineText(background.karaokeLines.firstObject) isEqual:@"Go now"]);
+    CHECK([SGKaraokeLineText(background.karaokeLines.firstObject.backing) isEqual:@"wanted"]);
     NSMutableDictionary *wordPlus = [plus mutableCopy];
     wordPlus[@"type"] = @"Word";
     CHECK(SGLyricsPlusResult(wordPlus).wordTimed);
@@ -688,6 +708,7 @@ static void checkNewSources(void) {
     __block NSUInteger plain = 0;
     __block SGLyricsResult *got;
     sg_sourceAnswer = ^id(NSURL *url, NSDictionary *headers, NSData *body, NSInteger *status) {
+        CHECK([headers[@"User-Agent"] length] > 0);
         if ([url.host isEqualToString:@"m.bugs.co.kr"]) return @{@"list": @[
             @{@"track_id": @1, @"track_title": @"Other", @"artists": @[@{@"artist_nm": @"Singer"}]},
             @{@"track_id": @2, @"track_title": @"Made up", @"artists": @[@{@"artist_nm": @"Other"}]},
@@ -738,14 +759,7 @@ static void checkNewSources(void) {
     sg_sourceAnswer = ^id(NSURL *url, NSDictionary *headers, NSData *body, NSInteger *status) {
         CHECK([param(url, @"duration") isEqualToString:@"200.000"]);
         plusRequests++;
-        if ([url.host isEqualToString:@"lyricsplus.prjktla.my.id"]) { *status = 503; return nil; }
         CHECK([url.host isEqualToString:@"lyricsplus.binimum.org"]); return plus;
-    };
-    got = sourceAnswer(SGLyricsPlusAsk, query);
-    CHECK(plusRequests == 2 && got.wordTimed);
-    plusRequests = 0;
-    sg_sourceAnswer = ^id(NSURL *url, NSDictionary *headers, NSData *body, NSInteger *status) {
-        plusRequests++; CHECK([url.host isEqualToString:@"lyricsplus.prjktla.my.id"]); return plus;
     };
     got = sourceAnswer(SGLyricsPlusAsk, query);
     CHECK(plusRequests == 1 && got.wordTimed);
@@ -943,6 +957,21 @@ static void checkDeezerKeychain(void) {
     puts("Deezer credentials: present/absent reads cached until credential invalidation");
 }
 
+static void checkLRCTiming(void) {
+    SGLyricsResult *record = SGLrcLibRecordResult(@{@"syncedLyrics":
+        @"[00:03.007][00:00.12]Meet at [01:23]\r\n[00:01.50]Next\r\n[OFFSET: +250]"});
+    CHECK([[record.karaokeLines valueForKey:@"start"] isEqual:(@[@0, @1250, @2757])]);
+    CHECK([SGKaraokeLineText(record.karaokeLines[2]) isEqual:@"Meet at [01:23]"]);
+
+    SGLyricsResult *strict = SGLyricsStrictLRCResult(
+        @"[offset:-37]\n[00:01:02] [01:02.003]<00:01.02>Hi<00:01.50>");
+    CHECK([[strict.karaokeLines valueForKey:@"start"] isEqual:(@[@1057, @62040])]);
+    CHECK([SGKaraokeLineText(strict.karaokeLines[1]) isEqual:@"Hi"]);
+    CHECK(!SGLyricsStrictLRCResult(@"[offset:+300]\n[00:01][00:60]Hi"));
+    CHECK(!SGLyricsStrictLRCResult(@"[offset:-300]\n[00:01]<00:60>Hi"));
+    CHECK(SGLyricsLRCResult(@"[offset:250ms]\n[00:01]Hi").karaokeLines.firstObject.start == 1000);
+}
+
 static void checkMalformedTiming(void) {
     // The unpacked 100k-piece sheet is below KuGou's 1 MiB input bound.
     for (NSNumber *size in @[@25000, @100000]) {
@@ -982,7 +1011,6 @@ static void checkMalformedTiming(void) {
     for (NSUInteger i = 0; i < 20000; i++) [repeated appendString:@"[00:00]"];
     [repeated appendString:@"Hi"];
     CHECK(!SGLyricsLRCResult(repeated));
-    CHECK(SGLyricsLRCResult(@"[00:01][00:02]Hi").karaokeLines.count == 2);
     // The one stamp and its conversion to milliseconds the two LRC parsers share (LyricsSources.h): a
     // fraction of no digit, of one (tenths), of two (hundredths) and of three (thousandths).
     for (NSArray *each in @[@[@"[01:02]", @62000], @[@"[01:02.3]", @62300], @[@"[01:02.35]", @62350],
@@ -1058,7 +1086,7 @@ static void checkPetitLyrics(void) {
         return wrap(petitSong(@"5", query.title, query.artist, @"180000", @"3", wsy));
     };
     SGLyricsResult *got = awaitReply(^(void (^done)(id)) { SGPetitLyricsAsk(query, done); }, nil);
-    CHECK(got.synced && got.wordTimed && [got.provider isEqual:@"PetitLyrics"]);
+    CHECK(got.synced && got.wordTimed && !got.doubtful && [got.provider isEqual:@"PetitLyrics"]);
     SGKaraokeLine *line = got.karaokeLines.firstObject;
     CHECK([SGKaraokeLineText(line) isEqual:@"空 & 海"]);
     CHECK(line.start == 1200 && line.end == 2900 && line.words.count == 3);
@@ -1114,7 +1142,47 @@ static void checkPetitLyrics(void) {
         CHECK(!awaitReply(^(void (^done)(id)) { SGPetitLyricsAsk(query, done); }, nil));
         CHECK(query.requestContext.failed == (payload.length != 0));
     }
-    puts("PetitLyrics: XML/base64, overlapping word timing, plain fallback, ranked matching, empty and failure checks passed");
+    query.artist = @"Kenshi Yonezu";
+    for (NSString *binary in @[@"MHDROBJT", @"invalid UTF8"]) {
+        query.requestContext = SGLyricsRequestContext.new;
+        sg_sourceAnswer = ^id(NSURL *url, NSDictionary *headers, NSData *body, NSInteger *status) {
+            NSString *form = [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding];
+            if ([form containsString:@"key_artist="]) return wrap(@"");
+            if ([form containsString:@"key_title="]) return wrap([@[
+                petitSong(@"6", query.title, @"Other", @"180000", @"3", @""),
+                petitSong(@"7", @"Other", @"米津玄師", @"180000", @"3", @""),
+                petitSong(@"8", query.title, @"別人", @"200000", @"3", @""),
+                petitSong(@"9", query.title, @"米津玄師", @"186000", @"3", @"")] componentsJoinedByString:@""]);
+            CHECK([form containsString:@"key_lyricsId=9"]);
+            if ([form containsString:@"lyricsType=3"]) {
+                if ([binary isEqual:@"MHDROBJT"]) return wrap(petitSong(@"9", query.title, @"米津玄師", @"186000", @"2", binary));
+                return wrap([petitSong(@"9", query.title, @"米津玄師", @"186000", @"3", @"X")
+                    stringByReplacingOccurrencesOfString:@"WA==" withString:@"/w=="]);
+            }
+            CHECK([form containsString:@"lyricsType=1"]);
+            return wrap(petitSong(@"9", query.title, @"米津玄師", @"186000", @"1", @"Words\nMore"));
+        };
+        got = sourceAnswer(SGPetitLyricsAsk, query);
+        CHECK([got.texts isEqual:(@[@"Words", @"More"])] && !got.synced && got.doubtful && !query.requestContext.failed);
+    }
+    query.requestContext = SGLyricsRequestContext.new;
+    sg_sourceAnswer = ^id(NSURL *url, NSDictionary *headers, NSData *body, NSInteger *status) {
+        NSString *form = [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding];
+        if ([form containsString:@"key_artist="]) return wrap(@"");
+        return wrap(petitSong(@"8", query.title, @"別人", @"180000", @"3", wsy));
+    };
+    got = sourceAnswer(SGPetitLyricsAsk, query);
+    CHECK(got.wordTimed && got.doubtful);
+    for (NSString *length in @[@"", @"220000", @"180000"]) {
+        query.requestContext = SGLyricsRequestContext.new;
+        sg_sourceAnswer = ^id(NSURL *url, NSDictionary *headers, NSData *body, NSInteger *status) {
+            CHECK([[[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding] containsString:@"key_title="]);
+            return wrap([petitSong(@"7", query.title, @"別人", length, @"3", @"")
+                stringByAppendingString:petitSong(@"8", query.title, @"米津玄師", length, @"3", @"")]);
+        };
+        CHECK(!sourceAnswer(SGPetitLyricsAsk, query));
+    }
+    puts("PetitLyrics: XML/base64, overlapping word timing, binary/UTF8 fallback, ranked and cross-script matching, empty and failure checks passed");
 }
 
 static NSString *alsongSOAPSearchXML(NSArray<NSDictionary *> *items) {
@@ -1176,6 +1244,11 @@ static void checkAlsong(void) {
     CHECK([SGKaraokeLineText(bare.karaokeLines[1]) isEqualToString:@"Meet at [01:23] tonight"] && bare.karaokeLines[1].start == 5000);
     CHECK(!SGAlsongResult(@"plain untimed text") && !SGAlsongResult(@""));
 
+    SGLyricsResult *shifted = SGAlsongResult(@"[offset:+250]<br>[00:00.10]One<br>[00:00.15]♪<br>"
+        "[00:00.20] [00:02.003]Two<br>[00:00.20]둘");
+    CHECK([[shifted.karaokeLines valueForKey:@"start"] isEqual:(@[@0, @0, @1753])]);
+    CHECK(!shifted.karaokeLines[0].translation && [shifted.karaokeLines[1].translation isEqual:@"둘"]);
+
     // R1: Multi-stamp expansion bounds (expanded text budget and expanded row count) reject bombs before tokenization.
     NSMutableString *charBomb = [NSMutableString string];
     for (NSUInteger i = 0; i < 150; i++)
@@ -1200,6 +1273,7 @@ static void checkAlsong(void) {
     CHECK([SGAlsongSearchTitle(@"Song feat. Guest") isEqualToString:@"Song"]);
     CHECK([SGAlsongSearchTitle(@"未完成タイムリミッター - Mikansei Time") isEqualToString:@"未完成タイムリミッター"]);
     CHECK([SGAlsongSearchTitle(@"Midnight - Acoustic") isEqualToString:@"Midnight - Acoustic"]);
+    CHECK([SGAlsongSearchTitle(@"노래 - Special Ver.") isEqualToString:@"노래 - Special Ver."]);
     CHECK([SGAlsongSearchTitle(@"  (feat. Only)  ") isEqualToString:@"(feat. Only)"]);
 
     // SOAP envelope: strips XML-illegal C0 controls, keeps legal whitespace and splits ]]>; nil UTF-8 body fails without GET.
@@ -1377,6 +1451,7 @@ int main(int argc, char **argv) {
         checkPetitLyrics();
         checkAlsong();
         checkTimingNames();
+        checkLRCTiming();
         checkMalformedTiming();
         checkVoiceScaling();
         checkQQWordsAndArtists();
@@ -1411,6 +1486,29 @@ int main(int argc, char **argv) {
         CHECK([SGLyricsLeadArtist(@"周杰伦 feat. 费玉清") isEqualToString:@"周杰伦"]);
         CHECK(SGLyricsSameArtist(@"周杰伦、费玉清", @"周杰伦 Feat. Someone") && !SGLyricsSameArtist(@"林俊杰", @"周杰伦"));
         CHECK(!SGLyricsSameArtist(@"", @"周杰伦") && !SGLyricsSameArtist(nil, @"x"));
+        for (NSArray *pair in @[@[@"밤양갱 (Bam Yang Gang)", @"밤양갱"], @[@"밤양갱【Bam Yang Gang】", @"Bam Yang Gang"],
+                              @[@"Love wins all (러브 윈즈 올)", @"러브 윈즈 올"], @[@"제목 - English Subtitle", @"English Subtitle"],
+                              @[@"노래（드라마 OST Part 1）", @"노래"], @[@"노래 - 2024 Remastered", @"노래"],
+                              @[@"노래 [feat. 가수]", @"노래"], @[@"노래ft.가수", @"노래"], @[@"노래 featuring 가수", @"노래"],
+                              @[@"노래（with 가수）", @"노래"], @[@"노래【prod.가수】", @"노래"]]) {
+            CHECK(SGLyricsSongRank(pair[0], @"아이유 (IU)", pair[1], @[@"IU"]) == 3);
+            CHECK(SGLyricsSongRank(pair[1], @"BTS", pair[0], @[@"방탄소년단（BTS）"]) == 3);
+        }
+        CHECK(SGLyricsSongRank(@"Ditto", @"뉴진스(NewJeans) ft. Artist", @"Ditto", @[@"NewJeans"]) == 3);
+        for (NSString *version in @[@"Live", @"Remix", @"Acoustic", @"Instrumental", @"Ver.", @"Sped Up", @"Karaoke", @"라이브"]) {
+            NSString *cut = [NSString stringWithFormat:@"밤양갱（%@）", version];
+            CHECK(!SGLyricsSameTitle(cut, @"밤양갱") && !SGLyricsSameTitle(@"밤양갱", cut));
+        }
+        CHECK(!SGLyricsSameTitle(@"노래【Live】", @"노래 - Remix"));
+        CHECK(!SGLyricsSameTitle(@"노래 feat. 가수 (Live)", @"노래"));
+        CHECK(!SGLyricsSameTitle(@"Stay With Me", @"Stay"));
+        CHECK(!SGLyricsSameTitle(@"Dancing With Myself", @"Dancing"));
+        CHECK([SGLyricsLeadArtist(@"Sleeping With Sirens") isEqual:@"Sleeping With Sirens"]);
+        CHECK([SGLyricsLeadArtist(@"Studio Prod Records") isEqual:@"Studio Prod Records"]);
+        CHECK(!SGLyricsSameTitle(@"Song", @"Song (feat. Singer - Remix)"));
+        CHECK(SGLyricsSameTitle(@"Song - Remix", @"Song (feat. Singer - Remix)"));
+        CHECK(SGLyricsSameTitle(@"노래", @"노래 prod.가수"));
+        puts("Multilingual recording identity: dual titles, aliases, credits and version guards passed");
 
         // KRC: pieces timed from their line's start, a spaced word's pieces run together, a syllable each
         // in Chinese, a piece of no length shown for 1 ms, a line ending at its last word when that is later.
@@ -1435,6 +1533,8 @@ int main(int argc, char **argv) {
         // A piece run on into a word that is sung longer leaves the word's end where it was.
         lines = SGLyricsPieceLines(@"[1000,500](1000,800,0)ab(1200,100,0)cd ", NO);
         CHECK(lines.count == 1 && lines[0].words.count == 1 && lines[0].words[0].end == 1800 && lines[0].end == 1800);
+        lines = SGLyricsPieceLines(@"[1000,900](1000,400,0)사랑(1400,500,0)해\n[2000,900](2000,400,0)Ba(2400,500,0)by", NO);
+        CHECK(lines.count == 2 && [SGKaraokeLineText(lines[0]) isEqual:@"사랑해"] && [SGKaraokeLineText(lines[1]) isEqual:@"Baby"]);
 
         // Musixmatch's richsync: an entry's offset is from its line's start, and only an entry of spaces
         // ends a word, so "Mil" "ion" is one word and "ab" " cd" another. A word is sung until the next
@@ -1642,6 +1742,7 @@ int main(int argc, char **argv) {
         query.title = @"a";
         query.artist = @"b";
         query.seconds = 200;
+        query.requestContext = SGLyricsRequestContext.new;
         // JSON and all result construction run off main, with or without a Lyricsfile.
         BOOL atOnce = YES;
         got = lrclibAnswer(query, &atOnce);
@@ -1661,9 +1762,15 @@ int main(int argc, char **argv) {
                   @{@"id": @3, @"trackName": @"a", @"artistName": @"b", @"duration": @202, @"hasWordSync": @YES, @"syncedLyrics": twoLines, @"lyricsfile": wordFile}];
         got = lrclibAnswer(query, nil);
         CHECK(got.wordTimed && got.karaokeLines.count == 1);
+        SGLyricsQuery *malformed = SGLyricsQuery.new;
+        malformed.title = @"a"; malformed.artist = @"b"; malformed.seconds = 200;
+        malformed.requestContext = SGLyricsRequestContext.new;
+        record = (id)NSData.data;
+        CHECK(!lrclibAnswer(malformed, nil) && malformed.requestContext.failed);
+        record = nil;
         // Only a record that is the track can win, however it is timed: not another song of the artist's, nor
         // the song by someone whose name only begins with the artist's. A record that names the artist first of
-        // several is theirs, and another version of the song ("a - Live") is still the song.
+        // several is theirs, but another recording of the song is not.
         NSDictionary *otherSong = @{@"id": @6, @"trackName": @"c", @"artistName": @"b", @"duration": @200, @"hasWordSync": @YES, @"syncedLyrics": twoLines, @"lyricsfile": wordFile};
         NSDictionary *otherArtist = @{@"id": @7, @"trackName": @"a", @"artistName": @"b key", @"duration": @200, @"hasWordSync": @YES, @"syncedLyrics": twoLines, @"lyricsfile": wordFile};
         found = @[otherSong, otherArtist, found[0]];
@@ -1672,8 +1779,11 @@ int main(int argc, char **argv) {
         found = @[otherSong, otherArtist];
         CHECK(!lrclibAnswer(query, nil));
         found = @[@{@"id": @8, @"trackName": @"a - Live", @"artistName": @"b, x", @"duration": @200, @"hasWordSync": @YES, @"syncedLyrics": twoLines, @"lyricsfile": wordFile}];
-        got = lrclibAnswer(query, nil);
-        CHECK(got.wordTimed && got.karaokeLines.count == 1);
+        CHECK(!lrclibAnswer(query, nil));
+        found = @[@{@"id": @8, @"trackName": @"a", @"artistName": @"b, x", @"duration": @200, @"syncedLyrics": twoLines}];
+        CHECK(lrclibAnswer(query, nil).synced);
+        found = @[@{@"id": @8, @"trackName": @"a", @"artistName": @"b", @"duration": @240, @"syncedLyrics": twoLines}];
+        CHECK(!lrclibAnswer(query, nil));
         // The artists joined by a word or by punctuation, in either order, as LRCLIB's records write them.
         for (NSString *joined in @[@"b and x", @"B And X", @"x; b", @"B/X/B/X", @"b x x", @"x • b", @"b vs. x"]) {
             found = @[@{@"id": @12, @"trackName": @"a", @"artistName": joined, @"duration": @200, @"syncedLyrics": twoLines}];

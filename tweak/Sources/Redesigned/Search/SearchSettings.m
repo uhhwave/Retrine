@@ -1,5 +1,6 @@
-// The redesign's Search page: what the Browse page collapses (SearchSections.x) and the category cards' glass
-// (SearchCards.x), each on until switched off and read at launch, and Spotify's camera in the header (SearchPage.x),
+// The redesign's Search page: what the Browse page collapses (SearchSections.x), the category cards' glass
+// (SearchCards.x) and the results page's top result color (SearchResultColor.x), each on until switched off and read
+// at launch, and Spotify's camera in the header (SearchPage.x),
 // off until switched on and read as the page lays out. It leads with a preview of the Browse page
 // (Kit/SGRPagePreview.h) that follows the first three.
 #import "Core/SGCore.h"
@@ -15,14 +16,12 @@ static const NSUInteger kPromoCover = 3;
 static const CGFloat kPromo = 52, kPromoRadius = 8, kPromoBar = 9, kPromoBarShare = 0.45, kPromoPad = 12;
 // Browse all: two columns of cards, a heading bar over them. Each card is its color with a bar for its title at the
 // top leading corner and its cover turned at the trailing edge, as Spotify draws it (SearchCards.x).
-static const NSUInteger kCategoryRows = 3, kCategoryColumns = 2, kFirstCategory = 0;
+static const NSUInteger kCategoryRows = 3, kFirstCategory = 0;
 static const CGFloat kCategory = 50, kCategoryGap = 8, kCategoryArt = 34, kCategoryTurn = 25 * M_PI / 180;
 // How far in from the card's trailing and bottom edges the turned cover's middle sits, in the cover's sides.
 static const CGSize kCategoryArtIn = {0.3, 0.25};
 static const CGFloat kCategoryBar = 8, kCategoryBarShare = 0.45, kHeadingBar = 9, kHeadingBarShare = 0.3, kHeadingGap = 8;
-// Spotify's own card: corner 4 and its title 8 in; on tinted glass: the card radius and the title 12 in, the color
-// running to this much of its brightness at the far corner, a rim catching the light (SearchCards.x).
-static const CGFloat kSpotifyRadius = 4, kSpotifyTitleInset = 8, kGlassRadius = 12, kGlassTitleInset = 12;
+static const CGFloat kSpotifyRadius = 4, kSpotifyTitleInset = 8;
 static const CGFloat kFarBrightness = 0.55, kRimAlpha = 0.3;
 
 static UIColor *darker(UIColor *color) {
@@ -74,15 +73,15 @@ static SGRPagePreview *searchPreview(NSString *videosName, NSString *otherName, 
 
     UIView *heading = SGRPreviewBar(SGRPrimary());
     NSMutableArray<NSArray<UIView *> *> *categories = [NSMutableArray array];
-    for (NSUInteger i = 0; i < kCategoryRows * kCategoryColumns; i++) {
+    for (NSUInteger i = 0; i < kCategoryRows * SGRSearchColumns; i++) {
         UIColor *color = SGRPreviewColor(kFirstCategory + i);
         UIView *plate = [UIView new];
         plate.backgroundColor = color;
         plate.clipsToBounds = YES;
         plate.layer.cornerCurve = kCACornerCurveContinuous;
-        UIView *glass = SGRPreviewGradient(@[color, darker(color)], CGPointZero, CGPointMake(1, 1));
+        UIView *glass = SGRPreviewGradient(@[darker(color), color], CGPointZero, CGPointMake(1, 1));
         glass.layer.borderColor = [UIColor colorWithWhite:1 alpha:kRimAlpha].CGColor;
-        glass.layer.borderWidth = 1 / UIScreen.mainScreen.scale;
+        if (i < SGRSearchColumns) glass.layer.borderWidth = 1 / UIScreen.mainScreen.scale;
         glass.layer.cornerCurve = kCACornerCurveContinuous;
         UIImageView *art = SGRPreviewCover(kFirstCategory + i);
         UIView *bar = SGRPreviewBar(SGRPrimary());
@@ -94,11 +93,13 @@ static SGRPagePreview *searchPreview(NSString *videosName, NSString *otherName, 
         CGFloat headingHeight = kHeadingBar * unit;
         heading.frame = CGRectMake(SGRPagePreviewMargin, 0, width * kHeadingBarShare, headingHeight);
         CGFloat gap = kCategoryGap * unit, top = headingHeight + kHeadingGap * unit, height = kCategory * unit;
-        CGFloat cardWidth = (width - 2 * SGRPagePreviewMargin - (kCategoryColumns - 1) * gap) / kCategoryColumns;
-        CGFloat radius = (onGlass ? kGlassRadius : kSpotifyRadius) * unit, inset = (onGlass ? kGlassTitleInset : kSpotifyTitleInset) * unit;
-        CGFloat art = kCategoryArt * unit;
+        CGFloat cardWidth = (width - 2 * SGRPagePreviewMargin - (SGRSearchColumns - 1) * gap) / SGRSearchColumns;
         [categories enumerateObjectsUsingBlock:^(NSArray<UIView *> *views, NSUInteger i, BOOL *stop) {
-            NSUInteger row = i / kCategoryColumns, column = i % kCategoryColumns;
+            NSUInteger row = i / SGRSearchColumns, column = i % SGRSearchColumns;
+            BOOL featured = onGlass && row == 0;
+            CGFloat radius = (!onGlass ? kSpotifyRadius : featured ? SGRRadiusArtwork : SGRRadiusCover) * unit;
+            CGFloat inset = (featured ? SGRGrid * 1.5 : kSpotifyTitleInset) * unit;
+            CGFloat art = (featured ? kCategoryArt + SGRGrid : kCategoryArt) * unit;
             views[0].frame = CGRectMake(SGRPagePreviewMargin + column * (cardWidth + gap), top + row * (height + gap), cardWidth, height);
             views[0].layer.cornerRadius = radius;
             views[1].frame = views[0].bounds;
@@ -107,7 +108,7 @@ static SGRPagePreview *searchPreview(NSString *videosName, NSString *otherName, 
             views[2].bounds = CGRectMake(0, 0, art, art);
             views[2].center = CGPointMake(cardWidth - art * kCategoryArtIn.width, height - art * kCategoryArtIn.height);
             views[2].transform = CGAffineTransformMakeRotation(kCategoryTurn);
-            views[3].frame = CGRectMake(inset, inset, cardWidth * kCategoryBarShare, kCategoryBar * unit);
+            views[3].frame = CGRectMake(inset, inset, cardWidth * kCategoryBarShare, (featured ? kCategoryBar : kCategoryBar * 0.75) * unit);
         }];
         return top + kCategoryRows * height + (kCategoryRows - 1) * gap;
     }];

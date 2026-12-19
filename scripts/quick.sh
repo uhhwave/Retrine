@@ -41,6 +41,9 @@ if [ ! -f "$CACHE/.from" ] || [ "$IPA" -nt "$CACHE/.from" ] || [ "$(cat "$CACHE/
   printf '%s' "$IPA" > "$CACHE/.from"
 fi
 APP="$(ls -d "$CACHE"/Payload/*.app | head -1)"
+# The flag catalog is read out of the Spotify IPA by the full build; an app built before it carried the
+# table in the dylib, which this build no longer has.
+[ -f "$APP/Retrine.bundle/flags.plist" ] || { echo "the cached app has no flag catalog: run make install once" >&2; exit 1; }
 
 cached_pixie=0
 [ ! -f "$APP/Frameworks/SpotifyAudioProbe.dylib" ] || cached_pixie=1
@@ -55,8 +58,8 @@ if [ "$WIREGUARD" = 1 ]; then
     if _t_sha="$(shasum -a 256 \
           "$APP/Spotify" \
           "$APP/Frameworks/SpotifyShared.framework/SpotifyShared" \
-          "$ROOT/tweak/Sources/Shared/WireGuard/SGWGTargets.inc" \
           "$ROOT/scripts/spotify-transport-scan.py" \
+          "$ROOT/scripts/macho_inspect.py" \
           "$APP/Info.plist" 2>/dev/null)"; then
       TRANSPORT_SIG="$_t_sha"
     fi
@@ -83,9 +86,7 @@ cp "$ROOT/tweak/.theos/obj/spotifyglass.dylib" "$DYLIB"
 install_name_tool -change /Library/Frameworks/CydiaSubstrate.framework/CydiaSubstrate \
   @rpath/CydiaSubstrate.framework/CydiaSubstrate "$DYLIB" 2>/dev/null
 
-# The license notice tweak/Makefile stages beside the strings, which a cache unpacked from a build
-# without WireGuard lacks; a build without it carries no notice.
-rsync -a --delete "$ROOT/tweak/layout/Library/Application Support/Retrine.bundle/" "$APP/Retrine.bundle/"
+bash "$ROOT/scripts/sync-bundle.sh" "$APP/Retrine.bundle"
 NOTICE="$APP/Retrine.bundle/WireGuard-THIRD_PARTY_LICENSES.txt"
 if [ "$WIREGUARD" = 1 ]; then
   cp "$ROOT/WireGuard/THIRD_PARTY_LICENSES.txt" "$NOTICE"

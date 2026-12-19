@@ -18,6 +18,7 @@ typedef struct {
 + (instancetype)new NS_UNAVAILABLE;
 + (instancetype)beginForArtist:(NSString *)artistURI error:(NSError **)error;
 @property (nonatomic, readonly, copy) NSString *artistURI, *revisionID; // nil revision: Automatic
+@property (nonatomic, readonly, copy) NSString *replacementRevisionID;
 @property (nonatomic, readonly) CGRect trimRect;
 @property (nonatomic, readonly) SGArtistLogoAdjustments adjustments;
 @property (nonatomic, readonly, getter=isSuperseded) BOOL superseded;
@@ -32,10 +33,12 @@ typedef struct {
 void SGArtistLogoRead(SGArtistLogoEdit *edit, void (^done)(UIImage *image, NSError *error));
 void SGArtistLogoReadOriginal(SGArtistLogoEdit *edit, void (^done)(UIImage *image, CGRect ink, NSError *error));
 uint64_t SGArtistLogoChoiceGeneration(NSError **error);
+NSArray<NSString *> *SGArtistLogoURIs(NSError **error);
 typedef NS_ENUM(NSInteger, SGArtistLogoClearResult) {
     SGArtistLogoClearNotCommitted, SGArtistLogoClearComplete, SGArtistLogoClearCleanupIncomplete
 };
 SGArtistLogoClearResult SGArtistLogosRemoveAll(NSError **error);
+BOOL SGArtistLogosReclaimOrphans(NSError **error);
 // Count of committed choices and bytes of regular stored masters.
 // On failure, outputs are untouched. May perform filesystem I/O.
 BOOL SGArtistLogosUsage(NSUInteger *count, uint64_t *bytes, NSError **error);

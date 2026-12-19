@@ -31,6 +31,7 @@
 #import "Redesigned/Lyrics/LyricsLook.h"
 #import "Core/SGLocalize.h"
 #import "Shared/LyricsPiP/LyricsPiP.h"
+#import "Shared/CustomVideo/CustomVideo.h"
 #import "PlayerQueue.h"
 #import "ShareCards.h"
 #import "Shared/ArtistBlock/ArtistBlock.h"
@@ -43,6 +44,14 @@ static __weak UIView *sg_moreButton;
 static __weak UIView *sg_spotifyMore;  // Spotify's own ⋯ in the header, whose action brings its sheet up
 static UIControl *(^sg_chaptersLive)(void);
 static BOOL (^sg_chaptersFire)(void);
+
+NSArray<NSString *> *SGRPlayerMenuIdentity(void) {
+    SPTPlayerTrack *track = SGPlayerState().track;
+    NSString *uri = SGURIString(track.URI);
+    if (!uri.length) return @[];
+    id uid = [track respondsToSelector:@selector(UID)] ? track.UID : nil;
+    return [uid isKindOfClass:NSString.class] && [uid length] ? @[[uri copy], [uid copy]] : @[[uri copy]];
+}
 
 BOOL SGRPlayerMenuAvailableIn(UIWindow *window) {
     UIView *more = sg_moreButton;
@@ -246,7 +255,9 @@ static NSString *lyricsMenuTrack(void) {
 }
 
 static UIAction *lyricsSourceItem(NSString *track, __weak UIView *anchor) {
+    NSArray *identity = SGRPlayerMenuIdentity();
     UIAction *open = [UIAction actionWithTitle:SGL(@"settings.lyricssources.pick.menu", @"Lyrics Source") image:symbol(@"quote.bubble") identifier:@"lyricsSource" handler:^(UIAction *action) {
+        if (![identity isEqual:SGRPlayerMenuIdentity()] || ![track isEqual:SGKaraokePlayingTrack()]) return;
         SGRLyricsSourcePanel *panel = [SGRLyricsSourcePanel new];
         panel.track = track;
         panel.preferredContentSize = CGSizeMake(kSourcePanelWidth, 200);
@@ -259,36 +270,54 @@ static UIAction *lyricsSourceItem(NSString *track, __weak UIView *anchor) {
 UIMenu *SGRPlayerLyricsHoldMenu(UIView *glyph) {
     NSString *track = lyricsMenuTrack();
     if (!track) return nil;
+    NSArray *identity = SGRPlayerMenuIdentity();
     UIAction *sync = [UIAction actionWithTitle:SGL(@"settings.lyricstools.menu.sync", @"Sync") image:symbol(@"timer") identifier:nil
-                                       handler:^(UIAction *action) { SGRShowLyricsSync(track); }];
+                                       handler:^(UIAction *action) {
+        if ([identity isEqual:SGRPlayerMenuIdentity()] && [track isEqual:SGKaraokePlayingTrack()]) SGRShowLyricsSync(track);
+    }];
     return [UIMenu menuWithChildren:@[lyricsSourceItem(track, glyph), sync]];
 }
 
 static NSArray<UIMenuElement *> *playerItems(__weak UIButton *button) {
     NSMutableArray<UIMenuElement *> *items = [NSMutableArray arrayWithObjects:soundMenu(button), audioEffectsItem(button), nil];
     SPTPlayerTrack *track = SGPlayerState().track;
-    NSString *uri = SGURIString(track.URI);
+    NSArray *identity = SGRPlayerMenuIdentity();
+    NSString *uri = identity.firstObject;
     if ([uri hasPrefix:@"spotify:track:"]) {
         // The song as a picture to share: its cover, title and artist (ShareCards.h).
         [items addObject:[UIAction actionWithTitle:SGL(@"settings.player.song_card.menu", @"Share Song Card") image:symbol(@"photo.on.rectangle")
-                                        identifier:@"songCard" handler:^(UIAction *action) { SGRShareSongCard(button); }]];
+                                        identifier:@"songCard" handler:^(UIAction *action) {
+            if ([identity isEqual:SGRPlayerMenuIdentity()]) SGRShareSongCard(button);
+        }]];
         BOOL blocked = SGSongBlocked(uri);
         NSString *title = track.trackTitle;
         NSString *artist = track.artistName;
         UIAction *block = [UIAction actionWithTitle:blocked ? SGL(@"settings.songblock.unblock", @"Unblock This Song") : SGL(@"settings.songblock.block", @"Block This Song")
                                               image:symbol(blocked ? @"hand.raised.slash" : @"hand.raised") identifier:@"blockSong"
-                                            handler:^(UIAction *action) { SGSetSongBlocked(uri, title, artist, !blocked); }];
+                                            handler:^(UIAction *action) {
+            if ([identity isEqual:SGRPlayerMenuIdentity()] && SGSongBlocked(uri) == blocked)
+                SGSetSongBlocked(uri, title, artist, !blocked);
+        }];
         if (!blocked) block.attributes = UIMenuElementAttributesDestructive;
         [items addObject:block];
     }
     [items addObject:[UIAction actionWithTitle:SGLyricsPiPMenuTitle() image:symbol(@"pip") identifier:@"lyricsPiP"
-        handler:^(UIAction *action) { SGLyricsPiPToggle(button); }]];
+        handler:^(UIAction *action) { if ([identity isEqual:SGRPlayerMenuIdentity()]) SGLyricsPiPToggle(button); }]];
     // What plays after this, a song's or an episode's (PlayerQueue.m).
     [items addObject:[UIAction actionWithTitle:SGL(@"settings.player.queue.menu", @"Playing Next") image:symbol(@"list.bullet") identifier:@"queue"
-        handler:^(UIAction *action) { SGRPlayerShowQueue(button, NO); }]];
+        handler:^(UIAction *action) { if ([identity isEqual:SGRPlayerMenuIdentity()]) SGRPlayerShowQueue(button, NO); }]];
     // Not for a podcast: LRCLIB has songs.
-    UIAction *search = [sheetKind() isEqualToString:@"episode"] ? nil : SGRLyricsSearchAction(SGKaraokePlayingTrack());
-    if (search) [items addObject:search];
+    NSString *lyrics = [SGKaraokePlayingTrack() copy];
+    UIAction *search = [sheetKind() isEqualToString:@"episode"] ? nil : SGRLyricsSearchAction(lyrics);
+    if (search) {
+        UIAction *open = [UIAction actionWithTitle:search.title image:search.image identifier:search.identifier handler:^(UIAction *action) {
+            if ([identity isEqual:SGRPlayerMenuIdentity()] && [lyrics isEqual:SGKaraokePlayingTrack()]) [button sendAction:search];
+        }];
+        open.subtitle = search.subtitle;
+        open.attributes = search.attributes;
+        open.state = search.state;
+        [items addObject:open];
+    }
     if (![sheetKind() isEqualToString:@"episode"])
         [items addObject:SGRLyricsStyleMenu(SGL(@"settings.lyricsstyle.menu", @"Lyrics Style"))];
     __weak UIView *row = button.superview;
@@ -299,7 +328,11 @@ static NSArray<UIMenuElement *> *playerItems(__weak UIButton *button) {
     NSString *name = SGRPlayerPrimaryBackgroundNames()[kind];
     background.subtitle = kind == SGRPlayerBackgroundVisualiser ? [NSString stringWithFormat:@"%@ · %@", name,
         SGRVisualiserStyleNames()[[SGRVisualiserStyleIDs() indexOfObject:SGRVisualiserStyle()]]] : name;
-    [items addObject:background];
+    UIMenu *video = [SGCustomVideos() menuFrom:button sheet:nil];
+    // Keep the two visual controls in the same slot in customized player menu layouts.
+    if (video) [items addObject:[UIMenu menuWithTitle:@"" image:nil identifier:background.identifier
+        options:UIMenuOptionsDisplayInline children:@[video, background]]];
+    else [items addObject:background];
     NSString *lyricsTrack = lyricsMenuTrack();
     if (lyricsTrack) [items addObject:lyricsSourceItem(lyricsTrack, button)];
     return items;
@@ -325,8 +358,15 @@ static BOOL shownBySpotify(UIView *button, UIView *row) {
 }
 
 static UIAction *titleRowAction(UIControl *button, NSString *title, NSString *symbol, NSString *slot) {
+    NSArray *identity = SGRPlayerMenuIdentity();
+    BOOL selected = button.selected;
+    __weak UIControl *source = button;
     UIAction *action = [UIAction actionWithTitle:title image:[UIImage systemImageNamed:symbol] identifier:slot
-                                         handler:^(UIAction *picked) { SGRFireControl(button); }];
+                                         handler:^(UIAction *picked) {
+        UIControl *control = source;
+        if ([identity isEqual:SGRPlayerMenuIdentity()] && control.window && control.enabled && control.selected == selected)
+            SGRFireControl(control);
+    }];
     if (!button.enabled) action.attributes = UIMenuElementAttributesDisabled;
     return action;
 }
@@ -341,7 +381,7 @@ static NSArray<UIMenuElement *> *titleRowItems(UIButton *button) {
     NSMutableArray<UIMenuElement *> *items = [NSMutableArray array];
     UIView *row = button.superview;
     UIControl *add = rowControl(row, @"Components.UI.AddToButton", &kAddKey);
-    UIControl *ban = rowControl(row, @"feedback_headunit_right_ban_button_accessibility_identifier", &kBanKey);
+    UIControl *ban = SGHidden(SGRKeyPlayerHideDislike) ? nil : rowControl(row, SGRPlayerDislikeIdentifier, &kBanKey);
     if (add && !SGRStarAddOn() && shownBySpotify(add, row)) {
         BOOL saved = add.isSelected;
         NSString *title = saved ? SGL(@"player.menu.add.saved", @"Change Where It's Saved") : SGL(@"player.menu.add.save", @"Save to Your Library");
@@ -350,14 +390,14 @@ static NSArray<UIMenuElement *> *titleRowItems(UIButton *button) {
     if (ban && shownBySpotify(ban, row) && ban.accessibilityLabel.length)
         [items addObject:titleRowAction(ban, ban.accessibilityLabel, @"xmark.circle", @"hide")];
     UIControl *chapters = sg_chaptersLive ? sg_chaptersLive() : nil;
-    NSString *actionURI = chapters ? [SGURIString(SGPlayerState().track.URI) copy] : nil;
-    if (chapters && actionURI.length) {
+    NSArray *identity = chapters ? SGRPlayerMenuIdentity() : nil;
+    if (identity.count) {
         NSString *title = chapters.accessibilityLabel.length ? chapters.accessibilityLabel
             : ([chapters isKindOfClass:UIButton.class] && ((UIButton *)chapters).currentTitle.length ? ((UIButton *)chapters).currentTitle
             : SGL(@"menu.chapters", @"Chapters"));
         UIAction *action = [UIAction actionWithTitle:title image:[UIImage systemImageNamed:@"list.bullet"] identifier:@"chapters"
                                              handler:^(UIAction *picked) {
-                                                 if (![actionURI isEqualToString:SGURIString(SGPlayerState().track.URI)]) return;
+                                                 if (![identity isEqual:SGRPlayerMenuIdentity()]) return;
                                                  if (sg_chaptersFire) sg_chaptersFire();
                                              }];
         [items addObject:action];
@@ -403,7 +443,7 @@ void SGRPlayerMenuInTitleRow(UIView *title) {
     if (!row) return;
     [row layoutIfNeeded];
     UIControl *add = rowControl(row, @"Components.UI.AddToButton", &kAddKey);
-    UIControl *ban = rowControl(row, @"feedback_headunit_right_ban_button_accessibility_identifier", &kBanKey);
+    UIControl *ban = rowControl(row, SGRPlayerDislikeIdentifier, &kBanKey);
     UIButton *more = SGRSystemMenuButtonIn(row, sg_spotifyMore, sg_leadItems, sg_playerItems, sg_kind);
     if (!more) return;
     BOOL created = (sg_moreButton != more);

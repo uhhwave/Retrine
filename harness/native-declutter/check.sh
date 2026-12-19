@@ -1,6 +1,8 @@
 #!/bin/sh
 # Runs the production Native helper on Foundation with mock view trees; no simulator or app.
 set -eu
+SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
+export SDKROOT
 HERE=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 SRC=${SRC:-$(cd "$HERE/../../tweak/Sources" && pwd)}
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/retrine-native-declutter.XXXXXX")

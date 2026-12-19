@@ -1,5 +1,6 @@
 #import "SGPage.h"
 #import "SGPageStyle.h"
+#import "SGPageTheme.h"
 #import "Core/SGCore.h"
 #import "../../../NativeDownloads/src/UI/PixiePageNavigation.h"
 
@@ -14,22 +15,89 @@
 
 void (^SGSettingsBarLayout)(SGPage *page);
 
+static NSDictionary *withInk(NSDictionary *attributes, UIColor *ink) {
+    NSMutableDictionary *updated = attributes.mutableCopy ?: [NSMutableDictionary dictionary];
+    updated[NSForegroundColorAttributeName] = ink;
+    return updated;
+}
+
+static UINavigationBarAppearance *pageBar(UINavigationBarAppearance *original) {
+    UINavigationBarAppearance *bar = original.copy ?: [UINavigationBarAppearance new];
+    bar.backgroundEffect = nil;
+    bar.backgroundImage = nil;
+    bar.backgroundColor = SGPageColors.canvas;
+    bar.shadowColor = SGPageColors.hairline;
+    bar.titleTextAttributes = withInk(bar.titleTextAttributes, SGPagePrimary());
+    bar.largeTitleTextAttributes = withInk(bar.largeTitleTextAttributes, SGPagePrimary());
+    UIImage *back = [bar.backIndicatorImage imageWithTintColor:SGPageColors.accent renderingMode:UIImageRenderingModeAlwaysOriginal];
+    [bar setBackIndicatorImage:back transitionMaskImage:bar.backIndicatorTransitionMaskImage];
+    for (UIBarButtonItemAppearance *button in @[bar.buttonAppearance, bar.backButtonAppearance, bar.doneButtonAppearance]) {
+        button.normal.titleTextAttributes = withInk(button.normal.titleTextAttributes, SGPageColors.accent);
+        button.highlighted.titleTextAttributes = withInk(button.highlighted.titleTextAttributes, SGPagePrimary());
+    }
+    return bar;
+}
+
+static void styleFallback(UINavigationController *nav) {
+    UIUserInterfaceStyle style = SGPageColors.style ?: UIUserInterfaceStyleDark;
+    nav.overrideUserInterfaceStyle = style;
+    if (@available(iOS 17, *)) nav.presentationController.traitOverrides.userInterfaceStyle = style;
+    else nav.presentationController.overrideTraitCollection = [UITraitCollection traitCollectionWithUserInterfaceStyle:style];
+}
+
 @implementation SGPage {
     NSTimer *_refreshTimer;
     BOOL _refreshVisible, _refreshActive;
+    UINavigationBarAppearance *_standard, *_edge, *_compact, *_compactEdge;
+    BOOL _ownsAppearance;
 }
 
-// Inset grouped cards on black, the way Settings draws them, a hairline between the rows of a card.
 - (void)viewDidLoad {
     [super viewDidLoad];
     _refreshActive = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserver:self selector:@selector(refreshResigned) name:UIApplicationWillResignActiveNotification object:nil];
     [center addObserver:self selector:@selector(refreshBecameActive) name:UIApplicationDidBecomeActiveNotification object:nil];
-    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-    self.tableView.backgroundColor = SGPageBackground();
-    self.tableView.separatorColor = [UIColor colorWithWhite:1 alpha:0.1];
+    [center addObserver:self selector:@selector(pageThemeChanged:) name:SGPageThemeDidChange object:nil];
+    [self pageThemeChanged:nil];
     self.tableView.sectionHeaderTopPadding = 0;
+}
+
+- (void)updatePageBar {
+    if (!SGPageColors && !_ownsAppearance) return;
+    UINavigationItem *item = self.navigationItem;
+    UINavigationController *nav = self.navigationController;
+    if (SAPIsFallbackPageStack(nav)) styleFallback(nav);
+    if (!SGPageColors) {
+        item.standardAppearance = _standard;
+        item.scrollEdgeAppearance = _edge;
+        item.compactAppearance = _compact;
+        item.compactScrollEdgeAppearance = _compactEdge;
+        _standard = _edge = _compact = _compactEdge = nil;
+        _ownsAppearance = NO;
+        return;
+    }
+    if (!_ownsAppearance) {
+        _standard = item.standardAppearance;
+        _edge = item.scrollEdgeAppearance;
+        _compact = item.compactAppearance;
+        _compactEdge = item.compactScrollEdgeAppearance;
+        _ownsAppearance = YES;
+    }
+    UINavigationBar *bar = nav.navigationBar;
+    UINavigationBarAppearance *standard = _standard ?: bar.standardAppearance;
+    item.standardAppearance = pageBar(standard);
+    item.scrollEdgeAppearance = pageBar(_edge ?: bar.scrollEdgeAppearance ?: standard);
+    item.compactAppearance = pageBar(_compact ?: bar.compactAppearance ?: standard);
+    item.compactScrollEdgeAppearance = pageBar(_compactEdge ?: bar.compactScrollEdgeAppearance ?: _compact ?: standard);
+}
+
+- (void)pageThemeChanged:(NSNotification *)note {
+    self.overrideUserInterfaceStyle = SGPageColors.style ?: UIUserInterfaceStyleDark;
+    [self updatePageBar];
+    self.tableView.backgroundColor = SGPageBackground();
+    self.tableView.separatorColor = SGPageColors.hairline ?: [UIColor colorWithWhite:1 alpha:0.1];
+    if (note) [self.tableView reloadData];
 }
 
 - (void)updateRefreshTimer {
@@ -58,6 +126,7 @@ void (^SGSettingsBarLayout)(SGPage *page);
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     if (SGSettingsBarLayout) SGSettingsBarLayout(self);
+    [self updatePageBar];
     _refreshVisible = YES;
     [self updateRefreshTimer];
 }
@@ -104,6 +173,7 @@ void SGShowPage(UIViewController *owner, UIViewController *page) {
     else {
         UINavigationController *nav = SAPFallbackPageStack(page);
         SGPresentDark(nav);
+        if (SGPageColors) styleFallback(nav);
         [owner presentViewController:nav animated:YES completion:nil];
     }
 }

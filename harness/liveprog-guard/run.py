@@ -22,7 +22,7 @@ def run(args, **kwargs):
 with tempfile.TemporaryDirectory(prefix="retrine-liveprog-guard-") as directory:
     out = pathlib.Path(directory)
     run(["make", "-s", "-C", VENDOR, "PLATFORM=mac", f"BUILD={out / 'vendor'}", "-j8"])
-    flags = ["xcrun", "clang", "-fobjc-arc", "-O2", "-g", "-Wall", "-Werror",
+    flags = ["xcrun", "--sdk", "macosx", "clang", "-fobjc-arc", "-O2", "-g", "-Wall", "-Werror",
              "-target", f"{platform.machine()}-apple-macos13.0", "-I", ROOT / "tweak/Sources", "-I", FX]
     for include in ("libbs2b", "eel2-parser", "wdl/eel2"):
         flags += ["-isystem", VENDOR / include]
@@ -54,7 +54,7 @@ with tempfile.TemporaryDirectory(prefix="retrine-liveprog-guard-") as directory:
         engine = out / f"{name}.m"
         engine.write_text(text)
         obj = out / f"{name}.o"
-        run(flags + ["-Dmach_absolute_time=guard_clock", "-DSGDSPLiveprogRun=guard_run",
+        run(flags + ["-Dmach_absolute_time=guard_clock", "-DSGDSPLiveprogRun=guard_run", "-DSGDSPLiveprogRunPair=guard_pair",
                      "-DSGDSPLiveprogCreate=guard_create", "-DSGDSPLiveprogFree=guard_free",
                      "-Ddispatch_semaphore_signal=guard_signal", "-Ddispatch_time=guard_deadline",
                      "-Ddispatch_semaphore_wait=guard_wait",

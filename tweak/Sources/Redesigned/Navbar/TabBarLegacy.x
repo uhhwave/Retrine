@@ -5,13 +5,13 @@
 #import "Navbar.h"
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRGlass.h"
+#import "BarTint.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import <UIKit/UIGestureRecognizerSubclass.h>
 
 @class SGRLegacyTabButton;
 @interface SGRLegacyPlatterView ()
 - (void)track:(CGPoint)point;
-- (void)releaseTracking:(BOOL)pick;
 @end
 
 @interface SGRLegacyTabButton : UIButton
@@ -221,7 +221,7 @@
 - (void)rollFrom:(CGRect)previous sources:(NSArray<UIView *> *)sources inHost:(UIView *)host {
     if (!_roll) return;
     CGRect target = [host convertRect:self.bounds fromView:self];
-    if (CGRectIsEmpty(previous) || CGRectEqualToRect(target,previous) || CGRectIsEmpty(target)) { [self finishRoll]; return; }
+    if (CGRectIsEmpty(previous) || CGRectEqualToRect(target,previous) || CGRectIsEmpty(target) || SGRReduceMotion()) { [self finishRoll]; return; }
     BOOL shrinking = previous.size.width > target.size.width;
     CGRect full = shrinking ? previous : target, circle = shrinking ? target : previous;
     CGFloat shift = SGRTabRollShift(full.origin.x, full.size.height, CGRectGetMidX(circle));
@@ -234,7 +234,7 @@
     width.fromValue = @(previous.size.width);
     width.toValue = @(target.size.width);
     CAAnimationGroup *roll = [CAAnimationGroup animation];
-    roll.duration = .34;
+    roll.duration = SGRTimingFor(SGRCurrentMotion(), .34, 0).duration;
     slide.duration = width.duration = roll.duration;
     roll.animations = @[slide,width];
     roll.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
@@ -297,6 +297,7 @@
     UIView *pane = SGRGlassCapsuleInside(self,&key,self.bounds.size,NO);
     if (SGRReduceTransparency()) pane.backgroundColor = [UIColor colorWithWhite:.16 alpha:1];
     SGRDarkenLegacyBarGlass(pane);
+    SGRTintTabPane(pane, NO);
     _accent.superview.frame = self.bounds;
     for (UIView *group in @[_white,_accent]) {
         UIColor *color = group == _accent && SGHidden(SGRKeyNavbarLensAccent) ? bar.tintColor : UIColor.whiteColor;

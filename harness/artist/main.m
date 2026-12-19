@@ -12,10 +12,13 @@
 #import "../shared/bars-player.h"
 #import "../album/motion-visibility.h"
 #import "../album/hero-veil-check.h"
+#import "../album/detail-transition.h"
 #import "Redesigned/Kit/SGRHeaderInfo.h"
 #import "Redesigned/Artist/Artist.h"
 #import "Core/SGDataRoot.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Kit/SGRStretchHero.h"
+#import <objc/runtime.h>
 
 #pragma mark - Spotify's classes, by name
 
@@ -38,7 +41,7 @@
 @interface MockGradientView : UIView @end
 @implementation MockGradientView @end
 
-@interface _TtC28EncoreConsumerMobile_BaseKit14PlayButtonView : UIView @end
+@interface _TtC28EncoreConsumerMobile_BaseKit14PlayButtonView : UIView { BOOL isPlaying; } @end
 @implementation _TtC28EncoreConsumerMobile_BaseKit14PlayButtonView @end
 
 @interface _TtCOOOE16PodcastUI_ECMKitO19LegacyUI_ECMCoreKit10Components18TabsSectionHeading2UI7Private9TabButton : UIView @end
@@ -55,6 +58,86 @@
     return result;
 }
 @end
+
+@interface MockArtistsDNAPageStructuredData : UIView @end
+@implementation MockArtistsDNAPageStructuredData @end
+
+@interface FlingOverlay : UIScrollView
+@property BOOL flinging;
+@property CGFloat measuredHeight;
+@property CGFloat measuredOffset;
+@end
+@implementation FlingOverlay
+- (BOOL)isDecelerating { return self.flinging; }
+- (CGSize)contentSize { return _measuredHeight ? CGSizeMake(390, _measuredHeight) : super.contentSize; }
+- (CGPoint)contentOffset { return _measuredHeight ? CGPointMake(0, _measuredOffset) : super.contentOffset; }
+@end
+
+static void checkPageIndicator(UIView *host) {
+    FlingOverlay *scroll = [[FlingOverlay alloc] initWithFrame:CGRectMake(0, 0, 390, 800)];
+    scroll.traitOverrides.displayScale = 3;
+    scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    scroll.accessibilityIdentifier = @"PCFFTabLayoutViewController.overlayScrollView";
+    [host addSubview:scroll];
+    scroll.contentSize = CGSizeMake(390, 3200);
+    [scroll flashScrollIndicators];
+    [scroll layoutIfNeeded];
+    UIView *indicator = nil;
+    for (UIView *view in scroll.subviews)
+        if ([view isKindOfClass:NSClassFromString(@"_UIScrollViewScrollIndicator")] &&
+            view.bounds.size.height > view.bounds.size.width) indicator = view;
+    HARNESS_CHECK(indicator);
+    indicator.hidden = NO;
+    indicator.alpha = 1;
+    SGRStretchHero *first = [SGRStretchHero new], *replacement = [SGRStretchHero new];
+    [scroll addSubview:first];
+    [scroll addSubview:replacement];
+    [first removeFromSuperview];
+    scroll.flinging = YES;
+    scroll.measuredHeight = 3200;
+    scroll.measuredOffset = 800;
+    CGRect initial = CGRectMake(384, 200, 3, 200);
+    indicator.frame = initial;
+    scroll.measuredHeight = 4000;
+    CGRect expanded = CGRectMake(384, 160, 3, 160);
+    indicator.frame = expanded;
+    HARNESS_CHECK(CGRectEqualToRect(indicator.frame, initial));
+    scroll.flinging = NO;
+    indicator.frame = expanded;
+    HARNESS_CHECK(CGRectEqualToRect(indicator.frame, initial));
+    scroll.flinging = YES;
+    scroll.measuredOffset = 1200;
+    indicator.frame = CGRectMake(384, 240, 3, 160);
+    CGRect moved = indicator.frame;
+    HARNESS_CHECK(moved.origin.y > initial.origin.y);
+    scroll.measuredHeight = 2000;
+    scroll.measuredOffset = 1000;
+    indicator.frame = CGRectMake(384, 400, 3, 320);
+    HARNESS_CHECK(CGRectEqualToRect(indicator.frame, moved));
+    scroll.measuredHeight = 1280;
+    scroll.measuredOffset = 400;
+    CGRect shrunk = CGRectMake(384, 250, 3, 500);
+    indicator.frame = shrunk;
+    HARNESS_CHECK(CGRectEqualToRect(indicator.frame, moved));
+    indicator.hidden = YES;
+    indicator.frame = shrunk;
+    indicator.hidden = NO;
+    indicator.frame = shrunk;
+    HARNESS_CHECK(CGRectEqualToRect(indicator.frame, shrunk));
+    scroll.measuredHeight = 3200;
+    indicator.frame = CGRectMake(384, 100, 3, 200);
+    scroll.measuredOffset = 2400;
+    CGRect end = CGRectMake(384, 600, 3, 200);
+    HARNESS_CHECK(CGRectEqualToRect(SGRPageIndicatorFrame(indicator, end), end));
+    scroll.measuredOffset = 800;
+    indicator.frame = initial;
+    HARNESS_CHECK(CGRectEqualToRect(indicator.frame, initial));
+    [replacement removeFromSuperview];
+    scroll.measuredHeight = 4000;
+    indicator.frame = expanded;
+    HARNESS_CHECK(CGRectEqualToRect(indicator.frame, expanded));
+    [scroll removeFromSuperview];
+}
 
 @interface MockButton : UIControl @end
 @implementation MockButton @end
@@ -207,6 +290,9 @@ static NSArray<NSArray *> *musicList(void) {
 @property (nonatomic, copy) NSArray<NSArray *> *items;
 @end
 
+#import "hidden-releases-check.h"
+#import "discography-check.h"
+
 @implementation SGRListSource
 - (NSInteger)collectionView:(UICollectionView *)view numberOfItemsInSection:(NSInteger)section {
     return self.items.count;
@@ -214,13 +300,23 @@ static NSArray<NSArray *> *musicList(void) {
 
 - (UICollectionViewCell *)collectionView:(UICollectionView *)view cellForItemAtIndexPath:(NSIndexPath *)path {
     _TtC12Element_List18CollectionViewCell *cell = [view dequeueReusableCellWithReuseIdentifier:@"cell" forIndexPath:path];
-    for (UIView *old in cell.contentView.subviews) [old removeFromSuperview];
     NSArray *item = self.items[path.item];
     NSString *kind = item[0];
     CGFloat height = [item[1] doubleValue];
     cell.natural = height;
     // Left unpainted: on the phone the repaint hook clears the base surface, which the harness does not compile.
     cell.backgroundColor = UIColor.clearColor;
+    if (configureReleaseFixture(item, cell, view.bounds.size.width)) return cell;
+    // A cell a fixture row had gets a plain content view back, not that row's props.
+    if (cell.contentConfiguration) {
+        cell.contentConfiguration = nil;
+        HARNESS_CHECK(![cell.contentView conformsToProtocol:@protocol(UIContentView)]);
+    }
+    for (UIView *old in cell.contentView.subviews) [old removeFromSuperview];
+    if ([kind isEqual:@"Fixture.CoTrack"]) {
+        box(cell.contentView, MockArtistsDNAPageStructuredData.class, cell.contentView.bounds, nil);
+        return cell;
+    }
     UIView *content = box(cell.contentView, UIView.class, CGRectMake(0, 0, view.bounds.size.width, height), nil);
     if (!kind.length) return cell;
     UIView *element = box(content, UIView.class, content.bounds, kind);
@@ -276,6 +372,41 @@ static NSArray<NSArray *> *musicList(void) {
 
 #pragma mark - the row's Play
 
+static void checkCoTrackAnchor(UIView *host) {
+    Class blend = objc_allocateClassPair(UIViewController.class, "SongDNAPages_ArtistsDNAPageImpl.BlendViewController", 0);
+    HARNESS_CHECK(blend);
+    objc_registerClassPair(blend);
+    UIViewController *controller = [blend new];
+    controller.view.frame = CGRectMake(0, 0, 390, 206);
+    controller.traitOverrides.displayScale = 3;
+    [host addSubview:controller.view];
+    NSCollectionLayoutSize *size = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1]
+                                                               heightDimension:[NSCollectionLayoutDimension estimatedDimension:120]];
+    NSCollectionLayoutGroup *group = [NSCollectionLayoutGroup verticalGroupWithLayoutSize:size
+        subitems:@[[NSCollectionLayoutItem itemWithLayoutSize:size]]];
+    UICollectionViewCompositionalLayout *layout = [[UICollectionViewCompositionalLayout alloc]
+        initWithSection:[NSCollectionLayoutSection sectionWithGroup:group]];
+    UICollectionView *list = [[UICollectionView alloc] initWithFrame:controller.view.bounds collectionViewLayout:layout];
+    list.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    [controller.view addSubview:list];
+    [list registerClass:_TtC12Element_List18CollectionViewCell.class forCellWithReuseIdentifier:@"cell"];
+    SGRListSource *source = [SGRListSource new];
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSInteger i = 0; i < 30; i++) [items addObject:@[@"Fixture.CoTrack", @103]];
+    source.items = items;
+    list.dataSource = source;
+    [list layoutIfNeeded];
+    NSIndexPath *first = [NSIndexPath indexPathForItem:0 inSection:0];
+    HARNESS_AWAIT([list cellForItemAtIndexPath:first].bounds.size.height == 103);
+    list.contentOffset = CGPointMake(0, 1800);
+    [list layoutIfNeeded];
+    HARNESS_CHECK(![list.indexPathsForVisibleItems containsObject:first]);
+    [layout invalidateLayout];
+    [list layoutIfNeeded];
+    HARNESS_CHECK([layout layoutAttributesForItemAtIndexPath:first].size.height == 103);
+    [controller.view removeFromSuperview];
+}
+
 #import "listeners-check.h"
 
 static BOOL sameColor(UIColor *a, UIColor *b) {
@@ -284,10 +415,105 @@ static BOOL sameColor(UIColor *a, UIColor *b) {
     return fabs(ar - br) < 0.002 && fabs(ag - bg) < 0.002 && fabs(ab - bb) < 0.002 && fabs(aa - ba) < 0.002;
 }
 
-// `verify-play`: the row's Play as the two settings have it. -spotifyglass.redesign.artist.roundPlay YES: a 64pt circle
-// centered on the page with its glyph alone in its middle and its word what VoiceOver reads, shuffle and Follow 44pt
-// either side of it, 20pt off and level with its middle. Unset: the capsule, 48pt tall and at least 148 wide, the
-// buttons 48pt and 16pt off. White either way; the glyph and the word in the page's color, or with
+static UIImageView *buttonGlyph(UIView *button) {
+    for (UIView *sub in button.subviews) if ([sub isKindOfClass:UIImageView.class]) return (id)sub;
+    return nil;
+}
+
+#import "sections-check.h"
+
+static void checkArtistNavigation(UIViewController *host, BOOL rtl) {
+    UIViewController *artist = [UIViewController new];
+    NSString *name = @"Taylor Swift";
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:artist];
+    nav.traitOverrides.displayScale = 3;
+    UISemanticContentAttribute direction = rtl ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
+    artist.view.semanticContentAttribute = nav.navigationBar.semanticContentAttribute = direction;
+    artist.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"Return" style:UIBarButtonItemStylePlain target:nil action:nil];
+    [host addChildViewController:nav];
+    nav.view.frame = host.view.bounds;
+    [host.view addSubview:nav.view];
+    [nav didMoveToParentViewController:host];
+    [nav.view layoutIfNeeded];
+    UIView *page = artist.view;
+    static char moreKey;
+    UIButton *source = [UIButton new];
+    SGRMirrorButton *more = SGRPinnedMore(page, &moreKey, source);
+    SGRPinnedShare(page, @"Share", ^(UIView *anchor) {});
+    CGPoint inner = CGPointMake(more.center.x + (rtl ? 44 : -44), more.center.y);
+    UIView *share = [page hitTest:inner withEvent:nil];
+    HARNESS_CHECK([share.accessibilityLabel isEqual:@"Share"]);
+    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:page.bounds];
+    scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    [page insertSubview:scroll atIndex:0];
+    SGRHeaderInfo *info = [[SGRHeaderInfo alloc] initWithFrame:CGRectMake(0, 0, page.bounds.size.width, 480)];
+    [scroll addSubview:info];
+    [info showTitle:name creator:nil length:nil about:nil];
+    [info layoutIfNeeded];
+    UIView *bar = box(page, MockHeaderForegroundView.class, CGRectMake(0, 0, 390, 128), nil);
+    UIView *wrapper = box(bar, UIView.class, CGRectMake(80, -64, 230, 64), nil);
+    UILabel *local = label(wrapper, wrapper.bounds, name, 17, UIColor.whiteColor, nil);
+    SGRLayoutCompactTitle(page, info, name, bar);
+    [info clipUnderTopBarFollowing:scroll onPage:page];
+    UILabel *compact = info.compactTitle;
+    UILabel *hero = [info valueForKey:@"title"];
+    HARNESS_CHECK(compact.superview == page && compact.alpha == 0 && local.alpha == 0);
+    CGFloat distance = [hero convertPoint:CGPointZero toView:page].y - CGRectGetMaxY(compact.frame);
+    scroll.contentOffset = CGPointMake(0, distance - 22);
+    HARNESS_CHECK(fabs(hero.alpha - 0.5) < 0.001 && fabs(compact.alpha - 0.5) < 0.001 && local.alpha == 0);
+    HARNESS_CHECK(fabs(CGRectGetMidX(compact.frame) - CGRectGetMidX(page.bounds)) < 0.5);
+    artist.navigationItem.title = name;
+    [nav.navigationBar layoutIfNeeded];
+    UIView *control = veilFind(nav.navigationBar, @"_UINavigationBarTitleControl");
+    HARNESS_CHECK(control.window && control.layer.mask && control.accessibilityElementsHidden && !control.userInteractionEnabled);
+    HARNESS_CHECK(info.compactTitle == compact && fabs(compact.alpha - 0.5) < 0.001);
+    wrapper.frame = CGRectMake(80, 50, 230, 64);
+    scroll.contentOffset = CGPointMake(0, distance + 20);
+    HARNESS_CHECK(compact.alpha == 1 && !CGRectIsEmpty(SGRVisibleRectInWindow(compact)) && local.alpha == 0);
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    NSNumber *old = [prefs objectForKey:SGRKeyPageTitleWhenScrolled];
+    [prefs setBool:NO forKey:SGRKeyPageTitleWhenScrolled];
+    HARNESS_AWAIT(compact.alpha == 0 && hero.alpha == 1);
+    HARNESS_CHECK(control.layer.mask && local.alpha == 0);
+    if (old) [prefs setObject:old forKey:SGRKeyPageTitleWhenScrolled];
+    else [prefs removeObjectForKey:SGRKeyPageTitleWhenScrolled];
+    HARNESS_AWAIT(compact.alpha == 1 && hero.alpha == 0);
+    HARNESS_CHECK(control.layer.mask && local.alpha == 0);
+    NSString *longTitle = @"A very long artist name which must be fitted and truncated between the pinned controls";
+    local.text = longTitle;
+    SGRLayoutCompactTitle(page, info, longTitle, bar);
+    UIView *back = veilFind(nav.navigationBar, @"_UIButtonBarButton");
+    HARNESS_CHECK(back.window && compact.bounds.size.width > 0 && compact.lineBreakMode == NSLineBreakByTruncatingTail);
+    CGRect leading = [back convertRect:back.bounds toView:page];
+    HARNESS_CHECK(rtl ? CGRectGetMaxX(compact.frame) < CGRectGetMinX(leading) && CGRectGetMinX(compact.frame) > CGRectGetMaxX(share.frame)
+                      : CGRectGetMinX(compact.frame) > CGRectGetMaxX(leading) && CGRectGetMaxX(compact.frame) < CGRectGetMinX(share.frame));
+    SGRPinnedShare(page, @"Share", nil);
+    SGRLayoutCompactTitle(page, info, longTitle, bar);
+    HARNESS_CHECK(share.hidden && CGRectIntersectsRect(compact.frame, share.frame) && !CGRectIntersectsRect(compact.frame, more.frame));
+    static char downloadKey;
+    SGRMirrorButton *download = SGRPinnedDownload(page, &downloadKey, source);
+    SGRLayoutCompactTitle(page, info, longTitle, nil);
+    HARNESS_CHECK(!download.hidden && compact.bounds.size.width > 0);
+    HARNESS_CHECK(rtl ? CGRectGetMinX(compact.frame) > CGRectGetMaxX(download.frame)
+                      : CGRectGetMaxX(compact.frame) < CGRectGetMinX(download.frame));
+    scroll.contentOffset = CGPointZero;
+    HARNESS_CHECK(compact.alpha == 0 && hero.alpha == 1 && local.alpha == 0);
+    SGRLayoutCompactTitle(page, info, nil, bar);
+    [nav.navigationBar layoutIfNeeded];
+    HARNESS_CHECK(!compact.superview && !control.layer.mask && !control.accessibilityElementsHidden);
+    [nav willMoveToParentViewController:nil];
+    [nav.view removeFromSuperview];
+    [nav removeFromParentViewController];
+    NSLog(@"[harness] PASS artist navigation %@: absent and late native title, live toggle, clearance and release", rtl ? @"RTL" : @"LTR");
+}
+
+// `verify-play`: the row as the Music app sets an artist's, [Info] [Play] [Follow], as the two settings have Play, and
+// the top bar's [Share] [⋯]. -spotifyglass.redesign.artist.roundPlay YES: a 72pt circle centered on the page with its
+// glyph alone in its middle and its word what VoiceOver reads, Info and Follow 48pt either side of it, 20pt off and
+// level with its middle. Unset: the capsule, 48pt tall and at least 148 wide, the buttons 48pt and 16pt off. Info is a
+// 48pt muted circle named About, and opens the artist's About; Spotify's shuffle stays bound to
+// Play's hold and its VoiceOver Shuffle action. Share takes half the pinned capsule and opens the share sheet anchored on
+// itself. Play white either way; the glyph and the word in the page's color, or with
 // -spotifyglass.redesign.playInPageColour NO in the accent -- Spotify's green #1ED760 here, the harness having no
 // accent of its own -- three colors none of which is another. Round with -spotifyglass.redesign.artist.cutOutPlay YES
 // too: the glyph unpainted, cut out of the circle by its mask, which is white, or with -spotifyglass.redesign.accentPlay
@@ -295,12 +521,29 @@ static BOOL sameColor(UIColor *a, UIColor *b) {
 static void verifyPlay(UIView *root) {
     extern NSURL *artistHarnessRoute;
     UIView *artistPage = veilFind(root, @"_TtC32CreativeWorkPlatform_TemplateKit12TemplateView");
-    UIButton *about = nil;
-    for (UIView *view in artistPage.subviews)
-        if ([view isKindOfClass:UIButton.class] && [view.accessibilityLabel isEqual:@"About"]) about = (id)view;
-    HARNESS_CHECK(about && !about.hidden && CGRectContainsRect(artistPage.bounds, about.frame));
-    [about sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
-    HARNESS_CHECK([artistHarnessRoute.absoluteString isEqual:@"spotify:artist:7n2wHs1TKAczGzO7Dd2rGr:about"]);
+    UIControl *share = nil;
+    UIView *pinned = nil;
+    for (UIView *view in artistPage.subviews) {
+        if ([view isKindOfClass:UIControl.class] && [view.accessibilityLabel isEqual:@"Share"]) share = (id)view;
+        else if ([view isKindOfClass:SGRMirrorButton.class]) pinned = view;
+        HARNESS_CHECK(!([view isKindOfClass:UIButton.class] && [view.accessibilityLabel isEqual:@"About"]));
+    }
+    HARNESS_CHECK(share && !share.hidden && pinned && CGRectContainsRect(artistPage.bounds, share.frame));
+    HARNESS_CHECK(CGSizeEqualToSize(share.bounds.size, CGSizeMake(44, 44)) && CGSizeEqualToSize(pinned.bounds.size, CGSizeMake(44, 44)));
+    HARNESS_CHECK(fabs(CGRectGetMidY(share.frame) - CGRectGetMidY(pinned.frame)) < 0.5 &&
+                  fabs(CGRectGetMinX(pinned.frame) - CGRectGetMaxX(share.frame)) < 0.5);
+    [share layoutIfNeeded];
+    CGRect icon = buttonGlyph(share).frame;
+    if (!buttonGlyph(share).image.isSymbolImage || icon.size.height < 18 || icon.size.height > 28 ||
+        fabs(CGRectGetMidX(icon) - 22) > 1 || fabs(CGRectGetMidY(icon) - 22) > 1)
+        HARNESS_FAIL(@"Share glyph %@ in %@", buttonGlyph(share).image, NSStringFromCGRect(icon));
+    [share sendActionsForControlEvents:UIControlEventTouchUpInside];
+    UIViewController *presenter = root.window.rootViewController;
+    HARNESS_AWAIT(presenter.presentedViewController.viewIfLoaded.window);
+    UIViewController *sheet = presenter.presentedViewController;
+    HARNESS_CHECK([sheet isKindOfClass:UIActivityViewController.class] && sheet.popoverPresentationController.sourceView == share);
+    [sheet dismissViewControllerAnimated:NO completion:nil];
+    HARNESS_AWAIT(!presenter.presentedViewController);
     // A pass of the header after the photo's color has landed, as the phone has once the page lays out again.
     UIView *header = veilFind(root, @"_TtC35CreativeWorkPlatform_ImageHeaderKit15ImageHeaderView");
     [header setNeedsLayout];
@@ -308,7 +551,28 @@ static void verifyPlay(UIView *root) {
     UIView *info = veilFind(root, @"SGRHeaderInfo"), *hero = veilFind(root, @"SGRArtistHero");
     [info layoutIfNeeded];
     UIControl *play = [info valueForKey:@"play"];
-    UIView *shuffle = [info valueForKey:@"shuffle"], *follow = [info valueForKey:@"trailing"];
+    UIControl *about = [info valueForKey:@"shuffle"];
+    UIView *follow = [info valueForKey:@"trailing"], *shuffle = about;
+    HARNESS_CHECK(!about.hidden && [about.accessibilityLabel isEqual:@"About"]);
+    [about layoutIfNeeded];
+    HARNESS_CHECK([buttonGlyph(about).tintColor isEqual:SGRSecondary()] &&
+                  CGSizeEqualToSize(about.subviews.firstObject.bounds.size, CGSizeMake(48, 48)));
+    UIImage *infoSymbol = [UIImage systemImageNamed:@"info" withConfiguration:
+        [UIImageSymbolConfiguration configurationWithWeight:UIImageSymbolWeightMedium]];
+    HARNESS_CHECK([buttonGlyph(about).image isEqual:[infoSymbol imageWithAlignmentRectInsets:UIEdgeInsetsZero]]);
+    HARNESS_AWAIT([buttonGlyph(follow).image isEqual:[UIImage systemImageNamed:@"star"]]);
+    artistHarnessRoute = nil;
+    [about sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK([artistHarnessRoute.absoluteString isEqual:@"spotify:artist:7n2wHs1TKAczGzO7Dd2rGr:about"]);
+    // Play's hold reads and fires Spotify's own shuffle, concealed in its row under the header.
+    UIGestureRecognizer *hold = nil;
+    for (UIGestureRecognizer *recognizer in play.gestureRecognizers)
+        if ([NSStringFromClass(recognizer.class) isEqualToString:@"SGRArtistHold"]) hold = recognizer;
+    UIView *spotifyShuffle = [hold valueForKey:@"shuffle"];
+    HARNESS_CHECK(hold && [spotifyShuffle.accessibilityIdentifier isEqual:@"Components.UI.ShuffleButton"] && [spotifyShuffle isDescendantOfView:header]);
+    HARNESS_CHECK([[hold valueForKey:@"play"] isEqual:[play valueForKey:@"source"]] &&
+                  [[hold valueForKey:@"artist"] isEqual:@"Components.UI.ContextMenuButton-7n2wHs1TKAczGzO7Dd2rGr"]);
+    HARNESS_CHECK([[play.accessibilityCustomActions valueForKey:@"name"] containsObject:@"Shuffle"]);
     UILabel *word = nil;
     UIImageView *glyph = nil;
     for (UIView *v in play.subviews) {
@@ -321,7 +585,7 @@ static void verifyPlay(UIView *root) {
     BOOL pageColor = ![defaults objectForKey:@"spotifyglass.redesign.playInPageColour"] || [defaults boolForKey:@"spotifyglass.redesign.playInPageColour"];
     BOOL cut = round && [defaults boolForKey:@"spotifyglass.redesign.artist.cutOutPlay"];
     BOOL accentFill = cut && [defaults boolForKey:@"spotifyglass.redesign.accentPlay"];
-    CGFloat width = info.bounds.size.width, side = round ? 44 : 48, gap = round ? 20 : 16;
+    CGFloat width = info.bounds.size.width, side = 48, gap = round ? 20 : 16;
     HARNESS_CHECK(fabs(CGRectGetMidX(play.frame) - width / 2) < 0.5);
     HARNESS_CHECK(CGSizeEqualToSize(shuffle.bounds.size, CGSizeMake(side, side)) && CGSizeEqualToSize(follow.bounds.size, CGSizeMake(side, side)));
     HARNESS_CHECK(fabs(CGRectGetMinX(play.frame) - CGRectGetMaxX(shuffle.frame) - gap) < 0.5);
@@ -329,9 +593,9 @@ static void verifyPlay(UIView *root) {
     HARNESS_CHECK(fabs(CGRectGetMidY(shuffle.frame) - CGRectGetMidY(play.frame)) < 0.5);
     HARNESS_CHECK(fabs(CGRectGetMidY(follow.frame) - CGRectGetMidY(play.frame)) < 0.5);
     if (round) {
-        HARNESS_CHECK(CGSizeEqualToSize(play.bounds.size, CGSizeMake(64, 64)) && fabs(play.layer.cornerRadius - 32) < 0.5);
-        HARNESS_CHECK(word.hidden && !glyph.hidden);
-        HARNESS_CHECK(fabs(CGRectGetMidX(glyph.frame) - 32) < 0.5 && fabs(CGRectGetMidY(glyph.frame) - 32) < 0.5);
+        HARNESS_CHECK(CGSizeEqualToSize(play.bounds.size, CGSizeMake(72, 72)) && fabs(play.layer.cornerRadius - 36) < 0.5);
+        HARNESS_CHECK(word.hidden && !glyph.hidden && glyph.image.isSymbolImage && glyph.bounds.size.height >= 28);
+        HARNESS_CHECK(fabs(CGRectGetMidX(glyph.frame) - 36) < 0.5 && fabs(CGRectGetMidY(glyph.frame) - 36) < 0.5);
     } else {
         HARNESS_CHECK(play.bounds.size.height == 48 && play.bounds.size.width >= 148 && !word.hidden);
     }
@@ -464,9 +728,25 @@ static void verifyTitle(UIView *root, BOOL rtl) {
 
     UIViewController *root = [MockArtistPageController new];
     root.view.backgroundColor = [UIColor colorWithRed:0.07 green:0.07 blue:0.07 alpha:1];
-    self.window.rootViewController = root;
+    BOOL checkHiddenReleases = [NSProcessInfo.processInfo.arguments containsObject:@"verify-hidden-releases"];
+    BOOL discography = [NSProcessInfo.processInfo.arguments containsObject:@"verify-discography"];
+    if (discography) ((MockArtistPageController *)root).fixtureURI = [NSURL URLWithString:@"spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"];
+    UINavigationController *navigation = nil;
+    if (checkHiddenReleases) {
+        // Wonder saved hidden from an earlier session, and the page opens before Spotify names its artist: neither
+        // its controller nor its ⋯ carries it yet (verifyHiddenReleases gives the ⋯ the artist).
+        [NSUserDefaults.standardUserDefaults setObject:@{kHiddenArtist: @{kAlbumWonder: @[@"Wonder", @"Shawn Mendes"]}}
+                                                forKey:SGRKeyArtistHiddenReleases];
+        ((MockArtistPageController *)root).fixtureURI = [NSURL URLWithString:@"spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"];
+        navigation = [[UINavigationController alloc] initWithRootViewController:root];
+        navigation.navigationBarHidden = YES;
+        self.window.rootViewController = navigation;
+    } else {
+        self.window.rootViewController = root;
+    }
 
     UIView *page = box(root.view, _TtC32CreativeWorkPlatform_TemplateKit12TemplateView.class, CGRectMake(0, 0, W, H), @"creator-page");
+    page.traitOverrides.displayScale = 3;
     // The fixture combines PCFF's scrolling owner and its mirrored content host in one view.
     UIScrollView *scroll = (UIScrollView *)box(page, UIScrollView.class, page.bounds, @"PCFFTabLayoutViewController.overlayScrollView");
     scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
@@ -507,7 +787,7 @@ static void verifyTitle(UIView *root, BOOL rtl) {
     UILabel *followWord = label(follow, CGRectMake(16, 8, 40, 16), late ? @"" : @"Follow", 11, UIColor.whiteColor, @"Encore.Label");
     if (late) follow.accessibilityLabel = nil;
     [(UIControl *)follow addTarget:self action:@selector(toggleFollow:) forControlEvents:UIControlEventTouchUpInside];
-    glyph(box(row, MockButton.class, CGRectMake(148, 0, 48, 48), @"Components.UI.ContextMenuButton-7n2wHs1TKAczGzO7Dd2rGr"), @"ellipsis", 12);
+    glyph(box(row, MockButton.class, CGRectMake(148, 0, 48, 48), checkHiddenReleases || discography ? @"Components.UI.ContextMenuButton" : @"Components.UI.ContextMenuButton-7n2wHs1TKAczGzO7Dd2rGr"), @"ellipsis", 12);
     glyph(box(row, MockButton.class, CGRectMake(278, 0, 48, 48), @"Components.UI.ShuffleButton"), @"shuffle", 12);
     UIView *play = box(row, _TtC28EncoreConsumerMobile_BaseKit14PlayButtonView.class, CGRectMake(334, 0, 48, 48), @"header-play-button");
     UIControl *condensed = (UIControl *)box(play, MockButton.class, play.bounds, nil);
@@ -556,13 +836,20 @@ static void verifyTitle(UIView *root, BOOL rtl) {
         @[@"", @16],
         @[@"Components.UI.SectionHeadingHome", @36, @"Videos"],
         @[@"Components.UI.MusicVideoShelfHeader", @224]
-    ] : checkListeners ? listenersItems(NO) : musicList();
+    ] : checkListeners ? listenersItems(NO) : checkHiddenReleases ? hiddenReleasesMusicList() : musicList();
     if (checkListeners) {
         CGRect frame = list.frame;
         frame.size.height = 180;
         list.frame = frame;
     }
     [listView addSubview:list];
+    if (discography) {
+        [list removeFromSuperview];
+        list = scrollList(listView, 64);
+        list.frame = listView.bounds;
+        list.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
+        self.source.items = hiddenReleasesMusicList();
+    }
     if (checkListeners) {
         // Match Element_List's real data-source boundary, including UIKit's
         // retained-cell reconfiguration (which does not call prepareForReuse).
@@ -588,6 +875,8 @@ static void verifyTitle(UIView *root, BOOL rtl) {
     [self.window makeKeyAndVisible];
 
     if (barsCase) {
+        checkPageIndicator(root.view);
+        checkCoTrackAnchor(root.view);
         UIView *jam = barsSignal(root.view, YES);
         HarnessWhen(@"artist list materialized", ^BOOL { return list.visibleCells.count == 3; }, ^{
             UIView *track = [list cellForItemAtIndexPath:[NSIndexPath indexPathForItem:0 inSection:0]];
@@ -631,6 +920,36 @@ static void verifyTitle(UIView *root, BOOL rtl) {
     if ([NSProcessInfo.processInfo.arguments containsObject:@"verify-logos"]) {
         HarnessWhen(@"logo menu attached", ^BOOL { return [(SGRHeaderInfo *)veilFind(root.view, @"SGRHeaderInfo") chooseLogo] != nil; }, ^{
             verifyLogos((MockArtistPageController *)root, header, scroll);
+        });
+        return YES;
+    }
+
+    if (discography) {
+        verifyDiscography(list, self.source, header);
+        return YES;
+    }
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"verify-sections"]) {
+        HarnessWhen(@"artist page ready", ^BOOL {
+            return [veilFind(page, @"SGRArtistHero") valueForKey:@"fieldColor"] &&
+                UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+        }, ^{
+            bar.hidden = NO;
+            HARNESS_CHECK([(SGRHeaderInfo *)veilFind(page, @"SGRHeaderInfo") compactTitle]);
+            checkDetailTransition(page, (id)veilFind(page, @"SGRHeaderInfo"), barName, ^(CGFloat d) {
+                scroll.contentOffset = CGPointMake(0, d);
+            });
+            checkPhotoDissolve(veilFind(page, @"SGRArtistHero"));
+            checkArtistNavigation(root, NO);
+            checkArtistNavigation(root, YES);
+            verifySections(page);
+        });
+        return YES;
+    }
+    if (checkHiddenReleases) {
+        HarnessWhen(@"artist header and Music list ready", ^BOOL {
+            return veilFind(root.view, @"SGRHeaderInfo").window != nil && list.visibleCells.count == self.source.items.count;
+        }, ^{
+            verifyHiddenReleases(navigation, header, list, self.source);
         });
         return YES;
     }

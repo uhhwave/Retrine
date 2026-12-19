@@ -40,6 +40,7 @@ static void recordContinue(id object, SEL selector, id<UITimingCurveProvider> ti
 @property (nonatomic) BOOL cancelled, completed, result;
 @property (nonatomic) NSInteger completions;
 @property (nonatomic) BOOL captureClaim;
+@property (nonatomic, copy) dispatch_block_t atSetup;
 @property (nonatomic) BOOL reenterOnRelease;
 @property (nonatomic) BOOL missingMini, detachedMini;
 @property (nonatomic, copy) dispatch_block_t atCompletion;
@@ -101,6 +102,7 @@ static void recordContinue(id object, SEL selector, id<UITimingCurveProvider> ti
     atCapture();
 #else
     context.captureClaim = sg_claims.count > 0;
+    if (context.atSetup) context.atSetup();
 #endif
     transitionContext = context;
     BOOL presenting = context.to.isBeingPresented;
@@ -110,13 +112,26 @@ static void recordContinue(id object, SEL selector, id<UITimingCurveProvider> ti
     npbSnapshotView.alpha = 0;
     tabBarSnapshotView = [UIView new];
 #ifndef COVER_TRANSITION_ONLY
+    if (sg_barArt && npbSnapshotView && (!presenting || SGRedesignAvailable())) {
+        if (SGRedesignAvailable()) {
+            npbSnapshotView.transform = CGAffineTransformMakeTranslation(0,-20);
+            npbSnapshotView.backgroundColor = UIColor.greenColor;
+            if (presenting) npbSnapshotView.alpha = 1;
+        }
+        UIView *thumb = [[UIView alloc] initWithFrame:CGRectMake(16,0,40,40)];
+        thumb.backgroundColor = UIColor.redColor;
+        [npbSnapshotView addSubview:thumb];
+        UIView *title = [[UIView alloc] initWithFrame:CGRectMake(80,20,100,12)];
+        title.backgroundColor = UIColor.whiteColor;
+        [npbSnapshotView addSubview:title];
+    }
     if (!SGRedesignAvailable()) {
         npbView = sg_card;
         if (imageTab) tabBarSnapshotView = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"house"]];
         tabBarView = [[UIView alloc] initWithFrame:CGRectMake(0,760,390,62)];
         static char key;
         SGGlassFor(tabBarView,&key).frame = tabBarView.bounds;
-        [context.containerView.superview insertSubview:tabBarView belowSubview:context.containerView];
+        [context.containerView.superview insertSubview:tabBarView belowSubview:sg_card];
         tabBarSnapshotView.frame = tabBarView.frame;
     }
 #endif
@@ -133,6 +148,10 @@ static void recordContinue(id object, SEL selector, id<UITimingCurveProvider> ti
         overlay.frame = CGRectOffset(context.containerView.bounds, 0, presenting ? 0 : 697);
         overlay.alpha = presenting ? 1 : 0;
         bar.alpha = presenting ? 0 : 1;
+#ifndef COVER_TRANSITION_ONLY
+        if (!presenting && SGRedesignAvailable()) bar.alpha = .5;
+        if (presenting && SGRedesignAvailable()) bar.transform = CGAffineTransformMakeTranslation(0,-80);
+#endif
     }];
     [animator addCompletion:^(__unused UIViewAnimatingPosition position) {
         if (context.transitionWasCancelled) {
@@ -233,6 +252,9 @@ static void afterFrames(void (^block)(void)) {
 @property (nonatomic) SEL observedTick;
 @property (nonatomic) BOOL regular;
 @property (nonatomic) NSInteger variant;
+@property (nonatomic) NSInteger moveIndex;
+@property (nonatomic) CGFloat lastTop;
+@property (nonatomic) BOOL descended, reversed;
 @end
 @implementation CompactChecks
 - (NSUInteger)observeLinksDuring:(dispatch_block_t)operation {
@@ -267,7 +289,17 @@ static void afterFrames(void (^block)(void)) {
     UIButton *card = [[UIButton alloc] initWithFrame:CGRectMake(8, 697, 374, 56)];
     [root addSubview:card];
     sg_card = card;
-    if (!SGRedesignAvailable()) {
+    if (SGRedesignAvailable()) {
+        UIVisualEffectView *pane = [[UIVisualEffectView alloc] initWithEffect:SGGlassEffect()];
+        pane.frame = card.bounds;
+        [root insertSubview:pane belowSubview:card];
+        sg_pane = pane;
+        card.backgroundColor = UIColor.greenColor;
+        UIView *title = [[UIView alloc] initWithFrame:CGRectMake(72,20,100,12)];
+        title.backgroundColor = UIColor.whiteColor;
+        title.userInteractionEnabled = NO;
+        [card addSubview:title];
+    } else {
         if (inlineCard) card.transform = CGAffineTransformMakeTranslation(0,64);
         static char key;
         sg_pane = SGGlassFor(card,&key);
@@ -277,6 +309,7 @@ static void afterFrames(void (^block)(void)) {
     sg_barArt = nil;
     sg_cover = nil;
     UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 390, 844)];
+    container.traitOverrides.displayScale = 1;
     if (self.regular) container.traitOverrides.horizontalSizeClass = UIUserInterfaceSizeClassRegular;
     [root addSubview:container];
     CompactContext *context = [CompactContext new];
@@ -294,6 +327,16 @@ static void afterFrames(void (^block)(void)) {
         [container addSubview:context.from.view];
     }
     UIView *player = opening ? context.to.view : context.from.view;
+    MorphField *field = [[MorphField alloc] initWithFrame:player.bounds];
+    field.backgroundColor = UIColor.blackColor;
+    [player addSubview:field];
+    liveField = field;
+    UIView *grabber = [[UIView alloc] initWithFrame:CGRectMake(165,52,60,6)];
+    grabber.backgroundColor = UIColor.whiteColor;
+    [player addSubview:grabber];
+    UIView *topEdge = [[UIView alloc] initWithFrame:CGRectMake(165,0,60,4)];
+    topEdge.backgroundColor = UIColor.whiteColor;
+    [player addSubview:topEdge];
     UIButton *control = [[UIButton alloc] initWithFrame:CGRectMake(24, 490, 42, 44)];
     [player addSubview:control];
     self.control = control;
@@ -301,6 +344,7 @@ static void afterFrames(void (^block)(void)) {
     if (self.cropCheck) {
         sg_art = markedCover();
         UIView *mini = [[UIView alloc] initWithFrame:CGRectMake(8,8,40,40)];
+        mini.layer.cornerRadius = 20;
         [card addSubview:mini];
         sg_barArt = mini;
         UIView *slot = [[UIView alloc] initWithFrame:CGRectMake(24,115,342,342)];
@@ -337,6 +381,21 @@ static void afterFrames(void (^block)(void)) {
         }
     }
     context.interactive = interactive;
+    if (!opening && !interactive && self.cropCheck && !sg_reduced && !self.regular) {
+        UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+        format.scale = 1;
+        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:container.bounds format:format];
+        UIImage *(^frame)(BOOL) = ^UIImage *(BOOL updates) {
+            return [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+                HARNESS_CHECK([container drawViewHierarchyInRect:container.bounds afterScreenUpdates:updates]);
+            }];
+        };
+        frame(YES);
+        context.atSetup = ^{
+            UIImageView *screen = [[UIImageView alloc] initWithImage:frame(NO)];
+            checkCoverPixel(screen.layer,CGPointMake(195,286),0,0,255,@"tap lost the sleeve before the first flying frame");
+        };
+    }
     self.context = context;
     self.transition = [_TtC19MainUI_TabBarUIImpl24CompactOverlayTransition new];
     self.declaredDuration = [self.transition transitionDuration:context]; // UIKit asks before setup.
@@ -376,27 +435,74 @@ static void afterFrames(void (^block)(void)) {
     CALayer *shown = view.layer.presentationLayer;
     return shown ? [shown convertRect:shown.bounds toLayer:self.window.layer.presentationLayer] : CGRectNull;
 }
-- (void)rigidPlayer:(UIView *)player {
-    CGRect face = [self drawn:player], art = [self drawn:sg_cover], control = [self drawn:self.control];
-    nearValue(face.size.width, 390, @"rigid player width");
-    nearValue(face.size.height, 844, @"rigid player height");
-    nearValue(art.size.width, 342, @"rigid sleeve width");
-    nearValue(art.size.height, 342, @"rigid sleeve height");
-    nearValue(art.origin.x - face.origin.x, 24, @"sleeve x on player");
-    nearValue(art.origin.y - face.origin.y, 115, @"sleeve y on player");
-    nearValue(control.origin.x - face.origin.x, 24, @"control x on player");
-    nearValue(control.origin.y - face.origin.y, 490, @"control y on player");
-    nearValue(control.size.width, 42, @"rigid control width");
-    nearValue(control.size.height, 44, @"rigid control height");
+- (UIView *)face {
+    for (UIView *v in self.context.containerView.subviews.reverseObjectEnumerator) {
+        if (!v.clipsToBounds || [v isKindOfClass:UIImageView.class]) continue;
+        if ([liveField isDescendantOfView:v]) return v;
+        if (v.subviews.count == 1 && [v.subviews.lastObject isKindOfClass:UIImageView.class] &&
+            ((UIImageView *)v.subviews.lastObject).image != sg_art) return v;
+    }
+    return nil;
+}
+- (void)movingFrame:(CADisplayLink *)link {
+    CGRect face = [self drawn:self.face];
+    if (!CGRectIsNull(face) && face.origin.y != self.lastTop && face.origin.y > 0) {
+        self.descended |= face.origin.y > self.lastTop;
+        self.reversed |= face.origin.y < self.lastTop;
+        self.lastTop = face.origin.y;
+        CGRect art = [self drawn:self.flyer];
+        CGFloat grabberY = face.origin.y + 55 * face.size.width / 390;
+        HARNESS_CHECK(CGRectGetMinY(art) > grabberY + 3 && CGRectContainsRect(face,art));
+        CALayer *scene = self.context.containerView.layer.presentationLayer;
+        uint8_t column[60][4] = {};
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGContextRef ctx = CGBitmapContextCreate(column,1,60,8,4,space,kCGBitmapByteOrder32Big|(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+        CGColorSpaceRelease(space);
+        CGContextTranslateCTM(ctx,-195,-floor(face.origin.y));
+        [scene renderInContext:ctx];
+        CGContextRelease(ctx);
+        int edge = column[59-2][0], pill = column[59-(int)(grabberY-face.origin.y)][0];
+        if (column[59-12][0] || !edge || edge != pill)
+            HARNESS_FAIL(@"split face %@: top %d, field %d, grabber %d at %.1f",NSStringFromCGRect(face),edge,column[59-12][0],pill,grabberY);
+    }
+    static const CGFloat positions[] = {.03,.08,.13,.18,.23,.28,.32,.29,.24,.19,.14,.09,.04,.01};
+    if (self.moveIndex < sizeof(positions)/sizeof(*positions)) {
+        [self drag:positions[self.moveIndex++] velocity:self.reversed ? -1 : 1];
+        return;
+    }
+    [link invalidate];
+    HARNESS_CHECK(self.descended && self.reversed);
+    [self held:0];
+}
+- (void)roundedFlight {
+    CALayer *mask = self.face.layer.presentationLayer;
+    CGRect art = [self drawn:self.flyer];
+    HARNESS_CHECK(mask.cornerRadius > 24 && mask.cornerRadius < 55);
+    HARNESS_CHECK(mask.bounds.size.width < 390 && mask.bounds.size.width >= 374);
+    HARNESS_CHECK(mask.bounds.size.height < 844 && mask.bounds.size.height > 56);
+    HARNESS_CHECK(sg_coverHeld && sg_cover.alpha == 0 && art.size.width > 40 && art.size.width < 342);
+    nearValue(art.size.width, art.size.height, @"square flying sleeve");
+    CGRect face = mask.frame;
+    HARNESS_CHECK(CGRectContainsRect(face,art));
+    [self checkDiscPrint];
+}
+- (void)checkLanding {
+    CALayer *scene = self.context.containerView.layer.presentationLayer;
+    checkCoverPixel(scene, CGPointMake(36,700), 0,255,0, @"card above the single thumbnail");
+    checkCoverPixel(scene, CGPointMake(12,725), 0,255,0, @"intact left cap behind the sleeve");
+    checkCoverPixel(scene, CGPointMake(290,740), 0,255,0, @"no exposed row at landing");
+    checkCoverPixel(scene, CGPointMake(130,688), 0,0,0, @"no sliding pill above the card");
+    checkCoverPixel(scene, CGPointMake(36,725), 0,0,255, @"one blue thumbnail at live card");
+    checkCoverPixel(scene, CGPointMake(130,723), 255,255,255, @"unobscured bar title");
 }
 - (void)nativeFade {
     UIView *player = self.context.from.view, *bar = self.transition->npbSnapshotView;
-    HARNESS_CHECK(!player.layer.mask && !bar.hidden && !sg_claims.count && !self.observedLink);
+    HARNESS_CHECK(!bar.hidden && !sg_claims.count);
     CGFloat a = self.native->transitionContext.from.view.layer.presentationLayer.opacity;
     HARNESS_CHECK(a > 0 && a < 1);
     HARNESS_CHECK(fabs(player.layer.presentationLayer.opacity - a) < .001);
     if (self.context.missingMini || self.context.detachedMini) {
-        HARNESS_CHECK(!bar.window && !self.native->npbSnapshotView.window);
+        HARNESS_CHECK(!bar.window && !self.native->npbSnapshotView.window && !player.layer.mask && !self.observedLink);
     } else {
         CGFloat b = self.native->npbSnapshotView.layer.presentationLayer.opacity;
         HARNESS_CHECK(b > 0 && b < 1 && fabs(bar.layer.presentationLayer.opacity - b) < .001);
@@ -408,10 +514,10 @@ static void afterFrames(void (^block)(void)) {
     [self drag:p velocity:1];
     afterFrames(^{
         UIView *player = self.context.from.view;
-        [self rigidPlayer:player];
+        [self roundedFlight];
         nearValue([self drawn:player].origin.y, 697*p, @"scroll displacement accepted by Spotify");
         [self nativeFade];
-        if (!index) checkCoverPixels(self.context.containerView.layer.presentationLayer, [self drawn:sg_cover], @"native first drag frame");
+        if (!index) checkCoverPixels(self.context.containerView.layer.presentationLayer, [self drawn:self.flyer], @"first drag frame");
         if (index < 2) [self held:index+1];
         else {
             [self drag:.53 velocity:2];
@@ -437,9 +543,11 @@ static void afterFrames(void (^block)(void)) {
     NSUInteger count = continuations;
     [self.coordinator handleDismissPan:self.pan];
     HARNESS_CHECK(continuations == count + 1 && recordedTiming == originalTiming && recordedFactor == originalFactor);
-    HARNESS_CHECK(!self.context.from.view.layer.mask && !sg_claims.count && self.context.containerView.layer.speed != 1.5);
+    HARNESS_CHECK(!sg_claims.count && self.context.containerView.layer.speed != 1.5);
     HarnessWhen(@"Spotify completes its decision", ^BOOL { return self.context.completed; }, ^{
         HARNESS_CHECK(self.context.completions == 1 && self.context.result != cancel && !sg_claims.count);
+        HARNESS_CHECK(!self.context.from.view.layer.mask && !sg_coverHeld && !self.flyer && !transitionLinks.count);
+        HARNESS_CHECK(CATransform3DIsIdentity(self.context.from.view.layer.sublayerTransform));
         next();
     });
 }
@@ -448,6 +556,19 @@ static void afterFrames(void (^block)(void)) {
     self.context.reenterOnRelease = YES;
     [self drag:p velocity:2];
     afterFrames(^{
+        CALayer *mask = self.face.layer.presentationLayer;
+        HARNESS_CHECK(mask && self.face.subviews.lastObject.layer.presentationLayer.opacity == 0 && mask.bounds.size.height < 65);
+        [self checkLanding];
+        if (p == 1) {
+            nearValue(mask.bounds.size.height, 56, @"landed card height");
+            nearValue(mask.cornerRadius, 24, @"landed card radius");
+            CGRect art = [self drawn:self.flyer];
+            nearValue(art.origin.x, 16, @"mini thumbnail left");
+            nearValue(art.origin.y, 705, @"mini thumbnail top");
+            nearValue(art.size.width, 40, @"mini thumbnail size");
+            nearValue(self.flyer.layer.presentationLayer.cornerRadius, 20, @"mini thumbnail radius");
+            HARNESS_CHECK(self.flyingDisc.layer.presentationLayer.opacity == 0);
+        }
         [self release:NO then:^{
             HARNESS_CHECK(fabs(recordedFactor - (1-p)) < .000001);
             if (p < 1) [self nearEnd:1]; else [self regrab:NO];
@@ -469,7 +590,7 @@ static void afterFrames(void (^block)(void)) {
             self.context.interactive = YES;
             [self drag:.39 velocity:1];
             afterFrames(^{
-                [self rigidPlayer:self.context.from.view];
+                [self roundedFlight];
                 [self nativeFade];
                 [self release:cancel then:^{
                     if (!cancel) [self regrab:YES]; else [self stopped:0 running:NO];
@@ -482,21 +603,31 @@ static void afterFrames(void (^block)(void)) {
     [self fixtureInteractive:NO opening:NO];
     BOOL music = SGHidden(@"spotifyglass.redesign.player.musicClose");
     HARNESS_CHECK(self.declaredDuration == .30 && self.transition->animator.duration == self.declaredDuration);
-    HARNESS_CHECK(self.context.containerView.layer.speed == (music ? 1 : 1.5));
+    HARNESS_CHECK(self.context.containerView.layer.speed == 1);
     UIViewPropertyAnimator *running = self.transition->animator;
     [running pauseAnimation];
-    if (music) {
-        SGRPlayerCoverCDView *disc = self.flyingDisc;
-        HARNESS_CHECK(disc && disc.rotationPhase == 2);
-        HARNESS_CHECK(CGRectContainsRect(SGRNowPlayingArtworkFrameIn(self.context.containerView, NULL), disc.frame));
-        HARNESS_CHECK(disc.alpha == 0);
-    }
-    if (!music) { [self checkTapFlight:NO]; return; }
     running.fractionComplete = 0;
-    HarnessWhen(@"Music close starts at the live CD", ^BOOL {
+    HarnessWhen(@"first presented tap frame", ^BOOL {
+        return self.context.from.view.layer.presentationLayer != nil;
+    }, ^{
         CALayer *disc = self.flyingDisc.layer.presentationLayer;
-        return disc.opacity == 1 && CGRectEqualToRect(disc.frame, sg_liveDisc.frame);
-    }, ^{ [self checkTapFlight:YES]; });
+        HARNESS_CHECK(disc.opacity == 1);
+        checkCoverPixel(self.context.containerView.layer.presentationLayer,CGPointMake(195,55),255,255,255,
+                        @"tap must preserve the grabber before Spotify fades its overlay");
+        CGFloat pixels = self.window.screen.scale;
+        CGRect flight = disc.frame, live = sg_liveDisc.frame;
+        HARNESS_CHECK(round(CGRectGetMinX(flight)*pixels) == round(CGRectGetMinX(live)*pixels) &&
+                      round(CGRectGetMaxX(flight)*pixels) == round(CGRectGetMaxX(live)*pixels) &&
+                      round(CGRectGetMinY(flight)*pixels) == round(CGRectGetMinY(live)*pixels) &&
+                      round(CGRectGetMaxY(flight)*pixels) == round(CGRectGetMaxY(live)*pixels));
+        running.fractionComplete = .99;
+        HarnessWhen(@"tap reaches the bar", ^BOOL {
+            return self.face.layer.presentationLayer && self.face.layer.presentationLayer.bounds.size.height < 57;
+        }, ^{
+            [self checkLanding];
+            [self checkTapFlight:music];
+        });
+    });
 }
 - (void)checkTapFlight:(BOOL)music {
     UIViewPropertyAnimator *running = self.transition->animator;
@@ -507,26 +638,26 @@ static void afterFrames(void (^block)(void)) {
         UIImageView *flyer = self.flyer;
         HARNESS_CHECK(flyer && sg_cover.alpha == 0);
         checkCoverPixels(self.context.containerView.layer.presentationLayer, flyer.layer.presentationLayer.frame, @"tap flight crop");
-        [self checkDiscPrint];
-        UIView *mask = player.maskView;
-        if (music) {
-            nearValue(mask.layer.presentationLayer.bounds.size.width, 390, @"Music tap sides");
-            nearValue(mask.layer.presentationLayer.bounds.size.height, 460.65, @"Music tap foot");
-        } else nearValue(player.layer.mask.presentationLayer.bounds.size.width, 381.2, @"classic tap sides");
+        [self roundedFlight];
+        CALayer *mask = self.face.layer;
+        CGFloat height = mask.presentationLayer.bounds.size.height;
+        HARNESS_CHECK(height < 460 && self.face.subviews.lastObject.layer.presentationLayer.opacity < .5);
+        if (music) HARNESS_CHECK(mask.presentationLayer.bounds.size.width > 381.2);
+        else HARNESS_CHECK(mask.presentationLayer.bounds.size.width < 381.2);
         [running continueAnimationWithTimingParameters:nil durationFactor:1];
         self.coordinator.transition = nil;
         self.transition = nil;
         __block BOOL advancedWithoutOwner = NO;
         HarnessWhen(@"tap close releases artwork", ^BOOL {
-            if (music && !owner && running.isRunning && !self.context.completed) {
-                if (player.maskView != mask || self.flyer != flyer || !sg_coverHeld || sg_cover.alpha != 0 || sg_claims.count != 1)
-                    HARNESS_FAIL(@"running Music tap lost its visuals when the transition owner was released");
-                CALayer *shown = mask.layer.presentationLayer;
-                if (shown && shown.bounds.size.height < 460) advancedWithoutOwner = YES;
+            if (!owner && running.isRunning && !self.context.completed) {
+                if (self.face.layer != mask || self.flyer != flyer || !sg_coverHeld || sg_cover.alpha != 0 || sg_claims.count != 1)
+                    HARNESS_FAIL(@"running tap lost its visuals when the transition owner was released");
+                CALayer *shown = mask.presentationLayer;
+                if (shown && shown.bounds.size.height < height) advancedWithoutOwner = YES;
             }
             return self.context.completed && !sg_claims.count;
         }, ^{
-            HARNESS_CHECK(!owner && (!music || advancedWithoutOwner));
+            HARNESS_CHECK(!owner && advancedWithoutOwner);
             HARNESS_CHECK(running.state == UIViewAnimatingStateInactive && self.context.result && self.context.completions == 1);
             HARNESS_CHECK(!player.layer.mask && !self.flyer && !sg_coverHeld && sg_cover.alpha == 1);
             [self cancelPullUp:4];
@@ -553,7 +684,7 @@ static void afterFrames(void (^block)(void)) {
         }, ^{
             HARNESS_CHECK(!self.flyingDisc && (!sg_liveDisc || sg_liveDisc.alpha == 1) && !self.context.result);
             if (variant) [self cancelPullUp:variant == 4 ? 7 : 0];
-            else [self protectedPathsCheck];
+            else [self tapOpen:4];
         });
     });
 }
@@ -563,16 +694,33 @@ static void afterFrames(void (^block)(void)) {
     [self drag:.33 velocity:2];
     afterFrames(^{
         [self nativeFade];
+        if (variant == 4) HARNESS_CHECK(!self.flyingDisc && self.flyer.layer.presentationLayer.opacity == 0);
         if (running) [self.transition releaseCancelling:NO];
         [self.transition->animator stopAnimation:YES];
+        HARNESS_CHECK(!self.context.from.view.layer.mask && !self.transition->npbSnapshotView.layer.mask &&
+            !self.face && !self.flyer && !self.flyingDisc && !sg_coverHeld && !transitionLinks.count && !sg_claims.count);
         afterFrames(^{
             HARNESS_CHECK(self.context.completions == 0 && !self.context.from.view.layer.mask &&
-                !self.transition->npbSnapshotView.hidden && !self.observedLink && !sg_claims.count);
+                !self.transition->npbSnapshotView.hidden && !transitionLinks.count && !sg_claims.count && !sg_coverHeld);
             HARNESS_CHECK(sg_cover.alpha == (variant == 4 ? 0 : 1) && self.context.containerView.layer.speed == 1);
             if (!running) [self stopped:variant running:YES];
             else if (variant < 6) [self stopped:variant+1 running:NO];
-            else { self.variant = 0; [self interrupted:NO]; }
+            else { self.variant = 0; [self backgroundClose]; }
         });
+    });
+}
+- (void)backgroundClose {
+    [self fixtureInteractive:YES opening:NO];
+    [self drag:.5 velocity:1];
+    HarnessWhen(@"closing cover leaves its slot", ^BOOL {
+        return sg_coverHeld && [self drawn:self.flyer].size.width < 250;
+    }, ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+        UIView *player = self.context.from.view;
+        HARNESS_CHECK(!player.layer.mask && CATransform3DIsIdentity(player.layer.sublayerTransform));
+        HARNESS_CHECK(!sg_coverHeld && sg_cover.alpha == 1 && !self.flyer && !self.flyingDisc && !transitionLinks.count);
+        [self.transition->animator stopAnimation:YES];
+        [self interrupted:NO];
     });
 }
 - (UIImageView *)flyer {
@@ -633,8 +781,8 @@ static void afterFrames(void (^block)(void)) {
             self.transition = [_TtC19MainUI_TabBarUIImpl24CompactOverlayTransition new];
             self.coordinator.transition = self.transition;
             [self.transition startInteractiveTransition:close];
-            HARNESS_CHECK(!self.flyingDisc && sg_liveDisc.alpha == 1);
-            HARNESS_CHECK(!oldArt.superview && !overlay.layer.mask && sg_cover.alpha == 1 && !sg_claims.count);
+            UIImageView *closeArt = self.flyer;
+            HARNESS_CHECK(!oldArt.superview && closeArt && overlay.layer.mask && sg_coverHeld);
             SEL tick = self.observedTick, finish = NSSelectorFromString(@"finish");
             ((void (*)(id,SEL,id))[self.observedTarget methodForSelector:tick])(self.observedTarget,tick,self.observedLink);
             ((void (*)(id,SEL))[self.observedTarget methodForSelector:finish])(self.observedTarget,finish);
@@ -645,15 +793,14 @@ static void afterFrames(void (^block)(void)) {
                 afterFrames(^{
                     openingContext.interactive = NO;
                     [openingOwner animateTransition:openingContext];
-                    if (overlay.layer.mask || self.flyer || sg_coverHeld)
-                        HARNESS_FAIL(@"superseded open reinstalled its visuals on the native close");
-                    [self rigidPlayer:overlay];
+                    if (self.flyer != closeArt || !sg_coverHeld)
+                        HARNESS_FAIL(@"superseded open displaced the close");
+                    [self roundedFlight];
                     nearValue([self drawn:overlay].origin.y - initialY, .47*697, @"single displacement during interruption");
-                    HARNESS_CHECK(!overlay.layer.mask && sg_cover.alpha == 1 && !self.flyer);
                     [self drag:1 velocity:1];
                     afterFrames(^{
                         nearValue([self drawn:overlay].origin.y - initialY, 697, @"single displacement at full drag");
-                        [self rigidPlayer:overlay];
+                        HARNESS_CHECK(self.flyer == closeArt && sg_coverHeld);
                         [opening continueAnimationWithTimingParameters:nil durationFactor:1];
                         HarnessWhen(@"native opening finishes underneath the held close", ^BOOL { return openingContext.completed; }, ^{
                             afterFrames(^{
@@ -670,29 +817,80 @@ static void afterFrames(void (^block)(void)) {
         });
     });
 }
-- (void)protectedPathsCheck {
+- (void)tapOpen:(NSInteger)variant {
+    self.variant = variant;
     [self fixtureInteractive:NO opening:YES];
     HARNESS_CHECK(fabs(self.transition->animator.duration - 0.30) < 0.0001);
     HARNESS_CHECK(fabs([self.transition transitionDuration:self.context] - 0.30) < 0.0001);
     HARNESS_CHECK(self.context.containerView.layer.speed == 1);
     HARNESS_CHECK(!self.context.to.view.maskView && self.context.to.view.layer.mask);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        HARNESS_CHECK(self.context.completed && !self.context.to.view.layer.mask);
-        sg_card = nil;
-        self.context.from = self.context.to;
-        self.context.to = [UIViewController new];
-        self.context.from.view.frame = self.context.containerView.bounds;
-        self.context.from.view.alpha = 1;
-        self.context.completed = NO;
-        self.transition = [_TtC19MainUI_TabBarUIImpl24CompactOverlayTransition new];
-        [self.transition animateTransition:self.context];
-        HARNESS_CHECK(fabs([self.transition transitionDuration:self.context] - 0.30) < 0.0001);
-        HARNESS_CHECK(fabs(self.transition->animator.duration - 0.30) < 0.0001);
-        HARNESS_CHECK(!self.context.from.view.layer.mask && self.context.containerView.layer.speed == 1);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
-            HARNESS_CHECK(self.context.completed && self.context.result);
-            [self fallback:NO];
+    UIViewPropertyAnimator *running = self.transition->animator;
+    [running pauseAnimation];
+    UIView *landing = nil;
+    for (UIView *view in self.context.containerView.subviews)
+        if (SGIsGlassSurface(view.subviews.firstObject)) landing = view;
+    HARNESS_CHECK(landing && SGRPlayerCoverHidden() == (variant == 4));
+    [self sampleTapOpen:landing first:YES];
+}
+- (void)sampleTapOpen:(UIView *)landing first:(BOOL)first {
+    UIView *bar = self.transition->npbSnapshotView;
+    UIView *thumb = bar.subviews.firstObject;
+    CGRect card = [sg_card convertRect:sg_card.bounds toView:self.window];
+    UIViewPropertyAnimator *running = self.transition->animator;
+    CGFloat fraction = first ? .02 : .45;
+    running.fractionComplete = fraction;
+    HarnessWhen(@"tap open follows the moving native bar", ^BOOL {
+        CALayer *overlay = self.context.to.view.layer.presentationLayer;
+        return overlay && fabs(overlay.opacity - fraction) < .001 &&
+               self.context.to.view.layer.mask.presentationLayer.bounds.size.width > (first ? 374 : 380);
+    }, ^{
+        CALayer *shown = landing.layer.presentationLayer;
+        HARNESS_CHECK(shown.opacity > 0 && !shown.hidden && shown.masksToBounds && shown.cornerRadius == 24);
+        HARNESS_CHECK(CGRectEqualToRect([self drawn:landing], card));
+        CGRect native = [self drawn:thumb];
+        HARNESS_CHECK(bar.layer.presentationLayer.opacity > 0 && !bar.hidden && !CGRectIsEmpty(native));
+        HARNESS_CHECK(CGRectGetMinY(native) < CGRectGetMinY(card) - 20);
+        nearValue(CGRectGetMinY(native), CGRectGetMinY(card) - 20 - 60 * fraction, @"moving native thumbnail");
+        CGPoint tip = CGPointMake(CGRectGetMidX(native), CGRectGetMinY(native) + 2);
+        CALayer *art = self.flyer.layer.presentationLayer;
+        if (SGRPlayerCoverHidden()) HARNESS_CHECK(!art || art.hidden || art.opacity == 0);
+        else {
+            HARNESS_CHECK(sg_coverHeld && sg_cover.alpha == 0 && !art.hidden && art.opacity == 1);
+            HARNESS_CHECK(!CGRectContainsPoint(art.frame, tip));
+            HARNESS_CHECK(art.frame.size.width > 40 && art.frame.size.width < 342);
+            nearValue(art.frame.size.width, art.frame.size.height, @"square tap-open sleeve");
+            checkCoverPixel(self.context.containerView.layer.presentationLayer,
+                            CGPointMake(CGRectGetMidX(art.frame), CGRectGetMidY(art.frame)), 0,0,255,
+                            @"square tap-open sleeve is visible");
+        }
+        checkCoverPixel(self.context.containerView.layer.presentationLayer, tip, 0,0,0,
+                        @"no native thumbnail above the stationary open card");
+        if (first) { [self sampleTapOpen:landing first:NO]; return; }
+        [running continueAnimationWithTimingParameters:nil durationFactor:1];
+        HarnessWhen(@"tap open releases the landing and cover", ^BOOL {
+            return self.context.completed && !self.context.to.view.layer.mask;
+        }, ^{
+            HARNESS_CHECK(self.context.result && !landing.superview && !bar.layer.mask && !sg_coverHeld && !self.flyer);
+            if (self.variant == 4) [self tapOpen:0];
+            else [self protectedPathsCheck];
         });
+    });
+}
+- (void)protectedPathsCheck {
+    sg_card = nil;
+    self.context.from = self.context.to;
+    self.context.to = [UIViewController new];
+    self.context.from.view.frame = self.context.containerView.bounds;
+    self.context.from.view.alpha = 1;
+    self.context.completed = NO;
+    self.transition = [_TtC19MainUI_TabBarUIImpl24CompactOverlayTransition new];
+    [self.transition animateTransition:self.context];
+    HARNESS_CHECK(fabs([self.transition transitionDuration:self.context] - 0.30) < 0.0001);
+    HARNESS_CHECK(fabs(self.transition->animator.duration - 0.30) < 0.0001);
+    HARNESS_CHECK(!self.context.from.view.layer.mask && self.context.containerView.layer.speed == 1);
+    HarnessWhen(@"tap close without the bar", ^BOOL { return self.context.completed; }, ^{
+        HARNESS_CHECK(self.context.result);
+        [self fallback:NO];
     });
 }
 - (void)fallback:(BOOL)regular {
@@ -703,7 +901,7 @@ static void afterFrames(void (^block)(void)) {
     HarnessWhen(@"unmodified Spotify tap", ^BOOL { return self.context.completed; }, ^{
         HARNESS_CHECK(self.context.completions == 1 && self.context.result);
         if (!regular) [self fallback:YES];
-        else { NSLog(@"[morph] PASS native drag/fade, release/cancel/re-grab/stop, interactive open, interruption, tap and fallback"); exit(0); }
+        else { NSLog(@"[morph] PASS rounded close, release/cancel/re-grab/stop, interactive open, interruption, tap and fallback"); exit(0); }
     });
 }
 - (void)unsupportedOwnerCheck {
@@ -730,16 +928,17 @@ static void afterFrames(void (^block)(void)) {
     return;
 #endif
     self.cropCheck = YES;
+    transitionLinks = [NSMutableSet set];
+    Method invalidate = class_getInstanceMethod(CADisplayLink.class,@selector(invalidate));
+    invalidateUIKit = (void *)method_setImplementation(invalidate,(IMP)recordInvalidate);
     if (!SGRedesignAvailable()) {
-        transitionLinks = [NSMutableSet set];
-        Method invalidate = class_getInstanceMethod(CADisplayLink.class,@selector(invalidate));
-        invalidateUIKit = (void *)method_setImplementation(invalidate,(IMP)recordInvalidate);
         [self legacyTerminal:0];
         return;
     }
     [self fixtureInteractive:YES opening:NO];
     HARNESS_CHECK(self.declaredDuration == .30 && self.transition->animator.duration == self.declaredDuration);
-    [self held:0];
+    CADisplayLink *motion = [CADisplayLink displayLinkWithTarget:self selector:@selector(movingFrame:)];
+    [motion addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
 - (void)legacyTerminal:(NSUInteger)path {
     [self fixtureInteractive:YES opening:YES];
@@ -781,8 +980,31 @@ static void afterFrames(void (^block)(void)) {
             HARNESS_CHECK(!transitionLinks.count && !overlay.layer.mask && !sg_claims.count && !sg_coverHeld && !disc.window && !glass.window);
             HARNESS_CHECK(self.context.result == !cancel);
             if (path < 4) [self legacyTerminal:path+1];
-            else [self legacyStops];
+            else [self legacyDrag:NO];
         });
+    });
+}
+- (void)legacyDrag:(BOOL)cancel {
+    [self fixtureInteractive:YES opening:NO];
+    [self drag:.5 velocity:1];
+    HarnessWhen(@"inline close reaches halfway", ^BOOL {
+        return fabs(self.face.layer.presentationLayer.bounds.size.height - 450) < .15;
+    }, ^{
+        HARNESS_CHECK(sg_coverHeld && self.transition->tabBarSnapshotView.hidden);
+        if (cancel) [self release:YES then:^{ [self legacyStops]; }];
+        else {
+            [self drag:1 velocity:1];
+            HarnessWhen(@"inline glass at landing", ^BOOL {
+                return fabs(self.face.layer.presentationLayer.bounds.size.height - 56) < .15;
+            }, ^{
+                NSArray *layers = self.context.containerView.subviews;
+                UIView *glass = nil;
+                for (UIView *v in layers) if ([v conformsToProtocol:@protocol(SGAdaptiveGlass)]) glass = v;
+                HARNESS_CHECK(inlineCard && glass.layer.presentationLayer.opacity == 1 &&
+                    [layers indexOfObjectIdenticalTo:glass] < [layers indexOfObjectIdenticalTo:self.transition->npbSnapshotView]);
+                [self release:NO then:^{ [self legacyDrag:YES]; }];
+            });
+        }
     });
 }
 - (void)legacyStops {
@@ -800,11 +1022,12 @@ static void afterFrames(void (^block)(void)) {
         UIView *holder = order[index-1];
         HARNESS_CHECK([holder.subviews.firstObject conformsToProtocol:@protocol(SGAdaptiveGlass)]);
         NSUInteger overlayIndex = [order indexOfObjectIdenticalTo:overlay];
-        HARNESS_CHECK(overlayIndex>0 && overlayIndex<index-1 && [order indexOfObjectIdenticalTo:self.transition->blockingContentView]<index-1);
+        HARNESS_CHECK(overlayIndex>0);
+        if (opening.boolValue) HARNESS_CHECK(overlayIndex<index-1 && [order indexOfObjectIdenticalTo:self.transition->blockingContentView]<index-1);
+        else HARNESS_CHECK(index < overlayIndex-1);
         UIView *sheet = order[overlayIndex-1];
         HARNESS_CHECK(sheet.clipsToBounds && !sheet.userInteractionEnabled && sheet.window==overlay.window);
         HARNESS_CHECK(overlay.layer.mask && sg_coverHeld && sg_claims.count);
-        if (!opening.boolValue && SGHidden(@"spotifyglass.redesign.player.musicClose")) HARNESS_CHECK(overlay.maskView);
         [animator stopAnimation:immediate.boolValue];
         if (holder.window || overlay.layer.mask || sg_coverHeld || sg_claims.count || transitionLinks.count)
             HARNESS_FAIL(@"%@ stop %@: holder %@ mask %@ cover %d claims %lu links %lu",opening.boolValue ? @"open":@"close",

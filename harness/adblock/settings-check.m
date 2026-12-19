@@ -65,13 +65,13 @@ static NSUInteger SGAdBlockChecked(NSString *label) { return 10; }
 static NSUInteger SGBlockedCount(NSString *label) { return 4; }
 static void SGResetAdBlock(void) { ads = 0; }
 // The removed key is last, so each runtime can expose its own table length.
-const SGFlagDef SGFlagTable[] = {
+static const SGFlagDef fixture[] = {
     {"ios-feature-nowplaying-modes.video_first_shuffle_upsell_enabled", SGFlagBool, 1, 0, 1},
     {"ios-feature-shuffletoggleupsell.is_enabled_pt2", SGFlagBool, 1, 0, 1},
 };
-// The production declaration is const; supply the runtime fixture through the page's view of it.
-static NSUInteger fixtureCount(void) { return getenv("SPOTIFY_920") ? 1 : 2; }
-#define SGFlagCount fixtureCount()
+SGFlagCatalog SGGetFlagCatalog(void) {
+    return (SGFlagCatalog){fixture, getenv("SPOTIFY_920") ? 1 : 2};
+}
 #include "page.inc"
 int main(void) {
     @autoreleasepool {

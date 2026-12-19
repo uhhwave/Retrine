@@ -21,7 +21,7 @@ with TemporaryDirectory() as temp:
     }
     for name, body in sections.items():
         (out / (name + ".inc")).write_text(body)
-    subprocess.run(["xcrun", "clang", "-fobjc-arc", "-I", str(src), "-I", temp,
+    subprocess.run(["xcrun", "--sdk", "macosx", "clang", "-fobjc-arc", "-I", str(src), "-I", temp,
                     str(here / "check.m"), str(src / "Shared/ListeningStats/SGPlayLog.m"),
                     str(src / "Core/SGLocalize.m"), "-framework", "Foundation", "-o", out / "check"], check=True)
     subprocess.run([out / "check"], check=True, timeout=20)

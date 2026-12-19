@@ -84,8 +84,9 @@ NSData *HarnessActivityJPEGRepresentation(UIImage *image, CGFloat quality) {
 @interface SGLiveActivityBridge : NSObject
 @end
 @implementation SGLiveActivityBridge
-+ (BOOL)isShowing { probes++; return showing; }
-+ (NSDate *)startedAt { return started ?: NSDate.activityDate; }
++ (NSString *)showingID { probes++; return showing ? @"activity" : nil; }
++ (BOOL)isShowing { return [self showingID] != nil; }
++ (NSDate *)startedAtFor:(NSString *)identifier { return [identifier isEqual:@"activity"] ? started ?: NSDate.activityDate : nil; }
 + (BOOL)canStart { return YES; }
 + (void)end { if (virtualClock) { ends++; showing = NO; } }
 + (void)endBeforeExit {}
@@ -97,7 +98,7 @@ NSData *HarnessActivityJPEGRepresentation(UIImage *image, CGFloat quality) {
          translation:(NSString *)translation cover:(NSData *)cover textSize:(NSInteger)textSize
            alignment:(NSInteger)alignment noLyrics:(BOOL)noLyrics withoutLyrics:(NSInteger)withoutLyrics
              colors:(NSInteger)colors accent:(NSString *)accent progressBar:(BOOL)progressBar explicitBadge:(BOOL)explicitBadge
-          staleAfter:(NSTimeInterval)staleAfter {
+          staleAfter:(NSTimeInterval)staleAfter showing:(NSString *)identifier {
     sentExplicitBadge = explicitBadge;
     sentStaleAfter = staleAfter;
     sentLine = line;
@@ -541,6 +542,116 @@ static void explicitBadgeUpdates(void) {
     [defaults setVolatileDomain:@{} forName:NSArgumentDomain];
 }
 
+// Spotify's metadata getter is hooked and does lyric lookup work, so calls to it are counted.
+static NSUInteger metadataGetterCalls;
+@interface HarnessActivityCountingTrack : SPTPlayerTrack
+@end
+@implementation HarnessActivityCountingTrack
+- (NSDictionary<NSString *, NSString *> *)metadata {
+    metadataGetterCalls++;
+    return [super metadata];
+}
+@end
+
+static id<SGPlayerStateObserver> activityObserver;
+static void reportFindingActivityObserver(SPTPlayerState *state) {
+    Method report = class_getInstanceMethod(NSClassFromString(@"SGActivityPlayerObserver"), @selector(playerStateDidReport:));
+    IMP original = method_getImplementation(report);
+    IMP capture = imp_implementationWithBlock(^(id observer, SPTPlayerState *reported) {
+        activityObserver = observer;
+        ((void (*)(id, SEL, SPTPlayerState *))original)(observer, @selector(playerStateDidReport:), reported);
+    });
+    method_setImplementation(report, capture);
+    harnessReportState(SGPlayerInstance(), state);
+    drainMain();
+    method_setImplementation(report, original);
+    imp_removeBlock(capture);
+    if (!activityObserver) HARNESS_FAIL(@"the Live Activity observes the player");
+}
+
+// Other player observers do not hear this report, so their metadata reads stay out of the count.
+static void reportToActivityOnly(void) { [activityObserver playerStateDidReport:SGPlayerState()]; }
+
+static NSUInteger metadataGetterCallsDuring(dispatch_block_t work) {
+    drainMain();
+    SPTPlayerTrack *track = SGPlayerState().track;
+    Class plain = object_getClass(track);
+    object_setClass(track, HarnessActivityCountingTrack.class);
+    metadataGetterCalls = 0;
+    work();
+    drainMain();
+    object_setClass(track, plain);
+    return metadataGetterCalls;
+}
+
+static void reportBadgeSong(NSDictionary *values) {
+    SPTPlayerState *state = harnessState(@"badge-gated-song", @"Badge song");
+    harnessMetadata(values);
+    harnessReportState(SGPlayerInstance(), state);
+    drainMain();
+}
+
+static void explicitBadgeGating(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    NSDictionary *badgeOff = @{SGKeyLiveActivityView: @(SGLiveActivityPanel)};
+    NSDictionary *badgeOn = @{SGKeyLiveActivityView: @(SGLiveActivityPanel), SGKeyLiveActivityExplicitBadge: @YES};
+    [defaults setVolatileDomain:badgeOff forName:NSArgumentDomain];
+    SPTPlayerState *song = harnessState(@"badge-gated-song", @"Badge song");
+    harnessMetadata(@{@"is_explicit": @"true"});
+    reportFindingActivityObserver(song);
+    NSUInteger published = sends;
+    SGSetLiveActivityEnabled(YES);
+    NSUInteger calls = metadataGetterCallsDuring(^{ refresh(); });
+    check(sends > published && !sentExplicitBadge && calls == 0,
+          @"badge off: the card publishes without calling the metadata getter");
+
+    NSUInteger ticks = arms;
+    published = sends;
+    reportBadgeSong(@{@"is_explicit": @"false"});
+    check(arms == ticks && sends == published, @"badge off: an explicit-only change does not re-tick");
+    harnessMetadata(@{@"is_explicit": @"false", @"is_19_plus": @"true"});
+    calls = metadataGetterCallsDuring(^{ reportToActivityOnly(); });
+    check(calls == 0 && arms == ticks && sends == published,
+          @"badge off: an explicit-only report neither calls the metadata getter nor re-ticks");
+
+    [defaults setVolatileDomain:badgeOn forName:NSArgumentDomain];
+    [center postNotificationName:NSUserDefaultsDidChangeNotification object:defaults];
+    drainMain();
+    check(sends == published + 1 && sentExplicitBadge, @"enabling the badge shows it for a 19+ track");
+
+    reportBadgeSong(@{@"is_explicit": @"false"});
+    check(sends == published + 2 && !sentExplicitBadge, @"badge on: a same-track clean change clears the badge");
+
+    reportBadgeSong(@{@"is_explicit": @"true"});
+    check(sends == published + 3 && sentExplicitBadge, @"badge on: a same-track explicit change shows the badge");
+
+    ticks = arms;
+    reportBadgeSong(@{@"is_explicit": @"true"});
+    check(arms == ticks && sends == published + 3, @"badge on: unchanged playback does not re-tick or re-publish");
+    calls = metadataGetterCallsDuring(^{ reportToActivityOnly(); });
+    check(calls > 0 && arms == ticks && sends == published + 3,
+          @"badge on: an unchanged report consults the metadata getter without re-ticking");
+    calls = metadataGetterCallsDuring(^{ refresh(); });
+    check(calls > 0 && sends == published + 3, @"badge on: the card's refresh consults the metadata getter");
+
+    [defaults setVolatileDomain:badgeOff forName:NSArgumentDomain];
+    [center postNotificationName:NSUserDefaultsDidChangeNotification object:defaults];
+    drainMain();
+    check(sends == published + 4 && !sentExplicitBadge, @"disabling the badge clears it");
+
+    ticks = arms;
+    reportBadgeSong(@{@"is_explicit": @"true"});
+    check(arms == ticks && sends == published + 4, @"badge off again: unchanged playback does not re-tick");
+    calls = metadataGetterCallsDuring(^{ reportToActivityOnly(); });
+    check(calls == 0 && arms == ticks && sends == published + 4,
+          @"badge off again: an unchanged report does not call the metadata getter");
+    calls = metadataGetterCallsDuring(^{ refresh(); });
+    check(calls == 0 && sends == published + 4, @"badge off again: the card's refresh does not call the metadata getter");
+    SGSetLiveActivityEnabled(NO);
+    [defaults setVolatileDomain:@{} forName:NSArgumentDomain];
+}
+
 static void panelRepeatAction(void) {
     extern BOOL harnessPlaying, harnessRepeatContext, harnessRepeatTrack;
     extern NSMutableArray<NSDictionary *> *harnessCombinedRepeatCalls;
@@ -912,6 +1023,7 @@ void activityChecks(void) {
     SGSetLiveActivityEnabled(NO);
     cardDeadlines();
     explicitBadgeUpdates();
+    explicitBadgeGating();
     panelRepeatAction();
     artworkJPEGGating();
     metadataAndOffsetChecks();

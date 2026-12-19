@@ -3,6 +3,7 @@
 // album's page (Kit/SGRPagePreview.h) that follows them.
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
+#import "Shared/AlbumSearch/AlbumSearchRow.inc"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Redesigned/Kit/SGRPagePreview.h"
 #import "Redesigned/Kit/SGRHeaderInfo.h"
@@ -39,7 +40,7 @@ static const NSUInteger kSectionCount = sizeof(kSections) / sizeof(kSections[0])
 // track's ⋯ menu with its plays while they go there.
 static SGRPagePreview *albumPreview(NSDictionary<NSString *, NSString *> *names) {
     SGRPagePreview *card = [[SGRPagePreview alloc] initWithLabel:SGL(@"settings.album.preview.a11y", @"Preview of an album")];
-    SGRPreviewHeader *header = SGRPreviewAddHeader(card, kCover, @"livephoto", @"plus");
+    SGRPreviewHeader *header = SGRPreviewAddHeader(card, kCover, @"livephoto", @"shuffle", @"plus");
     UIView *notesUnderPlay = SGRPreviewAddParagraph(card, kNoteLines);
     SGRPreviewTracks *tracks = SGRPreviewAddTracks(card, kTracks, NO, 0);
     UIView *notesUnderTracks = SGRPreviewAddParagraph(card, kNoteLines);
@@ -140,12 +141,16 @@ UIViewController *SGRAlbumSettingsPage(void) {
         SGSection(SGL(@"settings.album.cover.header", @"Cover"), @[cover]),
         SGNotedSection(nil, @[adaptive], SGL(@"settings.album.adaptive_cover.footer",
                                              @"Picks the page colour from the cover and keeps it sharp under the title.")),
-        SGSection(nil, @[artistPicture]),
+        SGSection(nil, @[artistPicture,
+            SGSwitchRow(SGL(@"settings.album.countdown", @"Countdown to album release"), nil, SGRKeyAlbumCountdown),
+            SGOptionRow(SGL(@"settings.album.compact_metadata", @"Compact album metadata"), nil, SGRKeyAlbumCompactMetadata)]),
         SGNotedSection(SGL(@"settings.album.apple_music.header", @"Apple Music"), @[
             motion,
             notes,
-        ], SGL(@"settings.album.apple_music.note", @"Only the album's name is sent to Apple Music. A cover stays still in Low Power Mode.")),
+            SGOptionRow(SGL(@"settings.album.genre", @"Album genre"), nil, SGRKeyAlbumGenre),
+        ], SGL(@"settings.album.apple_music.note", @"The artist's name and album title are sent to Apple Music. A cover stays still in Low Power Mode.")),
         SGNotedSection(SGL(@"settings.album.tracks.header", @"Tracks"), @[
+            SGAlbumSearchRow(),
             SGOptionRow(SGL(@"settings.album.track_numbers", @"Track numbers"), nil, SGRKeyAlbumTrackNumbers), plays, source],
                        SGL(@"settings.album.play_counts.sources_note", @"Your plays uses Listening stats on this phone, matched by album and track names. Spotify plays uses Spotify's track metadata and may be unavailable.")),
         SGSection(SGL(@"settings.album.hide_on_page.header", @"Hide on an album's page"), @[trackArtists]),

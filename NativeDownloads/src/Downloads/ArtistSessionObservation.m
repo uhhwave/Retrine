@@ -166,7 +166,11 @@
                 raw[@"local_active"]=@NO;raw[@"stopping"]=@NO;raw[@"download_requested"]=@NO;
                 raw[@"local_phase"]=code==1?@"failed":@"idle";
                 if(code==1)raw[@"error"]=SAPL(@"settings.pixie.session.download_error",@"Spotify reported a download error. Tap to retry.");else[raw removeObjectForKey:@"error"];
-                if(!operation){if(code==0){[raw removeObjectForKey:@"stop_removal_pending"];[raw removeObjectForKey:@"stop_confirmed"];}[self.stopOperations removeObject:uri];[self.stopTokens removeObjectForKey:uri];[self.stopSentURIs removeObject:uri];[self.forcedOfflineStops removeObject:uri];}
+                if(!operation){
+                    if(code==0){[raw removeObjectForKey:@"stop_removal_pending"];[raw removeObjectForKey:@"stop_confirmed"];}
+                    [self.stopOperations removeObject:uri];[self.stopTokens removeObjectForKey:uri];[self.stopSentURIs removeObject:uri];
+                    [self.abandonedURIs removeObject:uri];[self.forcedOfflineStops removeObject:uri];
+                }
             }
             if(operation && live) {
                 if(activeNative(raw))operation.sawNativeActive=YES;

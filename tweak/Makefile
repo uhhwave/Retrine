@@ -40,9 +40,10 @@ endif
 
 TWEAK_NAME := spotifyglass
 
-# Every source under Sources/, so a new feature needs no Makefile edit. Shared/Flags/SGFlagList.m
-# is generated from the IPA by scripts/extract-flags.py.
+# Existing worktrees may still contain a generated source table.
 spotifyglass_FILES := $(shell find Sources -name '*.m' -o -name '*.x' -o -name '*.swift' | sort)
+spotifyglass_FILES := $(filter-out Sources/Shared/Flags/SGFlagList.m,$(spotifyglass_FILES))
+spotifyglass_SWIFT_BRIDGING_HEADER := Sources/Shared/SGSwiftBridge.h
 WIREGUARD ?= 0
 ifneq ($(WIREGUARD),1)
 spotifyglass_FILES := $(filter-out Sources/Shared/WireGuard/%,$(spotifyglass_FILES))
@@ -55,7 +56,7 @@ spotifyglass_CFLAGS += -DSG_DRIVER=$(SG_DRIVER)
 spotifyglass_FRAMEWORKS := UIKit CoreBluetooth QuartzCore UniformTypeIdentifiers PhotosUI MediaPlayer CoreImage AudioToolbox AVFoundation AVKit CoreMedia CoreVideo CoreHaptics Accelerate CoreMotion CoreML CoreText OSLog Metal ReplayKit
 # zlib unpacks KuGou's KRC lyrics (Shared/LyricsSources/KuGou.m).
 spotifyglass_LIBRARIES := z sqlite3
-spotifyglass_FRAMEWORKS += Vision
+spotifyglass_FRAMEWORKS += Vision ImageIO
 # Runtime swizzling instead of Substrate so the dylib has no extra dependency inside the IPA.
 spotifyglass_LOGOS_DEFAULT_GENERATOR := internal
 
@@ -67,6 +68,25 @@ SG_AUDIO := ../vendor/audio
 spotifyglass_OBJ_FILES := $(SG_AUDIO)/build/ios/libsgaudio.a
 Sources/Shared/AudioEffects/SGDSPCrossfeed.m_CFLAGS := -isystem $(SG_AUDIO)/libbs2b
 Sources/Shared/AudioEffects/SGDSPLiveprog.m_CFLAGS := -isystem $(SG_AUDIO)/wdl/eel2
+
+CLOVER ?= 1
+ifeq ($(CLOVER),1)
+SG_CLOVER := ../vendor/clover-wgsl
+spotifyglass_CFLAGS += -DSG_CLOVER=1
+spotifyglass_FRAMEWORKS += WebKit
+spotifyglass_OBJ_FILES += $(SG_CLOVER)/build/ios/libclover_wgsl.a
+Sources/Shared/ShaderPort/Draft.m_CFLAGS := -I$(SG_CLOVER)/include
+spotifyglass.all.tweak.variables: sg-clover
+.PHONY: sg-clover
+sg-clover:
+	@bash $(SG_CLOVER)/build-ios.sh
+
+after-stage::
+	@cp $(SG_CLOVER)/THIRD_PARTY_LICENSES.txt "$(THEOS_STAGING_DIR)$(THEOS_PACKAGE_INSTALL_PREFIX)/Library/Application Support/Retrine.bundle/Clover-THIRD_PARTY_LICENSES.txt"
+	@cp -R CloverShaders "$(THEOS_STAGING_DIR)$(THEOS_PACKAGE_INSTALL_PREFIX)/Library/Application Support/Retrine.bundle/"
+else
+spotifyglass_FILES := $(filter-out Sources/Shared/ShaderPort/% Sources/Redesigned/ShaderPort/%,$(spotifyglass_FILES))
+endif
 
 ifeq ($(WIREGUARD),1)
 spotifyglass_CFLAGS += -DSG_WIREGUARD=1
@@ -89,10 +109,18 @@ include $(THEOS_MAKE_PATH)/tweak.mk
 # already-built objects or when a source file is removed. Tracking the build
 # mode and sorted source list forces a relink from current objects without clean.
 ifeq ($(THEOS_CURRENT_INSTANCE),spotifyglass)
+# A removed Swift source is no longer a prerequisite. Refresh the output map
+# that drives Theos's .swift-stamp and thus the whole-module compile.
+.PHONY: sg-swift-sources
+$(THEOS_OBJ_DIR)/.swift-sources: sg-swift-sources
+	@mkdir -p "$(THEOS_OBJ_DIR)"
+	@printf '%s\n' $(sort $(SWIFT_FILES)) | cmp -s - "$@" || printf '%s\n' $(sort $(SWIFT_FILES)) > "$@"
+$(THEOS_OBJ_DIR)/output-file-map.$(_THEOS_OBJ_FILE_TAG).json: $(THEOS_OBJ_DIR)/.swift-sources
+
 .PHONY: sg-link-mode
 $(THEOS_OBJ_DIR)/.link-mode: sg-link-mode
 	@mkdir -p "$(THEOS_OBJ_DIR)"
-	@printf '%s\n' "$(WIREGUARD):$(SG_DRIVER)" $(sort $(spotifyglass_FILES)) | cmp -s - "$@" || printf '%s\n' "$(WIREGUARD):$(SG_DRIVER)" $(sort $(spotifyglass_FILES)) > "$@"
+	@printf '%s\n' "$(WIREGUARD):$(SG_DRIVER):$(CLOVER)" $(sort $(spotifyglass_FILES)) | cmp -s - "$@" || printf '%s\n' "$(WIREGUARD):$(SG_DRIVER):$(CLOVER)" $(sort $(spotifyglass_FILES)) > "$@"
 $(THEOS_OBJ_DIR)/spotifyglass.dylib $(THEOS_OBJ_DIR)/spotifyglass.dylib.$(_THEOS_OUT_FILE_TAG).unsigned: private .EXTRA_PREREQS := $(THEOS_OBJ_DIR)/.link-mode
 endif
 

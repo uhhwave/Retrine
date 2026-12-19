@@ -1,7 +1,6 @@
 // Mark the native album header immediately before its menu action runs. Both UIKit dispatch
 // paths are already used by Shared/Haptics/ControlHaptics.x: target/selector and UIAction.
 #import "Core/SGCore.h"
-#import "Shared/AdBlock/AdBlock.h"
 #import "Shared/AlbumQueue/AlbumQueue.h"
 
 static const UIControlEvents kActivationEvents = UIControlEventTouchUpInside | UIControlEventPrimaryActionTriggered;
@@ -34,6 +33,6 @@ static BOOL isMenuButton(UIControl *control) {
 %end
 
 %ctor {
-    if (!SGNativeUI() || !SGHidden(SGKeyFakePremium)) return;
+    if (!SGNativeUI()) return;
     %init;
 }

@@ -1,0 +1,29 @@
+#!/bin/bash
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+SRC="$HERE/../../tweak/Sources"
+RUST="$HERE/../../vendor/clover-wgsl"
+OUT="$HERE/build"
+mkdir -p "$OUT"
+SDK="$(xcrun --sdk macosx --show-sdk-path)"
+export SDKROOT="$SDK"
+cargo build --locked --manifest-path "$RUST/Cargo.toml" --target-dir "$RUST/build/target"
+xcrun --sdk macosx clang -arch "$(uname -m)" -O1 -fobjc-arc -I"$HERE" -I"$SRC" -I"$RUST/include" \
+    -framework AppKit -framework Metal -framework CoreGraphics -framework CoreText -framework ImageIO -framework Accelerate \
+    "$HERE/check.m" "$SRC/Core/SGFileHash.m" "$SRC/Redesigned/Player/SGRSpectrum.m" "$RUST/build/target/debug/libclover_wgsl.a" -o "$OUT/clover-render"
+"$OUT/clover-render" "${1:-$HERE/fixtures/lyrics}" "$RUST/tests/smoke.wgsl"
+
+PORT="$SRC/Shared/ShaderPort"
+ART="$SRC/Shared/AnimatedArtwork"
+xcrun clang -target "$(uname -m)-apple-ios26.0-macabi" -isysroot "$SDK" \
+    -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -fobjc-arc -I"$SRC" \
+    -framework UIKit -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework QuartzCore \
+    -framework Metal -framework CoreGraphics -framework CoreText -framework ImageIO -framework Accelerate \
+    "$HERE/store.m" "$ART/SGMotionStore.m" "$ART/SGMotionTicket.m" "$SRC/Core/SGFileHash.m" \
+    -framework UniformTypeIdentifiers "$PORT/SGPortRenderer.m" "$PORT/SGPortLine.m" "$PORT/SGShaderPortClip.m" \
+    -o "$OUT/clover-store"
+home="$(mktemp -d)"
+trap 'rm -rf "$home"' EXIT
+TMPDIR="$home" CFFIXED_USER_HOME="$home" __CFPREFERENCES_AVOID_DAEMON=1 \
+    "$OUT/clover-store" "$home" "$HERE/fixtures/lyrics/workshop.json" "$HERE/../../tweak/CloverShaders"
+OUT="$OUT/lock" sh "$HERE/../now-playing/build.sh" --clover

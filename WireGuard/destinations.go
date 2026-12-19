@@ -48,7 +48,7 @@ func (e *Engine) destinationAddresses(ctx context.Context, host string) ([]netip
 	values := []string{host}
 	if _, err := netip.ParseAddr(host); err != nil {
 		var lookupErr error
-		values, lookupErr = e.stack.LookupContextHost(ctx, host)
+		values, lookupErr = e.lookupHostContext(ctx, host)
 		if lookupErr != nil {
 			return nil, lookupErr
 		}

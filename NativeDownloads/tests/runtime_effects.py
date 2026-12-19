@@ -48,6 +48,7 @@ static BOOL constructorEnabled(void) {effects++;return NO;}
 #define SAPInstallAVHooks constructorEffect
 #define SAPInstallOfflineFlags constructorEffect
 #define SAPInstallOfflineConfig constructorEffect
+#define SAPInstallOfflineBackup constructorEffect
 #define SAPInstallNativeOffline constructorEffect
 #define SAPInstallTrackDownloader constructorEffect
 #define SAPInstallDownloadSettings constructorEffect

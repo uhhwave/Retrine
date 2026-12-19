@@ -5,7 +5,9 @@ SRC=$(cd "$HERE/../../tweak/Sources" && pwd)
 OUT=$(mktemp -d /tmp/retrine-field-check.XXXXXX)
 trap 'rm -rf "$OUT"' EXIT
 SDK=$(xcrun --sdk macosx --show-sdk-path)
-sed -n '/^static UIImage \*sg_deferredCover;/,/^static void showArtwork(/{ /^static void showArtwork(/!p; }' \
+sed -n -e '/^static NSString \*imageIDIn(/,/^NSString \*SGRTrackArtworkSource(/{ /^NSString \*SGRTrackArtworkSource(/!p; }' \
+    -e '/^NSString \*SGRTrackArtworkSource(/,/^}/p' "$SRC/Redesigned/Kit/SGRBridges.x" > "$OUT/artwork-source.inc"
+sed -n '/^static UIImage \*sg_deferredCover;/,/^void SGRPlayerRefreshFieldArtwork(/{ /^void SGRPlayerRefreshFieldArtwork(/!p; }' \
     "$SRC/Redesigned/Player/PlayerField.x" > "$OUT/follow-cover.inc"
 mkdir -p "$OUT/FieldCheck.app/Contents/MacOS"
 cat > "$OUT/FieldCheck.app/Contents/Info.plist" <<'PLIST'
@@ -20,6 +22,7 @@ PLIST
 xcrun clang -DSGR_ARTWORK_PREPARE_PROBE -I"$OUT" -fobjc-arc -O0 -g -target $(uname -m)-apple-ios17.0-macabi -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$SRC" \
     "$HERE/field-check.m" "$SRC/Redesigned/Kit/SGRField.m" "$SRC/Redesigned/Kit/SGRFlow.m" \
+    "$SRC/Redesigned/Kit/SGRFluid.m" "$SRC/Redesigned/Kit/SGRFluidGPU.m" -framework Metal -framework CoreImage \
     "$SRC/Redesigned/Kit/SGRTokens.m" "$SRC/Core/SGLog.m" "$SRC/Core/SGPrefs.m" "$SRC/Settings/SGPageStyle.m" "$SRC/Core/SGLocalize.m" \
     "$SRC/Core/SGViewTree.m" "$SRC/Core/SGUIMode.m" "$SRC/Core/SGFlagForce.m" "$SRC/Core/SGGlass.m" \
     "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" \

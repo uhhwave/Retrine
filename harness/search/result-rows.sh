@@ -1,0 +1,16 @@
+#!/bin/bash
+# The results page's rows (result-rows.m, Redesigned/Search/SearchResultColor.x), built for Mac Catalyst and run as a
+# command-line check: no simulator. Exits nonzero on a failed check.
+#     THEOS=$HOME/theos bash result-rows.sh
+set -eu
+cd "$(dirname "$0")"
+src=../../tweak/Sources
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+sdk=$(xcrun --sdk macosx --show-sdk-path)
+"${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$src/Redesigned/Search/SearchResultColor.x" > "$out/hooks.m"
+xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -isysroot "$sdk" \
+    -iframework "$sdk/System/iOSSupport/System/Library/Frameworks" -fobjc-arc \
+    -I"$src" -I"$src/Redesigned/Search" "$out/hooks.m" result-rows.m "$src/Core/SGViewTree.m" \
+    -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -Wl,-dead_strip -o "$out/check"
+"$out/check"

@@ -46,7 +46,9 @@ SGLyricsAsk SGUnisonAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *r
         // A length of null, or one that is not a number, is none to go on.
         double duration;
         NSInteger length = SGLyricsNumber(data[@"duration"], &duration) ? (NSInteger)duration : 0;
-        if (query.seconds > 0 && length > 0 && labs(length - query.seconds) > kLengthSlack) {
+        if ((data[@"song"] && !SGLyricsSameTitle(query.title, data[@"song"])) ||
+            (data[@"artist"] && !SGLyricsSameArtist(data[@"artist"], query.artist)) ||
+            (query.seconds > 0 && length > 0 && labs(length - query.seconds) > kLengthSlack)) {
             query.requestContext.definiteMiss = YES;
             SGLog(@"unison: duration mismatch");
             done(nil);

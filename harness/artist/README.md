@@ -29,9 +29,12 @@ says, before, as each arrives or leaves and a second later, where the logo and t
 fading and moving: the two cross over, the logo grows out of the name's place, and gone, the logo is hidden.
 
 `veil` / `veil-off` check the scroll veil as on the album (`../album/README.md`, `../album/hero-veil-check.h`).
-`verify-play` checks the row's Play: unset, the white capsule 48pt tall in the page's color with 48pt buttons 16pt
-off it; with `-spotifyglass.redesign.artist.roundPlay YES` a 64pt white circle centered on the page with its glyph
-alone and "Play" as its VoiceOver name, 44pt buttons 20pt off and level with it; with
+`verify-play` checks [Info] [Play] [Star] and the top bar's [Share] [⋯]: Info a 48pt muted circle
+named About and opening the artist's About; Spotify's concealed shuffle still bound to Play's hold and its
+VoiceOver Shuffle action; Share the inner half of the capsule with ⋯, opening a sheet anchored on itself. Play unset,
+the white capsule 48pt tall in the page's color with 48pt buttons 16pt off it; with
+`-spotifyglass.redesign.artist.roundPlay YES` a 72pt white circle centered on the page with its enlarged system glyph alone and
+"Play" as its VoiceOver name, 48pt buttons 20pt off and level with it; with
 `-spotifyglass.redesign.playInPageColour NO` the glyph in the accent (Spotify's green here) instead; round with
 `-spotifyglass.redesign.artist.cutOutPlay YES` too, the glyph unpainted and cut out of the circle by its mask, white or
 with `-spotifyglass.redesign.accentPlay YES` the accent. It logs a PASS line and a SHOT for a screenshot, or a FAIL and
@@ -54,6 +57,15 @@ every drawing it reads there; `baseline` only draws the album's capsule and roun
 
 What it does not cover: the repaint hook (so the mock's cells are left unpainted), the real z-order of the
 pinned header bar against the list, and the element framework's own sizing.
+
+`verify-hidden-releases` (`THEOS=$HOME/theos python3 harness/artist/hidden-releases-check.py`, on a simulator of its
+own that it deletes; CI's "Artist hidden releases") opens the page with a release saved hidden while the header has not
+named the artist yet, and checks that nothing drops until it does and that release drops then. A finger's hold
+(`../tabbar/touch.m`) on a track row then still begins Spotify's own hold the fixture rows carry; on a release row it
+opens the hide sheet instead, and a tap on Hide release hides it. Only that release leaves the Music list and the
+Show all page opened from it -- through a reload that moves every row -- and it comes back on both when shown again. The
+rows carry 9.2.2's release models under Spotify's module names (`release-rows-*.swift`); a track row and the same album
+under another model are not releases. The manager on the Artists page is checked in `cutout-check.sh`'s `off` run.
 
 `verify-listeners` checks the real header/section hooks. Run it with the listeners option off, on,
 and on with About hidden:

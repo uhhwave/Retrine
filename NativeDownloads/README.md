@@ -4,17 +4,23 @@
 cave allocations and primary/compatibility artifact policy. `targets/runtime-1.2.json`
 retains the shared ABI/layout facts used by the migrated 1.4 companion.
 `tools/pixie_target.py` loads immutable targets explicitly;
-there is no process-global/environment-selected target. Selection requires
-the exact short version, bundle build, main UUID and SpotifyShared UUID.
+there is no process-global/environment-selected target. A checked-in profile is
+selected by the exact short version, bundle build, main UUID and SpotifyShared UUID.
+An executable no checked-in profile names is given a profile by
+`tools/discover_target.py` at build time: `tools/target_patterns.py` (from upstream
+Vitrine `f4cb858`) proves each site from instruction shape and data flow with the
+masked windows in `targets/discovery-patterns.json`, and any unproven site fails the
+build. Run `python3 tools/discover_target.py Spotify.ipa` to print the profile.
 
 | Spotify | Build | Packaging | Runtime layout |
 | --- | --- | --- | --- |
 | 9.1.90 | 919002269 | Enabled | Verified old target |
-| 9.2.0 | 920002054 | Primary IPA enabled | Runtime admitted using pinned Eevee layout and static setter proofs below |
+| 9.2.0 | 920002054 | Compatibility IPA enabled | Runtime admitted using pinned Eevee layout and static setter proofs below |
 | 9.2.2 | 920202587 | Compatibility IPA enabled | Runtime admitted using pinned Eevee `8c08046` layout (field shift 136, tail-padding caves) and static setter proofs; downloads, persistence, offline play, export and deletion checked on a phone |
-| 9.2.6 | 920602785 | Compatibility IPA enabled | Mechanical port by `tools/port_target.py` (field shift 152, vtable via the setter's slot 69, `layout1` by context sequence); statically checked against the clean IPA, downloads and export checked on a phone (2026-12-07) |
+| 9.2.4 | 920402656 | Compatibility IPA enabled | Sites from upstream Vitrine `f4cb858` discovery, Retrine caves, field shift 144 from setter loads; a download checked on a phone |
+| 9.2.6 | 920602785 | Primary IPA enabled | As 9.2.4 with field shift 152 and the outlined descriptor helper guarded; downloads, persistence, offline play, export and sustained power/CPU checked on a phone |
 
-IPA packaging may patch an enabled exact-profile executable (9.1.90, 9.2.0, 9.2.2 or 9.2.6). Jailbreak remains 9.1.90-only.
+IPA packaging may patch a 9.2.0, 9.2.2, 9.2.4 or 9.2.6 executable, or one with a discovered profile. Jailbreak remains 9.1.90-only.
 Changing the profile's enabled flag is not runtime-layout verification.
 
 **Minimum companion for Retrine’s offline delegates:** the bundled Pixie 1.4
@@ -23,14 +29,14 @@ transformer. The ABI matters: older builds can also identify as 1.4. A
 transformer alone does not enable the delegates, even on a supported Spotify
 version. Install the matching tweak and companion together, as shipped in the IPA.
 
-IPA builds include Pixie by default and require an enabled exact profile.
-The primary 9.2.2 artifact is
+IPA builds include Pixie by default and require an enabled exact or discovered profile.
+The primary 9.2.6 artifact is
 `out/retrine-<version>-pixie.ipa`; the compatibility artifacts are
-`out/retrine-<version>-pixie-spotify-9.1.90.ipa`, `-spotify-9.2.0.ipa`, `-spotify-9.2.2.ipa` and `-spotify-9.2.6.ipa`. Make's Pixie default input follows
+`out/retrine-<version>-pixie-spotify-<spotify-version>.ipa`. Make's Pixie default input follows
 the JSON primary target if present, then the first `ipa/*.ipa`; an explicit `IPA` overrides discovery.
-An unsupported version, build or UUID is fatal when Pixie is requested.
-`PIXIE=0` / `--no-pixie` explicitly excludes it. WireGuard admission is independent
-and unchanged. Every lane, including default and explicit exclusion, rejects
+A checked-in version, build or executable whose other metadata or UUIDs differ, or failed discovery, is fatal when Pixie is requested.
+`PIXIE=0` / `--no-pixie` explicitly excludes it. WireGuard uses an independent
+automatic transport preflight. Every lane, including default and explicit exclusion, rejects
 existing companion payloads, native dependencies and partial overlays.
 Malformed or encrypted inputs always fail.
 
@@ -45,39 +51,6 @@ mutation APIs share `SAPRuntimeProfileAdmitted`; an unsupported host does not
 rewrite configuration caches, issue offline/library commands or persist settings.
 Jailbreak packaging also uses a private temporary workspace per invocation.
 
-## Porting a new Spotify build
-
-`tools/port_target.py` drafts a target from an older one. It scans the new executable for the
-byte signatures the old target records (setter, request window, provider, mapping, dlsym stub,
-trace and export guards and windows), places the short or duplicated ones by their old offset
-from a site that did match, packs the caves into executable padding, and suggests the manager
-field shift from the setter's own field accesses:
-
-```sh
-python3 -B NativeDownloads/tools/port_target.py \
-  --ipa ipa/Spotify-9.2.6.ipa \
-  --from-ipa ipa/Spotify-9.2.2.ipa \
-  --from NativeDownloads/targets/spotify-9.2.2.json \
-  --out NativeDownloads/targets/spotify-9.2.6.json \
-  --jobs 12
-```
-
-`--from-ipa` is the older build's own IPA. With it, the tool also matches whole functions
-beyond the recorded guards (exact instruction chunks first, then instruction-normalized
-matching that ignores branch targets and field offsets), locates the `dlsym` stub through its
-binding instead of its bytes, and follows virtual methods to the manager vtable. `--jobs`
-runs the per-site scans in parallel; macOS forks so both 260 MB images are shared
-copy-on-write, while Windows workers load their own copies from the two IPAs.
-
-The draft is written with `"enabled": false`, and `<draft>.report.md` marks every site as
-matched, binding, function, vtable, anchored, paired, derived, ambiguous or manual. It cannot
-place a site whose function changed beyond recognition, does not verify the ObjC ABI in
-`targets/runtime-*.json`, and is never device evidence. Complete the report's
-manual rows, register the profile in `tools/pixie_target.py`, add the per-version constants in
-`tests/target_foundation.py`, `tests/profiles.py` and `tests/profile_runtime.py`, then prove
-downloads on a phone before opening the admission flags. `tests/port_target.py` exercises the
-whole scan and cave packer against a synthetic arm64 image.
-
 ## Focused checks
 
 Run under the repository build lock, for example:
@@ -90,7 +63,7 @@ Run under the repository build lock, for example:
 Other focused scripts: `tests/profiles.py`, `tests/track_api_binary.py`,
 `tests/profile_runtime.py`, `tests/native_admission.py`,
 `tests/runtime_effects.py`, `tests/packaging_admission.py`, `tests/golden_mutation.py`,
-`tests/key_mode_runtime.py`, `tests/native_trace_patch.py`, `tests/port_target.py`, and
+`tests/key_mode_runtime.py`, `tests/native_trace_patch.py`, and
 `tests/build_guard.py ipa/Spotify-9.1.90.ipa`. `tests/jailbreak_support.py` checks
 that the DEB bootstrap reports readiness only after both patches and imports succeed.
 They are also included in the
@@ -102,9 +75,9 @@ On a booted disposable iPhone simulator, set `SIMULATOR_UDID` to its UUID.
 and checks init ownership. `tools/test_retrine_settings_ui.py` exercises the
 localized settings UI on iOS 26 or newer.
 
-The 1.4 host runner is `tools/test14.py`: compiled fixtures plus script
-fixtures, selected individually with `--fixture`. Its default runs every suite,
-not just the compiled fixtures. The script fixtures cover artwork caching, encrypted
+The 1.4 host runner is `tools/test14.py`: 57 compiled fixtures plus eight script
+fixtures, selected individually with `--fixture`. Its default runs all 65, not
+just the compiled fixtures. The script fixtures cover artwork caching, encrypted
 export, Apple M4A encoding, library ZIP packaging, native restrictions/trace ABI,
 entitlement preservation and sideload dependency resolution. Pass `--build-dir`
 with a fresh temporary directory and remove its generated artifacts afterwards.

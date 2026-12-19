@@ -1,0 +1,442 @@
+#import "Redesigned/Lyrics/SGRKaraokeInternal.h"
+
+extern NSNumber *SGHarnessReducedMotion;
+
+@interface SGRKaraokeView (MotionCheck)
+- (void)showPress:(BOOL)down;
+- (void)glideTo:(NSInteger)ms;
+- (void)restyle;
+- (CGFloat)topOfLine:(NSInteger)index;
+- (CGFloat)heightOfLine:(NSUInteger)index;
+- (void)showLinesInSight;
+@end
+
+static CAAnimation *motionFor(CALayer *layer, NSString *path) {
+    for (NSString *key in layer.animationKeys) {
+        CAPropertyAnimation *motion = (id)[layer animationForKey:key];
+        if ([motion isKindOfClass:CAPropertyAnimation.class] && [motion.keyPath hasPrefix:path]) return motion;
+    }
+    return nil;
+}
+
+static UIView *firstMotionWord(SGRKaraokeLineView *row) {
+    return [[row valueForKey:@"words"] firstObject];
+}
+
+static void wordMotionChecks(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults setObject:@{@"size": @32} forKey:SGRKeyLyricsLook];
+    SGRLyricsLook look = SGRLyricsLookNow();
+    SGRKaraokeStyle *style = [[SGRKaraokeStyle alloc] initWithSize:32 order:@[@(SGRLyricsTextLyrics)]
+                                                    pronunciation:NO translation:NO romanised:NO];
+    SGRKaraokeLineView *(^render)(SGKaraokeLine *, double) = ^(SGKaraokeLine *line, double ms) {
+        SGRKaraokeLineView *row = [[SGRKaraokeLineView alloc] initWithLine:line width:400 style:style under:nil
+                                                                   blurred:NO sweepsEstimates:YES];
+        row.traitOverrides.displayScale = 2;
+        row.active = YES;
+        [row showTime:ms];
+        return row;
+    };
+    SGKaraokeLine *held = sungLine(0, @"Hold");
+    held.timing = SGKaraokeTimingWords;
+    held.words.firstObject.end = held.end = 2400;
+    CGAffineTransform original = firstMotionWord(render(held, 3400)).transform;
+    check(look.motion == SGRLyricsMotionDefault && original.ty == -2.5 && original.a == 1,
+          @"a pre-motion look keeps the original unscaled spring");
+    look.motion = SGRLyricsMotionNatural;
+    SGRSetLyricsLook(look, nil);
+    SGKaraokeLine *mixed = sungLine(0, @"Go hold go go go");
+    mixed.timing = SGKaraokeTimingWords;
+    mixed.words[0].end = 160;
+    mixed.words[1].end = 2900;
+    for (NSUInteger i = 2; i < mixed.words.count; i++) {
+        mixed.words[i].start = 2900 + (i - 2) * 160;
+        mixed.words[i].end = mixed.words[i].start + 160;
+    }
+    mixed.end = mixed.words.lastObject.end;
+    SGRKaraokeLineView *phrase = render(mixed, 160);
+    CGAffineTransform shortRise = firstMotionWord(phrase).transform;
+    [phrase showTime:3220];
+    NSArray<UIView *> *words = [phrase valueForKey:@"words"];
+    CGAffineTransform fast = words[3].transform;
+    held.backing = sungLine(0, @"Echo");
+    held.backing.timing = SGKaraokeTimingWords;
+    held.backing.words.firstObject.end = held.backing.end = 2400;
+    SGRKaraokeLineView *natural = render(held, 1200);
+    CGAffineTransform lead = firstMotionWord(natural).transform;
+    CGAffineTransform backing = firstMotionWord([natural valueForKey:@"backing"]).transform;
+    check(lead.ty < shortRise.ty && shortRise.ty < fast.ty && fast.ty < 0 &&
+          lead.a > shortRise.a && shortRise.a > fast.a, @"Natural softens equal short notes more in a rapid cluster after a hold");
+    check(lead.ty < backing.ty && backing.ty < 0 && lead.a > backing.a, @"backing words move less than the lead");
+    [natural showTime:2650];
+    CGFloat settling = firstMotionWord(natural).transform.ty;
+    [natural showTime:3000];
+    check(lead.ty < settling && settling < 0 && CGAffineTransformIsIdentity(firstMotionWord(natural).transform)
+          && isinf([natural nextMotionAt:3000]), @"a held note settles and releases the display clock");
+    [natural showTime:1200];
+    check(CGAffineTransformEqualToTransform(firstMotionWord(natural).transform, lead), @"backward seek restores the held pose");
+    look.motion = SGRLyricsMotionExpressive;
+    SGRSetLyricsLook(look, nil);
+    SGRKaraokeLineView *expressive = render(held, 1200);
+    CGAffineTransform peak = firstMotionWord(expressive).transform;
+    check(peak.ty < lead.ty && peak.a > lead.a && SGRLyricsLookNow().size == 32,
+          @"Expressive enhances a long note without changing text size");
+    [expressive showTime:3000];
+    CGFloat tail = firstMotionWord(expressive).transform.ty;
+    check(peak.ty < tail && tail < 0 && [expressive nextMotionAt:3000] == 3000,
+          @"Expressive keeps the clock moving past Natural's landing");
+    [expressive showTime:3400];
+    check(CGAffineTransformIsIdentity(firstMotionWord(expressive).transform) && isinf([expressive nextMotionAt:3400]),
+          @"the extended tail releases the clock after landing");
+    [expressive showTime:1200];
+    SGHarnessReducedMotion = @YES;
+    [expressive showTime:1400];
+    UIView *word = firstMotionWord(expressive);
+    BOOL still = CGAffineTransformIsIdentity(word.transform);
+    for (UIView *letter in [[word valueForKey:@"lit"] subviews]) still &= CGAffineTransformIsIdentity(letter.transform);
+    check(still, @"enabling Reduce Motion lands the active word and its letters");
+    SGHarnessReducedMotion = @NO;
+    held.timing = SGKaraokeTimingLine;
+    CGAffineTransform estimated = firstMotionWord(render(held, 1200)).transform;
+    check(estimated.ty > lead.ty && estimated.a == 1, @"estimated words avoid long-note emphasis");
+    [defaults removeObjectForKey:SGRKeyLyricsLook];
+}
+
+static void cueChecks(UIView *host) {
+    SGRKaraokeBreakView *cue = [[SGRKaraokeBreakView alloc] initWithFont:[UIFont systemFontOfSize:32]];
+    cue.traitOverrides.displayScale = 2;
+    cue.frame = CGRectMake(0, 0, 320, 44);
+    [host addSubview:cue];
+    NSArray<CALayer *> *dots = [cue valueForKey:@"dots"];
+    CALayer *group = [cue valueForKey:@"group"];
+    NSUInteger (^litAt)(double) = ^NSUInteger(double ms) {
+        [cue showTime:ms running:NO at:CACurrentMediaTime()];
+        [CATransaction flush];
+        NSUInteger mask = 0;
+        for (NSUInteger i = 0; i < dots.count; i++)
+            if (dots[i].presentationLayer.opacity > 0.95) mask |= 1 << i;
+        return mask;
+    };
+    [cue playFrom:1000 to:21000];
+    check(litAt(18000) == 0 && group.presentationLayer.opacity > 0.95 && litAt(18600) == 1 &&
+          litAt(19200) == 3 && litAt(19800) == 7 && group.presentationLayer.opacity > 0.95,
+          @"a long break saves three distinct cues for the lead-in");
+    litAt(20500);
+    check(group.presentationLayer && group.presentationLayer.opacity < 0.01, @"the cue is gone at row collapse");
+    double halfSpeedFrameMs = 500.0 / 120;
+    litAt(18380);
+    float first = dots.firstObject.presentationLayer.opacity;
+    litAt(18380 + halfSpeedFrameMs);
+    float second = dots.firstObject.presentationLayer.opacity;
+    litAt(18380 + 2 * halfSpeedFrameMs);
+    check(first < second && second < dots.firstObject.presentationLayer.opacity,
+          @"the first cue advances on consecutive 120 Hz frames at half speed");
+    litAt(18380);
+    check(fabs(dots.firstObject.presentationLayer.opacity - first) < 0.001,
+          @"a paused seek of less than ten milliseconds rewinds the visible cue");
+    cue.rightToLeft = YES;
+    [cue playFrom:1000 to:8000];
+    SGHarnessReducedMotion = @YES;
+    check(litAt(5600) == 4 && litAt(6200) == 6 && litAt(6800) == 7 && litAt(5600) == 4 &&
+          CATransform3DIsIdentity(group.presentationLayer.transform),
+          @"RTL cues rewind in reading order without scaling under Reduce Motion");
+    SGHarnessReducedMotion = @NO;
+    [cue removeFromSuperview];
+}
+
+static void motionChecks(UIWindow *window) {
+    extern void SGHarnessPause(BOOL);
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSArray *keys = @[SGRKeyLyricsTranslation, SGRKeyLyricsTextOrder, SGRKeyLyricsPronunciation, SGKeyLyricsRomanised, SGRKeyLyricsLook];
+    NSDictionary *saved = [defaults dictionaryWithValuesForKeys:keys];
+    [defaults setObject:@[@"lyrics", @"pronunciation", @"translation"] forKey:SGRKeyLyricsTextOrder];
+    for (NSString *key in @[SGRKeyLyricsTranslation, SGRKeyLyricsPronunciation, SGKeyLyricsRomanised])
+        [defaults setBool:NO forKey:key];
+    SGHarnessReducedMotion = @NO;
+    wordMotionChecks();
+    SGHarnessPlayingTrack = @"motion";
+    SGKaraokeLine *first = sungLine(84000, @"First");
+    first.translation = @"Uno";
+    first.pronunciation = sungLine(84000, @"Reading");
+    NSMutableArray *lines = [NSMutableArray arrayWithObjects:first, sungLine(86000, @"Second"), nil];
+    ((SGKaraokeLine *)lines[1]).translation = [@"Word " stringByPaddingToLength:2000 withString:@"Word " startingAtIndex:0];
+    for (NSInteger i = 0; i < 48; ++i) {
+        SGKaraokeLine *line = sungLine(3723000 + i * 2000, @"Later");
+        line.translation = @"Another verse";
+        line.pronunciation = sungLine(line.start, @"Spoken reading");
+        [lines addObject:line];
+    }
+    SGKaraokeKeepLines(SGHarnessPlayingTrack, lines);
+    SGHarnessStartClock(84100, 0, -1, 0);
+    SGHarnessPause(YES);
+    UIViewController *root = [UIViewController new];
+    window.rootViewController = root;
+    [window makeKeyAndVisible];
+    cueChecks(root.view);
+    SGRKaraokeView *view = [[SGRKaraokeView alloc] initWithFrame:CGRectMake(0, 0, 560, 320)];
+    view.traitOverrides.displayScale = 2;
+    [root.view addSubview:view];
+    autoTick(view);
+    UIScrollView *scroll = [view valueForKey:@"scroll"];
+    UIView *(^row)(NSInteger) = ^UIView *(NSInteger i) { return [view valueForKey:@"shown"][@(i)]; };
+    HARNESS_AWAIT(row(2) && (row(0).accessibilityTraits & UIAccessibilityTraitSelected));
+    CGFloat top = CGRectGetMinY(row(0).frame);
+    CGFloat departingTop = CGRectGetMinY(row(2).frame);
+    CFTimeInterval held = [scroll.layer convertTime:CACurrentMediaTime() fromLayer:nil];
+    scroll.layer.speed = 0;
+    scroll.layer.timeOffset = held;
+    [defaults setBool:YES forKey:SGRKeyLyricsTranslation];
+    [defaults setBool:YES forKey:SGRKeyLyricsPronunciation];
+    [view restyle];
+    HARNESS_AWAIT(extrasLabel(row(0), @"Uno") && row(1));
+    check([motionFor(row(1).layer, @"position") isKindOfClass:CASpringAnimation.class] &&
+          fabs(CGRectGetMinY(row(0).frame) - top) < 1 && motionFor(extrasLabel(row(0), @"Uno").layer, @"opacity"),
+          @"translation and reading spring the next row while the sung words stay pinned");
+    [CATransaction flush];
+    [view showLinesInSight];
+    CALayer *departing = row(2).layer.presentationLayer;
+    check(departing && CGRectGetMinY(row(2).frame) > 2 * CGRectGetHeight(scroll.bounds) &&
+          CGRectIntersectsRect(scroll.bounds, departing.frame) && fabs(CGRectGetMinY(departing.frame) - departingTop) < 1,
+          @"an initially visible verse keeps its starting position even when its destination is several screens away");
+    scroll.layer.timeOffset = held + 0.06;
+    [CATransaction flush];
+    UILabel *inserting = extrasLabel(row(0), @"Uno");
+    CALayer *appearing = inserting.layer.presentationLayer;
+    CGFloat initialY = appearing.position.y, initialAlpha = appearing.opacity, fullAlpha = inserting.alpha;
+    UIView *outgoing = row(0);
+    [defaults setBool:NO forKey:SGRKeyLyricsTranslation];
+    [view restyle];
+    HARNESS_AWAIT(row(0) && row(0) != outgoing);
+    [CATransaction flush];
+    UILabel *leaving = extrasLabel(row(0), @"Uno");
+    CALayer *removing = leaving.layer.presentationLayer;
+    check(initialAlpha > 0 && initialAlpha < fullAlpha && removing &&
+          [motionFor(leaving.layer, @"position") isKindOfClass:CASpringAnimation.class] &&
+          fabs(removing.position.y - initialY) < 1 && fabs(removing.opacity - initialAlpha) < 0.02,
+          @"removal springs from the partially revealed translation's displayed position and opacity");
+    scroll.layer.timeOffset = held + 0.10;
+    [CATransaction flush];
+    CGFloat reverseY = leaving.layer.presentationLayer.position.y, reverseAlpha = leaving.layer.presentationLayer.opacity;
+    outgoing = row(0);
+    [defaults setBool:YES forKey:SGRKeyLyricsTranslation];
+    [view restyle];
+    HARNESS_AWAIT(row(0) && row(0) != outgoing);
+    [CATransaction flush];
+    CALayer *resuming = extrasLabel(row(0), @"Uno").layer.presentationLayer;
+    check(reverseAlpha > 0 && reverseAlpha < initialAlpha && resuming &&
+          fabs(resuming.position.y - reverseY) < 1 && fabs(resuming.opacity - reverseAlpha) < 0.02 && !leaving.superview,
+          @"reinsertion resumes the departing translation without flashing or keeping its old view");
+    scroll.layer.speed = 1;
+    scroll.layer.timeOffset = 0;
+    HARNESS_AWAIT(!row(2));
+    check(CGRectGetMinY(row(1).frame) < CGRectGetMaxY(scroll.bounds), @"settled reflow retires the offscreen verse but retains the visible neighbour");
+    [scroll.delegate scrollViewWillBeginDragging:scroll];
+    UILabel *time = [view valueForKey:@"browseTime"];
+    check(!motionFor(row(1).layer, @"position") && [time.text isEqual:@"1:24"] && time.alpha == 1 &&
+          !time.isAccessibilityElement && !time.userInteractionEnabled, @"drag settles reflow and shows a passive minute timestamp");
+    view.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
+    [view layoutSubviews];
+    BOOL clear = CGRectContainsRect(view.safeAreaLayoutGuide.layoutFrame, time.frame) && CGRectGetMaxX(time.frame) < 280;
+    for (NSString *name in @[@"extrasBox", @"sing", @"statusBox"]) {
+        UIView *control = [view valueForKey:name];
+        if (control) clear &= !CGRectIntersectsRect(control.frame, time.frame);
+    }
+    check(clear, @"RTL landscape timestamp stays inside the safe area away from corner controls");
+    SGHarnessReducedMotion = @YES;
+    [defaults setBool:NO forKey:SGRKeyLyricsTranslation];
+    [view restyle];
+    HARNESS_AWAIT(row(0) && !extrasLabel(row(0), @"Uno") && row(2));
+    check(!motionFor(row(1).layer, @"position") && extrasLabel(row(0), @"Reading"),
+          @"Reduce Motion removes translation without springing the remaining reading");
+    scroll.contentOffset = CGPointMake(0, CGRectGetMinY(row(2).frame) + 1);
+    check([time.text isEqual:@"1:02:03"], @"scroll advances the timestamp to hours");
+    [view followSong];
+    check(!time.alpha && !motionFor(scroll.layer, @"bounds") && !scroll.contentOffset.y,
+          @"Reduce Motion follows immediately and hides the timestamp");
+    SGHarnessReducedMotion = @NO;
+    [CATransaction flush];
+    HARNESS_AWAIT(row(1) && row(1).layer.presentationLayer);
+    SGHarnessTap *tap = [SGHarnessTap new];
+    tap.point = [scroll convertPoint:CGPointMake(CGRectGetMidX(row(1).frame), CGRectGetMidY(row(1).frame)) toView:nil];
+    id realTap = [view valueForKey:@"tap"];
+    [view setValue:tap forKey:@"tap"];
+    CGAffineTransform dim = row(1).transform;
+    [view showPress:YES];
+    CALayer *plate = [view valueForKey:@"pressPlate"];
+    check(plate && plate.superlayer == row(1).layer && CGAffineTransformEqualToTransform(dim, row(1).transform),
+          @"touch-down lights the dim row without changing its scale");
+    [view showPress:NO];
+    check(!plate.superlayer, @"touch cancellation clears the highlight");
+    [view showPress:YES];
+    plate = [view valueForKey:@"pressPlate"];
+    [view setValue:realTap forKey:@"tap"];
+    [scroll.delegate scrollViewWillBeginDragging:scroll];
+    check(plate && !plate.superlayer && CGAffineTransformEqualToTransform(dim, row(1).transform),
+          @"beginning a drag releases the press without resetting the dim transform");
+    scroll.contentOffset = CGPointMake(0, 50);
+    [view followSong];
+    check([motionFor(scroll.layer, @"bounds") isKindOfClass:CASpringAnimation.class] &&
+          !motionFor(row(1).layer, @"position") && !time.alpha && motionFor(time.layer, @"opacity"),
+          @"automatic return has just the viewport spring and fades the timestamp");
+    held = [scroll.layer convertTime:CACurrentMediaTime() fromLayer:nil];
+    scroll.layer.speed = 0;
+    scroll.layer.timeOffset = held;
+    [CATransaction flush];
+    scroll.layer.timeOffset = held + 0.08;
+    [CATransaction flush];
+    CGFloat boundaryY = row(1).layer.presentationLayer.position.y - scroll.layer.presentationLayer.bounds.origin.y;
+    [view arrangeAt:86000 glide:NO];
+    [CATransaction flush];
+    CGFloat advancedY = row(1).layer.presentationLayer.position.y - scroll.layer.presentationLayer.bounds.origin.y;
+    check(fabs(boundaryY - advancedY) < 1 && fabs(row(1).center.y - advancedY) > 1 &&
+          (row(1).accessibilityTraits & UIAccessibilityTraitSelected), @"a focus advance during return preserves the displayed stack");
+    scroll.layer.speed = 1;
+    scroll.layer.timeOffset = 0;
+    [scroll.delegate scrollViewWillBeginDragging:scroll];
+    check(!motionFor(scroll.layer, @"bounds") && time.alpha == 1, @"re-grabbing interrupts the viewport spring");
+    scroll.contentOffset = CGPointMake(0, 50);
+    [view glideTo:86000];
+    check(motionFor(scroll.layer, @"bounds") && !motionFor(row(1).layer, @"position") && !time.alpha,
+          @"tap during browse returns on one spring");
+    [scroll.delegate scrollViewWillBeginDragging:scroll];
+    SGHarnessReducedMotion = @YES;
+    [view followSong];
+    SGHarnessReducedMotion = @NO;
+    [view arrangeAt:84100 glide:NO];
+    [CATransaction flush];
+    CAAnimation *lead = motionFor(row(0).layer, @"position"), *later = motionFor(row(1).layer, @"position");
+    check(lead && later && later.beginTime > lead.beginTime, @"normal playback still staggers the following row");
+    for (NSNumber *paused in @[@YES, @NO]) {
+        SGHarnessPause(paused.boolValue);
+        [scroll.delegate scrollViewWillBeginDragging:scroll];
+        NSInteger target = paused.boolValue ? 30 : 10;
+        scroll.contentOffset = CGPointMake(0, [view topOfLine:target] - 120);
+        [CATransaction flush];
+        HARNESS_AWAIT(row(target - 1) && row(target) && row(target + 1));
+        UIView *above = row(target - 1), *tapped = row(target), *below = row(target + 1);
+        [view glideTo:((SGKaraokeLine *)lines[target]).start];
+        BOOL populated = row(target - 1) == above && row(target) == tapped && row(target + 1) == below;
+        [CATransaction flush];
+        [view showLinesInSight];
+        check(populated && row(target - 1) == above && row(target) == tapped && row(target + 1) == below &&
+              (tapped.accessibilityTraits & UIAccessibilityTraitSelected),
+              paused.boolValue ? @"distant paused seek keeps visible neighbours through rebase" :
+                                 @"distant playing seek keeps visible neighbours through rebase");
+    }
+    SGHarnessPause(YES);
+    SGHarnessStartClock(3739000, 0, -1, 0);
+    [scroll.delegate scrollViewWillBeginDragging:scroll];
+    scroll.contentOffset = CGPointMake(0, [view topOfLine:20] + 6);
+    HARNESS_AWAIT(row(20) && row(21));
+    [CATransaction flush];
+    CGFloat (^baseline)(NSInteger) = ^CGFloat(NSInteger index) {
+        UILabel *label = extrasLabel(row(index), @"Later");
+        CALayer *layer = label.layer.presentationLayer;
+        if (!layer || !view.layer.presentationLayer) return NAN;
+        return [layer convertPoint:CGPointMake(0, label.font.ascender) toLayer:view.layer.presentationLayer].y;
+    };
+    CGFloat pinned = baseline(20);
+    BOOL stable = [time.text isEqual:@"1:02:39"] && pinned > 0 && CGRectGetMinY(row(20).frame) < scroll.contentOffset.y;
+    held = [scroll.layer convertTime:CACurrentMediaTime() fromLayer:nil];
+    scroll.layer.speed = 0;
+    scroll.layer.timeOffset = held;
+    void (^toggle)(NSString *, BOOL, NSInteger) = ^(NSString *key, BOOL on, NSInteger index) {
+        UIView *before = row(index);
+        [defaults setBool:on forKey:key];
+        [view restyle];
+        HARNESS_AWAIT(row(index) && before != row(index));
+        [CATransaction flush];
+        scroll.layer.timeOffset += 0.06;
+        [CATransaction flush];
+    };
+    for (NSNumber *on in @[@YES, @NO, @YES]) {
+        toggle(SGRKeyLyricsTranslation, on.boolValue, 20);
+        stable &= fabs(baseline(20) - pinned) < 1 && [time.text isEqual:@"1:02:39"] && time.alpha == 1;
+    }
+    check(stable, @"rapid translation reversals keep the clipped original baseline and timestamp far from the top");
+    UILabel *original = extrasLabel(row(20), @"Later");
+    scroll.contentOffset = CGPointMake(0, CGRectGetMaxY([original convertRect:original.bounds toView:scroll]) + 3);
+    [CATransaction flush];
+    CGFloat nextBaseline = baseline(21);
+    NSString *beforeTime = time.text;
+    CGFloat clipped = CGRectGetMaxY(row(20).frame) - scroll.contentOffset.y;
+    CGFloat shift = row(21).layer.presentationLayer.position.y - row(21).center.y;
+    toggle(SGRKeyLyricsTranslation, NO, 21);
+    CGFloat afterTranslation = baseline(21);
+    NSString *translatedTime = time.text;
+    toggle(SGRKeyLyricsPronunciation, NO, 21);
+    check(clipped > 0 && fabs(shift) > 1 && [beforeTime isEqual:@"1:02:41"] && [translatedTime isEqual:@"1:02:41"] &&
+          [time.text isEqual:@"1:02:41"] && fabs(afterTranslation - nextBaseline) < 1 && fabs(baseline(21) - nextBaseline) < 1,
+          [NSString stringWithFormat:@"a clipped preceding aside cannot take the next original's browse anchor on removal (clip %.2f shift %.2f, %@ %.2f → %@ %.2f → %@ %.2f)",
+           clipped, shift, beforeTime, nextBaseline, translatedTime, afterTranslation, time.text, baseline(21)]);
+    CALayer *moving = row(22).layer.presentationLayer;
+    scroll.contentOffset = CGPointMake(0, CGRectGetMinY(moving.frame) + 4);
+    [CATransaction flush];
+    CGFloat returningY = baseline(22);
+    BOOL displaced = fabs(moving.position.y - row(22).center.y) > 1 && [time.text isEqual:@"1:02:43"];
+    [view followSong];
+    [CATransaction flush];
+    check(displaced && fabs(baseline(22) - returningY) < 1,
+          @"starting a return from a moving original counts the reflow displacement once");
+    [scroll.delegate scrollViewWillBeginDragging:scroll];
+    scroll.layer.speed = 1;
+    scroll.layer.timeOffset = 0;
+    HARNESS_AWAIT(!motionFor(row(22).layer, @"position"));
+    scroll.contentOffset = CGPointMake(0, [view topOfLine:43] - 40);
+    HARNESS_AWAIT(row(43) && !row(11));
+    BOOL (^covered)(CGFloat) = ^BOOL(CGFloat offset) {
+        BOOL intersects = NO;
+        for (NSUInteger i = 0; i < lines.count; i++) {
+            CGFloat y = [view topOfLine:i];
+            if (y >= offset + scroll.bounds.size.height || y + [view heightOfLine:i] <= offset) continue;
+            if (row(i).superview != scroll) return NO;
+            intersects = YES;
+        }
+        return intersects;
+    };
+    held = [scroll.layer convertTime:CACurrentMediaTime() fromLayer:nil];
+    scroll.layer.speed = 0;
+    scroll.layer.timeOffset = held;
+    [view followSong];
+    [CATransaction flush];
+    CGFloat initialOffset = scroll.layer.presentationLayer.bounds.origin.y;
+    check(initialOffset > scroll.bounds.size.height && covered(0) && covered(initialOffset),
+          @"a distant automatic return populates its destination and starting viewport together");
+    BOOL filled = YES, aligned = YES;
+    for (NSNumber *elapsed in @[@0.05, @0.12, @0.19]) {
+        scroll.layer.timeOffset = held + elapsed.doubleValue;
+        [CATransaction flush];
+        CGFloat offset = scroll.layer.presentationLayer.bounds.origin.y;
+        [view showLinesInSight];
+        filled &= offset > 0 && offset < initialOffset && covered(offset) && covered(0);
+        aligned &= scroll.layer.mask.presentationLayer && fabs(CGRectGetMinY(scroll.layer.mask.presentationLayer.frame) - offset) < 1;
+    }
+    check(filled, @"skipping display frames mid-return leaves no missing upper rows or missing destination neighbours");
+    check(aligned, @"the edge mask tracks the moving viewport on the compositor's timeline");
+    [scroll.delegate scrollViewWillBeginDragging:scroll];
+    BOOL grabbed = covered(scroll.contentOffset.y);
+    [view followSong];
+    [CATransaction flush];
+    scroll.layer.timeOffset += 0.08;
+    [CATransaction flush];
+    [view showLinesInSight];
+    check(grabbed && covered(0) && covered(scroll.layer.presentationLayer.bounds.origin.y),
+          @"re-grabbing and resuming a return keeps both visible bands populated");
+    scroll.layer.speed = 1;
+    scroll.layer.timeOffset = 0;
+    SGKaraokeLine *plain = sungLine(0, @"Plain");
+    plain.timing = SGKaraokeTimingNone;
+    SGHarnessPlayingTrack = @"motion-plain";
+    SGKaraokeKeepLines(SGHarnessPlayingTrack, @[plain]);
+    autoTick(view);
+    HARNESS_AWAIT(view.untimed && row(0));
+    [scroll.delegate scrollViewWillBeginDragging:scroll];
+    check(!time.alpha, @"plain lyrics have no browse timestamp");
+    [view removeFromSuperview];
+    SGHarnessReducedMotion = nil;
+    SGHarnessPause(NO);
+    for (NSString *key in keys) {
+        if (saved[key] == NSNull.null) [defaults removeObjectForKey:key];
+        else [defaults setObject:saved[key] forKey:key];
+    }
+}

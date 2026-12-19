@@ -25,13 +25,18 @@ CGSize SGMotionClipCut(CGSize shown, CGFloat ratio) {
 @property (copy) dispatch_block_t failed;
 @end
 @implementation SGShapeStatus
-- (void)observeValueForKeyPath:(NSString *)key ofObject:(AVAssetWriter *)writer
+- (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object
                         change:(NSDictionary *)change context:(void *)context {
+    if ([key isEqualToString:@"cancelled"]) {
+        if ([object isCancelled]) self.failed();
+        return;
+    }
+    AVAssetWriter *writer = object;
     if (writer.status == AVAssetWriterStatusFailed || writer.status == AVAssetWriterStatusCancelled) self.failed();
 }
 @end
 
-static BOOL writeShape(NSURL *file, CGFloat ratio, NSURL *partial) {
+static BOOL writeShape(NSURL *file, CGFloat ratio, NSURL *partial, NSProgress *token) {
     AVURLAsset *asset = [AVURLAsset URLAssetWithURL:file options:nil];
     __block AVAssetTrack *track = nil;
     dispatch_semaphore_t loaded = dispatch_semaphore_create(0);
@@ -40,7 +45,7 @@ static BOOL writeShape(NSURL *file, CGFloat ratio, NSURL *partial) {
         dispatch_semaphore_signal(loaded);
     }];
     dispatch_semaphore_wait(loaded, DISPATCH_TIME_FOREVER);
-    if (!track) return NO;
+    if (!track || token.cancelled) return NO;
     // A quarter turn in the track's transform stands the stored picture on its side: the cut is made in the
     // stored picture, and the transform is carried over to stand it up the same way.
     CGAffineTransform turn = track.preferredTransform;
@@ -71,12 +76,13 @@ static BOOL writeShape(NSURL *file, CGFloat ratio, NSURL *partial) {
     input.transform = turn;
     if (!writer || ![writer canAddInput:input]) return NO;
     [writer addInput:input];
-    if (![reader startReading] || ![writer startWriting]) {
+    if (token.cancelled || ![reader startReading] || ![writer startWriting]) {
         [reader cancelReading];
         return NO;
     }
     CMSampleBufferRef first = [frames copyNextSampleBuffer];
-    if (!first) {
+    if (!first || token.cancelled) {
+        if (first) CFRelease(first);
         [reader cancelReading];
         [writer cancelWriting];
         return NO;
@@ -101,23 +107,32 @@ static BOOL writeShape(NSURL *file, CGFloat ratio, NSURL *partial) {
     SGShapeStatus *observer = [SGShapeStatus new];
     observer.failed = ^{ dispatch_async(queue, ^{ end(NO); }); };
     [writer addObserver:observer forKeyPath:@"status" options:NSKeyValueObservingOptionInitial context:NULL];
+    [token addObserver:observer forKeyPath:@"cancelled" options:NSKeyValueObservingOptionInitial context:NULL];
     [input requestMediaDataWhenReadyOnQueue:queue usingBlock:^{
         while (!ending && input.readyForMoreMediaData) @autoreleasepool {
+            if (token.cancelled) { end(NO); break; }
             id sample = pending ?: CFBridgingRelease([frames copyNextSampleBuffer]);
             pending = nil;
-            if (!sample) end(reader.status == AVAssetReaderStatusCompleted);
+            if (token.cancelled) end(NO);
+            else if (!sample) end(reader.status == AVAssetReaderStatusCompleted);
             else if (![input appendSampleBuffer:(__bridge CMSampleBufferRef)sample]) end(NO);
         }
     }];
     dispatch_semaphore_wait(written, DISPATCH_TIME_FOREVER);
+    [token removeObserver:observer forKeyPath:@"cancelled"];
     [writer removeObserver:observer forKeyPath:@"status"];
     return writer.status == AVAssetWriterStatusCompleted;
 }
 
 BOOL SGMotionClipShape(NSURL *file, CGFloat ratio, NSURL *out) {
+    return SGMotionClipShapeWithProgress(file, ratio, out, nil);
+}
+
+BOOL SGMotionClipShapeWithProgress(NSURL *file, CGFloat ratio, NSURL *out, NSProgress *token) {
     NSURL *partial = [out URLByAppendingPathExtension:@"partial"];
     unlink(partial.fileSystemRepresentation);
-    if (writeShape(file, ratio, partial) && [NSFileManager.defaultManager moveItemAtURL:partial toURL:out error:nil]) return YES;
+    if (!token.cancelled && writeShape(file, ratio, partial, token) && !token.cancelled &&
+        [NSFileManager.defaultManager moveItemAtURL:partial toURL:out error:nil]) return YES;
     unlink(partial.fileSystemRepresentation);
     return NO;
 }

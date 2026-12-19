@@ -237,7 +237,7 @@ class IntegrationWorktreeTests(unittest.TestCase):
 
         # Copy the real repo files under test into a clean temporary git repo.
         (self.main / "scripts").mkdir()
-        for name in ("local-root.sh", "local_paths.py", "install.sh"):
+        for name in ("local-root.sh", "local_paths.py", "install.sh", "with-phone"):
             shutil.copy2(REPO_ROOT / "scripts" / name, self.main / "scripts" / name)
         shutil.copy2(REPO_ROOT / "Makefile", self.main / "Makefile")
         (self.main / "NativeDownloads" / "tools").mkdir(parents=True)
@@ -275,7 +275,7 @@ class IntegrationWorktreeTests(unittest.TestCase):
 
     def test_pixie_target_primary_ipa_resolution(self):
         tool = self.worktree / "NativeDownloads" / "tools" / "pixie_target.py"
-        expected_name = "Spotify-9.2.2.ipa"
+        expected_name = "Spotify-9.2.6.ipa"
 
         # Absent everywhere -> worktree-local path with expected filename.
         out = subprocess.run(
@@ -299,7 +299,7 @@ class IntegrationWorktreeTests(unittest.TestCase):
         ).stdout.strip()
         self.assertEqual(Path(out), main_ipa)
 
-        # B1: Worktree has another local IPA (9.2.0) -> stays in worktree/ipa instead of main 9.2.2.
+        # B1: Worktree has another local IPA (9.2.0) -> stays in worktree/ipa instead of main 9.2.6.
         (self.worktree / "ipa").mkdir()
         (self.worktree / "ipa" / "Spotify-9.2.0.ipa").write_text("local0", encoding="utf-8")
         out = subprocess.run(
@@ -324,17 +324,17 @@ class IntegrationWorktreeTests(unittest.TestCase):
     def test_makefile_ipa_resolution_and_overrides(self):
         (self.main / "ipa").mkdir()
         main_920 = self.main / "ipa" / "Spotify-9.2.0.ipa"
-        main_922 = self.main / "ipa" / "Spotify-9.2.2.ipa"
+        main_926 = self.main / "ipa" / "Spotify-9.2.6.ipa"
         main_920.write_text("main0", encoding="utf-8")
 
         # Only non-primary IPA in main -> both PIXIE=1 and PIXIE=0 fall back to it.
         self.assertEqual(self._make_ipa(self.worktree, "PIXIE=1"), str(main_920))
         self.assertEqual(self._make_ipa(self.worktree, "PIXIE=0"), str(main_920))
 
-        # Primary IPA added in main -> both PIXIE=1 and PIXIE=0 pick main 9.2.2.
-        main_922.write_text("main2", encoding="utf-8")
-        self.assertEqual(self._make_ipa(self.worktree, "PIXIE=1"), str(main_922))
-        self.assertEqual(self._make_ipa(self.worktree, "PIXIE=0"), str(main_922))
+        # Primary IPA added in main -> both PIXIE=1 and PIXIE=0 pick main 9.2.6.
+        main_926.write_text("main6", encoding="utf-8")
+        self.assertEqual(self._make_ipa(self.worktree, "PIXIE=1"), str(main_926))
+        self.assertEqual(self._make_ipa(self.worktree, "PIXIE=0"), str(main_926))
 
         # Explicit CLI and environment IPA overrides win over everything.
         self.assertEqual(
@@ -346,16 +346,16 @@ class IntegrationWorktreeTests(unittest.TestCase):
             "/custom/env path.ipa",
         )
 
-        # B1: Local worktree IPA (9.2.0 only) wins over main checkout 9.2.2 for BOTH PIXIE=1 and PIXIE=0.
+        # B1: Local worktree IPA (9.2.0 only) wins over main checkout 9.2.6 for BOTH PIXIE=1 and PIXIE=0.
         (self.worktree / "ipa").mkdir()
         local_920 = self.worktree / "ipa" / "Spotify-9.2.0.ipa"
         local_920.write_text("local0", encoding="utf-8")
         self.assertEqual(self._make_ipa(self.worktree, "PIXIE=1"), str(local_920))
         self.assertEqual(self._make_ipa(self.worktree, "PIXIE=0"), str(local_920))
 
-        local_922 = self.worktree / "ipa" / "Spotify-9.2.2.ipa"
-        local_922.write_text("local2", encoding="utf-8")
-        self.assertEqual(self._make_ipa(self.worktree, "PIXIE=1"), str(local_922))
+        local_926 = self.worktree / "ipa" / "Spotify-9.2.6.ipa"
+        local_926.write_text("local6", encoding="utf-8")
+        self.assertEqual(self._make_ipa(self.worktree, "PIXIE=1"), str(local_926))
 
     def test_makefile_b2_shell_metachars_and_b3_local_space_ipa(self):
         make_bins = ["make"]
@@ -364,7 +364,7 @@ class IntegrationWorktreeTests(unittest.TestCase):
 
         # B3: Local IPA filename with spaces is not truncated under PIXIE=0 or PIXIE=1.
         (self.main / "ipa").mkdir()
-        (self.main / "ipa" / "Spotify-9.2.2.ipa").write_text("main2", encoding="utf-8")
+        (self.main / "ipa" / "Spotify-9.2.6.ipa").write_text("main6", encoding="utf-8")
         (self.worktree / "ipa").mkdir()
         spaced_local = self.worktree / "ipa" / "Spotify Test.ipa"
         spaced_local.write_text("spaced", encoding="utf-8")
@@ -410,7 +410,7 @@ class IntegrationWorktreeTests(unittest.TestCase):
                 self.assertEqual(json.loads(proc.stdout.strip()), ["--pixie"])
 
         (special_main / "ipa").mkdir()
-        special_ipa = special_main / "ipa" / "Spotify-9.2.2.ipa"
+        special_ipa = special_main / "ipa" / "Spotify-9.2.6.ipa"
         special_ipa.write_text("special", encoding="utf-8")
         for make_bin in make_bins:
             for pixie in ("PIXIE=1", "PIXIE=0"):
@@ -449,7 +449,39 @@ class IntegrationWorktreeTests(unittest.TestCase):
                 )
                 self.assertEqual(json.loads(proc.stdout.strip())[0], "ipa/$HOME Demo.ipa")
 
-    def test_install_sh_fallback_precedence_isolation_and_secret_safety(self):
+    def test_with_phone_selection_isolation_and_exec(self):
+        wrapper = self.worktree / "scripts" / "with-phone"
+        name = ".phone.alpha.env"
+        fields = ("PHONE_UDID", "PHONE_PORT", "PHONE_DEVICE_PORT", "PHONE_HOST", "APP_BUNDLE",
+                  "PHONE_TOKEN", "PHONE_SIGN_PROFILE", "SIGN_PROFILE", "PHONE_ENV")
+        env = _git_env(dict.fromkeys(fields, "inherited"))
+        script = ("import os, json, sys; print(json.dumps([os.getenv(k) for k in sys.argv[1:-2]]"
+                  " + sys.argv[-2:])); sys.exit(23)")
+        for root, contents, expected in (
+            (self.main, 'SIGN_PROFILE="profiles dir/alpha.mobileprovision"\n',
+             [None] * 6 + [str(self.main / "profiles dir/alpha.mobileprovision")]),
+            (self.worktree, 'PHONE_UDID=" ALPHA # device"\nPHONE_PORT=" 8185 # local"\n'
+             'PHONE_DEVICE_PORT=" 8085 # driver"\nPHONE_HOST=" alpha.example # host"\n'
+             'APP_BUNDLE=" example.alpha # app"\nPHONE_SIGN_PROFILE=local.mobileprovision\n',
+             ["ALPHA", "8185", "8085", "alpha.example", "example.alpha", None,
+              str(self.worktree / "local.mobileprovision")]),
+        ):
+            (root / name).write_text(contents)
+            proc = subprocess.run([wrapper, "alpha", sys.executable, "-c", script, *fields, "two words", "*"],
+                                  cwd=self.base, env=env, capture_output=True, text=True)
+            self.assertEqual(proc.returncode, 23, proc.stderr)
+            self.assertEqual(json.loads(proc.stdout), expected + ["inherited", name, "two words", "*"])
+
+    def test_with_phone_rejects_invalid_or_missing_selection(self):
+        wrapper = self.worktree / "scripts" / "with-phone"
+        (self.main / ".phone.env").write_text("PHONE_UDID=DEFAULT\n")
+        for args in ([], ["alpha"], *([key, "true"] for key in ("", ".", "..", "a/b", "a b", "missing"))):
+            with self.subTest(args=args):
+                proc = subprocess.run([wrapper, *args], cwd=self.worktree, capture_output=True, text=True)
+                self.assertNotEqual(proc.returncode, 0)
+                self.assertIn("PHONE_ENV" if args[0:1] == ["missing"] else "usage:", proc.stderr)
+
+    def install_fixture(self):
         stub_bin = self.base / "stub bin"
         stub_bin.mkdir()
         record_file = self.base / "record.jsonl"
@@ -460,7 +492,11 @@ class IntegrationWorktreeTests(unittest.TestCase):
 import json, os, sys
 with open(os.environ["STUB_RECORD"], "a", encoding="utf-8") as fh:
     fh.write(json.dumps({"tool": "security", "argv": sys.argv[1:], "cwd": os.getcwd()}) + "\\n")
-print("<plist/>")
+if "STUB_DEVICES" in os.environ:
+    import plistlib
+    sys.stdout.buffer.write(plistlib.dumps({"ProvisionedDevices": json.loads(os.environ["STUB_DEVICES"])}))
+else:
+    print("<plist/>")
 """,
         )
         _write_executable(
@@ -527,8 +563,53 @@ if "install" in sys.argv:
                 "STUB_RECORD": str(record_file),
             }
         )
-        for key in ("SIGN_P12", "SIGN_PROFILE", "SIGN_P12_PASSWORD", "PHONE_UDID"):
+        for key in ("SIGN_P12", "SIGN_PROFILE", "SIGN_P12_PASSWORD", "PHONE_UDID", "PHONE_ENV",
+                    "PHONE_SIGN_PROFILE", "STUB_DEVICES"):
             base_env.pop(key, None)
+        return base_env, record_file, secret_pw, secret_token, main_p12, main_profile
+
+    def test_install_selected_profile_and_provisioned_devices(self):
+        env, record, *_ = self.install_fixture()
+        name = ".phone.alpha.env"
+        command = [self.worktree / "scripts/install.sh", "out/test.ipa"]
+
+        def install(**overrides):
+            record.write_text("")
+            proc = subprocess.run(command, cwd=self.worktree, env=dict(env, **overrides),
+                                  capture_output=True, text=True)
+            self.assertNotIn("private profiles", proc.stdout + proc.stderr)
+            return proc, [json.loads(line) for line in record.read_text().splitlines()]
+
+        proc, calls = install(PHONE_ENV=name)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("PHONE_ENV", proc.stderr)
+        self.assertFalse(calls)
+        for root, key, target in ((self.main, "SIGN_PROFILE", "ALPHA"),
+                                  (self.worktree, "PHONE_SIGN_PROFILE", "BETA")):
+            (root / name).write_text(f'{key}="private profiles/test.mobileprovision"\nPHONE_UDID={target}\n')
+            proc, calls = install(PHONE_ENV=name, STUB_DEVICES=json.dumps(["OTHER", target]))
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            profile = str(root / "private profiles/test.mobileprovision")
+            self.assertIn(profile, next(c["argv"] for c in calls if c["tool"] == "security"))
+            self.assertIn(profile, next(c["argv"] for c in calls if c["tool"] == "zsign"))
+            self.assertIn(target, next(c["argv"] for c in calls if "install" in c["argv"]))
+
+        relative = "private profiles/exported.mobileprovision"
+        absolute = str(self.base / relative)
+        for exported, expected in ((relative, str(self.main / relative)), (absolute, absolute)):
+            proc, calls = install(PHONE_ENV=str(self.main / name), PHONE_SIGN_PROFILE=exported)
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            for tool in ("security", "zsign"):
+                self.assertIn(expected, next(c["argv"] for c in calls if c["tool"] == tool))
+            self.assertIn("ALPHA", next(c["argv"] for c in calls if "install" in c["argv"]))
+
+        proc, calls = install(PHONE_ENV=name, STUB_DEVICES='["ALPHA"]')
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("ProvisionedDevices", proc.stderr)
+        self.assertEqual([c["tool"] for c in calls], ["security"])
+
+    def test_install_sh_fallback_precedence_isolation_and_secret_safety(self):
+        base_env, record_file, secret_pw, secret_token, main_p12, main_profile = self.install_fixture()
 
         # 1. Fallback from main checkout: relative paths resolved against main, cache/output stay in worktree.
         proc = subprocess.run(

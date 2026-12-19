@@ -220,7 +220,7 @@ UIViewController *SGLyricsTypesPage(void) {
     }
     NSArray<NSString *> *notes = @[
         SGL(@"settings.lyrics.ask_mode.order.subtitle", @"Asks in order and stops at the first timed answer."),
-        SGL(@"settings.lyrics.ask_mode.words.subtitle", @"Asks in order, showing timed lines while looking for word timing."),
+        SGL(@"settings.lyrics.ask_mode.words.subtitle", @"Asks up to three sources in parallel, keeping your priority and showing timed lines while looking for word timing."),
         SGL(@"settings.lyrics.ask_mode.all.subtitle", @"Asks every source at once; the first word timing wins. Sends more requests.")];
     NSInteger mode = SGInt(SGKeyLyricsAskMode, 1);
     SGModRow *first = SGChoiceRow(SGL(@"settings.lyrics.ask_mode.title", @"Request mode"),

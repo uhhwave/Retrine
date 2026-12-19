@@ -107,8 +107,30 @@ static void presentStyleSheet(UIViewController *owner) {
         sizeRow(SGL(@"settings.lyricslook.place.full_screen", @"Landscape and full screen"), SGRLyricsPlaceFullScreen),
     ];
     NSString *placesFooter = SGL(@"settings.lyricslook.place.footer", @"Default uses Text size. A percentage changes only that place.");
+    NSArray *anchors = @[SGL(@"settings.lyricslook.place.default", @"Default"),
+                         SGL(@"settings.lyricslook.anchor.top", @"Top"),
+                         SGL(@"settings.lyricslook.anchor.upper", @"Upper middle"),
+                         SGL(@"settings.lyricslook.anchor.center", @"Center")];
+    NSArray *ranges = @[SGL(@"settings.lyricslook.context.full", @"All lines"),
+                        SGL(@"settings.lyricslook.context.compact", @"1 line each side"),
+                        SGL(@"settings.lyricslook.context.balanced", @"3 lines each side")];
+    NSArray *follow = @[
+        SGMenuRow(SGL(@"settings.lyricslook.anchor", @"Active line position"), anchors,
+                  ^NSString *{ return anchors[SGRLyricsLookNow().anchor]; }, ^(NSInteger index) {
+            SGRLyricsLook look = SGRLyricsLookNow();
+            look.anchor = index;
+            SGRSetLyricsLook(look, nil);
+        }),
+        SGMenuRow(SGL(@"settings.lyricslook.context", @"Surrounding lines"), ranges,
+                  ^NSString *{ return ranges[SGRLyricsLookNow().context]; }, ^(NSInteger index) {
+            SGRLyricsLook look = SGRLyricsLookNow();
+            look.context = index;
+            SGRSetLyricsLook(look, nil);
+        }),
+    ];
     SGRLyricsStyleSheet *page = [[SGRLyricsStyleSheet alloc] initWithTitle:SGL(@"settings.lyricslook.title", @"Tune look") intro:nil
                                                                  sections:@[SGNotedSection(nil, rows, footer),
+                                                                            SGNotedSection(nil, follow, nil),
                                                                             SGNotedSection(SGL(@"settings.lyricslook.place.header", @"Size in each place"),
                                                                                            places, placesFooter)]
                                                                    footer:nil];
@@ -185,7 +207,7 @@ static UIButtonConfiguration *chipConfiguration(NSString *title, NSString *symbo
     UIScrollView *_strip;          // the presets, scrolled sideways when they do not all fit
     NSArray<UIButton *> *_chips;
     UIButton *_adjust;             // the sliders' button, after the last preset
-    UIButton *_drawingStyle;
+    UIButton *_drawingStyle, *_motion;
     UILabel *_note;
     UISelectionFeedbackGenerator *_feedback;
     BOOL _appeared, _showChosen;
@@ -235,6 +257,9 @@ static UIButtonConfiguration *chipConfiguration(NSString *title, NSString *symbo
     _drawingStyle = [UIButton buttonWithType:UIButtonTypeSystem];
     _drawingStyle.showsMenuAsPrimaryAction = YES;
     [_header addSubview:_drawingStyle];
+    _motion = [UIButton buttonWithType:UIButtonTypeSystem];
+    _motion.showsMenuAsPrimaryAction = YES;
+    [_header addSubview:_motion];
     [_header addSubview:_note];
     _feedback = [UISelectionFeedbackGenerator new];
     [self showLook];
@@ -249,7 +274,25 @@ static UIButtonConfiguration *chipConfiguration(NSString *title, NSString *symbo
                            SGRLyricsStyleName(SGRLyricsStyleNow())];
     _drawingStyle.configuration = chipConfiguration(styleTitle, @"textformat", NO);
     _drawingStyle.menu = SGRLyricsStyleMenu(SGL(@"settings.lyricsstyle.menu", @"Lyrics Style"));
-    NSInteger chosen = SGRLyricsLookPresetIndex(SGRLyricsLookNow());
+    SGRLyricsLook look = SGRLyricsLookNow();
+    NSArray<NSString *> *motions = @[SGL(@"settings.lyricslook.motion.default", @"Default"),
+                                    SGL(@"settings.lyricslook.motion.natural", @"Natural"),
+                                    SGL(@"settings.lyricslook.motion.expressive", @"Expressive")];
+    NSString *title = [NSString stringWithFormat:SGL(@"settings.lyricslook.motion.choice", @"Word motion: %@"), motions[look.motion]];
+    _motion.configuration = chipConfiguration(title, @"waveform", NO);
+    NSMutableArray<UIAction *> *choices = [NSMutableArray array];
+    for (NSInteger i = 0; i < (NSInteger)motions.count; i++) {
+        UIAction *action = [UIAction actionWithTitle:motions[i] image:nil identifier:nil handler:^(UIAction *sender) {
+            SGRLyricsLook current = SGRLyricsLookNow();
+            if (current.motion == i) return;
+            current.motion = (SGRLyricsMotion)i;
+            SGRSetLyricsLook(current, sender);
+        }];
+        action.state = look.motion == i ? UIMenuElementStateOn : UIMenuElementStateOff;
+        [choices addObject:action];
+    }
+    _motion.menu = [UIMenu menuWithChildren:choices];
+    NSInteger chosen = SGRLyricsLookPresetIndex(look);
     NSArray<NSString *> *names = SGRLyricsLookPresetNames();
     for (UIButton *chip in _chips) {
         BOOL lit = chip.tag == chosen;
@@ -270,9 +313,14 @@ static UIButtonConfiguration *chipConfiguration(NSString *title, NSString *symbo
 
 - (void)chipTapped:(UIButton *)chip {
     NSUInteger i = (NSUInteger)chip.tag;
-    if (SGRLyricsLookPresetIndex(SGRLyricsLookNow()) == (NSInteger)i) return;
+    SGRLyricsLook current = SGRLyricsLookNow();
+    if (SGRLyricsLookPresetIndex(current) == (NSInteger)i) return;
     [_feedback selectionChanged];
-    SGRSetLyricsLook(SGRLyricsLookPreset(i), self);
+    SGRLyricsLook preset = SGRLyricsLookPreset(i);
+    preset.motion = current.motion;
+    preset.anchor = current.anchor;
+    preset.context = current.context;
+    SGRSetLyricsLook(preset, self);
 }
 
 - (void)adjustTapped {
@@ -319,8 +367,10 @@ static UIButtonConfiguration *chipConfiguration(NSString *title, NSString *symbo
     _showChosen = NO;
     CGFloat styleHeight = MAX(44, ceil([_drawingStyle sizeThatFits:CGSizeMake(inner, CGFLOAT_MAX)].height));
     _drawingStyle.frame = CGRectMake(inset, CGRectGetMaxY(_strip.frame) + kStripGap, inner, styleHeight);
+    CGFloat motionHeight = MAX(44, ceil([_motion sizeThatFits:CGSizeMake(inner, CGFLOAT_MAX)].height));
+    _motion.frame = CGRectMake(inset, CGRectGetMaxY(_drawingStyle.frame) + kStripGap, inner, motionHeight);
     CGFloat noteHeight = _note.text.length ? ceil([_note sizeThatFits:CGSizeMake(inner, CGFLOAT_MAX)].height) : 0;
-    _note.frame = CGRectMake(inset, CGRectGetMaxY(_drawingStyle.frame) + kNoteGap, inner, noteHeight);
+    _note.frame = CGRectMake(inset, CGRectGetMaxY(_motion.frame) + kNoteGap, inner, noteHeight);
     CGSize size = CGSizeMake(width, CGRectGetMaxY(_note.frame));
     if (CGSizeEqualToSize(_header.bounds.size, size)) return;
     _header.frame = (CGRect){CGPointZero, size};
@@ -330,5 +380,19 @@ static UIButtonConfiguration *chipConfiguration(NSString *title, NSString *symbo
 @end
 
 UIViewController *SGRLyricsSettingsPage(NSString *title, NSString *intro, NSArray<SGModSection *> *sections) {
-    return [[SGRLyricsPage alloc] initWithTitle:title note:intro sections:sections];
+    SGModRow *rhymes = SGOptionRow(SGL(@"settings.lyrics.rhymes.title", @"Highlight English rhymes"),
+                                   SGL(@"settings.lyrics.rhymes.subtitle", @"Underline rhyming words at the ends of nearby lines"),
+                                   SGRKeyLyricsRhymes);
+    rhymes.changed = ^(BOOL on) {
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRLyricsStyleDidChangeNotification object:nil];
+    };
+    SGModRow *study = SGOptionRow(SGL(@"settings.lyrics.study.title", @"Word study"),
+        SGL(@"settings.lyrics.study.subtitle", @"See readings on the current line. Hold for context. With AI set up, each line is sent for meanings."),
+        SGRKeyLyricsStudy);
+    study.changed = ^(BOOL on) {
+        if (!on) [NSNotificationCenter.defaultCenter postNotificationName:SGLyricsStudyDisabledNotification object:nil];
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRLyricsStyleDidChangeNotification object:nil];
+    };
+    return [[SGRLyricsPage alloc] initWithTitle:title note:intro
+                                      sections:[@[SGSection(nil, @[rhymes, study])] arrayByAddingObjectsFromArray:sections]];
 }

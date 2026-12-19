@@ -1,7 +1,8 @@
 // Offline lyrics bridge (adapted from EeveeSpotifyReincarnated, GPL): which tracks a download names, and the metadata
-// lookup lyrics sources search with. Built with SAP_OFFLINE_LYRICS_PATCHED=1.
+// lookup lyrics sources search with.
 #import <Foundation/Foundation.h>
 #import "OfflineLyrics.h"
+#import "OfflineBackup.h"
 #import "WireProto.h"
 
 NSString *const SAPOfflineService = @"spotify.offline_esperanto.proto.Offline";
@@ -80,11 +81,29 @@ static void runUntil(BOOL (^done)(void)) {
     while (!done() && deadline.timeIntervalSinceNow > 0) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
 }
 
-int main(void) {
+int main(int argc, char **argv) {
     @autoreleasepool {
         offlineStates = [NSMutableDictionary dictionary];
         heldGetItems = [NSMutableArray array];
-        NSCAssert(SAPOfflineLyricsPatched(), @"The fixture is built as a patched build");
+        NSCAssert(!SAPOfflineBackupPatched(), @"Lyrics never enable backup");
+        if (argc == 2 && !strcmp(argv[1], "unpatched")) {
+            NSCAssert(!SAPOfflineLyricsPatched(), @"Lyrics default to off");
+            id callback = ^(NSData *data) {};
+            NSCAssert(SAPOfflineLyricsFollowCall(SAPOfflineService, @"RemoveAllDownloads", NSData.data, YES, callback)
+                      == callback, @"Unpatched lyrics must not wrap callbacks");
+            for (NSString *name in @[SAPOfflineLyricsRequestedNotification, SAPOfflineLyricsRemovedNotification])
+                [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+                    NSCAssert(NO, @"Unpatched lyrics posted %@", note.name);
+                }];
+            SAPRequestOfflineLyrics(track, nil);
+            SAPRemoveOfflineLyrics(@"spotify:all", nil);
+            __block BOOL drained = NO;
+            dispatch_async(dispatch_get_main_queue(), ^{ drained = YES; });
+            runUntil(^BOOL { return drained; });
+            NSCAssert(drained, @"Main queue stalled");
+            return 0;
+        }
+        NSCAssert(SAPOfflineLyricsPatched(), @"Lyrics patch not enabled");
         __block NSUInteger received = 0;
         __block NSArray *lastRequested = nil;
         id requested = [NSNotificationCenter.defaultCenter addObserverForName:SAPOfflineLyricsRequestedNotification object:nil queue:nil usingBlock:^(NSNotification *note) {

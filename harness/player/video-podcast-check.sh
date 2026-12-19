@@ -29,17 +29,35 @@ f_hooks = footer[f_hooks_start:f_hooks_end]
 
 controls = (player / "PlayerControls.x").read_text()
 c_ids = controls[controls.index("static NSString *const kSliderID"):controls.index("static void watchSlider(")]
+c_scrub_defs = controls[controls.index("#pragma mark - scrubbing"):controls.index("#pragma mark - the bar's colors")]
+c_scrub_look = controls[controls.index("static void brightenTimes("):controls.index("// Spotify writes the times")]
 c_dur_start = controls.index("static UIView *ownedSliderIn(")
-c_dur_end = controls.index("%end", controls.index("%hook _TtC20NowPlaying_ModesImpl19DurationElementUnit")) + len("%end")
+c_dur_end = controls.index("%end", controls.index("%hook SPTEncoreLabel")) + len("%end")
 c_dur = controls[c_dur_start:c_dur_end]
-(out / "vp-controls.x").write_text(c_ids + "\n" + c_dur + "\n%ctor { %init; }\n")
+(out / "vp-controls.x").write_text(
+    c_ids + "\n" + c_scrub_defs + "\n" + c_scrub_look + "\n" + c_dur
+    + "\nvoid vp_scrubLook(UISlider *slider, BOOL on) { scrubLook(slider, on); }\n"
+    + "%ctor { %init; }\n"
+)
 
 artwork = (player / "PlayerArtwork.x").read_text()
-a_cover = artwork[artwork.index("// The child of the tilt view the size of the cover."):artwork.index("BOOL SGRPlayerPagerMoving(")]
+a_cover = artwork[artwork.index("static Class imageProxyClass;"):artwork.index("BOOL SGRPlayerPagerMoving(")]
 a_watch = artwork[artwork.index("@interface SGRCoverLiftWatch : NSObject"):artwork.index("void SGRPlayerCoverUnderRow(")]
 a_hook_start = artwork.index("@interface SGRPlaceholderStyle : NSObject")
 a_hook_end = artwork.index("%end", artwork.index("%hook _TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView")) + len("%end")
-a_hook = artwork[a_hook_start:a_hook_end]
+report = artwork.index("- (void)playerStateDidReport:", artwork.index("@implementation SGRPlayerArtworkWatcher"))
+a_hook = "\n".join([
+    artwork[artwork.index("static const CGFloat kPausedScale"):artwork.index("// The bar's 40pt cover")],
+    artwork[artwork.index("static void scaleCover("):artwork.index("#pragma mark - where the cover is")],
+    artwork[artwork.index("CGFloat SGRPlayerCoverScale("):artwork.index("CGRect SGRPlayerArtworkAreaIn(")],
+    artwork[artwork.index("static void setNativeAlpha("):artwork.index("static void concealMorphTilt(")],
+    artwork[artwork.index("static CGFloat restingAlpha("):artwork.index("void SGRPlayerSetCoverHidden(")],
+    artwork[artwork.index("#pragma mark - the paused shrink"):artwork.index("#pragma mark - hold to play faster")],
+    "@implementation SGRPlayerArtworkWatcher",
+    artwork[report:artwork.index("- (void)playerStateDidChange:", report)],
+    "@end",
+    artwork[a_hook_start:a_hook_end],
+])
 (out / "vp-artwork.x").write_text(a_cover + "\n" + a_watch + "\n" + a_hook + "\n%ctor { imageProxyClass = NSClassFromString(@\"VPFakeImageProxy\"); sg_tilts = [NSHashTable weakObjectsHashTable]; sg_placeholderTilts = [NSHashTable weakObjectsHashTable]; sg_covers = [NSMapTable weakToWeakObjectsMapTable]; %init; }\n")
 PY
 
@@ -64,11 +82,26 @@ cat > "$OUT/vp-controls-preamble.h" <<'HDR'
 extern NSUInteger vp_barRailCreatedCount;
 extern NSUInteger vp_silenceTrackCount;
 extern NSUInteger vp_railInvalidatedCount;
+extern BOOL vp_reduceMotion;
+extern BOOL vp_deferLayout;
+extern NSUInteger vp_animateCount;
+extern UIView *vp_lastDeferredView;
 extern char kBarKey;
-static char kDurationHostKey, kSliderKey, kChapterSliderKey, kMountedRailKey, kTakeKey, kRemainingKey, kTakeTimeKey, kRemainingTimeKey;
-extern __weak UISlider *sg_scrubSlider;
+static char kDurationHostKey, kSliderKey, kChapterSliderKey, kMountedRailKey, kTakeKey, kRemainingKey, kTakeTimeKey, kRemainingTimeKey, kSegmentTitleKey;
 UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cacheKey);
-static inline BOOL deferLayout(UIView *host) { return NO; }
+static inline BOOL deferLayout(UIView *host) {
+    if (!vp_deferLayout) return NO;
+    vp_lastDeferredView = host;
+    return YES;
+}
+static inline BOOL SGRReduceMotion(void) { return vp_reduceMotion; }
+static inline void SGRTimeLabelLit(UILabel *label, BOOL on) {}
+static inline UIColor *SGRPrimary(void) { return UIColor.whiteColor; }
+static const NSTimeInterval SGRCrossfade = 0.2;
+static const int SGRMotionPress = 0;
+static inline void setHeldBar(UISlider *slider, BOOL on, BOOL volume) {}
+static inline void SGRAnimateLayout(UIView *view, dispatch_block_t block, void (^done)(BOOL)) { if (block) block(); if (done) done(YES); }
+static inline void SGRAnimate(int kind, dispatch_block_t block, void (^done)(BOOL)) { vp_animateCount++; if (block) block(); if (done) done(YES); }
 static inline void bindSliderModel(UISlider *slider, SGRBarRail *rail) {}
 static inline void SGRPlayerInsertRestingRail(UISlider *slider, SGRBarRail *rail) { [slider addSubview:rail]; }
 static inline void silenceConfiguredTrack(UISlider *slider, BOOL min) { vp_silenceTrackCount++; }
@@ -80,8 +113,8 @@ static inline void placeRestingRail(UISlider *slider, SGRBarRail *rail) {}
 static inline void watchSlider(UIView *host) {}
 static inline UILabel *monospaced(UIView *host, NSString *identifier, const void *key) { return nil; }
 static inline void keepScrubLook(UIView *host) {}
-static inline CGAffineTransform timesDrop(BOOL scrubbing) { return CGAffineTransformIdentity; }
 static inline void placeBadge(UIView *host) {}
+static inline UIView *SGAudioQualityShownBadge(UIView *host) { return nil; }
 #define SGLog(...) ((void)0)
 @interface UIView (VPLayoutWindow)
 - (UIWindow *)vpLayoutWindow;
@@ -102,14 +135,15 @@ static __weak UIView *sg_reservedTilt;
 static CGFloat sg_reservedSide;
 static __weak UIView *sg_emptyStripHost;
 static NSHashTable<UIView *> *sg_tilts;
-static NSHashTable<UIView *> *sg_deferredTilts;
 static NSMapTable<UIView *, UIView *> *sg_covers;
 static BOOL sg_cdEnabled = NO;
 static BOOL sg_coverKeptHidden = NO;
 static __weak UIView *sg_morphPager;
+static NSMapTable<UIView *, NSNumber *> *sg_morphAlphas;
 static __weak UIImageView *settledHost;
 @interface SGRShadowPlate : UIView @end
 @interface SGRPlayerCoverCDView : UIView
+@property(nonatomic, readonly) CGPoint groupCenter;
 - (void)placeBehindSleeve:(UIView *)sleeve inSlot:(CGRect)slot;
 @end
 @interface SGRPageGeometry : NSObject
@@ -135,7 +169,7 @@ static inline void SGRPlayerRefreshCoverSlot(UIView *cover, UIView *removing) {}
 static inline void SGAlbumCoverBindHost(UIImageView *host, id a, id b) {}
 static inline void bindPlayerHost(void) {}
 static inline void SGRPlayerMixStageLostCover(void) {}
-static inline void setNativeAlpha(UIView *view, CGFloat alpha) {}
+static inline void SGRPlayerRefreshCoverSpin(void) {}
 static inline void followPrint(SGRPlayerCoverCDView *cd, UIImageView *native) {}
 static inline void SGRPlayerMotionCoverLaidOut(void) {}
 static inline SGRShadowPlate *SGRShadowPlateIn(UIView *host, const void *key) {
@@ -147,9 +181,18 @@ static inline SGRShadowPlate *SGRShadowPlateIn(UIView *host, const void *key) {
     }
     return plate;
 }
-static inline CGFloat SGRPlayerCoverScale(void) { return 1.0; }
-static inline void applyCoverAppearance(UIView *tilt, CGFloat scale) {}
-static inline void scaleCover(UIView *tilt, CGFloat scale) {}
+@interface SPTPlayerState : NSObject
+@property(nonatomic) BOOL isPaused;
+@end
+@implementation SPTPlayerState @end
+static SPTPlayerState *vp_state;
+static SPTPlayerState *SGPlayerState(void) { return vp_state; }
+extern BOOL vp_reduceMotion;
+static BOOL SGRReduceMotion(void) { return vp_reduceMotion; }
+#define SGRAnimate(kind, apply, completion) apply()
+@interface SGRPlayerArtworkWatcher : NSObject
+- (void)playerStateDidReport:(SPTPlayerState *)state;
+@end
 static inline void concealMorphTilt(UIView *tilt) {}
 static inline void conceal(SGRArtworkLease *lease, UIView *view) {}
 static inline void placeLease(SGRArtworkLease *lease, id cell, SGRPageGeometry *geometry) {}
@@ -165,6 +208,13 @@ HDR
 # Expose coverCellOf check for the regression test to verify coverCellOf was NOT broadened.
 cat >> "$OUT/vp-artwork.m" <<'EOF'
 BOOL vp_testCoverCellIsNil(UIView *tilt) { return coverCellOf(tilt) == nil; }
+void vp_reportPaused(BOOL paused) {
+    static SGRPlayerArtworkWatcher *watcher;
+    if (!watcher) watcher = [SGRPlayerArtworkWatcher new];
+    vp_state = [SPTPlayerState new];
+    vp_state.isPaused = paused;
+    [watcher playerStateDidReport:vp_state];
+}
 EOF
 
 SDK=$(xcrun --sdk macosx --show-sdk-path)

@@ -1,7 +1,7 @@
 // The redesign's design tokens: every redesigned screen takes its colors, type, spacing, radii and
 // motion from here, so the screens read as one app and nothing is tuned per screen by hand.
 //
-// Colors are white over the artwork field (SGRField.h), whose color is kept dark enough that
+// Default Dark colors are white over the artwork field (SGRField.h), whose color is kept dark enough that
 // SGRPrimary and SGRSecondary both pass WCAG AA on it. Type is the system font (SF Pro) sized by the
 // text style and capped, since Spotify's pages lay out for a fixed header height. Motion is springs,
 // critically damped for layout and a little bounce for press feedback; under Reduce Motion both
@@ -12,6 +12,7 @@
 // accessibility reads are main thread only.
 #import <UIKit/UIKit.h>
 #import "Settings/SGPageStyle.h"
+#import "SGRMotionPolicy.h"
 
 extern const CGFloat SGRSideMargin;      // 16, the page's side margin
 extern const CGFloat SGRGrid;            // 8, every gap is a multiple of it
@@ -30,11 +31,16 @@ UIColor *SGRAccent(void);       // the accent color of Appearance, else Spotify'
 UIColor *SGRNeutralField(void); // #121212, the field before a color arrives; SGRAmoled.x turns it black
 // Where glass cannot be (Reduce Transparency), the shape it would have had: white 16% over the field.
 UIColor *SGRSolidGlassFill(void);
+UIColor *SGRFlatControlFill(void);
 // A content surface on the field (a card), a step lighter than the field it sits on.
 UIColor *SGRElevated(UIColor *field);
 // The line between two rows of a list, drawn a pixel thick from the text's leading edge: white 12%, 20% with
 // Increase Contrast. Never a border around anything -- the redesign's surfaces are told apart by their fill.
 UIColor *SGRHairline(void);
+// Cached layers leaving a themed window must not take the global palette into the reuse pool.
+UIColor *SGRStockHairline(void);
+UIColor *SGRStockSecondary(void);
+UIColor *SGRStockElevated(UIColor *field);
 
 BOOL SGRReduceMotion(void);
 BOOL SGRReduceTransparency(void);
@@ -50,10 +56,11 @@ typedef NS_ENUM(NSInteger, SGRMotion) {
     // An ease out over 0.15 s, for what goes once the finger has let it go (the hold's 2x badge): nothing is
     // watched on its way out. Kept under Reduce Motion like a fade.
     SGRMotionExit,
-    // A spring with no overshoot over 0.34 s, for the tab bar minimizing and expanding with the now playing card:
+    // A spring with no overshoot over 0.26 s, for the tab bar minimizing and expanding with the now playing card:
     // it happens many times a session, so it is quicker than a layout spring. At once under Reduce Motion.
     SGRMotionBar,
 };
+SGRMotionTiming SGRMotionToken(SGRMotion motion, SGRMotionMode mode);
 // Runs `animations` with the motion's timing, or at once under Reduce Motion (except a fade, a response or an exit), and
 // always calls `completion`. Only transform, alpha and color belong in it while a page scrolls.
 void SGRAnimate(SGRMotion motion, void (^animations)(void), void (^completion)(BOOL finished));

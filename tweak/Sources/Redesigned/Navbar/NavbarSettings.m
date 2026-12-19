@@ -2,6 +2,8 @@
 #import "Settings/SGPage.h"
 #import "Settings/SGPageStyle.h"
 #import "Navbar.h"
+#import "BarBackdrop.h"
+#import "BarTint.h"
 #import "BarGeometry.h"
 #import "TabBarLegacy.h"
 #import "Shared/Navigation/AddTabSheet.h"
@@ -129,24 +131,34 @@ static UIImage *glyphFor(NSDictionary *entry, BOOL active) {
     return [UIImage systemImageNamed:kUnknownTabSymbol];
 }
 
-@interface SGRLegacyPreviewBar : UITabBar
+@interface SGRTabPreviewControl : UITabBar
 @end
-@implementation SGRLegacyPreviewBar {
+@implementation SGRTabPreviewControl {
     SGRLegacyPlatterView *_platter;
+}
+- (void)refreshTint:(NSNotification *)note {
+    [self setNeedsLayout];
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
+    if (!SGBelowiOS26()) {
+        for (UIView *sub in self.subviews)
+            if ([NSStringFromClass(sub.class) hasSuffix:@"PlatterView"]) SGRTintTabPane(sub, YES);
+        return;
+    }
     if (!_platter) { _platter = [SGRLegacyPlatterView new]; [self addSubview:_platter]; }
     [_platter layoutForBar:self];
 }
 @end
 
 static UITabBar *previewBar(void) {
-    UITabBar *bar = SGBelowiOS26() ? [SGRLegacyPreviewBar new] : [UITabBar new];
+    UITabBar *bar = [SGRTabPreviewControl new];
+    for (NSString *name in @[SGRKeyTabTint, UIAccessibilityReduceTransparencyStatusDidChangeNotification])
+        [NSNotificationCenter.defaultCenter addObserver:bar selector:@selector(refreshTint:) name:name object:nil];
     // Dark whatever the system is, as TabBar.x's bars are.
     bar.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     bar.userInteractionEnabled = NO;
-    bar.tintColor = SGRAccent();
+    bar.tintColor = SGRBarSelectedInk();
     return bar;
 }
 
@@ -155,12 +167,67 @@ static UITabBar *previewBar(void) {
 static const CGFloat kPreviewRow = 44, kPreviewCover = 32, kPreviewTitleBar = 8, kPreviewDetailBar = 6, kPreviewTextGap = 6;
 static const CGFloat kPreviewTitleShare = 0.45, kPreviewDetailShare = 0.3;   // of the room beside the cover
 
-@interface SGRFadePreview : UIView
+@interface SGRBlurMask : UIView
 @end
 
-@implementation SGRFadePreview
+@implementation SGRBlurMask
 + (Class)layerClass {
     return CAGradientLayer.class;
+}
+@end
+
+@implementation SGRBarBackdrop {
+    UIVisualEffectView *_blur;
+    CAGradientLayer *_shade;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    _shade = [CAGradientLayer layer];
+    [self.layer addSublayer:_shade];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(transparencyChanged:)
+        name:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];
+    [self refresh];
+    return self;
+}
+
+- (void)transparencyChanged:(NSNotification *)note {
+    [self refresh];
+}
+
+- (void)refresh {
+    BOOL fade = SGEnabled(SGRKeyNavbarFade);
+    CGFloat intensity = !fade || UIAccessibilityIsReduceTransparencyEnabled() ? 0 : SGRBackdropValue(SGRKeyNavbarBlur) / 100.0;
+    if (intensity && !_blur) {
+        _blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark]];
+        _blur.maskView = [SGRBlurMask new];
+        [self insertSubview:_blur atIndex:0];
+        [self.layer addSublayer:_shade];
+        [self setNeedsLayout];
+    } else if (!intensity) {
+        [_blur removeFromSuperview];
+        _blur = nil;
+    }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _shade.hidden = !fade;
+    SGRStyleBarFade(_shade);
+    if (_blur) {
+        UIView *view = _blur.maskView;
+        CAGradientLayer *mask = (id)view.layer;
+        mask.colors = @[(id)UIColor.clearColor.CGColor, (id)[UIColor colorWithWhite:1 alpha:intensity].CGColor];
+        _blur.maskView = view;
+    }
+    [CATransaction commit];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    _shade.frame = self.bounds;
+    _blur.frame = self.bounds;
+    UIView *mask = _blur.maskView;
+    mask.frame = _blur.bounds;
+    _blur.maskView = mask;
 }
 @end
 
@@ -175,7 +242,7 @@ static const CGFloat kPreviewTitleShare = 0.45, kPreviewDetailShare = 0.3;   // 
 @implementation SGRTabBarPreview {
     UITabBar *_main, *_apart;
     UIView *_rows;
-    SGRFadePreview *_fade;
+    SGRBarBackdrop *_fade;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -184,8 +251,7 @@ static const CGFloat kPreviewTitleShare = 0.45, kPreviewDetailShare = 0.3;   // 
     _rows.backgroundColor = UIColor.blackColor;
     _rows.clipsToBounds = YES;
     [self addSubview:_rows];
-    _fade = [SGRFadePreview new];
-    SGRStyleBarFade((CAGradientLayer *)_fade.layer);
+    _fade = [SGRBarBackdrop new];
     [self addSubview:_fade];
     _main = previewBar();
     _apart = previewBar();
@@ -260,7 +326,7 @@ static NSArray<UITabBarItem *> *itemsFor(NSArray<NSDictionary *> *entries, BOOL 
     [_apart setItems:itemsFor(apart, names) animated:NO];
     _apart.selectedItem = nil;
     _apart.hidden = !apart.count;
-    _fade.hidden = !SGEnabled(SGRKeyNavbarFade);
+    [self refreshBackdrop];
     NSMutableArray<NSString *> *read = [NSMutableArray array];
     for (NSDictionary *entry in [main arrayByAddingObjectsFromArray:apart]) {
         NSString *name = SGRNavbarEntryTitle(entry);
@@ -271,6 +337,12 @@ static NSArray<UITabBarItem *> *itemsFor(NSArray<NSDictionary *> *entries, BOOL 
     [self setNeedsLayout];
 }
 
+- (void)refreshBackdrop {
+    _fade.hidden = !SGEnabled(SGRKeyNavbarFade);
+    [_fade refresh];
+    [self setNeedsLayout];
+}
+
 - (CGFloat)barHeight:(CGFloat)width {
     if (SGBelowiOS26()) return SGRBarApartItemWidthPt;
     return [_main sizeThatFits:CGSizeMake(width, 49)].height;
@@ -278,7 +350,7 @@ static NSArray<UITabBarItem *> *itemsFor(NSArray<NSDictionary *> *entries, BOOL 
 
 // The bars at the foot, with the room the fade takes above them.
 - (CGSize)sizeThatFits:(CGSize)size {
-    return CGSizeMake(size.width, SGRBarFadeAbovePt + [self barHeight:size.width]);
+    return CGSizeMake(size.width, MAX(SGRBarFadeAbovePt, SGRBackdropValue(SGRKeyNavbarRange)) + [self barHeight:size.width]);
 }
 
 - (void)layoutSubviews {
@@ -288,7 +360,8 @@ static NSArray<UITabBarItem *> *itemsFor(NSArray<NSDictionary *> *entries, BOOL 
     CGRect bars = CGRectMake(0, CGRectGetMaxY(bounds) - barHeight, bounds.size.width, barHeight);
     _rows.frame = bounds;
     [self layoutRows];
-    _fade.frame = CGRectMake(0, CGRectGetMinY(bars) - SGRBarFadeAbovePt, bounds.size.width, barHeight + SGRBarFadeAbovePt);
+    CGFloat range = SGRBackdropValue(SGRKeyNavbarRange);
+    _fade.frame = CGRectMake(0, CGRectGetMinY(bars) - range, bounds.size.width, barHeight + range);
     CGRect main, apart;
     SGRExpandedBarFrames(bars, _apart.hidden ? 0 : _apart.items.count, &main, &apart);
     _main.frame = main;
@@ -325,7 +398,6 @@ static const CGFloat kPictureHeight = 76;
     if (!(self = [super initWithFrame:CGRectZero])) return nil;
     _names = names;
     _picture = [UIView new];
-    _picture.backgroundColor = SGCardBackground();
     _picture.layer.cornerRadius = 18;
     _picture.layer.cornerCurve = kCACornerCurveContinuous;
     _picture.userInteractionEnabled = NO;
@@ -335,11 +407,9 @@ static const CGFloat kPictureHeight = 76;
     for (NSUInteger i = 0; i < 3; i++) {
         UIImageView *glyph = [UIImageView new];
         glyph.contentMode = UIViewContentModeScaleAspectFit;
-        glyph.tintColor = UIColor.whiteColor;
         [_picture addSubview:glyph];
         [_glyphs addObject:glyph];
         UIView *bar = [UIView new];
-        bar.backgroundColor = SGGrey();
         bar.layer.cornerRadius = 2;
         bar.hidden = !names;
         [_picture addSubview:bar];
@@ -348,7 +418,6 @@ static const CGFloat kPictureHeight = 76;
     _title = [UILabel new];
     _title.text = title;
     _title.font = SGSubtitleFont();
-    _title.textColor = UIColor.whiteColor;
     _title.textAlignment = NSTextAlignmentCenter;
     _title.adjustsFontSizeToFitWidth = YES;
     _title.minimumScaleFactor = 0.8;
@@ -358,7 +427,17 @@ static const CGFloat kPictureHeight = 76;
     [self addSubview:_check];
     self.isAccessibilityElement = YES;
     self.accessibilityLabel = title;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(pictureThemeChanged:) name:SGPageThemeDidChange object:nil];
+    [self pictureThemeChanged:nil];
     return self;
+}
+
+- (void)pictureThemeChanged:(NSNotification *)note {
+    _picture.backgroundColor = SGCardBackground();
+    for (UIImageView *glyph in _glyphs) glyph.tintColor = SGPagePrimary();
+    for (UIView *bar in _bars) bar.backgroundColor = SGGrey();
+    _title.textColor = SGPagePrimary();
+    if (note) [self setSelected:self.selected];
 }
 
 - (void)showEntries:(NSArray<NSDictionary *> *)entries {
@@ -422,6 +501,8 @@ typedef NS_ENUM(NSInteger, SGRNavbarSection) {
     SGRNavbarSectionTabs,
     SGRNavbarSectionApart,
     SGRNavbarSectionLinks,   // Add a tab, Use Spotify's tabs
+    SGRNavbarSectionActions,
+    SGRNavbarSectionTint,
     SGRNavbarSectionCount,
 };
 
@@ -556,7 +637,13 @@ static BOOL tabSection(NSInteger section) {
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
     if (tabSection(section)) return [self group:section].count + 1;
     if (section == SGRNavbarSectionSymbols && SGBelowiOS26()) return 2;
-    return section == SGRNavbarSectionLinks ? 2 : 1;
+    if (section == SGRNavbarSectionTint) return SGInt(SGRKeyTabTint, -1) < 0 ? 1 : 2;
+#if SG_CLOVER
+    if (section == SGRNavbarSectionFade) return 6;
+#else
+    if (section == SGRNavbarSectionFade) return 5;
+#endif
+    return section == SGRNavbarSectionLinks || section == SGRNavbarSectionActions ? 2 : 1;
 }
 
 - (NSString *)headerFor:(NSInteger)section {
@@ -633,7 +720,7 @@ static BOOL tabSection(NSInteger section) {
     SGFillCell(cell, title, nil, hidden ? SGGrey() : nil, nil);
     UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
     content.image = glyphFor(entry, NO);
-    content.imageProperties.tintColor = hidden ? SGGrey() : UIColor.whiteColor;
+    content.imageProperties.tintColor = hidden ? SGGrey() : SGPagePrimary();
     content.imageProperties.maximumSize = CGSizeMake(24, 24);
     content.imageProperties.reservedLayoutSize = CGSizeMake(28, 28);
     content.imageToTextPadding = 12;
@@ -666,6 +753,53 @@ static BOOL tabSection(NSInteger section) {
     return cell;
 }
 
+- (UITableViewCell *)sliderCellForKey:(NSString *)key title:(NSString *)title {
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    cell.backgroundColor = SGCardBackground();
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    UILabel *label = [UILabel new];
+    label.font = SGTitleFont();
+    label.numberOfLines = 0;
+    UILabel *value = [UILabel new];
+    value.textColor = SGGrey();
+    value.font = SGMonospacedDigitsFont(SGTitleFont());
+    [value setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    label.text = title;
+    UIStackView *line = [[UIStackView alloc] initWithArrangedSubviews:@[label, value]];
+    line.spacing = 8;
+    UISlider *slider = [UISlider new];
+    slider.tintColor = SGRAccent();
+    slider.accessibilityLabel = title;
+    slider.maximumValue = SGRBackdropMaximum(key);
+    slider.value = SGRBackdropValue(key);
+    slider.enabled = SGEnabled(SGRKeyNavbarFade);
+    NSString *unit = [key isEqual:SGRKeyNavbarRange] ? @" pt" : @"%";
+    slider.accessibilityValue = value.text = [NSString stringWithFormat:@"%.0f%@", slider.value, unit];
+    __weak typeof(self) page = self;
+    [slider addAction:[UIAction actionWithHandler:^(UIAction *action) {
+        UISlider *sender = action.sender;
+        NSInteger number = lroundf(sender.value);
+        sender.accessibilityValue = value.text = [NSString stringWithFormat:@"%ld%@", (long)number, unit];
+        SGSetInt(key, number);
+        SGRRefreshBarFade();
+        typeof(self) owner = page;
+        if (owner) [owner->_preview refreshBackdrop];
+        [owner.view setNeedsLayout];
+    }] forControlEvents:UIControlEventValueChanged];
+    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[line, slider]];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [cell.contentView addSubview:stack];
+    UILayoutGuide *guide = cell.contentView.layoutMarginsGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:guide.leadingAnchor],
+        [stack.trailingAnchor constraintEqualToAnchor:guide.trailingAnchor],
+        [stack.topAnchor constraintEqualToAnchor:guide.topAnchor],
+        [stack.bottomAnchor constraintEqualToAnchor:guide.bottomAnchor],
+    ]];
+    return cell;
+}
+
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     if (path.section == SGRNavbarSectionLabels) return [self labelsCell:table];
     if (tabSection(path.section)) {
@@ -675,8 +809,23 @@ static BOOL tabSection(NSInteger section) {
         SGFillCell(slot, SGL(@"settings.tabbar.drop", @"Drop a tab here"), nil, SGGrey(), @"arrow.down.to.line");
         return slot;
     }
+    if (path.section == SGRNavbarSectionFade) {
+        if (path.row == 1) return [self sliderCellForKey:SGRKeyNavbarBlur title:SGL(@"settings.tabbar.blur", @"Backdrop blur")];
+        if (path.row == 2) return [self sliderCellForKey:SGRKeyNavbarStrength title:SGL(@"settings.tabbar.strength", @"Fade strength")];
+        if (path.row == 3) return [self sliderCellForKey:SGRKeyNavbarRange title:SGL(@"settings.tabbar.range", @"Height above the bar")];
+    }
     UITableViewCell *cell = SGDequeueCell(table, @"navbar");
     switch (path.section) {
+        case SGRNavbarSectionTint: {
+            NSInteger rgb = SGInt(SGRKeyTabTint, -1);
+            NSString *value = rgb < 0 ? SGL(@"menu.default", @"Default") : [NSString stringWithFormat:@"#%06lX", (long)rgb];
+            SGFillCell(cell, path.row ? SGL(@"menu.reset", @"Reset to default") : SGRBarTintTitle(),
+                       path.row ? nil : value, path.row ? SGRAccent() : nil, nil);
+            if (!path.row && rgb >= 0) cell.accessoryView = SGRBarTintSwatch(rgb);
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            cell.accessibilityTraits = UIAccessibilityTraitButton;
+            break;
+        }
         case SGRNavbarSectionSwitch: {
             SGFillCell(cell, SGL(@"settings.tabbar.custom_bar.title", @"Custom tab bar"), SGL(@"settings.tabbar.custom_bar.subtitle", @"Your order, hidden tabs and tabs you add"), nil, nil);
             UISwitch *toggle = [UISwitch new];
@@ -706,11 +855,42 @@ static BOOL tabSection(NSInteger section) {
             cell.accessoryView = toggle;
             break;
         }
-        case SGRNavbarSectionFade: {
-            SGFillCell(cell, SGL(@"settings.tabbar.fade.title", @"Fade under the bar"),
-                       SGL(@"settings.tabbar.fade.subtitle", @"The page darkens toward the foot of the screen, behind the tab bar and the now playing bar"), nil, nil);
+        case SGRNavbarSectionActions: {
+            BOOL haptics = path.row == 0;
+            NSString *key = haptics ? SGRKeyNavbarHaptics : SGRKeyNavbarKeyboard;
+            SGFillCell(cell, haptics ? SGL(@"settings.tabbar.haptics", @"Vibrate when switching tabs") :
+                       SGL(@"settings.tabbar.keyboard", @"Open keyboard on Search"),
+                       haptics ? SGL(@"settings.sponsorblock.haptic_note", @"Uses Vibrations > Controls.") : nil, nil, nil);
             UISwitch *toggle = [UISwitch new];
             toggle.onTintColor = SGGreen();
+            toggle.on = SGFlag(key, haptics);
+            [toggle addAction:[UIAction actionWithHandler:^(UIAction *action) {
+                SGSetEnabled(key, ((UISwitch *)action.sender).on);
+            }] forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = toggle;
+            break;
+        }
+        case SGRNavbarSectionFade: {
+            if (path.row == 4) {
+                SGFillCell(cell, SGL(@"settings.tabbar.reset_backdrop", @"Reset blur and fade"), nil, SGRAccent(), nil);
+                cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+                cell.accessibilityTraits = UIAccessibilityTraitButton;
+                break;
+            }
+            UISwitch *toggle = [UISwitch new];
+            toggle.onTintColor = SGGreen();
+#if SG_CLOVER
+            if (path.row == 5) {
+                SGFillCell(cell, SGL(@"settings.tabbar.shader.title", @"Tab bar shader"),
+                           SGL(@"settings.tabbar.shader.subtitle", @"Show a soft, animated glow behind the tab bar, even when the fade is off"), nil, nil);
+                toggle.on = SGRBarAmbienceEnabled();
+                [toggle addTarget:self action:@selector(shaderToggled:) forControlEvents:UIControlEventValueChanged];
+                cell.accessoryView = toggle;
+                break;
+            }
+#endif
+            SGFillCell(cell, SGL(@"settings.tabbar.fade.title", @"Fade under the bar"),
+                       SGL(@"settings.tabbar.fade.subtitle", @"The page darkens toward the foot of the screen, behind the tab bar and the now playing bar"), nil, nil);
             toggle.on = SGEnabled(SGRKeyNavbarFade);
             [toggle addTarget:self action:@selector(fadeToggled:) forControlEvents:UIControlEventValueChanged];
             cell.accessoryView = toggle;
@@ -832,6 +1012,28 @@ static BOOL tabSection(NSInteger section) {
     [table deselectRowAtIndexPath:path animated:YES];
     __weak typeof(self) weakSelf = self;
     switch (path.section) {
+        case SGRNavbarSectionTint: {
+            void (^update)(NSInteger) = ^(NSInteger rgb) {
+                if (rgb < 0) {
+                    [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyTabTint];
+                    SGPrefsChanged();
+                } else SGSetInt(SGRKeyTabTint, rgb);
+                [NSNotificationCenter.defaultCenter postNotificationName:SGRKeyTabTint object:nil];
+                [weakSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:SGRNavbarSectionTint]
+                                  withRowAnimation:UITableViewRowAnimationNone];
+            };
+            if (path.row) update(-1);
+            else SGPickColor(SGRBarTintTitle(), SGInt(SGRKeyTabTint, SGRDefaultAccent), update);
+            break;
+        }
+        case SGRNavbarSectionFade:
+            if (path.row == 4) {
+                for (NSString *key in @[SGRKeyNavbarBlur, SGRKeyNavbarStrength, SGRKeyNavbarRange, SGRKeyNavbarFade])
+                    [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
+                SGPrefsChanged();
+                [self refreshFade];
+            }
+            break;
         case SGRNavbarSectionTabs:
         case SGRNavbarSectionApart:
             if ([self tableView:table canMoveRowAtIndexPath:path]) [self editRow:path];
@@ -887,7 +1089,7 @@ static BOOL tabSection(NSInteger section) {
 - (void)labelsPicked:(SGRLabelCard *)card {
     if (card.selected) return;
     SGSetEnabled(SGRKeyNavbarHideLabels, !card.names);
-    [[UISelectionFeedbackGenerator new] selectionChanged];
+    SGRPlayHaptic(SGRHapticSelection);
     SGRRefreshTabBar();
     [self showChoices];
 }
@@ -908,10 +1110,22 @@ static BOOL tabSection(NSInteger section) {
     [self showChoices];
 }
 
+#if SG_CLOVER
+- (void)shaderToggled:(UISwitch *)toggle {
+    SGSetEnabled(SGKeyShaderPortAmbience, toggle.on);
+    SGRRefreshBarFade();
+}
+#endif
+
 - (void)fadeToggled:(UISwitch *)toggle {
     SGSetEnabled(SGRKeyNavbarFade, toggle.on);
+    [self refreshFade];
+}
+
+- (void)refreshFade {
     SGRRefreshBarFade();
     [self showChoices];
+    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:SGRNavbarSectionFade] withRowAnimation:UITableViewRowAnimationNone];
 }
 
 - (void)customToggled:(UISwitch *)toggle {

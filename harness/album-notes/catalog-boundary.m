@@ -18,7 +18,11 @@ NSMutableArray<NSString *> *CatalogAssetPaths;
 static id priorToken;
 static NSData *imageData;
 
-BOOL SGFlag(NSString *key, BOOL fallback) { return [key isEqual:SGKeyMotionLowData] ? CatalogLowData : fallback; }
+NSDictionary *CatalogFlags;
+BOOL SGFlag(NSString *key, BOOL fallback) {
+    if ([key isEqual:SGKeyMotionLowData]) return CatalogLowData;
+    return CatalogFlags[key] ? [CatalogFlags[key] boolValue] : fallback;
+}
 CGFloat SGMotionPixels(void) { return 720; }
 NSURL *SGMotionTestAlbumAnswersFile(void) { return [CatalogRoot URLByAppendingPathComponent:@"answers.plist"]; }
 void SGMotionFile(NSURL *remote, void (^done)(NSURL *)) {

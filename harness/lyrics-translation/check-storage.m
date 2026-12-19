@@ -1,6 +1,7 @@
 #import "Core/TranslationStore/SGTranslationFiles.h"
 #import "Core/TranslationStore/SGTranslationTransfer.h"
 #import "Shared/LyricsTranslation/TranslationLibrary.h"
+#import "Shared/LyricsTranslation/TranslationInventory.h"
 #import <fcntl.h>
 #import <unistd.h>
 #import <errno.h>
@@ -532,6 +533,18 @@ static void checkSaveCompletionFailure(void) {
         CHECK(durable && !error); completed = YES;
     });
     waitFor(^BOOL { return completed; });
+    completed = NO;
+    SGLyricsSavedTracks(@[@"completion-failure", @"absent"], @"ko", ^(NSSet *saved) {
+        CHECK(NSThread.isMainThread && [saved isEqual:[NSSet setWithObject:@"completion-failure"]]);
+        completed = YES;
+    });
+    waitFor(^BOOL { return completed; });
+    completed = NO;
+    SGLyricsSavedTracks(@[@"completion-failure"], @"en", ^(NSSet *saved) {
+        CHECK(saved && !saved.count);
+        completed = YES;
+    });
+    waitFor(^BOOL { return completed; });
     NSURL *blocked = [SGLyricsTestCacheRoot() URLByAppendingPathComponent:@"TranslationRecovery"];
     CHECK([@"not a directory" writeToURL:blocked atomically:YES encoding:NSUTF8StringEncoding error:nil]);
     lines[0].translation = @"visible but unsaved"; completed = NO;
@@ -545,6 +558,15 @@ static void checkSaveCompletionFailure(void) {
     NSArray<SGKaraokeLine *> *visible = aiLines(@[@"line"]);
     SGLyricsSyncSavedTranslation(@"completion-failure", @"ko", visible);
     CHECK([visible[0].translation isEqual:@"visible but unsaved"]);
+    completed = NO;
+    SGLyricsSaveTranslationWithCompletion(@"unsaved-only", @"ko", lines, ^(BOOL durable, NSError *error) {
+        CHECK(!durable && error);
+        SGLyricsSavedTracks(@[@"unsaved-only"], @"ko", ^(NSSet *saved) {
+            CHECK([saved containsObject:@"unsaved-only"]);
+            completed = YES;
+        });
+    });
+    waitFor(^BOOL { return completed; });
     SGLyricsDeleteSavedTranslations();
 }
 static void checkAIDeletionReadInvalidation(void) {
@@ -591,6 +613,23 @@ static void checkAIUnavailableStorage(void) {
     CHECK(([askAI(SGLyricsAIClaude, @"unavailable-A", @[@"line"], YES, &problem) isEqual:@[@"saved note"]]));
     CHECK(!problem && aiRequests == before);
     clearFixture(fixture);
+    SGLyricsDeleteSavedTranslations();
+}
+static void checkWarmAIReadPreparesOnce(void) {
+    SGLyricsDeleteSavedTranslations();
+    __block BOOL saved = NO;
+    SGLyricsSaveAIWithCompletion(@"notes", @"warm-read", @"ko", @{@"line":@"saved note"}, ^(BOOL ok, NSError *error) {
+        CHECK(ok && !error); saved = YES;
+    });
+    // The save enqueues its summary before completing; drain it before measuring the lookup.
+    waitFor(^BOOL { return saved; });
+    SGLyricsSavedAI(@"notes", @"barrier", @"ko");
+    NSUInteger before = flushCount;
+    CHECK([SGLyricsSavedAI(@"notes", @"warm-read", @"ko")[@"line"] isEqual:@"saved note"]);
+    CHECK(flushCount - before == 4);
+    before = flushCount;
+    CHECK(!SGLyricsSavedAI(@"notes", @"warm-missing", @"ko"));
+    CHECK(flushCount - before == 4);
     SGLyricsDeleteSavedTranslations();
 }
 static void checkImportedReadInvalidation(void) {
@@ -928,6 +967,7 @@ static void checkDurableStorage(void) {
     checkAIDeletionReadInvalidation();
     checkAIUnrelatedSaveRead();
     checkAIUnavailableStorage();
+    checkWarmAIReadPreparesOnce();
     checkImportedReadInvalidation();
     checkAsyncTranslationDeletion();
     checkPreviewSurvivesUnlock();

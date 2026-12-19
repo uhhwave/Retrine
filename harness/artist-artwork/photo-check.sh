@@ -63,6 +63,8 @@ for photo in $PHOTOS; do
 done
 "$OUT/hero/photo-hero-check" swap $ON
 "$OUT/hero/photo-hero-check" source $ON -spotifyglass.redesign.artist.applePhoto YES
+"$OUT/hero/photo-hero-check" motion -spotifyglass.redesign.artist.applePhoto NO -spotifyglass.redesign.artist.adaptivePhoto NO
+"$OUT/hero/photo-hero-check" layout
 
 if [ -n "${BASELINE:-}" ]; then
     git -C "$HERE/../.." archive --prefix=baseline/ "$BASELINE" tweak/Sources | tar -x -C "$OUT"

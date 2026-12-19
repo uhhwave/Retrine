@@ -121,7 +121,10 @@ static NSUInteger offlineEndpoint(NSURL *url) {
     NSString *host = url.host.lowercaseString;
     if (![url.scheme.lowercaseString isEqual:@"https"]
         || !([host isEqual:@"spotify.com"] || [host hasSuffix:@".spotify.com"])) return 0;
-    return isAttributes(url.path) ? 3 : 0;
+    if (isAttributes(url.path)) return 3;
+    // Offline Backup reads core-offline.offline_playable_cache from the remote configuration at the core's next
+    // launch; Pixie's executable patch covers only the built-in default of a first launch.
+    return isRemoteConfig(url.path.lowercaseString ?: @"") && SGOfflineBackupPatched() ? 4 : 0;
 }
 
 static BOOL isOfflineConfig(NSURL *url) {
@@ -255,9 +258,15 @@ static void observeAccountRequest(NSURLRequest *request) {
         clearOfflineSession(nil);
 }
 
-// Pixie's offline values, then on 9.2 Spoof Premium's attributes: the two set different keys. Pixie's hooks
-// take the body before the Premium ones see it, so both are applied here.
-static NSData *offlineAttributes(NSData *raw, BOOL *recognized) {
+// Pixie's offline values, then on 9.2 Spoof Premium's attributes or flag rules: the two set different keys. Pixie's
+// hooks take the body before the Premium ones see it, so both are applied here.
+static NSData *offlineBody(NSURL *url, NSData *raw, BOOL *recognized) {
+    if (offlineEndpoint(url) == 4) {
+        NSData *base = premiumSplit ? SGPatchRemoteConfiguration(raw) ?: raw : raw;
+        NSData *forced = SGForceRemoteBool(base, @"core-offline", @"offline_playable_cache");
+        if (recognized) *recognized = forced != nil;
+        return forced ?: raw;
+    }
     NSData *result = SGPatchOfflineAccountAttributes(raw, recognized);
     return premiumSplit ? SGPatchAccountAttributes(result) ?: result : result;
 }
@@ -271,7 +280,7 @@ static NSData *cachedOffline(NSURL *url, uint64_t generation) {
     if (!input) return nil;
     BOOL recognized = NO;
     // Replay is read-only, including when another delegate completes a newer response here.
-    NSData *result = offlineAttributes(input, &recognized);
+    NSData *result = offlineBody(url, input, &recognized);
     @synchronized (cacheLock) { return generation == offlineGeneration ? result : nil; }
 }
 
@@ -474,7 +483,7 @@ static void completeOffline(id<NSURLSessionDataDelegate> delegate, NSURLSession 
     state.buffer = nil;
     if (state.enabled && !state.bypass && raw) {
         BOOL recognized = NO;
-        NSData *result = error ? raw : offlineAttributes(raw, &recognized);
+        NSData *result = error ? raw : offlineBody(state.url, raw, &recognized);
         if (recognized) storeOffline(state.url, state.generation, raw);
         deliver(delegate, session, task, result);
     }
@@ -530,7 +539,6 @@ static BOOL holds(NSURLSessionTask *task, NSData *data) {
 static void complete(id<NSURLSessionDataDelegate> delegate, NSURLSession *session, NSURLSessionTask *task, NSError *error, void (^finish)(NSError *)) {
     if (completeAd(delegate, session, task, finish)) return;
     NSURL *url = task.currentRequest.URL;
-    NSString *path = url.path.lowercaseString ?: @"";
     if (isMessage(url)) {
         static char kTerminalDelegates, kFinishingThread;
         BOOL forward;
@@ -562,6 +570,7 @@ static void complete(id<NSURLSessionDataDelegate> delegate, NSURLSession *sessio
     }
     SGNet kind = classify(task);
     countRequest(task, kind == SGNetBlock);
+    NSString *path = kind == SGNetBlock || kind == SGNetPatch ? (url.path.lowercaseString ?: @"") : nil;
     switch (kind) {
         case SGNetBlock:
             SGLog(@"answered %@ empty", path);
@@ -701,12 +710,18 @@ static NSURLResponse *messageResponse(NSURLSessionTask *task, NSURLResponse *res
 %group TaskRequests
 %hook NSURLSessionTask
 - (void)resume {
+    BOOL checkPremium = premium && elapsed() > 30;
+    if (!ads && !checkPremium) {
+        %orig;
+        return;
+    }
     NSURL *url = self.currentRequest.URL ?: self.originalRequest.URL;
-    NSString *host = url.host.lowercaseString ?: @"", *path = url.path.lowercaseString ?: @"";
-    BOOL spotify = has(host, @"spotify") || has(host, @"spclient");
+    BOOL ad = ads && (taskKind(self, url) & kAd);
+    NSString *host = ad || checkPremium ? (url.host.lowercaseString ?: @"") : nil;
+    BOOL spotify = checkPremium && (has(host, @"spotify") || has(host, @"spclient"));
+    NSString *path = ad || spotify ? (url.path.lowercaseString ?: @"") : nil;
     // EeveeSpotifyReincarnated 350aa15, with Hide ads independent of Spoof Premium.
-    if ((ads && (taskKind(self, url) & kAd)) ||
-        (premium && spotify && elapsed() > 30 &&
+    if (ad || (spotify &&
          (has(path, @"deletetoken") || has(path, @"signup/public") || has(path, @"pses/screenconfig")
           || isCustomize(path) || has(host, @"apresolve")))) {
         countRequest(self, YES);
@@ -725,10 +740,11 @@ static NSURLResponse *messageResponse(NSURLSessionTask *task, NSURLResponse *res
 // go out without the question, and the server always answers in full; on 9.2 the attributes and remote
 // config that replaced customize do too.
 static NSURLRequest *unconditional(NSURLRequest *request) {
-    NSString *host = request.URL.host.lowercaseString ?: @"", *path = request.URL.path.lowercaseString ?: @"";
-    if (!(has(host, @"spotify") || has(host, @"spclient"))
-        || !(isBootstrap(path) || isCustomize(path) || (premiumSplit && isSplitConfig(path)))) return nil;
     if (![request valueForHTTPHeaderField:@"If-None-Match"] && ![request valueForHTTPHeaderField:@"If-Modified-Since"]) return nil;
+    NSString *host = request.URL.host.lowercaseString ?: @"";
+    if (!(has(host, @"spotify") || has(host, @"spclient"))) return nil;
+    NSString *path = request.URL.path.lowercaseString ?: @"";
+    if (!(isBootstrap(path) || isCustomize(path) || (premiumSplit && isSplitConfig(path)))) return nil;
     NSMutableURLRequest *plain = [request mutableCopy];
     [plain setValue:nil forHTTPHeaderField:@"If-None-Match"];
     [plain setValue:nil forHTTPHeaderField:@"If-Modified-Since"];
@@ -766,7 +782,7 @@ static SGDataCompletion offlineCompletion(NSURLSession *session, NSURLRequest *r
                 }
             } else if (data.length && fullResponse((NSHTTPURLResponse *)response, request)) {
                 BOOL recognized = NO;
-                NSData *result = offlineAttributes(data, &recognized);
+                NSData *result = offlineBody(url, data, &recognized);
                 if (recognized) storeOffline(url, generation, data);
                 if (result && ![result isEqual:data]) response = rewrittenResponse((NSHTTPURLResponse *)response, 200);
                 data = result ?: data;

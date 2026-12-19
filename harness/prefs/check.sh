@@ -1,5 +1,7 @@
 #!/bin/sh
 set -eu
+SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
+export SDKROOT
 cd "$(dirname "$0")"
 OUT=${OUT:-build}
 mkdir -p "$OUT"

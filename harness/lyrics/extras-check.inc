@@ -69,7 +69,13 @@ static void extrasChecks(UIWindow *window) {
     SGHarnessPlayingTrack = @"extras-roles";
     SGHarnessStartClock(300, 0, -1, 0);
     SGKaraokeLine *line = extrasFixture();
-    SGKaraokeKeepLines(SGHarnessPlayingTrack, @[line]);
+    NSMutableArray *song = [NSMutableArray arrayWithObject:line];
+    for (NSInteger i = 1; i <= 12; i++) {
+        SGKaraokeLine *next = sungLine(i * 5000, [NSString stringWithFormat:@"Verse%ld", (long)i]);
+        next.translation = @"Another line";
+        [song addObject:next];
+    }
+    SGKaraokeKeepLines(SGHarnessPlayingTrack, song);
     UIViewController *root = [UIViewController new];
     window.rootViewController = root;
     [window makeKeyAndVisible];
@@ -94,24 +100,40 @@ static void extrasChecks(UIWindow *window) {
                             @[@1,@2,@0], @[@2,@0,@1], @[@2,@1,@0]]) {
         SGRSetLyricsTextOrder(order);
         BOOL ordered = extrasWait(^BOOL {
-            NSArray *labels = @[extrasLabel(page, @"君") ?: NSNull.null, extrasLabel(page, @"kimi") ?: NSNull.null,
-                                extrasLabel(page, @"Your name") ?: NSNull.null];
-            if ([labels containsObject:NSNull.null]) return NO;
-            CGFloat prior = -CGFLOAT_MAX;
-            for (NSNumber *role in order) {
-                UILabel *label = labels[role.unsignedIntegerValue];
-                CGFloat y = [label convertPoint:CGPointZero toView:page].y;
-                if (y <= prior) return NO;
-                prior = y;
+            for (UIView *view in @[page, player]) {
+                NSArray *labels = @[extrasLabel(view, @"君") ?: NSNull.null, extrasLabel(view, @"kimi") ?: NSNull.null,
+                                    extrasLabel(view, @"Your name") ?: NSNull.null];
+                if ([labels containsObject:NSNull.null]) return NO;
+                CGFloat prior = -CGFLOAT_MAX;
+                for (NSNumber *role in order) {
+                    UILabel *label = labels[role.unsignedIntegerValue];
+                    CGFloat y = [label convertPoint:CGPointZero toView:view].y;
+                    if (y <= prior) return NO;
+                    prior = y;
+                }
             }
             return YES;
         });
         check(ordered, [NSString stringWithFormat:@"generated reading occupies pronunciation role in order %@", order]);
     }
+    CGFloat (^baseline)(UIView *, NSString *) = ^CGFloat(UIView *view, NSString *text) {
+        UILabel *label = extrasLabel(view, text);
+        return [label convertPoint:CGPointMake(0, label.font.ascender) toView:view].y;
+    };
+    CGFloat resting = baseline(player, @"君");
+    UIScrollView *browse = [page valueForKey:@"scroll"];
+    [browse.delegate scrollViewWillBeginDragging:browse];
+    UIView *first = [page valueForKey:@"shown"][@0];
+    browse.contentOffset = CGPointMake(0, CGRectGetMinY(first.frame) + 5);
+    CGFloat browsed = baseline(page, @"君");
     SGRSetLyricsTextShown(SGRLyricsTextTranslation, NO);
     check(extrasWait(^BOOL { return !extrasLabel(page, @"Your name") && extrasLabel(page, @"kimi") &&
         !extrasLabel(player, @"Your name") && extrasLabel(player, @"kimi"); }),
           @"hidden translation leaves generated pronunciation in the role layout");
+    check(extrasLabel(player, @"君") && fabs(baseline(player, @"君") - resting) < 1,
+          @"hiding a translation above the playing lyric keeps its original baseline");
+    check(extrasLabel(page, @"君") && fabs(baseline(page, @"君") - browsed) < 1,
+          @"a partially clipped first row preserves the original lyric's viewport baseline");
     Method setter = class_getInstanceMethod(NSClassFromString(@"SGRKaraokeStyle"), NSSelectorFromString(@"setExtras:"));
     extrasOriginalSetExtras = method_setImplementation(setter, (IMP)extrasSetPrepared);
     extrasRelease = dispatch_semaphore_create(0);

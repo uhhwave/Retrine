@@ -32,7 +32,8 @@ static UILabel *digits(UIView *host) {
     return label;
 }
 
-void SGRHarnessRunBackground(UIWindow *window, UIViewController *background, UIView *tilt) {
+void SGRHarnessRunBackground(UIWindow *window, UIViewController *background, UIView *tilt,
+                             UIViewController *footer, UIImageView *connect) {
     SGHarnessBeginBackgroundWork();
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
@@ -83,8 +84,46 @@ void SGRHarnessRunBackground(UIWindow *window, UIViewController *background, UIV
     check(SGRHarnessMotionTickets().count == requests + 1, @"only lock-screen consumer fetches in background");
     UILabel *inactive = digits(host);
     check(inactive.layer.mask == nil && [inactive.text isEqual:@"1:01"], @"inactive digits update directly");
+    [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+    UIView *column = tilt.superview;
+    UIView *replacement = [[tilt.class alloc] initWithFrame:tilt.frame];
+    UIView *sleeve = [[UIView alloc] initWithFrame:CGRectInset(replacement.bounds, 14, 14)];
+    Class proxyClass = NSClassFromString(@"_TtC22NowPlaying_ElementsKitP33_1D6A1393FEB35D7207F503DA17E7748E14ImageViewProxy");
+    UIView *proxy = [[proxyClass alloc] initWithFrame:sleeve.bounds];
+    [sleeve addSubview:proxy];
+    [replacement addSubview:sleeve];
+    [tilt removeFromSuperview];
+    SGRPlayerLyricStageTakesCover(YES);
+    [column addSubview:replacement];
+    [replacement layoutIfNeeded];
+    check(sleeve.clipsToBounds && sleeve.layer.cornerRadius > 0 && SGRPlayerShowingCover() == sleeve &&
+          CGSizeEqualToSize(sleeve.bounds.size, replacement.bounds.size) && CGRectEqualToRect(proxy.frame, sleeve.bounds),
+          @"the first background layout binds and fills a replacement sleeve still sized for the previous cell");
+    CALayer *mask = SGRPlayerCoverList().layer.mask;
+    check(mask && mask.opacity == 0, @"the replacement pager is masked when full-screen content owns the artwork");
+    SGRPlayerLyricStageTakesCover(NO);
+    tilt = replacement;
+    CGRect glyphFrame = connect.frame;
+    connect.frame = CGRectZero;
+    connect.superview.superview.transform = CGAffineTransformIdentity;
+    [footer viewDidLayoutSubviews];
+    connect.frame = glyphFrame;
+    [center postNotificationName:UIApplicationWillEnterForegroundNotification object:nil];
+    sg_testAppState = UIApplicationStateInactive;
+    UIView *play = [[UIView alloc] initWithFrame:host.bounds];
+    play.accessibilityIdentifier = @"SPTNowPlayingPlayButton";
+    UIButton *button = [[UIButton alloc] initWithFrame:play.bounds];
+    UIImageView *disc = [[UIImageView alloc] initWithFrame:button.bounds];
+    [button addSubview:disc];
+    [play addSubview:button];
+    [host addSubview:play];
+    SGRPlayerPlayGlyphIn(host);
+    check(disc.alpha == 0 && button.subviews.count > 1, @"inactive playback layout replaces the stock disc before activation");
     sg_testAppState = UIApplicationStateActive;
     [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    [footer.view layoutIfNeeded];
+    CGPoint middle = [connect convertPoint:CGPointMake(CGRectGetMidX(connect.bounds), CGRectGetMidY(connect.bounds)) toView:footer.view];
+    check(fabs(middle.x - CGRectGetMidX(footer.view.bounds)) <= 0.5, @"late Connect glyph returns to the middle of the footer");
     host.hidden = YES;
     UILabel *hidden = digits(host);
     check(hidden.layer.mask == nil, @"digits under hidden ancestor update directly");
@@ -120,10 +159,26 @@ void SGRHarnessRunBackground(UIWindow *window, UIViewController *background, UIV
     tilt.hidden = YES;
     [center postNotificationName:SGAutoMixPlayerOptionsDidChangeNotification object:nil];
     check(SGHarnessLiveTimers() == 0 && SGRPlayerIsVisible(), @"visible field waits without polling for an absent cover");
-    tilt.hidden = NO;
-    [tilt layoutSubviews];
-    check(SGHarnessLiveTimers() > 0, @"cover layout resumes AutoMix without another player report");
-    SGHarnessEndBackgroundWork();
-    NSLog(@"background checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks, failures ? @"FAIL" : @"PASS");
-    exit(failures ? 1 : 0);
+    // Drain the foreground wake while the cover is absent, before measuring what layout arms.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSUInteger beforeLayout = SGHarnessLiveTimers();
+        tilt.hidden = NO;
+        [tilt layoutSubviews];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            check(SGHarnessLiveTimers() > 0, @"cover layout resumes AutoMix without another player report");
+            check(SGHarnessLiveTimers() == beforeLayout + 1, @"cover layout adds one readiness timer beyond foreground work");
+            [state setValue:@10 forKey:@"position"];
+            SGRHarnessSetTransition([SGTransitionFacts sgr_harnessFrom:@"spotify:track:mix-from" to:@"spotify:track:mix-to"
+                kind:SGTransitionKindCrossfade known:YES outStart:10 outEnd:20 inStart:0 inEnd:10]);
+            check(SGHarnessLiveTimers() == beforeLayout, @"a missing anchor at a later cut retires AutoMix readiness");
+            check(SGRPlayerShowingCover() == sleeve, @"a missed cut leaves the replacement sleeve visible");
+            SGHarnessEndBackgroundWork();
+            SGRPlayerToggleQueuePage();
+            check(SGRPlayerQueueShown(), @"queue opens on the replacement cover without reopening the player");
+            SGRPlayerToggleLyrics();
+            check(SGRPlayerLyricsOpen(), @"lyrics can replace the queue on the same stage");
+            NSLog(@"background checks: %lu of %lu right -- %@", (unsigned long)(checks - failures), (unsigned long)checks, failures ? @"FAIL" : @"PASS");
+            exit(failures ? 1 : 0);
+        });
+    });
 }

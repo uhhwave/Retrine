@@ -8,11 +8,11 @@ mkdir -p "$OUT"
 sed '/^static void report/,$d' ../../tweak/Sources/Shared/Player/PlayerState.x > "$OUT/player-state.inc"
 # Compile the Spotify ISRC reader, not the iOS Music Haptics hooks which follow it.
 sed '/^#pragma mark - iOS$/,$d' ../../tweak/Sources/Shared/Haptics/SystemMusicHaptics.x > "$OUT/spotify-isrc.m"
-xcrun clang -fobjc-arc -O2 -I ../../tweak/Sources \
+xcrun --sdk macosx clang -fobjc-arc -O2 -I ../../tweak/Sources \
     -DreadyForMoreMediaData=fixtureReady -DisReadyForMoreMediaData=isFixtureReady \
     -DrequestMediaDataWhenReadyOnQueue=fixtureRequestOnQueue -DappendSampleBuffer=fixtureAppend -DassetWriterWithURL=fixtureWriterWithURL \
     -c ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionClip.m -o "$OUT/shape.o"
-xcrun clang -fobjc-arc -O2 -I ../../tweak/Sources \
+xcrun --sdk macosx clang -fobjc-arc -O2 -I ../../tweak/Sources \
     -framework Foundation -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework CoreGraphics \
     main.m "$OUT/shape.o" ../../tweak/Sources/Shared/AdBlock/Protobuf.m \
     -o "$OUT/motion"
@@ -21,13 +21,21 @@ xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$(xc
     -iframework "$(xcrun --sdk macosx --show-sdk-path)/System/iOSSupport/System/Library/Frameworks" \
     -fobjc-arc -I ../../tweak/Sources -DSGLyricsSimplifiedTitle=fixtureSimplifiedTitle \
     -c ../../tweak/Sources/Shared/Lyrics/LyricsLanguage.m -o "$OUT/language.o"
+# Keep the follower fixture independent while the clip walk exercises the real catalog.
+xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi \
+    -isysroot "$(xcrun --sdk macosx --show-sdk-path)" \
+    -iframework "$(xcrun --sdk macosx --show-sdk-path)/System/iOSSupport/System/Library/Frameworks" \
+    -fobjc-arc -I ../../tweak/Sources -DSGMotionRequestAlbumSongClip=walkAlbumSongClip \
+    -DSGMotionSourceOrder=walkOrder -DSGMotionCanvasIn=walkCanvasIn -DSGMotionAppleMusicOn=walkAppleMusicOn \
+    -c ../../tweak/Sources/Shared/AnimatedArtwork/MotionSources.m -o "$OUT/walk.o"
 xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi \
     -isysroot "$(xcrun --sdk macosx --show-sdk-path)" \
     -iframework "$(xcrun --sdk macosx --show-sdk-path)/System/iOSSupport/System/Library/Frameworks" \
     -fobjc-arc -DSG_MOTION_TEST_STORE -I ../../tweak/Sources -I ../../tweak/Sources/Shared/Player -I "$OUT" \
     -framework UIKit -framework Foundation -framework CoreGraphics -framework AVFoundation -framework CoreMedia -framework CoreVideo \
     -framework Network \
-    state-check.m -I ../../tweak/Sources/Shared/Haptics "$OUT/spotify-isrc.m" ../../tweak/Sources/Shared/Haptics/SGHapticTrack.m \
+    state-check.m "$OUT/walk.o" ../../tweak/Sources/Shared/LyricsSources/SGBoundedRequest.m \
+    -I ../../tweak/Sources/Shared/Haptics "$OUT/spotify-isrc.m" ../../tweak/Sources/Shared/Haptics/SGHapticTrack.m \
     ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionFollower.m ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionTicket.m ../../tweak/Sources/Core/SGLog.m \
     ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionCatalog.m "$OUT/language.o" -framework NaturalLanguage -Wl,-dead_strip \
     ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionClip.m ../../tweak/Sources/Shared/AdBlock/Protobuf.m \
@@ -55,7 +63,7 @@ xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi \
 xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi \
     -isysroot "$(xcrun --sdk macosx --show-sdk-path)" \
     -iframework "$(xcrun --sdk macosx --show-sdk-path)/System/iOSSupport/System/Library/Frameworks" \
-    -fobjc-arc -I ../../tweak/Sources -framework UIKit -framework Foundation -framework AVFoundation -framework CoreMedia \
+    -fobjc-arc -I ../../tweak/Sources -framework UIKit -framework Foundation -framework AVFoundation -framework CoreMedia -framework CoreGraphics \
     store-check.m ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionStore.m ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionTicket.m ../../tweak/Sources/Core/SGDataRoot.m -o "$OUT/store-check"
 "$OUT/store-check" "$OUT/store-data"
 "$OUT/store-check" missing-root

@@ -11,7 +11,7 @@ if len(matches) != 1:
     raise SystemExit(f"expected one complete definition of SGPlayerAdvanceRepeat, found {len(matches)}")
 pathlib.Path(sys.argv[2]).write_text(matches[0] + "\n")
 PY
-xcrun clang -fobjc-arc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -I "$OUT" -I ../shared/foundation -I ../../tweak/Sources \
+xcrun --sdk macosx clang -fobjc-arc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -I "$OUT" -I ../shared/foundation -I ../../tweak/Sources \
     -framework Foundation check.m ../../tweak/Sources/Shared/AdBlock/RadioModes.m -o "$OUT/check"
 "$OUT/check"
 SG_RADIO_TEST_OFF=1 "$OUT/check"

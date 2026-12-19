@@ -18,7 +18,10 @@ __weak UIView *sgr_lyricsPageRoot = nil;
 __weak UIView *sgr_playlistRoot = nil;
 __weak UIView *sgr_albumRoot = nil;
 __weak UIView *sgr_artistRoot = nil;
+UIView *SGRArtistPageOf(UIView *view) { return nil; }
+UIView *SGRPlaylistPageOf(UIView *view) { return nil; }
 BOOL SGRPlayerIsTransitioning(void) { return NO; }
+CFTimeInterval SGPlayerRenderHoldEnds(void) { return 0; }
 void SGRObservePlayerTransition(id owner, void (^changed)(id owner)) {}
 void SGAlbumQueueMarkSource(UIView *view) {}
 UIViewController *SGTopController(void) {

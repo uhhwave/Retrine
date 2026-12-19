@@ -15,7 +15,7 @@ ctor = text[text.index("%ctor {"):text.index("    static SGHeadGesturesObserver 
 (out / "capture.x").write_text(protocol + capture + command + ctor)
 PY
 "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$OUT/capture.x" > "$OUT/capture.m"
-xcrun clang -fobjc-arc -fblocks -Wall -Werror -I "$OUT" \
+xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -Werror -I "$OUT" \
     "$ROOT/harness/head-gestures/like-check.m" -framework Foundation -o "$OUT/check"
 "$OUT/check"
 SPOTIFY_920=1 "$OUT/check"

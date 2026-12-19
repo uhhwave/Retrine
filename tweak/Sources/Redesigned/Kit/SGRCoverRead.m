@@ -3,11 +3,10 @@
 #import "SGRCoverRead.h"
 #import "SGRTokens.h"
 
-// The picture as read: aspect-filled into the bitmap, averaged in blocks into the sample.
+// Vision gets the cover's aspect; colour measurements use a normalized grid.
 enum {
     kBitmapSide = 256,
     kSampleSide = 64,
-    kBlock = kBitmapSide / kSampleSide,
     kSampleCount = kSampleSide * kSampleSide,
     kClusterCount = 6,
 };
@@ -254,7 +253,8 @@ typedef struct {
 
 typedef struct {
     SGRLab centre;
-    CGFloat coverage, chroma;
+    CGFloat coverage;
+    size_t footPixels;
 } Cluster;
 
 typedef struct {
@@ -271,33 +271,39 @@ static CGColorSpaceRef sRGB(void) {
     return space;
 }
 
-// The picture aspect-filled into the bitmap, and the sample averaged from it; nil when too little of it is opaque.
-static CGImageRef newBitmap(UIImage *image, Sample *sample) {
-    CGContextRef context = CGBitmapContextCreate(NULL, kBitmapSide, kBitmapSide, 8, kBitmapSide * 4, sRGB(),
+// Artist photos fill a square. Album posters keep both edges, even when taller than the visible hero.
+static CGImageRef newBitmap(UIImage *image, Sample *sample, BOOL photo) {
+    CGSize size = image.size;
+    CGFloat scale = kBitmapSide / (photo ? MIN(size.width, size.height) : MAX(size.width, size.height));
+    CGSize drawn = CGSizeMake(size.width * scale, size.height * scale);
+    size_t width = photo ? kBitmapSide : MAX(1, lround(drawn.width));
+    size_t height = photo ? kBitmapSide : MAX(1, lround(drawn.height));
+    CGContextRef context = CGBitmapContextCreate(NULL, width, height, 8, width * 4, sRGB(),
                                                  (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
     if (!context) return NULL;
-    CGContextTranslateCTM(context, 0, kBitmapSide);
+    CGContextTranslateCTM(context, 0, height);
     CGContextScaleCTM(context, 1, -1);
-    CGSize size = image.size;
-    CGFloat scale = MAX(kBitmapSide / size.width, kBitmapSide / size.height);
-    CGSize drawn = CGSizeMake(size.width * scale, size.height * scale);
     UIGraphicsPushContext(context);
-    [image drawInRect:CGRectMake((kBitmapSide - drawn.width) / 2, (kBitmapSide - drawn.height) / 2, drawn.width, drawn.height)];
+    [image drawInRect:photo ? CGRectMake((width - drawn.width) / 2, (height - drawn.height) / 2, drawn.width, drawn.height)
+                            : CGRectMake(0, 0, width, height)];
     UIGraphicsPopContext();
 
     const uint8_t *pixels = CGBitmapContextGetData(context);
     size_t rowBytes = CGBitmapContextGetBytesPerRow(context);
-    uint64_t hash = 0xcbf29ce484222325ULL;
+    uint64_t hash = (0xcbf29ce484222325ULL ^ width) * 0x100000001b3ULL;
+    hash = (hash ^ height) * 0x100000001b3ULL;
     sample->opaqueCount = 0;
     for (size_t y = 0; y < kSampleSide; y++) {
+        size_t y0 = y * height / kSampleSide, y1 = MAX(y0 + 1, (y + 1) * height / kSampleSide);
         for (size_t x = 0; x < kSampleSide; x++) {
+            size_t x0 = x * width / kSampleSide, x1 = MAX(x0 + 1, (x + 1) * width / kSampleSide);
             NSUInteger sums[4] = {0, 0, 0, 0};
-            for (size_t dy = 0; dy < kBlock; dy++) {
-                const uint8_t *row = pixels + (y * kBlock + dy) * rowBytes + x * kBlock * 4;
-                for (size_t dx = 0; dx < kBlock * 4; dx++) sums[dx % 4] += row[dx];
+            for (size_t dy = y0; dy < y1; dy++) {
+                const uint8_t *row = pixels + dy * rowBytes;
+                for (size_t dx = x0 * 4; dx < x1 * 4; dx++) sums[dx % 4] += row[dx];
             }
             size_t i = y * kSampleSide + x;
-            CGFloat alpha = sums[3] / (255.0 * kBlock * kBlock);
+            CGFloat alpha = sums[3] / (255.0 * (x1 - x0) * (y1 - y0));
             sample->opaque[i] = alpha >= kOpaqueAlpha;
             uint8_t levels[4] = {0, 0, 0, (uint8_t)lround(alpha * 255)};
             if (sums[3] > 0) {
@@ -365,8 +371,15 @@ static int compareRanked(const void *one, const void *other) {
     return a < b ? -1 : a > b;
 }
 
+#ifdef SGR_COVER_READ_TEST
+NSUInteger SGRCoverReadTestClusterings;
+#endif
+
 // k-means from the samples at the six quantiles of lightness, so the same picture always clusters the same.
 static void cluster(const Sample *sample, Cluster clusters[kClusterCount]) {
+#ifdef SGR_COVER_READ_TEST
+    SGRCoverReadTestClusterings++;
+#endif
     size_t count = sample->opaqueCount;
     Ranked *ranked = malloc(sizeof(Ranked) * count);
     size_t n = 0;
@@ -378,7 +391,7 @@ static void cluster(const Sample *sample, Cluster clusters[kClusterCount]) {
     for (size_t k = 0; k < kClusterCount; k++) centres[k] = sample->lab[ranked[(size_t)((k + 0.5) * count / kClusterCount)].index];
     free(ranked);
 
-    size_t members[kClusterCount];
+    size_t members[kClusterCount], footPixels[kClusterCount] = {0};
     for (size_t pass = 0; pass <= kClusterIterations; pass++) {
         SGRLab sums[kClusterCount] = {{0}};
         memset(members, 0, sizeof(members));
@@ -394,6 +407,7 @@ static void cluster(const Sample *sample, Cluster clusters[kClusterCount]) {
                 }
             }
             members[nearest]++;
+            if (pass == kClusterIterations && i >= kSampleCount - kFootRows * kSampleSide) footPixels[nearest]++;
             sums[nearest].L += sample->lab[i].L;
             sums[nearest].a += sample->lab[i].a;
             sums[nearest].b += sample->lab[i].b;
@@ -405,7 +419,7 @@ static void cluster(const Sample *sample, Cluster clusters[kClusterCount]) {
         }
     }
     for (size_t k = 0; k < kClusterCount; k++) {
-        clusters[k] = (Cluster){centres[k], (CGFloat)members[k] / count, chromaOf(centres[k])};
+        clusters[k] = (Cluster){centres[k], (CGFloat)members[k] / count, footPixels[k]};
     }
 }
 
@@ -464,7 +478,6 @@ static Measures measure(const Sample *sample) {
     m.meanL = sumL / count;
     m.meanChroma = sumChroma / count;
     m.darkShare = (CGFloat)dark / count;
-    cluster(sample, m.clusters);
     return m;
 }
 
@@ -514,22 +527,16 @@ static SGRCoverReading *classify(const Sample *sample, const Measures *m, NSArra
                                             identity:sample->identity final:final];
     };
 
-    if (m->meanL < kDarkMeanL || m->darkShare >= kDarkShare) {
-        const Cluster *accent = NULL;
-        for (size_t k = 0; k < kClusterCount; k++) {
-            const Cluster *c = &m->clusters[k];
-            if (c->chroma < kAccentChroma || c->coverage < kAccentCoverage || c->centre.L <= kAccentMinL || c->centre.L >= kAccentMaxL) continue;
-            if (!accent || c->coverage > accent->coverage || (c->coverage == accent->coverage && c->chroma > accent->chroma)) accent = c;
-        }
-        if (accent) return reading(SGRCoverKindDarkAccent, accent->centre);
-    }
     if (faceArea >= kPortraitFaceArea && faceBottom >= kPortraitFaceBottom) return reading(SGRCoverKindPortrait, footColour(sample, faces));
-    if (m->meanChroma >= kColourfulChroma) {
-        const Cluster *best = &m->clusters[0];
-        for (size_t k = 1; k < kClusterCount; k++) {
-            if (m->clusters[k].coverage * m->clusters[k].chroma > best->coverage * best->chroma) best = &m->clusters[k];
-        }
-        return reading(SGRCoverKindColourful, best->centre);
+    const Cluster *foot = &m->clusters[0];
+    for (size_t k = 1; k < kClusterCount; k++) {
+        if (m->clusters[k].footPixels > foot->footPixels) foot = &m->clusters[k];
+    }
+    if (foot->footPixels) {
+        if ((m->meanL < kDarkMeanL || m->darkShare >= kDarkShare) && chromaOf(foot->centre) >= kAccentChroma &&
+            foot->coverage >= kAccentCoverage && foot->centre.L > kAccentMinL && foot->centre.L < kAccentMaxL)
+            return reading(SGRCoverKindDarkAccent, foot->centre);
+        if (m->meanChroma >= kColourfulChroma) return reading(SGRCoverKindColourful, foot->centre);
     }
     return reading(SGRCoverKindFoot, footColour(sample, nil));
 }
@@ -701,7 +708,7 @@ BOOL SGRCoverRead(UIImage *image, void (^done)(SGRCoverReading *reading)) {
     dispatch_async(readQueue(), ^{
         @autoreleasepool {
             Sample *sample = malloc(sizeof(Sample));
-            CGImageRef bitmap = newBitmap(image, sample);
+            CGImageRef bitmap = newBitmap(image, sample, NO);
             if (!bitmap) {
                 free(sample);
                 dispatch_async(dispatch_get_main_queue(), ^{ done(nil); });
@@ -713,6 +720,7 @@ BOOL SGRCoverRead(UIImage *image, void (^done)(SGRCoverReading *reading)) {
             } else {
                 Measures m = measure(sample);
                 BOOL solid = isSolid(&m);
+                if (!solid) cluster(sample, m.clusters);
                 SGRCoverReading *pixels = classify(sample, &m, nil, nil, solid);
                 SGRCoverReading *final = pixels;
                 if (!solid) {
@@ -754,7 +762,7 @@ BOOL SGRPhotoRead(UIImage *image, void (^done)(SGRPhotoReading *reading)) {
     dispatch_async(readQueue(), ^{
         @autoreleasepool {
             Sample *sample = malloc(sizeof(Sample));
-            CGImageRef bitmap = newBitmap(image, sample);
+            CGImageRef bitmap = newBitmap(image, sample, YES);
             SGRPhotoReading *reading = nil;
             if (bitmap) {
                 reading = [photoReadings() objectForKey:@(sample->identity)];

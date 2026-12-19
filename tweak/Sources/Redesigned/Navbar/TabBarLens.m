@@ -1,4 +1,5 @@
 #import "TabBarLens.h"
+#import "Redesigned/Kit/SGRTokens.h"
 #import "TabBarGeometry.h"
 #import "TabBarKeyframeReduction.h"
 #import "Core/SGGlass.h"
@@ -157,7 +158,8 @@ static id inkMesh(CGSize size, CGRect lens) {
     }
     [self.layer removeAnimationForKey:@"slide"];
     [_accentMask removeAnimationForKey:@"slide"];
-    if (animate && self.window && !CGRectIsEmpty(previous) && !UIAccessibilityIsReduceMotionEnabled()) {
+    if (animate && self.window && !CGRectIsEmpty(previous) && !SGRReduceMotion()) {
+        NSTimeInterval raiseDuration = SGRTimingFor(SGRCurrentMotion(), .25, 0).duration;
         // The leading edge is stiffer than the trailing edge. The render server moves both the optic and its ink mask.
         enum { intervals = 60 };
         double samples[(intervals+1)*2], tolerance[2] = {.06,.06};
@@ -185,7 +187,7 @@ static id inkMesh(CGSize size, CGRect lens) {
                 if (mesh) [meshes addObject:mesh];
             }
             CAKeyframeAnimation *hole = [CAKeyframeAnimation animationWithKeyPath:@"path"];
-            hole.values = paths; hole.keyTimes = times; hole.duration = .25;
+            hole.values = paths; hole.keyTimes = times; hole.duration = raiseDuration;
             [_cutout addAnimation:hole forKey:@"hole"];
             if (meshes.count == times.count) {
                 CAKeyframeAnimation *warp = [CAKeyframeAnimation animationWithKeyPath:@"meshTransform"];
@@ -204,7 +206,7 @@ static id inkMesh(CGSize size, CGRect lens) {
             CAKeyframeAnimation *animation = [CAKeyframeAnimation animationWithKeyPath:c ? @"bounds.size.width" : @"position.x"];
             animation.values = values;
             animation.keyTimes = times;
-            animation.duration = raised ? .25 : .5;
+            animation.duration = raised ? raiseDuration : 2 * raiseDuration;
             [animations addObject:animation];
         }
         CAAnimationGroup *slide = [CAAnimationGroup animation];

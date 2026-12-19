@@ -1,4 +1,4 @@
-// The redesign's search page: the white search field becomes a glass capsule with white text.
+// The redesign's search page: the white search field becomes a glass capsule with primary ink.
 //
 // Tree (trees/search.txt): SearchHeaderFind.SearchBar, a 370x48 Encore tertiary button painted
 // white, r=6, holding SearchHeaderFind.SearchBarIcon and the placeholder label. The button class is
@@ -14,6 +14,9 @@
 #import "Core/SGCore.h"
 #import "Diagnostics/Diagnostics.h"
 #import "Redesigned/Kit/SGRGlass.h"
+#import "Redesigned/Kit/SGRTokens.h"
+#import "Redesigned/Navbar/Navbar.h"
+#import "Settings/SGPageTheme.h"
 
 // Spotify's glyph view, resolved at runtime; declared on UIView so the call and the hook below
 // share one declaration.
@@ -29,12 +32,12 @@ static BOOL isSearchField(UIView *button) {
     return SGIsLightColor(button.layer.backgroundColor);
 }
 
-static void whiten(UIView *view) {
+static void fieldInk(UIView *view, UIColor *color) {
     if ([view isKindOfClass:UILabel.class]) {
-        ((UILabel *)view).textColor = UIColor.whiteColor;
-    } else if ([NSStringFromClass(view.class) containsString:@"IconView"]) {
-        if ([view respondsToSelector:@selector(setForegroundColor:)]) [view setForegroundColor:UIColor.whiteColor];
-        else view.tintColor = UIColor.whiteColor;
+        ((UILabel *)view).textColor = color;
+    } else if (SGClassNamed(view.class, @"IconView")) {
+        if ([view respondsToSelector:@selector(setForegroundColor:)]) [view setForegroundColor:color];
+        else view.tintColor = color;
     }
 }
 
@@ -112,15 +115,20 @@ static void styleSearchField(UIView *button) {
         ((UIVisualEffectView *)glass).effect = SGRGlassEffect();
         objc_setAssociatedObject(glass, &kListenerGlassKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    // Dark like every glass of the redesign's, rather than by grace of the navigation stack Spotify hosts
-    // the page in (TabBar.x).
-    if (glass.overrideUserInterfaceStyle != UIUserInterfaceStyleDark) glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    UIUserInterfaceStyle style = SGPageColors ? SGPageColors.style : UIUserInterfaceStyleDark;
+    if (glass.overrideUserInterfaceStyle != style) glass.overrideUserInterfaceStyle = style;
     glass.frame = button.bounds;
     SGShapeGlass(glass, size.height / 2, YES);
     SGGlassInteractive(button, glass);
 
-    SGForEachView(button, ^(UIView *v) { whiten(v); });
+    UIColor *color = SGRPrimary();
+    SGForEachView(button, ^(UIView *v) { fieldInk(v, color); });
     traceField(button, @"styled");
+}
+
+void SGRRefreshSearchField(void) {
+    UIView *button = sg_searchField;
+    if (button.window) styleSearchField(button);
 }
 
 %hook _TtCCE16Encore_ButtonKitO16EncoreFoundation6Encore6Button8Tertiary
@@ -151,7 +159,7 @@ static void styleSearchField(UIView *button) {
         %orig;
         return;
     }
-    %orig(SGIsInside((UIView *)self, sg_searchField) ? UIColor.whiteColor : color);
+    %orig(SGIsInside((UIView *)self, sg_searchField) ? SGRPrimary() : color);
 }
 %end
 
@@ -161,7 +169,7 @@ static void styleSearchField(UIView *button) {
         %orig;
         return;
     }
-    %orig(SGIsInside((UIView *)self, sg_searchField) ? UIColor.whiteColor : color);
+    %orig(SGIsInside((UIView *)self, sg_searchField) ? SGRPrimary() : color);
 }
 %end
 

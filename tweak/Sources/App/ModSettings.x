@@ -29,7 +29,11 @@
 #import "Shared/ListeningStats/ListeningStats.h"
 #import "Shared/HeadGestures/HeadGestures.h"
 #import "Shared/Player/PlayerSettings.h"
+#import "Shared/Player/DJQueue.h"
 #import "Shared/Sing/Sing.h"
+#if SG_CLOVER
+#import "Shared/ShaderPort/SGShaderPort.h"
+#endif
 #import "Shared/Haptics/Haptics.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/LockScreenLyrics/LockScreenLyrics.h"
@@ -139,6 +143,12 @@ static NSArray *canonicalPlace(NSArray *place) {
     BOOL player = [root isEqual:@"page.player.native"] || [root isEqual:@"page.player.redesigned"];
     NSArray *prefix = nil;
     if ([root isEqual:@"page.library.redesigned"]) prefix = @[@"page.search.redesigned"];
+    else if ((player && [@[SGKeyDJQueue, SGKeyDJQueuePickButton, SGKeyDJQueueSetMode] containsObject:child]) ||
+             (([root isEqual:@"page.home.native"] || [root isEqual:@"page.home.redesigned"]) &&
+              [@[SGHideHomeDJ, SGRKeyHomeHideDJ, @"ios-home-evopage-impl.idj_show_dj_button", @"ios-home-evopage-impl.dj_mdc_beta_badge_enabled"] containsObject:child]))
+        prefix = [root hasSuffix:@".native"] ? @[@"page.dj.native"] : @[@"page.dj.redesigned"];
+    else if ([root isEqual:@"page.labs"] && [@[@"ios-playlistcuration-mats.auto_mix_enabled_for_dj", @"ios-playlistcuration-mats.dj_auto_mix_context_menu_enabled"] containsObject:child])
+        prefix = @[namedForLook(@"dj")];
     else if (([root isEqual:@"page.albums.redesigned"] || [root isEqual:@"page.playlists.redesigned"]) && [child isEqual:SGRKeyCoverBeside])
         prefix = @[@"page.appearance.redesigned"];
     else if (([root isEqual:@"page.albums.redesigned"] || [root isEqual:@"page.player.redesigned"] || [root isEqual:@"page.lockscreen"]) && [child isEqual:SGKeyMotionLowData])
@@ -231,6 +241,16 @@ static UIViewController *modSettingsPage(void) {
                                @"search",
                                SGL(@"settings.search.search_library.keywords", @"browse categories chips sort grid compact carousel"));
     SGWithNew(search, @"searchPage");
+#if SG_CLOVER
+    NSString *cloverTitle = SGL(@"clover.settings.title", @"Clover");
+    SGModRow *clover = foundBy(pageRow(cloverTitle, SGCloverSymbol, UIColor.systemGreenColor, ^UIViewController *{
+        SGModPage *page = [[SGModPage alloc] initWithTitle:cloverTitle intro:nil sections:SGShaderPortSections() footer:nil];
+        page.tiles = YES;
+        return page;
+    }), namedFor(@"clover"), SGL(@"clover.settings.search", @"shaders Metal WGSL player lyrics lock screen"));
+    clover.tileImage = SGCloverTile();
+    clover.value = ^{ return SGShaderPortOn() ? SGL(@"common.on", @"On") : SGL(@"common.off", @"Off"); };
+#endif
     SGModRow *albums = foundByLook(looked, pageRow(SGL(@"settings.main.albums.title", @"Albums"), @"square.stack.fill", SGColorRGB(0x34C759), ^UIViewController *{ return SGRedesignedUIStored() ? SGRAlbumSettingsPage() : SGAlbumSettingsPage(); }),
                                @"albums",
                                SGL(@"settings.search.albums.keywords", @"album cover notes credits"));
@@ -248,6 +268,9 @@ static UIViewController *modSettingsPage(void) {
         foundByLook(looked, pageRow(SGL(@"settings.main.lyrics.title", @"Lyrics"), @"quote.bubble.fill", UIColor.systemOrangeColor, ^UIViewController *{ return SGLyricsSettingsPage(); }),
                 @"lyrics",
                 SGL(@"settings.search.lyrics.keywords", @"karaoke translation romanization furigana sync delay")),
+#if SG_CLOVER
+        clover,
+#endif
         albums,
         artists,
         playlists,
@@ -329,9 +352,14 @@ static UIViewController *modSettingsPage(void) {
     wireguard.value = ^NSString *{
         switch (SGWGCurrentState()) {
             case SGWGStateOff: return onOff(NO);
-            case SGWGStateRunning: return SGL(@"settings.wireguard.state_running", @"Engine started");
-            case SGWGStateExternalProxy: return SGL(@"settings.main.proxy.applied", @"Proxy applied");
+            case SGWGStateRunning: return SGWGReady()
+                ? SGL(@"settings.wireguard.state_running", @"Engine started")
+                : SGL(@"settings.main.proxy.blocked", @"Blocked");
+            case SGWGStateExternalProxy: return SGWGReady()
+                ? SGL(@"settings.main.proxy.applied", @"Proxy applied")
+                : SGL(@"settings.main.proxy.blocked", @"Blocked");
             case SGWGStateStarting: return SGL(@"settings.wireguard.state_starting", @"Starting");
+            case SGWGStatePaused: return SGL(@"settings.main.proxy.paused", @"Paused (offline)");
             case SGWGStateWaitingProfile: return SGL(@"settings.main.proxy.waiting", @"Waiting for unlock");
             case SGWGStateUnsupported: return SGL(@"settings.karaoke.status.unavailable", @"Unavailable");
             default: return SGL(@"settings.main.proxy.blocked", @"Blocked");
@@ -356,6 +384,8 @@ static UIViewController *modSettingsPage(void) {
             foundBy(pageRow(SGL(@"settings.main.labs.title", @"Labs"), @"testtube.2", UIColor.systemGreenColor, ^UIViewController *{ return SGLabsPage(); }),
                     namedFor(@"labs"),
                     SGL(@"settings.search.labs.keywords", @"experimental experiments flags")),
+            foundByLook(looked, pageRow(SGL(@"settings.dj.section", @"DJ"), @"music.mic", SGColorRGB(0x4857D9), ^UIViewController *{ return SGDJSettingsPage(); }),
+                        @"dj", SGL(@"settings.search.dj.keywords", @"AI DJ queue next set home card button beta badge auto mix")),
             flags,
             mod,
     ])];
@@ -584,7 +614,7 @@ static void attachDrawerRow(UICollectionView *list) {
 - (void)viewDidLayoutSubviews {
     %orig;
     SGForEachView(((UIViewController *)self).view, ^(UIView *v) {
-        if (![v isKindOfClass:UICollectionView.class] || ![NSStringFromClass(v.class) containsString:@"SideDrawerListCollectionView"]) return;
+        if (![v isKindOfClass:UICollectionView.class] || !SGClassNamed(v.class, @"SideDrawerListCollectionView")) return;
         sg_drawerList = v.class;
         attachDrawerRow((UICollectionView *)v);
     });

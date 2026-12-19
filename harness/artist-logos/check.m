@@ -217,6 +217,7 @@ void fixtureBindingRead(SGArtistLogoEdit *edit, void (^done)(UIImage *, NSError 
 }
 @end
 BOOL SGEnabled(NSString *key) { return appleOn; }
+UIColor *SGRAccent(void) { return UIColor.greenColor; }
 typedef void (^LogoAnswer)(UIImage *, BOOL);
 void SGMotionArtistLogoLookup(NSString *name, CGFloat pixels, LogoAnswer done) { [lookups addObject:[done copy]]; }
 

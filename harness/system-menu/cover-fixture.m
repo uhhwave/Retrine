@@ -1,4 +1,6 @@
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
+#import "Redesigned/ArtworkStudio/SGRArtworkStudio.h"
+void SGROpenAlbumStudio(UIViewController *owner, NSString *uri, NSString *title, NSString *artist, SGArtworkKind kind) {}
 #import "../harness-fail.h"
 
 UIColor *SGRAccent(void) { return UIColor.systemGreenColor; }

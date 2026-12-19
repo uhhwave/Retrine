@@ -14,7 +14,7 @@ xcrun clang -target arm64-apple-ios17.0-macabi -isysroot "$sdk" -iframework "$sd
     -fobjc-arc -Wno-deprecated-declarations -I"$src" -I"$src/Redesigned/Player" -I"$out" \
     "$here/route-check.m" "$here/route-bluetooth-fixture.m" -framework CoreBluetooth "$out/Sheet.m" "$out/Connect.m" "$src/Shared/Navigation/TabIcons.m" "$src/Redesigned/Kit/SGRGlyph.m" "$src/Redesigned/Kit/SGRTokens.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation -framework Symbols -framework AVFoundation \
-    -o "$APP/Contents/MacOS/route"
+    "$here/../scene.m" -o "$APP/Contents/MacOS/route"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>route</string>
@@ -22,5 +22,6 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleVersion</key><string>1</string>
 </dict></plist>
 PLIST
+sh "$here/../catalyst-scene.sh" "$APP" SGRHarnessScene
 codesign -f -s - "$APP"
 "$APP/Contents/MacOS/route"

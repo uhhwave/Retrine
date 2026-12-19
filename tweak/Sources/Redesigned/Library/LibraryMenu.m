@@ -19,6 +19,7 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Library.h"
+#import "Redesigned/Theme/SGRTheme.h"
 
 static NSString *const kSortID = @"YourLibraryContent.sort";
 static NSString *const kViewID = @"YourLibraryContent.gridToggle";
@@ -78,17 +79,108 @@ static UICollectionViewCell *clearChipIn(UICollectionView *chips) {
 }
 
 // A chip drawn as chosen: its cell selected, or a control or element inside it that says so.
+static BOOL selectedChip(UICollectionViewCell *cell) {
+    __block BOOL chosen = cell.selected;
+    SGForEachView(cell, ^(UIView *view) {
+        if (chosen) return;
+        chosen = (view.accessibilityTraits & UIAccessibilityTraitSelected) || ([view isKindOfClass:UIControl.class] && ((UIControl *)view).selected);
+    });
+    return chosen;
+}
+
+static void themeControl(UIView *control, BOOL chip, BOOL selected) {
+    if (!control.window || !SGRThemeStyle) return;
+    SGRThemePalette *palette = SGRThemeForPage(@"library");
+    UICollectionViewCell *cell = [control isKindOfClass:UICollectionViewCell.class] ? (id)control : nil;
+    UIView *content = cell.contentView;
+    UIView *pill = chip ? SGFirstView(control, ^BOOL(UIView *view) {
+        return view != cell && view != content && view.layer.cornerRadius > 0 &&
+               ![view isKindOfClass:UIImageView.class] && ![view isKindOfClass:UILabel.class];
+    }) : nil;
+    if (chip && !pill) {
+        if (content.layer.cornerRadius > 0) pill = content;
+        else if (control.layer.cornerRadius > 0) pill = control;
+    }
+    BOOL chosen = selected && pill;
+    UIColor *ink = chosen ? palette.card : palette.primary;
+    SGForEachView(control, ^(UIView *view) {
+        UIColor *fill = view == pill ? (chosen ? palette.accent : palette.card)
+                      : (view == cell || view == content) ? UIColor.clearColor : nil;
+        SGRThemeStyle(view, ink, fill);
+    });
+}
+
+static void themeChips(UICollectionView *chips) {
+    for (UICollectionViewCell *cell in chips.visibleCells) {
+        BOOL clear = [NSStringFromClass(cell.class) containsString:kClearChipMarker];
+        themeControl(cell, YES, !clear && selectedChip(cell));
+    }
+}
+
+void SGRLibraryThemeFilters(UIView *filters) {
+    if (!SGRThemeStyle || !filters.window) return;
+    UICollectionView *chips = chipsIn(filters);
+    if (chips) themeChips(chips);
+    else SGForEachView(filters, ^(UIView *view) {
+        if ([view isKindOfClass:UIButton.class]) themeControl(view, YES, ((UIButton *)view).selected);
+    });
+}
+
+void SGRLibraryThemeControl(UIView *view) {
+    NSString *identifier = view.accessibilityIdentifier;
+    if ([identifier isEqual:SGRLibraryListIdentifier]) SGRLibraryThemeList(view);
+    else if ([identifier isEqual:kSortID] || [identifier isEqual:kViewID]) themeControl(view, NO, NO);
+    else if ([view isKindOfClass:objc_lookUpClass("_TtC21YourLibrary_CommonKit35YourLibraryHeaderContentFiltersView")])
+        SGRLibraryThemeFilters(view);
+}
+
+void SGRLibraryThemeList(UIView *list) {
+    if (!SGRThemeStyle || !list.window) return;
+    UIColor *canvas = SGRThemeForPage(@"library").canvas;
+    SGRThemeStyle(list, nil, canvas);
+    UIView *page = SGRLibraryPageAbove(list);
+    if (page) {
+        for (UIView *v = list.superview; v != page.superview; v = v.superview)
+            SGRThemeStyle(v, nil, canvas);
+    }
+    themeControl(liveIn(list, kSortID), NO, NO);
+    themeControl(liveIn(list, kViewID), NO, NO);
+}
+
 static BOOL filterOn(UICollectionView *chips) {
     for (UICollectionViewCell *cell in chips.visibleCells) {
         if ([NSStringFromClass(cell.class) containsString:kClearChipMarker]) return YES;
-        __block BOOL chosen = cell.selected;
-        SGForEachView(cell, ^(UIView *view) {
-            if (chosen) return;
-            chosen = (view.accessibilityTraits & UIAccessibilityTraitSelected) || ([view isKindOfClass:UIControl.class] && ((UIControl *)view).selected);
-        });
-        if (chosen) return YES;
+        if (selectedChip(cell)) return YES;
     }
     return NO;
+}
+
+// A toggle can reload just the chips while the sort controls are scrolled under them.
+void SGRLibraryWatchFilterChanges(UIView *filters) {
+    static char selectionKey;
+    UICollectionView *chips = chipsIn(filters);
+    if (!chips || objc_getAssociatedObject(chips, &selectionKey)) return;
+    __weak UIView *weakFilters = filters;
+    if (!SGRObserveLayout(chips, ^(UIView *view) {
+        UICollectionView *collection = (id)view;
+        if (SGRThemeStyle) themeChips(collection);
+        if (collection.tracking || collection.decelerating ||
+            ![collection.indexPathsForVisibleItems containsObject:[NSIndexPath indexPathForItem:0 inSection:0]]) return;
+        NSNumber *before = objc_getAssociatedObject(collection, &selectionKey);
+        BOOL selected = filterOn(collection);
+        if (before.boolValue == selected) return;
+        objc_setAssociatedObject(collection, &selectionKey, @(selected), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        UIView *band = weakFilters;
+        UIView *page = SGRLibraryPageAbove(band);
+        if (!page || band.hidden || band.alpha < 0.01) return;
+        UIScrollView *list = SGRLibraryListIn(page);
+        if (SGRThemeStyle) SGRLibraryThemeList(list);
+        if (!list || list.tracking || list.dragging || list.decelerating) return;
+        UIView *sort = liveIn(list, kSortID);
+        if (sort && CGRectIntersectsRect(SGFrameIn(sort, page), SGFrameIn(band, page)))
+            list.contentOffset = CGPointMake(list.contentOffset.x, -list.adjustedContentInset.top);
+    })) return;
+    objc_setAssociatedObject(chips, &selectionKey, @(filterOn(chips)), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 // No filter on, or one the clear chip clears.
@@ -214,6 +306,19 @@ static void firePending(UICollectionView *list) {
 
 void SGRLibraryCollectionLaidOut(UICollectionView *view) {
     firePending(view);
+    static Class listClass;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ listClass = objc_getClass("_TtC21YourLibrary_CommonKit25YourLibraryCollectionView"); });
+    if (listClass && [view isKindOfClass:listClass]) {
+        if (view.isTracking || view.isDecelerating) return;
+        UIView *page = SGRLibraryPageAbove(view);
+        if (!page || objc_getAssociatedObject(page, &kFailedKey)) return;
+        BOOL needSort = !seen(page, &kSortSeenKey), needView = !seen(page, &kViewSeenKey);
+        if (!needSort && !needView) return;
+        noteSeen(page, needSort ? liveIn(view, kSortID) : nil, needView ? liveIn(view, kViewID) : nil);
+        if (seen(page, &kSortSeenKey) && seen(page, &kViewSeenKey)) [page setNeedsLayout];
+        return;
+    }
     NSNumber *was = objc_getAssociatedObject(view, &kClearableKey);
     if (!was) return;
     BOOL now = clearable(view);

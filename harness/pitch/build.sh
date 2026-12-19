@@ -6,5 +6,5 @@ MAIN=main.m
 if [ "$1" = lifetime ]; then MAIN=lifetime.m; fi
 OUT=${OUT:-build/pitch}
 mkdir -p "$(dirname "$OUT")"
-xcrun clang -fobjc-arc -O2 -I ../../tweak/Sources -framework Foundation -framework AudioToolbox \
+xcrun --sdk macosx clang -fobjc-arc -O2 -I ../../tweak/Sources -framework Foundation -framework AudioToolbox \
     "$MAIN" ../../tweak/Sources/Shared/Player/SGTimePitch.m -o "$OUT"

@@ -1,0 +1,63 @@
+name: Publish the built IPA
+description: Check an extension-free build when asked for one, then upload out/*.ipa as an artifact and/or to filebin.net.
+inputs:
+  upload_method:
+    description: artifacts, filebin or both
+    required: true
+  remove_plugins:
+    description: "'true' when the build had to remove every app extension"
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Verify app extensions removed
+      if: inputs.remove_plugins == 'true'
+      shell: bash
+      run: |
+        python3 -B - <<'PY'
+        from pathlib import Path
+        import zipfile
+        for ipa in Path("out").glob("*.ipa"):
+            with zipfile.ZipFile(ipa) as archive:
+                if any(part == "PlugIns" or part.endswith(".appex")
+                       for name in archive.namelist() for part in name.split("/")):
+                    raise SystemExit(f"{ipa} still contains an app extension")
+            print(f"{ipa}: no app extensions")
+        PY
+
+    # The artifact service is sometimes out of reach for a moment (run 35: "Failed to CreateArtifact: Unable to
+    # make request: ENOTFOUND" after a good build), so a failed upload is tried once more instead of losing the IPA.
+    - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      id: upload
+      if: inputs.upload_method != 'filebin'
+      continue-on-error: true
+      with:
+        name: retrine.ipa
+        path: out/*.ipa
+        if-no-files-found: error
+
+    - name: Wait before uploading again
+      if: steps.upload.outcome == 'failure'
+      shell: bash
+      run: sleep 30
+
+    - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      if: steps.upload.outcome == 'failure'
+      with:
+        name: retrine.ipa
+        path: out/*.ipa
+        if-no-files-found: error
+        overwrite: true
+
+    - name: Upload to filebin.net
+      if: inputs.upload_method != 'artifacts'
+      shell: bash
+      env:
+        BIN: retrine-${{ github.run_id }}
+      run: |
+        echo "### filebin.net download" >> "$GITHUB_STEP_SUMMARY"
+        for f in out/*.ipa; do
+          curl -fsS -X POST -H "Content-Type: application/octet-stream" --data-binary "@$f" "https://filebin.net/$BIN/$(basename "$f")" >/dev/null
+          echo "- https://filebin.net/$BIN/$(basename "$f")" >> "$GITHUB_STEP_SUMMARY"
+        done
+        echo "- _filebin deletes bins after a few days of inactivity, download promptly._" >> "$GITHUB_STEP_SUMMARY"

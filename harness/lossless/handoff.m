@@ -79,7 +79,7 @@ static void selector(AudioUnit unit, uint64_t epoch, double sourceFrame, double 
     }
 }
 // A stand-in stage: inspect the actual pull callback Sing receives, then alter its samples.
-static OSStatus stage(UInt32 frames, AudioBufferList *data, SGPlayerPull pull, void *context) {
+static OSStatus stage(UInt32 frames, AudioBufferList *data, SGPlayerPull pull, void *context, bool gap) {
     static BOOL checkedEmpty;
     if (!checkedEmpty) {
         checkedEmpty = YES;

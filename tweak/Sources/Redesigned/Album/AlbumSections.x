@@ -25,6 +25,7 @@
 // kept cells are given the gap the spacers used to draw and their content is pinned under it.
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Kit/SGRRefit.h"
 #import "Album.h"
 #import "AlbumNotes.h"
 
@@ -35,10 +36,16 @@ static char kSettledKey; // the cell's settled height, its lead, and the width a
 
 void SGRAlbumNotesChanged(UIView *page) {
     SGForEachView(page, ^(UIView *view) {
-        if ([view isKindOfClass:UICollectionViewCell.class] && objc_getAssociatedObject(view, &kSettledKey))
-            SGRRestoreCell((UICollectionViewCell *)view, &kSettledKey);
-        if ([view isKindOfClass:UICollectionView.class])
-            [((UICollectionView *)view).collectionViewLayout invalidateLayout];
+        if (![view isKindOfClass:UICollectionViewCell.class] || !objc_getAssociatedObject(view, &kSettledKey)) return;
+        UICollectionViewCell *cell = (UICollectionViewCell *)view;
+        if (!SGRFindByIdentifier(cell.contentView, @"Album.Copyright", NULL)) return;
+        UIView *parent = cell.superview;
+        while (parent && ![parent isKindOfClass:UICollectionView.class]) parent = parent.superview;
+        UICollectionView *list = (UICollectionView *)parent;
+        NSIndexPath *path = [list indexPathForCell:cell];
+        if (!path) return;
+        SGRRestoreCell(cell, &kSettledKey);
+        SGRRefitItems(list, @[path]);
     });
 }
 
@@ -131,7 +138,7 @@ static NSInteger headingIn(UIView *content) {
     NSMutableArray<NSString *> *titles = [NSMutableArray array];
     SGForEachView(content, ^(UIView *v) {
         if ([v.accessibilityIdentifier containsString:@"SectionHeadingHome"] ||
-            [NSStringFromClass(v.class) containsString:@"SectionHeadingHome"]) heading = YES;
+            SGClassNamed(v.class, @"SectionHeadingHome")) heading = YES;
         NSString *title = [v isKindOfClass:UILabel.class] ? ((UILabel *)v).text : v.accessibilityLabel;
         if (title.length) [titles addObject:title];
     });
@@ -143,26 +150,81 @@ static NSInteger headingIn(UIView *content) {
     return kOther;
 }
 
-static NSMutableDictionary<NSIndexPath *, NSNumber *> *cellsOf(UICollectionView *list) {
-    static char key;
-    NSMutableDictionary *cells = objc_getAssociatedObject(list, &key);
-    if (!cells) {
-        cells = [NSMutableDictionary dictionary];
-        objc_setAssociatedObject(list, &key, cells, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    return cells;
-}
+static char kFooterCellsKey, kFooterRefitKey;
 
 // The nearest heading at or above `path`, or kNoHeading under the album's own line, before anything above it
 // is known, or with no list.
-static NSInteger sectionOf(UICollectionView *list, NSIndexPath *path) {
-    NSDictionary<NSIndexPath *, NSNumber *> *cells = cellsOf(list);
+static NSInteger sectionOf(NSDictionary<NSIndexPath *, NSNumber *> *cells, NSIndexPath *path) {
     for (NSInteger item = path.item; item >= 0; item--) {
         NSNumber *cell = cells[[NSIndexPath indexPathForItem:item inSection:path.section]];
         if (!cell || cell.integerValue == kBoundary) return kNoHeading;
         if (cell.integerValue != kNoHeading) return cell.integerValue;
     }
     return kNoHeading;
+}
+
+static void refitFooter(UICollectionView *list, NSIndexPath *path) {
+    NSMutableSet *pending = objc_getAssociatedObject(list, &kFooterRefitKey);
+    if (pending) {
+        [pending addObject:path];
+        return;
+    }
+    pending = [NSMutableSet setWithObject:path];
+    objc_setAssociatedObject(list, &kFooterRefitKey, pending, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UICollectionView *weakList = list;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UICollectionView *current = weakList;
+        if (objc_getAssociatedObject(current, &kFooterRefitKey) != pending) return;
+        objc_setAssociatedObject(current, &kFooterRefitKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        SGRRefitItems(current, pending.allObjects);
+    });
+}
+
+// Measured followers marked kNoHeading depend on this gap, up to the next heading or boundary.
+static void refitFollowers(UICollectionView *list, NSDictionary *cells, NSIndexPath *path) {
+    for (NSInteger item = path.item + 1; ; item++) {
+        NSIndexPath *next = [NSIndexPath indexPathForItem:item inSection:path.section];
+        if ([cells[next] integerValue] != kNoHeading) break;
+        refitFooter(list, next);
+    }
+}
+
+static BOOL sectionVisible(NSDictionary *cells, NSIndexPath *path) {
+    NSInteger section = sectionOf(cells, path);
+    return section != kNoHeading && (shownSections() & (1u << section));
+}
+
+static void forgetFooterItems(UICollectionView *list, NSArray<NSIndexPath *> *paths, BOOL shifts) {
+    NSMutableDictionary *cells = objc_getAssociatedObject(list, &kFooterCellsKey);
+    if (!cells) return;
+    NSMutableSet *pending = objc_getAssociatedObject(list, &kFooterRefitKey);
+    if (!shifts) {
+        for (NSIndexPath *path in paths) {
+            if (sectionVisible(cells, path)) refitFollowers(list, cells, path);
+            [cells removeObjectForKey:path];
+            [pending removeObject:path];
+        }
+        return;
+    }
+    for (NSIndexPath *path in cells.allKeys) {
+        for (NSIndexPath *first in paths) {
+            if (path.section != first.section || path.item < first.item) continue;
+            [cells removeObjectForKey:path];
+            [pending removeObject:path];
+            break;
+        }
+    }
+}
+
+static void forgetFooterSections(UICollectionView *list, NSIndexSet *sections, BOOL shifts) {
+    NSMutableDictionary *cells = objc_getAssociatedObject(list, &kFooterCellsKey);
+    if (!cells) return;
+    NSMutableSet *pending = objc_getAssociatedObject(list, &kFooterRefitKey);
+    for (NSIndexPath *path in cells.allKeys) {
+        if (shifts ? path.section < sections.firstIndex : ![sections containsIndex:path.section]) continue;
+        [cells removeObjectForKey:path];
+        [pending removeObject:path];
+    }
 }
 
 // Records what the cell is and answers whether its section is switched back on.
@@ -173,9 +235,19 @@ static BOOL shown(UICollectionViewCell *cell, UIView *content, NSIndexPath *path
         if ([v isKindOfClass:UICollectionView.class]) list = (UICollectionView *)v;
     }
     if (!switched || !list || !path) return NO;
-    cellsOf(list)[path] = @(kept ? kBoundary : headingIn(content));
-    NSInteger section = sectionOf(list, path);
-    return section != kNoHeading && (switched & (1u << section));
+    NSMutableDictionary *cells = objc_getAssociatedObject(list, &kFooterCellsKey);
+    if (!cells) {
+        cells = [NSMutableDictionary dictionary];
+        objc_setAssociatedObject(list, &kFooterCellsKey, cells, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [objc_getAssociatedObject(list, &kFooterRefitKey) removeObject:path];
+    NSInteger kind = kept ? kBoundary : headingIn(content);
+    BOOL previous = sectionVisible(cells, path);
+    if (cells[path] && [cells[path] integerValue] == kind) return previous;
+    cells[path] = @(kind);
+    BOOL visible = sectionVisible(cells, path);
+    if (visible != previous) refitFollowers(list, cells, path);
+    return visible;
 }
 
 static NSMutableSet<NSString *> *sg_loggedMessages;
@@ -200,7 +272,9 @@ static NSMutableSet<NSString *> *sg_loggedMessages;
         BOOL kept = [settled[1] doubleValue] > 0;
         // shown() records what the cell is for its section and reads what the switches say, as its own %orig
         // path does on every pass, so re-asking it here costs no more than the measure the cache replaces.
-        BOOL holds = kept ? isKept(content) : (!isKept(content) && !shown(cell, content, attributes.indexPath, NO));
+        BOOL stillKept = isKept(content);
+        BOOL visible = shown(cell, content, attributes.indexPath, stillKept);
+        BOOL holds = kept == stillKept && !visible;
         CGFloat notesHeight = SGRAlbumNotesFooterHeight(cell, attributes.size.width);
         if (kept && fabs([settled[1] doubleValue] - (kLead + notesHeight)) > 0.5) holds = NO;
         if (holds) {
@@ -256,6 +330,10 @@ static NSMutableSet<NSString *> *sg_loggedMessages;
     %orig;
 }
 - (void)reloadData {
+    if (objc_getAssociatedObject(self, &kFooterCellsKey)) {
+        objc_setAssociatedObject(self, &kFooterCellsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(self, &kFooterRefitKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     if (!objc_getAssociatedObject(self, &SGRAlbumNotesCollectionOwnerKey)) {
         %orig;
         return;
@@ -265,44 +343,55 @@ static NSMutableSet<NSString *> *sg_loggedMessages;
     SGRAlbumNotesDidChangeSnapshot((UICollectionView *)self);
 }
 - (void)insertItemsAtIndexPaths:(NSArray<NSIndexPath *> *)paths {
+    forgetFooterItems((UICollectionView *)self, paths, YES);
     if (objc_getAssociatedObject(self, &SGRAlbumNotesCollectionOwnerKey))
         SGRAlbumNotesWillChangeItems((UICollectionView *)self, paths);
     %orig;
 }
 - (void)deleteItemsAtIndexPaths:(NSArray<NSIndexPath *> *)paths {
+    forgetFooterItems((UICollectionView *)self, paths, YES);
     if (objc_getAssociatedObject(self, &SGRAlbumNotesCollectionOwnerKey))
         SGRAlbumNotesWillChangeItems((UICollectionView *)self, paths);
     %orig;
 }
 - (void)reloadItemsAtIndexPaths:(NSArray<NSIndexPath *> *)paths {
+    forgetFooterItems((UICollectionView *)self, paths, NO);
     if (objc_getAssociatedObject(self, &SGRAlbumNotesCollectionOwnerKey))
         SGRAlbumNotesWillChangeItems((UICollectionView *)self, paths);
     %orig;
 }
 - (void)moveItemAtIndexPath:(NSIndexPath *)from toIndexPath:(NSIndexPath *)to {
+    if (objc_getAssociatedObject(self, &kFooterCellsKey))
+        forgetFooterItems((UICollectionView *)self, @[from, to], YES);
     if (objc_getAssociatedObject(self, &SGRAlbumNotesCollectionOwnerKey))
         SGRAlbumNotesWillChangeItems((UICollectionView *)self, @[from, to]);
     %orig;
 }
 - (void)insertSections:(NSIndexSet *)sections {
+    forgetFooterSections((UICollectionView *)self, sections, YES);
     if (objc_getAssociatedObject(self, &SGRAlbumNotesCollectionOwnerKey))
         SGRAlbumNotesWillChangeSections((UICollectionView *)self, sections, YES);
     %orig;
 }
 - (void)deleteSections:(NSIndexSet *)sections {
+    forgetFooterSections((UICollectionView *)self, sections, YES);
     if (objc_getAssociatedObject(self, &SGRAlbumNotesCollectionOwnerKey))
         SGRAlbumNotesWillChangeSections((UICollectionView *)self, sections, YES);
     %orig;
 }
 - (void)reloadSections:(NSIndexSet *)sections {
+    forgetFooterSections((UICollectionView *)self, sections, NO);
     if (objc_getAssociatedObject(self, &SGRAlbumNotesCollectionOwnerKey))
         SGRAlbumNotesWillChangeSections((UICollectionView *)self, sections, NO);
     %orig;
 }
 - (void)moveSection:(NSInteger)from toSection:(NSInteger)to {
-    if (objc_getAssociatedObject(self, &SGRAlbumNotesCollectionOwnerKey))
-        SGRAlbumNotesWillChangeSections((UICollectionView *)self,
-            [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(MIN(from, to), MAX(from, to) - MIN(from, to) + 1)], NO);
+    BOOL notes = objc_getAssociatedObject(self, &SGRAlbumNotesCollectionOwnerKey) != nil;
+    if (notes || objc_getAssociatedObject(self, &kFooterCellsKey)) {
+        NSIndexSet *sections = [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(MIN(from, to), MAX(from, to) - MIN(from, to) + 1)];
+        forgetFooterSections((UICollectionView *)self, sections, NO);
+        if (notes) SGRAlbumNotesWillChangeSections((UICollectionView *)self, sections, NO);
+    }
     %orig;
 }
 - (void)performBatchUpdates:(void (^)(void))updates completion:(void (^)(BOOL))completion {

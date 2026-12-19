@@ -36,6 +36,11 @@ typedef void (^SGRTranslator)(NSArray<SGKaraokeLine *> *lines, NSString *track, 
 // Main-queue manual/automatic job machinery. A live answer is saved before `done`; stale answers are ignored.
 // `started` runs after the start notification, before invoking the translator. Either callback may be nil.
 BOOL SGRTranslationJobRunning(NSString *track, NSString *language);
+NSUInteger SGRBeginTranslationJob(NSString *track, NSString *language);
+void SGREndTranslationJob(NSString *track, NSString *language, NSUInteger token);
+BOOL SGRTakeTranslations(NSArray<NSString *> *translations, NSArray<SGKaraokeLine *> *lines);
+void SGRTranslateUsing(SGRAutoTranslator provider, NSArray<SGKaraokeLine *> *lines, NSString *track,
+                       NSString *language, BOOL fresh, SGRAutoTranslated progress, SGRAutoTranslated done);
 void SGRTranslateLyrics(NSArray<SGKaraokeLine *> *lines, NSString *track, NSString *language,
                         NSUInteger automaticRevision, SGRTranslator translator, dispatch_block_t started, SGRAutoTranslated done);
 void SGRForgetTranslationJob(NSString *track, NSString *language);
@@ -64,6 +69,7 @@ typedef NS_ENUM(NSInteger, SGRAutoTranslationFailure) {
     SGRAutoTranslationFailureNone, SGRAutoTranslationFailureConnection,
     SGRAutoTranslationFailureAuthentication, SGRAutoTranslationFailureBusy, SGRAutoTranslationFailureResponse
 };
+SGRAutoTranslationFailure SGRTranslationFailureOf(NSString *problem);
 @interface SGRAutoTranslationProgress : NSObject
 @property (nonatomic, readonly) SGRAutoTranslationPhase phase;
 @property (nonatomic, readonly) SGRAutoTranslator provider;

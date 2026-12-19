@@ -17,11 +17,11 @@ on:
         type: boolean
         default: false
       enable_wireguard:
-        description: "Include app-local WireGuard / proxy (inspected Spotify IPA only; off until enabled)"
+        description: "Include app-local WireGuard / proxy (automatic transport preflight; off until enabled)"
         type: boolean
         default: true
       enable_pixie:
-        description: "Include Pixie native downloads (exact Spotify 9.2.0, 9.2.2, 9.2.6 or 9.1.90 build only)"
+        description: "Include Pixie native downloads (exact profile or automatic discovery; primary 9.2.6, compatibility 9.1.90, 9.2.0, 9.2.2, 9.2.4)"
         type: boolean
         default: true
       bundle_id:
@@ -50,6 +50,94 @@ env:
   THEOS: ${{ github.workspace }}/theos
 
 jobs:
+  # Each release carries a kit its Mac compile made (release.yml). When this checkout's sources are the ones the
+  # kit was made from and the kit has the Pixie companion this Spotify needs, the IPA is assembled here on Linux,
+  # with no macOS runner to wait for; otherwise the macOS build below compiles it. A corrupt kit fails the run.
+  assemble-linux:
+    if: inputs.runner_hops == 0
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      route: ${{ steps.kit.outputs.route }}
+    steps:
+      - uses: levibostian/action-hide-sensitive-inputs@39cfbde19b3251728d2357dd0648172d1202c1ee # v1
+
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ inputs.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Download IPA
+        timeout-minutes: 10
+        env:
+          IPA_URL: ${{ inputs.ipa_url }}
+        run: python3 -B scripts/download-ipa.py
+
+      - name: Validate Spotify IPA
+        run: python3 -B scripts/validate-ipa.py ipa/spotify.ipa
+
+      - name: Find the release kit for these sources
+        id: kit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # Kits are published by the upstream repository's releases only; a fork builds from the same tags.
+          KIT_REPO: oneulddu/Retrine
+          WIREGUARD: ${{ inputs.enable_wireguard && '1' || '0' }}
+          PIXIE: ${{ inputs.enable_pixie && '1' || '0' }}
+        run: |
+          tag="v$(cat version.txt)"
+          if ! release="$(gh api "repos/$KIT_REPO/releases/tags/$tag" 2> "$RUNNER_TEMP/release.err")"; then
+            cat "$RUNNER_TEMP/release.err" >&2
+            grep -q 'HTTP 404' "$RUNNER_TEMP/release.err" || exit 1
+            release='{"assets": []}'
+          fi
+          asset="$(jq -c '[.assets[] | select(.name == "retrine-prebuilt-kit.tar.gz")][0] // empty' <<< "$release")"
+          digest="$(jq -r '.digest // empty' <<< "${asset:-null}")"
+          if [ -z "$asset" ]; then
+            echo "$tag has no prebuilt kit; the macOS runner compiles this build"
+            echo "route=mac" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          [[ "$digest" == sha256:* ]] || { echo "::error::the $tag kit has no SHA-256 digest" >&2; exit 1; }
+          gh release download "$tag" --repo "$KIT_REPO" --pattern 'retrine-prebuilt-kit.tar.gz*' --dir "$RUNNER_TEMP"
+          status=0
+          python3 -B scripts/prebuilt_kit.py verify-extract "$RUNNER_TEMP/retrine-prebuilt-kit.tar.gz" \
+            --out "$RUNNER_TEMP/kit" --expected-digest "$digest" --check-inputs || status=$?
+          if [ "$status" = 0 ]; then
+            python3 -B scripts/prebuilt_kit.py check-ipa ipa/spotify.ipa --kit "$RUNNER_TEMP/kit" \
+              --enable-pixie "$PIXIE" --enable-wireguard "$WIREGUARD" || status=$?
+          fi
+          case "$status" in
+            0) echo "route=linux" >> "$GITHUB_OUTPUT" ;;
+            3) echo "the kit does not cover these sources or this Spotify; the macOS runner compiles this build"
+               echo "route=mac" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$status" ;;
+          esac
+
+      - name: Install cyan and ldid
+        if: steps.kit.outputs.route == 'linux'
+        run: |
+          pipx install git+https://github.com/asdfzxcvbn/pyzule-rw.git
+          bash scripts/install-ldid.sh
+
+      - name: Assemble IPA
+        if: steps.kit.outputs.route == 'linux'
+        env:
+          BUNDLE_ID: ${{ inputs.bundle_id || 'app.retrine.player' }}
+          WIREGUARD: ${{ inputs.enable_wireguard && '1' || '0' }}
+          PIXIE: ${{ inputs.enable_pixie && '1' || '0' }}
+        run: |
+          if [[ "$BUNDLE_ID" == "com.spotify.client" ]]; then export BUNDLE_ID=; fi
+          make release IPA=ipa/spotify.ipa NO_PLUGINS=${{ inputs.remove_plugins && '1' || '0' }} PREBUILT="$RUNNER_TEMP/kit"
+
+      - uses: ./.github/actions/publish-ipa
+        if: steps.kit.outputs.route == 'linux'
+        with:
+          upload_method: ${{ inputs.upload_method }}
+          remove_plugins: ${{ inputs.remove_plugins }}
+
   # GitHub has no fallback for a runner label that is not acquired: the job waits in the queue (runs 13 to 16 sat
   # there 15 min and were cancelled without a runner). This job watches the build; if it is still queued
   # RUNNER_WAIT_SECONDS after it was created, it dispatches this workflow again with the same inputs on the next
@@ -63,7 +151,8 @@ jobs:
   # never built against) and macOS 14 (no Xcode 26, retired). The two take turns up to MAX_HOPS moves, then the
   # build waits where it is. 30 s: a healthy pool hands a macOS runner over in about 5 s (runs 1 to 35).
   runner-watchdog:
-    if: inputs.runner_hops < 5
+    needs: assemble-linux
+    if: ${{ !cancelled() && inputs.runner_hops < 5 && (needs.assemble-linux.result == 'skipped' || needs.assemble-linux.outputs.route == 'mac') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -166,17 +255,22 @@ jobs:
           PY
 
   build:
+    needs: assemble-linux
+    if: ${{ !cancelled() && (needs.assemble-linux.result == 'skipped' || needs.assemble-linux.outputs.route == 'mac') }}
     runs-on: ${{ inputs.runner || 'macos-latest' }}
+    timeout-minutes: 40
+    permissions:
+      contents: read
     steps:
+      - uses: levibostian/action-hide-sensitive-inputs@39cfbde19b3251728d2357dd0648172d1202c1ee # v1
+
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ inputs.sha || github.sha }}
-
-      - uses: levibostian/action-hide-sensitive-inputs@39cfbde19b3251728d2357dd0648172d1202c1ee # v1
+          persist-credentials: false
 
       - uses: ./.github/actions/setup-theos
-        with:
-          brew: aria2
+      - uses: ./.github/actions/setup-clover
 
       # Never build against an iOS SDK older than the one the code is known to build with (Xcode 26.6's): if an
       # image ever ships an older newest Xcode, this stops here and says so instead of failing on a missing API.
@@ -207,50 +301,19 @@ jobs:
         run: python3 -m pip install --break-system-packages git+https://github.com/asdfzxcvbn/pyzule-rw.git
 
       - name: Download IPA
+        timeout-minutes: 10
         env:
           IPA_URL: ${{ inputs.ipa_url }}
-        run: |
-          mkdir -p ipa
-          IPA_URL="$(python3 -B - <<'PY'
-          import os
-          from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
-          url = os.environ["IPA_URL"].strip().replace(r"\&", "&")
-          parts = urlsplit(url)
-          if parts.scheme == "https" and parts.hostname in {"dropbox.com", "www.dropbox.com", "dl.dropboxusercontent.com"}:
-              query = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True) if k != "dl"]
-              query.append(("dl", "1"))
-              url = urlunsplit(parts._replace(netloc="dl.dropboxusercontent.com", query=urlencode(query)))
-          print(url)
-          PY
-          )"
-          # Mask the normalized URL too; it can contain a private share token.
-          echo "::add-mask::$IPA_URL"
-          # Many file hosts throttle each connection and drop long transfers, so fetch in
-          # parallel ranges and resume on failure (one connection when ranges aren't served).
-          aria2c --console-log-level=error --summary-interval=0 --download-result=hide \
-            --max-connection-per-server=8 --split=8 --min-split-size=1M \
-            --max-tries=20 --retry-wait=3 --continue=true --allow-overwrite=true \
-            --dir=ipa --out=spotify.ipa "$IPA_URL" || {
-            echo "::warning::the parallel download failed, fetching on one connection"
-            rm -f ipa/spotify.ipa ipa/spotify.ipa.aria2
-            curl -fsSL --retry 10 --retry-all-errors --retry-delay 3 -C - -o ipa/spotify.ipa "$IPA_URL"
-          }
+        run: python3 -B scripts/download-ipa.py
 
       - name: Validate Spotify IPA
         id: spotify
         run: python3 -B scripts/validate-ipa.py ipa/spotify.ipa --github-output "$GITHUB_OUTPUT"
 
-      # pipeline.sh reads the flag table out of the IPA (over a minute) only when the one it finds is
-      # for another Spotify version, and rebuilds the Live Activity extension only when its inputs changed.
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-        with:
-          path: tweak/Sources/Shared/Flags/SGFlagList.m
-          key: flags-${{ steps.spotify.outputs.version }}-${{ hashFiles('scripts/extract-flags.py') }}
-
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: out/extension
-          key: extension-${{ steps.spotify.outputs.version }}-${{ hashFiles('extension/LiveActivity/**', 'extension/OpenInRetrine/**', 'extension/OpenInRetrineSafari/**', 'icons/Retrine.png', 'tweak/Sources/Shared/LiveActivity/**', 'tweak/Sources/Shared/Navigation/LinkURL.*', 'scripts/build-extension.sh') }}
+          key: extension-${{ steps.spotify.outputs.version }}-${{ hashFiles('extension/LiveActivity/**', 'extension/OpenInRetrine/**', 'extension/OpenInRetrineSafari/**', 'icons/Retrine.png', 'tweak/Sources/Shared/LiveActivity/**', 'tweak/Sources/Shared/Navigation/LinkURL.*', 'scripts/build-extension.sh', 'scripts/extension-plist.py') }}
 
       - name: Check Safari link mapping
         run: node --test harness/open-in-retrine-safari.test.js
@@ -262,7 +325,6 @@ jobs:
           BUNDLE_ID: ${{ inputs.bundle_id || 'app.retrine.player' }}
           WIREGUARD: ${{ inputs.enable_wireguard && '1' || '0' }}
           PIXIE: ${{ inputs.enable_pixie && '1' || '0' }}
-          MAKEFLAGS: -k
         run: |
           set -o pipefail
           # The pipeline keeps Spotify's ID when it is given none.
@@ -293,52 +355,10 @@ jobs:
           PY
           exit "$status"
 
-      - name: Verify app extensions removed
-        if: inputs.remove_plugins
-        run: |
-          python3 -B - <<'PY'
-          from pathlib import Path
-          import zipfile
-          for ipa in Path("out").glob("*.ipa"):
-              with zipfile.ZipFile(ipa) as archive:
-                  if any(part == "PlugIns" or part.endswith(".appex")
-                         for name in archive.namelist() for part in name.split("/")):
-                      raise SystemExit(f"{ipa} still contains an app extension")
-              print(f"{ipa}: no app extensions")
-          PY
-
       - run: ccache --show-stats
+        if: env.CCACHE_DIR != ''
 
-      # The artifact service is sometimes out of reach for a moment (run 35: "Failed to CreateArtifact: Unable to
-      # make request: ENOTFOUND" after a good build), so a failed upload is tried once more instead of losing the IPA.
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        id: upload
-        if: inputs.upload_method != 'filebin'
-        continue-on-error: true
+      - uses: ./.github/actions/publish-ipa
         with:
-          name: retrine.ipa
-          path: out/*.ipa
-          if-no-files-found: error
-
-      - name: Wait before uploading again
-        if: steps.upload.outcome == 'failure'
-        run: sleep 30
-
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
-        if: steps.upload.outcome == 'failure'
-        with:
-          name: retrine.ipa
-          path: out/*.ipa
-          if-no-files-found: error
-          overwrite: true
-
-      - name: Upload to filebin.net
-        if: inputs.upload_method != 'artifacts'
-        run: |
-          BIN="retrine-${{ github.run_id }}"
-          echo "### filebin.net download" >> "$GITHUB_STEP_SUMMARY"
-          for f in out/*.ipa; do
-            curl -fsS -X POST -H "Content-Type: application/octet-stream" --data-binary "@$f" "https://filebin.net/$BIN/$(basename "$f")" >/dev/null
-            echo "- https://filebin.net/$BIN/$(basename "$f")" >> "$GITHUB_STEP_SUMMARY"
-          done
-          echo "- _filebin deletes bins after a few days of inactivity, download promptly._" >> "$GITHUB_STEP_SUMMARY"
+          upload_method: ${{ inputs.upload_method }}
+          remove_plugins: ${{ inputs.remove_plugins }}

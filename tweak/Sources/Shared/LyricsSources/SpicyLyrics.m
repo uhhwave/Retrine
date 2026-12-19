@@ -17,6 +17,7 @@
 #import "Settings/SGModPage.h"
 #import "Settings/SGPageStyle.h"
 #import "LyricsSources.h"
+#import "LyricsCache.h"
 
 static NSString *const kAPI = @"https://api.spicylyrics.org/v1/lyrics/";
 static NSString *const kDashboard = @"https://developers.spicylyrics.org/dashboard";
@@ -307,9 +308,14 @@ SGLyricsResult *SGSpicyLyricsResult(id root) {
 
 // Main queue only, as the walk asks and the reply calls back there.
 static NSMutableDictionary<NSString *, id> *sg_answers;   // a result, or NSNull for "none"
+static SGLyricsRecency sg_answerOrder = {.limit = kKeptTracks, .ttl = SGLyricsMemoSeconds};
 static NSTimeInterval sg_waitUntil;   // a rate limit's end, by the system's uptime
 static NSString *sg_refused;          // the error code of the last 401 or 403, "" when it gave none
 static NSTimeInterval sg_refusedUntil;
+
+void SGSpicyLyricsResetCooldown(void) {
+    sg_waitUntil = 0;
+}
 
 static NSTimeInterval uptime(void) {
     return NSProcessInfo.processInfo.systemUptime;
@@ -374,14 +380,13 @@ static NSString *errorCodeIn(id root) {
 
 static void keepAnswer(NSString *trackID, id answer) {
     if (!sg_answers) sg_answers = [NSMutableDictionary dictionary];
-    if (sg_answers.count >= kKeptTracks) [sg_answers removeAllObjects];
-    sg_answers[trackID] = answer;
+    SGLyricsCachePut(sg_answers, &sg_answerOrder, trackID, answer);
 }
 
 // The ask with the key passed in, which harness/spicy-lyrics/ drives without a Keychain.
 static BOOL deliverCached(SGLyricsQuery *query, void (^done)(SGLyricsResult *)) {
     NSString *trackID = query.trackID;
-    id kept = trackID ? sg_answers[trackID] : nil;
+    id kept = trackID ? SGLyricsCacheGet(sg_answers, &sg_answerOrder, trackID) : nil;
     if (!kept) return NO;
     if (kept == NSNull.null) query.requestContext.definiteMiss = YES;
     done(kept == NSNull.null ? nil : kept);
@@ -473,8 +478,8 @@ NSString *SGSpicyLyricsKeyProblem(NSString *key) {
 // What was learned under the old key goes before the Keychain is asked, so it is gone even when the Keychain refuses.
 static void dropKeyState(void) {
     sg_keyGeneration++;
-    [sg_answers removeAllObjects];
-    sg_waitUntil = 0;
+    SGLyricsCacheClear(sg_answers, &sg_answerOrder);
+    SGSpicyLyricsResetCooldown();
     sg_refused = nil;
     sg_refusedUntil = 0;
 }

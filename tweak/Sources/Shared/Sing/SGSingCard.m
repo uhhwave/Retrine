@@ -175,7 +175,6 @@ static CGFloat height(float rms) {
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
     _card = [UIView new];
-    _card.backgroundColor = SGCardBackground();
     _card.layer.cornerRadius = 26;
     _card.layer.cornerCurve = kCACornerCurveContinuous;
     _card.clipsToBounds = YES;
@@ -183,10 +182,8 @@ static CGFloat height(float rms) {
 
     _title = [SGMarqueeLabel new];
     _title.font = [UIFontMetrics.defaultMetrics scaledFontForFont:[UIFont systemFontOfSize:20 weight:UIFontWeightSemibold] maximumPointSize:26];
-    _title.textColor = UIColor.whiteColor;
     _artist = [SGMarqueeLabel new];
     _artist.font = [UIFontMetrics.defaultMetrics scaledFontForFont:[UIFont systemFontOfSize:15] maximumPointSize:20];
-    _artist.textColor = SGGrey();
     _state = [UILabel new];
     _state.font = [UIFontMetrics.defaultMetrics scaledFontForFont:[UIFont systemFontOfSize:13 weight:UIFontWeightMedium] maximumPointSize:18];
     // The song element reads them out.
@@ -200,9 +197,7 @@ static CGFloat height(float rms) {
     _graph.accessibilityElementsHidden = YES;
     _graph.layer.masksToBounds = YES;
     _rest = [CAShapeLayer layer];
-    _rest.strokeColor = [UIColor colorWithWhite:1 alpha:0.38].CGColor;
     _vocals = [CAShapeLayer layer];
-    _vocals.strokeColor = SGGreen().CGColor;
     _vocals.lineWidth = 2.5;
     _rest.lineWidth = 1.5;
     for (CAShapeLayer *line in @[_rest, _vocals]) {
@@ -243,12 +238,23 @@ static CGFloat height(float rms) {
     [_card addGestureRecognizer:tap];
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserver:self selector:@selector(changed) name:SGSingChangedNotification object:nil];
+    [center addObserver:self selector:@selector(colorsChanged:) name:SGPageThemeDidChange object:nil];
+    [self colorsChanged:nil];
     [center addObserver:self selector:@selector(levelSettingChanged) name:NSUserDefaultsDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(activity:) name:UIApplicationWillResignActiveNotification object:nil];
     [center addObserver:self selector:@selector(activity:) name:UIApplicationDidBecomeActiveNotification object:nil];
     SGAddPlayerStateObserver(self);
     [self refresh];
     return self;
+}
+
+- (void)colorsChanged:(NSNotification *)note {
+    _card.backgroundColor = SGCardBackground();
+    _title.textColor = SGPagePrimary();
+    _artist.textColor = SGGrey();
+    _rest.strokeColor = [SGPagePrimary() colorWithAlphaComponent:0.38].CGColor;
+    _vocals.strokeColor = SGGreen().CGColor;
+    if (note) [self refresh];
 }
 
 - (CGSize)sizeThatFits:(CGSize)size {
@@ -415,10 +421,10 @@ static CGFloat height(float rms) {
     _state.textColor = state == SGSingStateSinging ? SGGreen() : state == SGSingStateFailed || state == SGSingStateHot ? UIColor.systemOrangeColor : SGGrey();
 
     BOOL playing = player && !player.isPaused;
-    UIImage *glyph = [UIImage systemImageNamed:playing ? @"pause.fill" : @"play.fill"
-                             withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightBold]];
     if (![_play imageForState:UIControlStateNormal] || _play.tag != playing) {
         _play.tag = playing;
+        UIImage *glyph = [UIImage systemImageNamed:playing ? @"pause.fill" : @"play.fill"
+                                 withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:19 weight:UIImageSymbolWeightBold]];
         [_play setImage:glyph forState:UIControlStateNormal];
     }
     _play.enabled = player != nil;

@@ -12,6 +12,7 @@ static NSMutableDictionary<NSString *, NSDictionary *> *sg_extras;         // by
 static NSMutableDictionary<NSString *, NSString *> *sg_titles;             // by owner
 static NSMutableDictionary<NSString *, NSDictionary *> *sg_cleared;        // deferred strip by owner
 static NSMutableDictionary<NSString *, NSString *> *sg_clearedTitles;      // outgoing title by owner
+static NSMutableDictionary<NSString *, void (^)(void)> *sg_clearedRetires; // called when deferred extras strip or supersede
 static double sg_elapsed, sg_rate;
 static CFAbsoluteTime sg_clockAt;
 NSNotificationName const SGNowPlayingInfoDidChangeNotification = @"spotifyglass.nowPlayingInfoDidChange";
@@ -31,6 +32,7 @@ static void ensureInit(void) {
         sg_titles = [NSMutableDictionary dictionary];
         sg_cleared = [NSMutableDictionary dictionary];
         sg_clearedTitles = [NSMutableDictionary dictionary];
+        sg_clearedRetires = [NSMutableDictionary dictionary];
     });
 }
 
@@ -78,7 +80,7 @@ static BOOL trackIsExplicit(SPTPlayerTrack *track) {
 
 // `stale` are an owner's old keys: the info the getter gives back can still carry them, and the hook puts
 // back only the extras that are current.
-static void resend(NSArray *stale, NSDictionary *overrides) {
+void SGNowPlayingResend(NSArray *stale, NSDictionary *overrides) {
     MPNowPlayingInfoCenter *center = MPNowPlayingInfoCenter.defaultCenter;
     NSMutableDictionary *info = [center.nowPlayingInfo mutableCopy];
     if (!info) return;
@@ -113,6 +115,7 @@ void SGNowPlayingSetExtras(NSString *owner, NSDictionary *extras, NSString *titl
     ensureInit();
     NSDictionary *old, *cleared;
     NSString *clearedTitle;
+    void (^retired)(void) = nil;
     BOOL clearDeferred = NO;
     @synchronized (sg_lock) {
         old = sg_extras[owner];
@@ -124,6 +127,8 @@ void SGNowPlayingSetExtras(NSString *owner, NSDictionary *extras, NSString *titl
         if (clearDeferred) {
             sg_cleared[owner] = nil;
             sg_clearedTitles[owner] = nil;
+            retired = sg_clearedRetires[owner];
+            sg_clearedRetires[owner] = nil;
         }
     }
     NSDictionary *info = MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo;
@@ -132,8 +137,9 @@ void SGNowPlayingSetExtras(NSString *owner, NSDictionary *extras, NSString *titl
             NSMutableArray *stale = [NSMutableArray array];
             if (old.count) [stale addObjectsFromArray:old.allKeys];
             if (clearDeferred && cleared.count) [stale addObjectsFromArray:cleared.allKeys];
-            resend(stale, nil);
+            SGNowPlayingResend(stale, nil);
         }
+        if (retired) retired();
         return;
     }
     // Cleared, they are taken off if they are still on: the next track can have the same title, and then
@@ -142,12 +148,14 @@ void SGNowPlayingSetExtras(NSString *owner, NSDictionary *extras, NSString *titl
     NSMutableArray *stale = [NSMutableArray array];
     if (infoCarriesAny(info, old)) [stale addObjectsFromArray:old.allKeys];
     if (clearDeferred && infoCarriesAny(info, cleared)) [stale addObjectsFromArray:cleared.allKeys];
-    if (stale.count) resend(stale, nil);
+    if (stale.count) SGNowPlayingResend(stale, nil);
+    if (retired) retired();
 }
 
-void SGNowPlayingClearExtrasForTrack(NSString *owner, NSString *nextTitle) {
+void SGNowPlayingClearExtrasForTrackWithRetire(NSString *owner, NSString *nextTitle, void (^retire)(void)) {
     ensureInit();
     NSDictionary *old;
+    BOOL deferred = NO;
     @synchronized (sg_lock) {
         old = sg_extras[owner];
         NSString *oldTitle = sg_titles[owner];
@@ -156,18 +164,30 @@ void SGNowPlayingClearExtrasForTrack(NSString *owner, NSString *nextTitle) {
         if (old.count && oldTitle && !sg_cleared[owner]) {
             sg_cleared[owner] = old;
             sg_clearedTitles[owner] = oldTitle;
+            if (retire) sg_clearedRetires[owner] = [retire copy];
+            deferred = YES;
         }
     }
+    if (!deferred && retire) retire();
     if (!old.count) return;
     NSDictionary *info = MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo;
-    if (!nextTitle || ![info[MPMediaItemPropertyTitle] isEqual:nextTitle] || !infoCarriesAny(info, old)) return;
+    if (!nextTitle || ![info[MPMediaItemPropertyTitle] isEqual:nextTitle]) return;
+    BOOL carries = infoCarriesAny(info, old);
+    void (^retired)(void) = nil;
     @synchronized (sg_lock) {
         if (sg_cleared[owner] == old) {
             sg_cleared[owner] = nil;
             sg_clearedTitles[owner] = nil;
+            retired = sg_clearedRetires[owner];
+            sg_clearedRetires[owner] = nil;
         }
     }
-    resend(old.allKeys, nil);
+    if (carries) SGNowPlayingResend(old.allKeys, nil);
+    if (retired) retired();
+}
+
+void SGNowPlayingClearExtrasForTrack(NSString *owner, NSString *nextTitle) {
+    SGNowPlayingClearExtrasForTrackWithRetire(owner, nextTitle, nil);
 }
 
 void SGNowPlayingSetHideExplicit(BOOL hide) {
@@ -178,13 +198,13 @@ void SGNowPlayingSetHideExplicit(BOOL hide) {
         NSDictionary *info = MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo;
         if (!info) return;
         if (current) {
-            if (info[MPMediaItemPropertyIsExplicit]) resend(@[MPMediaItemPropertyIsExplicit], nil);
+            if (info[MPMediaItemPropertyIsExplicit]) SGNowPlayingResend(@[MPMediaItemPropertyIsExplicit], nil);
             return;
         }
         if ([info[MPMediaItemPropertyIsExplicit] boolValue]) return;
         SPTPlayerState *state = SGPlayerState();
         if (![state.track.trackTitle isEqual:info[MPMediaItemPropertyTitle]]) return;
-        if (trackIsExplicit(state.track)) resend(@[], @{MPMediaItemPropertyIsExplicit: @YES});
+        if (trackIsExplicit(state.track)) SGNowPlayingResend(@[], @{MPMediaItemPropertyIsExplicit: @YES});
     };
     if (NSThread.isMainThread) apply();
     else dispatch_async(dispatch_get_main_queue(), apply);
@@ -195,6 +215,7 @@ void SGNowPlayingSetHideExplicit(BOOL hide) {
     ensureInit();
     NSMutableDictionary *added = nil;
     NSMutableArray *removed = nil;
+    NSMutableArray<void (^)(void)> *retired = nil;
     BOOL hideExplicit = atomic_load(&sg_hideExplicit);
     if (info) {
         id title = info[MPMediaItemPropertyTitle];
@@ -218,10 +239,26 @@ void SGNowPlayingSetHideExplicit(BOOL hide) {
                     }
                     sg_cleared[owner] = nil;
                     sg_clearedTitles[owner] = nil;
+                    void (^cb)(void) = sg_clearedRetires[owner];
+                    sg_clearedRetires[owner] = nil;
+                    if (cb) {
+                        if (!retired) retired = [NSMutableArray array];
+                        [retired addObject:cb];
+                    }
                 }
             }
             for (NSString *owner in sg_extras) {
-                if (![title isEqual:sg_titles[owner]]) continue;
+                if (![title isEqual:sg_titles[owner]]) {
+                    // Spotify can copy the outgoing dictionary before the new player report.
+                    if (![owner isEqual:@"motion"]) continue;
+                    NSDictionary *stale = sg_extras[owner];
+                    for (id key in stale) {
+                        if (info[key] != stale[key]) continue;
+                        if (!removed) removed = [NSMutableArray array];
+                        [removed addObject:key];
+                    }
+                    continue;
+                }
                 if (!added) added = [NSMutableDictionary dictionary];
                 [added addEntriesFromDictionary:sg_extras[owner]];
             }
@@ -233,6 +270,7 @@ void SGNowPlayingSetHideExplicit(BOOL hide) {
     }
     if (!added && !removed) {
         %orig;
+        for (void (^cb)(void) in retired) cb();
         infoChanged();
         return;
     }
@@ -240,6 +278,7 @@ void SGNowPlayingSetHideExplicit(BOOL hide) {
     if (removed) [withExtras removeObjectsForKeys:removed];
     if (added) [withExtras addEntriesFromDictionary:added];
     %orig(withExtras);
+    for (void (^cb)(void) in retired) cb();
     infoChanged();
 }
 %end

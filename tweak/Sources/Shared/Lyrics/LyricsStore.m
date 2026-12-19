@@ -100,7 +100,7 @@ NSDictionary *SGLyricsStoreEncode(NSArray<SGKaraokeLine *> *lines, NSString *cre
         if (!record) return nil;
         [encoded addObject:record];
     }
-    NSMutableDictionary *record = [@{@"v": @1, @"lines": encoded} mutableCopy];
+    NSMutableDictionary *record = [@{@"v": @1, @"lines": encoded, @"policy": SGLyricsCachePolicy} mutableCopy];
     if (credit) record[@"credit"] = credit;
     return record;
 }
@@ -415,8 +415,10 @@ static BOOL sameRecord(SGLyricsDiskRecord *record, NSURL *url) {
         && old.st_birthtimespec.tv_nsec == current.st_birthtimespec.tv_nsec;
 }
 
+typedef NS_ENUM(NSInteger, SGSheetWrite) { SGPlaybackWrite, SGAutomaticFill, SGAutomaticRefresh };
 static void save(NSString *track, NSArray<SGKaraokeLine *> *lines, NSString *credit, NSArray *creditLinks,
-                 BOOL required, SGLyricsResult *origin, SGLyricsLease *lease, BOOL pixie, BOOL (^currentSelection)(void), void (^done)(SGBulkWrite)) {
+                 BOOL required, SGLyricsResult *origin, SGLyricsLease *lease, SGSheetWrite mode, BOOL (^currentSelection)(void), void (^done)(SGBulkWrite)) {
+    BOOL pixie = mode != SGPlaybackWrite;
     // The keeper calls on main, where the provider credit registry lives. Snapshot before
     // generated translations/pronunciation can be attached; serialization and I/O stay off main.
     NSMutableDictionary *record = [SGLyricsStoreEncode(lines, credit) mutableCopy];
@@ -425,6 +427,7 @@ static void save(NSString *track, NSArray<SGKaraokeLine *> *lines, NSString *cre
     if (origin.selection && origin.fetchedAt) {
         record[@"selection"] = origin.selection;
         record[@"fetchedAt"] = origin.fetchedAt;
+        if (origin.cachePolicy) record[@"policy"] = origin.cachePolicy;
     }
     if (origin.sourceChoice) record[@"sourceChoice"] = origin.sourceChoice;
     if (origin.recordID) record[@"recordID"] = origin.recordID;
@@ -450,9 +453,12 @@ static void save(NSString *track, NSArray<SGKaraokeLine *> *lines, NSString *cre
         __block NSArray *victims;
         BOOL (^admit)(void) = ^BOOL {
             if (!inventory()) return NO;
-            NSDictionary *old = sg_files[url.lastPathComponent];
+            NSMutableDictionary *old = sg_files[url.lastPathComponent];
             replacing = old != nil;
-            if (replacing && pixie) { outcome = SGBulkAlreadyPresent; return NO; }
+            if (replacing && pixie && (mode != SGAutomaticRefresh || !isAutomaticEntry(old))) {
+                outcome = SGBulkAlreadyPresent;
+                return NO;
+            }
             bytes = sg_bytes - [old[@"size"] unsignedLongLongValue] + data.length;
             victims = nil;
             if (sg_files.count + !replacing > sg_countCap || bytes > sg_byteCap) {
@@ -550,11 +556,12 @@ void SGLyricsStoreSaveAnswer(NSString *track, NSArray<SGKaraokeLine *> *lines, N
     void (^done)(SGBulkWrite) = nil;
     if (published) done = ^(SGBulkWrite result) { published(result == SGBulkWritten); };
     save(track, lines, credit, origin ? origin.creditLinks : SGLyricsCreditLinks(credit),
-         origin ? origin.creditRequired : SGLyricsCreditRequired(credit), origin, lease, NO, currentSelection, done);
+         origin ? origin.creditRequired : SGLyricsCreditRequired(credit), origin, lease, SGPlaybackWrite, currentSelection, done);
 }
 
-void SGLyricsStoreAddAutomatic(NSString *track, SGLyricsResult *result, SGLyricsLease *lease, void (^done)(SGBulkWrite)) {
-    save(track, result.karaokeLines, result.provider, result.creditLinks, result.creditRequired, nil, lease, YES, nil, done);
+void SGLyricsStoreSaveAutomatic(NSString *track, SGLyricsResult *result, SGLyricsLease *lease, BOOL refresh, void (^done)(SGBulkWrite)) {
+    save(track, result.karaokeLines, result.provider, result.creditLinks, result.creditRequired, nil, lease,
+         refresh ? SGAutomaticRefresh : SGAutomaticFill, nil, done);
 }
 
 static NSUInteger minimumAutomaticSheetBytes(void) {
@@ -658,6 +665,7 @@ void SGLyricsStoreLoad(NSString *track, void (^done)(NSArray<SGKaraokeLine *> *,
                 if (valid) {
                     metadata.selection = tuple;
                     metadata.fetchedAt = record[@"fetchedAt"];
+                    if (record[@"policy"]) metadata.cachePolicy = optionalText(record[@"policy"]) ?: @"";
                 }
             }
         }

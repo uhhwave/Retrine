@@ -6,12 +6,17 @@
 #import <objc/runtime.h>
 #import "Core/SGCore.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Player/DJQueue.h"
 #import "Shared/Player/SleepTimer.h"
 #import "Redesigned/Player/PlayerMix.h"
 #import "Redesigned/Player/PlayerQueue.h"
 #import "Redesigned/Player/Player.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "../harness-fail.h"
+
+NSNotificationName const SGDJQueueDidChangeNotification = @"fixture.djQueue";
+SGDJPlayableSnapshot *SGDJQueuePlayableSnapshot(void) { return nil; }
+BOOL SGDJQueueSelectOccurrence(SGDJPlayableSnapshot *snapshot, NSUInteger index) { return NO; }
 
 @implementation SPTPlayerTrack
 @end
@@ -132,6 +137,8 @@ SGTransitionFacts *SGAutoMixCurrentTransition(void) { return nil; }
 BOOL SGAutoMixAccountAllows(void) { return YES; }
 void SGAutoMixApply(BOOL on) {}
 SGSleepTimerMode SGSleepTimerCurrentMode(void) { return SGSleepTimerOff; }
+NSUInteger SGSleepTimerRevision(void) { return 0; }
+void SGSleepTimerAdd(NSTimeInterval seconds) {}
 NSDate *SGSleepTimerEnd(void) { return nil; }
 void SGSetSleepTimer(SGSleepTimerMode mode, NSTimeInterval seconds) {}
 BOOL SGRMixShowsQueue(void) { return NO; }
@@ -482,6 +489,7 @@ static void run(void) {
 @interface QueueApp : UIResponder <UIApplicationDelegate>
 @end
 @implementation QueueApp
+- (UIWindow *)window { return window; }
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 402, 600)];
     window.rootViewController = [UIViewController new];

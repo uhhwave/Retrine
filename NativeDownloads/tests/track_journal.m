@@ -72,11 +72,10 @@ int main(void) {
                            @"offline_playback":@{@"allowed":@NO,@"at":@90}}};
         NSString *summary=SAPJournalSummaryForReport(report);
         assert([summary containsString:@"마지막 오프라인 코어 응답:"]);
-        assert([summary containsString:@"마지막 Spotify 오프라인 재생 응답:"]);
-        assert([summary containsString:@"서버 출처 미확인"]);
-        assert([summary containsString:@"로컬 할당량 변경이 승인을 보장하지는 않습니다."]);
+        assert([summary containsString:@"마지막 Spotify 오프라인 재생 응답: 허용 안 됨"]);
+        assert([summary containsString:@"서버에서 온 응답인지는 확인되지 않았습니다."]);
+        assert([summary containsString:@"로컬 한도 변경만으로 권한을 확인할 수는 없습니다."]);
         assert([summary containsString:@"DEVICE_LIMIT_REACHED (7028)"]);
-        assert([summary containsString:@"NOT ALLOWED"]);
         assert([report[@"snapshots"][@"core_status"][@"code"]isEqual:@7028]);
         puts("PASS: production journal warnings use Korean and preserve technical error/status codes");
         return 0;

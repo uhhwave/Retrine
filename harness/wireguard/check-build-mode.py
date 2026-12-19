@@ -20,7 +20,7 @@ if args.mode == "enabled":
     if "libsgwg.dylib" in loads or "__noptrbss" in sections:
         raise SystemExit("Enabled tweak would load the Go runtime at launch")
     engine = binary.parents[3] / "WireGuard/build/libsgwg.dylib"
-    if "_SGWGEngineV2" not in subprocess.check_output(["nm", "-gU", engine], text=True).split():
+    if "_SGWGEngineV3" not in subprocess.check_output(["nm", "-gU", engine], text=True).split():
         raise SystemExit("WireGuard companion lacks the runtime bridge")
 elif any("SGWG" in symbol for symbol in symbols):
     raise SystemExit("Default tweak still contains WireGuard symbols after the enabled build")

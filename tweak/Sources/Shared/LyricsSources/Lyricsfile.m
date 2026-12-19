@@ -310,7 +310,7 @@ static const NSInteger kTailMs = 1000;
 
 // A word timed line. A segment the spec writes without the space after it ("wan", "ted ") goes on
 // into the next one, and one written with a space in front starts a word of its own.
-static SGKaraokeLine *wordLine(NSArray *rawWords, NSInteger start, NSInteger end) {
+static SGKaraokeLine *wordLine(NSArray *rawWords, NSInteger start, NSInteger end, NSString *text) {
     NSInteger lineEnd = end;
     if (lineEnd < 0) {
         NSDictionary *last = rawWords.lastObject;
@@ -333,6 +333,7 @@ static SGKaraokeLine *wordLine(NSArray *rawWords, NSInteger start, NSInteger end
         piece.spaceAfter = said.length && [space characterIsMember:[said characterAtIndex:said.length - 1]];
         [pieces addObject:piece];
     }
+    SGKaraokeRestoreSpaces(pieces, text);
     return SGKaraokePieceLine(pieces, start, lineEnd);
 }
 
@@ -357,7 +358,7 @@ NSArray<SGKaraokeLine *> *SGLyricsfileLines(NSString *yaml) {
         for (NSDictionary *word in words) if (![word isKindOfClass:NSDictionary.class]) return nil;
         SGKaraokeLine *line;
         if (words.count) {
-            line = wordLine(words, start, end);
+            line = wordLine(words, start, end, text);
             if (!line) return nil;
             anyWords = YES;
         } else {

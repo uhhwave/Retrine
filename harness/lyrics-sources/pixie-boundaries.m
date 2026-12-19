@@ -38,7 +38,14 @@ void (^fixtureTakeLibrary(void))(NSArray *,NSString *) {
 void fixtureAnswerLibrary(NSArray *ids,NSString *error) {
     fixtureTakeLibrary()(ids,error);
 }
+static NSMutableDictionary *rows;
+void fixtureProjection(NSString *track,NSString *text) {
+    if (!rows) rows = NSMutableDictionary.dictionary;
+    rows[track] = @[text];
+}
+static BOOL patched(void) { return YES; }
 static void *lookup(void *handle,const char *name) {
+    if(rows && !strcmp(name,"SAPOfflineLyricsPatched"))return (void *)patched;
     if(!installed)return NULL;
     if(!strcmp(name,"SAPNativeDownloadCompletionSetActive"))return (void *)listen;
     if(!strcmp(name,"SAPFetchDownloadedTrackURIs"))return (void *)libraryRead;
@@ -50,14 +57,14 @@ static void *lookup(void *handle,const char *name) {
 #define SGLyricsIsSpotifyTrackID validateTrack
 static BOOL policyBlocked;
 static NSUInteger blockedChecks;
-void fixtureBlockPolicy(void) { policyBlocked=YES; HarnessStartClock(); }
+void fixtureBlockPolicy(BOOL freezeClock) { policyBlocked=YES; if (freezeClock) HarnessStartClock(); }
 NSUInteger fixtureAdvanceBlocked(void) {
     HarnessAdvanceClock(15*NSEC_PER_SEC);
     return blockedChecks;
 }
 void fixtureAllowPolicy(void) {
     policyBlocked=NO;
-    HarnessStopClock();
+    if (harnessTimers) HarnessStopClock();
     [NSNotificationCenter.defaultCenter postNotificationName:SGOptionalWorkPathChanged object:nil];
 }
 static BOOL policy(void) { if (policyBlocked) blockedChecks++; return !policyBlocked; }
@@ -70,3 +77,34 @@ static BOOL playbackActive(void) { playbackChecks++; return SGLyricsPlaybackRequ
 #define dispatch_after HarnessAfter
 #define dlsym lookup
 #import "Shared/Lyrics/PixieLyricsQueue.m"
+#import "Shared/Pixie/OfflineLyrics.x"
+
+void fixtureResumePathAndDrain(dispatch_block_t done) {
+    fixtureAllowPolicy();
+    HarnessStartClock();
+    dispatch_async(dispatch_get_main_queue(), ^{
+        HarnessAdvanceClock(0);
+        HarnessStopClock();
+        SGLyricsStoreInventory(@[], ^(NSSet *files, unsigned long long room) { done(); });
+    });
+}
+
+@implementation SGOfflineLyricsStore
++ (void)save:(NSString *)track texts:(NSArray *)texts starts:(NSArray *)starts synced:(BOOL)synced
+    provider:(NSString *)provider done:(void (^)(NSString *,SGProjectionRollback))done {
+    NSArray *previous = rows[track];
+    rows[track] = texts;
+    done(nil,^(void (^completion)(NSString *)) {
+        if ([rows[track] isEqual:texts]) rows[track] = previous;
+        completion(nil);
+    });
+}
++ (void)remove:(NSArray *)tracks done:(void (^)(NSString *))done {
+    if (tracks) [rows removeObjectsForKeys:tracks]; else [rows removeAllObjects];
+    done(nil);
+}
++ (void)lines:(NSString *)track done:(void (^)(NSArray<NSString *> *,NSArray<NSNumber *> *,BOOL,NSString *))done {
+    done(rows[track],@[],NO,@"Pixie");
+}
++ (void)statistics:(void (^)(NSArray<NSString *> *,int64_t))done { done(rows.allKeys,0); }
+@end

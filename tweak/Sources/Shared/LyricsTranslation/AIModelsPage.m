@@ -19,7 +19,7 @@ static const NSUInteger kSearchFrom = 8;
 
 @implementation SGAIModelPage {
     SGLyricsAI _service;
-    NSArray<NSDictionary<NSString *, NSString *> *> *_models, *_shown;
+    NSArray<NSDictionary<NSString *, id> *> *_models, *_shown;
     NSString *_problem;
     SGModelListState _state;
     SGLyricsAIModelLoad *_task;
@@ -78,7 +78,7 @@ enum { kManualSection, kListSection };
     _state = SGModelListLoading;
     [self.tableView reloadData];
     __weak SGAIModelPage *weakSelf = self;
-    SGLyricsAIModelLoad *task = SGLyricsAIFetchModels(_service, fresh, ^(NSArray<NSDictionary<NSString *, NSString *> *> *models, NSString *error) {
+    SGLyricsAIModelLoad *task = SGLyricsAIFetchModels(_service, fresh, ^(NSArray<NSDictionary<NSString *, id> *> *models, NSString *error) {
         SGAIModelPage *me = weakSelf;
         if (!me || asked != me->_asked) return;
         me->_task = nil;
@@ -95,7 +95,7 @@ enum { kManualSection, kListSection };
 - (void)filter {
     NSString *query = [_search.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if (!query.length) _shown = _models;
-    else _shown = [_models objectsAtIndexes:[_models indexesOfObjectsPassingTest:^BOOL(NSDictionary<NSString *, NSString *> *model, NSUInteger index, BOOL *stop) {
+    else _shown = [_models objectsAtIndexes:[_models indexesOfObjectsPassingTest:^BOOL(NSDictionary *model, NSUInteger index, BOOL *stop) {
         return [model[@"id"] localizedCaseInsensitiveContainsString:query] || [model[@"name"] localizedCaseInsensitiveContainsString:query];
     }]];
     // Set only when it changes: setting it again takes the keyboard from the field being typed in.
@@ -182,8 +182,31 @@ enum { kManualSection, kListSection };
                                        : SGL(@"settings.translation.models.empty", @"The service lists no models"), nil, SGGrey(), nil);
         return cell;
     }
-    NSDictionary<NSString *, NSString *> *model = _shown[(NSUInteger)path.row];
-    SGFillCell(cell, model[@"name"] ?: model[@"id"], model[@"name"] ? model[@"id"] : nil, nil, nil);
+    NSDictionary *model = _shown[(NSUInteger)path.row];
+    NSString *hint, *symbol;
+    switch (SGLyricsModelFit(model)) {
+        case SGModelText:
+            hint = SGL(@"settings.translation.models.text", @"Suitable for translation");
+            symbol = @"text.bubble";
+            break;
+        case SGModelReasoning:
+            hint = SGL(@"settings.translation.models.reasoning", @"Reasoning may slow translation");
+            symbol = @"hourglass";
+            break;
+        case SGModelUnsuitable:
+            hint = SGL(@"settings.translation.models.unsuitable", @"Not ideal for text translation");
+            symbol = @"exclamationmark.triangle";
+            break;
+        case SGModelUnknown:
+            hint = SGL(@"settings.translation.models.unknown", @"Text support unknown");
+            symbol = @"questionmark.circle";
+            break;
+    }
+    NSString *subtitle = model[@"name"] ? [@[hint, model[@"id"]] componentsJoinedByString:@"\n"] : hint;
+    SGFillCell(cell, model[@"name"] ?: model[@"id"], subtitle, nil, symbol);
+    UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
+    content.secondaryTextProperties.numberOfLines = 0;
+    cell.contentConfiguration = content;
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     cell.accessibilityTraits = UIAccessibilityTraitButton;
     if ([model[@"id"] isEqualToString:current]) {

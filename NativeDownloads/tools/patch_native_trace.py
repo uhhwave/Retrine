@@ -6,10 +6,8 @@ Nothing is patched at runtime. The helper does no tracing while diagnostics
 are off, and the original callbacks retain their arguments and ownership.
 """
 import struct
-import subprocess
-import tempfile
 from functools import cache
-from pathlib import Path
+import assembled_template
 from patch_native_restrictions import layout,branch,UUID
 from patch_key_request_mode import DLSYM_STUB,_verify_dlsym_binding
 from pixie_target import V9190
@@ -61,23 +59,7 @@ Ldone:
 Lname:
  .asciz "SAPTraceNativeBoundary"
 '''
-    with tempfile.TemporaryDirectory(prefix='pixie-native-trace-') as tmp:
-        source=Path(tmp)/'boundary.S';obj=Path(tmp)/'boundary.o';source.write_text(asm)
-        sdk=subprocess.check_output(['xcrun','--sdk','iphoneos','--show-sdk-path'],text=True).strip()
-        subprocess.run(['xcrun','clang','-c','-arch','arm64','-target','arm64-apple-ios15.0','-isysroot',sdk,str(source),'-o',str(obj)],check=True)
-        raw=obj.read_bytes()
-    cursor=32
-    for _ in range(struct.unpack_from('<I',raw,16)[0]):
-        cmd,size=struct.unpack_from('<II',raw,cursor)
-        if cmd==0x19:
-            for n in range(struct.unpack_from('<I',raw,cursor+64)[0]):
-                s=cursor+72+n*80
-                if raw[s:s+16].split(b'\0')[0]!=b'__text':continue
-                length=struct.unpack_from('<Q',raw,s+40)[0];offset=struct.unpack_from('<I',raw,s+48)[0]
-                if struct.unpack_from('<I',raw,s+60)[0]:raise ValueError('Unresolved trace relocation')
-                return raw[offset:offset+length]
-        cursor+=size
-    raise ValueError('Trace template missing')
+    return assembled_template.text(f'trace-{kind}',asm)
 
 def trampoline(point, profile=V9190):
     name,address,cave,expected,kind=point;out=bytearray(template(kind));symbol=out.index(SYMBOL)

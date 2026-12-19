@@ -14,27 +14,24 @@
 #import "SGMotionTicket.h"
 #import "SGAlbumCovers.h"
 
-static NSString *const kCanvas = @"canvas", *const kAppleMusic = @"applemusic";
-
-static NSArray<SGSource *> *allSources(void) {
+static NSArray<SGSource *> *allSources(BOOL artist) {
+    if (artist) return @[
+        [SGSource sourceWithKey:SGArtworkSpotify name:@"Spotify" detail:SGL(@"settings.artwork.artist.spotify", @"The artist’s Spotify photo")],
+        [SGSource sourceWithKey:SGArtworkApple name:@"Apple Music" detail:SGL(@"settings.artwork.artist.apple", @"The artist’s Apple Music photo")],
+    ];
     return @[
-        [SGSource sourceWithKey:kCanvas name:SGL(@"settings.artwork.source.canvas.name", @"Spotify Canvas") detail:SGL(@"settings.artwork.source.canvas.detail", @"The track's own looping video")],
-        [SGSource sourceWithKey:kAppleMusic name:@"Apple Music" detail:SGL(@"settings.artwork.source.applemusic.detail", @"The album's animated cover")],
+        [SGSource sourceWithKey:SGArtworkCanvas name:SGL(@"settings.artwork.source.canvas.name", @"Spotify Canvas") detail:SGL(@"settings.artwork.source.canvas.detail", @"The track's own looping video")],
+        [SGSource sourceWithKey:SGArtworkApple name:@"Apple Music" detail:SGL(@"settings.artwork.source.applemusic.detail", @"The album's animated cover")],
     ];
 }
 
 NSArray<NSString *> *SGMotionSourceOrder(void) {
-    id stored = [NSUserDefaults.standardUserDefaults arrayForKey:SGKeyMotionSources];
-    NSArray *keys = [stored isKindOfClass:NSArray.class] ? stored : @[kCanvas, kAppleMusic];
-    NSMutableArray<NSString *> *order = [NSMutableArray array];
-    for (id key in keys) {
-        if (([key isEqual:kCanvas] || [key isEqual:kAppleMusic]) && ![order containsObject:key]) [order addObject:key];
-    }
-    return order;
+    NSArray *stored = [NSUserDefaults.standardUserDefaults arrayForKey:SGKeyMotionSources];
+    return SGArtworkOrder(stored ?: @[SGArtworkCanvas, SGArtworkApple], SGArtworkCanvas);
 }
 
 BOOL SGMotionAppleMusicOn(void) {
-    return [SGMotionSourceOrder() containsObject:kAppleMusic];
+    return [SGMotionSourceOrder() containsObject:SGArtworkApple];
 }
 
 NSURL *SGMotionCanvasIn(NSDictionary *metadata) {
@@ -220,7 +217,7 @@ SGMotionTicket *SGMotionRequestAlbumSongClip(NSString *uri, NSURL *canvas, NSStr
             if (file) finish(file, source);
             else ask(index + 1);
         };
-        if ([source isEqualToString:kCanvas]) {
+        if ([source isEqualToString:SGArtworkCanvas]) {
             if (canvas) ticket.child = SGMotionRequestFile(canvas, next);
             else canvasFromService(uri, ticket, ^(NSURL *found) {
                 if (ticket.cancelled) return;
@@ -236,17 +233,37 @@ SGMotionTicket *SGMotionRequestAlbumSongClip(NSString *uri, NSURL *canvas, NSStr
     return ticket;
 }
 
-SGModRow *SGMotionSourcesRow(void) {
-    SGModRow *row = SGPageRow(SGL(@"settings.artwork.sources.row.title", @"Artwork sources"), ^UIViewController *{
-        return SGSourcesPageMake(SGL(@"settings.artwork.sources.title", @"Artwork sources"), SGL(@"settings.artwork.sources.intro", @"Sources are tried in order until one has a clip. For a new Apple Music lookup, Retrine checks the album barcode, then the track’s recording code. If neither matches, it searches by name. Apple Music never sees your account."),
-                                 allSources(), ^NSArray<NSString *> * { return SGMotionSourceOrder(); },
-                                 ^(NSArray<NSString *> *keys) { [NSUserDefaults.standardUserDefaults setObject:keys forKey:SGKeyMotionSources]; });
+static SGModRow *sourceRow(BOOL artist) {
+    NSString *title = artist ? SGL(@"settings.artwork.artist.title", @"Artist photo") : SGL(@"settings.album.cover_viewer.cover", @"Album cover");
+    NSArray *(^read)(void) = ^NSArray *{ return artist ? SGArtistSourceOrder() : SGMotionSourceOrder(); };
+    SGModRow *row = SGPageRow(title, ^UIViewController *{
+        NSString *note = artist ? SGL(@"settings.artwork.artist.note", @"Photos are tried in order. Spotify’s photo stays in place if no replacement is available. Animated artist artwork is controlled separately in Artists.") :
+            SGL(@"settings.artwork.sources.intro", @"Sources are tried in order until one has a clip. For a new Apple Music lookup, Retrine checks the album barcode, then the track’s recording code. If neither matches, it searches by name. Apple Music never sees your account.");
+        return SGSourcesPageMake(title, note, allSources(artist), read, ^(NSArray *keys) {
+            NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+            if (!artist && ![store arrayForKey:SGKeyArtistPhotoSources])
+                SGMigrateArtistSources(store, [store arrayForKey:SGKeyMotionSources]);
+            [store setObject:keys forKey:artist ? SGKeyArtistPhotoSources : SGKeyMotionSources];
+        }, nil);
     });
     row.value = ^NSString * {
-        NSArray<NSString *> *order = SGMotionSourceOrder();
+        NSArray *order = read();
         if (!order.count) return SGL(@"common.off", @"Off");
-        NSString *first = [order.firstObject isEqualToString:kCanvas] ? SGL(@"settings.artwork.sources.first.canvas", @"Canvas") : @"Apple Music";
+        NSString *first = [order.firstObject isEqual:SGArtworkApple] ? @"Apple Music" :
+            artist ? @"Spotify" : SGL(@"settings.artwork.sources.first.canvas", @"Canvas");
         return order.count == 1 ? first : [NSString stringWithFormat:SGL(@"settings.artwork.sources.summary.format", @"%@ +%lu"), first, (unsigned long)order.count - 1];
     };
+    return row;
+}
+
+SGModRow *SGArtistSourcesRow(void) {
+    return sourceRow(YES);
+}
+
+SGModRow *SGMotionSourcesRow(void) {
+    SGModRow *row = SGPageRow(SGL(@"settings.artwork.sources.row.title", @"Artwork sources"), ^UIViewController *{
+        return [[SGModPage alloc] initWithTitle:SGL(@"settings.artwork.sources.title", @"Artwork sources") intro:nil
+            sections:@[SGSection(nil, @[sourceRow(NO), SGArtistSourcesRow()])] footer:nil];
+    });
     return SGWithSymbol(row, @"square.stack.3d.down.right");
 }

@@ -14,6 +14,10 @@ from urllib.request import Request, urlopen
 
 MARKER = "<!-- en -->"
 TITLE = "**English**"
+BETA_KO = ("> **안내:** 이 베타(프리릴리스) 버전은 아직 실기기 발열·성능 측정이 완료되지 않았습니다. "
+           "안정적인 사용을 원하시면 정식 버전 사용을 권장합니다.")
+BETA_EN = ("> **Note:** This pre-release (beta) build has not undergone physical-device thermal or "
+           "performance testing yet. For daily stability, we recommend using the latest stable release.")
 DIVIDER = re.compile(r"^[^\S\n]*<!-- en -->[^\S\n]*$", re.M)
 LEAD_BLANK = re.compile(r"^(?:[^\S\n]*\n)*")
 TRAIL_BLANK = re.compile(r"\n[^\S\n]*\Z")
@@ -316,6 +320,10 @@ def release(tag, cache):
         replacement = notes.rstrip("\n") + current[len(current.rstrip("\n")):]
         if replacement != current:
             publish("main", sha, before + replacement + after, version)
+    if "-" in version:
+        korean, english = DIVIDER.split(notes)
+        notes = "\n" + "\n\n".join((BETA_KO, korean.strip(), MARKER + "\n" + TITLE,
+                                    BETA_EN, english.removeprefix("\n" + TITLE).lstrip()))
     new = render_notes(prefix, notes)
     if published["body"] != new:
         api(f"/releases/{published['id']}", method="PATCH", data={"body": new})

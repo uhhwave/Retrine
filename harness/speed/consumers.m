@@ -233,8 +233,8 @@ void SGRequireClasses(NSArray<NSString *> *c) {}
 BOOL SGPlayerWatchMusicOutput(SGPlayerOutputWatcher w) { sg_singWatcher = w; return YES; }
 void SGPlayerSetLeadReaders(SGPlayerHeldLead h, SGPlayerLeadOf o) {}
 void SGPlayerSetStage(SGPlayerStage s) { sg_installedStage = s; ++sg_setStageCalls; }
-BOOL SGPlayerMusicClientFormat(AudioStreamBasicDescription *f) {
-    if (!sg_formatReady) return NO;
+BOOL SGPlayerStageFormat(AudioStreamBasicDescription *f) {
+    if (!sg_formatReady || !sg_speedAllowed) return NO;
     *f = (AudioStreamBasicDescription){sg_formatRate, kAudioFormatLinearPCM,
         kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved, 4, 1, 4, 2, 32, 0};
     return YES;
@@ -286,11 +286,16 @@ void SGSingLoaderDropFast(NSString *why) {}
 #import "Sing.inc"
 
 static unsigned sourceCursor;
+static dispatch_semaphore_t enteredPull, finishPull;
 static OSStatus fakePull(void *context, UInt32 frames, AudioBufferList *data, UInt32 *sounding) {
+    if (enteredPull) {
+        dispatch_semaphore_signal(enteredPull);
+        HARNESS_CHECK(!dispatch_semaphore_wait(finishPull, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)));
+    }
     if (sounding) *sounding = frames;
     for (UInt32 b = 0; b < data->mNumberBuffers; ++b) {
         float *p = data->mBuffers[b].mData;
-        for (UInt32 i = 0; i < frames; ++i) p[i] = (float)(1 + (sourceCursor + i) % 1000) / 2000.f;
+        for (UInt32 i = 0; i < frames; ++i) p[i] = (float)(1 + sourceCursor + i) / 65536;
     }
     sourceCursor += frames;
     return noErr;
@@ -301,7 +306,54 @@ static void renderBlock(UInt32 frames) {
     struct { AudioBufferList list; AudioBuffer second; } buf =
         {{2, {{1, frames * (UInt32)sizeof(float), l}}}, {1, frames * (UInt32)sizeof(float), r}};
     HARNESS_CHECK(sg_installedStage != NULL);
-    HARNESS_CHECK(sg_installedStage(frames, &buf.list, fakePull, NULL) == noErr);
+    HARNESS_CHECK(sg_installedStage(frames, &buf.list, fakePull, NULL, false) == noErr);
+}
+
+static void checkReentryAndDrain(SGSingEngine *engine) {
+    sg_formatRate = 48000;
+    AudioUnit output = (AudioUnit)(uintptr_t)0xBBBB;
+    sg_singWatcher(output);
+    SGSetSingOn(YES);
+    reconcileWatch();
+    SGSingEngineSetLeadCap(engine, INFINITY);
+    SGSingEngineSetLevel(engine, 1);
+    sourceCursor = 0;
+    float left[128], right[128];
+    struct { AudioBufferList list; AudioBuffer second; } data =
+        {{2, {{1, sizeof left, left}}}, {1, sizeof right, right}};
+    renderBlock(128);
+    HARNESS_CHECK(sourceCursor == 256 && SGSingHeldLead() == 128.0 / 48000);
+    sg_singWatcher(output);
+    HARNESS_CHECK(!sg_installedStage(128, &data.list, fakePull, NULL, false));
+    HARNESS_CHECK(left[0] == 129.0f / 65536 && right[127] == 256.0f / 65536);
+    HARNESS_CHECK(!fakePull(NULL, 128, &data.list, NULL));
+    HARNESS_CHECK(left[0] == 513.0f / 65536 && right[127] == 640.0f / 65536);
+    sg_singWatcher(output);
+    HARNESS_CHECK(!sg_installedStage(128, &data.list, fakePull, NULL, true));
+    HARNESS_CHECK(left[0] == 641.0f / 65536 && right[127] == 768.0f / 65536);
+    puts("PASS unchanged client preserves look-ahead only without intervening native PCM");
+
+    SGSetSingOn(NO);
+    SGSingEngineSetLeadCap(engine, 0);
+    HARNESS_CHECK(SGSingHeldLead() == 128.0 / 48000 && sg_watch);
+    enteredPull = dispatch_semaphore_create(0);
+    finishPull = dispatch_semaphore_create(0);
+    dispatch_group_t rendering = dispatch_group_create();
+    dispatch_group_async(rendering, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ renderBlock(256); });
+    HARNESS_CHECK(!dispatch_semaphore_wait(enteredPull, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)));
+    flush(@"during final drain");
+    dispatch_semaphore_signal(finishPull);
+    HARNESS_CHECK(!dispatch_group_wait(rendering, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)));
+    enteredPull = finishPull = nil;
+    SGSingEngineStats stats = SGSingEngineReadStats(engine);
+    HARNESS_CHECK(!stats.running && stats.flushPending);
+    for (int i = 0; i < 4 && sg_installedStage; i++) {
+        renderBlock(128);
+        tick();
+    }
+    stats = SGSingEngineReadStats(engine);
+    HARNESS_CHECK(!stats.running && !stats.lead && !stats.flushPending && !sg_installedStage && !sg_watch);
+    puts("PASS concurrent final-drain flush releases stage and timer");
 }
 
 int main(void) {
@@ -320,8 +372,9 @@ int main(void) {
         sg_state.duration = 180;
         sg_active = YES;
 
-        // Provide valid 44.1 kHz stereo float format and turn Sing ON.
+        // The client format can arrive before the engine exists.
         sg_formatReady = YES;
+        sg_formatRate = 48000;
         sg_singWatcher((AudioUnit)(uintptr_t)0x5678);
         SGSetSingLevel(0.2f);
         SGSetSingOn(YES);
@@ -329,6 +382,8 @@ int main(void) {
         HARNESS_CHECK(sg_installedStage == stage);
 
         // Render until SGSingEngine builds non-zero held lead.
+        renderBlock(1024);
+        HARNESS_CHECK(SGSingHeldLead() == 1024.0 / 48000);
         for (int i = 0; i < 40 && SGSingHeldLead() < 0.1; ++i) renderBlock(1024);
         HARNESS_CHECK(SGSingHeldLead() >= 0.1);
 
@@ -372,26 +427,43 @@ int main(void) {
         sg_state.isPaused = YES;
         sg_singWatcher(NULL);
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);
-        HARNESS_CHECK(!atomic_load(&sg_flushPending) && sg_installedStage == NULL && sg_watch == nil);
+        HARNESS_CHECK(!SGSingEngineReadStats(eng).flushPending && sg_installedStage == NULL && sg_watch == nil);
         sg_singWatcher((AudioUnit)(uintptr_t)0x9999);
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);
-        HARNESS_CHECK(!atomic_load(&sg_flushPending) && sg_installedStage == NULL && sg_watch == nil);
+        HARNESS_CHECK(!SGSingEngineReadStats(eng).flushPending && sg_installedStage == NULL && sg_watch == nil);
 
         // A1-04: With retained drained engine & Sing off while playing, switching to an unsupported-format
         // or native route must NOT publish flushPending, start 0.5 s watch, or install stage.
         sg_state.isPlaying = YES;
         sg_state.isPaused = NO;
-        sg_formatRate = 48000;
+        sg_formatRate = 32000;
         sg_singWatcher((AudioUnit)(uintptr_t)0xAAAA);
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);
-        HARNESS_CHECK(!atomic_load(&sg_flushPending) && sg_installedStage == NULL && sg_watch == nil);
+        HARNESS_CHECK(!SGSingEngineReadStats(eng).flushPending && sg_installedStage == NULL && sg_watch == nil);
         sg_formatRate = 44100;
         sg_speedAllowed = NO;
         sg_singWatcher((AudioUnit)(uintptr_t)0xBBBB);
         CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.02, false);
-        HARNESS_CHECK(!atomic_load(&sg_flushPending) && sg_installedStage == NULL && sg_watch == nil);
+        HARNESS_CHECK(!SGSingEngineReadStats(eng).flushPending && sg_installedStage == NULL && sg_watch == nil);
         sg_speedAllowed = YES;
 
+        sg_state.position = sg_state.positionAsOfTimestamp = 1;
+        for (NSNumber *rate in @[@44100, @48000, @88200, @96000]) {
+            sg_formatRate = rate.doubleValue;
+            sg_singWatcher((AudioUnit)(uintptr_t)0xBBBB);
+            SGSetSingOn(YES);
+            SGSingEngineSetLeadCap(eng, INFINITY);
+            renderBlock(997);
+            HARNESS_CHECK(SGSingHeldLead() == 997.0 / sg_formatRate);
+            SGSetSingOn(NO);
+            SGSingEngineFlush(eng);
+            sg_formatRate = 48000.5;
+            sg_singWatcher((AudioUnit)(uintptr_t)0xBBBB);
+            reconcileWatch();
+            HARNESS_CHECK(!SGSingEngineReadStats(eng).flushPending && sg_installedStage == NULL && sg_watch == nil);
+        }
+
+        checkReentryAndDrain(eng);
         // Interruption heartbeat: stage stays installed while interrupted, clears once resolved.
         sg_interrupted = YES;
         reconcileWatch();

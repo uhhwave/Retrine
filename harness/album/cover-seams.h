@@ -13,6 +13,7 @@ void SGRAlbumTestPageCover(NSString *artist, NSString *album, NSString *uri, BOO
 void SGRAlbumTestIdentifierCover(NSString *uri, NSString *artist, NSString *album, CGFloat pixels, void (^done)(NSURL *, SGMotionIdentifierOutcome));
 #endif
 void SGRAlbumTestStillEditionCover(NSString *uri, NSString *artist, NSString *album, CGFloat pixels, void (^done)(NSURL *));
+void SGRAlbumTestPageStill(NSString *artist, NSString *album, NSString *uri, SGMotionIdentifierOutcome outcome, CGFloat pixels, void (^done)(UIImage *, UIColor *));
 void SGRAlbumTestRowMatcher(NSString *artist, NSString *album, NSString *uri, CGFloat pixels, void (^ready)(BOOL (^)(NSString *, NSString *)), void (^done)(NSURL *));
 void SGRAlbumTestPoster(NSURL *file, void (^done)(UIImage *));
 BOOL SGRAlbumTestStillRead(UIImage *image, void (^done)(SGRCoverReading *));

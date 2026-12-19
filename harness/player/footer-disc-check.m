@@ -24,7 +24,7 @@
 #pragma mark - what the footer reaches outside the file
 
 static BOOL sg_contrast, sg_lyricsOpen, sg_musicIcons = YES;
-static BOOL sg_litDevice = YES, sg_quoteAvailable = YES;
+static BOOL sg_litDevice = YES, sg_quoteAvailable = YES, sg_deviceSymbols = YES;
 static BOOL sg_lyricsAvailable = YES;
 static NSURL *openedURI;
 BOOL SGOpenSpotifyURI(NSURL *uri) { openedURI = uri; return YES; }
@@ -47,6 +47,7 @@ BOOL UIAccessibilityIsReduceMotionEnabled(void) { return YES; }
 #ifndef SGR_PLAYER_ACCENT_CHECK
 BOOL SGRedesignedUI(void) { return YES; }
 BOOL SGEnabled(NSString *key) {
+    if ([key isEqual:SGRKeyPlayerDeviceSymbols]) return sg_deviceSymbols;
     return [key isEqualToString:SGRKeyPlayerMusicIcons] ? sg_musicIcons : [key isEqual:SGRKeyPlayerLitDevice] && sg_litDevice;
 }
 BOOL SGFlag(NSString *key, BOOL fallback) { return fallback; }
@@ -71,33 +72,45 @@ void SGRShownTitleRestyle(void) {}
 BOOL SGRPlayerLyricsAvailable(void) { return sg_lyricsAvailable; }
 BOOL SGRPlayerLyricsOpen(void) { return sg_lyricsOpen; }
 BOOL SGRPlayerIsTransitioning(void) { return YES; }
-BOOL SGRPlayerQueueShown(void) { return NO; }
+static BOOL queuePage, queueSide, twoColumns;
+static SGRPlayerQueueStyleKind queueStyle;
+BOOL SGRPlayerQueueShown(void) { return queuePage || queueSide; }
 void SGRPlayerToggleLyrics(void) { sg_lyricsOpen = !sg_lyricsOpen; }
 UIMenu *SGRPlayerLyricsHoldMenu(UIView *glyph) { return [UIMenu menuWithChildren:@[]]; }
 void SGRPlayerWatchLook(UIView *host) {}
-// The row's other parts, which only the footer unit's layout pass (not run here) reaches.
+// The row's other parts.
 #ifndef SGR_PLAYER_ACCENT_CHECK
 UIColor *SGRAccentColor(void) { return nil; }
-void SGForEachView(UIView *view, void (^fn)(UIView *)) {
-    if (!view) return;
-    fn(view);
-    for (UIView *v in view.subviews) SGForEachView(v, fn);
+UIView *SGFirstView(UIView *view, BOOL (^match)(UIView *)) {
+    if (!view || match(view)) return view;
+    for (UIView *child in view.subviews) {
+        UIView *found = SGFirstView(child, match);
+        if (found) return found;
+    }
+    return nil;
 }
-BOOL SGIsRow(UIView *view) { return NO; }
-UIView *SGFindRemembered(UIView *root, const void *key, BOOL (^match)(UIView *view)) { return nil; }
+void SGForEachView(UIView *view, void (^fn)(UIView *)) {
+    SGFirstView(view, ^BOOL(UIView *child) { fn(child); return NO; });
+}
+BOOL SGIsRow(UIView *view) { return [view isKindOfClass:UIStackView.class]; }
+UIView *SGFindRemembered(UIView *root, const void *key, BOOL (^match)(UIView *view)) { return SGFirstView(root, match); }
 BOOL SGLogFirst(NSMutableSet<NSString *> *__strong *logged, NSString *key) { return NO; }
 #endif
 void SGRPressGlyph(UIView *control, UIView *glyph, UIView *platterHost, CGFloat diameter, SGRPressOptions options) {}
-void SGRVanish(UIView *view) {}
+void SGRVanish(UIView *view) { view.alpha = 0; view.userInteractionEnabled = NO; view.accessibilityElementsHidden = YES; }
 #if !defined(SGR_PLAYER_ACCENT_CHECK) && !defined(SGR_ROUTE_CHECK)
 BOOL SGRObserveImage(UIImageView *view, void (^changed)(UIImageView *view)) { return NO; }
 #endif
-UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cacheKey) { return nil; }
+UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cacheKey) {
+    return SGFirstView(root, ^BOOL(UIView *view) { return [view.accessibilityIdentifier isEqual:identifier]; });
+}
 void SGRPlayerStackWithoutVolume(UIView *player, BOOL without) {}
-BOOL SGRPlayerTwoColumns(void) { return NO; }
-void SGRPlayerToggleQueueSide(void) {}
-SGRPlayerQueueStyleKind SGRPlayerQueueStyle(void) { return (SGRPlayerQueueStyleKind)0; }
-void SGRPlayerToggleQueuePage(void) {}
+CGFloat SGRPlayerLiveRowBottomIn(UIView *view) { return -CGFLOAT_MAX; }
+CGFloat SGRPlayerPlayingSlotY(UIView *player) { return CGRectGetMidY(player.bounds); }
+BOOL SGRPlayerTwoColumns(void) { return twoColumns; }
+void SGRPlayerToggleQueueSide(void) { queueSide = !queueSide; }
+SGRPlayerQueueStyleKind SGRPlayerQueueStyle(void) { return queueStyle; }
+void SGRPlayerToggleQueuePage(void) { queuePage = !queuePage; }
 BOOL SGRPlayerVolumeOn(void) { return NO; }
 BOOL SGRPlayerPlaceVolume(UIView *stack, UIView *controls, UIView *row, CGFloat margin, BOOL rhythm) { return NO; }
 #ifndef SGR_PLAYER_ACCENT_CHECK
@@ -177,7 +190,10 @@ static int sg_encoreRenders;
 - (BOOL)isActive { return _active; }
 @end
 
-@interface _TtC20NowPlaying_ModesImpl18FooterElementsUnit : UIViewController
+@interface _TtC20NowPlaying_ModesImpl18FooterElementsUnit : UIViewController {
+@public
+    void *$__lazy_storage_$_sharedByChip;
+}
 @end
 @implementation _TtC20NowPlaying_ModesImpl18FooterElementsUnit
 @end
@@ -399,7 +415,45 @@ static BOOL holeShowsBackdrop(UIView *root, UIView *drawn, UIView *disc, CGPoint
     return ok;
 }
 
+static void checkSharedBy(UIWindow *window) {
+    _TtC20NowPlaying_ModesImpl18FooterElementsUnit *unit = [_TtC20NowPlaying_ModesImpl18FooterElementsUnit new];
+    UIView *host = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 400, 44)];
+    unit.view = host;
+    [window.rootViewController.view addSubview:host];
+    UIControl *connect = [UIControl new];
+    connect.accessibilityIdentifier = @"Components.ConnectButtonOutputSwitcher";
+    UIImageView *glyph = [[UIImageView alloc] initWithFrame:CGRectMake(30, 12, 20, 20)];
+    [connect addSubview:glyph];
+    UIView *jam = [[UIView alloc] initWithFrame:CGRectMake(52, 12, 20, 20)];
+    [connect addSubview:jam];
+    UIView *chip = [UIView new];
+    unit->$__lazy_storage_$_sharedByChip = (__bridge void *)chip;
+    UIControl *queue = [UIControl new];
+    queue.accessibilityIdentifier = @"QueueButtonNowPlaying";
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[connect, [UIView new], chip, [UIView new], queue]];
+    row.distribution = UIStackViewDistributionFillEqually;
+    row.frame = host.bounds;
+    [host addSubview:row];
+    chip.hidden = YES;
+    [unit viewDidLayoutSubviews];
+    UIControl *pill = [[UIControl alloc] initWithFrame:CGRectMake(0, 0, 80, 44)];
+    pill.accessibilityIdentifier = @"Components.UI.SharedByChip";
+    [chip addSubview:pill];
+    chip.hidden = NO;
+    [row layoutIfNeeded];
+    HARNESS_CHECK(chip.alpha == 0 && !chip.userInteractionEnabled && chip.accessibilityElementsHidden);
+    [unit viewDidLayoutSubviews];
+    HARNESS_CHECK([host hitTest:CGPointMake(200, 22) withEvent:nil] == connect);
+    HARNESS_CHECK(!jam.hidden && jam.alpha == 1 && jam.window == window);
+    CGPoint queuePoint = [queue convertPoint:CGPointMake(CGRectGetMidX(queue.bounds), CGRectGetMidY(queue.bounds)) toView:host];
+    HARNESS_CHECK([host hitTest:queuePoint withEvent:nil] == queue);
+    SGRGlyphButton *lyrics = SGRPlayerLyricsGlyphIn(host);
+    HARNESS_CHECK([[host hitTest:lyrics.center withEvent:nil] isDescendantOfView:lyrics]);
+    [host removeFromSuperview];
+}
+
 static void runChecks(UIWindow *window) {
+    checkSharedBy(window);
     UIColor *blue = [UIColor colorWithRed:0 green:44 / 255.0 blue:69 / 255.0 alpha:1];
     UIColor *gray = [UIColor colorWithRed:53 / 255.0 green:53 / 255.0 blue:53 / 255.0 alpha:1];
     UIView *root = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 200, 100)];
@@ -407,6 +461,24 @@ static void runChecks(UIWindow *window) {
     [window.rootViewController.view addSubview:root];
     UIView *host = [[UIView alloc] initWithFrame:root.bounds];
     [root addSubview:host];
+
+    SGRGlyphButton *queue = SGRPlayerQueueGlyphIn(host, YES);
+    [queue sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK([openedURI.absoluteString isEqual:@"spotify:now-playing:queue"]);
+    openedURI = nil;
+    queueStyle = SGRPlayerQueueStyleMusic;
+    [queue sendActionsForControlEvents:UIControlEventTouchUpInside];
+    SGRPlayerLyricsChanged();
+    HARNESS_CHECK(queuePage && (queue.accessibilityTraits & UIAccessibilityTraitSelected) && discOf(queue).alpha == 1);
+    [queue sendActionsForControlEvents:UIControlEventTouchUpInside];
+    SGRPlayerLyricsChanged();
+    HARNESS_CHECK(!queuePage && !(queue.accessibilityTraits & UIAccessibilityTraitSelected));
+    twoColumns = YES;
+    queueStyle = SGRPlayerQueueStyleSpotify;
+    [queue sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK(queueSide && !openedURI);
+    queueSide = twoColumns = NO;
+    [queue removeFromSuperview];
 
     footerState = [SPTPlayerState new];
     SPTPlayerTrack *item = [SPTPlayerTrack new];
@@ -680,28 +752,28 @@ static void runChecks(UIWindow *window) {
     exit(0);
 }
 
-@interface FooterDiscApp : UIResponder <UIApplicationDelegate>
+@interface FooterDiscApp : UIResponder <UIWindowSceneDelegate>
 @property (nonatomic, strong) UIWindow *window;
 @end
 @implementation FooterDiscApp
-- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
-    self.window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 402, 874)];
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
+    self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+    self.window.frame = CGRectMake(0, 0, 402, 874);
     self.window.rootViewController = [UIViewController new];
     self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     // Pin displayScale to pixelsOf's kScale so headless 1x runners do not downsample the mask.
     self.window.traitOverrides.displayScale = kScale;
     [self.window makeKeyAndVisible];
-    // From a timer, not the main queue: a block of the main queue would hold back the footer's own dispatch_async to it
-    // (refreshFooterInk on a new reading) until it returned.
-    [NSTimer scheduledTimerWithTimeInterval:0.3 repeats:NO block:^(NSTimer *timer) { runChecks(self.window); }];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         HARNESS_FAIL(@"footer disc checks did not finish");
     });
-    return YES;
+}
+- (void)sceneDidBecomeActive:(UIScene *)scene {
+    runChecks(self.window);
 }
 @end
 
 int main(int argc, char **argv) {
-    @autoreleasepool { return UIApplicationMain(argc, argv, nil, NSStringFromClass(FooterDiscApp.class)); }
+    @autoreleasepool { return UIApplicationMain(argc, argv, nil, nil); }
 }
 #endif

@@ -165,7 +165,11 @@ static UIView *iconView(NSDictionary *entry) {
     SGLinkRoute route = SGSpotifyURIRoute(url, &via);
     SGLog(@"navbar: open %@ -> %@", url.absoluteString ?: self.uri,
           route == SGLinkRouteOpens ? via : route == SGLinkRouteNone ? @"no handler" : @"unknown");
-    if (!SGOpenSpotifyURI(url)) SGLog(@"navbar: cannot open %@, dispatcher %@", self.uri, SGLinkDispatcher());
+    if (!SGOpenSpotifyURI(url)) {
+        sg_tappedTab = nil;
+        SGRRefreshTabBar();
+        SGLog(@"navbar: cannot open %@, dispatcher %@", self.uri, SGLinkDispatcher());
+    }
 }
 
 @end
@@ -375,10 +379,14 @@ static CGFloat slotCentreX(UIView *view) {
 }
 %end
 
+UIView *SGRNavbarConfirmedTab(void) {
+    return tabPageShowing() ? sg_pageTab : nil;
+}
+
 UIView *SGRNavbarLitTab(void) {
-    if (tabPageShowing()) return sg_pageTab;
     // From the tap until its page comes, so the bar does not go back to Spotify's tab in between.
-    return CACurrentMediaTime() - sg_tappedAt < kTabPush ? sg_tappedTab : nil;
+    if (sg_tappedTab && CACurrentMediaTime() - sg_tappedAt < kTabPush) return sg_tappedTab;
+    return SGRNavbarConfirmedTab();
 }
 
 void SGRNavbarForgetTab(void) {
@@ -389,13 +397,15 @@ void SGRNavbarForgetTab(void) {
 %hook SPNavigationController
 - (void)pushViewController:(UIViewController *)page animated:(BOOL)animated {
     UIView *tab = sg_tappedTab;
-    if (tab && CACurrentMediaTime() - sg_tappedAt < kTabPush) {
+    %orig;
+    if (tab && tab == sg_tappedTab && CACurrentMediaTime() - sg_tappedAt < kTabPush &&
+        ((UINavigationController *)self).topViewController == page) {
         sg_pageTab = tab;
         sg_tabPage = page;
         sg_tappedTab = nil;
+        SGRRefreshTabBar();
         SGLog(@"navbar: %@ is the tab's page", NSStringFromClass(page.class));
     }
-    %orig;
 }
 
 // A push, a pop or a swipe back: the bar looks again at whether the tab's page is still up.

@@ -27,6 +27,7 @@ static inline void SGRLimitDetachedPresentation(NSMutableArray *main, NSMutableA
 - (void)layoutForBar:(UITabBar *)bar;
 - (UITabBarItem *)itemAt:(CGPoint)point;
 - (void)placeLens:(BOOL)animated;
+- (void)releaseTracking:(BOOL)pick;
 - (void)prepareRoll:(NSArray<UIView *> *)sources inHost:(UIView *)host;
 - (void)rollFrom:(CGRect)previous sources:(NSArray<UIView *> *)sources inHost:(UIView *)host;
 - (void)finishRoll;

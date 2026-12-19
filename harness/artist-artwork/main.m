@@ -3,10 +3,39 @@
 #import "Shared/AnimatedArtwork/SGMotionCatalog.h"
 #import "Shared/AnimatedArtwork/SGMotionClip.h"
 
+@interface TopSongsCatalog : NSURLProtocol @end
+@implementation TopSongsCatalog
++ (BOOL)canInitWithRequest:(NSURLRequest *)request { return [request.URL.path isEqual:@"/v1/catalog/us/artists"]; }
++ (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)request { return request; }
+- (void)startLoading {
+    NSURLComponents *url = [NSURLComponents componentsWithURL:self.request.URL resolvingAgainstBaseURL:NO];
+    NSMutableDictionary *query = [NSMutableDictionary dictionary];
+    for (NSURLQueryItem *item in url.queryItems) query[item.name] = item.value;
+    CHECK([query[@"views"] isEqual:@"top-songs"]);
+    NSArray *ids = [query[@"ids"] componentsSeparatedByString:@","];
+    CHECK(([[NSSet setWithArray:ids] isEqual:[NSSet setWithArray:@[@"0", @"1", @"2", @"3", @"4", @"lead"]]]));
+    NSMutableArray *artists = [NSMutableArray array];
+    for (NSString *identifier in ids) {
+        NSArray *titles = [identifier isEqual:@"lead"] ? @[@"Signal (feat. Guest)", @"Quiet"] :
+                          [identifier isEqual:@"0"] ? @[@"Signal", @"Noise"] : @[];
+        NSMutableArray *songs = [NSMutableArray array];
+        for (NSString *title in titles) [songs addObject:@{@"attributes": @{@"name": title}}];
+        [artists addObject:@{@"id": identifier, @"views": @{@"top-songs": @{@"data": songs}}}];
+    }
+    NSData *body = [NSJSONSerialization dataWithJSONObject:@{@"data": artists} options:0 error:nil];
+    NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:url.URL statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:nil];
+    [self.client URLProtocol:self didReceiveResponse:response cacheStoragePolicy:NSURLCacheStorageNotAllowed];
+    [self.client URLProtocol:self didLoadData:body];
+    [self.client URLProtocolDidFinishLoading:self];
+}
+- (void)stopLoading {}
+@end
+
 int main(int argc, const char **argv) {
     @autoreleasepool {
         CHECK(argc == 2);
         CatalogStart(@(argv[1]));
+        CHECK([NSURLProtocol registerClass:TopSongsCatalog.class]);
         // Device facts: 145 releases across three pages. Fillers are synthetic;
         // the two matching titles remain the named fixture facts, not live data.
         NSMutableDictionary *expanded = [CatalogFixture mutableCopy];
@@ -54,7 +83,15 @@ int main(int argc, const char **argv) {
         CHECK(SGMotionArtistMatch(@[withTitles], @"Same Name", @[@"Anchor", @"Stay (with Guest"]) == nil);
 
         __block NSUInteger done = 0;
-        SGMotionArtistArtwork(@"Fixture Echo", @[@"Signals", @"Quiet"], 720, YES, YES, ^(UIImage *image, NSURL *file, SGMotionArtistArtworkOutcome waiting) {
+        __block BOOL firstAssetReady = NO;
+        NSString *echo = @"spotify:artist:echo";
+        SGMotionArtistArtwork(echo, @"Fixture Echo", @[@"Signals", @"Quiet"], NO, 720, YES, YES, ^(UIImage *image, NSURL *file, SGMotionArtistArtworkOutcome waiting) {
+            if (waiting == SGMotionArtistArtworkPartial) {
+                CHECK((image != nil) != (file != nil));
+                firstAssetReady = YES;
+                return;
+            }
+            CHECK(firstAssetReady);
             CHECK(!waiting);
             CHECK(image.size.width == 1 && [file.path isEqual:@"/fixture/clip.mp4"]); done++;
         });
@@ -65,40 +102,42 @@ int main(int argc, const char **argv) {
         CHECK([CatalogAssetPaths containsObject:@"/right/master.m3u8"]);
         CHECK(![CatalogAssetPaths containsObject:@"/wrong/master.m3u8"]);
         NSUInteger media = CatalogMediaRequests;
-        SGMotionArtistArtwork(@"Fixture Echo", @[@"Signals"], 720, YES, YES, ^(UIImage *image, NSURL *file, SGMotionArtistArtworkOutcome waiting) {
+        SGMotionArtistArtwork(@"spotify:artist:namesake", @"Fixture Echo", @[@"Signals"], NO, 720, YES, YES, ^(UIImage *image, NSURL *file, SGMotionArtistArtworkOutcome waiting) {
             CHECK(waiting);
             CHECK(image == nil && file == nil); done++;
         });
         CHECK(done == 3 && CatalogMediaRequests == media);
         CatalogLowData = YES;
-        SGMotionArtistArtwork(@"Fixture Still", @[@"First", @"Second"], 720, YES, YES, ^(UIImage *image, NSURL *file, SGMotionArtistArtworkOutcome waiting) {
+        SGMotionArtistArtwork(nil, @"Fixture Still", @[@"First", @"Second"], NO, 720, YES, YES, ^(UIImage *image, NSURL *file, SGMotionArtistArtworkOutcome waiting) {
+            if (waiting == SGMotionArtistArtworkPartial) return;
             CHECK(!waiting);
             CHECK(image.size.width == 1 && file == nil); done++;
         });
         CatalogWait(^BOOL { return done == 4; });
         CHECK(CatalogSearches == 2 && CatalogAlbumRequests == 3 && CatalogDownloads == 1);
         CHECK(CatalogArtistRequests == 2);
-        SGMotionArtistArtwork(@"The Weeknd", @[@"After Hours", @"Unmatched"], 720, YES, YES,
+        SGMotionArtistArtwork(nil, @"The Weeknd", @[@"After Hours", @"Unmatched"], NO, 720, YES, YES,
             ^(UIImage *image, NSURL *file, SGMotionArtistArtworkOutcome waiting) { CHECK(waiting == SGMotionArtistArtworkNeedsEvidence && !image && !file); done++; });
         CatalogWait(^BOOL { return done == 5; });
         CHECK(CatalogAlbumRequests == 8 && CatalogArtistRequests == 2);
-        SGMotionArtistArtwork(@"The Weeknd", @[@"After Hours", @"Out Of Time with Tomoko Aran", @"Starboy"], 720, YES, YES,
+        SGMotionArtistArtwork(nil, @"The Weeknd", @[@"After Hours", @"Out Of Time with Tomoko Aran", @"Starboy"], NO, 720, YES, YES,
             ^(UIImage *image, NSURL *file, SGMotionArtistArtworkOutcome waiting) {
+                if (waiting == SGMotionArtistArtworkPartial) return;
                 CHECK(!waiting && image.size.width == 1 && [file.path isEqual:@"/fixture/clip.mp4"]); done++;
             });
         CatalogWait(^BOOL { return done == 6; });
         CHECK(CatalogSearches == 3 && CatalogAlbumRequests == 8 && CatalogArtistRequests == 3);
         CHECK([CatalogAssetPaths containsObject:@"/weeknd/master.m3u8"]);
         CHECK([CatalogAssetPaths containsObject:@"/weeknd-720x720.png"]);
-        SGMotionArtistArtwork(@"The Weeknd", @[@"After Hours", @"Out Of Time"], 720, NO, YES,
+        SGMotionArtistArtwork(nil, @"The Weeknd", @[@"After Hours", @"Out Of Time"], NO, 720, NO, YES,
             ^(UIImage *image, NSURL *file, SGMotionArtistArtworkOutcome waiting) { CHECK(!waiting && file); done++; });
         CatalogWait(^BOOL { return done == 7; });
         CHECK(CatalogSearches == 3 && CatalogAlbumRequests == 8 && CatalogArtistRequests == 3);
-        SGMotionArtistArtwork(@"Budget Artist", @[@"First", @"Second"], 720, YES, YES,
+        SGMotionArtistArtwork(nil, @"Budget Artist", @[@"First", @"Second"], NO, 720, YES, YES,
             ^(UIImage *image, NSURL *file, SGMotionArtistArtworkOutcome waiting) { CHECK(waiting == SGMotionArtistArtworkMetadataFailed && !image && !file); done++; });
         CatalogWait(^BOOL { return done == 8; });
         CHECK(CatalogAlbumRequests == 11 && CatalogArtistRequests == 3);
-        SGMotionArtistArtwork(@"Failure Artist", @[@"First", @"Second"], 720, NO, YES,
+        SGMotionArtistArtwork(nil, @"Failure Artist", @[@"First", @"Second"], NO, 720, NO, YES,
             ^(UIImage *image, NSURL *file, SGMotionArtistArtworkOutcome outcome) {
                 CHECK(outcome == SGMotionArtistArtworkMetadataFailed && !file); done++;
             });
@@ -112,18 +151,77 @@ int main(int argc, const char **argv) {
         statuses[@"nonexact-error"] = @200;
         recovered[@"artistAlbumStatuses"] = statuses;
         CatalogFixture = recovered;
-        SGMotionArtistArtwork(@"Failure Artist", @[@"First", @"Second"], 720, NO, YES,
+        SGMotionArtistArtwork(nil, @"Failure Artist", @[@"First", @"Second"], NO, 720, NO, YES,
             ^(UIImage *image, NSURL *file, SGMotionArtistArtworkOutcome outcome) {
                 CHECK(outcome == SGMotionArtistArtworkFinished && file); done++;
             });
         CatalogWait(^BOOL { return done == 10; });
         CHECK(CatalogAlbumRequests == 14 && CatalogArtistRequests == 4);
-        SGMotionArtistArtwork(@"The Weeknd Tribute", @[@"First", @"Second"], 720, NO, YES,
+        SGMotionArtistArtwork(nil, @"The Weeknd Tribute", @[@"First", @"Second"], NO, 720, NO, YES,
             ^(UIImage *image, NSURL *file, SGMotionArtistArtworkOutcome outcome) {
                 CHECK(outcome == SGMotionArtistArtworkNeedsEvidence && !file); done++;
             });
         CatalogWait(^BOOL { return done == 11; });
         CHECK(CatalogAlbumRequests == 15 && CatalogArtistRequests == 4);
+        NSDictionary *first = @{@"attributes": @{@"name": @"First"}};
+        NSDictionary *secondTitle = @{@"attributes": @{@"name": @"Second"}};
+        NSDictionary *artist = @{@"id": @"lead", @"attributes": @{
+            @"name": @"Shared", @"editorialVideo": @{@"motionArtistSquare1x1": @{
+                @"video": @"https://fixture.invalid/shared/master.m3u8"}}},
+            @"relationships": @{@"albums": @{@"next": @"/v1/catalog/us/artists/lead/albums?offset=25",
+                                                @"data": @[first, secondTitle]}}};
+        NSMutableArray *shared = [NSMutableArray arrayWithObject:artist];
+        for (NSUInteger i = 0; i < 5; i++)
+            [shared addObject:@{@"id": @(i).stringValue, @"attributes": @{@"name": @"shared"},
+                @"relationships": @{@"albums": @{@"data": @[first]}}}];
+        CatalogFixture = @{@"results": @{@"artists": @{@"data": shared}}};
+        for (NSArray *tracks in @[@[@"Signal", @"Signal (feat. Guest)"], @[@"Signal", @"Missing"],
+                                  @[@"Signal", @"Noise", @"Quiet"], @[@"First", @"Second"]]) {
+            __block BOOL rejected = NO;
+            SGMotionArtistArtwork(nil, @"Shared", tracks, YES, 720, NO, YES,
+                ^(UIImage *image, NSURL *file, SGMotionArtistArtworkOutcome outcome) {
+                    CHECK(!image && !file && outcome == SGMotionArtistArtworkNeedsEvidence);
+                    rejected = YES;
+                });
+            CatalogWait(^BOOL { return rejected; });
+        }
+        __block BOOL verified = NO;
+        SGMotionArtistArtwork(nil, @"Shared", @[@"Signal", @"Quiet"], YES, 720, NO, YES,
+            ^(UIImage *image, NSURL *file, SGMotionArtistArtworkOutcome outcome) {
+                CHECK(outcome == SGMotionArtistArtworkFinished && file);
+                verified = YES;
+            });
+        CatalogWait(^BOOL { return verified; });
+        CHECK([CatalogAssetPaths containsObject:@"/shared/master.m3u8"]);
+        puts("artist artwork: two distinct top songs select one of six; duplicate, single, tied and album-only matches refused");
+        SGMotionArtistArtwork(nil, @"Shared", @[@"First", @"Second"], NO, 720, NO, YES,
+            ^(UIImage *image, NSURL *file, SGMotionArtistArtworkOutcome outcome) {
+                CHECK(outcome == SGMotionArtistArtworkFinished && !image && file); done++;
+            });
+        CatalogWait(^BOOL { return done == 12; });
+        CHECK([CatalogAssetPaths containsObject:@"/shared/master.m3u8"]);
+        NSDictionary *rival = @{@"id": @"rival", @"attributes": @{@"name": @"Rival"},
+            @"relationships": @{@"albums": @{@"next": @"/v1/catalog/us/artists/rival/albums?offset=25", @"data": @[first]}}};
+        NSMutableDictionary *lead = [artist mutableCopy];
+        lead[@"attributes"] = @{@"name": @"Rival"};
+        CatalogFixture = @{@"results": @{@"artists": @{@"data": @[lead, rival]}},
+                           @"artistAlbums": @{@"rival": @{@"data": @[first, secondTitle]}}};
+        SGMotionArtistArtwork(nil, @"Rival", @[@"First", @"Second"], NO, 720, NO, YES,
+            ^(UIImage *image, NSURL *file, SGMotionArtistArtworkOutcome outcome) {
+                CHECK(outcome == SGMotionArtistArtworkNeedsEvidence && !file); done++;
+            });
+        CatalogWait(^BOOL { return done == 13; });
+        CHECK(SGMotionArtistHasMatch(echo, @"Fixture Echo") && !SGMotionArtistHasMatch(echo, @"Shared"));
+        __block BOOL reopened = NO;
+        SGMotionArtistArtwork(echo, @"Fixture Echo", @[], NO, 720, YES, YES,
+            ^(UIImage *image, NSURL *file, SGMotionArtistArtworkOutcome outcome) {
+                if (outcome == SGMotionArtistArtworkPartial) return;
+                CHECK(outcome == SGMotionArtistArtworkFinished && image && [file.path isEqual:@"/fixture/clip.mp4"]);
+                reopened = YES;
+            });
+        CatalogWait(^BOOL { return reopened; });
+        puts("artist artwork: proven page reopens before rows; a namesake still requires evidence");
+        puts("artist artwork: six namesakes resolved from search; incomplete rival checked before accepting a match");
         puts("artist artwork: 145-release match + 404/empty namesakes succeeds; non-exact failure excluded; exact network failure blocks and retries only its uncached lookup on a new page");
         puts("artist artwork: Weeknd namesake marks, credits/suffixes, 25-release pagination, resource-only motion, cached re-match and 3-page budget passed");
         CHECK(SGMotionHeaderMayPlay(YES, YES, NO, NO, YES));
@@ -157,6 +255,7 @@ int main(int argc, const char **argv) {
             CHECK(!logo && definitive); answers++;
         });
         CHECK(answers == 4);
+        [NSURLProtocol unregisterClass:TopSongsCatalog.class];
         CatalogFinish();
         puts("artist artwork: namesakes, insufficient/tied evidence, motion/still independence, shared logo query, Low Data requests and playback gates passed");
     }

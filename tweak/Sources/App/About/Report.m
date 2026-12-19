@@ -132,6 +132,10 @@ typedef NS_ENUM(NSInteger, SGReportRecordingState) {
     SGReportRecordingStopping,    // Stop asked for the file; the completion handler keeps it
 };
 static SGReportRecordingState sg_recordingState = SGReportRecordingIdle;
+
+BOOL SGReportRecordingActive(void) {
+    return sg_recordingState != SGReportRecordingIdle;
+}
 static UIWindow *sg_capsuleWindow;
 static UIButton *sg_capsuleStop;
 static SGReportPage *sg_recordingPage;   // kept while a recording runs, so Stop can go back to it
@@ -666,20 +670,25 @@ enum { SGReportSectionText, SGReportSectionActions, SGReportSectionList, SGRepor
     return path.section == SGReportSectionText ? 160 : UITableViewAutomaticDimension;
 }
 
+- (UITableViewCell *)styleTextCell:(UITableViewCell *)cell {
+    cell.backgroundColor = SGCardBackground();
+    _text.textColor = SGPagePrimary();
+    _text.tintColor = SGGreen();
+    _text.keyboardAppearance = SGPageKeyboard();
+    _hint.textColor = SGGrey();
+    return cell;
+}
+
 - (UITableViewCell *)textCell {
     static NSString *const identifier = @"report-text";
     UITableViewCell *cell = [self.tableView dequeueReusableCellWithIdentifier:identifier];
-    if (cell) return cell;
+    if (cell) return [self styleTextCell:cell];
     cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:identifier];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    cell.backgroundColor = SGCardBackground();
     _text = [UITextView new];
     _text.translatesAutoresizingMaskIntoConstraints = NO;
     _text.backgroundColor = UIColor.clearColor;
-    _text.textColor = UIColor.whiteColor;
-    _text.tintColor = SGGreen();
     _text.font = SGTitleFont();
-    _text.keyboardAppearance = UIKeyboardAppearanceDark;
     _text.textContainerInset = UIEdgeInsetsMake(8, 6, 8, 6);
     _text.text = _meta[@"text"] ?: @"";
     _text.delegate = self;
@@ -695,7 +704,6 @@ enum { SGReportSectionText, SGReportSectionActions, SGReportSectionList, SGRepor
     _hint.translatesAutoresizingMaskIntoConstraints = NO;
     _hint.text = SGL(@"settings.report.what.placeholder", @"What went wrong?");
     _hint.font = SGTitleFont();
-    _hint.textColor = SGGrey();
     _hint.userInteractionEnabled = NO;
     _hint.hidden = _text.text.length > 0;
     [cell.contentView addSubview:_hint];
@@ -704,7 +712,7 @@ enum { SGReportSectionText, SGReportSectionActions, SGReportSectionList, SGRepor
         [_hint.topAnchor constraintEqualToAnchor:_text.topAnchor constant:8],
         [_hint.trailingAnchor constraintLessThanOrEqualToAnchor:_text.trailingAnchor],
     ]];
-    return cell;
+    return [self styleTextCell:cell];
 }
 
 - (UITableViewCell *)actionCellFor:(UITableView *)table at:(NSIndexPath *)path {

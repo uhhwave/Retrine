@@ -3,7 +3,6 @@
 // model (iOS 26, on the iPhones that have it). Both are Swift only. Nothing leaves the phone.
 import Foundation
 import FoundationModels
-import NaturalLanguage
 import SwiftUI
 import Translation
 import UIKit
@@ -124,31 +123,6 @@ public final class SGOnDeviceTranslation: NSObject {
         Locale.current.localizedString(forIdentifier: language.minimalIdentifier) ?? language.minimalIdentifier
     }
 
-    // A line's language when the recognizer is sure of it; short lines ("yeah") guess wildly otherwise.
-    private static func languageOf(_ line: String, using recognizer: NLLanguageRecognizer) -> Locale.Language? {
-        recognizer.reset()
-        recognizer.processString(line)
-        guard let (found, chance) = recognizer.languageHypotheses(withMaximum: 1).first, chance >= 0.8 else { return nil }
-        return Locale.Language(identifier: found.rawValue)
-    }
-
-    // The language to translate from: the one most of the song's other-language lines are in, so a K-pop song
-    // half in English is Korean; else the whole song's.
-    private static func sourceLanguage(_ lines: [String], target: Locale.Language) -> Locale.Language? {
-        var counts: [String: (Locale.Language, Int)] = [:]
-        let recognizer = NLLanguageRecognizer()
-        // Each line once, so a repeated chorus does not outvote the verses.
-        for line in Set(lines.map { $0.lowercased() }) where !line.isEmpty {
-            guard let language = languageOf(line, using: recognizer), !same(language, target), let code = language.languageCode?.identifier else { continue }
-            counts[code] = (counts[code]?.0 ?? language, (counts[code]?.1 ?? 0) + 1)
-        }
-        if let most = counts.values.max(by: { $0.1 < $1.1 }) { return most.0 }
-        recognizer.reset()
-        recognizer.processString(Set(lines).joined(separator: "\n"))
-        guard let found = recognizer.dominantLanguage, found != .undetermined else { return nil }
-        return Locale.Language(identifier: found.rawValue)
-    }
-
     private static func same(_ a: Locale.Language, _ b: Locale.Language) -> Bool {
         a.languageCode == b.languageCode
     }
@@ -228,7 +202,8 @@ public final class SGOnDeviceTranslation: NSObject {
     @objc public static func translate(_ lines: [String], to languageTag: String, from view: UIView?, done: @escaping ([String]?, String?) -> Void) {
         guard #available(iOS 26.0, *) else { return finish(done, nil, "Translating on this iPhone needs iOS 26.") }
         let target = Locale.Language(identifier: languageTag)
-        guard let source = sourceLanguage(lines, target: target) else { return finish(done, nil, "The song's language could not be told from its words.") }
+        let analysis = SGTranslationLanguage(lines, target: target)
+        guard let source = analysis.source else { return finish(done, nil, "The song's language could not be told from its words.") }
         if same(source, target) { return finish(done, lines, nil) }
         Task {
             switch await LanguageAvailability().status(from: source, to: target) {
@@ -250,10 +225,9 @@ public final class SGOnDeviceTranslation: NSObject {
             }
             // Lines already in the target language are left as they are, not run through the other language.
             var kept = [String](repeating: "", count: lines.count)
-            let recognizer = NLLanguageRecognizer()
             let requests: [TranslationSession.Request] = lines.enumerated().compactMap { index, line in
                 if line.trimmingCharacters(in: .whitespaces).isEmpty || line == "♪" { return nil }
-                if languageOf(line, using: recognizer).map({ same($0, target) }) == true {
+                if analysis.keep(line) {
                     kept[index] = line
                     return nil
                 }

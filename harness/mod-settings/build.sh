@@ -20,7 +20,7 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     "$SRC"/Redesigned/Playlist/PlaylistSettings.m "$SRC"/Redesigned/Search/SearchSettings.m "$SRC"/Redesigned/Library/LibrarySettings.m \
     "$SRC"/Native/Home/HomeSettings.m "$SRC"/Native/Home/HomeGradientChoices.m \
     "$SRC"/Redesigned/Kit/SGRPagePreview.m "$SRC"/Redesigned/Kit/SGRTokens.m "$SRC"/Redesigned/Kit/SGRPalette.m \
-    "$SRC"/Redesigned/Kit/SGRAccentContext.m "$SRC"/Core/SGTopController.m \
+    "$SRC"/Redesigned/Kit/SGRAccentContext.m "$SRC"/Redesigned/Theme/SGRThemeStore.m "$SRC"/Core/SGTopController.m \
     "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGLocalize.m "$SRC"/Core/SGGlass.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m \
     "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" \
     "${PROMPT_SOURCE:-$SRC/Shared/LyricsTranslation/TranslationPrompt.m}" \
@@ -37,7 +37,11 @@ cat > "$OUT/ModSettingsHarness.app/Info.plist" <<'PLIST'
 <key>CFBundleVersion</key><string>1</string>
 <key>CFBundleShortVersionString</key><string>1.0</string>
 <key>UIUserInterfaceStyle</key><string>Dark</string>
-<key>CFBundleIcons</key><dict><key>CFBundleAlternateIcons</key><dict><key>Fixture</key><dict><key>CFBundleIconFiles</key><array><string>Fixture</string></array></dict></dict></dict>
+<key>CFBundleIcons</key><dict><key>CFBundleAlternateIcons</key><dict>
+  <key>Night_Café</key><dict><key>CFBundleIconFiles</key><array><string>Night_Café</string></array></dict>
+  <key>Fixture</key><dict><key>CFBundleIconFiles</key><array><string>Fixture</string></array></dict>
+  <key>Moon_Café</key><dict><key>CFBundleIconFiles</key><array><string>Moon_Café</string></array></dict>
+</dict></dict>
 <key>UILaunchScreen</key><dict/>
 <key>UIApplicationSceneManifest</key><dict>
   <key>UIApplicationSupportsMultipleScenes</key><false/>

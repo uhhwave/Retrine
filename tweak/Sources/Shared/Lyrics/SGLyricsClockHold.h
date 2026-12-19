@@ -1,5 +1,4 @@
 #import <Foundation/Foundation.h>
 
-// Shared app-inactive hold for Spotify's lyrics progress display link
-// (_TtC22Lyrics_TextElementImpl27UpdateProgressEffectHandler / onDisplayLink) across Native and Redesigned UIs.
-void SGLyricsClockHoldInstall(Class displayLinkClass);
+// Shared app-inactive hold for lyrics progress and Rive animation across both UIs.
+void SGLyricsClockHoldInstall(Class displayLinkClass, Class screenClass);

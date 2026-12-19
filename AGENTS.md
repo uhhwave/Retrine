@@ -25,22 +25,16 @@ python3 scripts/harness-plan.py plan --all
 python3 scripts/harness-plan.py plan --changed-from -
 ```
 
-These commands are for CI selection and inspection, not bulk local execution. When shared headers or core files fan out to many harnesses, run only the directly relevant harnesses locally (typically 1–5) and leave the broader matrix to GitHub CI. Check changed-symbol callers in other harnesses statically with `grep` instead of running or editing unrelated simulator harnesses.
+During implementation, use `python3 scripts/harness-plan.py explain <changed-paths...>` and grep `harness/` build and runner scripts (`*build*.sh`, `*.sh`) for edited sources, updating affected link inputs when adding dependencies. Run the fast harnesses that directly compile or exercise the change (typically 1–5) with `python3 scripts/harness-plan.py run --names "Exact harness name"` before finishing, or skip local simulator runs while self-hosted CI is active on the same Mac and report deferred coverage. Report results and any skipped direct checks with reasons. For shared-header or core fan-out, inspect other callers statically and leave the broader matrix to GitHub CI; never run the full plan locally by default.
 
-## This fork: Pixie on Spotify 9.2.6
+## This fork: extra Pixie tooling and CI
 
-Retrine supports Spotify 9.1.90, 9.2.0, 9.2.2 and 9.2.6 (9.2.2 is the release base, `SGSpotifyMadeFor`);
-9.2.4 is likely-working only. Pixie admits all four: 9.2.2's profile (Eevee `8c08046`) was device-checked
-upstream, and 9.2.6's profile was ported mechanically by `NativeDownloads/tools/port_target.py` from the
-9.2.2 target, verified statically against the clean IPA (setter loads, vtable slot 69, cave branches,
-`layout1` by context sequence with its descriptor via a BL helper stub), then device-checked here
-(song downloads and audio export, 2026-12-07). `render_callback` is unset in 9.2.6 (diagnostics stay
-fail-closed) and `SPTFreeTierOfflineStatusUpdatingContentOperation` was removed in 9.2.6 (its hook is
-nil-guarded). Full evidence: `NativeDownloads/targets/spotify-9.2.6.json.report.md`.
-
-Fork-only tooling/checks: `NativeDownloads/tools/port_target.py` is the target scanner;
-`NativeDownloads/tools/export_eevee_target.py` converts a Retrine target to Eevee's schema;
-`NativeDownloads/tests/target_static.py` verifies every available target (bytes, caves, shift,
-descriptor, version-list consistency). CI on this fork runs the Pixie python checks and Mac checks
-directly on GitHub runners (`.github/workflows/pixie-tests.yml`, `mac-checks.yml`) because the
-upstream private Retrine-CI dispatch is gated to `oneulddu/Retrine`.
+Upstream now owns the Pixie port for Spotify 9.2.6 (primary target, device-checked: downloads,
+restart persistence, offline playback, export and sustained power/CPU). This fork additionally
+keeps `NativeDownloads/tools/port_target.py` (the port scanner that produced the first 9.2.6
+draft here on 2026-12-07), `NativeDownloads/tools/export_eevee_target.py` (Retrine target →
+EeveeSpotifyReincarnated schema), and `NativeDownloads/tests/target_static.py` (IPA-free checks
+for bytes, caves, shift fixed-point, descriptor decode and version-list consistency; skips IPAs
+that are not present). Fork CI runs the Pixie python checks and Mac checks directly on GitHub
+runners (`.github/workflows/pixie-tests.yml`, `mac-checks.yml`) because the upstream private
+Retrine-CI dispatch is gated to `oneulddu/Retrine`.

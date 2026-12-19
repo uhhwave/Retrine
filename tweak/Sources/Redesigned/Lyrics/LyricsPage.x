@@ -13,6 +13,9 @@
 // front of whatever that view still fills itself with, rather than behind the whole page.
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRRepaint.h"
+#if SG_CLOVER
+#import "Shared/ShaderPort/SGShaderPort.h"
+#endif
 
 static char kPageGlassKey, kPageRefreshKey;
 
@@ -21,7 +24,7 @@ static char kPageGlassKey, kPageRefreshKey;
 static UIView *clearAncestors(UIView *view) {
     UIView *top = view;
     for (UIView *v = view; v && ![v isKindOfClass:UIWindow.class]
-            && ![NSStringFromClass(v.class) hasPrefix:@"UITransition"]; v = v.superview) {
+            && !SGClassStartsWith(v.class, @"UITransition"); v = v.superview) {
         v.layer.backgroundColor = NULL;
         top = v;
     }
@@ -42,6 +45,9 @@ static void applyLyricsPageGlass(UIView *page) {
     glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     // Full bleed, so the shape is spelled out: a fresh pane does not promise square corners.
     SGShapeGlass(glass, 0, NO);
+#if SG_CLOVER
+    SGShaderPortAttach(page, SGShaderPortSpotLyrics, NO);
+#endif
 }
 
 %hook _TtC32Lyrics_FullscreenElementPageImpl14FullscreenView

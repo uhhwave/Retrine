@@ -220,7 +220,7 @@ static void checkConnectionTransport(void) {
         job.timeoutInterval = seconds.doubleValue;
         connectionHTTPStatus = 200; connectionHTTPData = [@"fixture" dataUsingEncoding:NSUTF8StringEncoding];
         __block NSUInteger calls = 0;
-        SGLyricsTranslationRealSendRequest(job, YES, nil, ^(NSData *data, NSInteger status, NSError *error) {
+        SGLyricsTranslationRealSendRequest(job, YES, nil, nil, ^(NSData *data, NSInteger status, NSError *error) {
             CHECK(NSThread.isMainThread && ++calls == 1 && !error);
         });
         waitFor(^BOOL { return calls > 0; });

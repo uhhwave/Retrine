@@ -259,10 +259,10 @@ def main():
                 "fixture.invalid": {"NSExceptionAllowsInsecureHTTPLoads": True},
             }},
         }))
-        sh(["xcrun", "clang", "-dynamiclib", "-Wl,-u,_SGWGEngineV2,-exported_symbol,_SGWGEngineV2",
+        sh(["xcrun", "--sdk", "macosx", "clang", "-dynamiclib", "-Wl,-u,_SGWGEngineV3,-exported_symbol,_SGWGEngineV3",
             str(tmp / "libsgwg-macos.a"), "-framework", "CoreFoundation", "-framework", "Security",
             "-lresolv", "-o", str(tmp / "libsgwg.dylib")])
-        sh(["xcrun", "clang", "-fobjc-arc", "-fmodules", "-DSGWG_TESTING", "-mmacosx-version-min=14.0", "-Wall",
+        sh(["xcrun", "--sdk", "macosx", "clang", "-fobjc-arc", "-fmodules", "-DSGWG_TESTING", "-mmacosx-version-min=14.0", "-Wall",
             "-I", str(ROOT / "tweak/Sources"),
             str(ROOT / "tweak/Sources/Shared/WireGuard/SGWGCore.m"), str(ROOT / "tweak/Sources/Shared/WireGuard/SGWGTransport.m"),
             str(ROOT / "tweak/Sources/Shared/LyricsSources/LyricsHosts.m"),
@@ -306,11 +306,11 @@ def main():
             run("missing bundled engine", "loader-failure", SGWG_TEST_LOADER_ERROR="WireGuard engine unavailable")
             # Same bundle path, separately built libraries. Never call into a
             # table until its fixed header and all required functions validate.
-            sh(["xcrun", "clang", "-dynamiclib", "-x", "c", "/dev/null", "-o", str(engine)])
+            sh(["xcrun", "--sdk", "macosx", "clang", "-dynamiclib", "-x", "c", "/dev/null", "-o", str(engine)])
             run("absent bridge symbol", "loader-failure", SGWG_TEST_LOADER_ERROR="WireGuard engine incompatible")
             for field in ("version", "size", "setCallback", "start", "status", "lookup",
-                          "rebind", "stop", "inspect", "redact", "freeString"):
-                sh(["xcrun", "clang", "-dynamiclib", "-DINVALIDATE_FIELD=" + field,
+                          "rebind", "stop", "inspect", "redact", "freeString", "setPaused"):
+                sh(["xcrun", "--sdk", "macosx", "clang", "-dynamiclib", "-DINVALIDATE_FIELD=" + field,
                     str(ROOT / "harness/wireguard/invalid-engine.c"), str(tmp / "libsgwg-macos.a"),
                     "-framework", "CoreFoundation", "-framework", "Security", "-lresolv", "-o", str(engine)])
                 run("invalid bridge " + field, "loader-failure", SGWG_TEST_LOADER_ERROR="WireGuard engine incompatible")

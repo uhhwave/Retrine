@@ -320,11 +320,9 @@ typedef NS_ENUM(NSInteger, SGGraphicEqRow) {
 
     _text = [UITextView new];
     _text.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];
-    _text.textColor = UIColor.whiteColor;
     _text.backgroundColor = UIColor.clearColor;
     _text.textContainerInset = UIEdgeInsetsMake(12, 16, 12, 16);
     _text.textContainer.lineFragmentPadding = 0;
-    _text.keyboardAppearance = UIKeyboardAppearanceDark;
     _text.autocorrectionType = UITextAutocorrectionTypeNo;
     _text.autocapitalizationType = UITextAutocapitalizationTypeNone;
     _text.spellCheckingType = UITextSpellCheckingTypeNo;
@@ -363,6 +361,8 @@ typedef NS_ENUM(NSInteger, SGGraphicEqRow) {
     if (path.section == 1) {
         UITableViewCell *cell = SGDequeueCell(table, @"text");
         cell.backgroundColor = SGCardBackground();
+        _text.textColor = SGPagePrimary();
+        _text.keyboardAppearance = SGPageKeyboard();
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         _text.frame = cell.contentView.bounds;
         _text.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;

@@ -28,7 +28,17 @@ id SGRHomeArtworkSlots(UICollectionView *list, NSIndexPath **banner, NSIndexPath
     if (playlist) *playlist = target;
     return harnessEpochUnavailable ? nil : harnessEpoch ?: list;
 }
-UIFont *SGCategoryCappedFont(UIFontTextStyle style, UIFontWeight weight, UIContentSizeCategory largest) { return [UIFont systemFontOfSize:34 weight:weight]; }
+UIFont *SGCategoryCappedFont(UIFontTextStyle style, UIFontWeight weight, UIContentSizeCategory largest) {
+    // Catalyst fixes Dynamic Type at Large. Supply iOS Title 3 metrics at the Kit boundary.
+    if ([style isEqual:UIFontTextStyleTitle3]) {
+        NSDictionary *sizes = @{UIContentSizeCategoryAccessibilityMedium: @31, UIContentSizeCategoryAccessibilityLarge: @37,
+            UIContentSizeCategoryAccessibilityExtraLarge: @45, UIContentSizeCategoryAccessibilityExtraExtraLarge: @53,
+            UIContentSizeCategoryAccessibilityExtraExtraExtraLarge: @60};
+        if (sizes[largest]) return [UIFont systemFontOfSize:[sizes[largest] doubleValue] weight:weight];
+    }
+    UITraitCollection *traits = [UITraitCollection traitCollectionWithPreferredContentSizeCategory:largest];
+    return [UIFont systemFontOfSize:[UIFont preferredFontForTextStyle:style compatibleWithTraitCollection:traits].pointSize weight:weight];
+}
 UIView *SGRGlassCapsuleInside(UIView *control, const void *key, CGSize size, BOOL prominent) { return nil; }
 void SGRShowGlass(UIView *shape, BOOL shown) {}
 void SGRGlassBacks(UIView *shape, UIControl *control) {}
@@ -39,7 +49,6 @@ void SGRGlassGroupDropdownOpened(UIView *source, void (*hold)(UIView *, BOOL)) {
 void SGRGlassGroupMenuClosed(UIView *source) {}
 void SGRGlassGroupSetAlpha(UIView *control, CGFloat alpha) { control.alpha = alpha; }
 void SGRHardTopEdge(UIScrollView *scrollView) {}
-UIControl *SGRHomeTopPicksShowAll(NSString **title) { return nil; }
 CFTimeInterval SGRHomeProbeBegin(void) { return 0; }
 void SGRHomeProbeEnd(SGRHomeProbe probe, CFTimeInterval began) {}
 UIFont *SGMonospacedDigitsFont(UIFont *font) { return font; }
@@ -51,31 +60,42 @@ UIColor *SGRAccentColor(void) { return UIColor.whiteColor; }
 BOOL SGRHomeShortcutGlass(void) { return NO; }
 const CGFloat SGRHomeTileRadius = 14;
 NSString *SGRHomeShelfIdentity(UIView *shelf) { return nil; }
+char SGRHomeHeadingAsideKey;
 void SGRHomeNoteShelf(NSString *identity) {}
 BOOL SGRHomeShelfHidden(NSString *identity) { return NO; }
 NSString *SGRHomeTopPicksFrom(void) { return nil; }
 void SGRHomeMeasureAgain(UIView *view) {}
+id SGRHomeFeedReceipt(UICollectionView *list) { return nil; }
+NSArray *SGRHomeFeedModel(UICollectionView *list) { return nil; }
+UICollectionView *SGRHomeShelfList(UIView *shelf) { return nil; }
+NSArray *SGRHomeHiddenShelves(void) { return @[]; }
+void SGRHomeSelectShelf(NSString *identity) {}
+void SGRHomeSetShelfShown(NSString *identity, BOOL shown) {}
 
-// The shelf Top picks draws large, as check.m builds it.
-@interface HarnessTopPicksShelf : UIView
-@end
-@implementation HarnessTopPicksShelf
-@end
+#import "Core/SGCore.h"
+#import "Settings/SGModPage.h"
+BOOL harnessTopPicksColour = YES;
+#define SGEnabled(key) ([key isEqual:SGRKeyHomeTopPicksColour] && harnessTopPicksColour)
+#include "HomeTopPicks.gen.m"
+#undef SGEnabled
+NSString *SGRHomeShelfIdentityFrom(NSString *small, NSString *title) { return title; }
+NSString *SGRHomeShelfTitle(UIView *shelf) { return nil; }
+SGModRow *SGSwitchRow(NSString *title, NSString *subtitle, NSString *key) { return nil; }
+SGModRow *SGWithSymbol(SGModRow *row, NSString *symbol) { return row; }
 
-BOOL SGRHomeInTopPicks(UIView *view) {
-    for (UIView *v = view; v; v = v.superview) {
-        if ([v isKindOfClass:HarnessTopPicksShelf.class]) return YES;
-    }
-    return NO;
+@interface _TtC16Home_CarouselKit29TouchCancellingCollectionView : UICollectionView
+@end
+@implementation _TtC16Home_CarouselKit29TouchCancellingCollectionView
+@end
+UIView *harnessTopPicksShelf(CGRect frame) {
+    UICollectionView *shelf = [[_TtC16Home_CarouselKit29TouchCancellingCollectionView alloc]
+        initWithFrame:frame collectionViewLayout:[UICollectionViewFlowLayout new]];
+    objc_setAssociatedObject(shelf.collectionViewLayout, &kLargeKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    sg_largeShelf = shelf;
+    return shelf;
 }
 
-// HomeTopPicks.x's watching of a large card as it shows: from its width (kLargeCard) in the Top picks shelf, with
-// Spotify's cover (in id=Encore.ImageView), the holder goes transparent under a copy of the cover across the card's top,
-// bigger, and the cover's watcher in the view's one default place (SGRObserveImage) copies each picture and, with Top
-// picks colors on, tints the card with it; a card it no longer draws large gets its holder back and loses the copy.
-static const CGFloat kLargeCard = 200;
-static char kCopyKey, kTintedKey;
-BOOL harnessTopPicksColour = YES;
+static char kTintedKey;
 
 static UIImageView *coverOf(UIView *card, UIView **holder) {
     __block UIImageView *cover = nil;
@@ -86,38 +106,11 @@ static UIImageView *coverOf(UIView *card, UIView **holder) {
     return cover;
 }
 
-UIImageView *harnessTopPicksCopy(UIView *card) { return objc_getAssociatedObject(card, &kCopyKey); }
-UIImage *harnessTinted(UIView *card) { return objc_getAssociatedObject(card, &kTintedKey); }
-
-BOOL SGRHomeStyleLargeCard(UIView *card) {
-    UIView *holder = nil;
-    UIImageView *cover = coverOf(card, &holder);
-    UIImageView *copy = objc_getAssociatedObject(card, &kCopyKey);
-    if (!SGRHomeInTopPicks(card) || card.bounds.size.width < kLargeCard || !cover) {
-        if (copy) {
-            [copy removeFromSuperview];
-            holder.alpha = 1;
-            objc_setAssociatedObject(card, &kCopyKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        }
-        return NO;
-    }
-    if (!copy) {
-        copy = [UIImageView new];
-        objc_setAssociatedObject(card, &kCopyKey, copy, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [card insertSubview:copy atIndex:0];
-    }
-    copy.frame = CGRectMake(0, 0, card.bounds.size.width, card.bounds.size.width);
-    __weak UIView *weakCard = card;
-    SGRObserveImage(cover, ^(UIImageView *view) {
-        UIView *strongCard = weakCard;
-        if (!strongCard || ![view isDescendantOfView:strongCard]) return;
-        harnessTopPicksCopy(strongCard).image = view.image;
-        if (harnessTopPicksColour) objc_setAssociatedObject(strongCard, &kTintedKey, view.image, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    });
-    holder.alpha = 0;
-    copy.image = cover.image;
-    return YES;
+UIImageView *harnessTopPicksCopy(UIView *card) {
+    for (UIView *child in card.subviews) if ([child isKindOfClass:UIImageView.class]) return (id)child;
+    return nil;
 }
+UIImage *harnessTinted(UIView *card) { return objc_getAssociatedObject(card, &kTintedKey); }
 
 // HomeTiles.m's watching of a shortcut tile: its cover's watcher in the same default place tints the tile.
 void SGRHomeStyleTile(UIView *tile) {
@@ -132,6 +125,7 @@ void SGRHomeUnstyleTile(UIView *tile) {}
 
 // What the sampler's double has been asked, for check.m.
 NSUInteger harnessTintAsks;
+__weak UIImage *harnessPaletteImage;
 // While check.m holds them, the double's answers are kept here for it to hand back in its own order.
 NSMutableArray<dispatch_block_t> *harnessHeldTints;
 
@@ -140,6 +134,10 @@ NSMutableArray<dispatch_block_t> *harnessHeldTints;
 // documents.
 void SGRHomeTintForCover(UIImage *image, BOOL strong, void (^completion)(UIColor *color)) {
     harnessTintAsks++;
+    if (image && image == harnessPaletteImage) {
+        [SGRPalette tintForImage:image surface:SGRElevated(UIColor.blackColor) strong:strong completion:completion];
+        return;
+    }
     UIColor *color = nil;
     if (image.CGImage) {
         unsigned char pixel[4] = {0};

@@ -3,7 +3,7 @@
 
 static NSString *const kBundleName = @"Retrine.bundle";
 
-static NSBundle *resourceBundle(void) {
+NSBundle *SGResourceBundle(void) {
     NSMutableArray<NSString *> *paths = [NSMutableArray array];
     NSString *inApp = [NSBundle.mainBundle pathForResource:kBundleName ofType:nil];
     if (inApp) [paths addObject:inApp];
@@ -37,6 +37,10 @@ static NSString *matchLanguage(NSString *wanted, NSArray<NSString *> *available)
     if (code.length && script.length) {
         NSString *withScript = [NSString stringWithFormat:@"%@-%@", code, script];
         if ([available containsObject:withScript]) return withScript;
+    }
+    if ([code isEqualToString:@"zh"] && !script.length && [available containsObject:@"zh-Hans"]) {
+        NSString *region = parts[NSLocaleCountryCode];
+        if (!region.length || [@[@"CN", @"SG", @"MY"] containsObject:region]) return @"zh-Hans";
     }
     if (code.length && [available containsObject:code]) return code;
     return @"en";
@@ -100,9 +104,10 @@ static void load(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSInteger choice = [NSUserDefaults.standardUserDefaults integerForKey:SGKeyLanguage];
-        NSString *wanted = choice == 1 ? @"en" : choice == 2 ? @"ko" : appLanguage();
+        NSArray<NSString *> *languages = @[@"en", @"ko", @"es", @"vi", @"ru", @"zh-Hans"];
+        NSString *wanted = choice > 0 && (NSUInteger)choice <= languages.count ? languages[choice - 1] : appLanguage();
         if ([wanted isEqualToString:@"en"]) return;
-        NSBundle *bundle = resourceBundle();
+        NSBundle *bundle = SGResourceBundle();
         if (!bundle) return;
         NSString *language = matchLanguage(wanted, bundle.localizations);
         if ([language isEqualToString:@"en"]) return;

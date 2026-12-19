@@ -1,6 +1,8 @@
 #!/bin/bash
 # Real Foundation directories, coordinator and presenters in disposable homes. No Spotify or simulator.
 set -eu
+SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
+export SDKROOT
 cd "$(dirname "$0")"
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT

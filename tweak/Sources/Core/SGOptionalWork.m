@@ -51,11 +51,17 @@ BOOL SGOptionalWorkPathKnownUnsatisfied(void) {
     return network.known && network.status == nw_path_status_unsatisfied;
 }
 
+SGOptionalWorkReason SGOptionalWorkPowerReason(BOOL lowPower, NSProcessInfoThermalState thermal) {
+    if (lowPower) return SGOptionalWorkLowPower;
+    if (thermal >= NSProcessInfoThermalStateSerious) return SGOptionalWorkHeat;
+    return SGOptionalWorkAllowed;
+}
+
 SGOptionalWorkReason SGOptionalWorkReasonForInputs(BOOL lowPower, NSProcessInfoThermalState thermal,
                                                   BOOL pathSatisfied, BOOL constrained, BOOL expensive,
                                                   BOOL allowsExpensive) {
-    if (lowPower) return SGOptionalWorkLowPower;
-    if (thermal >= NSProcessInfoThermalStateSerious) return SGOptionalWorkHeat;
+    SGOptionalWorkReason power = SGOptionalWorkPowerReason(lowPower, thermal);
+    if (power != SGOptionalWorkAllowed) return power;
     if (!pathSatisfied) return SGOptionalWorkNoPath;
     if (constrained) return SGOptionalWorkConstrained;
     if (expensive && !allowsExpensive) return SGOptionalWorkExpensive;

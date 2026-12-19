@@ -8,6 +8,7 @@
 #import "Headers/SPTPlayer.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "LyricsTools.h"
+#import "LyricsSourceControl.h"
 
 // The steps the buttons move an offset by, and the most a step can reach either way.
 static const NSInteger kSmallStep = 10, kLargeStep = 100;
@@ -190,6 +191,36 @@ static UILabel *label(UIFontTextStyle style, UIFontWeight weight, UIColor *color
 }
 @end
 
+static SGROffsetControl *songOffsetControl(NSString *track) {
+    return [[SGROffsetControl alloc] initWithTitle:SGL(@"settings.lyricstools.sync.song.title", @"This song") symbol:@"music.note"
+                                              get:^NSInteger { return SGLyricsTrackOffsetMs(track); }
+                                              set:^(NSInteger ms) { SGLyricsSetTrackOffsetMs(track, ms); }];
+}
+
+static UIStackView *sheetStack(UIView *view) {
+    UIScrollView *scroll = [UIScrollView new];
+    scroll.alwaysBounceVertical = YES;
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    [view addSubview:scroll];
+    UIStackView *stack = [UIStackView new];
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.spacing = kGap;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:stack];
+    UILayoutGuide *safe = view.safeAreaLayoutGuide;
+    [NSLayoutConstraint activateConstraints:@[
+        [scroll.topAnchor constraintEqualToAnchor:view.topAnchor],
+        [scroll.bottomAnchor constraintEqualToAnchor:view.bottomAnchor],
+        [scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
+        [scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
+        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:kTop],
+        [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-kTop],
+        [stack.leadingAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.leadingAnchor constant:kSide],
+        [stack.trailingAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.trailingAnchor constant:-kSide],
+    ]];
+    return stack;
+}
+
 @interface SGRLyricsSyncSheet : UIViewController
 @end
 
@@ -220,29 +251,10 @@ static UILabel *label(UIFontTextStyle style, UIFontWeight weight, UIColor *color
     } else {
         self.view.backgroundColor = UIColor.systemBackgroundColor;
     }
-    UIScrollView *scroll = [UIScrollView new];
-    scroll.alwaysBounceVertical = YES;
-    scroll.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:scroll];
-    _stack = [UIStackView new];
-    _stack.axis = UILayoutConstraintAxisVertical;
-    _stack.spacing = kGap;
-    _stack.translatesAutoresizingMaskIntoConstraints = NO;
-    [scroll addSubview:_stack];
-    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
-    [NSLayoutConstraint activateConstraints:@[
-        [scroll.topAnchor constraintEqualToAnchor:self.view.topAnchor],
-        [scroll.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-        [scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
-        [scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [_stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:kTop],
-        [_stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-kTop],
-        [_stack.leadingAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.leadingAnchor constant:kSide],
-        [_stack.trailingAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.trailingAnchor constant:-kSide],
-    ]];
+    _stack = sheetStack(self.view);
 
     UILabel *title = label(UIFontTextStyleTitle2, UIFontWeightBold, SGRPrimary());
-    title.text = SGL(@"settings.lyricstools.sync.title", @"Sync");
+    title.text = SGL(@"settings.lyricstools.panel", @"Lyrics source & sync");
     title.accessibilityTraits = UIAccessibilityTraitHeader;
     UILabel *song = label(UIFontTextStyleSubheadline, UIFontWeightRegular, SGRSecondary());
     NSDictionary *info = songOf(_track);
@@ -253,9 +265,9 @@ static UILabel *label(UIFontTextStyle style, UIFontWeight weight, UIColor *color
     [_stack addArrangedSubview:head];
 
     NSString *track = _track;
-    _song = [[SGROffsetControl alloc] initWithTitle:SGL(@"settings.lyricstools.sync.song.title", @"This song") symbol:@"music.note"
-                                                get:^NSInteger { return SGLyricsTrackOffsetMs(track); }
-                                                set:^(NSInteger ms) { SGLyricsSetTrackOffsetMs(track, ms); }];
+    SGRLyricsSourceControl *sources = [[SGRLyricsSourcesControlClass() alloc] initWithTrack:track];
+    if (sources) [_stack addArrangedSubview:sources];
+    _song = songOffsetControl(track);
     [_stack addArrangedSubview:card(_song)];
     _footer = label(UIFontTextStyleFootnote, UIFontWeightRegular, SGRTertiary());
     [self showRoute];
@@ -302,6 +314,99 @@ void SGRShowLyricsSync(NSString *trackID) {
 }
 
 #pragma mark - Search LRCLIB
+
+@interface SGRLyricsPreview : UIViewController
+@property (nonatomic, copy) NSString *track;
+@property (nonatomic, copy) NSDictionary *record;
+@property (nonatomic) BOOL alsong;
+@end
+
+@implementation SGRLyricsPreview {
+    SGLyricsRequestContext *_request;
+    UILabel *_sample;
+    UIButton *_apply;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = SGL(@"settings.lyricstools.preview.title", @"Lyrics preview");
+    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    UIStackView *stack = sheetStack(self.view);
+    UILabel *title = label(UIFontTextStyleTitle3, UIFontWeightBold, SGRPrimary());
+    title.text = _record[@"title"];
+    title.accessibilityTraits = UIAccessibilityTraitHeader;
+    [stack addArrangedSubview:title];
+    UILabel *artist = label(UIFontTextStyleSubheadline, UIFontWeightRegular, SGRSecondary());
+    artist.text = _record[@"artist"];
+    if (artist.text.length) [stack addArrangedSubview:artist];
+    _sample = label(UIFontTextStyleBody, UIFontWeightMedium, SGRPrimary());
+    _sample.text = SGL(@"settings.lyricstools.search.searching", @"Searching");
+    [stack addArrangedSubview:card(_sample)];
+    UIButtonConfiguration *config = [UIButtonConfiguration filledButtonConfiguration];
+    config.title = SGL(@"settings.lyricstools.preview.apply", @"Use these lyrics");
+    config.baseBackgroundColor = SGRAccent();
+    config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    _apply = [UIButton buttonWithConfiguration:config primaryAction:nil];
+    [_apply addTarget:self action:@selector(apply) forControlEvents:UIControlEventTouchUpInside];
+    [_apply.heightAnchor constraintGreaterThanOrEqualToConstant:kButton].active = YES;
+    _apply.enabled = NO;
+    [stack addArrangedSubview:_apply];
+    SGROffsetControl *song = songOffsetControl(_track);
+    [stack addArrangedSubview:card(song)];
+    [NSNotificationCenter.defaultCenter addObserver:song selector:@selector(reload) name:SGLyricsOffsetsDidChangeNotification object:nil];
+
+    __weak SGRLyricsPreview *weakSelf = self;
+    _request = [SGRLyricsSourcesControlClass() previewRecord:_record alsong:_alsong done:^(SGLyricsResult *result) {
+        [weakSelf showResult:result];
+    }];
+}
+
+- (void)showResult:(SGLyricsResult *)result {
+    _request = nil;
+    NSMutableArray *lines = [NSMutableArray array];
+    const NSUInteger sampleLines = 6;
+    for (SGKaraokeLine *line in result.karaokeLines) {
+        NSString *text = SGKaraokeLineText(line);
+        if (!text.length) continue;
+        NSInteger seconds = line.start / 1000;
+        [lines addObject:line.timing == SGKaraokeTimingNone ? text :
+            [NSString stringWithFormat:@"%ld:%02ld   %@", (long)seconds / 60, (long)seconds % 60, text]];
+        if (lines.count == sampleLines) break;
+    }
+    if (result.instrumental) [lines addObject:SGL(@"settings.lyricstools.search.kind.instrumental", @"Instrumental")];
+    _sample.text = lines.count ? [lines componentsJoinedByString:@"\n"] : SGL(@"settings.lyricstools.search.unusable.title", @"No lines to show");
+    _apply.enabled = lines.count != 0;
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    [_request cancelRequests];
+    _request = nil;
+}
+
+- (void)apply {
+    _apply.enabled = NO;
+    __weak SGRLyricsPreview *weakSelf = self;
+    BOOL (^current)(void) = ^BOOL {
+        SGRLyricsPreview *me = weakSelf;
+        return me && me.view.window && me.navigationController.topViewController == me &&
+            !me.isMovingFromParentViewController && !me.navigationController.isBeingDismissed;
+    };
+    void (^done)(BOOL) = ^(BOOL pinned) {
+        SGRLyricsPreview *me = weakSelf;
+        if (!me || !current()) return;
+        if (!pinned) {
+            me->_apply.enabled = YES;
+            me->_sample.text = SGL(@"settings.lyricstools.search.unusable.message", @"These lyrics are empty. Pick another result.");
+            return;
+        }
+        [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeSuccess];
+        [me dismissViewControllerAnimated:YES completion:nil];
+    };
+    if (_alsong) SGLyricsPickAlsong(_track, [_record[@"id"] description], current, done);
+    else SGLyricsPickRecord(_track, _record, current, done);
+}
+@end
 
 typedef NS_ENUM(NSInteger, SGRSearchState) {
     SGRSearchIdle,
@@ -530,6 +635,7 @@ static NSString *lengthText(NSInteger seconds) {
         return cell;
     }
     NSDictionary *record = _records[path.row];
+    cell.accessibilityHint = SGL(@"settings.lyricstools.preview.title", @"Lyrics preview");
     if (self.alsong) {
         NSMutableArray<NSString *> *detail = [NSMutableArray arrayWithObject:
             [NSString stringWithFormat:SGL(@"settings.lyricstools.search.id.format", @"ID: %@"), record[@"id"]]];
@@ -541,7 +647,7 @@ static NSString *lengthText(NSInteger seconds) {
         cell.contentConfiguration = content;
         BOOL picked = SGLyricsPinIsAlsong(_track)
             && [[record[@"id"] description] isEqualToString:SGLyricsPinnedID(_track).stringValue];
-        cell.accessoryType = picked ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+        cell.accessoryType = picked ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryDisclosureIndicator;
         cell.tintColor = SGRAccent();
         if (picked) cell.accessibilityTraits |= UIAccessibilityTraitSelected;
         return cell;
@@ -558,7 +664,7 @@ static NSString *lengthText(NSInteger seconds) {
     content.textProperties.numberOfLines = 2;
     cell.contentConfiguration = content;
     BOOL pinned = !SGLyricsPinIsAlsong(_track) && [record[@"id"] isEqual:SGLyricsPinnedID(_track)];
-    cell.accessoryType = pinned ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    cell.accessoryType = pinned ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryDisclosureIndicator;
     cell.tintColor = SGRAccent();
     if (pinned) cell.accessibilityTraits |= UIAccessibilityTraitSelected;
     return cell;
@@ -583,40 +689,11 @@ static NSString *lengthText(NSInteger seconds) {
         return;
     }
     if (_state != SGRSearchDone || path.row >= (NSInteger)_records.count) return;
-    NSUInteger asked = ++_asked;
-    __weak SGRLyricsSearchController *weakSelf = self;
-    BOOL (^current)(void) = ^BOOL {
-        SGRLyricsSearchController *me = weakSelf;
-        return me && me->_asked == asked && me.view.window && !me.isBeingDismissed && !me.navigationController.isBeingDismissed;
-    };
-    if (self.alsong) {
-        SGLyricsPickAlsong(_track, [_records[path.row][@"id"] description], current, ^(BOOL pinned) {
-            SGRLyricsSearchController *me = weakSelf;
-            if (!current()) return;
-            if (!pinned) { [me showUnusable]; return; }
-            [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeSuccess];
-            [me close];
-        });
-        return;
-    }
-    SGLyricsPickRecord(_track, _records[path.row], current, ^(BOOL pinned) {
-    SGRLyricsSearchController *me = weakSelf;
-    if (!current()) return;
-    if (!pinned) {
-        [me showUnusable];
-        return;
-    }
-    [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeSuccess];
-    [me close];
-    });
-}
-
-- (void)showUnusable {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.lyricstools.search.unusable.title", @"No lines to show")
-        message:SGL(@"settings.lyricstools.search.unusable.message", @"These lyrics are empty. Pick another result.") preferredStyle:UIAlertControllerStyleAlert];
-    SGPresentDark(alert);
-    [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.ok", @"OK") style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
+    SGRLyricsPreview *preview = [SGRLyricsPreview new];
+    preview.track = _track;
+    preview.record = _records[path.row];
+    preview.alsong = self.alsong;
+    [self.navigationController pushViewController:preview animated:YES];
 }
 @end
 

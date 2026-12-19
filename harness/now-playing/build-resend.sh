@@ -35,8 +35,8 @@ bridge += "    return state\n}\n"
 test = fixture.with_name("state-budget.swift").read_text()
 output.with_name("budget.swift").write_text(test.replace("// PRODUCTION STATE AND BUDGET", attributes + fitted + bridge))
 PY
-xcrun swiftc -parse-as-library "$OUT/check.swift" -o "$OUT/resend"
+xcrun --sdk macosx swiftc -parse-as-library "$OUT/check.swift" -o "$OUT/resend"
 "$OUT/resend" --dismiss
 "$OUT/resend" --quiet
 "$OUT/resend"
-xcrun swift "$OUT/budget.swift"
+xcrun --sdk macosx swift "$OUT/budget.swift"

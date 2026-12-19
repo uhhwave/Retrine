@@ -6,14 +6,21 @@
 # temporary folder (or OUT) and is removed on exit unless OUT is given.
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-SRC=${SRC:-$(cd "$HERE/../../tweak/Sources" && pwd)}
 LOGOS=${THEOS:-$HOME/theos}/bin/logos.pl
 if [ -n "${OUT:-}" ]; then mkdir -p "$OUT"; else OUT=$(mktemp -d /tmp/now-playing-bar.XXXXXX); trap 'rm -rf "$OUT"' EXIT; fi
 APP=$OUT/NowPlayingBarCheck.app
+if [ "${SIMULATOR:-0}" = 1 ]; then
+    . "$HERE/../app-cache.sh"
+    restore_app "$APP" "${SRC:-}"
+fi
+SRC=${SRC:-$(cd "$HERE/../../tweak/Sources" && pwd)}
 mkdir -p "$APP/Contents/MacOS"
 "$LOGOS" -c generator=internal "$SRC/Redesigned/NowPlayingBar/NowPlayingBar.x" > "$OUT/NowPlayingBar.gen.m"
+"$LOGOS" -c generator=internal "$SRC/Redesigned/Kit/SGRAccent.x" > "$OUT/SGRAccent.gen.m"
 # The device button on the full card (SGRBarPlaceConnect), checked with the minimized row's tuck.
 "$LOGOS" -c generator=internal "$SRC/Redesigned/NowPlayingBar/BarConnect.x" > "$OUT/BarConnect.gen.m"
+"$LOGOS" -c generator=internal "$SRC/Shared/Haptics/ControlHaptics.x" > "$OUT/ControlHaptics.gen.m"
+"$LOGOS" -c generator=internal "$SRC/Shared/Player/PlayerEvents.x" > "$OUT/PlayerEvents.gen.m"
 python3 - "$SRC/Shared/Player/PlayerState.x" "$OUT/repeat.inc" <<'PY'
 import pathlib, sys
 text = pathlib.Path(sys.argv[1]).read_text()
@@ -29,12 +36,16 @@ else
     TARGET=$(uname -m)-apple-ios17.0-macabi
     FRAMEWORKS="-iframework $SDK/System/iOSSupport/System/Library/Frameworks"
 fi
-xcrun clang -target "$TARGET" -fobjc-arc -g -O0 -isysroot "$SDK" $FRAMEWORKS \
+xcrun clang -target "$TARGET" -fobjc-arc -g -O0 -DSG_MEDIA_CLOCK=SGBarFixtureClock -isysroot "$SDK" $FRAMEWORKS \
     -I"$SRC" -I"$SRC/Redesigned/NowPlayingBar" -I"$OUT" -Wall -Werror -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations \
+    -I"$SRC/Shared/Haptics" -I"$SRC/Shared/Player" "$OUT/ControlHaptics.gen.m" "$OUT/PlayerEvents.gen.m" \
+    "$SRC/Redesigned/NowPlayingBar/BarSwipe.m" "$SRC/Redesigned/NowPlayingBar/BarSwipeArtwork.m" \
     "$HERE/check.m" "$HERE/../scene.m" "$HERE/stubs.m" "$OUT/BarConnect.gen.m" \
-    "$SRC/Settings/SGMarquee.m" "$SRC/Redesigned/Kit/SGRTokens.m" \
+    "$SRC/Settings/SGMarquee.m" "$SRC/Redesigned/Kit/SGRTokens.m" "$SRC/Redesigned/Kit/SGRPalette.m" \
+    -I"$SRC/Redesigned/Kit" "$SRC/Redesigned/Kit/SGRPlayingColour.m" "$OUT/SGRAccent.gen.m" \
+    "$SRC/Redesigned/Kit/SGRAccentContext.m" "$SRC/Redesigned/Theme/SGRThemeStore.m" "$SRC/Core/SGTopController.m" \
     "$SRC/Core/SGLog.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGPrefs.m" "$SRC"/Core/SG*Glass*.m \
-    -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreText -framework Foundation \
+    -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreText -framework Foundation -framework CoreImage \
     -o "$APP/Contents/MacOS/now-playing-bar-check"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -59,6 +70,7 @@ PLIST
 if [ "${SIMULATOR:-0}" = 1 ]; then
     cp "$APP/Contents/Info.plist" "$APP/Info.plist"
     mv "$APP/Contents/MacOS/now-playing-bar-check" "$APP/now-playing-bar-check"
+    cache_app "$APP"
     exit 0
 fi
 codesign -f -s - "$APP" >/dev/null 2>&1

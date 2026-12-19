@@ -29,9 +29,12 @@
 #define SGRKeyHomeLook @"spotifyglass.redesign.home.look"
 #define SGRKeyHomePlayingColour @"spotifyglass.redesign.home.playingColor"
 BOOL SGRHomeLook(void);
+void SGRInstallHomeThemeAppearance(void);
 // HomeHeader publishes the enclosing Home as object and its active Following list (if any) in userInfo.
 #define SGRHomeFilterResolved @"SGRHomeFilterResolved"
 #define SGRHomeFollowingListKey @"followingList"
+#define SGRHomeShelvesChanged @"SGRHomeShelvesChanged"
+#define SGRHomeHeadingVisibilityChanged @"SGRHomeHeadingVisibilityChanged"
 // The shortcut tiles as tinted glass pills (HomeTiles.m): the rim, the stronger tint, the rounder pill and cover and the
 // bold names; off, Spotify's tiles. Its own switch, apart from the Home look; unset, it is what the Home look is, so
 // whoever had the look off keeps the plain shortcuts. SGRHomeShortcutGlass is read at launch; ...Stored as it is now,
@@ -75,11 +78,19 @@ UIViewController *SGRHomeSettingsPage(void);   // for Mod Settings (App/ModSetti
 // the small line over the title when there is one ("More like …", for any artist), else the title ("Recents",
 // an artist's name). nil while the shelf has no heading to read. Language-bound, as the headings are.
 NSString *SGRHomeShelfIdentity(UIView *shelf);
+extern char SGRHomeHeadingAsideKey;                // transparent by Top picks, still names the shelf
 // The identity a heading of these two lines gives: "More like …" for "More like" over "Chief Keef", else the title.
 NSString *SGRHomeShelfIdentityFrom(NSString *small, NSString *title);
 NSString *SGRHomeShelfTitle(UIView *shelf);        // the heading's title alone ("Chief Keef" under "More like")
 void SGRHomeNoteShelf(NSString *identity);         // seen on Home now
-NSArray<NSString *> *SGRHomeShelvesSeen(void);     // seen within 30 days, in the order first seen
+NSArray<NSString *> *SGRHomeShelvesSeen(void);     // recent shelves plus hidden and selected ones
+NSArray<NSString *> *SGRHomeHiddenShelves(void);
+void SGRHomeSelectShelf(NSString *identity);
+void SGRHomeSetShelfShown(NSString *identity, BOOL shown); // nil restores all
+UICollectionView *SGRHomeShelfList(UIView *shelf);
+id SGRHomeFeedReceipt(UICollectionView *list);
+NSArray *SGRHomeFeedModel(UICollectionView *list);
+BOOL SGRHomeTopPicksActive(void);
 NSString *SGRHomeShelfHideKey(NSString *identity);
 BOOL SGRHomeShelfHidden(NSString *identity);
 NSString *SGRHomeTopPicksFrom(void);               // the identity stored under SGRKeyHomeTopPicksFrom, nil for the first shelf
@@ -105,9 +116,9 @@ extern const CGFloat SGRHomeTileRadius;
 // `strong` as Kit/SGRPalette.h has it. Main thread, calls back on it.
 void SGRHomeTintForCover(UIImage *image, BOOL strong, void (^completion)(UIColor *color));
 
-// Styles a shelf card (id=Components.UI.HomeCard) drawn large by Top picks (HomeTopPicks.x): a footer in the
-// cover's color under the cover. NO, and the card left as Spotify's, for one at Spotify's own size.
+// Styles a shelf card drawn large by Top picks; NO for one at Spotify's own size.
 BOOL SGRHomeStyleLargeCard(UIView *card);
+void SGRHomeResetLargeCard(UIView *card);
 
 // Whether `view` is in the shelf Top picks draws large (HomeTopPicks.x), whose heading goes unless Show Top picks
 // heading is on (HomeHeadings.x).
@@ -116,9 +127,11 @@ BOOL SGRHomeInTopPicks(UIView *view);
 // title with it: the header's menu offers it (HomeHeader.x), the heading it sits in being gone. nil while Show Top
 // picks heading keeps the heading.
 UIControl *SGRHomeTopPicksShowAll(NSString **title);
-// The page's color from the first large card's cover (HomeHeader.x draws it behind the title, fading to black);
-// nil for none.
-void SGRHomeSetPageTint(UIColor *color);
+// One binding per feed and filter. A late cover sample belongs to its original binding.
+@interface SGRHomePageTint : NSObject
+@property (nonatomic, strong) UIColor *color;
+@end
+SGRHomePageTint *SGRHomeTintForList(UICollectionView *list);
 // What a Home page shows changed around `view` (a card, a shelf heading, a section's cell laid out or given new
 // content): on a Friday the page holding it reads its New Music Friday artwork again on the next turn of the main
 // queue (HomeHeader.x). Chooses no page; a view in no page is let be.

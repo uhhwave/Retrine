@@ -15,12 +15,15 @@
 #import "Artist.h"
 #import "Native/Declutter/Declutter.h"
 #import "Native/Appearance/NativePreferences.h"
+#import "Shared/ArtistProfile/SGArtistIdentity.h"
+#import "Shared/ArtistProfile/SGArtistProfileClip.h"
+#import "Shared/ArtistProfile/SGArtistProfileMenu.h"
 
-static BOOL onArtistPage(UIView *view) {
+static UIView *artistPageOf(UIView *view) {
     for (UIView *v = view.superview; v; v = v.superview) {
-        if ([v.accessibilityIdentifier isEqualToString:SGNativeArtistIdentifier]) return YES;
+        if ([v.accessibilityIdentifier isEqualToString:SGNativeArtistIdentifier]) return v;
     }
-    return NO;
+    return nil;
 }
 
 #pragma mark - header
@@ -162,10 +165,15 @@ static CAGradientLayer *fadeMask(CALayer *host, NSArray<NSNumber *> *locations) 
     return mask;
 }
 
+static char profileKey, backdropKey, appliedSourceKey, pendingSourceKey, requestGenKey;
+
 static UIImageView *artworkSourceIn(UIView *artwork) {
-    __block UIImageView *source = nil;
-    SGForEachView(artwork, ^(UIView *v) {
-        if (!source && [v isKindOfClass:UIImageView.class] && ((UIImageView *)v).image) source = (UIImageView *)v;
+    UIImageView *local = (UIImageView *)SGFirstView(artwork, ^BOOL(UIView *v) {
+        return [v isKindOfClass:SGArtistProfileClip.class];
+    });
+    if (local.image) return local;
+    UIImageView *source = (UIImageView *)SGFirstView(artwork, ^BOOL(UIView *v) {
+        return [v isKindOfClass:UIImageView.class] && ((UIImageView *)v).image;
     });
     return source;
 }
@@ -177,7 +185,6 @@ static void applyPhotoFade(UIView *header) {
     if (!artwork || !clip || clip == artwork) return;
     UIImage *sourceImage = artworkSourceIn(artwork).image;
 
-    static char backdropKey, appliedSourceKey, pendingSourceKey, requestGenKey;
     UIImageView *backdrop = objc_getAssociatedObject(header, &backdropKey);
     if (!backdrop) {
         backdrop = [[UIImageView alloc] init];
@@ -225,7 +232,9 @@ static void applyPhotoFade(UIView *header) {
                         UIView *currentArtwork = SGFindIdentifier(strongHeader, @"Components.Header.UI.ArtworkImage", &kArtworkKey);
                         UIView *currentClip = childOfHeader(currentArtwork, strongHeader);
                         if (currentArtwork != strongArtwork || !currentClip || currentClip == currentArtwork) return;
-                        if (artworkSourceIn(currentArtwork).image != sourceImage) return;
+                        SGArtistProfile *live = [SGArtistProfile forArtist:SGArtistIdentity(strongHeader)];
+                        SGArtistProfileClip *local = objc_getAssociatedObject(strongHeader, &profileKey);
+                        if (local.profile != live || artworkSourceIn(currentArtwork).image != sourceImage) return;
                         objc_setAssociatedObject(strongHeader, &appliedSourceKey, sourceImage, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                         strongBackdrop.image = soft;
                     });
@@ -249,12 +258,58 @@ static void applyPhotoFade(UIView *header) {
     [CATransaction commit];
 }
 
+static void applyProfile(UIView *header) {
+    UIView *page = artistPageOf(header);
+    UIView *artwork = SGFindIdentifier(header, @"Components.Header.UI.ArtworkImage", &kArtworkKey);
+    static char holderKey, imageKey;
+    UIView *holder = SGFindIdentifier(artwork, @"Components.Header.UI.ArtworkImage.ImageView", &holderKey);
+    UIView *stock = SGFindRemembered(holder, &imageKey, ^BOOL(UIView *view) {
+        return SGClassNamed(view.class, @"EncoreImageView") && view.superview == holder;
+    });
+    SGArtistProfileClip *local = objc_getAssociatedObject(header, &profileKey);
+    SGArtistProfile *profile = stock && header.window && page ?
+        [SGArtistProfile forArtist:SGArtistIdentity(header)] : nil;
+    if (local.profile != profile || (local && local.superview != holder)) {
+        [local removeFromSuperview];
+        UIImageView *backdrop = objc_getAssociatedObject(header, &backdropKey);
+        backdrop.image = nil;
+        objc_setAssociatedObject(header, &appliedSourceKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        local = profile ? [[SGArtistProfileClip alloc] initWithFrame:holder.bounds] : nil;
+        objc_setAssociatedObject(header, &profileKey, local, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (local) {
+        if (local.superview != holder || [holder.subviews indexOfObject:local] != [holder.subviews indexOfObject:stock] + 1)
+            [holder insertSubview:local aboveSubview:stock];
+        local.frame = holder.bounds;
+        UIView *clip = childOfHeader(artwork, header);
+        [local show:profile header:header collapsed:CGRectIsEmpty(clip.bounds)];
+    }
+    __weak UIView *weakHeader = header;
+    SGArtistProfileBind(header, artwork, page, nil, ^{
+        UIView *live = weakHeader;
+        if (live) applyProfile(live);
+    });
+    applyPhotoFade(header);
+}
+
+static void layoutArtistHeader(UIView *header) {
+    applyHeader(header);
+    closeUpTitle(header);
+    applyProfile(header);
+}
+
 %hook _TtC35CreativeWorkPlatform_ImageHeaderKit15ImageHeaderView
+- (void)didMoveToWindow {
+    %orig;
+    applyProfile((UIView *)self);
+}
+- (void)didMoveToSuperview {
+    %orig;
+    applyProfile((UIView *)self);
+}
 - (void)layoutSubviews {
     %orig;
-    applyHeader((UIView *)self);
-    closeUpTitle((UIView *)self);
-    applyPhotoFade((UIView *)self);
+    layoutArtistHeader((UIView *)self);
 }
 %end
 
@@ -265,8 +320,7 @@ static void applyPhotoFade(UIView *header) {
     %orig;
     UIView *header = self.superview;
     if (!SGClassNamed(header.class, @"ImageHeaderKit")) return;
-    applyHeader(header);
-    closeUpTitle(header);
+    layoutArtistHeader(header);
 }
 %end
 
@@ -292,7 +346,7 @@ static void hideTabBar(UIView *strip) {
     if (!SGHidden(SGHideArtistTabBar)) return;
     for (UIView *v = ((UIView *)self).superview; v; v = v.superview) {
         if (![v.accessibilityIdentifier isEqualToString:@"Components.UI.TabsSectionHeading"]) continue;
-        if (onArtistPage(v)) hideTabBar(v);
+        if (artistPageOf(v)) hideTabBar(v);
         return;
     }
 }
@@ -319,10 +373,9 @@ enum { kSections = sizeof(sections) / sizeof(sections[0]) };
 // The heading's title, or @"" for a cell that is not a heading.
 static NSString *headingIn(UIView *cell) {
     __block NSString *title = nil;
-    SGForEachView(cell, ^(UIView *v) {
-        if (!title && SGClassNamed(v.class, @"SectionHeadingHome") && v.accessibilityLabel.length) {
-            title = v.accessibilityLabel;
-        }
+    SGFirstView(cell, ^BOOL(UIView *v) {
+        if (SGClassNamed(v.class, @"SectionHeadingHome") && v.accessibilityLabel.length) title = v.accessibilityLabel;
+        return title != nil;
     });
     return title ?: @"";
 }
@@ -335,7 +388,7 @@ static BOOL collapsed(UICollectionViewCell *cell, NSIndexPath *path) {
     SGNativeListPage page;
     BOOL nested;
     UICollectionView *list = SGNativeOuterList(cell, &nested, &page);
-    if (nested || (list ? page != SGNativeArtist : !onArtistPage(cell))) return NO;
+    if (nested || (list ? page != SGNativeArtist : !artistPageOf(cell))) return NO;
     static char likedKey;
     if (hideLiked && SGFindIdentifier(cell, @"Components.UI.LikedSongs.Row", &likedKey)) return YES;
     if (!sectionMask || !path || !list) return NO;

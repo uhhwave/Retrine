@@ -77,32 +77,109 @@ static void setIcon(NSString *icon, void (^done)(void)) {
 
 // Default and then each icon, as a picture beside its name, a checkmark against the one on the home screen. A
 // pick stays on the page, and the checkmark moves once iOS has taken it.
-@interface SGAppIconPage : SGPage
+@interface SGAppIconPage : SGPage <UISearchBarDelegate>
 - (instancetype)initWithNames:(NSArray<NSString *> *)names;
 @end
 
 @implementation SGAppIconPage {
     NSArray<NSString *> *_names;
+    NSArray<NSString *> *_visibleNames;
+    BOOL _showsDefault;
+    UISearchBar *_search;
 }
 
 - (instancetype)initWithNames:(NSArray<NSString *> *)names {
     if (!(self = [super initWithStyle:UITableViewStyleInsetGrouped])) return nil;
     self.title = SGL(@"settings.appicon.title", @"App icon");
-    _names = names;
+    _names = _visibleNames = names;
+    _showsDefault = YES;
     return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    _search = [UISearchBar new];
+    _search.searchBarStyle = UISearchBarStyleMinimal;
+    _search.placeholder = SGL(@"settings.search.placeholder", @"Search");
+    _search.delegate = self;
+    [_search sizeToFit];
+    self.tableView.tableHeaderView = _search;
+    self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(styleSearch:) name:SGPageThemeDidChange object:nil];
+    [self styleSearch:nil];
+}
+
+- (void)fitEmptyNote {
+    UITableView *table = self.tableView;
+    if (table.tableFooterView && table.bounds.size.width > 0)
+        SGFitNote(table, table.tableFooterView, SGSectionGap, SGSectionGap);
+}
+
+- (void)styleSearch:(NSNotification *)note {
+    _search.tintColor = SGGreen();
+    _search.keyboardAppearance = SGPageKeyboard();
+    _search.searchTextField.textColor = SGPagePrimary();
+    _search.searchTextField.backgroundColor = SGCardBackground();
+    [self fitEmptyNote];
 }
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    SGInsetForBars(self.tableView);
+    UITableView *table = self.tableView;
+    SGInsetForBars(table);
+    CGFloat width = table.bounds.size.width;
+    CGFloat height = [_search sizeThatFits:CGSizeMake(width, CGFLOAT_MAX)].height;
+    if (_search.bounds.size.height != height) {
+        _search.frame = CGRectMake(0, 0, width, height);
+        table.tableHeaderView = _search;
+    }
+    [self fitEmptyNote];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [_search resignFirstResponder];
+}
+
+- (void)searchBarTextDidBeginEditing:(UISearchBar *)bar {
+    [bar setShowsCancelButton:YES animated:YES];
+}
+
+- (void)searchBarTextDidEndEditing:(UISearchBar *)bar {
+    [bar setShowsCancelButton:NO animated:YES];
+}
+
+- (void)searchBarSearchButtonClicked:(UISearchBar *)bar {
+    [bar resignFirstResponder];
+}
+
+- (void)searchBarCancelButtonClicked:(UISearchBar *)bar {
+    bar.text = @"";
+    [self searchBar:bar textDidChange:@""];
+    [bar resignFirstResponder];
+}
+
+- (void)searchBar:(UISearchBar *)bar textDidChange:(NSString *)text {
+    NSString *query = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    _showsDefault = !query.length || [label(nil) localizedStandardContainsString:query];
+    _visibleNames = _names;
+    if (query.length) {
+        _visibleNames = [_names filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *name, NSDictionary *bindings) {
+            return [label(name) localizedStandardContainsString:query];
+        }]];
+    }
+    self.tableView.tableFooterView = _showsDefault || _visibleNames.count ? nil : SGNote(SGL(@"settings.search.none", @"No Results"));
+    [self fitEmptyNote];
+    [self.tableView reloadData];
 }
 
 - (NSString *)iconAt:(NSIndexPath *)path {
-    return path.row > 0 ? _names[(NSUInteger)path.row - 1] : nil;
+    if (_showsDefault && !path.row) return nil;
+    return _visibleNames[(NSUInteger)path.row - _showsDefault];
 }
 
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-    return (NSInteger)_names.count + 1;
+    return (NSInteger)_visibleNames.count + _showsDefault;
 }
 
 - (CGFloat)tableView:(UITableView *)table heightForFooterInSection:(NSInteger)section {
@@ -127,6 +204,7 @@ static void setIcon(NSString *icon, void (^done)(void)) {
     UIImageView *tick = current ? SGSymbolView(@"checkmark", 13, UIImageSymbolWeightSemibold, 16) : nil;
     tick.tintColor = SGGreen();
     cell.accessoryView = tick;
+    cell.accessibilityLabel = content.text;
     cell.accessibilityTraits = UIAccessibilityTraitButton | (current ? UIAccessibilityTraitSelected : 0);
     return cell;
 }

@@ -2,7 +2,7 @@
 #import "Redesigned/Kit/SGRSurface.h"
 #import "Redesigned/Kit/SGRGlass.h"
 
-static char kGlass, kReshuffle, kClose, kMoveUp, kRemove, kClear;
+static char kGlass, kControls;
 static char kQueueShade;
 
 @interface SGRQueueShade : UIView
@@ -91,6 +91,44 @@ static void capsule(UIView *view, BOOL prominent) {
     SGRGlassCapsuleInside(view, &kGlass, view.bounds.size, prominent);
 }
 
+static NSString *const controlPrefixes[] = {
+    @"reshuffle-button", @"queue-close-edit-button", @"queue-edit-toolbar-move-up",
+    @"queue-edit-toolbar-remove", @"queue-edit-toolbar-clear-selection"
+};
+enum { kControlCount = sizeof(controlPrefixes) / sizeof(controlPrefixes[0]) };
+
+@interface SGRQueueControls : NSObject
+- (void)styleIn:(UIView *)root;
+@end
+
+@implementation SGRQueueControls {
+    __weak UIView *_controls[kControlCount];
+}
+- (void)styleIn:(UIView *)root {
+    __block NSUInteger missing = 0;
+    for (NSUInteger i = 0; i < kControlCount; i++) {
+        UIView *view = _controls[i];
+        if ([view.accessibilityIdentifier hasPrefix:controlPrefixes[i]] && [view isDescendantOfView:root]) continue;
+        _controls[i] = nil;
+        missing++;
+    }
+    if (missing) SGFirstView(root, ^BOOL(UIView *view) {
+        NSString *identifier = view.accessibilityIdentifier;
+        if (!identifier) return NO;
+        for (NSUInteger i = 0; i < kControlCount; i++) {
+            if (self->_controls[i] || ![identifier hasPrefix:controlPrefixes[i]]) continue;
+            self->_controls[i] = view;
+            missing--;
+            break;
+        }
+        return !missing;
+    });
+    capsule(_controls[0], YES);
+    capsule(_controls[1], NO);
+    for (NSUInteger i = 2; i < kControlCount; i++) capsule(_controls[i].superview, NO);
+}
+@end
+
 %hook _TtC14Queue_ViewImpl19QueueViewController
 - (void)viewDidLayoutSubviews {
     %orig;
@@ -110,11 +148,12 @@ static void capsule(UIView *view, BOOL prominent) {
         }
         [shade bind];
     }
-    capsule(SGFindIdentifier(root, @"reshuffle-button", &kReshuffle), YES);
-    capsule(SGFindIdentifier(root, @"queue-close-edit-button", &kClose), NO);
-    capsule(SGFindIdentifier(root, @"queue-edit-toolbar-move-up", &kMoveUp).superview, NO);
-    capsule(SGFindIdentifier(root, @"queue-edit-toolbar-remove", &kRemove).superview, NO);
-    capsule(SGFindIdentifier(root, @"queue-edit-toolbar-clear-selection", &kClear).superview, NO);
+    SGRQueueControls *controls = objc_getAssociatedObject(root, &kControls);
+    if (!controls) {
+        controls = [SGRQueueControls new];
+        objc_setAssociatedObject(root, &kControls, controls, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [controls styleIn:root];
 }
 %end
 

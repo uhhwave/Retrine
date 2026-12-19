@@ -29,9 +29,16 @@ if mode == "seams":
     # Only the current hero runs the identifier scenarios. Baselines draw the off hero with their own API.
     if sys.argv[3] == "0":
         replace("SGMotionPageIdentifierCover(", "SGRAlbumTestIdentifierCover(")
+        replace("SGMotionPageStill(", "SGRAlbumTestPageStill(")
     if "SGMotionPageStillEditionCover(" in source:
         replace("SGMotionPageStillEditionCover(", "SGRAlbumTestStillEditionCover(")
     replace("SGMotionPoster(file,", "SGRAlbumTestPoster(file,")
+    if "SGMotionOpeningPoster(file," in source:
+        replace("SGMotionOpeningPoster(file,", "SGRAlbumTestPoster(file,")
+        # The windowed host can launch inactive or with different system accessibility settings.
+        replace("UIApplication.sharedApplication.applicationState", "UIApplicationStateActive")
+        replace("SGRReduceMotion(),", "NO,")
+        replace("SGRMotionHeldForPowerOrHeat(), UIAccessibilityIsVideoAutoplayEnabled()", "NO, YES")
     replace("SGRCoverRead(poster,", "SGRAlbumTestStillRead(poster,")
     if "_clip = [[SGRHeaderClip alloc]" in source:
         replace("_clip = [[SGRHeaderClip alloc]", "_clip = [[SGRAlbumTestClipClass() alloc]")

@@ -39,12 +39,12 @@ static void barsToggle(BOOL on) {
 static void checkAccentDelivery(SGRPlayingBarsView *bars, BOOL inlineStyle, dispatch_block_t then) {
     extern UIColor *harnessPageAccent;
     CALayer *layer = bars.layer.sublayers.firstObject;
-    CFTimeInterval phase = [layer animationForKey:@"transform.scale.y"].beginTime;
+    CFTimeInterval phase = [layer animationForKey:@"bounds.size.height"].beginTime;
     harnessPageAccent = UIColor.magentaColor;
     [NSNotificationCenter.defaultCenter postNotificationName:SGRAccentDidChangeNotification object:nil];
     dispatch_async(dispatch_get_main_queue(), ^{
         HARNESS_CHECK(CGColorEqualToColor(layer.backgroundColor, (inlineStyle ? UIColor.magentaColor : UIColor.whiteColor).CGColor));
-        HARNESS_CHECK([layer animationForKey:@"transform.scale.y"].beginTime == phase);
+        HARNESS_CHECK([layer animationForKey:@"bounds.size.height"].beginTime == phase);
         then();
     });
 }

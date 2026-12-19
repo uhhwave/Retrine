@@ -81,7 +81,8 @@ static void submit(dispatch_queue_t queue, dispatch_block_t block) {
 // Stand in for the Neural Engine absent from the simulator's compute device list.
 #define MLAllComputeDevices() @[NSNull.null]
 #define MLNeuralEngineComputeDevice NSNull
-#define SGPlayerMusicClientFormat readClientFormat
+#define SGPlayerStageFormat readClientFormat
+#define SGPlayerSpeedAllowed() YES
 #define dispatch_async submit
 #define SGSingModelURL() (SGSingChosenModel() == SGSingModelLight ? [NSURL fileURLWithPath:@"/mock/separator-light.mlmodelc"] : nil)
 #define SGSingModelCurrentState() (SGSingModelURL() ? SGSingModelReady : SGSingModelMissing)
@@ -90,7 +91,8 @@ static void submit(dispatch_queue_t queue, dispatch_block_t block) {
 #import "Sing.m"
 #undef scheduledTimerWithTimeInterval
 #undef dispatch_async
-#undef SGPlayerMusicClientFormat
+#undef SGPlayerSpeedAllowed
+#undef SGPlayerStageFormat
 #undef MLNeuralEngineComputeDevice
 #undef MLAllComputeDevices
 
@@ -393,7 +395,7 @@ static OSStatus chainTone(void *context, UInt32 frames, AudioBufferList *data, U
 static void localRender(void) {
     float l[32], r[32];
     struct { AudioBufferList list; AudioBuffer second; } buffers = {{2, {{1, sizeof l, l}}}, {1, sizeof r, r}};
-    stage(32, &buffers.list, chainTone, NULL);
+    stage(32, &buffers.list, chainTone, NULL, false);
 }
 
 static void checkPausedReconnect(void) {
@@ -403,7 +405,7 @@ static void checkPausedReconnect(void) {
     id observer = [NSNotificationCenter.defaultCenter addObserverForName:SGSingChangedNotification object:nil queue:nil
         usingBlock:^(NSNotification *note) { published = SGSingCurrentState(); }];
     AudioUnit output = (AudioUnit)&clientFormat;
-    clientFormat = (AudioStreamBasicDescription){.mSampleRate = 48000, .mFormatID = kAudioFormatLinearPCM,
+    clientFormat = (AudioStreamBasicDescription){.mSampleRate = 32000, .mFormatID = kAudioFormatLinearPCM,
         .mChannelsPerFrame = 2, .mBitsPerChannel = 32, .mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsNonInterleaved};
     musicOutputChanged(output);
     localRender();
@@ -421,6 +423,9 @@ static void checkPausedReconnect(void) {
 }
 
 static void checkModelReselection(void) {
+    clientFormat = (AudioStreamBasicDescription){.mSampleRate = kSGSingRate, .mFormatID = kAudioFormatLinearPCM,
+        .mChannelsPerFrame = 2, .mBitsPerChannel = 32, .mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsNonInterleaved};
+    musicOutputChanged((AudioUnit)&clientFormat);
     Method reader = class_getClassMethod(MLModel.class, @selector(modelWithContentsOfURL:configuration:error:));
     IMP stub = imp_implementationWithBlock(^MLModel *(id cls, NSURL *url, MLModelConfiguration *config, NSError **error) {
         return [TickModel alloc];
@@ -433,7 +438,6 @@ static void checkModelReselection(void) {
     SGSetSingSpatial(NO);
     SGSetSingOn(YES);
     engine = atomic_load(&sg_engine);
-    atomic_store(&sg_formatTaken, true);
     until(^BOOL { return sg_refused == kElsewhere && !SGSingEngineOn(engine); }, 5, @"remote before model selection");
     HARNESS_CHECK(SGSingHeldLead() == 0);
     SGSetSingChosenModel(SGSingModelFull);
@@ -444,6 +448,7 @@ static void checkModelReselection(void) {
     HARNESS_CHECK(!sg_refused && SGSingEngineOn(engine));
     until(^BOOL { return SGSingEngineSeparating(engine); }, 3, @"separation on the reselected model");
     SGSetSingOn(NO);
+    musicOutputChanged(NULL);
     SGSingLoaderPurge(@"end model reselection case");
     until(^BOOL { return SGSingLoaderOutstanding() == 0; }, 3, @"model loads finished before restoring Core ML");
     method_setImplementation(reader, original);
@@ -461,9 +466,10 @@ static void checkWatch(NSSet *listeners) {
     SGSetSingLevel(0);
     SGSetSingOn(YES);
     engine = atomic_load(&sg_engine);
-    atomic_store(&sg_formatTaken, true);
     NSSet *both = [NSSet setWithArray:@[@"gestures", @"sing"]], *gestures = [NSSet setWithObject:@"gestures"];
-    HARNESS_CHECK([listeners isEqual:both]);
+    HARNESS_CHECK([listeners isEqual:gestures]);
+    musicOutputChanged((AudioUnit)&clientFormat);
+    until(^BOOL { return [listeners isEqual:both]; }, 1, @"spatial demand at supported output arrival");
     float l[1024], r[1024];
     CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + 6;
     do {
@@ -478,9 +484,11 @@ static void checkWatch(NSSet *listeners) {
     observed = &engine->wake;
     atWait(timed, ^{});
     atWait(indefinite, ^{ report(YES, 10); });
+    noTicks();
     HARNESS_CHECK(SGSingHeldLead() == lead);
     HARNESS_CHECK([listeners isEqual:gestures]);
     atWait(timed, ^{ report(NO, 10); });
+    nextTick();
     HARNESS_CHECK(SGSingHeldLead() == lead);
     SGSingEngineRender(engine, 1024, l, r, tone, NULL);
     HARNESS_CHECK(mixed(l, r));
@@ -579,7 +587,7 @@ static void checkHandback(void) {
             until(^BOOL { return sg_hot; }, 2, @"heat with lead");
         }
         report(YES, 20.02);
-        nextTick();
+        noTicks();
         HARNESS_CHECK(SGSingHeldLead() == small && !SGSingCommandRead().at);
         if (mode == 2) {
             HarnessThermal(NSProcessInfoThermalStateNominal);

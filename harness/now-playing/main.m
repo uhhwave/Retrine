@@ -16,13 +16,19 @@
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
 #import "Shared/LiveActivity/LiveActivity.h"
 #import "Shared/ArtistBlock/ArtistBlock.h"
+#if SG_CLOVER
+#import "Shared/ShaderPort/SGShaderPort.h"
+void cloverChecks(void);
+#endif
 
 #pragma mark - the system, underneath
 
 static NSDictionary *sg_system;   // what the system was last given
 static NSUInteger sg_sets;
+static BOOL sg_drainBeforeWrite;
 
 static void systemSet(id self, SEL _cmd, NSDictionary *info) {
+    if (sg_drainBeforeWrite && !NSThread.isMainThread) dispatch_sync(dispatch_get_main_queue(), ^{});
     extern void harnessRecordPublished(NSDictionary *);
     harnessRecordPublished(info);
     sg_system = info;
@@ -48,6 +54,9 @@ void SGMigrateKey(NSString *from, NSString *to) {}
 BOOL harnessActivityOn;
 static BOOL artistBlockOn, featured;
 BOOL SGFlag(NSString *key, BOOL fallback) {
+#if SG_CLOVER
+    if ([key isEqual:SGKeyShaderPort]) return [NSUserDefaults.standardUserDefaults boolForKey:key];
+#endif
     if ([key isEqual:SGKeyArtistBlock]) return artistBlockOn;
     if ([key isEqual:SGKeyArtistBlockFeatured]) return featured;
     if ([key isEqual:SGKeyLiveActivity]) return harnessActivityOn;
@@ -701,6 +710,22 @@ static void pronunciation(void) {
     sg_lines = was;
 }
 
+static void pausedBackgroundWrite(void) {
+    MPNowPlayingInfoCenter *center = MPNowPlayingInfoCenter.defaultCenter;
+    center.nowPlayingInfo = spotifyInfo(@"Song", 0, 0);
+    drainMain();
+    sg_drainBeforeWrite = YES;
+    __block BOOL finished = NO;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        center.nowPlayingInfo = spotifyInfo(@"Song", 60, 0);
+        dispatch_async(dispatch_get_main_queue(), ^{ finished = YES; });
+    });
+    HARNESS_AWAIT(finished);
+    sg_drainBeforeWrite = NO;
+    check(finished && [sg_system[MPMediaItemPropertyArtist] isEqual:@"Later"] && !HarnessRowArmed(),
+          @"a slow background write cannot overwrite the paused lyric after the main queue drains");
+}
+
 static void pausedTrackDuringTick(void) {
     MPNowPlayingInfoCenter *center = MPNowPlayingInfoCenter.defaultCenter;
     NSArray *saved = sg_lines;
@@ -891,11 +916,16 @@ int main(void) {
         sg_lines = @[lineOf(@"Hello", 0, 100), lineOf(@"Later", 60000, 61000)];
         BOOL lyrics = getenv("LSL") != NULL;
         printf("lock screen lyrics %s\n", lyrics ? "on" : "off");
+#if SG_CLOVER
+        cloverChecks();
+        return failures != 0;
+#endif
         if (getenv("ARTIST_SKIP")) { songBlockOccurrence(); return failures != 0; }
         if (lyrics) progressBar();
         if (lyrics) translation();
         if (lyrics) rowDeadlines();
         if (lyrics) pronunciation();
+        if (lyrics) pausedBackgroundWrite();
         if (lyrics) pausedTrackDuringTick();
         if (lyrics) deletedTranslation();
         sameTitle();

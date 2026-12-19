@@ -6,3 +6,4 @@ BOOL SGCoverEncode(NSURL *source, UTType *type, NSURL *output, CGFloat pixels, N
 BOOL SGCoverPlayable(NSURL *file);
 enum { SGCoverStillMaxPixels = 640 };
 BOOL SGCoverWriteStill(NSURL *picture, NSURL *movie, NSURL *output, NSError **error);
+NSData *SGCoverProfileStill(NSURL *picture, NSURL *movie, NSError **error);

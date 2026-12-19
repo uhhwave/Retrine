@@ -210,6 +210,9 @@ void SAPOfflineLibraryStoreFlushForTesting(void) {dispatch_sync(snapshotQueue(),
 }
 - (void)validateNext{
  if([self isStopped])return;
+ if(self.identitiesOnly && self.candidates.count)
+  [NSNotificationCenter.defaultCenter postNotificationName:@"SAPOfflineLyricsScanProgress" object:nil
+   userInfo:@{@"completed":@(self.validationOffset),@"total":@(self.candidates.count)}];
  if(self.validationOffset==self.candidates.count){
   if(self.identitiesOnly){[self finish:nil rows:self.downloaded.copy];return;}
   if(self.progress)self.progress(0,self.downloaded.count);[self hydrateNext];return;}

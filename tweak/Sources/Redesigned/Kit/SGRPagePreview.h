@@ -108,9 +108,9 @@ extern const CGFloat SGRPreviewTitleTop, SGRPreviewTitleRowHeight, SGRPreviewTit
 
 // The header of the playlist, album and artist pages (Kit/SGRHeaderInfo.h): the artwork in `cover`'s color full
 // bleed at the top, dissolving into the page's field (which takes the cover's color), the title and two lines of
-// detail centered under it, and the row of glass controls with the white Play between shuffle and `trailing`, in
-// that order right to left too, as the real header keeps it. A glass badge of `badge` sits over the artwork's lower
-// leading corner, hidden until its alpha is set.
+// detail centered under it, and the row of glass controls with the white Play between `leading` (shuffle, the artist's
+// Info) and `trailing`, in that order right to left too, as the real header keeps it. A glass badge of `badge` sits over
+// the artwork's lower leading corner, hidden until its alpha is set.
 @interface SGRPreviewHeader : NSObject
 @property (nonatomic, weak, readonly) UIView *part;
 @property (nonatomic, readonly) UIView *badge;
@@ -123,7 +123,8 @@ extern const CGFloat SGRPreviewTitleTop, SGRPreviewTitleRowHeight, SGRPreviewTit
 // Only playlist previews have a face beside the creator and a description below the controls.
 - (void)setCreatorLine:(BOOL)line picture:(BOOL)picture description:(BOOL)description;
 @end
-SGRPreviewHeader *SGRPreviewAddHeader(SGRPagePreview *card, NSUInteger cover, NSString *badge, NSString *trailing);
+SGRPreviewHeader *SGRPreviewAddHeader(SGRPagePreview *card, NSUInteger cover, NSString *badge, NSString *leading,
+                                      NSString *trailing);
 
 // A list of `count` tracks, with their covers from `firstCover` on or, without, their numbers; the first playing,
 // its title in the accent color.

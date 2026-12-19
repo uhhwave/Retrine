@@ -9,7 +9,6 @@
 NSNotificationName const SAPOfflineLyricsRequestedNotification = @"SAPOfflineLyricsRequested";
 NSNotificationName const SAPOfflineLyricsRemovedNotification = @"SAPOfflineLyricsRemoved";
 
-__attribute__((visibility("default"))) BOOL SAPOfflineLyricsPatched(void) { return SAP_OFFLINE_LYRICS_PATCHED; }
 
 // spotify:<kind>:<22 base62 characters>, nothing else: the URI ends up in a SQLite key and a provider query.
 static BOOL entityURI(NSString *uri, NSString *kind) {
@@ -182,7 +181,7 @@ static void verifyRemovedBatch(NSArray<NSString *> *tracks, NSUInteger offset, u
 }
 
 void SAPRequestOfflineLyrics(NSString *uri, NSArray *trackURLs) {
-    if (!SAP_OFFLINE_LYRICS_PATCHED) return;
+    if (!SAPOfflineLyricsPatched()) return;
     dispatch_async(dispatch_get_main_queue(), ^{
         ensureState();
         uint64_t epoch = ++sg_nextEpoch;
@@ -215,7 +214,7 @@ void SAPRequestOfflineLyrics(NSString *uri, NSArray *trackURLs) {
 }
 
 void SAPRemoveOfflineLyrics(NSString *uri, NSArray *trackURLs) {
-    if (!SAP_OFFLINE_LYRICS_PATCHED) return;
+    if (!SAPOfflineLyricsPatched()) return;
     dispatch_async(dispatch_get_main_queue(), ^{
         ensureState();
         uint64_t removeStartEpoch = ++sg_nextEpoch;
@@ -243,7 +242,7 @@ void SAPRemoveOfflineLyrics(NSString *uri, NSArray *trackURLs) {
 }
 
 id SAPOfflineLyricsFollowCall(id service, id method, id payload, BOOL single, id callback) {
-    if (!SAP_OFFLINE_LYRICS_PATCHED || ![payload isKindOfClass:NSData.class]) return callback;
+    if (!SAPOfflineLyricsPatched() || ![payload isKindOfClass:NSData.class]) return callback;
     BOOL offline = [service isEqual:SAPOfflineService];
     BOOL playlist = [service isEqual:@"spotify.playlist_esperanto.proto.PlaylistService"] && [method isEqual:@"SetOfflineState"];
     BOOL add = offline && [method isEqual:@"AddDownload"];

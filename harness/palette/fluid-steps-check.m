@@ -74,7 +74,7 @@ static void checkPreviewPixels(SGRFluidGPULayer *gpu) {
 }
 
 UIColor *SGRAccentColor(void) { return UIColor.greenColor; }
-BOOL SGRPlayerIsTransitioning(void) { return NO; }
+CFTimeInterval SGPlayerRenderHoldEnds(void) { return 0; }
 void SGRObservePlayerTransition(id owner, void (^changed)(id)) {}
 void SGRBackdropInkFollow(CFTimeInterval duration) {}
 void SGMusicSpectrumAddReader(void) { HARNESS_FAIL(@"layout started audio analysis"); }
@@ -212,6 +212,27 @@ static void checkPreparation(SGRFluidLayer *layer) {
     HARNESS_CHECK(layer.artworkMoving);
     layer.moving = NO;
     puts("PASS: resign while accessor stays active stops fluid motion and defers work until activation");
+
+    // Issue #179 + B6: inactive artwork change keeps visible snapshot without submissions,
+    // whereas background track change conceals the stale pre-lock frame and prepares static on WillEnterForeground.
+    layer.hidden = NO;
+    layer.moving = YES;
+    [preparations removeAllObjects];
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+    active = NO;
+    [layer setArtwork:blue animated:YES];
+    HARNESS_CHECK(!layer.hidden && !preparations.count && !layer.artworkMoving);
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+    HARNESS_CHECK(layer.hidden && !preparations.count && !layer.artworkMoving);
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillEnterForegroundNotification object:nil];
+    HARNESS_CHECK(preparations.count == 1 && scheduledCover == blue && !layer.artworkMoving);
+    preparations.firstObject();
+    drainMain();
+    HARNESS_CHECK(!layer.hidden && !layer.artworkMoving);
+    activate();
+    HARNESS_CHECK(!layer.hidden && layer.artworkMoving);
+    layer.moving = NO;
+    puts("PASS: inactive keeps snapshot while background drops stale Fluid snapshot and prepares static frame on foreground entry");
 }
 
 int main(void) {

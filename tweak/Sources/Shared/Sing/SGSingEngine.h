@@ -37,6 +37,7 @@
 @class SGSingSeparator;
 
 enum {
+    kSGSingTicksPerSecond = 14112000,
     kSGSingEngineHop = 66150,   // 1.5 s between windows, so neighbors share half a second
 };
 
@@ -48,6 +49,9 @@ typedef struct SGSingEngine SGSingEngine;
 typedef OSStatus (*SGSingPull)(void *context, UInt32 frames, float *left, float *right, UInt32 *sounding);
 
 SGSingEngine *SGSingEngineCreate(void);
+bool SGSingEngineSupportsRate(double rate);
+// Only with renders quiescent. Every call drops the old output's lead, including on disconnect (0).
+void SGSingEngineChangeOutput(SGSingEngine *engine, double rate);
 // Stops the worker and frees the engine; nothing may be rendering through it.
 void SGSingEngineDestroy(SGSingEngine *engine);
 // The separator the worker runs, nil for none (what plays is then dry).
@@ -123,14 +127,15 @@ typedef struct {
     double dropped;            // seconds of held sound never played (flushes), since the engine was made
     unsigned long long aheadStops;   // renders whose reading ahead stopped where Spotify's mixer had no sound yet
     unsigned long long written, played;   // frames pulled from Spotify's mixer and played, since the engine was made
+    uint64_t writtenTicks, playedTicks;
+    bool flushPending, running;
     bool mixing;               // the vocals are turned down now (the hysteresis in SGSingEngine.m)
     double budgetSpent;        // seconds short of vocals since they were last in, of the 8 s it gives up after
     bool budgetHeld;           // none spent while a faster copy loads (SGSingEngineHoldBudget)
 } SGSingEngineStats;
 SGSingEngineStats SGSingEngineReadStats(SGSingEngine *engine);
 // The loudness (RMS) of the separated vocals and of the rest of the song, per tenth of a second, for the `count`
-// tenths up to what plays now, oldest first; 0 where none was separated. For the Sing page to draw: a few atomic
-// reads, the measuring done on the worker.
+// tenths up to what plays now, oldest first; 0 where none was separated. Measured on the worker.
 void SGSingEngineReadLevels(SGSingEngine *engine, float *vocals, float *rest, int count);
 // The model's last error, nil when its last window went through.
 NSString *SGSingEngineError(SGSingEngine *engine);

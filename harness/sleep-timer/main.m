@@ -208,12 +208,14 @@ int main(void) {
         sg_player.state = state(a, @[b, c], @[], NO);
         sg_positionMs = 10000;
         SGSetSleepTimer(SGSleepTimerAtTime, 2);
+        NSUInteger revision = SGSleepTimerRevision();
         CHECK(SGSleepTimerCurrentMode() == SGSleepTimerAtTime && SGSleepTimerEnd() != nil, "a 2 s timer is set");
         CHECK(sg_gain < SGSleepTimerGainAt(2.1) && sg_gain > SGSleepTimerGainAt(1.9), "a timer inside the last minute starts faded");
         runFor(1);
         CHECK(sg_player.pauses == 0 && sg_gain < 0.002f, "a second on, still playing, quieter");
         runFor(1.4);
         CHECK(sg_player.pauses == 1 && SGSleepTimerCurrentMode() == SGSleepTimerOff && !SGSleepTimerEnd(), "at its end it paused and is off");
+        CHECK(SGSleepTimerRevision() != revision, "expiry invalidates menu choices");
         CHECK(sg_gain < 0.002f, "the gain stays down while the pause lands");
         runFor(1.2);
         CHECK(sg_gain == 1, "a second after the pause the gain is back");
@@ -238,6 +240,9 @@ int main(void) {
         HarnessClockAdvance(1.25);
         CHECK(near(sg_gain, SGSleepTimerGainAt(59.875)), "a fractional expiry keeps fade samples on the original set-time grid");
         SGSetSleepTimer(SGSleepTimerAtTime, 30);
+        revision = SGSleepTimerRevision();
+        SGSetSleepTimer(SGSleepTimerAtTime, 30);
+        CHECK(SGSleepTimerRevision() != revision, "replacement with identical deadline invalidates menu choices");
         CHECK(near(sg_gain, SGSleepTimerGainAt(30)), "30 s to go: 30 dB down");
         SGSleepTimerAdd(15 * 60);
         CHECK(fabs(SGSleepTimerEnd().timeIntervalSinceNow - 930) < 1 && sg_gain == 1, "15 minutes more: the end moves on and the gain is back");
@@ -355,6 +360,75 @@ int main(void) {
         SGSetSleepTimer(SGSleepTimerOff, 0);
         CHECK(sg_gain == 1, "canceled: full volume");
 
+        for (NSNumber *kind in @[@(SGSleepTimerEndOfTrack), @(SGSleepTimerEndOfAlbum)]) {
+            SGSleepTimerMode mode = kind.integerValue;
+            NSInteger before = sg_player.pauses;
+            sg_player.state = nil;
+            SGSetSleepTimer(mode, 0);
+            NSInteger parked = sg_playerAsks;
+            HarnessClockAdvance(15);
+            CHECK(sg_playerAsks == parked && SGSleepTimerCurrentMode() == mode, "nil state at set waits for a report without polling");
+            sg_player.state = state(a, @[], @[], NO);
+            sg_positionMs = 85000;
+            runFor(.25);
+            CHECK(near(sg_gain, .031623) && SGSleepTimerCurrentMode() == mode, "nil state at set accepts the first identified track");
+            SPTPlayerTrack *blank = track(@"blank", nil, nil);
+            blank.URI = @"";
+            sg_player.state = state(blank, @[], @[], NO);
+            sg_player.state.contextURI = @"";
+            sg_positionMs = 99900;
+            SGSetSleepTimer(mode, 0);
+            runFor(1);
+            CHECK(SGSleepTimerCurrentMode() == mode && sg_player.pauses == before, "empty identity at set cannot expire on a stale position");
+            sg_positionMs = 85000;
+            sg_player.state = state(a, @[], @[], NO);
+            runFor(.25);
+            CHECK(near(sg_gain, .031623), "first complete report establishes identity and starts the fade");
+            NSUInteger writes = gainWrites;
+            sg_positionMs = 99900;
+            if (mode == SGSleepTimerEndOfTrack) sg_player.state.track = nil;
+            else sg_player.state.contextURI = nil;
+            HarnessClockAdvance(.25);
+            if (mode == SGSleepTimerEndOfTrack) sg_player.state.track = blank;
+            else sg_player.state.contextURI = @"";
+            runFor(0);
+            parked = sg_playerAsks;
+            runFor(15);
+            CHECK(sg_playerAsks == parked && gainWrites == writes && sg_player.pauses == before && SGSleepTimerCurrentMode() == mode,
+                  "missing then empty identity holds the fade without pausing, polling or rewriting gain");
+            sg_player.state = state(a, @[], @[], NO);
+            sg_positionMs = 90000;
+            runFor(0);
+            CHECK(near(sg_gain, .01), "same identity resumes the overdue fade on the recovery report");
+            sg_player.state = state(b, @[], @[], NO);
+            if (mode == SGSleepTimerEndOfAlbum) sg_player.state.contextURI = @"spotify:album:two";
+            runFor(.25);
+            CHECK(sg_player.pauses == before + 1 && SGSleepTimerCurrentMode() == SGSleepTimerOff,
+                  "a genuine transition after recovery still pauses");
+            runFor(1.25);
+        }
+        sg_player.state = state(a, @[b], @[], NO);
+        sg_player.state.contextURI = @"";
+        sg_positionMs = 1000;
+        SGSetSleepTimer(SGSleepTimerEndOfAlbum, 0);
+        sg_player.state.contextURI = @"spotify:album:one";
+        runFor(.25);
+        CHECK(SGSleepTimerCurrentMode() == SGSleepTimerEndOfAlbum, "late album identity is not a context transition");
+        sg_player.state = state(autoplayByKey, @[], @[], NO);
+        sg_player.state.contextURI = nil;
+        runFor(.25);
+        CHECK(sg_player.state.isPaused, "autoplay still ends the album when its context disappears");
+        runFor(1.25);
+        sg_player.state = state(a, @[], @[], NO);
+        sg_player.state.contextURI = nil;
+        sg_positionMs = 85000;
+        SGSetSleepTimer(SGSleepTimerEndOfAlbum, 0);
+        CHECK(near(sg_gain, .031623), "contextless playback fades on its last track");
+        sg_positionMs = 99900;
+        runFor(.25);
+        CHECK(sg_player.state.isPaused && SGSleepTimerCurrentMode() == SGSleepTimerOff, "contextless last track pauses at its end");
+        runFor(1.25);
+
         // Spotify's own timer (SpotifySleepTimer.m), read off the state; the core pauses, never the mod.
         CHECK(sg_observer != nil, "Spotify's timer: an observer of the player's state is added at load");
         sg_fadeChoice = @2;   // 30 s
@@ -469,6 +543,9 @@ int main(void) {
         sg_player.state.sleepTimer = spotifyTimer(1, 10);
         runFor(0.4);
         CHECK(sg_gain == 1, "the mod's own timer running (300 s): it has the gain, Spotify's is not faded");
+        asks = sg_playerAsks;
+        HarnessClockAdvance(1);
+        CHECK(asks == sg_playerAsks, "Spotify's fade does not poll while the mod owns gain");
         SGSetSleepTimer(SGSleepTimerOff, 0);
         runFor(0.4);
         CHECK(sg_gain < 0.1f, "the mod's own canceled: Spotify's, 10 s on, is faded");

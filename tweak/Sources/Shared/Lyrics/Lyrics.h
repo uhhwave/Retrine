@@ -179,6 +179,7 @@ NSInteger SGKaraokeSungEnd(SGKaraokeLine *line);
 NSInteger SGKaraokeLeadLine(NSArray<SGKaraokeLine *> *lines, NSInteger ms);
 // Past a line's end by this much, with the next line at least this far off, the lock screen lets the line go.
 static const NSInteger SGKaraokeBreakMs = 4000;
+static const NSInteger SGLyricsPageBreakMs = 3000;
 // The ms after `position` at which the lock screen's line can next change, -1 for never: where SGKaraokeLeadLine
 // or a break turns over (each line's start, SGKaraokeBreakMs before it, its sung end, and a ms past
 // SGKaraokeBreakMs after its end and its sung end), and the word starts of line `wordsOf`, -1 for none. Some are
@@ -187,6 +188,9 @@ NSInteger SGKaraokeMsToChange(NSArray<SGKaraokeLine *> *lines, NSInteger positio
 // Whether the text is written in a script that does not space its words, so the pieces of a line
 // are words in their own right rather than halves of one.
 BOOL SGKaraokeUnspacedScript(NSString *text);
+BOOL SGKaraokeNeedsSpace(NSString *left, NSString *right);
+// Only for newly parsed clocks, before publication.
+BOOL SGKaraokeRepairClocks(NSArray<SGKaraokeLine *> *lines, NSInteger limitMs);
 // Gives every line the alignment its voice earns: the voice heard first leads, the next one to be
 // named trails, and any after that lead again. A track naming one voice or none is left alone.
 void SGKaraokeAlignVoices(NSArray<SGKaraokeLine *> *lines);
@@ -202,6 +206,7 @@ NSArray<SGKaraokeLine *> *SGKaraokeLinesFromBody(NSData *body);
 @property (nonatomic) NSInteger start, end;
 @property (nonatomic) BOOL spaceBefore, spaceAfter;
 @end
+void SGKaraokeRestoreSpaces(NSArray<SGKaraokePiece *> *pieces, NSString *original);
 // A line timed by the word from its pieces. A piece with no space between it and the one before runs
 // on into that one's word ("wan", "ted" is "wanted"), sung until the later of the two ends; a piece of
 // an unspaced script is a word of its own, joined to the one before. The line ends at `end`, or at its
@@ -221,6 +226,10 @@ NSArray<SGKaraokeLine *> *SGKaraokeInTimeOrder(NSArray<SGKaraokeLine *> *lines);
 
 NSArray<SGKaraokeLine *> *SGKaraokeLinesForTrack(NSString *trackID);   // nil until the lyrics came
 void SGKaraokeKeepLines(NSString *trackID, NSArray<SGKaraokeLine *> *lines);
+// Shared/Pixie/OfflineLyrics.x: the lines Pixie saved for a downloaded track, after a Retrine disk miss.
+// YES when it looks, and then `done` comes on the main queue, with nil lines for none; NO at once, and
+// `done` never comes, in a build without Pixie's offline lyrics.
+BOOL SGPixieSavedLines(NSString *trackID, void (^done)(NSArray<SGKaraokeLine *> *lines, NSString *provider));
 // Main queue: the track's kept lines, request marks and losses dropped.
 void SGKaraokeForgetLyrics(NSString *trackID);
 // Posted on the main queue, object the track's id as SGKaraokePlayingTrack names it, when lines are kept
@@ -234,6 +243,7 @@ BOOL SGKaraokeLooking(NSString *trackID);
 // The headers spclient needs to answer a request as the signed-in app, read off Spotify's own requests:
 // `use` runs at once when one has been seen, else with the first. Never logged or stored. Main queue.
 void SGSpclientHeaders(void (^use)(NSDictionary<NSString *, NSString *> *headers));
+NSDictionary<NSString *, NSString *> *SGSpclientCurrentHeaders(void);
 // Asks spclient for a track's lyrics once, with the headers of Spotify's own requests, for when no
 // page of Spotify's has asked for them, e.g. with the app in the background.
 void SGKaraokeRequestLyrics(NSString *trackID);

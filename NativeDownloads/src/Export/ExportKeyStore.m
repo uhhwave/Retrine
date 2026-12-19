@@ -62,12 +62,18 @@ void SAPExportObserveOfflineSuccess(const uint64_t *r,uintptr_t image) {
     uint8_t body[40];
     if(!image||!readMemory(image+SAPExportLayoutOffset0,body,sizeof(SAPExportLayoutCode0))||memcmp(body,SAPExportLayoutCode0,sizeof(SAPExportLayoutCode0))||
        !readMemory(image+SAPExportLayoutOffset1,body,sizeof(SAPExportLayoutCode1))||memcmp(body,SAPExportLayoutCode1,sizeof(SAPExportLayoutCode1)))return;
+#if SAP_EXPORT_LAYOUT_HAS_HELPER
+    if(!readMemory(image+SAPExportLayoutHelperOffset,body,sizeof(SAPExportLayoutHelperCode))||memcmp(body,SAPExportLayoutHelperCode,sizeof(SAPExportLayoutHelperCode)))return;
+#endif
+#if SAP_EXPORT_LAYOUT_HAS_ENTRY
+    if(!readMemory(image+SAPExportLayoutEntryOffset,body,sizeof(SAPExportLayoutEntryCode))||memcmp(body,SAPExportLayoutEntryCode,sizeof(SAPExportLayoutEntryCode)))return;
+#endif
 #else
     (void)image;
 #endif
     uintptr_t functor=0,wrapper=0,owner=0,descriptor=0;uint8_t file[20],key[16];
     if(!r||!readMemory(r[0],&functor,8)||!readMemory(functor,&wrapper,8)||!readMemory(wrapper+8,&owner,8)||
-       !readMemory(owner+0xc8,&descriptor,8)||!readMemory(descriptor+4,file,20)||!readMemory(r[1],key,16))return;
+       !readMemory(owner+SAPExportOwnerDescriptorOffset,&descriptor,8)||!readMemory(descriptor+4,file,20)||!readMemory(r[1],key,16))return;
     storeKey(file,key);
     SAP_TRACE("export","media_key_candidate_observed",0,@{@"file_identifier":keyHex([NSData dataWithBytes:file length:20]),@"source":@"native_offline_success",@"key_in_log":@NO,@"validity_proven":@NO});
     atomic_fetch_add(&offlineKeys,1);memset_s(key,sizeof(key),0,sizeof(key));

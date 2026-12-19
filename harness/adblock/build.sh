@@ -1,6 +1,8 @@
 #!/bin/sh
 # Run the real Hub hook on macOS; an optional source path supports isolated mutation checks.
 set -eu
+SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
+export SDKROOT
 cd "$(dirname "$0")"
 SRC=$(cd ../../tweak/Sources && pwd)
 OUT=$(mktemp -d /tmp/retrine-adblock.XXXXXX)

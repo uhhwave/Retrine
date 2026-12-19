@@ -34,10 +34,11 @@
 #import "Core/SGPrefs.h"
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "../harness-fail.h"
+#import "../harness-wait.h"
 #define COVER_TRANSITION_ONLY
 #import "../morph/compact.inc"
 
-static __weak UIView *mixCard, *mixMiniArt;
+static __weak UIView *mixCard, *mixMiniArt, *mixPane;
 @interface SGRHarnessParentFirstBitmap : UIImageView
 @property(nonatomic) BOOL parentWillDeliver;
 - (void)parentDelivered;
@@ -63,9 +64,83 @@ CGRect SGRNowPlayingCardFrameIn(UIView *host, CGFloat *radius) {
     if (radius) *radius = 24;
     return mixCard.window ? [mixCard convertRect:mixCard.bounds toView:host] : CGRectNull;
 }
+UIView *SGRNowPlayingCardSource(UIView **glass) {
+    *glass = mixPane;
+    return mixCard;
+}
 CGRect SGRNowPlayingArtworkFrameIn(UIView *host, CGFloat *radius) {
     if (radius) *radius = 8;
     return mixMiniArt.window ? [mixMiniArt convertRect:mixMiniArt.bounds toView:host] : CGRectNull;
+}
+
+void SGRHarnessCheckLiveMorph(UIViewController *background, NSString *(*pixel)(UIView *, CGPoint)) {
+    UIView *page = background.view.superview.superview;
+    UIView *parent = page.superview;
+    CompactContext *context = [CompactContext new];
+    context.from = (id)page.nextResponder;
+    context.to = [UIViewController new];
+    context.containerView = [[UIView alloc] initWithFrame:page.frame];
+    [parent insertSubview:context.containerView belowSubview:page];
+    [context.containerView addSubview:page];
+    context.interactive = YES;
+    HARNESS_CHECK(context.from.view == page);
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(8,697,374,56)];
+    [context.containerView insertSubview:card atIndex:0];
+    mixCard = card;
+    UIVisualEffectView *pane = [[UIVisualEffectView alloc] initWithFrame:card.bounds];
+    [card addSubview:pane];
+    mixPane = pane;
+    UIView *thumb = [[UIView alloc] initWithFrame:CGRectMake(8,8,40,40)];
+    thumb.backgroundColor = UIColor.cyanColor;
+    [card addSubview:thumb];
+    mixMiniArt = thumb;
+    UIView *marker = [[UIView alloc] initWithFrame:CGRectMake(0,0,page.bounds.size.width,CGRectGetMidY(page.bounds))];
+    marker.backgroundColor = UIColor.redColor;
+    [page addSubview:marker];
+    marker.translatesAutoresizingMaskIntoConstraints = NO;
+    NSArray *pins = @[[marker.topAnchor constraintEqualToAnchor:page.topAnchor],
+                      [marker.leadingAnchor constraintEqualToAnchor:page.leadingAnchor],
+                      [marker.trailingAnchor constraintEqualToAnchor:page.trailingAnchor],
+                      [marker.bottomAnchor constraintEqualToAnchor:page.centerYAnchor]];
+    [NSLayoutConstraint activateConstraints:pins];
+    [page layoutIfNeeded];
+    CGRect markerFrame = marker.frame;
+    HARNESS_CHECK(!CGRectIsEmpty(markerFrame));
+    NSArray *children = page.subviews;
+    NSArray *constraints = page.constraints;
+    _TtC19MainUI_TabBarUIImpl24CompactOverlayTransition *transition = [_TtC19MainUI_TabBarUIImpl24CompactOverlayTransition new];
+    atCapture = ^{ [background viewWillDisappear:YES]; };
+    [transition startInteractiveTransition:context];
+    atCapture = nil;
+    transition->animator.fractionComplete = .35;
+    HARNESS_AWAIT(page.layer.presentationLayer.frame.origin.y > 0 && SGRPlayerMorphHoldsCover() &&
+                  [marker convertPoint:CGPointZero toView:context.containerView].y > 0);
+    HARNESS_CHECK(marker.superview != page && CGRectEqualToRect(marker.frame, markerFrame));
+    NSMutableArray *detached = [NSMutableArray array];
+    for (NSLayoutConstraint *constraint in constraints)
+        if (!constraint.active) [detached addObject:constraint];
+    for (NSLayoutConstraint *pin in pins) HARNESS_CHECK([detached containsObject:pin]);
+    // The square sleeve flies over the marker; sample the grabber row above it.
+    CGPoint sample = [marker convertPoint:CGPointMake(CGRectGetMidX(marker.bounds), 30) toView:context.containerView];
+    marker.backgroundColor = UIColor.greenColor;
+    NSArray *rgba = [pixel(context.containerView, sample) componentsSeparatedByString:@","];
+    if (!([rgba[1] intValue] > [rgba[0] intValue] && [rgba[1] intValue] > [rgba[2] intValue]))
+        HARNESS_FAIL(@"live marker %@ at %@ expected green; got %@", NSStringFromCGRect([marker convertRect:marker.bounds toView:context.containerView]),
+                     NSStringFromCGPoint(sample), [rgba componentsJoinedByString:@","]);
+    [transition releaseCancelling:YES];
+    HARNESS_AWAIT(context.completed && !SGRPlayerMorphHoldsCover());
+    HARNESS_CHECK(!context.result && [page.subviews isEqualToArray:children]);
+    for (NSLayoutConstraint *constraint in detached) HARNESS_CHECK(constraint.active);
+    // UIKit regenerates autoresizing constraints; the explicit pins belong to the overlay.
+    for (NSLayoutConstraint *pin in pins) HARNESS_CHECK([page.constraints containsObject:pin]);
+    [page layoutIfNeeded];
+    HARNESS_CHECK(!marker.translatesAutoresizingMaskIntoConstraints && CGRectEqualToRect(marker.frame, markerFrame));
+    [marker removeFromSuperview];
+    [parent insertSubview:page aboveSubview:context.containerView];
+    [context.containerView removeFromSuperview];
+    mixCard = mixMiniArt = mixPane = nil;
+    [background viewWillAppear:YES];
+    [background viewDidAppear:YES];
 }
 
 void SGRHarnessSourceReport(id player, id state, BOOL platform);
@@ -600,7 +675,8 @@ static void countLayoutsAndMoves(Class sliderClass) {
 
 #pragma mark - the scenario
 
-void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIView *initialTilt, UIViewController *background) {
+void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIView *initialTilt, UIViewController *background,
+                          NSString *(*pixel)(UIView *, CGPoint)) {
     sg_scriptedClock = YES;
     __block UIView *tilt = initialTilt;
     sg_steps = [NSMutableArray array];
@@ -2632,6 +2708,7 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
         HARNESS_CHECK(!native(0).hidden && !native(1).hidden);
         movePager(0);
     });
+    stepOnFrame(^{ SGRHarnessCheckLiveMorph(background, pixel); });
     enum { NativeDrag, NativeTap, FlyingTap };
     __block CompactContext *closeContext;
     __block _TtC19MainUI_TabBarUIImpl24CompactOverlayTransition *closeTransition;

@@ -38,8 +38,11 @@ The checks cover:
 - Batches that retain original indices, skip blank lines, stop at 50 texts for DeepL or 3500 UTF-16
   units including joining newlines for Google, and reject oversized lines or songs. Tests include
   the 51st line, exact character boundaries and non-Latin text (`SGLyricsTranslationBatches`).
+- `sh harness/lyrics-translation/build.sh --batches-only` checks Google, Bing and DeepL batches
+  against scripted HTTP replies: only count mismatches split into halves. It checks exact request
+  groups, error and partial results, and the bulk provider's merge into the saved store.
 - Google's language aliases, instrumental markers and bracketed tags, segment concatenation, LF and
-  CRLF splitting, and mismatched counts that tell the caller to retry each line. Form tests include
+  CRLF splitting, and mismatched counts. Form tests include
   ampersands, plus signs, equals signs, percent signs, newlines, Korean and emoji
   (`SGGoogleTargetLanguage`, `SGGoogleKeepsLine`, `SGGoogleTranslationTextIn`,
   `SGGoogleTranslationLinesIn`, `SGGoogleTranslationForm`).

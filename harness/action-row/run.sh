@@ -23,7 +23,7 @@ xcrun simctl install "$UDID" "$OUT/build/ActionRowHarness.app"
 status=0
 for language in en ko ru; do
     SIMCTL_CHILD_HARNESS_SHOTS=${SHOTS:-} xcrun simctl launch --console-pty "$UDID" com.retrine.actionrowharness \
-        -AppleLanguages "($language)" > "$OUT/$language.log" 2>&1 || true
+        -AppleLanguages "($language)" -spotifyglass.redesign YES > "$OUT/$language.log" 2>&1 || true
     grep -a '\[harness\]' "$OUT/$language.log" | sed 's/^.*\[harness\]/[harness]/'
     grep -aq 'all checks passed' "$OUT/$language.log" || { echo "[harness] action-row $language: FAILED"; status=1; }
 done

@@ -9,7 +9,7 @@
 //     ArtistField.x     the photo's field behind the whole page, the page kept clear on it, the tab strip
 //                       gone (the Music list is the page), the flags the screen forces
 //     ArtistHeader.x    the header: the photo full bleed dissolving into the field, and the Kit's
-//                       SGRHeaderInfo over it -- the name, the listeners, shuffle, a white Play and Follow
+//                       SGRHeaderInfo over it -- the name, the listeners, Info, Play and Follow
 //     ArtistSections.x  the sections the Music list carries that are not the artist's music: its videos, and
 //                       the Artist pick, the Release Countdown and About when asked
 //     ArtistFollow.x    whether the artist is followed, from Spotify's collection, for Follow's glyph
@@ -19,12 +19,10 @@
 // Every hook installs only while Redesigned UI is on (SGRedesignedUI); the native look's do not then.
 // Threading: main thread only.
 #import <UIKit/UIKit.h>
+#import "Shared/AnimatedArtwork/SGArtworkSources.h"
 
 // Apple Music's logo in place of the artist's name (ArtistHeader.x); on until switched off.
 #define SGRKeyArtistLogo @"spotifyglass.redesign.artist.logo"
-// Motion is independent of the still-photo choice. On / off respectively.
-#define SGRKeyArtistMotion @"spotifyglass.redesign.artist.motion"
-#define SGRKeyArtistApplePhoto @"spotifyglass.redesign.artist.applePhoto"
 // What the redesign takes off the page, on until switched off: the videos in the Music list (ArtistSections.x)
 // and the Music / Video / Merch strip (ArtistField.x).
 #define SGRKeyArtistHideVideos @"spotifyglass.redesign.artist.hide.videos"
@@ -46,6 +44,8 @@ UIViewController *SGRArtistSettingsPage(void);
 UIView *SGRArtistPageOf(UIView *view);
 
 // ArtistField.x. The field belongs to the page `view` is on.
+@class SGRArtworkField;
+SGRArtworkField *SGRArtistField(UIView *view);
 //
 // The color the page's field is showing, SGRNeutralField() before one has been read.
 UIColor *SGRArtistFieldColor(UIView *view);
@@ -57,3 +57,8 @@ void SGRArtistSetArtwork(UIView *view, UIImage *image);
 // main thread whenever the answer changes.
 BOOL SGRArtistFollowing(UIView *page, NSString *moreIdentifier, BOOL *following, void (^changed)(void));
 NSString *SGRArtistURI(UIView *page, NSString *moreIdentifier);
+// ArtistHeader.x. The artist of the page `page` (an SGRArtistPageOf), by SGRArtistURI from its header's ⋯, and the
+// name the header shows in `name` when asked; nil until the header has laid out on this page.
+NSString *SGRArtistPageArtist(UIView *page, NSString **name);
+// Posted, with the page as the object, when the header's pass finds SGRArtistPageArtist's answer changed, from nil too.
+#define SGRArtistPageArtistDidChange @"SGRArtistPageArtistDidChange"

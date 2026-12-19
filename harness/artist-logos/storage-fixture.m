@@ -1,4 +1,5 @@
 #import "storage-fixture.h"
+#import "../shared/no-profile-storage.h"
 #import "../harness-wait.h"
 #import "Core/SGGlass.h"
 #import "Settings/SGPageStyle.h"
@@ -17,6 +18,14 @@
 @end
 @implementation SGModSection
 @end
+
+UIViewController *SGRFolderCoverManager(void) { return nil; }
+SGModRow *SGPageRow(NSString *title, UIViewController *(^page)(void)) {
+    SGModRow *row = [SGModRow new];
+    row.title = title;
+    row.page = page;
+    return row;
+}
 
 SGModRow *SGStatActionRow(NSString *title, NSString *subtitle, NSString *(^value)(void), dispatch_block_t action) {
     SGModRow *row = [SGModRow new];

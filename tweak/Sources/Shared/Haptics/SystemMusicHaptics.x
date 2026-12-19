@@ -234,6 +234,7 @@ API_AVAILABLE(ios(18.0))
 - (void)follow:(SPTPlayerState *)state again:(BOOL)again {
     NSString *track = SGURIString(state.track.URI);
     if (!again && (track == _track || [track isEqualToString:_track])) return;
+    BOOL hadTrack = _track.length > 0;
     _track = track;
     NSUInteger revision = ++_revision;
     if (_cancelISRC) { _cancelISRC(); _cancelISRC = nil; }
@@ -241,8 +242,9 @@ API_AVAILABLE(ios(18.0))
     _observedCode = nil;
     _observedActive = NO;
     _graceOver = NO;
-    // Off before anything is asked, so no answer can arrive while the last track's is still named.
-    SGNowPlayingSetExtras(@"haptics", nil, nil);
+    // Defer stripping on track skips so the outgoing track's nowPlayingInfo is not resent mid-skip.
+    if (!again && hadTrack && track.length) SGNowPlayingClearExtrasForTrack(@"haptics", state.track.trackTitle);
+    else SGNowPlayingSetExtras(@"haptics", nil, nil);
     if (![self eligible] || !track) {
         self.phase = SGNativeWaiting;
         return;

@@ -21,7 +21,14 @@ TAG = "v" + VERSION
 TITLE = f"## [{VERSION}](https://example.org/compare/{TAG}) (2026-12-08)"
 LINKS = " ([#106](https://example.org/issues/106)) ([#110](https://example.org/issues/110)) ([abcdef1](https://example.org/commit/abcdef123))"
 KO = f"\n\n### Fixes\n\n* **player:** 재생 수정{LINKS}\n\n### Performance\n\n* 로딩 개선"
-EN = f"<!-- en -->\n**English**\n\n### Fixes\n\n* **player:** Fixed playback{LINKS}\n\n### Performance\n\n* Improved loading"
+EN_TITLE = "<!-- en -->\n**English**"
+EN_ITEMS = f"\n\n### Fixes\n\n* **player:** Fixed playback{LINKS}\n\n### Performance\n\n* Improved loading"
+EN = EN_TITLE + EN_ITEMS
+KO_NOTICE = ("> **안내:** 이 베타(프리릴리스) 버전은 아직 실기기 발열·성능 측정이 완료되지 않았습니다. "
+             "안정적인 사용을 원하시면 정식 버전 사용을 권장합니다.")
+EN_NOTICE = ("> **Note:** This pre-release (beta) build has not undergone physical-device thermal or "
+             "performance testing yet. For daily stability, we recommend using the latest stable release.")
+BETA_BODY = f"{TITLE}\n\n{KO_NOTICE}{KO}\n\n{EN_TITLE}\n\n{EN_NOTICE}{EN_ITEMS}"
 OLDER = "\n\n## [1.0.0](https://example.org)\n\n### Fixes\n\n* 이전 변경\n"
 DOC = "# Changelog\n\n" + TITLE + KO
 FULL = DOC + "\n\n" + EN + OLDER
@@ -100,7 +107,7 @@ class ReleaseNotes(unittest.TestCase):
             data = json.loads(req.data)
             self.pr_patches.append(data["body"])
             self.pr_body = data["body"]
-        elif req.full_url.endswith("/releases/tags/" + TAG):
+        elif req.full_url.endswith("/releases/tags/" + self.release_tag):
             if self.release_body is None:
                 raise HTTPError(req.full_url, 404, "Not found", {}, None)
             data = {"id": 27, "body": self.release_body}
@@ -244,9 +251,12 @@ class ReleaseNotes(unittest.TestCase):
                 self.assertEqual(self.remote_git("rev-parse", BRANCH), self.tip)
                 self.assertEqual(self.file.read_text(encoding="utf-8"), DOC + OLDER)
 
-    def tag(self):
-        git("tag", TAG)
-        git("push", "origin", "refs/tags/" + TAG)
+    release_tag = TAG
+
+    def tag(self, tag=TAG):
+        self.release_tag = tag
+        git("tag", tag)
+        git("push", "origin", "refs/tags/" + tag)
 
     def test_tag_with_english_syncs_without_translation_or_commit(self):
         self.seed(FULL)
@@ -254,14 +264,29 @@ class ReleaseNotes(unittest.TestCase):
         notes.release(TAG, {})
         self.assertEqual(self.model_inputs, [])
         self.assertEqual(self.remote_git("rev-parse", "main"), git("rev-parse", TAG))
-        self.assertEqual(self.patches, [TITLE + KO + "\n\n" + EN])
+        self.assertEqual(self.patches, [BETA_BODY])
 
-    def test_tag_without_english_repairs_main_and_release(self):
+    def test_beta_repair_adds_notices_once_only_to_release(self):
         self.tag()
         notes.release(TAG, {})
-        self.assertEqual(self.patches, [TITLE + KO + "\n\n" + EN])
+        notes.release(TAG, {})
+        Path("version.txt").write_text(VERSION + "\n", encoding="utf-8")
+        notes.release(None, {})
+        self.assertEqual(self.patches, [BETA_BODY])
         self.assertEqual(self.remote_git("show", "main:CHANGELOG.md") + "\n", FULL)
         self.assertEqual(self.remote_git("log", "-1", "--format=%s", "main"), f"docs: {VERSION} 영문 릴리스 노트 추가")
+
+    def test_stable_release_has_no_beta_notices(self):
+        self.seed(FULL.replace(VERSION, "1.0.3"))
+        self.tag("v1.0.3")
+        notes.release("v1.0.3", {})
+        self.assertEqual(self.patches, [TITLE.replace(VERSION, "1.0.3") + KO + "\n\n" + EN])
+
+    def test_beta_pr_and_changelog_stay_parseable_without_release_notices(self):
+        notes.update(BRANCH, {}, {"number": PR_NUMBER, "body": self.pr_body})
+        self.assertEqual(self.pr_body, pr_body_with(TITLE + KO + "\n\n" + EN))
+        notes.parse_pr_body(self.pr_body, VERSION)
+        self.assertEqual(self.remote_git("show", BRANCH + ":CHANGELOG.md") + "\n", FULL)
 
     def test_key_needed_only_for_uncached_descriptions(self):
         del os.environ["GEMINI_API_KEY"]
@@ -351,21 +376,23 @@ class ReleaseNotes(unittest.TestCase):
         notes.main("snapshot")
         notes.main("release")
         notes.main("release")
-        self.assertEqual(self.patches, [TITLE + KO + "\n\n" + EN])
+        self.assertEqual(self.patches, [BETA_BODY])
         self.assertEqual(self.remote_git("rev-parse", "main"), git("rev-parse", "HEAD"))
 
     def test_probe_uses_completed_main_after_korean_deduplication(self):
         korean = "\n\n### Fixes\n\n* 재생 수정"
         tagged = TITLE + korean + "\n* 재생 수정"
-        completed = TITLE + korean + "\n\n<!-- en -->\n**English**\n\n### Fixes\n\n* Fixed playback"
+        english = "\n\n### Fixes\n\n* Fixed playback"
+        completed = TITLE + korean + "\n\n" + EN_TITLE + english
+        expected = f"{TITLE}\n\n{KO_NOTICE}{korean}\n\n{EN_TITLE}\n\n{EN_NOTICE}{english}"
         self.seed("# Changelog\n\n" + tagged + OLDER)
         self.tag()
         self.seed("# Changelog\n\n" + completed + OLDER)
         tip = git("rev-parse", "HEAD")
         del os.environ["GEMINI_API_KEY"]
         Path("version.txt").write_text(VERSION + "\n", encoding="utf-8")
-        for published, patches in ((completed, []), (tagged, [completed])):
-            with self.subTest(already_synced=published == completed):
+        for published, patches in ((expected, []), (tagged, [expected])):
+            with self.subTest(already_synced=published == expected):
                 self.release_body = published
                 notes.release("", {})
                 self.assertEqual(self.patches, patches)

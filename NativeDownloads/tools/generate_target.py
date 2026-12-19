@@ -1,5 +1,6 @@
 """Generate and validate isolated compiler inputs for one exact profile."""
 from pathlib import Path
+from pixie_target import validate_metadata
 from patch_native_restrictions import guard_header, limits_header, trampoline as quota_code
 from patch_key_request_mode import key_header
 from patch_native_trace import header as trace_header, trampoline as trace_code
@@ -7,6 +8,7 @@ from patch_export import headers as export_headers
 
 
 def data_header(p):
+    validate_metadata(p.version, p.build)
     lines = ["// Generated from targets/*.json by tools/generate_target.py; do not edit.", "#pragma once", "#include <stdint.h>", "#include <stddef.h>"]
     lines += [f'#define SAP_SPOTIFY_VERSION "{p.version}"',
               '#define SAP_SPOTIFY_UUID_BYTES {' + ','.join(f'0x{b:02x}' for b in p.main_uuid) + '}',
@@ -61,6 +63,28 @@ def headers(profile):
             **layout_headers(profile)}
 
 
+def owner_descriptor_offset(windows):
+    """The owner field the runtime reads the descriptor from, decoded from the layout1 window."""
+    import struct
+    word = lambda code, i: struct.unpack_from("<I", code, i*4)[0]
+    layout1_address, layout1 = windows["layout1"]
+    owner_load = word(layout1, 1)
+    if owner_load & 0xfc000000 == 0x94000000:
+        # Spotify 9.2.6 loads the descriptor in an outlined helper called from this window.
+        if "layout_helper" not in windows:
+            raise ValueError("Outlined owner descriptor load needs a layout_helper window")
+        displacement = owner_load & 0x3ffffff
+        if displacement & 0x2000000:
+            displacement -= 0x4000000
+        helper_address, helper = windows["layout_helper"]
+        if helper_address != layout1_address + 4 + displacement * 4:
+            raise ValueError("layout_helper is not the helper called by layout1")
+        owner_load = word(helper, 1)
+    if owner_load & 0xffc003ff != 0xf9400268:
+        raise ValueError("Unexpected owner descriptor load")
+    return ((owner_load >> 10) & 4095)*8
+
+
 def layout_headers(profile):
     """Runtime offsets derived from pinned instruction windows, shared by both targets."""
     import struct
@@ -73,8 +97,20 @@ def layout_headers(profile):
     layout = prefix
     for i in range(4):
         address, code = windows[f"layout{i}"]
+        if i < 2 and not 0 < len(code) <= 40:
+            raise ValueError(f"layout{i} guard must contain 1 to 40 bytes")
+        if i >= 2 and len(code) != 12:
+            raise ValueError(f"layout{i} guard must contain exactly 12 bytes")
         layout += (f"static const uintptr_t SAPExportLayoutOffset{i}=0x{address-profile.preferred:x};\n"
                    f"static const uint8_t SAPExportLayoutCode{i}[]={{{values(code)}}};\n")
+    for key, label in (("layout_helper", "Helper"), ("layout_entry", "Entry")):
+        layout += f"#define SAP_EXPORT_LAYOUT_HAS_{label.upper()} {int(key in windows)}\n"
+        if key in windows:
+            address, code = windows[key]
+            if not 0 < len(code) <= 40:
+                raise ValueError(f"{key} guard must contain 1 to 40 bytes")
+            layout += (f"static const uintptr_t SAPExportLayout{label}Offset=0x{address-profile.preferred:x};\n"
+                       f"static const uint8_t SAPExportLayout{label}Code[]={{{values(code)}}};\n")
     owner, owner_code = windows["cache_storage_owner"]
     cache = prefix + constant("SAPCacheStorageOwner", owner, owner_code)
     share = prefix + f"static const uint8_t SAPShareCreationUUID[]={{{values(profile.main_uuid)}}};\n"
@@ -84,15 +120,7 @@ def layout_headers(profile):
                   f"#define {name}FrameOffset UINT64_C(0x{address-profile.preferred+len(code):x})\n"
                   f"static const uint8_t {name}Guard[]={{{values(code)}}};\n")
     word = lambda code, i: struct.unpack_from("<I", code, i*4)[0]
-    if getattr(profile, "owner_descriptor_offset", None) is not None:
-        # The descriptor load was rewritten (e.g. Spotify 9.2.6 calls a stub
-        # helper); the target records the offset it finally loads from.
-        descriptor = profile.owner_descriptor_offset
-    else:
-        owner_load = word(windows["layout1"][1], 1)
-        if owner_load & 0xffc003ff != 0xf9400268:
-            raise ValueError("Unexpected owner descriptor load")
-        descriptor = ((owner_load >> 10) & 4095)*8
+    descriptor = owner_descriptor_offset(windows)
     body_address, body = windows["cache_key_body"]
     first = word(body, 0)
     if first & 0xffc003ff == 0x3dc00000:

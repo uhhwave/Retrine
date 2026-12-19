@@ -9,6 +9,7 @@
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "Headers/SPTPlayer.h"
 #import "AIServicesInternal.h"
+#import "TranslationMemo.h"
 #import "CredentialSettings.h"
 
 // Pin the default; a saved model remains the user's choice.
@@ -88,7 +89,7 @@ NSString *SGLyricsKeyChangedProblem(void) {
     return SGL(@"settings.translation.error.keychanged", @"The API key changed while this was translating. Try again.");
 }
 
-static NSMutableDictionary<NSString *, NSDictionary *> *sg_done;   // per launch, by track and language; source texts must still match
+static SGTranslationMemo sg_done;
 static NSNumber *sg_keyAvailable;
 static NSString *storedKey(void) {
     NSMutableDictionary *query = [keyQuery() mutableCopy];
@@ -107,7 +108,7 @@ static NSString *storedKey(void) {
 static BOOL storeKey(NSString *key) {
     SGLyricsCredentialChanged(SGLyricsAIGemini);
     sg_keyAvailable = nil;
-    [sg_done removeAllObjects];
+    SGTranslationMemoClear(&sg_done);
     OSStatus status = SGStoreDeviceKey(keyQuery(), key);
     if (status != errSecSuccess) SGLog(@"gemini: the key could not be kept (%d)", (int)status);
     return status == errSecSuccess;
@@ -229,29 +230,33 @@ NSArray<NSString *> *SGGeminiReplyIn(id root, NSInteger status, NSError *error, 
 // plain is the same request without the thinking level, sent once if Gemini turns that field down: a model behind
 // gemini-flash-latest that does not know it still translates.
 // allowed is asked before every send, the first, the one without thinking and each retry; a refusal ends the job as cancelled.
-static void sendToGemini(NSURLRequest *request, NSURLRequest *plain, NSUInteger attempt, BOOL (^allowed)(void),
+static void sendToGemini(NSURLRequest *request, NSURLRequest *plain, NSUInteger attempt, SGTranslationTransport transport, BOOL (^allowed)(void),
                          void (^finished)(NSData *data, NSInteger status, NSError *error)) {
     if (!allowed()) {
         finished(nil, 0, [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]);
         return;
     }
-    [SGBoundedRequestTask(request, 0, ^(NSData *data, NSURLResponse *response, NSError *error) {
-        NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+    SGTranslationReply receive = ^(NSData *data, NSInteger status, NSError *error) {
         NSString *reply = status == 400 && data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
         if (plain && [reply localizedCaseInsensitiveContainsString:@"thinking"]) {
             SGLog(@"gemini: the thinking level was turned down, asking without it");
-            sendToGemini(plain, nil, attempt, allowed, finished);
+            sendToGemini(plain, nil, attempt, transport, allowed, finished);
             return;
         }
-        if (attempt < 3 && !error && (status == 408 || status == 429 || status >= 500)) {
+        if (!transport && attempt < 3 && !error && (status == 408 || status == 429 || status >= 500)) {
             double delay = (double)(1 << attempt) * (0.75 + arc4random_uniform(500) / 1000.0);
             SGLog(@"gemini: %ld, asking again in %.1f s", (long)status, delay);
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                sendToGemini(request, plain, attempt + 1, allowed, finished);
+                sendToGemini(request, plain, attempt + 1, nil, allowed, finished);
             });
             return;
         }
         finished(data, status, error);
+    };
+    if (transport) { transport(request, allowed, receive); return; }
+    [SGBoundedRequestTask(request, 0, ^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+        receive(data, status, error);
     }) resume];
 }
 
@@ -260,7 +265,7 @@ static void sendToGemini(NSURLRequest *request, NSURLRequest *plain, NSUInteger 
 BOOL SGGeminiForgetKey(void) {
     SGLyricsCredentialChanged(SGLyricsAIGemini);
     sg_keyAvailable = nil;
-    [sg_done removeAllObjects];
+    SGTranslationMemoClear(&sg_done);
     OSStatus status = SecItemDelete((__bridge CFDictionaryRef)@{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
                                                                 (__bridge id)kSecAttrService: kService});
     if (status != errSecSuccess && status != errSecItemNotFound) SGLog(@"gemini: the keys could not be cleared (%d)", (int)status);
@@ -273,23 +278,23 @@ void SGLyricsTranslateWithGemini(NSString *trackID, NSArray<SGKaraokeLine *> *li
 }
 void SGLyricsTranslateWithGeminiFormat(NSString *trackID, NSArray<SGKaraokeLine *> *lines, NSString *languageTag,
                                       SGLyricsReplyFormat format, void (^done)(NSArray<NSString *> *, NSString *)) {
+    SGGeminiTranslateLyrics(trackID, lines, languageTag, format, nil, done);
+}
+void SGGeminiTranslateLyrics(NSString *trackID, NSArray *lines, NSString *languageTag, SGLyricsReplyFormat format,
+                             SGTranslationTransport transport, SGLyricsTranslated done) {
     NSString *key = storedKey();
     if (!key) {
         done(nil, SGL(@"settings.translation.error.nokey", @"Add a Gemini API key in Lyrics › Translation & AI first."));
         return;
     }
-    if (!sg_done) sg_done = [NSMutableDictionary dictionary];
     NSString *instruction = SGLyricsTranslationInstructionForLanguage(format, languageTag);
     NSString *memo = [NSString stringWithFormat:@"%@|%@|%ld|%@|%@", trackID, languageTag, (long)format, geminiThinkingLevel(), instruction];
     NSArray<NSString *> *texts = SGLyricsAITexts(lines);
     NSString *prompt = texts ? SGLyricsTranslationPromptForFormat(texts, languageTag, format) : nil;
     if (!prompt) { done(nil, SGL(@"settings.translation.error.unreadable", @"Gemini's answer could not be read. Try again.")); return; }
     NSString *model = SGGeminiModel();
-    NSDictionary *cached = trackID ? sg_done[memo] : nil;
-    if ([cached[@"texts"] isEqual:texts] && [cached[@"model"] isEqual:model]) {
-        done(cached[@"answer"], nil);
-        return;
-    }
+    NSArray *cached = SGTranslationMemoRead(&sg_done, trackID ? memo : nil, texts, model, nil);
+    if (cached) { done(cached, nil); return; }
     if (![[texts componentsJoinedByString:@""] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) { done(texts, nil); return; }
     NSUInteger generation = SGLyricsCredentialGeneration(SGLyricsAIGemini);
     SGLyricsTranslateAIRows(texts, format, ^(NSArray *rows, void (^receive)(NSArray *, NSString *)) {
@@ -302,7 +307,7 @@ void SGLyricsTranslateWithGeminiFormat(NSString *trackID, NSArray<SGKaraokeLine 
     [plainConfig removeObjectForKey:@"thinkingConfig"];
     plainBody[@"generationConfig"] = plainConfig;
     plain.HTTPBody = [NSJSONSerialization dataWithJSONObject:plainBody options:0 error:nil];
-    sendToGemini(request, plain, 0, ^BOOL { return generation == SGLyricsCredentialGeneration(SGLyricsAIGemini); }, ^(NSData *data, NSInteger status, NSError *error) {
+    sendToGemini(request, plain, 0, transport, ^BOOL { return generation == SGLyricsCredentialGeneration(SGLyricsAIGemini); }, ^(NSData *data, NSInteger status, NSError *error) {
         id root = data && data.length <= 512 * 1024 ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
         NSString *problem = nil;
         NSArray *translations = SGGeminiReplyIn(root, status, error, rows.count, format, &problem);
@@ -316,8 +321,7 @@ void SGLyricsTranslateWithGeminiFormat(NSString *trackID, NSArray<SGKaraokeLine 
     }, ^(NSArray *translations, NSString *problem) {
             if (generation != SGLyricsCredentialGeneration(SGLyricsAIGemini)) { done(nil, SGLyricsKeyChangedProblem()); return; }
             if (translations && !problem && trackID) {
-                if (sg_done.count >= 32) [sg_done removeAllObjects];
-                sg_done[memo] = @{@"texts": texts, @"model": model, @"answer": translations};
+                SGTranslationMemoSave(&sg_done, memo, @{@"texts": texts, @"model": model, @"translations": translations});
             }
             done(translations, problem);
     });

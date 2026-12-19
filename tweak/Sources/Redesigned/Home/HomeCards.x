@@ -11,7 +11,9 @@
 //                                  without the redesign: taken off, the card had nothing to say
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Player/Player.h"
 #import "Home.h"
+#import "Redesigned/Theme/SGRTheme.h"
 
 // Below this a card's picture is a glyph or a placeholder, not a cover.
 static const CGFloat kCoverMinWidth = 80;
@@ -38,8 +40,7 @@ static void roundCover(UIView *card) {
 // again on every pass.
 static void calmDJ(UIView *card) {
     for (UIView *sub in card.subviews) {
-        NSString *name = NSStringFromClass(sub.class);
-        if (![name containsString:@"BetaBadge"]) continue;
+        if (!SGClassNamed(sub.class, @"BetaBadge")) continue;
         if (sub.alpha != 0) sub.alpha = 0;
         sub.accessibilityElementsHidden = YES;
         SGForEachView(sub, ^(UIView *v) {
@@ -53,6 +54,21 @@ static void calmDJ(UIView *card) {
 static void settle(UIView *button) {
     if (!SGRHomeLook() && !SGRHomeShortcutGlass()) return;
     for (UIView *sub in button.subviews) [sub layoutIfNeeded];
+}
+
+static BOOL isHomeCardLabel(UIView *label);
+
+static void themeShelfLabels(UIView *card) {
+    if (!SGRThemeStyle || !card.window) return;
+    SGRThemePalette *palette = SGRThemeForPage(@"home");
+    __block BOOL first = YES;
+    SGForEachView(card, ^(UIView *view) {
+        if (![view isKindOfClass:UILabel.class] || !isHomeCardLabel(view)) return;
+        for (UIView *parent = view.superview; parent && parent != card; parent = parent.superview)
+            if ([parent isKindOfClass:UIImageView.class] && ((UIImageView *)parent).image) return;
+        SGRThemeStyle(view, first ? palette.primary : palette.secondary, nil);
+        first = NO;
+    });
 }
 
 static void style(UIView *button) {
@@ -73,7 +89,10 @@ static void style(UIView *button) {
         SGRHomeContentChanged(button);
         settle(button);
         SGRHomeUnstyleTile(button);
-        if (!SGRHomeStyleLargeCard(button)) roundCover(button);
+        if (!SGRHomeStyleLargeCard(button)) {
+            roundCover(button);
+            if (SGRThemeEnabled()) themeShelfLabels(button);
+        }
         return;
     }
     static Class dj;
@@ -127,6 +146,7 @@ static void relayoutButtonAround(UIView *label) {
     if (![button isKindOfClass:backing]) return;
     NSString *identifier = button.accessibilityIdentifier;
     if (![identifier isEqualToString:@"Shortcut.Card.Home"] && ![identifier isEqualToString:@"Components.UI.HomeCard"]) return;
+    if (SGRThemeEnabled()) themeShelfLabels(button);
     [button setNeedsLayout];
     SGRHomeContentChanged(button);
 }
@@ -134,6 +154,24 @@ static void relayoutButtonAround(UIView *label) {
 // The hooks the Home look and the shortcuts' glass need (SGRKeyHomeLook, SGRKeyHomeShortcutGlass): none of them install
 // while both are off.
 %group SGRHomeLook
+
+// A shortcut's looping animation keeps the compositor busy even behind a full-screen player.
+// Hold the container, not the animation Spotify replaces as playback changes.
+static Class sg_indicator;
+static NSHashTable<UIView *> *sg_indicators;
+static char kIndicatorWatch, kHeldIndicator;
+static void updateIndicator(UIView *view) {
+    UIWindow *window = view.window;
+    BOOL covered = window && CGRectContainsRect(SGRSettledPlayerRect(window), window.bounds) &&
+        [sg_indicators containsObject:view];
+    BOOL held = objc_getAssociatedObject(view, &kHeldIndicator) != nil;
+    if (covered == held) return;
+    if (covered) {
+        if (view.layer.speed != 1) return;
+        view.layer.speed = 0;
+    } else if (view.layer.speed == 0) view.layer.speed = 1;
+    objc_setAssociatedObject(view, &kHeldIndicator, covered ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 
 // A whole branch can move between cards (or out of Home) without any of its labels
 // changing superview. Propagate membership on those moves, not on every text write.
@@ -146,6 +184,17 @@ static void markCardBranch(UIView *view, BOOL inside) {
     }
     if ((objc_getAssociatedObject(view, &kInHomeCard) != nil) == inside) return;
     objc_setAssociatedObject(view, &kInHomeCard, inside ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if ([view isKindOfClass:sg_indicator]) {
+        if (inside) {
+            [sg_indicators addObject:view];
+            __weak UIView *weak = view;
+            SGRObserveVisibilityForKey(view, &kIndicatorWatch, ^{ updateIndicator(weak); });
+        } else {
+            SGRObserveVisibilityForKey(view, &kIndicatorWatch, nil);
+            [sg_indicators removeObject:view];
+        }
+        updateIndicator(view);
+    }
     for (UIView *child in view.subviews) markCardBranch(child, inside);
 }
 
@@ -224,6 +273,13 @@ static void markCardBranch(UIView *view, BOOL inside) {
     ]);
     if (!SGRHomeLook() && !SGRHomeShortcutGlass()) return;
     sg_backing = NSClassFromString(@"_TtC19LegacyUI_ECMCoreKit31InteractableLayoutBackingButton");
+    NSString *indicator = @"_TtC11Home_ECMKit36ShortcutCardHomePlayingIndicatorView";
+    sg_indicator = NSClassFromString(indicator);
+    sg_indicators = [NSHashTable weakObjectsHashTable];
+    [NSNotificationCenter.defaultCenter addObserverForName:SGRPlayerVisibilityDidChangeNotification object:nil queue:nil
+                                               usingBlock:^(NSNotification *note) {
+        for (UIView *view in sg_indicators.allObjects) updateIndicator(view);
+    }];
     %init(SGRHomeLook);
-    SGRequireClasses(@[@"_TtC11Home_ECMKit36ShortcutCardHomePlayingIndicatorView", @"SPTEncoreLabel"]);
+    SGRequireClasses(@[indicator, @"SPTEncoreLabel"]);
 }

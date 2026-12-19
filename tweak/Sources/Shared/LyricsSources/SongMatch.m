@@ -58,9 +58,35 @@ BOOL SGLyricsOtherScriptCredit(NSString *credit, NSString *lead) {
         [name rangeOfString:@"\\p{Latin}" options:NSRegularExpressionSearch].location == NSNotFound;
 }
 
+NSString *SGLyricsWithoutGuests(NSString *title) {
+    if (![title isKindOfClass:NSString.class]) return @"";
+    static NSRegularExpression *credits, *trailing, *versionTail;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString *boundary = @"(?:[.．]\\s*|\\s+|(?=[\\p{Hangul}\\p{Han}\\p{Kana}]))";
+        NSString *marker = [@"(?:feat(?:uring)?|ft|with|prod)" stringByAppendingString:boundary];
+        NSString *part = [NSString stringWithFormat:@"\\s*%@[^()\\[\\]（）【】〔〕]+", marker];
+        NSString *brackets = [NSString stringWithFormat:@"(?i)\\s*(?:\\(%@\\)|\\[%@\\]|（%@）|【%@】|〔%@〕)", part, part, part, part, part];
+        credits = [NSRegularExpression regularExpressionWithPattern:brackets options:0 error:nil];
+        versionTail = [NSRegularExpression regularExpressionWithPattern:@"\\s+[-–—]\\s+(.+)$" options:0 error:nil];
+        NSString *suffix = [NSString stringWithFormat:@"(?i)(?<=.)(?<![\\p{Latin}\\p{N}])(?:[-–—]\\s*%@|(?:feat(?:uring)?|ft)%@|prod[.．]\\s*)[^()\\[\\]（）【】〔〕]+?(?=\\s*[(\\[（【〔]|\\s+[-–—]\\s+|$)", marker, boundary];
+        trailing = [NSRegularExpression regularExpressionWithPattern:suffix options:0 error:nil];
+    });
+    NSMutableString *clean = [title mutableCopy];
+    for (NSTextCheckingResult *credit in [credits matchesInString:title options:0 range:NSMakeRange(0, title.length)].reverseObjectEnumerator) {
+        NSRange content = NSMakeRange(credit.range.location, credit.range.length - 1);
+        NSTextCheckingResult *tail = [versionTail firstMatchInString:title options:0 range:content];
+        NSString *version = tail ? [title substringWithRange:[tail rangeAtIndex:1]] : nil;
+        NSString *replacement = version && SGLyricsRecordingTag(SGLyricsFoldedText(version))
+            ? [NSString stringWithFormat:@" (%@)", version] : @"";
+        [clean replaceCharactersInRange:credit.range withString:replacement];
+    }
+    title = [trailing stringByReplacingMatchesInString:clean options:0 range:NSMakeRange(0, clean.length) withTemplate:@""];
+    return [title stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
 NSString *SGLyricsLeadArtist(NSString *artist) {
-    NSRange featuring = [artist rangeOfString:@" feat" options:NSCaseInsensitiveSearch];
-    return featuring.location == NSNotFound ? artist : [artist substringToIndex:featuring.location];
+    return SGLyricsWithoutGuests(artist);
 }
 
 NSString *SGLyricsFoldedText(NSString *text) {
@@ -90,15 +116,15 @@ NSString *SGLyricsBareTitle(NSString *title) {
 }
 
 NSString *SGLyricsBareTitleWithOptions(NSString *title, BOOL soundtrackOnly) {
-    NSString *bare = title ?: @"";
+    NSString *bare = soundtrackOnly ? title ?: @"" : SGLyricsWithoutGuests(title);
     if (soundtrackOnly) {
         static NSRegularExpression *soundtrack;
         static dispatch_once_t once;
         dispatch_once(&once, ^{
             NSString *quoted = @"(?:\"[^\"]+\"|“[^”]+”|'[^']+'|‘[^’]+’)";
-            NSString *tail = @"(?:(?!\\s[-–—]\\s)[^)\\]])*";
+            NSString *tail = @"(?:(?!\\s[-–—]\\s)[^)\\]）】])*";
             NSString *annotation = [NSString stringWithFormat:@"(?:from\\s+(?:%@|the\\s+(?:motion\\s+picture|film|movie|series)\\b%@)|(?:original\\s+)?(?:motion\\s+picture\\s+)?soundtrack\\b%@|ost\\b%@)", quoted, tail, tail, tail];
-            NSString *pattern = [NSString stringWithFormat:@"(?i)\\s*(?:[\\(\\[]\\s*%@\\s*[\\)\\]]|\\s[-–—]\\s*%@(?=\\s[-–—]\\s|$)|\\s+from\\s+%@(?=\\s[-–—]\\s|$)|\\s+OST$)", annotation, annotation, quoted];
+            NSString *pattern = [NSString stringWithFormat:@"(?i)\\s*(?:[(\\[（【]\\s*%@\\s*[)\\]）】]|\\s[-–—]\\s*%@(?=\\s[-–—]\\s|$)|\\s+from\\s+%@(?=\\s[-–—]\\s|$)|\\s+OST$)", annotation, annotation, quoted];
             soundtrack = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
         });
         if (![soundtrack numberOfMatchesInString:bare options:0 range:NSMakeRange(0, bare.length)]) return title;
@@ -106,47 +132,86 @@ NSString *SGLyricsBareTitleWithOptions(NSString *title, BOOL soundtrackOnly) {
         bare = [bare stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
         return bare.length ? bare : title;
     }
-    NSRange dash = [bare rangeOfString:@" - "];
+    NSRange dash = [bare rangeOfString:@"\\s+[-–—]\\s+" options:NSRegularExpressionSearch];
     if (dash.location != NSNotFound) bare = [bare substringToIndex:dash.location];
     static NSRegularExpression *brackets;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ brackets = [NSRegularExpression regularExpressionWithPattern:@"\\s*[\\(\\[][^\\)\\]]*[\\)\\]]" options:0 error:nil]; });
+    dispatch_once(&once, ^{ brackets = [NSRegularExpression regularExpressionWithPattern:@"\\s*[(\\[（【][^)\\]）】]*[)\\]）】]" options:0 error:nil]; });
     bare = [brackets stringByReplacingMatchesInString:bare options:0 range:NSMakeRange(0, bare.length) withTemplate:@""];
     return [bare stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
 }
 
-// What a title says beyond the song's name: "Old Town Road - Remix" is {remix}, "Blinding Lights (Live)" {live}.
-static NSSet<NSString *> *versionOf(NSString *title) {
-    NSMutableSet<NSString *> *words = [NSMutableSet setWithArray:[SGLyricsFoldedText(title) componentsSeparatedByString:@" "]];
-    [words minusSet:[NSSet setWithArray:[SGLyricsFoldedText(SGLyricsBareTitle(title)) componentsSeparatedByString:@" "]]];
-    [words removeObject:@""];
-    return words;
-}
-
-// The track's title without Spotify's "(feat. Billy Ray Cyrus)" or "(with Diplo)": who sings with the lead
-// is not which recording it is. A catalog's titles keep theirs, so a version of its own with a guest stays apart.
-static NSString *withoutGuests(NSString *title) {
-    static NSRegularExpression *guests;
+BOOL SGLyricsRecordingTag(NSString *folded) {
+    static NSRegularExpression *recording;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        guests = [NSRegularExpression regularExpressionWithPattern:@"\\s*[\\(\\[](feat\\.?|ft\\.?|featuring|with)\\s[^\\)\\]]*[\\)\\]]"
-                                                            options:NSRegularExpressionCaseInsensitive error:nil];
+        recording = [NSRegularExpression regularExpressionWithPattern:
+            @"(?<![a-z])(?:live|remix|mix|acoustic|inst|instrumental|karaoke|sped|slowed|ver|version|edit|demo|cover|piano|acapella|mr|unplugged)(?![a-z])|^(?:english|japanese|korean)$|라이브|리믹스|어쿠스틱|버전|반주|伴奏|现场|現場|ライブ|カラオケ"
+            options:0 error:nil];
     });
-    return [guests stringByReplacingMatchesInString:title options:0 range:NSMakeRange(0, title.length) withTemplate:@""];
+    return [recording firstMatchInString:folded options:0 range:NSMakeRange(0, folded.length)] != nil;
+}
+
+// Read the annotations themselves: "Live Forever (Live)" still has a version.
+static NSSet *titleParts(NSString *title, NSMutableSet *names) {
+    static NSRegularExpression *annotations, *packaging;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        annotations = [NSRegularExpression regularExpressionWithPattern:@"[(\\[（【]([^)\\]）】]+)[)\\]）】]|\\s+[-–—]\\s+((?:(?!\\s+[-–—]\\s+)[^(\\[（【])+)" options:0 error:nil];
+        packaging = [NSRegularExpression regularExpressionWithPattern:@"\\b(?:remaster(?:ed)?|ost|soundtrack|drama)\\b|리마스터|드라마|^from " options:0 error:nil];
+    });
+    title = SGLyricsWithoutGuests(title);
+    NSString *base = SGLyricsMatchKey(SGLyricsFoldedText(SGLyricsBareTitle(title)));
+    if (base.length) [names addObject:base];
+    NSMutableSet *version = [NSMutableSet set];
+    for (NSTextCheckingResult *match in [annotations matchesInString:title options:0 range:NSMakeRange(0, title.length)]) {
+        NSRange body = [match rangeAtIndex:1];
+        if (body.location == NSNotFound) body = [match rangeAtIndex:2];
+        NSString *part = SGLyricsFoldedText([title substringWithRange:body]);
+        NSRange range = NSMakeRange(0, part.length);
+        if (!SGLyricsRecordingTag(part)) {
+            if ([packaging firstMatchInString:part options:0 range:range]) continue;
+            if (base.length && part.length && [part rangeOfCharacterFromSet:NSCharacterSet.letterCharacterSet].length &&
+                ([base rangeOfString:@"\\p{Latin}" options:NSRegularExpressionSearch].length !=
+                 [part rangeOfString:@"\\p{Latin}" options:NSRegularExpressionSearch].length)) {
+                [names addObject:SGLyricsMatchKey(part)];
+                continue;
+            }
+        }
+        if (part.length) [version addObjectsFromArray:[part componentsSeparatedByString:@" "]];
+    }
+    return version;
 }
 
 NSSet<NSString *> *SGLyricsTitleVersion(NSString *title) {
-    return versionOf(withoutGuests(title ?: @""));
+    return titleParts(title, nil);
+}
+
+BOOL SGLyricsSameTitle(NSString *first, NSString *second) {
+    if (![first isKindOfClass:NSString.class] || ![second isKindOfClass:NSString.class]) return NO;
+    NSMutableSet *left = [NSMutableSet set], *right = [NSMutableSet set];
+    NSSet *version = titleParts(first, left);
+    return [version isEqualToSet:titleParts(second, right)] && [left intersectsSet:right];
 }
 
 // Spotify joins a track's artists with ", ", which a name can hold too ("Tyler, The Creator"), so the
 // lead artist is any run of the first names; a local file's tag may name the lead before " feat." instead.
+static void addNames(NSMutableSet *names, NSString *artist) {
+    static NSCharacterSet *brackets;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ brackets = [NSCharacterSet characterSetWithCharactersInString:@"()[]（）【】"]; });
+    for (NSString *part in [[artist componentsSeparatedByCharactersInSet:brackets] arrayByAddingObject:artist]) {
+        NSString *name = SGLyricsFoldedText(part);
+        if (name.length) [names addObject:name];
+    }
+}
+
 static NSSet<NSString *> *leadNames(NSString *artist) {
-    NSMutableSet<NSString *> *names = [NSMutableSet setWithObject:SGLyricsFoldedText(SGLyricsLeadArtist(artist))];
+    NSMutableSet *names = [NSMutableSet set];
     NSString *run = @"";
-    for (NSString *part in [artist componentsSeparatedByString:@", "]) {
-        run = run.length ? [run stringByAppendingFormat:@" %@", SGLyricsFoldedText(part)] : SGLyricsFoldedText(part);
-        if (run.length) [names addObject:run];
+    for (NSString *part in [SGLyricsLeadArtist(artist) componentsSeparatedByString:@", "]) {
+        run = run.length ? [run stringByAppendingFormat:@" %@", part] : part;
+        addNames(names, run);
     }
     return names;
 }
@@ -169,29 +234,28 @@ static NSArray<NSString *> *namesJoinedIn(NSString *name) {
 static BOOL byLead(NSArray<NSString *> *songArtists, NSSet<NSString *> *leads) {
     for (NSString *name in songArtists) {
         if (![name isKindOfClass:NSString.class]) continue;
-        NSArray<NSString *> *parts = [name componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"()"]];
-        parts = [parts arrayByAddingObjectsFromArray:@[name, SGLyricsLeadArtist(name)]];
-        for (NSString *part in [parts arrayByAddingObjectsFromArray:namesJoinedIn(name)]) {
-            if ([leads containsObject:SGLyricsFoldedText(part)]) return YES;
-        }
+        NSString *lead = SGLyricsLeadArtist(name);
+        NSMutableSet *parts = [NSMutableSet set];
+        for (NSString *part in [namesJoinedIn(lead) arrayByAddingObject:lead]) addNames(parts, part);
+        if ([leads intersectsSet:parts]) return YES;
     }
     return NO;
 }
 
 NSInteger SGLyricsSongRank(NSString *title, NSString *artist, NSString *songTitle, NSArray<NSString *> *songArtists) {
     if (!title.length || !artist.length || ![songTitle isKindOfClass:NSString.class]) return 0;
-    NSString *wantTitle = SGLyricsFoldedText(SGLyricsBareTitle(title));
-    if (!wantTitle.length || ![SGLyricsFoldedText(SGLyricsBareTitle(songTitle)) isEqualToString:wantTitle]) return 0;
+    if (!SGLyricsSameTitle(title, songTitle)) return 0;
     if (!byLead(songArtists, leadNames(artist))) return 0;
-    NSSet<NSString *> *version = versionOf(songTitle);
-    return [version isEqualToSet:SGLyricsTitleVersion(title)] ? 3 : version.count == 0 ? 2 : 1;
+    return 3;
 }
 
 // The provider matcher allows catalog aliases and joined credits, unlike the stricter song rank above.
 // Short names may touch either edge, but never match only inside an unrelated name.
 BOOL SGLyricsSameArtist(NSString *credited, NSString *artist) {
+    credited = SGLyricsLeadArtist(credited);
     NSString *name = SGLyricsMatchKey(credited), *lead = SGLyricsMatchKey(SGLyricsLeadArtist(artist));
     if (!name.length || !lead.length) return NO;
+    if (byLead(@[credited], leadNames(artist))) return YES;
     NSString *shorter = name.length < lead.length ? name : lead;
     NSString *longer = name.length < lead.length ? lead : name;
     if (shorter.length >= 4) return [longer containsString:shorter];
@@ -220,9 +284,7 @@ NSNumber *SGGeniusSongIn(NSDictionary *response, NSString *title, NSString *arti
     // Genius files a song's words under the song; a track with none sung would get them anyway.
     NSSet<NSString *> *version = SGLyricsTitleVersion(title);
     if ([version containsObject:@"instrumental"] || [version containsObject:@"karaoke"]) return nil;
-    // Best first: the same version, then the plain song, then any other version of it.
-    NSNumber *best = nil;
-    NSInteger bestRank = 0;
+    NSNumber *fallback = nil;
     id sections = response[@"sections"];
     for (NSDictionary *section in [sections isKindOfClass:NSArray.class] ? sections : @[]) {
         id hits = [section isKindOfClass:NSDictionary.class] ? section[@"hits"] : nil;
@@ -236,12 +298,11 @@ NSNumber *SGGeniusSongIn(NSDictionary *response, NSString *title, NSString *arti
                 NSString *name = [primary isKindOfClass:NSDictionary.class] ? stringIn(primary[@"name"]) : nil;
                 if (name) [names addObject:name];
             }
-            NSInteger rank = SGLyricsSongRank(title, artist, stringIn(song[@"title"]), names);
-            if (rank > bestRank) {
-                best = song[@"id"];
-                bestRank = rank;
-            }
+            NSString *candidate = stringIn(song[@"title"]);
+            if (!SGLyricsSongRank(title, artist, candidate, names)) continue;
+            if ([candidate isEqual:SGLyricsWithoutGuests(candidate)] || [candidate isEqual:title]) return song[@"id"];
+            if (!fallback) fallback = song[@"id"];
         }
     }
-    return best;
+    return fallback;
 }

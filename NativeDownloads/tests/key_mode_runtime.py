@@ -1,16 +1,35 @@
 """Guard the exact 9.1.90 runtime selector and its code-cave placement."""
+import importlib.util
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
+import generate_target
 import patch_imports
 import patch_native_restrictions as limits
 import patch_key_request_mode as key
+from pixie_target import V9190
 
-ORIGINAL = ROOT.parent / 'ipa/Spotify-9.1.90.ipa'
+
+def _resolve_original_ipa():
+    local = ROOT.parent / 'ipa/Spotify-9.1.90.ipa'
+    if local.is_file():
+        return local
+    helper = ROOT.parent / 'scripts/local_paths.py'
+    if helper.is_file():
+        spec = importlib.util.spec_from_file_location('_retrine_local_paths', helper)
+        if spec and spec.loader:
+            local_paths = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(local_paths)
+            return local_paths.resolve_local_file(ROOT.parent, 'ipa/Spotify-9.1.90.ipa')
+    return local
+
+
+ORIGINAL = _resolve_original_ipa()
 
 
 @unittest.skipUnless(ORIGINAL.is_file(), 'exact Spotify binary fixture absent')
@@ -44,7 +63,13 @@ class KeyModeRuntime(unittest.TestCase):
                 key.patch(changed)
 
     def test_generated_header_and_symbol_binding(self):
-        self.assertEqual((ROOT / 'src/NativeKeyModePatch.h').read_text(), key.key_header())
+        expected = key.key_header()
+        self.assertEqual((ROOT / 'src/Generated/NativeKeyModePatch.h').read_text(), expected)
+        with tempfile.TemporaryDirectory(prefix='pixie-key-mode-header-') as temporary:
+            folder = Path(temporary)
+            generate_target.generate_headers(folder, V9190)
+            generate_target.validate_headers(folder, V9190)
+            self.assertEqual((folder / 'NativeKeyModePatch.h').read_text(), expected)
         key._verify_dlsym_binding(self.before)
 
 

@@ -3,12 +3,22 @@
 #import "../harness-fail.h"
 
 static UIView *besideFind(UIView *root, NSString *className) {
-    if ([NSStringFromClass(root.class) isEqualToString:className]) return root;
+    if ([root isKindOfClass:NSClassFromString(className)]) return root;
     for (UIView *child in root.subviews) {
         UIView *found = besideFind(child, className);
         if (found) return found;
     }
     return nil;
+}
+
+static UILabel *besideDescription(SGRHeaderInfo *info) {
+    UIView *last = info.accessibilityElements.lastObject;
+    if ([last isKindOfClass:UILabel.class]) return (id)last;
+    HARNESS_CHECK([last isKindOfClass:NSClassFromString(@"SGRPlaylistDescription")]);
+    for (UIView *view in info.subviews) {
+        if ([view isKindOfClass:UILabel.class] && [((UILabel *)view).text isEqual:last.accessibilityLabel]) return (id)view;
+    }
+    HARNESS_FAIL(@"Missing description label for %@", last);
 }
 
 // The fixture has Spotify's measured frames rather than its layout engine. Give its full-width
@@ -50,7 +60,8 @@ static void besideResizable(UIView *root, CGFloat width) {
         [NSValue valueWithCGRect:[self.info convertRect:self.info.bounds toView:self.page]],
         [NSValue valueWithCGRect:[self.hero convertRect:self.hero.bounds toView:self.page]], nil];
     for (UIView *view in self.info.subviews) {
-        if (!view.hidden) [frames addObject:[NSValue valueWithCGRect:view.frame]];
+        if (!view.hidden && ![view isKindOfClass:NSClassFromString(@"SGRPlaylistDescription")])
+            [frames addObject:[NSValue valueWithCGRect:view.frame]];
     }
     return frames;
 }
@@ -99,6 +110,7 @@ static void besideResizable(UIView *root, CGFloat width) {
     for (UIView *view in info.subviews) {
         if (view.hidden || view.alpha == 0) continue;
         HARNESS_CHECK(CGRectContainsRect(CGRectInset(info.bounds, -1, -1), view.frame));
+        if ([view isKindOfClass:NSClassFromString(@"SGRPlaylistDescription")]) continue;
         if ([view isKindOfClass:UIControl.class]) [buttons addObject:view];
         if ([view isKindOfClass:UIControl.class] || [view isKindOfClass:UILabel.class]) content = CGRectUnion(content, view.frame);
         if ([view isKindOfClass:UILabel.class]) {
@@ -124,7 +136,7 @@ static void besideResizable(UIView *root, CGFloat width) {
             HARNESS_CHECK(CGSizeEqualToSize(self.actions[i].bounds.size, self.actionSizes[i].CGSizeValue));
     }
     if ([self.kind isEqualToString:@"Playlist"]) {
-        UILabel *description = info.accessibilityElements.lastObject;
+        UILabel *description = besideDescription(info);
         HARNESS_CHECK([description isKindOfClass:UILabel.class]);
         for (UIView *button in buttons) HARNESS_CHECK(CGRectGetMinY(description.frame) > CGRectGetMaxY(button.frame));
         if (self.stage == 0) HARNESS_CHECK(description.bounds.size.height > description.font.lineHeight * 1.5);

@@ -8,6 +8,7 @@
 #import "Redesigned/Kit/SGRRestyle.h"
 #import "Home.h"
 #import "../album/motion-player-double.h"
+void SGRLayoutPageAmbient(UIView *owner, UIView *page, UIScrollView *list) {}
 
 // The hooks install: this is the redesign.
 BOOL SGRedesignedUI(void) { return YES; }

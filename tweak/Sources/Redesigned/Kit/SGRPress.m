@@ -18,9 +18,6 @@ static const CGFloat kGlyphScale = 0.85, kPlatterFrom = 0.8, kNudge = 6;
 static const NSTimeInterval kNudgeOut = 0.12;
 // The row's wash, inset from the cell's edges so its corners show.
 static const CGFloat kRowInsetX = 8, kRowInsetY = 2, kRowRadius = 10;
-// SGRTokens.m's press spring (0.32 s, damping 0.62) as Core Animation takes it: stiffness (2 pi / 0.32)^2,
-// damping 2 * 0.62 * sqrt(stiffness).
-static const CGFloat kSpringStiffness = 385.5, kSpringDamping = 24.35;
 
 static UIColor *platterColor(void) {
     return [UIColor colorWithWhite:1 alpha:SGRIncreaseContrast() ? 0.22 : 0.14];
@@ -188,11 +185,14 @@ void SGRPressAnimateLayer(CALayer *layer, NSString *keyPath, id value, BOOL anim
     [CATransaction setDisableActions:YES];
     [layer setValue:value forKeyPath:keyPath];
     [CATransaction commit];
-    if (!animated || SGRReduceMotion() || !from || [from isEqual:value]) return;
+    if (!animated || !from || [from isEqual:value]) return;
+    SGRMotionTiming timing = SGRMotionToken(SGRMotionPress, SGRCurrentMotion());
+    if (!timing.duration) return;
+    CGFloat frequency = 2 * M_PI / timing.duration;
     CASpringAnimation *spring = [CASpringAnimation animationWithKeyPath:keyPath];
     spring.mass = 1;
-    spring.stiffness = kSpringStiffness;
-    spring.damping = kSpringDamping;
+    spring.stiffness = frequency * frequency;
+    spring.damping = 2 * timing.damping * frequency;
     spring.fromValue = from;
     spring.toValue = value;
     spring.duration = spring.settlingDuration;
@@ -331,7 +331,7 @@ static void washRow(UIView *cell, BOOL pressed) {
     CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
     fade.fromValue = @(from);
     fade.toValue = @(to);
-    fade.duration = SGRCrossfade;
+    fade.duration = SGRMotionToken(SGRMotionFade, SGRCurrentMotion()).duration;
     fade.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
     [wash addAnimation:fade forKey:@"opacity"];
 }

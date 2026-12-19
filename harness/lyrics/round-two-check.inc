@@ -27,13 +27,26 @@ static void roundTwoChecks(UIWindow *window) {
           @"synchronizing a style preview preserves selectable siblings");
     [preview removeFromSuperview];
 
+    name.alpha = 0.375;
+    mark.alpha = 0;
     SGRKaraokeView *player = [[SGRKaraokeView alloc] initWithFrame:CGRectZero];
     [card addSubview:player];
     ((void (*)(id, SEL, BOOL))objc_msgSend)(player, NSSelectorFromString(@"setShowing:"), YES);
-    BOOL hidNative = name.alpha == 0 && mark.alpha == 0;
+    UIView *late = [UIView new];
+    late.alpha = 0.75;
+    [card addSubview:late];
+    [player syncSiblings];
+    [player syncSiblings];
+    BOOL hidNative = name.alpha == 0 && mark.alpha == 0 && late.alpha == 0;
     ((void (*)(id, SEL, BOOL))objc_msgSend)(player, NSSelectorFromString(@"setShowing:"), NO);
-    check(hidNative && name.alpha == 1 && mark.alpha == 1,
-          @"ordinary lyrics still hide and restore the native siblings");
+    check(hidNative && name.alpha == 0.375 && mark.alpha == 0 && late.alpha == 0.75,
+          @"hide restores each original sibling alpha, including late arrivals and already invisible views");
+    name.alpha = 1;
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(player, NSSelectorFromString(@"setShowing:"), YES);
+    [player removeFromSuperview];
+    check(name.alpha == 1 && mark.alpha == 0 && late.alpha == 0.75,
+          @"detaching a visible overlay restores this presentation's sibling alphas");
+    [card addSubview:player];
 
     SGHarnessPlayingTrack = @"seek-old";
     SGHarnessStartClock(0, 0, -1, 0);

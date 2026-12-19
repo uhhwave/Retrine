@@ -1,0 +1,190 @@
+#import "../harness-wait.h"
+#import "Shared/ArtistProfile/SGArtistProfileStore.h"
+#import "Shared/SpotifyMetadata/SGScopedHeaders.h"
+#import "Shared/SpotifyMetadata/SGSpotifyMetadata.h"
+#import <objc/runtime.h>
+
+BOOL SGRedesignedUI(void) { return NO; }
+NSString *SGAlbumCoverImageKey(id value) { return nil; }
+NSString *SGAlbumCoverStillToken(NSString *uri) { return nil; }
+NSURL *SGAlbumCoverStillURL(NSString *uri) { return nil; }
+void SGAlbumCoverListRequested(void) { HARNESS_FAIL(@"Native album lookup"); }
+
+NSNotificationName const SGScopedHeadersDidChange = @"fixture.headers";
+static BOOL headersReady;
+static BOOL refused, recoveredNetwork;
+SGAccountScope *SGSpclientHeaderAccount(void) { return headersReady ? SGAccountScope.current : nil; }
+
+static SGPBField *message(uint32_t number, NSArray *fields) {
+    return SGPBBytes(number, SGPBSerialize(fields));
+}
+dispatch_block_t SGSpotifyMetadataRequestAllowConstrained(NSString *path, NSData *body, BOOL allow, SGSpotifyMetadataReply done) {
+    HARNESS_CHECK(headersReady && SGAccountScope.current && [path isEqual:@"/extended-metadata/v0/extended-metadata"]);
+    NSArray *entity = SGPBParse(SGPBFirst(SGPBParse(body), 2).payload);
+    NSString *uri = SGPBText(SGPBFirst(entity, 1));
+    HARNESS_CHECK([uri isEqual:@"spotify:artist:0123456789abcdefghijkl"] &&
+        SGPBFirst(SGPBParse(SGPBFirst(entity, 2).payload), 1).varint == 8);
+    if (!refused) {
+        done(nil, 401, nil);
+        dispatch_async(dispatch_get_main_queue(), ^{ refused = YES; });
+        return ^{};
+    }
+    if (!recoveredNetwork) {
+        recoveredNetwork = YES;
+        done(nil, 0, [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorNotConnectedToInternet userInfo:nil]);
+        return ^{};
+    }
+    NSData *gid = [NSData dataWithBytes:(uint8_t[]){0,0x8c,0x26,0xcd,0xa8,0xeb,0x39,0x8b,0xc8,0x6b,0x9f,0x94,0xfa,9,0x3c,0x79} length:16];
+    NSData *portrait = [NSData dataWithBytes:(uint8_t[20]){0xab,0x67,0x61,0x61,0,0,0,1,0x42} length:20];
+    SGPBField *artist = message(2, @[SGPBBytes(1, gid), message(17, @[message(1, @[SGPBBytes(1, portrait)])])]);
+    SGPBField *entry = message(3, @[message(1, @[SGPBVarint(1, 200)]), SGPBString(2, uri),
+        message(3, @[SGPBString(1, @"type.googleapis.com/spotify.metadata.Artist"), artist])]);
+    NSData *reply = SGPBSerialize(@[message(2, @[SGPBVarint(2, 8), entry])]);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ done(reply, 200, nil); });
+    return ^{};
+}
+
+@interface SPTImageLoaderImplementation : NSObject
+@property (nonatomic, strong) UIImage *delivered;
+@end
+@implementation SPTImageLoaderImplementation
+- (void)dispatchSuccessCallbackWithImage:(UIImage *)image forURL:(NSURL *)url startTime:(id)start context:(id)context {
+    self.delivered = image;
+}
+@end
+
+static UIImage *deliver(NSString *url) {
+    SPTImageLoaderImplementation *loader = [SPTImageLoaderImplementation new];
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = 1;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(48, 48) format:format];
+    UIImage *stock = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [ctx fillRect:CGRectMake(0, 0, 48, 48)];
+    }];
+    [loader dispatchSuccessCallbackWithImage:stock forURL:[NSURL URLWithString:url] startTime:nil context:nil];
+    HARNESS_CHECK(loader.delivered == stock);
+    return stock;
+}
+
+UIImageView *avatarRow(UIView *parent) {
+    UIImageView *host = [[UIImageView alloc] initWithImage:deliver(@"spotify:image:ab6761610000e5eb420000000000000000000000")];
+    [parent addSubview:host];
+    return host;
+}
+
+@interface NativeImageHeaderView : UIView @end
+@implementation NativeImageHeaderView @end
+@interface RedesignedHeaderContainer : UIView @end
+@implementation RedesignedHeaderContainer @end
+
+static void checkClippedAvatar(UIView *page, UIImage *portrait) {
+    UIView *clip = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 24, 24)];
+    clip.clipsToBounds = YES;
+    clip.layer.cornerRadius = 12;
+    [page addSubview:clip];
+    UIImageView *face = [[UIImageView alloc] initWithFrame:clip.bounds];
+    face.contentMode = UIViewContentModeScaleAspectFill;
+    face.image = portrait;
+    [clip addSubview:face];
+    HARNESS_AWAIT(face.subviews.count);
+    face.frame = CGRectMake(-4, 0, 32, 24);
+    [face layoutIfNeeded];
+    HARNESS_CHECK(face.subviews.count && CGRectEqualToRect(face.subviews.firstObject.frame, CGRectMake(4, 0, 24, 24)));
+    face.image = deliver(@"spotify:image:ab67616d0000b273420000000000000000000000");
+    HARNESS_CHECK(!face.subviews.count);
+    face.image = portrait;
+    HARNESS_AWAIT(face.subviews.count);
+    for (UIView *hero in @[[NativeImageHeaderView new], [RedesignedHeaderContainer new]]) {
+        [page addSubview:hero];
+        [clip removeFromSuperview];
+        [hero addSubview:clip];
+        [face layoutIfNeeded];
+        HARNESS_CHECK(!face.subviews.count);
+        [hero removeFromSuperview];
+    }
+    puts("PASS clipped portrait resize, reuse and Native/Redesign header exclusion");
+}
+
+static void checkHomeShortcut(UIView *page) {
+    UIView *tile = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 175, 48)];
+    tile.accessibilityIdentifier = @"Shortcut.Card.Home";
+    [page addSubview:tile];
+    UIView *clip = [[UIView alloc] initWithFrame:CGRectMake(5, 5, 38, 38)];
+    clip.clipsToBounds = YES;
+    clip.layer.cornerRadius = 7.6;
+    [tile addSubview:clip];
+    UIView *encore = [[UIView alloc] initWithFrame:CGRectMake(-3, -3, 44, 44)];
+    encore.accessibilityIdentifier = @"Encore.ImageView";
+    [clip addSubview:encore];
+    UIImageView *face = [[UIImageView alloc] initWithFrame:encore.bounds];
+    [encore addSubview:face];
+    face.image = deliver(@"https://i.scdn.co/image/ab67616100005174420000000000000000000000?size=44");
+    HARNESS_AWAIT(face.subviews.count);
+    UIImageView *overlay = (id)face.subviews.firstObject;
+    HARNESS_CHECK(CGSizeEqualToSize(overlay.image.size, CGSizeMake(320, 640)) &&
+                  CGRectEqualToRect(overlay.frame, CGRectMake(3, 3, 38, 38)));
+    for (NSString *cover in @[@"https://i.scdn.co/image/ab67616d00005174420000000000000000000000?size=44",
+                               @"spotify:mosaic:ab67616100005174420000000000000000000000",
+                               @"spotify:image:ab67616100005174420000000000000000000000f"]) {
+        face.image = deliver(cover);
+        HARNESS_CHECK(!face.subviews.count);
+    }
+    [tile removeFromSuperview];
+    puts("PASS rounded Home shortcut portrait and non-portrait reuse");
+}
+
+void checkAvatars(UIImageView *liked, NSString *artist, NSURL *file) {
+    Method prepare = class_getInstanceMethod(UIImage.class, @selector(imageByPreparingThumbnailOfSize:));
+    IMP originalPrepare = method_getImplementation(prepare);
+    IMP observed = imp_implementationWithBlock(^UIImage *(UIImage *image, CGSize size) {
+        HARNESS_CHECK(!NSThread.isMainThread);
+        return ((UIImage *(*)(UIImage *, SEL, CGSize))originalPrepare)(image, @selector(imageByPreparingThumbnailOfSize:), size);
+    });
+    method_setImplementation(prepare, observed);
+    UIView *page = liked.superview;
+    UIImageView *sheet = avatarRow(page);
+    UIImageView *search = avatarRow(page);
+    UIImageView *card = avatarRow(page);
+    card.accessibilityIdentifier = @"Components.UI.HomeCard";
+    card.frame = CGRectMake(0, 0, 160, 160);
+    search.image = deliver(@"https://i.scdn.co/image/ab67616100005174420000000000000000000000");
+    headersReady = YES;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGScopedHeadersDidChange object:SGAccountScope.current];
+    HARNESS_AWAIT(refused);
+    HARNESS_CHECK(!liked.subviews.count);
+    [NSNotificationCenter.defaultCenter postNotificationName:SGScopedHeadersDidChange object:SGAccountScope.current];
+    HARNESS_AWAIT(recoveredNetwork);
+    HARNESS_AWAIT(liked.subviews.count && sheet.subviews.count && search.subviews.count && card.subviews.count);
+    puts("PASS avatar recovery after 401, same-account renewal and transient outage");
+    checkClippedAvatar(page, liked.image);
+    method_setImplementation(prepare, originalPrepare);
+    imp_removeBlock(observed);
+    UIImageView *poster = (id)liked.subviews.firstObject;
+    HARNESS_CHECK(poster.image && poster.image != liked.image && CGSizeEqualToSize(poster.image.size, CGSizeMake(320, 640)));
+    HARNESS_CHECK(CGRectEqualToRect(card.subviews.firstObject.frame, card.bounds));
+    checkHomeShortcut(page);
+    for (NSString *other in @[@"spotify:image:ab67616d0000b273420000000000000000000000",
+                               @"spotify:image:ab6761610000e5eb430000000000000000000000",
+                               @"spotify:mosaic:ab6761610000e5eb420000000000000000000000",
+                               @"spotify:image:ab6765630000ba8a420000000000000000000000"]) {
+        sheet.image = deliver(other);
+        HARNESS_CHECK(!sheet.subviews.count);
+        sheet.image = liked.image;
+        HARNESS_AWAIT(sheet.subviews.count);
+    }
+    [search removeFromSuperview];
+    HARNESS_CHECK(!search.subviews.count);
+    [page addSubview:search];
+    HARNESS_AWAIT(search.subviews.count);
+    UIImage *original = deliver(@"spotify:image:ab67616100005174420000000000000000000000");
+    liked.image = original;
+    HARNESS_CHECK([[SGArtistProfileEdit begin:artist account:SGAccountScope.current] remove]);
+    HARNESS_AWAIT(!liked.subviews.count && !sheet.subviews.count && !card.subviews.count && !search.subviews.count);
+    HARNESS_CHECK(liked.image == original);
+    HARNESS_CHECK([[SGArtistProfileEdit begin:artist account:SGAccountScope.current] importFile:file type:UTTypeJPEG]);
+    HARNESS_AWAIT(liked.subviews.count);
+    [sheet removeFromSuperview];
+    [search removeFromSuperview];
+    [card removeFromSuperview];
+    puts("PASS avatar loader: list, sheet, search, card, reuse, removal and live rebind");
+}

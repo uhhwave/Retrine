@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
 """Localize overlay permission prompts in all Korean InfoPlist.strings.
 
-Usage: patch-infoplist-ko.py <ipa> <Payload/X.app/> [original-ipa]
+Usage: patch-infoplist-ko.py <ipa|app> <Payload/X.app/> [original-ipa]
 Pass the original IPA after injection: the overlay may already have supplied
 the otherwise absent local-network description in the output's Info.plist.
 Adapted from SUB2-8687/vitrine (GPL-3).
 """
 import json
+from contextlib import ExitStack
 from pathlib import Path
 import plistlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -20,33 +22,126 @@ MOTION = ("AirPods 제스처와 공간 음성은 회원님의 머리 움직임�
 LOCAL_NET = "Spotify Connect 및 Cast에 사용할 주변 스피커와 기기를 찾습니다."
 
 
+def parse_openstep(text):
+    pos = 0
+
+    def skip():
+        nonlocal pos
+        while pos < len(text):
+            if text[pos].isspace():
+                pos += 1
+            elif text.startswith("//", pos):
+                pos = re.compile(r"[^\r\n]*").match(text, pos).end()
+            elif text.startswith("/*", pos):
+                end = text.find("*/", pos + 2)
+                if end == -1:
+                    raise ValueError(f"unterminated comment at {pos}")
+                pos = end + 2
+            else:
+                break
+
+    def take(char):
+        nonlocal pos
+        skip()
+        if text.startswith(char, pos):
+            pos += 1
+            return True
+        return False
+
+    def string():
+        nonlocal pos
+        skip()
+        bare = re.compile(r"[\w$./:-]+", re.ASCII).match(text, pos)
+        if bare:
+            pos = bare.end()
+            return bare.group()
+        if pos == len(text) or text[pos] not in "\"'":
+            raise ValueError(f"expected string at {pos}")
+        quote = text[pos]
+        pos += 1
+        chars = []
+        while pos < len(text):
+            char = text[pos]
+            pos += 1
+            if char == quote:
+                # \U escapes are UTF-16 code units, including surrogate pairs.
+                return "".join(chars).encode("utf-16-le", "surrogatepass").decode("utf-16-le")
+            if char == "\\":
+                if pos == len(text):
+                    break
+                char = text[pos]
+                pos += 1
+                if char == "U":
+                    digits = text[pos:pos + 4]
+                    if not re.fullmatch(r"[0-9a-fA-F]{4}", digits):
+                        raise ValueError(f"invalid Unicode escape at {pos}")
+                    char = chr(int(digits, 16))
+                    pos += 4
+                elif char in "01234567":
+                    octal = re.compile(r"[0-7]{1,3}").match(text, pos - 1)
+                    char = chr(int(octal.group(), 8))
+                    pos = octal.end()
+                else:
+                    char = dict(zip("abfnrtv", "\a\b\f\n\r\t\v")).get(char, char)
+            chars.append(char)
+        raise ValueError("unterminated quoted string")
+
+    result = {}
+    braced = take("{")
+    while True:
+        skip()
+        if braced and take("}"):
+            skip()
+            if pos != len(text):
+                raise ValueError(f"unexpected text at {pos}")
+            return result
+        if not braced and pos == len(text):
+            return result
+        key = string()
+        result[key] = string() if take("=") else key
+        if not take(";"):
+            raise ValueError(f"expected ';' at {pos}")
+
+
+def load_strings(raw):
+    if not raw:
+        return {}
+    if raw.startswith(b"bplist"):
+        return plistlib.loads(raw)
+    if sys.platform == "darwin" and shutil.which("plutil"):
+        return plistlib.loads(subprocess.run(
+            ["plutil", "-convert", "binary1", "-o", "-", "--", "-"],
+            input=raw, capture_output=True, check=True).stdout)
+    encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
+    text = raw.decode(encoding)
+    if text.lstrip().startswith("<"):
+        return plistlib.loads(raw, fmt=plistlib.FMT_XML)
+    return parse_openstep(text)
+
+
 def patch(ipa, app_dir, original):
     if not re.fullmatch(r"Payload/[^/]+\.app/", app_dir):
         raise ValueError("app directory must be Payload/<name>.app/")
-    with zipfile.ZipFile(original) as source:
-        info = plistlib.loads(source.read(f"{app_dir}Info.plist"))
-    with zipfile.ZipFile(ipa) as archive:
-        names = archive.namelist()
-        korean = re.compile(re.escape(app_dir) + r"(ko[^/]*\.lproj)/")
-        targets = sorted({f"{app_dir}{match.group(1)}/InfoPlist.strings"
-                          for name in names if (match := korean.match(name))})
+    with ExitStack() as stack:
+        def root(path):
+            if Path(path).is_dir():
+                return Path(path)
+            return zipfile.Path(stack.enter_context(zipfile.ZipFile(path)), app_dir)
+
+        app = root(ipa)
+        info = plistlib.loads((root(original) / "Info.plist").read_bytes())
+        targets = sorted(d.name for d in app.iterdir()
+                         if d.is_dir() and re.fullmatch(r"ko.*\.lproj", d.name))
         if not targets:
             print("warning: app has no Korean localization; permission prompts unchanged", file=sys.stderr)
             return
         output = {}
-        for member in targets:
-            raw = archive.read(member) if member in names else b""
+        for locale in targets:
+            member = f"{locale}/InfoPlist.strings"
+            path = app / member
+            raw = path.read_bytes() if path.exists() else b""
             binary = raw.startswith(b"bplist")
-            if binary:
-                data = plistlib.loads(raw)
-            elif raw:
-                # Apple's parser accepts UTF-16 and OpenStep strings too; never
-                # recover a partial table from malformed input.
-                xml = subprocess.run(["plutil", "-convert", "xml1", "-o", "-", "--", "-"],
-                                     input=raw, capture_output=True, check=True).stdout
-                data = plistlib.loads(xml)
-            else:
-                data = {}
+            data = load_strings(raw)
             if not isinstance(data, dict):
                 raise ValueError(f"{member}: expected a strings dictionary")
             data["NSMotionUsageDescription"] = MOTION
@@ -59,12 +154,18 @@ def patch(ipa, app_dir, original):
                 output[member] = ("\n".join(
                     f"{json.dumps(k, ensure_ascii=False)} = {json.dumps(v, ensure_ascii=False)};"
                     for k, v in data.items()) + "\n").encode("utf-8")
-    with tempfile.TemporaryDirectory() as tmp:
+    with ExitStack() as stack:
+        directory = Path(ipa)
+        if not directory.is_dir():
+            tmp = stack.enter_context(tempfile.TemporaryDirectory())
+            directory = Path(tmp, app_dir)
         for member, blob in output.items():
-            path = Path(tmp, member)
+            path = directory / member
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(blob)
-        subprocess.run(["zip", "-q", str(Path(ipa).resolve()), *output], cwd=tmp, check=True)
+        if not Path(ipa).is_dir():
+            subprocess.run(["zip", "-q", str(Path(ipa).resolve()), *(app_dir + m for m in output)],
+                           cwd=tmp, check=True)
     for member in output:
         print(f"    {member}: Korean permission prompts updated")
 

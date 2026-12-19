@@ -7,6 +7,7 @@
 #import "SGRBackdropInk.h"
 #import "SGRRefinements.h"
 #import "SGRTokens.h"
+#import "Redesigned/Theme/SGRTheme.h"
 
 #import "SGRHeldAlpha.h"
 
@@ -207,14 +208,18 @@ void SGRObserveVisibilityForKey(UIView *view, const void *key, dispatch_block_t 
         Method hidden = class_getInstanceMethod(UIView.class, @selector(setHidden:));
         IMP setHidden = method_getImplementation(hidden);
         method_setImplementation(hidden, imp_implementationWithBlock(^(UIView *self, BOOL value) {
+            BOOL observed = objc_getAssociatedObject(self, &kVisibilitySubscribersKey) != nil;
+            BOOL before = observed && self.hidden;
             ((void (*)(id, SEL, BOOL))setHidden)(self, @selector(setHidden:), value);
-            reportVisibility(self, NO);
+            if (observed && before != self.hidden) reportVisibility(self, NO);
         }));
         Method alpha = class_getInstanceMethod(UIView.class, @selector(setAlpha:));
         IMP setAlpha = method_getImplementation(alpha);
         method_setImplementation(alpha, imp_implementationWithBlock(^(UIView *self, CGFloat value) {
+            BOOL observed = objc_getAssociatedObject(self, &kVisibilitySubscribersKey) != nil;
+            CGFloat before = observed ? self.alpha : 0;
             ((void (*)(id, SEL, CGFloat))setAlpha)(self, @selector(setAlpha:), value);
-            reportVisibility(self, NO);
+            if (observed && before != self.alpha) reportVisibility(self, NO);
         }));
     });
     if (!observer) {
@@ -230,45 +235,70 @@ void SGRObserveVisibilityForKey(UIView *view, const void *key, dispatch_block_t 
 
 UIView *SGRChildNamed(UIView *host, NSString *marker) {
     for (UIView *sub in host.subviews) {
-        if ([NSStringFromClass(sub.class) containsString:marker]) return sub;
+        if (SGClassNamed(sub.class, marker)) return sub;
     }
     return nil;
 }
 
 NSString *SGRFirstLabelText(UIView *root) {
     __block NSString *found = nil;
-    SGForEachView(root, ^(UIView *view) {
-        if (found || ![view isKindOfClass:UILabel.class]) return;
+    SGFirstView(root, ^BOOL(UIView *view) {
+        if (![view isKindOfClass:UILabel.class]) return NO;
         NSString *text = [((UILabel *)view).text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if (text.length) found = text;
+        return found != nil;
     });
     return found;
+}
+
+enum { kLargeTitleSlots = 8 };
+static __weak UILabel *largeTitles[kLargeTitleSlots];
+
+void SGRRefreshLargeTitles(void) {
+    for (NSUInteger i = 0; i < kLargeTitleSlots; ++i) {
+        UILabel *title = largeTitles[i];
+        if (!title) continue;
+        title.textColor = SGRThemeForView ? SGRThemeForView(title.superview).primary : UIColor.whiteColor;
+    }
 }
 
 UILabel *SGRLargeTitleIn(UIView *host, const void *key) {
     UILabel *title = objc_getAssociatedObject(host, key);
     if (!title) {
         title = [UILabel new];
-        title.textColor = SGRPrimary();
+        title.textColor = UIColor.whiteColor;
+        title.accessibilityIdentifier = SGRLargeTitleIdentifier;
+        title.isAccessibilityElement = YES;
         title.accessibilityTraits = UIAccessibilityTraitHeader;
         title.adjustsFontSizeToFitWidth = YES;
         title.minimumScaleFactor = 0.6;
         title.userInteractionEnabled = NO;
         objc_setAssociatedObject(host, key, title, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        for (NSUInteger i = 0; i < kLargeTitleSlots; ++i) {
+            if (largeTitles[i]) continue;
+            largeTitles[i] = title;
+            break;
+        }
     }
     if (title.superview != host) [host addSubview:title];
+    if (SGRThemeStyle) {
+        UIColor *ink = SGRThemeForView(host).primary;
+        if (title.window) SGRThemeStyle(title, ink, nil);
+        else title.textColor = ink;
+    }
     return title;
 }
 
 UIImageView *SGRHeaderArtworkIn(UIView *root) {
     static const CGFloat minimumArtworkWidth = 80;
     __block UIImageView *found = nil, *empty = nil;
-    SGForEachView(root, ^(UIView *v) {
-        if (found || ![v isKindOfClass:UIImageView.class] || [v conformsToProtocol:@protocol(SGAlbumCoverPresentation)]) return;
+    SGFirstView(root, ^BOOL(UIView *v) {
+        if (![v isKindOfClass:UIImageView.class] || [v conformsToProtocol:@protocol(SGAlbumCoverPresentation)]) return NO;
         UIImageView *image = (UIImageView *)v;
-        if (image.bounds.size.width < minimumArtworkWidth) return;
+        if (image.bounds.size.width < minimumArtworkWidth) return NO;
         if (image.image) found = image;
         else if (!empty) empty = image;
+        return found != nil;
     });
     return found ?: empty;
 }
@@ -372,12 +402,10 @@ static UIFont *timeFont(void) {
     return SGMonospacedDigitsFont(base);
 }
 
-static UIColor *timeInk(UILabel *label, BOOL *plusL) {
-    if (UIAccessibilityDarkerSystemColorsEnabled()) {
-        if (plusL) *plusL = NO;
-        return [UIColor colorWithWhite:1 alpha:kTimeInkContrastAlpha];
-    }
-    return SGRInkFor(label, kTimeInkAlpha, kTimeInkLightAlpha, plusL);
+static UIColor *timeInk(UILabel *label) {
+    if (SGRThemeEnabled()) return SGRThemeForPage(@"player").secondary;
+    if (UIAccessibilityDarkerSystemColorsEnabled()) return [UIColor colorWithWhite:1 alpha:kTimeInkContrastAlpha];
+    return SGRInkFor(label, kTimeInkAlpha, kTimeInkLightAlpha, NULL);
 }
 
 static BOOL sameFont(UIFont *a, UIFont *b) {
@@ -419,17 +447,12 @@ static void applyMonospaced(UILabel *label, Class original) {
     // The times' ink, except while a finger scrubs and they are lit (SGRTimeLabelLit). It goes through the label's own
     // textColor, which colors the whole text, so the label's color is the ink too and is what a scrub gives back.
     if (styled && !objc_getAssociatedObject(label, &kTimeLitKey)) {
-        UIColor *ink = timeInk(label, NULL);
+        UIColor *ink = timeInk(label);
         NSAttributedString *now = label.attributedText;
         UIColor *shown = now.length ? [now attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL] : label.textColor;
         if (!shown || ![shown isEqual:ink]) ((void (*)(struct objc_super *, SEL, id))objc_msgSendSuper)(&parent, @selector(setTextColor:), ink);
     }
-    if (styled) {
-        BOOL plusL = NO;
-        timeInk(label, &plusL);
-        NSString *filter = plusL ? @"plusL" : nil;
-        if (![label.layer.compositingFilter isEqual:filter]) label.layer.compositingFilter = filter;
-    }
+    if (styled && label.layer.compositingFilter) label.layer.compositingFilter = nil;
 }
 
 // Spotify's setters run first; what they left is then given the feature through the original class's
@@ -621,22 +644,6 @@ BOOL SGRObserveLayout(UIView *view, void (^laidOut)(UIView *view)) {
     return kept;
 }
 
-// An identifier ending in * matches by prefix, for Spotify's ids that carry an entity after a dash.
-static BOOL identifierMatches(NSString *identifier, NSString *wanted) {
-    if (!identifier) return NO;
-    if ([wanted hasSuffix:@"*"]) return [identifier hasPrefix:[wanted substringToIndex:wanted.length - 1]];
-    return [identifier isEqualToString:wanted];
-}
-
-static UIView *findIdentifier(UIView *view, NSString *identifier) {
-    if (identifierMatches(view.accessibilityIdentifier, identifier)) return view;
-    for (UIView *sub in view.subviews) {
-        UIView *found = findIdentifier(sub, identifier);
-        if (found) return found;
-    }
-    return nil;
-}
-
 BOOL SGRIsAvatar(UIView *view) {
     static Class faceClass;
     if (!faceClass) faceClass = NSClassFromString(@"_TtC29ListeningActivity_ElementsKit21AdaptiveFaceContainer");
@@ -646,8 +653,11 @@ BOOL SGRIsAvatar(UIView *view) {
 
 UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cacheKey) {
     if (!root || !identifier.length) return nil;
-    if (!cacheKey) return findIdentifier(root, identifier);
-    return SGFindRemembered(root, cacheKey, ^BOOL(UIView *v) { return identifierMatches(v.accessibilityIdentifier, identifier); });
+    NSString *prefix = [identifier hasSuffix:@"*"] ? [identifier substringToIndex:identifier.length - 1] : nil;
+    BOOL (^match)(UIView *) = ^BOOL(UIView *v) {
+        return prefix ? [v.accessibilityIdentifier hasPrefix:prefix] : [v.accessibilityIdentifier isEqualToString:identifier];
+    };
+    return cacheKey ? SGFindRemembered(root, cacheKey, match) : SGFirstView(root, match);
 }
 
 @implementation SGRShadowPlate {
@@ -787,21 +797,20 @@ void SGRClearCellPaint(UIView *cell) {
 // it registered, and through accessibility for an Encore control that reads its touches from a gesture
 // recognizer instead -- which is every one of Spotify's own Swift controls.
 static UIControl *firstControlIn(UIView *source) {
-    __block UIControl *control = nil;
-    SGForEachView(source, ^(UIView *v) {
-        if (!control && [v isKindOfClass:UIControl.class]) control = (UIControl *)v;
+    UIControl *control = (UIControl *)SGFirstView(source, ^BOOL(UIView *v) {
+        return [v isKindOfClass:UIControl.class];
     });
     return control;
 }
 
-// Spotify says a button is off through the control's enabled flag or, for an Encore control that has no
-// such flag, through the not-enabled accessibility trait on it or on the view that wraps it. Not through
-// userInteractionEnabled, which the redesign's concealment changes on purpose.
+// UIKit can synthesize NotEnabled on a UIControl when concealment turns off touches.
+// Its enabled flag remains authoritative then; a wrapper's own trait still applies.
 BOOL SGRSourceEnabled(UIView *source) {
     if (!source) return NO;
     UIControl *control = firstControlIn(source);
-    if (control && !control.enabled) return NO;
-    return !((source.accessibilityTraits | control.accessibilityTraits) & UIAccessibilityTraitNotEnabled);
+    if (source != control && (source.accessibilityTraits & UIAccessibilityTraitNotEnabled)) return NO;
+    if (!control) return YES;
+    return control.enabled && (!control.userInteractionEnabled || !(control.accessibilityTraits & UIAccessibilityTraitNotEnabled));
 }
 
 BOOL SGRActivate(UIView *source) {
@@ -841,7 +850,6 @@ NSNotificationName const SGRBackdropInkDidChangeNotification = @"spotifyglass.re
 // The field is drawn this small and read cell by cell, so a view's ink is taken from the backdrop behind it alone: a
 // row's mean across the width read a left-aligned artist line over a dark cover's middle (a dark figure, a black
 // sleeve) as darker than what stands behind the text, and drew it dimmer than the Music app's.
-enum { kInkColumns = 16, kInkRows = 48 };
 // Seconds between readings; four times that in Low Power Mode.
 static const NSTimeInterval kInkEvery = 0.25;
 // A reading is reported when a cell's lightness or any of its channels moved this much (of 1): a backdrop changing hue at
@@ -850,7 +858,7 @@ static const CGFloat kInkReportDelta = 0.02;
 // Never divide by less than this headroom when drawing plusL's result as a normal white.
 static const CGFloat kInkLeastHeadroom = 0.05;
 
-static char kInkObserverKey;
+static char kInkObserverKey, kInkRevealKey;
 static __weak UIView *sg_inkSource;
 static NSTimer *sg_inkTimer;
 static NSHashTable<UIView *> *sg_inkObservers;
@@ -863,6 +871,7 @@ static float sg_inkCellsRGB[kInkRows][kInkColumns][3];
 static BOOL sg_inkHave;
 static BOOL sg_inkRetried;
 static NSUInteger sg_inkTicks;
+static NSUInteger sg_inkRequest;
 
 static CGFloat inkLuma(const uint8_t *p) {
     return (0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2]) / 255.0;
@@ -911,11 +920,22 @@ static BOOL sourceShows(UIView *source) {
     return UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
 }
 
-static void notifyInk(void) {
-    for (UIView *view in sg_inkObservers.allObjects) {
-        void (^block)(void) = objc_getAssociatedObject(view, &kInkObserverKey);
-        if (block) block();
+static void deliverInk(UIView *view) {
+    BOOL pending = objc_getAssociatedObject(view, &kInkRevealKey) != nil;
+    if (view.hidden || view.alpha <= 0.01 || !view.window) {
+        if (!pending) {
+            __weak UIView *weak = view;
+            SGRObserveVisibilityForKey(view, &kInkRevealKey, ^{ deliverInk(weak); });
+        }
+        return;
     }
+    if (pending) SGRObserveVisibilityForKey(view, &kInkRevealKey, nil);
+    dispatch_block_t block = objc_getAssociatedObject(view, &kInkObserverKey);
+    if (block) block();
+}
+
+void SGRRefreshBackdropInk(void) {
+    for (UIView *view in sg_inkObservers.allObjects) deliverInk(view);
     [NSNotificationCenter.defaultCenter postNotificationName:SGRBackdropInkDidChangeNotification object:nil];
 }
 
@@ -923,31 +943,69 @@ static void notifyInk(void) {
 // layer's own renderInContext: leaves out).
 typedef NS_ENUM(NSUInteger, InkRead) { InkSkipped, InkIncomplete, InkComplete };
 
-static InkRead readField(UIView *source, BOOL settled) {
-    if (!sourceShows(source)) return InkSkipped;
+static InkRead publishInk(const uint8_t *pixels);
+
+static InkRead captureHierarchy(UIView *source, BOOL settled) {
     CGSize bounds = source.bounds.size;
     if (bounds.width < 1 || bounds.height < 1) return InkSkipped;
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat new];
+    format.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
     format.scale = 1;
     format.opaque = YES;
     __block BOOL drawn = NO;
-    UIImage *image = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(kInkColumns, kInkRows) format:format]
+    CGRect grid = CGRectMake(0, 0, kInkColumns, kInkRows);
+    UIImage *image = [[[UIGraphicsImageRenderer alloc] initWithSize:grid.size format:format]
         imageWithActions:^(UIGraphicsImageRendererContext *context) {
-        CGContextScaleCTM(context.CGContext, kInkColumns / bounds.width, kInkRows / bounds.height);
-        drawn = [source drawViewHierarchyInRect:source.bounds afterScreenUpdates:settled];
+        // Scaling the context alone still asks UIKit to snapshot video at the field's full size.
+        drawn = [source drawViewHierarchyInRect:grid afterScreenUpdates:settled];
     }];
     if (sg_inkSource != source) return InkSkipped;
     CGImageRef cg = image.CGImage;
     if (!drawn || !cg) return InkIncomplete;
-    sg_inkRetried = NO;
     uint8_t pixels[kInkColumns * kInkRows * 4] = {0};
-    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    static CGColorSpaceRef space;
+    if (!space) space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGContextRef bitmap = CGBitmapContextCreate(pixels, kInkColumns, kInkRows, 8, kInkColumns * 4, space,
                                                 kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-    CGColorSpaceRelease(space);
     if (!bitmap) return InkSkipped;
-    CGContextDrawImage(bitmap, CGRectMake(0, 0, kInkColumns, kInkRows), cg);
+    CGContextDrawImage(bitmap, grid, cg);
     CGContextRelease(bitmap);
+    return publishInk(pixels);
+}
+
+static void followStep(void);
+static NSTimer *sg_inkFollowTimer;
+
+static void finishCapture(UIView *source, BOOL settled, BOOL retry) {
+    InkRead result = captureHierarchy(source, settled);
+    if (settled && result == InkIncomplete && !sg_inkTimer && !sg_inkFollowTimer) {
+        sg_inkRetried = YES;
+        if (!retry) followStep();
+    }
+}
+
+static void readField(UIView *source, BOOL settled) {
+    NSUInteger request = ++sg_inkRequest;
+    BOOL retry = sg_inkRetried;
+    sg_inkRetried = NO;
+    if (!sourceShows(source) || CGRectIsEmpty(source.bounds)) return;
+    UIView<SGRInkSource> *field = (id)source;
+    CALayer<SGRInkSurface> *surface = [field respondsToSelector:@selector(sgr_inkSurface)] ? field.sgr_inkSurface : nil;
+    if (surface) {
+        CGRect crop = [surface convertRect:field.bounds fromLayer:field.layer];
+        if ([surface sgr_readInkInRect:crop completion:^(const uint8_t *pixels) {
+            if (request != sg_inkRequest || sg_inkSource != field || !sourceShows(field)) return;
+            if (pixels && surface == field.sgr_inkSurface &&
+                CGRectEqualToRect(crop, [surface convertRect:field.bounds fromLayer:field.layer])) {
+                publishInk(pixels);
+            } else finishCapture(field, settled, retry);
+        }]) return;
+    }
+    finishCapture(source, settled, retry);
+}
+
+static InkRead publishInk(const uint8_t *pixels) {
+    sg_inkRetried = NO;
     float rows[kInkRows], cells[kInkRows][kInkColumns], rowsRGB[kInkRows][3], cellsRGB[kInkRows][kInkColumns][3];
     for (int y = 0; y < kInkRows; y++) {
         CGFloat sum = 0, sumRGB[3] = {0};
@@ -976,7 +1034,7 @@ static InkRead readField(UIView *source, BOOL settled) {
     memcpy(sg_inkRowsRGB, rowsRGB, sizeof rowsRGB);
     memcpy(sg_inkCellsRGB, cellsRGB, sizeof cellsRGB);
     sg_inkHave = YES;
-    notifyInk();
+    SGRRefreshBackdropInk();
     return InkComplete;
 }
 
@@ -988,7 +1046,6 @@ static InkRead readField(UIView *source, BOOL settled) {
 static const NSTimeInterval kInkFollow = kInkEvery / 2;
 static const NSTimeInterval kInkRetryDelay = 0.05;
 static CFTimeInterval sg_inkFollowUntil;
-static NSTimer *sg_inkFollowTimer;
 
 static void followStep(void) {
     NSTimeInterval left = sg_inkFollowUntil - CACurrentMediaTime();
@@ -999,15 +1056,9 @@ static void followStep(void) {
         UIView *source = sg_inkSource;
         BOOL more = CACurrentMediaTime() < sg_inkFollowUntil;
         BOOL settled = !more && !sg_inkTimer;
-        BOOL retry = sg_inkRetried;
-        sg_inkRetried = NO;
-        InkRead result = readField(source, settled);
+        readField(source, settled);
         if (!source || source != sg_inkSource || sg_inkFollowTimer) return;
         if (more) followStep();
-        else if (settled && !sg_inkTimer && result == InkIncomplete) {
-            sg_inkRetried = YES;
-            if (!retry) followStep();
-        }
     }];
     [NSRunLoop.mainRunLoop addTimer:sg_inkFollowTimer forMode:NSRunLoopCommonModes];
 }
@@ -1038,6 +1089,7 @@ void SGRBackdropInkSetSource(UIView *source, BOOL moving) {
         return;
     }
     if (!source || sg_inkSource != source) {
+        ++sg_inkRequest;
         [sg_inkFollowTimer invalidate];
         sg_inkFollowTimer = nil;
         sg_inkFollowUntil = 0;
@@ -1155,6 +1207,10 @@ BOOL SGRInkIsolated(UIView *view) {
 static void noteInkView(UIView *view);
 
 UIColor *SGRInkFor(UIView *view, CGFloat alpha, CGFloat lightAlpha, BOOL *plusL) {
+    if (SGRThemeEnabled()) {
+        if (plusL) *plusL = NO;
+        return SGRThemeForPage(@"player").secondary;
+    }
     // The Music app adds a fixed amount of white to whatever is behind, so over a light backdrop its text goes to white.
     // In Spotify's player plusL does not reach the backdrop, although the ink tree log on 9.2.0 shows no mask, filter or
     // rasterizing between the ink and the field: over a light cover the ink came out as plain white of that alpha (the
@@ -1185,6 +1241,7 @@ CGFloat SGRInkPlainAlpha(UIView *view, CGFloat floorAlpha, CGFloat add) {
 }
 
 UIColor *SGRInkPlainColor(UIView *view, CGFloat floorAlpha, CGFloat add) {
+    if (SGRThemeEnabled()) return SGRThemeForPage(@"player").primary;
     noteInkView(view);
     CGFloat rgb[3];
     if (UIAccessibilityDarkerSystemColorsEnabled() || !SGRBackdropColorBehind(view, rgb)) return [UIColor colorWithWhite:1 alpha:floorAlpha];

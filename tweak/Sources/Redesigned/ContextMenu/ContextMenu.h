@@ -25,8 +25,8 @@
 // at alpha 0 from its first frame, and the menu opens over it from an invisible anchor button inside the ⋯, its
 // rows a deferred element that waits for them.
 //
-// A pick closes the menu and then selects that row on the sheet, so what it does stays Spotify's; a pick that
-// leaves the sheet up (a row opening a page of its own) shows the sheet. Rows the mod puts in the sheet's
+// A pick closes the menu and then selects that row on the sheet, so what it does stays Spotify's. A pushed
+// page shows the sheet; the original card alone is dismissed unseen. Rows the mod puts in the sheet's
 // header or footer (Sort and Mix on a playlist, Edit info for a local file) are read the same way and fired the
 // same way. Closing the menu without a pick dismisses the sheet.
 //
@@ -59,6 +59,7 @@ UIButton *SGRSystemMenuButtonIn(UIView *host, UIView *spotify, SGRMenuItems lead
 // watched beside its own action, which stays Spotify's. Cheap to call on every layout; nil or a view that is no
 // control does nothing.
 void SGRSystemMenuWatchCreate(UIView *button);
+void SGRWatchLegacyLibraryCreateDropdown(UIView *button);
 
 // A target of the mod's on a control of Spotify's that only watches its touches (PlayerHeader.x's press on the header
 // buttons, which listens for a touch up inside), so is no action of the control's.

@@ -3,6 +3,7 @@
 #import "Core/SGCore.h"
 #import "Core/SGRebind.h"
 #import "SGRAccent.h"
+#import "Redesigned/Theme/SGRTheme.h"
 
 static const uint32_t kGreens[] = {0x1ED760, 0x1DB954};
 static char imageSourceKey, imageBaseKey, fillKey, strokeKey, backgroundKey, resolvingKey, layerOverrideKey;
@@ -37,7 +38,8 @@ SGRAccentToken *SGRAccentCGSource(CGColorRef color) {
     if (source) return source;
     if (CGColorGetNumberOfComponents(color) != 4) return nil;
     const CGFloat *c = CGColorGetComponents(color);
-    return componentSource(c[0],c[1],c[2],c[3]);
+    source = componentSource(c[0],c[1],c[2],c[3]);
+    return SGRThemeEnabled() && source && objc_getAssociatedObject((__bridge id)color, SGRThemeFillKey()) ? nil : source;
 }
 SGRAccentToken *SGRAccentImageSource(UIImage *image) { return objc_getAssociatedObject(image, &imageSourceKey); }
 SGRAccentToken *SGRAccentLayerSource(CAShapeLayer *layer, BOOL stroke) {

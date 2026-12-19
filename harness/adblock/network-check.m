@@ -19,6 +19,8 @@ NSData *SGPatchBootstrap(NSData *data) { return data; }
 NSData *SGPatchAccountAttributes(NSData *data) { return data; }
 NSData *SGPatchRemoteConfiguration(NSData *data) { return data; }
 BOOL SGOfflineCompanionLoaded(void) { return NO; }
+BOOL SGOfflineBackupPatched(void) { return NO; }
+NSData *SGForceRemoteBool(NSData *data, NSString *scope, NSString *name) { return data; }
 NSData *SGPatchOfflineAccountAttributes(NSData *data, BOOL *recognized) { if (recognized) *recognized = NO; return data; }
 NSData *SGStripFeed(NSData *data) { return data; }
 

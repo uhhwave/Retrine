@@ -15,18 +15,18 @@
           "type": "artists",
           "attributes": {
             "name": "Fixture Echo",
-            "artwork": { "url": "https://fixture.invalid/right-{w}x{h}.jpg", "width": 1000, "height": 1000 },
+            "artwork": { "url": "https://fixture.invalid/right-{w}x{h}.png", "width": 1000, "height": 1000 },
             "editorialArtwork": { "musicContentColorLogoTrimmed": { "url": "https://fixture.invalid/logo.png", "width": 1000, "height": 1000 } }
           }
         },
         {
           "id": "still-only",
           "type": "artists",
-          "attributes": { "name": "Fixture Still", "artwork": { "url": "https://fixture.invalid/still-{w}x{h}.jpg", "width": 1000, "height": 1000 } }
+          "attributes": { "name": "Fixture Still", "artwork": { "url": "https://fixture.invalid/still-{w}x{h}.png", "width": 1000, "height": 1000 } }
         },
         {
           "id": "479756766", "type": "artists",
-          "attributes": { "name": "The Weeknd", "artwork": { "url": "https://fixture.invalid/weeknd-{w}x{h}.jpg", "width": 1000, "height": 1000 } }
+          "attributes": { "name": "The Weeknd", "artwork": { "url": "https://fixture.invalid/weeknd-{w}x{h}.png", "width": 1000, "height": 1000 } }
         },
         {
           "id": "6791230700", "type": "artists",

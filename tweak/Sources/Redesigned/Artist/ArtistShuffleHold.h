@@ -25,12 +25,7 @@
     if (!value) return NO;
     *on = [words[@"ShuffleButtonOn"] containsObject:value] || [words[@"ShuffleButtonOnSmartShuffle"] containsObject:value];
     if (!*on && ![words[@"ShuffleButtonOff"] containsObject:value]) return NO;
-    if (SGRPlayButtonPlaying(self.play, playing)) return YES;
-    // Without the play button's own state, only its label tells, in the languages Spotify's strings carry.
-    NSString *label = self.play.accessibilityLabel;
-    if (!label) return NO;
-    *playing = [words[@"AccessibilityPause"] containsObject:label];
-    return *playing || [words[@"AccessibilityPlay"] containsObject:label] || [words[@"AccessibilityShufflePlay"] containsObject:label];
+    return SGRPlayButtonPlaying(self.play, playing);
 }
 - (BOOL)shuffleArtist {
     BOOL on, playing;

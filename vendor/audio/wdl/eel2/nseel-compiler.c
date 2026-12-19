@@ -5206,7 +5206,7 @@ had_error:
 
 //------------------------------------------------------------------------------
 #if defined(EEL_TARGET_PORTABLE) && !defined(EEL_PORTABLE_TAILCALL)
-int NSEEL_code_execute_budget(NSEEL_CODEHANDLE code, unsigned budget)
+int NSEEL_code_execute_budget(NSEEL_CODEHANDLE code, unsigned *budget)
 {
   codeHandleType *h = (codeHandleType *)code;
   return !h || !h->code || GLUE_CALL_CODE_BUDGET((INT_PTR)h->workTable,(INT_PTR)h->code,(INT_PTR)h->ramPtr,budget);

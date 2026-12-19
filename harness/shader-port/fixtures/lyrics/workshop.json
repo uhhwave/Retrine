@@ -1,0 +1,8 @@
+{
+  "shader": {
+    "id": "feedback",
+    "name": "Feedback",
+    "manifest": {"kind": "player", "contract": 1},
+    "msl": "#include <metal_stdlib>\nusing namespace metal;\nvertex float4 demoVertex(uint i [[vertex_id]]) { return float4(float2((i<<1)&2u,i&2u)*2-1,0,1); }\nfragment float4 demoFragment(texture2d<float> demoPreviousTexture [[texture(4)]]) { return float4(demoPreviousTexture.read(uint2(0)).r + 0.25,0,0,1); }"
+  }
+}

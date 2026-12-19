@@ -5,6 +5,7 @@
 #import "Settings/SGModPage.h"
 #import "Settings/SGPageStyle.h"
 #import "AnimatedArtwork.h"
+#import "Shared/ArtworkManager/SGArtworkStudio.h"
 #import "Shared/LockScreenLyrics/SGLyricsClip.h"
 #import "Shared/LyricsBackground/LyricsBackgroundSettings.h"
 
@@ -19,6 +20,9 @@ SGLockArtwork SGLockScreenArtwork(void) {
         // The old switch's YES and NO read as Moving artwork and Off, the enum's first two.
         static dispatch_once_t once;
         dispatch_once(&once, ^{ SGMigrateKey(SGKeyLockScreenMotion, SGKeyLockScreenArtwork); });
+#if SG_CLOVER
+        if (SGShaderPortLockOverride()) return SGLockArtworkOff;
+#endif
         return (SGLockArtwork)SGInt(SGKeyLockScreenArtwork, SGLockArtworkOff);
     }
     return SGLockArtworkOff;
@@ -46,12 +50,12 @@ NSArray *SGLockScreenMotionRows(void) {
         SGModRow *translation = SGOptionRow(SGL(@"settings.lockscreen.translations.title", @"Translations"), SGL(@"settings.lockscreen.translations.subtitle", @"Under the line, when the lyrics have one or automatic translation makes one"), SGKeyLockScreenTranslation);
         translation.visible = style.visible;
         SGModRow *widgetCover = SGOptionRow(SGL(@"settings.lockscreen.keep_widget_cover.title", @"Keep original widget cover"),
-            SGL(@"settings.lockscreen.keep_widget_cover.subtitle", @"Shows the album cover in the widget and Control Center. The cover may flash briefly in full screen when lines change."), SGKeyLockScreenKeepWidgetCover);
-        widgetCover.visible = style.visible;
+            SGL(@"settings.lockscreen.keep_widget_cover.subtitle", @"Keeps the original album cover in the lock screen widget, Control Center, and Dynamic Island. It may flash briefly when full-screen artwork or lyrics change."), SGKeyLockScreenKeepWidgetCover);
         SGModRow *star = SGOptionRow(SGL(@"settings.lockscreen.star_switch.title", @"Switch with the star"), SGL(@"settings.lockscreen.star_switch.subtitle", @"The lock screen widget's star swaps the moving artwork for the lyrics "
                                                              @"and back. It takes the place of Spotify's like and dislike buttons"),
                                      SGKeyLockScreenStar);
         star.visible = ^BOOL { return SGLockScreenArtwork() != SGLockArtworkOff; };
+        widgetCover.visible = star.visible;
         SGModRow *artwork = SGChoiceRow(SGL(@"settings.lockscreen.artwork.title", @"Full-screen artwork"), nil,
                         SGKeyLockScreenArtwork, @[SGL(@"common.off", @"Off"), SGL(@"settings.lockscreen.artwork.choice.moving", @"Moving artwork"), SGL(@"settings.lockscreen.artwork.choice.lyrics", @"Lyrics"), SGL(@"settings.lockscreen.artwork.choice.every_song", @"Every song"), SGL(@"settings.lockscreen.artwork.choice.moving_with_lyrics", @"Moving artwork with lyrics")],
                         SGLockArtworkOff);
@@ -141,7 +145,9 @@ SGModRow *SGArtworkCacheRow(void) {
         sg_cacheMeasuring = NO;
         sg_cacheSize = nil;
     }
-    return SGStatActionRow(SGL(@"settings.artwork_clear.title", @"Clear Downloaded Covers and Artist Photos"), nil, ^NSString *{ return cacheDetail(); }, ^{ confirmClearCache(); });
+    NSUInteger count = SGAlbumLogoRevisions(nil).count;
+    NSString *logos = count ? [NSString stringWithFormat:SGL(@"studio.storage", @"Album logos (%lu) are kept. Manage them in Appearance → Cover & Logo Studio."), (unsigned long)count] : nil;
+    return SGStatActionRow(SGL(@"settings.artwork_clear.title", @"Clear Downloaded Covers and Artist Photos"), logos, ^NSString *{ return cacheDetail(); }, ^{ confirmClearCache(); });
 }
 
 // Below iOS 26 the section stays, with one row that says why there is nothing to pick.

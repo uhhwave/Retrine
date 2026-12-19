@@ -483,15 +483,16 @@ static void replyEdition(NSURL *file) {
     heldEdition = nil;
     done(file);
 }
-@interface OverlayApp : UIResponder <UIApplicationDelegate>
+@interface OverlayApp : UIResponder <UIWindowSceneDelegate>
 @end
 @implementation OverlayApp
-- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     [NSTimer scheduledTimerWithTimeInterval:0 repeats:NO block:^(NSTimer *timer) {
-        lists([NSProcessInfo.processInfo.arguments[2] isEqual:@"lists-all"]);
+        NSString *mode = NSProcessInfo.processInfo.arguments[2];
+        lists([mode isEqual:@"lists-all"]);
+        printf("PASS album covers %s\n", mode.UTF8String);
         exit(0);
     }];
-    return YES;
 }
 @end
 static void race(void) {
@@ -644,7 +645,7 @@ int main(int argc, char **argv) {
         } else if ([mode isEqual:@"invalid-still"]) {
             boundary = @"bad-jpeg";
             chooseMedia(NO);
-        } else if ([mode isEqual:@"lists"] || [mode isEqual:@"lists-all"]) return UIApplicationMain(argc, argv, nil, NSStringFromClass(OverlayApp.class));
+        } else if ([mode isEqual:@"lists"] || [mode isEqual:@"lists-all"]) return UIApplicationMain(argc, argv, nil, nil);
         else if ([mode isEqual:@"race"]) race();
         else if ([mode isEqual:@"lease"]) leaseTest();
         else if ([@[@"cancel", @"replace", @"clear"] containsObject:mode]) stale(mode);

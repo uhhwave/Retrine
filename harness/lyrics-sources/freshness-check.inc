@@ -105,6 +105,92 @@ static void checkOfflineFreshness(void) {
         SGKaraokeForgetLyrics(track);
     }
     puts("freshness 1: independent fetch clock, touched eviction mtime, 30-day boundary, legacy bytes");
+    for (NSString *policy in @[@"superseded", SGLyricsCachePolicy]) {
+        NSString *track = fixtureTrackID();
+        seedOffline(track, SGKaraokeTimingWords, standard, [policy isEqual:@"superseded"] ? now :
+            [now dateByAddingTimeInterval:-7776000]);
+        NSMutableDictionary *record = [[NSDictionary dictionaryWithContentsOfURL:offlineURL(track) error:nil] mutableCopy];
+        record[@"policy"] = policy;
+        HARNESS_CHECK([record writeToURL:offlineURL(track) error:nil]);
+        [replies removeAllObjects];
+        readOfflineTwice(track);
+        HARNESS_CHECK(replies.count == 1);
+        reply(0, nil, NO);
+        checkOfflineShown(track);
+        SGKaraokeForgetLyrics(track);
+    }
+    puts("Offline word sheets: policy mismatch and 90-day expiry refresh without losing fallback");
+
+    NSString *complete = fixtureTrackID();
+    NSArray<NSNumber *> *starts = @[@1000, @3000, @5000, @7000, @9000];
+    NSArray<SGKaraokeLine *> *sheet = SGKaraokeEstimatedLines(starts, @[@"One", @"Two", @"Three", @"Four", @"Five"]);
+    for (SGKaraokeLine *line in sheet) line.timing = SGKaraokeTimingWords;
+    NSMutableDictionary *stale = [SGLyricsStoreEncode(sheet, @"Offline author") mutableCopy];
+    stale[@"selection"] = standard;
+    stale[@"fetchedAt"] = [now dateByAddingTimeInterval:-7776000];
+    HARNESS_CHECK([stale writeToURL:offlineURL(complete) error:nil]);
+    [replies removeAllObjects];
+    SGKaraokeRequestLyrics(complete);
+    pumpUntil(^BOOL { return replies.count == 1; });
+    reply(0, madeUpLyrics(@"Offline author", SGKaraokeTimingWords), NO);
+    HARNESS_CHECK([publishedRecord(complete) isEqual:stale] && SGKaraokeLinesForTrack(complete).count == 5);
+    forgetKeeper(complete); SGLyricsForgetAnswer(complete);
+    SGKaraokeRequestLyrics(complete);
+    pumpUntil(^BOOL { return replies.count == 2; });
+    NSArray<SGKaraokeLine *> *collapsed = SGKaraokeEstimatedLines(@[@0, @0, @0, @30000, @60000],
+        @[@"One", @"Two", @"Three", @"Four", @"Five"]);
+    for (SGKaraokeLine *line in collapsed) line.timing = SGKaraokeTimingWords;
+    reply(1, SGLyricsResultWithLines(collapsed, @"Offline author"), NO);
+    HARNESS_CHECK([publishedRecord(complete) isEqual:stale]);
+    HARNESS_CHECK([[SGKaraokeLinesForTrack(complete) valueForKey:@"start"] isEqual:starts]);
+    forgetKeeper(complete); SGLyricsForgetAnswer(complete);
+    SGKaraokeRequestLyrics(complete);
+    pumpUntil(^BOOL { return replies.count == 3; });
+    NSArray<SGKaraokeLine *> *updated = SGKaraokeEstimatedLines(starts, @[@"Revised", @"Two", @"Three", @"Four", @"Five"]);
+    for (SGKaraokeLine *line in updated) line.timing = SGKaraokeTimingWords;
+    reply(2, SGLyricsResultWithLines(updated, @"Offline author"), NO);
+    NSDictionary *refreshed = publishedRecord(complete);
+    HARNESS_CHECK([refreshed[@"fetchedAt"] isEqual:now] && [refreshed[@"lines"][0][@"words"][0][@"text"] isEqual:@"Revised"]);
+    HARNESS_CHECK([SGKaraokeLineText(SGKaraokeLinesForTrack(complete).firstObject) isEqual:@"Revised"]);
+    SGKaraokeForgetLyrics(complete);
+    puts("Expired word sheet: 5/5 clocks survive a stub and 3/5 refresh on disk and screen; full refresh replaces both");
+
+    NSString *promotion = fixtureTrackID();
+    SGLyricsProvider *bini = SGLyricsProviderFor(@"binilyrics");
+    SGLyricsAsk savedBini = bini.ask;
+    expectedSyncCode = @"USABC2490017";
+    bini.ask = ^(SGLyricsQuery *q, void (^done)(SGLyricsResult *)) {
+        HARNESS_CHECK(q.seconds == 200);
+        q.requestContext.recordingISRC = expectedSyncCode;
+        done(madeUpLyrics(@"Line", SGKaraokeTimingLine));
+    };
+    SGSetInt(SGKeyLyricsAskMode, 1);
+    SGLyricsSetOrder(@[@"binilyrics"]);
+    SGKaraokeRequestLyrics(promotion);
+    pumpUntil(^BOOL { return syncResponse != nil; });
+    fetchClock = [now dateByAddingTimeInterval:1];
+    deliverSync(@{@"lines":@[@{@"words":@[@{@"text":@"Line", @"start":@199, @"end":@300}]}]}, 200);
+    NSDictionary *promoted = publishedRecord(promotion);
+    HARNESS_CHECK([promoted[@"policy"] isEqual:SGLyricsCachePolicy] && [promoted[@"selection"] isEqual:SGLyricsSelection()] &&
+        [promoted[@"fetchedAt"] isEqual:fetchClock] && [promoted[@"lines"][0][@"words"][0][@"end"] isEqual:@200000]);
+    forgetKeeper(promotion); SGLyricsForgetAnswer(promotion);
+    [replies removeAllObjects];
+    bini.ask = mm.ask;
+    SGKaraokeRequestLyrics(promotion);
+    pumpUntil(^BOOL { return SGKaraokeLinesForTrack(promotion).count == 1; });
+    SGLyricsResult *reloaded = SGLyricsKeptAnswer(promotion);
+    HARNESS_CHECK(reloaded.offlineCopy && reloaded.wordTimed && reloaded.karaokeLines.firstObject.end == 200000);
+    SGLyricsCheckOfflineFreshness(promotion, reloaded, [fetchClock dateByAddingTimeInterval:7775999]);
+    HARNESS_CHECK(!replies.count);
+    SGLyricsCheckOfflineFreshness(promotion, reloaded, [fetchClock dateByAddingTimeInterval:7776000]);
+    HARNESS_CHECK(replies.count == 1);
+    reply(0, nil, NO);
+    SGKaraokeForgetLyrics(promotion);
+    bini.ask = savedBini;
+    SGLyricsSetOrder(@[@"musixmatch"]);
+    SGSetInt(SGKeyLyricsAskMode, 0);
+    fetchClock = now;
+    puts("Async sync: bounded final beat, stamped offline reload and 90-day refresh passed");
 
     NSArray *oldOrder = @[@[@"musixmatch",@"netease"], @NO, @NO, @NO];
     selectionLogs = [NSMutableArray array];
@@ -291,7 +377,7 @@ static void checkOfflineFreshness(void) {
         if (pixie.boolValue) {
             SGLyricsStoreDelete(track);
             __block BOOL done = NO;
-            SGLyricsStoreAddAutomatic(track, intervening, SGLyricsLease.new, ^(SGBulkWrite outcome) {
+            SGLyricsStoreSaveAutomatic(track, intervening, SGLyricsLease.new, NO, ^(SGBulkWrite outcome) {
                 HARNESS_CHECK(outcome == SGBulkWritten); done = YES;
             });
             pumpUntil(^BOOL { return done; });
@@ -423,7 +509,7 @@ static void checkOfflineFreshness(void) {
     forgetKeeper(pinned); SGLyricsForgetAnswer(pinned);
     SGLyricsStoreDelete(pinned);
     __block BOOL filled = NO;
-    SGLyricsStoreAddAutomatic(pinned, linkedReply(@"UnrelatedPixie"), SGLyricsLease.new, ^(SGBulkWrite result) {
+    SGLyricsStoreSaveAutomatic(pinned, linkedReply(@"UnrelatedPixie"), SGLyricsLease.new, NO, ^(SGBulkWrite result) {
         HARNESS_CHECK(result == SGBulkWritten); filled = YES;
     });
     pumpUntil(^BOOL { return filled; });

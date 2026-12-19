@@ -15,6 +15,7 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Home.h"
+#import "Redesigned/Theme/SGRTheme.h"
 
 // How far the cover sits in from the tile's top, bottom and leading edges, and its corners there (the reference's
 // 37pt covers at 5pt in, with corners of about 6).
@@ -38,7 +39,7 @@ static NSMapTable<UIImage *, UIColor *> *tints(BOOL strong) {
 
 static UIColor *untinted(void) {
     static UIColor *color;
-    if (!color) color = SGRElevated(UIColor.blackColor);
+    if (!color) color = SGRStockElevated(UIColor.blackColor);
     return color;
 }
 
@@ -86,6 +87,7 @@ static UIView *surfaceIn(UIView *tile, UIView *fill) {
         else [tile insertSubview:surface atIndex:0];
     }
     if (!CGRectEqualToRect(surface.frame, tile.bounds)) surface.frame = tile.bounds;
+    if (SGRThemeStyle) SGRThemeStyle(surface, nil, SGRThemeForPage(@"home").card);
     if (SGRHomeShortcutGlass()) rim(surface);
     return surface;
 }
@@ -166,6 +168,7 @@ static void retitle(UIView *tile) {
     if (text ? ![mine.text isEqualToString:text] : mine.text != nil) mine.text = text;
     if (theirs.alpha != 0) theirs.alpha = 0;
     if (mine.superview != tile) [tile addSubview:mine];
+    if (SGRThemeStyle) SGRThemeStyle(mine, SGRThemeForPage(@"home").primary, nil);
 
     CGFloat x = CGRectGetMinX([theirs convertRect:theirs.bounds toView:tile]);
     CGFloat end = tile.bounds.size.width - kTrailing;

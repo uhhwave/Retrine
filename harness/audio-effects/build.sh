@@ -9,6 +9,8 @@
 #   ./build.sh pcm        build/pcm-read-check, shared PCM reads and exact buffer layout (C only)
 #   ./build.sh format     build/audio-format-check, exact audio-format diagnostic strings
 set -e
+SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
+export SDKROOT
 cd "$(dirname "$0")"
 if [ "$1" = format ]; then
     OUT=${OUT:-build/audio-format-check}

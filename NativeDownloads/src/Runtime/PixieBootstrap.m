@@ -10,6 +10,7 @@
 #import "OfflineFlags.h"
 #import "TrackDownload.h"
 #import "OfflineConfig.h"
+#import "OfflineBackup.h"
 #import "NativeOffline.h"
 #import "TrackJournal.h"
 #import "AudioProbeUI.h"
@@ -51,6 +52,7 @@ __attribute__((constructor)) static void SAPLoad(void) {
         SAPInstallAVHooks();
         SAPInstallOfflineFlags();
         SAPInstallOfflineConfig();
+        SAPInstallOfflineBackup();
         SAPInstallNativeOffline();
         SAPInstallTrackDownloader();
         SAPSetOfflineKeySuccessObserver(SAPExportObserveOfflineSuccess);

@@ -27,8 +27,12 @@ run_case() {
 python3 - "$DEVICE" "$1" <<'PY'
 import os, subprocess, sys
 env = dict(os.environ, SIMCTL_CHILD_MORPH_MUSIC=sys.argv[2])
-result = subprocess.run(['xcrun', 'simctl', 'launch', '--console', sys.argv[1], 'com.vojta.morphharness'],
-                        env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=45)
+try:
+    result = subprocess.run(['xcrun', 'simctl', 'launch', '--console', sys.argv[1], 'com.vojta.morphharness'],
+                            env=env, text=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=45)
+except subprocess.TimeoutExpired as error:
+    sys.stdout.buffer.write(error.output or b'')
+    sys.exit('compact checks timed out, musicClose=' + sys.argv[2])
 print(result.stdout, flush=True)
 if result.returncode or '[morph] PASS' not in result.stdout or '[harness] FAIL' in result.stdout:
     sys.exit('compact checks failed, musicClose=' + sys.argv[2])

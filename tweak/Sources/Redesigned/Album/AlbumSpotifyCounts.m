@@ -1,5 +1,9 @@
 #import "AlbumSpotifyCounts.h"
+#import "AlbumCountdown.h"
+#import "Shared/SpotifyMetadata/SGSpotifyAlbumTracks.h"
+#import "Shared/SpotifyMetadata/SGSpotifyTrack.h"
 #import "Core/SGDataRoot.h"
+#import "Core/SGLog.h"
 
 static const NSUInteger kMaxTracksPerAlbum = 500, kMaxCachedAlbums = 64, kMaxCacheBytes = 2 * 1024 * 1024;
 static const NSUInteger kMaxPendingAlbums = 16, kMaxAlbumWaiters = 16;
@@ -19,34 +23,27 @@ NSString *SGRAlbumTrackURIFromMenuIdentifier(NSString *identifier) {
     NSDictionary *_byURI, *_byTitle;
 }
 + (instancetype)fromMetadata:(NSData *)json {
-    if (!json.length || json.length > kMaxCacheBytes) return nil;
-    id album = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
-    if (![album isKindOfClass:NSDictionary.class] || ![album[@"disc"] isKindOfClass:NSArray.class]) return nil;
     NSMutableOrderedSet *tracks = [NSMutableOrderedSet orderedSet];
     NSMutableDictionary *uris = [NSMutableDictionary dictionary], *names = [NSMutableDictionary dictionary];
-    BOOL allTitlesKnown = YES;
-    NSUInteger highest = 0;
-    for (id disc in album[@"disc"]) {
-        if (![disc isKindOfClass:NSDictionary.class] || ![disc[@"track"] isKindOfClass:NSArray.class]) return nil;
-        NSUInteger position = 0;
-        for (id track in disc[@"track"]) {
-            if (![track isKindOfClass:NSDictionary.class]) return nil;
-            NSString *uri = track[@"uri"], *gidURI = SGSpotifyTrackURIFromGID(track[@"gid"]);
-            if (!SGSpotifyValidURI(uri, @"track")) uri = gidURI;
-            if (!uri || (gidURI && ![uri isEqual:gidURI])) return nil;
-            [tracks addObject:uri];
-            NSNumber *number = @(++position);
-            uris[uri] = uris[uri] ? @0 : number;
-            NSString *name = track[@"name"];
-            if ([name isKindOfClass:NSString.class] && name.length) names[name] = names[name] ? @0 : number;
-            else allTitlesKnown = NO;
-            if (tracks.count > kMaxTracksPerAlbum) return nil;
-        }
+    __block BOOL allTitlesKnown = YES;
+    __block NSUInteger highest = 0, count = 0;
+    NSDictionary *album = SGSpotifyVisitAlbum(json, ^BOOL(NSString *uri, NSString *name, NSUInteger position) {
+        [tracks addObject:uri];
+        NSNumber *number = @(position);
+        uris[uri] = uris[uri] ? @0 : number;
+        if (name.length) names[name] = names[name] ? @0 : number;
+        else allTitlesKnown = NO;
         highest = MAX(highest, position);
-    }
-    if (!tracks.count) return nil;
+        count++;
+        return tracks.count <= kMaxTracksPerAlbum;
+    });
+    if (!album || !tracks.count) return nil;
     SGRAlbumTrackIndex *index = [self new];
     index->_tracks = tracks.array;
+    index->_trackCount = count;
+    id year = [album[@"date"] isKindOfClass:NSDictionary.class] ? album[@"date"][@"year"] : nil;
+    if ([year isKindOfClass:NSNumber.class] && [year integerValue] > 0) index->_releaseYear = year;
+    index->_releaseDate = SGRAlbumReleaseDate(album[@"date"]);
     index->_highestNumber = highest;
     index->_byURI = uris;
     index->_byTitle = allTitlesKnown ? names : nil;
@@ -178,6 +175,28 @@ static BOOL validCounts(id counts) {
     return YES;
 }
 
+NSNotificationName const SGRAlbumReleaseDateDidChange = @"SGRAlbumReleaseDateDidChange";
+static NSCache<NSString *, NSDate *> *upcoming;
+
+NSDate *SGRAlbumKnownReleaseDate(NSString *uri) {
+    return uri ? [upcoming objectForKey:uri] : nil;
+}
+
+static void rememberRelease(NSString *uri, NSDate *date) {
+    NSDate *previous = SGRAlbumKnownReleaseDate(uri);
+    if (!date || [previous isEqual:date]) return;
+    if (date.timeIntervalSinceNow > 0) {
+        if (!upcoming) {
+            upcoming = [NSCache new];
+            upcoming.countLimit = kMaxCachedAlbums;
+        }
+        [upcoming setObject:date forKey:uri];
+    } else if (previous) {
+        [upcoming removeObjectForKey:uri];
+    } else return;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRAlbumReleaseDateDidChange object:uri];
+}
+
 @implementation SGRAlbumCountsStore {
     NSURL *_url;
     SGRAlbumCountsTransport _transport;
@@ -257,9 +276,54 @@ static BOOL validCounts(id counts) {
                 NSArray *callbacks = self->_pendingIndexes[uri];
                 [self->_pendingIndexes removeObjectForKey:uri];
                 dispatch_async(dispatch_get_main_queue(), ^{
+                    rememberRelease(uri, index.releaseDate);
                     for (void (^callback)(SGRAlbumTrackIndex *) in callbacks) callback(index);
                 });
             });
+        });
+    });
+}
+- (void)loadExplicitRating:(SGRAlbumTrackIndex *)index completion:(void (^)(NSNumber *))done {
+    NSData *body = SGSpotifyExtensionRequest(index.tracks, @[@(SGSpotifyTrackV4)]);
+    _transport(SGSpotifyExtendedMetadataPath, body, ^(NSData *reply, NSInteger status, NSError *error) {
+        dispatch_async(self->_queue, ^{
+            enum { kTrackExplicit = 9 };
+            NSSet *wanted = [NSSet setWithArray:index.tracks];
+            NSMutableDictionary<NSString *, NSNumber *> *ratings = [NSMutableDictionary dictionary];
+            __block NSUInteger explicit = 0, clean = 0, omitted = 0;
+            __block NSString *invalid = nil;
+            NSString *failure = error ? @"transport error" : status != 200 ? @"HTTP error" : nil;
+            if (!failure) failure = SGSpotifyVisitTracks(reply, wanted, ^BOOL(NSString *uri, NSArray *track) {
+                if (!track.count) { invalid = @"empty Track"; return NO; }
+                // Track.explicit is an optional proto2 bool: absent means false on a decoded Track.
+                SGPBField *flag = nil;
+                for (SGPBField *field in track) {
+                    if (field.number != kTrackExplicit) continue;
+                    if (field.wire != 0 || field.varint > 1 || (flag && flag.varint != field.varint)) {
+                        invalid = @"invalid or conflicting explicit field";
+                        return NO;
+                    }
+                    flag = field;
+                }
+                NSNumber *value = @(flag.varint == 1);
+                if (ratings[uri]) {
+                    if (![ratings[uri] isEqual:value]) invalid = @"conflicting track ratings";
+                    return NO;
+                }
+                ratings[uri] = value;
+                if (!flag) omitted++;
+                else if (value.boolValue) explicit++;
+                else clean++;
+                return NO;
+            });
+            failure = failure ?: invalid;
+            if (!failure && (!wanted.count || ratings.count != wanted.count)) failure = @"incomplete track coverage";
+            NSNumber *rating = failure ? nil : @(explicit > 0);
+            SGLog(@"album notes: TRACK_V4 HTTP=%ld error=%ld matched=%lu/%lu explicit=%lu clean=%lu omitted=%lu outcome=%@",
+                (long)status, (long)error.code, (unsigned long)ratings.count, (unsigned long)wanted.count,
+                (unsigned long)explicit, (unsigned long)clean, (unsigned long)omitted,
+                failure ?: (explicit ? @"explicit" : @"clean"));
+            dispatch_async(dispatch_get_main_queue(), ^{ done(rating); });
         });
     });
 }
@@ -289,7 +353,7 @@ static BOOL validCounts(id counts) {
                 NSArray *tracks = index.tracks;
                 if (!tracks) { [self finishAlbum:uri counts:nil]; return; }
                 // TRACK_V4 alongside count metadata is the established request shape; titles are never read.
-                NSData *body = SGSpotifyExtensionRequest(tracks, @[@10, @(kPlayCountExtension)]);
+                NSData *body = SGSpotifyExtensionRequest(tracks, @[@(SGSpotifyTrackV4), @(kPlayCountExtension)]);
                 self->_transport(SGSpotifyExtendedMetadataPath, body, ^(NSData *reply, NSInteger result, NSError *failure) {
                     dispatch_async(self->_queue, ^{
                         NSDictionary *counts = result == 200 && !failure ? SGRAlbumCountsInReply(reply, tracks) : nil;

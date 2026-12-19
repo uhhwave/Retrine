@@ -1,6 +1,8 @@
 #!/bin/sh
 # Execute production host hooks and Pixie's exported transformer in a late-loaded dylib.
 set -eu
+SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
+export SDKROOT
 cd "$(dirname "$0")"
 SRC=$(cd ../../tweak/Sources && pwd)
 PIXIE=$(cd ../../NativeDownloads/src && pwd)

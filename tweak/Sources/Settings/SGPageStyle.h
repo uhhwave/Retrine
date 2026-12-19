@@ -1,8 +1,15 @@
-// The look of every page of the mod's, in the dark appearance: cards of #1C1C1E on black, 13pt titles over 11pt
+// The default look of every page of the mod's: cards of #1C1C1E on black, 13pt titles over 11pt
 // gray subtitles in Spotify's typeface, 11pt uppercase section headers and notes, a white symbol on a colored
 // rounded square leading a row, white chevrons, switches in the look's accent color. The text follows Dynamic
 // Type through the accessibility sizes, and the app font of Shared/Fonts.
 #import <UIKit/UIKit.h>
+#import "SGPageTheme.h"
+
+static inline UIColor *SGPagePrimary(void) { return SGPageColors.primary ?: UIColor.whiteColor; }
+static inline UIColor *SGPageTrack(void) { return SGPageColors.hairline ?: [UIColor colorWithWhite:1 alpha:0.16]; }
+static inline UIKeyboardAppearance SGPageKeyboard(void) {
+    return SGPageColors.style == UIUserInterfaceStyleLight ? UIKeyboardAppearanceLight : UIKeyboardAppearanceDark;
+}
 
 UIColor *SGGrey(void);   // the secondary label's gray
 UIColor *SGGreen(void);

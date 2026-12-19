@@ -6,16 +6,27 @@ import json
 import plistlib
 import re
 import subprocess
+import sys
 import tempfile
 import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "scripts"))
 SOURCE = ROOT / "tweak/Sources/Shared/AdBlock/AdServices.x"
 EXPECTED_GATES = json.loads((ROOT / "harness/adblock/service-gates.json").read_text())
 spec = importlib.util.spec_from_file_location("transport", ROOT / "scripts/spotify-transport-scan.py")
 transport = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(transport)
+# The IPAs this audit's expected gates were read from.
+INSPECTED = {
+    version: {"build": build, "Spotify": main, transport.SHARED: shared}
+    for version, build, main, shared in (
+        ("9.1.90", "919002269", "fbce22c17e1b3e0d9be866ff9291943e", "2e074234cfc63f0e9255c9881824167a"),
+        ("9.2.0", "920002054", "b49e75781d8635d38bb57daf68fed8a8", "30bac55f8361373aad607f0535395641"),
+        ("9.2.2", "920202587", "bedf0071845d39bbb2d096f9a8095e66", "527ccb30a88f3dadb1b985336d3bcad6"),
+    )
+}
 
 # Adapted from EeveeSpotifyReincarnated (GPL-3), 1010573, 7a617a7 and e2abe5a.
 # Unlike a string-presence audit, a covered entry must name an instance selector
@@ -132,14 +143,14 @@ def binary_classes(ipa):
         info = plistlib.loads(transport.bounded_member(
             archive, "Payload/Spotify.app/Info.plist", transport.MAX_PLIST_BYTES))
         version = info.get("CFBundleShortVersionString")
-        if version not in ("9.1.90", "9.2.0", "9.2.2", "9.2.6") or info.get("CFBundleIdentifier") != "com.spotify.client":
-            raise ValueError("This audit requires the original Spotify 9.1.90, 9.2.0, 9.2.2 or 9.2.6 IPA")
-        expected = transport.INSPECTED_UUIDS[version]
+        if version not in INSPECTED or info.get("CFBundleIdentifier") != "com.spotify.client":
+            raise ValueError("This audit requires the original Spotify 9.1.90, 9.2.0 or 9.2.2 IPA")
+        expected = INSPECTED[version]
         if info.get("CFBundleVersion") != expected["build"]:
             raise ValueError(f"Spotify build differs from the inspected {version} IPA")
         for image in ("Spotify", "Frameworks/SpotifyShared.framework/SpotifyShared"):
             data = transport.bounded_member(archive, "Payload/Spotify.app/" + image, transport.MAX_IMAGE_BYTES)
-            if transport.macho(data)["uuid"] != expected[image]:
+            if transport.macho(transport.MachO(data))["uuid"] != expected[image]:
                 raise ValueError(f"Spotify image differs from the inspected {version} IPA: {image}")
             binary = Path(temp) / "image"
             binary.write_bytes(data)

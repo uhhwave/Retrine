@@ -136,6 +136,37 @@ BOOL SGKaraokeUnspacedScript(NSString *text) {
 @implementation SGKaraokePiece
 @end
 
+BOOL SGKaraokeNeedsSpace(NSString *left, NSString *right) {
+    if (!left.length || !right.length) return NO;
+    unichar a = [left characterAtIndex:left.length - 1], b = [right characterAtIndex:0];
+    static NSCharacterSet *prefix, *suffix;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        prefix = [NSCharacterSet characterSetWithCharactersInString:@"([{'’‘“-‐‑/"];
+        suffix = [NSCharacterSet characterSetWithCharactersInString:@",.!?;:)]}'’”-‐‑/…、。！？，"];
+    });
+    if ([prefix characterIsMember:a] || [suffix characterIsMember:b]) return NO;
+    if ([unspacedScript() characterIsMember:a] && [unspacedScript() characterIsMember:b])
+        return a >= 0xAC00 && a <= 0xD7A3 && b >= 0xAC00 && b <= 0xD7A3 &&
+               left.length > 1 && right.length > 1;
+    return YES;
+}
+
+void SGKaraokeRestoreSpaces(NSArray<SGKaraokePiece *> *pieces, NSString *original) {
+    if (!original.length) return;
+    NSCharacterSet *space = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+    NSUInteger cursor = 0;
+    for (SGKaraokePiece *piece in pieces) {
+        if (!piece.text.length) continue;
+        NSUInteger from = cursor;
+        while (cursor < original.length && [space characterIsMember:[original characterAtIndex:cursor]]) cursor++;
+        if (piece.text.length > original.length - cursor ||
+            [original compare:piece.text options:NSLiteralSearch range:NSMakeRange(cursor, piece.text.length)]) return;
+        if (cursor > from) piece.spaceBefore = YES;
+        cursor += piece.text.length;
+    }
+}
+
 SGKaraokeLine *SGKaraokePieceLine(NSArray<SGKaraokePiece *> *pieces, NSInteger start, NSInteger end) {
     NSMutableArray<SGKaraokeWord *> *words = [NSMutableArray array];
     SGKaraokeWord *open = nil;   // the word the next piece runs on into
@@ -323,13 +354,79 @@ static SGKaraokeLine *timedLine(NSString *text, NSInteger start, NSInteger gap) 
     return line;
 }
 
+// Only an isolated clock bracketed by two usable neighbours can borrow their gap.
+static BOOL repairStarts(NSMutableArray<NSNumber *> *starts, NSInteger limit) {
+    NSUInteger repaired = 0;
+    for (NSUInteger i = 0; i < starts.count; i++) {
+        NSInteger at = starts[i].integerValue;
+        BOOL inside = i && i + 1 < starts.count;
+        NSInteger before = inside ? starts[i - 1].integerValue : -1;
+        NSInteger after = inside ? starts[i + 1].integerValue : -1;
+        BOOL bracket = before >= 0 && before < limit && after <= limit && after > before + 1;
+        BOOL inverted = bracket && (at < before || at > after) &&
+            (i < 2 || starts[i - 2].integerValue < before) &&
+            (i + 2 >= starts.count || starts[i + 2].integerValue > after);
+        if (at >= 0 && at <= limit && !inverted) continue;
+        if (!bracket || ++repaired * 3 > starts.count) return NO;
+        starts[i] = @(before + (after - before) / 2);
+    }
+    return YES;
+}
+
+BOOL SGKaraokeRepairClocks(NSArray<SGKaraokeLine *> *lines, NSInteger limitMs) {
+    NSMutableArray *starts = [NSMutableArray arrayWithCapacity:lines.count];
+    for (SGKaraokeLine *line in lines) [starts addObject:@(line.start)];
+    if (!repairStarts(starts, limitMs)) return NO;
+    NSUInteger badLines = 0;
+    for (NSUInteger i = 0; i < lines.count; i++) {
+        SGKaraokeLine *line = lines[i];
+        if (line.timing == SGKaraokeTimingNone) continue;
+        NSInteger stop = i + 1 < starts.count ? [starts[i + 1] integerValue] : limitMs;
+        NSInteger start = [starts[i] integerValue];
+        BOOL moved = start != line.start;
+        BOOL stretched = line.end > stop && stop > start && line.end - stop > SGKaraokeBreakMs &&
+            !line.voice.length;
+        if (start >= limitMs) return NO;
+        if (moved || stretched || line.end > limitMs || line.end < start) {
+            if (++badLines * 3 > lines.count || stop <= start) return NO;
+            line.start = start;
+            if (line.end > stop || line.end <= start || stretched) line.end = stop;
+            if (line.timing == SGKaraokeTimingLine)
+                line.words = timedLine(SGKaraokeLineText(line), start, line.end - start).words;
+        }
+        if (line.timing != SGKaraokeTimingWords) continue;
+        NSUInteger badWords = 0;
+        for (NSUInteger j = 0; j < line.words.count; j++) {
+            SGKaraokeWord *word = line.words[j];
+            NSInteger before = j ? line.words[j - 1].end : line.start;
+            SGKaraokeWord *next = j + 1 < line.words.count ? line.words[j + 1] : nil;
+            NSInteger after = next ? next.start : line.end;
+            BOOL overlap = next && after > word.start && after < word.end && next.end > after && next.end <= line.end;
+            if (word.start >= before && word.end > word.start && word.end <= line.end && !overlap) continue;
+            if (after <= before || after > line.end) return NO;
+            // Two independently usable beats can share a short release without either clock being lost.
+            static const NSInteger maxReleaseOverlapMs = 100;
+            BOOL release = overlap && word.start >= before && word.end - after <= maxReleaseOverlapMs &&
+                word.end - after < MIN(after - word.start, next.end - word.end);
+            if (++badWords * 3 > line.words.count && !(badWords == 1 && release) &&
+                !(line.words.count == 1 && (stretched || moved || line.end == limitMs))) return NO;
+            if (word.start < before || word.start >= after) word.start = before;
+            if (word.end <= word.start || word.end > after) word.end = after;
+        }
+    }
+    return YES;
+}
+
 NSArray<SGKaraokeLine *> *SGKaraokeEstimatedLines(NSArray<NSNumber *> *starts, NSArray<NSString *> *texts) {
     // A line listed out of time order is given the gap to the line sung after it, not the one listed after
     // it. The lines stay in the order they were listed: a source pairs them up with its own by position, and
     // the lines are put in time order where they are kept (SGKaraokeInTimeOrder).
     NSUInteger count = MIN(texts.count, starts.count);
     NSMutableArray<SGKaraokeLine *> *lines = [NSMutableArray array];
-    NSArray<NSNumber *> *ordered = [[starts subarrayWithRange:NSMakeRange(0, count)] sortedArrayUsingSelector:@selector(compare:)];
+    NSMutableArray *clocks = [[starts subarrayWithRange:NSMakeRange(0, count)] mutableCopy];
+    if (!repairStarts(clocks, SGKaraokeMaxTimeMs)) return nil;
+    starts = clocks;
+    NSArray<NSNumber *> *ordered = [starts sortedArrayUsingSelector:@selector(compare:)];
     NSMutableDictionary<NSNumber *, NSNumber *> *gaps = [NSMutableDictionary dictionary];
     NSNumber *next = nil;
     for (NSNumber *value in ordered.reverseObjectEnumerator) {
@@ -560,7 +657,7 @@ static NSArray<SGKaraokeLine *> *fromJSON(NSData *body) {
     }
     if (!synced && !syllableSynced) return SGKaraokeStaticLines(texts);
     NSArray<SGKaraokeLine *> *estimated = SGKaraokeEstimatedLines(starts, texts);
-    if (!syllableSynced) return estimated;
+    if (!syllableSynced || !estimated.count) return estimated;
     for (NSUInteger i = 0; i < timed.count; i++)
         if (timed[i] == NSNull.null) timed[i] = estimated[i];
     return timed.count ? timed : nil;

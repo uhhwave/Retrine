@@ -16,6 +16,8 @@
 #import "SGDSPFilters.h"
 
 extern bool SGDSPLiveprogTripped(const SGDSPLiveprog *liveprog);
+extern void SGDSPLiveprogRunPair(SGDSPLiveprog *leaving, float *fromLeft, float *fromRight,
+                                 SGDSPLiveprog *state, float *left, float *right, uint32_t frames);
 
 _Static_assert(kSGDSPEngineBlock == kSGDSPConvolverBlock && kSGDSPEngineBlock == kSGDSPEffectMaxFrames, "one block size throughout");
 
@@ -268,8 +270,12 @@ static void crossfade(SGDSPEngine *engine, Slot slot, float *left, float *right,
     } else {
         memcpy(engine->fromLeft, left, sizeof engine->fromLeft);
         memcpy(engine->fromRight, right, sizeof engine->fromRight);
-        if (effect->leaving) kKinds[slot].run(effect->leaving, engine->fromLeft, engine->fromRight, kSGDSPEngineBlock);
-        if (effect->state) kKinds[slot].run(effect->state, left, right, kSGDSPEngineBlock);
+        if (slot == SlotLiveprog && effect->leaving && effect->state) {
+            SGDSPLiveprogRunPair(effect->leaving, engine->fromLeft, engine->fromRight, effect->state, left, right, kSGDSPEngineBlock);
+        } else {
+            if (effect->leaving) kKinds[slot].run(effect->leaving, engine->fromLeft, engine->fromRight, kSGDSPEngineBlock);
+            if (effect->state) kKinds[slot].run(effect->state, left, right, kSGDSPEngineBlock);
+        }
     }
     for (uint32_t i = 0; i < kSGDSPEngineBlock; i++) {
         left[i] = engine->fromLeft[i] + (left[i] - engine->fromLeft[i]) * sg_ramp[i];

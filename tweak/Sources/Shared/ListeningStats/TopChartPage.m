@@ -51,11 +51,11 @@ static NSString *periodsText(SGStatsPeriod period, NSUInteger count) {
 }
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
-    _rank = SGStatsLabel(UIColor.whiteColor);
+    _rank = SGStatsLabel(SGPagePrimary());
     _rank.numberOfLines = 1;
     _rankWidth = [_rank.widthAnchor constraintGreaterThanOrEqualToConstant:0];
     _rankWidth.active = YES;
-    _name = SGStatsLabel(UIColor.whiteColor);
+    _name = SGStatsLabel(SGPagePrimary());
     _detail = SGStatsLabel(SGGrey());
     _counts = SGStatsLabel(SGGrey());
     _run = SGStatsLabel(SGAccentMark());
@@ -89,6 +89,9 @@ static NSString *periodsText(SGStatsPeriod period, NSUInteger count) {
     return self;
 }
 - (void)showEntry:(SGChartEntry *)entry period:(SGStatsPeriod)period {
+    _rank.textColor = _name.textColor = SGPagePrimary();
+    _detail.textColor = _counts.textColor = SGGrey();
+    _run.textColor = SGAccentMark();
     BOOL stacked = SGAccessibilityTextSize();
     _line.axis = stacked ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal;
     _line.alignment = stacked ? UIStackViewAlignmentLeading : UIStackViewAlignmentCenter;
@@ -181,7 +184,7 @@ static NSString *periodsText(SGStatsPeriod period, NSUInteger count) {
     [entries enumerateObjectsUsingBlock:^(SGChartEntry *entry, NSUInteger i, BOOL *stop) {
         if (i) {
             UIView *hairline = [UIView new];
-            hairline.backgroundColor = [UIColor colorWithWhite:1 alpha:0.1];
+            hairline.backgroundColor = SGPageColors.hairline ?: [UIColor colorWithWhite:1 alpha:0.1];
             [hairline.heightAnchor constraintEqualToConstant:1 / MAX(1, self.traitCollection.displayScale)].active = YES;
             [self->_stack addArrangedSubview:hairline];
         }
@@ -192,7 +195,7 @@ static NSString *periodsText(SGStatsPeriod period, NSUInteger count) {
 }
 - (void)showMessage:(NSString *)title detail:(NSString *)detail {
     [self clear];
-    UILabel *name = SGStatsLabel(UIColor.whiteColor), *under = SGStatsLabel(SGGrey());
+    UILabel *name = SGStatsLabel(SGPagePrimary()), *under = SGStatsLabel(SGGrey());
     name.font = SGTitleFont();
     name.text = title;
     under.font = SGSubtitleFont();
@@ -352,10 +355,12 @@ static dispatch_queue_t chartQueue(void) {
     if (row == self.summaryRow) {
         [self.summaryCell render];
         [self showSummary];
+        self.summaryCell.backgroundColor = SGCardBackground();
         return self.summaryCell;
     }
     if (row == self.listRow) {
         [self showList];
+        self.listCell.backgroundColor = SGCardBackground();
         return self.listCell;
     }
     return [super tableView:table cellForRowAtIndexPath:path];

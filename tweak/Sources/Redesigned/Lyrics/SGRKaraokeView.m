@@ -7,13 +7,14 @@
 // Apple Music lights such a line, unless the Lyrics page's "Simulate word-by-word timing" asks for
 // its estimated words to be swept; lyrics with no timing at all are shown as plain text, every line
 // lit, nothing following the clock.
-#import "Core/SGCore.h"
 #import "SGRKaraokeView.h"
+#import <UIKit/UIGestureRecognizerSubclass.h>
+#import "SGRKaraokeInternal.h"
+#import "WordStudy.h"
 #import "LyricsText.h"
-#import "LyricsLook.h"
+#import "LyricsSourceControl.h"
 #import "MeaningSheet.h"
 #import "LyricCardPicker.h"
-#import "LyricsTools.h"
 #import "SongLanguage.h"
 #import "SGRSingButton.h"
 #import "Shared/Sing/Sing.h"
@@ -29,11 +30,20 @@
 #import "Shared/Haptics/Haptics.h"
 #import "Redesigned/Kit/SGRGlass.h"
 #import "Redesigned/Kit/SGRTokens.h"
+#if SG_CLOVER
+#import "Shared/ShaderPort/SGPortHost.h"
+#import "Redesigned/Player/Player.h"
+#import "Redesigned/Kit/SGRField.h"
+#import "Redesigned/ShaderPort/SGRShaderAtlas.inc"
+@interface SGRKaraokeView () <SGPortLyricsHost>
+- (void)sg_syncShaderGeometry;
+@end
+#endif
 
 // The size of the words and the room between lines are the Lyrics page's (LyricsLook.h). The lines stand the Music
 // app's 32 pt in from the sides, as the player's title and bar do (Redesigned/Player/Player.h, SGRPlayerSideMargin).
-static const CGFloat kMargin = 32, kRowTighten = 2;
-static const CGFloat kDimAlpha = 0.3, kFillEdge = 22, kLift = 2.5, kDimScale = 0.97;
+static const CGFloat kMargin = 32;
+static const CGFloat kDimScale = 0.97;
 static const CGFloat kAnchor = 0.28;   // where the sung line rests, as a share of the height
 // A tapped line flashes a plate behind it, the Music app's line highlight (white at 0.08, corners of 16, the
 // plate 16 pt out from the line): it comes
@@ -44,24 +54,12 @@ static const NSTimeInterval kTapPlateHold = 0.12, kTapPlateFade = 0.45;
 // A song for two voices sets each line in this share of the width, against its voice's side, as the Music
 // app's are, so the two sides stand apart and a line's plate stops short of the far edge.
 static const CGFloat kVocalGroupShare = 0.85;
-static const CGFloat kEdgeFade = 0.1;  // the lines fade out over this share at the top and bottom
 // The Music app's, scaled by the Lyrics page's blur: no line next to what is sung is sharp. A line coming up is
 // blurred by one more than its distance and a line gone by by two more, up to kMaxBlur, the radius its lyrics view
 // holds every line under; the steps were measured off its
 // player (2026-11-25).
 static const CGFloat kBlurAhead = 1, kBlurBehind = 2, kMaxBlur = 4;
-// The (oh, aye) hanging under a line: smaller, a little dimmer, and just clear of it.
-static const CGFloat kBackingScale = 0.62, kBackingAlpha = 0.8, kBackingGap = 4;
 static const NSInteger kBackingRevealLead = 300, kBackingCollapseHold = 500, kBackingFallbackDuration = 1000; // ms
-// The translation and the romanized line of a line being sung, brighter than a line waiting but never
-// as bright as the words.
-static const CGFloat kTranslationLit = 0.6;
-// A cultural note waiting its line's turn, dimmer than a translation waiting: it is read once, not sung along to.
-static const CGFloat kNoteDim = 0.22;
-// The mark of a line Genius explains: a bubble after it for the artist's own word, a dotted underline
-// for anyone else's.
-static const CGFloat kBubbleSide = 22, kBubbleGap = 8, kBubbleGlyph = 11, kBubbleAlpha = 0.75, kBubbleReach = 14;
-static const CGFloat kUnderlineDrop = 1, kUnderlineWidth = 2, kUnderlineAlpha = 0.35;
 // The line naming the source, under the lyrics, which fade out above it and the buttons beside it. It
 // wraps onto a second line rather than run under the buttons beside it, and a tap this far around it
 // opens the pages it links to.
@@ -74,31 +72,16 @@ static const CGFloat kExtrasSide = 44, kExtrasBottom = 12, kExtrasGlyph = 14;
 // bottom of its lyrics view, as measured on its player.
 static const CGFloat kPlayerExtrasSide = 38, kPlayerExtrasBottom = 32;
 static char kExtrasGlassKey;
-static const NSTimeInterval kRestyleFade = 0.3;
+static NSString *const kReturnMotion = @"lyricsReturn";
+static const NSTimeInterval kBrowseFade = 0.18;
 // Furigana at a third of the words' size, as print sets them over kanji; a cultural note at the size of a third line.
 static const CGFloat kFuriganaShare = 0.36, kNoteShare = 0.48;
-static const NSTimeInterval kAwakeAfterPause = 5;   // Keep screen on lets the screen lock this long into a pause   // the lines crossfading to a new style
+static const NSTimeInterval kAwakeAfterPause = 5;   // Keep screen on lets the screen lock this long into a pause
 static const NSTimeInterval kBrowseHold = 3;   // after scrolling by hand, how long until it follows the song again
-static const double kFloatMinMs = 700, kFloatLeadMs = 80;   // a short word still floats up this slowly
-// A word held this long starts to glow, and one held kGlowFullMs glows fully. The glow grows over the
-// word and fades over kGlowFadeMs after it.
-static const double kGlowFromMs = 900, kGlowFullMs = 2400, kGlowFadeMs = 450;
-static const CGFloat kGlowRadius = 9, kGlowOpacity = 0.85;
-// The room the sweep's mask leaves around the lit part of a word for its glow: past the widest shadow's
-// visible tail, so the glow is cut nowhere but at the sweep's feathered edge (issue #68).
-static const CGFloat kGlowReach = kGlowRadius * 4;
-// How strongly the glow and the wave below are drawn, the Lyrics page's (LyricsLook.h), 1 being as here.
-static CGFloat sgr_glowScale = 1, sgr_waveScale = 1;
-// A word held long enough to glow lifts its letters one after another as the sweep reaches each, a wave
-// running through it, as high as this share of the font for the word held longest: a letter starts up a
-// little before the sweep's edge reaches its middle and is up over this share of the word's time. They come
-// down with the glow once the word is sung, and the wave is left out under Reduce Motion.
-static const CGFloat kWaveShare = 0.1;
-static const double kWaveLead = 0.08, kWaveSpan = 0.3;
-// A line lit whole: how long its words take to come up to full white, and to float up together.
-static const NSTimeInterval kWholeFade = 0.35;
-static const double kWholeRiseMs = 900;
-static const double kClockSnapMs = 250, kClockPull = 0.08;
+static const double kClockSnapMs = 250;
+static const CFTimeInterval kClockEaseSeconds = 0.2;
+static const NSTimeInterval kPlacementSeconds = 0.7, kCascadeStepSeconds = 0.04, kCascadeMaxSeconds = 0.3;
+static const NSTimeInterval kReturnAdjustmentSeconds = 0.3;
 // After a tap seeks to a line, the clock holds at it until the player reports a position this near it,
 // or for this long at the most: the player takes a few frames to report a seek.
 static const double kSeekNearMs = 500;
@@ -108,1811 +91,24 @@ static const CFTimeInterval kSeekWait = 1.5;
 // to take in and let go when the lyrics come up; a line comes into view about once in three seconds,
 // and a page flung by hand fills in at a few lines a frame.
 static const CGFloat kSightBehind = 0.5, kSightAhead = 0.5, kSightSlack = 0.25;
+// How many line views are made in one frame: the rest follow on the next, nearest the sung line first.
+static const NSUInteger kLinesPerFrame = 4;
 static const NSTimeInterval kTransitionSlack = 0.05;   // after the player's animation, before the link is back
 
-static NSString *const kBlurPath = @"filters.gaussianBlur.inputRadius";
 // Two voices can sing at once, rarely more; past this many, the latest ones wait their turn.
 enum { kMostSung = 6 };
 // A pause in the singing this long is an instrumental break, and three dots hold its place: from the
 // end of the last line sung before it to the start of the next, or from the top of the song to the
 // first line. BiniLyrics' web player, which copies Apple Music's, draws them from seven seconds.
 static const NSInteger kBreakMinMs = 7000;
-// The dots' size and the room between them, as shares of the font, which is Apple Music's proportion.
-static const CGFloat kDotShare = 0.5, kDotGapShare = 0.27;
-// The break's name beside them, at a little under half the words' size.
-static const CGFloat kBreakLabelShare = 0.42;
-// Their timeline, Apple Music's as that player reads it off: in over 0.4 s, breathing between 85 % and
-// 112 % of their size in eight second cycles, filling one after another, then swelling to 120 % and
-// shrinking away in 0.35 s, which ends half a second before the next line starts so it has that long
-// to move up into their place. A cycle is timed to end small, so the swell starts from the bottom.
-// They wait a quarter of a second before they come, for the line before them to move up out of the way.
-static const double kBreakWait = 0.25, kBreakIn = 0.4, kBreakFadeIn = 0.16, kBreathHalf = 4, kBreathLow = 0.85, kBreathHigh = 1.12;
-static const double kBreakOut = 0.35, kBreakSwell = 1.2, kBreakSwellShare = 0.35, kBreakCollapse = 0.5;
-// The dots' clock is set again only once it is this far from the song's, or the song stops or starts.
-static const double kBreakSlack = 0.03;
 // A position that has not moved for this long is a paused player, not two frames between readings.
 static const CFTimeInterval kStillFor = 0.1;
 // How long after the last thing set moving the page's link drops its rate: past the longest placement
 // (0.3 s of delay and a 0.7 s spring) and a sung line's 0.9 s sink.
 static const CFTimeInterval kCalmAfter = 1.5;
 
-@interface CAFilter : NSObject
-+ (instancetype)filterWithType:(NSString *)type;
-@end
-
-// Whether a line is written right to left, told by its first letter the way the Unicode bidi algorithm
-// tells a paragraph's direction. Each line is asked on its own, since a song can mix scripts, and the
-// phone's language has no say in it.
-static BOOL readsRightToLeft(NSString *text) {
-    static NSCharacterSet *rightToLeft, *leftToRight;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        NSMutableCharacterSet *scripts = [NSMutableCharacterSet new];
-        [scripts addCharactersInRange:NSMakeRange(0x0590, 0x370)];    // Hebrew, Arabic, Syriac, Thaana, N'Ko and on
-        [scripts addCharactersInRange:NSMakeRange(0xFB1D, 0x2E3)];    // Hebrew and Arabic presentation forms
-        [scripts addCharactersInRange:NSMakeRange(0xFE70, 0x90)];     // Arabic presentation forms B
-        [scripts addCharactersInRange:NSMakeRange(0x10800, 0x800)];   // the old scripts written right to left
-        [scripts addCharactersInRange:NSMakeRange(0x1E800, 0x800)];   // Mende Kikakui and Adlam
-        NSMutableCharacterSet *letters = [NSCharacterSet.letterCharacterSet mutableCopy];
-        [letters formIntersectionWithCharacterSet:scripts.invertedSet];
-        leftToRight = [letters copy];
-        [scripts formIntersectionWithCharacterSet:NSCharacterSet.letterCharacterSet];
-        rightToLeft = [scripts copy];
-    });
-    NSUInteger first = [text rangeOfCharacterFromSet:rightToLeft].location;
-    return first != NSNotFound && first < [text rangeOfCharacterFromSet:leftToRight].location;
-}
-
-// Laid against the right edge: a line written right to left, or a second voice's written left to right.
-static BOOL alignsRight(SGKaraokeLine *line) {
-    return (line.align == SGKaraokeAlignTrailing) != readsRightToLeft(SGKaraokeLineText(line));
-}
-
-// A line's text as holding it offers it, nil for a line there is nothing to offer for: an empty one, or one
-// holding only a break's mark, as an instrumental break's does.
-static NSString *heldLineText(SGKaraokeLine *line) {
-    NSString *text = SGKaraokeLineText(line);
-    return [text rangeOfCharacterFromSet:NSCharacterSet.alphanumericCharacterSet].location == NSNotFound ? nil : text;
-}
-
-static UILabel *wordLabel(NSString *text, UIFont *font, UIColor *color, CGRect frame, BOOL rightToLeft) {
-    UILabel *label = [[UILabel alloc] initWithFrame:frame];
-    label.text = text;
-    label.font = font;
-    label.textColor = color;
-    if (!rightToLeft) return label;
-    // A word of a line written right to left is set in the line's direction, so the punctuation at its
-    // ends falls where the whole line would put it, a word of a left to right script among them too.
-    NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
-    paragraph.baseWritingDirection = NSWritingDirectionRightToLeft;
-    label.attributedText = [[NSAttributedString alloc] initWithString:text attributes:@{
-        NSFontAttributeName: font, NSForegroundColorAttributeName: color, NSParagraphStyleAttributeName: paragraph}];
-    return label;
-}
-
-#pragma mark - a word
-
-// The word twice: dim underneath, white on top behind a mask whose feathered edge slides across it,
-// from the edge its script starts at.
-@interface SGRKaraokeWordView : UIView
-@property (nonatomic, readonly) SGKaraokeWord *word;
-@property (nonatomic, readonly) UIView *lit;   // a label, or for a word that waves a view of its letters
-@property (nonatomic) CGFloat offset;   // where the word starts along its line, rows laid end to end
-// Lit with the rest of its line at once rather than swept, and floated up with it over riseStart to
-// riseEnd, which are the word's own times until the sweep says otherwise.
-@property (nonatomic) BOOL whole;
-@property (nonatomic) double riseStart, riseEnd;
-- (void)fillTo:(CGFloat)cursor;
-// Lit for good, as plain lyrics are: no sweep will move, so the mask goes too.
-- (void)showWhole;
-- (void)floatAt:(double)ms;
-- (double)nextMotionAt:(double)ms;
-@property (nonatomic, readonly) UIFont *font;
-- (void)settle;   // land and unglow at once
-- (void)land;     // back down from its float
-- (void)unglow;   // the glow off
-- (void)applyDrawingStyle:(SGRLyricsDrawingStyle)style;
-@end
-
-@implementation SGRKaraokeWordView {
-    CAGradientLayer *_fill;
-    CGFloat _filled, _lift, _glow;
-    BOOL _rightToLeft;
-    // A word that waves: its letters, dim and lit, each letter's middle as a share of the word's width,
-    // and how high each is lifted now.
-    NSArray<UILabel *> *_dimLetters, *_litLetters;
-    CGFloat *_letterAt, *_letterLift;
-    CGFloat _waveHeight;
-    SGRLyricsDrawingStyle _drawingStyle;
-    UIColor *_styleAccent;
-    CAGradientLayer *_ink;
-    UIView *_inkMask;   // retains the glyph views whose layers mask the color field
-}
-
-// The word set letter by letter, each where the whole word would put it, in a view the word's size.
-static UIView *lettersOf(NSArray<NSString *> *letters, NSArray<NSNumber *> *xs, UIFont *font, UIColor *color, CGSize size,
-                         NSMutableArray<UILabel *> *made) {
-    UIView *run = [[UIView alloc] initWithFrame:(CGRect){CGPointZero, size}];
-    for (NSUInteger i = 0; i < letters.count; i++) {
-        CGFloat x = xs[i].doubleValue, next = i + 1 < xs.count ? xs[i + 1].doubleValue : size.width;
-        UILabel *label = wordLabel(letters[i], font, color, CGRectMake(x, 0, ceil(next - x) + 2, size.height), NO);
-        [run addSubview:label];
-        [made addObject:label];
-    }
-    return run;
-}
-
-// `waiting` and `sung`: how bright the word is before and as it is sung, kDimAlpha and 1 for the lyrics' own.
-- (instancetype)initWithWord:(SGKaraokeWord *)word font:(UIFont *)font waiting:(CGFloat)waiting sung:(CGFloat)sung
-                 rightToLeft:(BOOL)rightToLeft {
-    CGSize size = [word.text sizeWithAttributes:@{NSFontAttributeName: font}];
-    self = [super initWithFrame:CGRectMake(0, 0, ceil(size.width), ceil(font.lineHeight))];
-    if (!self) return nil;
-    _word = word;
-    _font = font;
-    _riseStart = word.start;
-    _riseEnd = word.end;
-    _rightToLeft = rightToLeft;
-    // Only a word held long enough to glow waves, and only one written left to right: a script that joins
-    // its letters, as Arabic does, cannot be set a letter at a time.
-    NSMutableArray<NSString *> *letters = [NSMutableArray array];
-    NSMutableArray<NSNumber *> *xs = [NSMutableArray array];
-    if (word.end - word.start >= kGlowFromMs && !rightToLeft && !SGRReduceMotion()) {
-        NSDictionary *attributes = @{NSFontAttributeName: font};
-        [word.text enumerateSubstringsInRange:NSMakeRange(0, word.text.length) options:NSStringEnumerationByComposedCharacterSequences
-                                   usingBlock:^(NSString *letter, NSRange range, NSRange enclosing, BOOL *stop) {
-            [letters addObject:letter];
-            [xs addObject:@([[word.text substringToIndex:range.location] sizeWithAttributes:attributes].width)];
-        }];
-    }
-    // The sung word is drawn over the waiting one, which stays under it: over `waiting` it reads as
-    // over + waiting × (1 - over), so it is set to whatever makes that `sung`.
-    CGFloat over = sung >= 1 || waiting >= 1 ? 1 : MAX(0, (sung - waiting) / (1 - waiting));
-    if (letters.count > 1) {
-        NSMutableArray<UILabel *> *dim = [NSMutableArray array], *lit = [NSMutableArray array];
-        [self addSubview:lettersOf(letters, xs, font, [UIColor colorWithWhite:1 alpha:waiting], self.bounds.size, dim)];
-        _lit = lettersOf(letters, xs, font, [UIColor colorWithWhite:1 alpha:over], self.bounds.size, lit);
-        _dimLetters = dim;
-        _litLetters = lit;
-        _letterAt = calloc(letters.count, sizeof(CGFloat));
-        _letterLift = calloc(letters.count, sizeof(CGFloat));
-        for (NSUInteger i = 0; i < letters.count; i++) {
-            CGFloat next = i + 1 < xs.count ? xs[i + 1].doubleValue : size.width;
-            _letterAt[i] = (xs[i].doubleValue + next) / 2 / MAX(size.width, 1);
-        }
-        _waveHeight = font.pointSize * kWaveShare;
-    } else {
-        [self addSubview:wordLabel(word.text, font, [UIColor colorWithWhite:1 alpha:waiting], self.bounds, rightToLeft)];
-        _lit = wordLabel(word.text, font, [UIColor colorWithWhite:1 alpha:over], self.bounds, rightToLeft);
-    }
-    // Hidden until the line is sung: a masked layer is drawn offscreen every frame even when the
-    // mask leaves nothing of it, and a song has hundreds of words waiting their turn.
-    _lit.hidden = YES;
-    [self addSubview:_lit];
-
-    CGFloat width = self.bounds.size.width + 2 * kGlowReach + kFillEdge;
-    _fill = [CAGradientLayer layer];
-    _fill.colors = @[(id)UIColor.whiteColor.CGColor, (id)UIColor.whiteColor.CGColor, (id)UIColor.clearColor.CGColor];
-    _fill.locations = @[@0, @((width - kFillEdge) / width), @1];
-    _fill.startPoint = CGPointMake(rightToLeft ? 1 : 0, 0.5);
-    _fill.endPoint = CGPointMake(rightToLeft ? 0 : 1, 0.5);
-    _lit.layer.mask = _fill;
-    _filled = NAN;
-    [self fillTo:-CGFLOAT_MAX];
-    return self;
-}
-
-- (void)dealloc {
-    free(_letterAt);
-    free(_letterLift);
-}
-
-// Preserve shaped text and writing direction, including the individual glyphs of a held word.
-static void colorGlyphs(UIView *view, UIColor *color, BOOL outline) {
-    if ([view isKindOfClass:UILabel.class]) {
-        UILabel *label = (UILabel *)view;
-        NSMutableAttributedString *text = label.attributedText
-            ? [label.attributedText mutableCopy]
-            : [[NSMutableAttributedString alloc] initWithString:label.text ?: @"" attributes:@{NSFontAttributeName: label.font}];
-        NSRange range = NSMakeRange(0, text.length);
-        if (outline) {
-            [text addAttributes:@{NSStrokeWidthAttributeName: @3, NSStrokeColorAttributeName: label.textColor} range:range];
-        } else {
-            // The accent over each run keeps the run's own alpha, so a word waiting at half brightness
-            // stays half lit when the style is applied. The runs are read from a copy: the string is
-            // written as they are walked.
-            CGFloat accent = CGColorGetAlpha(color.CGColor);
-            NSAttributedString *before = [text copy];
-            [before enumerateAttribute:NSForegroundColorAttributeName inRange:range options:0
-                            usingBlock:^(id value, NSRange run, BOOL *stop) {
-                UIColor *existing = [value isKindOfClass:UIColor.class] ? value : label.textColor;
-                CGFloat alpha = existing ? CGColorGetAlpha(existing.CGColor) : 1;
-                [text addAttribute:NSForegroundColorAttributeName value:[color colorWithAlphaComponent:alpha * accent] range:run];
-            }];
-        }
-        label.attributedText = text;
-    }
-    for (UIView *child in view.subviews) colorGlyphs(child, color, outline);
-}
-
-- (void)applyDrawingStyle:(SGRLyricsDrawingStyle)style {
-    if (style == SGRLyricsDrawingAppleMusic) return;   // original layer tree and drawing, untouched
-    _drawingStyle = style;
-    _styleAccent = SGRAccent();
-    if (style == SGRLyricsDrawingOutline) {
-        for (UIView *view in self.subviews) if (view != _lit) colorGlyphs(view, nil, YES);
-        return;
-    }
-    if (style == SGRLyricsDrawingNeon) {
-        colorGlyphs(_lit, _styleAccent, NO);
-        return;
-    }
-    // Keep the original glyph views (and their letter-wave transforms) as a mask. The existing
-    // feathered karaoke sweep still masks the outer view, independently of the ink inside it.
-    UIView *glyphs = _lit;
-    [glyphs removeFromSuperview];
-    glyphs.layer.mask = nil;
-    glyphs.hidden = NO;
-    _lit = [[UIView alloc] initWithFrame:self.bounds];
-    _lit.hidden = YES;
-    _lit.layer.mask = _filled >= self.bounds.size.width + kGlowReach + kFillEdge / 2 ? nil : _fill;
-    [self addSubview:_lit];
-    CGFloat pad = _font.pointSize * 0.3;
-    _ink = [CAGradientLayer layer];
-    _ink.frame = CGRectInset(self.bounds, -pad, -pad);
-    _inkMask = [[UIView alloc] initWithFrame:_ink.bounds];
-    glyphs.frame = CGRectOffset(self.bounds, pad, pad);
-    [_inkMask addSubview:glyphs];
-    _ink.mask = _inkMask.layer;
-    UIColor *light = [_styleAccent colorWithAlphaComponent:1];
-    if (style == SGRLyricsDrawingAurora) {
-        CGFloat hue = 0, saturation = 0, brightness = 0, alpha = 0;
-        [light getHue:&hue saturation:&saturation brightness:&brightness alpha:&alpha];
-        UIColor *other = [UIColor colorWithHue:fmod(hue + 0.18, 1) saturation:MAX(0.45, saturation)
-                                   brightness:MAX(0.85, brightness) alpha:1];
-        _ink.colors = @[(id)light.CGColor, (id)UIColor.whiteColor.CGColor, (id)other.CGColor];
-        _ink.startPoint = CGPointMake(0, 0);
-        _ink.endPoint = CGPointMake(1, 1);
-    } else {
-        _ink.colors = @[(id)light.CGColor, (id)UIColor.whiteColor.CGColor, (id)light.CGColor];
-        _ink.locations = @[@0, @0.5, @1];
-        _ink.startPoint = CGPointMake(0, 0.5);
-        _ink.endPoint = CGPointMake(1, 0.5);
-    }
-    [_lit.layer addSublayer:_ink];
-}
-
-// The cursor is in line units and the feathered edge is centered on it, so the edge runs on through
-// the space into the next word instead of starting over at each one. Right to left, the mask is the
-// same one turned around: white from the word's right edge, the feather `local` in from it. The white
-// runs kGlowReach past the word on each side, and the edge follows the cursor that far past it, so a
-// word's glow is cut only where the sweep has not reached yet.
-- (void)fillTo:(CGFloat)cursor {
-    CGFloat width = self.bounds.size.width, height = self.bounds.size.height;
-    CGFloat full = width + kGlowReach + kFillEdge / 2;
-    CGFloat local = MAX(-kFillEdge / 2, MIN(full, cursor - _offset));
-    if (local == _filled) return;
-    _filled = local;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    if (local >= full) {
-        if (_lit.layer.mask == _fill) _lit.layer.mask = nil;
-    } else {
-        CGFloat lit = width + 2 * kGlowReach;
-        CGFloat left = _rightToLeft ? width - local - kFillEdge / 2 : local - kFillEdge / 2 - lit;
-        _fill.frame = CGRectMake(left, -kGlowReach, lit + kFillEdge, height + 2 * kGlowReach);
-        if (_lit.layer.mask != _fill) _lit.layer.mask = _fill;
-    }
-    [CATransaction commit];
-}
-
-// Filled to the end, the mask is white over the word and kGlowReach past it on every side, so the word is drawn the
-// same without it, and without the offscreen pass a mask costs every frame for every word of a plain page in sight.
-- (void)showWhole {
-    _lit.hidden = NO;
-    _lit.alpha = 1;
-    [self fillTo:CGFLOAT_MAX];
-    if (_lit.layer.mask == _fill) {
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        _lit.layer.mask = nil;
-        [CATransaction commit];
-    }
-}
-
-// Rises like a critically damped spring let go as the word starts: no jolt, a long soft landing.
-// x = 5 at the end of the word is 96 % of the way up.
-- (void)floatAt:(double)ms {
-    // One clock for the whole sung run, including a paused song and a looping preview. No extra
-    // display link, animation objects, colors or arrays are made on a frame.
-    if (_drawingStyle == SGRLyricsDrawingShimmer && !SGRReduceMotion()) {
-        // The band runs on one clock at 0.5 pt/ms, its position the word's place along the run taken off:
-        // `across` is already the band's offset within the word, so every word sees it pass and a band
-        // crossing into the next word lines up with it.
-        CGFloat across = fmod(MAX(0, ms) * 0.5 - _offset, 1200) - 300;
-        CGFloat width = MAX(1, _ink.bounds.size.width);
-        CGFloat start = (across + _font.pointSize * 0.3) / width;
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        _ink.startPoint = CGPointMake(_rightToLeft ? 1 - start : start, 0.5);
-        _ink.endPoint = CGPointMake(_rightToLeft ? 1 - start - 300 / width : start + 300 / width, 0.5);
-        [CATransaction commit];
-    }
-    double x = MAX(0, ms - _riseStart + kFloatLeadMs) / MAX(_riseEnd - _riseStart, kFloatMinMs) * 5;
-    CGFloat lift = kLift * (1 - (1 + x) * exp(-x));
-    [self glowAt:ms];
-    [self waveAt:ms];
-    if (lift == _lift) return;
-    _lift = lift;
-    self.transform = CGAffineTransformMakeTranslation(0, -lift);
-}
-
-- (double)nextMotionAt:(double)ms {
-    if (_drawingStyle == SGRLyricsDrawingShimmer && !SGRReduceMotion()) return ms;
-    double begin = _riseStart - kFloatLeadMs;
-    if (_litLetters && !_whole) begin = MIN(begin, _word.start - kWaveLead * (_word.end - _word.start));
-    if (ms < begin) return begin;
-    // The float is asymptotic, not finished at riseEnd. Wait for the actual final transform.
-    if (_lift != kLift || (!_whole && ms < _word.end + kGlowFadeMs)) return ms;
-    return INFINITY;
-}
-
-// How strongly a held word glows and waves: from a quarter for the shortest that does, to all of it.
-static double heldStrength(double held) {
-    return MIN(1, (held - kGlowFromMs) / (kGlowFullMs - kGlowFromMs) + 0.25);
-}
-
-// A held word glows, the more the longer it is held: white light around the lit part of it, since the
-// sweep's mask cuts the shadow too, kGlowReach out from the lit part. Most words are too short to glow,
-// and theirs is never drawn.
-- (void)glowAt:(double)ms {
-    double held = _word.end - _word.start;
-    CGFloat glow = 0;
-    if (held >= kGlowFromMs && !_whole && sgr_glowScale > 0) {
-        double strength = heldStrength(held);
-        double envelope = ms < _word.start ? 0
-                        : ms <= _word.end ? (ms - _word.start) / held
-                        : MAX(0, 1 - (ms - _word.end) / kGlowFadeMs);
-        glow = round(strength * envelope * 50) / 50;   // steps of 2 %, so most frames change nothing
-    }
-    BOOL neon = _drawingStyle == SGRLyricsDrawingNeon;
-    if (neon && ms >= _riseStart) glow = MAX(glow, 0.65);
-    if (glow == _glow) return;
-    _glow = glow;
-    CALayer *layer = _lit.layer;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    layer.shadowColor = (neon ? _styleAccent : UIColor.whiteColor).CGColor;
-    layer.shadowOffset = CGSizeZero;
-    layer.shadowRadius = kGlowRadius * (0.5 + glow / 2) * (0.75 + sgr_glowScale / 4);
-    layer.shadowOpacity = MIN(1, kGlowOpacity * glow * sgr_glowScale);
-    [CATransaction commit];
-}
-
-// Each letter comes up on a smoothstep as the sweep nears it and stays up while the word is held, so a
-// crest runs through the word with the sweep; once it is sung they all come down as the glow fades.
-- (void)waveAt:(double)ms {
-    if (!_litLetters || _whole) return;
-    double held = _word.end - _word.start, along = (ms - _word.start) / held;
-    double fade = ms <= _word.end ? 1 : MAX(0, 1 - (ms - _word.end) / kGlowFadeMs);
-    CGFloat height = _waveHeight * heldStrength(held) * fade * sgr_waveScale;
-    for (NSUInteger i = 0; i < _litLetters.count; i++) {
-        double p = MAX(0, MIN(1, (along - _letterAt[i] + kWaveLead) / kWaveSpan));
-        CGFloat lift = round(height * p * p * (3 - 2 * p) * 4) / 4;   // quarter points, so most frames change nothing
-        if (lift == _letterLift[i]) continue;
-        _letterLift[i] = lift;
-        CGAffineTransform up = CGAffineTransformMakeTranslation(0, -lift);
-        _litLetters[i].transform = up;
-        _dimLetters[i].transform = up;
-    }
-}
-
-- (void)settle {
-    [self land];
-    [self unglow];
-}
-
-- (void)land {
-    _lift = 0;
-    self.transform = CGAffineTransformIdentity;
-    for (NSUInteger i = 0; i < _litLetters.count; i++) {
-        _letterLift[i] = 0;
-        _litLetters[i].transform = CGAffineTransformIdentity;
-        _dimLetters[i].transform = CGAffineTransformIdentity;
-    }
-}
-
-- (void)unglow {
-    _glow = 0;
-    _lit.layer.shadowOpacity = 0;
-}
-
-@end
-
-#pragma mark - how a line is set
-
-// Which of a line's texts are shown and how big, from the Lyrics page's order of the three and the
-// lyrics menu's switches: the first shown is set at the lyrics' own size, and the next two keep the
-// sizes of their places whatever is hidden above them, so a translation stays the smallest with the
-// pronunciation off. A song is laid out and measured by one of these, so a change of it is a new one.
-@interface SGRKaraokeStyle : NSObject
-@property (nonatomic) SGRLyricsDrawingStyle drawingStyle;
-@property (nonatomic, readonly) NSArray<NSNumber *> *order;   // SGRLyricsText, largest first, shown ones only
-@property (nonatomic, readonly) UIFont *lyrics, *pronunciation, *translation;   // nil for a text not shown
-@property (nonatomic, readonly) SGRKaraokeStyle *backing;   // the backing row's: smaller, its translation read with the line's
-@property (nonatomic, readonly) BOOL generatesReading;
-@property (nonatomic) BOOL hangul, hiragana;
-// Filled on the layout worker before publication; source words are immutable and shared by snapshots.
-@property (nonatomic, copy) NSDictionary<NSArray *, SGLyricsPreparedExtras *> *extras;
-// How bright the pronunciation's waiting words and a romanized line are, waiting and sung, and the same for the
-// translation and a cultural note: the usual ones times the Text sizes page's brightness, never above white.
-@property (nonatomic, readonly) CGFloat spokenDim, spokenLit, translationDim, translationLit, noteDim, noteLit;
-@property (nonatomic, readonly) CGFloat spokenSung;   // the pronunciation's words as they are sung, white at 100% and above
-@property (nonatomic) BOOL japanese;   // the song has kana, so its kanji are read the Japanese way
-// Furigana over the kanji of a Japanese song's words, nil while the Lyrics page has it off or the song has
-// no kana. Set at a third of the lyrics' size, in the room that much more leading gives each row.
-@property (nonatomic, strong) UIFont *furigana;
-// Under each line its cultural note, if it has one, in the translation's place's size, dimmer.
-@property (nonatomic, strong) UIFont *note;
-- (instancetype)initWithSize:(CGFloat)size order:(NSArray<NSNumber *> *)order pronunciation:(BOOL)pronunciation translation:(BOOL)translation
-                   romanised:(BOOL)romanised;
-// The furigana's and the cultural note's fonts at their usual sizes, after the lyrics' and the translation's looks.
-- (UIFont *)furiganaAt:(CGFloat)points;
-- (UIFont *)noteAt:(CGFloat)points;
-@end
-
-// The second and third place's sizes, as shares of the first: Apple Music's 20 and 16 under its 30.
-static const CGFloat kSecondShare = 0.67, kThirdShare = 0.54;
-
-// A size times the Text sizes page's share of it, the usual size left exactly as it was at 100%.
-static CGFloat scaledPoints(CGFloat points, NSInteger scale) {
-    return scale == 100 ? points : round(points * scale / 100.0);
-}
-
-// A brightness times the Text sizes page's share of it, never above white.
-static CGFloat brightened(CGFloat alpha, NSInteger brightness) {
-    return brightness == 100 ? alpha : MIN(1, alpha * brightness / 100.0);
-}
-
-// What hangs off a text (its romanized line, furigana, a cultural note) is set a step lighter than the text.
-static UIFontWeight lighterWeight(NSInteger weight) {
-    return weight <= 0 ? UIFontWeightRegular : weight == 1 ? UIFontWeightMedium : UIFontWeightSemibold;
-}
-
-@implementation SGRKaraokeStyle {
-    UIFontWeight _lyricsWeight, _spokenWeight;
-}
-
-- (instancetype)initWithSize:(CGFloat)size order:(NSArray<NSNumber *> *)order pronunciation:(BOOL)pronunciation translation:(BOOL)translation
-                   romanised:(BOOL)romanised {
-    if (!(self = [super init])) return nil;
-    SGRLyricsTextLook looks[3] = {SGRLyricsTextLookOf(SGRLyricsTextLyrics), SGRLyricsTextLookOf(SGRLyricsTextPronunciation),
-                                  SGRLyricsTextLookOf(SGRLyricsTextTranslation)};
-    _lyricsWeight = SGRLyricsTextFontWeight(looks[SGRLyricsTextLyrics].weight);
-    _spokenWeight = SGRLyricsTextFontWeight(looks[SGRLyricsTextPronunciation].weight);
-    _spokenDim = brightened(kDimAlpha, looks[SGRLyricsTextPronunciation].brightness);
-    _spokenLit = brightened(kTranslationLit, looks[SGRLyricsTextPronunciation].brightness);
-    _spokenSung = brightened(1, looks[SGRLyricsTextPronunciation].brightness);
-    _translationDim = brightened(kDimAlpha, looks[SGRLyricsTextTranslation].brightness);
-    _translationLit = brightened(kTranslationLit, looks[SGRLyricsTextTranslation].brightness);
-    _noteDim = brightened(kNoteDim, looks[SGRLyricsTextTranslation].brightness);
-    _noteLit = _translationLit;
-    CGFloat sizes[3] = {size, round(size * kSecondShare), round(size * kThirdShare)};
-    _generatesReading = romanised;
-    NSMutableArray<NSNumber *> *shown = [NSMutableArray array];
-    for (NSUInteger place = 0; place < order.count && place < 3; place++) {
-        SGRLyricsText text = order[place].integerValue;
-        if (text < SGRLyricsTextLyrics || text > SGRLyricsTextTranslation) continue;
-        if ((text == SGRLyricsTextPronunciation && !pronunciation && !romanised) || (text == SGRLyricsTextTranslation && !translation)) continue;
-        CGFloat points = scaledPoints(shown.count ? sizes[place] : size, looks[text].scale);
-        UIFont *font = [UIFont systemFontOfSize:points weight:SGRLyricsTextFontWeight(looks[text].weight)];
-        if (text == SGRLyricsTextLyrics) _lyrics = font;
-        else if (text == SGRLyricsTextPronunciation) _pronunciation = font;
-        else _translation = font;
-        [shown addObject:@(text)];
-    }
-    if (!_lyrics) {   // an order without the lyrics in it is not one to trust
-        _lyrics = [UIFont systemFontOfSize:scaledPoints(size, looks[SGRLyricsTextLyrics].scale) weight:_lyricsWeight];
-        [shown insertObject:@(SGRLyricsTextLyrics) atIndex:0];
-    }
-    _order = shown;
-    return self;
-}
-
-// Furigana over the lyrics and a cultural note under the translation, sized and weighted after the text they belong to.
-- (UIFont *)furiganaAt:(CGFloat)points {
-    SGRLyricsTextLook look = SGRLyricsTextLookOf(SGRLyricsTextLyrics);
-    return [UIFont systemFontOfSize:round(scaledPoints(points, look.scale)) weight:lighterWeight(look.weight)];
-}
-
-- (UIFont *)noteAt:(CGFloat)points {
-    SGRLyricsTextLook look = SGRLyricsTextLookOf(SGRLyricsTextTranslation);
-    return [UIFont systemFontOfSize:round(scaledPoints(points, look.scale)) weight:lighterWeight(look.weight)];
-}
-
-- (SGRKaraokeStyle *)backing {
-    SGRKaraokeStyle *backing = [SGRKaraokeStyle new];
-    backing.drawingStyle = _drawingStyle;
-    backing->_lyricsWeight = _lyricsWeight;
-    backing->_spokenWeight = _spokenWeight;
-    backing->_spokenDim = _spokenDim;
-    backing->_spokenLit = _spokenLit;
-    backing->_spokenSung = _spokenSung;
-    backing->_translationDim = _translationDim;
-    backing->_translationLit = _translationLit;
-    backing->_noteDim = _noteDim;
-    backing->_noteLit = _noteLit;
-    backing.extras = _extras;
-    backing->_lyrics = [UIFont systemFontOfSize:round(_lyrics.pointSize * kBackingScale) weight:_lyricsWeight];
-    if (_pronunciation) backing->_pronunciation = [UIFont systemFontOfSize:round(_pronunciation.pointSize * kBackingScale) weight:_spokenWeight];
-    NSMutableArray<NSNumber *> *order = [_order mutableCopy];
-    [order removeObject:@(SGRLyricsTextTranslation)];
-    backing->_order = order;
-    return backing;
-}
-
-@end
-
-#pragma mark - where a line's words go
-
-// Between a row of words and the row spelling them out under it, between one such pair and the next,
-// and between two texts of a line set apart.
-static const CGFloat kPairTighten = 2, kPairGap = 4, kPartGap = 6;
-
-// Where everything of a line goes, from its text alone: each word's frame and its place along the
-// sweep, the translation's frame and the backing's top. The page lays every line of a song out with
-// it off the main thread to stack them, and a line view lays itself out by it when it is made, so the
-// two can never disagree about a height.
-@interface SGRKaraokeLayout : NSObject
-@property (nonatomic) BOOL right;
-@property (nonatomic) CGFloat height;
-@property (nonatomic, copy) NSArray<NSValue *> *lyricFrames, *spokenFrames;
-@property (nonatomic, copy) NSArray<NSNumber *> *lyricOffsets, *spokenOffsets;
-@property (nonatomic, copy) NSArray<SGKaraokeWord *> *spokenWords;
-@property (nonatomic) CGRect translation;   // CGRectNull without one
-@property (nonatomic) CGFloat backingTop;   // 0 without a backing row
-@property (nonatomic) CGFloat backingRoom;
-@property (nonatomic) CGRect note;           // CGRectNull without one
-@end
-
-@implementation SGRKaraokeLayout
-@end
-
-// Whether the line has a kanji its furigana would read: only then does its row make room above it.
-static BOOL hasKanji(SGKaraokeLine *line) {
-    NSString *text = SGKaraokeLineText(line);
-    return text.length && [text rangeOfString:@"\\p{Han}" options:NSRegularExpressionSearch].location != NSNotFound;
-}
-
-// A run of words set in rows as wide as the page: where each goes along its row, which row, and where
-// it sits along the sweep, the rows laid end to end. A joined word follows the one before it flush:
-// the scripts that do not space their words would otherwise read with a gap between every syllable.
-// A word timed syllable by syllable is a run of one word and the joined ones after it, and a joined
-// one that does not fit takes the whole run to the next row with it, so a word is never split; only
-// a run that starts its row, or is wider than a row, is broken inside.
-typedef struct {
-    CGFloat x, width, offset;
-    NSUInteger row;
-} SGRPlace;
-
-static NSUInteger flow(NSArray<SGKaraokeWord *> *words, UIFont *font, CGFloat width, SGRPlace *places) {
-    NSDictionary *attributes = @{NSFontAttributeName: font};
-    CGFloat space = ceil([@" " sizeWithAttributes:attributes].width), x = 0, offset = 0;
-    NSUInteger row = 0;
-    for (NSUInteger i = 0; i < words.count; i++) {
-        CGFloat wide = ceil([words[i].text sizeWithAttributes:attributes].width);
-        CGFloat lead = x > 0 && !words[i].joined ? space : 0;
-        if (x > 0 && x + lead + wide > width) {
-            NSUInteger first = i;
-            while (first > 0 && words[first].joined) first--;
-            CGFloat runWide = 0;
-            for (NSUInteger k = first; k < words.count && (k == first || words[k].joined); k++) {
-                runWide += ceil([words[k].text sizeWithAttributes:attributes].width);
-            }
-            if (words[i].joined && places[first].row == row && places[first].x > 0 && runWide <= width) {
-                // The run restarts at the row's start, where a word takes no space before it.
-                CGFloat from = places[first].x;
-                for (NSUInteger k = first; k < i; k++) {
-                    places[k].x -= from;
-                    places[k].offset -= space;
-                    places[k].row = row + 1;
-                }
-                x -= from;
-                offset -= space;
-                lead = 0;
-            } else {
-                x = lead = 0;
-            }
-            row++;
-        }
-        x += lead;
-        offset += lead;
-        places[i] = (SGRPlace){x, wide, offset, row};
-        x += wide;
-        offset += wide;
-    }
-    return words.count ? row + 1 : 0;
-}
-
-// A contextual reading has no character-by-character dictionary alignment. Divide it by the
-// source's grapheme count, using cumulative boundaries so no reading grapheme is lost or repeated.
-static NSString *readingFragment(NSString *reading, NSString *source, NSRange part) {
-    __block NSUInteger count = 0, before = 0, through = 0;
-    [source enumerateSubstringsInRange:NSMakeRange(0, source.length) options:NSStringEnumerationByComposedCharacterSequences
-        usingBlock:^(NSString *substring, NSRange range, NSRange enclosing, BOOL *stop) {
-            count++;
-            if (NSMaxRange(range) <= part.location) before++;
-            if (NSMaxRange(range) <= NSMaxRange(part)) through++;
-        }];
-    NSMutableArray<NSNumber *> *boundaries = [NSMutableArray arrayWithObject:@0];
-    [reading enumerateSubstringsInRange:NSMakeRange(0, reading.length) options:NSStringEnumerationByComposedCharacterSequences
-        usingBlock:^(NSString *substring, NSRange range, NSRange enclosing, BOOL *stop) {
-            [boundaries addObject:@(NSMaxRange(range))];
-        }];
-    NSUInteger graphemes = boundaries.count - 1;
-    NSUInteger from = count ? (NSUInteger)round((double)graphemes * before / count) : 0;
-    NSUInteger until = count ? (NSUInteger)round((double)graphemes * through / count) : graphemes;
-    return [reading substringWithRange:NSMakeRange(boundaries[from].unsignedIntegerValue,
-        boundaries[until].unsignedIntegerValue - boundaries[from].unsignedIntegerValue)];
-}
-
-// flow remains the owner of wrapping, including joined groups. Only a generated reading whose
-// source crosses those rows is split; provider readings retain their timestamp-based alignment.
-static NSArray<SGKaraokeWord *> *readingsForRows(SGKaraokeLine *line, UIFont *font, CGFloat width,
-    NSArray<SGKaraokeWord *> *spoken, NSArray<NSValue *> *wordRanges, NSArray<NSValue *> **readingRanges) {
-    SGRPlace *places = calloc(line.words.count + 1, sizeof(SGRPlace));
-    flow(line.words, font, width, places);
-    NSString *text = SGKaraokeLineText(line);
-    NSMutableArray<SGKaraokeWord *> *words = [NSMutableArray array];
-    NSMutableArray<NSValue *> *ranges = [NSMutableArray array];
-    BOOL split = NO;
-    for (NSUInteger j = 0; j < spoken.count; j++) {
-        NSRange source = (*readingRanges)[j].rangeValue;
-        NSMutableArray<NSValue *> *fragments = [NSMutableArray array];
-        NSUInteger row = NSNotFound;
-        for (NSUInteger i = 0; i < line.words.count; i++) {
-            NSRange overlap = NSIntersectionRange(source, wordRanges[i].rangeValue);
-            if (!overlap.length) continue;
-            if (row == places[i].row) {
-                fragments[fragments.count - 1] = [NSValue valueWithRange:NSUnionRange(fragments.lastObject.rangeValue, overlap)];
-            } else {
-                [fragments addObject:[NSValue valueWithRange:overlap]];
-                row = places[i].row;
-            }
-        }
-        if (fragments.count <= 1) {
-            [words addObject:spoken[j]];
-            [ranges addObject:(*readingRanges)[j]];
-            continue;
-        }
-        split = YES;
-        BOOL first = YES;
-        for (NSUInteger k = 0; k < fragments.count; k++) {
-            // Include separators between source words in exactly one fragment.
-            NSUInteger from = k ? fragments[k].rangeValue.location : source.location;
-            NSUInteger until = k + 1 < fragments.count ? fragments[k + 1].rangeValue.location : NSMaxRange(source);
-            NSString *piece = readingFragment(spoken[j].text, [text substringWithRange:source],
-                NSMakeRange(from - source.location, until - from));
-            if (!piece.length) continue;
-            SGKaraokeWord *word = [SGKaraokeWord new];
-            word.text = piece;
-            // These are existing source-word clocks, not invented subdivisions of a word.
-            word.start = NSIntegerMax;
-            word.end = 0;
-            for (NSUInteger i = 0; i < line.words.count; i++) {
-                if (!NSIntersectionRange(NSMakeRange(from, until - from), wordRanges[i].rangeValue).length) continue;
-                word.start = MIN(word.start, line.words[i].start);
-                word.end = MAX(word.end, line.words[i].end);
-            }
-            word.joined = first ? spoken[j].joined : YES;
-            first = NO;
-            [words addObject:word];
-            [ranges addObject:[NSValue valueWithRange:NSMakeRange(from, until - from)]];
-        }
-    }
-    free(places);
-    if (!split) return spoken;
-    *readingRanges = ranges;
-    return words;
-}
-
-// Written right to left, rows are laid out left to right and turned around, so the first word is at
-// the right edge and each row runs leftwards from it. Then each group of rows goes against the line's
-// edge, a second voice's against the far one, as Apple Music sets the two sides of a duet apart; a
-// group too wide to fit stays where its first word put it.
-static void settle(CGRect *frames, NSUInteger *groups, NSUInteger count, NSUInteger groupCount, CGFloat width, BOOL rightToLeft, BOOL right) {
-    if (rightToLeft) {
-        for (NSUInteger i = 0; i < count; i++) frames[i].origin.x = width - CGRectGetMaxX(frames[i]);
-    }
-    for (NSUInteger g = 0; g < groupCount; g++) {
-        CGRect extent = CGRectNull;
-        for (NSUInteger i = 0; i < count; i++) {
-            if (groups[i] == g) extent = CGRectUnion(extent, frames[i]);
-        }
-        if (CGRectIsNull(extent)) continue;
-        CGFloat shift = right ? width - CGRectGetMaxX(extent) : -CGRectGetMinX(extent);
-        if (right ? shift <= 0 : shift >= 0) continue;
-        for (NSUInteger i = 0; i < count; i++) {
-            if (groups[i] == g) frames[i].origin.x += shift;
-        }
-    }
-}
-
-static NSArray<NSValue *> *boxedFrames(CGRect *frames, NSUInteger count) {
-    NSMutableArray<NSValue *> *boxed = [NSMutableArray arrayWithCapacity:count];
-    for (NSUInteger i = 0; i < count; i++) [boxed addObject:[NSValue valueWithCGRect:frames[i]]];
-    return boxed;
-}
-
-static NSArray<NSNumber *> *offsetsOf(SGRPlace *places, NSUInteger count) {
-    NSMutableArray<NSNumber *> *offsets = [NSMutableArray arrayWithCapacity:count];
-    for (NSUInteger i = 0; i < count; i++) [offsets addObject:@(places[i].offset)];
-    return offsets;
-}
-
-// A text of words on its own, from `top`; returns where it ends.
-static CGFloat layRun(NSArray<SGKaraokeWord *> *words, UIFont *font, CGFloat width, BOOL right, CGFloat top,
-                      NSArray<NSValue *> **frames, NSArray<NSNumber *> **offsets, CGFloat ruby) {
-    NSUInteger count = words.count;
-    SGRPlace *places = calloc(count + 1, sizeof(SGRPlace));
-    CGRect *rects = calloc(count + 1, sizeof(CGRect));
-    NSUInteger *groups = calloc(count + 1, sizeof(NSUInteger));
-    NSUInteger rows = flow(words, font, width, places);
-    // Furigana sit in room above each row of words: the row is that much taller, the words that much lower in it.
-    CGFloat row = ceil(font.lineHeight) - kRowTighten + ruby, high = ceil(font.lineHeight);
-    for (NSUInteger i = 0; i < count; i++) {
-        rects[i] = CGRectMake(places[i].x, top + ruby + places[i].row * row, places[i].width, high);
-        groups[i] = places[i].row;
-    }
-    NSMutableString *text = [NSMutableString string];
-    for (SGKaraokeWord *word in words) [text appendString:word.text];
-    settle(rects, groups, count, rows, width, readsRightToLeft(text), right);
-    *frames = boxedFrames(rects, count);
-    *offsets = offsetsOf(places, count);
-    free(places);
-    free(rects);
-    free(groups);
-    return top + ruby + (rows ? rows - 1 : 0) * row + high;
-}
-
-// Two texts of words where the second spells out the first, or the first the second: each row of the
-// leading one with the other's words under it, each under the word it starts with, as Apple Music sets
-// its pronunciation, so a syllable reads under the syllable it sounds. Returns where the pair ends.
-// leadRuby and underRuby: room for furigana above each row of the lead, or above each row set under it.
-static CGFloat layPair(NSArray<SGKaraokeWord *> *lead, UIFont *leadFont, NSArray<SGKaraokeWord *> *under, UIFont *underFont,
-                       CGFloat width, BOOL right, CGFloat top, NSArray<NSValue *> **leadFrames, NSArray<NSNumber *> **leadOffsets,
-                       NSArray<NSValue *> **underFrames, NSArray<NSNumber *> **underOffsets, CGFloat leadRuby, CGFloat underRuby,
-                       NSArray<NSValue *> *leadRanges, NSArray<NSValue *> *underRanges, BOOL underFirst) {
-    NSUInteger leads = lead.count, unders = under.count, count = leads + unders;
-    SGRPlace *places = calloc(count + 1, sizeof(SGRPlace));
-    CGRect *rects = calloc(count + 1, sizeof(CGRect));
-    NSUInteger *groups = calloc(count + 1, sizeof(NSUInteger));
-    NSUInteger rows = flow(lead, leadFont, width, places);
-    flow(under, underFont, width, places + leads);   // for their places along their own sweep
-    // Generated readings retain source spans even when every clock is zero. Provider readings,
-    // which have no source ranges, retain their timestamp-based alignment.
-    NSUInteger *matched = calloc(unders + 1, sizeof(NSUInteger));
-    for (NSUInteger j = 0, i = 0; j < unders; j++) {
-        if (leadRanges && underRanges) {
-            while (i + 1 < leads && NSMaxRange(leadRanges[i].rangeValue) <= underRanges[j].rangeValue.location) i++;
-        } else {
-            while (i + 1 < leads && lead[i + 1].start <= under[j].start) i++;
-        }
-        matched[j] = i;
-    }
-    CGFloat leadRow = ceil(leadFont.lineHeight) - kRowTighten, leadHigh = ceil(leadFont.lineHeight);
-    CGFloat underRow = ceil(underFont.lineHeight) - kRowTighten + underRuby, underHigh = ceil(underFont.lineHeight);
-    CGFloat space = ceil([@" " sizeWithAttributes:@{NSFontAttributeName: underFont}].width);
-    CGFloat y = top, bottom = top;
-    NSUInteger j = 0;
-    for (NSUInteger r = 0; r < rows; r++) {
-        CGFloat rowTop = y;
-        y += leadRuby;
-        for (NSUInteger i = 0; i < leads; i++) {
-            if (places[i].row != r) continue;
-            rects[i] = CGRectMake(places[i].x, y, places[i].width, leadHigh);
-            groups[i] = r;
-        }
-        bottom = y + leadHigh;
-        // Under the row, each word at the start of its own, pushed along past the one before it, and the
-        // pieces of one word flush together, the way the row above has them. A row spelled out wider than
-        // it is written, as Korean is, cannot keep to its words and still fit: it is set as plain words
-        // from the edge instead, in as many rows as it takes.
-        NSUInteger from = j, until = j;
-        while (until < unders && places[matched[until]].row == r) until++;
-        CGFloat underTop = y + leadHigh - kPairTighten + underRuby, reached = 0;
-        BOOL fits = YES;
-        for (NSUInteger k = from; k < until && fits; k++) {
-            BOOL flush = k > from && under[k].joined;
-            CGFloat x = flush ? reached : MAX(places[matched[k]].x, reached + (reached > 0 ? space : 0));
-            rects[leads + k] = CGRectMake(x, underTop, places[leads + k].width, underHigh);
-            reached = x + places[leads + k].width;
-            fits = reached <= width;
-        }
-        NSUInteger subRow = 0;
-        if (!fits) {
-            reached = 0;
-            for (NSUInteger k = from; k < until; k++) {
-                CGFloat wide = places[leads + k].width, lead = reached > 0 && !under[k].joined ? space : 0;
-                if (reached > 0 && reached + lead + wide > width) {
-                    subRow++;
-                    reached = lead = 0;
-                }
-                rects[leads + k] = CGRectMake(reached + lead, underTop + subRow * underRow, wide, underHigh);
-                reached += lead + wide;
-            }
-        }
-        for (NSUInteger k = from; k < until; k++) groups[leads + k] = r;
-        j = until;
-        BOOL any = until > from;
-        if (any) bottom = underTop + subRow * underRow + underHigh;
-        // A fragmented generated reading can be the first visible role, but its source rows
-        // still own the fragments. Exchange the two blocks inside each row, not their wrapping.
-        if (underFirst && any) {
-            CGFloat underHeight = bottom - underTop;
-            for (NSUInteger k = from; k < until; k++) rects[leads + k].origin.y -= underTop - rowTop;
-            for (NSUInteger i = 0; i < leads; i++) {
-                if (places[i].row == r) rects[i].origin.y = rowTop + underHeight - kPairTighten + leadRuby;
-            }
-            bottom = rowTop + underHeight - kPairTighten + leadRuby + leadHigh;
-        }
-        y = any ? bottom + kPairGap : y + leadRow;
-    }
-    NSMutableString *text = [NSMutableString string];
-    for (SGKaraokeWord *word in lead) [text appendString:word.text];
-    settle(rects, groups, count, rows, width, readsRightToLeft(text), right);
-    *leadFrames = boxedFrames(rects, leads);
-    *underFrames = boxedFrames(rects + leads, unders);
-    *leadOffsets = offsetsOf(places, leads);
-    *underOffsets = offsetsOf(places + leads, unders);
-    free(places);
-    free(rects);
-    free(groups);
-    free(matched);
-    return bottom;
-}
-
-// A text set as a block, wrapping as a label does, from `top`.
-static CGRect blockFrame(NSString *text, UIFont *font, CGFloat width, CGFloat top) {
-    CGRect bounds = [text boundingRectWithSize:CGSizeMake(width, CGFLOAT_MAX) options:NSStringDrawingUsesLineFragmentOrigin
-                                    attributes:@{NSFontAttributeName: font} context:nil];
-    return CGRectMake(0, top, width, ceil(bounds.size.height));
-}
-
-// The texts a line has, in the style's order, the lyrics and their pronunciation set as a pair where
-// the order has them side by side, and the backing row after that. `right` is the side a backing
-// row keeps to, its line's; -1 for a line of its own, which takes its side from its voice and script.
-static SGRKaraokeLayout *layOut(SGKaraokeLine *line, CGFloat width, SGRKaraokeStyle *style, NSInteger right) {
-    SGRKaraokeLayout *layout = [SGRKaraokeLayout new];
-    layout.right = right >= 0 ? right : alignsRight(line);
-    layout.translation = layout.note = CGRectNull;
-    SGLyricsPreparedExtras *extras = line.words.count ? style.extras[line.words] : nil;
-    SGKaraokeLine *pronunciation = line.pronunciation ?: extras.pronunciation;
-    NSArray *wordRanges = line.pronunciation ? nil : extras.wordRanges;
-    NSArray *readingRanges = line.pronunciation ? nil : extras.sourceRanges;
-    NSArray<SGKaraokeWord *> *spoken = style.pronunciation ? pronunciation.words : nil;
-    NSString *translation = style.translation ? line.translation : nil;
-    // A translator hands back a line already in the language as it was; the line says it once. It stays
-    // translated, so it is not asked again.
-    NSString *lineText = translation.length ? SGKaraokeLineText(line) : nil;
-    if (translation.length && [SGLyricsBareText(translation) isEqualToString:SGLyricsBareText(lineText)]) translation = nil;
-    NSMutableArray<NSNumber *> *parts = [NSMutableArray array];
-    for (NSNumber *text in style.order) {
-        if (text.integerValue == SGRLyricsTextPronunciation && !spoken.count) continue;
-        if (text.integerValue == SGRLyricsTextTranslation && !translation.length) continue;
-        [parts addObject:text];
-    }
-    NSArray<NSValue *> *frames;
-    NSArray<NSNumber *> *offsets;
-    CGFloat y = 0;
-    for (NSUInteger p = 0; p < parts.count; p++) {
-        SGRLyricsText text = parts[p].integerValue;
-        if (p > 0) y += kPartGap;
-        if (text == SGRLyricsTextTranslation) {
-            layout.translation = blockFrame(translation, style.translation, width, y);
-            y = CGRectGetMaxY(layout.translation);
-            continue;
-        }
-        BOOL lyrics = text == SGRLyricsTextLyrics;
-        BOOL paired = p + 1 < parts.count && parts[p + 1].integerValue != SGRLyricsTextTranslation;
-        if (paired) {
-            NSArray<NSValue *> *pairedFrames;
-            NSArray<NSNumber *> *pairedOffsets;
-            NSArray<SGKaraokeWord *> *unfragmented = spoken;
-            if (wordRanges && readingRanges)
-                spoken = readingsForRows(line, style.lyrics, width, spoken, wordRanges, &readingRanges);
-            BOOL lyricFlow = lyrics || spoken != unfragmented;
-            // The lyrics' rows make room for furigana above them, whichever of the two leads.
-            CGFloat ruby = style.furigana && hasKanji(line) ? ceil(style.furigana.lineHeight) : 0;
-            y = layPair(lyricFlow ? line.words : spoken, lyricFlow ? style.lyrics : style.pronunciation,
-                        lyricFlow ? spoken : line.words, lyricFlow ? style.pronunciation : style.lyrics,
-                        width, layout.right, y, &frames, &offsets, &pairedFrames, &pairedOffsets, lyricFlow ? ruby : 0, lyricFlow ? 0 : ruby,
-                        lyricFlow ? wordRanges : readingRanges, lyricFlow ? readingRanges : wordRanges, !lyrics && lyricFlow);
-            layout.lyricFrames = lyricFlow ? frames : pairedFrames;
-            layout.lyricOffsets = lyricFlow ? offsets : pairedOffsets;
-            layout.spokenFrames = lyricFlow ? pairedFrames : frames;
-            layout.spokenOffsets = lyricFlow ? pairedOffsets : offsets;
-            p++;
-            lyrics = YES;
-        } else {
-            y = layRun(lyrics ? line.words : spoken, lyrics ? style.lyrics : style.pronunciation, width, layout.right, y, &frames, &offsets,
-                       lyrics && style.furigana && hasKanji(line) ? ceil(style.furigana.lineHeight) : 0);
-            if (lyrics) {
-                layout.lyricFrames = frames;
-                layout.lyricOffsets = offsets;
-            } else {
-                layout.spokenFrames = frames;
-                layout.spokenOffsets = offsets;
-            }
-        }
-        if (lyrics && right < 0 && line.backing.words.count) {
-            layout.backingTop = y + kBackingGap;
-            layout.backingRoom = kBackingGap + layOut(line.backing, width, style.backing, layout.right).height;
-            y += layout.backingRoom;
-        }
-    }
-    layout.spokenWords = spoken;
-    // A cultural note goes last, under everything the line shows, and only for a line of its own.
-    if (right < 0 && style.note && line.note.length) {
-        layout.note = blockFrame(line.note, style.note, width, y + kPartGap);
-        y = CGRectGetMaxY(layout.note);
-    }
-    layout.height = y;
-    return layout;
-}
-
-// Where each line starts in the stack, from the heights alone. Measuring text is safe off the main
-// thread, and a song's worth of it is kept off it: the first card of a track lays out while the
-// player is opening, and a frame that measured every line then was a frame the animation lost.
-// Where each line starts in the stack, and one more: where the stack ends, which the credit follows.
-// Taken on main before dispatch: translators and AI results can replace these fields while text is
-// measured. Words are immutable once built; the line objects, including their attached runs, are not.
-static SGKaraokeLine *layoutSnapshot(SGKaraokeLine *line) {
-    if (!line) return nil;
-    SGKaraokeLine *copy = [line copy];
-    copy.backing = layoutSnapshot(line.backing);
-    copy.pronunciation = layoutSnapshot(line.pronunciation);
-    return copy;
-}
-
-static NSArray<SGKaraokeLine *> *layoutSnapshots(NSArray<SGKaraokeLine *> *lines) {
-    NSMutableArray<SGKaraokeLine *> *copies = [NSMutableArray arrayWithCapacity:lines.count];
-    for (SGKaraokeLine *line in lines) [copies addObject:layoutSnapshot(line)];
-    return copies;
-}
-
-// Keeper revisions can remove or replace provider text as well as add it. Compare the
-// displayed translation strings, not array identity or whether either song has a translation.
-static BOOL translationsDiffer(NSArray<SGKaraokeLine *> *before, NSArray<SGKaraokeLine *> *after) {
-    for (NSUInteger i = 0; i < before.count; i++) {
-        if (![(before[i].translation ?: @"") isEqualToString:(after[i].translation ?: @"")]) return YES;
-    }
-    return NO;
-}
-
-static BOOL samePresentedLine(SGKaraokeLine *a, SGKaraokeLine *b) {
-    if (a == b) return YES;
-    if (!a || !b || a.start != b.start || a.end != b.end || a.timing != b.timing ||
-        a.align != b.align || a.translationMade != b.translationMade || a.pronunciationMade != b.pronunciationMade ||
-        ![(a.translation ?: @"") isEqualToString:b.translation ?: @""] ||
-        ![(a.translationLanguage ?: @"") isEqualToString:b.translationLanguage ?: @""] ||
-        ![(a.note ?: @"") isEqualToString:b.note ?: @""] || a.words.count != b.words.count) return NO;
-    for (NSUInteger i = 0; i < a.words.count; i++) {
-        SGKaraokeWord *left = a.words[i], *right = b.words[i];
-        if (left.start != right.start || left.end != right.end || left.joined != right.joined ||
-            ![(left.text ?: @"") isEqualToString:right.text ?: @""]) return NO;
-    }
-    return samePresentedLine(a.backing, b.backing) && samePresentedLine(a.pronunciation, b.pronunciation);
-}
-
-static BOOL samePresentedLines(NSArray<SGKaraokeLine *> *a, NSArray<SGKaraokeLine *> *b) {
-    if (a.count != b.count) return NO;
-    for (NSUInteger i = 0; i < a.count; i++) if (!samePresentedLine(a[i], b[i])) return NO;
-    return YES;
-}
-
-static NSArray<NSNumber *> *topsOf(NSArray<SGKaraokeLine *> *lines, CGFloat width, SGRKaraokeStyle *style, CGFloat gap,
-                                   BOOL progressive, NSArray<NSNumber *> **backingRooms) {
-    NSMutableDictionary *extras = [NSMutableDictionary dictionary];
-    for (SGKaraokeLine *line in lines) {
-        for (SGKaraokeLine *run in line.backing ? @[line, line.backing] : @[line]) {
-            if (!run.words.count) continue;
-            extras[run.words] = SGLyricsPrepareExtras(run, style.japanese, style.hangul, style.hiragana,
-                style.generatesReading && !run.pronunciation, style.furigana != nil);
-        }
-    }
-    style.extras = extras;
-    NSMutableArray<NSNumber *> *tops = [NSMutableArray arrayWithCapacity:lines.count + 1];
-    NSMutableArray<NSNumber *> *rooms = progressive ? [NSMutableArray arrayWithCapacity:lines.count] : nil;
-    CGFloat top = 0;
-    for (SGKaraokeLine *line in lines) {
-        [tops addObject:@(top)];
-        SGRKaraokeLayout *layout = layOut(line, width, style, -1);
-        SGKaraokeLine *child = line.backing;
-        CGFloat room = progressive && (child.end > child.start || child.start > 0) ? layout.backingRoom : 0;
-        if (rooms) [rooms addObject:@(room)];
-        top += layout.height - room + gap;
-    }
-    [tops addObject:@(top)];
-    *backingRooms = rooms;
-    return tops;
-}
-
-#pragma mark - a sweep
-
-typedef struct {
-    double ms, x, slope;
-} SGSweepKnot;
-
-// One run of words lit by one sweep: a line's own, or its pronunciation's, each timed by its own words.
-// A whole one lights every word of the run at once from `start`, for a run whose words are not timed.
-@interface SGRKaraokeSweep : NSObject
-@property (nonatomic, readonly) NSArray<SGRKaraokeWordView *> *words;
-- (instancetype)initWithWords:(NSArray<SGRKaraokeWordView *> *)words wholeFrom:(double)start;
-- (void)showTime:(double)ms;
-@end
-
-@implementation SGRKaraokeSweep {
-    SGSweepKnot *_knots;
-    NSUInteger _knotCount;
-    BOOL _whole;
-}
-
-// start: NAN to sweep the words by their own times.
-- (instancetype)initWithWords:(NSArray<SGRKaraokeWordView *> *)words wholeFrom:(double)start {
-    if (!(self = [super init])) return nil;
-    _words = words;
-    _whole = !isnan(start);
-    if (_whole) {
-        for (SGRKaraokeWordView *word in words) {
-            word.whole = YES;
-            word.riseStart = start;
-            word.riseEnd = start + kWholeRiseMs;
-        }
-        return self;
-    }
-    [self buildSweep];
-    return self;
-}
-
-- (void)dealloc {
-    free(_knots);
-}
-
-static double secant(SGSweepKnot *knots, NSUInteger i) {
-    return (knots[i + 1].x - knots[i].x) / (knots[i + 1].ms - knots[i].ms);
-}
-
-// The fill cursor reaches each word's left edge as the word starts and clears the last word as it
-// ends, on a monotone cubic through those points, so the pace changes between words without a kink.
-- (void)buildSweep {
-    _knots = calloc(_words.count + 1, sizeof(SGSweepKnot));
-    if (!_words.count) return;
-    for (NSUInteger i = 0; i <= _words.count; i++) {
-        SGRKaraokeWordView *word = _words[MIN(i, _words.count - 1)];
-        double ms = i < _words.count ? word.word.start : word.word.end;
-        double x = i == 0 ? -kFillEdge / 2 : i < _words.count ? word.offset : word.offset + word.bounds.size.width + kFillEdge / 2;
-        if (_knotCount && ms <= _knots[_knotCount - 1].ms) {
-            _knots[_knotCount - 1].x = x;
-            continue;
-        }
-        _knots[_knotCount++] = (SGSweepKnot){ms, x, 0};
-    }
-    // Fritsch-Carlson slopes: capped so the cursor never runs backwards or overshoots a word.
-    for (NSUInteger k = 0; k < _knotCount; k++) {
-        BOOL first = k == 0, last = k + 1 == _knotCount;
-        if (first && last) break;
-        if (first || last) {
-            _knots[k].slope = secant(_knots, first ? 0 : k - 1);
-            continue;
-        }
-        double before = secant(_knots, k - 1), after = secant(_knots, k);
-        double h0 = _knots[k].ms - _knots[k - 1].ms, h1 = _knots[k + 1].ms - _knots[k].ms;
-        _knots[k].slope = MIN(MIN(2 * before, 2 * after), (before * h1 + after * h0) / (h0 + h1));
-    }
-}
-
-- (CGFloat)cursorAt:(double)ms {
-    if (!_knotCount) return -CGFLOAT_MAX;
-    if (ms <= _knots[0].ms) return _knots[0].x;
-    if (_knotCount == 1 || ms >= _knots[_knotCount - 1].ms) return _knots[_knotCount - 1].x;
-    NSUInteger k = 0;
-    while (ms >= _knots[k + 1].ms) k++;
-    SGSweepKnot a = _knots[k], b = _knots[k + 1];
-    double h = b.ms - a.ms, u = (ms - a.ms) / h, u2 = u * u, u3 = u2 * u;
-    return (2 * u3 - 3 * u2 + 1) * a.x + (u3 - 2 * u2 + u) * h * a.slope
-         + (3 * u2 - 2 * u3) * b.x + (u3 - u2) * h * b.slope;
-}
-
-- (void)showTime:(double)ms {
-    // A whole run is only ever shown while its line is sung, so it is lit throughout.
-    CGFloat cursor = _whole ? CGFLOAT_MAX : [self cursorAt:ms];
-    for (SGRKaraokeWordView *word in _words) {
-        [word fillTo:cursor];
-        [word floatAt:ms];
-    }
-}
-
-- (double)nextMotionAt:(double)ms {
-    double next = INFINITY;
-    if (_knotCount > 1 && ms < _knots[_knotCount - 1].ms) {
-        next = MAX(ms, _knots[0].ms);   // the cubic also moves *between* word clocks
-    }
-    for (SGRKaraokeWordView *word in _words) {
-        if (next == ms) break;
-        next = MIN(next, [word nextMotionAt:ms]);
-        if (_whole) break;   // same float, drawing style and start for the whole run
-    }
-    return next;
-}
-
-@end
-
-#pragma mark - a line
-
-@interface SGRKaraokeLineView : UIView
-@property (nonatomic, readonly) SGKaraokeLine *line;
-// Laid against the right edge: a line written right to left, or a second voice's written left to
-// right. A backing row keeps to the edge of the line it hangs under, whatever script each is in.
-@property (nonatomic, readonly) BOOL right;
-@property (nonatomic) BOOL active;
-@property (nonatomic, copy) BOOL (^activate)(void);
-// What holding the line offers, as VoiceOver's own actions: Copy line, Share line and Share as card, and Meaning
-// where the page found one. Nil until the page hands them over; a backing row, and a preview, get none.
-@property (nonatomic, copy) BOOL (^copyText)(void);
-@property (nonatomic, copy) BOOL (^shareText)(void);
-@property (nonatomic, copy) BOOL (^shareCard)(void);
-@property (nonatomic) CGFloat blur;
-// under: the line a backing row hangs under, nil for a line of its own. sweepsEstimates: the words of a
-// line timed only by the line are swept on their estimated times, rather than lit whole.
-- (instancetype)initWithLine:(SGKaraokeLine *)line width:(CGFloat)width style:(SGRKaraokeStyle *)style under:(SGRKaraokeLineView *)under
-                     blurred:(BOOL)blurred sweepsEstimates:(BOOL)sweepsEstimates;
-- (void)showTime:(double)ms;
-// Every word lit and left so, for lyrics with no timing: nothing is sung, so nothing is dim.
-- (void)showPlain;
-- (void)markMeaning:(NSArray<SGLyricsMeaning *> *)meanings;
-// Where the bubble can be tapped, in the line's own space; CGRectNull without one.
-@property (nonatomic, readonly) CGRect bubbleTarget;
-@end
-
-
-@implementation SGRKaraokeLineView {
-    NSArray<SGRKaraokeSweep *> *_sweeps;   // the line's words, then their pronunciation's where shown
-    NSArray<SGRKaraokeWordView *> *_words;   // every word of both
-    NSArray<SGRKaraokeWordView *> *_lyricWords;
-    UIImageView *_bubble;
-    CAShapeLayer *_underline;
-    UILabel *_translation, *_note;
-    NSArray<UILabel *> *_furigana;   // the readings over the line's kanji, lit with the line
-    NSUInteger _generation;
-    SGRKaraokeLineView *_backing;
-    NSArray<UIView *> *_afterBacking;
-    NSString *_withoutBacking, *_withBacking;
-    BOOL _backingCollapsed;
-    NSArray<UIAccessibilityCustomAction *> *_meaningActions;   // VoiceOver's Meaning, while the line has one
-    // How bright the texts set apart are, waiting and sung, from the style.
-    CGFloat _translationDim, _translationLit, _spokenDim, _spokenLit, _noteDim, _noteLit;
-    BOOL _blurs;              // made to blur with its distance from what is sung
-    NSUInteger _blurTurn;     // counts the blur's changes, so a sharpening cut short leaves the filter on
-}
-
-// VoiceOver's actions on the line: Meaning first where it has one, then Copy line, Share line and Share as card,
-// each the menu's own item. A line with nothing to copy, and a backing row, offer none.
-- (void)buildActions {
-    NSString *text = heldLineText(self.line);
-    if (!text.length || !self.copyText || !self.isAccessibilityElement) {
-        self.accessibilityCustomActions = nil;
-        return;
-    }
-    NSMutableArray<UIAccessibilityCustomAction *> *actions = [NSMutableArray array];
-    [actions addObjectsFromArray:_meaningActions];
-    __weak SGRKaraokeLineView *weakSelf = self;
-    [actions addObject:[[UIAccessibilityCustomAction alloc]
-        initWithName:SGL(@"settings.lyrics.hold.copy.line", @"Copy line") actionHandler:^BOOL(UIAccessibilityCustomAction *action) {
-            SGRKaraokeLineView *line = weakSelf;
-            return line.copyText ? line.copyText() : NO;
-        }]];
-    [actions addObject:[[UIAccessibilityCustomAction alloc]
-        initWithName:SGL(@"settings.lyrics.hold.share.line", @"Share line") actionHandler:^BOOL(UIAccessibilityCustomAction *action) {
-            SGRKaraokeLineView *line = weakSelf;
-            return line.shareText ? line.shareText() : NO;
-        }]];
-    [actions addObject:[[UIAccessibilityCustomAction alloc]
-        initWithName:SGL(@"settings.lyrics.hold.card.line", @"Share as card") actionHandler:^BOOL(UIAccessibilityCustomAction *action) {
-            SGRKaraokeLineView *line = weakSelf;
-            return line.shareCard ? line.shareCard() : NO;
-        }]];
-    self.accessibilityCustomActions = actions;
-}
-
-// A sweep's word views, each put where the layout has it and told where it sits along the sweep.
-// start: NAN for words timed one by one, else when the run lights up whole. waiting: the words' brightness until sung.
-- (SGRKaraokeSweep *)sweepOf:(NSArray<SGKaraokeWord *> *)words font:(UIFont *)font waiting:(CGFloat)waiting sung:(CGFloat)sung
-                      frames:(NSArray<NSValue *> *)frames offsets:(NSArray<NSNumber *> *)offsets wholeFrom:(double)start
-                drawingStyle:(SGRLyricsDrawingStyle)drawingStyle {
-    if (!words.count || frames.count != words.count) return nil;
-    BOOL rightToLeft = readsRightToLeft([[words valueForKey:@"text"] componentsJoinedByString:@""]);
-    NSMutableArray<SGRKaraokeWordView *> *views = [NSMutableArray arrayWithCapacity:words.count];
-    for (NSUInteger i = 0; i < words.count; i++) {
-        SGRKaraokeWordView *view = [[SGRKaraokeWordView alloc] initWithWord:words[i] font:font waiting:waiting sung:sung rightToLeft:rightToLeft];
-        [view applyDrawingStyle:drawingStyle];
-        CGRect frame = frames[i].CGRectValue;
-        view.center = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
-        view.offset = offsets[i].doubleValue;
-        [self addSubview:view];
-        [views addObject:view];
-    }
-    return [[SGRKaraokeSweep alloc] initWithWords:views wholeFrom:start];
-}
-
-// When a run of the line lights up whole, or NAN to sweep it: only words the source timed are swept,
-// unless the estimate is asked for.
-static double wholeFrom(SGKaraokeLine *run, BOOL sweepsEstimates) {
-    if (run.timing == SGKaraokeTimingWords || (run.timing == SGKaraokeTimingLine && sweepsEstimates)) return NAN;
-    return run.start;
-}
-
-- (instancetype)initWithLine:(SGKaraokeLine *)line width:(CGFloat)width style:(SGRKaraokeStyle *)style under:(SGRKaraokeLineView *)under
-                     blurred:(BOOL)blurred sweepsEstimates:(BOOL)sweepsEstimates {
-    self = [super initWithFrame:CGRectZero];
-    if (!self) return nil;
-    _line = line;
-    self.isAccessibilityElement = under == nil;
-    self.accessibilityLabel = SGKaraokeLineText(line);
-    self.accessibilityTraits = UIAccessibilityTraitButton;
-    BOOL backing = under != nil;
-    SGRKaraokeLayout *layout = layOut(line, width, style, backing ? under.right : -1);
-    _right = layout.right;
-    _translationDim = style.translationDim;
-    _translationLit = style.translationLit;
-    _spokenDim = style.spokenDim;
-    _spokenLit = style.spokenLit;
-    _noteDim = style.noteDim;
-    _noteLit = style.noteLit;
-    NSMutableArray<SGRKaraokeSweep *> *sweeps = [NSMutableArray array];
-    SGRKaraokeSweep *sung = [self sweepOf:line.words font:style.lyrics waiting:kDimAlpha sung:1 frames:layout.lyricFrames
-                                  offsets:layout.lyricOffsets wholeFrom:wholeFrom(line, sweepsEstimates) drawingStyle:style.drawingStyle];
-    SGLyricsPreparedExtras *extras = line.words.count ? style.extras[line.words] : nil;
-    SGKaraokeLine *pronunciation = line.pronunciation ?: extras.pronunciation;
-    SGRKaraokeSweep *spoken = [self sweepOf:layout.spokenWords font:style.pronunciation waiting:_spokenDim sung:style.spokenSung
-                                     frames:layout.spokenFrames offsets:layout.spokenOffsets
-                                  wholeFrom:wholeFrom(pronunciation, sweepsEstimates) drawingStyle:style.drawingStyle];
-    if (sung) [sweeps addObject:sung];
-    if (spoken) [sweeps addObject:spoken];
-    _sweeps = sweeps;
-    _words = [sung.words ?: @[] arrayByAddingObjectsFromArray:spoken.words ?: @[]];
-    _lyricWords = sung.words;
-
-    if (!CGRectIsNull(layout.translation)) _translation = [self asideAt:layout.translation font:style.translation text:line.translation alpha:_translationDim];
-    if (!CGRectIsNull(layout.note)) _note = [self asideAt:layout.note font:style.note text:line.note alpha:_noteDim];
-    if (style.furigana && !backing) _furigana = [self furiganaOver:sung.words font:style.furigana readings:extras.ruby width:width];
-    if (layout.backingTop > 0) {
-        _backing = [[SGRKaraokeLineView alloc] initWithLine:line.backing width:width style:style.backing under:self blurred:NO
-                                            sweepsEstimates:sweepsEstimates];
-        _backing.alpha = kBackingAlpha;
-        _backing.frame = CGRectMake(0, layout.backingTop, width, _backing.bounds.size.height);
-        NSMutableArray *after = [NSMutableArray array];
-        for (UIView *child in self.subviews)
-            if (child.center.y >= layout.backingTop) [after addObject:child];
-        _afterBacking = after;
-        [self addSubview:_backing];
-    }
-    NSMutableArray<NSString *> *asides = [NSMutableArray array];
-    if (_translation.text.length) [asides addObject:_translation.text];
-    if (_note.text.length) [asides addObject:_note.text];
-    if (layout.spokenFrames.count && pronunciation) [asides addObject:SGKaraokeLineText(pronunciation) ?: @""];
-    if (line.backing) {
-        _withoutBacking = [asides componentsJoinedByString:@". "];
-        [asides addObject:SGKaraokeLineText(line.backing) ?: @""];
-    }
-    self.accessibilityValue = [asides componentsJoinedByString:@". "];
-    if (line.backing) _withBacking = self.accessibilityValue;
-    for (UIView *child in self.subviews) child.accessibilityElementsHidden = YES;
-    self.frame = CGRectMake(0, 0, width, layout.height);
-
-    // Scales toward the edge its text is aligned to, and a backing row rides its line's blur.
-    if (backing) return self;
-    self.layer.anchorPoint = CGPointMake(_right ? 1 : 0, 0.5);
-    _blurs = blurred;
-    return self;
-}
-
-- (CGFloat)backingShiftForReveal:(BOOL)revealed room:(CGFloat)room {
-    return _backingCollapsed == !revealed ? 0 : (revealed ? room : -room);
-}
-
-- (void)setBackingRevealed:(BOOL)revealed room:(CGFloat)room {
-    _backing.accessibilityElementsHidden = !revealed;
-    CGFloat delta = [self backingShiftForReveal:revealed room:room];
-    if (!delta) return;
-    _backingCollapsed = !revealed;
-    CGRect bounds = self.bounds;
-    bounds.size.height += delta;
-    self.bounds = bounds;
-    for (UIView *child in _afterBacking) child.center = CGPointMake(child.center.x, child.center.y + delta);
-    _backing.alpha = revealed ? kBackingAlpha : 0;
-    _backing.transform = revealed ? CGAffineTransformIdentity : CGAffineTransformScale(CGAffineTransformMakeTranslation(0, -kBackingGap), 0.94, 0.94);
-    self.accessibilityValue = revealed ? _withBacking : _withoutBacking;
-}
-
-- (BOOL)accessibilityActivate {
-    return self.activate ? self.activate() : NO;
-}
-
-// The line's kanji with their readings set over them, each centered on the kanji it reads and no narrower than
-// they are: furigana wider than their kanji spill to either side within the line's bounds. The readings are
-// taken from the whole line, since a source timed by the line hands its words over a character or two at a time
-// and a kanji read alone is read wrongly (夜 alone is よる, in 夜明け it is よ). A reading rides on the first
-// word view of each row fragment, so it rises and waves with it, and dims and lights with the line.
-- (NSArray<UILabel *> *)furiganaOver:(NSArray<SGRKaraokeWordView *> *)words font:(UIFont *)font readings:(NSArray<SGLyricsRuby *> *)readings width:(CGFloat)lineWidth {
-    if (!words.count) return nil;
-    // Where each word's text starts in the line's, as SGKaraokeLineText joins them.
-    NSMutableString *text = [NSMutableString string];
-    NSUInteger *starts = calloc(words.count, sizeof(NSUInteger));
-    for (NSUInteger i = 0; i < words.count; i++) {
-        SGKaraokeWord *word = words[i].word;
-        if (text.length && !word.joined) [text appendString:@" "];
-        starts[i] = text.length;
-        [text appendString:word.text ?: @""];
-    }
-    NSMutableArray<UILabel *> *labels = [NSMutableArray array];
-    for (SGLyricsRuby *ruby in readings) {
-        if (NSMaxRange(ruby.range) > text.length || !ruby.reading.length) continue;
-        // Finish each row independently instead of discarding everything after the first row.
-        __block CGRect under = CGRectNull;
-        __block SGRKaraokeWordView *first = nil;
-        __block NSRange fragment = NSMakeRange(0, 0);
-        void (^finish)(void) = ^{
-            if (!first) return;
-            NSString *reading = readingFragment(ruby.reading, [text substringWithRange:ruby.range],
-                NSMakeRange(fragment.location - ruby.range.location, fragment.length));
-            if (!reading.length) return;
-            CGFloat width = MIN(lineWidth, MAX(ceil([reading sizeWithAttributes:@{NSFontAttributeName: font}].width), ceil(under.size.width)));
-            CGFloat x = MAX(0, MIN(CGRectGetMidX(under) - width / 2, lineWidth - width));
-            CGRect frame = CGRectMake(x, CGRectGetMinY(under) - ceil(font.lineHeight), width, ceil(font.lineHeight));
-            UILabel *label = [[UILabel alloc] initWithFrame:[self convertRect:frame toView:first]];
-            label.text = reading;
-            label.font = font;
-            label.adjustsFontSizeToFitWidth = YES;
-            label.textColor = UIColor.whiteColor;
-            label.textAlignment = NSTextAlignmentCenter;
-            label.alpha = kDimAlpha;
-            [first addSubview:label];
-            [labels addObject:label];
-        };
-        for (NSUInteger i = 0; i < words.count; i++) {
-            SGRKaraokeWordView *view = words[i];
-            NSString *piece = view.word.text ?: @"";
-            NSRange inWord = NSIntersectionRange(ruby.range, NSMakeRange(starts[i], piece.length));
-            if (!inWord.length) continue;
-            if (first && fabs(CGRectGetMinY(view.frame) - CGRectGetMinY(first.frame)) > 1) {
-                finish();
-                first = nil;
-                under = CGRectNull;
-            }
-            fragment = first ? NSUnionRange(fragment, inWord) : inWord;
-            if (!first) first = view;
-            NSDictionary *attributes = @{NSFontAttributeName: view.font};
-            CGFloat from = [[piece substringToIndex:inWord.location - starts[i]] sizeWithAttributes:attributes].width;
-            CGFloat wide = [[piece substringWithRange:NSMakeRange(inWord.location - starts[i], inWord.length)] sizeWithAttributes:attributes].width;
-            under = CGRectUnion(under, CGRectMake(CGRectGetMinX(view.frame) + from, CGRectGetMinY(view.frame), wide, 1));
-        }
-        finish();
-    }
-    free(starts);
-    return labels;
-}
-
-// A text of the line set apart from its words, dim until the line is sung.
-- (UILabel *)asideAt:(CGRect)frame font:(UIFont *)font text:(NSString *)text alpha:(CGFloat)alpha {
-    UILabel *label = [[UILabel alloc] initWithFrame:frame];
-    label.numberOfLines = 0;
-    label.font = font;
-    label.textColor = UIColor.whiteColor;
-    label.alpha = alpha;
-    label.textAlignment = _right ? NSTextAlignmentRight : NSTextAlignmentLeft;
-    label.text = text;
-    [self addSubview:label];
-    return label;
-}
-
-// How many line views are made in one frame: the rest follow on the next, nearest the sung line first.
-static const NSUInteger kLinesPerFrame = 4;
-
-// Eases from wherever the blur is on screen, so a line coming into focus sharpens instead of snapping. The filter is on
-// the line only while it blurs: at a radius of 0 it drew the line offscreen for nothing on every frame, as it did for
-// the lines around what is sung and for every line while the page is browsed. It comes off once a sharpening ends.
-- (void)setBlur:(CGFloat)blur {
-    if (blur == _blur) return;
-    id shown = [self.layer.presentationLayer valueForKeyPath:kBlurPath];
-    CGFloat from = [shown isKindOfClass:NSNumber.class] ? [shown doubleValue] : _blur;
-    _blur = blur;
-    if (!_blurs) return;
-    if (!self.layer.filters) {
-        CAFilter *filter = [NSClassFromString(@"CAFilter") filterWithType:@"gaussianBlur"];
-        if (!filter) return;
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        [filter setValue:@(from) forKey:@"inputRadius"];
-        self.layer.filters = @[filter];
-        [CATransaction commit];
-    }
-    NSUInteger turn = ++_blurTurn;
-    [CATransaction begin];
-    if (blur == 0) {
-        __weak SGRKaraokeLineView *weakSelf = self;
-        [CATransaction setCompletionBlock:^{
-            SGRKaraokeLineView *line = weakSelf;
-            if (!line || line->_blurTurn != turn) return;
-            [CATransaction begin];
-            [CATransaction setDisableActions:YES];
-            line.layer.filters = nil;
-            [CATransaction commit];
-        }];
-    }
-    [self.layer setValue:@(blur) forKeyPath:kBlurPath];
-    CABasicAnimation *ease = [CABasicAnimation animationWithKeyPath:kBlurPath];
-    ease.fromValue = @(from);
-    ease.toValue = @(blur);
-    ease.duration = 0.6;
-    ease.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-    [self.layer addAnimation:ease forKey:@"blur"];
-    [CATransaction commit];
-}
-
-- (void)setActive:(BOOL)active {
-    if (active == _active) return;
-    _active = active;
-    self.accessibilityTraits = (self.accessibilityTraits & ~UIAccessibilityTraitSelected) | (active ? UIAccessibilityTraitSelected : 0);
-    _backing.active = active;
-    NSUInteger generation = ++_generation;
-    if (_translation || _note || _furigana.count) {
-        [UIView animateWithDuration:active ? 0.3 : 0.5 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{
-            self->_translation.alpha = active ? self->_translationLit : self->_translationDim;
-            self->_note.alpha = active ? self->_noteLit : self->_noteDim;
-            for (UILabel *reading in self->_furigana) reading.alpha = active ? kTranslationLit : kDimAlpha;
-        } completion:nil];
-    }
-    if (active) {
-        NSMutableArray<SGRKaraokeWordView *> *whole = [NSMutableArray array];
-        for (SGRKaraokeWordView *word in _words) {
-            // Stop the landing without interrupting the row's spring on the word's position.
-            [word.layer removeAnimationForKey:@"transform"];
-            [word.lit.layer removeAllAnimations];
-            word.lit.alpha = 1;
-            word.lit.hidden = NO;
-            [word fillTo:word.whole ? CGFLOAT_MAX : -CGFLOAT_MAX];
-            [word settle];
-            if (word.whole) [whole addObject:word];
-        }
-        // A line lit whole comes up to white together rather than popping on, as Apple Music's do.
-        if (!whole.count) return;
-        for (SGRKaraokeWordView *word in whole) word.lit.alpha = 0;
-        [UIView animateWithDuration:kWholeFade delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction
-                         animations:^{ for (SGRKaraokeWordView *word in whole) word.lit.alpha = 1; } completion:nil];
-        return;
-    }
-    // A sung line fades back to dim rather than dropping its fill at once, and its words sink back
-    // on a spring slow enough to still be seen doing it. A held word's glow is left on: the spring would
-    // drop it in the first frame, and the lit word fading out takes it out with it.
-    [UIView animateWithDuration:0.9 delay:0 usingSpringWithDamping:1 initialSpringVelocity:0
-                        options:UIViewAnimationOptionAllowUserInteraction
-                     animations:^{
-        for (SGRKaraokeWordView *word in self->_words) [word land];
-    } completion:nil];
-    [UIView animateWithDuration:0.5 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
-        for (SGRKaraokeWordView *word in self->_words) word.lit.alpha = 0;
-    } completion:^(BOOL finished) {
-        if (generation != self->_generation) return;
-        for (SGRKaraokeWordView *word in self->_words) {
-            [word fillTo:-CGFLOAT_MAX];
-            [word unglow];
-            word.lit.hidden = YES;
-            word.lit.alpha = 1;
-        }
-    }];
-}
-
-- (void)showTime:(double)ms {
-    for (SGRKaraokeSweep *sweep in _sweeps) [sweep showTime:ms];
-    if (!_backingCollapsed) [_backing showTime:ms];
-}
-
-- (double)nextMotionAt:(double)ms {
-    double next = INFINITY;
-    for (SGRKaraokeSweep *sweep in _sweeps) {
-        next = MIN(next, [sweep nextMotionAt:ms]);
-        if (next == ms) return next;
-    }
-    return _backing && !_backingCollapsed ? MIN(next, [_backing nextMotionAt:ms]) : next;
-}
-
-- (void)showPlain {
-    self.accessibilityTraits = UIAccessibilityTraitStaticText;
-    for (SGRKaraokeWordView *word in _words) [word showWhole];
-    _translation.alpha = _translationLit;
-    _note.alpha = _noteLit;
-    for (UILabel *reading in _furigana) reading.alpha = kTranslationLit;
-    [_backing showPlain];
-}
-
-- (CGRect)bubbleTarget {
-    return _bubble ? CGRectInset(_bubble.frame, -kBubbleReach, -kBubbleReach) : CGRectNull;
-}
-
-- (void)markMeaning:(NSArray<SGLyricsMeaning *> *)meanings {
-    // VoiceOver's Meaning comes before Copy and Share, as it does in the menu; without one the line offers the two.
-    NSString *text = heldLineText(self.line);
-    _meaningActions = meanings.count && text.length ? @[[[UIAccessibilityCustomAction alloc]
-        initWithName:SGL(@"settings.lyrics.hold.meaning", @"Meaning") actionHandler:^BOOL(UIAccessibilityCustomAction *action) {
-            SGRShowMeanings(text, meanings);
-            return YES;
-        }]] : nil;
-    [self buildActions];
-    [_bubble removeFromSuperview];
-    _bubble = nil;
-    [_underline removeFromSuperlayer];
-    _underline = nil;
-    if (!meanings.count || !_lyricWords.count) return;
-    if (meanings.firstObject.author == SGLyricsMeaningByArtist) {
-        // Beside the line's last row, on the side that faces into the page: after it for a line against the left
-        // edge, before it, the quote mirrored, for one against the right (a second voice, or right to left), whose
-        // far end is the screen's edge.
-        SGRKaraokeWordView *last = _lyricWords.lastObject;
-        CGFloat rowLeft = CGFLOAT_MAX, rowRight = -CGFLOAT_MAX;
-        for (SGRKaraokeWordView *word in _lyricWords) {
-            if (fabs(word.center.y - last.center.y) > 1) continue;
-            rowLeft = MIN(rowLeft, word.center.x - word.bounds.size.width / 2);
-            rowRight = MAX(rowRight, word.center.x + word.bounds.size.width / 2);
-        }
-        BOOL before = alignsRight(_line);
-        CGFloat x = before ? rowLeft - kBubbleGap - kBubbleSide : rowRight + kBubbleGap;
-        UIImage *glyph = [UIImage systemImageNamed:@"quote.opening" withConfiguration:
-                          [UIImageSymbolConfiguration configurationWithPointSize:kBubbleGlyph weight:UIImageSymbolWeightBold]];
-        if (before) glyph = glyph.imageWithHorizontallyFlippedOrientation;
-        _bubble = [[UIImageView alloc] initWithImage:glyph];
-        _bubble.contentMode = UIViewContentModeCenter;
-        _bubble.tintColor = UIColor.blackColor;
-        _bubble.backgroundColor = UIColor.whiteColor;
-        _bubble.layer.cornerRadius = kBubbleSide / 2;
-        _bubble.alpha = kBubbleAlpha;
-        _bubble.frame = CGRectMake(x, last.center.y - kBubbleSide / 2, kBubbleSide, kBubbleSide);
-        _bubble.isAccessibilityElement = YES;
-        _bubble.accessibilityLabel = SGL(@"settings.lyricstools.meaning.artist", @"Meaning from the artist");
-        [self addSubview:_bubble];
-        return;
-    }
-    // One dotted stroke under each row the line's words wrap onto.
-    UIBezierPath *path = [UIBezierPath bezierPath];
-    CGFloat rowY = NAN, from = 0, to = 0;
-    for (SGRKaraokeWordView *word in _lyricWords) {
-        CGFloat bottom = word.center.y + word.bounds.size.height / 2 + kUnderlineDrop;
-        CGFloat left = word.center.x - word.bounds.size.width / 2, right = left + word.bounds.size.width;
-        if (bottom != rowY) {
-            if (!isnan(rowY)) {
-                [path moveToPoint:CGPointMake(from, rowY)];
-                [path addLineToPoint:CGPointMake(to, rowY)];
-            }
-            rowY = bottom;
-            from = left;
-            to = right;
-            continue;
-        }
-        from = MIN(from, left);
-        to = MAX(to, right);
-    }
-    [path moveToPoint:CGPointMake(from, rowY)];
-    [path addLineToPoint:CGPointMake(to, rowY)];
-    _underline = [CAShapeLayer layer];
-    _underline.path = path.CGPath;
-    _underline.strokeColor = [UIColor colorWithWhite:1 alpha:kUnderlineAlpha].CGColor;
-    _underline.lineWidth = kUnderlineWidth;
-    _underline.lineCap = kCALineCapRound;
-    _underline.lineDashPattern = @[@0, @5];
-    [self.layer insertSublayer:_underline atIndex:0];
-}
-
-@end
-
-#pragma mark - a break
-
-// Three dots in place of the lines through an instrumental break, the way Apple Music keeps a long
-// pause from reading as lyrics gone missing: they come in as the break begins, breathe while it
-// lasts, fill one after another over its length and swell and go as the next line comes up.
-//
-// All of it is one Core Animation timeline the length of the break, on a layer whose clock is laid
-// against the song's: set once as the break opens and again only when the song jumps, stops or
-// starts, so the frames in between cost the page nothing. The view itself is moved by the page like
-// a line, so the clock is a layer inside it, where a stopped clock cannot stop that move too.
-@interface SGRKaraokeBreakView : UIView
-@property (nonatomic) BOOL right;         // against the right edge, where the line after it is
-@property (nonatomic) BOOL rightToLeft;   // filling from the right, the way the line after it reads
-// A word beside the dots naming the break (Intro, Interlude, Outro), nil for none. It comes and goes with them.
-@property (nonatomic, copy) NSString *label;
-- (instancetype)initWithFont:(UIFont *)font;
-- (void)playFrom:(NSInteger)start to:(NSInteger)end;
-- (void)showTime:(double)ms running:(BOOL)running at:(CFTimeInterval)shown;
-@end
-
-// Local time on the dots' clock is this far into the break plus this, so no animation begins at 0,
-// which Core Animation reads as "now".
-static const CFTimeInterval kBreakEpoch = 1;
-
-// The rate the page's display link asks for, asked for here too: an animation that settles for less
-// could hold the player's own 120 Hz animations down, as a link asking for 60 once did.
-static CAFrameRateRange lyricsFrameRate(void) {
-    return SGEnabled(SGRKeyLyricsFullRate) ? CAFrameRateRangeMake(80, 120, 120) : CAFrameRateRangeMake(30, 60, 60);
-}
-
-static double easeOutExpo(double p) {
-    return p <= 0 ? 0 : p >= 1 ? 1 : 1 - pow(2, -10 * p);
-}
-
-static double smoothstep(double p) {
-    p = MAX(0, MIN(1, p));
-    return p * p * (3 - 2 * p);
-}
-
-@implementation SGRKaraokeBreakView {
-    CALayer *_clock, *_group;
-    CATextLayer *_word;
-    NSArray<CALayer *> *_dots;
-    NSInteger _start;
-    CGFloat _side, _gap;
-}
-
-- (instancetype)initWithFont:(UIFont *)font {
-    self = [super initWithFrame:CGRectMake(0, 0, 0, ceil(font.lineHeight))];
-    if (!self) return nil;
-    self.userInteractionEnabled = NO;
-    _side = round(font.pointSize * kDotShare);
-    _gap = round(font.pointSize * kDotGapShare);
-    _clock = [CALayer layer];
-    _group = [CALayer layer];
-    _group.bounds = CGRectMake(0, 0, 3 * _side + 2 * _gap, _side);
-    NSMutableArray<CALayer *> *dots = [NSMutableArray array];
-    for (NSUInteger i = 0; i < 3; i++) {
-        CALayer *dot = [CALayer layer];
-        dot.frame = CGRectMake(i * (_side + _gap), 0, _side, _side);
-        dot.cornerRadius = _side / 2;
-        dot.backgroundColor = UIColor.whiteColor.CGColor;
-        dot.opacity = kDimAlpha;
-        [_group addSublayer:dot];
-        [dots addObject:dot];
-    }
-    _dots = dots;
-    // The name rides in the dots' group, so it breathes, swells and fades with them on their timeline.
-    _word = [CATextLayer layer];
-    // The system font by the font object itself: a CATextLayer handed the name of the system font finds no font
-    // by that name and draws in Times.
-    UIFont *labelFont = [UIFont systemFontOfSize:round(font.pointSize * kBreakLabelShare) weight:UIFontWeightSemibold];
-    _word.font = (__bridge CFTypeRef)labelFont;
-    _word.fontSize = labelFont.pointSize;
-    _word.foregroundColor = UIColor.whiteColor.CGColor;
-    _word.opacity = kDimAlpha;
-    _word.contentsScale = UIScreen.mainScreen.scale;
-    _word.hidden = YES;
-    [_group addSublayer:_word];
-    _group.opacity = 0;
-    [_clock addSublayer:_group];
-    [self.layer addSublayer:_clock];
-    return self;
-}
-
-- (void)setLabel:(NSString *)label {
-    _label = [label copy];
-    _word.hidden = !label.length;
-    _word.string = label;
-    [self setNeedsLayout];
-}
-
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    // The name follows the dots, on the side the line after them reads toward, its baseline on their middle.
-    CGFloat dots = 3 * _side + 2 * _gap, wide = 0;
-    if (_label.length) {
-        UIFont *font = [UIFont systemFontOfSize:_word.fontSize weight:UIFontWeightSemibold];
-        CGSize text = [_label sizeWithAttributes:@{NSFontAttributeName: font}];
-        wide = ceil(text.width) + _gap * 2;
-        _word.alignmentMode = _rightToLeft ? kCAAlignmentRight : kCAAlignmentLeft;
-        _word.frame = CGRectMake(_rightToLeft ? 0 : dots + _gap * 2, (_side - ceil(font.lineHeight)) / 2, ceil(text.width), ceil(font.lineHeight));
-        for (NSUInteger i = 0; i < _dots.count; i++)
-            _dots[i].frame = CGRectMake((_rightToLeft ? wide : 0) + i * (_side + _gap), 0, _side, _side);
-    }
-    _group.bounds = CGRectMake(0, 0, dots + wide, _side);
-    CGSize size = self.bounds.size, group = _group.bounds.size;
-    _clock.frame = self.bounds;
-    _group.position = CGPointMake(_right ? size.width - group.width / 2 : group.width / 2, size.height / 2);
-    [CATransaction commit];
-}
-
-- (void)setRight:(BOOL)right {
-    if (right == _right) return;
-    _right = right;
-    [self setNeedsLayout];
-}
-
-// The break's whole run, sampled the way the numbers above describe it: densely where the dots come
-// and go, every fifth of a second through the slow breath between.
-- (void)playFrom:(NSInteger)start to:(NSInteger)end {
-    _start = start;
-    [_group removeAllAnimations];
-    for (CALayer *dot in _dots) [dot removeAllAnimations];
-    double length = (end - start) / 1000.0;
-    double exitAt = MAX(kBreakWait + kBreakIn, length - kBreakCollapse - kBreakOut), over = exitAt + kBreakOut;
-    BOOL still = SGRReduceMotion();   // no breath and no swell, only the fades and the fill
-    NSMutableArray<NSNumber *> *times = [NSMutableArray array], *scales = [NSMutableArray array], *alphas = [NSMutableArray array];
-    void (^sample)(double) = ^(double t) {
-        double cycle = 2 * kBreathHalf, phase = fmod(t + kBreathHalf - fmod(exitAt, cycle) + cycle, cycle);
-        double low = (1 - cos(M_PI * phase / kBreathHalf)) / 2;
-        double scale = (kBreathHigh + (kBreathLow - kBreathHigh) * low) * easeOutExpo((t - kBreakWait) / kBreakIn);
-        double alpha = MAX(0, MIN(1, (t - kBreakWait) / kBreakFadeIn));
-        if (t >= exitAt) {
-            double p = (t - exitAt) / kBreakOut;
-            BOOL swelling = p <= kBreakSwellShare;
-            double eased = smoothstep(swelling ? p / kBreakSwellShare : (p - kBreakSwellShare) / (1 - kBreakSwellShare));
-            scale = swelling ? kBreathLow + (kBreakSwell - kBreathLow) * eased : kBreakSwell * (1 - eased);
-            alpha = swelling ? 1 : 1 - eased;
-        }
-        [times addObject:@(t / over)];
-        [scales addObject:@(still ? 1 : MAX(scale, 0.001))];
-        [alphas addObject:@(alpha)];
-    };
-    for (double t = 0; t < kBreakWait + kBreakIn; t += 0.025) sample(t);
-    for (double t = kBreakWait + kBreakIn; t < exitAt; t += 0.2) sample(t);
-    for (double t = exitAt; t < over; t += 0.02) sample(t);
-    sample(over);
-
-    CAKeyframeAnimation *scale = [CAKeyframeAnimation animationWithKeyPath:@"transform.scale"];
-    CAKeyframeAnimation *alpha = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
-    scale.values = scales;
-    alpha.values = alphas;
-    for (CAKeyframeAnimation *run in @[scale, alpha]) {
-        run.keyTimes = times;
-        run.duration = over;
-        run.beginTime = kBreakEpoch;
-        run.fillMode = kCAFillModeBoth;
-        run.removedOnCompletion = NO;
-        run.preferredFrameRateRange = lyricsFrameRate();
-        [_group addAnimation:run forKey:run.keyPath];
-    }
-    // Each dot fills over its third of the time before they go, in the order the next line reads.
-    for (NSUInteger i = 0; i < _dots.count; i++) {
-        CABasicAnimation *fill = [CABasicAnimation animationWithKeyPath:@"opacity"];
-        fill.fromValue = @(kDimAlpha);
-        fill.toValue = @1;
-        fill.beginTime = kBreakEpoch + (_rightToLeft ? _dots.count - 1 - i : i) * exitAt / 3;
-        fill.duration = exitAt / 3;
-        fill.fillMode = kCAFillModeBoth;
-        fill.removedOnCompletion = NO;
-        fill.preferredFrameRateRange = lyricsFrameRate();
-        [_dots[i] addAnimation:fill forKey:@"fill"];
-    }
-}
-
-- (void)showTime:(double)ms running:(BOOL)running at:(CFTimeInterval)shown {
-    double local = kBreakEpoch + (ms - _start) / 1000.0;
-    CFTimeInterval parent = [self.layer convertTime:shown fromLayer:nil];
-    BOOL stopped = _clock.speed == 0;
-    double now = stopped ? _clock.timeOffset : (parent - _clock.beginTime) * _clock.speed + _clock.timeOffset;
-    if (stopped != running && fabs(now - local) < kBreakSlack) return;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    if (running) {
-        _clock.speed = 1;
-        _clock.timeOffset = 0;
-        _clock.beginTime = parent - local;
-    } else {
-        _clock.speed = 0;
-        _clock.beginTime = 0;
-        _clock.timeOffset = local;
-    }
-    [CATransaction commit];
-}
-
-@end
+// Posted on main, with the track, as a song's line corrections change: every page showing that song shows them.
+static NSNotificationName const SGRLineCorrectionsDidChangeNotification = @"SGRLineCorrectionsDidChange";
 
 #pragma mark - the page
 
@@ -1926,6 +122,10 @@ typedef struct {
     NSInteger last, sung[kMostSung];
     NSUInteger count;
 } SGRVoiceBoundary;
+
+static NSInteger leadingVoice(const SGRVoiceBoundary *at) {
+    return at->count ? at->sung[0] : at->last;
+}
 
 static int compareVoiceEvents(const void *a, const void *b) {
     NSInteger x = ((const SGRVoiceEvent *)a)->ms, y = ((const SGRVoiceEvent *)b)->ms;
@@ -1947,9 +147,44 @@ typedef struct {
 @interface SGRKaraokeView () <UIScrollViewDelegate, SGPlayerStateObserver, UIEditMenuInteractionDelegate, UIGestureRecognizerDelegate>
 @end
 
+@interface SGRLyricTap : UITapGestureRecognizer
+@property (nonatomic, copy) void (^press)(BOOL down);
+@end
+
+@implementation SGRLyricTap
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [super touchesBegan:touches withEvent:event];
+    self.press(self.state == UIGestureRecognizerStatePossible && self.numberOfTouches == 1);
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    self.press(NO);
+    [super touchesMoved:touches withEvent:event];
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    self.press(NO);
+    [super touchesEnded:touches withEvent:event];
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    self.press(NO);
+    [super touchesCancelled:touches withEvent:event];
+}
+- (void)reset {
+    if (self.press) self.press(NO);
+    [super reset];
+}
+@end
+
 @implementation SGRKaraokeView {
+#if SG_CLOVER
+    SGRShaderLyricsState *_shaderState;
+#endif
     UIScrollView *_scroll;
-    UITapGestureRecognizer *_tap;
+    SGRLyricTap *_tap;
+    CALayer *_pressPlate;
+    UILabel *_browseTime;
+    __weak SGKaraokeLine *_browseTimeLine;
+    NSNumber *_pinnedVerse;
+    CGFloat _pinnedBaselineY, _pinnedOffset;
     BOOL _browsing;
     // The anchor and the open break as they were when the page was taken by hand, which the stack keeps to
     // until it follows the song again (topOfLine:).
@@ -1959,6 +194,7 @@ typedef struct {
     double _backingFrom, _backingUntil;
     BOOL _progressiveBacking;
     CADisplayLink *_link;
+    CFTimeInterval _displayTarget;
     NSTimer *_boundaryWake;      // instead of polling when an advancing clock has a known static interval
     NSTimer *_plainRelease;      // the one screen-awake deadline of a stationary sheet
     BOOL _holdingAwake;
@@ -1974,8 +210,10 @@ typedef struct {
     CGFloat _topsGap;
     CGFloat _stackEnd;            // where the last line's gap ends: the credit's place
     NSMutableDictionary<NSNumber *, SGRKaraokeLineView *> *_shown;   // the views there are, by line
-    CGFloat _focusTop;            // the top of the line the stack is arranged around
+    CGFloat _focusTop;            // the original lyric baseline less the resting font's ascent
     CGFloat _sightOffset, _sightFocus;   // what the views in sight were last chosen for
+    NSNumber *_rebasedOffset;
+    NSSet<SGRKaraokeLineView *> *_movingRows;
     NSUInteger _sightArrangement;
     NSUInteger _build;   // counts the songs and widths measured, so a measurement that is late is dropped
     UIFont *_font;
@@ -1992,10 +230,14 @@ typedef struct {
     NSInteger _focus;       // the line the stack is arranged around, -1 before the first
     NSInteger _openBreak;   // the line the open break comes before, -1 while no break is open
     NSUInteger _arrangement;   // counts the changes to the three above, for the views in sight
+    double _cascadeRate;
+    BOOL _tapGlide;
     SGRKaraokeBreakView *_dots;
     NSInteger _dotsLine;   // the line the break the dots are timed for comes before
     CFTimeInterval _stillSince;   // when the position stopped moving, 0 while it moves
     SGRKaraokeStyle *_style;   // how the lines were laid out
+    SGRWordStudy *_study;
+    CGFloat _studyTrim;
     BOOL _hasSpoken, _hasTranslation;   // whether the song has any line with either
     BOOL _hasNotes;   // whether any line has a cultural note
     BOOL _untranslated;   // whether a line with words has no translation, which a translator can fill in
@@ -2013,10 +255,14 @@ typedef struct {
     UIView *_statusBox;     // between the two: automatic translation's note, faded with the extras
     SGRTranslationStatusView *_status;
     UIButton *_loadFailure;
+    UIScrollView *_empty;
+    UIStackView *_emptyActions;
+    UILabel *_emptyMessage;
     CGFloat _builtWidth, _placedHeight;
     NSArray<SGKaraokeLine *> *_voicesOf;   // the lines _twoVoices was settled for
     BOOL _twoVoices;
     BOOL _showing;
+    NSMapTable<UIView *, NSNumber *> *_siblingAlphas;
     BOOL _detached, _restoringRows;
     SGKaraokeLine *_detachedAnchor;
     CGFloat _detachedAnchorY;
@@ -2025,8 +271,10 @@ typedef struct {
     NSString *_creditSource;   // the source the credit was settled on, nil until the lyrics name one
     NSArray<SGLyricsLink *> *_creditLinks;
     CGFloat _fontSize, _margin, _lineGap, _blurScale, _maxBlur;
+    SGRLyricsAnchor _anchor;
+    NSInteger _contextRadius;
     BOOL _crediting;   // Show source, read once: the page asks for the source on every frame until it has one
-    double _clock;
+    double _clock, _clockRate;
     NSInteger _reported;
     CFTimeInterval _clockTime;
     NSInteger _seekTo;      // the line a tap seeked to, held by the clock until the player reports it
@@ -2045,7 +293,17 @@ typedef struct {
     NSString *_coverKey;
     SGRKaraokeLineView *_heldLine;   // the line the menu that is up was opened on
     id<NSCopying> _heldKey;   // that menu's configuration's identifier: its dismissal is the one that lets the line go
+    // The stored corrections of _correctionsTrack's lines, by line, read for _correctionsOf (corrections).
+    NSArray<SGKaraokeLine *> *_correctionsOf;
+    NSString *_correctionsTrack;
+    NSArray<NSString *> *_correctionKeys;
+    NSDictionary<NSNumber *, NSString *> *_corrections;
+    // The words made for each corrected line, by line and correction, so every copy of it shares the words the
+    // layout's extras are kept under (line:correctedTo:).
+    NSMapTable<SGKaraokeLine *, NSDictionary<NSString *, SGKaraokeLine *> *> *_correctedRuns;
 }
+
+#import "SGRKaraokeFade.inc"
 
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
@@ -2060,12 +318,11 @@ typedef struct {
     _sightArrangement = NSUIntegerMax;
     SGAddPlayerStateObserver(self);
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sheetChanged:) name:SGKaraokeLinesKeptNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(correctionsChanged:) name:SGRLineCorrectionsDidChangeNotification object:nil];
+    _correctedRuns = [NSMapTable weakToStrongObjectsMapTable];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(awakeSettingChanged) name:SGRKeyLyricsKeepAwake object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(frameRateChanged) name:SGRKeyLyricsFullRate object:nil];
-    _fade = [CAGradientLayer layer];
-    _fade.colors = @[(id)UIColor.clearColor.CGColor, (id)UIColor.whiteColor.CGColor,
-                     (id)UIColor.whiteColor.CGColor, (id)UIColor.clearColor.CGColor, (id)UIColor.clearColor.CGColor];
-    _fade.locations = @[@0, @(kEdgeFade), @(1 - kEdgeFade), @1, @1];
+    _fade = karaokeFade();
     _scroll = [[UIScrollView alloc] initWithFrame:self.bounds];
     _scroll.layer.mask = _fade;
     _scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -2112,13 +369,34 @@ typedef struct {
     _loadFailure.tintColor = UIColor.whiteColor;
     _loadFailure.hidden = YES;
     [_loadFailure addTarget:self action:@selector(retryLyrics) forControlEvents:UIControlEventTouchUpInside];
-    [self addSubview:_loadFailure];
+    _empty = [UIScrollView new];
+    _empty.hidden = YES;
+    _empty.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    _empty.scrollsToTop = NO;
+    _emptyMessage = [UILabel new];
+    _emptyMessage.font = [UIFont preferredFontForTextStyle:UIFontTextStyleHeadline];
+    _emptyMessage.adjustsFontForContentSizeCategory = YES;
+    _emptyMessage.textColor = UIColor.whiteColor;
+    _emptyMessage.textAlignment = NSTextAlignmentCenter;
+    _emptyMessage.numberOfLines = 0;
+    _emptyActions = [[UIStackView alloc] initWithArrangedSubviews:@[_emptyMessage, _loadFailure]];
+    _emptyActions.axis = UILayoutConstraintAxisVertical;
+    _emptyActions.spacing = 8;
+    [_loadFailure.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+    [_emptyActions addArrangedSubview:[self recoveryButton:SGL(@"settings.lyricstools.import", @"Import LRC…")
+                                                   symbol:@"doc.badge.plus" action:@selector(importLyrics)]];
+    [_emptyActions addArrangedSubview:[self recoveryButton:SGL(@"settings.lyricstools.panel", @"Lyrics source & sync")
+                                                   symbol:@"slider.horizontal.3" action:@selector(showTools)]];
+    [_empty addSubview:_emptyActions];
+    [self addSubview:_empty];
     // A snapshot changed: the note is drawn again, and nothing is asked of any translator from here.
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(translationProgressChanged:) name:SGRAutoTranslationProgressDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(wordTimingChanged) name:SGLyricsWordTimingDidChangeNotification object:nil];
     if (SGRedesignedUI() && SGLyricsPiPEnabled())
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(offerExtras) name:SGLyricsPiPDidChangeNotification object:nil];
-    _tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped:)];
+    _tap = [[SGRLyricTap alloc] initWithTarget:self action:@selector(tapped:)];
+    __weak SGRKaraokeView *tapOwner = self;
+    _tap.press = ^(BOOL down) { [tapOwner showPress:down]; };
     _tap.delegate = self;
     [self addGestureRecognizer:_tap];
     [self addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)]];
@@ -2135,6 +413,8 @@ typedef struct {
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sourceChosen:) name:SGLyricsSourceChosenNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(lookChanged) name:SGRLyricsLookDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(restyle) name:SGRLyricsStyleDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(restyle) name:UIAccessibilityDarkerSystemColorsStatusDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(restyle) name:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];
     // The menu says the song's offsets and whether its lyrics were picked by hand.
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(offerExtras) name:SGLyricsOffsetsDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(stir) name:SGLyricsOffsetsDidChangeNotification object:nil];
@@ -2183,6 +463,7 @@ typedef struct {
             return;
         }
         [self refreshCreditStyle];
+        if (self->_study) [self restyle];
         [self setNeedsLayout];
     });
 }
@@ -2227,8 +508,9 @@ typedef struct {
     _lineGap = look.spacing;
     _blurScale = look.blur;
     _maxBlur = kMaxBlur * look.blur;
-    sgr_glowScale = look.glow;
-    sgr_waveScale = look.wave;
+    _anchor = look.anchor;
+    _contextRadius = look.context == SGRLyricsContextCompact ? 1 : look.context == SGRLyricsContextBalanced ? 3 : NSIntegerMax;
+    SGRKaraokeSetWordScales(look.glow, look.wave);
 }
 
 // A view without lines yet takes the place's size into the font its first build makes.
@@ -2276,20 +558,15 @@ typedef struct {
     return _sample ?: SGKaraokeLinesForTrack(track);
 }
 
-static BOOL cornerControlShown(UIView *view) {
-    return view.superview && !view.hidden && view.userInteractionEnabled;
-}
-
-- (void)tapped:(UITapGestureRecognizer *)tap {
-    [self stir];
-    if (cornerControlShown(_extrasBox) && CGRectContainsPoint(_extrasBox.frame, [tap locationInView:self])) return;
-    if (_status.showsNote && _statusBox.userInteractionEnabled && CGRectContainsPoint(_statusBox.frame, [tap locationInView:self])) return;
-    if (cornerControlShown(_sing) && [_sing pointInside:[tap locationInView:_sing] withEvent:nil]) return;
+- (SGRKaraokeLineView *)seekRowForTap:(UITapGestureRecognizer *)tap performOtherActions:(BOOL)perform {
+    if (cornerControlShown(_extrasBox) && CGRectContainsPoint(_extrasBox.frame, [tap locationInView:self])) return nil;
+    if (_status.showsNote && _statusBox.userInteractionEnabled && CGRectContainsPoint(_statusBox.frame, [tap locationInView:self])) return nil;
+    if (cornerControlShown(_sing) && [_sing pointInside:[tap locationInView:_sing] withEvent:nil]) return nil;
     if (_creditLinks.count && !_credit.hidden
         && CGRectContainsPoint(CGRectInset(_credit.frame, -kCreditSlop, -MAX(kCreditSlop, (44 - _credit.frame.size.height) / 2)),
                                [tap locationInView:_scroll])) {
-        SGLyricsOpenCreditLinks(_creditLinks, _credit);
-        return;
+        if (perform) SGLyricsOpenCreditLinks(_creditLinks, _credit);
+        return nil;
     }
     CGPoint point = [self displayedScrollPoint:tap];
     for (SGRKaraokeLineView *view in _shown.allValues) {
@@ -2297,25 +574,44 @@ static BOOL cornerControlShown(UIView *view) {
         if (CGRectIsNull(target)) continue;
         CALayer *layer = view.layer.presentationLayer ?: view.layer;
         if (!CGRectContainsPoint(target, [layer convertPoint:point fromLayer:layer.superlayer])) continue;
-        [self explainLine:view];
-        return;
+        if (perform) [self explainLine:view];
+        return nil;
     }
-    if (_plain) return;   // a line with no time has nowhere to seek to
-    SGRKaraokeLineView *view = [self lineUnder:point];
-    if (!view) return;
-    [self flashPlateBehind:view];
-    [self seekToLine:view.line];
+    return _plain || _sample ? nil : [self lineUnder:point];
+}
+
+static BOOL timedVerse(SGKaraokeLine *line) {
+    return line && line.timing != SGKaraokeTimingNone && line.start >= 0 && heldLineText(line).length;
+}
+
+- (void)showPress:(BOOL)down {
+    [_pressPlate removeFromSuperlayer];
+    _pressPlate = nil;
+    if (!down || _scroll.dragging) return;
+    SGRKaraokeLineView *row = [self seekRowForTap:_tap performOtherActions:NO];
+    if (timedVerse(row.line)) _pressPlate = [self plateBehind:row];
+}
+
+- (void)tapped:(UITapGestureRecognizer *)tap {
+    [self stir];
+    SGRKaraokeLineView *view = [self seekRowForTap:tap performOtherActions:YES];
+    if (view.activate && view.activate()) [self flashPlateBehind:view];
 }
 
 // The plate is the line's own sublayer, under its words, so it rides the glide to the anchor with it.
-- (void)flashPlateBehind:(SGRKaraokeLineView *)view {
+- (CALayer *)plateBehind:(SGRKaraokeLineView *)view {
     CALayer *plate = [CALayer layer];
     plate.frame = CGRectInset(view.bounds, -kTapPlateOut, -kTapPlateOutY);
     plate.cornerRadius = kTapPlateRadius;
     plate.cornerCurve = kCACornerCurveContinuous;
     plate.backgroundColor = [UIColor colorWithWhite:1 alpha:kTapPlateAlpha].CGColor;
-    plate.opacity = 0;
     [view.layer insertSublayer:plate atIndex:0];
+    return plate;
+}
+
+- (void)flashPlateBehind:(SGRKaraokeLineView *)view {
+    CALayer *plate = [self plateBehind:view];
+    plate.opacity = 0;
     CAKeyframeAnimation *flash = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
     NSTimeInterval total = kTapPlateHold + kTapPlateFade;
     flash.values = @[@1, @1, @0];
@@ -2332,7 +628,11 @@ static BOOL cornerControlShown(UIView *view) {
 - (BOOL)untimed { return _plain; }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
-    if (recognizer == _tap && self.tapYieldsToHost && self.tapYieldsToHost(touch)) return NO;
+    if ([touch.view isDescendantOfView:_empty]) return NO;
+    if (recognizer == _tap && self.tapYieldsToHost && self.tapYieldsToHost(touch)) {
+        [self showPress:NO];
+        return NO;
+    }
     return YES;
 }
 
@@ -2351,6 +651,7 @@ static BOOL cornerControlShown(UIView *view) {
     // Changed and Ended carry on with the line the press opened the menu on: the menu keeps its anchor until it is
     // dismissed, not until the finger moves.
     if (hold.state != UIGestureRecognizerStateBegan || _sample) return;   // a preview is a picture of the page
+    [self showPress:NO];
     // The page's own controls take their own touches; a press behind them gets no menu of a line's.
     CGPoint point = [hold locationInView:self];
     SGRKaraokeLineView *view = nil;
@@ -2363,14 +664,34 @@ static BOOL cornerControlShown(UIView *view) {
         [self letGoOfHeldLine];
         return;
     }
+    if (_style.study && SGFlag(SGRKeyLyricsStudy, NO)) {
+        NSUInteger offset = _study && CGRectContainsPoint(_study.frame, [self displayedScrollPoint:hold])
+            ? [_study sourceOffsetAt:[hold locationInView:_study]] : [view sourceOffsetAt:[hold locationInView:view]];
+        if ([self studyLine:view offset:offset]) return;
+    }
+    [self offerLine:view at:[self convertPoint:[hold locationInView:_scroll] fromView:_scroll]];
+}
+
+- (BOOL)studyLine:(SGRKaraokeLineView *)row offset:(NSUInteger)offset {
+    UIViewController *top = SGTopController();
+    if (!top || !row || ![_shown.allValues containsObject:row] || !SGFlag(SGRKeyLyricsStudy, NO)) return NO;
+    UINavigationController *sheet = SGRStudySheet(row, _style, offset);
+    if (!sheet) return NO;
+    sheet.topViewController.navigationItem.leftBarButtonItem.menu = [self lineMenu:row dismissing:sheet];
+    if (row.corrected) SGViewSetRedactsDiagnosticText(sheet.view, YES);
+    SGPresentDark(sheet);
+    [top presentViewController:sheet animated:!SGRReduceMotion() completion:nil];
+    return YES;
+}
+
+- (void)offerLine:(SGRKaraokeLineView *)view at:(CGPoint)point {
     // The line is held under this menu's own identifier: a press while this menu is up presents another one, which
     // UIKit does after telling the delegate this one is gone, and that dismissal is not the new line's to answer.
     NSString *key = [[NSUUID UUID] UUIDString];
     _heldLine = view;
     _heldKey = key;
     SGPlayFeedback(SGFeedbackGrab);
-    UIEditMenuConfiguration *configuration = [UIEditMenuConfiguration configurationWithIdentifier:key
-        sourcePoint:[self convertPoint:[hold locationInView:_scroll] fromView:_scroll]];
+    UIEditMenuConfiguration *configuration = [UIEditMenuConfiguration configurationWithIdentifier:key sourcePoint:point];
     configuration.preferredArrowDirection = UIEditMenuArrowDirectionAutomatic;
     [_editMenu presentEditMenuWithConfiguration:configuration];
 }
@@ -2386,6 +707,7 @@ static BOOL cornerControlShown(UIView *view) {
 // The line whose room a touch in the scroll is in: of the lines whose room holds it, the one it is nearest, so a
 // line with nothing to say (an empty one) is the one held and not the line beside it.
 - (SGRKaraokeLineView *)lineUnder:(CGPoint)point {
+    if (_study && CGRectContainsPoint(_study.frame, point)) return _shown[@(_study.index)];
     SGRKaraokeLineView *nearest = nil;
     CGFloat distance = CGFLOAT_MAX;
     for (SGRKaraokeLineView *view in _shown.allValues) {
@@ -2410,7 +732,7 @@ static BOOL cornerControlShown(UIView *view) {
     NSArray<SGLyricsMeaning *> *meanings = [self meaningsOf:view];
     if (!meanings.count) return;
     SGPlayFeedback(SGFeedbackSkip);
-    SGRShowMeanings(SGKaraokeLineText(view.line), meanings);
+    SGRShowMeaningsRedactingQuote(SGKaraokeLineText(view.line), meanings, view.corrected);
 }
 
 #pragma mark - the held line's menu
@@ -2427,27 +749,38 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
     return [lines componentsJoinedByString:@"\n"];
 }
 
-// Copy, Share, Share as Card and, where the line has one already, Meaning: the system's edit menu on the held line,
-// and the same as VoiceOver's actions on the line (markMeaning:). Nothing here asks any source for anything.
+// Copy, Share, Share as Card, Edit and, where the line has one already, Meaning: the system's edit menu on the held
+// line, and the same as VoiceOver's actions on the line (markMeaning:). Nothing here asks any source for anything.
 - (UIMenu *)editMenuInteraction:(UIEditMenuInteraction *)interaction menuForConfiguration:(UIEditMenuConfiguration *)configuration
                 suggestedActions:(NSArray<UIMenuElement *> *)suggestedActions {
-    SGRKaraokeLineView *view = [self lineOfConfiguration:configuration];
+    return [self lineMenu:[self lineOfConfiguration:configuration] dismissing:nil];
+}
+
+- (UIMenu *)lineMenu:(SGRKaraokeLineView *)view dismissing:(UIViewController *)sheet {
     NSString *text = view ? heldLineText(view.line) : nil;
     if (!text.length) return [UIMenu menuWithChildren:@[]];
+    __weak UIViewController *weakSheet = sheet;
+    void (^perform)(dispatch_block_t) = ^(dispatch_block_t action) {
+        UIViewController *controller = weakSheet;
+        if (controller) [controller dismissViewControllerAnimated:!SGRReduceMotion() completion:action];
+        else action();
+    };
     NSMutableArray<UIMenuElement *> *items = [NSMutableArray array];
     NSArray<SGLyricsMeaning *> *meanings = [self meaningsOf:view];
     if (meanings.count) {
+        BOOL redact = view.corrected;
         [items addObject:[UIAction actionWithTitle:SGL(@"settings.lyrics.hold.meaning", @"Meaning") image:nil identifier:nil
-                                           handler:^(UIAction *action) { SGRShowMeanings(text, meanings); }]];
+                                           handler:^(UIAction *action) { perform(^{ SGRShowMeaningsRedactingQuote(text, meanings, redact); }); }]];
     }
     [items addObject:[UIAction actionWithTitle:SGL(@"settings.lyrics.hold.copy", @"Copy") image:nil identifier:nil
-                                       handler:^(UIAction *action) { [self copyLine:text]; }]];
+                                       handler:^(UIAction *action) { perform(^{ [self copyLine:text]; }); }]];
     __weak SGRKaraokeView *weakSelf = self;
     [items addObject:[UIAction actionWithTitle:SGL(@"settings.lyrics.hold.share", @"Share") image:nil identifier:nil
-                                       handler:^(UIAction *action) { [weakSelf shareLine:text from:view]; }]];
-    SGKaraokeLine *line = view.line;
+                                       handler:^(UIAction *action) { perform(^{ [weakSelf shareLine:text from:view]; }); }]];
     [items addObject:[UIAction actionWithTitle:SGL(@"settings.lyrics.hold.card", @"Share as Card") image:nil identifier:nil
-                                       handler:^(UIAction *action) { [weakSelf shareCardFrom:line]; }]];
+                                       handler:^(UIAction *action) { perform(^{ [weakSelf shareCardFrom:view]; }); }]];
+    [items addObject:[UIAction actionWithTitle:SGL(@"settings.lyrics.hold.edit", @"Edit") image:nil identifier:nil
+                                       handler:^(UIAction *action) { perform(^{ [weakSelf editLine:view]; }); }]];
     return [UIMenu menuWithChildren:items];
 }
 
@@ -2492,9 +825,10 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
 // while the lines shown are the playing track's own and it is not a local file's.
 - (void)shareLine:(NSString *)text from:(UIView *)view {
     if (!text.length) return;
-    SPTPlayerTrack *song = SGKaraokeTrackFor(_track);
-    NSString *body = SGRLyricsShareText(text, song.trackTitle, song.artistName, _track,
-                                       [SGKaraokePlayingTrack() isEqualToString:_track]);
+    NSString *track = [view isKindOfClass:SGRKaraokeLineView.class] ? ((SGRKaraokeLineView *)view).sourceTrack : _track;
+    SPTPlayerTrack *song = SGKaraokeTrackFor(track);
+    NSString *body = SGRLyricsShareText(text, song.trackTitle, song.artistName, track,
+                                       [SGKaraokePlayingTrack() isEqualToString:track]);
     UIViewController *top = SGTopController();
     if (!top) return;
     UIActivityViewController *sheet = [[UIActivityViewController alloc] initWithActivityItems:@[body] applicationActivities:nil];
@@ -2510,10 +844,12 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
 // (LyricCardPicker.h) with the side it reads from and its pronunciation, the source's or else the reading in the
 // alphabet the Lyrics page chose, whether or not the page shows it now. Readings are made off the main thread, as
 // the layout's are; the card starts with them shown while the page shows them.
-- (void)shareCardFrom:(SGKaraokeLine *)held {
-    if (!_lines.count || !heldLineText(held).length) return;
-    NSUInteger heldIndex = [_lines indexOfObjectIdenticalTo:held];
-    NSArray<SGKaraokeLine *> *lines = layoutSnapshots(_lines);
+- (void)shareCardFrom:(SGRKaraokeLineView *)view {
+    if (!view.correctionKey || ![view.sourceTrack isEqual:_track] || !heldLineText(view.line).length) return;
+    NSUInteger heldIndex = [[self correctionKeys] indexOfObject:view.correctionKey];
+    if (!_lines.count || heldIndex == NSNotFound) return;
+    NSDictionary<NSNumber *, NSString *> *corrections = [[self corrections] copy];
+    NSArray<SGKaraokeLine *> *lines = SGRKaraokeLayoutSnapshots([self shownLines]);
     NSString *track = _track;
     BOOL japanese = [[self songLanguage] isEqual:@"ja"];
     BOOL hangul = SGFlag(SGKeyLyricsPronunciationHangul, NO), hiragana = SGFlag(SGKeyLyricsJapaneseKana, NO);
@@ -2531,7 +867,8 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
             SGRLyricCardLine *card = [SGRLyricCardLine new];
             card.text = text;
             card.pronunciation = reading.length && ![SGLyricsBareText(reading) isEqualToString:SGLyricsBareText(text)] ? reading : nil;
-            card.rightToLeft = readsRightToLeft(text);
+            card.rightToLeft = SGRKaraokeReadsRightToLeft(text);
+            card.redactsDiagnosticText = corrections[@(i)] != nil;
             [cards addObject:card];
         }
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -2540,6 +877,160 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
         });
     });
 }
+
+#pragma mark - lines corrected by hand
+
+// Which line of a song a correction is for: its start, its words as the source has them, and how many lines before it
+// share both, so a line repeated in lyrics with no timing, where every start is 0, is told apart from its repeats.
+static NSArray<NSString *> *correctionKeys(NSArray<SGKaraokeLine *> *lines) {
+    NSCountedSet<NSString *> *seen = [NSCountedSet set];
+    NSMutableArray<NSString *> *keys = [NSMutableArray arrayWithCapacity:lines.count];
+    for (SGKaraokeLine *line in lines) {
+        NSString *said = [NSString stringWithFormat:@"%ld|%@", (long)line.start, SGKaraokeLineText(line) ?: @""];
+        [keys addObject:[NSString stringWithFormat:@"%@|%lu", said, (unsigned long)[seen countForObject:said]]];
+        [seen addObject:said];
+    }
+    return keys;
+}
+
+static NSDictionary<NSString *, NSString *> *storedCorrections(NSString *track) {
+    if (!track.length) return nil;
+    id stored = [NSUserDefaults.standardUserDefaults dictionaryForKey:SGRKeyLyricsLineCorrections][track];
+    return [stored isKindOfClass:NSDictionary.class] ? stored : nil;
+}
+
+// What a typed correction keeps: the text without the space around it; nil where nothing in it could be held, as an
+// empty line or a break's mark cannot, since a line showing that would offer no Edit to take it back.
+static NSString *correctionText(NSString *typed) {
+    return holdableText([typed stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]);
+}
+
+// Shows `text` in place of the words of the line `key` names in `track`'s lyrics; nil, or the line's own words, takes
+// the correction away.
+static void storeCorrection(NSString *track, NSString *key, NSString *original, NSString *text) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSMutableDictionary *all = [[defaults dictionaryForKey:SGRKeyLyricsLineCorrections] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, NSString *> *song = [storedCorrections(track) mutableCopy] ?: [NSMutableDictionary dictionary];
+    if (text && ![text isEqualToString:original]) song[key] = text;
+    else [song removeObjectForKey:key];
+    if (song.count) all[track] = song;
+    else [all removeObjectForKey:track];
+    if (all.count) [defaults setObject:all forKey:SGRKeyLyricsLineCorrections];
+    else [defaults removeObjectForKey:SGRKeyLyricsLineCorrections];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRLineCorrectionsDidChangeNotification object:track];
+}
+
+// A correction's words at the line's own times: estimated across the line where it is timed, as a line timed only by
+// its start is (KaraokeTiming.m), and untimed where it is not.
+static SGKaraokeLine *correctedRun(SGKaraokeLine *line, NSString *text) {
+    if (line.timing == SGKaraokeTimingNone) return SGKaraokeStaticLines(@[text]).firstObject;
+    return SGKaraokeEstimatedLines(@[@(line.start), @(MAX(line.end, line.start))], @[text, @""]).firstObject;
+}
+
+// The stored corrections of the song's lines, by line; nil without any, and for a preview.
+- (NSDictionary<NSNumber *, NSString *> *)corrections {
+    if (_sample || !_lines) return nil;
+    if (_correctionsOf != _lines || !(_correctionsTrack == _track || [_correctionsTrack isEqualToString:_track])) {
+        _correctionsOf = _lines;
+        _correctionsTrack = _track;
+        _correctionKeys = nil;
+        NSDictionary<NSString *, NSString *> *stored = storedCorrections(_track);
+        NSMutableDictionary<NSNumber *, NSString *> *byLine = stored.count ? [NSMutableDictionary dictionary] : nil;
+        NSArray<NSString *> *keys = stored.count ? (_correctionKeys = correctionKeys(_lines)) : nil;
+        for (NSUInteger i = 0; i < keys.count; i++) {
+            NSString *text = stored[keys[i]];
+            if ([text isKindOfClass:NSString.class] && correctionText(text)) byLine[@(i)] = text;
+        }
+        _corrections = byLine;
+    }
+    return _corrections;
+}
+
+- (NSArray<NSString *> *)correctionKeys {
+    if (_sample || !_lines) return nil;
+    [self corrections];
+    if (!_correctionKeys) _correctionKeys = correctionKeys(_lines);
+    return _correctionKeys;
+}
+
+// A line as the page shows it: a copy in its correction's words at its own start and end, without the pronunciation
+// the source gave its own words; its translation, note and backing stay. A new copy each time, so a translation set
+// on the line since is in it, sharing the words made for the correction the first time.
+- (SGKaraokeLine *)line:(SGKaraokeLine *)line correctedTo:(NSString *)text {
+    SGKaraokeLine *run = [_correctedRuns objectForKey:line][text];
+    if (!run) {
+        run = correctedRun(line, text);
+        [_correctedRuns setObject:@{text: run} forKey:line];
+    }
+    SGKaraokeLine *copy = [line copy];
+    copy.words = run.words;
+    copy.timing = run.timing;
+    copy.pronunciation = nil;
+    copy.pronunciationMade = NO;
+    return copy;
+}
+
+- (SGKaraokeLine *)shownLine:(NSUInteger)index {
+    NSString *text = [self corrections][@(index)];
+    return text ? [self line:_lines[index] correctedTo:text] : _lines[index];
+}
+
+// _lines as the page lays them out and shows them, each corrected line in its correction's words. Everything that
+// leaves the page (translators, Genius, the lyrics kept) is given _lines.
+- (NSArray<SGKaraokeLine *> *)shownLines {
+    NSDictionary<NSNumber *, NSString *> *corrections = [self corrections];
+    if (!corrections.count) return _lines;
+    NSMutableArray<SGKaraokeLine *> *shown = [_lines mutableCopy];
+    for (NSNumber *index in corrections) shown[index.unsignedIntegerValue] = [self shownLine:index.unsignedIntegerValue];
+    return shown;
+}
+
+// The held line's words to correct, as the page shows them. The song and the line are settled as the editor opens, so
+// a save after the page has moved on still corrects that line of that song and no other.
+- (BOOL)editLine:(SGRKaraokeLineView *)view {
+    UIViewController *top = SGTopController();
+    if (_sample || !view || !view.sourceTrack.length ||
+        !view.correctionKey.length || !heldLineText(view.line).length || !top) return NO;
+    NSString *track = view.sourceTrack, *key = view.correctionKey, *original = view.sourceText;
+    NSString *shown = SGKaraokeLineText(view.line);
+    BOOL corrected = view.corrected;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.lyrics.hold.edit.title", @"Edit Line")
+        message:SGL(@"settings.lyrics.hold.edit.message", @"Changes how this line shows here, for this song only. The lyrics and their files stay as they came.")
+        preferredStyle:UIAlertControllerStyleAlert];
+    SGPresentDark(alert);
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.text = shown;
+        field.clearButtonMode = UITextFieldViewModeWhileEditing;
+        SGViewSetRedactsDiagnosticText(field, YES);
+    }];
+    __weak UITextField *field = alert.textFields.firstObject;
+    UIAlertAction *save = [UIAlertAction actionWithTitle:SGL(@"common.save", @"Save") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *text = correctionText(field.text);
+        if (text) storeCorrection(track, key, original, text);
+    }];
+    __weak UIAlertAction *weakSave = save;
+    [field addAction:[UIAction actionWithHandler:^(UIAction *action) { weakSave.enabled = correctionText(field.text) != nil; }]
+    forControlEvents:UIControlEventEditingChanged];
+    [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.cancel", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:save];
+    if (corrected) {
+        [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.lyrics.hold.edit.restore", @"Restore Original")
+                                                  style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+            storeCorrection(track, key, original, nil);
+        }]];
+    }
+    alert.preferredAction = save;
+    [top presentViewController:alert animated:YES completion:nil];
+    return YES;
+}
+
+- (void)correctionsChanged:(NSNotification *)note {
+    if (_sample || ![note.object isEqual:_track]) return;
+    _correctionsOf = nil;
+    if (_lines) [self restyle];
+}
+
+#pragma mark - Genius's meanings
 
 // Genius is asked once the song's lines are in; lines that change under it are matched again.
 - (void)askMeanings {
@@ -2562,7 +1053,66 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
 
 // Lines are placed for a content offset of 0, so following the song means scrolling back to 0.
 // While the user browses, placement stands still and every line is sharp.
+- (void)updateBrowseTime {
+    if (!_browsing && !_browseTime.alpha) return;
+    CGFloat y;
+    NSNumber *key = !_plain && !_sample && !_renderingSuspended ? [self browseAnchorAt:&y] : nil;
+    SGKaraokeLine *line = key ? _shown[key].line : nil;
+    if (line && line == _browseTimeLine) return;
+    _browseTimeLine = line;
+    BOOL visible = timedVerse(line);
+    if (visible) {
+        if (!_browseTime) {
+            _browseTime = [UILabel new];
+            _browseTime.alpha = 0;
+            _browseTime.textAlignment = NSTextAlignmentCenter;
+            _browseTime.textColor = UIColor.whiteColor;
+            _browseTime.clipsToBounds = YES;
+            _browseTime.isAccessibilityElement = NO;
+            _browseTime.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
+            [self addSubview:_browseTime];
+        }
+        NSInteger seconds = line.start / 1000;
+        _browseTime.text = seconds >= 3600
+            ? [NSString stringWithFormat:@"%ld:%02ld:%02ld", (long)(seconds / 3600), (long)(seconds / 60 % 60), (long)(seconds % 60)]
+            : [NSString stringWithFormat:@"%ld:%02ld", (long)(seconds / 60), (long)(seconds % 60)];
+        _browseTime.font = [[UIFontMetrics metricsForTextStyle:UIFontTextStyleCaption1]
+            scaledFontForFont:[UIFont monospacedDigitSystemFontOfSize:14 weight:UIFontWeightSemibold]
+            compatibleWithTraitCollection:self.traitCollection];
+        _browseTime.backgroundColor = [UIColor colorWithWhite:0 alpha:SGRReduceTransparency() ? 1 : 0.78];
+        CGRect safe = self.safeAreaLayoutGuide.layoutFrame;
+        CGFloat left = MAX(_margin, CGRectGetMinX(safe)), right = MIN(self.bounds.size.width - _margin, CGRectGetMaxX(safe));
+        CGFloat top = CGRectGetMinY(safe) + 8, bottom = CGRectGetMaxY(safe);
+        if (cornerControlShown(_sing)) bottom = MIN(bottom, CGRectGetMinY(_sing.frame));
+        if (cornerControlShown(_extrasBox)) bottom = MIN(bottom, CGRectGetMinY(_extrasBox.frame));
+        if (_status.showsNote) bottom = MIN(bottom, CGRectGetMinY(_statusBox.frame));
+        CGSize size = _browseTime.intrinsicContentSize;
+        CGFloat width = ceil(size.width) + 20, height = ceil(size.height) + 10;
+        visible = width <= right - left && top + height <= bottom;
+        if (visible) {
+            BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+            _browseTime.frame = CGRectMake(rtl ? left : right - width, top, width, height);
+            _browseTime.layer.cornerRadius = height / 2;
+        }
+    }
+    if (!_browseTime || _browseTime.alpha == visible) return;
+    [UIView animateWithDuration:SGRReduceMotion() ? 0 : kBrowseFade delay:0
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{ self->_browseTime.alpha = visible; } completion:nil];
+}
+
 - (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView {
+    [self showPress:NO];
+    if ([_scroll.layer animationForKey:kReturnMotion]) {
+        CGPoint offset = (_scroll.layer.presentationLayer ?: _scroll.layer).bounds.origin;
+        [_scroll.layer removeAnimationForKey:kReturnMotion];
+        [_fade removeAnimationForKey:kReturnMotion];
+        _rebasedOffset = @(offset.y);
+        _scroll.contentOffset = offset;
+        [self alignFade];
+        [self showLinesInSight];
+        _rebasedOffset = nil;
+    }
     [self stir];
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(followSong) object:nil];
     if (!_browsing) {
@@ -2571,8 +1121,16 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
         _browseRevealed = _revealedBackings;
     }
     _browsing = YES;
+    if (_studyTrim) [self placeLinesWithBudget:0];
     if (self.browsingBegan) self.browsingBegan();
-    for (SGRKaraokeLineView *view in _shown.allValues) view.blur = 0;
+    for (SGRKaraokeLineView *view in _shown.allValues) {
+        [view finishRestyle];
+        [view.layer removeAnimationForKey:@"position"];
+        [view.layer removeAnimationForKey:@"transform"];
+        view.alpha = 1;
+        view.blur = 0;
+    }
+    [self updateBrowseTime];
 }
 
 - (void)updateExtrasGlass {
@@ -2603,8 +1161,15 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
 }
 
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView {
+    if (_restoringRows) return;
+    if (_pinnedVerse && scrollView.contentOffset.y != _pinnedOffset) _pinnedVerse = nil;
+    [self alignFade];
     [self stir];    // follow the presentation-layer offset and finish any budgeted rows
     [self showLinesInSight];
+    [self updateBrowseTime];
+#if SG_CLOVER
+    [self sg_syncShaderGeometry];
+#endif
 }
 
 // The Music app decides on its controls here, by the flick the finger leaves: toward the lines to come hides them, back toward the ones sung brings them back.
@@ -2624,17 +1189,66 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
 - (void)followSong {
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(followSong) object:nil];
     if (!_browsing || _renderingSuspended) return;
-    _browsing = NO;
-    _browseRevealed = nil;
-    _sightArrangement = NSUIntegerMax;
-    [UIView animateWithDuration:0.7 delay:0 usingSpringWithDamping:0.9 initialSpringVelocity:0
-                        options:UIViewAnimationOptionAllowUserInteraction
-                     animations:^{ self->_scroll.contentOffset = CGPointZero; } completion:nil];
-    NSUInteger arrangement = _arrangement;
+    [self returnFromBrowse];
+}
+
+// Both coordinate changes can put still-visible rows beyond the new virtualization band.
+- (void)keepRowsThroughTransaction:(NSArray<SGRKaraokeLineView *> *)rows {
+    NSSet *moving = [NSSet setWithArray:rows];
+    _movingRows = moving;
+    __weak SGRKaraokeView *weakPage = self;
+    [CATransaction setCompletionBlock:^{
+        SGRKaraokeView *page = weakPage;
+        if (!page || page->_movingRows != moving) return;
+        page->_movingRows = nil;
+        page->_sightOffset = -CGFLOAT_MAX;
+        [page stir];
+    }];
+}
+
+- (void)returnFromBrowse {
+    CGFloat y;
+    NSNumber *anchor = [self browseAnchorAt:&y];
+    // The additive reflow stays on the row, so only the model displacement belongs in the bounds spring.
+    if (anchor) y = [self baselineOfLine:_shown[anchor] at:anchor.unsignedIntegerValue] - _scroll.contentOffset.y;
     double now = [self clockMs];
     _syncingSung = YES;
-    if (_backingRooms) [self arrangeAt:now glide:YES];
-    if (arrangement == _arrangement) [self placeLinesAnimated:YES];
+    if (_tops.count) [self arrangeAt:now glide:NO];
+    _browsing = NO;
+    _pinnedVerse = nil;
+    _browseRevealed = nil;
+    [self updateBrowseTime];
+    _sightArrangement = NSUIntegerMax;
+    // Rebase the browsed viewport onto the current stack before moving just the scroll bounds.
+    [self updateFocusTop];
+    CGFloat offset = _scroll.contentOffset.y;
+    if (anchor) {
+        NSInteger index = anchor.integerValue;
+        SGRKaraokeLineView *row = [self viewForLine:index];
+        [self placeLine:row at:index budget:0];
+        offset = [self baselineOfLine:row at:index] - y;
+    }
+    BOOL animate = offset && !SGRReduceMotion() && UIView.areAnimationsEnabled;
+    _rebasedOffset = @(animate ? offset : 0);
+    if (animate) {
+        [CATransaction begin];
+        [self keepRowsThroughTransaction:_shown.allValues];
+        CASpringAnimation *motion = [CASpringAnimation animationWithKeyPath:@"bounds.origin.y"];
+        motion.fromValue = @(offset);
+        motion.toValue = @0;
+        motion.stiffness = 170;
+        motion.damping = 24;
+        motion.duration = motion.settlingDuration;
+        [_scroll.layer addAnimation:motion forKey:kReturnMotion];
+        motion.keyPath = @"position.y";
+        motion.additive = YES;
+        [_fade addAnimation:motion forKey:kReturnMotion];
+        [CATransaction commit];
+    }
+    _scroll.contentOffset = CGPointZero;
+    [self alignFade];
+    [self placeLinesWithBudget:0];
+    _rebasedOffset = nil;
     [self syncSungRowsAt:now];
     _syncingSung = NO;
     if (self.browsingEnded) self.browsingEnded();
@@ -2649,13 +1263,8 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
     _seekAt = CACurrentMediaTime();
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(followSong) object:nil];
     if (_browsing) {
-        _browsing = NO;
-        _browseRevealed = nil;
-        _sightArrangement = NSUIntegerMax;
-        [UIView animateWithDuration:0.7 delay:0 usingSpringWithDamping:0.9 initialSpringVelocity:0
-                            options:UIViewAnimationOptionAllowUserInteraction
-                         animations:^{ self->_scroll.contentOffset = CGPointZero; } completion:nil];
-        if (self.browsingEnded) self.browsingEnded();
+        [self returnFromBrowse];
+        return;
     }
     if (!_tops) return;
     NSUInteger arrangement = _arrangement;
@@ -2663,7 +1272,7 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
     _syncingSung = YES;
     [self arrangeAt:now glide:YES];
     // The line sung tapped again, off a page scrolled by hand: nothing moved on, so the stack is put back.
-    if (_arrangement == arrangement) [self placeLinesAnimated:YES];
+    if (_arrangement == arrangement) [self placeLinesWithBudget:INFINITY];
     [self syncSungRowsAt:now];
     _syncingSung = NO;
 }
@@ -2704,12 +1313,12 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
     BOOL widthChanged = _lines && _builtWidth > 0 && self.bounds.size.width > 0 && self.bounds.size.width != _builtWidth;
     if (widthChanged) [self dropMeasuredLines];
     NSArray<SGKaraokeLine *> *linesBefore = _lines;
-    _clockTime = CACurrentMediaTime();
-    _clock = [self positionMs];
+    _clockTime = 0;
     [self tick];
     BOOL trackReloaded = (_lines != linesBefore);
     if (detached) {
         if (_tops && !hadPendingRestyle && !widthChanged) {
+            if (_style.study) [self placeLinesWithBudget:0];
             [self showLinesInSight];
             for (SGRKaraokeLineView *row in _shown.allValues) [row.layer removeAnimationForKey:@"blur"];
         }
@@ -2737,11 +1346,17 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
     [self refreshTranslationStatus];
 }
 
+- (void)didMoveToSuperview {
+    [super didMoveToSuperview];
+    [self syncSiblings];
+}
+
 - (void)didMoveToWindow {
     [super didMoveToWindow];
+    [self syncSiblings];
     if (!self.window) {
         NSNumber *anchor = [self browseAnchorAt:&_detachedAnchorY];
-        _detachedAnchor = anchor ? _shown[anchor].line : nil;
+        _detachedAnchor = anchor ? _lines[anchor.unsignedIntegerValue] : nil;
         _detached = YES;
         [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(followSong) object:nil];
         [self leaveTranslationPage];
@@ -2768,6 +1383,8 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
 - (void)setRenderingSuspended:(BOOL)suspended {
     if (_renderingSuspended == suspended) return;
     _renderingSuspended = suspended;
+    if (suspended) [self showPress:NO];
+    [self updateBrowseTime];
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(followSong) object:nil];
     if (!suspended && SGViewForegroundActive(self)) {
         // The next link may be delayed by the transition. Reconcile the current song position
@@ -2798,7 +1415,7 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
     _link = nil;
     [self holdAwake:NO];   // held again by the next frame, while the song plays
     if (_renderingSuspended || !self.window) return;
-    NSTimeInterval wait = SGPlayerTransitionEnds() - CACurrentMediaTime();
+    NSTimeInterval wait = SGPlayerRenderHoldEnds() - CACurrentMediaTime();
     if (wait <= 0) [self startLink];
     else [self performSelector:@selector(startLink) withObject:nil afterDelay:wait + kTransitionSlack inModes:@[NSRunLoopCommonModes]];
 }
@@ -2830,16 +1447,25 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
 // Smooth lyrics asks for 80–120 Hz by default; switching it off asks for 30–60 Hz, preferring 60.
 - (void)startLink {
     if (_renderingSuspended || _link || !SGViewForegroundActive(self)) return;
-    _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick)];
+    _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(displayTick:)];
     _link.preferredFrameRateRange = lyricsFrameRate();
     _stirredAt = CACurrentMediaTime();
     [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     [self queueAutomaticTranslation];
 }
 
-// The frame being drawn, or now while the link is paused.
+// An unpaused link can still have no target or the previous frame's target between callbacks.
+- (void)displayTick:(CADisplayLink *)link {
+    _displayTarget = link.targetTimestamp;
+    [self tick];
+#if SG_CLOVER
+    [self sg_syncShaderGeometry];
+#endif
+    _displayTarget = 0;
+}
+
 - (CFTimeInterval)frameTime {
-    return _link && !_link.paused ? _link.targetTimestamp : CACurrentMediaTime();
+    return _displayTarget ?: CACurrentMediaTime();
 }
 
 // Something is about to move: the link back at the display's rate before its next frame.
@@ -2909,23 +1535,20 @@ static NSInteger plainRestPosition(SPTPlayerState *state) {
     } else {
         // A normal advancing report confirms the deadline rather than buying a display callback.
         // Both samples were truncated to milliseconds. A correction, stall or seek rechecks it.
-        double expected = _clock + (CACurrentMediaTime() - _clockTime) * 1000;
-        if (state.isPaused || !state.isPlaying || state.playbackSpeed != 1 || fabs(ms - expected) > 2)
+        double expected = _clock + (CACurrentMediaTime() - _clockTime) * 1000 * _clockRate;
+        if (state.isPaused || !state.isPlaying || state.playbackSpeed != _clockRate || fabs(ms - expected) > 2)
             [self resumeFrames];
     }
 }
 
 - (void)playerTransitionChanged:(NSNotification *)note {
+    if (_link && !SGPlayerRenderHoldEnds()) return;
     [self scheduleLink];
 }
 
-// The mask sits in the scroll view's own coordinates, which move with the content as it scrolls, so
-// it is put back over the visible part on every frame, where the presentation layer says the
-// content is: that holds through a drag and through the animated scroll home alike. Left where
-// layout put it, it covered the first screenful of lines only, and a scroll past them showed nothing.
+// The mask and bounds share the return spring; sampling presentation here would lag by a frame.
 - (void)alignFade {
-    CALayer *shown = (CALayer *)_scroll.layer.presentationLayer ?: _scroll.layer;
-    CGRect frame = CGRectMake(0, shown.bounds.origin.y, self.bounds.size.width, self.bounds.size.height);
+    CGRect frame = CGRectMake(0, _scroll.bounds.origin.y, self.bounds.size.width, self.bounds.size.height);
     if (CGRectEqualToRect(frame, _fade.frame)) return;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -2946,12 +1569,19 @@ static NSInteger plainRestPosition(SPTPlayerState *state) {
         [self refreshCreditStyle];
     }
     [self alignFade];
-    CGFloat failureWidth = MAX(0, self.bounds.size.width - 2 * _margin);
-    CGFloat failureHeight = MAX(44, [_loadFailure sizeThatFits:CGSizeMake(failureWidth, CGFLOAT_MAX)].height + 24);
-    _loadFailure.frame = CGRectMake(_margin, (self.bounds.size.height - failureHeight) / 2, failureWidth, failureHeight);
     _scroll.contentSize = self.bounds.size;
     BOOL player = _sizePlace == SGRLyricsPlacePlayer;
     CGFloat side = player ? kPlayerExtrasSide : kExtrasSide, bottom = player ? kPlayerExtrasBottom : kExtrasBottom;
+    if (!_empty.hidden) {
+        CGFloat inset = !_sing.hidden || (_extrasBox && !_extrasBox.hidden) ? side + bottom : 0;
+        CGFloat width = MAX(0, self.bounds.size.width - 2 * _margin);
+        CGFloat height = MAX(0, self.bounds.size.height - inset);
+        _empty.frame = CGRectMake(_margin, 0, width, height);
+        CGSize size = [_emptyActions systemLayoutSizeFittingSize:CGSizeMake(width, 0)
+            withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
+        _emptyActions.frame = CGRectMake(0, MAX(0, (height - size.height) / 2), width, size.height);
+        _empty.contentSize = CGSizeMake(width, MAX(height, size.height));
+    }
     _sing.frame = CGRectMake(self.bounds.size.width - _margin - side, self.bounds.size.height - side - bottom, side, side);
     if (_extrasBox && !_extrasBox.hidden) {
         _extrasBox.frame = CGRectMake(_margin, self.bounds.size.height - side - bottom, side, side);
@@ -2985,35 +1615,25 @@ static NSInteger plainRestPosition(SPTPlayerState *state) {
         // here, inside whatever animation resized the page, so the sung line rides along with it rather than
         // springing to the new anchor at the next line, and the band the height opens is filled in.
         _sightOffset = -CGFLOAT_MAX;
-        [self placeLinesAnimated:NO];
+        [self placeLinesWithBudget:0];
     }
     _placedHeight = self.bounds.size.height;
-}
-
-// The lines fade out above the bottom row (the mic and the extras button) and stay clear under
-// it, so none is read through the credit; with nothing there they fade out at the bottom edge.
-- (void)clearBottomRow {
-    CGFloat height = self.bounds.size.height;
-    if (height <= 0) return;
-    CGFloat floor = height;
-    // In the player the Music app's lines run on behind its translate and Sing buttons, fading only at the bottom edge.
-    BOOL behind = _sizePlace == SGRLyricsPlacePlayer;
-    if (!behind && cornerControlShown(_sing)) floor = MIN(floor, CGRectGetMinY(_sing.frame) - 8);
-    if (!behind && cornerControlShown(_extrasBox)) floor = MIN(floor, CGRectGetMinY(_extrasBox.frame) - 8);
-    CGFloat clear = MAX(0, MIN(1, (height - floor) / height));
-    NSArray *locations = @[@0, @(kEdgeFade), @(MAX(kEdgeFade, 1 - clear - kEdgeFade)), @(1 - clear), @1];
-    if ([_fade.locations isEqualToArray:locations]) return;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    _fade.locations = locations;
-    [CATransaction commit];
-    [self updateScrollExtent];
+    _browseTimeLine = nil;
+    [self updateBrowseTime];
+#if SG_CLOVER
+    if (!_sample && _sizePlace != SGRLyricsPlaceNone) {
+        _shaderState.layout++;
+        SGShaderPortAttach(self, SGShaderPortSpotLyrics, NO);
+    }
+#endif
 }
 
 // A line's view going away takes the menu with it: the menu's arrow points at a view that is gone otherwise, and
 // its Copy and Share would offer a line the page no longer shows. Every removal path goes through here or through
 // dropLineViews, which goes through it.
 - (void)letGoOfLineView:(SGRKaraokeLineView *)view {
+    if (_pressPlate.superlayer == view.layer) [self showPress:NO];
+    [view finishRestyle];
     if (view == _heldLine) [self letGoOfHeldLine];
     [view removeFromSuperview];
 }
@@ -3025,9 +1645,15 @@ static NSInteger plainRestPosition(SPTPlayerState *state) {
 }
 
 - (void)dropLineViews {
+    if (_study) [self removeStudy];
+    _pinnedVerse = nil;
+    _movingRows = nil;
+    [_scroll.layer removeAnimationForKey:kReturnMotion];
+    [_fade removeAnimationForKey:kReturnMotion];
     for (UIView *view in _shown.allValues) [self letGoOfLineView:(SGRKaraokeLineView *)view];
     [self letGoOfHeldLine];
     [_shown removeAllObjects];
+    [self updateBrowseTime];
     [_staleSung removeAllIndexes];
     _sightArrangement = NSUIntegerMax;
 }
@@ -3180,13 +1806,13 @@ static NSArray<SGKaraokeLine *> *withoutMade(NSArray<SGKaraokeLine *> *lines) {
     if (width <= 0) return;
     _font = [UIFont systemFontOfSize:_fontSize weight:UIFontWeightBold];
     SGRKaraokeStyle *style = _style = [self styleNow];
-    NSArray<SGKaraokeLine *> *lines = layoutSnapshots(_lines);
+    NSArray<SGKaraokeLine *> *lines = SGRKaraokeLayoutSnapshots([self shownLines]);
     CGFloat gap = _lineGap;
     NSUInteger build = _build;
     BOOL progressive = _progressiveBacking && !_plain;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
         NSArray<NSNumber *> *rooms;
-        NSArray<NSNumber *> *tops = topsOf(lines, width, style, gap, progressive, &rooms);
+        NSArray<NSNumber *> *tops = SGRKaraokeLineTops(lines, width, style, gap, progressive, &rooms);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (build != self->_build) return;   // the song or the width moved on meanwhile
             if (!SGViewForegroundActive(self)) {
@@ -3195,7 +1821,7 @@ static NSArray<SGKaraokeLine *> *withoutMade(NSArray<SGKaraokeLine *> *lines) {
                 return;
             }
             [self takeTops:tops rooms:rooms gap:gap];
-            [self placeLinesAnimated:NO];
+            [self placeLinesWithBudget:0];
         });
     });
 }
@@ -3211,7 +1837,11 @@ static NSArray<SGKaraokeLine *> *withoutMade(NSArray<SGKaraokeLine *> *lines) {
                                                        translation:_hasTranslation && (_sample || SGFlag(SGRKeyLyricsTranslation, NO))
                                                          romanised:romanised];
     style.drawingStyle = SGRLyricsDrawingStyleForID(_sampleStyleIdentifier ?: SGRLyricsStyleNow());
-    BOOL japanese = [[self songLanguage] isEqual:@"ja"];
+    style.study = SGFlag(SGRKeyLyricsStudy, NO);
+    NSString *language = [self songLanguage];
+    style.highlightRhymes = SGFlag(SGRKeyLyricsRhymes, NO) &&
+        ([language isEqual:@"en"] || [language hasPrefix:@"en-"]);
+    BOOL japanese = [language isEqual:@"ja"];
     style.japanese = japanese;
     style.hangul = SGFlag(SGKeyLyricsPronunciationHangul, NO);
     style.hiragana = SGFlag(SGKeyLyricsJapaneseKana, NO);
@@ -3220,9 +1850,7 @@ static NSArray<SGKaraokeLine *> *withoutMade(NSArray<SGKaraokeLine *> *lines) {
     return style;
 }
 
-// A switch of the menu or the Lyrics page's order: the song is measured again in the new style off
-// the main thread, as for a new width, but the lines on the page stay until it is in, and then the
-// new ones crossfade over them where they were, so nothing blinks and nothing is lost of the place.
+// Keep the current rows until the new layout has been measured off the main thread.
 - (void)restyle {
     if (!SGViewForegroundActive(self)) {
         _pendingRestyle = YES;
@@ -3238,14 +1866,14 @@ static NSArray<SGKaraokeLine *> *withoutMade(NSArray<SGKaraokeLine *> *lines) {
         return;
     }
     SGRKaraokeStyle *style = [self styleNow];
-    NSArray<SGKaraokeLine *> *lines = layoutSnapshots(_lines);
+    NSArray<SGKaraokeLine *> *lines = SGRKaraokeLayoutSnapshots([self shownLines]);
     CGFloat width = [self lineWidth], gap = _lineGap;
     CGFloat builtWidth = self.bounds.size.width;
     NSUInteger build = ++_build;
     BOOL progressive = _progressiveBacking && !_plain;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
         NSArray<NSNumber *> *rooms;
-        NSArray<NSNumber *> *tops = topsOf(lines, width, style, gap, progressive, &rooms);
+        NSArray<NSNumber *> *tops = SGRKaraokeLineTops(lines, width, style, gap, progressive, &rooms);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (build != self->_build) return;
             if (!SGViewForegroundActive(self)) {
@@ -3258,18 +1886,19 @@ static NSArray<SGKaraokeLine *> *withoutMade(NSArray<SGKaraokeLine *> *lines) {
     });
 }
 
-// topsOf's answer: the lines' tops, and the stack's end apart from them.
+// SGRKaraokeLineTops's answer: the lines' tops, and the stack's end apart from them.
 - (void)takeTops:(NSArray<NSNumber *> *)tops rooms:(NSArray<NSNumber *> *)rooms gap:(CGFloat)gap {
+    [self clearBottomRow];
     _topsGap = gap;
     _stackEnd = tops.lastObject.doubleValue;
     _tops = tops.count ? [tops subarrayWithRange:NSMakeRange(0, tops.count - 1)] : tops;
     BOOL keepBrowse = _browsing && rooms && _backingRooms;
     _backingRooms = rooms;
     _backingUntil = -INFINITY;
-    _revealedBackings = rooms ? [self revealedBackingsAt:[self clockMs]] : nil;
+    double now = _plain ? 0 : [self clockMs];
+    _revealedBackings = rooms ? [self revealedBackingsAt:now] : nil;
     if (!keepBrowse) _browseRevealed = _browsing ? _revealedBackings : nil;
     if (!_sample && !_plain) {
-        NSInteger now = [self positionMs];
         if (now >= 0) {
             _sungCount = [self sungAt:now into:_sung focus:&_focus openBreak:&_openBreak];
             _arrangement++;
@@ -3278,17 +1907,30 @@ static NSArray<SGKaraokeLine *> *withoutMade(NSArray<SGKaraokeLine *> *lines) {
     }
 }
 
+- (CGFloat)baselineOfLine:(UIView *)line at:(NSUInteger)index {
+    CGPoint baseline = CGPointMake(0, _style.lyricBaselines[index].doubleValue);
+    return [line convertPoint:baseline toView:_scroll].y;
+}
+
 - (NSNumber *)browseAnchorAt:(CGFloat *)viewportY {
     NSNumber *anchor = nil;
     *viewportY = CGFLOAT_MAX;
     if (_browsing) {
+        if (_pinnedVerse && _shown[_pinnedVerse]) {
+            *viewportY = _pinnedBaselineY;
+            return _pinnedVerse;
+        }
         CGRect viewport = _scroll.bounds;
+        CGFloat first = CGFLOAT_MAX;
         for (NSNumber *key in _shown) {
-            CGRect frame = _shown[key].frame;
-            CGFloat y = CGRectGetMinY(frame) - CGRectGetMinY(viewport);
-            if (y >= 0 && y < *viewportY && CGRectGetMaxY(frame) <= CGRectGetMaxY(viewport)) {
+            SGRKaraokeLineView *row = _shown[key];
+            CGRect frame;
+            CGFloat baseline = [row displayedBaseline:_style.lyricBaselines[key.unsignedIntegerValue].doubleValue
+                                           projecting:row.lyricBounds frame:&frame];
+            if (CGRectIntersectsRect(frame, viewport) && CGRectGetMinY(frame) < first) {
+                first = CGRectGetMinY(frame);
                 anchor = key;
-                *viewportY = y;
+                *viewportY = baseline - CGRectGetMinY(viewport);
             }
         }
     }
@@ -3297,29 +1939,73 @@ static NSArray<SGKaraokeLine *> *withoutMade(NSArray<SGKaraokeLine *> *lines) {
 
 - (void)restoreAnchor:(NSUInteger)index viewportY:(CGFloat)y {
     UIView *line = [self viewForLine:index];
-    _scroll.contentOffset = CGPointMake(_scroll.contentOffset.x, CGRectGetMinY(line.frame) - y);
+    if (!line) return;
+    _pinnedVerse = @(index);
+    CGFloat baseline = [self baselineOfLine:line at:index];
+    _pinnedOffset = baseline - y;
+    [self updateScrollExtent];
+    _scroll.contentOffset = CGPointMake(_scroll.contentOffset.x, _pinnedOffset);
+    _pinnedOffset = _scroll.contentOffset.y;
+    _pinnedBaselineY = baseline - _pinnedOffset;
+    [self alignFade];
 }
 
 - (void)showStyle:(SGRKaraokeStyle *)style tops:(NSArray<NSNumber *> *)tops rooms:(NSArray<NSNumber *> *)rooms gap:(CGFloat)gap {
     CGFloat viewportY;
     NSNumber *anchor = [self browseAnchorAt:&viewportY];
-    if (!_detached) {
-        CATransition *fade = [CATransition animation];
-        fade.type = kCATransitionFade;
-        fade.duration = kRestyleFade;
-        [_scroll.layer addAnimation:fade forKey:@"restyle"];
+    BOOL animate = !_detached && !_scroll.dragging && !SGRReduceMotion() && UIView.areAnimationsEnabled && !style.study && !_study;
+    NSDictionary<NSNumber *, SGRKaraokeLineView *> *old = [_shown copy];
+    NSArray<NSNumber *> *baselines = _style.lyricBaselines;
+    NSArray<NSNumber *> *oldTops = _tops, *oldRooms = _backingRooms;
+    NSIndexSet *backings = [self activeBackings];
+    NSInteger oldBreak = _browsing ? _browseBreak : _openBreak;
+    CGFloat breakRoom = [self breakRoom];
+    CGFloat origin = (_browsing ? _browseAnchor : [self restingAnchor]) - _focusTop - _scroll.contentOffset.y;
+    NSMutableDictionary *starts = [NSMutableDictionary dictionary];
+    NSMutableArray<NSNumber *> *visible = [NSMutableArray array];
+    if (animate) {
+        for (NSNumber *key in old) {
+            CGRect frame;
+            CGFloat baseline = [old[key] displayedBaseline:baselines[key.unsignedIntegerValue].doubleValue
+                                                projecting:old[key].bounds frame:&frame];
+            if (CGRectIntersectsRect(frame, _scroll.bounds)) [visible addObject:key];
+            starts[key] = @(baseline - _scroll.contentOffset.y);
+        }
     }
-    for (UIView *view in _shown.allValues) [self letGoOfLineView:(SGRKaraokeLineView *)view];
     [_shown removeAllObjects];
     [_staleSung removeAllIndexes];
+    if (_study) [self removeStudy];
     _style = style;
     [self takeTops:tops rooms:rooms gap:gap];
     _sightArrangement = NSUIntegerMax;
-    [self placeLinesAnimated:NO];
-    if (anchor) [self restoreAnchor:anchor.unsignedIntegerValue viewportY:viewportY];
-    [self showLinesInSight];   // placing stands still while the page is scrolled by hand; the views do not
-    // A restyle's blur starts in place rather than easing in from sharp.
-    for (SGRKaraokeLineView *view in _shown.allValues) [view.layer removeAnimationForKey:@"blur"];
+    // Publish the entire visible band together; the normal creation budget can leave holes for several frames.
+    _restoringRows = YES;
+    [UIView performWithoutAnimation:^{
+        [self placeLinesWithBudget:0];
+        if (anchor) [self restoreAnchor:anchor.unsignedIntegerValue viewportY:viewportY];
+    }];
+    [self showLinesInSight];
+    for (NSNumber *key in visible) [self viewForLine:key.integerValue];
+    _restoringRows = NO;
+    _sightOffset = -CGFLOAT_MAX;
+    [CATransaction begin];
+    if (animate) [self keepRowsThroughTransaction:_shown.allValues];
+    for (NSNumber *key in _shown) {
+        SGRKaraokeLineView *row = _shown[key];
+        [row.layer removeAnimationForKey:@"blur"];
+        if (!animate) continue;
+        NSUInteger i = key.unsignedIntegerValue;
+        CGFloat start = [starts[key] doubleValue];
+        if (!old[key]) {
+            start = origin + oldTops[i].doubleValue + backingSpaceBefore(i, backings, oldRooms) + baselines[i].doubleValue;
+            if (oldBreak >= 0 && i >= (NSUInteger)oldBreak) start += breakRoom;
+        }
+        CGFloat dy = [key isEqual:anchor] ? 0 : start + _scroll.contentOffset.y - [self baselineOfLine:row at:i];
+        [row transitionFromRow:old[key] displacement:dy baselineChange:style.lyricBaselines[i].doubleValue - baselines[i].doubleValue];
+    }
+    [CATransaction commit];
+    for (SGRKaraokeLineView *row in old.allValues) [self letGoOfLineView:row];
+    [self updateBrowseTime];
 }
 
 // The button shows only for a song with a pronunciation or a translation to show, and its menu only
@@ -3533,17 +2219,11 @@ static NSArray<SGKaraokeLine *> *withoutMade(NSArray<SGKaraokeLine *> *lines) {
     [self setNeedsLayout];
 }
 
-// Sync, Search LRCLIB and Reload Lyrics as they always were, under a heading of how the lines shown are timed and
-// where they came from; for lines timed by the line, the word estimate's switch above them, which applies at once.
+// Timing and source belong to the displayed sheet; adjustments belong to the song.
 + (UIMenu *)songToolsFor:(NSString *)track view:(SGRKaraokeView *)view {
-    UIAction *sync = [UIAction actionWithTitle:SGL(@"settings.lyricstools.menu.sync", @"Sync") image:[UIImage systemImageNamed:@"timer"] identifier:nil
+    UIAction *sync = [UIAction actionWithTitle:SGL(@"settings.lyricstools.panel", @"Lyrics source & sync") image:[UIImage systemImageNamed:@"slider.horizontal.3"] identifier:nil
                                        handler:^(UIAction *action) { SGRShowLyricsSync(track); }];
     sync.subtitle = SGRLyricsSyncSummary(track);
-    UIAction *search = [UIAction actionWithTitle:SGL(@"settings.lyricstools.menu.search", @"Search LRCLIB") image:[UIImage systemImageNamed:@"magnifyingglass"] identifier:nil
-                                         handler:^(UIAction *action) { SGRShowLyricsSearch(track); }];
-    if (SGLyricsPinnedID(track)) search.subtitle = SGL(@"settings.lyricstools.menu.search.pinned", @"Picked by hand");
-    UIAction *reload = [UIAction actionWithTitle:SGL(@"settings.lyricstools.menu.reload", @"Reload Lyrics") image:[UIImage systemImageNamed:@"arrow.clockwise"] identifier:nil
-                                         handler:^(UIAction *action) { SGLyricsReload(track); }];
     NSMutableArray<UIMenuElement *> *children = [NSMutableArray array];
     // Only the lines this view shows for the same song say anything about timing.
     NSArray<SGKaraokeLine *> *lines = view && [view->_track isEqual:track] ? view->_lines : nil;
@@ -3568,7 +2248,7 @@ static NSArray<SGKaraokeLine *> *withoutMade(NSArray<SGKaraokeLine *> *lines) {
             [children addObject:estimate];
         }
     }
-    [children addObjectsFromArray:@[sync, search, reload]];
+    [children addObject:sync];
     return [UIMenu menuWithTitle:heading image:nil identifier:nil options:UIMenuOptionsDisplayInline children:children];
 }
 
@@ -3994,15 +2674,20 @@ static char kTranslationCoverContext;
     return _browsing ? _browseRevealed : _revealedBackings;
 }
 
+static CGFloat backingSpaceBefore(NSUInteger index, NSIndexSet *active, NSArray<NSNumber *> *rooms) {
+    CGFloat space = 0;
+    if (active.count) {
+        for (NSUInteger i = active.firstIndex; i < index; i = [active indexGreaterThanIndex:i])
+            space += rooms[i].doubleValue;
+    }
+    return space;
+}
+
 // The sentinel after the last row is the credit's top before its gap.
 - (CGFloat)effectiveTopOfLine:(NSUInteger)index {
     CGFloat top = index == _tops.count ? _stackEnd : _tops[index].doubleValue;
-    NSIndexSet *active = [self activeBackings];
-    if (active.count) {
-        for (NSUInteger i = active.firstIndex; i < index; i = [active indexGreaterThanIndex:i])
-            top += _backingRooms[i].doubleValue;
-    }
-    return top;
+    if (_study && index > (NSUInteger)_study.index) top += _study.bounds.size.height - _studyTrim;
+    return top + backingSpaceBefore(index, [self activeBackings], _backingRooms);
 }
 
 - (CGFloat)heightOfLine:(NSUInteger)index {
@@ -4035,10 +2720,20 @@ static char kTranslationCoverContext;
     return NO;
 }
 
-// Where the sung line rests: anchorTop when set, else kAnchor of the height.
+// The host supplies the default. User positions stay inside its lyrics viewport.
 - (CGFloat)restingAnchor {
+    if (!_plain && _anchor != SGRLyricsAnchorDefault) {
+        CGFloat height = self.bounds.size.height;
+        if (_anchor == SGRLyricsAnchorTop) return height * kEdgeFade;
+        CGFloat center = _anchor == SGRLyricsAnchorCenter ? 0.5 : 1.0 / 3;
+        return MAX(height * kEdgeFade, height * center - _font.lineHeight / 2);
+    }
     return _anchorTop > 0 ? _anchorTop : self.bounds.size.height * kAnchor;
 }
+
+#if SG_CLOVER
+#import "Redesigned/ShaderPort/SGRShaderLines.inc"
+#endif
 
 - (CGFloat)lineAscent {
     return _font.ascender;
@@ -4047,6 +2742,7 @@ static char kTranslationCoverContext;
 - (void)setAnchorTop:(CGFloat)anchorTop {
     if (_anchorTop == anchorTop) return;
     _anchorTop = anchorTop;
+    _placedHeight = 0;
     if (!SGViewForegroundActive(self)) {
         _pendingLayout = YES;
         return;
@@ -4088,13 +2784,25 @@ static char kTranslationCoverContext;
     if (view || _detached || !_tops || index < 0 || index >= (NSInteger)_tops.count) return view;
     // Made where it belongs even inside an animation of the page's (a new height), not flown in from the corner.
     [UIView performWithoutAnimation:^{
-        view = [[SGRKaraokeLineView alloc] initWithLine:self->_lines[index] width:[self lineWidth] style:self->_style under:nil
+        BOOL corrected = !self->_sample && [self corrections][@(index)] != nil;
+        view = [[SGRKaraokeLineView alloc] initWithLine:[self shownLine:(NSUInteger)index] width:[self lineWidth] style:self->_style under:nil
                                                 blurred:self->_maxBlur > 0 && !self->_plain sweepsEstimates:self->_sweepsEstimates];
         __weak SGRKaraokeView *page = self;
-        SGKaraokeLine *line = view.line;
+        __weak SGRKaraokeLineView *weakView = view;
+        SGKaraokeLine *line = view.line, *source = self->_lines[index];
+        if (!self->_sample) {
+            view.sourceTrack = self->_track;
+            view.correctionKey = [self correctionKeys][(NSUInteger)index];
+            view.sourceText = SGKaraokeLineText(source);
+            view.corrected = corrected;
+            if (corrected) SGViewSetRedactsDiagnosticText(view, YES);
+        }
         view.activate = ^BOOL {
             SGRKaraokeView *owner = page;
-            if (!owner || owner->_plain || ![owner->_lines containsObject:line]) return NO;
+            SGRKaraokeLineView *row = weakView;
+            if (!owner || owner->_plain || !timedVerse(line) || owner->_shown[@(index)] != row ||
+                index >= (NSInteger)owner->_lines.count || owner->_lines[index] != source ||
+                ![row.sourceTrack isEqual:owner->_track] || ![row.sourceTrack isEqual:SGKaraokePlayingTrack()]) return NO;
             [owner seekToLine:line];
             return YES;
         };
@@ -4117,8 +2825,14 @@ static char kTranslationCoverContext;
             view.shareCard = ^BOOL {
                 SGRKaraokeView *owner = page;
                 if (!owner || !heldLineText(line).length) return NO;
-                [owner shareCardFrom:line];
+                [owner shareCardFrom:weakView];
                 return YES;
+            };
+            view.editText = ^BOOL {
+                return [page editLine:weakView];
+            };
+            if (self->_style.study) view.studyText = ^BOOL {
+                return [page studyLine:weakView offset:NSNotFound];
             };
         }
         if (self->_plain) [view showPlain];
@@ -4126,7 +2840,7 @@ static char kTranslationCoverContext;
         [view markMeaning:self->_meanings[@(index)]];
         [self->_scroll addSubview:view];
         self->_shown[@(index)] = view;
-        [self placeLine:view at:index animated:NO];
+        [self placeLine:view at:index budget:0];
         if (!self->_plain && [self isSung:index] && !self->_syncingSung) {
             if ([self sungRowInPresentedViewport:view index:index]) {
                 [self->_staleSung removeIndex:(NSUInteger)index];
@@ -4165,6 +2879,10 @@ static char kTranslationCoverContext;
 
 - (void)syncSungRowsAt:(double)now {
     if (_plain) return;
+    if (_study && (_sweepsEstimates || _lines[_study.index].timing == SGKaraokeTimingWords)) {
+        [_study showTime:now];
+        if (_studyTrim) [_shown[@(_study.index)] showStudyRowAt:now];
+    }
     for (NSUInteger i = 0; i < _sungCount; i++) {
         NSInteger index = _sung[i];
         SGRKaraokeLineView *row = _shown[@(index)];
@@ -4205,12 +2923,13 @@ static char kTranslationCoverContext;
 }
 
 - (void)showLinesInSight {
-    CFTimeInterval started = [self lineCreationClock];
-    const CFTimeInterval creationBudgetSeconds = 0.001;
     if (_detached || !_tops.count) return;
     [self syncReenteredSungRows];
-    CGFloat offset = ((CALayer *)_scroll.layer.presentationLayer ?: _scroll.layer).bounds.origin.y;
-    if (_restoringRows) offset = _scroll.contentOffset.y;
+    if (_browsing && !_pinnedVerse && _movingRows) [self updateBrowseTime];
+    BOOL returning = [_scroll.layer animationForKey:kReturnMotion] != nil;
+    CGFloat offset = _scroll.contentOffset.y;
+    if (_rebasedOffset) offset = _rebasedOffset.doubleValue;
+    else if (returning) offset = (_scroll.layer.presentationLayer ?: _scroll.layer).bounds.origin.y;
     if (offset == _sightOffset && _focusTop == _sightFocus && _arrangement == _sightArrangement) return;
     _sightOffset = offset;
     _sightFocus = _focusTop;
@@ -4225,14 +2944,25 @@ static char kTranslationCoverContext;
         CGFloat top = [self topOfLine:index], bottom = top + [self heightOfLine:index];
         // Keep the element VoiceOver is reading even when playback moves it out of sight.
         BOOL focused = focusedElement == _shown[key];
-        if (!focused && ![self isSung:index] && (bottom < from - slack || top > to + slack)) [gone addObject:key];
+        if (returning && bottom >= 0 && top <= height) continue;
+        if (!focused && ![self isSung:index] && ![_movingRows containsObject:_shown[key]] &&
+            (bottom < from - slack || top > to + slack)) [gone addObject:key];
     }
     for (NSNumber *key in gone) {
         [self letGoOfLineView:_shown[key]];
         [_shown removeObjectForKey:key];
     }
+    // A compositor-driven return can cross more rows in one display interval than the creation budget.
+    BOOL immediate = _restoringRows || returning || _rebasedOffset != nil;
+    [self fillLinesFrom:from to:to immediate:immediate];
+    if (returning && (from > 0 || to < height)) [self fillLinesFrom:0 to:height immediate:YES];
+}
+
+- (void)fillLinesFrom:(CGFloat)from to:(CGFloat)to immediate:(BOOL)immediate {
+    CFTimeInterval started = [self lineCreationClock];
+    const CFTimeInterval creationBudgetSeconds = 0.001;
     NSInteger count = (NSInteger)_tops.count;
-    CGFloat middle = offset + height / 2;
+    CGFloat middle = (from + to) / 2;
     NSInteger lo = 0, hi = count;
     while (lo < hi) {
         NSInteger mid = lo + (hi - lo) / 2;
@@ -4252,18 +2982,19 @@ static char kTranslationCoverContext;
         if (left < 0 && right >= count) break;
         NSInteger index = middle - l <= r - middle ? left-- : right++;
         if (_shown[@(index)]) continue;
-        if (!_restoringRows && (made == kLinesPerFrame || (made && [self lineCreationClock] - started >= creationBudgetSeconds))) {
+        if (!immediate && (made == kLinesPerFrame || (made && [self lineCreationClock] - started >= creationBudgetSeconds))) {
             _sightOffset = -CGFLOAT_MAX;
             break;
         }
         [self viewForLine:index];
         made++;
     }
+    if (_browsing && made) [self updateBrowseTime];
 }
 
 // One line's place in the stack: the anchor sits on the edge its text is aligned to, so it scales
 // toward its own text, and it dims and blurs with its distance from what is sung.
-- (void)placeLine:(SGRKaraokeLineView *)view at:(NSInteger)index animated:(BOOL)animated {
+- (void)placeLine:(SGRKaraokeLineView *)view at:(NSInteger)index budget:(NSTimeInterval)budget {
     CGFloat height = self.bounds.size.height;
     NSInteger distance = [self distanceOf:index], below = index - _focus;
     CGFloat left = view.right ? _builtWidth - _margin - view.bounds.size.width : _margin;
@@ -4282,34 +3013,149 @@ static char kTranslationCoverContext;
         if (room) [view setBackingRevealed:revealed room:room];
         view.center = center;
         view.transform = transform;
+        view.alpha = self->_browsing || distance <= self->_contextRadius ? 1 : 0.16;
     };
-    if (!animated || !near) {
+    NSTimeInterval delay = below > 0 ? MIN(kCascadeMaxSeconds, below * kCascadeStepSeconds) : 0;
+    placeInCascade(near ? budget : 0, delay, place);
+}
+
+static void placeInCascade(NSTimeInterval budget, NSTimeInterval delay, void (^place)(void)) {
+    if (!budget) {
         place();
         return;
     }
-    NSTimeInterval delay = below > 0 ? MIN(0.3, below * 0.04) : 0;
-    [UIView animateWithDuration:0.7 delay:delay usingSpringWithDamping:0.86 initialSpringVelocity:0
+    // Compress the whole wave together so the last row settles before the next lead.
+    double scale = MIN(1, budget / (kPlacementSeconds + kCascadeMaxSeconds));
+    [UIView animateWithDuration:kPlacementSeconds * scale delay:delay * scale usingSpringWithDamping:0.86 initialSpringVelocity:0
                         options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
                      animations:place completion:nil];
+}
+
+static void shortenCascade(CALayer *layer, CFTimeInterval time, NSTimeInterval budget) {
+    for (NSString *key in layer.animationKeys) {
+        CASpringAnimation *spring = (id)[layer animationForKey:key];
+        if (![spring isKindOfClass:CASpringAnimation.class] ||
+            !([spring.keyPath isEqual:@"position"] || [spring.keyPath isEqual:@"transform"] ||
+              [spring.keyPath isEqual:@"bounds"])) continue;
+        CFTimeInterval begin = spring.beginTime ?: time;
+        double remaining = begin - time + (spring.duration - spring.timeOffset) / spring.speed;
+        if (remaining <= budget) continue;
+        // Scale about the current instant: preserve the spring's phase, including a pending delay.
+        CASpringAnimation *faster = [spring copy];
+        faster.speed *= remaining / budget;
+        faster.beginTime = time + (begin - time) * budget / remaining;
+        [layer addAnimation:faster forKey:key];
+    }
+}
+
+- (void)updateFocusTop {
+    if (!_tops.count) return;
+    NSUInteger focus = (NSUInteger)MAX(_focus, 0);
+    _focusTop = [self effectiveTopOfLine:focus];
+    if (!_plain && _openBreak < 0 && focus < _tops.count)
+        _focusTop += _style.lyricBaselines[focus].doubleValue - _font.ascender;
+}
+
+- (void)expandStudyLine {
+    if (!_studyTrim) return;
+    [_shown[@(_study.index)] restoreStudyRows:_studyTrim];
+    _studyTrim = 0;
+}
+
+- (void)removeStudy {
+    [self expandStudyLine];
+    [_study removeFromSuperview];
+    _study = nil;
+}
+
+- (void)placeStudy {
+    if (!_study && !_plain && _sungCount && _focus >= 0 && !_detached && SGFlag(SGRKeyLyricsStudy, NO)) {
+        SGKaraokeLine *line = [self shownLine:_focus];
+        _study = [[SGRWordStudy alloc] initWithLine:line index:_focus style:_style width:_builtWidth - 2 * _margin
+                                               size:_fontSize preview:_sample != nil];
+        if (!_study) return;
+        __weak typeof(self) weak = self;
+        __weak SGRWordStudy *strip = _study;
+        if ([self corrections][@(_focus)]) SGViewSetRedactsDiagnosticText(_study, YES);
+        else [_study loadWithResize:^{
+            SGRKaraokeView *page = weak;
+            if (!strip.superview || page == nil || page->_study != strip) return;
+            page->_arrangement++;
+            [page placeLinesWithBudget:0];
+        }];
+        [_scroll addSubview:_study];
+    }
+    if (_study) {
+        NSInteger index = _study.index;
+        CGFloat height = self.bounds.size.height;
+        CGFloat bottom = height * [_fade.locations[2] doubleValue];
+        if (cornerControlShown(_sing)) bottom = MIN(bottom, CGRectGetMinY(_sing.frame));
+        if (cornerControlShown(_extrasBox)) bottom = MIN(bottom, CGRectGetMinY(_extrasBox.frame));
+        if (_status.showsNote) bottom = MIN(bottom, CGRectGetMinY(_statusBox.frame));
+        [self expandStudyLine];
+        CGFloat top = height * kEdgeFade, viewport = bottom - top;
+        CGFloat lineHeight = [self heightOfLine:index];
+        CGFloat measured = [_study fitBelowLine:lineHeight viewport:viewport compact:NO];
+        if (!_browsing && lineHeight + measured > viewport) {
+            SGRKaraokeLineView *row = [self viewForLine:index];
+            CGFloat compact = row.studyRowHeight;
+            if (compact && compact < lineHeight && (_sweepsEstimates || row.line.timing == SGKaraokeTimingWords)) {
+                CGFloat room = _backingRooms[index].doubleValue;
+                if (room) [row setBackingRevealed:[[self activeBackings] containsIndex:index] room:room];
+                _studyTrim = lineHeight - compact;
+                lineHeight = compact;
+                [row showStudyRowAt:_clock];
+            }
+            if (lineHeight < viewport) [_study fitBelowLine:lineHeight viewport:viewport compact:YES];
+        }
+        CGRect frame = _study.bounds;
+        frame.origin = CGPointMake(_margin, [self topOfLine:index] + lineHeight);
+        if (!_browsing) {
+            CGFloat shift = MAX(0, CGRectGetMaxY(frame) - bottom);
+            if (_studyTrim) shift = MIN(frame.origin.y - lineHeight - top, shift);
+            _focusTop += shift;
+            frame.origin.y -= shift;
+        }
+        _study.frame = frame;
+    }
 }
 
 // The sung line rests at the anchor and the rest stack around it; lines below it follow a beat
 // later, the further down the later, as Apple Music's do. A line sung over it stays where it is
 // below, lit; the stack moves on to it once the line at the anchor is sung out.
-- (void)placeLinesAnimated:(BOOL)animated {
+- (void)placeLinesWithBudget:(NSTimeInterval)budget {
     [self stir];
     if (!_tops.count) return;
+    if (_style.study) {
+        if (_study && (!_sungCount || _study.index != _focus)) [self removeStudy];
+        if (!_browsing) [self updateFocusTop];
+        [self placeStudy];
+        budget = 0;
+        if (_browsing) {
+            for (NSNumber *key in _shown) [self placeLine:_shown[key] at:key.integerValue budget:0];
+        }
+    }
     if (_browsing) {
-        [self placeCreditAnimated:NO];
+        [self placeCreditWithBudget:0];
         [self updateScrollExtent];
         [self syncReenteredSungRows];
         return;
     }
-    _focusTop = [self effectiveTopOfLine:(NSUInteger)MAX(_focus, 0)];
+    if (!_style.study) [self updateFocusTop];
+    if (budget && SGRReduceMotion()) budget = 0;
+    BOOL returning = budget && [_scroll.layer animationForKey:kReturnMotion];
     [self showLinesInSight];
-    for (NSNumber *key in _shown) [self placeLine:_shown[key] at:key.integerValue animated:animated];
-    [self placeBreak];
-    [self placeCreditAnimated:animated];
+    void (^place)(void) = ^{
+        for (NSNumber *key in self->_shown)
+            [self placeLine:self->_shown[key] at:key.integerValue budget:returning ? 0 : budget];
+        [self placeBreak];
+        [self placeCreditWithBudget:returning ? 0 : budget];
+    };
+    if (returning) {
+        // Playback can advance while bounds are springing. Ease only that layout delta, in phase across rows.
+        [UIView animateWithDuration:MIN(kReturnAdjustmentSeconds, budget) delay:0 options:UIViewAnimationOptionBeginFromCurrentState |
+            UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut animations:place completion:nil];
+    } else place();
     [self updateScrollExtent];
 }
 
@@ -4323,12 +3169,18 @@ static char kTranslationCoverContext;
     // The third mask stop is the last fully opaque point, before the fade and bottom controls.
     CGFloat visibleBottom = height * [_fade.locations[2] doubleValue];
     CGFloat lastTop = [self effectiveTopOfLine:_tops.count - 1] + (openBreak >= 0 ? [self breakRoom] : 0);
-    _scroll.contentInset = UIEdgeInsetsMake(_focusTop, 0, MAX(MAX(0, lastTop - _focusTop), bottom - visibleBottom), 0);
+    CGFloat topInset = _focusTop, bottomInset = MAX(MAX(0, lastTop - _focusTop), bottom - visibleBottom);
+    if (_pinnedVerse) {
+        // Shrinking an edge verse must not let UIKit clamp away the baseline we just restored.
+        topInset = MAX(topInset, -_pinnedOffset);
+        bottomInset = MAX(bottomInset, _pinnedOffset + _scroll.bounds.size.height - _scroll.contentSize.height);
+    }
+    _scroll.contentInset = UIEdgeInsetsMake(topInset, 0, bottomInset, 0);
 }
 
 // The credit, under the last line as Spotify's and Apple Music's are: it moves with the stack, so it is seen at the
 // song's end or scrolled to, rather than over every line.
-- (void)placeCreditAnimated:(BOOL)animated {
+- (void)placeCreditWithBudget:(NSTimeInterval)budget {
     if (!_tops.count || !_credit.text.length) return;
     CGFloat anchor = _browsing ? _browseAnchor : [self restingAnchor];
     NSInteger openBreak = _browsing ? _browseBreak : _openBreak;
@@ -4337,13 +3189,7 @@ static char kTranslationCoverContext;
     CGFloat top = anchor + [self effectiveTopOfLine:_tops.count] - _focusTop + (openBreak >= 0 ? [self breakRoom] : 0) + kCreditGap;
     CGRect frame = CGRectMake(_margin, top, MIN(ceil(size.width), width), ceil(size.height));
     if (CGRectEqualToRect(_credit.frame, frame)) return;
-    if (!animated || _credit.hidden) {
-        _credit.frame = frame;
-        return;
-    }
-    [UIView animateWithDuration:0.7 delay:0.3 usingSpringWithDamping:0.86 initialSpringVelocity:0
-                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-                     animations:^{ self->_credit.frame = frame; } completion:nil];
+    placeInCascade(_credit.hidden ? 0 : budget, kCascadeMaxSeconds, ^{ self->_credit.frame = frame; });
 }
 
 // What a break is called: before the first line the intro; before a last line with no words, which some
@@ -4367,7 +3213,7 @@ static NSString *breakName(NSInteger line, NSArray<SGKaraokeLine *> *lines) {
         _dotsLine = -1;
     }
     if (_dotsLine != _openBreak) {
-        _dots.rightToLeft = readsRightToLeft(SGKaraokeLineText(_lines[(NSUInteger)_openBreak]));
+        _dots.rightToLeft = SGRKaraokeReadsRightToLeft(SGKaraokeLineText(_lines[(NSUInteger)_openBreak]));
         _dots.label = SGFlag(SGRKeyLyricsBreakLabels, NO) ? breakName(_openBreak, _lines) : nil;
         [_dots playFrom:_breaks[_openBreak].start to:_breaks[_openBreak].end];
         _dotsLine = _openBreak;
@@ -4388,13 +3234,17 @@ static NSString *breakName(NSInteger line, NSArray<SGKaraokeLine *> *lines) {
     if (text == _credit.text || [text isEqualToString:_credit.text]) return;
     _credit.text = text;
     _credit.hidden = !_showing || !text.length;
-    [self placeCreditAnimated:NO];
+    [self placeCreditWithBudget:0];
     [self updateScrollExtent];
 }
 
 - (NSArray *)accessibilityElements {
     NSMutableArray *elements = [NSMutableArray array];
-    for (NSNumber *key in [[_shown allKeys] sortedArrayUsingSelector:@selector(compare:)]) [elements addObject:_shown[key]];
+    if (!_empty.hidden) [elements addObject:_empty];
+    for (NSNumber *key in [[_shown allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
+        [elements addObject:_shown[key]];
+        if (_study && key.integerValue == _study.index) [elements addObject:_study];
+    }
     if (_extrasBox && !_extrasBox.hidden) [elements addObject:_extrasBox];
     if (_status.showsNote && _statusBox.alpha > 0) [elements addObject:_status];
     if (!_credit.hidden) [elements addObject:_credit];
@@ -4404,8 +3254,17 @@ static NSString *breakName(NSInteger line, NSArray<SGKaraokeLine *> *lines) {
 
 - (void)syncSiblings {
     if (_sample) return;
-    for (UIView *sibling in self.superview.subviews) {
-        if (sibling != self && _showing) sibling.alpha = 0;
+    UIView *host = _showing && self.window ? self.superview : nil;
+    for (UIView *sibling in _siblingAlphas.keyEnumerator.allObjects) {
+        if (host && sibling.superview == host) continue;
+        sibling.alpha = [_siblingAlphas objectForKey:sibling].doubleValue;
+        [_siblingAlphas removeObjectForKey:sibling];
+    }
+    for (UIView *sibling in host.subviews) {
+        if (sibling == self) continue;
+        if (!_siblingAlphas) _siblingAlphas = [NSMapTable weakToStrongObjectsMapTable];
+        if (![_siblingAlphas objectForKey:sibling]) [_siblingAlphas setObject:@(sibling.alpha) forKey:sibling];
+        sibling.alpha = 0;
     }
 }
 
@@ -4416,9 +3275,7 @@ static NSString *breakName(NSInteger line, NSArray<SGKaraokeLine *> *lines) {
     if (showing) [self queueAutomaticTranslation];
     if (showing && !_browsing) _scroll.contentOffset = CGPointZero;
     _credit.hidden = !showing || !_credit.text.length;
-    if (!_sample) for (UIView *sibling in self.superview.subviews) {
-        if (sibling != self) sibling.alpha = showing ? 0 : 1;
-    }
+    [self syncSiblings];
 }
 
 static SPTPlayerState *lyricsPlayerState(void) {
@@ -4433,30 +3290,40 @@ static SPTPlayerState *lyricsPlayerState(void) {
 // corrections. A seek or a new track is too far off to ease and is taken at once.
 - (double)clockMs {
     NSInteger raw = [self positionMs];
-    CFTimeInterval shown = [self frameTime];
+    CFTimeInterval shown = [self frameTime], read = _displayTarget ? CACurrentMediaTime() : shown;
+    SPTPlayerState *state = _sample ? nil : lyricsPlayerState();
+    double rate = _sample ? 1 : (state.isPlaying && !state.isPaused ? state.playbackSpeed : 0);
     if (_seekAt) {
-        // A paused player never moves, so the hold ends by the position or the time, not by motion.
-        BOOL reported = raw >= 0 && labs(raw - _seekTo) <= kSeekNearMs;
-        if (!reported && CACurrentMediaTime() - _seekAt < kSeekWait) {
+        // Adjacent fast lines can be closer than the reporting tolerance even before a seek lands.
+        BOOL reported = raw == _seekTo || (raw > _seekTo && raw - _seekTo <= kSeekNearMs &&
+                                           (_reported < _seekTo || raw < _reported));
+        if (!reported && read - _seekAt < kSeekWait) {
             _clock = _seekTo;
             _reported = raw;
             _clockTime = shown;
+            _clockRate = 0;
             return _clock;
         }
         _seekAt = 0;
+        _clockTime = 0;
     }
-    BOOL paused = _backingRooms != nil && !_sample && lyricsPlayerState().isPaused;
-    BOOL running = !paused && raw != _reported;
-    if (running) {
+    if (rate > 0 && (!_clockTime || raw != _reported)) {
         _stillSince = 0;
-    }
-    else if (!_stillSince || raw != _reported) _stillSince = shown;
-    double reported = raw + (running ? (shown - CACurrentMediaTime()) * 1000 : 0);
-    double predicted = _clock + (running ? (shown - _clockTime) * 1000 : 0);
+    } else if (!_stillSince || raw != _reported) _stillSince = shown;
+    if (raw < 0 || rate <= 0 || (_stillSince && shown - _stillSince >= kStillFor)) rate = 0;
+    double reported = raw + (shown - read) * 1000 * rate;
+    CFTimeInterval elapsed = shown - _clockTime;
+    double predicted = _clock + elapsed * 1000 * rate;
     double error = reported - predicted;
-    // Easing toward a stationary scrub exactly on a cue could leave it just short of the boundary forever.
-    _clock = paused || raw < 0 || fabs(error) > kClockSnapMs || (_backingRooms && !running) ? reported : predicted + error * kClockPull;
+    if (!_clockTime || !rate || _clockRate != rate || fabs(error) > kClockSnapMs) {
+        _clock = reported;
+    } else {
+        // A layout read between callbacks can precede the last display target.
+        if (elapsed <= 0) return _clock;
+        _clock = predicted - error * expm1(-elapsed / kClockEaseSeconds);
+    }
     _reported = raw;
+    _clockRate = rate;
     _clockTime = shown;
     return _clock;
 }
@@ -4514,18 +3381,19 @@ static SPTPlayerState *lyricsPlayerState(void) {
         [self leaveTranslationPage];
         _seekAt = 0;
         _seekTo = 0;
+        _clockTime = 0;
         _stillSince = 0;   // the last song's pause says nothing of this one's
         [self stir];   // a new song is drawn at full rate, paused or not
         [self dropLines];
     }
-    NSArray<SGKaraokeLine *> *kept = _lines && track ? [self linesFor:track] : nil;
-    if (kept && kept != _lines && kept != _reconciled) {
-        if (samePresentedLines(_lines, kept)) {
+    NSArray<SGKaraokeLine *> *kept = track ? [self linesFor:track] : nil;
+    if (kept && !kept.count && _lines) [self dropLines];
+    if (_lines && kept && kept != _lines && kept != _reconciled) {
+        if (SGRKaraokeSamePresentedLines(_lines, kept)) {
             // Pending analysis, prepared extras and row actions belong to this snapshot's object identities.
             _reconciled = kept;
             [self creditTo:SGLyricsCreditFor(track)];
-        } else if (kept.count == _lines.count && SGKaraokeLinesTiming(kept) == SGKaraokeLinesTiming(_lines)
-            && translationsDiffer(_lines, kept)) {
+        } else if (SGRKaraokeSameSourceLines(_lines, kept) && SGRKaraokeTranslationsDiffer(_lines, kept)) {
             // The keeper replaces provider translations on a target change. Adopt removals and
             // replacements through the same in-place restyle as the first community reply.
             SGLog(@"karaoke: translations of %@ changed", track);
@@ -4549,15 +3417,14 @@ static SPTPlayerState *lyricsPlayerState(void) {
             [self dropMeasuredLines];
         }
     }
-    if (!_lines && track && (_lines = [self linesFor:track])) {
+    if (!_lines && kept.count) {
+        _lines = kept;
         SGLog(@"karaoke: showing %lu lines of %@", (unsigned long)_lines.count, track);
         [self timeLines];
         [self setNeedsLayout];
     }
-    BOOL failed = !_sample && !_lines.count && SGLyricsLoadFailed(track);
-    _loadFailure.hidden = !failed;
-    _loadFailure.enabled = failed && !SGKaraokeLooking(track);
-    [self setShowing:_tops != nil || failed];
+    if (!_lines || !_empty.hidden) [self updateRecoveryFor:track kept:kept];
+    [self setShowing:_tops != nil || !_empty.hidden];
     // Keep screen on: held while lines are shown and the song moves, let go a few seconds into a pause.
     if (_plain && _lines.count) [self plainAwake];
     else if (!_sample && !_tops.count) {
@@ -4588,7 +3455,7 @@ static SPTPlayerState *lyricsPlayerState(void) {
     [self syncSungRowsAt:now];
     _syncingSung = NO;
     CFTimeInterval frame = [self frameTime];
-    if (_dots.superview) [_dots showTime:now running:!_stillSince || frame - _stillSince < kStillFor at:frame];
+    if (_dots.superview) [_dots showTime:now running:_clockRate == 1 at:frame];
     if (!_link || _link.paused || frame - _stirredAt <= kCalmAfter || _sightOffset != _scroll.contentOffset.y) return;
     if (_stillSince) {
         if (frame - _stillSince > kCalmAfter) _link.paused = YES;
@@ -4607,12 +3474,12 @@ static SPTPlayerState *lyricsPlayerState(void) {
         next = MIN(next, [row nextMotionAt:now]);
         if (next <= now) return;
     }
-    // clockMs predicts at 1x, as does the CA timeline for the dots. At another speed keep
-    // their per-frame corrections rather than projecting that clock across a sleep.
+    // Only the 1x break runs autonomously on the layer clock.
+    if (_clockRate <= 0 || (_openBreak >= 0 && _clockRate != 1)) return;
     // Sing can acquire lead while on, and retain it after switch-off. An output flush can
     // then advance this same state without a report; no wall-clock deadline is safe.
-    if (!_sample && (SGPlayerState().playbackSpeed != 1 || SGSingOn() || SGSingHeldLead() > 0)) return;
-    if (fabs(now - (_reported + (frame - CACurrentMediaTime()) * 1000)) > 2) return;
+    if (!_sample && (SGSingOn() || SGSingHeldLead() > 0)) return;
+    if (fabs(now - (_reported + (frame - CACurrentMediaTime()) * 1000 * _clockRate)) > 2) return;
     next = MIN(next, _boundaries[_cursor + 1].ms);
     if (_backingRooms) next = MIN(next, _backingUntil);
     SGRKaraokeBreak b = _breaks[_boundaries[_cursor].last + 1];
@@ -4621,7 +3488,7 @@ static SPTPlayerState *lyricsPlayerState(void) {
     if (b.end > b.start && collapse > now) next = MIN(next, collapse);
     // Resume in time to receive the display callback targeting the boundary, not one frame later.
     double lead = _link.targetTimestamp - _link.timestamp;
-    double wait = frame - CACurrentMediaTime() + (next - now) / 1000.0 - lead;
+    double wait = frame - CACurrentMediaTime() + (next - now) / (1000 * _clockRate) - lead;
     if (wait <= lead) return;
     _link.paused = YES;
     if (!isfinite(next)) return;   // last line: reports and UI events still wake the page
@@ -4632,17 +3499,86 @@ static SPTPlayerState *lyricsPlayerState(void) {
     [NSRunLoop.mainRunLoop addTimer:_boundaryWake forMode:NSRunLoopCommonModes];
 }
 
-// The keeper retires stale requests; retry never creates a separate UI-only lookup.
+- (UIButton *)recoveryButton:(NSString *)title symbol:(NSString *)symbol action:(SEL)action {
+    UIButtonConfiguration *config = [UIButtonConfiguration grayButtonConfiguration];
+    config.title = title;
+    config.image = [UIImage systemImageNamed:symbol];
+    config.imagePadding = 6;
+    config.baseForegroundColor = UIColor.whiteColor;
+    UIButton *button = [UIButton buttonWithConfiguration:config primaryAction:nil];
+    [button.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+    [button addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    return button;
+}
+
+- (void)updateRecoveryFor:(NSString *)track kept:(NSArray *)kept {
+    BOOL eligible = !_sample && !_nativeLyricsFallback && track.length && !_lines.count;
+    BOOL loading = eligible && SGKaraokeLooking(track);
+    BOOL failed = eligible && !loading && SGLyricsLoadFailed(track);
+    BOOL show = eligible && (loading || failed || kept || [SGRLyricsSourcesControlClass() missing:track]);
+    NSString *message = !show || failed ? nil : loading ? SGL(@"settings.locallyrics.viewer.loading", @"Loading lyrics…")
+                                                       : SGL(@"settings.lyricstools.search.empty", @"No lyrics found");
+    if (_empty.hidden == !show && (_emptyMessage.text == message || [_emptyMessage.text isEqual:message])) return;
+    _empty.hidden = !show;
+    _emptyMessage.text = message;
+    _emptyMessage.hidden = !message;
+    _loadFailure.hidden = !show || loading;
+    [_loadFailure setTitle:failed || !show ? SGL(@"settings.lyrics.load_failed", @"Couldn't load lyrics · Retry") :
+        SGL(@"settings.lyrics.retry", @"Retry") forState:UIControlStateNormal];
+    _empty.contentOffset = CGPointZero;
+    [self setNeedsLayout];
+}
+
+- (void)showTools {
+    if ([_track isEqual:SGKaraokePlayingTrack()]) SGRShowLyricsSync(_track);
+}
+
+- (void)importLyrics {
+    if ([_track isEqual:SGKaraokePlayingTrack()]) [SGRLyricsSourcesControlClass() importForTrack:_track];
+}
+
 - (void)retryLyrics {
-    SGLyricsRetry(_track);
+    if (![_track isEqual:SGKaraokePlayingTrack()] || SGKaraokeLooking(_track)) return;
+    NSArray *kept = SGKaraokeLinesForTrack(_track);
+    if (kept && !kept.count) SGLyricsReload(_track);
+    else SGLyricsRetry(_track);
     [self tick];
+}
+
+// Overlapping voices can start and finish without moving the anchor.
+- (double)nextFocusAfter:(double)now {
+    if (_openBreak >= 0) return _breaks[_openBreak].end - kBreakCollapse * 1000;
+    for (NSUInteger i = _cursor; i < _boundaryCount; ++i) {
+        SGRVoiceBoundary *at = &_boundaries[i];
+        if (i != _cursor && leadingVoice(at) != _focus) return at->ms;
+        SGRKaraokeBreak pause = _breaks[at->last + 1];
+        if (pause.end > pause.start && pause.start > now && pause.start <= _boundaries[i + 1].ms)
+            return pause.start;
+    }
+    return _sample ? _sampleLength : INFINITY;
+}
+
+- (NSTimeInterval)placementBudgetAt:(double)now {
+    return _clockRate > 0 ? ([self nextFocusAfter:now] - now) / (1000 * _clockRate) : INFINITY;
 }
 
 // What is sung at `now` lit and the stack arranged around it; a jump of more than a couple of lines is
 // placed at once, unless it is a tapped line gliding over.
 - (void)arrangeAt:(double)now glide:(BOOL)glide {
     NSInteger sung[kMostSung], focus, openBreak;
+    NSUInteger previous = _cursor;
     NSUInteger count = [self sungAt:now into:sung focus:&focus openBreak:&openBreak];
+    BOOL tap = glide && !_sample;
+    if (tap || focus != _focus || openBreak != _openBreak) _tapGlide = tap;
+    else if (!_tapGlide && _clockRate > _cascadeRate && !_browsing && !SGRReduceMotion()) {
+        NSTimeInterval budget = [self placementBudgetAt:now];
+        if (budget < kPlacementSeconds + kCascadeMaxSeconds) {
+            CFTimeInterval time = [_scroll.layer convertTime:CACurrentMediaTime() fromLayer:nil];
+            for (SGRKaraokeLineView *row in _shown.allValues) shortenCascade(row.layer, time, budget);
+            shortenCascade(_credit.layer, time, budget);
+        }
+    }
+    _cascadeRate = _clockRate;
     NSIndexSet *revealed = [self revealedBackingsAt:now];
     BOOL backingChanged = revealed != _revealedBackings && ![revealed isEqualToIndexSet:_revealedBackings];
     _revealedBackings = revealed;
@@ -4659,14 +3595,17 @@ static SPTPlayerState *lyricsPlayerState(void) {
         for (NSUInteger j = 0; j < count; j++) {
             if (![self isSung:sung[j]]) [self viewForLine:sung[j]].active = YES;
         }
-        BOOL jump = labs(focus - _focus) > 2;   // a seek, not the song moving on
+        BOOL jump = labs(focus - _focus) > 2 && _cursor != previous + 1;
         memcpy(_sung, sung, count * sizeof(NSInteger));
         _sungCount = count;
         _focus = focus;
         _openBreak = openBreak;
         _arrangement++;
         if (openBreak < 0) [_dots removeFromSuperview];
-        [self placeLinesAnimated:glide || !jump];
+        NSTimeInterval budget = INFINITY;
+        if (jump && !glide) budget = 0;
+        else if (!tap) budget = [self placementBudgetAt:now];
+        [self placeLinesWithBudget:budget];
     } else {
         [self showLinesInSight];   // the page may be scrolling by hand, or springing back
     }
@@ -4697,7 +3636,7 @@ static SPTPlayerState *lyricsPlayerState(void) {
         return 0;
     }
     memcpy(sung, at->sung, at->count * sizeof(*sung));
-    *focus = at->count ? sung[0] : at->last;
+    *focus = leadingVoice(at);
     return at->count;
 }
 

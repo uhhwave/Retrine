@@ -14,11 +14,7 @@
 // repaint hook while sgr_albumRoot is this page, and by the list's own pass below, which paints itself
 // rather than through a layer the repaint hook would hear about.
 //
-// The color is the cover's main color, as the playlist's and the artist's are. Read off the bottom edge
-// it was a scanned cover's pale border, which turned the field gray where the cover is blue (device,
-// 2026-09-18); for a while Spotify's own color, read off the wash it paints behind the header, won over
-// it for that reason. That color is now only what shows until the cover has been read (AlbumHeader.x
-// hands it over as it conceals the wash), and before either the field is the neutral one.
+// A full-screen cover joins the field at its foot. Cards keep the whole-cover colour.
 //
 // The page is the album's by its identifier, which is how Native/Album/Album.x has told it apart since it
 // shipped: the artist page is TemplateKit's TemplateView instead. A podcast's episode page is built from
@@ -103,6 +99,7 @@ UIColor *SGRAlbumResolvedColor(UIView *view) {
 
 void SGRAlbumSetArtwork(UIView *view, UIImage *image) {
     SGRArtworkField *field = SGRPageFieldOn(view, &kFieldKey);
+    field.mainColor = !SGRPageFullCover(SGRKeyAlbumFullCover);
     if (image) [field setArtwork:image identity:nil animated:YES];
     else [field clearArtwork];
 }
@@ -115,8 +112,8 @@ void SGRAlbumSetCoverColor(UIView *view, UIColor *color) {
     SGRPageFieldOn(view, &kFieldKey).overrideColor = color;
 }
 
-void SGRAlbumHoldPage(UIView *page) {
-    [SGRPageFieldOn(page, &kFieldKey) holdPage:page];
+SGRArtworkField *SGRAlbumField(UIView *view) {
+    return SGRPageFieldOn(view, &kFieldKey);
 }
 
 %hook _TtC28CreativeWorkPlatform_PageKit24CreativeWorkTemplateView

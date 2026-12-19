@@ -1,6 +1,8 @@
 #!/bin/sh
 # Verify OfflineCompanion dyld discovery caching, identity/pinning, loader-lock safety, and ABI contracts.
 set -eu
+SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
+export SDKROOT
 cd "$(dirname "$0")"
 SRC=$(cd ../../tweak/Sources && pwd)
 COMPANION_SRC=${OFFLINE_COMPANION_SOURCE:-"$SRC/Shared/AdBlock/OfflineCompanion.m"}

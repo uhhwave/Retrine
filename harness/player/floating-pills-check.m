@@ -43,6 +43,7 @@ static BOOL sg_pageOpen = NO;
 static __weak UIView *sg_overlayFadedView;
 static BOOL sg_twoColumns = NO;
 static BOOL sg_hideVideoSwitch = NO;
+static BOOL hideDislike, hideChat;
 static BOOL sg_menuAvailable = YES;
 static __weak UIView *sg_emptyStripHost;
 static __weak UIView *sg_showingCover;
@@ -55,6 +56,10 @@ static int checked, failed;
 
 extern UIViewController *fp_lyricsInfo(void);
 extern UIViewController *fp_lyricsFloating(void);
+static BOOL fp_removingUnit, fp_placedLyricsDuringRemoval;
+void fp_lyricsReplace(void) {
+    if (fp_removingUnit) fp_placedLyricsDuringRemoval = YES;
+}
 
 static BOOL harnessLyricLineEnv(void) {
     const char *v = getenv("HARNESS_LYRIC_LINE");
@@ -72,6 +77,8 @@ BOOL SGFlag(NSString *key, BOOL fallback) {
 }
 NSInteger SGInt(NSString *key, NSInteger fallback) { return fallback; }
 BOOL SGHidden(NSString *key) {
+    if ([key isEqual:SGRKeyPlayerHideDislike]) return hideDislike;
+    if ([key isEqual:SGRKeyPlayerHideAIChat]) return hideChat;
     if ([key isEqualToString:SGRKeyPlayerLyricLine]) return harnessLyricLineEnv();
     return NO;
 }
@@ -298,12 +305,24 @@ static void pumpRunLoop(NSTimeInterval seconds) {
     }
 }
 
+@interface FPTitleRow : UIStackView
+@property (nonatomic) BOOL removingVideoStack;
+@property (nonatomic) BOOL laidOutDuringRemoval;
+@end
+
+@implementation FPTitleRow
+- (void)layoutIfNeeded {
+    if (self.removingVideoStack) self.laidOutDuringRemoval = YES;
+    [super layoutIfNeeded];
+}
+@end
+
 static _TtC20NowPlaying_ModesImpl23InformationElementsUnit *makeInfoUnit(
     NSString *titleText, UIStackView **rowOut, UIView **elementOut, UIButton **moreOut) {
     _TtC20NowPlaying_ModesImpl23InformationElementsUnit *info = [_TtC20NowPlaying_ModesImpl23InformationElementsUnit new];
     info.view = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 393, 64)];
 
-    UIStackView *row = [[UIStackView alloc] initWithFrame:CGRectMake(32, 8, 329, 48)];
+    UIStackView *row = [[FPTitleRow alloc] initWithFrame:CGRectMake(32, 8, 329, 48)];
     row.spacing = 12;
     UIView *element = [UIView new];
     [element setContentHuggingPriority:UILayoutPriorityDefaultLow - 1 forAxis:UILayoutConstraintAxisHorizontal];
@@ -364,6 +383,7 @@ static void runChecks(void) {
     UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 393, 852)];
     window.rootViewController = [UIViewController new];
     window.traitOverrides.userInterfaceIdiom = UIUserInterfaceIdiomPhone;
+    window.traitOverrides.displayScale = 3;
     window.hidden = NO;
 
     _TtC19NowPlaying_ViewImpl24NowPlayingViewController *npv = [_TtC19NowPlaying_ViewImpl24NowPlayingViewController new];
@@ -460,6 +480,33 @@ static void runChecks(void) {
     check([[videoBtn valueForKey:@"symbolName"] isEqualToString:@"play.rectangle"],
           [NSString stringWithFormat:@"no video surface -> play.rectangle (got %@)", [videoBtn valueForKey:@"symbolName"]]);
     check(sg_emptyStripHost == npv.view, @"nothing else paints in FloatingElementsUnit -> cover fills strip");
+
+    UIButton *chat = [[UIButton alloc] initWithFrame:CGRectMake(160, 2, 32, 32)];
+    chat.accessibilityIdentifier = @"npv_agent_button";
+    UIButton *dislike = [[UIButton alloc] initWithFrame:CGRectMake(200, 2, 32, 32)];
+    dislike.accessibilityIdentifier = @"feedback_headunit_right_ban_button_accessibility_identifier";
+    [floating.view addSubview:chat];
+    [info.view addSubview:dislike];
+    [floating viewDidLayoutSubviews];
+    check(isRestoredFromMask(chat) && isRestoredFromMask(dislike), @"both context actions initially available");
+    void (^applyContext)(void) = ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerContextChangedNotification object:nil];
+    };
+    hideDislike = YES;
+    applyContext();
+    check(isSuppressedByMask(dislike) && isRestoredFromMask(chat), @"hiding Dislike leaves Chat active");
+    hideDislike = NO;
+    hideChat = YES;
+    applyContext();
+    check(isRestoredFromMask(dislike) && isSuppressedByMask(chat) && sg_emptyStripHost == npv.view,
+          @"hiding Chat returns Dislike and reclaims the floating area");
+    chat.accessibilityIdentifier = @"Components.UI.CloseChatButton";
+    [floating viewDidLayoutSubviews];
+    check(isRestoredFromMask(chat) && more.userInteractionEnabled, @"reused control and menu stay available");
+    hideChat = NO;
+    [chat removeFromSuperview];
+    [dislike removeFromSuperview];
+    applyContext();
 
     // Star OFF: addSlot alpha=0 holds more at trailing edge (PlayerMenu.m puts more at addSlot.frame after title layout).
     sg_starAdd = NO;
@@ -667,6 +714,29 @@ static void runChecks(void) {
         [floating viewDidLayoutSubviews];
         check(sg_reservedSide == 0 && sg_emptyStripHost == npv.view,
               @"removing preview releases reservation and hands empty strip back to SGRPlayerEmptyStripIn");
+
+        // Issue #179: opening lyrics without a preview must keep SGRPlayerEmptyStripIn(host)
+        // active so closing lyrics returns directly to full cover width without a 1-frame snap.
+        sg_pageOpen = YES;
+        sg_overlayFadedView = floating.view;
+        floating.view.alpha = 0;
+        [floating viewDidLayoutSubviews];
+        check(sg_emptyStripHost == npv.view,
+              @"opening lyrics without preview keeps SGRPlayerEmptyStripIn(host) active");
+        [floating.view addSubview:fullEpisode];
+        [floating viewDidLayoutSubviews];
+        check(sg_emptyStripHost == nil,
+              @"opening lyrics without preview still drops empty strip for a visible non-lyric control");
+        [fullEpisode removeFromSuperview];
+        [floating viewDidLayoutSubviews];
+        check(sg_emptyStripHost == npv.view,
+              @"removing non-lyric control while lyrics open restores SGRPlayerEmptyStripIn(host)");
+        sg_pageOpen = NO;
+        sg_overlayFadedView = nil;
+        floating.view.alpha = 1;
+        [floating viewDidLayoutSubviews];
+        check(isSuppressedByMask(switchCtrl) && sg_emptyStripHost == npv.view,
+              @"closing lyrics without preview keeps SGRPlayerEmptyStripIn(host) continuously");
     }
     sg_showingCover = nil;
     [coverColumn removeFromSuperview];
@@ -1148,12 +1218,21 @@ static void runChecks(void) {
     [modeContainerE addSubview:infoE.view];
 
     [npv.view addSubview:modeContainerE];
-    NSUInteger floatingELayoutsBeforeDetach = floatingE.layoutCount;
+    [window layoutIfNeeded];
     // Old D lays out LAST while still attached in window!
     [infoD viewDidLayoutSubviews];
     [floatingD viewDidLayoutSubviews];
     // Now animated swap completes and old D detaches (retained in memory), with NO subsequent layout on E.
+    NSUInteger floatingELayoutsBeforeDetach = floatingE.layoutCount;
+    fp_removingUnit = YES;
     [modeContainerD removeFromSuperview];
+    fp_removingUnit = NO;
+    check(!fp_placedLyricsDuringRemoval, @"removing outgoing units does not enter lyrics layout inside UIKit removal");
+    __block BOOL removalReconciled = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{ removalReconciled = YES; });
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:1];
+    while (!removalReconciled && deadline.timeIntervalSinceNow > 0)
+        [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
     check(floatingE.layoutCount == floatingELayoutsBeforeDetach,
           @"HR-1b: incoming E had 0 post-detach floating layouts");
     check(fp_lyricsInfo() == infoE && fp_lyricsFloating() == floatingE && sg_menuTitleRow == elementE,
@@ -1322,7 +1401,7 @@ static void runChecks(void) {
     revVideoSurface.isAttached = YES;
 
     [revAudioStack removeFromSuperview];
-    [npv.view addSubview:revVideoSurface];
+    [revVideoStack insertSubview:revVideoSurface atIndex:0];
     [npv.view addSubview:revVideoStack];
     fp_publishTrackURI(@"spotify:track:music-video-0");
     [revVideoInfo viewDidLayoutSubviews];
@@ -1427,9 +1506,11 @@ static void runChecks(void) {
         pumpRunLoop(0.05);
 
         revAudioSwitch.enabled = NO;
-        revVideoSurface.hidden = YES;
-        revVideoSurface.isAttached = NO;
+        FPTitleRow *outgoingRow = (FPTitleRow *)revVideoRow;
+        outgoingRow.removingVideoStack = YES;
         [revVideoStack removeFromSuperview];
+        outgoingRow.removingVideoStack = NO;
+        check(!outgoingRow.laidOutDuringRemoval, @"removing active video stack does not force title layout inside UIKit removal");
         [npv.view addSubview:revAudioStack];
         NSUInteger layoutsBefore = revAudioFloating.layoutCount;
         NSUInteger infoLayoutsBefore = revAudioInfo.layoutCount;
@@ -1813,16 +1894,15 @@ static void runChecks(void) {
     exit(failed ? 1 : 0);
 }
 
-@interface FloatingCheckApp : UIResponder <UIApplicationDelegate>
+@interface FloatingCheckApp : UIResponder <UIWindowSceneDelegate>
 @end
 @implementation FloatingCheckApp
 - (void)startChecks { runChecks(); }
-- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     [self performSelector:@selector(startChecks) withObject:nil afterDelay:0];
-    return YES;
 }
 @end
 
 int main(int argc, char *argv[]) {
-    @autoreleasepool { return UIApplicationMain(argc, argv, nil, NSStringFromClass(FloatingCheckApp.class)); }
+    @autoreleasepool { return UIApplicationMain(argc, argv, nil, nil); }
 }

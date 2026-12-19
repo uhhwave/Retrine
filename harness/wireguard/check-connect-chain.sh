@@ -3,8 +3,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/sgwg-chain.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
-xcrun clang -dynamiclib "$ROOT/harness/wireguard/chain-shared.c" -o "$WORK/SpotifyShared"
-xcrun clang -fobjc-arc -O2 -Wall -Werror -I "$ROOT/tweak/Sources" \
+xcrun --sdk macosx clang -dynamiclib "$ROOT/harness/wireguard/chain-shared.c" -o "$WORK/SpotifyShared"
+xcrun --sdk macosx clang -fobjc-arc -O2 -Wall -Werror -I "$ROOT/tweak/Sources" \
   "$ROOT/harness/wireguard/connect-chain.m" "$ROOT/tweak/Sources/Core/SGRebind.m" \
   "$ROOT/tweak/Sources/Shared/WireGuard/SGWGNative.m" \
   "$ROOT/tweak/Sources/Shared/WireGuard/SGWGAdmission.m" \

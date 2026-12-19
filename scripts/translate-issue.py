@@ -8,9 +8,10 @@ import json
 import os
 from pathlib import Path
 import re
+import socket
 import sys
 import time
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
@@ -70,6 +71,10 @@ KNOWN_TEMPLATE_CHECKBOXES = frozenset({
 
 INLINE_CODE_PATTERN = r"(?<!`)(?P<ic>`+)(?!`)(?:(?!\r?\n\r?\n)[\s\S])+?(?<!`)(?P=ic)(?!`)"
 INLINE_CODE_RE = re.compile(INLINE_CODE_PATTERN)
+STRUCTURAL_TAG_RE = re.compile(
+    r"""<(?P<close>/?)(?P<tag>details|summary|br|hr)(?=[\s/>])(?:[^<>"']|"[^"]*"|'[^']*')*>""",
+    re.I,
+)
 STRIP_MEDIA_RE = re.compile(
     r"(?P<html_img><img\b[^>]*>)"
     r'|(?P<md_img>!\[[^\]]*\]\([^)\s]+(?:\s+"[^"]*")?\))',
@@ -134,7 +139,8 @@ SYSTEM_INSTRUCTION = (
     '(e.g. "Apple Music / 재생 중 멈춤" or "Now Playing / 가사 화면 멈춤") as already bilingual; translate the full title. '
     'If input "body" is empty, return "body": "". '
     "Preserve every [[RETRINE_SPAN_N]] placeholder verbatim, exactly once, in its corresponding field. "
-    "Do not invent new placeholders, URLs, markdown links, images, @mentions, HTML tags, or HTML comments. "
+    "Do not invent new placeholders, URLs, markdown links, images, or @mentions. "
+    "Use Markdown only. Never output HTML tags or comments, even if present in the input. "
     "Keep the translated title on a single line."
 )
 
@@ -324,6 +330,26 @@ def _is_fence_close(line: str, fence_char: str, fence_len: int) -> bool:
     return count >= fence_len and stripped[count:].strip() == ""
 
 
+def _structural_markdown(text: str) -> str:
+    parts: list[str] = []
+    summary_start = None
+    pos = 0
+    for match in STRUCTURAL_TAG_RE.finditer(text):
+        parts.append(text[pos:match.start()])
+        pos = match.end()
+        tag = match.group("tag").lower()
+        if tag == "summary" and not match.group("close"):
+            summary_start = len(parts)
+        elif tag == "summary" and summary_start is not None:
+            summary = " ".join("".join(parts[summary_start:]).split())
+            parts[summary_start:] = [f"**{summary}**\n\n"] if summary else []
+            summary_start = None
+        else:
+            parts.append("\n\n---\n\n" if tag == "hr" else "\n")
+    parts.append(text[pos:])
+    return "".join(parts)
+
+
 def extract_translatable_body(source_body: str) -> str:
     if not source_body:
         return ""
@@ -364,6 +390,8 @@ def extract_translatable_body(source_body: str) -> str:
         # Keep fenced code blocks and inline code raw so original CRLF/LF bytes survive verbatim.
         out_items: list[tuple[bool, str]] = []
         plain_buf: list[str] = []
+        if heading is not None and not is_template_section:
+            plain_buf.append(f"### {heading}\n\n")
         fence_buf: list[str] = []
         in_fence_char = ""
         in_fence_len = 0
@@ -380,6 +408,7 @@ def extract_translatable_body(source_body: str) -> str:
 
             masked = INLINE_CODE_RE.sub(mask_inline, "".join(plain_buf))
             cleaned = STRIP_MEDIA_RE.sub("", masked)
+            cleaned = _structural_markdown(cleaned)
             for raw_line in cleaned.splitlines():
                 stripped = raw_line.strip()
                 checkbox = CHECKBOX_RE.fullmatch(stripped)
@@ -427,12 +456,7 @@ def extract_translatable_body(source_body: str) -> str:
         section_body = _normalize_section_items(out_items)
         if is_template_section and section_body.strip() == "_No response_":
             section_body = ""
-        keep_heading = heading is not None and not is_template_section
-        if keep_heading and section_body:
-            kept_chunks.append(f"### {heading}\n\n{section_body}")
-        elif keep_heading:
-            kept_chunks.append(f"### {heading}")
-        elif section_body:
+        if section_body:
             kept_chunks.append(section_body)
 
     return "\n\n".join(kept_chunks)
@@ -790,10 +814,15 @@ def call_gemini(protected_title: str, protected_body: str) -> object:
     }
     try:
         response = http_json(url, headers, data=payload)
-    except HTTPError as error:
-        if error.code != 429 and not 500 <= error.code < 600:
+    except (URLError, TimeoutError, socket.timeout) as error:
+        headers_for_retry = None
+        if isinstance(error, HTTPError):
+            if error.code != 429 and not 500 <= error.code < 600:
+                raise
+            headers_for_retry = error.headers
+        elif isinstance(error, URLError) and not isinstance(error.reason, (TimeoutError, socket.timeout)):
             raise
-        time.sleep(parse_retry_after(error.headers))
+        time.sleep(parse_retry_after(headers_for_retry))
         response = http_json(url, headers, data=payload)
 
     candidates = response.get("candidates") if isinstance(response, dict) else None

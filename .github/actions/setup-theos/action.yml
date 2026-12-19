@@ -2,10 +2,6 @@ name: Set up Theos
 description: >
   Xcode, Theos and the build tools for the tweak, with Theos's Swift support tools and the compiler's
   output (ccache) kept between runs so an unchanged file is not compiled again.
-inputs:
-  brew:
-    description: Extra Homebrew formulae to install
-    default: ""
 runs:
   using: composite
   steps:
@@ -33,17 +29,23 @@ runs:
         path: theos/vendor/swift-support/.theos_build
         key: swift-support-${{ runner.arch }}-${{ steps.keys.outputs.theos }}-${{ steps.keys.outputs.xcode }}
 
+    - name: Install bottle-only build tools
+      id: tools
+      shell: bash
+      run: |
+        python3 -B scripts/install-bottles.py make
+        bash scripts/install-ldid.sh
+        if ! command -v ccache >/dev/null && [[ "$(uname -m)" == arm64 ]]; then
+          python3 -B scripts/install-bottles.py ccache --optional
+        fi
+        if command -v ccache >/dev/null; then echo "ccache=true" >> "$GITHUB_OUTPUT"; fi
+
     - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      if: steps.tools.outputs.ccache == 'true'
       with:
         path: ${{ runner.temp }}/ccache
         key: ccache-${{ runner.arch }}-${{ steps.keys.outputs.xcode }}-${{ github.sha }}
         restore-keys: ccache-${{ runner.arch }}-${{ steps.keys.outputs.xcode }}-
-
-    - shell: bash
-      env:
-        HOMEBREW_NO_AUTO_UPDATE: "1"
-        HOMEBREW_NO_INSTALL_CLEANUP: "1"
-      run: brew install make dpkg ldid ccache ${{ inputs.brew }}
 
     # Theos takes its compiler from TARGET_CC/TARGET_CXX when they are set. Its modules flags need
     # ccache's depend mode. The dSYM Theos makes after linking is never shipped, so it is skipped.
@@ -51,6 +53,8 @@ runs:
     # third of the .x files come out different each time and never hit the cache.
     - shell: bash
       run: |
+        echo "MAKEFLAGS=-- TARGET_DSYMUTIL=" >> "$GITHUB_ENV"
+        if [[ "${{ steps.tools.outputs.ccache }}" != true ]]; then exit 0; fi
         {
           echo "PERL_HASH_SEED=0"
           echo "PERL_PERTURB_KEYS=0"
@@ -61,6 +65,5 @@ runs:
           echo "CCACHE_MAXSIZE=1G"
           echo "TARGET_CC=ccache $(xcrun -sdk iphoneos -f clang)"
           echo "TARGET_CXX=ccache $(xcrun -sdk iphoneos -f clang++)"
-          echo "MAKEFLAGS=-- TARGET_DSYMUTIL="
         } >> "$GITHUB_ENV"
         CCACHE_DIR="$RUNNER_TEMP/ccache" ccache --zero-stats

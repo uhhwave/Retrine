@@ -9,6 +9,10 @@
 #import "Core/TranslationStore/SGTranslationFiles.h"
 #import "Core/TranslationStore/SGTranslationTransfer.h"
 #import "TranslationLibrary.h"
+#import "TranslationInventory.h"
+#import "TranslationMemo.h"
+#import "Core/SGOptionalWork.h"
+#import <sys/xattr.h>
 
 // Store-queue ordering stops at delivery to main. A mutation requested meanwhile
 // also retires read results waiting to be applied to the live lyric objects.
@@ -235,6 +239,36 @@ void SGLyricsDeleteTranslationWithCompletion(NSString *track, NSString *language
     });
 }
 
+// The JSON is a user-exportable string map. Metadata belongs to the generated file,
+// never to a lyric key; imports and legacy maps without a stamp remain user records.
+static const char *const policyAttribute = "app.retrine.translation-policy";
+static NSURL *storedMapURL(NSURL *file) {
+    return [[store().root URLByAppendingPathComponent:file.URLByDeletingLastPathComponent.lastPathComponent]
+        URLByAppendingPathComponent:file.lastPathComponent];
+}
+
+static BOOL stampMap(NSURL *file, NSError **error) {
+    NSData *policy = [NSPropertyListSerialization dataWithPropertyList:@{@"policy":SGTranslationPolicy, @"generated":NSDate.date}
+        format:NSPropertyListBinaryFormat_v1_0 options:0 error:error];
+    if (!policy) return NO;
+    if (!setxattr(storedMapURL(file).fileSystemRepresentation, policyAttribute, policy.bytes, policy.length, 0, XATTR_NOFOLLOW)) return YES;
+    *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
+    return NO;
+}
+
+static BOOL expiredMap(NSURL *file) {
+    NSURL *url = storedMapURL(file);
+    if (!url) return NO;
+    ssize_t n = getxattr(url.fileSystemRepresentation, policyAttribute, NULL, 0, 0, XATTR_NOFOLLOW);
+    if (n < 0) return NO;
+    NSMutableData *value = [NSMutableData dataWithLength:n];
+    if (getxattr(url.fileSystemRepresentation, policyAttribute, value.mutableBytes, n, 0, XATTR_NOFOLLOW) != n) return YES;
+    NSDictionary *stamp = [NSPropertyListSerialization propertyListWithData:value options:0 format:nil error:nil];
+    if (![stamp isKindOfClass:NSDictionary.class] || ![stamp[@"policy"] isEqual:SGTranslationPolicy] ||
+        ![stamp[@"generated"] isKindOfClass:NSDate.class]) return YES;
+    return [NSDate.date timeIntervalSinceDate:stamp[@"generated"]] >= SGTranslationSavedSeconds;
+}
+
 static NSDictionary *readTranslation(NSURL *file) {
     sg_readFailed = NO;
     if (!file) return nil;
@@ -244,8 +278,33 @@ static NSDictionary *readTranslation(NSURL *file) {
     NSDictionary *value = error ? nil : [store() read:@"Translations" key:file.lastPathComponent error:&error];
     sg_storageError = error;
     sg_readFailed = error != nil;
-    return value;
+    return value && expiredMap(file) && !SGOptionalWorkPathKnownUnsatisfied() ? nil : value;
 }
+static void inventory(NSArray *tracks, NSString *language, NSProgress *progress, NSMutableSet *saved, void (^done)(NSSet *)) {
+    dispatch_async(storeQueue(), ^{
+        // Yield to playback reads and pending saves between groups on large playlists.
+        NSUInteger end = MIN(tracks.count, (NSUInteger)progress.completedUnitCount + 64);
+        for (NSUInteger i = progress.completedUnitCount; i < end; i++) @autoreleasepool {
+            if (progress.cancelled) return;
+            NSURL *file = fileFor(tracks[i], language);
+            if (readTranslation(file).count) [saved addObject:tracks[i]];
+            if (!file || sg_readFailed) {
+                dispatch_async(dispatch_get_main_queue(), ^{ if (!progress.cancelled) done(nil); });
+                return;
+            }
+        }
+        progress.completedUnitCount = end;
+        if (end < tracks.count) inventory(tracks, language, progress, saved, done);
+        else dispatch_async(dispatch_get_main_queue(), ^{ if (!progress.cancelled) done(saved); });
+    });
+}
+
+NSProgress *SGLyricsSavedTracks(NSArray *tracks, NSString *language, void (^done)(NSSet *)) {
+    NSProgress *progress = [NSProgress discreteProgressWithTotalUnitCount:tracks.count];
+    inventory([tracks copy], language, progress, [NSMutableSet set], done);
+    return progress;
+}
+
 static void applyTranslation(NSDictionary *saved, NSArray<SGKaraokeLine *> *lines) {
     for (SGKaraokeLine *line in lines) {
         id translation = saved[SGKaraokeLineText(line) ?: @""];
@@ -346,14 +405,14 @@ static void saveMap(NSURL *file, NSDictionary *saved, SGLyricsSavedCompletion do
             if (![store() installRecovery:sg_memoryRecovery[key] grandfather:NO error:&error]) { ready = NO; break; }
             [sg_memoryRecovery removeObjectForKey:key];
         }
-        BOOL written = ready && [store() save:visible space:space key:file.lastPathComponent replace:YES preserveMissing:YES grandfather:NO
-            allowed:^BOOL { return writeAllowed(file, authority); } error:&error];
+        BOOL written = ready && [store() save:visible space:space key:file.lastPathComponent replace:YES preserveMissing:!expiredMap(file) grandfather:NO
+            allowed:^BOOL { return writeAllowed(file, authority); } error:&error] && stampMap(file, &error);
         BOOL current = finishWrite(file, authority);
         if (current) {
             if (!written) {
                 NSError *readError = nil;
                 NSDictionary *disk = [store() read:space key:file.lastPathComponent error:&readError];
-                NSMutableDictionary *merged = [disk mutableCopy] ?: [NSMutableDictionary dictionary];
+                NSMutableDictionary *merged = disk && !expiredMap(file) ? [disk mutableCopy] : [NSMutableDictionary dictionary];
                 [merged addEntriesFromDictionary:visible];
                 rememberUnsaved(file, merged);
             } else rememberUnsaved(file, nil);
@@ -451,10 +510,10 @@ static NSDictionary *readAI(NSURL *file, NSError **problem) {
     if (sg_unsavedTranslations[file]) return sg_unsavedTranslations[file];
     NSError *error = prepareColdRead(file);
     if (error) { if (problem) *problem = error; return nil; }
-    if (!prepareStore()) { if (problem) *problem = sg_storageError; return nil; }
     NSDictionary *saved = [store() read:@"AI" key:file.lastPathComponent error:&error];
-    if (error) { sg_storageError = error; if (problem) *problem = error; }
-    return saved;
+    sg_storageError = error;
+    if (error && problem) *problem = error;
+    return saved && expiredMap(file) && !SGOptionalWorkPathKnownUnsatisfied() ? nil : saved;
 }
 NSDictionary<NSString *, NSString *> *SGLyricsSavedAI(NSString *kind, NSString *track, NSString *variant) {
     NSURL *file = aiFile(kind, track, variant);
@@ -589,7 +648,8 @@ void SGSavedRetry(void (^done)(NSError *)) {
         for (NSURL *file in [sg_unsavedTranslations.allKeys copy]) {
             if (error) break;
             if (![store() save:sg_unsavedTranslations[file] space:file.URLByDeletingLastPathComponent.lastPathComponent key:file.lastPathComponent
-                replace:YES preserveMissing:YES grandfather:NO allowed:^BOOL { @synchronized (SGTranslationReadVersion.class) { return epoch == sg_writeEpoch; } } error:&error]) break;
+                replace:YES preserveMissing:!expiredMap(file) grandfather:NO allowed:^BOOL { @synchronized (SGTranslationReadVersion.class) { return epoch == sg_writeEpoch; } } error:&error] ||
+                !stampMap(file, &error)) break;
             [sg_unsavedTranslations removeObjectForKey:file];
         }
         if (!error && !migrateStore()) error = sg_migrationError;

@@ -79,7 +79,7 @@ static BOOL volumeAppIsActive(void) { return !sg_volumeResigned; }
 
 #include "volume-margins-production.inc"
 #include "volume-placement-production.inc"
-#include "volume-cover-production.inc"
+static const CGFloat SGRGrid = 8;
 @interface UIView (HarnessLayoutWindow)
 - (UIWindow *)layoutWindow;
 @end
@@ -94,6 +94,7 @@ static void scheduleLayout(dispatch_queue_t queue, dispatch_block_t block) {
 }
 #define dispatch_async scheduleLayout
 #define window layoutWindow
+#include "volume-cover-production.inc"
 #include "volume-layout-production.inc"
 #undef window
 #undef dispatch_async
@@ -144,7 +145,7 @@ static UIView *arrangedRow(UIStackView *stack, UIView *row, CGFloat height) {
 // Spotify's bottom stack pinned 61 pt over the screen's bottom, laid out as the footer and the run loop's settling pass
 // lay it out, and the cover where it is drawn over Spotify's tilt view (its top 140 pt down, under the Music app's).
 typedef void (^ColdLayout)(UIView *player, UIStackView *stack, UIView *artist, UIView *slider, UIView *play, UIView *footer);
-static CoverPlace measureCover(ColdLayout cold) {
+static CoverPlace measureCover(CGFloat bottomPin, ColdLayout cold) {
     CGSize size = CGSizeMake(390, 844);
     sg_screen = [[HarnessWindow alloc] initWithFrame:(CGRect){CGPointZero, size}];
     UIView *player = [[HarnessPlayer alloc] initWithFrame:(CGRect){CGPointZero, size}];
@@ -159,7 +160,7 @@ static CoverPlace measureCover(ColdLayout cold) {
     [NSLayoutConstraint activateConstraints:@[
         [stack.leadingAnchor constraintEqualToAnchor:player.leadingAnchor],
         [stack.trailingAnchor constraintEqualToAnchor:player.trailingAnchor],
-        [stack.bottomAnchor constraintEqualToAnchor:player.bottomAnchor constant:-61],
+        [stack.bottomAnchor constraintEqualToAnchor:player.bottomAnchor constant:bottomPin],
     ]];
     UIView *info = arrangedRow(stack, [UIView new], 64);
     UIView *artist = [[UIView alloc] initWithFrame:CGRectMake(12, 40, 200, 18)];
@@ -212,7 +213,7 @@ static CoverPlace measureCover(ColdLayout cold) {
 // With Volume on, the Music app's cover top (33 pt under the safe area) and under the DJ's row; with it off, the room
 // the volume row leaves above the title splits evenly over and under the cover, except beside Spotify's lyric preview.
 static int checkCover(int argc, char **argv) {
-    CoverPlace now = measureCover(nil);
+    CoverPlace now = measureCover(-61, nil);
     const CGFloat side = 342;
     if (argc < 5) {
         if (now.cover != 47 + 33 || now.withPreview != now.cover || now.underRow != 98) {
@@ -373,7 +374,7 @@ static void nextLayoutTurn(void) {
 static BOOL checkColdRhythm(NSString *scenario) {
     __block BOOL ok = NO;
     layoutQueue = [NSMutableArray new];
-    measureCover(^(UIView *player, UIStackView *stack, UIView *artist, UIView *slider, UIView *play, UIView *footer) {
+    measureCover(-61, ^(UIView *player, UIStackView *stack, UIView *artist, UIView *slider, UIView *play, UIView *footer) {
         UIView *late = [scenario isEqual:@"slider last"] ? slider : [scenario isEqual:@"play last"] ? play : artist;
         SGRRhythmLeaf role = late == artist ? SGRRhythmArtist : late == slider ? SGRRhythmSlider : SGRRhythmPlay;
         UIView *upper = late.superview;
@@ -474,19 +475,53 @@ static BOOL checkColdRhythm(NSString *scenario) {
     return ok;
 }
 
+static BOOL checkColdVideoControls(void) {
+    __block BOOL ok = NO;
+    layoutQueue = [NSMutableArray new];
+    measureCover(-4, ^(UIView *player, UIStackView *stack, UIView *artist, UIView *slider, UIView *play, UIView *footer) {
+        [sg_screen addSubview:player];
+        SGRPlayerLowerRow(footer);
+        nextLayoutTurn();
+        UIView *cell = [[_TtC28NowPlaying_ContentLayersImpl23HorizontalVideoCellImpl alloc]
+                        initWithFrame:CGRectMake(0, 95, 390, 220)];
+        SPTVideoSurfaceImpl *surface = [[SPTVideoSurfaceImpl alloc] initWithFrame:cell.bounds];
+        surface.attached = YES;
+        [cell addSubview:surface];
+        [player insertSubview:cell atIndex:0];
+        SGRPlayerLowerRow(footer);
+        nextLayoutTurn();
+        nextLayoutTurn();
+        UIView *volume = nil;
+        for (UIView *sub in stack.subviews) if ([sub isKindOfClass:SGRVolumeRow.class]) volume = sub;
+        CGFloat playY = CGRectGetMidY([play convertRect:play.bounds toView:sg_screen]);
+        CGFloat volumeY = CGRectGetMidY([volume convertRect:volume.bounds toView:sg_screen]);
+        CGFloat footerY = CGRectGetMidY([footer convertRect:footer.bounds toView:sg_screen]);
+        CGFloat videoY = CGRectGetMidY([surface convertRect:surface.bounds toView:sg_screen]);
+        BOOL volumeOn = SGRPlayerVolumeOn();
+        ok = fabs(videoY - (volumeOn ? 251 : 276)) <= 0.5 && fabs(footerY - 778) <= 0.5 &&
+             (volumeOn ? (volume.alpha > 0.99 && fabs(playY - 636) <= 0.5 && fabs(volumeY - 728) <= 0.5) :
+                         (volume.alpha <= 0.01 && fabs(playY - 686) <= 0.5));
+        NSLog(@"%@ cold video transport/volume/footer: %g/%g/%g", ok ? @"PASS" : @"FAIL", playY, volumeY, footerY);
+    });
+    layoutQueue = nil;
+    return ok;
+}
+
 static BOOL checkDJRhythm(void) {
     layoutQueue = [NSMutableArray new];
     CGSize size = CGSizeMake(390, 844);
     sg_screen = [[HarnessWindow alloc] initWithFrame:(CGRect){CGPointZero, size}];
     UIView *player = [[HarnessPlayer alloc] initWithFrame:(CGRect){CGPointZero, size}];
+    [sg_screen addSubview:player];
     UIStackView *stack = [UIStackView new];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [player addSubview:stack];
+    NSLayoutConstraint *bottomPin = [stack.bottomAnchor constraintEqualToAnchor:player.bottomAnchor constant:-61];
     [NSLayoutConstraint activateConstraints:@[
         [stack.leadingAnchor constraintEqualToAnchor:player.leadingAnchor],
         [stack.trailingAnchor constraintEqualToAnchor:player.trailingAnchor],
-        [stack.bottomAnchor constraintEqualToAnchor:player.bottomAnchor constant:-61],
+        bottomPin,
     ]];
     UIView *info = arrangedRow(stack, [UIView new], 64);
     UIView *artist = [[UIView alloc] initWithFrame:CGRectMake(12, 40, 200, 18)];
@@ -524,6 +559,11 @@ static BOOL checkDJRhythm(void) {
         }
 
         // Phase 2: DJ speech hides info & duration; stale spacing clears and triggers settling.
+        CGFloat trackPlay = button, trackRow = row;
+        UIView *trackVolume = nil;
+        for (UIView *sub in stack.subviews) if ([sub isKindOfClass:SGRVolumeRow.class]) trackVolume = sub;
+        CGFloat trackVolumeY = CGRectGetMidY([trackVolume convertRect:trackVolume.bounds toView:sg_screen]);
+        bottomPin.constant = -4;
         [artist removeFromSuperview];
         [slider removeFromSuperview];
         info.hidden = YES;
@@ -548,6 +588,7 @@ static BOOL checkDJRhythm(void) {
         UIView *volume = nil;
         for (UIView *sub in stack.subviews) if ([sub isKindOfClass:SGRVolumeRow.class]) volume = sub;
         if (SGRPlayerVolumeOn()) {
+            if (fabs(CGRectGetMidY([volume convertRect:volume.bounds toView:sg_screen]) - trackVolumeY) > 0.5) ok = NO;
             if (!volume || volume.alpha < 0.99 || CGRectIntersectsRect(volume.frame, controls.view.frame) || CGRectIntersectsRect(volume.frame, footer.frame)) {
                 NSLog(@"FAIL DJ speech volume ON: volume=%@ alpha=%g", volume, volume.alpha);
                 ok = NO;
@@ -564,6 +605,12 @@ static BOOL checkDJRhythm(void) {
         }
 
         // Phase 3: next DJ track's title and slider arrive separately after footer pass (no footer layout call).
+        if (fabs(CGRectGetMidY([play convertRect:play.bounds toView:sg_screen]) - trackPlay) > 0.5 ||
+            fabs(CGRectGetMidY([footer convertRect:footer.bounds toView:sg_screen]) - trackRow) > 0.5) {
+            NSLog(@"FAIL DJ speech moved lower controls in window");
+            ok = NO;
+        }
+        bottomPin.constant = -61;
         info.hidden = NO;
         UIView *artist2 = [[UIView alloc] initWithFrame:CGRectMake(12, 40, 200, 18)];
         artist2.accessibilityIdentifier = @"now-playing-subtitle-label";
@@ -721,14 +768,16 @@ static BOOL checkVideoClampAndChapterSlider(void) {
     CGSize size = CGSizeMake(375, 667);
     sg_screen = [[HarnessWindow alloc] initWithFrame:(CGRect){CGPointZero, size}];
     UIView *player = [[HarnessPlayer alloc] initWithFrame:(CGRect){CGPointZero, size}];
+    [sg_screen addSubview:player];
     UIStackView *stack = [UIStackView new];
     stack.axis = UILayoutConstraintAxisVertical;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [player addSubview:stack];
+    NSLayoutConstraint *bottomPin = [stack.bottomAnchor constraintEqualToAnchor:player.bottomAnchor constant:-44];
     [NSLayoutConstraint activateConstraints:@[
         [stack.leadingAnchor constraintEqualToAnchor:player.leadingAnchor],
         [stack.trailingAnchor constraintEqualToAnchor:player.trailingAnchor],
-        [stack.bottomAnchor constraintEqualToAnchor:player.bottomAnchor constant:-44],
+        bottomPin,
     ]];
     UIView *floatingStrip = arrangedRow(stack, [UIView new], 36);
     (void)floatingStrip;
@@ -866,24 +915,36 @@ static BOOL checkVideoClampAndChapterSlider(void) {
         }
         [fullBleedSurface removeFromSuperview];
 
-        // Active video on short viewport (videoBottom = 320): bottomStackView top must stay >= 320 without translating views.
+        // Short viewport: the clipped inline band and the stack must clear each other.
+        CGFloat audioVolume = CGRectGetMidY([vertVolume convertRect:vertVolume.bounds toView:sg_screen]);
+        bottomPin.constant = -4;
+        [player layoutIfNeeded];
+        UIView *videoLayer = [[UIView alloc] initWithFrame:CGRectMake(0, 100, size.width, 220)];
+        videoLayer.clipsToBounds = YES;
         _TtC28NowPlaying_ContentLayersImpl23HorizontalVideoCellImpl *videoCell =
-            [[_TtC28NowPlaying_ContentLayersImpl23HorizontalVideoCellImpl alloc] initWithFrame:player.bounds];
-        SPTVideoSurfaceImpl *surface = [[SPTVideoSurfaceImpl alloc] initWithFrame:CGRectMake(0, 100, size.width, 220)];
+            [[_TtC28NowPlaying_ContentLayersImpl23HorizontalVideoCellImpl alloc] initWithFrame:videoLayer.bounds];
+        [videoLayer addSubview:videoCell];
+        SPTVideoSurfaceImpl *surface = [[SPTVideoSurfaceImpl alloc] initWithFrame:videoCell.bounds];
         surface.attached = YES;
         [videoCell addSubview:surface];
-        [player insertSubview:videoCell atIndex:0];
+        [player insertSubview:videoLayer atIndex:0];
         SGRPlayerLowerRow(footer);
         nextLayoutTurn();
         nextLayoutTurn();
         CGFloat videoBottom = CGRectGetMaxY([surface convertRect:surface.bounds toView:player]);
         CGFloat videoStackTop = CGRectGetMinY([stack convertRect:stack.bounds toView:player]);
+        if (SGRPlayerVolumeOn() && fabs(CGRectGetMidY([vertVolume convertRect:vertVolume.bounds toView:sg_screen]) - audioVolume) > 0.5) {
+            NSLog(@"FAIL inline video moved the visible volume row");
+            ok = NO;
+        }
         if (videoStackTop < videoBottom - 0.5 || !CGAffineTransformIsIdentity(stack.transform) || !CGAffineTransformIsIdentity(surface.transform)) {
             NSLog(@"FAIL short viewport video overlap: stackTop=%g videoBottom=%g", videoStackTop, videoBottom);
             ok = NO;
         }
 
         // A5: Detaching surface while RETAINING visible HorizontalVideoCellImpl restores full audio rhythm.
+        bottomPin.constant = -44;
+        [player layoutIfNeeded];
         surface.attached = NO;
         SGRPlayerLowerRow(footer);
         nextLayoutTurn();
@@ -908,7 +969,7 @@ static BOOL checkVideoClampAndChapterSlider(void) {
             NSLog(@"FAIL empty HorizontalVideoCellImpl falsely clamped rhythm: %g %g %g", bar - bottom, button - bar, row - button);
             ok = NO;
         }
-        [videoCell removeFromSuperview];
+        [videoLayer removeFromSuperview];
         // A3-3 (zero-height discovery): duration unit mounts & reports a zero-height visible slider BEFORE footer
         // lays out; footer lays out and must record pending.slider so when the slider receives a non-zero height,
         // full rhythm settles automatically without needing another slider report.
@@ -982,7 +1043,7 @@ static BOOL checkVideoClampAndChapterSlider(void) {
 int main(int argc, char **argv) {
     @autoreleasepool {
       if (argc > 1 && strcmp(argv[1], "cover") == 0) return checkCover(argc, argv);
-      if (argc > 1 && strcmp(argv[1], "dj") == 0) return checkDJRhythm() ? 0 : 1;
+      if (argc > 1 && strcmp(argv[1], "dj") == 0) return checkDJRhythm() && checkColdVideoControls() ? 0 : 1;
       @try {
         for (NSString *scenario in @[@"report before footer", @"insert artist before frame", @"slider last", @"play last",
                                       @"removed retained artist", @"missing", @"hidden ancestor",
@@ -990,6 +1051,7 @@ int main(int argc, char **argv) {
             if (!checkColdRhythm(scenario)) return 1;
         }
         if (!checkDJRhythm()) return 1;
+        if (!checkColdVideoControls()) return 1;
         if (!checkVideoClampAndChapterSlider()) return 1;
         if (!checkReusedTitle()) return 1;
         if (!checkPhone(CGSizeMake(402, 874), 572, YES)) return 1;

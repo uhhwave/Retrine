@@ -1,5 +1,6 @@
 """Preserve embedded XML entitlements when re-signing a thin ARM64 executable."""
 import plistlib
+import shutil
 import struct
 import subprocess
 from pathlib import Path
@@ -59,12 +60,17 @@ def embedded_entitlements(data):
 
 def sign_preserving_entitlements(image, original, metadata_path):
     expected = embedded_entitlements(original)
-    command = ['codesign', '--force', '--sign', '-', '--timestamp=none']
     if expected:
         Path(metadata_path).write_bytes(plistlib.dumps(expected, sort_keys=False))
-        command += ['--entitlements', str(metadata_path), '--generate-entitlement-der']
+    if shutil.which('codesign'):
+        command = ['codesign', '--force', '--sign', '-', '--timestamp=none']
+        if expected:
+            command += ['--entitlements', str(metadata_path), '--generate-entitlement-der']
+    else:
+        command = ['ldid', '-S' + (str(metadata_path) if expected else '')]
     subprocess.run(command + [str(image)], check=True)
-    observed = embedded_entitlements(Path(image).read_bytes())
+    signed = Path(image).read_bytes()
+    observed = embedded_entitlements(signed)
     if observed != expected:
         raise ValueError('Re-signing changed the original entitlements')
     return {'entitlements_preserved': True, 'entitlement_keys': sorted(expected),

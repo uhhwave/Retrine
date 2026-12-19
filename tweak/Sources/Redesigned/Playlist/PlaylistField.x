@@ -35,8 +35,11 @@ UIColor *SGRPlaylistResolvedColor(UIView *view) {
     return SGRPageFieldOn(view, &kFieldKey).resolvedColor;
 }
 
-void SGRPlaylistSetArtwork(UIView *view, UIImage *image) {
-    if (image) [SGRPageFieldOn(view, &kFieldKey) setArtwork:image identity:nil animated:YES];
+BOOL SGRPlaylistSetArtwork(UIView *view, UIImage *image) {
+    SGRArtworkField *field = SGRPageFieldOn(view, &kFieldKey);
+    if (image) [field setArtwork:image identity:nil animated:YES];
+    else [field clearArtwork];
+    return field != nil;
 }
 
 void SGRPlaylistShowPage(UIView *view) {
@@ -132,8 +135,7 @@ static SGRArtworkField *putFieldUnder(UIView *page) {
         @"ios-feature-freetierplaylist.pin_curation_actions": @NO,
     });
     if (!SGRedesignedUI()) return;
-    Class list = NSClassFromString(@"_TtC35ListUXPlatform_FreeTierPlaylistImpl25FTPPlaylistCollectionView")
-              ?: NSClassFromString(@"_TtC35ListUXPlatform_FreeTierPlaylistImpl32FTPTouchCancellingCollectionView");
+    Class list = SGRPlaylistListClass() ?: SGRPlaylistLegacyListClass();
     if (list) {
         %init(PlaylistList, SGRPlaylistList = list);
     } else {

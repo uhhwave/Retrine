@@ -14,8 +14,8 @@ typedef NS_ENUM(NSUInteger, SGOptionalWorkReason) {
     SGOptionalWorkExpensive,
 };
 
-// Pure decision seam: callers/tests supply a coherent snapshot. Foreground lyrics allow expensive
-// paths; background advance work and artwork do not. Unknown paths wait for the first update.
+SGOptionalWorkReason SGOptionalWorkPowerReason(BOOL lowPower, NSProcessInfoThermalState thermal);
+// Foreground lyrics can allow expensive paths outside recovery. Unknown paths wait for an update.
 SGOptionalWorkReason SGOptionalWorkReasonForInputs(BOOL lowPower, NSProcessInfoThermalState thermal,
                                                   BOOL pathSatisfied, BOOL constrained, BOOL expensive,
                                                   BOOL allowsExpensive);

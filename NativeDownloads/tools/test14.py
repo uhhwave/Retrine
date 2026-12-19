@@ -69,7 +69,8 @@ FIXTURES = (
     Fixture("journal_poll_scope", "diagnostics", ("journal_poll_scope.m",)),
     Fixture("offline_library_catalog", "library", ("OfflineLibraryCatalog.m", "WireProto.m", "offline_library_catalog.m")),
     Fixture("offline_catalog_transport", "transport", ("OfflineLibraryCatalog.m", "SpotifyTransportRegistry.m", "SpotifyServiceCalls.m", "SpotifyTransportHooks.m", "WireProto.m", "offline_catalog_transport.m"), scenarios=tuple((s,) for s in ("candidate_churn", "service_route", "stream_route", "method_route", "slow_route", "cancel_reopen", "cancel_late_route", "service_isolation", "invalid_proof", "weak_route", "bridge_last", "late_reply", "cancel_before_send", "exhaustion", "stream_once", "persisted_route", "persisted_invalid"))),
-    Fixture("offline_lyrics", "transport", ("OfflineLyrics.m", "WireProto.m", "offline_lyrics.m"), defines=("SAP_OFFLINE_LYRICS_PATCHED=1",)),
+    Fixture("offline_lyrics", "transport", ("OfflineLyrics.m", "OfflineConfig.m", "offline_lyrics.m"), diagnostics=True),
+    Fixture("offline_backup", "transport", ("OfflineBackup.m", "WireProto.m", "offline_backup.m")),
     Fixture("spotify_cache_clear", "library", ("SpotifyCacheClear.m", "WireProto.m", "spotify_cache_clear.m"), scenarios=tuple((s,) for s in ("normal", "stats_unreadable", "error", "not_invoked", "busy"))),
     Fixture("offline_library_delete", "library", ("OfflineLibraryDelete.m", "WireProto.m", "offline_library_delete.m")),
     Fixture("offline_library_export", "library", ("OfflineLibraryExport.m", "export_status_stub.m", "offline_library_export.m")),
@@ -92,8 +93,9 @@ FIXTURES = (
     Fixture("audio_probe_unadmitted", "audio", ("AudioProbe.c", "test_probe_unadmitted.c"), diagnostics=True, frameworks=("Foundation", "AudioToolbox"), admitted=False),
     Fixture("av_hooks", "audio", ("AudioProbe.c", "AVAudioHooks.m", "av_hooks.m"), diagnostics=True, frameworks=("Foundation", "AudioToolbox", "AVFoundation", "CoreMedia")),
     Fixture("host_executable_image", "config", ("NativeAdmission.m", "host_executable_image.m"), admitted=None),
-    Fixture("offline_flags", "config", ("OfflineFlags.m", "offline_flags.m"), diagnostics=True),
+    Fixture("offline_flags", "config", ("OfflineFlags.m", "OfflineConfig.m", "offline_flags.m"), diagnostics=True),
     Fixture("offline_config", "config", ("OfflineConfig.m", "offline_config.m"), diagnostics=True),
+    Fixture("offline_config_backup", "config", ("OfflineConfig.m", "offline_config.m"), diagnostics=True, scenarios=(("backup",),)),
     Fixture("download_evidence", "config", ("download_evidence.m",)),
     Fixture("journal_lazy_payload", "diagnostics", ("journal_lazy_payload.m",)),
     Fixture("native_setup_status", "config", ("NativeSetupStatus.m", "native_setup_status.m")),
@@ -110,6 +112,7 @@ FIXTURES = (
     Fixture("artist_metadata", "catalog", ("ArtistMetadata.m", "WireProto.m", "artist_metadata.m")),
     Fixture("playlist_downloads", "playlists", ("WireProto.m", "playlist_downloads.m"), groups=("playlists",)),
     Fixture("playlist_streaming", "playlists", ("WireProto.m", "playlist_streaming.m"), groups=("playlists",)),
+    Fixture("download_cancellation", "playlists", ("WireProto.m", "tests/download_cancellation.m"), groups=("artist_session", "playlists")),
     Fixture("download_compatibility", "devices", ("OfflineCompatibilityChecks.m", "WireProto.m", "download_compatibility.m"), diagnostics=True),
     Fixture("offline_devices", "devices", ("OfflineDeviceManager.m", "WireProto.m", "offline_devices.m"), diagnostics=True),
     Fixture("offline_devices_retrine_auth", "devices", ("OfflineDeviceManager.m", "WireProto.m", "offline_devices.m"), diagnostics=True, defines=("SAP_RETRINE_AUTH_ASYNC",)),
@@ -175,7 +178,7 @@ def run_fixture(test: Fixture, build: Path, sanitize: bool):
     paths = fixture_sources(test)
     from generate_target import generate_headers
     from pixie_target import V9190
-    from companion_build import include_directories
+    from companion_build import configure_companion, include_directories
     include=folder/"include";generate_headers(include,V9190)
     sdk = subprocess.check_output(["xcrun","--sdk","macosx","--show-sdk-path"],text=True).strip()
     command = ["xcrun", "clang", "-isysroot", sdk, "-arch", "arm64", "-fobjc-arc", "-std=gnu11", "-O1", "-g", "-DSAP_TESTING", "-DSAP_VAULT_TESTING=1"]
@@ -230,6 +233,11 @@ def run_fixture(test: Fixture, build: Path, sanitize: bool):
     command.extend(("-o", binary))
     with (folder / "output.log").open("w") as log:
         execute(command, log, env)
+        if test.name == "offline_lyrics":
+            execute((binary, "unpatched"), log, env)
+            configure_companion(binary, lyrics=True, backup=False)
+        elif test.name == "offline_config_backup":
+            configure_companion(binary, lyrics=False, backup=True)
         for args in test.scenarios:
             execute((binary, *args), log, env)
 

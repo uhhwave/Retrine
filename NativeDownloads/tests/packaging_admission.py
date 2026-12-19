@@ -125,7 +125,7 @@ class Admission(unittest.TestCase):
         ]
         for label,changes in stages:
             # A tuple mismatch cannot launder an existing overlay.
-            self.archive(info={**self.info,"CFBundleVersion":"other"},**changes)
+            self.archive(info={**self.info,"CFBundleVersion":"920002055"},**changes)
             with self.subTest(stage=label):
                 expected="already installed" if label=="companion" else "partial overlay"
                 self.preflight("--check-input",1,expected)

@@ -1,6 +1,8 @@
 #include "Diagnostics.h"
 #import <Foundation/Foundation.h>
 #import "OfflineConfig.h"
+#import "OfflineBackup.h"
+#import "OfflineLyrics.h"
 #import "WireProto.h"
 #include <assert.h>
 
@@ -73,7 +75,7 @@ static TestTask *task(NSString *path, NSInteger status) {
     task.currentRequest = [NSURLRequest requestWithURL:url]; task.originalRequest = task.currentRequest;
     task.response = [[NSHTTPURLResponse alloc] initWithURL:url statusCode:status HTTPVersion:@"HTTP/2" headerFields:@{}]; return task;
 }
-int main(void) { @autoreleasepool {
+int main(int argc, char **argv) { @autoreleasepool {
     SAPDiagnosticsSetEnabled(true);
 
     NSData *unknown = SAPProtoInteger(98, 123456);
@@ -93,6 +95,19 @@ int main(void) { @autoreleasepool {
     assert([attribute(accountConfig,@"type",NO)isEqual:attribute(customize,@"type",NO)]);
     assert(SAPProtoNumber(SAPProtoFields(account),98,0)==123456);
     assert([SAPRewriteOfflineAccountAttributes(account)isEqual:account]);
+    assert(!SAPOfflineLyricsPatched());
+    if (argc == 2 && !strcmp(argv[1], "backup")) {
+        assert([SAPOfflineBackupValueForVersion(@"9.2.4") isEqual:@"ENABLED"]);
+        assert([SAPOfflineBackupValueForVersion(@"9.2.6") isEqual:@"UNRESTRICTED"]);
+        assert([SAPOfflineBackupValueForVersion(@"9.2.10") isEqual:@"UNRESTRICTED"]);
+        assert(SAPOfflineBackupPatched());
+        NSData *backup=SAPProtoBytes(1,SAPProtoBytes(3,SAPRewriteOfflineAccountAttributes(join(attrs,entry(@"offline-backup",SAPProtoBytes(4,[@"DISABLED" dataUsingEncoding:NSUTF8StringEncoding]))))));
+        assert([SAPProtoString(SAPProtoFields(attribute(backup,@"offline-backup",NO)),4) isEqual:SAPOfflineBackupValue()]);
+        assert([SAPProtoString(SAPProtoFields(attribute(accountConfig,@"offline-backup",NO)),4) isEqual:SAPOfflineBackupValue()]);
+    } else {
+        assert(!SAPOfflineBackupValueForVersion(@"9.2.6") && !SAPOfflineBackupPatched());
+        assert(!attribute(accountConfig,@"offline-backup",NO));
+    }
     for(NSData *bad in @[customize,bootstrap,NSData.data,SAPProtoInteger(1,0),
         SAPProtoBytes(1,SAPProtoBytes(1,[@"offline" dataUsingEncoding:NSUTF8StringEncoding])),
         entry(@"offline",SAPProtoInteger(2,2)),entry(@"offline",join(SAPProtoInteger(2,0),SAPProtoInteger(3,1))),

@@ -83,11 +83,14 @@ void SGPlayerStylePanel(UIView *content);
 // Called on the render thread, and only on the music's output (below) while Spotify's connection to it is taken
 // over (SGPlayerSpeedAllowed). The buffers are in SGPlayerMusicClientFormat's format. With `sounding` set, a pull stops
 // at the first part the mixer marks silent (Spotify has none of its sound there yet), leaves the rest silent unrendered
-// and sets the frames before it; without, every part is rendered, silent or not.
+// and sets the frames before it; without, every part is rendered, silent or not. `gap` means the mixer
+// supplied sound outside the stage since its last pull; buffered audio from before that gap is obsolete.
 typedef OSStatus (*SGPlayerPull)(void *context, UInt32 frames, AudioBufferList *data, UInt32 *sounding);
-typedef OSStatus (*SGPlayerStage)(UInt32 frames, AudioBufferList *data, SGPlayerPull pull, void *context);
+typedef OSStatus (*SGPlayerStage)(UInt32 frames, AudioBufferList *data, SGPlayerPull pull, void *context, bool gap);
 void SGPlayerSetStage(SGPlayerStage stage);
 @class SPTPlayerState;
+// Spotify's own rate before the local clock multiplier, including zero while stopped.
+double SGPlayerNativePlaybackSpeed(SPTPlayerState *state);
 // Sing's lead, for the own clock -[SPTPlayerState position] keeps away from 1x (SpeedPitch.x): the seconds it holds ahead
 // of what plays now, and the correction it takes off a report. Set once by Sing.x.
 typedef double (*SGPlayerHeldLead)(void);
@@ -152,6 +155,8 @@ void SGPlayerSetOutputControl(BOOL on, double gainDB, double thresholdDB, double
 // The format Spotify hands the music's output (its input scope, element 0), the one the stage's buffers are
 // in. NO when there is no such output. Not on the render thread.
 BOOL SGPlayerMusicClientFormat(AudioStreamBasicDescription *format);
+// The settled client format of the selected mixer callback only. For the stage's output watcher.
+BOOL SGPlayerStageFormat(AudioStreamBasicDescription *format);
 // `watcher` is called with the music's output each time it changes (NULL when there is none any more), Spotify
 // starts or stops it, or a format of it changes: the time to read its format, add a render notify to it and start
 // over what was held. Called on Spotify's audio thread or a queue of Shared/Player's, under a lock a dispose

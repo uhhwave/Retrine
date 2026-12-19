@@ -10,6 +10,7 @@
 //
 // Threading: main thread only; the cover's preparation runs off it.
 #import <UIKit/UIKit.h>
+#import "SGRBackdropInk.h"
 
 typedef NS_ENUM(NSInteger, SGRFluidSetting) {
     SGRFluidSpeed,        // percent of the turns' speed
@@ -37,15 +38,26 @@ SGRFluidRenderer SGRFluidRendererChosen(void);
 void SGRSetFluidRenderer(SGRFluidRenderer renderer);
 NSArray<NSString *> *SGRFluidRendererNames(void);   // in SGRFluidRenderer's order
 
+typedef NS_ENUM(NSInteger, SGRFluidActivity) {
+    SGRFluidActivityActive,
+    SGRFluidActivityPreparing, // Static copies only until the owning scene activates.
+    SGRFluidActivityInactive,
+};
+
 @interface SGRFluidLayer : CALayer
 @property (nonatomic, copy) void (^backdropChanged)(NSTimeInterval duration);
-// The cover, blurred off the main thread and crossfaded in. The same image again is a no-op.
+// The cover, blurred off the main thread and crossfaded in. Nil withdraws it, retaining the empty canvas.
 - (void)setArtwork:(UIImage *)image animated:(BOOL)animated;
+// Cancel any replacement while keeping the last presented cover on screen.
+- (void)retireArtwork;
 // Turning, or held still where it is. Off to begin with.
 @property (nonatomic) BOOL moving;
-@property (nonatomic) BOOL inactive;
+@property (nonatomic) SGRFluidActivity activity;
 @property (nonatomic, readonly) BOOL artworkMoving;
 // The part of the layer on screen, in its own coordinates: the copies turn about points in it and the
 // shade darkens its bottom, whatever the layer bleeds past it. The whole layer while empty.
 @property (nonatomic) CGRect visibleRect;
+@end
+
+@interface SGRFluidLayer (Ink) <SGRInkSource>
 @end

@@ -2,9 +2,9 @@ name: WireGuard checks
 on:
   workflow_dispatch:
   push:
-    paths: ['WireGuard/**', 'tweak/Sources/Shared/WireGuard/**', 'tweak/Sources/Core/SGRebind.h', 'tweak/Sources/Core/SGRebind.m', 'tweak/Sources/App/ModSettings.x', 'tweak/layout/**/Localizable.strings', 'harness/wireguard/**', 'scripts/spotify-transport-scan.py', 'scripts/quick.sh', 'tweak/Makefile', '.github/workflows/wireguard-check.yml']
+    paths: ['WireGuard/**', 'tweak/Sources/Shared/WireGuard/**', 'tweak/Sources/Core/SGRebind.h', 'tweak/Sources/Core/SGRebind.m', 'tweak/Sources/App/ModSettings.x', 'tweak/layout/**/Localizable.strings', 'harness/wireguard/**', 'scripts/spotify-transport-scan.py', 'scripts/macho_inspect.py', 'scripts/quick.sh', 'tweak/Makefile', '.github/workflows/wireguard-check.yml']
   pull_request:
-    paths: ['WireGuard/**', 'tweak/Sources/Shared/WireGuard/**', 'tweak/Sources/Core/SGRebind.h', 'tweak/Sources/Core/SGRebind.m', 'tweak/Sources/App/ModSettings.x', 'tweak/layout/**/Localizable.strings', 'harness/wireguard/**', 'scripts/spotify-transport-scan.py', 'scripts/quick.sh', 'tweak/Makefile', '.github/workflows/wireguard-check.yml', '.github/workflows/runner-queue-watchdog.yml']
+    paths: ['WireGuard/**', 'tweak/Sources/Shared/WireGuard/**', 'tweak/Sources/Core/SGRebind.h', 'tweak/Sources/Core/SGRebind.m', 'tweak/Sources/App/ModSettings.x', 'tweak/layout/**/Localizable.strings', 'harness/wireguard/**', 'scripts/spotify-transport-scan.py', 'scripts/macho_inspect.py', 'scripts/quick.sh', 'tweak/Makefile', '.github/workflows/wireguard-check.yml', '.github/workflows/runner-queue-watchdog.yml']
 permissions:
   contents: read
 concurrency:
@@ -15,6 +15,8 @@ env:
 jobs:
   engine:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -38,6 +40,8 @@ jobs:
       actions: write
     uses: ./.github/workflows/runner-queue-watchdog.yml
   apple:
+    permissions:
+      contents: read
     if: github.event_name == 'pull_request'
     runs-on: >-
       ${{ (endsWith(github.run_attempt, '0') || endsWith(github.run_attempt, '2') || endsWith(github.run_attempt, '4') ||
@@ -48,14 +52,8 @@ jobs:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
-        with:
-          repository: theos/theos
-          ref: 8167f59de02fd32cf45b16bfcb1330dfa5c9974c
-          path: theos
-          submodules: recursive
-          persist-credentials: false
-      - run: brew install make dpkg ldid
+      - uses: ./.github/actions/setup-theos
+      - uses: ./.github/actions/setup-clover
       - uses: actions/setup-go@44694675825211faa026b3c33043df3e48a5fa00 # v6.0.0
         with:
           go-version-file: WireGuard/go.mod
@@ -63,17 +61,13 @@ jobs:
       - run: scripts/check-layers.sh && python3 -B scripts/check-strings.py
       - run: bash harness/wireguard/check-connect-chain.sh
       - run: bash harness/wireguard/build-settings.sh
-      # Real IPA builds extract their own flags. Never distribute this fixture's tweak.
-      - name: Compile-only flag table
-        run: |
-          printf '#import "Flags.h"\nconst SGFlagDef SGFlagTable[] = {{"fixture", SGFlagBool, 0, 0, 0}};\nconst NSUInteger SGFlagCount = 0;\n' > tweak/Sources/Shared/Flags/SGFlagList.m
       - name: Cache the default build first
         run: |
           gmake -C tweak
           python3 -B harness/wireguard/check-build-mode.py disabled
       - name: Compile source-built WireGuard tweak
         run: |
-          gmake -C tweak package WIREGUARD=1
+          gmake -C tweak stage WIREGUARD=1
           python3 -B harness/wireguard/check-build-mode.py enabled
       - name: Return to default without cleaning
         run: |

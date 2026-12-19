@@ -44,6 +44,9 @@ static void timedIdleChecks(UIWindow *window) {
     check(settled, [NSString stringWithFormat:@"advancing whole line parks after settlement (link %@, %lu ticks, clock %@, visible %d)",
                     link ? @"installed" : @"absent", (unsigned long)view.ticks, [view valueForKey:@"clock"], !view.hidden]);
     if (!settled) { [view removeFromSuperview]; return; }
+    UIView *(^row)(void) = ^UIView *{ return [view valueForKey:@"shown"][@1]; };
+    check(row().layer.shouldRasterize && row().layer.rasterizationScale == window.screen.scale,
+          @"the waiting word line reuses its settled blur at screen resolution");
     NSUInteger ticks = view.ticks;
     for (int i = 0; i < 4; i++) {
         [view playerStateDidReport:SGPlayerState()];
@@ -87,9 +90,9 @@ static void timedIdleChecks(UIWindow *window) {
           @"break collapses before the next line without another player report");
     double clock = view.collapseClock;
     check(clock >= 29500 && clock < 30000, @"break collapse is on its own displayed timestamp");
-    UIView *(^row)(void) = ^UIView *{ return [view valueForKey:@"shown"][@1]; };
     check(extrasWait(^BOOL { return (row().accessibilityTraits & UIAccessibilityTraitSelected) != 0; }),
           @"word line selected at the end of the break");
+    check(!row().layer.shouldRasterize, @"the same line renders live as it comes into focus for its sweep");
     ticks = view.ticks;
     check(extrasWait(^BOOL { return view.ticks >= ticks + 4; }) && !link.paused && link.preferredFrameRateRange.maximum == 120,
           @"word sweep receives successive frames at the full-rate preference");

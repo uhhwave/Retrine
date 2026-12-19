@@ -1,6 +1,8 @@
 @interface SGRKaraokeView (BackingCheck)
 - (void)arrangeAt:(double)ms glide:(BOOL)glide;
+- (void)syncSungRowsAt:(double)ms;
 - (void)followSong;
+- (void)scheduleLink;
 @end
 
 static BOOL backingVisible(UIView *child) {
@@ -78,10 +80,14 @@ static void progressiveBackingChecks(UIWindow *window) {
         [view playerStateDidReport:SGPlayerState()];
         [view tick];
     };
+    HARNESS_AWAIT([view valueForKey:@"link"] != nil);
+    [view scheduleLink];
     scrub(7850);
-    scrub(8050);
     check((row(0).accessibilityTraits & UIAccessibilityTraitSelected) && (row(1).accessibilityTraits & UIAccessibilityTraitSelected),
-          @"unset preference keeps the overlap selected on the first tick of a small paused scrub past the lead's end");
+          @"a paused scrub selects both overlapping rows before the new display link's first callback");
+    scrub(8050);
+    check(row(0) && !(row(0).accessibilityTraits & UIAccessibilityTraitSelected) && (row(1).accessibilityTraits & UIAccessibilityTraitSelected),
+          @"a paused scrub past the backing's end selects only the response on the first tick");
     scrub(1000);
     void (^toggle)(BOOL) = ^(BOOL on) {
         UIView *old = row(0);
@@ -176,6 +182,39 @@ static void progressiveBackingChecks(UIWindow *window) {
     HARNESS_AWAIT([row(0).accessibilityLabel isEqual:@"Plain"]);
     check(view.untimed && backingVisible(child(0)) && CGRectGetMaxY(child(0).frame) == row(0).bounds.size.height,
           @"replacement with untimed lyrics always keeps the entire backing visible");
+
+    NSString *path = [NSBundle.mainBundle pathForResource:@"duet" ofType:@"ttml"];
+    NSArray<SGKaraokeLine *> *fixture = SGTTMLLines([NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil]);
+    NSUInteger cue = [fixture indexOfObjectPassingTest:^BOOL(SGKaraokeLine *line, NSUInteger index, BOOL *stop) {
+        return line.start == 63280 && line.end == 64269 && line.backing.end == 63380;
+    }];
+    if (!fixture || cue == NSNotFound) HARNESS_FAIL(@"Missing duet.ttml L24");
+    SGHarnessPlayingTrack = @"backing-duet";
+    SGKaraokeKeepLines(SGHarnessPlayingTrack, fixture);
+    scrub(63340);
+    HARNESS_AWAIT(row(cue) && child(cue));
+    BOOL (^echoLit)(void) = ^BOOL {
+        UIView *ink = [[[child(cue) valueForKey:@"words"] firstObject] valueForKey:@"lit"];
+        return ink && !ink.hidden && ink.alpha > 0 && child(cue).alpha > 0;
+    };
+    for (NSNumber *progressive in @[@NO, @YES]) {
+        UIView *old = row(cue);
+        [defaults setBool:progressive.boolValue forKey:SGRKeyLyricsProgressiveBacking];
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRLyricsTextDidChangeNotification object:nil];
+        HARNESS_AWAIT(row(cue) && row(cue) != old);
+        scrub(63340);
+        check(echoLit(), @"duet L24: paused seek into the backing lights its ink");
+        [view arrangeAt:63380 glide:NO];
+        [view syncSungRowsAt:63380];
+        check(backingVisible(child(cue)) && !echoLit() && (row(cue).accessibilityTraits & UIAccessibilityTraitSelected),
+              @"duet L24: backing dims at its exclusive end while the lead keeps singing");
+        scrub(63340);
+        check(echoLit(), @"duet L24: a backward seek relights the echo");
+        scrub(64000);
+        check(!echoLit() && (row(cue).accessibilityTraits & UIAccessibilityTraitSelected) &&
+              (progressive.boolValue ? child(cue).alpha == 0 : backingVisible(child(cue))),
+              @"duet L24: paused forward seek leaves only the lead lit in either display mode");
+    }
 
     SGHarnessPlayingTrack = @"backing-deadlines";
     lead = sungLine(0, @"Long lead");

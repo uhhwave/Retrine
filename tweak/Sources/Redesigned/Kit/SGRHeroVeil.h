@@ -1,7 +1,6 @@
 // The scroll veil over a page's hero, the picture across the top of the album, playlist and artist pages
 // (Album/AlbumHeader.x, Playlist/PlaylistHeader.x, Artist/ArtistHeader.x): as the page scrolls up the picture blurs
-// and dims into the page's color and moves up slower than the page, and pulled down past the top it zooms. With it
-// the page clips its SGRHeaderInfo under the top bar (-[SGRHeaderInfo clipUnderTopBarFollowing:]). Off unless switched on
+// and dims into the page's color and moves up slower than the page, and pulled down past the top it zooms. Off unless switched on
 // (SGRKeyHeroScrollVeil, read at launch); off, a hero makes no veil and draws as it always has.
 //
 // How far the page has scrolled, d, is measured rather than read off one scroll view: the hero's own upward
@@ -20,7 +19,16 @@
 BOOL SGRHeroScrollVeilOn(void);
 
 // The quintic smoothstep: 0 up to 0, 1 from 1, 6x^5 - 15x^4 + 10x^3 between.
-CGFloat SGRHeroVeilRamp(CGFloat x);
+static inline CGFloat SGRHeroVeilRamp(CGFloat x) {
+    if (x <= 0) return 0;
+    if (x >= 1) return 1;
+    return x * x * x * (x * (6 * x - 15) + 10);
+}
+extern const CGFloat SGRStretchHeroDissolve;
+void SGRHeroDissolve(CAGradientLayer *mask, CGRect bounds, CGFloat fade);
+void SGRHeroTopScrim(CAGradientLayer *layer, CGRect bounds);
+void SGRHeroTitleScrim(CAGradientLayer *layer, CGRect bounds, CGFloat rise, UIColor *color, CGFloat alpha);
+static const CGFloat SGRHeroTitleShade = 0.48;
 // The blur's radius at d: 0 up to 60, 24 from 320, on the ramp between, to the nearest quarter point; none under a
 // quarter point.
 CGFloat SGRHeroVeilBlurRadius(CGFloat distance);

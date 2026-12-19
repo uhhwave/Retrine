@@ -2,10 +2,14 @@
 // tab bar's composition (Navbar.x) and Mod Settings. Spotify's order of tabs stays as the mock has it.
 #import <UIKit/UIKit.h>
 #import "Shared/Fonts/Fonts.h"
+#import "Shared/Haptics/Haptics.h"
+#import "Shared/Player/SGLastTrack.h"
 
 SGAppFont SGAppFontDrawn(void) { return SGAppFontSystem; }
 
 UIColor *SGRAccentColor(void) { return nil; }
+NSNotificationName const SGRNowPlayingArtworkDidChangeNotification = @"harness.artwork";
+UIImage *SGRNowPlayingArtwork(NSString **uri, NSString **identity) { return nil; }
 __weak UIView *sgr_nowPlayingRoot = nil;
 NSHashTable<UIView *> *sgr_nowPlayingPainted = nil;
 __weak UIView *sgr_lyricsPageRoot = nil;
@@ -26,7 +30,8 @@ NSArray<UIView *> *SGRComposedTabItems(UIView *tabBar) { return nil; }
 // With `split` among the launch words, Search is a split tab, which TabBar.x stands on a bar of its own;
 // with `split2`, Create is one too; with `splitcreate`, Create alone.
 BOOL SGRTabIsApart(UIView *item) {
-    NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
+    extern NSArray<NSString *> *SGHarnessTabArguments(void);
+    NSArray<NSString *> *args = SGHarnessTabArguments();
     BOOL two = [args containsObject:@"split2"], create = [args containsObject:@"splitcreate"];
     if (![args containsObject:@"split"] && !two && !create) return NO;
     for (UIView *sub in item.subviews) {
@@ -39,6 +44,7 @@ BOOL SGRTabIsApart(UIView *item) {
 }
 // The tab the `lit` launch word sets by hand.
 UIView *SGRNavbarLitTab(void) { return sgHarnessLitTab; }
+UIView *SGRNavbarConfirmedTab(void) { return sgHarnessLitTab; }
 void SGRNavbarForgetTab(void) {
     if (sgHarnessLitTab) NSLog(@"[harness] the lit tab forgotten");
     sgHarnessLitTab = nil;
@@ -73,6 +79,7 @@ NSString *SGRShownTitle(NSString *trackID, NSString *title, NSString *artist, NS
 // card's text is split by its line alone.
 @class SPTPlayerState;
 SPTPlayerState *SGPlayerState(void) { return nil; }
+NSString *SGURIString(id uri) { return [uri description]; }
 // The player the card's next button skips on (NowPlayingBar.x): none here, so a tap on it does nothing.
 id SGPlayer(void) { return nil; }
 // Shared/Player/PlayerState.x's observers and repeat, which NowPlayingBar.x reaches for: no player here, so nothing
@@ -95,5 +102,13 @@ UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cach
 }
 void SGRPlayerShowLyricsOnOpen(void) {}
 void SGRPlayerShowQueue(UIView *from, BOOL fromBar) {}
-// Shared/Player/PlayerEvents.x, which TabBarMinimize.x listens to.
+// Shared/Player/PlayerEvents.x
 NSString *const SGPlayerTransitionNotification = @"spotifyglass.playerTransition";
+NSString *const SGPlayerTransitionEndedNotification = @"spotifyglass.playerTransitionEnded";
+NSUInteger sgHarnessSelections;
+void SGPlayFeedback(SGFeedback feedback) {
+    if (feedback == SGFeedbackToggle) sgHarnessSelections++;
+}
+void SGPrepareFeedback(SGFeedback feedback) {}
+SGShownTrack *SGShownTrackUpcoming(SPTPlayerTrack *track) { return nil; }
+void SGShownTrackArtwork(SGShownTrack *track, void (^done)(UIImage *)) { done(nil); }

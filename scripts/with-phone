@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+
+load_phone_env() {
+  local file SIGN_PROFILE=""
+  case "$1" in
+    /*) file="$1" ;;
+    *) file="$(retrine_find_local "$ROOT" "$1" || true)" ;;
+  esac
+  if [[ ! -f "$file" ]]; then
+    [[ -z "${PHONE_ENV:-}" ]] && return 0
+    echo "Selected PHONE_ENV file not found" >&2
+    return 1
+  fi
+  local exported_profile="${PHONE_SIGN_PROFILE-}"
+  unset PHONE_SIGN_PROFILE
+  . "$file"
+  PHONE_SIGN_PROFILE="${exported_profile:-${PHONE_SIGN_PROFILE:-$SIGN_PROFILE}}"
+  if [[ -n "$PHONE_SIGN_PROFILE" ]]; then
+    [[ "$PHONE_SIGN_PROFILE" = /* ]] || PHONE_SIGN_PROFILE="${file%/*}/$PHONE_SIGN_PROFILE"
+  else
+    unset PHONE_SIGN_PROFILE
+  fi
+}
+
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then return 0; fi
+set -euo pipefail
+if [[ $# -lt 2 || ! "$1" =~ ^[A-Za-z0-9._-]+$ || "$1" = . || "$1" = *..* ]]; then
+  echo "usage: scripts/with-phone <key> <command> [args...]" >&2
+  exit 2
+fi
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+. "$ROOT/scripts/local-root.sh"
+unset PHONE_UDID PHONE_PORT PHONE_DEVICE_PORT PHONE_HOST PHONE_TOKEN APP_BUNDLE PHONE_SIGN_PROFILE
+export PHONE_ENV=".phone.$1.env"
+shift
+load_phone_env "$PHONE_ENV"
+for name in PHONE_UDID PHONE_PORT PHONE_DEVICE_PORT APP_BUNDLE PHONE_HOST; do
+  if [[ -n "${!name-}" ]]; then
+    value="${!name}"
+    export "$name=$(printf '%s' "${value%%#*}" | tr -d '[:space:]')"
+  fi
+done
+export PHONE_TOKEN PHONE_SIGN_PROFILE
+exec "$@"

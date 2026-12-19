@@ -32,6 +32,8 @@ BOOL SGRPageFullCover(NSString *key);
 // Read at launch. Play's glyph and word in the color the page hands over (on unless switched off), else the accent;
 // the capsule stays white either way.
 #define SGRKeyPlayInPageColour @"spotifyglass.redesign.playInPageColour"
+#define SGRKeyFlatHeaderButtons @"spotifyglass.redesign.pages.flatHeaderButtons"
+#define SGRHeaderButtonsDidChangeNotification @"SGRHeaderButtonsDidChange"
 // SGRScrolledTitle.x: Spotify's small navigation title on content pages. On by default, live.
 #define SGRKeyPageTitleWhenScrolled @"spotifyglass.redesign.pageTitleWhenScrolled"
 // The artist page's Play round, its glyph alone (off unless switched on): Artist/ArtistHeader.x sets roundPlay.
@@ -45,6 +47,7 @@ BOOL SGRPageFullCover(NSString *key);
 typedef struct { CGFloat titleTop, playTop; } SGRHeaderPlacement;
 
 @interface SGRHeaderInfo : UIView
+- (void)sgr_refreshTheme;
 // YES when anything shown changed. nil or empty hides that line.
 - (BOOL)showTitle:(NSString *)title creator:(NSString *)creator length:(NSString *)length about:(NSString *)about;
 // Spotify's own control behind the creator line -- the album's artist row, the playlist's collaborators
@@ -100,17 +103,26 @@ typedef struct { CGFloat titleTop, playTop; } SGRHeaderPlacement;
 // capped with the rest at Extra Large), the name, the logo standing for it and the lines under it centered like the
 // album's. NO is the album's and the playlist's centered Title 2.
 @property (nonatomic) BOOL largeTitle;
-// Play a circle 64pt across with its glyph alone, its word only what VoiceOver reads, in a 64pt row, and the buttons
-// either side 44pt across, 20pt off it (the artist's, SGRKeyArtistRoundPlay). NO is the capsule in its 48pt row.
+// Play a circle 72pt across with its glyph alone, its word only what VoiceOver reads, in a 72pt row, and the buttons
+// either side 48pt across, 20pt off it (the artist's, SGRKeyArtistRoundPlay). NO is the capsule in its 48pt row.
 // Round, Play is cut out while SGRKeyArtistCutOutPlay is on. Set before the first -showShuffle:....
 @property (nonatomic) BOOL roundPlay;
+// Full-size muted glass beside a system Play/Pause glyph. Set before feeding the artist's row.
+@property (nonatomic) BOOL artistControls;
+// In shuffle's place, a button of the page's own instead of Spotify's shuffle (the artist's Info, its shuffle being Play's
+// hold): SGRMirrorButton's -showSymbol:label:action:, and -showShuffle:...'s shuffle is passed over while it is there.
+// nil `action` gives the place back to shuffle. Cheap to call again on every pass.
+- (void)showLeadingSymbol:(NSString *)symbol label:(NSString *)label action:(dispatch_block_t)action;
 // On every step of `scroll` and after each of the info's own passes: what of the content has gone under the pinned
 // top bar -- the window's top safe area and 44pt under it -- is clipped there, once it is half a point past it,
-// fading in over the 14pt under the line rather than cut at it; the clip goes when nothing is under the bar. The
-// album and playlist pages always ask, the artist page with the scroll veil (SGRHeroVeil.h).
+// fading in over the 14pt under the line. Hand off the title as it approaches the line.
 // nil stops following and takes the clip off. The mask is the info's own; one someone else
 // set is left alone. The scroll view is held weakly.
-- (void)clipUnderTopBarFollowing:(UIScrollView *)scroll;
+- (void)clipUnderTopBarFollowing:(UIScrollView *)scroll onPage:(UIView *)page;
+// Part of the scroll inset reserved for controls pulled down from above rest.
+@property (nonatomic) CGFloat reservedTopInset;
+@property (nonatomic, weak) UILabel *compactTitle;
+- (void)clipUnderTopBar;
 // Kept for the page, which reads them back to tell whether a pass has anything new to hand over: the play color
 // it last handed over, and whether it has found Spotify's buttons' row. The info itself never reads them.
 @property (nonatomic, strong) UIColor *handedPlayColor;

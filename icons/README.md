@@ -38,3 +38,49 @@ The following icons were not drawn by that page; they were generated with OpenAI
 | `Spotify_Liquid_Glass.png` | Translucent frosted liquid-glass orb with emerald-green refraction and etched soundwave on charcoal-black |
 | `Spotify_Midnight.png` | Deep midnight navy-black background with softly glowing mint-emerald soundwave disc |
 | `Spotify_Inverted.png` | Full-bleed Spotify green (`#1ED760`) background with matte black three-bar soundwave |
+
+## EeveeSpotify Reincarnated
+
+These 33 icons come from [SideloadLabs/EeveeSpotifyReincarnated](https://github.com/SideloadLabs/EeveeSpotifyReincarnated/tree/93269d05c4daf792194bb6982acaf228b4a44129/Assets/AppIcon/sources)
+(GPL-3.0). They were renamed for the app icon picker and normalized to 1024 × 1024 RGB PNGs.
+Transparent areas were composited over black or a solid color matched to the artwork.
+
+| Upstream file | Retrine file |
+|---|---|
+| `Asta_Liebe(Green).png` | `Asta_Liebe_Green.png` |
+| `Asta_Liebe(Red).png` | `Asta_Liebe_Red.png` |
+| `EeveeCustom.png` | `Eevee_Custom.png` |
+| `EeveeSpotifyAnime.png` | `Eevee_Spotify_Anime.png` |
+| `Eevify.png` | `Eevify.png` |
+| `EvilSpotify.png` | `Evil_Spotify.png` |
+| `EvilSpotifyDisco.png` | `Evil_Spotify_Disco.png` |
+| `Goldify.png` | `Goldify.png` |
+| `Greenify.png` | `Greenify.png` |
+| `HelloKittify.png` | `Hello_Kittify.png` |
+| `MikuSpotify.png` | `Miku_Spotify.png` |
+| `Pinkly.png` | `Pinkly.png` |
+| `SmallvilleSpotify.png` | `Smallville_Spotify.png` |
+| `Spotify2012.png` | `Spotify_2012.png` |
+| `SpotifyBlueDiamond.png` | `Spotify_Blue_Diamond.png` |
+| `SpotifyDarkBlue.png` | `Spotify_Dark_Blue.png` |
+| `SpotifyDeepGreen.png` | `Spotify_Deep_Green.png` |
+| `SpotifyFrieren.png` | `Spotify_Frieren.png` |
+| `SpotifyGloss.png` | `Spotify_Gloss.png` |
+| `SpotifyJuicy.png` | `Spotify_Juicy.png` |
+| `SpotifyLight.png` | `Spotify_Light.png` |
+| `SpotifyMiku.png` | `Spotify_Miku.png` |
+| `SpotifyMonochrome.png` | `Eevee_Spotify_Monochrome.png` |
+| `SpotifyPink.png` | `Spotify_Pink.png` |
+| `SpotifyPlatinum.png` | `Spotify_Platinum.png` |
+| `SpotifyPurpleNeon.png` | `Spotify_Purple_Neon.png` |
+| `SpotifyScrible.png` | `Spotify_Scribble.png` |
+| `SpotifyTennis.png` | `Spotify_Tennis.png` |
+| `SpotifyToys.png` | `Spotify_Toys.png` |
+| `SupermanSpotify.png` | `Superman_Spotify.png` |
+| `SupermanSpotify2.png` | `Superman_Spotify_2.png` |
+| `Supermanify.png` | `Supermanify.png` |
+| `zxcvbn.png` | `Spotify_Cat.png` |
+
+`SpotifyDisco.png` is a 152 × 152 framed rendering of the green disco ball already in
+`20th_Anniversary.png`. `Assets/AppIcon/zxcvbnz@3x.png` shows the same cat and phone as
+`zxcvbn.png`. Neither duplicate is included.

@@ -19,6 +19,7 @@
 #import "Redesigned/Home/Home.h"
 #import "Redesigned/Album/Album.h"
 #import "Redesigned/Album/AlbumNotes.h"
+#import "Redesigned/Album/AlbumSpotifyCounts.h"
 
 SGModRow *SGRHomeTopPicksRow(void) {
     return SGSwitchRow(SGL(@"settings.home.top_picks.title", @"Top picks"), nil, SGRKeyHomeTopPicks);
@@ -47,6 +48,7 @@ void SGMotionFile(NSURL *remote, void (^done)(NSURL *file)) { UNREACHED; }
 SGMotionTicket *SGMotionRequestFile(NSURL *remote, void (^done)(NSURL *file)) { UNREACHED; }
 SGMotionTicket *SGMotionRequestSongCover(NSString *artist, NSString *album, NSString *song, NSString *albumURI, NSString *trackURI, CGFloat pixels, void (^done)(NSURL *file)) { UNREACHED; }
 void SGRAlbumNotesChanged(UIView *page) { UNREACHED; }
+SGRAlbumCountsStore *SGRAlbumSpotifyCountsStore(void) { UNREACHED; }
 UIView *SGRAlbumPageOf(UIView *view) { UNREACHED; }
 UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cacheKey) { UNREACHED; }
 NSString *SGRFirstLabelText(UIView *root) { UNREACHED; }

@@ -13,12 +13,13 @@ static NSString *flagState(const SGFlagDef *flag, id value) {
     }
 }
 
-// Every flag in SGFlagTable, filtered by the search words; forced flags first while the search
+// Every catalog flag, filtered by the search words; forced flags first while the search
 // is empty. Bool flags get an Auto / Off / On control, the others a text field in an alert.
 @interface SGFlagsPage : SGPage <UISearchBarDelegate>
 @end
 
 @implementation SGFlagsPage {
+    SGFlagCatalog _catalog;
     NSArray<NSNumber *> *_shown;
     NSDictionary<NSString *, id> *_overrides;
     UISearchBar *_search;
@@ -37,7 +38,8 @@ static NSString *flagState(const SGFlagDef *flag, id value) {
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     _search = [UISearchBar new];
-    _search.placeholder = [NSString stringWithFormat:SGL(@"settings.flags.search.placeholder", @"Search %lu flags"), (unsigned long)SGFlagCount];
+    _catalog = SGGetFlagCatalog();
+    _search.placeholder = [NSString stringWithFormat:SGL(@"settings.flags.search.placeholder", @"Search %lu flags"), (unsigned long)_catalog.count];
     _search.searchBarStyle = UISearchBarStyleMinimal;
     _search.delegate = self;
     _header = SGNote(SGL(@"settings.flags.header.note", @"Auto keeps Spotify's value. Changes apply after you restart Spotify."));
@@ -65,8 +67,8 @@ static NSString *flagState(const SGFlagDef *flag, id value) {
     }
     NSArray<NSString *> *words = [_search.text.lowercaseString componentsSeparatedByString:@" "];
     NSMutableArray *forced = [NSMutableArray array], *rest = [NSMutableArray array];
-    for (NSUInteger i = 0; i < SGFlagCount; i++) {
-        NSString *key = @(SGFlagTable[i].key);
+    for (NSUInteger i = 0; i < _catalog.count; i++) {
+        NSString *key = @(_catalog.entries[i].key);
         BOOL match = YES;
         for (NSString *word in words) match = match && (!word.length || [key containsString:word]);
         if (match) [overrides[key] ? forced : rest addObject:@(i)];
@@ -89,7 +91,7 @@ static NSString *flagState(const SGFlagDef *flag, id value) {
 }
 
 - (const SGFlagDef *)flagAt:(NSInteger)row {
-    return &SGFlagTable[_shown[(NSUInteger)row].unsignedIntegerValue];
+    return &_catalog.entries[_shown[(NSUInteger)row].unsignedIntegerValue];
 }
 
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
@@ -111,7 +113,7 @@ static NSString *flagState(const SGFlagDef *flag, id value) {
         control.selectedSegmentTintColor = SGGreen();
         // Capped, so the segments leave the flag's name its room at the accessibility sizes.
         UIFont *font = SGCappedFont(SGSubtitleFont(), 15);
-        [control setTitleTextAttributes:@{NSForegroundColorAttributeName: UIColor.whiteColor, NSFontAttributeName: font} forState:UIControlStateNormal];
+        [control setTitleTextAttributes:@{NSForegroundColorAttributeName: SGPagePrimary(), NSFontAttributeName: font} forState:UIControlStateNormal];
         [control setTitleTextAttributes:@{NSForegroundColorAttributeName: SGOnAccent(), NSFontAttributeName: font} forState:UIControlStateSelected];
         control.tag = path.row;
         [control addTarget:self action:@selector(segmentChanged:) forControlEvents:UIControlEventValueChanged];

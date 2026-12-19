@@ -15,6 +15,7 @@ UIColor *SGRAccentColor(void) { return nil; }
 static NSArray<NSValue *> *givenFaces;
 static BOOL visionFails;
 static NSArray<NSValue *> *detectedFaces;
+extern NSUInteger SGRCoverReadTestClusterings;
 
 BOOL SGRCoverReadTestSubjects(CGImageRef bitmap, SGRCoverVision vision, NSArray<NSValue *> **faces, NSArray<NSValue *> **objects) {
     if (visionFails) return NO;
@@ -91,6 +92,7 @@ int main(void) {
     @autoreleasepool {
         // Solid: a flat border with centred art, dark, light and red; the art's bottom (80% of the side) and 5 points
         // more is where it stops being sharp, under 0.86.
+        SGRCoverReadTestClusterings = 0;
         SGRCoverReading *dark = readFinal(solidDarkCover());
         expectKind(@"solid dark", dark, SGRCoverKindSolidDark);
         expectFamily(@"solid dark", dark, 0, 0, 0.2);
@@ -111,6 +113,7 @@ int main(void) {
         SGRCoverReading *red = readFinal(solidRedCover());
         expectKind(@"solid red", red, SGRCoverKindSolidColour);
         expectFamily(@"solid red", red, 10, 45, 0.44 + 0.005);
+        if (SGRCoverReadTestClusterings) HARNESS_FAIL(@"solid covers: clustered %lu times, not 0", (unsigned long)SGRCoverReadTestClusterings);
 
         // Broken along 8% of the border it is still solid; with the art over 72% of the side it is not.
         expectKind(@"marked sleeve", readFinal(markedSleeveCover()), SGRCoverKindSolidDark);
@@ -123,12 +126,25 @@ int main(void) {
         expectKind(@"tiny logo", logo, SGRCoverKindSolidDark);
         expectFamily(@"tiny logo", logo, 0, 0, 0.2);
 
-        // Dark with a large orange accent: the orange, not the dark.
+        // Orange above a dark foot must not tint the page orange.
         givenFaces = @[];
+        SGRCoverReadTestClusterings = 0;
         NSArray<SGRCoverReading *> *accentReadings = readAll(darkAccentCover());
+        if (SGRCoverReadTestClusterings != 1) HARNESS_FAIL(@"dark accent: clustered %lu times, not once", (unsigned long)SGRCoverReadTestClusterings);
         SGRCoverReading *accent = accentReadings.lastObject;
-        expectKind(@"dark accent", accent, SGRCoverKindDarkAccent);
-        expectFamily(@"dark accent", accent, 40, 85, 0.44 + 0.005);
+        expectFamily(@"dark accent", accent, 270, 340, 0.32);
+        UIImage *poster = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(300, 400)]
+            imageWithActions:^(UIGraphicsImageRendererContext *context) {
+                fill(context.CGContext, CGRectMake(0, 0, 300, 350), 1, 0.4, 0);
+                fill(context.CGContext, CGRectMake(0, 350, 300, 50), 0, 0, 0);
+            }];
+        expectFamily(@"3:4 black foot", readFinal(poster), 0, 0, 0.05);
+        givenFaces = @[[NSValue valueWithCGRect:CGRectMake(0.2, 0.2, 0.4, 0.5)]];
+        UIImage *square = fixture(^(CGContextRef c, CGFloat side) {
+            fill(c, CGRectMake(0, 0, side, side * 0.875), 1, 0.4, 0);
+            fill(c, CGRectMake(0, side * 0.875, side, side * 0.125), 0, 0, 0);
+        });
+        HARNESS_CHECK(readFinal(square).subjectBottom == 0.7);
         // Not solid, so the pixel reading came first and the final one after it.
         if (accentReadings.count != 2 || accentReadings[0].final || !accentReadings[1].final)
             HARNESS_FAIL(@"dark accent: %lu readings, not a pixel one then a final one", (unsigned long)accentReadings.count);

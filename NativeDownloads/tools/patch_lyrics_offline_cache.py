@@ -31,49 +31,19 @@ The branch is located by its instruction shape, not by address or UUID. Two layo
     cmp  w8, #1
     b.ne ...
 
+Spotify 9.2.8 moved the cache lookup above the offline check (layout "hoisted", see find_hoisted): there the
+"value was cached" branch becomes a nop instead, and the same viewer flag check becomes mov w8, #1.
+
 Exactly one match is required; otherwise nothing changes and the report says why. Checked on Spotify 9.1.90,
-9.2.2 and 9.2.4; Eevee also checked 9.1.92, 9.1.98 and 9.2.0. Absent from 9.1.76 and 9.1.86.
+9.2.2, 9.2.4, 9.2.6 ("add") and 9.2.8 ("hoisted"); Eevee also checked 9.1.92, 9.1.98 and 9.2.0. Absent from
+9.1.76 and 9.1.86.
 """
 import argparse
 import json
 import struct
 from pathlib import Path
 
-MH_MAGIC_64 = 0xFEEDFACF
-LC_SEGMENT_64 = 0x19
-LC_UUID = 0x1B
-
-
-def _commands(data):
-    ncmds = struct.unpack_from("<I", data, 16)[0]
-    offset = 32
-    for _ in range(ncmds):
-        cmd, size = struct.unpack_from("<II", data, offset)
-        yield cmd, offset
-        offset += size
-
-
-def _text_section(data):
-    """(vmaddr, size, fileoff) of __TEXT,__text in a thin arm64 Mach-O, or None."""
-    if len(data) < 32 or struct.unpack_from("<I", data, 0)[0] != MH_MAGIC_64:
-        return None
-    for cmd, offset in _commands(data):
-        if cmd == LC_SEGMENT_64 and data[offset + 8:offset + 24].rstrip(b"\0") == b"__TEXT":
-            nsects = struct.unpack_from("<I", data, offset + 64)[0]
-            for index in range(nsects):
-                section = offset + 72 + index * 80
-                if data[section:section + 16].rstrip(b"\0") == b"__text":
-                    address, length, fileoff = struct.unpack_from("<QQI", data, section + 32)
-                    if fileoff + length <= len(data):
-                        return address, length, fileoff
-    return None
-
-
-def _uuid(data):
-    for cmd, offset in _commands(data):
-        if cmd == LC_UUID:
-            return data[offset + 8:offset + 24].hex()
-    return None
+from macho_text import _text_section, _uuid
 
 VIEWER_ENABLED = 0x52800028  # mov w8, #1, followed by the original cmp/b.ne
 
@@ -193,6 +163,99 @@ def find(data):
     return matches, patched
 
 
+NOP = 0xD503201F
+# How far before the cache check the offline check may be in layout "hoisted" (state spills, a copy, the check call).
+HOISTED_REACH = 24
+
+
+def _plain(word):
+    """True for an instruction that does not leave the straight line: anything but b, b.cond, cbz/cbnz, tbz/tbnz,
+    br/blr/ret. A bl returns, so it counts as plain."""
+    return not ((word & 0xFC000000) == 0x14000000 or (word & 0xFF000010) == 0x54000000
+                or (word & 0x7E000000) in (0x34000000, 0x36000000) or (word & 0xFE1F0000) == 0xD61F0000)
+
+
+def find_hoisted(data):
+    """Layout "hoisted" (Spotify 9.2.8): the compiler moved the cache lookup above the offline check, so the offline
+    branch only asks whether the looked-up value is empty:
+
+        ldr   xB, [xE, #slot]     ; the repository
+        ldrb  wA, [xB, #net]      ; network state (1 = offline)
+        ... cmp wA, #1 ; b.ne online
+        <straight-line spills and copies, no branch>
+        bl    is-empty check
+        cmp   w0, #1              ; 1 = nothing cached
+        b.ne  cached              ; <- becomes nop: the offline branch always reads SQLite
+        ldr   x8, [xE, #slot]     ; same repository
+        ldrb  w8, [x8, #flag]     ; <- becomes mov w8, #1 (isLyricsOfflineEnabled)
+        cmp   w8, #1 ; b.ne
+
+    The cached value stays where the lookup put it; the SQLite branch does not read it.
+    Returns (matches, patched) like find(): a match is (b.ne address, its file offset, fields)."""
+    section = _text_section(data)
+    if section is None:
+        return None, None
+    address, length, fileoff = section
+    count = length // 4
+    words = struct.unpack_from("<%dI" % count, data, fileoff)
+    matches, patched = [], []
+    for t in range(HOISTED_REACH, count - 6):
+        if words[t] != 0x7100041F or not _bl(words[t - 1]):  # cmp w0, #1 after a call
+            continue
+        slot, flag = _ldr_x(words[t + 2]), _ldrb(words[t + 3])
+        if slot is None or slot[2] != 8 or _cmp_one(words[t + 4]) != 8 or not _b_ne(words[t + 5]):
+            continue
+        done = words[t + 1] == NOP and words[t + 3] == VIEWER_ENABLED
+        if not done and (not _b_ne(words[t + 1]) or flag is None or flag[1:] != (8, 8)):
+            continue
+        network = None
+        for j in range(t - 2, t - HOISTED_REACH, -1):
+            if _b_ne(words[j]):
+                register = _cmp_one(words[j - 1])
+                for k in range(j - 2, max(j - 8, 1), -1):
+                    state, base = _ldrb(words[k]), _ldr_x(words[k - 1])
+                    if (state and state[2] == register and base and base[2] == state[1]
+                            and base[:2] == slot[:2]):
+                        network = state[0]
+                        break
+                break
+            if not _plain(words[j]):
+                break
+        if network is None:
+            continue
+        site = address + (t + 1) * 4
+        if done:
+            patched.append(site)
+        else:
+            matches.append((site, fileoff + (t + 1) * 4, {"network_state_offset": hex(network),
+                            "offline_flag_offset": hex(flag[0]), "repository_slot": hex(slot[0])}))
+    return matches, patched
+
+
+def _patch_hoisted(data, report):
+    matches, patched = find_hoisted(data)
+    if patched:
+        raise ValueError("Native offline lyrics cache branch is already patched")
+    if len(matches) != 1:
+        report["reason"] = ("offline lyrics cache branch not found in this Spotify version" if not matches
+                            else "offline lyrics cache branch is ambiguous (%d matches)" % len(matches))
+        report["candidates"] = [hex(site) for site, _, _ in matches]
+        return data, report
+    site, offset, fields = matches[0]
+    result = bytearray(data)
+    old = bytes(result[offset:offset + 4])
+    struct.pack_into("<I", result, offset, NOP)
+    flag_offset = offset + 8
+    old_flag = bytes(result[flag_offset:flag_offset + 4])
+    struct.pack_into("<I", result, flag_offset, VIEWER_ENABLED)
+    report.pop("candidates", None)
+    report.update({"applied": True, "layout": "hoisted", "entry": hex(site), "destination": hex(site + 4),
+                   "file_offset": offset, "old_bytes": old.hex(), "new_bytes": result[offset:offset + 4].hex(),
+                   "viewer_flag_file_offset": flag_offset, "old_flag_bytes": old_flag.hex(), **fields,
+                   "scope": "offline native lyrics fetch skips memory cache and reads native SQLite"})
+    return bytes(result), report
+
+
 def patch(data, spotify_version=None):
     """Patch the unique offline cache lookup. An unknown shape never raises: the executable is returned unchanged
     with the reason. Raises only for an executable that already carries this patch (the builder must start clean)."""
@@ -204,6 +267,9 @@ def patch(data, spotify_version=None):
     report["uuid"] = _uuid(data)
     if patched:
         raise ValueError("Native offline lyrics cache branch is already patched")
+    if not matches:
+        # Spotify 9.2.8 and later: the lookup sits before the offline check.
+        return _patch_hoisted(data, report)
     if len(matches) != 1:
         report["reason"] = ("offline lyrics cache branch not found in this Spotify version" if not matches
                             else "offline lyrics cache branch is ambiguous (%d matches)" % len(matches))

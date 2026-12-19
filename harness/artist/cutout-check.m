@@ -22,13 +22,14 @@
 #import "Redesigned/Kit/SGRPagePreview.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Artist/Artist.h"
+#import "Redesigned/Artist/ArtistHiddenReleases.h"
 
 #pragma mark - what the check does not compile
 
 // The accent hook (SGRAccent.x): the check's own accent, which it changes.
 static UIColor *sgh_accent;
 UIColor *SGRAccentColor(void) { return sgh_accent; }
-BOOL SGMotionAppleMusicOn(void) { return YES; }
+SGModRow *SGArtistSourcesRow(void) { return SGPageRow(@"Artist photo", ^UIViewController *{ return nil; }); }
 // Shared/AlbumQueue: the album's ⋯ records its album; no menu here.
 void SGAlbumQueueMarkSource(UIView *view) {}
 // Shared/Player/SGLastTrack.m, which brings the player: the card's placeholder art, a square of the color.
@@ -111,6 +112,13 @@ static BOOL sameShot(Shot *a, Shot *b, CGFloat tolerance) {
 
 #pragma mark - Spotify's play button
 
+@interface _TtC28EncoreConsumerMobile_BaseKit14PlayButtonView : UIView {
+@public
+    BOOL isPlaying;
+}
+@end
+@implementation _TtC28EncoreConsumerMobile_BaseKit14PlayButtonView @end
+
 // Spotify's play button as the capsule reads it: a control named by its word, holding its glyph in an image view its
 // own size (as ../artist/main.m builds it), which counts what fires it.
 @interface MockPlayButton : UIControl
@@ -137,7 +145,7 @@ static UIWindow *sgh_window;
 
 // Off screen in the window, as Spotify's concealed button is under the redesign's.
 static MockPlayButton *spotifyPlay(UIImage *glyph) {
-    UIView *source = [[UIView alloc] initWithFrame:CGRectMake(-200, 0, 48, 48)];
+    UIView *source = [[_TtC28EncoreConsumerMobile_BaseKit14PlayButtonView alloc] initWithFrame:CGRectMake(-200, 0, 48, 48)];
     MockPlayButton *button = [[MockPlayButton alloc] initWithFrame:source.bounds];
     button.disc.image = glyph;
     [source addSubview:button];
@@ -452,12 +460,13 @@ static void checkHeader(BOOL baseline) {
 
     UIView *roundStage = stage(CGRectMake(20, 200, 390, 140));
     SGRHeaderInfo *info = [[SGRHeaderInfo alloc] initWithFrame:roundStage.bounds];
+    info.artistControls = YES;
     info.roundPlay = YES;
     [roundStage addSubview:info];
     [info showShuffle:nil play:spotify.superview trailing:nil trailingFallback:nil playColor:page];
     [info layoutIfNeeded];
     SGRPlayCapsule *play = [info valueForKey:@"play"];
-    shoot(roundStage, @"round-play");
+    Shot *roundShot = shoot(roundStage, @"round-play");
     if (baseline) {
         NSLog(@"[harness] PASS baseline drawn");
         return;
@@ -471,6 +480,14 @@ static void checkHeader(BOOL baseline) {
 
     if (play.cutOut != cut) HARNESS_FAIL(@"round Play cut out %d with the setting %d", play.cutOut, cut);
     if (!cut) {
+        CGRect frame = [play convertRect:play.bounds toView:roundStage];
+        NSUInteger inkRows = 0;
+        for (size_t y = CGRectGetMinY(frame) * kScale; y < CGRectGetMaxY(frame) * kScale; y++) {
+            for (size_t x = CGRectGetMinX(frame) * kScale; x < CGRectGetMaxX(frame) * kScale; x++) {
+                if (near(rgbAt([roundShot at:x y:y]), rgbOf(page), 8)) { inkRows++; break; }
+            }
+        }
+        HARNESS_CHECK(inkRows >= 26 * kScale);
         if (play.layer.mask || ![play.fillColor isEqual:UIColor.whiteColor] || glyphOf(play).alpha != 1 || ![glyphOf(play).tintColor isEqual:page])
             HARNESS_FAIL(@"cut-out off: round Play is not white with its glyph in the page's color");
         NSLog(@"[harness] PASS cut-out off: round Play white, its glyph painted in the page's color");
@@ -497,6 +514,12 @@ static void checkHeader(BOOL baseline) {
             expectCut(@"artist header: round Play in the new accent", roundStage, play, background, painted, ink, rgbOf(fill), sgh_accent, 1);
         }
     }
+    ((_TtC28EncoreConsumerMobile_BaseKit14PlayButtonView *)spotify.superview)->isPlaying = YES;
+    spotify.accessibilityLabel = @"Pause";
+    spotify.disc.image = pauseCanvas();
+    [info layoutIfNeeded];
+    HARNESS_CHECK([play.accessibilityLabel isEqual:@"Pause"] && glyphOf(play).image.isSymbolImage);
+    HARNESS_CHECK(!sameShot(roundShot, shoot(roundStage, nil), 3));
     for (UIView *view in @[albumStage, roundStage, spotify.superview]) [view removeFromSuperview];
 }
 
@@ -594,6 +617,53 @@ static void checkSettings(UINavigationController *nav) {
     NSLog(@"[harness] PASS the Artists card cuts its Play out of %@: %lu glyph pixels show the field", fill, (unsigned long)glyphPixels);
 }
 
+#pragma mark - hidden releases
+
+// The row's texts as the manager's table shows them.
+static NSArray<NSString *> *releaseRowTexts(UITableView *table, NSInteger row) {
+    UITableViewCell *cell = [table.dataSource tableView:table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
+    UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
+    return @[content.text ?: @"", content.secondaryText ?: @""];
+}
+
+// Hidden releases on the Artists page: its row counts them and opens the list, by artist then title; Show on one
+// brings back that release alone.
+static void checkHiddenReleases(UINavigationController *nav) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSString *queen = @"spotify:artist:1dfeR4HaWDbWqFHLkxsg1d", *abba = @"spotify:artist:0LcJLqbBmaGUft1e9Mm8HV";
+    NSString *gold = @"spotify:album:3UMGYlQ0NwD8KsNfqBQx5D", *live = @"spotify:album:6i6folBtxKV28WX3msQ4FE",
+             *magic = @"spotify:album:7AyW5WPMgm6Zkc9GBGu7SR";
+    [defaults setObject:@{queen: @{live: @[@"Live Killers", @"Queen"], magic: @[@"A Kind of Magic", @"Queen"]},
+                          abba: @{gold: @[@"Gold", @"ABBA"]}} forKey:SGRKeyArtistHiddenReleases];
+    SGModPage *page = (SGModPage *)SGRArtistSettingsPage();
+    SGModRow *row = nil;
+    for (SGModSection *section in page.sections) for (SGModRow *candidate in section.rows)
+        if ([candidate.title isEqualToString:@"Hidden releases"]) row = candidate;
+    if (!row.page || ![row.value() isEqualToString:@"3"]) HARNESS_FAIL(@"Hidden releases row: %@, value %@", row, row.value ? row.value() : nil);
+    UITableViewController *list = (UITableViewController *)row.page();
+    nav.viewControllers = @[list];
+    [nav.view layoutIfNeeded];
+    [list beginAppearanceTransition:YES animated:NO];
+    [list endAppearanceTransition];
+    UITableView *table = list.tableView;
+    NSArray *expected = @[@[@"Gold", @"ABBA"], @[@"A Kind of Magic", @"Queen"], @[@"Live Killers", @"Queen"]];
+    NSMutableArray *shown = [NSMutableArray array];
+    for (NSInteger i = 0; i < [table.dataSource tableView:table numberOfRowsInSection:0]; i++) [shown addObject:releaseRowTexts(table, i)];
+    if (![shown isEqual:expected]) HARNESS_FAIL(@"hidden releases listed %@", shown);
+    NSIndexPath *second = [NSIndexPath indexPathForRow:1 inSection:0];
+    HARNESS_CHECK([[(id<UITableViewDelegate>)list tableView:table titleForDeleteConfirmationButtonForRowAtIndexPath:second] isEqual:@"Show"]);
+    [table.dataSource tableView:table commitEditingStyle:UITableViewCellEditingStyleDelete forRowAtIndexPath:second];
+    NSDictionary *left = @{queen: @{live: @[@"Live Killers", @"Queen"]}, abba: @{gold: @[@"Gold", @"ABBA"]}};
+    if (![[defaults dictionaryForKey:SGRKeyArtistHiddenReleases] isEqual:left]) HARNESS_FAIL(@"after Show: %@", [defaults dictionaryForKey:SGRKeyArtistHiddenReleases]);
+    for (NSInteger i = 1; i >= 0; i--)
+        [table.dataSource tableView:table commitEditingStyle:UITableViewCellEditingStyleDelete forRowAtIndexPath:[NSIndexPath indexPathForRow:i inSection:0]];
+    HARNESS_CHECK(![defaults objectForKey:SGRKeyArtistHiddenReleases]);
+    HARNESS_CHECK([table.dataSource tableView:table numberOfRowsInSection:0] == 1 &&
+                  [releaseRowTexts(table, 0) isEqual:(@[@"No hidden releases", @""])] &&
+                  ![table.dataSource tableView:table canEditRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]]);
+    NSLog(@"[harness] PASS hidden releases listed by artist, each shown again alone");
+}
+
 #pragma mark - the app
 
 @interface CutOutScene : UIResponder <UIWindowSceneDelegate>
@@ -603,6 +673,7 @@ static void checkSettings(UINavigationController *nav) {
 @implementation CutOutScene
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     sgh_window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+    sgh_window.traitOverrides.displayScale = kScale;
     sgh_window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     UINavigationController *nav = [UINavigationController new];
     sgh_window.rootViewController = nav;
@@ -614,6 +685,7 @@ static void checkSettings(UINavigationController *nav) {
         if (!baseline) {
             if ([sgh_mode isEqualToString:@"on"]) checkCapsule();
             checkSettings(nav);
+            if ([sgh_mode isEqualToString:@"off"]) checkHiddenReleases(nav);
         }
         NSLog(@"[harness] PASS cut-out Play, %@", sgh_mode);
         fflush(NULL);

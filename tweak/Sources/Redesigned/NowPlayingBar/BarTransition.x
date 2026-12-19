@@ -15,6 +15,7 @@
 #import "Shared/WireGuard/SGWGABI.h"
 #import "Redesigned/Kit/SGRGlass.h"
 #import "NowPlayingBar.h"
+#import "Redesigned/Navbar/BarTint.h"
 #import "Redesigned/Player/Player.h"
 
 // The panes to copy: glass views and UIKit's tab bar platters, whose glass is not a UIVisualEffectView.
@@ -23,7 +24,7 @@
 static void collectPanes(UIView *view, NSMutableArray<UIView *> *panes) {
     for (UIView *sub in view.subviews) {
         if (sub.hidden || sub.alpha < 0.01) continue;
-        if (SGIsGlassSurface(sub) || (!SGBelowiOS26() && [NSStringFromClass(sub.class) hasSuffix:@"PlatterView"])) {
+        if (SGIsGlassSurface(sub) || (!SGBelowiOS26() && SGClassEndsWith(sub.class, @"PlatterView"))) {
             [panes addObject:sub];
             continue;
         }
@@ -42,6 +43,7 @@ UIView *SGRCopyBarGlass(UIView *pane) {
             SGShapeGlass(copy,original.cornerRadius,original.capsule);
         } else SGShapeGlass(copy,pane.layer.cornerRadius,NO);
         copy.userInteractionEnabled = NO;
+        SGRCopyBarFilm(pane, copy);
         return copy;
     }
     BOOL platter = ![pane isKindOfClass:UIVisualEffectView.class];
@@ -59,6 +61,7 @@ UIView *SGRCopyBarGlass(UIView *pane) {
     glass.layer.cornerRadius = pane.layer.cornerRadius;
     glass.layer.cornerCurve = pane.layer.cornerCurve;
     glass.clipsToBounds = pane.clipsToBounds;
+    SGRCopyBarFilm(pane, glass);
     return glass;
 }
 
@@ -164,10 +167,12 @@ void SGRRetireBarStandIn(UIView *snapshot) {
 }
 
 void SGRDropTabStandIn(UIView *snapshot) {
-    snapshot.alpha = 0;
-    if (!SGBelowiOS26() || !snapshot) return;
-    snapshot.hidden = YES;
+    if (!snapshot) return;
+    // A second snapshot pass can return from the same animator after the morph has taken ownership.
     objc_setAssociatedObject(snapshot,&kDropped,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    snapshot.alpha = 0;
+    if (!SGBelowiOS26()) return;
+    snapshot.hidden = YES;
     SGRRetireBarStandIn(snapshot);
 }
 
@@ -277,7 +282,7 @@ void SGRSyncCompactStandIns(id transition, BOOL morph, BOOL inlineGlass) {
 %end
 %end
 
-%group SGRLegacyAnimatorStop
+%group SGRCompactAnimatorStop
 %hook UIViewPropertyAnimator
 - (void)stopAnimation:(BOOL)withoutFinishing {
     %orig;
@@ -290,10 +295,13 @@ void SGRSyncCompactStandIns(id transition, BOOL morph, BOOL inlineGlass) {
 %ctor {
     if (!SGRedesignedUI()) return;
     Class compact = NSClassFromString(@"_TtC19MainUI_TabBarUIImpl24CompactOverlayTransition");
+    BOOL supported = SGRCompactMorphSupported(compact);
+    if (SGBelowiOS26() || supported) {
+        %init(SGRCompactAnimatorStop);
+    }
     if (SGBelowiOS26()) {
-        %init(SGRLegacyAnimatorStop);
         // The supported compact morph synchronizes both snapshots after it decides who owns the glass.
-        if (SGRCompactMorphSupported(compact)) return;
+        if (supported) return;
     }
     if (SGWGMethodMatches(class_getInstanceMethod(compact, @selector(animateTransition:)), "v", @[@"@"])) {
         %init(SGRCompactBarSnapshots);

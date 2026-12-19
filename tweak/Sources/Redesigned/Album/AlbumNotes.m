@@ -4,6 +4,8 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Album.h"
 #import "AlbumNotes.h"
+#import "SGREditorial.h"
+#import "AlbumSpotifyCounts.h"
 
 static const CGFloat kSide = 20, kVertical = 12;
 static char kNotesKey, kFooterNoteKey;
@@ -14,28 +16,6 @@ SGRAlbumNotesPlace SGRAlbumNotesWhere(void) {
     return place >= SGRAlbumNotesUnderPlay && place <= SGRAlbumNotesOff ? place : SGRAlbumNotesUnderTracks;
 }
 
-@interface SGRAlbumNoteSheet : UIViewController
-@property (nonatomic, copy) NSString *text;
-@end
-@implementation SGRAlbumNoteSheet
-- (void)loadView {
-    UITextView *text = [UITextView new];
-    text.editable = NO;
-    text.font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
-    text.adjustsFontForContentSizeCategory = YES;
-    text.textColor = UIColor.labelColor;
-    text.backgroundColor = UIColor.systemBackgroundColor;
-    text.textContainerInset = UIEdgeInsetsMake(20, 16, 24, 16);
-    text.text = self.text;
-    self.view = text;
-    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-    self.title = SGL(@"settings.album.notes.title", @"Album notes");
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
-        target:self action:@selector(close)];
-}
-- (void)close { [self dismissViewControllerAnimated:YES completion:nil]; }
-@end
-
 @implementation SGRAlbumNoteView {
     UILabel *_label;
 }
@@ -43,22 +23,32 @@ SGRAlbumNotesPlace SGRAlbumNotesWhere(void) {
     if (!(self = [super initWithFrame:frame])) return nil;
     _label = [UILabel new];
     _label.numberOfLines = 0;
-    _label.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
-    _label.adjustsFontForContentSizeCategory = YES;
-    _label.textColor = SGRSecondary();
     [self addSubview:_label];
     self.isAccessibilityElement = YES;
-    self.accessibilityTraits = UIAccessibilityTraitButton;
-    self.accessibilityHint = SGL(@"settings.album.notes.open", @"Read the full album note");
     [self addTarget:self action:@selector(openNote) forControlEvents:UIControlEventTouchUpInside];
     return self;
 }
-- (void)setNotes:(NSDictionary *)notes {
-    _notes = [notes copy];
-    _label.text = notes[@"short"];
-    self.accessibilityLabel = _label.text;
+- (void)updateText {
+    NSString *summary = _notes[@"short"], *full = _notes[@"standard"];
+    BOOL more = full.length && ![full isEqual:summary];
+    UIFont *font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline compatibleWithTraitCollection:self.traitCollection];
+    _label.attributedText = SGREditorialPreview(summary, font, more, NO);
+    self.userInteractionEnabled = more;
+    self.accessibilityLabel = summary;
+    self.accessibilityTraits = more ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
+    self.accessibilityHint = more ? SGL(@"settings.album.notes.open", @"Read the full album note") : nil;
     [self invalidateIntrinsicContentSize];
     [self setNeedsLayout];
+}
+- (void)setNotes:(NSDictionary *)notes {
+    _notes = [notes copy];
+    [self updateText];
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (_notes && (![previous.preferredContentSizeCategory isEqual:self.traitCollection.preferredContentSizeCategory] ||
+                   previous.accessibilityContrast != self.traitCollection.accessibilityContrast))
+        [self updateText];
 }
 - (CGFloat)heightForWidth:(CGFloat)width {
     if (!_notes || width <= 2 * kSide) return 0;
@@ -72,27 +62,26 @@ SGRAlbumNotesPlace SGRAlbumNotesWhere(void) {
     _label.frame = CGRectInset(self.bounds, kSide, kVertical);
 }
 - (void)openNote {
-    if (![_notes[@"standard"] length]) return;
-    SGRAlbumNoteSheet *sheet = [SGRAlbumNoteSheet new];
-    sheet.text = _notes[@"standard"];
-    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:sheet];
-    navigation.modalPresentationStyle = UIModalPresentationPageSheet;
-    navigation.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.mediumDetent,
-                                                       UISheetPresentationControllerDetent.largeDetent];
-    SGPresentDark(navigation);
-    [SGTopController() presentViewController:navigation animated:YES completion:nil];
+    if (!self.userInteractionEnabled || ![_notes[@"standard"] length]) return;
+    SGRPresentEditorial(SGL(@"settings.album.notes.title", @"Album notes"), _notes[@"standard"]);
 }
 @end
 
 @interface SGRAlbumNotesState : NSObject
+@property (nonatomic) SGRAlbumNotesPlace place;
 @property (nonatomic, copy) NSString *identity;
 @property (nonatomic, copy) NSString *artist, *album;
 @property (nonatomic, weak) UIView *header;
 @property (nonatomic, weak) UIView *page;
 @property (nonatomic, copy) NSDictionary *edition;
+@property (nonatomic, copy) NSDictionary *displayedEdition;
+@property (nonatomic, copy) NSString *genre;
+@property (nonatomic, copy) dispatch_block_t redrawMetadata;
 @property (nonatomic, strong) NSMutableDictionary<NSIndexPath *, NSDictionary *> *tracks;
 @property (nonatomic) NSUInteger explicitTracks;
 @property (nonatomic, strong) NSNumber *trackCount, *releaseYear;
+@property (nonatomic, strong) SGRAlbumTrackIndex *index;
+@property (nonatomic, strong) NSNumber *metadataRating;
 @property (nonatomic, copy) NSString *consumptionText;
 @property (nonatomic, weak) UICollectionView *trackList;
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *, NSNumber *> *itemCounts;
@@ -103,6 +92,11 @@ SGRAlbumNotesPlace SGRAlbumNotesWhere(void) {
 @property (nonatomic, strong) NSMutableSet<NSString *> *diagnostics;
 @end
 @implementation SGRAlbumNotesState @end
+
+// Only URI-backed evidence survives reopening. Rows can disappear together during a list reload.
+static NSString *lastRatedIdentity;
+static SGRAlbumTrackIndex *lastRatedIndex;
+static NSNumber *lastRating;
 
 static void noteDiagnostic(SGRAlbumNotesState *state, NSString *event, NSString *detail) {
     NSMutableSet *logged = state.diagnostics;
@@ -145,21 +139,93 @@ static void placeUnderPlay(UIView *header, SGRAlbumNotesState *state) {
     noteDiagnostic(state, @"header-no-stack", @"display deferred: Under Play has no header stack");
 }
 
-static NSNumber *yearInHeader(UIView *header) {
-    UIView *metadata = SGRFindByIdentifier(header, @"Components.UI.MetadataRow", NULL);
-    __block NSNumber *year = nil;
-    __block BOOL conflictingYears = NO;
-    NSRegularExpression *years = [NSRegularExpression regularExpressionWithPattern:@"(?<![0-9])[0-9]{4}(?![0-9])" options:0 error:nil];
-    SGForEachView(metadata, ^(UIView *view) {
-        if (![view isKindOfClass:UILabel.class]) return;
-        NSString *text = ((UILabel *)view).text ?: @"";
+static NSNumber *metadataYear(NSArray<NSString *> *parts, BOOL *conflict) {
+    NSNumber *year = nil;
+    static NSRegularExpression *years;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        years = [NSRegularExpression regularExpressionWithPattern:@"(?<![0-9])[0-9]{4}(?![0-9])" options:0 error:nil];
+    });
+    for (NSString *text in parts) {
         for (NSTextCheckingResult *match in [years matchesInString:text options:0 range:NSMakeRange(0, text.length)]) {
             NSNumber *found = @([[text substringWithRange:match.range] integerValue]);
-            if (year && ![year isEqual:found]) conflictingYears = YES;
+            if (year && ![year isEqual:found]) {
+                if (conflict) *conflict = YES;
+                return nil;
+            }
             year = found;
         }
+    }
+    return year;
+}
+
+static NSNumber *yearInHeader(UIView *header) {
+    UIView *metadata = SGRFindByIdentifier(header, @"Components.UI.MetadataRow", NULL);
+    NSMutableArray *parts = [NSMutableArray array];
+    SGForEachView(metadata, ^(UIView *view) {
+        if ([view isKindOfClass:UILabel.class] && ((UILabel *)view).text) [parts addObject:((UILabel *)view).text];
     });
-    return conflictingYears ? nil : year;
+    return metadataYear(parts, NULL);
+}
+
+static NSString *releaseType(NSArray<NSString *> *parts) {
+    static NSRegularExpression *types;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        types = [NSRegularExpression regularExpressionWithPattern:
+            @"(?:^|[•·‧])\\s*(album|álbum|single|ep|compilation|recopilatorio|sencillo|singolo|"
+             "앨범|싱글|컴필레이션|专辑|專輯|单曲|單曲|合辑|合輯|迷你专辑|迷你專輯|альбом|сингл|сборник|"
+             "мини-альбом|đĩa đơn|tuyển tập|アルバム|シングル)(?=\\s*(?:$|[•·‧]|[0-9]))"
+            options:NSRegularExpressionCaseInsensitive error:nil];
+    });
+    NSString *type = nil;
+    for (NSString *part in parts) {
+        for (NSTextCheckingResult *match in [types matchesInString:part options:0 range:NSMakeRange(0, part.length)]) {
+            if (type) return nil;
+            type = [part substringWithRange:[match rangeAtIndex:1]];
+        }
+    }
+    return type;
+}
+
+NSString *SGRAlbumMetadataLine(NSArray<NSString *> *parts, UIView *page, UIFont *font, CGFloat width) {
+    if (!parts.count) return nil;
+    NSString *line = [parts componentsJoinedByString:@" "];
+    SGRAlbumNotesState *state = objc_getAssociatedObject(page, &kNotesKey);
+    BOOL compact = SGFlag(SGRKeyAlbumCompactMetadata, NO);
+    NSString *genre = SGFlag(SGRKeyAlbumGenre, NO) ? state.genre : nil;
+    if (!compact && !genre) return line;
+    BOOL conflict = NO;
+    NSNumber *year = metadataYear(parts, &conflict);
+    if (conflict) return line;
+    NSString *type = compact && year.integerValue > 0 ? releaseType(parts) : nil;
+    if (type) line = [NSString stringWithFormat:@"%@ · %@", type, year];
+    if (!genre || !font) return line;
+    NSString *candidate = [NSString stringWithFormat:@"%@ · %@", genre, line];
+    if ([candidate rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location != NSNotFound) return line;
+    NSDictionary *attributes = @{NSFontAttributeName:font};
+    CGSize size = [candidate sizeWithAttributes:attributes];
+    return ceil(size.width) <= width && ceil(size.height) == ceil([line sizeWithAttributes:attributes].height) ? candidate : line;
+}
+
+void SGRAlbumDisplayMetadata(NSArray<NSString *> *parts, UIView *page, UIFont *font, CGFloat width,
+                             void (^display)(NSString *line)) {
+    SGRAlbumNotesState *state = objc_getAssociatedObject(page, &kNotesKey);
+    if (state && font && SGFlag(SGRKeyAlbumGenre, NO)) {
+        __weak UIView *weakPage = page;
+        state.redrawMetadata = ^{
+            display(SGRAlbumMetadataLine(parts, weakPage, font, width));
+        };
+        state.redrawMetadata();
+    } else {
+        display(SGRAlbumMetadataLine(parts, page, font, width));
+    }
+}
+
+static void setGenre(SGRAlbumNotesState *state, NSString *genre) {
+    if (state.genre == genre || [state.genre isEqual:genre]) return;
+    state.genre = genre;
+    if (state.redrawMetadata) state.redrawMetadata();
 }
 
 static NSNumber *countInText(NSString *consumption) {
@@ -180,6 +246,23 @@ static NSNumber *countInText(NSString *consumption) {
     return nil;
 }
 
+static void updatePlacement(SGRAlbumNotesState *state) {
+    SGRAlbumNotesPlace place = SGRAlbumNotesWhere();
+    if (state.place == place) return;
+    state.place = place;
+    if (!state.view.notes) return;
+    [state.view removeFromSuperview];
+    SGRAlbumNotesChanged(state.page);
+}
+
+static void displayNote(SGRAlbumNotesState *state, NSDictionary *notes) {
+    if (state.view.notes == notes || [state.view.notes isEqual:notes]) return;
+    state.displayedEdition = notes ? state.edition : nil;
+    state.view.notes = notes;
+    if (!notes) [state.view removeFromSuperview];
+    if (state.place != SGRAlbumNotesOff) SGRAlbumNotesChanged(state.page);
+}
+
 // Counters make this independent of the number of tracks already seen. Called
 // only for a changed entry, count/year, or album identity, never ordinary layout.
 static BOOL updateEdition(SGRAlbumNotesState *state) {
@@ -188,32 +271,74 @@ static BOOL updateEdition(SGRAlbumNotesState *state) {
     SGRAlbumNotesTestDidRecompute();
 #endif
     NSMutableDictionary *edition = [NSMutableDictionary dictionary];
-    if (state.trackCount) edition[@"trackCount"] = state.trackCount;
-    if (state.releaseYear) edition[@"releaseYear"] = state.releaseYear;
-    BOOL complete = state.trackCount.unsignedIntegerValue > 0 &&
-                    state.tracks.count == state.trackCount.unsignedIntegerValue;
-    if (state.explicitTracks) edition[@"explicit"] = @YES;
-    else if (complete) edition[@"explicit"] = @NO;
+    NSNumber *count = state.index ? @(state.index.trackCount) : state.trackCount;
+    NSNumber *year = state.index.releaseYear ?: state.releaseYear;
+    if (count && (!state.trackCount || [state.trackCount isEqual:count])) edition[@"trackCount"] = count;
+    if (year && (!state.releaseYear || [state.releaseYear isEqual:year])) edition[@"releaseYear"] = year;
+    NSUInteger expected = [edition[@"trackCount"] unsignedIntegerValue];
+    BOOL complete = expected > 0 && state.tracks.count == expected;
+    NSNumber *rowRating = state.explicitTracks ? @YES : complete ? @NO : nil;
+    NSNumber *ratingEvidence = state.metadataRating ?: rowRating;
+    if (ratingEvidence && (!rowRating || [rowRating isEqual:ratingEvidence])) edition[@"explicit"] = ratingEvidence;
+    // A reload can withdraw row evidence without contradicting the displayed edition.
+    // Never feed that edition back into matching the new snapshot.
+    NSDictionary *shown = state.displayedEdition;
+    if (shown && ((count && ![edition[@"trackCount"] isEqual:shown[@"trackCount"]]) ||
+                  (year && ![edition[@"releaseYear"] isEqual:shown[@"releaseYear"]]) ||
+                  (ratingEvidence && ![edition[@"explicit"] isEqual:shown[@"explicit"]])))
+        displayNote(state, nil);
     // This owner runs only when evidence changes, not on an ordinary layout.
     // Coverage can grow while the effective rating remains unknown or explicit.
     NSString *rating = edition[@"explicit"] ? ([edition[@"explicit"] boolValue] ? @"explicit" : @"clean") : @"unknown";
     SGLog(@"album notes: %@ by %@: rating=%@ seen=%lu/%@ explicitRows=%lu rebuilding=%d",
         state.album ?: @"(pending)", state.artist ?: @"(pending)", rating,
-        (unsigned long)state.tracks.count, state.trackCount ?: @"unknown",
+        (unsigned long)state.tracks.count, edition[@"trackCount"] ?: @"unknown",
         (unsigned long)state.explicitTracks, !complete);
     if ([state.edition isEqual:edition]) return NO;
     state.edition = edition;
     return YES;
 }
 
+static void detachTrackList(SGRAlbumNotesState *state) {
+    if (objc_getAssociatedObject(state.trackList, &SGRAlbumNotesCollectionOwnerKey) == state)
+        objc_setAssociatedObject(state.trackList, &SGRAlbumNotesCollectionOwnerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    state.trackList = nil;
+}
+
+static void forgetLastRating(void) {
+    lastRatedIdentity = nil;
+    lastRatedIndex = nil;
+    lastRating = nil;
+}
+
+static void disableNotes(UIView *page) {
+    forgetLastRating();
+    SGRAlbumNotesState *state = objc_getAssociatedObject(page, &kNotesKey);
+    if (!state) return;
+    detachTrackList(state);
+    objc_setAssociatedObject(page, &kNotesKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    setGenre(state, nil);
+    displayNote(state, nil);
+    state.page = nil;
+}
+
+static BOOL needsEdition(void) {
+    return SGRAlbumNotesWhere() != SGRAlbumNotesOff || SGFlag(SGRKeyAlbumGenre, NO);
+}
+
+static BOOL acceptsResults(SGRAlbumNotesState *state) {
+    if (!state.page) return NO;
+    if (needsEdition()) return YES;
+    disableNotes(state.page);
+    return NO;
+}
+
 static void refreshNote(UIView *page, SGRAlbumNotesState *state) {
     NSUInteger generation = ++state.generation;
-    BOOL hadNote = state.view.notes != nil;
-    state.view.notes = nil;
-    [state.view removeFromSuperview];
-    if (hadNote) SGRAlbumNotesChanged(page);
-    NSString *reason = !state.identity.length ? @"missing identity" : !state.trackCount ? @"missing Spotify trackCount" :
-        !state.releaseYear ? @"missing Spotify releaseYear" : !state.edition[@"explicit"] ? @"unknown Spotify rating" : nil;
+    setGenre(state, nil);
+    if (!needsEdition()) return;
+    NSString *reason = !state.identity.length ? @"missing identity" : !state.edition[@"trackCount"] ? @"missing or conflicting Spotify trackCount" :
+        !state.edition[@"releaseYear"] ? @"missing or conflicting Spotify releaseYear" : !state.edition[@"explicit"] ? @"unknown Spotify rating" : nil;
     if (reason) {
         noteDiagnostic(state, reason, [@"refuse: " stringByAppendingString:reason]);
         return;
@@ -221,19 +346,49 @@ static void refreshNote(UIView *page, SGRAlbumNotesState *state) {
     noteDiagnostic(state, @"catalog-request", @"page evidence ready; requesting shared catalog record (independent of cached motion cover)");
     __weak UIView *weakPage = page;
     __weak SGRAlbumNotesState *weakState = state;
-    SGMotionAlbumNotes(state.artist, state.album, state.edition, ^(NSDictionary *notes) {
+    SGMotionAlbumNotes(state.artist, state.album, state.edition, ^(NSDictionary *metadata) {
         SGRAlbumNotesState *current = weakState;
-        if (!weakPage || !current) return;
+        if (!weakPage || !acceptsResults(current)) return;
         if (current.generation != generation) {
             noteDiagnostic(current, @"stale-result", @"discard: stale catalog result");
             return;
         }
+        setGenre(current, metadata[@"genre"]);
+        NSDictionary *notes = metadata[@"short"] ? metadata : nil;
         noteDiagnostic(current, notes ? @"accepted" : @"catalog-refused",
             notes ? @"accept: note ready" : @"refuse: catalog supplied no eligible note (see catalog diagnostic)");
-        current.view.notes = notes;
+        updatePlacement(current);
+        displayNote(current, notes);
         placeUnderPlay(current.header, current);
-        if (notes) SGRAlbumNotesChanged(weakPage);
     });
+}
+
+static void loadEdition(SGRAlbumNotesState *state, NSString *uri) {
+    NSString *identity = state.identity;
+    __weak SGRAlbumNotesState *weakState = state;
+    SGRAlbumCountsStore *store = SGRAlbumSpotifyCountsStore();
+    [store loadTrackIndex:uri completion:^(SGRAlbumTrackIndex *index) {
+        SGRAlbumNotesState *current = weakState;
+        if (!acceptsResults(current) || !index || ![current.identity isEqual:identity]) return;
+        if (current.index && (![current.index.tracks isEqual:index.tracks] ||
+            current.index.trackCount != index.trackCount || ![current.index.releaseYear isEqual:index.releaseYear])) {
+            if (current.index == lastRatedIndex) forgetLastRating();
+            current.metadataRating = nil;
+        }
+        current.index = index;
+        if (updateEdition(current)) refreshNote(current.page, current);
+        [store loadExplicitRating:index completion:^(NSNumber *rating) {
+            SGRAlbumNotesState *live = weakState;
+            if (!acceptsResults(live) || !rating || live.index != index) return;
+            if (index.releaseYear) {
+                lastRatedIdentity = identity;
+                lastRatedIndex = index;
+                lastRating = rating;
+            }
+            live.metadataRating = rating;
+            if (updateEdition(live)) refreshNote(live.page, live);
+        }];
+    }];
 }
 
 static NSMutableDictionary<NSNumber *, NSNumber *> *itemCounts(UICollectionView *list, NSDictionary *known) {
@@ -243,10 +398,7 @@ static NSMutableDictionary<NSNumber *, NSNumber *> *itemCounts(UICollectionView 
     return counts;
 }
 
-// Index paths no longer identify the tracks we recorded. The count must also
-// be read again from the new snapshot's consumption cell, not inherited from an
-// old edition. A newly observed explicit row is sufficient for rating, whereas
-// clean still needs every track of the new snapshot.
+// Only URI-bound metadata survives a new collection snapshot.
 static void resetSnapshot(UIView *page, SGRAlbumNotesState *state, NSString *reason) {
     if (state.snapshotDepth && state.snapshotInvalidated) return;
     state.snapshotInvalidated = state.snapshotDepth > 0;
@@ -255,8 +407,7 @@ static void resetSnapshot(UIView *page, SGRAlbumNotesState *state, NSString *rea
     state.explicitTracks = 0;
     state.trackCount = nil;
     state.consumptionText = nil;
-    updateEdition(state);
-    refreshNote(page, state);
+    if (updateEdition(state)) refreshNote(page, state);
 }
 
 void SGRAlbumNotesObserveSnapshot(UICollectionView *list) {
@@ -324,34 +475,45 @@ NSDictionary *SGRAlbumNotesEdition(UIView *page) {
     return state.edition ?: @{};
 }
 
-void SGRAlbumNotesUpdate(UIView *header, UIView *page, NSString *artist, NSString *album) {
+void SGRAlbumNotesUpdate(UIView *header, UIView *page, NSString *artist, NSString *album, NSString *albumURI) {
     if (!page) return;
+    if (!needsEdition()) {
+        disableNotes(page);
+        return;
+    }
     SGRAlbumNotesState *state = stateOf(page);
-    NSString *identity = artist.length && album.length ? [NSString stringWithFormat:@"%@\n%@", artist, album] : @"";
+    state.redrawMetadata = nil;
+    updatePlacement(state);
+    NSString *identity = artist.length && album.length ? [NSString stringWithFormat:@"%@\n%@\n%@", artist, album, albumURI ?: @""] : @"";
     BOOL changedIdentity = ![state.identity isEqual:identity];
     if (changedIdentity) state.diagnostics = nil;
     if (changedIdentity && state.identity.length) {
+        displayNote(state, nil);
         [state.tracks removeAllObjects];
         state.explicitTracks = 0;
         state.trackCount = state.releaseYear = nil;
+        state.index = nil;
+        state.metadataRating = nil;
         state.consumptionText = nil;
-        if (objc_getAssociatedObject(state.trackList, &SGRAlbumNotesCollectionOwnerKey) == state)
-            objc_setAssociatedObject(state.trackList, &SGRAlbumNotesCollectionOwnerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        state.trackList = nil;
+        detachTrackList(state);
         state.itemCounts = nil;
         state.snapshotDepth = 0;
         state.snapshotInvalidated = NO;
     }
-    state.identity = identity;
+    if (changedIdentity) {
+        state.identity = identity;
+        if ([lastRatedIdentity isEqual:identity]) {
+            state.index = lastRatedIndex;
+            state.metadataRating = lastRating;
+        }
+    }
     state.artist = artist;
     state.album = album;
     state.header = header;
     if (changedIdentity) {
-        SGRAlbumNotesPlace place = SGRAlbumNotesWhere();
         noteDiagnostic(state, @"placement", [NSString stringWithFormat:@"placement=%@",
-            place == SGRAlbumNotesOff ? @"Off; refuse: setting off" : place == SGRAlbumNotesUnderPlay ? @"Under Play" : @"Under tracks"]);
+            state.place == SGRAlbumNotesUnderPlay ? @"Under Play" : @"Under tracks"]);
     }
-    if (SGRAlbumNotesWhere() == SGRAlbumNotesOff) return;
     NSNumber *year = yearInHeader(header);
     BOOL changedYear = year && ![state.releaseYear isEqual:year];
     if (changedYear) state.releaseYear = year;
@@ -361,12 +523,13 @@ void SGRAlbumNotesUpdate(UIView *header, UIView *page, NSString *artist, NSStrin
     if (changedIdentity || changedYear) {
         BOOL changedEdition = updateEdition(state);
         if (changedIdentity || changedEdition) refreshNote(page, state);
+        if (changedIdentity && identity.length && albumURI) loadEdition(state, albumURI);
     }
     placeUnderPlay(header, state);
 }
 
 void SGRAlbumNotesObserveCell(UICollectionViewCell *cell) {
-    if (SGRAlbumNotesWhere() == SGRAlbumNotesOff) return;
+    if (!needsEdition()) return;
     UIView *page = SGRAlbumPageOf(cell);
     if (!page) return;
     UIView *content = cell.contentView.subviews.firstObject;
@@ -384,8 +547,7 @@ void SGRAlbumNotesObserveCell(UICollectionViewCell *cell) {
         }
         if (state.trackList != list) {
             if (state.itemCounts.count) resetSnapshot(page, state, @"track collection changed");
-            if (objc_getAssociatedObject(state.trackList, &SGRAlbumNotesCollectionOwnerKey) == state)
-                objc_setAssociatedObject(state.trackList, &SGRAlbumNotesCollectionOwnerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            detachTrackList(state);
             state.trackList = list;
             objc_setAssociatedObject(list, &SGRAlbumNotesCollectionOwnerKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             state.itemCounts = [NSMutableDictionary dictionary];

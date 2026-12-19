@@ -17,12 +17,13 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     -I"$SRC" -Wall -Wextra -Wno-unused-parameter -Wno-deprecated-declarations \
     "$SRC/Core/SGTopController.m" "$HERE/retrine-keyboard-top-controller-check.m" "$HERE/../scene.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation \
-    -o "$APP/Contents/MacOS/Check"
+    "$HERE/../catalyst-start.c" -o "$APP/Contents/MacOS/Check"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>Check</string>
+<key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIdentifier</key><string>com.retrine.keyboard-top-controller-check</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>UIApplicationSceneManifest</key><dict>
@@ -35,4 +36,4 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 codesign -f -s - "$APP" >/dev/null 2>&1
-"$APP/Contents/MacOS/Check"
+sh "$HERE/../launch-catalyst.sh" "$APP" 'retrine-keyboard-top-controller-check: \([1-9][0-9]*\)/\1 passed'

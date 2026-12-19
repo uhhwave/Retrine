@@ -31,44 +31,55 @@ static id thumbnail(NSURL *url, CGFloat pixels) {
     CFRelease(source);
     return image;
 }
-BOOL SGCoverWriteStill(NSURL *picture, NSURL *movie, NSURL *output, NSError **error) {
+static NSData *stillJPEG(NSURL *picture, NSURL *movie, NSURL *partial, NSError **error) {
+    BOOL profile = !partial;
     id frame = picture ? thumbnail(picture, SGCoverStillMaxPixels) : nil;
-    if (!frame) {
+    if (!frame && movie) {
         AVAssetImageGenerator *generator = [AVAssetImageGenerator assetImageGeneratorWithAsset:[AVURLAsset URLAssetWithURL:movie options:nil]];
         generator.appliesPreferredTrackTransform = YES;
         generator.maximumSize = CGSizeMake(2 * SGCoverStillMaxPixels, 2 * SGCoverStillMaxPixels);
         frame = CFBridgingRelease([generator copyCGImageAtTime:kCMTimeZero actualTime:NULL error:error]);
     }
-    if (!frame) return NO;
+    if (!frame) return nil;
     CGImageRef cg = (__bridge CGImageRef)frame;
     size_t w = CGImageGetWidth(cg), h = CGImageGetHeight(cg), crop = MIN(w, h), side = MIN(crop, SGCoverStillMaxPixels);
+    size_t width = profile ? w : side, height = profile ? h : side;
     CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef ctx = CGBitmapContextCreate(NULL, side, side, 8, 0, rgb, (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
+    CGContextRef ctx = CGBitmapContextCreate(NULL, width, height, 8, 0, rgb, (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
     CGColorSpaceRelease(rgb);
-    CGImageRef square = CGImageCreateWithImageInRect(cg, CGRectMake((w-crop)/2, (h-crop)/2, crop, crop));
-    if (ctx && square) CGContextDrawImage(ctx, CGRectMake(0, 0, side, side), square);
-    CGImageRef pixels = ctx && square ? CGBitmapContextCreateImage(ctx) : NULL;
-    CGImageRelease(square);
+    CGImageRef region = profile ? CGImageRetain(cg) : CGImageCreateWithImageInRect(cg, CGRectMake((w-crop)/2, (h-crop)/2, crop, crop));
+    if (ctx && region) CGContextDrawImage(ctx, CGRectMake(0, 0, width, height), region);
+    CGImageRef pixels = ctx && region ? CGBitmapContextCreateImage(ctx) : NULL;
+    CGImageRelease(region);
     CGContextRelease(ctx);
-    NSURL *partial = [output URLByAppendingPathExtension:@"partial"];
     NSMutableData *jpeg = [NSMutableData data];
     CGImageDestinationRef dst = pixels ? CGImageDestinationCreateWithData((__bridge CFMutableDataRef)jpeg, (__bridge CFStringRef)UTTypeJPEG.identifier, 1, NULL) : NULL;
     if (dst) CGImageDestinationAddImage(dst, pixels, NULL);
     BOOL ok = dst && CGImageDestinationFinalize(dst);
     if (dst) CFRelease(dst);
     CGImageRelease(pixels);
-    if (!ok) { if (error) *error = invalid(); return NO; }
-    if (![jpeg writeToURL:partial options:NSDataWritingWithoutOverwriting error:error]) return NO;
-    CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)partial, NULL);
+    if (!ok) { if (error) *error = invalid(); return nil; }
+    if (partial && ![jpeg writeToURL:partial options:NSDataWritingWithoutOverwriting error:error]) return nil;
+    CGImageSourceRef src = partial ? CGImageSourceCreateWithURL((__bridge CFURLRef)partial, NULL) :
+        CGImageSourceCreateWithData((__bridge CFDataRef)jpeg, NULL);
     NSDictionary *decode = @{(id)kCGImageSourceShouldCacheImmediately:@YES};
     CGImageRef check = src && [(__bridge NSString *)CGImageSourceGetType(src) isEqual:UTTypeJPEG.identifier]
         ? CGImageSourceCreateImageAtIndex(src, 0, (__bridge CFDictionaryRef)decode) : NULL;
-    ok = check && CGImageGetWidth(check) == side && CGImageGetHeight(check) == side &&
+    ok = check && CGImageGetWidth(check) == width && CGImageGetHeight(check) == height &&
          CGImageSourceGetStatusAtIndex(src, 0) == kCGImageStatusComplete;
     CGImageRelease(check);
     if (src) CFRelease(src);
     if (!ok && error) *error = invalid();
-    if (ok) ok = [NSFileManager.defaultManager moveItemAtURL:partial toURL:output error:error];
+    if (!ok && partial) [NSFileManager.defaultManager removeItemAtURL:partial error:nil];
+    return ok ? jpeg : nil;
+}
+NSData *SGCoverProfileStill(NSURL *picture, NSURL *movie, NSError **error) {
+    return stillJPEG(picture, movie, nil, error);
+}
+BOOL SGCoverWriteStill(NSURL *picture, NSURL *movie, NSURL *output, NSError **error) {
+    NSURL *partial = [output URLByAppendingPathExtension:@"partial"];
+    if (!stillJPEG(picture, movie, partial, error)) return NO;
+    BOOL ok = [NSFileManager.defaultManager moveItemAtURL:partial toURL:output error:error];
     if (!ok) [NSFileManager.defaultManager removeItemAtURL:partial error:nil];
     return ok;
 }

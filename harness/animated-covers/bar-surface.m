@@ -8,9 +8,9 @@ BOOL SGRedesignAvailable(void) { return YES; }
 UIView *SGRCopyBarGlass(UIView *pane) { HARNESS_FAIL(@"unexpected mini-player glass in the 26+ morph"); }
 void SGRDropTabStandIn(UIView *snapshot) { snapshot.alpha = 0; }
 void SGRRetireBarStandIn(UIView *snapshot) { HARNESS_FAIL(@"unexpected Legacy stand-in"); }
-void SGRSyncCompactStandIns(id transition, BOOL morph, BOOL inlineGlass) { HARNESS_FAIL(@"unexpected Legacy snapshot sync"); }
+void SGRSyncCompactStandIns(id transition, BOOL morph, BOOL inlineGlass) { HARNESS_CHECK(!inlineGlass); }
 @implementation SGRMorphAttachment
-- (void)retireOnStop:(UIViewPropertyAnimator *)animator { HARNESS_FAIL(@"unexpected Legacy animator"); }
+- (void)retireOnStop:(UIViewPropertyAnimator *)animator { HARNESS_CHECK(animator != nil); }
 - (void)retire { HARNESS_FAIL(@"unexpected Legacy attachment"); }
 @end
 

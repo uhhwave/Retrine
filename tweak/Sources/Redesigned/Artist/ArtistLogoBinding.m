@@ -2,6 +2,8 @@
 #import "Artist.h"
 #import "Core/SGCore.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
+#import "Shared/ArtworkManager/SGArtworkStudio.h"
+#import "Redesigned/Kit/SGRTokens.h"
 
 #import <objc/runtime.h>
 
@@ -150,7 +152,15 @@ typedef NS_ENUM(NSUInteger, LogoSource) { LogoName, LogoApple, LogoCustom };
             }
             else if (edit.revisionID) {
                 bound->_source = LogoCustom;
-                [bound->_info showTitleImage:logo trimRect:edit.trimRect adjustments:edit.adjustments];
+                SGArtistLogoAdjustments adjustments = edit.adjustments;
+                CGRect ink = edit.trimRect;
+                NSDictionary *record = SGArtworkRecord(SGArtworkArtistLogo, uri);
+                if (record) {
+                    SGArtworkDesign design = SGArtworkReadDesign(record);
+                    adjustments.scale = design.scale;
+                    logo = SGArtworkRenderLogo(logo, design, &ink, &adjustments, SGRAccent(), 0);
+                }
+                [bound->_info showTitleImage:logo trimRect:ink adjustments:adjustments];
             } else {
                 bound->_source = LogoApple;
                 [bound->_info showTitleImage:logo];

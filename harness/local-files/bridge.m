@@ -12,6 +12,10 @@
 #import "Redesigned/Kit/SGRField.h"
 #import "Redesigned/Kit/SGRPalette.h"
 #import "Redesigned/Kit/SGRTokens.h"
+#import "Redesigned/Theme/SGRTheme.h"
+atomic_bool SGRThemeActive;
+SGRThemePalette *SGRThemeForPage(NSString *page) { return nil; }
+void (*SGRBindThemeTrackTitle)(UILabel *);
 #import "Redesigned/Kit/SGRFlow.h"
 #import "Redesigned/Kit/SGRFluid.h"
 #import "Shared/Player/NowPlayingExtras.h"
@@ -55,6 +59,7 @@ void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) {
 }
 BOOL SGRedesignedUI(void) { return YES; }
 BOOL SGFlag(NSString *key, BOOL fallback) { return fallback; }
+BOOL SGEnabled(NSString *key) { return SGFlag(key, YES); }
 void SGRequireClasses(NSArray<NSString *> *names) {
     for (NSString *name in names) CHECK(NSClassFromString(name));
 }
@@ -70,6 +75,7 @@ UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *key)
 NSString *const SGPlayerTransitionNotification = @"bridge.transition";
 NSString *const SGPlayerTransitionEndedNotification = @"bridge.transitionEnded";
 CFTimeInterval SGPlayerTransitionEnds(void) { return 0; }
+CFTimeInterval SGPlayerRenderHoldEnds(void) { return 0; }
 const NSTimeInterval SGRCrossfade = 0;
 UIColor *SGRAccentColor(void) { return nil; }
 UIColor *SGRAccent(void) {
@@ -84,6 +90,7 @@ void SGRAnimate(SGRMotion motion, void (^animations)(void), void (^completion)(B
 }
 UIColor *SGRFieldColorFor(UIColor *color) { return color; }
 @implementation SGRFlowLayer
+- (BOOL)sgr_readInkInRect:(CGRect)rect completion:(void (^)(const uint8_t *))completion { return NO; }
 - (void)setColors:(NSArray<UIColor *> *)colors animated:(BOOL)animated {}
 - (void)setColors:(NSArray<UIColor *> *)colors animated:(BOOL)animated completion:(void (^)(void))completion {
     if (completion) completion();
@@ -91,6 +98,7 @@ UIColor *SGRFieldColorFor(UIColor *color) { return color; }
 - (UIColor *)baseColor { return nil; }
 @end
 @implementation SGRFluidLayer
+- (void)retireArtwork {}
 - (void)setArtwork:(UIImage *)image animated:(BOOL)animated {}
 @end
 
@@ -394,6 +402,31 @@ int main(void) { @autoreleasepool {
         CHECK(SGRNowPlayingArtwork(&publishedURI, NULL) == screenCover.image && [publishedURI isEqual:state.track.URI.absoluteString]);
     }
     SGFixtureAlbum = nil;
+    // Issue #179 B3: background on track A, enter foreground while A is still reported,
+    // then deliver track B before activation while A's selection remains valid and B's cover is held ->
+    // foreground source-mismatch logic itself must clear A and never revive it on activation.
+    SGFixtureStill = [NSURL fileURLWithPath:path];
+    SGFixtureAlbum = @"spotify:album:fg-stale-a";
+    state.track = [BridgeTrack new];
+    state.track.URI = [NSURL URLWithString:@"spotify:track:fg-stale-a"];
+    state.track.metadata = @{@"album_uri": SGFixtureAlbum};
+    reportTrack();
+    __block NSString *fgURI = nil;
+    HARNESS_AWAIT(SGRNowPlayingArtwork(&fgURI, NULL) && [fgURI isEqual:@"spotify:track:fg-stale-a"]);
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillEnterForegroundNotification object:nil];
+    CHECK(SGRNowPlayingArtwork(NULL, NULL) != nil);
+    state.track.URI = [NSURL URLWithString:@"spotify:track:fg-stale-b"];
+    state.track.metadata = @{};
+    clearedNotice = NO;
+    reportTrack();
+    CHECK(clearedNotice && SGRNowPlayingArtwork(NULL, NULL) == nil);
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    CHECK(SGRNowPlayingArtwork(NULL, NULL) == nil);
+    SGFixtureStill = nil;
+    SGFixtureAlbum = nil;
+
     [NSNotificationCenter.defaultCenter removeObserver:clearToken];
     [NSNotificationCenter.defaultCenter removeObserver:token];
     method_setImplementation(getter, original);

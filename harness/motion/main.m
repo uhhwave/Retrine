@@ -12,6 +12,7 @@ static int failures;
 // uses these selectors; the underlying AVFoundation writer is unmodified.
 static BOOL registeredDemand;
 static BOOL stall, refuseAppend;
+static NSProgress *cancelWhileBlocked;
 // Only the terminal fault is synthetic. Forward setup to the real writer so
 // the failure occurs with its session open and its partial on disk.
 @interface StalledWriter : NSObject
@@ -41,6 +42,10 @@ static NSUInteger stalledReads;
     return self.readyForMoreMediaData;
 }
 - (void)fixtureRequestOnQueue:(dispatch_queue_t)queue usingBlock:(dispatch_block_t)feed {
+    if (cancelWhileBlocked) {
+        dispatch_async(queue, ^{ [cancelWhileBlocked cancel]; });
+        return;
+    }
     if (stalledWriter) {
         dispatch_async(queue, ^{
             [stalledWriter.writer cancelWriting];
@@ -212,6 +217,19 @@ int main(int argc, const char **argv) {
               ![NSFileManager.defaultManager fileExistsAtPath:[failed URLByAppendingPathExtension:@"partial"].path],
               @"terminal writer failure without another readiness callback returns and cleans up");
         stalledWriter = nil;
+        cancelWhileBlocked = [NSProgress progressWithTotalUnitCount:1];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+            published = SGMotionClipShapeWithProgress(tall, 1, failed, cancelWhileBlocked);
+            dispatch_semaphore_signal(returned);
+        });
+        if (dispatch_semaphore_wait(returned, dispatch_time(DISPATCH_TIME_NOW, 45 * NSEC_PER_SEC))) {
+            check(NO, @"cancelled writer without readiness hung");
+            return 1;
+        }
+        check(cancelWhileBlocked.cancelled && !published && ![NSFileManager.defaultManager fileExistsAtPath:failed.path] &&
+              ![NSFileManager.defaultManager fileExistsAtPath:[failed URLByAppendingPathExtension:@"partial"].path],
+              @"cancellation during backpressure releases the encoder and removes its partial");
+        cancelWhileBlocked = nil;
         check(!SGMotionClipShape(tall, 1, cut) && [[NSData dataWithContentsOfURL:cut] isEqual:original] &&
               ![NSFileManager.defaultManager fileExistsAtPath:[cut URLByAppendingPathExtension:@"partial"].path],
               @"a failed move keeps the existing clip and retires its local partial");

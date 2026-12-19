@@ -7,6 +7,7 @@
 @implementation SGPage
 @end
 UIColor *SGGrey(void) { return UIColor.grayColor; }
+id<SGPageTheme> SGPageColors;
 UIColor *SGGreen(void) { return UIColor.greenColor; }
 UIColor *SGRed(void) { return UIColor.redColor; }
 UIColor *SGCardBackground(void) { return UIColor.blackColor; }

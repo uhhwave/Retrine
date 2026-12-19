@@ -5,11 +5,9 @@ NativeDownloads/tools/patch_export.py (GPL-3.0). Targets own every site and cave
 Each call receives its target explicitly; neither environment nor globals select it.
 """
 from functools import cache
-from pathlib import Path
 import struct
-import subprocess
-import tempfile
 
+import assembled_template
 from patch_native_restrictions import branch, layout
 from patch_key_request_mode import _offset, _verify_dlsym_binding
 from patch_layout import validate_allocations
@@ -61,27 +59,7 @@ Ldone:
 Lname:
  .asciz "SAPObserveExportBoundaryV2"
 '''
-    with tempfile.TemporaryDirectory(prefix="pixie-export-frame-") as temporary:
-        source, obj = Path(temporary)/"frame.S", Path(temporary)/"frame.o"
-        source.write_text(assembly)
-        sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
-        subprocess.run(["xcrun", "clang", "-c", "-arch", "arm64", "-target",
-                        "arm64-apple-ios15.0", "-isysroot", sdk, str(source), "-o", str(obj)], check=True)
-        raw = obj.read_bytes()
-    cursor = 32
-    for _ in range(struct.unpack_from("<I", raw, 16)[0]):
-        command, size = struct.unpack_from("<II", raw, cursor)
-        if command == 0x19:
-            for n in range(struct.unpack_from("<I", raw, cursor+64)[0]):
-                at = cursor + 72 + n * 80
-                if raw[at:at+16].split(b"\0")[0] == b"__text":
-                    length = struct.unpack_from("<Q", raw, at+40)[0]
-                    offset = struct.unpack_from("<I", raw, at+48)[0]
-                    if struct.unpack_from("<I", raw, at+60)[0]:
-                        raise ValueError("Unresolved snapshot relocation")
-                    return raw[offset:offset+length]
-        cursor += size
-    raise ValueError("Snapshot text not found")
+    return assembled_template.text(f"export-{kind}", assembly)
 
 
 def trampoline(point, profile):

@@ -15,7 +15,7 @@ typedef struct {
 @interface SGLyricsClock : NSObject {
 @public
     __weak CADisplayLink *link;
-    __weak id target;
+    __weak id lyricsTarget;
     const SGLyricsClockOps *ops;
     atomic_bool requested, invalidated;
     BOOL refreshPending, firing, changed;
@@ -31,7 +31,8 @@ static atomic_bool sg_appInactive;
 static BOOL isLyricsProgressClock(id target, SEL sel) {
     if (!target || sel != @selector(onDisplayLink)) return NO;
     const char *name = class_getName(object_getClass(target));
-    return name && strcmp(name, "_TtC22Lyrics_TextElementImpl27UpdateProgressEffectHandler") == 0;
+    return name && (strcmp(name, "Lyrics_TextElementImpl.UpdateProgressEffectHandler") == 0 ||
+                    strcmp(name, "_TtC22Lyrics_TextElementImpl27UpdateProgressEffectHandler") == 0);
 }
 
 static BOOL appInactiveOnMain(void) {
@@ -71,7 +72,7 @@ static void replaceMethod(Class cls, SEL sel, id block) {
             ops->setPause(clock, @selector(setPaused:), pause);
         if (refreshPending && !pause) {
             refreshPending = NO;
-            id owner = target;
+            id owner = lyricsTarget;
             if (owner) {
                 firing = YES;
                 ((void (*)(id, SEL))objc_msgSend)(owner, @selector(onDisplayLink));
@@ -121,7 +122,9 @@ static void ensureActivityObservers(void) {
     });
 }
 
-void SGLyricsClockHoldInstall(Class cls) {
+static void installClockFactory(Class cls, const SGLyricsClockOps *cOps);
+
+void SGLyricsClockHoldInstall(Class cls, Class screenClass) {
     if (!cls) return;
     ensureActivityObservers();
     if (objc_getAssociatedObject(cls, &kInstalledClass)) return;
@@ -177,15 +180,23 @@ void SGLyricsClockHoldInstall(Class cls) {
         objc_setAssociatedObject(l, &kLyricsClock, nil, OBJC_ASSOCIATION_RETAIN);
     });
 
+    installClockFactory(object_getClass(cls), cOps);
+    if (screenClass) installClockFactory(screenClass, cOps);
+}
+
+static void installClockFactory(Class cls, const SGLyricsClockOps *cOps) {
     SEL factory = @selector(displayLinkWithTarget:selector:);
-    Class meta = object_getClass(cls);
-    CADisplayLink *(*make)(Class, SEL, id, SEL) = (void *)class_getMethodImplementation(meta, factory);
-    replaceMethod(meta, factory, ^CADisplayLink *(Class type, id target, SEL sel) {
-        CADisplayLink *l = make(type, factory, target, sel);
-        if (!l || !isLyricsProgressClock(target, sel)) return l;
+    CADisplayLink *(*make)(id, SEL, id, SEL) = (void *)class_getMethodImplementation(cls, factory);
+    replaceMethod(cls, factory, ^CADisplayLink *(id receiver, id target, SEL sel) {
+        CADisplayLink *l = make(receiver, factory, target, sel);
+        BOOL lyrics = isLyricsProgressClock(target, sel);
+        BOOL rive = sel == @selector(_tick) && target &&
+            object_getClass(target) == objc_lookUpClass("_TtC11RiveRuntime17RiveCADisplayLink");
+        if (!l || (!lyrics && !rive) || objc_getAssociatedObject(l, &kLyricsClock)) return l;
         SGLyricsClock *c = [SGLyricsClock new];
         c->ops = cOps;
-        c->target = target;
+        // Rive advances on its next real frame, not a synthetic lyrics refresh.
+        if (lyrics) c->lyricsTarget = target;
         c->link = l;
         atomic_store(&c->requested, cOps->getPause(l, @selector(isPaused)));
         BOOL onMain = NSThread.isMainThread;
@@ -212,5 +223,5 @@ void SGLyricsClockHoldInstall(Class cls) {
 }
 
 __attribute__((constructor)) static void lyricsClockHoldStart(void) {
-    SGLyricsClockHoldInstall(CADisplayLink.class);
+    SGLyricsClockHoldInstall(CADisplayLink.class, UIScreen.class);
 }

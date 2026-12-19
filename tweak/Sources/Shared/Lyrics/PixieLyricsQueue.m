@@ -5,6 +5,9 @@
 #import "Core/SGDataRoot.h"
 #import "Core/SGOptionalWork.h"
 #import "Core/SGPrefs.h"
+#import "Core/SGLocalize.h"
+#import "Core/SGLog.h"
+#import "Shared/Pixie/OfflineLyricsStore.h"
 #import <dlfcn.h>
 
 NSNotificationName const SGPixieLyricsProgress = @"spotifyglass.lyrics.pixie.progress";
@@ -25,14 +28,24 @@ static NSString *trackID(id uri) {
     NSString *key = [uri substringFromIndex:14];
     return SGLyricsIsSpotifyTrackID(key) ? key : nil;
 }
+static NSString *downloadSource(void) {
+    if (SGLyricsEnabled()) for (NSString *key in SGLyricsOrder())
+        if (![key isEqual:SGImportedLRCKey]) return key;
+    return nil;
+}
 static BOOL enabled(void) {
-    return SGFlag(SGKeyPixieLyrics,NO) && SGFlag(SGKeyLyricsOffline,YES) && SGLyricsEnabled();
+    return SGFlag(SGKeyPixieLyrics,NO) && SGFlag(SGKeyLyricsOffline,YES) && downloadSource() != nil;
 }
 
 // Main-queue state. Persist only immutable values: the utility writer owns its snapshot.
 // Presence is rebuilt from the actual payload directory, membership from a verified scan.
 // A persisted member is never permission to request that song after a relaunch.
 static NSMutableSet<NSString *> *members, *verified, *suppressed, *present, *capacity;
+static NSMutableSet<NSString *> *projected, *refresh;
+static int64_t projectedBytes;
+static BOOL statisticsLoading, statisticsAgain, catalogKnown, sizeChanged, refreshAfterRead;
+static NSUInteger completed, saved, failed, notFound;
+static NSUInteger scanCompleted, scanTotal;
 static NSMutableDictionary<NSString *,NSDictionary *> *marks;
 static NSMutableDictionary<NSString *,NSNumber *> *providerUntil;
 static NSMutableOrderedSet<NSString *> *pending;
@@ -48,7 +61,9 @@ static SGLyricsRequestContext *request;
 static dispatch_block_t cancelMetadata, cancelScan, wake;
 static NSUInteger scanEpoch, jobEpoch;
 static NSTimeInterval wakeAt;
-static BOOL waitingForPlayback;
+typedef NS_ENUM(NSUInteger, PixieWait) { Ready, AutomaticDeferred, WaitingForNetwork, WaitingForPlayback };
+static PixieWait waitReason;
+static BOOL requestedBatch;
 static unsigned long long writableBytes = ULLONG_MAX;
 static NSMutableArray<dispatch_block_t> *afterLoad;
 
@@ -68,6 +83,7 @@ static void notify(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         scheduled = NO;
         [NSNotificationCenter.defaultCenter postNotificationName:SGPixieLyricsProgress object:nil];
+        [NSNotificationCenter.defaultCenter postNotificationName:@"EeveeOfflineLyricsSettingsChanged" object:nil];
     });
 }
 static void persist(void) {
@@ -78,7 +94,8 @@ static void persist(void) {
         dirty = NO;
         NSDictionary *state = @{@"version":@1, @"members":members.allObjects, @"suppressed":suppressed.allObjects,
             @"marks":marks.copy, @"providerUntil":providerUntil.copy, @"options":options ?: @[],
-            @"writableBytes":@(writableBytes), @"capacity":capacity.allObjects};
+            @"writableBytes":@(writableBytes), @"capacity":capacity.allObjects, @"refresh":refresh.allObjects,
+            @"refreshAfterRead":@(refreshAfterRead)};
         dispatch_async(io(), ^{
             NSURL *url = ledgerURL(), *dir = url.URLByDeletingLastPathComponent;
             NSError *error = nil;
@@ -121,6 +138,7 @@ static void load(void (^then)(void)) {
         NSDictionary *s = bad ? nil : state;
         NSMutableSet *restoredMembers = idSet(s[@"members"]), *restoredSuppressed = idSet(s[@"suppressed"]);
         NSMutableSet *restoredCapacity = idSet(s[@"capacity"]);
+        NSMutableSet *restoredRefresh = idSet(s[@"refresh"]);
         NSMutableDictionary *restoredMarks = [s[@"marks"] mutableCopy] ?: NSMutableDictionary.dictionary;
         NSMutableDictionary *restoredDeadlines = [s[@"providerUntil"] mutableCopy] ?: NSMutableDictionary.dictionary;
         NSArray *restoredOptions = s[@"options"];
@@ -128,6 +146,8 @@ static void load(void (^then)(void)) {
         dispatch_async(dispatch_get_main_queue(), ^{
             storageFailed = bad;
             members = restoredMembers; suppressed = restoredSuppressed; capacity = restoredCapacity;
+            refresh = restoredRefresh;
+            refreshAfterRead = [s[@"refreshAfterRead"] isEqual:@YES];
             marks = restoredMarks; providerUntil = restoredDeadlines; options = restoredOptions;
             verified = NSMutableSet.set; present = NSMutableSet.set;
             writableBytes = restoredBytes;
@@ -161,6 +181,8 @@ static void stopScan(void) {
     ++scanEpoch;
     if (cancelScan) cancelScan();
     cancelScan = nil; scanEvents = nil;
+    waitReason = Ready;
+    requestedBatch = NO;
     takingDeletionSnapshot = rescanAfterDelete = NO;
 }
 static void pump(void);
@@ -173,13 +195,46 @@ static void schedule(NSTimeInterval delay) {
     wake = dispatch_block_create(0, ^{ wake = nil; pump(); });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(MIN(delay,day)*NSEC_PER_SEC)),dispatch_get_main_queue(),wake);
 }
-static void removeTracks(NSSet *ids) {
-    if (!ids.count) return;
+static void statistics(void) {
+    if (!SGPixieLyricsPatched()) return;
+    if (statisticsLoading) { statisticsAgain = YES; return; }
+    statisticsLoading = YES;
+    sizeChanged = NO;
+    [SGOfflineLyricsStore statistics:^(NSArray *ids, int64_t bytes) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            statisticsLoading = NO;
+            if (statisticsAgain) { statisticsAgain = NO; statistics(); return; }
+            projected = [NSMutableSet setWithArray:ids];
+            if (refreshAfterRead) {
+                [suppressed minusSet:projected];
+                [refresh unionSet:projected];
+                refreshAfterRead = NO;
+                persist();
+            }
+            projectedBytes = bytes;
+            notify(); if (pending.count) schedule(0);
+        });
+    }];
+}
+static void removeProjection(NSArray *ids, void (^done)(NSString *)) {
+    if (!SGPixieLyricsPatched()) { if (done) done(nil); return; }
+    [SGOfflineLyricsStore remove:ids done:^(NSString *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (error) SGLog(@"offline lyrics: removal failed: %@",error);
+            statistics();
+            if (done) done(error);
+        });
+    }];
+}
+static void removeTracks(NSSet *ids, BOOL all) {
+    if (!ids.count && !all) return;
     if ([ids containsObject:working ?: @""]) retireJob();
     [verified minusSet:ids]; [members minusSet:ids]; [suppressed minusSet:ids];
     [present minusSet:ids]; [capacity minusSet:ids];
+    [refresh minusSet:ids]; [sleeping minusSet:ids]; [projected minusSet:ids];
     [pending removeObjectsInArray:ids.allObjects]; [marks removeObjectsForKeys:ids.allObjects];
     SGLyricsStoreRemoveAutomatic(ids.allObjects);
+    removeProjection(all ? nil : ids.allObjects,nil);
 }
 static void budget(unsigned long long room) {
     if (room > writableBytes) {
@@ -210,16 +265,33 @@ static void refreshStore(NSString *track) {
         if (again) { again = NO; refreshStore(nil); }
     });
 }
-static void reconcile(BOOL deletionSnapshot) {
+static void failScan(void) {
+    // Only completion events during the failed scan independently prove eligibility.
+    [verified intersectSet:[NSSet setWithArray:scanEvents.allKeys]];
+    [pending intersectSet:verified];
+    [sleeping intersectSet:verified];
+    if (!sleeping.count) earliestRetry = DBL_MAX;
+    if (working && ![verified containsObject:working]) retireJob();
+    stopScan();
+    scanFailed = YES;
+    notify(); schedule(0);
+}
+static void reconcile(BOOL deletionSnapshot, BOOL requested) {
     if (!deletionSnapshot && takingDeletionSnapshot) { rescanAfterDelete = YES; return; }
     stopScan();
     takingDeletionSnapshot = deletionSnapshot;
     NSUInteger epoch = scanEpoch;
     scanEvents = NSMutableDictionary.dictionary;
+    scanCompleted = scanTotal = 0;
+    scanFailed = NO;
+    catalogKnown = NO;
+    completed = saved = failed = notFound = 0;
+    statistics();
+    notify();
     cancelScan = scan(^(NSArray *uris, NSString *error) {
         if (epoch != scanEpoch) return;
         cancelScan = nil;
-        if (!uris || error) { stopScan(); scanFailed = YES; notify(); return; }
+        if (!uris || error) { failScan(); return; }
         dispatch_async(io(), ^{
         NSMutableSet *live = NSMutableSet.set;
         for (NSString *uri in uris) { NSString *t = trackID(uri); if (t) [live addObject:t]; }
@@ -234,7 +306,7 @@ static void reconcile(BOOL deletionSnapshot) {
                 takingDeletionSnapshot = NO;
                 persist();
             }
-            if (!onDisk) { stopScan(); scanFailed = YES; notify(); return; }
+            if (!onDisk) { failScan(); return; }
             budget(room);
             // State 3 is eligibility, not history: an omitted track may be waiting or expired.
             if (working && ![live containsObject:working]) retireJob();
@@ -243,8 +315,10 @@ static void reconcile(BOOL deletionSnapshot) {
             [recent intersectSet:[NSSet setWithArray:scanEvents.allKeys]];
             [present setSet:onDisk]; [present unionSet:recent]; [present intersectSet:live];
             [pending addObjectsFromArray:live.allObjects];
-            scanEvents = nil; scanFailed = NO; persist(); schedule(0);
-            if (rescanAfterDelete && active) reconcile(NO);
+            if (working) [pending removeObject:working];
+            requestedBatch = requested;
+            scanEvents = nil; catalogKnown = YES; persist(); schedule(0);
+            if (rescanAfterDelete && active) reconcile(NO,NO);
         });
         });
     });
@@ -254,19 +328,67 @@ static void mark(NSString *t, NSString *key, NSNumber *value) {
     NSMutableDictionary *m = [marks[t] mutableCopy] ?: NSMutableDictionary.dictionary;
     m[key] = value; marks[t] = m.copy;
 }
+static BOOL deferTrack(NSString *t, NSArray *order, NSTimeInterval now);
 static void finishJob(void) {
-    // Reclassify this result in the same bounded pass as the remaining candidates.
-    if (working) [pending addObject:working];
+    completed++;
+    [pending removeObject:working];
+    if (!deferTrack(working,SGLyricsOrder(),NSDate.date.timeIntervalSince1970)) [pending addObject:working];
+    if (!pending.count) requestedBatch = NO;
     working = nil; request = nil; cancelMetadata = nil; lease = nil; persist(); schedule(0.25);
 }
 static BOOL canWork(void) {
     if (!enabled() || SGFlag(SGKeyPixieLyricsPaused,NO) ||
-        UIApplication.sharedApplication.applicationState != UIApplicationStateActive || !SGOptionalWorkMayRun(NO)) {
-        waitingForPlayback = NO;
-        return NO;
-    }
-    waitingForPlayback = SGLyricsPlaybackRequestsActive();
-    return !waitingForPlayback;
+        UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return NO;
+    // Only automatic batches are advance work. An explicit download still yields to playback.
+    PixieWait reason = SGLyricsRemotePathBlocked() ? WaitingForNetwork :
+        !requestedBatch && !SGOptionalWorkMayRun(NO) ? AutomaticDeferred :
+        SGLyricsPlaybackRequestsActive() ? WaitingForPlayback : Ready;
+    if (waitReason != reason) { waitReason = reason; notify(); }
+    return reason == Ready;
+}
+
+static void writeFailed(NSString *t, SGBulkWrite outcome) {
+    failed++;
+    if (outcome == SGBulkCapacity) [capacity addObject:t];
+    else mark(t,@"write",@(NSDate.date.timeIntervalSince1970 + day));
+    finishJob();
+}
+static void project(NSString *t, NSUInteger epoch, SGLyricsResult *sheet) {
+    BOOL refreshing = [refresh containsObject:t];
+    NSArray *starts, *texts;
+    SGLyricsPageLines(sheet.karaokeLines,&starts,&texts);
+    [SGOfflineLyricsStore save:t texts:texts starts:starts synced:SGKaraokeLinesTiming(sheet.karaokeLines)!=SGKaraokeTimingNone
+                      provider:sheet.provider ?: @"Retrine" done:^(NSString *error, SGProjectionRollback rollback) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            void (^undo)(SGBulkWrite) = ^(SGBulkWrite outcome) {
+                rollback(^(NSString *failure) {
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (failure) SGLog(@"offline lyrics: restoring prior projection failed: %@",failure);
+                        statistics();
+                        if (epoch == jobEpoch) writeFailed(t,outcome);
+                    });
+                });
+            };
+            if (epoch != jobEpoch) {
+                if (refreshing && !error) undo(SGBulkFailed);
+                else statistics();
+                return;
+            }
+            if (error) {
+                SGLog(@"offline lyrics: save failed: %@",error);
+                writeFailed(t,SGBulkFailed);
+                return;
+            }
+            [projected addObject:t]; sizeChanged = YES;
+            if (!refreshing) { saved++; finishJob(); return; }
+            // Only a committed projection can supersede a player's automatic copy.
+            SGLyricsStoreSaveAutomatic(t,sheet,lease,YES,^(SGBulkWrite outcome) {
+                if (outcome != SGBulkWritten && outcome != SGBulkAlreadyPresent) { undo(outcome); return; }
+                if (epoch != jobEpoch) return;
+                [present addObject:t]; [refresh removeObject:t]; saved++; finishJob();
+            });
+        });
+    }];
 }
 
 static void askNext(NSString *t, NSUInteger epoch, SGLyricsQuery *query, BOOL namedResponse, NSArray *order,
@@ -283,7 +405,7 @@ static void askNext(NSString *t, NSUInteger epoch, SGLyricsQuery *query, BOOL na
             mark(t,key,namedResponse ? @(-1) : @(now + day)); continue;
         }
         NSUInteger next = index + 1;
-        request = SGLyricsAskDownloaded(key,query,^(SGBulkReply reply, SGLyricsResult *result, NSTimeInterval retryAt) {
+        request = SGLyricsAskBatch(SGLyricsBatchPixie,key,query,^(SGBulkReply reply, SGLyricsResult *result, NSTimeInterval retryAt) {
             // Even an in-memory provider answer is delivered on the next turn so cancellation is installed first.
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (epoch != jobEpoch) return;
@@ -309,19 +431,28 @@ static void askNext(NSString *t, NSUInteger epoch, SGLyricsQuery *query, BOOL na
         });
         return;
     }
-    if (!best) { finishJob(); return; }
-    SGLyricsStoreAddAutomatic(t,best,lease,^(SGBulkWrite outcome) {
+    if (!best) { notFound++; finishJob(); return; }
+    if ([refresh containsObject:t] && SGPixieLyricsPatched()) { project(t,epoch,best); return; }
+    SGLyricsStoreSaveAutomatic(t,best,lease,NO,^(SGBulkWrite outcome) {
         if (epoch != jobEpoch) return;
-        if (outcome == SGBulkWritten || outcome == SGBulkAlreadyPresent) [present addObject:t];
-        else if (outcome == SGBulkCapacity) [capacity addObject:t];
-        else mark(t,@"write",@(NSDate.date.timeIntervalSince1970 + day));
+        if (outcome == SGBulkWritten || outcome == SGBulkAlreadyPresent) {
+            [present addObject:t];
+            if (SGPixieLyricsPatched()) {
+                project(t,epoch,best);
+                return;
+            }
+            saved++;
+        } else { writeFailed(t,outcome); return; }
         finishJob();
     });
 }
 // Earliest eligible provider for a track. Zero is immediately runnable. DBL_MAX means
 // the user or a library change is required; don't fetch metadata just to discover that.
+static BOOL needsProjection(NSString *t) {
+    return projected && (![projected containsObject:t] || [refresh containsObject:t]);
+}
 static NSTimeInterval dueFor(NSString *t, NSArray *order) {
-    if (!writableBytes || [present containsObject:t] || [suppressed containsObject:t] || [capacity containsObject:t] ||
+    if (!writableBytes || ([present containsObject:t] && !needsProjection(t)) || [suppressed containsObject:t] || [capacity containsObject:t] ||
         SGLyricsPinnedID(t) || SGImportedLRCLinkedTo(t)) return DBL_MAX;
     NSTimeInterval first = DBL_MAX;
     for (NSString *key in order) {
@@ -332,9 +463,14 @@ static NSTimeInterval dueFor(NSString *t, NSArray *order) {
     }
     return MAX(first,[marks[t][@"write"] doubleValue]);
 }
+static BOOL deferTrack(NSString *t, NSArray *order, NSTimeInterval now) {
+    NSTimeInterval due = dueFor(t,order);
+    if (due <= now) return NO;
+    if (due < DBL_MAX) { earliestRetry = MIN(earliestRetry,due); [sleeping addObject:t]; }
+    return YES;
+}
 static void pump(void) {
-    if (!active || takingDeletionSnapshot || working || storageFailed || !enabled()) return;
-    if ((!pending.count && !sleeping.count) || !canWork()) return;
+    if (!active || takingDeletionSnapshot || statisticsLoading || working || storageFailed || !enabled()) return;
     NSTimeInterval now = NSDate.date.timeIntervalSince1970;
     NSArray *keys = SGLyricsOrder();
     // Restore deferred jobs when their persisted deadlines expire, without a per-track timer.
@@ -345,17 +481,17 @@ static void pump(void) {
     for (NSUInteger examined=0; pending.count && examined<32; ++examined) {
         NSString *t = pending.firstObject; [pending removeObjectAtIndex:0];
         if (![verified containsObject:t]) continue;
-        NSTimeInterval due = dueFor(t,keys);
-        if (due > now) {
-            if (due < DBL_MAX) { earliestRetry = MIN(earliestRetry,due); [sleeping addObject:t]; }
-            continue;
-        }
+        if (deferTrack(t,keys,now)) continue;
+        if (!canWork()) { [pending insertObject:t atIndex:0]; return; }
         working = t; NSUInteger epoch = ++jobEpoch; lease = SGLyricsLease.new;
         SGLyricsStoreInventory(@[t],^(NSSet *files,unsigned long long room) {
             if (epoch != jobEpoch) return;
             if (!files) { mark(t,@"write",@(now+day)); finishJob(); return; }
             budget(room);
-            if ([files containsObject:t]) { [present addObject:t]; finishJob(); return; }
+            if ([files containsObject:t]) {
+                [present addObject:t];
+                if (!needsProjection(t)) { finishJob(); return; }
+            }
             if (!room) { finishJob(); return; }
             NSMutableArray *order = SGLyricsOrder().mutableCopy;
             NSString *chosen = SGLyricsChosenSource(t);
@@ -365,7 +501,16 @@ static void pump(void) {
                 if (epoch != jobEpoch) return;
                 cancelMetadata = nil;
                 if (!row) { mark(t,@"write",@(NSDate.date.timeIntervalSince1970+day)); finishJob(); return; }
-                if ([row[@"removed"] boolValue]) { removeTracks([NSSet setWithObject:t]); persist(); schedule(0); return; }
+                if ([row[@"removed"] boolValue]) { removeTracks([NSSet setWithObject:t],NO); persist(); schedule(0); return; }
+                if ([files containsObject:t] && ![refresh containsObject:t]) {
+                    SGLyricsStoreLoad(t,^(NSArray *lines,NSString *credit,SGLyricsResult *origin) {
+                        if (epoch != jobEpoch) return;
+                        if (!lines.count) { mark(t,@"write",@(NSDate.date.timeIntervalSince1970+day)); finishJob(); return; }
+                        origin.karaokeLines = lines;
+                        project(t,epoch,origin);
+                    });
+                    return;
+                }
                 SGLyricsQuery *q = SGLyricsQuery.new; q.trackID = t;
                 BOOL valid = [row[@"uri"] isEqual:uri] && ![row[@"unavailable"] boolValue];
                 if (valid) { q.title = row[@"name"]; q.artist = row[@"artist_name"]; q.album = row[@"album_name"]; q.seconds = [row[@"duration_ms"] integerValue]/1000; }
@@ -375,20 +520,32 @@ static void pump(void) {
         return;
     }
     if (pending.count) schedule(0);
-    else if (earliestRetry != DBL_MAX) schedule(MAX(0,earliestRetry-now));
+    else {
+        if (!scanEvents) requestedBatch = NO;
+        waitReason = Ready;
+        if (earliestRetry != DBL_MAX) schedule(MAX(0,earliestRetry-now));
+        if (sizeChanged) statistics();
+        notify();
+    }
 }
 
 static void update(void) {
     NSArray *selected = lookupOptions();
-    if (![selected isEqual:options]) {
+    if (enabled() && ![selected isEqual:options]) {
         retireJob(); [marks removeAllObjects]; [providerUntil removeAllObjects]; [pending addObjectsFromArray:verified.allObjects];
+        if (SGPixieLyricsPatched()) {
+            refreshAfterRead = YES;
+            if (active && !catalogKnown && !scanEvents) reconcile(NO,NO);
+            else if (active) statistics();
+        }
         options = selected; persist();
     }
     BOOL want = enabled() && !storageFailed;
-    if (!want || SGFlag(SGKeyPixieLyricsPaused,NO)) waitingForPlayback = NO;
+    if (!want || SGFlag(SGKeyPixieLyricsPaused,NO)) { waitReason = Ready; requestedBatch = NO; }
     if (active != want) {
         active = want; observe(active); retireJob(); [verified removeAllObjects]; [pending removeAllObjects]; [present removeAllObjects];
-        if (active) reconcile(NO); else if (!takingDeletionSnapshot) stopScan();
+        catalogKnown = NO;
+        if (active) reconcile(NO,NO); else if (!takingDeletionSnapshot) stopScan();
     } else if (SGFlag(SGKeyPixieLyricsPaused,NO)) retireJob();
     schedule(0); notify();
 }
@@ -401,24 +558,88 @@ void SGPixieLyricsDownloadMissing(void) {
     retireJob(); [marks removeAllObjects]; [capacity removeAllObjects];
     if (!takingDeletionSnapshot) [suppressed removeAllObjects];
     // Keep server-provided deadlines even on an explicit retry.
-    persist(); reconcile(NO);
+    persist(); reconcile(NO,YES);
 }
-void SGPixieLyricsDeleteSaved(void (^done)(unsigned long long)) {
+static void deleteSaved(void (^done)(unsigned long long,NSString *)) {
     BOOL companion = SGPixieLyricsAvailable();
     load(^{
         retireJob(); stopScan(); [marks removeAllObjects]; [providerUntil removeAllObjects]; [pending removeAllObjects];
         [present removeAllObjects]; [capacity removeAllObjects]; [suppressed unionSet:members];
+        refreshAfterRead = NO;
+        [sleeping removeAllObjects]; [refresh removeAllObjects]; [projected removeAllObjects];
+        projectedBytes = 0;
         storageFailed = NO;
-        persist(); SGLyricsStoreDeleteAll(done); if (companion) reconcile(YES);
+        persist();
+        dispatch_group_t group = dispatch_group_create();
+        __block unsigned long long remaining;
+        __block NSString *failure;
+        dispatch_group_enter(group);
+        SGLyricsStoreDeleteAll(^(unsigned long long bytes){ remaining = bytes; dispatch_group_leave(group); });
+        dispatch_group_enter(group);
+        removeProjection(nil,^(NSString *error){ failure = error; dispatch_group_leave(group); });
+        dispatch_group_notify(group,dispatch_get_main_queue(),^{ if (done) done(remaining,failure); });
+        if (companion) reconcile(YES,NO);
     });
 }
-NSDictionary *SGPixieLyricsCounts(void) {
-    NSUInteger deferred = 0;
-    for (NSString *t in verified) if (![present containsObject:t] &&
-        (!writableBytes || marks[t].count || [suppressed containsObject:t] || [capacity containsObject:t])) deferred++;
-    return @{@"saved":@(present.count),@"missing":@(verified.count - MIN(verified.count,present.count)),
-        @"deferred":@(deferred),@"capacity":@(!writableBytes ? verified.count - MIN(verified.count,present.count) : capacity.count),@"failed":@(storageFailed || scanFailed)};
+void SGPixieLyricsDeleteSaved(void (^done)(unsigned long long)) {
+    deleteSaved(^(unsigned long long bytes,NSString *error){ if (done) done(bytes); });
 }
+NSDictionary *SGPixieLyricsCounts(void) {
+    NSUInteger deferred = 0, missing = 0;
+    for (NSString *t in verified) if (![(projected ?: present) containsObject:t]) {
+        missing++;
+        if (!writableBytes || marks[t].count || [suppressed containsObject:t] || [capacity containsObject:t]) deferred++;
+    }
+    return @{@"saved":@((projected ?: present).count),@"missing":@(missing),
+        @"deferred":@(deferred),@"capacity":@(!writableBytes ? missing : capacity.count),@"failed":@(storageFailed || scanFailed)};
+}
+
+@interface SGPixieLyricsBridge : NSObject
+@end
+@implementation SGPixieLyricsBridge
++ (NSDictionary *)settingsSnapshot {
+    NSDictionary *counts = SGPixieLyricsCounts();
+    NSString *key = downloadSource();
+    BOOL paused = SGFlag(SGKeyPixieLyricsPaused,NO);
+    BOOL on = SGFlag(SGKeyPixieLyrics,NO) && SGFlag(SGKeyLyricsOffline,YES);
+    NSString *reason = !SGPixieLyricsAvailable() ? SGL(@"settings.pixie.lyrics.unpatched", @"This Spotify version cannot show saved lyrics offline yet")
+        : !key ? SGL(@"settings.pixie.lyrics.no_source", @"Turn on an online lyrics source in Retrine's Lyrics settings first")
+        : paused ? SGL(@"settings.karaoke.model.status.paused", @"Paused")
+        : [counts[@"failed"] boolValue] ? SGL(@"settings.pixie.lyrics.scan_failed", @"Could not verify downloaded songs") : nil;
+    NSUInteger left = pending.count + (working != nil);
+    NSString *waitTitle = waitReason == WaitingForNetwork ? SGL(@"settings.karaoke.model.status.waitingfornetwork", @"Waiting for the network") :
+        waitReason == WaitingForPlayback ? SGL(@"settings.pixie.ui.waiting", @"Waiting") :
+        waitReason == AutomaticDeferred ? SGL(@"settings.pixie.lyrics.auto_wait", @"Automatic downloads paused") : nil;
+    return @{@"enabled":@(on), @"available":@(SGPixieLyricsAvailable() && key && !paused),
+        @"unavailable_reason":reason ?: @"", @"source":key ? SGLyricsProviderFor(key).name ?: key : @"—",
+        @"tracks":counts[@"saved"], @"bytes":@(projectedBytes), @"statistics_loading":@(statisticsLoading),
+        @"library_known":@(catalogKnown && !reason), @"library_total":@(verified.count), @"library_missing":counts[@"missing"],
+        @"all_saved":@(catalogKnown && !reason && ![counts[@"missing"] boolValue]), @"scan_active":@(scanEvents != nil && !takingDeletionSnapshot),
+        @"scan_completed":@(scanCompleted), @"scan_total":@(scanTotal),
+        @"batch":@{@"active":@(active && !paused && left > 0), @"kind":[refresh intersectsSet:verified] ? @"refresh" : @"download",
+                   @"waiting":waitTitle ?: @"", @"can_start":@(scanFailed || waitReason == AutomaticDeferred),
+                   @"total":@(completed + left), @"completed":@(completed), @"saved":@(saved),
+                   @"failed":@(failed), @"not_found":@(notFound)}};
+}
++ (void)refreshStatistics { statistics(); SGPixieLyricsSettingsChanged(); }
++ (void)setDownloadsEnabled:(BOOL)on {
+    if (on) SGSetEnabled(SGKeyLyricsOffline,YES);
+    SGSetEnabled(SGKeyPixieLyrics,on);
+    SGPixieLyricsSettingsChanged();
+}
++ (void)downloadMissing { SGPixieLyricsDownloadMissing(); }
++ (void)cancelDownloads {
+    if (takingDeletionSnapshot) return;
+    stopScan(); retireJob();
+    refreshAfterRead = NO;
+    [suppressed unionSet:members];
+    [refresh removeAllObjects]; [pending removeAllObjects]; [sleeping removeAllObjects];
+    persist();
+}
++ (void)deleteSavedLyricsWithCompletion:(void (^)(NSString *))done {
+    deleteSaved(^(unsigned long long bytes,NSString *error){ done(error); });
+}
+@end
 
 static void downloaded(NSString *uri) {
     NSString *t = trackID(uri);
@@ -429,8 +650,14 @@ static void downloaded(NSString *uri) {
 __attribute__((constructor)) static void install(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+        [nc addObserverForName:@"SAPOfflineLyricsScanProgress" object:nil queue:nil usingBlock:^(NSNotification *n) {
+            if (!cancelScan) return;
+            scanCompleted = [n.userInfo[@"completed"] unsignedIntegerValue];
+            scanTotal = [n.userInfo[@"total"] unsignedIntegerValue];
+            notify();
+        }];
         [nc addObserverForName:SGLyricsPlaybackRequestsDidIdleNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
-            if (waitingForPlayback) { waitingForPlayback = NO; schedule(0); }
+            if (waitReason == WaitingForPlayback) schedule(0);
         }];
         [nc addObserverForName:SGLyricsStoreChanged object:nil queue:nil usingBlock:^(NSNotification *n) { refreshStore(n.object); }];
         for (NSString *name in @[SGOptionalWorkPathChanged, NSProcessInfoPowerStateDidChangeNotification,
@@ -446,17 +673,32 @@ __attribute__((constructor)) static void install(void) {
         [nc addObserverForName:@"SAPOfflineTrackDownloaded" object:nil queue:nil usingBlock:^(NSNotification *n) {
             dispatch_async(dispatch_get_main_queue(),^{ downloaded(n.object); });
         }];
-        [nc addObserverForName:@"SAPOfflineTracksRemoved" object:nil queue:nil usingBlock:^(NSNotification *n) {
+        [nc addObserverForName:@"SAPOfflineLyricsRequested" object:nil queue:nil usingBlock:^(NSNotification *n) {
+            catalogKnown = NO;
+            if (enabled()) load(^{
+                for (NSString *uri in n.userInfo[@"tracks"]) {
+                    NSString *t = trackID(uri);
+                    if (t) [members addObject:t];
+                }
+                persist();
+            });
+            notify();
+        }];
+        for (NSString *event in @[@"SAPOfflineTracksRemoved",@"SAPOfflineLyricsRemoved"])
+        [nc addObserverForName:event object:nil queue:nil usingBlock:^(NSNotification *n) {
             dispatch_async(dispatch_get_main_queue(),^{
                 load(^{
-                NSMutableSet *ids = NSMutableSet.set;
-                for (id uri in n.object) { NSString *t = trackID(uri); if (t) { [ids addObject:t]; scanEvents[t] = @NO; } }
-                removeTracks(ids); persist(); schedule(0);
+                BOOL all = [n.userInfo[@"all"] boolValue];
+                NSMutableSet *ids = all ? members.mutableCopy : NSMutableSet.set;
+                for (id uri in n.userInfo[@"tracks"] ?: n.object) { NSString *t = trackID(uri); if (t) [ids addObject:t]; }
+                if (all) { stopScan(); catalogKnown = NO; }
+                for (NSString *t in ids) scanEvents[t] = @NO;
+                removeTracks(ids,all); persist(); schedule(0);
                 });
             });
         }];
         [nc addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
-            dispatch_async(dispatch_get_main_queue(), ^{ if (active || loaded) { SGPrefsChanged(); SGPixieLyricsSettingsChanged(); } });
+            dispatch_async(dispatch_get_main_queue(), ^{ SGPrefsChanged(); SGPixieLyricsSettingsChanged(); });
         }];
         for (NSString *name in @[SGLyricsPinDidChangeNotification,SGLyricsSourceChosenNotification,SGLyricsDidReloadNotification]) {
             [nc addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) {

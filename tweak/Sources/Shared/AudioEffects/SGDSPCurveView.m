@@ -173,7 +173,7 @@ static NSString *signedNumber(double value, int decimals) {
     _reset.accessibilityHint = _equalizer ? SGL(@"settings.audioeffects.curve.a11y.reset_bands", @"Every band back to zero.")
                                           : SGL(@"settings.audioeffects.curve.a11y.reset_points", @"Every point back to zero.");
     if (_equalizer) {
-        _presets = [self barButton:SGL(@"settings.audioeffects.curve.custom", @"Custom") color:UIColor.whiteColor];
+        _presets = [self barButton:SGL(@"settings.audioeffects.curve.custom", @"Custom") color:SGPagePrimary()];
         UIButtonConfiguration *config = _presets.configuration;
         config.image = [UIImage systemImageNamed:@"chevron.up.chevron.down" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:10 weight:UIImageSymbolWeightSemibold]];
         config.imagePlacement = NSDirectionalRectEdgeTrailing;
@@ -184,7 +184,6 @@ static NSString *signedNumber(double value, int decimals) {
     } else {
         _name = [UILabel new];
         _name.text = SGL(@"settings.audioeffects.curve.amount", @"Amount");
-        _name.textColor = UIColor.whiteColor;
         _name.accessibilityTraits = UIAccessibilityTraitHeader;
         [self addSubview:_name];
     }
@@ -318,6 +317,17 @@ static NSString *signedNumber(double value, int decimals) {
 #pragma mark - drawing
 
 - (void)reload {
+    _name.textColor = SGPagePrimary();
+    _grid.strokeColor = [SGPagePrimary() colorWithAlphaComponent:0.08].CGColor;
+    _zero.strokeColor = [SGPagePrimary() colorWithAlphaComponent:0.24].CGColor;
+    for (CAShapeLayer *handle in _handles) handle.fillColor = SGPagePrimary().CGColor;
+    for (UILabel *label in _bandLabels) label.textColor = SGGrey();
+    for (UIButton *button in _presets ? @[_reset, _presets] : @[_reset]) {
+        UIButtonConfiguration *look = button.configuration;
+        look.baseForegroundColor = button == _reset ? SGGrey() : SGPagePrimary();
+        button.configuration = look;
+    }
+    [self paint];
     _gains = [SGDSPGains(_key) mutableCopy];
     [self redrawAnimated:NO];
     [self refreshBar];
@@ -509,7 +519,7 @@ static NSString *signedNumber(double value, int decimals) {
     [CATransaction setAnimationDuration:0.18];
     handle.transform = on ? CATransform3DMakeScale(1.6, 1.6, 1) : CATransform3DIdentity;
     [CATransaction commit];
-    _bandLabels[(NSUInteger)band].textColor = on ? UIColor.whiteColor : SGGrey();
+    _bandLabels[(NSUInteger)band].textColor = on ? SGPagePrimary() : SGGrey();
     [UIView animateWithDuration:0.18 animations:^{ self->_bubble.alpha = on ? 1 : 0; }];
 }
 

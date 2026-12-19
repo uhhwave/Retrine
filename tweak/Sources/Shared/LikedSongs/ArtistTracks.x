@@ -1,0 +1,500 @@
+#import "Core/SGCore.h"
+#import "Shared/Player/SongMenuURI.h"
+#import "Shared/Player/PlayerState.h"
+#import "Shared/Player/TrackPlayback.h"
+#import "Shared/SpotifyMetadata/SGSpotifyAlbumIdentity.h"
+#import "ArtistControls.h"
+
+@protocol SGArtistFetchOptions <NSObject>
+@property (nonatomic) NSTimeInterval minimumUpdateInterval;
+@end
+
+@protocol SGArtistResponse <NSObject>
+@property (nonatomic, copy) NSArray<id<SGArtistTrack>> *items;
+@property (nonatomic) NSUInteger unfilteredLength, unrangedLength, length, availableOfflineStatus;
+@end
+
+@protocol SGArtistMetadata <NSObject>
+@property (nonatomic, copy) NSString *name;
+@property (nonatomic, copy) NSURL *URL, *collectionURL;
+@property (nonatomic, copy) NSDate *addTime;
+@property (nonatomic, copy) NSDictionary *artistPortraits;
+@property (nonatomic) BOOL isFollowed, isBanned;
+@property (nonatomic) NSUInteger artistTracksCount, availableOfflineStatus;
+@end
+
+typedef void (^SGTracksUpdate)(id<SGArtistResponse>);
+typedef void (^SGMetadataUpdate)(id<SGArtistMetadata>, id<SGArtistResponse>);
+typedef void (^SGArtistError)(NSError *);
+
+@protocol SGArtistCancellation <NSObject>
+- (void)cancel;
+@end
+@protocol SGArtistLoader <NSObject>
+- (id<SGArtistCancellation>)subscribeAllTracksWithPolicyProtocols:(NSArray *)fields
+    options:(id<SGArtistFetchOptions>)options completion:(SGTracksUpdate)update onError:(SGArtistError)error;
+@end
+
+static Class responseClass, metadataClass;
+static Protocol *albumFields, *pageFields, *urlField, *artistsField, *offlineField;
+static char profileKey, pendingPagesKey, feedsKey;
+static NSHashTable *activePages;
+
+// The all-tracks policy builder looks up individual protocol names, not their inheritance.
+static void appendField(NSMutableOrderedSet<Protocol *> *policy, Protocol *field) {
+    if (protocol_isEqual(field, @protocol(NSObject)) || [policy containsObject:field]) return;
+    [policy addObject:field];
+    unsigned int count = 0;
+    Protocol *__unsafe_unretained *parents = protocol_copyProtocolList(field, &count);
+    for (unsigned int i = 0; i < count; i++) appendField(policy, parents[i]);
+    free(parents);
+}
+
+static NSArray<Protocol *> *trackPolicy(NSArray<Protocol *> *fields) {
+    NSMutableOrderedSet<Protocol *> *policy = [NSMutableOrderedSet orderedSet];
+    for (Protocol *field in fields) appendField(policy, field);
+    appendField(policy, urlField);
+    appendField(policy, artistsField);
+    if ([fields containsObject:pageFields]) {
+        for (NSString *field in @[@"SPTCollectionPlatformFieldName", @"SPTCollectionPlatformTrackAlbumName"]) {
+            NSString *name = [NSString stringWithFormat:@"_TtP24Collection_DataLoaderAPI%lu%@_", (unsigned long)field.length, field];
+            Protocol *extra = NSProtocolFromString(name);
+            if (extra) appendField(policy, extra);
+        }
+    }
+    return policy.array;
+}
+
+@interface NSURL (SGLikedArtist)
+- (NSURL *)spt_freeTierCollectionArtistRedirectURI;
+@end
+
+static NSString *artistURI(NSURL *url) {
+    // The collection page passes its user-scoped logging URI; track credits use the public artist URI.
+    if ([url respondsToSelector:@selector(spt_freeTierCollectionArtistRedirectURI)])
+        url = [url spt_freeTierCollectionArtistRedirectURI] ?: url;
+    NSString *uri = SGSongMenuCanonicalURI(url.absoluteString);
+    return SGSpotifyValidURI(uri, @"artist") ? uri : nil;
+}
+
+@interface SGArtistToken : NSObject <SGArtistCancellation>
+@property (atomic, copy) dispatch_block_t cleanup;
+@end
+
+@implementation SGArtistToken
+- (void)cancel {
+    dispatch_block_t cleanup;
+    @synchronized (self) {
+        cleanup = self.cleanup;
+        self.cleanup = nil;
+    }
+    if (!cleanup) return;
+    if (NSThread.isMainThread) cleanup();
+    else dispatch_async(dispatch_get_main_queue(), cleanup);
+}
+- (void)dealloc { [self cancel]; }
+@end
+
+@interface SGArtistScope : NSObject
+@property (nonatomic, copy) NSString *artist;
+@property (nonatomic, weak) SGArtistToken *tracksToken;
+@property (nonatomic, weak) SGArtistToken *metadataToken;
+@property (nonatomic, copy) SGTracksUpdate update;
+@property (nonatomic, copy) SGArtistError error;
+@property (nonatomic, copy) SGMetadataUpdate metadataUpdate;
+@property (nonatomic, strong) id<SGArtistMetadata> metadata;
+@property (nonatomic, strong) id<SGArtistResponse> metadataTracks;
+@property (nonatomic, strong) NSNumber *count;
+@property (nonatomic, strong) NSURL *context;
+@property (nonatomic, copy) NSArray<id<SGArtistTrack>> *pageTracks;
+@property (nonatomic, strong) SGArtistList *list;
+@property (nonatomic) NSUInteger offlineStatus;
+@property (nonatomic, weak) UITableView *table;
+- (void)publishTracks;
+- (void)publishMetadata;
+@end
+
+@implementation SGArtistScope
+- (void)publishTracks {
+    if (!self.tracksToken.cleanup || !self.list.source) return;
+    NSArray *displayed = self.list.displayed;
+    if (self.table && ![displayed isEqualToArray:self.pageTracks]) SGArtistSelectionChanged(self.table, displayed);
+    self.pageTracks = displayed;
+    id<SGArtistResponse> result = [responseClass new];
+    result.items = displayed;
+    result.unfilteredLength = self.list.source.count;
+    result.unrangedLength = result.length = displayed.count;
+    result.availableOfflineStatus = self.offlineStatus;
+    self.update(result);
+}
+- (void)publishMetadata {
+    id<SGArtistMetadata> source = self.metadata;
+    if (!source || !self.count || !self.metadataToken.cleanup || !self.tracksToken.cleanup) return;
+    id<SGArtistMetadata> result = [metadataClass new];
+    result.name = source.name;
+    result.URL = source.URL;
+    result.collectionURL = source.collectionURL;
+    result.addTime = source.addTime;
+    result.artistPortraits = source.artistPortraits;
+    result.isFollowed = source.isFollowed;
+    result.isBanned = source.isBanned;
+    result.availableOfflineStatus = source.availableOfflineStatus;
+    result.artistTracksCount = self.count.unsignedIntegerValue;
+    self.metadataUpdate(result, self.metadataTracks);
+}
+@end
+
+// Page requests get separate options. Pair outstanding requests in order within each loader and artist.
+static NSMutableArray<SGArtistScope *> *pendingPages(id loader) {
+    @synchronized (loader) {
+        NSMutableArray *pages = objc_getAssociatedObject(loader, &pendingPagesKey);
+        if (!pages) {
+            pages = [NSMutableArray array];
+            objc_setAssociatedObject(loader, &pendingPagesKey, pages, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        return pages;
+    }
+}
+
+static SGArtistScope *takePage(id loader, NSString *uri) {
+    NSMutableArray<SGArtistScope *> *pages = pendingPages(loader);
+    @synchronized (pages) {
+        for (NSUInteger i = 0; i < pages.count; i++) {
+            SGArtistScope *scope = pages[i];
+            if (![scope.artist isEqualToString:uri] || !scope.tracksToken.cleanup) continue;
+            [pages removeObjectAtIndex:i];
+            return scope;
+        }
+    }
+    return nil;
+}
+
+// CollectionObserver requires MainActor even though the all-tracks loader emits
+// on its parsing queue. Main owns the feed and listeners; only filtering leaves it.
+@interface SGArtistFeed : NSObject
+@property (nonatomic, strong) NSMutableSet<SGArtistScope *> *listeners;
+@property (nonatomic, strong) id<SGArtistCancellation> upstream;
+@property (nonatomic, copy) NSArray *policy;
+@property (nonatomic) NSTimeInterval interval;
+@property (nonatomic, strong) id<SGArtistResponse> latest;
+@property (nonatomic, strong) dispatch_queue_t filterQueue;
+@property (atomic) NSUInteger generation;
+@end
+
+@implementation SGArtistFeed
+- (void)filter:(id<SGArtistResponse>)snapshot generation:(NSUInteger)generation for:(SGArtistScope *)scope {
+    NSString *artist = scope.artist;
+    dispatch_async(self.filterQueue, ^{
+        if (generation != self.generation || !scope.tracksToken.cleanup) return;
+        NSMutableArray *matches = [NSMutableArray array];
+        for (id<SGArtistTrack> track in snapshot.items) {
+            for (id<SGArtistTrack> credit in track.artists) {
+                if ([artist isEqualToString:SGSongMenuCanonicalURI(credit.URL.absoluteString)]) {
+                    [matches addObject:track];
+                    break;
+                }
+            }
+        }
+        NSUInteger status = snapshot.availableOfflineStatus;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (generation != self.generation || !scope.tracksToken.cleanup) return;
+            BOOL changed = !scope.count || scope.count.unsignedIntegerValue != matches.count;
+            scope.count = @(matches.count);
+            if (scope.context) {
+                if (!scope.list) scope.list = [SGArtistList new];
+                scope.list.source = matches;
+                scope.offlineStatus = status;
+                [scope publishTracks];
+            } else {
+                id<SGArtistResponse> result = [responseClass new];
+                result.items = matches;
+                result.unfilteredLength = result.unrangedLength = result.length = matches.count;
+                result.availableOfflineStatus = status;
+                scope.update(result);
+            }
+            if (changed) [scope publishMetadata];
+        });
+    });
+}
+
+- (void)disconnect {
+    id<SGArtistCancellation> upstream = self.upstream;
+    self.upstream = nil;
+    self.latest = nil;
+    [upstream cancel];
+}
+
+- (void)receive:(id<SGArtistResponse>)response error:(NSError *)error {
+    if (!self.upstream) return;
+    NSUInteger generation = ++self.generation;
+    if (response) self.latest = response;
+    else [self disconnect];
+    for (SGArtistScope *scope in self.listeners.allObjects) {
+        if (generation != self.generation || !scope.tracksToken.cleanup) continue;
+        if (response) [self filter:response generation:generation for:scope];
+        else {
+            scope.count = nil;
+            scope.list.source = nil;
+            scope.pageTracks = nil;
+            if (scope.error) scope.error(error);
+        }
+    }
+}
+
+- (void)remove:(SGArtistScope *)scope {
+    [self.listeners removeObject:scope];
+    if (self.listeners.count) return;
+    self.generation++;
+    [self disconnect];
+}
+
++ (SGArtistFeed *)feedFor:(id<SGArtistLoader>)loader policy:(NSArray *)policy interval:(NSTimeInterval)interval {
+    NSHashTable<SGArtistFeed *> *feeds = objc_getAssociatedObject(loader, &feedsKey);
+    if (!feeds) {
+        feeds = [NSHashTable weakObjectsHashTable];
+        objc_setAssociatedObject(loader, &feedsKey, feeds, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    for (SGArtistFeed *candidate in feeds) {
+        if (candidate.upstream && candidate.interval == interval && [candidate.policy isEqualToArray:policy]) return candidate;
+    }
+    SGArtistFeed *feed = [SGArtistFeed new];
+    feed.listeners = [NSMutableSet set];
+    feed.policy = policy;
+    feed.interval = interval;
+    feed.filterQueue = dispatch_queue_create("spotifyglass.liked.artist", DISPATCH_QUEUE_SERIAL);
+    [feeds addObject:feed];
+    return feed;
+}
+
++ (SGArtistToken *)subscribe:(SGArtistScope *)scope loader:(id<SGArtistLoader>)loader
+                      policy:(NSArray *)policy options:(id<SGArtistFetchOptions>)options {
+    id<SGArtistFetchOptions> fresh = [[options class] new];
+    fresh.minimumUpdateInterval = options.minimumUpdateInterval;
+    __block SGArtistFeed *feed;
+    SGArtistToken *token = [SGArtistToken new];
+    NSMutableArray *pages = scope.context ? pendingPages(loader) : nil;
+    token.cleanup = ^{
+        if (pages) @synchronized (pages) { [pages removeObjectIdenticalTo:scope]; }
+        [feed remove:scope];
+    };
+    scope.tracksToken = token;
+    if (pages) @synchronized (pages) { [pages addObject:scope]; }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!scope.tracksToken.cleanup) return;
+        if (scope.context) [activePages addObject:scope];
+        feed = [self feedFor:loader policy:policy interval:fresh.minimumUpdateInterval];
+        [feed.listeners addObject:scope];
+        if (feed.latest) [feed filter:feed.latest generation:feed.generation for:scope];
+        if (feed.upstream) return;
+        __weak SGArtistFeed *weakFeed = feed;
+        feed.upstream = [loader subscribeAllTracksWithPolicyProtocols:policy options:fresh
+            completion:^(id<SGArtistResponse> response) {
+                dispatch_async(dispatch_get_main_queue(), ^{ [weakFeed receive:response error:nil]; });
+            } onError:^(NSError *error) {
+                dispatch_async(dispatch_get_main_queue(), ^{ [weakFeed receive:nil error:error]; });
+            }];
+    });
+    return token;
+}
+@end
+
+// Only the profile needs the preceding album request to distinguish its track
+// policy from the offline provider. The page has its own CosmosItem policy.
+%hook _TtC25Collection_DataLoaderImpl29CollectionEsperantoDataLoader
+- (id)subscribeArtistAlbumsMetadataForArtistURL:(NSURL *)artist withPolicyProtocols:(NSArray *)fields
+                                      options:(id)options completion:(id)completion onError:(id)error {
+    NSString *uri = fields.count == 1 && fields.firstObject == albumFields ? artistURI(artist) : nil;
+    if (options) objc_setAssociatedObject(options, &profileKey, uri, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return %orig;
+}
+
+- (id)subscribeArtistTracksForArtistURL:(NSURL *)artist withPolicyProtocols:(NSArray *)fields
+                               options:(id<SGArtistFetchOptions>)options completion:(SGTracksUpdate)completion onError:(SGArtistError)error {
+    BOOL page = fields.count == 1 && fields.firstObject == pageFields;
+    BOOL profile = fields.count == 2 && [fields containsObject:urlField] && [fields containsObject:offlineField];
+    if (!options || (!page && !profile)) return %orig;
+    NSString *uri = artistURI(artist);
+    if (!uri || (profile && ![uri isEqual:objc_getAssociatedObject(options, &profileKey)])) return %orig;
+    if (profile) objc_setAssociatedObject(options, &profileKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    SGArtistScope *scope = [SGArtistScope new];
+    scope.artist = uri;
+    scope.update = completion;
+    scope.error = error;
+    if (page) scope.context = artist;
+    return [SGArtistFeed subscribe:scope loader:(id)self policy:trackPolicy(fields) options:options];
+}
+
+- (id)subscribeArtistViewForArtistURL:(NSURL *)artist withMetadataProtocols:(NSArray *)fields
+                    andTracksProtocols:(NSArray *)tracks options:(id)options completion:(SGMetadataUpdate)completion onError:(SGArtistError)error {
+    if (tracks.count != 1 || tracks.firstObject != pageFields) return %orig;
+    SGArtistScope *scope = takePage(self, artistURI(artist));
+    if (!scope) return %orig;
+    SGArtistToken *token = [SGArtistToken new];
+    __block id<SGArtistCancellation> native;
+    token.cleanup = ^{ [native cancel]; };
+    scope.metadataUpdate = completion;
+    scope.metadataToken = token;
+    SGMetadataUpdate update = ^(id<SGArtistMetadata> metadata, id<SGArtistResponse> response) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!scope.metadataToken.cleanup || !scope.tracksToken.cleanup) return;
+            scope.metadata = metadata;
+            scope.metadataTracks = response;
+            [scope publishMetadata];
+        });
+    };
+    SGArtistError failed = ^(NSError *failure) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!scope.metadataToken.cleanup || !scope.tracksToken.cleanup) return;
+            scope.metadata = nil;
+            scope.metadataTracks = nil;
+            if (error) error(failure);
+        });
+    };
+    native = %orig(artist, fields, tracks, options, update, failed);
+    return token;
+}
+%end
+
+@interface SGLikedTracks : NSObject
++ (NSURL *)artistTrackIn:(id)binder row:(NSInteger)row;
++ (NSURL *)artistContextIn:(id)binder;
++ (NSURL *)playbackContextIn:(id)binder shuffling:(BOOL *)shuffle;
+@end
+
+static SGArtistScope *artistScope(UITableView *table, NSURL *page) {
+    SGArtistScope *available;
+    for (SGArtistScope *scope in activePages) {
+        if (!scope.tracksToken.cleanup) continue;
+        if (scope.table == table && (!page || [scope.context isEqual:page])) return scope;
+        if (!scope.table && [scope.context isEqual:page]) available = scope;
+    }
+    available.table = table;
+    return available;
+}
+
+SGArtistControls *SGArtistSearch(UITableView *table) {
+    SGArtistScope *scope = artistScope(table, nil) ?: artistScope(table, [SGLikedTracks artistContextIn:table.dataSource]);
+    if (!scope.list) return nil;
+    if ([scope.list reloadOrder]) [scope publishTracks];
+    __weak SGArtistScope *weakScope = scope;
+    return [[SGArtistControls alloc] initWithList:scope.list changed:^{ [weakScope publishTracks]; }];
+}
+
+static void observeArtistCommand(id<SGPlaybackCommand> task, NSString *command, id player, SGArtistQueue *queue) {
+    if (task) [queue submittedTo:player];
+    if (![task respondsToSelector:@selector(addErrorCallback:on:)]) {
+        SGLog(@"liked songs: artist %@ returned no observable task", command);
+        return;
+    }
+    __weak id weakPlayer = player;
+    [task addErrorCallback:^(NSError *error) {
+        [queue rejectedBy:weakPlayer];
+        SGLog(@"liked songs: artist %@ rejected (%@ %ld)", command, error.domain, (long)error.code);
+    } on:dispatch_get_main_queue()];
+}
+
+// CollectionArtistTrack.contextURL is the page request URL. The list endpoint's
+// URI describes different membership and must not identify these explicit tracks.
+static BOOL playArtist(UITableView *table, NSURL *selected) {
+    BOOL shuffle = NO;
+    NSURL *page = [SGLikedTracks playbackContextIn:table.dataSource shuffling:&shuffle];
+    SGArtistScope *scope = artistScope(table, page);
+    if (scope.pageTracks && !scope.pageTracks.count) return YES;
+    if (!page) {
+        SGLog(@"liked songs: no unlocked artist playback context");
+        return NO;
+    }
+    if (scope) {
+        NSArray<id<SGArtistTrack>> *items = scope.pageTracks;
+        if (!items.count) return items != nil;
+        id<SGContextPlayer> player = SGPlayer();
+        if (![player respondsToSelector:@selector(playContext:options:)]) return NO;
+        SGArtistQueue *queue = [[SGArtistQueue alloc] initWithContext:page items:items];
+        SGArtistCommand command = selected ? SGArtistPlay : [queue headerCommandFor:player state:SGPlayerState()];
+        if (command != SGArtistPlay) {
+            if (command == SGArtistResume) observeArtistCommand([player resume:nil], @"resume", player, nil);
+            else observeArtistCommand([player pause:nil], @"pause", player, nil);
+            return YES;
+        }
+        NSMutableArray<SPTPlayerTrack *> *tracks = [NSMutableArray array];
+        BOOL found = NO;
+        for (id<SGArtistTrack> item in items) {
+            if (!item.isPlayStatePlayable || !item.URL) continue;
+            NSURL *url = item.URL;
+            SPTPlayerTrack *track = [[NSClassFromString(@"SPTPlayerTrack") alloc]
+                initWithURI:url albumURI:item.albumURL artistURI:item.artists.firstObject.URL andUID:nil];
+            if (!track) return NO;
+            [tracks addObject:track];
+            if ([url isEqual:selected]) found = YES;
+        }
+        if (!tracks.count || (selected && !found)) {
+            SGLog(@"liked songs: artist selection unavailable (%lu playable of %lu)",
+                (unsigned long)tracks.count, (unsigned long)items.count);
+            return YES;
+        }
+        if (!selected) selected = tracks[shuffle ? arc4random_uniform((uint32_t)tracks.count) : 0].URI;
+        SPTPlayerContext *context = SGTrackContext(tracks, page);
+        SPTPlayOptions *options = SGTrackPlayOptions(selected, shuffle);
+        if (!context || !options) return NO;
+        SGLog(@"liked songs: artist play %lu tracks, shuffle %d", (unsigned long)tracks.count, shuffle);
+        observeArtistCommand([player playContext:context options:options], @"play", player, queue);
+        return YES;
+    }
+    SGLog(@"liked songs: no active scope for artist playback context");
+    return NO;
+}
+
+%hook _TtC27CollectionArtist_ArtistImpl31CollectionArtistTableViewBinder
+- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.section == 0) {
+        NSURL *url = [SGLikedTracks artistTrackIn:self row:indexPath.row];
+        if (url && playArtist(table, url)) {
+            [table deselectRowAtIndexPath:indexPath animated:YES];
+            return;
+        }
+    }
+    %orig;
+}
+%end
+
+%hook _TtC28EncoreConsumerMobile_BaseKit14PlayButtonView
+- (void)uiButtonTapped {
+    UIView *button = (id)self;
+    if (activePages.count && [button.accessibilityIdentifier isEqualToString:@"header-play-button"]) {
+        for (UIResponder *owner = button.nextResponder; owner; owner = owner.nextResponder) {
+            UIResponder *page = owner;
+            if ([owner isKindOfClass:UINavigationController.class]) {
+                UINavigationController *navigation = (id)owner;
+                if (![button isDescendantOfView:navigation.navigationBar]) break;
+                page = navigation.topViewController;
+            }
+            if (!SGClassEndsWith(page.class, @"CollectionArtistViewController")) continue;
+            static char tableKey;
+            UITableView *table = (id)SGFindIdentifier([(UIViewController *)page viewIfLoaded], @"CollectionArtistView.tableView", &tableKey);
+            if (table.dataSource && playArtist(table, nil)) return;
+            break;
+        }
+    }
+    %orig;
+}
+%end
+
+%ctor {
+    responseClass = NSClassFromString(@"_TtC25Collection_DataLoaderImpl28CollectionDataLoaderResponse");
+    metadataClass = NSClassFromString(@"_TtC25Collection_DataLoaderImpl42CollectionDataLoaderArtistMetadataResponse");
+    albumFields = objc_getProtocol("_TtP24Collection_DataLoaderAPI40SPTCollectionPlatformAlbumMetadataFields_");
+    pageFields = objc_getProtocol("_TtP27CollectionArtist_ArtistImpl26CollectionArtistCosmosItem_");
+    urlField = objc_getProtocol("_TtP24Collection_DataLoaderAPI29SPTCollectionPlatformFieldURL_");
+    artistsField = objc_getProtocol("_TtP24Collection_DataLoaderAPI33SPTCollectionPlatformTrackArtists_");
+    offlineField = objc_getProtocol("_TtP24Collection_DataLoaderAPI38SPTCollectionPlatformTrackOfflineState_");
+    Class loader = NSClassFromString(@"_TtC25Collection_DataLoaderImpl29CollectionEsperantoDataLoader");
+    if (!responseClass || !metadataClass || !albumFields || !pageFields || !urlField || !artistsField || !offlineField ||
+        ![loader instancesRespondToSelector:@selector(subscribeAllTracksWithPolicyProtocols:options:completion:onError:)]) {
+        SGLog(@"liked songs: artist collection loader unavailable");
+        return;
+    }
+    Protocol *requestToken = objc_getProtocol("SPTCollectionPlatformDataLoaderRequestToken");
+    if (requestToken) class_addProtocol(SGArtistToken.class, requestToken);
+    activePages = [NSHashTable weakObjectsHashTable];
+    %init;
+}

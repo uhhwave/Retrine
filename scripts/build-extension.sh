@@ -2,7 +2,7 @@
 # Builds the Live Activity and Open in Retrine extensions without an Xcode project, and the App Intents metadata
 # the host app needs for the widget's taps.
 #
-#   scripts/build-extension.sh <host Info.plist> <out dir>
+#   scripts/build-extension.sh <host Info.plist|--template> <out dir>
 #
 # Writes <out dir>/{SpotifyGlassLiveActivity,OpenInRetrine,OpenInRetrineSafari}.appex and <out dir>/app/Metadata.appintents,
 # whose actions pipeline.sh merges into Spotify's own. Needs Xcode (xcode-select or DEVELOPER_DIR): the metadata
@@ -10,8 +10,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-HOST_PLIST="${1:?usage: $0 <host Info.plist> <out dir>}"
-OUT="${2:?usage: $0 <host Info.plist> <out dir>}"
+HOST_PLIST="${1:?usage: $0 <host Info.plist|--template> <out dir>}"
+OUT="${2:?usage: $0 <host Info.plist|--template> <out dir>}"
 NAME=SpotifyGlassLiveActivity
 APPEX="$OUT/$NAME.appex"
 SHARED="$ROOT/tweak/Sources/Shared/LiveActivity/LiveActivityShared.swift"
@@ -52,11 +52,11 @@ xcrun --sdk iphoneos swiftc -O -wmo -parse-as-library -target arm64-apple-ios17.
 metadata "$NAME" 17.0 "$APPEX" "$SHARED" "${WIDGET[@]}"
 
 extension_plist() {
-  sed -e "s/HOST_BUNDLE_ID/$(plutil -extract CFBundleIdentifier raw -o - "$HOST_PLIST")/" \
-    -e "s/HOST_SHORT_VERSION/$(plutil -extract CFBundleShortVersionString raw -o - "$HOST_PLIST")/" \
-    -e "s/HOST_VERSION/$(plutil -extract CFBundleVersion raw -o - "$HOST_PLIST")/" \
-    "$1/Info.plist" > "$2/Info.plist"
-  plutil -convert binary1 "$2/Info.plist"
+  if [[ "$HOST_PLIST" == --template ]]; then
+    cp "$1/Info.plist" "$2/Info.plist"
+    return
+  fi
+  python3 -B "$ROOT/scripts/extension-plist.py" "$HOST_PLIST" "$1/Info.plist" "$2/Info.plist"
 }
 extension_plist "$ROOT/extension/LiveActivity" "$APPEX"
 
@@ -64,7 +64,7 @@ extension_plist "$ROOT/extension/LiveActivity" "$APPEX"
 # name them too, under the module the tweak compiles them in (Theos names it after the tweak instance).
 metadata spotifyglass 16.0 "$OUT/app" "$SHARED" "$SHORTCUTS"
 
-codesign -f -s - "$APPEX" >/dev/null 2>&1
+if [[ "$HOST_PLIST" != --template ]]; then codesign -f -s - "$APPEX" >/dev/null 2>&1; fi
 
 ACTION_OUTPUT="$OUT/OpenInRetrine.appex"
 rm -rf "$ACTION_OUTPUT" "$OUT/OpenInVitrine.appex"
@@ -81,7 +81,7 @@ extension_plist "$ROOT/extension/OpenInRetrine" "$ACTION"
 for locale in "$ROOT"/extension/OpenInRetrine/*.lproj; do
   cp -R "$locale" "$ACTION/"
 done
-codesign -f -s - "$ACTION"
+if [[ "$HOST_PLIST" != --template ]]; then codesign -f -s - "$ACTION"; fi
 mv "$ACTION" "$ACTION_OUTPUT"
 SAFARI_NAME=OpenInRetrineSafari
 SAFARI_SRC="$ROOT/extension/$SAFARI_NAME"
@@ -93,7 +93,7 @@ sips -z 128 128 "$ROOT/icons/Retrine.png" --out "$SAFARI/icons/retrine.png" >/de
 xcrun --sdk iphoneos clang -target arm64-apple-ios16.1 -fobjc-arc -fapplication-extension -Os \
   -framework Foundation -Xlinker -e -Xlinker _NSExtensionMain -o "$SAFARI/$SAFARI_NAME" "$SAFARI_SRC/RetrineSafariHandler.m"
 extension_plist "$SAFARI_SRC" "$SAFARI"
-codesign -f -s - "$SAFARI"
+if [[ "$HOST_PLIST" != --template ]]; then codesign -f -s - "$SAFARI"; fi
 rm -rf "$OUT/$SAFARI_NAME.appex"
 mv "$SAFARI" "$OUT/"
 rm -rf "$WORK"

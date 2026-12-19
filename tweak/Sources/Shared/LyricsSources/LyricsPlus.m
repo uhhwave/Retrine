@@ -2,6 +2,8 @@
 // already milliseconds. Keep a source credit and the backing part instead of flattening the voices.
 #import "Core/SGCore.h"
 #import "LyricsSources.h"
+#import "LyricsHosts.h"
+#import "Shared/Haptics/Haptics.h"
 
 static SGKaraokeLine *wordsIn(NSArray *pieces, BOOL background, NSString *plain) {
     NSMutableArray<SGKaraokeWord *> *words = [NSMutableArray array];
@@ -48,14 +50,17 @@ static SGKaraokeLine *wordsIn(NSArray *pieces, BOOL background, NSString *plain)
 SGLyricsResult *SGLyricsPlusResult(id root) {
     NSString *type = SGLyricsString(SGLyricsField(root, @"type"), 32);
     BOOL wordTimed = [type isEqualToString:@"Word"] || [type isEqualToString:@"Syllable"];
-    if (!wordTimed && ![type isEqualToString:@"Line"]) return nil;
+    BOOL plain = [type isEqualToString:@"None"];
+    if (!wordTimed && !plain && ![type isEqualToString:@"Line"]) return nil;
     id rows = SGLyricsField(root, @"lyrics");
     if (![rows isKindOfClass:NSArray.class] || [rows count] > 2000) return nil;
     NSMutableArray *lines = [NSMutableArray array], *starts = [NSMutableArray array], *texts = [NSMutableArray array];
     for (id row in rows) {
         double at, duration;
         NSString *text = SGLyricsString(SGLyricsField(row, @"text"), 4096);
-        if (!text || !SGLyricsNumber(SGLyricsField(row, @"time"), &at) || !SGLyricsNumber(SGLyricsField(row, @"duration"), &duration) || at + duration > 86400000) return nil;
+        if (!text) return nil;
+        if (plain) { [texts addObject:text]; continue; }
+        if (!SGLyricsNumber(SGLyricsField(row, @"time"), &at) || !SGLyricsNumber(SGLyricsField(row, @"duration"), &duration) || at + duration > 86400000) return nil;
         if (!wordTimed) { [starts addObject:@(llround(at))]; [texts addObject:text]; continue; }
         id pieces = SGLyricsField(row, @"syllabus");
         if (![pieces isKindOfClass:NSArray.class] || [pieces count] > 1000) return nil;
@@ -71,7 +76,9 @@ SGLyricsResult *SGLyricsPlusResult(id root) {
         line.voice = SGLyricsString(singer, 64) ?: SGLyricsDecimalID(singer);
         [lines addObject:line];
     }
-    if (!wordTimed) {
+    if (plain) {
+        [lines addObjectsFromArray:SGKaraokeStaticLines(texts) ?: @[]];
+    } else if (!wordTimed) {
         NSMutableArray *sorted = [NSMutableArray array];
         for (NSUInteger i = 0; i < starts.count; i++) [sorted addObject:@{@"at": starts[i], @"text": texts[i]}];
         [sorted sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) { return [a[@"at"] compare:b[@"at"]]; }];
@@ -82,25 +89,83 @@ SGLyricsResult *SGLyricsPlusResult(id root) {
     return SGLyricsResultWithLines(lines, source.length ? [@"LyricsPlus · " stringByAppendingString:source] : @"LyricsPlus");
 }
 
-static void ask(SGLyricsQuery *query, NSDictionary *parameters, BOOL fallback, BOOL priorEmpty, BOOL priorFailed, NSTimeInterval priorRateLimit, void (^done)(SGLyricsResult *)) {
-    if (query.requestContext.cancelled) return;
-    NSString *base = fallback ? @"https://lyricsplus.binimum.org" : @"https://lyricsplus.prjktla.my.id";
-    NSURL *url = SGLyricsURL([base stringByAppendingString:@"/v2/lyrics/get"], parameters);
-    SGLyricsRequestContext *mirror = [SGLyricsRequestContext new];
-    mirror.bulk = query.requestContext.bulk;
-    [query.requestContext onCancel:^{ [mirror cancelRequests]; }];
+// Mirror selection, starts and completions are confined to main, as is the preference.
+static NSString *preferredPlusHost;
+static const NSTimeInterval kPlusHedgeSeconds = 0.75;
+static void plusLookup(SGLyricsQuery *query, BOOL withISRC, void (^done)(SGLyricsResult *));
+
+@interface SGPlusLookup : NSObject
+@property (nonatomic) SGLyricsRequestContext *parent;
+@property (nonatomic) NSArray<NSString *> *hosts;
+@property (nonatomic) NSDictionary *parameters;
+@property (nonatomic) NSMutableArray<SGLyricsRequestContext *> *mirrors;
+@property (nonatomic) NSUInteger completed;
+@property (nonatomic) BOOL isrcFailed;
+@property (nonatomic) NSTimeInterval isrcCooldown;
+@property (nonatomic, copy) void (^done)(SGLyricsResult *);
+@end
+
+@implementation SGPlusLookup
+- (void)complete:(SGLyricsResult *)result host:(NSString *)host {
+    if (!self.done || self.parent.cancelled) return;
+    self.completed++;
+    if (result) {
+        preferredPlusHost = host;
+        for (SGLyricsRequestContext *mirror in self.mirrors) [mirror cancelRequests];
+    } else if (self.mirrors.count < self.hosts.count) {
+        [self startNext];
+        return;
+    } else if (self.completed < self.hosts.count) return;
+    else {
+        BOOL automatic = !self.parent.userInitiated && self.parent.batch == SGLyricsBatchNone;
+        BOOL allUnavailable = YES, uncertain = self.isrcFailed || self.isrcCooldown > 0;
+        NSTimeInterval until = self.isrcCooldown;
+        for (SGLyricsRequestContext *mirror in self.mirrors) {
+            allUnavailable &= mirror.recoveryUnavailable;
+            uncertain |= !mirror.definiteMiss && !(automatic && mirror.recoveryUnavailable);
+            until = MAX(until, mirror.rateLimitUntil);
+        }
+        if (!uncertain && !allUnavailable) {
+            self.parent.emptyNameSearch = ^(SGLyricsQuery *again, void (^answer)(SGLyricsResult *)) {
+                plusLookup(again, NO, answer);
+            };
+        } else {
+            [self.parent noteFailure:YES];
+            self.parent.recoveryUnavailable = allUnavailable;
+            self.parent.rateLimitUntil = until;
+        }
+    }
+    void (^done)(SGLyricsResult *) = self.done;
+    self.done = nil;
+    done(result);
+}
+- (void)startNext {
+    if (!self.done || self.parent.cancelled) return;
+    NSString *host = self.hosts[self.mirrors.count];
+    NSURL *url = SGLyricsURL([NSString stringWithFormat:@"https://%@/v2/lyrics/get", host], self.parameters);
+    SGLyricsRequestContext *mirror = [SGLyricsRequestContext childOf:self.parent];
+    [self.mirrors addObject:mirror];
+    [self.parent onCancel:^{ [mirror cancelRequests]; }];
+    NSUInteger started = self.mirrors.count;
+    if (started < self.hosts.count) {
+        __weak SGPlusLookup *weak = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kPlusHedgeSeconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            SGPlusLookup *active = weak;
+            if (active.mirrors.count == started) [active startNext];
+        });
+    }
     SGLyricsSourceRequestIn(mirror, url, nil, nil, ^(NSData *data, NSInteger status) {
-        if (query.requestContext.cancelled) return;
-        __block BOOL empty = NO;
+        if (mirror.cancelled) return;
         SGLyricsTransform(^id {
-            if (query.requestContext.cancelled) return nil;
+            if (mirror.cancelled) return nil;
             id root = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
             id rows = SGLyricsField(root, @"lyrics");
             id sources = SGLyricsField(SGLyricsField(root, @"processingTime"), @"sourcesStatus");
-            BOOL upstreamFailed = NO;
+            BOOL upstreamFailed = NO, onlyUnavailable = YES;
             for (id source in [sources isKindOfClass:NSDictionary.class] ? [sources allValues] : @[]) {
                 id outcome = SGLyricsField(source, @"status");
                 if ([outcome isEqual:@"RTO"] || [outcome isEqual:@"BAD"]) upstreamFailed = YES;
+                if (![outcome isEqual:@"BAD"] && ![outcome isEqual:@"SKIP"]) onlyUnavailable = NO;
             }
             BOOL structured404 = status == 404 && [root isKindOfClass:NSDictionary.class] &&
                 (([sources isKindOfClass:NSDictionary.class] && [sources count]) ||
@@ -108,30 +173,57 @@ static void ask(SGLyricsQuery *query, NSDictionary *parameters, BOOL fallback, B
             BOOL malformed = (status == 200 && ![root isKindOfClass:NSDictionary.class]) ||
                 (status == 404 && !structured404);
             [mirror noteFailure:upstreamFailed || malformed];
-            empty = !upstreamFailed && (structured404 || ([rows isKindOfClass:NSArray.class] && ![rows count]));
+            mirror.definiteMiss = !upstreamFailed && (structured404 ||
+                (status == 200 && [rows isKindOfClass:NSArray.class] && ![rows count]));
+            mirror.recoveryUnavailable = mirror.recoveryUnavailable || mirror.originUnavailable ||
+                (structured404 && upstreamFailed && onlyUnavailable);
             SGLyricsResult *result = status == 200 ? SGLyricsPlusResult(root) : nil;
-            if (status == 200 && !empty && !result) [mirror noteFailure:YES];
+            if (status == 200 && !mirror.definiteMiss && !result) [mirror noteFailure:YES];
             return result;
         }, ^(SGLyricsResult *result) {
-        [mirror finishRequests];
-        if (query.requestContext.cancelled) return;
-        BOOL anyFailed = priorFailed || mirror.failed;
-        NSTimeInterval rateLimit = MAX(priorRateLimit, mirror.rateLimitUntil);
-        if (!result && !fallback) { ask(query, parameters, YES, empty, anyFailed, rateLimit, done); return; }
-        if (!result) {
-            [query.requestContext noteFailure:anyFailed];
-            query.requestContext.rateLimitUntil = MAX(query.requestContext.rateLimitUntil, rateLimit);
-            if (!anyFailed && empty && priorEmpty) query.requestContext.emptyNameSearch = SGLyricsPlusAsk;
-        }
-        SGLog(@"lyricsplus: %lu lines", (unsigned long)result.karaokeLines.count);
-        done(result);
+            [mirror finishRequests];
+            [self complete:result host:host];
         });
     });
+}
+@end
+
+static void plusLookup(SGLyricsQuery *query, BOOL withISRC, void (^done)(SGLyricsResult *)) {
+    if (!SGLyricsMatchKey(query.title).length || !SGLyricsMatchKey(query.artist).length) { done(nil); return; }
+    SGLyricsRequestContext *parent = query.requestContext;
+    if (parent.cancelled) return;
+    if (SGLyricsRemotePathBlocked()) { [parent noteFailure:YES]; done(nil); return; }
+    SGPlusLookup *lookup = [SGPlusLookup new];
+    lookup.parent = parent;
+    lookup.done = done;
+    lookup.mirrors = [NSMutableArray array];
+    NSMutableArray *hosts = [SGLyricsPlusHosts() mutableCopy];
+    if (preferredPlusHost && [hosts containsObject:preferredPlusHost]) {
+        [hosts removeObject:preferredPlusHost];
+        [hosts insertObject:preferredPlusHost atIndex:0];
+    }
+    NSMutableArray *healthy = [NSMutableArray array], *degraded = [NSMutableArray array];
+    for (NSString *host in hosts)
+        [(SGLyricsHostHealth(host) == SGLyricsHostHealthy ? healthy : degraded) addObject:host];
+    lookup.hosts = [healthy arrayByAddingObjectsFromArray:degraded];
+    NSMutableDictionary *parameters = [@{@"title": query.title, @"artist": SGLyricsLeadArtist(query.artist), @"album": query.album ?: @"", @"duration": [NSString stringWithFormat:@"%.3f", (double)MAX(0, query.seconds)]} mutableCopy];
+    lookup.parameters = parameters;
+    BOOL eligible = withISRC && query.trackID.length == 22 && parent.batch == SGLyricsBatchNone;
+    if (eligible && !parent.userInitiated) lookup.isrcCooldown = SGLyricsHostRateLimitUntil(@"spclient.wg.spotify.com");
+    if (!eligible || lookup.isrcCooldown > 0) {
+        [lookup startNext];
+        return;
+    }
+    dispatch_block_t cancel = SGSpotifyISRCWithOutcome([@"spotify:track:" stringByAppendingString:query.trackID], 1,
+        ^(NSString *isrc, BOOL failed) {
+            lookup.isrcFailed = failed;
+            if (isrc.length) parameters[@"isrc"] = isrc;
+            [lookup startNext];
+        });
+    [parent onCancel:cancel];
 }
 
 SGLyricsAsk SGLyricsPlusAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *)) {
     if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(), ^{ SGLyricsPlusAsk(query, done); }); return; }
-    if (!SGLyricsMatchKey(query.title).length || !SGLyricsMatchKey(query.artist).length) { done(nil); return; }
-    NSDictionary *parameters = @{@"title": query.title, @"artist": SGLyricsLeadArtist(query.artist), @"album": query.album ?: @"", @"duration": [NSString stringWithFormat:@"%.3f", (double)MAX(0, query.seconds)]};
-    ask(query, parameters, NO, YES, NO, 0, done);
+    plusLookup(query, YES, done);
 };

@@ -3,7 +3,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/sgwg-admission.XXXXXX")"
 trap 'rm -rf "$WORK"' EXIT
-xcrun clang -fobjc-arc -framework Foundation "$ROOT/harness/wireguard/admission.m" -o "$WORK/admission"
+xcrun --sdk macosx clang -fobjc-arc -framework Foundation "$ROOT/harness/wireguard/admission.m" -o "$WORK/admission"
 "$WORK/admission"
 # Run each SDK's compiled key policy on the host without booting a simulator.
 for platform in iphoneos iphonesimulator; do
@@ -11,7 +11,7 @@ for platform in iphoneos iphonesimulator; do
   if [[ $platform == iphonesimulator ]]; then target="$(uname -m)-apple-ios16.0-simulator"; fi
   xcrun --sdk "$platform" clang -target "$target" -E -P -x c -imacros TargetConditionals.h \
     "$ROOT/tweak/Sources/Shared/WireGuard/SGWGLoaderKeys.inc" > "$WORK/keys.inc"
-  xcrun clang -I"$WORK" '-DSGWG_LOADER_KEYS="keys.inc"' "$ROOT/harness/wireguard/loader-policy.c" -o "$WORK/policy"
+  xcrun --sdk macosx clang -I"$WORK" '-DSGWG_LOADER_KEYS="keys.inc"' "$ROOT/harness/wireguard/loader-policy.c" -o "$WORK/policy"
   env -i "$WORK/policy" "$platform"
 done
 echo "PASS host load commands and device/simulator loader policy"

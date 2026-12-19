@@ -16,6 +16,8 @@ static NSMutableArray *taps;
 static BOOL controls = YES;
 static double strength = 1;
 BOOL SGEnabled(NSString *key) { return controls; }
+BOOL SGRedesignedUI(void) { return YES; }
+NSInteger SGInt(NSString *key, NSInteger fallback) { return fallback; }
 double SGHapticsStrength(NSString *key) { return strength; }
 
 static void tick(id self, SEL cmd) { [taps addObject:@"tick"]; }

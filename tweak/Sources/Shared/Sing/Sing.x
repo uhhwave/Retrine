@@ -6,7 +6,7 @@
 // the mixer's pull, so the engine can pull the mixer ahead of what plays. It takes Spotify's sound as Spotify
 // hands it to the music's output, whose format this file reads each time Shared/Player says that output changed,
 // started again or changed format (SGPlayerWatchMusicOutput; voice search's unit or a second chain's is not the
-// music's): Sing needs it at the model's 44.1 kHz, float, a buffer per channel, two channels, and otherwise passes
+// music's): Sing needs a supported client rate, float, a buffer per channel, two channels, and otherwise passes
 // it as it is. A new output or a new format drops the sound held ahead, which was in the old one.
 //
 // The lead is sound Spotify's decoder has handed over and the speaker has not played yet, and Spotify's clock
@@ -131,8 +131,9 @@ static atomic_bool sg_staged;               // the stage has run: Spotify's soun
 static atomic_bool sg_formatRefused;        // the stage was handed buffers it does not take
 static atomic_bool sg_outputStarted;        // Spotify has started or connected the music's output
 static atomic_bool sg_rendered;             // the stage ran since tick last looked
-static atomic_uint_fast64_t sg_engineRenderCount; // SGSingEngineRender invocations (excluding format refusal)
-static atomic_bool sg_flushPending;         // a flush awaits a render pass before stage can stand down
+static atomic_uint_fast64_t sg_engineRenderSequence; // odd while a render can still start holding audio
+static os_unfair_lock sg_formatLock = OS_UNFAIR_LOCK_INIT;
+static double sg_clientRate;
 static BOOL sg_outputReachable;             // Shared/Player watches the music's output for Sing
 static BOOL sg_stageInstalled;              // main thread: stage currently published to Shared/Player
 static BOOL sg_drainPending;                // main thread: engine may still be draining or ramping
@@ -140,6 +141,7 @@ static BOOL sg_drainSawQuiet;               // main thread: observed one engine 
 static uint64_t sg_drainLastPlayed;
 static uint64_t sg_drainLastRenderCount;
 static void reconcileWatch(void);
+static void updateSpatial(void);
 static void syncStage(void);
 static void updateCap(void);
 static os_unfair_lock sg_commandAdmission = OS_UNFAIR_LOCK_INIT;
@@ -162,12 +164,13 @@ static atomic_bool sg_anchorStageActive;
 BOOL SGSingAnchorStageActive(void) { return atomic_load(&sg_anchorStageActive); }
 #endif
 
-static OSStatus stage(UInt32 frames, AudioBufferList *data, SGPlayerPull pull, void *context) {
+static OSStatus stage(UInt32 frames, AudioBufferList *data, SGPlayerPull pull, void *context, bool gap) {
     SGSingEngine *engine = atomic_load_explicit(&sg_engine, memory_order_acquire);
     #if SG_DRIVER
     atomic_store(&sg_anchorStageActive, false);
     #endif
     if (!engine) return pull(context, frames, data, NULL);
+    if (gap) SGSingEngineFlush(engine);
     atomic_store_explicit(&sg_staged, true, memory_order_relaxed);
     atomic_store_explicit(&sg_rendered, true, memory_order_relaxed);
     BOOL takes = atomic_load_explicit(&sg_formatTaken, memory_order_relaxed) && data->mNumberBuffers == 2;
@@ -182,8 +185,9 @@ static OSStatus stage(UInt32 frames, AudioBufferList *data, SGPlayerPull pull, v
     atomic_store(&sg_anchorStageActive, true);
     #endif
     ChainPull chain = {pull, context};
+    atomic_fetch_add(&sg_engineRenderSequence, 1);
     OSStatus status = SGSingEngineRender(engine, frames, data->mBuffers[0].mData, data->mBuffers[1].mData, pullChain, &chain);
-    atomic_fetch_add_explicit(&sg_engineRenderCount, 1, memory_order_release);
+    atomic_fetch_add(&sg_engineRenderSequence, 1);
     return status;
 }
 
@@ -200,23 +204,30 @@ static void musicOutputChanged(AudioUnit output) {
     static AudioUnit last;
     static AudioStreamBasicDescription lastFormat;
     AudioStreamBasicDescription format = {0};
-    BOOL known = output && SGPlayerMusicClientFormat(&format);
+    BOOL known = output && SGPlayerStageFormat(&format);
     atomic_store_explicit(&sg_outputStarted, output != NULL, memory_order_relaxed);
-    BOOL takes = known && format.mFormatID == kAudioFormatLinearPCM && format.mSampleRate == kSGSingRate
+    BOOL takes = known && format.mFormatID == kAudioFormatLinearPCM && SGSingEngineSupportsRate(format.mSampleRate)
+                 && (format.mFormatFlags & kAudioFormatFlagIsBigEndian) == kAudioFormatFlagsNativeEndian
                  && format.mChannelsPerFrame == 2 && format.mBitsPerChannel == 32 && (format.mFormatFlags & kAudioFormatFlagIsFloat)
                  && (format.mFormatFlags & kAudioFormatFlagIsNonInterleaved);
     BOOL changed = output != last || memcmp(&format, &lastFormat, sizeof format) != 0;
     BOOL takesChanged = takes != atomic_exchange(&sg_formatTaken, takes);
     last = output;
     lastFormat = format;
-    // The sound held ahead is the old output's or the old format's: dropped before the next render plays any of it.
-    SGSingEngine *engine = atomic_load_explicit(&sg_engine, memory_order_acquire);
-    if (changed && engine) {
-        if (SGSingEngineOn(engine) || engineHasBufferedFrames(engine))
-            atomic_store_explicit(&sg_flushPending, true, memory_order_release);
-        SGSingEngineFlush(engine);
+    if (changed || takesChanged) {
+        os_unfair_lock_lock(&sg_formatLock);
+        sg_clientRate = takes ? format.mSampleRate : 0;
+        SGSingEngine *engine = atomic_load(&sg_engine);
+        os_unfair_lock_unlock(&sg_formatLock);
+        if (engine) SGSingEngineChangeOutput(engine, sg_clientRate);
+        atomic_store(&sg_engineRenderSequence, 0);
+        atomic_store(&sg_staged, false);
+        atomic_store(&sg_formatRefused, false);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            updateSpatial();
+            reconcileWatch();
+        });
     }
-    if (changed || takesChanged) dispatch_async(dispatch_get_main_queue(), ^{ reconcileWatch(); });
     if (takesChanged || (changed && !takes)) {
         SGLog(@"sing: Spotify hands the music's output %.0f Hz, %u channels, %u bits, flags 0x%x: %@", format.mSampleRate,
               (unsigned)format.mChannelsPerFrame, (unsigned)format.mBitsPerChannel, (unsigned)format.mFormatFlags,
@@ -319,7 +330,6 @@ static void wantModel(void) {
 
 // The Neural Engine copy given up on for the rest of the launch: the CPU's carries on alone.
 static void apply(void);
-static void updateSpatial(void);
 static void neuralFailed(NSString *why) {
     if (sg_neuralFailed) return;
     sg_neuralFailed = why;
@@ -532,7 +542,10 @@ static void apply(void) {
         }
         SGSingEngineSetLevel(engine, SGSingLevel());
         applySpatialSound(engine);
+        os_unfair_lock_lock(&sg_formatLock);
+        SGSingEngineChangeOutput(engine, sg_clientRate);
         atomic_store_explicit(&sg_engine, engine, memory_order_release);
+        os_unfair_lock_unlock(&sg_formatLock);
     }
     BOOL held = sg_hot && !SGHidden(SGKeySingIgnoreHeat) && !standIn();
     // Off, the model is kept a minute for a quick off and on. Held for the heat, it is let go at once, which frees
@@ -565,16 +578,13 @@ static void apply(void) {
     if (cancelled) updateCap();
     double lead = SGSingEngineLead(engine);
     if ((!on || held || rest || sg_interrupted) && lead > 0.05) SGLog(@"sing: keeps the %.2f s held ahead, played as it is, until Spotify pauses, seeks or skips", lead);
-    if (on) {
-        sg_drainPending = YES;
-        sg_drainSawQuiet = NO;
-    } else if ((sg_stageInstalled && atomic_load(&sg_staged)) || engineHasBufferedFrames(engine)) {
-        sg_drainPending = YES;
-        sg_drainSawQuiet = NO;
-    } else {
-        sg_drainPending = NO;
-        sg_drainSawQuiet = NO;
+    // A previous stage call may itself have been idle passthrough. It needs no further callbacks.
+    sg_drainPending = on || (atomic_load(&sg_engineRenderSequence) & 1);
+    if (!sg_drainPending) {
+        SGSingEngineStats stats = SGSingEngineReadStats(engine);
+        sg_drainPending = stats.running || stats.flushPending;
     }
+    sg_drainSawQuiet = NO;
     syncStage();
     updateSpatial();
 }
@@ -807,7 +817,7 @@ NSString *SGSingStatusDetail(void) {
             if (error) return error;
             if (!sg_outputReachable) return SGL(@"settings.karaoke.error.output_unreachable", @"Spotify's output could not be reached.");
             if (!atomic_load(&sg_staged) && !SGPlayerSpeedAllowed()) return SGL(@"settings.karaoke.error.output_not_staged", @"Spotify's output could not be taken over, so Karaoke cannot reach its sound.");
-            return SGL(@"settings.karaoke.error.format_not_stereo", @"Spotify's output is not 44.1 kHz stereo, which the voice model needs, so the song plays as it is.");
+            return SGL(@"settings.karaoke.error.format_not_stereo", @"Spotify's audio format isn't supported by Karaoke, so the song plays as it is.");
         }
         default:
             return nil;
@@ -919,7 +929,7 @@ static void seekAnchor(double target) {
     SGSingEngine *engine = atomic_load(&sg_engine);
     if (!engine) return;
     sg_seekTarget = target;
-    sg_seekWritten = SGSingEngineReadStats(engine).written;
+    sg_seekWritten = SGSingEngineReadStats(engine).writtenTicks;
 }
 
 // Every 5 s while a lead is held or was: Spotify's clock against what the engine pulled and played, for the state
@@ -932,14 +942,15 @@ static void logClock(SGSingEngine *engine) {
     if (!engine || now - last < 5) return;
     SGSingEngineStats stats = SGSingEngineReadStats(engine);
     if (stats.lead <= 0 && stats.dropped == before.dropped && last) {
+        before = stats;
         last = now;
         return;
     }
     NSMutableString *line = [NSMutableString stringWithFormat:@"sing: clock: lead %.2f s held, %.2f s dropped", stats.lead, stats.dropped];
     double elapsed = last ? now - last : 0;
     if (elapsed > 0) {
-        [line appendFormat:@"; over %.1f s Spotify's mixer gave %.2f s, %.2f s played", elapsed, (double)(stats.written - before.written) / kSGSingRate,
-                           (double)(stats.played - before.played) / kSGSingRate];
+        [line appendFormat:@"; over %.1f s Spotify's mixer gave %.2f s, %.2f s played", elapsed, (double)(stats.writtenTicks - before.writtenTicks) / kSGSingTicksPerSecond,
+                           (double)(stats.playedTicks - before.playedTicks) / kSGSingTicksPerSecond - (stats.dropped - before.dropped)];
     }
     SPTPlayerState *reported = SGPlayerState();
     id player = SGKaraokePlayer();
@@ -955,7 +966,7 @@ static void logClock(SGSingEngine *engine) {
         if (i == 0 && rawBefore >= 0 && elapsed > 0) [line appendFormat:@", moved %.2f s", raw - rawBefore];
         if (i == 0) rawBefore = raw;
         if (i == 0 && sg_seekTarget >= 0) {
-            double heard = sg_seekTarget + ((double)stats.played - (double)sg_seekWritten) / kSGSingRate;
+            double heard = sg_seekTarget + ((double)stats.playedTicks - (double)sg_seekWritten) / kSGSingTicksPerSecond;
             [line appendFormat:@", heard by the last seek %.2f s (Spotify's position less that: %.2f s)", heard, raw - heard];
         }
     }
@@ -996,7 +1007,6 @@ static void flush(NSString *why) {
     double lead = SGSingHeldLead();
     if (!engine || lead <= 0) return;
     sg_lastFlush = CFAbsoluteTimeGetCurrent();
-    atomic_store_explicit(&sg_flushPending, true, memory_order_release);
     SGSingEngineFlush(engine);
     if (!SGSingEngineOn(engine)) dispatch_async(dispatch_get_main_queue(), ^{ reconcileWatch(); });
     SGLog(@"sing: %@, the %.1f s held ahead are dropped", why, lead);
@@ -1137,14 +1147,10 @@ static void tick(void) {
     }
     if (sg_interrupted && rendered && playing && now - sg_interruptedAt > 1) interrupted(NO, @"is over: Spotify plays again");
     SGSingEngine *engine = atomic_load(&sg_engine);
-    if (atomic_exchange_explicit(&sg_flushPending, false, memory_order_acquire)) {
-        sg_drainPending = YES;
-        sg_drainSawQuiet = NO;
-    }
     if (engine && !SGSingEngineOn(engine) && sg_drainPending) {
-        uint64_t renderCount = atomic_load_explicit(&sg_engineRenderCount, memory_order_acquire);
+        uint64_t renderCount = atomic_load(&sg_engineRenderSequence) / 2;
         SGSingEngineStats stats = SGSingEngineReadStats(engine);
-        if (stats.written == stats.played && !atomic_load_explicit(&sg_flushPending, memory_order_acquire)) {
+        if (stats.written == stats.played && !stats.flushPending && !stats.running) {
             if (!atomic_load(&sg_staged) && renderCount == 0) {
                 sg_drainPending = NO;
                 sg_drainSawQuiet = NO;
@@ -1215,7 +1221,7 @@ static BOOL stageNeeded(void) {
     SGSingEngine *engine = atomic_load(&sg_engine);
     if (!engine) return NO;
     if (SGSingEngineOn(engine) || SGSingHeldLead() > 0 || sg_watch != nil) return YES;
-    if (sg_drainPending || atomic_load(&sg_flushPending)) return YES;
+    if (sg_drainPending) return YES;
     return engineHasBufferedFrames(engine);
 }
 
@@ -1234,8 +1240,8 @@ static BOOL watchNeeded(void) {
     BOOL playing = player.isPlaying && !player.isPaused;
     BOOL playback = playing || player.isLoading;
     SGSingEngine *engine = atomic_load(&sg_engine);
-    BOOL draining = engine && (sg_drainPending || atomic_load(&sg_flushPending) || engineHasBufferedFrames(engine));
-    return SGSingHeldLead() > 0 || (engine && SGSingCommandRead().at)
+    BOOL draining = engine && (sg_drainPending || engineHasBufferedFrames(engine));
+    return (engine && SGSingCommandRead().at)
         || (sg_interrupted && playing && !player.isLoading && engine)
         || (playing && draining)
         || SGSingLoaderPreparingSeconds() >= 0
@@ -1245,6 +1251,10 @@ static BOOL watchNeeded(void) {
 }
 
 static void reconcileWatch(void) {
+    SGSingEngine *engine = atomic_load(&sg_engine);
+    if (engine && !SGSingEngineOn(engine) && !atomic_load(&sg_engineRenderSequence) && !SGSingEngineReadStats(engine).running) {
+        sg_drainPending = sg_drainSawQuiet = NO;
+    }
     BOOL wanted = watchNeeded();
     if (!wanted) {
         if (sg_watch && (sg_elsewhere || sg_refused == kElsewhere)) {
@@ -1343,7 +1353,7 @@ static void readHeat(void) {
 // handed over than the lead holds, and its clock stays at 0 until its first frame plays rather than running on from the
 // title change.
 - (double)position {
-    if (sg_rawPosition) return %orig;
+    if (sg_rawPosition || !atomic_load_explicit(&sg_engine, memory_order_acquire)) return %orig;
     double position = rawPosition(self);
     if (position < 0) return position;
     double lead = SGSingLeadOf(self);

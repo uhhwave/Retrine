@@ -38,16 +38,16 @@ something began, so `player.more` then `wait --log ...` sees a line that came be
 Private preference values are redacted in command output. Pref replies from older drivers without
 privacy metadata are also redacted.
 
-The server listens on the phone's loopback only, port 8085, so this goes through iproxy over USB: it uses
-whatever already answers on 127.0.0.1:8085 (an iproxy left running, or the simulator, whose apps share the
-Mac's loopback) and otherwise starts iproxy and leaves it running for the next call. PHONE_PORT changes the
-port. For Tailscale, set PHONE_HOST to the phone's current Tailscale IP. PHONE_TOKEN supplies its
+PHONE_PORT selects the Mac loopback port. PHONE_DEVICE_PORT selects the phone's port (both default to
+8085). Set PHONE_UDID to require a matching USB iproxy tunnel; without it any existing loopback server
+is used, including the simulator. For Tailscale, set PHONE_HOST to the phone's current Tailscale IP. PHONE_TOKEN supplies its
 credential; without it, the script reads spotifyglass.driver.token over USB/loopback first, so the cable
 path must be available. Credential discovery never prints the token. FLEX builds listen on the phone's
 Tailscale address too, with authentication required. Needs a FLEX build (make install FLEX=1) open in
 the foreground: iOS suspends it in the background.
 """
 import base64
+import getopt
 import http.client
 import json
 import os
@@ -60,10 +60,17 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-PORT = int(os.environ.get("PHONE_PORT", "8085"))
+def setting(name):
+    return os.environ.get(name, "").partition("#")[0].strip()
+
+
+DEFAULT_PORT = 8085
+PORT = int(setting("PHONE_PORT") or DEFAULT_PORT)
+DEVICE_PORT = int(setting("PHONE_DEVICE_PORT") or DEFAULT_PORT)
+UDID = setting("PHONE_UDID")
 # Tailscale destination. Authentication uses PHONE_TOKEN or reads the stored key through the cable;
 # that lookup bypasses HOST so it never needs the credential it is trying to retrieve.
-HOST = os.environ.get("PHONE_HOST")
+HOST = setting("PHONE_HOST")
 
 
 def checked_token(value):
@@ -78,7 +85,7 @@ def token():
     try:
         query = urllib.parse.urlencode({"key": "spotifyglass.driver.token"})
         answer = json.loads(fetch(f"pref?{query}", 20, loopback=True))
-    except (SystemExit, OSError, ValueError):
+    except (OSError, ValueError):
         sys.exit("no PHONE_TOKEN and the USB/loopback token lookup failed: connect and trust the iPhone "
                  "with a FLEX build open in the foreground, or set PHONE_TOKEN")
     value = answer.get("now") if isinstance(answer, dict) and answer.get("ok") is True else None
@@ -97,17 +104,62 @@ def port_open():
         return False
 
 
-def ensure_tunnel():
-    if port_open():
-        return
-    if not shutil.which("iproxy"):
-        sys.exit(f"nothing answers on 127.0.0.1:{PORT} and there is no iproxy (brew install libimobiledevice)")
-    subprocess.Popen(["iproxy", f"{PORT}:{PORT}"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
-    for _ in range(30):
-        if port_open():
+def matches_proxy(command):
+    args = command.split()
+    if not args or os.path.basename(args[0]) != "iproxy":
+        return False
+    options, mappings = getopt.gnu_getopt(args[1:], "lu:s:", ["local", "udid=", "source="])
+    targets = [value for flag, value in options if flag in ("-u", "--udid")]
+    sources = [value for flag, value in options if flag in ("-s", "--source")]
+    return (targets == [UDID] and all(address == "127.0.0.1" for address in sources)
+            and mappings == [f"{PORT}:{DEVICE_PORT}"])
+
+
+def inspect_output(*args):
+    return subprocess.check_output(args, text=True, stderr=subprocess.DEVNULL)
+
+
+def verify_listener():
+    try:
+        pids = inspect_output("lsof", "-nP", f"-iTCP:{PORT}", "-sTCP:LISTEN", "-t").split()
+        if pids and all(pid.isdecimal() and matches_proxy(inspect_output("ps", "-ww", "-o", "args=", "-p", pid))
+                        for pid in pids):
             return
-        time.sleep(0.1)
-    sys.exit(f"iproxy did not open 127.0.0.1:{PORT}: is the iPhone plugged in and trusted?")
+    except (OSError, subprocess.CalledProcessError, UnicodeError, getopt.GetoptError):
+        pass
+    sys.exit(f"Refusing 127.0.0.1:{PORT}: cannot verify a loopback USB iproxy for PHONE_UDID "
+             f"forwarding {PORT}:{DEVICE_PORT}; choose another PHONE_PORT")
+
+
+def startup_failure():
+    reason = "is the iPhone plugged in and trusted?"
+    if UDID:
+        try:
+            visible = UDID in inspect_output("idevice_id", "-l").splitlines()
+            reason = "PHONE_UDID is visible over USB" if visible else "PHONE_UDID is not visible over USB"
+        except (OSError, subprocess.CalledProcessError, UnicodeError):
+            reason = "cannot check USB visibility with idevice_id -l"
+    sys.exit(f"iproxy did not open 127.0.0.1:{PORT}: {reason}")
+
+
+def ensure_tunnel():
+    if not port_open():
+        if not shutil.which("iproxy"):
+            sys.exit(f"nothing answers on 127.0.0.1:{PORT} and there is no iproxy (brew install libimobiledevice)")
+        args = ["iproxy", "-s", "127.0.0.1", "-l", "-u", UDID, f"{PORT}:{DEVICE_PORT}"] if UDID else [
+            "iproxy", f"{PORT}:{PORT}"]
+        try:
+            subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        except OSError:
+            startup_failure()
+        for _ in range(30):
+            if port_open():
+                break
+            time.sleep(0.1)
+        else:
+            startup_failure()
+    if UDID:
+        verify_listener()
 
 
 def fetch(path, timeout, *, loopback=False):
@@ -116,7 +168,7 @@ def fetch(path, timeout, *, loopback=False):
     try:
         if HOST and not loopback:
             headers["X-Phone-Token"] = token()
-            url = f"http://{HOST}:{PORT}/{path}"
+            url = f"http://{HOST}:{DEVICE_PORT}/{path}"
         else:
             ensure_tunnel()
             url = f"http://127.0.0.1:{PORT}/{path}"

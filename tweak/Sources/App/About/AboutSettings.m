@@ -3,9 +3,11 @@
 #import "About.h"
 #import "App/Onboarding/Onboarding.h"
 #import "App/Pages.h"
+#import "Redesigned/ArtworkStudio/SGRArtworkStudio.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Shared/AnimatedArtwork/SGArtistLogos.h"
+#import "Shared/ArtistProfile/SGArtistProfileStore.h"
 #import "Shared/ListeningStats/ListeningStats.h"
 #import "Shared/AutoMix/AutoMix.h"
 #import "Shared/Flags/Flags.h"
@@ -146,6 +148,54 @@ static SGModRow *artistLogoStorage(void) {
     });
 }
 
+static SGModRow *artistProfileStorage(void) {
+    NSString *title = SGL(@"settings.mod.storage.profiles", @"Custom artist photos and videos");
+    NSString *unavailable = SGL(@"settings.mod.storage.profiles.unavailable", @"Artist artwork is unavailable for this account.");
+    __block SGAccountScope *measured;
+    __block NSString *size;
+    return SGStatActionRow(title, nil, ^NSString *{
+        SGAccountScope *scope = SGAccountScope.current;
+        if (!scope) return unavailable;
+        if (measured != scope) {
+            measured = scope;
+            size = SGL(@"settings.artwork_clear.calculating", @"Calculating…");
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                NSUInteger count;
+                uint64_t bytes;
+                NSString *value = SGArtistProfileUsage(scope, &count, &bytes) ?
+                    [NSString stringWithFormat:SGL(@"settings.mod.storage.logos.usage", @"Artists: %lu · %@"), (unsigned long)count,
+                        [NSByteCountFormatter stringFromByteCount:bytes countStyle:NSByteCountFormatterCountStyleFile]] : unavailable;
+                dispatch_async(dispatch_get_main_queue(), ^{ if (measured == scope) size = value; });
+            });
+        }
+        return size;
+    }, ^{
+        SGAccountScope *scope = SGAccountScope.current;
+        if (!scope || scope != measured) { SGPresentInformation(SGTopController(), title, unavailable); return; }
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+            message:SGL(@"settings.mod.storage.profiles.confirm", @"Remove all custom artist photos and videos for this account on this device?")
+            preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.cancel", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+        [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.mod.storage.covers.remove", @"Remove all")
+            style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                    SGProfileClearResult status = SGArtistProfilesClear(scope);
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        measured = nil;
+                        if (scope != SGAccountScope.current) return;
+                        NSString *message = status == SGProfileClearComplete ?
+                            SGL(@"settings.mod.storage.profiles.complete", @"Custom artist photos and videos removed.") :
+                            status == SGProfileClearIncomplete ?
+                            SGL(@"settings.mod.storage.profiles.incomplete", @"Some files remain. Use Remove all again to finish cleanup.") : unavailable;
+                        SGPresentInformation(SGTopController(), title, message);
+                    });
+                });
+            }]];
+        SGPresentDark(alert);
+        [SGTopController() presentViewController:alert animated:YES completion:nil];
+    });
+}
+
 SGModPage *SGStoragePage(void) {
     NSString *title = SGL(@"settings.mod.storage.covers", @"Custom album covers");
     __block NSString *size;
@@ -190,17 +240,28 @@ SGModPage *SGStoragePage(void) {
     return [[SGModPage alloc] initWithTitle:SGL(@"settings.mod.storage.title", @"Storage") intro:nil sections:@[
         SGNotedSection(@"Spotify", @[cacheLimit, storage],
             SGL(@"settings.mod.storage.footer", @"Spotify trims its cache to the size you choose and keeps your downloads. With a small cache, Pixie may need to download a streamed track before exporting it.")),
-        SGSection(@"Retrine", @[SGSearchIdentified(SGArtworkCacheRow(), @"action.artwork.clear"), covers, artistLogoStorage(), lyrics,
+        SGSection(@"Retrine", @[SGSearchIdentified(SGArtworkCacheRow(), @"action.artwork.clear"), covers,
+            SGPageRow(SGL(@"studio.folder_covers", @"Custom folder covers"), ^{ return SGRFolderCoverManager(); }),
+            artistLogoStorage(), artistProfileStorage(), lyrics,
             SGSavedTranslationsRow(), SGSearchIdentified(history, @"action.stats.history")]),
     ] footer:nil];
 }
 
 UIViewController *SGAboutPage(void) {
     __block __weak SGModPage *owner = nil;
+    SGModRow *capture = SGOptionRow(SGL(@"settings.mod.capture.title", @"Offer bug reports after captures"),
+        SGL(@"settings.mod.capture.subtitle", @"Turn on to preview a report after a screenshot or screen recording. Nothing is shared until you choose."),
+        SGKeyCaptureReport);
+    capture.changed = ^(BOOL on) { SGRefreshCaptureReport(); };
+    capture.visible = ^BOOL{ return !SGHidden(SGKeyStock); };
     SGModRow *language = SGChoiceRow(SGL(@"settings.mod.language.title", @"Language"), nil, SGKeyLanguage,
         @[SGL(@"settings.mod.language.system", @"System"),
           SGL(@"settings.mod.language.english", @"English"),
-          SGL(@"settings.mod.language.korean", @"한국어")], 0);
+          SGL(@"settings.mod.language.korean", @"한국어"),
+          SGL(@"settings.mod.language.spanish", @"Español"),
+          SGL(@"settings.mod.language.vietnamese", @"Tiếng Việt"),
+          SGL(@"settings.mod.language.russian", @"Русский"),
+          SGL(@"settings.mod.language.chinese", @"简体中文")], 0);
     language.choiceFooter = SGL(@"settings.mod.language.footer", @"Applies after you restart Spotify.");
     SGModRow *reset = SGWithSymbol(SGActionRow(SGL(@"settings.mod.reset.title", @"Reset all settings"), nil, ^{ confirmReset(); }), @"trash");
     reset.color = SGRed();
@@ -236,6 +297,7 @@ UIViewController *SGAboutPage(void) {
             SGWithSymbol(SGActionRow(SGL(@"settings.mod.import_settings.title", @"Import settings"), nil, ^{ SGImportSettings(owner); }), @"square.and.arrow.down"),
         ]),
         SGSection(SGL(@"settings.mod.support", @"Support & diagnostics"), @[
+            SGWithSymbol(capture, @"camera.viewfinder"),
             SGWithSymbol(SGActionRow(SGL(@"settings.mod.share_diagnostics.title", @"Share diagnostics"), SGL(@"settings.mod.share_diagnostics.subtitle", @"For a bug report: versions, ad counts, this launch's log and Spotify's config. Song names can show."),
                                    ^{ SGShareDiagnostics(owner); }), @"stethoscope"),
             SGWithNew(SGWithSymbol(SGPageRow(SGL(@"settings.mod.report.title", @"Report a problem"), ^UIViewController *{ return SGReportListPage(); }), @"exclamationmark.bubble"), @"reportProblem"),

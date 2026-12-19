@@ -44,14 +44,75 @@ SGMotionTicket *SGMotionRequestSongCover(NSString *artist, NSString *album, NSSt
     });
     return ticket;
 }
-// Settings-page linkage is not exercised by these source-walk checks.
-@implementation SGSource
-+ (instancetype)sourceWithKey:(NSString *)key name:(NSString *)name detail:(NSString *)detail { return nil; }
+@implementation SGPage @end
+@implementation SGModPage
+- (instancetype)initWithTitle:(NSString *)title intro:(NSString *)intro sections:(NSArray *)sections footer:(NSString *)footer {
+    if ((self = [super init])) _sections = sections;
+    return self;
+}
 @end
-SGModRow *SGPageRow(NSString *title, UIViewController *(^page)(void)) { return nil; }
+@implementation SGModSection @end
+@implementation SGModRow @end
+SGModSection *SGSection(NSString *title, NSArray *rows) {
+    SGModSection *section = [SGModSection new];
+    section.rows = rows;
+    return section;
+}
+@implementation SGSource
++ (instancetype)sourceWithKey:(NSString *)key name:(NSString *)name detail:(NSString *)detail {
+    SGSource *source = [SGSource new];
+    source.key = key;
+    return source;
+}
+@end
+SGModRow *SGPageRow(NSString *title, UIViewController *(^page)(void)) {
+    SGModRow *row = [SGModRow new];
+    row.page = page;
+    return row;
+}
 SGModRow *SGWithSymbol(SGModRow *row, NSString *symbol) { return row; }
+static void (^saveOrder)(NSArray *);
 UIViewController *SGSourcesPageMake(NSString *title, NSString *note, NSArray *all,
-                                   NSArray *(^order)(void), void (^setOrder)(NSArray *)) { return nil; }
+                                   NSArray *(^order)(void), void (^setOrder)(NSArray *), NSArray *actions) {
+    saveOrder = [setOrder copy];
+    return nil;
+}
+
+static void checkIndependentOrders(void) {
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    NSArray *keys = @[SGKeyArtistPhotoSources, SGKeyMotionSources, SGRKeyArtistApplePhoto, SGRKeyArtistMotion];
+    NSMutableDictionary *saved = [NSMutableDictionary dictionary];
+    for (NSString *key in keys) {
+        saved[key] = [prefs objectForKey:key];
+        [prefs removeObjectForKey:key];
+    }
+    CHECK([SGArtistSourceOrder() isEqual:@[@"spotify"]]);
+    [prefs setObject:@[@"canvas"] forKey:SGKeyMotionSources];
+    [prefs setBool:YES forKey:SGRKeyArtistMotion];
+    CHECK([SGArtistSourceOrder() isEqual:@[@"spotify"]]);
+    CHECK([[prefs objectForKey:SGRKeyArtistMotion] isEqual:@NO]);
+    SGModPage *page = (id)SGMotionSourcesRow().page();
+    NSArray<SGModRow *> *rows = page.sections.firstObject.rows;
+    CHECK(rows.count == 2);
+    rows[1].page();
+    saveOrder(@[@"spotify", @"applemusic"]);
+    CHECK(!SGMotionAppleMusicOn() && ![prefs boolForKey:SGRKeyArtistMotion]);
+    rows[0].page();
+    saveOrder(@[@"applemusic", @"canvas"]);
+    CHECK((SGMotionAppleMusicOn() && [SGArtistSourceOrder() isEqual:@[@"spotify", @"applemusic"]]));
+    [prefs setBool:YES forKey:SGRKeyArtistMotion];
+    SGArtistSourcesRow().page();
+    saveOrder(@[@"applemusic", @"spotify"]);
+    CHECK(([SGArtistSourceOrder() isEqual:@[@"applemusic", @"spotify"]]));
+    saveOrder(@[]);
+    CHECK([prefs boolForKey:SGRKeyArtistMotion]);
+    CHECK((!SGArtistSourceOrder().count && [SGMotionSourceOrder() isEqual:@[@"applemusic", @"canvas"]]));
+    for (NSString *key in keys) {
+        if (saved[key]) [prefs setObject:saved[key] forKey:key];
+        else [prefs removeObjectForKey:key];
+    }
+    puts("sources: independent artist photo and album cover order, legacy and off");
+}
 
 static BOOL revised;
 static NSUInteger heldRequests;
@@ -145,6 +206,7 @@ static NSURL *lookup(NSString *uri) {
 }
 int main(void) {
     @autoreleasepool {
+        checkIndependentOrders();
         [NSUserDefaults.standardUserDefaults setVolatileDomain:@{SGKeyMotionSources: @[@"canvas"]} forName:NSArgumentDomain];
         CHECK([NSURLProtocol registerClass:CanvasProtocol.class]);
         NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;

@@ -462,7 +462,14 @@ static void *GLUE_realAddress(void *fn, int *size)
 
 
 
-static int GLUE_CALL_CODE_BUDGET(INT_PTR bp, INT_PTR cp, INT_PTR rt, unsigned budget)
+static inline int eel_take_step(unsigned *budget)
+{
+  if (!*budget) return 0;
+  --*budget;
+  return 1;
+}
+
+static int GLUE_CALL_CODE_BUDGET(INT_PTR bp, INT_PTR cp, INT_PTR rt, unsigned *budget)
 {
   _Alignas(8) char __stack[EEL_BC_STACKSIZE];
   _Static_assert(EEL_BC_STACKSIZE % EEL_BC_STACK_POP_SIZE == 0, "whole stack slots");
@@ -478,7 +485,7 @@ static int GLUE_CALL_CODE_BUDGET(INT_PTR bp, INT_PTR cp, INT_PTR rt, unsigned bu
   EEL_F fpstack[GLUE_MAX_FPSTACK_SIZE];
   EEL_F *_fpstacktop=fpstack-1;
   // Every VM entry passes through here, so a pointer left from an earlier call is replaced before use.
-  *nseel_ram_budget((EEL_F **)rt) = budget == ~0u ? NULL : &budget;
+  *nseel_ram_budget((EEL_F **)rt) = *budget == ~0u ? NULL : budget;
   int *refused = nseel_ram_refused((EEL_F **)rt);
   *refused = 0;
   for (;;)
@@ -632,6 +639,7 @@ static int GLUE_CALL_CODE_BUDGET(INT_PTR bp, INT_PTR cp, INT_PTR rt, unsigned bu
         }
         else
         {
+          if (!eel_take_step(budget)) return 0;
           iptr += sizeof(GLUE_JMP_TYPE);
 #if NSEEL_LOOPFUNC_SUPPORT_MAXLEN > 0
           if ((*(int *)stackptr) > NSEEL_LOOPFUNC_SUPPORT_MAXLEN) (*(int *)stackptr) = NSEEL_LOOPFUNC_SUPPORT_MAXLEN;
@@ -640,7 +648,6 @@ static int GLUE_CALL_CODE_BUDGET(INT_PTR bp, INT_PTR cp, INT_PTR rt, unsigned bu
         }
       break;
       case EEL_BC_LOOP_END:
-        if (!budget--) return 0;
         wtp = *(void **) (stackptr);
         if (--(*(int *)(stackptr+EEL_BC_STACK_POP_SIZE)) <= 0)
         {
@@ -649,6 +656,7 @@ static int GLUE_CALL_CODE_BUDGET(INT_PTR bp, INT_PTR cp, INT_PTR rt, unsigned bu
         }
         else
         {
+          if (!eel_take_step(budget)) return 0;
           iptr += sizeof(GLUE_JMP_TYPE)+*(GLUE_JMP_TYPE *)iptr; // back to the start!
         }
       break;
@@ -659,7 +667,7 @@ static int GLUE_CALL_CODE_BUDGET(INT_PTR bp, INT_PTR cp, INT_PTR rt, unsigned bu
       break;
 #endif
       case EEL_BC_WHILE_BEGIN:
-        if (!budget--) return 0;
+        if (!eel_take_step(budget)) return 0;
         EEL_BC_STACK_PUSH(void *, wtp);
       break;
       case EEL_BC_WHILE_END:
@@ -870,7 +878,7 @@ static int GLUE_CALL_CODE_BUDGET(INT_PTR bp, INT_PTR cp, INT_PTR rt, unsigned bu
       break;
       case EEL_BC_FCALL:
         {
-          if (!budget--) return 0;
+          if (!eel_take_step(budget)) return 0;
           char *newiptr = *(char **)iptr;
           EEL_BC_STACK_PUSH(void *, (iptr += sizeof(void *)));
           iptr = newiptr;
@@ -1053,6 +1061,6 @@ static int GLUE_CALL_CODE_BUDGET(INT_PTR bp, INT_PTR cp, INT_PTR rt, unsigned bu
 #undef fp_push
 };
 
-#define GLUE_CALL_CODE(bp,cp,rt) GLUE_CALL_CODE_BUDGET(bp,cp,rt,~0u)
+#define GLUE_CALL_CODE(bp,cp,rt) GLUE_CALL_CODE_BUDGET(bp,cp,rt,&(unsigned){~0u})
 
 #endif

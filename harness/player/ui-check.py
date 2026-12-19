@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Run selected Player UI scenarios against one build; use a booted UDID or create a simulator."""
 import argparse
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
 import re
+import runpy
 import signal
 import subprocess
 import sys
@@ -14,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--udid", help="use this booted simulator instead of creating one")
 parser.add_argument("--device", help="simulator device type suffix when creating a simulator (default: iPhone-17-Pro, or iPad-Pro-13-inch-M5 for iPad scenarios)")
-parser.add_argument("scenarios", nargs="+", choices=["lyrics-wake", "lyrics-wake-title", "lyrics-wake-plain", "settings", "automix", "artwork", "artwork-unowned", "still", "cd", "share", "share-system", "timerow", "rail-tail", "sponsorblock", "seek", "volumebar", "preview", "preview-tap", "preview-pending", "lyrics-open", "lyrics-open-offline", "lyrics-wide-offline", "cover-empty-strip", "cover-strip-preview", "autoviz", "shuffle", "heat", "landscape-owner", "landscape-motion", "motion", "renderer", "cold-still", "cold-colors", "background-sheet", "sheet-photo", "sheet-photo-sound"])
+parser.add_argument("scenarios", nargs="+", choices=["lyrics-wake", "lyrics-wake-title", "lyrics-wake-plain", "settings", "automix", "artwork", "artwork-unowned", "still", "cd", "share", "share-system", "timerow", "rail-tail", "sponsorblock", "seek", "volumebar", "preview", "preview-tap", "preview-pending", "lyrics-open", "lyrics-open-offline", "lyrics-placeholder", "lyrics-placeholder-line", "lyrics-wide-offline", "lyric-line-chip-live", "cover-empty-strip", "cover-strip-preview", "autoviz", "shuffle", "heat", "landscape-owner", "landscape-motion", "motion", "renderer", "cold-still", "cold-colors", "background-sheet", "sheet-photo", "sheet-photo-sound"])
 args = parser.parse_args()
 
 def terminate(signum, frame):
@@ -25,15 +27,22 @@ with tempfile.TemporaryDirectory(prefix="player-ui-") as work:
     work = Path(work)
     subprocess.run(["sh", str(HERE / "build.sh")],
                    env=dict(os.environ, OUT=str(work / "build")), check=True)
-    if set(args.scenarios) & {"landscape-motion", "motion", "settings", "still", "autoviz", "preview", "cold-still", "cold-colors", "background-sheet", "sheet-photo-sound"}:
+    app = work / "build/PlayerHarness.app"
+    clips = Path(os.environ.get("HARNESS_APP_CACHE") or work) / "settings-clips"
+    if not clips.exists() and set(args.scenarios) & {"landscape-motion", "motion", "settings", "still", "autoviz", "preview", "cold-still", "cold-colors", "background-sheet", "sheet-photo-sound"}:
         subprocess.run(["xcrun", "--sdk", "macosx", "clang", "-fobjc-arc",
                         str(HERE / "settings-clip.m"), "-framework", "Foundation",
                         "-framework", "AVFoundation", "-framework", "CoreMedia",
                         "-framework", "CoreVideo", "-o", str(work / "settings-clip")], check=True)
-        subprocess.run([str(work / "settings-clip"), str(work / "clip.mp4")], check=True)
-        subprocess.run([str(work / "settings-clip"), str(work / "square.mp4"), "square"], check=True)
-    udid = args.udid
-    if not udid:
+        clips.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=clips.parent) as temp:
+            subprocess.run([str(work / "settings-clip"), str(Path(temp) / "clip.mp4")], check=True)
+            subprocess.run([str(work / "settings-clip"), str(Path(temp) / "square.mp4"), "square"], check=True)
+            Path(temp).rename(clips)
+    if args.udid:
+        subprocess.run(["xcrun", "simctl", "install", args.udid, app], check=True)
+        lease = nullcontext(args.udid)
+    else:
         runtimes = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "runtimes", "-j"]))
         runtime = next(r["identifier"] for r in reversed(runtimes["runtimes"])
                        if r["isAvailable"] and r["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-"))
@@ -45,20 +54,18 @@ with tempfile.TemporaryDirectory(prefix="player-ui-") as work:
                                if d["identifier"].startswith("com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch"))
         else:
             device_type = "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"
-        udid = subprocess.check_output(["xcrun", "simctl", "create", f"PlayerUI-{os.getpid()}",
-                                       device_type, runtime], text=True).strip()
-    try:
-        if not args.udid:
-            subprocess.run(["xcrun", "simctl", "boot", udid], check=True)
-            subprocess.run(["xcrun", "simctl", "bootstatus", udid, "-b"], check=True)
-        subprocess.run(["xcrun", "simctl", "install", udid, str(work / "build/PlayerHarness.app")], check=True)
+        simulator = runpy.run_path(str(HERE.parent / "sim-pool.py"))["simulator"]
+        lease = simulator("create", f"PlayerUI-{os.getpid()}", device_type, runtime, install=app)
+    with lease as udid:
         for name, option in [("APPEARANCE", "appearance"), ("CONTENT_SIZE", "content_size")]:
             if name in os.environ:
                 subprocess.run(["xcrun", "simctl", "ui", udid, option, os.environ[name]], check=True)
         for scenario in args.scenarios:
             env = dict(os.environ, SIMCTL_CHILD_HARNESS_SCENARIO=scenario,
-                       SIMCTL_CHILD_HARNESS_CANVAS_FILE=str(work / "clip.mp4"),
-                       SIMCTL_CHILD_HARNESS_SQUARE_FILE=str(work / "square.mp4"))
+                       SIMCTL_CHILD_HARNESS_CANVAS_FILE=str(clips / "clip.mp4"),
+                       SIMCTL_CHILD_HARNESS_SQUARE_FILE=str(clips / "square.mp4"))
+            if not args.udid:
+                env["SIMCTL_CHILD_HARNESS_FRESH_UI"] = "1"
             if scenario in ("timerow", "rail-tail", "volumebar", "sponsorblock"):
                 env["SIMCTL_CHILD_HARNESS_NO_ARTWORK"] = "1"
             app = subprocess.run([sys.executable, HERE.parent / "sim-launch.py", udid, "com.vojta.playerharness"],
@@ -71,9 +78,3 @@ with tempfile.TemporaryDirectory(prefix="player-ui-") as work:
                     verdict = result.group(3)
             if verdict != "PASS" or app.returncode:
                 raise SystemExit(f"FAILED: player {scenario}: {verdict or 'no verdict'}, app status {app.returncode}")
-    finally:
-        if not args.udid:
-            try:
-                subprocess.run(["xcrun", "simctl", "shutdown", udid], check=True)
-            finally:
-                subprocess.run(["xcrun", "simctl", "delete", udid], check=True)

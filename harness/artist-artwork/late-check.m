@@ -67,7 +67,12 @@ static UIView *row(UIView *section, NSString *title, NSString *subtitle, BOOL ad
     }
     return row;
 }
-void SGMotionArtistArtwork(NSString *name, NSArray *titles, CGFloat pixels, BOOL photo, BOOL motion, void (^done)(UIImage *, NSURL *, SGMotionArtistArtworkOutcome)) {
+const NSTimeInterval SGRCrossfade = 0.35;
+@class SGRArtworkField;
+SGRArtworkField *SGRArtistField(UIView *view) { return nil; }
+BOOL SGMotionArtistHasMatch(NSString *pageID, NSString *artist) { return NO; }
+void SGMotionArtistArtwork(NSString *pageID, NSString *name, NSArray *titles, BOOL tracks, CGFloat pixels, BOOL photo, BOOL motion, void (^done)(UIImage *, NSURL *, SGMotionArtistArtworkOutcome)) {
+    if (tracks) CHECK(([[NSSet setWithArray:titles] isEqual:[NSSet setWithArray:@[@"Hit One", @"Hit Two"]]]));
     [pending addObject:[done copy]];
 }
 int main(void) {
@@ -79,7 +84,13 @@ int main(void) {
         song.accessibilityLabel = @"2. Starboy. 사십팔억회 재생";
         row(popular, @"Signals", @"싱글 • 2025", YES, NO, NO);
         row(popular, @"Quiet", @"앨범 • 2025", NO, YES, NO);
-        CHECK(SGRArtistReleaseTitles(pageTree).count == 0);
+        NSMutableArray *albums = [NSMutableArray array], *tracks = [NSMutableArray array];
+        SGRArtistCollectTitles(pageTree, albums, tracks);
+        CHECK(!albums.count && !tracks.count);
+        row(popular, @"Hit One", @"3,433,745,138", YES, NO, NO);
+        row(popular, @"Hit Two", @"15 136 188", NO, YES, YES);
+        SGRArtistCollectTitles(pageTree, albums, tracks);
+        CHECK(!albums.count && tracks.count == 2);
         UIView *releases = section(pageTree, @"인기 발매 음악");
         row(releases, @"Starboy", @"앨범 • 2016", NO, NO, NO);
         row(releases, @"Timeless", @"싱글 • 2025", NO, NO, YES);
@@ -88,12 +99,13 @@ int main(void) {
         UIView *featuring = section(pageTree, @"The Weeknd 피처링");
         UIView *card = row(featuring, @"A playlist", @"플레이리스트 • 2025", NO, NO, NO);
         card.accessibilityIdentifier = @"Components.UI.HomeCard";
-        CHECK(([[NSSet setWithArray:SGRArtistReleaseTitles(pageTree)] isEqual:[NSSet setWithArray:@[@"Starboy", @"Timeless"]]]));
+        SGRArtistCollectTitles(pageTree, albums, nil);
+        CHECK(([[NSSet setWithArray:albums] isEqual:[NSSet setWithArray:@[@"Starboy", @"Timeless"]]]));
         SGRArtistArtworkRequest *request = [SGRArtistArtworkRequest new];
         __block NSString *page = @"spotify:artist:first";
         __block NSUInteger delivered = 0;
         void (^start)(void) = ^{
-            [request updateIdentity:page name:@"Same Name" titles:@[@"First", @"Second"] photo:NO motion:YES
+            [request updateIdentity:page name:@"Same Name" titles:@[] tracks:tracks photo:NO motion:YES
                 currentIdentity:^NSString *{ return page; }
                 apply:^(UIImage *photo, NSURL *file) { CHECK([file.path isEqual:@"/new.mp4"]); delivered++; }];
         };
@@ -110,7 +122,7 @@ int main(void) {
         SGRArtistArtworkRequest *failure = [SGRArtistArtworkRequest new];
         __block NSUInteger failures = 0;
         void (^observe)(NSArray *) = ^(NSArray *titles) {
-            [failure updateIdentity:page name:@"Same Name" titles:titles photo:YES motion:YES
+            [failure updateIdentity:page name:@"Same Name" titles:titles tracks:@[] photo:YES motion:YES
                 currentIdentity:^NSString *{ return page; }
                 apply:^(UIImage *photo, NSURL *file) { CHECK(!photo && !file); failures++; }];
         };
@@ -126,13 +138,13 @@ int main(void) {
         observe(@[@"First", @"Second"]);
         CHECK(pending.count == 3 && failures == 1);
         SGRArtistArtworkRequest *reopened = [SGRArtistArtworkRequest new];
-        [reopened updateIdentity:page name:@"Same Name" titles:@[@"First", @"Second"] photo:YES motion:YES
+        [reopened updateIdentity:page name:@"Same Name" titles:@[@"First", @"Second"] tracks:@[] photo:YES motion:YES
             currentIdentity:^NSString *{ return page; } apply:^(UIImage *photo, NSURL *file) {}];
         CHECK(pending.count == 4);
         SGRArtistArtworkRequest *growing = [SGRArtistArtworkRequest new];
         __block NSUInteger growingResults = 0;
         void (^more)(NSArray *) = ^(NSArray *titles) {
-            [growing updateIdentity:page name:@"The Weeknd" titles:titles photo:NO motion:YES
+            [growing updateIdentity:page name:@"The Weeknd" titles:titles tracks:@[] photo:NO motion:YES
                 currentIdentity:^NSString *{ return page; } apply:^(UIImage *photo, NSURL *file) { growingResults++; }];
         };
         more(@[@"After Hours", @"Unmatched"]);
@@ -149,18 +161,29 @@ int main(void) {
         more(@[@"Dawn FM"]);
         CHECK(pending.count == 7 && growingResults == 1); // asset failure still latched
         SGRArtistArtworkRequest *metadataFailure = [SGRArtistArtworkRequest new];
-        [metadataFailure updateIdentity:page name:@"Failure Artist" titles:@[@"First", @"Second"] photo:NO motion:YES
+        [metadataFailure updateIdentity:page name:@"Failure Artist" titles:@[@"First", @"Second"] tracks:@[] photo:NO motion:YES
             currentIdentity:^NSString *{ return page; } apply:^(UIImage *photo, NSURL *file) { CHECK(NO); }];
         ((void (^)(UIImage *, NSURL *, SGMotionArtistArtworkOutcome))pending[7])(nil, nil, SGMotionArtistArtworkMetadataFailed);
-        [metadataFailure updateIdentity:page name:@"Failure Artist" titles:@[@"Third"] photo:NO motion:YES
+        [metadataFailure updateIdentity:page name:@"Failure Artist" titles:@[@"Third"] tracks:@[] photo:NO motion:YES
             currentIdentity:^NSString *{ return page; } apply:^(UIImage *photo, NSURL *file) { CHECK(NO); }];
         CHECK(pending.count == 8); // no scrolling retries on this page
         SGRArtistArtworkRequest *nextOpen = [SGRArtistArtworkRequest new];
-        [nextOpen updateIdentity:page name:@"Failure Artist" titles:@[@"First", @"Second"] photo:NO motion:YES
+        [nextOpen updateIdentity:page name:@"Failure Artist" titles:@[@"First", @"Second"] tracks:@[] photo:NO motion:YES
             currentIdentity:^NSString *{ return page; } apply:^(UIImage *photo, NSURL *file) {}];
         CHECK(pending.count == 9);
+        SGRArtistArtworkRequest *fallback = [SGRArtistArtworkRequest new];
+        void (^addRows)(NSArray *) = ^(NSArray *titles) {
+            [fallback updateIdentity:page name:@"Same Name" titles:titles tracks:tracks photo:NO motion:YES
+                currentIdentity:^NSString *{ return page; } apply:^(UIImage *photo, NSURL *file) { CHECK(file); delivered++; }];
+        };
+        addRows(@[]);
+        addRows(albums);
+        ((void (^)(UIImage *, NSURL *, SGMotionArtistArtworkOutcome))pending[9])(nil, nil, SGMotionArtistArtworkMetadataFailed);
+        CHECK(pending.count == 11);
+        ((void (^)(UIImage *, NSURL *, SGMotionArtistArtworkOutcome))pending[10])(nil, [NSURL fileURLWithPath:@"/release.mp4"], SGMotionArtistArtworkFinished);
+        CHECK(delivered == 2);
         puts("artist artwork: new releases re-evaluate waiting metadata, unchanged layouts and failed assets never retry");
-        puts("artist artwork: popular-track evidence excluded, releases retained, failed page attempt not retried on scrolling");
+        puts("artist artwork: popular tracks separated from releases, failed page attempt not retried on scrolling");
         puts("artist artwork: live page identity and superseded generation discard late results");
     }
     return 0;

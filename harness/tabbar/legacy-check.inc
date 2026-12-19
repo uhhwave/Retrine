@@ -53,8 +53,7 @@ static void runLegacy(UIWindow *window) {
     SGHarnessChrome *chrome = [SGHarnessChrome new];
     window.rootViewController = chrome;
     [window makeKeyAndVisible];
-    // Leave scene connection before sending a touch; its delayed up and the roll completion need the main queue.
-    [NSTimer scheduledTimerWithTimeInterval:0 repeats:NO block:^(NSTimer *timer) {
+    barReady(chrome, ^{
     [chrome.view layoutIfNeeded];
     NSArray *platters = viewsNamed(chrome.tabs.bar,@"SGRLegacyPlatterView");
     HARNESS_CHECK(platters.count == (one ? 1 : 2));
@@ -93,6 +92,24 @@ static void runLegacy(UIWindow *window) {
         SGHarnessTouchUp(edgeTouch,p);
         HARNESS_AWAIT(navigationTaps || unrelatedTaps);
         HARNESS_CHECK(navigationTaps == 1 && unrelatedTaps == 0);
+        UIView *mainLens = viewsNamed(main, @"SGRLegacyLens").firstObject;
+        UIView *apartLens = viewsNamed(apart, @"SGRLegacyLens").firstObject;
+        HARNESS_CHECK(mainLens && apartLens);
+        NSUInteger ticks = sgHarnessSelections;
+        [main setValue:@YES forKey:@"holding"];
+        UIView *homeButton = [platters.firstObject hitTest:CGPointMake(30,31) withEvent:nil];
+        HARNESS_CHECK([homeButton accessibilityActivate]);
+        HARNESS_CHECK(!main.selectedItem && apart.selectedItem == apart.items.firstObject);
+        HARNESS_CHECK(mainLens.hidden && !apartLens.hidden);
+        [main setValue:@NO forKey:@"holding"];
+        [chrome.view layoutIfNeeded];
+        HARNESS_CHECK(!main.selectedItem && apart.selectedItem == apart.items.firstObject);
+        HARNESS_CHECK(mainLens.hidden && !apartLens.hidden && stockLit(chrome, @"Create"));
+        HARNESS_CHECK(navigationTaps == 1 && sgHarnessSelections == ticks);
+        if ([args containsObject:@"five"] && !regular && ![args containsObject:@"opaque"]) {
+            checkHomeHold(chrome, main, apart, @"Create");
+            checkHomeHold(chrome, main, apart, @"Search");
+        }
         if ([args containsObject:@"material"] && ![args containsObject:@"opaque"] && !regular) {
             UIView *platter = platters.firstObject;
             CGPoint at = [platter convertPoint:CGPointMake(30,31) toView:window];
@@ -141,9 +158,24 @@ static void runLegacy(UIWindow *window) {
         HARNESS_AWAIT(fabs(CGRectGetMidY(SGRNowPlayingCardFrameIn(window,NULL)) - CGRectGetMidY(slot)) < .5);
         CGPoint p = CGPointMake(CGRectGetMidX(slot),CGRectGetMidY(slot));
         HARNESS_CHECK([[window hitTest:p withEvent:nil] isDescendantOfView:chrome.npb]);
+        transitionEvent(1, YES, NO);
+        transitionEvent(1, YES, YES);
+        chrome.tabs.bar.hidden = YES;
+        HARNESS_CHECK(CGRectEqualToRect(slot, SGRTabBarInlineSlot(window, 56)));
+        chrome.primaryWidth.constant = -40;
+        [chrome.view layoutIfNeeded];
+        transitionEvent(2, NO, NO);
+        HARNESS_CHECK(!SGRTabBarMinimized() && main.items.count == (three ? 2 : 4));
+        HARNESS_CHECK(CGRectIsNull(SGRTabBarInlineSlot(window, 56)));
+        CGRect landing = SGRNowPlayingCardFrameIn(window, NULL);
+        HARNESS_CHECK(CGRectContainsRect(window.bounds, landing) && CGRectGetMaxY(landing) < CGRectGetMinY(slot));
+        chrome.tabs.bar.hidden = NO;
+        transitionEvent(2, NO, YES);
+        HARNESS_CHECK(CGRectEqualToRect(landing, SGRNowPlayingCardFrameIn(window, NULL)));
+        puts("PASS resized covered row resolved before dismissal");
     }
     HARNESS_CHECK([SGRNavbarSplit() isEqual:split]);
     puts("[harness] PASS forced Legacy");
     exit(0);
-    }];
+    });
 }

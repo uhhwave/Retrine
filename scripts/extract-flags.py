@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Write tweak/Sources/Shared/Flags/SGFlagList.m, the table of Spotify's remote-config flags, from a decrypted IPA.
+"""Write out/flags.plist, the table of Spotify's remote-config flags, from a decrypted IPA.
 
 Every generated SPT*ImplProperties class reads its flags in initWithConfigurationProvider: through
 boolValueForId:defaultValue:, intValueForId:lower:upper:defaultValue: or
@@ -9,71 +9,41 @@ the leaf calls inlined recovers key, type and default for nearly every flag.
 
     scripts/extract-flags.py ipa/Spotify-9.2.0.ipa
 """
-import plistlib, re, struct, subprocess, sys, tempfile, zipfile
+import argparse, plistlib, re, struct, zipfile
 from pathlib import Path
+from macho_inspect import MachO, Malformed, Unsupported
 
 ROOT = Path(__file__).resolve().parent.parent
-BASE = 0x100000000
 SELS = {'boolValueForId:defaultValue:': 'Bool', 'intValueForId:lower:upper:defaultValue:': 'Int',
         'enumValueForId:values:defaultValue:': 'Enum'}
 
 
-def extract_binary(ipa, tmp):
-    with zipfile.ZipFile(ipa) as z:
-        name = next(n for n in z.namelist() if re.fullmatch(r'Payload/[^/]+\.app/Spotify', n))
-        z.extract(name, tmp)
-    return tmp / name
-
-
-def segments(binary):
-    text = subprocess.run(['otool', '-l', binary], capture_output=True, text=True).stdout
-    segs = []
-    for m in re.finditer(r'segname (\S+)\n\s+vmaddr 0x([0-9a-f]+)\n\s+vmsize 0x[0-9a-f]+\n\s+fileoff (\d+)\n\s+filesize (\d+)', text):
-        segs.append((int(m.group(2), 16), int(m.group(3)), int(m.group(4))))
-    return segs
-
-
-class Binary:
-    def __init__(self, path):
-        self.data = Path(path).read_bytes()
-        self.segs = segments(path)
+class Binary(MachO):
+    def __init__(self, data):
+        super().__init__(data)
+        if any(self.cryptids) or not self.uuid or self.filetype != 2:
+            raise ValueError("expected a decrypted executable with a UUID")
         self.keys = {}
-        for line in subprocess.run(['strings', '-t', 'x', '-n', '8', path], capture_output=True, text=True).stdout.splitlines():
-            m = re.match(r'\s*([0-9a-f]+) (ios-[a-z0-9-]+\.[A-Za-z0-9_.-]+)$', line)
-            if m:
-                self.keys[BASE + int(m.group(1), 16)] = m.group(2)
-        self.thunks = []
-        # Read ObjC IMPs directly. nm's synthesized symbol listing on a large
-        # stripped Spotify image can spend minutes sorting unrelated symbols.
-        for line in subprocess.run(['xcrun', 'dyld_info', '-objc', path], check=True, capture_output=True, text=True).stdout.splitlines():
-            m = re.match(r'\s+0x([0-9a-fA-F]+)\s+-\[\S+ initWithConfigurationProvider:\]$', line)
-            if m:
-                self.thunks.append(int(m.group(1), 16))
-
-    def offset(self, addr):
-        for vm, off, size in self.segs:
-            if vm <= addr < vm + size:
-                return addr - vm + off
-        return None
+        for segment in self.segments:
+            for m in re.compile(rb'ios-[a-z0-9-]+\.[A-Za-z0-9_.-]+(?![ -~])').finditer(
+                    data, segment.offset, segment.offset + segment.file_size):
+                if len(m[0]) >= 8 and not (m.start() and 32 <= data[m.start() - 1] <= 126):
+                    self.keys[segment.address + m.start() - segment.offset] = m[0].decode("ascii")
+        self.thunks = [method.implementation for method in self.objc_methods(include_class=False)
+                       if method.selector == 'initWithConfigurationProvider:']
+        if not self.keys or not self.thunks:
+            raise Unsupported("missing flag keys or configuration initializers")
 
     def insn(self, addr):
-        return struct.unpack_from('<I', self.data, addr - BASE)[0]
+        return struct.unpack_from('<I', self.data, self.offset(addr, 4))[0]
 
-    def cstring(self, addr):
-        off = self.offset(addr)
-        if off is None:
-            return None
-        end = self.data.find(b'\0', off, off + 256)
-        s = self.data[off:end] if end > 0 else b''
-        return s.decode('ascii') if s and all(32 <= c < 127 for c in s) else None
-
-    # A selector reference is a chained-fixup pointer: the low 36 bits hold the target.
     def selector(self, addr):
-        off = self.offset(addr)
-        if off is None:
+        # The speculative instruction walk also encounters loads unrelated to selectors.
+        try:
+            target = self.pointer(addr)
+            return self.cstring(target) if target else None
+        except (Malformed, Unsupported):
             return None
-        target = struct.unpack_from('<Q', self.data, off)[0] & 0xFFFFFFFFF
-        return self.cstring(target + BASE if target < BASE else target)
 
 
 def sext(v, bits):
@@ -161,7 +131,8 @@ class Walker:
             # Swift passes the key to the bridge as (string address - 0x20) | immortal bit.
             for v in regs.values():
                 if isinstance(v, int) and (v in keys or v + 0x20 in keys):
-                    self.pending = keys.get(v) or keys.get(v + 0x20)
+                    # v + 0x20 first: two keys can sit 0x20 apart, and then v is the address of the wrong one.
+                    self.pending = keys.get(v + 0x20) or keys.get(v)
                     break
         self.regs = {r: v for r, v in regs.items() if r >= 19}
 
@@ -222,13 +193,25 @@ def swift_init(binary, thunk):
         if d[0] == 'ret':
             break
         thunk += 4
+    # From 9.2 the linker can put the initializer out of bl's range and reach it through a one-jump island.
+    for _ in range(4):
+        d = decode(binary.insn(target), target) if target else ('other',)
+        if d[0] != 'b':
+            break
+        target = d[1]
     return target
 
 
-def main():
-    ipa = Path(sys.argv[1])
-    with tempfile.TemporaryDirectory() as tmpdir:
-        binary = Binary(extract_binary(ipa, Path(tmpdir)))
+def catalog(ipa):
+    with zipfile.ZipFile(ipa) as z:
+        names = [n for n in z.namelist() if re.fullmatch(r'Payload/[^/]+\.app/Spotify', n)]
+        if len(names) != 1:
+            raise ValueError("expected one Spotify executable")
+        info = plistlib.loads(z.read(names[0].rsplit('/', 1)[0] + '/Info.plist'))
+        binary = Binary(z.read(names[0]))
+    version, build = info['CFBundleShortVersionString'], info['CFBundleVersion']
+    if not all(isinstance(s, str) and s for s in (version, build)):
+        raise ValueError("expected nonempty version and build strings")
     flags = {}
     for thunk in binary.thunks:
         target = swift_init(binary, thunk)
@@ -243,21 +226,37 @@ def main():
                 flags[key] = ('Int', c or 0, a or 0, b or 0)
             else:
                 flags[key] = ('Enum', 0, 0, 0)
+    if not flags:
+        raise Unsupported("no typed flags found")
     for key in binary.keys.values():
         flags.setdefault(key, ('Unknown', 0, 0, 0))
-    with zipfile.ZipFile(ipa) as z:
-        info = next(n for n in z.namelist() if re.fullmatch(r'Payload/[^/]+\.app/Info\.plist', n))
-        version = plistlib.loads(z.read(info))['CFBundleShortVersionString']
-    lines = [f'// Generated by scripts/extract-flags.py from Spotify {version}. Do not edit.',
-             '#import "Flags.h"', '', 'const SGFlagDef SGFlagTable[] = {']
-    for key in sorted(flags):
-        kind, value, lower, upper = flags[key]
-        lines.append(f'    {{"{key}", SGFlag{kind}, {signed(value)}, {signed(lower)}, {signed(upper)}}},')
-    lines += ['};', 'const NSUInteger SGFlagCount = sizeof(SGFlagTable) / sizeof(*SGFlagTable);', '']
-    out = ROOT / 'tweak/Sources/Shared/Flags/SGFlagList.m'
-    out.write_text('\n'.join(lines))
-    typed = sum(1 for f in flags.values() if f[0] != 'Unknown')
-    print(f'{out.relative_to(ROOT)}: {len(flags)} flags, {typed} with a type and default')
+    return encode_catalog(version, build, binary.uuid, flags)
+
+
+def encode_catalog(version, build, uuid, flags):
+    records = []
+    for key, (kind, value, lower, upper) in sorted(flags.items()):
+        value, lower, upper = signed(value), signed(lower), signed(upper)
+        if ((kind == 'Bool' and value not in (0, 1)) or
+                (kind == 'Int' and not lower <= value <= upper)):
+            raise ValueError(f"invalid numeric flag: {key}")
+        records.append(dict(key=key, type=kind, value=value, lower=lower, upper=upper))
+    return plistlib.dumps(dict(schemaVersion=1, spotifyVersion=version, spotifyBuild=build,
+                               mainUUID=uuid, flags=records), fmt=plistlib.FMT_BINARY)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('ipa', type=Path)
+    parser.add_argument('-o', '--output', type=Path, default=ROOT / 'out/flags.plist')
+    args = parser.parse_args()
+    try:
+        data = catalog(args.ipa)
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        args.output.write_bytes(data)
+    except (ValueError, OSError, KeyError, zipfile.BadZipFile) as error:
+        parser.exit(1, f"flag extraction failed: {error}\n")
+    print(f'{args.output}: flag catalog written')
 
 
 if __name__ == '__main__':

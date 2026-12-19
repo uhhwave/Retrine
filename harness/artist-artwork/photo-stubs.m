@@ -1,7 +1,8 @@
 // What photo-hero-check does not compile: the rest of the artist header's pass (the Kit's header info and lookups,
-// Follow, About, the logo), which the harness never runs, and the hooks the field leans on elsewhere.
+// Follow, Info, Share, the logo), which the harness never runs, and the hooks the field leans on elsewhere.
 #import <UIKit/UIKit.h>
 #import "motion-view-stubs.h"
+#import "../shared/no-artist-profile.h"
 #import "../shared/no-music-spectrum.h"
 #import "Redesigned/Kit/SGRHeaderInfo.h"
 #if __has_include("ArtistLogoBinding.h")
@@ -16,13 +17,51 @@
 @end
 void SGRChooseArtistLogo(UIView *anchor, SGArtistLogoEdit *edit, NSString *name, UIColor *field, BOOL (^current)(void)) {}
 #endif
-NSString *SGRArtistURI(UIView *page, NSString *moreIdentifier) { return nil; }
 BOOL SGOpenSpotifyURI(NSURL *uri) { return NO; }
-UIView *SGRGlassInside(UIView *control, const void *key, CGFloat side) { return nil; }
+void SGRPinnedShare(UIView *page, NSString *label, void (^action)(UIView *anchor)) {}
+// The top bar's Share, never tapped here.
+UIViewController *SGTopController(void) { return nil; }
+void SGPresentDark(UIViewController *controller) {}
 
 const CGFloat SGRHeaderInfoBottom = 14;
 const CGFloat SGRHeaderInfoTitleRise = 56;
-@implementation SGRHeaderInfo
+@implementation SGRHeaderInfo {
+    UIView *_playHit;
+    UIView *_titleMark;
+}
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    _playHit = [UIView new];
+    _playHit.accessibilityIdentifier = @"stub-play-hit";
+    [self addSubview:_playHit];
+    _titleMark = [UIView new];
+    _titleMark.accessibilityIdentifier = @"stub-title-mark";
+    _titleMark.backgroundColor = UIColor.whiteColor;
+    [self addSubview:_titleMark];
+    return self;
+}
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    return hit == self ? nil : hit;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat width = self.bounds.size.width, height = self.bounds.size.height;
+    CGFloat contentH = [self contentHeightForWidth:width];
+    CGFloat titleTop = round(height - SGRHeaderInfoBottom - contentH);
+    CGFloat titleH = contentH >= 145 ? 64 : 41;
+    _titleMark.frame = CGRectMake(round((width - 200) / 2), MAX(0, titleTop), 200, titleH);
+    CGFloat playH = 48;
+    _playHit.frame = CGRectMake(round((width - 148) / 2), MAX(0, height - SGRHeaderInfoBottom - playH), 148, playH);
+}
+- (BOOL)showTitle:(NSString *)title creator:(NSString *)creator length:(NSString *)length about:(NSString *)about { return NO; }
+- (void)showShuffle:(UIView *)shuffle play:(UIView *)play trailing:(UIView *)trailing
+   trailingFallback:(UIImage *)trailingFallback playColor:(UIColor *)playColor {}
+- (void)showLeadingSymbol:(NSString *)symbol label:(NSString *)label action:(dispatch_block_t)action {}
+- (CGFloat)contentHeightForWidth:(CGFloat)width {
+    return self.tag > 0 ? (CGFloat)self.tag : 132;
+}
+- (void)clipUnderTopBarFollowing:(UIScrollView *)scroll onPage:(UIView *)page {}
 @end
 
 // Play's hold to shuffle (ArtistShuffleHold.h): never pressed here.
@@ -46,6 +85,7 @@ BOOL SGIsBaseSurface(CGColorRef color) { return NO; }
 
 // Redesigned/Kit/SGRBridges.x: the field asks whether the player is opening or closing.
 BOOL SGRPlayerIsTransitioning(void) { return NO; }
+CFTimeInterval SGPlayerRenderHoldEnds(void) { return 0; }
 void SGRObservePlayerTransition(id owner, void (^changed)(id owner)) {}
 // Redesigned/Kit/SGRRestyle.m: the field tells the player's ink a new cover is crossfading in.
 void SGRBackdropInkFollow(CFTimeInterval duration) {}
@@ -59,6 +99,7 @@ CGFloat SGMotionPixels(void) { return 720; }
 void SGMotionArtistLogo(NSString *name, CGFloat pixels, void (^done)(UIImage *logo)) {}
 
 // Redesigned/Kit/SGRRestyle.m and SGRActionRow.m: the lookups, as the header check has them.
+BOOL SGClassNamed(Class cls, NSString *marker) { return [NSStringFromClass(cls) containsString:marker]; }
 void SGForEachView(UIView *view, void (^visit)(UIView *)) {
     if (!view) return;
     visit(view);
@@ -82,13 +123,21 @@ NSString *SGRFirstLabelText(UIView *view) {
     }
     return nil;
 }
-UIImageView *SGRHeaderArtworkIn(UIView *root) { return nil; }
+UIImageView *SGRHeaderArtworkIn(UIView *root) {
+    if ([root isKindOfClass:UIImageView.class]) return (UIImageView *)root;
+    for (UIView *child in root.subviews) {
+        UIImageView *found = SGRHeaderArtworkIn(child);
+        if (found) return found;
+    }
+    return nil;
+}
 BOOL SGRObserveLayout(UIView *view, void (^laidOut)(UIView *view)) { return NO; }
 void SGRBlankView(UIView *view) {}
 SGRMirrorButton *SGRPinnedMore(UIView *page, const void *key, UIView *more) { return nil; }
+void SGRLayoutCompactTitle(UIView *page, SGRHeaderInfo *info, NSString *name, UIView *bar) {}
 // Album/AlbumField.x: the page is in no navigation controller here.
 void SGRClearPageNavigationBar(UIView *view) {}
 
 // Artist/ArtistFollow.x and ArtistSections.x.
 BOOL SGRArtistFollowing(UIView *page, NSString *moreIdentifier, BOOL *following, void (^changed)(void)) { return NO; }
-BOOL SGRArtistListenersInAbout(UIView *header, UIView *metadata, UIView *more) { return NO; }
+BOOL SGRArtistListenersInAbout(void) { return NO; }

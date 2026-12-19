@@ -249,7 +249,8 @@ static void checkStaleCapsuleRow(void) {
             view.semanticContentAttribute = rtl ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
         });
         sg_capsule = YES;
-        placeCapsuleButtons(bar.view, YES);
+        SGRBarButtons layout = buttonRow(bar.view);
+        placeCapsuleButtons(bar.view, layout, YES);
         CGRect previousRow = CGRectZero;
         NSUInteger changes = 0;
         for (NSUInteger pass = 0; pass < 12; pass++) {
@@ -257,7 +258,7 @@ static void checkStaleCapsuleRow(void) {
             CGRect settledRow = row.frame;
             if (pass) row.frame = previousRow;
             CGFloat oldLeading = leading.constant, oldTrailing = trailing.constant;
-            placeInline(container);
+            placeInline(container, layout);
             if (leading.constant != oldLeading || trailing.constant != oldTrailing) changes++;
             if (changes > 1) HARNESS_FAIL(@"stale capsule row %@: %lu edge changes by pass %lu",
                                          rtl ? @"RTL" : @"LTR", (unsigned long)changes, (unsigned long)pass);
@@ -267,7 +268,7 @@ static void checkStaleCapsuleRow(void) {
         // 68pt artwork/inset + 8pt trailing inset + five 44pt buttons with 4pt gaps + 200pt title.
         HARNESS_CHECK(fabs(bar.view.bounds.size.width - 516) < 0.01);
         [tabs removeFromSuperview];
-        placeInline(container);
+        placeInline(container, layout);
         HARNESS_CHECK(leading.constant == 8 && trailing.constant == -8);
         [container willMoveToParentViewController:nil];
         [container.view removeFromSuperview];
@@ -344,9 +345,10 @@ static void checkCapsuleBesideSplitTab(void) {
             view.semanticContentAttribute = rtl ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
         });
         sg_capsule = YES;
-        placeCapsuleButtons(bar.view, YES);
+        SGRBarButtons layout = buttonRow(bar.view);
+        placeCapsuleButtons(bar.view, layout, YES);
         [container.view layoutIfNeeded];
-        placeInline(container);
+        placeInline(container, layout);
         [container.view layoutIfNeeded];
         CGRect capsule = [bar.view convertRect:bar.view.bounds toView:host];
         CGRect nearest = [circle convertRect:circle.bounds toView:host];

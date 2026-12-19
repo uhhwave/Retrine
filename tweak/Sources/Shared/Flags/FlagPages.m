@@ -10,10 +10,11 @@ static int compareKey(const void *key, const void *def) {
 // Only the rows for flags this Spotify has: the table comes from the IPA the build is for, and a flag
 // it lacks would force nothing. A section left empty goes too.
 static NSArray<SGModSection *> *known(NSArray<SGModSection *> *sections) {
+    SGFlagCatalog catalog = SGGetFlagCatalog();
     NSMutableArray<SGModSection *> *kept = [NSMutableArray array];
     for (SGModSection *section in sections) {
         NSIndexSet *rows = [section.rows indexesOfObjectsPassingTest:^BOOL(SGModRow *row, NSUInteger i, BOOL *stop) {
-            return !row.flag || bsearch(row.key.UTF8String, SGFlagTable, SGFlagCount, sizeof *SGFlagTable, compareKey);
+            return !row.flag || (catalog.count && bsearch(row.key.UTF8String, catalog.entries, catalog.count, sizeof *catalog.entries, compareKey));
         }];
         if (!rows.count) continue;
         section.rows = [section.rows objectsAtIndexes:rows];
@@ -65,10 +66,6 @@ UIViewController *SGLabsPage(void) {
             SGFlagRow(SGL(@"settings.labs.sleep_one_minute.title", @"One minute option"), @"ios-feature-sleeptimer.enable_one_minute_option"),
             SGFlagRow(SGL(@"settings.labs.sleep_options_sheet.title", @"Options sheet"), @"ios-feature-sleeptimer.use_options_sheet"),
         ], SGL(@"settings.labs.sleep_options_sheet.footer", @"Options sheet is always on in Redesigned UI.")),
-        SGSection(SGL(@"settings.labs.dj.header", @"DJ"), @[
-            SGFlagRow(SGL(@"settings.labs.dj_auto_mix.title", @"Auto mix"), @"ios-playlistcuration-mats.auto_mix_enabled_for_dj"),
-            SGFlagRow(SGL(@"settings.labs.dj_auto_mix_menu.title", @"Auto mix in the context menu"), @"ios-playlistcuration-mats.dj_auto_mix_context_menu_enabled"),
-        ]),
         SGSection(SGL(@"settings.labs.player.header", @"Player"), @[
             SGFlagRow(SGL(@"settings.labs.snake_cover.title", @"Snake on the cover art"), @"ios-feature-cover-art-snake.enabled"),
         ]),
@@ -78,4 +75,11 @@ UIViewController *SGLabsPage(void) {
             SGFlagRow(SGL(@"settings.labs.multi_reactions.title", @"Several reactions"), @"ios-feature-comments.enable_multi_reactions"),
         ]),
     ]) footer:nil];
+}
+
+SGModSection *SGDJLabsSection(void) {
+    return known(@[SGSection(SGL(@"settings.labs.title", @"Labs"), @[
+        SGFlagRow(SGL(@"settings.labs.dj_auto_mix.title", @"Auto mix"), @"ios-playlistcuration-mats.auto_mix_enabled_for_dj"),
+        SGFlagRow(SGL(@"settings.labs.dj_auto_mix_menu.title", @"Auto mix in the context menu"), @"ios-playlistcuration-mats.dj_auto_mix_context_menu_enabled"),
+    ])]).firstObject;
 }

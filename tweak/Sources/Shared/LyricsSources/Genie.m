@@ -104,7 +104,7 @@ static NSString *songFor(NSString *html, NSString *title, NSString *artist, BOOL
         if (sawRow) *sawRow = YES;
         NSString *song = SGLyricsDecimalID(capture(@"\\bsongid\\s*=\\s*['\"]([0-9]+)['\"]", opening));
         NSString *row = [html substringWithRange:content];
-        if (song && [SGLyricsMatchKey(anchor(row, @"title")) isEqualToString:SGLyricsMatchKey(title)] && SGLyricsSameArtist(anchor(row, @"artist"), artist)) return song;
+        if (song && SGLyricsSameTitle(anchor(row, @"title"), title) && SGLyricsSameArtist(anchor(row, @"artist"), artist)) return song;
     }
     return nil;
 }

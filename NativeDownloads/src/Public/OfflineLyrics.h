@@ -1,13 +1,12 @@
 #pragma once
 #import <Foundation/Foundation.h>
-#import "OfflineLyricsPatch.h"
 
 // Offline lyrics run only when the build patched Spotify's lyrics repository to read its SQLite table afresh
 // (tools/patch_lyrics_offline_cache.py). Vitrine finds this with dlsym.
 __attribute__((visibility("default"))) BOOL SAPOfflineLyricsPatched(void);
 
 // Pixie names the tracks of every download Spotify is asked to add or remove, and Vitrine
-// (tweak/Sources/Shared/Pixie/OfflineLyrics.x) saves or removes their lyrics. Both post on the main queue, with
+// (tweak/Sources/Shared/Lyrics/PixieLyricsQueue.m) tracks membership and removal. Both post on the main queue, with
 // userInfo "tracks": the spotify:track: URIs. A removal of every download has "all" set instead. Neither waits
 // for anything or changes the download itself.
 extern NSNotificationName const SAPOfflineLyricsRequestedNotification;

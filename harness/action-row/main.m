@@ -9,7 +9,7 @@
 //   words the label carries being the harness's own for each language (fixtureWord), not the lookup's;
 // - a row too narrow for the capsule with the usual gap puts a round Play in the capsule's place: swept a point at a
 //   time, the capsule shows both words whole down to where its buttons reach the page's sides, round from there on;
-// - add-to saved is a fixed 22pt accent disc with a dark check, drawn again in a new accent while it stays saved;
+// - add-to and shuffle use symbols, white while off and accent while on;
 // - the artist page's hold reads playing from the ivar, not the label.
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
@@ -252,65 +252,32 @@ static void checkFitBoundary(UIWindow *window) {
           fixtureWord(NO), fixtureWord(YES), lastCapsule, slack, firstRound);
 }
 
-// The saved disc as drawn into the add button's glyph, read back: whether it is clear in the corner and just outside the
-// disc's edge, the color just inside that edge (copied out of the bitmap), and how many dark pixels the check has.
-typedef struct {
-    BOOL clear, edgeClear;
-    uint8_t edge[4];
-    NSUInteger dark;
-} SavedDisc;
-
-static SavedDisc readSavedDisc(SGRMirrorButton *add) {
+static void checkSymbol(SGRMirrorButton *button, UIColor *color) {
     UIImageView *glyph = nil;
-    for (UIView *v in add.subviews) if ([v isKindOfClass:UIImageView.class] && !v.hidden) glyph = (UIImageView *)v;
-    UIImage *image = glyph.image;
-    if (!image || image.isSymbolImage || !CGSizeEqualToSize(image.size, CGSizeMake(24, 24)) || !CGSizeEqualToSize(glyph.bounds.size, CGSizeMake(24, 24)))
-        HARNESS_FAIL(@"saved: the add button shows %@ (symbol %d) in %@, wanted the 24pt canvas with the 22pt disc", image, image.isSymbolImage, NSStringFromCGRect(glyph.frame));
-    CGFloat scale = image.scale;
-    size_t w = (size_t)(24 * scale), h = w;
-    uint8_t *pixels = calloc(w * h * 4, 1);
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGContextRef context = CGBitmapContextCreate(pixels, w, h, 8, w * 4, space, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
-    CGContextDrawImage(context, CGRectMake(0, 0, w, h), image.CGImage);
-    uint8_t *(^at)(CGFloat, CGFloat) = ^uint8_t *(CGFloat x, CGFloat y) { return pixels + ((size_t)(y * scale) * w + (size_t)(x * scale)) * 4; };
-    SavedDisc disc = {.clear = at(0.5, 0.5)[3] == 0};
-    memcpy(disc.edge, at(2, 12), sizeof disc.edge);
-    for (CGFloat y = 7; y < 17; y += 0.5) for (CGFloat x = 7; x < 17; x += 0.5) { uint8_t *p = at(x, y); if (p[3] == 255 && p[0] < 40 && p[1] < 40 && p[2] < 40) disc.dark++; }
-    // Outside the disc: 0.5pt in from x = 1, the disc's edge, is still inside it; 0.5pt out of it is clear.
-    disc.edgeClear = at(0.4, 12)[3] < 128 && at(1.6, 12)[3] > 128;
-    CGContextRelease(context);
-    CGColorSpaceRelease(space);
-    free(pixels);
-    return disc;
+    for (UIView *v in button.subviews) if ([v isKindOfClass:UIImageView.class] && !v.hidden) glyph = (UIImageView *)v;
+    HARNESS_CHECK(glyph.image.isSymbolImage && [glyph.tintColor isEqual:color]);
 }
 
-// A 22pt disc in `rgb` (0xRRGGBB) with a dark check.
-static void checkSavedDisc(SGRMirrorButton *add, NSInteger rgb, NSString *shot) {
-    SavedDisc disc = readSavedDisc(add);
-    int want[] = {(int)(rgb >> 16) & 255, (int)(rgb >> 8) & 255, (int)rgb & 255};
-    BOOL color = disc.edge[3] == 255;
-    for (int i = 0; i < 3; i++) color = color && abs(disc.edge[i] - want[i]) <= 2;
-    if (!disc.clear || !color || !disc.dark || !disc.edgeClear)
-        HARNESS_FAIL(@"%@: corner clear %d, the edge %d %d %d, wanted %06lX, dark check pixels %lu, disc edge at 1pt %d", shot,
-                     disc.clear, disc.edge[0], disc.edge[1], disc.edge[2], (long)rgb, (unsigned long)disc.dark, disc.edgeClear);
-    NSLog(@"[harness] PASS %@: a 22pt %06lX disc with a dark check (%lu dark pixels)", shot, (long)rgb, (unsigned long)disc.dark);
-}
-
-// Saved in Spotify's green, then in another accent picked while it stays saved: the disc is drawn again in it.
 static void checkSaved(UIWindow *window) {
     SGRMirrorButton *add = mirrorsIn(sg_info).lastObject;
+    SGRMirrorButton *shuffle = mirrorsIn(sg_info).firstObject;
     harnessAccent = nil;
+    setShuffle(YES);
     setAddTo(1);
     feed();
-    checkSavedDisc(add, 0x1ED760, @"saved");
+    checkSymbol(shuffle, SGRAccent());
+    checkSymbol(add, SGRAccent());
     shoot(window, @"saved");
+    setShuffle(NO);
     harnessAccent = [UIColor colorWithRed:0xE9 / 255.0 green:0x1E / 255.0 blue:0x63 / 255.0 alpha:1];
     feed();
-    checkSavedDisc(add, 0xE91E63, @"saved-accent");
+    checkSymbol(shuffle, UIColor.whiteColor);
+    checkSymbol(add, harnessAccent);
     shoot(window, @"saved-accent");
     harnessAccent = nil;
     setAddTo(0);
     feed();
+    checkSymbol(add, UIColor.whiteColor);
 }
 
 // The artist page's hold reads whether Spotify is playing: from the button's own state, whatever its label says.
@@ -339,6 +306,120 @@ static void checkHold(UIWindow *window) {
     [capsule removeGestureRecognizer:hold];
     sg_play.accessibilityLabel = nil;
     NSLog(@"[harness] PASS the artist hold reads playing from isPlaying, not the label");
+}
+
+static void checkArtistFollow(UIWindow *window) {
+    window.traitOverrides.displayScale = 3;
+    SGRHeaderInfo *info = [[SGRHeaderInfo alloc] initWithFrame:sg_header.bounds];
+    [sg_header addSubview:info];
+    __block BOOL following = NO;
+    info.trailingState = ^BOOL(BOOL *on) { *on = following; return YES; };
+    info.trailingOffSymbol = @"star";
+    info.trailingOnSymbol = @"star.fill";
+    info.artistControls = YES;
+    UIControl *source = [UIControl new];
+    [sg_shuffleHost addSubview:source];
+    source.accessibilityLabel = @"Follow";
+    [source addAction:[UIAction actionWithHandler:^(UIAction *action) {
+        following = !following;
+        [info trailingStateChanged];
+    }] forControlEvents:UIControlEventTouchUpInside];
+    [info showShuffle:sg_shuffle play:sg_play trailing:source trailingFallback:nil playColor:nil];
+    [info layoutIfNeeded];
+    SGRMirrorButton *follow = mirrorsIn(info).lastObject;
+    CGPoint point = [follow convertPoint:CGPointMake(CGRectGetMidX(follow.bounds), CGRectGetMidY(follow.bounds)) toView:window];
+    for (NSNumber *expected in @[@YES, @NO]) {
+        UITouch *touch = SGHarnessTouchDown(window, point);
+        SGHarnessTouchUp(touch, point);
+        HARNESS_CHECK(following == expected.boolValue);
+        checkSymbol(follow, following ? SGRAccent() : SGRSecondary());
+        source.accessibilityLabel = following ? @"Following" : @"Follow";
+        HARNESS_CHECK([follow.accessibilityLabel isEqual:source.accessibilityLabel]);
+        HARNESS_CHECK(!!(follow.accessibilityTraits & UIAccessibilityTraitSelected) == following);
+    }
+    following = YES;
+    [info trailingStateChanged];
+    source.accessibilityLabel = @"Following";
+    HARNESS_CHECK([follow.accessibilityLabel isEqual:@"Following"] && (follow.accessibilityTraits & UIAccessibilityTraitSelected));
+    NSLog(@"[harness] PASS artist Follow taps and late title after an external change");
+}
+
+static void checkPinnedTitle(BOOL rtl) {
+    static char moreKey, downloadKey;
+    UIView *page = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 428, 900)];
+    page.semanticContentAttribute = rtl ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
+    UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 428, 80)];
+    [page addSubview:bar];
+    CGRect native = CGRectMake(56, 0, 316, 44);
+    UIView *title = [[UIView alloc] initWithFrame:native];
+    [bar addSubview:title];
+    UILabel *text = [[UILabel alloc] initWithFrame:title.bounds];
+    text.textAlignment = NSTextAlignmentCenter;
+    text.lineBreakMode = NSLineBreakByClipping;
+    text.font = [UIFont boldSystemFontOfSize:22];
+    text.text = @"Heaven Adores You Soundtrack";
+    [title addSubview:text];
+    UIButton *source = [UIButton new];
+    SGRMirrorButton *more = SGRPinnedMore(page, &moreKey, source);
+    SGRMirrorButton *download = SGRPinnedDownload(page, &downloadKey, source);
+    SGRLayoutPinnedTitle(page, title, text);
+    CGRect pair = SGFrameIn(text, page);
+    HARNESS_CHECK(CGRectGetWidth(pair) > 0 && CGRectContainsRect(native, pair));
+    HARNESS_CHECK(rtl ? CGRectGetMinX(pair) > CGRectGetMaxX(download.frame) : CGRectGetMaxX(pair) < CGRectGetMinX(download.frame));
+    HARNESS_CHECK(text.lineBreakMode == NSLineBreakByTruncatingTail && text.intrinsicContentSize.width > pair.size.width);
+    SGRPinnedDownload(page, &downloadKey, nil);
+    SGRLayoutPinnedTitle(page, title, text);
+    CGRect single = SGFrameIn(text, page);
+    HARNESS_CHECK(single.size.width > pair.size.width);
+    HARNESS_CHECK(rtl ? CGRectGetMinX(single) > CGRectGetMaxX(more.frame) : CGRectGetMaxX(single) < CGRectGetMinX(more.frame));
+    text.text = @"Home";
+    SGRLayoutPinnedTitle(page, title, text);
+    HARNESS_CHECK(CGRectGetMidX(SGFrameIn(text, page)) == CGRectGetMidX(native));
+    SGRPinnedMore(page, &moreKey, nil);
+    SGRLayoutPinnedTitle(page, title, text);
+    HARNESS_CHECK(CGRectEqualToRect(SGFrameIn(text, page), native));
+}
+
+static void checkNavigationTitle(UIViewController *host, BOOL rtl) {
+    UIViewController *album = [UIViewController new];
+    album.navigationItem.title = @"Heaven Adores You Soundtrack (Original Motion Picture Soundtrack)";
+    UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:album];
+    [host addChildViewController:navigation];
+    navigation.view.frame = CGRectMake(0, 0, 390, host.view.bounds.size.height);
+    album.view.semanticContentAttribute = rtl ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
+    [host.view addSubview:navigation.view];
+    [navigation didMoveToParentViewController:host];
+    [navigation.view layoutIfNeeded];
+    UINavigationBar *bar = navigation.navigationBar;
+    UILabel *label = (id)SGFirstView(bar, ^BOOL(UIView *v) {
+        return [v isKindOfClass:UILabel.class] && [((UILabel *)v).text isEqual:album.navigationItem.title];
+    });
+    HARNESS_CHECK(label.window && !CGRectIsEmpty(label.bounds));
+    CGRect original = SGFrameIn(label, album.view);
+    static char moreKey, downloadKey;
+    UIButton *source = [UIButton new];
+    SGRMirrorButton *more = SGRPinnedMore(album.view, &moreKey, source);
+    SGRMirrorButton *download = SGRPinnedDownload(album.view, &downloadKey, source);
+    HARNESS_CHECK(CGRectIntersectsRect(original, download.frame));
+    [bar layoutIfNeeded];
+    CGRect pair = SGFrameIn(label, album.view);
+    HARNESS_CHECK(!CGRectIsEmpty(pair) && label.lineBreakMode == NSLineBreakByTruncatingTail);
+    HARNESS_CHECK(rtl ? CGRectGetMinX(pair) > CGRectGetMaxX(download.frame) : CGRectGetMaxX(pair) < CGRectGetMinX(download.frame));
+    [label.superview setNeedsLayout];
+    [bar setNeedsLayout];
+    [bar layoutIfNeeded];
+    HARNESS_CHECK(CGRectEqualToRect(pair, SGFrameIn(label, album.view)));
+    SGRPinnedDownload(album.view, &downloadKey, nil);
+    [bar layoutIfNeeded];
+    CGRect single = SGFrameIn(label, album.view);
+    HARNESS_CHECK(single.size.width > pair.size.width);
+    HARNESS_CHECK(rtl ? CGRectGetMinX(single) > CGRectGetMaxX(more.frame) : CGRectGetMaxX(single) < CGRectGetMinX(more.frame));
+    SGRPinnedMore(album.view, &moreKey, nil);
+    [bar layoutIfNeeded];
+    HARNESS_CHECK(CGRectEqualToRect(original, SGFrameIn(label, album.view)));
+    [navigation willMoveToParentViewController:nil];
+    [navigation.view removeFromSuperview];
+    [navigation removeFromParentViewController];
 }
 
 @implementation ActionRowApp
@@ -391,6 +472,10 @@ static void checkHold(UIWindow *window) {
         puts("PASS pinned-glass");
         exit(0);
     }
+    checkPinnedTitle(NO);
+    checkPinnedTitle(YES);
+    checkNavigationTitle(window.rootViewController, NO);
+    checkNavigationTitle(window.rootViewController, YES);
     if (!SGRSpotifyControlWords()[@"AccessibilityPause"].count) HARNESS_FAIL(@"Spotify's words: none read from SPTStrings.bundle");
     NSLog(@"[harness] language %@: Play %@, Pause %@", sg_language, SGRSpotifyControlWords()[@"AccessibilityPlay"], SGRSpotifyControlWords()[@"AccessibilityPause"]);
     sg_header = [[UIView alloc] initWithFrame:CGRectMake(0, 120, window.bounds.size.width, 300)];
@@ -424,6 +509,7 @@ static void checkHold(UIWindow *window) {
         checkWidth(window, window.bounds.size.width, @"wide-last");
         checkSaved(window);
         checkHold(window);
+        checkArtistFollow(window);
         printf("[harness] action-row %s: all checks passed\n", sg_language.UTF8String);
         fflush(stdout);
         exit(0);

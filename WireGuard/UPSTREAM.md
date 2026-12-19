@@ -25,6 +25,7 @@ MIT files), and x/crypto, x/net, x/sys, x/time and the Go runtime are BSD-3-Clau
 These are GPL-3.0-compatible, subject to retaining notices and providing the
 corresponding source. This is a source/license inventory, not a legal opinion.
 
-The fork accepted future versions after a structural scan. This port rejects
-unlisted versions: SGWGTargets.inc is the single version/UUID evidence table
-consumed by the scan and runtime version gate. See docs/wireguard.md for scope.
+Like the fork, this port accepts a new version after a structural scan of its
+IPA. The IPA build records the scanned version, build and image UUIDs in the
+app's Info.plist, and the runtime admits only those images. See
+docs/wireguard.md for scope.

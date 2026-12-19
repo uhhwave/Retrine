@@ -5,10 +5,9 @@ trampoline saves its live registers, reads a C atomic in SpotifyAudioProbe,
 then executes the original virtual call. No executable page is changed later.
 """
 import struct
-import subprocess
-import tempfile
 from pathlib import Path
 
+import assembled_template
 from patch_native_restrictions import UUID, branch, layout
 from pixie_target import V9190
 
@@ -28,32 +27,10 @@ ASSEMBLY = Path(__file__).with_name('key_mode_trampoline.S')
 
 
 def _compiled_template():
-    with tempfile.TemporaryDirectory(prefix='pixie-key-thunk-') as directory:
-        obj = Path(directory) / 'thunk.o'
-        sdk = subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-path'], text=True).strip()
-        subprocess.run(['xcrun', 'clang', '-c', '-arch', 'arm64', '-target', 'arm64-apple-ios15.0',
-                        '-isysroot', sdk, str(ASSEMBLY), '-o', str(obj)], check=True)
-        data = obj.read_bytes()
-    cursor = 32
-    for _ in range(struct.unpack_from('<I', data, 16)[0]):
-        command, length = struct.unpack_from('<II', data, cursor)
-        if command == 0x19:
-            section_count = struct.unpack_from('<I', data, cursor + 64)[0]
-            for index in range(section_count):
-                section = cursor + 72 + index * 80
-                if data[section:section + 16].split(b'\0')[0] != b'__text':
-                    continue
-                size = struct.unpack_from('<Q', data, section + 40)[0]
-                offset = struct.unpack_from('<I', data, section + 48)[0]
-                relocations = struct.unpack_from('<I', data, section + 60)[0]
-                if relocations:
-                    raise ValueError('Key trampoline contains unresolved relocations')
-                blob = data[offset:offset + size]
-                if not blob.endswith(SELECTOR_NAME):
-                    raise ValueError('Unexpected key trampoline template')
-                return blob
-        cursor += length
-    raise ValueError('Key trampoline text section absent')
+    blob = assembled_template.text('key-mode', ASSEMBLY)
+    if not blob.endswith(SELECTOR_NAME):
+        raise ValueError('Unexpected key trampoline template')
+    return blob
 
 
 def trampoline(profile=V9190):
@@ -84,6 +61,15 @@ def _offset(segments, address, size):
         if name == b'__TEXT' and vm <= address and address + size <= vm + filesize and protection & 5 == 5:
             return fileoff + address - vm
     raise ValueError('Expected executable file-backed text')
+
+
+def verify_dlsym_stub(head):
+    """adrp x16, GOT page; ldr x16, [x16, #slot]; br x16"""
+    if len(head) != 12:
+        raise ValueError('dlsym stub is not adrp/ldr/br x16')
+    adrp, ldr, jump = struct.unpack('<III', head)
+    if adrp & 0x9f00001f != 0x90000010 or ldr & 0xffc003ff != 0xf9400210 or jump != 0xd61f0200:
+        raise ValueError('dlsym stub is not adrp/ldr/br x16')
 
 
 def _verify_dlsym_binding(data, profile=V9190):
@@ -132,6 +118,7 @@ def _verify_dlsym_binding(data, profile=V9190):
     at = _offset(segments, DLSYM_STUB, 12)
     if data[at:at+12] != profile.dlsym_head:
         raise ValueError('dlsym stub instructions differ')
+    verify_dlsym_stub(data[at:at+12])
     adrp, ldr = struct.unpack_from('<II', data, at)
     pages = ((adrp >> 29) & 3) | (((adrp >> 5) & 0x7ffff) << 2)
     if pages & (1 << 20):

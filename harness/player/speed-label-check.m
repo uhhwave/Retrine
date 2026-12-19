@@ -153,7 +153,7 @@ static void run(UIWindow *window) {
                                              [NSValue valueWithCGPoint:CGPointMake(CGRectGetMaxX(stack) - 0.5, CGRectGetMidY(stack))]]) {
                         taps &= tapsButton(c, point.CGPointValue);
                     }
-                    CGRect onScreen = [c.labels convertRect:c.labels.bounds toCoordinateSpace:window.screen.coordinateSpace];
+                    CGRect onScreen = UIAccessibilityConvertFrameToScreenCoordinates(c.labels.bounds, c.labels);
                     BOOL framed = CGRectContainsRect(CGRectInset(c.button.accessibilityFrame, -0.5, -0.5), onScreen);
                     // The room the line has about its middle in the button, Spotify's size kept where the line fits it.
                     CGFloat line_ = c.labels.bounds.size.width, middle = CGRectGetMidX(stack) - CGRectGetMinX(button);
@@ -184,11 +184,16 @@ static void run(UIWindow *window) {
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.rootViewController = [UIViewController new];
     [self.window makeKeyAndVisible];
-    [NSTimer scheduledTimerWithTimeInterval:0 repeats:NO block:^(NSTimer *timer) { run(self.window); }];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(startChecks:)
+                                              name:UIApplicationDidBecomeActiveNotification object:nil];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 45 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
         HARNESS_FAIL(@"speed label checks did not finish");
     });
     return YES;
+}
+- (void)startChecks:(NSNotification *)note {
+    [NSNotificationCenter.defaultCenter removeObserver:self name:note.name object:nil];
+    [NSTimer scheduledTimerWithTimeInterval:0 repeats:NO block:^(NSTimer *timer) { run(self.window); }];
 }
 @end
 int main(int argc, char **argv) {

@@ -2,6 +2,8 @@
 # Builds the Fluid clip harness for the Mac: SGFluidClip.m as the tweak compiles it, and main.m; then the
 # player clip's failure recovery, the policy PlayerMotion.x compiles, as recovery-check.
 set -e
+SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
+export SDKROOT
 cd "$(dirname "$0")"
 OUT=${OUT:-build}
 mkdir -p "$OUT"
@@ -10,6 +12,7 @@ xcrun clang -fobjc-arc -O2 -Wno-deprecated-declarations -I ../../tweak/Sources \
     -framework CoreText -framework CoreGraphics -framework ImageIO -framework UniformTypeIdentifiers -framework Accelerate \
     -framework AppKit \
     main.m ../../tweak/Sources/Shared/AnimatedArtwork/SGFluidClip.m ../../tweak/Sources/Shared/LockScreenLyrics/SGLyricsClip.m \
+    ../../tweak/Sources/Shared/LockScreenLyrics/SGLyricsClipDrawing.m \
     ../../tweak/Sources/Shared/LyricsBackground/LyricsBackground.m \
     -o "$OUT/fluid-clip"
 # The player clip's recovery, as PlayerMotion.x compiles it: the policy, its steps and its bound, and the

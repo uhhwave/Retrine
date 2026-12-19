@@ -26,6 +26,7 @@ notes/
 # zsign's signature cache, from signing out/quick/ in place
 .zsign_cache/
 .phone.env
+.phone.*.env
 .claude/worktrees/
 NativeDownloads/build/
 NativeDownloads/outputs/

@@ -1,0 +1,5 @@
+{
+  "open": { "message": "Abrir en Retrine" },
+  "dismiss": { "message": "Ocultar para este elemento" },
+  "description": { "message": "Permite el acceso al sitio. Al abrir un enlace directo a contenido de Spotify, la extensión intentará abrirlo una vez en Retrine. Si sigues en Safari, toca «Abrir en Retrine»." }
+}

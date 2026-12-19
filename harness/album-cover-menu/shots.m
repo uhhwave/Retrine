@@ -5,6 +5,10 @@
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Redesigned/Album/Album.h"
 #import "../harness-wait.h"
+#import "Redesigned/ArtworkStudio/SGRArtworkStudio.h"
+void SGROpenAlbumStudio(UIViewController *owner, NSString *uri, NSString *title, NSString *artist, SGArtworkKind kind) {
+    HARNESS_FAIL(@"unexpected studio");
+}
 
 static NSString *const kAlbum = @"spotify:album:0000000000000000000001";
 // After the event a shot waits on, the system's own transition is let finish before the screen is taken.

@@ -1,5 +1,6 @@
 #import "../harness-wait.h"
 #import "Redesigned/Kit/SGRHeaderClip.h"
+#import "Redesigned/Theme/SGRTheme.h"
 #import <AVFoundation/AVFoundation.h>
 #import "graph-meter.h"
 #import <stdatomic.h>
@@ -86,7 +87,11 @@ void CoverFixtureAwaitRelease(void) { HARNESS_AWAIT(allocatedGraphs == 0); }
 static NSString *const albumA = @"spotify:album:0000000000000000000001";
 static NSString *const albumB = @"spotify:album:0000000000000000000002";
 const CGFloat SGRRadiusArtwork = 12, SGRRadiusCover = 8;
-UIColor *SGRHairline(void) { return UIColor.separatorColor; }
+atomic_bool SGRThemeActive;
+SGRThemePalette *SGRThemeForPage(NSString *page) { return nil; }
+void (*SGRThemeStyle)(UIView *, UIColor *, UIColor *);
+UIColor *SGRStockHairline(void) { return UIColor.separatorColor; }
+UIColor *SGRStockElevated(UIColor *field) { return [UIColor colorWithWhite:0.12 alpha:1]; }
 UIView *SGRGlassInside(UIView *control, const void *key, CGFloat side) {
     HARNESS_FAIL(@"ordinary Library artwork unexpectedly requested an action pane");
 }

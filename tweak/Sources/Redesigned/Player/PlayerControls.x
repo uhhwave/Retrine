@@ -22,6 +22,7 @@
 #import <stdatomic.h>
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "PlayerTheme.h"
 #import "Redesigned/Kit/SGRPress.h"
 #import "Redesigned/Kit/SGRRefinements.h"
 #import "Shared/Haptics/Haptics.h"
@@ -89,6 +90,7 @@ void SGRPlayerPlaceGlyph(UIView *view, UIView *host, CGFloat dy) {
         [host bringSubviewToFront:view];
     }
     view.center = CGPointMake(CGRectGetMidX(host.bounds), CGRectGetMidY(host.bounds) + dy);
+    if (SGRThemeStyle) SGRThemeStyle(view, SGRThemeForPage(@"player").primary, nil);
 }
 
 #pragma mark - previous and next
@@ -119,17 +121,10 @@ static void skipGlyph(UIView *host, NSString *identifier, const void *findKey, N
 static BOOL sg_hideShuffle, sg_hideRepeat;
 // The ordinary player's controls, apart from sg_controlsHost, which the DJ's set too.
 static __weak UIView *sg_buttonsHost;
-static NSString *const kShuffleID = @"Components.UI.ShuffleButton", *const kRepeatID = @"Nowplaying-RepeatButton";
-
 static BOOL isHiddenButton(UIView *view) {
     NSString *identifier = view.accessibilityIdentifier;
-    return (sg_hideShuffle && [identifier isEqualToString:kShuffleID])
-        || (sg_hideRepeat && [identifier isEqualToString:kRepeatID]);
-}
-
-static BOOL isShuffleOrRepeat(UIView *view) {
-    NSString *identifier = view.accessibilityIdentifier;
-    return [identifier isEqualToString:kShuffleID] || [identifier isEqualToString:kRepeatID];
+    return (sg_hideShuffle && [identifier isEqualToString:SGRPlayerShuffleID])
+        || (sg_hideRepeat && [identifier isEqualToString:SGRPlayerRepeatID]);
 }
 
 // Spotify also swaps in a new button a moment after the controls lay out (seen for repeat on 9.1.90: the instance
@@ -146,7 +141,7 @@ static BOOL isShuffleOrRepeat(UIView *view) {
     %orig;
     UIView *view = (UIView *)self;
     UIView *host = sg_buttonsHost;
-    if (!view.window || !isShuffleOrRepeat(view) || !host || ![view isDescendantOfView:host]) return;
+    if (!view.window || !SGRPlayerIsOption(view) || !host || ![view isDescendantOfView:host]) return;
     if (isHiddenButton(view)) SGRSuppress(view);
     [host setNeedsLayout];
 }
@@ -183,8 +178,13 @@ static BOOL shuffleAndRepeatGone(UIView *host, UIStackView *row) {
     sg_buttonsHost = host;
     NSArray<UIView *> *arranged = row.arrangedSubviews;
     UIView *first = arranged.firstObject, *last = arranged.lastObject;
-    UIView *shuffle = SGRFindByIdentifier(first, kShuffleID, &kShuffleKey);
-    UIView *repeat = SGRFindByIdentifier(last, kRepeatID, &kRepeatKey);
+    UIView *shuffle = SGRFindByIdentifier(first, SGRPlayerShuffleID, &kShuffleKey);
+    UIView *repeat = SGRFindByIdentifier(last, SGRPlayerRepeatID, &kRepeatKey);
+    if (SGRThemeStyle) {
+        SPTPlayerOptions *options = SGPlayerState().options;
+        SGRThemePlayerOption(shuffle, options);
+        SGRThemePlayerOption(repeat, options);
+    }
     watchArrivals(shuffle ?: repeat);
     if (!sg_hideShuffle) shuffle = nil;
     if (!sg_hideRepeat) repeat = nil;
@@ -260,9 +260,9 @@ static void quietEnds(UIStackView *row, BOOL quiet) {
 }
 
 static void spreadSkips(UIView *host, UIStackView *row, BOOL endsEmpty) {
-    UIView *play = slotOf(row, SGRFindByIdentifier(host, @"SPTNowPlayingPlayButton", &kPlayKey));
-    UIView *previous = slotOf(row, SGRFindByIdentifier(host, @"SPTNowPlayingPreviousTrackButton", &kPreviousKey));
-    UIView *next = slotOf(row, SGRFindByIdentifier(host, @"SPTNowPlayingNextTrackButton", &kNextKey));
+    UIView *play = slotOf(row, SGRFindByIdentifier(host, SGRPlayerPlayID, &kPlayKey));
+    UIView *previous = slotOf(row, SGRFindByIdentifier(host, SGRPlayerPreviousID, &kPreviousKey));
+    UIView *next = slotOf(row, SGRFindByIdentifier(host, SGRPlayerNextID, &kNextKey));
     // An iPhone in landscape is compact in height.
     BOOL portrait = row.traitCollection.verticalSizeClass != UIUserInterfaceSizeClassCompact;
     CGFloat previousShift = 0, nextShift = 0;
@@ -301,7 +301,7 @@ static void spreadSkips(UIView *host, UIStackView *row, BOOL endsEmpty) {
 
 static BOOL spinnerShowing(UIButton *button) {
     for (UIView *sub in button.subviews) {
-        if (!sub.hidden && sub.alpha > 0.01 && [NSStringFromClass(sub.class) containsString:@"SpinnerView"]) return YES;
+        if (!sub.hidden && sub.alpha > 0.01 && SGClassNamed(sub.class, @"SpinnerView")) return YES;
     }
     return NO;
 }
@@ -345,11 +345,10 @@ static void playTapped(void) {
 void SGRPlayerPlayGlyphIn(UIView *host) {
     // A state that lands after the layout asks this unit to lay out again (the watcher below).
     sg_controlsHost = host;
-    if (deferLayout(host)) return;
-    UIView *play = SGRFindByIdentifier(host, @"SPTNowPlayingPlayButton", &kPlayKey);
+    UIView *play = SGRFindByIdentifier(host, SGRPlayerPlayID, &kPlayKey);
     SGRPlayerNoteRhythmLeaf(host, SGRRhythmPlay, play);
     if (!play) {
-        SGLogOnce(&sg_loggedMessages, @"SPTNowPlayingPlayButton", kLogFormat);
+        SGLogOnce(&sg_loggedMessages, SGRPlayerPlayID, kLogFormat);
         return;
     }
     // Before the player has reported a state the glyph could only guess, so the disc stays.
@@ -395,11 +394,10 @@ void SGRPlayerPlayGlyphIn(UIView *host) {
     UIView *host = ((UIViewController *)self).viewIfLoaded;
     if (!host) return;
     // The unit lays out before its row does, and the glyphs are centered on the buttons in it.
-    if (deferLayout(host)) return;
     UIStackView *row = (UIStackView *)SGFindRemembered(host, &kRowKey, ^BOOL(UIView *v) { return SGIsRow(v); });
     [row layoutIfNeeded];
-    skipGlyph(host, @"SPTNowPlayingPreviousTrackButton", &kPreviousKey, @"backward.fill", SGRPressNudgeBack);
-    skipGlyph(host, @"SPTNowPlayingNextTrackButton", &kNextKey, @"forward.fill", SGRPressNudgeForward);
+    skipGlyph(host, SGRPlayerPreviousID, &kPreviousKey, @"backward.fill", SGRPressNudgeBack);
+    skipGlyph(host, SGRPlayerNextID, &kNextKey, @"forward.fill", SGRPressNudgeForward);
     SGRPlayerPlayGlyphIn(host);
     BOOL endsEmpty = shuffleAndRepeatGone(host, row);
     if (row) spreadSkips(host, row, endsEmpty);
@@ -422,6 +420,7 @@ static void updateSeek(SPTPlayerState *state);
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
     if (!controlsActive()) return;
+    if (SGRThemeStyle && sg_buttonsHost.window) [sg_buttonsHost setNeedsLayout];
     // The first state can land after the controls laid out, which left the disc for want of one.
     if (!sg_playGlyph) [sg_controlsHost setNeedsLayout];
     refreshPlayGlyph(YES);
@@ -478,7 +477,7 @@ static const NSTimeInterval kSeekLongest = 0.5;
 static const NSInteger kSeekNear = 1500;
 static const NSTimeInterval kSeekHold = 2, kSeekCheck = 1;
 
-static char kSliderKey, kChapterSliderKey, kSeekTapKey, kTakeTimeKey, kRemainingTimeKey, kStepKey;
+static char kSliderKey, kChapterSliderKey, kSeekTapKey, kTakeTimeKey, kRemainingTimeKey, kSegmentTitleKey, kStepKey;
 static __weak UISlider *sg_seekSlider;
 static NSInteger sg_seekTarget;
 static CFTimeInterval sg_seekHeldUntil;
@@ -508,7 +507,7 @@ static void updateSeek(SPTPlayerState *state) {
         return;
     }
     // A queued report keeps its anchor even if main resumes after playback has passed the target.
-    // Reject reports from before this tap. Sing's positionAsOfTimestamp hook already applies the same
+    // Reject reports from before this seek. Sing's positionAsOfTimestamp hook already applies the same
     // lead correction karaoke uses; subtracting it again here would count it twice.
     NSDate *timestamp = state.timestamp;
     if (!timestamp || timestamp.timeIntervalSinceReferenceDate < sg_seekBeganAt) return;
@@ -564,6 +563,15 @@ static BOOL listensToSlider(UISlider *slider) {
     return listens;
 }
 
+static void holdSeek(UISlider *slider, SPTPlayerState *state, NSInteger ms) {
+    sg_seekSlider = slider;
+    sg_seekTarget = ms;
+    sg_seekTrack = [SGURIString(state.track.URI) copy];
+    sg_seekHeldUntil = CACurrentMediaTime() + kSeekHold;
+    sg_seekBeganAt = CFAbsoluteTimeGetCurrent();
+    SGRProgressRailChanged(slider, YES);
+}
+
 static void seekTo(UISlider *slider, CGFloat share) {
     SPTPlayerState *state = SGPlayerState();
     if (!state || state.duration <= 0 || isnan(share)) return;
@@ -580,13 +588,8 @@ static void seekTo(UISlider *slider, CGFloat share) {
     // The value-changed target reads this exact seek, even within the last playback pixel.
     objc_setAssociatedObject(slider, &kStepKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [slider setValue:slider.minimumValue + share * (slider.maximumValue - slider.minimumValue) animated:NO];
-    sg_seekSlider = slider;
-    sg_seekTarget = ms;
-    NSString *track = [SGURIString(state.track.URI) copy];
-    sg_seekTrack = track;
-    sg_seekHeldUntil = CACurrentMediaTime() + kSeekHold;
-    sg_seekBeganAt = CFAbsoluteTimeGetCurrent();
-    SGRProgressRailChanged(slider, YES);
+    holdSeek(slider, state, ms);
+    NSString *track = sg_seekTrack;
     uint64_t generation = atomic_load(&sg_seekGeneration);
     sg_sendingSeekEvents = YES;
     [slider sendActionsForControlEvents:UIControlEventTouchDown];
@@ -695,15 +698,15 @@ static void watchSlider(UIView *host) {
 // white and step down with it, and all of it goes back when the finger lifts. The track grows through the slider's
 // own track rect, about its middle, so the thumb and the place a tap seeks to stay where they were; only a real drag
 // does it, never the drag a tap to seek plays to the slider (seekTo sends events, it does not track).
-static const CGFloat kScrubTimeDrop = 3;
 // The Music app keeps its time row clear of the bar: the times, and the audio quality badge between them, stand this
 // much lower than Spotify lays them out, by a translation of theirs, so Spotify's layout stays underneath.
 // 6, measured against the Music app's player at 3x: the digits stood 2 pt lower than its own at 8. Against it again over
 // two animated covers (402 by 874 pt), the digits and the badge stood 1.3 pt higher than its own at 6: 7.3.
 static const CGFloat kTimesDrop = 7.3;
 static const NSUInteger kScrubUnitReach = 6;
-static char kScrubTakeKey, kScrubTakeLabelKey, kScrubRemainingKey, kScrubRemainingLabelKey, kScrubColorKey;
+static char kScrubTakeKey, kScrubTakeLabelKey, kScrubRemainingKey, kScrubRemainingLabelKey, kScrubSegmentTitleKey, kScrubColorKey;
 static __weak UISlider *sg_scrubSlider;
+static NSString *sg_scrubTrack;
 
 // The view a few levels up the slider that holds the times: the ordinary duration unit's or the AI DJ's.
 static UIView *timesAround(UISlider *slider) {
@@ -735,9 +738,26 @@ static void brighten(UIView *view, BOOL on, BOOL animated) {
         animations:^{ label.textColor = to; } completion:nil];
 }
 
-// The times' translation: lowered at rest, a little more while a finger scrubs (not under Reduce Motion).
-static CGAffineTransform timesDrop(BOOL scrubbing) {
-    return CGAffineTransformMakeTranslation(0, kTimesDrop + (scrubbing && !SGRReduceMotion() ? kScrubTimeDrop : 0));
+// Reserve the thumb's whole travel so the row doesn't bob as it crosses either time.
+static CGAffineTransform timesDrop(UIView *host) {
+    UISlider *slider = sg_scrubSlider;
+    CGFloat drop = kTimesDrop;
+    if (slider && [slider isDescendantOfView:host] && !SGRReduceMotion()) {
+        CGRect bounds = slider.bounds, track = [slider trackRectForBounds:bounds];
+        CGRect thumb = [slider thumbRectForBounds:bounds trackRect:track value:slider.value];
+        CGFloat bottom = [slider convertPoint:CGPointMake(0, MAX(CGRectGetMaxY(track), CGRectGetMaxY(thumb))) toView:host].y;
+        UIView *badge = SGAudioQualityShownBadge(host);
+        CGFloat clearance = badge ? MAX(0, CGRectGetMinY(badge.frame) - CGRectGetMaxY([slider convertRect:track toView:host])) : 0;
+        drop += CGRectGetHeight(track) / 2;
+        for (UIView *time in @[SGRFindByIdentifier(host, @"now-playing-time-take-label", &kScrubTakeKey) ?: NSNull.null,
+                               SGRFindByIdentifier(host, @"now-playing-time-remaning-label", &kScrubRemainingKey) ?: NSNull.null,
+                               SGRFindByIdentifier(host, @"now-playing-segment-title-label", &kScrubSegmentTitleKey) ?: NSNull.null]) {
+            if (![time isKindOfClass:UIView.class] || time.hidden || CGRectIsEmpty(time.bounds)) continue;
+            CGFloat top = CGRectGetMinY([time convertRect:time.bounds toView:host]) - time.transform.ty;
+            drop = MAX(drop, bottom + clearance - top);
+        }
+    }
+    return CGAffineTransformMakeTranslation(0, drop);
 }
 
 #pragma mark - the bar's colors
@@ -747,10 +767,12 @@ static CGAffineTransform timesDrop(BOOL scrubbing) {
 static const CGFloat kBarFillAlpha = 0.6, kBarTrackAlpha = 0.2, kBarFillContrastAlpha = 0.85, kBarTrackContrastAlpha = 0.35;
 
 UIColor *SGRPlayerBarFill(BOOL lit) {
+    if (SGRThemeEnabled()) return lit ? SGRThemeForPage(@"player").accent : SGRThemeForPage(@"player").primary;
     return [UIColor colorWithWhite:1 alpha:lit ? 1 : SGRIncreaseContrast() ? kBarFillContrastAlpha : kBarFillAlpha];
 }
 
 UIColor *SGRPlayerBarTrack(void) {
+    if (SGRThemeEnabled()) return SGRThemeForPage(@"player").hairline;
     return [UIColor colorWithWhite:1 alpha:SGRIncreaseContrast() ? kBarTrackContrastAlpha : kBarTrackAlpha];
 }
 
@@ -765,12 +787,13 @@ UIColor *SGRPlayerBarTrack(void) {
 static const CGFloat kBarFillAdd = 0.44, kVolumeFillAdd = 0.55, kBarTrackAdd = 0.175;
 
 UIColor *SGRPlayerBarFillOver(UIView *view, BOOL lit, BOOL volume) {
-    if (lit) return SGRPlayerBarFill(YES);
+    if (lit || SGRThemeEnabled()) return SGRPlayerBarFill(lit);
     CGFloat floorAlpha = CGColorGetAlpha(SGRPlayerBarFill(NO).CGColor);
     return SGRInkPlainColor(view, floorAlpha, volume ? kVolumeFillAdd : kBarFillAdd);
 }
 
 UIColor *SGRPlayerBarTrackOver(UIView *view) {
+    if (SGRThemeEnabled()) return SGRPlayerBarTrack();
     CGFloat floorAlpha = CGColorGetAlpha(SGRPlayerBarTrack().CGColor);
     return SGRInkPlainColor(view, floorAlpha, kBarTrackAdd);
 }
@@ -837,6 +860,7 @@ static void placeRestingRail(UISlider *slider, SGRBarRail *rail);
 static BOOL mountedRail(UISlider *slider, SGRBarRail *rail);
 static void tailVisibilityChanged(SGRBarRail *rail);
 static void tailItemReported(SGRBarRail *rail, SPTPlayerState *state);
+static void colorBar(UISlider *slider);
 
 @interface SGRBarRail : UIView <SGPlayerStateObserver>
 @property (nonatomic, readonly) CALayer *fill, *remaining;
@@ -865,6 +889,12 @@ static BOOL tailAppActive(SGRBarRail *rail) {
     return !rail.appBackground && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
 }
 @implementation SGRBarRail
+- (void)themeChanged:(NSNotification *)note {
+    UISlider *slider = (id)self.superview;
+    if (![slider isKindOfClass:UISlider.class]) return;
+    colorBar(slider);
+    SGRPlayerRepaintHeldVolumeBar(slider);
+}
 - (void)forgetTailScrolls {
     for (UIScrollView *scroll in _tailScrolls)
         [scroll removeObserver:self forKeyPath:@"contentOffset" context:&_tailScrolls];
@@ -934,6 +964,23 @@ static CGFloat sliderShare(UISlider *slider) {
     return range > 0 ? (slider.value - slider.minimumValue) / range : 0;
 }
 
+static BOOL holdScrubRelease(UISlider *slider) {
+    SPTPlayerState *state = SGPlayerState();
+    if (slider != sg_scrubSlider || slider.maximumValue <= slider.minimumValue || state.duration <= 0 ||
+        ![sg_scrubTrack isEqualToString:SGURIString(state.track.URI)]) return NO;
+    holdSeek(slider, state, (NSInteger)(sliderShare(slider) * state.duration * 1000));
+    return YES;
+}
+
+BOOL SGRPlayerScrubOwns(UIView *output) {
+    UISlider *slider = sg_scrubSlider;
+    if (!slider && sg_seekSlider && seekHeld()) slider = sg_seekSlider;
+    if (!slider || !slider.window) return NO;
+    if (output == slider) return YES;
+    UIView *unit = timesAround(slider);
+    return unit && [output isDescendantOfView:unit];
+}
+
 static BOOL reversedRail(UISlider *slider) {
     return thumbCentre(slider, slider.minimumValue) > thumbCentre(slider, slider.maximumValue);
 }
@@ -945,6 +992,7 @@ static BOOL mountedRail(UISlider *slider, SGRBarRail *rail) {
 }
 
 static void bindSliderModel(UISlider *slider, SGRBarRail *rail) {
+    [NSNotificationCenter.defaultCenter addObserver:rail selector:@selector(themeChanged:) name:SGPageThemeDidChange object:nil];
     NSBundle *app = NSBundle.mainBundle;
     NSString *version = [app objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     NSString *build = [app objectForInfoDictionaryKey:@"CFBundleVersion"];
@@ -1399,11 +1447,24 @@ static void scrubLook(UISlider *slider, BOOL on) {
     brightenTimes(unit, on, YES);
     UIView *take = SGRFindByIdentifier(unit, @"now-playing-time-take-label", &kScrubTakeKey);
     UIView *remaining = SGRFindByIdentifier(unit, @"now-playing-time-remaning-label", &kScrubRemainingKey);
-    CGAffineTransform drop = timesDrop(on);
-    SGRAnimate(SGRMotionPress, ^{
-        take.transform = drop;
-        remaining.transform = drop;
-    }, nil);
+    UIView *segmentTitle = SGRFindByIdentifier(unit, @"now-playing-segment-title-label", &kScrubSegmentTitleKey);
+    UIView *host = unit;
+    for (UIView *v = unit; v; v = v.superview) {
+        if (objc_getAssociatedObject(v, &kDurationHostKey)) { host = v; break; }
+    }
+    CGAffineTransform drop = timesDrop(host);
+    BOOL takeNeeds = take && !CGAffineTransformEqualToTransform(take.transform, drop);
+    BOOL remainingNeeds = remaining && !CGAffineTransformEqualToTransform(remaining.transform, drop);
+    BOOL segmentNeeds = segmentTitle && !CGAffineTransformEqualToTransform(segmentTitle.transform, drop);
+    if (takeNeeds || remainingNeeds || segmentNeeds) {
+        if (!deferLayout(host)) {
+            SGRAnimate(SGRMotionPress, ^{
+                if (takeNeeds) take.transform = drop;
+                if (remainingNeeds) remaining.transform = drop;
+                if (segmentNeeds) segmentTitle.transform = drop;
+            }, nil);
+        }
+    }
     static dispatch_once_t once;
     dispatch_once(&once, ^{ SGLog(@"redesign player: a scrub thickens the bar, times %@", take ? @"brightened and lowered" : @"not found"); });
 }
@@ -1489,6 +1550,7 @@ static void silenceConfiguredTrack(UISlider *slider, BOOL minimum) {
 %hook _TtCO17NowPlaying_ECMKit11ProgressBar6Slider
 - (void)setValue:(float)value {
     UISlider *slider = (UISlider *)self;
+    if (SGRWritingProgress && SGRPlayerScrubOwns(slider)) return;
     SGRBarRail *rail = objc_getAssociatedObject(self, &kBarKey);
     BOOL repaint = nativeSplitSupersedes(slider, rail);
     %orig;
@@ -1522,9 +1584,12 @@ static void silenceConfiguredTrack(UISlider *slider, BOOL minimum) {
     if (layout) layout->idleRevision = layout->mixRevision = 0;
 }
 - (void)setValue:(float)value animated:(BOOL)animated {
+    if (SGRWritingProgress) {
+        SGRProgressSliderWrote((UISlider *)self);
+        if (SGRPlayerScrubOwns((UISlider *)self)) return;
+    }
     SGRBarRail *rail = objc_getAssociatedObject(self, &kBarKey);
     BOOL repaint = nativeSplitSupersedes((UISlider *)self, rail);
-    if (SGRWritingProgress) SGRProgressSliderWrote((UISlider *)self);
     UISlider *slider = (UISlider *)self;
     if (animated || slider.isTracking) {
         SGRBarStep *step = objc_getAssociatedObject(slider, &kStepKey);
@@ -1572,6 +1637,7 @@ static void silenceConfiguredTrack(UISlider *slider, BOOL minimum) {
     CGFloat rest = [slider maximumTrackImageForState:UIControlStateNormal].size.height ?: track.size.height;
     BOOL tracking = %orig;
     if (tracking) {
+        sg_scrubTrack = [SGURIString(SGPlayerState().track.URI) copy];
         sg_scrubHeight = SGRPlayerBarDragHeight(rest);
         sg_scrubMiddle = CGRectGetMidY(track) - CGRectGetMidY(bounds);
         SGRProgressRailChanged(slider, YES);
@@ -1591,9 +1657,13 @@ static void silenceConfiguredTrack(UISlider *slider, BOOL minimum) {
 
 - (void)endTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
     objc_setAssociatedObject(self, &kStepKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UISlider *slider = (UISlider *)self;
+    BOOL sending = sg_sendingSeekEvents;
+    if (holdScrubRelease(slider)) sg_sendingSeekEvents = YES;
     %orig;
-    scrubLook((UISlider *)self, NO);
-    SGRProgressRailChanged((UISlider *)self, NO);
+    sg_sendingSeekEvents = sending;
+    scrubLook(slider, NO);
+    SGRProgressRailChanged(slider, slider == sg_seekSlider && seekHeld());
 }
 
 - (void)cancelTrackingWithEvent:(UIEvent *)event {
@@ -1679,7 +1749,7 @@ static void inkBadge(UIView *host) {
     // In the backdrop's hue (SGRBackdropInk.h), as the Music app's badge is over a colored cover.
     BOOL plusL = YES;
     UIColor *ink = SGRInkFor(badge, SGAudioQualityStandardInk(), kBadgeLightInk, &plusL);
-    UIColor *fill = SGRInkFor(badge, SGAudioQualityStandardFill(), 0, &plusL);
+    UIColor *fill = SGRThemeEnabled() ? SGRThemeForPage(@"player").card : SGRInkFor(badge, SGAudioQualityStandardFill(), 0, &plusL);
     SGAudioQualitySetRedesignedInk(host, ink, fill, plusL);
     SGAudioQualitySetRedesignedBackdrop(host, SGRBackdropLightnessBehind(badge));
 }
@@ -1758,14 +1828,14 @@ static void durationLaidOut(UIViewController *unit) {
     UILabel *taken = monospaced(host, @"now-playing-time-take-label-internal", &kTakeKey);
     monospaced(host, @"now-playing-time-remaning-label-internal", &kRemainingKey);
     keepScrubLook(host);
-    // The times lowered, by a scrub's step more while one goes on here.
-    UISlider *scrubbed = sg_scrubSlider;
-    CGAffineTransform drop = timesDrop(scrubbed && [scrubbed isDescendantOfView:host]);
+    // The times (and a podcast chapter title between them) lowered, by a scrub's step more while one goes on here.
+    placeBadge(host);
+    CGAffineTransform drop = timesDrop(host);
     for (UIView *time in @[SGRFindByIdentifier(host, @"now-playing-time-take-label", &kTakeTimeKey) ?: NSNull.null,
-                           SGRFindByIdentifier(host, @"now-playing-time-remaning-label", &kRemainingTimeKey) ?: NSNull.null]) {
+                           SGRFindByIdentifier(host, @"now-playing-time-remaning-label", &kRemainingTimeKey) ?: NSNull.null,
+                           SGRFindByIdentifier(host, @"now-playing-segment-title-label", &kSegmentTitleKey) ?: NSNull.null]) {
         if ([time isKindOfClass:UIView.class] && !CGAffineTransformEqualToTransform(time.transform, drop)) time.transform = drop;
     }
-    placeBadge(host);
     // Whether Spotify's font has digits of one width shows in the descriptor's feature settings.
     if (!taken) return;
     static dispatch_once_t once;
@@ -1780,15 +1850,24 @@ static void durationLaidOut(UIViewController *unit) {
 %end
 
 // On a change of text size the unit is laid out before its times take their new size, and is not laid out again
-// (9.2.0 simulator, 2026-11-18): the elapsed time's own layout places the badge on its baseline again.
+// (9.2.0 simulator, 2026-11-18): the elapsed time's own layout places the badge on its baseline again. A podcast
+// chapter title mounted or laid out after the unit keeps the same drop as the times beside it.
 %hook SPTEncoreLabel
 - (void)layoutSubviews {
     %orig;
     UIView *time = (UIView *)self;
-    if (![time.accessibilityIdentifier isEqualToString:@"now-playing-time-take-label"] || deferLayout(time)) return;
+    NSString *identifier = time.accessibilityIdentifier;
+    BOOL elapsed = [identifier isEqualToString:@"now-playing-time-take-label"];
+    BOOL segment = !elapsed && [identifier isEqualToString:@"now-playing-segment-title-label"];
+    if ((!elapsed && !segment) || deferLayout(time)) return;
     for (UIView *view = time.superview; view; view = view.superview) {
         if (!objc_getAssociatedObject(view, &kDurationHostKey)) continue;
-        placeBadge(view);
+        if (elapsed) {
+            placeBadge(view);
+        } else {
+            CGAffineTransform drop = timesDrop(view);
+            if (!CGAffineTransformEqualToTransform(time.transform, drop)) time.transform = drop;
+        }
         return;
     }
 }

@@ -83,6 +83,11 @@ int main(void) { @autoreleasepool {
     field.artworkMoving = YES;
     visibilityChanged();
     HARNESS_CHECK(lastInkSource == field && lastInkMoving);
+    SGRPlayerInkHidden(YES);
+    visibilityChanged();
+    HARNESS_CHECK(lastInkSource == nil && !lastInkMoving && !field.offscreen);
+    SGRPlayerInkHidden(NO);
+    HARNESS_CHECK(lastInkSource == field && lastInkMoving);
     scene.activationState = UISceneActivationStateBackground;
     visibilityChanged();
     HARNESS_CHECK(lastInkSource == nil && !lastInkMoving);

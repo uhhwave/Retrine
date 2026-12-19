@@ -46,15 +46,12 @@ static CAShapeLayer *curveLayer(NSString *name, UIColor *color, CGFloat width) {
     if (!(self = [super initWithFrame:CGRectZero])) return nil;
     _read = [read copy];
     _card = [UIView new];
-    _card.backgroundColor = SGCardBackground();
     _card.layer.cornerRadius = kCardCorner;
     _card.layer.cornerCurve = kCACornerCurveContinuous;
     [self addSubview:_card];
     _title = [UILabel new];
-    _title.textColor = UIColor.whiteColor;
     _title.numberOfLines = 0;
     _subtitle = [UILabel new];
-    _subtitle.textColor = SGGrey();
     _subtitle.numberOfLines = 0;
     _plot = [UIView new];
     _grid = curveLayer(@"grid", [UIColor colorWithWhite:1 alpha:0.1], 1);
@@ -66,8 +63,21 @@ static CAShapeLayer *curveLayer(NSString *name, UIColor *color, CGFloat width) {
     for (UIView *view in @[_title, _subtitle, _plot]) [_card addSubview:view];
     self.isAccessibilityElement = YES;
     self.accessibilityTraits = UIAccessibilityTraitStaticText;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(colorsChanged:) name:SGPageThemeDidChange object:nil];
+    [self colorsChanged:nil];
     [self reload];
     return self;
+}
+
+- (void)colorsChanged:(NSNotification *)note {
+    _card.backgroundColor = SGCardBackground();
+    _title.textColor = SGPagePrimary();
+    _subtitle.textColor = SGGrey();
+    _grid.strokeColor = [SGPagePrimary() colorWithAlphaComponent:0.1].CGColor;
+    _bars.strokeColor = [SGPagePrimary() colorWithAlphaComponent:0.22].CGColor;
+    _divider.strokeColor = SGGrey().CGColor;
+    _outgoing.strokeColor = [SGPagePrimary() colorWithAlphaComponent:0.9].CGColor;
+    _incoming.strokeColor = SGAccentMark().CGColor;
 }
 
 #pragma mark - what it says

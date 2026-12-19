@@ -22,7 +22,7 @@
 #import "Redesigned/Kit/SGRAccent.h"
 #import "Redesigned/Kit/SGRGlass.h"
 #import "Redesigned/Pages/Pages.h"
-#import "Redesigned/ContextMenu/MenuLayout.h"
+#import "Shared/ContextMenu/MenuLayout.h"
 #import "Shared/Fonts/Fonts.h"
 
 @protocol SPTPageController <NSObject>
@@ -135,7 +135,7 @@ static NSInteger hex(NSString *text) {
     UITableView *table = page.tableView;
     HARNESS_CHECK(table.editing);
     HARNESS_CHECK(page.overrideUserInterfaceStyle == UIUserInterfaceStyleDark);
-    HARNESS_CHECK(table.numberOfSections == 2);
+    HARNESS_CHECK(table.numberOfSections == 3);
     NSIndexPath *mainFirst = [NSIndexPath indexPathForRow:0 inSection:0], *moreFirst = [NSIndexPath indexPathForRow:0 inSection:1];
     [table.delegate tableView:table didSelectRowAtIndexPath:mainFirst];
     [table.delegate tableView:table didSelectRowAtIndexPath:mainFirst];
@@ -148,6 +148,8 @@ static NSInteger hex(NSString *text) {
     UITableViewCell *cell = [table.dataSource tableView:table cellForRowAtIndexPath:moreFirst];
     HARNESS_CHECK([((UIListContentConfiguration *)cell.contentConfiguration).text isEqual:@"Hide song"]);
     [table.delegate tableView:table didSelectRowAtIndexPath:moreFirst];
+    HARNESS_CHECK([editor.value() isEqual:@"1 hidden"]);
+    [table.delegate tableView:table didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:2]];
     HARNESS_CHECK([editor.value() isEqual:@"1 in More"]);
     UIBarButtonItem *reset = page.navigationItem.rightBarButtonItem;
     [UIApplication.sharedApplication sendAction:reset.action to:reset.target from:reset forEvent:nil];
@@ -195,6 +197,14 @@ static NSInteger hex(NSString *text) {
     self.nav = [[UINavigationController alloc] initWithRootViewController:[self appearancePage]];
     self.window.rootViewController = self.nav;
     [self.window makeKeyAndVisible];
+    if ([args containsObject:@"add-songs"] || [args containsObject:@"header-back"]) {
+        extern void HarnessAddSongs(UIView *, BOOL);
+        HarnessAddSongs(self.nav.view, NO);
+        if ([args containsObject:@"add-songs"]) {
+            puts("PASS Add songs row reuse and glass");
+            exit(0);
+        }
+    }
     if ([args containsObject:@"header-back"]) {
         extern void HarnessCheckBackButton(UIView *);
         HarnessCheckBackButton(self.nav.view);

@@ -16,9 +16,9 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from pixie_target import V9190, V9200, V9202, V9206
+from pixie_target import V9190, V9200, V9202, V9204, V9206
 from generate_target import generate_headers, validate_headers
-from build_retrine_9190 import prepare_foundation, verify_caves, reject_native_overlay
+from build_retrine_9190 import prepare_foundation, verify_caves, reject_native_overlay, offline_backup
 from patch_native_restrictions import layout
 from patch_lyrics_offline_cache import patch as patch_offline_lyrics
 import patch_export
@@ -32,17 +32,25 @@ ENTRIES = {
               0x1061407a4, 0x10774139c, 0x10503253c, 0x10774142c, 0x1059344f4),
     "9.2.2": (0x1092c36e8, 0x109ee7bcc, 0x10936b554, 0x10936b8a8,
               0x1098d054c, 0x10993139c, 0x109361888, 0x10993142c, 0x109362d60),
+    # Upstream vitrine f4cb858 tools/discover_target.py on the clean IPAs.
+    "9.2.4": (0x103764128, 0x109406844, 0x102e35c7c, 0x100492484,
+              0x10643c2c8, 0x105fbd35c, 0x1053ad598, 0x105fbd3ec, 0x1064eca88),
     "9.2.6": (0x10732ab3c, 0x10211fb8c, 0x107fe823c, 0x107601458,
               0x104b38340, 0x1003841c4, 0x109fc2d90, 0x100384254, 0x106053588),
 }
 # Eevee tools/port/caves_9.2.2.json: tail-padding caves, in ENTRIES order.
-CAVES_922 = (0x10d11ace0, 0x10d11ae80, 0x10d11b020, 0x10d11b1c0,
-             0x10d11b360, 0x10d11b500, 0x10d11b6a0, 0x10d11b830, 0x10d11b9c0)
-# 9.2.6 caves from targets/spotify-9.2.6.json (port_target.py plan_caves):
-# header padding, except MediaContext in the tail.
-CAVES_926 = (0x1000042b0, 0x1000044b0, 0x1000046b0, 0x1000048b0,
-             0x100004ab0, 0x100004cb0, 0x10d5d6ae0, 0x100004eb0, 0x1000050b0)
-DLSYM = {"9.1.90": 0x109b65b68, "9.2.0": 0x10a7bc268, "9.2.2": 0x10a868de0, "9.2.6": 0x10abe6eb4}
+# 9.2.4 and 9.2.6 use header padding where a site is within branch range of it, else the text tail.
+CAVES = {
+    "9.2.2": (0x10d11ace0, 0x10d11ae80, 0x10d11b020, 0x10d11b1c0,
+              0x10d11b360, 0x10d11b500, 0x10d11b6a0, 0x10d11b830, 0x10d11b9c0),
+    "9.2.4": (0x1000202e0, 0x10d47a9a0, 0x100020480, 0x100020620,
+              0x1000207c0, 0x100020960, 0x100020b00, 0x100020ca0, 0x100020e40),
+    "9.2.6": (0x1000202b0, 0x100020450, 0x1000205f0, 0x100020790,
+              0x100020930, 0x100020ad0, 0x10d5d6ae0, 0x100020c70, 0x100020e10),
+}
+DLSYM = {"9.1.90": 0x109b65b68, "9.2.0": 0x10a7bc268, "9.2.2": 0x10a868de0,
+         "9.2.4": 0x10aab7640, "9.2.6": 0x10abe6eb4}
+PROFILES = (V9190, V9200, V9202, V9204, V9206)
 
 
 def branch_target(word, pc):
@@ -56,7 +64,7 @@ def branch_target(word, pc):
 
 class Foundation(unittest.TestCase):
     def test_every_export_image(self):
-        for profile in (V9190, V9200, V9202, V9206):
+        for profile in PROFILES:
             with self.subTest(version=profile.version), ZipFile(ROOT.parent / f"ipa/Spotify-{profile.version}.ipa") as z:
                 raw = z.read("Payload/Spotify.app/Spotify")
                 imported, imports = patch_imports.patch(raw)
@@ -84,8 +92,7 @@ class Foundation(unittest.TestCase):
                 occupied = []
                 for index, entry in enumerate(ENTRIES[profile.version]):
                     kind = index if index < 8 else 10
-                    cave = (CAVES_922[index] if profile.version == "9.2.2" else
-                            CAVES_926[index] if profile.version == "9.2.6" else
+                    cave = (CAVES[profile.version][index] if profile.version in CAVES else
                             0x10d11f000 if profile.version == "9.2.0" and index == 1 else 0x10001e000 + kind*512)
                     displaced_length = 16 if index < 6 else 4
                     code_length = 407 if index < 6 else 395
@@ -139,7 +146,7 @@ class Foundation(unittest.TestCase):
                         self.assertTrue(all("SpotifyAudioProbe" in line for line in lines))
 
     def test_export_rejections_preserve_input(self):
-        for profile in (V9190, V9200, V9202, V9206):
+        for profile in PROFILES:
             with ZipFile(ROOT.parent / f"ipa/Spotify-{profile.version}.ipa") as z:
                 raw = z.read("Payload/Spotify.app/Spotify")
             imported = patch_imports.patch(raw)[0]
@@ -180,11 +187,12 @@ class Foundation(unittest.TestCase):
     def test_concurrent_headers_and_compiled_manager_shift(self):
         with tempfile.TemporaryDirectory(prefix="pixie-targets-") as temp:
             root = Path(temp)
-            with ThreadPoolExecutor(max_workers=4) as pool:
-                jobs = [pool.submit(generate_headers, root/p.version, p) for p in (V9190, V9200, V9202, V9206)]
+            with ThreadPoolExecutor(max_workers=len(PROFILES)) as pool:
+                jobs = [pool.submit(generate_headers, root/p.version, p) for p in PROFILES]
                 for job in jobs:
                     job.result()
-            for profile, expected in ((V9190, "0 688 111"), (V9200, "8 696 222"), (V9202, "136 824 333"), (V9206, "152 840 444")):
+            for profile, expected in ((V9190, "0 688 111"), (V9200, "8 696 222"), (V9202, "136 824 333"),
+                                      (V9204, "144 832 444"), (V9206, "152 840 555")):
                 folder = root/profile.version
                 validate_headers(folder, profile)
                 source = root/"read.c"
@@ -194,8 +202,9 @@ class Foundation(unittest.TestCase):
 #include <Generated/TargetProfile.h>
 int main(void) {
     unsigned char manager[900]={0};
-    int first=111,second=222,third=333,fourth=444,value=0;
-    memcpy(manager+688,&first,4);memcpy(manager+696,&second,4);memcpy(manager+824,&third,4);memcpy(manager+840,&fourth,4);
+    int first=111,second=222,third=333,fourth=444,fifth=555,value=0;
+    memcpy(manager+688,&first,4);memcpy(manager+696,&second,4);memcpy(manager+824,&third,4);
+    memcpy(manager+832,&fourth,4);memcpy(manager+840,&fifth,4);
     memcpy(&value,manager+SAPProfileQuotaBlockOffset,4);
     printf("%d %d %d",SAP_TARGET_MANAGER_FIELD_SHIFT,SAPProfileQuotaBlockOffset,value);
     return 0;
@@ -212,7 +221,7 @@ int main(void) {
                     (folder/name).write_bytes(original)
 
     def test_offline_lyrics_patch(self):
-        for profile in (V9190, V9200, V9202):
+        for profile in PROFILES:
             with self.subTest(version=profile.version), ZipFile(ROOT.parent / f"ipa/Spotify-{profile.version}.ipa") as z:
                 raw = z.read("Payload/Spotify.app/Spotify")
                 base, _ = prepare_foundation(raw, profile)
@@ -224,6 +233,34 @@ int main(void) {
                     patch_offline_lyrics(patched, profile.version)
                 with self.assertRaisesRegex(ValueError, "partial overlay"):
                     reject_native_overlay(patched, layout(patched)[2])
+
+    def test_offline_backup_defaults(self):
+        # The primary target takes both patches; 9.2.0 has no automatic Offline access default, so neither is applied.
+        expected = {V9200.version: False, V9206.version: True}
+        for profile in (V9200, V9206):
+            with self.subTest(version=profile.version), ZipFile(ROOT.parent / f"ipa/Spotify-{profile.version}.ipa") as z:
+                base = z.read("Payload/Spotify.app/Spotify")
+                patched, report = offline_backup(base)
+                self.assertEqual(report["applied"], expected[profile.version], report)
+                if not report["applied"]:
+                    self.assertIs(patched, base)
+                    continue
+                sites = report["access_default"]["sites"] + report["backup_default"]["sites"]
+                self.assertEqual((len(report["access_default"]["sites"]), len(report["backup_default"]["sites"])), (3, 2))
+                for site in sites:
+                    at = site["file_offset"]
+                    self.assertEqual(base[at:at + 4].hex(), site["old_bytes"])
+                    self.assertEqual(patched[at:at + 4].hex(), site["new_bytes"])
+                for kind in ("access_default", "backup_default", "both"):
+                    with self.subTest(existing=kind):
+                        existing = bytearray(base)
+                        for site in sites if kind == "both" else report[kind]["sites"]:
+                            at = site["file_offset"]
+                            existing[at:at + 4] = patched[at:at + 4]
+                        with self.assertRaisesRegex(ValueError, "partial overlay"):
+                            reject_native_overlay(existing, layout(existing)[2])
+                with self.assertRaisesRegex(ValueError, "partial overlay"):
+                    offline_backup(patched)
 
 
 if __name__ == "__main__":

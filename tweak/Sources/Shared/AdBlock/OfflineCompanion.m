@@ -8,7 +8,7 @@
 
 typedef NSData *(*SGOfflineTransform)(NSData *);
 typedef NSData *(*SGOfflineStatusTransform)(NSData *, SAPOfflineAttributesStatus *);
-typedef struct { bool (*admitted)(void); SGOfflineTransform legacy; SGOfflineStatusTransform status; } SGOfflineAPI;
+typedef struct { bool (*admitted)(void); SGOfflineTransform legacy; SGOfflineStatusTransform status; BOOL (*backup)(void); } SGOfflineAPI;
 
 // Starts at 1 while inspectedGeneration starts at 0 so the first query scans already-loaded images.
 static _Atomic uint64_t imageGeneration = 1;
@@ -63,15 +63,17 @@ static SGOfflineAPI offlineAPI(void) {
         void *admitted = dlsym(handle, "SAPRuntimeProfileAdmitted");
         void *legacy = dlsym(handle, "SAPRewriteOfflineAccountAttributes");
         void *status = dlsym(handle, "SAPRewriteOfflineAccountAttributesWithStatus");
+        void *backup = dlsym(handle, "SAPOfflineBackupPatched");
         Dl_info info;
         if (admitted && (!dladdr(admitted, &info) || info.dli_fbase != image)) admitted = NULL;
         if (legacy && (!dladdr(legacy, &info) || info.dli_fbase != image)) legacy = NULL;
         if (status && (!dladdr(status, &info) || info.dli_fbase != image)) status = NULL;
+        if (backup && (!dladdr(backup, &info) || info.dli_fbase != image)) backup = NULL;
         // Pin only a verified provider before publishing; cached function pointers must survive caller dlclose.
         if (admitted && (legacy || status)) {
             void *pinned = dlopen(path, RTLD_LAZY | RTLD_NOLOAD | RTLD_NODELETE);
             if (pinned) dlclose(handle);
-            found = (SGOfflineAPI){admitted, legacy, status};
+            found = (SGOfflineAPI){admitted, legacy, status, backup};
             break;
         }
         dlclose(handle);
@@ -90,6 +92,11 @@ static SGOfflineAPI offlineAPI(void) {
 BOOL SGOfflineCompanionLoaded(void) {
     SGOfflineAPI api = offlineAPI();
     return api.admitted && api.admitted();
+}
+
+BOOL SGOfflineBackupPatched(void) {
+    SGOfflineAPI api = offlineAPI();
+    return api.admitted && api.backup && api.admitted() && api.backup();
 }
 
 NSData *SGPatchOfflineAccountAttributes(NSData *body, BOOL *recognized) {

@@ -25,7 +25,9 @@ static void get(SGLyricsRequestContext *context, NSString *path, NSDictionary<NS
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:kTimeout];
     SGLyricsMarkRequest(request);
     [request setValue:@"https://music.163.com" forHTTPHeaderField:@"Referer"];
+    NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
     NSURLSessionDataTask *task = SGBoundedRequestTask(request, 0, ^(NSData *data, NSURLResponse *response, NSError *error) {
+        [context noteResponse:response error:error URL:url elapsed:NSProcessInfo.processInfo.systemUptime - start];
         if (context.cancelled) return;
         SGLyricsNoteReply(response, error);
         NSInteger status = [(NSHTTPURLResponse *)response statusCode];
@@ -97,12 +99,13 @@ static void tryLyrics(SGLyricsRequestContext *context, NSArray<NSDictionary *> *
         done(fallback);
         return;
     }
-    get(context, @"song/lyric/v1", @{@"id": songs[index][@"id"], @"lv": @"1", @"yv": @"1", @"tv": @"-1"}, ^(NSDictionary *root, NSURLResponse *response, NSError *error) {
-        if ([(NSHTTPURLResponse *)response statusCode] == 429) {
-            SGLyricsRequestContext *attempt = fallback ? [SGLyricsRequestContext new] : context;
-            attempt.bulk = context.bulk;
-            [attempt noteResponse:response error:error];
+    SGLyricsRequestContext *attempt = [SGLyricsRequestContext childOf:context];
+    [context onCancel:^{ [attempt cancelRequests]; }];
+    get(attempt, @"song/lyric/v1", @{@"id": songs[index][@"id"], @"lv": @"1", @"yv": @"1", @"tv": @"-1"}, ^(NSDictionary *root, NSURLResponse *response, NSError *error) {
+        [attempt finishRequests];
+        if (attempt.rateLimitUntil) {
             context.rateLimitUntil = attempt.rateLimitUntil;
+            if (!fallback) [context noteFailure:YES];
             done(fallback);
             return;
         }
@@ -118,8 +121,7 @@ static void tryLyrics(SGLyricsRequestContext *context, NSArray<NSDictionary *> *
             SGLyricsResult *lrc = fallback ?: SGLyricsLRCResult(SGLyricsField(root[@"lrc"], @"lyric"));
             tryLyrics(context, songs, index + 1, lrc.synced ? lrc : nil, ^(SGLyricsResult *result) {
                 if (!result) {
-                    [context noteResponse:response error:error];
-                    [context noteFailure:!root || (yrc && yrc != NSNull.null && ![yrc isEqual:@""])];
+                    [context noteFailure:attempt.failed || !root || (yrc && yrc != NSNull.null && ![yrc isEqual:@""])];
                 }
                 done(result);
             });
@@ -138,31 +140,16 @@ static BOOL creditedArtist(id artist, NSString *lead, NSMutableArray *names) {
     return NO;
 }
 
-static NSSet *translatedTitleVersion(NSString *title, NSString **suffixKey) {
-    for (NSArray *pair in @[@[@"（", @"("], @[@"）", @")"], @[@"【", @"["], @[@"】", @"]"]])
-        title = [title stringByReplacingOccurrencesOfString:pair[0] withString:pair[1]];
-    title = [title stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    NSString *base = SGLyricsBareTitle(title);
-    // Removing the base first keeps "Live" in "(Live)" even if the song is called "Live Forever".
-    NSString *suffix = [title hasPrefix:base] ? [title substringFromIndex:base.length] : nil;
-    if (suffixKey) *suffixKey = SGLyricsChineseTitleKeyWithoutGuest(suffix);
-    return SGLyricsTitleVersion(suffix ?: title);
-}
-
-static BOOL matchesTitle(NSDictionary *song, NSString *key, NSSet *version) {
-    NSString *name = song[@"name"];
-    if ([SGLyricsChineseTitleKeyWithoutGuest(name) isEqualToString:key]) return YES;
-    if (![name isKindOfClass:NSString.class]) return NO;
-    NSString *suffix;
-    NSSet *canonicalVersion = translatedTitleVersion(name, &suffix);
-    if (canonicalVersion.count && ![canonicalVersion isEqualToSet:version]) return NO;
+static BOOL matchesTitle(NSDictionary *song, NSString *wanted, NSSet *version) {
+    NSString *name = SGLyricsHansTitle(song[@"name"]);
+    if (!name.length || ![SGLyricsTitleVersion(name) isEqualToSet:version]) return NO;
+    if (SGLyricsSameTitle(name, wanted)) return YES;
     for (NSString *field in @[@"tns", @"transNames"]) {
         id translations = song[field];
         if (![translations isKindOfClass:NSArray.class]) continue;
         for (id translated in translations) {
-            NSString *alias = SGLyricsChineseTitleKeyWithoutGuest(translated);
-            if ([alias isEqualToString:key] || (canonicalVersion.count && alias.length &&
-                [[alias stringByAppendingString:suffix] isEqualToString:key])) return YES;
+            NSString *alias = SGLyricsHansTitle(translated);
+            if (SGLyricsSameTitle(alias, wanted) || (version.count && SGLyricsSameTitle(alias, SGLyricsBareTitle(wanted)))) return YES;
         }
     }
     return NO;
@@ -170,16 +157,15 @@ static BOOL matchesTitle(NSDictionary *song, NSString *key, NSSet *version) {
 
 SGLyricsAsk SGNetEaseAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *result)) {
     if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(), ^{ SGNetEaseAsk(query, done); }); return; }
-    NSString *lead = [query.artist componentsSeparatedByString:@" feat"].firstObject.lowercaseString;
+    NSString *lead = SGLyricsLeadArtist(query.artist).lowercaseString;
     NSString *title = query.title;
     NSInteger seconds = query.seconds;
-    NSString *titleKey = SGLyricsChineseTitleKeyWithoutGuest(title);
-    if (!titleKey.length || !lead.length || seconds <= 0) {
+    NSString *wanted = SGLyricsHansTitle(title);
+    if (!SGLyricsChineseTitleKeyWithoutGuest(title).length || !lead.length || seconds <= 0) {
         done(nil);
         return;
     }
     get(query.requestContext, @"cloudsearch/pc", @{@"s": [NSString stringWithFormat:@"%@ %@", title, lead], @"type": @"1", @"limit": @"10"}, ^(NSDictionary *root, NSURLResponse *response, NSError *error) {
-        [query.requestContext noteResponse:response error:error];
         [query.requestContext noteFailure:!root];
         id result = [root[@"result"] isKindOfClass:NSDictionary.class] ? root[@"result"] : nil;
         id songs = result[@"songs"];
@@ -189,10 +175,10 @@ SGLyricsAsk SGNetEaseAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *
             || (!songs && [result[@"songCount"] isEqual:@0])))
             query.requestContext.emptyNameSearch = SGNetEaseAsk;
         NSMutableArray<NSDictionary *> *fitting = [NSMutableArray array];
-        NSSet *version = translatedTitleVersion(title, NULL);
+        NSSet *version = SGLyricsTitleVersion(wanted);
         for (NSDictionary *song in [songs isKindOfClass:NSArray.class] ? songs : @[]) {
             if (![song isKindOfClass:NSDictionary.class]) continue;
-            if (!matchesTitle(song, titleKey, version)) continue;
+            if (!matchesTitle(song, wanted, version)) continue;
             NSString *identifier = SGLyricsDecimalID(song[@"id"]);
             double duration;
             if (!identifier || !SGLyricsNumber(song[@"dt"] ?: song[@"duration"], &duration)) continue;

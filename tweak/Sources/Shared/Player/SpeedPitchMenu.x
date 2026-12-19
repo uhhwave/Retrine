@@ -10,7 +10,7 @@
 // follow.
 //
 // Only the menu the player's more button opens gets it: the button (id=Context menu,
-// trees/lyrics.txt:183, an Encore Tertiary button in NowPlaying_ModesImpl.HeaderElementsUnit) is watched
+// in HeaderElementsUnit or Reinvented Free's navigation bar unit) is watched
 // from here under either look, and the first menu that comes up within a few seconds of its tap is the
 // player's. The presenter is not a test: every sheet the player puts up comes from its
 // NowPlayingOverlayContainer, the ⋯ card's own pages too (its Sleep timer is a context menu sheet of its own,
@@ -38,6 +38,7 @@
 #import "SpeedPitchSongs.h"
 #import "Core/SGLocalize.h"
 #import "Shared/LyricsPiP/LyricsPiP.h"
+#import "Shared/CustomVideo/CustomVideo.h"
 
 // A menu this soon after the more button's tap is the player's.
 static const NSTimeInterval kMenuAfterTap = 3;
@@ -125,6 +126,7 @@ static char kBlockKey, kDecidedKey, kWatchedKey, kShownAtKey, kRowsInKey;
 @property (nonatomic, weak) UITableView *table;
 @property (nonatomic) BOOL inFooter;
 @property (nonatomic, weak) SGSpeedPitchContainer *container;
+- (void)addVideoMenu:(UIViewController *)sheet;
 - (void)placeInTable;
 // The sliders alone, always open, for the redesign's panel under the ⋯ (SGPlayerShowSpeedPitchPanel).
 @property (nonatomic) BOOL panelOnly;
@@ -132,7 +134,7 @@ static char kBlockKey, kDecidedKey, kWatchedKey, kShownAtKey, kRowsInKey;
 
 @implementation SGSpeedPitchView {
     UIControl *_row;
-    UIButton *_pipRow;
+    UIButton *_pipRow, *_videoRow;
     UIImageView *_icon, *_chevron;
     UILabel *_title, *_summary;
     UIView *_panel;
@@ -328,6 +330,27 @@ static void placeTick(UISlider *slider) {
          + (SGPlayerMenuOffersAnimatedArtwork() ? kRowHeight : 0);
 }
 
+- (void)addVideoMenu:(UIViewController *)sheet {
+    UIMenu *menu = [SGCustomVideos() menuFrom:self sheet:sheet];
+    if (!menu) return;
+    _videoRow = [UIButton buttonWithConfiguration:_pipRow.configuration primaryAction:nil];
+    _videoRow.titleLabel.font = _pipRow.titleLabel.font;
+    _videoRow.titleLabel.numberOfLines = 2;
+    _videoRow.contentHorizontalAlignment = _pipRow.contentHorizontalAlignment;
+    [_videoRow setTitleColor:primary() forState:UIControlStateNormal];
+    [_videoRow setTitle:menu.title forState:UIControlStateNormal];
+    [_videoRow setImage:paintedSymbol(@"film", 20, UIImageSymbolWeightRegular, secondary()) forState:UIControlStateNormal];
+    __weak UIView *anchor = self;
+    __weak UIViewController *host = sheet;
+    _videoRow.menu = [menu menuByReplacingChildren:@[
+        [UIDeferredMenuElement elementWithUncachedProvider:^(void (^completion)(NSArray<UIMenuElement *> *)) {
+            completion([SGCustomVideos() menuFrom:anchor sheet:host].children ?: @[]);
+        }]
+    ]];
+    _videoRow.showsMenuAsPrimaryAction = YES;
+    [self addSubview:_videoRow];
+}
+
 // Set after init, which drew the values for the sheet's closed block: drawn again open.
 - (void)setPanelOnly:(BOOL)panelOnly {
     _panelOnly = panelOnly;
@@ -379,6 +402,7 @@ static void placeTick(UISlider *slider) {
     _animatedName.frame = CGRectMake(titleX, 0, MAX(0, CGRectGetMinX(_animated.frame) - kGrid - titleX), kRowHeight);
     _pipRow.frame = CGRectMake(0, (sg_open ? CGRectGetMaxY(_panel.frame) : kRowHeight)
         + (_animatedRow ? kRowHeight : 0), width, kRowHeight);
+    _videoRow.frame = CGRectMake(0, CGRectGetMaxY(_pipRow.frame), width, kRowHeight);
 }
 
 #pragma mark state
@@ -534,7 +558,7 @@ static NSString *pitchText(float pitch) {
         self.container = container;
     }
     CGFloat width = table.bounds.size.width;
-    self.frame = CGRectMake(0, container ? self.frame.origin.y : 0, width, [SGSpeedPitchView heightOpen:sg_open]);
+    self.frame = CGRectMake(0, container ? self.frame.origin.y : 0, width, [SGSpeedPitchView heightOpen:sg_open] + (_videoRow ? kRowHeight : 0));
     UIView *host = container ?: self;
     if (container) {
         CGRect frame = container.frame;
@@ -704,34 +728,18 @@ void SGPlayerShowSpeedPitchPanel(UIView *from) {
 @end
 
 @implementation SGMoreTapWatcher
-- (void)tapped {
-    sg_moreTappedAt = CACurrentMediaTime();
-}
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
-    return YES;
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
+    // Observe the hit before Spotify handles it, without joining the button's gesture or
+    // depending on Encore sending UIControlEventTouchDown.
+    for (UIView *view = touch.view; view && view != recognizer.view; view = view.superview) {
+        if ([view.accessibilityIdentifier isEqualToString:@"Context menu"]) {
+            SGPlayerMenuMarkPlayers();
+            break;
+        }
+    }
+    return NO;
 }
 @end
-
-static void watchMoreButton(UIView *button) {
-    if (!button || objc_getAssociatedObject(button, &kWatchedKey)) return;
-    static SGMoreTapWatcher *watcher;
-    if (!watcher) watcher = [SGMoreTapWatcher new];
-    objc_setAssociatedObject(button, &kWatchedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    // A control (Spotify's ⋯ is an Encore button, a UIControl) is watched through its own events alone, from
-    // the touch down on: a recognizer on it, even one that cancels and delays nothing, took part in its touches
-    // (a ripple on the ⋯ on the phone).
-    if ([button isKindOfClass:UIControl.class]) {
-        // Touch down alone: a touch up after the ⋯ card has used the tap up would count a second time, for the
-        // next sheet (the card's Sleep timer took the block that way on the phone).
-        [(UIControl *)button addTarget:watcher action:@selector(tapped) forControlEvents:UIControlEventTouchDown];
-        return;
-    }
-    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:watcher action:@selector(tapped)];
-    tap.cancelsTouchesInView = NO;
-    tap.delaysTouchesEnded = NO;
-    tap.delegate = watcher;
-    [button addGestureRecognizer:tap];
-}
 
 #pragma mark - the menu
 
@@ -847,6 +855,7 @@ static void install(UIViewController *menu) {
         }
         BOOL headerFree = !table.tableHeaderView || table.tableHeaderView.bounds.size.height < 1;
         block = [[SGSpeedPitchView alloc] initWithFrame:CGRectMake(0, 0, width, [SGSpeedPitchView heightOpen:sg_open])];
+        [block addVideoMenu:menu];
         block.table = table;
         block.inFooter = !headerFree;
         objc_setAssociatedObject(menu, &kBlockKey, block, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -859,19 +868,27 @@ static void install(UIViewController *menu) {
     [block placeInTable];
 }
 
-// The player's header row: its more button found by its identifier and watched, under either look.
+static void watchPlayerHeader(UIViewController *unit) {
+    UIView *row = unit.viewIfLoaded;
+    if (!row || objc_getAssociatedObject(row, &kWatchedKey)) return;
+    SGMoreTapWatcher *watcher = [SGMoreTapWatcher new];
+    objc_setAssociatedObject(row, &kWatchedKey, watcher, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UITapGestureRecognizer *tap = [UITapGestureRecognizer new];
+    tap.delegate = watcher;
+    [row addGestureRecognizer:tap];
+}
+
 %hook _TtC20NowPlaying_ModesImpl18HeaderElementsUnit
 - (void)viewDidLayoutSubviews {
     %orig;
-    UIView *row = ((UIViewController *)self).viewIfLoaded;
-    static __weak UIView *watched;
-    if (watched && [watched isDescendantOfView:row]) return;
-    __block UIView *more = nil;
-    SGForEachView(row, ^(UIView *view) {
-        if (!more && [view.accessibilityIdentifier isEqualToString:@"Context menu"]) more = view;
-    });
-    watchMoreButton(more);
-    if (more) watched = more;
+    watchPlayerHeader((UIViewController *)self);
+}
+%end
+
+%hook _TtC32ReinventFree_ReinventFreeNpvImpl43ReinventFreeNavigationBarUnitViewController
+- (void)viewDidLayoutSubviews {
+    %orig;
+    watchPlayerHeader((UIViewController *)self);
 }
 %end
 
@@ -892,5 +909,7 @@ static void install(UIViewController *menu) {
 %ctor {
     %init;
     dispatch_async(dispatch_get_main_queue(), ^{ SGSpeedPitchSongsStart(); });
-    SGRequireClasses(@[@"_TtC24ContextMenu_InternalImpl25ContextMenuViewController", @"_TtC20NowPlaying_ModesImpl18HeaderElementsUnit"]);
+    SGRequireClasses(@[@"_TtC24ContextMenu_InternalImpl25ContextMenuViewController",
+                       @"_TtC20NowPlaying_ModesImpl18HeaderElementsUnit",
+                       @"_TtC32ReinventFree_ReinventFreeNpvImpl43ReinventFreeNavigationBarUnitViewController"]);
 }

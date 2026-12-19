@@ -116,6 +116,19 @@ static CGRect inkBounds(CGContextRef ctx) {
     return x1 ? CGRectMake((CGFloat)x0/w, (CGFloat)y0/h, (CGFloat)(x1-x0)/w, (CGFloat)(y1-y0)/h) : CGRectZero;
 }
 
+CGRect SGArtistLogoMeasureInk(UIImage *image) {
+    if (!image.CGImage) return CGRectZero;
+    size_t w = CGImageGetWidth(image.CGImage), h = CGImageGetHeight(image.CGImage);
+    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, w * 4, rgb, kCGBitmapByteOrder32Big | (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(rgb);
+    if (!ctx) return CGRectZero;
+    CGContextDrawImage(ctx, CGRectMake(0,0,w,h), image.CGImage);
+    CGRect ink = inkBounds(ctx);
+    CGContextRelease(ctx);
+    return ink;
+}
+
 static NSData *normalize(NSURL *file, NSProgress *progress, CGRect *trim, NSError **error) {
     CGSize size;
     struct stat st;

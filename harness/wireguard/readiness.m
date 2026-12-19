@@ -7,15 +7,113 @@
 #import <Security/Security.h>
 static BOOL keychainUnlocked;
 static NSData *savedItem;
+static NSMutableDictionary<NSString *, NSData *> *importFixtureStore;
+static BOOL useMockKeychain;
+static OSStatus mockWriteStatus = errSecSuccess;
+static OSStatus mockReadStatus = errSecSuccess;
+static BOOL mockCorruptNextReadAfterWrite;
+static BOOL mockReadCorruptAfterWrite;
+static OSStatus mockReadStatusAfterWrite = errSecSuccess;
+static BOOL mockFailNextReadAfterWrite;
+static OSStatus mockWriteStatusAfterFirstWrite = errSecSuccess;
+static NSString *mockFaultAccount;
+static dispatch_semaphore_t mockMidImportEntered, mockMidImportContinue;
+static unsigned mockDeletes;
+static NSMutableDictionary<NSString *, NSData *> *mockStore;
 static OSStatus fixtureUpdate(CFDictionaryRef query, CFDictionaryRef attributes) {
-    if (!getenv("SGWG_TEST_SAVE_PASSWORD") && !getenv("SGWG_TEST_IMPORT_PROFILE")) return errSecParam;
+    if (useMockKeychain) {
+        if (mockWriteStatus != errSecSuccess) return mockWriteStatus;
+        NSString *acct = [(__bridge NSDictionary *)query objectForKey:(__bridge id)kSecAttrAccount];
+        NSData *val = [(__bridge NSDictionary *)attributes objectForKey:(__bridge id)kSecValueData];
+        if (!acct || !val) return errSecParam;
+        if (!mockStore || !mockStore[acct]) return errSecItemNotFound;
+        mockStore[acct] = val;
+        if (mockMidImportEntered && [acct isEqualToString:@"profile"]) {
+            dispatch_semaphore_t entered = mockMidImportEntered;
+            dispatch_semaphore_t cont = mockMidImportContinue;
+            mockMidImportEntered = nil;
+            mockMidImportContinue = nil;
+            dispatch_semaphore_signal(entered);
+            dispatch_semaphore_wait(cont, DISPATCH_TIME_FOREVER);
+        }
+        if (!mockFaultAccount || [acct isEqualToString:mockFaultAccount]) {
+            if (mockReadStatusAfterWrite != errSecSuccess) mockFailNextReadAfterWrite = YES;
+            if (mockReadCorruptAfterWrite) mockCorruptNextReadAfterWrite = YES;
+            if (mockWriteStatusAfterFirstWrite != errSecSuccess) {
+                mockWriteStatus = mockWriteStatusAfterFirstWrite;
+                mockWriteStatusAfterFirstWrite = errSecSuccess;
+            }
+        }
+        return errSecSuccess;
+    }
+    if (getenv("SGWG_TEST_IMPORT_PROFILE")) {
+        NSString *acct = [(__bridge NSDictionary *)query objectForKey:(__bridge id)kSecAttrAccount];
+        NSData *val = [(__bridge NSDictionary *)attributes objectForKey:(__bridge id)kSecValueData];
+        if (!acct || !val) return errSecParam;
+        if (!importFixtureStore) importFixtureStore = [@{@"profile": [@"offline" dataUsingEncoding:NSUTF8StringEncoding]} mutableCopy];
+        if (!importFixtureStore[acct]) return errSecItemNotFound;
+        importFixtureStore[acct] = val;
+        return errSecSuccess;
+    }
+    if (!getenv("SGWG_TEST_SAVE_PASSWORD")) return errSecParam;
     savedItem = [(__bridge NSDictionary *)attributes objectForKey:(__bridge id)kSecValueData];
     return errSecSuccess;
 }
+static OSStatus fixtureAdd(CFDictionaryRef query, CFTypeRef *result) {
+    if (useMockKeychain) {
+        if (mockWriteStatus != errSecSuccess) return mockWriteStatus;
+        NSString *acct = [(__bridge NSDictionary *)query objectForKey:(__bridge id)kSecAttrAccount];
+        NSData *val = [(__bridge NSDictionary *)query objectForKey:(__bridge id)kSecValueData];
+        if (!acct || !val) return errSecParam;
+        if (!mockStore) mockStore = [NSMutableDictionary dictionary];
+        mockStore[acct] = val;
+        if (!mockFaultAccount || [acct isEqualToString:mockFaultAccount]) {
+            if (mockReadStatusAfterWrite != errSecSuccess) mockFailNextReadAfterWrite = YES;
+            if (mockReadCorruptAfterWrite) mockCorruptNextReadAfterWrite = YES;
+            if (mockWriteStatusAfterFirstWrite != errSecSuccess) {
+                mockWriteStatus = mockWriteStatusAfterFirstWrite;
+                mockWriteStatusAfterFirstWrite = errSecSuccess;
+            }
+        }
+        return errSecSuccess;
+    }
+    if (getenv("SGWG_TEST_IMPORT_PROFILE")) {
+        NSString *acct = [(__bridge NSDictionary *)query objectForKey:(__bridge id)kSecAttrAccount];
+        NSData *val = [(__bridge NSDictionary *)query objectForKey:(__bridge id)kSecValueData];
+        if (!acct || !val) return errSecParam;
+        if (!importFixtureStore) importFixtureStore = [@{@"profile": [@"offline" dataUsingEncoding:NSUTF8StringEncoding]} mutableCopy];
+        importFixtureStore[acct] = val;
+        return errSecSuccess;
+    }
+    return SecItemAdd(query, result);
+}
 static OSStatus fixtureItem(CFDictionaryRef query, CFTypeRef *result) {
-    if (getenv("SGWG_TEST_SAVE_PASSWORD") || getenv("SGWG_TEST_IMPORT_PROFILE")) {
+    if (useMockKeychain) {
+        if (mockFailNextReadAfterWrite) {
+            mockFailNextReadAfterWrite = NO;
+            return mockReadStatusAfterWrite;
+        }
+        if (mockReadStatus != errSecSuccess) return mockReadStatus;
+        NSString *acct = [(__bridge NSDictionary *)query objectForKey:(__bridge id)kSecAttrAccount];
+        NSData *val = mockStore[acct];
+        if (!val) return errSecItemNotFound;
+        if (mockCorruptNextReadAfterWrite) {
+            mockCorruptNextReadAfterWrite = NO;
+            val = [@"corrupted-profile" dataUsingEncoding:NSUTF8StringEncoding];
+        }
+        *result = CFBridgingRetain(val);
+        return errSecSuccess;
+    }
+    if (getenv("SGWG_TEST_IMPORT_PROFILE")) {
+        NSString *acct = [(__bridge NSDictionary *)query objectForKey:(__bridge id)kSecAttrAccount];
+        if (!importFixtureStore) importFixtureStore = [@{@"profile": [@"offline" dataUsingEncoding:NSUTF8StringEncoding]} mutableCopy];
+        NSData *data = importFixtureStore[acct];
+        if (!data) return errSecItemNotFound;
+        *result = CFBridgingRetain(data);
+        return errSecSuccess;
+    }
+    if (getenv("SGWG_TEST_SAVE_PASSWORD")) {
         NSData *data = savedItem;
-        if (!data && getenv("SGWG_TEST_IMPORT_PROFILE")) data = [@"offline" dataUsingEncoding:NSUTF8StringEncoding];
         if (!data) return errSecItemNotFound;
         *result = CFBridgingRetain(data);
         return errSecSuccess;
@@ -30,32 +128,53 @@ static OSStatus fixtureItem(CFDictionaryRef query, CFTypeRef *result) {
 }
 #define SecItemCopyMatching fixtureItem
 #define SecItemUpdate fixtureUpdate
+#define SecItemAdd fixtureAdd
 static BOOL clearedService;
 static OSStatus fixtureDelete(CFDictionaryRef raw) {
     NSDictionary *query = (__bridge NSDictionary *)raw;
     if (![query[(__bridge id)kSecClass] isEqual:(__bridge id)kSecClassGenericPassword] ||
         ![query[(__bridge id)kSecAttrService] isEqual:@"Vitrine.WireGuard"]) return errSecParam;
+    if (useMockKeychain) {
+        mockDeletes++;
+        NSString *acct = query[(__bridge id)kSecAttrAccount];
+        if (acct) [mockStore removeObjectForKey:acct];
+        else [mockStore removeAllObjects];
+        return errSecSuccess;
+    }
+    if (getenv("SGWG_TEST_IMPORT_PROFILE") && importFixtureStore) {
+        NSString *acct = query[(__bridge id)kSecAttrAccount];
+        if (acct) [importFixtureStore removeObjectForKey:acct];
+        else [importFixtureStore removeAllObjects];
+    }
     if (!query[(__bridge id)kSecAttrAccount]) clearedService = YES;
     return errSecSuccess;
 }
 #define SecItemDelete fixtureDelete
-static dispatch_source_t recoveryTimer;
+static dispatch_source_t recoveryTimer, pauseDebounceTimer;
 static dispatch_queue_t gQueue;
-static dispatch_block_t tick;
+static dispatch_block_t tick, pauseDebounceTick;
 static dispatch_time_t nextFire = DISPATCH_TIME_FOREVER;
+static dispatch_time_t pauseDebounceFire = DISPATCH_TIME_FOREVER;
 static uint64_t repeat;
 static dispatch_source_t fixtureSource(dispatch_source_type_t type, uintptr_t handle, unsigned long mask, dispatch_queue_t queue) {
     dispatch_source_t source = dispatch_source_create(type, handle, mask, queue);
-    if (type == DISPATCH_SOURCE_TYPE_TIMER && queue == gQueue) recoveryTimer = source;
+    if (type == DISPATCH_SOURCE_TYPE_TIMER && queue == gQueue) {
+        if (!recoveryTimer) recoveryTimer = source;
+        else if (!pauseDebounceTimer) pauseDebounceTimer = source;
+    }
     return source;
 }
 static void fixtureTimer(dispatch_source_t source, dispatch_time_t first, uint64_t interval, uint64_t leeway) {
-    if (source != recoveryTimer) {
-        dispatch_source_set_timer(source, first, interval, leeway);
+    if (source == recoveryTimer) {
+        nextFire = first;
+        repeat = interval;
         return;
     }
-    nextFire = first;
-    repeat = interval;
+    if (source == pauseDebounceTimer) {
+        pauseDebounceFire = first;
+        return;
+    }
+    dispatch_source_set_timer(source, first, interval, leeway);
 }
 // Advance to the next scheduled deadline without waiting for wall time.
 static unsigned fireRecovery(void) {
@@ -64,8 +183,15 @@ static unsigned fireRecovery(void) {
     tick();
     return 1;
 }
+static unsigned firePauseDebounce(void) {
+    if (!pauseDebounceTick || pauseDebounceFire == DISPATCH_TIME_FOREVER) return 0;
+    pauseDebounceFire = DISPATCH_TIME_FOREVER;
+    pauseDebounceTick();
+    return 1;
+}
 static void fixtureHandler(dispatch_source_t source, dispatch_block_t handler) {
     if (source == recoveryTimer) tick = [handler copy];
+    else if (source == pauseDebounceTimer) pauseDebounceTick = [handler copy];
     else dispatch_source_set_event_handler(source, handler);
 }
 #define dispatch_source_set_timer fixtureTimer
@@ -78,7 +204,24 @@ static int fixtureDup(int fd) {
 }
 #define dup fixtureDup
 // Path delivery is driven by the fixture, never by the Mac's actual Wi-Fi.
-#define nw_path_monitor_start(monitor) ((void)(monitor))
+static dispatch_queue_t fixtureMonitorQueue;
+static nw_path_monitor_update_handler_t fixtureMonitorHandler;
+static BOOL fixtureMonitorStarted;
+static void fixtureMonitorSetQueue(nw_path_monitor_t monitor, dispatch_queue_t queue) {
+    fixtureMonitorQueue = queue;
+    nw_path_monitor_set_queue(monitor, queue);
+}
+static void fixtureMonitorSetHandler(nw_path_monitor_t monitor, nw_path_monitor_update_handler_t handler) {
+    fixtureMonitorHandler = [handler copy];
+    nw_path_monitor_set_update_handler(monitor, handler);
+}
+static void fixtureMonitorStart(nw_path_monitor_t monitor) {
+    (void)monitor;
+    fixtureMonitorStarted = YES;
+}
+#define nw_path_monitor_set_queue fixtureMonitorSetQueue
+#define nw_path_monitor_set_update_handler fixtureMonitorSetHandler
+#define nw_path_monitor_start fixtureMonitorStart
 #import <mach-o/dyld.h>
 #import <stdatomic.h>
 static atomic_uint nativeScans;
@@ -99,6 +242,8 @@ static void registerRemovals(void (*callback)(const struct mach_header *, intptr
 }
 #define _dyld_register_func_for_remove_image registerRemovals
 #import "Shared/WireGuard/SGWGCore.m"
+#undef nw_path_monitor_set_queue
+#undef nw_path_monitor_set_update_handler
 #undef nw_path_monitor_start
 #undef dispatch_source_set_timer
 #undef dispatch_source_create
@@ -106,9 +251,16 @@ static void registerRemovals(void (*callback)(const struct mach_header *, intptr
 #undef dup
 #undef SecItemCopyMatching
 #undef SecItemUpdate
+#undef SecItemAdd
 #undef SecItemDelete
 
-static unsigned notices, rebinds;
+static unsigned notices, rebinds, pauseCalls, resumeCalls;
+static int lastPausedArg = -1;
+static BOOL offlineAutoStartResultSet;
+static BOOL offlineStartAvailableFirst;
+static enum SGWGStartResult offlineAutoStartResult = SGWGStarted;
+static dispatch_semaphore_t offlineStartEntered, offlineStartContinue;
+static const char *offlineStatusJSON = "{\"running\":false}";
 static BOOL presenterAvailable;
 static dispatch_block_t presentedNotice;
 static BOOL admitted = YES, patches = YES;
@@ -126,11 +278,17 @@ static dispatch_semaphore_t admissionEntered, admissionContinue;
 #define CHECK(value) do { if (!(value)) { fprintf(stderr, "FAIL readiness:%d %s\n", __LINE__, #value); exit(1); } } while (0)
 
 BOOL SGWGInstallNativePatches(void) { ++nativeScans; return patches; }
+BOOL SGWGIsSupportedVersion(void) { return admitted; }
 BOOL SGWGCheckAdmission(BOOL *pendingImages) {
     ++admissions;
     BOOL ready = SGWGAdmissionReady();
     if (pendingImages) *pendingImages = !ready && !sharedImageLoaded && getenv("SGWG_TEST_DELAY_ADMISSION") != NULL;
     return ready;
+}
+SGWGAdmissionStatus SGWGInspectAdmission(void) {
+    BOOL pending = NO;
+    if (SGWGCheckAdmission(&pending)) return SGWGAdmissionOK;
+    return pending ? SGWGAdmissionPendingImages : SGWGAdmissionImageUUIDMismatch;
 }
 BOOL SGWGAdmissionReady(void) {
     BOOL result = admitted && !getenv("SGWG_TEST_REFUSED") && (!getenv("SGWG_TEST_DELAY_ADMISSION") || sharedImageLoaded);
@@ -155,8 +313,19 @@ void SGWGNotifyRecovery(void) {
     }
 }
 int SGWGRebind(void) { rebinds++; return 0; }
+int SGWGSetPaused(int paused) {
+    lastPausedArg = paused;
+    if (paused) pauseCalls++;
+    else resumeCalls++;
+    return 0;
+}
 static void unexpected(void) { fputs("FAIL unexpected profile/Go status access\n", stderr); exit(1); }
 char *SGWGInspect(char *text) {
+    if (useMockKeychain) {
+        if (!strcmp(text, "working") || !strcmp(text, "profile-a") || !strcmp(text, "profile-b"))
+            return strdup("{\"ok\":true}");
+        return strdup("{\"ok\":false,\"error\":\"invalid profile\"}");
+    }
     if (getenv("SGWG_TEST_IMPORT_PROFILE") && !strcmp(text, "working")) return strdup("{\"ok\":true}");
     unexpected(); return NULL;
 }
@@ -165,8 +334,39 @@ enum SGWGStartResult SGWGStart(char *text, char *user, char *pass, int fd) {
     struct sockaddr_in address;
     socklen_t size = sizeof(address);
     CHECK(getsockname(fd, (struct sockaddr *)&address, &size) == 0);
-    CHECK(ntohs(address.sin_port) == sessionPort && fd != gListenerFD);
+    if (sessionPort > 0) CHECK(ntohs(address.sin_port) == sessionPort);
+    CHECK(fd != gListenerFD);
     unsigned attempt = ++starts;
+    if (getenv("SGWG_TEST_OFFLINE_PAUSE")) {
+        CHECK(!ProxyAdmitted());
+        enum SGWGStartResult res = offlineAutoStartResultSet ? offlineAutoStartResult : SGWGStarted;
+        BOOL availableFirst = offlineStartAvailableFirst;
+        offlineStartAvailableFirst = NO;
+        if (availableFirst && res == SGWGStarted) {
+            CHECK(listen(fd, 1) == 0);
+            close(fd);
+            EngineChanged(SGWGEngineAvailable);
+        }
+        if (offlineStartEntered) {
+            dispatch_semaphore_t entered = offlineStartEntered;
+            dispatch_semaphore_t cont = offlineStartContinue;
+            offlineStartEntered = nil;
+            offlineStartContinue = nil;
+            dispatch_semaphore_signal(entered);
+            dispatch_semaphore_wait(cont, DISPATCH_TIME_FOREVER);
+        }
+        if (availableFirst && res == SGWGStarted) {
+            return SGWGStarted;
+        }
+        if (res != SGWGStarted) {
+            close(fd);
+            return res;
+        }
+        CHECK(listen(fd, 1) == 0);
+        close(fd);
+        EngineChanged(SGWGEngineAvailable);
+        return SGWGStarted;
+    }
     if (getenv("SGWG_TEST_IMPORT_PROFILE"))
         CHECK(!strcmp(text, attempt == 1 ? "offline" : "working"));
     CHECK(!ProxyAdmitted());
@@ -186,10 +386,16 @@ enum SGWGStartResult SGWGStart(char *text, char *user, char *pass, int fd) {
     return SGWGStarted;
 }
 void SGWGStop(void) { ++stops; }
-char *SGWGStatus(void) { unexpected(); return NULL; }
+char *SGWGStatus(void) {
+    if (getenv("SGWG_TEST_OFFLINE_PAUSE")) return strdup(offlineStatusJSON);
+    unexpected(); return NULL;
+}
 char *SGWGLookup(char *host) { unexpected(); return NULL; }
 char *SGWGResolve(char *host) { unexpected(); return NULL; }
-char *SGWGRedact(char *text) { unexpected(); return NULL; }
+char *SGWGRedact(char *text) {
+    if (getenv("SGWG_TEST_OFFLINE_PAUSE")) return strdup(text ?: "");
+    unexpected(); return NULL;
+}
 void SGWGFree(char *text) { free(text); }
 void SGWGSetStateCallback(uintptr_t callback, uintptr_t gate) { if (!getenv("SGWG_TEST_DELAY_ADMISSION") || !gate) unexpected(); }
 
@@ -286,7 +492,8 @@ static void checkLyricsRouting(void) {
         @"https://auth.deezer.com/login/arl", @"https://api.deezer.com/search",
         @"https://www.genie.co.kr/search/searchMain", @"https://dn.genie.co.kr/app/purchase/get_msl.asp",
         @"https://krcs.kugou.com/search", @"https://lyrics.kugou.com/download",
-        @"https://lyricsplus.binimum.org/v2/lyrics/get", @"https://lyricsplus.prjktla.my.id/v2/lyrics/get",
+        @"https://lyricsplus.binimum.org/v2/lyrics/get", @"https://api.liriqo-alfarrizi.my.id/v1/lyrics",
+        @"https://api.lrcmux.dev/get", @"https://itunes.apple.com/search", @"https://lyrics.paxsenix.org/apple-music/lyrics",
         @"https://apic-appmobile.musixmatch.com/ws/1.1/", @"https://music.163.com/api/",
         @"https://p1.petitlyrics.com/api/GetPetitLyricsData.php", @"https://u.y.qq.com/cgi-bin/musicu.fcg",
         @"https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg",
@@ -445,11 +652,567 @@ static void checkStaleRefresh(void) {
     puts("PASS in-flight guard validation cannot restore readiness across recovery, unavailable or stopped events");
 }
 
+static void checkOfflinePauseLifecycle(void) {
+    drain();
+    CHECK(!SGWGAdmissionReady() && !SGWGReady());
+    realCreateSocks = pCreateSocks;
+    pCreateSocks = recordSocksEndpoint;
+    NSURLSession *early = NSURLSession.sharedSession;
+    CHECK([[early.configuration valueForKey:@"proxyConfigurations"] count] == 1 && sessionPort > 1);
+
+    // 1. Unknown -> offline before startup defers bootstrap AFTER admission & profile validation.
+    dispatch_sync(gQueue, ^{ PathUpdated(@"offline", NO); });
+    CHECK(starts == 0 && !SGWGHealthy() && SGWGCurrentState() == SGWGStateBlocked);
+    sharedImageLoaded = true;
+    ImageChanged(NULL, 0);
+    dispatch_sync(gQueue, ^{ CHECK(fireRecovery() == 1); });
+    drain();
+    CHECK(starts == 0 && !SGWGReady() && SGWGHealthy());
+    CHECK(SGWGCurrentState() == SGWGStatePaused && SGWGCurrentFailureReason() == SGWGFailureNone);
+    CHECK(SGWGRecoveryPresentationCompletion() == nil && notices == 0);
+    dispatch_sync(gQueue, ^{ CHECK(fireRecovery() == 0); });
+    NSString *deferredReport = SGWGDiagnosticsReport(nil);
+    CHECK([deferredReport containsString:@"state: paused (offline)"]);
+    CHECK([deferredReport containsString:@"engine: paused (offline; not started until network returns)"]);
+
+    // Foreground & manual rebind are suppressed while offline.
+    [NSNotificationCenter.defaultCenter postNotificationName:@"UIApplicationWillEnterForegroundNotification" object:nil];
+    SGWGRequestRebind(@"manual");
+    drain();
+    CHECK(starts == 0 && rebinds == 0 && resumeCalls == 0);
+
+    // 2. Coming online starts the deferred engine on the reserved port.
+    offlineAutoStartResultSet = YES;
+    offlineAutoStartResult = SGWGStarted;
+    dispatch_sync(gQueue, ^{ PathUpdated(@"wifi", YES); });
+    waitFor(^BOOL{ return !gStarting && SGWGReady(); });
+    CHECK(starts == 1 && SGWGCurrentState() == SGWGStateRunning && SGWGCurrentFailureReason() == SGWGFailureNone);
+    CHECK(notices == 0 && gListenerFD >= 0 && !gBlockAll);
+
+    // 3. Online -> offline arms 2s debounce without pausing; Wi-Fi <-> cellular handoff cancels debounce and rebinds.
+    dispatch_sync(gQueue, ^{
+        PathUpdated(@"offline", NO);
+        CHECK(gPauseDebounceArmed && pauseDebounceFire != DISPATCH_TIME_FOREVER);
+        CHECK(SGWGReady() && SGWGCurrentState() == SGWGStateRunning && pauseCalls == 0);
+        // Repeated offline updates do not collapse debounce into immediate pause.
+        PathUpdated(@"offline", NO);
+        CHECK(gPauseDebounceArmed && SGWGReady() && pauseCalls == 0);
+        PathUpdated(@"cell", YES);
+        CHECK(!gPauseDebounceArmed && pauseDebounceFire == DISPATCH_TIME_FOREVER);
+    });
+    drain();
+    CHECK(pauseCalls == 0 && rebinds == 1 && SGWGReady() && SGWGCurrentState() == SGWGStateRunning);
+
+    // Brief drop returning to the SAME interface before debounce cancels debounce and still rebinds.
+    dispatch_sync(gQueue, ^{
+        PathUpdated(@"offline", NO);
+        CHECK(gPauseDebounceArmed);
+        PathUpdated(@"cell", YES);
+        CHECK(!gPauseDebounceArmed);
+    });
+    drain();
+    CHECK(pauseCalls == 0 && rebinds == 2 && SGWGReady());
+
+    // 4. Confirmed offline pause when debounce fires: fail-closed, healthy, no recovery timer/alerts, port kept.
+    dispatch_sync(gQueue, ^{
+        PathUpdated(@"offline", NO);
+        CHECK(gPauseDebounceArmed);
+        CHECK(firePauseDebounce() == 1);
+        CHECK(!gPauseDebounceArmed && gOfflinePaused);
+        CHECK(fireRecovery() == 0);
+    });
+    CHECK(!SGWGReady() && SGWGHealthy() && SGWGCurrentState() == SGWGStatePaused);
+    CHECK(SGWGCurrentFailureReason() == SGWGFailureNone && pauseCalls == 1 && lastPausedArg == 1);
+    CHECK(notices == 0 && SGWGRecoveryPresentationCompletion() == nil && gListenerFD >= 0 && !gBlockAll);
+    offlineStatusJSON = "{\"running\":true,\"paused\":true,\"handshakeAgeSec\":999,\"wgRxBytes\":10,\"wgTxBytes\":20,\"uptimeSec\":30}";
+    NSString *pausedReport = SGWGDiagnosticsReport(nil);
+    CHECK([pausedReport containsString:@"wireguard.handshake: paused (offline)"]);
+    CHECK(![pausedReport containsString:@"999 s ago"]);
+
+    // Foreground/manual rebind stay suppressed while paused.
+    [NSNotificationCenter.defaultCenter postNotificationName:@"UIApplicationWillEnterForegroundNotification" object:nil];
+    SGWGRequestRebind(@"foreground");
+    drain();
+    CHECK(rebinds == 2 && resumeCalls == 0 && !SGWGReady() && SGWGCurrentState() == SGWGStatePaused);
+
+    // 5. Resume requires positive Go availability ack (even if Go never published SGWGEnginePaused!).
+    dispatch_sync(gQueue, ^{ PathUpdated(@"cell", YES); });
+    drain();
+    CHECK(resumeCalls == 1 && lastPausedArg == 0 && SGWGCurrentState() == SGWGStateStarting);
+    CHECK(!SGWGReady() && !SGWGHealthy());
+    // An extra refresh or stale SGWGEnginePaused cannot reopen readiness or revert state to Paused.
+    dispatch_sync(gQueue, ^{ SGWGRefreshReadiness(); });
+    CHECK(!SGWGReady() && SGWGCurrentState() == SGWGStateStarting);
+    EngineChanged(SGWGEnginePaused);
+    drain();
+    CHECK(!SGWGReady() && SGWGCurrentState() == SGWGStateStarting);
+    EngineChanged(SGWGEngineAvailable);
+    drain();
+    CHECK(SGWGReady() && SGWGHealthy() && SGWGCurrentState() == SGWGStateRunning && notices == 0);
+
+    // 6. Real structural failure during pause overrides healthy pause, and recovery invalidates stale UIKit completion.
+    dispatch_sync(gQueue, ^{
+        PathUpdated(@"offline", NO);
+        CHECK(firePauseDebounce() == 1);
+    });
+    EngineChanged(SGWGEnginePaused);
+    drain();
+    CHECK(SGWGCurrentState() == SGWGStatePaused && SGWGHealthy() && notices == 0);
+    EngineChanged(SGWGEngineUnavailable);
+    drain();
+    CHECK(SGWGCurrentState() == SGWGStateFailed && !SGWGHealthy());
+    CHECK(SGWGCurrentFailureReason() == SGWGFailureEngineRuntimeUnavailable && notices == 1);
+    dispatch_block_t staleCompletion = SGWGRecoveryPresentationCompletion();
+    CHECK(staleCompletion != nil);
+    EngineChanged(SGWGEnginePaused);
+    drain();
+    CHECK(SGWGCurrentState() == SGWGStatePaused && SGWGHealthy() && SGWGCurrentFailureReason() == SGWGFailureNone);
+    dispatch_sync(gQueue, ^{ CHECK(fireRecovery() == 0); });
+    staleCompletion(); // stale UIKit completion from resolved outage must be ignored
+    drain();
+    EngineChanged(SGWGEngineUnavailable);
+    drain();
+    CHECK(notices == 2 && SGWGRecoveryPresentationCompletion() != nil);
+    puts("PASS offline pause/resume: deferred startup, 2s handoff debounce, positive ack, structural failure precedence");
+}
+
+static void checkOfflineStartRaces(void) {
+    drain();
+    sharedImageLoaded = true;
+    offlineAutoStartResultSet = YES;
+
+    // A. In-flight start racing with offline pause -> stays healthy paused even BEFORE endpoint DNS completes,
+    // suppressing recovery alerts through a recovery deadline, then enters deferred pause on SGWGStartNetworkUnavailable.
+    dispatch_semaphore_t entered = dispatch_semaphore_create(0);
+    dispatch_semaphore_t cont = dispatch_semaphore_create(0);
+    offlineStartEntered = entered;
+    offlineStartContinue = cont;
+    offlineAutoStartResult = SGWGStartNetworkUnavailable;
+    dispatch_sync(gQueue, ^{ PathUpdated(@"wifi", YES); });
+    dispatch_async(gQueue, ^{ StartEngine(); });
+    CHECK(!dispatch_semaphore_wait(entered, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)));
+    dispatch_sync(gQueue, ^{
+        PathUpdated(@"offline", NO);
+        CHECK(firePauseDebounce() == 1);
+        CHECK(gOfflinePaused && SGWGHealthy() && SGWGCurrentState() == SGWGStatePaused);
+        CHECK(fireRecovery() == 0 && notices == 0);
+    });
+    dispatch_semaphore_signal(cont);
+    waitFor(^BOOL{ return !gStarting && SGWGCurrentState() == SGWGStatePaused; });
+    CHECK(!SGWGReady() && SGWGHealthy() && SGWGCurrentFailureReason() == SGWGFailureNone && gRetryStart && notices == 0);
+    dispatch_sync(gQueue, ^{ CHECK(fireRecovery() == 0); });
+
+    // B. Online network failure parked cleanly when offline debounce commits.
+    dispatch_sync(gQueue, ^{ PathUpdated(@"wifi", YES); });
+    waitFor(^BOOL{ return !gStarting && SGWGCurrentState() == SGWGStateFailed; });
+    CHECK(SGWGCurrentFailureReason() == SGWGFailureEngineStartNetwork && gRetryStart && !SGWGHealthy());
+    dispatch_sync(gQueue, ^{
+        PathUpdated(@"offline", NO);
+        CHECK(firePauseDebounce() == 1);
+    });
+    CHECK(SGWGCurrentState() == SGWGStatePaused && SGWGHealthy() && SGWGCurrentFailureReason() == SGWGFailureNone);
+    dispatch_sync(gQueue, ^{ CHECK(fireRecovery() == 0); });
+
+    // C. Local resource failure (SGWGStartResourceUnavailable) is NEVER masked as healthy offline pause,
+    // including across the scheduled retry timer while staying offline.
+    entered = dispatch_semaphore_create(0);
+    cont = dispatch_semaphore_create(0);
+    offlineStartEntered = entered;
+    offlineStartContinue = cont;
+    offlineAutoStartResult = SGWGStartResourceUnavailable;
+    dispatch_sync(gQueue, ^{ PathUpdated(@"wifi", YES); });
+    CHECK(!dispatch_semaphore_wait(entered, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)));
+    dispatch_sync(gQueue, ^{
+        PathUpdated(@"offline", NO);
+        CHECK(firePauseDebounce() == 1);
+    });
+    dispatch_semaphore_signal(cont);
+    waitFor(^BOOL{ return !gStarting && SGWGCurrentState() == SGWGStateFailed; });
+    CHECK(!SGWGHealthy() && !SGWGReady() && gLastStartResourceFailure);
+    CHECK(SGWGCurrentFailureReason() == SGWGFailureEngineStartNetwork);
+    // Remain offline through the 1s scheduled retry timer: failure visibility & recovery scheduling must persist.
+    usleep(1200000);
+    drain();
+    CHECK(!SGWGHealthy() && !SGWGReady() && SGWGCurrentState() == SGWGStateFailed);
+    CHECK(SGWGCurrentFailureReason() == SGWGFailureEngineStartNetwork && gLastStartResourceFailure);
+    dispatch_sync(gQueue, ^{ CHECK(fireRecovery() == 1); });
+    // Even if connectivity briefly returns (failing again with resource error) and drops back offline,
+    // resource failure still stays visible.
+    dispatch_sync(gQueue, ^{ PathUpdated(@"wifi", YES); });
+    waitFor(^BOOL{ return !gStarting && SGWGCurrentState() == SGWGStateFailed; });
+    CHECK(!SGWGHealthy() && gLastStartResourceFailure);
+    dispatch_sync(gQueue, ^{
+        PathUpdated(@"offline", NO);
+        CHECK(firePauseDebounce() == 1);
+    });
+    CHECK(!SGWGHealthy() && SGWGCurrentState() == SGWGStateFailed);
+    CHECK(SGWGCurrentFailureReason() == SGWGFailureEngineStartNetwork && gLastStartResourceFailure);
+
+    // D. In-flight SGWGStartNetworkUnavailable that raced with coming back online retries immediately.
+    entered = dispatch_semaphore_create(0);
+    cont = dispatch_semaphore_create(0);
+    offlineStartEntered = entered;
+    offlineStartContinue = cont;
+    offlineAutoStartResult = SGWGStartNetworkUnavailable;
+    unsigned startsBefore = starts;
+    dispatch_sync(gQueue, ^{ PathUpdated(@"wifi", YES); });
+    CHECK(!dispatch_semaphore_wait(entered, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)));
+    dispatch_sync(gQueue, ^{
+        PathUpdated(@"offline", NO);
+        CHECK(firePauseDebounce() == 1);
+        PathUpdated(@"wifi", YES);
+    });
+    dispatch_semaphore_signal(cont);
+    // Verify the immediate retry runs right away without waiting for the 1s backoff timer.
+    waitFor(^BOOL{ return !gStarting && starts >= startsBefore + 2; });
+    CHECK(starts == startsBefore + 2);
+
+    // E. In-flight SGWGStarted racing with confirmed offline commits handoff WITHOUT reopening SGWGReady and pauses immediately.
+    entered = dispatch_semaphore_create(0);
+    cont = dispatch_semaphore_create(0);
+    offlineStartEntered = entered;
+    offlineStartContinue = cont;
+    offlineAutoStartResult = SGWGStarted;
+    unsigned pausesBefore = pauseCalls;
+    dispatch_sync(gQueue, ^{ PathUpdated(@"wifi", YES); });
+    CHECK(!dispatch_semaphore_wait(entered, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)));
+    dispatch_sync(gQueue, ^{
+        PathUpdated(@"offline", NO);
+        CHECK(firePauseDebounce() == 1);
+    });
+    dispatch_semaphore_signal(cont);
+    waitFor(^BOOL{ return !gStarting && gHandedOff; });
+    drain();
+    CHECK(!SGWGReady() && SGWGHealthy() && SGWGCurrentState() == SGWGStatePaused);
+    CHECK(pauseCalls == pausesBefore + 1 && lastPausedArg == 1);
+    puts("PASS offline start races: deferred network error, parked retry, persistent offline resource error, immediate pause on handoff");
+}
+
+static void checkOfflineMonitorOrder(void) {
+    drain();
+    // Monitor must already be started during SGWGInit even while admission is pending.
+    CHECK(fixtureMonitorStarted && fixtureMonitorQueue == gQueue && fixtureMonitorHandler != nil);
+    CHECK(!SGWGAdmissionReady() && starts == 0 && notices == 0);
+
+    // Admit and invoke StartEngine() BEFORE the monitor's initial offline callback executes on gQueue.
+    sharedImageLoaded = true;
+    ImageChanged(NULL, 0);
+    dispatch_sync(gQueue, ^{
+        CHECK(fireRecovery() == 1);
+        CHECK(gAwaitingInitialPath && starts == 0 && notices == 0);
+    });
+    // Delay initial offline delivery beyond any short timeout (250ms) and across a recovery deadline:
+    // Go must still not start prematurely and zero recovery notices may fire.
+    usleep(250000);
+    drain();
+    dispatch_sync(gQueue, ^{
+        CHECK(gAwaitingInitialPath && starts == 0 && notices == 0);
+        CHECK(fireRecovery() == 1);
+        CHECK(gAwaitingInitialPath && starts == 0 && notices == 0);
+        // Deliver initial offline path through the monitor's actual queue ordering.
+        dispatch_async(fixtureMonitorQueue, ^{ PathUpdated(@"offline", NO); });
+    });
+    drain();
+    CHECK(!gAwaitingInitialPath && gPathKnown && !gPathSatisfied && gOfflinePaused);
+    CHECK(starts == 0 && notices == 0 && !SGWGReady() && SGWGHealthy());
+    CHECK(SGWGCurrentState() == SGWGStatePaused && SGWGCurrentFailureReason() == SGWGFailureNone);
+    dispatch_sync(gQueue, ^{ CHECK(fireRecovery() == 0); });
+
+    // Deliver online callback on the monitor queue: deferred engine now starts cleanly.
+    offlineAutoStartResultSet = YES;
+    offlineAutoStartResult = SGWGStarted;
+    dispatch_async(fixtureMonitorQueue, ^{ PathUpdated(@"wifi", YES); });
+    waitFor(^BOOL{ return !gStarting && SGWGReady(); });
+    CHECK(starts == 1 && notices == 0 && SGWGCurrentState() == SGWGStateRunning);
+    puts("PASS offline monitor ordering: delayed initial path waits past recovery deadlines and defers start with zero notices");
+}
+
+static void checkOfflineResumeDuringStartAvailability(void) {
+    drain();
+    sharedImageLoaded = true;
+    offlineAutoStartResultSet = YES;
+    offlineAutoStartResult = SGWGStarted;
+    dispatch_sync(gQueue, ^{ PathUpdated(@"wifi", YES); });
+    // Clear initial start? No: admission wasn't refreshed yet so starts is still 0.
+    CHECK(starts == 0);
+    ImageChanged(NULL, 0);
+
+    dispatch_semaphore_t entered = dispatch_semaphore_create(0);
+    dispatch_semaphore_t cont = dispatch_semaphore_create(0);
+    offlineStartAvailableFirst = YES;
+    offlineStartEntered = entered;
+    offlineStartContinue = cont;
+    dispatch_async(gQueue, ^{ StartEngine(); });
+    // Wait until Go has ALREADY emitted SGWGEngineAvailable, while FinishStart has not run yet.
+    CHECK(!dispatch_semaphore_wait(entered, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)));
+    drain();
+    CHECK(gStarting && !gHandedOff);
+
+    // Offline commits and then connectivity returns BEFORE FinishStart(SGWGStarted) executes.
+    unsigned rebindsBefore = rebinds;
+    dispatch_sync(gQueue, ^{
+        PathUpdated(@"offline", NO);
+        CHECK(firePauseDebounce() == 1);
+        CHECK(gOfflinePaused);
+        PathUpdated(@"wifi", YES);
+        CHECK(!gOfflinePaused);
+    });
+    dispatch_semaphore_signal(cont);
+    waitFor(^BOOL{ return !gStarting && gHandedOff; });
+    drain();
+    CHECK(SGWGReady() && SGWGHealthy() && SGWGCurrentState() == SGWGStateRunning);
+    CHECK(SGWGCurrentFailureReason() == SGWGFailureNone && notices == 0);
+    CHECK(rebinds == rebindsBefore + 1);
+    puts("PASS resume during in-flight startup preserves startup availability and triggers rebind without failure");
+}
+
+static void checkOfflineRefusedDuringStart(void) {
+    drain();
+    sharedImageLoaded = true;
+    offlineAutoStartResultSet = YES;
+    offlineAutoStartResult = SGWGStartRefused;
+    dispatch_sync(gQueue, ^{ PathUpdated(@"wifi", YES); });
+    ImageChanged(NULL, 0);
+
+    dispatch_semaphore_t entered = dispatch_semaphore_create(0);
+    dispatch_semaphore_t cont = dispatch_semaphore_create(0);
+    offlineStartEntered = entered;
+    offlineStartContinue = cont;
+    dispatch_async(gQueue, ^{ StartEngine(); });
+    CHECK(!dispatch_semaphore_wait(entered, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)));
+
+    // Commit offline pause while startup is in flight: recovery timer must disarm.
+    dispatch_sync(gQueue, ^{
+        PathUpdated(@"offline", NO);
+        CHECK(firePauseDebounce() == 1);
+        CHECK(gOfflinePaused && SGWGHealthy() && SGWGCurrentState() == SGWGStatePaused);
+        CHECK(fireRecovery() == 0 && notices == 0);
+    });
+
+    // Release startup with permanent SGWGStartRefused: blocked state, visible reason,
+    // immediate recovery notification, and re-armed recovery timer without any other lifecycle event.
+    dispatch_semaphore_signal(cont);
+    waitFor(^BOOL{ return !gStarting && gBlockAll; });
+    drain();
+    CHECK(SGWGCurrentState() == SGWGStateBlocked && !SGWGHealthy() && !SGWGReady());
+    CHECK(SGWGCurrentFailureReason() == SGWGFailureEngineStartRefused);
+    CHECK(notices == 1);
+    dispatch_sync(gQueue, ^{ CHECK(fireRecovery() == 1); });
+    puts("PASS permanent startup refusal after offline pause restores blocked state, recovery notice, and timer");
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         CHECK(SGWGIsSupportedOS());
+        if (argc == 2 && !strcmp(argv[1], "--offline-pause")) {
+            checkOfflinePauseLifecycle();
+            return 0;
+        }
+        if (argc == 2 && !strcmp(argv[1], "--offline-start-races")) {
+            checkOfflineStartRaces();
+            return 0;
+        }
+        if (argc == 2 && !strcmp(argv[1], "--offline-monitor-order")) {
+            checkOfflineMonitorOrder();
+            return 0;
+        }
+        if (argc == 2 && !strcmp(argv[1], "--offline-resume-during-start")) {
+            checkOfflineResumeDuringStartAvailability();
+            return 0;
+        }
+        if (argc == 2 && !strcmp(argv[1], "--offline-refused-during-start")) {
+            checkOfflineRefusedDuringStart();
+            return 0;
+        }
         if (argc == 2 && !strcmp(argv[1], "--image-bursts")) {
             checkImageBursts();
+            return 0;
+        }
+        if (argc == 2 && !strcmp(argv[1], "--persistence-checks")) {
+            NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+            id saved = [defaults objectForKey:kDefaultsKey];
+            [defaults removeObjectForKey:kDefaultsKey];
+            useMockKeychain = YES;
+            mockStore = [NSMutableDictionary dictionary];
+            mockWriteStatus = errSecSuccess;
+            mockReadStatus = errSecSuccess;
+            mockReadCorruptAfterWrite = NO;
+            mockCorruptNextReadAfterWrite = NO;
+            mockReadStatusAfterWrite = errSecSuccess;
+            mockFailNextReadAfterWrite = NO;
+            mockDeletes = 0;
+
+            // 1. Keychain write error propagates exact OSStatus.
+            NSString *reason = nil;
+            mockWriteStatus = errSecMissingEntitlement;
+            CHECK(!SGWGImportProfile(@"working", &reason) && [reason isEqualToString:@"Keychain error -34018"]);
+
+            // 2. Read-back verification catches unreadable or corrupted Keychain writes and rolls back cleanly.
+            mockWriteStatus = errSecSuccess;
+            mockReadStatus = errSecInteractionNotAllowed;
+            CHECK(!SGWGImportProfile(@"working", &reason) && [reason isEqualToString:@"Keychain error -25308"]);
+            CHECK(mockStore[kKeychainAccount] == nil);
+            mockReadStatus = errSecSuccess;
+            mockReadCorruptAfterWrite = YES;
+            CHECK(!SGWGImportProfile(@"working", &reason) && [reason hasPrefix:@"Keychain error "]);
+            // Failed initial import rolls back so no corrupt entry remains.
+            CHECK(mockStore[kKeychainAccount] == nil);
+            mockReadCorruptAfterWrite = NO;
+            mockCorruptNextReadAfterWrite = NO;
+            CHECK(SGWGImportProfile(@"profile-a", &reason));
+            // Failed replacement under read-back mismatch rolls back to profile-a.
+            mockReadCorruptAfterWrite = YES;
+            CHECK(!SGWGImportProfile(@"profile-b", &reason) && [reason hasPrefix:@"Keychain error "]);
+            mockReadCorruptAfterWrite = NO;
+            mockCorruptNextReadAfterWrite = NO;
+            CHECK([[[NSString alloc] initWithData:mockStore[kKeychainAccount] encoding:NSUTF8StringEncoding] isEqualToString:@"profile-a"]);
+            // Failed replacement under sustained Keychain lock during backup leaves profile-a completely untouched.
+            mockFaultAccount = kKeychainProfileBackupAccount;
+            mockReadStatusAfterWrite = errSecInteractionNotAllowed;
+            mockWriteStatusAfterFirstWrite = errSecInteractionNotAllowed;
+            CHECK(!SGWGImportProfile(@"profile-b", &reason) && [reason isEqualToString:@"Keychain error -25308"]);
+            mockFaultAccount = nil;
+            mockReadStatusAfterWrite = errSecSuccess;
+            mockFailNextReadAfterWrite = NO;
+            mockWriteStatus = errSecSuccess;
+            mockWriteStatusAfterFirstWrite = errSecSuccess;
+            CHECK([[[NSString alloc] initWithData:mockStore[kKeychainAccount] encoding:NSUTF8StringEncoding] isEqualToString:@"profile-a"]);
+            // Failed live verification with successful rollback restores profile-a and cleans backup.
+            mockFaultAccount = kKeychainAccount;
+            mockReadStatusAfterWrite = errSecInteractionNotAllowed;
+            CHECK(!SGWGImportProfile(@"profile-b", &reason) && [reason isEqualToString:@"Keychain error -25308"]);
+            mockReadStatusAfterWrite = errSecSuccess;
+            mockFailNextReadAfterWrite = NO;
+            CHECK([[[NSString alloc] initWithData:mockStore[kKeychainAccount] encoding:NSUTF8StringEncoding] isEqualToString:@"profile-a"]);
+            CHECK(mockStore[kKeychainProfileBackupAccount] == nil);
+            // Failed live verification when rollback ALSO fails must surface an explicit rollback error
+            // AND preserve profile-a in backup so ReadProfile recovers profile-a automatically once Keychain unlocks.
+            mockReadStatusAfterWrite = errSecInteractionNotAllowed;
+            mockWriteStatusAfterFirstWrite = errSecInteractionNotAllowed;
+            CHECK(!SGWGImportProfile(@"profile-b", &reason) && [reason isEqualToString:@"Keychain rollback error -25308"]);
+            CHECK(mockStore[kKeychainProfileBackupAccount] != nil);
+            mockFaultAccount = nil;
+            mockReadStatusAfterWrite = errSecSuccess;
+            mockFailNextReadAfterWrite = NO;
+            mockWriteStatus = errSecSuccess;
+            mockWriteStatusAfterFirstWrite = errSecSuccess;
+            OSStatus recoveredStatus = errSecSuccess;
+            NSString *recovered = ReadProfile(&recoveredStatus);
+            CHECK(recoveredStatus == errSecSuccess && [recovered isEqualToString:@"profile-a"]);
+            CHECK([[[NSString alloc] initWithData:mockStore[kKeychainAccount] encoding:NSUTF8StringEncoding] isEqualToString:@"profile-a"]);
+            CHECK(mockStore[kKeychainProfileBackupAccount] == nil);
+            CHECK(SGWGImportProfile(@"working", &reason));
+            CHECK(mockStore[kKeychainProfileBackupAccount] == nil);
+            // Concurrent ReadProfile on gQueue during profile replacement (while profile-backup exists)
+            // must wait for replacement to finish and read profile-b without restoring working over profile-b.
+            mockMidImportEntered = dispatch_semaphore_create(0);
+            mockMidImportContinue = dispatch_semaphore_create(0);
+            dispatch_semaphore_t entered = mockMidImportEntered;
+            dispatch_semaphore_t cont = mockMidImportContinue;
+            dispatch_semaphore_t importDone = dispatch_semaphore_create(0);
+            dispatch_semaphore_t readStarted = dispatch_semaphore_create(0);
+            dispatch_semaphore_t readDone = dispatch_semaphore_create(0);
+            __block BOOL importOK = NO;
+            __block NSString *concurrentRead = nil;
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                importOK = SGWGImportProfile(@"profile-b", nil);
+                dispatch_semaphore_signal(importDone);
+            });
+            CHECK(dispatch_semaphore_wait(entered, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)) == 0);
+            // Import is now paused with profile-backup == "working" and live profile == "profile-b".
+            dispatch_async(gQueue, ^{
+                dispatch_semaphore_signal(readStarted);
+                concurrentRead = ReadProfile(NULL);
+                dispatch_semaphore_signal(readDone);
+            });
+            CHECK(dispatch_semaphore_wait(readStarted, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)) == 0);
+            // Verify ReadProfile on gQueue cannot finish while replacement holds gProfileStoreLock.
+            CHECK(dispatch_semaphore_wait(readDone, dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC)) != 0);
+            dispatch_semaphore_signal(cont);
+            CHECK(dispatch_semaphore_wait(importDone, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)) == 0);
+            CHECK(dispatch_semaphore_wait(readDone, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)) == 0);
+            CHECK(importOK && [concurrentRead isEqualToString:@"profile-b"]);
+            CHECK([[[NSString alloc] initWithData:mockStore[kKeychainAccount] encoding:NSUTF8StringEncoding] isEqualToString:@"profile-b"]);
+            CHECK(mockStore[kKeychainProfileBackupAccount] == nil);
+            CHECK(SGWGImportProfile(@"working", &reason));
+
+            // 3. Preflight reports exact Keychain and admission failure reasons.
+            OSStatus credStatus = errSecSuccess;
+            CHECK(SGWGPreflightFailureReason(SGWGKindWireGuard, &credStatus) == SGWGFailureNone && credStatus == errSecSuccess);
+            mockReadStatus = errSecMissingEntitlement;
+            CHECK(SGWGPreflightFailureReason(SGWGKindWireGuard, &credStatus) == SGWGFailureKeychainMissingEntitlement && credStatus == errSecMissingEntitlement);
+            CHECK(!SGWGSaveConnection(SGWGKindWireGuard, nil, nil, nil, nil, &reason) && [reason isEqualToString:@"Keychain error -34018"]);
+            mockReadStatus = errSecInteractionNotAllowed;
+            CHECK(SGWGPreflightFailureReason(SGWGKindWireGuard, &credStatus) == SGWGFailureKeychainLocked && credStatus == errSecInteractionNotAllowed);
+            mockReadStatus = errSecSuccess;
+            [mockStore removeObjectForKey:kKeychainAccount];
+            CHECK(SGWGPreflightFailureReason(SGWGKindWireGuard, &credStatus) == SGWGFailureProfileMissing && credStatus == errSecItemNotFound);
+            admitted = NO;
+            CHECK(SGWGPreflightFailureReason(SGWGKindWireGuard, &credStatus) == SGWGFailureImageUUIDMismatch);
+            admitted = YES;
+
+            // 4. External proxy save rejects missing password and preserves existing password on failure.
+            CHECK(!SGWGSaveConnection(SGWGKindSOCKS5, @"proxy.example", @"1080", @"alice", @"", &reason) &&
+                  [reason isEqualToString:@"enter a password for this proxy user name"]);
+            CHECK(!SGWGSaveConnection(SGWGKindSOCKS5, @"proxy.example", @"1080", @"alice", nil, &reason) &&
+                  [reason isEqualToString:@"enter a password for this proxy user name"]);
+            CHECK(SGWGSaveConnection(SGWGKindSOCKS5, @"proxy.example", @"1080", @"alice", @"secret1", &reason));
+            CHECK(SGWGPreflightFailureReason(SGWGKindSOCKS5, &credStatus) == SGWGFailureNone);
+            NSData *originalPass = [mockStore[kKeychainProxyAccount] copy];
+            unsigned deletesBefore = mockDeletes;
+            // Changing identity without supplying a new password must fail without deleting previous secret.
+            CHECK(!SGWGSaveConnection(SGWGKindSOCKS5, @"proxy.example", @"1080", @"bob", nil, &reason));
+            CHECK(mockDeletes == deletesBefore && [mockStore[kKeychainProxyAccount] isEqual:originalPass]);
+            // Failed Keychain write on identity change must also preserve previous secret.
+            mockWriteStatus = errSecMissingEntitlement;
+            CHECK(!SGWGSaveConnection(SGWGKindSOCKS5, @"proxy.example", @"1080", @"bob", @"secret2", &reason) &&
+                  [reason isEqualToString:@"Keychain error -34018"]);
+            CHECK(mockDeletes == deletesBefore && [mockStore[kKeychainProxyAccount] isEqual:originalPass]);
+            // B2: Switching from an enabled external proxy to WireGuard must fail and keep proxy credentials when
+            // engine load is blocked, admission fails, or the stored WireGuard profile is unparseable.
+            mockWriteStatus = errSecSuccess;
+            SGWGSetSettingEnabled(YES);
+            mockStore[kKeychainAccount] = [@"working" dataUsingEncoding:NSUTF8StringEncoding];
+            atomic_store(&gEngineLoadStatus, SGWGEngineLoadMissingLibrary);
+            CHECK(!SGWGSaveConnection(SGWGKindWireGuard, nil, nil, nil, nil, &reason) && [reason isEqualToString:@"WireGuard engine unavailable"]);
+            CHECK([SGWGSettingKind() isEqualToString:SGWGKindSOCKS5] && [mockStore[kKeychainProxyAccount] isEqual:originalPass]);
+            atomic_store(&gEngineLoadStatus, SGWGEngineLoadProcessOverride);
+            CHECK(!SGWGSaveConnection(SGWGKindWireGuard, nil, nil, nil, nil, &reason) && [reason isEqualToString:@"WireGuard engine blocked: loader path override"]);
+            CHECK([SGWGSettingKind() isEqualToString:SGWGKindSOCKS5] && [mockStore[kKeychainProxyAccount] isEqual:originalPass]);
+            atomic_store(&gEngineLoadStatus, SGWGEngineLoadNotAttempted);
+            admitted = NO;
+            CHECK(!SGWGSaveConnection(SGWGKindWireGuard, nil, nil, nil, nil, &reason) && [reason isEqualToString:@"image-uuid-mismatch"]);
+            CHECK([SGWGSettingKind() isEqualToString:SGWGKindSOCKS5] && [mockStore[kKeychainProxyAccount] isEqual:originalPass]);
+            admitted = YES;
+            mockStore[kKeychainAccount] = [@"corrupt-wg-profile" dataUsingEncoding:NSUTF8StringEncoding];
+            CHECK(!SGWGSaveConnection(SGWGKindWireGuard, nil, nil, nil, nil, &reason));
+            CHECK([SGWGSettingKind() isEqualToString:SGWGKindSOCKS5] && [mockStore[kKeychainProxyAccount] isEqual:originalPass]);
+            SGWGSetSettingEnabled(NO);
+            // B3: Recovery of an HTTP launch waiting on Keychain must NEVER activate newly saved HTTPS credentials over HTTP.
+            CHECK(SGWGSaveConnection(SGWGKindHTTP, @"proxy.example", @"8080", @"httpuser", @"httppass", &reason));
+            gActive = YES;
+            gKind = SGWGKindHTTP;
+            gBlockAll = NO;
+            gSessionGuards = YES;
+            atomic_store(&gState, SGWGStateWaitingProfile);
+            atomic_store(&gFailureReason, SGWGFailureKeychainLocked);
+            CHECK(SGWGSaveConnection(SGWGKindHTTPS, @"secure.example", @"443", @"httpsuser", @"httpspass", &reason));
+            dispatch_sync(gQueue, ^{ RetryPendingStart(NO); });
+            CHECK(SGWGCurrentState() == SGWGStateBlocked && SGWGCurrentFailureReason() == SGWGFailureKindChangedRestartRequired &&
+                  !SGWGReady() && gBlockAll && gProxyUser == NULL && gProxyPass == NULL);
+            gActive = NO;
+            gBlockAll = NO;
+            atomic_store(&gState, SGWGStateOff);
+            atomic_store(&gFailureReason, SGWGFailureNone);
+            // Deleting password externally is caught by preflight.
+            CHECK(SGWGSaveConnection(SGWGKindSOCKS5, @"proxy.example", @"1080", @"alice", @"secret1", &reason));
+            [mockStore removeObjectForKey:kKeychainProxyAccount];
+            CHECK(SGWGPreflightFailureReason(SGWGKindSOCKS5, &credStatus) == SGWGFailureProxyPasswordMissing);
+
+            useMockKeychain = NO;
+            if (saved) [defaults setObject:saved forKey:kDefaultsKey];
+            else [defaults removeObjectForKey:kDefaultsKey];
+            puts("PASS Keychain read-back verification, atomic proxy save, and preflight failure reasons");
             return 0;
         }
         if (argc == 2 && !strcmp(argv[1], "--clear-credentials")) {
@@ -480,14 +1243,16 @@ int main(int argc, char **argv) {
             sharedImageLoaded = true;
             dispatch_async(gQueue, ^{
                 PathUpdated(@"wifi", YES);
-                // This attempt parks on failure: no backoff timer can satisfy
-                // either the foreground-only or same-signature path check.
+                // Exhaust fast retries so only the selected recovery trigger can restart.
                 gStartRetries = MaxStartRetries;
                 StartEngine();
             });
             if (oldProfileRead) {
                 CHECK(!dispatch_semaphore_wait(oldProfileRead, dispatch_time(DISPATCH_TIME_NOW, 2*NSEC_PER_SEC)));
-                CHECK(SGWGCurrentState() == SGWGStateStarting && SGWGImportProfile(@"working", nil));
+                // B4: Once delayed admission and profile read succeeded and engine startup is in flight,
+                // stale ImagesPending/KeychainLocked reasons must already be cleared.
+                CHECK(SGWGCurrentState() == SGWGStateStarting && SGWGCurrentFailureReason() == SGWGFailureNone);
+                CHECK(SGWGImportProfile(@"working", nil));
                 drain();
                 CHECK(gStarting && starts == 1);
                 dispatch_semaphore_signal(finishOldAttempt);
@@ -496,6 +1261,7 @@ int main(int argc, char **argv) {
                 SGWGRequestRebind(@"fixture path");
                 drain();
                 CHECK(starts == 1 && gBlockAll && !SGWGReady());
+                CHECK(SGWGCurrentFailureReason() == SGWGFailureEngineStartRefused);
                 checkPublishedSink();
                 puts("PASS invalid profile refuses existing configurations and never retries");
                 return 0;
@@ -504,9 +1270,12 @@ int main(int argc, char **argv) {
                 CHECK(gRetryStart && !SGWGReady() && gListenerFD >= 0);
                 if (getenv("SGWG_TEST_IMPORT_PROFILE")) {
                     CHECK(SGWGCurrentState() == SGWGStateFailed);
+                    CHECK(SGWGCurrentFailureReason() == SGWGFailureEngineStartNetwork);
                     CHECK(SGWGImportProfile(@"working", nil));
                 } else if (getenv("SGWG_TEST_SAME_PATH")) {
                     dispatch_async(gQueue, ^{ PathUpdated(@"wifi", YES); });
+                } else if (getenv("SGWG_TEST_TIMER_RETRY")) {
+                    dispatch_sync(gQueue, ^{ CHECK(fireRecovery() == 1); });
                 } else {
                     [NSNotificationCenter.defaultCenter postNotificationName:@"UIApplicationWillEnterForegroundNotification" object:nil];
                 }
@@ -562,11 +1331,13 @@ int main(int argc, char **argv) {
                 dispatch_sync(gQueue, ^{ fireRecovery(); });
                 CHECK(nativeScans == scans && admissions == checks && !transports);
                 CHECK(SGWGCurrentState() == SGWGStateBlocked);
+                CHECK(SGWGCurrentFailureReason() == SGWGFailureImageUUIDMismatch);
                 puts("PASS refused proxy stays guarded without periodic image scans");
                 return 0;
             }
             if (getenv("SGWG_TEST_SAVE_PASSWORD")) {
                 CHECK(SGWGCurrentState() == SGWGStateBlocked && !gBlockAll && gCredentialStatus == errSecItemNotFound);
+                CHECK(SGWGCurrentFailureReason() == SGWGFailureProxyPasswordMissing);
                 CHECK(!SGWGSaveConnection(gKind, @"127.0.0.1", @"1080", @"fixture", @"not\nvalid", nil));
                 CHECK(!SGWGSaveConnection(gKind, @"127.0.0.1", @"1080", @"fixture",
                       [@"" stringByPaddingToLength:100 withString:@"한" startingAtIndex:0], nil));
@@ -574,17 +1345,18 @@ int main(int argc, char **argv) {
                 drain();
                 if (previousSettings) [defaults setObject:previousSettings forKey:kDefaultsKey];
                 else [defaults removeObjectForKey:kDefaultsKey];
-                CHECK(SGWGReady() && gCredentialStatus == errSecSuccess && gProxyPass && !strcmp(gProxyPass, "replacement"));
+                CHECK(SGWGReady() && SGWGCurrentFailureReason() == SGWGFailureNone && gCredentialStatus == errSecSuccess && gProxyPass && !strcmp(gProxyPass, "replacement"));
             } else if (getenv("SGWG_TEST_LOCKED_PROXY")) {
                 CHECK(SGWGCurrentState() == SGWGStateWaitingProfile && !SGWGReady() && !gProxyPass);
-                CHECK(gCredentialStatus == errSecInteractionNotAllowed);
+                CHECK(gCredentialStatus == errSecInteractionNotAllowed && SGWGFailedCredentialStatus() == errSecInteractionNotAllowed);
+                CHECK(SGWGCurrentFailureReason() == SGWGFailureKeychainLocked);
                 keychainUnlocked = YES;
                 if (getenv("SGWG_TEST_TIMER_UNLOCK"))
                     dispatch_sync(gQueue, ^{ CHECK(fireRecovery() == 1); });
                 else
                     [NSNotificationCenter.defaultCenter postNotificationName:@"UIApplicationProtectedDataDidBecomeAvailable" object:nil];
                 drain();
-                CHECK(gCredentialStatus == errSecSuccess && gProxyUser && !strcmp(gProxyUser, "fixture"));
+                CHECK(gCredentialStatus == errSecSuccess && SGWGCurrentFailureReason() == SGWGFailureNone && gProxyUser && !strcmp(gProxyUser, "fixture"));
                 CHECK(gProxyPass && !strcmp(gProxyPass, "unlock-test"));
             }
             CHECK(gListenerFD == -1 && SGWGReady() && SGWGCurrentState() == SGWGStateExternalProxy && transports == 1);

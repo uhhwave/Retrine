@@ -92,6 +92,9 @@ def main():
         assert report['entitlement_keys'] == sorted(ENTITLEMENTS)
         assert report['app_groups'] == ENTITLEMENTS['com.apple.security.application-groups']
         subprocess.run(['codesign', '--verify', '--strict', str(image)], check=True)
+        sign_preserving_entitlements(image, macho(), metadata)
+        assert embedded_entitlements(image.read_bytes()) == {}
+        subprocess.run(['codesign', '--verify', '--strict', str(image)], check=True)
 
     print('PASS: raw XML entitlements survive unreadable codesign display; App Groups and other values preserved')
     print('PASS: unsigned input is empty; truncated signatures, invalid offsets/sizes and DER-only input fail')

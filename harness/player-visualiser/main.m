@@ -79,9 +79,11 @@ void SGAudioSetOutputReader(SGAudioOutputReader reader) { outputReader = reader;
 void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) {}
 // The playing track's URI, whatever is asked: the artwork below is always the playing track's own.
 NSString *SGURIString(id uri) { return gTrack; }
-CFTimeInterval SGPlayerTransitionEnds(void) { return 0; }
-BOOL SGRPlayerIsTransitioning(void) { return NO; }
-void SGRObservePlayerTransition(id owner, void (^changed)(id owner)) {}
+NSString *const SGPlayerTransitionNotification = @"spotifyglass.playerTransition";
+NSString *const SGPlayerTransitionEndedNotification = @"spotifyglass.playerTransitionEnded";
+static CFTimeInterval renderHold;
+CFTimeInterval SGPlayerRenderHoldEnds(void) { return renderHold; }
+BOOL SGRPlayerIsVisible(void) { return YES; }
 UIImage *SGRNowPlayingArtwork(NSString **trackURI, NSString **identity) {
     if (trackURI) *trackURI = gArtwork ? gTrack : nil;
     if (identity) *identity = gArtwork ? gArtworkID : nil;
@@ -383,6 +385,15 @@ int main(void) {
         NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
         [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
         HARNESS_CHECK([view valueForKey:@"_link"] && outputReader);
+        [center postNotificationName:SGPlayerTransitionNotification object:nil];
+        HARNESS_CHECK(outputReader);
+        [center postNotificationName:SGPlayerTransitionEndedNotification object:nil];
+        renderHold = CACurrentMediaTime() + 1;
+        [center postNotificationName:SGPlayerTransitionNotification object:nil];
+        HARNESS_CHECK(!outputReader);
+        renderHold = 0;
+        [center postNotificationName:SGPlayerTransitionEndedNotification object:nil];
+        HARNESS_CHECK(outputReader);
         coveredWindow = (UIWindow *)window;
         [center postNotificationName:SGRPlayerVisibilityDidChangeNotification object:nil];
         HARNESS_CHECK(![view valueForKey:@"_link"] && !outputReader);

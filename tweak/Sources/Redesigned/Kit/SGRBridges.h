@@ -21,6 +21,12 @@ typedef NS_ENUM(NSInteger, SGRArtworkQuality) {
 };
 // Read SGRNowPlayingArtwork on notification and attachment. Nil means no displayed artwork.
 extern NSNotificationName const SGRNowPlayingArtworkDidChangeNotification;
+// The foreground request is current. Native hosts can now replay a verified delivery.
+extern NSNotificationName const SGRNowPlayingArtworkWillResumeNotification;
+// The player scene, when attached, takes precedence over the bar's for artwork work.
+void SGRSetNowPlayingArtworkHost(UIView *host);
+// The source the Kit can fetch for this track, or nil for native-only delivery.
+NSString *SGRTrackArtworkSource(SPTPlayerTrack *track, NSURL **url);
 // A view read passes nil and must match a wanted Spotify digest. Only a delivery explicitly
 // requested for a track may pass its captured URI as evidence for a metadata-less source.
 void SGRSetNowPlayingArtwork(UIImage *image, NSString *trackURI, SGRArtworkQuality quality);
@@ -30,6 +36,14 @@ void SGRSetNowPlayingVerifiedArtwork(UIImage *image, NSString *trackURI, NSURL *
 // animated:]: the same identity is the same picture) are filled when asked for. Until the playing
 // track's own picture is in, this is the last one unless its owning album's choice was removed or replaced.
 UIImage *SGRNowPlayingArtwork(NSString **trackURI, NSString **identity);
+
+static inline UIImage *SGRCurrentTrackArtwork(NSString **identity) {
+    NSString *owner = nil;
+    UIImage *image = SGRNowPlayingArtwork(&owner, identity);
+    if (image && [owner isEqual:SGURIString(SGPlayerState().track.URI)]) return image;
+    if (identity) *identity = nil;
+    return nil;
+}
 
 #pragma mark - the player's open and close
 

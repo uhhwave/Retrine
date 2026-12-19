@@ -30,5 +30,6 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleVersion</key><string>1</string>
 </dict></plist>
 PLIST
+sh "$HERE/../catalyst-scene.sh" "$APP" MarginApp
 codesign -f -s - "$APP"
 "$APP/Contents/MacOS/lyric-margin"

@@ -1,0 +1,1792 @@
+#import "Core/SGCore.h"
+#import "Redesigned/Theme/SGRTheme.h"
+#import "Redesigned/Kit/SGRTokens.h"
+#import "Redesigned/Kit/SGRGlass.h"
+#import "Redesigned/Kit/SGRGlyph.h"
+#import "Redesigned/Kit/SGRSurface.h"
+#import "Redesigned/Kit/SGRAccent.h"
+#import "Redesigned/Kit/SGRBridges.h"
+#import "Settings/SGModPage.h"
+#import "../harness-wait.h"
+#import "../album/motion-player-double.h"
+#import "App/About/Backup.m"
+#import "../backup/theme-check.inc"
+#import "Shared/LikedSongs/LikedMarks.h"
+#import "Settings/SGLikedColor.h"
+#import "Redesigned/Kit/SGRPalette.h"
+#import "Redesigned/Kit/SGRBackdropInk.h"
+#import "Redesigned/Kit/SGRRestyle.h"
+#import "Redesigned/Kit/SGRField.h"
+#import <objc/message.h>
+#import "bar-colors.inc"
+#import "Redesigned/Library/Library.h"
+#import "Redesigned/Home/Home.h"
+#import "Redesigned/Search/Search.h"
+#import "Redesigned/Kit/SGRHeaderInfo.h"
+#import "Redesigned/Kit/SGRActionRow.h"
+
+@interface HomeHeaderView : UIView @end
+@implementation HomeHeaderView @end
+@interface _TtC11Home_UIImpl14HomeHeaderView : UIView @end
+@implementation _TtC11Home_UIImpl14HomeHeaderView @end
+@interface _TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI9TitleView : UIView @end
+@implementation _TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI9TitleView @end
+@interface _TtCOOOE11Home_ECMKitO19LegacyUI_ECMCoreKit10Components18SectionHeadingHome2UI7Private28NoIntrinsicContentSizeButton : UIButton @end
+@implementation _TtCOOOE11Home_ECMKitO19LegacyUI_ECMCoreKit10Components18SectionHeadingHome2UI7Private28NoIntrinsicContentSizeButton @end
+@interface SGRPlaylistHero : UIView
+@property (nonatomic) BOOL squareOnly;
+@end
+@implementation SGRPlaylistHero @end
+@interface SPTEncoreIconView : UIView
+@property (nonatomic, strong) UIColor *foregroundColor, *activeForegroundColor;
+@end
+@implementation SPTEncoreIconView @end
+@interface _TtCCE16Encore_ButtonKitO16EncoreFoundation6Encore6Button8Tertiary : UIView @end
+@implementation _TtCCE16Encore_ButtonKitO16EncoreFoundation6Encore6Button8Tertiary @end
+@interface _TtC28YourLibrary_YourLibraryXImpl15YourLibraryView : UIView @end
+@implementation _TtC28YourLibrary_YourLibraryXImpl15YourLibraryView @end
+@interface _TtC21YourLibrary_CommonKit22YourLibraryContentView : UIView @end
+@implementation _TtC21YourLibrary_CommonKit22YourLibraryContentView @end
+@interface _TtC21YourLibrary_CommonKit47YourLibrarySwipeableCollectionViewCellContainer : UICollectionViewCell @end
+@implementation _TtC21YourLibrary_CommonKit47YourLibrarySwipeableCollectionViewCellContainer @end
+@interface _TtC28YourLibrary_YourLibraryXImpl21YourLibraryHeaderView : UIView @end
+@implementation _TtC28YourLibrary_YourLibraryXImpl21YourLibraryHeaderView @end
+@interface _TtCO22Reprise_LiquidGlassKit11LiquidGlass12GradientView : UIView @end
+@implementation _TtCO22Reprise_LiquidGlassKit11LiquidGlass12GradientView @end
+@interface _TtC6Encore12MarqueeLabel : UIView @end
+@implementation _TtC6Encore12MarqueeLabel @end
+@interface _TtC21YourLibrary_CommonKit35YourLibraryHeaderContentFiltersView : UIView @end
+@implementation _TtC21YourLibrary_CommonKit35YourLibraryHeaderContentFiltersView @end
+@interface SGRSearchCardPlate : UIView @end
+@implementation SGRSearchCardPlate @end
+@interface _TtC18Search_FeatureImpl20HeaderViewController : UIViewController @end
+@implementation _TtC18Search_FeatureImpl20HeaderViewController @end
+@interface _TtC18Search_FeatureImpl29TouchCancellingCollectionView : UICollectionView
+@property (nonatomic, strong) UICollectionViewCell *result;
+@end
+@implementation _TtC18Search_FeatureImpl29TouchCancellingCollectionView
+- (void)layoutSubviews {}
+- (NSInteger)numberOfSections { return self.result ? 1 : 0; }
+- (NSInteger)numberOfItemsInSection:(NSInteger)section { return self.result ? 1 : 0; }
+- (UICollectionViewCell *)cellForItemAtIndexPath:(NSIndexPath *)path { return self.result; }
+- (NSArray<UICollectionViewCell *> *)visibleCells { return self.result ? @[self.result] : @[]; }
+@end
+@interface _TtC12Element_List18CollectionViewCell : UICollectionViewCell @end
+@implementation _TtC12Element_List18CollectionViewCell @end
+@interface SGRLyricsStyleCell : UITableViewCell @end
+@implementation SGRLyricsStyleCell @end
+@interface SGRLyricsPage : UITableViewController @end
+@implementation SGRLyricsPage @end
+@interface SGRLyricsTextStylePage : UITableViewController @end
+@implementation SGRLyricsTextStylePage @end
+@interface SGRKaraokeView : UIView @end
+@implementation SGRKaraokeView @end
+@interface SGRPlayerLyricsOverlay : UIView @end
+@implementation SGRPlayerLyricsOverlay @end
+@interface _TtC21Browse_BrowsePageImpl24BrowsePageViewController : UIViewController @end
+@implementation _TtC21Browse_BrowsePageImpl24BrowsePageViewController @end
+@interface SGRGlassShape : UIVisualEffectView
+@property (nonatomic, readonly) SGRThemePalette *palette;
+@end
+@interface _TtC21NowPlaying_ScrollImpl23NPVScrollViewController : UIViewController @end
+@implementation _TtC21NowPlaying_ScrollImpl23NPVScrollViewController @end
+
+// Only instrument Library layer creation and its token provider, not UIKit's notifications or other themes.
+static NSUInteger layerAssociations, layerObservers;
+static void recordLayerAssociation(id owner, const void *key, id value, objc_AssociationPolicy policy) {
+    if (value && [owner isKindOfClass:CALayer.class]) layerAssociations++;
+    objc_setAssociatedObject(owner, key, value, policy);
+}
+@interface LayerCenter : NSNotificationCenter @end
+@implementation LayerCenter
++ (instancetype)defaultCenter {
+    static LayerCenter *center;
+    if (!center) center = [self new];
+    return center;
+}
+- (void)addObserver:(id)observer selector:(SEL)selector name:(NSNotificationName)name object:(id)object {
+    if ([name isEqual:SGPageThemeDidChange]) layerObservers++;
+    [NSNotificationCenter.defaultCenter addObserver:observer selector:selector name:name object:object];
+}
+- (id)addObserverForName:(NSNotificationName)name object:(id)object queue:(NSOperationQueue *)queue usingBlock:(void (^)(NSNotification *))block {
+    if ([name isEqual:SGPageThemeDidChange]) layerObservers++;
+    return [NSNotificationCenter.defaultCenter addObserverForName:name object:object queue:queue usingBlock:block];
+}
+@end
+
+void SGRLibraryWatchFilterChanges(UIView *filters) {}
+static char kChipsKey, kFade, kBackingKey, kFoldedKey;
+#define NSNotificationCenter LayerCenter
+#define objc_setAssociatedObject recordLayerAssociation
+#import "Redesigned/Kit/SGRTokens.m"
+#import "LibraryRows.gen.m"
+#import "library-layers.inc"
+#undef objc_setAssociatedObject
+#undef NSNotificationCenter
+#import "home-labels.inc"
+#import "track-ink.inc"
+
+SGFlagCatalog SGGetFlagCatalog(void) { return (SGFlagCatalog){0}; }
+BOOL SGArtworkValidDesigns(id designs) { return NO; }
+NSDictionary *SGArtworkDesigns(NSError **error) { return @{}; }
+BOOL SGArtworkRestore(NSDictionary *designs, NSError **error) { return NO; }
+
+static BOOL solid, contrast;
+static UIImage *cover;
+static NSString *playing = @"track-a", *coverOwner = @"track-a";
+static __weak id<SGPlayerStateObserver> follower;
+
+@interface ThemeTrack : NSObject
+@property (nonatomic, copy) NSString *URI;
+@end
+@implementation ThemeTrack @end
+@interface ThemeState : NSObject
+@property (nonatomic, strong) ThemeTrack *track;
+@property (nonatomic, strong) SPTPlayerOptions *options;
+@end
+@implementation ThemeState @end
+
+static BOOL themedLaunch(void) { return [NSProcessInfo.processInfo.arguments containsObject:@"themed-launch"]; }
+@interface ThemeLaunchDefaults : NSObject @end
+@implementation ThemeLaunchDefaults
++ (void)load {
+    if (themedLaunch()) {
+        [NSUserDefaults.standardUserDefaults setVolatileDomain:@{SGRKeyAccent:@(-1), SGRKeyAccentAuto:@NO,
+            SGRKeyTheme:@{@"active":@"light", @"custom":@[]}} forName:NSArgumentDomain];
+        SGPrefsChanged();
+    }
+}
+@end
+
+void SGAddPlayerStateObserver(id<SGPlayerStateObserver> value) { follower = value; }
+NSString *SGURIString(id uri) { return uri; }
+SPTPlayerState *SGPlayerState(void) {
+    if (!playing) return nil;
+    ThemeState *state = [ThemeState new];
+    state.track = [ThemeTrack new];
+    state.track.URI = playing;
+    return (id)state;
+}
+BOOL FixtureSolid(void) { return solid; }
+BOOL FixtureContrast(void) { return contrast; }
+BOOL SGIsDebugBuild(void) { return NO; }
+void SGAlbumQueueMarkSource(UIView *view) {}
+CFTimeInterval SGRHomeProbeBegin(void) { return 0; }
+void SGRHomeProbeEnd(SGRHomeProbe probe, CFTimeInterval began) {}
+void SGRHomeContentChanged(UIView *view) {}
+NSString *SGRHomeShelfIdentity(UIView *shelf) { return nil; }
+void SGRHomeNoteShelf(NSString *identity) {}
+void SGRInstallHomeThemeAppearance(void) {}
+static __weak UIView *featuredCard;
+BOOL SGRHomeInTopPicks(UIView *view) { return view == featuredCard; }
+SGRHomePageTint *SGRHomeTintForList(UICollectionView *list) { return nil; }
+void SGRHomeTintForCover(UIImage *image, BOOL strong, void (^completion)(UIColor *color)) {
+    completion(SGColorRGB(0x372334));
+}
+NSString *const SGRSearchListIdentifier = @"BrowsePage.ContentScrollView";
+void SGRSearchCloseGap(UICollectionView *list) {}
+BOOL SGRHomeShelfHidden(NSString *identity) { return NO; }
+NSString *SGRHomeTopPicksFrom(void) { return nil; }
+void SGRHomeMeasureAgain(UIView *view) {}
+BOOL SGRHomeTopPicksActive(void) { return NO; }
+UICollectionView *SGRHomeShelfList(UIView *shelf) { return nil; }
+NSArray *SGRHomeHiddenShelves(void) { return @[]; }
+void SGRHomeSelectShelf(NSString *identity) {}
+void SGRHomeSetShelfShown(NSString *identity, BOOL shown) {}
+BOOL SGRedesignedUI(void) { return YES; }
+BOOL SGRedesignAvailable(void) { return YES; }
+NSNotificationName const SGRNowPlayingArtworkDidChangeNotification = @"theme.artwork";
+NSNotificationName const SGRFieldColorDidChangeNotification = @"theme.field";
+UIImage *SGRNowPlayingArtwork(NSString **uri, NSString **identity) {
+    if (uri) *uri = coverOwner;
+    if (identity) *identity = coverOwner;
+    return cover;
+}
+
+static NSInteger rgb(UIColor *color) {
+    CGFloat r, g, b;
+    HARNESS_CHECK([color getRed:&r green:&g blue:&b alpha:NULL]);
+    return (lround(r*255) << 16) | (lround(g*255) << 8) | lround(b*255);
+}
+
+static double linear(double c) { return c > .04045 ? pow((c+.055)/1.055,2.4) : c/12.92; }
+static double brightness(UIColor *color) {
+    CGFloat r, g, b, a;
+    HARNESS_CHECK([color getRed:&r green:&g blue:&b alpha:&a] && a == 1);
+    return .2126*linear(r) + .7152*linear(g) + .0722*linear(b) + .05;
+}
+
+static void checkContrast(SGRThemePalette *palette) {
+    for (UIColor *fill in @[palette.canvas, palette.card, palette.glass]) {
+        double y = brightness(fill);
+        for (UIColor *ink in @[palette.primary, palette.secondary, palette.tertiary, palette.accent, palette.hairline]) {
+            double z = brightness(ink);
+            double target = ink == palette.hairline ? (contrast ? 4.5 : 3) : (contrast ? 7 : 4.5);
+            if (MAX(y,z)/MIN(y,z) < target) HARNESS_FAIL(@"%@ on %@ fails %.1f", ink, fill, target);
+        }
+    }
+}
+
+static void checkRails(void) {
+    SGRThemePalette *player = SGRThemeForPage(@"player");
+    for (UIColor *rail in @[SGRPlayerBarFillOver(nil, NO, NO), SGRPlayerBarFillOver(nil, YES, NO),
+                            SGRPlayerBarFillOver(nil, NO, YES), SGRPlayerBarFillOver(nil, YES, YES),
+                            SGRPlayerBarTrackOver(nil)]) {
+        double y = brightness(player.canvas), z = brightness(rail);
+        HARNESS_CHECK(MAX(y,z) / MIN(y,z) >= (contrast ? 4.5 : 3));
+    }
+}
+
+static void checkBar(BOOL opaque) {
+    UIColor *film = SGRBarFilmColor(UIColor.blackColor);
+    CGFloat r, g, b, a;
+    HARNESS_CHECK([film getRed:&r green:&g blue:&b alpha:&a] && r == 0 && g == 0 && b == 0);
+    HARNESS_CHECK((a == 1) == opaque);
+    double worst = brightness([UIColor colorWithWhite:1-a alpha:1]);
+    for (UIColor *color in @[SGRBarTextInk(NO), SGRBarTextInk(YES), SGRBarSelectedInk()])
+        HARNESS_CHECK(brightness(color) / worst >= 4.5);
+}
+
+@interface ReuseTable : UITableView
+@property (nonatomic, strong) UITableViewCell *cell;
+@end
+@implementation ReuseTable
+- (UITableViewCell *)dequeueReusableCellWithIdentifier:(NSString *)identifier { return self.cell; }
+@end
+
+static void checkSlider(void) {
+    SGModRow *row = SGSliderRow(@"Gain", @"Level", 0, 10, 1, ^double { return 3; }, ^(double value) {}, nil);
+    SGModPage *settings = [[SGModPage alloc] initWithTitle:@"Audio" intro:nil sections:@[SGSection(nil, @[row])] footer:nil];
+    [settings loadViewIfNeeded];
+    ReuseTable *table = [ReuseTable new];
+    NSIndexPath *path = [NSIndexPath indexPathForRow:0 inSection:0];
+    for (NSString *name in @[@"dark", @"light", @"dark"]) {
+        BOOL light = [name isEqual:@"light"];
+        HARNESS_CHECK(SGRThemeSelect(name));
+        table.cell = [settings tableView:table cellForRowAtIndexPath:path];
+        UILabel *title = (id)SGFirstView(table.cell.contentView, ^BOOL(UIView *view) {
+            return [view isKindOfClass:UILabel.class] && [((UILabel *)view).text isEqual:@"Gain"];
+        });
+        UISlider *slider = (id)SGFirstView(table.cell.contentView, ^BOOL(UIView *v) { return [v isKindOfClass:UISlider.class]; });
+        HARNESS_CHECK(rgb(title.textColor) == (light ? 0x15171A : 0xFFFFFF));
+        HARNESS_CHECK(CGColorGetAlpha(slider.maximumTrackTintColor.CGColor) == (light ? 1 : 0.16));
+    }
+}
+
+static NSAttributedString *colored(NSString *text, UIColor *color) {
+    return [[NSAttributedString alloc] initWithString:text attributes:color ? @{NSForegroundColorAttributeName:color} : @{}];
+}
+
+static NSInteger runColor(NSAttributedString *text, NSUInteger index) {
+    return rgb([text attribute:NSForegroundColorAttributeName atIndex:index effectiveRange:NULL]);
+}
+
+static NSData *drawTitle(UILabel *label) {
+    UIGraphicsImageRendererFormat *format = UIGraphicsImageRendererFormat.defaultFormat;
+    format.scale = 1;
+    format.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:label.bounds.size format:format];
+    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [label drawTextInRect:label.bounds];
+    }];
+    return CFBridgingRelease(CGDataProviderCopyData(CGImageGetDataProvider(image.CGImage)));
+}
+
+static void checkControls(UIView *home) {
+    UIVisualEffectView *blur = [UIVisualEffectView new];
+    blur.backgroundColor = [UIColor colorWithWhite:0 alpha:0.12];
+    UILabel *label = [UILabel new];
+    label.textColor = UIColor.whiteColor;
+    label.attributedText = colored(@"Title", nil);
+    [blur.contentView addSubview:label];
+    [home addSubview:blur];
+    HARNESS_CHECK(rgb(label.textColor) == 0x15171A);
+    NSMutableAttributedString *mixed = [colored(@"abc", nil) mutableCopy];
+    [mixed addAttribute:NSForegroundColorAttributeName value:UIColor.whiteColor range:NSMakeRange(1,1)];
+    [mixed addAttribute:NSForegroundColorAttributeName value:UIColor.blueColor range:NSMakeRange(2,1)];
+    label.attributedText = mixed;
+    HARNESS_CHECK(runColor(label.attributedText, 0) == 0x15171A && runColor(label.attributedText, 1) == 0x15171A);
+    HARNESS_CHECK(runColor(label.attributedText, 2) == 0x0000FF);
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+    [button setTitle:@"Title" forState:UIControlStateNormal];
+    [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    [home addSubview:button];
+    HARNESS_CHECK(rgb(button.currentTitleColor) == 0x15171A);
+    [button setTitleColor:UIColor.whiteColor forState:UIControlStateSelected];
+    HARNESS_CHECK(rgb([button titleColorForState:UIControlStateSelected]) == 0x15171A);
+    [button setAttributedTitle:colored(@"Again", UIColor.whiteColor) forState:UIControlStateNormal];
+    HARNESS_CHECK(runColor(button.currentAttributedTitle, 0) == 0x15171A);
+    UIButtonConfiguration *configuration = [UIButtonConfiguration plainButtonConfiguration];
+    configuration.attributedTitle = colored(@"Configure", UIColor.whiteColor);
+    configuration.baseForegroundColor = UIColor.whiteColor;
+    UIButton *configured = [UIButton buttonWithConfiguration:configuration primaryAction:nil];
+    [home addSubview:configured];
+    HARNESS_CHECK(rgb(configured.configuration.baseForegroundColor) == 0x15171A);
+    configured.configuration = configuration;
+    HARNESS_CHECK(runColor(configured.configuration.attributedTitle, 0) == 0x15171A);
+    [blur removeFromSuperview];
+    [button removeFromSuperview];
+    [configured removeFromSuperview];
+    HARNESS_CHECK(rgb(button.currentTitleColor) == 0xFFFFFF && runColor(button.currentAttributedTitle, 0) == 0xFFFFFF);
+    HARNESS_CHECK(rgb(configured.configuration.baseForegroundColor) == 0xFFFFFF);
+    HARNESS_CHECK(runColor(label.attributedText, 1) == 0xFFFFFF && runColor(label.attributedText, 2) == 0x0000FF);
+}
+
+static void checkSubtree(UIView *home) {
+    UIView *container = [UIView new];
+    UILabel *child = [UILabel new];
+    child.textColor = UIColor.whiteColor;
+    [container addSubview:child];
+    [home addSubview:container];
+    HARNESS_CHECK(rgb(child.textColor) == 0x15171A);
+    [container removeFromSuperview];
+    HARNESS_CHECK(rgb(child.textColor) == 0xFFFFFF);
+    [home addSubview:container];
+    HARNESS_CHECK(rgb(child.textColor) == 0x15171A);
+    child.textColor = UIColor.blueColor;
+    HARNESS_CHECK(rgb(child.textColor) == 0x0000FF);
+    container.backgroundColor = [UIColor colorWithWhite:1 alpha:0.15];
+    HARNESS_CHECK(CGColorGetAlpha(container.backgroundColor.CGColor) == 0.15);
+    UIView *scrim = [UIView new];
+    scrim.backgroundColor = [UIColor colorWithWhite:0 alpha:0.65];
+    UILabel *caption = [UILabel new];
+    caption.textColor = UIColor.whiteColor;
+    [scrim addSubview:caption];
+    UIImageView *artwork = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"music.note"]];
+    [artwork addSubview:scrim];
+    [home addSubview:artwork];
+    HARNESS_CHECK(rgb(caption.textColor) == 0xFFFFFF);
+    UIView *shelf = [UIView new];
+    [home addSubview:shelf];
+    UILabel *name = [UILabel new], *description = [UILabel new];
+    name.accessibilityIdentifier = description.accessibilityIdentifier = @"Encore.Label-internal";
+    [shelf addSubview:name];
+    [shelf addSubview:description];
+    themeShelfLabels(shelf);
+    name.attributedText = colored(@"Rebound", UIColor.whiteColor);
+    description.attributedText = colored(@"Description", nil);
+    HARNESS_CHECK(runColor(name.attributedText, 0) == 0x15171A && runColor(description.attributedText, 0) == 0x515865);
+    SGRSearchCardPlate *gradient = [SGRSearchCardPlate new];
+    UILabel *genre = [UILabel new];
+    genre.textColor = UIColor.whiteColor;
+    [gradient addSubview:genre];
+    [home addSubview:gradient];
+    HARNESS_CHECK(rgb(genre.textColor) == 0xFFFFFF);
+    SGSetInt(SGKeyLikedColor, 0xFFFF00);
+    SGLikedMark *mark = [SGLikedMark new];
+    [home addSubview:mark];
+    [mark bind:@"spotify:track:1" selected:YES];
+    HARNESS_CHECK(rgb(mark.indicator.backgroundColor) == 0 && rgb(mark.indicator.tintColor) == 0xFFFF00);
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyLikedColor];
+    UIView *results = [UIView new];
+    results.accessibilityIdentifier = @"AutocompleteSERPViewController";
+    [home.window addSubview:results];
+    HARNESS_CHECK(rgb(results.backgroundColor) == 0xF2F4F8);
+    [results removeFromSuperview];
+}
+
+@interface ClearChipView : UICollectionViewCell @end
+@implementation ClearChipView @end
+@interface LibraryChips : UICollectionView
+@property (nonatomic, copy) NSArray<UICollectionViewCell *> *chips;
+@end
+@implementation LibraryChips
+- (NSArray<UICollectionViewCell *> *)visibleCells { return self.chips; }
+@end
+
+static UIImage *solidImage(UIColor *color, CGSize size) {
+    UIGraphicsImageRendererFormat *format = UIGraphicsImageRendererFormat.defaultFormat;
+    format.scale = 1;
+    format.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [color setFill];
+        [context fillRect:(CGRect){CGPointZero, size}];
+    }];
+}
+
+static UIImage *whiteIcon(CGFloat width) {
+    return [solidImage(UIColor.whiteColor, CGSizeMake(width, 12)) imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+}
+
+static void checkLibraryReuse(UIWindow *window) {
+    UICollectionViewCell *cell = [[_TtC21YourLibrary_CommonKit47YourLibrarySwipeableCollectionViewCellContainer alloc]
+        initWithFrame:CGRectMake(0,0,390,80)];
+    UIView *item = [[UIView alloc] initWithFrame:cell.bounds];
+    UIView *wrapper = [[UIView alloc] initWithFrame:item.bounds];
+    UIView *art = [[UIView alloc] initWithFrame:CGRectMake(0,8,64,64)];
+    art.accessibilityIdentifier = @"Artwork.Row.Library";
+    [cell.contentView addSubview:item];
+    [item addSubview:wrapper];
+    [item addSubview:art];
+    UILabel *title = [UILabel new], *metadata = [UILabel new];
+    for (UILabel *label in @[title, metadata]) {
+        label.textColor = UIColor.whiteColor;
+        label.text = @"Library";
+        label.accessibilityIdentifier = @"Encore.Label-internal";
+        [wrapper addSubview:label];
+    }
+    cell.contentView.backgroundColor = item.backgroundColor = wrapper.backgroundColor = UIColor.blackColor;
+    item.accessibilityIdentifier = @"Playlist.Row.Library";
+    [window addSubview:cell];
+    HARNESS_CHECK(SGRThemeSelect(@"light"));
+    for (NSString *name in @[@"Playlist.Row.Library", @"ImportMusic.Row.Library"]) {
+        [cell prepareForReuse];
+        item.accessibilityIdentifier = name;
+        BOOL action = [name isEqual:@"ImportMusic.Row.Library"];
+        if (action) title.accessibilityIdentifier = metadata.accessibilityIdentifier = nil;
+        title.textColor = metadata.textColor = UIColor.whiteColor;
+        [cell layoutIfNeeded];
+        HARNESS_CHECK(cell.window == window && rgb(item.backgroundColor) == 0xF2F4F8);
+        HARNESS_CHECK(rgb(wrapper.backgroundColor) == 0xF2F4F8 && rgb(cell.contentView.backgroundColor) == 0xF2F4F8);
+        HARNESS_CHECK(rgb(title.textColor) == 0x15171A && rgb(metadata.textColor) == 0x515865);
+        if (action) {
+            UIView *pane = art.subviews.firstObject;
+            HARNESS_CHECK([pane isKindOfClass:UIVisualEffectView.class] && ((UIVisualEffectView *)pane).effect);
+            HARNESS_CHECK(CGRectEqualToRect(pane.frame, art.bounds) && art.clipsToBounds && art.layer.cornerRadius == 6);
+        }
+        HARNESS_CHECK(SGRThemeSelect(@"dark"));
+        HARNESS_CHECK(rgb(item.backgroundColor) == 0 && rgb(wrapper.backgroundColor) == 0 && rgb(cell.contentView.backgroundColor) == 0);
+        HARNESS_CHECK(rgb(title.textColor) == 0xFFFFFF);
+        if (!action) HARNESS_CHECK(SGRThemeSelect(@"light"));
+    }
+    [cell removeFromSuperview];
+    puts("theme: in-window Library reuse, ImportMusic glass and titles, Dark restoration passed");
+}
+
+static void checkListCanvasAndSearch(UIWindow *window) {
+    UIWindow *other = [[UIWindow alloc] initWithWindowScene:window.windowScene];
+    UIViewController *browse = [_TtC21Browse_BrowsePageImpl24BrowsePageViewController new];
+    other.rootViewController = browse;
+    UICollectionView *browseList = [[UICollectionView alloc] initWithFrame:window.bounds collectionViewLayout:[UICollectionViewFlowLayout new]];
+    browseList.accessibilityIdentifier = @"BrowsePage.ContentScrollView";
+    browse.view.backgroundColor = browseList.backgroundColor = UIColor.blackColor;
+    [browse.view addSubview:browseList];
+    [other addSubview:browse.view];
+    UIView *page = [[_TtC28YourLibrary_YourLibraryXImpl15YourLibraryView alloc] initWithFrame:window.bounds];
+    UIView *content = [[_TtC21YourLibrary_CommonKit22YourLibraryContentView alloc] initWithFrame:page.bounds];
+    UICollectionView *list = [[UICollectionView alloc] initWithFrame:content.bounds collectionViewLayout:[UICollectionViewFlowLayout new]];
+    list.accessibilityIdentifier = @"YourLibraryContent.collectionView";
+    list.backgroundView = [UIView new];
+    page.backgroundColor = content.backgroundColor = list.backgroundColor = list.backgroundView.backgroundColor = UIColor.blackColor;
+    [content addSubview:list];
+    [page addSubview:content];
+    [window addSubview:page];
+    UIView *search = [[UIView alloc] initWithFrame:window.bounds];
+    search.accessibilityIdentifier = @"search.results";
+    UITableView *results = [[UITableView alloc] initWithFrame:search.bounds];
+    results.backgroundColor = UIColor.clearColor;
+    results.backgroundView = [UIView new];
+    results.backgroundView.backgroundColor = UIColor.blackColor;
+    [search addSubview:results];
+    UIView *field = [[_TtCCE16Encore_ButtonKitO16EncoreFoundation6Encore6Button8Tertiary alloc] initWithFrame:CGRectMake(0,0,370,48)];
+    field.accessibilityIdentifier = @"SearchHeaderFind.SearchBar";
+    UILabel *label = [UILabel new];
+    SPTEncoreIconView *glassIcon = [SPTEncoreIconView new];
+    [field addSubview:label];
+    [field addSubview:glassIcon];
+    [search addSubview:field];
+    [window addSubview:search];
+    HARNESS_CHECK(rgb(label.textColor) == 0xFFFFFF && rgb(glassIcon.foregroundColor) == 0xFFFFFF);
+    HARNESS_CHECK(SGRThemeSelect(@"light"));
+    HARNESS_CHECK(browseList.window == other && rgb(browseList.backgroundColor) == 0xF2F4F8 && rgb(browse.view.backgroundColor) == 0xF2F4F8);
+    browseList.layer.backgroundColor = browse.view.layer.backgroundColor = UIColor.blackColor.CGColor;
+    [browse viewDidLayoutSubviews];
+    for (UIView *view in @[browse.view, browseList])
+        HARNESS_CHECK(rgb([UIColor colorWithCGColor:view.layer.backgroundColor]) == 0xF2F4F8);
+    for (UIView *view in @[page, content, list, list.backgroundView, results, results.backgroundView])
+        HARNESS_CHECK(rgb([UIColor colorWithCGColor:view.layer.backgroundColor]) == 0xF2F4F8);
+    HARNESS_CHECK(rgb(label.textColor) == 0x15171A && rgb(glassIcon.foregroundColor) == 0x15171A);
+    label.textColor = glassIcon.foregroundColor = UIColor.blackColor;
+    HARNESS_CHECK(rgb(label.textColor) == 0x15171A && rgb(glassIcon.foregroundColor) == 0x15171A);
+    list.backgroundView = [UIView new];
+    list.backgroundView.backgroundColor = list.backgroundColor = UIColor.blackColor;
+    list.layer.backgroundColor = UIColor.blackColor.CGColor;
+    SGRLibraryThemeList(list);
+    HARNESS_CHECK(rgb(list.backgroundView.backgroundColor) == 0xF2F4F8 && rgb([UIColor colorWithCGColor:list.layer.backgroundColor]) == 0xF2F4F8);
+    NSString *key = SGRThemeDuplicate(@"light", @"Viewport");
+    HARNESS_CHECK(SGRThemeSetColor(key, @"library", @"canvas", @0xCDEFFF));
+    for (UIView *view in @[page, content, list, list.backgroundView])
+        HARNESS_CHECK(rgb(view.backgroundColor) == 0xCDEFFF);
+    HARNESS_CHECK(rgb(results.backgroundColor) == 0xF2F4F8);
+    HARNESS_CHECK(SGRThemeSelect(@"dark"));
+    HARNESS_CHECK(rgb(browseList.backgroundColor) == 0 && rgb(browse.view.backgroundColor) == 0);
+    other.rootViewController = nil;
+    other.windowScene = nil;
+    puts("theme: Browse canvas in secondary scene window, layout repaint and black reset passed");
+    for (UIView *view in @[page, content, list, list.backgroundView, results.backgroundView])
+        HARNESS_CHECK(rgb(view.backgroundColor) == 0);
+    HARNESS_CHECK(CGColorGetAlpha(results.backgroundColor.CGColor) == 0);
+    HARNESS_CHECK(rgb(label.textColor) == 0xFFFFFF && rgb(glassIcon.foregroundColor) == 0xFFFFFF);
+    [search removeFromSuperview];
+    [page removeFromSuperview];
+    HARNESS_CHECK(SGRThemeDelete(key));
+    puts("theme: Library viewport, replacement background, Search table and live Search field passed");
+}
+
+static void checkSearchInk(UIWindow *window) {
+    UIViewController *pushed = [UIViewController new];
+    UIViewController *header = [_TtC18Search_FeatureImpl20HeaderViewController new];
+    [pushed addChildViewController:header];
+    [pushed.view addSubview:header.view];
+    [header didMoveToParentViewController:pushed];
+    UIView *results = [[UIView alloc] initWithFrame:window.bounds];
+    results.accessibilityIdentifier = @"AutocompleteSERPViewController";
+    [pushed.view addSubview:results];
+    UICollectionView *list = [[_TtC18Search_FeatureImpl29TouchCancellingCollectionView alloc]
+        initWithFrame:results.bounds collectionViewLayout:[UICollectionViewFlowLayout new]];
+    list.backgroundColor = UIColor.blackColor;
+    [results addSubview:list];
+    [window addSubview:pushed.view];
+    NSMutableArray<UICollectionViewCell *> *cells = [NSMutableArray array];
+    NSMutableArray<UILabel *> *titles = [NSMutableArray array], *metadata = [NSMutableArray array];
+    for (NSString *identifier in @[@"Components.AlbumRowSearch", @"Components.UI.TrackRowSearch"]) {
+        UICollectionViewCell *cell = [[_TtC12Element_List18CollectionViewCell alloc] initWithFrame:CGRectMake(0,0,320,72)];
+        cell.backgroundColor = UIColor.blackColor;
+        [list addSubview:cell];
+        [cells addObject:cell];
+        UIView *row = [[UIView alloc] initWithFrame:cell.bounds];
+        row.accessibilityIdentifier = identifier;
+        [cell.contentView addSubview:row];
+        UILabel *title = [UILabel new], *artist = [UILabel new];
+        artist.frame = CGRectMake(0,24,180,16);
+        title.accessibilityIdentifier = artist.accessibilityIdentifier = @"Encore.Label-internal";
+        title.textColor = UIColor.whiteColor;
+        title.text = @"Record";
+        artist.attributedText = colored(@"Artist", SGColorRGB(0xB3B3B3));
+        [row addSubview:title];
+        [row addSubview:artist];
+        [titles addObject:title];
+        [metadata addObject:artist];
+    }
+    UIView *bar = [UIView new];
+    bar.accessibilityIdentifier = @"SearchBarSearch";
+    UITextField *field = [[UITextField alloc] initWithFrame:CGRectMake(0,0,320,44)];
+    field.textColor = field.tintColor = UIColor.whiteColor;
+    field.attributedText = colored(@"Bladee", UIColor.whiteColor);
+    field.attributedPlaceholder = colored(@"Search", UIColor.whiteColor);
+    [bar addSubview:field];
+    UITextView *query = [[UITextView alloc] initWithFrame:CGRectMake(0,44,320,44)];
+    query.attributedText = colored(@"Bladee", UIColor.whiteColor);
+    query.textColor = query.tintColor = UIColor.whiteColor;
+    query.typingAttributes = @{NSForegroundColorAttributeName: UIColor.whiteColor};
+    [header.view addSubview:query];
+    [header.view addSubview:bar];
+    UICollectionViewCell *hint = [[_TtC12Element_List18CollectionViewCell alloc] initWithFrame:CGRectMake(0,0,320,48)];
+    hint.backgroundColor = UIColor.blackColor;
+    [list addSubview:hint];
+    [cells addObject:hint];
+    UIView *suggestion = [UIView new];
+    suggestion.accessibilityIdentifier = @"Components.UI.AutocompleteRowSearch";
+    SPTEncoreIconView *icon = [SPTEncoreIconView new];
+    icon.foregroundColor = UIColor.whiteColor;
+    [suggestion addSubview:icon];
+    UIImage *image = whiteIcon(12);
+    UIImageView *arrow = [[UIImageView alloc] initWithImage:image];
+    arrow.tintColor = UIColor.whiteColor;
+    [suggestion addSubview:arrow];
+    [hint.contentView addSubview:suggestion];
+    UIButton *clear = [UIButton buttonWithType:UIButtonTypeCustom];
+    clear.tintColor = UIColor.whiteColor;
+    [clear setImage:image forState:UIControlStateNormal];
+    [bar addSubview:clear];
+    HARNESS_CHECK(SGRThemeSelect(@"light"));
+    query.accessibilityIdentifier = @"SearchBarSearch.TextField";
+    [list layoutSubviews];
+    HARNESS_CHECK(rgb(list.backgroundColor) == 0xF2F4F8);
+    for (UICollectionViewCell *cell in cells) {
+        [cell prepareForReuse];
+        HARNESS_CHECK(rgb(cell.backgroundColor) == 0);
+        [cell layoutSubviews];
+        HARNESS_CHECK(rgb(cell.backgroundColor) == 0xF2F4F8);
+    }
+    for (UILabel *title in titles) HARNESS_CHECK(rgb(title.textColor) == 0x15171A);
+    for (UILabel *artist in metadata) HARNESS_CHECK(runColor(artist.attributedText, 0) == 0x515865);
+    HARNESS_CHECK(rgb(icon.foregroundColor) == 0x15171A && rgb(arrow.tintColor) == 0x15171A);
+    HARNESS_CHECK(arrow.image.renderingMode == UIImageRenderingModeAlwaysTemplate);
+    HARNESS_CHECK(rgb(clear.tintColor) == 0x15171A && clear.currentImage.renderingMode == UIImageRenderingModeAlwaysTemplate);
+    HARNESS_CHECK(runColor(field.attributedText, 0) == 0x15171A && runColor(field.attributedPlaceholder, 0) == 0x515865);
+    HARNESS_CHECK(rgb(field.tintColor) == SGRAccentRGB());
+    HARNESS_CHECK(rgb(query.textColor) == 0x15171A && runColor(query.attributedText, 0) == 0x15171A);
+    HARNESS_CHECK(rgb(query.typingAttributes[NSForegroundColorAttributeName]) == 0x15171A && rgb(query.tintColor) == SGRAccentRGB());
+    query.textColor = query.tintColor = UIColor.whiteColor;
+    query.selectedRange = NSMakeRange(query.text.length, 0);
+    query.typingAttributes = @{NSForegroundColorAttributeName: UIColor.whiteColor, NSKernAttributeName: @2};
+    [query insertText:@"!"];
+    HARNESS_CHECK([query.text isEqual:@"Bladee!"] && runColor(query.attributedText, 6) == 0x15171A);
+    NSAttributedString *edited = [[NSAttributedString alloc] initWithString:@"Edited query"
+        attributes:@{NSForegroundColorAttributeName: UIColor.whiteColor, NSKernAttributeName: @1}];
+    query.attributedText = edited;
+    NSDictionary *typing = @{NSForegroundColorAttributeName: UIColor.whiteColor, NSKernAttributeName: @3};
+    query.typingAttributes = typing;
+    HARNESS_CHECK(runColor(query.attributedText, 0) == 0x15171A && rgb(query.tintColor) == SGRAccentRGB());
+    HARNESS_CHECK(rgb(query.typingAttributes[NSForegroundColorAttributeName]) == 0x15171A && [query.typingAttributes[NSKernAttributeName] isEqual:@3]);
+    field.textColor = UIColor.whiteColor;
+    HARNESS_CHECK(rgb(field.textColor) == 0x15171A);
+    field.attributedText = colored(@"New query", UIColor.whiteColor);
+    field.attributedPlaceholder = colored(@"Find", UIColor.whiteColor);
+    HARNESS_CHECK(runColor(field.attributedText, 0) == 0x15171A && runColor(field.attributedPlaceholder, 0) == 0x515865);
+    field.text = @"Latest input";
+    HARNESS_CHECK(SGRThemeSelect(@"dark"));
+    HARNESS_CHECK([field.text isEqual:@"Latest input"] && rgb(field.textColor) == 0xFFFFFF && rgb(field.tintColor) == 0xFFFFFF);
+    HARNESS_CHECK([field.placeholder isEqual:@"Find"] && runColor(field.attributedPlaceholder, 0) == 0xFFFFFF);
+    HARNESS_CHECK([query.attributedText isEqual:edited] && [query.typingAttributes isEqual:typing]);
+    HARNESS_CHECK(rgb(query.textColor) == 0xFFFFFF && rgb(query.tintColor) == 0xFFFFFF);
+    puts("theme: pushed Search UITextView query, typed and attributed edits, typing attributes, cursor and Dark restoration passed");
+    HARNESS_CHECK(arrow.image == image && clear.currentImage == image && rgb(icon.foregroundColor) == 0xFFFFFF);
+    for (UILabel *title in titles) HARNESS_CHECK(rgb(title.textColor) == 0xFFFFFF);
+    for (UILabel *artist in metadata) HARNESS_CHECK(runColor(artist.attributedText, 0) == 0xB3B3B3);
+    HARNESS_CHECK(rgb(list.backgroundColor) == 0 && rgb(cells.firstObject.backgroundColor) == 0);
+    [pushed.view removeFromSuperview];
+    puts("theme: pushed Search list and reused Album/Track rows, metadata, suggestions and header ink passed");
+}
+
+static void checkHeaderScrim(UIWindow *window) {
+    UIView *header = [_TtC28YourLibrary_YourLibraryXImpl21YourLibraryHeaderView new];
+    CAGradientLayer *fade = libraryFade(header);
+    NSArray *stock = fade.colors;
+    UIView *scrim = [_TtCO22Reprise_LiquidGlassKit11LiquidGlass12GradientView new];
+    [header addSubview:scrim];
+    CAGradientLayer *native = [CAGradientLayer layer];
+    NSArray *stops = @[(id)[UIColor.blackColor colorWithAlphaComponent:0.75].CGColor, (id)UIColor.clearColor.CGColor];
+    native.colors = stops;
+    [scrim.layer addSublayer:native];
+    HARNESS_CHECK(SGRThemeSelect(@"light"));
+    [window addSubview:header];
+    for (CAGradientLayer *layer in @[fade, native]) {
+        HARNESS_CHECK(rgb([UIColor colorWithCGColor:(__bridge CGColorRef)layer.colors.firstObject]) == 0xF2F4F8);
+        HARNESS_CHECK(CGColorGetAlpha((__bridge CGColorRef)layer.colors.lastObject) == 0);
+    }
+    HARNESS_CHECK(CGColorGetAlpha((__bridge CGColorRef)native.colors.firstObject) == 0.75);
+    fade.colors = stock;
+    native.colors = stops;
+    backRootChips(header, nil);
+    HARNESS_CHECK(rgb([UIColor colorWithCGColor:(__bridge CGColorRef)fade.colors.firstObject]) == 0xF2F4F8);
+    HARNESS_CHECK(rgb([UIColor colorWithCGColor:(__bridge CGColorRef)native.colors.firstObject]) == 0xF2F4F8);
+    HARNESS_CHECK(SGRThemeSelect(@"dark"));
+    HARNESS_CHECK([fade.colors isEqual:stock] && [native.colors isEqual:stops]);
+    [header removeFromSuperview];
+    puts("theme: detached Library header, native scrim and owned fade, layout repaint and exact Dark reset passed");
+}
+
+static UICollectionView *darkSearchResults(UIWindow *window) {
+    HARNESS_CHECK(!SGRThemeEnabled());
+    SEL add = @selector(addObserver:selector:name:object:);
+    Method method = class_getInstanceMethod(NSNotificationCenter.class, add);
+    IMP original = method_getImplementation(method);
+    __block NSUInteger observers = 0;
+    IMP probe = imp_implementationWithBlock(^(NSNotificationCenter *center, id observer, SEL selector, NSString *name, id object) {
+        if ([name isEqual:SGPageThemeDidChange]) ++observers;
+        ((void (*)(id, SEL, id, SEL, NSString *, id))original)(center, add, observer, selector, name, object);
+    });
+    method_setImplementation(method, probe);
+    _TtC18Search_FeatureImpl29TouchCancellingCollectionView *list =
+        [[_TtC18Search_FeatureImpl29TouchCancellingCollectionView alloc] initWithFrame:window.bounds
+                                                             collectionViewLayout:[UICollectionViewFlowLayout new]];
+    list.accessibilityIdentifier = @"search.results";
+    list.result = [[_TtC12Element_List18CollectionViewCell alloc] initWithFrame:CGRectMake(0,0,320,72)];
+    UIImageView *art = [[UIImageView alloc] initWithImage:solidImage(UIColor.blueColor, CGSizeMake(48,48))];
+    [list.result.contentView addSubview:art];
+    [list addSubview:list.result];
+    [window addSubview:list];
+    [list layoutIfNeeded];
+    method_setImplementation(method, original);
+    imp_removeBlock(probe);
+    HARNESS_CHECK(!observers);
+    return list;
+}
+
+static NSArray *washStops(UICollectionView *list) {
+    [list layoutIfNeeded];
+    HARNESS_CHECK([list.backgroundView.layer isKindOfClass:CAGradientLayer.class]);
+    return ((CAGradientLayer *)list.backgroundView.layer).colors;
+}
+
+static void checkDarkFirstLists(UIWindow *window, UICollectionView *search) {
+    NSArray *stockWash = washStops(search);
+    HARNESS_CHECK(rgb([UIColor colorWithCGColor:(__bridge CGColorRef)stockWash.firstObject]) != 0xFFFFFF);
+    UIView *cell = [[_TtC21YourLibrary_CommonKit47YourLibrarySwipeableCollectionViewCellContainer alloc]
+        initWithFrame:CGRectMake(0,0,390,80)];
+    UIView *header = [[_TtC28YourLibrary_YourLibraryXImpl21YourLibraryHeaderView alloc] initWithFrame:CGRectMake(0,0,390,142)];
+    UIView *filters = [[_TtC21YourLibrary_CommonKit35YourLibraryHeaderContentFiltersView alloc]
+        initWithFrame:CGRectMake(0,70,390,44)];
+    LibraryChips *chips = [[LibraryChips alloc] initWithFrame:filters.bounds collectionViewLayout:[UICollectionViewFlowLayout new]];
+    chips.accessibilityIdentifier = @"Layout.CollectionView";
+    UICollectionViewCell *outer = [[UICollectionViewCell alloc] initWithFrame:CGRectMake(0,0,96,36)];
+    ClearChipView *clear = [[ClearChipView alloc] initWithFrame:CGRectMake(96,0,32,32)];
+    clear.contentView.layer.cornerRadius = 16;
+    clear.contentView.backgroundColor = UIColor.blackColor;
+    clear.selected = YES;
+    UIView *dismiss = [UIView new];
+    dismiss.tintColor = UIColor.whiteColor;
+    CAShapeLayer *cross = [CAShapeLayer layer];
+    cross.fillColor = UIColor.whiteColor.CGColor;
+    cross.strokeColor = UIColor.lightGrayColor.CGColor;
+    [dismiss.layer addSublayer:cross];
+    [clear.contentView addSubview:dismiss];
+    SPTEncoreIconView *close = [SPTEncoreIconView new];
+    close.accessibilityIdentifier = @"Encore.IconView";
+    close.foregroundColor = close.activeForegroundColor = UIColor.whiteColor;
+    [dismiss addSubview:close];
+    UICollectionViewCell *flat = [[UICollectionViewCell alloc] initWithFrame:CGRectMake(128,0,60,32)];
+    flat.selected = YES;
+    UILabel *flatTitle = [UILabel new];
+    flatTitle.textColor = UIColor.whiteColor;
+    [flat.contentView addSubview:flatTitle];
+    chips.chips = @[outer, clear, flat];
+    for (UICollectionViewCell *visible in chips.chips) [chips addSubview:visible];
+    [filters addSubview:chips];
+    UIView *pill = [[UIView alloc] initWithFrame:CGRectMake(2,2,92,32)];
+    pill.layer.cornerRadius = 16;
+    pill.clipsToBounds = YES;
+    outer.backgroundColor = outer.contentView.backgroundColor = pill.backgroundColor = UIColor.blackColor;
+    [outer.contentView addSubview:pill];
+    UIButton *chip = [UIButton buttonWithType:UIButtonTypeCustom], *sort = [UIButton buttonWithType:UIButtonTypeCustom];
+    UIView *sortRow = [UIView new];
+    sortRow.accessibilityIdentifier = @"YourLibraryContent.sort";
+    SPTEncoreIconView *sortIcon = [SPTEncoreIconView new];
+    sortIcon.accessibilityIdentifier = @"Components.UI.SortArrowsIcon";
+    sortIcon.foregroundColor = sortIcon.activeForegroundColor = UIColor.whiteColor;
+    [sortRow addSubview:sortIcon];
+    UIImage *original = whiteIcon(12), *replacement = whiteIcon(8);
+    UIImageView *arrows = [[UIImageView alloc] initWithImage:original];
+    [sort setImage:original forState:UIControlStateNormal];
+    [sort setImage:replacement forState:UIControlStateSelected];
+    UIButtonConfiguration *look = [UIButtonConfiguration plainButtonConfiguration];
+    look.image = original;
+    look.baseForegroundColor = UIColor.whiteColor;
+    look.imageColorTransformer = ^UIColor *(UIColor *input) { return UIColor.whiteColor; };
+    UIButton *order = [UIButton buttonWithConfiguration:look primaryAction:nil];
+    [sortRow addSubview:order];
+    NSTextAttachment *attachment = [NSTextAttachment new];
+    attachment.image = original;
+    attachment.bounds = CGRectMake(1,2,12,12);
+    UILabel *inlineIcon = [UILabel new];
+    inlineIcon.attributedText = [NSAttributedString attributedStringWithAttachment:attachment];
+    [sortRow addSubview:inlineIcon];
+    UIButton *grid = [UIButton buttonWithConfiguration:look primaryAction:nil];
+    grid.accessibilityIdentifier = @"YourLibraryContent.gridToggle";
+    grid.tintColor = sort.tintColor = arrows.tintColor = UIColor.whiteColor;
+    for (UIButton *button in @[chip, sort]) {
+        [button setTitle:@"Order" forState:UIControlStateNormal];
+        [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    }
+    [pill addSubview:chip];
+    [sortRow addSubview:arrows];
+    [sortRow addSubview:sort];
+    [header addSubview:sortRow];
+    [header addSubview:grid];
+    [window addSubview:header];
+    [header addSubview:filters];
+    [window addSubview:cell];
+    CAGradientLayer *fade = libraryFade(header);
+    backRootChips(header, filters);
+    CALayer *backing = header.layer.sublayers.firstObject;
+    CALayer *edge = backing.sublayers.firstObject;
+    UIView *item = [[UIView alloc] initWithFrame:cell.bounds];
+    UIView *art = [[UIView alloc] initWithFrame:CGRectMake(0,0,48,48)];
+    item.accessibilityIdentifier = @"Playlist.Row.Library";
+    art.accessibilityIdentifier = @"Artwork.Row.Library";
+    UIView *content = [[UIView alloc] initWithFrame:item.bounds];
+    content.backgroundColor = item.backgroundColor = UIColor.blackColor;
+    UILabel *title = [UILabel new], *metadata = [UILabel new];
+    for (UILabel *label in @[title, metadata]) {
+        label.accessibilityIdentifier = @"Encore.Label-internal";
+        label.textColor = UIColor.whiteColor;
+        label.attributedText = colored(@"Library", UIColor.whiteColor);
+        [content addSubview:label];
+    }
+    UIView *pin = [[UIView alloc] initWithFrame:CGRectMake(0,0,12,12)];
+    pin.accessibilityIdentifier = @"Components.UI.PinIcon";
+    pin.hidden = YES;
+    [content addSubview:pin];
+    [cell addSubview:item];
+    [item addSubview:art];
+    [item addSubview:content];
+    styleDetails(cell, item, NO);
+    pinnedGroup(cell, item);
+    hairline(cell, art);
+    CALayer *panel = item.layer.sublayers.firstObject, *divider = cell.layer.sublayers.lastObject;
+    HARNESS_CHECK(!SGRThemeEnabled() && !layerAssociations && !layerObservers);
+    HARNESS_CHECK(CGColorEqualToColor(panel.backgroundColor, SGRElevated(UIColor.blackColor).CGColor));
+    HARNESS_CHECK(CGColorEqualToColor(backing.backgroundColor, UIColor.blackColor.CGColor));
+    HARNESS_CHECK(CGColorEqualToColor(divider.backgroundColor, SGRHairline().CGColor));
+    HARNESS_CHECK(CGColorEqualToColor(edge.backgroundColor, SGRHairline().CGColor));
+    NSArray *stockFade = fade.colors;
+    HARNESS_CHECK(SGRThemeSelect(@"light"));
+    HARNESS_CHECK(rgb([UIColor colorWithCGColor:(__bridge CGColorRef)washStops(search).firstObject]) == 0xFFFFFF);
+    HARNESS_CHECK(runColor(title.attributedText, 0) == 0x15171A && rgb(metadata.textColor) == 0x515865);
+    HARNESS_CHECK(rgb(chip.currentTitleColor) == 0x15171A && rgb(sort.currentTitleColor) == 0x15171A);
+    HARNESS_CHECK(rgb(clear.contentView.backgroundColor) == 0xFFFFFF && rgb(dismiss.tintColor) == 0x15171A);
+    HARNESS_CHECK(rgb([UIColor colorWithCGColor:cross.fillColor]) == 0x15171A && rgb([UIColor colorWithCGColor:cross.strokeColor]) == 0x15171A);
+    HARNESS_CHECK(rgb(flatTitle.textColor) == 0x15171A);
+    HARNESS_CHECK(rgb(order.configuration.imageColorTransformer(UIColor.whiteColor)) == 0x15171A);
+    UIButtonConfiguration *edited = order.configuration;
+    edited.title = @"Order";
+    order.configuration = edited;
+    for (SPTEncoreIconView *icon in @[close, sortIcon]) {
+        HARNESS_CHECK(rgb(icon.foregroundColor) == 0x15171A && rgb(icon.activeForegroundColor) == 0x15171A);
+        icon.foregroundColor = icon.activeForegroundColor = UIColor.whiteColor;
+        HARNESS_CHECK(rgb(icon.foregroundColor) == 0x15171A && rgb(icon.activeForegroundColor) == 0x15171A);
+    }
+    sortIcon.foregroundColor = UIColor.greenColor;
+    HARNESS_CHECK([sortIcon.foregroundColor isEqual:UIColor.greenColor]);
+    close.activeForegroundColor = UIColor.lightGrayColor;
+    HARNESS_CHECK(rgb(close.activeForegroundColor) == 0x15171A);
+    NSTextAttachment *shown = [inlineIcon.attributedText attribute:NSAttachmentAttributeName atIndex:0 effectiveRange:NULL];
+    HARNESS_CHECK(shown.image.renderingMode == UIImageRenderingModeAlwaysTemplate && CGRectEqualToRect(shown.bounds, attachment.bounds));
+    HARNESS_CHECK(runColor(inlineIcon.attributedText, 0) == 0x15171A);
+    HARNESS_CHECK(CGColorGetAlpha(outer.layer.backgroundColor) == 0 && CGColorGetAlpha(outer.contentView.layer.backgroundColor) == 0);
+    HARNESS_CHECK(rgb(pill.backgroundColor) == 0xFFFFFF && pill.layer.cornerRadius == 16 && pill.clipsToBounds);
+    HARNESS_CHECK(arrows.image.renderingMode == UIImageRenderingModeAlwaysTemplate && rgb(arrows.tintColor) == 0x15171A);
+    HARNESS_CHECK(sort.currentImage.renderingMode == UIImageRenderingModeAlwaysTemplate && rgb(sort.tintColor) == 0x15171A);
+    HARNESS_CHECK([sort imageForState:UIControlStateSelected].renderingMode == UIImageRenderingModeAlwaysTemplate);
+    HARNESS_CHECK(grid.configuration.image.renderingMode == UIImageRenderingModeAlwaysTemplate && rgb(grid.tintColor) == 0x15171A);
+    arrows.image = replacement;
+    [sort setImage:replacement forState:UIControlStateNormal];
+    look.image = replacement;
+    grid.configuration = look;
+    for (UIImage *image in @[arrows.image, sort.currentImage, grid.configuration.image])
+        HARNESS_CHECK(image.renderingMode == UIImageRenderingModeAlwaysTemplate && image.size.width == 8);
+    outer.selected = YES;
+    SGRLibraryThemeFilters(filters);
+    HARNESS_CHECK(rgb(chip.currentTitleColor) == 0xFFFFFF && rgb(pill.backgroundColor) == rgb(SGRAccent()));
+    HARNESS_CHECK(pill.layer.cornerRadius == 16 && pill.clipsToBounds && CGColorGetAlpha(outer.layer.backgroundColor) == 0);
+    pin.hidden = NO;
+    styleDetails(cell, item, NO);
+    HARNESS_CHECK(CGColorGetAlpha(content.layer.backgroundColor) == 0 && rgb(item.backgroundColor) == 0xF2F4F8);
+    HARNESS_CHECK(CGRectEqualToRect(panel.frame, CGRectMake(8,4,374,72)) && panel.cornerRadius > 0);
+    HARNESS_CHECK(rgb(title.textColor) == 0x15171A && runColor(metadata.attributedText, 0) == 0x515865);
+    HARNESS_CHECK(rgb([UIColor colorWithCGColor:panel.backgroundColor]) == 0xFFFFFF);
+    HARNESS_CHECK(rgb([UIColor colorWithCGColor:backing.backgroundColor]) == 0xF2F4F8);
+    HARNESS_CHECK(rgb([UIColor colorWithCGColor:(__bridge CGColorRef)fade.colors.firstObject]) == 0xF2F4F8);
+    HARNESS_CHECK(CGColorGetAlpha(divider.backgroundColor) == 1 && CGColorGetAlpha(edge.backgroundColor) == 1);
+    NSString *key = SGRThemeDuplicate(@"light", @"Library");
+    HARNESS_CHECK(SGRThemeSetColor(key, @"library", @"canvas", @0xCDEFFF));
+    HARNESS_CHECK(SGRThemeSetColor(key, @"library", @"card", @0xDDEEFF));
+    HARNESS_CHECK(SGRThemeSetColor(key, @"library", @"primary", @0x123456));
+    HARNESS_CHECK(rgb(title.textColor) == 0x123456 && rgb(sort.currentTitleColor) == 0x123456);
+    HARNESS_CHECK(rgb(item.backgroundColor) == 0xCDEFFF && rgb(arrows.tintColor) == 0x123456 && rgb(grid.tintColor) == 0x123456);
+    HARNESS_CHECK(rgb([UIColor colorWithCGColor:cross.fillColor]) == 0x123456);
+    HARNESS_CHECK(rgb(chip.currentTitleColor) == 0xDDEEFF);
+    HARNESS_CHECK(rgb([UIColor colorWithCGColor:backing.backgroundColor]) == 0xCDEFFF);
+    HARNESS_CHECK(rgb([UIColor colorWithCGColor:(__bridge CGColorRef)fade.colors.firstObject]) == 0xCDEFFF);
+    HARNESS_CHECK(rgb([UIColor colorWithCGColor:panel.backgroundColor]) == 0xDDEEFF);
+    item.accessibilityIdentifier = @"Components.UI.CardLibrary";
+    art.accessibilityIdentifier = @"Components.UI.CardLibrary.Artwork";
+    SGRLibraryRefreshRowLayers(cell);
+    HARNESS_CHECK(!panel.superlayer && divider.hidden && item.layer.sublayers.firstObject == art.layer);
+    HARNESS_CHECK(rgb(item.backgroundColor) == 0xCDEFFF && rgb(content.backgroundColor) == 0xCDEFFF);
+    HARNESS_CHECK(SGRThemeSelect(@"light"));
+    HARNESS_CHECK(!panel.superlayer && rgb(item.backgroundColor) == 0xF2F4F8 && rgb(content.backgroundColor) == 0xF2F4F8);
+    item.accessibilityIdentifier = @"Playlist.Row.Library";
+    art.accessibilityIdentifier = @"Artwork.Row.Library";
+    HARNESS_CHECK(SGRThemeSelect(key));
+    hairline(cell, nil);
+    [cell removeFromSuperview];
+    UIView *detached = [[UIView alloc] initWithFrame:cell.bounds];
+    UIView *row = [[UIView alloc] initWithFrame:cell.bounds];
+    [detached addSubview:row];
+    pinnedGroup(detached, row);
+    CALayer *cached = row.layer.sublayers.firstObject;
+    HARNESS_CHECK(rgb([UIColor colorWithCGColor:cached.backgroundColor]) != 0xDDEEFF);
+    [window addSubview:detached];
+    pinnedGroup(detached, row);
+    HARNESS_CHECK(rgb([UIColor colorWithCGColor:cached.backgroundColor]) == 0xDDEEFF);
+    [detached removeFromSuperview];
+    [window addSubview:cell];
+    pinnedGroup(cell, item);
+    hairline(cell, art);
+    HARNESS_CHECK(panel == item.layer.sublayers.firstObject && rgb([UIColor colorWithCGColor:panel.backgroundColor]) == 0xDDEEFF);
+    HARNESS_CHECK(SGRThemeSelect(@"dark"));
+    HARNESS_CHECK([washStops(search) isEqual:stockWash]);
+    [search removeFromSuperview];
+    puts("theme: Dark-first Search wash, zero theme observers, Light repaint and exact Dark restoration passed");
+    HARNESS_CHECK(!SGRThemeEnabled() && !layerAssociations && !layerObservers);
+    HARNESS_CHECK(CGColorEqualToColor(panel.backgroundColor, SGRElevated(UIColor.blackColor).CGColor));
+    HARNESS_CHECK(CGColorEqualToColor(divider.backgroundColor, SGRHairline().CGColor));
+    HARNESS_CHECK(CGColorEqualToColor(edge.backgroundColor, SGRHairline().CGColor));
+    HARNESS_CHECK(CGColorEqualToColor(backing.backgroundColor, UIColor.blackColor.CGColor));
+    HARNESS_CHECK([fade.colors isEqual:stockFade]);
+    HARNESS_CHECK(rgb(title.textColor) == 0xFFFFFF && [metadata.textColor isEqual:SGRSecondary()]);
+    HARNESS_CHECK(rgb(content.backgroundColor) == 0 && rgb(item.backgroundColor) == 0);
+    HARNESS_CHECK(rgb(chip.currentTitleColor) == 0xFFFFFF && rgb(sort.currentTitleColor) == 0xFFFFFF);
+    HARNESS_CHECK(rgb(outer.backgroundColor) == 0 && rgb(outer.contentView.backgroundColor) == 0 && rgb(pill.backgroundColor) == 0);
+    HARNESS_CHECK(arrows.image == replacement && sort.currentImage == replacement && grid.configuration.image == replacement);
+    HARNESS_CHECK([sort imageForState:UIControlStateSelected] == replacement && replacement.renderingMode == UIImageRenderingModeAlwaysOriginal);
+    HARNESS_CHECK(rgb(arrows.tintColor) == 0xFFFFFF && rgb(sort.tintColor) == 0xFFFFFF && rgb(grid.tintColor) == 0xFFFFFF);
+    HARNESS_CHECK(rgb(clear.contentView.backgroundColor) == 0 && rgb(dismiss.tintColor) == 0xFFFFFF);
+    HARNESS_CHECK(CGColorEqualToColor(cross.fillColor, UIColor.whiteColor.CGColor) && CGColorEqualToColor(cross.strokeColor, UIColor.lightGrayColor.CGColor));
+    HARNESS_CHECK(rgb(order.configuration.imageColorTransformer(UIColor.blackColor)) == 0xFFFFFF);
+    HARNESS_CHECK([order.configuration.title isEqual:@"Order"]);
+    HARNESS_CHECK([close.foregroundColor isEqual:UIColor.whiteColor] && [close.activeForegroundColor isEqual:UIColor.lightGrayColor]);
+    HARNESS_CHECK([sortIcon.foregroundColor isEqual:UIColor.greenColor] && [sortIcon.activeForegroundColor isEqual:UIColor.whiteColor]);
+    HARNESS_CHECK([inlineIcon.attributedText attribute:NSAttachmentAttributeName atIndex:0 effectiveRange:NULL] == attachment);
+    HARNESS_CHECK(attachment.image == original && original.renderingMode == UIImageRenderingModeAlwaysOriginal);
+    [cell removeFromSuperview];
+    [header removeFromSuperview];
+    HARNESS_CHECK(SGRThemeDelete(key));
+    puts("theme: Dark-first Library layers, live override, reuse, exact restoration; zero layer associations and observers");
+    puts("theme: Library rounded pills, canvas pin surround, template icons, live replacements and Dark originals passed");
+    puts("theme: ClearChip, missing pill, shape glyphs, sort attachment and transformer restoration passed");
+    puts("theme: baked Encore inks, late assignments, chromatic preservation and exact Dark reset passed");
+}
+
+static void checkEditing(UIView *home, UILabel *title) {
+    HARNESS_CHECK(!SGRThemeRename(@"light", @"Changed") && !SGRThemeDelete(@"artwork"));
+    NSString *key = SGRThemeDuplicate(@"light", @"Sea");
+    HARNESS_CHECK(key && SGRThemeRename(key, @"Ocean"));
+    HARNESS_CHECK(!SGRThemeRename(key, @"\n") && !SGRThemeSetColor(key, nil, @"card", @YES));
+    HARNESS_CHECK(SGRThemeSetColor(key, nil, @"primary", @0x152535));
+    HARNESS_CHECK(SGRThemeSetColor(key, nil, @"card", @0xFFEEFF));
+    for (NSString *page in @[@"home", @"library", @"detail", @"player"]) {
+        HARNESS_CHECK(SGRThemeSetColor(key, page, @"primary", @0x123456));
+        HARNESS_CHECK(rgb(SGRThemeForPage(page).primary) == 0x123456);
+        HARNESS_CHECK(rgb(SGRThemeForPage(page).card) == 0xFFEEFF);
+    }
+    HARNESS_CHECK(rgb(title.textColor) == 0x123456);
+    HARNESS_CHECK(SGRThemeSetColor(key, @"home", @"canvas", @0xEBF0FF));
+    HARNESS_CHECK(SGRThemeSetColor(key, @"player", @"canvas", @0x101010));
+    checkRails();
+    HARNESS_CHECK(SGRThemeSetColor(key, @"player", @"canvas", nil));
+    HARNESS_CHECK(rgb(home.backgroundColor) == 0xEBF0FF);
+    HARNESS_CHECK(SGRThemeSetColor(key, @"home", @"primary", nil));
+    HARNESS_CHECK(rgb(title.textColor) == 0x152535 && rgb(home.backgroundColor) == 0xEBF0FF);
+    NSDictionary *stored = [NSUserDefaults.standardUserDefaults persistentDomainForName:NSBundle.mainBundle.bundleIdentifier];
+    NSDictionary *custom = [stored[@"spotifyglass.redesign.theme"][@"custom"] firstObject];
+    HARNESS_CHECK([custom[@"name"] isEqual:@"Ocean"] && [custom[@"pages"][@"detail"][@"primary"] isEqual:@0x123456]);
+    NSString *copy = SGRThemeDuplicate(key, @"Copy");
+    HARNESS_CHECK(![key isEqual:copy] && [SGRThemePreset(copy)[@"pages"] isEqual:custom[@"pages"]]);
+    HARNESS_CHECK(SGRThemeReset(copy, @"home") && rgb(home.backgroundColor) == 0xF2F4F8);
+    HARNESS_CHECK(rgb(SGRThemeForPage(@"player").primary) == 0x123456);
+    HARNESS_CHECK(SGRThemeReset(copy, nil) && rgb(SGRThemeForPage(@"player").primary) == 0x15171A);
+    HARNESS_CHECK(SGRThemeDelete(copy) && !SGPageColors && !SGRThemePreset(copy));
+    HARNESS_CHECK(SGRThemeSelect(key) && rgb(home.backgroundColor) == 0xEBF0FF);
+    HARNESS_CHECK(SGRThemeSetColor(key, @"home", @"canvas", @0x1ED760));
+    HARNESS_CHECK(rgb([UIColor colorWithCGColor:home.layer.backgroundColor]) == 0x1ED760);
+    HARNESS_CHECK(SGRThemeSetColor(key, @"home", @"canvas", @0x121212));
+    HARNESS_CHECK(rgb([UIColor colorWithCGColor:home.layer.backgroundColor]) == 0x121212);
+    for (NSString *role in @[@"primary", @"secondary", @"glass", @"accent", @"card", @"canvas"])
+        HARNESS_CHECK(SGRThemeSetColor(key, @"library", role, @0x777777));
+    checkContrast(SGRThemeForPage(@"library"));
+    HARNESS_CHECK(SGRThemeSelect(@"dark") && !SGRThemeForPage(nil));
+    HARNESS_CHECK([title.textColor isEqual:UIColor.whiteColor] && [home.backgroundColor isEqual:UIColor.blackColor]);
+    HARNESS_CHECK(!SGRThemeSelect(@"deleted"));
+    [NSUserDefaults.standardUserDefaults setObject:@{@"active":@"light", @"custom":@[@42]} forKey:SGRKeyTheme];
+    HARNESS_CHECK([SGRThemeDocument()[@"active"] isEqual:@"dark"] && ![SGRThemeDocument()[@"custom"] count]);
+}
+
+static void changed(NSNotificationName name) {
+    [NSNotificationCenter.defaultCenter postNotificationName:name object:nil];
+}
+
+static void checkPlayerControls(UIWindow *window) {
+    UIVisualEffectView *bar = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleDark]];
+    UIButton *play = [UIButton buttonWithType:UIButtonTypeCustom], *next = [UIButton buttonWithType:UIButtonTypeCustom];
+    play.accessibilityIdentifier = @"SPTNowPlayingPlayButton";
+    next.accessibilityIdentifier = @"retrine.nowplayingbar.next";
+    next.tintColor = UIColor.whiteColor;
+    [next setImage:[UIImage systemImageNamed:@"forward.fill"] forState:UIControlStateNormal];
+    SGRGlyphView *mini = [[SGRGlyphView alloc] initWithSymbol:@"play.fill" pointSize:20 weight:UIImageSymbolWeightRegular];
+    [play addSubview:mini];
+    [bar.contentView addSubview:play];
+    [bar.contentView addSubview:next];
+    [window addSubview:bar];
+    UIViewController *player = [_TtC21NowPlaying_ScrollImpl23NPVScrollViewController new];
+    UIView *marquee = [_TtC6Encore12MarqueeLabel new];
+    marquee.accessibilityIdentifier = @"now-playing-title-label";
+    UILabel *title = [UILabel new], *copy = [UILabel new];
+    title.textColor = copy.textColor = UIColor.whiteColor;
+    title.text = copy.text = @"Now playing";
+    [marquee addSubview:title];
+    [player.view addSubview:marquee];
+    UIButton *shuffle = [UIButton buttonWithType:UIButtonTypeCustom], *repeat = [UIButton buttonWithType:UIButtonTypeCustom];
+    shuffle.accessibilityIdentifier = @"Components.UI.ShuffleButton";
+    repeat.accessibilityIdentifier = @"Nowplaying-RepeatButton";
+    UIImage *image = whiteIcon(14);
+    [shuffle setImage:image forState:UIControlStateNormal];
+    shuffle.tintColor = repeat.tintColor = UIColor.whiteColor;
+    SPTEncoreIconView *icon = [SPTEncoreIconView new];
+    icon.foregroundColor = icon.activeForegroundColor = UIColor.whiteColor;
+    [shuffle addSubview:icon];
+    SGRGlyphView *repeatGlyph = [[SGRGlyphView alloc] initWithSymbol:@"repeat" pointSize:20 weight:UIImageSymbolWeightRegular];
+    [repeat addSubview:repeatGlyph];
+    [player.view addSubview:shuffle];
+    [player.view addSubview:repeat];
+    [window addSubview:player.view];
+    HARNESS_CHECK(SGRThemeSelect(@"light"));
+    HARNESS_CHECK(rgb(mini.tintColor) == 0xFFFFFF && rgb(next.tintColor) == 0xFFFFFF);
+    [marquee addSubview:copy];
+    copy.attributedText = colored(@"Copy", UIColor.whiteColor);
+    HARNESS_CHECK(rgb(title.textColor) == 0x15171A && runColor(copy.attributedText, 0) == 0x15171A);
+    NSMutableArray<SGRGlyphView *> *transport = [NSMutableArray array];
+    NSArray *ids = @[@"SPTNowPlayingPreviousTrackButton", @"SPTNowPlayingPlayButton", @"SPTNowPlayingNextTrackButton"];
+    SPTEncoreIconView *native = [SPTEncoreIconView new];
+    native.foregroundColor = UIColor.whiteColor;
+    for (NSString *symbol in @[@"backward.fill", @"play.fill", @"forward.fill"]) {
+        UIView *host = [[UIView alloc] initWithFrame:CGRectMake(0,0,56,56)];
+        host.accessibilityIdentifier = ids[transport.count];
+        [player.view addSubview:host];
+        if (!transport.count) [host addSubview:native];
+        SGRGlyphView *glyph = [[SGRGlyphView alloc] initWithSymbol:symbol pointSize:30 weight:UIImageSymbolWeightRegular];
+        SGRPlayerPlaceGlyph(glyph, host, 0);
+        glyph.tintColor = UIColor.whiteColor;
+        HARNESS_CHECK(rgb(glyph.tintColor) == 0x15171A);
+        [transport addObject:glyph];
+    }
+    HARNESS_CHECK(rgb(native.foregroundColor) == 0x15171A);
+    HARNESS_CHECK(rgb(icon.foregroundColor) == 0x15171A && rgb(repeatGlyph.tintColor) == 0x15171A);
+    HARNESS_CHECK(rgb(shuffle.tintColor) == 0x15171A && shuffle.currentImage.renderingMode == UIImageRenderingModeAlwaysTemplate);
+    shuffle.selected = repeat.selected = YES;
+    HARNESS_CHECK(rgb(icon.foregroundColor) == SGRAccentRGB() && rgb(repeatGlyph.tintColor) == SGRAccentRGB());
+    HARNESS_CHECK(rgb(shuffle.tintColor) == SGRAccentRGB());
+    NSString *key = SGRThemeDuplicate(@"light", @"Player controls");
+    HARNESS_CHECK(SGRThemeSetColor(key, @"player", @"accent", @0x405060));
+    HARNESS_CHECK(SGRThemeSetColor(key, @"player", @"primary", @0x203040));
+    HARNESS_CHECK(rgb(title.textColor) == 0x203040 && rgb(copy.textColor) == 0x203040);
+    for (SGRGlyphView *glyph in transport) HARNESS_CHECK(rgb(glyph.tintColor) == 0x203040);
+    HARNESS_CHECK(rgb(mini.tintColor) == 0xFFFFFF && rgb(next.tintColor) == 0xFFFFFF);
+    HARNESS_CHECK(rgb(native.foregroundColor) == 0x203040);
+    HARNESS_CHECK(rgb(icon.activeForegroundColor) == 0x405060 && rgb(repeatGlyph.tintColor) == 0x405060);
+    shuffle.selected = repeat.selected = NO;
+    HARNESS_CHECK(rgb(icon.foregroundColor) == 0x203040 && rgb(repeatGlyph.tintColor) == 0x203040);
+    [transport.firstObject removeFromSuperview];
+    HARNESS_CHECK(SGRThemeSelect(@"dark"));
+    [player.view addSubview:transport.firstObject];
+    for (SGRGlyphView *glyph in transport) HARNESS_CHECK([glyph.tintColor isEqual:UIColor.whiteColor]);
+    HARNESS_CHECK(rgb(mini.tintColor) == 0xFFFFFF && rgb(next.tintColor) == 0xFFFFFF);
+    [bar removeFromSuperview];
+    puts("theme: Mini-Player Play/Next stay white on dark glass, full-screen transport follows Light, override and Dark");
+    HARNESS_CHECK([native.foregroundColor isEqual:UIColor.whiteColor]);
+    HARNESS_CHECK(rgb(title.textColor) == 0xFFFFFF && runColor(copy.attributedText, 0) == 0xFFFFFF);
+    HARNESS_CHECK(shuffle.currentImage == image && rgb(shuffle.tintColor) == 0xFFFFFF && rgb(icon.foregroundColor) == 0xFFFFFF);
+    HARNESS_CHECK(rgb(repeatGlyph.tintColor) == 0xFFFFFF);
+    [player.view removeFromSuperview];
+    HARNESS_CHECK(SGRThemeDelete(key));
+    puts("theme: Player transport mounted/detached, marquee copies, Shuffle/Repeat states and Dark reset passed");
+}
+
+static void checkPlayerBackgroundInk(UIWindow *window) {
+    UIViewController *player = [_TtC21NowPlaying_ScrollImpl23NPVScrollViewController new];
+    [window addSubview:player.view];
+    UIView *pill = [UIView new], *disc = [UIView new], *plain = [UIView new];
+    for (UIView *view in @[pill, disc, plain]) [player.view addSubview:view];
+    UIImageView *glyph = [UIImageView new];
+    SPTEncoreIconView *encore = [SPTEncoreIconView new];
+    [disc addSubview:glyph];
+    [disc addSubview:encore];
+    for (NSNumber *increased in @[@NO, @YES]) {
+        contrast = increased.boolValue;
+        HARNESS_CHECK(SGRThemeSelect(@"light"));
+        pill.backgroundColor = SGRPrimary();
+        disc.backgroundColor = SGRInkPlainColor(disc, 0.46, 0.46);
+        if (contrast) {
+            glyph.tintColor = SGRThemeForPage(@"player").canvas;
+            encore.foregroundColor = glyph.tintColor;
+            HARNESS_CHECK(rgb(glyph.tintColor) == 0xF2F4F8 && rgb(encore.foregroundColor) == 0xF2F4F8);
+            HARNESS_CHECK(brightness(encore.foregroundColor) / brightness(disc.backgroundColor) >= 7);
+        }
+        plain.backgroundColor = UIColor.whiteColor;
+        for (UIView *view in @[pill, disc]) {
+            UIColor *fill = [UIColor colorWithCGColor:view.layer.backgroundColor];
+            if (rgb(fill) != 0x15171A) HARNESS_FAIL(@"%@ ink: %@ (Increase Contrast %d)", view == pill ? @"pill" : @"disc", fill, contrast);
+            HARNESS_CHECK(brightness(player.view.backgroundColor) / brightness(fill) >= (contrast ? 7 : 4.5));
+        }
+        HARNESS_CHECK([plain.backgroundColor isEqual:UIColor.whiteColor]);
+        plain.backgroundColor = SGRSecondary();
+        HARNESS_CHECK([plain.backgroundColor isEqual:SGRSecondary()]);
+        plain.backgroundColor = SGRTertiary();
+        HARNESS_CHECK([plain.backgroundColor isEqual:SGRTertiary()]);
+        plain.backgroundColor = UIColor.whiteColor;
+        NSString *key = SGRThemeDuplicate(@"light", @"Player ink");
+        HARNESS_CHECK(SGRThemeSetColor(key, @"player", @"primary", @0x123456));
+        if (rgb(pill.backgroundColor) != 0x123456)
+            HARNESS_FAIL(@"Player override: pill %@, page %@", pill.backgroundColor, SGRThemeForView(pill).primary);
+        HARNESS_CHECK([plain.backgroundColor isEqual:UIColor.whiteColor]);
+        disc.backgroundColor = SGRThemeForPage(@"player").primary;
+        HARNESS_CHECK(rgb(disc.backgroundColor) == 0x123456);
+        if (contrast) {
+            glyph.tintColor = SGRThemeForPage(@"player").canvas;
+            encore.foregroundColor = encore.activeForegroundColor = glyph.tintColor;
+            HARNESS_CHECK(rgb(encore.foregroundColor) == 0xF2F4F8 && rgb(encore.activeForegroundColor) == 0xF2F4F8);
+        }
+        HARNESS_CHECK(SGRThemeSelect(@"dark"));
+        HARNESS_CHECK([pill.backgroundColor isEqual:UIColor.whiteColor] && [disc.backgroundColor isEqual:UIColor.whiteColor]);
+        if (contrast) {
+            HARNESS_CHECK(rgb(glyph.tintColor) == 0x121212 && rgb(encore.foregroundColor) == 0x121212 &&
+                          rgb(encore.activeForegroundColor) == 0x121212);
+            puts("theme: Player canvas tint and Encore glyph pass 7:1 on the active disc and restore stock ink");
+        }
+        HARNESS_CHECK(SGRThemeDelete(key));
+    }
+    contrast = NO;
+    [player.view removeFromSuperview];
+    puts("theme: Player ink backgrounds, Increase Contrast, page override, plain white and Dark restoration passed");
+}
+
+static UILabel *headingText(UIView *host, NSString *text) {
+    return (id)SGFirstView(host, ^BOOL(UIView *view) {
+        return [view isKindOfClass:UILabel.class] && !view.hidden && view.alpha > 0 && [((UILabel *)view).text isEqual:text];
+    });
+}
+
+static UIView *addHeading(UIWindow *window) {
+    UIView *heading = [[UIView alloc] initWithFrame:CGRectMake(0,50,320,56)];
+    heading.accessibilityIdentifier = @"Components.UI.SectionHeadingHome";
+    heading.traitOverrides.displayScale = 2;
+    heading.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryLarge;
+    UIView *stack = [[UIView alloc] initWithFrame:heading.bounds];
+    [heading addSubview:stack];
+    UIButton *button = [[_TtCOOOE11Home_ECMKitO19LegacyUI_ECMCoreKit10Components18SectionHeadingHome2UI7Private28NoIntrinsicContentSizeButton alloc]
+        initWithFrame:stack.bounds];
+    [stack addSubview:button];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(0,20,180,24)];
+    title.text = @"최근";
+    title.font = [UIFont systemFontOfSize:17];
+    UILabel *caption = [[UILabel alloc] initWithFrame:CGRectMake(0,0,180,14)];
+    caption.text = @"Mixes";
+    caption.font = [UIFont systemFontOfSize:11];
+    for (UILabel *line in @[title, caption]) {
+        line.accessibilityIdentifier = @"Encore.Label-internal";
+        line.textColor = UIColor.whiteColor;
+        [button addSubview:line];
+    }
+    UIButton *more = [UIButton new];
+    more.accessibilityIdentifier = @"Components.UI.NavigationButtonHome";
+    [heading addSubview:more];
+    [window addSubview:heading];
+    [button layoutSubviews];
+    [heading layoutIfNeeded];
+    HARNESS_CHECK(title.alpha == 0 && caption.alpha == 0);
+    return heading;
+}
+
+static void checkHeading(UIView *heading, NSInteger primary, UIColor *secondary) {
+    [heading layoutIfNeeded];
+    UILabel *title = headingText(heading, @"최근"), *caption = headingText(heading, @"Mixes");
+    UIImageView *chevron = (id)SGFirstView(heading, ^BOOL(UIView *v) {
+        return [v isKindOfClass:UIImageView.class] && v.superview == heading && !v.hidden;
+    });
+    HARNESS_CHECK(title.font.pointSize >= 20 && rgb(title.textColor) == primary);
+    HARNESS_CHECK([caption.textColor isEqual:secondary] && [chevron.tintColor isEqual:secondary]);
+}
+
+static void checkTrackTitles(UIWindow *window) {
+    HARNESS_CHECK(SGRThemeSelect(@"light"));
+    UIView *cell = [UIView new], *row = [UIView new];
+    row.accessibilityIdentifier = @"Encore.ListRow";
+    UIView *box = [_TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI9TitleView new];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(0,0,160,30)];
+    title.accessibilityIdentifier = @"Encore.Label-internal";
+    title.text = @"Track";
+    title.font = [UIFont systemFontOfSize:16];
+    title.textColor = UIColor.whiteColor;
+    UILabel *number = [UILabel new];
+    number.text = @"1";
+    number.textColor = UIColor.whiteColor;
+    [box addSubview:title];
+    [row addSubview:box];
+    [row addSubview:number];
+    [cell addSubview:row];
+    [window addSubview:cell];
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    id oldSetting = [prefs objectForKey:SGRKeyPlayingTrackInPageColour];
+    SGSetEnabled(SGRKeyPlayingTrackInPageColour, NO);
+    SGRFieldStyleTrack(cell, title, nil, nil, row, UIColor.yellowColor);
+    HARNESS_CHECK(rgb(title.textColor) == 0x15171A && rgb(number.textColor) == 0x15171A);
+    UIColor *playing = SGRAccentTokenColor(1, 1);
+    title.textColor = playing;
+    HARNESS_CHECK(rgb(title.textColor) == SGRAccentRGB());
+    SGRFieldStyleTrack(cell, title, nil, nil, row, UIColor.yellowColor);
+    HARNESS_CHECK(rgb(title.textColor) == SGRAccentRGB());
+    title.textColor = UIColor.whiteColor;
+    HARNESS_CHECK(rgb(title.textColor) == 0x15171A);
+    title.attributedText = colored(@"Track", UIColor.whiteColor);
+    HARNESS_CHECK(runColor(title.attributedText, 0) == 0x15171A);
+    row.accessibilityIdentifier = @"Components.UI.RetrievalRowElementUI_Loaded";
+    NSString *key = SGRThemeDuplicate(@"light", @"Tracks");
+    HARNESS_CHECK(SGRThemeSetColor(key, @"detail", @"primary", @0x203040));
+    HARNESS_CHECK(SGRThemeSetColor(key, @"detail", @"accent", @0x405060));
+    HARNESS_CHECK(rgb(title.textColor) == 0x203040 && rgb(number.textColor) == 0x203040);
+    SGSetEnabled(SGRKeyPlayingTrackInPageColour, YES);
+    UILabel *reference = [[UILabel alloc] initWithFrame:title.bounds];
+    reference.font = title.font;
+    reference.attributedText = colored(@"Track", SGColorRGB(0x405060));
+    NSData *expected = drawTitle(reference);
+    HARNESS_CHECK(![expected isEqual:drawTitle(title)]);
+    SGRFieldStyleTrack(cell, title, nil, [UIView new], row, UIColor.yellowColor);
+    HARNESS_CHECK([expected isEqual:drawTitle(title)]);
+    SGRFieldStyleTrack(cell, title, nil, nil, row, UIColor.yellowColor);
+    HARNESS_CHECK(runColor(title.attributedText, 0) == 0x203040 && ![expected isEqual:drawTitle(title)]);
+    SGSetEnabled(SGRKeyPlayingTrackInPageColour, NO);
+    [box removeFromSuperview];
+    [cell addSubview:box];
+    SGRFieldStyleTrack(cell, title, nil, nil, cell, UIColor.yellowColor);
+    title.attributedText = colored(@"Track", playing);
+    HARNESS_CHECK(runColor(title.attributedText, 0) == 0x405060);
+    title.attributedText = colored(@"Track", UIColor.blueColor);
+    HARNESS_CHECK(runColor(title.attributedText, 0) == 0x0000FF);
+    title.attributedText = colored(@"Track", UIColor.whiteColor);
+    HARNESS_CHECK(runColor(title.attributedText, 0) == 0x203040);
+    HARNESS_CHECK(SGRThemeSelect(@"dark"));
+    HARNESS_CHECK(rgb(title.textColor) == 0xFFFFFF && runColor(title.attributedText, 0) == 0xFFFFFF && rgb(number.textColor) == 0xFFFFFF);
+    SGRFieldForgetTrack(cell);
+    [prefs setObject:oldSetting forKey:SGRKeyPlayingTrackInPageColour];
+    SGPrefsChanged();
+    [cell removeFromSuperview];
+    HARNESS_CHECK(SGRThemeDelete(key));
+    puts("theme: color-only track reuse with page color disabled, plain and attributed accent changes and Dark restoration passed");
+    puts("theme: ordinary Detail rows, page override, playing accent, return to ordinary and Dark reset passed");
+}
+
+static void checkHomeReset(UIView *home) {
+    static char key;
+    UIView *control = [[UIView alloc] initWithFrame:CGRectMake(0,0,44,44)];
+    [home addSubview:control];
+    SGRGlassInside(control, &key, 44);
+    HARNESS_CHECK(SGRThemeSelect(@"light"));
+    SGRGlassShape *glass = (id)SGRGlassInside(control, &key, 44);
+    HARNESS_CHECK(glass.palette && glass.overrideUserInterfaceStyle == UIUserInterfaceStyleLight);
+    HARNESS_CHECK(CGColorGetAlpha(glass.contentView.backgroundColor.CGColor) > 0);
+    [control removeFromSuperview];
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(0,0,192,268)];
+    card.traitOverrides.displayScale = 2;
+    featuredCard = card;
+    card.accessibilityIdentifier = @"Components.UI.HomeCard";
+    UIView *holder = [UIView new];
+    holder.accessibilityIdentifier = @"Encore.ImageView";
+    [holder addSubview:[[UIImageView alloc] initWithImage:whiteIcon(12)]];
+    [card addSubview:holder];
+    NSInteger index = 0;
+    for (NSString *text in @[@"Featured", @"Radio", @"Station"]) {
+        UILabel *line = [[UILabel alloc] initWithFrame:CGRectMake(0,192 + 20 * index++,192,20)];
+        line.text = text;
+        if ([text isEqual:@"Station"]) line.accessibilityIdentifier = @"Card.Description";
+        [card addSubview:line];
+    }
+    [home addSubview:card];
+    HARNESS_CHECK(SGRHomeStyleLargeCard(card));
+    UIView *surface = card.subviews.firstObject;
+    UILabel *title = headingText(card, @"Radio"), *eyebrow = headingText(card, @"Featured"), *detail = headingText(card, @"Station");
+    HARNESS_CHECK(rgb(surface.backgroundColor) == 0xFFFFFF && rgb(title.textColor) == 0x15171A);
+    HARNESS_CHECK(rgb(eyebrow.textColor) == 0x515865 && rgb(detail.textColor) == 0x515865);
+    HARNESS_CHECK(SGRThemeSelect(@"dark"));
+    HARNESS_CHECK(!glass.window && !glass.palette && glass.overrideUserInterfaceStyle == UIUserInterfaceStyleDark);
+    HARNESS_CHECK([glass.contentView.backgroundColor isEqual:UIColor.clearColor] && [glass.effect isKindOfClass:SGRGlassEffect().class]);
+    [home addSubview:control];
+    HARNESS_CHECK(!glass.palette && glass.effect && !CGColorGetAlpha(glass.contentView.backgroundColor.CGColor));
+    HARNESS_CHECK(rgb(surface.backgroundColor) == 0x372334 && [title.textColor isEqual:UIColor.whiteColor]);
+    HARNESS_CHECK([eyebrow.textColor isEqual:[UIColor colorWithWhite:1 alpha:0.65]] && [detail.textColor isEqual:eyebrow.textColor]);
+    [control removeFromSuperview];
+    [card removeFromSuperview];
+    featuredCard = nil;
+    puts("theme: detached glass reset and Light-created radio card stock captions and artwork tint passed");
+}
+
+static void checkArtistControls(UIWindow *window) {
+    SGRHeaderInfo *info = [[SGRHeaderInfo alloc] initWithFrame:CGRectMake(0, 0, 390, 340)];
+    info.traitOverrides.displayScale = 2;
+    info.artistControls = YES;
+    __block BOOL following = YES;
+    info.trailingState = ^BOOL(BOOL *on) { *on = following; return YES; };
+    info.trailingOffSymbol = @"star";
+    info.trailingOnSymbol = @"star.fill";
+    __attribute__((objc_precise_lifetime)) UIControl *source = [UIControl new];
+    [info showLeadingSymbol:@"info" label:@"About" action:^{}];
+    [info showShuffle:nil play:nil trailing:source trailingFallback:nil playColor:nil];
+    [window addSubview:info];
+    [info layoutIfNeeded];
+    UIImageView *about = nil, *follow = nil;
+    for (UIView *button in info.subviews) {
+        if (![button isKindOfClass:SGRMirrorButton.class]) continue;
+        for (UIView *glyph in button.subviews) {
+            if (![glyph isKindOfClass:UIImageView.class] || glyph.hidden) continue;
+            if ([button.accessibilityLabel isEqual:@"About"]) about = (id)glyph;
+            else follow = (id)glyph;
+        }
+    }
+    HARNESS_CHECK([follow.image isEqual:[UIImage systemImageNamed:@"star.fill"]]);
+    HARNESS_CHECK(rgb(follow.tintColor) == rgb(SGRAccent()) && [about.tintColor isEqual:SGRSecondary()]);
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    id saved = [defaults objectForKey:SGRKeyAccent];
+    [defaults setInteger:0xCA3478 forKey:SGRKeyAccent];
+    SGRAccentPreferencesChanged();
+    HARNESS_CHECK(rgb(follow.tintColor) == 0xCA3478 && [about.tintColor isEqual:SGRSecondary()]);
+    NSString *key = SGRThemeDuplicate(@"light", @"Artist");
+    HARNESS_CHECK(SGRThemeSetColor(key, @"detail", @"accent", @0x405060));
+    HARNESS_CHECK(rgb(follow.tintColor) == 0x405060 && [about.tintColor isEqual:SGRSecondary()]);
+    following = NO;
+    [info trailingStateChanged];
+    HARNESS_CHECK([follow.image isEqual:[UIImage systemImageNamed:@"star"]]);
+    HARNESS_CHECK([follow.tintColor isEqual:SGRSecondary()]);
+    HARNESS_CHECK(SGRThemeSetColor(key, @"detail", @"accent", @0x203040));
+    HARNESS_CHECK([follow.tintColor isEqual:SGRSecondary()] && [about.tintColor isEqual:SGRSecondary()]);
+    following = YES;
+    [info trailingStateChanged];
+    HARNESS_CHECK(rgb(follow.tintColor) == 0x203040);
+    HARNESS_CHECK(SGRThemeDelete(key));
+    HARNESS_CHECK(rgb(follow.tintColor) == 0xCA3478 && [about.tintColor isEqual:SGRSecondary()]);
+    [defaults setObject:saved forKey:SGRKeyAccent];
+    SGRAccentPreferencesChanged();
+    [info removeFromSuperview];
+    puts("theme: artist Follow tracks user and Detail accents; About and unfollowed star stay muted");
+}
+
+static void checkHeaders(UIWindow *window) {
+    static char titleKey;
+    UIView *header = [HomeHeaderView new], *search = [UIStackView new];
+    search.accessibilityIdentifier = @"SearchToolBar.Header";
+    [window addSubview:header];
+    [window addSubview:search];
+    UILabel *homeTitle = SGRLargeTitleIn(header, &titleKey);
+    UILabel *searchTitle = SGRLargeTitleIn(search, &titleKey);
+    UIView *detached = [_TtC11Home_UIImpl14HomeHeaderView new];
+    UILabel *returning = SGRLargeTitleIn(detached, &titleKey);
+    returning.text = @"홈";
+    returning.font = [UIFont boldSystemFontOfSize:34];
+    HARNESS_CHECK(!returning.window && rgb(returning.textColor) == 0xFFFFFF);
+    homeTitle.text = @"홈";
+    searchTitle.text = @"Search";
+    homeTitle.font = searchTitle.font = [UIFont boldSystemFontOfSize:34];
+    HARNESS_CHECK(rgb(homeTitle.textColor) == 0xFFFFFF && rgb(searchTitle.textColor) == 0xFFFFFF);
+    UIView *first = addHeading(window);
+    UIView *detail = [[UIView alloc] initWithFrame:CGRectMake(0,0,390,340)];
+    detail.traitOverrides.displayScale = 2;
+    UIView *back = [[UIView alloc] initWithFrame:detail.bounds], *plane = [[UIView alloc] initWithFrame:detail.bounds];
+    back.accessibilityIdentifier = @"_backgroundViewContainer";
+    SGRPlaylistHero *hero = [[SGRPlaylistHero alloc] initWithFrame:detail.bounds];
+    hero.squareOnly = YES;
+    hero.backgroundColor = UIColor.blackColor;
+    [plane addSubview:hero];
+    [back addSubview:plane];
+    [detail addSubview:back];
+    SGRHeaderInfo *info = [[SGRHeaderInfo alloc] initWithFrame:detail.bounds];
+    [info showTitle:@"Record" creator:@"Owner" length:@"42 min" about:@"Description"];
+    [detail addSubview:info];
+    [window addSubview:detail];
+    [info layoutIfNeeded];
+    UILabel *name = headingText(info, @"Record"), *creator = headingText(info, @"Owner");
+    SGRMirrorButton *shuffle = (id)SGFirstView(info, ^BOOL(UIView *view) { return [view isKindOfClass:SGRMirrorButton.class]; });
+    NSInteger stockAccent = rgb(shuffle.onGlyphColor);
+    BOOL stockToken = SGRAccentIsToken(shuffle.onGlyphColor);
+    HARNESS_CHECK(SGRThemeSelect(@"light"));
+    HARNESS_CHECK(!returning.window && rgb(returning.textColor) == 0x15171A);
+    [window addSubview:detached];
+    HARNESS_CHECK(returning.window == window && rgb(returning.textColor) == 0x15171A);
+    HARNESS_CHECK(rgb(homeTitle.textColor) == 0x15171A && rgb(searchTitle.textColor) == 0x15171A);
+    UIView *late = addHeading(window);
+    for (UIView *heading in @[first, late]) checkHeading(heading, 0x15171A, SGColorRGB(0x515865));
+    HARNESS_CHECK(rgb(name.textColor) == 0x15171A && rgb(creator.textColor) == 0x515865);
+    HARNESS_CHECK(rgb(headingText(info, @"42 min").textColor) == 0x515865 && rgb(headingText(info, @"Description").textColor) == 0x515865);
+    HARNESS_CHECK(rgb(shuffle.glyphColor) == 0x15171A);
+    NSString *key = SGRThemeDuplicate(@"light", @"Headings");
+    [detached removeFromSuperview];
+    HARNESS_CHECK(SGRThemeSetColor(key, @"home", @"primary", @0x123456));
+    HARNESS_CHECK(SGRThemeSetColor(key, @"home", @"secondary", @0x234567));
+    HARNESS_CHECK(SGRThemeSetColor(key, @"detail", @"primary", @0x203040));
+    HARNESS_CHECK(SGRThemeSetColor(key, @"detail", @"accent", @0x405060));
+    HARNESS_CHECK(rgb(homeTitle.textColor) == 0x123456 && rgb(searchTitle.textColor) == 0x15171A);
+    HARNESS_CHECK(rgb(returning.textColor) == 0x123456);
+    for (UIView *heading in @[first, late]) checkHeading(heading, 0x123456, SGColorRGB(0x234567));
+    HARNESS_CHECK(rgb(name.textColor) == 0x203040 && rgb(shuffle.glyphColor) == 0x203040 && rgb(shuffle.onGlyphColor) == 0x405060);
+    hero.squareOnly = NO;
+    [info setNeedsLayout];
+    [info layoutIfNeeded];
+    HARNESS_CHECK(rgb(name.textColor) == 0xFFFFFF && [creator.textColor isEqual:[UIColor colorWithWhite:1 alpha:0.65]]);
+    HARNESS_CHECK(SGRThemeSelect(@"dark"));
+    HARNESS_CHECK(rgb(homeTitle.textColor) == 0xFFFFFF && rgb(searchTitle.textColor) == 0xFFFFFF);
+    HARNESS_CHECK(!returning.window && rgb(returning.textColor) == 0xFFFFFF);
+    puts("theme: detached Swift Home title repainted before attachment, on override and on detached Dark reset");
+    for (UIView *heading in @[first, late]) checkHeading(heading, 0xFFFFFF, [UIColor colorWithWhite:1 alpha:0.65]);
+    HARNESS_CHECK(rgb(name.textColor) == 0xFFFFFF && rgb(shuffle.glyphColor) == 0xFFFFFF);
+    hero.squareOnly = YES;
+    HARNESS_CHECK(SGRThemeSelect(@"light"));
+    HARNESS_CHECK(rgb(shuffle.glyphColor) == 0x15171A && rgb(shuffle.onGlyphColor) == SGRAccentRGB());
+    [detail removeFromSuperview];
+    HARNESS_CHECK(!info.window && SGRThemeSelect(@"dark"));
+    [window addSubview:detail];
+    HARNESS_CHECK(info.window == window && [shuffle.glyphColor isEqual:UIColor.whiteColor]);
+    HARNESS_CHECK(rgb(shuffle.onGlyphColor) == stockAccent && SGRAccentIsToken(shuffle.onGlyphColor) == stockToken);
+    HARNESS_CHECK([name.textColor isEqual:UIColor.whiteColor]);
+    for (UILabel *line in @[creator, headingText(info, @"42 min"), headingText(info, @"Description")])
+        HARNESS_CHECK([line.textColor isEqual:[UIColor colorWithWhite:1 alpha:0.65]]);
+    puts("theme: detached Detail restores stock shuffle off/on and all labels on reattachment after Dark reset");
+    for (UIView *view in @[first, late, header, search, detail]) [view removeFromSuperview];
+    HARNESS_CHECK(SGRThemeDelete(key));
+    puts("theme: mounted Home/Search titles, existing and late Home headings, Detail canvas and full-bleed ink passed");
+}
+
+static void checkPlayerLyricsPanel(UIWindow *window) {
+    UIViewController *player = [_TtC21NowPlaying_ScrollImpl23NPVScrollViewController new];
+    player.view.backgroundColor = UIColor.blackColor;
+    SGRPlayerLyricsOverlay *overlay = [[SGRPlayerLyricsOverlay alloc] initWithFrame:window.bounds];
+    UIView *stage = [[UIView alloc] initWithFrame:CGRectMake(0,80,320,390)];
+    SGRKaraokeView *lines = [[SGRKaraokeView alloc] initWithFrame:stage.bounds];
+    lines.backgroundColor = UIColor.clearColor;
+    UILabel *word = [UILabel new];
+    word.text = @"Sing along";
+    word.textColor = UIColor.whiteColor;
+    [lines addSubview:word];
+    UIView *tools = [[UIView alloc] initWithFrame:CGRectMake(16,328,38,38)];
+    UIButton *mic = [UIButton buttonWithType:UIButtonTypeCustom];
+    mic.tintColor = UIColor.whiteColor;
+    [mic setImage:[UIImage systemImageNamed:@"mic.fill"] forState:UIControlStateNormal];
+    [tools addSubview:mic];
+    [lines addSubview:tools];
+    [stage addSubview:lines];
+    [overlay addSubview:stage];
+    [player.view addSubview:overlay];
+    [window addSubview:player.view];
+    HARNESS_CHECK(CGColorGetAlpha(lines.backgroundColor.CGColor) == 0);
+    HARNESS_CHECK(SGRThemeSelect(@"light"));
+    double panel = brightness(lines.backgroundColor);
+    HARNESS_CHECK(panel - 0.05 <= 0.05 && brightness(word.textColor) / panel >= 15);
+    static char glassKey;
+    SGRGlassShape *glass = (id)SGRGlassInside(tools, &glassKey, 38);
+    SGRGlassBacks(glass, mic);
+    HARNESS_CHECK(glass.overrideUserInterfaceStyle == UIUserInterfaceStyleDark);
+    HARNESS_CHECK(brightness(mic.tintColor) / brightness(glass.palette.glass) >= 15);
+    HARNESS_CHECK(rgb(player.view.backgroundColor) == 0xF2F4F8 && rgb(word.textColor) == 0xFFFFFF);
+    [lines removeFromSuperview];
+    HARNESS_CHECK(CGColorGetAlpha(lines.backgroundColor.CGColor) == 0 && !stage.subviews.count);
+    HARNESS_CHECK(!stage.backgroundColor || CGColorGetAlpha(stage.backgroundColor.CGColor) == 0);
+    [stage addSubview:lines];
+    HARNESS_CHECK(brightness(lines.backgroundColor) == panel);
+    NSString *key = SGRThemeDuplicate(@"light", @"Lyrics panel");
+    HARNESS_CHECK(SGRThemeSetColor(key, @"player", @"canvas", @0x101010));
+    HARNESS_CHECK(CGColorGetAlpha(lines.backgroundColor.CGColor) == 0);
+    HARNESS_CHECK(SGRThemeSelect(@"light") && brightness(lines.backgroundColor) == panel);
+    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:lines.bounds];
+    UILabel *credit = [UILabel new];
+    credit.textColor = SGRSecondary();
+    credit.text = @"Lyrics from Source";
+    [scroll addSubview:credit];
+    [lines addSubview:scroll];
+    double normal = brightness(credit.textColor) / panel;
+    HARNESS_CHECK(rgb(lines.backgroundColor) == 0x1C1C1E && normal >= 4.5);
+    credit.textColor = SGRTertiary();
+    HARNESS_CHECK(brightness(credit.textColor) / panel >= 7);
+    credit.textColor = SGRPrimary();
+    HARNESS_CHECK(rgb(credit.textColor) == 0xFFFFFF);
+    credit.textColor = SGRSecondary();
+    contrast = YES;
+    changed(UIAccessibilityDarkerSystemColorsStatusDidChangeNotification);
+    double increased = brightness(credit.textColor) / panel;
+    HARNESS_CHECK(increased >= 7 && rgb(word.textColor) == 0xFFFFFF);
+    contrast = NO;
+    changed(UIAccessibilityDarkerSystemColorsStatusDidChangeNotification);
+    credit.textColor = SGRSecondary();
+    HARNESS_CHECK(brightness(credit.textColor) / panel == normal);
+    HARNESS_CHECK(SGRThemeSelect(@"dark"));
+    HARNESS_CHECK([credit.textColor isEqual:[UIColor colorWithWhite:1 alpha:0.65]]);
+    printf("theme: Lyrics source credit %.2f:1 normal, %.2f:1 Increase Contrast, live roles and Dark reset passed\n",
+           normal, increased);
+    HARNESS_CHECK(CGColorGetAlpha(lines.backgroundColor.CGColor) == 0 && !glass.palette);
+    HARNESS_CHECK(SGRThemeDelete(key));
+    [player.view removeFromSuperview];
+    printf("theme: active Lyrics panel white contrast %.2f:1, dark tools, close/reopen, Player override and Dark reset passed\n",
+           brightness(word.textColor) / panel);
+}
+
+static void checkQueueAccent(UIWindow *window) {
+    UIView *sheet = [[UIView alloc] initWithFrame:window.bounds];
+    sheet.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    UIColor *gray = SGColorRGB(0x4E4F52);
+    sheet.backgroundColor = gray;
+    [window addSubview:sheet];
+    UIView *row = [UIView new];
+    [sheet addSubview:row];
+    UILabel *title = [UILabel new], *ordinary = [UILabel new];
+    title.accessibilityIdentifier = @"Track.Row.Content.Title-internal";
+    title.text = @"Playing";
+    title.textColor = SGRAccentTokenColor(1, 1);
+    NSInteger stock = rgb(title.textColor);
+    ordinary.textColor = UIColor.whiteColor;
+    [row addSubview:title];
+    [row addSubview:ordinary];
+    HARNESS_CHECK(SGRThemeSelect(@"light"));
+    HARNESS_CHECK(brightness(title.textColor) / brightness(gray) >= 4.5);
+    NSString *key = SGRThemeDuplicate(@"light", @"Queue accent");
+    HARNESS_CHECK(SGRThemeSetColor(key, nil, @"accent", @0x000000));
+    UIView *surface = [[UIView alloc] initWithFrame:window.bounds];
+    surface.traitOverrides.userInterfaceStyle = UIUserInterfaceStyleLight;
+    surface.backgroundColor = UIColor.whiteColor;
+    UILabel *plain = [UILabel new], *picked = [UILabel new];
+    plain.textColor = UIColor.blackColor;
+    [surface addSubview:plain];
+    [surface addSubview:picked];
+    [window addSubview:surface];
+    picked.textColor = SGRAccentTokenColor(1, 1);
+    HARNESS_CHECK(plain.traitCollection.userInterfaceStyle == UIUserInterfaceStyleLight);
+    HARNESS_CHECK(rgb(plain.textColor) == 0x000000 && !SGRAccentIsToken(plain.textColor));
+    HARNESS_CHECK(rgb(picked.textColor) == 0x000000 && SGRAccentIsToken(picked.textColor));
+    [surface removeFromSuperview];
+    HARNESS_CHECK(SGRThemeSetColor(key, nil, @"accent", @0x1A7500));
+    UIColor *token = SGRAccentTokenColor(1, 1);
+    HARNESS_CHECK(SGRAccentIsToken(token) && rgb(token) == 0x1A7500);
+    UIColor *lifted = title.textColor;
+    HARNESS_CHECK(rgb(lifted) == 0xA7CA9D && rgb(ordinary.textColor) == 0xFFFFFF);
+    double ratio = brightness(lifted) / brightness(gray);
+    HARNESS_CHECK(ratio >= 4.5 && brightness(lifted) / brightness(SGColorRGB(0x2C2C2E)) >= 4.5);
+    UILabel *playing = [UILabel new];
+    playing.accessibilityIdentifier = title.accessibilityIdentifier;
+    playing.textColor = UIColor.whiteColor;
+    [row addSubview:playing];
+    playing.textColor = token;
+    HARNESS_CHECK(rgb(playing.textColor) == 0xA7CA9D);
+    playing.textColor = UIColor.whiteColor;
+    HARNESS_CHECK(rgb(playing.textColor) == 0xFFFFFF);
+    UILabel *late = [UILabel new];
+    [row addSubview:late];
+    late.attributedText = colored(@"Playing", token);
+    HARNESS_CHECK(runColor(late.attributedText, 0) == 0xA7CA9D);
+    UILabel *resolved = [UILabel new];
+    resolved.attributedText = colored(@"Playing", SGColorRGB(0x1A7500));
+    [row addSubview:resolved];
+    HARNESS_CHECK(runColor(resolved.attributedText, 0) == 0x1A7500);
+    puts("theme: inherited Light keeps plain and token black; dark Queue leaves matching untagged RGB unchanged");
+    SGModPage *settings = [[SGModPage alloc] initWithTitle:@"Settings" intro:nil sections:@[] footer:nil];
+    UILabel *setting = [[UILabel alloc] initWithFrame:CGRectMake(0,0,320,44)];
+    setting.textColor = token;
+    settings.tableView.tableHeaderView = setting;
+    [window addSubview:settings.view];
+    HARNESS_CHECK(setting.window == window && rgb(setting.textColor) == 0x1A7500);
+    setting.attributedText = colored(@"Accent", token);
+    HARNESS_CHECK(runColor(setting.attributedText, 0) == 0x1A7500);
+    HARNESS_CHECK(SGRThemeSelect(@"dark"));
+    HARNESS_CHECK(SGRAccentIsToken(title.textColor) && rgb(title.textColor) == stock);
+    HARNESS_CHECK(runColor(late.attributedText, 0) == stock && rgb(ordinary.textColor) == 0xFFFFFF);
+    HARNESS_CHECK(SGRThemeDelete(key));
+    [settings.view removeFromSuperview];
+    [sheet removeFromSuperview];
+    printf("theme: unmarked Queue #1A7500 -> #%06lX, %.2f:1 on #4E4F52, initial/late plain and attributed, SGPage and Dark reset passed\n",
+           (unsigned long)rgb(lifted), ratio);
+}
+
+static void checkLyricsPreviews(UIWindow *window) {
+    UITableViewController *look = [SGRLyricsPage new], *text = [SGRLyricsTextStylePage new];
+    NSMutableArray<UIView *> *cards = [NSMutableArray array];
+    SGRLyricsStyleCell *cell = [[SGRLyricsStyleCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"style"];
+    cell.backgroundColor = SGCardBackground();
+    UILabel *name = [UILabel new];
+    name.textColor = UIColor.whiteColor;
+    [cell.contentView addSubview:name];
+    [window addSubview:cell];
+    [cards addObject:cell];
+    HARNESS_CHECK(SGRThemeSelect(@"light"));
+    for (UITableViewController *owner in @[look, text]) {
+        UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0,0,320,300)];
+        UIView *card = [[UIView alloc] initWithFrame:CGRectMake(16,8,288,230)];
+        card.backgroundColor = SGCardBackground();
+        card.isAccessibilityElement = YES;
+        UIView *preview = [[SGRKaraokeView alloc] initWithFrame:card.bounds];
+        UILabel *line = [UILabel new];
+        line.text = owner == look ? @"Lyrics" : @"Pronunciation";
+        line.textColor = UIColor.whiteColor;
+        [preview addSubview:line];
+        [card addSubview:preview];
+        [header addSubview:card];
+        if (owner == look) owner.tableView.tableHeaderView = header;
+        else [owner.tableView addSubview:header];
+        [window addSubview:owner.view];
+        [cards addObject:card];
+        HARNESS_CHECK(rgb(line.textColor) == 0xFFFFFF);
+    }
+    UIScrollView *strip = [UIScrollView new];
+    [look.tableView.tableHeaderView addSubview:strip];
+    UIButtonConfiguration *style = [UIButtonConfiguration grayButtonConfiguration];
+    style.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    style.baseForegroundColor = UIColor.whiteColor;
+    style.title = @"Default";
+    UIButton *pill = [UIButton buttonWithConfiguration:style primaryAction:nil];
+    [strip addSubview:pill];
+    for (UIView *card in cards)
+        HARNESS_CHECK(rgb(card.backgroundColor) == 0x1C1C1E && card.overrideUserInterfaceStyle == UIUserInterfaceStyleDark);
+    HARNESS_CHECK(rgb(name.textColor) == 0xFFFFFF && rgb(pill.configuration.baseForegroundColor) == 0xFFFFFF);
+    HARNESS_CHECK(rgb(pill.configuration.baseBackgroundColor) == 0x1C1C1E);
+    HARNESS_CHECK(SGRThemeSelect(@"dark"));
+    for (UIView *card in cards)
+        HARNESS_CHECK(rgb(card.backgroundColor) == 0x1C1C1E && card.overrideUserInterfaceStyle == UIUserInterfaceStyleUnspecified);
+    HARNESS_CHECK(!pill.configuration.baseBackgroundColor && pill.overrideUserInterfaceStyle == UIUserInterfaceStyleUnspecified);
+    [cell removeFromSuperview];
+    [look.view removeFromSuperview];
+    [text.view removeFromSuperview];
+    puts("theme: lyrics style cell, Look and Text preview backdrops, unselected pill and Dark restoration passed");
+}
+
+static void checkLive(UIView *home, UICollectionView *search) {
+    HARNESS_CHECK(!SGPageColors && !SGRThemeForView && [SGRPrimary() isEqual:UIColor.whiteColor]);
+    HARNESS_CHECK([SGRPlayerBarFill(YES) isEqual:UIColor.whiteColor] && !SGRThemeEnabled());
+    HARNESS_CHECK([SGRSecondary() isEqual:[UIColor colorWithWhite:1 alpha:.65]]);
+    CALayer *base = [CALayer layer];
+    base.backgroundColor = SGRNeutralField().CGColor;
+    HARNESS_CHECK(rgb([UIColor colorWithCGColor:base.backgroundColor]) == 0);
+    checkDarkFirstLists(home.window, search);
+    checkHeaderScrim(home.window);
+    checkLibraryReuse(home.window);
+    checkHeaders(home.window);
+    checkArtistControls(home.window);
+    checkHomeReset(home);
+    checkTrackTitles(home.window);
+    checkListCanvasAndSearch(home.window);
+    checkSearchInk(home.window);
+    checkLyricsPreviews(home.window);
+    checkPlayerLyricsPanel(home.window);
+    checkQueueAccent(home.window);
+    checkPlayerControls(home.window);
+    checkPlayerBackgroundInk(home.window);
+    UILabel *title = [UILabel new];
+    title.text = @"Example";
+    title.textColor = UIColor.whiteColor;
+    [home addSubview:title];
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(0,0,100,100)];
+    [home addSubview:card];
+    SGRSurfaceIn(card, 12);
+    [card layoutIfNeeded];
+    HARNESS_CHECK(card.overrideUserInterfaceStyle == UIUserInterfaceStyleDark);
+    UITableViewController *editor = (id)SGRThemeSettingsPage();
+    UINavigationBarAppearance *stock = [UINavigationBarAppearance new];
+    stock.titleTextAttributes = @{NSForegroundColorAttributeName:UIColor.orangeColor};
+    editor.navigationItem.standardAppearance = stock;
+    UILabel *time = [UILabel new];
+    time.text = @"1:25";
+    [home.window addSubview:time];
+    SGRTimeLabelStyle(time);
+    UIColor *stockTime = time.textColor;
+    HARNESS_CHECK([stockTime isEqual:[UIColor colorWithWhite:1 alpha:0.265]]);
+    [editor loadViewIfNeeded];
+    HARNESS_CHECK([editor.tableView numberOfRowsInSection:0] == 3);
+    checkSlider();
+    id token = [NSNotificationCenter.defaultCenter addObserverForName:SGRAccentDidChangeNotification object:nil queue:nil
+        usingBlock:^(NSNotification *note) { changed(SGRInheritedAccentDidChange); }];
+    HARNESS_CHECK(SGRThemeSelect(@"light"));
+    [NSNotificationCenter.defaultCenter removeObserver:token];
+    [card layoutIfNeeded];
+    HARNESS_CHECK(home.overrideUserInterfaceStyle == UIUserInterfaceStyleLight && card.overrideUserInterfaceStyle == UIUserInterfaceStyleLight);
+    HARNESS_CHECK(rgb(SGPageBackground()) == 0xF2F4F8 && rgb(SGCardBackground()) == 0xFFFFFF);
+    HARNESS_CHECK(editor.overrideUserInterfaceStyle == UIUserInterfaceStyleLight && rgb(editor.tableView.backgroundColor) == 0xF2F4F8);
+    UINavigationItem *item = editor.navigationItem;
+    for (UINavigationBarAppearance *bar in @[item.standardAppearance, item.scrollEdgeAppearance, item.compactAppearance]) {
+        HARNESS_CHECK(rgb(bar.titleTextAttributes[NSForegroundColorAttributeName]) == 0x15171A);
+        HARNESS_CHECK(rgb(bar.largeTitleTextAttributes[NSForegroundColorAttributeName]) == 0x15171A);
+        HARNESS_CHECK(rgb(bar.backgroundColor) == 0xF2F4F8);
+        HARNESS_CHECK(rgb(bar.backButtonAppearance.normal.titleTextAttributes[NSForegroundColorAttributeName]) == rgb(SGGreen()));
+    }
+    HARNESS_CHECK(rgb(time.textColor) == 0x515865);
+    checkControls(home);
+    HARNESS_CHECK(rgb(title.textColor) == 0x15171A && rgb(SGRPrimary()) == 0x15171A);
+    HARNESS_CHECK(rgb(SGRSecondary()) == 0x515865 && rgb(SGGreen()) == SGRAccentRGB());
+    checkContrast(SGRThemeForPage(nil));
+    checkSubtree(home);
+    checkRails();
+    checkBar(NO);
+    UILabel *late = [UILabel new];
+    [home addSubview:late];
+    late.textColor = UIColor.whiteColor;
+    HARNESS_CHECK(rgb(late.textColor) == 0x15171A);
+    static char glassKey;
+    UIView *control = [[UIView alloc] initWithFrame:CGRectMake(0,0,44,44)];
+    [home addSubview:control];
+    UIVisualEffectView *glass = (id)SGRGlassInside(control, &glassKey, 44);
+    HARNESS_CHECK(glass.effect && glass.overrideUserInterfaceStyle == UIUserInterfaceStyleLight);
+    SGRShowGlass(glass, NO);
+    HARNESS_CHECK(!glass.effect && CGColorGetAlpha(glass.contentView.backgroundColor.CGColor) == 0);
+    solid = YES;
+    changed(UIAccessibilityReduceTransparencyStatusDidChangeNotification);
+    SGRRefreshGlass(glass);
+    HARNESS_CHECK(!glass.effect && CGColorGetAlpha(glass.contentView.backgroundColor.CGColor) == 0);
+    SGRShowGlass(glass, YES);
+    HARNESS_CHECK(!glass.effect && CGColorGetAlpha(glass.contentView.backgroundColor.CGColor) == 1);
+    checkBar(YES);
+    [card layoutIfNeeded];
+    glass = (id)SGRGlassInside(control, &glassKey, 44);
+    HARNESS_CHECK(!glass.effect && CGColorGetAlpha(glass.contentView.backgroundColor.CGColor) == 1);
+    HARNESS_CHECK(rgb(card.subviews.firstObject.backgroundColor) == 0xE8EEF6);
+    solid = NO;
+    changed(UIAccessibilityReduceTransparencyStatusDidChangeNotification);
+    HARNESS_CHECK(glass.effect && CGColorGetAlpha(glass.contentView.backgroundColor.CGColor) < 1);
+    contrast = YES;
+    changed(UIAccessibilityDarkerSystemColorsStatusDidChangeNotification);
+    checkRails();
+    checkContrast(SGRThemeForPage(nil));
+    checkEditing(home, title);
+    HARNESS_CHECK([item.standardAppearance.titleTextAttributes[NSForegroundColorAttributeName] isEqual:UIColor.orangeColor]);
+    HARNESS_CHECK(!item.compactAppearance && !item.scrollEdgeAppearance && !item.compactScrollEdgeAppearance);
+    HARNESS_CHECK([time.textColor isEqual:[UIColor colorWithWhite:1 alpha:0.7]]);
+    puts("theme: stock AMOLED, Light, live views, settings, accessibility and custom presets passed");
+}
+
+static void artwork(NSArray<UIColor *> *samples, NSUInteger index, NSInteger empty) {
+    if (index == samples.count) {
+        playing = @"coverless";
+        [follower playerStateDidChange:SGPlayerState()];
+        HARNESS_CHECK(rgb(SGRNeutralField()) == empty);
+        playing = coverOwner;
+        [follower playerStateDidChange:SGPlayerState()];
+        playing = nil;
+        [follower playerStateDidChange:nil];
+        // The real palette queue is serial: this completion follows the invalidated request.
+        [SGRPalette paletteForImage:cover request:(SGRPaletteRequest){.mainColor=YES} completion:^(SGRPalette *result) {
+            HARNESS_CHECK(rgb(SGRNeutralField()) == empty);
+            HARNESS_CHECK(SGRThemeSelect(@"dark") && [SGRPrimary() isEqual:UIColor.whiteColor]);
+            [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyTheme];
+            puts("theme: bright, dark, saturated, coverless, cleared and stale artwork passed");
+            exit(0);
+        }];
+        return;
+    }
+    cover = solidImage(samples[index], CGSizeMake(32,32));
+    changed(SGRNowPlayingArtworkDidChangeNotification);
+    HarnessWhen(@"new artwork tint", ^BOOL { return rgb(SGRNeutralField()) != empty; }, ^{
+        SGRThemePalette *palette = SGRThemeForPage(nil);
+        checkContrast(palette);
+        checkRails();
+        if (index == 2) {
+            CGFloat r, g, b;
+            for (UIColor *role in @[palette.canvas, palette.card, palette.accent, palette.glass]) {
+                [role getRed:&r green:&g blue:&b alpha:NULL];
+                HARNESS_CHECK(r > b && r > g);
+            }
+        }
+        artwork(samples, index+1, empty);
+    });
+}
+
+@interface ThemeScene : UIResponder <UIWindowSceneDelegate>
+@property (nonatomic, strong) UIWindow *window;
+@end
+@implementation ThemeScene
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
+    self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+    self.window.rootViewController = [UIViewController new];
+    UIView *home = self.window.rootViewController.view;
+    home.accessibilityIdentifier = @"HomePageView";
+    home.backgroundColor = UIColor.blackColor;
+    [self.window makeKeyAndVisible];
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (themedLaunch()) {
+            HARNESS_CHECK(SGRAccentSubstitutionEnabled() && SGRAccentRGB() != SGSpotifyGreen);
+            HARNESS_CHECK(rgb(SGRAccentColor()) == rgb(SGRThemeForPage(nil).accent));
+            puts("theme: Spotify pick plus Light launch uses the clamped accent");
+            exit(0);
+        }
+        NSString *suite = [@"retrine.theme.check." stringByAppendingString:NSUUID.UUID.UUIDString];
+        checkThemeBackup([[NSUserDefaults alloc] initWithSuiteName:suite], suite);
+        UICollectionView *search = darkSearchResults(home.window);
+        HarnessWhen(@"Dark Search artwork wash", ^BOOL { return search.backgroundView != nil; }, ^{
+            checkLive(home, search);
+            HARNESS_CHECK(SGRThemeSelect(@"artwork"));
+            checkContrast(SGRThemeForPage(nil));
+            artwork(@[UIColor.whiteColor, UIColor.blackColor, UIColor.redColor, UIColor.blueColor], 0, rgb(SGRNeutralField()));
+        });
+    });
+}
+@end
+@interface ThemeApp : UIResponder <UIApplicationDelegate> @end
+@implementation ThemeApp @end
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyTheme];
+        return UIApplicationMain(argc, argv, nil, NSStringFromClass(ThemeApp.class));
+    }
+}

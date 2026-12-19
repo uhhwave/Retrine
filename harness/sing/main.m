@@ -50,6 +50,89 @@
 #import "Shared/Sing/SGSingSeparator.h"
 #import "Shared/Sing/SGSingEngine.h"
 #import "Shared/Sing/SGSingCommands.h"
+#import "../harness-fail.h"
+
+// Spatial runs one engine at a time. Its worker yields at the real engine's wait sites
+// and inside timed predictions. Only the thread holding the turn advances or reads time.
+static struct {
+    bool enabled, predicting;
+    CFAbsoluteTime time, due;
+    SGSingEngine *engine;
+    pthread_cond_t yielded;
+} sg_clock = {.time = 1, .yielded = PTHREAD_COND_INITIALIZER};
+
+static CFAbsoluteTime playbackTime(void) {
+    return sg_clock.enabled ? sg_clock.time : CFAbsoluteTimeGetCurrent();
+}
+
+static void workerWait(SGSingEngine *engine, const struct timespec *delay);
+static void workerSignal(SGSingEngine *engine);
+
+#define CFAbsoluteTimeGetCurrent playbackTime
+#import "Shared/Sing/SGSingSeparator.m"
+#define pthread_cond_wait(cond, lock) workerWait(engine, NULL)
+#define pthread_cond_timedwait_relative_np(cond, lock, delay) workerWait(engine, delay)
+#define pthread_cond_signal(cond) workerSignal(engine)
+#import "Shared/Sing/SGSingEngine.m"
+#undef pthread_cond_signal
+#undef pthread_cond_timedwait_relative_np
+#undef pthread_cond_wait
+#undef CFAbsoluteTimeGetCurrent
+
+// Under engine->lock, due == 0 means the worker owns the turn. A control
+// change interrupts a park or a poll, never a prediction already in flight.
+static void yieldUntil(SGSingEngine *engine, double due) {
+    sg_clock.due = due;
+    pthread_cond_signal(&sg_clock.yielded);
+    while (sg_clock.due && atomic_load(&engine->alive))
+        pthread_cond_wait(&engine->wake, &engine->lock);
+    sg_clock.due = 0;
+}
+
+static void workerWait(SGSingEngine *engine, const struct timespec *delay) {
+    if (sg_clock.enabled)
+        yieldUntil(engine, delay ? sg_clock.time + delay->tv_sec + delay->tv_nsec / 1e9 : INFINITY);
+    else if (delay)
+        pthread_cond_timedwait_relative_np(&engine->wake, &engine->lock, delay);
+    else
+        pthread_cond_wait(&engine->wake, &engine->lock);
+}
+
+static void workerSignal(SGSingEngine *engine) {
+    if (sg_clock.enabled && sg_clock.due && !sg_clock.predicting) sg_clock.due = sg_clock.time;
+    pthread_cond_signal(&engine->wake);
+}
+
+static void predictFor(double seconds) {
+    if (!seconds) return;
+    if (!sg_clock.enabled) {
+        usleep((useconds_t)(seconds * 1e6));
+        return;
+    }
+    SGSingEngine *engine = sg_clock.engine;
+    pthread_mutex_lock(&engine->lock);
+    sg_clock.predicting = true;
+    yieldUntil(engine, sg_clock.time + seconds);
+    sg_clock.predicting = false;
+    pthread_mutex_unlock(&engine->lock);
+}
+
+static void advanceTo(SGSingEngine *engine, double until) {
+    pthread_mutex_lock(&engine->lock);
+    sg_clock.engine = engine;
+    for (;;) {
+        while (!sg_clock.due) {
+            struct timespec timeout = {.tv_sec = 60};
+            HARNESS_CHECK(!pthread_cond_timedwait_relative_np(&sg_clock.yielded, &engine->lock, &timeout));
+        }
+        if (sg_clock.due > until) break;
+        sg_clock.time = sg_clock.due;
+        sg_clock.due = 0;
+        pthread_cond_signal(&engine->wake);
+    }
+    sg_clock.time = until;
+    pthread_mutex_unlock(&engine->lock);
+}
 
 static int sg_failures;
 static NSString *sg_outDir;
@@ -441,20 +524,24 @@ static void countAllocation(uint32_t type, uintptr_t a, uintptr_t b, uintptr_t c
     }
 }
 
-// Plays `mix` through the engine in real time, in buffers of `slice`; `script` is called once a buffer with the
+// Plays `mix` through the engine in buffers of `slice`; `script` is called once a buffer with the
 // seconds played, for the test to switch things.
 static Audio play(SGSingEngine *engine, Audio mix, Source *source, UInt32 slice, double seconds, void (^script)(double played)) {
     Audio out = makeAudio((size_t)(seconds * kSGSingRate));
     sg_renderThread = pthread_self();
-    double began = now();
+    double began = playbackTime();
     for (size_t done = 0; done + slice <= out.frames; done += slice) {
         script((double)done / kSGSingRate);
+        if (sg_clock.enabled) advanceTo(engine, began + (double)done / kSGSingRate);
         atomic_store(&sg_inRender, true);
         SGSingEngineRender(engine, slice, out.left + done, out.right + done, pullSource, source);
         atomic_store(&sg_inRender, false);
         double due = began + (double)(done + slice) / kSGSingRate;
-        double wait = due - now();
-        if (wait > 0) usleep((useconds_t)(wait * 1e6));
+        if (sg_clock.enabled) advanceTo(engine, due);
+        else {
+            double wait = due - now();
+            if (wait > 0) usleep((useconds_t)(wait * 1e6));
+        }
     }
     return out;
 }
@@ -676,10 +763,109 @@ static void checkQuietStart(void) {
 - (BOOL)separateLeft:(const float *)left right:(const float *)right vocalsLeft:(float *)vocalsLeft vocalsRight:(float *)vocalsRight error:(NSError **)error {
     [super separateLeft:left right:right vocalsLeft:vocalsLeft vocalsRight:vocalsRight error:error];
     if (_poison) vocalsLeft[1000] = vocalsRight[2000] = NAN;
-    if (_done++ >= _fastWindows) usleep((useconds_t)(self.slow * 1e6));
+    if (_done++ >= _fastWindows) predictFor(self.slow);
     return YES;
 }
 @end
+
+static void checkClientSignal(unsigned rate) {
+    SGSingEngine *engine = SGSingEngineCreate();
+    SGSingEngineChangeOutput(engine, rate);
+    SGSingEngineSetSeparator(engine, [[SGWholeSeparator alloc] initWithModel:nil]);
+    SGSingEngineSetOn(engine, true);
+    Audio input = makeAudio(14 * rate);
+    for (size_t i = 0; i < input.frames; i++)
+        input.left[i] = 0.3 * sin(2 * M_PI * 997 * i / rate) + 0.2 * sin(2 * M_PI * 19991 * i / rate);
+    unsigned impulse = 5 * rate + 73;
+    input.right[impulse] = 1;
+    for (int epoch = 0; epoch < 2; epoch++) {
+        if (epoch) SGSingEngineFlush(engine);
+        Source source = {input};
+        float left[1024], right[1024], residual = 0, peak = 0;
+        unsigned peakAt = 0;
+        bool dry = true;
+        for (unsigned n = 0; n < 9 * rate;) {
+            unsigned frames = n % 2 ? 1024 : 733;
+            if (frames == 1024 && n % 3) frames = 511;
+            SGSingEngineSetLevel(engine, n < 3 * rate ? 1 : 0);
+            advanceTo(engine, playbackTime());
+            SGSingEngineRender(engine, frames, left, right, pullSource, &source);
+            advanceTo(engine, playbackTime() + (double)frames / rate);
+            for (unsigned i = 0; i < frames; i++) {
+                if (n < 3 * rate) dry &= left[i] == input.left[n+i];
+                if (n < 4 * rate) continue;
+                residual = fmaxf(residual, fabsf(left[i]));
+                float separated = fabsf(input.right[n+i] - right[i]);
+                if (separated > peak) peak = separated, peakAt = n + i;
+            }
+            n += frames;
+        }
+        CHECK(dry && peakAt == impulse && peak > 0.4f && residual < 1e-5f,
+              "%u Hz epoch %d: neutral dry, aligned impulse (%d), passband null through hops (peak %.3g)",
+              rate, epoch, (int)peakAt - (int)impulse, residual);
+        if (rate == 44100) CHECK(peak == 1 && residual <= FLT_EPSILON, "native model-rate bypass");
+    }
+    free(input.left);
+    free(input.right);
+    SGSingEngineDestroy(engine);
+}
+
+static void checkClientClock(void) {
+    SGSingEngine *engine = SGSingEngineCreate();
+    SGSingEngineSetPlaybackPaused(engine, true);
+    SGSingEngineSetSeparator(engine, [[SGWholeSeparator alloc] initWithModel:nil]);
+    SGSingEngineSetOn(engine, true);
+    float left[1024], right[1024];
+    Source source = {.limited = true, .decoded = 997 + 197};
+    SGSingEngineRender(engine, 997, left, right, pullSource, &source);
+    double stamp = playbackTime();
+    CHECK(SGSingEngineLeadAt(engine, stamp) == 197.0 / 44100, "partial sounding counts only decoded frames");
+    SGSingEngineChangeOutput(engine, 48000);
+    source.limited = false;
+    SGSingEngineSetLeadCap(engine, 0.01001);
+    SGSingEngineRender(engine, 769, left, right, pullSource, &source);
+    CHECK(SGSingEngineLead(engine) == 0.01, "48 kHz cap rounds down to a client frame");
+    SGSingEngineFlush(engine);
+    CHECK(!SGSingEngineLead(engine) && SGSingEngineLeadAt(engine, stamp) == -0.01, "pending drop corrects historical clock");
+    SGSingEngineChangeOutput(engine, 96000);
+    SGSingEngineSetLeadCap(engine, INFINITY);
+    SGSingEngineRender(engine, 883, left, right, pullSource, &source);
+    SGSingEngineSetLeadCap(engine, 0);
+    SGSingEngineRender(engine, 333, left, right, pullSource, &source);
+    SGSingEngineChangeOutput(engine, 32000);
+    SGSingEngineStats stats = SGSingEngineReadStats(engine);
+    uint64_t dropped = 197 * 320 + 480 * 294 + (883 - 166) * 147;
+    CHECK(!stats.running && !stats.flushPending && stats.dropped == dropped / 14112000.0 &&
+          stats.playedTicks == stats.writtenTicks && stats.writtenTicks == 1194 * 320 + 1249 * 294 + 1933 * 147,
+          "unsupported transition settles exact mixed-rate ticks and drain");
+    SGSingEngineChangeOutput(engine, 44100);
+    CHECK(SGSingEngineLeadAt(engine, stamp) == -(480 * 294 + 717 * 147) / 14112000.0, "negative correction survives reconnect");
+    SGSingEngineDestroy(engine);
+}
+
+static void checkStalePrediction(void) {
+    SGSingEngine *engine = SGSingEngineCreate();
+    SGPacedSeparator *separator = [[SGPacedSeparator alloc] initWithModel:nil];
+    separator.slow = 1;
+    SGSingEngineSetSeparator(engine, separator);
+    SGSingEngineSetOn(engine, true);
+    Source source = {0};
+    float left[1024], right[1024];
+    for (NSNumber *rate in @[@48000, @96000, @88200, @44100]) {
+        SGSingEngineChangeOutput(engine, rate.unsignedIntValue);
+        advanceTo(engine, playbackTime());
+        for (unsigned n = 0; !sg_clock.predicting && n < 3 * rate.unsignedIntValue; n += 1024) {
+            SGSingEngineRender(engine, 1024, left, right, pullSource, &source);
+            advanceTo(engine, playbackTime() + 1024 / rate.doubleValue);
+        }
+        HARNESS_CHECK(sg_clock.predicting);
+        SGSingEngineChangeOutput(engine, 0);
+        advanceTo(engine, playbackTime() + 1.1);
+        SGSingEngineStats stats = SGSingEngineReadStats(engine);
+        CHECK(!stats.windows && !stats.mixing && !stats.lead, "%u Hz stale prediction discarded", rate.unsignedIntValue);
+    }
+    SGSingEngineDestroy(engine);
+}
 
 // The lead without the model: what is reported against what was pulled and played, kept and played on when not
 // separating, dropped by a flush, and the lead to take off a position counted at a moment.
@@ -703,7 +889,7 @@ static void checkHold(void) {
         if (!SGSingEngineReadStats(engine).dropped || played > 12.1) worst = fmax(worst, fabs(SGSingEngineLead(engine) - held));
         // While the lead fills.
         if (played >= 1 && !at1) {
-            at1 = CFAbsoluteTimeGetCurrent();
+            at1 = playbackTime();
             leadAt1 = SGSingEngineLead(engine);
         }
         if (played >= 8 && !leadAt8) leadAt8 = SGSingEngineLead(engine);
@@ -868,16 +1054,14 @@ static void checkBoundary(void) {
     __block double handed = 0, leadThen = 0, reportedPlayed = 0, starts = -1, startedBefore = -1, at2 = -1;
     play(engine, tone, &source, 1024, 12, ^(double played) {
         if (!reported && pulled->pulled >= boundary + kSGSingRate / 10) {
-            reported = CFAbsoluteTimeGetCurrent();
+            reported = playbackTime();
             reportedPlayed = played;
             handed = (double)(pulled->pulled - boundary) / kSGSingRate;
             // Read soon after the report, as Sing.x's tick reads it.
             leadThen = SGSingEngineLeadAt(engine, reported);
         }
         if (!reported) return;
-        // The mock player's clock advances with rendered frames, not play()'s best-effort sleeps.
-        // Keep the real report timestamp only for the engine's real-time lead history: this callback
-        // and rendering share a thread, so that snapshot is taken between renders.
+        // The report and the engine's lead history share a clock. Run the player on by rendered frames.
         double lead = SGSingEngineLeadAt(engine, reported), since = played - reportedPlayed;
         double heard = fmax(0, handed + since - lead), before = fmax(0, handed - lead) + since;
         if (heard > 0 && starts < 0) starts = played;
@@ -993,7 +1177,7 @@ static void checkFallingBehind(void) {
     return configuration;
 }
 - (id<MLFeatureProvider>)predictionFromFeatures:(id<MLFeatureProvider>)input error:(NSError **)error {
-    usleep((useconds_t)(self.seconds * 1e6));
+    predictFor(self.seconds);
     if (_fails) {
         if (error) *error = [NSError errorWithDomain:@"harness" code:2 userInfo:@{NSLocalizedDescriptionKey: @"the mock copy fails every window"}];
         return nil;
@@ -1429,7 +1613,11 @@ int main(int argc, char **argv) {
             return sg_failures ? 1 : 0;
         }
         if (argc == 2 && !strcmp(argv[1], "spatial")) {
+            sg_clock.enabled = true;
             sg_outDir = NSTemporaryDirectory();
+            checkClientClock();
+            checkStalePrediction();
+            for (NSNumber *rate in @[@44100, @48000, @88200, @96000]) checkClientSignal(rate.unsignedIntValue);
             checkSTFT();
             checkQuietStart();
             checkHold();

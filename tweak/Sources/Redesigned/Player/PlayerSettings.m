@@ -48,6 +48,7 @@
 #import "Redesigned/Kit/SGRFluidGPU.h"
 #import "Redesigned/Kit/SGRRefinements.h"
 #import "Redesigned/NowPlayingBar/NowPlayingBar.h"
+#import "Redesigned/Podcast/Podcast.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/Player/PlayerSettings.h"
 #import "Shared/Player/SGLastTrack.h"
@@ -869,8 +870,8 @@ static NSArray<NSString *> *buttonNames(void) {
 - (void)chipTapped:(UIButton *)chip {
     BOOL shown = !chip.selected;
     SGSetEnabled(buttonKeys()[(NSUInteger)chip.tag], !shown);
-    [[UISelectionFeedbackGenerator new] selectionChanged];
-    [UIView transitionWithView:self.contentView duration:kChipTransition options:UIViewAnimationOptionTransitionCrossDissolve animations:^{
+    SGRPlayHaptic(SGRHapticSelection);
+    [UIView transitionWithView:self.contentView duration:SGRTimingFor(SGRCurrentMotion(), kChipTransition, 0).duration options:UIViewAnimationOptionTransitionCrossDissolve animations:^{
         [self paint:chip selected:shown];
         [self setNeedsLayout];
         [self layoutIfNeeded];
@@ -1334,6 +1335,11 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
                                                  SGL(@"settings.player.music_icons.subtitle", @"The Music app's lyrics, AirPlay and queue icons under the controls, and the AI DJ's button as a waveform, in place of Spotify's."),
                                                  SGRKeyPlayerMusicIcons), @"playerMusicIcons");
     musicIcons.changed = ^(BOOL on) { SGRPlayerLookChanged(); SGRPlayerMusicIconsChanged(); };
+    SGModRow *deviceSymbols = SGSwitchRow(SGL(@"settings.player.device_symbols.title", @"Audio output icons"),
+        SGL(@"settings.player.device_symbols.subtitle", @"Show the connected device instead of the AirPlay icon."), SGRKeyPlayerDeviceSymbols);
+    deviceSymbols.waitsOn = SGRKeyPlayerMusicIcons;
+    deviceSymbols.changed = ^(BOOL on) { SGRPlayerRefreshConnect(); };
+    SGSearchKeywords(deviceSymbols, SGL(@"settings.player.device_symbols.keywords", @"AirPods Beats Bluetooth Connect headphones speaker"));
     SGModRow *litDevice = SGSwitchRow(SGL(@"settings.player.lit_device.title", @"Color the device button"),
         SGL(@"settings.player.lit_device.subtitle", @"Use the accent color for the active device in Music app icons."), SGRKeyPlayerLitDevice);
     litDevice.changed = ^(BOOL on) { SGRPlayerRefreshConnect(); };
@@ -1352,6 +1358,13 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
                                       SGL(@"settings.player.hide_context.subtitle", @"The artist, album or playlist name at the top of the player."),
                                       SGRKeyPlayerHideContext);
     hideContext.defaultOn = YES; // the stored *hide* switch defaults on
+    SGModRow *hideDislike = SGHideRow(SGL(@"settings.player.hide_dislike.title", @"Hide the Dislike button"), nil, SGRKeyPlayerHideDislike);
+    SGModRow *hideChat = SGHideRow(SGL(@"settings.player.hide_ai_chat.title", @"Hide the AI Chat button"), nil, SGRKeyPlayerHideAIChat);
+    SGSearchKeywords(hideDislike, SGL(@"settings.player.hide_dislike.keywords", @"X minus hide song don't play"));
+    SGSearchKeywords(hideChat, @"Spotify AI Chat Martini");
+    hideDislike.changed = hideChat.changed = ^(BOOL on) {
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerContextChangedNotification object:nil];
+    };
     hideContext.changed = ^(BOOL on) {
         SGRPlayerLookChanged();
         [weakPlayerPage.preview reloadLook];
@@ -1382,7 +1395,6 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
     SGModRow *landscape = SGWithNew(SGOptionRow(SGL(@"settings.player.landscape.title", @"Landscape player"),
                                                 SGL(@"settings.player.landscape.subtitle", @"Turn your iPhone while the player is open, even with the lyrics closed."),
                                                 SGRKeyPlayerLandscape), @"playerLandscape");
-    landscape.visible = ^BOOL { return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone; };
     SGModRow *size = SGMenuRow(SGL(@"settings.player.lyric_line.size", @"Lyrics line size"), lineSizes,
         ^NSString *{ return lineSizes[SGRPlayerLineSmall() ? 1 : 0]; }, ^(NSInteger i) { SGRSetPlayerLineSmall(i == 1); });
     size.waitsOn = SGRKeyPlayerLyricLine;
@@ -1399,9 +1411,11 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
                                       SGWithNew(SGSwitchRow(SGL(@"settings.player.rolling_digits.title", @"Rolling time digits"),
                                                   SGL(@"settings.player.rolling_digits.subtitle", @"The digits that change under the progress bar roll into place."),
                                                   SGRKeyPlayerRollingDigits), @"playerRollingDigits"),
-                                      addButton, musicIcons, litDevice, queueStyle,
+                                      addButton, hideDislike, hideChat, musicIcons, deviceSymbols, litDevice, queueStyle,
                                       SGSwitchRow(SGL(@"settings.player.queue_history.title", @"Show recently played songs in queue"), nil, SGRKeyPlayerQueueHistory),
-                                      landscape,
+                                      SGSwitchRow(SGL(@"settings.podcast.title", @"Podcast pages and player"),
+                                                  SGL(@"settings.podcast.subtitle", @"Glass show and episode pages. Tap Transcript in the player to search, jump to chapters, skip 15 seconds or change speed. Restart Spotify to apply."),
+                                                  SGRKeyPodcast),
                                       SGOptionRow(SGL(@"settings.player.music_close.title", @"Music-like player close"),
                                                   SGL(@"settings.player.music_close.subtitle", @"Tap to close into the mini player in stages. If you drag down, the player follows your finger. Restart Spotify to apply."),
                                                   SGRKeyPlayerMusicClose)],
@@ -1409,6 +1423,20 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
                        @"Follow the cover paints the like, shuffle and repeat in the color of the song playing. Music app icons and Color the device button apply immediately. Some other controls require restarting Spotify.")),
         SGNotedSection(SGL(@"settings.player.mini_player.header", @"Mini player"), SGRNowPlayingBarRows(),
                        SGL(@"settings.player.mini_player.footer", @"Apple Music style moves the mini player between two tabs as you scroll down."))]];
+    if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {
+        [sections addObject:SGSection(SGL(@"settings.player.landscape.title", @"Landscape player"), @[
+            landscape,
+            SGChoiceRow(SGL(@"settings.player.landscape.layout", @"Layout"), nil, SGRKeyLandscapeCinema,
+                @[SGL(@"settings.player.landscape.split", @"Side by side"), SGL(@"settings.player.landscape.cinema", @"Cinema")], 0),
+            SGChoiceRow(SGL(@"settings.player.landscape.side", @"Artwork in side-by-side mode"), nil, SGRKeyLandscapeRight,
+                @[SGL(@"settings.player.landscape.left", @"Left"), SGL(@"settings.player.landscape.right", @"Right")], 0),
+            SGOptionRow(SGL(@"settings.player.landscape.clock", @"Show clock"), nil, SGRKeyLandscapeClock),
+            SGOptionRow(SGL(@"settings.player.landscape.progress", @"Playback progress"), nil, SGRKeyLandscapeProgress),
+            SGOptionRow(SGL(@"settings.player.landscape.first", @"Show lyrics when available"), nil, SGRKeyLandscapeLyricsFirst),
+            SGOptionRow(SGL(@"settings.player.landscape.awake", @"Keep screen on during playback"), nil, SGRKeyLandscapeAwake),
+            SGOptionRow(SGL(@"settings.player.landscape.tap", @"Hide controls only on tap"), nil, SGRKeyLandscapeTapOnly)
+        ])];
+    }
     [sections addObjectsFromArray:more];
     NSString *footer = SGL(@"settings.player.footer.v2", @"Background changes apply immediately. You can also choose a background from the player's ⋯ menu.");
     SGRPlayerPage *page = [[SGRPlayerPage alloc] initWithTitle:SGL(@"settings.player.title", @"Player") intro:nil sections:sections footer:footer];

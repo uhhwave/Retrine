@@ -12,7 +12,7 @@
 // A script's memory, all of it given up front: past it, reads and writes land in EEL2's spare slot.
 enum { kMemory = 1 << 20 };
 enum { kRenderSteps = 100000, kStartupSteps = 1000000 };
-extern int NSEEL_code_execute_budget(NSEEL_CODEHANDLE code, unsigned budget);
+extern int NSEEL_code_execute_budget(NSEEL_CODEHANDLE code, unsigned *budget);
 
 typedef enum { SectionInit, SectionSlider, SectionBlock, SectionSample, SectionCount } Section;
 
@@ -184,8 +184,8 @@ SGDSPLiveprog *SGDSPLiveprogCreate(const char *script, double rate, bool *slow, 
         }
         at += (unsigned int)valid;
     }
-    if (!NSEEL_code_execute_budget(liveprog->code[SectionInit], kStartupSteps) ||
-        !NSEEL_code_execute_budget(liveprog->code[SectionSlider], kStartupSteps)) {
+    if (!NSEEL_code_execute_budget(liveprog->code[SectionInit], &(unsigned){kStartupSteps}) ||
+        !NSEEL_code_execute_budget(liveprog->code[SectionSlider], &(unsigned){kStartupSteps})) {
         SGDSPLiveprogFree(liveprog);
         *slow = true;
         copyError(error, errorSize, "This script took too long to start.");
@@ -198,27 +198,38 @@ bool SGDSPLiveprogTripped(const SGDSPLiveprog *liveprog) {
     return liveprog && liveprog->tripped;
 }
 
-void SGDSPLiveprogRun(void *state, float *left, float *right, uint32_t frames) {
-    SGDSPLiveprog *liveprog = state;
-    atomic_store_explicit(&sg_renderThread, pthread_self(), memory_order_relaxed);
+static void runScript(SGDSPLiveprog *liveprog, float *left, float *right, uint32_t frames, unsigned *remaining) {
+    if (liveprog->tripped) return;
     if (liveprog->code[SectionBlock]) {
         *liveprog->samplesblock = frames;
-        if (!NSEEL_code_execute_budget(liveprog->code[SectionBlock], kRenderSteps)) goto trip;
+        if (!NSEEL_code_execute_budget(liveprog->code[SectionBlock], remaining)) goto trip;
     }
     NSEEL_CODEHANDLE sample = liveprog->code[SectionSample];
     EEL_F *spl0 = liveprog->spl0, *spl1 = liveprog->spl1;
     for (uint32_t i = 0; i < frames; i++) {
         *spl0 = left[i];
         *spl1 = right[i];
-        if (!NSEEL_code_execute_budget(sample, kRenderSteps)) goto trip;
+        if (!NSEEL_code_execute_budget(sample, remaining)) goto trip;
         left[i] = (float)*spl0;
         right[i] = (float)*spl1;
     }
-    goto done;
+    return;
 trip:
     liveprog->tripped = true;
-done:
+}
+
+void SGDSPLiveprogRunPair(SGDSPLiveprog *leaving, float *fromLeft, float *fromRight,
+                          SGDSPLiveprog *state, float *left, float *right, uint32_t frames) {
+    if (!frames) return;
+    unsigned remaining = kRenderSteps;
+    atomic_store_explicit(&sg_renderThread, pthread_self(), memory_order_relaxed);
+    if (leaving) runScript(leaving, fromLeft, fromRight, frames, &remaining);
+    if (!SGDSPLiveprogTripped(leaving)) runScript(state, left, right, frames, &remaining);
     atomic_store_explicit(&sg_renderThread, (pthread_t)NULL, memory_order_relaxed);
+}
+
+void SGDSPLiveprogRun(void *state, float *left, float *right, uint32_t frames) {
+    SGDSPLiveprogRunPair(NULL, NULL, NULL, state, left, right, frames);
 }
 
 void SGDSPLiveprogFree(void *state) {

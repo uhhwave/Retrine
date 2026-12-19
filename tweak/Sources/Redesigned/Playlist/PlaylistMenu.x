@@ -72,8 +72,9 @@ static NSString *pillGlyph(UIView *pill) {
     static Class iconClass;
     if (!iconClass) iconClass = NSClassFromString(@"SPTEncoreIconView");
     __block NSString *name = nil;
-    SGForEachView(pill, ^(UIView *v) {
-        if (!name && iconClass && [v isKindOfClass:iconClass]) name = glyphName(v);
+    SGFirstView(pill, ^BOOL(UIView *v) {
+        if (iconClass && [v isKindOfClass:iconClass]) name = glyphName(v);
+        return name != nil;
     });
     return name;
 }
@@ -219,6 +220,8 @@ void SGRPlaylistTakeCuration(UIView *cell) {
     if (!(self = [super initWithFrame:frame])) return nil;
     _sort = [[SGRMenuRow alloc] initWithFrame:CGRectZero];
     _mix = [[SGRMenuRow alloc] initWithFrame:CGRectZero];
+    _sort.accessibilityIdentifier = @"spotifyglass.playlistSort";
+    _mix.accessibilityIdentifier = @"spotifyglass.playlistMix";
     for (SGRMenuRow *row in @[_sort, _mix]) {
         row.hidden = YES;
         [row addTarget:self action:@selector(sgr_rowTapped:) forControlEvents:UIControlEventTouchUpInside];

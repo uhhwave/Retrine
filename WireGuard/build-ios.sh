@@ -51,5 +51,5 @@ fi
 # Go doesn't support c-shared on iOS. Link its indexed archive into an ordinary
 # Mach-O dylib, rooting the entire bridge in one typed, versioned export.
 "$CLANG" -target "arm64-apple-ios${MIN_IOS}" -isysroot "$IOS_SDK" -dynamiclib \
-  -install_name @rpath/libsgwg.dylib -Wl,-adhoc_codesign,-u,_SGWGEngineV2,-exported_symbol,_SGWGEngineV2 \
+  -install_name @rpath/libsgwg.dylib -Wl,-adhoc_codesign,-u,_SGWGEngineV3,-exported_symbol,_SGWGEngineV3 \
   build/libsgwg.a -framework CoreFoundation -framework Security -lresolv -o build/libsgwg.dylib

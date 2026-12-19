@@ -17,6 +17,13 @@ extern void SGHeadGesturesCancelTry(void (^done)(SGHeadGesture, BOOL));
 @end
 
 @implementation SGHeadGesturesPage
+- (void)didEnterBackground:(NSNotification *)notification {
+    if (_leave) _leave();
+}
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    SGHeadGesturesCancelTry(_trying);
+}
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
     if (_leave) _leave();
@@ -93,11 +100,17 @@ UIViewController *SGHeadGesturesSettingsPage(void) {
 
     // What the last try picked up, read out on its row until the next; a new page starts blank.
     SGModRow *tryRow = SGStatActionRow(SGL(@"settings.headgestures.try.title", @"Try it"), SGL(@"settings.headgestures.try.subtitle", @"Listens after the tone and says what it picked up"), ^NSString *{ return tried; }, ^{
-        if (page.trying || !headTracking()) return;
+        if (!page || page.trying || UIApplication.sharedApplication.applicationState == UIApplicationStateBackground || !headTracking()) return;
         tried = SGL(@"settings.headgestures.try.listening", @"Listening…");
         [page.tableView reloadData];
         SGHeadGesturesCue(SGHeadCueReady);
+        __block __weak void (^attempt)(SGHeadGesture, BOOL);
         page.trying = ^(SGHeadGesture gesture, BOOL heard) {
+            if (!page || page.trying != attempt) return;
+            if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) {
+                page.leave();
+                return;
+            }
             page.trying = nil;
             tried = gesture == SGHeadGestureDoubleNod ? SGL(@"settings.headgestures.try.nod", @"Nod twice") : gesture == SGHeadGestureShake ? SGL(@"settings.headgestures.try.shake", @"Head shake") : heard ? SGL(@"settings.headgestures.try.nothing", @"Nothing") : SGL(@"settings.headgestures.try.no_motion", @"No motion");
             SGHeadGesturesCue(gesture != SGHeadGestureNone ? SGHeadCueWorked : SGHeadCueFailed);
@@ -107,6 +120,7 @@ UIViewController *SGHeadGesturesSettingsPage(void) {
             UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, spoken);
             [page.tableView reloadData];
         };
+        attempt = page.trying;
         SGHeadGesturesTry(kTrySeconds, page.trying);
     });
 
@@ -132,6 +146,8 @@ UIViewController *SGHeadGesturesSettingsPage(void) {
         SGHeadGesturesCancelTry(page.trying);
         page.trying = nil;
         tried = @"";
+        [page.tableView reloadData];
     };
+    [NSNotificationCenter.defaultCenter addObserver:shown selector:@selector(didEnterBackground:) name:UIApplicationDidEnterBackgroundNotification object:nil];
     return shown;
 }

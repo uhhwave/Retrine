@@ -28,6 +28,7 @@ static void checkShot(NSString *name) {
 // `view` and what it holds alone, as the screen draws it (masks included), on a clear sRGB canvas.
 static UIImage *checkRender(UIView *view) {
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+    format.scale = view.traitCollection.displayScale;
     format.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
     format.opaque = NO;
     return [[[UIGraphicsImageRenderer alloc] initWithBounds:view.bounds format:format] imageWithActions:^(UIGraphicsImageRendererContext *context) {

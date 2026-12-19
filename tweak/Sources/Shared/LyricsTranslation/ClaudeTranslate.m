@@ -5,12 +5,13 @@
 #import "Settings/SGPageStyle.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "AIServicesInternal.h"
+#import "TranslationMemo.h"
 #import "CredentialSettings.h"
 
 // Stable Keychain service for existing keys, including deletion.
 static NSString *const kService = @"Vitrine.Claude", *const kAccount = @"api-key";
 static NSString *const kModel = @"claude-sonnet-5";
-static NSMutableDictionary *sg_done;
+static SGTranslationMemo sg_done;
 
 static NSDictionary *keyQuery(void) {
     return @{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
@@ -36,7 +37,7 @@ static NSString *storedKey(void) {
 static BOOL storeKey(NSString *key) {
     SGLyricsCredentialChanged(SGLyricsAIClaude);
     sg_keyAvailable = nil;
-    [sg_done removeAllObjects];
+    SGTranslationMemoClear(&sg_done);
     OSStatus status = SGStoreDeviceKey(keyQuery(), key);
     if (status != errSecSuccess) SGLog(@"claude: the key could not be kept (%d)", (int)status);
     return status == errSecSuccess;
@@ -46,7 +47,7 @@ BOOL SGClaudeKeySet(void) { return sg_keyAvailable ? sg_keyAvailable.boolValue :
 BOOL SGClaudeForgetKey(void) {
     SGLyricsCredentialChanged(SGLyricsAIClaude);
     sg_keyAvailable = nil;
-    [sg_done removeAllObjects];
+    SGTranslationMemoClear(&sg_done);
     OSStatus status = SecItemDelete((__bridge CFDictionaryRef)@{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
                                                                 (__bridge id)kSecAttrService: kService});
     if (status != errSecSuccess && status != errSecItemNotFound) SGLog(@"claude: the keys could not be cleared (%d)", (int)status);
@@ -121,6 +122,10 @@ void SGLyricsTranslateWithClaude(NSString *trackID, NSArray<SGKaraokeLine *> *li
 }
 void SGLyricsTranslateWithClaudeFormat(NSString *trackID, NSArray<SGKaraokeLine *> *lines, NSString *languageTag,
                                       SGLyricsReplyFormat format, void (^done)(NSArray<NSString *> *, NSString *)) {
+    SGClaudeTranslateLyrics(trackID, lines, languageTag, format, nil, done);
+}
+void SGClaudeTranslateLyrics(NSString *trackID, NSArray *lines, NSString *languageTag, SGLyricsReplyFormat format,
+                             SGTranslationTransport transport, SGLyricsTranslated done) {
     dispatch_async(dispatch_get_main_queue(), ^{
         NSArray *texts = SGLyricsAITexts(lines);
         NSString *prompt = texts ? SGLyricsTranslationPromptForFormat(texts, languageTag, format) : nil;
@@ -129,23 +134,18 @@ void SGLyricsTranslateWithClaudeFormat(NSString *trackID, NSArray<SGKaraokeLine 
         NSString *model = SGClaudeModel();
         NSString *instruction = SGLyricsTranslationInstructionForLanguage(format, languageTag);
         NSString *memo = [NSString stringWithFormat:@"%@|%@|%ld|%@", trackID, languageTag, (long)format, instruction];
-        if (!sg_done) sg_done = [NSMutableDictionary dictionary];
-        NSDictionary *cached = trackID ? sg_done[memo] : nil;
-        if ([cached[@"texts"] isEqual:texts] && [cached[@"model"] isEqual:model]) { done(cached[@"answer"], nil); return; }
+        NSArray *cached = SGTranslationMemoRead(&sg_done, trackID ? memo : nil, texts, model, nil);
+        if (cached) { done(cached, nil); return; }
         if (![[texts componentsJoinedByString:@""] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) { done(texts, nil); return; }
         NSUInteger generation = SGLyricsCredentialGeneration(SGLyricsAIClaude);
         SGLyricsTranslateAIRows(texts, format, ^(NSArray *rows, void (^receive)(NSArray *, NSString *)) {
             if (generation != SGLyricsCredentialGeneration(SGLyricsAIClaude)) { receive(nil, SGLyricsKeyChangedProblem()); return; }
-            SGLyricsAIAskWithFormat(SGLyricsAIClaude, instruction,
-                SGLyricsTranslationPromptForFormat(rows, languageTag, format), rows.count, format, receive);
+            SGLyricsAIAskUsing(SGLyricsAIClaude, instruction,
+                SGLyricsTranslationPromptForFormat(rows, languageTag, format), rows.count, format, transport, receive);
         }, ^(NSArray *answer, NSString *problem) {
             if (generation != SGLyricsCredentialGeneration(SGLyricsAIClaude)) { done(nil, SGLyricsKeyChangedProblem()); return; }
-            if (answer && !problem) {
-                if (trackID) {
-                    if (sg_done.count >= 32) [sg_done removeAllObjects];
-                    sg_done[memo] = @{@"texts": texts, @"model": model, @"answer": answer};
-                }
-            }
+            if (answer && !problem && trackID)
+                SGTranslationMemoSave(&sg_done, memo, @{@"texts": texts, @"model": model, @"translations": answer});
             done(answer, problem);
         });
     });

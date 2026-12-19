@@ -1,7 +1,9 @@
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Settings/SGPageStyle.h"
+#import "Settings/SGLikedColorRow.inc"
 #import "Appearance.h"
+#import "Shared/ContextMenu/MenuSettings.h"
 
 // The preset is read off the color stored, so the hooks keep the one key they read and a color set before
 // presets existed stays in effect: Apple Music's red reads as Apple Music, any other color as Custom, none
@@ -50,7 +52,9 @@ NSArray<SGModSection *> *SGNativeAppearanceSections(void) {
             SGWithSymbol(SGOptionRow(SGL(@"settings.appearance.amoled_background.title", @"AMOLED background"), nil, SGKeyAmoled), @"moon")]),
         SGSection(SGL(@"settings.appearance.accent.header", @"Accent"), @[
             SGWithSymbol(SGSearchIdentified(menu, @"menu.native.accentPreset"), @"paintpalette"),
-            SGWithSymbol(SGSearchIdentified(colour, SGKeyAccent), @"eyedropper")]),
+            SGWithSymbol(SGSearchIdentified(colour, SGKeyAccent), @"eyedropper"),
+            SGLikedColorRow(SGAccentRGB(), SGPickAccent)]),
+        SGMenuSection(NO),
         SGSection(SGL(@"settings.appearance.pages.header", @"Pages & badges"), @[SGWithSymbol(explicit, @"e.square")]),
     ];
 }

@@ -7,6 +7,7 @@ trap 'rm -rf "$OUT"' EXIT
 SDK=$(xcrun --sdk macosx --show-sdk-path)
 xcrun swiftc -target $(uname -m)-apple-ios26.0-macabi -sdk "$SDK" \
     -F "$SDK/System/iOSSupport/System/Library/Frameworks" \
+    "$SRC/Shared/LyricsTranslation/TranslationLanguage.swift" \
     "$SRC/Shared/LyricsTranslation/OnDeviceTranslation.swift" "$HERE/ondevice-kept-check.swift" \
     -o "$OUT/check"
 "$OUT/check"

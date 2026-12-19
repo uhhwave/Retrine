@@ -13,13 +13,17 @@
 //   ElementContentView<TabBarItemElement>, each with an SPTEncoreIconView and an SPTEncoreLabel.
 #import "Core/SGCore.h"
 #import "Navbar.h"
+#import "BarBackdrop.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Kit/SGRGlass.h"
+#import "BarTint.h"
 #import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 #import "Settings/SGPage.h"
 #import "Headers/SPTEncoreIconView.h"
 #import "Shared/Navigation/TabIcons.h"
 #import "BarGeometry.h"
+#import "BarVisualState.h"
+#import "Shared/Player/PlayerEvents.h"
 #import "TabBarRoom.h"
 #import "TabBarLegacy.h"
 #import "Shared/Navigation/TabItems.h"
@@ -39,7 +43,8 @@ static CGRect sg_glassRow = {{INFINITY, INFINITY}, {0, 0}};
 // The minimized row's slot for the card in the window as noteGlassRow last saw it, CGRectNull for none.
 static CGRect sg_inlineSlot = {{INFINITY, INFINITY}, {0, 0}};
 // See "minimized". sg_keepApart holds the second bar on screen while the main one grows back under it.
-static BOOL sg_minimized, sg_keepApart;
+static SGRBarVisualState sg_visual;
+static BOOL sg_keepApart;
 
 @interface SGRSystemTabBar : UITabBar <UITabBarDelegate, UIGestureRecognizerDelegate>
 @property (nonatomic, weak) UIView *stockBar;
@@ -50,6 +55,7 @@ static BOOL sg_minimized, sg_keepApart;
 @property (nonatomic, strong) NSTimer *glyphTimer;
 @property (nonatomic, weak) UILongPressGestureRecognizer *hold;
 @property (nonatomic) BOOL holding;
+@property (nonatomic, weak) UIView *pendingSelection;
 // The other bar, when the split tabs have one of their own: a tab picked on one bar clears the other's.
 @property (nonatomic, weak) SGRSystemTabBar *partner;
 // The item last shown selected, so a tap on it can be told from a tap that changes the tab.
@@ -85,20 +91,21 @@ static BOOL isHome(UIView *item, UIView *tabBar) {
 
 // A tab of the mod's own, which Navbar.x makes under a class of its own.
 static BOOL isOwnTab(UIView *item) {
-    return [NSStringFromClass(item.class) isEqualToString:@"SGRTabItemView"];
+    return SGClassIs(item.class, @"SGRTabItemView");
 }
 
 @implementation SGRTabItemViews
 - (instancetype)initWithItem:(UIView *)item {
     if (!(self = [super init])) return nil;
-    SGForEachView(item, ^(UIView *v) {
+    SGFirstView(item, ^BOOL(UIView *v) {
         if (!self->_label && [v isKindOfClass:UILabel.class] && ((UILabel *)v).text.length) self->_label = (UILabel *)v;
-        if (self->_icon && self->_sizingIcon) return;
+        if (self->_icon && self->_sizingIcon) return self->_label != nil;
         CGFloat width = v.bounds.size.width;
-        if (width <= 1) return;
-        BOOL encore = [NSStringFromClass(v.class) containsString:@"IconView"];
+        if (width <= 1) return NO;
+        BOOL encore = SGClassNamed(v.class, @"IconView");
         if (!self->_sizingIcon && encore) self->_sizingIcon = v;
         if (!self->_icon && width >= 2 && (encore || [v isKindOfClass:UIImageView.class])) self->_icon = v;
+        return self->_icon && self->_sizingIcon && self->_label;
     });
     return self;
 }
@@ -367,11 +374,13 @@ static NSString *sourceStockID(UIView *item, UILabel *label) {
     return label.text ?: SGRLastStockID(item);
 }
 
-// Search is identified by its stock destination, not its displayed title or position.
+// Search is identified by its destination, not its displayed title or position.
 static BOOL isSearch(UIView *item, SGRTabItemPass *pass) {
-    if (isOwnTab(item)) return NO;
-    NSString *title = sourceStockID(item, SGRTabViewsFor(item, pass).label);
-    NSString *uri = title ? SGRNavbarStockURIs()[title] : nil;
+    NSString *uri = SGRTabPresentation(item)[SGRNavbarURI];
+    if (!isOwnTab(item)) {
+        NSString *title = sourceStockID(item, SGRTabViewsFor(item, pass).label);
+        uri = title ? SGRNavbarStockURIs()[title] : nil;
+    }
     return [uri isEqualToString:kSearchURI] || [uri isEqualToString:kFindURI];
 }
 
@@ -513,6 +522,48 @@ static BOOL routeTap(UIView *item, BOOL send) {
 
 #pragma mark - the system bar
 
+static UIControl *searchFieldIn(UIWindow *window, UIView *root) {
+    if (!window.isKeyWindow || window.windowScene.activationState != UISceneActivationStateForegroundActive) return nil;
+    __block UIControl *field;
+    SGForEachView(root, ^(UIView *view) {
+        if (field || ![view isKindOfClass:UIControl.class] ||
+            ![view.accessibilityIdentifier isEqual:@"SearchHeaderFind.SearchBar"]) return;
+        CGPoint center = [view convertPoint:CGPointMake(CGRectGetMidX(view.bounds), CGRectGetMidY(view.bounds)) toView:window];
+        if ([[window hitTest:center withEvent:nil] isDescendantOfView:view]) field = (UIControl *)view;
+    });
+    return field.enabled ? field : nil;
+}
+
+static void openSearch(UIControl *field) {
+    if (!field || !SGHidden(SGRKeyNavbarKeyboard)) return;
+    UIControlEvents events = field.allControlEvents;
+    if (events & UIControlEventPrimaryActionTriggered) [field sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
+    else if (events & UIControlEventTouchUpInside) [field sendActionsForControlEvents:UIControlEventTouchUpInside];
+    else [field accessibilityActivate];
+}
+
+static BOOL destinationActive(UIView *source) {
+    UIView *confirmed = SGRNavbarConfirmedTab();
+    if (confirmed) return source == confirmed;
+    return !isOwnTab(source) && isActive(SGRTabViewsFor(source, nil).label);
+}
+
+static void confirmSelection(SGRSystemTabBar *main, UIView *active, UIControl *activatedField) {
+    if (!active || main.pendingSelection != active || (!activatedField && !destinationActive(active))) return;
+    main.pendingSelection = nil;
+    SGRPlayTabSelection();
+    if (activatedField) {
+        openSearch(activatedField);
+        return;
+    }
+    if (!SGHidden(SGRKeyNavbarKeyboard) || !isSearch(active, nil)) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (main.pendingSelection || !destinationActive(active)) return;
+        [main.window layoutIfNeeded];
+        openSearch(searchFieldIn(main.window, main.window));
+    });
+}
+
 // A name too long for its tab (one of the user's own, a split tab's circle) shrinks a little before UIKit cuts
 // it short, to 8 pt from 10.
 void SGRShrinkTabTitles(UIView *bar) {
@@ -561,39 +612,71 @@ static UITabBarItem *itemOfButton(UITabBar *bar, UIView *button) {
     }
     SGRShrinkTabTitles(self);
     for (UIView *sub in self.subviews) {
-        if ([NSStringFromClass(sub.class) hasSuffix:@"PlatterView"]) SGRGlassRestyle(sub);
+        if (![NSStringFromClass(sub.class) hasSuffix:@"PlatterView"]) continue;
+        SGRGlassRestyle(sub);
+        SGRTintTabPane(sub, YES);
     }
     noteGlassRow();
 }
 
+- (void)refreshTint:(NSNotification *)note {
+    if ([note.name isEqual:SGPageThemeDidChange]) {
+        self.tintColor = SGRBarSelectedInk();
+        self.unselectedItemTintColor = SGRThemeEnabled() ? SGRBarTextInk(NO) : nil;
+    }
+    [self setNeedsLayout];
+}
+
+- (void)restoreHeldSelection {
+    [self.legacy releaseTracking:NO];
+    self.selectedItem = self.shown;
+    self.partner.selectedItem = self.partner.shown;
+    [self.legacy placeLens:NO];
+    [self.partner.legacy placeLens:NO];
+}
+
 - (void)tabBar:(UITabBar *)tabBar didSelectItem:(UITabBarItem *)item {
+    if (self.holding) {
+        [self restoreHeldSelection];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self restoreHeldSelection];
+        });
+        return;
+    }
     NSUInteger index = [self.items indexOfObject:item];
     if (index == NSNotFound || index >= self.sources.count) return;
+    SGRSystemTabBar *main = objc_getAssociatedObject(self.stockBar, &kBarKey);
+    main.pendingSelection = nil;
     BOOL again = item == self.shown;
     self.shown = item;
     // On the minimized bar the leading circle brings the whole bar back, as the Music app's does; passed on,
     // the tap would take Spotify's stack back to its root. Minimizing builds the circle's item anew, so it
     // is told by the bar it is on, not by being the item shown before.
     BOOL leading = self.stockBar && objc_getAssociatedObject(self.stockBar, &kBarKey) == self;
-    if (sg_minimized && (again || leading)) {
+    if (SGRTabBarMinimized() && (again || leading)) {
         SGRSetTabBarMinimized(NO, YES);
         return;
     }
     // One of Spotify's own takes the light back from a tab of the mod's own.
     UIView *source = self.sources[index];
+    BOOL switching = !again && !destinationActive(source);
     if (!isOwnTab(source)) SGRNavbarForgetTab();
-    // Home tapped while on Home pops Spotify's stack, which would take Mod Settings straight off it.
-    if (!self.holding && !routeTap(source, YES)) {
+    if (!routeTap(source, YES)) {
         syncBar(self.stockBar, nil);
         return;
     }
     self.partner.selectedItem = nil;
     self.partner.shown = nil;
     [self.partner.legacy placeLens:NO];
+    if (switching) {
+        main.pendingSelection = source;
+        confirmSelection(main, source, nil);
+    }
     // Spotify repaints its labels a moment later; a tap it did not take snaps the selection back.
     UIView *stockBar = self.stockBar;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (stockBar) syncBar(stockBar, nil);
+        if (main.pendingSelection == source && !isOwnTab(source)) main.pendingSelection = nil;
     });
 }
 
@@ -613,25 +696,34 @@ static UITabBarItem *itemOfButton(UITabBar *bar, UIView *button) {
     return nearest ? itemOfButton(self, nearest) : nil;
 }
 
-// UIView asks itself this for its own recognizers too, so only the hold is answered here.
-- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)recognizer {
-    if (recognizer != self.hold) return [super gestureRecognizerShouldBegin:recognizer];
-    NSUInteger index = [self.items indexOfObject:[self itemAt:[recognizer locationInView:self]]];
+- (BOOL)isHomeAt:(CGPoint)point {
+    NSUInteger index = [self.items indexOfObject:[self itemAt:point]];
     return index < self.sources.count && isHome(self.sources[index], self.stockBar);
 }
 
-- (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
-    return YES;
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
+    return recognizer != self.hold || [self isHomeAt:[touch locationInView:self]];
+}
+
+// UIView asks itself this for its own recognizers too, so only the hold is answered here.
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)recognizer {
+    if (recognizer != self.hold) return [super gestureRecognizerShouldBegin:recognizer];
+    return [self isHomeAt:[recognizer locationInView:self]];
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
+    return recognizer == self.hold && [other.view isDescendantOfView:self];
 }
 
 - (void)held:(UILongPressGestureRecognizer *)hold {
     if (hold.state == UIGestureRecognizerStateBegan) {
         self.holding = YES;
+        [self restoreHeldSelection];
         SGOpenModSettings(self);
     } else if (hold.state != UIGestureRecognizerStateChanged) {
         // The bar may still pick Home as the finger lifts, after this.
         __weak typeof(self) weakSelf = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
             weakSelf.holding = NO;
         });
     }
@@ -689,19 +781,61 @@ static void logBarOnce(UITabBar *bar) {
 #pragma mark - the fade under the bars
 
 // The pages darken toward the bottom of the screen under the glass bar and the now playing bar, from clear
-// a little above the now playing card to half black at the screen's foot, so a row going under the glass
-// reads as passing behind it. Never darker than half: the glass still has the page to lens. The fade is the
+// above the now playing card to half black at the screen's foot by default. The fade is the
 // stock bar's own subview, behind the glass, so it slides away with the bar when a page hides it; Spotify's
 // bar does not clip, or the glass bar would not have stood over the now playing bar before the room was made.
-@interface SGRBarFade : UIView
+#if SG_CLOVER
+@interface SGRBarAmbience : UIView
+@end
+
+@implementation SGRBarAmbience
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    self.userInteractionEnabled = NO;
+    self.alpha = .4;
+    CAGradientLayer *mask = [CAGradientLayer layer];
+    mask.colors = @[(id)UIColor.clearColor.CGColor, (id)UIColor.blackColor.CGColor];
+    mask.locations = @[@0, @0.55];
+    self.layer.mask = mask;
+    return self;
+}
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    SGShaderPortAttach(self, SGShaderPortSpotTabBar, NO);
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.layer.mask.frame = self.bounds;
+    SGShaderPortAttach(self, SGShaderPortSpotTabBar, NO);
+}
+@end
+#endif
+
+@interface SGRBarFade : SGRBarBackdrop
 @property (nonatomic, strong) NSArray<NSLayoutConstraint *> *placement;
 @property (nonatomic, strong) NSLayoutConstraint *glassTop;
 @end
 
-@implementation SGRBarFade
-+ (Class)layerClass {
-    return CAGradientLayer.class;
+@implementation SGRBarFade {
+#if SG_CLOVER
+    SGRBarAmbience *_ambience;
+#endif
 }
+#if SG_CLOVER
+- (void)refresh {
+    [super refresh];
+    if (!SGRBarAmbienceEnabled()) {
+        [_ambience removeFromSuperview];
+        _ambience = nil;
+    } else if (!_ambience) {
+        _ambience = [[SGRBarAmbience alloc] initWithFrame:self.bounds];
+        _ambience.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [self addSubview:_ambience];
+    } else if (self.layer.sublayers.lastObject != _ambience.layer) {
+        [self.layer addSublayer:_ambience.layer];
+    }
+}
+#endif
 @end
 
 // The now playing card (56), its gap over the bar (8) and 24 more, whether a song is playing or not.
@@ -709,8 +843,9 @@ const CGFloat SGRBarFadeAbovePt = 88;
 
 void SGRStyleBarFade(CAGradientLayer *layer) {
     // Eased rather than straight, so the fade has no edge where it starts.
-    layer.colors = @[(id)[UIColor colorWithWhite:0 alpha:0].CGColor, (id)[UIColor colorWithWhite:0 alpha:0.3].CGColor,
-                     (id)[UIColor colorWithWhite:0 alpha:0.5].CGColor];
+    CGFloat strength = SGRBackdropValue(SGRKeyNavbarStrength) / 100.0;
+    layer.colors = @[(id)[UIColor colorWithWhite:0 alpha:0].CGColor, (id)[UIColor colorWithWhite:0 alpha:strength * 0.6].CGColor,
+                     (id)[UIColor colorWithWhite:0 alpha:strength].CGColor];
     layer.locations = @[@0, @0.5, @1];
 }
 
@@ -721,7 +856,7 @@ static UIViewController *containerOf(UIView *stockBar);
 // (bottom-aligned in the bar) and extend to whichever foot is lower, the glass or the page.
 static void placeFade(UIView *stockBar, CGFloat glassHeightPt) {
     SGRBarFade *fade = objc_getAssociatedObject(stockBar, &kFadeKey);
-    UIView *container = SGEnabled(SGRKeyNavbarFade) ? containerOf(stockBar).viewIfLoaded : nil;
+    UIView *container = SGEnabled(SGRKeyNavbarFade) || SGRBarAmbienceEnabled() ? containerOf(stockBar).viewIfLoaded : nil;
     if (!container || ![stockBar isDescendantOfView:container]) {
         if (!fade) return;
         [NSLayoutConstraint deactivateConstraints:fade.placement];
@@ -733,11 +868,10 @@ static void placeFade(UIView *stockBar, CGFloat glassHeightPt) {
         fade = [SGRBarFade new];
         fade.translatesAutoresizingMaskIntoConstraints = NO;
         fade.userInteractionEnabled = NO;
-        SGRStyleBarFade((CAGradientLayer *)fade.layer);
         objc_setAssociatedObject(stockBar, &kFadeKey, fade, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     NSLayoutConstraint *leading = fade.placement.firstObject;
-    CGFloat top = -glassHeightPt - SGRBarFadeAbovePt;
+    CGFloat top = -glassHeightPt - SGRBackdropValue(SGRKeyNavbarRange);
     if (fade.superview != stockBar || leading.secondItem != container || !leading.active) {
         if (leading) [NSLayoutConstraint deactivateConstraints:fade.placement];
         if (fade.superview != stockBar) [stockBar insertSubview:fade atIndex:0];
@@ -760,6 +894,7 @@ static void placeFade(UIView *stockBar, CGFloat glassHeightPt) {
 // the one this file follows rather than the one Navbar.x composed (SGRRefreshTabBar): the fade is this file's, and
 // it is on that bar whether or not the composition found its row.
 void SGRRefreshBarFade(void) {
+    [(SGRBarFade *)objc_getAssociatedObject(sg_stockBar, &kFadeKey) refresh];
     [sg_stockBar setNeedsLayout];
 }
 
@@ -779,12 +914,17 @@ static SGRSystemTabBar *makeBar(UIView *stockBar) {
     // the system is, and so is the bar.
     bar.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     bar.delegate = bar;
+    if (SGRThemeEnabled()) bar.unselectedItemTintColor = SGRBarTextInk(NO);
+    for (NSString *name in @[SGRKeyTabTint, UIAccessibilityReduceTransparencyStatusDidChangeNotification, SGPageThemeDidChange])
+        [NSNotificationCenter.defaultCenter addObserver:bar selector:@selector(refreshTint:) name:name object:nil];
     bar.stockBar = stockBar;
     if (SGBelowiOS26()) {
         bar.legacy = [SGRLegacyPlatterView new];
         [bar addSubview:bar.legacy];
     }
     UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:bar action:@selector(held:)];
+    hold.delaysTouchesBegan = YES;
+    hold.cancelsTouchesInView = YES;
     hold.delegate = bar;
     [bar addGestureRecognizer:hold];
     bar.hold = hold;
@@ -804,7 +944,7 @@ static void setGlyphs(UITabBarItem *item, UIImage *image, UIImage *selectedImage
 // items handed over bare kept the width of the title alone, which the glyph then took 21 pt of (iPad Pro 11-inch,
 // iOS 26.5: "홈" 4 pt wide for 10.5, "만들기" 19.5 for 31.5, cut to "만…").
 static BOOL fillBar(SGRSystemTabBar *bar, NSArray<UIView *> *sources, BOOL hideLabels, NSUInteger generation, SGRTabItemPass *pass) {
-    bar.tintColor = SGRAccent();
+    bar.tintColor = SGRBarSelectedInk();
     if (![sources isEqualToArray:bar.sources] || bar.items.count != sources.count) {
         NSMutableArray<UITabBarItem *> *items = [NSMutableArray array];
         for (UIView *source in sources) [items addObject:[[UITabBarItem alloc] initWithTitle:hideLabels ? nil : tabTitle(source, SGRTabViewsFor(source, pass).label) image:nil tag:items.count]];
@@ -879,7 +1019,7 @@ static BOOL fillBar(SGRSystemTabBar *bar, NSArray<UIView *> *sources, BOOL hideL
         NSString *resolvedTitle = tabTitle(sources[i], views.label);
         item.accessibilityLabel = resolvedTitle;
         item.largeContentSizeImage = item.image;
-        item.accessibilityHint = sg_minimized && bar == objc_getAssociatedObject(bar.stockBar, &kBarKey) ? SGL(@"settings.tabbar.minimized.hint", @"Shows all tabs") : nil;
+        item.accessibilityHint = SGRTabBarMinimized() && bar == objc_getAssociatedObject(bar.stockBar, &kBarKey) ? SGL(@"settings.tabbar.minimized.hint", @"Shows all tabs") : nil;
         NSString *title = hideLabels ? nil : resolvedTitle;
         if ((hideLabels || title.length) && item.title != title && ![item.title isEqual:title]) item.title = title;
     }
@@ -917,7 +1057,7 @@ static UIView *selectedSource(SGRSystemTabBar *bar) {
 // wherever the row holds it, as the Music app keeps Search there. Nil for neither.
 static UIView *trailingTab(NSArray<UIView *> *sources, NSArray<UIView *> *apart, SGRTabItemPass *pass) {
     if (apart.count) return apart.lastObject;
-    for (UIView *source in sources) if (isSearch(source, pass)) return source;
+    for (UIView *source in sources) if (!isOwnTab(source) && isSearch(source, pass)) return source;
     return nil;
 }
 
@@ -968,11 +1108,33 @@ static void retryMissingGlyphs(SGRSystemTabBar *bar, NSArray<UIView *> *sources,
     }];
 }
 
+static CGRect inlineSlot(UIView *stockBar, UIView *row, BOOL trailing) {
+    UIWindow *window = stockBar.window;
+    CGFloat height = SGRNowPlayingInlineHeight(window);
+    if (height <= 0 || !row.window || row.window != window) return CGRectNull;
+    CGFloat circle = SGRBarApartItemWidthPt + SGRGrid;
+    CGFloat left = SGRBarPlatterInsetPt + circle;
+    CGFloat right = row.bounds.size.width - SGRBarPlatterInsetPt - (trailing ? circle : 0);
+    CGRect slot = CGRectMake(left, (SGRBarApartItemWidthPt - height) / 2, right - left, height);
+    CGRect inWindow = [row convertRect:slot toView:window];
+    BOOL visible = !stockBar.hidden && stockBar.alpha >= 0.01;
+    return SGRBarValidSlot(sg_visual, inWindow, window.bounds, visible) ? inWindow : CGRectNull;
+}
+
+static void detachCard(void) {
+    SGRSetTabBarMinimized(NO, NO);
+    SGRBarPlace(&sg_visual, SGRBarDetached);
+}
+
 static void syncBar(UIView *stockBar, SGRTabItemPass *pass) {
     NSUInteger generation = ++sg_syncGeneration;
     if (!pass) pass = [NSMapTable strongToStrongObjectsMapTable];
     if (sg_stockBar != stockBar) {
         retryMissingGlyphs(objc_getAssociatedObject(sg_stockBar, &kBarKey), nil, NO);
+        ++sg_barChange;
+        handOver();
+        sg_keepApart = NO;
+        SGRBarPlace(&sg_visual, SGRBarExpanded);
         sg_stockBar = stockBar;
     }
 
@@ -988,7 +1150,8 @@ static void syncBar(UIView *stockBar, SGRTabItemPass *pass) {
             retryMissingGlyphs(objc_getAssociatedObject(stockBar, &kBarKey), nil, NO);
             ++sg_barChange;
             handOver();
-            sg_minimized = sg_keepApart = NO;
+            sg_keepApart = NO;
+            SGRBarPlace(&sg_visual, SGRBarDetached);
             sg_rowApartCount = 0;
             [objc_getAssociatedObject(stockBar, &kHostKey) removeFromSuperview];
             [objc_getAssociatedObject(stockBar, &kFadeKey) removeFromSuperview];
@@ -1041,7 +1204,7 @@ static void syncBar(UIView *stockBar, SGRTabItemPass *pass) {
     // A bar minimized in a compact width expands when the width turns regular (an iPad's window widened), where it
     // could not have minimized (setMinimized).
     BOOL regular = stockBar.window && stockBar.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassCompact;
-    if (sg_minimized && (sources.count < kMinimumMinimizedTabs || regular)) {
+    if (SGRTabBarMinimized() && (sources.count < kMinimumMinimizedTabs || regular)) {
         SGRSetTabBarMinimized(NO, NO);
         return;
     }
@@ -1049,8 +1212,11 @@ static void syncBar(UIView *stockBar, SGRTabItemPass *pass) {
     BOOL hideLabels = SGHidden(SGRKeyNavbarHideLabels);
     SGRSystemTabBar *apartBar = objc_getAssociatedObject(stockBar, &kApartBarKey);
     UIView *active = SGRNavbarLitTab();
+    if (bar.pendingSelection && isOwnTab(bar.pendingSelection) && active != bar.pendingSelection)
+        bar.pendingSelection = nil;
     if (![sources containsObject:active]) active = nil;
     for (UIView *source in sources) if (!active && isActive(SGRTabViewsFor(source, pass).label)) active = source;
+    confirmSelection(bar, active, nil);
     if (!active) {
         UIView *previous = selectedSource(bar);
         if (![sources containsObject:previous]) previous = selectedSource(apartBar);
@@ -1060,7 +1226,7 @@ static void syncBar(UIView *stockBar, SGRTabItemPass *pass) {
     NSMutableArray<UIView *> *main = [NSMutableArray array], *apart = [NSMutableArray array];
     for (UIView *source in sources) [(SGRTabIsApart(source) ? apart : main) addObject:source];
     if (bar.legacy) SGRLimitDetachedPresentation(main, apart);
-    UIView *trailing = sg_minimized ? trailingTab(sources, apart, pass) : nil;
+    UIView *trailing = SGRTabBarMinimized() ? trailingTab(sources, apart, pass) : nil;
     if (!main.count) {
         main = [sources mutableCopy];
         [apart removeAllObjects];
@@ -1069,7 +1235,16 @@ static void syncBar(UIView *stockBar, SGRTabItemPass *pass) {
     // Minimized, the bar keeps two tabs, glyph only, each on a circle: at the trailing end trailingTab's, on the second
     // bar, and at the leading end the tab it is on, or when that is the trailing one the first other tab of the main
     // bar. With no trailing tab the now playing card has the rest of the row.
-    BOOL minimized = sg_minimized;
+    BOOL minimized = SGRTabBarMinimized();
+    CGRect bounds = stockBar.bounds;
+    CGFloat width = bounds.size.width;
+    CGFloat height = MAX(bounds.size.height, SGRTabBarGlassHeight(bar, stockBar));
+    CGRect frame = CGRectMake(0, CGRectGetMaxY(bounds) - height, width, height);
+    if (!CGRectEqualToRect(host.frame, frame)) host.frame = frame;
+    if (minimized && CGRectIsNull(inlineSlot(stockBar, host, trailing != nil))) {
+        detachCard();
+        return;
+    }
     if (minimized) {
         [main removeObject:trailing];
         main = [NSMutableArray arrayWithObject:active && active != trailing ? active : main.firstObject];
@@ -1087,11 +1262,6 @@ static void syncBar(UIView *stockBar, SGRTabItemPass *pass) {
     apartBar.hidden = !apart.count && (!sg_keepApart || apartBar.hidden);
     if (apartBar.hidden) apartBar.sources = nil;
 
-    CGRect bounds = stockBar.bounds;
-    CGFloat width = bounds.size.width;
-    CGFloat height = MAX(bounds.size.height, SGRTabBarGlassHeight(bar, stockBar));
-    CGRect frame = CGRectMake(0, CGRectGetMaxY(bounds) - height, width, height);
-    if (!CGRectEqualToRect(host.frame, frame)) host.frame = frame;
     placeFade(stockBar, height);
     CGRect mainFrame = host.bounds, apartFrame = CGRectZero;
     if (minimized) {
@@ -1138,7 +1308,7 @@ static void syncBar(UIView *stockBar, SGRTabItemPass *pass) {
 // bars get their new items and are laid out where they are going at once; then every view of theirs goes back
 // to where it was and moves on one spring with the card (see "one move"); nothing fades a bar's glass.
 BOOL SGRTabBarMinimized(void) {
-    return sg_minimized;
+    return SGRBarPlacement(sg_visual) == SGRBarInline;
 }
 
 static void setMinimized(BOOL minimized, BOOL animated);
@@ -1154,7 +1324,7 @@ static NSUInteger sg_request;
 
 void SGRSetTabBarMinimized(BOOL minimized, BOOL animated) {
     NSUInteger request = ++sg_request;
-    if (!animated) {
+    if (!animated || SGRReduceMotion()) {
         [UIView performWithoutAnimation:^{ setMinimized(minimized, NO); }];
         return;
     }
@@ -1191,7 +1361,7 @@ typedef struct {
 // UIKit draws every tab twice, the second time in the accent under the selection's bubble only.
 static BOOL isLitCopy(UIView *view, UIView *host) {
     for (UIView *up = view.superview; up && up != host; up = up.superview) {
-        if ([NSStringFromClass(up.class) containsString:@"SelectedContent"]) return YES;
+        if (SGClassNamed(up.class, @"SelectedContent")) return YES;
     }
     return NO;
 }
@@ -1202,11 +1372,9 @@ static BOOL isMoving(UIView *view) {
 }
 
 static UIImageView *glyphView(UIView *button) {
-    __block UIImageView *glyph = nil;
-    SGForEachView(button, ^(UIView *v) {
-        if (!glyph && [v isKindOfClass:UIImageView.class] && !v.hidden && ((UIImageView *)v).image) glyph = (UIImageView *)v;
+    return (UIImageView *)SGFirstView(button, ^BOOL(UIView *v) {
+        return [v isKindOfClass:UIImageView.class] && !v.hidden && ((UIImageView *)v).image;
     });
-    return glyph;
 }
 
 static BOOL isTabButton(UIView *view) {
@@ -1420,6 +1588,7 @@ static CASpringAnimation *lastSpringOf(UIView *view) {
 // to tell the bar's buttons apart by (glyphView).
 @property (nonatomic, copy) NSArray<UIView *> *rowGlyphs;
 @property (nonatomic) CFTimeInterval circleGoneS;            // when the circle stops being drawn (CACurrentMediaTime)
+@property (nonatomic, weak) CALayer *pressLayer;
 @end
 
 @implementation SGRHandOver
@@ -1439,6 +1608,7 @@ static void handOver(void) {
     for (UIView *glyph in pending.rowGlyphs) glyph.alpha = 1;
     UIView *circleBar = pending.circleBar;
     [circleBar.layer removeAnimationForKey:kCircleHoldKey];
+    [pending.pressLayer removeAnimationForKey:kCircleHoldKey];
     if (CACurrentMediaTime() >= pending.circleGoneS) circleBar.hidden = YES;
     circleBar.layer.opacity = 1;
     circleBar.userInteractionEnabled = YES;
@@ -1494,16 +1664,26 @@ static void holdCircle(SGRHandOver *pending, CGFloat share) {
     hold.fromValue = hold.toValue = @1;
     hold.duration = holdS;
     [circleBar.layer addAnimation:hold forKey:kCircleHoldKey];
+    // UIKit keeps magnifying the pressed platter after lift. Hold the scale used for contact
+    // while the bar translates, or the circle can reach the row before its opacity drops.
+    CALayer *press = platterOf(circleBar).layer.superlayer;
+    if (press != circleBar.layer && press.presentationLayer) {
+        pending.pressLayer = press;
+        hold.keyPath = @"transform";
+        hold.duration = spring.duration;
+        hold.fromValue = hold.toValue = [NSValue valueWithCATransform3D:press.presentationLayer.transform];
+        [press addAnimation:hold forKey:kCircleHoldKey];
+    }
 }
 
 static void setMinimized(BOOL minimized, BOOL animated) {
     UIView *stockBar = sg_stockBar;
     if (minimized && !objc_getAssociatedObject(stockBar, &kStockAppearanceKey)) return;
     if (minimized && tabItems(stockBar).count < kMinimumMinimizedTabs) minimized = NO;
-    if (minimized == sg_minimized) return;
+    if (minimized == SGRTabBarMinimized() || (minimized && SGRBarCovered(sg_visual))) return;
     // Spotify's regular width bar is not the glass one's row of tabs; it stays as it is.
     if (minimized && (!stockBar.window || stockBar.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassCompact)) return;
-    sg_minimized = minimized;
+    SGRBarPlace(&sg_visual, minimized ? SGRBarInline : SGRBarExpanded);
     sg_keepApart = !minimized;
     NSUInteger change = ++sg_barChange;
     SGLog(@"tab bar: %@", minimized ? @"minimized" : @"expanded");
@@ -1529,9 +1709,10 @@ static void setMinimized(BOOL minimized, BOOL animated) {
         CALayer *shown = pane.presentationLayer ?: pane;
         CGRect previous = [shown convertRect:shown.bounds toLayer:host.layer.presentationLayer ?: host.layer];
         sg_keepApart = NO;
-        if (animated && !UIAccessibilityIsReduceMotionEnabled()) [bar.legacy prepareRoll:bar.sources inHost:host];
+        if (animated) [bar.legacy prepareRoll:bar.sources inHost:host];
         else [bar.legacy finishRoll];
         [UIView performWithoutAnimation:^{ syncBar(stockBar,nil); }];
+        if (change != sg_barChange) return;
         if (animated) {
             [bar.legacy rollFrom:previous sources:bar.sources inHost:host];
             SGRAnimate(SGRMotionBar,^{ SGRNowPlayingBarFollowTabBar(); },nil);
@@ -1559,6 +1740,7 @@ static void setMinimized(BOOL minimized, BOOL animated) {
     // the platters now the full row's, and the names are whole all the way.
     [UIView performWithoutAnimation:^{
         syncBar(stockBar, nil);
+        if (change != sg_barChange) return;
         [host layoutIfNeeded];
         if (!minimized) {
             ((SGRSystemTabBar *)objc_getAssociatedObject(stockBar, &kBarKey)).sources = nil;
@@ -1568,6 +1750,7 @@ static void setMinimized(BOOL minimized, BOOL animated) {
         }
         if (!animated) SGRNowPlayingBarFollowTabBar();
     }];
+    if (change != sg_barChange) return;
     if (!animated) {
         settle(YES);
         return;
@@ -1620,29 +1803,43 @@ static void setMinimized(BOOL minimized, BOOL animated) {
     }
 }
 
-CGRect SGRTabBarInlineSlot(UIView *host, CGFloat height) {
+static CGRect currentInlineSlot(void) {
+    if (!SGRTabBarMinimized()) return CGRectNull;
     UIView *stockBar = sg_stockBar;
-    UIView *bar = stockBar ? objc_getAssociatedObject(stockBar, &kBarKey) : nil;
-    UIView *apartBar = stockBar ? objc_getAssociatedObject(stockBar, &kApartBarKey) : nil;
-    if (!sg_minimized || !host || !bar.window || stockBar.hidden || stockBar.alpha < 0.01) return CGRectNull;
-    // The frames the bars are going to, not what is on screen mid-spring. Without a trailing circle the card
-    // runs to where that circle's glass would end.
-    CGRect lead = [bar.superview convertRect:bar.frame toView:host];
-    CGFloat left = CGRectGetMinX(lead) + SGRBarPlatterInsetPt + SGRBarApartItemWidthPt + SGRGrid;
-    CGFloat right;
-    if (apartBar && !apartBar.hidden) {
-        CGRect trail = [apartBar.superview convertRect:apartBar.frame toView:host];
-        right = CGRectGetMaxX(trail) - SGRBarPlatterInsetPt - SGRBarApartItemWidthPt - SGRGrid;
-    } else {
-        CGRect whole = [stockBar convertRect:stockBar.bounds toView:host];
-        right = CGRectGetMaxX(whole) - SGRBarPlatterInsetPt;
-    }
-    CGFloat middle = CGRectGetMinY(lead) + SGRBarApartItemWidthPt / 2;
-    CGRect slot = CGRectMake(left, middle - height / 2, right - left, height);
-    // A bar Spotify has slid away for a page takes the slot off the screen with it.
-    CGRect inWindow = [host convertRect:slot toView:nil];
-    if (slot.size.width < 100 || CGRectGetMaxY(inWindow) > CGRectGetMaxY(bar.window.bounds)) return CGRectNull;
+    UIView *row = objc_getAssociatedObject(stockBar, &kHostKey);
+    UIView *apart = objc_getAssociatedObject(stockBar, &kApartBarKey);
+    return inlineSlot(stockBar, row, apart && !apart.hidden);
+}
+
+CGRect SGRTabBarInlineSlot(UIView *host, CGFloat height) {
+    CGRect inWindow = currentInlineSlot();
+    if (SGRTabBarMinimized() && CGRectIsNull(inWindow)) detachCard();
+    UIWindow *window = sg_stockBar.window;
+    if (CGRectIsNull(inWindow) || (host != window && host.window != window)) return CGRectNull;
+    CGRect slot = host == window ? inWindow : [host convertRect:inWindow fromView:window];
+    slot.origin.y = CGRectGetMidY(slot) - height / 2;
+    slot.size.height = height;
     return slot;
+}
+
+static void playerTransition(NSNotification *note) {
+    NSUInteger generation = [note.userInfo[@"generation"] unsignedIntegerValue];
+    BOOL open = [note.userInfo[@"open"] boolValue];
+    BOOL ended = [note.name isEqualToString:SGPlayerTransitionEndedNotification];
+    CGRect slot = SGRBarCovered(sg_visual) ? CGRectNull : currentInlineSlot();
+    if (!SGRBarReceivePlayer(&sg_visual, generation, open, ended, slot)) return;
+    ++sg_request;
+    if (!ended && open) return;
+    [UIView performWithoutAnimation:^{
+        if (!ended) [sg_stockBar layoutIfNeeded];
+        if (SGRTabBarMinimized() && ((open && !SGBelowiOS26()) || CGRectIsNull(sg_visual.slotInWindow) ||
+            !CGRectEqualToRect(sg_visual.slotInWindow, currentInlineSlot()))) {
+            SGRSetTabBarMinimized(NO, NO);
+        } else if (!open) {
+            SGRNowPlayingBarFollowTabBar();
+            if (ended) SGRRestoreInlineGlass();
+        }
+    }];
 }
 
 #pragma mark - the glass row
@@ -1683,7 +1880,7 @@ static void noteGlassRow(void) {
         // Minimized, the slot's sides move when the trailing circle comes or goes with Spotify's list of tabs (Search
         // leaving the row), the expanded row's staying put. The slot coming or going is the minimize's own, which moves
         // the card in its spring (setMinimized), or Spotify sliding the bar away, which the card's own layout follows.
-        CGRect slot = stockBar.window ? SGRTabBarInlineSlot(stockBar.window, 0) : CGRectNull;
+        CGRect slot = currentInlineSlot();
         moved |= !CGRectIsNull(slot) && !CGRectIsNull(sg_inlineSlot)
             && (fabs(CGRectGetMinX(slot) - CGRectGetMinX(sg_inlineSlot)) >= 0.5 || fabs(CGRectGetMaxX(slot) - CGRectGetMaxX(sg_inlineSlot)) >= 0.5);
         sg_inlineSlot = slot;
@@ -1746,11 +1943,19 @@ static void itemDidLayOut(UIView *item) {
 %hook _TtC23NavigationUI_TabBarImpl19TabBarContainerImpl
 - (void)setSelectedViewController:(UIViewController *)controller {
     %orig;
+    BOOL covered = SGRBarCovered(sg_visual);
+    if (covered) SGRSetTabBarMinimized(NO, NO);
+    NSUInteger request = ++sg_request;
     dispatch_async(dispatch_get_main_queue(), ^{
         // Another tab brings the minimized bar back (HIG, Tab bars).
-        SGRSetTabBarMinimized(NO, YES);
+        if (!covered && request == sg_request) SGRSetTabBarMinimized(NO, YES);
         UIView *bar = sg_stockBar;
         if (bar) syncBar(bar, nil);
+        // A Search URI can select the hidden stock tab instead of pushing a page.
+        SGRSystemTabBar *main = objc_getAssociatedObject(bar, &kBarKey);
+        UIView *source = main.pendingSelection;
+        if (source && isOwnTab(source) && isSearch(source, nil) && controller.viewIfLoaded.window == main.window)
+            confirmSelection(main, source, searchFieldIn(main.window, controller.viewIfLoaded));
     });
 }
 // The message bar coming or going changes the view's safe area before Spotify lays the bar out for it,
@@ -1785,6 +1990,10 @@ static void itemDidLayOut(UIView *item) {
 %ctor {
     if (!SGRedesignedUI()) return;
     %init;
+    for (NSString *name in @[SGPlayerTransitionNotification, SGPlayerTransitionEndedNotification]) {
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil
+                                                   usingBlock:^(NSNotification *note) { playerTransition(note); }];
+    }
     if (objc_getClass("_TtC23NavigationUI_TabBarImpl18TabBarGradientView")) %init(SpotifyBarFade);
     SGRequireClasses(@[
         @"_TtC23NavigationUI_TabBarImpl10TabBarView",

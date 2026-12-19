@@ -7,6 +7,10 @@
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Kit/SGRPagePreview.h"
 #import "Library.h"
+#import "Redesigned/Home/SGRPageAmbientSettings.inc"
+#import "SGRLikedArtwork.h"
+#import "Shared/LikedSongs/LikedSearch.h"
+#import "Shared/LikedSongs/ArtistSettings.inc"
 
 // The title row: the large title, the menu's glyph and the avatar, at the sizes of the Kit's title row
 // (SGRPreviewAddTitle), which has no place for a glyph before the avatar.
@@ -90,10 +94,11 @@ static SGRPagePreview *libraryPreview(NSString *title, NSString *menuName, NSStr
     [card addTabBarShowing:SGRPreviewTabLibrary];
 
     card.state = ^id<NSObject> {
-        return @(SGFlag(SGRKeyLibraryHideChips, NO));
+        return @[@(SGFlag(SGRKeyLibraryHideChips, NO)), @(SGHidden(SGRKeyPageAmbient))];
     };
-    card.apply = ^(SGRPagePreview *preview, NSNumber *state) {
-        compact = state.boolValue;
+    card.apply = ^(SGRPagePreview *preview, NSArray<NSNumber *> *state) {
+        compact = state[0].boolValue;
+        preview.topTint = state[1].boolValue ? SGRPreviewColor(kFirstCover) : nil;
         [preview setPart:chipsPart shown:!compact];
         [preview setPart:menu shown:compact];
         [preview revealPart:titlePart];
@@ -110,11 +115,23 @@ SGRPagePreview *SGRLibraryPreview(void) {
 }
 
 SGModSection *SGRLibrarySection(void) {
-    return SGNotedSection(SGL(@"settings.library.title", @"Library"), @[
+    NSArray *styles = @[SGL(@"settings.library.liked.default", @"Default"), SGL(@"settings.library.liked.light", @"Light Blue"),
+                        SGL(@"settings.library.liked.cobalt", @"Cobalt"), SGL(@"settings.library.liked.navy", @"Navy")];
+    SGModRow *liked = SGMenuRow(SGL(@"settings.library.liked.title", @"Liked Songs artwork"), styles, ^NSString *{
+        return styles[SGRLikedStyle()];
+    }, ^(NSInteger index) {
+        [NSUserDefaults.standardUserDefaults setInteger:index forKey:SGRKeyLikedStyle];
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRLikedStyleChanged object:nil];
+    });
+    return SGNotedSection(SGL(@"settings.library.title", @"Library"), [@[
             SGWithNew(SGOptionRow(SGL(@"settings.library.compact.title", @"Compact library"),
                         SGL(@"settings.library.compact.subtitle", @"Hides the filter chips under the title. A menu beside it sorts, switches between list and grid, and clears a filter, through Spotify's own controls."),
                         SGRKeyLibraryHideChips), @"libraryPage"),
             SGOptionRow(SGL(@"settings.library.playing_color.title", @"Playing song's color"),
                         SGL(@"settings.library.playing_color.subtitle", @"Use the current song's cover color behind the Library header"), SGRKeyLibraryPlayingColour),
-        ], SGL(@"settings.library.compact.note", @"Folders keep their chips. Whenever the menu cannot reach Spotify's controls, the chips stay."));
+            liked,
+            SGSwitchRow(SGL(@"settings.library.liked.pull", @"Pull down to search playlists and Liked Songs"),
+                        SGL(@"settings.library.liked.pull_hint", @"Pull down at the top of the list to search by title, artist or album."), SGKeyLikedPullSearch),
+            SGArtistSearchPinnedRow(),
+        ] arrayByAddingObjectsFromArray:SGRPageAmbientRows()], SGL(@"settings.library.compact.note", @"Folders keep their chips. Whenever the menu cannot reach Spotify's controls, the chips stay."));
 }

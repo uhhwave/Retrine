@@ -31,22 +31,10 @@ void SGRBarPlaceConnect(UIView *bar) {
         if (![name containsString:@"ConnectButtonView"] && ![name containsString:@"ConnectStateView"]) return;
         if (insideClass(v, @"InformationContainer")) return;
         UIView *item = v;
-        while (item.superview && ![item.superview isKindOfClass:UIStackView.class]) item = item.superview;
+        while (item.superview != bar && item.superview && ![item.superview isKindOfClass:UIStackView.class]) item = item.superview;
+        if (item.superview == bar && ![bar isKindOfClass:UIStackView.class]) item = v;
         if (!item.superview || item.hidden) return;
         item.hidden = YES;
         [sg_hidden addObject:item];
     });
-}
-
-%hook _TtC18NowPlaying_BarImpl27NowPlayingBarViewController
-- (void)viewDidLayoutSubviews {
-    %orig;
-    SGRBarPlaceConnect(((UIViewController *)self).view);
-}
-%end
-
-%ctor {
-    if (!SGRedesignedUI() || !SGEnabled(SGRHideBarConnect)) return;
-    %init;
-    SGRequireClasses(@[@"_TtC18NowPlaying_BarImpl27NowPlayingBarViewController"]);
 }

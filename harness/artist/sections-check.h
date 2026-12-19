@@ -1,0 +1,151 @@
+#import "Core/SGViewTree.h"
+
+extern BOOL fixtureReduceTransparency, fixtureContrast;
+
+static void layoutSection(UICollectionViewCell *cell) {
+    [cell setNeedsLayout];
+    [cell layoutIfNeeded];
+}
+
+static CGFloat sectionLinear(CGFloat value) {
+    return value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4);
+}
+
+static UIColor *checkCardInk(UIView *card, UILabel *label, BOOL solid, CGFloat minimum) {
+    UIVisualEffectView *pane = (id)card.subviews.firstObject;
+    HARNESS_CHECK([pane isKindOfClass:UIVisualEffectView.class] && !!pane.effect == !solid &&
+                  !pane.userInteractionEnabled && CGRectEqualToRect(pane.frame, card.bounds));
+    HARNESS_CHECK(sameColor(label.textColor, UIColor.whiteColor));
+    CAGradientLayer *film = nil;
+    for (CALayer *layer in pane.contentView.layer.sublayers)
+        if ([layer isKindOfClass:CAGradientLayer.class]) film = (id)layer;
+    HARNESS_CHECK(film.colors.count && CGRectEqualToRect(film.frame, card.bounds));
+    for (id color in film.colors) {
+        CGFloat r, g, b, a;
+        HARNESS_CHECK([[UIColor colorWithCGColor:(__bridge CGColorRef)color] getRed:&r green:&g blue:&b alpha:&a]);
+        if (solid) HARNESS_CHECK(a == 1);
+        CGFloat luminance = 0.2126 * sectionLinear(r * a + 1 - a) + 0.7152 * sectionLinear(g * a + 1 - a) +
+                            0.0722 * sectionLinear(b * a + 1 - a);
+        HARNESS_CHECK(1.05 / (luminance + 0.05) >= minimum);
+    }
+    return [UIColor colorWithCGColor:(__bridge CGColorRef)film.colors.firstObject];
+}
+
+@interface FixtureListRow : UIView @end
+@implementation FixtureListRow @end
+@interface FixtureSwipeView : UIView @end
+@implementation FixtureSwipeView @end
+@interface _TtCOOOE11Home_ECMKitO19LegacyUI_ECMCoreKit10Components18SectionHeadingHome2UI7Private28NoIntrinsicContentSizeButton : UIButton @end
+@implementation _TtCOOOE11Home_ECMKitO19LegacyUI_ECMCoreKit10Components18SectionHeadingHome2UI7Private28NoIntrinsicContentSizeButton @end
+
+static UIView *sectionArrow(UIView *heading) {
+    UIView *arrow = nil;
+    for (UIView *child in heading.subviews) {
+        if (child.hidden || child.alpha == 0) continue;
+        if (([child isKindOfClass:UIButton.class] && [(UIButton *)child currentImage]) ||
+            ([child isKindOfClass:UIImageView.class] && [(UIImageView *)child image])) {
+            HARNESS_CHECK(!arrow);
+            arrow = child;
+        }
+    }
+    return arrow;
+}
+
+static void verifySections(UIView *page) {
+    UICollectionView *list = [[UICollectionView alloc] initWithFrame:CGRectMake(0, 180, 320, 112)
+                                                collectionViewLayout:[UICollectionViewFlowLayout new]];
+    [page addSubview:list];
+    UICollectionViewCell *cell = [[_TtC12Element_List18CollectionViewCell alloc] initWithFrame:list.bounds];
+    [list addSubview:cell];
+    UIView *element = box(cell.contentView, UIView.class, cell.bounds, nil);
+    UIView *card = box(element, UIView.class, CGRectInset(element.bounds, 16, 4), nil);
+    card.layer.cornerRadius = 8;
+    UIColor *muted = [UIColor colorWithWhite:1 alpha:0.55];
+    UILabel *word = label(card, CGRectMake(12, 8, 180, 24), @"Release", 15, muted, @"Encore.Label");
+    for (NSString *kind in @[@"Components.UI.AlbumReleaseCard", @"Components.UI.PinnedItemUI", @"Components.UI.UpcomingReleaseRow"]) {
+        element.accessibilityIdentifier = kind;
+        layoutSection(cell);
+        layoutSection(cell);
+        HARNESS_CHECK(card.subviews.count == 2);
+        UIColor *last = nil;
+        for (UIColor *color in @[UIColor.whiteColor, UIColor.blackColor, UIColor.magentaColor]) {
+            SGRArtistField(page).overrideColor = color;
+            UIColor *tint = checkCardInk(card, word, NO, 4.5);
+            HARNESS_CHECK(![tint isEqual:last]);
+            last = tint;
+        }
+        fixtureReduceTransparency = YES;
+        [NSNotificationCenter.defaultCenter postNotificationName:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];
+        checkCardInk(card, word, YES, 4.5);
+        fixtureReduceTransparency = NO;
+        fixtureContrast = YES;
+        [NSNotificationCenter.defaultCenter postNotificationName:UIAccessibilityDarkerSystemColorsStatusDidChangeNotification object:nil];
+        checkCardInk(card, word, YES, 7);
+        fixtureContrast = NO;
+        element.accessibilityIdentifier = @"Components.UI.RetrievalRowElementUI";
+        layoutSection(cell);
+        HARNESS_CHECK(card.subviews.count == 1 && sameColor(word.textColor, muted));
+    }
+    element.accessibilityIdentifier = @"Components.UI.PinnedItemUI";
+    layoutSection(cell);
+    UIColor *pickTint = checkCardInk(card, word, NO, 4.5);
+    [element removeFromSuperview];
+    for (Class type in @[FixtureListRow.class, FixtureSwipeView.class]) {
+        UIView *row = box(cell.contentView, type, cell.bounds, @"Components.UI.RetrievalRowElementUI_Loaded");
+        UILabel *pre = label(row, CGRectMake(96, 8, 180, 15), @"New", 12, muted, @"Encore.Label");
+        UILabel *album = label(row, CGRectMake(96, 24, 180, 24), @"Record", 16, muted, @"Encore.Label");
+        label(row, CGRectMake(96, 48, 180, 16), @"Album", 14, muted, @"Encore.Label");
+        layoutSection(cell);
+        if (type == FixtureListRow.class) {
+            HARNESS_CHECK(sameColor(checkCardInk(row, album, NO, 4.5), pickTint));
+            pre.superview.hidden = YES;
+            layoutSection(cell);
+        }
+        HARNESS_CHECK(![row.subviews.firstObject isKindOfClass:UIVisualEffectView.class] && sameColor(album.textColor, muted));
+        [row removeFromSuperview];
+    }
+    [cell.contentView addSubview:element];
+    [card removeFromSuperview];
+    element.accessibilityIdentifier = @"Components.UI.SectionHeadingHome";
+    element.frame = CGRectMake(0, 0, 320, 44);
+    UIButton *button = (id)box(element, _TtCOOOE11Home_ECMKitO19LegacyUI_ECMCoreKit10Components18SectionHeadingHome2UI7Private28NoIntrinsicContentSizeButton.class,
+                               CGRectMake(16, 8, 120, 28), nil);
+    [button addAction:[UIAction actionWithHandler:^(UIAction *action) {}] forControlEvents:UIControlEventTouchUpInside];
+    UILabel *title = label(button, button.bounds, @"Pick", 15, UIColor.whiteColor, @"Encore.Label");
+    UIView *column = box(element, UIView.class, CGRectMake(232, 0, 88, 44), nil);
+    UIButton *show = (id)box(column, UIButton.class, column.bounds, @"Components.UI.NavigationButtonHome");
+    show.accessibilityLabel = @"Show all";
+    show.isAccessibilityElement = YES;
+    __block BOOL opened = NO;
+    [show addAction:[UIAction actionWithHandler:^(UIAction *action) { opened = YES; }]
+        forControlEvents:UIControlEventPrimaryActionTriggered];
+    column.hidden = YES;
+    show.alpha = 0;
+    [button layoutIfNeeded];
+    layoutSection(cell);
+    HARNESS_CHECK(!sectionArrow(element) && !button.accessibilityCustomActions.count);
+    column.hidden = NO;
+    title.text = @"Releases";
+    [button setNeedsLayout];
+    layoutSection(cell);
+    UIView *arrow = sectionArrow(element);
+    HARNESS_CHECK(arrow && !arrow.isAccessibilityElement && [button.accessibilityCustomActions.firstObject.name isEqual:@"Show all"]);
+    SGHarnessTap(title.window, [title convertPoint:CGPointMake(12, 12) toView:nil]);
+    HARNESS_AWAIT(opened);
+    element.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
+    button.frame = CGRectMake(184, 8, 120, 28);
+    column.frame = CGRectMake(0, 0, 88, 44);
+    layoutSection(cell);
+    UIView *visibleTitle = SGFirstView(button, ^BOOL(UIView *view) {
+        return [view isKindOfClass:UILabel.class] && view.alpha && [((UILabel *)view).text isEqual:@"Releases"];
+    });
+    HARNESS_CHECK(sectionArrow(element) && visibleTitle &&
+                  CGRectGetMaxX(arrow.frame) <= CGRectGetMinX([visibleTitle convertRect:visibleTitle.bounds toView:element]));
+    column.hidden = YES;
+    title.text = @"Popular";
+    [button setNeedsLayout];
+    layoutSection(cell);
+    HARNESS_CHECK(!sectionArrow(element) && !button.accessibilityCustomActions.count);
+    NSLog(@"[harness] PASS artist sections: cards, contrast, reuse, heading tap, exclusions and RTL");
+    exit(0);
+}

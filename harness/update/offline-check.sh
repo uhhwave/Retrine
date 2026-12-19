@@ -18,15 +18,33 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -isysroot "$SDK"
     -framework UIKit -framework Foundation -o "$CHECK_APP/Contents/MacOS/check"
 "$CHECK_APP/Contents/MacOS/check" en -spotifyglass.language 1
 "$CHECK_APP/Contents/MacOS/check" ko -spotifyglass.language 2
+for choice in 3 4 5 6; do
+    "$CHECK_APP/Contents/MacOS/check" en -spotifyglass.language "$choice"
+done
 APP="$OUT/Language.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp -R "$SRC/../layout/Library/Application Support/Retrine.bundle" "$APP/Contents/Resources/"
-xcrun clang -fobjc-arc -fblocks -I"$SRC" \
+xcrun --sdk macosx clang -fobjc-arc -fblocks -I"$SRC" \
     "$SRC/Core/SGLocalize.m" "$HERE/language-check.m" \
     -framework Foundation -o "$APP/Contents/MacOS/Language"
-for choice in absent 0 2 9; do
-    "$APP/Contents/MacOS/Language" "$choice" "취소" ko
+for choice in absent 0 2 9 -1; do
+    "$APP/Contents/MacOS/Language" "$choice" ko ko
 done
-"$APP/Contents/MacOS/Language" 1 "Cancel" ko
-"$APP/Contents/MacOS/Language" 2 "취소" en
-"$APP/Contents/MacOS/Language" absent "Cancel" en
+"$APP/Contents/MacOS/Language" 1 en ko
+"$APP/Contents/MacOS/Language" 2 ko en
+"$APP/Contents/MacOS/Language" absent en en
+"$APP/Contents/MacOS/Language" 3 es ko
+"$APP/Contents/MacOS/Language" 4 vi ko
+"$APP/Contents/MacOS/Language" 5 ru ko
+"$APP/Contents/MacOS/Language" 6 zh-Hans ko
+"$APP/Contents/MacOS/Language" absent zh-Hans zh-Hans-CN
+"$APP/Contents/MacOS/Language" 0 zh-Hans zh-CN
+"$APP/Contents/MacOS/Language" absent zh-Hans zh
+"$APP/Contents/MacOS/Language" 0 zh-Hans zh-SG
+"$APP/Contents/MacOS/Language" absent en zh-Hant-TW
+"$APP/Contents/MacOS/Language" 0 en zh-TW
+"$APP/Contents/MacOS/Language" absent es es-MX
+"$APP/Contents/MacOS/Language" 0 vi vi-VN
+"$APP/Contents/MacOS/Language" absent ru ru-RU
+"$APP/Contents/MacOS/Language" 7 es es-MX
+"$APP/Contents/MacOS/Language" 0 en fr-FR

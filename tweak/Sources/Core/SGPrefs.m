@@ -15,7 +15,8 @@ NSSet<NSString *> *SGPrivatePreferenceKeys(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         keys = [NSSet setWithArray:@[SGKeyDriverToken, SGKeyDriverTokenRotated, SGKeyDriverTokenLegacyRotation,
-                                    @"spotifyglass.musixmatch.token", @"spotifyglass.motion.token"]];
+                                    @"spotifyglass.musixmatch.token", @"spotifyglass.motion.token",
+                                    @"spotifyglass.redesign.lyrics.lineCorrections"]];
     });
     return keys;
 }

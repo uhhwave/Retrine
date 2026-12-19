@@ -40,6 +40,8 @@ func init() {
 // proxied hostname, goes through the WireGuard tunnel. There is no net.Dial
 // fallback anywhere in the data path.
 type engineDevice interface {
+	Up() error
+	Down() error
 	BindUpdate() error
 	Close()
 	IpcGet() (string, error)
@@ -51,26 +53,39 @@ type Engine struct {
 		DialContext(context.Context, string, string) (net.Conn, error)
 		LookupContextHost(context.Context, string) ([]string, error)
 	}
-	user []byte
-	pass []byte
-	port int
+	user       []byte
+	pass       []byte
+	port       int
+	dnsServers []netip.Addr
+	hasV4      bool
+	hasV6      bool
 
-	mu           sync.Mutex
-	listener     net.Listener
-	anchor       io.Closer
-	rearm        func() (net.Listener, error)
-	clients      map[net.Conn]struct{}
-	deadListener net.Listener
-	wantBind     bool
-	repairCancel context.CancelFunc
-	repairDone   chan struct{}
-	repairWake   chan struct{}
+	mu            sync.Mutex
+	listener      net.Listener
+	anchor        io.Closer
+	rearm         func() (net.Listener, error)
+	clients       map[net.Conn]struct{}
+	deadListener  net.Listener
+	wantBind      bool
+	wantPaused    bool
+	wantResumeAck bool
+	needPauseSync bool
+	devDown       bool
+	pauseGen      uint64
+	activeCtx     context.Context
+	activeCancel  context.CancelFunc
+	repairCancel  context.CancelFunc
+	repairDone    chan struct{}
+	repairWake    chan struct{}
 
 	dialTimeout  time.Duration
 	stopped      atomic.Bool
+	pausedFlag   atomic.Bool
 	stateMu      sync.Mutex
 	state        int
 	unavailable  uint8
+	paused       bool
+	down         bool
 	stateChanged func(int)
 	admitted     func() bool
 
@@ -112,11 +127,13 @@ var (
 	errStackInit         = errors.New("userspace network initialization failed")
 	errWGConfig          = errors.New("WireGuard configuration failed")
 	errWGUp              = errors.New("WireGuard UDP initialization failed")
+	errResourceExhausted = errors.New("local socket resources temporarily exhausted")
 	errListen            = errors.New("local proxy initialization failed")
 	errListenerTemporary = errors.New("local proxy temporarily unavailable")
 	errEndpointDNS       = errors.New("WireGuard endpoint hostname could not be resolved")
 	errCredentials       = errors.New("local proxy credentials are required")
 	errNoSuitableEP      = errors.New("WireGuard endpoint has no usable address")
+	errPaused            = errors.New("WireGuard tunnel paused while offline")
 )
 
 func defaultResolve(ctx context.Context, host string) ([]netip.Addr, error) {
@@ -146,6 +163,9 @@ func StartEngine(p *Profile, user, pass string, opt EngineOptions) (*Engine, err
 	}
 	if err := dev.Up(); err != nil {
 		dev.Close()
+		if isResourceExhaustion(err) {
+			return nil, errResourceExhausted
+		}
 		return nil, errWGUp
 	}
 	listener, err := opt.Listen()
@@ -156,8 +176,17 @@ func StartEngine(p *Profile, user, pass string, opt EngineOptions) (*Engine, err
 		}
 		return nil, errListen
 	}
+	var hasV4, hasV6 bool
+	for _, a := range p.Addresses {
+		if a.Is4() {
+			hasV4 = true
+		} else if a.Is6() {
+			hasV6 = true
+		}
+	}
 	e := &Engine{
 		dev: dev, stack: stack, user: []byte(user), pass: []byte(pass),
+		dnsServers: append([]netip.Addr(nil), p.DNS...), hasV4: hasV4, hasV6: hasV6,
 		listener: listener, rearm: opt.Listen, clients: map[net.Conn]struct{}{},
 		dialTimeout: opt.DialTimeout, started: time.Now(), endpointResolvedLocally: local,
 		pendingAuth:  make(chan struct{}, maxUnauthenticatedClients),
@@ -202,12 +231,25 @@ func resolveEndpoint(p *Profile, resolve func(context.Context, string) ([]netip.
 
 func (e *Engine) Port() int { return e.port }
 
-func (e *Engine) publishStateLocked(state int) {
+func (e *Engine) derivedStateLocked() int {
+	if e.stopped.Load() {
+		return engineStopped
+	}
+	if e.unavailable != 0 {
+		return engineUnavailable
+	}
+	if e.paused || e.down {
+		return enginePaused
+	}
+	return engineAvailable
+}
+
+func (e *Engine) publishStateLocked(state int, force bool) {
 	if e.stopped.Load() && state != engineStopped {
 		return
 	}
 	if state != engineDestinationFailed {
-		if e.state == state {
+		if !force && e.state == state {
 			return
 		}
 		e.state = state
@@ -220,7 +262,7 @@ func (e *Engine) publishStateLocked(state int) {
 func (e *Engine) reportState(state int) {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
-	e.publishStateLocked(state)
+	e.publishStateLocked(state, false)
 }
 
 func (e *Engine) setUnavailable(component uint8, failed bool) {
@@ -231,11 +273,61 @@ func (e *Engine) setUnavailable(component uint8, failed bool) {
 	} else {
 		e.unavailable &^= component
 	}
-	state := engineAvailable
-	if e.unavailable != 0 {
-		state = engineUnavailable
+	e.publishStateLocked(e.derivedStateLocked(), false)
+}
+
+func (e *Engine) setDeviceDown(down bool) {
+	e.stateMu.Lock()
+	e.down = down
+	e.stateMu.Unlock()
+}
+
+func (e *Engine) setPausedState(paused, clearBindFailure bool) {
+	e.stateMu.Lock()
+	defer e.stateMu.Unlock()
+	e.paused = paused
+	if clearBindFailure {
+		e.unavailable &^= bindUnavailable
 	}
-	e.publishStateLocked(state)
+	e.publishStateLocked(e.derivedStateLocked(), false)
+}
+
+func (e *Engine) finishBindUpdate(failed, clearPaused, clearDown, forceAck bool) {
+	e.stateMu.Lock()
+	defer e.stateMu.Unlock()
+	if clearPaused {
+		e.paused = false
+	}
+	if clearDown {
+		e.down = false
+	}
+	if failed {
+		e.unavailable |= bindUnavailable
+	} else {
+		e.unavailable &^= bindUnavailable
+	}
+	state := e.derivedStateLocked()
+	e.publishStateLocked(state, forceAck && state == engineAvailable)
+}
+
+func (e *Engine) isPaused() bool {
+	return e.pausedFlag.Load()
+}
+
+func (e *Engine) runningContext(timeout time.Duration) (context.Context, context.CancelFunc, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.stopped.Load() {
+		return nil, nil, net.ErrClosed
+	}
+	if e.wantPaused || e.devDown {
+		return nil, nil, errPaused
+	}
+	if e.activeCtx == nil {
+		e.activeCtx, e.activeCancel = context.WithCancel(context.Background())
+	}
+	ctx, cancel := context.WithTimeout(e.activeCtx, timeout)
+	return ctx, cancel, nil
 }
 
 func (e *Engine) Close() {
@@ -247,6 +339,10 @@ func (e *Engine) Close() {
 	done := e.repairDone
 	if e.repairCancel != nil {
 		e.repairCancel()
+	}
+	if e.activeCancel != nil {
+		e.activeCancel()
+		e.activeCtx, e.activeCancel = nil, nil
 	}
 	e.listener.Close()
 	for c := range e.clients {
@@ -265,7 +361,7 @@ func (e *Engine) Close() {
 func (e *Engine) track(c net.Conn) bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	if e.stopped.Load() {
+	if e.stopped.Load() || e.wantPaused || e.devDown {
 		return false
 	}
 	e.clients[c] = struct{}{}
@@ -296,7 +392,7 @@ func (e *Engine) acceptLoop(l net.Listener) {
 			return
 		}
 		failures = 0
-		if e.admitted != nil && !e.admitted() {
+		if (e.admitted != nil && !e.admitted()) || e.isPaused() {
 			c.Close()
 			continue
 		}
@@ -310,7 +406,10 @@ func (e *Engine) acceptLoop(l net.Listener) {
 		if !e.track(c) {
 			<-e.pendingAuth
 			c.Close()
-			return
+			if e.stopped.Load() {
+				return
+			}
+			continue
 		}
 		go func() {
 			defer e.untrack(c)
@@ -347,8 +446,55 @@ func (e *Engine) Rebind() error {
 	if e.stopped.Load() {
 		return net.ErrClosed
 	}
+	if e.wantPaused {
+		return nil
+	}
 	e.wantBind = true
 	e.startRepairLocked()
+	return nil
+}
+
+// SetPaused requests offline pause (dev.Down) or resume (dev.Up / BindUpdate)
+// on the single repair worker without blocking the caller.
+func (e *Engine) SetPaused(paused bool) error {
+	e.mu.Lock()
+	if e.stopped.Load() {
+		e.mu.Unlock()
+		return net.ErrClosed
+	}
+	if paused {
+		e.wantPaused = true
+		e.pausedFlag.Store(true)
+		e.wantBind = false
+		e.wantResumeAck = false
+		e.needPauseSync = true
+		e.pauseGen++
+		cancel := e.activeCancel
+		e.activeCtx, e.activeCancel = nil, nil
+		var toClose []net.Conn
+		if len(e.clients) > 0 {
+			toClose = make([]net.Conn, 0, len(e.clients))
+			for c := range e.clients {
+				toClose = append(toClose, c)
+			}
+		}
+		e.startRepairLocked()
+		e.mu.Unlock()
+		if cancel != nil {
+			cancel()
+		}
+		for _, c := range toClose {
+			c.Close()
+		}
+		return nil
+	}
+	e.wantPaused = false
+	e.pausedFlag.Store(false)
+	e.needPauseSync = false
+	e.wantBind = true
+	e.wantResumeAck = true
+	e.startRepairLocked()
+	e.mu.Unlock()
 	return nil
 }
 
@@ -367,8 +513,8 @@ func (e *Engine) startRepairLocked() {
 }
 
 func (e *Engine) repair(ctx context.Context, done chan struct{}) {
-	// A new path requests a bounded UDP retry series. The published TCP
-	// socket instead needs an acceptor as long as the engine is alive.
+	// A new path or resume requests a bounded UDP/Up retry series. The
+	// published TCP socket instead needs an acceptor as long as the engine is alive.
 	var bindAt, listenAt time.Time
 	var bindAttempts int
 	const quick = 100 * time.Millisecond
@@ -382,12 +528,36 @@ func (e *Engine) repair(ctx context.Context, done chan struct{}) {
 			listenDelay, listenAt = quick, time.Time{}
 		}
 		now := time.Now()
-		if e.wantBind {
-			bindAttempts, bindAt = 0, now
+		wantPaused := e.wantPaused
+		doDown := false
+		doPauseSync := false
+		doUp := false
+		doBind := false
+		if wantPaused {
+			bindAttempts, bindAt = 0, time.Time{}
+			e.wantBind = false
+			e.wantResumeAck = false
+			if !e.devDown {
+				doDown = true
+			} else if e.needPauseSync {
+				doPauseSync = true
+				e.needPauseSync = false
+			}
+		} else {
+			if e.wantBind {
+				bindAttempts, bindAt = 0, now
+			}
+			if !bindAt.IsZero() && !bindAt.After(now) {
+				if e.devDown {
+					doUp = true
+				} else {
+					doBind = true
+				}
+			}
 		}
-		bind := !bindAt.IsZero() && !bindAt.After(now)
+		opGen := e.pauseGen
 		dead := e.deadListener
-		if !bind && (dead == nil || listenAt.After(now)) {
+		if !doDown && !doPauseSync && !doUp && !doBind && (dead == nil || listenAt.After(now)) {
 			next := bindAt
 			if dead != nil && (next.IsZero() || listenAt.Before(next)) {
 				next = listenAt
@@ -406,24 +576,93 @@ func (e *Engine) repair(ctx context.Context, done chan struct{}) {
 			continue
 		}
 		e.mu.Unlock()
-		if bind {
+		if doDown {
+			_ = e.dev.Down()
+			e.mu.Lock()
+			e.devDown = true
+			e.setDeviceDown(true)
+			publish := opGen == e.pauseGen && e.wantPaused
+			if publish {
+				e.needPauseSync = false
+			}
+			e.mu.Unlock()
+			if publish && ctx.Err() == nil {
+				e.setPausedState(true, true)
+			}
+		} else if doPauseSync {
+			e.mu.Lock()
+			publish := opGen == e.pauseGen && e.wantPaused
+			e.mu.Unlock()
+			if publish && ctx.Err() == nil {
+				e.setPausedState(true, true)
+			}
+		} else if doUp {
+			upErr := e.dev.Up()
+			e.mu.Lock()
+			if upErr == nil {
+				e.devDown = false
+			}
+			stale := opGen != e.pauseGen
+			var resumeAck bool
+			if !stale {
+				e.wantBind = false
+				resumeAck = e.wantResumeAck
+				if upErr == nil {
+					e.wantResumeAck = false
+				}
+			}
+			e.mu.Unlock()
+			if !stale {
+				bindAt = time.Time{}
+				bindAttempts++
+				if upErr != nil {
+					e.bindFailures.Add(1)
+					if ctx.Err() == nil {
+						if bindAttempts < 5 {
+							bindAt = time.Now().Add(100 * time.Millisecond << (bindAttempts - 1))
+						}
+						e.finishBindUpdate(true, true, false, false)
+					}
+				} else {
+					e.bindUpdates.Add(1)
+					if ctx.Err() == nil {
+						e.finishBindUpdate(false, true, true, resumeAck)
+					}
+				}
+			}
+		} else if doBind {
 			bindFailed := e.dev.BindUpdate() != nil
 			// Only requests overlapping this UDP update were reconciled. A
 			// request during subsequent listener work belongs to the next pass.
 			e.mu.Lock()
-			e.wantBind = false
-			e.mu.Unlock()
-			bindAt = time.Time{}
-			bindAttempts++
-			if bindFailed {
-				e.bindFailures.Add(1)
-				if bindAttempts < 5 {
-					bindAt = time.Now().Add(100 * time.Millisecond << (bindAttempts - 1))
+			stale := opGen != e.pauseGen
+			var resumeAck bool
+			if !stale {
+				e.wantBind = false
+				resumeAck = e.wantResumeAck
+				if !bindFailed {
+					e.wantResumeAck = false
 				}
-			} else {
-				e.bindUpdates.Add(1)
 			}
-			e.setUnavailable(bindUnavailable, bindFailed)
+			e.mu.Unlock()
+			if !stale {
+				bindAt = time.Time{}
+				bindAttempts++
+				if bindFailed {
+					e.bindFailures.Add(1)
+					if ctx.Err() == nil {
+						if bindAttempts < 5 {
+							bindAt = time.Now().Add(100 * time.Millisecond << (bindAttempts - 1))
+						}
+						e.finishBindUpdate(true, true, false, false)
+					}
+				} else {
+					e.bindUpdates.Add(1)
+					if ctx.Err() == nil {
+						e.finishBindUpdate(false, true, true, resumeAck)
+					}
+				}
+			}
 		}
 		if dead != nil && !listenAt.After(time.Now()) && ctx.Err() == nil {
 			replacement, err := e.rearm()
@@ -453,14 +692,20 @@ func (e *Engine) repair(ctx context.Context, done chan struct{}) {
 	}
 	e.repairCancel()
 	e.wantBind = false
+	e.wantResumeAck = false
+	e.needPauseSync = false
 	e.repairCancel, e.repairDone, e.repairWake = nil, nil, nil
 	close(done)
 	e.mu.Unlock()
 }
 
-func retryableListenerError(err error) bool {
+func isResourceExhaustion(err error) bool {
 	return errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE) ||
-		errors.Is(err, syscall.ENOMEM) || errors.Is(err, syscall.ENOBUFS) ||
+		errors.Is(err, syscall.ENOMEM) || errors.Is(err, syscall.ENOBUFS)
+}
+
+func retryableListenerError(err error) bool {
+	return isResourceExhaustion(err) ||
 		errors.Is(err, syscall.EINTR) || errors.Is(err, syscall.ECONNABORTED)
 }
 
@@ -485,6 +730,11 @@ func (e *Engine) dial(host string, port int) (net.Conn, error) {
 	if e.admitted != nil && !e.admitted() {
 		return nil, net.ErrClosed
 	}
+	ctx, cancel, err := e.runningContext(e.dialTimeout)
+	if err != nil {
+		return nil, err
+	}
+	defer cancel()
 	e.total.Add(1)
 	if _, err := netip.ParseAddr(host); err == nil {
 		e.ipTargets.Add(1)
@@ -493,8 +743,6 @@ func (e *Engine) dial(host string, port int) (net.Conn, error) {
 		e.domainTargets.Add(1)
 		e.classify(host)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), e.dialTimeout)
-	defer cancel()
 	// Hostnames are resolved by netstack's resolver, which queries the
 	// profile's DNS servers through the tunnel. There is no direct fallback.
 	addresses, err := e.destinationAddresses(ctx, host)
@@ -502,7 +750,7 @@ func (e *Engine) dial(host string, port int) (net.Conn, error) {
 	if err == nil {
 		deadline, _ := ctx.Deadline()
 		for i, address := range addresses {
-			if e.admitted != nil && !e.admitted() {
+			if (e.admitted != nil && !e.admitted()) || e.isPaused() {
 				return nil, net.ErrClosed
 			}
 			left := time.Until(deadline)
@@ -519,6 +767,9 @@ func (e *Engine) dial(host string, port int) (net.Conn, error) {
 		}
 	}
 	if err != nil {
+		if e.isPaused() || e.stopped.Load() || errors.Is(err, errPaused) || errors.Is(ctx.Err(), context.Canceled) {
+			return nil, err
+		}
 		e.failed.Add(1)
 		e.reportState(engineDestinationFailed)
 		var dnsErr *net.DNSError
@@ -526,6 +777,10 @@ func (e *Engine) dial(host string, port int) (net.Conn, error) {
 			e.dnsFailed.Add(1)
 		}
 		return nil, err
+	}
+	if e.isPaused() || e.stopped.Load() || errors.Is(ctx.Err(), context.Canceled) {
+		c.Close()
+		return nil, context.Canceled
 	}
 	return c, nil
 }
@@ -846,26 +1101,32 @@ func (e *Engine) pipe(c net.Conn, r *bufio.Reader, upstream net.Conn) {
 
 // Lookup resolves host through the tunnel's DNS servers (diagnostics only).
 func (e *Engine) Lookup(host string, timeout time.Duration) (int, time.Duration, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel, err := e.runningContext(timeout)
+	if err != nil {
+		return 0, 0, err
+	}
 	defer cancel()
 	start := time.Now()
-	addrs, err := e.stack.LookupContextHost(ctx, host)
+	addrs, err := e.lookupHostContext(ctx, host)
 	return len(addrs), time.Since(start), err
 }
 
 // Resolve is for Spotify's BSD getaddrinfo import. It uses only the tunnel DNS
 // resolver; callers pass the resulting numeric addresses to libc without DNS.
 func (e *Engine) Resolve(host string, timeout time.Duration) ([]string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel, err := e.runningContext(timeout)
+	if err != nil {
+		return nil, err
+	}
 	defer cancel()
-	return e.stack.LookupContextHost(ctx, host)
+	return e.lookupHostContext(ctx, host)
 }
 
 // Status reports counters and handshake state. It never includes keys,
 // endpoint addresses, hostnames or URLs: IpcGet output is parsed for a fixed
 // set of numeric fields only, because it also contains private_key.
 func (e *Engine) Status() map[string]any {
-	out := map[string]any{"running": !e.stopped.Load()}
+	out := map[string]any{"running": !e.stopped.Load(), "paused": e.isPaused()}
 	data, err := e.dev.IpcGet()
 	if err == nil {
 		var last, rx, tx int64

@@ -5,7 +5,7 @@
 
 @interface HarnessShareMenu : UIViewController @end
 @implementation HarnessShareMenu @end
-@interface _TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell : UIView @end
+@interface _TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell : UICollectionViewCell @end
 @implementation _TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell @end
 
 @interface _TtC28EncoreConsumerMobile_BaseKit19HeaderNavigationBar : UIView @end
@@ -60,25 +60,119 @@ void HarnessCheckBackButton(UIView *host) {
     [bar removeFromSuperview];
 }
 
+// Each places its children only in its own layout, the way ElementView and ImageViewHolder (fill) and Encore's stack
+// view (tile at 16,8) do under Liked Songs' Add songs row: below the cell's layout, after its pass has returned.
+@interface HarnessFillLayout : UIView @end
+@implementation HarnessFillLayout
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    for (UIView *child in self.subviews) child.frame = self.bounds;
+}
+@end
+@interface HarnessTileStack : UIView @end
+@implementation HarnessTileStack
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.subviews.firstObject.frame = CGRectMake(16, 8, 48, 48);
+}
+@end
+
+static UIView *addTile(UIView *holder) {
+    UIView *tile = [UIView new];
+    tile.backgroundColor = [UIColor colorWithWhite:0x1F / 255.0 alpha:1];
+    [tile addSubview:[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"plus"]]];
+    [holder addSubview:tile];
+    return tile;
+}
+
+static void checkTileGlass(UIView *tile) {
+    HARNESS_CHECK(CGSizeEqualToSize(tile.bounds.size, CGSizeMake(48, 48)) && !SGIsVisibleColor(tile.layer.backgroundColor));
+    HARNESS_CHECK(tile.subviews.count == 2 && SGRIsGlassShape(tile.subviews.firstObject) &&
+                  [tile.subviews.lastObject isKindOfClass:UIImageView.class]);
+}
+
+// Liked Songs' first display: the row is found while it and its tile still have no frames, and only the layouts under
+// the cell size them. Then Spotify paints the row and hands it a new tile with only the row laid out again.
+static void HarnessAddSongsFirstLoad(UIView *host) {
+    UICollectionViewCell *add = [[_TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell alloc]
+        initWithFrame:CGRectMake(0, 0, 390, 64)];
+    add.traitOverrides.displayScale = 3;
+    UIView *element = [[HarnessFillLayout alloc] initWithFrame:add.contentView.bounds];
+    [add.contentView addSubview:element];
+    UIView *row = [[UIView alloc] initWithFrame:CGRectZero];
+    row.accessibilityIdentifier = @"PlaylistCuration.AddButton";
+    row.backgroundColor = UIColor.blackColor;
+    [element addSubview:row];
+    UIView *stack = [[HarnessTileStack alloc] initWithFrame:CGRectZero];
+    stack.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [row addSubview:stack];
+    UIView *holder = [[HarnessFillLayout alloc] initWithFrame:CGRectZero];
+    holder.clipsToBounds = YES;
+    [stack addSubview:holder];
+    UIView *tile = addTile(holder);
+    [host addSubview:add];
+    [add layoutIfNeeded];
+    HARNESS_CHECK(CGSizeEqualToSize(row.bounds.size, add.bounds.size));
+    HARNESS_CHECK(!row.layer.backgroundColor || CGColorGetAlpha(row.layer.backgroundColor) == 0);
+    checkTileGlass(tile);
+
+    [tile removeFromSuperview];
+    tile = addTile(holder);
+    row.backgroundColor = UIColor.blackColor;
+    [row setNeedsLayout];
+    [row layoutIfNeeded];
+    HARNESS_CHECK(!row.layer.backgroundColor || CGColorGetAlpha(row.layer.backgroundColor) == 0);
+    checkTileGlass(tile);
+    [add removeFromSuperview];
+}
+
+void HarnessAddSongs(UIView *host, BOOL solid) {
+    HarnessAddSongsFirstLoad(host);
+    UICollectionViewCell *add = [[_TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell alloc]
+        initWithFrame:CGRectMake(0, 0, 390, 64)];
+    add.traitOverrides.displayScale = 3;
+    UIView *row = [[UIView alloc] initWithFrame:add.bounds];
+    row.backgroundColor = UIColor.blackColor;
+    [add.contentView addSubview:row];
+    UIView *holder = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 48, 48)];
+    holder.accessibilityIdentifier = @"PlaylistCuration.AddButton";
+    UIView *box = [[UIView alloc] initWithFrame:holder.bounds];
+    box.backgroundColor = UIColor.grayColor;
+    [holder addSubview:box];
+    UIImageView *plus = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"plus"]];
+    [box addSubview:plus];
+    [row addSubview:holder];
+    [host addSubview:add];
+    [add setNeedsLayout];
+    [add layoutIfNeeded];
+    HARNESS_CHECK(!row.layer.backgroundColor || CGColorGetAlpha(row.layer.backgroundColor) == 0);
+    [add prepareForReuse];
+    holder.accessibilityIdentifier = nil;
+    row.accessibilityIdentifier = @"Components.UI.AddMediaRow";
+    UIBackgroundConfiguration *paint = UIBackgroundConfiguration.clearConfiguration;
+    paint.backgroundColor = UIColor.blackColor;
+    add.backgroundConfiguration = paint;
+    row.backgroundColor = UIColor.blackColor;
+    box.backgroundColor = UIColor.grayColor;
+    [add setNeedsLayout];
+    [add layoutIfNeeded];
+    HARNESS_CHECK(!row.layer.backgroundColor || CGColorGetAlpha(row.layer.backgroundColor) == 0);
+    UIColor *configured = add.backgroundConfiguration.backgroundColor;
+    HARNESS_CHECK(!configured || CGColorGetAlpha(configured.CGColor) == 0);
+    UIView *pane = box.subviews.firstObject;
+    HARNESS_CHECK(!SGIsVisibleColor(box.layer.backgroundColor) && box.subviews.count == 2 &&
+                  SGRIsGlassShape(pane) && box.subviews.lastObject == plus && plus.window);
+    if (solid) HARNESS_CHECK([pane isMemberOfClass:UIView.class] && pane.backgroundColor && !pane.subviews.count);
+    [add removeFromSuperview];
+}
+
 void HarnessSecondarySurfaces(UINavigationController *nav, UIViewController *visibility) {
     UIView *host = visibility.view;
     CGRect bounds = host.bounds;
     extern BOOL harnessSolidGlass;
     harnessSolidGlass = YES;
     HARNESS_CHECK(SGGlassPaneKind() == SGPaneSystem);
-    UIView *add = [[_TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell alloc] initWithFrame:bounds];
-    UIView *holder = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 48, 48)];
-    holder.accessibilityIdentifier = @"PlaylistCuration.AddButton";
-    UIView *box = [[UIView alloc] initWithFrame:holder.bounds];
-    box.backgroundColor = UIColor.grayColor;
-    [holder addSubview:box];
-    [add addSubview:holder];
-    [host addSubview:add];
-    [add setNeedsLayout];
-    [add layoutIfNeeded];
-    HARNESS_CHECK(box.subviews.count == 1 && [box.subviews.firstObject isMemberOfClass:UIView.class] &&
-        box.subviews.firstObject.backgroundColor && !box.subviews.firstObject.subviews.count);
-    [add removeFromSuperview];
+    HarnessAddSongs(host, YES);
     harnessSolidGlass = NO;
     UIView *plate = [[UIView alloc] initWithFrame:CGRectMake(0, CGRectGetMaxY(bounds) - 94, bounds.size.width, 94)];
     plate.backgroundColor = UIColor.blackColor;

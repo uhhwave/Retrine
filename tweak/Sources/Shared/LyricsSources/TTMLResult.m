@@ -5,8 +5,8 @@ SGLyricsResult *SGTTMLResult(NSString *xml, BOOL wordTimed) {
     NSArray<SGKaraokeLine *> *lines = SGTTMLLines(xml);
     if (!lines) return nil;
     SGLyricsResult *result = [SGLyricsResult new];
-    result.synced = YES;
-    result.wordTimed = wordTimed;
+    result.synced = SGKaraokeLinesTiming(lines) != SGKaraokeTimingNone;
+    result.wordTimed = result.synced && wordTimed;
     result.karaokeLines = lines;
     NSArray<NSNumber *> *starts;
     NSArray<NSString *> *texts;

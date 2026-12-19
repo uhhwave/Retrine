@@ -88,7 +88,7 @@ static void search(SGLyricsQuery *query, NSString *keyword, NSString *title, NSS
             if (![candidate isKindOfClass:NSDictionary.class]) continue;
             if (!stringIn(candidate[@"id"]).length || !stringIn(candidate[@"accesskey"]).length) continue;
             if ([candidate[@"product_from"] isEqual:@"ugc"]) continue;
-            if (![SGLyricsChineseTitleKey(candidate[@"song"]) isEqualToString:title]) continue;
+            if (!SGLyricsSameTitle(SGLyricsHansTitle(candidate[@"song"]), title)) continue;
             double duration = msIn(candidate);
             if (duration < 0 || (ms > 0 && duration > 0 && fabs(duration - ms) > kLengthSlackMs)) continue;
             if (SGLyricsSameArtist(candidate[@"singer"], lead)) [fitting addObject:candidate];
@@ -108,9 +108,9 @@ static void search(SGLyricsQuery *query, NSString *keyword, NSString *title, NSS
 
 SGLyricsAsk SGKuGouAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *result)) {
     if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(), ^{ SGKuGouAsk(query, done); }); return; }
-    NSString *title = SGLyricsChineseTitleKey(query.title), *lead = SGLyricsLeadArtist(query.artist);
+    NSString *title = SGLyricsHansTitle(query.title), *lead = SGLyricsLeadArtist(query.artist);
     NSInteger ms = SGLyricsSecondsToMs(@(query.seconds));
-    if (!title.length || !SGLyricsMatchKey(lead).length || ms < 0) { done(nil); return; }
+    if (!SGLyricsMatchKey(title).length || !SGLyricsMatchKey(lead).length || ms < 0) { done(nil); return; }
     void (^use)(NSArray *, BOOL) = ^(NSArray *fitting, BOOL empty) {
         if (empty) query.requestContext.emptyNameSearch = SGKuGouAsk;
         if (!fitting.count) SGLog(@"kugou: no matching recording");

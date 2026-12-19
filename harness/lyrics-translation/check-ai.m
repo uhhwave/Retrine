@@ -198,7 +198,36 @@ static void checkModelLists(void) {
         @{@"name": @"models/text-embedding-004", @"supportedGenerationMethods": @[@"embedContent"]},
         @{@"name": @"models/gemini-2.5-flash", @"supportedGenerationMethods": @[@"generateContent"]},
         @{@"name": @42, @"supportedGenerationMethods": @[@"generateContent"]}, @"junk"]});
-    CHECK(([gemini isEqual:@[@{@"id": @"gemini-2.5-flash", @"name": @"Gemini 2.5 Flash"}]]));
+    CHECK(([gemini isEqual:@[@{@"id": @"gemini-2.5-flash", @"name": @"Gemini 2.5 Flash",
+                               @"supportedGenerationMethods": @[@"generateContent", @"countTokens"]}]]));
+    CHECK(SGLyricsModelFit(gemini.firstObject) == SGModelText);
+    NSArray *thinking = SGLyricsAIModelsIn(SGLyricsAIClaude, @{@"data": @[
+        @{@"id": @"alpha", @"capabilities": @{@"thinking": @{@"supported": @YES}}}]});
+    CHECK(SGLyricsModelFit(thinking.firstObject) == SGModelReasoning);
+    NSArray *catalog = SGLyricsAIModelsIn(SGLyricsAIOpenAI, @{@"data": @[
+        @{@"id": @"a-vision", @"architecture": @{@"input_modalities": @[@"text", @"image"], @"output_modalities": @[@"text"]},
+          @"context_length": @8192, @"description": @"Multilingual chat"},
+        @{@"id": @"b-chat", @"architecture": @{@"modality": @"text->image"}},
+        @{@"id": @"c", @"modalities": @{@"input": @[@"audio"], @"output": @[@"text"]}},
+        @{@"id": @"d", @"capabilities": @[@"chat", @"vision"]},
+        @{@"id": @"e", @"capabilities": @{@"chat": @NO, @"embeddings": @YES}},
+        @{@"id": @"f", @"supported_parameters": @[@"reasoning"]},
+        @{@"id": @"g", @"description": @"A text generation model"},
+        @{@"id": @"h", @"architecture": NSNull.null, @"capabilities": @[@1, NSNull.null]}]});
+    CHECK([catalog[0][@"context_length"] isEqual:@8192] && [catalog[0][@"description"] isEqual:@"Multilingual chat"]);
+    CHECK(SGLyricsModelFit(catalog[0]) == SGModelText);
+    CHECK(SGLyricsModelFit(catalog[1]) == SGModelUnsuitable);
+    CHECK(SGLyricsModelFit(catalog[2]) == SGModelUnsuitable);
+    CHECK(SGLyricsModelFit(catalog[3]) == SGModelText);
+    CHECK(SGLyricsModelFit(catalog[4]) == SGModelUnsuitable);
+    CHECK(SGLyricsModelFit(catalog[5]) == SGModelReasoning);
+    CHECK(SGLyricsModelFit(catalog[6]) == SGModelText);
+    CHECK(SGLyricsModelFit(catalog[7]) == SGModelUnknown);
+    for (NSString *name in @[@"text-embedding", @"image-gen", @"voice-tts", @"whisper", @"video", @"moderation", @"asr", @"vision-only"])
+        CHECK(SGLyricsModelFit(@{@"id": name}) == SGModelUnsuitable);
+    CHECK(SGLyricsModelFit(@{@"id": @"local-instruct"}) == SGModelText);
+    CHECK(SGLyricsModelFit(@{@"id": @"deep-reasoner"}) == SGModelReasoning);
+    puts("Translation suitability: modalities, capabilities, descriptions, families and unknown models passed");
     NSArray *claude = SGLyricsAIModelsIn(SGLyricsAIClaude, @{@"data": @[@{@"id": @"claude-sonnet-5", @"display_name": @"Claude Sonnet 5"},
                                                                        @{@"id": @"claude-haiku-4-5", @"display_name": @"claude-haiku-4-5"}]});
     CHECK(([claude isEqual:@[@{@"id": @"claude-sonnet-5", @"name": @"Claude Sonnet 5"}, @{@"id": @"claude-haiku-4-5"}]]));
@@ -1643,6 +1672,63 @@ static void checkCredentialChangedDuringJob(void) {
     puts("Credential change during a job: no retry, late answer or kept answer survives a Clear, a replacement drops the old answers, a refused Save posts nothing");
 }
 
+static void checkStudy(void) {
+    studyEnabled = YES;
+    testKeys = [NSSet set];
+    __block NSUInteger replies = 0;
+    __block NSArray *result;
+    __block BOOL failed;
+    SGLyricsStudyReply answer = ^(NSArray *rows, BOOL canRetry) {
+        replies++;
+        result = rows;
+        failed = canRetry;
+    };
+    NSUInteger before = aiRequests;
+    SGLyricsStudy(@"light", @[@"light"], NO, answer);
+    CHECK(replies == 1 && !result && !failed && aiRequests == before);
+    testKeys = [NSSet setWithObject:@"Vitrine.Claude"];
+    testLanguage = @"ko";
+    id good = claudeReply(@"[\"laɪt\",\"빛\",\"여기서는 명사입니다.\"]");
+    aiReplies = [NSMutableArray arrayWithObjects:good, claudeReply(@"[\"x\",\"\",\"note\"]"), good, good, nil];
+    SGLyricsStudy(@"light", @[@"light"], NO, answer);
+    SGLyricsStudy(@"light", @[@"light"], NO, answer);
+    waitFor(^BOOL { return replies == 3; });
+    CHECK(([result isEqual:@[@[@"laɪt", @"빛", @"여기서는 명사입니다."]]] && !failed && aiRequests == before + 1));
+    NSDictionary *body = [NSJSONSerialization JSONObjectWithData:lastAIRequest.HTTPBody options:0 error:nil];
+    NSString *prompt = body[@"messages"][0][@"content"];
+    NSDictionary *input = [NSJSONSerialization JSONObjectWithData:[prompt dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+    CHECK([input[@"line"] isEqual:@"light"] && [input[@"target"] isEqual:@"ko"] && [input[@"tokens"] isEqual:@[@"light"]]);
+    SGLyricsStudy(@"light", @[@"light"], NO, answer);
+    CHECK(replies == 4 && result.count && aiRequests == before + 1);
+    SGLyricsStudy(@"light!", @[@"light"], NO, answer);
+    waitFor(^BOOL { return replies == 5; });
+    CHECK(!result && failed);
+    SGLyricsStudy(@"light!", @[@"light"], YES, answer);
+    waitFor(^BOOL { return replies == 6; });
+    CHECK(result.count && !failed);
+    beforeAIReply = ^{ SGLyricsCredentialChanged(SGLyricsAIClaude); };
+    SGLyricsStudy(@"Light", @[@"Light"], NO, answer);
+    waitFor(^BOOL { return replies == 7; });
+    CHECK(!result && failed);
+    NSUInteger transmissions = aiRequests;
+    [aiReplies addObject:good];
+    aiBusyFirst = YES;
+    beforeAIReply = ^{
+        studyEnabled = NO;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGLyricsStudyDisabledNotification object:nil];
+    };
+    SGLyricsStudy(@"dark", @[@"dark"], NO, answer);
+    waitFor(^BOOL { return replies == 8; });
+    CHECK(!result && !aiBusyFirst && aiRequests == transmissions + 1);
+    SGLyricsStudy(@"dark", @[@"dark"], YES, answer);
+    CHECK(replies == 9 && !result && !failed && aiRequests == transmissions + 1);
+    puts("Word study: disabled during 429 backoff stops retransmission and rejects new lookups");
+    beforeAIReply = nil;
+    testKeys = [NSSet set];
+    testLanguage = nil;
+    puts("Word study: unconfigured, context, coalescing, cache, malformed answer, retry and stale credentials passed");
+}
+
 static void checkNewAI(void) {
     NSArray *keys = @[SGKeyLyricsOpenAIBaseURL, SGKeyLyricsOpenAIModel, SGKeyLyricsClaudeModel, SGKeyLyricsGeminiModel, SGKeyLyricsPronunciationNotation];
     NSMutableDictionary *before = [NSMutableDictionary dictionary];
@@ -1657,6 +1743,7 @@ static void checkNewAI(void) {
     checkModelLists();
     checkIndexedLyrics();
     checkAIJobs();
+    checkStudy();
     checkAIStore();
     checkTranslationReplacement();
     checkTitles();

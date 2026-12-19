@@ -28,6 +28,7 @@ static NSString *const kDefaultsKey = SGWGDefaultsKey;
 // Stable Keychain service for existing profiles, including deletion.
 static NSString *const kKeychainService = SGWGKeychainService;
 static NSString *const kKeychainAccount = @"profile";
+static NSString *const kKeychainProfileBackupAccount = @"profile-backup";
 static NSString *const kKeychainProxyAccount = @"proxy-password";
 
 NSString *const SGWGKindWireGuard = @"wireguard";
@@ -40,18 +41,24 @@ NSString *const SGWGKindSOCKS5 = @"socks5";
 static atomic_int gState = SGWGStateOff;
 static atomic_bool gActive;       // armed before checking any capability
 static atomic_bool gReady, gGuardsReady, gNativeGuardsReady, gEngineReady;
+static atomic_bool gHealthyPaused;
 static atomic_bool gHandedOff;
 // Start ownership and retry tickets belong to gQueue.
-static BOOL gStarting, gRetryStart, gProfileChangedDuringStart;
+static BOOL gStarting, gRetryStart, gProfileChangedDuringStart, gLastStartResourceFailure, gResumedDuringStart;
+static BOOL gAwaitingInitialPath;
 static unsigned gStartRetries;
 enum { MaxStartRetries = 5 };
 static uint64_t gRetryTicket;
 static os_unfair_lock gReadinessLock = OS_UNFAIR_LOCK_INIT;
+static os_unfair_lock gProfileStoreLock = OS_UNFAIR_LOCK_INIT; // leaf lock: profile Keychain slot + backup only
 static uint64_t gReadinessGeneration;
 static BOOL gImageRefreshPending; // protected by gReadinessLock
 static atomic_bool gRegisteringImages;
 static uint64_t gOutage = 1, gPresentedOutage; // protected by gReadinessLock
 static BOOL gEngineAvailable;    // unvalidated engine event, protected by gReadinessLock
+static int gEngineEvent = SGWGEngineStopped; // protected by gReadinessLock
+static BOOL gPauseRequested;     // protected by gReadinessLock
+static BOOL gOfflineStartDeferred; // protected by gReadinessLock
 static BOOL gSessionGuards;
 static int gPort = -1;            // fixed before session hooks are installed
 static int gListenerFD = -1;      // process-lifetime reservation once published
@@ -60,6 +67,11 @@ static char gUser[33], gPass[33]; // per-launch random proxy credentials
 static dispatch_queue_t gQueue;
 static char kQueueKey;
 static dispatch_source_t gRecovery;  // timer state belongs exclusively to gQueue
+static dispatch_source_t gPauseDebounce; // timer state belongs exclusively to gQueue
+static BOOL gPauseDebounceArmed;
+static BOOL gPathKnown, gPathSatisfied, gOfflinePaused;
+static NSString *gLastSatisfiedSignature;
+enum { OfflinePauseDebounceSeconds = 2 };
 static BOOL gAppActive;
 static dispatch_time_t gRecoveryWake, gRepairDeadline;
 static unsigned gRecoveryDelay;
@@ -77,11 +89,82 @@ static char gProxyHost[256], gProxyPort[8];
 static char *gProxyUser, *gProxyPass; // strdup'ed, NULL when no authentication
 static atomic_bool gBlockAll;
 static atomic_int gCredentialStatus;
+static atomic_int gFailureReason = SGWGFailureNone;
+static atomic_int gEngineLoadStatus = SGWGEngineLoadNotAttempted;
+
+static SGWGFailureReason FailureReasonForAdmission(SGWGAdmissionStatus status) {
+    switch (status) {
+        case SGWGAdmissionOK: return SGWGFailureNone;
+        case SGWGAdmissionMissingRecord: return SGWGFailureMissingBuildRecord;
+        case SGWGAdmissionVersionMismatch: return SGWGFailureVersionMismatch;
+        case SGWGAdmissionPendingImages: return SGWGFailureImagesPending;
+        case SGWGAdmissionImageUUIDMismatch: return SGWGFailureImageUUIDMismatch;
+    }
+    return SGWGFailureVersionMismatch;
+}
+
+static SGWGFailureReason FailureReasonForEngineLoad(SGWGEngineLoadStatus status) {
+    switch (status) {
+        case SGWGEngineLoadNotAttempted:
+        case SGWGEngineLoadOK: return SGWGFailureNone;
+        case SGWGEngineLoadProcessOverride: return SGWGFailureLoaderProcessOverride;
+        case SGWGEngineLoadHostOverride: return SGWGFailureLoaderHostOverride;
+        case SGWGEngineLoadMissingLibrary: return SGWGFailureEngineMissing;
+        case SGWGEngineLoadDlopenFailed: return SGWGFailureEngineLoadFailed;
+        case SGWGEngineLoadIncompatibleABI: return SGWGFailureEngineIncompatible;
+    }
+    return SGWGFailureEngineLoadFailed;
+}
+
+static SGWGFailureReason FailureReasonForKeychain(OSStatus status, BOOL isProxyPassword) {
+    if (status == errSecInteractionNotAllowed || status == errSecNotAvailable)
+        return SGWGFailureKeychainLocked;
+    if (status == errSecMissingEntitlement)
+        return SGWGFailureKeychainMissingEntitlement;
+    if (status == errSecItemNotFound)
+        return isProxyPassword ? SGWGFailureProxyPasswordMissing : SGWGFailureProfileMissing;
+    if (status == errSecDecode && isProxyPassword)
+        return SGWGFailureProxyPasswordMissing;
+    return SGWGFailureKeychainError;
+}
+
+static NSString *FailureReasonLabel(SGWGFailureReason reason) {
+    switch (reason) {
+        case SGWGFailureNone: return @"none";
+        case SGWGFailureUnsupportedOS: return @"unsupported-os";
+        case SGWGFailureMissingBuildRecord: return @"missing-build-record";
+        case SGWGFailureVersionMismatch: return @"version-mismatch";
+        case SGWGFailureImagesPending: return @"images-pending";
+        case SGWGFailureImageUUIDMismatch: return @"image-uuid-mismatch";
+        case SGWGFailureLoaderProcessOverride: return @"loader-process-override";
+        case SGWGFailureLoaderHostOverride: return @"loader-host-override";
+        case SGWGFailureEngineMissing: return @"engine-missing";
+        case SGWGFailureEngineLoadFailed: return @"engine-load-failed";
+        case SGWGFailureEngineIncompatible: return @"engine-incompatible";
+        case SGWGFailureKeychainLocked: return @"keychain-locked";
+        case SGWGFailureKeychainMissingEntitlement: return @"keychain-missing-entitlement";
+        case SGWGFailureKeychainError: return @"keychain-error";
+        case SGWGFailureProfileMissing: return @"profile-missing";
+        case SGWGFailureProxyConfigInvalid: return @"proxy-config-invalid";
+        case SGWGFailureProxyPasswordMissing: return @"proxy-password-missing";
+        case SGWGFailureKindChangedRestartRequired: return @"kind-changed-restart-required";
+        case SGWGFailureListenerReserveFailed: return @"listener-reserve-failed";
+        case SGWGFailureGuardsIncomplete: return @"guards-incomplete";
+        case SGWGFailureEngineStartNetwork: return @"engine-start-network";
+        case SGWGFailureEngineStartRefused: return @"engine-start-refused";
+        case SGWGFailureEngineRuntimeUnavailable: return @"engine-runtime-unavailable";
+    }
+    return @"unknown";
+}
 
 SGWGState SGWGCurrentState(void) { return (SGWGState)atomic_load(&gState); }
+OSStatus SGWGFailedCredentialStatus(void) { return (OSStatus)atomic_load(&gCredentialStatus); }
 BOOL SGWGActiveThisLaunch(void) { return gActive; }
 BOOL SGWGReady(void) {
     return atomic_load_explicit(&gReady, memory_order_acquire) && atomic_load(&gEngineReady);
+}
+static BOOL SGWGHealthy(void) {
+    return SGWGReady() || atomic_load_explicit(&gHealthyPaused, memory_order_acquire);
 }
 BOOL SGWGGuardsInstalled(void) { return atomic_load(&gGuardsReady); }
 
@@ -95,6 +178,7 @@ NSString *SGWGStateDescription(SGWGState state) {
         case SGWGStateFailed: return @"failed (traffic blocked)";
         case SGWGStateExternalProxy: return @"external proxy applied";
         case SGWGStateBlocked: return @"configuration unusable (traffic blocked)";
+        case SGWGStatePaused: return @"paused (offline)";
     }
     return @"unknown";
 }
@@ -113,7 +197,9 @@ static NSDictionary *SettingsDict(void) {
 static void SetSetting(NSString *key, id value) {
     NSMutableDictionary *d = [SettingsDict() mutableCopy];
     d[key] = value;
-    [[NSUserDefaults standardUserDefaults] setObject:d forKey:kDefaultsKey];
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults setObject:d forKey:kDefaultsKey];
+    [defaults synchronize];
 }
 
 BOOL SGWGSettingEnabled(void) {
@@ -170,14 +256,6 @@ NSString *SGWGAppVersion(void) {
 #endif
     id v = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     return [v isKindOfClass:NSString.class] ? v : @"?";
-}
-
-BOOL SGWGIsSupportedVersion(void) {
-    NSString *version = SGWGAppVersion();
-#define SGWG_TARGET(number, revision, mainUUID, sharedUUID) if ([version isEqualToString:@number]) return YES;
-#include "SGWGTargets.inc"
-#undef SGWG_TARGET
-    return NO;
 }
 
 #pragma mark - iOS 17 proxy API (resolved at runtime; the repo builds with the iOS 16.5 SDK)
@@ -687,11 +765,13 @@ NSDictionary *SGWGProxyCounters(void) {
 static NSMutableDictionary *KeychainQueryFor(NSString *account) {
     return [@{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
               (__bridge id)kSecAttrService: kKeychainService,
-              (__bridge id)kSecAttrAccount: account} mutableCopy];
+              (__bridge id)kSecAttrAccount: account,
+              (__bridge id)kSecAttrSynchronizable: @NO} mutableCopy];
 }
 static NSMutableDictionary *KeychainQuery(void) { return KeychainQueryFor(kKeychainAccount); }
 
 static OSStatus KeychainWrite(NSString *account, NSData *data) {
+    if (!data.length) return errSecParam;
     NSMutableDictionary *query = KeychainQueryFor(account);
     NSDictionary *attributes = @{(__bridge id)kSecValueData: data,
                                  (__bridge id)kSecAttrAccessible: (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly};
@@ -712,7 +792,7 @@ static BOOL ValidProxyCredential(NSString *value) {
         [value rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location == NSNotFound;
 }
 
-static NSString *ReadProxyPassword(OSStatus *outStatus) {
+static NSString *ReadProxyPasswordForKind(NSString *kind, OSStatus *outStatus) {
 #ifdef SGWG_TESTING
     if (TestEnv(@"SGWG_TEST_HOST")) {
         if (outStatus) *outStatus = errSecSuccess;
@@ -724,21 +804,36 @@ static NSString *ReadProxyPassword(OSStatus *outStatus) {
     query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
     CFTypeRef result = NULL;
     OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
-    if (outStatus) *outStatus = status;
-    if (status != errSecSuccess || !result) return nil;
-    NSData *data = CFBridgingRelease(result);
-    id value = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (status != errSecSuccess || !result) {
+        if (result) CFRelease(result);
+        if (outStatus) *outStatus = status != errSecSuccess ? status : errSecDecode;
+        return nil;
+    }
+    id rawData = CFBridgingRelease(result);
+    if (![rawData isKindOfClass:NSData.class]) {
+        if (outStatus) *outStatus = errSecDecode;
+        return nil;
+    }
+    id value = [NSJSONSerialization JSONObjectWithData:(NSData *)rawData options:0 error:nil];
     NSDictionary *settings = SGWGSettingExternalProxy();
-    NSArray *identity = ProxyIdentity(SGWGSettingKind(), settings[@"host"], settings[@"port"], settings[@"username"]);
+    NSArray *identity = ProxyIdentity(kind, settings[@"host"], settings[@"port"], settings[@"username"]);
     if (![value isKindOfClass:NSDictionary.class] || ![value[@"identity"] isEqual:identity] ||
         !ValidProxyCredential(value[@"password"]) || ![value[@"password"] length]) {
         if (outStatus) *outStatus = errSecDecode;
         return nil;
     }
+    if (outStatus) *outStatus = errSecSuccess;
     return value[@"password"];
 }
 
-BOOL SGWGHasStoredProxyPassword(void) { return ReadProxyPassword(NULL).length > 0; }
+static NSString *ReadProxyPassword(OSStatus *outStatus) {
+    return ReadProxyPasswordForKind(SGWGSettingKind(), outStatus);
+}
+
+BOOL SGWGCheckProxyPassword(OSStatus *outStatus) { return ReadProxyPassword(outStatus).length > 0; }
+BOOL SGWGHasStoredProxyPassword(void) { return SGWGCheckProxyPassword(NULL); }
+
+static NSString *ReadProfile(OSStatus *outStatus);
 
 static BOOL ValidateExternal(NSString *kind, NSString *host, NSString *port, NSString *username, NSString **reason) {
     NSString *failure = nil;
@@ -761,10 +856,33 @@ static BOOL ValidateExternal(NSString *kind, NSString *host, NSString *port, NSS
 
 BOOL SGWGSaveConnection(NSString *kind, NSString *host, NSString *port, NSString *username, NSString *password, NSString **reason) {
     if ([kind isEqualToString:SGWGKindWireGuard]) {
-        if (!SGWGHasProfile()) {
-            if (reason) *reason = @"import a WireGuard .conf first";
+        OSStatus profileStatus = errSecSuccess;
+        NSString *profile = ReadProfile(&profileStatus);
+        if (!profile.length) {
+            if (reason) *reason = profileStatus == errSecItemNotFound
+                ? @"import a WireGuard .conf first"
+                : [NSString stringWithFormat:@"Keychain error %d", (int)profileStatus];
             return NO;
         }
+        if (SGWGSettingEnabled()) {
+            if (!SGWGIsSupportedOS()) {
+                if (reason) *reason = @"Requires iOS 17 or later";
+                return NO;
+            }
+            SGWGAdmissionStatus admission = SGWGInspectAdmission();
+            if (admission != SGWGAdmissionOK) {
+                if (reason) *reason = FailureReasonLabel(FailureReasonForAdmission(admission));
+                return NO;
+            }
+        }
+        SGWGEngineLoadStatus loadStatus = SGWGPreflightEngineLoad();
+        if (loadStatus != SGWGEngineLoadOK) {
+            if (reason) *reason = (loadStatus == SGWGEngineLoadProcessOverride || loadStatus == SGWGEngineLoadHostOverride)
+                ? @"WireGuard engine blocked: loader path override"
+                : (loadStatus == SGWGEngineLoadIncompatibleABI ? @"WireGuard engine incompatible" : @"WireGuard engine unavailable");
+            return NO;
+        }
+        if (!SGWGInspectProfile(profile, reason)) return NO;
         if (![SGWGSettingKind() isEqualToString:kind]) {
             OSStatus status = SecItemDelete((__bridge CFDictionaryRef)KeychainQueryFor(kKeychainProxyAccount));
             if (status != errSecSuccess && status != errSecItemNotFound) {
@@ -785,84 +903,181 @@ BOOL SGWGSaveConnection(NSString *kind, NSString *host, NSString *port, NSString
     }
     NSDictionary *previous = SGWGSettingExternalProxy();
     NSArray *identity = ProxyIdentity(kind, host, port, username);
-    if (![identity isEqual:ProxyIdentity(SGWGSettingKind(), previous[@"host"], previous[@"port"], previous[@"username"])]) {
+    BOOL identityChanged = ![identity isEqual:ProxyIdentity(SGWGSettingKind(), previous[@"host"], previous[@"port"], previous[@"username"])];
+    if (username.length) {
+        if (password && !password.length) {
+            if (reason) *reason = @"enter a password for this proxy user name";
+            return NO;
+        }
+        if (!password) {
+            if (identityChanged) {
+                if (reason) *reason = @"enter a password for this proxy user name";
+                return NO;
+            }
+            OSStatus passStatus = errSecSuccess;
+            if (!SGWGCheckProxyPassword(&passStatus)) {
+                if (reason) *reason = (passStatus == errSecItemNotFound || passStatus == errSecDecode)
+                    ? @"enter a password for this proxy user name"
+                    : [NSString stringWithFormat:@"Keychain error %d", (int)passStatus];
+                return NO;
+            }
+        }
+    }
+    if (username.length && password.length) {
+        NSData *encoded = [NSJSONSerialization dataWithJSONObject:@{@"identity": identity, @"password": password} options:0 error:nil];
+        OSStatus status = KeychainWrite(kKeychainProxyAccount, encoded);
+        if (status != errSecSuccess) {
+            if (reason) *reason = [NSString stringWithFormat:@"Keychain error %d", (int)status];
+            return NO;
+        }
+    } else if (!username.length || identityChanged) {
         OSStatus status = SecItemDelete((__bridge CFDictionaryRef)KeychainQueryFor(kKeychainProxyAccount));
         if (status != errSecSuccess && status != errSecItemNotFound) {
             if (reason) *reason = @"could not clear previous proxy credentials";
             return NO;
         }
     }
-    if (password) {
-        OSStatus status = password.length
-            ? KeychainWrite(kKeychainProxyAccount, [NSJSONSerialization dataWithJSONObject:
-                @{@"identity": identity, @"password": password} options:0 error:nil])
-            : SecItemDelete((__bridge CFDictionaryRef)KeychainQueryFor(kKeychainProxyAccount));
-        if (status != errSecSuccess && status != errSecItemNotFound) {
-            if (reason) *reason = [NSString stringWithFormat:@"Keychain error %d", (int)status];
-            return NO;
-        }
-    }
     NSMutableDictionary *d = [SettingsDict() mutableCopy];
     [d addEntriesFromDictionary:@{@"kind": kind, @"host": host, @"port": port, @"username": username}];
-    [[NSUserDefaults standardUserDefaults] setObject:d forKey:kDefaultsKey];
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    [defaults setObject:d forKey:kDefaultsKey];
+    [defaults synchronize];
     CredentialsChanged(kind);
     return YES;
 }
 
-static NSString *ReadProfile(OSStatus *outStatus) {
-#ifdef SGWG_TESTING
-    NSString *path = TestEnv(@"SGWG_TEST_PROFILE");
-    if (path) return [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
-#endif
-    NSMutableDictionary *query = KeychainQuery();
+static NSString *ReadKeychainUTF8(NSString *account, OSStatus *outStatus) {
+    NSMutableDictionary *query = KeychainQueryFor(account);
     query[(__bridge id)kSecReturnData] = @YES;
     query[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
     CFTypeRef result = NULL;
     OSStatus status = SecItemCopyMatching((__bridge CFDictionaryRef)query, &result);
-    if (outStatus) *outStatus = status;
-    if (status != errSecSuccess || !result) return nil;
-    NSData *data = CFBridgingRelease(result);
-    NSString *profile = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-    if (!profile.length && outStatus) *outStatus = errSecDecode;
+    if (status != errSecSuccess || !result) {
+        if (result) CFRelease(result);
+        if (outStatus) *outStatus = status != errSecSuccess ? status : errSecDecode;
+        return nil;
+    }
+    id rawData = CFBridgingRelease(result);
+    if (![rawData isKindOfClass:NSData.class]) {
+        if (outStatus) *outStatus = errSecDecode;
+        return nil;
+    }
+    NSString *text = [[NSString alloc] initWithData:(NSData *)rawData encoding:NSUTF8StringEncoding];
+    if (!text.length) {
+        if (outStatus) *outStatus = errSecDecode;
+        return nil;
+    }
+    if (outStatus) *outStatus = errSecSuccess;
+    return text;
+}
+
+static NSString *ReadProfileLocked(OSStatus *outStatus) {
+#ifdef SGWG_TESTING
+    NSString *path = TestEnv(@"SGWG_TEST_PROFILE");
+    if (path) {
+        NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+        if (outStatus) *outStatus = text.length ? errSecSuccess : errSecItemNotFound;
+        return text;
+    }
+#endif
+    // A surviving backup means a prior replacement never completed verification or rollback.
+    // Recover the previous known-good profile before reading the live slot.
+    OSStatus backupStatus = errSecSuccess;
+    NSString *backup = ReadKeychainUTF8(kKeychainProfileBackupAccount, &backupStatus);
+    if (backupStatus == errSecSuccess && backup.length) {
+        NSData *backupData = [backup dataUsingEncoding:NSUTF8StringEncoding];
+        if (KeychainWrite(kKeychainAccount, backupData) == errSecSuccess)
+            SecItemDelete((__bridge CFDictionaryRef)KeychainQueryFor(kKeychainProfileBackupAccount));
+        if (outStatus) *outStatus = errSecSuccess;
+        return backup;
+    }
+    if (backupStatus != errSecItemNotFound && backupStatus != errSecDecode) {
+        if (outStatus) *outStatus = backupStatus;
+        return nil;
+    }
+    return ReadKeychainUTF8(kKeychainAccount, outStatus);
+}
+
+static NSString *ReadProfile(OSStatus *outStatus) {
+    os_unfair_lock_lock(&gProfileStoreLock);
+    NSString *profile = ReadProfileLocked(outStatus);
+    os_unfair_lock_unlock(&gProfileStoreLock);
     return profile;
 }
 
-BOOL SGWGHasProfile(void) { return ReadProfile(NULL).length > 0; }
+BOOL SGWGCheckProfile(OSStatus *outStatus) { return ReadProfile(outStatus).length > 0; }
+BOOL SGWGHasProfile(void) { return SGWGCheckProfile(NULL); }
 
 static BOOL ValidEngineAPI(const struct SGWGAPI *api) {
     return api && api->version == SGWGEngineABIVersion && api->size >= sizeof(*api)
         && api->inspect && api->start && api->setCallback && api->status && api->rebind
-        && api->lookup && api->stop && api->redact && api->freeString;
+        && api->lookup && api->stop && api->redact && api->freeString && api->setPaused;
 }
 
 static BOOL gEnginePathOverridesAtLaunch;
 static NSString *gEngineLoadError = @"WireGuard engine unavailable";
+
+static SGWGEngineLoadStatus ProbeEngineLoadEnvironment(NSString **outPath) {
+    if (outPath) *outPath = nil;
+#ifdef SGWG_TEST_STATIC_ENGINE
+    return SGWGEngineLoadOK;
+#else
+    // dyld can override even an absolute install path. Reject before
+    // dlopen, not after a substitute's initializers would have run.
+    if (gEnginePathOverridesAtLaunch || SGWGProcessOverrides()) return SGWGEngineLoadProcessOverride;
+    if (SGWGHostOverrides(_NSGetMachExecuteHeader())) return SGWGEngineLoadHostOverride;
+    NSString *frameworks = NSBundle.mainBundle.privateFrameworksPath;
+    NSString *path = [frameworks stringByAppendingPathComponent:@"libsgwg.dylib"];
+    struct stat st;
+    if (!path.isAbsolutePath || lstat(frameworks.fileSystemRepresentation, &st) || !S_ISDIR(st.st_mode)
+        || lstat(path.fileSystemRepresentation, &st) || !S_ISREG(st.st_mode))
+        return SGWGEngineLoadMissingLibrary;
+    if (outPath) *outPath = path;
+    return SGWGEngineLoadOK;
+#endif
+}
+
+SGWGEngineLoadStatus SGWGPreflightEngineLoad(void) {
+    SGWGEngineLoadStatus status = (SGWGEngineLoadStatus)atomic_load(&gEngineLoadStatus);
+    if (status != SGWGEngineLoadNotAttempted) return status;
+    return ProbeEngineLoadEnvironment(NULL);
+}
 
 static const struct SGWGAPI *EngineAPI(void) {
     static const struct SGWGAPI *api;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
 #ifdef SGWG_TEST_STATIC_ENGINE
-        const struct SGWGAPI *candidate = &SGWGEngineV2;
+        const struct SGWGAPI *candidate = &SGWGEngineV3;
 #else
-        // dyld can override even an absolute install path. Reject before
-        // dlopen, not after a substitute's initializers would have run.
-        if (gEnginePathOverridesAtLaunch || SGWGProcessOverrides() || SGWGHostOverrides(_NSGetMachExecuteHeader())) {
+        NSString *path = nil;
+        SGWGEngineLoadStatus probe = ProbeEngineLoadEnvironment(&path);
+        if (probe == SGWGEngineLoadProcessOverride || probe == SGWGEngineLoadHostOverride) {
+            atomic_store(&gEngineLoadStatus, probe);
             gEngineLoadError = @"WireGuard engine blocked: loader path override";
             return;
         }
-        NSString *frameworks = NSBundle.mainBundle.privateFrameworksPath;
-        NSString *path = [frameworks stringByAppendingPathComponent:@"libsgwg.dylib"];
-        struct stat st;
-        if (!path.isAbsolutePath || lstat(frameworks.fileSystemRepresentation, &st) || !S_ISDIR(st.st_mode)
-            || lstat(path.fileSystemRepresentation, &st) || !S_ISREG(st.st_mode)) return;
+        if (probe != SGWGEngineLoadOK) {
+            atomic_store(&gEngineLoadStatus, probe);
+            gEngineLoadError = @"WireGuard engine unavailable";
+            return;
+        }
         // The Go runtime is process-lifetime and cannot safely be unloaded.
         void *lib = dlopen(path.fileSystemRepresentation, RTLD_LOCAL | RTLD_NOW | RTLD_FIRST);
-        if (!lib) return;
-        const struct SGWGAPI *candidate = dlsym(lib, "SGWGEngineV2");
+        if (!lib) {
+            atomic_store(&gEngineLoadStatus, SGWGEngineLoadDlopenFailed);
+            gEngineLoadError = @"WireGuard engine unavailable";
+            return;
+        }
+        const struct SGWGAPI *candidate = dlsym(lib, "SGWGEngineV3");
 #endif
-        if (ValidEngineAPI(candidate)) api = candidate;
-        else gEngineLoadError = @"WireGuard engine incompatible";
+        if (ValidEngineAPI(candidate)) {
+            api = candidate;
+            atomic_store(&gEngineLoadStatus, SGWGEngineLoadOK);
+        } else {
+            atomic_store(&gEngineLoadStatus, SGWGEngineLoadIncompatibleABI);
+            gEngineLoadError = @"WireGuard engine incompatible";
+        }
     });
     return api;
 }
@@ -896,9 +1111,76 @@ NSDictionary *SGWGStoredProfileSummary(void) {
 
 BOOL SGWGImportProfile(NSString *text, NSString **reason) {
     if (!SGWGInspectProfile(text, reason)) return NO;
-    OSStatus status = KeychainWrite(kKeychainAccount, [text dataUsingEncoding:NSUTF8StringEncoding]);
-    if (status != errSecSuccess) {
-        if (reason) *reason = [NSString stringWithFormat:@"Keychain error %d", (int)status];
+    NSData *utf8 = [text dataUsingEncoding:NSUTF8StringEncoding];
+    NSString *failureReason = nil;
+    BOOL ok = NO;
+    os_unfair_lock_lock(&gProfileStoreLock);
+    do {
+        OSStatus previousStatus = errSecSuccess;
+        NSString *previousText = ReadProfileLocked(&previousStatus);
+        if (previousStatus != errSecSuccess && previousStatus != errSecItemNotFound && previousStatus != errSecDecode) {
+            failureReason = [NSString stringWithFormat:@"Keychain error %d", (int)previousStatus];
+            break;
+        }
+        NSData *previousData = (previousStatus == errSecSuccess && previousText.length)
+            ? [previousText dataUsingEncoding:NSUTF8StringEncoding] : nil;
+        // Back up the previous profile in Keychain before touching the live slot so even a
+        // failed live verification + failed rollback remains recoverable once Keychain unlocks.
+        if (previousData.length) {
+            OSStatus backupWriteStatus = KeychainWrite(kKeychainProfileBackupAccount, previousData);
+            if (backupWriteStatus != errSecSuccess) {
+                failureReason = [NSString stringWithFormat:@"Keychain error %d", (int)backupWriteStatus];
+                break;
+            }
+            OSStatus backupVerifyStatus = errSecSuccess;
+            NSString *backedUp = ReadKeychainUTF8(kKeychainProfileBackupAccount, &backupVerifyStatus);
+            if (!backedUp.length || ![backedUp isEqualToString:previousText]) {
+                SecItemDelete((__bridge CFDictionaryRef)KeychainQueryFor(kKeychainProfileBackupAccount));
+                failureReason = [NSString stringWithFormat:@"Keychain error %d",
+                    (int)(backupVerifyStatus != errSecSuccess ? backupVerifyStatus : errSecDecode)];
+                break;
+            }
+        }
+        OSStatus status = KeychainWrite(kKeychainAccount, utf8);
+        if (status != errSecSuccess) {
+            if (previousData.length)
+                SecItemDelete((__bridge CFDictionaryRef)KeychainQueryFor(kKeychainProfileBackupAccount));
+            failureReason = [NSString stringWithFormat:@"Keychain error %d", (int)status];
+            break;
+        }
+        OSStatus verifyStatus = errSecSuccess;
+        NSString *stored = ReadKeychainUTF8(kKeychainAccount, &verifyStatus);
+        if (!stored.length || ![stored isEqualToString:text]) {
+            OSStatus rollbackStatus = errSecSuccess;
+            if (previousData.length) {
+                rollbackStatus = KeychainWrite(kKeychainAccount, previousData);
+                if (rollbackStatus == errSecSuccess)
+                    SecItemDelete((__bridge CFDictionaryRef)KeychainQueryFor(kKeychainProfileBackupAccount));
+            } else if (previousStatus == errSecItemNotFound) {
+                rollbackStatus = SecItemDelete((__bridge CFDictionaryRef)KeychainQuery());
+                if (rollbackStatus == errSecItemNotFound) rollbackStatus = errSecSuccess;
+            }
+            if (rollbackStatus != errSecSuccess) {
+                // Keep profile-backup intact so ReadProfile restores previousData once Keychain recovers.
+                failureReason = [NSString stringWithFormat:@"Keychain rollback error %d", (int)rollbackStatus];
+                break;
+            }
+            failureReason = [NSString stringWithFormat:@"Keychain error %d",
+                (int)(verifyStatus != errSecSuccess ? verifyStatus : errSecDecode)];
+            break;
+        }
+        if (previousData.length) {
+            OSStatus clearStatus = SecItemDelete((__bridge CFDictionaryRef)KeychainQueryFor(kKeychainProfileBackupAccount));
+            if (clearStatus != errSecSuccess && clearStatus != errSecItemNotFound) {
+                failureReason = [NSString stringWithFormat:@"Keychain error %d", (int)clearStatus];
+                break;
+            }
+        }
+        ok = YES;
+    } while (0);
+    os_unfair_lock_unlock(&gProfileStoreLock);
+    if (!ok) {
+        if (reason) *reason = failureReason;
         return NO;
     }
     CredentialsChanged(SGWGKindWireGuard);
@@ -906,9 +1188,25 @@ BOOL SGWGImportProfile(NSString *text, NSString **reason) {
 }
 
 BOOL SGWGDeleteProfile(NSString **reason) {
-    OSStatus status = SecItemDelete((__bridge CFDictionaryRef)KeychainQuery());
-    if (status != errSecSuccess && status != errSecItemNotFound) {
-        if (reason) *reason = [NSString stringWithFormat:@"Keychain error %d", (int)status];
+    NSString *failureReason = nil;
+    BOOL ok = NO;
+    os_unfair_lock_lock(&gProfileStoreLock);
+    do {
+        OSStatus backupStatus = SecItemDelete((__bridge CFDictionaryRef)KeychainQueryFor(kKeychainProfileBackupAccount));
+        if (backupStatus != errSecSuccess && backupStatus != errSecItemNotFound) {
+            failureReason = [NSString stringWithFormat:@"Keychain error %d", (int)backupStatus];
+            break;
+        }
+        OSStatus status = SecItemDelete((__bridge CFDictionaryRef)KeychainQuery());
+        if (status != errSecSuccess && status != errSecItemNotFound) {
+            failureReason = [NSString stringWithFormat:@"Keychain error %d", (int)status];
+            break;
+        }
+        ok = YES;
+    } while (0);
+    os_unfair_lock_unlock(&gProfileStoreLock);
+    if (!ok) {
+        if (reason) *reason = failureReason;
         return NO;
     }
     if ([SGWGSettingKind() isEqualToString:SGWGKindWireGuard]) SGWGSetSettingEnabled(NO);
@@ -924,10 +1222,12 @@ NSDictionary *SGWGEngineStatus(void) {
 }
 
 static void RefuseListener(void);
+static void CancelPauseDebounce(void);
+static void UpdateRecoveryTimer(void);
 
 static uint64_t PendingRecoveryNotice(void) {
     os_unfair_lock_lock(&gReadinessLock);
-    uint64_t outage = !SGWGReady() && gPresentedOutage != gOutage ? gOutage : 0;
+    uint64_t outage = !SGWGHealthy() && gPresentedOutage != gOutage ? gOutage : 0;
     os_unfair_lock_unlock(&gReadinessLock);
     return outage;
 }
@@ -935,16 +1235,40 @@ static uint64_t PendingRecoveryNotice(void) {
 static void EngineChanged(int state) {
     if (state == SGWGEngineDestinationFailed) return;
     BOOL available = state == SGWGEngineAvailable;
+    BOOL paused = state == SGWGEnginePaused;
+    BOOL failure = !available && !paused;
     os_unfair_lock_lock(&gReadinessLock);
     gReadinessGeneration++;
+    gEngineEvent = state;
     gEngineAvailable = available;
     atomic_store(&gEngineReady, false);
     atomic_store_explicit(&gReady, false, memory_order_release);
-    if (gHandedOff && !gBlockAll)
-        atomic_store(&gState, available ? SGWGStateRunning : SGWGStateFailed);
-    if (state == SGWGEngineStopped) gHandedOff = false;
+    if (failure) {
+        atomic_store_explicit(&gHealthyPaused, false, memory_order_release);
+    }
+    if (gHandedOff && !gBlockAll) {
+        if (gPauseRequested && !failure) {
+            atomic_store(&gState, SGWGStatePaused);
+            SGWGFailureReason prev = (SGWGFailureReason)atomic_load(&gFailureReason);
+            if (prev == SGWGFailureEngineRuntimeUnavailable || prev == SGWGFailureEngineStartNetwork)
+                atomic_store(&gFailureReason, SGWGFailureNone);
+        } else if (available) {
+            atomic_store(&gState, SGWGStateRunning);
+            SGWGFailureReason prev = (SGWGFailureReason)atomic_load(&gFailureReason);
+            if (prev == SGWGFailureEngineRuntimeUnavailable || prev == SGWGFailureEngineStartNetwork)
+                atomic_store(&gFailureReason, SGWGFailureNone);
+        } else if (failure) {
+            atomic_store(&gState, SGWGStateFailed);
+            atomic_store(&gFailureReason, SGWGFailureEngineRuntimeUnavailable);
+        }
+    }
+    if (state == SGWGEngineStopped) {
+        gHandedOff = false;
+        gPauseRequested = NO;
+        gOfflineStartDeferred = NO;
+    }
     os_unfair_lock_unlock(&gReadinessLock);
-    if (!available && !gBlockAll && PendingRecoveryNotice()) SGWGNotifyRecovery();
+    if (failure && !gBlockAll && PendingRecoveryNotice()) SGWGNotifyRecovery();
     dispatch_async(gQueue, ^{
         if (state == SGWGEngineStopped && !gBlockAll && gListenerFD >= 0) RefuseListener();
         SGWGRefreshReadiness();
@@ -975,11 +1299,22 @@ static void RefuseListener(void) {
     os_unfair_lock_lock(&gReadinessLock);
     gBlockAll = YES;
     gReadinessGeneration++;
-    gReady = false;
+    gPauseRequested = NO;
+    gOfflineStartDeferred = NO;
+    atomic_store(&gEngineReady, false);
+    atomic_store_explicit(&gHealthyPaused, false, memory_order_release);
+    atomic_store_explicit(&gReady, false, memory_order_release);
     atomic_store(&gState, SGWGStateBlocked);
     BOOL stop = atomic_exchange(&gHandedOff, false);
     BOOL published = gPortPublished;
     os_unfair_lock_unlock(&gReadinessLock);
+    if (dispatch_get_specific(&kQueueKey)) {
+        CancelPauseDebounce();
+        gOfflinePaused = NO;
+        UpdateRecoveryTimer();
+    } else if (gQueue) {
+        dispatch_async(gQueue, ^{ UpdateRecoveryTimer(); });
+    }
     if (stop) dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ EngineAPI()->stop(); });
     if (published) SinkListener(gListenerFD);
     else if (gListenerFD >= 0) {
@@ -995,12 +1330,17 @@ static void ObservePath(void);
 
 static BOOL PrepareStart(void) {
     if (gBlockAll) return NO;
-    BOOL pending = NO;
-    if (!SGWGCheckAdmission(&pending)) {
-        if (!pending) RefuseListener();
+    SGWGAdmissionStatus admission = SGWGInspectAdmission();
+    if (admission != SGWGAdmissionOK) {
+        atomic_store(&gFailureReason, FailureReasonForAdmission(admission));
+        if (admission != SGWGAdmissionPendingImages) RefuseListener();
         atomic_store(&gState, SGWGStateBlocked);
         return NO;
     }
+    SGWGFailureReason prev = (SGWGFailureReason)atomic_load(&gFailureReason);
+    if (prev == SGWGFailureImagesPending || prev == SGWGFailureMissingBuildRecord ||
+        prev == SGWGFailureVersionMismatch || prev == SGWGFailureImageUUIDMismatch)
+        atomic_store(&gFailureReason, SGWGFailureNone);
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         SGWGInstallTransportPatches();
@@ -1013,34 +1353,90 @@ static void RetryBootstrap(void);
 
 static void FinishStart(enum SGWGStartResult result) {
     BOOL profileChanged = gProfileChangedDuringStart;
+    BOOL resumedDuringStart = gResumedDuringStart;
     gProfileChangedDuringStart = NO;
+    gResumedDuringStart = NO;
     gStarting = NO;
     if (gBlockAll) {
         if (result == SGWGStarted) dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ EngineAPI()->stop(); });
         return;
     }
     if (result == SGWGStarted) {
+        gLastStartResourceFailure = NO;
         // A successful handoff follows the normal running-route import policy:
         // the importer offers a restart; never hot-swap an admitted listener.
         os_unfair_lock_lock(&gReadinessLock);
         gReadinessGeneration++;
         gHandedOff = true;
-        atomic_store(&gState, gEngineAvailable ? SGWGStateRunning : SGWGStateFailed);
+        gOfflineStartDeferred = NO;
+        BOOL paused = gOfflinePaused || gPauseRequested;
+        if (paused) {
+            gPauseRequested = YES;
+            BOOL healthy = gEngineEvent != SGWGEngineUnavailable && gEngineEvent != SGWGEngineStopped;
+            atomic_store(&gState, healthy ? SGWGStatePaused : SGWGStateFailed);
+            atomic_store(&gFailureReason, healthy ? SGWGFailureNone : SGWGFailureEngineRuntimeUnavailable);
+        } else {
+            atomic_store(&gState, gEngineAvailable ? SGWGStateRunning : SGWGStateFailed);
+            if (gEngineAvailable) atomic_store(&gFailureReason, SGWGFailureNone);
+            else atomic_store(&gFailureReason, SGWGFailureEngineRuntimeUnavailable);
+        }
+        os_unfair_lock_unlock(&gReadinessLock);
+        if (paused) {
+            const struct SGWGAPI *api = EngineAPI();
+            if (api) api->setPaused(1);
+        } else if (resumedDuringStart) {
+            const struct SGWGAPI *api = EngineAPI();
+            if (api) {
+                api->rebind();
+                atomic_fetch_add(&gRebinds, 1);
+            }
+        }
+        SGWGRefreshReadiness();
+    } else if (profileChanged || (resumedDuringStart && result == SGWGStartNetworkUnavailable)) {
+        gLastStartResourceFailure = NO;
+        RetryBootstrap();
+    } else if (result == SGWGStartNetworkUnavailable && gOfflinePaused) {
+        gLastStartResourceFailure = NO;
+        gRetryStart = YES;
+        ++gRetryTicket;
+        os_unfair_lock_lock(&gReadinessLock);
+        gReadinessGeneration++;
+        gPauseRequested = YES;
+        gOfflineStartDeferred = YES;
+        atomic_store(&gEngineReady, false);
+        atomic_store_explicit(&gReady, false, memory_order_release);
+        atomic_store(&gState, SGWGStatePaused);
+        atomic_store(&gFailureReason, SGWGFailureNone);
         os_unfair_lock_unlock(&gReadinessLock);
         SGWGRefreshReadiness();
-    } else if (profileChanged) {
-        RetryBootstrap();
-    } else if (result == SGWGStartNetworkUnavailable) {
+    } else if (result == SGWGStartNetworkUnavailable || result == SGWGStartResourceUnavailable) {
+        gLastStartResourceFailure = (result == SGWGStartResourceUnavailable);
+        os_unfair_lock_lock(&gReadinessLock);
+        gReadinessGeneration++;
+        gOfflineStartDeferred = NO;
+        atomic_store(&gEngineReady, false);
+        atomic_store_explicit(&gReady, false, memory_order_release);
+        atomic_store_explicit(&gHealthyPaused, false, memory_order_release);
+        atomic_store(&gFailureReason, SGWGFailureEngineStartNetwork);
         atomic_store(&gState, SGWGStateFailed);
+        os_unfair_lock_unlock(&gReadinessLock);
+        SGWGRefreshReadiness();
         gRetryStart = YES;
         if (gStartRetries++ < MaxStartRetries) {
             int seconds = 1 << (gStartRetries - 1);
             uint64_t ticket = ++gRetryTicket;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, seconds * (int64_t)NSEC_PER_SEC), gQueue, ^{
-                if (ticket == gRetryTicket && gRetryStart) StartEngine();
+                if (ticket == gRetryTicket && gRetryStart && !gOfflinePaused) StartEngine();
             });
         }
-    } else RefuseListener();
+    } else {
+        gLastStartResourceFailure = NO;
+        SGWGEngineLoadStatus loadStatus = (SGWGEngineLoadStatus)atomic_load(&gEngineLoadStatus);
+        SGWGFailureReason loadReason = FailureReasonForEngineLoad(loadStatus);
+        atomic_store(&gFailureReason, loadReason != SGWGFailureNone ? loadReason : SGWGFailureEngineStartRefused);
+        RefuseListener();
+        if (PendingRecoveryNotice()) SGWGNotifyRecovery();
+    }
 }
 
 // On gQueue. A failed attempt consumes only a dup, never the reservation
@@ -1052,15 +1448,39 @@ static void StartEngine(void) {
     NSString *profile = ReadProfile(&status);
     if (!profile.length) {
         atomic_store(&gCredentialStatus, status);
+        atomic_store(&gFailureReason, FailureReasonForKeychain(status, NO));
         BOOL retryable = status == errSecInteractionNotAllowed || status == errSecNotAvailable;
         if (!retryable) RefuseListener();
         atomic_store(&gState, retryable ? SGWGStateWaitingProfile : SGWGStateBlocked);
         return;
     }
+    if (gOfflinePaused && gLastStartResourceFailure) {
+        gRetryStart = YES;
+        return;
+    }
     atomic_store(&gCredentialStatus, errSecSuccess);
+    atomic_store(&gFailureReason, SGWGFailureNone);
+    if (!gPathKnown) {
+        gAwaitingInitialPath = YES;
+        atomic_store(&gState, SGWGStateStarting);
+        return;
+    }
+    if (gOfflinePaused) {
+        gRetryStart = YES;
+        os_unfair_lock_lock(&gReadinessLock);
+        gReadinessGeneration++;
+        gPauseRequested = YES;
+        gOfflineStartDeferred = YES;
+        atomic_store(&gEngineReady, false);
+        atomic_store_explicit(&gReady, false, memory_order_release);
+        atomic_store(&gState, SGWGStatePaused);
+        os_unfair_lock_unlock(&gReadinessLock);
+        SGWGRefreshReadiness();
+        return;
+    }
     int fd = dup(gListenerFD);
     if (fd < 0) {
-        FinishStart(errno == EMFILE || errno == ENFILE ? SGWGStartNetworkUnavailable : SGWGStartRefused);
+        FinishStart(errno == EMFILE || errno == ENFILE ? SGWGStartResourceUnavailable : SGWGStartRefused);
         return;
     }
     gStarting = YES;
@@ -1086,14 +1506,18 @@ void SGWGRequestRebind(NSString *reason) {
     if (!gActive) return;
     dispatch_async(gQueue, ^{
         if (gBlockAll || ![gKind isEqualToString:SGWGKindWireGuard]) return;
+        if (gOfflinePaused || (gPathKnown && !gPathSatisfied)) return;
         if (gStarting) {
             // A trigger can race the final, still-offline DNS result.
             gStartRetries = 0;
         } else if (gRetryStart) {
             RetryBootstrap();
         } else if (gHandedOff && SGWGAdmissionReady()) {
-            EngineAPI()->rebind();
-            atomic_fetch_add(&gRebinds, 1);
+            const struct SGWGAPI *api = EngineAPI();
+            if (api) {
+                api->rebind();
+                atomic_fetch_add(&gRebinds, 1);
+            }
         }
     });
 }
@@ -1141,18 +1565,141 @@ static void RandomHex(char out[33]) {
     for (int i = 0; i < 16; i++) snprintf(out + i * 2, 3, "%02x", bytes[i]);
 }
 
+static void CancelPauseDebounce(void) {
+    if (gPauseDebounce && gPauseDebounceArmed) {
+        dispatch_source_set_timer(gPauseDebounce, DISPATCH_TIME_FOREVER, DISPATCH_TIME_FOREVER, 0);
+        gPauseDebounceArmed = NO;
+    }
+}
+
+static void CommitOfflinePause(void) {
+    CancelPauseDebounce();
+    if (gBlockAll || ![gKind isEqualToString:SGWGKindWireGuard]) return;
+    if (gOfflinePaused) return;
+    gOfflinePaused = YES;
+    ++gRetryTicket;
+    os_unfair_lock_lock(&gReadinessLock);
+    gReadinessGeneration++;
+    gPauseRequested = YES;
+    BOOL handedOff = gHandedOff;
+    BOOL wasReady = atomic_load_explicit(&gReady, memory_order_relaxed);
+    if (!handedOff && (gStarting || gRetryStart) && !gLastStartResourceFailure) {
+        gOfflineStartDeferred = YES;
+    }
+    if (wasReady && handedOff) {
+        atomic_store_explicit(&gHealthyPaused, true, memory_order_release);
+    }
+    atomic_store(&gEngineReady, false);
+    atomic_store_explicit(&gReady, false, memory_order_release);
+    if ((handedOff && gEngineEvent != SGWGEngineUnavailable && gEngineEvent != SGWGEngineStopped) ||
+        gOfflineStartDeferred) {
+        atomic_store(&gState, SGWGStatePaused);
+        SGWGFailureReason prev = (SGWGFailureReason)atomic_load(&gFailureReason);
+        if (prev == SGWGFailureEngineRuntimeUnavailable || prev == SGWGFailureEngineStartNetwork)
+            atomic_store(&gFailureReason, SGWGFailureNone);
+    }
+    os_unfair_lock_unlock(&gReadinessLock);
+    if (handedOff) {
+        const struct SGWGAPI *api = EngineAPI();
+        if (api) api->setPaused(1);
+    }
+    SGWGRefreshReadiness();
+}
+
+static void ArmPauseDebounce(void) {
+    if (!gPauseDebounce) {
+        gPauseDebounce = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, gQueue);
+        dispatch_source_set_event_handler(gPauseDebounce, ^{
+            if (!gPauseDebounceArmed) return;
+            gPauseDebounceArmed = NO;
+            dispatch_source_set_timer(gPauseDebounce, DISPATCH_TIME_FOREVER, DISPATCH_TIME_FOREVER, 0);
+            if (gPathKnown && !gPathSatisfied) CommitOfflinePause();
+        });
+        dispatch_resume(gPauseDebounce);
+    }
+    if (gPauseDebounceArmed) return;
+    gPauseDebounceArmed = YES;
+    dispatch_source_set_timer(gPauseDebounce,
+        dispatch_time(DISPATCH_TIME_NOW, OfflinePauseDebounceSeconds * (int64_t)NSEC_PER_SEC),
+        DISPATCH_TIME_FOREVER, NSEC_PER_SEC / 4);
+}
+
+static void ResumeFromOffline(void) {
+    CancelPauseDebounce();
+    if (!gOfflinePaused) return;
+    gOfflinePaused = NO;
+    if (gBlockAll || ![gKind isEqualToString:SGWGKindWireGuard]) return;
+    os_unfair_lock_lock(&gReadinessLock);
+    gReadinessGeneration++;
+    gPauseRequested = NO;
+    BOOL deferred = gOfflineStartDeferred;
+    gOfflineStartDeferred = NO;
+    BOOL handedOff = gHandedOff;
+    if (handedOff) {
+        gEngineAvailable = NO;
+        if (gEngineEvent == SGWGEngineAvailable) gEngineEvent = SGWGEnginePaused;
+    }
+    atomic_store(&gEngineReady, false);
+    atomic_store_explicit(&gReady, false, memory_order_release);
+    atomic_store_explicit(&gHealthyPaused, false, memory_order_release);
+    if (handedOff && gEngineEvent != SGWGEngineUnavailable && gEngineEvent != SGWGEngineStopped) {
+        atomic_store(&gState, SGWGStateStarting);
+    }
+    os_unfair_lock_unlock(&gReadinessLock);
+    if (gStarting) {
+        gStartRetries = 0;
+        gResumedDuringStart = YES;
+    } else if (deferred || gRetryStart) {
+        RetryBootstrap();
+    } else if (handedOff) {
+        const struct SGWGAPI *api = EngineAPI();
+        if (api) {
+            api->setPaused(0);
+            atomic_fetch_add(&gRebinds, 1);
+        }
+    }
+    SGWGRefreshReadiness();
+}
+
 static void PathUpdated(NSString *signature, BOOL satisfied) {
-    static NSString *lastSignature;
-    BOOL changed = lastSignature && ![signature isEqualToString:lastSignature];
+    BOOL wasKnown = gPathKnown;
+    BOOL wasSatisfied = gPathSatisfied;
+    BOOL resumeInitialWait = gAwaitingInitialPath;
+    gAwaitingInitialPath = NO;
+    gPathKnown = YES;
+    gPathSatisfied = satisfied;
+    if (!satisfied) {
+        if (!wasKnown) {
+            CommitOfflinePause();
+        } else if (wasSatisfied) {
+            ArmPauseDebounce();
+        }
+        if (resumeInitialWait) StartEngine();
+        return;
+    }
+    BOOL wasDebouncing = gPauseDebounceArmed;
+    CancelPauseDebounce();
+    BOOL wasPaused = gOfflinePaused;
+    BOOL changed = gLastSatisfiedSignature && ![signature isEqualToString:gLastSatisfiedSignature];
+    gLastSatisfiedSignature = [signature copy];
+    if (wasPaused) {
+        ResumeFromOffline();
+        return;
+    }
+    if (resumeInitialWait) {
+        StartEngine();
+        return;
+    }
     BOOL exhausted = gRetryStart && gStartRetries > MaxStartRetries;
-    if (satisfied && (changed || exhausted)) SGWGRequestRebind(@"path");
-    lastSignature = signature;
+    if (wasDebouncing || changed || exhausted) SGWGRequestRebind(@"path");
 }
 
 static void RetryPendingStart(BOOL credentialsChanged) {
     SGWGState state = SGWGCurrentState();
-    if (credentialsChanged && state == SGWGStateFailed && gRetryStart) {
-        RetryBootstrap();
+    if (state == SGWGStateFailed && gRetryStart) {
+        if (credentialsChanged) RetryBootstrap();
+        else if (gStartRetries > MaxStartRetries && !gOfflinePaused && gPathSatisfied)
+            StartEngine();
         return;
     }
     if (state != SGWGStateWaitingProfile &&
@@ -1206,17 +1753,22 @@ static void ObserveLifecycle(void) {
 }
 
 static void ObservePath(void) {
-    static nw_path_monitor_t monitor;
-    monitor = nw_path_monitor_create();
-    nw_path_monitor_set_queue(monitor, gQueue);
-    nw_path_monitor_set_update_handler(monitor, ^(nw_path_t path) {
-        NSString *signature = [NSString stringWithFormat:@"%d%d%d%d", (int)nw_path_get_status(path),
-            nw_path_uses_interface_type(path, nw_interface_type_wifi), nw_path_uses_interface_type(path, nw_interface_type_cellular),
-            nw_path_uses_interface_type(path, nw_interface_type_wired)];
-        // Wi-Fi <-> cellular: reopen the WireGuard UDP socket on the new path.
-        PathUpdated(signature, nw_path_get_status(path) == nw_path_status_satisfied);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        static nw_path_monitor_t monitor;
+        monitor = nw_path_monitor_create();
+        nw_path_monitor_set_queue(monitor, gQueue);
+        nw_path_monitor_set_update_handler(monitor, ^(nw_path_t path) {
+            nw_path_status_t status = nw_path_get_status(path);
+            if (status == nw_path_status_satisfiable && gPathKnown) return;
+            NSString *signature = [NSString stringWithFormat:@"%d%d%d%d", (int)status,
+                nw_path_uses_interface_type(path, nw_interface_type_wifi), nw_path_uses_interface_type(path, nw_interface_type_cellular),
+                nw_path_uses_interface_type(path, nw_interface_type_wired)];
+            // Wi-Fi <-> cellular: reopen the WireGuard UDP socket on the new path.
+            PathUpdated(signature, status == nw_path_status_satisfied || status == nw_path_status_satisfiable);
+        });
+        nw_path_monitor_start(monitor);
     });
-    nw_path_monitor_start(monitor);
 }
 
 
@@ -1224,20 +1776,39 @@ static void ObservePath(void) {
 // same URLSession hooks apply an nw_proxy_config with failover disabled.
 static void StartExternalProxy(void) {
     if (!PrepareStart()) return;
+    if (![SGWGSettingKind() isEqualToString:gKind]) {
+        gBlockAll = YES;
+        atomic_store(&gFailureReason, SGWGFailureKindChangedRestartRequired);
+        atomic_store(&gState, SGWGStateBlocked);
+        os_unfair_lock_lock(&gReadinessLock);
+        gReadinessGeneration++;
+        gEngineAvailable = NO;
+        atomic_store(&gEngineReady, false);
+        atomic_store_explicit(&gReady, false, memory_order_release);
+        os_unfair_lock_unlock(&gReadinessLock);
+        SGWGRefreshReadiness();
+        return;
+    }
     NSDictionary *cfg = SGWGSettingExternalProxy();
     NSString *host = cfg[@"host"], *port = cfg[@"port"], *user = cfg[@"username"], *pass = nil;
-    if (!ValidateExternal(gKind, host, port, user, NULL)) gBlockAll = YES;
+    if (!ValidateExternal(gKind, host, port, user, NULL)) {
+        gBlockAll = YES;
+        atomic_store(&gFailureReason, SGWGFailureProxyConfigInvalid);
+    }
     if (!gBlockAll && user.length) {
         OSStatus status = errSecSuccess;
-        pass = ReadProxyPassword(&status);
+        pass = ReadProxyPasswordForKind(gKind, &status);
         atomic_store(&gCredentialStatus, status);
         if (status != errSecSuccess || !pass.length) {
+            atomic_store(&gFailureReason, FailureReasonForKeychain(status, YES));
             atomic_store(&gState, (status == errSecInteractionNotAllowed || status == errSecNotAvailable)
                 ? SGWGStateWaitingProfile : SGWGStateBlocked);
             return;
         }
     }
     if (!gBlockAll) {
+        atomic_store(&gCredentialStatus, errSecSuccess);
+        atomic_store(&gFailureReason, SGWGFailureNone);
         strlcpy(gProxyHost, host.UTF8String, sizeof(gProxyHost));
         strlcpy(gProxyPort, port.UTF8String, sizeof(gProxyPort));
         if (user.length) {
@@ -1259,7 +1830,7 @@ static void StartExternalProxy(void) {
 // keep retrying the notice too: UIKit may not yet have an eligible presenter.
 static void UpdateRecoveryTimer(void) {
     if (!gRecovery) return;
-    if (SGWGReady()) {
+    if (SGWGHealthy()) {
         if (gRecoveryWake)
             dispatch_source_set_timer(gRecovery, DISPATCH_TIME_FOREVER, DISPATCH_TIME_FOREVER, 0);
         gRecoveryWake = gRepairDeadline = 0;
@@ -1267,7 +1838,7 @@ static void UpdateRecoveryTimer(void) {
     } else {
         if (!gRepairDeadline) gRepairDeadline = dispatch_time(DISPATCH_TIME_NOW, gRecoveryDelay * (int64_t)NSEC_PER_SEC);
         dispatch_time_t wake = gRepairDeadline;
-        if (gAppActive && PendingRecoveryNotice()) {
+        if (gAppActive && !gAwaitingInitialPath && PendingRecoveryNotice()) {
             // Retrying presentation must neither advance the repair scan nor
             // postpone an earlier notice already waiting for its presenter.
             dispatch_time_t notice = dispatch_time(DISPATCH_TIME_NOW, InitialRecoverySeconds * (int64_t)NSEC_PER_SEC);
@@ -1287,7 +1858,7 @@ dispatch_block_t SGWGRecoveryPresentationCompletion(void) {
     if (!outage) return nil;
     return ^{
         os_unfair_lock_lock(&gReadinessLock);
-        BOOL current = outage == gOutage && !SGWGReady();
+        BOOL current = outage == gOutage && !SGWGHealthy();
         if (current) gPresentedOutage = outage;
         os_unfair_lock_unlock(&gReadinessLock);
         if (current) dispatch_async(gQueue, ^{ UpdateRecoveryTimer(); });
@@ -1301,13 +1872,13 @@ static void InstallRecoveryTimer(void) {
         if (!gRecoveryWake) return;
         BOOL repairDue = gRecoveryWake == gRepairDeadline || dispatch_time(DISPATCH_TIME_NOW, 0) >= gRepairDeadline;
         gRecoveryWake = 0;
-        if (!SGWGReady() && repairDue) {
+        if (!SGWGHealthy() && repairDue) {
             gRepairDeadline = 0;
             gRecoveryDelay = MIN(2 * gRecoveryDelay, MaxRecoverySeconds);
             if (!gNativeGuardsReady || gAdmissionPending) SGWGRefreshReadiness();
             RetryPendingStart(NO);
         }
-        if (PendingRecoveryNotice()) SGWGNotifyRecovery();
+        if (!gAwaitingInitialPath && PendingRecoveryNotice()) SGWGNotifyRecovery();
         UpdateRecoveryTimer();
     });
     dispatch_resume(gRecovery);
@@ -1319,23 +1890,44 @@ void SGWGRefreshReadiness(void) {
     BOOL tunnel = [gKind isEqualToString:SGWGKindWireGuard];
     os_unfair_lock_lock(&gReadinessLock);
     uint64_t generation = gReadinessGeneration;
-    BOOL available = gEngineAvailable && (gHandedOff || !tunnel);
+    BOOL pauseRequested = tunnel && gPauseRequested;
+    BOOL handedOff = gHandedOff;
+    int engineEvent = gEngineEvent;
+    BOOL available = tunnel
+        ? (!pauseRequested && handedOff && engineEvent == SGWGEngineAvailable)
+        : gEngineAvailable;
+    BOOL pausedCandidate = pauseRequested && (handedOff
+        ? (engineEvent != SGWGEngineUnavailable && engineEvent != SGWGEngineStopped)
+        : gOfflineStartDeferred);
     os_unfair_lock_unlock(&gReadinessLock);
     // Patching can itself load an image. Validate outside the lock, then commit only that generation.
     BOOL native = SGWGInstallNativePatches();
     BOOL guards = gSessionGuards && native;
-    BOOL pending = NO;
-    BOOL admitted = !gBlockAll && SGWGCheckAdmission(&pending);
+    SGWGAdmissionStatus admission = gBlockAll ? SGWGAdmissionImageUUIDMismatch : SGWGInspectAdmission();
+    BOOL pending = !gBlockAll && admission == SGWGAdmissionPendingImages;
+    BOOL admitted = !gBlockAll && admission == SGWGAdmissionOK;
     BOOL ready = guards && SGWGIsSupportedOS() && admitted && available && !gBlockAll;
+    BOOL healthyPaused = guards && SGWGIsSupportedOS() && admitted && !gBlockAll && pausedCandidate;
+    BOOL healthy = ready || healthyPaused;
     os_unfair_lock_lock(&gReadinessLock);
     BOOL current = generation == gReadinessGeneration;
     if (current) {
         // Completing an outage invalidates even a UIKit completion still in flight.
-        if (ready && !gReady) ++gOutage;
+        BOOL wasHealthy = atomic_load_explicit(&gReady, memory_order_relaxed) ||
+            atomic_load_explicit(&gHealthyPaused, memory_order_relaxed);
+        if (healthy && !wasHealthy) ++gOutage;
+        if (healthy) {
+            atomic_store(&gFailureReason, SGWGFailureNone);
+        } else if (admitted && !gBlockAll && (SGWGFailureReason)atomic_load(&gFailureReason) == SGWGFailureImagesPending) {
+            atomic_store(&gFailureReason, SGWGFailureNone);
+        } else if (!admitted && !pending && !gBlockAll) {
+            atomic_store(&gFailureReason, FailureReasonForAdmission(admission));
+        }
         gAdmissionPending = pending;
         atomic_store(&gNativeGuardsReady, native);
         atomic_store(&gGuardsReady, guards);
         atomic_store(&gEngineReady, available);
+        atomic_store_explicit(&gHealthyPaused, healthyPaused, memory_order_release);
         atomic_store_explicit(&gReady, ready, memory_order_release);
     }
     os_unfair_lock_unlock(&gReadinessLock);
@@ -1345,6 +1937,47 @@ void SGWGRefreshReadiness(void) {
     else dispatch_async(gQueue, ^{ UpdateRecoveryTimer(); });
 }
 
+SGWGFailureReason SGWGCurrentFailureReason(void) {
+    if (!gActive || SGWGHealthy()) return SGWGFailureNone;
+    if (!SGWGIsSupportedOS()) return SGWGFailureUnsupportedOS;
+    SGWGFailureReason recorded = (SGWGFailureReason)atomic_load(&gFailureReason);
+    if (recorded != SGWGFailureNone) return recorded;
+    if (!SGWGGuardsInstalled()) return SGWGFailureGuardsIncomplete;
+    if (!gBlockAll) {
+        SGWGAdmissionStatus admission = SGWGInspectAdmission();
+        if (admission != SGWGAdmissionOK) return FailureReasonForAdmission(admission);
+    }
+    return SGWGFailureNone;
+}
+
+SGWGFailureReason SGWGPreflightFailureReason(NSString *kind, OSStatus *outCredentialStatus) {
+    if (outCredentialStatus) *outCredentialStatus = errSecSuccess;
+    if (!SGWGIsSupportedOS()) return SGWGFailureUnsupportedOS;
+    SGWGAdmissionStatus admission = SGWGInspectAdmission();
+    if (admission != SGWGAdmissionOK) return FailureReasonForAdmission(admission);
+    if ([kind isEqualToString:SGWGKindWireGuard]) {
+        SGWGEngineLoadStatus load = SGWGPreflightEngineLoad();
+        if (load != SGWGEngineLoadOK) return FailureReasonForEngineLoad(load);
+        OSStatus status = errSecSuccess;
+        if (!SGWGCheckProfile(&status)) {
+            if (outCredentialStatus) *outCredentialStatus = status;
+            return FailureReasonForKeychain(status, NO);
+        }
+        return SGWGFailureNone;
+    }
+    NSDictionary *cfg = SGWGSettingExternalProxy();
+    if (!ValidateExternal(kind, cfg[@"host"], cfg[@"port"], cfg[@"username"], NULL))
+        return SGWGFailureProxyConfigInvalid;
+    if ([cfg[@"username"] length]) {
+        OSStatus status = errSecSuccess;
+        if (!ReadProxyPasswordForKind(kind, &status).length) {
+            if (outCredentialStatus) *outCredentialStatus = status;
+            return FailureReasonForKeychain(status, YES);
+        }
+    }
+    return SGWGFailureNone;
+}
+
 static void ImageChanged(const struct mach_header *header, intptr_t slide) {
     // Readiness has never been published during registration. The full
     // validation immediately afterwards covers replay and concurrent changes.
@@ -1352,6 +1985,7 @@ static void ImageChanged(const struct mach_header *header, intptr_t slide) {
     os_unfair_lock_lock(&gReadinessLock);
     gReadinessGeneration++;
     atomic_store_explicit(&gReady, false, memory_order_release);
+    atomic_store_explicit(&gHealthyPaused, false, memory_order_release);
     BOOL enqueue = !gImageRefreshPending;
     gImageRefreshPending = YES;
     os_unfair_lock_unlock(&gReadinessLock);
@@ -1378,9 +2012,15 @@ __attribute__((constructor)) static void SGWGInit(void) {
         BOOL supported = SGWGIsSupportedOS();
         BOOL tunnel = [gKind isEqualToString:SGWGKindWireGuard];
         // A session created while SpotifyShared is still loading keeps its proxy for life.
-        if (supported && tunnel && !ReserveListener()) gBlockAll = YES;
-        BOOL pending = NO;
-        BOOL admitted = supported && SGWGCheckAdmission(&pending);
+        if (supported && tunnel && !ReserveListener()) {
+            gBlockAll = YES;
+            atomic_store(&gFailureReason, SGWGFailureListenerReserveFailed);
+        }
+        SGWGAdmissionStatus admission = supported ? SGWGInspectAdmission() : SGWGAdmissionOK;
+        BOOL pending = supported && admission == SGWGAdmissionPendingImages;
+        BOOL admitted = supported && admission == SGWGAdmissionOK;
+        if (!supported) atomic_store(&gFailureReason, SGWGFailureUnsupportedOS);
+        else if (!admitted && !gBlockAll) atomic_store(&gFailureReason, FailureReasonForAdmission(admission));
         if (!admitted && !pending) RefuseListener();
         gSessionGuards = InstallSessionHooks();
         // Arm existing slots before dyld replays the image list. This pass
@@ -1397,6 +2037,7 @@ __attribute__((constructor)) static void SGWGInit(void) {
             atomic_store(&gState, SGWGStateUnsupported);
             return;
         }
+        if (tunnel && !gBlockAll) ObservePath();
         // A saved opt-in may survive an app update. Do not start a tunnel or
         // touch Spotify's delegates on an uninspected version. The stable Apple
         // entry points still block their covered traffic, not the whole app.
@@ -1449,10 +2090,11 @@ NSString *SGWGDiagnosticsReport(NSDictionary<NSString *, NSString *> *checks) {
     [lines addObject:[NSString stringWithFormat:@"setting.enabled: %@ | active this launch: %@ | supported OS: %@",
         SGWGSettingEnabled() ? @"yes" : @"no", gActive ? @"yes" : @"no", SGWGIsSupportedOS() ? @"yes" : @"no"]];
     [lines addObject:[NSString stringWithFormat:@"state: %@", SGWGStateDescription(SGWGCurrentState())]];
+    [lines addObject:[NSString stringWithFormat:@"failure.reason: %@", FailureReasonLabel(SGWGCurrentFailureReason())]];
     [lines addObject:[NSString stringWithFormat:@"guards: %@; ready: %@; credential-status: %d",
         SGWGGuardsInstalled() ? @"installed" : @"incomplete", SGWGReady() ? @"yes" : @"no", atomic_load(&gCredentialStatus)]];
-    [lines addObject:SGWGIsSupportedVersion() ? @"transport.version: inspected version; IPA UUID preflight required" :
-        @"transport.version: uninspected; covered traffic blocked when enabled on a supported OS"];
+    [lines addObject:SGWGIsSupportedVersion() ? @"transport.version: checked by the IPA build; image UUIDs must match" :
+        @"transport.version: not checked by the IPA build; covered traffic blocked when enabled on a supported OS"];
     // The external proxy host is intentionally not included.
     NSString *mode = gActive ? gKind : SGWGSettingKind();
     [lines addObject:[NSString stringWithFormat:@"mode: %@%@", mode,
@@ -1461,9 +2103,14 @@ NSString *SGWGDiagnosticsReport(NSDictionary<NSString *, NSString *> *checks) {
 
     NSDictionary *st = SGWGEngineStatus();
     if ([st[@"running"] boolValue]) {
-        long long age = [st[@"handshakeAgeSec"] longLongValue];
-        [lines addObject:[NSString stringWithFormat:@"wireguard.handshake: %@ | wg rx %@ B tx %@ B | uptime %@ s",
-            age < 0 ? @"none yet" : [NSString stringWithFormat:@"%lld s ago", age], N(st[@"wgRxBytes"]), N(st[@"wgTxBytes"]), N(st[@"uptimeSec"])]];
+        if ([st[@"paused"] boolValue] || SGWGCurrentState() == SGWGStatePaused) {
+            [lines addObject:[NSString stringWithFormat:@"wireguard.handshake: paused (offline) | wg rx %@ B tx %@ B | uptime %@ s",
+                N(st[@"wgRxBytes"]), N(st[@"wgTxBytes"]), N(st[@"uptimeSec"])]];
+        } else {
+            long long age = [st[@"handshakeAgeSec"] longLongValue];
+            [lines addObject:[NSString stringWithFormat:@"wireguard.handshake: %@ | wg rx %@ B tx %@ B | uptime %@ s",
+                age < 0 ? @"none yet" : [NSString stringWithFormat:@"%lld s ago", age], N(st[@"wgRxBytes"]), N(st[@"wgTxBytes"]), N(st[@"uptimeSec"])]];
+        }
         NSDictionary *c = st[@"connections"], *cat = st[@"categories"], *b = st[@"proxyBytes"], *bind = st[@"bind"];
         [lines addObject:[NSString stringWithFormat:@"tunnel.connections: total %@ (hostname %@, ip %@) active %@ failed %@ dnsFailed %@",
             N(c[@"total"]), N(c[@"domainTargets"]), N(c[@"ipTargets"]), N(c[@"active"]), N(c[@"failed"]), N(c[@"dnsFailed"])]];
@@ -1475,6 +2122,8 @@ NSString *SGWGDiagnosticsReport(NSDictionary<NSString *, NSString *> *checks) {
             N(b[@"up"]), N(b[@"down"]), N(bind[@"updates"]), N(bind[@"failures"]), N(bind[@"relistens"]), [st[@"endpointResolvedLocally"] boolValue] ? @"yes" : @"no"]];
     } else if (gActive && ![gKind isEqualToString:SGWGKindWireGuard]) {
         [lines addObject:@"engine: not used (external proxy; host names are resolved by the proxy server)"];
+    } else if (SGWGCurrentState() == SGWGStatePaused) {
+        [lines addObject:@"engine: paused (offline; not started until network returns)"];
     } else {
         [lines addObject:[NSString stringWithFormat:@"engine: not running %@", N(st[@"error"])]];
     }

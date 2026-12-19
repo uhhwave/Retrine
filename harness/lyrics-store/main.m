@@ -152,7 +152,7 @@ static void checkTranslationLanguage(void) {
 
 static SGBulkWrite bulk(NSString *track, SGLyricsResult *sheet, SGLyricsLease *lease) {
     __block NSInteger result = -1;
-    SGLyricsStoreAddAutomatic(track,sheet,lease,^(SGBulkWrite wrote){result=wrote;});
+    SGLyricsStoreSaveAutomatic(track,sheet,lease,NO,^(SGBulkWrite wrote){result=wrote;});
     pump(^BOOL{return result>=0;}); return result;
 }
 static NSURL *heldDirectory;
@@ -245,7 +245,7 @@ static void checkBulkOwnership(void) {
     SGLyricsLease *inFlight=SGLyricsLease.new;
     retireWhileWriting=^{[inFlight invalidate];dispatch_semaphore_signal(retiredDuringWrite);};
     __block BOOL stopped=NO;
-    SGLyricsStoreAddAutomatic(@"waiting",sheet,inFlight,^(SGBulkWrite result){ CHECK(result==SGBulkFailed);stopped=YES; });
+    SGLyricsStoreSaveAutomatic(@"waiting",sheet,inFlight,NO,^(SGBulkWrite result){ CHECK(result==SGBulkFailed);stopped=YES; });
     pump(^BOOL{return stopped;});method_setImplementation(method,createDirectory);heldDirectory=nil;retireWhileWriting=nil;
     CHECK(!load(@"waiting",nil));
     SGLyricsStoreSave(@"a",@[line(@"Player",20)],@"Foreground");
@@ -359,6 +359,11 @@ int main(void) {
         ai.pronunciation = line(@"Generated", 2000); ai.pronunciationMade = YES;
         NSArray *original = @[lead, ai];
         NSDictionary *record = SGLyricsStoreEncode(original, @"Fixture provider");
+        CHECK([record[@"policy"] length]);
+        SGKaraokeLine *imported = [lead copy];
+        imported.fileOwned = YES;
+        CHECK(!SGLyricsStoreEncode(@[imported], nil));
+        puts("Offline policy: stamped sheets, readable legacy and file-owned exclusion passed");
         NSData *data = [NSPropertyListSerialization dataWithPropertyList:record format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
         CHECK(data && !record[@"lines"][0][@"translation"] && !record[@"lines"][0][@"translationMade"]);
         CHECK([record[@"lines"][0][@"backing"][@"translation"] isEqual:@"오"] && !record[@"lines"][1][@"pronunciation"]);

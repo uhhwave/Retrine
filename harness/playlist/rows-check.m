@@ -136,11 +136,35 @@ static CGRect hairlineOf(BOOL rtl) {
     UIView *art = [[UIView alloc] initWithFrame:CGRectMake(rtl ? 402 - 16 - 48 : 16, 8, 48, 48)];
     art.accessibilityIdentifier = @"Encore.ImageView";
     [row addSubview:art];
+    row.traitOverrides.displayScale = 3;
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(16, 6, 370, 22)];
+    title.accessibilityIdentifier = @"Track.Row.Content.Title";
+    title.lineBreakMode = NSLineBreakByClipping;
+    [row addSubview:title];
+    UILabel *subtitle = [[UILabel alloc] initWithFrame:CGRectMake(16, 31, 370, 20)];
+    subtitle.accessibilityIdentifier = @"Track.Row.Content.Subtitle";
+    [row addSubview:subtitle];
+    UIView *menu = [[UIView alloc] initWithFrame:CGRectMake(rtl ? 16 : 342, 10, 44, 44)];
+    menu.accessibilityIdentifier = @"Components.UI.ContextMenuButton";
+    [row addSubview:menu];
+    UIView *badge = [[UIView alloc] initWithFrame:CGRectMake(rtl ? 312 : 76, 34, 14, 14)];
+    badge.accessibilityIdentifier = @"Components.UI.ExplicitIcon";
+    [row addSubview:badge];
+    UIView *signal = [[UIView alloc] initWithFrame:CGRectMake(rtl ? 310 : 76, 9, 16, 16)];
+    signal.accessibilityIdentifier = @"Components.UI.PlayIndicator";
+    [row addSubview:signal];
     HARNESS_CHECK(applyRow(cell));
+    HARNESS_CHECK(CGRectEqualToRect(title.frame, CGRectMake(rtl ? 68 : 96, 6, 238, 22)));
+    HARNESS_CHECK(CGRectEqualToRect(subtitle.frame, CGRectMake(rtl ? 68 : 94, 31, 240, 20)));
+    HARNESS_CHECK(title.lineBreakMode == NSLineBreakByTruncatingTail && [subtitle.textColor isEqual:SGRSecondary()]);
+    badge.hidden = signal.hidden = YES;
+    HARNESS_CHECK(applyRow(cell));
+    HARNESS_CHECK(title.frame.size.width == 258 && subtitle.frame.size.width == 258);
     CALayer *line = nil;
     for (CALayer *layer in row.layer.sublayers) if (CGRectGetHeight(layer.frame) < 1) line = layer;
     if (!line || line.hidden || CGRectGetWidth(line.frame) < 1)
         HARNESS_FAIL(@"%@: the row has no hairline (%@)", rtl ? @"right to left" : @"left to right", line ? NSStringFromCGRect(line.frame) : @"none");
+    HARNESS_CHECK(CGColorEqualToColor(line.backgroundColor, SGRHairline().CGColor));
     return line.frame;
 }
 
@@ -153,6 +177,11 @@ static void expect(NSString *what, CGRect line, CGFloat from, CGFloat to) {
 
 int main(int argc, char *argv[]) {
     @autoreleasepool {
+#ifdef SGR_PLAYLIST_DETAIL
+        extern void checkPlaylistDetails(void);
+        checkPlaylistDetails();
+        [NSNotificationCenter.defaultCenter postNotificationName:SGWillRestartNotification object:nil];
+#endif
         expect(@"left to right", hairlineOf(NO), 76, 386);
         expect(@"right to left", hairlineOf(YES), 16, 326);
         NSLog(@"[harness] PASS rows");

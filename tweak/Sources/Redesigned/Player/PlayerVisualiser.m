@@ -167,7 +167,7 @@ static const float kBehindLyricsRate = 30, kStillRate = 15;
 static NSUInteger sg_readers;
 
 // The reader on while any eligible view follows a playing stream, including silence awaiting new sound.
-static void needReader(BOOL need) {
+void SGRNeedSpectrumReader(BOOL need) {
     if (need) {
         if (sg_readers++ == 0) {
             SGRSpectrumPrepare();
@@ -346,12 +346,14 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
     [center addObserver:self selector:@selector(resignActive) name:UIApplicationWillResignActiveNotification object:nil];
     [center addObserver:self selector:@selector(tellCover) name:UIApplicationDidEnterBackgroundNotification object:nil];
     [center addObserver:self selector:@selector(becomeActive) name:UIApplicationDidBecomeActiveNotification object:nil];
+    SGRObserveSceneChanges(self, @selector(updateMotion));
     [center addObserver:self selector:@selector(updateMotion) name:SGRPlayerVisibilityDidChangeNotification object:nil];
+    [center addObserver:self selector:@selector(updateMotion) name:SGPlayerTransitionNotification object:nil];
+    [center addObserver:self selector:@selector(updateMotion) name:SGPlayerTransitionEndedNotification object:nil];
     [center addObserver:self selector:@selector(artworkChanged) name:SGRNowPlayingArtworkDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(styleChanged) name:SGRVisualiserStyleDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(nebulaParamsChanged) name:SGRVisualiserParamsDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(lyricsKept:) name:SGKaraokeLinesKeptNotification object:nil];
-    SGRObservePlayerTransition(self, ^(id owner) { [owner updateMotion]; });
     SGAddPlayerStateObserver(self);
     [self styleChanged];
     [self artworkChanged];
@@ -363,7 +365,7 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [_link invalidate];
     [_wakeTimer invalidate];
-    if (_reading) needReader(NO);
+    if (_reading) SGRNeedSpectrumReader(NO);
 }
 
 - (void)stopRendering {
@@ -837,7 +839,8 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
 
 // The power state is reported off the main thread.
 - (void)updateMotionSoon {
-    dispatch_async(dispatch_get_main_queue(), ^{ [self updateMotion]; });
+    __weak SGRVisualiserView *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf updateMotion]; });
 }
 
 - (void)resignActive {
@@ -862,9 +865,12 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
 
 - (BOOL)presentationEligible {
     if (_stopped || _inactive || !self.window || UIApplication.sharedApplication.applicationState != UIApplicationStateActive ||
-        SGRPlayerLandscapeCovers(self.window)) return NO;
-    for (UIView *view = self; view; view = view.superview)
+        SGRSceneBackgrounded(self.window) || SGRPlayerLandscapeCovers(self.window)) return NO;
+    UIView *field = SGRPlayerField();
+    for (UIView *view = self; view; view = view.superview) {
+        if (view == field) return SGRPlayerIsVisible();
         if (view.hidden || view.alpha <= 0.01) return NO;
+    }
     return YES;
 }
 
@@ -883,11 +889,10 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
     _presented = presented;
     if (revealed && readsLyrics(_style)) [self readLine];
     BOOL may = presented && [self powerAllowsRendering];
-    NSTimeInterval wait = SGPlayerTransitionEnds() - CACurrentMediaTime();
-    if (may && (wait > 0 || SGRPlayerIsTransitioning())) {
+    NSTimeInterval wait = SGPlayerRenderHoldEnds() - CACurrentMediaTime();
+    if (may && wait > 0) {
         may = NO;
-        // Without an expected end, the transition's ended notification brings it back.
-        if (wait > 0) [self performSelector:@selector(updateMotion) withObject:nil afterDelay:wait + kTransitionSlack inModes:@[NSRunLoopCommonModes]];
+        [self performSelector:@selector(updateMotion) withObject:nil afterDelay:wait + kTransitionSlack inModes:@[NSRunLoopCommonModes]];
     }
     SPTPlayerState *state = SGPlayerState();
     BOOL playing = state && !state.isPaused;
@@ -939,7 +944,7 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
         _idle = NO;
         _last = 0;
     }
-    needReader(reading);
+    SGRNeedSpectrumReader(reading);
 }
 
 - (void)setMoving:(BOOL)moving {
@@ -981,7 +986,7 @@ static float ease(float value, float target, double dt, double up, double down) 
 
 - (void)tick:(CADisplayLink *)link {
     // Notifications normally stop us first; this also covers a power/thermal change queued behind this tick.
-    if (![self presentationEligible] || ![self powerAllowsRendering] || SGRPlayerIsTransitioning() || SGPlayerTransitionEnds() > CACurrentMediaTime()) {
+    if (![self presentationEligible] || ![self powerAllowsRendering] || SGPlayerRenderHoldEnds()) {
         [self updateMotion];
         return;
     }

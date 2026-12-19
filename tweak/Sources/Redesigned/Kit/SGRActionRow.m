@@ -12,12 +12,14 @@
 #import "SGRAccent.h"
 #import "SGRDownload.h"
 #import "SGRHeaderInfo.h"
+#import "SGRHeaderLayout.h"
 #import "Redesigned/Player/Player.h"
 #import "Shared/AlbumQueue/AlbumQueue.h"
 
 // The capsule: the glyph is Spotify's own 48pt canvas with the triangle small in the middle of it, so the
 // lead is short and the gap to the word comes out of the canvas itself.
 static const CGFloat kGlyphSide = 44, kCapsuleLead = 4, kCapsuleTrail = 20;
+static const CGFloat kRoundSymbolShare = 0.42, kPlaySymbolPoints = 18;
 // The mirrored glyph, the size Spotify draws one inside a 48pt round button.
 static const CGFloat kMirrorGlyph = 24;
 
@@ -26,22 +28,21 @@ static char kCapsuleGlassKey, kMirrorGlassKey;
 // The glyph Spotify's button draws: an image view of the button's own size that nothing hidden is in the
 // way of. `side` is the size to match, 0 for any image view that is showing.
 static UIImageView *glyphIn(UIView *button, CGFloat side, UIImageView *excluding) {
-    __block UIImageView *glyph = nil;
-    SGForEachView(button, ^(UIView *v) {
-        if (glyph || v == excluding || ![v isKindOfClass:UIImageView.class] || !((UIImageView *)v).image) return;
-        if (side > 0 && (fabs(v.bounds.size.width - side) > 2 || fabs(v.bounds.size.height - side) > 2)) return;
+    return (UIImageView *)SGFirstView(button, ^BOOL(UIView *v) {
+        if (v == excluding || ![v isKindOfClass:UIImageView.class] || !((UIImageView *)v).image) return NO;
+        if (side > 0 && (fabs(v.bounds.size.width - side) > 2 || fabs(v.bounds.size.height - side) > 2)) return NO;
         for (UIView *up = v; up && up != button; up = up.superview) {
-            if (up.hidden || up.alpha <= 0.01) return;
+            if (up.hidden || up.alpha <= 0.01) return NO;
         }
-        glyph = (UIImageView *)v;
+        return YES;
     });
-    return glyph;
 }
 
 static NSString *wordIn(UIView *button) {
     __block NSString *word = nil;
-    SGForEachView(button, ^(UIView *v) {
-        if (!word && v.accessibilityLabel.length) word = v.accessibilityLabel;
+    SGFirstView(button, ^BOOL(UIView *v) {
+        if (v.accessibilityLabel.length) word = v.accessibilityLabel;
+        return word != nil;
     });
     return word;
 }
@@ -87,7 +88,16 @@ BOOL SGRPlayButtonPlaying(UIView *button, BOOL *playing) {
         if (ivar) offset = ivar_getOffset(ivar);
         SGLog(@"redesign kit: PlayButtonView isPlaying %@", ivar ? [NSString stringWithFormat:@"at %td", offset] : @"missing");
     });
-    if (offset < 0 || ![button isKindOfClass:playButton]) return NO;
+    if (offset < 0 || ![button isKindOfClass:playButton]) {
+        NSString *label = button.accessibilityLabel;
+        if (!label) return NO;
+        NSDictionary *words = SGRSpotifyControlWords();
+        BOOL showsPause = [words[@"AccessibilityPause"] containsObject:label];
+        if (!showsPause && ![words[@"AccessibilityPlay"] containsObject:label] &&
+            ![words[@"AccessibilityShufflePlay"] containsObject:label]) return NO;
+        if (playing) *playing = showsPause;
+        return YES;
+    }
     if (playing) *playing = *((const uint8_t *)(__bridge const void *)button + offset) != 0;
     return YES;
 }
@@ -132,6 +142,8 @@ static void takeEnabled(UIControl *mirror, UIView *source, NSArray<UIView *> *dr
     UILabel *_title;
     __weak UIImageView *_watchedGlyph;
     UIImage *_takenGlyph;
+    BOOL _usesSymbol, _showsPause;
+    CGFloat _symbolPoints;
     // The cut-out's mask (cutOut), and what it was last drawn from: a pass that changes none of these draws nothing.
     CALayer *_cutMask;
     CGSize _cutSize;
@@ -200,15 +212,23 @@ static void takeEnabled(UIControl *mirror, UIView *source, NSArray<UIView *> *dr
     } else {
         SGRGlassCapsuleInside(self, &kCapsuleGlassKey, bounds.size, YES);
     }
-    // Given more room than the word asks for, the glyph and the word stay together in the middle; round, the glyph
-    // is alone there.
-    CGFloat lead = self.round ? round((bounds.size.width - kGlyphSide) / 2)
+    CGFloat glyph = kGlyphSide;
+    if (_usesSymbol) {
+        // Draw at native size so the mask and UIImageView use the same symbol rasterization.
+        CGFloat points = self.round ? round(bounds.size.height * kRoundSymbolShare) : kPlaySymbolPoints;
+        if (_symbolPoints != points) {
+            _symbolPoints = points;
+            UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:points weight:UIImageSymbolWeightBold];
+            _glyph.image = [UIImage systemImageNamed:_showsPause ? @"pause.fill" : @"play.fill" withConfiguration:config];
+        }
+    }
+    CGFloat lead = self.round ? round((bounds.size.width - glyph) / 2)
                               : kCapsuleLead + MAX(0, round((bounds.size.width - [self sgr_wordWidth]) / 2));
-    _glyph.frame = CGRectMake(lead, round((bounds.size.height - kGlyphSide) / 2), kGlyphSide, kGlyphSide);
+    _glyph.frame = CGRectMake(lead, round((bounds.size.height - glyph) / 2), glyph, glyph);
     // Spotify's glyph comes on a 48pt canvas and is scaled down into the frame; one drawn tight is shown at
     // its own size instead of blown up to fill it.
     CGSize image = _glyph.image.size;
-    UIViewContentMode mode = image.width <= kGlyphSide && image.height <= kGlyphSide ? UIViewContentModeCenter : UIViewContentModeScaleAspectFit;
+    UIViewContentMode mode = image.width <= glyph && image.height <= glyph ? UIViewContentModeCenter : UIViewContentModeScaleAspectFit;
     if (_glyph.contentMode != mode) _glyph.contentMode = mode;
     if (_title.hidden != self.round) _title.hidden = self.round;
     if (!self.round) {
@@ -337,11 +357,21 @@ static void takeEnabled(UIControl *mirror, UIView *source, NSArray<UIView *> *dr
     }
     if (![_glyph.tintColor isEqual:content]) _glyph.tintColor = content;
 
-    if (glyph.image && _takenGlyph != glyph.image) {
+    BOOL playing;
+    if (self.systemGlyph && SGRPlayButtonPlaying(source, &playing)) {
+        if (!_usesSymbol || playing != _showsPause) {
+            _usesSymbol = YES;
+            _showsPause = playing;
+            _takenGlyph = nil;
+            _symbolPoints = 0;
+            [self setNeedsLayout];
+        }
+    } else if (glyph.image && _takenGlyph != glyph.image) {
+        _usesSymbol = NO;
         _takenGlyph = glyph.image;
         _glyph.image = [glyph.image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
         // Play turned pause: the cut follows, its content mode with it.
-        if (self.cutOut) [self setNeedsLayout];
+        if (self.cutOut || self.systemGlyph) [self setNeedsLayout];
         static dispatch_once_t once;
         dispatch_once(&once, ^{
             SGLog(@"redesign kit: play glyph %@ from %@, word \"%@\"", NSStringFromCGSize(glyph.image.size),
@@ -387,12 +417,13 @@ static void takeEnabled(UIControl *mirror, UIView *source, NSArray<UIView *> *dr
 // hides while off) is on. `found` says whether the button has such a dot at all.
 static BOOL indicatorOn(UIView *button, BOOL *found) {
     __block UIView *dot = nil;
-    SGForEachView(button, ^(UIView *v) {
-        if (dot || v == button || [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UILabel.class]) return;
+    SGFirstView(button, ^BOOL(UIView *v) {
+        if (v == button || [v isKindOfClass:UIImageView.class] || [v isKindOfClass:UILabel.class]) return NO;
         CGSize size = v.bounds.size;
-        if (size.width < 2 || size.width > 8 || size.height < 2 || size.height > 8) return;
+        if (size.width < 2 || size.width > 8 || size.height < 2 || size.height > 8) return NO;
         CGColorRef paint = v.layer.backgroundColor;
         if (paint && CGColorGetAlpha(paint) > 0.5) dot = v;
+        return dot != nil;
     });
     if (found) *found = dot != nil;
     for (UIView *up = dot; up && up != button; up = up.superview) {
@@ -416,6 +447,90 @@ static BOOL indicatorOn(UIView *button, BOOL *found) {
 @property (nonatomic, weak) UIView *sgr_pinnedPage;
 @end
 
+@interface SGRPinnedTitle : NSObject
+@property (nonatomic, weak) UIView *page, *layoutHost;
+@end
+@implementation SGRPinnedTitle @end
+
+static char kPinnedTitleKey, kFittedFrameKey;
+
+static SGRPinnedTitle *pinnedTitleOn(id owner) {
+    SGRPinnedTitle *state = objc_getAssociatedObject(owner, &kPinnedTitleKey);
+    if (!state) {
+        state = [SGRPinnedTitle new];
+        objc_setAssociatedObject(owner, &kPinnedTitleKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return state;
+}
+
+static void invalidatePinnedTitle(UIView *page) {
+    SGRPinnedTitle *state = objc_getAssociatedObject(page, &kPinnedTitleKey);
+    [state.layoutHost setNeedsLayout];
+}
+
+// The bar can outlive its page. Keep the handoff on the page and restore a reused label.
+@interface SGRDetailTitle : NSObject
+@property (nonatomic, weak) UIView *local, *navigation;
+@property (nonatomic, weak) SGRHeaderInfo *info;
+@property (nonatomic, weak) UILabel *compact;
+@property (nonatomic) CGFloat progress;
+@end
+
+static char kDetailKey, kOriginalAlphaKey, kControlOwnerKey, kOriginalAccessibilityKey;
+static NSHashTable<SGRDetailTitle *> *sg_detailTitles;
+
+static void revealTitle(UIView *title, CGFloat alpha) {
+    if (!title) return;
+    if (!objc_getAssociatedObject(title, &kOriginalAlphaKey)) {
+        objc_setAssociatedObject(title, &kOriginalAlphaKey, @(title.alpha), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(title, &kOriginalAccessibilityKey, @(title.accessibilityElementsHidden), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    title.accessibilityElementsHidden = alpha == 0;
+    if (title.alpha != alpha) [UIView performWithoutAnimation:^{ title.alpha = alpha; }];
+}
+
+static void releaseTitle(UIView *title) {
+    NSNumber *original = objc_getAssociatedObject(title, &kOriginalAlphaKey);
+    if (!original) return;
+    title.alpha = original.doubleValue;
+    title.accessibilityElementsHidden = [objc_getAssociatedObject(title, &kOriginalAccessibilityKey) boolValue];
+    objc_setAssociatedObject(title, &kOriginalAccessibilityKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(title, &kOriginalAlphaKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+@implementation SGRDetailTitle
+- (void)update {
+    CGFloat alpha = !_compact && SGEnabled(SGRKeyPageTitleWhenScrolled) ? _progress : 0;
+    revealTitle(_navigation, alpha);
+    revealTitle(_local, alpha);
+}
+@end
+
+void SGRRefreshPinnedTitles(void) {
+    for (SGRDetailTitle *state in sg_detailTitles) {
+        if (state.info) [state.info clipUnderTopBar];
+        else [state update];
+    }
+}
+
+static SGRDetailTitle *detailTitle(UIView *page) {
+    SGRDetailTitle *state = objc_getAssociatedObject(page, &kDetailKey);
+    if (!state && page) {
+        state = [SGRDetailTitle new];
+        objc_setAssociatedObject(page, &kDetailKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!sg_detailTitles) sg_detailTitles = [NSHashTable weakObjectsHashTable];
+        [sg_detailTitles addObject:state];
+        invalidatePinnedTitle(page);
+    }
+    return state;
+}
+
+void SGRSetPinnedTitleProgress(UIView *page, CGFloat progress) {
+    SGRDetailTitle *state = detailTitle(page);
+    state.progress = progress;
+    [state update];
+}
+
 static void claimPinnedMore(SGRMirrorButton *button);
 static NSHashTable *sg_mirrorBackgroundedScenes;
 
@@ -432,7 +547,9 @@ static BOOL mirrorSceneBackgrounded(UIView *view) {
 }
 
 @implementation SGRMirrorButton {
+    UIView *_flatCircle;
     UIImageView *_glyph;
+    UIImageView *_sparkle;
     __weak UIImageView *_watchedGlyph;
     // Spotify's own image, as it was taken: what the copy is compared against, since a copy re-rendered as
     // a template is no longer the same object.
@@ -448,6 +565,8 @@ static BOOL mirrorSceneBackgrounded(UIView *view) {
     NSHashTable *_downloadScrolls;
     // A two-state glyph drawn for Spotify (add-to, readState): 1 on, 0 off, -1 none drawn.
     NSInteger _stateShown;
+    // The page's own action (-showSymbol:label:action:), nil while the button stands in for Spotify's.
+    dispatch_block_t _ownAction;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -472,6 +591,63 @@ static BOOL mirrorSceneBackgrounded(UIView *view) {
     return self;
 }
 
+- (void)sgr_materialChanged:(NSNotification *)note {
+    [self setFlat:self.followsHeaderMaterial && SGFlag(SGRKeyFlatHeaderButtons, NO)];
+}
+
+- (void)setFollowsHeaderMaterial:(BOOL)follow {
+    if (_followsHeaderMaterial == follow) return;
+    _followsHeaderMaterial = follow;
+    if (follow) [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sgr_materialChanged:)
+        name:SGRHeaderButtonsDidChangeNotification object:nil];
+    else [NSNotificationCenter.defaultCenter removeObserver:self name:SGRHeaderButtonsDidChangeNotification object:nil];
+    [self sgr_materialChanged:nil];
+}
+
+- (void)setFlat:(BOOL)flat {
+    if (flat == (_flatCircle != nil)) return;
+    if (flat) {
+        UIView *glass = objc_getAssociatedObject(self, &kMirrorGlassKey);
+        SGGlassDetachTouch(glass);
+        [glass removeFromSuperview];
+        objc_setAssociatedObject(self, &kMirrorGlassKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        _flatCircle = [UIView new];
+        _flatCircle.userInteractionEnabled = NO;
+        [self insertSubview:_flatCircle atIndex:0];
+    } else {
+        [_flatCircle removeFromSuperview];
+        _flatCircle = nil;
+    }
+    [self setNeedsLayout];
+}
+
+- (void)setMuted:(BOOL)muted {
+    if (_muted == muted) return;
+    _muted = muted;
+    [self setNeedsLayout];
+}
+
+- (void)refreshSymbolTint {
+    UIColor *ink = self.readState && _stateShown == 1 ? (self.onGlyphColor ?: SGRAccent())
+                                                     : (self.muted ? SGRSecondary() : SGRPrimary());
+    if (![_glyph.tintColor isEqual:ink]) _glyph.tintColor = ink;
+}
+
+- (void)showSymbol:(NSString *)symbol label:(NSString *)label action:(dispatch_block_t)action {
+    if (!action) {
+        _ownAction = nil;
+        return;
+    }
+    if (!_ownAction) [self feedFrom:nil];
+    _ownAction = [action copy];
+    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithWeight:UIImageSymbolWeightMedium];
+    UIImage *image = [[UIImage systemImageNamed:symbol withConfiguration:config] imageWithAlignmentRectInsets:UIEdgeInsetsZero];
+    if (![_glyph.image isEqual:image]) _glyph.image = image;
+    [self refreshSymbolTint];
+    _glyph.hidden = NO;
+    self.accessibilityLabel = label;
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGRect bounds = self.bounds;
@@ -479,16 +655,25 @@ static BOOL mirrorSceneBackgrounded(UIView *view) {
     if (_downloadPaused) [self sgr_updateDownloadTimer];
     CGFloat reach = self.sgr_glassReach;
     BOOL pending = self.readState && _stateShown < 0;
-    if (pending || reach < 0) {
+    CGFloat side = MIN(bounds.size.width, bounds.size.height);
+    CGFloat shift = self.sgr_glassReachesLeft ? -reach / 2 : reach / 2;
+    CGPoint middle = CGPointMake(CGRectGetMidX(bounds) + shift, CGRectGetMidY(bounds));
+    if (_flatCircle) {
+        _flatCircle.hidden = pending || reach < 0;
+        if (pending) return;
+        UIColor *fill = SGRFlatControlFill();
+        if (![_flatCircle.backgroundColor isEqual:fill]) _flatCircle.backgroundColor = fill;
+        _flatCircle.bounds = CGRectMake(0, 0, side + MAX(0, reach), side);
+        _flatCircle.layer.cornerRadius = side / 2;
+        _flatCircle.center = middle;
+    } else if (pending || reach < 0) {
         UIView *glass = objc_getAssociatedObject(self, &kMirrorGlassKey);
         SGGlassDetachTouch(glass);
         glass.hidden = YES;
         if (pending) return;
     } else {
-        CGFloat side = SGRGlassCircleSize;
-        UIView *glass = SGRGlassCapsuleInside(self, &kMirrorGlassKey, CGSizeMake(side + reach, side), NO);
-        CGFloat shift = self.sgr_glassReachesLeft ? -reach / 2 : reach / 2;
-        CGPoint middle = CGPointMake(CGRectGetMidX(bounds) + shift, CGRectGetMidY(bounds));
+        UIView *glass = self.muted ? SGRGlassMutedInside(self, &kMirrorGlassKey, CGSizeMake(side, side))
+                                    : SGRGlassCapsuleInside(self, &kMirrorGlassKey, CGSizeMake(side + reach, side), NO);
         if (!CGPointEqualToPoint(glass.center, middle)) glass.center = middle;
     }
     // By bounds and center, not frame: a press scales the glyph itself while the button is paired.
@@ -514,6 +699,14 @@ static BOOL mirrorSceneBackgrounded(UIView *view) {
     if (_sgr_glassReachesLeft == left) return;
     _sgr_glassReachesLeft = left;
     [self setNeedsLayout];
+}
+
+- (void)willMoveToSuperview:(UIView *)parent {
+    [super willMoveToSuperview:parent];
+    if (self.superview != parent) {
+        invalidatePinnedTitle(self.superview);
+        invalidatePinnedTitle(parent);
+    }
 }
 
 - (void)didMoveToWindow {
@@ -587,32 +780,6 @@ static BOOL mirrorSceneBackgrounded(UIView *view) {
     return YES;
 }
 
-// The add-to button's saved state, as downloaded is drawn (SGRDownload.m): a fixed 22pt disc in the accent color with a
-// dark check, in the middle of the glyph's canvas. Drawn into a bitmap, which the glyph's tint leaves alone; drawn again
-// only when the accent resolves to another color (the accent is a live token, one color object for every color it takes).
-static const CGFloat kSavedDisc = 22, kSavedCheck = 11;
-static UIImage *savedDisc(void) {
-    static UIImage *disc;
-    static CGFloat drawnIn[4];
-    UIColor *accent = [SGRAccent() resolvedColorWithTraitCollection:UITraitCollection.currentTraitCollection];
-    CGFloat rgba[4];
-    [accent getRed:&rgba[0] green:&rgba[1] blue:&rgba[2] alpha:&rgba[3]];
-    if (disc && !memcmp(rgba, drawnIn, sizeof rgba)) return disc;
-    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:kSavedCheck weight:UIImageSymbolWeightBold];
-    UIImage *check = [[UIImage systemImageNamed:@"checkmark" withConfiguration:config] imageWithTintColor:UIColor.blackColor
-                                                                                             renderingMode:UIImageRenderingModeAlwaysOriginal];
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(kMirrorGlyph, kMirrorGlyph)];
-    disc = [[renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
-        CGFloat inset = (kMirrorGlyph - kSavedDisc) / 2;
-        [accent setFill];
-        [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(inset, inset, kSavedDisc, kSavedDisc)] fill];
-        CGSize size = check.size;
-        [check drawAtPoint:CGPointMake((kMirrorGlyph - size.width) / 2, (kMirrorGlyph - size.height) / 2)];
-    }] imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
-    memcpy(drawnIn, rgba, sizeof rgba);
-    return disc;
-}
-
 // The source may replace its artwork without changing state.
 - (void)sgr_showOn:(BOOL)on image:(UIImage *)image tint:(UIColor *)tint source:(UIView *)source {
     if (_stateShown == on && ![_glyph.image isEqual:image]) _glyph.image = image;
@@ -622,23 +789,37 @@ static UIImage *savedDisc(void) {
         _stateShown = on;
         _takenGlyph = nil;
         _glyph.hidden = NO;
-        if (animated && image.isSymbolImage && _glyph.image.isSymbolImage) {
-            if (@available(iOS 17.0, *)) [_glyph setSymbolImage:image withContentTransition:[NSSymbolReplaceContentTransition replaceDownUpTransition]];
-            else _glyph.image = image;
-        } else if (animated) {
-            [UIView transitionWithView:_glyph duration:SGRCrossfade options:UIViewAnimationOptionTransitionCrossDissolve
-                            animations:^{ self->_glyph.image = image; } completion:nil];
-        } else {
+        if (!animated) {
             _glyph.image = image;
+        } else {
+            BOOL replaced = NO;
+            if (@available(iOS 17.0, *)) {
+                if (image.isSymbolImage && _glyph.image.isSymbolImage) {
+                    [_glyph setSymbolImage:image withContentTransition:[NSSymbolReplaceContentTransition replaceDownUpTransition]];
+                    replaced = YES;
+                }
+            }
+            if (!replaced) [UIView transitionWithView:_glyph duration:SGRCrossfade options:UIViewAnimationOptionTransitionCrossDissolve
+                                            animations:^{ self->_glyph.image = image; } completion:nil];
         }
         if (first) [self setNeedsLayout];
     }
-    UIColor *color = tint ?: (on ? SGRAccent() : SGRPrimary());
-    if (![_glyph.tintColor isEqual:color]) _glyph.tintColor = color;
-    NSString *word = source.accessibilityLabel ?: wordIn(source);
-    if (word && ![self.accessibilityLabel isEqualToString:word]) self.accessibilityLabel = word;
+    if (self.readState) [self refreshSymbolTint];
+    else {
+        UIColor *color = tint ?: (on ? SGRAccent() : SGRPrimary());
+        if (![_glyph.tintColor isEqual:color]) _glyph.tintColor = color;
+        NSString *word = source.accessibilityLabel ?: wordIn(source);
+        if (word && ![self.accessibilityLabel isEqualToString:word]) self.accessibilityLabel = word;
+    }
     // Nothing is laid out when it changes from elsewhere (the ⋯ sheet), so it is read again as download is.
     [self sgr_followDownload:2];
+}
+
+// Spotify can update Follow's localized title after the collection callback, without another layout.
+- (NSString *)accessibilityLabel {
+    if (!self.readState) return [super accessibilityLabel];
+    UIView *source = self.source;
+    return source.accessibilityLabel ?: wordIn(source);
 }
 
 // Shows whether Spotify's add-to button has its album or playlist saved; YES when `source` is one.
@@ -648,7 +829,9 @@ static UIImage *savedDisc(void) {
         _stateShown = -1;
         return NO;
     }
-    [self sgr_showOn:added image:added ? savedDisc() : [UIImage systemImageNamed:@"plus"] tint:nil source:source];
+    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithWeight:UIImageSymbolWeightSemibold];
+    [self sgr_showOn:added image:[UIImage systemImageNamed:added ? @"checkmark" : @"plus" withConfiguration:config]
+                tint:nil source:source];
     return YES;
 }
 
@@ -749,10 +932,10 @@ static UIImage *savedDisc(void) {
     _downloadTimer.tolerance = interval * 0.2;
 }
 
-// The glyph is taken as Spotify drew it, color and all: the shuffle button turns its own glyph the accent
-// color while shuffle is on, and a copy rendered as a template would lose that.
 - (void)feedFrom:(UIView *)source {
     if (_source != source || !source) {
+        _sparkle.hidden = YES;
+        _watchedGlyph = nil;
         _stateShown = -1;
         self.accessibilityValue = nil;
         self.accessibilityTraits &= ~UIAccessibilityTraitSelected;
@@ -786,6 +969,8 @@ static UIImage *savedDisc(void) {
                                              tint:nil source:source];
         else [self sgr_followDownload:2];
         BOOL known = _stateShown >= 0;
+        if (_stateShown == 1) self.accessibilityTraits |= UIAccessibilityTraitSelected;
+        else self.accessibilityTraits &= ~UIAccessibilityTraitSelected;
         if (_glyph.hidden == known) _glyph.hidden = !known;
         if (self.userInteractionEnabled != known) {
             self.userInteractionEnabled = known;
@@ -804,15 +989,39 @@ static UIImage *savedDisc(void) {
     // and found without keeps Spotify's colors, which are then all that tells on from off.
     BOOL hasDot = NO;
     BOOL on = self.onGlyphColor && indicatorOn(source, &hasDot);
+    BOOL shuffle = self.onGlyphColor && [source.accessibilityIdentifier isEqual:@"Components.UI.ShuffleButton"];
+    BOOL useLiveShuffle = NO;
+    if (shuffle) {
+        NSString *value = source.accessibilityValue;
+        NSDictionary *words = SGRSpotifyControlWords();
+        BOOL smart = value && [words[@"ShuffleButtonOnSmartShuffle"] containsObject:value];
+        // Encore's dot distinguishes off from on, but is identical in both on states.
+        if (smart || (value && [words[@"ShuffleButtonOn"] containsObject:value])) {
+            hasDot = on = YES;
+        } else if (value && [words[@"ShuffleButtonOff"] containsObject:value]) {
+            hasDot = YES;
+            on = NO;
+        }
+        if (smart && !_sparkle) {
+            _sparkle = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"sparkle"]];
+            _sparkle.contentMode = UIViewContentModeScaleAspectFit;
+            _sparkle.frame = CGRectMake(-3, -5, 11, 11);
+            [_glyph addSubview:_sparkle];
+        }
+        _sparkle.hidden = !smart;
+        self.accessibilityValue = value;
+        // The picker and player can change the artwork without changing the dot. Keep the native mark
+        // when the current localization doesn't identify Smart Shuffle.
+        useLiveShuffle = on && !smart && glyph.image;
+    }
     UIColor *ownColor = !self.onGlyphColor ? self.glyphColor
                       : hasDot ? (on ? self.onGlyphColor : self.glyphColor ?: SGRPrimary()) : nil;
-    if (glyph.image && (_takenGlyph != glyph.image || (ownColor != nil) != (_glyph.image.renderingMode == UIImageRenderingModeAlwaysTemplate))) {
+    if (!useLiveShuffle && (hasDot || !glyph) && self.fallbackGlyph) {
+        _takenGlyph = nil;
+        if (_glyph.image != self.fallbackGlyph) _glyph.image = self.fallbackGlyph;
+    } else if (glyph.image && (_takenGlyph != glyph.image || (ownColor != nil) != (_glyph.image.renderingMode == UIImageRenderingModeAlwaysTemplate))) {
         _takenGlyph = glyph.image;
         _glyph.image = ownColor ? [glyph.image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] : glyph.image;
-    }
-    if (!glyph && self.fallbackGlyph && _glyph.image != self.fallbackGlyph) {
-        _takenGlyph = nil;
-        _glyph.image = self.fallbackGlyph;
     }
     UIColor *tint = ownColor ?: (glyph ? glyph.tintColor : SGRPrimary());
     if (tint && ![_glyph.tintColor isEqual:tint]) {
@@ -832,7 +1041,12 @@ static UIImage *savedDisc(void) {
         __weak SGRMirrorButton *weakSelf = self;
         __weak UIView *weakSource = source;
         SGRObserveImage(glyph, ^(UIImageView *view) {
-            if (weakSource && weakSelf.source == weakSource) [weakSelf feedFrom:weakSource];
+            if (!weakSource || weakSelf.source != weakSource) return;
+            [weakSelf feedFrom:weakSource];
+            // Encore can write the dot and accessibility value after setImage: in the same update.
+            if (shuffle) dispatch_async(dispatch_get_main_queue(), ^{
+                if (weakSource && weakSelf.source == weakSource) [weakSelf feedFrom:weakSource];
+            });
         });
     }
 }
@@ -859,12 +1073,24 @@ static UIImage *savedDisc(void) {
     [self sgr_pressed:NO];
 }
 
+- (BOOL)accessibilityActivate {
+    if (!_ownAction) return [super accessibilityActivate];
+    if (!self.enabled || self.hidden) return NO;
+    _ownAction();
+    return YES;
+}
+
 - (void)sgr_tap {
+    if (_ownAction) {
+        _ownAction();
+        return;
+    }
     [self feedFrom:self.source];
     if (!SGRSourceEnabled(self.source)) return;
     if ([self.source.accessibilityIdentifier hasPrefix:SGAlbumQueueButtonPrefix]) SGAlbumQueueMarkSource(self.source);
     if (self.sgr_pinnedPage) claimPinnedMore(self);
     SGRActivate(self.source);
+    if ([self.source.accessibilityIdentifier isEqual:@"Components.UI.ShuffleButton"]) [self feedFrom:self.source];
     // The word is watched where Spotify writes it, but a button that rebuilds its content on the state it
     // just took writes the new word into a label the watch has never seen. So a tap, and only a tap, asks
     // the button again a moment later, which also moves the watch onto whatever label it ended up with. The
@@ -927,10 +1153,7 @@ static void keepOnTop(UIView *page, UIView *button) {
 // its pages in a card inset from the window (40) with the bar 10 down inside it, and ⋯ sat 18pt above the back
 // button (issue #41). Without a bar shown, the window's safe area. Never the page's own safe area: a page under a
 // navigation bar counts the bar into its inset, so the playlist's read 116 where the window's reads 62 and the
-// button sat a bar's height below the back button. The inset from the side is taken from
-// the page's own bounds and not converted from the window: the swipe back slides the page across the
-// window, and a frame converted from the window's x would hold the button still while the page left under
-// it, over the screen below, until the page was gone and took it along.
+// button sat a bar's height below the back button. Horizontal insets are page-relative (SGRHeaderBounds).
 // `along` moves the button that much further in from the trailing edge, for a second button beside ⋯.
 //
 // Right to left (Arabic, Hebrew) the page mirrors, the back button to the right with it, so ⋯ takes the left corner,
@@ -946,22 +1169,224 @@ static UINavigationBar *shownBarOver(UIView *page) {
         if (![r isKindOfClass:UIViewController.class]) continue;
         UINavigationController *navigation = ((UIViewController *)r).navigationController;
         UINavigationBar *bar = navigation.navigationBar;
-        return !navigation.navigationBarHidden && page.window && bar.window == page.window ? bar : nil;
+        if (navigation.navigationBarHidden || !page.window || bar.window != page.window) return nil;
+        UIViewController *owner = navigation.topViewController;
+        if (!SGBelowiOS26() && [page isDescendantOfView:owner.viewIfLoaded]) {
+            // The bar is shared across pushes. Bind to its current controller, not to the last page laid out.
+            SGRPinnedTitle *state = pinnedTitleOn(owner);
+            if (state.page != page) {
+                state.page = page;
+                objc_setAssociatedObject(page, &kPinnedTitleKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                [state.layoutHost setNeedsLayout];
+            }
+        }
+        return bar;
     }
     return nil;
 }
 
-static void placeInCorner(UIView *page, UIView *button, CGFloat along) {
+static CGFloat pinnedTop(UIView *page, UINavigationBar *bar) {
+    if (bar) return [page convertPoint:CGPointZero fromView:bar].y;
     UIWindow *window = page.window;
-    UIView *space = window ?: page;
+    if (!window) return page.safeAreaInsets.top;
+    return MAX(0, [page convertPoint:CGPointMake(0, window.safeAreaInsets.top) fromView:nil].y);
+}
+
+static void fitPinnedTitle(UIView *page, UIView *title, UILabel *text) {
+    UIView *bar = title.superview;
+    SGRDetailTitle *detail = objc_getAssociatedObject(page, &kDetailKey);
+    BOOL owned = title == detail.compact;
+    UINavigationBar *navigationBar = owned ? shownBarOver(page) : nil;
+    // A button arriving or leaving can be the only change. Don't measure from our own shortened frame.
+    NSArray<NSValue *> *saved = objc_getAssociatedObject(title, &kFittedFrameKey);
+    CGRect original = saved && CGRectEqualToRect(title.frame, saved.lastObject.CGRectValue)
+        ? saved.firstObject.CGRectValue : title.frame;
+    if (owned) original = CGRectMake(CGRectGetMinX(page.bounds), pinnedTop(page, navigationBar),
+                                     page.bounds.size.width, SGRGlassCircleSize);
+    CGRect frame = original;
+    BOOL rtl = laidOutRightToLeft(page);
+    __block CGFloat start = CGRectGetMinX(frame), end = CGRectGetMaxX(frame);
+    if (page) {
+        CGRect safe = SGRHeaderBounds(page);
+        if (!CGRectEqualToRect(safe, page.bounds)) {
+            CGRect span = [page convertRect:safe toView:bar];
+            start = MAX(start, CGRectGetMinX(span));
+            end = MIN(end, CGRectGetMaxX(span));
+        }
+    }
+    if (owned) {
+        CGFloat back = kCornerSide + SGRGlassCircleSize + SGRGrid;
+        if (rtl) end -= back;
+        else start += back;
+        Class buttonClass = NSClassFromString(@"_UIButtonBarButton");
+        if (navigationBar) SGForEachView(navigationBar, ^(UIView *button) {
+            if (![button isKindOfClass:buttonClass] || CGRectIsEmpty(SGRVisibleRectInWindow(button))) return;
+            CGRect buttonFrame = SGFrameIn(button, page);
+            if (CGRectGetMidX(buttonFrame) < CGRectGetMidX(frame)) start = MAX(start, CGRectGetMaxX(buttonFrame) + SGRGrid);
+            else end = MIN(end, CGRectGetMinX(buttonFrame) - SGRGrid);
+        });
+    }
+    for (UIView *button in page.subviews) {
+        if (button.hidden || ![button isKindOfClass:SGRMirrorButton.class]) continue;
+        CGRect corner = SGFrameIn(button, bar);
+        if (rtl) start = MAX(start, CGRectGetMaxX(corner) + SGRGrid);
+        else end = MIN(end, CGRectGetMinX(corner) - SGRGrid);
+    }
+    if (owned && end <= start) frame.size.width = 0;
+    else if (end > start && (start > CGRectGetMinX(frame) || end < CGRectGetMaxX(frame))) {
+        CGFloat width = end - start;
+        // Keep a short title centered on the bar, not on the gap between unequal buttons.
+        CGFloat centered = 2 * MIN(CGRectGetMidX(frame) - start, end - CGRectGetMidX(frame));
+        if (text.textAlignment == NSTextAlignmentCenter && centered >= [text sizeThatFits:CGSizeMake(CGFLOAT_MAX, frame.size.height)].width) {
+            start = CGRectGetMidX(frame) - centered / 2;
+            width = centered;
+        }
+        frame.origin.x = start;
+        frame.size.width = width;
+        if (text.lineBreakMode != NSLineBreakByTruncatingTail) text.lineBreakMode = NSLineBreakByTruncatingTail;
+    }
+    if (!CGRectEqualToRect(title.frame, frame)) {
+        BOOL fills = title != text && text.frame.origin.x == title.bounds.origin.x && text.frame.size.width == title.bounds.size.width;
+        title.frame = frame;
+        if (fills) {
+            CGRect line = text.frame;
+            line.origin.x = title.bounds.origin.x;
+            line.size.width = title.bounds.size.width;
+            if (!CGRectEqualToRect(line, text.frame)) text.frame = line;
+        }
+    }
+    if (owned) return;
+    if (CGRectEqualToRect(original, title.frame)) {
+        if (saved) objc_setAssociatedObject(title, &kFittedFrameKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else if (!saved || !CGRectEqualToRect(saved.firstObject.CGRectValue, original) ||
+               !CGRectEqualToRect(saved.lastObject.CGRectValue, title.frame)) {
+        objc_setAssociatedObject(title, &kFittedFrameKey, @[[NSValue valueWithCGRect:original], [NSValue valueWithCGRect:title.frame]],
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
+void SGRLayoutPinnedTitle(UIView *page, UIView *title, UILabel *text) {
+    pinnedTitleOn(page).layoutHost = title.superview;
+    fitPinnedTitle(page, title, text);
+    SGRDetailTitle *state = objc_getAssociatedObject(page, &kDetailKey);
+    state.local = title;
+    [state update];
+}
+
+void SGRDetachCompactTitle(UIView *page, SGRHeaderInfo *info) {
+    SGRDetailTitle *state = objc_getAssociatedObject(page, &kDetailKey);
+    if (state.info != info) return;
+    [state.compact removeFromSuperview];
+    state.compact = nil;
+    state.info = nil;
+    info.compactTitle = nil;
+    invalidatePinnedTitle(page);
+}
+
+void SGRLayoutCompactTitle(UIView *page, SGRHeaderInfo *info, NSString *name, UIView *bar) {
+    SGRDetailTitle *state = detailTitle(page);
+    BOOL owns = !SGBelowiOS26() && name.length && !info.showActions && [info isDescendantOfView:page];
+    if (state.compact && (!owns || state.info != info)) SGRDetachCompactTitle(page, state.info);
+    if (owns) {
+        UILabel *label = state.compact;
+        if (!label) {
+            label = [UILabel new];
+            label.textAlignment = NSTextAlignmentCenter;
+            label.lineBreakMode = NSLineBreakByTruncatingTail;
+            label.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+            label.textColor = SGRPrimary();
+            label.userInteractionEnabled = NO;
+            label.accessibilityTraits = UIAccessibilityTraitHeader;
+            label.isAccessibilityElement = NO;
+            label.accessibilityElementsHidden = YES;
+            label.alpha = 0;
+            label.layer.zPosition = 1;
+            // Leave the page backgrounds at the back and the pinned buttons together at the front.
+            UIView *header = info;
+            while (header.superview != page) header = header.superview;
+            [page insertSubview:label belowSubview:header];
+            state.compact = label;
+            state.info = info;
+            info.compactTitle = label;
+            invalidatePinnedTitle(page);
+        }
+        if (![label.text isEqual:name]) label.text = name;
+        fitPinnedTitle(page, label, label);
+    }
+    if (!bar) return;
+    UILabel *text = (id)state.local;
+    if (![text isDescendantOfView:bar] || ![text.text isEqual:name]) {
+        releaseTitle(text);
+        text = name.length ? (id)SGFirstView(bar, ^BOOL(UIView *v) {
+            return [v isKindOfClass:UILabel.class] && [((UILabel *)v).text isEqual:name];
+        }) : nil;
+        state.local = text;
+    }
+    if (text && !owns) fitPinnedTitle(page, text, text);
+    [state update];
+}
+
+BOOL SGRLayoutNavigationTitle(UINavigationController *navigation, UIView *control) {
+    UIViewController *owner = navigation.topViewController;
+    if (!owner || ![control isDescendantOfView:navigation.navigationBar]) return NO;
+    SGRPinnedTitle *state = pinnedTitleOn(owner);
+    state.layoutHost = control;
+    UIView *page = state.page;
+    if (![page isDescendantOfView:owner.viewIfLoaded]) page = nil;
+    // The forwarding wrapper lays its label out after the title control's pass.
+    UILabel *text = (id)SGFirstView(control, ^BOOL(UIView *v) { return [v isKindOfClass:UILabel.class]; });
+    SGRDetailTitle *detail = objc_getAssociatedObject(page, &kDetailKey);
+    UILabel *compact = [detail.info isDescendantOfView:page] ? detail.compact : nil;
+    if (!text || compact) detail = nil;
+    SGRDetailTitle *previous = objc_getAssociatedObject(control, &kControlOwnerKey);
+    if (previous != detail) {
+        if (previous.navigation == control) previous.navigation = nil;
+        releaseTitle(control);
+        objc_setAssociatedObject(control, &kControlOwnerKey, detail, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (compact) {
+        fitPinnedTitle(page, compact, compact);
+        return YES;
+    }
+    if (!text) return NO;
+    detail.navigation = control;
+    [detail update];
+    if (!page && !objc_getAssociatedObject(text, &kFittedFrameKey)) return NO;
+    UIView *wrapper = text.superview;
+    if (wrapper != control) {
+        __weak UILabel *weakText = text;
+        __weak UINavigationController *weakNavigation = navigation;
+        BOOL watched = SGRObserveLayout(wrapper, ^(UIView *view) {
+            UINavigationController *nav = weakNavigation;
+            UILabel *line = weakText;
+            if (line.superview != view || nav.transitionCoordinator) return;
+            UIViewController *top = nav.topViewController;
+            SGRPinnedTitle *current = objc_getAssociatedObject(top, &kPinnedTitleKey);
+            if (current.layoutHost != view.superview) return;
+            UIView *live = current.page;
+            fitPinnedTitle([live isDescendantOfView:top.viewIfLoaded] ? live : nil, line, line);
+        });
+        if (watched) {
+            [wrapper setNeedsLayout];
+            return NO;
+        }
+    }
+    fitPinnedTitle(page, text, text);
+    return NO;
+}
+
+static void placePinned(UIView *page, SGRMirrorButton *button, CGFloat along, BOOL visible) {
+    BOOL changed = button.hidden == visible;
+    if (changed) button.hidden = !visible;
+    if (button.superview != page) return;
     CGFloat side = SGRGlassCircleSize;
-    CGFloat x = laidOutRightToLeft(page) ? kCornerSide + along : page.bounds.size.width - kCornerSide - side - along;
+    CGFloat x = SGRHeaderX(SGRHeaderBounds(page), !laidOutRightToLeft(page), kCornerSide + along, side);
     UINavigationBar *bar = shownBarOver(page);
-    CGFloat y = space.safeAreaInsets.top;
-    if (bar) y = [page convertPoint:CGPointZero fromView:bar].y;
-    else if (window) y = MAX(0, [page convertPoint:CGPointMake(0, y) fromView:nil].y);
+    CGFloat y = pinnedTop(page, bar);
     CGRect frame = CGRectMake(x, y, side, side);
-    if (!CGRectIsEmpty(frame) && !CGRectEqualToRect(button.frame, frame)) button.frame = frame;
+    BOOL moved = !CGRectIsEmpty(frame) && !CGRectEqualToRect(button.frame, frame);
+    if (moved) button.frame = frame;
+    if (moved || changed) invalidatePinnedTitle(page);
 }
 
 SGRMirrorButton *SGRPinnedMore(UIView *page, const void *key, UIView *source) {
@@ -976,11 +1401,9 @@ SGRMirrorButton *SGRPinnedMore(UIView *page, const void *key, UIView *source) {
         button.sgr_pinnedPage = page;
         objc_setAssociatedObject(page, key, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    BOOL inlineHeader = [button.superview isKindOfClass:SGRHeaderInfo.class];
-    if (!inlineHeader) keepOnTop(page, button);
+    if (![button.superview isKindOfClass:SGRHeaderInfo.class]) keepOnTop(page, button);
     if (source) [button feedFrom:source];
-    if (button.hidden != (source == nil)) button.hidden = source == nil;
-    if (!inlineHeader) placeInCorner(page, button, 0);
+    placePinned(page, button, 0, source != nil);
     return button;
 }
 
@@ -1000,21 +1423,10 @@ static void keepUnderMore(UIView *page, UIView *button) {
     if (subviews.count < 2 || subviews[subviews.count - 2] != button) [page insertSubview:button belowSubview:top];
 }
 
-SGRMirrorButton *SGRPinnedDownload(UIView *page, const void *key, UIView *source) {
-    if (!page) return nil;
-    SGRMirrorButton *button = objc_getAssociatedObject(page, key);
-    if (!button) {
-        button = [[SGRMirrorButton alloc] initWithFrame:CGRectZero];
-        button.fallbackGlyph = [UIImage systemImageNamed:@"arrow.down"];
-        button.accessibilityIdentifier = @"Retrine.Album.Download";
-        objc_setAssociatedObject(page, key, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
+static void placeBesideMore(UIView *page, SGRMirrorButton *button, BOOL visible) {
     BOOL inlineHeader = [button.superview isKindOfClass:SGRHeaderInfo.class];
     if (!inlineHeader) keepUnderMore(page, button);
-    if (source) [button feedFrom:source];
-    if (button.hidden != (source == nil)) button.hidden = source == nil;
-    // Right beside ⋯, the two one capsule as the navigation bar groups its buttons: download carries the glass
-    // for both, ⋯ none, and each keeps its own touch, press and glyph. Without download, ⋯ is its circle again.
+    placePinned(page, button, SGRGlassCircleSize, visible);
     SGRMirrorButton *more = nil;
     for (UIView *view in (inlineHeader ? button.superview : page).subviews.reverseObjectEnumerator) {
         if ([view isKindOfClass:SGRMirrorButton.class] && ((SGRMirrorButton *)view).sgr_pinnedPage) {
@@ -1026,6 +1438,31 @@ SGRMirrorButton *SGRPinnedDownload(UIView *page, const void *key, UIView *source
     button.sgr_glassReach = paired ? SGRGlassCircleSize : 0;
     button.sgr_glassReachesLeft = laidOutRightToLeft(page);
     more.sgr_glassReach = paired ? -1 : 0;
-    if (!inlineHeader) placeInCorner(page, button, SGRGlassCircleSize);
+}
+
+SGRMirrorButton *SGRPinnedDownload(UIView *page, const void *key, UIView *source) {
+    if (!page) return nil;
+    SGRMirrorButton *button = objc_getAssociatedObject(page, key);
+    if (!button) {
+        button = [[SGRMirrorButton alloc] initWithFrame:CGRectZero];
+        button.fallbackGlyph = [UIImage systemImageNamed:@"arrow.down"];
+        button.accessibilityIdentifier = @"Retrine.Album.Download";
+        objc_setAssociatedObject(page, key, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (source) [button feedFrom:source];
+    placeBesideMore(page, button, source != nil);
     return button;
+}
+
+void SGRPinnedShare(UIView *page, NSString *label, void (^action)(UIView *anchor)) {
+    static char key;
+    SGRMirrorButton *share = objc_getAssociatedObject(page, &key);
+    if (!share) {
+        if (!action) return;
+        share = [[SGRMirrorButton alloc] initWithFrame:CGRectZero];
+        objc_setAssociatedObject(page, &key, share, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    __weak UIView *anchor = share;
+    [share showSymbol:@"square.and.arrow.up" label:label action:!action ? nil : ^{ action(anchor); }];
+    placeBesideMore(page, share, action != nil);
 }

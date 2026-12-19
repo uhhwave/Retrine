@@ -15,8 +15,9 @@ NSString *SGFakePremiumWarningText(void) {
 static UIViewController *adFlagsPage(void) {
     NSMutableArray<SGModRow *> *upsells = [NSMutableArray array];
     NSString *shuffleKey = @"ios-feature-shuffletoggleupsell.is_enabled_pt2";
-    for (NSUInteger i = 0; i < SGFlagCount; i++) {
-        if (strcmp(SGFlagTable[i].key, shuffleKey.UTF8String) == 0) {
+    SGFlagCatalog catalog = SGGetFlagCatalog();
+    for (NSUInteger i = 0; i < catalog.count; i++) {
+        if (strcmp(catalog.entries[i].key, shuffleKey.UTF8String) == 0) {
             [upsells addObject:SGKillRow(SGL(@"settings.privacy.hide_shuffle_upsell.title", @"Hide the shuffle toggle upsell"), shuffleKey)];
             break;
         }

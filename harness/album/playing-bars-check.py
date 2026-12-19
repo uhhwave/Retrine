@@ -1,8 +1,10 @@
 """Exercise the three native row owners on one disposable device."""
 import argparse
+from contextlib import nullcontext
 import json
 import os
 from pathlib import Path
+import runpy
 import subprocess
 import tempfile
 
@@ -34,29 +36,31 @@ def main():
         for page in ("album", "playlist", "artist"):
             run("sh", f"harness/{page}/build.sh",
                 env=dict(os.environ, HARNESS_BUILD_DIR=str(Path(workspace) / page)))
-        device = supplied
-        if not supplied:
+        if supplied:
+            lease = nullcontext(supplied)
+        else:
             inventory = json.loads(run("xcrun", "simctl", "list", "-j", capture_output=True).stdout)
             runtime, phone = simulator_profile(inventory["runtimes"], inventory["devicetypes"])
-            device = run("xcrun", "simctl", "create", "Playing bars", phone, runtime, capture_output=True).stdout.strip()
-        try:
-            if not supplied:
-                run("xcrun", "simctl", "boot", device)
-                run("xcrun", "simctl", "bootstatus", device, "-b")
+            simulator = runpy.run_path(str(ROOT / "harness/sim-pool.py"))["simulator"]
+            lease = simulator("create", "Playing bars", phone, runtime)
+        with lease as device:
             for page in ("playlist", "artist", "album"):
                 run("xcrun", "simctl", "install", device, Path(workspace) / page / f"{page.title()}Harness.app")
                 if page != "artist":
                     run("python3", "harness/sim-launch.py", "--timeout", "60", device,
                         f"com.vojta.{page}harness", "verify-ink")
+                if page == "playlist":
+                    run("python3", "harness/sim-launch.py", "--timeout", "60", device,
+                        "com.vojta.playlistharness", "liked", "check-clip")
+                    for direction in ((), ("rtl",)):
+                        run("python3", "harness/sim-launch.py", "--timeout", "60", device,
+                            "com.vojta.playlistharness", "verify-detail", "other", *direction,
+                            "-spotifyglass.redesign.playlist.fullCover", "YES")
                 cases = [()] if page != "album" else [
                     ("ordinal-layout",), ("ordinal-layout", "rtl"),
-                    ("ordinal-layout", "-spotifyglass.redesign.album.trackNumbers", "YES"),
+                    ("ordinal-layout", "bars-batch", "-spotifyglass.redesign.album.trackNumbers", "YES"),
                     ("ordinal-layout", "cold-ordinal", "-spotifyglass.redesign.album.trackNumbers", "YES",
                      "-spotifyglass.redesign.album.hide.trackArtists", "NO", "-spotifyglass.redesign.album.playCounts.place", "0"),
-                    ("ordinal-layout", "duplicate-uri", "-spotifyglass.redesign.album.trackNumbers", "YES"),
-                    ("ordinal-layout", "two-digits", "emoji-title", "-spotifyglass.redesign.album.trackNumbers", "YES"),
-                    ("ordinal-layout", "no-index", "-spotifyglass.redesign.album.trackNumbers", "YES"),
-                    ("ordinal-layout", "indented-title", "-spotifyglass.redesign.album.trackNumbers", "YES"),
                     ("ordinal-layout", "two-digits", "rtl", "-spotifyglass.redesign.album.trackNumbers", "YES",
                      "ordinal-count", "-spotifyglass.redesign.album.playCounts.place", "1")]
                 for options in cases:
@@ -68,12 +72,13 @@ def main():
                     result = subprocess.run(["python3", "harness/sim-launch.py", "--timeout", "60", "--terminate-running-process",
                                              device, f"com.vojta.{page}harness", "playing-bars", *options],
                                             cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-                    if result.returncode or f"PASS {page} playing bars" not in result.stdout or "[harness] FAIL" in result.stdout:
+                    expected = [f"PASS {page} playing bars"]
+                    if "bars-batch" in options:
+                        expected = ["PASS album playing bars " + v for v in
+                                    ("normal", "duplicate-uri", "two-digits emoji-title", "indented-title", "no-index")]
+                    if result.returncode or not all(s in result.stdout for s in expected) or "[harness] FAIL" in result.stdout:
                         raise RuntimeError(result.stdout)
                     print(f"PASS {page} playing bars {options}", flush=True)
-        finally:
-            if not supplied:
-                run("xcrun", "simctl", "delete", device)
 
 
 if __name__ == "__main__":

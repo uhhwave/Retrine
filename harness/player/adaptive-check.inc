@@ -124,6 +124,12 @@ static UIButton *lyricsMenuIn(UIView *stage) {
                 HARNESS_CHECK([list numberOfSections] > 0);
                 SGRPlayerToggleLyrics();
                 HARNESS_CHECK(getenv("HARNESS_NO_LYRICS") ? SGRPlayerQueueSideShown() : SGRPlayerLyricsOpen());
+                if (!getenv("HARNESS_NO_LYRICS")) {
+                    queue.onTap();
+                    SGRPlayerToggleLyrics();
+                    HARNESS_AWAIT(stage.subviews.count == 1 && !list.window && stage.subviews.firstObject.alpha == 1);
+                    HARNESS_CHECK(!(queue.accessibilityTraits & UIAccessibilityTraitSelected) && stage.userInteractionEnabled);
+                }
                 // Spotify hides the outgoing cover cell while rebuilding a resized page.
                 // Restoration must not depend on finding that hidden page again.
                 self->_tilt.hidden = YES;

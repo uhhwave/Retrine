@@ -1,5 +1,5 @@
-// Player redesign: the lyrics turn sideways with the phone onto a landscape screen of their own. The cover
-// is on the left with the title, the artist and the controls under it, and the lines are on the right.
+// Player redesign: the lyrics turn sideways with the phone onto a landscape screen of their own. By default
+// the cover is on the left with the title, artist and controls under it, and the lines are on the right.
 // A track without lines keeps the screen: the cover grows to the screen's height with the title and the
 // controls beside it, until a track with lines comes on. With Landscape player on, the player turns too while
 // its lyrics are closed, onto the same screen laid out as for a track without lines.
@@ -17,9 +17,14 @@
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Lyrics/SGRKaraokeView.h"
+#import "Redesigned/Lyrics/LyricsTools.h"
+#if SG_CLOVER
+#import "Redesigned/ShaderPort/SGRShaderPlayer.h"
+#endif
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
 #import "Shared/Player/PlayerEvents.h"
+#import "Shared/CustomVideo/CustomVideo.h"
 #import "Shared/Player/PlayerState.h"
 #import "Player.h"
 #import "PlayerCoverCD.h"
@@ -49,12 +54,22 @@ static __weak UIViewController *sg_player;
 
 #pragma mark - the screen
 
-@interface SGRLandscapeLyricsController : UIViewController <SGPlayerStateObserver>
+typedef NS_ENUM(NSUInteger, LandscapeScrub) {
+    LandscapeScrubIdle, LandscapeScrubDragging, LandscapeScrubInterrupted
+};
+
+@interface SGRLandscapeLyricsController : UIViewController <SGPlayerStateObserver, UIGestureRecognizerDelegate>
 @end
 
 @implementation SGRLandscapeLyricsController {
     SGRArtworkField *_field;
     UIImageView *_cover;
+    UIView *_scrim;
+    UILabel *_clock, *_elapsed, *_remaining;
+    UISlider *_progress;
+    NSTimer *_clockTimer, *_progressTimer;
+    LandscapeScrub _scrub;
+    BOOL _visible, _closing, _cinema, _right, _lyricsFirst, _tapOnly, _awake;
     SGRPlayerCoverCDView *_cd;
     SGMarqueeLabel *_title, *_artist;
     UIStackView *_controls;
@@ -125,6 +140,10 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
     _cover.layer.cornerRadius = SGRRadiusArtwork;
     _cover.layer.cornerCurve = kCACornerCurveContinuous;
     [self.view addSubview:_cover];
+    _scrim = [UIView new];
+    _scrim.backgroundColor = [UIColor colorWithWhite:0 alpha:0.62];
+    _scrim.userInteractionEnabled = NO;
+    [self.view addSubview:_scrim];
     _track = SGURIString(SGPlayerState().track.URI);
     [self syncArtworkAnimated:NO];
 
@@ -149,18 +168,45 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
     _controls.alignment = UIStackViewAlignmentCenter;
     [self.view addSubview:_controls];
 
+    _clock = [UILabel new];
+    _elapsed = [UILabel new];
+    _remaining = [UILabel new];
+    for (UILabel *label in @[_clock, _elapsed, _remaining]) {
+        label.font = [UIFont monospacedDigitSystemFontOfSize:label == _clock ? 21 : 13 weight:UIFontWeightMedium];
+        label.textColor = UIColor.whiteColor;
+        label.adjustsFontSizeToFitWidth = YES;
+        [self.view addSubview:label];
+    }
+    _remaining.textAlignment = NSTextAlignmentRight;
+    _progress = [UISlider new];
+    _progress.minimumTrackTintColor = [UIColor colorWithWhite:1 alpha:0.9];
+    _progress.maximumTrackTintColor = [UIColor colorWithWhite:1 alpha:0.3];
+    _progress.accessibilityLabel = SGL(@"settings.player.landscape.progress", @"Playback progress");
+    [_progress addTarget:self action:@selector(beginDrag) forControlEvents:UIControlEventTouchDown];
+    [_progress addTarget:self action:@selector(progressChanged) forControlEvents:UIControlEventValueChanged];
+    [_progress addTarget:self action:@selector(commitDrag) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside];
+    [_progress addTarget:self action:@selector(cancelDrag) forControlEvents:UIControlEventTouchCancel];
+    [self.view addSubview:_progress];
+
     _stage = [UIView new];
     [self.view addSubview:_stage];
     _lyrics = [[SGRKaraokeView alloc] initWithFrame:CGRectZero];
     _lyrics.sizePlace = SGRLyricsPlaceFullScreen;
+#if SG_CLOVER
+    _lyrics.shaderCanvas = _field;
+#endif
     _lyrics.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [_stage addSubview:_lyrics];
     __weak SGRLandscapeLyricsController *weakSelf = self;
-    _lyrics.browsingBegan = ^{ [weakSelf rest]; };
+    _lyrics.browsingBegan = ^{
+        SGRLandscapeLyricsController *screen = weakSelf;
+        if (screen && !screen->_tapOnly) [screen rest];
+    };
 
     _hide = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(rest)];
+    _hide.delegate = self;
     for (NSString *event in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification, UIApplicationDidBecomeActiveNotification,
-                              UISceneDidEnterBackgroundNotification, UISceneWillEnterForegroundNotification, UISceneDidActivateNotification])
+                              UISceneDidEnterBackgroundNotification, UISceneWillDeactivateNotification, UISceneDidActivateNotification])
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(restActivity:) name:event object:nil];
     [self.view addGestureRecognizer:_hide];
     _shield = [[UIView alloc] initWithFrame:self.view.bounds];
@@ -168,6 +214,7 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
     _shield.accessibilityElementsHidden = YES;
     [_shield addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(wake)]];
     [_shield addGestureRecognizer:[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(wake)]];
+    [self landscapeSettingsChanged];
     [self updateBare:YES];
     SGAddPlayerStateObserver(self);
     [self playerStateDidChange:SGPlayerState()];
@@ -185,6 +232,40 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
 - (void)dealloc {
     [NSNotificationCenter.defaultCenter removeObserver:self];
     [_rest invalidate];
+    [_clockTimer invalidate];
+    [_progressTimer invalidate];
+    SGRLyricsHoldAwake(self, NO);
+}
+
+- (void)landscapeSettingsChanged {
+    _cinema = SGFlag(SGRKeyLandscapeCinema, NO);
+    _right = SGFlag(SGRKeyLandscapeRight, NO);
+    _awake = SGFlag(SGRKeyLandscapeAwake, NO);
+    BOOL tapOnly = SGFlag(SGRKeyLandscapeTapOnly, NO);
+    BOOL first = SGFlag(SGRKeyLandscapeLyricsFirst, NO);
+    _clock.hidden = !SGFlag(SGRKeyLandscapeClock, NO);
+    _progress.hidden = _elapsed.hidden = _remaining.hidden = !SGFlag(SGRKeyLandscapeProgress, NO);
+    _scrim.hidden = !_cinema;
+    _cover.layer.cornerRadius = _cinema ? 0 : SGRRadiusArtwork;
+    if (_tapOnly != tapOnly) {
+        _tapOnly = tapOnly;
+        [self wake];
+    }
+    if (_lyricsFirst != first) {
+        _lyricsFirst = first;
+        [self updateBare:YES];
+    }
+    [self syncActivity];
+    [self.view setNeedsLayout];
+}
+
+- (void)beginClosing {
+    _closing = YES;
+    _visible = NO;
+    [_rest invalidate];
+    _rest = nil;
+    _progress.enabled = NO;
+    [self syncActivity];
 }
 
 - (void)retireLyrics {
@@ -194,35 +275,64 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect safe = UIEdgeInsetsInsetRect(self.view.bounds, self.view.safeAreaInsets);
+    if (safe.size.width <= safe.size.height) return;
+    if (!_progress.hidden) {
+        CGFloat stamp = 74;
+        safe.size.height -= kControlSide;
+        CGFloat y = CGRectGetMaxY(safe);
+        _elapsed.frame = CGRectMake(CGRectGetMinX(safe) + kSide, y, stamp, kControlSide);
+        _remaining.frame = CGRectMake(CGRectGetMaxX(safe) - kSide - stamp, y, stamp, kControlSide);
+        _progress.frame = CGRectMake(CGRectGetMaxX(_elapsed.frame), y, safe.size.width - 2 * (kSide + stamp), kControlSide);
+    }
     CGFloat column = round(safe.size.width * kColumnShare);
     CGFloat left = CGRectGetMinX(safe) + kSide;
     CGFloat titleHeight = ceil(_title.font.lineHeight), artistHeight = ceil(_artist.font.lineHeight);
     CGFloat textHeight = MAX(titleHeight + artistHeight, kControlSide), controlsHeight = kControlSide;
-    CGFloat side = MIN(column - kSide, safe.size.height - 2 * kSide - textHeight - controlsHeight - 2 * kCoverGap);
-    CGFloat top = CGRectGetMidY(safe) - (side + kCoverGap + textHeight + kCoverGap + controlsHeight) / 2;
-    _cover.frame = CGRectMake(left, top, side, side);
-    // The close button at the text's trailing end, its glyph (about 20pt in the 44pt square) at the cover's edge.
-    CGFloat textTop = CGRectGetMaxY(_cover.frame) + kCoverGap;
-    _close.frame = CGRectMake(left + side - kControlSide + 12, textTop + (textHeight - kControlSide) / 2, kControlSide, kControlSide);
-    _title.frame = CGRectMake(left, textTop + (textHeight - titleHeight - artistHeight) / 2, side - kControlSide, titleHeight);
-    _artist.frame = CGRectMake(left, CGRectGetMaxY(_title.frame), side - kControlSide, artistHeight);
-    _controls.frame = CGRectMake(left + side * 0.1, textTop + textHeight + kCoverGap, side * 0.8, controlsHeight);
-    CGFloat linesLeft = left + side + kSide;
-    _stage.frame = CGRectMake(linesLeft, CGRectGetMinY(safe), CGRectGetMaxX(safe) - linesLeft, safe.size.height);
+    CGFloat clockHeight = _clock.hidden ? 0 : kSide;
+    CGFloat stack = textHeight + kCoverGap + controlsHeight;
+    CGFloat info, textTop, controlsWidth, controlsLeft;
+    if (_cinema) {
+        _cover.frame = _scrim.frame = self.view.bounds;
+        info = _bare ? kBareInfoWidth : column - kSide;
+        textTop = CGRectGetMaxY(safe) - kSide - stack;
+        controlsWidth = MIN(kBareControlsWidth, info);
+        controlsLeft = left;
+    } else if (_bare) {
+        CGFloat side = MIN(safe.size.height - 2 * kSide, safe.size.width - 3 * kSide - kBareControlsWidth);
+        info = MIN(kBareInfoWidth, safe.size.width - 3 * kSide - side);
+        CGFloat x = CGRectGetMidX(safe) - (side + kSide + info) / 2;
+        _cover.frame = CGRectMake(_right ? x + info + kSide : x, CGRectGetMidY(safe) - side / 2, side, side);
+        left = _right ? x : x + side + kSide;
+        textTop = CGRectGetMidY(safe) - (stack - clockHeight) / 2;
+        controlsWidth = MIN(kBareControlsWidth, info);
+        controlsLeft = left;
+    } else {
+        CGFloat side = MIN(column - kSide, safe.size.height - 2 * kSide - stack - kCoverGap - clockHeight);
+        info = MAX(side, 3 * kControlSide);
+        if (_right) left = CGRectGetMaxX(safe) - kSide - info;
+        CGFloat top = CGRectGetMidY(safe) - (side + kCoverGap + stack - clockHeight) / 2;
+        _cover.frame = CGRectMake(left + (info - side) / 2, top, side, side);
+        textTop = CGRectGetMaxY(_cover.frame) + kCoverGap;
+        controlsWidth = MAX(info * 0.8, 3 * kControlSide);
+        controlsLeft = left + (info - controlsWidth) / 2;
+    }
+    _clock.frame = CGRectMake(left, (_bare && !_cinema ? textTop : _cinema ? CGRectGetMinY(safe) + 2 * kSide : CGRectGetMinY(_cover.frame)) - clockHeight, info, clockHeight);
+    _close.frame = CGRectMake(left + info - kControlSide + 12, textTop + (textHeight - kControlSide) / 2, kControlSide, kControlSide);
+    _title.frame = CGRectMake(left, textTop + (textHeight - titleHeight - artistHeight) / 2, info - kControlSide, titleHeight);
+    _artist.frame = CGRectMake(left, CGRectGetMaxY(_title.frame), info - kControlSide, artistHeight);
+    _controls.frame = CGRectMake(controlsLeft, textTop + textHeight + kCoverGap, controlsWidth, controlsHeight);
+    CGFloat linesLeft = _right && !_cinema ? CGRectGetMinX(safe) : left + info + kSide;
+    CGFloat linesRight = _right && !_cinema ? left - kSide : CGRectGetMaxX(safe);
+    if (!_bare) _stage.frame = CGRectMake(linesLeft, CGRectGetMinY(safe), linesRight - linesLeft, safe.size.height);
     _lyrics.frame = _stage.bounds;
-    BOOL decorate = _bare && SGFlag(SGRKeyPlayerCoverCD, NO);
+    BOOL decorate = !_cinema && _bare && SGFlag(SGRKeyPlayerCoverCD, NO);
+#if SG_CLOVER
+    SGRShaderLandscape(_field, _cover, _bare);
+#endif
     if (!decorate && _cd) {
         [_cd removeFromSuperview];
         _cd = nil;
     }
-    if (!_bare) return;
-
-    // The cover at the screen's height and the title and controls beside it, the two centered as one. The
-    // lines keep their place above, so they come back from where they will stand.
-    side = safe.size.height - 2 * kSide;
-    CGFloat info = MIN(kBareInfoWidth, safe.size.width - 3 * kSide - side);
-    CGFloat x = CGRectGetMidX(safe) - (side + kSide + info) / 2;
-    _cover.frame = CGRectMake(x, CGRectGetMidY(safe) - side / 2, side, side);
     if (decorate) {
         if (!_cd) {
             _cd = [SGRPlayerCoverCDView new];
@@ -233,17 +343,19 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
         SPTPlayerState *state = SGPlayerState();
         _cd.playbackVisible = state.isPlaying && !state.isPaused;
     }
-    CGFloat infoLeft = x + side + kSide;
-    textTop = CGRectGetMidY(safe) - (textHeight + kCoverGap + controlsHeight) / 2;
-    _close.frame = CGRectMake(infoLeft + info - kControlSide + 12, textTop + (textHeight - kControlSide) / 2, kControlSide, kControlSide);
-    _title.frame = CGRectMake(infoLeft, textTop + (textHeight - titleHeight - artistHeight) / 2, info - kControlSide, titleHeight);
-    _artist.frame = CGRectMake(infoLeft, CGRectGetMaxY(_title.frame), info - kControlSide, artistHeight);
-    _controls.frame = CGRectMake(infoLeft, textTop + textHeight + kCoverGap, MIN(kBareControlsWidth, info), controlsHeight);
 }
 
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
+    _visible = YES;
+    [self syncActivity];
     [self restartRest];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    _visible = NO;
+    [self syncActivity];
 }
 
 // The window comes up clear and fades in as the scene turns, so the screen is never seen laid out upright.
@@ -261,10 +373,11 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
 - (void)syncArtworkAnimated:(BOOL)animated {
     NSString *owner = nil, *identity = nil;
     UIImage *art = SGRNowPlayingArtwork(&owner, &identity);
-    NSString *playing = SGURIString(SGPlayerState().track.URI);
-    if (playing && ![owner isEqualToString:playing]) {
+    SPTPlayerTrack *track = SGPlayerState().track;
+    NSString *playing = SGURIString(track.URI);
+    if (![owner isEqualToString:playing]) {
+        if (art && playing && SGRTrackArtworkSource(track, NULL)) return;
         art = nil;
-        identity = nil;
     }
     _cd.artwork = art;
     if (!art) {
@@ -287,15 +400,11 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
     [self syncArtworkAnimated:YES];
 }
 
-// Lines in: the lines' layout at once. None (the player's own verdict, after its grace): the cover's.
-// Otherwise the layout stays, so a track change does not flash between the two. A track change alone never
-// takes the lines away: the player may not have heard of it yet, and would still count the last one's grace.
-// The player turned with its lyrics closed (Landscape player) has the cover's layout whatever the track has.
+// A state report may precede the lyrics watcher's new grace. Only its verdict can expand the cover.
 - (void)updateBare:(BOOL)mayGoBare {
-    BOOL bare = _bare;
-    if (!SGRPlayerLyricsOpen()) bare = YES;
-    else if (SGRPlayerLyricsAvailable()) bare = NO;
-    else if (mayGoBare && SGRPlayerLyricsNone()) bare = YES;
+    BOOL bare = SGRPlayerLyricsOpen()
+        ? (!SGRPlayerLyricsAvailable() && (mayGoBare ? SGRPlayerLyricsNone() : _bare))
+        : !(_lyricsFirst && SGRPlayerLyricsAvailable() && SGKaraokeLinesForTrack(SGKaraokePlayingTrack()).count);
     if (bare == _bare) return;
     _bare = bare;
     SGLog(@"redesign player: landscape %@", bare ? @"without lines, the cover takes the screen" : @"with lines");
@@ -339,12 +448,14 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
     if (_cd) _cd.playbackVisible = SGFlag(SGRKeyPlayerCoverCD, NO) && state.isPlaying && !state.isPaused;
-    if (!state) return;
     NSString *track = SGURIString(state.track.URI);
-    if (track && ![track isEqualToString:_track]) {
+    if (track != _track && ![track isEqualToString:_track]) {
+        if (_scrub == LandscapeScrubDragging) _scrub = LandscapeScrubInterrupted;
         _track = track;
         [self syncArtworkAnimated:YES];
     }
+    [self syncActivity];
+    if (!state) return;
     [self updateBare:NO];
     [self updateTitleForState:state];
     [_play setImage:[UIImage systemImageNamed:state.isPaused ? @"play.fill" : @"pause.fill" withConfiguration:
@@ -358,6 +469,95 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
 }
 
 #pragma mark - controls
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
+    return ![touch.view isDescendantOfView:_progress];
+}
+
+static NSString *timeLabel(double seconds) {
+    NSInteger total = (NSInteger)seconds;
+    return [NSString stringWithFormat:@"%ld:%02ld", (long)(total / 60), (long)(total % 60)];
+}
+
+- (void)displayPosition:(double)position duration:(double)duration {
+    _elapsed.text = timeLabel(position);
+    _remaining.text = [@"−" stringByAppendingString:timeLabel(duration - position)];
+    _progress.accessibilityValue = _elapsed.text;
+}
+
+- (void)playerStateDidReport:(SPTPlayerState *)state {
+    if (_progress.hidden || _scrub != LandscapeScrubIdle || !_visible || _closing) return;
+    double duration = state.duration;
+    _progress.enabled = isfinite(duration) && duration > 0;
+    if (!_progress.enabled) duration = 0;
+    // Spotify's position clock already advances at playbackSpeed.
+    double position = state.isPlaying && !state.isPaused ? state.position : state.positionAsOfTimestamp;
+    position = isfinite(position) ? MIN(duration, MAX(0, position)) : 0;
+    _progress.maximumValue = duration;
+    _progress.value = position;
+    [self displayPosition:position duration:duration];
+}
+
+- (void)beginDrag {
+    _scrub = LandscapeScrubDragging;
+    [_rest invalidate];
+    _rest = nil;
+}
+
+- (void)progressChanged {
+    if (_closing || _scrub == LandscapeScrubInterrupted) return;
+    [self displayPosition:_progress.value duration:_progress.maximumValue];
+    if (_scrub == LandscapeScrubIdle) [self.player seekTo:_progress.value]; // VoiceOver adjustment
+}
+
+- (void)commitDrag {
+    if (_scrub != LandscapeScrubDragging) {
+        [self cancelDrag];
+        return;
+    }
+    _scrub = LandscapeScrubIdle;
+    [self.player seekTo:_progress.value];
+    [self restartRest];
+}
+
+- (void)cancelDrag {
+    _scrub = LandscapeScrubIdle;
+    [self playerStateDidReport:SGPlayerState()];
+    [self restartRest];
+}
+
+- (void)updateClock {
+    _clock.text = [NSDateFormatter localizedStringFromDate:NSDate.date dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterShortStyle];
+}
+
+- (void)syncActivity {
+    SPTPlayerState *state = SGPlayerState();
+    UIWindow *window = self.viewIfLoaded.window;
+    BOOL active = _visible && window && window == sg_window && !window.hidden && [self restHostActive] &&
+        window.windowScene && window.windowScene.activationState == UISceneActivationStateForegroundActive;
+    BOOL playing = active && state.isPlaying && !state.isPaused;
+    SGRLyricsHoldAwake(self, playing && _awake);
+    __weak SGRLandscapeLyricsController *weakSelf = self;
+    if (!active || _clock.hidden) {
+        [_clockTimer invalidate];
+        _clockTimer = nil;
+    } else if (!_clockTimer) {
+        [self updateClock];
+        _clockTimer = [NSTimer scheduledTimerWithTimeInterval:1 repeats:YES block:^(NSTimer *timer) {
+            [weakSelf updateClock];
+        }];
+    }
+    if (!active || _progress.hidden || _shield.superview) _scrub = LandscapeScrubIdle;
+    if (active) [self playerStateDidReport:state];
+    if (!playing || _progress.hidden || _shield.superview) {
+        [_progressTimer invalidate];
+        _progressTimer = nil;
+    } else if (!_progressTimer) {
+        _progressTimer = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) {
+            [weakSelf playerStateDidReport:SGPlayerState()];
+        }];
+    }
+}
 
 - (id<SPTPlayer>)player {
     id player = SGKaraokePlayer();
@@ -394,7 +594,7 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
 
 // The lines on their own, unless VoiceOver needs the controls to be there.
 - (void)rest {
-    if (!_bare && !UIAccessibilityIsVoiceOverRunning()) [self setControlsShown:NO];
+    if ((!_bare || _tapOnly) && _scrub == LandscapeScrubIdle && !SGPlayerState().isPaused && !UIAccessibilityIsVoiceOverRunning()) [self setControlsShown:NO];
 }
 
 - (void)wake {
@@ -414,16 +614,17 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
     // portrait player's do (PlayerLyrics.x).
     SGRAnimate(shown ? SGRMotionRespond : SGRMotionFade, ^{
         // Keeping the title (Player.h), the title and the artist stay over the lines.
-        NSArray<UIView *> *fading = SGRLyricsHideMode() == SGRLyricsHideControls ? @[self->_controls, self->_close]
-                                                                                 : @[self->_controls, self->_close, self->_title, self->_artist];
-        for (UIView *view in fading) view.alpha = shown ? 1 : 0;
+        for (UIView *view in @[self->_controls, self->_close, self->_progress, self->_elapsed, self->_remaining])
+            view.alpha = shown ? 1 : 0;
+        self->_title.alpha = self->_artist.alpha = shown || SGRLyricsHideMode() == SGRLyricsHideControls ? 1 : 0;
         self->_lyrics.extrasHidden = !shown;
     }, nil);
+    [self syncActivity];
     if (shown) [self restartRest];
 }
 
 - (BOOL)restHostActive {
-    if (_inactive || _sceneBackgrounded || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return NO;
+    if (_closing || _inactive || _sceneBackgrounded || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return NO;
     UIWindow *window = self.viewIfLoaded.window;
     id scene = [window respondsToSelector:@selector(windowScene)] ? window.windowScene : nil;
     return !([scene respondsToSelector:@selector(activationState)] &&
@@ -433,7 +634,7 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
 - (void)restartRest {
     [_rest invalidate];
     _rest = nil;
-    if (![self restHostActive] || _shield.superview ||
+    if (_tapOnly || _scrub != LandscapeScrubIdle || ![self restHostActive] || _shield.superview ||
         _bare || SGRLyricsHideMode() == SGRLyricsHideOff || SGPlayerState().isPaused || UIAccessibilityIsVoiceOverRunning()) return;
     __weak SGRLandscapeLyricsController *weakSelf = self;
     _rest = [NSTimer scheduledTimerWithTimeInterval:kLandscapeRest repeats:NO block:^(NSTimer *timer) {
@@ -447,15 +648,16 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
 
 - (void)restActivity:(NSNotification *)note {
     NSString *name = note.name;
-    if ([name isEqual:UISceneDidEnterBackgroundNotification] || [name isEqual:UISceneWillEnterForegroundNotification] ||
+    if ([name isEqual:UISceneDidEnterBackgroundNotification] || [name isEqual:UISceneWillDeactivateNotification] ||
         [name isEqual:UISceneDidActivateNotification]) {
         UIWindow *window = self.viewIfLoaded.window;
         id scene = [window respondsToSelector:@selector(windowScene)] ? window.windowScene : nil;
         if (!scene || note.object != scene) return;
-        _sceneBackgrounded = [name isEqual:UISceneDidEnterBackgroundNotification];
+        _sceneBackgrounded = ![name isEqual:UISceneDidActivateNotification];
     } else {
         _inactive = ![name isEqual:UIApplicationDidBecomeActiveNotification];
     }
+    [self syncActivity];
     [self restartRest];
 }
 
@@ -522,7 +724,7 @@ void SGRPlayerShowLandscape(BOOL show) {
     if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) return;
     // The scene the screen went up in, or for a new one the player's, in front.
     UIWindowScene *scene = sg_window.windowScene ?: (show ? playerScene() : nil);
-    if (!scene) return;
+    if (show && !scene) return;
     if (show && !sg_window) {
         if (scene.activationState != UISceneActivationStateForegroundActive) return;
         answerForOrientations();
@@ -539,6 +741,7 @@ void SGRPlayerShowLandscape(BOOL show) {
     } else if (!show && sg_window) {
         UIWindow *window = sg_window;
         sg_window = nil;
+        [(SGRLandscapeLyricsController *)window.rootViewController beginClosing];
         sg_opaqueWindow = nil;
         // The portrait field and progress clocks are seen through the fade, and a scene that never turned has no
         // layout to wake them: they resume now, the landscape page only once its fade is done.
@@ -548,7 +751,7 @@ void SGRPlayerShowLandscape(BOOL show) {
         // A sheet up over the lines (a line's meanings) goes with them, or it would be left on a hidden window.
         [window.rootViewController dismissViewControllerAnimated:NO completion:nil];
         [window.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
-        requestOrientations(scene, UIInterfaceOrientationMaskPortrait);
+        if (scene) requestOrientations(scene, UIInterfaceOrientationMaskPortrait);
         // Faded out as the scene turns back; the player is key again once it is gone, unless the lines came
         // back meanwhile.
         SGRAnimate(SGRMotionFade, ^{ window.alpha = 0; }, ^(BOOL finished) {
@@ -577,7 +780,7 @@ static void orientationChanged(BOOL active) {
     UIDeviceOrientation orientation = UIDevice.currentDevice.orientation;
     if (sg_generatingOrientation && UIDeviceOrientationIsLandscape(orientation)) {
         BOOL wanted = SGFlag(SGRKeyPlayerLandscape, NO) || (SGRPlayerLyricsOpen() && SGEnabled(SGRKeyLyricsLandscape));
-        if (!sg_shut && wanted) SGRPlayerShowLandscape(YES);
+        if (!sg_shut && wanted && !SGCustomVideos().fullscreen) SGRPlayerShowLandscape(YES);
     } else if (orientation == UIDeviceOrientationPortrait) {
         sg_shut = NO;
         SGRPlayerShowLandscape(NO);
@@ -626,6 +829,7 @@ static void reconcileOrientation(BOOL active, BOOL lyrics, BOOL player) {
         [center addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
             dispatch_block_t changed = ^{
                 SGPrefsChanged();
+                [(SGRLandscapeLyricsController *)sg_window.rootViewController landscapeSettingsChanged];
                 BOOL newLyrics = SGEnabled(SGRKeyLyricsLandscape), newPlayer = SGFlag(SGRKeyPlayerLandscape, NO);
                 if (newLyrics == lyrics && newPlayer == player) return;
                 lyrics = newLyrics;
@@ -637,6 +841,8 @@ static void reconcileOrientation(BOOL active, BOOL lyrics, BOOL player) {
             else dispatch_async(dispatch_get_main_queue(), changed);
         }];
         [center addObserverForName:UIDeviceOrientationDidChangeNotification object:nil queue:main
+                                                    usingBlock:^(NSNotification *note) { orientationChanged(active); }];
+        [center addObserverForName:SGCustomVideoClosedNotification object:nil queue:main
                                                     usingBlock:^(NSNotification *note) { orientationChanged(active); }];
         // A player opened on a phone already on its side turns once it is up.
         [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerTransitionEndedNotification object:nil queue:nil

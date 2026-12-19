@@ -235,21 +235,17 @@ static NSString *numberText(SGDSPRow *row, double value) {
     if (!(self = [super initWithStyle:style reuseIdentifier:identifier])) return nil;
     self.selectionStyle = UITableViewCellSelectionStyleNone;
     _title = [UILabel new];
-    _title.textColor = UIColor.whiteColor;
     _title.isAccessibilityElement = NO;
     _value = [UILabel new];
-    _value.textColor = SGGrey();
     _value.textAlignment = NSTextAlignmentRight;
     _value.isAccessibilityElement = NO;
     _slider = [SGDSPSlider new];
-    _slider.maximumTrackTintColor = [UIColor colorWithWhite:1 alpha:0.16];
     [_slider addTarget:self action:@selector(moved) forControlEvents:UIControlEventValueChanged];
     [_slider addTarget:self action:@selector(released) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
     for (UIView *view in @[_title, _value, _slider]) [self.contentView addSubview:view];
     if ([identifier isEqualToString:SGKeyAudioOutputBalance]) {
         _slider.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
         _output = [UILabel new];
-        _output.textColor = SGGrey();
         _output.isAccessibilityElement = NO;
         [self.contentView addSubview:_output];
         _center = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -263,6 +259,9 @@ static NSString *numberText(SGDSPRow *row, double value) {
 
 - (void)showRow:(SGDSPRow *)row {
     _row = row;
+    _title.textColor = SGPagePrimary();
+    _value.textColor = _output.textColor = SGGrey();
+    _slider.maximumTrackTintColor = SGPageTrack();
     SGDSPRange range = SGDSPRangeFor(row.key);
     NSInteger count = range.step > 0 ? (NSInteger)lround((range.max - range.min) / range.step) : 0;
     _detents = count > 0 && count <= 24;
@@ -437,8 +436,8 @@ static NSString *numberText(SGDSPRow *row, double value) {
     _intro = SGNote(SGL(@"settings.audioeffects.intro", @"Changes apply straight away."));
     self.tableView.tableHeaderView = _intro;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(outputsChanged:) name:SGAutoEqOutputsChangedNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(buildCredits) name:SGPageThemeDidChange object:nil];
     [self buildCredits];
-    self.tableView.tableFooterView = _credits;
 }
 
 // The libraries two of the effects run on, in the gray of a note with the names as links.
@@ -461,9 +460,10 @@ static NSString *numberText(SGDSPRow *row, double value) {
     _creditsText.backgroundColor = UIColor.clearColor;
     _creditsText.textContainerInset = UIEdgeInsetsZero;
     _creditsText.textContainer.lineFragmentPadding = 0;
-    _creditsText.linkTextAttributes = @{NSForegroundColorAttributeName: UIColor.whiteColor};
+    _creditsText.linkTextAttributes = @{NSForegroundColorAttributeName: SGPagePrimary()};
     _credits = [UIView new];
     [_credits addSubview:_creditsText];
+    self.tableView.tableFooterView = _credits;
 }
 
 - (void)viewWillLayoutSubviews {

@@ -96,7 +96,7 @@ typedef NS_ENUM(NSInteger, SGTTMLPart) {
     NSMutableString *_word;                      // the characters of the span being read
     NSInteger _wordStart, _wordEnd;
     NSUInteger _spanDepth, _bgDepth, _wordDepth, _elementDepth, _elements;
-    BOOL _byModel;
+    BOOL _byModel, _untimed;
 }
 
 - (instancetype)init {
@@ -133,6 +133,7 @@ typedef NS_ENUM(NSInteger, SGTTMLPart) {
         return;
     }
     if (_elementDepth == 1 && [element isEqualToString:@"tt"]) {
+        _untimed = [attributes[@"lrc:timing"] isEqual:@"None"];
         for (NSString *name in attributes) {
             if (([name isEqualToString:@"byModel"] || [name hasSuffix:@":byModel"]) &&
                 [attributes[name] isEqualToString:@"true"]) _byModel = YES;
@@ -172,10 +173,10 @@ typedef NS_ENUM(NSInteger, SGTTMLPart) {
     // belong to the word around it rather than making a word of their own.
     if (_word) return;
     NSInteger start = msOfClock(attributes[@"begin"]), end = msOfClock(attributes[@"end"]);
-    if (start < 0) return;
+    if (start < 0 && !attributes[@"begin"]) return;
     _word = [NSMutableString string];
     _wordStart = start;
-    _wordEnd = MAX(end, start);
+    _wordEnd = attributes[@"end"] ? end : start;
     _wordDepth = _spanDepth;
 }
 
@@ -241,6 +242,9 @@ typedef NS_ENUM(NSInteger, SGTTMLPart) {
 
 - (SGKaraokeLine *)lineFrom:(NSArray<SGKaraokeWord *> *)words {
     if (!words.count) return nil;
+    for (NSUInteger i = 1; i < words.count; i++)
+        if (words[i].joined && words[i].start - words[i - 1].end >= SGLyricsPageBreakMs &&
+            SGKaraokeNeedsSpace(words[i - 1].text, words[i].text)) words[i].joined = NO;
     SGKaraokeLine *line = [SGKaraokeLine new];
     line.words = words;
     line.start = words.firstObject.start;
@@ -254,9 +258,14 @@ typedef NS_ENUM(NSInteger, SGTTMLPart) {
     // A document timed only by the line has no spans: its words are estimated, as Spotify's are.
     if (!line) {
         NSString *text = [_plain stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-        if (!text.length || _lineStart < 0) return;
-        NSInteger end = MAX(_lineEnd, _lineStart);
-        line = [SGKaraokeEstimatedLines(@[@(_lineStart), @(end)], @[text, @""]) firstObject];
+        if (!text.length) return;
+        if (_lineStart < 0) {
+            if (!_untimed) return;
+            line = SGKaraokeStaticLines(@[text]).firstObject;
+        } else {
+            NSInteger end = MAX(_lineEnd, _lineStart);
+            line = [SGKaraokeEstimatedLines(@[@(_lineStart), @(end)], @[text, @""]) firstObject];
+        }
         if (!line) return;
     }
     if (_lineStart >= 0) line.start = _lineStart;
@@ -334,6 +343,60 @@ static NSString *pronunciationLanguage(NSArray<NSString *> *languages) {
     return languages.firstObject;
 }
 
+static NSArray<NSNumber *> *wordBoundaries(NSArray<SGKaraokeWord *> *pieces) {
+    NSMutableArray *cuts = [NSMutableArray arrayWithObject:@0];
+    for (NSUInteger i = 1; i < pieces.count; i++) if (!pieces[i].joined) [cuts addObject:@(i)];
+    [cuts addObject:@(pieces.count)];
+    return cuts;
+}
+
+static void alignGroup(SGKaraokeLine *reading, NSRange tokens, SGKaraokeLine *source, NSRange beats) {
+    NSUInteger n = beats.length, m = tokens.length;
+    // Fewer tokens cover whole beats. Extra tokens divide just their beat, never the silence between beats.
+    for (NSUInteger i = 0; i < MIN(m, n); i++) {
+        NSUInteger first = tokens.location + (m > n ? i * m / n : i);
+        NSUInteger past = tokens.location + (m > n ? (i + 1) * m / n : i + 1);
+        NSInteger start = source.words[beats.location + (m > n ? i : i * n / m)].start;
+        NSInteger end = source.words[beats.location + (m > n ? i : (i + 1) * n / m - 1)].end;
+        if (end - start < (NSInteger)(past - first)) {
+            // Even a millisecond-wide source beat can carry several written characters.
+            NSMutableString *text = [reading.words[first].text mutableCopy];
+            for (NSUInteger j = first + 1; j < past; j++) {
+                if (!reading.words[j].joined) [text appendString:@" "];
+                [text appendString:reading.words[j].text];
+            }
+            reading.words[first].text = text;
+            for (NSUInteger j = first + 1; j < past; j++) reading.words[j].text = nil;
+            past = first + 1;
+        }
+        for (NSUInteger j = first; j < past; j++) {
+            reading.words[j].start = start + (end - start) * (j - first) / (past - first);
+            reading.words[j].end = start + (end - start) * (j + 1 - first) / (past - first);
+        }
+    }
+}
+
+static void alignReading(SGKaraokeLine *reading, SGKaraokeLine *source) {
+    if (!reading.words.count || !source.words.count || source.timing != SGKaraokeTimingWords) return;
+    NSInteger cursor = source.start;
+    for (SGKaraokeWord *word in source.words) {
+        if (word.start < cursor || word.end <= word.start || word.end > source.end) return;
+        cursor = word.end;
+    }
+    NSArray<NSNumber *> *tokens = wordBoundaries(reading.words), *beats = wordBoundaries(source.words);
+    if (tokens.count == beats.count) {
+        for (NSUInteger i = 1; i < tokens.count; i++) {
+            NSUInteger t = tokens[i - 1].unsignedIntegerValue, b = beats[i - 1].unsignedIntegerValue;
+            alignGroup(reading, NSMakeRange(t, tokens[i].unsignedIntegerValue - t),
+                       source, NSMakeRange(b, beats[i].unsignedIntegerValue - b));
+        }
+    } else {
+        alignGroup(reading, NSMakeRange(0, reading.words.count), source, NSMakeRange(0, source.words.count));
+    }
+    reading.words = [reading.words filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"text != nil"]];
+    reading.timing = SGKaraokeTimingWords;
+}
+
 SGKaraokeLine *SGLyricsPronunciation(NSArray<SGKaraokeWord *> *words, NSString *plain, SGKaraokeLine *of) {
     NSString *said = words.count ? nil : plain;
     SGKaraokeLine *line = nil;
@@ -341,14 +404,78 @@ SGKaraokeLine *SGLyricsPronunciation(NSArray<SGKaraokeWord *> *words, NSString *
         line = [SGKaraokeLine new];
         line.words = words;
     } else if (said.length) {
-        // Spelled out without spans: its words are estimated across the time of the line they spell.
         line = [SGKaraokeEstimatedLines(@[@(of.start), @(MAX(of.end, of.start))], @[said, @""]) firstObject];
+        alignReading(line, of);
     }
     if (!line || [SGLyricsBareText(SGKaraokeLineText(line)) isEqualToString:SGLyricsBareText(SGKaraokeLineText(of))]) return nil;
     line.start = of.start;
     line.end = MAX(of.end, line.words.lastObject.end);
     line.align = of.align;
     return line;
+}
+
+static NSArray *timedSpelling(NSString *text, SGKaraokeLine *fresh) {
+    NSMutableArray *words = [NSMutableArray array];
+    NSCharacterSet *space = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+    NSUInteger cursor = 0;
+    for (SGKaraokeWord *beat in fresh.words) {
+        NSUInteger letters = SGLyricsBareText(beat.text).length;
+        if (!letters) continue;
+        NSUInteger start = cursor;
+        while (cursor < text.length && letters) {
+            if ([NSCharacterSet.alphanumericCharacterSet characterIsMember:[text characterAtIndex:cursor]]) letters--;
+            cursor++;
+        }
+        if (letters) return fresh.words;
+        while (cursor < text.length && ![NSCharacterSet.alphanumericCharacterSet characterIsMember:[text characterAtIndex:cursor]] &&
+            ![space characterIsMember:[text characterAtIndex:cursor]]) cursor++;
+        SGKaraokeWord *word = SGKaraokeWord.new;
+        word.start = beat.start;
+        word.end = beat.end;
+        word.text = [text substringWithRange:NSMakeRange(start, cursor - start)];
+        word.joined = start && ![space characterIsMember:[text characterAtIndex:start - 1]];
+        [words addObject:word];
+        while (cursor < text.length && [space characterIsMember:[text characterAtIndex:cursor]]) cursor++;
+    }
+    return cursor == text.length && words.count ? words : fresh.words;
+}
+
+NSArray<SGKaraokeLine *> *SGLyricsMergeTiming(NSArray<SGKaraokeLine *> *shown, NSArray<SGKaraokeLine *> *fresh) {
+    if (!shown.count || shown.count != fresh.count || shown == fresh) return fresh;
+    BOOL upgrade = NO;
+    for (NSUInteger i = 0; i < fresh.count; i++)
+        if (fresh[i].timing < shown[i].timing) { upgrade = YES; break; }
+    if (!upgrade) return fresh;
+    NSMutableArray *merged = nil;
+    for (NSUInteger i = 0; i < fresh.count; i++) {
+        SGKaraokeLine *old = shown[i], *timed = fresh[i];
+        if (old.fileOwned || timed.fileOwned) return fresh;
+        NSString *original = SGKaraokeLineText(old), *incoming = SGKaraokeLineText(timed);
+        BOOL same = [original isEqual:incoming];
+        if (!same && ![SGLyricsBareText(original) isEqual:SGLyricsBareText(incoming)]) return fresh;
+        if (same && !old.translation && !old.pronunciation && !old.note && !old.backing) continue;
+        SGKaraokeLine *line = [timed copy];
+        if (!same) line.words = timedSpelling(original, timed);
+        if (old.translation) {
+            line.translation = old.translation;
+            line.translationMade = old.translationMade;
+            line.translationLanguage = old.translationLanguage;
+        }
+        line.note = old.note ?: timed.note;
+        BOOL nativeReading = timed.pronunciation && !timed.pronunciationMade &&
+            timed.pronunciation.timing == SGKaraokeTimingWords;
+        if (old.pronunciation && !nativeReading) {
+            line.pronunciation = timed.timing == old.timing && timed.start == old.start && timed.end == old.end &&
+                (timed.timing != SGKaraokeTimingWords || timed.words == old.words)
+                ? old.pronunciation : SGLyricsPronunciation(nil, SGKaraokeLineText(old.pronunciation), line);
+            line.pronunciationMade = line.pronunciation && old.pronunciationMade;
+        }
+        if (old.backing) line.backing = timed.backing ?
+            SGLyricsMergeTiming(@[old.backing], @[timed.backing]).firstObject : old.backing;
+        if (!merged) merged = [fresh mutableCopy];
+        merged[i] = line;
+    }
+    return merged ? [merged copy] : fresh;
 }
 
 static void addHead(SGTTMLReader *reader) {
@@ -394,6 +521,15 @@ NSArray<SGKaraokeLine *> *SGTTMLLines(NSString *xml) {
     parser.shouldResolveExternalEntities = NO;
     if (![parser parse] || reader.exhausted) return nil;
     if (!reader.lines.count) return nil;
+    for (SGKaraokeLine *line in reader.lines) {
+        if (line.timing != SGKaraokeTimingWords) continue;
+        for (NSUInteger i = 0; i < line.words.count; i++) {
+            SGKaraokeWord *word = line.words[i];
+            if (word.end == word.start)
+                word.end = i + 1 < line.words.count ? line.words[i + 1].start : line.end;
+        }
+    }
+    if (!SGKaraokeRepairClocks(reader.lines, SGKaraokeMaxTimeMs)) return nil;
     SGKaraokeAlignVoices(reader.lines);
     addHead(reader);
     return reader.lines;

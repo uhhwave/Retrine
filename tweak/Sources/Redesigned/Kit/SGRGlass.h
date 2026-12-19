@@ -60,6 +60,8 @@ BOOL SGRIsGlassShape(UIView *view);
 // leads (the playlist header's Play). `prominent` lays a white film inside the shape, so that control
 // reads a step brighter than the circles beside it without leaving the same material.
 UIView *SGRGlassCapsuleInside(UIView *control, const void *key, CGSize size, BOOL prominent);
+// Charcoal glass beside the artist's white Play.
+UIView *SGRGlassMutedInside(UIView *control, const void *key, CGSize size);
 
 // The control a shape backs when the shape is not that control's own subview but sits behind it in a holder of its own
 // (Home's pill: the glass in a holder, the Filter button beside it): touch response follows that control's touches

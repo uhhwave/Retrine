@@ -27,6 +27,7 @@
 #import "NowPlaying.h"
 #import "Native/Appearance/Appearance.h"
 #import "Shared/Player/AudioQuality.h"
+#import "VideoCover.inc"
 
 static const CGFloat kButtonMin = 36, kButtonMax = 48;
 static const CGFloat kArtRadius = 12;
@@ -158,6 +159,7 @@ static UIView *backdropIn(UIView *plane) {
 %hook _TtC35NowPlaying_ContentLayerPlatformImpl24AccessibleCollectionView
 - (void)layoutSubviews {
     %orig;
+    placeNativeVideo((UIScrollView *)self, backdropOn ? kArtRadius : 0);
     if (!backdropOn) return;
     BOOL missing = NO;
     UIImage *cover = coverInFront((UIScrollView *)self, &missing);

@@ -1,0 +1,5 @@
+{
+  "open": { "message": "Mở trong Retrine" },
+  "dismiss": { "message": "Ẩn cho mục này" },
+  "description": { "message": "Hãy cho phép truy cập trang web. Khi bạn mở liên kết trực tiếp đến nội dung trên Spotify, tiện ích sẽ thử mở nội dung đó trong Retrine một lần. Nếu bạn vẫn ở Safari, hãy chạm vào “Mở trong Retrine”." }
+}

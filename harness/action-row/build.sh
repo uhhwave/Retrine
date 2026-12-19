@@ -15,8 +15,9 @@ mkdir -p "$APP"
 
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 sh "$HERE/../prefs/mode-source.sh" "$SRC" > "$OUT/SGUIMode.m"
+"${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Redesigned/Kit/SGRScrolledTitle.x" > "$OUT/SGRScrolledTitle.m"
 xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O0 -isysroot "$SDK" \
-    -I"$SRC" -Wall -Wno-unused-function -Wno-deprecated-declarations \
+    -I"$SRC" -I"$SRC/Redesigned/Kit" -Wall -Wno-unused-function -Wno-deprecated-declarations "$OUT/SGRScrolledTitle.m" \
     "$HERE/main.m" "$HERE/../scene.m" "$HERE/../tabbar/touch.m" -framework IOKit "$HERE/stubs.m" "$HERE/../page-style-with-presenter-stubs.m" \
     "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SG*Glass*.m \
     "$SRC"/Core/SGBackdrop.m "$SRC"/Core/SGFlagForce.m -iquote "$SRC/Core" "$OUT/SGUIMode.m" "$SRC"/Core/SGLocalize.m \

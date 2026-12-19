@@ -24,7 +24,8 @@ int main(void) {
     @autoreleasepool {
         for (NSString *key in @[@"spotifyglass.driver.token", @"spotifyglass.driver.token.rotated",
                                 @"vitrine.private.driver.token.rotated",
-                                @"spotifyglass.musixmatch.token", @"spotifyglass.motion.token"])
+                                @"spotifyglass.musixmatch.token", @"spotifyglass.motion.token",
+                                @"spotifyglass.redesign.lyrics.lineCorrections"])
             HARNESS_CHECK(SGPrivatePreferenceKey(key));
         HARNESS_CHECK(!SGPrivatePreferenceKey(@"spotifyglass.redesign"));
         HARNESS_CHECK(!SGPrivatePreferenceKey(@"spotifyglass.motion.sources"));

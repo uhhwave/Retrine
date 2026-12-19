@@ -11,21 +11,38 @@ for f in PlaylistField PlaylistHeader PlaylistRows PlaylistMenu; do
     "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Redesigned/Playlist/$f.x" > "$OUT/gen/$f.m"
 done
 
-SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
-xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O0 \
+platform=${1:-simulator}
+if [ "$platform" = catalyst ]; then
+    SDK=$(xcrun --sdk macosx --show-sdk-path)
+    sh "$HERE/../prefs/mode-source.sh" "$SRC" > "$OUT/SGUIMode.m"
+    set -- -target "$(uname -m)-apple-ios17.0-macabi" -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" \
+        -DSGR_PLAYLIST_DETAIL "$HERE/creator-check.m" "$HERE/control-assets.m" -iquote "$SRC/Core" "$OUT/SGUIMode.m"
+else
+    SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+    set -- -target "$(uname -m)-apple-ios17.0-simulator" "$OUT/gen/PlaylistHeader.m" "$SRC"/Redesigned/Kit/SGRActionRow.m "$SRC"/Core/SGUIMode.m
+fi
+xcrun clang "$@" -fobjc-arc -g -O0 \
     -I"$SRC" -I"$SRC/Redesigned/Playlist" -I"$SRC/Redesigned/Kit" -I"$OUT" -isysroot "$SDK" -Wno-deprecated-declarations \
     "$HERE/rows-check.m" "$HERE/stubs.m" \
+    "$SRC"/Redesigned/Playlist/PlaylistCover.m "$SRC"/Redesigned/Kit/SGRHeaderClip.m \
+    "$SRC"/Shared/AnimatedArtwork/SGCoverMedia.m "$SRC"/Shared/AnimatedArtwork/SGMotionClip.m "$SRC"/Shared/AdBlock/Protobuf.m \
+    -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework ImageIO -framework PhotosUI -framework UniformTypeIdentifiers \
     "$SRC/Redesigned/Kit/SGRPlayingBarsView.m" "$HERE/../shared/bars-player.m" \
-    "$OUT/gen/PlaylistField.m" "$OUT/gen/PlaylistHeader.m" "$OUT/gen/PlaylistMenu.m" \
+    "$OUT/gen/PlaylistField.m" "$OUT/gen/PlaylistMenu.m" \
     "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SG*Glass*.m \
-    "$SRC"/Core/SGBackdrop.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m "$SRC"/Core/SGLocalize.m "$HERE/../page-style-with-presenter-stubs.m" \
+    "$SRC"/Core/SGBackdrop.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGLocalize.m "$HERE/../page-style-with-presenter-stubs.m" \
     "$SRC"/Redesigned/Kit/SGRTokens.m "$SRC"/Redesigned/Kit/SGRPalette.m "$SRC"/Redesigned/Kit/SGRField.m "$SRC"/Redesigned/Kit/SGRFlow.m "$SRC"/Redesigned/Kit/SGRFluid.m "$SRC"/Redesigned/Kit/SGRFluidGPU.m \
     "$SRC"/Redesigned/Kit/SGRGlass.m "$SRC"/Redesigned/Kit/SGRGlyph.m "$SRC"/Redesigned/Kit/SGRRestyle.m \
-    "$SRC"/Redesigned/Kit/SGRRollingDigits.m "$SRC"/Redesigned/Kit/SGRRefinements.m "$SRC"/Redesigned/Kit/SGRActionRow.m "$SRC"/Redesigned/Kit/SGRDownload.m "$SRC"/Redesigned/Kit/SGRHeaderInfo.m "$SRC"/Redesigned/Kit/SGRHeroVeil.m \
+    "$SRC"/Redesigned/Kit/SGRRollingDigits.m "$SRC"/Redesigned/Kit/SGRRefinements.m "$SRC"/Redesigned/Kit/SGRDownload.m "$SRC"/Redesigned/Kit/SGRHeaderInfo.m "$SRC"/Redesigned/Kit/SGRHeroVeil.m \
     "$SRC"/Redesigned/Kit/SGRedesign.m "$SRC"/Redesigned/Kit/SGRPress.m "$SRC"/Redesigned/Kit/SGRCoverViewer.m \
     -framework UIKit -framework QuartzCore -framework Metal -framework CoreGraphics -framework CoreImage -framework Foundation -framework Symbols -framework CoreText \
     -o "$OUT/rows-check"
 
+if [ "$platform" = catalyst ]; then
+    "$OUT/rows-check" -spotifyglass.redesign.glass.interactive YES
+    "$OUT/rows-check" -harness.below26 YES -spotifyglass.redesign.untested YES -spotifyglass.redesign.legacyglass YES -spotifyglass.redesign.glass.interactive YES
+    exit
+fi
 TYPE=$(xcrun simctl list devicetypes | sed -n 's/.*(\(com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro\))$/\1/p' | head -1)
 RUNTIME=$(xcrun simctl list runtimes available | sed -n 's/.* - \(com.apple.CoreSimulator.SimRuntime.iOS-[0-9-]*\)$/\1/p' | tail -1)
 UDID=$(xcrun simctl create "PlaylistRows-$$" "$TYPE" "$RUNTIME")

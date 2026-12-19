@@ -182,12 +182,14 @@ static void driveTailLinks(void) {
 @end
 
 void SGRHarnessPlayFrom(NSInteger ms);
+void SGRHarnessDrag(BOOL started);
 #define PLAYER_GATE(...) @[@#__VA_ARGS__, ^BOOL { return !!(__VA_ARGS__); }]
 static void runScript(NSArray<NSArray *> *script, NSUInteger index);
 static void afterState(NSArray *gate, dispatch_block_t block) {
     runScript(@[@[gate, block]], 0);
 }
 void SGRHarnessSetTrack(NSString *uri, NSString *imageURI, BOOL paused);
+void SGRHarnessCheckLiveMorph(UIViewController *background, NSString *(*pixel)(UIView *, CGPoint));
 void SGRHarnessObserveHandover(id preview, dispatch_block_t check);
 void SGRHarnessSetReduceMotion(BOOL reduced) {
     harnessMotion = reduced ? reduceMotion : allowMotion;
@@ -271,7 +273,8 @@ static BOOL pictureReady(SGRHarnessPicture *picture) {
 
 // For the automix scenario (automix-scenario.m).
 void SGRHarnessServe(NSString *imageURI, UIImage *image) { serve(imageURI, image, 0, NO); }
-void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIView *tilt, UIViewController *background);
+void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIView *tilt, UIViewController *background,
+                          NSString *(*pixel)(UIView *, CGPoint));
 void SGRHarnessRunShare(UIWindow *window, BOOL systemOnly);
 
 @interface SGRHarnessPictureServer : NSURLProtocol
@@ -308,8 +311,14 @@ void SGRHarnessRunShare(UIWindow *window, BOOL systemOnly);
     // The motion scenario's clip, at once, or HARNESS_CANVAS_DELAY seconds late.
     if ([self.request.URL.host isEqualToString:@"canvas.harness"]) {
         const char *file = getenv("HARNESS_CANVAS_FILE"), *delay = getenv("HARNESS_CANVAS_DELAY");
-        if ([self.request.URL.path hasPrefix:@"/square-"]) file = getenv("HARNESS_SQUARE_FILE");
-        NSData *data = file ? [NSData dataWithContentsOfFile:@(file)] : nil;
+        NSData *data = nil;
+        if ([self.request.URL.path hasPrefix:@"/badposter-"]) {
+            static const uint8_t kEmptyFtyp[] = {0, 0, 0, 16, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0, 0, 0, 0};
+            data = [NSData dataWithBytes:kEmptyFtyp length:sizeof kEmptyFtyp];
+        } else {
+            if ([self.request.URL.path hasPrefix:@"/square-"]) file = getenv("HARNESS_SQUARE_FILE");
+            data = file ? [NSData dataWithContentsOfFile:@(file)] : nil;
+        }
         // HARNESS_CANVAS_FAILS=n: the first n requests for it fail on the way, as a download iOS canceled.
         static int failing = -1;
         if (failing < 0) failing = getenv("HARNESS_CANVAS_FAILS") ? atoi(getenv("HARNESS_CANVAS_FAILS")) : 0;
@@ -401,6 +410,19 @@ static void seedWallpaper(void) {
     return [NSProgress progressWithTotalUnitCount:1];
 }
 @end
+
+static BOOL hueNear(UIColor *color, CGFloat target) {
+    CGFloat hue = 0, sat = 0;
+    if (!color || ![color getHue:&hue saturation:&sat brightness:NULL alpha:NULL] || sat <= 0.2) return NO;
+    CGFloat diff = fabs(hue - target);
+    return MIN(diff, 1.0 - diff) < 0.06;
+}
+
+static BOOL holdsBackdrop(UIColor *previous) {
+    SGRArtworkField *field = SGRPlayerField();
+    return ![field valueForKey:@"_image"] && !field.paletteColor && [field.resolvedColor isEqual:previous] &&
+        [field.fieldColor isEqual:SGRFieldShownColor(previous)];
+}
 
 // The color a picture is, by the pixel in its middle, named the way the checks name them.
 static NSString *colorName(UIImage *image) {
@@ -740,6 +762,9 @@ void SGRHarnessPreviousCommand(void) {
 @property(nonatomic, weak) UIView *coverArtView;
 @end
 @implementation _TtC28NowPlaying_ContentLayersImpl16CoverArtCellImpl @end
+
+@interface _TtC28NowPlaying_ContentLayersImpl39VideoFirstPlaceholderCellImplementation : UICollectionViewCell @end
+@implementation _TtC28NowPlaying_ContentLayersImpl39VideoFirstPlaceholderCellImplementation @end
 
 @interface _TtC21NowPlaying_ScrollImpl27NPVBackgroundViewController : UIViewController @end
 @implementation _TtC21NowPlaying_ScrollImpl27NPVBackgroundViewController @end
@@ -1272,10 +1297,12 @@ static void loadLyrics(void) {
     UIViewController *root = self.window.rootViewController;
     CGFloat W = root.view.bounds.size.width, H = root.view.bounds.size.height;
     BOOL stripPreview = [scenario() isEqual:@"cover-strip-preview"];
+    BOOL placeholder = [scenario() hasPrefix:@"lyrics-placeholder"];
+    if (placeholder || [scenario() isEqual:@"lyrics-open"] || [scenario() isEqual:@"artwork"]) self.window.traitOverrides.displayScale = 3;
     BOOL emptyLine = [scenario() isEqual:@"lyric-line-empty-strip"];
     BOOL stripCheck = stripPreview || emptyLine || [scenario() isEqual:@"cover-empty-strip"];
     BOOL ownerChip = stripCheck || [scenario() isEqual:@"lyric-line-owner"] || [scenario() isEqual:@"lyric-line-owner-clip"];
-    if (ownerChip || [scenario() isEqual:@"lyric-line-compact"]) { W = 393; H = 852; }
+    if (ownerChip || placeholder || [scenario() isEqual:@"lyric-line-compact"]) { W = 393; H = 852; }
     if ([scenario() isEqualToString:@"adaptive"] || [scenario() isEqualToString:@"lyrics-wide-offline"]) {
         if (getenv("HARNESS_COMPACT") || [scenario() isEqualToString:@"lyrics-wide-offline"]) {
             if ([scenario() isEqualToString:@"adaptive"]) W = 500;
@@ -1291,7 +1318,7 @@ static void loadLyrics(void) {
     BOOL hasVolume = !(volumeEnv && volumeEnv[0] == '0');
     CGFloat bottomHeight = 236 + (hasVolume ? 44 : 0);   // the tree's rows plus a volume row, as the phone has it
     CGFloat bottomTop = H - bottomHeight - 61.33;
-    if (ownerChip) bottomTop = 482;
+    if (ownerChip || placeholder) bottomTop = 482;
     CGFloat bandHeight = bottomTop - bandTop;
     CGFloat coverSide = MIN(354, W - 48);
 
@@ -1330,7 +1357,8 @@ static void loadLyrics(void) {
         covers.alpha = 0;
     BOOL previewTap = [scenario() isEqual:@"preview-tap"] || [scenario() isEqual:@"preview-pending"];
     BOOL mix = [scenario() isEqual:@"automix"];
-    Class cellClass = _TtC28NowPlaying_ContentLayersImpl16CoverArtCellImpl.class;
+    Class cellClass = placeholder ? _TtC28NowPlaying_ContentLayersImpl39VideoFirstPlaceholderCellImplementation.class
+                                  : _TtC28NowPlaying_ContentLayersImpl16CoverArtCellImpl.class;
     if (mix) {
         flow.scrollDirection = UICollectionViewScrollDirectionHorizontal;
         flow.minimumLineSpacing = flow.minimumInteritemSpacing = 0;
@@ -1369,6 +1397,7 @@ static void loadLyrics(void) {
     UIView *tilt = mix ? inner.subviews.firstObject : box(inner, _TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView.class,
                        CGRectMake(0, round((inner.bounds.size.height - coverSide) / 2), coverSide, coverSide), nil);
     tilt.accessibilityLabel = @"Inspect cover art";
+    if (placeholder) tilt.frame = CGRectMake(39, 0, 267, 267);
     if ([scenario() isEqual:@"artwork"]) tilt.isAccessibilityElement = YES;
     _tilt = tilt;
     // The Encore.ImageView holding the picture (01.txt:40), which PlayerField.x reads the cover from.
@@ -1380,15 +1409,21 @@ static void loadLyrics(void) {
     if (!mix) cover.image = picture;
     _cover = cover;
     cover.contentMode = UIViewContentModeScaleAspectFill;
-    if (stripCheck || [@[@"lyric-line-compact", @"lyric-line-ownership", @"artwork-unowned", @"artwork", @"still", @"motion", @"cd", @"lyrics-open-offline", @"lyrics-wide-offline"] containsObject:scenario()]) {
+    if (stripCheck || placeholder || [@[@"lyric-line-compact", @"lyric-line-ownership", @"artwork-unowned", @"artwork", @"still", @"motion", @"cd", @"lyrics-open-offline", @"lyrics-wide-offline", @"renderer"] containsObject:scenario()]) {
         UIView *proxy = box(coverElement, NSClassFromString(@"_TtC22NowPlaying_ElementsKitP33_1D6A1393FEB35D7207F503DA17E7748E14ImageViewProxy"), coverElement.bounds, nil);
         UIView *image = box(proxy, NSClassFromString(@"_TtCE15Encore_MediaKitO16EncoreFoundation6Encore9ImageView"), proxy.bounds, @"Encore.ImageView");
         [image addSubview:cover];
         cover.autoresizingMask = UIViewAutoresizingNone;
-        if ([scenario() isEqual:@"lyrics-open-offline"] || [scenario() isEqual:@"lyrics-wide-offline"])
+        if ([scenario() isEqual:@"lyrics-open-offline"] || [scenario() isEqual:@"lyrics-wide-offline"] || [scenario() isEqual:@"renderer"])
             ((_TtC28NowPlaying_ContentLayersImpl16CoverArtCellImpl *)cell).coverArtView = coverElement;
     } else if (!mix) [coverElement addSubview:cover];
     UIView *previewShell = mix ? inner.subviews.lastObject : box(inner, _TtC22Lyrics_NPVContainerKit19LyricsContainerView.class, CGRectMake(0, inner.bounds.size.height, coverSide, 0), nil);
+    if (placeholder) {
+        previewShell.frame = CGRectMake(0, inner.bounds.size.height - 26, coverSide, 52);
+        UILabel *preview = (id)box(previewShell, UILabel.class, previewShell.bounds, nil);
+        preview.numberOfLines = 2;
+        preview.text = @"First line\nSecond line";
+    }
     if (previewTap) {
         previewShell.frame = CGRectMake(0, inner.bounds.size.height - 80, coverSide, 32);
         ((UILabel *)box(previewShell, UILabel.class, previewShell.bounds, nil)).text = @"One lyric line";
@@ -1449,7 +1484,7 @@ static void loadLyrics(void) {
     chip.backgroundColor = [UIColor colorWithWhite:1 alpha:0.16];
     chip.layer.cornerRadius = 16;
     UILabel *chipLabel = [[UILabel alloc] initWithFrame:chip.bounds];
-    if ([scenario() hasPrefix:@"lyric-line"] || previewTap) chip.hidden = YES;
+    if ([scenario() hasPrefix:@"lyric-line"] || previewTap || placeholder) chip.hidden = YES;
     if ([scenario() isEqual:@"lyric-line-chip"]) {
         chip.accessibilityIdentifier = @"nowplaying-npv-musicvideos-switch";
         chipLabel.frame = CGRectInset(chip.bounds, 8, 8);
@@ -1628,6 +1663,14 @@ static void loadLyrics(void) {
     unitSpace(!ownerChip);
     if (emptyLine) SGKaraokeKeepLines(SGKaraokePlayingTrack(), nil);
     [self layOut];
+    if (placeholder) {
+        HarnessWhen(@"active player with synced lyrics", ^BOOL{
+            return host.window && UIApplication.sharedApplication.applicationState == UIApplicationStateActive && SGRPlayerLyricsAvailable();
+        }, ^{
+            [self checkPlaceholder:previewShell title:titleElement band:band];
+        });
+        return YES;
+    }
     if ([scenario() isEqual:@"lyrics-open"]) {
         HarnessWhen(@"portrait player with artwork and lyrics", ^BOOL{
             return host.window && UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
@@ -1637,23 +1680,12 @@ static void loadLyrics(void) {
     }
     if ([scenario() isEqual:@"lyrics-open-offline"]) {
         // Offline the Kit's fetch of a cover fails while Spotify still draws the cover from its own store: first-open
-        // keeps Spotify's visible cover, and continuous-open A->B handover clears A to neutral until verified native B
+        // keeps Spotify's visible cover, and continuous-open A->B handover keeps A's backdrop until verified native B
         // arrives (in either ordering), resists late/unrelated writes, and never downgrades Exact.
         UIImageView *(^thumbnail)(void) = ^UIImageView *{
             for (UIView *view in host.subviews)
                 if ([NSStringFromClass(view.class) isEqualToString:@"SGRPlayerLyricsOverlay"]) return [view valueForKey:@"cover"];
             return nil;
-        };
-        BOOL (^hueNear)(UIColor *, CGFloat) = ^BOOL(UIColor *color, CGFloat target) {
-            CGFloat hue = 0, sat = 0;
-            if (!color || ![color getHue:&hue saturation:&sat brightness:NULL alpha:NULL] || sat <= 0.2) return NO;
-            CGFloat diff = fabs(hue - target);
-            return MIN(diff, 1.0 - diff) < 0.06;
-        };
-        BOOL (^fieldNeutral)(void) = ^BOOL {
-            SGRArtworkField *field = SGRPlayerField();
-            return [field valueForKey:@"_image"] == nil && field.paletteColor == nil && field.resolvedColor == nil &&
-                   [field.fieldColor isEqual:SGRFieldShownColor(SGRNeutralField())];
         };
         SPTPlayerTrack *(^makeTrack)(NSString *, NSString *) = ^SPTPlayerTrack *(NSString *uri, NSString *imgURI) {
             SPTPlayerTrack *t = [SPTPlayerTrack new];
@@ -1680,7 +1712,9 @@ static void loadLyrics(void) {
                 SGRPlayerToggleLyrics();
                 serve(imageURI(@"bbbb"), solid(UIColor.cyanColor), 0.2, NO);
                 [self playTrack:@"spotify:track:harnessB" image:imageURI(@"bbbb")];
-                afterState(PLAYER_GATE(!SGRPlayerLyricsOpen() && !SGRPlayerIsTransitioning() && SGRNowPlayingArtwork(NULL, NULL)), ^{
+                afterState(PLAYER_GATE(!SGRPlayerLyricsOpen() && !SGRPlayerIsTransitioning() && SGRNowPlayingArtwork(NULL, NULL) &&
+                                       hueNear(SGRPlayerField().resolvedColor, 0.5)), ^{
+                    UIColor *cyan = SGRPlayerField().resolvedColor;
                     UIImage *third = solid(UIColor.greenColor);
                     serve(imageURI(@"cccc"), solid(UIColor.blueColor), 0.2, YES);
                     [self playTrack:@"spotify:track:harnessC" image:imageURI(@"cccc")];
@@ -1690,7 +1724,7 @@ static void loadLyrics(void) {
                     HARNESS_CHECK([owner isEqual:@"spotify:track:harnessB"]);
                     SGRPlayerToggleLyrics();
                     afterState(PLAYER_GATE(SGRPlayerLyricsOpen() && !SGRPlayerIsTransitioning()), ^{
-                        HARNESS_CHECK(thumbnail().window && thumbnail().image == third && fieldNeutral());
+                        HARNESS_CHECK(thumbnail().window && thumbnail().image == third && holdsBackdrop(cyan));
                         // Continuous-open handover: establish online blue track D first.
                         serve(imageURI(@"dddd"), solid(UIColor.blueColor), 0.05, NO);
                         [self playTrack:@"spotify:track:harnessD" image:imageURI(@"dddd")];
@@ -1699,6 +1733,7 @@ static void loadLyrics(void) {
                                                [colorName([SGRPlayerField() valueForKey:@"_image"]) isEqual:@"blue"] &&
                                                hueNear(SGRPlayerField().resolvedColor, 2.0 / 3)), ^{
                             UIImage *fetchedD = SGRNowPlayingArtwork(NULL, NULL);
+                            UIColor *blue = SGRPlayerField().resolvedColor;
                             HARNESS_CHECK(SGRPlayerLyricsOpen() && thumbnail().window && thumbnail().image == fetchedD);
                             // Ordering 1: D -> E with Kit failing, E's native write arrives AFTER track change.
                             serve(imageURI(@"eeee"), solid(UIColor.redColor), 0.1, YES);
@@ -1706,12 +1741,12 @@ static void loadLyrics(void) {
                             NSString *owner = nil;
                             HARNESS_CHECK(SGRPlayerLyricsOpen());
                             HARNESS_CHECK(SGRNowPlayingArtwork(&owner, NULL) == fetchedD && [owner isEqual:@"spotify:track:harnessD"]);
-                            HARNESS_CHECK(thumbnail().window && thumbnail().image == nil && fieldNeutral());
+                            HARNESS_CHECK(thumbnail().window && thumbnail().image == nil && holdsBackdrop(blue));
                             // Unverified slot bitmap and late D delivery during handover must not populate E.
                             self->_cover.image = solid(UIColor.magentaColor);
                             SGRSetNowPlayingVerifiedArtwork(solid(UIColor.blueColor), @"spotify:track:harnessD", fixtureURL(trackD), SGRArtworkQualityHigh);
                             HARNESS_CHECK(SGRNowPlayingArtwork(&owner, NULL) == fetchedD && [owner isEqual:@"spotify:track:harnessD"]);
-                            HARNESS_CHECK(thumbnail().image == nil && fieldNeutral());
+                            HARNESS_CHECK(thumbnail().image == nil && holdsBackdrop(blue));
                             // Verified native write for E arrives on shipping CoverArtCellImpl/Encore path.
                             UIImage *yellowE = solid(UIColor.yellowColor);
                             setFixtureContent(self->_cover.superview, fixtureURL(SGPlayerState().track));
@@ -1799,28 +1834,28 @@ static void loadLyrics(void) {
                                                       [owner isEqual:@"spotify:track:harnessG"] &&
                                                       thumbnail().image == exactG &&
                                                       [SGRPlayerField() valueForKey:@"_image"] == exactG);
-                                        // Landscape lyrics handover (B2): skip G -> H while offline with delayed receipt
-                                        // must clear visible landscape cover and field to neutral while keeping Kit's
-                                        // last-published artwork G intact, then update both when verified H arrives.
+                                        // Keep the outgoing landscape frame until verified artwork arrives.
                                         SGRPlayerShowLandscape(YES);
-                                        afterState(PLAYER_GATE(landscapeScreen() &&
+                                        // The artwork can arrive before UIKit starts the turn. A return request
+                                        // then sees the initial portrait orientation, not a completed round trip.
+                                        afterState(PLAYER_GATE(UIInterfaceOrientationIsLandscape(self.window.windowScene.interfaceOrientation) &&
+                                                               landscapeScreen() && !landscapeScreen().transitionCoordinator &&
                                                                ((UIImageView *)[landscapeScreen() valueForKey:@"_cover"]).image == exactG &&
                                                                [[[landscapeScreen() valueForKey:@"_field"] valueForKey:@"_image"] isEqual:exactG]), ^{
                                             UIViewController *land = landscapeScreen();
                                             UIImageView *landCover = [land valueForKey:@"_cover"];
                                             SGRArtworkField *landField = [land valueForKey:@"_field"];
                                             UILabel *landTitle = [land valueForKey:@"_title"];
+                                            UIColor *outgoingColor = landField.fieldColor;
                                             serve(imageURI(@"1111"), solid(UIColor.redColor), 0.1, YES);
                                             [self playTrack:@"spotify:track:harnessH" image:imageURI(@"1111")];
                                             NSString *owner = nil;
                                             HARNESS_CHECK(SGRNowPlayingArtwork(&owner, NULL) == exactG &&
                                                           [owner isEqual:@"spotify:track:harnessG"]);
                                             HARNESS_CHECK([landTitle.text isEqual:@"spotify:track:harnessH"] &&
-                                                          landCover.image == nil &&
-                                                          [landField valueForKey:@"_image"] == nil &&
-                                                          landField.paletteColor == nil &&
-                                                          landField.resolvedColor == nil &&
-                                                          [landField.fieldColor isEqual:SGRFieldShownColor(SGRNeutralField())]);
+                                                          landCover.image == exactG &&
+                                                          [landField valueForKey:@"_image"] == exactG &&
+                                                          [landField.fieldColor isEqual:outgoingColor]);
                                             UIImage *greenH = solid(UIColor.greenColor);
                                             setFixtureContent(self->_cover.superview, fixtureURL(SGPlayerState().track));
                                             self->_cover.image = greenH;
@@ -1831,8 +1866,13 @@ static void loadLyrics(void) {
                                                 HARNESS_CHECK(SGRNowPlayingArtwork(&owner, NULL) == greenH &&
                                                               [owner isEqual:@"spotify:track:harnessH"]);
                                                 SGRPlayerShowLandscape(NO);
-                                                NSLog(@"[harness] lyrics-open-offline checks: 6 of 6 right -- PASS");
-                                                exit(0);
+                                                // Exiting mid-rotation leaves the pooled simulator in landscape.
+                                                afterState(PLAYER_GATE(!landscapeScreen() && self.window.isKeyWindow &&
+                                                                       UIInterfaceOrientationIsPortrait(self.window.windowScene.interfaceOrientation) &&
+                                                                       !root.transitionCoordinator), ^{
+                                                    NSLog(@"[harness] lyrics-open-offline checks: 6 of 6 right -- PASS");
+                                                    exit(0);
+                                                });
                                             });
                                         });
                                     });
@@ -1853,11 +1893,6 @@ static void loadLyrics(void) {
             for (UIView *view in host.subviews)
                 if ([NSStringFromClass(view.class) isEqualToString:@"SGRPlayerLyricsOverlay"]) return [view valueForKey:@"cover"];
             return nil;
-        };
-        BOOL (^fieldNeutral)(void) = ^BOOL {
-            SGRArtworkField *field = SGRPlayerField();
-            return [field valueForKey:@"_image"] == nil && field.paletteColor == nil && field.resolvedColor == nil &&
-                   [field.fieldColor isEqual:SGRFieldShownColor(SGRNeutralField())];
         };
         UIImage *first = self->_cover.image;
         HarnessWhen(@"compact iPad offline lyrics ready", ^BOOL{
@@ -1880,17 +1915,21 @@ static void loadLyrics(void) {
                 UIImage *yellowA = solid(UIColor.yellowColor);
                 setFixtureContent(self->_cover.superview, fixtureURL(SGPlayerState().track));
                 self->_cover.image = yellowA;
-                afterState(PLAYER_GATE(SGRPlayerTwoColumns() && SGRPlayerLyricsOpen() && thumbnail().image == yellowA), ^{
+                afterState(PLAYER_GATE(SGRPlayerTwoColumns() && SGRPlayerLyricsOpen() && thumbnail().image == yellowA &&
+                                       hueNear(SGRPlayerField().resolvedColor, 1.0 / 6)), ^{
                     HARNESS_CHECK(thumbnail().window && [SGRPlayerField() valueForKey:@"_image"] == yellowA);
-                    // Wide offline skip A -> B with delayed receipt keeps wide lyrics open and clears to neutral.
+                    UIColor *yellow = SGRPlayerField().resolvedColor;
                     serve(imageURI(@"bbbb"), solid(UIColor.redColor), 0.1, YES);
                     [self playTrack:@"spotify:track:harnessB" image:imageURI(@"bbbb")];
                     HARNESS_CHECK(SGRPlayerTwoColumns() && SGRPlayerLyricsOpen() &&
-                                  thumbnail().window && thumbnail().image == nil && fieldNeutral());
+                                  thumbnail().window && thumbnail().image == nil && holdsBackdrop(yellow));
                     UIImage *greenB = solid(UIColor.greenColor);
                     setFixtureContent(self->_cover.superview, fixtureURL(SGPlayerState().track));
                     self->_cover.image = greenB;
-                    afterState(PLAYER_GATE(thumbnail().image == greenB && [SGRPlayerField() valueForKey:@"_image"] == greenB), ^{
+                    afterState(PLAYER_GATE(thumbnail().image == greenB && [SGRPlayerField() valueForKey:@"_image"] == greenB &&
+                                           hueNear(SGRPlayerField().resolvedColor, 1.0 / 3)), ^{
+                        NSString *owner = nil;
+                        HARNESS_CHECK(SGRNowPlayingArtwork(&owner, NULL) == greenB && [owner isEqual:@"spotify:track:harnessB"]);
                         NSLog(@"[harness] lyrics-wide-offline checks: 4 of 4 right -- PASS");
                         exit(0);
                     });
@@ -1914,7 +1953,7 @@ static void loadLyrics(void) {
                     transition.cancelled = cancel;
                     player.dismissal = transition;
                     [player viewWillDisappear:YES];
-                    HARNESS_CHECK(covers.alpha == 1);
+                    HARNESS_CHECK(SGRPlayerLyricsOpen() && lyrics.window && covers.alpha == 0);
                     if (cancel) [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
                     if (transition.finish) transition.finish((id)transition);
                     player.dismissal = nil;
@@ -2504,6 +2543,23 @@ static void loadLyrics(void) {
             }
             if ([scenario() isEqual:@"lyric-line-chip-live"]) {
                 HARNESS_CHECK(CGRectEqualToRect(text, preview));
+                HarnessDismissal *dismissal = [HarnessDismissal new];
+                player.dismissal = dismissal;
+                SGRHarnessDrag(YES);
+                [scrollUnit viewWillDisappear:YES];
+                [player viewWillDisappear:YES];
+                SGRHarnessPlayFrom(61000);
+                [(id<SGPlayerStateObserver>)line playerStateDidChange:SGPlayerState()];
+                HARNESS_CHECK([words.text isEqual:@"Second verse"]);
+                [player viewDidDisappear:YES];
+                SGRHarnessDrag(NO);
+                player.dismissal = nil;
+                SGRHarnessPlayFrom(1000);
+                [(id<SGPlayerStateObserver>)line playerStateDidChange:SGPlayerState()];
+                HARNESS_CHECK([words.text isEqual:@"Second verse"]);
+                [scrollUnit viewWillAppear:YES];
+                [player viewWillAppear:YES];
+                HARNESS_CHECK(![words.text isEqual:@"Second verse"]);
                 SGRHarnessSetTrack(@"spotify:track:harness", nil, YES);
                 HARNESS_CHECK(![[line valueForKey:@"timer"] isValid]);
                 SGRHarnessPlayFrom(61000);
@@ -2585,6 +2641,7 @@ static void loadLyrics(void) {
                                     [NSNotificationCenter.defaultCenter postNotificationName:SGKaraokeLinesKeptNotification object:@"harness"];
                                     HARNESS_CHECK(!line.userInteractionEnabled && ![[line valueForKey:@"timer"] isValid]);
                                     NSLog(@"[harness] lyric-line passed (idle clock, seek, live chip, lyrics handover)");
+                                    NSLog(@"[harness] lyric-line-chip-live checks: 1 of 1 right -- PASS");
                                     exit(0);
                                 });
                             });
@@ -2760,10 +2817,10 @@ static void loadLyrics(void) {
         afterState(PLAYER_GATE(headerUnit.view.window), ^{ [self runHeaderChecks]; });
     else if ([scenario() isEqualToString:@"options"]) [self runOptionsChecks];
     else if ([scenario() isEqualToString:@"renderer"]) [self runRendererChecks];
-    else if ([scenario() isEqualToString:@"automix"]) SGRHarnessRunAutoMix(self.window, _units[2], _tilt, _background);
+    else if ([scenario() isEqualToString:@"automix"]) SGRHarnessRunAutoMix(self.window, _units[2], _tilt, _background, pixelAtPoint);
     else if ([scenario() isEqualToString:@"background"]) {
-        extern void SGRHarnessRunBackground(UIWindow *, UIViewController *, UIView *);
-        dispatch_async(dispatch_get_main_queue(), ^{ SGRHarnessRunBackground(self.window, _background, _tilt); });
+        extern void SGRHarnessRunBackground(UIWindow *, UIViewController *, UIView *, UIViewController *, UIImageView *);
+        dispatch_async(dispatch_get_main_queue(), ^{ SGRHarnessRunBackground(self.window, _background, _tilt, footer, _connectImage); });
     }
     // Opened, closed and opened again, so a screenshot can be taken of each state and of the move itself.
     else if (!stripCheck) for (NSNumber *at in @[@2, @6, @10]) {
@@ -2858,7 +2915,7 @@ static void after(NSTimeInterval seconds, dispatch_block_t block) {
 }
 
 - (void)start {
-    if ([scenario() isEqual:@"lyrics-open-offline"] || [scenario() isEqual:@"lyrics-wide-offline"]) {
+    if ([scenario() hasPrefix:@"lyrics-placeholder"] || [scenario() isEqual:@"lyrics-open-offline"] || [scenario() isEqual:@"lyrics-wide-offline"]) {
         // Spotify's own picture, which the Kit cannot take as the track's, and the track's picture failing as offline.
         [self showOnScreen:solid(UIColor.orangeColor)];
         serve(imageURI(@"aaaa"), solid(UIColor.purpleColor), 0.2, YES);
@@ -3120,11 +3177,19 @@ static void logLandscape(NSString *step, NSString *want) {
         [self playTrack:@"spotify:track:harnessB" image:imageURI(@"bbbb")];
     }],
     @[PLAYER_GATE(draws(@"green")), ^{
+        harnessMotion = allowMotion;
+        _TtC28NowPlaying_ContentLayersImpl16CoverArtCellImpl *cell = (id)firstOfClass(self->_covers, @"_TtC28NowPlaying_ContentLayersImpl16CoverArtCellImpl");
+        cell.coverArtView = self->_cover.superview.superview.superview;
+        setFixtureContent(self->_cover.superview, fixtureURL(SGPlayerState().track));
         [self showOnScreen:green];
+        UIView *metadata = SGRPlayerTrackMetadata();
+        HARNESS_CHECK(metadata.window && self->_tilt.layer.animationKeys.count && metadata.layer.animationKeys.count);
         [self check:@"2 album switch, the screens late" want:@"green"];
         older = serve(imageURI(@"cccc"), blue, 0, NO);
         older.held = YES;
         [self playTrack:@"spotify:track:harnessC" image:imageURI(@"cccc")];
+        HARNESS_CHECK(!metadata.layer.animationKeys.count && CGAffineTransformIsIdentity(metadata.transform) && metadata.alpha == 1);
+        cell.coverArtView = nil;
     }],
     @[PLAYER_GATE(pictureReady(older)), ^{
         [self showOnScreen:blue];
@@ -3494,9 +3559,10 @@ static BOOL motionDeepensDown(NSURL *file, NSString **detail) {
     void (^when)(id, dispatch_block_t) = ^(id ready, dispatch_block_t action) {
         [script addObject:@[ready, action]];
     };
-    if (!mirrorOnly) when(PLAYER_GATE(self.window.isKeyWindow && SGPlayerState()), ^{
+    if (!mirrorOnly) when(PLAYER_GATE(self.window.isKeyWindow && UIApplication.sharedApplication.applicationState == UIApplicationStateActive && SGPlayerState()), ^{
         [self expect:!SGRPlayerMotionShowing() && !SGRPlayerField() && sg_canvasServed == 0 step:@"before the player opened"
               detail:[NSString stringWithFormat:@"clips served %lu, field %@", (unsigned long)sg_canvasServed, SGRPlayerField() ? @"made" : @"not made"]];
+        [self->_tilt setNeedsLayout];
         [self->_tilt layoutIfNeeded];
         _TtCE15Encore_MediaKitO16EncoreFoundation6Encore9ImageView *holder = (id)self->_cover.superview;
         holder->image = markedCover();
@@ -3740,6 +3806,9 @@ static BOOL motionDeepensDown(NSURL *file, NSString **detail) {
         AVPlayerLayer *clip = [motionView() valueForKey:@"_clip"];
         [self expect:player.rate > 0 && clip.readyForDisplay step:@"playing" detail:[NSString stringWithFormat:@"clip at rate %.1f, %@", player.rate,
               clip.readyForDisplay ? @"drawn" : @"not drawn"]];
+        SGRHarnessDrag(YES);
+        HARNESS_CHECK(player.rate > 0 && clip.readyForDisplay);
+        SGRHarnessDrag(NO);
         SGRHarnessSetTrack(@"spotify:track:harnessA", imageURI(@"aaaa"), YES);
         AVPlayer *paused = [motionView() valueForKey:@"_player"];
         [self expect:motionView() && paused.rate == 0 step:@"paused" detail:[NSString stringWithFormat:@"clip %@ at rate %.1f",
@@ -3875,8 +3944,14 @@ static NSString *stillName(void) {
         SGRSelectPlayerBackground(kind, nil, nil);
     };
     BOOL (^ordinary)(void) = ^BOOL { return !SGRPlayerMotionShowing() && !self->_covers.layer.mask; };
+    BOOL (^artworkFor)(NSString *) = ^BOOL(NSString *track) {
+        NSString *uri = nil;
+        SGRNowPlayingArtwork(&uri, NULL);
+        return [uri isEqualToString:track];
+    };
     __block UIView *first = nil;
-    __block BOOL lowPower = NO;
+    __block BOOL lowPower = NO, powerHandled = NO;
+    __block NSUInteger ticketsStarted = 0, ticketsBefore = 0;
     __block SGRHarnessPicture *lateB, *lateC, *lateE;
     UIImage *green = solidPixels(UIColor.greenColor, 600), *blue = solidPixels(UIColor.blueColor, 600),
             *yellow = solidPixels(UIColor.yellowColor, 299), *thumb = solidPixels(UIColor.magentaColor, 120),
@@ -3925,6 +4000,8 @@ static NSString *stillName(void) {
             UIVisualEffectView *seam = [stillView() valueForKey:@"_seamBlur"];
             [self expect:stillView() && fieldCovered() && !seam.effect step:@"faded in" detail:[NSString stringWithFormat:@"field %@, seam blur %@",
                   fieldCovered() ? @"covered" : @"drawn", seam.effect ? @"on" : @"off"]];
+            HARNESS_CHECK(SGRPlayerCoverHidden());
+            SGRHarnessCheckLiveMorph(self->_background, pixelAtPoint);
             NSLog(@"[harness] still: screenshot the still now");
         }],
         @[@0, ^{ SGRPlayerToggleLyrics(); }],
@@ -4019,25 +4096,116 @@ static NSString *stillName(void) {
         }],
         @[PLAYER_GATE([stillName() isEqualToString:@"cyan 600 px"]), ^{
             [self expect:[stillName() isEqualToString:@"cyan 600 px"] step:@"back from the Visualizer" detail:stillName()];
-            // Low Power Mode, which the process is made to report (Reduce Motion takes the same path, motionAllowed).
+            // Low Power Mode, which the process is made to report (Reduce Motion and serious heat take the same path,
+            // motionAllowed): video clips are held off, while the static full-screen still stays shown.
             Class info = object_getClass(NSProcessInfo.processInfo);
             for (NSString *name in @[@"isLowPowerModeEnabled", @"lowPowerModeEnabled"]) {
                 Method method = class_getInstanceMethod(info, NSSelectorFromString(name));
                 if (method) method_setImplementation(method, imp_implementationWithBlock(^BOOL(id process) { return lowPower; }));
             }
+            // Observe synchronous SGMotionTicket creation to assert lookup initiation directly at transition boundaries.
+            Class ticketClass = NSClassFromString(@"SGMotionTicket");
+            id (*origTicketInit)(id, SEL) = (id (*)(id, SEL))class_getMethodImplementation(NSObject.class, @selector(init));
+            class_addMethod(ticketClass, @selector(init), imp_implementationWithBlock(^id(id self_) {
+                ticketsStarted++;
+                return origTicketInit(self_, @selector(init));
+            }), "@@:");
             lowPower = YES;
+            powerHandled = NO;
+            ticketsBefore = ticketsStarted;
+            setenv("HARNESS_CANVAS", [NSString stringWithFormat:@"https://canvas.harness/lpm-%d.mp4", getpid()].UTF8String, 1);
             [NSNotificationCenter.defaultCenter postNotificationName:NSProcessInfoPowerStateDidChangeNotification object:nil];
+            dispatch_async(dispatch_get_main_queue(), ^{ powerHandled = YES; });
         }],
-        @[PLAYER_GATE(ordinary()), ^{
-            [self expect:ordinary() step:@"Low Power Mode keeps the cover" detail:ordinary() ? @"the ordinary cover" : stillName()];
-            // The Kit telling of a cover meanwhile does not bring the still back either.
-            [NSNotificationCenter.defaultCenter postNotificationName:SGRNowPlayingArtworkDidChangeNotification object:nil];
-            [self expect:ordinary() step:@"a cover in under Low Power Mode" detail:ordinary() ? @"the ordinary cover" : stillName()];
+        @[PLAYER_GATE(powerHandled), ^{
+            [self expect:stillView() && [stillName() isEqualToString:@"cyan 600 px"] && self->_covers.layer.mask != nil && ticketsStarted == ticketsBefore
+                    step:@"Low Power Mode keeps the full-screen still and starts no clip lookup"
+                  detail:[NSString stringWithFormat:@"%@, tickets %lu", stillName(), (unsigned long)(ticketsStarted - ticketsBefore)]];
+            // A fresh track skip under Low Power Mode also declines clip lookup synchronously while keeping stills active.
+            [self playTrack:@"spotify:track:harnessLPM" image:imageURI(@"ffff")];
+            [self expect:ticketsStarted == ticketsBefore
+                    step:@"Low Power Mode declines clip lookup on track skip"
+                  detail:[NSString stringWithFormat:@"tickets %lu", (unsigned long)(ticketsStarted - ticketsBefore)]];
+        }],
+        @[PLAYER_GATE(artworkFor(@"spotify:track:harnessLPM") && stillView() && [stillName() isEqualToString:@"cyan 600 px"]), ^{
+            [self expect:stillView() && [stillName() isEqualToString:@"cyan 600 px"] && ticketsStarted == ticketsBefore
+                    step:@"Low Power Mode shows new track still with zero clip lookups started"
+                  detail:[NSString stringWithFormat:@"%@, tickets %lu", stillName(), (unsigned long)(ticketsStarted - ticketsBefore)]];
             lowPower = NO;
             [NSNotificationCenter.defaultCenter postNotificationName:NSProcessInfoPowerStateDidChangeNotification object:nil];
         }],
-        @[PLAYER_GATE([stillName() hasPrefix:@"cyan"]), ^{
-            [self expect:[stillName() hasPrefix:@"cyan"] step:@"Low Power Mode off" detail:stillName()];
+        @[PLAYER_GATE(ticketsStarted > ticketsBefore && SGRPlayerMotionShowing() && [motionView() valueForKey:@"_player"] && !stillView()), ^{
+            [self expect:ticketsStarted > ticketsBefore && SGRPlayerMotionShowing() && [motionView() valueForKey:@"_player"] && !stillView()
+                    step:@"Low Power Mode off starts lookup and lets the clip replace the still"
+                  detail:[NSString stringWithFormat:@"tickets %lu, %@", (unsigned long)(ticketsStarted - ticketsBefore),
+                          [motionView() valueForKey:@"_player"] ? @"clip playing" : stillName()]];
+            // Turning Low Power Mode back on replaces an active video clip with the static full-screen still without starting a lookup.
+            ticketsBefore = ticketsStarted;
+            lowPower = YES;
+            [NSNotificationCenter.defaultCenter postNotificationName:NSProcessInfoPowerStateDidChangeNotification object:nil];
+        }],
+        @[PLAYER_GATE(stillView() && [stillName() isEqualToString:@"cyan 600 px"]), ^{
+            [self expect:stillView() && [stillName() isEqualToString:@"cyan 600 px"] && ![motionView() valueForKey:@"_player"] && ticketsStarted == ticketsBefore
+                    step:@"Low Power Mode replaces an active clip with the full-screen still"
+                  detail:[NSString stringWithFormat:@"%@, tickets %lu", stillName(), (unsigned long)(ticketsStarted - ticketsBefore)]];
+            setStill(NO);
+        }],
+        @[PLAYER_GATE(ordinary() && !scrimShown()), ^{
+            // With the still switch off, Low Power Mode reverts to the ordinary cover.
+            [self expect:ordinary() && !scrimShown() step:@"switched off under Low Power Mode"
+                  detail:[NSString stringWithFormat:@"%@, scrim %@", ordinary() ? @"the ordinary cover" : stillName(), scrimShown() ?: @"none"]];
+            unsetenv("HARNESS_CANVAS");
+            lowPower = NO;
+            [NSNotificationCenter.defaultCenter postNotificationName:NSProcessInfoPowerStateDidChangeNotification object:nil];
+            // Square 1:1 clip plays full-screen (>= 4:3, cover hidden, no scrim) when still switch is on,
+            // and moves cleanly back to inCover when toggled off.
+            serve(imageURI(@"1111"), cyan, 0, NO);
+            setenv("HARNESS_CANVAS", [NSString stringWithFormat:@"https://canvas.harness/square-still-%d.mp4", getpid()].UTF8String, 1);
+            setStill(YES);
+            [self playTrack:@"spotify:track:harnessSquare" image:imageURI(@"1111")];
+        }],
+        @[PLAYER_GATE(SGRPlayerMotionShowing() && [motionView() valueForKey:@"_player"] && !stillView() && SGRNowPlayingArtwork(NULL, NULL)), ^{
+            UIView *motion = motionView();
+            [motion layoutIfNeeded];
+            CALayer *picture = [motion valueForKey:@"_still"];
+            CGFloat width = picture.bounds.size.width, tall = picture.bounds.size.height;
+            [self expect:SGRPlayerMotionShowing() && ![[motion valueForKey:@"inCover"] boolValue] && self->_covers.layer.mask != nil &&
+                         fabs(tall - round(width * 4 / 3)) < 1 && !scrimShown()
+                    step:@"square 1:1 clip plays full-screen when still switch is on"
+                  detail:[NSString stringWithFormat:@"picture %.0fx%.0f, cover %@, scrim %@", width, tall,
+                          self->_covers.layer.mask ? @"hidden" : @"shown", scrimShown() ?: @"none"]];
+            setStill(NO);
+        }],
+        @[PLAYER_GATE(!SGRPlayerMotionShowing() && !motionView() && !self->_covers.layer.mask &&
+                      [[firstOfClass(self->_covers, @"SGRPlayerMotionView") valueForKey:@"inCover"] boolValue]), ^{
+            UIView *coverClip = firstOfClass(self->_covers, @"SGRPlayerMotionView");
+            [self expect:!SGRPlayerMotionShowing() && !self->_covers.layer.mask && [[coverClip valueForKey:@"inCover"] boolValue]
+                    step:@"toggling still switch off returns square clip to cover"
+                  detail:coverClip ? @"inCover" : @"missing"];
+            setStill(YES);
+        }],
+        @[PLAYER_GATE(SGRPlayerMotionShowing() && [motionView() valueForKey:@"_player"] && ![[motionView() valueForKey:@"inCover"] boolValue] &&
+                      self->_covers.layer.mask != nil && !firstOfClass(self->_covers, @"SGRPlayerMotionView")), ^{
+            [self expect:SGRPlayerMotionShowing() && ![[motionView() valueForKey:@"inCover"] boolValue] && self->_covers.layer.mask != nil
+                    step:@"toggling still switch on returns square clip to full-screen"
+                  detail:@"full-screen"];
+            // Clip gaveUp falls back to the full-screen still instead of reverting to the small square cover.
+            void (^gaveUp)(NSString *) = [motionView() valueForKey:@"gaveUp"];
+            HARNESS_CHECK(gaveUp != nil);
+            gaveUp(@"harness failure");
+        }],
+        @[PLAYER_GATE(stillView() && [stillName() isEqualToString:@"cyan 600 px"] && SGRPlayerTrackHasNoClip()), ^{
+            [self expect:stillView() && [stillName() isEqualToString:@"cyan 600 px"] && SGRPlayerTrackHasNoClip()
+                    step:@"clip gaveUp falls back to full-screen still" detail:stillName()];
+            // Poster extraction failure also falls back to the full-screen still.
+            serve(imageURI(@"2222"), green, 0, NO);
+            setenv("HARNESS_CANVAS", [NSString stringWithFormat:@"https://canvas.harness/badposter-%d.mp4", getpid()].UTF8String, 1);
+            [self playTrack:@"spotify:track:harnessBadPoster" image:imageURI(@"2222")];
+        }],
+        @[PLAYER_GATE(stillView() && [stillName() isEqualToString:@"green 600 px"] && SGRPlayerTrackHasNoClip()), ^{
+            [self expect:stillView() && [stillName() isEqualToString:@"green 600 px"] && SGRPlayerTrackHasNoClip()
+                    step:@"clip poster failure falls back to full-screen still" detail:stillName()];
+            unsetenv("HARNESS_CANVAS");
             setStill(NO);
         }],
         @[PLAYER_GATE(ordinary() && !scrimShown()), ^{
@@ -4500,8 +4668,16 @@ static void installSettingsWorkProbes(void) {
         [center postNotificationName:name object:UIApplication.sharedApplication];
     };
     step(0, ^{
-        closedDecoder = motionOn();
-        activity(UIApplicationWillResignActiveNotification);
+        __weak UIView *stoppedMotion;
+        @autoreleasepool {
+            UIView *probe = [[NSClassFromString(@"SGRPlayerMotionView") alloc] initWithFrame:CGRectZero];
+            stoppedMotion = probe;
+            closedDecoder = motionOn();
+            activity(UIApplicationWillResignActiveNotification);
+            [probe performSelector:@selector(stop)];
+        }
+        [self expect:!stoppedMotion step:@"a stopped motion view is not retained by activity notifications"
+              detail:stoppedMotion ? @"still retained" : @"released"];
         [self expect:!motionOn() && !hillsOn() step:@"resigning active removes motion from the visible card" detail:cardState()];
         [nav pushViewController:[UIViewController new] animated:NO];
         [NSUserDefaults.standardUserDefaults setBool:YES forKey:SGRKeyPlayerAnimatedStill];
@@ -8039,7 +8215,19 @@ static double bandDiff(NSData *a, NSData *b) {
         return [NSString stringWithFormat:@"Smooth %@, %lu Metal layers", [[fluid valueForKey:@"_gpuShown"] boolValue] ? @"showing" : @"not showing",
                 (unsigned long)metalLayersIn(field.layer)];
     };
-    when(PLAYER_GATE(SGRPlayerField().window), ^{ SGRHarnessSetTrack(@"spotify:track:harnessA", imageURI(@"aaaa"), YES); });
+    when(PLAYER_GATE(SGRPlayerField().window), ^{
+        SGRSetFluidRenderer(SGRFluidRendererSmooth);
+        SGRHarnessSetTrack(@"spotify:track:harnessA", imageURI(@"aaaa"), NO);
+    });
+    when(PLAYER_GATE([[fluidLayerIn(SGRPlayerField().layer) valueForKey:@"_gpuShown"] boolValue] && SGRPlayerField().artworkMoving), ^{
+        SGRHarnessDrag(YES);
+        captureNextFrame((id)fluidLayerIn(SGRPlayerField().layer).sublayers.firstObject);
+    });
+    when(PLAYER_GATE(capturedPixel), ^{
+        HARNESS_CHECK(SGRPlayerField().artworkMoving);
+        SGRHarnessDrag(NO);
+        SGRHarnessSetTrack(@"spotify:track:harnessA", imageURI(@"aaaa"), YES);
+    });
     for (NSUInteger cycle = 0; cycle < kCycles; cycle++) {
         __block CFTimeInterval switchedAt = 0;
         NSMutableDictionary<NSNumber *, NSData *> *early = [NSMutableDictionary dictionary];
@@ -8176,8 +8364,10 @@ static double bandDiff(NSData *a, NSData *b) {
     step(1, ^{
         // Hold Metal submissions through the screenshot so a later drawable cannot satisfy it.
         [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
         probe.covered = NO;
         [self expect:gpu.superlayer.hidden step:@"old cover stays concealed during preparation" detail:state()];
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillEnterForegroundNotification object:nil];
     });
     when(PLAYER_GATE(!gpu.superlayer.hidden), ^{
         NSData *surface = fieldBand(probe);
@@ -8503,6 +8693,124 @@ static double bandDiff(NSData *a, NSData *b) {
         [self expect:presentedPixel[2] > MAX(presentedPixel[0], presentedPixel[1]) && !portraitFluid.hidden &&
                      fluidPreparations(portraitFluid) == portraitBefore + 1
                 step:@"portrait returns on the latest blue frame" detail:state()];
+    });
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    __block SGRHarnessPicture *delayed, *upgrade;
+    UIImage *native = solid(UIColor.greenColor);
+    __block dispatch_block_t releaseNative;
+    void (^backgroundSkip)(NSString *, NSString *) = ^(NSString *track, NSString *picture) {
+        [center postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+        lifecycleState = UIApplicationStateBackground;
+        [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+        [self playTrack:track image:picture];
+    };
+    void (^checkBand)(NSString *, int) = ^(NSString *description, int channel) {
+        UIView *field = SGRPlayerField();
+        NSData *band = fieldBand(field);
+        NSUInteger width = lround(field.bounds.size.width);
+        const uint8_t *p = (const uint8_t *)band.bytes + 4 * (width / 2 + 28 * width);
+        BOOL matches = channel < 0 ? p[0] > 0 && p[0] == p[1] && p[1] == p[2] :
+            p[channel] > MAX(p[(channel + 1) % 3], p[(channel + 2) % 3]);
+        [self expect:matches step:description detail:[NSString stringWithFormat:@"field RGB %u,%u,%u", p[0], p[1], p[2]]];
+    };
+    step(0, ^{
+        lifecycleState = UIApplicationStateActive;
+        simulatedState = imp_implementationWithBlock(^UIApplicationState(id app) { return lifecycleState; });
+        originalState = method_setImplementation(appState, simulatedState);
+        delayed = serve(imageURI(@"187a"), solid(UIColor.redColor), 0, NO);
+        delayed.held = YES;
+        portraitBefore = fluidPreparations(portraitFluid);
+        UIScene *scene = SGRPlayerField().window.windowScene;
+        HARNESS_CHECK(scene);
+        [center postNotificationName:UISceneDidEnterBackgroundNotification object:scene];
+        backgroundSkip(@"spotify:track:delayed", imageURI(@"187a"));
+        [self expect:!pictureReady(delayed) && fluidPreparations(portraitFluid) == portraitBefore &&
+                     !SGRPlayerField().artworkMoving step:@"background skip starts no fetch, blur or motion" detail:state()];
+        [center postNotificationName:UIApplicationWillEnterForegroundNotification object:nil];
+        [self expect:!pictureReady(delayed) && fluidPreparations(portraitFluid) == portraitBefore &&
+                     [colorName(SGRNowPlayingArtwork(NULL, NULL)) isEqual:@"blue"]
+                step:@"app entry alone cannot resume an explicitly backgrounded player scene" detail:state()];
+        [center postNotificationName:UISceneWillEnterForegroundNotification object:scene];
+        [self expect:!SGRNowPlayingArtwork(NULL, NULL) && !SGRPlayerField().paletteColor
+                step:@"foreground entry withdraws the old blue owner and palette" detail:state()];
+        checkBand(@"delayed foreground cover has a lit backing, not black or stale blue", -1);
+    });
+    when(PLAYER_GATE(pictureReady(delayed)), ^{
+        [self expect:UIApplication.sharedApplication.applicationState == UIApplicationStateBackground
+                step:@"foreground fetch reaches the server before applicationState advances" detail:state()];
+        deliverPicture(delayed);
+    });
+    when(PLAYER_GATE([colorName(SGRNowPlayingArtwork(NULL, NULL)) isEqual:@"red"] && SGRPlayerField().paletteColor &&
+                     ![[fluidLayerIn(SGRPlayerField().layer) valueForKey:@"preparing"] boolValue]), ^{
+        checkBand(@"the delayed red cover renders before activation", 0);
+        lifecycleState = UIApplicationStateActive;
+        [center postNotificationName:UISceneDidActivateNotification object:SGRPlayerField().window.windowScene];
+        [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+        upgrade = serve(imageURI(@"187d"), solid(UIColor.greenColor), 0, NO);
+        upgrade.held = YES;
+        portraitBefore = fluidPreparations(portraitFluid);
+        backgroundSkip(@"spotify:track:native", imageURI(@"187d"));
+        setFixtureContent(self->_cover.superview, fixtureURL(SGPlayerState().track));
+        self->_cover.image = native;
+        [self expect:[colorName(SGRNowPlayingArtwork(NULL, NULL)) isEqual:@"red"] &&
+                     fluidPreparations(portraitFluid) == portraitBefore && !pictureReady(upgrade)
+                step:@"a background native receipt cannot publish or start preparation" detail:state()];
+        publishProbe = ^BOOL(UIImage *image, dispatch_block_t publish) {
+            if (image != native) return NO;
+            releaseNative = publish;
+            return YES;
+        };
+        [center postNotificationName:UIApplicationWillEnterForegroundNotification object:nil];
+        NSString *owner = nil;
+        [self expect:SGRNowPlayingArtwork(&owner, NULL) == native && [owner isEqual:@"spotify:track:native"] &&
+                     fluidPreparations(portraitFluid) > portraitBefore && !SGRPlayerField().artworkMoving
+                step:@"foreground entry replays a verified Encore receipt and prepares its still immediately" detail:state()];
+        checkBand(@"native cover's first frame is neither black nor old red", -1);
+    });
+    when(PLAYER_GATE(releaseNative && pictureReady(upgrade) && SGRPlayerField().paletteColor), ^{
+        publishProbe = nil;
+        releaseNative();
+        releaseNative = nil;
+        checkBand(@"native green is visible before HTTP and activation", 1);
+        lifecycleState = UIApplicationStateActive;
+        [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+        deliverPicture(upgrade);
+    });
+    __block SGRHarnessPicture *scenePicture;
+    __block NSUInteger sceneSubmissions = 0;
+    when(PLAYER_GATE(SGRNowPlayingArtwork(NULL, NULL) != native &&
+                     [colorName(SGRNowPlayingArtwork(NULL, NULL)) isEqual:@"green"]), ^{
+        UIScene *scene = SGRPlayerField().window.windowScene;
+        HARNESS_CHECK(scene && SGRFluidRendererChosen() == SGRFluidRendererSmooth);
+        frameProbe = ^(CAMetalLayer *layer, id<CAMetalDrawable> drawable, id<MTLCommandBuffer> command) {
+            if (layer.superlayer == portraitFluid) sceneSubmissions++;
+        };
+        scenePicture = serve(imageURI(@"187b"), solid(UIColor.blueColor), 0, NO);
+        scenePicture.held = YES;
+        [center postNotificationName:UISceneDidEnterBackgroundNotification object:scene];
+        SGRHarnessSetTrack(@"spotify:track:scene-only", imageURI(@"187b"), YES);
+        [center postNotificationName:UISceneWillEnterForegroundNotification object:scene];
+    });
+    when(PLAYER_GATE(pictureReady(scenePicture)), ^{ deliverPicture(scenePicture); });
+    when(PLAYER_GATE(SGRPlayerField().paletteColor && [colorName(SGRNowPlayingArtwork(NULL, NULL)) isEqual:@"blue"] &&
+                     ![[portraitFluid valueForKey:@"preparing"] boolValue] &&
+                     [(SGRFluidGPULayer *)portraitFluid.sublayers.firstObject ready]), ^{
+        gpu = (SGRFluidGPULayer *)portraitFluid.sublayers.firstObject;
+        checkBand(@"scene entry prepares the blue Light still while the app stays active", 2);
+        [self expect:UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
+                     !sceneSubmissions && !gpu.rendering
+                step:@"scene entry submits no Smooth frame before scene activation"
+              detail:[NSString stringWithFormat:@"%lu submissions, rendering %d", (unsigned long)sceneSubmissions, gpu.rendering]];
+        frameProbe = nil;
+        captureNextFrame(gpu);
+        [center postNotificationName:UISceneDidActivateNotification object:SGRPlayerField().window.windowScene];
+    });
+    when(PLAYER_GATE(capturedPixel && gpu.hasPresentedCover), ^{
+        [self expect:presentedPixel[2] > MAX(presentedPixel[0], presentedPixel[1])
+                step:@"first Smooth submission after scene activation shows the replacement blue"
+              detail:[NSString stringWithFormat:@"first drawable RGB %d,%d,%d", presentedPixel[0], presentedPixel[1], presentedPixel[2]]];
+        method_setImplementation(appState, originalState);
+        imp_removeBlock(simulatedState);
     });
     step(0, ^{
         HARNESS_CHECK(SGRNowPlayingArtwork(NULL, NULL));
@@ -8960,6 +9268,15 @@ static NSUInteger footerBandsIn(UIView *player) {
 
 // Before every %ctor, so the redesign's gate reads on, and every session gets the picture server.
 __attribute__((constructor(101))) static void sgr_harnessDefaults(void) {
+    if (getenv("HARNESS_FRESH_UI")) {
+        [NSUserDefaults.standardUserDefaults removePersistentDomainForName:NSBundle.mainBundle.bundleIdentifier];
+        for (NSNumber *directory in @[@(NSCachesDirectory), @(NSApplicationSupportDirectory), @(NSDocumentDirectory)]) {
+            NSURL *root = SGDataRoot(directory.unsignedIntegerValue);
+            NSError *error;
+            if (![NSFileManager.defaultManager removeItemAtURL:root error:&error] && error.code != NSFileNoSuchFileError)
+                HARNESS_FAIL(@"cannot reset fixture: %@", error);
+        }
+    }
     if ([scenario() hasPrefix:@"cold-"] || [scenario() isEqual:@"background-sheet"] || [scenario() hasPrefix:@"sheet-photo"]) {
         harnessMotion = allowMotion;
         NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
@@ -9045,6 +9362,7 @@ __attribute__((constructor(101))) static void sgr_harnessDefaults(void) {
     }
     // still: Animated with the full-screen cover off, and no Canvas until the scenario names one.
     if ([scenario() isEqualToString:@"still"]) {
+        harnessMotion = allowMotion;
         [NSUserDefaults.standardUserDefaults setInteger:SGRPlayerBackgroundAnimated forKey:@"spotifyglass.redesign.player.background"];
         [NSUserDefaults.standardUserDefaults setInteger:SGRPlayerBackgroundAnimated forKey:SGRKeyPlayerArtworkBackground];
         [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyPlayerAnimatedStill];
@@ -9078,7 +9396,8 @@ __attribute__((constructor(101))) static void sgr_harnessDefaults(void) {
         for (NSString *key in @[SGRKeyPlayerAnimatedStill, SGRKeyPlayerAnimatedVisualiser, SGRKeyPlayerNoClipBackground, SGRKeyPlayerHoldNoClip, SGRKeyPlayerHideShuffle, SGRKeyPlayerHideRepeat,
                                 SGKeyHideVideoSwitch, SGRKeyPlayerHeaderGlass, SGRKeyPlayerStarAdd, SGRKeyPlayerAddStyle]) [store removeObjectForKey:key];
     }
-    [NSUserDefaults.standardUserDefaults setBool:([scenario() hasPrefix:@"lyric-line"] || [scenario() isEqual:@"preview-tap"] || [scenario() isEqual:@"preview-pending"]) forKey:SGRKeyPlayerLyricLine];
+    [NSUserDefaults.standardUserDefaults setBool:([scenario() hasPrefix:@"lyric-line"] || [scenario() isEqual:@"lyrics-placeholder-line"] ||
+        [scenario() isEqual:@"preview-tap"] || [scenario() isEqual:@"preview-pending"]) forKey:SGRKeyPlayerLyricLine];
     if ([scenario() hasPrefix:@"lyric-line"]) {
         [NSUserDefaults.standardUserDefaults removeObjectForKey:@"spotifyglass.redesign.lyricsTranslation"];
         SGRSetPlayerLineSmall(NO);

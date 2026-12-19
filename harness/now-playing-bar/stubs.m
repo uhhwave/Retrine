@@ -18,16 +18,17 @@ SGAppFont SGAppFontDrawn(void) { return sg_harnessFont; }
 __weak UIView *sgr_nowPlayingRoot;
 NSHashTable<UIView *> *sgr_nowPlayingPainted;
 
-BOOL SGRedesignedUI(void) { return NO; }
+BOOL SGRedesignedUI(void) { return YES; }
 BOOL SGRedesignAvailable(void) { return YES; }
 NSString *SGL(NSString *key, NSString *english) { return english; }
-UIColor *SGRAccentColor(void) { return nil; }
-NSInteger SGRAccentRGB(void) { return 0x1ed760; }
-NSString *const SGRAccentDidChangeNotification = @"harness.accent";
+NSNotificationName const SGRFieldColorDidChangeNotification = @"harness.field";
 UIColor *SGColorRGB(NSInteger rgb) {
-    return [UIColor colorWithRed:((rgb >> 16) & 255) / 255.0 green:((rgb >> 8) & 255) / 255.0 blue:(rgb & 255) / 255.0 alpha:1];
+    CGColorRef cg = CGColorCreateSRGB(((rgb >> 16) & 255) / 255.0, ((rgb >> 8) & 255) / 255.0, (rgb & 255) / 255.0, 1);
+    UIColor *color = [UIColor colorWithCGColor:cg];
+    CGColorRelease(cg);
+    return color;
 }
-void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) {}
+NSString *SGURIString(id uri) { return [uri description]; }
 BOOL sg_harnessLyricsOpened, sg_harnessQueueOpened;
 NSString *const SGRPlayerVisibilityDidChangeNotification = @"harness.visibility";
 CGRect SGRSettledPlayerRect(UIWindow *window) { return CGRectNull; }

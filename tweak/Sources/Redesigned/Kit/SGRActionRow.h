@@ -19,7 +19,7 @@ NSDictionary<NSString *, NSSet<NSString *> *> *SGRSpotifyControlWords(void);
 
 // Whether Spotify's play button `button` (an Encore PlayButtonView) is playing, from the view's own state: the Swift
 // stored property isPlaying, which the Objective-C runtime lists as a one-byte ivar (at 192 in 9.1.90 and 9.2.0), its
-// offset read from the runtime. NO, with `playing` untouched, for any other view or where the property is gone.
+// offset read from the runtime. Without the ivar use the localized control label. NO if neither tells.
 BOOL SGRPlayButtonPlaying(UIView *button, BOOL *playing);
 
 // A capsule the height of SGRActionHeight with a glyph and a word in it, on prominent glass: the one
@@ -35,6 +35,7 @@ BOOL SGRPlayButtonPlaying(UIView *button, BOOL *playing);
 @property (nonatomic, copy) UIColor *contentColor;
 // A circle as wide as it is tall with the glyph alone in its middle; the word is then only its accessibility label.
 @property (nonatomic) BOOL round;
+@property (nonatomic) BOOL systemGlyph;
 @property (nonatomic) BOOL wordOnly;
 // With a fillColor, the glyph and any word shown are cut out of the fill instead of painted on it, so whatever is
 // behind the capsule shows through them (the artist's round Play, SGRKeyArtistCutOutPlay): the capsule's layer takes
@@ -89,8 +90,19 @@ static inline UIImage *SGRCutOutMask(UIView *view, CGRect shape, UIImageView *gl
 // firing it, for a control the row cannot reach: the album page's shuffle floats over the page rather
 // than scrolling with its header, so it is left where it is, concealed, and this stands in for it.
 @interface SGRMirrorButton : UIControl
+- (void)setFlat:(BOOL)flat;
+@property (nonatomic) BOOL followsHeaderMaterial;
+// A full-size charcoal circle with secondary ink unless Follow is on.
+@property (nonatomic) BOOL muted;
+- (void)refreshSymbolTint;
+// A button of the page's own rather than a stand-in for one of Spotify's (the artist's Info): `symbol` drawn in the
+// control's ink, `label` what VoiceOver reads, `action` run on a tap. It then has no source; nil gives the button back
+// to -feedFrom:. Cheap to call again on every pass.
+- (void)showSymbol:(NSString *)symbol label:(NSString *)label action:(dispatch_block_t)action;
+@property (nonatomic, copy) NSString *menuLayoutKey;
+@property (nonatomic, copy) NSString *menuURI;
 @property (nonatomic, weak, readonly) UIView *source;
-// Drawn, in white, when Spotify's button has no image view to copy (a glyph it draws itself).
+// Used for shuffle when its indicator reports state, or when there is no image to copy.
 @property (nonatomic, strong) UIImage *fallbackGlyph;
 // The color to draw the mirrored glyph in, whatever color Spotify drew it. nil, the default, keeps
 // Spotify's -- which is what a glyph that says something by its color needs (shuffle turns the accent
@@ -104,7 +116,7 @@ static inline UIImage *SGRCutOutMask(UIView *view, CGRect shape, UIImageView *gl
 @property (nonatomic, copy) UIColor *onGlyphColor;
 // For a button that shows its state only as a word in the app's language (the artist's Follow): YES with
 // whether it is on once the state is known, from wherever the page reads it. The button then draws
-// stateOffSymbol, or stateOnSymbol in the accent color, and nothing while it answers NO. Set before the
+// stateOffSymbol, or stateOnSymbol in onGlyphColor (default accent), and nothing while it answers NO. Set before the
 // first -feedFrom:; call -feedFrom: again when the state changes.
 @property (nonatomic, copy) BOOL (^readState)(BOOL *on);
 @property (nonatomic, copy) NSString *stateOffSymbol;
@@ -115,8 +127,7 @@ static inline UIImage *SGRCutOutMask(UIView *view, CGRect shape, UIImageView *gl
 // Spotify's download button (SGRDownload.h) is drawn by Lottie, with nothing to copy: for it the button
 // draws the state Spotify reports instead -- the arrow, a ring filling up, the downloaded glyph -- and reads
 // it again while it is on screen, twice a second while a download runs, since nothing Spotify does then
-// lays out anything the page hears. So is the add-to button, drawn as a plus or, saved, a fixed 22pt disc in the
-// accent color with a dark check, as downloaded is.
+// lays out anything the page hears. So is the add-to button, drawn as a plus or, saved, an accent checkmark.
 - (void)feedFrom:(UIView *)source;
 @end
 
@@ -139,6 +150,18 @@ SGRMirrorButton *SGRPinnedMore(UIView *page, const void *key, UIView *source);
 // nil hides the button, and ⋯ is its own circle again. Kept on `page` under `key`, just under ⋯, and cheap to
 // call again on every pass; call it after SGRPinnedMore.
 SGRMirrorButton *SGRPinnedDownload(UIView *page, const void *key, UIView *source);
+// Artist Share takes download's half of the capsule. A nil action leaves ⋯ alone.
+void SGRPinnedShare(UIView *page, NSString *label, void (^action)(UIView *anchor));
+
+// The sticky navigation bar's Encore title, after Spotify places it. Only buttons still on the page
+// take room from it; Cover beside moves them into the scrolling header.
+void SGRLayoutPinnedTitle(UIView *page, UIView *title, UILabel *text);
+void SGRSetPinnedTitleProgress(UIView *page, CGFloat progress);
+void SGRRefreshPinnedTitles(void);
+@class SGRHeaderInfo;
+void SGRLayoutCompactTitle(UIView *page, SGRHeaderInfo *info, NSString *name, UIView *artistBar);
+void SGRDetachCompactTitle(UIView *page, SGRHeaderInfo *info);
+BOOL SGRLayoutNavigationTitle(UINavigationController *navigation, UIView *control);
 
 // A sheet opening within this long of a tap on a pinned ⋯ is that page's context menu.
 static const NSTimeInterval SGRPinnedMoreWindow = 3;

@@ -11,5 +11,6 @@ xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$SDK
     -framework UIKit -framework Foundation -framework CoreGraphics -framework AVFoundation -framework CoreMedia -framework CoreVideo \
     main.m catalog-boundary.m "$OUT/AlbumSections.m" ../../tweak/Sources/Core/SGLog.m ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionCatalog.m \
     ../../tweak/Sources/Shared/Lyrics/LyricsLanguage.m -framework NaturalLanguage -Wl,-dead_strip \
-    ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionTicket.m ../../tweak/Sources/Redesigned/Album/AlbumNotes.m ../../tweak/Sources/Core/SGDataRoot.m -o "$OUT/retrine-album-notes-check"
+    ../../tweak/Sources/Redesigned/Album/AlbumSpotifyCounts.m ../../tweak/Sources/Shared/AdBlock/Protobuf.m \
+    ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionTicket.m ../../tweak/Sources/Redesigned/Album/AlbumNotes.m -o "$OUT/retrine-album-notes-check"
 RETRINE_TEST_ROOT="$OUT/catalog" "$OUT/retrine-album-notes-check" fixtures/catalog.json

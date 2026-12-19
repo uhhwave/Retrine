@@ -12,6 +12,7 @@ APP=$OUT/HomeHeaderCheck.app
 mkdir -p "$APP/Contents/MacOS"
 "$LOGOS" -c generator=internal "$SRC/Redesigned/Home/HomeHeader.x" > "$OUT/HomeHeader.gen.m"
 "$LOGOS" -c generator=internal "$SRC/Redesigned/Home/HomeCards.x" > "$OUT/HomeCards.gen.m"
+"$LOGOS" -c generator=internal "$SRC/Redesigned/Home/HomeTopPicks.x" > "$OUT/HomeTopPicks.gen.m"
 "$LOGOS" -c generator=internal "$SRC/Redesigned/Home/HomeHeadings.x" > "$OUT/HomeHeadings.gen.m"
 "$LOGOS" -c generator=internal "$SRC/Redesigned/ContextMenu/SGRDropdownButtons.x" > "$OUT/DropdownButtons.gen.m"
 SDK=$(xcrun --sdk macosx --show-sdk-path)
@@ -20,6 +21,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     -I"$SRC" -I"$SRC/Redesigned/Home" -I"$HERE/.." -I"$OUT" -Wall -Werror -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations \
     -include "$HERE/../system-menu/focus.h" "$HERE/../system-menu/focus.m" \
     "$HERE/check.m" "$HERE/../scene.m" "$HERE/stubs.m" "$OUT/HomeCards.gen.m" "$OUT/HomeHeadings.gen.m" \
+    "$HERE/ambient.m" "$HERE/../shared/bars-player.m" "$SRC/Redesigned/Kit/SGRFlow.m" \
     -I"$SRC/Redesigned/ContextMenu" "$OUT/DropdownButtons.gen.m" "$SRC/Redesigned/ContextMenu/SGRDropdownController.m" \
     "$SRC/Redesigned/Kit/SGRSurface.m" "$SRC/Core/SGGlass.m" "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" \
     "$SRC/Redesigned/Kit/SGRRestyle.m" "$SRC/Redesigned/Kit/SGRTokens.m" "$SRC/Redesigned/Kit/SGRPalette.m" "$SRC/Core/SGLocalize.m" \

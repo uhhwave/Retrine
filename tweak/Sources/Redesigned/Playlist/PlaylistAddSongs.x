@@ -2,27 +2,48 @@
 #import "Redesigned/Kit/SGRPass.h"
 #import "Redesigned/Kit/SGRGlass.h"
 #import "Redesigned/Kit/SGRChips.h"
+#import "Redesigned/Kit/SGRRestyle.h"
 
+// The row, and the + tile in it, get their frames from layouts below the cell's, after its pass has returned: on a
+// first display that pass sees a row with no width and a tile that is not 48pt yet, so each is styled again from its
+// own layout, which runs once its frame is set.
 static void glassAddBoxes(UIView *holder) {
     if (SGRIsGlassShape(holder)) return;
     BOOL circle = CGSizeEqualToSize(holder.bounds.size, CGSizeMake(48, 48));
     for (UIView *box in holder.subviews) {
         if (SGRIsGlassShape(box)) continue;
         glassAddBoxes(box);
-        if (circle && [box isMemberOfClass:UIView.class] && CGSizeEqualToSize(box.bounds.size, holder.bounds.size) &&
-            SGIsVisibleColor(box.layer.backgroundColor)) SGRGlassFlatBox(box, NO);
+        if (![box isMemberOfClass:UIView.class] || !SGIsVisibleColor(box.layer.backgroundColor)) continue;
+        if (circle && CGSizeEqualToSize(box.bounds.size, holder.bounds.size)) SGRGlassFlatBox(box, NO);
+        else SGRObserveLayout(box, ^(UIView *laidOut) { glassAddBoxes(laidOut.superview); });
     }
+}
+
+static UICollectionViewCell *cellOf(UIView *row) {
+    UIView *view = row.superview;
+    while (view && ![view isKindOfClass:UICollectionViewCell.class]) view = view.superview;
+    return (UICollectionViewCell *)view;
+}
+
+static void styleRow(UICollectionViewCell *cell, UIView *row) {
+    if (!cell.window) return;
+    UIBackgroundConfiguration *background = cell.backgroundConfiguration;
+    if (background && ![background isEqual:UIBackgroundConfiguration.clearConfiguration])
+        cell.backgroundConfiguration = UIBackgroundConfiguration.clearConfiguration;
+    SGRClearCellPaint(cell);
+    glassAddBoxes(row);
 }
 
 %ctor {
     if (!SGRedesignedUI()) return;
-    if (!SGBelowiOS26()) return;
     SGRPassView(NSClassFromString(@"_TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell"), ^(UIView *cell) {
         if (!cell.window) return;
         static char key;
         UIView *row = SGFindRemembered(cell, &key, ^BOOL(UIView *v) {
             return [v.accessibilityIdentifier isEqual:@"PlaylistCuration.AddButton"] || [v.accessibilityIdentifier isEqual:@"Components.UI.AddMediaRow"];
         });
-        if (row) glassAddBoxes(row);
+        if (!row) return;
+        SGRObserveLayout(row, ^(UIView *laidOut) { styleRow(cellOf(laidOut), laidOut); });
+        styleRow((UICollectionViewCell *)cell, row);
     });
 }

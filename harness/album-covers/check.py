@@ -11,11 +11,13 @@ import tempfile
 import uuid
 
 src = Path(__file__).resolve().parents[2] / "tweak/Sources"
+harness = Path(__file__).resolve().parents[1]
 art = src / "Shared/AnimatedArtwork"
+timeout = 60
 
 
 def run(*args, **kw):
-    return subprocess.run(args, check=True, timeout=60, **kw)
+    return subprocess.run(args, check=True, timeout=timeout, **kw)
 
 
 def main(out):
@@ -39,12 +41,14 @@ def main(out):
     exe.parent.mkdir(parents=True)
     (app/"Contents/Info.plist").write_bytes(plistlib.dumps({
         "CFBundleExecutable": "check", "CFBundleIdentifier": "app.retrine.covers.check", "CFBundleVersion": "1",
+        "CFBundlePackageType": "APPL",
     }))
     run(*cc, Path(__file__).with_name("check.m"), out/"store.o", out/"hook.o", out/"media.o", art/"SGMotionClip.m", out/"local.o",
         art/"SGMotionTicket.m", src/"Shared/Player/SGLastTrack.m", src/"Shared/AdBlock/Protobuf.m",
         src/"Redesigned/Kit/SGRPlayingBarsView.m", "-framework", "QuartzCore", "-framework", "UIKit", "-framework", "Foundation",
         "-framework", "AVFoundation", "-framework", "ImageIO", "-framework", "CoreGraphics", "-framework", "CoreMedia",
-        "-framework", "CoreVideo", "-framework", "UniformTypeIdentifiers", "-o", exe)
+        "-framework", "CoreVideo", "-framework", "UniformTypeIdentifiers", harness/"catalyst-start.c", "-o", exe)
+    run("sh", harness/"catalyst-scene.sh", app, "OverlayApp")
     run("codesign", "-f", "-s", "-", app)
     ff = ["ffmpeg", "-nostdin", "-v", "error"]
     image, movie = out/"image.png", out/"movie.mp4"
@@ -76,8 +80,12 @@ def main(out):
     run(exe, out/"peek-import", "peek-import", movie)
     run(exe, out/"cancel-frame", "cancel-frame", movie)
     run(exe, out/"peek-still", "peek-still", image)
-    for mode in ("lists", "lists-all", "race"):
-        run(exe, out/mode, mode, movie if mode == "race" else image)
+    launch_env = os.environ.copy()
+    launch_env.setdefault("HARNESS_CATALYST_TIMEOUT", str(timeout))
+    for mode in ("lists", "lists-all"):
+        subprocess.run(["sh", harness/"launch-catalyst.sh", app, f"PASS album covers {mode}",
+                        "--args", out/mode, mode, image], env=launch_env, check=True)
+    run(exe, out/"race", "race", movie)
     run(exe, out/"native", "native", image, env=dict(os.environ, SG_NATIVE_FIXTURE="1"))
     run(exe, out/"cancel-download", "cancel-download", movie)
     for mode in ("cancel", "replace", "clear"):

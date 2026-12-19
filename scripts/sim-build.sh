@@ -47,12 +47,6 @@ xcrun -sdk iphonesimulator clang -target arm64-apple-ios16.0-simulator -dynamicl
 "$ROOT/scripts/insert-dylib.py" "$APP/Spotify" @executable_path/Frameworks/libretrinesim.dylib
 
 if [ "$TWEAK" = 1 ]; then
-  # The flag table is generated from the IPA (gitignored), as pipeline.sh does.
-  FLAG_LIST="$ROOT/tweak/Sources/Shared/Flags/SGFlagList.m"
-  if ! head -1 "$FLAG_LIST" 2>/dev/null | grep -qF "from Spotify $VERSION."; then
-    echo "==> extracting the flag table for Spotify $VERSION"
-    "$ROOT/scripts/extract-flags.py" "$IN"
-  fi
   echo "==> building tweak"
   # The driver's server moves to port $PORT (8086 unless SIM_PORT says), so an iproxy tunnel to the phone on 8085 stays the phone's.
   # Its objects go to .theos/obj-sim, so they never end up in a build for the phone (make quick builds
@@ -80,7 +74,8 @@ if [ "$TWEAK" = 1 ]; then
   # The Info.plist keys pipeline.sh merges in (UIDesignRequiresCompatibility off among them), the same way.
   python3 -B "$ROOT/scripts/merge-overlay.py" --apply "$ROOT/plist/liquid-glass.plist" "$APP/Info.plist"
   "$ROOT/scripts/add-icons.sh" "$APP"
-  rsync -a --delete "$ROOT/tweak/layout/Library/Application Support/Retrine.bundle/" "$APP/Retrine.bundle/"
+  bash "$ROOT/scripts/sync-bundle.sh" "$APP/Retrine.bundle"
+  python3 -B "$ROOT/scripts/extract-flags.py" "$IN" -o "$APP/Retrine.bundle/flags.plist"
   if [ "${WIREGUARD:-0}" = 1 ]; then
     cp "$ROOT/WireGuard/THIRD_PARTY_LICENSES.txt" "$APP/Retrine.bundle/WireGuard-THIRD_PARTY_LICENSES.txt"
     cp "$ROOT/WireGuard/build/libsgwg.dylib" "$APP/Frameworks/"

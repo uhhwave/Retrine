@@ -354,6 +354,7 @@ static BOOL transaction(NSError **error, BOOL (^action)(NSError **)) {
 - (instancetype)initWithArtist:(NSString *)uri {
     if ((self = [super init])) {
         _artistURI = [uri copy];
+        _replacementRevisionID = NSUUID.UUID.UUIDString;
         os_unfair_lock_lock(&stampLock);
         _epoch = bulkEpoch; _artistRevision = [artistRevisions[uri] unsignedLongLongValue];
         os_unfair_lock_unlock(&stampLock);
@@ -389,7 +390,7 @@ static BOOL transaction(NSError **error, BOOL (^action)(NSError **)) {
     }
     SGArtistLogoNormalize(file, progress, ^(NSData *png, CGRect rect, NSError *decodeError) {
         NSError *error = decodeError;
-        NSString *revision = NSUUID.UUID.UUIDString, *name = master(revision);
+        NSString *revision = self.replacementRevisionID, *name = master(revision);
         Check current = ^BOOL(NSError **why) {
             return [self current:why] && (!progress.cancelled || fail(why, problem(NSUserCancelledError)));
         };
@@ -467,20 +468,35 @@ void SGArtistLogoRead(SGArtistLogoEdit *edit, void (^done)(UIImage *, NSError *)
         done(image, error);
     });
 }
+NSArray<NSString *> *SGArtistLogoURIs(NSError **error) {
+    __block NSArray *uris;
+    transaction(error, ^BOOL(NSError **reason) { uris = records.allKeys; return YES; });
+    return uris;
+}
 uint64_t SGArtistLogoChoiceGeneration(NSError **error) {
     __block uint64_t value = 0;
     transaction(error, ^BOOL(NSError **reason) { value = choiceGeneration; return YES; });
     return value;
+}
+static BOOL reclaimOrphans(NSError **error) {
+    NSArray *files = fileNames(error);
+    if (!files) return NO;
+    NSMutableSet *live = [NSMutableSet set];
+    for (NSDictionary *row in records.allValues) [live addObject:master(row[@"revision"])];
+    if (activeCandidate) [live addObject:activeCandidate];
+    BOOL ok = YES;
+    for (NSString *name in files) if (![live containsObject:name] && !discard(name, NULL, error)) ok = NO;
+    return ok;
+}
+BOOL SGArtistLogosReclaimOrphans(NSError **error) {
+    return transaction(error, ^BOOL(NSError **reason) { return reclaimOrphans(reason); });
 }
 SGArtistLogoClearResult SGArtistLogosRemoveAll(NSError **error) {
     __block SGArtistLogoClearResult result = SGArtistLogoClearNotCommitted;
     transaction(error, ^BOOL(NSError **reason) {
         if (!commit(nil, nil, nil, reason)) return NO;
         result = SGArtistLogoClearCleanupIncomplete;
-        NSArray *files = fileNames(reason);
-        if (!files) return NO;
-        BOOL ok = YES;
-        for (NSString *name in files) if (![name isEqual:activeCandidate] && !discard(name, NULL, reason)) ok = NO;
+        BOOL ok = reclaimOrphans(reason);
         if (ok) result = SGArtistLogoClearComplete;
         return ok;
     });

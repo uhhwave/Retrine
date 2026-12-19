@@ -32,7 +32,6 @@ static BOOL sg_inactive;
 @property (nonatomic, strong) CAShapeLayer *mask;
 @property (nonatomic, strong) UITraitCollection *traits;
 @property (nonatomic, strong) UIFont *font;
-@property (nonatomic, strong) UIColor *color;
 @property (nonatomic, strong) NSMutableDictionary<NSArray *, UIImage *> *glyphs;
 @property (nonatomic, copy) NSString *shape;
 @property (nonatomic, copy) NSDictionary *attributes;
@@ -165,10 +164,13 @@ static NSData *columnsOf(UILabel *label, NSAttributedString *text) {
 }
 
 // One character of `text` as the label draws it, at its place in the line.
-static UIView *glyphOf(UILabel *label, SGRDigitsState *state, NSAttributedString *text, NSUInteger index, SGRColumn column) {
+static UIView *glyphOf(UILabel *label, SGRDigitsState *state, NSAttributedString *text, NSUInteger index, SGRColumn column, UIColor *ink) {
     NSAttributedString *character = [text attributedSubstringFromRange:NSMakeRange(index, 1)];
+    if (ink) character = [[NSAttributedString alloc] initWithString:character.string
+        attributes:@{NSFontAttributeName:[character attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL],
+                     NSForegroundColorAttributeName:UIColor.labelColor}];
     CGSize size = CGSizeMake(column.right - column.left + kGlyphSlack, label.bounds.size.height);
-    NSArray *key = @[character, [NSValue valueWithCGSize:size]];
+    NSArray *key = @[character, [NSValue valueWithCGSize:size], ink ? NSNull.null : label.textColor];
     UIImage *image = state.glyphs[key];
     if (!image) {
         UILabel *source = [[UILabel alloc] initWithFrame:(CGRect){CGPointZero, size}];
@@ -185,10 +187,12 @@ static UIView *glyphOf(UILabel *label, SGRDigitsState *state, NSAttributedString
         image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
             [label.traitCollection performAsCurrentTraitCollection:^{ [source.layer renderInContext:ctx.CGContext]; }];
         }];
+        if (ink) image = [image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
         if (state.glyphs.count == 32) [state.glyphs removeAllObjects];
         state.glyphs[key] = image;
     }
     UIImageView *glyph = [[UIImageView alloc] initWithImage:image];
+    if (ink) glyph.tintColor = ink;
     glyph.accessibilityLabel = character.string;
     glyph.frame = (CGRect){CGPointMake(column.left, 0), image.size};
     return glyph;
@@ -218,22 +222,27 @@ static BOOL equalDigitAdvances(UIFont *font) {
 // A uniform time run in tabular figures has the same columns after a digit
 // substitution. Keep the actual Core Text positions (including alignment).
 // Mixed fonts, writing-direction overrides and non-time text still shape as a line.
-static NSData *timeColumns(UILabel *label, SGRDigitsState *state, NSAttributedString *text) {
+static NSData *timeColumns(UILabel *label, SGRDigitsState *state, NSAttributedString *text, UIColor **ink) {
     NSUInteger length = text.length;
-    if (!length || length > 16) return columnsOf(label, text);
+    unichar shape[16];
+    if (!length || length > sizeof shape / sizeof *shape) return columnsOf(label, text);
     NSRange run;
     NSDictionary *attrs = [text attributesAtIndex:0 effectiveRange:&run];
     if (run.length != length || attrs[NSWritingDirectionAttributeName] || attrs[NSAttachmentAttributeName])
         return columnsOf(label, text);
     UIFont *font = attrs[NSFontAttributeName] ?: label.font;
-    char shape[17] = {};
     for (NSUInteger i = 0; i < length; i++) {
         unichar c = [text.string characterAtIndex:i];
         if (c >= '0' && c <= '9') shape[i] = '0';
-        else if (c == ':' || c == '-') shape[i] = c;
+        else if (c == ':' || c == '-' || c == 0x2212) shape[i] = c;
         else return columnsOf(label, text);
     }
-    NSString *key = @(shape);
+    // The moving field changes the ink between seconds, not the glyphs or their advances.
+    if (attrs.count == 2 && attrs[NSFontAttributeName] && attrs[NSForegroundColorAttributeName]) {
+        *ink = attrs[NSForegroundColorAttributeName];
+        attrs = @{NSFontAttributeName:font};
+    }
+    NSString *key = [NSString stringWithCharacters:shape length:length];
     CGFloat width = label.bounds.size.width;
     if (state.columns && [state.shape isEqual:key] && [attrs isEqual:state.attributes] && state.width == width
         && state.alignment == label.textAlignment && state.direction == label.effectiveUserInterfaceLayoutDirection) return state.columns;
@@ -264,14 +273,14 @@ static void animate(UILabel *label, SGRDigitsState *state, NSAttributedString *b
     UIView *host = label.superview;
     NSAttributedString *after = label.attributedText;
     if (!host || !after.length || CGRectIsEmpty(label.bounds)) return;
-    if (![state.font isEqual:label.font] || ![state.traits isEqual:label.traitCollection] || ![state.color isEqual:label.textColor]) {
+    if (![state.font isEqual:label.font] || ![state.traits isEqual:label.traitCollection]) {
         state.font = label.font;
         state.traits = label.traitCollection;
-        state.color = label.textColor;
         state.glyphs = [NSMutableDictionary dictionary];
         state.columns = nil;
     }
-    NSData *newColumnData = timeColumns(label, state, after), *oldColumnData = timeColumns(label, state, before);
+    UIColor *newInk = nil, *oldInk = nil;
+    NSData *newColumnData = timeColumns(label, state, after, &newInk), *oldColumnData = timeColumns(label, state, before, &oldInk);
     // Right to left or mixed: shown at once.
     if (!newColumnData || !oldColumnData) return;
     const SGRColumn *newColumns = newColumnData.bytes, *oldColumns = oldColumnData.bytes;
@@ -292,14 +301,14 @@ static void animate(UILabel *label, SGRDigitsState *state, NSAttributedString *b
     [rolled enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) {
         SGRColumn column = newColumns[i];
         [path appendPath:[UIBezierPath bezierPathWithRect:CGRectMake(column.left, -outset, column.right - column.left, bounds.size.height + 2 * outset)]];
-        UIView *glyph = glyphOf(label, state, after, i, column);
+        UIView *glyph = glyphOf(label, state, after, i, column, newInk);
         glyph.transform = CGAffineTransformMakeTranslation(0, travel);
         glyph.alpha = 0;
         [overlay addSubview:glyph];
         [incoming addObject:glyph];
     }];
     [leaving(before, after, rolled) enumerateIndexesUsingBlock:^(NSUInteger i, BOOL *stop) {
-        UIView *glyph = glyphOf(label, state, before, i, oldColumns[i]);
+        UIView *glyph = glyphOf(label, state, before, i, oldColumns[i], oldInk);
         [overlay addSubview:glyph];
         [outgoing addObject:glyph];
     }];

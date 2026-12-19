@@ -13,13 +13,33 @@ from zipfile import ZipFile
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tools"))
-from pixie_target import V9190,V9200,V9202,V9206,select_profile,artifact_name
-from build_retrine_9190 import prepare_native,read_input,input_profile,verify_caves
-from generate_target import generate_headers,validate_headers
+from pixie_target import V9190,V9200,V9202,V9204,V9206,TARGETS,select_profile,artifact_name,target_from_json
+from build_retrine_9190 import prepare_native,read_input,input_profile,verify_caves,clean_input
+from generate_target import generate_headers,validate_headers,data_header
+from discover_target import discover
 import patch_native_restrictions as quota
 import patch_key_request_mode as key
 import patch_native_trace as trace
 import patch_imports as audio
+
+
+class Metadata(unittest.TestCase):
+    def test_unsafe_identity_rejected_before_binary_access_or_output(self):
+        for version, build in (("../../9.2.6", "920602785"), ('9.2.6"\n#define X', "920602785"),
+                               ("9.2.6", "920602785\n"), ("9.2.6", 920602785), ("9.2.6", "９")):
+            info = {"CFBundleShortVersionString": version, "CFBundleVersion": build}
+            profile = replace(V9206, version=version, build=build)
+            for function, args in ((target_from_json, ({"spotify_version": version, "spotify_build": build},)),
+                                   (discover, (b"", info, b"")), (data_header, (profile,)),
+                                   (artifact_name, ("1.2.3", profile))):
+                with self.subTest(version=version, build=build, function=function.__name__):
+                    with self.assertRaisesRegex(ValueError, "Malformed Spotify"):
+                        function(*args)
+
+    def test_truncated_binary_reports_discovery_failure(self):
+        info = {"CFBundleShortVersionString": "9.2.8", "CFBundleVersion": "920802900"}
+        with self.assertRaisesRegex(ValueError, "discovery failed.*clean IPA"):
+            select_profile(info, bytes(16), bytes(16), native=b"")
 
 
 class HeldProfile(unittest.TestCase):
@@ -40,7 +60,7 @@ class StaticProfile922(unittest.TestCase):
 
     def test_selection_shift_and_artifact(self):
         self.assertEqual(self.profile,V9202)
-        self.assertEqual(artifact_name("1.2.3",V9202),"retrine-1.2.3-pixie.ipa")
+        self.assertEqual(artifact_name("1.2.3",V9202),"retrine-1.2.3-pixie-spotify-9.2.2.ipa")
         with ZipFile(ROOT.parent/"ipa/Spotify-9.2.2.ipa") as archive,self.assertRaisesRegex(ValueError,"Jailbreak"):
             input_profile(archive,jailbreak=True)
         # Independent setter loads: 9.2.0's +0x2c8/+0x2c0/+0x2d8/+0x2d0/+0x2e0, each +0x80.
@@ -79,37 +99,82 @@ class StaticProfile922(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"maps less"):prepare_native(bytes(shrunk),V9202)
 
 
-class StaticProfile926(unittest.TestCase):
-    """Spotify 9.2.6: fields moved +0x10 over 9.2.2; caves split header/tail."""
+class StaticProfile92x(unittest.TestCase):
+    """Spotify 9.2.4 and 9.2.6: setter loads move +0x8 and +0x10 over 9.2.2; caves split between header and tail."""
+    CASES={
+        V9204:(0x88+0x8,{0x104dc5c1c:"08a841f9",0x104dc5c20:"194843b9",0x104dc5c30:"68b241f9",
+                          0x104dc5c40:"685a43b9",0x104dc5c50:"68b641f9",0x106e336a4:"fc0308aa08404239"}),
+        V9206:(0x88+0x10,{0x109de60a4:"08ac41f9",0x109de60a8:"195043b9",0x109de60b8:"68b641f9",
+                           0x109de60c8:"686243b9",0x109de60d8:"68ba41f9",0x105f00358:"fc0308aa08404239"}),
+    }
+
+    def test_selection_shift_caves_and_branches(self):
+        for profile,(shift,loads) in self.CASES.items():
+            with self.subTest(version=profile.version),ZipFile(ROOT.parent/f"ipa/Spotify-{profile.version}.ipa") as archive:
+                raw,selected=input_profile(archive)
+                self.assertEqual(selected,profile)
+                expected_name="retrine-1.2.3-pixie.ipa" if profile.primary else f"retrine-1.2.3-pixie-spotify-{profile.version}.ipa"
+                self.assertEqual(artifact_name("1.2.3",profile),expected_name)
+                with self.assertRaisesRegex(ValueError,"Jailbreak"):input_profile(archive,jailbreak=True)
+                for address,expected in loads.items():
+                    start=address-0x100000000
+                    self.assertEqual(raw[start:start+len(bytes.fromhex(expected))].hex(),expected)
+                self.assertEqual(profile.quota_block,0x2b0+shift)
+                result=prepare_native(raw,profile)[0]
+                for address,cave in [(profile.setter,profile.caves[4])]+[(p[1],p[2]) for p in profile.trace_points]:
+                    word=struct.unpack_from("<I",result,address-0x100000000)[0]
+                    delta=word&0x3ffffff
+                    if delta&(1<<25):delta-=1<<26
+                    self.assertEqual(address+4*delta,cave)
+                changed=bytearray(raw);changed[profile.caves[4]-0x100000000]=1
+                with self.assertRaises(ValueError):prepare_native(bytes(changed),profile)
+
+
+class DiscoveredProfile(unittest.TestCase):
+    """A build without a checked-in JSON is discovered from its IPA, or refused when a site is unproven."""
     @classmethod
     def setUpClass(cls):
         with ZipFile(ROOT.parent/"ipa/Spotify-9.2.6.ipa") as archive:
-            cls.raw,cls.profile=input_profile(archive)
+            cls.info,cls.raw,cls.main,cls.shared,_=clean_input(archive)
+        cls.unlisted=patch("pixie_target.TARGETS",tuple(t for t in TARGETS if t is not V9206))
 
-    def test_selection_shift_and_artifact(self):
-        self.assertEqual(self.profile,V9206)
-        self.assertEqual(artifact_name("1.2.3",V9206),"retrine-1.2.3-pixie-spotify-9.2.6.ipa")
-        with ZipFile(ROOT.parent/"ipa/Spotify-9.2.6.ipa") as archive,self.assertRaisesRegex(ValueError,"Jailbreak"):
-            input_profile(archive,jailbreak=True)
-        # Independent setter loads: 9.2.2's +0x340/+0x348/+0x350/+0x358/+0x360, each +0x10.
-        for address,expected in {
-            0x109de60a4:"08ac41f9",0x109de60a8:"195043b9",0x109de60b8:"68b641f9",
-            0x109de60c8:"686243b9",0x109de60d8:"68ba41f9",
-            0x105f00358:"fc0308aa08404239",
-        }.items():
-            start=address-0x100000000
-            self.assertEqual(self.raw[start:start+len(bytes.fromhex(expected))].hex(),expected)
-        self.assertEqual(V9206.quota_block,0x2b0+152)
+    def test_discovery_reproduces_checked_in_profile(self):
+        with self.unlisted:
+            self.assertEqual(select_profile(self.info,self.main,self.shared,native=self.raw),replace(V9206,primary=False))
 
-    def test_caves_branches(self):
-        result=prepare_native(self.raw,V9206)[0]
-        for address,cave in [(V9206.setter,V9206.caves[4])]+[(p[1],p[2]) for p in V9206.trace_points]:
-            word=struct.unpack_from("<I",result,address-0x100000000)[0]
-            delta=word&0x3ffffff
-            if delta&(1<<25):delta-=1<<26
-            self.assertEqual(address+4*delta,cave)
-        changed=bytearray(self.raw);changed[V9206.caves[4]-0x100000000]=1
-        with self.assertRaises(ValueError):prepare_native(bytes(changed),V9206)
+    def test_unproven_site_fails_closed(self):
+        changed=bytearray(self.raw);start=V9206.setter-V9206.preferred
+        changed[start:start+4]=bytes(4)
+        with self.unlisted,self.assertRaisesRegex(ValueError,r"discovery failed for Spotify 9\.2\.6 .*restriction setter"):
+            select_profile(self.info,self.main,self.shared,native=bytes(changed))
+
+    def test_dlsym_stub_must_jump_through_its_got_slot(self):
+        changed=bytearray(self.raw);start=V9206.dlsym-V9206.preferred+8
+        changed[start:start+4]=bytes.fromhex("20021fd6")  # br x17
+        with self.unlisted,self.assertRaisesRegex(ValueError,"dlsym stub is not adrp/ldr/br x16"):
+            select_profile(self.info,self.main,self.shared,native=bytes(changed))
+
+    def test_owner_descriptor_window_must_match_callback_flow(self):
+        import discover_target
+        proven=discover_target.patterns.offline_success_layout
+        def shifted(*args):
+            result=proven(*args);result["owner_descriptor"]=hex(int(result["owner_descriptor"],16)+8)
+            return result
+        with self.unlisted,patch.object(discover_target.patterns,"offline_success_layout",shifted), \
+                self.assertRaisesRegex(ValueError,"Owner descriptor load 0x120 differs"):
+            select_profile(self.info,self.main,self.shared,native=self.raw)
+
+    def test_failure_callback_sharing_success_site_is_refused(self):
+        import discover_target
+        with self.unlisted,patch.object(discover_target.patterns,"request_failure_callback",
+                                        lambda *args:V9206.success), \
+                self.assertRaisesRegex(ValueError,"Failure and Success patch sites overlap"):
+            select_profile(self.info,self.main,self.shared,native=self.raw)
+
+    def test_listed_build_with_another_executable_is_not_discovered(self):
+        changed=bytes([self.main[0]^1])+self.main[1:]
+        with self.assertRaisesRegex(ValueError,"No exact Pixie profile"):
+            select_profile(self.info,changed,self.shared,native=self.raw)
 
 
 class StaticProfile(unittest.TestCase):

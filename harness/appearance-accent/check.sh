@@ -57,6 +57,7 @@ PLIST
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -g -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$SRC" -I"$SRC/Redesigned/Kit" \
     "$HERE/check.m" "${CONTEXT:-$SRC/Redesigned/Kit/SGRAccentContext.m}" "$OUT/SGRAccent.m" "$SRC/Core/SGPrefs.m" \
+    "$SRC/Redesigned/Theme/SGRThemeStore.m" "$SRC/Redesigned/Kit/SGRTokens.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation -o "$OUT/Check.app/Contents/MacOS/check"
 codesign -f -s - "$CHECK"
 case "${1:-all}" in
@@ -70,7 +71,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -g -isysroot
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$SRC" -I"$SRC/Redesigned/Kit" -I"$SRC/Redesigned/Player" \
     -I"$OUT" -DSGR_PLAYER_ACCENT_CHECK "$HERE/../player/footer-disc-check.m" "$SRC/Redesigned/Kit/SGRGlyph.m" \
     "$HERE/player-check.m" "$SRC/Shared/Navigation/TabIcons.m" "$SRC/Redesigned/Kit/SGRAccentContext.m" "$OUT/SGRAccent.m" "$OUT/PlayerCoverAccent.m" \
-    "$SRC/Redesigned/Kit/SGRTokens.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGLog.m" \
+    "$SRC/Redesigned/Kit/SGRTokens.m" "$SRC/Redesigned/Theme/SGRThemeStore.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGLog.m" \
     "$SRC/Redesigned/Player/PlayerRouteModel.m" -framework CoreBluetooth \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation -framework Symbols -framework AVFoundation -o "$OUT/Player.app/Contents/MacOS/player-check"
 codesign -f -s - "$PLAYER"
@@ -84,6 +85,7 @@ done
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -g -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$SRC" -I"$SRC/Redesigned/Kit" \
     "$HERE/navigation-check.m" "$SRC/Redesigned/Kit/SGRAccentContext.m" "$OUT/SGRAccent.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGTopController.m" \
+    "$SRC/Redesigned/Theme/SGRThemeStore.m" "$SRC/Redesigned/Kit/SGRTokens.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation -o "$OUT/Navigation.app/Contents/MacOS/navigation-check"
 codesign -f -s - "$NAV"
 "$NAV/Contents/MacOS/navigation-check"

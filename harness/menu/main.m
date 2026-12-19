@@ -1,6 +1,6 @@
 // Spotify's context menu sheet mocked under its class name, presented from a now playing controller on a tap
 // of the player's more button, so SpeedPitchMenu.x's hook adds Speed and pitch the way it would on the phone.
-// `sleep` opens a second sheet from the first, as the ⋯ card's Sleep timer does, and `notap` one with no tap:
+// `sleep` opens a second sheet from the first, as the ⋯ card's Sleep timer does, and `notap` one from a track:
 // neither may get the block.
 //
 //     THEOS=$HOME/theos ./build.sh && xcrun simctl install <udid> build/MenuHarness.app
@@ -17,12 +17,15 @@
 // closed, and where the switch's row sits is reported each time.
 #import <UIKit/UIKit.h>
 #import "Core/SGViewTree.h"
+#import "Redesigned/Theme/SGRTheme.h"
+SGRThemePalette *(*SGRThemeForView)(UIView *);
 #import "../harness-fail.h"
 #import "Shared/LyricsPiP/LyricsPiP.h"
 
 #pragma mark - what SpeedPitchMenu.x calls
 
 NSNotificationName const SGSpeedPitchSongDidChange = @"harness.song";
+NSNotificationName const SGSpeedPitchDidRestore = @"harness.restore";
 void SGSpeedPitchSongsStart(void) {}
 BOOL SGPlayerSongCanKeep(void) { return NO; }
 BOOL SGPlayerSongKept(void) { return NO; }
@@ -68,6 +71,15 @@ void SGDSPSetNumber(NSString *key, double value) { if (!sg_dsp) sg_dsp = [NSMuta
 static BOOL argument(NSString *name) {
     return [NSProcessInfo.processInfo.arguments containsObject:name];
 }
+
+@interface SGCustomVideo : NSObject
+@end
+@implementation SGCustomVideo
++ (instancetype)shared { return argument(@"sleep") ? [self new] : nil; }
+- (UIMenu *)menuFrom:(UIView *)anchor sheet:(UIViewController *)sheet {
+    return [UIMenu menuWithTitle:@"Music Video" children:@[]];
+}
+@end
 
 static void check(BOOL ok, NSString *what) {
     NSLog(@"[harness] %@ %@", ok ? @"PASS" : @"FAIL", what);
@@ -212,13 +224,11 @@ static NSArray<NSArray<NSString *> *> *spotifyRows(void) {
 
 #pragma mark - the player
 
-// The player's header row (NowPlaying_ModesImpl.HeaderElementsUnit), its more button an Encore button with
-// the identifier "Context menu" (trees/lyrics.txt:183), which SpeedPitchMenu.x finds and watches.
-@interface _TtC20NowPlaying_ModesImpl18HeaderElementsUnit : UIViewController
+@interface HarnessHeader : UIViewController
 @property (nonatomic, strong) UIButton *more;
 @end
 
-@implementation _TtC20NowPlaying_ModesImpl18HeaderElementsUnit
+@implementation HarnessHeader
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.more = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -229,21 +239,45 @@ static NSArray<NSArray<NSString *> *> *spotifyRows(void) {
 }
 @end
 
+@interface _TtC20NowPlaying_ModesImpl18HeaderElementsUnit : HarnessHeader @end
+@implementation _TtC20NowPlaying_ModesImpl18HeaderElementsUnit @end
+
+@interface _TtC32ReinventFree_ReinventFreeNpvImpl43ReinventFreeNavigationBarUnitViewController : HarnessHeader @end
+@implementation _TtC32ReinventFree_ReinventFreeNpvImpl43ReinventFreeNavigationBarUnitViewController @end
+
 @interface NowPlayingHarnessViewController : UIViewController
-@property (nonatomic, strong) _TtC20NowPlaying_ModesImpl18HeaderElementsUnit *header;
+@property (nonatomic, strong) HarnessHeader *header;
 @end
 
 @implementation NowPlayingHarnessViewController
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = [UIColor colorWithRed:0.25 green:0.1 blue:0.2 alpha:1];
-    self.header = [_TtC20NowPlaying_ModesImpl18HeaderElementsUnit new];
+    if (argument(@"free")) self.header = [_TtC32ReinventFree_ReinventFreeNpvImpl43ReinventFreeNavigationBarUnitViewController new];
+    else self.header = [_TtC20NowPlaying_ModesImpl18HeaderElementsUnit new];
     [self addChildViewController:self.header];
     self.header.view.frame = CGRectMake(0, 60, 402, 48);
     [self.view addSubview:self.header.view];
     [self.header didMoveToParentViewController:self];
 }
 @end
+
+@interface HeaderTouch : NSObject
+@property (nonatomic, strong) UIView *view;
+@end
+@implementation HeaderTouch
+@end
+
+static void touchDown(UIView *hit) {
+    HeaderTouch *touch = [HeaderTouch new];
+    touch.view = hit;
+    for (UIView *view = hit; view && ![view isKindOfClass:UIWindow.class]; view = view.superview) {
+        for (UIGestureRecognizer *gesture in view.gestureRecognizers) {
+            if ([gesture.delegate respondsToSelector:@selector(gestureRecognizer:shouldReceiveTouch:)])
+                check(![gesture.delegate gestureRecognizer:gesture shouldReceiveTouch:(id)touch], @"the header leaves the touch to Spotify");
+        }
+    }
+}
 
 static UIView *findBlock(UIView *root) {
     if ([NSStringFromClass(root.class) isEqualToString:@"SGSpeedPitchView"]) return root;
@@ -428,6 +462,45 @@ static void tapRow(UIViewController *menu) {
         checkTableSearch();
         exit(0);
     }
+    if (argument(@"sleep") || argument(@"notap")) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self.window layoutIfNeeded];
+            BOOL sleep = argument(@"sleep");
+            UIButton *button = player.header.more;
+            if (!sleep) {
+                UIButton *close = [UIButton new];
+                close.accessibilityIdentifier = @"now-playing-minimize-button";
+                [player.header.view addSubview:close];
+                touchDown(close);
+                button = [UIButton new];
+                button.accessibilityIdentifier = @"Context menu";
+                [player.view addSubview:button];
+            }
+            touchDown(button);
+            [button sendActionsForControlEvents:UIControlEventTouchUpInside];
+            UIViewController *card = [_TtC24ContextMenu_InternalImpl25ContextMenuViewController new];
+            UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:card];
+            [player presentViewController:nav animated:NO completion:^{
+                check(card.view.window != nil, @"the context sheet is on screen");
+                UIView *block = findBlock(card.view);
+                if (sleep) {
+                    check(block != nil, @"the ⋯ card has Speed and pitch without a control touch-down action");
+                    check(SGFirstView(block, ^BOOL(UIView *view) {
+                        return [view isKindOfClass:UIButton.class] && [((UIButton *)view).menu.title isEqual:@"Music Video"];
+                    }) != nil, @"the ⋯ card offers Music Video");
+                    UIViewController *timer = [_TtC24ContextMenu_InternalImpl25ContextMenuViewController new];
+                    [nav pushViewController:timer animated:NO];
+                    [nav.view layoutIfNeeded];
+                    check(timer.view.window && nav.presentingViewController == player, @"the sleep timer sheet is up, presented from the player");
+                    check(!findBlock(timer.view), @"the sleep timer sheet has no Speed and pitch");
+                } else {
+                    check(!block, @"a track's Context menu outside the header has no Speed and pitch");
+                }
+                if (argument(@"check-run")) exit(0);
+            }];
+        });
+        return;
+    }
     if (argument(@"check-run")) after(9, ^{ exit(0); });
 
     static SGHarnessFrameWatch *watch;
@@ -435,7 +508,7 @@ static void tapRow(UIViewController *menu) {
     BOOL loading = argument(@"loading"), stuck = argument(@"stuck");
     // Spotify's ⋯ card, put up by a tap on the player's more button: the tap first, as a finger lifting off it.
     void (^present)(void) = ^{
-        [player.header.more sendActionsForControlEvents:UIControlEventTouchDown];
+        touchDown(player.header.more);
         [player.header.more sendActionsForControlEvents:UIControlEventTouchUpInside];
         menu = [_TtC24ContextMenu_InternalImpl25ContextMenuViewController new];
         UINavigationController *navigation = [[UINavigationController alloc] initWithRootViewController:menu];
@@ -448,35 +521,6 @@ static void tapRow(UIViewController *menu) {
     };
     if (argument(@"minute")) {
         after(1, ^{ checkMinute(self.window); });
-        return;
-    }
-    if (argument(@"sleep") || argument(@"notap")) {
-        // `sleep`: the ⋯ card's Sleep timer row opens a context menu sheet of its own in the card, with no tap
-        // on the more button; it must stay Spotify's. `notap`: a sheet the player puts up with no tap at all.
-        BOOL sleep = argument(@"sleep");
-        after(1, ^{
-            if (sleep) {
-                present();
-                return;
-            }
-            menu = [_TtC24ContextMenu_InternalImpl25ContextMenuViewController new];
-            [player presentViewController:[[UINavigationController alloc] initWithRootViewController:menu] animated:YES completion:nil];
-        });
-        if (!sleep) {
-            after(3, ^{ check(!findBlock(menu.view), @"a sheet the player put up with no tap on ⋯ has no Speed and pitch"); });
-            return;
-        }
-        __block UIViewController *card;
-        after(3, ^{
-            card = menu;
-            check(findBlock(card.view) != nil, @"the ⋯ card has Speed and pitch");
-            menu = [_TtC24ContextMenu_InternalImpl25ContextMenuViewController new];
-            [card.navigationController pushViewController:menu animated:YES];
-        });
-        after(5, ^{
-            check(menu.view.window && menu.navigationController.presentingViewController == player, @"the sleep timer sheet is up, presented from the player");
-            check(!findBlock(menu.view), @"the sleep timer sheet has no Speed and pitch");
-        });
         return;
     }
     if (argument(@"animated")) {

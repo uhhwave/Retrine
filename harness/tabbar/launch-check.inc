@@ -90,7 +90,7 @@ static void runStockObservation(UIWindow *window) {
     [owner.view addSubview:page.view];
     [page endAppearanceTransition];
     [page didMoveToParentViewController:owner];
-    UITabBar *preview = (id)viewsNamed(page.tableView.tableHeaderView, @"UITabBar").firstObject;
+    UITabBar *preview = systemBarIn(page.tableView.tableHeaderView);
     HARNESS_CHECK([SGRNavbarStock() isEqual:stock] && !editableTab(page.tableView, @"검색"));
     HARNESS_CHECK([live.items.firstObject.title isEqual:@"Lookup"] && [preview.items.firstObject.title isEqual:@"Lookup"]);
     UITableView *table = page.tableView;
@@ -161,13 +161,44 @@ static void runStockObservation(UIWindow *window) {
     });
 }
 
-static void runOrganizer(UIWindow *window) {
-    SGSetEnabled(SGRKeyNavbar, YES);
-    SGSetEnabled(SGRKeyNavbarSymbols, YES);
-    SGSetEnabled(SGRKeyNavbarHideLabels, NO);
-    UIViewController *owner = [UIViewController new];
-    window.rootViewController = owner;
-    [window makeKeyAndVisible];
+static void checkCustomSearch(UIStackView *row, UITabBar *main, SPNavigationController *nav, BOOL split) {
+    UIView *home = row.arrangedSubviews.firstObject;
+    NSDictionary *preset = @{@"id":@"preset", @"uri":@"spotify:search", @"title":@"Discover", @"icon":@"magnifyingglass", @"iconSet":@"symbols"};
+    SGRSetNavbarLayout(@[@{@"id":@"Home"}, preset, @{@"id":@"검색하기", @"hidden":@YES}]);
+    SGRSetNavbarSplit(split ? @[preset] : @[]);
+    SGSetEnabled(SGRKeyNavbarKeyboard, YES);
+    [home layoutSubviews];
+    UITabBar *bar = split ? [main valueForKey:@"partner"] : main;
+    NSUInteger index = split ? 0 : 1;
+    HARNESS_CHECK(!bar.hidden && [bar.items[index].title isEqual:@"Discover"] && row.arrangedSubviews[1].hidden);
+    selectItem(bar, index);
+    UIViewController *page = nav.topViewController;
+    if (split) HARNESS_CHECK(nav.viewControllers.count == 1 && sgHarnessSelections == 0);
+    else HARNESS_CHECK([page.title isEqual:@"spotify:search"] && sgHarnessSelections == 1);
+    UIButton *field = [[UIButton alloc] initWithFrame:CGRectMake(20, 120, 250, 48)];
+    field.accessibilityIdentifier = @"SearchHeaderFind.SearchBar";
+    __block NSUInteger openings = 0;
+    [field addAction:[UIAction actionWithHandler:^(UIAction *action) {
+        openings++;
+        ((UIView *)action.sender).hidden = YES;
+    }] forControlEvents:UIControlEventPrimaryActionTriggered];
+    [page.view addSubview:field];
+    if (split) [[_TtC23NavigationUI_TabBarImpl19TabBarContainerImpl new] setSelectedViewController:page];
+    HarnessWhen(@"custom Search activated", ^BOOL { return openings > 0; }, ^{
+        field.hidden = NO;
+        [home layoutSubviews];
+        selectItem(bar, index);
+        [home layoutSubviews];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            HARNESS_CHECK(openings == 1 && sgHarnessSelections == 1 && nav.topViewController == page);
+            [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyNavbarKeyboard];
+            puts("[harness] PASS custom Search");
+            exit(0);
+        });
+    });
+}
+
+static void checkOrganizer(UIViewController *owner) {
     UIStackView *row = makeLaunchRow(owner);
     UIView *home = row.arrangedSubviews[0], *search = row.arrangedSubviews[1];
     UILabel *raw = (UILabel *)search.subviews.lastObject;
@@ -226,13 +257,27 @@ static void runOrganizer(UIWindow *window) {
     [owner.view insertSubview:nav.view atIndex:0];
     [nav didMoveToParentViewController:owner];
     __attribute__((objc_precise_lifetime)) SPTLinkDispatcherImplementation *dispatcher = [SPTLinkDispatcherImplementation new];
-    dispatcher.navigation = nav;
     [dispatcher setMainUILoaded:YES];
-    [custom sendActionsForControlEvents:UIControlEventTouchUpInside];
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"preset"]) {
+        BOOL split = [NSProcessInfo.processInfo.arguments containsObject:@"split"];
+        if (!split) dispatcher.navigation = nav;
+        checkCustomSearch(row, bar, nav, split);
+        return;
+    }
+    selectItem(bar, 0);
+    [home layoutSubviews];
+    HARNESS_CHECK(nav.viewControllers.count == 1 && sgHarnessSelections == 0);
+    selectItem(bar, 1);
+    [home layoutSubviews];
+    HARNESS_CHECK(bar.selectedItem == bar.items[1] && sgHarnessSelections == 0);
+    dispatcher.navigation = nav;
+    selectItem(bar, 0);
+    [home layoutSubviews];
     UIViewController *oldPage = nav.topViewController;
     HARNESS_CHECK([oldPage.title isEqual:@"spotify:queue"] && SGRNavbarLitTab() == custom);
-    [custom sendActionsForControlEvents:UIControlEventTouchUpInside];
-    HARNESS_CHECK(nav.topViewController == oldPage);
+    HARNESS_CHECK(sgHarnessSelections == 1);
+    selectItem(bar, 0);
+    HARNESS_CHECK(nav.topViewController == oldPage && sgHarnessSelections == 1);
     NSMutableDictionary *changed = [own mutableCopy];
     changed[@"title"] = @"Listen";
     changed[@"uri"] = @"spotify:playlists";
@@ -273,6 +318,23 @@ static void runOrganizer(UIWindow *window) {
     HARNESS_CHECK([UIImagePNGRepresentation(bar.items.firstObject.image) isEqual:automatic] && [SGRNavbarSplit().lastObject[@"hidden"] boolValue]);
     puts("[harness] PASS composed organizer");
     exit(0);
+}
+
+static void runOrganizer(UIWindow *window) {
+    SGSetEnabled(SGRKeyNavbar, YES);
+    SGSetEnabled(SGRKeyNavbarSymbols, YES);
+    SGSetEnabled(SGRKeyNavbarHideLabels, NO);
+    UIViewController *owner = [UIViewController new];
+    window.rootViewController = owner;
+    [window makeKeyAndVisible];
+    UIViewController *content = [_TtC18NowPlaying_BarImpl36NowPlayingBarContainerViewController new];
+    [owner addChildViewController:content];
+    content.view.frame = CGRectMake(0, 350, owner.view.bounds.size.width, 56);
+    [owner.view addSubview:content.view];
+    [content didMoveToParentViewController:owner];
+    HarnessWhen(@"organizer card ready", ^BOOL {
+        return SGRNowPlayingInlineHeight(window) > 0;
+    }, ^{ checkOrganizer(owner); });
 }
 
 static void checkReentrantLayout(UIStackView *row, UITabBar *bar) {
@@ -370,8 +432,7 @@ static void runLaunch(UIWindow *window) {
         UITableViewController *page = (id)SGRNavbarSettingsPage();
         [page beginAppearanceTransition:YES animated:NO];
         [page endAppearanceTransition];
-        NSArray *previewBars = viewsNamed(page.tableView.tableHeaderView, @"UITabBar");
-        UITabBar *preview = previewBars.firstObject;
+        UITabBar *preview = systemBarIn(page.tableView.tableHeaderView);
         NSArray *partial = @[@"Your Library", @"Queue", NSNull.null, NSNull.null];
         HARNESS_CHECK(([[bar.items valueForKey:@"title"] isEqual:partial] && [[preview.items valueForKey:@"title"] isEqual:partial]));
         ((UILabel *)home.subviews.lastObject).text = @"Home";

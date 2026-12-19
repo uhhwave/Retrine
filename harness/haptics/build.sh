@@ -16,15 +16,15 @@ xcrun clang -fobjc-arc -target $(uname -m)-apple-ios18.0-macabi -isysroot "$SDK"
 "$OUT/system"
     ;;
 analyzer)
-xcrun clang -fobjc-arc -O2 -Wall -Werror -I ../../tweak/Sources -framework Foundation -framework AudioToolbox \
+xcrun --sdk macosx clang -fobjc-arc -O2 -Wall -Werror -I ../../tweak/Sources -framework Foundation -framework AudioToolbox \
     main.m ../../tweak/Sources/Shared/Haptics/SGMusicAnalyzer.m -o "$OUT/haptics"
     ;;
 track)
-xcrun clang -fobjc-arc -O2 -Wall -Werror -I ../../tweak/Sources -framework Foundation \
+xcrun --sdk macosx clang -fobjc-arc -O2 -Wall -Werror -I ../../tweak/Sources -framework Foundation \
     track.m ../../tweak/Sources/Shared/Haptics/SGHapticTrack.m ../../tweak/Sources/Shared/AdBlock/Protobuf.m -o "$OUT/track"
     ;;
 ring)
-xcrun clang -fobjc-arc -O1 -g -Wall -Werror -fsanitize=thread -I ../../tweak/Sources -framework Foundation \
+xcrun --sdk macosx clang -fobjc-arc -O1 -g -Wall -Werror -fsanitize=thread -I ../../tweak/Sources -framework Foundation \
     ring.m -o "$OUT/ring"
     ;;
 *) echo "usage: $0 [track|analyzer|ring|system]" >&2; exit 2 ;;

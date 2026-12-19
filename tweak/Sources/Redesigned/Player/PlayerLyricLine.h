@@ -1,13 +1,13 @@
 // Player redesign: the line of the lyrics being sung, one line under the cover, while the lyrics are not open
 // in the player (PlayerLyricLine.x). A tap on it opens them, as the footer's lyrics glyph does.
 //
-// While the lyrics' own menu shows translations (SGRKeyLyricsTranslation), the line's translation sits under it,
-// smaller and dimmer, when the room holds both; else the line shows alone, as without one.
+// The translation and pronunciation share the secondary row, when the room holds one.
 // With synced lyrics the line replaces Spotify's preview regardless of translation settings.
 //
 // Threading: main thread only.
 #import <UIKit/UIKit.h>
 #import "Shared/Lyrics/Lyrics.h"
+#import "Shared/Lyrics/KaraokeTiming.h"
 
 // The translation shown under `line`: its own, trimmed, while translations are shown; nil with them off, without
 // one, or for one that only repeats the line (SGLyricsShownTranslation).
@@ -15,6 +15,20 @@ static inline NSString *SGRPlayerLineTranslation(SGKaraokeLine *line, BOOL trans
     if (!translationsShown || !line) return nil;
     NSString *translation = [SGLyricsShownTranslation(line) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     return translation.length ? translation : nil;
+}
+
+static inline NSString *SGRPlayerLineReading(SGKaraokeLine *line, SGKaraokeLine *prepared, BOOL shown) {
+    if (!shown || !line) return nil;
+    NSString *reading = [SGKaraokeLineText(line.pronunciation ?: prepared)
+                         stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    return SGLyricsShownTranslationFor(reading, SGKaraokeLineText(line));
+}
+
+static inline NSString *SGRPlayerLineSubtitle(NSString *translation, NSString *reading, CGFloat width, UIFont *font) {
+    if (!translation.length) return reading;
+    if (!SGLyricsShownTranslationFor(reading, translation)) return translation;
+    NSString *both = [NSString stringWithFormat:@"%@ · %@", translation, reading];
+    return ceil([both sizeWithAttributes:@{NSFontAttributeName:font}].width) <= width ? both : translation;
 }
 
 // Whether Spotify's own lyric preview under the cover is hidden, in a player taller than it is wide (`portrait`).

@@ -3,10 +3,21 @@
 // out of the preview.
 #import <UIKit/UIKit.h>
 #import "../harness-fail.h"
+#import "../harness-wait.h"
 #import "Core/SGViewTree.h"
 #import "Core/SGPrefs.h"
 #import "Redesigned/Navbar/Navbar.h"
+#import "Redesigned/Navbar/BarTint.h"
+#import "Redesigned/NowPlayingBar/NowPlayingBar.h"
+#import "tint-pixel.h"
 #import "Shared/Navigation/TabIcons.h"
+#import "Shared/ShaderPort/SGShaderPort.h"
+
+static __weak UIView *ambientHost;
+void SGShaderPortAttach(UIView *host, SGShaderPortSpot spot, BOOL onTop) {
+    HARNESS_CHECK(spot == SGShaderPortSpotTabBar && !onTop);
+    ambientHost = host.window ? host : nil;
+}
 
 @class SGHarnessChrome;
 
@@ -49,6 +60,124 @@ void SGHarnessToggleEditorRow(UITableView *table, NSIndexPath *path) {
     [check sendActionsForControlEvents:UIControlEventTouchUpInside];
 }
 
+static UIView *backdrop(UIView *root) {
+    __block UIView *found;
+    SGForEachView(root, ^(UIView *view) {
+        if ([view isKindOfClass:NSClassFromString(@"SGRBarBackdrop")]) found = view;
+    });
+    HARNESS_CHECK(found);
+    return found;
+}
+
+static void checkBackdrop(UIView *view, CGFloat alpha, CGFloat blur) {
+    CAGradientLayer *gradient = (id)view.layer.sublayers.lastObject;
+    HARNESS_CHECK([gradient isKindOfClass:CAGradientLayer.class]);
+    HARNESS_CHECK(fabs(CGColorGetAlpha((__bridge CGColorRef)gradient.colors.lastObject) - alpha) < 0.001);
+    UIVisualEffectView *effect = (id)view.subviews.firstObject;
+    if (blur == 0) {
+        HARNESS_CHECK(!effect);
+    } else {
+        HARNESS_CHECK([effect isKindOfClass:UIVisualEffectView.class]);
+        CAGradientLayer *mask = (id)effect.maskView.layer;
+        HARNESS_CHECK(fabs(CGColorGetAlpha((__bridge CGColorRef)mask.colors.lastObject) - blur) < 0.001);
+    }
+}
+
+static UIView *redTint(UIView *root) {
+    return SGFirstView(root, ^BOOL(UIView *view) {
+        if (![NSStringFromClass(view.superview.class) hasSuffix:@"PlatterView"]) return NO;
+        BarPixel pixel = barPixel(view);
+        return pixel.r == pixel.a && !pixel.g && !pixel.b && pixel.a > 0 && pixel.a < 128;
+    });
+}
+
+static void checkTints(UITableView *table, UIView *preview, UIView *root) {
+    UIView *glass;
+    SGRNowPlayingCardSource(&glass);
+    HARNESS_CHECK(glass.window && !redTint(root) && !redTint(preview));
+    SGSetInt(SGRKeyTabTint, 0xFF0000);
+    SGSetInt(SGRKeyMiniTint, 0x0000FF);
+    SGSetInt(SGRKeyMiniTintMode, 2);
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center postNotificationName:SGRKeyTabTint object:nil];
+    [center postNotificationName:SGRKeyMiniTintMode object:nil];
+    [root layoutIfNeeded];
+    [preview layoutIfNeeded];
+    UIView *live = redTint(root), *sample = redTint(preview);
+    HARNESS_CHECK(live && sample && !live.userInteractionEnabled && !sample.userInteractionEnabled);
+    HARNESS_CHECK(CGRectEqualToRect(live.frame, live.superview.bounds) && CGRectEqualToRect(sample.frame, sample.superview.bounds));
+    UIView *blue = SGFirstView(glass, ^BOOL(UIView *view) {
+        if (![view isKindOfClass:UIImageView.class]) return NO;
+        BarPixel pixel = barPixel(view);
+        return pixel.b == pixel.a && !pixel.r && !pixel.g && pixel.a > 0 && pixel.a < 128;
+    });
+    HARNESS_CHECK(blue && glass.overrideUserInterfaceStyle == UIUserInterfaceStyleDark);
+    [table reloadData];
+    NSIndexPath *reset = [NSIndexPath indexPathForRow:1 inSection:table.numberOfSections - 1];
+    [table.delegate tableView:table didSelectRowAtIndexPath:reset];
+    [root layoutIfNeeded];
+    [preview layoutIfNeeded];
+    HARNESS_CHECK(!redTint(root) && !redTint(preview) && blue.window && ambientHost.window);
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyMiniTint];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyMiniTintMode];
+    SGPrefsChanged();
+    [center postNotificationName:SGRKeyMiniTintMode object:nil];
+    HARNESS_CHECK(!blue.superview && glass.window);
+    puts("PASS independent glass tints, preview and reset with shader");
+}
+
+static void adjustBackdrop(UITableView *table, UIView *preview, UIView *root) {
+    UIView *live = backdrop(root), *sample = backdrop(preview);
+    CGFloat liveHeight = live.bounds.size.height, sampleHeight = sample.bounds.size.height;
+    checkBackdrop(live, 0.5, 0);
+    checkBackdrop(sample, 0.5, 0);
+    NSIndexPath *shaderPath = [NSIndexPath indexPathForRow:5 inSection:3];
+    UISwitch *shader = (id)[table.dataSource tableView:table cellForRowAtIndexPath:shaderPath].accessoryView;
+    HARNESS_CHECK(shader && !shader.on && !ambientHost);
+    shader.on = YES;
+    [shader sendActionsForControlEvents:UIControlEventValueChanged];
+    [root layoutIfNeeded];
+    HARNESS_CHECK(ambientHost && ambientHost.superview == live && !ambientHost.userInteractionEnabled);
+    checkTints(table, preview, root);
+    NSArray *keys = @[SGRKeyNavbarBlur, SGRKeyNavbarStrength, SGRKeyNavbarRange];
+    NSArray *bad = @[@999, @(-10), @"bad"], *bounded = @[@100, @0, @88], *changes = @[@42, @70, @60];
+    for (NSInteger i = 0; i < 3; i++) {
+        [NSUserDefaults.standardUserDefaults setObject:bad[i] forKey:keys[i]];
+        NSIndexPath *path = [NSIndexPath indexPathForRow:i + 1 inSection:3];
+        UITableViewCell *cell = [table.dataSource tableView:table cellForRowAtIndexPath:path];
+        __block UISlider *slider;
+        SGForEachView(cell, ^(UIView *v) {
+            if ([v isKindOfClass:UISlider.class]) slider = (id)v;
+        });
+        HARNESS_CHECK(slider && slider.value == [bounded[i] floatValue]);
+        slider.value = [changes[i] floatValue];
+        [slider sendActionsForControlEvents:UIControlEventValueChanged];
+    }
+    [root layoutIfNeeded];
+    [preview layoutIfNeeded];
+    HARNESS_CHECK(ambientHost && CGRectEqualToRect(ambientHost.frame, live.bounds));
+    HARNESS_CHECK([live.subviews.firstObject isKindOfClass:UIVisualEffectView.class]);
+    SGSetEnabled(SGRKeyNavbarFade, NO);
+    SGRRefreshBarFade();
+    [root layoutIfNeeded];
+    HARNESS_CHECK(ambientHost && live.subviews.count == 1 && live.layer.sublayers.firstObject.hidden);
+    SGSetEnabled(SGRKeyNavbarFade, YES);
+    SGRRefreshBarFade();
+    shader.on = NO;
+    [shader sendActionsForControlEvents:UIControlEventValueChanged];
+    [root layoutIfNeeded];
+    HARNESS_CHECK(!ambientHost);
+    checkBackdrop(live, 0.7, 0.42);
+    checkBackdrop(sample, 0.7, 0.42);
+    HARNESS_CHECK(liveHeight - live.bounds.size.height == 28 && sampleHeight - sample.bounds.size.height == 28);
+    [table.delegate tableView:table didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:4 inSection:3]];
+    [root layoutIfNeeded];
+    [preview layoutIfNeeded];
+    checkBackdrop(live, 0.5, 0);
+    checkBackdrop(sample, 0.5, 0);
+    HARNESS_CHECK(live.bounds.size.height == liveHeight && sample.bounds.size.height == sampleHeight);
+}
+
 void SGHarnessRunNavbarPage(SGHarnessChrome *chrome, void (^barChecked)(BOOL on)) {
     UIViewController *owner = (UIViewController *)chrome;
     // What Navbar.x records off Spotify's bar, which the harness does not compile: the mock's tabs.
@@ -61,8 +190,9 @@ void SGHarnessRunNavbarPage(SGHarnessChrome *chrome, void (^barChecked)(BOOL on)
     nav.modalPresentationStyle = UIModalPresentationOverFullScreen;
     [owner presentViewController:nav animated:NO completion:nil];
     [nav.view layoutIfNeeded];
-    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.5]];
     UITableView *table = ((UITableViewController *)nav.topViewController).tableView;
+    HARNESS_AWAIT(switchNamed(table, @"Fade under the bar") && previewIn(table.tableHeaderView).window);
+    adjustBackdrop(table, previewIn(table.tableHeaderView), owner.view);
     UISwitch *toggle = switchNamed(table, @"Fade under the bar");
     UIView *preview = previewIn(table.tableHeaderView);
     if (!toggle || !toggle.on || !preview) HARNESS_FAIL(@"the fade switch %@, the preview %@", toggle ? (toggle.on ? @"on" : @"off") : @"missing", preview);

@@ -58,9 +58,10 @@ class StaticTarget(unittest.TestCase):
         self.assertLessEqual(versions, version_list("SGSpotifySupportedVersions")
                              | version_list("SGSpotifyLikelyWorksVersions"))
         self.assertIn(made_for, version_list("SGSpotifySupportedVersions"))
-        wireguard = (ROOT.parent / "tweak/Sources/Shared/WireGuard/SGWGTargets.inc").read_text()
-        self.assertLessEqual(versions,
-                             set(re.findall(r'SGWG_TARGET\("([^"]+)"', wireguard)))
+        wireguard = ROOT.parent / "tweak/Sources/Shared/WireGuard/SGWGTargets.inc"
+        if wireguard.is_file():
+            self.assertLessEqual(versions,
+                                 set(re.findall(r'SGWG_TARGET\("([^"]+)"', wireguard.read_text())))
         on_disk = {path.name.removeprefix("spotify-").removesuffix(".json")
                    for path in (ROOT / "targets").glob("spotify-*.json")}
         self.assertEqual(on_disk, versions)

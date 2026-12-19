@@ -110,16 +110,18 @@ static BOOL loadAheadStored(void) {
         [self fetchAhead];
         return;
     }
+    BOOL sameTrack = [uri isEqualToString:_track];
+    if (sameTrack && !_walked) return;
     NSURL *canvas = SGMotionCanvasIn(state.track.metadata);
     NSString *albumURI = SGTrackAlbumURI(state.track);
-    if ([uri isEqualToString:_track]) {
-        if (_walked && albumURI != _album && ![albumURI isEqual:_album] &&
+    if (sameTrack) {
+        if (albumURI != _album && ![albumURI isEqual:_album] &&
             (SGAlbumCoverChoice(albumURI, nil) || SGAlbumCoverChoice(_album, nil))) {
             [self walk:state uri:uri canvas:canvas];
             return;
         }
         _album = albumURI;
-        if (!_walked || _currentTicket.selectedCover || _canvas || !canvas || !SGMotionCanvasOutranks(SGMotionSourceOrder(), _source)) return;
+        if (_currentTicket.selectedCover || _canvas || !canvas || !SGMotionCanvasOutranks(SGMotionSourceOrder(), _source)) return;
         SGLog(@"motion: the Canvas of %@ came after the track, asked again", uri);
     }
     [self walk:state uri:uri canvas:canvas];
@@ -161,6 +163,7 @@ static BOOL loadAheadStored(void) {
     [_aheadTicket cancel];
     _aheadTicket = nil;
     _ahead = nil;
+    if (_prepareAhead) _prepareAhead(allowed && !state.isPaused ? track : nil);
     if (!allowed || state.isPaused) return;
     _ahead = uri;
     NSDictionary *metadata = [track.metadata isKindOfClass:NSDictionary.class] ? track.metadata : nil;

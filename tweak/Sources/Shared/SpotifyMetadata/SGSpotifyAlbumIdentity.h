@@ -2,7 +2,7 @@
 
 static NSString *const SGSpotifyBase62 = @"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
 
-static inline NSString *SGSpotifyTrackURIFromGID(id hex) {
+static inline NSString *SGSpotifyURIFromGID(id hex, NSString *kind) {
     if (![hex isKindOfClass:NSString.class] || [hex length] != 32 ||
         [hex rangeOfString:@"^[0-9A-Fa-f]{32}$" options:NSRegularExpressionSearch].location == NSNotFound) return nil;
     uint8_t bytes[16];
@@ -21,7 +21,11 @@ static inline NSString *SGSpotifyTrackURIFromGID(id hex) {
         }
         identifier[digit] = [SGSpotifyBase62 characterAtIndex:remainder];
     }
-    return [@"spotify:track:" stringByAppendingString:[NSString stringWithCharacters:identifier length:22]];
+    return [NSString stringWithFormat:@"spotify:%@:%@", kind, [NSString stringWithCharacters:identifier length:22]];
+}
+
+static inline NSString *SGSpotifyTrackURIFromGID(id hex) {
+    return SGSpotifyURIFromGID(hex, @"track");
 }
 
 static inline BOOL SGSpotifyValidURI(NSString *uri, NSString *kind) {
@@ -34,9 +38,9 @@ static inline BOOL SGSpotifyValidURI(NSString *uri, NSString *kind) {
     return YES;
 }
 
-static inline NSString *SGSpotifyAlbumMetadataPath(NSString *albumURI) {
-    if (!SGSpotifyValidURI(albumURI, @"album")) return nil;
-    NSString *identifier = [albumURI substringFromIndex:@"spotify:album:".length];
+static inline NSString *SGSpotifyMetadataPath(NSString *uri, NSString *kind) {
+    if (!SGSpotifyValidURI(uri, kind)) return nil;
+    NSString *identifier = [uri substringFromIndex:uri.length - 22];
     uint8_t gid[16] = {0};
     for (NSUInteger i = 0; i < identifier.length; i++) {
         NSUInteger carry = [SGSpotifyBase62 rangeOfString:[identifier substringWithRange:NSMakeRange(i, 1)]].location;
@@ -49,5 +53,9 @@ static inline NSString *SGSpotifyAlbumMetadataPath(NSString *albumURI) {
     }
     NSMutableString *hex = [NSMutableString string];
     for (NSUInteger i = 0; i < sizeof(gid); i++) [hex appendFormat:@"%02x", gid[i]];
-    return [NSString stringWithFormat:@"/metadata/4/album/%@?market=from_token", hex];
+    return [NSString stringWithFormat:@"/metadata/4/%@/%@?market=from_token", kind, hex];
+}
+
+static inline NSString *SGSpotifyAlbumMetadataPath(NSString *albumURI) {
+    return SGSpotifyMetadataPath(albumURI, @"album");
 }

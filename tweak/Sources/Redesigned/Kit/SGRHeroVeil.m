@@ -29,10 +29,45 @@ BOOL SGRHeroScrollVeilOn(void) {
     return on;
 }
 
-CGFloat SGRHeroVeilRamp(CGFloat x) {
-    if (x <= 0) return 0;
-    if (x >= 1) return 1;
-    return x * x * x * (x * (6 * x - 15) + 10);
+const CGFloat SGRStretchHeroDissolve = 0.46;
+static const NSUInteger kRampRuns = 32;
+static const CGFloat kScrimLead = 48;
+
+// A single gradient holds its end colors beyond the ramp, even at a fractional pixel on a pull.
+static void smoothRamp(CAGradientLayer *layer, UIColor *color, CGFloat from, CGFloat to, CGFloat start, CGFloat end) {
+    NSMutableArray *colors = [NSMutableArray arrayWithCapacity:kRampRuns + 1];
+    NSMutableArray<NSNumber *> *locations = [NSMutableArray arrayWithCapacity:kRampRuns + 1];
+    for (NSUInteger i = 0; i <= kRampRuns; i++) {
+        CGFloat t = (CGFloat)i / kRampRuns;
+        [colors addObject:(id)[color colorWithAlphaComponent:from + (to - from) * SGRHeroVeilRamp(t)].CGColor];
+        [locations addObject:@(start + (end - start) * t)];
+    }
+    layer.colors = colors;
+    layer.locations = locations;
+}
+
+void SGRHeroDissolve(CAGradientLayer *mask, CGRect bounds, CGFloat fade) {
+    mask.frame = bounds;
+    CGFloat start = MAX(0, 1 - fade / MAX(1, bounds.size.height));
+    if (!mask.colors || mask.locations.firstObject.doubleValue != start)
+        smoothRamp(mask, UIColor.blackColor, 1, 0, start, 1);
+}
+
+void SGRHeroTopScrim(CAGradientLayer *layer, CGRect bounds) {
+    static const CGFloat height = 140;
+    layer.frame = CGRectMake(0, 0, bounds.size.width, MIN(height, bounds.size.height));
+    if (!layer.colors) smoothRamp(layer, UIColor.blackColor, 0.56, 0, 0.45, 1);
+}
+
+void SGRHeroTitleScrim(CAGradientLayer *layer, CGRect bounds, CGFloat rise, UIColor *color, CGFloat alpha) {
+    CGFloat height = MIN(bounds.size.height, rise + kScrimLead);
+    layer.frame = CGRectMake(bounds.origin.x, CGRectGetMaxY(bounds) - height, bounds.size.width, height);
+    layer.hidden = alpha <= 0;
+    if (layer.hidden) return;
+    CGFloat end = MIN(1, kScrimLead / MAX(1, height));
+    if (!layer.colors || layer.locations.lastObject.doubleValue != end ||
+        !CGColorEqualToColor((__bridge CGColorRef)layer.colors.lastObject, [color colorWithAlphaComponent:alpha].CGColor))
+        smoothRamp(layer, color, 0, alpha, 0, end);
 }
 
 CGFloat SGRHeroVeilBlurRadius(CGFloat distance) {

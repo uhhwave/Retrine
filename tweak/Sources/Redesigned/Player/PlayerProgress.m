@@ -15,8 +15,9 @@
     __weak CADisplayLink *link;
     __weak id target;
     NSHashTable<UIView *> *outputs;
+    NSMutableSet<UIView *> *vetoedLabels;
     atomic_bool requested, invalidated;
-    BOOL refreshPending, firing, changed, discovering, resetOutputs, held, wrote;
+    BOOL refreshPending, firing, changed, discovering, resetOutputs, wrote;
 }
 @property (atomic) CAFrameRateRange requestedRange;
 - (void)update;
@@ -31,8 +32,6 @@
 
 static char kClock, kFireHook, kWriters, kRail;
 static NSHashTable<SGRProgressClock *> *clocks;
-static NSHashTable<SGRProgressClock *> *learning;
-static BOOL anyLearning;
 static double trackSeconds, playbackRate;
 static const float slowHz = 10;
 __thread __unsafe_unretained SGRProgressClock *SGRWritingProgress;
@@ -42,13 +41,6 @@ static BOOL (*getPause)(CADisplayLink *, SEL);
 static void (*setRange)(CADisplayLink *, SEL, CAFrameRateRange);
 static CAFrameRateRange (*getRange)(CADisplayLink *, SEL);
 static __thread __unsafe_unretained CADisplayLink *settingFPS;
-
-static void bindNext(SGRProgressClock *c, BOOL bind) {
-    c->discovering = bind;
-    if (bind && !c->requested && !c->held) [learning addObject:c];
-    else [learning removeObject:c];
-    anyLearning = learning.count != 0;
-}
 
 static CGFloat railPixels(UISlider *slider) {
     return [slider trackRectForBounds:slider.bounds].size.width * slider.window.screen.scale;
@@ -81,7 +73,7 @@ void SGRProgressOutputMounted(UIView *view) {
     for (SGRProgressClock *c in clocks.allObjects) {
         if (c->invalidated) continue;
         c->resetOutputs = YES;
-        bindNext(c, YES);
+        c->discovering = YES;
         [c update];
     }
 }
@@ -100,35 +92,33 @@ static void forgetOutputs(SGRProgressClock *c) {
 
 static BOOL visible(UIView *view, BOOL *sticky) {
     UIWindow *window = view.window;
-    if (SGRPlayerLandscapeCovers(window)) return NO;
-    BOOL mini = NO, player = NO, hidden = NO;
+    if (!window || SGRSceneBackgrounded(window) || SGRPlayerLandscapeCovers(window)) return NO;
+    BOOL mini = NO, player = NO, hidden = NO, header = NO;
     for (UIView *v = view; v; v = v.superview) {
         NSString *name = v.accessibilityIdentifier;
-        if ([name isEqualToString:@"now-playing-sticky-header"]) {
-            *sticky = YES;
-            return YES;
-        }
+        header |= [name isEqualToString:@"now-playing-sticky-header"];
         mini |= [name isEqualToString:@"SPTNowPlayingBar"];
         player |= [name isEqualToString:@"SPTNowPlayingViewContainerViewController"];
         hidden |= v.hidden || v.alpha == 0;
     }
-    if (!window) return NO;
+    if (header) {
+        if (hidden || CGRectIsEmpty(SGRVisibleRectInWindow(view))) return NO;
+        *sticky = YES;
+        return YES;
+    }
     // In the interactive compact morph the player rail is live; the mini bar is a snapshot.
     if (transitioning && (player || mini)) return player || !SGRPlayerInteractiveMorph();
+    CGRect rect = SGRVisibleRectInWindow(view);
+    if (CGRectIsEmpty(rect) && !(player && hidden)) return NO;
     if (player) {
         // The animator can set its final model alpha before the first frame of a held close.
         // Only the completed portrait lyrics fade authorizes stopping these controls.
         return !controlsFaded || !SGRPlayerLyricsOpen() || CGRectIsNull(SGRSettledPlayerRect(window)) || SGRPlayerTwoColumns() ||
             window.bounds.size.width > window.bounds.size.height || !hidden;
     }
-    if (!mini && hidden) return NO;
+    if (hidden) return NO;
     CGRect cover = SGRSettledPlayerRect(window);
-    if (CGRectIsNull(cover)) return YES;
-    // A settled player and a hidden mini rail need no updates, even if the covered
-    // window still reports the field's last transformed rect from the opening morph.
-    if (mini && hidden) return NO;
-    CGRect rect = SGRVisibleRectInWindow(view);
-    return CGRectIsEmpty(rect) || !CGRectContainsRect(cover, rect);
+    return CGRectIsNull(cover) || !CGRectContainsRect(cover, rect);
 }
 
 @implementation SGRProgressClock
@@ -150,10 +140,6 @@ static BOOL visible(UIView *view, BOOL *sticky) {
             rail.pixels * MAX(1., playbackRate) <= slowHz * trackSeconds;
     }
     hold = asleep || (hold && !discovering && !seen);
-    if (held != hold) {
-        held = hold;
-        bindNext(self, discovering);
-    }
     BOOL rerun = NO;
     @synchronized (self) {
         if (invalidated) return;
@@ -212,6 +198,7 @@ static void recordOutput(UIView *view) {
 }
 
 void SGRProgressSliderWrote(UISlider *slider) {
+    if (!SGRWritingProgress->discovering) return;
     if (!objc_getAssociatedObject(slider, &kRail)) {
         SGRProgressRail *rail = [SGRProgressRail new];
         rail.pixels = railPixels(slider);
@@ -254,23 +241,29 @@ static void hookFire(Class cls, SEL sel) {
     if (objc_getAssociatedObject(cls, &kFireHook)) return;
     void (*fire)(id, SEL, CADisplayLink *) = (void *)class_getMethodImplementation(cls, sel);
     replace(cls, sel, ^(id owner, CADisplayLink *link) {
-        if (!anyLearning) { fire(owner, sel, link); return; }
         SGRProgressClock *clock = objc_getAssociatedObject(link, &kClock);
-        if (!clock || !clock->discovering) { fire(owner, sel, link); return; }
-        if (clock->resetOutputs) {
+        if (!clock) { fire(owner, sel, link); return; }
+        BOOL discovering = clock->discovering;
+        if (discovering && clock->resetOutputs) {
             forgetOutputs(clock);
             clock->resetOutputs = NO;
         }
+        if (discovering) {
+            clock->wrote = NO;
+            clock->refreshPending = NO;
+            clock->firing = YES;
+        }
         SGRProgressClock *outer = SGRWritingProgress;
         SGRWritingProgress = clock;
-        clock->wrote = NO;
-        clock->refreshPending = NO;
-        clock->firing = YES;
         fire(owner, sel, link);
-        clock->firing = NO;
         SGRWritingProgress = outer;
+        // The digits subclass caches the input after its superclass setter returns, even on a veto.
+        for (UIView *label in clock->vetoedLabels) [label setNeedsDisplay];
+        [clock->vetoedLabels removeAllObjects];
+        if (!discovering) return;
+        clock->firing = NO;
         if (!clock->resetOutputs && clock->wrote && bindingComplete(clock)) {
-            bindNext(clock, NO);
+            clock->discovering = NO;
             clock->changed = YES;
         }
         if (clock->changed) {
@@ -281,13 +274,47 @@ static void hookFire(Class cls, SEL sel) {
     objc_setAssociatedObject(cls, &kFireHook, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+static void hookTimeLabels(Class cls) {
+    for (NSString *name in @[@"setText:", @"setAttributedText:"]) {
+        SEL sel = NSSelectorFromString(name);
+        void (*write)(UIView *, SEL, id) = (void *)class_getMethodImplementation(cls, sel);
+        replace(cls, sel, ^(UIView *label, id text) {
+            SGRProgressClock *clock = SGRWritingProgress;
+            if (clock && timeLabel(label)) {
+                if (clock->discovering) recordOutput(label);
+                if (SGRPlayerScrubOwns(label)) {
+                    if (!clock->vetoedLabels) clock->vetoedLabels = [NSMutableSet set];
+                    [clock->vetoedLabels addObject:label];
+                    return;
+                }
+            }
+            write(label, sel, text);
+        });
+    }
+    SEL move = @selector(didMoveToWindow);
+    void (*moved)(id, SEL) = (void *)class_getMethodImplementation(cls, move);
+    replace(cls, move, ^(UIView *label) {
+        moved(label, move);
+        if (timeLabel(label)) SGRProgressOutputMounted(label);
+    });
+}
+
 static void hookClocks(Class cls) {
     clocks = [NSHashTable weakObjectsHashTable];
-    learning = [NSHashTable weakObjectsHashTable];
     setPause = (void *)class_getMethodImplementation(cls, @selector(setPaused:));
     getPause = (void *)class_getMethodImplementation(cls, @selector(isPaused));
     setRange = (void *)class_getMethodImplementation(cls, @selector(setPreferredFrameRateRange:));
     getRange = (void *)class_getMethodImplementation(cls, @selector(preferredFrameRateRange));
+    // The rail and both time labels share the native tracker. Its default-mode
+    // registration otherwise receives no callbacks while a pan tracks.
+    for (NSString *name in @[@"addToRunLoop:forMode:", @"removeFromRunLoop:forMode:"]) {
+        SEL sel = NSSelectorFromString(name);
+        void (*schedule)(CADisplayLink *, SEL, NSRunLoop *, NSRunLoopMode) = (void *)class_getMethodImplementation(cls, sel);
+        replace(cls, sel, ^(CADisplayLink *l, NSRunLoop *loop, NSRunLoopMode mode) {
+            BOOL tracker = objc_getAssociatedObject(l, &kClock) && loop == NSRunLoop.mainRunLoop && [mode isEqual:NSDefaultRunLoopMode];
+            schedule(l, sel, loop, tracker ? NSRunLoopCommonModes : mode);
+        });
+    }
     replace(cls, @selector(setPreferredFrameRateRange:), ^(CADisplayLink *l, CAFrameRateRange range) {
         if (l == settingFPS) { setRange(l, @selector(setPreferredFrameRateRange:), range); return; }
         SGRProgressClock *c = objc_getAssociatedObject(l, &kClock);
@@ -329,7 +356,6 @@ static void hookClocks(Class cls) {
         }
         dispatch_block_t apply = ^{
             if (c->invalidated) return;
-            if (c->discovering) bindNext(c, YES);
             [c update];
         };
         if (NSThread.isMainThread) apply(); else dispatch_async(dispatch_get_main_queue(), apply);
@@ -359,7 +385,7 @@ static void hookClocks(Class cls) {
             return;
         }
         dispatch_block_t detach = ^{
-            bindNext(c, NO);
+            c->discovering = NO;
             c->link = nil;
             [clocks removeObject:c];
             forgetOutputs(c);
@@ -368,21 +394,9 @@ static void hookClocks(Class cls) {
         if (NSThread.isMainThread) detach();
         else dispatch_async(dispatch_get_main_queue(), detach);
     });
-    for (NSString *name in @[@"setText:", @"setAttributedText:"]) {
-        SEL sel = NSSelectorFromString(name);
-        void (*write)(UIView *, SEL, id) = (void *)class_getMethodImplementation(UILabel.class, sel);
-        replace(UILabel.class, sel, ^(UIView *label, id text) {
-            if (SGRWritingProgress && timeLabel(label)) recordOutput(label);
-            write(label, sel, text);
-        });
-    }
-    SEL move = @selector(didMoveToWindow);
-    void (*moved)(id, SEL) = (void *)class_getMethodImplementation(UILabel.class, move);
-    replace(UILabel.class, move, ^(UIView *label) {
-        moved(label, move);
-        if (timeLabel(label)) SGRProgressOutputMounted(label);
-    });
-    for (NSString *event in @[SGRPlayerVisibilityDidChangeNotification, UIWindowDidBecomeKeyNotification]) {
+    hookTimeLabels(UILabel.class);
+    for (NSString *event in @[SGRPlayerVisibilityDidChangeNotification, UIWindowDidBecomeKeyNotification,
+                              UISceneDidEnterBackgroundNotification, UISceneWillEnterForegroundNotification, UISceneDidActivateNotification]) {
         [NSNotificationCenter.defaultCenter addObserverForName:event object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
             SGRProgressVisibilityChanged();
         }];
@@ -424,7 +438,7 @@ static void installProgress(Class cls) {
         c->link = l;
         c->requested = getPause(l, @selector(isPaused));
         c.requestedRange = getRange(l, @selector(preferredFrameRateRange));
-        bindNext(c, YES);
+        c->discovering = YES;
         c->outputs = [NSHashTable weakObjectsHashTable];
         objc_setAssociatedObject(l, &kClock, c, OBJC_ASSOCIATION_RETAIN);
         [clocks addObject:c];

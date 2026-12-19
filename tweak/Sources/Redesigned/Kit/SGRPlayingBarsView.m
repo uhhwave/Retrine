@@ -205,12 +205,33 @@ static void suppress(SGRSuppression *slot, UIView *view) {
     }
 }
 
+enum { SGRBarCount = 5 };
+// Bars are two units wide with one-unit gaps between them.
+static const NSInteger kBarSpanUnits = 3 * SGRBarCount - 1;
+static const CGFloat kOverlayBoxPoints = 20;
+static NSString *const kMotionKey = @"bounds.size.height";
+// Fractions of the box height: the resting silhouette and each bar's loudest moment, center-weighted.
+static const CGFloat kRestHeights[SGRBarCount] = {.36, .64, .86, .64, .36};
+static const CGFloat kPeakHeights[SGRBarCount] = {.58, .82, 1, .82, .58};
+static const CFTimeInterval kLoopSeconds[SGRBarCount] = {1.21, .93, 1.07, .87, 1.33};
+static const CFTimeInterval kPhaseSeconds[SGRBarCount] = {.37, .11, 0, .53, .24};
+
+// Each loop runs from the bar's dot (0) to its peak (1) and closes on its first value.
+static NSArray<NSArray<NSNumber *> *> *motionShapes(void) {
+    return @[@[@.15, @.70, @.35, @1, @.25, @.55, @.15],
+             @[@.35, @1, @.50, @.80, @.20, @.95, @.35],
+             @[@.50, @.85, @1, @.40, @.90, @.30, @.50],
+             @[@.30, @.75, @.20, @1, @.55, @.85, @.30],
+             @[@.20, @.60, @1, @.30, @.75, @.45, @.20]];
+}
+
 @implementation SGRPlayingBarsView {
     BOOL _inline;
     BOOL _validated, _pageRow;
     __weak UIView *_row;
     SGRSuppression _paint, _ordinal;
     NSHashTable<CALayer *> *_ancestors;
+    CGSize _barSize, _animatedSize;
 }
 - (instancetype)initInline:(BOOL)inlineStyle {
     if (!(self = [super initWithFrame:CGRectZero])) return nil;
@@ -218,12 +239,7 @@ static void suppress(SGRSuppression *slot, UIView *view) {
     self.userInteractionEnabled = self.isAccessibilityElement = NO;
     self.accessibilityElementsHidden = self.clipsToBounds = YES;
     self.backgroundColor = inlineStyle ? UIColor.clearColor : [UIColor colorWithWhite:0 alpha:0.45];
-    for (NSInteger i = 0; i < 3; i++) {
-        CALayer *bar = [CALayer layer];
-        bar.anchorPoint = CGPointMake(.5, 1);
-        bar.transform = CATransform3DMakeScale(1, .28 + .10 * (i % 2), 1);
-        [self.layer addSublayer:bar];
-    }
+    for (NSInteger i = 0; i < SGRBarCount; i++) [self.layer addSublayer:[CALayer layer]];
     return self;
 }
 - (BOOL)displayed {
@@ -247,33 +263,51 @@ static void suppress(SGRSuppression *slot, UIView *view) {
     else if (!_validated) [_row setNeedsLayout];
     SPTPlayerState *state = SGPlayerState();
     BOOL moving = _validated && displayed && state.isPlaying && !state.isPaused && !SGRReduceMotion();
+    BOOL resized = !CGSizeEqualToSize(_animatedSize, _barSize);
+    NSArray<NSArray<NSNumber *> *> *shapes = motionShapes();
+    CGFloat dot = _barSize.width, box = _barSize.height;
     NSInteger i = 0;
     for (CALayer *bar in self.layer.sublayers) {
-        NSString *key = @"transform.scale.y";
-        if (moving && ![bar animationForKey:key]) {
-            CAKeyframeAnimation *motion = [CAKeyframeAnimation animationWithKeyPath:key];
-            motion.values = @[@.30, @1, @.46, @.75, @.30];
-            motion.duration = .71 + .12 * i;
-            motion.beginTime = [bar convertTime:CACurrentMediaTime() fromLayer:nil];
-            motion.timeOffset = .19 * i;
+        CAAnimation *running = [bar animationForKey:kMotionKey];
+        if (!moving) [bar removeAnimationForKey:kMotionKey];
+        else if (!running || resized) {
+            CGFloat peak = MAX(dot, kPeakHeights[i] * box);
+            NSMutableArray *heights = [NSMutableArray array], *curves = [NSMutableArray array];
+            for (NSNumber *level in shapes[i]) {
+                [heights addObject:@(dot + level.doubleValue * (peak - dot))];
+                if (heights.count > 1) [curves addObject:[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut]];
+            }
+            CAKeyframeAnimation *motion = [CAKeyframeAnimation animationWithKeyPath:kMotionKey];
+            motion.values = heights;
+            motion.timingFunctions = curves;
+            motion.duration = kLoopSeconds[i];
+            motion.beginTime = running ? running.beginTime : [bar convertTime:CACurrentMediaTime() fromLayer:nil];
+            motion.timeOffset = kPhaseSeconds[i];
             motion.repeatCount = HUGE_VALF;
-            [bar addAnimation:motion forKey:key];
-        } else if (!moving) [bar removeAnimationForKey:key];
+            [bar addAnimation:motion forKey:kMotionKey];
+        }
         i++;
     }
+    if (moving) _animatedSize = _barSize;
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
-    CGFloat height = MIN(_inline ? 14 : 20, self.bounds.size.height);
-    CGFloat width = MIN(_inline ? SGRInlineBarsWidth : 20, self.bounds.size.width);
-    CGFloat unit = width / 5;
+    CGFloat box = _inline ? SGRInlineBarsWidth : kOverlayBoxPoints;
+    CGFloat scale = MAX(self.traitCollection.displayScale, 1);
+    CGFloat unitPixels = floor(MIN(box, self.bounds.size.width) * scale / kBarSpanUnits);
+    CGFloat barPixels = 2 * unitPixels, stridePixels = barPixels + unitPixels;
+    CGFloat leftPixels = round(CGRectGetMidX(self.bounds) * scale - unitPixels * kBarSpanUnits / 2);
+    CGFloat midY = round(CGRectGetMidY(self.bounds) * scale) / scale;
+    _barSize = CGSizeMake(barPixels / scale, MIN(box, self.bounds.size.height));
     NSInteger i = 0;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     for (CALayer *bar in self.layer.sublayers) {
-        bar.bounds = CGRectMake(0, 0, unit, height);
-        bar.position = CGPointMake(CGRectGetMidX(self.bounds) + (i++ - 1) * unit * 2, CGRectGetMidY(self.bounds) + height / 2);
-        bar.cornerRadius = unit / 2;
+        // Even pixel heights keep both capsule ends on pixel edges around the shared center line.
+        CGFloat rest = MAX(_barSize.width, 2 * round(kRestHeights[i] * _barSize.height * scale / 2) / scale);
+        bar.bounds = CGRectMake(0, 0, _barSize.width, rest);
+        bar.position = CGPointMake((leftPixels + i++ * stridePixels + barPixels / 2) / scale, midY);
+        bar.cornerRadius = _barSize.width / 2;
         bar.backgroundColor = (_inline ? SGRAccent() : UIColor.whiteColor).CGColor;
     }
     [CATransaction commit];

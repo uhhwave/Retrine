@@ -140,7 +140,7 @@ static BOOL SGViewForegroundActive(id view) { return YES; }
 with tempfile.TemporaryDirectory(prefix="sing-preference-") as temp:
     out = Path(temp)
     (out / "check.m").write_text(source)
-    subprocess.run(["xcrun", "clang", "-fobjc-arc", "-fblocks", "-I" + str(SRC),
+    subprocess.run(["xcrun", "--sdk", "macosx", "clang", "-fobjc-arc", "-fblocks", "-I" + str(SRC),
                     str(out / "check.m"), str(SRC / "Core/SGPrefs.m"),
                     "-framework", "Foundation", "-o", str(out / "sing-pref-check")], check=True)
     env = dict(os.environ, CFFIXED_USER_HOME=str(out / "home"))

@@ -8,3 +8,5 @@
 extern NSString *const SGPlayerTransitionNotification;
 extern NSString *const SGPlayerTransitionEndedNotification;
 CFTimeInterval SGPlayerTransitionEnds(void);
+// A held dismissal still coordinates the surrounding UI, but its visible clocks must run.
+CFTimeInterval SGPlayerRenderHoldEnds(void);

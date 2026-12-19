@@ -41,6 +41,7 @@
 // either name; which view each button was found as is logged once, so a phone where one is missing says why.
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Theme/SGRTheme.h"
 #import "Redesigned/ContextMenu/ContextMenu.h"
 #import "Player.h"
 
@@ -219,7 +220,8 @@ static char kRowLookContext, kGrabberInkKey;
 
 static void inkGrabber(UIView *pill) {
     if (!pill) return;
-    UIColor *ink = SGRIncreaseContrast() ? [UIColor colorWithWhite:1 alpha:kGrabberContrastInk] : SGRInkPlainColor(pill, kGrabberInk, kGrabberInk);
+    UIColor *ink = SGRIncreaseContrast() && !SGRThemeEnabled() ? [UIColor colorWithWhite:1 alpha:kGrabberContrastInk]
+                                                             : SGRInkPlainColor(pill, kGrabberInk, kGrabberInk);
     if (![pill.backgroundColor isEqual:ink]) pill.backgroundColor = ink;
 }
 

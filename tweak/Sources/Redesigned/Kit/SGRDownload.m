@@ -50,14 +50,14 @@ BOOL SGRReadDownload(UIView *source, SGRDownloadState *state, CGFloat *progress)
     // it does while waiting. A value outside the cases leaves the arrow.
     __block UIView *button = nil;
     __block BOOL plain = NO;
-    if (source) SGForEachView(source, ^(UIView *v) {
-        if (button) return;
+    if (source) SGFirstView(source, ^BOOL(UIView *v) {
         NSString *identifier = v.accessibilityIdentifier;
         if ([identifier hasPrefix:kIdentifierPrefix]) button = v;
         else if ([identifier hasPrefix:kPlainIdentifier]) {
             button = v;
             plain = YES;
         }
+        return button != nil;
     });
     if (!button) return NO;
     SGRDownloadState said = SGRDownloadNone;
@@ -433,7 +433,8 @@ static void ensureDownloadActivityObserver(void) {
         SGRDownloadGlyph *glyph = weakSelf;
         if (!glyph || glyph->_generation != generation) return;
         glyph->_pendingSwap = NO;
-        BOOL still = SGRReduceMotion();
+        SGRMotionMode mode = SGRCurrentMotion();
+        BOOL still = mode == SGRMotionReduced;
         CGAffineTransform small = still ? CGAffineTransformIdentity : CGAffineTransformMakeScale(0.55, 0.55);
         if (ring) [glyph sgr_setProgress:state == SGRDownloadDownloading ? progress : -1 animated:NO];
         else {
@@ -443,7 +444,8 @@ static void ensureDownloadActivityObserver(void) {
         incoming.hidden = NO;
         incoming.alpha = 0;
         incoming.transform = small;
-        [UIView animateWithDuration:0.16 delay:0 options:UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionBeginFromCurrentState
+        NSTimeInterval outgoingDuration = SGRTimingFor(mode, 0.16, 0).duration;
+        [UIView animateWithDuration:outgoingDuration delay:0 options:UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionBeginFromCurrentState
                          animations:^{
             outgoing.alpha = 0;
             outgoing.transform = small;
@@ -456,7 +458,8 @@ static void ensureDownloadActivityObserver(void) {
         if (still) {
             SGRAnimate(SGRMotionFade, ^{ incoming.alpha = 1; }, nil);
         } else {
-            [UIView animateWithDuration:0.5 delay:0.08 usingSpringWithDamping:0.58 initialSpringVelocity:0
+            SGRMotionTiming spring = SGRTimingFor(mode, 0.5, 0.58);
+            [UIView animateWithDuration:spring.duration delay:outgoingDuration / 2 usingSpringWithDamping:spring.damping initialSpringVelocity:0
                                 options:UIViewAnimationOptionAllowUserInteraction animations:^{
                 incoming.alpha = 1;
                 incoming.transform = CGAffineTransformIdentity;

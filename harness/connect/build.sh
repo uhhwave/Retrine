@@ -2,6 +2,8 @@
 # Builds the Connect discovery harness for the Mac: SGMDNS.m and SGConnectRelay.m as the tweak compiles
 # them, and main.m.
 set -e
+SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
+export SDKROOT
 cd "$(dirname "$0")"
 OUT=${OUT:-build}
 mkdir -p "$OUT"

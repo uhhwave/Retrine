@@ -8,12 +8,16 @@
 #import "Shared/Lyrics/Lyrics.h"
 #import "Headers/SPTPlayer.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Player/DJQueue.h"
 #import "Shared/Lyrics/PixieLyricsQueue.h"
 #import "Shared/Player/SGMusicSpectrum.h"
 #import "Shared/Player/SleepTimer.h"
 
 // No Spotify audio unit in the UI mock.
 static NSUInteger spectrumReaders;
+NSNotificationName const SGDJQueueDidChangeNotification = @"fixture.djQueue";
+SGDJPlayableSnapshot *SGDJQueuePlayableSnapshot(void) { return nil; }
+BOOL SGDJQueueSelectOccurrence(SGDJPlayableSnapshot *snapshot, NSUInteger index) { return NO; }
 NSUInteger SGRHarnessSpectrumReaders(void) { return spectrumReaders; }
 void SGMusicSpectrumAddReader(void) { spectrumReaders++; }
 void SGMusicSpectrumRemoveReader(void) { spectrumReaders--; }
@@ -24,6 +28,8 @@ BOOL SGMusicSpectrumReading(uint64_t index, float levels[3]) { return NO; }
 // commands it offers aren't exercised by the UI mock.
 id SGPlayerAdvanceRepeat(id<SPTPlayer> player, SPTPlayerOptions *options) { return nil; }
 SGSleepTimerMode SGSleepTimerCurrentMode(void) { return SGSleepTimerOff; }
+NSUInteger SGSleepTimerRevision(void) { return 0; }
+void SGSleepTimerAdd(NSTimeInterval seconds) {}
 NSDate *SGSleepTimerEnd(void) { return nil; }
 void SGSetSleepTimer(SGSleepTimerMode mode, NSTimeInterval seconds) {}
 
@@ -67,9 +73,15 @@ void SGRRestoreInlineGlass(void) {}
 NSString *const SGPlayerTransitionNotification = @"spotifyglass.playerTransition";
 NSNotificationName const SGPlayerSpeedDidChangeNotification = @"spotifyglass.player.speedChanged";
 NSString *const SGPlayerTransitionEndedNotification = @"spotifyglass.playerTransitionEnded";
-// No open or close runs, unless the automix scenario says one does until a time (SGRHarnessSetTransitionEnds).
 static CFTimeInterval sg_transitionEnds;
+static BOOL dragging;
 CFTimeInterval SGPlayerTransitionEnds(void) { return sg_transitionEnds; }
+CFTimeInterval SGPlayerRenderHoldEnds(void) { return dragging ? 0 : sg_transitionEnds; }
+void SGRHarnessDrag(BOOL started) {
+    dragging = started;
+    sg_transitionEnds = started ? DBL_MAX : 0;
+    [NSNotificationCenter.defaultCenter postNotificationName:started ? SGPlayerTransitionNotification : SGPlayerTransitionEndedNotification object:nil];
+}
 void SGRHarnessSetTransitionEnds(CFTimeInterval ends) { sg_transitionEnds = ends; }
 
 #pragma mark - Shared/Player/PlayerState.x
@@ -257,6 +269,9 @@ void SGKaraokeKeepLines(NSString *trackID, NSArray<SGKaraokeLine *> *lines) { sg
 void SGKaraokeRequestLyrics(NSString *trackID) {}
 NSNotificationName const SGKaraokeLinesKeptNotification = @"harness.karaokeLinesKept";
 BOOL SGKaraokeLooking(NSString *trackID) { return NO; }
+BOOL SGKaraokeLookupEnded(NSString *trackID) { return trackID != nil; }
+BOOL SGLyricsPlaybackRequestsActive(void) { return NO; }
+NSNotificationName const SGLyricsPlaybackRequestsDidIdleNotification = @"harness.lyrics.idle";
 // No player, but for the settings and automix scenarios, whose recorder counts the commands sent to it.
 id SGKaraokePlayer(void) {
     const char *scenario = getenv("HARNESS_SCENARIO");

@@ -7,7 +7,9 @@
 #import <PhotosUI/PhotosUI.h>
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Redesigned/Album/Album.h"
+#import "Redesigned/ArtworkStudio/SGRArtworkStudio.h"
 #import "Core/SGPrefs.h"
+#import "Settings/SGPageStyle.h"
 #import "../harness-wait.h"
 
 static NSString *const kAlbumA = @"spotify:album:0000000000000000000001";
@@ -26,6 +28,10 @@ const CGFloat SGRRadiusThumb = 6;
 static NSMutableDictionary<NSString *, NSDictionary *> *sg_choices;
 static NSMutableSet<NSString *> *sg_unreadable;
 static NSMutableArray<NSString *> *sg_calls;
+void SGROpenAlbumStudio(UIViewController *owner, NSString *uri, NSString *title, NSString *artist, SGArtworkKind kind) {
+    HARNESS_CHECK(kind == SGArtworkAll && owner == SGTopController());
+    [sg_calls addObjectsFromArray:@[uri, title, artist]];
+}
 static void (^sg_editionsDone)(NSArray<NSDictionary *> *);
 // What the next import answers at once, before importProvider: returns; nil leaves it for sg_importDone.
 static NSError *sg_importError;
@@ -74,10 +80,14 @@ void SGAlbumCoverEditions(NSString *artist, NSString *album, void (^done)(NSArra
 // on anything else (a picker on its way out) is never seen, as UIKit drops it.
 @interface SGRRecordingTop : UIViewController
 @property (nonatomic, strong) NSMutableArray<UIViewController *> *presented;
+@property (nonatomic) BOOL dismissing;
+@property (nonatomic, strong) UIViewController *active;
 @end
 static SGRRecordingTop *sg_top;
 static UIViewController *sg_shown;
 @implementation SGRRecordingTop
+- (BOOL)isBeingDismissed { return _dismissing; }
+- (UIViewController *)presentedViewController { return _active; }
 - (void)presentViewController:(UIViewController *)controller animated:(BOOL)animated completion:(void (^)(void))completion {
     [self.presented addObject:controller];
     sg_shown = controller;
@@ -153,7 +163,13 @@ static void expectCalls(NSArray<NSString *> *expected) {
     [sg_calls removeAllObjects];
 }
 
-static NSArray<NSString *> *kChoices(void) { return @[@"Automatic", @"Other editions…", @"Choose from Photos…"]; }
+static NSArray *kChoices(void) { return @[@"Automatic", @"Other editions…", @"Choose from Photos…", @"Cover & Logo Studio"]; }
+
+static PHPickerResult *photoResult(NSString *type) {
+    NSItemProvider *provider = [[NSItemProvider alloc] initWithItem:[NSData dataWithBytes:"x" length:1] typeIdentifier:type];
+    return ((id (*)(id, SEL, id, id))objc_msgSend)([PHPickerResult alloc],
+        NSSelectorFromString(@"_initWithItemProvider:itemIdentifier:"), provider, @"item");
+}
 
 int main(void) {
     @autoreleasepool {
@@ -203,6 +219,8 @@ int main(void) {
         UIMenu *menuB = SGRAlbumCoverMenu(kAlbumB, @"Artist B", @"Album B");
         HARNESS_CHECK([titles(menuB) isEqualToArray:kChoices()]);
         [sg_choices removeAllObjects];
+        pick(menuA, @"Cover & Logo Studio");
+        expectCalls(@[kAlbumA, @"Album A", @"Artist A"]);
 
         pick(menuA, @"Remove my choice");
         expectCalls(@[[@"remove " stringByAppendingString:kAlbumA]]);
@@ -274,16 +292,45 @@ int main(void) {
         PHPickerViewController *picker = (PHPickerViewController *)sg_top.presented.lastObject;
         HARNESS_CHECK([picker isKindOfClass:PHPickerViewController.class]);
         expectCalls(@[[@"begin " stringByAppendingString:kAlbumA]]);
+        __weak id original = picker.delegate;
+        pick(menuB, @"Choose from Photos…");
+        sg_shown = nil;
+        sg_top.active = picker;
+        pick(menuB, @"Choose from Photos…");
+        sg_top.active = nil;
+        sg_top.dismissing = YES;
+        pick(menuB, @"Choose from Photos…");
+        sg_top.dismissing = NO;
+        expectCalls(@[]);
+        HARNESS_CHECK(original && picker.delegate == original && sg_top.presented.lastObject == picker);
+        UIPresentationController *presentation = picker.presentationController;
+        HARNESS_CHECK(presentation.delegate == original && [original respondsToSelector:@selector(presentationControllerDidDismiss:)]);
+        id<UIAdaptivePresentationControllerDelegate> delegate = presentation.delegate;
+        [delegate presentationControllerDidDismiss:presentation];
+        [delegate presentationControllerDidDismiss:presentation];
+        [picker.delegate picker:picker didFinishPicking:@[photoResult(@"public.png")]];
+        expectCalls(@[[@"cancel " stringByAppendingString:kAlbumA]]);
+
+        pick(menuA, @"Choose from Photos…");
+        picker = (id)sg_shown;
+        [picker.delegate picker:picker didFinishPicking:@[photoResult(@"public.plain-text")]];
+        expectCalls(@[[@"begin " stringByAppendingString:kAlbumA], [@"cancel " stringByAppendingString:kAlbumA]]);
+        HARNESS_CHECK([sg_shown isKindOfClass:UIAlertController.class]);
+        sg_shown = nil;
+
+        pick(menuA, @"Choose from Photos…");
+        picker = (id)sg_shown;
+        expectCalls(@[[@"begin " stringByAppendingString:kAlbumA]]);
         [picker.delegate picker:picker didFinishPicking:@[]];
+        HARNESS_CHECK(!sg_shown);
         expectCalls(@[[@"cancel " stringByAppendingString:kAlbumA]]);
         // A picked picture goes into the edit begun for A, by the type it was picked as.
         pick(menuA, @"Choose from Photos…");
         picker = (PHPickerViewController *)sg_top.presented.lastObject;
         expectCalls(@[[@"begin " stringByAppendingString:kAlbumA]]);
-        NSItemProvider *provider = [[NSItemProvider alloc] initWithItem:[NSData dataWithBytes:"x" length:1] typeIdentifier:@"public.png"];
-        PHPickerResult *result = ((id (*)(id, SEL, id, id))objc_msgSend)([PHPickerResult alloc],
-            NSSelectorFromString(@"_initWithItemProvider:itemIdentifier:"), provider, @"item");
+        PHPickerResult *result = photoResult(@"public.png");
         [picker.delegate picker:picker didFinishPicking:@[result]];
+        [picker.presentationController.delegate presentationControllerDidDismiss:picker.presentationController];
         expectCalls(@[[NSString stringWithFormat:@"import %@ public.png", kAlbumA]]);
         // Its progress comes up once the picker is gone; a success says nothing more.
         HARNESS_CHECK(sg_shown && sg_shown == sg_top.presented.lastObject && ![sg_shown isKindOfClass:PHPickerViewController.class]);

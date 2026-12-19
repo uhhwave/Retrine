@@ -237,10 +237,14 @@ static void publish(void) {
     stills = files.copy;
     SGListCoverPublish(byKey.copy);
 }
-NSURL *SGAlbumCoverStillURL(NSString *uri) {
+NSURL *SGAlbumCoverPassiveStillURL(NSString *uri) {
     if (!uri.length || (!choices && !load(nil))) return nil;
-    requestUpgrade(uri);
     return stills[uri];
+}
+NSURL *SGAlbumCoverStillURL(NSString *uri) {
+    NSURL *file = SGAlbumCoverPassiveStillURL(uri);
+    if (uri.length && choices) requestUpgrade(uri);
+    return file;
 }
 NSString *SGAlbumCoverStillToken(NSString *uri) { return SGAlbumCoverStillURL(uri).lastPathComponent; }
 BOOL SGAlbumCoverHasStills(void) { return stills.count != 0; }
@@ -298,6 +302,9 @@ NSURL *SGAlbumCoverPinImport(NSString *uri) {
     return rev ? pin(part(rev, masterSuffix), rev) : nil;
 }
 
+NSArray<NSString *> *SGAlbumCoverURIs(NSError **error) {
+    return load(error) ? choices.allKeys : nil;
+}
 NSDictionary *SGAlbumCoverChoice(NSString *uri, NSError **error) {
     NSDictionary *row = SGSpotifyValidURI(uri, @"album") && load(error) ? choices[uri] : nil;
     if (row) requestUpgrade(uri);

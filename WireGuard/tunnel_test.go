@@ -14,6 +14,13 @@ func mustAddrPort(s string) netip.AddrPort { return netip.MustParseAddrPort(s) }
 
 type rebindDevice struct{ failed atomic.Bool }
 
+func (d *rebindDevice) Up() error {
+	if d.failed.Load() {
+		return errors.New("fixture UDP up unavailable")
+	}
+	return nil
+}
+func (*rebindDevice) Down() error { return nil }
 func (d *rebindDevice) BindUpdate() error {
 	if d.failed.Load() {
 		return errors.New("fixture UDP bind unavailable")

@@ -2,12 +2,15 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRGlass.h"
 #import "Redesigned/Kit/SGRTokens.h"
+#import "Redesigned/Theme/SGRTheme.h"
+SGRThemePalette *(*SGRThemeForView)(UIView *);
 
 BOOL SGRedesignedUI(void) { return YES; }
 BOOL SGRedesignAvailable(void) { return ![NSUserDefaults.standardUserDefaults boolForKey:@"legacy"]; }
 BOOL SGRReduceTransparency(void) { return [NSUserDefaults.standardUserDefaults boolForKey:@"solid"]; }
 BOOL SGRReduceMotion(void) { return NO; }
 UIColor *SGRSolidGlassFill(void) { return [UIColor colorWithWhite:1 alpha:0.16]; }
+UIColor *SGRFlatControlFill(void) { return UIColor.darkGrayColor; }
 UIColor *SGRAccent(void) { return [UIColor colorWithRed:0.25 green:0.5 blue:0.75 alpha:1]; }
 
 @interface FallbackGlassPane : UIView

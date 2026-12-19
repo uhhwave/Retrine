@@ -27,6 +27,9 @@
 
 // Apple Music's animated cover at the top of an album; on until switched off (AlbumSettings.m).
 #define SGRKeyAlbumMotion @"spotifyglass.redesign.album.motion"
+#define SGRKeyAlbumCountdown @"spotifyglass.redesign.album.countdown"
+#define SGRKeyAlbumCompactMetadata @"spotifyglass.redesign.album.compactMetadata"
+#define SGRKeyAlbumGenre @"spotifyglass.redesign.album.genre"
 // The picture-aware cover (AlbumHeader.x): with the Full screen cover, the page's color is read off what the cover is
 // (Kit/SGRCoverRead.h) and the cover stays sharp down through the title, then blurs into that color. Off until
 // switched on (AlbumSettings.m), read at launch.
@@ -124,9 +127,8 @@ void SGRAlbumSetSpotifyColor(UIView *view, UIColor *color);
 // The color the picture-aware cover read off the cover (AlbumHeader.x), shown by the field instead of the cover's main
 // color; nil goes back to that.
 void SGRAlbumSetCoverColor(UIView *view, UIColor *color);
-// The page comes in whole once its cover has been read (Kit/SGRField.h). Called from the album header's pass
-// only, so a podcast's episode page, the same template with no cover for the field to read, is never held.
-void SGRAlbumHoldPage(UIView *page);
+@class SGRArtworkField;
+SGRArtworkField *SGRAlbumField(UIView *view);
 // Scrolled, Spotify fades UIKit's navigation bar in over the page with an opaque black background (SPNavigationBar's
 // _UIBarBackground, 116pt), a band across the field (issue #28). The item of the controller `view` is in gets the
 // same bar with no background, again whenever Spotify sets its own. The album's and the artist's pages.

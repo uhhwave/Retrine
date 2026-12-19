@@ -12,6 +12,7 @@ NSString *const SGPlayerTransitionNotification = @"spotifyglass.playerTransition
 NSNotificationName const SGPlayerSpeedDidChangeNotification = @"spotifyglass.player.speedChanged";
 NSString *const SGPlayerTransitionEndedNotification = @"spotifyglass.playerTransitionEnded";
 CFTimeInterval SGPlayerTransitionEnds(void) { return 0; }
+CFTimeInterval SGPlayerRenderHoldEnds(void) { return 0; }
 
 void SGRPlayFeedback(NSInteger feedback) {}
 void SGPlayFeedback(NSInteger feedback) {}   // the name it has had since Haptics moved to Shared
@@ -184,6 +185,7 @@ NSUInteger SGHarnessTranslationJobs(void) { return sg_jobTokens.count; }
 @property (nonatomic, copy) NSString *trackTitle, *artistName;
 @end
 @implementation SGHarnessTrack
+- (NSString *)URI { return [@"spotify:track:" stringByAppendingString:SGKaraokePlayingTrack()]; }
 @end
 id SGKaraokeTrackFor(NSString *trackID) {
     SGHarnessTrack *track = [SGHarnessTrack new];
@@ -222,7 +224,8 @@ void SGKaraokeKeepLines(NSString *trackID, NSArray<SGKaraokeLine *> *lines) { sg
 BOOL SGHarnessLoadFailed;
 void (^SGHarnessRetryLyrics)(NSString *);
 BOOL SGLyricsLoadFailed(NSString *trackID) { return SGHarnessLoadFailed; }
-BOOL SGKaraokeLooking(NSString *trackID) { return NO; }
+BOOL SGHarnessLooking;
+BOOL SGKaraokeLooking(NSString *trackID) { return SGHarnessLooking; }
 void SGLyricsRetry(NSString *trackID) { if (SGHarnessRetryLyrics) SGHarnessRetryLyrics(trackID); }
 
 NSNotificationName const SGKaraokeLinesKeptNotification = @"harness.kept";
@@ -231,6 +234,7 @@ NSNotificationName const SGKaraokeLinesKeptNotification = @"harness.kept";
 @property(nonatomic) double positionAsOfTimestamp;
 @end
 @implementation SGHarnessPlayback
+- (SGHarnessTrack *)track { return [SGHarnessTrack new]; }
 - (double)position { return SGKaraokePositionMs() / 1000.; }
 - (BOOL)isPlaying { return !self.isPaused; }
 - (double)playbackSpeed { return sg_rate; }
@@ -258,7 +262,13 @@ void SGHarnessStall(BOOL stalled) {
     state.positionAsOfTimestamp = at / 1000.;
     [sg_listener performSelector:@selector(playerStateDidReport:) withObject:state];
 }
-NSInteger SGKaraokeDelayMs(void) { return [NSUserDefaults.standardUserDefaults integerForKey:SGKeyLyricsDelay]; }
+NSInteger SGKaraokeDelayMs(void) {
+    NSInteger delay = [NSUserDefaults.standardUserDefaults integerForKey:SGKeyLyricsDelay];
+#ifdef SG_HARNESS_LYRICS_TOOLS
+    delay += SGLyricsTrackOffsetMs(SGKaraokePlayingTrack()) + SGLyricsRouteOffsetMs();
+#endif
+    return delay;
+}
 
 double SGHarnessHeldLead;
 double SGSingHeldLead(void) { return SGHarnessHeldLead; }
@@ -332,9 +342,11 @@ void SGLyricsTranslateWithOpenAI(NSString *trackID, NSArray<SGKaraokeLine *> *li
 NSNotificationName const SGLyricsOffsetsDidChangeNotification = @"spotifyglass.lyricsOffsetsDidChange";
 NSNotificationName const SGLyricsPinDidChangeNotification = @"spotifyglass.lyricsPinDidChange";
 NSNumber *SGLyricsPinnedID(NSString *trackID) { return nil; }
+#ifndef SG_HARNESS_LYRICS_TOOLS
 void SGRShowLyricsSync(NSString *trackID) { NSLog(@"harness: Sync for %@", trackID); }
-void SGRShowLyricsSearch(NSString *trackID) { NSLog(@"harness: Search LRCLIB for %@", trackID); }
 NSString *SGRLyricsSyncSummary(NSString *trackID) { return nil; }
+void SGRShowLyricsSearch(NSString *trackID) { NSLog(@"harness: Search LRCLIB for %@", trackID); }
+#endif
 BOOL SGHarnessAwake;
 NSUInteger SGHarnessAwakeWrites;
 #if __has_include("awake-row-under-check.inc")

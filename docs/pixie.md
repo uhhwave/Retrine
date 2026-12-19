@@ -1,12 +1,12 @@
 # Pixie native downloads
 
-Retrine IPA builds include Pixie's native download manager by default and require an exact
-[supported target](#supported-targets). Use `PIXIE=0` to build without it.
+Retrine IPA builds include Pixie's native download manager by default and require a
+[checked-in or discovered target](#supported-targets). Use `PIXIE=0` to build without it.
 
 ## Building
 
 ```sh
-make release                                # primary Spotify 9.2.2
+make release                                # primary Spotify 9.2.6
 make release IPA=ipa/Spotify-9.1.90.ipa     # compatibility lane
 make release IPA=ipa/Spotify-9.2.0.ipa      # compatibility lane
 ```
@@ -21,14 +21,17 @@ The direct pipeline includes Pixie unless given `--no-pixie` or `PIXIE=0`.
 ## Supported targets
 
 Packaging accepts the exact decrypted Spotify **9.2.0** (`920002054`), **9.2.2**
-(`920202587`), **9.2.6** (`920602785`) and **9.1.90** (`919002269`) profiles. Main and
-SpotifyShared UUIDs are recorded in `NativeDownloads/targets/spotify-<version>.json`.
+(`920202587`), **9.2.4** (`920402656`), **9.2.6** (`920602785`) and **9.1.90**
+(`919002269`) profiles. Main and SpotifyShared UUIDs are
+recorded in `NativeDownloads/targets/spotify-<version>.json`.
 Version, build, both UUIDs, instruction windows, import bindings and unused executable
 padding are checked before the base build; requested Pixie mismatches fail closed.
 
-A new build starts with `NativeDownloads/tools/port_target.py`, which drafts the profile by
-scanning for the old target's signatures and marks every site it could not place; see the
-NativeDownloads README, "Porting a new Spotify build".
+**Any other build is discovered at build time.** When no checked-in profile names the
+executable's UUID, `NativeDownloads/tools/discover_target.py` builds one from the IPA the
+same way the 9.2.4 and 9.2.6 profiles were made, and the patchers check it like a checked-in
+one. A site the discovery cannot prove stops the build with its reason; nothing is guessed.
+Discovery on the clean 9.2.4 and 9.2.6 IPAs reproduces their checked-in profiles (discovered profiles are always marked non-primary).
 
 **Downloads work on the supported 9.2.0 IPA.** Its profile admits the runtime
 using the verified Eevee `0d9feaa` manager layout, including the eight-byte
@@ -43,17 +46,13 @@ zero padding after the last `__TEXT` section. On a real device (iOS 27.2.1) a si
 and a 16-track album downloaded, stayed across a restart, played in Spotify's offline mode,
 exported as M4A and Ogg, and deleted cleanly.
 
-**9.2.6 is admitted on a mechanical port,** drafted by `NativeDownloads/tools/port_target.py`
-from the 9.2.2 target and then checked statically against the clean IPA: every site's bytes
-match, the setter loads sit 0x10 further than 9.2.2's (shift 152), the manager vtable was
-recovered from the setter's slot (69 in both builds), `layout1` was placed by its preceding
-instruction sequence (its descriptor load became a call to a stub helper; the target records
-that helper's field offset, 288, explicitly), and all caves are reachable zero padding.
-On a phone (2026-12-07), song downloads and audio export worked through the ported profile.
-Still unverified: the render callback (unset, diagnostics only), the shared ObjC runtime
-layout beyond class/selector presence (one runtime row's class was removed in 9.2.6 entirely,
-and its hook is nil-guarded), and restart persistence, offline playback and deletion, which
-were not separately rechecked for 9.2.6.
+**9.2.4 and 9.2.6 profiles come from upstream Vitrine's target discovery** (`f4cb858`, #372),
+run on the clean executables, with Retrine's own caves. Their manager fields sit 0x8 and
+0x10 further than 9.2.2's (shift 144 and 152, again proven by the setter's loads). Spotify
+9.2.6 moves the offline success callback's descriptor load into an outlined helper, so its
+profile adds `layout_entry` and `layout_helper` windows: the header generator reads the
+descriptor offset through the helper, and the key observer checks both windows at runtime.
+On a phone, a single track downloaded on both builds; on 9.2.6 (iOS 27.2.1), download persistence across cold restart, offline playback in both Spotify's offline mode and 100% packet loss, export, and sustained foreground/background CPU and thermal checks all passed.
 
 The queue flags (online, sync level and the like) keep the unshifted base on every target.
 They read `online=0` or invalid on the phone under 9.1.90, 9.2.0 and 9.2.2 alike. Downloads
@@ -70,8 +69,16 @@ entitlements are preserved and the complete ZIP is verified before atomic public
 ## In the app
 
 Settings → Retrine reuses Pixie's existing runtime attachment for **Pixie Download Manager**
-and **Send log**. Downloads stay in Spotify's offline storage; Pixie 1.4 also offers
+and **Send log**. Downloads stay in Spotify's offline storage; Pixie also offers
 separate, explicit audio-export actions.
+
+The manager follows Pixie 1.5's layout: **Download and Offline Backup** (current track,
+its album, Cancel while a download runs, the auto-like switch and, in builds that took
+both Offline Backup patches, the Offline Backup switch), **Export** (hidden while
+Spotify reports Offline access off), **Lyrics** (only when Retrine's lyrics bridge is
+in the app), **Troubleshooting** and **About**. Troubleshooting holds the request
+mode, quota and licence refresh, **Offline devices** (only there) and Pixie's own
+diagnostics, audio diagnostics, Send log and Reset log.
 
 Music-track context menus gain **Download**, bound to the selected track rather than
 the currently playing one. The manager's **Add single-track downloads to Liked Songs**
@@ -104,11 +111,55 @@ Pixie's keys and placeholders. Long-term offline licence renewal remains unverif
 `NativeDownloads/` imports the sources, tests, patch tools and assets from
 [Glongq/Vitrine-Pixie](https://github.com/Glongq/Vitrine-Pixie) at exact commit
 [`2632bdf9081665b9fd78e71cea2878edc6aae73c`](https://github.com/Glongq/Vitrine-Pixie/tree/2632bdf9081665b9fd78e71cea2878edc6aae73c/NativeDownloads),
-under GPL-3.0 with existing notices retained. Upstream credits Pixie development/integration
+under GPL-3.0 with existing notices retained. Pixie 1.5 parts are ported selectively from
+[`6b36e591a62be10a360a0a9570c2f25a109c7a0c`](https://github.com/Glongq/Vitrine-Pixie/tree/6b36e591a62be10a360a0a9570c2f25a109c7a0c/NativeDownloads)
+(see [Pixie 1.5](#pixie-15)). Upstream credits Pixie development/integration
 to OpenAI Codex under Glongq's direction, and device testing/feedback to Glongq; earlier
 work comes from Glongq/EeveeSpotifyReincarnated. Selected companion fixes are pinned to
 Eevee [`0d9feaa9008e53b06382c61fffcb5cfcfceb2981`](https://github.com/Glongq/EeveeSpotifyReincarnated/tree/0d9feaa9008e53b06382c61fffcb5cfcfceb2981).
-Its Vitrine host overlay patch was **not** applied.
+Its Vitrine host overlay patch was **not** applied as a whole; the host parts Retrine
+needs are written into Retrine's own sources.
+
+### Pixie 1.5
+
+Ported from 1.5 (and the upstream Vitrine-vendored Pixie code those features need):
+
+- **Offline Backup.** `NativeDownloads/tools/patch_offline_access_default.py` and
+  `patch_offline_backup_default.py` change Spotify's Offline access and Offline Backup
+  defaults by code shape. The builder applies both or neither (`offline_backup` in the
+  build's JSON report) and sets the companion’s backup byte only when both applied. Only then does
+  `NativeDownloads/src/Spotify/OfflineBackup.m` run: it follows Offline access, remembers
+  it across launches so the manager shows it at once, reads the backup's track count, adds
+  the backup row to Your Library once per Spotify version and switches Offline access as
+  Spotify's own switch does (turning it off asks first). The account attribute and remote
+  config that enable the backup are written by Retrine's existing offline account and
+  network paths (`OfflineConfig.m`, `AdNetwork.x`).
+- **The reorganized manager** described [above](#in-the-app), with Retrine's own rows kept.
+- **Lyrics page.** `tweak/Sources/Shared/Lyrics/PixieLyricsQueue.m` drives both Retrine's
+  and Pixie's lyrics settings: the saving switch, lyrics for verified downloads, progress and
+  cancel, and deleting every saved row. When the lyrics sources change, saved songs are
+  asked for again (resumed across launches); the old lines stay until new ones are saved.
+- **The player's lyrics offline.** On a Retrine disk miss, `KaraokeSource.x` reads the
+  lines saved for a downloaded song back from Spotify's offline lyrics table
+  (`SGPixieSavedLines`) before starting a network lookup. `patch_lyrics_offline_cache.py` also knows
+  the 9.2.8 layout ("hoisted").
+- **Fixes:** the offline-launch hang (the lyrics settings observer no longer waits on the
+  main queue), export waiting for a cancelled export's cleanup, and a zero-callback guard in
+  the converter graph.
+
+Not ported, by decision: builds for Spotify versions with no target profile at all.
+Retrine keeps one mechanism, build-time [discovery](#supported-targets), which makes a full
+profile or stops the build; upstream's no-profile fallback (runtime setter search,
+`patch_restriction_guard.py`, `patch_key_request_shape.py`, export turned off) is not
+included. Retrine also keeps its key request mode controls and its 1,000,000-track quota
+(never lowered), where 1.5 removed the controls and uses Spotify's 10k quota.
+
+The earlier port passed a Mac 9.2.6 release build and the settings fixture. Neither
+verified the revised lyrics queue: the fixture substitutes the lyrics and backup bridges.
+The revised implementation is checked with the focused host catalog and lyrics harnesses;
+its app build and device checks are pending: the new menu, Offline Backup (switch, count, the
+library row), offline cold launch, the initial Offline access state and the player's
+lyrics offline. Upstream reported a 9.2.8 Offline Backup hang; no 9.2.8 IPA was tested here.
 
 Local adaptations add preflight/atomic build integration, entitlement preservation,
 init-family ownership safety, nonblocking diagnostic notifications and diagnostics privacy guards.
@@ -126,7 +177,12 @@ python3 -B NativeDownloads/tests/track_api_binary.py
 python3 -B NativeDownloads/tools/test_single_track.py
 python3 -B NativeDownloads/tools/test.py
 SPOTIFY_TEST_IPA="$PWD/ipa/Spotify-9.1.90.ipa" python3 -B NativeDownloads/tools/test_native_restrictions.py
+python3 -B -m unittest discover -s scripts -p test_prebuilt_kit.py
+python3 -B scripts/check-strings.py
 ```
+
+`tools/test.py` includes `tests/target_foundation.py`, which checks that both Offline Backup patches apply on
+9.2.6 and neither on 9.2.0, and the `offline_config_backup` fixture for the backup account attribute.
 
 `tools/test.py` and `tools/test14.py` share one current runner, including the
 exact-target admission and frozen-golden checks. These use the clean target IPAs.
@@ -137,18 +193,19 @@ Spotify keeps lyrics for offline use in `lyrics_offline.sqlite3` in the app's Ap
 track in the table `lyrics_entities` (columns `track_uri` and `entity_data`). A build with this feature fills that
 table with the lines of Retrine's lyrics sources, so a downloaded song shows them on Spotify's lyrics page without a
 connection. Retrine's row takes the place of any row Spotify had for that track. Online, Spotify fetches lyrics from
-its server; whether that fetch replaces Retrine's row has not been checked. There is no switch: it runs in every
-`PIXIE=1` build whose executable took the patch below, while at least one lyrics source is on.
+its server; whether that fetch replaces Retrine's row has not been checked. It runs in every `PIXIE=1` build whose
+executable took the patch below, while at least one lyrics source is on and offline saving for Pixie downloads
+is enabled and not paused. The two lyrics pages use the same opt-in.
 
 - `NativeDownloads/tools/patch_lyrics_offline_cache.py` changes two instructions in Spotify's lyrics loader, on the
   path it takes when offline. The loader then skips its in-memory cache and reads the SQLite row, so the lyrics page
   shows a row written while the app runs. It also treats Spotify's offline-lyrics flag as on at that one place; the
   flag itself stays as the server sends it. The patch finds the code by instruction shape and knows the shapes of
-  Spotify 9.1.90 to 9.2.4. If it finds no match or more than one, it changes nothing. `NativeDownloads/tests/target_foundation.py`
+  Spotify 9.1.90 to 9.2.6 (and upstream's 9.2.8 layout). If it finds no match or more than one, it changes nothing. `NativeDownloads/tests/target_foundation.py`
   checks that the patch applies once on 9.1.90, 9.2.0 and 9.2.2. The builder,
   `NativeDownloads/tools/build_retrine_9190.py`, passes whether the patch applied into `NativeDownloads/tools/companion_build.py`,
-  which writes `OfflineLyricsPatch.h` (`SAP_OFFLINE_LYRICS_PATCHED`, 1 or 0), and Pixie exports it as
-  `SAPOfflineLyricsPatched`. The checked-in default in `NativeDownloads/src/Generated/OfflineLyricsPatch.h` is 0:
+  which sets the lyrics byte in the target-specific companion before signing. The two independent bytes in
+  `__TEXT,__sap_offline` default to zero in prebuilt and jailbreak binaries. When `SAPOfflineLyricsPatched` is false,
   Pixie then posts none of the notifications below and Retrine writes nothing.
 - `NativeDownloads/src/Spotify/OfflineLyrics.m` lists the tracks of each download Spotify is asked to add or remove.
   It covers Spotify's own download controls (`NativeDownloads/src/Spotify/NativeOfflineAdapter.m`), the offline
@@ -156,9 +213,10 @@ its server; whether that fetch replaces Retrine's row has not been checked. Ther
   Delete in Downloaded tracks (`NativeDownloads/src/Library/OfflineLibraryDelete.m`). It posts the
   `SAPOfflineLyricsRequested` and `SAPOfflineLyricsRemoved` notifications. It reads an album's or playlist's tracks
   from Spotify, and a track's title and artist from Spotify's metadata (`SAPFetchOfflineLyricsMetadata`).
-- `tweak/Sources/Shared/Pixie/OfflineLyrics.x` listens for those notifications. It asks Retrine's lyrics sources for
-  one track at a time, in the order set under Lyrics sources in Mod Settings. A track no source has is logged and
-  skipped; it is asked again only when the song is downloaded again.
+- `tweak/Sources/Shared/Lyrics/PixieLyricsQueue.m` listens for those notifications. Only verified download
+  completions or a verified library scan admit tracks. The queue checks membership again when fetching metadata
+  and projects the existing disk lyrics or a single batch lookup into SQLite. Changing sources refreshes the
+  projection without deleting the player's lyrics. Both settings pages share **Download missing lyrics**.
 - `tweak/Sources/Shared/Pixie/OfflineLyricsStore.swift` writes the row. It encodes the row with the Swift types
   Spotify itself uses for these rows, looked up in the app at run time, so the bytes match what Spotify reads, and
   checks that the row decodes back to the same lines. If those types are missing, the row does not decode back the
@@ -168,9 +226,9 @@ its server; whether that fetch replaces Retrine's row has not been checked. Ther
   row stays. The store switches the file to SQLite's WAL journal mode, so Spotify's reads never wait for a write.
 
 To check that a build has it, check that `offline_lyrics.applied` is `true` in the JSON report the build prints.
-To check it on the phone, download a song and watch `make log` for `[spotifyglass] offline lyrics: <track> saved, <n> lines from
-<source>`. Only songs downloaded after a build with this feature was installed get lyrics; to give an older download
-lyrics, remove it and download it again. The rows carry a fixed gray background, not colors taken from the song, so
+To check it on the phone, download a song with lyrics saving enabled and check the saved count on Pixie's
+Lyrics page. Songs downloaded before a build with this feature was installed get lyrics from **Download missing
+lyrics** on Pixie's Lyrics page. The rows carry a fixed gray background, not colors taken from the song, so
 the lyrics page should show gray.
 
 The optional UI fixtures need an already booted iPhone simulator:

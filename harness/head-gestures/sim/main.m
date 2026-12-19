@@ -14,8 +14,10 @@
 // learned and a try's answer), `sheet` (the sheet at 2 of 5, recording on and off), `done` (All set) or `live`
 // (head motion in real time, nods and then shakes, for the ring).
 #import <UIKit/UIKit.h>
+#import <AVFoundation/AVFoundation.h>
 #import <CoreMotion/CoreMotion.h>
 #import <objc/runtime.h>
+#import <stdatomic.h>
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Shared/HeadGestures/HeadGestures.h"
@@ -197,6 +199,14 @@ static BOOL fakeActive(id self, SEL _cmd) { return sg_active; }
 static BOOL fakeAvailable(id self, SEL _cmd) { return YES; }
 static CMAuthorizationStatus fakeAuthorized(id self, SEL _cmd) { return CMAuthorizationStatusAuthorized; }
 
+static UIApplicationState sg_appState;
+static UIApplicationState fakeState(id self, SEL _cmd) { return sg_appState; }
+static atomic_int sg_cues;
+static BOOL countCue(id self, SEL _cmd) {
+    atomic_fetch_add(&sg_cues, 1);
+    return YES;
+}
+
 static void takeOverMotion(void) {
     Class manager = CMHeadphoneMotionManager.class;
     method_setImplementation(class_getInstanceMethod(manager, @selector(startDeviceMotionUpdatesToQueue:withHandler:)), (IMP)fakeStart);
@@ -371,6 +381,105 @@ static Step waitFor(double seconds) {
     };
 }
 
+- (NSArray<Step> *)backgroundTryChecks {
+    Method state = class_getInstanceMethod(UIApplication.class, @selector(applicationState));
+    Method play = class_getInstanceMethod(AVAudioPlayer.class, @selector(play));
+    __block IMP originalState, originalPlay;
+    __block BOOL completed = NO, receivedMotion = NO;
+    void (^done)(SGHeadGesture, BOOL) = ^(SGHeadGesture gesture, BOOL heard) { completed = YES; };
+    void (^background)(void) = ^{
+        sg_appState = UIApplicationStateBackground;
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:UIApplication.sharedApplication];
+    };
+    return @[
+        ^BOOL {
+            sg_appState = UIApplicationStateActive;
+            originalState = method_setImplementation(state, (IMP)fakeState);
+            originalPlay = method_setImplementation(play, (IMP)countCue);
+            [self setPlaying:NO];
+            [self tapRow:2 section:2];
+            check(sg_active && [[self rowAt:2 section:2].value() isEqualToString:@"Listening…"], @"Try alone owns paused motion");
+            doubleNod(0.35, 0.4);
+            [sg_motionQueue waitUntilAllOperationsAreFinished];
+            background();
+            check(!sg_active && ![self rowAt:2 section:2].value().length, @"background clears Try and releases paused motion");
+            [self tapRow:2 section:2];
+            check(!sg_active && ![self rowAt:2 section:2].value().length, @"background tap cannot start Try");
+            SGHeadGesturesTry(6, done);
+            check(!sg_active, @"background engine request cannot start Try");
+            return YES;
+        },
+        until(^BOOL { return atomic_load(&sg_cues) >= 1; }),
+        waitFor(6),
+        ^BOOL {
+            check(!completed && !sg_active && ![self rowAt:2 section:2].value().length && !sg_calls.count && atomic_load(&sg_cues) == 1,
+                  @"only the ready cue: cancelled detection and deadline neither finish nor like");
+            sg_appState = UIApplicationStateActive;
+            SGHeadGesturesTry(6, done);
+            check(sg_active, @"foreground Try starts before a background transition");
+            doubleNod(0.35, 0.4);
+            [sg_motionQueue waitUntilAllOperationsAreFinished];
+            sg_appState = UIApplicationStateBackground;
+            return YES;
+        },
+        ^BOOL {
+            check(!completed && !sg_active && !sg_calls.count, @"background detection before notification stops without completion");
+            sg_appState = UIApplicationStateActive;
+            [self setPlaying:YES];
+            [self tapRow:2 section:2];
+            void (^stale)(SGHeadGesture, BOOL) = [self.page valueForKey:@"trying"];
+            shake(0.21, 2.5);
+            [sg_motionQueue waitUntilAllOperationsAreFinished];
+            background();
+            sg_appState = UIApplicationStateActive;
+            [self tapRow:2 section:2];
+            if (stale) stale(SGHeadGestureShake, YES);
+            return YES;
+        },
+        ^BOOL {
+            check([[self rowAt:2 section:2].value() isEqualToString:@"Listening…"] && !sg_calls.count,
+                  @"neither queued shake nor stale callback completes the foreground retry or skips");
+            doubleNod(0.35, 0.4);
+            return YES;
+        },
+        until(^BOOL { return atomic_load(&sg_cues) >= 4; }),
+        ^BOOL {
+            check([[self rowAt:2 section:2].value() isEqualToString:@"Nod twice"] && !sg_calls.count && atomic_load(&sg_cues) == 4,
+                  @"foreground retry recognizes only fresh motion without liking");
+            [self setPlaying:NO];
+            SGHeadMotionListen(@"fixture", ^(CMDeviceMotion *motion) { if (motion) receivedMotion = YES; });
+            [self tapRow:2 section:2];
+            background();
+            send(0.1, 3.0);
+            return YES;
+        },
+        ^BOOL {
+            check(sg_active && receivedMotion, @"another consumer receives motion after background cancellation");
+            SGHeadMotionListen(@"fixture", nil);
+            check(!sg_active, @"removing the other consumer releases paused motion");
+            [self rowAt:0 section:1].chosen(SGHeadActionPlayPause);
+            doubleNod(0.35, 0.4);
+            return YES;
+        },
+        ^BOOL {
+            check([sg_calls isEqualToArray:@[@"resume"]], @"paused background nod resumes after Try cancellation");
+            [sg_calls removeAllObjects];
+            [self setPlaying:YES];
+            shake(0.21, 2.5);
+            return YES;
+        },
+        until(^BOOL { return atomic_load(&sg_cues) >= 7; }),
+        ^BOOL {
+            method_setImplementation(state, originalState);
+            method_setImplementation(play, originalPlay);
+            check([sg_calls isEqualToArray:@[@"skip"]] && atomic_load(&sg_cues) == 7, @"background playback keeps gestures and both action cues");
+            [sg_calls removeAllObjects];
+            [self rowAt:0 section:1].chosen(SGHeadActionLike);
+            return YES;
+        },
+    ];
+}
+
 - (NSArray<Step> *)checks {
     NSMutableArray<Step> *steps = [NSMutableArray array];
     [steps addObjectsFromArray:@[
@@ -538,7 +647,7 @@ static Step waitFor(double seconds) {
             [self tapRow:0 section:2];
             return YES;
         },
-        until(^BOOL { return self.teach.viewIfLoaded.window != nil; }),
+        until(^BOOL { return self.teach.viewIfLoaded.window && !self.teach.transitionCoordinator; }),
         // The ring, live: the head held still, then down as in a nod's dip.
         ^BOOL {
             hold(1);
@@ -698,6 +807,12 @@ static Step waitFor(double seconds) {
         ^BOOL {
             check(SGInt(SGKeyHeadNod, 0) == 0 && SGInt(SGKeyHeadShake, 0) == 0, @"Forget clears both");
             check([self.table numberOfRowsInSection:2] == 3, @"nothing learned again: the Forget row goes");
+            return YES;
+        },
+    ]];
+    [steps addObjectsFromArray:[self backgroundTryChecks]];
+    [steps addObjectsFromArray:@[
+        ^BOOL {
             NSArray *nods = teachingFive(TeachingNod, 5), *shakes = teachingFive(TeachingShake, 5);
             SGSetInt(SGKeyHeadNod, 1777);
             SGSetInt(SGKeyHeadShake, 1888);

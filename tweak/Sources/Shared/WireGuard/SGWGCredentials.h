@@ -11,5 +11,6 @@ static inline BOOL SGWGForgetAllCredentials(void) {
     OSStatus status = SecItemDelete((__bridge CFDictionaryRef)query);
     if (status != errSecSuccess && status != errSecItemNotFound) return NO;
     [NSUserDefaults.standardUserDefaults removeObjectForKey:SGWGDefaultsKey];
+    [NSUserDefaults.standardUserDefaults synchronize];
     return YES;
 }

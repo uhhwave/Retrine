@@ -307,6 +307,8 @@ static SGModRow *shownRow(SGModPage *page, NSString *title) {
 }
 
 - (void)runBackgroundSheet {
+    extern void SGRHarnessCheckAttributionSheet(void);
+    SGRHarnessCheckAttributionSheet();
     UIViewController *root = self.window.rootViewController;
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
     [root.view addSubview:button];

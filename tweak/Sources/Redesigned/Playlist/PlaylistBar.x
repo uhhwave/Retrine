@@ -14,7 +14,8 @@ static void dressBar(UIView *bar) {
         for (UIView *v = bar.superview; v; v = v.superview)
             if ([v isKindOfClass:profile]) { page = v; break; }
     }
-    if (!page && !SGRPlaylistPageOf(bar) && ![bar.accessibilityIdentifier isEqual:@"PremiumDestinationPage.HeaderNavigationBar"]) return;
+    if (!page) page = SGRPlaylistPageOf(bar);
+    if (!page && ![bar.accessibilityIdentifier isEqual:@"PremiumDestinationPage.HeaderNavigationBar"]) return;
     static char back, title;
     SGRGlassBackButton(SGRFindByIdentifier(bar, @"Components.Header.UI.BackButton", &back));
     for (UIView *v in bar.subviews) {
@@ -22,6 +23,7 @@ static void dressBar(UIView *bar) {
         if (![v isKindOfClass:NSClassFromString(@"SPTEncoreLabel")]) continue;
         UILabel *text = (id)SGRChildOfClass(v, UILabel.class);
         if (!text.text.length || CGRectIsEmpty(v.bounds)) continue;
+        if (page) SGRLayoutPinnedTitle(page, v, text);
         CGFloat side = SGRGlassCircleSize;
         CGFloat width = MIN(v.bounds.size.width, ceil([text sizeThatFits:CGSizeMake(CGFLOAT_MAX, side)].width) + 24);
         if (width > 0) SGRGlassCapsuleInside(v, &title, CGSizeMake(width, side), NO);
@@ -39,7 +41,7 @@ static void dressBar(UIView *bar) {
         SGRPassView(NSClassFromString(name), ^(UIView *v) {
             static char key;
             UIView *toolbar = SGRFindByIdentifier(v, @"Components.Header.UI.Toolbar.Content", &key);
-            if (toolbar) SGRGlassIdentifiedControls(toolbar, @[@"Components.Header.UI.Toolbar.SearchField",
+            if (toolbar && !SGRPlaylistPageOf(toolbar)) SGRGlassIdentifiedControls(toolbar, @[@"Components.Header.UI.Toolbar.SearchField",
                                                                @"Components.Header.UI.Toolbar.ButtonContainer"]);
         });
     }

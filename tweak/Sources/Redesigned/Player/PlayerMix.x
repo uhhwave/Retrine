@@ -5,6 +5,7 @@
 #import "Shared/SGMediaClock.h"
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import <os/lock.h>
+#import <stdatomic.h>
 #ifdef SG_WALL_CLOCK
 extern CFAbsoluteTime SG_WALL_CLOCK(void);
 #else
@@ -40,11 +41,13 @@ extern CFAbsoluteTime SG_WALL_CLOCK(void);
 @end
 
 static BOOL sg_progressOn, sg_queueOn, sg_artworkOn;
+static atomic_bool sg_mixEnabled;
 
 static void readOptions(void) {
     sg_progressOn = SGFlag(SGKeyAutoMixShowProgress, NO);
     sg_queueOn = SGFlag(SGKeyAutoMixShowQueue, NO);
     sg_artworkOn = SGFlag(SGKeyAutoMixArtwork, NO);
+    atomic_store(&sg_mixEnabled, sg_progressOn || sg_queueOn || sg_artworkOn);
 }
 
 BOOL SGRMixShowsQueue(void) {
@@ -1044,7 +1047,9 @@ static BOOL mixIsInactive(void) {
     UICollectionView *pager = (id)SGRPlayerCoverList();
     SGRMixPage *observed = SGRPlayerCandidatePage(pager);
     BOOL verified = SGRPlayerPageMatches(observed, sg_playURI, sg_playUID ?: _plan.fromUID);
-    if ((position < start || _interrupted) && SGRPlayerIsVisible()) {
+    // A crossfade clamped to the song's start has no earlier position to anchor on.
+    BOOL firstPosition = start == 0 && position == 0;
+    if ((position < start || firstPosition || _interrupted) && SGRPlayerIsVisible()) {
         if (!verified) observed = nil;
         if (observed != _anchor) {
             [_link invalidate];
@@ -1054,7 +1059,7 @@ static BOOL mixIsInactive(void) {
             _renderBoundaries = observed ? 2 : 0;
         }
     }
-    if (!_interrupted && ((!_anchor && position >= start) ||
+    if (!_interrupted && !firstPosition && ((!_anchor && position >= start) ||
         (position >= _plan.outStart && seen(pager) && !SGRPlayerPagerMoving(pager) && !verified))) {
         _missed = YES;
         [self endInto:MixReleased];
@@ -1067,6 +1072,8 @@ static BOOL mixIsInactive(void) {
             _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
             [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
         }
+    } else if (firstPosition && !_anchor) {
+        if (seen(pager)) [self waitSeconds:kHeldRetry];
     } else if (position < start) {
         double wait = (start - position) / state.playbackSpeed;
         [self waitSeconds:_anchor ? wait : MIN(wait, kHeldRetry)];
@@ -1130,6 +1137,7 @@ void SGRPlayerMixMorphChanged(BOOL hidden) {
 }
 
 void SGRPlayerMixCoverLaidOut(void) {
+    if (!atomic_load(&sg_mixEnabled)) return;
     [sg_mixStage wake];
 }
 
@@ -1140,10 +1148,12 @@ void SGRPlayerMixCoverLaidOut(void) {
 
 @implementation SGRMixWatcher
 - (void)playerStateDidReport:(SPTPlayerState *)state {
+    if (!atomic_load(&sg_mixEnabled)) return;
     reconcile(YES);
     [sg_mixStage readTracks:sg_acceptedState];
 }
 - (void)playerStateDidChange:(SPTPlayerState *)state {
+    if (!atomic_load(&sg_mixEnabled)) return;
     // A new song's length, which the bands are placed by.
     layOutSliders();
     reconcile(NO);
@@ -1153,6 +1163,7 @@ void SGRPlayerMixCoverLaidOut(void) {
 static SGRMixWatcher *sg_mixWatcher;
 
 static void command(double position, long long relative) {
+    if (!atomic_load(&sg_mixEnabled)) return;
     os_unfair_lock_lock(&sg_clockLock);
     SGRCommandIntent issued = {.epoch = sg_clock.epoch, .serial = sg_latest.serial + 1, .watermark = sg_clock.sequence,
         .issueMediaTime = SG_MEDIA_CLOCK(), .issueWallTime = SG_WALL_CLOCK(), .rate = sg_clock.rate,
@@ -1198,10 +1209,18 @@ static void command(double position, long long relative) {
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     // Both are posted on the main thread.
     [center addObserverForName:SGAutoMixTransitionDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        if (!atomic_load(&sg_mixEnabled)) return;
         reconcile(NO);
     }];
     [center addObserverForName:SGAutoMixPlayerOptionsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        BOOL wasEnabled = atomic_load(&sg_mixEnabled);
         readOptions();
+        if (!wasEnabled && atomic_load(&sg_mixEnabled)) {
+            sg_facts = sg_arrived = nil;
+            sg_fromReport = nil;
+            sg_playURI = sg_playUID = nil;
+            reconcile(YES);
+        }
         bandsChanged();
         [sg_mixStage restart];
     }];

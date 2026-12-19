@@ -44,6 +44,7 @@ const (
 	engineAvailable         = int(C.SGWGEngineAvailable)
 	engineUnavailable       = int(C.SGWGEngineUnavailable)
 	engineDestinationFailed = int(C.SGWGEngineDestinationFailed)
+	enginePaused            = int(C.SGWGEnginePaused)
 )
 
 //export SGWGSetStateCallback
@@ -145,8 +146,10 @@ func SGWGStart(text, user, pass *C.char, listenerFD C.int) C.enum_SGWGStartResul
 		file.Close()
 		lastError = err.Error()
 		switch err {
-		case errEndpointDNS, errNoSuitableEP, errWGUp, errListenerTemporary:
+		case errEndpointDNS, errNoSuitableEP, errWGUp:
 			return C.SGWGStartNetworkUnavailable
+		case errListenerTemporary, errResourceExhausted:
+			return C.SGWGStartResourceUnavailable
 		default:
 			return C.SGWGStartRefused
 		}
@@ -192,6 +195,20 @@ func SGWGRebind() C.int {
 	return 0
 }
 
+//export SGWGSetPaused
+func SGWGSetPaused(paused C.int) C.int {
+	bridgeMu.Lock()
+	e := current
+	bridgeMu.Unlock()
+	if e == nil {
+		return -1
+	}
+	if e.SetPaused(paused != 0) != nil {
+		return 1
+	}
+	return 0
+}
+
 //export SGWGLookup
 func SGWGLookup(host *C.char) *C.char {
 	bridgeMu.Lock()
@@ -209,7 +226,9 @@ func SGWGLookup(host *C.char) *C.char {
 	if err != nil {
 		// net.DNSError text contains the name and server; report only its kind.
 		kind := "failed"
-		if ne, ok := err.(net.Error); ok && ne.Timeout() {
+		if errors.Is(err, errPaused) {
+			kind = "paused"
+		} else if ne, ok := err.(net.Error); ok && ne.Timeout() {
 			kind = "timeout"
 		} else if de, ok := err.(*net.DNSError); ok && de.IsNotFound {
 			kind = "not found"

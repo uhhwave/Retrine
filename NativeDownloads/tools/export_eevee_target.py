@@ -115,7 +115,14 @@ def main(argv=None) -> int:
     if set(out["native"]) != set(template["native"]):
         problems.append(f"native keys differ: extra={sorted(set(out['native']) - set(template['native']))} "
                         f"missing={sorted(set(template['native']) - set(out['native']))}")
-    allowed_extra = {"export.owner_descriptor_offset"} & keyset(out)
+    # Newer upstream targets carry additional windows that the older Eevee
+    # template does not have (9.2.6's descriptor load was outlined into a
+    # helper). Keep them: their side's generate_target.py needs them.
+    allowed_extra = ({"export.owner_descriptor_offset",
+                      "export.windows.layout_entry", "export.windows.layout_entry.address",
+                      "export.windows.layout_entry.bytes",
+                      "export.windows.layout_helper", "export.windows.layout_helper.address",
+                      "export.windows.layout_helper.bytes"} & keyset(out))
     diff = (keyset(out) ^ keyset(template)) - allowed_extra
     if diff:
         problems.append(f"nested key diff: {sorted(diff)[:10]}")

@@ -1,8 +1,25 @@
 #import "../shared/redesigned-page-stubs.m"
 
 #import "motion-player-double.h"
-#import "../motion/automatic-covers.h"
+@interface _TtC19LegacyUI_ECMCoreKit12HeaderLayout : UIView @end
+@implementation _TtC19LegacyUI_ECMCoreKit12HeaderLayout @end
 #if __has_include("Shared/AnimatedArtwork/SGAlbumCovers.h")
+#import "../album-covers/automatic-stills.h"
+#import "Redesigned/ArtworkStudio/SGRArtworkStudio.h"
+void SGROpenAlbumStudio(UIViewController *owner, NSString *uri, NSString *title, NSString *artist, SGArtworkKind kind) {}
+void SGRBindAlbumLogo(SGRHeaderInfo *info, NSString *uri, NSString *title, NSString *artist) {}
+UIImage *SGRDesignCover(UIImageView *view, NSString *uri, UIImage *source) { return source; }
+void SGRDesignMotion(CALayer *motion, NSString *uri) {}
+NSString *fixtureEditionURI;
+void (^fixtureEditionResult)(NSURL *);
+NSDictionary *SGAlbumCoverChoice(NSString *uri, NSError **error) {
+    return [uri isEqual:fixtureEditionURI] ? @{@"kind": @"edition"} : nil;
+}
+SGMotionTicket *SGAlbumCoverResolve(NSString *uri, CGFloat pixels, void (^done)(NSURL *)) {
+    if (!SGAlbumCoverChoice(uri, nil)) return nil;
+    fixtureEditionResult = [done copy];
+    return [SGMotionTicket new];
+}
 // The cover's menu (AlbumCoverMenu.m) is checked by harness/album-cover-menu/; nothing here edits a choice.
 @implementation SGAlbumCoverEdit
 + (instancetype)beginForAlbum:(NSString *)albumURI { return nil; }
@@ -48,18 +65,29 @@ void SGRAlbumPlaysMarkMenu(NSString *album, NSString *title) {}
 #import "../motion/no-recording-lookup.h"
 void SGRAlbumPlaysMarkSpotifyMenu(NSString *trackURI, SGRAlbumCountPage *page) {}
 dispatch_block_t barsIndexReply;
+NSData *countdownAlbumFixture;
+NSArray<NSString *> *barsFixtureArguments;
 dispatch_block_t SGSpotifyMetadataRequest(NSString *path, NSData *body, SGSpotifyMetadataReply done) {
-    if ([NSProcessInfo.processInfo.arguments containsObject:@"ordinal-layout"] && !body) {
-        BOOL bars = [NSProcessInfo.processInfo.arguments containsObject:@"playing-bars"];
+    if (countdownAlbumFixture && !body) {
+        NSData *json = countdownAlbumFixture;
+        countdownAlbumFixture = nil;
+        done(json, 200, nil);
+        return ^{};
+    }
+    NSArray<NSString *> *args = barsFixtureArguments ?: NSProcessInfo.processInfo.arguments;
+    BOOL loadedOrdinal = [args containsObject:@"verify-loaded-credit-hidden-ordinals"];
+    if (([args containsObject:@"ordinal-layout"] || loadedOrdinal) && !body) {
+        BOOL bars = [args containsObject:@"playing-bars"];
         if (bars && !SGFlag(@"spotifyglass.redesign.album.trackNumbers", NO)) HARNESS_FAIL(@"bars requested album metadata with numbers off");
         NSMutableArray *tracks = [NSMutableArray array];
-        if ([NSProcessInfo.processInfo.arguments containsObject:@"two-digits"]) for (int i = 1; i <= 9; i++)
+        if ([args containsObject:@"two-digits"]) for (int i = 1; i <= 9; i++)
             [tracks addObject:@{@"uri": [NSString stringWithFormat:@"spotify:track:%022d", i]}];
         [tracks addObject:@{@"uri": @"spotify:track:5673WA8EEUSPx1ir26lhGW"}];
-        if ([NSProcessInfo.processInfo.arguments containsObject:@"duplicate-uri"]) [tracks addObject:tracks.lastObject];
+        if ([args containsObject:@"duplicate-uri"]) [tracks addObject:tracks.lastObject];
         if (bars) [tracks addObject:@{@"uri": @"spotify:track:000000000000000000000x"}];
         NSData *json = [NSJSONSerialization dataWithJSONObject:@{@"disc": @[@{@"track": tracks}]} options:0 error:nil];
         if (bars) dispatch_async(dispatch_get_main_queue(), ^{ barsIndexReply = ^{ done(json, 200, nil); }; });
+        else if (loadedOrdinal) dispatch_async(dispatch_get_main_queue(), ^{ done(json, 200, nil); });
         else dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 2), dispatch_get_main_queue(), ^{ done(json, 200, nil); });
         return ^{};
     }

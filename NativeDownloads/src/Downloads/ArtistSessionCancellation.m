@@ -27,7 +27,12 @@
         if(![self.stopTokens[uri]isEqual:token])return;
         NSNumber *fresh=nil;NSArray *envelope=SAPProtoFields(data);
         if(envelope && !error.length && !SAPProtoNumber(envelope,2,0))for(NSDictionary *field in envelope)if([field[@"number"]unsignedIntValue]==1 && [field[@"wire"]unsignedIntValue]==2){NSArray *info=SAPProtoFields(SAPProtoData(SAPProtoFields(field[@"value"]),1));if([SAPProtoString(info,1)isEqual:uri] && SAPProtoNumber(info,2,0)<=5)fresh=@(SAPProtoNumber(info,2,0));}
-        if(!removalAlreadySent && ![self.forcedOfflineStops containsObject:uri] && ([raw[@"native_state"]isEqual:@3] || [fresh isEqual:@3])){raw[@"native_state"]=@3;raw[@"stopping"]=@NO;[self.stopOperations removeObject:uri];[self.stopTokens removeObjectForKey:uri];[self.stopSentURIs removeObject:uri];[self noteCacheTouch:uri];[self.operations[uri] evaluate];[self publish];return;}
+        if(!removalAlreadySent && ![self.forcedOfflineStops containsObject:uri] && ([raw[@"native_state"]isEqual:@3] || [fresh isEqual:@3])){
+            raw[@"native_state"]=@3;raw[@"stopping"]=@NO;
+            [self.stopOperations removeObject:uri];[self.stopTokens removeObjectForKey:uri];[self.stopSentURIs removeObject:uri];
+            if(!self.operations[uri])[self.abandonedURIs removeObject:uri];
+            [self noteCacheTouch:uri];[self.operations[uri] evaluate];[self publish];return;
+        }
         if(!fresh){
             // No command was issued: make the row retryable, without releasing
             // the still-active native download or replaying an earlier Remove.

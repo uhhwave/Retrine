@@ -16,7 +16,7 @@ static UIView *veilFind(UIView *root, NSString *className) {
     while (queue.count) {
         UIView *v = queue.firstObject;
         [queue removeObjectAtIndex:0];
-        if ([NSStringFromClass(v.class) isEqualToString:className]) return v;
+        if ([v isKindOfClass:NSClassFromString(className)]) return v;
         [queue addObjectsFromArray:v.subviews];
     }
     return nil;
@@ -193,12 +193,11 @@ static void veilRun(UIView *root, NSString *page, NSString *mode, BOOL zooms, BO
         HARNESS_CHECK(hero && hero.window && info);
         UIView *drawnOn = surface(hero);
         HARNESS_CHECK(drawnOn && drawnOn.window);
-        BOOL stretches = [hero respondsToSelector:NSSelectorFromString(@"restHeight")];
         UIView *picture = [hero valueForKey:@"picture"];
         if ([page isEqualToString:@"album"]) picture = [hero valueForKey:@"extension"] ?: picture;
         CALayer *art = picture.layer;
         HARNESS_CHECK(art);
-        if (stretches) {
+        if ([hero isKindOfClass:NSClassFromString(@"SGRStretchHero")]) {
             place(0);
             CGRect restFrame = hero.frame;
             CGFloat restTop = -[[hero valueForKey:@"topOverhang"] doubleValue];
@@ -216,19 +215,16 @@ static void veilRun(UIView *root, NSString *page, NSString *mode, BOOL zooms, BO
             NSLog(@"[harness] PASS %@ pull/release geometry: top anchored, bottom fixed, exact rest after repeated pulls", page);
         }
         if (!on) {
-            BOOL clips = [page isEqualToString:@"album"] || [page isEqualToString:@"playlist"];
             for (NSNumber *d in @[@0, @190, @400, @-40]) {
                 place(d.doubleValue);
                 HARNESS_CHECK(!hero.layer.filters.count && !veilDim(hero));
                 HARNESS_CHECK(!drawnOn.layer.filters.count && !veilDim(drawnOn));
                 HARNESS_CHECK(CGAffineTransformIsIdentity(art.affineTransform));
-                if (clips) veilCheckBarClip(info);
-                else HARNESS_CHECK(!info.layer.mask);
+                veilCheckBarClip(info);
             }
             place(0);
             HARNESS_CHECK(!info.layer.mask);
-            NSLog(@"[harness] PASS %@ veil off: no blur, no dim, the picture unmoved and the header %@",
-                  page, clips ? @"clipped only under the bar" : @"unclipped");
+            NSLog(@"[harness] PASS %@ veil off: no blur, no dim, picture unmoved and header clipped only under the bar", page);
             exit(0);
         }
         // The blur's radius and the dim's alpha at the spec's distances, on the surface.

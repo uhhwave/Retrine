@@ -156,7 +156,7 @@ static const CGFloat kButton = 44;
 - (void)sgr_tapped {
     _chromeHidden = !_chromeHidden;
     CGFloat alpha = _chromeHidden ? 0 : 1;
-    [UIView animateWithDuration:0.2 animations:^{
+    [UIView animateWithDuration:SGRMotionToken(SGRMotionRespond, SGRCurrentMotion()).duration animations:^{
         self->_close.alpha = alpha;
         self->_share.alpha = alpha;
         [self setNeedsStatusBarAppearanceUpdate];
@@ -197,7 +197,8 @@ static const CGFloat kButton = 44;
                 return;
             }
             CGFloat chrome = _chromeHidden ? 0 : 1;
-            [UIView animateWithDuration:0.35 delay:0 usingSpringWithDamping:1 initialSpringVelocity:0 options:0 animations:^{
+            SGRMotionTiming spring = SGRTimingFor(SGRCurrentMotion(), SGRCrossfade, 1);
+            [UIView animateWithDuration:spring.duration delay:0 usingSpringWithDamping:spring.damping initialSpringVelocity:0 options:0 animations:^{
                 self->_scroll.transform = CGAffineTransformIdentity;
                 self.view.backgroundColor = UIColor.blackColor;
                 self->_close.alpha = self->_share.alpha = chrome;
@@ -211,8 +212,10 @@ static const CGFloat kButton = 44;
 
 - (void)sgr_dismissFalling {
     CGFloat height = self.view.bounds.size.height;
-    [UIView animateWithDuration:SGRReduceMotion() ? 0.15 : 0.25 animations:^{
-        if (SGRReduceMotion()) self->_scroll.alpha = 0;
+    SGRMotionMode mode = SGRCurrentMotion();
+    NSTimeInterval duration = mode == SGRMotionReduced ? SGRMotionToken(SGRMotionExit, mode).duration : SGRTimingFor(mode, 0.25, 0).duration;
+    [UIView animateWithDuration:duration animations:^{
+        if (mode == SGRMotionReduced) self->_scroll.alpha = 0;
         else self->_scroll.transform = CGAffineTransformTranslate(self->_scroll.transform, 0, height);
         self.view.backgroundColor = UIColor.clearColor;
         self->_close.alpha = self->_share.alpha = 0;

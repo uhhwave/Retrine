@@ -1,9 +1,10 @@
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Shared/Lyrics/Lyrics.h"
-#import "AIServicesInternal.h"
+#import "TranslationBatches.h"
+#import "TranslationMemo.h"
 
-static NSMutableDictionary *sg_done;
+static SGTranslationMemo sg_done;
 
 NSString *SGGoogleTargetLanguage(NSString *tag) {
     if (![tag isKindOfClass:NSString.class] || !tag.length || tag.length > 64) return nil;
@@ -64,13 +65,15 @@ NSString *SGGoogleTranslationTextIn(id root) {
     return [text copy];
 }
 
-NSArray<NSString *> *SGGoogleTranslationLinesIn(id root, NSUInteger count) {
-    if (!count || count > 2000) return nil;
-    NSString *text = SGGoogleTranslationTextIn(root);
-    if (!text) return nil;
+static NSArray<NSString *> *googleLines(NSString *text) {
     // CRLF is one boundary, just as LF is. Do not trim: a missing or extra line needs another request.
     text = [[text stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"] stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"];
-    NSArray *lines = [text componentsSeparatedByString:@"\n"];
+    return [text componentsSeparatedByString:@"\n"];
+}
+
+NSArray<NSString *> *SGGoogleTranslationLinesIn(id root, NSUInteger count) {
+    if (!count || count > 2000) return nil;
+    NSArray *lines = googleLines(SGGoogleTranslationTextIn(root));
     return lines.count == count ? lines : nil;
 }
 
@@ -92,77 +95,49 @@ static NSString *disabled(void) {
     return SGL(@"settings.translation.google.error.disabled", @"Turn on Google Translate in Lyrics › Translation & AI first.");
 }
 
-@interface SGGoogleTranslation : NSObject
-@property (nonatomic, copy) NSString *target;
-@property (nonatomic, copy) NSArray<NSString *> *texts;
-@property (nonatomic, strong) NSMutableArray<NSArray<NSNumber *> *> *batches;
-@property (nonatomic, strong) NSMutableArray<NSString *> *out;
-@property (nonatomic) NSUInteger next, size;
-@property (nonatomic, copy) void (^done)(NSArray<NSString *> *, NSString *);
+@interface SGGoogleTranslation : SGTranslationBatchJob
 - (void)advance;
 @end
 
 @implementation SGGoogleTranslation
 - (void)advance {
-    if (!SGFlag(SGKeyLyricsGoogleTranslate, NO)) { self.done(nil, disabled()); return; }
-    if (self.next == self.batches.count) { self.done([self.out copy], nil); return; }
-    NSArray<NSNumber *> *indices = self.batches[self.next++];
+    if (!SGFlag(SGKeyLyricsGoogleTranslate, NO)) { [self finish:nil error:disabled()]; return; }
+    NSArray<NSNumber *> *indices = [self nextBatchJoiningLines:YES];
+    if (!indices) return;
     NSMutableArray *texts = [NSMutableArray array];
-    BOOL hasNewline = NO;
-    for (NSNumber *index in indices) {
-        NSString *text = self.texts[index.unsignedIntegerValue];
-        [texts addObject:text];
-        if ([text rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location != NSNotFound) hasNewline = YES;
-    }
-    // A source line containing its own newline cannot be recovered by counting the joined boundaries.
-    if (hasNewline && indices.count > 1) { [self splitBatch:indices]; return; }
+    for (NSNumber *index in indices) [texts addObject:self.texts[index.unsignedIntegerValue]];
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://translate.googleapis.com/translate_a/single"]];
     request.HTTPMethod = @"POST";
     request.timeoutInterval = 60;
     [request setValue:@"application/x-www-form-urlencoded; charset=UTF-8" forHTTPHeaderField:@"Content-Type"];
     request.HTTPBody = SGGoogleTranslationForm([texts componentsJoinedByString:@"\n"], self.target);
-    if (!request.HTTPBody) { self.done(nil, unreadable()); return; }
-    SGLyricsTranslationSendRequest(request, YES, ^BOOL { return SGFlag(SGKeyLyricsGoogleTranslate, NO); }, ^(NSData *data, NSInteger status, NSError *error) {
-        if (!SGFlag(SGKeyLyricsGoogleTranslate, NO)) { self.done(nil, disabled()); return; }
+    if (!request.HTTPBody) { [self fail:unreadable()]; return; }
+    SGTranslationSend(self.transport, request, YES, ^BOOL { return SGFlag(SGKeyLyricsGoogleTranslate, NO); }, ^(NSData *data, NSInteger status, NSError *error) {
+        if (!SGFlag(SGKeyLyricsGoogleTranslate, NO)) { [self finish:nil error:disabled()]; return; }
         NSString *problem = nil;
         if (error) problem = SGL(@"settings.translation.google.error.unreachable", @"Google Translate could not be reached.");
         else if (status == 429 || (status >= 500 && status <= 599)) problem = SGL(@"settings.translation.google.error.busy", @"Google Translate is busy right now. Try again in a minute.");
         else if (status != 200) problem = [NSString stringWithFormat:SGL(@"settings.translation.google.error.status", @"Google Translate did not translate the song (%ld)."), (long)status];
         SGLog(@"google translate: %lu lines, status %ld", (unsigned long)indices.count, (long)status);
-        if (problem) { self.done(nil, problem); return; }
+        if (problem) { [self fail:problem]; return; }
         id root = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
         NSString *text = SGGoogleTranslationTextIn(root);
-        if (!text) { self.done(nil, unreadable()); return; }
-        NSArray *translated = indices.count == 1 ? @[text] : SGGoogleTranslationLinesIn(root, indices.count);
-        if (!translated) { [self splitBatch:indices]; return; }
-        for (NSUInteger i = 0; i < indices.count; i++) {
-            self.size += [translated[i] length];
-            if (self.size > 256000) { self.done(nil, unreadable()); return; }
-            self.out[indices[i].unsignedIntegerValue] = translated[i];
-        }
-        [self advance];
+        NSArray *translated = text && indices.count == 1 ? @[text] : googleLines(text);
+        if ([self take:translated indices:indices unreadable:unreadable()]) [self advance];
     });
-}
-- (void)splitBatch:(NSArray<NSNumber *> *)indices {
-    // Replace only this batch, preserving every later index. A single-line reply needs no splitting.
-    NSMutableArray *singles = [NSMutableArray array];
-    for (NSNumber *index in indices) [singles addObject:@[index]];
-    [self.batches insertObjects:singles atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(self.next, singles.count)]];
-    [self advance];
 }
 @end
 
 // Runs the batches for texts already checked. `memo` is the song and language a kept answer belongs to; text that
 // is not a song's lyrics passes nil, and nothing is kept for it.
 static void startGoogle(NSString *target, NSArray<NSString *> *texts, NSMutableArray *out,
-                        NSArray<NSArray<NSNumber *> *> *batches, NSString *memo, void (^done)(NSArray<NSString *> *, NSString *)) {
+                        NSArray<NSArray<NSNumber *> *> *batches, NSString *memo, SGTranslationTransport transport, SGLyricsTranslated done) {
     SGGoogleTranslation *job = [SGGoogleTranslation new];
+    job.transport = transport;
     job.target = target; job.texts = texts; job.out = out; job.batches = [batches mutableCopy];
     job.done = ^(NSArray *translated, NSString *problem) {
-        if (translated && memo) {
-            if (!sg_done) sg_done = [NSMutableDictionary dictionary];
-            if (sg_done.count >= 32) [sg_done removeAllObjects];
-            sg_done[memo] = @{@"texts": [texts copy], @"translations": translated};
+        if (translated && !problem && memo) {
+            SGTranslationMemoSave(&sg_done, memo, @{@"texts": [texts copy], @"translations": translated});
         }
         done(translated, problem);
     };
@@ -171,6 +146,9 @@ static void startGoogle(NSString *target, NSArray<NSString *> *texts, NSMutableA
 
 void SGLyricsTranslateWithGoogle(NSString *trackID, NSArray<SGKaraokeLine *> *lines, NSString *languageTag,
                                 void (^done)(NSArray<NSString *> *, NSString *)) {
+    SGGoogleTranslateLyrics(trackID, lines, languageTag, nil, done);
+}
+void SGGoogleTranslateLyrics(NSString *trackID, NSArray *lines, NSString *languageTag, SGTranslationTransport transport, SGLyricsTranslated done) {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!SGFlag(SGKeyLyricsGoogleTranslate, NO)) { done(nil, disabled()); return; }
         NSString *target = SGGoogleTargetLanguage(languageTag);
@@ -182,9 +160,9 @@ void SGLyricsTranslateWithGoogle(NSString *trackID, NSArray<SGKaraokeLine *> *li
         NSArray *batches = SGLyricsTranslationBatches(send, 2000, 3500);
         if (!batches) { done(nil, unreadable()); return; }
         NSString *memo = trackID ? [NSString stringWithFormat:@"%@|%@", trackID, languageTag] : nil;
-        NSDictionary *cached = memo ? sg_done[memo] : nil;
-        if ([cached[@"texts"] isEqual:texts]) { done(cached[@"translations"], nil); return; }
-        startGoogle(target, texts, out, batches, memo, done);
+        NSArray *cached = SGTranslationMemoRead(&sg_done, memo, texts, nil, nil);
+        if (cached) { done(cached, nil); return; }
+        startGoogle(target, texts, out, batches, memo, transport, done);
     });
 }
 
@@ -200,7 +178,7 @@ void SGGoogleTranslateTexts(NSArray<NSString *> *texts, NSString *languageTag, v
             if (!batches) { finish(nil, unreadable()); return; }
             NSMutableArray *out = [NSMutableArray array];
             for (NSUInteger i = 0; i < segments.count; i++) [out addObject:@""];
-            startGoogle(target, segments, out, batches, nil, finish);
+            startGoogle(target, segments, out, batches, nil, nil, finish);
         }, done);
     });
 }

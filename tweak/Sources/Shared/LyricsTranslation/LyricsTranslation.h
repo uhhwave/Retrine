@@ -1,6 +1,7 @@
 // Lyrics translated on this iPhone or by the selected service. API keys stay in the Keychain so a
 // settings export never carries them. AI pronunciation and cultural notes use the same services.
 #import <UIKit/UIKit.h>
+#import "TranslationInventory.h"
 
 @class SGKaraokeLine, SGModRow;
 
@@ -102,7 +103,6 @@ void SGLyricsSaveAIWithCompletion(NSString *kind, NSString *track, NSString *var
                                  void (^done)(BOOL durable, NSError *error));
 // Main-thread job tokens shared by all views: a newer job or deletion invalidates earlier callbacks.
 NSUInteger SGLyricsBeginTranslation(NSString *track, NSString *language);
-BOOL SGLyricsTranslationIsCurrent(NSString *track, NSString *language, NSUInteger token);
 void SGLyricsEndTranslation(NSString *track, NSString *language, NSUInteger token);
 // Delete only this song/language's generated translation asynchronously; immediately invalidates jobs.
 // Completion runs on main after storage finishes. Neither variant posts a notification.
@@ -153,6 +153,7 @@ void SGLyricsTranslateTexts(NSArray<NSString *> *texts, NSString *languageTag, U
 // The translators' bounded, ephemeral transport, implemented in DeepL.m. Call on main; completion is
 // on main too. Retries 429 three times, and 5xx when asked. `allowed` is checked before every attempt.
 void SGLyricsTranslationSendRequest(NSURLRequest *request, BOOL retryServer, BOOL (^allowed)(void),
+                                   void (^started)(NSURLSessionDataTask *task),
                                    void (^finished)(NSData *data, NSInteger status, NSError *error));
 
 #define SGKeyLyricsBingTranslate @"spotifyglass.lyrics.bingTranslate"   // off until switched on
@@ -185,6 +186,11 @@ NSString *SGLyricsAIName(SGLyricsAI service);
 #define SGKeyLyricsGeminiModel @"spotifyglass.lyrics.gemini.model"
 // The model each AI service asks, and storing a picked or typed one (NO for a name no service takes). Main queue.
 NSString *SGLyricsAIModel(SGLyricsAI service);
+#define SGRKeyLyricsStudy @"spotifyglass.redesign.lyrics.study"
+#define SGLyricsStudyDisabledNotification @"spotifyglass.lyricsStudyDisabled"
+// Main queue. One [reading, meaning, usage] per token; nil rows retain local readings.
+typedef void (^SGLyricsStudyReply)(NSArray<NSArray<NSString *> *> *rows, BOOL canRetry);
+void SGLyricsStudy(NSString *line, NSArray<NSString *> *tokens, BOOL retry, SGLyricsStudyReply done);
 BOOL SGLyricsAISetModel(SGLyricsAI service, NSString *model);
 // A model-list load that can span several pages. Cancelling it stops any later page and suppresses its
 // completion; it is nil when no request was sent (a kept list, or no usable key).
@@ -194,7 +200,7 @@ BOOL SGLyricsAISetModel(SGLyricsAI service, NSString *model);
 // The service's models listed with its saved key, on main: the list, or nil and a message to show. A list is
 // kept for the launch by address and key unless `fresh`.
 SGLyricsAIModelLoad *SGLyricsAIFetchModels(SGLyricsAI service, BOOL fresh,
-                                           void (^done)(NSArray<NSDictionary<NSString *, NSString *> *> *models, NSString *error));
+                                           void (^done)(NSArray<NSDictionary<NSString *, id> *> *models, NSString *error));
 // The Translation section's row for each AI service (AIModelsPage.m). Its page holds the key and the model, and
 // for the OpenAI-compatible service the preset, the address and the connection test.
 SGModRow *SGLyricsAIServiceRow(SGLyricsAI service);

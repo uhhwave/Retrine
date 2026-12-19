@@ -32,6 +32,20 @@ static CGFloat stored(NSDictionary *look, NSString *name, CGFloat fallback, CGFl
     return [value isKindOfClass:NSNumber.class] ? held([value doubleValue], least, most) : fallback;
 }
 
+static SGRLyricsMotion motionChoice(id value) {
+    if ([value isKindOfClass:NSNumber.class]) {
+        if ([value isEqualToNumber:@(SGRLyricsMotionNatural)]) return SGRLyricsMotionNatural;
+        if ([value isEqualToNumber:@(SGRLyricsMotionExpressive)]) return SGRLyricsMotionExpressive;
+    }
+    return SGRLyricsMotionDefault;
+}
+
+static NSInteger validChoice(id value, NSInteger last) {
+    if (![value isKindOfClass:NSNumber.class]) return 0;
+    NSInteger index = [value integerValue];
+    return index > 0 && index <= last && [value isEqual:@(index)] ? index : 0;
+}
+
 SGRLyricsLook SGRLyricsLookNow(void) {
     SGRLyricsLook look = presets[0];
     NSDictionary *saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:SGRKeyLyricsLook];
@@ -41,6 +55,9 @@ SGRLyricsLook SGRLyricsLookNow(void) {
     look.blur = stored(saved, @"blur", look.blur, kLeast.blur, kMost.blur);
     look.glow = stored(saved, @"glow", look.glow, kLeast.glow, kMost.glow);
     look.wave = stored(saved, @"wave", look.wave, kLeast.wave, kMost.wave);
+    look.motion = motionChoice(saved[@"motion"]);
+    look.anchor = validChoice(saved[@"anchor"], SGRLyricsAnchorCenter);
+    look.context = validChoice(saved[@"context"], SGRLyricsContextBalanced);
     return look;
 }
 
@@ -51,6 +68,9 @@ void SGRSetLyricsLook(SGRLyricsLook look, id changer) {
         @"blur": @(held(look.blur, kLeast.blur, kMost.blur)),
         @"glow": @(held(look.glow, kLeast.glow, kMost.glow)),
         @"wave": @(held(look.wave, kLeast.wave, kMost.wave)),
+        @"motion": @(motionChoice(@(look.motion))),
+        @"anchor": @(validChoice(@(look.anchor), SGRLyricsAnchorCenter)),
+        @"context": @(validChoice(@(look.context), SGRLyricsContextBalanced)),
     } forKey:SGRKeyLyricsLook];
     [NSNotificationCenter.defaultCenter postNotificationName:SGRLyricsLookDidChangeNotification object:changer];
 }
@@ -99,7 +119,7 @@ NSArray<SGKaraokeLine *> *SGRLyricsSampleLines(void) {
             sampleLine(@[@[@"Light", @600, @1000], @[@"comes", @1000, @1400], @[@"over", @1400, @1800], @[@"the", @1800, @2000], @[@"water", @2000, @2900]]),
             sampleLine(@[@[@"hold", @3100, @3500], @[@"on", @3500, @3800], @[@"to", @3800, @4000], @[@"the", @4000, @4200], @[@"night", @4200, @7200]]),
             sampleLine(@[@[@"we", @7500, @7800], @[@"sing", @7800, @8300], @[@"it", @8300, @8500], @[@"louder", @8500, @9500]]),
-            sampleLine(@[@[@"all", @9800, @10100], @[@"the", @10100, @10300], @[@"way", @10300, @10700], @[@"home", @10700, @12000]]),
+            sampleLine(@[@[@"until", @9800, @10100], @[@"the", @10100, @10300], @[@"morning", @10300, @10700], @[@"light", @10700, @12000]]),
         ];
         ((SGKaraokeLine *)lines[1]).align = SGKaraokeAlignTrailing;
         ((SGKaraokeLine *)lines[3]).align = SGKaraokeAlignTrailing;

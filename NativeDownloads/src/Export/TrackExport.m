@@ -600,6 +600,14 @@ void SAPExportCurrentAudioWithKeyRefresh(BOOL album,void (^progress)(NSString *)
 static void SAPStartAudioExportWithOptions(NSString *uri,NSString *name,BOOL shareOnly,NSString *format,BOOL deferConversion,void (^progress)(NSString *),void (^confirmRefresh)(NSUInteger,void (^)(BOOL)),void (^completion)(NSArray<NSURL *> *,NSString *)) {
     NSCAssert(NSThread.isMainThread,@"Export must be requested from the main thread");
     BOOL album=[uri hasPrefix:@"spotify:album:"];
+    static NSUInteger cleanupWaits;
+    if(atomic_load(&exporting)&&activeJob.finished&&cleanupWaits<100) {
+        // A cancelled job gives Spotify's downloads back before it releases the exporter; wait for that.
+        cleanupWaits++;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.3*NSEC_PER_SEC)),dispatch_get_main_queue(),^{SAPStartAudioExportWithOptions(uri,name,shareOnly,format,deferConversion,progress,confirmRefresh,completion);});
+        return;
+    }
+    cleanupWaits=0;
     if(atomic_exchange(&exporting,true)){if(completion)completion(nil,SAPAudioExportBusyIdentifier);return;}
     SAP_TRACE("export","audio_export_requested",0,@{@"album":@(album),@"native_download_preparation":@YES,@"direct_cache_write_requested":@NO});
     SAPExportJob *job=[SAPExportJob new];activeJob=job;job.completion=completion;job.progress=progress;job.confirmRefresh=confirmRefresh;job.targetURI=uri;job.resolved=[NSMutableArray array];job.name=name?:@"Track";job.format=format?:SAPAudioExportFormat();job.deferM4AConversion=deferConversion;job.shareOnly=shareOnly;

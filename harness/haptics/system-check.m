@@ -66,6 +66,7 @@ void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) { playerObserv
 NSString *SGURIString(id track) { return [track isKindOfClass:NSString.class] ? track : uri; }
 SPTPlayerState *SGPlayerState(void) { return (id)playerState; }
 void SGNowPlayingSetExtras(NSString *owner, NSDictionary *values, NSString *title) { extras++; lastExtras = values; }
+void SGNowPlayingClearExtrasForTrack(NSString *owner, NSString *nextTitle) { extras++; lastExtras = nil; }
 void SGMotionSongsWithISRC(NSString *isrc, void (^done)(NSArray *songs)) {
     if (!allowCatalog) HARNESS_FAIL(@"unexpected catalog lookup");
     catalogRequests++;

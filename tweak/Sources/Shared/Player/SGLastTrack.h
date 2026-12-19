@@ -20,6 +20,8 @@
 
 // nil when Spotify has no track and none was ever played.
 SGShownTrack *SGShownTrackNow(void);
+@class SPTPlayerTrack;
+SGShownTrack *SGShownTrackUpcoming(SPTPlayerTrack *track);
 // The track's cover, fetched (from the URL cache when it is there) and decoded off the main thread, then `done`
 // on it with the image, or nil when there is none or it did not come. The last one is kept for the next ask.
 void SGShownTrackArtwork(SGShownTrack *track, void (^done)(UIImage *image));

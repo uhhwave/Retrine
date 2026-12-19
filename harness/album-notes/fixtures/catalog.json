@@ -9,6 +9,7 @@
             "name": "Signals",
             "artistName": "Fixture Echo",
             "trackCount": 22,
+            "genreNames": ["음악", "Alternative", "Music"],
             "releaseDate": "2025-01-31",
             "contentRating": "explicit",
             "editorialNotes": {

@@ -210,10 +210,10 @@ static void observeScrollEnd(void) {
         !UIAccessibilityIsReduceMotionEnabled() && UIAccessibilityIsVideoAutoplayEnabled() && !SGRMotionHeldForPowerOrHeat();
 }
 - (BOOL)eligible:(SGRExtraSlot *)slot {
-    if (!slot.owner || [_slots objectForKey:slot.owner] != slot || !front(slot.parent, slot.frame, slot.bar)) return NO;
+    if (!slot.owner || [_slots objectForKey:slot.owner] != slot) return NO;
     for (UIView *v = slot.parent; v; v = v.superview)
         if ([v isKindOfClass:UIScrollView.class] && scrollMoving((id)v)) return NO;
-    return slot.valid();
+    return front(slot.parent, slot.frame, slot.bar) && slot.valid();
 }
 - (BOOL)current:(SGRExtraSlot *)slot revision:(NSNumber *)revision {
     if (![self allowed] || ![self eligible:slot]) return NO;

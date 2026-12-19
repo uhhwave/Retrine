@@ -153,11 +153,10 @@ SGLyricsResult *SGDeezerResult(id root) {
 static NSString *songFor(id root, NSString *wantedTitle, NSString *wantedArtist, NSInteger wantedSeconds) {
     id list = SGLyricsField(root, @"data");
     if (![list isKindOfClass:NSArray.class] || [list count] > 100) return nil;
-    NSString *titleKey = SGLyricsMatchKey(wantedTitle);
     for (id song in list) {
         NSString *title = SGLyricsString(SGLyricsField(song, @"title"), 1024);
         NSString *artist = SGLyricsString(SGLyricsField(SGLyricsField(song, @"artist"), @"name"), 1024);
-        if (![SGLyricsMatchKey(title) isEqualToString:titleKey] || !SGLyricsSameArtist(artist, wantedArtist)) continue;
+        if (!SGLyricsSameTitle(wantedTitle, title) || !SGLyricsSameArtist(artist, wantedArtist)) continue;
         double length;
         if (SGLyricsNumber(SGLyricsField(song, @"duration"), &length) && length > 0 && wantedSeconds > 0 && fabs(length - wantedSeconds) > 4) continue;
         NSString *songID = SGLyricsDecimalID(SGLyricsField(song, @"id"));

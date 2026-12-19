@@ -19,6 +19,7 @@ typedef NS_ENUM(NSInteger, SGWGState) {
     SGWGStateFailed,           // engine failed; traffic is blocked, not sent direct
     SGWGStateExternalProxy,    // HTTP / HTTPS / SOCKS5 proxy server applied
     SGWGStateBlocked,          // enabled but the configuration is unusable: traffic blocked
+    SGWGStatePaused,           // enabled; tunnel paused while device is offline
 };
 
 // Connection kinds. WireGuard runs in-app; the others use an external proxy server.
@@ -50,9 +51,62 @@ BOOL SGWGSaveConnection(NSString *kind, NSString *_Nullable host, NSString *_Nul
                           NSString *_Nullable username, NSString *_Nullable password, NSString *_Nullable *_Nullable reason);
 NSString *SGWGActiveKind(void); // kind applied in this launch, or @"" when inactive
 
+typedef NS_ENUM(NSInteger, SGWGAdmissionStatus) {
+    SGWGAdmissionOK = 0,
+    SGWGAdmissionMissingRecord,
+    SGWGAdmissionVersionMismatch,
+    SGWGAdmissionPendingImages,
+    SGWGAdmissionImageUUIDMismatch,
+};
+
+typedef NS_ENUM(NSInteger, SGWGEngineLoadStatus) {
+    SGWGEngineLoadNotAttempted = 0,
+    SGWGEngineLoadOK,
+    SGWGEngineLoadProcessOverride,
+    SGWGEngineLoadHostOverride,
+    SGWGEngineLoadMissingLibrary,
+    SGWGEngineLoadDlopenFailed,
+    SGWGEngineLoadIncompatibleABI,
+};
+
+typedef NS_ENUM(NSInteger, SGWGFailureReason) {
+    SGWGFailureNone = 0,
+    SGWGFailureUnsupportedOS,
+    SGWGFailureMissingBuildRecord,
+    SGWGFailureVersionMismatch,
+    SGWGFailureImagesPending,
+    SGWGFailureImageUUIDMismatch,
+    SGWGFailureLoaderProcessOverride,
+    SGWGFailureLoaderHostOverride,
+    SGWGFailureEngineMissing,
+    SGWGFailureEngineLoadFailed,
+    SGWGFailureEngineIncompatible,
+    SGWGFailureKeychainLocked,
+    SGWGFailureKeychainMissingEntitlement,
+    SGWGFailureKeychainError,
+    SGWGFailureProfileMissing,
+    SGWGFailureProxyConfigInvalid,
+    SGWGFailureProxyPasswordMissing,
+    SGWGFailureKindChangedRestartRequired,
+    SGWGFailureListenerReserveFailed,
+    SGWGFailureGuardsIncomplete,
+    SGWGFailureEngineStartNetwork,
+    SGWGFailureEngineStartRefused,
+    SGWGFailureEngineRuntimeUnavailable,
+};
+
 BOOL SGWGIsSupportedOS(void);
+// Info.plist key the IPA build writes after its transport preflight (scripts/pipeline.sh): version, build,
+// and the main and SpotifyShared UUIDs, lowercase hex, of the Spotify it checked.
+#define SGWGBuildTargetEntry @"RetrineWireGuardTarget"
+// Complete, well-formed build record matching this bundle. Admission also checks loaded images.
 BOOL SGWGIsSupportedVersion(void);
+SGWGAdmissionStatus SGWGInspectAdmission(void);
+SGWGEngineLoadStatus SGWGPreflightEngineLoad(void);
 SGWGState SGWGCurrentState(void);
+SGWGFailureReason SGWGCurrentFailureReason(void);
+SGWGFailureReason SGWGPreflightFailureReason(NSString *kind, OSStatus * _Nullable outCredentialStatus);
+OSStatus SGWGFailedCredentialStatus(void);
 BOOL SGWGActiveThisLaunch(void);
 BOOL SGWGReady(void);
 BOOL SGWGGuardsInstalled(void);
@@ -64,6 +118,8 @@ NSString *SGWGStateDescription(SGWGState state);
 
 // Profile (Keychain, this device only). Summaries never contain keys.
 BOOL SGWGHasProfile(void);
+BOOL SGWGCheckProfile(OSStatus * _Nullable outStatus);
+BOOL SGWGCheckProxyPassword(OSStatus * _Nullable outStatus);
 NSDictionary *_Nullable SGWGInspectProfile(NSString *text, NSString *_Nullable *_Nullable reason);
 BOOL SGWGImportProfile(NSString *text, NSString *_Nullable *_Nullable reason);
 BOOL SGWGDeleteProfile(NSString *_Nullable *_Nullable reason);

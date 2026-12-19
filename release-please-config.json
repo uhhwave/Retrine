@@ -42,7 +42,8 @@
       ],
       "versioning": "prerelease",
       "prerelease": true,
-      "prerelease-type": "beta.0"
+      "prerelease-type": "beta.1",
+      "release-as": "1.0.3-beta.4"
     }
   }
 }

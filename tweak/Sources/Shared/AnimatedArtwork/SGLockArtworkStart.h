@@ -1,6 +1,18 @@
 #import "Core/SGPrefs.h"
 #import "AnimatedArtwork.h"
 
+static inline NSArray *SGLockArtworkObserve(void (^changed)(NSNotification *)) {
+    NSMutableArray *tokens = [NSMutableArray array];
+    for (NSString *name in @[NSUserDefaultsDidChangeNotification,
+#if SG_CLOVER
+                             SGLockArtworkOverrideChanged,
+#endif
+    ]) {
+        [tokens addObject:[NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:changed]];
+    }
+    return tokens;
+}
+
 // A lock-screen mode can be selected by the star while playback is paused. On the
 // first live enable, set up the owner on main and let it replay the current track.
 static inline void SGLockArtworkStartWhen(BOOL (^wanted)(void), void (^start)(BOOL replay)) {
@@ -10,16 +22,16 @@ static inline void SGLockArtworkStartWhen(BOOL (^wanted)(void), void (^start)(BO
         start(NO);
         return;
     }
-    __block id token;
+    __block NSArray *tokens;
     void (^activate)(BOOL) = ^(BOOL replay) {
-        if (!token || !wanted()) return;
-        [NSNotificationCenter.defaultCenter removeObserver:token];
-        token = nil;
+        if (!tokens || !wanted()) return;
+        for (id token in tokens) [NSNotificationCenter.defaultCenter removeObserver:token];
+        tokens = nil;
         start(replay);
     };
-    token = [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+    tokens = SGLockArtworkObserve(^(NSNotification *note) {
         SGPrefsChanged();
         if (wanted()) dispatch_async(dispatch_get_main_queue(), ^{ activate(YES); });
-    }];
+    });
     activate(NO);
 }

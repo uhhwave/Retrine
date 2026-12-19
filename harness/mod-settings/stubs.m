@@ -12,6 +12,11 @@
 #import "App/About/About.h"
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Shared/AnimatedArtwork/SGArtistLogos.h"
+#import "../shared/no-profile-storage.h"
+UIViewController *SGRArtworkManager(void) { return nil; }
+UIViewController *SGRFolderCoverManager(void) { return nil; }
+NSString *SGArtworkCount(void) { return @"0"; }
+NSDictionary *SGAlbumLogoRevisions(NSError **error) { return @{}; }
 BOOL SGArtistLogosUsage(NSUInteger *count, uint64_t *bytes, NSError **error) { *count = 0; *bytes = 0; return YES; }
 SGArtistLogoClearResult SGArtistLogosRemoveAll(NSError **error) { return SGArtistLogoClearComplete; }
 void SGAlbumCoverUsage(void (^done)(NSUInteger, uint64_t, NSError *)) { done(2, 4000, nil); }
@@ -100,7 +105,7 @@ SGModRow *SGDeleteSavedLyricsRow(dispatch_block_t open) { return SGActionRow(@"D
 ROW(SGLyricsPronunciationNotationRow) ROW(SGRAutoTranslationOrderRow) ROW(SGRAutoTranslationRow)
 ROW(SGRLyricsKeepAwakeRow) ROW(SGRLyricsFullRateRow) ROW(SGSavedTranslationsRow) ROW(SGSimplifyTitlesRow) ROW(SGTranslateEverySongRow)
 ROW(SGRLyricsHideRow) ROW(SGRLyricsKeepMicRow)
-ROW(SGTranslateTitlesRow)
+ROW(SGTranslateTitlesRow) ROW(SGPlanLabelRow)
 NSString *SGLyricsAIName(SGLyricsAI service) { return @[@"Gemini", @"Claude", @"OpenAI"][service]; }
 SGModRow *SGLyricsAIServiceRow(SGLyricsAI service) { return SGPageRow(SGLyricsAIName(service), ^UIViewController *{ return nil; }); }
 // Shared/LyricsTranslation/LyricsTranslation.m: its two switches, as a fresh install has them.
@@ -114,6 +119,7 @@ NSArray<SGModRow *> *SGOnDeviceTranslatorRows(void) {
 }
 SGModSection *SGPlaybackRulesSection(SGModRow *artists, SGModRow *songs) { return SGSection(nil, @[artists, songs]); }
 SGModSection *SGDJSettingsSection(void) { return SGSection(nil, @[]); }
+SGModSection *SGDJLabsSection(void) { return nil; }
 SGModSection *SGSponsorBlockSettingsSection(void) { return SGSection(nil, @[]); }
 SGModSection *SGRPlayerButtonsSection(void) { return SGSection(nil, @[]); }
 void SGMotionCacheBytes(void (^done)(uint64_t bytes)) { done(0); }
@@ -146,6 +152,7 @@ BOOL SGSingSpatial(void) { return NO; }
 
 BOOL SGCheckForUpdate(BOOL force) { return NO; }
 void SGWatchForUpdates(void) {}
+void SGRefreshCaptureReport(void) {}
 // Signing.m is the real one: its row stays away while the harness's own signature is sound, and its
 // "Signed until" row shows once the .app holds an embedded.mobileprovision (README).
 BOOL SGOnboardingShowing(void) { return NO; }

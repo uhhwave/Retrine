@@ -1,0 +1,5 @@
+{
+  "open": { "message": "在 Retrine 中打开" },
+  "dismiss": { "message": "对此项目隐藏" },
+  "description": { "message": "允许访问站点，以便尝试在 Retrine 中打开一次 Spotify 媒体的直接链接。如果仍停留在 Safari 中，请点“在 Retrine 中打开”。" }
+}

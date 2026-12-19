@@ -2,7 +2,7 @@
 
 static atomic_uint a1StageCalls, a1ReaderCalls, a1SelectorCalls, a1NewSelectorCalls;
 static atomic_uint_fast64_t a1SelectorEpoch, a1NewSelectorEpoch;
-static OSStatus a1CountingStage(UInt32 frames, AudioBufferList *data, SGPlayerPull pull, void *context) {
+static OSStatus a1CountingStage(UInt32 frames, AudioBufferList *data, SGPlayerPull pull, void *context, bool gap) {
     atomic_fetch_add(&a1StageCalls, 1);
     return pull(context, frames, data, NULL);
 }

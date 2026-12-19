@@ -6,6 +6,8 @@
 #import "OfflineLibraryUI.h"
 #import "TrackDownload.h"
 #import "TrackExport.h"
+#import "OfflineBackup.h"
+#import "OfflineLibraryCatalog.h"
 // Fixture-only preference store and action counter. The shipping bridge forwards
 // to TrackDownload's spotifyglass.pixie.autoLikeDownloads preference.
 static BOOL SAPFixtureAutoLike=NO;
@@ -25,6 +27,19 @@ void SAPDisableOfflineDevice(NSString *plan,NSString *token,void (^completion)(N
 void SAPEnableOfflineOnCurrentDevice(void (^completion)(NSDictionary *,NSString *)) {completion(nil,@"fixture");}
 void SAPFixtureSetDownloadActive(BOOL active) {SAPFixtureDownloadActive=active;}
 NSInteger SAPFixtureActionCount(void) {return SAPFixtureActionsPerformed;}
+// Offline access on with the backup patch in, as a build that took both default patches; changing it is refused.
+NSString *const SAPOfflineAccessDidChangeNotification=@"FixtureOfflineAccessChanged";
+BOOL SAPOfflineBackupPatched(void) {return YES;}
+NSInteger SAPOfflineAccessLastState(void) {return 1;}
+NSInteger SAPOfflineBackupLastCount(void) {return 12;}
+void SAPOfflineBackupRefreshCount(void (^completion)(NSInteger)) {if(completion)completion(12);}
+void SAPOfflineAccessSet(BOOL enabled,void (^completion)(BOOL,NSString *)) {SAPFixtureActionsPerformed++;if(completion)completion(NO,@"fixture");}
+dispatch_block_t SAPFetchOfflineLibrary(void (^progress)(NSUInteger,NSUInteger),void (^completion)(NSArray<NSDictionary *> *,NSString *)) {completion(@[],nil);return ^{};}
+// The host's lyrics bridge (Shared/Lyrics/PixieLyricsQueue.m), present so the Lyrics topic shows.
+@interface SGPixieLyricsBridge : NSObject @end
+@implementation SGPixieLyricsBridge
++ (NSDictionary *)settingsSnapshot {return @{@"enabled":@YES,@"available":@YES,@"source":@"LRCLIB",@"tracks":@3,@"bytes":@4096,@"statistics_loading":@NO,@"batch":@{@"active":@NO}};}
+@end
 @implementation SAPSettingsActions
 + (NSDictionary *)snapshot {
  return @{@"report":@{},@"diagnostics":SAPL(@"settings.pixie.diagnostics.disabled_hint",@"Diagnostics are off. Enable Diagnostics to collect data."),@"journal_summary":SAPL(@"settings.pixie.journal.disabled_hint",@"Diagnostics are off. The log is not updated. You can still check the current track separately."),@"download_active":@(SAPFixtureDownloadActive),@"auto_like_downloads":@(SAPFixtureAutoLike),@"recording":@NO,@"last_wav_available":@NO,@"key_request_mode":@{@"selected_mode":@0,@"configured_mode":@0,@"last_selector_returned_mode":@(-1),@"runtime_selection_supported":@YES,@"restart_required":@NO,@"detail":SAPL(@"settings.pixie.keymode.detail.preference_only",@"Only restoring a confirmed mode 1 to mode 0 is allowed. A saved preference alone is not confirmation.")}};

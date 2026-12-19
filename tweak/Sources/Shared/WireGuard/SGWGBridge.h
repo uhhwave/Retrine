@@ -10,6 +10,7 @@ enum SGWGEngineEvent {
     SGWGEngineAvailable = 1,
     SGWGEngineUnavailable = 2,
     SGWGEngineDestinationFailed = 3,
+    SGWGEnginePaused = 4,
 };
 
 #ifdef __cplusplus
@@ -17,7 +18,7 @@ extern "C" {
 #endif
 
 enum SGWGStartResult {
-    SGWGStarted, SGWGStartNetworkUnavailable, SGWGStartRefused
+    SGWGStarted, SGWGStartNetworkUnavailable, SGWGStartRefused, SGWGStartResourceUnavailable
 };
 char *SGWGInspect(char *text);
 // Consumes a duplicate of the reserved, bound socket on every outcome.
@@ -26,6 +27,7 @@ void SGWGStop(void);
 char *SGWGStatus(void);
 void SGWGSetStateCallback(uintptr_t callback, uintptr_t admitted);
 int SGWGRebind(void);
+int SGWGSetPaused(int paused);
 char *SGWGLookup(char *host);
 char *SGWGResolve(char *host);
 char *SGWGRedact(char *text);
@@ -33,7 +35,7 @@ void SGWGFree(char *p);
 
 // The versioned table is the sole exported symbol of the engine dylib.
 // Derive its types from the declarations shared with cgo.
-enum { SGWGEngineABIVersion = 2 };
+enum { SGWGEngineABIVersion = 3 };
 struct SGWGAPI {
     uint32_t version;
     uint32_t size;
@@ -46,8 +48,9 @@ struct SGWGAPI {
     __typeof__(&SGWGStop) stop;
     __typeof__(&SGWGRedact) redact;
     __typeof__(&SGWGFree) freeString;
+    __typeof__(&SGWGSetPaused) setPaused;
 };
-extern const struct SGWGAPI SGWGEngineV2;
+extern const struct SGWGAPI SGWGEngineV3;
 
 #ifdef __cplusplus
 }

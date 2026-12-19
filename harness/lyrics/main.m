@@ -672,9 +672,11 @@ static void checkFailureUI(SGRKaraokeView *view) {
     // -light 1: the system in light mode, as a phone set to it would put the player's panes.
     self.window.overrideUserInterfaceStyle = [args boolForKey:@"light"] ? UIUserInterfaceStyleLight : UIUserInterfaceStyleDark;
     if ([args boolForKey:@"translationCheck"]) {
-        [NSTimer scheduledTimerWithTimeInterval:0 repeats:NO block:^(NSTimer *timer) {
+        HarnessWhen(@"lyrics window connected to its scene", ^BOOL {
+            return self.window.windowScene != nil;
+        }, ^{
             SGHarnessRunTranslationCheck(self.window);
-        }];
+        });
         return YES;
     }
     UIViewController *root = [UIViewController new];

@@ -1,4 +1,5 @@
 #import "AlbumQueue.h"
+#import "Core/SGLocalize.h"
 
 static BOOL validURI(NSString *uri, NSString *prefix) {
     if (![uri isKindOfClass:NSString.class] || ![uri hasPrefix:prefix] || uri.length != prefix.length + 22) return NO;
@@ -10,7 +11,7 @@ static BOOL validURI(NSString *uri, NSString *prefix) {
 }
 
 NSArray<NSString *> *SGAlbumQueueTrackURIs(id context, NSString *uri, NSString **error) {
-    if (error) *error = @"Spotify did not return a complete album.";
+    if (error) *error = SGL(@"album.queue.incomplete", @"Spotify did not return a complete album.");
     if (!validURI(uri, @"spotify:album:") || ![context isKindOfClass:NSDictionary.class] || ![context[@"uri"] isEqual:uri]) return nil;
     id pages = context[@"pages"];
     if (![pages isKindOfClass:NSArray.class] || ![pages count]) return nil;

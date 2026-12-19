@@ -24,7 +24,10 @@ static void readerCornerGestures(SGRKaraokeView *view) {
     __block CGPoint point;
     BOOL overlaps = extrasWait(^BOOL {
         for (UIView *row in [[view valueForKey:@"shown"] allValues]) {
-            CGRect hit = CGRectIntersection(corner, [row convertRect:row.bounds toView:nil]);
+            CALayer *presented = row.layer.presentationLayer;
+            CALayer *window = view.window.layer.presentationLayer;
+            if (!presented || !window) continue;
+            CGRect hit = CGRectIntersection(corner, [presented convertRect:presented.bounds toLayer:window]);
             if (CGRectIsEmpty(hit)) continue;
             line = row;
             point = CGPointMake(CGRectGetMidX(hit), CGRectGetMidY(hit));
@@ -48,6 +51,7 @@ static void readerCornerGestures(SGRKaraokeView *view) {
     view.extrasHidden = NO;
 }
 
+#import "translation-activity.h"
 static UIApplicationState readerInactive(id app, SEL cmd) { return UIApplicationStateInactive; }
 
 static void readerInterruptedError(SGRKaraokeView *view) {
@@ -57,16 +61,16 @@ static void readerInterruptedError(SGRKaraokeView *view) {
     check(started, @"manual translation starts before interruption");
     if (!started) return;
     UIApplication *app = UIApplication.sharedApplication;
-    Method state = class_getInstanceMethod(app.class, @selector(applicationState));
+    Method state = class_getInstanceMethod(app.class, @selector(LyricsApplicationState));
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-    [center postNotificationName:UIApplicationWillResignActiveNotification object:app];
+    [center postNotificationName:LyricsWillResignActive object:app];
     IMP realState = method_setImplementation(state, (IMP)readerInactive);
     sg_alert = nil;
     view.superview.alpha = 0;
     sg_held(nil, @"interrupted request");
     BOOL waited = !sg_alert;
     method_setImplementation(state, realState);
-    [center postNotificationName:UIApplicationDidBecomeActiveNotification object:app];
+    [center postNotificationName:LyricsDidBecomeActive object:app];
     BOOL stillCovered = !sg_alert;
     view.superview.alpha = 1;
     check(waited && stillCovered && [sg_alert.message containsString:@"interrupted request"],
@@ -149,6 +153,12 @@ static void readerChecks(UIWindow *window) {
         BOOL hold = [view lineUnder:touch] == moving;
         SGHarnessTap *tapAt = [SGHarnessTap new];
         tapAt.point = [scroll convertPoint:touch toView:nil];
+        NSInteger before = SGKaraokePositionMs();
+        SGHarnessPlayingTrack = @"reader-next";
+        [view tapped:tapAt];
+        check(SGKaraokePositionMs() == before && ![moving accessibilityActivate],
+              @"neither tap nor VoiceOver seeks the new track before its first display tick");
+        SGHarnessPlayingTrack = @"reader-a";
         [view tapped:tapAt];
         check(hold && SGKaraokePositionMs() == lines[2].start,
               @"hold and tap target the displayed verse, not its neighbour's destination");
@@ -168,7 +178,11 @@ static void readerChecks(UIWindow *window) {
             CGRect current = [candidate convertRect:candidate.bounds toView:view];
             if (CGRectGetMinY(previous) < 0 && CGRectGetMinY(current) >= 0 &&
                 CGRectGetMaxY(current) <= view.bounds.size.height) {
-                index = i; y = CGRectGetMinY(current); return YES;
+                // Put the viewport edge in the gap so the fully visible row is the first visible row.
+                scroll.contentOffset = CGPointMake(0, CGRectGetMaxY(prior.frame));
+                index = i;
+                y = CGRectGetMinY([candidate convertRect:candidate.bounds toView:view]);
+                return y >= 0 && y + CGRectGetHeight(current) <= view.bounds.size.height;
             }
         }
         return NO;

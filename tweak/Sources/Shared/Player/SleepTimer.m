@@ -26,8 +26,9 @@ static const NSInteger kFadeDefault = 2;
 static const NSTimeInterval kRestoreAfter = 1;
 
 static SGSleepTimerMode sg_mode;
+static NSUInteger sg_revision;
 static NSDate *sg_end, *sg_wallStart, *sg_wallDue, *sg_trackGrid, *sg_trackDue;
-// The track and the context playing when it was set, by URI.
+// First known identity since arming.
 static NSString *sg_track, *sg_context;
 static NSTimer *sg_timer;
 // Whether this timer's fade has started, so the log says so once.
@@ -50,6 +51,10 @@ NSTimeInterval SGSleepTimerFade(void) {
 
 SGSleepTimerMode SGSleepTimerCurrentMode(void) {
     return sg_mode;
+}
+
+NSUInteger SGSleepTimerRevision(void) {
+    return sg_revision;
 }
 
 NSDate *SGSleepTimerEnd(void) {
@@ -106,6 +111,7 @@ NSTimeInterval SGSleepTimerTrackLeft(SPTPlayerState *state) {
 }
 
 static void stopChecking(void) {
+    sg_revision++;
     [sg_timer invalidate];
     sg_timer = nil;
     sg_mode = SGSleepTimerOff;
@@ -119,18 +125,23 @@ static void stopChecking(void) {
 }
 
 // Seconds until the pause, or -1 when it is not in sight yet (a track whose length is not known, or the
-// album still has tracks to go); 0 to pause now.
+// album still has tracks to go); 0 to pause now. NAN parks until a report can identify playback.
 static NSTimeInterval secondsLeft(SPTPlayerState *state) {
     NSString *track = SGURIString(state.track.URI);
     switch (sg_mode) {
         case SGSleepTimerAtTime:
             return MAX(0, sg_end.timeIntervalSinceNow);
         case SGSleepTimerEndOfTrack:
+            if (!track.length) return NAN;
+            if (!sg_track) sg_track = track;
             // On the next track already, should the length not have been known.
             return [track isEqualToString:sg_track] ? SGSleepTimerTrackLeft(state) : 0;
         case SGSleepTimerEndOfAlbum: {
             NSString *context = SGURIString(state.contextURI);
-            if (!(context == sg_context || [context isEqualToString:sg_context]) || isAutoplay(state.track)) return 0;
+            if (isAutoplay(state.track)) return 0;
+            if (context.length && !sg_context) sg_context = context;
+            if (!track.length || (sg_context && !context.length)) return NAN;
+            if (sg_context && ![context isEqualToString:sg_context]) return 0;
             return SGSleepTimerOnLastOfContext(state) ? SGSleepTimerTrackLeft(state) : -1;
         }
         default:
@@ -139,7 +150,12 @@ static NSTimeInterval secondsLeft(SPTPlayerState *state) {
 }
 
 static void check(void);
-static void sample(SPTPlayerState *state);
+static void sample(SPTPlayerState *state, NSTimeInterval left);
+
+NSTimeInterval SGSleepTimerPutOff(NSTimeInterval left, NSTimeInterval boundary, double speed) {
+    if (left < 0) return 5;
+    return MAX(0, left - boundary) / speed;
+}
 
 static void arm(NSTimeInterval seconds, BOOL repeats) {
     [sg_timer invalidate];
@@ -161,13 +177,14 @@ NSDate *SGSleepTimerNextSample(NSDate *__strong *grid, NSTimeInterval beforeBoun
 
 static void scheduleTrack(SPTPlayerState *state) {
     if (sg_mode != SGSleepTimerEndOfTrack && sg_mode != SGSleepTimerEndOfAlbum) return;
-    if ((state && (!state.isPlaying || state.isPaused)) || (sg_trackDue && sg_trackDue.timeIntervalSinceNow <= 0)) {
+    NSTimeInterval left = secondsLeft(state);
+    if (isnan(left) || !state.isPlaying || state.isPaused || (sg_trackDue && sg_trackDue.timeIntervalSinceNow <= 0)) {
         [sg_timer invalidate];
         sg_timer = nil;
-        sample(state);
+        if (!isnan(left)) sample(state, left);
         return;
     }
-    NSTimeInterval left = secondsLeft(state), fade = SGSleepTimerFade();
+    NSTimeInterval fade = SGSleepTimerFade();
     // A skip/queue change/seek can also require returning the previous fade to unity.
     BOOL moreTracks = left < 0 && sg_mode == SGSleepTimerEndOfAlbum && state && !SGSleepTimerOnLastOfContext(state);
     if (!sg_fading && moreTracks) {
@@ -178,7 +195,7 @@ static void scheduleTrack(SPTPlayerState *state) {
     }
     double rate = state.playbackSpeed;
     double wait = !sg_fading && state.isPlaying && !state.isPaused && isfinite(rate) && rate > 0
-        ? MAX(0, left - MAX(fade, kBeforeEnd)) / rate : 0;
+        ? SGSleepTimerPutOff(left, MAX(fade, kBeforeEnd), rate) : 0;
     // A relative timer may have slept while the reported clock kept advancing.
     sg_trackDue = SGSleepTimerNextSample(&sg_trackGrid, wait);
     arm(MAX(0, sg_trackDue.timeIntervalSinceNow), NO);
@@ -219,13 +236,14 @@ static void reconcileWall(void) {
 @end
 
 static void check(void) {
-    sample([(id<SPTPlayer>)SGKaraokePlayer() state]);
+    SPTPlayerState *state = [(id<SPTPlayer>)SGKaraokePlayer() state];
+    NSTimeInterval left = secondsLeft(state);
+    if (!isnan(left)) sample(state, left);
 }
 
-static void sample(SPTPlayerState *state) {
+static void sample(SPTPlayerState *state, NSTimeInterval left) {
     sg_trackDue = nil;
     if (sg_mode == SGSleepTimerOff) return;
-    NSTimeInterval left = secondsLeft(state);
     BOOL up = left >= 0 && (sg_mode == SGSleepTimerAtTime ? left <= 0 : left < kBeforeEnd);
     if (!up) {
         NSTimeInterval fade = SGSleepTimerFade();
@@ -249,7 +267,7 @@ static void sample(SPTPlayerState *state) {
             NSTimeInterval wait = left > fade ? left - fade : MIN(MAX(0, left), nextSample);
             sg_wallDue = [sg_end dateByAddingTimeInterval:wait - left];
             arm(wait, NO);
-        } else if (!state || (state.isPlaying && !state.isPaused)) scheduleTrack(state);
+        } else if (state.isPlaying && !state.isPaused) scheduleTrack(state);
         return;
     }
     SGSleepTimerMode mode = sg_mode;
@@ -258,7 +276,10 @@ static void sample(SPTPlayerState *state) {
     SGLog(@"sleep timer: up (mode %ld), %@%@", (long)mode, state.isPaused ? @"already paused" : @"paused",
           SGSleepTimerFade() > 0 ? @"" : @", no fade (Off)");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kRestoreAfter * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (sg_mode == SGSleepTimerOff) SGPlayerSetGain(1);
+        if (sg_mode == SGSleepTimerOff) {
+            SGPlayerSetGain(1);
+            SGSpotifySleepGainReleased();
+        }
     });
 }
 
@@ -293,8 +314,6 @@ void SGSetSleepTimer(SGSleepTimerMode mode, NSTimeInterval seconds) {
         sg_wallStart = [NSDate dateWithTimeIntervalSinceNow:0];
         sg_end = [sg_wallStart dateByAddingTimeInterval:seconds];
     }
-    sg_track = SGURIString(state.track.URI);
-    sg_context = SGURIString(state.contextURI);
     if (mode == SGSleepTimerEndOfAlbum) logQueue(state);
     SGLog(@"sleep timer: set (mode %ld, %.0f s), fade %.0f s", (long)mode, seconds, SGSleepTimerFade());
     sg_trackGrid = [NSDate dateWithTimeIntervalSinceNow:0];
@@ -320,7 +339,9 @@ void SGSetSleepTimer(SGSleepTimerMode mode, NSTimeInterval seconds) {
             }
         });
     }
-    check();
+    NSTimeInterval left = secondsLeft(state);
+    if (isnan(left)) SGPlayerSetGain(1);
+    else sample(state, left);
 }
 
 void SGSleepTimerAdd(NSTimeInterval seconds) {

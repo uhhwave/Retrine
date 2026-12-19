@@ -130,11 +130,18 @@ BSD denial may prevent Spotify playback. Do not add a transparent relay merely
 to make a playback test pass; record the limitation until a separately reviewed
 design addresses caller-fd ownership and asynchronous semantics.
 
-## Exact admission
+## Build-time admission
 
-Retrine supports Spotify 9.1.90, 9.2.0 (release base), 9.2.2 and 9.2.6; 9.2.4 is listed as likely working. Its install warning does not block launch.
-WireGuard uses a separate exact-build check. Only
-`tweak/Sources/Shared/WireGuard/SGWGTargets.inc` admits WireGuard targets:
+Retrine's install warning lists Spotify versions but does not block launch. WireGuard has its own check, with
+no version list: `scripts/spotify-transport-scan.py --wireguard-compatible` requires the three hooked delegate
+classes with both selectors, the five native imports, and Mach-O UUIDs in both images. `scripts/pipeline.sh`
+then records the IPA's version, build, main UUID and SpotifyShared UUID under the `RetrineWireGuardTarget`
+Info.plist key. At launch `SGWGCheckAdmission` admits only when the running version, build and both loaded
+image UUIDs equal that record, so a missing record or a replaced binary keeps the covered traffic blocked.
+`make quick` refuses a cached app whose record no longer names its images. A version that passes these
+checks but was never run on a device may still send some traffic outside the tunnel.
+
+Static evidence for builds checked before this, from the old hand-kept table:
 
 | Version / build | Evidence |
 | --- | --- |
@@ -143,7 +150,6 @@ WireGuard uses a separate exact-build check. Only
 | 9.2.0 / 920002054 | Local static IPA/ABI scan: main `b49e75781d8635d38bb57daf68fed8a8`, shared `30bac55f8361373aad607f0535395641`. |
 | 9.2.2 / 920202587 | Local static scan: main `bedf0071845d39bbb2d096f9a8095e66`, shared `527ccb30a88f3dadb1b985336d3bcad6`; both delegate callbacks on all three owners and all five required imports present. No device routing test. |
 | 9.2.4 / 920402656 | Local static IPA/ABI scan (main `d7a6a3ae1b3a3f7c9f9029d39340d28e`, shared `73a42afbd57239bb89918e47a9911fcd`; all six delegate callbacks `v40@0:8@16@24@32` and all five main-image imports) plus iPhone 13 Pro Redesigned UI foreground run (no-Pixie, Proton US). |
-| 9.2.6 / 920602785 | UUIDs read from the clean IPA: main `e6a02ac3684837989354259cb0f381e9`, shared `fd45c813211d3e86a880c9df77ce0d28`. Delegate/import admission not re-checked; no device routing test. |
 
 The 9.2.0 qualification repeats the 9.1.90 source inventory and binary scan.
 `SGWGTransport.m` is the only Spotify-class consumer: its three delegates each
@@ -190,11 +196,12 @@ blocking playback. Foreground playback advanced on “False Alarm” (20.6 → 2
 after Next on “Reminder” (0 → 9.1 s), after seek to 65 s (65.0 → 73.1 s), and
 after a second Next on “Rockin’” (0 → 9.1 s), with Spotify lyrics returning
 HTTP 200. Lock-screen/background playback, Native UI relaunch, device
-file/clipboard import, and broken-profile recovery remain untested on 9.2.4;
-Pixie is not admitted on 9.2.4.
+file/clipboard import, and broken-profile recovery remain untested on 9.2.4.
+Pixie separately supports 9.2.0, 9.2.2 and 9.2.4 as compatibility builds alongside
+primary 9.2.6, and tries automatic discovery for unknown executables.
 
 Both runtime and preflight validate version, **CFBundleVersion and both UUIDs**.
-Unlisted/future versions are rejected. Preflight also requires original bundle
+Unlisted versions can pass automatic transport preflight. It requires the original bundle
 ID, decrypted thin arm64 Mach-O, delegate selectors and native imports.
 ZIP and extracted-app reads are bounded to 1 MiB for Info.plist and 512 MiB per
 executable. Enabled `make quick` validates the actual cached app before building

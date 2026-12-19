@@ -11,6 +11,7 @@
 #include <stdatomic.h>
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Theme/SGRTheme.h"
 #import "Player.h"
 #import "PlayerConnectVolume.h"
 #import "Shared/Haptics/Haptics.h"
@@ -397,7 +398,7 @@ static UIImageView *glyph(NSString *symbol) {
 
 // Both sliders' tracks, of which one shows: the bar's at rest. A finger's drag draws the held rail over them.
 - (void)paint {
-    if (!volumeAppIsActive()) {
+    if (self.hidden || self.alpha <= 0.01 || !self.window || !volumeAppIsActive()) {
         _needsPaint = YES;
         return;
     }
@@ -406,7 +407,7 @@ static UIImageView *glyph(NSString *symbol) {
     // In the backdrop's hue (SGRInkPlainColor), as the Music app's bar and speakers are over a colored cover.
     UIColor *fillColor = SGRPlayerBarFillOver(self, NO, YES), *trackColor = SGRPlayerBarTrackOver(self);
     // The speaker glyphs stand where the bar's fill does (measured: 0.46 added), so they follow the backdrop the same way.
-    UIColor *ink = SGRInkPlainColor(self, kGlyphInkAlpha, kGlyphInkAdd);
+    UIColor *ink = SGRThemeForPage(@"player").primary ?: SGRInkPlainColor(self, kGlyphInkAlpha, kGlyphInkAdd);
     if (![_quiet.tintColor isEqual:ink]) _quiet.tintColor = ink;
     if (![_loud.tintColor isEqual:ink]) _loud.tintColor = ink;
     // A reading that leaves the colors as they were draws no image (a drifting field reports several a second).
@@ -470,6 +471,7 @@ static UIImageView *glyph(NSString *symbol) {
     }
     if (!_inkObserved) {
         _inkObserved = YES;
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(volumeThemeChanged:) name:SGPageThemeDidChange object:nil];
         // Painted again at each new reading of the backdrop, in whichever state the bar is.
         __weak SGRVolumeRow *weak = self;
         SGRBackdropInkObserve(self, ^{
@@ -478,6 +480,8 @@ static UIImageView *glyph(NSString *symbol) {
     }
     [self paint];
 }
+
+- (void)volumeThemeChanged:(NSNotification *)note { [self paint]; }
 
 - (void)layoutSubviews {
     [super layoutSubviews];

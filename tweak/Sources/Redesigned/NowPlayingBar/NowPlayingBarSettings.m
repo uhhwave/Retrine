@@ -4,6 +4,7 @@
 #import "Core/SGFlagForce.h"
 #import "Settings/SGModPage.h"
 #import "Redesigned/Navbar/Navbar.h"
+#import "Redesigned/Navbar/BarTint.h"
 #import "NowPlayingBar.h"
 
 BOOL SGRBarAddHidden(void) {
@@ -24,6 +25,22 @@ __attribute__((constructor)) static void registerAddForcer(void) {
 }
 
 NSArray<SGModRow *> *SGRNowPlayingBarRows(void) {
+    NSArray *modes = @[SGL(@"menu.default", @"Default"), SGL(@"settings.player.follows_cover.title", @"Follow the cover"),
+                       SGL(@"menu.custom", @"Custom")];
+    SGModRow *tint = SGChoiceRow(SGRBarTintTitle(), nil, SGRKeyMiniTintMode, modes, SGRMiniTintDefault);
+    tint.chosen = ^(NSInteger mode) {
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRKeyMiniTintMode object:nil];
+    };
+    SGModRow *color = SGStatActionRow(modes[SGRMiniTintCustom], nil, ^NSString *{
+        return [NSString stringWithFormat:@"#%06lX", (long)SGRMiniTintRGB()];
+    }, ^{
+        SGPickColor(SGRBarTintTitle(), SGRMiniTintRGB(), ^(NSInteger rgb) {
+            SGSetInt(SGRKeyMiniTint, rgb);
+            [NSNotificationCenter.defaultCenter postNotificationName:SGRKeyMiniTintMode object:nil];
+        });
+    });
+    color.swatch = ^UIColor *{ return SGColorRGB(SGRMiniTintRGB()); };
+    color.visible = ^BOOL { return SGInt(SGRKeyMiniTintMode, SGRMiniTintDefault) == SGRMiniTintCustom; };
     // The tab bar reads the switch as each scroll goes; a bar minimized when it goes off grows back at once.
     SGModRow *minimize = SGSwitchRow(SGL(@"settings.nowplayingbar.minimize.title", @"Minimize while scrolling"), SGL(@"settings.nowplayingbar.minimize.subtitle", @"Between two tabs as a page scrolls down"), SGRKeyNavbarMinimize);
     minimize.changed = ^(BOOL on) {
@@ -56,7 +73,7 @@ NSArray<SGModRow *> *SGRNowPlayingBarRows(void) {
     device.defaultOn = YES;
     NSMutableArray *rows = [NSMutableArray arrayWithObject:minimize];
     if (SGBelowiOS26()) {
-        SGModRow *expand = SGOptionRow(SGL(@"settings.nowplayingbar.expand.title", @"Expand on scroll up"),
+        SGModRow *expand = SGSwitchRow(SGL(@"settings.nowplayingbar.expand.title", @"Expand on scroll up"),
             SGL(@"settings.nowplayingbar.expand.subtitle", @"Off: only at the top of the page or on a tap on a tab"), SGRKeyNavbarExpandOnScrollUp);
         expand.waitsOn = SGRKeyNavbarMinimize;
         [rows addObject:expand];
@@ -67,6 +84,7 @@ NSArray<SGModRow *> *SGRNowPlayingBarRows(void) {
         artists,
         next,
         shape,
+        tint, color,
         device, like,
     ]];
     return rows;

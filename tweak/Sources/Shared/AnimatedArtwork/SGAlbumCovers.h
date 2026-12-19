@@ -22,6 +22,7 @@ typedef NS_ENUM(NSUInteger, SGLocalCoverResult) {
 SGMotionTicket *SGAlbumCoverPeek(NSString *albumURI, NSURL *resolvedTrackAddress, void (^done)(SGLocalCoverResult, NSURL *));
 BOOL SGAlbumCoverHasStills(void);
 NSURL *SGAlbumCoverStillURL(NSString *albumURI);
+NSURL *SGAlbumCoverPassiveStillURL(NSString *albumURI);
 NSString *SGAlbumCoverDigest(UIImage *image);
 @protocol SGAlbumCoverPresentation <NSObject>
 @end
@@ -38,6 +39,7 @@ NSArray<NSString *> *SGAlbumCoverMetadataKeys(NSDictionary *metadata);
 void SGListCoverPublish(NSDictionary<NSString *, NSURL *> *byKey);
 #define SGAlbumCoverSource @"choice"
 NSDictionary *SGAlbumCoverChoice(NSString *albumURI, NSError **error);
+NSArray<NSString *> *SGAlbumCoverURIs(NSError **error);
 // nil ticket: Automatic (no callback). Otherwise done receives a leased playable URL
 // or nil (selected but unavailable); retain that URL, not just its path, while reading.
 SGMotionTicket *SGAlbumCoverResolve(NSString *albumURI, CGFloat pixels, void (^done)(NSURL *file));
