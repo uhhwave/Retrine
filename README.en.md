@@ -182,7 +182,7 @@ Releases do not include a `.deb` either: injected by hand, the tweak alone misse
 | Input | Default | Description |
 |---|---|---|
 | Decrypted Spotify IPA URL | (required) | Direct download link to your decrypted IPA (Dropbox and Google Drive share links are supported). Masked automatically in logs. |
-| Where to put the result | `artifacts` | `artifacts`, `filebin`, or `both`. With `filebin`, the run summary provides a filebin.net link deleted after a few days of inactivity. |
+| Where to put the result | `artifacts` | `artifacts`, `filebin`, `both`, `release`, or `all`. `release` attaches the IPA to a GitHub Release on this fork (creating `v<version.txt>` if missing); `all` uploads to artifact, filebin and the Release. |
 | Remove every app extension (PlugIns/) | Off | Removes every app extension from the IPA. See [Signing and bundle ID](#signing-and-bundle-id). |
 | Include app-local WireGuard / proxy | On | See [WireGuard and proxy](#wireguard-and-proxy) for routing requirements and limits. |
 | Include Pixie native downloads | On | For a Spotify build without a checked-in profile, patch sites are discovered automatically in the IPA; if any site cannot be proven, the build fails. |

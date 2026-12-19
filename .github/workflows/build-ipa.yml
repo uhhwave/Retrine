@@ -11,7 +11,12 @@ on:
         description: "Where to put the result"
         default: artifacts
         type: choice
-        options: [artifacts, filebin, both]
+        options: [artifacts, filebin, both, release, all]
+      release_tag:
+        description: "GitHub Release tag for release/all (empty = v<version.txt>, created on this fork if missing)"
+        required: false
+        type: string
+        default: ""
       remove_plugins:
         description: "Remove every app extension (PlugIns/) from the IPA"
         type: boolean
@@ -58,7 +63,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
-      contents: read
+      contents: write
     outputs:
       route: ${{ steps.kit.outputs.route }}
     steps:
@@ -137,6 +142,8 @@ jobs:
         with:
           upload_method: ${{ inputs.upload_method }}
           remove_plugins: ${{ inputs.remove_plugins }}
+          github_token: ${{ github.token }}
+          release_tag: ${{ inputs.release_tag }}
 
   # GitHub has no fallback for a runner label that is not acquired: the job waits in the queue (runs 13 to 16 sat
   # there 15 min and were cancelled without a runner). This job watches the build; if it is still queued
@@ -175,6 +182,7 @@ jobs:
           CURRENT_RUNNER: ${{ inputs.runner || 'macos-latest' }}
           IN_IPA_URL: ${{ inputs.ipa_url }}
           IN_UPLOAD_METHOD: ${{ inputs.upload_method }}
+          IN_RELEASE_TAG: ${{ inputs.release_tag }}
           IN_REMOVE_PLUGINS: ${{ inputs.remove_plugins }}
           IN_ENABLE_WIREGUARD: ${{ inputs.enable_wireguard }}
           IN_ENABLE_PIXIE: ${{ inputs.enable_pixie }}
@@ -230,6 +238,7 @@ jobs:
           inputs = {
               "ipa_url": os.environ["IN_IPA_URL"],
               "upload_method": os.environ["IN_UPLOAD_METHOD"] or "artifacts",
+              "release_tag": os.environ["IN_RELEASE_TAG"],
               "remove_plugins": os.environ["IN_REMOVE_PLUGINS"] or "false",
               "enable_wireguard": os.environ["IN_ENABLE_WIREGUARD"] or "true",
               "enable_pixie": os.environ["IN_ENABLE_PIXIE"] or "true",
@@ -260,7 +269,7 @@ jobs:
     runs-on: ${{ inputs.runner || 'macos-latest' }}
     timeout-minutes: 40
     permissions:
-      contents: read
+      contents: write
     steps:
       - uses: levibostian/action-hide-sensitive-inputs@39cfbde19b3251728d2357dd0648172d1202c1ee # v1
 
@@ -362,3 +371,5 @@ jobs:
         with:
           upload_method: ${{ inputs.upload_method }}
           remove_plugins: ${{ inputs.remove_plugins }}
+          github_token: ${{ github.token }}
+          release_tag: ${{ inputs.release_tag }}

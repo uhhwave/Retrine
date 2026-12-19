@@ -182,7 +182,7 @@ Retrine은 버전마다 바뀌는 Spotify 내부 클래스를 후킹하므로, �
 | 입력값 | 기본값 | 설명 |
 |---|---|---|
 | Decrypted Spotify IPA URL | (필수) | 복호화된 IPA의 직접 다운로드 링크(Dropbox 및 Google Drive 공유 링크 지원). 링크는 로그에서 자동으로 가려집니다. |
-| Where to put the result | `artifacts` | `artifacts`, `filebin`, `both` 중 선택. `filebin`을 고르면 실행 요약에 filebin.net 링크가 표시되며, 며칠 동안 사용하지 않으면 삭제됩니다. |
+| Where to put the result | `artifacts` | `artifacts`, `filebin`, `both`, `release`, `all` 중 선택. `release`는 이 포크의 GitHub 릴리스에 IPA를 첨부합니다(없으면 `v<version.txt>` 릴리스를 만듦). `all`은 아티팩트·filebin·릴리스 모두에 올립니다. |
 | Remove every app extension (PlugIns/) | 꺼짐 | IPA에서 앱 확장을 모두 제거합니다. [서명과 번들 ID](#서명과-번들-id)를 참고하세요. |
 | Include app-local WireGuard / proxy | 켜짐 | 라우팅 요구 사항과 한계는 [WireGuard와 프록시](#wireguard와-프록시)를 참고하세요. |
 | Include Pixie native downloads | 켜짐 | 프로필이 없는 Spotify 빌드는 IPA에서 패치 위치를 자동으로 찾으며, 찾지 못하면 빌드가 실패합니다. |

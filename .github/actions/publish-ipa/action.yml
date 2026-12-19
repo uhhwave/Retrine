@@ -1,12 +1,20 @@
 name: Publish the built IPA
-description: Check an extension-free build when asked for one, then upload out/*.ipa as an artifact and/or to filebin.net.
+description: Check an extension-free build when asked for one, then upload out/*.ipa as an artifact, to filebin.net and/or to a GitHub Release.
 inputs:
   upload_method:
-    description: artifacts, filebin or both
+    description: artifacts, filebin, both, release or all
     required: true
   remove_plugins:
     description: "'true' when the build had to remove every app extension"
     required: true
+  github_token:
+    description: Token with contents:write used for release uploads
+    required: false
+    default: ""
+  release_tag:
+    description: Release to attach the IPA to (empty = v<version.txt>, created if missing)
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -29,7 +37,7 @@ runs:
     # make request: ENOTFOUND" after a good build), so a failed upload is tried once more instead of losing the IPA.
     - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
       id: upload
-      if: inputs.upload_method != 'filebin'
+      if: inputs.upload_method != 'filebin' && inputs.upload_method != 'release'
       continue-on-error: true
       with:
         name: retrine.ipa
@@ -50,7 +58,7 @@ runs:
         overwrite: true
 
     - name: Upload to filebin.net
-      if: inputs.upload_method != 'artifacts'
+      if: inputs.upload_method != 'artifacts' && inputs.upload_method != 'release'
       shell: bash
       env:
         BIN: retrine-${{ github.run_id }}
@@ -61,3 +69,28 @@ runs:
           echo "- https://filebin.net/$BIN/$(basename "$f")" >> "$GITHUB_STEP_SUMMARY"
         done
         echo "- _filebin deletes bins after a few days of inactivity, download promptly._" >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload to GitHub Release
+      if: inputs.upload_method == 'release' || inputs.upload_method == 'all'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github_token }}
+        GH_REPO: ${{ github.repository }}
+        RELEASE_TAG: ${{ inputs.release_tag }}
+      run: |
+        set -euo pipefail
+        tag="${RELEASE_TAG:-v$(cat version.txt)}"
+        shopt -s nullglob
+        files=(out/*.ipa)
+        if [ "${#files[@]}" -eq 0 ]; then
+          echo "::error::no IPA found in out/ for the release upload" >&2
+          exit 1
+        fi
+        if gh release view "$tag" >/dev/null 2>&1; then
+          gh release upload "$tag" "${files[@]}" --clobber
+        else
+          gh release create "$tag" "${files[@]}" --title "$tag" --generate-notes --target "$GITHUB_SHA"
+        fi
+        url="$(gh release view "$tag" --json url --jq .url)"
+        echo "### GitHub Release" >> "$GITHUB_STEP_SUMMARY"
+        echo "- $url" >> "$GITHUB_STEP_SUMMARY"
