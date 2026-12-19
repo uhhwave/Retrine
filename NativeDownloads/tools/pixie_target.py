@@ -62,6 +62,9 @@ class Profile(Target):
     export_points: tuple
     export_windows: tuple
     export_cave_capacity: int
+    # Newer builds keep each quota counter behind its own pointer in the
+    # manager. (field name, manager pointer offset, value size in bytes).
+    quota_field_pointers: tuple = None
     # Target provenance owns the evidence required to admit these layouts.
     @property
     def unverified_fields(self):
@@ -134,6 +137,8 @@ def target_from_json(data):
         jailbreak=admission["jailbreak"], export_points=points,
         export_windows=tuple((name, int(w["address"], 16), bytes.fromhex(w["bytes"])) for name, w in export["windows"].items()),
         export_cave_capacity=export["cave_stride"],
+        quota_field_pointers=tuple((name, int(value[0], 16), int(value[1]))
+                                   for name, value in native.get("quota_field_pointers", {}).items()) or None,
         **{**runtime, "objc_abi": tuple(tuple(row) for row in runtime["objc_abi"])})
 
 
@@ -142,7 +147,8 @@ V9200 = load_target(ROOT / "targets/spotify-9.2.0.json")
 V9202 = load_target(ROOT / "targets/spotify-9.2.2.json")
 V9204 = load_target(ROOT / "targets/spotify-9.2.4.json")
 V9206 = load_target(ROOT / "targets/spotify-9.2.6.json")
-TARGETS = (V9190, V9200, V9202, V9204, V9206)
+V9210 = load_target(ROOT / "targets/spotify-9.2.10.json")
+TARGETS = (V9190, V9200, V9202, V9204, V9206, V9210)
 # Only admitted layouts are available to header generation and binary validation.
 PROFILES = tuple(target for target in TARGETS if target.enabled)
 

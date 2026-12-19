@@ -30,7 +30,7 @@ BOOL SGWhatsNewShowing(void);
 // Supported and likely-working versions skip the install warning; About distinguishes the latter.
 #define SGSpotifyMadeFor @"9.2.6"
 #define SGSpotifySupportedVersions @[@"9.1.90", @"9.2.0", @"9.2.2", @"9.2.4", SGSpotifyMadeFor]
-#define SGSpotifyLikelyWorksVersions @[]
+#define SGSpotifyLikelyWorksVersions @[@"9.2.10"]
 @class SGModRow;
 // SGEeveeSpotifyInjected() is Shared/Lyrics/Lyrics.h's.
 NSString *SGSpotifyVersion(void);

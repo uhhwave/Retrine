@@ -204,6 +204,20 @@ static NSString *urlText(id value) {
     if([value respondsToSelector:@selector(absoluteString)])return [value absoluteString];
     return [value isKindOfClass:NSString.class]?value:nil;
 }
+#if SAP_PROFILE_QUOTA_INDIRECT
+// Some newer builds keep each quota counter behind its own pointer in the
+// manager instead of one contiguous block. The target records the pointer
+// slots and the width of the value each one addresses.
+static BOOL sapReadIndirectQuota(uintptr_t manager,uintptr_t pointerOffset,unsigned sourceSize,uint64_t *out) {
+    uintptr_t field=0;uint64_t value=0;uint32_t word=0;
+    if(!readMemory(manager+pointerOffset,&field,8)||!field)return NO;
+    if(sourceSize==4){if(!readMemory(field,&word,4))return NO;value=word;}
+    else if(sourceSize==8){if(!readMemory(field,&value,8))return NO;}
+    else return NO;
+    *out=value;return YES;
+}
+#endif
+
 static BOOL nativeState(id wrapper,void **manager,uintptr_t *image,NSMutableDictionary *out) {
     if(!SAPRuntimeProfileAdmitted()||!SAPProfileReservationCountersVerified)return NO;
     uintptr_t pointer=0,table=0;
@@ -239,12 +253,31 @@ static BOOL nativeState(id wrapper,void **manager,uintptr_t *image,NSMutableDict
     // Widened to also cover +0x2b0/+0x2b4: the live reservation counters the slot-reserving
     // function (analysis/queue_track_limit.txt @0x10533b28c) compares against these same
     // limits before it returns TOO_MANY_TRACKS(19). Cross-checked against analysis/queue_restriction_refs.txt.
+    int32_t currentTracks=0,currentEpisodes=0,tracks=0,episodes=0;
+    int64_t duration=0,episodeDuration=0,abpDuration=0;
+#if SAP_PROFILE_QUOTA_INDIRECT
+    uint64_t quotaValue=0;
+    if(!sapReadIndirectQuota(pointer,SAPProfileQuotaPtrCurrentTracks,SAPProfileQuotaSizeCurrentTracks,&quotaValue))return NO;
+    currentTracks=(int32_t)quotaValue;
+    if(!sapReadIndirectQuota(pointer,SAPProfileQuotaPtrCurrentEpisodes,SAPProfileQuotaSizeCurrentEpisodes,&quotaValue))return NO;
+    currentEpisodes=(int32_t)quotaValue;
+    if(!sapReadIndirectQuota(pointer,SAPProfileQuotaPtrTracks,SAPProfileQuotaSizeTracks,&quotaValue))return NO;
+    tracks=(int32_t)quotaValue;
+    if(!sapReadIndirectQuota(pointer,SAPProfileQuotaPtrEpisodes,SAPProfileQuotaSizeEpisodes,&quotaValue))return NO;
+    episodes=(int32_t)quotaValue;
+    if(!sapReadIndirectQuota(pointer,SAPProfileQuotaPtrDuration,SAPProfileQuotaSizeDuration,&quotaValue))return NO;
+    duration=(int64_t)quotaValue;
+    if(!sapReadIndirectQuota(pointer,SAPProfileQuotaPtrEpisodeDuration,SAPProfileQuotaSizeEpisodeDuration,&quotaValue))return NO;
+    episodeDuration=(int64_t)quotaValue;
+    if(!sapReadIndirectQuota(pointer,SAPProfileQuotaPtrAbpDuration,SAPProfileQuotaSizeAbpDuration,&quotaValue))return NO;
+    abpDuration=(int64_t)quotaValue;
+#else
     uint8_t data[0x30];
     if(!readMemory(pointer+SAPProfileQuotaBlockOffset,data,sizeof(data)))return NO;
-    int32_t currentTracks,currentEpisodes,tracks,episodes;int64_t duration,episodeDuration,abpDuration;
     memcpy(&currentTracks,data,4);memcpy(&currentEpisodes,data+4,4);memcpy(&tracks,data+8,4);
     memcpy(&duration,data+0x10,8);memcpy(&episodes,data+0x18,4);
     memcpy(&episodeDuration,data+0x20,8);memcpy(&abpDuration,data+0x28,8);
+#endif
     if(currentTracks<0||currentEpisodes<0||tracks<0||episodes<0||duration<0||duration>INT32_MAX||episodeDuration<0||episodeDuration>INT32_MAX||abpDuration<0||abpDuration>INT32_MAX)return NO;
     out[@"current_tracks"]=@(currentTracks);out[@"current_episodes"]=@(currentEpisodes);
     out[@"music_limit"]=@(tracks);out[@"music_duration_seconds"]=@(duration);

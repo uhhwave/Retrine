@@ -37,4 +37,5 @@ EeveeSpotifyReincarnated schema), and `NativeDownloads/tests/target_static.py` (
 for bytes, caves, shift fixed-point, descriptor decode and version-list consistency; skips IPAs
 that are not present). Fork CI runs the Pixie python checks and Mac checks directly on GitHub
 runners (`.github/workflows/pixie-tests.yml`, `mac-checks.yml`) because the upstream private
-Retrine-CI dispatch is gated to `oneulddu/Retrine`.
+Retrine-CI dispatch is gated to `oneulddu/Retrine`. A disabled 9.2.10 target draft records the
+scanner's sites and the new indirect quota pointers; enabling it needs a build and device proof.

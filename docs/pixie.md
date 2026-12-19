@@ -18,6 +18,17 @@ Retrine output. An explicit `IPA=` overrides the Pixie primary target.
 The direct pipeline includes Pixie unless given `--no-pixie` or `PIXIE=0`.
 `make quick` reuses the last full IPA; rebuild it with the desired setting to change variants.
 
+## Spotify 9.2.10 draft
+
+`NativeDownloads/targets/spotify-9.2.10.json` is a scanner-derived **draft** with admission
+disabled. The port scanner locates every site, including the key provider
+(`0x109dd320c`), its mode mapping (`0x109dd3344`) and the changed `cache_key_body`/`layout3`
+windows. Spotify 9.2.10 moved the quota counters behind individual pointers in the manager
+(`0x210`/`0x218`/`0x220`/`0x228`/`0x230`/`0x238`/`0x240`), so Pixie's contiguous-block read is
+replaced by an opt-in indirect read selected by the target's `quota_field_pointers`. This has
+not been built or device-tested; `render_callback` remains unset. Do not enable the profile
+until the layout and the live counter values are confirmed on a phone.
+
 ## Supported targets
 
 Packaging accepts the exact decrypted Spotify **9.2.0** (`920002054`), **9.2.2**

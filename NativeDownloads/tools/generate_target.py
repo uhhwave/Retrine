@@ -17,7 +17,11 @@ def data_header(p):
               f'#define SAP_TARGET_SETTER UINT64_C(0x{p.setter:x})',
               f'#define SAP_TARGET_MANAGER_VTABLE UINT64_C(0x{p.vtable:x})',
               f'#define SAP_TARGET_PROVIDER UINT64_C(0x{p.provider:x})',
-              f'#define SAP_TARGET_RENDER_CALLBACK UINT64_C(0x{p.render_callback:x})']
+              f'#define SAP_TARGET_RENDER_CALLBACK UINT64_C(0x{p.render_callback:x})',
+              f'#define SAP_PROFILE_QUOTA_INDIRECT {1 if p.quota_field_pointers else 0}']
+    for name, offset, size in (p.quota_field_pointers or ()):
+        lines += [f'#define SAPProfileQuotaPtr{name} 0x{offset:x}',
+                  f'#define SAPProfileQuotaSize{name} {size}']
     for name, value in (("Version", p.version), ("Build", p.build), ("MainUUIDHex", p.main_uuid.hex())):
         lines.append(f'#define SAPProfile{name} "{value}"')
     for name, value in (

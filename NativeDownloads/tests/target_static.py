@@ -76,8 +76,16 @@ class StaticTarget(unittest.TestCase):
                     info = plistlib.loads(archive.read("Payload/Spotify.app/Info.plist"))
                     image = Image.parse(archive.read("Payload/Spotify.app/Spotify"))
                     shared = Image.parse(archive.read(SHARED))
-                self.assertEqual(
-                    select_profile(info, image.uuid, shared.uuid), profile)
+                if not profile.enabled:
+                    # A disabled draft is still checked for identity; its
+                    # sites stay unverified until a person admits it.
+                    self.assertEqual(info.get("CFBundleShortVersionString"), profile.version)
+                    self.assertEqual(info.get("CFBundleVersion"), profile.build)
+                    self.assertEqual(image.uuid, profile.main_uuid)
+                    self.assertEqual(shared.uuid, profile.shared_uuid)
+                    return
+
+                self.assertEqual(select_profile(info, image.uuid, shared.uuid), profile)
 
                 def expect(label, address, code):
                     self.assertEqual(image.read(address, len(code)), code,

@@ -944,6 +944,60 @@ def resolve(image: Image, profile, old_image: "Image" = None, jobs: int = 1,
             shown = ", ".join(f"0x{address:x}" for address in sorted(proposed))
             result.detail += f"; anchored candidates: {shown}"
 
+    # Some windows move with a matched neighbour but their instructions are
+    # rewritten (9.2.10's cache_key_body and layout3). The byte anchor above
+    # rejects them; accept a neighbour's offset when at least half of the
+    # window's normalized instructions still agree at that address, and
+    # record a candidate for a human otherwise.
+    if _np is not None:
+        for result in results.values():
+            if result.status not in ("missing", "ambiguous") or result.site.original is None:
+                continue
+            neighbours = []
+            for other in results.values():
+                if other is result or other.new is None or other.site.key == result.site.key:
+                    continue
+                delta = result.site.old - other.site.old
+                if delta and abs(delta) <= 0x1000:
+                    neighbours.append((abs(delta), delta, other))
+            if not neighbours:
+                continue
+            _, delta, other = min(neighbours)
+            old_words = _normalize(_np.frombuffer(result.site.original, dtype="<u4"))
+            total = len(old_words)
+            length = len(result.site.original)
+
+            def score(address):
+                fresh = image.read(address, length)
+                if fresh is None:
+                    return -1, 0
+                new_words = _normalize(_np.frombuffer(fresh, dtype="<u4"))
+                agreeing = sum(1 for a, b in zip(old_words, new_words) if a == b)
+                return agreeing, agreeing / total if total else 0
+
+            expected = other.new + delta
+            agreeing, share = score(expected)
+            if share < 0.5:
+                # The delta itself moved (9.2.6 -> 9.2.10 layout3 shifted
+                # from +0x144 to +0x110). Scan a small window around the
+                # neighbour for the best preserved shape instead of guessing
+                # from the old delta alone.
+                best = (-1, 0, None)
+                for address in range(other.new - 0x200, other.new + 0x201, 4):
+                    hit, ratio = score(address)
+                    if ratio > best[1]:
+                        best = (hit, ratio, address)
+                if best[2] is not None and best[1] >= 0.5:
+                    agreeing, share, expected = best
+            if share >= 0.5:
+                result.new = expected
+                result.status = "changed"
+                result.detail = (f"placed near {other.site.key} (old delta {delta:+#x}); "
+                                 f"{agreeing}/{total} instructions agree after rewriting")
+            else:
+                result.detail += (f"; {other.site.key} at old delta {delta:+#x} expects "
+                                  f"0x{expected:x} ({agreeing}/{total} instructions agree)")
+
     # Same-function neighbours keep their old spacing in a moved copy (the
     # unseal guard sits exactly 8 bytes before its point in every proven
     # target). When the nearest neighbour expects a site whose bytes still
@@ -1018,13 +1072,20 @@ def resolve(image: Image, profile, old_image: "Image" = None, jobs: int = 1,
 
 
 def field_shift_hint(image: Image, setter: int, source_shift: int) -> tuple:
-    """Vote on the quota block's movement from the setter's own field accesses."""
+    """Vote on the quota block's movement from the setter's own field accesses.
+
+    A build that moves the counters behind pointers has no single block to
+    shift; voting on its load displacements produces a nonsensical negative
+    number. Detect the pointer-chasing shape and refuse the hint instead.
+    """
     observed = set()
+    words = []
     for index in range(0, 0x180, 4):
         offset = image.file_offset(setter + index, 4)
         if offset is None:
             break
         word = struct.unpack_from("<I", image.raw, offset)[0]
+        words.append(word)
         displacement = None
         if word & 0xFFC00000 == 0xF9400000:  # ldr xN
             displacement = ((word >> 10) & 0xFFF) * 8
@@ -1060,6 +1121,21 @@ def field_shift_hint(image: Image, setter: int, source_shift: int) -> tuple:
             displacement -= 0x200 if displacement & 0x100 else 0
         if displacement is not None and 0x180 <= displacement <= 0x800:
             observed.add(displacement)
+
+    indirect = 0
+    for index, word in enumerate(words[:-1]):
+        following = words[index + 1]
+        # ldr xN,[xM,#imm] followed by ldr xN,[xN] is a pointer chase.
+        if (word & 0xFFC00000 == 0xF9400000
+                and following & 0xFFC00000 == 0xF9400000
+                and (following >> 10) & 0xFFF == 0
+                and (following >> 5) & 31 == word & 31
+                and following & 31 == word & 31):
+            indirect += 1
+    if indirect >= 3:
+        return None, indirect, sorted(observed) + [
+            f"indirect quota fields ({indirect} pointer dereferences): the source "
+            "reads one contiguous block and needs a layout change"]
 
     votes = {}
     for displacement in observed:
@@ -1378,8 +1454,9 @@ def report_text(source_json: dict, version: str, build: str, main_uuid: bytes, s
 
     lines += ["", "## Manager field shift", ""]
     if shift is None:
+        notes = [value if isinstance(value, str) else hex(value) for value in observed]
         lines.append(f"No consistent movement found ({shift_votes} best votes). "
-                     f"Observed offsets: {', '.join(hex(value) for value in observed) or 'none'}. "
+                     f"Observed offsets: {', '.join(notes) or 'none'}. "
                      "The draft keeps the source value: set this by hand.")
     else:
         source_shift = source_json.get("native", {}).get("manager_field_shift")
