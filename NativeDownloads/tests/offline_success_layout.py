@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from generate_target import generate_headers, layout_headers
 from companion_build import include_directories
-from pixie_target import V9190, V9202, V9206
+from pixie_target import V9190, V9202, V9206, V9210
 
 
 class GuardBounds(unittest.TestCase):
@@ -39,6 +39,13 @@ class OutlinedDescriptor(unittest.TestCase):
 
     def test_helper_supplies_descriptor_and_runtime_guards(self):
         headers = layout_headers(V9206)
+        self.assertIn("SAPExportOwnerDescriptorOffset=0x120;", headers["ExportSites.h"])
+        self.assertIn("#define SAP_EXPORT_LAYOUT_HAS_HELPER 1", headers["ExportLayout.h"])
+        self.assertIn("#define SAP_EXPORT_LAYOUT_HAS_ENTRY 1", headers["ExportLayout.h"])
+
+    def test_9210_helper_first_descriptor(self):
+        # 9.2.10 calls the descriptor helper first (it carries the receiver load), still owner+0x120.
+        headers = layout_headers(V9210)
         self.assertIn("SAPExportOwnerDescriptorOffset=0x120;", headers["ExportSites.h"])
         self.assertIn("#define SAP_EXPORT_LAYOUT_HAS_HELPER 1", headers["ExportLayout.h"])
         self.assertIn("#define SAP_EXPORT_LAYOUT_HAS_ENTRY 1", headers["ExportLayout.h"])
@@ -81,7 +88,7 @@ class OfflineSuccessDescriptorField(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="pixie-offline-success-") as temporary:
             folder = Path(temporary)
             (folder / "check.m").write_text(HARNESS)
-            for profile, offset in ((V9190, 0xc8), (V9206, 0x120)):
+            for profile, offset in ((V9190, 0xc8), (V9206, 0x120), (V9210, 0x120)):
                 with self.subTest(version=profile.version):
                     include = folder / profile.version
                     generate_headers(include, profile)

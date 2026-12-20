@@ -23,6 +23,8 @@
 
 "album.queue.unconfirmed" = "Spotify did not confirm the album was queued. Check the queue before trying again.";
 "album.search" = "Track title or artist";
+"album.search.like" = "Add to Liked Songs";
+"album.search.menu_failed" = "Can’t open track options. Try ⋯ next to the track on the album.";
 
 "bulk.all_saved" = "All songs already have a saved translation in this language.";
 
@@ -79,9 +81,6 @@
 "clover.card.post" = "←   Post";
 "clover.card.rest" = "REST";
 
-"clover.design.native" = "Native";
-"clover.design.original" = "Original";
-"clover.design.title" = "Card design";
 
 "clover.draft.compile" = "WGSL compilation failed.";
 "clover.draft.export" = "This draft needs a Workshop export with generated Metal. Check libraries, images and labels.";
@@ -117,19 +116,15 @@
 
 "clover.lock.cache" = "Checking cache…";
 "clover.lock.card" = "Card ready";
-"clover.lock.cards" = "Cards ready";
 "clover.lock.clip" = "Clip ready";
 "clover.lock.clip_failed" = "Clip failed";
 "clover.lock.encoding" = "Card encoding failed";
 "clover.lock.foreground" = "Waiting for foreground";
-"clover.lock.partial" = "Partial cache";
 "clover.lock.playback" = "Waiting for playback";
-"clover.lock.preparing_cards" = "Preparing cards";
 "clover.lock.preparing_clip" = "Preparing clip…";
 "clover.lock.preview" = "Preparing preview…";
 "clover.lock.preview_failed" = "Preview failed";
 "clover.lock.support" = "Waiting for 3:4 artwork support";
-"clover.lock.unavailable" = "Card unavailable";
 
 "clover.metal.background" = "Unsupported lyrics background bindings.";
 "clover.metal.binding" = "Unsupported fragment binding: %@";
@@ -165,7 +160,6 @@
 
 "clover.settings.adjust" = "Adjust selected shader";
 "clover.settings.card" = "Synced Lock Screen card";
-"clover.settings.card_intro" = "Native draws lyrics on demand. Original uses WebKit to reproduce the file’s design. Keep Spotify open while it prepares the cards. This can use more battery. Changing the file resets the design to Native.";
 "clover.settings.count" = "Imported: %lu";
 "clover.settings.discord" = "Discord";
 "clover.settings.enable" = "Enable Clover";
@@ -261,6 +255,7 @@
 
 "liked.search" = "Title, artist or album";
 "liked.search.loading" = "Searching…";
+"liked.search.no_results" = "No results found for “%@”.";
 "liked.search.partial" = "Some songs couldn’t be searched.";
 
 "liked.selected" = "Selected: %lu";
@@ -366,6 +361,10 @@
 "player.audio_quality.tier.very_high" = "Very high";
 "player.audio_quality.title" = "Audio Quality";
 "player.audio_quality.yes" = "Yes";
+"player.automix.crossfading" = "Crossfading";
+"player.automix.crossfading.accessibility" = "Crossfading into the next song";
+"player.automix.mixing" = "Mixing";
+"player.automix.mixing.accessibility" = "Mixing into the next song";
 
 "player.grabber.close" = "Close Player";
 
@@ -538,6 +537,15 @@
 "settings.album.track_numbers" = "Track numbers";
 "settings.album.tracks.header" = "Tracks";
 
+"settings.appbackground.artwork" = "Now Playing Artwork";
+"settings.appbackground.failed" = "Couldn’t update the background photo";
+"settings.appbackground.keywords" = "wallpaper background photo artwork solid colour color";
+"settings.appbackground.note" = "Changes apply immediately to browsing pages. Colours and photos adjust for readability. Full-screen Now Playing keeps its own background settings.";
+"settings.appbackground.photo" = "Custom Photo";
+"settings.appbackground.remove" = "Remove Photo";
+"settings.appbackground.replace" = "Replace Photo";
+"settings.appbackground.solid" = "Solid Colour";
+
 "settings.appearance.accent.choice.custom" = "Custom";
 "settings.appearance.accent.header" = "Accent";
 "settings.appearance.accent.mode.automatic" = "Automatic";
@@ -630,6 +638,7 @@
 "settings.artist.artist_facts.title" = "Artist facts";
 "settings.artist.cut_out_play.footer" = "The triangle is cut out of the button.";
 "settings.artist.cut_out_play.title" = "Cut-out Play";
+"settings.artist.follow_heart.title" = "Heart icon for Follow";
 "settings.artist.header.header" = "Header";
 "settings.artist.hidden_releases.empty" = "No hidden releases";
 "settings.artist.hidden_releases.footer" = "Touch and hold a release on an artist’s page or its Show all list to hide it there. Swipe one here to show it again.";
@@ -695,9 +704,12 @@
 "settings.artist.motion.title" = "Animated artist artwork";
 "settings.artist.native.hide.music_videos.title" = "Music videos";
 "settings.artist.native.hide_on_page.header" = "Hide on the page";
-"settings.artist.photo.header" = "Photo";
 "settings.artist.photo_fade.title" = "Fade into a blur";
 "settings.artist.play.header" = "Play";
+"settings.artist.popular.default" = "Spotify default";
+"settings.artist.popular.hide" = "Hide stream counts";
+"settings.artist.popular.hint" = "Choose a fixed maximum or keep Spotify’s Show more button.";
+"settings.artist.popular.limit" = "Number of top songs";
 "settings.artist.preview.a11y" = "Preview of an artist";
 "settings.artist.preview.logos" = "Artist logos";
 "settings.artist.profile.busy" = "Preparing artist artwork…";
@@ -957,7 +969,7 @@
 "settings.automix.blendlength.title" = "Blend length";
 "settings.automix.footer.note" = "AutoMix needs Premium, or Spoof Premium under Premium, ads & privacy.";
 "settings.automix.footer.style" = "Beat-matched works only on some playlists Spotify made. For your own playlists, also turn on Mix in Spotify's queue or the playlist's ⋯ menu.";
-"settings.automix.player.footer" = "In the redesigned player. The progress bar and the cover show crossfades only, as Spotify gives no times for a beat-matched blend.";
+"settings.automix.player.footer" = "In both players, the bar glows and shows the transition type as songs blend. The redesigned player also marks transitions in the queue and previews crossfades on the bar and cover.";
 "settings.automix.preview.accessibility" = "AutoMix, %@, %@";
 "settings.automix.preview.beatmatched.subtitle" = "%ld s blend, on the beat";
 "settings.automix.preview.beatmatched.title" = "Beat-matched mix";
@@ -1533,7 +1545,7 @@
 "settings.library.liked.light" = "Light Blue";
 "settings.library.liked.navy" = "Navy";
 "settings.library.liked.pin" = "Pin search and sort";
-"settings.library.liked.pin_hint" = "Keep the bar at the top while scrolling through an artist’s Liked Songs.";
+"settings.library.liked.pin_hint" = "Keep the search bar at the top when scrolling through albums, EPs or an artist’s Liked Songs.";
 "settings.library.liked.pull" = "Pull down to search playlists and Liked Songs";
 "settings.library.liked.pull_hint" = "Pull down at the top of the list to search by title, artist or album.";
 "settings.library.liked.title" = "Liked Songs artwork";
@@ -1775,6 +1787,14 @@
 "settings.lyrics.card.share" = "Share";
 "settings.lyrics.card.share.label" = "Share lyric card";
 "settings.lyrics.card.title" = "Lyric Card";
+"settings.lyrics.colors.backing" = "Backing vocals";
+"settings.lyrics.colors.custom" = "Custom colors";
+"settings.lyrics.colors.lead" = "Duet · lead";
+"settings.lyrics.colors.reset" = "Reset custom colors";
+"settings.lyrics.colors.second" = "Duet · second voice";
+"settings.lyrics.colors.solo" = "Solo lyrics";
+"settings.lyrics.colors.title" = "Lyric colors";
+"settings.lyrics.colors.white" = "All white";
 "settings.lyrics.credit.from" = "Lyrics from %@";
 "settings.lyrics.delay.format" = "%ld ms";
 "settings.lyrics.delay.title" = "Delay";
@@ -2335,6 +2355,7 @@
 "settings.nowplayingbar.hold_drag_resize.title" = "Hold and drag to resize";
 "settings.nowplayingbar.inline_artist.subtitle" = "A second line on the bar between the tabs, when it fits";
 "settings.nowplayingbar.inline_artist.title" = "Artist under the title when minimized";
+"settings.nowplayingbar.listening_banner.title" = "“Listening on” banner";
 "settings.nowplayingbar.minimize.subtitle" = "Between two tabs as a page scrolls down";
 "settings.nowplayingbar.minimize.title" = "Minimize while scrolling";
 "settings.nowplayingbar.miniplayer_transition_animations.title" = "Mini player transition animations";
@@ -2427,8 +2448,10 @@
 "settings.pixie.audio.snapshot" = "%@\nCallbacks: %llu · Frames: %llu\nPCM: %llu bytes · Nonzero buffers: %llu\n%.0f Hz · %u ch · %u bit · %@\nSource: %@\nOutput: %@";
 "settings.pixie.auto_like.title" = "Add single-track downloads to Liked Songs";
 "settings.pixie.back" = "Back";
+"settings.pixie.backup.access" = "Offline access";
 "settings.pixie.backup.changing" = "Changing…";
 "settings.pixie.backup.count" = "%@ cached tracks · open in Spotify";
+"settings.pixie.backup.hide" = "Hide Offline Backup";
 "settings.pixie.backup.no_answer" = "Spotify did not answer";
 "settings.pixie.backup.off" = "Off";
 "settings.pixie.backup.off_confirm.action" = "Turn off";
@@ -2437,6 +2460,7 @@
 "settings.pixie.backup.open" = "Open in Spotify";
 "settings.pixie.backup.title" = "Offline Backup";
 "settings.pixie.backup.unchanged" = "Spotify did not change Offline access. %@";
+"settings.pixie.backup.visibility_error" = "Spotify couldn't update Your Library. Try again.";
 "settings.pixie.cache.busy" = "Cache clearing is already running.";
 "settings.pixie.cache.clear" = "Clear Spotify cache";
 "settings.pixie.cache.clear_failed" = "Couldn’t clear cache";
@@ -2731,7 +2755,7 @@
 "settings.pixie.export.wait_requested" = "Waiting for Spotify to finish the requested downloads…";
 "settings.pixie.export.wait_selected" = "Waiting for selected files…";
 "settings.pixie.export.zip" = "ZIP archive";
-"settings.pixie.footer.backup" = "New tracks show up in Offline Backup after Spotify is restarted. The switch is Spotify's own Offline access.";
+"settings.pixie.footer.backup" = "Hiding Offline Backup removes it from Your Library across devices. Showing it adds it back. Neither changes Offline access or your downloads.";
 "settings.pixie.footer.diagnostics" = "Enable Diagnostics for detailed passive events.";
 "settings.pixie.footer.download_export" = "Downloads stay in Spotify. Audio export creates files you can save to Files or share.";
 "settings.pixie.footer.export" = "Export downloaded Spotify audio to external apps or Files from Pixie or Spotify’s Share as file option. Choose a destination in the share sheet. The selected format applies to future exports.";
@@ -3252,6 +3276,14 @@
 "settings.player.device_symbols.subtitle" = "Show the connected device instead of the AirPlay icon.";
 "settings.player.device_symbols.title" = "Audio output icons";
 "settings.player.disable_canvas.title" = "Disable Canvas";
+"settings.player.elements.header" = "Player elements";
+"settings.player.elements.hidden" = "Hidden";
+"settings.player.elements.options" = "Lyrics options button";
+"settings.player.elements.options.keywords" = "Translate menu";
+"settings.player.elements.queue" = "Queue search bar";
+"settings.player.elements.solid" = "No Glass";
+"settings.player.elements.timestamp" = "Lyrics scroll timestamp";
+"settings.player.elements.timestamp.keywords" = "Time while scrolling";
 "settings.player.expand_sticky_header.title" = "Expand the sticky header on tap";
 "settings.player.fluid.blur" = "Blur";
 "settings.player.fluid.brightness" = "Brightness";
@@ -3868,6 +3900,9 @@
 "settings.stats.time.hours_minutes" = "%lld h %lld min";
 "settings.stats.time.less_than_minute" = "<1 min";
 "settings.stats.time.minutes" = "%lld min";
+
+"settings.streams.artist_liked" = "Liked Songs by artist";
+"settings.streams.show" = "Show Spotify stream counts";
 
 "settings.tabbar.action.add_tab" = "Add a tab…";
 "settings.tabbar.add_tab.title" = "Add a tab";

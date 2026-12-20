@@ -1149,6 +1149,78 @@ static void prepareBarTextForScene(id scene) {
     }
 }
 
+// TooltipAttachmentViewControllerImpl constrains its bottom to the anchor's top but copies the
+// ancestor transforms only at attachment. The bar can leave the inline row after that snapshot.
+static __weak UIView *sg_listeningBanner;
+static __weak UIView *sg_bannerHost;
+static CGFloat sg_originalBannerY, sg_placedBannerY;
+static __weak NSLayoutConstraint *sg_centeredArrow;
+
+static void releaseBannerHost(void) {
+    UIView *host = sg_bannerHost;
+    CGAffineTransform move = host.transform;
+    if (host && move.ty == sg_placedBannerY) {
+        move.ty = sg_originalBannerY;
+        host.transform = move;
+    }
+    sg_bannerHost = nil;
+    sg_centeredArrow.constant = 0;
+    sg_centeredArrow = nil;
+}
+
+static UIView *bannerAnchor(UIView *host) {
+    for (UIView *owner = host.superview; owner; owner = owner.superview) {
+        for (NSLayoutConstraint *constraint in owner.constraints) {
+            if (constraint.firstItem != host || constraint.firstAttribute != NSLayoutAttributeBottom ||
+                constraint.secondAttribute != NSLayoutAttributeTop || ![constraint.secondItem isKindOfClass:UIView.class]) continue;
+            UIView *anchor = constraint.secondItem;
+            if ([anchor isDescendantOfView:sgr_nowPlayingRoot]) return anchor;
+        }
+    }
+    return nil;
+}
+
+static void placeListeningBanner(void) {
+    UIView *tooltip = sg_listeningBanner;
+    UIView *host = tooltip.superview, *glass = sg_cardGlass;
+    if (sg_bannerHost && sg_bannerHost != host) releaseBannerHost();
+    if (!host.window || host.window != glass.window || !sgr_nowPlayingRoot || CGRectIsEmpty(glass.bounds)) return;
+    UIView *anchor = bannerAnchor(host);
+    if (!anchor) return;
+    // PassthroughView still bounds-checks its children. Move its hit region with the content.
+    CGRect card = [host.superview convertRect:glass.bounds fromView:glass];
+    CGAffineTransform move = host.transform;
+    if (!sg_bannerHost || move.ty != sg_placedBannerY) sg_originalBannerY = move.ty;
+    sg_bannerHost = host;
+    move.ty = CGRectGetMinY(card) - host.center.y - CGRectGetHeight(host.bounds) / 2;
+    sg_placedBannerY = move.ty;
+    if (!CGAffineTransformEqualToTransform(host.transform, move)) host.transform = move;
+
+    // A hidden stack item has no useful center. Point at the card instead.
+    BOOL hidden = NO;
+    for (UIView *v = anchor; v != sgr_nowPlayingRoot; v = v.superview) {
+        if (v.hidden) { hidden = YES; break; }
+    }
+    for (UIView *owner = host.superview; owner; owner = owner.superview) {
+        for (NSLayoutConstraint *arrow in owner.constraints) {
+            if (arrow.secondItem != anchor || arrow.firstAttribute != NSLayoutAttributeCenterX ||
+                arrow.secondAttribute != NSLayoutAttributeCenterX || ![arrow.firstItem isKindOfClass:UIView.class] ||
+                [arrow.firstItem superview] != tooltip) continue;
+            CGFloat offset = hidden ? CGRectGetMidX(card) - CGRectGetMidX([host.superview convertRect:anchor.bounds fromView:anchor]) : 0;
+            if (arrow.constant != offset) arrow.constant = offset;
+            sg_centeredArrow = hidden ? arrow : nil;
+            return;
+        }
+    }
+}
+
+void SGRBarTrackListeningBanner(UIView *tooltip, BOOL listening) {
+    if (!listening && tooltip != sg_listeningBanner) return;
+    if (sg_listeningBanner != tooltip || !listening) releaseBannerHost();
+    sg_listeningBanner = listening ? tooltip : nil;
+    if (listening) placeListeningBanner();
+}
+
 static void reconcileNowPlayingBarForScene(id scene) {
     showPlayerOptions();
     if (sg_barNeedsStyle) {
@@ -1161,6 +1233,7 @@ static void reconcileNowPlayingBarForScene(id scene) {
             }
         }
     }
+    placeListeningBanner();
     for (UIView *page in [sg_dirtyPages allObjects]) {
         if (scene && page.window && barWindowScene(page.window) != scene) continue;
         if (!barIsActiveForView(page)) continue;
@@ -1558,6 +1631,11 @@ static void placeTexts(UIView *bar) {
     else placeBarChildren(bar, bar);
 }
 
+static void layoutBarText(SGRBarText *text, CGRect frame) {
+    if (!CGRectEqualToRect(text.frame, frame)) text.frame = frame;
+    [text layoutIfNeeded];
+}
+
 static void placeText(UIView *page) {
     ensureBarActivityObserver();
     BOOL active = barIsActiveForView(page);
@@ -1573,9 +1651,15 @@ static void placeText(UIView *page) {
     UIView *unit = SGFirstView(page, ^BOOL(UIView *v) {
         return isBarInfoUnit(v);
     });
-    // A replaced unit has neither the overlay nor its masks. Populate it from
-    // its own labels even offscreen, without scanning the player's queue.
-    if (!unit || (!foreground && text.superview == unit && text.title.text.length)) return;
+    if (!unit) return;
+    // The overlay slides with the unit but centers on the page. A device-line
+    // change can move the unit even while metadata updates are suspended.
+    CGRect frame = CGRectMake(0, -SGFrameIn(unit, page).origin.y, unit.bounds.size.width, page.bounds.size.height);
+    if (!foreground && text.superview == unit && text.title.text.length) {
+        [UIView performWithoutAnimation:^{ layoutBarText(text, frame); }];
+        return;
+    }
+    // A replaced unit still needs the overlay and masks, even offscreen.
     // Spotify lays a page out two ways. With a device line under it, the unit's first marquee is "title • artists"
     // and a later one, hidden, holds the artists alone. Without one, the first is the title and the next one in
     // sight is the artists. A promotional line, held at no alpha, is never the artists.
@@ -1641,15 +1725,11 @@ static void placeText(UIView *page) {
         text.artistsFamily = artistsFamily;
         [text applyFonts];
     }
-    // Inside Spotify's unit, so the text moves and fades with it as Spotify slides a page's in and out: the page's
-    // height, which the card shows whole, and a line of text wide.
-    CGRect frame = CGRectMake(0, -SGFrameIn(unit, page).origin.y, unit.bounds.size.width, page.bounds.size.height);
     BOOL inRow = sg_inline != nil;
     [UIView performWithoutAnimation:^{
         if (text.superview != unit) [unit addSubview:text];
         else if (unit.subviews.lastObject != text) [unit bringSubviewToFront:text];
         BOOL inlineArtist = SGHidden(SGRKeyBarInlineArtist);
-        if (!CGRectEqualToRect(text.frame, frame)) text.frame = frame;
         if (![text.title.text isEqual:title] || ![text.artists.text isEqual:artists ?: @""] ||
             text.inRow != inRow || text.artistInRow != inlineArtist) {
             text.title.text = title;
@@ -1658,7 +1738,7 @@ static void placeText(UIView *page) {
             text.artistInRow = inlineArtist;
             [text setNeedsLayout];
         }
-        [text layoutIfNeeded];
+        layoutBarText(text, frame);
     }];
 }
 
@@ -1856,6 +1936,7 @@ static void styleNowPlayingBar(UIViewController *container) {
     if (glass.overrideUserInterfaceStyle != UIUserInterfaceStyleDark) glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     sg_cardGlass = glass;
     glass.frame = frame;
+    placeListeningBanner();
     SGShapeGlass(glass, radius, roundCard);
     if (duration && !sg_durationFollower) sg_durationFollower = [SGRDurationFollower new];
     [sg_durationFollower follow:duration glass:glass];

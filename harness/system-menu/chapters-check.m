@@ -106,6 +106,17 @@ UIColor *SGRInkPlainColor(UIView *view, CGFloat floorAlpha, CGFloat add) { retur
 static MockState *gState;
 static MockTrack *gTrack;
 
+@interface SGCustomVideo : NSObject
+@end
+@implementation SGCustomVideo
++ (instancetype)shared { return [self new]; }
+- (UIMenu *)menuFrom:(UIView *)anchor sheet:(UIViewController *)sheet {
+    if (![gTrack.mockURI hasPrefix:@"spotify:track:"]) return nil;
+    return [UIMenu menuWithTitle:@"Music Video" image:nil identifier:@"customVideo" options:0
+        children:@[[UIAction actionWithTitle:@"Watch" image:nil identifier:nil handler:^(UIAction *action) {}]]];
+}
+@end
+
 // PlayerMenu.m external dependencies.
 SPTPlayerState *SGPlayerState(void) { return gState; }
 NSString *SGURIString(id uri) { return [uri isKindOfClass:NSString.class] ? uri : nil; }
@@ -1134,7 +1145,7 @@ static void runChecks(UIWindowScene *scene) {
     NSDictionary *migrated = SGRMenuLayoutForKey(SGRKeyPlayerMenuLayout);
     NSArray<NSString *> *mainIDs = migrated[@"main"];
     NSArray<NSString *> *moreIDs = migrated[@"more"];
-    check(mainIDs.count >= 4 && [mainIDs[0] isEqualToString:@"sound"] && [mainIDs[1] isEqualToString:@"save"] && [mainIDs[2] isEqualToString:@"background"],
+    check(mainIDs.count >= 4 && [[mainIDs subarrayWithRange:NSMakeRange(0, 4)] isEqual:@[@"sound", @"save", @"customVideo", @"background"]],
           [NSString stringWithFormat:@"saved main order preserved verbatim (%@)", mainIDs]);
     check([moreIDs isEqualToArray:@[@"queue", @"spotify"]],
           [NSString stringWithFormat:@"saved more order preserved verbatim (%@)", moreIDs]);
@@ -1362,6 +1373,22 @@ static void runChecks(UIWindowScene *scene) {
     check(!buildMenuForMoreButton(moreBtn).title.length, @"track inside playlist query is not a song menu");
     gTrack.mockURI = @"spotify:track:0VjIjW4GlUZAMYd2vXMi3b?context=spotify:playlist:37i9dQZF1F5p3rmiWPIYgZ&rowId=abc";
     check([buildMenuForMoreButton(moreBtn).title isEqual:@"Artist • Record"], @"song menu shows artist and album");
+    NSDictionary *legacyVideo = @{@"main": @[@"spotify"], @"more": @[@"background"]};
+    [defaults setObject:legacyVideo forKey:SGRKeyPlayerMenuLayout];
+    UITableViewController *videoEditor = editor();
+    UIMenu *videoMenu = buildMenuForMoreButton(moreBtn);
+    UIMenu *videoMore = findSubmenu(videoMenu.children, @"More");
+    check([editorTitles(videoEditor, 1) isEqual:@[@"Music Video", @"Background"]] &&
+          [[defaults dictionaryForKey:SGRKeyPlayerMenuLayout] isEqual:legacyVideo] &&
+          !findSubmenu(videoMenu.children, @"Music Video") && findSubmenu(videoMore.children, @"Music Video"),
+          @"old layouts keep Music Video in More without rewriting the preference");
+    [videoEditor.tableView.dataSource tableView:videoEditor.tableView moveRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:1]
+                                  toIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+    videoMenu = buildMenuForMoreButton(moreBtn);
+    videoMore = findSubmenu(videoMenu.children, @"More");
+    check([editorTitles(videoEditor, 0).firstObject isEqual:@"Music Video"] &&
+          findSubmenu(videoMenu.children, @"Music Video") && !findSubmenu(videoMore.children, @"Music Video") &&
+          findAction(videoMore.children, @"background"), @"promoting Music Video leaves Background in More");
     SGSetEnabled(SGKeySongMenuAlbum, NO);
     check(!buildMenuForMoreButton(moreBtn).title.length, @"next song menu honors toggle off");
     checkPlayerRefresh((id)moreBtn, titleLabel, spotifyHeaderMore);

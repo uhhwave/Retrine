@@ -53,6 +53,7 @@
 #import "Shared/Player/PlayerSettings.h"
 #import "Shared/Player/SGLastTrack.h"
 #import "Player.h"
+#import "PlayerElements.h"
 #import "PlayerCoverCD.h"
 #import "PlayerBackgroundSheet.h"
 #import "PlayerLyricLine.h"
@@ -1121,6 +1122,21 @@ static SGModRow *fluidSlider(NSString *title, SGRFluidSetting setting, NSString 
                        ^NSString *(double value) { return [NSString stringWithFormat:@"%.0f%@", value, unit]; });
 }
 
+static SGModRow *elementRow(NSString *title, NSString *key, NSString *keywords) {
+    NSArray *styles = @[SGL(@"settings.appearance.glass.header", @"Glass"),
+                        SGL(@"settings.player.elements.solid", @"No Glass"),
+                        SGL(@"settings.player.elements.hidden", @"Hidden")];
+    SGModRow *row = SGMenuRow(title, styles, ^NSString *{
+        return styles[SGRPlayerElement(key)];
+    }, ^(NSInteger index) {
+        SGSetInt(key, index);
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerElementChanged object:key];
+    });
+    SGSearchIdentified(row, key);
+    SGSearchKeywords(row, [@[keywords, [styles componentsJoinedByString:@" "]] componentsJoinedByString:@" "]);
+    return row;
+}
+
 SGModRow *SGRVisualiserStyleRow(void) {
     return SGMenuRow(SGL(@"settings.player.visualizer_style.title", @"Visualizer style"), SGRVisualiserStyleNames(), ^NSString *{
         return SGRVisualiserStyleNames()[[SGRVisualiserStyleIDs() indexOfObject:SGRVisualiserStyle()]];
@@ -1421,6 +1437,14 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
                                                   SGRKeyPlayerMusicClose)],
                        SGL(@"settings.player.controls.footer", @"Volume puts a slider under the controls for this iPhone, or the speaker's while Spotify plays on another device. "
                        @"Follow the cover paints the like, shuffle and repeat in the color of the song playing. Music app icons and Color the device button apply immediately. Some other controls require restarting Spotify.")),
+        SGSection(SGL(@"settings.player.elements.header", @"Player elements"), @[
+            elementRow(SGL(@"settings.player.elements.queue", @"Queue search bar"), SGRKeyQueueSearchStyle,
+                       SGL(@"settings.player.queue.jump", @"Jump to Now Playing")),
+            elementRow(SGL(@"settings.player.elements.options", @"Lyrics options button"), SGRKeyLyricsOptionsStyle,
+                       SGL(@"settings.player.elements.options.keywords", @"Translate menu")),
+            elementRow(SGL(@"settings.player.elements.timestamp", @"Lyrics scroll timestamp"), SGRKeyLyricsTimestampStyle,
+                       SGL(@"settings.player.elements.timestamp.keywords", @"Time while scrolling"))
+        ]),
         SGNotedSection(SGL(@"settings.player.mini_player.header", @"Mini player"), SGRNowPlayingBarRows(),
                        SGL(@"settings.player.mini_player.footer", @"Apple Music style moves the mini player between two tabs as you scroll down."))]];
     if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {

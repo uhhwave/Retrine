@@ -19,6 +19,6 @@ both in one alert about five seconds in.
 `sh harness/onboarding/sponsorblock-check.sh` builds into a temporary directory and runs
 the environment check and the English/Korean SponsorBlock screens on its own simulator.
 With the normal IPA plist, the check expects no rows for the supported versions (9.1.90, 9.2.0, 9.2.2, 9.2.4,
-9.2.6). For 9.1.78, 9.1.88 and 1.0, the only warning lists the five supported versions.
+9.2.6, 9.2.10). For 9.1.78, 9.1.88 and 1.0, the only warning lists the six supported versions.
 It renders the settings and category rows, checks the welcome switch layout and default,
 and finishes the tour to verify the opt-in is persisted separately from Premium.

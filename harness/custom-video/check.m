@@ -365,8 +365,12 @@ static void checkViewer(UIViewController *host, NSString *track, NSString *local
     check(!movie(viewer.view), @"background detaches viewer");
     [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
     waitFor(^BOOL { return movie(viewer.view).player.rate == 1; }, @"foreground restores viewer");
+    viewer.view.bounds = CGRectMake(0, 0, 428, 926);
+    [viewer orient:UIDeviceOrientationLandscapeLeft];
     selectSong(@"spotify:track:unbound");
+    check(!viewer.transitionCoordinator.isAnimated && !movie(viewer.view), @"no animated exit with an empty sideways viewer");
     waitFor(^BOOL { return !host.presentedViewController && !videos.fullscreen; }, @"unlinked closes");
+    check(!viewer.view.window && host.view.window && !movie(cover), @"unlinked track reveals player without the sideways viewer");
     selectSong(track);
     watch(host, cover);
     selectSong(@"spotify:episode:123");

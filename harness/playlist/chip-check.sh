@@ -11,8 +11,13 @@ trap 'rm -rf "$OUT"' EXIT
     printf '%%ctor {\n    installChipRow();\n}\n'
 } > "$OUT/chip.x"
 "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$OUT/chip.x" > "$OUT/chip.m"
+"${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Redesigned/Playlist/PlaylistRecommendations.x" > "$OUT/recommendations.m"
 sed '/^%ctor/,$d' "$SRC/Redesigned/Playlist/PlaylistChips.x" > "$OUT/toolbar.inc"
 SDK=$(xcrun --sdk macosx --show-sdk-path)
+TARGET="$(uname -m)-apple-ios17.0-macabi"
+xcrun swiftc -target "$TARGET" -sdk "$SDK" -Fsystem "$SDK/System/iOSSupport/System/Library/Frameworks" \
+    -parse-as-library -whole-module-optimization -emit-object "$SRC/Redesigned/Playlist/PlaylistRecommendations.swift" \
+    "$HERE/Recommendations.swift" -o "$OUT/sections.o"
 APP="$OUT/PlaylistChip.app"
 mkdir -p "$APP/Contents/MacOS"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
@@ -31,9 +36,10 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 for legacy in 0 1; do
-    xcrun clang -DLEGACY_LIST=$legacy -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -isysroot "$SDK" \
+    xcrun clang -DLEGACY_LIST=$legacy -target "$TARGET" -fobjc-arc -isysroot "$SDK" \
         -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$SRC" -I"$SRC/Redesigned/Playlist" -I"$OUT" \
         "$HERE/chip-check.m" "$HERE/../scene.m" "$OUT/chip.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGPrefs.m" \
+        "$OUT/recommendations.m" "$OUT/sections.o" -L"$SDK/usr/lib/swift" -L"$SDK/System/iOSSupport/usr/lib/swift" \
         -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -o "$APP/Contents/MacOS/playlist-chip"
     codesign -f -s - "$APP" >/dev/null 2>&1
     "$APP/Contents/MacOS/playlist-chip"

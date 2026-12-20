@@ -23,6 +23,7 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Kit/SGRHeaderLayout.h"
 #import "Redesigned/Kit/SGRHeroVeil.h"
+#import "Redesigned/Kit/SGRStretchHero.h"
 #import "Redesigned/Kit/SGRMotionBudget.h"
 #import "Redesigned/Kit/SGRPlayingColour.h"
 #import "Redesigned/Theme/SGRTheme.h"
@@ -1309,10 +1310,14 @@ static void liftFeed(UIView *page, UIView *element, UIScrollView *feed) {
     insetFeed(feed);
 }
 
+static __weak UIScrollView *sg_feed;
+static void shapeEdge(UIScrollView *feed);
+
 static void revealCompactTitle(UILabel *title) {
     UILabel *compact = objc_getAssociatedObject(title.superview, &kCompactTitleKey);
     if (!compact) return;
     CGFloat alpha = SGEnabled(SGRKeyPageTitleWhenScrolled) ? SGRHeroVeilRamp(1 - title.alpha) : 0;
+    shapeEdge(alpha > 0 ? sg_feed : nil);
     if (compact.alpha != alpha) [UIView performWithoutAnimation:^{ compact.alpha = alpha; }];
     BOOL spoken = alpha >= 0.5;
     if (compact.isAccessibilityElement != spoken) {
@@ -1353,7 +1358,6 @@ static void followScroll(UIScrollView *scroll) {
 @end
 
 static char kFollowerKey, kEdgeKey;
-static __weak UIScrollView *sg_feed;
 static __weak UIView *sg_pageView;
 
 // A list followed before keeps its observer; only the list followed now moves the title.
@@ -1384,11 +1388,17 @@ static BOOL keepTitle(void) {
 }
 
 static void shapeEdge(UIScrollView *feed) {
-    SGRHardTopEdge(feed);
     if (@available(iOS 26.0, *)) {
         UIView *header = sg_header;
         if (!header) return;
         UIScrollEdgeElementContainerInteraction *edge = objc_getAssociatedObject(header, &kEdgeKey);
+        if (!feed) {
+            if (edge) {
+                [header removeInteraction:edge];
+                objc_setAssociatedObject(header, &kEdgeKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            return;
+        }
         if (!edge) {
             edge = [UIScrollEdgeElementContainerInteraction new];
             edge.edge = UIRectEdgeTop;
@@ -1408,8 +1418,8 @@ static void followFeed(UIScrollView *feed) {
         objc_setAssociatedObject(sg_feed, &kFollowerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     sg_feed = feed;
-    if (!feed) return;
-    if (keepTitle()) {
+    if (!feed || keepTitle()) {
+        if (feed) SGRHardTopEdge(feed);
         shapeEdge(feed);
         return;
     }
@@ -1468,6 +1478,7 @@ static void reconcileHome(UIView *root) {
     if (root == sg_pageView && list) {
         if (SGBelowiOS26()) liftFeed(root, sg_header.superview, list);
         else if (SGRHomeLook()) insetFeed(list);
+        if (SGRHomeLook()) SGRLayoutFeedIndicator(list);
     }
     SGRHomeGlassHolder *holder = holderIn(root);
     if (holder) {

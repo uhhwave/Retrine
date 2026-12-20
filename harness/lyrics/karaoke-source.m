@@ -44,3 +44,12 @@ NSNumber *SGHarnessContrast, *SGHarnessTransparency;
 #define dispatch_time HarnessLyricsTime
 #define dispatch_after HarnessLyricsAfter
 #import "Redesigned/Lyrics/SGRKaraokeView.m"
+#if __has_include("Redesigned/Lyrics/SGRKaraokeViewPrivate.h")
+#import "Redesigned/Lyrics/SGRKaraokeView+Actions.m"
+#import "Redesigned/Lyrics/SGRKaraokeView+Browsing.m"
+#import "Redesigned/Lyrics/SGRKaraokeView+Layout.m"
+#import "Redesigned/Lyrics/SGRKaraokeView+Menu.m"
+#import "Redesigned/Lyrics/SGRKaraokeView+Playback.m"
+#import "Redesigned/Lyrics/SGRKaraokeView+Translations.m"
+#import "Redesigned/Lyrics/SGRKaraokeView+Viewport.m"
+#endif

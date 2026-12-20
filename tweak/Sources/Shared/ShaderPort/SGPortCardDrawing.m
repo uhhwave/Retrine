@@ -1,5 +1,6 @@
 // Portions adapted from SpyGdev/Clover, commit c259ed9d9b3ccd7a41011f5e074bc5ec5693838c (GPL-3.0).
 #import "SGPortCardDrawing.h"
+#import "../LockScreenLyrics/SGLyricsWrapping.h"
 #import "Core/SGCore.h"
 #import <CoreText/CoreText.h>
 
@@ -240,6 +241,45 @@ static NSString *stamp(NSInteger ms) {
     return [NSString stringWithFormat:@"%ld:%02ld", (long)(seconds/60), (long)(seconds%60)];
 }
 
+static BOOL rtl(NSString *text) {
+    static NSRegularExpression *strong;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        strong = [NSRegularExpression regularExpressionWithPattern:@"[\\p{bc=R}\\p{bc=AL}]" options:0 error:nil];
+    });
+    NSUInteger start = [text hasPrefix:@"\u2068"] ? NSMaxRange([text rangeOfString:@"\u2069"]) : 0;
+    if (start == NSNotFound) start = 0;
+    return [strong firstMatchInString:text options:0 range:NSMakeRange(start,text.length-start)] != nil;
+}
+
+static NSNumber *cssColor(NSString *value) {
+    if (!value.length) return nil;
+    if (![value hasPrefix:@"#"])
+        return @{@"white":@0xffffff, @"black":@0, @"navy":@0x000080, @"red":@0xff0000, @"blue":@0x0000ff,
+                 @"green":@0x008000, @"yellow":@0xffff00, @"gray":@0x808080, @"orange":@0xffa500,
+                 @"purple":@0x800080, @"pink":@0xffc0cb, @"teal":@0x008080}[value];
+    unsigned rgb;
+    NSScanner *scanner = [NSScanner scannerWithString:[value substringFromIndex:1]];
+    if (![scanner scanHexInt:&rgb] || !scanner.isAtEnd) return nil;
+    if (value.length == 4) return @(((rgb & 0xf00) << 8 | (rgb & 0xf0) << 4 | (rgb & 15)) * 17);
+    return value.length == 7 ? @(rgb) : nil;
+}
+
+static CGFloat cssFontSize(NSString *value) {
+    if (!value.length) return 0;
+    CGFloat cqw = canvas.size.width / 100;
+    NSDictionary *units = @{@"px":@1, @"cqw":@(cqw), @"cqh":@(canvas.size.height / 100),
+                            @"em":@(4*cqw), @"rem":@(4*cqw)};
+    NSScanner *scanner = [NSScanner scannerWithString:value.lowercaseString];
+    NSString *number;
+    if (![scanner scanCharactersFromSet:[NSCharacterSet characterSetWithCharactersInString:@"0123456789."] intoString:&number]) return 0;
+    NSScanner *numeric = [NSScanner scannerWithString:number];
+    double size;
+    if (![numeric scanDouble:&size] || !numeric.isAtEnd) return 0;
+    NSString *unit = [scanner.string substringFromIndex:scanner.scanLocation];
+    return size * [units[unit] doubleValue];
+}
+
 static dispatch_queue_t cardQueue(void) {
     static dispatch_queue_t queue;
     static dispatch_once_t once;
@@ -252,6 +292,11 @@ static dispatch_queue_t cardQueue(void) {
 
 @implementation SGPortCardDrawing {
     CardStyle _style;
+    Look _look;
+    NSDictionary *_custom;
+    NSNumber *_background;
+    NSString *_family;
+    BOOL _dimArtwork;
     NSString *_title, *_artist, *_album, *_meta;
     NSURL *_fontsURL;
     CGImageRef _cover, _soft, _staticArt;
@@ -263,13 +308,16 @@ static dispatch_queue_t cardQueue(void) {
     id _recentImage, _priorImage;
 }
 
-- (instancetype)initWithStyleID:(NSString *)styleID cover:(SGPortCardCoverProvider)cover
+- (instancetype)initWithStyle:(NSDictionary *)package dimArtwork:(BOOL)dimArtwork cover:(SGPortCardCoverProvider)cover
                           title:(NSString *)title artist:(NSString *)artist album:(NSString *)album
                        fontsURL:(NSURL *)fontsURL {
     if ((self = [super init])) {
         for (CardStyle style = Receipt; style < StyleCount; style++) {
-            if ([looks[style].id isEqual:styleID]) { _style = style; break; }
+            if ([looks[style].id isEqual:package[@"id"]]) { _style = style; break; }
         }
+        _look = looks[_style];
+        if (_style == Plain) _custom = [package copy];
+        _dimArtwork = dimArtwork;
         _coverProvider = [cover copy];
         _title = bounded(title);
         _artist = bounded(artist);
@@ -287,6 +335,54 @@ static dispatch_queue_t cardQueue(void) {
     if (_cover) CGImageRelease(_cover);
     if (_soft) CGImageRelease(_soft);
     if (_staticArt) CGImageRelease(_staticArt);
+}
+
+- (void)applyStyleHints {
+    NSMutableDictionary *body = [NSMutableDictionary dictionary], *card = [NSMutableDictionary dictionary], *line = [NSMutableDictionary dictionary];
+    NSMutableDictionary *background = [NSMutableDictionary dictionary];
+    NSDictionary<NSString *, NSMutableDictionary *> *rules = @{@"body":body, @".card":card, @".bg":background, @".line":line};
+    NSCharacterSet *spaces = NSCharacterSet.whitespaceAndNewlineCharacterSet;
+    for (NSString *rule in [_custom[@"css"] componentsSeparatedByString:@"}"]) {
+        NSRange brace = [rule rangeOfString:@"{"];
+        if (brace.location == NSNotFound) continue;
+        NSString *selector = [[rule substringToIndex:brace.location] stringByTrimmingCharactersInSet:spaces];
+        NSMutableDictionary *properties = rules[selector];
+        if (!properties) continue;
+        for (NSString *pair in [[rule substringFromIndex:NSMaxRange(brace)] componentsSeparatedByString:@";"]) {
+            NSRange colon = [pair rangeOfString:@":"];
+            if (colon.location == NSNotFound) continue;
+            NSString *key = [[pair substringToIndex:colon.location] stringByTrimmingCharactersInSet:spaces].lowercaseString;
+            NSString *value = [[pair substringFromIndex:NSMaxRange(colon)] stringByTrimmingCharactersInSet:spaces];
+            if ([key isEqual:@"background"]) {
+                properties[@"background-color"] = value;
+                properties[@"background-image"] = value;
+            } else properties[key] = value;
+        }
+    }
+    for (NSDictionary *layer in @[body,card,background]) {
+        if ([layer[@"display"] isEqual:@"none"]) continue;
+        if ([layer[@"background-image"] containsString:@"var(--cover)"]) _background = nil;
+        else _background = cssColor([layer[@"background-color"] lowercaseString]) ?: _background;
+    }
+    [body addEntriesFromDictionary:card];
+    [body addEntriesFromDictionary:line];
+    NSNumber *color = cssColor([body[@"color"] lowercaseString]);
+    if (color) _look.ink = color.unsignedIntValue;
+    CGFloat size = cssFontSize(body[@"font-size"]);
+    if (size > 0 && size <= _look.text.size.height) _look.size = size;
+    NSString *align = [body[@"text-align"] lowercaseString];
+    if ([align isEqual:@"left"]) _look.alignment = kCTTextAlignmentLeft;
+    if ([align isEqual:@"right"]) _look.alignment = kCTTextAlignmentRight;
+    _look.uppercase = [[body[@"text-transform"] lowercaseString] isEqual:@"uppercase"];
+    NSString *family = [body[@"font-family"] componentsSeparatedByString:@","].firstObject;
+    if (!family && [_custom[@"fonts"] isKindOfClass:NSArray.class]) family = [_custom[@"fonts"] firstObject];
+    if (![family isKindOfClass:NSString.class]) return;
+    family = [family stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" '\"\t\n"]];
+    NSNumber *face = @{@"space mono":@(Mono), @"monospace":@(Mono), @"serif":@(Serif), @"instrument serif":@(Serif),
+                       @"geist":@(Sans), @"sans-serif":@(Sans), @"geist mono":@(GeistMono), @"oswald":@(Condensed),
+                       @"caveat":@(Hand), @"syne":@(Syne), @"playfair display":@(Playfair), @"jetbrains mono":@(JetBrains)}[family.lowercaseString];
+    if (face) _look.face = face.unsignedIntegerValue;
+    else if (family.length) _family = family;
 }
 
 - (CTFontRef)font:(Face)face size:(CGFloat)size {
@@ -307,13 +403,14 @@ static dispatch_queue_t cardQueue(void) {
         [Bold] = 780, [Condensed] = 700, [Hand] = 580, [Syne] = 780, [Playfair] = 830, [GeistMono] = 650,
     };
     size = MAX(9, round(size));
-    NSNumber *key = @((face << 8) | (NSUInteger)size);
+    NSNumber *key = @((face << 16) | (NSUInteger)size);
     id cached = [_sizedFonts objectForKey:key];
     if (cached) return (__bridge CTFontRef)cached;
     id master = _fontMasters[@(face)];
     if (!master) {
         CTFontRef font = NULL;
-        if (_fontsURL && file[face]) {
+        if (_family && face == _look.face) font = CTFontCreateWithName((__bridge CFStringRef)_family, 32, NULL);
+        if (!font && _fontsURL && file[face]) {
             NSURL *url = [_fontsURL URLByAppendingPathComponent:file[face]];
             CFArrayRef descriptors = CTFontManagerCreateFontDescriptorsFromURL((__bridge CFURLRef)url);
             if (descriptors && CFArrayGetCount(descriptors)) {
@@ -337,12 +434,13 @@ static dispatch_queue_t cardQueue(void) {
 
 - (NSAttributedString *)label:(NSString *)text face:(Face)face size:(CGFloat)size alignment:(CTTextAlignment)alignment
                         color:(unsigned)color alpha:(CGFloat)alpha stroke:(CGFloat)stroke {
-    CTParagraphStyleSetting settings[] = {{kCTParagraphStyleSpecifierAlignment, sizeof(alignment), &alignment}};
-    if (alignment == kCTTextAlignmentLeft) {
-        // Natural leading for Arabic/Hebrew, while LTR retains the fixture's left edge.
-        alignment = kCTTextAlignmentNatural;
-    }
-    id paragraph = CFBridgingRelease(CTParagraphStyleCreate(settings, 1));
+    CTWritingDirection direction = rtl(text) ? kCTWritingDirectionRightToLeft : kCTWritingDirectionLeftToRight;
+    if (alignment == kCTTextAlignmentLeft && direction == kCTWritingDirectionRightToLeft) alignment = kCTTextAlignmentRight;
+    CTParagraphStyleSetting settings[] = {
+        {kCTParagraphStyleSpecifierAlignment, sizeof(alignment), &alignment},
+        {kCTParagraphStyleSpecifierBaseWritingDirection, sizeof(direction), &direction}
+    };
+    id paragraph = CFBridgingRelease(CTParagraphStyleCreate(settings, 2));
     CGFloat rgba[] = {component(color,16), component(color,8), component(color,0), alpha};
     id paint = CFBridgingRelease(CGColorCreate(rgbSpace(), rgba));
     NSMutableAttributedString *label = [[NSMutableAttributedString alloc] initWithString:text attributes:@{
@@ -373,13 +471,15 @@ static CTFrameRef frameIn(CTFramesetterRef setter, CGSize size) {
           align:(CTTextAlignment)align anchor:(Anchor)anchor color:(unsigned)color alpha:(CGFloat)alpha
          stroke:(CGFloat)stroke context:(CGContextRef)g {
     if (!text.length || box.size.height < 12 || box.size.width < 10) return CGRectZero;
+    text = SGLyricsKeptWhole(text);
+    NSAttributedString *label;
     CTFramesetterRef setter = NULL;
     CGSize fit = CGSizeZero;
     CGFloat scaled = size;
     for (NSUInteger attempt = 0; attempt < 4; attempt++) {
         scaled = size * (1 - .16 * attempt);
         if (setter) CFRelease(setter);
-        NSAttributedString *label = [self label:text face:face size:scaled alignment:align color:color alpha:alpha stroke:stroke];
+        label = [self label:text face:face size:scaled alignment:align color:color alpha:alpha stroke:stroke];
         setter = CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)label);
         fit = CTFramesetterSuggestFrameSizeWithConstraints(setter, CFRangeMake(0,0), NULL,
                                                            CGSizeMake(box.size.width, CGFLOAT_MAX), NULL);
@@ -392,14 +492,16 @@ static CTFrameRef frameIn(CTFramesetterRef setter, CGSize size) {
     box.size.height = height;
     CTFrameRef frame = frameIn(setter, box.size);
     CFIndex visible = CTFrameGetVisibleStringRange(frame).length;
-    if ((NSUInteger)visible < text.length && visible > 0) {
-        NSRange tail = [text rangeOfComposedCharacterSequencesForRange:NSMakeRange((NSUInteger)visible-1, 1)];
-        NSString *trimmed = [[text substringToIndex:tail.location] stringByAppendingString:@"…"];
-        NSAttributedString *label = [self label:trimmed face:face size:scaled alignment:align color:color alpha:alpha stroke:stroke];
+    while (visible > 0 && (NSUInteger)visible < label.length) {
+        NSUInteger end = [text rangeOfComposedCharacterSequenceAtIndex:visible-1].location;
+        NSMutableAttributedString *trimmed = [[label attributedSubstringFromRange:NSMakeRange(0,end)] mutableCopy];
+        [trimmed appendAttributedString:[[NSAttributedString alloc] initWithString:@"…" attributes:[label attributesAtIndex:end effectiveRange:NULL]]];
+        label = trimmed;
         CFRelease(frame);
         CFRelease(setter);
         setter = CTFramesetterCreateWithAttributedString((__bridge CFAttributedStringRef)label);
         frame = frameIn(setter, box.size);
+        visible = CTFrameGetVisibleStringRange(frame).length;
     }
     CGContextSaveGState(g);
     CGContextClipToRect(g, box);
@@ -415,7 +517,8 @@ static CTFrameRef frameIn(CTFramesetterRef setter, CGSize size) {
             CTFrameGetLineOrigins(frame,CFRangeMake(i,1),&point);
             CGFloat ascent, descent;
             CGFloat width = CTLineGetTypographicBounds(line,&ascent,&descent,NULL);
-            fill(g,CGRectMake(point.x,point.y-descent,MIN(box.size.width,width+6),ascent+descent),0x111111,1);
+            CGRect highlight = CGRectMake(point.x-3,point.y-descent,width+6,ascent+descent);
+            fill(g,CGRectIntersection(highlight,(CGRect){CGPointZero,box.size}),0x111111,1);
         }
     }
     CTFrameDraw(frame, g);
@@ -436,6 +539,11 @@ static CTFrameRef frameIn(CTFramesetterRef setter, CGSize size) {
     _sizedFonts.countLimit = 36;
     _base = 0x2e4149;
     _accent = 0x83cdb7;
+    if (_custom) {
+        [self applyStyleHints];
+        _custom = nil;
+        if (_background) { _coverProvider = nil; return; }
+    }
     if (_coverProvider) {
         _cover = _coverProvider();
         _coverProvider = nil;
@@ -455,7 +563,7 @@ static CTFrameRef frameIn(CTFramesetterRef setter, CGSize size) {
             if (image) { CGImageRelease(_cover); _cover = image; }
         }
     }
-    if (_style == FullCover) return;
+    if (_style == FullCover || _style == Plain) return;
     CGContextRef sample = bitmap(14, 14);
     if (!sample) return;
     CGContextSetInterpolationQuality(sample, kCGInterpolationHigh);
@@ -482,8 +590,10 @@ static CTFrameRef frameIn(CTFramesetterRef setter, CGSize size) {
     CGContextRef g = cardContext();
     if (!g) return NULL;
     fill(g, canvas, 0x111217, 1);
+    CGContextSaveGState(g);
     switch (_style) {
         case Plain:
+            if (_background) { fill(g, canvas, _background.unsignedIntValue, 1); break; }
             art(g, canvas, _cover, 0, _base);
             fill(g, canvas, 0, .66);
             break;
@@ -766,6 +876,8 @@ static CTFrameRef frameIn(CTFramesetterRef setter, CGSize size) {
         case StyleCount:
             break;
     }
+    CGContextRestoreGState(g);
+    if (_dimArtwork && !self.coverOnly) fill(g, canvas, 0, .35);
     CGImageRef image = CGBitmapContextCreateImage(g);
     CGContextRelease(g);
     return image;
@@ -792,9 +904,11 @@ static CTFrameRef frameIn(CTFramesetterRef setter, CGSize size) {
         x += w + gap;
     }
     if (rows*(tile+gap) > box.size.height) return NO;
+    BOOL reverse = rtl(line);
     for (NSUInteger i = 0; i < words.count; i++) {
         CGRect r = badges[i];
         NSUInteger row = (NSUInteger)(r.origin.y/(tile+gap));
+        if (reverse) r.origin.x = rowWidths[row]-CGRectGetMaxX(r);
         r.origin.x += CGRectGetMidX(box)-rowWidths[row]/2;
         r.origin.y += CGRectGetMidY(box)-(rows*(tile+gap)-gap)/2;
         CGContextSaveGState(g);
@@ -808,7 +922,12 @@ static CTFrameRef frameIn(CTFramesetterRef setter, CGSize size) {
     return YES;
 }
 
-static void bubble(CGContextRef g, CGRect r, unsigned color, BOOL trailing, BOOL angular) {
+static CGRect bubble(CGContextRef g, CGRect r, unsigned color, BOOL trailing, BOOL angular, BOOL flipped) {
+    CGContextSaveGState(g);
+    if (flipped) {
+        CGContextTranslateCTM(g,canvas.size.width,0);
+        CGContextScaleCTM(g,-1,1);
+    }
     if (angular) {
         CGFloat x = r.origin.x, y = r.origin.y, right = CGRectGetMaxX(r), bottom = CGRectGetMaxY(r);
         CGContextMoveToPoint(g,x+13,y);
@@ -822,21 +941,24 @@ static void bubble(CGContextRef g, CGRect r, unsigned color, BOOL trailing, BOOL
         CGContextClosePath(g);
         ink(g,color,1);
         CGContextFillPath(g);
-        return;
+    } else {
+        shape(g,r,20,NO,color,1);
+        CGFloat edge = trailing ? CGRectGetMaxX(r)-14 : r.origin.x+14;
+        CGFloat tip = edge + (trailing ? 20 : -20);
+        CGContextMoveToPoint(g,edge,CGRectGetMaxY(r)-23);
+        CGContextAddQuadCurveToPoint(g,(edge+tip)/2,CGRectGetMaxY(r)-2,tip,CGRectGetMaxY(r));
+        CGContextAddLineToPoint(g,edge,CGRectGetMaxY(r));
+        CGContextClosePath(g);
+        ink(g,color,1);
+        CGContextFillPath(g);
     }
-    shape(g,r,20,NO,color,1);
-    CGFloat edge = trailing ? CGRectGetMaxX(r)-14 : r.origin.x+14;
-    CGFloat tip = edge + (trailing ? 20 : -20);
-    CGContextMoveToPoint(g,edge,CGRectGetMaxY(r)-23);
-    CGContextAddQuadCurveToPoint(g,(edge+tip)/2,CGRectGetMaxY(r)-2,tip,CGRectGetMaxY(r));
-    CGContextAddLineToPoint(g,edge,CGRectGetMaxY(r));
-    CGContextClosePath(g);
-    ink(g,color,1);
-    CGContextFillPath(g);
+    CGContextRestoreGState(g);
+    if (flipped) r.origin.x = canvas.size.width-CGRectGetMaxX(r);
+    return r;
 }
 
 - (void)drawCue:(SGPortCardCueText *)cue context:(CGContextRef)g {
-    Look look = looks[_style];
+    Look look = _look;
     NSString *line = look.uppercase ? cue.line.uppercaseString : cue.line;
     CGRect text = look.text;
     BOOL resting = !line.length;
@@ -848,9 +970,9 @@ static void bubble(CGContextRef g, CGRect r, unsigned color, BOOL trailing, BOOL
     switch (_style) {
         case Receipt: {
             NSString *when = stamp(cue.timeMs);
-            if (line.length && when.length) line = [NSString stringWithFormat:@"%@  %@", when, line];
+            if (line.length && when.length) line = [NSString stringWithFormat:@"\u2068%@\u2069  %@", when, line];
             if (next.length && cue.nextTimeMs >= 0)
-                next = [NSString stringWithFormat:@"%@  %@", stamp(cue.nextTimeMs), next.uppercaseString];
+                next = [NSString stringWithFormat:@"\u2068%@\u2069  %@", stamp(cue.nextTimeMs), next.uppercaseString];
             [self caption:[NSString stringWithFormat:@"#%ld / %ld",(long)cue.index,(long)cue.count]
                        at:CGRectMake(73,513,334,30) face:Mono size:15 align:kCTTextAlignmentCenter color:0x776a57 context:g];
             break;
@@ -898,8 +1020,8 @@ static void bubble(CGContextRef g, CGRect r, unsigned color, BOOL trailing, BOOL
             }
             break;
         case Matrix:
-            if (line.length) line = [NSString stringWithFormat:@"> %@ ▪",line];
-            if (next.length) next = [@"[..] " stringByAppendingString:next];
+            if (line.length) line = [NSString stringWithFormat:@"\u2068>\u2069 %@ ▪",line];
+            if (next.length) next = [@"\u2068[..]\u2069 " stringByAppendingString:next];
             rule(g,34,521,446,521,3,0x1d582e,1);
             if (cue.count > 0) rule(g,34,521,34+412*MIN(1,MAX(0,(CGFloat)cue.index/cue.count)),521,3,0x54f779,1);
             break;
@@ -913,10 +1035,11 @@ static void bubble(CGContextRef g, CGRect r, unsigned color, BOOL trailing, BOOL
         case Cyberpunk:
         case Messages: {
             BOOL angled = _style == Cyberpunk;
+            BOOL flipped = rtl(line.length ? line : cue.previous.length ? cue.previous : next);
             if (!angled && odd) text.origin.x = 45;
             if (cue.previous.length) {
                 CGRect prior = CGRectMake(35,CGRectGetMinY(text)+5,314,63);
-                bubble(g,prior,angled ? 0x153f51 : 0x2b2b2e,NO,angled);
+                prior = bubble(g,prior,angled ? 0x153f51 : 0x2b2b2e,NO,angled,flipped);
                 [self caption:cue.previous at:CGRectInset(prior,14,7) face:Sans size:19 align:kCTTextAlignmentLeft color:0xd9e4ed context:g];
                 text.origin.y += 68;
                 text.size.height -= 68;
@@ -924,7 +1047,7 @@ static void bubble(CGContextRef g, CGRect r, unsigned color, BOOL trailing, BOOL
             if (line.length) {
                 CGFloat reserve = (translation.length ? 35 : 0) + (next.length ? 47 : 0);
                 CGRect r = CGRectMake(text.origin.x-13,text.origin.y+8,text.size.width+20,text.size.height-reserve);
-                bubble(g,r,angled ? 0x1d735f : odd ? 0x2b2b2e : 0x0861bf,!odd,angled);
+                r = bubble(g,r,angled ? 0x1d735f : odd ? 0x2b2b2e : 0x0861bf,!odd,angled,flipped);
                 text = CGRectInset(r,15,12);
                 text.size.height += reserve;
             }
@@ -967,11 +1090,12 @@ static void bubble(CGContextRef g, CGRect r, unsigned color, BOOL trailing, BOOL
                 art(g,CGRectMake(123,185,234,216),_cover,6,_base);
                 text = CGRectMake(47,411,386,102);
             }
-            if (next.length) next = [NSString stringWithFormat:SGL(@"clover.card.next", @"NEXT  %@"), next];
+            if (next.length) next = [NSString stringWithFormat:SGL(@"clover.card.next", @"NEXT  %@"),
+                [NSString stringWithFormat:@"\u2068%@\u2069",next]];
             break;
         }
         case Instagram:
-            if (_artist.length && line.length) line = [NSString stringWithFormat:@"%@  %@", _artist, line];
+            if (_artist.length && line.length) line = [NSString stringWithFormat:@"\u2068%@\u2069  %@", _artist, line];
             break;
         default:
             break;

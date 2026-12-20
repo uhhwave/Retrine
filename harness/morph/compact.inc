@@ -327,9 +327,18 @@ static void afterFrames(void (^block)(void)) {
         [container addSubview:context.from.view];
     }
     UIView *player = opening ? context.to.view : context.from.view;
-    MorphField *field = [[MorphField alloc] initWithFrame:player.bounds];
+    MorphField *field = [[MorphField alloc] initWithFrame:opening ? CGRectZero : player.bounds];
     field.backgroundColor = UIColor.blackColor;
     [player addSubview:field];
+    if (opening) {
+        field.translatesAutoresizingMaskIntoConstraints = NO;
+        [NSLayoutConstraint activateConstraints:@[
+            [field.leadingAnchor constraintEqualToAnchor:player.leadingAnchor],
+            [field.trailingAnchor constraintEqualToAnchor:player.trailingAnchor],
+            [field.topAnchor constraintEqualToAnchor:player.topAnchor],
+            [field.bottomAnchor constraintEqualToAnchor:player.bottomAnchor]
+        ]];
+    }
     liveField = field;
     UIView *grabber = [[UIView alloc] initWithFrame:CGRectMake(165,52,60,6)];
     grabber.backgroundColor = UIColor.whiteColor;
@@ -664,6 +673,15 @@ static void afterFrames(void (^block)(void)) {
         });
     });
 }
+- (void)checkRestoredField:(UIView *)overlay {
+    HARNESS_CHECK(liveField && overlay.subviews.firstObject == liveField && !liveField.translatesAutoresizingMaskIntoConstraints);
+    CGRect bounds = overlay.bounds;
+    overlay.bounds = CGRectMake(0, 0, 360, 780);
+    [overlay layoutIfNeeded];
+    HARNESS_CHECK(CGRectEqualToRect(liveField.frame, overlay.bounds));
+    overlay.bounds = bounds;
+    [overlay layoutIfNeeded];
+}
 - (void)cancelPullUp:(NSInteger)variant {
     self.variant = variant;
     [self fixtureInteractive:YES opening:YES];
@@ -683,6 +701,7 @@ static void afterFrames(void (^block)(void)) {
             return self.context.completed && !sg_coverHeld;
         }, ^{
             HARNESS_CHECK(!self.flyingDisc && (!sg_liveDisc || sg_liveDisc.alpha == 1) && !self.context.result);
+            [self checkRestoredField:self.context.to.view];
             if (variant) [self cancelPullUp:variant == 4 ? 7 : 0];
             else [self tapOpen:4];
         });
@@ -748,11 +767,21 @@ static void afterFrames(void (^block)(void)) {
 }
 - (void)interrupted:(BOOL)reparent {
     [self fixtureInteractive:YES opening:YES];
+    liveField.backgroundColor = UIColor.whiteColor;
     [self drag:.35 velocity:1];
     afterFrames(^{
         UIView *overlay = self.context.to.view;
-        CALayer *mask = overlay.layer.mask.presentationLayer;
-        nearValue(mask ? mask.bounds.size.width : [self drawn:overlay].size.width, 379.6, @"interactive open face");
+        nearValue([self drawn:liveField].size.width, 379.6, @"interactive open face");
+        HARNESS_CHECK(liveField.superview == overlay && !liveField.translatesAutoresizingMaskIntoConstraints);
+        // Sample the same presentation clock as the follower; UIKit snapshots resample the paused native animator.
+        CALayer *scene = self.context.containerView.layer.presentationLayer;
+        // At 35% the white field covers x=5.2…384.8, y=453.05…784.85 at 35% opacity.
+        checkCoverPixel(scene, CGPointMake(6,620), 89,89,89, @"open left edge");
+        checkCoverPixel(scene, CGPointMake(383,620), 89,89,89, @"open right edge");
+        checkCoverPixel(scene, CGPointMake(195,783), 89,89,89, @"open bottom edge");
+        checkCoverPixel(scene, CGPointMake(195,454), 89,89,89, @"open top edge");
+        checkCoverPixel(scene, CGPointMake(195,452), 0,0,0, @"above open face");
+        checkCoverPixel(scene, CGPointMake(195,785), 0,0,0, @"below open face");
         CGFloat artWidth = [self drawn:self.flyer].size.width;
         [self checkDiscPrint];
         HARNESS_CHECK(artWidth > 40 && artWidth < 342 && sg_cover.alpha == 0);
@@ -760,7 +789,7 @@ static void afterFrames(void (^block)(void)) {
         HARNESS_CHECK(range.minimum == 80 && range.maximum == 120 && range.preferred == 120);
         [self drag:.98 velocity:1];
         afterFrames(^{
-            nearValue(overlay.layer.mask.presentationLayer.bounds.size.width, 389.68, @"held open face");
+            nearValue([self drawn:liveField].size.width, 389.68, @"held open face");
             [self checkDiscPrint];
             UIImageView *oldArt = self.flyer;
             HARNESS_CHECK([self drawn:oldArt].size.width > artWidth);
@@ -806,6 +835,7 @@ static void afterFrames(void (^block)(void)) {
                             afterFrames(^{
                                 nearValue([self drawn:overlay].origin.y, 697, @"native close endpoint");
                                 [self release:NO then:^{
+                                    [self checkRestoredField:overlay];
                                     if (!reparent) [self interrupted:YES];
                                     else [self tapCheck];
                                 }];
@@ -842,7 +872,7 @@ static void afterFrames(void (^block)(void)) {
     HarnessWhen(@"tap open follows the moving native bar", ^BOOL {
         CALayer *overlay = self.context.to.view.layer.presentationLayer;
         return overlay && fabs(overlay.opacity - fraction) < .001 &&
-               self.context.to.view.layer.mask.presentationLayer.bounds.size.width > (first ? 374 : 380);
+               [self drawn:liveField].size.width > (first ? 374 : 380);
     }, ^{
         CALayer *shown = landing.layer.presentationLayer;
         HARNESS_CHECK(shown.opacity > 0 && !shown.hidden && shown.masksToBounds && shown.cornerRadius == 24);
@@ -871,6 +901,7 @@ static void afterFrames(void (^block)(void)) {
             return self.context.completed && !self.context.to.view.layer.mask;
         }, ^{
             HARNESS_CHECK(self.context.result && !landing.superview && !bar.layer.mask && !sg_coverHeld && !self.flyer);
+            [self checkRestoredField:self.context.to.view];
             if (self.variant == 4) [self tapOpen:0];
             else [self protectedPathsCheck];
         });
@@ -946,7 +977,7 @@ static void afterFrames(void (^block)(void)) {
     HARNESS_CHECK(overlay.layer.mask && self.transition->tabBarSnapshotView.hidden);
     [self drag:.8 velocity:1];
     HarnessWhen(@"live glass and CD in the open morph", ^BOOL {
-        return overlay.layer.mask.bounds.size.width > 380 && sg_coverHeld;
+        return [self drawn:liveField].size.width > 380 && sg_coverHeld;
     }, ^{
         __block SGRPlayerCoverCDView *disc = nil;
         __block UIView *glass = nil;

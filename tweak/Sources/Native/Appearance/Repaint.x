@@ -1,6 +1,7 @@
 // Keeps the areas the native look's tweaks stripped transparent when Spotify repaints them.
 #import "Core/SGCore.h"
 #import "Repaint.h"
+#import "Shared/AppBackground/SGAppBackground.h"
 
 __weak UIView *sg_lyricsCardRoot = nil;
 __weak UIView *sg_lyricsPageRoot = nil;
@@ -9,7 +10,7 @@ __weak UIView *sg_npvBackdropRoot = nil;
 
 %hook CALayer
 - (void)setBackgroundColor:(CGColorRef)color {
-    if (!NSThread.isMainThread) {
+    if (!NSThread.isMainThread || (SGBackgroundPaint && SGBackgroundLayer(self))) {
         %orig;
         return;
     }
@@ -28,6 +29,7 @@ __weak UIView *sg_npvBackdropRoot = nil;
             }
         }
     }
+    if (SGBackgroundPaint) color = SGBackgroundPaint(self, color);
     %orig(color);
 }
 %end

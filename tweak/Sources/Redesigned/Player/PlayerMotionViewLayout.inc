@@ -106,11 +106,10 @@
     _soft.mask.frame = _soft.bounds;
     _softPicture.frame = CGRectMake(0, 0, softWidth, height);
     _softClip.frame = _softPicture.bounds;
-    CATransform3D mirror = CATransform3DMakeTranslation(0, height * (1 + kMirrorStretch), 0);
-    _soft.instanceTransform = CATransform3DScale(mirror, 1, -kMirrorStretch, 1);
+    _soft.instanceTransform = SGRHeroMirror(height);
     NSNumber *(^at)(CGFloat) = ^NSNumber *(CGFloat y) { return @(MIN(1, MAX(0, y / total))); };
     CGFloat screen = _screenHeight > 0 ? MIN(_screenHeight, total) : total, adjustFrom = screen * kAdjustFrom;
-    arcRamp((CAGradientLayer *)_soft.mask, softWidth, total, height * kSoftFrom, height * kSoftWhole);
+    SGRHeroArcRamp((CAGradientLayer *)_soft.mask, softWidth, total, height * kSoftFrom, height * kSoftWhole);
     NSMutableArray *adjustAt = [NSMutableArray arrayWithCapacity:1 + kAdjustSteps];
     for (int j = 0; j <= kAdjustSteps; j++) [adjustAt addObject:at(adjustFrom + (screen - adjustFrom) * j / kAdjustSteps)];
     for (CAGradientLayer *layer in @[_adjust, _adjustLift]) {

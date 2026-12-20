@@ -28,6 +28,8 @@ PLIST
 "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Redesigned/Search/SearchResultColor.x" > "$OUT/SearchResultColor.m"
 "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Redesigned/Home/HomeHeadings.x" > "$OUT/HomeHeadings.m"
 "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Redesigned/Kit/SGRAmoled.x" > "$OUT/SGRAmoled.m"
+"${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Redesigned/Kit/SGRRepaint.x" > "$OUT/SGRRepaint.m"
+"${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Shared/AppBackground/SGAppBackground.x" > "$OUT/SGAppBackground.m"
 "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Redesigned/Kit/SGRAccent.x" > "$OUT/SGRAccent.m"
 sed -n -e '/^void SGRPlayerPlaceGlyph(/,/^}/p' \
     -e '/^static const CGFloat kBarFillAlpha =/,/^static char kBarKey,/{ /^static char kBarKey,/!p; }' \
@@ -39,6 +41,7 @@ sed -n -e '/^static NSString \*const kSortID =/p' -e '/^static NSString \*const 
     -e '/^static BOOL selectedChip(/,/^static BOOL filterOn(/{ /^static BOOL filterOn(/!p; }' \
     "$SRC/Redesigned/Library/LibraryMenu.m" > "$OUT/library-layers.inc"
 sed -n -e '/^static void paintHeaderLayers(/,/^static void reconcileLibraryInset(/{ /^static void reconcileLibraryInset(/!p; }' \
+    -e '/^UIView \*SGRLibraryRootHeaderIn(/,/^}/p' \
     -e '/^UIView \*SGRLibraryPageAbove(/,/^}/p' \
     -e '/^static void backRootChips(/,/^}/p' "$SRC/Redesigned/Library/LibraryHeader.x" >> "$OUT/library-layers.inc"
 sed -n -e '/^static BOOL isHomeCardLabel(UIView \*label);/p' -e '/^static BOOL isHomeCardLabel(UIView \*label) {/,/^}/p' \
@@ -57,7 +60,12 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -isysroot "$
     -I"$SRC/Redesigned/Search" "$OUT/SearchPage.m" "$OUT/SearchResultColor.m" "$OUT/HomeHeadings.m" "$OUT/LargeCard.m" "$OUT/SGRAmoled.m" "$OUT/SGRAccent.m" \
     "$SRC/Shared/LikedSongs/LikedMarks.m" "$SRC/Redesigned/Kit/SGRRestyle.m" "$SRC/Redesigned/Kit/SGRRollingDigits.m" \
     "$SRC/Redesigned/Kit/SGRRefinements.m" \
+    "$OUT/SGRRepaint.m" "$OUT/SGAppBackground.m" -I"$SRC/Shared/AppBackground" \
+    "$SRC/Shared/AppBackground/SGAppBackgroundView.m" "$SRC/Shared/AppBackground/SGAppBackgroundStore.m" \
+    "$SRC/Shared/AppBackground/SGAppBackgroundSettings.m" "$SRC/Shared/AppBackground/SGAppBackgroundPhoto.m" \
+    "$SRC/Core/SGDataRoot.m" -framework ImageIO -framework PhotosUI \
     "$SRC/Redesigned/Kit/SGRHeaderInfo.m" "$SRC/Redesigned/Kit/SGRActionRow.m" "$SRC/Redesigned/Kit/SGRDownload.m" \
+    "$SRC/Redesigned/Kit/SGRStretchHero.m" "$SRC/Redesigned/Kit/SGRHeroVeil.m" \
     "$SRC/Redesigned/Theme/SGRThemeStore.m" "$SRC/Redesigned/Theme/SGRThemePalette.m" "$SRC/Redesigned/Theme/SGRThemeSettings.m" \
     "$SRC/Redesigned/Kit/SGRPalette.m" "$SRC/Redesigned/Kit/SGRAccentContext.m" \
     "$SRC/Redesigned/Kit/SGRSurface.m" "$SRC/Redesigned/Kit/SGRGlass.m" "$SRC/Redesigned/Kit/SGRGlyph.m" \

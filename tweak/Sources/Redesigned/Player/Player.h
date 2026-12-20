@@ -451,6 +451,9 @@ void SGRPlayerReconcileFallbackSwitches(void);
 BOOL SGRPlayerVisualiserFallbackWanted(void);
 // The animated artwork follows the lyrics: blurred behind them (PlayerMotion.x).
 void SGRPlayerMotionLyricsChanged(void);
+#if SG_CLOVER
+void SGRPlayerMotionCoverReplaced(BOOL replaced);
+#endif
 // The field was laid out (PlayerField.x): the clip goes onto it, and the cover is hidden or shown again.
 void SGRPlayerMotionFieldLaidOut(void);
 // The player's field is on screen and its controller has not disappeared. Main-thread changes only.

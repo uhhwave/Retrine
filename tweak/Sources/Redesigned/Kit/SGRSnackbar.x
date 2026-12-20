@@ -1,6 +1,7 @@
 #import "Core/SGCore.h"
 #import "SGRSurface.h"
 #import "SGRGlass.h"
+#import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 
 static UILabel *innerLabel(UIView *view) {
     if ([view isKindOfClass:UILabel.class]) return (UILabel *)view;
@@ -88,6 +89,9 @@ static void styleToast(UIView *snackbar) {
 %hook SGRTooltipContainer
 - (void)layoutSubviews {
     %orig;
+    UIView *tooltip = (UIView *)self;
+    SGRBarTrackListeningBanner(tooltip, SGApplyListeningBanner(tooltip, SGListeningBannerFormats()));
+    if (!SGBelowiOS26()) return;
     UIView *card = nil;
     for (UIView *child in ((UIView *)self).subviews) {
         if (!card || CGRectGetWidth(child.bounds) > CGRectGetWidth(card.bounds)) card = child;
@@ -103,8 +107,9 @@ static void styleToast(UIView *snackbar) {
 
 %ctor {
     if (!SGRedesignedUI()) return;
-    if (!SGBelowiOS26()) return;
-    %init;
+    if (SGBelowiOS26()) {
+        %init;
+    }
     Class tooltip = NSClassFromString(@"Messaging_TooltipPresenterImpl.TooltipContainerView");
     if (tooltip) {
         %init(Tooltip, SGRTooltipContainer = tooltip);

@@ -520,6 +520,24 @@ static void checkHeader(BOOL baseline) {
     [info layoutIfNeeded];
     HARNESS_CHECK([play.accessibilityLabel isEqual:@"Pause"] && glyphOf(play).image.isSymbolImage);
     HARNESS_CHECK(!sameShot(roundShot, shoot(roundStage, nil), 3));
+    BOOL heart = SGFlag(SGKeyArtistFollowHeart, NO);
+    __block BOOL following = NO;
+    info.trailingState = ^BOOL(BOOL *on) { *on = following; return YES; };
+    info.trailingOffSymbol = SGArtistFollowSymbol(heart, NO);
+    info.trailingOnSymbol = SGArtistFollowSymbol(heart, YES);
+    UIButton *source = [UIButton new];
+    source.accessibilityLabel = @"Follow";
+    [info showShuffle:nil play:spotify.superview trailing:source trailingFallback:nil playColor:page];
+    [info layoutIfNeeded];
+    UIImageView *follow = [info valueForKeyPath:@"trailing.glyph"];
+    BOOL expectHeart = [sgh_mode isEqual:@"accent"];
+    HARNESS_CHECK([follow.image isEqual:[UIImage systemImageNamed:expectHeart ? @"heart" : @"star"]]);
+    HARNESS_CHECK([follow.tintColor isEqual:SGRSecondary()]);
+    following = YES;
+    [info trailingStateChanged];
+    HARNESS_CHECK([follow.image isEqual:[UIImage systemImageNamed:expectHeart ? @"heart.fill" : @"star.fill"]]);
+    HARNESS_CHECK([follow.tintColor isEqual:sgh_accent]);
+    NSLog(@"[harness] PASS artist Follow %@: neutral to accent", expectHeart ? @"heart" : @"star");
     for (UIView *view in @[albumStage, roundStage, spotify.superview]) [view removeFromSuperview];
 }
 
@@ -568,6 +586,11 @@ static void checkSettings(UINavigationController *nav) {
     SGRPagePreview *card = cardIn(page.view);
     UIView *controls = withIdentifier(card, @"retrine.preview.header.controls");
     if (!card || controls.subviews.count != 3) HARNESS_FAIL(@"no preview card or header controls");
+    SGModRow *heart = rowWithKey((SGModPage *)page, SGKeyArtistFollowHeart);
+    HARNESS_CHECK(heart && !heart.defaultOn);
+    UIImageView *follow = (UIImageView *)controls.subviews.lastObject.subviews.lastObject;
+    NSString *expectedSymbol = [sgh_mode isEqual:@"accent"] ? @"heart" : @"star";
+    HARNESS_CHECK([follow.image isEqual:SGRPreviewSymbol(expectedSymbol, UIColor.whiteColor).image]);
     UIView *play = controls.subviews[1];
     UIImageView *glyph = nil;
     for (UIView *view in play.subviews) if ([view isKindOfClass:UIImageView.class]) glyph = (UIImageView *)view;

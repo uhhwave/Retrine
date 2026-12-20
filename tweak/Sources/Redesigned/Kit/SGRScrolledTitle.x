@@ -80,10 +80,9 @@ static void applyTitle(UIView *title) {
     if (sg_showTitles && SGBelowiOS26() && !objc_getAssociatedObject(title, &kTitleStateKey)) return;
     UINavigationController *navigation = navigationOf(title);
     id<UIViewControllerTransitionCoordinator> transition = navigation.transitionCoordinator;
+    BOOL owned = !SGBelowiOS26() && SGRLayoutNavigationTitle(navigation, title);
     if (transition) {
-        // A bar may hold the outgoing and incoming titles together. Keep existing concealment,
-        // and decide ownership again only after a completed or cancelled push/pop has settled.
-        if (objc_getAssociatedObject(title, &kTitleStateKey)) concealTitle(title);
+        if (owned || objc_getAssociatedObject(title, &kTitleStateKey)) concealTitle(title);
         if (!objc_getAssociatedObject(title, &kTransitionKey)) {
             objc_setAssociatedObject(title, &kTransitionKey, transition, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             __weak UIView *weakTitle = title;
@@ -96,7 +95,6 @@ static void applyTitle(UIView *title) {
         }
         return;
     }
-    BOOL owned = !SGBelowiOS26() && SGRLayoutNavigationTitle(navigation, title);
     if (owned || (!sg_showTitles && isContentPage(navigation.topViewController))) concealTitle(title);
     else restoreTitle(title);
 }

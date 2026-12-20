@@ -5,7 +5,7 @@
 //   a page row's value followed by its chevron, the chevron at the trailing end, and a row's color swatch before its
 //   value, the swatch at the leading side (Settings/SGModPage.m)
 //   Sing's card with its level column at the trailing side and play at the leading one (Shared/Sing/SGSingCard.m)
-//   the mic's upright slider filled from the bottom whichever the direction (Redesigned/Lyrics/SGRSingButton.m)
+//   the mic's pill filled from the bottom whichever the direction (Redesigned/Lyrics/SGRSingButton.m)
 //   a recap story bar filling from its leading end, and a tap going back only in the story's leading third
 //   (Shared/ListeningStats/RecapStory.m)
 //   a title too long for its line starting at the leading edge and gliding toward the trailing side
@@ -127,19 +127,15 @@ static void checkSingCard(UIView *host) {
     if (rtl ? column >= play : column <= play) HARNESS_FAIL(@"Sing card: column at %.0f, play at %.0f", column, play);
 }
 
-// The panel's slider drawn on screen: its green fill measured from a render of the host. The panel is shown with an
+// The mic's pill drawn on screen: its fill, colored green, measured from a render of the host. The pill grows with an
 // animation that the host may not have drawn yet (a slow simulator draws nothing in the first frames), so the render
 // is taken again until the fill is there; only its place is the check.
-static void measureMicSlider(UIView *host, SGRSingButton *mic, CFTimeInterval deadline, void (^then)(void)) {
-    NSMutableArray<UISlider *> *sliders = [NSMutableArray array];
-    findViews(mic, UISlider.class, sliders);
-    HARNESS_CHECK(sliders.count == 1);
-    UISlider *slider = sliders[0];
+static void measureMicPill(UIView *host, SGRSingButton *mic, CFTimeInterval deadline, void (^then)(void)) {
+    UIView *track = [mic valueForKey:@"track"], *fill = [mic valueForKey:@"fill"];
+    HARNESS_CHECK([[mic valueForKey:@"expanded"] boolValue] && track && fill);
     {
-        slider.minimumTrackTintColor = UIColor.greenColor;
-        slider.maximumTrackTintColor = UIColor.redColor;
-        [slider layoutIfNeeded];
-        CGRect box = [slider convertRect:slider.bounds toView:host];
+        fill.backgroundColor = UIColor.greenColor;
+        CGRect box = [track convertRect:track.bounds toView:host];
         UIImage *image = [[[UIGraphicsImageRenderer alloc] initWithSize:host.bounds.size] imageWithActions:^(UIGraphicsImageRendererContext *context) {
             [host drawViewHierarchyInRect:host.bounds afterScreenUpdates:YES];
         }];
@@ -152,7 +148,7 @@ static void measureMicSlider(UIView *host, SGRSingButton *mic, CFTimeInterval de
         CGContextRelease(bitmap);
         CGColorSpaceRelease(space);
         CGFloat scale = width / host.bounds.size.width;
-        // Green rows of the track: the average height they are drawn at, in the slider's upright box.
+        // Green rows of the pill: the average height they are drawn at, in its upright box.
         const uint8_t *p = pixels.bytes;
         double greenY = 0, greenCount = 0;
         for (size_t y = (size_t)(CGRectGetMinY(box) * scale); y < (size_t)(CGRectGetMaxY(box) * scale) && y < height; y++) {
@@ -162,27 +158,27 @@ static void measureMicSlider(UIView *host, SGRSingButton *mic, CFTimeInterval de
             }
         }
         if (greenCount == 0) {
-            if (CACurrentMediaTime() >= deadline) HARNESS_FAIL(@"mic slider: no fill drawn in %@", NSStringFromCGRect(box));
+            if (CACurrentMediaTime() >= deadline) HARNESS_FAIL(@"mic pill: no fill drawn in %@", NSStringFromCGRect(box));
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 20), dispatch_get_main_queue(), ^{
-                measureMicSlider(host, mic, deadline, then);
+                measureMicPill(host, mic, deadline, then);
             });
             return;
         }
         CGFloat middle = CGRectGetMidY(box) * scale;
-        if (greenY / greenCount <= middle) HARNESS_FAIL(@"mic slider: the fill sits above the middle (%.0f over %.0f)", greenY / greenCount, middle);
+        if (greenY / greenCount <= middle) HARNESS_FAIL(@"mic pill: the fill sits above the middle (%.0f over %.0f)", greenY / greenCount, middle);
         then();
     }
 }
 
-// The mic's slider at a fifth of its range: its accent fill is the run of track below the thumb.
-static void checkMicSlider(UIView *host, void (^then)(void)) {
+// The mic's pill at a fifth of its range: its fill is the run of the pill from the bottom.
+static void checkMicPill(UIView *host, void (^then)(void)) {
     SGSetSingLevel(0.4f);
     SGRSingButton *mic = [[SGRSingButton alloc] initWithFrame:CGRectMake(300, 400, 44, 44)];
     [host addSubview:mic];
     [mic layoutIfNeeded];
-    [mic performSelector:@selector(showPanel)];
+    [mic performSelector:@selector(expand)];
     CFTimeInterval deadline = CACurrentMediaTime() + 60;
-    dispatch_async(dispatch_get_main_queue(), ^{ measureMicSlider(host, mic, deadline, then); });
+    dispatch_async(dispatch_get_main_queue(), ^{ measureMicPill(host, mic, deadline, then); });
 }
 
 static void checkRecapBar(UIView *host) {
@@ -300,7 +296,7 @@ static void checkMarquee(UIView *host) {
         checkRecapBar(host);
         checkRecapTaps(host);
         checkMarquee(host);
-        checkMicSlider(host, ^{
+        checkMicPill(host, ^{
             fprintf(stderr, "[harness] PASS %s\n", rtl ? "rtl" : "ltr");
             exit(0);
         });

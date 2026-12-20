@@ -83,9 +83,9 @@ static void observe(unsigned kind,const uint64_t *frame,uintptr_t image) {
         uint8_t fileID[20]={0};BOOL fileRead=readBytes(frame[1],fileID,sizeof(fileID));uintptr_t success=0,failure=0;
         BOOL successRead=readBytes(frame[4],&success,sizeof(success)),failureRead=readBytes(frame[5],&failure,sizeof(failure));
         Dl_info target={0};BOOL targetLocated=dladdr((void *)(uintptr_t)frame[9],&target)!=0;
-        static const uint8_t providerHead[]={0xff,0x03,0x06,0xd1,0xfc,0x6f,0x12,0xa9,0xfa,0x67,0x13,0xa9,0xf8,0x5f,0x14,0xa9};
-        uint8_t head[sizeof(providerHead)];
-        BOOL providerVerified=image&&targetLocated&&(uintptr_t)target.dli_fbase==image&&frame[9]-image==SAP_TARGET_PROVIDER-UINT64_C(0x100000000)&&readBytes(frame[9],head,sizeof(head))&&!memcmp(head,providerHead,sizeof(head));
+        uint8_t head[16];
+        _Static_assert(sizeof(SAPProfileProviderHead)>=sizeof(head),"provider head too short");
+        BOOL providerVerified=image&&targetLocated&&(uintptr_t)target.dli_fbase==image&&frame[9]-image==SAP_TARGET_PROVIDER-UINT64_C(0x100000000)&&readBytes(frame[9],head,sizeof(head))&&!memcmp(head,SAPProfileProviderHead,sizeof(head));
         NSString *trackURI=fileRead?trackForFile(fileID):nil;BOOL linked=[trackURI hasPrefix:@"spotify:track:"];
         SAPTraceID op=SAPTraceBegin(@"native_offline_key_request",@"verified_spotify_call_site",@{@"argument_before_call":@((uint32_t)frame[2]),
             @"target_is_verified_provider":@(providerVerified),@"target_image":target.dli_fname?@(target.dli_fname):@"unresolved",

@@ -4,6 +4,7 @@ JSON owns target facts; patchers own instruction emission. The legacy runtime
 adapter is retained until the companion migration replaces its consumers.
 """
 from dataclasses import dataclass
+from typing import Optional
 import json
 import re
 import struct
@@ -49,7 +50,8 @@ class Profile(Target):
     minimum_tracks: int
     minimum_music_duration_seconds: int
     wrapper_manager_offset: int
-    queue_flags_offset: int
+    # None: no verified queue-flag block for this layout, so the adapter reports the queue fields unavailable.
+    queue_flags_offset: Optional[int]
     provider_offset: int
     trace_owner_offset: int
     trace_descriptor_offset: int
@@ -62,10 +64,13 @@ class Profile(Target):
     export_points: tuple
     export_windows: tuple
     export_cave_capacity: int
-    # Newer builds keep each quota counter behind its own pointer in the
-    # manager. (field name, manager pointer offset, value size in bytes).
-    quota_field_pointers: tuple = None
-    owner_descriptor_offset: int = None
+    # 9.2.10 stores the manager's quota/counter fields behind pointers; older builds inline them.
+    quota_indirect: bool = False
+    # 9.2.10's wrapper ivar points at a holder object that keeps the offline manager at this offset;
+    # 0 means the ivar points at the manager itself.
+    manager_holder_offset: int = 0
+    # 9.2.10 keeps each queue flag behind its own pointer slot from queue_flags_offset.
+    queue_flags_indirect: bool = False
     # Target provenance owns the evidence required to admit these layouts.
     @property
     def unverified_fields(self):
@@ -138,9 +143,6 @@ def target_from_json(data):
         jailbreak=admission["jailbreak"], export_points=points,
         export_windows=tuple((name, int(w["address"], 16), bytes.fromhex(w["bytes"])) for name, w in export["windows"].items()),
         export_cave_capacity=export["cave_stride"],
-        quota_field_pointers=tuple((name, int(value[0], 16), int(value[1]))
-                                   for name, value in native.get("quota_field_pointers", {}).items()) or None,
-        owner_descriptor_offset=export.get("owner_descriptor_offset"),
         **{**runtime, "objc_abi": tuple(tuple(row) for row in runtime["objc_abi"])})
 
 

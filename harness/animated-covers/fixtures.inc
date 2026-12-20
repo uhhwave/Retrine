@@ -90,6 +90,7 @@ const CGFloat SGRRadiusArtwork = 12, SGRRadiusCover = 8;
 atomic_bool SGRThemeActive;
 SGRThemePalette *SGRThemeForPage(NSString *page) { return nil; }
 void (*SGRThemeStyle)(UIView *, UIColor *, UIColor *);
+BOOL SGRAccentIsToken(UIColor *color) { return NO; }
 UIColor *SGRStockHairline(void) { return UIColor.separatorColor; }
 UIColor *SGRStockElevated(UIColor *field) { return [UIColor colorWithWhite:0.12 alpha:1]; }
 UIView *SGRGlassInside(UIView *control, const void *key, CGFloat side) {

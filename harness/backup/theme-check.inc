@@ -1,4 +1,20 @@
 static void checkThemeBackup(NSUserDefaults *store, NSString *suite) {
+    NSDictionary *background = @{@"spotifyglass.background.mode":@2, @"spotifyglass.background.rgb":@0xFFEEDD};
+    NSMutableDictionary *local = background.mutableCopy;
+    local[@"spotifyglass.background.photo"] = @"background.jpg";
+    local[@"spotifyglass.background.path"] = @"/local/private";
+    local[@"spotifyglass.background.data"] = @"photo";
+    HARNESS_CHECK([exportSettings(local) isEqual:background]);
+    importSettings(exportSettings(local), store, @{});
+    HARNESS_CHECK([[store persistentDomainForName:suite] isEqual:background]);
+    for (id invalid in @[@YES, @(-1), @0.5, @0x1000000, @"1"]) {
+        NSDictionary *bad = @{SGKeyAppBackgroundMode:invalid, SGKeyAppBackgroundRGB:invalid};
+        importSettings(bad, store, background);
+        HARNESS_CHECK(!exportSettings(bad).count && [[store persistentDomainForName:suite] isEqual:background]);
+    }
+    HARNESS_CHECK(!exportSettings(@{SGKeyAppBackgroundMode:@4}).count);
+    [store removePersistentDomainForName:suite];
+    puts("background backup: portable mode/RGB, no photo and invalid values passed");
     NSString *identifier = @"4606FD8C-28F4-4F62-9941-0AAF06B0E812";
     NSDictionary *preset = @{@"id":identifier, @"name":@"Ocean", @"base":@"artwork",
         @"roles":@{@"card":@0, @"primary":@0xFFFFFF}, @"pages":@{@"home":@{@"accent":@0x117799}}};

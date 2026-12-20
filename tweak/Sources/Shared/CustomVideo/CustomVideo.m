@@ -316,7 +316,11 @@ static NSString *videoTime(double seconds) {
 
 - (BOOL)prefersStatusBarHidden { return YES; }
 - (BOOL)prefersHomeIndicatorAutoHidden { return _chrome.hidden; }
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return UIInterfaceOrientationMaskAllButUpsideDown; }
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    // On phones only the canvas turns; dismissal must use the presenting player's portrait coordinates.
+    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone
+        ? UIInterfaceOrientationMaskPortrait : UIInterfaceOrientationMaskAllButUpsideDown;
+}
 
 - (UIButton *)button:(NSString *)symbol label:(NSString *)label action:(SEL)action {
     UIButton *button = action ? [UIButton buttonWithType:UIButtonTypeSystem] : [SGVideoMenuButton new];
@@ -479,7 +483,8 @@ static NSString *videoTime(double seconds) {
     SGCustomVideo *videos = SGCustomVideos();
     NSString *key = currentKey();
     if (![videos attached:key]) {
-        [self close];
+        // There is no frame to animate out once playback has detached the old track.
+        [self.presentingViewController dismissViewControllerAnimated:NO completion:nil];
         return;
     }
     if (![_key isEqual:key]) {

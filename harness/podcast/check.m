@@ -1,4 +1,5 @@
 #import "../harness-fail.h"
+#import <objc/runtime.h>
 #import "Core/SGCore.h"
 #import "Podcast.h"
 #import "Episode.h"
@@ -392,23 +393,36 @@ static void checkClock(UIViewController *sheet, UITableView *list) {
     [sheet viewDidAppear:NO];
 }
 
+// UIKit can retain the controller in deferred appearance blocks past CATransaction completion.
+@interface SheetRelease : NSObject
+@property (copy) dispatch_block_t completion;
+@end
+@implementation SheetRelease
+- (void)dealloc {
+    dispatch_async(dispatch_get_main_queue(), _completion);
+}
+@end
+
 static void checkClockRelease(UIView *host, Class sheetClass) {
     UIViewController *sheet = [sheetClass new];
     [sheet setValue:SGREpisode.current forKey:@"episode"];
     __weak UIViewController *released = sheet;
-    [CATransaction begin];
     [host addSubview:sheet.view];
     [sheet viewDidAppear:NO];
     NSTimer *timer = sheetClock(sheet);
     HARNESS_CHECK(timer.valid);
-    [sheet.view removeFromSuperview];
-    [CATransaction setCompletionBlock:^{
+    SheetRelease *release = [SheetRelease new];
+    // Removing the view first would let viewDidDisappear invalidate the clock before dealloc.
+    UIView *view = sheet.view;
+    release.completion = ^{
         HARNESS_CHECK(!released && !timer.valid);
+        [view removeFromSuperview];
         puts("Podcast checks: PASS");
         fflush(stdout);
         exit(0);
-    }];
-    [CATransaction commit];
+    };
+    static char releaseKey;
+    objc_setAssociatedObject(sheet, &releaseKey, release, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 static void checkSheet(PodcastPage *owner) {

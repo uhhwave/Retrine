@@ -102,13 +102,16 @@ static void styleCard(SGRArtistSectionStyle *style) {
 }
 
 // Loaded albums start with the title; Latest Release alone has a smaller pretitle before it.
+// During fitting label bounds can still be empty and the whole row can be fading in.
 static BOOL latestRelease(UIView *row) {
     if (!SGClassEndsWith(row.class, @"ListRow")) return NO;
     __block UILabel *first = nil;
     UILabel *second = (id)itemView(row, ^BOOL(UIView *view) {
         if (![view.accessibilityIdentifier isEqual:@"Encore.Label-internal"] ||
             ![view.superview.accessibilityIdentifier isEqual:@"Encore.Label"] ||
-            ![view isKindOfClass:UILabel.class] || !((UILabel *)view).text.length || !SGRVisibleThroughRow(view, row)) return NO;
+            ![view isKindOfClass:UILabel.class] || !((UILabel *)view).text.length) return NO;
+        for (UIView *part = view; part != row; part = part.superview)
+            if (part.hidden || part.alpha == 0) return NO;
         if (first) return YES;
         first = (UILabel *)view;
         return NO;
@@ -130,9 +133,8 @@ static UIView *sectionCard(UICollectionViewCell *cell) {
     });
 }
 
-static void styleSection(UICollectionViewCell *cell, BOOL visible) {
+static void styleSection(UICollectionViewCell *cell, UIView *element) {
     SGRArtistSectionStyle *style = objc_getAssociatedObject(cell, &sectionStyleKey);
-    UIView *element = visible ? sectionCard(cell) : nil;
     if (style && (!element || element != style.element)) {
         restoreSection(style);
         [cardCells removeObject:cell];

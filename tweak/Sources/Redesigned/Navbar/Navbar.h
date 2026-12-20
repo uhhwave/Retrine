@@ -56,6 +56,7 @@ extern NSNotificationName const SGRNavbarStockDidChange;
 // The setter takes them from any thread, as Spotify reads its list on a thread of its choosing: on the main queue it
 // keeps them and lays the bar out again (SGRRefreshTabBar) when they differ from those kept.
 NSDictionary<NSString *, NSString *> *SGRNavbarStockURIs(void);
+NSString *SGRNavbarStockPage(NSString *title);
 void SGRSetNavbarStockURIs(NSDictionary<NSString *, NSString *> *urisByTitle);
 // The SF Symbol for each page Spotify's tabs open, keyed by every URI Spotify opens that page by (NavbarLayout.m).
 NSDictionary<NSString *, NSString *> *SGRNavbarPageSymbols(void);

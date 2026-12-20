@@ -30,6 +30,9 @@ NSInteger SAPFixtureActionCount(void) {return SAPFixtureActionsPerformed;}
 // Offline access on with the backup patch in, as a build that took both default patches; changing it is refused.
 NSString *const SAPOfflineAccessDidChangeNotification=@"FixtureOfflineAccessChanged";
 BOOL SAPOfflineBackupPatched(void) {return YES;}
+static BOOL hiddenBackup;
+BOOL SAPOfflineBackupHidden(void) {return hiddenBackup;}
+void SAPSetOfflineBackupHidden(BOOL hidden,void (^completion)(BOOL)) {hiddenBackup=hidden;completion(YES);}
 NSInteger SAPOfflineAccessLastState(void) {return 1;}
 NSInteger SAPOfflineBackupLastCount(void) {return 12;}
 void SAPOfflineBackupRefreshCount(void (^completion)(NSInteger)) {if(completion)completion(12);}

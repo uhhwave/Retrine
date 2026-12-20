@@ -22,6 +22,14 @@ typedef struct {
 
 SGPortFrame SGPortSnapshot(CGSize size, CGFloat scale);
 
+typedef struct {
+    NSUInteger preparations, libraries, pipelines, mainCompiles, skipped, hits, cancelled;
+    uint64_t prepareNS, libraryNS, pipelineNS;
+} SGPortCompileMetrics;
+SGPortCompileMetrics SGPortCompilation(void);
+void SGPortSkipPreparation(void);
+void SGPortCancelPreparation(NSProgress *job);
+
 @interface SGPortRenderer : NSObject
 @property (nonatomic, readonly) id<MTLDevice> device;
 @property (nonatomic, readonly) NSString *problem;
@@ -36,7 +44,8 @@ SGPortFrame SGPortSnapshot(CGSize size, CGFloat scale);
 @property (nonatomic) CGRect stagePixels;
 @property (nonatomic) float backgroundScale;
 @property (nonatomic) float headroom;
-- (BOOL)prepareEDR;
+@property (nonatomic, strong) id<MTLRenderPipelineState> edr;
++ (id<MTLRenderPipelineState>)prepareEDRForDevice:(id<MTLDevice>)device job:(NSProgress *)job;
 - (void)releaseEDR;
 - (void)purgeLiveTextures;
 // Live surfaces reserve before preparing inputs. Cancel a reservation if skipping draw.
@@ -44,6 +53,7 @@ SGPortFrame SGPortSnapshot(CGSize size, CGFloat scale);
 - (void)cancelFrame;
 - (void)takeSound:(const float *)spectrum wave:(const float *)wave;
 - (instancetype)initWithShader:(SGPortShader *)shader;
+- (instancetype)initWithShader:(SGPortShader *)shader job:(NSProgress *)job;
 // Mutable feeds are used on main only. A clip receives its own immutable snapshot.
 - (void)takeFeed:(SGShaderPortFeed *)feed;
 - (void)takeLyrics:(NSString *)line;

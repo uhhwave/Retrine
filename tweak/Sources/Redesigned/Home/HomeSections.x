@@ -77,7 +77,7 @@ static char kCollapsedKey, kListState, kLatestReceipt, kHeadingStackKey, kRestor
 @interface __UIDiffableDataSource : NSObject
 @end
 
-static SGRHomeKind kindForEntry(id entry);
+static SGRHomeKind kindForEntry(id entry, NSMutableArray<NSString *> *shelves);
 
 // UIKit's private diffable internals differ between iOS releases; a missing one leaves the model unavailable
 // (cells then classify themselves) instead of an unrecognized selector in every diffable list of the app.
@@ -171,11 +171,12 @@ static SGRHomeSectionsState *stateForList(UICollectionView *list) {
 
 static void classifyModel(SGRHomeSectionsState *state) {
     NSMutableIndexSet *classified = [NSMutableIndexSet indexSet];
+    NSMutableArray<NSString *> *shelves = [NSMutableArray array];
     [state.model enumerateObjectsUsingBlock:^(id entry, NSUInteger i, BOOL *stop) {
         if ([entry isKindOfClass:NSArray.class] && [entry count] == 3 && [entry[2] isKindOfClass:NSIndexPath.class])
             state.banner = entry[2];
         if ([state.known containsIndex:i]) return;
-        SGRHomeKind kind = kindForEntry(entry);
+        SGRHomeKind kind = kindForEntry(entry, shelves);
         if (kind != SGRHomeKindPending) [classified addIndex:i];
         if (kind == SGRHomeKindDrop) {
             [state.dropped addIndex:i];
@@ -186,6 +187,7 @@ static void classifyModel(SGRHomeSectionsState *state) {
     state.hasModel = state.model != nil;
     state.notify = YES;
     [state requestDrain];
+    SGRHomeNoteShelves(shelves);
 }
 
 static void publishModel(SGRHomeSectionsState *state) {
@@ -492,7 +494,7 @@ static BOOL containsDJCard(UIView *root) {
 // Decide before constructing cells where the model names the kind. In particular, a hidden music preview
 // must never be materialized merely because collapsing shelves brought it into the viewport: Spotify's
 // DataElement can ask for its not-yet-ready data while creating the cell, before self-sizing can hide it.
-static SGRHomeKind kindForEntry(id entry) {
+static SGRHomeKind kindForEntry(id entry, NSMutableArray<NSString *> *shelves) {
     if (![entry isKindOfClass:NSArray.class]) return SGRHomeKindPending;
     NSString *kind = entry[0];
     if ([kind isEqual:@"yourDJ"]) return SGHidden(SGRKeyHomeHideDJ) ? SGRHomeKindDrop : SGRHomeKindKeep;
@@ -506,7 +508,7 @@ static SGRHomeKind kindForEntry(id entry) {
         NSArray *heading = entry[1];
         if (heading.count != 2) return SGRHomeKindPending;
         NSString *identity = SGRHomeShelfIdentityFrom(heading[0], heading[1]);
-        SGRHomeNoteShelf(identity);
+        if (identity.length) [shelves addObject:identity];
         return SGRHomeShelfHidden(identity) ? SGRHomeKindDrop : SGRHomeKindKeep;
     }
     return SGRHomeKindPending;

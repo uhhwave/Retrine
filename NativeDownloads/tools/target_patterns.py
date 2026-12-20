@@ -170,7 +170,10 @@ def setter_candidates(data):
     refs = find_string_references(data, b"max_tracks")
     candidates = []
     for ref in refs:
-        if ref + 0xa0 not in refs:
+        # 9.2.10 dereferences each limit field, spacing the paired diagnostic
+        # references by 0xb0 instead of the 0xa0 of the inline-field builds.
+        spacing = next((s for s in (0xa0, 0xb0) if ref + s in refs), None)
+        if spacing is None:
             continue
         # The 9.1.90 setter's prologue moves LR to x6, calls a stack helper,
         # restores LR, then saves x29/x30. Verify the branch opcode separately.
@@ -179,8 +182,17 @@ def setter_candidates(data):
         for start in range(begin + ((offset - begin) % 4), end - 15, 4):
             first, branch, third, fourth = struct.unpack_from("<4I", data, start)
             if first == 0xaa1e03e6 and branch & 0xfc000000 == 0x94000000 and third == 0xaa0603fe and fourth == 0xa9117bfd:
-                candidates.append((vm + start - offset, [ref, ref + 0xa0]))
+                candidates.append((vm + start - offset, [ref, ref + spacing]))
     return candidates
+
+
+def setter_is_indirect(data, entry):
+    """9.2.10 loads each limit through a pointer field; the second word dereferences it."""
+    import struct
+
+    _, _, segments, _ = layout(data)
+    _, vm, _, offset, _, _ = next(segment for segment in segments if segment[0] == b"__TEXT")
+    return struct.unpack_from("<I", data, offset + entry - vm + 0x34)[0] == 0xf9400108
 
 
 def setter_limit_fields(data, entry):
@@ -190,21 +202,34 @@ def setter_limit_fields(data, entry):
     _, _, segments, _ = layout(data)
     _, vm, _, offset, size, _ = next(segment for segment in segments if segment[0] == b"__TEXT")
     start = offset + entry - vm
-    if start < offset or start + 0x68 > offset + size:
+    if start < offset or start + 0x78 > offset + size:
         raise ValueError("Setter compare block outside executable text")
     # The reference compare block reads x0 first, then the saved manager in x19.
-    specs = (
+    inline = (
         ("music_duration", 0x30, 0xf9400008, 8),
         ("music_tracks", 0x34, 0xb9400019, 4),
         ("episode_duration", 0x44, 0xf9400268, 8),
         ("episode_count", 0x54, 0xb9400268, 4),
         ("abp_duration", 0x64, 0xf9400268, 8),
     )
+    # 9.2.10 stores each limit behind a pointer, so every compare loads the
+    # pointer field (scale 8) and dereferences it at offset 0, with the width
+    # NativeOfflineAdapter.m reads, before the comparison.
+    indirect = (
+        ("music_duration", 0x30, 0xf9400008, 8, 0xf9400108),    # ldr x8, [x8]
+        ("music_tracks", 0x38, 0xf9400009, 8, 0xb9400139),      # ldr w25, [x9]
+        ("episode_duration", 0x4c, 0xf9400268, 8, 0xf9400108),  # ldr x8, [x8]
+        ("episode_count", 0x60, 0xf9400268, 8, 0xb9400108),     # ldr w8, [x8]
+        ("abp_duration", 0x74, 0xf9400268, 8, 0xf9400108),      # ldr x8, [x8]
+    )
+    specs = indirect if setter_is_indirect(data, entry) else tuple(spec + (None,) for spec in inline)
     fields = {}
-    for name, instruction_offset, expected, scale in specs:
+    for name, instruction_offset, expected, scale, dereference in specs:
         word = struct.unpack_from("<I", data, start + instruction_offset)[0]
         if word & 0xffc003ff != expected:
             raise ValueError(f"Setter load structure changed at {name}")
+        if dereference is not None and struct.unpack_from("<I", data, start + instruction_offset + 4)[0] != dereference:
+            raise ValueError(f"Setter dereference changed at {name}")
         fields[name] = ((word >> 10) & 0xfff) * scale
     tracks = fields["music_tracks"]
     if (fields["music_duration"], fields["episode_count"],
@@ -221,10 +246,33 @@ def reservation_fields(data, address, setter_fields):
     _, _, segments, _ = layout(data)
     _, vm, _, offset, size, _ = next(segment for segment in segments if segment[0] == b"__TEXT")
     start = offset + address - vm
-    if start - 32 < offset or start + 32 > offset + size:
+    if start - 0x34 < offset or start + 0x24 > offset + size:
         raise ValueError("Reservation check outside executable text")
     def word(relative):
         return struct.unpack_from("<I", data, start + relative)[0]
+    if word(0) & 0xffc00000 == 0xf9400000:
+        # 9.2.10: counters and limits live behind pointer fields. The track
+        # compare block dereferences the pointers; the episode block is 0x34 before.
+        def pointer(relative, register):
+            value = word(relative)
+            if value & 0xffc003ff != 0xf9400260 | register:
+                raise ValueError("Reservation pointer load changed")
+            return ((value >> 10) & 0xfff) * 8
+        tracks = pointer(0x00, 8)
+        track_limit = pointer(0x08, 10)
+        episodes = pointer(-0x34, 8)
+        episode_limit = pointer(-0x2c, 10)
+        if (word(0x04) != 0xb9400109 or word(0x0c) != 0xb940014a
+                or word(-0x30) != 0xb9400109 or word(-0x28) != 0xb940014a):
+            raise ValueError("Reservation counter dereference changed")
+        if word(0x10) != 0x6b0a013f or word(-0x24) != 0x6b0a013f:
+            raise ValueError("Reservation comparison changed")
+        if word(0x1c) != 0x11000529 or word(0x20) != 0xb9000109:
+            raise ValueError("Reservation increment changed")
+        if (episode_limit != setter_fields["episode_count"] or track_limit != setter_fields["music_tracks"]
+                or episodes != tracks + 8):
+            raise ValueError("Reservation fields do not match the setter")
+        return {"tracks": tracks, "episodes": episodes}
     def field(relative, expected):
         value = word(relative)
         if value & 0xffc003ff != expected:
@@ -343,6 +391,46 @@ def provider_candidates(data):
             if data[pointer - 32:pointer - 16] != b"\0" * 16:
                 continue
             candidates.append({"provider": address, "mapping": text_vm + hit - text_offset,
+                               "vtable": data_vm + pointer - data_offset - 16})
+    # 9.2.10 inlines the mode mapping (cmp #2 / movz w8,#2 / csel / cmp #0 / csel _,w8)
+    # inside a reshaped provider prologue; the mov x22,x1 string anchor no longer applies.
+    prologue2 = bytes.fromhex("ffc306d1fc6f15a9fa6716a9f85f17a9f65718a9f44f19a9fd7b1aa9fd830691")
+    core = bytes.fromhex("480080520815881a")
+    cursor = text_offset
+    while True:
+        hit = data.find(core, cursor, end)
+        if hit < 0:
+            break
+        cursor = hit + 4
+        if (hit - text_offset) % 4 or hit - 4 < text_offset or hit + 16 > end:
+            continue
+        cmp_two = struct.unpack_from("<I", data, hit - 4)[0]
+        cmp_zero = struct.unpack_from("<I", data, hit + 8)[0]
+        select = struct.unpack_from("<I", data, hit + 12)[0]
+        if (cmp_two & 0xff80001f != 0x7100001f or ((cmp_two >> 10) & 0xfff) != 2
+                or cmp_zero & 0xff80001f != 0x7100001f or ((cmp_zero >> 10) & 0xfff) != 0
+                or select & 0x7fe00000 != 0x1a800000 or (select >> 5) & 0x1f != 8):
+            continue
+        entry = data.rfind(prologue2, max(text_offset, hit - 512), hit)
+        if entry < 0 or (entry - text_offset) % 4:
+            continue
+        address = text_vm + entry - text_offset
+        mapping = text_vm + (hit - 4) - text_offset
+        needle = struct.pack("<I", address - text_vm)
+        position = data_offset
+        while True:
+            pointer = data.find(needle, position, data_offset + data_size)
+            if pointer < 0:
+                break
+            position = pointer + 4
+            if pointer % 8 or pointer < data_offset + 32 or pointer + 8 > data_offset + data_size:
+                continue
+            word = struct.unpack_from("<Q", data, pointer)[0]
+            if word >> 63 or word & 0xfffffffff != address - text_vm:
+                continue
+            if data[pointer - 32:pointer - 16] != b"\0" * 16:
+                continue
+            candidates.append({"provider": address, "mapping": mapping,
                                "vtable": data_vm + pointer - data_offset - 16})
     return candidates
 
@@ -470,8 +558,9 @@ def stream_key_candidates(data):
         test = struct.unpack_from("<I", data, start + 0x1c)[0]
         load = struct.unpack_from("<I", data, start + 0x30)[0]
         branch = struct.unpack_from("<I", data, start + 0x34)[0]
+        # 9.2.10 keeps the identical handler shape but moves the key field (0x6a8 -> 0x6b0).
         if (call & 0xfc000000 != 0x94000000 or test & 0xff00001f != 0x37000000
-                or load != 0xf9435675 or branch & 0xff00001f != 0xb4000015):
+                or load & 0xffc003ff != 0xf9400275 or branch & 0xff00001f != 0xb4000015):
             continue
         result.append({"entry": entry, "latency_reference": reference})
     return result
@@ -614,6 +703,34 @@ def descriptor_access(data, vm, offset, size, address, argument):
     raise ValueError('Descriptor access too long')
 
 
+def _descriptor_access_9210(data, vm, offset, size, address):
+    """9.2.10 moves the receiver load into the leaf helper; decode its owner descriptor field."""
+    import struct
+
+    def word(pc):
+        if pc % 4 or not vm <= pc <= vm + size - 4:
+            raise ValueError('Descriptor access outside executable text')
+        return struct.unpack_from('<I', data, offset + pc - vm)[0]
+    call, load_object, load_method, argument, invoke = (word(address + i * 4) for i in range(5))
+    if (call & 0xfc000000 != 0x94000000 or load_object != 0xf9400008 or load_method != 0xf9400908
+            or argument != 0x910003e2 or invoke != 0xd63f0100):
+        raise ValueError('Descriptor receiver or method flow changed')
+    displacement = call & 0x03ffffff
+    if displacement & 0x02000000:
+        displacement -= 0x04000000
+    helper = address + displacement * 4
+    receiver, companion, descriptor, tail = (word(helper + i * 4) for i in range(4))
+    if (receiver != 0xf9400e60 or companion != 0xf9401661
+            or descriptor & 0xffc003ff != 0xf9400268 or tail & 0xfc000000 != 0x14000000):
+        raise ValueError('Descriptor helper flow changed')
+    field = ((descriptor >> 10) & 0xfff) * 8
+    guard = {'offset': hex(address - vm),
+             'bytes': data[offset + address - vm:offset + address - vm + 20].hex()}
+    helper_guard = {'offset': hex(helper - vm),
+                    'bytes': data[offset + helper - vm:offset + helper - vm + 16].hex()}
+    return field, guard, helper_guard
+
+
 def offline_success_layout(data, success):
     """Decode the direct callback target and its guarded descriptor field."""
     import struct
@@ -639,16 +756,27 @@ def offline_success_layout(data, success):
     if target_start < offset or target_start + 0x3c > offset + size:
         raise ValueError("Success callback target outside executable text")
     target_code = data[target_start:target_start + 0x3c]
-    prefix = bytes.fromhex("f44fbea9fd7b01a9fd430091")
     suffix = bytes.fromhex("f30300aa282040b91f090071")
-    if target_code[:12] != prefix or target_code[16:28] != suffix:
+    inline_prefix = bytes.fromhex("f44fbea9fd7b01a9fd430091")
+    # 9.2.10 saves x20/x19 in a full stack frame before the compare, lengthening the prologue.
+    indirect_prefix = bytes.fromhex("ff0301d1f44f02a9fd7b03a9fdc30091")
+    if target_code[:12] == inline_prefix and target_code[16:28] == suffix:
+        prologue_length = 12
+    elif target_code[:16] == indirect_prefix and target_code[20:32] == suffix:
+        prologue_length = 16
+    else:
         raise ValueError("Success callback target entry changed")
+    branch_at = prologue_length + 16
+    descriptor_at = branch_at + 8
     arguments = {bytes.fromhex('e20301aa'): 1, bytes.fromhex('e30301aa'): 2}
-    argument = arguments.get(bytes(target_code[12:16]))
+    argument = arguments.get(bytes(target_code[prologue_length:prologue_length + 4]))
     if argument is None:
         raise ValueError("Success callback target entry changed")
-    field, guard, helper = descriptor_access(data, vm, offset, size, target + 0x24, argument)
-    branch_eq, branch_nz = struct.unpack_from('<II', target_code, 0x1c)
+    if prologue_length == 16:
+        field, guard, helper = _descriptor_access_9210(data, vm, offset, size, target + descriptor_at)
+    else:
+        field, guard, helper = descriptor_access(data, vm, offset, size, target + descriptor_at, argument)
+    branch_eq, branch_nz = struct.unpack_from('<II', target_code, branch_at)
     if branch_eq & 0xff00001f != 0x54000000 or branch_nz & 0xff00001f != 0x35000008:
         raise ValueError('Success callback target branches changed')
     def branch_destination(instruction, pc):
@@ -656,9 +784,9 @@ def offline_success_layout(data, success):
         if immediate & (1 << 18):
             immediate -= 1 << 19
         return pc + immediate * 4
-    destinations = (branch_destination(branch_eq, target + 0x1c),
-                    branch_destination(branch_nz, target + 0x20))
-    end = target + 0x24 + len(bytes.fromhex(guard['bytes']))
+    destinations = (branch_destination(branch_eq, target + branch_at),
+                    branch_destination(branch_nz, target + branch_at + 4))
+    end = target + descriptor_at + len(bytes.fromhex(guard['bytes']))
     if (destinations[0] == destinations[1] or
             any(not end <= dest < min(target + 0x100, vm + size) for dest in destinations)):
         raise ValueError('Success callback branch targets changed')
@@ -666,7 +794,7 @@ def offline_success_layout(data, success):
         "owner_descriptor": hex(field),
         "guard0": {"offset": hex(success - vm + 0x10), "bytes": code[0x10:0x38].hex()},
         "guard1": guard,
-        "entry_guard": {"offset": hex(target - vm), "bytes": target_code[:0x24].hex()},
+        "entry_guard": {"offset": hex(target - vm), "bytes": target_code[:descriptor_at].hex()},
     }
     if helper:
         result['helper_guard'] = helper

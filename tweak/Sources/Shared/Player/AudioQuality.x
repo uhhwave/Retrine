@@ -44,11 +44,10 @@ typedef struct {
 static BOOL sg_on;
 static BOOL sg_inactive;
 static BOOL sg_presentationDirty;
-static void (*sg_scanUnits)(void);
 static SGQualityShown sg_shown;
 // The track sg_shown is for, nil while it shows nothing.
 static NSString *sg_shownTrack;
-// The duration units laid out while the switch is on, and every badge made, to hide when it goes off.
+// The duration units register even when there is nothing to show yet.
 static NSHashTable<UIView *> *sg_units;
 static NSHashTable<UIView *> *sg_badges;
 static char kBadgeKey, kTakeKey, kRemainingKey, kTakeLabelKey;
@@ -64,16 +63,8 @@ static void flushQualityPresentation(void) {
     if (!sg_presentationDirty || !qualityAppIsActive()) return;
     sg_presentationDirty = NO;
     checkDetails();
-    if (!sg_on) return;
-    if (sg_scanUnits) {
-        void (*scan)(void) = sg_scanUnits;
-        sg_scanUnits = NULL;
-        scan();
-    } else {
-        for (UIView *unit in sg_units.allObjects) {
-            if (unit.window) [unit setNeedsLayout];
-        }
-    }
+    for (UIView *unit in sg_units.allObjects)
+        if (unit.window) [unit setNeedsLayout];
 }
 
 static void ensureQualityActivityObserver(void) {
@@ -164,43 +155,16 @@ static void update(SPTPlayerState *state) {
 
 static void hideBadge(UIView *badge);
 
-// Every view controller's view on screen that holds the player's times: the looks place the badge from those units'
-// layout, which a unit laid out before the switch came on does not run again by itself.
-static void layOutUnitsOnScreen(void) {
-    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if (![scene isKindOfClass:UIWindowScene.class]) continue;
-        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
-            SGForEachView(window, ^(UIView *view) {
-                if (![view.accessibilityIdentifier isEqualToString:@"now-playing-time-take-label"]) return;
-                for (UIView *v = view.superview; v; v = v.superview) {
-                    if ([v.nextResponder isKindOfClass:UIViewController.class]) {
-                        [v setNeedsLayout];
-                        break;
-                    }
-                }
-            });
-        }
-    }
-}
+#import "Shared/AutoMix/SGTransitionActivity.h"
+static SGAudioQualityTransitionStatus sg_status;
 
 void SGAudioQualitySettingChanged(void) {
     BOOL on = SGFlag(SGKeyPlayerAudioQuality, NO);
     if (on == sg_on) return;
     sg_on = on;
     update(SGPlayerState());
-    if (on) {
-        if (!qualityAppIsActive()) {
-            sg_presentationDirty = YES;
-            sg_scanUnits = layOutUnitsOnScreen;
-            return;
-        }
-        layOutUnitsOnScreen();
-        return;
-    }
-    sg_scanUnits = NULL;
-    // Off, the looks' layout passes return at once, so the badges go here and the units are forgotten.
-    for (UIView *badge in sg_badges.allObjects) hideBadge(badge);
-    [sg_units removeAllObjects];
+    if (!on && !sg_status)
+        for (UIView *badge in sg_badges.allObjects) hideBadge(badge);
 }
 
 @interface SGAudioQualityWatcher : NSObject <SGPlayerStateObserver>
@@ -343,6 +307,11 @@ static __weak SGAudioQualityPanel *sg_panel;
     if (self.presentingViewController && !self.isBeingDismissed) [self dismissViewControllerAnimated:YES completion:nil];
 }
 
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    checkDetails();
+}
+
 // A name on the leading side and its value on the trailing one; a row whose value Spotify did not report is left out.
 - (UIView *)rowNamed:(NSString *)name value:(NSString *)value {
     if (!value) return nil;
@@ -455,7 +424,7 @@ static BOOL badgeShown(UIView *badge);
 static void checkDetails(void) {
     SGAudioQualityPanel *panel = sg_panel;
     if (!panel) return;
-    if (SGAudioQualityDetailsStay(panel.track, sg_shownTrack, sg_shown.tier, badgeShown(panel.badge))) [panel showQuality:sg_shown];
+    if (!sg_status && SGAudioQualityDetailsStay(panel.track, sg_shownTrack, sg_shown.tier, badgeShown(panel.badge))) [panel showQuality:sg_shown];
     else [panel close];
 }
 
@@ -473,7 +442,8 @@ static void checkDetails(void) {
 
 // Drawn rather than built of labels: a look that walks the time unit's labels (the native look's time font) leaves it be.
 @interface SGAudioQualityBadge : UIView
-@property (nonatomic) SGAudioTier tier;
+@property (nonatomic, readonly) SGAudioTier tier;
+@property (nonatomic, readonly) SGAudioQualityTransitionStatus status;
 // The redesign's words and glyph (AudioQuality.h), set before the tier.
 @property (nonatomic) BOOL redesigned;
 // The redesign's ink, fill and whether plusL carries them, as it works them out from the backdrop behind the badge
@@ -491,7 +461,7 @@ static void checkDetails(void) {
 @implementation SGAudioQualityTap
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
     SGAudioQualityBadge *badge = self.badge;
-    return badgeShown(badge) && [badge pointInside:[touch locationInView:badge] withEvent:nil];
+    return !sg_status && !badge.status && badgeShown(badge) && [badge pointInside:[touch locationInView:badge] withEvent:nil];
 }
 
 - (void)sg_tapped {
@@ -510,8 +480,6 @@ static void checkDetails(void) {
     _backdropLightness = -1;
     // The player is dark under either look, whatever the system's style.
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-    self.accessibilityTraits = UIAccessibilityTraitButton;
-    self.accessibilityHint = SGL(@"player.audio_quality.hint", @"Shows the details");
     _tap = [[SGAudioQualityTap alloc] initWithTarget:nil action:nil];
     [_tap addTarget:_tap action:@selector(sg_tapped)];
     _tap.delegate = _tap;
@@ -536,19 +504,30 @@ static void checkDetails(void) {
 }
 
 - (BOOL)accessibilityActivate {
+    if (_status || sg_status || !_shown) return NO;
     [self sg_open];
     return YES;
 }
 
-- (void)setTier:(SGAudioTier)tier {
-    if (tier == _tier) return;
+- (void)showTier:(SGAudioTier)tier status:(SGAudioQualityTransitionStatus)status {
+    if (tier == _tier && status == _status) return;
     _tier = tier;
-    NSString *name = self.text;
-    self.accessibilityLabel = name ? [NSString stringWithFormat:SGL(@"player.audio_quality.accessibility", @"Audio quality, %@"), name] : nil;
+    _status = status;
+    _tap.enabled = !status;
+    self.accessibilityTraits = status ? UIAccessibilityTraitStaticText : UIAccessibilityTraitButton;
+    self.accessibilityHint = status ? nil : SGL(@"player.audio_quality.hint", @"Shows the details");
+    if (status == SGAudioQualityTransitionStatusMixing)
+        self.accessibilityLabel = SGL(@"player.automix.mixing.accessibility", @"Mixing into the next song");
+    else if (status == SGAudioQualityTransitionStatusCrossfading)
+        self.accessibilityLabel = SGL(@"player.automix.crossfading.accessibility", @"Crossfading into the next song");
+    else
+        self.accessibilityLabel = [NSString stringWithFormat:SGL(@"player.audio_quality.accessibility", @"Audio quality, %@"), self.text];
     [self setNeedsDisplay];
 }
 
 - (NSString *)text {
+    if (_status == SGAudioQualityTransitionStatusMixing) return SGL(@"player.automix.mixing", @"Mixing");
+    if (_status == SGAudioQualityTransitionStatusCrossfading) return SGL(@"player.automix.crossfading", @"Crossfading");
     return _redesigned ? SGAudioTierBadgeName(_tier) : SGAudioTierName(_tier);
 }
 
@@ -588,8 +567,9 @@ static void checkDetails(void) {
 
 // The redesign's before every tier, the native look's before the lossless ones only.
 - (UIImage *)glyphIn:(UIFont *)font {
-    if (_tier == SGAudioTierNone || (!_redesigned && !SGAudioTierIsLossless(_tier))) return nil;
-    return [UIImage systemImageNamed:@"waveform" withConfiguration:[UIImageSymbolConfiguration configurationWithFont:font scale:UIImageSymbolScaleSmall]];
+    if (!_status && (_tier == SGAudioTierNone || (!_redesigned && !SGAudioTierIsLossless(_tier)))) return nil;
+    NSString *symbol = _status == SGAudioQualityTransitionStatusMixing ? @"infinity" : @"waveform";
+    return [UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithFont:font scale:UIImageSymbolScaleSmall]];
 }
 
 - (CGSize)sizeThatFits:(CGSize)size {
@@ -659,7 +639,7 @@ static void checkDetails(void) {
 }
 
 - (void)sg_open {
-    if (!badgeShown(self) || sg_shown.tier == SGAudioTierNone || sg_panel) return;
+    if (_status || sg_status || !badgeShown(self) || sg_shown.tier == SGAudioTierNone || sg_panel) return;
     SGAudioQualityPanel *panel = [[SGAudioQualityPanel alloc] initWithTrack:sg_shownTrack badge:self redesigned:_redesigned];
     sg_panel = panel;
     SGPresentPopover(panel, self);
@@ -684,6 +664,16 @@ static void hideBadge(UIView *view) {
     badge.shown = NO;
     badge.alpha = 0;
     checkDetails();
+}
+
+void SGAudioQualitySetTransitionStatus(SGAudioQualityTransitionStatus status) {
+    if (sg_status == status) return;
+    sg_status = status;
+    if (status) [sg_panel close];
+    if (!status && !sg_on)
+        for (UIView *badge in sg_badges.allObjects) hideBadge(badge);
+    sg_presentationDirty = YES;
+    flushQualityPresentation();
 }
 
 #pragma mark - placing it
@@ -719,18 +709,19 @@ static CGFloat onPixels(CGFloat value, CGFloat scale) {
 }
 
 static void placeBadge(UIView *unit, BOOL redesigned, CGFloat timesDrop) {
-    // Off, nothing is looked up or remembered; SGAudioQualitySettingChanged hid the badges made before.
-    if (!sg_on || !unit) return;
+    if (!unit) return;
     ensureQualityActivityObserver();
     if (!sg_units) sg_units = [NSHashTable weakObjectsHashTable];
     [sg_units addObject:unit];
+    if (!sg_on && !sg_status) return;
     if (!qualityAppIsActive()) {
         sg_presentationDirty = YES;
         return;
     }
     SGAudioQualityBadge *badge = objc_getAssociatedObject(unit, &kBadgeKey);
-    SGAudioTier tier = sg_shown.tier;
-    if (!badge && tier == SGAudioTierNone) return;
+    SGAudioTier tier = sg_status ? SGAudioTierNone : sg_shown.tier;
+    BOOL hasText = sg_status || tier != SGAudioTierNone;
+    if (!badge && !hasText) return;
     UIView *take = SGFindIdentifier(unit, @"now-playing-time-take-label", &kTakeKey);
     UIView *remaining = SGFindIdentifier(unit, @"now-playing-time-remaning-label", &kRemainingKey);
     if (!badge) {
@@ -751,11 +742,11 @@ static void placeBadge(UIView *unit, BOOL redesigned, CGFloat timesDrop) {
     }
 
     BOOL wasShown = badge.alpha > 0;
-    BOOL retitled = tier != SGAudioTierNone && tier != badge.tier;
+    BOOL retitled = sg_status != badge.status || tier != badge.tier;
     // The redesign's iPad player keeps this time row when it turns (PlayerLyrics.x's control column or the single
     // one), so there its times and their room decide; the native look and a phone's landscape screens hide it.
     BOOL rowTurns = redesigned && unit.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPad;
-    BOOL shown = tier != SGAudioTierNone && (rowTurns || !landscape(unit)) && timeShown(take, unit) && timeShown(remaining, unit);
+    BOOL shown = hasText && (rowTurns || !landscape(unit)) && timeShown(take, unit) && timeShown(remaining, unit);
     if (shown) {
         CGRect a = untransformedIn(take, unit), b = untransformedIn(remaining, unit);
         CGRect leading = CGRectGetMidX(a) <= CGRectGetMidX(b) ? a : b, trailing = CGRectGetMidX(a) <= CGRectGetMidX(b) ? b : a;
@@ -763,11 +754,11 @@ static void placeBadge(UIView *unit, BOOL redesigned, CGFloat timesDrop) {
         CGFloat middle = (CGRectGetMinX(leading) + CGRectGetMaxX(trailing)) / 2;
         CGFloat room = 2 * MIN(middle - CGRectGetMaxX(leading), CGRectGetMinX(trailing) - middle) - 2 * kTimeGap;
         void (^retitle)(void) = ^{
-            badge.tier = tier;
+            [badge showTier:tier status:sg_status];
             CGSize size = [badge sizeThatFits:CGSizeZero];
             badge.bounds = CGRectMake(0, 0, size.width, size.height);
         };
-        if (retitled && wasShown && badge.window) {
+        if (retitled && wasShown && badge.window && !UIAccessibilityIsReduceMotionEnabled()) {
             [UIView transitionWithView:badge duration:kFade options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
                             animations:retitle completion:nil];
         } else {
@@ -840,6 +831,12 @@ static SGAudioQualityWatcher *sg_watcher;
     ensureQualityActivityObserver();
     sg_watcher = [SGAudioQualityWatcher new];
     SGAddPlayerStateObserver(sg_watcher);
+    [NSNotificationCenter.defaultCenter addObserverForName:SGAutoMixActivityDidChangeNotification object:nil queue:nil
+                                                usingBlock:^(NSNotification *note) {
+        SGTransitionPhase phase = SGAutoMixCurrentActivity().phase;
+        SGAudioQualitySetTransitionStatus(phase == SGTransitionMixing ? SGAudioQualityTransitionStatusMixing :
+            phase == SGTransitionCrossfading ? SGAudioQualityTransitionStatusCrossfading : SGAudioQualityTransitionStatusNone);
+    }];
     // Posted on main (PlayerState.x); another device taking the song over takes the badge away.
     [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerPlaybackLocationDidChangeNotification object:nil queue:nil
                                                 usingBlock:^(NSNotification *note) { update(SGPlayerState()); }];
@@ -850,7 +847,7 @@ static SGAudioQualityWatcher *sg_watcher;
     // out again on its own (seen on an iPhone 13 Pro, 9.1.90): once the player is up, the badge is placed again.
     [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerTransitionEndedNotification object:nil queue:nil
                                                 usingBlock:^(NSNotification *note) {
-        if (!sg_on) return;
+        if (!sg_on && !sg_status) return;
         if (!qualityAppIsActive()) {
             sg_presentationDirty = YES;
             return;

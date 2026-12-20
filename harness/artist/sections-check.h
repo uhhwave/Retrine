@@ -31,8 +31,8 @@ static UIColor *checkCardInk(UIView *card, UILabel *label, BOOL solid, CGFloat m
     return [UIColor colorWithCGColor:(__bridge CGColorRef)film.colors.firstObject];
 }
 
-@interface FixtureListRow : UIView @end
-@implementation FixtureListRow @end
+@interface _TtCE16Encore_LayoutKitO16EncoreFoundation6Encore7ListRow : UIView @end
+@implementation _TtCE16Encore_LayoutKitO16EncoreFoundation6Encore7ListRow @end
 @interface FixtureSwipeView : UIView @end
 @implementation FixtureSwipeView @end
 @interface _TtCOOOE11Home_ECMKitO19LegacyUI_ECMCoreKit10Components18SectionHeadingHome2UI7Private28NoIntrinsicContentSizeButton : UIButton @end
@@ -90,17 +90,39 @@ static void verifySections(UIView *page) {
     layoutSection(cell);
     UIColor *pickTint = checkCardInk(card, word, NO, 4.5);
     [element removeFromSuperview];
-    for (Class type in @[FixtureListRow.class, FixtureSwipeView.class]) {
-        UIView *row = box(cell.contentView, type, cell.bounds, @"Components.UI.RetrievalRowElementUI_Loaded");
+    Class listRow = _TtCE16Encore_LayoutKitO16EncoreFoundation6Encore7ListRow.class;
+    for (Class type in @[listRow, FixtureSwipeView.class]) {
+        UIView *row = box(cell.contentView, type, cell.bounds, @"Components.UI.RetrievalRowElementUI");
+        layoutSection(cell);
+        row.accessibilityIdentifier = @"Components.UI.RetrievalRowElementUI_Loaded";
         UILabel *pre = label(row, CGRectMake(96, 8, 180, 15), @"New", 12, muted, @"Encore.Label");
         UILabel *album = label(row, CGRectMake(96, 24, 180, 24), @"Record", 16, muted, @"Encore.Label");
         label(row, CGRectMake(96, 48, 180, 16), @"Album", 14, muted, @"Encore.Label");
-        layoutSection(cell);
-        if (type == FixtureListRow.class) {
+        if (type == listRow) {
+            row.alpha = 0;
+            pre.frame = CGRectZero;
+            [row setNeedsLayout];
+            [row layoutIfNeeded];
+            row.alpha = 1;
+            pre.frame = pre.superview.bounds;
+            HARNESS_CHECK(sameColor(pre.textColor, UIColor.whiteColor));
             HARNESS_CHECK(sameColor(checkCardInk(row, album, NO, 4.5), pickTint));
-            pre.superview.hidden = YES;
+            pre.superview.alpha = 0;
+            [row setNeedsLayout];
+            [row layoutIfNeeded];
+            HARNESS_CHECK(![row.subviews.firstObject isKindOfClass:UIVisualEffectView.class] && sameColor(album.textColor, muted));
+            [cell removeFromSuperview];
+            [cell prepareForReuse];
+            pre.superview.alpha = 1;
             layoutSection(cell);
-        }
+            HARNESS_CHECK(sameColor(pre.textColor, muted));
+            [list addSubview:cell];
+            [cell layoutIfNeeded];
+            checkCardInk(row, pre, NO, 4.5);
+            pre.superview.hidden = YES;
+            [row setNeedsLayout];
+            [row layoutIfNeeded];
+        } else layoutSection(cell);
         HARNESS_CHECK(![row.subviews.firstObject isKindOfClass:UIVisualEffectView.class] && sameColor(album.textColor, muted));
         [row removeFromSuperview];
     }

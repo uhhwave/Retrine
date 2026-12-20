@@ -75,15 +75,11 @@ static CGPoint centerInWindow(UIView *view) {
             HARNESS_AWAIT([SGTopController() isKindOfClass:UIAlertController.class]);
             HARNESS_CHECK(controls.alpha == 0 && SGKaraokePositionMs() == before);
             [SGTopController() dismissViewControllerAnimated:NO completion:nil];
-            UITouch *hold = SGHarnessTouchDown(window, micPoint);
-            HARNESS_AWAIT([[mic valueForKey:@"panelShown"] boolValue]);
-            SGHarnessTouchUp(hold, micPoint);
-            UISlider *slider = [mic valueForKey:@"slider"];
-            CGPoint onSlider = centerInWindow(slider);
-            HARNESS_CHECK([[window hitTest:onSlider withEvent:nil] isDescendantOfView:slider]);
-            UITouch *panelTouch = SGHarnessTouchDown(window, onSlider);
-            SGHarnessTouchUp(panelTouch, onSlider);
-            HARNESS_CHECK(controls.alpha == 0 && SGKaraokePositionMs() == before);
+            // Sing cannot run here: a swipe on the mic says why as the tap does, and leaves the lines alone.
+            SGHarnessDrag(window, micPoint, CGPointMake(micPoint.x, micPoint.y - 60), 0.25);
+            HARNESS_AWAIT([SGTopController() isKindOfClass:UIAlertController.class]);
+            HARNESS_CHECK(controls.alpha == 0 && SGKaraokePositionMs() == before && ![[mic valueForKey:@"expanded"] boolValue]);
+            [SGTopController() dismissViewControllerAnimated:NO completion:nil];
 
             HARNESS_AWAIT(row(YES));
             CGPoint from = centerInWindow(row(YES));

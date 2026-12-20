@@ -60,8 +60,8 @@ static __weak SGPortRenderer *drawnRenderer;
 @interface OffscreenRenderer : SGPortRenderer
 @end
 @implementation OffscreenRenderer
-- (instancetype)initWithShader:(SGPortShader *)shader {
-    if (!(self = [super initWithShader:shader])) return nil;
+- (instancetype)initWithShader:(SGPortShader *)shader job:(NSProgress *)job {
+    if (!(self = [super initWithShader:shader job:job])) return nil;
     // Enqueue ahead of the engine's delivery on the same main queue.
     dispatch_async(dispatch_get_main_queue(), ^{
         if (beforeDelivery) beforeDelivery(self);
@@ -149,11 +149,16 @@ static __weak SGPortRenderer *drawnRenderer;
 }
 @end
 @interface TestSurface : SGShaderPortView
-@property Screen *display;
+@property (nonatomic) Screen *display;
 @property BOOL surfaceHidden;
 @end
 @implementation TestSurface
 + (Class)layerClass { return TestLayer.class; }
+- (void)setDisplay:(Screen *)display {
+    _display = display;
+    display.bounds = self.bounds;
+    [self didMoveToWindow];
+}
 - (UIWindow *)window { return (id)self.display; }
 - (CGRect)convertRect:(CGRect)rect fromView:(UIView *)view {
     return view && view == (id)self.display ? rect : [super convertRect:rect fromView:view];
@@ -499,8 +504,10 @@ static void checkHDR(void) {
     reducedTransparency = NO;
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     [defaults setBool:YES forKey:SGKeyShaderPortHDR];
+    SGPortCompileMetrics before = SGPortCompilation();
     SGShaderPortChanged();
-    drainMain();
+    HARNESS_AWAIT(layer.texture.pixelFormat == MTLPixelFormatRGBA16Float);
+    HARNESS_CHECK(SGPortCompilation().mainCompiles == before.mainCompiles);
     HARNESS_CHECK(layer.wantsExtendedDynamicRangeContent && layer.texture.pixelFormat == MTLPixelFormatRGBA16Float);
     HARNESS_CHECK(CFEqual(CGColorSpaceGetName(layer.colorspace), kCGColorSpaceExtendedLinearSRGB));
     __fp16 pixels[8];
@@ -527,7 +534,7 @@ static void checkHDR(void) {
         HARNESS_CHECK(view.hidden && [inputs isEqual:[renderer dictionaryWithValuesForKeys:keys]]);
         [center postNotificationName:scene ? UISceneDidActivateNotification : UIApplicationDidBecomeActiveNotification
                               object:scene ? view.display : nil];
-        drainMain();
+        HARNESS_AWAIT([renderer valueForKey:@"scene"] && layer.texture.pixelFormat == MTLPixelFormatRGBA16Float);
         HARNESS_CHECK(!view.hidden && [renderer valueForKey:@"scene"] && layer.texture.pixelFormat == MTLPixelFormatRGBA16Float);
         HARNESS_CHECK([inputs isEqual:[renderer dictionaryWithValuesForKeys:keys]]);
         [layer.texture getBytes:pixels bytesPerRow:sizeof(pixels) fromRegion:MTLRegionMake2D(0,0,2,1) mipmapLevel:0];
@@ -546,9 +553,9 @@ static void checkHDR(void) {
         Power.processInfo.thermalState = NSProcessInfoThermalStateNominal;
         reducedTransparency = Power.processInfo.lowPowerModeEnabled = NO;
         [center postNotificationName:name object:nil];
-        drainMain();
-        HARNESS_CHECK(layer.wantsExtendedDynamicRangeContent && layer.texture.pixelFormat == MTLPixelFormatRGBA16Float);
+        HARNESS_AWAIT(layer.wantsExtendedDynamicRangeContent && layer.texture.pixelFormat == MTLPixelFormatRGBA16Float);
     }
+    HARNESS_CHECK(SGPortCompilation().pipelines == before.pipelines + 1);
     [defaults removeObjectForKey:SGKeyShaderPortHDR];
     SGShaderPortChanged();
     drainMain();
@@ -557,6 +564,7 @@ static void checkHDR(void) {
     harnessPosition(originalPosition);
 }
 
+extern void checkLyricsMotionDemand(UIView *field, dispatch_block_t removeBackdrop);
 static void checkBackdropRecovery(SGPortShader *line) {
     SGPortShader *stage = [SGPortShader new];
     stage.spot = SGShaderPortSpotLyrics;
@@ -573,7 +581,7 @@ static void checkBackdropRecovery(SGPortShader *line) {
     page.shaderCanvas = view;
     view.display.bounds = page.bounds;
     view.display.potentialEDRHeadroom = view.display.currentEDRHeadroom = 2;
-    HARNESS_AWAIT([view valueForKey:@"backdrop"] || stage.problem);
+    HARNESS_AWAIT(((TestLayer *)[view valueForKey:@"backdrop"]).texture.pixelFormat == MTLPixelFormatRGBA16Float || stage.problem);
     HARNESS_CHECK(!stage.problem);
     SGPortRenderer *renderer = [view valueForKey:@"renderer"];
     NSArray *targets = @[@"scene", @"sceneBackdrop", @"previous", @"background", @"map"];
@@ -591,7 +599,7 @@ static void checkBackdropRecovery(SGPortShader *line) {
             HARNESS_CHECK(old.superlayer == view.layer && [view valueForKey:@"backdrop"] == old);
             [view requestFrame];
         }
-        drainMain();
+        HARNESS_AWAIT(((TestLayer *)[view valueForKey:@"backdrop"]).texture.pixelFormat == MTLPixelFormatRGBA16Float && [renderer valueForKey:@"scene"]);
         for (NSString *key in targets) HARNESS_CHECK([renderer valueForKey:key]);
         TestLayer *layer = [view valueForKey:@"backdrop"];
         HARNESS_CHECK(layer.superlayer == view.layer && layer.wantsExtendedDynamicRangeContent &&
@@ -600,7 +608,8 @@ static void checkBackdropRecovery(SGPortShader *line) {
         [layer.texture getBytes:pixel bytesPerRow:sizeof(pixel) fromRegion:MTLRegionMake2D(0,0,1,1) mipmapLevel:0];
         HARNESS_CHECK(pixel[2] > 0 && pixel[3] == 1);
     }
-    [view removeFromSuperview];
+    HARNESS_AWAIT(SGShaderPortFieldCoverage(view) == SGShaderPortFieldOnly);
+    checkLyricsMotionDemand(view, ^{ [view removeFromSuperview]; });
     [defaults removeObjectForKey:SGKeyShaderPortHDR];
 }
 
@@ -690,73 +699,90 @@ static void checkAmbience(void) {
     HARNESS_CHECK(!links && !readers && !host.subviews.count);
 }
 
+static void checkClipConsumer(UIView *host) {
+    SGPortShader *video = [SGPortShader new];
+    video.workshop = YES;
+    video.spot = SGShaderPortSpotPlayer;
+    video.source = @"#include <metal_stdlib>\nusing namespace metal;\n"
+        "vertex float4 cloverVertex(uint i [[vertex_id]]) {return float4(float2((i<<1)&2u,i&2u)*2-1,0,1);}\n"
+        "fragment float4 cloverFragment(texture2d<float> cloverClipTexture [[texture(0)]]) {"
+        "return cloverClipTexture.read(uint2(0));}";
+    TestSurface *view = [[TestSurface alloc] initWithShader:video];
+    view.frame = host.bounds;
+    [host addSubview:view];
+    objc_setAssociatedObject(host, &kViewKey, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    ((TestLayer *)view.layer).render = YES;
+    view.display = [Screen new];
+    HARNESS_AWAIT(SGShaderPortReplacesCover(host) || video.problem);
+    HARNESS_CHECK(!video.problem && SGShaderPortFieldCoverage(host) == SGShaderPortVideo);
+    SGShaderPortAttach(host, SGShaderPortSpotPlayer, YES);
+}
+
 static void checkPreparation(SGShaderPortSpot spot) {
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    SGPortCompileMetrics before = SGPortCompilation();
     SGShaderPortSetPick(spot, @"builtin:prism");
     SGPortShader *shader = SGShaderPortPick(spot);
     HARNESS_CHECK(shader && SGShaderPortOn());
-    SGShaderPortPrepare(spot, shader);
-    HARNESS_AWAIT(prepared[spot].renderer != nil);
-    __weak SGPortRenderer *ready = prepared[spot].renderer;
-    HARNESS_CHECK(!ready.problem);
-    for (NSString *name in @[UIApplicationWillResignActiveNotification, UISceneWillDeactivateNotification,
-                             UISceneDidEnterBackgroundNotification]) {
-        [center postNotificationName:name object:nil];
-        HARNESS_CHECK(ready && prepared[spot].renderer == ready);
-    }
-    [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
-    HARNESS_CHECK(!prepared[spot]);
-    HARNESS_AWAIT(!ready);
-    [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
-
-    __block __weak SGPortRenderer *stale;
-    beforeDelivery = ^(SGPortRenderer *renderer) {
-        HARNESS_CHECK(!renderer.problem && prepared[spot] && !prepared[spot].renderer);
-        stale = renderer;
-        [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
-        HARNESS_CHECK(!prepared[spot]);
-        beforeDelivery = nil;
-    };
-    SGShaderPortPrepare(spot, shader);
-    __weak SGPortPreparation *pending = prepared[spot];
-    HARNESS_AWAIT(!beforeDelivery && !stale);
-    HARNESS_CHECK(!pending && !prepared[spot] && !links && !readers);
-    [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
-
-    SGShaderPortPrepare(spot, shader);
-    __weak SGPortPreparation *claimed = prepared[spot];
     UIView *host = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
-    TestSurface *view = [[TestSurface alloc] initWithShader:shader];
+    SGShaderPortAttach(host, spot, YES);
+    drainMain();
+    HARNESS_CHECK(!links && !readers && SGPortCompilation().preparations == before.preparations);
+    SGShaderPortSetPick(spot, nil);
+    SGShaderPortAttach(host, spot, YES);
+    SGPortShader *fixture = [SGPortShader new];
+    fixture.spot = spot;
+    fixture.workshop = YES;
+    fixture.source = [shader.source stringByAppendingFormat:@"\nconstant int surface = %ld;", (long)spot];
+    TestSurface *view = [[TestSurface alloc] initWithShader:fixture];
     view.frame = host.bounds;
     [host addSubview:view];
-    view.display = [Screen new];
-    view.display.activationState = UISceneActivationStateForegroundActive;
+    objc_setAssociatedObject(host, &kViewKey, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     TestLayer *layer = (id)view.layer;
     layer.render = YES;
-    [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
-    HARNESS_CHECK(!prepared[spot] && claimed);
+    host.hidden = YES;
+    view.display = [Screen new];
+    [view requestFrame];
+    host.hidden = NO;
+    view.display.activationState = UISceneActivationStateBackground;
+    [view requestFrame];
+    HARNESS_CHECK(SGPortCompilation().skipped > before.skipped && !layer.texture);
+    __block __weak SGPortRenderer *stale;
+    beforeDelivery = ^(SGPortRenderer *renderer) {
+        HARNESS_CHECK(!renderer.problem && SGShaderPortFieldCoverage(host) == SGShaderPortUncovered);
+        stale = renderer;
+        [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+        beforeDelivery = nil;
+    };
+    view.display.activationState = UISceneActivationStateForegroundActive;
+    [view requestFrame];
+    [view requestFrame];
+    HARNESS_AWAIT(!beforeDelivery && !stale);
+    SGPortCompileMetrics compiled = SGPortCompilation();
+    HARNESS_CHECK(!layer.texture && !links && !readers && compiled.cancelled == before.cancelled + 1);
+    HARNESS_CHECK(compiled.preparations == before.preparations + 1 && compiled.libraries == before.libraries + 1 &&
+                  compiled.pipelines == before.pipelines + 1 && compiled.mainCompiles == before.mainCompiles);
+    HARNESS_CHECK(compiled.libraryNS > before.libraryNS && compiled.pipelineNS > before.pipelineNS && compiled.prepareNS > before.prepareNS);
     [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
-    HARNESS_AWAIT(layer.texture || shader.problem);
-    HARNESS_CHECK(!shader.problem && !claimed && drawnRenderer);
+    HARNESS_AWAIT(SGShaderPortFieldCoverage(host) != SGShaderPortUncovered || fixture.problem);
+    HARNESS_CHECK(!fixture.problem && drawnRenderer && layer.texture);
+    HARNESS_CHECK(SGShaderPortFieldCoverage(host) == (spot == SGShaderPortSpotPlayer ? SGShaderPortFieldAndCover : SGShaderPortFieldOnly));
+    SGPortCompileMetrics resumed = SGPortCompilation();
+    HARNESS_CHECK(resumed.hits == compiled.hits + 1 && resumed.libraries == compiled.libraries && resumed.pipelines == compiled.pipelines);
     __weak SGPortRenderer *active = drawnRenderer;
     layer.texture = nil;
     [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
-    HARNESS_CHECK(active && !links && !readers);
+    HARNESS_CHECK(active && !links && !readers && SGShaderPortFieldCoverage(host) == SGShaderPortUncovered);
     [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
     HARNESS_AWAIT(layer.texture != nil);
-    HARNESS_CHECK(active && drawnRenderer == active);
-    [view removeFromSuperview];
+    HARNESS_CHECK(active && drawnRenderer == active && SGPortCompilation().preparations == resumed.preparations);
+    SGShaderPortAttach(host, spot, YES);
     drainMain();
-    HARNESS_CHECK(!links && !readers);
-
-    SGShaderPortPrepare(spot, shader);
-    HARNESS_AWAIT(prepared[spot].renderer != nil);
-    [center postNotificationName:UIApplicationDidReceiveMemoryWarningNotification object:nil];
-    HARNESS_CHECK(!prepared[spot]);
-    SGShaderPortPrepare(spot, shader);
-    HARNESS_AWAIT(prepared[spot].renderer != nil);
-    SGShaderPortSetPick(spot, nil);
-    HARNESS_CHECK(!prepared[spot] && !links && !readers);
+    HARNESS_CHECK(!links && !readers && SGShaderPortFieldCoverage(host) == SGShaderPortUncovered);
+    if (spot == SGShaderPortSpotPlayer) checkClipConsumer(host);
+    NSLog(@"Spot %ld: offscreen skipped, cancelled stale result, cached resume; prepare %.2f ms, library %.2f ms, pipeline %.2f ms",
+        (long)spot, (compiled.prepareNS-before.prepareNS)/1e6, (compiled.libraryNS-before.libraryNS)/1e6,
+        (compiled.pipelineNS-before.pipelineNS)/1e6);
 }
 
 void checkSurfaces(void) {

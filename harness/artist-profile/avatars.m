@@ -53,14 +53,20 @@ dispatch_block_t SGSpotifyMetadataRequestAllowConstrained(NSString *path, NSData
 }
 @end
 
-static UIImage *deliver(NSString *url) {
-    SPTImageLoaderImplementation *loader = [SPTImageLoaderImplementation new];
+static UIImage *stockImage(BOOL circular) {
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
     format.scale = 1;
+    format.opaque = !circular;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(48, 48) format:format];
-    UIImage *stock = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        if (circular) [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(0, 0, 48, 48)] addClip];
         [ctx fillRect:CGRectMake(0, 0, 48, 48)];
     }];
+}
+
+static UIImage *deliver(NSString *url) {
+    SPTImageLoaderImplementation *loader = [SPTImageLoaderImplementation new];
+    UIImage *stock = stockImage(NO);
     [loader dispatchSuccessCallbackWithImage:stock forURL:[NSURL URLWithString:url] startTime:nil context:nil];
     HARNESS_CHECK(loader.delivered == stock);
     return stock;
@@ -105,6 +111,21 @@ static void checkClippedAvatar(UIView *page, UIImage *portrait) {
     puts("PASS clipped portrait resize, reuse and Native/Redesign header exclusion");
 }
 
+@interface ProfileImageHolder : UIView
+- (void)display:(NSURL *)url loaded:(NSURL *)loaded;
+@end
+
+static uint8_t alphaAt(UIView *view, CGFloat x, CGFloat y) {
+    uint8_t pixel[4] = {};
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixel, 1, 1, 8, 4, rgb, (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGContextTranslateCTM(context, -x, -y);
+    [view.layer renderInContext:context];
+    CGContextRelease(context);
+    CGColorSpaceRelease(rgb);
+    return pixel[3];
+}
+
 static void checkHomeShortcut(UIView *page) {
     UIView *tile = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 175, 48)];
     tile.accessibilityIdentifier = @"Shortcut.Card.Home";
@@ -113,24 +134,31 @@ static void checkHomeShortcut(UIView *page) {
     clip.clipsToBounds = YES;
     clip.layer.cornerRadius = 7.6;
     [tile addSubview:clip];
-    UIView *encore = [[UIView alloc] initWithFrame:CGRectMake(-3, -3, 44, 44)];
+    ProfileImageHolder *encore = [[ProfileImageHolder alloc] initWithFrame:CGRectMake(-3, -3, 44, 44)];
     encore.accessibilityIdentifier = @"Encore.ImageView";
     [clip addSubview:encore];
     UIImageView *face = [[UIImageView alloc] initWithFrame:encore.bounds];
     [encore addSubview:face];
-    face.image = deliver(@"https://i.scdn.co/image/ab67616100005174420000000000000000000000?size=44");
+    NSURL *url = [NSURL URLWithString:@"https://i.scdn.co/image/ab67616100005174420000000000000000000000?size=44"];
+    [encore display:url loaded:url];
+    face.image = stockImage(YES);
     HARNESS_AWAIT(face.subviews.count);
     UIImageView *overlay = (id)face.subviews.firstObject;
     HARNESS_CHECK(CGSizeEqualToSize(overlay.image.size, CGSizeMake(320, 640)) &&
                   CGRectEqualToRect(overlay.frame, CGRectMake(3, 3, 38, 38)));
+    HARNESS_CHECK(alphaAt(overlay, 1, 1) == 0 && alphaAt(overlay, 19, 19) == 255);
+    face.image = stockImage(NO);
+    HARNESS_CHECK(alphaAt(face.subviews.firstObject, 1, 1) == 255);
     for (NSString *cover in @[@"https://i.scdn.co/image/ab67616d00005174420000000000000000000000?size=44",
                                @"spotify:mosaic:ab67616100005174420000000000000000000000",
                                @"spotify:image:ab67616100005174420000000000000000000000f"]) {
-        face.image = deliver(cover);
+        NSURL *replacement = [NSURL URLWithString:cover];
+        [encore display:replacement loaded:replacement];
+        face.image = [UIImage imageWithCGImage:deliver(cover).CGImage];
         HARNESS_CHECK(!face.subviews.count);
     }
     [tile removeFromSuperview];
-    puts("PASS rounded Home shortcut portrait and non-portrait reuse");
+    puts("PASS circular Home shortcut portrait, square and non-portrait reuse");
 }
 
 void checkAvatars(UIImageView *liked, NSString *artist, NSURL *file) {
@@ -142,7 +170,13 @@ void checkAvatars(UIImageView *liked, NSString *artist, NSURL *file) {
     });
     method_setImplementation(prepare, observed);
     UIView *page = liked.superview;
-    UIImageView *sheet = avatarRow(page);
+    ProfileImageHolder *row = [[ProfileImageHolder alloc] initWithFrame:CGRectMake(0, 0, 48, 48)];
+    row.accessibilityIdentifier = @"Encore.ImageView";
+    NSURL *portrait = [NSURL URLWithString:@"https://i.scdn.co/image/ab6761610000f178420000000000000000000000"];
+    [row display:portrait loaded:portrait];
+    UIImageView *sheet = [[UIImageView alloc] initWithImage:stockImage(YES)];
+    [row addSubview:sheet];
+    [page addSubview:row];
     UIImageView *search = avatarRow(page);
     UIImageView *card = avatarRow(page);
     card.accessibilityIdentifier = @"Components.UI.HomeCard";
@@ -162,7 +196,14 @@ void checkAvatars(UIImageView *liked, NSString *artist, NSURL *file) {
     UIImageView *poster = (id)liked.subviews.firstObject;
     HARNESS_CHECK(poster.image && poster.image != liked.image && CGSizeEqualToSize(poster.image.size, CGSizeMake(320, 640)));
     HARNESS_CHECK(CGRectEqualToRect(card.subviews.firstObject.frame, card.bounds));
+    HARNESS_CHECK(alphaAt(card.subviews.firstObject, 1, 1) == 255);
+    HARNESS_CHECK(alphaAt(sheet.subviews.firstObject, 1, 1) == 0 && alphaAt(sheet.subviews.firstObject, 24, 24) == 255);
     checkHomeShortcut(page);
+    [row display:portrait loaded:[NSURL URLWithString:@"spotify:image:ab67616d0000b273420000000000000000000000"]];
+    sheet.image = [UIImage imageWithCGImage:sheet.image.CGImage];
+    HARNESS_CHECK(!sheet.subviews.count);
+    sheet.image = liked.image;
+    HARNESS_AWAIT(sheet.subviews.count);
     for (NSString *other in @[@"spotify:image:ab67616d0000b273420000000000000000000000",
                                @"spotify:image:ab6761610000e5eb430000000000000000000000",
                                @"spotify:mosaic:ab6761610000e5eb420000000000000000000000",
@@ -183,7 +224,7 @@ void checkAvatars(UIImageView *liked, NSString *artist, NSURL *file) {
     HARNESS_CHECK(liked.image == original);
     HARNESS_CHECK([[SGArtistProfileEdit begin:artist account:SGAccountScope.current] importFile:file type:UTTypeJPEG]);
     HARNESS_AWAIT(liked.subviews.count);
-    [sheet removeFromSuperview];
+    [row removeFromSuperview];
     [search removeFromSuperview];
     [card removeFromSuperview];
     puts("PASS avatar loader: list, sheet, search, card, reuse, removal and live rebind");

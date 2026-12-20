@@ -18,7 +18,9 @@ static inline NSString *SAPOfflineBackupValue(void) {
 // Watches Offline access, adds the Offline Backup row to Your Library once per Spotify version (9.2.4 and later) while
 // it is on, and lets the backup page open. Does nothing unless the build patched Spotify for it.
 void SAPInstallOfflineBackup(void);
-void SAPAddOfflineBackupToLibraryOnce(void (^completion)(NSData *reply, NSString *error));
+void SAPSetOfflineBackupInLibraryOnce(BOOL added, void (^completion)(NSData *reply, NSString *error));
+BOOL SAPOfflineBackupHidden(void);
+void SAPSetOfflineBackupHidden(BOOL hidden, void (^completion)(BOOL accepted));
 BOOL SAPOfflineBackupLibraryAccepted(NSData *reply);
 BOOL SAPOfflineBackupLibraryInCore(NSString *version);
 

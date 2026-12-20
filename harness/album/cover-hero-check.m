@@ -537,6 +537,39 @@ static const CGFloat kUnsettledRow = 150, kSettledRow = 60;
 }
 @end
 
+@interface FixtureAlbum_PageImpl20FooterStructuredData : UIView @end
+@implementation FixtureAlbum_PageImpl20FooterStructuredData @end
+
+static void checkConcertPaint(void) {
+    Page p = makePage(colourfulCover());
+    p.page.traitOverrides.displayScale = kRenderScale;
+    MotionRows *rows = [MotionRows new];
+    UICollectionViewCell *cell = mountTrack(p, rows);
+    UICollectionView *list = (id)cell.superview;
+    UICollectionViewFlowLayout *layout = (id)list.collectionViewLayout;
+    layout.itemSize = CGSizeMake(list.bounds.size.width, 64);
+    [list layoutIfNeeded];
+    cell = list.visibleCells.firstObject;
+    [cell prepareForReuse];
+    [cell.contentView.subviews.firstObject removeFromSuperview];
+    UIView *footer = [[FixtureAlbum_PageImpl20FooterStructuredData alloc] initWithFrame:cell.bounds];
+    [cell.contentView addSubview:footer];
+    [cell layoutIfNeeded];
+    UIView *wrapper = [[UIView alloc] initWithFrame:footer.bounds];
+    UIView *card = [[UIView alloc] initWithFrame:CGRectInset(wrapper.bounds, 16, 0)];
+    card.layer.cornerRadius = 8;
+    UIColor *surface = [UIColor colorWithWhite:31.0/255 alpha:1];
+    card.backgroundColor = surface;
+    [wrapper addSubview:card];
+    wrapper.layer.backgroundColor = UIColor.blackColor.CGColor;
+    [footer addSubview:wrapper];
+    list.contentOffset = CGPointMake(0, 4);
+    [list layoutSubviews];
+    HARNESS_CHECK(!wrapper.layer.backgroundColor || CGColorGetAlpha(wrapper.layer.backgroundColor) == 0);
+    HARNESS_CHECK(CGColorEqualToColor(card.layer.backgroundColor, surface.CGColor));
+    NSLog(@"[harness] PASS late Concerts wrapper clear after scroll, inset card retained");
+}
+
 // The separator is drawn on the row's settled bottom edge, not where the row was before its content laid out, once the
 // list has laid out again as the run loop's next pass would.
 static void checkRowSettle(void) {
@@ -1684,7 +1717,7 @@ int main(int argc, char *argv[]) {
         if ([mode isEqual:@"tall-window"] || [mode isEqual:@"countdown"]) return UIApplicationMain(argc, argv, nil, nil);
         if ([mode isEqual:@"motion-verified"]) { checkVerifiedEdition(); return 0; }
         if ([mode isEqual:@"nav-appearance"]) { checkNavigationAppearance(); return 0; }
-        if ([mode isEqual:@"row-settle"]) { checkRowSettle(); return 0; }
+        if ([mode isEqual:@"row-settle"]) { checkRowSettle(); checkConcertPaint(); return 0; }
         if ([mode isEqual:@"motion-identifiers"]) {
             checkMotionIdentifiers(SGMotionIdentifierMiss, NO);
             checkMotionIdentifiers(SGMotionIdentifierMiss, YES);

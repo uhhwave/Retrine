@@ -10,6 +10,7 @@
 // of them "New progress slider" brings is not proven, so they are left as Spotify has them.
 #import "Core/SGCore.h"
 #import "Shared/SponsorBlock/SponsorBlock.h"
+#import "Shared/AutoMix/SGTransitionGlow.h"
 
 // The player's vertical list (the string is in 9.1.78's binary), so a sideways list inside it is not the one held.
 static NSString *const kListIdentifier = @"scrolling_npv_collection_view_accessibility_identifier";
@@ -39,17 +40,22 @@ static void scrubEnded(void) {
 %hook _TtCO17NowPlaying_ECMKit11ProgressBar6Slider
 - (BOOL)beginTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
     BOOL tracking = %orig;
-    if (tracking) scrubBegan((UIView *)self);
+    if (tracking) {
+        SGTransitionGlowSetScrubbing((UISlider *)self, YES);
+        scrubBegan((UIView *)self);
+    }
     return tracking;
 }
 
 - (void)endTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
     %orig;
+    SGTransitionGlowSetScrubbing((UISlider *)self, NO);
     scrubEnded();
 }
 
 - (void)cancelTrackingWithEvent:(UIEvent *)event {
     %orig;
+    SGTransitionGlowSetScrubbing((UISlider *)self, NO);
     scrubEnded();
 }
 
@@ -57,7 +63,10 @@ static void scrubEnded(void) {
 // neither of the two above may come.
 - (void)didMoveToWindow {
     %orig;
-    if (!((UIView *)self).window) scrubEnded();
+    if (!((UIView *)self).window) {
+        SGTransitionGlowRemove((UISlider *)self);
+        scrubEnded();
+    }
 }
 %end
 

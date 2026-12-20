@@ -144,15 +144,20 @@ class ChromeHost:UIViewController {
        for moved in ["Offline devices","Send log","Configured request mode"] {check(content.text != expectedText(moved),moved+" belongs to Troubleshooting only")}
       }
      }}
-     // Idle: current track, album, auto-like, Offline Backup. Cancel is inserted before the switch while active.
-     func backupCell()->UITableViewCell{page.tableView.dataSource!.tableView(page.tableView,cellForRowAt:IndexPath(row:page.tableView.numberOfRows(inSection:0)-1,section:0))}
-     check(page.tableView.numberOfRows(inSection:0)==4,"idle download section must have four rows")
-     check((backupCell().contentConfiguration as? UIListContentConfiguration)?.text==expectedText("Offline Backup"),"Offline Backup row last in the download topic")
-     guard let backupSwitch=backupCell().accessoryView as? UISwitch else {fail("Offline Backup switch missing")}
-     check(backupSwitch.isOn && backupSwitch.isEnabled,"Offline Backup follows the reported Offline access")
-     check(backupSwitch.accessibilityLabel==expectedText("Offline Backup"),"Offline Backup switch needs a localized VoiceOver label")
+     func downloadCell(_ fromEnd:Int)->UITableViewCell{page.tableView.dataSource!.tableView(page.tableView,cellForRowAt:IndexPath(row:page.tableView.numberOfRows(inSection:0)-fromEnd,section:0))}
+     check(page.tableView.numberOfRows(inSection:0)==5,"idle download section must have five rows")
+     guard let access=downloadCell(2).accessoryView as? UISwitch,let hide=downloadCell(1).accessoryView as? UISwitch else {fail("Offline switches missing")}
+     check(access.isOn && access.isEnabled && access.accessibilityLabel==expectedText("Offline access"),"Offline access follows Spotify")
+     check(!hide.isOn && hide.accessibilityLabel==expectedText("Hide Offline Backup"),"Visibility switch defaults off")
+     let beforeHide=SAPFixtureActionCount()
+     hide.isOn=true;hide.sendActions(for:.valueChanged)
+     check((downloadCell(1).accessoryView as? UISwitch)?.isOn==true,"visibility persisted")
+     check((downloadCell(2).contentConfiguration as? UIListContentConfiguration)?.secondaryText==nil,"hidden backup has no link")
+     check(SAPFixtureActionCount()==beforeHide && (downloadCell(2).accessoryView as? UISwitch)?.isOn==true,"hiding does not change access")
+     hide.isOn=false;hide.sendActions(for:.valueChanged)
+     check(downloadCell(2).selectionStyle == .default,"restores backup link")
      let autoLikeTitle=expectedText("Add single-track downloads to Liked Songs")
-     func autoLikeCell()->UITableViewCell{page.tableView.dataSource!.tableView(page.tableView,cellForRowAt:IndexPath(row:page.tableView.numberOfRows(inSection:0)-2,section:0))}
+     func autoLikeCell()->UITableViewCell{downloadCell(3)}
      let idleAutoLike=autoLikeCell()
      let autoLikeContent=idleAutoLike.contentConfiguration as? UIListContentConfiguration
      check(autoLikeContent?.text==autoLikeTitle,"auto-like title must be localized")
@@ -173,13 +178,13 @@ class ChromeHost:UIViewController {
      SAPFixtureSetDownloadActive(true)
      NotificationCenter.default.post(name:NSNotification.Name("SAPDownloadSettingsChanged"),object:nil)
      RunLoop.current.run(until:Date().addingTimeInterval(0.3))
-     check(page.tableView.numberOfRows(inSection:0)==5,"active download must add the cancel row")
+     check(page.tableView.numberOfRows(inSection:0)==6,"active download must add the cancel row")
      check((autoLikeCell().contentConfiguration as? UIListContentConfiguration)?.text==autoLikeTitle,"switch follows Cancel")
      check(text(page.tableView,2,0)==expectedText("Cancel download"),"cancel row missing")
      SAPFixtureSetDownloadActive(false)
      NotificationCenter.default.post(name:NSNotification.Name("SAPDownloadSettingsChanged"),object:nil)
      RunLoop.current.run(until:Date().addingTimeInterval(0.3))
-     check(page.tableView.numberOfRows(inSection:0)==4,"cancel row must disappear when idle")
+     check(page.tableView.numberOfRows(inSection:0)==5,"cancel row must disappear when idle")
      self.write("PASS: auto-like switch defaults OFF, persists, starts no download, and Cancel is available only while active")
 
      let lastRow=IndexPath(row:1,section:4)

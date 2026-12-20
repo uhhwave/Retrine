@@ -1,10 +1,21 @@
 #import "Shared/ShaderPort/SGPortRenderer.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
+#import "Settings/SGSettingsIndex.h"
 #import "../harness-wait.h"
+#include <stdatomic.h>
 
 static NSURL *root;
 static NSBundle *resources, *app;
-NSBundle *SGResourceBundle(void) { return resources; }
+static atomic_uint rootReads;
+static dispatch_semaphore_t holdScan;
+NSBundle *SGResourceBundle(void) {
+    atomic_fetch_add(&rootReads, 1);
+    if (holdScan) {
+        HARNESS_CHECK(!NSThread.isMainThread);
+        HARNESS_CHECK(!dispatch_semaphore_wait(holdScan, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * NSEC_PER_SEC)));
+    }
+    return resources;
+}
 @interface NSBundle (ShaderFixture)
 + (NSBundle *)fixtureBundle;
 @end
@@ -18,12 +29,7 @@ NSBundle *SGResourceBundle(void) { return resources; }
 #undef mainBundle
 #import "Shared/ShaderPort/SGPortImport.m"
 NSData *CloverDraftPackage(NSData *zip, NSString **problem) { HARNESS_FAIL(@"unexpected draft"); }
-void SGPresentDark(UIViewController *controller) { HARNESS_FAIL(@"unexpected presentation"); }
-UIViewController *SGTopController(void) { HARNESS_FAIL(@"unexpected presentation"); }
-void SGShaderPortPrepare(SGShaderPortSpot spot, SGPortShader *shader) { HARNESS_FAIL(@"unexpected warmup"); }
 NSURL *SGDataRoot(NSSearchPathDirectory directory) { return root; }
-BOOL SGFlag(NSString *key, BOOL fallback) { return fallback; }
-void SGPrefsChanged(void) {}
 NSString *SGL(NSString *key, NSString *english) { return english; }
 SGPortFrame SGPortSnapshot(CGSize size, CGFloat scale) {
     return (SGPortFrame){.size = size, .scale = scale};
@@ -35,18 +41,106 @@ static NSURL *makeFolder(NSURL *base, NSString *name) {
     return url;
 }
 
+static void checkPendingSettings(void) {
+    SGModPage *settings = [[SGModPage alloc] initWithTitle:@"Clover" intro:nil sections:SGShaderPortSections() footer:nil];
+    SGSettingsIndex *index = [SGSettingsIndex new];
+    __block BOOL found = NO;
+    __weak SGSettingsIndex *search = index;
+    index.grew = ^{
+        found = [[[search hitsForQuery:@"Siri Cut"] firstObject].title isEqual:@"Siri Cut"];
+    };
+    [index startWithRoot:settings];
+    while ([index step]) {}
+    HARNESS_CHECK(!found && index.running && [index hitsForQuery:@"Performance"].count);
+    SGModRow *player = settings.sections[1].rows.firstObject;
+    SGModPage *picker = (SGModPage *)player.page();
+    SGModRow *adjust = picker.sections.firstObject.rows.firstObject;
+    HARNESS_CHECK([adjust.title isEqual:@"Adjust selected shader"]);
+    SGModPage *parameters = (SGModPage *)adjust.page();
+    HARNESS_CHECK(!parameters.sections.count);
+    dispatch_semaphore_signal(holdScan);
+    HARNESS_AWAIT(found && !index.running);
+    HARNESS_CHECK([parameters.title isEqual:@"Siri Cut"]);
+    SGModRow *sensitivity = parameters.sections.firstObject.rows.firstObject;
+    HARNESS_CHECK([sensitivity.title isEqual:@"Lobe sensitivity"] && sensitivity.number && sensitivity.number() == 1.5);
+    NSLog(@"Cold Settings: active search found Siri Cut; open adjustment page loaded Lobe sensitivity 1.5");
+}
+
+static void checkColdPicks(void) {
+    SGShaderPortSpot player = SGShaderPortSpotPlayer, lock = SGShaderPortSpotLockScreen;
+    SGShaderPortSetPick(player, @"builtin:prism");
+    SGShaderPortSetPick(lock, @"builtin:lyrics");
+    SGPortShader *loop = SGShaderPortPick(player);
+    SGPortShader *card = SGShaderPortPick(lock);
+    HARNESS_CHECK(loop.builtInPrism && loop == SGShaderPortPick(player));
+    HARNESS_CHECK(card.lockStyle && card == SGShaderPortPick(lock));
+    HARNESS_CHECK([SGShaderPortPickName(player) isEqual:@"Prism (built-in)"]);
+    HARNESS_CHECK([SGShaderPortPickName(lock) isEqual:@"Synced lyrics (built-in)"]);
+    HARNESS_CHECK(!SGShaderPortLibraryLoading() && !atomic_load(&rootReads));
+    card.clipStatus = @"ready";
+
+    NSString *identifier = @"workshop:f6c17912-e44c-4b7e-91ba-6520f9c5df41";
+    SGShaderPortSetPick(player, identifier);
+    NSString *key = @"spotifyglass.shaderport.param.0.workshop:f6c17912-e44c-4b7e-91ba-6520f9c5df41.sensitivity";
+    [NSUserDefaults.standardUserDefaults setDouble:1.5 forKey:key];
+    __block NSUInteger changes = 0;
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    id observer = [center addObserverForName:SGShaderPortDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        HARNESS_CHECK(NSThread.isMainThread && [SGShaderPortPickName(player) isEqual:@"Siri Cut"]);
+        changes++;
+    }];
+    holdScan = dispatch_semaphore_create(0);
+    NSTimeInterval start = NSProcessInfo.processInfo.systemUptime;
+    HARNESS_CHECK(!SGShaderPortPick(player));
+    HARNESS_CHECK([SGShaderPortPickName(player) isEqual:@"…"]);
+    HARNESS_CHECK([SGShaderPortLibrary() containsObject:loop]);
+    NSTimeInterval elapsed = NSProcessInfo.processInfo.systemUptime - start;
+    HARNESS_AWAIT(atomic_load(&rootReads));
+    HARNESS_CHECK(SGShaderPortLibraryLoading() && !changes);
+    checkPendingSettings();
+    HARNESS_AWAIT(changes);
+    holdScan = nil;
+    [center removeObserver:observer];
+    HARNESS_CHECK(atomic_load(&rootReads) == 1 && changes == 1);
+    SGModRow *lockRow = SGShaderPortSections()[1].rows.lastObject;
+    SGModPage *lockPicker = (SGModPage *)lockRow.page();
+    SGModRow *dim = lockPicker.sections.firstObject.rows.firstObject;
+    HARNESS_CHECK([dim.key isEqual:SGKeyLockScreenDimArtwork] && dim.changed);
+    __block BOOL notified = NO;
+    id listener = [center addObserverForName:SGShaderPortDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        notified = YES;
+    }];
+    dim.changed(YES);
+    [center removeObserver:listener];
+    HARNESS_CHECK(notified);
+    NSArray *library = SGShaderPortLibrary();
+    HARNESS_CHECK([library containsObject:loop] && [library containsObject:card]);
+    HARNESS_CHECK(card == SGShaderPortPick(lock) && [card.clipStatus isEqual:@"ready"]);
+    SGPortShader *shader = SGShaderPortPick(player);
+    HARNESS_CHECK([shader.identifier isEqual:identifier] && [library containsObject:shader]);
+    HARNESS_CHECK(shader.params.firstObject.value == 1.5);
+    dispatch_apply(8, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^(size_t index) {
+        HARNESS_CHECK(SGShaderPortPick(player) == shader);
+    });
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
+    card.clipStatus = nil;
+    SGShaderPortSetPick(player, nil);
+    SGShaderPortSetPick(lock, nil);
+    NSLog(@"Cold picks: built-ins 0 scans, installed %.3f ms before releasing 1 background scan", elapsed * 1000);
+}
+
 static void checkPack(NSString *path) {
     resources = [NSBundle bundleWithURL:makeFolder(root, @"Retrine.bundle")];
     NSURL *pack = [resources.resourceURL URLByAppendingPathComponent:@"CloverShaders"];
     HARNESS_CHECK(pack && [NSFileManager.defaultManager createSymbolicLinkAtURL:pack
         withDestinationURL:[NSURL fileURLWithPath:path] error:nil]);
-    SGShaderPortReloadLibrary();
+    checkColdPicks();
     NSMutableSet *images = [NSMutableSet set];
     for (SGPortShader *shader in SGShaderPortLibrary()) {
         if (shader.problem) HARNESS_FAIL(@"%@: %@", shader.name, shader.problem);
         if (shader.builtInPrism) continue;
         if ([shader.identifier isEqual:@"builtin:lyrics"]) {
-            HARNESS_CHECK(shader.lockStyle && !shader.webLayoutPreference && !SGPortUsesWebLayout(shader));
+            HARNESS_CHECK(shader.lockStyle);
             continue;
         }
         if (shader.spot == SGShaderPortSpotLockScreen) {
@@ -71,6 +165,9 @@ static void checkPack(NSString *path) {
 }
 
 static void checkRoots(void) {
+    SGShaderPortSpot player = SGShaderPortSpotPlayer;
+    SGShaderPortSetPick(player, @"Same");
+    HARNESS_CHECK(!SGShaderPortPick(player) && [SGShaderPortPickName(player) isEqual:@"Same (missing)"]);
     NSString *legacy = legacyFolder, *current = @"CloverShaders";
     HARNESS_CHECK(![NSFileManager.defaultManager fileExistsAtPath:[root URLByAppendingPathComponent:legacy].path]);
     HARNESS_CHECK([SGShaderPortImportDir() isEqual:[root URLByAppendingPathComponent:current].path]);
@@ -92,16 +189,56 @@ static void checkRoots(void) {
         [expected addObject:unique.URLByResolvingSymlinksInPath];
         [expected addObject:shared.URLByResolvingSymlinksInPath];
         SGShaderPortReloadLibrary();
+        HARNESS_AWAIT(!SGShaderPortLibraryLoading());
         NSArray<SGPortShader *> *players = SGShaderPortShadersForSpot(SGShaderPortSpotPlayer);
         HARNESS_CHECK(players.count == 2 && [players.lastObject.name isEqual:title]);
+        HARNESS_CHECK(SGShaderPortPick(player) == players.lastObject);
         NSArray *files = SGShaderPortFontFiles();
         HARNESS_CHECK(files.count == expected.count && [expected isEqual:[NSSet setWithArray:[files valueForKey:@"URLByResolvingSymlinksInPath"]]]);
         [expected removeObject:shared.URLByResolvingSymlinksInPath];
     }
-    NSLog(@"Shader and font precedence passed across six roots");
+    NSURL *broken = [root URLByAppendingPathComponent:@"CloverShaders/Player/Same.metal"];
+    HARNESS_CHECK([@"vertex" writeToURL:broken atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+    unsigned before = atomic_load(&rootReads);
+    SGShaderPortSetPick(SGShaderPortSpotLockScreen, @"builtin:lyrics");
+    holdScan = dispatch_semaphore_create(0);
+    SGShaderPortReloadLibrary();
+    HARNESS_AWAIT(atomic_load(&rootReads) > before);
+    __block BOOL delivered = NO;
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    __block NSUInteger changes = 0;
+    id observer = [center addObserverForName:SGShaderPortDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        HARNESS_CHECK(NSThread.isMainThread);
+        changes++;
+    }];
+    SGShaderPortWhenReady(^{
+        HARNESS_CHECK(NSThread.isMainThread && !SGShaderPortPick(player));
+        HARNESS_CHECK([SGShaderPortPickName(player) isEqual:@"Source5"]);
+        delivered = YES;
+    });
+    dispatch_group_t group = dispatch_group_create();
+    dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0);
+    dispatch_group_async(group, queue, ^{ SGShaderPortReloadLibrary(); });
+    dispatch_group_async(group, queue, ^{
+        HARNESS_CHECK(!SGShaderPortPick(player) && SGShaderPortPick(SGShaderPortSpotLockScreen).lockStyle);
+    });
+    HARNESS_AWAIT(!dispatch_group_wait(group, DISPATCH_TIME_NOW));
+    dispatch_semaphore_signal(holdScan);
+    HARNESS_AWAIT(atomic_load(&rootReads) == before + 2);
+    HARNESS_CHECK(!delivered && SGShaderPortLibraryLoading());
+    dispatch_semaphore_signal(holdScan);
+    HARNESS_AWAIT(delivered && !SGShaderPortLibraryLoading());
+    [center removeObserver:observer];
+    HARNESS_CHECK(changes == 1);
+    holdScan = nil;
+    HARNESS_CHECK(SGShaderPortShadersForSpot(player).count == 1);
+    SGShaderPortSetPick(player, nil);
+    SGShaderPortSetPick(SGShaderPortSpotLockScreen, nil);
+    HARNESS_CHECK([@"vertex fragment" writeToURL:broken atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+    NSLog(@"Shader and font precedence passed across six roots; broken override and concurrent reload passed");
 }
 
-static void checkCardPreference(void) {
+static void checkCardImport(void) {
     NSURL *file = [root URLByAppendingPathComponent:@"Card.json"];
     NSMutableDictionary *style = [@{@"id":@"sample", @"engine":@1, @"css":@"body{color:white;}"} mutableCopy];
     SGPortShader *(^readCard)(void) = ^{
@@ -111,12 +248,9 @@ static void checkCardPreference(void) {
         HARNESS_CHECK(card.lockStyle && !card.problem);
         return card;
     };
-    SGPortShader *card = readCard();
-    HARNESS_CHECK(!SGPortUsesWebLayout(card));
-    [NSUserDefaults.standardUserDefaults setBool:YES forKey:card.webLayoutPreference];
-    HARNESS_CHECK(SGPortUsesWebLayout(readCard()));
+    HARNESS_CHECK([readCard().identifier isEqual:@"style:sample"]);
     style[@"css"] = @"body{color:blue;}";
-    HARNESS_CHECK(!SGPortUsesWebLayout(readCard()));
+    HARNESS_CHECK([readCard().lockStyle[@"css"] isEqual:@"body{color:blue;}"]);
 }
 
 static NSURL *clipFor(SGPortShader *shader, SGShaderPortFeed *feed, BOOL allowRender) {
@@ -131,9 +265,11 @@ static NSURL *clipFor(SGPortShader *shader, SGShaderPortFeed *feed, BOOL allowRe
 int main(int argc, char **argv) { @autoreleasepool {
     if (argc != 4) return 2;
     root = [NSURL fileURLWithPath:@(argv[1]) isDirectory:YES];
-    checkPack(@(argv[3]));
-    checkRoots();
-    checkCardPreference();
+    @autoreleasepool {
+        checkPack(@(argv[3]));
+        checkRoots();
+        checkCardImport();
+    }
     NSFileManager *manager = NSFileManager.defaultManager;
     NSURL *folder = [[NSURL fileURLWithPath:SGShaderPortImportDir()] URLByAppendingPathComponent:@"Player/Companion" isDirectory:YES];
     HARNESS_CHECK([manager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil]);
@@ -163,18 +299,25 @@ int main(int argc, char **argv) { @autoreleasepool {
     SGPortShader *installed = installFile(source, &problem);
     if (!installed) HARNESS_FAIL(@"install: %@", problem);
     SGShaderPortReloadLibrary();
+    HARNESS_AWAIT(!SGShaderPortLibraryLoading());
     SGShaderPortSetPick(SGShaderPortSpotLockScreen, installed.identifier);
     SGPortShader *shader = SGShaderPortPick(SGShaderPortSpotLockScreen);
     HARNESS_CHECK([shader.imageFiles[@0] isEqual:asset]);
     HARNESS_CHECK(![manager fileExistsAtPath:SGMotionMadeFile(@"fresh").URLByDeletingLastPathComponent.path]);
     NSURL *leased = clipFor(shader, feed, YES);
     SGPortShader *loop = prism(SGShaderPortSpotLockScreen);
+    SGPortCompileMetrics before = SGPortCompilation();
     HARNESS_CHECK(!clipFor(loop, nil, NO));
+    HARNESS_CHECK(SGPortCompilation().preparations == before.preparations && SGPortCompilation().skipped == before.skipped + 1);
     NSURL *prismFile = clipFor(loop, feed, YES);
+    SGPortCompileMetrics rendered = SGPortCompilation();
+    HARNESS_CHECK(rendered.mainCompiles == before.mainCompiles && rendered.libraries == before.libraries + 1);
     feed.trackURI = @"other";
     HARNESS_CHECK([clipFor(loop, feed, YES) isEqual:prismFile]);
     HARNESS_CHECK([clipFor(loop, nil, NO) isEqual:prismFile]);
+    HARNESS_CHECK(SGPortCompilation().preparations == rendered.preparations);
     HARNESS_CHECK(![clipFor(shader, feed, YES) isEqual:leased]);
+    HARNESS_CHECK(SGPortCompilation().hits == rendered.hits + 1 && SGPortCompilation().pipelines == rendered.pipelines);
     feed.trackURI = @"fresh";
     SGShaderPortFeed *snapshot = [feed movieSnapshotForURI:@"fresh" labels:@[] replacing:nil];
     HARNESS_CHECK(![feed movieSnapshotForURI:@"fresh" labels:@[] replacing:snapshot]);

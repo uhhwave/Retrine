@@ -1,5 +1,6 @@
 // Adapted from upstream Vitrine's SGRStretchHero (21d46863), GPL-3.0.
 #import "SGRStretchHero.h"
+#import "SGRHeaderInfo.h"
 #import <objc/runtime.h>
 
 static void *kListContext = &kListContext;
@@ -12,7 +13,41 @@ static char kIndicator;
 @end
 @implementation SGRPageIndicator @end
 
-// The overlay's range changes as offscreen estimates become measured rows. Anchor the
+@interface SGRFeedIndicator : SGRPageIndicator
+@property BOOL automatic;
+@property UIEdgeInsets supplied, written;
+@end
+@implementation SGRFeedIndicator @end
+
+// The drawer can leave only a sliver of Home in the safe area, even on a cancelled
+// transition. The track belongs to the full feed, not that sliver. Keep the vertical
+// clearance UIKit added to Spotify's margins, and use the window's physical side cutouts.
+void SGRLayoutFeedIndicator(UIScrollView *feed) {
+    SGRFeedIndicator *track = objc_getAssociatedObject(feed, &kIndicator);
+    UIEdgeInsets current = feed.verticalScrollIndicatorInsets;
+    if (!track) {
+        track = [SGRFeedIndicator new];
+        track.automatic = feed.automaticallyAdjustsScrollIndicatorInsets;
+        track.supplied = current;
+        objc_setAssociatedObject(feed, &kIndicator, track, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    UIEdgeInsets margins = track.supplied;
+    if (current.top != track.written.top) margins.top = current.top;
+    if (current.bottom != track.written.bottom) margins.bottom = current.bottom;
+    track.supplied = margins;
+    if (track.automatic) {
+        margins.top += feed.safeAreaInsets.top;
+        margins.bottom += feed.safeAreaInsets.bottom;
+    }
+    UIEdgeInsets sides = feed.window.safeAreaInsets;
+    margins.left = MIN(feed.safeAreaInsets.left, sides.left);
+    margins.right = MIN(feed.safeAreaInsets.right, sides.right);
+    track.written = margins;
+    if (feed.automaticallyAdjustsScrollIndicatorInsets) feed.automaticallyAdjustsScrollIndicatorInsets = NO;
+    if (!UIEdgeInsetsEqualToEdgeInsets(current, margins)) feed.verticalScrollIndicatorInsets = margins;
+}
+
+// The list's range changes as offscreen estimates become measured rows. Anchor the
 // thumb at the last scroll position and interpolate to UIKit's actual endpoints.
 CGRect SGRPageIndicatorFrame(UIView *indicator, CGRect frame) {
     UIScrollView *scroll = (id)indicator.superview;
@@ -121,6 +156,7 @@ static void detach(SGRStretchHero *hero, UIScrollView *list, SGRPageIndicator *i
     if (_dissolves == dissolves) return;
     _dissolves = dissolves;
     _content.layer.mask = dissolves ? _mask : nil;
+    [_statusInfo sgr_updateHeroStatus];
 }
 
 - (void)setStretchesContent:(BOOL)stretchesContent {
@@ -169,6 +205,7 @@ static void detach(SGRStretchHero *hero, UIScrollView *list, SGRPageIndicator *i
 
 - (void)didMoveToWindow {
     [super didMoveToWindow];
+    [_statusInfo sgr_updateHeroStatus];
     UIScrollView *list = self.window ? SGRStretchHeroScrollAbove(self) : nil;
     if (list == _list) return;
     detach(self, _list, _indicator);

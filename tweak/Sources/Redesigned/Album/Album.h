@@ -24,6 +24,8 @@
 // Every hook installs only while Redesigned UI is on (SGRedesignedUI); the native look's do not then.
 // Threading: main thread only.
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
+#import "Core/SGViewTree.h"
 
 // Apple Music's animated cover at the top of an album; on until switched off (AlbumSettings.m).
 #define SGRKeyAlbumMotion @"spotifyglass.redesign.album.motion"
@@ -111,6 +113,10 @@ extern NSNotificationName const SGRAlbumPlayCountsDidChangeNotification;
 // The album page `view` is on, or nil: the CreativeWorkTemplateView that carries the header, the list and
 // the two floating controls (trees/clean/album/01.txt:22).
 UIView *SGRAlbumPageOf(UIView *view);
+
+static inline BOOL SGRAlbumFooterContent(UIView *content) {
+    return SGClassNamed(object_getClass(content), @"Album_PageImpl20FooterStructuredData");
+}
 
 // AlbumField.x. The field belongs to the page `view` is on, found by walking up from it, so two album pages
 // on the navigation stack keep a field each.

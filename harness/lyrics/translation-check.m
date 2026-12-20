@@ -7,6 +7,8 @@
 #import "Core/SGViewTree.h"
 #import "../harness-wait.h"
 #import "Redesigned/Lyrics/SGRKaraokeView.h"
+#import "Redesigned/Player/PlayerElements.h"
+#import "Redesigned/Kit/SGRGlass.h"
 #import "Redesigned/Lyrics/LyricsText.h"
 #import "Redesigned/Kit/SGRDownload.h"
 #if __has_include("Redesigned/Lyrics/AutoTranslation.h")

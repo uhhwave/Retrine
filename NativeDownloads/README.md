@@ -19,8 +19,9 @@ build. Run `python3 tools/discover_target.py Spotify.ipa` to print the profile.
 | 9.2.2 | 920202587 | Compatibility IPA enabled | Runtime admitted using pinned Eevee `8c08046` layout (field shift 136, tail-padding caves) and static setter proofs; downloads, persistence, offline play, export and deletion checked on a phone |
 | 9.2.4 | 920402656 | Compatibility IPA enabled | Sites from upstream Vitrine `f4cb858` discovery, Retrine caves, field shift 144 from setter loads; a download checked on a phone |
 | 9.2.6 | 920602785 | Primary IPA enabled | As 9.2.4 with field shift 152 and the outlined descriptor helper guarded; downloads, persistence, offline play, export and sustained power/CPU checked on a phone |
+| 9.2.10 | 921003040 | Experimental compatibility IPA enabled | Limit and reservation fields moved behind pointers (`runtime-1.3.json`, `quota_indirect`); setter `0x109f5f9bc`, reservation track block and provider discovered by data flow; owner descriptor `0x120` as on 9.2.6. The wrapper's manager ivar now points at a holder that keeps the offline manager at `+0xf38` (`manager_holder_offset`). Queue flags sit behind pointer slots from `0xc0` (`queue_flags_offset` `0xc0`, `queue_flags_indirect`: online `+0x08`, connection allows offlining `+0x10`, track/episode license expired `+0x20`/`+0x28`, disk full `+0x48`, sync level `+0x80`, allow Spotify tracks `+0x88`, token flag `+0xa0`), proven statically but not yet read on a phone. Both Offline Backup/access defaults apply: the access-default block still matches (its reason is stored through a register); the `core-offline.offline_playable_cache` fragments tail-branch to a default helper shared with `always_allow_key_cache` with no default-true twin, so each is redirected to a 16-byte default-true cave at the end of the `__TEXT` tail padding (not yet checked on a phone). The key provider keeps its x8 context in x19, saved inside an outlined prologue helper (`provider_context_register` 19). Quota read (1/1000000), admission, setter clamp, a single-track download and offline playback in Airplane Mode checked on a phone; cold-start offline playback and export not yet checked |
 
-IPA packaging may patch a 9.2.0, 9.2.2, 9.2.4 or 9.2.6 executable, or one with a discovered profile. Jailbreak remains 9.1.90-only.
+IPA packaging may patch a 9.2.0, 9.2.2, 9.2.4, 9.2.6 or 9.2.10 executable, or one with a discovered profile. Jailbreak remains 9.1.90-only.
 Changing the profile's enabled flag is not runtime-layout verification.
 
 **Minimum companion for Retrine’s offline delegates:** the bundled Pixie 1.4
@@ -61,7 +62,7 @@ Run under the repository build lock, for example:
 ```
 
 Other focused scripts: `tests/profiles.py`, `tests/track_api_binary.py`,
-`tests/profile_runtime.py`, `tests/native_admission.py`,
+`tests/profile_runtime.py`, `tests/native_admission.py`, `tests/native_quota_read.py`,
 `tests/runtime_effects.py`, `tests/packaging_admission.py`, `tests/golden_mutation.py`,
 `tests/key_mode_runtime.py`, `tests/native_trace_patch.py`, and
 `tests/build_guard.py ipa/Spotify-9.1.90.ipa`. `tests/jailbreak_support.py` checks

@@ -43,8 +43,10 @@ static BOOL focusNative(UIViewController *page) {
 
 @interface SGTrackSearchResults () <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate>
 @property (nonatomic, strong) UISearchTextField *field;
+@property (nonatomic, strong) UIButton *close;
+@property (nonatomic, weak) UIScrollView *overlay, *list;
 @property (nonatomic, strong) UITableView *results;
-@property (nonatomic, strong) NSLayoutConstraint *collapsed, *expanded;
+@property (nonatomic, strong) NSLayoutConstraint *collapsed, *expanded, *fieldTop;
 @property (nonatomic, copy) NSArray<NSString *> *uris, *matches;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSArray<NSString *> *> *metadata;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *index;
@@ -54,13 +56,54 @@ static BOOL focusNative(UIViewController *page) {
 @property (nonatomic) BOOL partial;
 @end
 
+static char albumOffsetContext;
+static const CGFloat fieldPadding = 8;
+static const CGFloat minimumFieldHeight = 36;
+
 @implementation SGTrackSearchResults
+- (void)followAlbumOverlay:(UIScrollView *)overlay list:(UIScrollView *)list {
+    self.overlay = overlay;
+    self.list = list;
+    [overlay addObserver:self forKeyPath:@"contentOffset" options:0 context:&albumOffsetContext];
+    [list addObserver:self forKeyPath:@"contentOffset" options:0 context:&albumOffsetContext];
+}
+
+- (void)stopFollowingAlbum {
+    [_overlay removeObserver:self forKeyPath:@"contentOffset" context:&albumOffsetContext];
+    [_list removeObserver:self forKeyPath:@"contentOffset" context:&albumOffsetContext];
+    _overlay = _list = nil;
+}
+
+- (void)willMoveToSuperview:(UIView *)newSuperview {
+    if (!newSuperview) [self stopFollowingAlbum];
+    [super willMoveToSuperview:newSuperview];
+}
+
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    if (context != &albumOffsetContext) {
+        [super observeValueForKeyPath:path ofObject:object change:change context:context];
+        return;
+    }
+    if (!self.collapsed.active) return;
+    // PCFF can mirror the list offset in the overlay. Never count the same scroll twice.
+    CGFloat distance = MAX(0, MAX(SGSearchScrollDistance(self.overlay), SGSearchScrollDistance(self.list)));
+    if (distance >= MAX(minimumFieldHeight, self.field.bounds.size.height) + 2 * fieldPadding) {
+        self.hidden = YES;
+        [self dismiss];
+        return;
+    }
+    // Keep the clip edge fixed below navigation; the collapsed bottom follows the field.
+    self.fieldTop.constant = fieldPadding - distance;
+}
+
 - (void)dealloc {
+    [self stopFollowingAlbum];
     if (_cancelRequest) _cancelRequest();
 }
 
 - (void)dismiss {
     if (!self.userInteractionEnabled) return;
+    [self stopFollowingAlbum];
     if (self.cancelRequest) self.cancelRequest();
     self.cancelRequest = nil;
     self.userInteractionEnabled = NO;
@@ -95,6 +138,7 @@ static BOOL focusNative(UIViewController *page) {
     self.field.clearButtonMode = UITextFieldViewModeAlways;
     [self.field addTarget:self action:@selector(edit) forControlEvents:UIControlEventEditingChanged];
     UIButton *close = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.close = close;
     [close setImage:[UIImage systemImageNamed:@"xmark.circle.fill"] forState:UIControlStateNormal];
     close.tintColor = UIColor.secondaryLabelColor;
     close.accessibilityLabel = SGL(@"common.cancel", @"Cancel");
@@ -105,7 +149,7 @@ static BOOL focusNative(UIViewController *page) {
     self.results.dataSource = self;
     self.results.delegate = self;
     self.results.hidden = YES;
-    for (UIView *child in @[self.field, close, self.results]) {
+    for (UIView *child in @[self.results, self.field, close]) {
         child.translatesAutoresizingMaskIntoConstraints = NO;
         [self addSubview:child];
     }
@@ -114,24 +158,30 @@ static BOOL focusNative(UIViewController *page) {
     UIView *host = play ? root.superview : root;
     [host addSubview:self];
     UILayoutGuide *safe = root.safeAreaLayoutGuide;
+    self.fieldTop = [self.field.topAnchor constraintEqualToAnchor:self.topAnchor constant:fieldPadding];
     [NSLayoutConstraint activateConstraints:@[
         [self.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:8],
         [self.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-8],
         [self.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
         [self.field.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:12],
         [self.field.trailingAnchor constraintEqualToAnchor:close.leadingAnchor],
-        [self.field.topAnchor constraintEqualToAnchor:self.topAnchor constant:8],
-        [self.field.heightAnchor constraintGreaterThanOrEqualToConstant:36],
+        self.fieldTop,
+        [self.field.heightAnchor constraintGreaterThanOrEqualToConstant:minimumFieldHeight],
         [close.centerYAnchor constraintEqualToAnchor:self.field.centerYAnchor],
         [close.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
         [close.widthAnchor constraintEqualToConstant:44],
         [close.heightAnchor constraintEqualToConstant:44],
         [self.results.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
         [self.results.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
-        [self.results.topAnchor constraintEqualToAnchor:self.field.bottomAnchor constant:8],
         [self.results.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
     ]];
-    self.collapsed = [self.results.heightAnchor constraintEqualToConstant:0];
+    self.collapsed = [self.bottomAnchor constraintEqualToAnchor:self.field.bottomAnchor constant:fieldPadding];
+    if (self.overlay || self.list) {
+        self.results.tableHeaderView = [UIView new];
+        [self.results.topAnchor constraintEqualToAnchor:self.topAnchor].active = YES;
+    } else {
+        [self.results.topAnchor constraintEqualToAnchor:self.field.bottomAnchor constant:fieldPadding].active = YES;
+    }
     self.expanded = [self.bottomAnchor constraintEqualToAnchor:root.keyboardLayoutGuide.topAnchor];
     self.collapsed.active = YES;
     self.alpha = 0;
@@ -141,7 +191,19 @@ static BOOL focusNative(UIViewController *page) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    UIView *header = self.results.tableHeaderView;
+    CGFloat height = self.field.bounds.size.height + 2 * fieldPadding;
+    if (header && header.bounds.size.height != height) {
+        header.frame = CGRectMake(0, 0, self.bounds.size.width, height);
+        self.results.tableHeaderView = header;
+    }
+    if (header) [self scrollViewDidScroll:self.results];
     self.layer.cornerRadius = self.results.hidden ? self.bounds.size.height / 2 : 16;
+}
+
+- (void)scrollViewDidScroll:(UIScrollView *)scroll {
+    if (!self.results.tableHeaderView) return;
+    self.field.transform = self.close.transform = CGAffineTransformMakeTranslation(0, -SGSearchScrollDistance(scroll));
 }
 
 - (void)setTracks:(NSArray<NSString *> *)uris metadata:(NSDictionary<NSString *, NSArray<NSString *> *> *)metadata {
@@ -166,11 +228,25 @@ static BOOL focusNative(UIViewController *page) {
 - (void)edit {
     if (self.field.markedTextRange || !self.userInteractionEnabled) return;
     self.query = SGLikedNormalized(self.field.text);
-    if (!self.query.length) { [self dismiss]; return; }
-    self.collapsed.active = NO;
-    self.expanded.active = YES;
-    self.results.hidden = NO;
-    [self search];
+    if (!self.query.length) {
+        if (!self.playAlbumTrack) { [self dismiss]; return; }
+        self.results.hidden = YES;
+        self.matches = nil;
+        [self.results reloadData];
+        self.expanded.active = NO;
+        self.collapsed.active = YES;
+        [self.field becomeFirstResponder];
+    } else {
+        self.fieldTop.constant = fieldPadding;
+        self.collapsed.active = NO;
+        self.expanded.active = YES;
+        self.results.hidden = NO;
+        [self search];
+    }
+    if (self.results.tableHeaderView) {
+        self.results.contentOffset = CGPointMake(0, -self.results.adjustedContentInset.top);
+        [self scrollViewDidScroll:self.results];
+    }
 }
 
 - (void)search {
@@ -238,7 +314,23 @@ static BOOL focusNative(UIViewController *page) {
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:@"song"] ?:
         [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"song"];
-    NSArray *parts = self.metadata[self.matches[path.row]];
+    NSString *uri = self.matches[path.row];
+    NSArray *parts = self.metadata[uri];
+    if (self.albumMenu) {
+        __weak typeof(self) weak = self;
+        UIButton *more = [UIButton buttonWithType:UIButtonTypeSystem];
+        [more setImage:[UIImage systemImageNamed:@"ellipsis"] forState:UIControlStateNormal];
+        more.showsMenuAsPrimaryAction = YES;
+        more.menu = [UIMenu menuWithChildren:@[[UIDeferredMenuElement elementWithUncachedProvider:^(void (^complete)(NSArray<UIMenuElement *> *)) {
+            SGTrackSearchResults *panel = weak;
+            [panel.field resignFirstResponder];
+            complete(panel.userInteractionEnabled ? panel.albumMenu(uri) : @[]);
+        }]]];
+        more.frame = CGRectMake(0, 0, 44, 44);
+        more.tintColor = UIColor.labelColor;
+        more.accessibilityLabel = SGL(@"settings.album.hide.more.title", @"More options");
+        cell.accessoryView = more;
+    }
     cell.backgroundColor = UIColor.clearColor;
     cell.textLabel.adjustsFontForContentSizeCategory = cell.detailTextLabel.adjustsFontForContentSizeCategory = YES;
     cell.textLabel.numberOfLines = cell.detailTextLabel.numberOfLines = 0;

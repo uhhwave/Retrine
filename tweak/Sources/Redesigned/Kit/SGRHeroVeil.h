@@ -29,6 +29,23 @@ void SGRHeroDissolve(CAGradientLayer *mask, CGRect bounds, CGFloat fade);
 void SGRHeroTopScrim(CAGradientLayer *layer, CGRect bounds);
 void SGRHeroTitleScrim(CAGradientLayer *layer, CGRect bounds, CGFloat rise, UIColor *color, CGFloat alpha);
 static const CGFloat SGRHeroTitleShade = 0.48;
+
+// A circle through the ramp's start in the middle and 44pt higher at the sides.
+static inline void SGRHeroArcRamp(CAGradientLayer *mask, CGFloat width, CGFloat total, CGFloat from, CGFloat to) {
+    if (width <= 0 || total <= 0) return;
+    const CGFloat arc = 44;
+    CGFloat half = width / 2, radius = (half * half + arc * arc) / (2 * arc), outer = radius + MAX(1, to - from);
+    mask.type = kCAGradientLayerRadial;
+    mask.startPoint = CGPointMake(0.5, (from - radius) / total);
+    mask.endPoint = CGPointMake(0.5 + outer / width, (from - radius + outer) / total);
+    mask.locations = @[@(radius / outer), @1];
+}
+
+// Stretch the last fifth of the image so the reflection carries color rather than upside-down details.
+static inline CATransform3D SGRHeroMirror(CGFloat height) {
+    const CGFloat stretch = 5;
+    return CATransform3DScale(CATransform3DMakeTranslation(0, height * (1 + stretch), 0), 1, -stretch, 1);
+}
 // The blur's radius at d: 0 up to 60, 24 from 320, on the ramp between, to the nearest quarter point; none under a
 // quarter point.
 CGFloat SGRHeroVeilBlurRadius(CGFloat distance);

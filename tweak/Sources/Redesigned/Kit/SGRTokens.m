@@ -7,6 +7,7 @@
 SGRThemePalette *(*SGRThemeForView)(UIView *);
 void (*SGRThemeStyle)(UIView *, UIColor *, UIColor *);
 void (*SGRBindThemeTrackTitle)(UILabel *);
+void (*SGRThemeHeaderCoverageChanged)(UIView *);
 static SGRThemePalette *theme;
 static NSDictionary<NSString *, SGRThemePalette *> *palettes;
 atomic_bool SGRThemeActive;

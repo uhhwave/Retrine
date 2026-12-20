@@ -124,10 +124,15 @@ static const float restingOpacity = 0.42;
 
 - (void)dealloc { [self setRunning:NO]; }
 
+- (void)setHidden:(BOOL)hidden {
+    [super setHidden:hidden];
+    [self refresh];
+}
+
 - (void)refresh {
     UIWindow *window = self.window;
     SPTPlayerState *state = SGPlayerState();
-    if (!window || CGRectIsEmpty(self.bounds) || _appHeld || _sceneHeld ||
+    if (self.hidden || !window || CGRectIsEmpty(self.bounds) || _appHeld || _sceneHeld ||
         UIApplication.sharedApplication.applicationState != UIApplicationStateActive ||
         window.windowScene.activationState != UISceneActivationStateForegroundActive ||
         !state.isPlaying || state.isPaused || SGRPlayerIsVisible() || SGRPlayerLandscapeCovers(window)) {

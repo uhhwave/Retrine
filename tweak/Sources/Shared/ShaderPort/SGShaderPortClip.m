@@ -12,7 +12,7 @@ enum { kWidth = 480, kHeight = 640, kFPS = 15, kSeconds = 6 };
 static NSProgress *sg_current;
 
 void SGShaderPortCancelLockClip(void) {
-    [sg_current cancel];
+    SGPortCancelPreparation(sg_current);
     sg_current = nil;
 }
 
@@ -127,8 +127,9 @@ void SGShaderPortLockClip(SGPortShader *shader, SGShaderPortFeed *feed, BOOL all
         NSURL *file = SGMotionMadeFile(key);
         __block NSString *problem;
         SGMotionMakeFile(file, ^BOOL {
-            if (!active || work.cancelled || SGCloverPaused()) return NO;
-            SGPortRenderer *renderer = [[SGPortRenderer alloc] initWithShader:shader];
+            if (work.cancelled) return NO;
+            if (!active || SGCloverPaused()) { SGPortSkipPreparation(); return NO; }
+            SGPortRenderer *renderer = [[SGPortRenderer alloc] initWithShader:shader job:work];
             problem = renderer.problem;
             if (problem || work.cancelled) return NO;
             if (!shader.builtInPrism) [renderer takeFeed:feed];

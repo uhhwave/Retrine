@@ -340,7 +340,13 @@ static void verifyDiscography(UICollectionView *list, SGRListSource *source, UIV
         SGRArtistSetReleaseHidden(kHiddenArtist, kAlbumShawn, @"Shawn", @"Shawn Mendes", YES);
         HarnessWhen(@"last album removed", ^BOOL { return shelves().subviews.count == 4 && shelves().bounds.size.height < full; }, ^{
             HARNESS_CHECK([shelves().subviews.firstObject.accessibilityLabel isEqual:@"Singles & EPs"]);
-            SGRArtistSetReleaseHidden(kHiddenArtist, kAlbumShawn, nil, nil, NO);
+            for (NSString *uri in view.albums) SGRArtistSetReleaseHidden(kHiddenArtist, uri, @"Release", nil, YES);
+            HarnessWhen(@"empty shelves leave no host height", ^BOOL {
+                [list layoutIfNeeded];
+                return !view.subviews.count && [list layoutAttributesForItemAtIndexPath:discPath(0)].size.height == 0;
+            }, ^{
+                for (NSString *uri in view.albums) SGRArtistSetReleaseHidden(kHiddenArtist, uri, nil, nil, NO);
+            });
             HarnessWhen(@"album shelf restored", ^BOOL { return shelves().bounds.size.height == full; }, ^{
                 source.items = @[@[@"Components.UI.PinnedItemUI", @120]];
                 [list reloadData];

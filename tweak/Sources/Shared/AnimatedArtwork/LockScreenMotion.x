@@ -745,7 +745,7 @@ static void startLockMotion(void) {
         SGLockArtworkObserve(^(NSNotification *note) {
             SGPrefsChanged();
             if (SGLockScreenArtwork() == SGLockArtworkOff && atomic_load(&sg_choice) == SGLockArtworkOff) return;
-            dispatch_async(dispatch_get_main_queue(), ^{
+            dispatch_block_t reconcile = ^{
                 SGLockArtwork choice = SGLockScreenArtwork();
                 if (choice == SGLockArtworkOff && sg_choice == SGLockArtworkOff) return;
                 SGLyricsBackgroundStyle background = SGLyricsBackgroundRead(@"spotifyglass.lockscreen.background");
@@ -779,7 +779,12 @@ static void startLockMotion(void) {
                         SGNowPlayingSetExtras(@"motion", nil, nil);
                     }
                 }
-            });
+            };
+#if SG_CLOVER
+            // Revoke tickets and outstanding video handlers before the shader publishes its own offer.
+            if ([note.name isEqual:SGLockArtworkOverrideChanged] && NSThread.isMainThread) { reconcile(); return; }
+#endif
+            dispatch_async(dispatch_get_main_queue(), reconcile);
         });
     }
 }

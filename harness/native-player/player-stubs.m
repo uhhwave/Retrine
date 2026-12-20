@@ -3,6 +3,8 @@
 #import "Shared/Haptics/Haptics.h"
 #import "Shared/Player/SpeedPitch.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/AppBackground/SGAppBackground.h"
+CGColorRef (*SGBackgroundPaint)(CALayer *, CGColorRef);
 
 id SGPlayer(void) { return nil; }
 id SGPlayerAdvanceRepeat(id<SPTPlayer> player, SPTPlayerOptions *options) { return nil; }
@@ -36,4 +38,7 @@ void SGSetPlayerSpeed(double speed) {}
 void SGPlayFeedback(SGFeedback feedback) {}
 // The audio quality badge (Shared/Player/AudioQuality.x), off until switched on: off, Player.x's time unit places none.
 void SGAudioQualityPlaceBadge(UIView *unitView) {}
+void SGTransitionGlowPlace(UISlider *slider, UIView *rail, UIColor *ink) {}
+void SGTransitionGlowSetScrubbing(UISlider *slider, BOOL scrubbing) {}
+void SGTransitionGlowRemove(UISlider *slider) {}
 void SGNowPlayingSetHideExplicit(BOOL hide) {}

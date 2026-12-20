@@ -61,7 +61,7 @@ const CGFloat SGRHeaderInfoTitleRise = 56;
 - (CGFloat)contentHeightForWidth:(CGFloat)width {
     return self.tag > 0 ? (CGFloat)self.tag : 132;
 }
-- (void)clipUnderTopBarFollowing:(UIScrollView *)scroll onPage:(UIView *)page {}
+- (void)clipUnderTopBarFollowing:(UIScrollView *)scroll onPage:(UIView *)page hero:(UIView *)hero {}
 @end
 
 // Play's hold to shuffle (ArtistShuffleHold.h): never pressed here.
@@ -138,6 +138,12 @@ void SGRLayoutCompactTitle(UIView *page, SGRHeaderInfo *info, NSString *name, UI
 // Album/AlbumField.x: the page is in no navigation controller here.
 void SGRClearPageNavigationBar(UIView *view) {}
 
-// Artist/ArtistFollow.x and ArtistSections.x.
+// Shared/ArtistProfile/SGArtistFollow.x and ArtistSections.x.
+#if __has_include("Shared/ArtistProfile/SGArtistFollow.h")
+BOOL SGArtistFollowing(UIView *page, NSString *identity, BOOL *following, void (^changed)(void)) { return NO; }
+#else
+// BASELINE builds without the shared collection watch.
+NSString *SGRArtistURI(UIView *page, NSString *identifier) { return identifier; }
 BOOL SGRArtistFollowing(UIView *page, NSString *moreIdentifier, BOOL *following, void (^changed)(void)) { return NO; }
+#endif
 BOOL SGRArtistListenersInAbout(void) { return NO; }

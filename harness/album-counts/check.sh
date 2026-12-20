@@ -10,9 +10,10 @@ trap 'rm -rf "$OUT"' EXIT
 python3 "$HERE/cover-source.py" "$SRC" "$OUT/covers.m"
 xcrun clang -fobjc-arc -O0 -g -Wall -Werror -I"$SRC" -framework Foundation \
     "$HERE/main.m" "$SRC/Redesigned/Album/AlbumSpotifyCounts.m" \
+    "$SRC/Shared/SpotifyMetadata/SGSpotifyCounts.m" \
     "$SRC/Shared/AdBlock/Protobuf.m" "$SRC/Core/SGPrefs.m" "$OUT/covers.m" \
     "$SRC/Core/SGDataRoot.m" -o "$OUT/album-counts"
-ALBUM_COUNTS_FIXTURE_ROOT="$OUT" "$OUT/album-counts"
+ALBUM_COUNTS_FIXTURE_ROOT="$OUT" "$OUT/album-counts" -AppleLocale en_US
 xcrun clang -fobjc-arc -O0 -g -Wall -Werror -I"$SRC" -framework Foundation \
     "$HERE/protobuf.m" "$SRC/Shared/AdBlock/Protobuf.m" -o "$OUT/protobuf"
 "$OUT/protobuf"

@@ -318,6 +318,10 @@ static NSArray<NSArray *> *musicList(void) {
         return cell;
     }
     UIView *content = box(cell.contentView, UIView.class, CGRectMake(0, 0, view.bounds.size.width, height), nil);
+    if ([kind isEqual:@"Components.UI.NavigationButtonHome"]) {
+        content.accessibilityIdentifier = kind;
+        return cell;
+    }
     if (!kind.length) return cell;
     UIView *element = box(content, UIView.class, content.bounds, kind);
     BOOL nested = [kind isEqual:@"Fixture.Carousel"];
@@ -422,6 +426,62 @@ static UIImageView *buttonGlyph(UIView *button) {
 
 #import "sections-check.h"
 
+@interface ArtistNavigationDriver : NSObject <UINavigationControllerDelegate, UIViewControllerAnimatedTransitioning>
+@property(nonatomic, strong) UIPercentDrivenInteractiveTransition *interaction;
+@end
+@implementation ArtistNavigationDriver
+- (id<UIViewControllerAnimatedTransitioning>)navigationController:(UINavigationController *)nav
+    animationControllerForOperation:(UINavigationControllerOperation)operation
+    fromViewController:(UIViewController *)from toViewController:(UIViewController *)to { return self; }
+- (id<UIViewControllerInteractiveTransitioning>)navigationController:(UINavigationController *)nav
+    interactionControllerForAnimationController:(id<UIViewControllerAnimatedTransitioning>)animator { return self.interaction; }
+- (NSTimeInterval)transitionDuration:(id<UIViewControllerContextTransitioning>)context { return 0.25; }
+- (void)animateTransition:(id<UIViewControllerContextTransitioning>)context {
+    UIView *to = [context viewForKey:UITransitionContextToViewKey];
+    [context.containerView addSubview:to];
+    to.alpha = 0;
+    [UIView animateWithDuration:[self transitionDuration:context] animations:^{ to.alpha = 1; }
+                    completion:^(BOOL finished) { to.alpha = 1; [context completeTransition:!context.transitionWasCancelled]; }];
+}
+@end
+
+static void checkArtistTransitions(UINavigationController *nav, UILabel *compact, UILabel *local) {
+    UIViewController *artist = nav.topViewController, *other = [UIViewController new];
+    other.title = @"About";
+    ArtistNavigationDriver *driver = [ArtistNavigationDriver new];
+    nav.delegate = driver;
+    UIFont *font = compact.font;
+    for (NSUInteger step = 0; step < 3; step++) {
+        BOOL push = step == 0, cancel = step == 1;
+        driver.interaction = [UIPercentDrivenInteractiveTransition new];
+        if (push) [nav pushViewController:other animated:YES];
+        else [nav popViewControllerAnimated:YES];
+        HARNESS_AWAIT(nav.transitionCoordinator.isInteractive && compact.window);
+        [driver.interaction updateInteractiveTransition:0.5];
+        // Mount a fresh UIKit title for each endpoint, independent of the OS's control reuse policy.
+        for (NSString *name in @[artist.title, other.title]) {
+            UINavigationBar *bar = [[UINavigationBar alloc] initWithFrame:nav.navigationBar.bounds];
+            [bar pushNavigationItem:[[UINavigationItem alloc] initWithTitle:name] animated:NO];
+            [nav.navigationBar addSubview:bar];
+            [bar layoutIfNeeded];
+            UIView *title = veilFind(bar, @"_UINavigationBarTitleControl");
+            HARNESS_CHECK(title.window);
+            if ([name isEqual:artist.title]) HARNESS_CHECK(title.layer.mask && title.accessibilityElementsHidden);
+            else HARNESS_CHECK(!title.layer.mask && !title.accessibilityElementsHidden);
+            [bar removeFromSuperview];
+        }
+        HARNESS_CHECK(compact.alpha == 1 && [compact.font isEqual:font] && local.alpha == 0);
+        if (cancel) [driver.interaction cancelInteractiveTransition];
+        else [driver.interaction finishInteractiveTransition];
+        HARNESS_AWAIT(!nav.transitionCoordinator);
+        HARNESS_CHECK(nav.topViewController == (push || cancel ? other : artist));
+        [nav.navigationBar layoutIfNeeded];
+        UIView *settled = veilFind(nav.navigationBar, @"_UINavigationBarTitleControl");
+        HARNESS_CHECK(settled.window && (push || cancel ? !settled.layer.mask : settled.layer.mask != nil));
+    }
+    nav.delegate = nil;
+}
+
 static void checkArtistNavigation(UIViewController *host, BOOL rtl) {
     UIViewController *artist = [UIViewController new];
     NSString *name = @"Taylor Swift";
@@ -454,7 +514,7 @@ static void checkArtistNavigation(UIViewController *host, BOOL rtl) {
     UIView *wrapper = box(bar, UIView.class, CGRectMake(80, -64, 230, 64), nil);
     UILabel *local = label(wrapper, wrapper.bounds, name, 17, UIColor.whiteColor, nil);
     SGRLayoutCompactTitle(page, info, name, bar);
-    [info clipUnderTopBarFollowing:scroll onPage:page];
+    [info clipUnderTopBarFollowing:scroll onPage:page hero:nil];
     UILabel *compact = info.compactTitle;
     UILabel *hero = [info valueForKey:@"title"];
     HARNESS_CHECK(compact.superview == page && compact.alpha == 0 && local.alpha == 0);
@@ -462,7 +522,7 @@ static void checkArtistNavigation(UIViewController *host, BOOL rtl) {
     scroll.contentOffset = CGPointMake(0, distance - 22);
     HARNESS_CHECK(fabs(hero.alpha - 0.5) < 0.001 && fabs(compact.alpha - 0.5) < 0.001 && local.alpha == 0);
     HARNESS_CHECK(fabs(CGRectGetMidX(compact.frame) - CGRectGetMidX(page.bounds)) < 0.5);
-    artist.navigationItem.title = name;
+    artist.title = name;
     [nav.navigationBar layoutIfNeeded];
     UIView *control = veilFind(nav.navigationBar, @"_UINavigationBarTitleControl");
     HARNESS_CHECK(control.window && control.layer.mask && control.accessibilityElementsHidden && !control.userInteractionEnabled);
@@ -479,6 +539,9 @@ static void checkArtistNavigation(UIViewController *host, BOOL rtl) {
     else [prefs removeObjectForKey:SGRKeyPageTitleWhenScrolled];
     HARNESS_AWAIT(compact.alpha == 1 && hero.alpha == 0);
     HARNESS_CHECK(control.layer.mask && local.alpha == 0);
+    if (rtl) compact.font = [UIFont fontWithName:@"Georgia" size:15];
+    checkArtistTransitions(nav, compact, local);
+    control = veilFind(nav.navigationBar, @"_UINavigationBarTitleControl");
     NSString *longTitle = @"A very long artist name which must be fitted and truncated between the pinned controls";
     local.text = longTitle;
     SGRLayoutCompactTitle(page, info, longTitle, bar);

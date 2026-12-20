@@ -106,7 +106,7 @@ static inline void SGRFollowLikedStyle(id target) {
 
 UIView *SGRPlaylistPageOf(UIView *view);
 
-static inline void SGRPlaceLikedArtwork(UIView *owner, UIView *slot, CGRect frame, CGFloat radius) {
+static inline CALayer *SGRPlaceLikedArtwork(UIView *owner, UIView *slot, CGRect frame, CGFloat radius) {
     static char key;
     CALayer *badge = objc_getAssociatedObject(owner, &key);
     Class backdrop = NSClassFromString(@"SGRLikedBackdrop");
@@ -117,7 +117,7 @@ static inline void SGRPlaceLikedArtwork(UIView *owner, UIView *slot, CGRect fram
     }
     if (!slot || CGRectIsEmpty(frame)) {
         [badge removeFromSuperlayer];
-        return;
+        return nil;
     }
     if (!badge) {
         badge = [CALayer layer];
@@ -132,4 +132,5 @@ static inline void SGRPlaceLikedArtwork(UIView *owner, UIView *slot, CGRect fram
     badge.frame = frame;
     badge.cornerRadius = radius;
     [CATransaction commit];
+    return badge;
 }

@@ -1,16 +1,20 @@
 # Settings search harness
 
-`Settings/SGSettingsIndex.m` — everything Mod Settings' search reads and matches, apart from the field and its table
-(`Settings/SGSettingsSearch.m`) — run against pages of plain `SGModRow` rows. It builds and exits nonzero on failure.
+`Settings/SGSettingsIndex.m` and `Settings/SGSettingsSearch.m` run against pages of plain `SGModRow` rows.
+The harness builds and exits nonzero on failure.
+Only the fonts and plan-label harnesses use `search-attach-stub.m`; this harness links the real search field.
 
 ```sh
 sh harness/settings-search/build.sh
 ```
 
-Mac Catalyst's UIKit, no simulator, no window, no network, no phone. The build products stay in `build/` (gitignored), and
+Mac Catalyst's UIKit, no simulator, no network, no phone. The build products stay in `build/` (gitignored), and
 `CFFIXED_USER_HOME` points inside it, so the recents the check writes never touch the real defaults domain.
 
 ## What it covers
+
+- **Search tint.** Native and Redesigned launches check default and custom accents at attachment, then preference
+  and page theme changes on cached and active search bars, their text fields and the recents Clear button.
 
 - **The page a time (candidate 3).** Opening the field reads the searched page itself and builds no page under it;
   the first pass builds one page and the second the one after it; a query typed between passes matches the rows read
@@ -36,7 +40,4 @@ Mac Catalyst's UIKit, no simulator, no window, no network, no phone. The build p
 
 ## What it does not cover
 
-The field, its table and `SGSettingsSearch.m` (`harness/mod-settings`' `search-controller` mode drives the real
-`UISearchController` in the simulator), real `App/Pages.m` page builders and their cost, and the look of the results.
-`search-attach-stub.m` stands in for `SGSettingsSearchAttach`, which the real `SGModPage` calls when a page is
-searchable and which nothing here opens.
+Real `App/Pages.m` page builders and their cost, or pixel rendering of the caret and results on iPhone.

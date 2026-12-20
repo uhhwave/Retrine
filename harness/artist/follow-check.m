@@ -2,7 +2,9 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #define SGLog(...) ((void)0)
-static BOOL SGRedesignedUI(void) { return YES; }
+#define SGKeyArtistFollowHeart @"spotifyglass.artistFollowHeart"
+static BOOL SGRedesignedUI(void) { return !getenv("NATIVE_HEART"); }
+static BOOL SGFlag(NSString *key, BOOL fallback) { return [key isEqual:SGKeyArtistFollowHeart] && getenv("NATIVE_HEART"); }
 static void SGRequireClasses(NSArray *names) {}
 static id provider;
 static id stateProvider(id self, SEL cmd) { return provider; }

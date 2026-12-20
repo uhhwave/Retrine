@@ -15,6 +15,8 @@ void SGFixtureTag(UIImage *, NSString *);
 #import "Redesigned/Player/PlayerMix.h"
 #import "Redesigned/Player/PlayerQueue.h"
 #import "Redesigned/Player/Player.h"
+#import "Redesigned/Player/PlayerElements.h"
+#import "Redesigned/Theme/SGRTheme.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Kit/SGRPlayingBarsView.h"
 #import "../harness-fail.h"
@@ -167,7 +169,10 @@ BOOL SGFlag(NSString *key, BOOL fallback) {
     return fallback;
 }
 static NSInteger badgeStyle = -1;
+static NSInteger searchStyle;
+UIVisualEffect *SGRGlassEffect(void) { return [UIBlurEffect effectWithStyle:UIBlurEffectStyleDark]; }
 NSInteger SGInt(NSString *key, NSInteger fallback) {
+    if ([key isEqual:SGRKeyQueueSearchStyle]) return searchStyle;
 #ifdef EXTRA_COVERS_FIXTURE
     if ([key isEqual:SGRKeyBarArtworkShape]) return shape;
 #endif
@@ -178,12 +183,26 @@ void SGSetEnabled(NSString *key, BOOL on) {
 }
 void SGPresentDark(UIViewController *controller) { controller.overrideUserInterfaceStyle = UIUserInterfaceStyleDark; }
 UIViewController *SGTopController(void) { return window.rootViewController; }
-UIColor *SGRPrimary(void) { return UIColor.whiteColor; }
+static BOOL lightPlayer;
+@interface QueuePlayerPalette : NSObject
+@property (nonatomic) UIUserInterfaceStyle style;
+@property (nonatomic, strong) UIColor *primary, *secondary;
+@end
+@implementation QueuePlayerPalette
+@end
+static QueuePlayerPalette *playerPalette;
+#ifndef EXTRA_COVERS_FIXTURE
+SGRThemePalette *SGRThemeForPage(NSString *page) {
+    return [page isEqual:@"player"] ? (id)playerPalette : nil;
+}
+#endif
+UIColor *SGRPrimary(void) { return lightPlayer ? UIColor.blackColor : UIColor.whiteColor; }
 UIColor *SGRAccent(void) { return UIColor.greenColor; }
 CGRect SGRSettledPlayerRect(UIWindow *window) { return CGRectNull; }
 NSNotificationName const SGRPlayerVisibilityDidChangeNotification = @"FixturePlayerVisibility";
 NSNotificationName const SGRAccentDidChangeNotification = @"FixtureAccentChange";
-UIColor *SGRSecondary(void) { return UIColor.grayColor; }
+UIColor *SGRStockSecondary(void) { return [UIColor colorWithWhite:1 alpha:0.65]; }
+UIColor *SGRSecondary(void) { return lightPlayer ? UIColor.darkGrayColor : SGRStockSecondary(); }
 const CGFloat SGRGrid = 8;
 const NSTimeInterval SGRCrossfade = 0;
 BOOL SGRIncreaseContrast(void) { return NO; }
@@ -996,7 +1015,51 @@ static void checkSearch(UIView *host) {
     songs[12] = match;
     player.currentQueue.nextTracks = songs;
     report(@"search");
+    void (^style)(NSInteger) = ^(NSInteger value) {
+        searchStyle = value;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerElementChanged object:SGRKeyQueueSearchStyle];
+        [page.view layoutIfNeeded];
+        [side.view layoutIfNeeded];
+    };
+    UIView *strip = [side valueForKey:@"searchBar"];
+    UITextBorderStyle initialBorder = ((UISearchTextField *)[music valueForKey:@"search"]).borderStyle;
+    for (UIView *search in @[bar, strip]) {
+        check([search.subviews.firstObject isKindOfClass:UIVisualEffectView.class] == !UIAccessibilityIsReduceTransparencyEnabled(),
+              @"default search material respects Reduce Transparency");
+    }
+    void (^checkInk)(UIUserInterfaceStyle, UIColor *, UIColor *) = ^(UIUserInterfaceStyle appearance, UIColor *primary, UIColor *secondary) {
+        for (SGRPlayerQueueController *list in @[side, music]) {
+            UISearchTextField *field = [list valueForKey:@"search"];
+            UIButton *jump = [list valueForKey:@"jump"];
+            UIColor *placeholder = [field.attributedPlaceholder attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:nil];
+            check(field.traitCollection.userInterfaceStyle == appearance, @"search clear button follows its surface appearance");
+            check([field.textColor isEqual:primary] &&
+                  [field.tintColor isEqual:primary] && [jump.tintColor isEqual:primary] &&
+                  [placeholder isEqual:secondary] && [field.leftView.tintColor isEqual:secondary],
+                  @"queue search text, cursor, controls and placeholder contrast with their surface");
+        }
+    };
+    playerPalette = [QueuePlayerPalette new];
+    playerPalette.style = UIUserInterfaceStyleLight;
+    playerPalette.primary = UIColor.blackColor;
+    playerPalette.secondary = UIColor.darkGrayColor;
+    style(1);
+    checkInk(UIUserInterfaceStyleLight, UIColor.blackColor, UIColor.darkGrayColor);
     for (SGRPlayerQueueController *list in @[side, music]) {
+        UISearchTextField *field = [list valueForKey:@"search"];
+        UIView *search = field.superview;
+        check(![search.subviews.firstObject isKindOfClass:UIVisualEffectView.class] && CGColorGetAlpha(search.backgroundColor.CGColor) == 0 &&
+              CGColorGetAlpha(field.backgroundColor.CGColor) == 0 && field.borderStyle == UITextBorderStyleNone &&
+              field.placeholder.length && field.leftView && field.clearButtonMode == UITextFieldViewModeAlways,
+              @"No Glass leaves only the search controls without a strip or field border");
+        [field layoutIfNeeded];
+        HARNESS_CHECK(!CGRectIsEmpty(field.bounds));
+        uint8_t alpha = 0;
+        CGContextRef sample = CGBitmapContextCreate(&alpha, 1, 1, 8, 1, NULL, (CGBitmapInfo)kCGImageAlphaOnly);
+        CGContextTranslateCTM(sample, -CGRectGetMidX(field.bounds), -2);
+        [field.layer renderInContext:sample];
+        CGContextRelease(sample);
+        check(!alpha, @"UIKit draws no search pill above the placeholder");
         UITableView *table = list.tableView;
         [table layoutIfNeeded];
         UIButton *jump = [list valueForKey:@"jump"];
@@ -1007,11 +1070,18 @@ static void checkSearch(UIView *host) {
             check(!jump.hidden, @"the jump button is available in History and deep in Up Next");
             if (list == side && !history.boolValue) {
                 UIView *strip = jump.superview;
-                UISearchTextField *field = [list valueForKey:@"search"];
                 strip.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
                 table.contentOffset = CGPointMake(0, table.contentOffset.y - 100);
                 [table layoutIfNeeded];
                 check(CGRectGetMaxX(jump.frame) <= CGRectGetMinX(field.frame), @"RTL places jump left of search");
+                BOOL clipped = NO;
+                for (UITableViewCell *cell in table.visibleCells) {
+                    if (CGRectIntersectsRect(strip.frame, [cell convertRect:cell.bounds toView:table])) {
+                        clipped = cell.layer.mask != nil;
+                        break;
+                    }
+                }
+                check(clipped, @"scrolled queue rows are clipped behind bare search");
                 for (UIView *control in @[field, jump]) {
                     CGPoint center = [strip convertPoint:control.center toView:table];
                     UIView *hit = [table hitTest:center withEvent:nil];
@@ -1044,6 +1114,59 @@ static void checkSearch(UIView *host) {
               [list tableView:table canMoveRowAtIndexPath:restored] == (list == music),
               @"clearing search returns to current and restores the original grips");
     }
+    for (SGRPlayerQueueController *list in @[side, music]) searchQueue(list, @"unmatched");
+    UISearchTextField *editor = [music valueForKey:@"search"];
+    HARNESS_CHECK(editor.window && [editor becomeFirstResponder] && editor.isFirstResponder);
+    playerPalette.style = UIUserInterfaceStyleDark;
+    playerPalette.primary = UIColor.yellowColor;
+    playerPalette.secondary = UIColor.lightGrayColor;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGPageThemeDidChange object:nil];
+    [page.view layoutIfNeeded];
+    [side.view layoutIfNeeded];
+    checkInk(UIUserInterfaceStyleDark, UIColor.yellowColor, UIColor.lightGrayColor);
+    for (SGRPlayerQueueController *list in @[side, music]) {
+        UISearchTextField *field = [list valueForKey:@"search"];
+        check([field.text isEqual:@"unmatched"] &&
+              [[field.attributedText attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:nil] isEqual:UIColor.yellowColor],
+              @"live player theme recolors existing search text without clearing the query");
+    }
+    check(editor.isFirstResponder, @"live theme changes preserve search focus");
+    style(0);
+    checkInk(UIUserInterfaceStyleDark, UIColor.whiteColor, SGRStockSecondary());
+    style(1);
+    checkInk(UIUserInterfaceStyleDark, UIColor.yellowColor, UIColor.lightGrayColor);
+    style(2);
+    playerPalette = nil;
+    check(!editor.isFirstResponder && !editor.isEditing, @"hiding an active queue search closes editing");
+    check(bar.hidden && strip.hidden && CGRectGetHeight(music.tableView.bounds) == fullHeight &&
+          !side.tableView.contentInset.top && !side.tableView.verticalScrollIndicatorInsets.top,
+          @"hidden search releases both list reservations");
+    for (SGRPlayerQueueController *list in @[side, music]) {
+        UISearchTextField *field = [list valueForKey:@"search"];
+        check(!field.text.length && !field.isFirstResponder && [list trackAt:row(2, 12)] == match &&
+              field.superview.accessibilityElementsHidden, @"hidden search exits filtering and VoiceOver");
+        check(![field becomeFirstResponder] && !field.isFirstResponder, @"hidden search rejects focus restoration");
+    }
+    style(-1);
+    check(!bar.hidden && !strip.hidden && side.tableView.contentInset.top == 48 &&
+          CGRectGetHeight(music.tableView.bounds) == fullHeight - 48, @"invalid style restores default search layout");
+    style(0);
+    for (SGRPlayerQueueController *list in @[side, music]) {
+        UISearchTextField *field = [list valueForKey:@"search"];
+        BOOL reduced = UIAccessibilityIsReduceTransparencyEnabled();
+        check(field.borderStyle == initialBorder && CGColorGetAlpha(field.backgroundColor.CGColor) > 0 &&
+              [field.superview.subviews.firstObject isKindOfClass:UIVisualEffectView.class] == !reduced &&
+              CGColorGetAlpha(field.superview.backgroundColor.CGColor) == (reduced ? 1 : 0),
+              @"restoring Glass brings back search chrome and the appropriate material");
+    }
+    check([editor becomeFirstResponder] && editor.isFirstResponder && !editor.text.length,
+          @"restored search accepts focus with a clean field");
+    [editor insertText:@"Café"];
+    check([music trackAt:row(music.tableView.numberOfSections - 1, 0)] == match,
+          @"typing filters the queue after restoring search");
+    [[music valueForKey:@"jump"] sendActionsForControlEvents:UIControlEventTouchUpInside];
+    check(!editor.isFirstResponder && !editor.text.length && [music trackAt:row(2, 12)] == match,
+          @"jump ends restored editing and removes the filter");
     [side.view removeFromSuperview];
     checkFilteredReplay(music);
     [page.view removeFromSuperview];
@@ -1591,6 +1714,7 @@ static void prepareQueue(void) {
     player.currentQueue.nextTracks = @[song(@"one", @"First occurrence"), song(@"two", @"Second occurrence")];
     state = [QueueState new]; state.playbackId = @"playback"; state.queueRevision = @"100";
     [state setValue:player.currentQueue.track forKey:@"track"];
+    lightPlayer = YES;
     screen = [NSClassFromString(@"SGRPlayerQueueController") new];
     window.rootViewController = [[NSClassFromString(@"SGRQueueSheet") alloc] initWithRootViewController:screen];
     SGPresentDark(window.rootViewController);
@@ -1625,6 +1749,11 @@ static void run(void) {
           @"the queue sheet obscures the player from the navigation bar to the bottom inset");
     until(@"Up Next section mounted", ^BOOL { return [table headerViewForSection:2].window != nil; });
     UITableViewCell *currentCell = [table cellForRowAtIndexPath:row(1,0)];
+    UIListContentConfiguration *currentInk = (id)currentCell.contentConfiguration;
+    check([currentInk.textProperties.color isEqual:UIColor.whiteColor] &&
+          [currentInk.secondaryTextProperties.color isEqual:[UIColor colorWithWhite:1 alpha:0.65]],
+          @"light player keeps white track and artist ink on its black queue sheet");
+    lightPlayer = NO;
     SGRPlayingBarsView *(^indicator)(UIView *) = ^SGRPlayingBarsView *(UIView *parent) {
         for (UIView *view in parent.subviews) if ([view isKindOfClass:SGRPlayingBarsView.class]) return (id)view;
         return nil;

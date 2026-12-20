@@ -2,6 +2,7 @@
 // could be the now playing bar's card from the album-color paint.
 #import "Core/SGCore.h"
 #import "SGRRepaint.h"
+#import "Shared/AppBackground/SGAppBackground.h"
 
 __weak UIView *sgr_nowPlayingRoot = nil;
 NSHashTable<UIView *> *sgr_nowPlayingPainted = nil;
@@ -17,15 +18,12 @@ static BOOL legacyPaint;
 
 %hook CALayer
 - (void)setBackgroundColor:(CGColorRef)color {
-    if (!NSThread.isMainThread) {
+    if (!NSThread.isMainThread || (SGBackgroundPaint && SGBackgroundLayer(self))) {
         %orig;
         return;
     }
-    if (!color) {
-        %orig;
-        return;
-    }
-    if (legacyPaint && objc_getAssociatedObject(self, SGRClearPaintKey())) {
+    if (!color || (legacyPaint && objc_getAssociatedObject(self, SGRClearPaintKey()))) {
+        if (SGBackgroundPaint) SGBackgroundPaint(self, NULL);
         %orig(NULL);
         return;
     }
@@ -55,6 +53,7 @@ static BOOL legacyPaint;
             }
         }
     }
+    if (SGBackgroundPaint) color = SGBackgroundPaint(self, color);
     %orig(color);
 }
 %end

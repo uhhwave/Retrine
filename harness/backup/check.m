@@ -657,6 +657,8 @@ static void runChecks(UIWindowScene *scene) {
         checkSongBackups(store, suite);
         checkAppearanceBackups(store, suite);
         NSDictionary *switches = @{@"spotifyglass.speed.remember":@NO, @"spotifyglass.redesign.player.litDevice":@NO,
+                                   SGRKeyQueueSearchStyle:@1, SGRKeyLyricsOptionsStyle:@2, SGRKeyLyricsTimestampStyle:@0,
+                                   @"spotifyglass.nowPlayingBar.hideListeningBanner":@YES,
                                    @"spotifyglass.redesign.player.landscape.cinema":@1, @"spotifyglass.redesign.player.landscape.right":@1,
                                    @"spotifyglass.redesign.player.landscape.clock":@YES, @"spotifyglass.redesign.player.landscape.progress":@YES,
                                    @"spotifyglass.redesign.player.landscape.lyricsFirst":@YES, @"spotifyglass.redesign.player.landscape.awake":@YES,
@@ -675,6 +677,8 @@ static void runChecks(UIWindowScene *scene) {
         incoming[SGKeyDJQueueSession] = @{@"currentUID":@"foreign"};
         importSettings(incoming, store, sliders);
         HARNESS_CHECK([[store persistentDomainForName:suite] isEqual:player]);
+        HARNESS_CHECK(!exportSettings(@{SGRKeyQueueSearchStyle:@3, SGRKeyLyricsOptionsStyle:@(-1),
+                                        SGRKeyLyricsTimestampStyle:@1.5}).count);
         NSString *wg = @"spotifyglass.wireguard", *server = SGKeySponsorBlockServer;
         NSString *ordinary = SGKeySponsorBlock;
         NSDictionary *local = @{wg: @{@"host": @"local.example"}, server: @"https://local.example", ordinary: @NO};
@@ -730,6 +734,7 @@ static void runChecks(UIWindowScene *scene) {
             @"spotifyglass.redesign.fluid.renderer":@1, @"spotifyglass.redesign.haptics.controls.strength":@2,
             @"spotifyglass.redesign.lyricsLook":@{@"size":@30.5, @"blur":@1}, @"spotifyglass.redesign.lyricsTextLook.translation.scale":@110,
             @"spotifyglass.redesign.lyrics.rhymes":@YES,
+            @"spotifyglass.redesign.lyricsColors":@{@"mode":@2, @"solo":@0, @"lead":@0xFFFFFF, @"second":@0x55FFAA, @"backing":@0xAACCEE},
             @"spotifyglass.redesign.lyrics.study":@YES,
             @"spotifyglass.redesign.lyricsSize.player":@2, @"spotifyglass.redesign.lyricsStyle":@"neon", @"spotifyglass.lockscreen.background.blur":@40,
             @"spotifyglass.lyrics.pip.background.mode":@2, @"spotifyglass.redesign.lyrics.autoTranslationOrder":@[@1, @0],
@@ -758,6 +763,11 @@ static void runChecks(UIWindowScene *scene) {
         NSMutableDictionary *restored = [choices mutableCopy];
         restored[stock] = @[@"Local install"];
         HARNESS_CHECK([full isEqual:choices] && [[store persistentDomainForName:suite] isEqual:restored]);
+        NSDictionary *coverColors = @{SGRKeyLyricsColors:@{@"mode":@3, @"solo":@0x123456}};
+        importSettings(exportSettings(coverColors), store, choices);
+        HARNESS_CHECK([[store objectForKey:SGRKeyLyricsColors] isEqual:coverColors[SGRKeyLyricsColors]]);
+        importSettings(@{SGRKeyLyricsColors:@{@"mode":@4}}, store, coverColors);
+        HARNESS_CHECK([[store objectForKey:SGRKeyLyricsColors] isEqual:coverColors[SGRKeyLyricsColors]]);
         NSDictionary *bulk = @{@"main":@[@"spotify"], @"more":@[@"bulkTranslate"]};
         NSDictionary *menus = @{SGRKeyAlbumMenuLayout:bulk, SGRKeyPlaylistMenuLayout:bulk};
         HARNESS_CHECK([exportSettings(menus) isEqual:menus]);
@@ -799,6 +809,7 @@ static void runChecks(UIWindowScene *scene) {
         importSettings(changedWeights, store, choices);
         for (NSString *key in boolWeights) HARNESS_CHECK([[store objectForKey:key] isEqual:choices[key]]);
         NSDictionary *invalidRoles = @{@"spotifyglass.lyrics.pip.original.size":@23, @"spotifyglass.lyrics.pip.translation.size":@49,
+            @"spotifyglass.redesign.lyricsColors":@{@"mode":@2, @"solo":@0x1000000},
             @"spotifyglass.redesign.lyricsLook":@{@"size":@"big"}, @"spotifyglass.redesign.playerMenuLayout":@{@"main":@[@"spotify"], @"more":@[@"queue"], @"hidden":@[@"queue"]},
             @"spotifyglass.redesign.albumMenuLayout":@{@"main":@[@"spotify"], @"more":@[@"spotify.id:"]},
             @"spotifyglass.redesign.playlistMenuLayout":@{@"main":@[@"spotify"], @"more":@[@"spotify"]},

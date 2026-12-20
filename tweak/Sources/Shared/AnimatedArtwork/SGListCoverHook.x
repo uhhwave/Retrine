@@ -17,8 +17,16 @@ static NSString *portraitID(id url) {
         if ([value hasPrefix:prefix]) return SGArtistPortraitKey([value substringFromIndex:prefix.length]);
     return nil;
 }
+@interface SGStoredField : NSObject
++ (NSURL *)loadedContentURLOn:(id)holder;
+@end
 static void artistImageChanged(UIImageView *host) {
     NSString *key = objc_getAssociatedObject(host.image, &portraitKey);
+    UIView *holder = host.superview;
+    if (!key && host.image && host.window && [holder.accessibilityIdentifier isEqual:@"Encore.ImageView"]) {
+        // Encore can render a new bitmap. Only trust the URL that finished loading for this content.
+        key = portraitID([SGStoredField loadedContentURLOn:holder]);
+    }
     NSString *previous = objc_getAssociatedObject(host, &portraitHost);
     if (!key && !previous) return;
     if (previous != key) objc_setAssociatedObject(host, &portraitHost, key, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -224,7 +232,7 @@ void SGListCoverPublish(NSDictionary<NSString *, NSURL *> *byKey) {
 %hook UIImageView
 - (void)setImage:(UIImage *)image {
     %orig;
-    if (updateArtist && (objc_getAssociatedObject(image, &portraitKey) || objc_getAssociatedObject(self, &portraitHost))) {
+    if (updateArtist && (image || objc_getAssociatedObject(self, &portraitHost))) {
         if (NSThread.isMainThread) artistImageChanged(self);
         else dispatch_async(dispatch_get_main_queue(), ^{ artistImageChanged(self); });
     }

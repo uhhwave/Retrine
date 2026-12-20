@@ -719,11 +719,8 @@ typedef NS_ENUM(NSInteger, SAPManagerTopic) {SAPTopicDownload, SAPTopicExport, S
     if(_qualityObserver)[NSNotificationCenter.defaultCenter removeObserver:_qualityObserver];
     if(_accessObserver)[NSNotificationCenter.defaultCenter removeObserver:_accessObserver];
 }
-// Offline Backup is a row of the download section. Its switch is Spotify's own Offline access, followed live as
-// Spotify's settings follow it; until Spotify reports it at launch the last launch's state shows. While it is on, the
-// row shows the backup's track count and a tap opens Spotify's backup page.
 - (void)refresh {
-    if(SAPOfflineBackupPatched() && SAPOfflineAccessLastState()==1) {
+    if(SAPOfflineBackupPatched() && !SAPOfflineBackupHidden() && SAPOfflineAccessLastState()==1) {
         __weak typeof(self) weak=self;
         SAPOfflineBackupRefreshCount(^(__unused NSInteger count){[weak.tableView reloadData];});
     }
@@ -734,6 +731,7 @@ typedef NS_ENUM(NSInteger, SAPManagerTopic) {SAPTopicDownload, SAPTopicExport, S
     if(self.changingBackup)return SAPL(@"settings.pixie.backup.changing",@"Changing…");
     if(state<0)return SAPL(@"settings.pixie.backup.no_answer",@"Spotify did not answer");
     if(state==0)return SAPL(@"settings.pixie.backup.off",@"Off");
+    if(SAPOfflineBackupHidden())return nil;
     return count<0?SAPL(@"settings.pixie.backup.open",@"Open in Spotify"):[NSString stringWithFormat:SAPL(@"settings.pixie.backup.count",@"%@ cached tracks · open in Spotify"),@(count)];
 }
 - (void)setBackup:(BOOL)enabled {
@@ -748,6 +746,19 @@ typedef NS_ENUM(NSInteger, SAPManagerTopic) {SAPTopicDownload, SAPTopicExport, S
             [alert addAction:[UIAlertAction actionWithTitle:SAPL(@"common.ok",@"OK") style:UIAlertActionStyleCancel handler:nil]];
             [page presentViewController:alert animated:YES completion:nil];
         });
+    });
+}
+- (void)visibilityChanged:(UISwitch *)toggle {
+    BOOL hidden=toggle.on;
+    self.changingBackup=YES;[self.tableView reloadData];
+    __weak typeof(self) weak=self;
+    SAPSetOfflineBackupHidden(hidden,^(BOOL accepted){
+        typeof(self) page=weak;if(!page)return;
+        page.changingBackup=NO;[page refresh];
+        if(accepted||page.presentedViewController||!page.viewIfLoaded.window)return;
+        UIAlertController *alert=[UIAlertController alertControllerWithTitle:SAPL(@"settings.pixie.backup.title",@"Offline Backup") message:SAPL(@"settings.pixie.backup.visibility_error",@"Spotify couldn't update Your Library. Try again.") preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:SAPL(@"common.ok",@"OK") style:UIAlertActionStyleCancel handler:nil]];
+        [page presentViewController:alert animated:YES completion:nil];
     });
 }
 - (void)backupChanged:(UISwitch *)toggle {
@@ -805,13 +816,13 @@ typedef NS_ENUM(NSInteger, SAPManagerTopic) {SAPTopicDownload, SAPTopicExport, S
 }
 - (SAPManagerTopic)topic:(NSInteger)section {return (SAPManagerTopic)self.topics[section].integerValue;}
 - (BOOL)downloadActive {return [self.snapshot[@"download_active"]boolValue];}
-// Download rows: current track (or its status), current album, cancel, auto-like, then Offline Backup when patched in.
+// The patched build adds Offline access and Offline Backup visibility after auto-like.
 - (NSInteger)likeRow {return [self downloadActive]?3:2;}
-- (NSInteger)backupRow {return SAPOfflineBackupPatched()?[self likeRow]+1:NSNotFound;}
+- (NSInteger)backupRow {return [self likeRow]+1;}
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table {return self.topics.count;}
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
     switch([self topic:section]) {
-        case SAPTopicDownload:return [self likeRow]+1+(SAPOfflineBackupPatched()?1:0);
+        case SAPTopicDownload:return [self backupRow]+(SAPOfflineBackupPatched()?2:0);
         case SAPTopicLyrics:case SAPTopicTroubleshooting:return 1;
         default:return 2;
     }
@@ -833,7 +844,7 @@ typedef NS_ENUM(NSInteger, SAPManagerTopic) {SAPTopicDownload, SAPTopicExport, S
             if(startup&&![startup[@"native_patches_ready"]boolValue])return [NSString stringWithFormat:SAPL(@"settings.pixie.footer.init_failed",@"Pixie could not initialize downloads (%@). Supported Spotify: %@. Detected: %@. Menu and logs remain available."),startup[@"reason"],@SAP_SPOTIFY_VERSION,startup[@"detected_spotify_version"]];
             NSString *downloads=SAPL(@"settings.pixie.footer.download_export",@"Downloads stay in Spotify. Audio export creates files you can save to Files or share.");
             if(!SAPOfflineBackupPatched())return downloads;
-            return [NSString stringWithFormat:@"%@\n\n%@",downloads,SAPL(@"settings.pixie.footer.backup",@"New tracks show up in Offline Backup after Spotify is restarted. The switch is Spotify's own Offline access.")];
+            return [NSString stringWithFormat:@"%@\n\n%@",downloads,SAPL(@"settings.pixie.footer.backup",@"Hiding Offline Backup removes it from Your Library across devices. Showing it adds it back. Neither changes Offline access or your downloads.")];
         }
         case SAPTopicExport:return SAPL(@"settings.pixie.footer.export",@"Export downloaded Spotify audio to external apps or Files from Pixie or Spotify’s Share as file option. Choose a destination in the share sheet. The selected format applies to future exports.");
         case SAPTopicLyrics:return SAPL(@"settings.pixie.footer.lyrics",@"Download lyrics for downloaded songs and manage the saved lyrics.");
@@ -846,11 +857,19 @@ typedef NS_ENUM(NSInteger, SAPManagerTopic) {SAPTopicDownload, SAPTopicExport, S
     switch([self topic:index.section]) {
         case SAPTopicDownload:{
             if(index.row==[self backupRow]) {
-                NSInteger state=SAPOfflineAccessLastState();NSString *title=SAPL(@"settings.pixie.backup.title",@"Offline Backup");
+                NSInteger state=SAPOfflineAccessLastState();NSString *title=SAPL(@"settings.pixie.backup.access",@"Offline access");
                 UITableViewCell *cell=SAPSettingsCell(table,title,[self backupDetail],@"clock.arrow.circlepath",UIColor.systemIndigoColor,NO);
                 UISwitch *toggle=[UISwitch new];toggle.on=state==1;toggle.enabled=state>=0&&!self.changingBackup;toggle.accessibilityLabel=title;
                 [toggle addTarget:self action:@selector(backupChanged:) forControlEvents:UIControlEventValueChanged];cell.accessoryView=toggle;
-                cell.selectionStyle=state==1?UITableViewCellSelectionStyleDefault:UITableViewCellSelectionStyleNone;
+                cell.selectionStyle=state==1&&!SAPOfflineBackupHidden()?UITableViewCellSelectionStyleDefault:UITableViewCellSelectionStyleNone;
+                return cell;
+            }
+            if(index.row==[self backupRow]+1) {
+                NSString *title=SAPL(@"settings.pixie.backup.hide",@"Hide Offline Backup");
+                UITableViewCell *cell=SAPSettingsCell(table,title,nil,@"eye.slash",UIColor.systemIndigoColor,NO);
+                UISwitch *toggle=[UISwitch new];toggle.on=SAPOfflineBackupHidden();toggle.enabled=!self.changingBackup;toggle.accessibilityLabel=title;
+                [toggle addTarget:self action:@selector(visibilityChanged:) forControlEvents:UIControlEventValueChanged];
+                cell.accessoryView=toggle;cell.selectionStyle=UITableViewCellSelectionStyleNone;
                 return cell;
             }
             if(index.row==[self likeRow]) {
@@ -897,7 +916,7 @@ typedef NS_ENUM(NSInteger, SAPManagerTopic) {SAPTopicDownload, SAPTopicExport, S
     }
     if(index.row==[self backupRow]) {
         // Spotify's own Offline Backup page is spotify:cached-files; spotify:offline-backup is only its playback context.
-        if(SAPOfflineAccessLastState()!=1)return;
+        if(SAPOfflineAccessLastState()!=1||SAPOfflineBackupHidden())return;
         BOOL (*openURI)(NSURL *)=dlsym(RTLD_DEFAULT,"SGOpenSpotifyURI");
         UINavigationController *nav=self.navigationController;
         dispatch_block_t openBackup=^{

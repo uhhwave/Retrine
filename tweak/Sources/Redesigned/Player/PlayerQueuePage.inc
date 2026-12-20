@@ -404,8 +404,9 @@ static BOOL mixToggleActive(void) {
         CGRect keyboard = [self.view convertRect:_keyboardScreenFrame fromCoordinateSpace:self.view.window.screen.coordinateSpace];
         if (CGRectIntersectsRect(bounds, keyboard)) bottom = CGRectGetMinY(keyboard);
     }
-    list.size.height = MAX(0, bottom - CGRectGetMinY(bounds) - kQueueSearchHeight);
-    _list.searchBar.frame = CGRectMake(CGRectGetMinX(bounds), CGRectGetMaxY(list), bounds.size.width, kQueueSearchHeight);
+    CGFloat searchHeight = _list.searchBar.hidden ? 0 : kQueueSearchHeight;
+    list.size.height = MAX(0, bottom - CGRectGetMinY(bounds) - searchHeight);
+    _list.searchBar.frame = CGRectMake(CGRectGetMinX(bounds), CGRectGetMaxY(list), bounds.size.width, searchHeight);
     if (!CGRectEqualToRect(_holder.frame, list)) _holder.frame = list;
     _list.view.frame = _holder.bounds;
     CGFloat height = MAX(1, list.size.height);

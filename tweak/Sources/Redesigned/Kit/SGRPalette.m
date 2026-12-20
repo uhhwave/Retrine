@@ -220,7 +220,7 @@ static BOOL dominantColorOf(CGImageRef image, CGFloat out[3]) {
 // Saturation lifted by `lift` up to `max`, in HSB on the encoded color; `linear` in and out in linear light.
 static void liftSaturation(CGFloat linear[3], CGFloat lift, CGFloat max) {
     CGFloat r = toEncoded(linear[0]), g = toEncoded(linear[1]), b = toEncoded(linear[2]), h = 0, s = 0, v = 0, a = 1;
-    [[UIColor colorWithRed:r green:g blue:b alpha:1] getHue:&h saturation:&s brightness:&v alpha:&a];
+    [SGRNonTokenRGB(r, g, b) getHue:&h saturation:&s brightness:&v alpha:&a];
     [[UIColor colorWithHue:h saturation:MIN(max, MAX(s, s * lift)) brightness:v alpha:1] getRed:&r green:&g blue:&b alpha:&a];
     linear[0] = toLinear(r), linear[1] = toLinear(g), linear[2] = toLinear(b);
 }
@@ -237,7 +237,7 @@ static UIColor *flowColorFor(const CGFloat linear[3], CGFloat ceiling) {
     CGFloat k = 1;
     if (luminance > ceiling) k = ceiling / luminance;
     else if (luminance > 0 && luminance < kFlowLuminanceMin) k = MIN(kFlowMaxLift, kFlowLuminanceMin / luminance);
-    return [UIColor colorWithRed:toEncoded(MIN(1, lr * k)) green:toEncoded(MIN(1, lg * k)) blue:toEncoded(MIN(1, lb * k)) alpha:1];
+    return SGRNonTokenRGB(toEncoded(MIN(1, lr * k)), toEncoded(MIN(1, lg * k)), toEncoded(MIN(1, lb * k)));
 }
 
 // The artwork's main color in each quarter, then over the whole of it: the field keeps the artwork's

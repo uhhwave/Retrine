@@ -221,10 +221,11 @@ static void checkPlaylist(void) {
 }
 
 @interface ArtistRows : NSObject <UITableViewDataSource>
+@property (nonatomic) BOOL empty;
 @end
 @implementation ArtistRows
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table { return 2; }
-- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return section ? 1 : 20; }
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return self.empty ? 0 : (section ? 1 : 20); }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     return [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
 }
@@ -238,13 +239,139 @@ static void checkPlaylist(void) {
 
 @interface ArtistTable : UITableView
 @property (nonatomic) UIEdgeInsets hostInset;
+@property (nonatomic, weak) SGArtistControls *controls;
+@property (nonatomic) BOOL layingOut;
 @end
 @implementation ArtistTable
 - (void)layoutSubviews {
+    expect(!self.layingOut, @"artist table layout did not recurse");
+    self.layingOut = YES;
     [super layoutSubviews];
     if (!UIEdgeInsetsEqualToEdgeInsets(self.contentInset, self.hostInset)) self.contentInset = self.hostInset;
+    [self.controls position];
+    self.layingOut = NO;
 }
 @end
+
+static void checkArtistEmpty(UIWindowScene *scene, BOOL pinned) {
+    [NSUserDefaults.standardUserDefaults setBool:pinned forKey:SGKeyArtistSearchPinned];
+    UIWindow *window = [[UIWindow alloc] initWithWindowScene:scene];
+    window.traitOverrides.displayScale = 2;
+    window.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryLarge;
+    window.rootViewController = [UIViewController new];
+    [window makeKeyAndVisible];
+    UIView *page = [[ArtistPage alloc] initWithFrame:CGRectMake(0, 0, 390, 844)];
+    [window.rootViewController.view addSubview:page];
+    ArtistTable *table = [[ArtistTable alloc] initWithFrame:page.bounds style:UITableViewStylePlain];
+    [page addSubview:table];
+    table.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    table.hostInset = UIEdgeInsetsMake(207, 0, 110, 0);
+    table.contentInset = table.hostInset;
+    table.contentOffset = CGPointMake(0, -207);
+    ArtistRows *rows = [ArtistRows new];
+    table.dataSource = rows;
+    SGArtistList *model = [SGArtistList new];
+    model.source = @[song(@"spotify:track:a", @"Alpha", @"Artist", @"Album")];
+    UILabel *empty = [UILabel new];
+    empty.text = @"You haven’t saved anything by Artist.";
+    UIView *state = empty;
+    if (pinned) {
+        NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
+        paragraph.alignment = NSTextAlignmentCenter;
+        empty.attributedText = [[NSAttributedString alloc] initWithString:empty.text attributes:@{
+            NSFontAttributeName: [UIFont boldSystemFontOfSize:18],
+            NSForegroundColorAttributeName: UIColor.orangeColor,
+            NSParagraphStyleAttributeName: paragraph
+        }];
+        state = [[UIStackView alloc] initWithArrangedSubviews:@[empty]];
+    }
+    NSAttributedString *original = empty.attributedText;
+    state.accessibilityIdentifier = @"EmptyState.CollectionArtist";
+    state.translatesAutoresizingMaskIntoConstraints = NO;
+    empty.translatesAutoresizingMaskIntoConstraints = NO;
+    SGArtistControls *controls = [[SGArtistControls alloc] initWithList:model changed:^{
+        rows.empty = !model.displayed.count;
+        if (!rows.empty) table.tableFooterView = nil;
+        else if (!table.tableFooterView) {
+            UIView *footer = [UIView new];
+            table.tableFooterView = footer;
+            footer.translatesAutoresizingMaskIntoConstraints = NO;
+            [footer addSubview:state];
+            [NSLayoutConstraint activateConstraints:@[
+                [footer.leadingAnchor constraintEqualToAnchor:page.readableContentGuide.leadingAnchor],
+                [footer.trailingAnchor constraintEqualToAnchor:page.readableContentGuide.trailingAnchor],
+                [state.leadingAnchor constraintEqualToAnchor:footer.leadingAnchor],
+                [state.trailingAnchor constraintEqualToAnchor:footer.trailingAnchor],
+                [state.topAnchor constraintEqualToAnchor:footer.topAnchor constant:24],
+                [state.bottomAnchor constraintEqualToAnchor:footer.bottomAnchor],
+            ]];
+        }
+        [table reloadData];
+    }];
+    table.controls = controls;
+    [controls installOnTable:table page:page];
+    [window layoutIfNeeded];
+    expect([controls.field becomeFirstResponder], @"artist search starts editing");
+    void (^checkEmpty)(void) = ^{
+        [window layoutIfNeeded];
+        CGRect bar = [controls convertRect:controls.bounds toView:page];
+        CGRect message = [empty convertRect:empty.bounds toView:page];
+        expect(!CGRectIsEmpty(message) && CGRectGetMinY(message) == CGRectGetMaxY(bar) + 24,
+               [NSString stringWithFormat:@"first empty layout pinned=%d bar=%@ message=%@", pinned,
+                NSStringFromCGRect(bar), NSStringFromCGRect(message)]);
+        for (UIView *target in @[controls.field, controls.sort]) {
+            CGPoint center = [target convertPoint:CGPointMake(CGRectGetMidX(target.bounds), CGRectGetMidY(target.bounds)) toView:page];
+            expect([[page hitTest:center withEvent:nil] isDescendantOfView:target], @"empty footer leaves search and sort reachable");
+        }
+        CGRect clear = [controls.field clearButtonRectForBounds:controls.field.bounds];
+        CGPoint point = [controls.field convertPoint:CGPointMake(CGRectGetMidX(clear), CGRectGetMidY(clear)) toView:page];
+        UIView *hit = [page hitTest:point withEvent:nil];
+        expect(!CGRectIsEmpty(clear) && [hit isKindOfClass:UIButton.class] && [hit isDescendantOfView:controls.field],
+               [NSString stringWithFormat:@"Clear button reachable at %@, hit %@", NSStringFromCGRect(clear), hit.class]);
+        expect(!table.layer.needsLayout, @"empty layout settled without another table pass pending");
+    };
+    void (^checkNative)(void) = ^{
+        expect([empty.text isEqualToString:@"You haven’t saved anything by Artist."] && empty.numberOfLines == 1 &&
+               (!pinned || [empty.attributedText isEqualToAttributedString:original]), @"native artist message restored");
+    };
+    for (NSString *query in @[@"Alpha", @"zzz", @"  zzzz  ", @"Alpha", @"", @"zzz"]) {
+        controls.field.text = query;
+        [controls.field sendActionsForControlEvents:UIControlEventEditingChanged];
+        if ([query containsString:@"z"]) {
+            checkEmpty();
+            NSString *expected = [query isEqualToString:@"zzz"] ? @"No results found for “zzz”." : @"No results found for “zzzz”.";
+            expect([empty.text isEqualToString:expected], @"artist message follows the trimmed query");
+            if (pinned) expect([[empty.attributedText attributesAtIndex:0 effectiveRange:NULL]
+                isEqual:[original attributesAtIndex:0 effectiveRange:NULL]], @"artist message preserves native styling");
+        }
+        else {
+            [window layoutIfNeeded];
+            expect(!table.tableFooterView && [table numberOfRowsInSection:0] > 0, @"matching or clearing restores tracks");
+        }
+    }
+    model.source = @[];
+    for (NSString *query in @[@"  \t", @"zzz", @""]) {
+        controls.field.text = query;
+        [controls.field sendActionsForControlEvents:UIControlEventEditingChanged];
+        [window layoutIfNeeded];
+        if (![query isEqualToString:@"zzz"]) checkNative();
+    }
+    controls.field.text = @"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz";
+    [controls.field sendActionsForControlEvents:UIControlEventEditingChanged];
+    checkEmpty();
+    expect(empty.bounds.size.height > empty.font.lineHeight * 1.5, @"long unmatched query wraps below the bar");
+    table.contentOffset = CGPointMake(0, -180);
+    checkEmpty();
+    [NSNotificationCenter.defaultCenter postNotificationName:UIContentSizeCategoryDidChangeNotification object:nil
+        userInfo:@{UIContentSizeCategoryNewValueKey:UIContentSizeCategoryAccessibilityExtraLarge}];
+    checkEmpty();
+    [controls detach];
+    [window layoutIfNeeded];
+    checkNative();
+    expect(!table.tableHeaderView && state.superview == table.tableFooterView &&
+           CGRectGetMinY([empty convertRect:empty.bounds toView:table]) == 24, @"detach restores native footer");
+    window.hidden = YES;
+}
 
 static void checkArtistControls(void) {
     UIView *page = [[ArtistPage alloc] initWithFrame:CGRectMake(0, 0, 390, 844)];
@@ -488,6 +615,8 @@ static void checkSelection(void) {
 }
 
 static void checkMark(void) {
+    SGArtistControls *native = [[SGArtistControls alloc] initWithList:[SGArtistList new] changed:^{}];
+    expect([native.field.tintColor isEqual:native.tintColor], @"native field retains inherited tint");
     SGLikedMark *mark = [[SGLikedMark alloc] initWithFrame:CGRectMake(0, 0, 320, 48)];
     mark.traitOverrides.displayScale = 2;
     mark.contentScaleFactor = 2;
@@ -497,7 +626,13 @@ static void checkMark(void) {
     front = [UIViewController new];
     front.view.traitOverrides.displayScale = 2;
     SGRAccentStart();
+    SGArtistControls *search = [[SGArtistControls alloc] initWithList:[SGArtistList new] changed:^{}];
+    search.traitOverrides.displayScale = 2;
+    UIColor *sortTint = search.sort.tintColor;
+    expect([search.field.tintColor isEqual:SGColorRGB(0xFF0000)], @"artist caret uses picked accent");
     SGRAccentPublishPageColor(front.view, UIColor.cyanColor);
+    expect([search.field.tintColor isEqual:SGColorRGB(0x00FFFF)] && [search.sort.tintColor isEqual:sortTint],
+           @"automatic page accent updates caret without tinting sort");
     mark = [[SGLikedMark alloc] initWithFrame:CGRectMake(0, 0, 320, 48)];
     mark.traitOverrides.displayScale = 2;
     mark.contentScaleFactor = 2;
@@ -687,6 +822,8 @@ static void checkPull(UIWindowScene *scene) {
     window.hidden = YES;
 }
 
+#import "SongStats.inc"
+
 @interface LikedScene : UIResponder <UIWindowSceneDelegate>
 @end
 @implementation LikedScene
@@ -699,12 +836,15 @@ static void checkPull(UIWindowScene *scene) {
     checkList();
     checkPlayback();
     checkArtistControls();
+    checkArtistEmpty((UIWindowScene *)scene, NO);
+    checkArtistEmpty((UIWindowScene *)scene, YES);
     [defaults setObject:saved forKey:SGKeyArtistOrder];
     [defaults setObject:pinned forKey:SGKeyArtistSearchPinned];
     checkPlaylist();
     checkSelection();
     checkPull((UIWindowScene *)scene);
     checkMark();
+    checkSongStats((UIWindowScene *)scene);
     printf("Liked Songs: %d checks passed\n", checks);
     exit(0);
 }

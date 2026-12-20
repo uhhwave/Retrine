@@ -1326,17 +1326,34 @@ void SGRLayoutCompactTitle(UIView *page, SGRHeaderInfo *info, NSString *name, UI
     [state update];
 }
 
+static UIView *pinnedPage(UIViewController *owner) {
+    SGRPinnedTitle *state = objc_getAssociatedObject(owner, &kPinnedTitleKey);
+    return [state.page isDescendantOfView:owner.viewIfLoaded] ? state.page : nil;
+}
+
+static UILabel *compactTitleOn(UIView *page) {
+    SGRDetailTitle *detail = objc_getAssociatedObject(page, &kDetailKey);
+    return [detail.info isDescendantOfView:page] ? detail.compact : nil;
+}
+
 BOOL SGRLayoutNavigationTitle(UINavigationController *navigation, UIView *control) {
-    UIViewController *owner = navigation.topViewController;
-    if (!owner || ![control isDescendantOfView:navigation.navigationBar]) return NO;
-    SGRPinnedTitle *state = pinnedTitleOn(owner);
-    state.layoutHost = control;
-    UIView *page = state.page;
-    if (![page isDescendantOfView:owner.viewIfLoaded]) page = nil;
+    if (![control isDescendantOfView:navigation.navigationBar]) return NO;
     // The forwarding wrapper lays its label out after the title control's pass.
     UILabel *text = (id)SGFirstView(control, ^BOOL(UIView *v) { return [v isKindOfClass:UILabel.class]; });
+    id<UIViewControllerTransitionCoordinator> transition = navigation.transitionCoordinator;
+    if (transition) {
+        // UIKit may build fresh controls for either endpoint. Don't bind the shared bar until it settles.
+        UIViewController *from = [transition viewControllerForKey:UITransitionContextFromViewControllerKey];
+        UIViewController *to = [transition viewControllerForKey:UITransitionContextToViewControllerKey];
+        return [text.text isEqual:compactTitleOn(pinnedPage(from)).text] ||
+               [text.text isEqual:compactTitleOn(pinnedPage(to)).text];
+    }
+    UIViewController *owner = navigation.topViewController;
+    if (!owner) return NO;
+    pinnedTitleOn(owner).layoutHost = control;
+    UIView *page = pinnedPage(owner);
     SGRDetailTitle *detail = objc_getAssociatedObject(page, &kDetailKey);
-    UILabel *compact = [detail.info isDescendantOfView:page] ? detail.compact : nil;
+    UILabel *compact = compactTitleOn(page);
     if (!text || compact) detail = nil;
     SGRDetailTitle *previous = objc_getAssociatedObject(control, &kControlOwnerKey);
     if (previous != detail) {
@@ -1363,8 +1380,7 @@ BOOL SGRLayoutNavigationTitle(UINavigationController *navigation, UIView *contro
             UIViewController *top = nav.topViewController;
             SGRPinnedTitle *current = objc_getAssociatedObject(top, &kPinnedTitleKey);
             if (current.layoutHost != view.superview) return;
-            UIView *live = current.page;
-            fitPinnedTitle([live isDescendantOfView:top.viewIfLoaded] ? live : nil, line, line);
+            fitPinnedTitle(pinnedPage(top), line, line);
         });
         if (watched) {
             [wrapper setNeedsLayout];

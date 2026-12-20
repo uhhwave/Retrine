@@ -53,6 +53,7 @@ static void autoCheck(UIWindow *window) {
     [window makeKeyAndVisible];
     CGRect bounds = root.view.bounds;
     autoPlayer = [[SGRKaraokeView alloc] initWithFrame:CGRectMake(0, 0, bounds.size.width, bounds.size.height / 2)];
+    autoPlayer.traitOverrides.displayScale = 2;
     autoPage = [[SGRKaraokeView alloc] initWithFrame:CGRectMake(0, bounds.size.height / 2, bounds.size.width, bounds.size.height / 2)];
     autoPlayerHost = [[UIView alloc] initWithFrame:root.view.bounds]; autoPageHost = [[UIView alloc] initWithFrame:root.view.bounds];
     [root.view addSubview:autoPlayerHost]; [root.view addSubview:autoPageHost];
@@ -107,7 +108,17 @@ static void autoCheck(UIWindow *window) {
     ((void (*)(id, SEL))objc_msgSend)(autoPlayer, NSSelectorFromString(@"timeLines")); pump();
     check(googleCalls == 1 && bingCalls == 1 && !sg_alert && !spinning(autoPlayer), @"all-failed chain stops once without alert or retry loop");
     SGRAutoTranslationProgress *failedStatus = SGRAutoTranslationProgressFor(@"auto-all-failed", @"en");
-    check(((SGRTranslationStatusView *)[autoPlayer valueForKey:@"status"]).showsNote, @"failed status remains visible with retry");
+    [autoPlayer layoutIfNeeded];
+    SGRTranslationStatusView *failureNote = [autoPlayer valueForKey:@"status"];
+    CGPoint retryPoint = [failureNote.superview convertPoint:failureNote.center toView:autoPlayer];
+    UIView *retryHit = [autoPlayer hitTest:retryPoint withEvent:nil];
+    check([retryHit isKindOfClass:UIButton.class] && [failureNote.accessibilityElements containsObject:retryHit] &&
+          [autoPlayer.accessibilityElements containsObject:failureNote], @"failed translation exposes a tappable, accessible retry button");
+    autoPlayer.extrasHidden = YES;
+    check([autoPlayer hitTest:retryPoint withEvent:nil] != retryHit && ![autoPlayer.accessibilityElements containsObject:failureNote],
+          @"tucked controls also tuck the translation retry target");
+    autoPlayer.extrasHidden = NO;
+    check([autoPlayer hitTest:retryPoint withEvent:nil] == retryHit, @"retry returns with the controls");
     check(failedStatus.phase == SGRAutoTranslationPhaseFailed && failedStatus.failure == SGRAutoTranslationFailureResponse,
         @"unknown upstream errors become a safe failure category");
     NSArray<SGKaraokeLine *> *lateLines = [autoPlayer valueForKey:@"lines"];

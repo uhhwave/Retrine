@@ -22,7 +22,11 @@ def run(*args, **kw):
 
 def main(out):
     sdk = run("xcrun", "--sdk", "macosx", "--show-sdk-path", capture_output=True, text=True).stdout.strip()
-    cc = ["xcrun", "clang", "-target", platform.machine() + "-apple-ios17.0-macabi", "-isysroot", sdk,
+    target = platform.machine() + "-apple-ios17.0-macabi"
+    run("xcrun", "swiftc", "-target", target, "-sdk", sdk, "-parse-as-library", "-emit-object",
+        src/"Shared/AlbumQueue/AlbumPage.swift", "-o", out/"fields.o")
+    swift = Path(run("xcrun", "--find", "swiftc", capture_output=True, text=True).stdout.strip()).parent.parent
+    cc = ["xcrun", "clang", "-target", target, "-isysroot", sdk,
           "-iframework", sdk + "/System/iOSSupport/System/Library/Frameworks", "-fobjc-arc",
           "-Wno-deprecated-declarations", "-I", src]
     run(*cc, "-Drename=fixtureRename", "-Dlink=fixtureLink", "-DSGCoverEncode=fixtureEncode", "-DsharedSession=fixtureSession",
@@ -44,6 +48,7 @@ def main(out):
         "CFBundlePackageType": "APPL",
     }))
     run(*cc, Path(__file__).with_name("check.m"), out/"store.o", out/"hook.o", out/"media.o", art/"SGMotionClip.m", out/"local.o",
+        out/"fields.o", "-L", swift/"lib/swift/maccatalyst", "-L", sdk + "/usr/lib/swift",
         art/"SGMotionTicket.m", src/"Shared/Player/SGLastTrack.m", src/"Shared/AdBlock/Protobuf.m",
         src/"Redesigned/Kit/SGRPlayingBarsView.m", "-framework", "QuartzCore", "-framework", "UIKit", "-framework", "Foundation",
         "-framework", "AVFoundation", "-framework", "ImageIO", "-framework", "CoreGraphics", "-framework", "CoreMedia",

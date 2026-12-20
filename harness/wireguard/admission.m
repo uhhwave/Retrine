@@ -77,7 +77,8 @@ int main(void) {
         // Builds with no hand-kept entry are admitted by the identity their IPA build recorded.
         for (NSArray<NSString *> *target in @[
             @[@"9.2.2", @"920202587", @"BEDF0071-845D-39BB-B2D0-96F9A8095E66", @"527CCB30-A88F-3DAD-B1B9-85336D3BCAD6"],
-            @[@"9.2.6", @"920602785", @"E6A02AC3-6848-3798-9354-259CB0F381E9", @"FD45C813-211D-3E86-A880-C9DF77CE0D28"]
+            @[@"9.2.6", @"920602785", @"E6A02AC3-6848-3798-9354-259CB0F381E9", @"FD45C813-211D-3E86-A880-C9DF77CE0D28"],
+            @[@"9.2.10", @"921003040", @"822DE92A-98B6-334D-9B6B-32553FAA105B", @"FDEE4EC0-E10E-32A0-AA1C-B91303433175"]
         ]) {
             version = target[0]; build = target[1];
             imageUUID(0, target[2]); imageUUID(1, target[3]);

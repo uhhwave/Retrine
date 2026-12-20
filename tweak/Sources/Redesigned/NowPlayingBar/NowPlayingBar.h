@@ -5,6 +5,7 @@
 // (NowPlayingBarSettings.m). The redesign keeps its own copy of the hide switch and its own key; the
 // native look's lives in Native/NowPlayingBar/.
 #import <UIKit/UIKit.h>
+#import "Shared/Connect/ListeningBanner.h"
 
 @class SGModRow;
 
@@ -17,6 +18,7 @@ BOOL SGRBarRowKeepsConnect(void);
 // shown again otherwise, only where this hid it (BarConnect.x). Run on every layout of Spotify's bar and by tuckExtras
 // as the card goes into the row or leaves it, so both read the same state in one pass.
 void SGRBarPlaceConnect(UIView *bar);
+void SGRBarTrackListeningBanner(UIView *tooltip, BOOL listening);
 // Whether `view` stands in one of Spotify's sheets (the DJ request one has the bar's class at its top), where the bar is
 // Spotify's own and the redesign leaves it as it is (NowPlayingBar.x).
 BOOL SGRBarInSheet(UIView *view);

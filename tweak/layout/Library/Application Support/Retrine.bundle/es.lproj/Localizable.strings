@@ -81,18 +81,14 @@
 
 "clover.lock.cache" = "Comprobando caché…";
 "clover.lock.card" = "Tarjeta lista";
-"clover.lock.cards" = "Tarjetas listas";
 "clover.lock.clip" = "Clip listo";
 "clover.lock.clip_failed" = "Error en el clip";
 "clover.lock.encoding" = "Error al codificar la tarjeta";
 "clover.lock.foreground" = "Esperando primer plano";
-"clover.lock.partial" = "Caché parcial";
-"clover.lock.preparing_cards" = "Preparando tarjetas";
 "clover.lock.preparing_clip" = "Preparando clip…";
 "clover.lock.preview" = "Preparando vista previa…";
 "clover.lock.preview_failed" = "Error en la vista previa";
 "clover.lock.support" = "Esperando compatibilidad con portadas 3:4";
-"clover.lock.unavailable" = "Tarjeta no disponible";
 
 "clover.metal.background" = "Enlaces de fondo de letras no compatibles.";
 "clover.metal.binding" = "Enlace de fragmento no compatible: %@";
@@ -124,9 +120,6 @@
 "clover.card.play" = "▶ REPRODUCIR";
 "clover.card.post" = "←   Publicación";
 "clover.card.rest" = "PAUSA";
-"clover.design.native" = "Nativo";
-"clover.design.original" = "Original";
-"clover.design.title" = "Diseño de tarjeta";
 "clover.library.lyrics" = "Letra sincronizada (incluida)";
 "clover.lock.playback" = "Esperando la reproducción";
 "clover.performance.auto" = "Automático";
@@ -138,7 +131,6 @@
 "clover.performance.saver" = "Ahorro de batería";
 "clover.performance.scaled" = "Hasta %ld FPS · Resolución del reproductor al %ld%%";
 "clover.performance.title" = "Rendimiento";
-"clover.settings.card_intro" = "El diseño nativo dibuja la letra solo cuando hace falta. El original usa WebKit para reproducir el diseño del archivo. Mantén Spotify abierto mientras se preparan las tarjetas. Esto puede consumir más batería. Al cambiar el archivo se restablece el diseño nativo.";
 "clover.settings.count" = "Importados: %lu";
 "clover.settings.discord" = "Discord";
 "clover.settings.enable" = "Activar Clover";
@@ -212,6 +204,7 @@
 "liked.all" = "Seleccionar todo";
 "liked.search" = "Título, artista o álbum";
 "liked.search.loading" = "Buscando…";
+"liked.search.no_results" = "No se encontraron resultados para «%@».";
 "liked.search.partial" = "No se pudo buscar en algunas canciones.";
 "liked.none" = "Deseleccionar todo";
 "liked.color" = "Color de selección múltiple";
@@ -345,6 +338,10 @@
 "player.audio_quality.tier.very_high" = "Muy alta";
 "player.audio_quality.title" = "Calidad de audio";
 "player.audio_quality.yes" = "Sí";
+"player.automix.crossfading" = "Fundido cruzado";
+"player.automix.crossfading.accessibility" = "Fundido cruzado hacia la siguiente canción";
+"player.automix.mixing" = "Mezclando";
+"player.automix.mixing.accessibility" = "Mezclando con la siguiente canción";
 
 "player.grabber.close" = "Cerrar reproductor";
 "player.video.add" = "Añadir vídeo";
@@ -516,6 +513,8 @@
 "settings.album.title" = "Álbumes";
 "settings.album.track_numbers" = "Números de pista";
 "album.search" = "Título de la canción o artista";
+"album.search.like" = "Añadir a Canciones que te gustan";
+"album.search.menu_failed" = "No se pueden abrir las opciones. Pulsa ⋯ junto a la canción en el álbum.";
 "settings.album.search" = "Desliza hacia abajo para buscar canciones";
 "settings.album.search_hint" = "Desliza hacia abajo al inicio de un álbum o EP para buscar por título o artista, incluidos los artistas invitados.";
 "settings.album.tracks.header" = "Pistas";
@@ -599,6 +598,15 @@
 "settings.appearance.theme.header" = "Tema";
 "settings.appearance.title" = "Apariencia";
 
+"settings.appbackground.artwork" = "Portada de la canción actual";
+"settings.appbackground.failed" = "No se pudo actualizar la foto de fondo";
+"settings.appbackground.keywords" = "fondo pantalla foto portada carátula color sólido";
+"settings.appbackground.note" = "Los cambios se aplican al instante al navegar. Los colores y las fotos se ajustan para facilitar la lectura. El reproductor a pantalla completa conserva su propio fondo.";
+"settings.appbackground.photo" = "Foto personalizada";
+"settings.appbackground.remove" = "Eliminar foto";
+"settings.appbackground.replace" = "Reemplazar foto";
+"settings.appbackground.solid" = "Color sólido";
+
 "settings.appicon.choice.default" = "Predeterminado";
 "settings.appicon.error.alert.title" = "El icono no cambió";
 "settings.appicon.title" = "Icono de la app";
@@ -612,6 +620,7 @@
 "settings.artist.artist_facts.title" = "Datos del artista";
 "settings.artist.cut_out_play.footer" = "El triángulo queda recortado en el botón.";
 "settings.artist.cut_out_play.title" = "Reproducir recortado";
+"settings.artist.follow_heart.title" = "Corazón en el botón Seguir";
 "settings.artist.header.header" = "Encabezado";
 "settings.artist.hidden_releases.empty" = "No hay lanzamientos ocultos";
 "settings.artist.hidden_releases.footer" = "Mantén pulsado un lanzamiento en la página de un artista o en Ver todo para ocultarlo allí. Desliza uno aquí para mostrarlo de nuevo.";
@@ -677,9 +686,12 @@
 "settings.artist.motion.title" = "Portada animada del artista";
 "settings.artist.native.hide.music_videos.title" = "Vídeos musicales";
 "settings.artist.native.hide_on_page.header" = "Ocultar en la página";
-"settings.artist.photo.header" = "Foto";
 "settings.artist.photo_fade.title" = "Fundir en un desenfoque";
 "settings.artist.play.header" = "Reproducir";
+"settings.artist.popular.default" = "Predeterminado de Spotify";
+"settings.artist.popular.hide" = "Ocultar el número de reproducciones";
+"settings.artist.popular.hint" = "Elige un máximo fijo o conserva el botón Mostrar más de Spotify.";
+"settings.artist.popular.limit" = "Número de canciones populares";
 "settings.artist.preview.a11y" = "Vista previa de un artista";
 "settings.artist.preview.logos" = "Logotipos de artistas";
 "settings.artist.profile.busy" = "Preparando la imagen del artista…";
@@ -939,7 +951,7 @@
 "settings.automix.blendlength.title" = "Duración de transición";
 "settings.automix.footer.note" = "AutoMix requiere Premium, o Simular Premium en Premium, anuncios y privacidad.";
 "settings.automix.footer.style" = "Al ritmo solo funciona en algunas playlists creadas por Spotify. Para tus propias playlists, activa también Mezcla en la cola de Spotify o en el menú ⋯ de la playlist.";
-"settings.automix.player.footer" = "En el reproductor rediseñado. La barra de progreso y la portada muestran solo fundidos cruzados, ya que Spotify no da tiempos para mezclas al ritmo.";
+"settings.automix.player.footer" = "En ambos reproductores, la barra se ilumina y muestra el tipo de transición al mezclar canciones. El reproductor rediseñado también indica las transiciones en la cola y anticipa los fundidos cruzados en la barra y la portada.";
 "settings.automix.preview.accessibility" = "AutoMix, %@, %@";
 "settings.automix.preview.beatmatched.subtitle" = "Transición de %ld s, al ritmo";
 "settings.automix.preview.beatmatched.title" = "Mezcla al ritmo";
@@ -1521,7 +1533,7 @@
 "settings.library.playing_color.title" = "Color de la canción en reproducción";
 "settings.library.liked.title" = "Portada de Canciones que te gustan";
 "settings.library.liked.pin" = "Fijar la barra de búsqueda y ordenación";
-"settings.library.liked.pin_hint" = "La barra se mantiene arriba al desplazarte por las canciones de un artista que te gustan.";
+"settings.library.liked.pin_hint" = "Mantén la barra de búsqueda arriba al desplazarte por álbumes, EP o las canciones de un artista que te gustan.";
 "settings.library.liked.pull" = "Desliza hacia abajo para buscar en playlists y Canciones que te gustan";
 "settings.library.liked.pull_hint" = "Desliza hacia abajo al inicio de la lista para buscar por título, artista o álbum.";
 "settings.library.liked.default" = "Predeterminada";
@@ -1923,6 +1935,14 @@
 "settings.lyricslook.adjust.hint.a11y" = "Abre los controles deslizantes";
 "settings.lyricslook.adjust.value.custom" = "Personalizado";
 "settings.lyricslook.blur.title" = "Desenfoque";
+"settings.lyrics.colors.title" = "Colores de la letra";
+"settings.lyrics.colors.white" = "Todo en blanco";
+"settings.lyrics.colors.custom" = "Colores personalizados";
+"settings.lyrics.colors.solo" = "Voz solista";
+"settings.lyrics.colors.lead" = "Dúo · voz principal";
+"settings.lyrics.colors.second" = "Dúo · segunda voz";
+"settings.lyrics.colors.backing" = "Coros";
+"settings.lyrics.colors.reset" = "Restablecer colores personalizados";
 "settings.lyrics.rhymes.title" = "Resaltar rimas en inglés";
 "settings.lyrics.study.actions" = "Acciones del verso";
 "settings.lyrics.study.loading" = "Buscando palabras…";
@@ -2318,6 +2338,7 @@
 "settings.nowplayingbar.hold_drag_resize.title" = "Mantener y arrastrar para cambiar tamaño";
 "settings.nowplayingbar.inline_artist.subtitle" = "Una segunda línea en la barra entre las pestañas, cuando cabe";
 "settings.nowplayingbar.inline_artist.title" = "Artista bajo el título al minimizar";
+"settings.nowplayingbar.listening_banner.title" = "Aviso «Escuchando en»";
 "settings.nowplayingbar.minimize.subtitle" = "Entre dos pestañas al desplazar una página hacia abajo";
 "settings.nowplayingbar.minimize.title" = "Minimizar al desplazarse";
 "settings.nowplayingbar.miniplayer_transition_animations.title" = "Animaciones de transición del minirreproductor";
@@ -2722,9 +2743,12 @@
 "settings.pixie.backup.off_confirm.message" = "No podrás reproducir contenido sin conexión en este dispositivo. Se eliminarán todas tus descargas.";
 "settings.pixie.backup.off_confirm.title" = "¿Desactivar el acceso sin conexión?";
 "settings.pixie.backup.open" = "Abrir en Spotify";
+"settings.pixie.backup.access" = "Acceso sin conexión";
+"settings.pixie.backup.hide" = "Ocultar la copia de seguridad sin conexión";
+"settings.pixie.backup.visibility_error" = "Spotify no ha podido actualizar Tu biblioteca. Inténtalo de nuevo.";
 "settings.pixie.backup.title" = "Copia de seguridad sin conexión";
 "settings.pixie.backup.unchanged" = "Spotify no cambió el acceso sin conexión. %@";
-"settings.pixie.footer.backup" = "Las canciones nuevas aparecen en la copia de seguridad sin conexión después de reiniciar Spotify. El interruptor es el acceso sin conexión de Spotify.";
+"settings.pixie.footer.backup" = "Al ocultar la copia de seguridad sin conexión, se quita de Tu biblioteca en todos tus dispositivos. Al mostrarla, se vuelve a añadir. Esto no afecta al acceso sin conexión ni a tus descargas.";
 "settings.pixie.footer.lyrics" = "Descarga la letra de las canciones descargadas y gestiona las letras guardadas.";
 "settings.pixie.header.download_backup" = "Descarga y copia de seguridad sin conexión";
 "settings.pixie.header.lyrics" = "Letras";
@@ -3235,6 +3259,14 @@
 "settings.player.connect_sheet_switcher.title" = "Hoja de Connect desde el selector de vídeo";
 "settings.player.controls.footer" = "Volumen pone un deslizador bajo los controles para este iPhone, o el del altavoz mientras Spotify suena en otro dispositivo. Seguir portada pinta Me gusta, Aleatorio y Repetir con el color de la canción. Iconos de la app Música y Colorear botón de dispositivo se aplican al instante. Otros controles requieren reiniciar Spotify.";
 "settings.player.controls.header" = "Controles";
+"settings.player.elements.header" = "Elementos del reproductor";
+"settings.player.elements.hidden" = "Ocultar";
+"settings.player.elements.options" = "Botón de opciones de letras";
+"settings.player.elements.options.keywords" = "Traducir menú";
+"settings.player.elements.queue" = "Barra de búsqueda de la cola";
+"settings.player.elements.solid" = "Sin cristal";
+"settings.player.elements.timestamp" = "Tiempo al desplazar la letra";
+"settings.player.elements.timestamp.keywords" = "Marca de tiempo desplazamiento";
 "settings.player.cover_cd.subtitle" = "CD girando junto a la portada del álbum";
 "settings.player.cover_cd.title" = "Con CD";
 "settings.player.disable_canvas.title" = "Desactivar Canvas";
@@ -3858,6 +3890,9 @@
 "settings.stats.time.hours_minutes" = "%lld h %lld min";
 "settings.stats.time.less_than_minute" = "<1 min";
 "settings.stats.time.minutes" = "%lld min";
+
+"settings.streams.artist_liked" = "Canciones que te gustan por artista";
+"settings.streams.show" = "Mostrar las reproducciones en Spotify";
 
 "settings.tabbar.action.add_tab" = "Añadir pestaña…";
 "settings.tabbar.add_tab.title" = "Añadir pestaña";

@@ -42,6 +42,7 @@ static NSString *const kAlbumHandwritten = @"spotify:album:2QRedhP5RmKJiJ1i8VgDG
 static BOOL configureReleaseFixture(NSArray *item, UICollectionViewCell *cell, CGFloat width) {
     NSString *kind = item[0];
     UIView *content = [kind isEqual:@"Fixture.Release"] ? [SGRCreatorReleaseFixture releaseRow:item[3] downloaded:NO in:cell]
+        : [kind isEqual:@"Fixture.Latest"] ? [SGRCreatorReleaseFixture releaseRow:item[3] downloaded:NO in:cell]
         : [kind isEqual:@"Fixture.Downloaded"] ? [SGRCreatorReleaseFixture releaseRow:item[3] downloaded:YES in:cell]
         : [kind isEqual:@"Fixture.Track"] ? [SGRCreatorReleaseFixture trackRow:item[3] in:cell]
         : [kind isEqual:@"Fixture.Legacy"] ? [SGRCreatorReleaseFixture legacyReleaseRow:item[3] in:cell]
@@ -51,6 +52,7 @@ static BOOL configureReleaseFixture(NSArray *item, UICollectionViewCell *cell, C
     if (!content) return NO;
     HARNESS_CHECK(content == cell.contentView);
     UIView *element = content.subviews.firstObject;
+    element.accessibilityIdentifier = [kind isEqual:@"Fixture.Latest"] ? @"Components.UI.AlbumReleaseCard" : nil;
     for (UIView *old in element.subviews) [old removeFromSuperview];
     for (UIGestureRecognizer *old in element.gestureRecognizers) [element removeGestureRecognizer:old];
     UILongPressGestureRecognizer *native = [[UILongPressGestureRecognizer alloc] initWithTarget:SGRNativeRowHold.class action:@selector(held:)];
@@ -202,6 +204,61 @@ static void verifyDiscographyScroll(UINavigationController *navigation) {
     });
 }
 
+static BOOL fittedRows(UICollectionView *list, NSArray<NSNumber *> *heights) {
+    [list layoutIfNeeded];
+    for (NSUInteger i = 0; i < heights.count; i++) {
+        NSIndexPath *path = [NSIndexPath indexPathForItem:i inSection:0];
+        CGFloat height = heights[i].doubleValue;
+        UICollectionViewCell *cell = [list cellForItemAtIndexPath:path];
+        if ([list layoutAttributesForItemAtIndexPath:path].size.height != height) return NO;
+        if (cell && (cell.contentView.hidden != (height == 0) || cell.accessibilityElementsHidden != (height == 0))) return NO;
+    }
+    return YES;
+}
+
+static void verifyEmptyHeadings(UINavigationController *navigation) {
+    UIViewController *releases = [SGRReleasesPageFixture controller];
+    UICollectionView *list = scrollList(releases.view, 120);
+    list.accessibilityIdentifier = @"Releases.Page.CollectionView";
+    SGRListSource *source = [SGRListSource new];
+    NSArray *shawn = @[@"Fixture.ShowAll", @72, @"Shawn", kAlbumShawn];
+    NSArray *wonder = @[@"Fixture.ShowAllV4", @72, @"Wonder", kAlbumWonder];
+    NSArray *handwritten = @[@"Fixture.ShowAll", @72, @"Handwritten", kAlbumHandwritten];
+    source.items = @[@[@"Fixture.Title", @48, @"Latest release"], shawn,
+                     @[@"Fixture.Title", @48, @"Albums"], wonder, shawn, shawn,
+                     @[@"Fixture.Title", @48, @"싱글 및 EP"], wonder,
+                     @[@"Fixture.Title", @48, @"Featured on"], wonder, handwritten];
+    [SGRReleasesPageFixture setAlbums:@[@"Latest release", kAlbumShawn, @"Albums", kAlbumWonder, kAlbumShawn, kAlbumShawn,
+                                       @"싱글 및 EP", kAlbumWonder, @"Featured on", kAlbumWonder, kAlbumHandwritten] on:releases];
+    SGRArtistSetReleaseHidden(kHiddenArtist, kAlbumWonder, @"Wonder", nil, YES);
+    SGRArtistSetReleaseHidden(kHiddenArtist, kAlbumHandwritten, @"Handwritten", nil, YES);
+    static char sourceKey;
+    objc_setAssociatedObject(list, &sourceKey, source, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    list.dataSource = source;
+    [navigation pushViewController:releases animated:NO];
+    NSArray *empty = @[@48,@72,@48,@0,@72,@72,@0,@0,@0,@0,@0];
+    HarnessWhen(@"snapshot collapses adjacent empty sections", ^BOOL { return fittedRows(list, empty); }, ^{
+        scrollExpect(list, 0, empty, YES);
+        SGRArtistSetReleaseHidden(kHiddenArtist, kAlbumHandwritten, nil, nil, NO);
+        NSArray *shown = @[@48,@72,@48,@0,@72,@72,@0,@0,@48,@0,@72];
+        HarnessWhen(@"only Featured on returns", ^BOOL { return fittedRows(list, shown); }, ^{
+            list.frame = releases.view.bounds;
+            scrollExpect(list, 0, shown, YES);
+            SGRArtistSetReleaseHidden(kHiddenArtist, kAlbumHandwritten, @"Handwritten", nil, YES);
+            HarnessWhen(@"last visible release hides its heading", ^BOOL { return fittedRows(list, empty); }, ^{
+                SGRArtistSetReleaseHidden(kHiddenArtist, kAlbumWonder, nil, nil, NO);
+                SGRArtistSetReleaseHidden(kHiddenArtist, kAlbumHandwritten, nil, nil, NO);
+                NSArray *full = @[@48,@72,@48,@72,@72,@72,@48,@72,@48,@72,@72];
+                HarnessWhen(@"headings and releases restored", ^BOOL { return fittedRows(list, full); }, ^{
+                    scrollExpect(list, 0, full, YES);
+                    [navigation popViewControllerAnimated:NO];
+                    verifyDiscographyScroll(navigation);
+                });
+            });
+        });
+    });
+}
+
 static void scrollMusic(UICollectionView *list, NSArray<NSNumber *> *heights, CGFloat y, CGFloat step,
                         UINavigationController *navigation) {
     list.contentOffset = CGPointMake(0, y);
@@ -215,10 +272,35 @@ static void scrollMusic(UICollectionView *list, NSArray<NSNumber *> *heights, CG
             scrollExpect(list, end, heights, YES);
             scrollMusic(list, heights, end - step, -step, navigation);
         } else if (step < 0 && y == 0) {
-            verifyDiscographyScroll(navigation);
+            verifyEmptyHeadings(navigation);
         } else {
             scrollMusic(list, heights, step > 0 ? MIN(y + step, end) : MAX(y + step, 0), step, navigation);
         }
+    });
+}
+
+static void verifyNativeHeading(UICollectionView *list, SGRListSource *source, dispatch_block_t then) {
+    NSArray *rows = source.items;
+    source.items = @[rows[0], rows[1], rows[3], rows[4]];
+    [list reloadData];
+    NSArray *full = @[@16,@36,@64,@40];
+    NSIndexPath *title = [NSIndexPath indexPathForItem:1 inSection:0];
+    HarnessWhen(@"native heading without a Latest card", ^BOOL { return fittedRows(list, full); }, ^{
+        UICollectionViewCell *heading = [list cellForItemAtIndexPath:title];
+        HARNESS_CHECK(heading);
+        SGRArtistSetReleaseHidden(kHiddenArtist, kAlbumShawn, @"Shawn", nil, YES);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            HARNESS_CHECK(heading.contentView.hidden && heading.accessibilityElementsHidden);
+            HARNESS_CHECK(heading.contentView.bounds.size.height == 36);
+            HARNESS_CHECK(fittedRows(list, @[@0,@0,@0,@0]));
+            SGRArtistSetReleaseHidden(kHiddenArtist, kAlbumShawn, nil, nil, NO);
+            HarnessWhen(@"native heading and final release restored", ^BOOL {
+                return fittedRows(list, full) && [list cellForItemAtIndexPath:title] != nil;
+            }, ^{
+                scrollExpect(list, 0, full, YES);
+                then();
+            });
+        });
     });
 }
 
@@ -236,9 +318,29 @@ static void verifyMusicScroll(UINavigationController *navigation, UICollectionVi
         [items addObject:@[@"Components.UI.RetrievalRowElementUI", @64, title]];
         [heights addObject:@64];
     }
-    source.items = items;
+    source.items = @[@[@"", @16], @[@"Components.UI.SectionHeadingHome", @36, @"Popular releases"],
+                     @[@"Fixture.Latest", @112, @"Wonder", kAlbumWonder], @[@"Fixture.Release", @64, @"Shawn", kAlbumShawn],
+                     @[@"Components.UI.NavigationButtonHome", @40], @[@"Fixture.Track", @64, @"Track", @"spotify:track:5673WA8EEUSPx1ir26lhGW"]];
     list.dataSource = source;
-    scrollMusic(list, heights, 0, 128, navigation);
+    NSArray *full = @[@16,@36,@112,@64,@40,@64];
+    HarnessWhen(@"native release section", ^BOOL { return fittedRows(list, full); }, ^{
+        SGRArtistSetReleaseHidden(kHiddenArtist, kAlbumShawn, @"Shawn", nil, YES);
+        HarnessWhen(@"latest still visible", ^BOOL { return fittedRows(list, @[@16,@36,@112,@0,@40,@64]); }, ^{
+            SGRArtistSetReleaseHidden(kHiddenArtist, kAlbumWonder, @"Wonder", nil, YES);
+            HarnessWhen(@"empty native section without spacer or footer", ^BOOL { return fittedRows(list, @[@0,@0,@0,@0,@0,@64]); }, ^{
+                SGRArtistSetReleaseHidden(kHiddenArtist, kAlbumWonder, nil, nil, NO);
+                SGRArtistSetReleaseHidden(kHiddenArtist, kAlbumShawn, nil, nil, NO);
+                HarnessWhen(@"native section restored", ^BOOL { return fittedRows(list, full); }, ^{
+                    scrollExpect(list, 0, full, YES);
+                    verifyNativeHeading(list, source, ^{
+                        source.items = items;
+                        [list reloadData];
+                        scrollMusic(list, heights, 0, 128, navigation);
+                    });
+                });
+            });
+        });
+    });
 }
 
 static void verifyHiddenReleases(UINavigationController *navigation, UIView *header, UICollectionView *list, SGRListSource *source) {

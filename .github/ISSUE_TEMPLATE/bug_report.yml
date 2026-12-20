@@ -30,8 +30,8 @@ body:
     attributes:
       label: Spotify 버전 / Spotify version
       description: |
-        모드 설정 → 모드 → Spotify. 지원 버전은 9.1.90, 9.2.0, 9.2.2, 9.2.4, 9.2.6(배포 및 Pixie 기준 버전)입니다. 다른 버전에서도 Pixie와 WireGuard는 빌드할 때 자동으로 맞춰집니다.
-        Mod Settings → Mod → Spotify. Supported versions are 9.1.90, 9.2.0, 9.2.2, 9.2.4, and 9.2.6 (release base and primary Pixie target). On other versions too, the build fits Pixie and WireGuard to the IPA automatically.
+        모드 설정 → 모드 → Spotify. 지원 버전은 9.1.90, 9.2.0, 9.2.2, 9.2.4, 9.2.6(배포 및 Pixie 기준 버전), 9.2.10(실험적 호환 버전)입니다. 다른 버전에서도 Pixie와 WireGuard는 빌드할 때 자동으로 맞춰집니다.
+        Mod Settings → Mod → Spotify. Supported versions are 9.1.90, 9.2.0, 9.2.2, 9.2.4, 9.2.6 (release base and primary Pixie target), and 9.2.10 (experimental compatibility). On other versions too, the build fits Pixie and WireGuard to the IPA automatically.
       placeholder: "9.2.6"
     validations:
       required: true

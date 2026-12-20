@@ -48,7 +48,9 @@ void SGRGlassGroupMenuOpened(UIView *source, id<UIContextMenuInteractionAnimatin
 void SGRGlassGroupDropdownOpened(UIView *source, void (*hold)(UIView *, BOOL)) {}
 void SGRGlassGroupMenuClosed(UIView *source) {}
 void SGRGlassGroupSetAlpha(UIView *control, CGFloat alpha) { control.alpha = alpha; }
-void SGRHardTopEdge(UIScrollView *scrollView) {}
+void SGRHardTopEdge(UIScrollView *scrollView) {
+    if (@available(iOS 26.0, *)) scrollView.topEdgeEffect.style = UIScrollEdgeEffectStyle.hardStyle;
+}
 CFTimeInterval SGRHomeProbeBegin(void) { return 0; }
 void SGRHomeProbeEnd(SGRHomeProbe probe, CFTimeInterval began) {}
 UIFont *SGMonospacedDigitsFont(UIFont *font) { return font; }

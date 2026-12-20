@@ -7,6 +7,7 @@
 #import "Redesigned/Kit/SGRPagePreview.h"
 #import "Redesigned/Kit/SGRHeaderInfo.h"
 #import "Playlist.h"
+#import "Shared/SongStats/SongStats.h"
 #import "Redesigned/Album/SGRCoverBeside.h"
 
 // The mock playlist's cover, whose color the page's field takes, and its tracks.
@@ -90,6 +91,9 @@ UIViewController *SGRPlaylistSettingsPage(void) {
             SGSwitchRow(SGL(@"settings.playlist.creator_line", @"Creator and length"), nil, SGRKeyPlaylistCreatorLine),
             SGSwitchRow(SGL(@"settings.playlist.creator_picture", @"Creator picture"), nil, SGRKeyPlaylistCreatorPicture),
             SGSwitchRow(SGL(@"settings.playlist.description", @"Description"), nil, SGRKeyPlaylistDescription),
+        ]),
+        SGSection(SGL(@"settings.album.tracks.header", @"Tracks"), @[
+            SGOptionRow(SGL(@"settings.streams.show", @"Show Spotify stream counts"), nil, SGKeyPlaylistStreams),
         ]),
         SGSection(SGL(@"settings.playlist.hide_on_page.header", @"Hide on a playlist's page"), @[
             SGSwitchRow(pillsName, SGL(@"settings.playlist.hide.pills.subtitle", @"Add, Mix, Sort and the rest, over the first track"),

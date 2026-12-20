@@ -85,7 +85,9 @@ NSArray<SGModRow *> *SGRNowPlayingBarRows(void) {
         next,
         shape,
         tint, color,
-        device, like,
+        device,
+        SGShownRow(SGL(@"settings.nowplayingbar.listening_banner.title", @"“Listening on” banner"), nil, SGHideListeningBanner),
+        like,
     ]];
     return rows;
 }

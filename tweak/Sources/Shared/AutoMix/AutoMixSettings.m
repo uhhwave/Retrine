@@ -1,6 +1,6 @@
 // The AutoMix page (App/ModSettings.x links it from the root, under either look): a preview of the transition the
 // rows make (AutoMixPreview.m), the switch, then the style and the blend length, which read Spotify's own settings
-// and gray out while the switch is off, and, while it is on, the redesigned player's three options.
+// and gray out while the switch is off, and, while it is on, the three player options.
 // It has no restart note: Spotify's player takes a new setting at the next track change, and the player follows
 // its options at once.
 #import "Core/SGCore.h"
@@ -64,6 +64,7 @@ UIViewController *SGAutoMixSettingsPage(void) {
     SGModRow *toggle = SGOptionRow(SGL(@"settings.automix.title", @"AutoMix"), nil, SGKeyAutoMix);
     toggle.changed = ^(BOOL on) {
         SGAutoMixApply(on);
+        [NSNotificationCenter.defaultCenter postNotificationName:SGAutoMixPlayerOptionsDidChangeNotification object:nil];
         [weakPreview reload];
     };
 
@@ -96,7 +97,7 @@ UIViewController *SGAutoMixSettingsPage(void) {
         note = [NSString stringWithFormat:@"%@ %@", SGL(@"settings.automix.footer.note", @"AutoMix needs Premium, or Spoof Premium under Premium, ads & privacy."), note];
     SGAutoMixPage *page = [[SGAutoMixPage alloc] initWithTitle:SGL(@"settings.automix.title", @"AutoMix") intro:nil sections:@[
         SGNotedSection(nil, @[toggle, style, blend], note),
-        SGNotedSection(nil, player, SGL(@"settings.automix.player.footer", @"In the redesigned player. The progress bar and the cover show crossfades only, as Spotify gives no times for a beat-matched blend.")),
+        SGNotedSection(nil, player, SGL(@"settings.automix.player.footer", @"In both players, the bar glows and shows the transition type as songs blend. The redesigned player also marks transitions in the queue and previews crossfades on the bar and cover.")),
     ] footer:nil];
     page.preview = preview;
     return page;

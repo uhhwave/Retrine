@@ -81,18 +81,14 @@
 
 "clover.lock.cache" = "Проверка кэша…";
 "clover.lock.card" = "Карточка готова";
-"clover.lock.cards" = "Карточки готовы";
 "clover.lock.clip" = "Клип готов";
 "clover.lock.clip_failed" = "Ошибка клипа";
 "clover.lock.encoding" = "Ошибка кодирования карточки";
 "clover.lock.foreground" = "Ожидание активного режима";
-"clover.lock.partial" = "Частичный кэш";
-"clover.lock.preparing_cards" = "Подготовка карточек";
 "clover.lock.preparing_clip" = "Подготовка клипа…";
 "clover.lock.preview" = "Подготовка предпросмотра…";
 "clover.lock.preview_failed" = "Ошибка предпросмотра";
 "clover.lock.support" = "Ожидание поддержки обложек 3:4";
-"clover.lock.unavailable" = "Карточка недоступна";
 
 "clover.metal.background" = "Неподдерживаемые привязки фона текста песни.";
 "clover.metal.binding" = "Неподдерживаемая привязка fragment: %@";
@@ -124,9 +120,6 @@
 "clover.card.play" = "▶ ПУСК";
 "clover.card.post" = "←   Запись";
 "clover.card.rest" = "ПАУЗА";
-"clover.design.native" = "Встроенный";
-"clover.design.original" = "Оригинальный";
-"clover.design.title" = "Дизайн карточки";
 "clover.library.lyrics" = "Синхронный текст (встроенный)";
 "clover.lock.playback" = "Ожидание воспроизведения";
 "clover.performance.auto" = "Автоматически";
@@ -138,7 +131,6 @@
 "clover.performance.saver" = "Экономия заряда";
 "clover.performance.scaled" = "До %ld кадр/с · Разрешение плеера %ld%%";
 "clover.performance.title" = "Производительность";
-"clover.settings.card_intro" = "Встроенный дизайн отображает текст по запросу. Оригинальный воссоздаёт оформление из файла через WebKit. Оставьте Spotify открытым на время подготовки карточек. Это может увеличить расход заряда. При изменении файла вернётся встроенный дизайн.";
 "clover.settings.count" = "Импортировано: %lu";
 "clover.settings.discord" = "Discord";
 "clover.settings.enable" = "Включить Clover";
@@ -212,6 +204,7 @@
 "liked.all" = "Выбрать все";
 "liked.search" = "Название, исполнитель или альбом";
 "liked.search.loading" = "Поиск…";
+"liked.search.no_results" = "По запросу «%@» ничего не найдено.";
 "liked.search.partial" = "Не удалось выполнить поиск по некоторым трекам.";
 "liked.none" = "Снять выделение";
 "liked.color" = "Цвет множественного выбора";
@@ -345,6 +338,10 @@
 "player.audio_quality.tier.very_high" = "Очень высокое";
 "player.audio_quality.title" = "Качество звука";
 "player.audio_quality.yes" = "Да";
+"player.automix.crossfading" = "Кроссфейд";
+"player.automix.crossfading.accessibility" = "Кроссфейд со следующим треком";
+"player.automix.mixing" = "Сведение";
+"player.automix.mixing.accessibility" = "Сведение со следующим треком";
 
 "player.grabber.close" = "Закрыть плеер";
 "player.video.add" = "Добавить видео";
@@ -516,6 +513,8 @@
 "settings.album.title" = "Альбомы";
 "settings.album.track_numbers" = "Номера треков";
 "album.search" = "Название трека или исполнитель";
+"album.search.like" = "Добавить в любимые треки";
+"album.search.menu_failed" = "Не удалось открыть меню трека. Нажмите ⋯ рядом с треком в альбоме.";
 "settings.album.search" = "Потяните вниз для поиска треков";
 "settings.album.search_hint" = "Потяните вниз в начале альбома или мини-альбома, чтобы найти трек по названию или имени исполнителя, в том числе приглашённого.";
 "settings.album.tracks.header" = "Треки";
@@ -599,6 +598,15 @@
 "settings.appearance.theme.header" = "Тема";
 "settings.appearance.title" = "Внешний вид";
 
+"settings.appbackground.artwork" = "Обложка текущего трека";
+"settings.appbackground.failed" = "Не удалось обновить фоновое фото";
+"settings.appbackground.keywords" = "обои фон фото обложка сплошной цвет";
+"settings.appbackground.note" = "Изменения сразу применяются на страницах просмотра. Цвета и фото корректируются для удобства чтения. У полноэкранного плеера свои настройки фона.";
+"settings.appbackground.photo" = "Своё фото";
+"settings.appbackground.remove" = "Удалить фото";
+"settings.appbackground.replace" = "Заменить фото";
+"settings.appbackground.solid" = "Сплошной цвет";
+
 "settings.appicon.choice.default" = "По умолчанию";
 "settings.appicon.error.alert.title" = "Не удалось сменить иконку";
 "settings.appicon.title" = "Иконка приложения";
@@ -612,6 +620,7 @@
 "settings.artist.artist_facts.title" = "Факты об исполнителе";
 "settings.artist.cut_out_play.footer" = "Треугольник вырезан внутри кнопки.";
 "settings.artist.cut_out_play.title" = "Вырезанная кнопка Play";
+"settings.artist.follow_heart.title" = "Сердце вместо кнопки «Подписаться»";
 "settings.artist.header.header" = "Шапка";
 "settings.artist.hidden_releases.empty" = "Нет скрытых релизов";
 "settings.artist.hidden_releases.footer" = "Удерживайте релиз на странице исполнителя или в списке «Показать все», чтобы скрыть его. Смахните здесь, чтобы вернуть.";
@@ -677,9 +686,12 @@
 "settings.artist.motion.title" = "Анимированное фото исполнителя";
 "settings.artist.native.hide.music_videos.title" = "Музыкальные видео";
 "settings.artist.native.hide_on_page.header" = "Скрыть на странице";
-"settings.artist.photo.header" = "Фото";
 "settings.artist.photo_fade.title" = "Растворение в размытии";
 "settings.artist.play.header" = "Воспроизведение";
+"settings.artist.popular.default" = "Как в Spotify";
+"settings.artist.popular.hide" = "Скрыть число прослушиваний";
+"settings.artist.popular.hint" = "Задайте максимальное число треков или оставьте кнопку «Показать ещё» в Spotify.";
+"settings.artist.popular.limit" = "Число популярных треков";
 "settings.artist.preview.a11y" = "Предпросмотр страницы исполнителя";
 "settings.artist.preview.logos" = "Логотипы исполнителей";
 "settings.artist.profile.busy" = "Подготовка оформления профиля…";
@@ -939,7 +951,7 @@
 "settings.automix.blendlength.title" = "Длительность перехода";
 "settings.automix.footer.note" = "Для AutoMix требуется Premium или «Подмена Premium» в разделе «Premium, реклама и конфиденциальность».";
 "settings.automix.footer.style" = "Сведение в бит работает только в некоторых плейлистах, созданных Spotify. Для своих плейлистов также включите «Микс» в очереди Spotify или в меню ⋯ плейлиста.";
-"settings.automix.player.footer" = "В обновлённом плеере. Шкала прогресса и обложка показывают только кроссфейд, так как Spotify не передаёт тайминги для сведения в бит.";
+"settings.automix.player.footer" = "В обоих плеерах при смене треков шкала подсвечивается и показывает тип перехода. В обновлённом плеере переходы также отмечены в очереди, а кроссфейд заранее виден на шкале и обложке.";
 "settings.automix.preview.accessibility" = "AutoMix, %@, %@";
 "settings.automix.preview.beatmatched.subtitle" = "Переход %ld с в ритм";
 "settings.automix.preview.beatmatched.title" = "Сведение в бит";
@@ -1522,7 +1534,7 @@
 "settings.library.playing_color.title" = "Цвет играющей песни";
 "settings.library.liked.title" = "Обложка «Любимых треков»";
 "settings.library.liked.pin" = "Закрепить поиск и сортировку";
-"settings.library.liked.pin_hint" = "При прокрутке списка любимых треков исполнителя панель остаётся вверху.";
+"settings.library.liked.pin_hint" = "При прокрутке альбомов, мини-альбомов и любимых треков исполнителя строка поиска остаётся вверху.";
 "settings.library.liked.pull" = "Потяните вниз для поиска в плейлистах и «Любимых треках»";
 "settings.library.liked.pull_hint" = "Потяните список вниз в самом начале, чтобы искать по названию, исполнителю или альбому.";
 "settings.library.liked.default" = "По умолчанию";
@@ -1924,6 +1936,14 @@
 "settings.lyricslook.adjust.hint.a11y" = "Открывает ползунки";
 "settings.lyricslook.adjust.value.custom" = "Своё";
 "settings.lyricslook.blur.title" = "Размытие";
+"settings.lyrics.colors.title" = "Цвета текста песни";
+"settings.lyrics.colors.white" = "Всё белым";
+"settings.lyrics.colors.custom" = "Свои цвета";
+"settings.lyrics.colors.solo" = "Сольный вокал";
+"settings.lyrics.colors.lead" = "Дуэт · первый голос";
+"settings.lyrics.colors.second" = "Дуэт · второй голос";
+"settings.lyrics.colors.backing" = "Бэк-вокал";
+"settings.lyrics.colors.reset" = "Сбросить свои цвета";
 "settings.lyrics.rhymes.title" = "Выделять рифмы на английском";
 "settings.lyrics.study.actions" = "Действия со строкой";
 "settings.lyrics.study.loading" = "Поиск слов…";
@@ -2320,6 +2340,7 @@
 "settings.nowplayingbar.hold_drag_resize.title" = "Удерживайте и тяните для изменения размера";
 "settings.nowplayingbar.inline_artist.subtitle" = "Вторая строка на панели между вкладками, если помещается";
 "settings.nowplayingbar.inline_artist.title" = "Исполнитель под названием при сворачивании";
+"settings.nowplayingbar.listening_banner.title" = "Баннер «Вы слушаете на»";
 "settings.nowplayingbar.minimize.subtitle" = "Между двумя вкладками при прокрутке страницы вниз";
 "settings.nowplayingbar.minimize.title" = "Сворачивать при прокрутке";
 "settings.nowplayingbar.miniplayer_transition_animations.title" = "Анимации перехода мини-плеера";
@@ -2725,9 +2746,12 @@
 "settings.pixie.backup.off_confirm.message" = "Вы не сможете воспроизводить контент офлайн на этом устройстве. Все загрузки будут удалены.";
 "settings.pixie.backup.off_confirm.title" = "Выключить офлайн-доступ?";
 "settings.pixie.backup.open" = "Открыть в Spotify";
+"settings.pixie.backup.access" = "Офлайн-доступ";
+"settings.pixie.backup.hide" = "Скрыть офлайн-копию";
+"settings.pixie.backup.visibility_error" = "Spotify не удалось обновить медиатеку. Попробуйте ещё раз.";
 "settings.pixie.backup.title" = "Офлайн-копия";
 "settings.pixie.backup.unchanged" = "Spotify не изменил офлайн-доступ. %@";
-"settings.pixie.footer.backup" = "Новые треки появляются в офлайн-копии после перезапуска Spotify. Переключатель — это собственный офлайн-доступ Spotify.";
+"settings.pixie.footer.backup" = "Скрытая офлайн-копия исчезнет из медиатеки на всех устройствах. Если снова показать её, она вернётся в медиатеку. Офлайн-доступ и скачанные треки не изменятся.";
 "settings.pixie.footer.lyrics" = "Загрузка текстов для скачанных песен и управление сохранёнными текстами.";
 "settings.pixie.header.download_backup" = "Загрузка и офлайн-копия";
 "settings.pixie.header.lyrics" = "Тексты";
@@ -3239,6 +3263,14 @@
 "settings.player.connect_sheet_switcher.title" = "Панель подключения из переключателя видео";
 "settings.player.controls.footer" = "«Громкость» добавляет ползунок под элементами управления для этого iPhone или динамика при воспроизведении на другом устройстве. «В цвете обложки» окрашивает кнопки лайка, перемешивания и повтора в цвет играющей песни. Значки приложения «Музыка» и цвет кнопки устройств применяются сразу. Некоторые другие элементы требуют перезапуска Spotify.";
 "settings.player.controls.header" = "Управление";
+"settings.player.elements.header" = "Элементы плеера";
+"settings.player.elements.hidden" = "Скрыть";
+"settings.player.elements.options" = "Кнопка параметров текста";
+"settings.player.elements.options.keywords" = "Перевод меню";
+"settings.player.elements.queue" = "Строка поиска в очереди";
+"settings.player.elements.solid" = "Без стекла";
+"settings.player.elements.timestamp" = "Время при прокрутке текста";
+"settings.player.elements.timestamp.keywords" = "Метка времени прокрутка";
 "settings.player.cover_cd.subtitle" = "Вращающийся диск рядом с обложкой альбома";
 "settings.player.cover_cd.title" = "С CD-диском";
 "settings.player.disable_canvas.title" = "Отключить Canvas";
@@ -3863,6 +3895,9 @@
 "settings.stats.time.hours_minutes" = "%lld ч %lld мин";
 "settings.stats.time.less_than_minute" = "<1 мин";
 "settings.stats.time.minutes" = "%lld мин";
+
+"settings.streams.artist_liked" = "Любимые треки по исполнителям";
+"settings.streams.show" = "Показывать число прослушиваний в Spotify";
 
 "settings.tabbar.action.add_tab" = "Добавить вкладку…";
 "settings.tabbar.add_tab.title" = "Добавить вкладку";

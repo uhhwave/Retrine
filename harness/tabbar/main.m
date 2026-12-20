@@ -954,7 +954,6 @@ static void expectEdges(SGHarnessChrome *chrome, NSString *moment) {
     UIWindow *window = chrome.view.window;
     NSArray<NSString *> *args = SGHarnessTabArguments();
     BOOL spotify = [args containsObject:@"regular"] || [args containsObject:@"rtl"];
-    BOOL split = [args containsObject:@"split"] || [args containsObject:@"split2"];
     CGFloat width = window.bounds.size.width;
     NSArray<NSValue *> *platters = shownPlatters(chrome);
     CGRect card = SGRNowPlayingCardFrameIn(window, NULL);
@@ -968,7 +967,7 @@ static void expectEdges(SGHarnessChrome *chrome, NSString *moment) {
         right = width - 8;
     } else if (inRow) {
         left = CGRectGetMaxX(lead) + 8;
-        right = split ? CGRectGetMinX(trail) - 8 : width - 21;
+        right = CGRectGetMinX(trail) - 8;
     } else {
         left = 21;
         right = width - 21;

@@ -23,10 +23,15 @@ sed '/^%hook/,$d' "$SRC/Shared/LikedSongs/LikedSelection.x" > "$OUT/LikedSelecti
 "${CC[@]}" -c "$SRC/Core/SGViewTree.m" -o "$OUT/SGViewTree.o"
 "${CC[@]}" -c "$SRC/Shared/AdBlock/Protobuf.m" -o "$OUT/Protobuf.o"
 "${CC[@]}" -c "$SRC/Shared/LikedSongs/LikedSearch.m" -o "$OUT/LikedSearch.o"
+"${CC[@]}" -c "$SRC/Shared/SongStats/Popular.m" -o "$OUT/Popular.o"
+"${CC[@]}" -c "$SRC/Shared/SongStats/StreamLabel.m" -o "$OUT/StreamLabel.o"
 "${CC[@]}" -c "$SRC/Redesigned/Theme/SGRThemeStore.m" -o "$OUT/SGRThemeStore.o"
 "${CC[@]}" -I"$OUT" -c "$HERE/check.m" -o "$OUT/check.o"
 xcrun swiftc -target "$TARGET" -sdk "$SDK" -Fsystem "$SDK/System/iOSSupport/System/Library/Frameworks" \
-    -warnings-as-errors -parse-as-library "$SRC/Shared/AlbumQueue/AlbumPage.swift" \
+    -warnings-as-errors -parse-as-library -emit-object -module-name Search_FeatureImpl "$HERE/SearchFixture.swift" -o "$OUT/SearchFixture.o"
+xcrun swiftc -target "$TARGET" -sdk "$SDK" -Fsystem "$SDK/System/iOSSupport/System/Library/Frameworks" \
+    -warnings-as-errors -parse-as-library -module-name CreatorPages_CreatorPageImpl "$SRC/Shared/AlbumQueue/AlbumPage.swift" \
+    "$SRC/Shared/SongStats/SongRow.swift" "$HERE/SongFixture.swift" "$OUT/SearchFixture.o" "$OUT/Popular.o" "$OUT/StreamLabel.o" \
     "$SRC/Shared/LikedSongs/LikedTracks.swift" "$HERE/Fixture.swift" \
     "$OUT/ArtistList.o" "$OUT/ArtistControls.o" "$OUT/LikedMarks.o" "$OUT/SGPageStyle.o" "$OUT/SGRAccentContext.o" \
     "$OUT/LikedSearch.o" "$OUT/Protobuf.o" "$OUT/SGViewTree.o" "$OUT/SGRThemeStore.o" \

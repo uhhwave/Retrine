@@ -324,4 +324,4 @@ aborted in CoreAudio ("Start: RPC timeout. Apparently deadlocked") with the Mac'
 `button/sing-stubs.m` answers Sing's calls; the lyrics harness links it too.
 
     button/build.sh && xcrun simctl install <udid> button/build/SingButtonHarness.app
-    xcrun simctl launch <udid> com.vojta.singbuttonharness -state 7 -panel 1 -level 0.4
+    xcrun simctl launch <udid> com.vojta.singbuttonharness -state 7 -expand 1 -level 0.4

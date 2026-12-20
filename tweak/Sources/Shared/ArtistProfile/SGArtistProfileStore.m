@@ -2,6 +2,7 @@
 #import "Core/SGDataRoot.h"
 #import "Core/SGLog.h"
 #import "Shared/AnimatedArtwork/SGCoverMedia.h"
+#import "Shared/SGPrivateMediaFile.h"
 #import "Shared/SpotifyMetadata/SGSpotifyAlbumIdentity.h"
 #import <dirent.h>
 #import <sys/stat.h>
@@ -14,7 +15,7 @@ static NSString *const manifest = @"choices.plist";
 static BOOL anchored(int fd, NSURL *url) {
     struct stat a, b;
     return !fstat(fd, &a) && !lstat(url.fileSystemRepresentation, &b) && S_ISDIR(b.st_mode) &&
-        a.st_dev == b.st_dev && a.st_ino == b.st_ino;
+        SGMediaSameFile(a, b);
 }
 
 static int directory(int parent, NSURL *url) {
@@ -29,35 +30,14 @@ static int directory(int parent, NSURL *url) {
     return -1;
 }
 
-static BOOL regular(int fd, NSString *name, struct stat *st) {
-    return !fstatat(fd, name.fileSystemRepresentation, st, AT_SYMLINK_NOFOLLOW) &&
-        S_ISREG(st->st_mode) && st->st_nlink == 1 && (st->st_mode & ALLPERMS) == 0600;
-}
-
-static NSData *readFile(int fd, NSString *name) {
-    int file = openat(fd, name.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
-    if (file < 0) return nil;
-    NSFileHandle *handle = [[NSFileHandle alloc] initWithFileDescriptor:file closeOnDealloc:YES];
-    struct stat a, b;
-    if (fstat(file, &a) || !regular(fd, name, &b) || a.st_dev != b.st_dev || a.st_ino != b.st_ino) return nil;
-    NSData *data = [handle readDataToEndOfFileAndReturnError:nil];
-    return data.length == a.st_size ? data : nil;
-}
-
 static BOOL publish(int fd, NSString *name, NSData *data) {
     NSString *partial = [name stringByAppendingPathExtension:@"partial"];
     const char *temp = partial.fileSystemRepresentation;
     int file = openat(fd, temp, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
     if (file < 0) return NO;
-    size_t offset = 0;
-    while (offset < data.length) {
-        ssize_t n = write(file, (const char *)data.bytes + offset, data.length - offset);
-        if (n <= 0) break;
-        offset += n;
-    }
     struct stat a, b;
-    BOOL ok = offset == data.length && data.length && !fstat(file, &a) && a.st_size == offset &&
-        regular(fd, partial, &b) && a.st_dev == b.st_dev && a.st_ino == b.st_ino && !fsync(file);
+    BOOL ok = SGMediaWriteFile(file, data) && !fstat(file, &a) && a.st_size == data.length &&
+        SGMediaPrivateFile(fd, partial, &b) && SGMediaSameFile(a, b) && !fsync(file);
     if (close(file)) ok = NO;
     if (ok && !renameat(fd, temp, fd, name.fileSystemRepresentation)) return YES;
     unlinkat(fd, temp, 0);
@@ -124,7 +104,7 @@ static NSMapTable<NSURL *, SGArtistProfile *> *leases;
         NSString *name = [NSString stringWithUTF8String:item->d_name];
         if (!mediaName(name) && ![name isEqual:@"choices.plist.partial"]) continue;
         struct stat st;
-        if (!regular(fd, name, &st)) { ok = NO; continue; }
+        if (!SGMediaPrivateFile(fd, name, &st)) { ok = NO; continue; }
         if (bytes) { *bytes += st.st_size; continue; }
         if ([live containsObject:name]) continue;
         SGArtistProfile *held = [leases objectForKey:[url URLByAppendingPathComponent:name]];
@@ -160,7 +140,7 @@ static NSMapTable<NSURL *, SGArtistProfile *> *leases;
         if (errno != ENOENT) return nil;
         choices = @{};
     } else {
-        _manifestData = readFile(fd, manifest);
+        _manifestData = SGMediaReadFile(fd, manifest);
         if (!_manifestData) return nil;
         NSDictionary *plist = [NSPropertyListSerialization propertyListWithData:_manifestData options:0 format:NULL error:nil];
         if (![plist isKindOfClass:NSDictionary.class] || ![plist[@"version"] isEqual:@1] ||
@@ -186,7 +166,7 @@ static NSMapTable<NSURL *, SGArtistProfile *> *leases;
 
 - (BOOL)valid {
     if (!anchored(fd, url) || account != SGAccountScope.current) return NO;
-    if (_manifestData) return [_manifestData isEqual:readFile(fd, manifest)];
+    if (_manifestData) return [_manifestData isEqual:SGMediaReadFile(fd, manifest)];
     struct stat st;
     return fstatat(fd, manifest.fileSystemRepresentation, &st, AT_SYMLINK_NOFOLLOW) && errno == ENOENT;
 }
@@ -222,7 +202,7 @@ static NSMapTable<NSURL *, SGArtistProfile *> *leases;
         SGProfileLibrary *library = [SGProfileLibrary library:scope];
         NSString *still = library ? library->choices[uri][@"still"] : nil;
         if (!still || ![library valid]) return nil;
-        data = readFile(library->fd, still);
+        data = SGMediaReadFile(library->fd, still);
     }
     if (!data || scope != SGAccountScope.current) return nil;
     UIImage *image = [[UIImage imageWithData:data] imageByPreparingThumbnailOfSize:
@@ -244,8 +224,8 @@ static NSMapTable<NSURL *, SGArtistProfile *> *leases;
         if (!profile) {
             if (![library valid]) return nil;
             struct stat st;
-            if (video && !regular(library->fd, row[@"video"], &st)) return nil;
-            NSData *data = readFile(library->fd, row[@"still"]);
+            if (video && !SGMediaPrivateFile(library->fd, row[@"video"], &st)) return nil;
+            NSData *data = SGMediaReadFile(library->fd, row[@"still"]);
             UIImage *poster = data ? [UIImage imageWithData:data] : nil;
             if (!poster) return nil;
             profile = [self new];
@@ -273,6 +253,11 @@ static NSMapTable<NSURL *, SGArtistProfile *> *leases;
         edit->_revision = NSUUID.UUID.UUIDString;
         library->edits[uri] = edit->_revision;
         return edit;
+    }
+}
+- (void)dealloc {
+    @synchronized (SGProfileLibrary.class) {
+        if (_library && [_library->edits[_uri] isEqual:_revision]) [_library->edits removeObjectForKey:_uri];
     }
 }
 - (BOOL)replace:(NSData *)still movie:(NSData *)movie {

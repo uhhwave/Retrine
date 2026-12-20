@@ -10,6 +10,16 @@
 // runs on one serial background queue; UIImage and CoreImage are read there, UIKit views are not.
 #import <UIKit/UIKit.h>
 
+static const CGFloat SGRCoverMinimumSaturation = 0.15;
+
+// Component-based UIColor factories interpret brand greens as global accent tokens.
+static inline UIColor *SGRNonTokenRGB(CGFloat r, CGFloat g, CGFloat b) {
+    CGColorRef ink = CGColorCreateSRGB(r, g, b, 1);
+    UIColor *color = [UIColor colorWithCGColor:ink];
+    CGColorRelease(ink);
+    return color;
+}
+
 typedef struct {
     // The area a backdrop bitmap covers, in points; CGSizeZero when none is wanted. The bitmap is the
     // artwork filling that area, blurred, dimmed from 0.25 black at the top to 0.55

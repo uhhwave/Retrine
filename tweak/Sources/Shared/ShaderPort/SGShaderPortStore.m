@@ -4,7 +4,6 @@
 #import "SGShaderPort.h"
 #import "SGPortContract.h"
 #import "Core/SGCore.h"
-#import "Core/SGFileHash.h"
 #import "Headers/SPTPlayer.h"
 
 @implementation SGPortShaderParam
@@ -45,15 +44,13 @@
 @end
 
 static NSArray<SGPortShader *> *sg_library;
+static NSUInteger sg_generation;
+static NSMutableArray<dispatch_block_t> *sg_waiters;
 NSNotificationName const SGShaderPortDidChangeNotification = @"SGShaderPortDidChange";
 NSNotificationName const SGShaderPortPaletteReadyNotification = @"SGShaderPortPaletteReady";
 
 BOOL SGShaderPortOn(void) {
     return SGFlag(SGKeyShaderPort, NO);
-}
-
-BOOL SGPortUsesWebLayout(SGPortShader *pick) {
-    return pick.webLayoutPreference.length && [NSUserDefaults.standardUserDefaults boolForKey:pick.webLayoutPreference];
 }
 
 SGPortShader *SGShaderPortLockPick(void) {
@@ -216,7 +213,6 @@ SGPortShader *SGShaderPortRead(NSURL *url, SGShaderPortSpot folderSpot) {
             shader.identifier = [@"style:" stringByAppendingString:style[@"id"]];
             shader.name = [style[@"name"] description] ?: stem;
             shader.lockStyle = style;
-            shader.webLayoutPreference = [SGKeyShaderPortLockScreen @".web." stringByAppendingString:SGDataSHA256(metaData)];
             return shader;
         }
         if (![body[@"msl"] isKindOfClass:NSString.class]) {
@@ -237,7 +233,7 @@ SGPortShader *SGShaderPortRead(NSURL *url, SGShaderPortSpot folderSpot) {
     shader.scale = fminf(1, fmaxf(.2, sidecarFloat(meta, @"scale", 1)));
     shader.fps = fminf(120, fmaxf(1, sidecarFloat(meta, @"fps", 60)));
     shader.backgroundScale = fminf(1, fmaxf(.125, sidecarFloat(meta, @"backgroundScale", 1)));
-    // Only line shaders need normalized entry points during the synchronous library scan.
+    // Only line shaders need normalized entry points during the library scan.
     if (package && [source containsString:@"LineVertex"]) source = shader.source;
     shader.linePass = [source containsString:@"cloverLineVertex"] && [source containsString:@"cloverLineFragment"];
     NSDictionary *passes = [body[@"passes"] isKindOfClass:NSDictionary.class] ? body[@"passes"] : nil;
@@ -337,11 +333,12 @@ static SGPortShader *prism(SGShaderPortSpot spot) {
 
 SGPortShader *SGShaderPortTabAmbience(void) {
     static SGPortShader *ambient;
-    if (!ambient) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
         ambient = prism(SGShaderPortSpotTabBar);
         ambient.fps = 24;
         ambient.scale = .5;
-    }
+    });
     return ambient;
 }
 
@@ -371,7 +368,22 @@ static void collect(NSURL *folder, BOOL root, NSMutableDictionary *byID) {
     }
 }
 
-static void scan(void) {
+static NSArray<SGPortShader *> *builtins(void) {
+    static NSArray *shaders;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        SGPortShader *card = [SGPortShader new];
+        card.name = SGL(@"clover.library.lyrics", @"Synced lyrics (built-in)");
+        card.identifier = @"builtin:lyrics";
+        card.spot = SGShaderPortSpotLockScreen;
+        card.lockStyle = @{};
+        shaders = @[prism(SGShaderPortSpotPlayer), SGShaderPortTabAmbience(),
+                    prism(SGShaderPortSpotLyrics), prism(SGShaderPortSpotLockScreen), card];
+    });
+    return shaders;
+}
+
+static NSArray<SGPortShader *> *scan(void) {
     NSMutableDictionary *byID = [NSMutableDictionary dictionary];
     NSString *dir = SGShaderPortImportDir();
     for (NSURL *folder in shaderRoots()) collect(folder, YES, byID);
@@ -380,23 +392,71 @@ static void scan(void) {
         return [a.name localizedStandardCompare:b.name];
     }];
     SGLog(@"shader port: %lu imported in %@", (unsigned long)library.count, dir);
-    SGPortShader *card = [SGPortShader new];
-    card.name = SGL(@"clover.library.lyrics", @"Synced lyrics (built-in)");
-    card.identifier = @"builtin:lyrics";
-    card.spot = SGShaderPortSpotLockScreen;
-    card.lockStyle = @{};
-    sg_library = [@[prism(SGShaderPortSpotPlayer), SGShaderPortTabAmbience(),
-                    prism(SGShaderPortSpotLyrics), prism(SGShaderPortSpotLockScreen), card] arrayByAddingObjectsFromArray:library];
+    return [builtins() arrayByAddingObjectsFromArray:library];
+}
+
+// Under the store lock. A rescan supersedes pending work, including its delivery, but not its clients.
+static void startScan(void) {
+    static dispatch_queue_t queue;
+    if (!queue) queue = dispatch_queue_create("app.retrine.shader-library", DISPATCH_QUEUE_SERIAL);
+    NSUInteger generation = ++sg_generation;
+    sg_library = nil;
+    if (!sg_waiters) sg_waiters = [NSMutableArray array];
+    dispatch_async(queue, ^{ @autoreleasepool {
+        @synchronized (SGPortShader.class) {
+            if (generation != sg_generation) return;
+        }
+        NSArray *library = scan();
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSArray<dispatch_block_t> *waiters;
+            @synchronized (SGPortShader.class) {
+                if (generation != sg_generation) return;
+                sg_library = library;
+                waiters = sg_waiters;
+                sg_waiters = nil;
+            }
+            SGShaderPortChanged();
+            for (dispatch_block_t ready in waiters) ready();
+        });
+    }});
 }
 
 void SGShaderPortReloadLibrary(void) {
-    scan();
-    SGShaderPortChanged();
+    @synchronized (SGPortShader.class) {
+        startScan();
+    }
+}
+
+static NSArray<SGPortShader *> *loadedLibrary(void) {
+    @synchronized (SGPortShader.class) {
+        if (!sg_library && !sg_waiters) startScan();
+        return sg_library;
+    }
 }
 
 NSArray<SGPortShader *> *SGShaderPortLibrary(void) {
-    if (!sg_library) scan();
-    return sg_library ?: @[];
+    return loadedLibrary() ?: builtins();
+}
+
+BOOL SGShaderPortLibraryLoading(void) {
+    @synchronized (SGPortShader.class) {
+        return sg_waiters != nil;
+    }
+}
+
+void SGShaderPortWhenReady(dispatch_block_t ready) {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ SGShaderPortWhenReady(ready); });
+        return;
+    }
+    @synchronized (SGPortShader.class) {
+        if (!sg_library) {
+            if (!sg_waiters) startScan();
+            [sg_waiters addObject:ready];
+            return;
+        }
+    }
+    ready();
 }
 
 NSArray<SGPortShader *> *SGShaderPortShadersForSpot(SGShaderPortSpot spot) {
@@ -419,19 +479,29 @@ NSString *SGShaderPortPickIdentifier(SGShaderPortSpot spot) {
     return picked.length ? picked : @"off";
 }
 
-SGPortShader *SGShaderPortPick(SGShaderPortSpot spot) {
-    NSString *picked = SGShaderPortPickIdentifier(spot);
+static SGPortShader *lookup(SGShaderPortSpot spot, NSString *picked, BOOL *pending) {
     if ([picked isEqualToString:@"off"]) return nil;
-    for (SGPortShader *shader in SGShaderPortLibrary())
-        if (shader.spot == spot && !shader.problem && [shader.identifier isEqualToString:picked]) return shader;
+    for (SGPortShader *shader in builtins())
+        if (shader.spot == spot && [shader.identifier isEqual:picked]) return shader;
+    NSArray *library = loadedLibrary();
+    if (pending) *pending = !library;
+    for (SGPortShader *shader in library)
+        if (shader.spot == spot && [shader.identifier isEqual:picked]) return shader;
     return nil;
+}
+
+SGPortShader *SGShaderPortPick(SGShaderPortSpot spot) {
+    SGPortShader *shader = lookup(spot, SGShaderPortPickIdentifier(spot), NULL);
+    return shader.problem ? nil : shader;
 }
 
 NSString *SGShaderPortPickName(SGShaderPortSpot spot) {
     NSString *picked = SGShaderPortPickIdentifier(spot);
     if ([picked isEqualToString:@"off"]) return SGL(@"common.off", @"Off");
-    for (SGPortShader *shader in SGShaderPortLibrary())
-        if (shader.spot == spot && [shader.identifier isEqualToString:picked]) return shader.name;
+    BOOL pending = NO;
+    SGPortShader *shader = lookup(spot, picked, &pending);
+    if (shader) return shader.name;
+    if (pending) return @"…";
     return [NSString stringWithFormat:SGL(@"clover.library.missing", @"%@ (missing)"), picked];
 }
 

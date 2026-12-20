@@ -63,6 +63,12 @@ UIView *SGRGlassCapsuleInside(UIView *control, const void *key, CGSize size, BOO
 // Charcoal glass beside the artist's white Play.
 UIView *SGRGlassMutedInside(UIView *control, const void *key, CGSize size);
 
+// The listener's glass as a bare pane for a caller that sizes, shapes and places it itself: a button drawn as a card in
+// corners of its own over its own fill (Home's shortcut tiles). System glass on iOS 26, the Legacy pane before it when
+// chosen; nil where the Kit's shapes are a plain blur or solid, which would only gray what is under it. Dark and takes
+// no touches (SGRGlassBacks names the control it answers). Reduce Transparency is the caller's, as it is a pane's.
+UIView *SGRGlassPane(void);
+
 // The control a shape backs when the shape is not that control's own subview but sits behind it in a holder of its own
 // (Home's pill: the glass in a holder, the Filter button beside it): touch response follows that control's touches
 // rather than the holder's. Held weakly by system and Legacy glass; blur and solid shapes ignore it. Callers pass

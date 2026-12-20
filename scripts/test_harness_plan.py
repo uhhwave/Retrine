@@ -209,13 +209,14 @@ class BuildInputSelection(unittest.TestCase):
         ])
 
     def test_tier_manifest_matches_selected_matrix(self):
-        for tier, count in (("full", 131), ("weekly", 139)):
+        registered = 144
+        for tier, count in (("full", 136), ("weekly", registered)):
             with self.subTest(tier=tier), TemporaryDirectory() as tmp, \
                     patch.object(planner, "build_index", return_value=self.index), redirect_stdout(io.StringIO()) as out:
                 path = Path(tmp) / "output"
                 self.assertEqual(planner.main(["plan", "--all", "--tier", tier, "--github-output", str(path)]), 0)
                 lines = path.read_text().splitlines()
-                manifest = {"tier": tier, "scope": "all", "selected": count, "eligible": count, "registered": 139}
+                manifest = {"tier": tier, "scope": "all", "selected": count, "eligible": count, "registered": registered}
                 self.assertEqual(json.loads(next(s[10:] for s in out.getvalue().splitlines() if s.startswith("manifest: "))), manifest)
                 self.assertEqual(json.loads(next(s[9:] for s in lines if s.startswith("manifest="))), manifest)
                 shards = json.loads(lines[lines.index("matrix<<HARNESS_MATRIX") + 1])["include"]
@@ -289,6 +290,8 @@ class BuildInputSelection(unittest.TestCase):
     def test_clover_host_checks_cover_rust_and_native_inputs(self):
         for path in ("vendor/clover-wgsl/src/lib.rs", "vendor/clover-wgsl/Cargo.lock",
                      "tweak/CloverShaders/Fonts/bungee/OFL.txt",
+                     "harness/shader-port/card-cues.c", "harness/shader-port/fixtures/cards/solid.json",
+                     "tweak/Sources/Shared/ShaderPort/SGPortCardDrawing.m",
                      "tweak/Sources/Shared/ShaderPort/SGPortRenderer.m", "tweak/Sources/Shared/ShaderPort/Draft.m"):
             with self.subTest(path=path):
                 self.assertIn("Clover shaders", planner.selected_for(path, self.index))

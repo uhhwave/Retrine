@@ -20,10 +20,11 @@ The block is located by shape, not by address or field offset (S = the object, T
        mov  wT, #1
        strb wT, [xS, #VALUE + 2]        set
     C: mov  wT, #2
-       str  wT, [xS, #VALUE + 3]        reason
+       str  wT, [xS, #VALUE + 3]        reason (9.2.10: str wT, [xR] after an earlier add xR, xS, #VALUE + 3)
 
 A becomes `b B`; in B the ldrb becomes `mov wT, #1` and the orr a nop, so both paths store value 1, automatic 0.
-Exactly one block must match, otherwise nothing changes and the report says why. Verified on Spotify 9.2.2 and 9.2.6.
+Exactly one block must match, otherwise nothing changes and the report says why. Verified on Spotify 9.2.2, 9.2.6
+and 9.2.10.
 """
 import argparse
 import json
@@ -35,6 +36,8 @@ from pathlib import Path
 from macho_text import _text_section, _uuid
 
 NOP = 0xD503201F
+# How far back the 9.2.10 shape's `add xR, xS, #VALUE+3` may sit (it is set up ~470 words earlier).
+REASON_LOOKBACK = 2048
 
 
 def _ldrb(word):
@@ -70,27 +73,35 @@ def _b(source, destination):
     return 0x14000000 | ((delta >> 2) & 0x3FFFFFF)
 
 
-def _match(words, index, base):
-    """Patch words for the block whose B path has its orr at index, or None. Each: (word index, new word)."""
-    orr = words[index]
-    if index < 4:
+def _shape(words, index, base):
+    """(patch words, how many of them are already in place) for the block whose B path has its orr at index, or None.
+    Each site may hold its original or its patched word, so a partial overlay still matches. Each: (word index, new word)."""
+    if index < 4 or index + 6 > len(words):
         return None
-    if orr == NOP:
-        store_a = _strb(words[index - 3])
-        if not store_a or words[index - 4] != _b(0, 12):
-            return None
-        _, obj, register = store_a
-        if _movz_w(words[index - 1]) != (1, register):
-            return None
-    else:
-        register = orr & 31
-        if (orr & 0xFFFFFC00) != 0x32180000 or (orr >> 5) & 31 != register:
-            return None
-        load = _ldrb(words[index - 1])
-        if not load or load[2] != register or words[index - 4] != words[index - 1]:
-            return None
-        _, obj, _ = load
+    store_a = _strb(words[index - 3])
+    if not store_a:
+        return None
+    value, obj, register = store_a
     if obj == register:
+        return None
+    changes = [(index - 4, _b(base + (index - 4) * 4, base + (index - 1) * 4)),
+               (index - 1, 0x52800020 | register),
+               (index, NOP)]
+    patched = 0
+    loads = []
+    for i, new in changes[:2]:
+        if words[i] == new:
+            patched += 1
+            continue
+        load = _ldrb(words[i])
+        if not load or load[1:] != (obj, register):
+            return None
+        loads.append(words[i])
+    if len(loads) == 2 and loads[0] != loads[1]:
+        return None
+    if words[index] == NOP:
+        patched += 1
+    elif words[index] != 0x32180000 | (register << 5) | register:  # orr wT, wT, #0x100
         return None
     position = index + 1
     pointer = None
@@ -102,21 +113,29 @@ def _match(words, index, base):
         return None
     if _movz_w(words[position + 1]) != (1, register):
         return None
-    has = _strb(words[position + 2])
-    if not has or has[1:] != (obj, register):
+    if _strb(words[position + 2]) != (value + 2, obj, register):
         return None
-    value = has[0] - 2
     joined = position + 3
-    if _movz_w(words[joined]) != (2, register) or _str_w(words[joined + 1]) != (value + 3, obj, register):
+    if _movz_w(words[joined]) != (2, register):
         return None
+    reason = _str_w(words[joined + 1])
+    if reason != (value + 3, obj, register):
+        # 9.2.10 stores the reason through a register the function set to the field's address.
+        if not reason or reason[0] or reason[1] in (obj, register, 31):
+            return None
+        address = 0x91000000 | ((value + 3) << 10) | (obj << 5) | reason[1]  # add xR, xS, #VALUE+3
+        if address not in words[max(0, index - REASON_LOOKBACK):index]:
+            return None
     # Path A, just before B: ldrb the default, strb it into the value, b C.
     if _branch(words[index - 2], base + (index - 2) * 4) != base + joined * 4:
         return None
-    if _strb(words[index - 3]) != (value, obj, register):
-        return None
-    return [(index - 4, _b(base + (index - 4) * 4, base + (index - 1) * 4)),
-            (index - 1, 0x52800020 | register),
-            (index, NOP)]
+    return changes, patched
+
+
+def _match(words, index, base):
+    """Patch words for an unpatched block whose B path has its orr at index, or None."""
+    shape = _shape(words, index, base)
+    return shape[0] if shape and not shape[1] else None
 
 
 def reject_existing(data):
@@ -124,12 +143,14 @@ def reject_existing(data):
     if not text:
         return
     base, length, fileoff = text
-    signature = re.escape(struct.pack("<I", _b(0, 12))) + b".{12}" + re.escape(struct.pack("<I", NOP))
-    for match in re.compile(signature, re.DOTALL).finditer(data, fileoff, fileoff + length):
+    words = array("I", data[fileoff:fileoff + length - length % 4])
+    # Path A's `b C` is never patched and jumps 6 or 7 words ahead (without or with the ldr xP).
+    for match in re.compile(rb"[\x06\x07]\x00\x00\x14").finditer(data, fileoff, fileoff + length):
         start = match.start()
-        if (start - fileoff) % 4 or start + 44 > fileoff + length:
+        if (start - fileoff) % 4:
             continue
-        if _match(struct.unpack_from("<11I", data, start), 4, base + start - fileoff):
+        shape = _shape(words, (start - fileoff) // 4 + 2, base)
+        if shape and shape[1]:
             raise ValueError("Existing Pixie Offline access patch or partial overlay")
 
 

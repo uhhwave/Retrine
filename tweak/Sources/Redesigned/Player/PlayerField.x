@@ -21,9 +21,11 @@
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Lyrics/LyricsLook.h"
 #import "Player.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/Player/PlayerEvents.h"
+#import "Shared/Player/SGPlayingArtwork.h"
 #import "Redesigned/Kit/SGRAnimatedCovers.h"
 
 // Past the plane's edges: above for the pull that dismisses the player, below for the bounce at the end
@@ -38,7 +40,7 @@ static NSString *sg_spotifyColorTrack;
 NSNotificationName const SGRPlayerVisibilityDidChangeNotification = @"SGRPlayerVisibilityDidChangeNotification";
 static BOOL sg_disappeared, sg_wasVisible;
 static BOOL sg_closing, sg_wasClosing;
-static BOOL sg_appeared, sg_resigned, sg_enteringForeground;
+static BOOL sg_appeared, sg_resigned;
 static BOOL sg_inkHidden;
 static NSHashTable *sg_backgroundedScenes;
 static __weak id sg_followedMorph;
@@ -268,11 +270,15 @@ void SGRPlayerHoldField(void) {
 // Follow the cover: the most colorful of the cover's five colors (its quarters and the whole), once per artwork. A
 // white wall behind a pink subject has the wall as the whole's color, too gray to give an accent.
 static UIImage *sg_deferredCover;
+static BOOL sg_coverDeferred;
 static NSString *sg_followedCoverID;
 static NSUInteger sg_coverGeneration;
 
 static BOOL fieldAppIsActive(void) {
-    return SGRArtworkAppCanPrepare(sg_resigned, sg_enteringForeground) && SGRArtworkSceneCanPrepare(sg_field.window);
+    UIWindow *window = sg_field.window;
+    UIWindowScene *scene = window.windowScene;
+    return !sg_resigned && SGRArtworkAppIsActive() && SGRArtworkSceneCanPrepare(window) &&
+        (!scene || scene.activationState == UISceneActivationStateForegroundActive);
 }
 
 static void readCoverAccent(UIImage *image) {
@@ -280,6 +286,7 @@ static void readCoverAccent(UIImage *image) {
     [SGRPalette paletteForImage:image request:(SGRPaletteRequest){.flow = YES} completion:^(SGRPalette *palette) {
         if (generation != sg_coverGeneration) return;
         if (!fieldAppIsActive()) {
+            sg_coverDeferred = YES;
             sg_deferredCover = image;
             return;
         }
@@ -292,30 +299,53 @@ static void readCoverAccent(UIImage *image) {
                 bestSaturation = saturation;
             }
         }
-        SGRPlayerSetCoverAccent(best);
+        if (SGRPlayerFollowsCover()) SGRPlayerSetCoverAccent(best);
+        if (image == SGCurrentArtwork() && image == SGRCurrentTrackArtwork(NULL)) SGRSetLyricsCoverColor(best);
     }];
 }
 
 static void followCover(UIImage *image, NSString *identity) {
-    if (!SGRPlayerFollowsCover()) return;
-    if (!sg_deferredCover && identity && [identity isEqualToString:sg_followedCoverID]) return;
+    if (!SGRPlayerFollowsCover() && SGRLyricsColorModeNow() != SGRLyricsColorCover) {
+        sg_followedCoverID = nil;
+        sg_coverGeneration++;
+        sg_coverDeferred = NO;
+        sg_deferredCover = nil;
+        SGRSetLyricsCoverColor(nil);
+        return;
+    }
+    if (!sg_coverDeferred && identity && [identity isEqualToString:sg_followedCoverID]) return;
     sg_followedCoverID = [identity copy];
     sg_coverGeneration++;
-    if (!image) {
-        sg_deferredCover = nil;
-        SGRPlayerSetCoverAccent(nil);
+    sg_coverDeferred = !fieldAppIsActive();
+    sg_deferredCover = sg_coverDeferred ? image : nil;
+    if (sg_coverDeferred) return;
+    SGRSetLyricsCoverColor(nil);
+    if (image) readCoverAccent(image);
+    else if (SGRPlayerFollowsCover()) SGRPlayerSetCoverAccent(nil);
+}
+
+static void refreshLyricsCover(void) {
+    NSString *identity = nil;
+    UIImage *image = SGRCurrentTrackArtwork(&identity);
+    if (!image || image != SGCurrentArtwork()) {
+        // Withdrawal keeps the displayed frame and its control accent, not the lyrics tint.
+        sg_followedCoverID = nil;
+        if (fieldAppIsActive()) SGRSetLyricsCoverColor(nil);
         return;
     }
-    if (!fieldAppIsActive()) {
-        sg_deferredCover = image;
-        return;
-    }
-    sg_deferredCover = nil;
-    readCoverAccent(image);
+    followCover(image, identity);
 }
 
 static void resumeCoverAccent(void) {
-    if (sg_deferredCover && fieldAppIsActive()) followCover(sg_deferredCover, sg_followedCoverID);
+    if (!fieldAppIsActive()) return;
+    if (sg_coverDeferred) followCover(sg_deferredCover, sg_followedCoverID);
+    if (SGRLyricsColorModeNow() == SGRLyricsColorCover) refreshLyricsCover();
+}
+
+static void observeCurrentCover(void) {
+    [NSNotificationCenter.defaultCenter addObserverForName:SGCurrentArtworkDidChange object:nil queue:nil usingBlock:^(NSNotification *note) {
+        if (SGRLyricsColorModeNow() == SGRLyricsColorCover || !SGCurrentArtwork()) refreshLyricsCover();
+    }];
 }
 
 static void displayCover(SGRArtworkField *field, UIImage *image, NSString *identity, BOOL waiting, UIColor *color, BOOL animated) {
@@ -492,6 +522,7 @@ static char kTrackMetadataKey;
             sg_spotifyColorTrack = nil;
         }
         if (sg_field && (!track || SGRPlayerPageOpen() || SGRPlayerTwoColumns())) showArtwork(sg_field, YES);
+        else if (SGRLyricsColorModeNow() == SGRLyricsColorCover) refreshLyricsCover();
     }
 }
 
@@ -526,7 +557,6 @@ static SGRPlayerCoverWatcher *sg_coverWatcher;
     for (NSNotificationName name in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification]) {
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
             sg_resigned = YES;
-            sg_enteringForeground = NO;
             SGRBackdropInkSetSource(nil, NO);
         }];
     }
@@ -537,15 +567,12 @@ static SGRPlayerCoverWatcher *sg_coverWatcher;
     }];
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillEnterForegroundNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         if (!sg_resigned) return;
-        sg_enteringForeground = YES;
         dispatch_async(dispatch_get_main_queue(), ^{
             visibilityChanged();
-            resumeCoverAccent();
         });
     }];
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         sg_resigned = NO;
-        sg_enteringForeground = NO;
         dispatch_async(dispatch_get_main_queue(), ^{
             visibilityChanged();
             resumeCoverAccent();
@@ -560,7 +587,10 @@ static SGRPlayerCoverWatcher *sg_coverWatcher;
                 if (!sg_backgroundedScenes) sg_backgroundedScenes = [NSHashTable weakObjectsHashTable];
                 if (backgrounded) [sg_backgroundedScenes addObject:scene];
                 else [sg_backgroundedScenes removeObject:scene];
-                if (fieldWindowScene(sg_field.window) != scene) return;
+                if (fieldWindowScene(sg_field.window) != scene) {
+                    if (!sg_field.window && !backgrounded) resumeCoverAccent();
+                    return;
+                }
                 if (backgrounded) SGRBackdropInkSetSource(nil, NO);
                 else {
                     visibilityChanged();
@@ -573,6 +603,16 @@ static SGRPlayerCoverWatcher *sg_coverWatcher;
     }
     sg_coverWatcher = [SGRPlayerCoverWatcher new];
     SGAddPlayerStateObserver(sg_coverWatcher);
+    observeCurrentCover();
+    __block BOOL lyricsFollow = SGRLyricsColorModeNow() == SGRLyricsColorCover;
+    if (lyricsFollow) refreshLyricsCover();
+    [NSNotificationCenter.defaultCenter addObserverForName:SGRLyricsStyleDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        BOOL follow = SGRLyricsColorModeNow() == SGRLyricsColorCover;
+        if (follow == lyricsFollow) return;
+        lyricsFollow = follow;
+        if (follow) refreshLyricsCover();
+        else if (!SGRPlayerFollowsCover()) followCover(nil, nil);
+    }];
     [NSNotificationCenter.defaultCenter addObserverForName:SGRPlayerVisibilityDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         SGRPlayerHoldField();
     }];

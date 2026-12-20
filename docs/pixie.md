@@ -3,11 +3,16 @@
 Retrine IPA builds include Pixie's native download manager by default and require a
 [checked-in or discovered target](#supported-targets). Use `PIXIE=0` to build without it.
 
+**Working terms:** `offline download`, `key request mode`, `license`, `offline access`,
+`offline backup`, `export` and `unseal` are names of client features and code paths. This
+guide describes binary layout and patch points as ordinary maintenance; they are not
+claims about rights or policy.
+
 ## Building
 
 ```sh
 make release                                # primary Spotify 9.2.6
-make release IPA=ipa/Spotify-9.1.90.ipa     # compatibility lane
+make release IPA=ipa/Spotify-9.2.10.ipa     # experimental compatibility lane
 make release IPA=ipa/Spotify-9.2.0.ipa      # compatibility lane
 ```
 
@@ -18,22 +23,11 @@ Retrine output. An explicit `IPA=` overrides the Pixie primary target.
 The direct pipeline includes Pixie unless given `--no-pixie` or `PIXIE=0`.
 `make quick` reuses the last full IPA; rebuild it with the desired setting to change variants.
 
-## Spotify 9.2.10 draft
-
-`NativeDownloads/targets/spotify-9.2.10.json` is a scanner-derived **draft** with admission
-disabled. The port scanner locates every site, including the key provider
-(`0x109dd320c`), its mode mapping (`0x109dd3344`) and the changed `cache_key_body`/`layout3`
-windows. Spotify 9.2.10 moved the quota counters behind individual pointers in the manager
-(`0x210`/`0x218`/`0x220`/`0x228`/`0x230`/`0x238`/`0x240`), so Pixie's contiguous-block read is
-replaced by an opt-in indirect read selected by the target's `quota_field_pointers`. This has
-not been built or device-tested; `render_callback` remains unset. Do not enable the profile
-until the layout and the live counter values are confirmed on a phone.
-
 ## Supported targets
 
-Packaging accepts the exact decrypted Spotify **9.2.0** (`920002054`), **9.2.2**
-(`920202587`), **9.2.4** (`920402656`), **9.2.6** (`920602785`) and **9.1.90**
-(`919002269`) profiles. Main and SpotifyShared UUIDs are
+Packaging accepts the exact decrypted Spotify **9.2.6** (`920602785`), **9.2.0**
+(`920002054`), **9.2.2** (`920202587`), **9.2.4** (`920402656`), **9.2.10**
+(`921003040`) and **9.1.90** (`919002269`) profiles. Main and SpotifyShared UUIDs are
 recorded in `NativeDownloads/targets/spotify-<version>.json`.
 Version, build, both UUIDs, instruction windows, import bindings and unused executable
 padding are checked before the base build; requested Pixie mismatches fail closed.
@@ -42,7 +36,7 @@ padding are checked before the base build; requested Pixie mismatches fail close
 executable's UUID, `NativeDownloads/tools/discover_target.py` builds one from the IPA the
 same way the 9.2.4 and 9.2.6 profiles were made, and the patchers check it like a checked-in
 one. A site the discovery cannot prove stops the build with its reason; nothing is guessed.
-Discovery on the clean 9.2.4 and 9.2.6 IPAs reproduces their checked-in profiles (discovered profiles are always marked non-primary).
+Discovery on the clean 9.2.4, 9.2.6 and 9.2.10 IPAs reproduces their checked-in profiles (discovered profiles are always marked non-primary).
 
 **Downloads work on the supported 9.2.0 IPA.** Its profile admits the runtime
 using the verified Eevee `0d9feaa` manager layout, including the eight-byte
@@ -65,11 +59,39 @@ profile adds `layout_entry` and `layout_helper` windows: the header generator re
 descriptor offset through the helper, and the key observer checks both windows at runtime.
 On a phone, a single track downloaded on both builds; on 9.2.6 (iOS 27.2.1), download persistence across cold restart, offline playback in both Spotify's offline mode and 100% packet loss, export, and sustained foreground/background CPU and thermal checks all passed.
 
-The queue flags (online, sync level and the like) keep the unshifted base on every target.
-They read `online=0` or invalid on the phone under 9.1.90, 9.2.0 and 9.2.2 alike. Downloads
-do not depend on them, but the compatibility check behind restoring key request mode 0
-(`SAPModeChangeBlockReason`) still requires `online` and `connection_allows_offlining`, so
-that restore stays refused while they read this way.
+**9.2.10 is an experimental compatibility target.** It restructured the offline manager so the setter
+and reservation compares load each limit/counter through a pointer field and dereference
+it, instead of reading inline integers. Its profile uses `runtime-1.3.json` with
+`quota_indirect`, moving the quota block to the pointer-array base `0x200`; the runtime
+adapter dereferences each quota/counter field accordingly, while the layout-independent
+setter clamp and key-request-mode patches are unchanged. The `SPTOfflineManagerImplementation`
+ivar at `+8` now points at a holder object that keeps the offline manager at `+0xf38`;
+`manager_holder_offset` makes the adapter follow it before checking the manager's vtable. `discover_target` proves the
+setter (`0x109f5f9bc`), the reservation track block and the provider by data flow, and the
+owner descriptor is `0x120` as on 9.2.6. On a phone (iOS 27.2.1), 9.2.10 passed
+admission, read the quota through the holder and pointer fields (1/1000000 after the
+setter clamp), downloaded a single track and played it offline in Airplane Mode. Offline
+playback after a cold start and export are not yet verified on 9.2.10.
+
+The queue flags (online, sync level and the like) keep the unshifted base `0x220` on the
+inline-layout targets (9.1.90 through 9.2.6). They read `online=0` or invalid on the phone
+under 9.1.90, 9.2.0 and 9.2.2 alike. Static reading of 9.2.6 shows why: its sync-level
+updater logs online and connection_allows_offlining from `0x239`/`0x23a` and keeps sync level,
+allow Spotify tracks and the device-token flag at `0x2d0`/`0x2d4`/`0x2e0`, not at the
+adapter's `0x220` layout. That base is left unchanged on those targets.
+
+On 9.2.10 each queue flag sits behind its own pointer, like the quota fields, so
+`runtime-1.3.json` sets `queue_flags_offset` `0xc0` with `queue_flags_indirect`. The adapter
+dereferences online `+0x08`, connection_allows_offlining `+0x10`, track/episode license
+expired `+0x20`/`+0x28`, disk full `+0x48`, sync level `+0x80` (32-bit), allow Spotify tracks
+`+0x88` and the device-token flag `+0xa0`; a null or unreadable pointer or an out-of-range
+value leaves the flags unavailable. The slots come from the sync-level updater's log
+arguments, wantToSyncTrack's token-expired checks and the disk-full and allow-tracks
+setters (`NativeDownloads/tests/profiles.py:StaticProfile9210`). Downloads do not depend on
+them, but the compatibility check behind restoring key request mode 0
+(`SAPModeChangeBlockReason`) requires `online` and `connection_allows_offlining`. On 9.2.10
+that check can now pass; on the older targets the restore stays refused while the flags read
+this way. The 9.2.10 flag read is not yet checked on a phone.
 
 All builds reject existing Pixie
 payloads, partial overlays, malformed inputs and encrypted executables.
@@ -85,7 +107,7 @@ separate, explicit audio-export actions.
 
 The manager follows Pixie 1.5's layout: **Download and Offline Backup** (current track,
 its album, Cancel while a download runs, the auto-like switch and, in builds that took
-both Offline Backup patches, the Offline Backup switch), **Export** (hidden while
+both Offline Backup patches, Offline access and Hide Offline Backup), **Export** (hidden while
 Spotify reports Offline access off), **Lyrics** (only when Retrine's lyrics bridge is
 in the app), **Troubleshooting** and **About**. Troubleshooting holds the request
 mode, quota and licence refresh, **Offline devices** (only there) and Pixie's own
@@ -138,11 +160,17 @@ Ported from 1.5 (and the upstream Vitrine-vendored Pixie code those features nee
 - **Offline Backup.** `NativeDownloads/tools/patch_offline_access_default.py` and
   `patch_offline_backup_default.py` change Spotify's Offline access and Offline Backup
   defaults by code shape. The builder applies both or neither (`offline_backup` in the
-  build's JSON report) and sets the companion’s backup byte only when both applied. Only then does
+  build's JSON report) and sets the companion’s backup byte only when both applied; a default
+  that matched without the other is reported as withheld, never as applied. On 9.2.10 the
+  Offline Backup default helper is shared with `always_allow_key_cache` and has no default-true
+  twin, so its two fragments are redirected to 16-byte default-true caves in the last bytes of
+  the `__TEXT` tail padding; this is not yet checked on a phone. Only when both apply does
   `NativeDownloads/src/Spotify/OfflineBackup.m` run: it follows Offline access, remembers
   it across launches so the manager shows it at once, reads the backup's track count, adds
   the backup row to Your Library once per Spotify version and switches Offline access as
-  Spotify's own switch does (turning it off asks first). The account attribute and remote
+  Spotify's own switch does (turning it off asks first). Hide Offline Backup hides the
+  entry points locally and removes the row from Your Library across devices on 9.2.4+.
+  Showing it again adds the row back. Neither operation changes Offline access. The account attribute and remote
   config that enable the backup are written by Retrine's existing offline account and
   network paths (`OfflineConfig.m`, `AdNetwork.x`).
 - **The reorganized manager** described [above](#in-the-app), with Retrine's own rows kept.

@@ -1,11 +1,15 @@
 #import "Core/SGLocalize.h"
 #import "Settings/SGModPage.h"
 #import "Playlist.h"
+#import "Shared/SongStats/SongStats.h"
 
 UIViewController *SGPlaylistSettingsPage(void) {
     return [[SGModPage alloc] initWithTitle:SGL(@"settings.playlist.title", @"Playlists") intro:SGRestartNote sections:@[
         SGSection(SGL(@"settings.playlist.header", @"Header"), @[
             SGOptionRow(SGL(@"settings.playlist.artwork_background.title", @"Artwork background"), nil, SGKeyPlaylistBackdrop),
+        ]),
+        SGSection(SGL(@"settings.album.tracks.header", @"Tracks"), @[
+            SGOptionRow(SGL(@"settings.streams.show", @"Show Spotify stream counts"), nil, SGKeyPlaylistStreams),
         ]),
         SGSection(SGL(@"settings.playlist.hide_in_header.header", @"Hide in the playlist header"), @[
             SGHideRow(SGL(@"settings.playlist.hide.artwork.title", @"Cover artwork"), nil, SGHidePlaylistArtwork),

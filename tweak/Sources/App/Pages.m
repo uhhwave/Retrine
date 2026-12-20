@@ -1,4 +1,5 @@
 #import "Core/SGCore.h"
+#import "Shared/AppBackground/SGAppBackgroundSettings.h"
 #import "Core/SGOptionalWork.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/ArtworkManager/SGArtworkItems.h"
@@ -21,6 +22,7 @@
 #import "Shared/Player/AudioQuality.h"
 #import "Shared/Player/SpeedPitch.h"
 #import "Shared/Sing/Sing.h"
+#import "Shared/SongStats/SongStats.h"
 #import "Native/Appearance/Appearance.h"
 #import "Native/Navbar/Navbar.h"
 #import "Native/NowPlayingBar/NowPlayingBar.h"
@@ -135,6 +137,7 @@ UIViewController *SGAppearancePage(void) {
     NSMutableArray *sections = [(SGRedesignedUIStored() ? SGRAppearanceSections() : SGNativeAppearanceSections()) mutableCopy];
     for (SGModSection *section in sections)
         foundBy(section.rows, SGL(@"settings.search.appearance.look.keywords", @"theme colour color accent typeface amoled black dark"));
+    [sections insertObject:SGSection(nil, @[SGAppBackgroundRow()]) atIndex:0];
     NSString *menus = SGL(@"menu.section", @"Menus");
     SGModRow *album = SGOptionRow(SGL(@"menu.song_album.title", @"Album in song menus"),
         SGL(@"menu.song_album.subtitle", @"Show the album name next to the artist in a song’s More menu"), SGKeySongMenuAlbum);
@@ -182,14 +185,20 @@ UIViewController *SGNavbarPage(void) {
 UIViewController *SGSearchLibrarySettingsPage(void) {
     NSString *title = SGL(@"settings.main.search_library.title", @"Search & Library");
     NSString *search = SGL(@"settings.search_tab.title", @"Search");
+    SGModSection *streams = SGSection(SGL(@"settings.streams.show", @"Show Spotify stream counts"), @[
+        SGOptionRow(SGL(@"settings.search_tab.results.header", @"Search results"), nil, SGKeySearchStreams),
+        SGOptionRow(SGL(@"settings.tabbar.tab.liked_songs", @"Liked Songs"), nil, SGKeyLikedStreams),
+        SGOptionRow(SGL(@"settings.streams.artist_liked", @"Liked Songs by artist"), nil, SGKeyArtistLikedStreams),
+    ]);
     if (SGRedesignedUIStored()) {
         SGModSection *library = SGRLibrarySection();
         return SGRPairedPreviewPage(title, SGRSearchPreview(), SGRLibraryPreview(), @[search, library.title], SGRestartNote,
-                                    [SGRSearchSections() arrayByAddingObject:library]);
+                                    [SGRSearchSections() arrayByAddingObjectsFromArray:@[library, streams]]);
     }
     return [[SGModPage alloc] initWithTitle:title intro:SGRestartNote sections:@[
         SGSection(search, @[SGOptionRow(SGL(@"settings.privacy.hide_search_carousel.title", @"Hide the video carousel in Search"), nil, SGKeyHideSearchVideos)]),
         SGNativeLibrarySection(),
+        streams,
     ] footer:nil];
 }
 

@@ -6,12 +6,13 @@
     SGPortCardDrawing *_drawing;
 }
 
-- (instancetype)initWithStyle:(NSDictionary *)style cover:(UIImage *)cover
+- (instancetype)initWithStyle:(NSDictionary *)style cover:(UIImage *)cover dimArtwork:(BOOL)dimArtwork
                         title:(NSString *)title artist:(NSString *)artist album:(NSString *)album {
     if ((self = [super init])) {
         _cover = cover;
+        _dimArtwork = dimArtwork;
         NSURL *fonts = [SGResourceBundle().resourceURL URLByAppendingPathComponent:@"CloverShaders/Fonts" isDirectory:YES];
-        _drawing = [[SGPortCardDrawing alloc] initWithStyleID:style[@"id"] cover:^CGImageRef{
+        _drawing = [[SGPortCardDrawing alloc] initWithStyle:style dimArtwork:dimArtwork cover:^CGImageRef{
             // Most covers already have upright CGImage backing. Normalize
             // other orientations once on the worker, only when requested.
             UIImage *upright = cover;

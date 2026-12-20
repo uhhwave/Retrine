@@ -502,7 +502,7 @@ static void applyCredit(UIView *cell, UIView *row, UIView *page, UIView *contain
     SGRExplicitBadgeStyle style = SGRExplicitBadgeStyleNow();
     UIView *badge = nil, *other = nil;
     BOOL rtl = title.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
-    if (loadedContainer) [subtitle.superview layoutIfNeeded];
+    CGRect frame = title.frame;
     CGRect artistBox = [subtitle convertRect:subtitle.bounds toView:row];
     __block CGRect leading = CGRectNull;
     BOOL occupied = occupiedCreditLine(row, loadedContainer, subtitle, nil, &badge, &other, ^(UIView *item) {
@@ -515,7 +515,6 @@ static void applyCredit(UIView *cell, UIView *row, UIView *page, UIView *contain
 
     BOOL centerTitle = hideArtistLine && !occupied;
     BOOL canPlaceBadge = NO;
-    CGRect frame = title.frame;
     CGFloat room = drawBadge ? badge.bounds.size.width + kBadgeGap : 0;
     CGFloat narrowWidth = frame.size.width - room;
     NSTextAlignment alignment = title.textAlignment;
@@ -740,7 +739,7 @@ static void markIfWatched(UIControl *control) {
         return;
     }
     if (SGRAlbumUsesSpotifyCounts()) {
-        SGRAlbumPlaysMarkSpotifyMenu(SGRAlbumTrackURIFromMenuIdentifier(control.accessibilityIdentifier), spotifyCountsForPage(page));
+        SGRAlbumPlaysMarkSpotifyMenu(SGSpotifyTrackFromMenu(control.accessibilityIdentifier), spotifyCountsForPage(page));
     } else SGRAlbumPlaysMarkMenu(album, title.text);
 }
 
@@ -807,25 +806,25 @@ static CGRect trailingFrameOf(UIView *menu, UIView *row) {
     __block CGRect frame = [menu.superview convertRect:menu.frame toView:row];
     UIView *stack = menu.superview;
     while (stack && stack != row && ![stack.accessibilityIdentifier isEqualToString:@"Encore.StackView"]) stack = stack.superview;
-    if (!stack || stack == row) return frame;
-    SGForEachView(stack, ^(UIView *v) {
-        if (![v isKindOfClass:UIControl.class] || CGRectIsEmpty(v.bounds) || !shownUnder(v, stack)) return;
-        frame = CGRectUnion(frame, [v.superview convertRect:v.frame toView:row]);
+    SGForEachView(row, ^(UIView *v) {
+        BOOL control = stack != row && [v isKindOfClass:UIControl.class] && [v isDescendantOfView:stack];
+        if (!control && ![v.accessibilityIdentifier hasPrefix:@"Components.UI.AddToButton"]) return;
+        if (!CGRectIsEmpty(v.bounds) && shownUnder(v, row)) frame = CGRectUnion(frame, [v convertRect:v.bounds toView:row]);
     });
     return frame;
 }
 
-static void applyCount(UIView *cell, UIView *row, UIView *page, UIView *container, UILabel *title) {
+static void applyCount(UIView *cell, UIView *row, UIView *page, NSArray<UIView *> *line, UILabel *title) {
     NSString *album = objc_getAssociatedObject(page, &kAlbumKey);
     BOOL spotify = SGRAlbumUsesSpotifyCounts();
     if (!album && !spotify) return;
     if (!title) return;
     UIView *menu = SGRFindByIdentifier(row, @"Components.UI.ContextMenuButton*", &kMenuKey);
-    if (!menu || menu.alpha < 0.01 || CGRectIsEmpty(menu.bounds)) return;
+    if (!menu || !shownUnder(menu, row) || CGRectIsEmpty(menu.bounds)) return;
     NSString *text;
     if (spotify) {
         SGRAlbumCountPage *state = spotifyCountsForPage(page);
-        NSString *uri = SGRAlbumTrackURIFromMenuIdentifier(menu.accessibilityIdentifier);
+        NSString *uri = SGSpotifyTrackFromMenu(menu.accessibilityIdentifier);
         text = SGRAlbumSpotifyPlaysText(uri ? state.counts[uri] : nil);
     } else text = SGRAlbumPlaysText(SGRAlbumPlayCount(album, title.text));
     if (!text) return;
@@ -856,25 +855,33 @@ static void applyCount(UIView *cell, UIView *row, UIView *page, UIView *containe
     // The title and every label of the artist line kept clear of the count; a row with no room for the title
     // goes without it.
     NSMutableArray<UILabel *> *labels = [NSMutableArray arrayWithObject:title];
-    SGForEachView(container, ^(UIView *v) {
-        if ([v isKindOfClass:UILabel.class] && ((UILabel *)v).text.length) [labels addObject:(UILabel *)v];
-    });
+    __block BOOL fits = YES;
+    for (UIView *part in line) {
+        subtitleContent(part, nil, nil, nil, ^(UIView *item) {
+            if ([item isKindOfClass:UILabel.class]) [labels addObject:(UILabel *)item];
+            else if (CGRectIntersectsRect([item convertRect:item.bounds toView:row], frame)) fits = NO;
+        });
+    }
+    if (!fits) return;
     NSMapTable<UILabel *, NSArray<NSValue *> *> *frames = [NSMapTable weakToStrongObjectsMapTable];
     for (UILabel *label in labels) {
         CGRect inRow = [label.superview convertRect:label.frame toView:row];
         CGFloat over = rtl ? limit - CGRectGetMinX(inRow) : CGRectGetMaxX(inRow) - limit;
         if (over <= 0) continue;
+        if (label.bounds.size.width - over < label.font.lineHeight * (label == title ? 3 : 1)) return;
         CGRect narrow = label.frame;
         narrow.size.width -= over;
         if (rtl) narrow.origin.x += over;
-        if (label == title && narrow.size.width < title.font.lineHeight * 3) return;
         [frames setObject:@[[NSValue valueWithCGRect:label.frame], [NSValue valueWithCGRect:narrow]] forKey:label];
     }
 
     SGRCountChange *change = [SGRCountChange new];
     change.count = count;
     change.frames = frames;
-    for (UILabel *label in frames) label.frame = [frames objectForKey:label][1].CGRectValue;
+    for (UILabel *label in frames) {
+        if (label.lineBreakMode != NSLineBreakByTruncatingTail) label.lineBreakMode = NSLineBreakByTruncatingTail;
+        label.frame = [frames objectForKey:label][1].CGRectValue;
+    }
     count.frame = frame;
     [row addSubview:count];
     objc_setAssociatedObject(cell, &kCountChangeKey, change, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1055,19 +1062,29 @@ static void setTitleGeometry(UILabel *title, SGRTitleGeometry geometry) {
 
 // Encore solves the label's constraints independently of the cell. Keep the final
 // geometry after all decorators, whether or not the row has an ordinal.
-static void keepTitleLayout(UIView *cell, UILabel *title) {
+static void keepLabelLayout(UIView *cell, UILabel *title, CGRect frame, NSMutableArray<dispatch_block_t> *checks) {
     UIView *owner = title.superview;
     if (!owner) return;
     __weak UILabel *weakTitle = title;
     __weak UIView *weakCell = cell, *weakOwner = owner;
-    objc_setAssociatedObject(cell, &kTitleLayout, title, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     CGSize size = owner.bounds.size;
     SGRTitleGeometry settled = titleGeometry(title);
-    void (^layout)(UIView *) = ^(UIView *view) {
+    // Snapshotting the badge can already have run another child layout.
+    if (!CGRectIsNull(frame)) {
+        settled.bounds.size = frame.size;
+        settled.center = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
+        if (!hasTitleGeometry(title, settled)) setTitleGeometry(title, settled);
+    }
+    [checks addObject:^{
         UILabel *label = weakTitle;
-        if (!label || label.superview != weakOwner || objc_getAssociatedObject(weakCell, &kTitleLayout) != label) return;
+        if (!label || label.superview != weakOwner) return;
         if (!CGSizeEqualToSize(weakOwner.bounds.size, size)) [weakCell setNeedsLayout];
         else if (!hasTitleGeometry(label, settled)) setTitleGeometry(label, settled);
+    }];
+    // A shared owner has one observer even when it lays out several labels.
+    __weak NSArray *active = checks;
+    void (^layout)(UIView *) = ^(UIView *view) {
+        for (dispatch_block_t check in active) check();
     };
     if (!SGRObserveLayout(owner, layout)) SGRObserveLayout(title, layout);
 }
@@ -1204,9 +1221,8 @@ static CGFloat columnOf(SGRGutter gutter, BOOL rtl) {
     return rtl ? gutter.start - gutter.width - kOrdinalGap : gutter.start + gutter.width + kOrdinalGap;
 }
 
-// The second line moved by the title's own step to the column, its labels narrowed by what would now run past where the
-// line ended, or past the play count.
-static void shiftLine(SGROrdinal *number, UIView *cell, UIView *row, NSArray<UIView *> *line, CGFloat column, BOOL rtl) {
+// The second line moved to the column, its labels kept inside the original trailing edge.
+static void shiftLine(SGROrdinal *number, UIView *row, NSArray<UIView *> *line, CGFloat column, BOOL rtl) {
     BOOL found = NO;
     CGFloat edge = 0, limit = 0;
     for (UIView *view in line) {
@@ -1218,11 +1234,6 @@ static void shiftLine(SGROrdinal *number, UIView *cell, UIView *row, NSArray<UIV
         found = YES;
     }
     if (!found) return;
-    SGRCountChange *counted = objc_getAssociatedObject(cell, &kCountChangeKey);
-    if (counted.count.superview == row) {
-        CGRect count = counted.count.frame;
-        limit = rtl ? MAX(limit, CGRectGetMaxX(count) + kCountTextGap) : MIN(limit, CGRectGetMinX(count) - kCountTextGap);
-    }
     CGFloat step = column - edge;
     if (step == 0) return;
     NSMapTable<UIView *, NSArray<NSValue *> *> *frames = [NSMapTable weakToStrongObjectsMapTable];
@@ -1255,7 +1266,7 @@ static SGROrdinal *applyOrdinal(UIView *cell, UIView *row, UIView *page, BOOL ba
     UILabel *title = titleOf(row);
     if (!title.text.length || !CGAffineTransformIsIdentity(title.transform)) return nil;
     UIView *menu = SGRFindByIdentifier(row, @"Components.UI.ContextMenuButton*", &kMenuKey);
-    NSString *uri = SGRAlbumTrackURIFromMenuIdentifier(menu.accessibilityIdentifier);
+    NSString *uri = SGSpotifyTrackFromMenu(menu.accessibilityIdentifier);
     NSNumber *position = sg_trackNumbers ? [index numberForURI:uri title:title.text] : nil;
     bars = bars && [uri isEqual:SGURIString(SGPlayerState().track.URI)] &&
         (indicator || ([objc_getAssociatedObject(page, &kIndexAlbum) isEqual:pageAlbumURI(page)] &&
@@ -1310,7 +1321,7 @@ static SGROrdinal *applyOrdinal(UIView *cell, UIView *row, UIView *page, BOOL ba
     if (!rtl) frame.origin.x += lead;
     title.frame = frame; // Identity transform here, before applyCredit.
     number.inset = titleGeometry(title);
-    if (gutter.width) shiftLine(number, cell, row, line, columnOf(gutter, rtl), rtl);
+    if (gutter.width) shiftLine(number, row, line, columnOf(gutter, rtl), rtl);
     [row addSubview:number];
     number.titleLabel = title;
     *mark = bars;
@@ -1462,10 +1473,13 @@ static void applyRow(UIView *cell, UIView *page) {
     if (title.numberOfLines == 1 && title.lineBreakMode != NSLineBreakByTruncatingTail)
         title.lineBreakMode = NSLineBreakByTruncatingTail;
     BOOL rtl = row.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
-    NSArray<UIView *> *line = sg_trackNumbers ? lineOf(row, container ?: subtitle) : nil;
+    BOOL inRow = countsPlace() == SGRAlbumPlayCountsInRow;
+    if (inRow) [title.superview layoutIfNeeded];
+    if (container && container != subtitle) [subtitle.superview layoutIfNeeded];
+    if (inRow) [subtitle layoutIfNeeded];
+    NSArray<UIView *> *line = sg_trackNumbers || inRow ? lineOf(row, container ?: subtitle) : nil;
     SGRGutter gutter = gutterOf(page, row, title, rtl);
-    if (countsPlace() == SGRAlbumPlayCountsInRow) applyCount(cell, row, page, container, title);
-    else if (countsPlace() == SGRAlbumPlayCountsInMenu) watchMenu(cell, row);
+    if (countsPlace() == SGRAlbumPlayCountsInMenu) watchMenu(cell, row);
     BOOL mark = NO;
     UIView *wrapper = SGRFindByIdentifier(row, @"Components.UI.PlayIndicator", NULL);
     if (sg_trackNumbers) {
@@ -1475,6 +1489,7 @@ static void applyRow(UIView *cell, UIView *page) {
     SGRObserveIndicator(cell, wrapper, row, nil, nil, nil);
     UIView *indicator = SGRVisibleThroughRow(wrapper, row) ? wrapper : nil;
     SGROrdinal *number = sg_trackNumbers || bars ? applyOrdinal(cell, row, page, bars, indicator, gutter, line, &mark) : nil;
+    if (inRow) applyCount(cell, row, page, line, title);
     [UIView performWithoutAnimation:^{ applyCredit(cell, row, page, container, subtitle, title, wrapper); }];
     objc_setAssociatedObject(row, &kRowSizeKey, [NSValue valueWithCGSize:row.bounds.size], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     // Under the text where it is drawn: after the numbers' column where the text was moved past it, else at the margin.
@@ -1489,7 +1504,16 @@ static void applyRow(UIView *cell, UIView *page) {
             if (indicator && !mark) centreSignal(number, row, indicator);
         } else number.center = CGPointMake(number.center.x, CGRectGetMidY([title convertRect:title.bounds toView:row]));
     }
-    if (number || credit.drawnBadge) keepTitleLayout(cell, title);
+    SGRCountChange *counted = objc_getAssociatedObject(cell, &kCountChangeKey);
+    if (number || credit.drawnBadge || counted) {
+        NSMutableArray *checks = [NSMutableArray array];
+        objc_setAssociatedObject(cell, &kTitleLayout, checks, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSValue *reserved = [counted.frames objectForKey:title].lastObject;
+        CGRect frame = credit.drawnBadge ? credit.narrowFrame : reserved ? reserved.CGRectValue : CGRectNull;
+        keepLabelLayout(cell, title, frame, checks);
+        for (UILabel *label in counted.frames)
+            if (label != title) keepLabelLayout(cell, label, [counted.frames objectForKey:label].lastObject.CGRectValue, checks);
+    }
     if (mark) SGRMountBars(cell, row, number.frame, 0, kCACornerCurveContinuous, YES, indicator, number.text.length ? number : nil);
     else SGRWithdrawBars(cell);
     SGRFieldStyleTrack(cell, title, wrapper, mark ? row.subviews.lastObject : nil, row, SGRAlbumResolvedColor(cell));
@@ -1514,6 +1538,12 @@ static void rowLaidOut(UIView *view) {
         [cell setNeedsLayout];
         return;
     }
+    for (dispatch_block_t check in objc_getAssociatedObject(cell, &kTitleLayout)) check();
+    SGRCountChange *counted = objc_getAssociatedObject(cell, &kCountChangeKey);
+    if (counted) {
+        UIView *menu = SGRFindByIdentifier(row, @"Components.UI.ContextMenuButton*", &kMenuKey);
+        if (!menu || CGRectIntersectsRect(trailingFrameOf(menu, row), counted.count.frame)) [cell setNeedsLayout];
+    }
     SGRCreditChange *applied = objc_getAssociatedObject(cell, &kChangeKey);
     UIView *container = applied.container ?: subtitleOf(row);
     if (!container || ![container isDescendantOfView:row]) return;
@@ -1523,6 +1553,13 @@ static void rowLaidOut(UIView *view) {
     UIView *badge = nil, *other = nil;
     SGRExplicitBadgeStyle style = SGRExplicitBadgeStyleNow();
     BOOL occupied = occupiedCreditLine(row, loadedContainer, subtitle, applied, &badge, &other, nil);
+    if (counted) {
+        for (UIView *part in lineOf(row, container)) {
+            subtitleContent(part, nil, nil, nil, ^(UIView *item) {
+                if (CGRectIntersectsRect([item convertRect:item.bounds toView:row], counted.count.frame)) [cell setNeedsLayout];
+            });
+        }
+    }
     BOOL wantDrawn = badge != nil && style != SGRExplicitBadgeHidden;
     if ((applied.artistHidden && occupied == applied.titleCentered) ||
         (applied && !applied.artistHidden && applied.badge && occupied != applied.subtitleOccupied) ||
@@ -1566,6 +1603,12 @@ static void motionBatch(UICollectionView *list, NSInteger delta) {
     UIView *page = SGRAlbumPageOf(list.superview);
     if (page) bindMotionOwner(page, list);
     %orig;
+    // A footer can bring in a prepainted wrapper without another layout pass on its cell.
+    if (page) {
+        for (UICollectionViewCell *cell in list.visibleCells) {
+            if (SGRAlbumFooterContent(cell.contentView.subviews.firstObject)) SGRClearCellPaint(cell);
+        }
+    }
 }
 - (void)reloadData {
     motionBatch((id)self, 1);
@@ -1608,8 +1651,8 @@ static void motionBatch(UICollectionView *list, NSInteger delta) {
     restoreSignal((UIView *)self);
     objc_setAssociatedObject(self, &kTitleLayout, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [UIView performWithoutAnimation:^{ restoreCredit((UIView *)self); }];
-    if (sg_trackNumbers || hadSlot) restoreOrdinal((UIView *)self);
     restoreCount((UIView *)self);
+    if (sg_trackNumbers || hadSlot) restoreOrdinal((UIView *)self);
     // Flagged again below while it is still an album's track row.
     unwatch((UIView *)self);
     %orig;
@@ -1649,8 +1692,8 @@ static void motionBatch(UICollectionView *list, NSInteger delta) {
     objc_setAssociatedObject(cell, &kTitleLayout, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     restoreSignal(cell);
     BOOL changed = restoreCredit(cell);
-    if (sg_trackNumbers || barsSlot) restoreOrdinal(cell);
     changed = restoreCount(cell) || changed;
+    if (sg_trackNumbers || barsSlot) restoreOrdinal(cell);
     if (barsSlot) %orig;
     if (changed || SGRIsTrackContent(cell.contentView.subviews.firstObject)) [cell setNeedsLayout];
 }

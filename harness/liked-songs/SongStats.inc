@@ -1,0 +1,274 @@
+#import "Shared/SongStats/Popular.h"
+#import "Shared/SongStats/SongPage.h"
+#import "Shared/SongStats/StreamLabel.h"
+
+@interface CreativeWorkFixture : UIViewController
+@property (nonatomic, copy) NSString *spt_pageURI;
+@end
+@implementation CreativeWorkFixture @end
+
+@interface SGSongFixture : UIView
+- (void)setRank:(NSInteger)rank preview:(BOOL)preview;
+- (void)setFooter;
+- (void)setSearch;
+- (void)setSearchEntity;
+@end
+
+@interface SGMainSERPFixture : UIView
+- (void)setAlbum;
+- (void)setEpisode;
+- (void)setVersions;
+@end
+
+@interface SGSwipeFixture : UIView
+@property (nonatomic, readonly) UIView *contentView;
+@end
+
+@interface SGListRowFixture : UIView
+@property (nonatomic, strong) UIView *subtitleView, *trailingSlotContainerView;
+@end
+
+static UILabel *streamLine(UIView *row, NSString *count) {
+    return (id)SGFirstView(row, ^BOOL(UIView *v) {
+        return [v isKindOfClass:UILabel.class] && [((UILabel *)v).text containsString:count];
+    });
+}
+
+static void checkSearchStreams(void) {
+    UIView *container = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 390, 64)];
+    container.traitOverrides.displayScale = 2;
+    UICollectionView *list = [[UICollectionView alloc] initWithFrame:container.bounds collectionViewLayout:[UICollectionViewFlowLayout new]];
+    [container addSubview:list];
+    UICollectionViewCell *cell = [[UICollectionViewCell alloc] initWithFrame:container.bounds];
+    [list addSubview:cell];
+    SGSwipeFixture *swipe = [[SGSwipeFixture alloc] initWithFrame:cell.bounds];
+    swipe.accessibilityIdentifier = @"Components.UI.TrackRowSearch";
+    [cell.contentView addSubview:swipe];
+    UIView *host = swipe.contentView;
+    host.frame = swipe.bounds;
+    [swipe addSubview:host];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(76, 12, 160, 19)];
+    title.text = @"Starboy";
+    UILabel *credit = [[UILabel alloc] initWithFrame:CGRectMake(92, 32, 170, 16)];
+    credit.font = [UIFont systemFontOfSize:13];
+    credit.numberOfLines = 0;
+    title.accessibilityIdentifier = credit.accessibilityIdentifier = @"Encore.Label-internal";
+    UILabel *badge = [[UILabel alloc] initWithFrame:CGRectMake(76, 33, 12, 12)];
+    badge.accessibilityIdentifier = @"Components.UI.19andOverIcon";
+    badge.text = @"19";
+    UIButton *menu = [[UIButton alloc] initWithFrame:CGRectMake(302, 10, 42, 44)];
+    UIView *save = [[UIView alloc] initWithFrame:CGRectMake(344, 8, 44, 48)];
+    save.accessibilityIdentifier = @"Components.TrackRowSearch.SaveButton";
+    for (UIView *view in @[badge, credit, title, menu, save]) [host addSubview:view];
+    container.accessibilityIdentifier = @"AutocompleteSERPViewController";
+    credit.text = @"곡 · The Weeknd, Daft Punk";
+    SGShowStreams(SGSearchStreamRow(cell), @"4,205,605,123");
+    UILabel *line = streamLine(host, @"4,205,605,123");
+    expect(line && [line.text hasSuffix:@"곡 · The Weeknd, Daft Punk"] && title.alpha && badge.alpha &&
+           CGRectGetMinX(line.frame) > CGRectGetMaxX(badge.frame) && CGRectGetMaxX(line.frame) < CGRectGetMinX(menu.frame),
+           @"autocomplete uses the unnamed credit in the swipe content, not the title or age icon");
+    container.accessibilityIdentifier = @"FilterSERPViewController";
+    credit.text = @"Taylor Swift";
+    credit.frame = CGRectMake(76, 32, 70, 16);
+    SGShowStreams(SGSearchStreamRow(cell), @"1,234,567,890");
+    line = streamLine(host, @"1,234,567,890");
+    expect([line.text hasSuffix:@"Taylor Swift"] && !CGRectIntersectsRect(line.frame, save.frame) &&
+           !streamLine(host, @"4,205,605,123"), @"filtered song updates a reused Search row and keeps Save clear");
+    SGShowStreams(swipe, nil);
+    expect(credit.alpha == 1 && !line.superview, @"Search detachment restores the original credit");
+    swipe.accessibilityIdentifier = @"Components.UI.TrackRowSearchOffline";
+    expect(!SGSearchStreamRow(cell), @"offline rows do not match the online track identifier");
+
+    SGMainSERPFixture *result = [SGMainSERPFixture new];
+    menu.accessibilityIdentifier = @"Components.UI.ContextMenuButton-3333333333333333333333";
+    [result addSubview:menu];
+    expect([[SGSongRow searchTrack:result] isEqual:@"spotify:track:2222222222222222222222"],
+           @"main and filtered Search unwrap the ranked item’s track entity");
+    [result setAlbum];
+    expect(![SGSongRow searchTrack:result], @"album is not a Search track");
+    [result setEpisode];
+    expect(![SGSongRow searchTrack:result], @"episode is not a Search track");
+    [result setVersions];
+    expect(![SGSongRow searchTrack:result], @"grouped versions cannot supply a single track");
+}
+
+static CGRect songFrame(UIView *parent, BOOL rtl, CGFloat x, CGFloat y, CGFloat width, CGFloat height) {
+    return CGRectMake(rtl ? CGRectGetWidth(parent.bounds) - x - width : x, y, width, height);
+}
+
+static void checkShortCredit(BOOL rtl) {
+    SGListRowFixture *row = [[SGListRowFixture alloc] initWithFrame:CGRectMake(0, 0, 390, 64)];
+    row.traitOverrides.displayScale = 3;
+    row.semanticContentAttribute = rtl ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
+    row.accessibilityIdentifier = @"Encore.ListRow";
+    UIView *stack = [[UIView alloc] initWithFrame:songFrame(row, rtl, 16, 8, 374, 48)];
+    stack.accessibilityIdentifier = @"Encore.StackView";
+    [row addSubview:stack];
+    UIView *content = [[UIView alloc] initWithFrame:songFrame(stack, rtl, 60, 0, 97.333, 48)];
+    [stack addSubview:content];
+    UILabel *credit = [[UILabel alloc] initWithFrame:songFrame(content, rtl, 0, 24, 75, 16)];
+    credit.font = [UIFont systemFontOfSize:13];
+    credit.text = @"The Weeknd";
+    credit.accessibilityIdentifier = @"TrackRowElement.Subtitle";
+    row.subtitleView = credit;
+    [content addSubview:credit];
+    UIView *trailing = [[UIView alloc] initWithFrame:songFrame(stack, rtl, 157.333, 0, 216.667, 48)];
+    trailing.accessibilityIdentifier = @"TrackRowElement.Trailing";
+    row.trailingSlotContainerView = trailing;
+    [stack addSubview:trailing];
+    UIView *spacer = [[UIView alloc] initWithFrame:songFrame(trailing, rtl, 0, 24, 164.667, 0)];
+    UIView *primary = [[UIView alloc] initWithFrame:songFrame(trailing, rtl, 168.667, 0, 48, 48)];
+    primary.accessibilityIdentifier = @"TrackRowElement.Trailing.PrimaryAction";
+    UIButton *menu = [[UIButton alloc] initWithFrame:songFrame(primary, rtl, 8, 0, 40, 48)];
+    menu.accessibilityIdentifier = @"Components.UI.ContextMenuButton";
+    [primary addSubview:menu];
+    UIView *secondary = [[UIView alloc] initWithFrame:songFrame(trailing, rtl, 128.667, 0, 40, 48)];
+    secondary.accessibilityIdentifier = @"TrackRowElement.Trailing.SecondaryAction";
+    UIImageView *saved = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"checkmark.circle.fill"]];
+    saved.frame = CGRectMake(12, 16, 16, 16);
+    [secondary addSubview:saved];
+    secondary.hidden = YES;
+    for (UIView *view in @[spacer, secondary, primary]) [trailing addSubview:view];
+    SGShowStreams(row, @"5,729,067,795");
+    UILabel *line = streamLine(row, @"5,729,067,795");
+    expect([line.text hasSuffix:@"The Weeknd"] && CGRectGetWidth(line.frame) >= line.intrinsicContentSize.width &&
+           fabs(CGRectGetWidth(line.frame) - 260) < 0.001 && !CGRectIntersectsRect(line.frame, SGFrameIn(primary, row)),
+           @"the entire short credit fits through the trailing spacer up to the menu action");
+    spacer.frame = songFrame(trailing, rtl, 0, 24, 124.667, 0);
+    secondary.hidden = NO;
+    SGShowStreams(row, @"5,729,067,795");
+    expect(line.superview && fabs(CGRectGetWidth(line.frame) - 220) < 0.001 &&
+           !CGRectIntersectsRect(line.frame, SGFrameIn(secondary, row)),
+           @"revealing the saved action shortens the credit without overlapping the checkmark");
+}
+
+static void checkCreditObstacles(BOOL rtl) {
+    UIView *row = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 390, 64)];
+    row.traitOverrides.displayScale = 2;
+    row.semanticContentAttribute = rtl ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
+    UILabel *title = [[UILabel alloc] initWithFrame:songFrame(row, rtl, 76, 10, 150, 19)];
+    title.text = @"Passionfruit";
+    UILabel *credit = [[UILabel alloc] initWithFrame:songFrame(row, rtl, 108, 32, 42, 16)];
+    credit.font = [UIFont systemFontOfSize:13];
+    credit.text = @"Drake";
+    UILabel *age = [[UILabel alloc] initWithFrame:songFrame(row, rtl, 92, 32, 12, 16)];
+    age.accessibilityIdentifier = @"Components.UI.19andOverIcon";
+    age.text = @"19";
+    UIImageView *download = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"arrow.down.circle.fill"]];
+    download.frame = songFrame(row, rtl, 76, 32, 12, 16);
+    UIImageView *placeholder = [[UIImageView alloc] initWithFrame:songFrame(row, rtl, 150, 32, 60, 16)];
+    UIImageView *saved = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"checkmark.circle.fill"]];
+    saved.frame = songFrame(row, rtl, 300, 24, 18, 18);
+    UIView *add = [[UIView alloc] initWithFrame:songFrame(row, rtl, 320, 8, 32, 48)];
+    add.accessibilityIdentifier = @"Components.UI.AddToButton";
+    UIButton *menu = [[UIButton alloc] initWithFrame:songFrame(row, rtl, 352, 8, 38, 48)];
+    for (UIView *v in @[title, age, download, credit, placeholder, saved, add, menu]) [row addSubview:v];
+    for (NSString *identifier in @[@"Track.Row", @"Components.UI.RetrievalRowElementUI_Loaded", @"Components.UI.TrackRowSearch"]) {
+        row.accessibilityIdentifier = identifier;
+        credit.accessibilityIdentifier = [identifier isEqual:@"Track.Row"] ? @"Track.Row.Content.Subtitle" :
+            [identifier isEqual:@"Components.UI.TrackRowSearch"] ? @"Encore.Label-internal" : @"RetrievalRowElementUI.Subtitle.Label";
+        SGShowStreams(row, @"2,123,456,789");
+        UILabel *line = streamLine(row, @"2,123,456,789");
+        expect([line.text hasSuffix:@"Drake"] && CGRectGetWidth(line.frame) == 186 &&
+               !CGRectIntersectsRect(line.frame, age.frame) && !CGRectIntersectsRect(line.frame, download.frame) &&
+               !CGRectIntersectsRect(line.frame, saved.frame) && !CGRectIntersectsRect(line.frame, add.frame) &&
+               !CGRectIntersectsRect(line.frame, menu.frame), @"credit clears download, age, saved, add and menu but not an empty image");
+        SGShowStreams(row, nil);
+    }
+    saved.image = nil;
+    SGShowStreams(row, @"2,123,456,789");
+    expect(CGRectGetWidth(streamLine(row, @"2,123,456,789").frame) == 206, @"Add remains protected after the checkmark disappears");
+}
+
+static void checkSongStats(UIWindowScene *scene) {
+    checkSearchStreams();
+    for (int rtl = 0; rtl <= 1; rtl++) {
+        checkShortCredit(rtl);
+        checkCreditObstacles(rtl);
+    }
+    UIWindow *window = [[UIWindow alloc] initWithWindowScene:scene];
+    window.traitOverrides.displayScale = 2;
+    CreativeWorkFixture *page = [CreativeWorkFixture new];
+    window.rootViewController = page;
+    [window makeKeyAndVisible];
+    UICollectionViewCell *cell = [[UICollectionViewCell alloc] initWithFrame:CGRectMake(0, 0, 390, 64)];
+    [window.rootViewController.view addSubview:cell];
+    page.view.accessibilityIdentifier = @"CreativeWorkPlatform.CreativeWorkTemplateView";
+    UIView *retrieval = [[UIView alloc] initWithFrame:cell.bounds];
+    retrieval.accessibilityIdentifier = @"Components.UI.RetrievalRowElementUI_Loaded";
+    UIButton *options = [UIButton new];
+    options.accessibilityIdentifier = @"Components.UI.ContextMenuButton-0123456789012345678901";
+    [retrieval addSubview:options];
+    [cell.contentView addSubview:retrieval];
+    expect(!SGAlbumStreamRow(cell), @"unidentified creative work cannot supply a song");
+    page.spt_pageURI = @"spotify:album:0123456789012345678901";
+    expect(SGAlbumStreamRow(cell) == retrieval, @"album admits the track row");
+    page.spt_pageURI = @"spotify:show:0123456789012345678901";
+    expect(!SGAlbumStreamRow(cell), @"show excludes the same retrieval row and menu ID");
+    page.spt_pageURI = @"spotify:episode:0123456789012345678901";
+    expect(!SGAlbumStreamRow(cell), @"episode excludes a reusable song row");
+    [retrieval removeFromSuperview];
+    SGSongFixture *fixture = [SGSongFixture new];
+    expect(!SGPopularSongIn(fixture).rank, @"release is not a ranked song");
+    [fixture setSearch];
+    expect([[SGSongRow searchTrack:fixture] isEqual:@"spotify:track:0123456789012345678901"], @"search model URI");
+    [fixture setSearchEntity];
+    expect([SGLikedValidTrack([SGSongRow searchTrack:fixture]) isEqual:@"spotify:track:1111111111111111111111"],
+           @"autocomplete reads the first-step entity URI without query context");
+    [fixture setRank:4 preview:NO];
+    SGPopularSong track = SGPopularSongIn(fixture);
+    UILabel *subtitle = [[UILabel alloc] initWithFrame:CGRectMake(92, 32, 200, 20)];
+    subtitle.font = [UIFont systemFontOfSize:12];
+    subtitle.text = @"1,235,580";
+    subtitle.accessibilityIdentifier = @"RetrievalRowElementUI.Subtitle.Label";
+    [cell.contentView addSubview:subtitle];
+    UIView *badge = [[UIView alloc] initWithFrame:CGRectMake(72, 32, 16, 16)];
+    [cell.contentView addSubview:badge];
+    SGPopularLayout(cell, track, 0, YES);
+    expect(subtitle.alpha == 0 && !subtitle.hidden && badge.alpha == 1, @"hide only the built-in count, preserving stack layout");
+    SGPopularReset(cell);
+    expect(subtitle.alpha == 1, @"reuse restores the count");
+    UICollectionViewLayoutAttributes *attributes = [UICollectionViewLayoutAttributes layoutAttributesForCellWithIndexPath:row(3)];
+    attributes.size = CGSizeMake(390, 64);
+    SGPopularFit(cell, track, 3, attributes);
+    expect(!attributes.size.height && cell.contentView.hidden && cell.contentView.bounds.size.height == 64 &&
+           cell.accessibilityElementsHidden, @"row beyond requested limit keeps its natural constraints");
+    attributes.size = CGSizeMake(390, 64);
+    SGPopularFit(cell, track, 4, attributes);
+    expect(attributes.size.height == 64 && !cell.contentView.hidden && !cell.accessibilityElementsHidden, @"limit is inclusive");
+    [fixture setRank:6 preview:YES];
+    SGPopularSong preview = SGPopularSongIn(fixture);
+    UIButton *more = [[UIButton alloc] initWithFrame:CGRectMake(140, 40, 100, 24)];
+    more.accessibilityIdentifier = @"Components.UI.ListSectionFooter.Button";
+    __block BOOL expanded = NO;
+    [more addAction:[UIAction actionWithHandler:^(UIAction *action) { expanded = YES; }]
+        forControlEvents:UIControlEventPrimaryActionTriggered];
+    [cell.contentView addSubview:more];
+    SGPopularFit(cell, preview, 0, attributes);
+    SGPopularLayout(cell, preview, 0, NO);
+    expect(!expanded && !cell.contentView.hidden && attributes.size.height == 64, @"native footer preserved by default");
+    SGPopularFit(cell, preview, 5, attributes);
+    expect(!attributes.size.height, @"fixed five removes the faded preview and its button");
+    SGPopularReset(cell);
+    SGPopularLayout(cell, preview, 8, NO);
+    waitFor(^BOOL { return expanded; }, @"native sixth-track button expanded");
+    [fixture setFooter];
+    attributes.size = CGSizeMake(390, 44);
+    SGPopularFit(cell, SGPopularSongIn(fixture), 8, attributes);
+    expect(!attributes.size.height, @"fixed expanded limit removes Show less");
+    SGPopularReset(cell);
+    [more removeFromSuperview];
+    UIButton *menu = [[UIButton alloc] initWithFrame:CGRectMake(304, 8, 44, 48)];
+    [cell.contentView addSubview:menu];
+    subtitle.text = @"A long artist name with several featured artists";
+    subtitle.accessibilityIdentifier = @"Track.Row.Content.Subtitle";
+    SGShowStreams(cell.contentView, @"1,235,580");
+    UILabel *combined = streamLine(cell.contentView, @"1,235,580");
+    expect(combined && [combined.text containsString:@"A long artist"] &&
+           CGRectGetMaxX(combined.frame) < CGRectGetMinX(menu.frame) && CGRectGetMinX(combined.frame) > CGRectGetMaxX(badge.frame) &&
+           !combined.userInteractionEnabled && combined.lineBreakMode == NSLineBreakByTruncatingTail,
+           @"formatted credit clears its badge and menu with a trailing ellipsis");
+    SGShowStreams(cell.contentView, nil);
+    expect(!combined.superview && subtitle.alpha == 1, @"stock credit restored on reuse");
+    window.hidden = YES;
+}

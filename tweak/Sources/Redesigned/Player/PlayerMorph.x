@@ -54,6 +54,7 @@ static CGFloat screenRadius(void) {
 
 @class SGRPlayerMorph, SGRMorphFollower;
 @interface SGRMorphRoute : NSObject
+@property (nonatomic) BOOL opening;
 @property (nonatomic, weak) SGRMorphFollower *visual;
 @property (nonatomic, weak) SGRPlayerMorph *morph;
 @property (nonatomic, weak) UIView *overlay;
@@ -385,8 +386,14 @@ static CGFloat screenRadius(void) {
             self->_placedContents = CATransform3DScale(CATransform3DMakeTranslation(shift.x, shift.y, 0), scale, scale, 1);
             overlay.layer.sublayerTransform = self->_placedContents;
             self->_placed = YES;
-            self->_mask.frame = CGRectMake(target.x, target.y, sheet.size.width, sheet.size.height);
-            self->_mask.cornerRadius = radius;
+            if (self->_route.opening) {
+                // The mask shares the player's sublayer transform, including the translation to the sheet.
+                self->_mask.frame = CGRectMake(0, 0, full.size.width, sheet.size.height / scale);
+                self->_mask.cornerRadius = radius / scale;
+            } else {
+                self->_mask.frame = CGRectMake(target.x, target.y, sheet.size.width, sheet.size.height);
+                self->_mask.cornerRadius = radius;
+            }
         }
         if (self->_route.closing) {
             self->_dim.alpha = .25 * t;
@@ -712,6 +719,7 @@ static void compactTransition(id transition, id<UIViewControllerContextTransitio
     route.overlay = overlay;
     [entered setObject:route forKey:transition];
     if (overlay) objc_setAssociatedObject(overlay, &kMorphOwner, route, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    route.opening = opening;
     route.closing = !opening;
     route.drag = !opening && interactive;
     route.staged = !opening && !interactive && sMusicCloseEnabled;

@@ -250,6 +250,7 @@ void SGSettingsIndexMovesWith(SGModPage *page, NSArray *(^resolve)(NSArray *)) {
 @implementation SGSettingsIndex {
     NSMutableArray<SGSettingsHit *> *_all;
     NSMutableArray<SGSettingsPending *> *_todo;
+    NSUInteger _waiting;
     NSArray *(^_resolve)(NSArray *);
 }
 
@@ -257,6 +258,7 @@ void SGSettingsIndexMovesWith(SGModPage *page, NSArray *(^resolve)(NSArray *)) {
     _generation++;
     _all = [NSMutableArray array];
     _todo = [NSMutableArray array];
+    _waiting = 0;
     _resolve = objc_getAssociatedObject(root, &kPlacesKey);
     if (!root) return;
     void (^rename)(void) = objc_getAssociatedObject(root, &kRenameKey);
@@ -265,13 +267,14 @@ void SGSettingsIndexMovesWith(SGModPage *page, NSArray *(^resolve)(NSArray *)) {
 }
 
 - (BOOL)running {
-    return _todo != nil;
+    return _todo != nil || _waiting != 0;
 }
 
 - (void)stop {
     _generation++;
     _all = nil;
     _todo = nil;
+    _waiting = 0;
 }
 
 // Runs the pass the index was asked for, then asks for the one after it. A scheduled selector is given an object, so
@@ -330,7 +333,23 @@ void SGSettingsIndexMovesWith(SGModPage *page, NSArray *(^resolve)(NSArray *)) {
                 pending.opener = row.page;
                 pending.top = lead;
                 pending.depth = depth + 1;
-                [_todo addObject:pending];
+                if (!row.whenPageReady) {
+                    [_todo addObject:pending];
+                    continue;
+                }
+                _waiting++;
+                NSUInteger generation = _generation;
+                __weak typeof(self) weakSelf = self;
+                row.whenPageReady(^{
+                    SGSettingsIndex *index = weakSelf;
+                    if (!index || index.generation != generation) return;
+                    index->_waiting--;
+                    if (!index->_todo) {
+                        index->_todo = [NSMutableArray array];
+                        [index scheduleStep];
+                    }
+                    [index->_todo addObject:pending];
+                });
             }
         }
     }

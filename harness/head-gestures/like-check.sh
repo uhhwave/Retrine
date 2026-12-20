@@ -10,7 +10,7 @@ out, source = map(pathlib.Path, sys.argv[1:])
 text = source.read_text()
 protocol = text[text.index("@protocol SGCollectionPlatform"):text.index("// Tink,")]
 capture = text[text.index("static __weak id sg_platform;"):text.index("#pragma mark - the cue")]
-command = text[text.index("BOOL SGLikePlayingTrack(void)"):text.index("// Whether it was sent:")]
+command = text[text.index("BOOL SGLikeTrackURI("):text.index("// Whether it was sent:")]
 ctor = text[text.index("%ctor {"):text.index("    static SGHeadGesturesObserver *observer;")] + "}\n"
 (out / "capture.x").write_text(protocol + capture + command + ctor)
 PY

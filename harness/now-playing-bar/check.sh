@@ -41,6 +41,7 @@ xcrun clang -target "$TARGET" -fobjc-arc -g -O0 -DSG_MEDIA_CLOCK=SGBarFixtureClo
     -I"$SRC/Shared/Haptics" -I"$SRC/Shared/Player" "$OUT/ControlHaptics.gen.m" "$OUT/PlayerEvents.gen.m" \
     "$SRC/Redesigned/NowPlayingBar/BarSwipe.m" "$SRC/Redesigned/NowPlayingBar/BarSwipeArtwork.m" \
     "$HERE/check.m" "$HERE/../scene.m" "$HERE/stubs.m" "$OUT/BarConnect.gen.m" \
+    "$SRC/Shared/Connect/ListeningBanner.m" \
     "$SRC/Settings/SGMarquee.m" "$SRC/Redesigned/Kit/SGRTokens.m" "$SRC/Redesigned/Kit/SGRPalette.m" \
     -I"$SRC/Redesigned/Kit" "$SRC/Redesigned/Kit/SGRPlayingColour.m" "$OUT/SGRAccent.gen.m" \
     "$SRC/Redesigned/Kit/SGRAccentContext.m" "$SRC/Redesigned/Theme/SGRThemeStore.m" "$SRC/Core/SGTopController.m" \

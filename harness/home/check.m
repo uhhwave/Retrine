@@ -123,6 +123,7 @@ static void checkHeader(UIView *header, UICollectionView *list, BOOL look) {
 }
 
 static void check(UIWindow *window) {
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyHomeShelvesSeen];
     BOOL look = ![NSUserDefaults.standardUserDefaults boolForKey:@"harness.lookOff"];
     _TtC19Home_FunkisPageImpl20FunkisViewController *home = [_TtC19Home_FunkisPageImpl20FunkisViewController new];
     window.rootViewController = home;

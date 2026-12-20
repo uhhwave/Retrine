@@ -32,8 +32,8 @@ static NSDictionary<NSString *, id> *retrinePrefsSnapshot(void) {
 @property (nonatomic, weak) UISearchController *search;
 @end
 
-// The field's own box sits 8pt inside the bar, so the bar is set out by the table's margin less that: the field
-// lines up with the cards under it.
+// UISearchController reuses the bar's local origin inside its presentation container.
+// Keep the bar full width and inset its contents instead.
 @interface SGSettingsSearchHeader : UIView
 @property (nonatomic, weak) UITableView *table;
 @property (nonatomic, weak) UISearchBar *bar;
@@ -42,8 +42,9 @@ static NSDictionary<NSString *, id> *retrinePrefsSnapshot(void) {
 @implementation SGSettingsSearchHeader
 - (void)layoutSubviews {
     [super layoutSubviews];
-    CGFloat inset = MAX(0, self.table.layoutMargins.left - 8);
-    self.bar.frame = CGRectMake(inset, 0, MAX(0, self.bounds.size.width - 2 * inset), self.bounds.size.height);
+    UIEdgeInsets margins = self.table.layoutMargins;
+    self.bar.layoutMargins = UIEdgeInsetsMake(0, margins.left, 0, margins.right);
+    self.bar.frame = self.bounds;
 }
 @end
 
@@ -54,6 +55,7 @@ static NSDictionary<NSString *, id> *retrinePrefsSnapshot(void) {
     NSArray<SGSettingsHit *> *_hits;
     NSArray<SGSettingsHit *> *_recents;   // the recent places the rows read so far hold
     UILabel *_none;
+    __weak UIButton *_clear;
     id _defaultsObserver;
     SGSettingsHit *_selection;
     NSDictionary<NSString *, id> *_prefsSnapshot;
@@ -65,6 +67,7 @@ static NSDictionary<NSString *, id> *retrinePrefsSnapshot(void) {
 
 - (instancetype)init {
     if (!(self = [super initWithStyle:UITableViewStyleInsetGrouped])) return nil;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(styleSearch:) name:SGPageThemeDidChange object:nil];
     __weak typeof(self) weakSelf = self;
     _defaultsObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil
         usingBlock:^(NSNotification *note) {
@@ -83,8 +86,19 @@ static NSDictionary<NSString *, id> *retrinePrefsSnapshot(void) {
     [NSNotificationCenter.defaultCenter removeObserver:_defaultsObserver];
 }
 
+- (void)styleSearch:(NSNotification *)note {
+    UISearchBar *bar = self.bar;
+    bar.overrideUserInterfaceStyle = SGPageColors.style ?: UIUserInterfaceStyleDark;
+    UIColor *accent = SGGreen();
+    bar.tintColor = accent;
+    bar.searchTextField.tintColor = accent;
+    _clear.tintColor = accent;
+    _none.textColor = SGGrey();
+}
+
 - (void)handleDefaultsChanged {
     atomic_store_explicit(&_defaultsCheckPending, false, memory_order_release);
+    if (![self.bar.tintColor isEqual:SGGreen()]) [self styleSearch:nil];
     if (!_index) return;
     NSDictionary<NSString *, id> *current = retrinePrefsSnapshot();
     if ([current isEqualToDictionary:_prefsSnapshot]) return;
@@ -250,6 +264,7 @@ static NSDictionary<NSString *, id> *retrinePrefsSnapshot(void) {
     if (section != 0 || !_recents.count) return nil;
     UIView *header = SGSectionHeader(table, SGL(@"settings.search.recent.header", @"Recently Opened"));
     UIButton *clear = [UIButton buttonWithType:UIButtonTypeSystem];
+    _clear = clear;
     [clear setTitle:SGL(@"settings.search.recent.clear", @"Clear") forState:UIControlStateNormal];
     clear.titleLabel.font = SGSubtitleFont();
     clear.tintColor = SGGreen();
@@ -295,6 +310,7 @@ static NSDictionary<NSString *, id> *retrinePrefsSnapshot(void) {
 }
 
 - (void)willPresentSearchController:(UISearchController *)search {
+    [self styleSearch:nil];
     _selection = nil;
 }
 
@@ -346,7 +362,7 @@ void SGSettingsSearchAttach(SGModPage *page) {
     search.obscuresBackgroundDuringPresentation = NO;
     search.searchBar.placeholder = SGL(@"settings.search.placeholder", @"Search");
     search.searchBar.searchBarStyle = UISearchBarStyleMinimal;
-    search.searchBar.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    [results styleSearch:nil];
     [search.searchBar sizeToFit];
     // In the table's header rather than the navigation item: the page sits on Spotify's own stack, whose bar
     // is not the system's. The results show over this page only.

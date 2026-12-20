@@ -35,6 +35,7 @@ album_clang -Wno-deprecated-declarations -Dmain=MenuFixtureMain -DSGRAlbumPlayCo
 album_clang -Werror -Wno-deprecated-declarations -DSGR_ALBUM_COUNT_PROBE album-plays.m "$SRC/Redesigned/Album/AlbumPlays.m" \
     "$OUT"/AlbumRows.m "$OUT"/AlbumPlaysMenu.m "$OUT/menu-fixture.o" \
     "$SRC/Redesigned/Album/AlbumSpotifyCounts.m" "$SRC/Shared/AdBlock/Protobuf.m" \
+    "$SRC/Shared/SpotifyMetadata/SGSpotifyCounts.m" \
     "$SRC/Redesigned/Kit/SGRPlayingBarsView.m" ../shared/bars-player.m \
     "$SRC/Redesigned/Album/AlbumPlaysPlace.m" "$SRC/Redesigned/Album/AlbumPlaysText.m" \
     "$SRC/Core/SGLog.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGDataRoot.m" \

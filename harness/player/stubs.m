@@ -357,6 +357,7 @@ void SGLyricsDeleteSavedTranslation(NSString *track, NSString *language) {}
 // Local files: no edits in the harness, so the name is all PlayerLyrics.x needs to watch for one.
 #import "Shared/LocalFiles/LocalFiles.h"
 NSNotificationName const SGLocalFileEditsDidChangeNotification = @"harness.localFileEditsDidChange";
+NSNotificationName const SGLocalFileFallbackCoverDidChangeNotification = @"harness.localFileFallbackCoverDidChange";
 NSString *SGLocalFileCoverInURL(NSString *url) { return nil; }
 UIImage *SGLocalFileFallbackCover(SPTPlayerTrack *track, BOOL *isMetadata) {
     if (isMetadata) *isMetadata = NO;

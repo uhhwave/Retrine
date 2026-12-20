@@ -3,10 +3,14 @@
 #import "Redesigned/Kit/SGRField.h"
 #import "Redesigned/Kit/SGRFlow.h"
 #import "Redesigned/Kit/SGRFluid.h"
+#import "Redesigned/Kit/SGRFluidGPU.h"
+#import "Shared/ShaderPort/SGShaderPort.h"
 #import "Redesigned/Kit/SGRPalette.h"
+#import "Redesigned/Lyrics/LyricsLook.h"
 #import "Redesigned/Kit/SGRBridges.h"
+#import "Shared/Player/SGPlayingArtwork.h"
 #import "Shared/Player/SGMusicSpectrum.h"
-#import "../harness-fail.h"
+#import "../harness-wait.h"
 
 UIColor *SGRAccentColor(void) { return UIColor.greenColor; }
 static CFTimeInterval renderHold;
@@ -17,8 +21,13 @@ UIColor *SGRFieldColorFor(UIColor *color) { return color; }
 
 static dispatch_block_t preparation;
 void SGRProbeScheduleFluid(UIImage *image, dispatch_block_t prepare) { preparation = prepare; }
-void SGMusicSpectrumAddReader(void) { HARNESS_FAIL(@"held field started audio analysis"); }
-void SGMusicSpectrumRemoveReader(void) {}
+static BOOL allowSpectrum;
+static NSInteger readers;
+void SGMusicSpectrumAddReader(void) {
+    if (!allowSpectrum) HARNESS_FAIL(@"held field started audio analysis");
+    readers++;
+}
+void SGMusicSpectrumRemoveReader(void) { readers--; }
 uint64_t SGMusicSpectrumReadings(void) { return 0; }
 BOOL SGMusicSpectrumReading(uint64_t index, float levels[3]) { return NO; }
 
@@ -31,6 +40,10 @@ BOOL SGMusicSpectrumReading(uint64_t index, float levels[3]) { return NO; }
 @end
 static FieldPlayback *playback;
 static UIImage *previousCover;
+static UIImage *currentCover;
+static BOOL withdrawn;
+NSNotificationName const SGCurrentArtworkDidChange = @"SGCurrentArtworkDidChange";
+UIImage *SGCurrentArtwork(void) { return withdrawn ? nil : currentCover; }
 static UIColor *sg_spotifyColor;
 static NSString *sg_spotifyColorTrack;
 SPTPlayerState *SGPlayerState(void) { return (id)playback; }
@@ -40,9 +53,9 @@ NSURL *SGAlbumCoverStillURL(NSString *album) {
 }
 NSString *SGLocalFileCoverInURL(NSString *url) { return [url isEqual:@"edited"] ? @"/edited.jpg" : nil; }
 UIImage *SGRNowPlayingArtwork(NSString **owner, NSString **identity) {
-    *owner = @"previous";
-    *identity = @"previous";
-    return previousCover;
+    *owner = currentCover ? @"current" : @"previous";
+    if (identity) *identity = *owner;
+    return currentCover ?: previousCover;
 }
 static BOOL SGRPlayerPageOpen(void) { return YES; }
 static BOOL SGRPlayerTwoColumns(void) { return NO; }
@@ -59,11 +72,18 @@ static NSMutableArray<void (^)(void)> *pending;
 static NSMutableArray<UIImage *> *fieldRequests, *accentRequests;
 static BOOL active = YES;
 static BOOL sg_resigned = NO;
-static BOOL sg_enteringForeground = NO;
 static SGRArtworkField *sg_field;
+static SGRArtworkField *SGRPlayerField(void) { return sg_field; }
+static BOOL sg_covering;
+static SGShaderPortCoverage shader;
+SGShaderPortCoverage SGShaderPortFieldCoverage(UIView *field) { return shader; }
+#define SG_CLOVER 1
+#include "motion-coverage.inc"
+#undef SG_CLOVER
 BOOL SGRArtworkAppIsActive(void) { return active; }
 static NSUInteger accents;
-static BOOL SGRPlayerFollowsCover(void) { return YES; }
+static BOOL controlsFollow = YES;
+static BOOL SGRPlayerFollowsCover(void) { return controlsFollow; }
 static void SGRPlayerSetCoverAccent(UIColor *color) { accents++; }
 #include "follow-cover.inc"
 
@@ -197,6 +217,45 @@ static void finishPreparation(void) {
     __block BOOL drained = NO;
     dispatch_async(dispatch_get_main_queue(), ^{ drained = YES; });
     while (!drained) [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:NSDate.distantFuture];
+}
+
+static void checkShaderHold(UIImage *art) {
+    SGRFluidRenderer original = SGRFluidRendererChosen();
+    SGRSetFluidRenderer(SGRFluidRendererSmooth);
+    HarnessAttachedField *field = [[HarnessAttachedField alloc] initWithFrame:CGRectMake(0, 0, 300, 500)];
+    field.traitOverrides.displayScale = 2;
+    sg_field = field;
+    field.hostWindow = [[HarnessSceneWindow alloc] initWithFrame:field.bounds];
+    field.motionHeld = YES;
+    field.fluid = YES;
+    [field layoutIfNeeded];
+    SGRFluidLayer *fluid = [field valueForKey:@"fluidLayer"];
+    SGRFluidGPULayer *gpu = [fluid valueForKey:@"gpu"];
+    HARNESS_CHECK(gpu);
+    HARNESS_AWAIT(gpu.ready);
+    [field setArtwork:art identity:@"shader" animated:NO];
+    finishPreparation();
+    deliver(takeReplies());
+    cover(YES);
+    shader = SGShaderPortFieldOnly;
+    updateFieldCoverage();
+    cover(NO);
+    field.motionHeld = NO;
+    HARNESS_CHECK(gpu.held && !gpu.rendering && !readers);
+    shader = SGShaderPortUncovered;
+    allowSpectrum = YES;
+    updateFieldCoverage();
+    HARNESS_AWAIT(gpu.rendering && readers == 1);
+    allowSpectrum = NO;
+    shader = SGShaderPortFieldAndCover;
+    updateFieldCoverage();
+    HARNESS_CHECK(gpu.held && !gpu.rendering && !readers);
+    field.hostWindow = nil;
+    [field didMoveToWindow];
+    shader = SGShaderPortUncovered;
+    sg_field = nil;
+    SGRSetFluidRenderer(original);
+    puts("PASS: Smooth Fluid display link and spectrum stay off across clip-to-shader handoff, resume on release");
 }
 
 static void checkHandover(UIImage *first, UIImage *second, UIImage *third) {
@@ -506,10 +565,53 @@ int main(void) {
         check(showsBackdrop(still, image), "the new track's own cover supersedes its provisional color");
         checkResignWhileAccessorActive(image, latest);
         checkSceneOnlyBackgroundAndMove(image, latest);
+        checkShaderHold(image);
         checkHandover(image, latest, [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
             [UIColor.greenColor setFill];
             UIRectFill(CGRectMake(0, 0, 8, 8));
         }]);
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        id saved = [defaults objectForKey:SGRKeyLyricsColors];
+        observeCurrentCover();
+        SGRSetLyricsColorMode(SGRLyricsColorCover);
+        for (NSNumber *enabled in @[@NO, @YES]) {
+            controlsFollow = enabled.boolValue;
+            NSUInteger before = accents;
+            currentCover = image;
+            refreshLyricsCover();
+            deliver(takeReplies());
+            UIColor *ink = SGRLyricsVoiceColor(SGRLyricsSolo, SGRLyricsColorModeNow(), NO);
+            CGFloat r, g, b;
+            check([ink getRed:&r green:&g blue:&b alpha:NULL] && b > r && b > g &&
+                  accents == before + enabled.integerValue, "blue lyrics follow artwork independently of the player controls");
+            NSUInteger painted = accents;
+            withdrawn = YES;
+            [NSNotificationCenter.defaultCenter postNotificationName:SGCurrentArtworkDidChange object:nil];
+            check([SGRLyricsVoiceColor(SGRLyricsSolo, SGRLyricsColorModeNow(), NO) isEqual:UIColor.whiteColor] &&
+                  accents == painted, "withdrawal clears lyrics immediately without clearing the held control accent");
+            withdrawn = NO;
+            [NSNotificationCenter.defaultCenter postNotificationName:SGCurrentArtworkDidChange object:nil];
+            NSArray *lateCover = takeReplies();
+            withdrawn = YES;
+            [NSNotificationCenter.defaultCenter postNotificationName:SGCurrentArtworkDidChange object:nil];
+            deliver(lateCover);
+            check(lateCover.count && [SGRLyricsVoiceColor(SGRLyricsSolo, SGRLyricsColorModeNow(), NO) isEqual:UIColor.whiteColor],
+                  "a late palette cannot tint lyrics with withdrawn artwork");
+            currentCover = latest;
+            withdrawn = NO;
+            showArtwork(nil, YES);
+            [NSNotificationCenter.defaultCenter postNotificationName:SGCurrentArtworkDidChange object:nil];
+            deliver(takeReplies());
+            ink = SGRLyricsVoiceColor(SGRLyricsSolo, SGRLyricsColorModeNow(), NO);
+            check([ink getRed:&r green:&g blue:&b alpha:NULL] && b > r && b > g,
+                  "same-track replacement restores cover ink despite the retained display identity");
+            currentCover = nil;
+            refreshLyricsCover();
+            check([SGRLyricsVoiceColor(SGRLyricsSolo, SGRLyricsColorModeNow(), NO) isEqual:UIColor.whiteColor],
+                  "the previous track's held artwork cannot tint lyrics");
+        }
+        if (saved) [defaults setObject:saved forKey:SGRKeyLyricsColors];
+        else [defaults removeObjectForKey:SGRKeyLyricsColors];
         checkDrift();
         printf("%d failed\n", failures);
         return failures ? 1 : 0;

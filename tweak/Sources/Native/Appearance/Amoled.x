@@ -6,6 +6,7 @@
 // message bar and the player's bottom gradient view.
 #import "Core/SGCore.h"
 #import "Appearance.h"
+#import "Shared/AppBackground/SGAppBackground.h"
 
 // Neutral and darker than #1A1A1A, but not already black.
 static BOOL isBaseGrey(CGColorRef color) {
@@ -24,7 +25,7 @@ static CGColorRef copyBlack(CGColorRef color) {
 
 %hook CALayer
 - (void)setBackgroundColor:(CGColorRef)color {
-    if (!isBaseGrey(color)) {
+    if (!isBaseGrey(color) || SGBackgroundLayer(self)) {
         %orig;
         return;
     }

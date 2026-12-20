@@ -641,6 +641,17 @@ static NSString *creatorPictureState(UIView *root) {
 // only the title and the count (the count in a stack of its own, 314pt of label and a 56pt spacer), no add or
 // more in the row, the play button 80x48 with its 48pt disc at x=16, and LiquidGlass.gradientContainer, the
 // scrim Spotify fades in as the page scrolls. `liked` on the launch line builds it; at 3 s it is scrolled.
+static void checkLikedActions(SGRHeaderInfo *info) {
+    UIWindow *window = info.window;
+    for (NSString *key in @[@"shuffle", @"play", @"trailing"]) {
+        UIView *button = [info valueForKey:key];
+        CGRect bounds = [button convertRect:button.bounds toView:window];
+        HARNESS_CHECK(!CGRectIsEmpty(bounds) && CGRectContainsRect(SGRVisibleRectInWindow(button), bounds));
+        UIView *hit = [window hitTest:CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds)) withEvent:nil];
+        HARNESS_CHECK([hit isDescendantOfView:button]);
+    }
+}
+
 static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat W) {
     BOOL artistPage = [page isKindOfClass:_TtC27CollectionArtist_ArtistImpl30CollectionArtistViewController.class];
     UIViewController *headerVC = artistPage ? [MockCollectionArtistHeaderViewController new] : [SPTFreeTierPlaylistEncoreHeaderViewController new];
@@ -668,9 +679,12 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
 
     // Loading, the block sits above the icon's slot (so the slot is the lowest child) and moves down after.
     UIView *block = box(layout, UIView.class, CGRectMake(0, 20, 386, 108.67), nil);
+    if (!artistPage) block.clipsToBounds = YES;
     BOOL checkClip = [NSProcessInfo.processInfo.arguments containsObject:@"check-clip"];
     dispatch_block_t finishLoading = ^{
         CGFloat restingOffset = 0;
+        CGRect openingBadge = CGRectZero;
+        CGFloat openingTitle = 0;
         if (checkClip) {
             if (!list.superview) {
                 [layout layoutIfNeeded];
@@ -686,8 +700,16 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
             restingOffset = artistPage ? -list.adjustedContentInset.top : -238;
             list.contentOffset = CGPointMake(0, restingOffset);
             [layout layoutIfNeeded];
-            if ([page isKindOfClass:_TtC35ListUXPlatform_FreeTierPlaylistImpl17FTPViewController.class])
-                HARNESS_CHECK(veilFind(layout, @"SGRHeaderInfo").layer.mask);
+            if (!artistPage) {
+                SGRHeaderInfo *opening = (id)veilFind(layout, @"SGRHeaderInfo");
+                [opening layoutIfNeeded];
+                openingTitle = [veilTitle(opening) convertPoint:CGPointZero toView:layout].y;
+                CALayer *art = layout.layer.sublayers.lastObject;
+                openingBadge = art.frame;
+                HARNESS_CHECK(art.contents && CGRectEqualToRect(art.bounds, CGRectMake(0, 0, 44, 44)));
+                HARNESS_CHECK(CGRectGetMaxY(openingBadge) + 8 <= openingTitle && !opening.layer.mask);
+                checkLikedActions(opening);
+            }
         }
         // UIScrollView snaps offsets to pixels. Give the midpoint sample an exact 5pt travel.
         block.frame = CGRectMake(0, checkClip ? 129 : 129.33, 386, 108.67);
@@ -731,18 +753,25 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
             }
             [info layoutIfNeeded];
             HARNESS_CHECK(!info.layer.mask);
+            if (collection) checkLikedActions(info);
             CGRect rest = header.frame;
             void (^place)(CGFloat) = ^(CGFloat d) {
                 header.frame = CGRectOffset(rest, 0, -d);
                 list.contentOffset = CGPointMake(0, restingOffset + d);
             };
             UILabel *title = veilTitle(info), *compact = info.compactTitle;
+            dispatch_block_t checkHandoff = ^{
+                if (!collection || compact.alpha == 0 || badge.hidden || badge.opacity == 0 || !badge.superlayer) return;
+                CGRect heart = [badge convertRect:badge.bounds toLayer:page.view.layer];
+                HARNESS_CHECK(!CGRectIntersectsRect(heart, compact.frame));
+            };
             HARNESS_CHECK(compact.superview == page.view && [compact.text isEqual:title.text]);
             CGFloat travel = [title convertPoint:CGPointZero toView:nil].y - veilBarLine(info);
             HARNESS_CHECK(travel > 0 && travel < 44 && title.alpha == 1 && compact.alpha == 0);
             CGFloat previous = 0;
             for (int i = 1; i <= 10; i++) {
                 place(travel * i / 10);
+                checkHandoff();
                 HARNESS_CHECK(fabs(title.alpha + compact.alpha - 1) < 0.001);
                 HARNESS_CHECK(compact.alpha >= previous && compact.alpha - previous < 0.25);
                 if (i == 5 && fabs(compact.alpha - 0.5) >= 0.01)
@@ -757,6 +786,7 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
             place(mid);
             veilCheckBarClip(info);
             HARNESS_CHECK(title.alpha == 0 && compact.alpha == 1);
+            checkHandoff();
             if (artistPage) {
                 UIBarButtonItem *select = [[UIBarButtonItem alloc] initWithCustomView:[UIButton new]];
                 page.navigationItem.leftBarButtonItem = select;
@@ -780,6 +810,8 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
             [layout setNeedsLayout];
             [layout layoutIfNeeded];
             if (collection) {
+                HARNESS_CHECK(fabs(openingTitle - [title convertPoint:CGPointZero toView:layout].y) < 1 &&
+                              fabs(CGRectGetMinY(openingBadge) - CGRectGetMinY(badge.frame)) < 1);
                 HARNESS_CHECK(title && badge.superlayer == layout.layer && badge.contents);
                 HARNESS_CHECK(CGRectEqualToRect(badge.bounds, CGRectMake(0, 0, 44, 44)));
                 HARNESS_CHECK(CGRectGetMidX(badge.frame) == CGRectGetMidX(layout.bounds));
@@ -790,10 +822,38 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
                 [layout layoutIfNeeded];
                 HARNESS_CHECK(badge.superlayer && badge.bounds.size.height > 0 &&
                               CGRectGetMinY(badge.frame) >= CGRectGetMaxY(toolbar.frame) + 8);
-                toolbar.hidden = YES;
+                UIView *accessory = box(headerLayout, UIView.class, headerLayout.bounds, @"_topAccessoryViewContainer");
+                [accessory addSubview:toolbar];
+                accessory.alpha = 0;
+                toolbar.frame = CGRectMake(16, [title convertPoint:CGPointZero toView:layout].y - 54, W - 32, 36);
                 [layout setNeedsLayout];
                 [layout layoutIfNeeded];
-                HARNESS_CHECK(badge.bounds.size.height == 44);
+                HARNESS_CHECK(CGRectEqualToRect(badge.bounds, CGRectMake(0, 0, 44, 44)));
+                accessory.alpha = 1;
+                for (NSNumber *distance in @[@16, @40, @16, @72, @136, @72, @0, @(-40), @0]) {
+                    CGFloat pull = distance.doubleValue;
+                    CGFloat stretch = MAX(0, pull - 72);
+                    place(stretch - pull);
+                    list.contentOffset = CGPointMake(0, restingOffset - pull);
+                    accessory.hidden = pull <= 0;
+                    wash.frame = CGRectMake(0, 0, W, 238 + stretch);
+                    layout.frame = CGRectMake(0, 0, W, 238 + stretch);
+                    block.frame = CGRectMake(0, 129 + stretch, 386, 108.67);
+                    toolbar.frame = CGRectMake(16, openingTitle - 54, W - 32, 36);
+                    [layout setNeedsLayout];
+                    [layout layoutIfNeeded];
+                    CGRect heart = [badge convertRect:badge.bounds toLayer:page.view.layer];
+                    HARNESS_CHECK(badge.superlayer && CGSizeEqualToSize(heart.size, CGSizeMake(44, 44)));
+                    if (pull >= 0) HARNESS_CHECK(!badge.hidden && badge.opacity == 1);
+                    if (!accessory.hidden) {
+                        CGRect search = [toolbar convertRect:toolbar.bounds toView:page.view];
+                        HARNESS_CHECK(CGRectGetMinY(heart) >= page.view.window.safeAreaInsets.top);
+                        HARNESS_CHECK(CGRectGetMaxY(heart) + 8 <= CGRectGetMinY(search) ||
+                                      CGRectGetMinY(heart) >= CGRectGetMaxY(search) + 8);
+                        HARNESS_CHECK(!CGRectIntersectsRect(heart, [title convertRect:title.bounds toView:page.view]));
+                        if (pull < 72) HARNESS_CHECK(CGRectGetMinY(heart) >= veilBarLine(info));
+                    }
+                }
             }
             HARNESS_CHECK(title.alpha == 1 && compact.alpha == 0 && !info.layer.mask);
             NSLog(@"[harness] PASS %@ coverless handoff over %.2fpt, rest and bounce", artistPage ? @"CollectionArtist" : @"Liked Songs", travel);
@@ -854,6 +914,7 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
     box(scrim, UIView.class, scrim.bounds, @"LiquidGlass.GradientView").backgroundColor = [UIColor colorWithRed:0.25 green:0.3 blue:0.9 alpha:1];
 
     UIView *foreground = box(headerLayout, UIView.class, headerLayout.bounds, @"_foregroundViewContainer");
+    foreground.userInteractionEnabled = NO;
     UIView *playButton = box(foreground, _TtC28EncoreConsumerMobile_BaseKit14PlayButtonView.class, CGRectMake(322, 182, 80, 48), @"header-play-button");
     UIControl *condensed = (UIControl *)box(playButton, MockCondensedButton.class, CGRectMake(16, 0, 48, 48), nil);
     condensed.accessibilityLabel = @"Shuffle Play";

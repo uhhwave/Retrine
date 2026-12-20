@@ -18,6 +18,15 @@ cat > "$OUT/KaraokeGate.m" <<'OBJC'
 extern void sg_gate_karaokeAsync(dispatch_queue_t queue, dispatch_block_t block);
 #define dispatch_async sg_gate_karaokeAsync
 #import "Redesigned/Lyrics/SGRKaraokeView.m"
+#if __has_include("Redesigned/Lyrics/SGRKaraokeViewPrivate.h")
+#import "Redesigned/Lyrics/SGRKaraokeView+Actions.m"
+#import "Redesigned/Lyrics/SGRKaraokeView+Browsing.m"
+#import "Redesigned/Lyrics/SGRKaraokeView+Layout.m"
+#import "Redesigned/Lyrics/SGRKaraokeView+Menu.m"
+#import "Redesigned/Lyrics/SGRKaraokeView+Playback.m"
+#import "Redesigned/Lyrics/SGRKaraokeView+Translations.m"
+#import "Redesigned/Lyrics/SGRKaraokeView+Viewport.m"
+#endif
 #undef dispatch_async
 OBJC
 

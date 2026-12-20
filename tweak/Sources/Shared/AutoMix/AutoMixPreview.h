@@ -2,13 +2,12 @@
 // drawn as two curves over a beat grid, the outgoing song falling and the incoming one rising, with a title and a
 // subtitle that say it in words. It reads the rows through the page and never writes a setting.
 //
-// The page also holds three options for the redesigned player (Redesigned/Player/PlayerMix.x reads them), here so
-// either side can name them: Shared never imports the redesign.
+// The player options live here so both looks can read them.
 //
 // Threading: main thread only.
 #import <UIKit/UIKit.h>
 
-// Each off until switched on; shown on the page while AutoMix is on, and read by the redesigned player only.
+// Each off until switched on; the queue and artwork options are for the redesigned player only.
 #define SGKeyAutoMixShowProgress @"spotifyglass.automix.show-progress"
 #define SGKeyAutoMixShowQueue @"spotifyglass.automix.show-queue"
 #define SGKeyAutoMixArtwork @"spotifyglass.automix.artwork"

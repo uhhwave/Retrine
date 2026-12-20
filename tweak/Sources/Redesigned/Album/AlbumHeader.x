@@ -2183,7 +2183,7 @@ static void applyHeader(UIView *header, UIView *page) {
     }
     SGRKeepOpaque(header.superview);
     hero.navigationBar = bar;
-    [info clipUnderTopBarFollowing:scroll onPage:page];
+    [info clipUnderTopBarFollowing:scroll onPage:page hero:hero];
     SGRHeroVeil *veil = hero.veil;
     if (veil) {
         [veil followScroll:scroll];

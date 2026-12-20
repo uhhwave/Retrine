@@ -74,8 +74,12 @@ public final class SGRReleasesPageFixture: NSObject {
     public static func setAlbums(_ albums: [String], on controller: ReleasesViewController) {
         var items = [Int: Entry]()
         for (i, album) in albums.enumerated() {
-            guard let url = URL(string: album) else { return }
-            let props = ReleasesPageItem.releaseRow(.init(id: album, uri: url))
+            let props: ReleasesPageItem
+            if album.hasPrefix("spotify:album:"), let url = URL(string: album) {
+                props = .releaseRow(.init(id: album, uri: url))
+            } else {
+                props = .titleRow(.init(id: album, title: album))
+            }
             items[i] = Entry(item: Item(configuration: ElementContentConfiguration(id: album, props: props)))
         }
         let snapshot = Snapshot(sections: [Section(items: Array(albums.indices))], items: items)

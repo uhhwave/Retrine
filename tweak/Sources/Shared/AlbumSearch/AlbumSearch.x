@@ -1,6 +1,8 @@
 #import "Core/SGCore.h"
 #import "Shared/AlbumQueue/AlbumPage.h"
-#import "Shared/GlassNotice/SGGlassNotice.h"
+#import "Shared/HeadGestures/HeadGestures.h"
+#import "Shared/LikedSongs/ArtistList.h"
+#import "Shared/LikedSongs/TrackActions.inc"
 #import "Shared/LikedSongs/LikedSearch.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Player/TrackPlayback.h"
@@ -28,8 +30,69 @@ static BOOL trackList(UIView *view) {
     return [view isKindOfClass:UICollectionView.class] && SGClassNamed(view.superview.class, @"CreativeWorkTemplateListView");
 }
 
-static BOOL atTop(UIScrollView *scroll) {
-    return scroll.contentOffset.y <= -scroll.adjustedContentInset.top;
+static UICollectionView *albumList(UIView *page) {
+    static char key;
+    return (id)SGFindRemembered(page, &key, ^BOOL(UIView *v) { return trackList(v); });
+}
+
+static UIScrollView *albumOverlay(UIView *page) {
+    static char key;
+    return (id)SGFindRemembered(page, &key, ^BOOL(UIView *v) {
+        return [v isKindOfClass:UIScrollView.class] &&
+            [v.accessibilityIdentifier isEqual:@"PCFFTabLayoutViewController.overlayScrollView"];
+    });
+}
+
+static UIControl *trackMenuButton(UICollectionView *list, NSString *uri) {
+    NSString *identifier = [SGAlbumQueueButtonPrefix stringByAppendingString:[uri componentsSeparatedByString:@":"].lastObject];
+    for (UICollectionViewCell *cell in list.visibleCells) {
+        UIControl *button = (id)SGFirstView(cell, ^BOOL(UIView *view) {
+            return [view isKindOfClass:UIControl.class] && [view.accessibilityIdentifier isEqual:identifier];
+        });
+        if (button.enabled) return button;
+    }
+    return nil;
+}
+
+static BOOL openTrackMenu(UIControl *button) {
+    if (button.allControlEvents & UIControlEventPrimaryActionTriggered)
+        [button sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
+    else if (button.allControlEvents & UIControlEventTouchUpInside)
+        [button sendActionsForControlEvents:UIControlEventTouchUpInside];
+    else return [button accessibilityActivate];
+    return YES;
+}
+
+static NSArray<UIAction *> *trackActions(SGTrackSearchResults *panel, UIView *page, NSString *albumURI, NSString *uri) {
+    __weak SGTrackSearchResults *weak = panel;
+    __weak UIView *weakPage = page;
+    void (^failed)(void) = ^{
+        [SGGlassNotice showIn:weak.window title:SGL(@"liked.failed", @"Couldn’t update the selected songs.")
+                       detail:nil symbol:@"exclamationmark.circle"];
+    };
+    NSMutableArray *actions = [NSMutableArray array];
+    [actions addObject:[UIAction actionWithTitle:SGL(@"settings.context_menu.quick.add_to_playlist", @"Add to Playlist")
+        image:[UIImage systemImageNamed:@"text.badge.plus"] identifier:nil handler:^(UIAction *action) {
+            if (!SGAddTracksToPlaylist(@[uri])) failed();
+        }]];
+    [actions addObject:[UIAction actionWithTitle:SGL(@"album.search.like", @"Add to Liked Songs")
+        image:[UIImage systemImageNamed:@"heart"] identifier:nil handler:^(UIAction *action) {
+            if (!SGLikeTrackURI(uri)) failed();
+        }]];
+    [actions addObject:[UIAction actionWithTitle:SGL(@"settings.album.queue.add", @"Add to Queue")
+        image:[UIImage systemImageNamed:@"text.line.first.and.arrowtriangle.forward"] identifier:nil handler:^(UIAction *action) {
+            SGQueueTracksWithConfirmation(@[uri], weak.window);
+        }]];
+    if (trackMenuButton(albumList(page), uri)) {
+        [actions addObject:[UIAction actionWithTitle:SGL(@"settings.album.hide.more.title", @"More options")
+            image:[UIImage systemImageNamed:@"ellipsis"] identifier:nil handler:^(UIAction *action) {
+                UIView *live = weakPage;
+                if ([SGAlbumPageURI(live) isEqual:albumURI] && openTrackMenu(trackMenuButton(albumList(live), uri))) return;
+                [SGGlassNotice showIn:weak.window title:SGL(@"album.search.menu_failed", @"Can’t open track options. Try ⋯ next to the track on the album.")
+                                     detail:nil symbol:@"exclamationmark.circle"];
+            }]];
+    }
+    return actions;
 }
 
 @interface SGAlbumSearch : NSObject <UIGestureRecognizerDelegate>
@@ -46,8 +109,19 @@ static BOOL atTop(UIScrollView *scroll) {
     [self.panel removeFromSuperview];
 }
 
+- (BOOL)coveredByPresentation {
+    UIView *host = self.page.superview;
+    if (!host || host.window || self.panel.superview != host) return NO;
+    for (UIResponder *r = self.page.nextResponder; r; r = r.nextResponder) {
+        if (![r isKindOfClass:UIViewController.class]) continue;
+        UIViewController *controller = (id)r;
+        return controller.presentedViewController && !controller.isMovingFromParentViewController && !controller.isBeingDismissed;
+    }
+    return NO;
+}
+
 - (void)update {
-    if (!self.page.window || !SGEnabled(SGKeyAlbumPullSearch)) {
+    if (!SGEnabled(SGKeyAlbumPullSearch) || (!self.page.window && ![self coveredByPresentation])) {
         if (self.pull) [self detach];
     } else if (!self.pull) {
         // Short releases may not bounce. Measure the finger's travel, not the list's overscroll.
@@ -85,13 +159,9 @@ static BOOL atTop(UIScrollView *scroll) {
     }
     if (!header && !list) return NO;
     // The header and the track list are siblings. PCFF scrolls both via a separate overlay.
-    static char overlayKey, listKey;
-    UIScrollView *overlay = (id)SGFindRemembered(page, &overlayKey, ^BOOL(UIView *v) {
-        return [v isKindOfClass:UIScrollView.class] &&
-            [v.accessibilityIdentifier isEqual:@"PCFFTabLayoutViewController.overlayScrollView"];
-    });
-    if (!list) list = (id)SGFindRemembered(page, &listKey, ^BOOL(UIView *v) { return trackList(v); });
-    return (overlay || list) && (!overlay || atTop(overlay)) && (!list || atTop(list));
+    UIScrollView *overlay = albumOverlay(page);
+    if (!list) list = albumList(page);
+    return (overlay || list) && SGSearchScrollDistance(overlay) <= 0 && SGSearchScrollDistance(list) <= 0;
 }
 
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
@@ -114,6 +184,12 @@ static BOOL atTop(UIScrollView *scroll) {
     SGTrackSearchResults *panel = [SGTrackSearchResults new];
     self.panel = panel;
     __weak UIView *weakPage = page;
+    if (!SGFlag(SGKeyArtistSearchPinned, NO))
+        [panel followAlbumOverlay:albumOverlay(page) list:albumList(page)];
+    __weak SGTrackSearchResults *weak = panel;
+    panel.albumMenu = ^NSArray<UIAction *> *(NSString *uri) {
+        return trackActions(weak, weakPage, albumURI, uri);
+    };
     [panel showOn:page playAlbumTrack:^BOOL(NSArray<NSString *> *tracks, NSURL *selected) {
         if (!weakPage.window || ![SGAlbumPageURI(weakPage) isEqual:albumURI]) return NO;
         void (^failed)(NSError *) = ^(NSError *error) {
@@ -126,7 +202,6 @@ static BOOL atTop(UIScrollView *scroll) {
         if ([task respondsToSelector:@selector(addErrorCallback:on:)]) [task addErrorCallback:failed on:dispatch_get_main_queue()];
         return YES;
     }];
-    __weak SGTrackSearchResults *weak = panel;
     panel.cancelRequest = SGSpotifyMetadataRequest(path, nil, ^(NSData *data, NSInteger status, NSError *error) {
         NSMutableArray *tracks = [NSMutableArray array];
         NSMutableDictionary *metadata = [NSMutableDictionary dictionary];
@@ -154,6 +229,7 @@ static BOOL atTop(UIScrollView *scroll) {
     SGAlbumSearch *search = objc_getAssociatedObject(page, &key);
     if (!page.window) {
         [search update];
+        if (search.pull) return;
         search.page = nil;
         if (search) [NSNotificationCenter.defaultCenter removeObserver:search];
         objc_setAssociatedObject(page, &key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);

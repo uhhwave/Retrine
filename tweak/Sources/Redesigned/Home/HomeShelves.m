@@ -107,15 +107,30 @@ static NSMutableDictionary<NSString *, NSDictionary<NSString *, NSDate *> *> *se
     return table;
 }
 
-void SGRHomeNoteShelf(NSString *identity) {
-    if (!identity.length) return;
+static BOOL noteShelf(NSString *identity) {
+    if (!identity.length) return NO;
     NSDictionary<NSString *, NSDate *> *dates = seen()[identity];
     // A pass of Home sees every shelf again; the store is written once an hour per shelf.
-    if (dates && -dates[@"last"].timeIntervalSinceNow < kSeenWriteEvery) return;
+    if (dates && -dates[@"last"].timeIntervalSinceNow < kSeenWriteEvery) return NO;
     NSDate *now = [NSDate date];
     seen()[identity] = @{@"first": dates[@"first"] ?: now, @"last": now};
-    [NSUserDefaults.standardUserDefaults setObject:seen() forKey:SGRKeyHomeShelvesSeen];
     if (!dates) SGLog(@"redesign home: shelf \"%@\" seen for the first time", identity);
+    return YES;
+}
+
+static void saveShelves(void) {
+    [NSUserDefaults.standardUserDefaults setObject:seen() forKey:SGRKeyHomeShelvesSeen];
+}
+
+// Each defaults write serializes the whole history and wakes every defaults observer.
+void SGRHomeNoteShelves(NSArray<NSString *> *identities) {
+    BOOL changed = NO;
+    for (NSString *identity in identities) if (noteShelf(identity)) changed = YES;
+    if (changed) saveShelves();
+}
+
+void SGRHomeNoteShelf(NSString *identity) {
+    if (noteShelf(identity)) saveShelves();
 }
 
 // In the order first seen: Home's own order on the first day, a new shelf after the ones before it.

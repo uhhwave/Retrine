@@ -81,18 +81,14 @@
 
 "clover.lock.cache" = "正在检查缓存…";
 "clover.lock.card" = "卡片已就绪";
-"clover.lock.cards" = "卡片已就绪";
 "clover.lock.clip" = "片段已就绪";
 "clover.lock.clip_failed" = "片段生成失败";
 "clover.lock.encoding" = "卡片编码失败";
 "clover.lock.foreground" = "等待应用回到前台";
-"clover.lock.partial" = "缓存不完整";
-"clover.lock.preparing_cards" = "正在准备卡片";
 "clover.lock.preparing_clip" = "正在准备片段…";
 "clover.lock.preview" = "正在准备预览…";
 "clover.lock.preview_failed" = "预览失败";
 "clover.lock.support" = "等待 3:4 封面支持";
-"clover.lock.unavailable" = "卡片不可用";
 
 "clover.metal.background" = "不支持的歌词背景绑定。";
 "clover.metal.binding" = "不支持的片段绑定：%@";
@@ -124,9 +120,6 @@
 "clover.card.play" = "▶ 播放";
 "clover.card.post" = "←   帖子";
 "clover.card.rest" = "间奏";
-"clover.design.native" = "原生";
-"clover.design.original" = "原版";
-"clover.design.title" = "卡片设计";
 "clover.library.lyrics" = "同步歌词（内置）";
 "clover.lock.playback" = "正在等待播放";
 "clover.performance.auto" = "自动";
@@ -138,7 +131,6 @@
 "clover.performance.saver" = "省电";
 "clover.performance.scaled" = "最高 %ld FPS · 播放器分辨率 %ld%%";
 "clover.performance.title" = "性能";
-"clover.settings.card_intro" = "原生设计仅在需要时绘制歌词。原版设计使用 WebKit 还原文件中的样式，可能会消耗更多电量。准备卡片时请保持 Spotify 在前台运行。文件更改后会恢复为原生设计。";
 "clover.settings.count" = "已导入：%lu";
 "clover.settings.discord" = "Discord";
 "clover.settings.enable" = "启用 Clover";
@@ -212,6 +204,7 @@
 "liked.all" = "全选";
 "liked.search" = "歌曲名、艺人或专辑";
 "liked.search.loading" = "正在搜索…";
+"liked.search.no_results" = "未找到与“%@”相关的结果。";
 "liked.search.partial" = "部分歌曲无法搜索。";
 "liked.none" = "取消全选";
 "liked.color" = "多选颜色";
@@ -345,6 +338,10 @@
 "player.audio_quality.tier.very_high" = "极高";
 "player.audio_quality.title" = "音质";
 "player.audio_quality.yes" = "是";
+"player.automix.crossfading" = "交叉淡入淡出";
+"player.automix.crossfading.accessibility" = "正在交叉淡入淡出至下一首歌";
+"player.automix.mixing" = "混音中";
+"player.automix.mixing.accessibility" = "正在与下一首歌混音";
 
 "player.grabber.close" = "关闭播放器";
 "player.video.add" = "添加视频";
@@ -516,6 +513,8 @@
 "settings.album.title" = "专辑";
 "settings.album.track_numbers" = "曲目编号";
 "album.search" = "歌曲名或艺人";
+"album.search.like" = "添加到已点赞的歌曲";
+"album.search.menu_failed" = "无法打开歌曲选项。请在专辑中轻点歌曲旁的 ⋯。";
 "settings.album.search" = "下拉搜索歌曲";
 "settings.album.search_hint" = "在专辑或 EP 顶部下拉，即可按歌曲名或艺人名搜索，也能搜到合作艺人。";
 "settings.album.tracks.header" = "曲目";
@@ -599,6 +598,15 @@
 "settings.appearance.theme.header" = "主题";
 "settings.appearance.title" = "外观";
 
+"settings.appbackground.artwork" = "当前播放歌曲的封面";
+"settings.appbackground.failed" = "无法更新背景照片";
+"settings.appbackground.keywords" = "壁纸 背景 照片 封面 纯色 颜色";
+"settings.appbackground.note" = "更改会立即应用到浏览页面。颜色和照片会自动调整，方便阅读。全屏播放器仍使用单独的背景设置。";
+"settings.appbackground.photo" = "自定义照片";
+"settings.appbackground.remove" = "移除照片";
+"settings.appbackground.replace" = "更换照片";
+"settings.appbackground.solid" = "纯色";
+
 "settings.appicon.choice.default" = "默认";
 "settings.appicon.error.alert.title" = "图标未更改";
 "settings.appicon.title" = "App 图标";
@@ -612,6 +620,7 @@
 "settings.artist.artist_facts.title" = "艺人信息";
 "settings.artist.cut_out_play.footer" = "按钮中的三角形被镂空。";
 "settings.artist.cut_out_play.title" = "镂空播放";
+"settings.artist.follow_heart.title" = "将关注按钮显示为爱心";
 "settings.artist.header.header" = "页头";
 "settings.artist.hidden_releases.empty" = "没有隐藏的发行作品";
 "settings.artist.hidden_releases.footer" = "在艺人页面或其“显示全部”列表里长按一项发行作品即可隐藏。在这里滑动即可恢复显示。";
@@ -677,9 +686,12 @@
 "settings.artist.motion.title" = "动态艺人图片";
 "settings.artist.native.hide.music_videos.title" = "音乐视频";
 "settings.artist.native.hide_on_page.header" = "在页面上隐藏";
-"settings.artist.photo.header" = "照片";
 "settings.artist.photo_fade.title" = "渐隐为模糊效果";
 "settings.artist.play.header" = "播放";
+"settings.artist.popular.default" = "Spotify 默认设置";
+"settings.artist.popular.hide" = "隐藏播放次数";
+"settings.artist.popular.hint" = "设置歌曲数量上限，或保留 Spotify 的“显示更多”按钮。";
+"settings.artist.popular.limit" = "热门歌曲显示数量";
 "settings.artist.preview.a11y" = "艺人预览";
 "settings.artist.preview.logos" = "艺人标志";
 "settings.artist.profile.busy" = "正在准备艺人资料图片…";
@@ -939,7 +951,7 @@
 "settings.automix.blendlength.title" = "混合时长";
 "settings.automix.footer.note" = "AutoMix 需要 Premium，或在“Premium、广告与隐私”中启用伪装 Premium。";
 "settings.automix.footer.style" = "节拍匹配仅适用于 Spotify 制作的部分歌单。对于你自己的歌单，还需在 Spotify 的播放队列或歌单的 ⋯ 菜单中开启“混音”。";
-"settings.automix.player.footer" = "适用于重新设计的播放器。进度条和封面仅显示交叉淡入淡出，因为 Spotify 不提供节拍匹配混合的时间信息。";
+"settings.automix.player.footer" = "两种播放器都会在歌曲衔接时点亮进度条并显示过渡类型。重新设计的播放器还会在队列中标出过渡，并在进度条和封面上预览交叉淡入淡出。";
 "settings.automix.preview.accessibility" = "AutoMix，%@，%@";
 "settings.automix.preview.beatmatched.subtitle" = "%ld 秒混音，与节拍同步";
 "settings.automix.preview.beatmatched.title" = "节拍匹配混音";
@@ -1521,7 +1533,7 @@
 "settings.library.playing_color.title" = "正在播放歌曲的颜色";
 "settings.library.liked.title" = "“已点赞的歌曲”封面";
 "settings.library.liked.pin" = "固定搜索和排序栏";
-"settings.library.liked.pin_hint" = "滚动浏览某位艺人的已点赞歌曲时，搜索和排序栏会固定在顶部。";
+"settings.library.liked.pin_hint" = "滚动浏览专辑、EP 或某位艺人的已点赞歌曲时，搜索栏会固定在顶部。";
 "settings.library.liked.pull" = "下拉搜索歌单和已点赞的歌曲";
 "settings.library.liked.pull_hint" = "在列表顶部下拉，即可按歌曲名、艺人或专辑搜索。";
 "settings.library.liked.default" = "默认";
@@ -1923,6 +1935,14 @@
 "settings.lyricslook.adjust.hint.a11y" = "打开滑块设置";
 "settings.lyricslook.adjust.value.custom" = "自定义";
 "settings.lyricslook.blur.title" = "模糊";
+"settings.lyrics.colors.title" = "歌词颜色";
+"settings.lyrics.colors.white" = "全部白色";
+"settings.lyrics.colors.custom" = "自定义颜色";
+"settings.lyrics.colors.solo" = "独唱歌词";
+"settings.lyrics.colors.lead" = "对唱 · 第一人声";
+"settings.lyrics.colors.second" = "对唱 · 第二人声";
+"settings.lyrics.colors.backing" = "和声";
+"settings.lyrics.colors.reset" = "重置自定义颜色";
 "settings.lyrics.rhymes.title" = "突出显示英文歌词中的押韵词";
 "settings.lyrics.study.actions" = "歌词行操作";
 "settings.lyrics.study.loading" = "正在查词…";
@@ -2318,6 +2338,7 @@
 "settings.nowplayingbar.hold_drag_resize.title" = "长按并拖动以调整大小";
 "settings.nowplayingbar.inline_artist.subtitle" = "空间足够时，在标签页之间的播放条上再显示一行";
 "settings.nowplayingbar.inline_artist.title" = "收起时在标题下显示艺人";
+"settings.nowplayingbar.listening_banner.title" = "“正在收听”横幅";
 "settings.nowplayingbar.minimize.subtitle" = "页面向下滚动时，在两个标签页之间显示";
 "settings.nowplayingbar.minimize.title" = "滚动时最小化";
 "settings.nowplayingbar.miniplayer_transition_animations.title" = "迷你播放器过渡动画";
@@ -2722,9 +2743,12 @@
 "settings.pixie.backup.off_confirm.message" = "你将无法在此设备上离线播放内容。所有下载内容都将被删除。";
 "settings.pixie.backup.off_confirm.title" = "关闭离线访问？";
 "settings.pixie.backup.open" = "在 Spotify 中打开";
+"settings.pixie.backup.access" = "离线访问";
+"settings.pixie.backup.hide" = "隐藏离线备份";
+"settings.pixie.backup.visibility_error" = "Spotify 无法更新你的音乐库。请重试。";
 "settings.pixie.backup.title" = "离线备份";
 "settings.pixie.backup.unchanged" = "Spotify 未更改离线访问。%@";
-"settings.pixie.footer.backup" = "重新启动 Spotify 后，新歌曲会显示在离线备份中。此开关就是 Spotify 自己的离线访问。";
+"settings.pixie.footer.backup" = "隐藏离线备份会将其从所有设备的音乐库中移除。重新显示时会将其加回。离线访问和下载内容不受影响。";
 "settings.pixie.footer.lyrics" = "为已下载的歌曲下载歌词，并管理已保存的歌词。";
 "settings.pixie.header.download_backup" = "下载与离线备份";
 "settings.pixie.header.lyrics" = "歌词";
@@ -3235,6 +3259,14 @@
 "settings.player.connect_sheet_switcher.title" = "从视频切换器打开 Connect 面板";
 "settings.player.controls.footer" = "音量会在控件下方显示滑块：在此 iPhone 上播放时控制本机音量，在其他设备上播放时控制扬声器音量。跟随封面会以正在播放歌曲的颜色为喜欢、随机播放和循环按钮着色。音乐 App 图标和“为设备按钮着色”会立即生效。其他一些控件需要重启 Spotify。";
 "settings.player.controls.header" = "控制";
+"settings.player.elements.header" = "播放器元素";
+"settings.player.elements.hidden" = "隐藏";
+"settings.player.elements.options" = "歌词选项按钮";
+"settings.player.elements.options.keywords" = "翻译 菜单";
+"settings.player.elements.queue" = "队列搜索栏";
+"settings.player.elements.solid" = "无玻璃效果";
+"settings.player.elements.timestamp" = "滚动歌词时的时间戳";
+"settings.player.elements.timestamp.keywords" = "滚动 时间";
 "settings.player.cover_cd.subtitle" = "在专辑封面旁旋转的 CD";
 "settings.player.cover_cd.title" = "带 CD";
 "settings.player.disable_canvas.title" = "禁用 Canvas";
@@ -3858,6 +3890,9 @@
 "settings.stats.time.hours_minutes" = "%lld 小时 %lld 分钟";
 "settings.stats.time.less_than_minute" = "少于 1 分钟";
 "settings.stats.time.minutes" = "%lld 分钟";
+
+"settings.streams.artist_liked" = "按艺人查看已点赞的歌曲";
+"settings.streams.show" = "显示 Spotify 播放次数";
 
 "settings.tabbar.action.add_tab" = "添加标签页…";
 "settings.tabbar.add_tab.title" = "添加标签页";

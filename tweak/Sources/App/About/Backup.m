@@ -6,6 +6,7 @@
 #import "Shared/AdBlock/AdBlock.h"
 #import "Shared/AnimatedArtwork/SGArtworkSources.h"
 #import "Shared/ArtworkManager/SGArtworkStudio.h"
+#import "Shared/AppBackground/SGAppBackgroundStore.h"
 #import "Shared/AudioEffects/AudioEffectsPresets.h"
 #import "Shared/SponsorBlock/SponsorBlock.h"
 #import "Shared/Lyrics/Lyrics.h"
@@ -19,8 +20,10 @@
 #import "Redesigned/Kit/SGRHeaderInfo.h"
 #import "Redesigned/Kit/SGRMotionPolicy.h"
 #import "Redesigned/Navbar/BarTint.h"
+#import "Redesigned/Lyrics/LyricsLook.h"
 #import "Redesigned/Theme/SGRThemeStore.h"
 #import "Redesigned/Player/Player.h"
+#import "Redesigned/Player/PlayerElements.h"
 #import "Redesigned/Podcast/Podcast.h"
 #import "Redesigned/Artist/ArtistHiddenReleases.h"
 #import "Redesigned/Home/SGRPageAmbient.h"
@@ -28,6 +31,7 @@
 #import "Shared/LikedSongs/LikedSearch.h"
 #import "Shared/LikedSongs/ArtistList.h"
 #import "Shared/AlbumSearch/AlbumSearch.h"
+#import "Shared/SongStats/SongStats.h"
 #import "Shared/ContextMenu/MenuLayout.h"
 #import "Shared/Player/DJQueue.h"
 #import "Shared/Player/SGPlaybackTransitions.h"
@@ -250,7 +254,15 @@ static BOOL barTintSetting(NSString *key) {
     return [key isEqual:SGRKeyTabTint] || [key isEqual:SGRKeyMiniTint] || [key isEqual:SGRKeyMiniTintMode];
 }
 
+static BOOL streamSwitch(NSString *key) {
+    return [key isEqual:SGKeyAlbumStreams] || [key isEqual:SGKeyPlaylistStreams] ||
+        [key isEqual:SGKeySearchStreams] || [key isEqual:SGKeyLikedStreams] ||
+        [key isEqual:SGKeyArtistLikedStreams] || [key isEqual:SGKeyHidePopularStreams];
+}
+
 static Class settingClass(NSString *key, NSDictionary *registered) {
+    if ([key isEqual:SGKeyAppBackgroundMode] || [key isEqual:SGKeyAppBackgroundRGB]) return NSNumber.class;
+    if (streamSwitch(key) || [key isEqual:SGKeyPopularLimit]) return NSNumber.class;
     if ([key isEqual:SGKeyArtworkDesigns] || [key isEqual:SGRKeyTheme]) return NSDictionary.class;
     if ([key isEqual:SGRKeyMotionMode] || [key isEqual:SGRKeyHapticPolicy]) return NSNumber.class;
     if ([key isEqual:SGKeyArtistOrder] || [key isEqual:SGKeyArtistSearchPinned] ||
@@ -268,7 +280,7 @@ static Class settingClass(NSString *key, NSDictionary *registered) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         numbers = [NSSet setWithArray:[@"captureReport accent accent.custom adblock.ads adblock.premium adblock.searchVideos adblock.upsells aiBadges albumBackdrop amoled "
-            "artistBlock artistBlock.featured artistPhotoFade automix automix.artwork automix.show-progress automix.show-queue automix.style blockTelemetry cleanSharedLinks "
+            "artistBlock artistBlock.featured artistFollowHeart artistPhotoFade automix automix.artwork automix.show-progress automix.show-queue automix.style blockTelemetry cleanSharedLinks "
             "font gestures gestures.hold gestures.hold.speed gestures.split gestures.step haptics.controls haptics.controls.strength haptics.music haptics.music.strength "
             "haptics.music.background haptics.music.follows haptics.music.mode headgestures headgestures.chime headgestures.nod headgestures.sensitivity headgestures.shake "
             "homeGradientTint homeGradientStrength homeGradientHeight redesign.fluid.speed redesign.fluid.warp redesign.fluid.blur redesign.fluid.saturation "
@@ -290,7 +302,7 @@ static Class settingClass(NSString *key, NSDictionary *registered) {
             "redesign.inlinePlayer.artist redesign.library.hideChips redesign.lyrics.autoHide redesign.lyrics.autoTranslation redesign.lyrics.breakLabels redesign.lyrics.fullRate "
             "redesign.lyrics.keepAwake redesign.lyrics.landscape redesign.lyrics.rhymes redesign.lyrics.study redesign.lyricsPronunciation redesign.lyricsTranslation redesign.navbar redesign.navbar.fade redesign.navbar.hideLabels "
             "redesign.navbar.haptics redesign.navbar.searchKeyboard redesign.navbar.blurPercent redesign.navbar.fadePercent redesign.navbar.fadeAbovePt shaderport.hdr shaderport.ambience "
-            "redesign.navbar.minimize redesign.navbar.symbols redesign.nowPlayingBar.artworkShape redesign.nowPlayingBar.inlineConnect redesign.nowPlayingBar.nextButton "
+            "nowPlayingBar.hideListeningBanner redesign.navbar.minimize redesign.navbar.symbols redesign.nowPlayingBar.artworkShape redesign.nowPlayingBar.inlineConnect redesign.nowPlayingBar.nextButton "
             "redesign.pageTitleWhenScrolled redesign.pageZoom redesign.pages.coverBeside redesign.pages.flatHeaderButtons redesign.plainCheck redesign.playInPageColour redesign.player.animatedStill "
             "redesign.player.animatedVisualizer redesign.player.holdNoClip redesign.player.noClipBackground redesign.player.background redesign.player.background.artwork redesign.player.followsCover redesign.player.headerGlass "
             "redesign.player.hideContext redesign.player.hideRepeat redesign.player.hideShuffle redesign.player.landscape redesign.player.lyricLine redesign.player.movingBackground "
@@ -320,7 +332,7 @@ static Class settingClass(NSString *key, NSDictionary *registered) {
         [@[@"artistBlock.list", @"navbar.layout", @"redesign.navbar.layout", @"redesign.navbar.apart"] containsObject:name]) return NSArray.class;
     if ([@[@"lyrics.sourceTypes", @"lyrics.trackLanguages", @"lyrics.trackOffsets",
            @"gestures.zones", @"blockedSongs", @"lyrics.languageRules", @"lyrics.pins", @"lyrics.alsongPins",
-           @"redesign.lyricsLook", @"speedPitch.songs", @"visualizer.params", @"redesign.artist.hiddenReleases"] containsObject:name]) return NSDictionary.class;
+           @"redesign.lyricsLook", @"redesign.lyricsColors", @"speedPitch.songs", @"visualizer.params", @"redesign.artist.hiddenReleases"] containsObject:name]) return NSDictionary.class;
     if ([numbers containsObject:name] || [name hasPrefix:@"hide."] || [name hasPrefix:@"sponsorblock.behavior."] ||
         [name hasPrefix:@"sponsorblock.category."] || ([name hasPrefix:@"redesign."] && [name containsString:@".hide."])) return NSNumber.class;
     return Nil;
@@ -361,9 +373,11 @@ static BOOL importable(NSString *key, id value, NSDictionary *registered) {
     NSString *textLook = @"spotifyglass.redesign.lyricsTextLook.";
     NSString *pipBackground = @"spotifyglass.lyrics.pip.background.";
     NSString *lockBackground = SGLyricsBackgroundLockScreen @".";
-    if ([key hasPrefix:textLook] || [key hasPrefix:pipBackground] || [key hasPrefix:lockBackground]) {
+    BOOL element = [key isEqual:SGRKeyQueueSearchStyle] || [key isEqual:SGRKeyLyricsOptionsStyle] || [key isEqual:SGRKeyLyricsTimestampStyle];
+    if (element || [key hasPrefix:textLook] || [key hasPrefix:pipBackground] || [key hasPrefix:lockBackground]) {
         if (![value isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) return NO;
         double n = [value doubleValue];
+        if (element) return n >= SGRPlayerElementGlass && n <= SGRPlayerElementHidden && n == floor(n);
         if ([key hasPrefix:textLook]) {
             NSArray *parts = [[key substringFromIndex:textLook.length] componentsSeparatedByString:@"."];
             if (parts.count != 2 || ![@[@"lyrics", @"pronunciation", @"translation"] containsObject:parts[0]]) return NO;
@@ -401,12 +415,20 @@ static BOOL importable(NSString *key, id value, NSDictionary *registered) {
         return def->type == SGFlagEnum ? [value isKindOfClass:NSString.class] :
             [value isKindOfClass:NSNumber.class] || (def->type == SGFlagUnknown && [value isKindOfClass:NSString.class]);
     }
+    if ([key isEqual:SGRKeyLyricsColors]) return SGRLyricsColorsValid(value);
     Class kind = settingClass(key, registered);
     if (!kind || ![value isKindOfClass:kind]) return NO;
+    if ([key isEqual:SGKeyAppBackgroundMode]) return SGBackgroundValidNumber(value, SGBackgroundArtwork);
+    if ([key isEqual:SGKeyAppBackgroundRGB]) return SGBackgroundValidNumber(value, 0xFFFFFF);
     if ([key isEqual:SGKeyArtworkDesigns]) return SGArtworkValidDesigns(value);
     if ([key isEqual:SGRKeyTheme]) return SGRThemeValid(value);
     if ([key isEqual:SGKeyArtistOrder]) return SGArtistOrderValid(value);
-    if ([key isEqual:SGKeyArtistSearchPinned] || [key isEqual:SGKeyLikedPullSearch] || [key isEqual:SGKeyAlbumPullSearch] ||
+    if ([key isEqual:SGKeyPopularLimit]) {
+        double limit = [value doubleValue];
+        return CFGetTypeID((__bridge CFTypeRef)value) != CFBooleanGetTypeID() &&
+            limit >= 0 && limit <= SGPopularExpanded && limit == floor(limit);
+    }
+    if (streamSwitch(key) || [key isEqual:SGKeyArtistSearchPinned] || [key isEqual:SGKeyLikedPullSearch] || [key isEqual:SGKeyAlbumPullSearch] ||
         [key isEqual:SGRKeyPageAmbient] || [key isEqual:SGRKeyPageAmbientBeat] || [key isEqual:SGRKeyPodcast])
         return [value isEqual:@0] || [value isEqual:@1];
     if ([key isEqual:SGRKeyPageAmbientSpeed] || [key isEqual:SGRKeyLikedStyle] ||

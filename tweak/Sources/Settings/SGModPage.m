@@ -714,15 +714,25 @@ static void light(UITableViewCell *cell, NSTimeInterval hold, NSTimeInterval fad
 - (instancetype)initWithTitle:(NSString *)title intro:(NSString *)intro sections:(NSArray<SGModSection *> *)sections footer:(NSString *)footer {
     if (!(self = [super initWithStyle:UITableViewStyleInsetGrouped])) return nil;
     self.title = title;
+    _footer = footer ? SGNote(footer) : nil;
+    [self updateIntro:intro sections:sections];
+    return self;
+}
+
+- (void)updateIntro:(NSString *)intro sections:(NSArray<SGModSection *> *)sections {
     _sections = sections;
     _shown = [self rowsToShow];
     _intro = intro ? SGNote(intro) : nil;
-    _footer = footer ? SGNote(footer) : nil;
     // Any row with a value, a test of when it shows, a number or a menu keeps a ticker running: a page row's
     // value can move while the page shows (a download's percentage beside the chevron), a row can come or go
     // by itself (a download that finished brings its Remove row), and a Reset row can move a slider.
+    _live = NO;
     for (SGModSection *s in sections) for (SGModRow *row in s.rows) _live |= row.value || row.visible || row.number;
-    return self;
+    if (self.isViewLoaded) {
+        if (!self.searchable) self.tableView.tableHeaderView = _intro;
+        self.refreshSelector = _live ? @selector(tick) : NULL;
+        [self.tableView reloadData];
+    }
 }
 
 - (NSArray<NSArray<SGModRow *> *> *)rowsToShow {

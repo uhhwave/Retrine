@@ -53,4 +53,4 @@ fi
 "$CHECK" off
 "$CHECK" on -spotifyglass.redesign.artist.roundPlay YES -spotifyglass.redesign.artist.cutOutPlay YES
 "$CHECK" accent -spotifyglass.redesign.artist.roundPlay YES -spotifyglass.redesign.artist.cutOutPlay YES \
-    -spotifyglass.redesign.accentPlay YES
+    -spotifyglass.redesign.accentPlay YES -spotifyglass.artistFollowHeart YES

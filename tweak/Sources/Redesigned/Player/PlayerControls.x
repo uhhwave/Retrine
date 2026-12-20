@@ -28,6 +28,7 @@
 #import "Shared/Haptics/Haptics.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Player/AudioQuality.h"
+#import "Shared/AutoMix/SGTransitionGlow.h"
 #import "Shared/Player/PlayerSettings.h"
 #import "Shared/SGMediaClock.h"
 #import "Shared/SponsorBlock/SponsorBlock.h"
@@ -1201,6 +1202,7 @@ static void placeRestingRail(UISlider *slider, SGRBarRail *rail) {
 }
 
 static void invalidateRailMount(SGRBarRail *rail) {
+    SGTransitionGlowRemove((UISlider *)rail.superview);
     [rail stopTail];
     [rail forgetTailScrolls];
     rail.visibleForTail = NO;
@@ -1313,6 +1315,7 @@ static void removeHeldBar(UISlider *slider) {
     }
     [bar removeFromSuperview];
     objc_setAssociatedObject(slider, &kHeldKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (rest && sg_mixProgress) colorBar(slider);
 }
 
 // The rail's fill in `color`: opaque in its hue, at its alpha through the layer's opacity, which animates with the rail.
@@ -1347,6 +1350,7 @@ static void setHeldBar(UISlider *slider, BOOL on, BOOL volume) {
             hideTrackImages(slider, bar);
         } else {
             SGRBarRail *rest = objc_getAssociatedObject(slider, &kBarKey);
+            SGTransitionGlowRemove(slider);
             rest.hidden = YES;
         }
     } else if (!volume) {
@@ -1417,8 +1421,11 @@ static void colorBar(UISlider *slider) {
     if (!rail) return;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    rail.fill.backgroundColor = SGRPlayerBarFillOver(slider, NO, NO).CGColor;
+    UIColor *ink = SGRPlayerBarFillOver(slider, NO, NO);
+    rail.fill.backgroundColor = ink.CGColor;
     rail.remaining.backgroundColor = SGRPlayerBarTrackOver(slider).CGColor;
+    if (sg_mixProgress && !rail.hidden && mountedRail(slider, rail))
+        SGTransitionGlowPlace(slider, rail, SGRThemeEnabled() ? SGRPlayerBarFill(YES) : ink);
     [CATransaction commit];
 }
 
@@ -1727,6 +1734,8 @@ static void silenceConfiguredTrack(UISlider *slider, BOOL minimum) {
         layout->mixRevision = sg_mixRevision;
     }
     SGRHeldBar *bar = objc_getAssociatedObject(slider, &kHeldKey);
+    if (rest && !bar && sg_mixProgress && mountedRail(slider, rest))
+        SGTransitionGlowPlace(slider, rest, SGRThemeEnabled() ? SGRPlayerBarFill(YES) : [UIColor colorWithCGColor:rest.fill.backgroundColor]);
     if (bar) {
         updateHeldBar(slider);
     } else if (layout->colored && !sg_mixProgress) {

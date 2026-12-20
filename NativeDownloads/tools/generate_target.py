@@ -17,11 +17,7 @@ def data_header(p):
               f'#define SAP_TARGET_SETTER UINT64_C(0x{p.setter:x})',
               f'#define SAP_TARGET_MANAGER_VTABLE UINT64_C(0x{p.vtable:x})',
               f'#define SAP_TARGET_PROVIDER UINT64_C(0x{p.provider:x})',
-              f'#define SAP_TARGET_RENDER_CALLBACK UINT64_C(0x{p.render_callback:x})',
-              f'#define SAP_PROFILE_QUOTA_INDIRECT {1 if p.quota_field_pointers else 0}']
-    for name, offset, size in (p.quota_field_pointers or ()):
-        lines += [f'#define SAPProfileQuotaPtr{name} 0x{offset:x}',
-                  f'#define SAPProfileQuotaSize{name} {size}']
+              f'#define SAP_TARGET_RENDER_CALLBACK UINT64_C(0x{p.render_callback:x})']
     for name, value in (("Version", p.version), ("Build", p.build), ("MainUUIDHex", p.main_uuid.hex())):
         lines.append(f'#define SAPProfile{name} "{value}"')
     for name, value in (
@@ -29,8 +25,10 @@ def data_header(p):
         ("RuntimeLayoutVerified", not p.unverified_fields),
         ("SetterOffset", p.setter-p.preferred), ("VtableOffset", p.vtable-p.preferred),
         ("CallOffset", p.call_site-p.preferred), ("ProviderOffset", p.provider-p.preferred),
-        ("QuotaBlockOffset", p.quota_block), ("WrapperManagerOffset", p.wrapper_manager_offset),
-        ("QueueFlagsOffset", p.queue_flags_offset), ("ManagerProviderOffset", p.provider_offset),
+        ("QuotaBlockOffset", p.quota_block), ("QuotaIndirect", p.quota_indirect),
+        ("WrapperManagerOffset", p.wrapper_manager_offset), ("ManagerHolderOffset", p.manager_holder_offset),
+        ("QueueFlagsOffset", p.queue_flags_offset or 0), ("QueueFlagsIndirect", p.queue_flags_indirect),
+        ("ManagerProviderOffset", p.provider_offset),
         ("TraceOwnerOffset", p.trace_owner_offset), ("TraceDescriptorOffset", p.trace_descriptor_offset),
         ("DescriptorFileOffset", p.descriptor_file_offset),
     ):
@@ -75,18 +73,26 @@ def owner_descriptor_offset(windows, profile=None):
     if explicit is not None:
         return explicit
     layout1_address, layout1 = windows["layout1"]
-    owner_load = word(layout1, 1)
-    if owner_load & 0xfc000000 == 0x94000000:
-        # Spotify 9.2.6 loads the descriptor in an outlined helper called from this window.
+    # 9.2.6 loads the descriptor in an outlined helper called after the receiver load; 9.2.10
+    # calls that helper first (it also carries the receiver), so the descriptor is one word later.
+    if word(layout1, 0) & 0xfc000000 == 0x94000000:
+        bl_index, helper_load = 0, 2
+    elif word(layout1, 1) & 0xfc000000 == 0x94000000:
+        bl_index, helper_load = 1, 1
+    else:
+        bl_index, helper_load = None, None
+    if bl_index is not None:
         if "layout_helper" not in windows:
             raise ValueError("Outlined owner descriptor load needs a layout_helper window")
-        displacement = owner_load & 0x3ffffff
+        displacement = word(layout1, bl_index) & 0x3ffffff
         if displacement & 0x2000000:
             displacement -= 0x4000000
         helper_address, helper = windows["layout_helper"]
-        if helper_address != layout1_address + 4 + displacement * 4:
+        if helper_address != layout1_address + bl_index * 4 + displacement * 4:
             raise ValueError("layout_helper is not the helper called by layout1")
-        owner_load = word(helper, 1)
+        owner_load = word(helper, helper_load)
+    else:
+        owner_load = word(layout1, 1)
     if owner_load & 0xffc003ff != 0xf9400268:
         raise ValueError("Unexpected owner descriptor load")
     return ((owner_load >> 10) & 4095)*8

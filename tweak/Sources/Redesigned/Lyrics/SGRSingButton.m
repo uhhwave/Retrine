@@ -7,27 +7,18 @@
 #import "SGRSingButton.h"
 
 static const CGFloat kGlyph = 17, kRingWidth = 2.5, kRingInset = 1.5;
-// The slider's capsule over the button, and the gap between them: wider than the 16pt merging distance, so the
-// two glass shapes stay apart rather than sampling each other.
-static const CGFloat kPanelHeight = 168, kPanelGap = 24, kLevelWidth = 120, kLevelHeight = 20;
-// The capsule opens from just under full size at the mic, the way a popover grows out of what opened it.
-static const CGFloat kPanelEnterScale = 0.95;
-static const NSTimeInterval kPanelStays = 2.5;
+// The pill the mic grows into under a finger, standing on the mic's bottom edge: the whole range of the level, so the
+// fill's top moves as far as the finger does.
+static const CGFloat kPillHeight = 176;   // pt
+// The fill's near white, as Apple Music's: the glyph turns dark where it covers it.
+static const CGFloat kFillWhite = 0.94;
 static const float kLevelStep = 0.05f;
-// As sung (1) holds the thumb this close either side, 4% of the slider's travel: a detent caught with a tick, as the
-// Sing page's tall slider ticks there.
-static const float kAsSungCatch = 0.08f;
-static const CGFloat kMarkWidth = 14;
-static char kButtonGlassKey, kPanelGlassKey;
+static char kGlassKey;
 // A tap that turns Sing on turns the ring at least this long, so a start the engine makes at once still reads as one.
 static const NSTimeInterval kActivationSpin = 0.45;
-// A vertical swipe on the mic picks a mode once it went this far, or was let go this fast the same way.
-static const CGFloat kSwipeDistance = 24;   // pt
-static const CGFloat kSwipeSpeed = 450;     // pt/s
-// The glyph follows the finger on a rubber band that never gives more than this, and pops this much on a pick.
-static const CGFloat kFollowLimit = 6;      // pt
-static const CGFloat kPickPop = 1.12;
-static const float kVocalsOnly = 2, kVocalsGone = 0;
+static const float kVocalsOnly = 2, kVocalsGone = 0, kAsSung = 1;
+// Where a tap turning Sing on takes the vocals from as sung: down to a guide under the voice.
+static const float kTurnOnLevel = 0.15f;
 // A level this close to either end shows that end's mode.
 static const float kModeEdge = 0.01f;
 
@@ -144,23 +135,19 @@ static BOOL singViewIsActive(UIView *view) {
     BOOL _ringShown;
     BOOL _turning;
     BOOL _paused;
-    BOOL _on;            // SGSingOn() as the last refresh saw it
     NSString *_symbol;   // a status symbol in the Sing glyph's place; nil for the Sing glyph
     SGRSingGlyph _sing;
     NSString *_glyphKey; // what the button shows, so it is drawn again only on a change
+    UIColor *_tint;      // the glyph's color for what Sing is doing
     NSTimer *_activation;   // the tap's turn of the ring, while it holds
     UIPanGestureRecognizer *_swipe;
     CGFloat _swipeFrom;  // where the swipe's finger came down, in the mic
-    UIImpactFeedbackGenerator *_impact;
-    float _shownLevel;
-    UIView *_panel;
-    UISlider *_slider;
-    UIView *_mark;       // across the track at As sung
+    float _swipeLevel;   // the level as the swipe began
+    UIView *_track;      // the pill's shape over its glass, clipping the fill
+    UIView *_fill;
+    BOOL _expanded;      // grown into the pill
     UISelectionFeedbackGenerator *_feedback;
-    BOOL _caught;        // the thumb is held at As sung
-    UILabel *_level;
-    NSTimer *_hide;
-    BOOL _panelShown;
+    float _shownLevel;
 }
 
 static void ensureSingActivityObserver(void) {
@@ -208,27 +195,38 @@ static void ensureSingActivityObserver(void) {
     ensureSingActivityObserver();
     if (!sg_singButtons) sg_singButtons = [NSHashTable weakObjectsHashTable];
     [sg_singButtons addObject:self];
-    // The Kit's glass behind a plain button (layoutSubviews), the same material as the pronunciation and
-    // translation button across from it, so the glass can be faded by its effect when the controls go.
+    // The pill's fill, over the Kit's glass (layoutSubviews) and under the glyph; none of it shows while the mic is a
+    // circle.
+    _track = [UIView new];
+    _track.userInteractionEnabled = NO;
+    _track.clipsToBounds = YES;
+    _track.layer.cornerCurve = kCACornerCurveContinuous;
+    _track.alpha = 0;
+    _fill = [UIView new];
+    _fill.backgroundColor = [UIColor colorWithWhite:kFillWhite alpha:1];
+    [_track addSubview:_fill];
+    [self addSubview:_track];
+    // The Kit's glass behind a plain button, the same material as the pronunciation and translation button across
+    // from it, so the glass can be faded by its effect when the controls go.
     UIButtonConfiguration *config = [UIButtonConfiguration plainButtonConfiguration];
     config.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithPointSize:kGlyph weight:UIImageSymbolWeightSemibold];
     _button = [UIButton buttonWithConfiguration:config primaryAction:nil];
     _button.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-    _button.tintColor = UIColor.whiteColor;
+    _tint = UIColor.whiteColor;
+    _button.tintColor = _tint;
     _button.isAccessibilityElement = NO;
     [_button addTarget:self action:@selector(tapped) forControlEvents:UIControlEventTouchUpInside];
-    [_button addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(held:)]];
-    // On the button, not on the mic: a touch on the open slider above never reaches it.
+    // Begins as soon as the finger moves up or down from the mic, with no hold first; once it has, the button's
+    // touch is cancelled, so a swipe is never a tap.
     _swipe = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(swiped:)];
     _swipe.maximumNumberOfTouches = 1;
     _swipe.delegate = self;
     [_button addGestureRecognizer:_swipe];
-    _impact = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+    _feedback = [UISelectionFeedbackGenerator new];
     [self addSubview:_button];
     _shownLevel = SGSingLevel();
 
-    // VoiceOver has the mic itself as one adjustable button: the slider shows only for a held finger and
-    // goes again on a timer, which a swipe up or down never holds open.
+    // VoiceOver has the mic itself as one adjustable button: the pill shows only under a finger.
     self.isAccessibilityElement = YES;
     self.accessibilityLabel = SGL(@"settings.karaoke.title", @"Karaoke");
     self.accessibilityHint = SGL(@"settings.sing.button.hint", @"Turns the vocals down");
@@ -252,26 +250,53 @@ static void ensureSingActivityObserver(void) {
 
 - (void)dealloc {
     [NSNotificationCenter.defaultCenter removeObserver:self];
-    [_hide invalidate];
     [_activation invalidate];
 }
 
-- (void)updateButtonGlass {
-    UIView *shape = SGRGlassInside(self, &kButtonGlassKey, MIN(self.bounds.size.width, self.bounds.size.height));
+// The mic's circle, or the pill standing on the circle's bottom edge.
+- (CGRect)pillFrame {
+    CGRect bounds = self.bounds;
+    CGFloat side = MIN(bounds.size.width, bounds.size.height), height = _expanded ? kPillHeight : side;
+    return CGRectMake(CGRectGetMidX(bounds) - side / 2, CGRectGetMidY(bounds) + side / 2 - height, side, height);
+}
+
+- (void)updateGlass {
+    CGRect pill = [self pillFrame];
+    UIView *shape = SGRGlassCapsuleInside(self, &kGlassKey, pill.size, NO);
+    // The Kit centers its shape in the mic; the pill grows up from the mic's bottom edge instead.
+    shape.center = CGPointMake(CGRectGetMidX(pill), CGRectGetMidY(pill));
     SGRGlassBacks(shape, _button);
     SGRShowGlass(shape, !_tucked);
 }
 
+// The fill rises from the pill's bottom as far as the level goes, the whole pill being the vocals alone.
+- (void)placeTrack {
+    CGRect pill = [self pillFrame];
+    _track.frame = pill;
+    _track.layer.cornerRadius = pill.size.width / 2;
+    CGFloat filled = pill.size.height * SGSingLevel() / kVocalsOnly;
+    _fill.frame = CGRectMake(0, pill.size.height - filled, pill.size.width, filled);
+}
+
+// Dark where the pill's fill covers the glyph, else the color of what Sing is doing.
+- (void)tintGlyph {
+    CGRect pill = [self pillFrame];
+    BOOL covered = _expanded && pill.size.height * SGSingLevel() / kVocalsOnly > pill.size.width / 2;
+    UIColor *color = covered ? UIColor.blackColor : _tint;
+    if (![color isEqual:_button.tintColor]) _button.tintColor = color;
+}
+
 - (void)refreshGlass {
     if (_tucked) return;
-    SGRRefreshGlass(objc_getAssociatedObject(self, &kButtonGlassKey));
+    SGRRefreshGlass(objc_getAssociatedObject(self, &kGlassKey));
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGRect bounds = self.bounds;
     _button.frame = bounds;
-    [self updateButtonGlass];
+    [self updateGlass];
+    [self placeTrack];
     _ring.frame = bounds;
     // Starting at the top and running clockwise, as a download ring does.
     CGFloat radius = MIN(bounds.size.width, bounds.size.height) / 2 - kRingInset - kRingWidth / 2;
@@ -279,7 +304,6 @@ static void ensureSingActivityObserver(void) {
                                             startAngle:-M_PI_2 endAngle:3 * M_PI_2 clockwise:YES].CGPath;
     // The Sing glyph is drawn for the circle's size, which the first layout gives.
     [self showSymbol:_symbol sing:_sing animated:NO];
-    if (_panel) SGRShowGlass([self placePanel], _panelShown);
 }
 
 - (void)didMoveToWindow {
@@ -293,16 +317,16 @@ static void removeAnimations(CALayer *layer) {
     for (CALayer *sublayer in layer.sublayers) removeAnimations(sublayer);
 }
 
-// Unseen, nothing moves: the start's turn is over, what was animating is where it was going, the slider goes.
+// Unseen, nothing moves: the start's turn is over, the finger's swipe ends, what was animating is where it was going,
+// the pill back in the mic.
 - (void)pauseActivity {
     _paused = YES;
     [self stopActivation];
+    [self endSwipe:NO];
     [_ring removeAllAnimations];
     removeAnimations(_button.layer);
-    _button.transform = CGAffineTransformIdentity;
-    [_level.layer removeAllAnimations];
-    if (_hide || _panelShown) [self panelGone];
-    removeAnimations(_panel.layer);
+    removeAnimations(_track.layer);
+    removeAnimations([objc_getAssociatedObject(self, &kGlassKey) layer]);
 }
 
 - (void)resumeActivity {
@@ -322,8 +346,10 @@ static void removeAnimations(CALayer *layer) {
 }
 
 // Goes with the host's controls, in the host's animation: the glass dematerializes, the glyph and the ring
-// fade, and an open slider goes with them.
+// fade, and a pill under a finger goes back into the mic with them.
 - (void)setTucked:(BOOL)tucked {
+    // Before the glass is tucked, so the pill's glass shrinks back shown and dematerializes as the mic's.
+    if (tucked) [self endSwipe:NO];
     _tucked = tucked;
     if (tucked) {
         if (_activation) {
@@ -332,14 +358,11 @@ static void removeAnimations(CALayer *layer) {
         }
         [_ring removeAnimationForKey:@"turn"];
         removeAnimations(_button.layer);
-        _button.transform = CGAffineTransformIdentity;
     }
-    [self updateButtonGlass];
+    [self updateGlass];
     _button.alpha = tucked ? 0 : 1;
-    if (!tucked && _turning && _ringShown && self.window && singViewIsActive(self)) [self installTurn];
     [self showRingAnimated:singViewIsActive(self)];
     self.userInteractionEnabled = !tucked;
-    if (tucked && _panelShown) [self panelGone];
 }
 
 #pragma mark - what Sing is doing
@@ -349,20 +372,12 @@ static void removeAnimations(CALayer *layer) {
 }
 
 - (void)refreshAnimated:(BOOL)animated {
-    // Sing just turned off, by the tap, an alert or the Sing page: its slider goes with it. Only on the turn, so a
-    // hold while Sing is off still opens the slider.
-    BOOL on = SGSingOn(), turnedOff = _on && !on;
-    _on = on;
     if (!singViewIsActive(self)) {
         [self pauseActivity];
         return;
     }
     BOOL animate = animated && !_paused && self.window != nil;
     _paused = NO;
-    if (turnedOff && _panelShown) {
-        if (animate) [self hidePanel];
-        else [self panelGone];
-    }
     SGSingState state = SGSingCurrentState();
     // The tap's turn of the ring holds over a start that is quick or still preparing; anything else ends it.
     BOOL starting = state == SGSingStatePreparing || state == SGSingStateBuffering || state == SGSingStateWaiting || state == SGSingStateSinging;
@@ -388,19 +403,21 @@ static void removeAnimations(CALayer *layer) {
             progress = SGSingModelProgress();
             break;
         case SGSingStateOff: sing = SGRSingGlyphIdle; break;
+        // Each a wait on work under way, so each the same turning ring around the mark.
         case SGSingStatePreparing:
-        case SGSingStateBuffering: progress = 2; break;
+        case SGSingStateBuffering:
+        case SGSingStateBehind: progress = 2; break;
         case SGSingStateWaiting: alpha = 0.7; break;
         case SGSingStateSinging: tint = SGRAccentColor() ?: UIColor.systemGreenColor; break;
-        case SGSingStateBehind: symbol = @"tortoise.fill"; break;
         case SGSingStateHot: symbol = @"thermometer.high"; tint = UIColor.systemOrangeColor; break;
         case SGSingStateFailed: symbol = @"exclamationmark.triangle.fill"; tint = UIColor.systemYellowColor; break;
     }
     [self showSymbol:symbol sing:sing animated:animate];
     UIColor *color = [tint colorWithAlphaComponent:alpha];
-    if (![color isEqual:_button.tintColor]) {
-        if (animate) SGRAnimate(SGRMotionFade, ^{ self->_button.tintColor = color; }, nil);
-        else _button.tintColor = color;
+    if (![color isEqual:_tint]) {
+        _tint = color;
+        if (animate) SGRAnimate(SGRMotionFade, ^{ [self tintGlyph]; }, nil);
+        else [self tintGlyph];
     }
 
     // A turning ring under Reduce Motion is a quarter of one standing still: repetitive motion is what it asks
@@ -428,9 +445,11 @@ static void removeAnimations(CALayer *layer) {
     [self showRingAnimated:animate];
 }
 
-// The ring fades rather than popping in and out; a turning one keeps turning until it is gone.
+// The ring fades rather than popping in and out; a turning one keeps turning until it is gone, and turns again when it
+// comes back. The pill hides it while it stands over the mic.
 - (void)showRingAnimated:(BOOL)animated {
-    float opacity = _ringShown && !_tucked ? 1 : 0;
+    float opacity = _ringShown && !_tucked && !_expanded ? 1 : 0;
+    if (opacity == 1 && _turning && self.window && singViewIsActive(self)) [self installTurn];
     if (_ring.opacity == opacity) {
         if (opacity == 0) [_ring removeAnimationForKey:@"turn"];
         return;
@@ -479,6 +498,16 @@ static void removeAnimations(CALayer *layer) {
 
 #pragma mark - turning on
 
+static BOOL isAsSung(float level) {
+    return fabsf(level - kAsSung) < kLevelStep / 2;
+}
+
+// On, never at as sung, where Sing would rest and play the song as it is under the lit mic.
+static void turnSingOn(void) {
+    if (isAsSung(SGSingLevel())) SGSetSingLevel(kTurnOnLevel);
+    SGSetSingOn(YES);
+}
+
 // The ring turns at once for a tap that starts Sing, and goes on turning if the engine is still preparing when the
 // time is up; turning Sing off, going unseen or tucked ends it early.
 - (void)turnOn {
@@ -488,7 +517,7 @@ static void removeAnimations(CALayer *layer) {
         _activation = [NSTimer timerWithTimeInterval:kActivationSpin repeats:NO block:^(NSTimer *timer) { [weakSelf activationSpun]; }];
         [NSRunLoop.mainRunLoop addTimer:_activation forMode:NSRunLoopCommonModes];
     }
-    SGSetSingOn(YES);
+    turnSingOn();
 }
 
 - (void)activationSpun {
@@ -503,24 +532,26 @@ static void removeAnimations(CALayer *layer) {
 
 #pragma mark - the level
 
+// A level on the slider's steps, never as sung: one that would land there goes on by `past` (signed) instead.
+static float singingLevel(float level, float past) {
+    level = fmaxf(kVocalsGone, fminf(roundf(level / kLevelStep) * kLevelStep, kVocalsOnly));
+    return isAsSung(level) ? kAsSung + past : level;
+}
+
 - (void)defaultsChanged {
     if (NSThread.isMainThread) [self levelChanged];
     else dispatch_async(dispatch_get_main_queue(), ^{ [self levelChanged]; });
 }
 
-// The level moved, here or anywhere else (the Sing page, VoiceOver): the glyph shows its mode and an open slider
-// slides there. Only on a real move: the defaults change for much else.
+// The level moved, here or anywhere else (the Sing page, VoiceOver): the glyph shows its mode and the pill's fill
+// follows. Only on a real move: the defaults change for much else.
 - (void)levelChanged {
     float level = SGSingLevel();
     if (level == _shownLevel) return;
     _shownLevel = level;
     if (SGSingOn()) [self refresh];
-    if (_panelShown && !_slider.tracking && _slider.value != level) {
-        BOOL animate = !_paused && singViewIsActive(self);
-        if (animate) SGRAnimate(SGRMotionLayout, ^{ [self->_slider setValue:level animated:YES]; }, nil);
-        else _slider.value = level;
-        [self showLevelAnimated:animate];
-    }
+    [self placeTrack];
+    [self tintGlyph];
 }
 
 #pragma mark - VoiceOver
@@ -544,7 +575,8 @@ static void removeAnimations(CALayer *layer) {
 }
 
 - (void)stepLevel:(int)direction {
-    SGSetSingLevel(roundf((SGSingLevel() + direction * 2 * kLevelStep) / kLevelStep) * kLevelStep);
+    float step = direction * 2 * kLevelStep;
+    SGSetSingLevel(singingLevel(SGSingLevel() + step, step));
     [self levelChanged];
 }
 
@@ -579,7 +611,7 @@ static void tell(NSString *message, NSString *action, void (^then)(void)) {
                  SGL(@"settings.karaoke.model.action.download", @"Download"), ^{
                      SGSingDownloadModel();
                      // Downloaded for the mic, so the mic is on once it is in.
-                     SGSetSingOn(YES);
+                     turnSingOn();
                  });
             return YES;
         case SGSingStateDownloading:
@@ -593,7 +625,7 @@ static void tell(NSString *message, NSString *action, void (^then)(void)) {
     }
 }
 
-#pragma mark - the swipes
+#pragma mark - the pill
 
 // Vertical only: a sideways drag is left to the tap and the views around.
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)recognizer {
@@ -613,184 +645,85 @@ static void tell(NSString *message, NSString *action, void (^then)(void)) {
     return YES;
 }
 
-// Measured in the mic, which stays put, not in the button the glyph moves with.
+// Measured in the mic, which stays put while the pill grows out of it.
 - (void)swiped:(UIPanGestureRecognizer *)swipe {
-    CGFloat distance = [swipe locationInView:self].y - _swipeFrom;
     switch (swipe.state) {
         case UIGestureRecognizerStateBegan:
-            [_impact prepare];
-            [self follow:distance];
+            // Where Sing cannot run, the swipe says why as the tap does, and moves nothing.
+            if ([self toldWhatIsMissing]) {
+                [self endSwipe:NO];
+                return;
+            }
+            _swipeLevel = SGSingLevel();
+            [_feedback prepare];
+            [self expand];
+            [self follow:swipe];
             break;
         case UIGestureRecognizerStateChanged:
-            [self follow:distance];
+            [self follow:swipe];
             break;
-        case UIGestureRecognizerStateEnded: {
-            CGFloat speed = [swipe velocityInView:self].y;
-            BOOL up = distance <= -kSwipeDistance || (distance < 0 && speed <= -kSwipeSpeed);
-            BOOL down = distance >= kSwipeDistance || (distance > 0 && speed >= kSwipeSpeed);
-            [self settle:up || down];
-            if (up || down) [self pickLevel:up ? kVocalsOnly : kVocalsGone];
+        case UIGestureRecognizerStateEnded:
+            // Where the finger was let go, which may be past its last move.
+            [self follow:swipe];
+            [self retract:singViewIsActive(self)];
             break;
-        }
         default:
-            [self settle:NO];
+            [self retract:singViewIsActive(self)];
     }
 }
 
-// The glyph goes a little way with the finger, the band giving less the further it is pulled.
-- (void)follow:(CGFloat)distance {
-    if (SGRReduceMotion()) return;
-    _button.transform = CGAffineTransformMakeTranslation(0, kFollowLimit * distance / (fabs(distance) + kSwipeDistance));
-}
-
-// Back from where the finger took it, with a pop for a swipe that picked a mode.
-- (void)settle:(BOOL)picked {
-    if (SGRReduceMotion() || !singViewIsActive(self)) {
-        _button.transform = CGAffineTransformIdentity;
-        return;
-    }
-    if (picked) _button.transform = CGAffineTransformScale(_button.transform, kPickPop, kPickPop);
-    SGRAnimate(SGRMotionPress, ^{ self->_button.transform = CGAffineTransformIdentity; }, nil);
-}
-
-// The slider opens where the level was and slides to the pick, which turns Sing on if it is off.
-- (void)pickLevel:(float)level {
-    if ([self toldWhatIsMissing]) return;
-    [_impact impactOccurred];
-    [self showPanel];
+// The level the finger found, moved as far as the finger has moved since it came down: the pill's whole height is
+// the whole range. A tick at either end and where it steps over as sung.
+- (void)follow:(UIPanGestureRecognizer *)swipe {
+    CGFloat moved = [swipe locationInView:self].y - _swipeFrom;
+    float wanted = _swipeLevel - (float)(moved / kPillHeight) * (kVocalsOnly - kVocalsGone);
+    float was = SGSingLevel(), level = singingLevel(wanted, wanted < kAsSung ? -kLevelStep : kLevelStep);
+    if (level == was) return;
+    if (level == kVocalsGone || level == kVocalsOnly || (level > kAsSung) != (was > kAsSung)) [_feedback selectionChanged];
     SGSetSingLevel(level);
     [self levelChanged];
-    if (!SGSingOn()) [self turnOn];
 }
 
-#pragma mark - the slider
-
-- (void)held:(UILongPressGestureRecognizer *)hold {
-    if (hold.state != UIGestureRecognizerStateBegan) return;
-    [self showPanel];
-}
-
-- (void)showPanel {
-    if (!_panel) {
-        _panel = [UIView new];
-        _panel.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-        _panel.layer.anchorPoint = CGPointMake(0.5, 1);   // its bottom edge, over the mic
-        _slider = [UISlider new];
-        _slider.minimumValue = 0;
-        _slider.maximumValue = 2;
-        _slider.transform = CGAffineTransformMakeRotation(-M_PI_2);
-        // Turned upright it has no reading direction: right to left it would start at the top.
-        _slider.semanticContentAttribute = UISemanticContentAttributeForceLeftToRight;
-        _slider.accessibilityLabel = SGL(@"settings.karaoke.card.vocals.a11y", @"Vocals");
-        [_slider addTarget:self action:@selector(slid) forControlEvents:UIControlEventValueChanged];
-        [_slider addTarget:self action:@selector(holdPanel) forControlEvents:UIControlEventTouchDown];
-        [_slider addTarget:self action:@selector(letPanelGo) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
-        [_panel addSubview:_slider];
-        _mark = [UIView new];
-        _mark.backgroundColor = [UIColor colorWithWhite:1 alpha:0.35];
-        _mark.userInteractionEnabled = NO;
-        [_panel insertSubview:_mark belowSubview:_slider];
-        _feedback = [UISelectionFeedbackGenerator new];
-        _level = [UILabel new];
-        _level.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
-        _level.textColor = [UIColor colorWithWhite:1 alpha:0.8];
-        _level.textAlignment = NSTextAlignmentRight;
-        _level.isAccessibilityElement = NO;
-        [self addSubview:_panel];
-        [self addSubview:_level];
-        _slider.alpha = _mark.alpha = _level.alpha = 0;
-        SGRShowGlass([self placePanel], NO);
-        if (!SGRReduceMotion()) _panel.transform = CGAffineTransformMakeScale(kPanelEnterScale, kPanelEnterScale);
-    }
-    _slider.minimumTrackTintColor = SGRAccentColor() ?: UIColor.systemGreenColor;
-    _slider.value = SGSingLevel();
-    [self showLevelAnimated:NO];
-    UIView *glass = [self placePanel];
-    _panelShown = YES;
-    // The fade answers the hold at once; the growth is motion, which Reduce Motion leaves out.
-    SGRAnimate(SGRMotionRespond, ^{
-        SGRShowGlass(glass, YES);
-        self->_slider.alpha = self->_mark.alpha = self->_level.alpha = 1;
+// The mic grows up into the pill, its fill fading in; under Reduce Motion it is the pill at once, the fill still fading.
+- (void)expand {
+    if (_expanded) return;
+    _expanded = YES;
+    SGRAnimate(SGRMotionLayout, ^{
+        [self updateGlass];
+        [self placeTrack];
     }, nil);
-    SGRAnimateLayout(self, ^{ self->_panel.transform = CGAffineTransformIdentity; }, nil);
-    [self letPanelGo];
+    SGRAnimate(SGRMotionRespond, ^{ self->_track.alpha = 1; }, nil);
+    [self tintGlyph];
+    [self showRingAnimated:singViewIsActive(self)];
 }
 
-// Bounds and a center rather than a frame, since the capsule can be under its entering scale.
-- (UIView *)placePanel {
-    CGFloat width = self.bounds.size.width, top = -kPanelGap - kPanelHeight;
-    _panel.bounds = CGRectMake(0, 0, width, kPanelHeight);
-    _panel.center = CGPointMake(width / 2, -kPanelGap);
-    UIView *glass = SGRGlassCapsuleInside(_panel, &kPanelGlassKey, _panel.bounds.size, NO);
-    _slider.bounds = CGRectMake(0, 0, kPanelHeight - 24, 31);
-    _slider.center = CGPointMake(width / 2, kPanelHeight / 2);
-    // The slider is centered, so As sung, the middle of its range, is the capsule's middle.
-    _mark.frame = CGRectMake((width - kMarkWidth) / 2, kPanelHeight / 2 - 0.5, kMarkWidth, 1);
-    _level.frame = CGRectMake(width - kLevelWidth, top - kLevelHeight - 4, kLevelWidth, kLevelHeight);
-    return glass;
-}
-
-// The words crossfade when the level jumps; under the finger they keep up with it.
-- (void)showLevelAnimated:(BOOL)animated {
-    NSString *text = SGSingLevelText(_slider.value);
-    _slider.accessibilityValue = text;
-    if ([text isEqualToString:_level.text]) return;
-    if (!animated) {
-        _level.text = text;
-        return;
+// The pill goes back into the mic: in the motion's spring, or in whatever animation the caller has open.
+- (void)retract:(BOOL)animated {
+    if (!_expanded) return;
+    _expanded = NO;
+    void (^back)(void) = ^{
+        [self updateGlass];
+        [self placeTrack];
+    };
+    void (^fade)(void) = ^{ self->_track.alpha = 0; };
+    if (animated) {
+        SGRAnimate(SGRMotionLayout, back, nil);
+        SGRAnimate(SGRMotionExit, fade, nil);
+    } else {
+        back();
+        fade();
     }
-    [UIView transitionWithView:_level duration:SGRCrossfade
-                       options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowUserInteraction
-                    animations:^{ self->_level.text = text; } completion:nil];
+    [self tintGlyph];
+    [self showRingAnimated:animated];
 }
 
-// Near As sung the thumb holds there, with a tick as it catches; the finger drags it on out of the band.
-- (void)slid {
-    BOOL caught = fabsf(_slider.value - 1) <= kAsSungCatch;
-    if (caught) _slider.value = 1;
-    if (caught && !_caught) [_feedback selectionChanged];
-    _caught = caught;
-    SGSetSingLevel(roundf(_slider.value / kLevelStep) * kLevelStep);
-    [self showLevelAnimated:NO];
-    [self levelChanged];
-}
-
-- (void)holdPanel {
-    [_hide invalidate];
-    _hide = nil;
-    _caught = fabsf(_slider.value - 1) <= kAsSungCatch;
-    [_feedback prepare];
-}
-
-- (void)letPanelGo {
-    [_hide invalidate];
-    _hide = nil;
-    if (!_panelShown || !singViewIsActive(self)) return;
-    __weak SGRSingButton *weakSelf = self;
-    _hide = [NSTimer scheduledTimerWithTimeInterval:kPanelStays repeats:NO block:^(NSTimer *timer) { [weakSelf hidePanel]; }];
-}
-
-// Out faster than it came, and without shrinking: nothing is watched on its way out.
-- (void)hidePanel {
-    if (!_panelShown) return;
-    SGRAnimate(SGRMotionRespond, ^{ [self panelGone]; }, ^(BOOL finished) {
-        if (!self->_panelShown && !SGRReduceMotion()) self->_panel.transform = CGAffineTransformMakeScale(kPanelEnterScale, kPanelEnterScale);
-    });
-}
-
-// The capsule's glass and the slider gone, in whatever animation the caller has open.
-- (void)panelGone {
-    _panelShown = NO;
-    [_hide invalidate];
-    _hide = nil;
-    SGRShowGlass(SGRGlassCapsuleInside(_panel, &kPanelGlassKey, _panel.bounds.size, NO), NO);
-    _slider.alpha = _mark.alpha = _level.alpha = 0;
-}
-
-// The slider sits outside the button's bounds, above it, and takes touches while it shows.
-- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
-    if (_panelShown && CGRectContainsPoint(_panel.frame, point)) return YES;
-    return [super pointInside:point withEvent:event];
+// The pill back in the mic and the finger's swipe over, whatever the finger does next.
+- (void)endSwipe:(BOOL)animated {
+    [self retract:animated];
+    if (_swipe.state == UIGestureRecognizerStateBegan || _swipe.state == UIGestureRecognizerStateChanged) {
+        _swipe.enabled = NO;
+        _swipe.enabled = YES;
+    }
 }
 
 @end

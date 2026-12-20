@@ -1,6 +1,7 @@
 #import "SGFolderCovers.h"
 #import "Core/SGDataRoot.h"
 #import "Shared/AnimatedArtwork/SGCoverMedia.h"
+#import "Shared/SGPrivateMediaFile.h"
 #import <ImageIO/ImageIO.h>
 #import <dirent.h>
 #import <fcntl.h>
@@ -15,39 +16,20 @@ static NSData *snapshot;
 static NSDictionary<NSString *, NSDictionary *> *choices;
 static struct stat manifestID;
 
-static BOOL same(struct stat a, struct stat b) {
-    return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
-}
-
 static BOOL anchored(void) {
     struct stat a, b;
     return !fstat(directory, &a) && !lstat(root.fileSystemRepresentation, &b) &&
-        S_ISDIR(b.st_mode) && (b.st_mode & ALLPERMS) == 0700 && same(a, b);
-}
-
-static BOOL regular(NSString *name, struct stat *st) {
-    return !fstatat(directory, name.fileSystemRepresentation, st, AT_SYMLINK_NOFOLLOW) &&
-        S_ISREG(st->st_mode) && st->st_nlink == 1 && (st->st_mode & ALLPERMS) == 0600;
-}
-
-static NSData *readFile(NSString *name) {
-    int fd = openat(directory, name.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
-    if (fd < 0) return nil;
-    NSFileHandle *handle = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
-    struct stat a, b;
-    if (fstat(fd, &a) || !regular(name, &b) || !same(a, b)) return nil;
-    NSData *data = [handle readDataToEndOfFileAndReturnError:nil];
-    return data.length == a.st_size ? data : nil;
+        S_ISDIR(b.st_mode) && (b.st_mode & ALLPERMS) == 0700 && SGMediaSameFile(a, b);
 }
 
 static BOOL current(void) {
     if (!anchored()) return NO;
     struct stat st;
     if (!snapshot) return fstatat(directory, manifest.fileSystemRepresentation, &st, AT_SYMLINK_NOFOLLOW) && errno == ENOENT;
-    if (!regular(manifest, &st)) return NO;
-    if (same(st, manifestID) && st.st_ctimespec.tv_sec == manifestID.st_ctimespec.tv_sec &&
+    if (!SGMediaPrivateFile(directory, manifest, &st)) return NO;
+    if (SGMediaSameFile(st, manifestID) && st.st_ctimespec.tv_sec == manifestID.st_ctimespec.tv_sec &&
         st.st_ctimespec.tv_nsec == manifestID.st_ctimespec.tv_nsec) return YES;
-    if (![snapshot isEqual:readFile(manifest)]) return NO;
+    if (![snapshot isEqual:SGMediaReadFile(directory, manifest)]) return NO;
     manifestID = st;
     return YES;
 }
@@ -57,15 +39,10 @@ static BOOL publish(NSString *name, NSData *data) {
     const char *temp = partial.fileSystemRepresentation;
     int fd = openat(directory, temp, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
     if (fd < 0) return NO;
-    size_t offset = 0;
-    while (offset < data.length) {
-        ssize_t n = write(fd, (const char *)data.bytes + offset, data.length - offset);
-        if (n <= 0) break;
-        offset += n;
-    }
     struct stat a, b;
-    BOOL ok = offset == data.length && data.length && !fstat(fd, &a) &&
-        [data isEqual:readFile(partial)] && !fsync(fd) && regular(partial, &b) && same(a, b);
+    BOOL ok = SGMediaWriteFile(fd, data) && !fstat(fd, &a) &&
+        [data isEqual:SGMediaReadFile(directory, partial)] && !fsync(fd) &&
+        SGMediaPrivateFile(directory, partial, &b) && SGMediaSameFile(a, b);
     if (close(fd)) ok = NO;
     if (ok && current() && !renameat(directory, temp, directory, name.fileSystemRepresentation)) return YES;
     unlinkat(directory, temp, 0);
@@ -96,7 +73,7 @@ static void cleanup(void) {
         NSString *base = [name.pathExtension isEqual:@"partial"] ? name.stringByDeletingPathExtension : name;
         if (!mediaName(base) && ![name isEqual:@"choices.plist.partial"]) continue;
         struct stat st;
-        if (regular(name, &st) && unlinkat(directory, item->d_name, 0))
+        if (SGMediaPrivateFile(directory, name, &st) && unlinkat(directory, item->d_name, 0))
             NSLog(@"[Retrine] folder covers: orphan cleanup failed");
     }
     closedir(dir);
@@ -119,7 +96,7 @@ static BOOL openStore(void) {
         if (fstatat(directory, manifest.fileSystemRepresentation, &manifestID, AT_SYMLINK_NOFOLLOW)) {
             if (errno == ENOENT) choices = @{};
         } else {
-            NSData *data = readFile(manifest);
+            NSData *data = SGMediaReadFile(directory, manifest);
             NSPropertyListFormat format;
             NSDictionary *plist = data ? [NSPropertyListSerialization propertyListWithData:data options:0 format:&format error:nil] : nil;
             if ([plist isKindOfClass:NSDictionary.class] && format == NSPropertyListBinaryFormat_v1_0 &&
@@ -207,7 +184,7 @@ static NSMapTable<NSString *, SGFolderEdit *> *edits;
         NSString *file = choices[uri][@"file"];
         if (!file) return nil;
         struct stat st;
-        NSString *revision = regular(file, &st) ?
+        NSString *revision = SGMediaPrivateFile(directory, file, &st) ?
             [NSString stringWithFormat:@"%@:%llu:%ld:%ld", file, st.st_ino, st.st_ctimespec.tv_sec, st.st_ctimespec.tv_nsec] : @"";
         if (!observedRevisions) observedRevisions = [NSMutableDictionary dictionary];
         NSString *previous = observedRevisions[file];
@@ -238,7 +215,7 @@ static NSMapTable<NSString *, SGFolderEdit *> *edits;
             validated = generation;
             if (key) {
                 image = [images objectForKey:key];
-                if (!image) data = readFile(choices[uri][@"file"]);
+                if (!image) data = SGMediaReadFile(directory, choices[uri][@"file"]);
             }
         }
         if (key && !image) {

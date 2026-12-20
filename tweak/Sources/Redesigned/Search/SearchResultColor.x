@@ -89,6 +89,7 @@ static BOOL sg_color;
 
 // The plate behind the top result, and what it did to the row's text: the title's font, the other lines' colors.
 @interface SGRSearchCard : UIView
+@property(nonatomic, weak) UIView *cover;
 @property(nonatomic, weak) UILabel *title;
 @property(nonatomic, strong) UIFont *spotifyFont;
 @property(nonatomic, strong) UIFont *boldFont;
@@ -437,6 +438,16 @@ static BOOL inResultRow(UIView *view, UICollectionViewCell *cell) {
     return [list isKindOfClass:sg_listClass] && resultList(list) && resultRow(cell) && [view isDescendantOfView:cell.contentView];
 }
 
+static void fitCard(SGRSearchCard *card) {
+    UIView *row = card.superview, *cover = card.cover;
+    if (!row || ![cover isDescendantOfView:row]) return;
+    CGRect art = SGFrameIn(cover, row);
+    CGRect bounds = row.bounds;
+    CGFloat inset = MIN(CGRectGetMinX(art) - CGRectGetMinX(bounds), CGRectGetMaxX(bounds) - CGRectGetMaxX(art)) - kCardPadding;
+    CGRect frame = CGRectInset(bounds, inset, 0);
+    if (!CGRectEqualToRect(card.frame, frame)) card.frame = frame;
+}
+
 // Neither a child settling its bounds nor Spotify resetting a radius after setImage: needs another cell layout.
 // Watch the layers themselves so the order of those writes relative to image delivery does not matter.
 @interface SGRSearchCoverWatch : NSObject
@@ -445,21 +456,25 @@ static BOOL inResultRow(UIView *view, UICollectionViewCell *cell) {
 @end
 
 @implementation SGRSearchCoverWatch
-- (void)refresh {
+- (void)refresh:(NSString *)path {
     UIView *frame = self.frameView;
     UICollectionViewCell *cell = containingCell(frame);
     if (!inResultRow(frame, cell)) return;
+    SGRSearchWash *wash = objc_getAssociatedObject(cell, &kRow);
+    if ([wash.card.cover isDescendantOfView:frame]) fitCard(wash.card);
+    if ([path isEqual:@"position"]) return;
     SGForEachView(frame, ^(UIView *view) {
         if (isCover(view)) roundCover(view, cell);
     });
 }
 - (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     if ([path isEqual:@"cornerRadius"] && [change[NSKeyValueChangeNewKey] doubleValue] == SGRRadiusThumb) return;
-    if (NSThread.isMainThread) [self refresh];
-    else dispatch_async(dispatch_get_main_queue(), ^{ [self refresh]; });
+    if (NSThread.isMainThread) [self refresh:path];
+    else dispatch_async(dispatch_get_main_queue(), ^{ [self refresh:path]; });
 }
 - (void)dealloc {
     [_layer removeObserver:self forKeyPath:@"bounds"];
+    [_layer removeObserver:self forKeyPath:@"position"];
     [_layer removeObserver:self forKeyPath:@"cornerRadius"];
 }
 @end
@@ -472,6 +487,7 @@ static void followCover(UIView *art, UICollectionViewCell *cell) {
         watch.frameView = v;
         watch.layer = v.layer;
         [v.layer addObserver:watch forKeyPath:@"bounds" options:0 context:NULL];
+        [v.layer addObserver:watch forKeyPath:@"position" options:0 context:NULL];
         [v.layer addObserver:watch forKeyPath:@"cornerRadius" options:NSKeyValueObservingOptionNew context:NULL];
         objc_setAssociatedObject(v, &key, watch, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -610,12 +626,8 @@ static void styleCard(SGRSearchWash *wash) {
         wash.card = card;
     }
     if (row.subviews.firstObject != card) [row insertSubview:card atIndex:0];
-    // As far in from the row's ends as the cover is from its nearer one, less the padding: past the row's own bounds
-    // when the row runs only as wide as its content.
-    CGRect art = SGFrameIn(cover, row);
-    CGFloat inset = MIN(CGRectGetMinX(art), size.width - CGRectGetMaxX(art)) - kCardPadding;
-    CGRect frame = CGRectMake(inset, 0, size.width - 2 * inset, size.height);
-    if (!CGRectEqualToRect(card.frame, frame)) card.frame = frame;
+    card.cover = cover;
+    fitCard(card);
     CGFloat radius = MIN(SGRRadiusCard, size.height / 2);
     if (card.layer.cornerRadius != radius) card.layer.cornerRadius = radius;
     UIColor *fill = cardColor(wash.color);

@@ -8,7 +8,8 @@ SRC=${SRC:-$(cd "$HERE/../../tweak/Sources" && pwd)}
 LOGOS=${THEOS:-$HOME/theos}/bin/logos.pl
 if [ -n "${OUT:-}" ]; then mkdir -p "$OUT"; else OUT=$(mktemp -d /tmp/ui-refinements-menu.XXXXXX); trap 'rm -rf "$OUT"' EXIT; fi
 APP=$OUT/UIRefinementsMenuCheck.app
-mkdir -p "$APP/Contents/MacOS"
+mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Retrine.bundle/ko.lproj"
+cp "$SRC/../layout/Library/Application Support/Retrine.bundle/ko.lproj/Localizable.strings" "$APP/Contents/Resources/Retrine.bundle/ko.lproj/"
 "$LOGOS" -c generator=internal "$SRC/Redesigned/Album/AlbumPlaysMenu.x" > "$OUT/AlbumPlaysMenu.m"
 "$LOGOS" -c generator=internal "$SRC/Redesigned/Album/AlbumRows.x" > "$OUT/AlbumRows.m"
 SDK=$(xcrun --sdk macosx --show-sdk-path)
@@ -17,6 +18,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     -I"$SRC" -I"$SRC/Redesigned/Album" -Wall -Wno-unused-parameter -Wno-deprecated-declarations \
     "$OUT/AlbumPlaysMenu.m" "$OUT/AlbumRows.m" "$HERE/menu-check.m" "$SRC/Core/SGLog.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGPrefs.m" \
     "$SRC/Redesigned/Album/AlbumSpotifyCounts.m" "$SRC/Shared/AdBlock/Protobuf.m" \
+    "$SRC/Shared/SpotifyMetadata/SGSpotifyCounts.m" \
     "$SRC/Redesigned/Kit/SGRPlayingBarsView.m" "$HERE/../shared/bars-player.m" \
     "$SRC/Redesigned/Album/AlbumPlaysPlace.m" "$SRC/Redesigned/Album/AlbumPlaysText.m" "$SRC/Core/SGLocalize.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation "$SRC/Core/SGDataRoot.m" -o "$APP/Contents/MacOS/ui-refinements-menu-check"
@@ -43,4 +45,8 @@ for SOURCE in 0 1; do
         -spotifyglass.redesign.album.playCounts.source "$SOURCE" -spotifyglass.redesign.album.playCounts.place 2 -AppleLanguages '(en)' -AppleLocale en_US
 done
 ALBUM_COUNTS_CACHE="$OUT/cache-row" "$APP/Contents/MacOS/ui-refinements-menu-check" \
-    -spotifyglass.redesign.album.playCounts.source 1 -spotifyglass.redesign.album.playCounts.place 1 -AppleLanguages '(en)' -AppleLocale en_US
+    -spotifyglass.redesign.album.playCounts.source 1 -spotifyglass.redesign.album.playCounts.place 1 \
+    -spotifyglass.redesign.album.trackNumbers YES -AppleLanguages '(en)' -AppleLocale en_US
+ALBUM_COUNTS_CACHE="$OUT/cache-row-ko" "$APP/Contents/MacOS/ui-refinements-menu-check" \
+    -spotifyglass.redesign.album.playCounts.source 1 -spotifyglass.redesign.album.playCounts.place 1 \
+    -spotifyglass.redesign.album.trackNumbers NO -spotifyglass.language 2 -AppleLanguages '(ko)' -AppleLocale ko_KR

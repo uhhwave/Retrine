@@ -13,7 +13,7 @@ from zipfile import ZipFile
 
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"tools"))
-from pixie_target import V9190,V9200,V9202,V9204,V9206,TARGETS,select_profile,artifact_name,target_from_json
+from pixie_target import V9190,V9200,V9202,V9204,V9206,V9210,TARGETS,select_profile,artifact_name,target_from_json
 from build_retrine_9190 import prepare_native,read_input,input_profile,verify_caves,clean_input
 from generate_target import generate_headers,validate_headers,data_header
 from discover_target import discover
@@ -21,6 +21,28 @@ import patch_native_restrictions as quota
 import patch_key_request_mode as key
 import patch_native_trace as trace
 import patch_imports as audio
+import os
+
+# Clean IPAs live outside the worktree. Prefer RETRINE_TEST_IPA, then the worktree ipa/,
+# then the main checkout path; a missing archive skips rather than fails the case.
+VITRINE_IPA = Path("/Users/oneul/Workspace/vitrine/ipa")
+
+
+def test_ipa(version):
+    name = f"Spotify-{version}.ipa"
+    candidates = []
+    env = os.environ.get("RETRINE_TEST_IPA")
+    if env:
+        candidates += [Path(env) / name, Path(env)]
+    candidates += [ROOT.parent / "ipa" / name, VITRINE_IPA / name]
+    return next((c for c in candidates if c.is_file()), None)
+
+
+def require_ipa(version):
+    path = test_ipa(version)
+    if path is None:
+        raise unittest.SkipTest(f"Spotify-{version}.ipa not available (set RETRINE_TEST_IPA)")
+    return path
 
 
 class Metadata(unittest.TestCase):
@@ -55,13 +77,13 @@ class StaticProfile922(unittest.TestCase):
     """Spotify 9.2.2: fields moved +0x80 and every cave sits after the last __TEXT section."""
     @classmethod
     def setUpClass(cls):
-        with ZipFile(ROOT.parent/"ipa/Spotify-9.2.2.ipa") as archive:
+        with ZipFile(require_ipa("9.2.2")) as archive:
             cls.raw,cls.profile=input_profile(archive)
 
     def test_selection_shift_and_artifact(self):
         self.assertEqual(self.profile,V9202)
         self.assertEqual(artifact_name("1.2.3",V9202),"retrine-1.2.3-pixie-spotify-9.2.2.ipa")
-        with ZipFile(ROOT.parent/"ipa/Spotify-9.2.2.ipa") as archive,self.assertRaisesRegex(ValueError,"Jailbreak"):
+        with ZipFile(require_ipa("9.2.2")) as archive,self.assertRaisesRegex(ValueError,"Jailbreak"):
             input_profile(archive,jailbreak=True)
         # Independent setter loads: 9.2.0's +0x2c8/+0x2c0/+0x2d8/+0x2d0/+0x2e0, each +0x80.
         for address,expected in {
@@ -110,31 +132,80 @@ class StaticProfile92x(unittest.TestCase):
 
     def test_selection_shift_caves_and_branches(self):
         for profile,(shift,loads) in self.CASES.items():
-            with self.subTest(version=profile.version),ZipFile(ROOT.parent/f"ipa/Spotify-{profile.version}.ipa") as archive:
-                raw,selected=input_profile(archive)
-                self.assertEqual(selected,profile)
-                expected_name="retrine-1.2.3-pixie.ipa" if profile.primary else f"retrine-1.2.3-pixie-spotify-{profile.version}.ipa"
-                self.assertEqual(artifact_name("1.2.3",profile),expected_name)
-                with self.assertRaisesRegex(ValueError,"Jailbreak"):input_profile(archive,jailbreak=True)
-                for address,expected in loads.items():
-                    start=address-0x100000000
-                    self.assertEqual(raw[start:start+len(bytes.fromhex(expected))].hex(),expected)
-                self.assertEqual(profile.quota_block,0x2b0+shift)
-                result=prepare_native(raw,profile)[0]
-                for address,cave in [(profile.setter,profile.caves[4])]+[(p[1],p[2]) for p in profile.trace_points]:
-                    word=struct.unpack_from("<I",result,address-0x100000000)[0]
-                    delta=word&0x3ffffff
-                    if delta&(1<<25):delta-=1<<26
-                    self.assertEqual(address+4*delta,cave)
-                changed=bytearray(raw);changed[profile.caves[4]-0x100000000]=1
-                with self.assertRaises(ValueError):prepare_native(bytes(changed),profile)
+            path=test_ipa(profile.version)
+            with self.subTest(version=profile.version):
+                if path is None:
+                    self.skipTest(f"Spotify-{profile.version}.ipa not available (set RETRINE_TEST_IPA)")
+                with ZipFile(path) as archive:
+                    raw,selected=input_profile(archive)
+                    self.assertEqual(selected,profile)
+                    expected_name="retrine-1.2.3-pixie.ipa" if profile == V9206 else "retrine-1.2.3-pixie-spotify-9.2.4.ipa"
+                    self.assertEqual(artifact_name("1.2.3",profile),expected_name)
+                    with self.assertRaisesRegex(ValueError,"Jailbreak"):input_profile(archive,jailbreak=True)
+                    for address,expected in loads.items():
+                        start=address-0x100000000
+                        self.assertEqual(raw[start:start+len(bytes.fromhex(expected))].hex(),expected)
+                    self.assertEqual(profile.quota_block,0x2b0+shift)
+                    result=prepare_native(raw,profile)[0]
+                    for address,cave in [(profile.setter,profile.caves[4])]+[(p[1],p[2]) for p in profile.trace_points]:
+                        word=struct.unpack_from("<I",result,address-0x100000000)[0]
+                        delta=word&0x3ffffff
+                        if delta&(1<<25):delta-=1<<26
+                        self.assertEqual(address+4*delta,cave)
+                    changed=bytearray(raw);changed[profile.caves[4]-0x100000000]=1
+                    with self.assertRaises(ValueError):prepare_native(bytes(changed),profile)
+
+
+class StaticProfile9210(unittest.TestCase):
+    """Spotify 9.2.10: limit and counter fields moved behind pointers; the quota block is their pointer-array base."""
+
+    def test_indirect_fields_quota_and_branches(self):
+        path=test_ipa("9.2.10")
+        if path is None:
+            self.skipTest("Spotify-9.2.10.ipa not available (set RETRINE_TEST_IPA)")
+        with ZipFile(path) as archive:
+            raw,selected=input_profile(archive)
+            self.assertEqual(selected,V9210)
+            self.assertFalse(V9210.primary)
+            self.assertTrue(V9210.quota_indirect)
+            self.assertEqual(artifact_name("1.2.3",V9210),"retrine-1.2.3-pixie-spotify-9.2.10.ipa")
+            with self.assertRaisesRegex(ValueError,"Jailbreak"):input_profile(archive,jailbreak=True)
+        # The setter and reservation compares load each field through a pointer, then dereference it.
+        for address,expected in {
+            0x109f5f9ec:"080c41f9",0x109f5f9f4:"090841f9",0x109f5fa08:"681641f9",
+            0x109f5fa1c:"681241f9",0x109f5fa30:"681a41f9",
+            0x109f55ca8:"680241f9",0x109f55cb0:"6a0a41f9",
+            # The wrapper ivar's holder stores the manager (str x25,[x19,#0xf38]) and reads it back (ldr x0,[x0,#0xf38]).
+            0x109f6b9a0:"799e07f9",0x109f6c714:"009c47f9",
+            # Queue flags sit behind pointer slots from 0xc0. The sync-level updater logs online
+            # (ldr x8,[x0,#0xc8]), connection_allows_offlining (#0xd0), has_device_token (#0x160) and
+            # allow_spotify_tracks (ldp x12,x10,[x19,#0x140]), and stores sync_level through #0x140.
+            0x109f553f8:"086440f9",0x109f55408:"696a40f9",0x109f55418:"69b240f9",
+            0x109f55424:"6c2a54a9",0x109f554a8:"68a240f9",
+            # wantToSyncTrack's track/episode token-expired checks (#0xe0/#0xe8), the disk-full
+            # setter (#0x108) and the allow-offline-spotify-tracks setter (#0x148).
+            0x109f5b078:"a97240f9",0x109f5b0fc:"a87640f9",0x109f60240:"088440f9",0x109f552b8:"08a440f9",
+        }.items():
+            start=address-0x100000000
+            self.assertEqual(raw[start:start+4].hex(),expected)
+        self.assertEqual(V9210.quota_block,0x200)
+        self.assertEqual((V9210.manager_holder_offset,V9206.manager_holder_offset),(0xf38,0))
+        self.assertEqual((V9210.queue_flags_offset,V9210.queue_flags_indirect,V9206.queue_flags_indirect),(0xc0,True,False))
+        result=prepare_native(raw,V9210)[0]
+        for address,cave in [(V9210.setter,V9210.caves[4])]+[(p[1],p[2]) for p in V9210.trace_points]:
+            word=struct.unpack_from("<I",result,address-0x100000000)[0]
+            delta=word&0x3ffffff
+            if delta&(1<<25):delta-=1<<26
+            self.assertEqual(address+4*delta,cave)
+        changed=bytearray(raw);changed[V9210.caves[4]-0x100000000]=1
+        with self.assertRaises(ValueError):prepare_native(bytes(changed),V9210)
 
 
 class DiscoveredProfile(unittest.TestCase):
     """A build without a checked-in JSON is discovered from its IPA, or refused when a site is unproven."""
     @classmethod
     def setUpClass(cls):
-        with ZipFile(ROOT.parent/"ipa/Spotify-9.2.6.ipa") as archive:
+        with ZipFile(require_ipa("9.2.6")) as archive:
             cls.info,cls.raw,cls.main,cls.shared,_=clean_input(archive)
         cls.unlisted=patch("pixie_target.TARGETS",tuple(t for t in TARGETS if t is not V9206))
 
@@ -177,10 +248,47 @@ class DiscoveredProfile(unittest.TestCase):
             select_profile(self.info,changed,self.shared,native=self.raw)
 
 
+class DiscoveredProfile9210(unittest.TestCase):
+    """Pointer-indirected 9.2.10 is reproduced by discovery; a changed dereference is refused."""
+    @classmethod
+    def setUpClass(cls):
+        with ZipFile(require_ipa("9.2.10")) as archive:
+            cls.info,cls.raw,cls.main,cls.shared,_=clean_input(archive)
+        cls.unlisted=patch("pixie_target.TARGETS",tuple(t for t in TARGETS if t is not V9210))
+
+    def test_discovery_reproduces_checked_in_profile(self):
+        with self.unlisted:
+            self.assertEqual(select_profile(self.info,self.main,self.shared,native=self.raw),replace(V9210,primary=False))
+
+    def test_provider_context_register_follows_outlined_helper(self):
+        # provider+0x28 is mov x26,x3; the prologue's first call (0x10adce694) saves x8 with mov x19,x8 and returns.
+        self.assertEqual(V9210.provider_context_register,19)
+        start=0x10adce69c-V9210.preferred
+        self.assertEqual(self.raw[start:start+4].hex(),"f30308aa")
+        changed=bytearray(self.raw);changed[start:start+4]=bytes.fromhex("f30303aa")  # mov x19,x3
+        with self.unlisted,self.assertRaisesRegex(ValueError,"Key provider context register changed"):
+            select_profile(self.info,self.main,self.shared,native=bytes(changed))
+
+    def test_changed_dereference_fails_closed(self):
+        for name,address,original,mutated in (
+                # Setter episode_duration: ldr x8,[x8] -> ldr x8,[x8,#8].
+                ("setter",V9210.setter+0x50,"080140f9","080540f9"),
+                # Setter music_tracks: ldr w25,[x9] -> ldr x25,[x9] (width).
+                ("setter",V9210.setter+0x3c,"390140b9","390140f9"),
+                # Reservation track counter: ldr w9,[x8] -> ldr w9,[x8,#4].
+                ("reservation",0x109f55cac,"090140b9","090540b9")):
+            start=address-V9210.preferred
+            with self.subTest(site=name,address=hex(address)):
+                self.assertEqual(self.raw[start:start+4].hex(),original)
+                changed=bytearray(self.raw);changed[start:start+4]=bytes.fromhex(mutated)
+                with self.unlisted,self.assertRaisesRegex(ValueError,r"discovery failed for Spotify 9\.2\.10"):
+                    select_profile(self.info,self.main,self.shared,native=bytes(changed))
+
+
 class StaticProfile(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.ipa=ROOT.parent/"ipa/Spotify-9.2.0.ipa"
+        cls.ipa=require_ipa("9.2.0")
         with ZipFile(cls.ipa) as archive:
             cls.raw,cls.profile=input_profile(archive,require_enabled=False)
             cls.info=plistlib.loads(archive.read("Payload/Spotify.app/Info.plist"))

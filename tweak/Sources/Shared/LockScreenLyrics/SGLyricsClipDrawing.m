@@ -5,6 +5,7 @@
 #import <AppKit/AppKit.h>
 #endif
 #import "SGLyricsClipDrawing.h"
+#import "SGLyricsWrapping.h"
 
 static const CGFloat kSafeScreenTop = 0.17, kSafeScreenBottom = 0.65;
 #define kTop ((kSafeScreenTop - kFrameScreenTop) / kFrameScreenHeight)
@@ -27,24 +28,6 @@ static const CGFloat kTranslationScale = 0.68, kTranslationAlpha = 0.8, kTransla
 static const CGFloat kArtworkScrimAlpha = 0.94, kArtworkSideReach = 1.8, kArtworkVerticalReach = 0.6;
 static const CGFloat kArtworkShadowAlpha = 0.45;
 static const CGFloat kShadowAlpha = 0.9, kShadowBlur = 0.15, kMotionNextAlpha = 0.55;
-
-static BOOL isHangul(unichar c) {
-    return (c >= 0xAC00 && c <= 0xD7A3) || (c >= 0x1100 && c <= 0x11FF) || (c >= 0x3130 && c <= 0x318F);
-}
-
-// Core Text breaks Korean inside a word, whatever language the text is tagged with; Korean breaks between words. A
-// word joiner between two Hangul letters keeps each word whole, so its lines break at the spaces. A word wider than
-// the column is still broken, as Core Text breaks any word that does not fit.
-static NSString *keptWhole(NSString *text) {
-    if (![text containsString:@" "]) return text;
-    NSMutableString *kept = [NSMutableString stringWithCapacity:text.length + text.length / 2];
-    for (NSUInteger i = 0; i < text.length; i++) {
-        unichar c = [text characterAtIndex:i];
-        if (i && isHangul(c) && isHangul([text characterAtIndex:i - 1])) [kept appendString:@"\u2060"];
-        [kept appendFormat:@"%C", c];
-    }
-    return kept;
-}
 
 // The system font at `size` in kPosterWeight; Korean and Japanese fall back to their fonts' nearest weight.
 static CTFontRef newHeavyFont(CGFloat size) CF_RETURNS_RETAINED {
@@ -121,7 +104,7 @@ static NSAttributedString *wordsAt(NSString *previous, NSString *line, NSString 
     };
     // The alignment, last, is set only when centred; the others keep the natural one.
     CTParagraphStyleRef paragraph = CTParagraphStyleCreate(settings, centred ? 2 : 1), close = CTParagraphStyleCreate(under, centred ? 4 : 3);
-    translation = keptWhole(translation);
+    translation = SGLyricsKeptWhole(translation);
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGFloat white[] = {1, 1, 1, 1}, dim[] = {1, 1, 1, dimAlpha}, soft[] = {1, 1, 1, kTranslationAlpha};
     CGColorRef lit = CGColorCreate(space, white), unlit = CGColorCreate(space, dim), told = CGColorCreate(space, soft);
@@ -330,7 +313,7 @@ static NSAttributedString *styled(NSString *text, CTFontRef font, CGFloat alpha,
     };
     CTParagraphStyleRef paragraph = CTParagraphStyleCreate(settings, sizeof(settings) / sizeof(settings[0]));
     CGColorRef color = newColor(0xFFFFFF, alpha);
-    NSAttributedString *words = [[NSAttributedString alloc] initWithString:keptWhole(text) attributes:@{
+    NSAttributedString *words = [[NSAttributedString alloc] initWithString:SGLyricsKeptWhole(text) attributes:@{
         (id)kCTFontAttributeName: (__bridge id)font,
         (id)kCTParagraphStyleAttributeName: (__bridge id)paragraph,
         (id)kCTForegroundColorAttributeName: (__bridge id)color,

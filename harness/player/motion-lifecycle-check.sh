@@ -17,6 +17,7 @@ import sys
 
 field = pathlib.Path(sys.argv[1]).read_text()
 motion = pathlib.Path(sys.argv[2]).read_text()
+lyrics = pathlib.Path(sys.argv[2]).with_name("PlayerLyrics.x").read_text()
 events = pathlib.Path(sys.argv[3]).read_text()
 out = pathlib.Path(sys.argv[4])
 STATE = "UIApplication.sharedApplication.applicationState"
@@ -65,9 +66,15 @@ hold = one(r"^void SGRPlayerHoldField\(void\) \{\n.*?^\}\n", field, "SGRPlayerHo
 (out / "field.inc").write_text((region + "\n" + "\n".join(hooks) + "\n" + configure + hold).replace(STATE, "harnessAppState"))
 
 parts = []
+parts.append(one(r"^static BOOL sg_overlayOwnsCover;.*?^void SGRPlayerMotionCoverReplaced\(BOOL replaced\) \{\n.*?^\}\n",
+                 motion, "motion sleeve handoff"))
+parts.append(one(r"^static void replaceCoverList\(BOOL replaced\) \{\n.*?^\}\n", lyrics, "overlay sleeve handoff"))
 parts.append(one(r"^static BOOL sg_stageTakesCover;.*?^BOOL SGRPlayerCoverHidden\(void\) \{\n.*?^\}\n",
                  motion, "cover visibility policy"))
 for pattern, what in (
+        (r"^static void updateFieldCoverage\(void\) \{\n.*?^\}\n", "updateFieldCoverage"),
+        (r"^static void cover\(BOOL covering\) \{\n.*?^\}\n", "cover"),
+        (r"^void SGRPlayerMotionLyricsChanged\(void\) \{\n.*?^\}\n", "SGRPlayerMotionLyricsChanged"),
         (r"^static BOOL seen\(UIView \*view\) \{\n.*?^\}\n", "seen"),
         (r"^static BOOL consumerVisible\(void\) \{\n.*?^\}\n", "consumerVisible"),
         (r"^static BOOL brieflyUnseen\(void\) \{\n.*?^\}\n", "brieflyUnseen"),

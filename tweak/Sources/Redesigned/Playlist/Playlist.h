@@ -12,6 +12,7 @@
 //                       shuffle, a prominent Play capsule, add, and more where Spotify still has it
 //     PlaylistRows.x    the track rows on the field with no surface of their own, rounded artwork, a
 //                       hairline between them, and the curation pills collapsed
+//     PlaylistRecommendations.x and .swift   the extender sections below the tracks
 //     PlaylistMenu.x    Sort and Mix, the two of the curation pills the ⋯ menu does not already offer,
 //                       put on that menu's own sheet
 //     PlaylistSettings.m the redesign's Playlists page
@@ -29,7 +30,7 @@
 #define SGRKeyPlaylistDescription @"spotifyglass.redesign.playlist.description"
 // PlaylistRows.x: the curation pills over the first track closed up.
 #define SGRKeyPlaylistHideCuration @"spotifyglass.redesign.playlist.hide.curation"
-// PlaylistRows.x: the recommendation component's heading, tracks and Refresh. Off by default;
+// PlaylistRecommendations.x: the recommendation component's heading, tracks and Refresh. Off by default;
 // reopening a playlist applies changes, without restarting Spotify.
 #define SGRKeyPlaylistHideRecommendations @"spotifyglass.redesign.playlist.hide.recommendations"
 // PlaylistMenu.x: Sort and Mix on the ⋯ sheet.

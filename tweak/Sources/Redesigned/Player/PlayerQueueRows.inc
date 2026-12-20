@@ -79,16 +79,16 @@ static const CGFloat kMusicHistoryGap = 25;
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     UITableViewCell *cell = [table dequeueReusableCellWithIdentifier:@"track"]
         ?: [[SGRQueueTrackCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"track"];
-    if (_musicStyle) clearCut(cell);
+    clearCut(cell);
     cell.backgroundColor = [UIColor colorWithWhite:1 alpha:0.08];
     SPTPlayerTrack *track = [self trackAt:path];
     NSString *title = track.trackTitle, *artist = track.artistName.length ? track.artistName : nil;
     UIListContentConfiguration *content = [UIListContentConfiguration subtitleCellConfiguration];
     content.secondaryText = artist;
-    content.textProperties.color = SGRPrimary();
+    content.textProperties.color = self.embedded ? SGRPrimary() : UIColor.whiteColor;
     content.textProperties.font = SGCategoryCappedFont(UIFontTextStyleBody, UIFontWeightRegular, UIContentSizeCategoryAccessibilityMedium);
     content.textProperties.numberOfLines = 1;
-    content.secondaryTextProperties.color = SGRSecondary();
+    content.secondaryTextProperties.color = self.embedded ? SGRSecondary() : SGRStockSecondary();
     content.secondaryTextProperties.font = SGCategoryCappedFont(UIFontTextStyleSubheadline, UIFontWeightRegular, UIContentSizeCategoryAccessibilityMedium);
     content.secondaryTextProperties.numberOfLines = 1;
     content.imageProperties.reservedLayoutSize = CGSizeMake(kCoverSide, kCoverSide);
@@ -131,7 +131,7 @@ static const CGFloat kMusicHistoryGap = 25;
 
 - (void)tableView:(UITableView *)table willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)path {
     // A row coming on screen under what is held at the top is hidden from its first frame.
-    if (_musicStyle && cell != _lifted) cutUnder(cell, table, _cut);
+    if (cell != _lifted) cutUnder(cell, table, _cut);
     // A prepared cell can return without another cellForRow: (even after its download failed).
     SPTPlayerTrack *track = [self trackAt:path];
     UIListContentConfiguration *content = (id)cell.contentConfiguration;

@@ -193,8 +193,7 @@ BOOL SGRemoveLikedTracks(NSArray<NSURL *> *tracks, void (^done)(BOOL)) {
     return YES;
 }
 
-BOOL SGLikePlayingTrack(void) {
-    NSString *uri = SGURIString(SGPlayerState().track.URI);
+BOOL SGLikeTrackURI(NSString *uri) {
     id platform = sg_platform;
     // Only a track: an episode is saved another way, and an ad is nothing to save.
     if (![uri hasPrefix:@"spotify:track:"] || !platform) {
@@ -207,6 +206,10 @@ BOOL SGLikePlayingTrack(void) {
         SGLog(@"head gestures: liked %@", uri);
     }];
     return YES;
+}
+
+BOOL SGLikePlayingTrack(void) {
+    return SGLikeTrackURI(SGURIString(SGPlayerState().track.URI));
 }
 
 // Whether it was sent: the player answers later, if at all.

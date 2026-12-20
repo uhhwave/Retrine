@@ -260,6 +260,18 @@ static void cutUnder(UIView *view, UITableView *table, CGFloat cut) {
     }
 }
 
+- (void)clipQueueRows {
+    UITableView *table = self.tableView;
+    if (!_musicStyle) _cut = _bareSearch ? table.adjustedContentInset.top + kPinFade : 0;
+    for (UITableViewCell *cell in table.visibleCells) {
+        if (cell != _lifted) cutUnder(cell, table, _cut);
+    }
+    for (NSInteger s = 0; s < table.numberOfSections; s++) {
+        UIView *head = [table headerViewForSection:s];
+        if (head) [self showHeading:head section:s];
+    }
+}
+
 // What is held at the top stands over the rows whatever order the list adds them in.
 static const CGFloat kPinZ = 100;
 
@@ -353,13 +365,7 @@ static const CGFloat kPinZ = 100;
     _cut = cut;
     // The rows and headings in the list: hidden under what is held, the held section's own heading entirely while the
     // held one stands in for it.
-    for (UITableViewCell *cell in table.visibleCells) {
-        if (cell != _lifted) cutUnder(cell, table, cut);
-    }
-    for (NSInteger s = 0; s < table.numberOfSections; s++) {
-        UIView *head = [table headerViewForSection:s];
-        if (head) [self showHeading:head section:s];
-    }
+    [self clipQueueRows];
     // zPosition draws them over the rows, but a touch goes by the order of the list's subviews, where it adds rows as
     // they come: brought to the front so a tap on a toggle never reaches the row under it.
     // Both must be over every row: with the toggles last and the held heading behind rows the list added since, a tap on
@@ -377,13 +383,15 @@ static const CGFloat kPinZ = 100;
 }
 
 - (void)showHeading:(UIView *)head section:(NSInteger)section {
-    CGFloat alpha = section == _heldSection ? 0 : 1;
-    if (head.alpha != alpha) head.alpha = alpha;
+    if (_musicStyle) {
+        CGFloat alpha = section == _heldSection ? 0 : 1;
+        if (head.alpha != alpha) head.alpha = alpha;
+    }
     cutUnder(head, self.tableView, _cut);
 }
 
 - (void)tableView:(UITableView *)table willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section {
-    if (_musicStyle) [self showHeading:view section:section];
+    [self showHeading:view section:section];
 }
 
 // The list's offsets as the Music app's are, from the top of its content: History above, the rest R where the songs to

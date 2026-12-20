@@ -13,7 +13,7 @@ sed '/^void SGRPresentLyricCardPicker/,$d' "$SRC/Redesigned/Lyrics/LyricCardPick
 xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O0 \
     -I"$HERE/build" -I"$SRC" -I"$SRC/Redesigned/Lyrics" -isysroot "$SDK" -Wall -Wno-deprecated-declarations \
     "$HERE/main.m" "$HERE/../scene.m" "$HERE/../lyrics/stubs.m" "$HERE/../sing/button/sing-stubs.m" \
-    "$SRC"/Redesigned/Lyrics/SGRKaraokeView.m "$SRC"/Redesigned/Lyrics/LyricsText.m "$SRC"/Redesigned/Lyrics/LyricsLook.m \
+    "$SRC"/Redesigned/Lyrics/SGRKaraokeView*.m "$SRC"/Redesigned/Lyrics/LyricsText.m "$SRC"/Redesigned/Lyrics/LyricsLook.m \
     "$SRC"/Redesigned/Lyrics/SGRKaraokeLayout.m "$SRC"/Redesigned/Lyrics/SGRKaraokeRows.m \
     "$SRC"/Redesigned/Lyrics/WordStudy.m "$HERE"/../lyrics/study-stubs.m \
     "$SRC"/Redesigned/Lyrics/LyricsStyle.m "$SRC"/Redesigned/Lyrics/SGRSingButton.m "$SRC"/Redesigned/Lyrics/MeaningSheet.m \

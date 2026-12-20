@@ -7,7 +7,8 @@
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Player/SpeedPitch.h"
 #import "Shared/Player/NowPlayingExtras.h"
-#import "Shared/ShaderPort/SGPortCards.h"
+#import "SGShaderPort.h"
+#import "Shared/LockScreenLyrics/LockScreenLyrics.h"
 #import "SGPortNativeCard.h"
 #import "SGPortCue.h"
 #import "SGPortPerformance.h"
@@ -20,9 +21,10 @@ static NSString *trackURI, *published;
 static SGPortNativeCard *nativeCards;
 static NSString *cardNamespace;
 static NSArray *nativeKey;
-static BOOL webLayout;
-static NSData *desiredCard;
-static NSArray *titleLines;
+static NSString *readingTag, *translatedTrack, *translatedLanguage;
+static __weak NSArray *translatedLines;
+static NSUInteger translatedRevision;
+static BOOL automaticTranslation;
 static UIImage *fallbackCover;
 static SGShaderPortFeed *movieFeed;
 static BOOL waitingForMovie, readingPoster, resigned;
@@ -47,7 +49,7 @@ static void update(void) API_AVAILABLE(ios(26.0));
 
 BOOL SGShaderPortNeedsLockLyrics(void) {
     if (!nativeCards || nativeCards.coverOnly || SGCloverPaused() ||
-        selected != SGShaderPortLockPick() || SGPortUsesWebLayout(selected)) return NO;
+        selected != SGShaderPortLockPick()) return NO;
     SPTPlayerState *state = SGPlayerState();
     return state.isPlaying && !state.isPaused;
 }
@@ -73,7 +75,6 @@ static void retireOffer(void) {
     delivery = nil;
     nativeKey = nil;
     published = nil;
-    desiredCard = nil;
 }
 
 static void clearOffer(void) {
@@ -182,10 +183,10 @@ static void cancelWork(void) {
 
 static void resetTrack(SGPortShader *pick, NSString *uri) {
     cancelWork();
-    SGPortCardsReset();
     nativeCards = nil;
     cardNamespace = nil;
-    webLayout = SGPortUsesWebLayout(pick);
+    translatedLines = nil;
+    translatedTrack = translatedLanguage = readingTag = nil;
     if (pick && SGShaderPortLockOverride()) {
         retireOffer();
         SGNowPlayingClearExtrasForTrack(owner, SGPlayerState().track.trackTitle);
@@ -194,7 +195,6 @@ static void resetTrack(SGPortShader *pick, NSString *uri) {
     selected = pick;
     trackURI = uri;
     artworkChecks = 0;
-    titleLines = nil;
     fallbackCover = nil;
     movieFeed = nil;
 }
@@ -243,20 +243,54 @@ static UIImage *coverFor(SPTPlayerTrack *track) {
     return fallbackCover;
 }
 
-static void offerNativeCard(SPTPlayerTrack *track, SGKaraokeLine *line, SGKaraokeLine *next, SGKaraokeLine *previous,
-                            NSInteger index, NSInteger count) API_AVAILABLE(ios(26.0)) {
+static void syncTranslation(NSString *track, NSArray *lines, BOOL reload) API_AVAILABLE(ios(26.0)) {
+    if (!lines.count) {
+        translatedLines = nil;
+        return;
+    }
+    NSString *language = SGLyricsGeminiLanguage();
+    BOOL automatic = SGRAutoTranslationEnabled();
+    BOOL fresh = translatedLines != lines || ![translatedLanguage isEqual:language] || ![translatedTrack isEqual:track] ||
+                 automatic != automaticTranslation;
+    if (!fresh && !reload) return;
+    NSUInteger revision = SGRAutoTranslationRevision();
+    fresh = fresh || translatedRevision != revision;
+    translatedRevision = revision;
+    automaticTranslation = automatic;
+    translatedTrack = track;
+    translatedLanguage = language;
+    translatedLines = lines;
+    NSUInteger round = generation;
+    BOOL (^current)(void) = ^BOOL{
+        return round == generation && translatedLines == lines && [track isEqual:SGKaraokePlayingTrack()] &&
+            lines == SGKaraokeLinesForTrack(track) && [language isEqual:SGLyricsGeminiLanguage()] &&
+            revision == translatedRevision && automatic == SGRAutoTranslationEnabled() &&
+            selected == SGShaderPortLockPick() && !SGCloverPaused();
+    };
+    void (^loaded)(void) = ^{ if (current()) update(); };
+    if (fresh && automatic) SGRAutoTranslateWithoutView(track, lines, current, loaded);
+    else SGLyricsLoadTranslation(track, language, lines, current, loaded);
+}
+
+static void offerNativeCard(SPTPlayerTrack *track, NSString *song, NSArray<SGKaraokeLine *> *lines,
+                            NSInteger index, BOOL resting) API_AVAILABLE(ios(26.0)) {
+    SGKaraokeLine *under = nil;
+    SGKaraokeLine *line = resting ? nil : SGLyricsShownLine(song, lines, index, &under);
+    SGKaraokeLine *next = SGLyricsShownLine(song, lines, index + 1, NULL);
+    SGKaraokeLine *previous = SGLyricsShownLine(song, lines, resting ? index : index - 1, NULL);
     NSString *words = line ? SGKaraokeLineText(line) : nil;
-    NSString *translation = line.translation;
+    NSString *translation = line ? SGLyricsShownTranslation(lines[index]) : nil;
+    if (!translation.length && under) translation = SGKaraokeLineText(under);
     NSString *following = next ? SGKaraokeLineText(next) : nil;
     if (!words.length && !following.length) {
         words = track.trackTitle;
         translation = track.artistName;
     }
     SGPortCardCueText *text = [[SGPortCardCueText alloc] initWithLine:words translation:translation next:following
-        previous:previous ? SGKaraokeLineText(previous) : nil index:index count:count
-        timeMs:line ? line.start : -1 nextTimeMs:next ? next.start : -1];
+        previous:previous ? SGKaraokeLineText(previous) : nil index:index + 1 count:lines.count
+        timeMs:line ? lines[index].start : -1 nextTimeMs:next ? lines[index + 1].start : -1];
     NSArray *key = nativeCards.coverOnly ? @[cardNamespace] :
-        @[cardNamespace, text.line, text.translation, text.next, text.previous, @(index), @(count), @(text.timeMs), @(text.nextTimeMs)];
+        @[cardNamespace, readingTag, text.line, text.translation, text.next, text.previous, @(text.index), @(text.count), @(text.timeMs), @(text.nextTimeMs)];
     if ([nativeKey isEqualToArray:key]) return;
     NSData *bytes = [NSJSONSerialization dataWithJSONObject:key options:0 error:nil];
     if (!bytes) return;
@@ -269,30 +303,24 @@ static void offerNativeCard(SPTPlayerTrack *track, SGKaraokeLine *line, SGKaraok
 static void updateCard(SPTPlayerState *state) API_AVAILABLE(ios(26.0)) {
     BOOL playing = state.isPlaying && !state.isPaused;
     BOOL foreground = !resigned && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
-    if (webLayout && !foreground && !SGPortHasCachedCards()) {
+    UIImage *cover = coverFor(state.track);
+    BOOL dim = SGFlag(SGKeyLockScreenDimArtwork, NO);
+    if (!nativeCards || nativeCards.cover != cover || nativeCards.dimArtwork != dim) {
+        nativeCards = [[SGPortNativeCard alloc] initWithStyle:selected.lockStyle cover:cover dimArtwork:dim
+            title:state.track.trackTitle artist:state.track.artistName album:[state.track.metadata[@"album_title"] description]];
+        cardNamespace = NSUUID.UUID.UUIDString;
+    }
+    if (nativeCards.coverOnly) {
         stopCue();
-        if (!published) clearOffer();
-        selected.clipStatus = SGL(@"clover.lock.foreground", @"Waiting for foreground");
+        offerNativeCard(state.track, nil, nil, -1, YES);
         return;
     }
-    UIImage *cover = coverFor(state.track);
-    if (!webLayout) {
-        if (!nativeCards || nativeCards.cover != cover) {
-            nativeCards = [[SGPortNativeCard alloc] initWithStyle:selected.lockStyle cover:cover
-                title:state.track.trackTitle artist:state.track.artistName album:[state.track.metadata[@"album_title"] description]];
-            cardNamespace = NSUUID.UUID.UUIDString;
-        }
-        if (nativeCards.coverOnly) {
-            stopCue();
-            offerNativeCard(state.track, nil, nil, nil, 0, 0);
-            return;
-        }
-    }
+    readingTag = SGLyricsShownLineTag();
     NSString *track = SGKaraokePlayingTrack();
     NSArray<SGKaraokeLine *> *lines = track ? SGKaraokeLinesForTrack(track) : nil;
     if (track && !lines && !SGKaraokeLooking(track)) {
         if (foreground) SGKaraokeRequestLyrics(track);
-        else if (!webLayout && playing) {
+        else if (playing) {
             // All player observers must finish changing the lyric visit before it owns a request.
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (SGShaderPortNeedsLockLyrics() && [track isEqual:SGKaraokePlayingTrack()] &&
@@ -300,50 +328,22 @@ static void updateCard(SPTPlayerState *state) API_AVAILABLE(ios(26.0)) {
             });
         }
     }
-    BOOL titleOnly = SGKaraokePublishedTiming(lines) == SGKaraokeTimingNone;
-    if (titleOnly && !webLayout) {
+    if (SGKaraokePublishedTiming(lines) == SGKaraokeTimingNone) {
+        translatedLines = nil;
         stopCue();
-        offerNativeCard(state.track, nil, nil, nil, 0, 0);
+        offerNativeCard(state.track, nil, nil, -1, YES);
         return;
     }
-    if (titleOnly) {
-        if (!titleLines) {
-            SGKaraokeWord *word = [SGKaraokeWord new];
-            SGKaraokeLine *line = [SGKaraokeLine new];
-            word.text = state.track.trackTitle ?: @"";
-            line.words = @[word];
-            titleLines = @[line];
-        }
-        lines = titleLines;
-    }
+    syncTranslation(track, lines, NO);
     NSInteger position = SGKaraokePositionMs() - SGKaraokeDelayMs();
-    NSInteger index = titleOnly ? 0 : SGKaraokeLeadLine(lines, position);
+    NSInteger index = SGKaraokeLeadLine(lines, position);
     SGKaraokeLine *line = index >= 0 ? lines[index] : nil;
     SGKaraokeLine *next = index + 1 < (NSInteger)lines.count ? lines[index + 1] : nil;
-    SGPortCue timing = titleOnly ? (SGPortCue){false, -1}
-        : SGPortCueAt(position, line != nil, line ? SGKaraokeSungEnd(line) : 0, next != nil, next.start, SGKaraokeBreakMs);
+    SGPortCue timing = SGPortCueAt(position, line != nil, line ? SGKaraokeSungEnd(line) : 0, next != nil, next.start, SGKaraokeBreakMs);
     if (playing && timing.delayMs > 0)
         wakeAfter(MAX(.05, (timing.delayMs + 5.) / (1000. * (state.playbackSpeed > 0 ? state.playbackSpeed : 1))));
     else stopCue();
-    if (!webLayout) {
-        NSInteger prior = timing.resting ? index : index - 1;
-        offerNativeCard(state.track, timing.resting ? nil : line, next, prior >= 0 ? lines[prior] : nil, index + 1, lines.count);
-        return;
-    }
-    NSData *jpeg = SGPortCardFor(selected, lines, cover, index, timing.resting, ^(BOOL available) {
-        if (available) update();
-        else clearOffer();
-    });
-    if (!jpeg) {
-        if (published) clearOffer();
-        return;
-    }
-    if (desiredCard == jpeg) return;
-    NSString *identifier = [@"shaders-still-" stringByAppendingString:SGDataSHA256(jpeg)];
-    UIImage *image = [UIImage imageWithData:jpeg];
-    if (!image.CGImage) { clearOffer(); return; }
-    offer(nil, readyImage(image), identifier, generation);
-    desiredCard = jpeg;
+    offerNativeCard(state.track, track, lines, index, timing.resting);
 }
 
 static void update(void) {
@@ -354,14 +354,14 @@ static void update(void) {
         if (selected) resetTrack(nil, nil);
         return;
     }
-    if (pick != selected || ![uri isEqual:trackURI] || webLayout != SGPortUsesWebLayout(pick)) resetTrack(pick, uri);
+    if (pick != selected || ![uri isEqual:trackURI]) resetTrack(pick, uri);
     BOOL foreground = !resigned && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
     if (!foreground && !pick.lockStyle && !pick.builtInPrism) {
         if (!published) clearOffer();
         return;
     }
     if (![MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys containsObject:MPNowPlayingInfoProperty3x4AnimatedArtwork]) {
-        if (waitingForMovie || nativeCards || SGPortHasCachedCards() || published || SGShaderPortLockOverride()) {
+        if (waitingForMovie || nativeCards || published || SGShaderPortLockOverride()) {
             resetTrack(pick, uri);
             clearOffer();
         }
@@ -434,10 +434,36 @@ __attribute__((constructor)) static void installLockScreen(void) {
                 }
             }];
         }
+        for (NSString *name in @[NSUserDefaultsDidChangeNotification, SGLyricsReadingsDidChangeNotification,
+                                 SGLyricsAIResultDidChangeNotification, SGLyricsLanguageDidChangeNotification,
+                                 SGLyricsTranslationSavedNotification, SGLyricsTranslationsDidChangeNotification,
+                                 SGRAutoTranslationDidChangeNotification]) {
+            [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    if (!nativeCards) return;
+                    if ([name isEqual:NSUserDefaultsDidChangeNotification]) {
+                        SGPrefsChanged();
+                        if (nativeCards.dimArtwork == SGFlag(SGKeyLockScreenDimArtwork, NO) &&
+                            (nativeCards.coverOnly || ([readingTag isEqual:SGLyricsShownLineTag()] &&
+                             (!translatedLines || (automaticTranslation == SGRAutoTranslationEnabled() &&
+                              [translatedLanguage isEqual:SGLyricsGeminiLanguage()]))))) return;
+                    } else if (nativeCards.coverOnly) return;
+                    if ([name isEqual:SGRAutoTranslationDidChangeNotification] &&
+                        translatedRevision != SGRAutoTranslationRevision()) translatedLines = nil;
+                    BOOL saved = [name isEqual:SGLyricsTranslationSavedNotification];
+                    if (saved || [name isEqual:SGLyricsTranslationsDidChangeNotification]) {
+                        NSString *track = SGKaraokePlayingTrack();
+                        if (!track ||
+                            (saved && (![note.object isEqual:track] || ![note.userInfo[@"language"] isEqual:SGLyricsGeminiLanguage()]))) return;
+                        syncTranslation(track, SGKaraokeLinesForTrack(track), YES);
+                    }
+                    update();
+                });
+            }];
+        }
         for (NSString *name in @[SGShaderPortDidChangeNotification, SGShaderPortPaletteReadyNotification,
                                  SGKaraokeLinesKeptNotification, SGPlayerSpeedDidChangeNotification, UIApplicationDidBecomeActiveNotification,
-                                 SGLyricsOffsetsDidChangeNotification, SGLyricsTranslationSavedNotification,
-                                 SGLyricsTranslationsDidChangeNotification, NSProcessInfoThermalStateDidChangeNotification,
+                                 SGLyricsOffsetsDidChangeNotification, NSProcessInfoThermalStateDidChangeNotification,
                                  NSProcessInfoPowerStateDidChangeNotification]) {
             [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
                 if (NSThread.isMainThread && ![name isEqual:UIApplicationDidBecomeActiveNotification] && !SGShaderPortOn()) {

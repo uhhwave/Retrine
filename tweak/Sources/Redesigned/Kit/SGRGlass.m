@@ -235,7 +235,13 @@ static UIView *glassInsideAt(UIView *control, const void *key, CGSize size, SGRG
     CGRect bounds = CGRectMake(0, 0, size.width, size.height);
     if (!CGRectEqualToRect(shape.bounds, bounds)) {
         shape.bounds = bounds;
-        SGShapeGlass(shape, MIN(size.width, size.height) / 2, YES);
+        CGFloat radius = MIN(size.width, size.height) / 2;
+        if (theme) {
+            // A blur's tinted content does not follow the native glass corner configuration.
+            shape.layer.cornerRadius = radius;
+            shape.layer.cornerCurve = kCACornerCurveContinuous;
+            shape.clipsToBounds = YES;
+        } else SGShapeGlass(shape, radius, YES);
     }
     if (theme) {
         SGRGlassShape *glass = (id)shape;
@@ -267,6 +273,14 @@ UIView *SGRGlassInsideAt(UIView *control, const void *key, CGFloat side, CGPoint
 
 UIView *SGRGlassInside(UIView *control, const void *key, CGFloat side) {
     return SGRGlassCapsuleInside(control, key, CGSizeMake(side, side), NO);
+}
+
+UIView *SGRGlassPane(void) {
+    SGRGlassMode mode = glassMode();
+    if (mode != SGRGlassModeGlass && mode != SGRGlassModeLegacy) return nil;
+    UIView *pane = newShape(mode);
+    pane.accessibilityElementsHidden = YES;
+    return pane;
 }
 
 #pragma mark - a group of controls on one capsule

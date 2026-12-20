@@ -11,6 +11,13 @@
 @end
 @implementation Touch @end
 
+@interface AlbumList : UICollectionView
+@property (nonatomic, strong) NSArray<UICollectionViewCell *> *rows;
+@end
+@implementation AlbumList
+- (NSArray *)visibleCells { return self.rows ?: super.visibleCells; }
+@end
+
 @interface Pull : UIPanGestureRecognizer
 @property (nonatomic, weak) id receiver;
 @property (nonatomic) SEL action;
@@ -38,7 +45,26 @@
 NSArray *SGLikedPlaylistURIs(UICollectionView *list, id page, NSArray *visible) { HARNESS_FAIL(@"requested playlist"); }
 NSString *SGURIString(id value) { HARNESS_FAIL(@"read player queue"); }
 NSString *SGL(NSString *key, NSString *english) { return english; }
-BOOL SGOpenSpotifyURI(NSURL *url) { HARNESS_FAIL(@"album selection navigated to %@", url); }
+static BOOL available, confirmed;
+static NSString *liked, *playlist;
+static NSArray *queued;
+BOOL SGOpenSpotifyURI(NSURL *url) {
+    HARNESS_CHECK([url.absoluteString hasPrefix:@"spotify:add-to-playlist?entities="]);
+    playlist = url.absoluteString;
+    return available;
+}
+BOOL SGLikeTrackURI(NSString *uri) {
+    liked = uri;
+    return available;
+}
+void SGQueueTrackURIs(NSArray *uris, void (^done)(BOOL)) {
+    queued = uris;
+    done(available);
+}
+void SGShowQueueConfirmation(UIWindow *window, NSString *detail) {
+    HARNESS_CHECK(window);
+    confirmed = YES;
+}
 
 @implementation SPTPlayerTrack
 - (instancetype)initWithURI:(NSURL *)uri albumURI:(NSURL *)album artistURI:(NSURL *)artist andUID:(NSString *)uid {
@@ -175,6 +201,69 @@ static BOOL neutralTint(UIView *view) {
     return [tint getRed:&r green:&g blue:&b alpha:&a] && MAX(r, MAX(g, b)) - MIN(r, MIN(g, b)) < 0.02;
 }
 
+static CGFloat top(UIView *view) {
+    return CGRectGetMinY([view convertRect:view.bounds toView:view.window]);
+}
+
+static UIButton *trackOptions(UITableView *table) {
+    [table.window layoutIfNeeded];
+    [table layoutIfNeeded];
+    UITableViewCell *cell = [table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+    UIButton *button = (id)cell.accessoryView;
+    HARNESS_CHECK([button isKindOfClass:UIButton.class] && button.currentImage &&
+                  [button.accessibilityLabel isEqual:@"More options"] && neutralTint(button));
+    HARNESS_CHECK(button.bounds.size.width >= 44 && button.bounds.size.height >= 44);
+    CGPoint center = [button convertPoint:CGPointMake(CGRectGetMidX(button.bounds), CGRectGetMidY(button.bounds)) toView:table.window];
+    await(^BOOL{ return [table.window hitTest:center withEvent:nil] == button; }, @"track options hit target");
+    return button;
+}
+
+static NSDictionary<NSString *, UIAction *> *menuItems(UIButton *button) {
+    HARNESS_CHECK(button.showsMenuAsPrimaryAction && button.menu.children.count == 1);
+    UIDeferredMenuElement *deferred = (id)button.menu.children.firstObject;
+    HARNESS_CHECK([deferred isKindOfClass:UIDeferredMenuElement.class]);
+    Ivar holder = class_getInstanceVariable(UIDeferredMenuElement.class, "_elementProvider");
+    HARNESS_CHECK(holder);
+    id provider = object_getIvar(deferred, holder);
+    unsigned count;
+    Ivar *ivars = class_copyIvarList([provider class], &count);
+    void (^load)(void (^)(NSArray *)) = nil;
+    for (unsigned i = 0; i < count; ++i)
+        if (!strcmp(ivar_getTypeEncoding(ivars[i]), "@?")) load = object_getIvar(provider, ivars[i]);
+    free(ivars);
+    HARNESS_CHECK(load);
+    NSMutableDictionary *items = [NSMutableDictionary dictionary];
+    load(^(NSArray *children) {
+        for (UIAction *item in children) items[item.title] = item;
+    });
+    return items;
+}
+
+static void exerciseActions(UITableView *table, BOOL visible) {
+    UIButton *button = trackOptions(table);
+    NSDictionary *items = menuItems(button);
+    HARNESS_CHECK((items[@"More options"] != nil) == visible);
+    UIAction *like = items[@"Add to Liked Songs"], *queue = items[@"Add to Queue"], *add = items[@"Add to Playlist"];
+    HARNESS_CHECK(like && queue && add);
+    available = NO;
+    for (UIAction *action in @[like, queue, add]) {
+        [button sendAction:action];
+        HARNESS_CHECK(notice.length && !played && table.window && !confirmed);
+        notice = nil;
+    }
+    available = YES;
+    liked = playlist = nil;
+    queued = nil;
+    [button sendAction:like];
+    HARNESS_CHECK([liked isEqual:guestTrack] && !notice && !played && table.window);
+    [button sendAction:queue];
+    HARNESS_CHECK([queued isEqual:@[guestTrack]] && confirmed && !notice && !played && table.window);
+    confirmed = NO;
+    [button sendAction:add];
+    HARNESS_CHECK([playlist isEqual:@"spotify:add-to-playlist?entities=spotify:track:0000000000000000000001"] && !played);
+    HARNESS_CHECK(table.window && table.superview.userInteractionEnabled);
+}
+
 static BOOL greenAt(UIWindow *window, CGPoint point) {
     uint8_t pixel[4] = {0};
     CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -213,7 +302,7 @@ static void checks(UIWindowScene *scene) {
     [header addSubview:cover];
     UIView *wrapper = [[_TtC32CreativeWorkPlatform_TemplateKit28CreativeWorkTemplateListView alloc] initWithFrame:page.bounds];
     [container addSubview:wrapper];
-    UICollectionView *list = [[UICollectionView alloc] initWithFrame:wrapper.bounds collectionViewLayout:[UICollectionViewFlowLayout new]];
+    AlbumList *list = [[AlbumList alloc] initWithFrame:wrapper.bounds collectionViewLayout:[UICollectionViewFlowLayout new]];
     list.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     list.bounces = NO;
     [wrapper addSubview:list];
@@ -250,6 +339,13 @@ static void checks(UIWindowScene *scene) {
     CGFloat barBottom = CGRectGetMaxY([bar convertRect:bar.bounds toView:window]);
     CGFloat panelTop = CGRectGetMinY([panel convertRect:panel.bounds toView:window]);
     HARNESS_CHECK(!bar.hidden && barBottom > 0 && panelTop >= barBottom && panelTop - barBottom <= 16);
+    CGFloat initialFieldTop = top(field);
+    overlay.contentOffset = CGPointMake(0, 26);
+    [window layoutIfNeeded];
+    HARNESS_CHECK(top(panel) == panelTop && top(field) == initialFieldTop - 26);
+    overlay.contentOffset = CGPointZero;
+    [window layoutIfNeeded];
+    HARNESS_CHECK(top(field) == initialFieldTop);
     HARNESS_CHECK((!panel.backgroundColor || CGColorGetAlpha(panel.backgroundColor.CGColor) < 1) &&
                   panel.bounds.size.height > 0 && panel.layer.cornerRadius == panel.bounds.size.height / 2);
     HARNESS_CHECK(SGFirstView(panel, ^BOOL(UIView *v) { return [v isKindOfClass:UIVisualEffectView.class] && !v.hidden; }));
@@ -272,6 +368,18 @@ static void checks(UIWindowScene *scene) {
     type(field, @"Lead");
     HARNESS_CHECK([table numberOfRowsInSection:0] == 502);
     [window layoutIfNeeded];
+    CGFloat fieldTop = top(field);
+    CGFloat closeTop = top(close);
+    overlay.contentOffset = CGPointMake(0, 12);
+    HARNESS_CHECK(top(field) == fieldTop && panel.userInteractionEnabled);
+    overlay.contentOffset = CGPointZero;
+    table.contentOffset = CGPointMake(0, 150);
+    HARNESS_CHECK(top(field) == fieldTop - 150 && top(close) == closeTop - 150);
+    type(field, @"ZOE");
+    [window layoutIfNeeded];
+    HARNESS_CHECK(top(field) == fieldTop && top(close) == closeTop && [table numberOfRowsInSection:0] == 1);
+    type(field, @"Lead");
+    [window layoutIfNeeded];
     CGPoint point = [table convertPoint:CGPointMake(CGRectGetMaxX(table.bounds) - 32, CGRectGetMidY(table.bounds)) toView:window];
     play.center = [window convertPoint:point toView:page];
     [page bringSubviewToFront:play];
@@ -282,19 +390,119 @@ static void checks(UIWindowScene *scene) {
         HARNESS_CHECK(![table numberOfRowsInSection:0]);
         HARNESS_CHECK([[table.dataSource tableView:table titleForFooterInSection:0] isEqual:@"No matching tracks."]);
     }
-    type(field, @"");
-    await(^BOOL{ return !table.window; }, @"clear");
+    type(field, @"L");
+    [field deleteBackward];
+    [window layoutIfNeeded];
+    HARNESS_CHECK(!field.text.length && field.isFirstResponder && table.hidden && panel.userInteractionEnabled);
+    [field insertText:@"ZOE"];
+    HARNESS_CHECK(!table.hidden && [onlyResult(table).textLabel.text isEqual:@"Été 서울"]);
+    [window layoutIfNeeded];
+    CGRect clearRect = [field clearButtonRectForBounds:field.bounds];
+    UIButton *clear = (id)[field hitTest:CGPointMake(CGRectGetMidX(clearRect), CGRectGetMidY(clearRect)) withEvent:nil];
+    HARNESS_CHECK([clear isKindOfClass:UIButton.class]);
+    [clear sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [window layoutIfNeeded];
+    HARNESS_CHECK(!field.text.length && field.isFirstResponder && table.hidden && ![table numberOfRowsInSection:0]);
+    HARNESS_CHECK(top(field) == initialFieldTop && greenAt(window, point) && [window hitTest:point withEvent:nil] == play);
+    [close sendActionsForControlEvents:UIControlEventTouchUpInside];
+    await(^BOOL{ return !table.window; }, @"outer close after clearing");
+    HARNESS_CHECK(!field.isFirstResponder);
     HARNESS_CHECK(greenAt(window, point) && [window hitTest:point withEvent:nil] == play && play.enabled);
     HARNESS_CHECK(!played && [page.subviews isEqual:original] && CGRectEqualToRect(frame, list.frame) &&
                   CGPointEqualToPoint(offset, list.contentOffset) && UIEdgeInsetsEqualToEdgeInsets(inset, list.contentInset));
+    SGSetEnabled(SGKeyArtistSearchPinned, YES);
     field = activate(page, list);
     type(field, @"Lead");
+    UITableView *pinned = SGTableIn(field.superview, 4);
+    respond(@[@{@"track":firstDisc}, single]);
+    await(^BOOL{ return [pinned numberOfRowsInSection:0] == 502; }, @"pinned results");
+    [window layoutIfNeeded];
+    overlay.contentOffset = CGPointMake(0, 150);
+    pinned.contentOffset = CGPointMake(0, 150);
+    HARNESS_CHECK(top(field) == fieldTop);
+    overlay.contentOffset = CGPointZero;
     UIButton *cancel = (id)SGFirstView(field.superview, ^BOOL(UIView *v) { return [v.accessibilityLabel isEqual:@"Cancel"]; });
     [cancel sendActionsForControlEvents:UIControlEventTouchUpInside];
     UISearchTextField *cancelled = field;
     await(^BOOL{ return !cancelled.window; }, @"cancel");
     HARNESS_CHECK(greenAt(window, point) && [window hitTest:point withEvent:nil] == play && play.enabled);
     HARNESS_CHECK(!albumReply && !played);
+    SGSetEnabled(SGKeyArtistSearchPinned, NO);
+    UISearchTextField *collapsed = activate(page, list);
+    type(collapsed, @"L");
+    [collapsed deleteBackward];
+    [window layoutIfNeeded];
+    UIView *barPanel = collapsed.superview;
+    CGFloat fullHeight = barPanel.bounds.size.height;
+    overlay.contentOffset = CGPointMake(0, fullHeight / 2);
+    [window layoutIfNeeded];
+    CGPoint inside = [barPanel convertPoint:CGPointMake(CGRectGetMidX(barPanel.bounds), 6) toView:window];
+    play.center = [window convertPoint:inside toView:page];
+    await(^BOOL{ return [[window hitTest:inside withEvent:nil] isDescendantOfView:collapsed]; }, @"visible field remains interactive");
+    HARNESS_CHECK(!greenAt(window, inside));
+    HARNESS_CHECK(top(barPanel) >= barBottom && barPanel.bounds.size.height == fullHeight / 2);
+    UIView *blur = SGFirstView(barPanel, ^BOOL(UIView *v) { return [v isKindOfClass:UIVisualEffectView.class] && !v.hidden; });
+    HARNESS_CHECK(blur && ((UIVisualEffectView *)blur).effect);
+    for (UIView *ancestor = blur.superview; ancestor; ancestor = ancestor.superview)
+        HARNESS_CHECK(!ancestor.maskView && !ancestor.layer.mask);
+    CGPoint above = CGPointMake(inside.x, barBottom - 1);
+    HARNESS_CHECK(![[window hitTest:above withEvent:nil] isDescendantOfView:barPanel]);
+    overlay.contentOffset = CGPointMake(0, fullHeight);
+    await(^BOOL{ return !collapsed.window && !albumReply; }, @"fully scrolled away");
+    HARNESS_CHECK(greenAt(window, inside));
+    overlay.contentOffset = CGPointZero;
+    SGTrackSearchResults *removed = (id)activate(page, cover).superview;
+    [removed removeFromSuperview];
+    overlay.contentOffset = CGPointMake(0, fullHeight + 1);
+    HARNESS_CHECK(!removed.hidden && removed.userInteractionEnabled);
+    [removed dismiss];
+    overlay.contentOffset = CGPointZero;
+    player = [Player new];
+    field = activate(page, list);
+    type(field, @"ZOE");
+    respond(@[@{@"track":@[firstDisc.firstObject]}, single]);
+    UITableView *more = SGTableIn(field.superview, 4);
+    await(^BOOL{ return [more numberOfRowsInSection:0] == 1; }, @"guest track action");
+    UICollectionViewCell *row = [UICollectionViewCell new];
+    __block BOOL opened = NO;
+    UIButton *native = [UIButton buttonWithType:UIButtonTypeSystem primaryAction:[UIAction actionWithHandler:^(UIAction *action) {
+        opened = YES;
+    }]];
+    native.accessibilityIdentifier = @"Components.UI.ContextMenuButton-0000000000000000000002";
+    [row.contentView addSubview:native];
+    list.rows = @[row];
+    exerciseActions(more, NO);
+    HARNESS_CHECK(!opened && !field.isFirstResponder);
+    UIViewController *playlistPicker = [UIViewController new];
+    playlistPicker.modalPresentationStyle = UIModalPresentationFullScreen;
+    [controller presentViewController:playlistPicker animated:NO completion:nil];
+    await(^BOOL{ return playlistPicker.view.window && !page.window; }, @"playlist presentation covers album");
+    HARNESS_CHECK(!more.window);
+    [playlistPicker dismissViewControllerAnimated:NO completion:nil];
+    await(^BOOL{ return page.window != nil; }, @"return from playlist picker");
+    HARNESS_CHECK(field.window && [field.text isEqual:@"ZOE"] && !more.hidden &&
+                  [onlyResult(more).textLabel.text isEqual:@"Été 서울"]);
+    native.accessibilityIdentifier = @"Components.UI.ContextMenuButton-0000000000000000000001";
+    exerciseActions(more, YES);
+    UIButton *options = trackOptions(more);
+    UIAction *nativeAction = menuItems(options)[@"More options"];
+    HARNESS_CHECK(nativeAction && !field.isFirstResponder);
+    list.rows = nil;
+    [options sendAction:nativeAction];
+    HARNESS_CHECK(!opened && !played && notice.length && more.window);
+    notice = nil;
+    list.rows = @[row];
+    [options sendAction:menuItems(options)[@"More options"]];
+    HARNESS_CHECK(opened && !played && !notice);
+    HARNESS_CHECK(more.window && more.superview.userInteractionEnabled && [field.text isEqual:@"ZOE"] &&
+                  [onlyResult(more).textLabel.text isEqual:@"Été 서울"]);
+    [navigation setViewControllers:@[[UIViewController new], controller] animated:NO];
+    [navigation popViewControllerAnimated:NO];
+    await(^BOOL{ return !trigger(page) && !more.superview.superview; }, @"pop removes search");
+    [navigation pushViewController:controller animated:NO];
+    await(^BOOL{ return trigger(page) != nil; }, @"reopen album");
+    list.rows = nil;
+    player = nil;
     field = activate(page, list);
     SGSetEnabled(SGKeyAlbumPullSearch, NO);
     UISearchTextField *disabled = field;
@@ -308,8 +516,9 @@ static void checks(UIWindowScene *scene) {
     await(^BOOL{ return [shortList numberOfRowsInSection:0] == 1; }, @"non-bouncing single");
     [shortList.delegate tableView:shortList didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
     HARNESS_CHECK(notice.length && !played && shortList.window);
-    type(field, @"");
-    await(^BOOL{ return !shortList.window; }, @"clear after player unavailable");
+    UIButton *dismiss = (id)SGFirstView(field.superview, ^BOOL(UIView *v) { return [v.accessibilityLabel isEqual:@"Cancel"]; });
+    [dismiss sendActionsForControlEvents:UIControlEventTouchUpInside];
+    await(^BOOL{ return !shortList.window; }, @"cancel after player unavailable");
     player = [Player new];
     field = activate(page, header);
     type(field, @"ZOE");
@@ -333,7 +542,7 @@ static void checks(UIWindowScene *scene) {
 @implementation AlbumSearchScene
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     checks((UIWindowScene *)scene);
-    puts("Album track search: cover/row pulls, gentle/mid-list/shelf rejection, neutral tint under green appearance, placement under the top bar, 502 tracks, credits, Unicode, IME, no matches, floating Play pixels and hit testing, clear/cancel, toggle, single, unavailable player, in-album playback and teardown passed");
+    puts("Album track search: cover/row pulls, gentle/mid-list/shelf rejection, neutral tint under green appearance, placement under the top bar, scrolling and pinned search, native track options and unavailable row, 502 tracks, credits, Unicode, IME, no matches, floating Play pixels and hit testing, clear/cancel, toggle, single, unavailable player, in-album playback and teardown passed");
     exit(0);
 }
 @end

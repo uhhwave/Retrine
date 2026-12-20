@@ -74,6 +74,9 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Kit/SGRMotionBudget.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
+#if SG_CLOVER
+#import "Shared/ShaderPort/SGShaderPort.h"
+#endif
 #import "Shared/Player/PlayerEvents.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Player/SGLastTrack.h"
@@ -210,18 +213,16 @@ static const BOOL kSeamBlur = NO;
 static const CGFloat kSoftFrom = 0.81, kSoftWhole = 1, kSoftRadius = 50, kSoftScale = 0.25;
 // Where the blurs come in is not a straight line on the Music app's player but a curve that dips in the middle: over A Sky
 // Full of Stars' animated cover its blur starts about 5% of the screen higher at the sides than in the middle, under the
-// title. Each copy's mask is a circle's edge through its start in the middle and kBlurArc higher at the screen's sides
+// title. Each copy's mask is a circle's edge through its start in the middle and higher at the screen's sides
 // (a radial gradient whose center lies above), not a horizontal band; below where it is whole it is whole all across.
-static const CGFloat kBlurArc = 44;
 // Below such a cover, as on the Music app's player, the playing clip itself is drawn mirrored at the cover's bottom edge
-// and stretched kMirrorStretch times down, live, so a flash in the clip's foot runs on down to the bottom of the screen,
+// and stretched down by SGRHeroMirror, live, so a flash in the clip's foot runs on down to the bottom of the screen,
 // under a blur of radius kSoftRadius. The mirror is whole from the cover's edge to the bottom and stands over the
 // still veil, which shows only until the clip draws. The stretch keeps the mirror to the clip's last rows: under a
 // 3:4 cover (533 of 874 pt) twice reached up a third of the cover, and Photograph's X legs and Rich Man's pick tip
 // stood upside down under the controls (134 and 79 of 255 from side to side at the foot), where the Music app's lower
 // part is one color across (within 5). Five times reads only the last 13% of the cover down to the foot, so a flash
 // there still runs down as light, not as a shape.
-static const CGFloat kMirrorStretch = 5;
 // Over it a color adjustment chosen to match the Music app's: a gradient whose alpha takes each color toward kAdjustKeep
 // of itself plus kAdjustLift of white,
 // from none at kAdjustFrom of the screen to whole at its foot, along x^kAdjustEase (x the share of the way from there
@@ -347,8 +348,18 @@ static BOOL sg_covering;
 // and the mask, told from any other.
 static __weak CALayer *sg_maskedCovers, *sg_coverMask;
 
+static void updateFieldCoverage(void) {
+    SGRArtworkField *field = SGRPlayerField();
+    BOOL covered = sg_covering;
+#if SG_CLOVER
+    covered |= SGShaderPortFieldCoverage(field) != SGShaderPortUncovered;
+#endif
+    field.covered = covered;
+}
+
 // The clip from the top of the field, as wide as it is, its foot down to the bottom of the field's bleed.
 static void layOut(void) {
+    updateFieldCoverage();
     SGRArtworkField *field = SGRPlayerField();
     if (!sg_motion || !field) return;
     if (sg_motion.superview != field) [field addSubview:sg_motion];
@@ -357,13 +368,11 @@ static void layOut(void) {
     CGRect frame = CGRectMake(0, 0, size.width, MAX(size.height, screen) + field.bleed.bottom);
     if (!CGRectEqualToRect(sg_motion.frame, frame)) sg_motion.frame = frame;
     sg_motion.screenHeight = screen;
-    // A field Spotify built again is covered too.
-    field.covered = sg_covering;
 }
 
 static void cover(BOOL covering) {
     sg_covering = covering;
-    SGRPlayerField().covered = covering;
+    updateFieldCoverage();
 }
 
 // The mask's opacity to `opacity`, from where it is drawn now, over the clip's own fade. The frame reaches a
@@ -426,11 +435,16 @@ static void setCoverShown(BOOL shown, BOOL animated) {
     fadeCoverMask(covers, mask, 0, animated, nil);
 }
 
+static BOOL stillWanted(void);
+
 // The Visualizer's Poster or Cut is showing a line, whose type then owns the cover's place (PlayerVisualiser.m).
 static BOOL sg_stageTakesCover;
 
-// The cover shows unless a clip behind the player or a lyric stage's line takes its place.
 static BOOL coverWanted(void) {
+#if SG_CLOVER
+    // A field-only shader retires the full-screen view, not its claim on the sleeve.
+    if (SGShaderPortFieldCoverage(SGRPlayerField()) == SGShaderPortFieldOnly && stillWanted()) return NO;
+#endif
     return sg_motion == nil && !sg_stageTakesCover;
 }
 
@@ -498,7 +512,24 @@ void SGRPlayerMotionHeaderChanged(void) { [sg_motion setNeedsLayout]; }
 
 static SGMotionFollower *sg_follower;
 
+#if SG_CLOVER
+// The thumbnail keeps the sleeve through page turns and the closing animation, even if Spotify rebuilds the list.
+static BOOL sg_overlayOwnsCover;
+
+void SGRPlayerMotionCoverReplaced(BOOL replaced) {
+    if (sg_overlayOwnsCover == replaced) return;
+    sg_overlayOwnsCover = replaced;
+    if (!SGRPlayerStillOn() && SGShaderPortFieldCoverage(SGRPlayerField()) == SGShaderPortFieldOnly)
+        [NSNotificationCenter.defaultCenter postNotificationName:SGShaderPortMotionChanged object:SGRPlayerField()];
+}
+#endif
+
 static BOOL consumerVisible(void) {
+#if SG_CLOVER
+    SGShaderPortCoverage coverage = SGShaderPortFieldCoverage(SGRPlayerField());
+    if (coverage == SGShaderPortFieldAndCover ||
+        (coverage == SGShaderPortFieldOnly && (SGRPlayerStillOn() || sg_overlayOwnsCover))) return NO;
+#endif
     return seen(SGRPlayerField()) && SGRPlayerIsVisible();
 }
 
@@ -717,6 +748,10 @@ static BOOL showStill(void) {
 }
 
 void SGRPlayerStillChanged(void) {
+#if SG_CLOVER
+    if (SGShaderPortFieldCoverage(SGRPlayerField()) == SGShaderPortFieldOnly)
+        [NSNotificationCenter.defaultCenter postNotificationName:SGShaderPortMotionChanged object:SGRPlayerField()];
+#endif
     if (SGRPlayerStillOn()) {
         if (SGRPlayerAnimatedVisualiserOn()) SGSetEnabled(SGRKeyPlayerAnimatedVisualiser, NO);
         if (sg_coverClip && sg_shown && sg_motionFile && sg_motionPoster &&
@@ -903,6 +938,13 @@ static void lifecycleChanged(NSNotificationName name) {
     if (background || [name isEqualToString:UIApplicationWillResignActiveNotification]) sg_inactive = YES;
     else if ([name isEqualToString:UIApplicationDidBecomeActiveNotification]) sg_inactive = NO;
     BOOL visible = consumerVisible();
+#if SG_CLOVER
+    if ([name isEqual:SGShaderPortMotionChanged]) {
+        updateFieldCoverage();
+        setCoverShown(coverWanted(), NO);
+        if (visible && reconciledVisible) return;
+    }
+#endif
     if (visible && reconciledVisible && [name isEqualToString:SGRPlayerVisibilityDidChangeNotification]) return;
     BOOL memoryWarning = [name isEqualToString:UIApplicationDidReceiveMemoryWarningNotification];
     reconciledVisible = visible && !memoryWarning;
@@ -961,7 +1003,7 @@ static void lifecycleChanged(NSNotificationName name) {
     dispatch_async(dispatch_get_main_queue(), ^{
         SGCustomVideo *videos = SGCustomVideos();
         [videos useCover:^UIView *{
-            if (!consumerVisible() || videoShowing() || sg_stageTakesCover || SGRPlayerPageOpen()) return nil;
+            if (!seen(SGRPlayerField()) || !SGRPlayerIsVisible() || videoShowing() || sg_stageTakesCover || SGRPlayerPageOpen()) return nil;
             return SGRPlayerShowingCover();
         } motionChanged:^(UIView *video) {
             sg_customVideo = video;
@@ -995,8 +1037,14 @@ static void lifecycleChanged(NSNotificationName name) {
     for (NSNotificationName name in @[UIApplicationWillResignActiveNotification, UIApplicationDidBecomeActiveNotification,
                                       UIApplicationDidEnterBackgroundNotification, UIApplicationDidReceiveMemoryWarningNotification,
                                       UISceneDidEnterBackgroundNotification, UISceneWillEnterForegroundNotification, UISceneDidActivateNotification,
+#if SG_CLOVER
+                                      SGShaderPortMotionChanged,
+#endif
                                       SGRPlayerVisibilityDidChangeNotification]) {
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+#if SG_CLOVER
+            if ([name isEqual:SGShaderPortMotionChanged] && note.object != SGRPlayerField()) return;
+#endif
             if ([note.object isKindOfClass:UIScene.class] && note.object != SGRPlayerField().window.windowScene) return;
             lifecycleChanged(note.name);
         }];

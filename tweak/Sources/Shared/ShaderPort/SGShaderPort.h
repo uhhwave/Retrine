@@ -56,14 +56,13 @@ void SGShaderPortChanged(void);
 @property (nonatomic, copy) NSArray<SGPortShaderParam *> *params;
 @property (nonatomic, copy) NSDictionary *manifest;
 @property (nonatomic, copy) NSDictionary *lockStyle;
-@property (nonatomic, copy) NSString *webLayoutPreference;
 @property (nonatomic) BOOL builtInPrism;
 @property (nonatomic) BOOL workshop;
 @property (nonatomic, copy) NSDictionary<NSNumber *, NSURL *> *imageFiles;
 @property (nonatomic) BOOL linePass, backgroundPass;
 @property (nonatomic, readonly) BOOL drawsBackground;
 @property (nonatomic) float fps, scale, backgroundScale;
-@property (nonatomic, copy) NSString *problem;      // nil while the file is whole
+@property (atomic, copy) NSString *problem;      // nil while the file is whole
 @property (nonatomic, copy) NSString *clipStatus;   // Lock Screen picker, main thread only
 @end
 
@@ -83,7 +82,6 @@ void SGShaderPortChanged(void);
 @end
 
 BOOL SGShaderPortOn(void);
-BOOL SGPortUsesWebLayout(SGPortShader *pick);
 SGPortShader *SGShaderPortTabAmbience(void);
 SGPortShader *SGShaderPortLockPick(void);
 BOOL SGShaderPortNeedsLockLyrics(void);
@@ -92,22 +90,29 @@ void SGShaderPortSetPick(SGShaderPortSpot spot, NSString *identifier);
 // The folder the files import into, created on first scan.
 NSString *SGShaderPortImportDir(void);
 NSArray<NSURL *> *SGShaderPortFontFiles(void);
-// The imported shaders, scanned once and kept; rescan after files change.
+// Built-ins are always available. Cold reads start a scan; the completed snapshot is announced on main.
 NSArray<SGPortShader *> *SGShaderPortLibrary(void);
+BOOL SGShaderPortLibraryLoading(void);
+void SGShaderPortWhenReady(dispatch_block_t ready);
 void SGShaderPortReloadLibrary(void);
 SGPortShader *SGShaderPortRead(NSURL *url, SGShaderPortSpot folderSpot);
 void SGShaderPortImport(void);
 // The library of one spot, in file-name order.
 NSArray<SGPortShader *> *SGShaderPortShadersForSpot(SGShaderPortSpot spot);
-// The picked shader of a spot: the SGPortShader for the stored identifier, nil for off or gone.
+// The picked shader of a spot, nil for off, pending, broken or gone.
 SGPortShader *SGShaderPortPick(SGShaderPortSpot spot);
 NSString *SGShaderPortPickIdentifier(SGShaderPortSpot spot);
 NSString *SGShaderPortPickName(SGShaderPortSpot spot);
 
 // Each host owns its own view. Layout and preference changes are handled on main.
 void SGShaderPortAttach(UIView *host, SGShaderPortSpot spot, BOOL onTop);
-void SGShaderPortPrepare(SGShaderPortSpot spot, SGPortShader *shader);
 BOOL SGShaderPortReplacesCover(UIView *host);
+// Main only, after the first completed frame. Video consumers still need the player's clip.
+typedef NS_ENUM(NSInteger, SGShaderPortCoverage) {
+    SGShaderPortUncovered, SGShaderPortFieldOnly, SGShaderPortFieldAndCover, SGShaderPortVideo
+};
+extern NSNotificationName const SGShaderPortMotionChanged;
+SGShaderPortCoverage SGShaderPortFieldCoverage(UIView *field);
 SGShaderPortFeed *SGShaderPortCurrentFeed(void);
 // Called on main. A clip is rendered only in the foreground, then reused by MediaPlayer.
 void SGShaderPortLockClip(SGPortShader *shader, SGShaderPortFeed *feed, BOOL allowRender, void (^done)(NSURL *file));

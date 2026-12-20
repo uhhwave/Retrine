@@ -117,16 +117,6 @@ static UIBlurEffect *blurEffect(void) {
     return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark];
 }
 
-// `mask` comes in from `from` to `to` (points down a layer `width` by `total`) in the middle, kBlurArc higher at the sides.
-static void arcRamp(CAGradientLayer *mask, CGFloat width, CGFloat total, CGFloat from, CGFloat to) {
-    CGFloat half = width / 2, radius = (half * half + kBlurArc * kBlurArc) / (2 * kBlurArc), outer = radius + MAX(1, to - from);
-    if (width <= 0 || total <= 0) return;
-    mask.type = kCAGradientLayerRadial;
-    mask.startPoint = CGPointMake(0.5, (from - radius) / total);
-    mask.endPoint = CGPointMake(0.5 + outer / width, (from - radius + outer) / total);
-    mask.locations = @[@(radius / outer), @1];
-}
-
 static CAReplicatorLayer *softCopy(void) {
     CAReplicatorLayer *copy = [CAReplicatorLayer layer];
     copy.anchorPoint = CGPointZero; // layoutSoftFor: reflects about the cover's edge in top-origin coordinates.

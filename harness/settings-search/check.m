@@ -1,11 +1,14 @@
 // Mod Settings' search index (Settings/SGSettingsIndex.m) against pages of plain rows: the whole path a query takes
-// from the page it was typed on to the rows two pages down, with no simulator and no UIKit view to lay out.
+// from the page it was typed on to the rows two pages down, and the live field in both looks.
 //
 // The pages are the real SGModPage.h row model and the real index; the pages themselves are built by blocks of this
 // check's own that count their builds, so a page built by a pass is told from one built when its row was read.
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import "Core/SGPrefs.h"
+#import "Core/SGUIMode.h"
+#import "Settings/SGPageTheme.h"
+#import "../harness-wait.h"
 #import "Settings/SGModPage.h"
 #import "Settings/SGSettingsIndex.h"
 #import "Settings/SGSettingsSearch.h"
@@ -465,8 +468,128 @@ static void runChecks(void) {
     exit(failures ? 1 : 0);
 }
 
+@interface SearchLightTheme : NSObject <SGPageTheme>
+@end
+@implementation SearchLightTheme
+- (UIUserInterfaceStyle)style { return UIUserInterfaceStyleLight; }
+- (UIColor *)accent { return UIColor.blueColor; }
+- (UIColor *)canvas { return UIColor.whiteColor; }
+- (UIColor *)card { return UIColor.whiteColor; }
+- (UIColor *)primary { return UIColor.blackColor; }
+- (UIColor *)secondary { return UIColor.darkGrayColor; }
+- (UIColor *)hairline { return UIColor.grayColor; }
+@end
+
+static BOOL styled(UISearchBar *bar, UIColor *color, UIUserInterfaceStyle style) {
+    return [bar.tintColor isEqual:color] && [bar.searchTextField.tintColor isEqual:color] &&
+           bar.overrideUserInterfaceStyle == style;
+}
+
+static UIButton *clearButton(UIView *view) {
+    if ([view isKindOfClass:UIButton.class] && [((UIButton *)view).currentTitle isEqual:@"Clear"]) return (UIButton *)view;
+    for (UIView *child in view.subviews) {
+        UIButton *button = clearButton(child);
+        if (button) return button;
+    }
+    return nil;
+}
+
+static SGModPage *searchPage(void) {
+    SGModPage *page = pageOf(@"Settings", @[row(@"Example", nil)]);
+    page.searchable = YES;
+    [page loadViewIfNeeded];
+    return page;
+}
+
+static void checkSearchMargins(SGModPage *page) {
+    UITableView *table = page.tableView;
+    [table.window layoutIfNeeded];
+    UISearchController *search = SGSettingsSearchField(page);
+    UISearchBar *bar = search.searchBar;
+    UISearchTextField *field = bar.searchTextField;
+    CGRect frame = [bar convertRect:bar.bounds toView:table];
+    CGRect pill = [field convertRect:field.bounds toView:table];
+    NSLog(@"[harness] active=%d bar=%@ field=%@", search.active, NSStringFromCGRect(frame), NSStringFromCGRect(pill));
+    HARNESS_CHECK(fabs(CGRectGetMidX(frame) - CGRectGetMidX(table.bounds)) <= 0.5);
+    HARNESS_CHECK(fabs(CGRectGetMinX(pill) - table.layoutMargins.left) <= 0.5);
+    if (!search.active) HARNESS_CHECK(fabs(CGRectGetMidX(pill) - CGRectGetMidX(table.bounds)) <= 0.5);
+}
+
+@interface SearchScene : UIResponder <UIWindowSceneDelegate>
+@property (nonatomic, strong) UIWindow *window;
+@end
+@implementation SearchScene
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
+    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    NSString *domain = NSBundle.mainBundle.bundleIdentifier;
+    NSDictionary *saved = [store persistentDomainForName:domain];
+    atexit_b(^{
+        if (saved) [store setPersistentDomain:saved forName:domain];
+        else [store removePersistentDomainForName:domain];
+    });
+    [store removePersistentDomainForName:domain];
+    BOOL redesign = [NSProcessInfo.processInfo.arguments containsObject:@"redesigned"];
+    SGSetEnabled(SGKeyRedesign, redesign);
+    SGSetEnabled(SGKeyRedesignUntested, redesign);
+    HARNESS_CHECK(SGRedesignedUI() == redesign);
+    NSString *key = redesign ? @"spotifyglass.redesign.accent" : @"spotifyglass.accent";
+    [[SGSettingsIndex new] rememberPlace:@[@"row.Example"]];
+    SGModPage *cached = searchPage();
+    UISearchBar *bar = SGSettingsSearchField(cached).searchBar;
+    UIColor *green = [UIColor colorWithRed:30/255.0 green:215/255.0 blue:96/255.0 alpha:1];
+    HARNESS_CHECK(styled(bar, green, UIUserInterfaceStyleDark));
+    SGSetInt(key, 0xFF00FF);
+    self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+    self.window.traitOverrides.displayScale = 2;
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:cached];
+    self.window.rootViewController = nav;
+    [self.window makeKeyAndVisible];
+    HarnessWhen(@"inactive search preference", ^BOOL {
+        return styled(bar, UIColor.magentaColor, UIUserInterfaceStyleDark);
+    }, ^{
+        SGModPage *page = searchPage();
+        UISearchController *search = SGSettingsSearchField(page);
+        HARNESS_CHECK(styled(search.searchBar, UIColor.magentaColor, UIUserInterfaceStyleDark));
+        [nav pushViewController:page animated:NO];
+        HARNESS_AWAIT(page.view.window && !nav.transitionCoordinator);
+        checkSearchMargins(page);
+        search.active = YES;
+        [search.searchResultsUpdater updateSearchResultsForSearchController:search];
+        UITableView *results = ((UITableViewController *)search.searchResultsController).tableView;
+        HARNESS_CHECK([results numberOfRowsInSection:0] == 1);
+        HARNESS_AWAIT(search.active && results.window && !search.transitionCoordinator);
+        checkSearchMargins(page);
+        HARNESS_AWAIT(clearButton(results) != nil);
+        HARNESS_CHECK([clearButton(results).tintColor isEqual:UIColor.magentaColor]);
+        SGSetInt(key, 0x00FFFF);
+        HARNESS_AWAIT(styled(search.searchBar, UIColor.cyanColor, UIUserInterfaceStyleDark) &&
+                      styled(bar, UIColor.cyanColor, UIUserInterfaceStyleDark) &&
+                      [clearButton(results).tintColor isEqual:UIColor.cyanColor]);
+        SGPageColors = [SearchLightTheme new];
+        [NSNotificationCenter.defaultCenter postNotificationName:SGPageThemeDidChange object:SGPageColors];
+        HARNESS_CHECK(styled(search.searchBar, UIColor.blueColor, UIUserInterfaceStyleLight));
+        HARNESS_CHECK(styled(bar, UIColor.blueColor, UIUserInterfaceStyleLight));
+        HARNESS_AWAIT([clearButton(results).tintColor isEqual:UIColor.blueColor]);
+        SGPageColors = nil;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGPageThemeDidChange object:nil];
+        HARNESS_CHECK(styled(search.searchBar, UIColor.cyanColor, UIUserInterfaceStyleDark));
+        HARNESS_CHECK(styled(bar, UIColor.cyanColor, UIUserInterfaceStyleDark));
+        HARNESS_AWAIT([clearButton(results).tintColor isEqual:UIColor.cyanColor]);
+        HARNESS_CHECK(search.active && results.window);
+        search.active = NO;
+        HARNESS_AWAIT(!results.window && !search.transitionCoordinator);
+        checkSearchMargins(page);
+        printf("PASS settings search tint: %s, cached and active, preferences and theme, Clear\n", key.UTF8String);
+        exit(0);
+    });
+}
+@end
+
 int main(int argc, char **argv) {
     @autoreleasepool {
+        NSArray *args = NSProcessInfo.processInfo.arguments;
+        if ([args containsObject:@"native"] || [args containsObject:@"redesigned"])
+            return UIApplicationMain(argc, argv, nil, nil);
         check([SGSearchInitials(@"번역") isEqual:@"ㅂㅇ"], @"syllable initials");
         check([SGSearchInitials(@"가사 설정") isEqual:@"ㄱㅅ ㅅㅈ"], @"initials retain spaces");
         check([SGSearchInitials(@"Font 번역") isEqual:@"font ㅂㅇ"], @"Latin folds around initials");
@@ -486,7 +609,6 @@ int main(int argc, char **argv) {
         check(SGSearchStartsTitle(@"ㄱㅅ ㅅㅈ", @"가사 설정", @"ㄱㅅ ㅅㅈ"), @"spaced initial title prefix");
         check(SGSearchStartsTitle(@"번", @"번역", @"ㅂㅇ"), @"plain title prefix");
         check(!SGSearchStartsTitle(@"ㅂㅇ", @"가사 설정", @"ㄱㅅ ㅅㅈ"), @"unrelated initial prefix misses");
-        // UIKit is only linked for FGModPage's own types; nothing here draws.
         runChecks();
     }
     return 0;

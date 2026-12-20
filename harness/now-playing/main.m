@@ -55,7 +55,8 @@ BOOL harnessActivityOn;
 static BOOL artistBlockOn, featured;
 BOOL SGFlag(NSString *key, BOOL fallback) {
 #if SG_CLOVER
-    if ([key isEqual:SGKeyShaderPort]) return [NSUserDefaults.standardUserDefaults boolForKey:key];
+    if ([key isEqual:SGKeyShaderPort] || [key isEqual:SGKeyLockScreenDimArtwork])
+        return [NSUserDefaults.standardUserDefaults boolForKey:key];
 #endif
     if ([key isEqual:SGKeyArtistBlock]) return artistBlockOn;
     if ([key isEqual:SGKeyArtistBlockFeatured]) return featured;
@@ -256,8 +257,14 @@ void harnessDeliverTranslations(void) {
     for (void (^deliver)(void) in pending.reverseObjectEnumerator) deliver();
 }
 NSUInteger harnessAutomaticTranslations;
+#if SG_CLOVER
+BOOL (^harnessMayTranslate)(void);
+#endif
 void SGRAutoTranslateWithoutView(NSString *track, NSArray<SGKaraokeLine *> *lines, BOOL (^mayContinue)(void), void (^loaded)(void)) {
     harnessAutomaticTranslations++;
+#if SG_CLOVER
+    harnessMayTranslate = mayContinue;
+#endif
     SGLyricsLoadTranslation(track, SGLyricsGeminiLanguage(), lines, mayContinue, loaded);
 }
 // The redesign's choice of pronunciation; off unless a check sets it.

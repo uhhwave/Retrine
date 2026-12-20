@@ -4,12 +4,14 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import stat
 import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS = Path(__file__).resolve().parent
@@ -482,6 +484,7 @@ class IntegrationWorktreeTests(unittest.TestCase):
                 self.assertIn("PHONE_ENV" if args[0:1] == ["missing"] else "usage:", proc.stderr)
 
     def install_fixture(self):
+        self.deltas = self.base / "delta cache"
         stub_bin = self.base / "stub bin"
         stub_bin.mkdir()
         record_file = self.base / "record.jsonl"
@@ -502,7 +505,8 @@ else:
         _write_executable(
             stub_bin / "plutil",
             """#!/usr/bin/env python3
-print("TEAM123.com.example.retrine")
+import os
+print("TEAM123." + os.environ["STUB_APP_ID"])
 """,
         )
         _write_executable(
@@ -515,7 +519,9 @@ cwd = pathlib.Path(os.getcwd())
 if "-o" in sys.argv:
     out_path = pathlib.Path(sys.argv[sys.argv.index("-o") + 1])
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text("signed", encoding="utf-8")
+    out_path.write_bytes(pathlib.Path(sys.argv[-1]).read_bytes())
+    if os.environ.get("STUB_FAILURE") == "sign":
+        sys.exit(2)
 with open(os.environ["STUB_RECORD"], "a", encoding="utf-8") as fh:
     fh.write(json.dumps({"tool": "zsign", "argv": sys.argv[1:], "cwd": os.getcwd()}) + "\\n")
 """,
@@ -527,6 +533,8 @@ import json, os, sys
 with open(os.environ["STUB_RECORD"], "a", encoding="utf-8") as fh:
     fh.write(json.dumps({"tool": "xcrun", "argv": sys.argv[1:], "cwd": os.getcwd()}) + "\\n")
 if "install" in sys.argv:
+    if os.environ.get("STUB_FAILURE") == "install":
+        sys.exit("error: install failed")
     print("installationURL: file:///var/mobile/App")
 """,
         )
@@ -561,12 +569,105 @@ if "install" in sys.argv:
             {
                 "PATH": f"{stub_bin}:{os.environ['PATH']}",
                 "STUB_RECORD": str(record_file),
+                "HOME": str(self.base),
+                "COREDEVICE_DELTA_CACHE_ROOT": str(self.deltas),
+                "STUB_APP_ID": "com.example.retrine",
+                "STUB_FAILURE": "",
             }
         )
         for key in ("SIGN_P12", "SIGN_PROFILE", "SIGN_P12_PASSWORD", "PHONE_UDID", "PHONE_ENV",
                     "PHONE_SIGN_PROFILE", "STUB_DEVICES"):
             base_env.pop(key, None)
         return base_env, record_file, secret_pw, secret_token, main_p12, main_profile
+
+    def run_install(self, env, source="out/test.ipa", **overrides):
+        return subprocess.run([self.worktree / "scripts/install.sh", source], cwd=self.worktree,
+                              env=dict(env, **overrides), capture_output=True, text=True)
+
+    def test_install_prunes_only_profile_bundle(self):
+        env, *_ = self.install_fixture()
+        target = self.deltas / "com.example.retrine"
+        target.mkdir(parents=True)
+        (target / "delta").touch()
+        sibling = self.deltas / "com.example.other"
+        sibling.mkdir()
+        (sibling / "delta").touch()
+        proc = self.run_install(env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse(target.exists())
+        self.assertTrue((sibling / "delta").is_file())
+
+    def test_install_wildcard_uses_app_and_ipa_info(self):
+        env, *_ = self.install_fixture()
+        app = self.worktree / "Test.app"
+        app.mkdir()
+        info = plistlib.dumps({"CFBundleIdentifier": "org.example.Test-1"}, fmt=plistlib.FMT_BINARY)
+        (app / "Info.plist").write_bytes(info)
+        ipa = self.worktree / "out/test.ipa"
+        with zipfile.ZipFile(ipa, "w") as archive:
+            archive.writestr("Payload/Test.app/Frameworks/Other.framework/Info.plist", b"unrelated")
+            archive.writestr("Payload/Test.app/Info.plist", info)
+        for source in (app, ipa):
+            with self.subTest(source=source):
+                target = self.deltas / "org.example.Test-1"
+                target.mkdir(parents=True)
+                proc = self.run_install(env, source, STUB_APP_ID="*")
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertFalse(target.exists())
+                self.assertTrue(source.exists())
+
+    def test_install_preserves_cache_for_unsafe_or_unresolved_bundle(self):
+        env, *_ = self.install_fixture()
+        app = self.worktree / "Test.app"
+        app.mkdir()
+        (self.deltas / "com.example.keep").mkdir(parents=True)
+        for value in ("../escape", "a/b", "*", "", "com..example", "com.bad id", "com.bad$"):
+            with self.subTest(value=value):
+                candidate = self.deltas / value
+                candidate.mkdir(parents=True, exist_ok=True)
+                (app / "Info.plist").write_bytes(plistlib.dumps({"CFBundleIdentifier": value}))
+                proc = self.run_install(env, app, STUB_APP_ID="*")
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertTrue(candidate.is_dir())
+                self.assertTrue((self.deltas / "com.example.keep").is_dir())
+        proc = self.run_install(env, STUB_APP_ID="*")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue((self.deltas / "com.example.keep").is_dir())
+
+    def test_install_tolerates_missing_and_read_only_cache(self):
+        env, *_ = self.install_fixture()
+        proc = self.run_install(env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertFalse(self.deltas.exists())
+        target = self.deltas / "com.example.retrine"
+        target.mkdir(parents=True)
+        self.addCleanup(self.deltas.chmod, 0o755)
+        self.deltas.chmod(0o555)
+        proc = self.run_install(env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(target.is_dir())
+
+    def test_install_missing_ipa_preserves_existing_signed_file(self):
+        env, *_ = self.install_fixture()
+        existing = self.worktree / "out/missing-signed.ipa"
+        existing.write_text("previous")
+        proc = self.run_install(env, "out/missing.ipa")
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertEqual(existing.read_text(), "previous")
+
+    def test_install_failure_cleans_signed_ipa_without_pruning(self):
+        env, *_ = self.install_fixture()
+        target = self.deltas / "com.example.retrine"
+        target.mkdir(parents=True)
+        for stage in ("sign", "install"):
+            with self.subTest(stage=stage):
+                proc = self.run_install(env, STUB_FAILURE=stage)
+                self.assertNotEqual(proc.returncode, 0)
+                if stage == "install":
+                    self.assertIn("install failed", proc.stderr)
+                self.assertTrue(target.is_dir())
+                self.assertFalse((self.worktree / "out/test-signed.ipa").exists())
+                self.assertEqual((self.worktree / "out/test.ipa").read_text(), "unsigned")
 
     def test_install_selected_profile_and_provisioned_devices(self):
         env, record, *_ = self.install_fixture()
@@ -603,10 +704,13 @@ if "install" in sys.argv:
                 self.assertIn(expected, next(c["argv"] for c in calls if c["tool"] == tool))
             self.assertIn("ALPHA", next(c["argv"] for c in calls if "install" in c["argv"]))
 
+        existing = self.worktree / "out/test-signed.ipa"
+        existing.write_text("previous")
         proc, calls = install(PHONE_ENV=name, STUB_DEVICES='["ALPHA"]')
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("ProvisionedDevices", proc.stderr)
         self.assertEqual([c["tool"] for c in calls], ["security"])
+        self.assertEqual(existing.read_text(), "previous")
 
     def test_install_sh_fallback_precedence_isolation_and_secret_safety(self):
         base_env, record_file, secret_pw, secret_token, main_p12, main_profile = self.install_fixture()
@@ -634,7 +738,11 @@ if "install" in sys.argv:
 
         self.assertTrue((self.worktree / ".zsign_cache" / "marker").is_file())
         self.assertFalse((self.main / ".zsign_cache").exists())
-        self.assertTrue((self.worktree / "out" / "test-signed.ipa").is_file())
+        signed = self.worktree / "out/test-signed.ipa"
+        self.assertEqual(zsign_rec["argv"][zsign_rec["argv"].index("-o") + 1], str(signed))
+        self.assertEqual(install_rec["argv"][-1], str(signed))
+        self.assertFalse(signed.exists())
+        self.assertEqual((self.worktree / "out/test.ipa").read_text(), "unsigned")
         self.assertFalse((self.main / "out").exists())
 
         # 2. Exported PHONE_UDID takes precedence over fallback .phone.env.

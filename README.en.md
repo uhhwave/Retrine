@@ -13,7 +13,7 @@
 
 <p align="center">
   <a href="https://github.com/oneulddu/Retrine/releases"><img src="https://img.shields.io/github/v/release/oneulddu/Retrine?label=Release&amp;color=1F6FEB" alt="GitHub Release"></a>
-  <img src="https://img.shields.io/badge/Spotify-9.1.90%20%7C%209.2.0%20%7C%209.2.2%20%7C%209.2.4%20%7C%209.2.6-16834B" alt="Spotify 9.1.90 | 9.2.0 | 9.2.2 | 9.2.4 | 9.2.6">
+  <img src="https://img.shields.io/badge/Spotify-9.1.90%20%7C%209.2.0%20%7C%209.2.2%20%7C%209.2.4%20%7C%209.2.6%20%7C%209.2.10-16834B" alt="Spotify 9.1.90 | 9.2.0 | 9.2.2 | 9.2.4 | 9.2.6 | 9.2.10">
   <img src="https://img.shields.io/badge/Redesign-iOS%2026%2B-4B5363" alt="Redesign · iOS 26+">
   <img src="https://img.shields.io/badge/Native-iOS%2016.1%2B-4B5363" alt="Native · iOS 16.1+">
   <a href="#supported-languages"><img src="https://img.shields.io/badge/Languages-6-526A86" alt="6 Languages"></a>
@@ -158,7 +158,7 @@ Retrine’s interface, Mod Settings, and the **Open in Retrine** Safari extensio
 
 | Component | Supported versions |
 |---|---|
-| **Spotify** | Decrypted IPAs of **9.1.90**, **9.2.0**, **9.2.2**, **9.2.4**, and **9.2.6** (release base and primary Pixie target). On other versions, the build inspects the IPA to fit Pixie and WireGuard automatically and stops if any check fails. Versions outside the supported list show a warning without blocking launch. |
+| **Spotify** | Decrypted IPAs of **9.1.90**, **9.2.0**, **9.2.2**, **9.2.4**, **9.2.6** (release base and primary Pixie target), and **9.2.10** (experimental compatibility). On other versions, the build inspects the IPA to fit Pixie and WireGuard automatically and stops if any check fails. Versions outside the supported list show a warning without blocking launch. |
 | **Redesign & Lock Screen full-screen artwork** | **iOS 26+** |
 | **Spotify’s own look** | iOS 16.1+ |
 | **Live Activity** | iOS 17+ |
@@ -277,10 +277,11 @@ Full design, coverage, and limitations: [docs/wireguard.md](docs/wireguard.md)
 
 ## Pixie native downloads (experimental)
 
-IPA builds include Pixie’s native download manager by default, including offline backup and automatic lyrics saving. Spotify **9.1.90**, **9.2.0**, **9.2.2**, **9.2.4**, and **9.2.6** use checked-in profiles; for any other build, patch sites are discovered in the IPA at build time, failing closed if any site cannot be proven. Exclude it with `PIXIE=0` (`--no-pixie` in the pipeline).
+IPA builds include Pixie’s native download manager by default, including offline backup and automatic lyrics saving. Spotify **9.1.90**, **9.2.0**, **9.2.2**, **9.2.4**, **9.2.6**, and **9.2.10** use checked-in profiles; for any other build, patch sites are discovered in the IPA at build time, failing closed if any site cannot be proven. Exclude it with `PIXIE=0` (`--no-pixie` in the pipeline).
 
 - **9.2.0 & 9.2.2:** Single-track downloads, persistence across restarts, and deletion were verified on device; on 9.2.2 also album downloads, offline playback, and M4A/Ogg export.
 - **9.2.4 & 9.2.6:** Track downloads were verified on device, and on 9.2.6 also cold-restart persistence, offline playback, and export.
+- **9.2.10 (experimental compatibility):** Limit and reservation fields moved behind pointers; the profile and runtime adapter were fitted to that. A download and offline playback in Airplane Mode were checked on a phone; cold-start offline playback and export are not yet checked.
 - Long-term offline license renewal remains unverified.
 
 Supported builds and limitations: [docs/pixie.md](docs/pixie.md)
@@ -310,6 +311,7 @@ Open an issue on [Issues](https://github.com/oneulddu/Retrine/issues/new/choose)
 ## For developers
 
 - [AGENTS.md](AGENTS.md): source layers, checks, and build commands
+- [docs/tweaks.md](docs/tweaks.md): source architecture and `tweak/Sources/` module map
 - [CHANGELOG.md](CHANGELOG.md): full release history
 - [docs/wireguard.md](docs/wireguard.md): WireGuard / proxy architecture and verification
 - [docs/pixie.md](docs/pixie.md): Pixie native download targets and limitations

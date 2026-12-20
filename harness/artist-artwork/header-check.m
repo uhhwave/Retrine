@@ -19,7 +19,10 @@ static NSUInteger scanVisits;
 static NSMutableArray *pending, *requestedTitles;
 static char kMoreKey;
 BOOL SGEnabled(NSString *key) { return motionOn; }
+NSString *SGRArtistURI(UIView *page, NSString *identifier) { return identifier; }
+#ifndef SG_PROFILE_HARNESS
 BOOL SGFlag(NSString *key, BOOL fallback) { return [key isEqual:@"spotifyglass.artistPhotoFade"] || fallback; }
+#endif
 CGFloat SGMotionPixels(void) { return 720; }
 BOOL SGRReduceMotion(void) { return NO; }
 void SGRArtistSetArtwork(UIView *view, UIImage *image) {}

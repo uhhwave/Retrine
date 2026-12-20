@@ -21,6 +21,9 @@ typedef NS_ENUM(NSInteger, SGLockScreenLyricsLine) {
 // `lines`, are saved and are posted to the lyrics views as theirs are. No view or foreground is required.
 // `mayContinue` is asked before each service is started, NO to stop (an answer already on its way is still saved).
 @class SGKaraokeLine;
+extern NSNotificationName const SGRAutoTranslationDidChangeNotification;
+BOOL SGRAutoTranslationEnabled(void);
+NSUInteger SGRAutoTranslationRevision(void);
 void SGRAutoTranslateWithoutView(NSString *track, NSArray<SGKaraokeLine *> *lines, BOOL (^mayContinue)(void), void (^loaded)(void));
 // What the redesign's lyrics show of a line besides its words, for the readers with no lyrics view (the artist row
 // here, the lyric artwork, the Live Activity); declared here and defined high, in Redesigned/Lyrics/LyricsText.m. None

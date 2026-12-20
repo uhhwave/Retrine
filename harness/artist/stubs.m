@@ -28,6 +28,7 @@ BOOL fixtureReduceTransparency, fixtureContrast;
 #define UIAccessibilityIsReduceTransparencyEnabled() (fixtureReduceTransparency || UIAccessibilityIsReduceTransparencyEnabled())
 #define UIAccessibilityDarkerSystemColorsEnabled() (fixtureContrast || UIAccessibilityDarkerSystemColorsEnabled())
 #import "Redesigned/Kit/SGRTokens.m"
+BOOL SGRAccentIsToken(UIColor *color) { return color && color == SGRAccentColor(); }
 
 void SGPlayFeedback(SGFeedback feedback) {}
 NSURL *artistHarnessRoute;

@@ -2,7 +2,7 @@
 // and puts the blurred cover behind its header.
 //
 // Trees (trees/continuous/*.txt): the page is a CreativeWorkTemplateView with that identifier (the
-// artist page is TemplateKit's TemplateView instead). Its first child is the header's background,
+// artist page is TemplateKit's TemplateView instead). Its first Spotify child is the header's background,
 // a HeaderView holding Spotify's GradientView; the header itself scrolls with the list, its buttons
 // one UIStackView of element views, each holding a button with an accessibility identifier.
 //
@@ -15,6 +15,7 @@
 #import "Native/Declutter/Declutter.h"
 #import "Native/Appearance/NativePreferences.h"
 #import "Native/Appearance/HeaderBackdrop.h"
+#import "Shared/AppBackground/SGAppBackground.h"
 
 static UIView *albumPageOf(UIView *view) {
     for (UIView *v = view.superview; v; v = v.superview) {
@@ -69,10 +70,12 @@ static void applyBackdrop(UIView *page) {
         if ([v isKindOfClass:UIImageView.class]) image = ((UIImageView *)v).image;
         return image != nil;
     });
-    UIView *header = page.subviews.firstObject;
-    if (!image || !SGClassNamed(header.class, @"HeaderView")) return;
-
-    SGNativeHeaderBackdrop(header, image, &kBackdropKey, &kSourceKey);
+    if (!image) return;
+    for (UIView *header in page.subviews) {
+        if (SGBackgroundLayer(header.layer)) continue;
+        if (SGClassNamed(header.class, @"HeaderView")) SGNativeHeaderBackdrop(header, image, &kBackdropKey, &kSourceKey);
+        break;
+    }
 }
 
 %hook _TtC28CreativeWorkPlatform_PageKit24CreativeWorkTemplateView

@@ -1,7 +1,9 @@
 #import "Core/SGCore.h"
 #import "../harness-fail.h"
 #define SGRedesignedUI() NO
+#define SGRGlassEffect CoverFixtureBarGlassEffect
 #import "Bar.gen.m"
+#undef SGRGlassEffect
 #import "Redesigned/Player/Player.h"
 
 BOOL SGRedesignAvailable(void) { return YES; }
@@ -32,7 +34,7 @@ NSHashTable<UIView *> *sgr_nowPlayingPainted;
 - (void)setSolidFill:(UIColor *)fill { HARNESS_FAIL(@"unexpected Legacy bar glass"); }
 @end
 UIView *SGGlassFor(UIView *host, const void *key) { HARNESS_FAIL(@"unexpected bar glass"); }
-UIVisualEffect *SGRGlassEffect(void) { HARNESS_FAIL(@"unexpected bar glass effect"); }
+UIVisualEffect *CoverFixtureBarGlassEffect(void) { HARNESS_FAIL(@"unexpected bar glass effect"); }
 void SGRShowGlass(UIView *shape, BOOL shown) { HARNESS_FAIL(@"unexpected bar glass visibility"); }
 void SGRPressWatch(UIView *view, SGRPressKind kind, BOOL (^begins)(UITouch *touch), void (^changed)(BOOL pressed, BOOL tapped)) {
     HARNESS_FAIL(@"unexpected bar press watch");

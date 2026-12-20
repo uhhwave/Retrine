@@ -115,6 +115,24 @@ static void refresh(UIImageView *host, SGArtistAvatar *binding, UIImage *loaded)
     binding.artist = uri;
     if (binding.overlay.image != image) binding.overlay.image = image;
     if (!CGRectEqualToRect(binding.overlay.frame, frame)) binding.overlay.frame = frame;
+
+    // Encore bakes the silhouette into the bitmap, independently of the tile's clipping.
+    CGImageRef bitmap = host.image.CGImage;
+    CGImageAlphaInfo alpha = bitmap ? CGImageGetAlphaInfo(bitmap) : kCGImageAlphaNone;
+    CALayer *layer = binding.overlay.layer;
+    if (alpha == kCGImageAlphaNone || alpha == kCGImageAlphaNoneSkipFirst || alpha == kCGImageAlphaNoneSkipLast) {
+        layer.mask = nil;
+        return;
+    }
+    CALayer *mask = layer.mask ?: [CALayer layer];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    mask.frame = [binding.overlay convertRect:host.bounds fromView:host];
+    mask.contentsGravity = host.layer.contentsGravity;
+    mask.contentsScale = host.image.scale;
+    mask.contents = (__bridge id)bitmap;
+    if (!layer.mask) layer.mask = mask;
+    [CATransaction commit];
 }
 
 static void bindHost(UIImageView *host, NSString *key) {

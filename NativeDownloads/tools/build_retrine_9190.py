@@ -70,7 +70,18 @@ def offline_backup(executable):
     patched, access = patch_offline_access(executable)
     patched, backup = patch_offline_backup(patched)
     applied = access["applied"] and backup["applied"]
-    return (patched if applied else executable), {"applied": applied, "access_default": access, "backup_default": backup}
+    if not applied:
+        access, backup = (_withheld(report) for report in (access, backup))
+        patched = executable
+    return patched, {"applied": applied, "access_default": access, "backup_default": backup}
+
+
+def _withheld(report):
+    """A default that matched but does not ship, because the other one did not apply."""
+    if not report["applied"]:
+        return report
+    return {"applied": False, "reason": "matched, but withheld: both defaults apply or neither",
+            "matched_sites": report["sites"]}
 
 
 def prepare_foundation(native, profile):

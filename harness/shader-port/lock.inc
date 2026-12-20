@@ -1,21 +1,22 @@
-#import "Shared/ShaderPort/SGPortCards.h"
 #import "Shared/Player/SpeedPitch.h"
+#import "Redesigned/Lyrics/AutoTranslation.h"
+
+extern BOOL (^harnessMayTranslate)(void);
+NSNotificationName const SGRAutoTranslationDidChangeNotification = @"harness.autoTranslationChanged";
+static NSUInteger autoRevision = 1;
+NSUInteger SGRAutoTranslationRevision(void) { return autoRevision; }
+BOOL SGRAutoTranslationEnabled(void) { return [NSUserDefaults.standardUserDefaults boolForKey:SGRKeyLyricsAutoTranslation]; }
+static void setAutomaticTranslation(BOOL enabled) {
+    [NSUserDefaults.standardUserDefaults setBool:enabled forKey:SGRKeyLyricsAutoTranslation];
+    autoRevision++;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRAutoTranslationDidChangeNotification object:nil];
+    drainMain();
+}
 
 extern BOOL harnessPlaying;
 extern double harnessRate;
 extern int64_t cardDeadline;
 extern __weak dispatch_source_t cardTimer;
-extern void (^cardSnapshot)(UIImage *, NSError *);
-extern NSString *cardText, *cardCSS;
-extern NSBundle *cardBundle;
-extern UIImage *overBudget;
-
-static void deliverCard(UIImage *picture) {
-    HARNESS_AWAIT(cardSnapshot != nil);
-    void (^reply)(UIImage *, NSError *) = cardSnapshot;
-    cardSnapshot = nil;
-    reply(picture, picture ? nil : [NSError errorWithDomain:@"fixture" code:1 userInfo:nil]);
-}
 
 static SGShaderPortFeed *liveFeed, *encoding;
 static NSURL *cachedPrism;
@@ -114,6 +115,7 @@ static void checkLockedLyrics(void) {
 void cloverChecks(void) {
     supported = @[MPNowPlayingInfoProperty3x4AnimatedArtwork];
     blue = image(UIColor.blueColor);
+    checkLockMotionCoverage();
     liveFeed = SGShaderPortCurrentFeed();
     liveFeed.trackURI = @"prior";
     liveFeed.labels = @[@"Wrong", @"Old Artist"];
@@ -178,63 +180,73 @@ void cloverChecks(void) {
     HARNESS_CHECK(artwork() && artwork() != initial);
     palette(@"next");
     HARNESS_CHECK(!finishMovie);
-    NSURL *bundle = [cacheRoot URLByAppendingPathComponent:@"Fonts.bundle"];
-    NSURL *fonts = [bundle URLByAppendingPathComponent:@"CloverShaders/Fonts"];
-    HARNESS_CHECK([NSFileManager.defaultManager createDirectoryAtURL:fonts withIntermediateDirectories:YES attributes:nil error:nil]);
-    cardBundle = [NSBundle bundleWithURL:bundle];
-    for (NSString *file in @[@"spacemono-regular.ttf", @"spacemono-bold.ttf", @"spacemono-italic.ttf"])
-        HARNESS_CHECK([file writeToURL:[fonts URLByAppendingPathComponent:file] atomically:YES encoding:NSUTF8StringEncoding error:nil]);
     SGPortShader *imported = SGShaderPortLockPick();
     imported.lockStyle = @{@"css":@"body{color:white;}", @"fonts":@[@"Space Mono"]};
-    imported.webLayoutPreference = @"fixture.web";
-    [defaults setBool:YES forKey:imported.webLayoutPreference];
-    track(@"card", SGLockArtworkOff, nil, @[lineOf(@"First", 0, 10000), lineOf(@"Second", 10000, 20000)]);
-    nativeInfo(nil);
-    HARNESS_AWAIT(cardSnapshot != nil);
-    HARNESS_CHECK([cardCSS containsString:@"font-family:'Space Mono';font-weight:400;font-style:normal"]);
-    HARNESS_CHECK([cardCSS containsString:@"font-family:'Space Mono';font-weight:700;font-style:normal"]);
-    HARNESS_CHECK([cardCSS containsString:@"font-family:'Space Mono';font-weight:100 900;font-style:italic"]);
-    HARNESS_CHECK(SGShaderPortLockOverride());
+    SGKaraokeLine *spoken = lineOf(@"First", 0, 10000);
+    spoken.pronunciation = lineOf(@"Reading", 0, 10000);
+    [defaults setBool:YES forKey:SGKeyLockScreenKeepWidgetCover];
+    track(@"card", SGLockArtworkOff, nil, @[spoken, lineOf(@"Second", 10000, 20000)]);
+    nativeInfo(blue);
+    drainMain();
+    id original = artwork();
+    id widget = harnessSystem()[MPMediaItemPropertyArtwork];
+    HARNESS_CHECK(original && widget && SGShaderPortLockOverride());
+    NSNotificationCenter *notes = NSNotificationCenter.defaultCenter;
+    harnessReading(SGRLyricsReadingSource, YES);
+    [notes postNotificationName:NSUserDefaultsDidChangeNotification object:nil];
+    HARNESS_AWAIT(artwork() && artwork() != original);
+    id reading = artwork();
+    NSData *lead = UIImagePNGRepresentation(preview(reading));
+    harnessReading(SGRLyricsReadingSource, NO);
+    [notes postNotificationName:SGLyricsReadingsDidChangeNotification object:@"card"];
+    HARNESS_AWAIT(artwork() && artwork() != reading);
+    HARNESS_CHECK(lead && ![lead isEqual:UIImagePNGRepresentation(preview(artwork()))] && !preview(reading));
+    id under = artwork();
+    NSUInteger attempts = harnessAutomaticTranslations;
+    setAutomaticTranslation(YES);
+    HARNESS_CHECK(harnessAutomaticTranslations == attempts + 1 && harnessMayTranslate && harnessMayTranslate());
+    BOOL (^activeJob)(void) = harnessMayTranslate;
+    setAutomaticTranslation(NO);
+    HARNESS_CHECK(!activeJob() && harnessAutomaticTranslations == attempts + 1);
+    harnessMayTranslate = nil;
+    [defaults removeObjectForKey:SGRKeyLyricsAutoTranslation];
+    harnessTranslations = @{@"en":@{@"First":@"Translated"}};
+    HARNESS_CHECK(![defaults boolForKey:SGKeyLockScreenTranslation]);
+    [notes postNotificationName:SGLyricsTranslationsDidChangeNotification object:nil];
+    HARNESS_AWAIT([spoken.translation isEqual:@"Translated"] && artwork() != under);
+    id translated = artwork();
+    harnessTranslations = @{@"en":@{@"First":@"Saved"}};
+    [notes postNotificationName:SGLyricsTranslationSavedNotification object:@"card" userInfo:@{@"language":@"en"}];
+    HARNESS_AWAIT([spoken.translation isEqual:@"Saved"] && artwork() != translated);
+    id saved = artwork();
+    NSData *bright = UIImagePNGRepresentation(preview(saved));
+    [defaults setBool:YES forKey:SGKeyLockScreenDimArtwork];
+    HARNESS_AWAIT(artwork() && artwork() != saved);
+    HARNESS_CHECK(!preview(saved) && ![bright isEqual:UIImagePNGRepresentation(preview(artwork()))]);
+    HARNESS_CHECK(harnessSystem()[MPMediaItemPropertyArtwork] == widget && SGShaderPortLockOverride());
+    harnessReading(SGRLyricsReadingNone, NO);
+    harnessTranslations = nil;
+    [defaults removeObjectForKey:SGKeyLockScreenDimArtwork];
+    [defaults removeObjectForKey:SGKeyLockScreenKeepWidgetCover];
+    drainMain();
     int64_t normal = cardDeadline;
     harnessRate = 2;
     [NSNotificationCenter.defaultCenter postNotificationName:SGPlayerSpeedDidChangeNotification object:nil];
     drainMain();
     HARNESS_CHECK(normal > 0 && cardDeadline == normal/2);
-    deliverCard(blue);
-    HARNESS_AWAIT(artwork());
-    position = 10000;
-    report();
-    deliverCard(nil);
-    HARNESS_CHECK(!artwork() && !SGShaderPortLockOverride() && !SGPortHasCachedCards());
-    report();
-    deliverCard(blue);
-    HARNESS_AWAIT(artwork());
     id first = artwork();
-    position = 0;
-    report();
-    HARNESS_AWAIT(cardSnapshot != nil);
-    if (!cardText.length) deliverCard(blue);
-    HARNESS_AWAIT(cardSnapshot != nil);
-    HARNESS_CHECK([cardText isEqual:@"First"]);
-    overBudget = image(UIColor.greenColor);
-    deliverCard(overBudget);
-    HARNESS_AWAIT(!artwork() && !SGShaderPortLockOverride());
-    HARNESS_CHECK(!preview(first) && !video(first));
     position = 10000;
     report();
-    HARNESS_AWAIT(artwork() && SGShaderPortLockOverride());
-    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
-    HARNESS_CHECK(SGPortHasCachedCards() && preview(artwork()) && !SGShaderPortNeedsLockLyrics());
-    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
-    [defaults setBool:NO forKey:imported.webLayoutPreference];
-    SGShaderPortSetPick(SGShaderPortSpotLockScreen, imported.identifier);
-    drainMain();
-    HARNESS_CHECK(artwork() && !SGPortHasCachedCards() && !cardSnapshot && preview(artwork()));
+    HARNESS_AWAIT(artwork() && artwork() != first && SGShaderPortLockOverride());
+    HARNESS_CHECK(!preview(first) && !video(first));
+    [notes postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+    HARNESS_CHECK(preview(artwork()) && SGShaderPortNeedsLockLyrics());
+    [notes postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
     NSUInteger writes = makeFileCalls;
     SGShaderPortSetPick(SGShaderPortSpotLockScreen, @"builtin:lyrics");
     drainMain();
     id second = artwork();
-    HARNESS_CHECK(second && !cardSnapshot && SGShaderPortLockOverride());
+    HARNESS_CHECK(second && SGShaderPortLockOverride());
     UIImage *still = preview(second);
     HARNESS_CHECK(still && preview(second) == still && makeFileCalls == writes);
     heldClip = @"card";

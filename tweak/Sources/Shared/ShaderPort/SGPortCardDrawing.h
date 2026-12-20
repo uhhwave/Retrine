@@ -23,7 +23,7 @@ typedef CGImageRef (^SGPortCardCoverProvider)(void);
 @interface SGPortCardDrawing : NSObject
 @property(nonatomic, readonly) BOOL hasNativeStyle;
 @property(nonatomic, readonly) BOOL coverOnly;
-- (instancetype)initWithStyleID:(NSString *)styleID cover:(SGPortCardCoverProvider)cover
+- (instancetype)initWithStyle:(NSDictionary *)style dimArtwork:(BOOL)dimArtwork cover:(SGPortCardCoverProvider)cover
                           title:(NSString *)title artist:(NSString *)artist album:(NSString *)album
                        fontsURL:(NSURL *)fontsURL;
 - (void)requestCue:(SGPortCardCueText *)cue identifier:(NSString *)identifier

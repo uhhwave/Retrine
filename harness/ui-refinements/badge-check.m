@@ -1,6 +1,8 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "Core/SGPrefs.h"
+#import "Shared/AppBackground/SGAppBackground.h"
+CGColorRef (*SGBackgroundPaint)(CALayer *, CGColorRef);
 #import "Native/Appearance/Appearance.h"
 #import "Native/Appearance/Repaint.h"
 #import "Redesigned/Kit/SGRAccent.h"

@@ -9,6 +9,8 @@
 typedef NSDictionary<NSIndexPath *, NSString *> SGLikedRows;
 
 NSString *SGLikedValidTrack(NSString *uri);
+BOOL SGLikedPlaylist(UIViewController *controller);
+NSString *SGLikedTrackURI(UIScrollView *list, UIView *cell);
 NSArray<NSString *> *SGLikedPlaylistURIs(UICollectionView *list, id controller, NSArray<NSString *> *visible);
 
 @interface SGLikedMarks : NSObject <UIGestureRecognizerDelegate>

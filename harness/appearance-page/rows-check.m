@@ -27,6 +27,7 @@ UIViewController *SGRThemeSettingsPage(void) { return nil; }
 @end
 NSArray *SGAppFontRows(void) { return @[]; }
 SGModRow *SGAppIconRow(void) { return nil; }
+SGModRow *SGAppBackgroundRow(void) { return [SGModRow new]; }
 UIViewController *SGRArtworkManager(void) { return nil; }
 NSString *SGArtworkCount(void) { return @"0"; }
 SGModRow *SGPlanLabelRow(void) { return [SGModRow new]; }

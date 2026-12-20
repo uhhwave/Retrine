@@ -175,7 +175,7 @@ static NSArray *defaultOrder(NSString *layoutKey) {
     if (!SGMenuHasMore(layoutKey)) return @[@"spotify"];
     if (![layoutKey isEqual:SGRKeyPlayerMenuLayout]) return @[@"spotify", SGRMenuBulkTranslate];
     return @[@"save", @"hide", @"chapters", @"spotify", @"sound", @"audioEffects", @"songCard", @"blockSong",
-             @"lyricsPiP", @"queue", @"lyricsSearch", @"lyricsStyle", @"background", @"lyricsSource"];
+             @"lyricsPiP", @"queue", @"lyricsSearch", @"lyricsStyle", @"customVideo", @"background", @"lyricsSource"];
 }
 
 static SGRMenuLayout *normalizedLayout(NSString *layoutKey, NSDictionary *stored) {
@@ -196,6 +196,14 @@ static SGRMenuLayout *normalizedLayout(NSString *layoutKey, NSDictionary *stored
             }
         }
         layout[section] = items;
+    }
+    // Older layouts placed Music Video immediately before Background in the same slot.
+    if ([missing containsObject:@"customVideo"] && [placed containsObject:@"background"]) {
+        [missing removeObject:@"customVideo"];
+        for (NSMutableArray *items in layout.allValues) {
+            NSUInteger index = [items indexOfObject:@"background"];
+            if (index != NSNotFound) [items insertObject:@"customVideo" atIndex:index];
+        }
     }
     [layout[@"main"] addObjectsFromArray:missing];
     return layout;

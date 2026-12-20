@@ -13,6 +13,10 @@
 #import "Shared/Player/SpeedPitch.h"
 #import "Shared/LyricsPiP/LyricsPiP.h"
 
+BOOL SGArtistFollowing(UIView *page, NSString *identity, BOOL *following, dispatch_block_t changed) { return NO; }
+NSInteger SGAccentRGB(void) { return 0x1ED760; }
+UIColor *SGColorRGB(NSInteger rgb) { return UIColor.greenColor; }
+
 @interface SPTEncoreLabel : UILabel
 @property (nonatomic, weak) UIView *watchedAncestor;
 @property NSUInteger walks;

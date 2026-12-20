@@ -24,7 +24,7 @@
 // Everything else of the ImageHeaderView is drawn by nothing (an empty mask) and takes no touches: the badge,
 // Explore, and the headline go with it -- the headline's pre-save is also the list's own Release Countdown
 // section. The Kit's SGRHeaderInfo reads the name and the listeners off Spotify's concealed labels and draws
-// and fires Spotify's shuffle, play and Follow, Follow as a glyph from the collection (ArtistFollow.x). More stays in Spotify's row, where the row needs it (ArtistField.x), and the Kit's pinned ⋯
+// and fires Spotify's shuffle, play and Follow, Follow as a glyph from the collection (SGArtistFollow.x). More stays in Spotify's row, where the row needs it (ArtistField.x), and the Kit's pinned ⋯
 // (SGRPinnedMore) draws and fires it from the top trailing corner of the page, level with the back button.
 #import "Redesigned/Kit/SGRMotionBudget.h"
 #import "Shared/ArtistProfile/SGArtistIdentity.h"
@@ -38,6 +38,7 @@ static char kBoundHeroKey;
 #import "Redesigned/Player/Player.h"
 #import "Redesigned/Kit/SGRCoverRead.h"
 #import "Redesigned/Kit/SGRHeroVeil.h"
+#import "Redesigned/Theme/SGRTheme.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/AnimatedArtwork/SGMotionCatalog.h"
 #import "Shared/Navigation/Links.h"
@@ -46,6 +47,38 @@ static char kBoundHeroKey;
 #import "ArtistArtwork.h"
 #import "ArtistLogoBinding.h"
 #import "ArtistShuffleHold.h"
+
+static NSString *canonicalArtist(NSString *identifier) {
+    if (identifier.length != 22) return nil;
+    for (NSUInteger i = 0; i < identifier.length; i++) {
+        unichar c = [identifier characterAtIndex:i];
+        if (!(('0' <= c && c <= '9') || ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z'))) return nil;
+    }
+    return [@"spotify:artist:" stringByAppendingString:identifier];
+}
+
+NSString *SGRArtistURI(UIView *page, NSString *moreIdentifier) {
+    NSString *controller = nil;
+    for (UIResponder *responder = page; responder; responder = responder.nextResponder) {
+        if (![responder isKindOfClass:UIViewController.class] || ![responder respondsToSelector:@selector(spt_pageURI)]) continue;
+        id uri = [(id)responder performSelector:@selector(spt_pageURI)];
+        if (!uri) continue;
+        NSString *value = [uri isKindOfClass:NSURL.class] ? [uri absoluteString] : nil;
+        if (![value hasPrefix:@"spotify:artist:"]) {
+            // NSURL can escape the artist separator along with a non-ASCII identifier.
+            if ([value.stringByRemovingPercentEncoding.lowercaseString hasPrefix:@"spotify:artist:"]) return nil;
+            continue;
+        }
+        controller = canonicalArtist([value substringFromIndex:@"spotify:artist:".length]);
+        if (!controller) return nil;
+        break;
+    }
+    NSString *prefix = @"Components.UI.ContextMenuButton-";
+    if (!moreIdentifier || [moreIdentifier isEqual:@"Components.UI.ContextMenuButton"]) return controller;
+    if (![moreIdentifier hasPrefix:prefix]) return nil;
+    NSString *button = canonicalArtist([moreIdentifier substringFromIndex:prefix.length]);
+    return controller && ![controller isEqual:button] ? nil : button;
+}
 
 // A picture shorter than this is one mid load.
 static const CGFloat kMinHero = 120;
@@ -223,6 +256,38 @@ static void teardownShift(UIView *header, UIView *container) {
 
 #pragma mark - the photo, full bleed
 
+@interface SGRArtistReflection : UIView
+@end
+@implementation SGRArtistReflection
++ (Class)layerClass { return CAReplicatorLayer.class; }
+@end
+
+@interface CAFilter : NSObject
++ (instancetype)filterWithType:(NSString *)type;
+@end
+
+// Filter the live surface before its single dissolve; a separate material over the fade adds a second edge.
+static void blurReflection(CAReplicatorLayer *layer, CGFloat title) {
+    CAFilter *blur = [NSClassFromString(@"CAFilter") filterWithType:@"variableBlur"];
+    if (!blur) return;
+    CGRect bounds = layer.bounds;
+    CAGradientLayer *arc = [CAGradientLayer layer];
+    arc.frame = bounds;
+    arc.colors = @[(id)UIColor.clearColor.CGColor, (id)UIColor.blackColor.CGColor];
+    SGRHeroArcRamp(arc, bounds.size.width, bounds.size.height, title - SGRHeaderInfoTitleRise,
+                   title + SGRHeaderInfoTitleRise / 2);
+    UIGraphicsImageRendererFormat *format = UIGraphicsImageRendererFormat.defaultFormat;
+    format.scale = 1;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:bounds format:format];
+    UIImage *mask = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [arc renderInContext:ctx.CGContext];
+    }];
+    [blur setValue:(__bridge id)mask.CGImage forKey:@"inputMaskImage"];
+    [blur setValue:@(SGRHeaderInfoTitleRise / 2) forKey:@"inputRadius"];
+    [blur setValue:@YES forKey:@"inputNormalizeEdges"];
+    layer.filters = @[blur];
+}
+
 // The rest-sized photo and motion share the stretching surface and its bottom mask.
 @interface SGRArtistHero : SGRStretchHero
 @property (nonatomic, readonly) UIImageView *picture;
@@ -230,6 +295,7 @@ static void teardownShift(UIView *header, UIView *container) {
 // When compact height caps the hero shorter than its width (e.g. landscape), fit the 1:1 artwork
 // to the hero's height so centered aspect-fill does not crop out the lower quarter.
 @property (nonatomic) BOOL fitHeight;
+@property (nonatomic) CGFloat reflectionHeight;
 // Vertical collapse offset matching SGRHeaderInfo and tabs so hero stays above the title/logo during collapse.
 @property (nonatomic) CGFloat collapseOffset;
 // The photo in Spotify's artwork view, and every photo it puts there afterward: the hero keeps itself
@@ -289,8 +355,14 @@ static BOOL adaptivePhotoOn(void) {
     self.accessibilityElementsHidden = YES;
     self.clipsToBounds = YES;
 
+    SGRArtistReflection *reflection = [SGRArtistReflection new];
+    reflection.layer.anchorPoint = CGPointZero;
+    [self.content addSubview:reflection];
     _stage = [[UIView alloc] initWithFrame:self.restBounds];
-    [self.content addSubview:_stage];
+    _stage.clipsToBounds = YES;
+    [reflection addSubview:_stage];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(setNeedsLayout)
+                                               name:SGPageThemeDidChange object:nil];
     _titleShade = [CAGradientLayer layer];
     _titleShade.zPosition = 2;
     [self.content.layer addSublayer:_titleShade];
@@ -363,19 +435,36 @@ static BOOL adaptivePhotoOn(void) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGRect bounds = self.restBounds;
-    CGRect media = bounds;
-    if (_fitHeight && bounds.size.width > bounds.size.height && bounds.size.height > 0) {
-        CGFloat side = bounds.size.height;
+    CGRect photo = bounds;
+    photo.size.height -= _reflectionHeight;
+    CGRect media = photo;
+    if (_fitHeight && bounds.size.width > photo.size.height && photo.size.height > 0) {
+        CGFloat side = photo.size.height;
         media = CGRectMake(round((bounds.size.width - side) / 2), 0, side, side);
     }
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     [_veil artWillLayOut];
-    _stage.frame = bounds;
+    _stage.frame = photo;
+    CAReplicatorLayer *reflection = (CAReplicatorLayer *)_stage.superview.layer;
+    if (!CGRectEqualToRect(reflection.frame, bounds)) {
+        reflection.frame = bounds;
+        if (!CGRectIsEmpty(bounds)) blurReflection(reflection, photo.size.height - SGRHeaderInfoTitleRise);
+    }
+    reflection.instanceCount = _reflectionHeight > 0 ? 2 : 1;
+    // Overlap by a texel even at 1x so a fractional pull cannot expose the field at the fold.
+    CATransform3D mirror = SGRHeroMirror(photo.size.height);
+    mirror.m42 -= 1;
+    reflection.instanceTransform = mirror;
+    SGRThemePalette *palette = SGRThemeForPage(@"detail");
+    BOOL light = palette.style == UIUserInterfaceStyleLight;
     // A height-fitted square has only its lower quarter behind the name; keep detail in that band.
-    static const CGFloat fittedShade = 0.32;
-    SGRHeroTitleScrim(_titleShade, media, SGRHeaderInfoTitleRise, UIColor.blackColor,
-                      _fitHeight ? fittedShade : SGRHeroTitleShade);
+    static const CGFloat fittedShade = 0.32, lightShade = 0.82;
+    CGRect shade = media;
+    shade.size.height += _reflectionHeight;
+    SGRHeroTitleScrim(_titleShade, shade, SGRHeaderInfoTitleRise + _reflectionHeight,
+                      light ? palette.canvas : UIColor.blackColor,
+                      light ? lightShade : _fitHeight ? fittedShade : SGRHeroTitleShade);
     _picture.frame = media;
     _motion.frame = media;
     [_veil artDidLayOut];
@@ -573,8 +662,9 @@ static void applyHero(UIView *container, UIView *artwork, CGFloat bottom, CGFloa
     // it was, so nothing new covers the list.
     CGFloat overhang = container.window ? MIN(kTopOverscanMax, MAX(0, container.window.safeAreaInsets.top)) : 0;
     CGFloat visible = MAX(kMinHero, round(bottom));
-    CGFloat target = visible + overhang;
-    hero.dissolveHeight = MIN(visible, MAX(SGRHeaderInfoTitleRise, round(visible * kPortraitDissolveShare)));
+    hero.reflectionHeight = SGRHeaderInfoTitleRise;
+    CGFloat target = visible + overhang + hero.reflectionHeight;
+    hero.dissolveHeight = hero.reflectionHeight + MIN(visible, MAX(SGRHeaderInfoTitleRise, round(visible * kPortraitDissolveShare)));
     if (hero.restHeight != target) {
         hero.restHeight = target;
         [hero setNeedsLayout];
@@ -661,10 +751,11 @@ static void applyHeader(UIView *header, BOOL full) {
         __weak UIView *weakHeader = header;
         info.trailingState = ^BOOL(BOOL *on) {
             UIView *more = SGRFindByIdentifier(weakHeader, @"Components.UI.ContextMenuButton*", &kMoreKey);
-            return SGRArtistFollowing(weakPage, more.accessibilityIdentifier, on, ^{ [weakInfo trailingStateChanged]; });
+            return SGArtistFollowing(weakPage, SGRArtistURI(weakPage, more.accessibilityIdentifier), on, ^{ [weakInfo trailingStateChanged]; });
         };
-        info.trailingOffSymbol = @"star";
-        info.trailingOnSymbol = @"star.fill";
+        BOOL heart = SGFlag(SGKeyArtistFollowHeart, NO);
+        info.trailingOffSymbol = SGArtistFollowSymbol(heart, NO);
+        info.trailingOnSymbol = SGArtistFollowSymbol(heart, YES);
         info.roundPlay = roundPlay();
         info.artistControls = YES;
         // The Music app's artist name on iOS 26: large and centered, on the bottom of the photo.
@@ -777,7 +868,7 @@ static void applyHeader(UIView *header, BOOL full) {
     SGRArtistHero *hero = objc_getAssociatedObject(container, &kHeroKey);
     // The container scrolls with the page's scroll view, the hero and the info with it.
     SGRHeroVeil *veil = hero.veil;
-    [info clipUnderTopBarFollowing:list onPage:page];
+    [info clipUnderTopBarFollowing:list onPage:page hero:hero];
     if (veil) {
         [veil followScroll:list];
         [veil update];

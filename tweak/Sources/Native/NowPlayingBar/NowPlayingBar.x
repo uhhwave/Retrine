@@ -29,8 +29,22 @@ static void hideConnectButton(UIView *bar) {
 }
 %end
 
+%group ListeningBanner
+%hook SGNativeTooltip
+- (void)layoutSubviews {
+    %orig;
+    SGApplyListeningBanner((UIView *)self, SGListeningBannerFormats());
+}
+%end
+%end
+
 %ctor {
-    if (!SGNativeUI() || !SGHidden(SGHideBarConnect)) return;
+    if (!SGNativeUI()) return;
+    Class tooltip = NSClassFromString(@"Messaging_TooltipPresenterImpl.TooltipContainerView");
+    if (tooltip) {
+        %init(ListeningBanner, SGNativeTooltip = tooltip);
+    }
+    if (!SGHidden(SGHideBarConnect)) return;
     %init;
     SGRequireClasses(@[@"_TtC18NowPlaying_BarImpl27NowPlayingBarViewController"]);
 }

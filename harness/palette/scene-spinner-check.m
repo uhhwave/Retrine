@@ -226,16 +226,13 @@ static void checkSingButton(UIWindow *window) {
     HARNESS_CHECK(ring.opacity == 1);
     if (!reduced) HARNESS_CHECK([ring animationForKey:@"turn"] != nil);
 
-    // A4 cross note: held slider + resign dismisses panel; TouchCancel (letPanelGo) while inactive schedules no timer.
-    [sing performSelector:@selector(showPanel)];
-    HARNESS_CHECK([[sing valueForKey:@"panelShown"] boolValue] && [[sing valueForKey:@"hide"] isValid]);
-    [sing performSelector:@selector(holdPanel)];
-    HARNESS_CHECK([[sing valueForKey:@"panelShown"] boolValue] && ![sing valueForKey:@"hide"]);
+    // A4 cross note: the pill under a finger goes back into the mic on resign, and stays there on return.
+    [sing performSelector:@selector(expand)];
+    HARNESS_CHECK([[sing valueForKey:@"expanded"] boolValue]);
     [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
-    HARNESS_CHECK(![[sing valueForKey:@"panelShown"] boolValue] && ![sing valueForKey:@"hide"]);
-    [sing performSelector:@selector(letPanelGo)];
-    HARNESS_CHECK(![sing valueForKey:@"hide"] && ![[sing valueForKey:@"panelShown"] boolValue]);
+    HARNESS_CHECK(![[sing valueForKey:@"expanded"] boolValue]);
     [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    HARNESS_CHECK(![[sing valueForKey:@"expanded"] boolValue]);
 
     [sing removeFromSuperview];
 }

@@ -685,6 +685,12 @@ void SGHarnessKoreanSearch(UIView *stock, UIView *source) {
     SGRSetTabBarMinimized(NO, NO);
     [source layoutSubviews];
     HARNESS_CHECK([namesOf(shownBars().firstObject) containsObject:@"검색"]);
+    SGRSetNavbarStockURIs(@{@"검색하기": @"spotify:home"});
+    [source layoutSubviews];
+    HARNESS_CHECK([namesOf(shownBars().firstObject) containsObject:@"검색하기"]);
+    SGRSetNavbarStockURIs(@{});
+    [source layoutSubviews];
+    HARNESS_CHECK([namesOf(shownBars().firstObject) containsObject:@"검색"]);
     puts("[harness] PASS renamed Korean Search");
     exit(0);
 }

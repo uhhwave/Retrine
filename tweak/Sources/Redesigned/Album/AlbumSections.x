@@ -49,10 +49,6 @@ void SGRAlbumNotesChanged(UIView *page) {
     });
 }
 
-static BOOL isFooterContent(UIView *content) {
-    return SGClassNamed(object_getClass(content), @"Album_PageImpl20FooterStructuredData");
-}
-
 // The two the album says about itself, restyled as it is kept: Spotify draws both in white, and under a
 // track list they are a footnote, not a line to read.
 static BOOL isKept(UIView *content) {
@@ -258,7 +254,7 @@ static NSMutableSet<NSString *> *sg_loggedMessages;
     UICollectionViewCell *cell = (UICollectionViewCell *)self;
     UIView *content = cell.contentView.subviews.firstObject;
     // Cells are reused across kinds, and one settled before can hold a track row now.
-    if (!isFooterContent(content) || !SGRAlbumPageOf(cell)) {
+    if (!SGRAlbumFooterContent(content) || !SGRAlbumPageOf(cell)) {
         SGRAlbumNotesForgetFooter(cell);
         if (objc_getAssociatedObject(cell, &kSettledKey)) SGRRestoreCell(cell, &kSettledKey);
         return %orig;

@@ -73,7 +73,6 @@ CLOVER ?= 1
 ifeq ($(CLOVER),1)
 SG_CLOVER := ../vendor/clover-wgsl
 spotifyglass_CFLAGS += -DSG_CLOVER=1
-spotifyglass_FRAMEWORKS += WebKit
 spotifyglass_OBJ_FILES += $(SG_CLOVER)/build/ios/libclover_wgsl.a
 Sources/Shared/ShaderPort/Draft.m_CFLAGS := -I$(SG_CLOVER)/include
 spotifyglass.all.tweak.variables: sg-clover

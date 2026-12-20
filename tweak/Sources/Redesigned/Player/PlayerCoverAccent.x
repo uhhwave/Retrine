@@ -219,7 +219,7 @@ void SGRPlayerSetCoverAccent(UIColor *cover) {
     ensureCoverActivityObserver();
     NSInteger rgb = -1;
     CGFloat h, s, v, a;
-    if ([cover getHue:&h saturation:&s brightness:&v alpha:&a] && s >= 0.15) {
+    if ([cover getHue:&h saturation:&s brightness:&v alpha:&a] && s >= SGRCoverMinimumSaturation) {
         // Bright and clear enough to read on the dark player, the hue kept.
         UIColor *bright = [UIColor colorWithHue:h saturation:MIN(0.85, MAX(0.45, s)) brightness:MAX(0.9, v) alpha:1];
         CGFloat r, g, b;

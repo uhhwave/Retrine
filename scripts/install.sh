@@ -87,6 +87,15 @@ sign() {  # sign [bundle id]
   if [ -d "$IN" ]; then
     zsign -k "$SIGN_P12" -p "$SIGN_P12_PASSWORD" -m "$SIGN_PROFILE" ${1:+-b "$1"} "$IN" >/dev/null
   else
+    if [ ! -f "$IN" ]; then
+      echo "IPA input is not a regular file: $IN" >&2
+      exit 1
+    fi
+    if [[ "$SIGNED" -ef "$IN" || -L "$SIGNED" ]]; then
+      echo "unsafe signed IPA output path" >&2
+      exit 1
+    fi
+    trap 'rm -f "$PROFILE_PLIST" "$SIGNED"' EXIT
     zsign -k "$SIGN_P12" -p "$SIGN_P12_PASSWORD" -m "$SIGN_PROFILE" ${1:+-b "$1"} -z 1 -o "$SIGNED" "$IN" >/dev/null
   fi
 }
@@ -153,6 +162,38 @@ PY
   xcrun devicectl device process terminate --device "$udid" --pid "$pid" >/dev/null 2>&1 || true
 }
 
+prune_install_deltas() {
+  python3 - "$APP_ID" "$SIGNED" <<'PY'
+import os, plistlib, re, shutil, sys, zipfile
+from pathlib import Path
+
+root = os.environ.get("COREDEVICE_DELTA_CACHE_ROOT")
+if root is None:
+    home = os.environ.get("HOME")
+    if not home:
+        sys.exit()
+    root = home + "/Library/Containers/com.apple.CoreDevice.CoreDeviceService/Data/Library/Caches/AppInstallationBinaryDeltas"
+root = Path(root)
+if not root.is_absolute() or root.is_symlink() or root.resolve() == Path("/") or not root.is_dir():
+    sys.exit()
+
+bundle_id, signed = sys.argv[1:]
+if bundle_id in ("", "*"):
+    if os.path.isdir(signed):
+        data = (Path(signed) / "Info.plist").read_bytes()
+    else:
+        with zipfile.ZipFile(signed) as ipa:
+            names = [n for n in ipa.namelist() if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", n)]
+            if len(names) != 1:
+                sys.exit()
+            data = ipa.read(names[0])
+    bundle_id = plistlib.loads(data).get("CFBundleIdentifier")
+
+if isinstance(bundle_id, str) and re.fullmatch(r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+", bundle_id):
+    shutil.rmtree(root / bundle_id, ignore_errors=True)
+PY
+}
+
 UDID="$(phone)" || exit 1
 [ -n "$UDID" ] || { echo "no paired iPhone over USB or the network" >&2; exit 1; }
 python3 - "$PROFILE_PLIST" "$UDID" <<'PY'
@@ -168,4 +209,5 @@ if [ -n "$APP_ID" ] && [ "$APP_ID" != "*" ]; then sign "$APP_ID"; else sign; fi
 quit_app
 echo "==> installing $SIGNED to $UDID"
 out="$(xcrun devicectl device install app --device "$UDID" "$SIGNED" 2>&1)" || { printf '%s\n' "$out" | grep -iE "error|reason|description" | head -5 >&2; exit 1; }
-printf '%s\n' "$out" | grep -E "installationURL" | tail -1
+prune_install_deltas 2>/dev/null || true
+printf '%s\n' "$out" | awk '/installationURL/ { url = $0 } END { if (url) print url }'

@@ -15,6 +15,9 @@
 #import "Artist.h"
 #import "Native/Declutter/Declutter.h"
 #import "Native/Appearance/NativePreferences.h"
+#import "Native/Appearance/Appearance.h"
+#import "Settings/SGModPage.h"
+#import "Shared/ArtistProfile/SGArtistFollow.h"
 #import "Shared/ArtistProfile/SGArtistIdentity.h"
 #import "Shared/ArtistProfile/SGArtistProfileClip.h"
 #import "Shared/ArtistProfile/SGArtistProfileMenu.h"
@@ -49,14 +52,68 @@ static UIView *actionHolding(UIView *button, UIView *header) {
     return nil;
 }
 
+@interface SGArtistHeart : UIImageView
+@property (nonatomic, weak) UIView *button;
+@property (nonatomic, strong) CALayer *originalMask;
+@end
+
+@implementation SGArtistHeart
+@end
+
+static void applyHeart(UIView *header, UIView *button) {
+    static char heartKey;
+    SGArtistHeart *heart = objc_getAssociatedObject(header, &heartKey);
+    BOOL following;
+    __weak UIView *weakHeader = header;
+    NSString *identity = button ? SGArtistIdentity(header) : nil;
+    BOOL known = SGArtistFollowing(header, identity, &following, ^{
+        [weakHeader setNeedsLayout];
+    });
+    if (heart && (!known || heart.button != button || heart.superview != button.superview)) {
+        heart.button.layer.mask = heart.originalMask;
+        [heart removeFromSuperview];
+        objc_setAssociatedObject(header, &heartKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        heart = nil;
+    }
+    if (!known) return;
+    if (!heart) {
+        // Mask only the drawing: the original control keeps its size, action and localized VoiceOver label.
+        heart = [SGArtistHeart new];
+        heart.button = button;
+        heart.originalMask = button.layer.mask;
+        button.layer.mask = [CALayer layer];
+        heart.accessibilityElementsHidden = YES;
+        heart.translatesAutoresizingMaskIntoConstraints = NO;
+        heart.contentMode = UIViewContentModeCenter;
+        heart.preferredSymbolConfiguration = [UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightSemibold];
+        [button.superview addSubview:heart];
+        [NSLayoutConstraint activateConstraints:@[
+            [heart.centerXAnchor constraintEqualToAnchor:button.centerXAnchor],
+            [heart.centerYAnchor constraintEqualToAnchor:button.centerYAnchor],
+            [heart.widthAnchor constraintEqualToAnchor:button.widthAnchor],
+            [heart.heightAnchor constraintEqualToAnchor:button.heightAnchor],
+        ]];
+        objc_setAssociatedObject(header, &heartKey, heart, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    UIImage *icon = [[UIImage systemImageNamed:SGArtistFollowSymbol(YES, following)] imageWithAlignmentRectInsets:UIEdgeInsetsZero];
+    if (![heart.image isEqual:icon]) heart.image = icon;
+    heart.tintColor = following ? SGColorRGB(SGAccentRGB()) : UIColor.secondaryLabelColor;
+}
+
 static void applyHeader(UIView *header) {
     if (SGHidden(SGHideArtistVerified)) SGFindIdentifier(header, kBadge, &kBadgeKey).hidden = YES;
     // Its AutoLayoutStackView traps like OverflowStackView below once the label goes hidden.
     if (SGHidden(SGHideArtistListeners)) SGFindIdentifier(header, kMetadata, &kMetadataKey).alpha = 0;
 
     for (size_t i = 0; i < kButtons; i++) {
-        if (!SGHidden(buttons[i].key)) continue;
-        UIView *action = actionHolding(SGFindIdentifier(header, buttons[i].ident, &kButtonKeys[i]), header);
+        BOOL hide = SGHidden(buttons[i].key);
+        BOOL follow = [buttons[i].key isEqual:SGHideArtistFollow];
+        if (!hide && !follow) continue;
+        BOOL showHeart = follow && !hide && SGFlag(SGKeyArtistFollowHeart, NO) && artistPageOf(header);
+        UIView *button = hide || showHeart ? SGFindIdentifier(header, buttons[i].ident, &kButtonKeys[i]) : nil;
+        if (follow) applyHeart(header, showHeart ? button : nil);
+        if (!hide) continue;
+        UIView *action = actionHolding(button, header);
         if (!action) continue;
         // OverflowStackView traps in updateConstraints once its views go hidden (crash 2026-09-15),
         // so those only turn invisible and keep their place.

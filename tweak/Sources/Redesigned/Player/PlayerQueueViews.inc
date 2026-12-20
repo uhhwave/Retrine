@@ -1,6 +1,7 @@
 // The line over the first row: the merge glyph and the blend's name, read out as the name.
 @interface SGRQueueBlendView : UIView
 @property (nonatomic, readonly) UILabel *label;
+- (void)setInk:(UIColor *)ink;
 @end
 
 @implementation SGRQueueBlendView {
@@ -10,10 +11,8 @@
 - (instancetype)init {
     if (!(self = [super initWithFrame:CGRectZero])) return nil;
     _glyph = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"arrow.triangle.merge"]];
-    _glyph.tintColor = SGRSecondary();
     _glyph.contentMode = UIViewContentModeScaleAspectFit;
     _label = [UILabel new];
-    _label.textColor = SGRSecondary();
     _label.numberOfLines = 0;
     [self addSubview:_glyph];
     [self addSubview:_label];
@@ -21,6 +20,10 @@
     self.accessibilityTraits = UIAccessibilityTraitStaticText;
     [self takeFont];
     return self;
+}
+
+- (void)setInk:(UIColor *)ink {
+    _glyph.tintColor = _label.textColor = ink;
 }
 
 - (void)takeFont {
@@ -118,6 +121,7 @@
     _subtitle = [UILabel new];
     _subtitle.textColor = SGRSecondary();
     _blend = [SGRQueueBlendView new];
+    [_blend setInk:_subtitle.textColor];
     _blend.layoutMargins = UIEdgeInsetsMake(0, SGRPlayerSideMargin, 0, SGRPlayerSideMargin);
     // Its Clear is a plain button with its title only.
     UIButtonConfiguration *clear = [UIButtonConfiguration plainButtonConfiguration];

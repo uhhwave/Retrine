@@ -529,6 +529,10 @@ int main(void) { @autoreleasepool {
     layOut(list, @[album]);
     [suggestion layoutSubviews];
     expectCard(album);
+    album.cover.center = CGPointMake(150, 32);
+    [album.cell layoutSubviews];
+    album.cover.center = CGPointMake(40, 32);
+    HARNESS_CHECK(CGRectEqualToRect(cardOf(album).frame, CGRectMake(8, 0, 284, 64)));
     UIColor *neutralCard = cardOf(album).backgroundColor;
     HARNESS_CHECK(suggestion.subviews.firstObject == suggestion.contentView);
     // The square cover takes the thumbnail radius, continuous, and clips to it.

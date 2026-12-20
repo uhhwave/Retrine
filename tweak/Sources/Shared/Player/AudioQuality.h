@@ -25,10 +25,15 @@
 // After the Player page's switch has stored the key: the open player follows.
 void SGAudioQualitySettingChanged(void);
 
-// Main thread. Centers the badge between `unitView`'s two times, on their middle, while the switch is on and Spotify
-// reports a tier for a song playing here; hides it while the scene is landscape, while the times are hidden and where
-// it does not fit between them. Returns at once while the switch is off; nothing is added to a unit while there is
-// nothing to show.
+typedef NS_ENUM(NSInteger, SGAudioQualityTransitionStatus) {
+    SGAudioQualityTransitionStatusNone,
+    SGAudioQualityTransitionStatusMixing,
+    SGAudioQualityTransitionStatusCrossfading,
+};
+void SGAudioQualitySetTransitionStatus(SGAudioQualityTransitionStatus status);
+
+// Main thread. Centers the status or current quality between `unitView`'s two times; hides it in
+// landscape, while the times are hidden and where it does not fit between them.
 void SGAudioQualityPlaceBadge(UIView *unitView);
 // The same for the redesign's badge, whose text stands on the times' baseline, and which an iPad shows in landscape
 // too. `timesDrop` is how far the redesign lowers the times at rest by a translation of theirs, which the badge

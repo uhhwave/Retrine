@@ -18,7 +18,7 @@ if [ -n "$CACHE_KEY" ] && [ -d "$CACHE_KEY" ]; then
 fi
 mkdir -p "$OUT/gen" "$OUT/ArtistHarness.app"
 
-for f in Redesigned/Artist/ArtistField.x Redesigned/Artist/ArtistHeader.x Redesigned/Artist/ArtistSections.x Redesigned/Artist/ArtistFollow.x Redesigned/Home/HomeHeadings.x Redesigned/Kit/SGRHeaderAppearance.x Redesigned/Kit/SGRPageLayout.x Redesigned/Kit/SGRScrolledTitle.x; do
+for f in Redesigned/Artist/ArtistField.x Redesigned/Artist/ArtistHeader.x Redesigned/Artist/ArtistSections.x Shared/ArtistProfile/SGArtistFollow.x Redesigned/Home/HomeHeadings.x Redesigned/Kit/SGRHeaderAppearance.x Redesigned/Kit/SGRPageLayout.x Redesigned/Kit/SGRScrolledTitle.x; do
     name=$(basename "$f" .x)
     source="$SRC/$f"
     if [ "$name" = ArtistHeader ] && [ -n "${HARNESS_HEADER_SOURCE:-}" ]; then source="$HARNESS_HEADER_SOURCE"; fi

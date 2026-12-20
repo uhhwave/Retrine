@@ -36,6 +36,34 @@ extern NSNotificationName const SGRLyricsLookDidChangeNotification;
 
 // Independent of the five look sliders. Missing or unknown IDs use the original drawing.
 #define SGRKeyLyricsStyle @"spotifyglass.redesign.lyricsStyle"
+#define SGRKeyLyricsColors @"spotifyglass.redesign.lyricsColors"
+typedef NS_ENUM(NSInteger, SGRLyricsColorMode) {
+    SGRLyricsColorDefault, SGRLyricsColorWhite, SGRLyricsColorCustom, SGRLyricsColorCover,
+};
+typedef NS_ENUM(NSInteger, SGRLyricsVoice) {
+    SGRLyricsSolo, SGRLyricsLead, SGRLyricsSecond, SGRLyricsBacking,
+};
+static inline NSArray<NSString *> *SGRLyricsVoiceKeys(void) {
+    return @[@"solo", @"lead", @"second", @"backing"];
+}
+static inline BOOL SGRLyricsColorsValid(NSDictionary *colors) {
+    if (![colors isKindOfClass:NSDictionary.class]) return NO;
+    for (NSString *key in colors) {
+        id value = colors[key];
+        if ((![key isEqual:@"mode"] && ![SGRLyricsVoiceKeys() containsObject:key]) ||
+            ![value isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) return NO;
+        double n = [value doubleValue];
+        if (!(n >= 0 && n <= ([key isEqual:@"mode"] ? SGRLyricsColorCover : 0xFFFFFF) && n == floor(n))) return NO;
+    }
+    return YES;
+}
+SGRLyricsColorMode SGRLyricsColorModeNow(void);
+void SGRSetLyricsColorMode(SGRLyricsColorMode mode);
+void SGRSetLyricsCoverColor(UIColor *color);
+NSInteger SGRLyricsVoiceRGB(SGRLyricsVoice voice);
+void SGRSetLyricsVoiceRGB(SGRLyricsVoice voice, NSInteger rgb);
+void SGRResetLyricsColors(void);
+UIColor *SGRLyricsVoiceColor(SGRLyricsVoice voice, SGRLyricsColorMode mode, BOOL contrast);
 #define SGRKeyLyricsRhymes @"spotifyglass.redesign.lyrics.rhymes"
 typedef NS_ENUM(NSUInteger, SGRLyricsDrawingStyle) {
     SGRLyricsDrawingAppleMusic,

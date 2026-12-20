@@ -25,6 +25,8 @@
 @property (nonatomic) BOOL flag;
 @property (nonatomic) BOOL forceOff;
 @property (nonatomic, copy) UIViewController *(^page)(void);
+// A page backed by asynchronous data can defer its search pass until its rows are available.
+@property (nonatomic, copy) void (^whenPageReady)(dispatch_block_t ready);
 @property (nonatomic, copy) NSString *(^value)(void);
 @property (nonatomic, copy) void (^action)(void);
 @property (nonatomic, copy) NSString *warning;
@@ -81,6 +83,7 @@
 
 @interface SGModPage : SGPage
 - (instancetype)initWithTitle:(NSString *)title intro:(NSString *)intro sections:(NSArray<SGModSection *> *)sections footer:(NSString *)footer;
+- (void)updateIntro:(NSString *)intro sections:(NSArray<SGModSection *> *)sections;
 // Asks every row's `visible` again, after something other than a switch on the page changed what it reads.
 - (void)refreshVisibility;
 // Refresh dynamic rows and their displayed values without reloading the table.

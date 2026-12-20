@@ -339,19 +339,19 @@ static void checkPlaylistCard(void) {
     UILabel *title = [info valueForKey:@"title"];
     SGRPlaylistHero *hero = (id)plane.subviews.firstObject;
     CGFloat y = [title convertPoint:CGPointZero toView:layout].y;
-    HARNESS_CHECK(y < 426 && cover.layer.hidden && CGRectGetMaxY(hero.frame) == y + 56);
+    HARNESS_CHECK(!hero.squareOnly && y < 426 && cover.layer.hidden && CGRectGetMaxY(hero.frame) == y + 56);
 
     SGSetEnabled(SGRKeyPlaylistFullCover, NO);
     [layout settle];
     CGRect fitted = [image.layer convertRect:image.bounds toLayer:layout.layer];
-    HARNESS_CHECK(!cover.layer.hidden && CGRectEqualToRect(cover.frame, native));
+    HARNESS_CHECK(hero.squareOnly && !cover.layer.hidden && CGRectEqualToRect(cover.frame, native));
     HARNESS_CHECK(fabs(CGRectGetMaxY(fitted) - y + 8) < 0.01 && !cover.layer.shadowPath);
     SGRHeaderClip *clip = [[SGRHeaderClip alloc] initWithFile:nil appearance:^(BOOL shown, BOOL entrance) {
         [hero sgr_updatePresentation];
     }];
     [hero setValue:clip forKey:@"clip"];
     [clip showOpeningFrame:coverCopy(native.size)];
-    HARNESS_CHECK(cover.layer.hidden && CGRectEqualToRect(cover.frame, native) && CGRectGetMaxY(hero.frame) == y + 56);
+    HARNESS_CHECK(!hero.squareOnly && cover.layer.hidden && CGRectEqualToRect(cover.frame, native) && CGRectGetMaxY(hero.frame) == y + 56);
     HARNESS_CHECK(CGRectEqualToRect([image.layer convertRect:image.bounds toLayer:layout.layer], native));
     HARNESS_CHECK(CGPathEqualToPath(cover.layer.shadowPath, shadow.CGPath));
     [hero sgr_loadClip];

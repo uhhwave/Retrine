@@ -1,7 +1,7 @@
 // The mic button's glyph and gestures, with the fingers of ../../tabbar/touch.m: the Sing mark drawn at a pinned 2x
-// display scale for each state and mode, a tap's brief turn of the ring on and its cleanup, a tap off, a swipe up to
-// the vocals alone and down to the vocals gone with the slider, the hold's slider beside them, the slider closing
-// when anything turns Sing off, and Reduce Motion.
+// display scale for each state and mode, the turning ring for every wait, a tap's brief turn of the ring on and its
+// cleanup, a tap off, the press-and-swipe pill with its fill following the finger both ways and stepping over as sung,
+// the pill going back on release and whenever the mic goes unseen or tucked, no words on the mic, and Reduce Motion.
 #import <UIKit/UIKit.h>
 #import "Redesigned/Lyrics/SGRSingButton.h"
 #import "Shared/Sing/Sing.h"
@@ -10,6 +10,8 @@
 
 void SGSingHarnessReduceMotion(BOOL reduce);
 UIViewController *SGTopController(void);
+
+static const CGFloat kPill = 176;   // the pill's height, pt
 
 static void setState(SGSingState state) {
     [NSUserDefaults.standardUserDefaults setInteger:state forKey:@"state"];
@@ -20,9 +22,10 @@ static UIButton *glyphButton(SGRSingButton *mic) { return [mic valueForKey:@"but
 static UIImage *glyphOf(SGRSingButton *mic) { return glyphButton(mic).configuration.image; }
 static CAShapeLayer *ringOf(SGRSingButton *mic) { return [mic valueForKey:@"ring"]; }
 static BOOL starting(SGRSingButton *mic) { return [mic valueForKey:@"activation"] != nil; }
-static BOOL panelShown(SGRSingButton *mic) { return [[mic valueForKey:@"panelShown"] boolValue]; }
-static UISlider *sliderOf(SGRSingButton *mic) { return [mic valueForKey:@"slider"]; }
-static NSString *levelText(SGRSingButton *mic) { return [[mic valueForKey:@"level"] text]; }
+static BOOL expanded(SGRSingButton *mic) { return [[mic valueForKey:@"expanded"] boolValue]; }
+static UIView *glassOf(SGRSingButton *mic) { return mic.subviews.firstObject; }
+static UIView *trackOf(SGRSingButton *mic) { return [mic valueForKey:@"track"]; }
+static UIView *fillOf(SGRSingButton *mic) { return [mic valueForKey:@"fill"]; }
 
 static CGPoint middleOf(UIView *view) {
     return [view convertPoint:CGPointMake(CGRectGetMidX(view.bounds), CGRectGetMidY(view.bounds)) toView:nil];
@@ -45,6 +48,27 @@ static BOOL still(CALayer *layer) {
     if (layer.animationKeys.count) return NO;
     for (CALayer *sublayer in layer.sublayers) if (!still(sublayer)) return NO;
     return YES;
+}
+
+// Nothing of the shape's own place or size moving: the glass may animate its material on its own.
+static BOOL shapeStill(UIView *view) {
+    for (NSString *key in view.layer.animationKeys)
+        if ([key hasPrefix:@"bounds"] || [key hasPrefix:@"position"]) return NO;
+    return YES;
+}
+
+static BOOL near(float a, float b) { return fabsf(a - b) < 0.001f; }
+
+static void visibleText(UIView *view, NSMutableArray<NSString *> *found) {
+    if (view.hidden || view.alpha == 0) return;
+    if ([view isKindOfClass:UILabel.class] && [(UILabel *)view text].length) [found addObject:[(UILabel *)view text]];
+    for (UIView *subview in view.subviews) visibleText(subview, found);
+}
+
+static void checkNoWords(SGRSingButton *mic, NSString *what) {
+    NSMutableArray<NSString *> *found = [NSMutableArray array];
+    visibleText(mic, found);
+    if (found.count) HARNESS_FAIL(@"%@: the mic shows words: %@", what, found);
 }
 
 // What a glyph's alpha covers, in pixels.
@@ -140,6 +164,14 @@ static void checkGlyphs(SGRSingButton *mic) {
     show(mic, SGSingStatePreparing, 1);
     checkMark(mic, @"preparing");
     if (ringOf(mic).opacity != 1) HARNESS_FAIL(@"preparing: no ring");
+    // Every wait is the mark under the same turning ring: no symbol of its own.
+    for (NSNumber *wait in @[@(SGSingStateBuffering), @(SGSingStateBehind)]) {
+        show(mic, wait.integerValue, 0.5);
+        NSString *what = [NSString stringWithFormat:@"state %@", wait];
+        checkMark(mic, what);
+        if (ringOf(mic).opacity != 1 || ringOf(mic).strokeEnd != 0.25f || ![ringOf(mic) animationForKey:@"turn"])
+            HARNESS_FAIL(@"%@: no turning ring (opacity %g, turn %@)", what, ringOf(mic).opacity, [ringOf(mic) animationForKey:@"turn"]);
+    }
     show(mic, SGSingStateUnavailable, 1);
     if (!glyphOf(mic).isSymbolImage || !sameColor(glyphButton(mic).tintColor, [UIColor.whiteColor colorWithAlphaComponent:0.5]))
         HARNESS_FAIL(@"unavailable: not the dimmed struck-through symbol");
@@ -163,19 +195,33 @@ static void tapOn(SGRSingButton *mic) {
     HARNESS_AWAIT(SGSingOn());
 }
 
-// A tap from off: the ring turns at once and briefly, white over the mark, then gives way to the lit mark.
+// A tap from off: the ring turns at once and briefly, white over the mark, then gives way to the lit mark. From as
+// sung, where Sing would rest, the tap turns the vocals down. The turn is timed from Sing's switching on, which the
+// tap's start comes with, so however late the injected touch arrives is not counted.
 static void checkTapOn(SGRSingButton *mic) {
     show(mic, SGSingStateOff, 1);
-    NSTimeInterval tapped = NSProcessInfo.processInfo.systemUptime;
+    __block NSTimeInterval started = 0;
+    id observer = [NSNotificationCenter.defaultCenter addObserverForName:SGSingChangedNotification object:nil queue:nil
+                                                               usingBlock:^(NSNotification *note) {
+        if (!started && SGSingOn() && starting(mic)) started = NSProcessInfo.processInfo.systemUptime;
+    }];
     tapOn(mic);
+    [NSNotificationCenter.defaultCenter removeObserver:observer];
+    if (!started) HARNESS_FAIL(@"Sing came on with no start of the ring");
     HARNESS_CHECK(starting(mic) && ringOf(mic).opacity == 1);
     HARNESS_CHECK([ringOf(mic) animationForKey:@"turn"] != nil);
     HARNESS_CHECK(sameColor(glyphButton(mic).tintColor, UIColor.whiteColor));
+    if (!near(SGSingLevel(), 0.15f)) HARNESS_FAIL(@"turned on from as sung at %.2f", SGSingLevel());
     HARNESS_AWAIT(!starting(mic));
-    NSTimeInterval spun = NSProcessInfo.processInfo.systemUptime - tapped;
+    NSTimeInterval spun = NSProcessInfo.processInfo.systemUptime - started;
     if (spun < 0.3 || spun > 1) HARNESS_FAIL(@"the start turned for %.2f s", spun);
     HARNESS_CHECK(ringOf(mic).opacity == 0 && sameColor(glyphButton(mic).tintColor, UIColor.systemGreenColor));
     HARNESS_AWAIT(![ringOf(mic) animationForKey:@"turn"]);
+    // From any other level the tap leaves the level alone.
+    show(mic, SGSingStateOff, 0.4f);
+    tapOn(mic);
+    HARNESS_CHECK(near(SGSingLevel(), 0.4f));
+    HARNESS_AWAIT(!starting(mic));
     puts("PASS tap on");
 }
 
@@ -242,144 +288,178 @@ static void checkTapOff(SGRSingButton *mic) {
     puts("PASS tap off");
 }
 
-static void drag(SGRSingButton *mic, CGFloat distance) {
+// A finger down on the mic and moved up `rise` points in 10 pt moves, still down.
+static UITouch *pressAndRise(SGRSingButton *mic, CGFloat rise) {
     CGPoint from = middleOf(mic);
-    SGHarnessDrag(mic.window, from, CGPointMake(from.x, from.y + distance), 0.25);
+    UITouch *touch = SGHarnessTouchDown(mic.window, from);
+    for (CGFloat y = 10; y <= rise; y += 10) {
+        idle(0.03);
+        SGHarnessTouchMove(touch, CGPointMake(from.x, from.y - y));
+    }
+    return touch;
 }
 
-static void hidePanel(SGRSingButton *mic) {
-    [mic performSelector:@selector(hidePanel)];
-    HARNESS_AWAIT(!panelShown(mic));
+static void drag(SGRSingButton *mic, CGFloat dx, CGFloat dy) {
+    CGPoint from = middleOf(mic);
+    SGHarnessDrag(mic.window, from, CGPointMake(from.x + dx, from.y + dy), 0.25);
+    // The drag's moves come on the main queue's clock: all of them, and the lift, are in by then.
+    idle(0.4);
 }
 
-static void checkSwipes(SGRSingButton *mic) {
+static void checkFill(SGRSingButton *mic, NSString *what) {
+    CGFloat want = kPill * SGSingLevel() / 2, filled = fillOf(mic).frame.size.height;
+    if (fabs(filled - want) > 0.5 || fabs(CGRectGetMaxY(fillOf(mic).frame) - trackOf(mic).bounds.size.height) > 0.5)
+        HARNESS_FAIL(@"%@: fill %@ in %@ for %.2f", what, NSStringFromCGRect(fillOf(mic).frame), NSStringFromCGRect(trackOf(mic).bounds), SGSingLevel());
+}
+
+// Pressed and moved, the mic is the pill at once, with no hold: its glass standing on the mic's bottom edge, the level
+// and its fill following the finger up and down and never at as sung. Let go, it is the mic again, Sing as it was.
+static void checkPill(SGRSingButton *mic) {
     UIWindow *window = mic.window;
-    // Up from off: Sing on with its start, the vocals alone, the slider there.
-    show(mic, SGSingStateOff, 1);
-    drag(mic, -70);
-    HARNESS_AWAIT(SGSingLevel() == 2);
-    HARNESS_CHECK(SGSingOn() && starting(mic) && panelShown(mic));
-    HARNESS_CHECK(sliderOf(mic).value == 2 && [levelText(mic) isEqualToString:@"Vocals only"]);
-    HARNESS_CHECK([[mic valueForKey:@"hide"] isValid]);
-    HARNESS_AWAIT(!starting(mic) && CGAffineTransformIsIdentity(glyphButton(mic).transform));
-    HARNESS_CHECK(sameColor(glyphButton(mic).tintColor, UIColor.systemGreenColor));
-    if (!(inkOf(glyphOf(mic)).coverage > sg_guide.coverage)) HARNESS_FAIL(@"swiped up, the mark is not the vocals alone");
-
-    // Down while on: the vocals gone, Sing left on, no start.
-    drag(mic, 70);
-    HARNESS_AWAIT(SGSingLevel() == 0);
-    HARNESS_CHECK(SGSingOn() && !starting(mic) && panelShown(mic));
-    HARNESS_CHECK(sliderOf(mic).value == 0 && [levelText(mic) isEqualToString:@"Gone"]);
-    if (!(inkOf(glyphOf(mic)).coverage < sg_guide.coverage)) HARNESS_FAIL(@"swiped down, the mark is not the vocals gone");
-
-    // The glyph follows the finger a little, then a short slow drag picks nothing and is no tap.
-    hidePanel(mic);
+    CGFloat side = mic.bounds.size.width;
+    show(mic, SGSingStateSinging, 0.5f);
+    HARNESS_CHECK(!expanded(mic) && glassOf(mic).bounds.size.height == side && trackOf(mic).alpha == 0);
+    checkNoWords(mic, @"the mic");
     CGPoint from = middleOf(mic);
     UITouch *touch = SGHarnessTouchDown(window, from);
-    for (CGFloat y = 6; y <= 18; y += 6) {
-        idle(0.1);
-        SGHarnessTouchMove(touch, CGPointMake(from.x, from.y + y));
+    float last = SGSingLevel();
+    for (CGFloat y = 10; y <= 100; y += 10) {
+        idle(0.03);
+        SGHarnessTouchMove(touch, CGPointMake(from.x, from.y - y));
+        float level = SGSingLevel();
+        if (near(level, 1)) HARNESS_FAIL(@"up %.0f pt the level is as sung", y);
+        if (expanded(mic) && !(level > last)) HARNESS_FAIL(@"up %.0f pt the level stayed at %.2f", y, level);
+        if (expanded(mic)) last = level;
     }
-    CGFloat followed = glyphButton(mic).transform.ty;
-    if (!(followed > 0 && followed < 10)) HARNESS_FAIL(@"the glyph followed the finger %.1f pt", followed);
-    idle(0.3);
-    SGHarnessTouchUp(touch, CGPointMake(from.x, from.y + 18));
-    idle(0.3);
-    HARNESS_CHECK(SGSingOn() && SGSingLevel() == 0 && !panelShown(mic));
-    HARNESS_AWAIT(CGAffineTransformIsIdentity(glyphButton(mic).transform));
+    if (!expanded(mic) || !(last > 1.5f)) HARNESS_FAIL(@"up 100 pt: pill %d at %.2f", expanded(mic), last);
+    UIView *glass = glassOf(mic);
+    if (![glass isKindOfClass:UIVisualEffectView.class] || glass.bounds.size.height != kPill || glass.bounds.size.width != side ||
+        fabs(CGRectGetMaxY(glass.frame) - CGRectGetMaxY(mic.bounds)) > 0.5)
+        HARNESS_FAIL(@"the pill's glass is %@ in the mic's %@", NSStringFromCGRect(glass.frame), NSStringFromCGRect(mic.bounds));
+    HARNESS_CHECK(trackOf(mic).alpha == 1 && CGRectEqualToRect(trackOf(mic).frame, glass.frame));
+    checkFill(mic, @"up");
+    HARNESS_CHECK(sameColor(glyphButton(mic).tintColor, UIColor.blackColor));
+    HARNESS_CHECK(ringOf(mic).opacity == 0);
+    checkNoWords(mic, @"the pill");
+    // Back down past the bottom: down every move, over as sung, to the vocals gone.
+    for (CGFloat y = 90; y >= -80; y -= 10) {
+        idle(0.03);
+        SGHarnessTouchMove(touch, CGPointMake(from.x, from.y - y));
+        float level = SGSingLevel();
+        if (near(level, 1)) HARNESS_FAIL(@"down to %.0f pt the level is as sung", y);
+        if (last > 0 && !(level < last)) HARNESS_FAIL(@"down to %.0f pt the level stayed at %.2f", y, level);
+        last = level;
+    }
+    HARNESS_CHECK(SGSingLevel() == 0);
+    checkFill(mic, @"down");
+    HARNESS_CHECK(sameColor(glyphButton(mic).tintColor, UIColor.systemGreenColor));
+    // A level moved from elsewhere while the pill shows moves its fill.
+    SGSetSingLevel(0.5f);
+    HARNESS_AWAIT(fabs(fillOf(mic).frame.size.height - kPill / 4) < 0.5);
+    SGSetSingLevel(0);
+    HARNESS_AWAIT(fillOf(mic).frame.size.height == 0);
+    SGHarnessTouchUp(touch, CGPointMake(from.x, from.y + 80));
+    HARNESS_CHECK(!expanded(mic) && glassOf(mic).bounds.size.height == side && trackOf(mic).alpha == 0);
+    HARNESS_AWAIT(shapeStill(glassOf(mic)) && still(trackOf(mic).layer));
+    idle(0.2);
+    HARNESS_CHECK(SGSingOn() && !starting(mic) && SGSingLevel() == 0);
+    if (!(inkOf(glyphOf(mic)).coverage < sg_guide.coverage)) HARNESS_FAIL(@"left at the bottom, the mark is not the vocals gone");
+    // Retracted, the mic takes no touch above itself.
+    CGPoint above = [mic convertPoint:CGPointMake(side / 2, -30) toView:nil];
+    HARNESS_CHECK(![[window hitTest:above withEvent:nil] isDescendantOfView:mic]);
 
-    // A flick of under 24 pt in two frames, fast, picks as well.
-    SGHarnessDrag(window, from, CGPointMake(from.x, from.y - 22), 2 / 60.0);
-    HARNESS_AWAIT(SGSingLevel() == 2);
-    HARNESS_CHECK(SGSingOn());
+    // A swipe right up is the vocals alone, a swipe right down the vocals gone; Sing stays on, no start.
+    drag(mic, 0, -250);
+    HARNESS_AWAIT(!expanded(mic));
+    HARNESS_CHECK(SGSingLevel() == 2 && SGSingOn() && !starting(mic));
+    if (!(inkOf(glyphOf(mic)).coverage > sg_guide.coverage)) HARNESS_FAIL(@"swiped up, the mark is not the vocals alone");
+    drag(mic, 0, 250);
+    HARNESS_AWAIT(!expanded(mic));
+    HARNESS_CHECK(SGSingLevel() == 0 && SGSingOn() && !starting(mic));
+
+    // From off, a swipe moves the level and leaves Sing off: no tap, no start.
+    show(mic, SGSingStateOff, 0.5f);
+    drag(mic, 0, -60);
+    HARNESS_AWAIT(!expanded(mic));
+    idle(0.2);
+    HARNESS_CHECK(SGSingLevel() > 0.5f && !SGSingOn() && !starting(mic));
+
+    // Sideways is no swipe of the mic's.
+    show(mic, SGSingStateSinging, 0.5f);
+    drag(mic, -120, 0);
+    idle(0.3);
+    HARNESS_CHECK(near(SGSingLevel(), 0.5f) && !expanded(mic) && SGSingOn());
+
+    // A finger held still is no hold to open anything: nothing shows, and let go it is a tap.
+    UITouch *hold = SGHarnessTouchDown(window, from);
+    idle(0.8);
+    HARNESS_CHECK(!expanded(mic) && trackOf(mic).alpha == 0);
+    SGHarnessTouchUp(hold, from);
+    HARNESS_AWAIT(!SGSingOn());
+    HARNESS_CHECK(near(SGSingLevel(), 0.5f));
 
     // Where Sing cannot run, a swipe says why as the tap does, and moves nothing.
-    hidePanel(mic);
-    show(mic, SGSingStateUnavailable, 1);
-    drag(mic, -70);
+    show(mic, SGSingStateUnavailable, 0.5f);
+    drag(mic, 0, -70);
     HARNESS_AWAIT([SGTopController() isKindOfClass:UIAlertController.class]);
-    HARNESS_CHECK(SGSingLevel() == 1 && !SGSingOn() && !panelShown(mic));
+    HARNESS_CHECK(near(SGSingLevel(), 0.5f) && !SGSingOn() && !expanded(mic) && trackOf(mic).alpha == 0);
     [SGTopController() dismissViewControllerAnimated:NO completion:nil];
     HARNESS_AWAIT(![SGTopController() isKindOfClass:UIAlertController.class]);
-    puts("PASS swipes");
+    puts("PASS pill");
 }
 
-// The hold's slider is there beside the swipes, and a touch on it is the slider's alone.
-static void checkHold(SGRSingButton *mic) {
-    UIWindow *window = mic.window;
-    show(mic, SGSingStateSinging, 1);
-    UITouch *hold = SGHarnessTouchDown(window, middleOf(mic));
-    HARNESS_AWAIT(panelShown(mic));
-    SGHarnessTouchUp(hold, middleOf(mic));
-    idle(0.2);
-    HARNESS_CHECK(SGSingOn() && SGSingLevel() == 1);
-    // The thumb dragged up moves the level into the slider's upper half, and the mic's swipe never sees it.
-    UISlider *slider = sliderOf(mic);
-    CGRect thumb = [slider thumbRectForBounds:slider.bounds trackRect:[slider trackRectForBounds:slider.bounds] value:slider.value];
-    CGPoint onThumb = [slider convertPoint:CGPointMake(CGRectGetMidX(thumb), CGRectGetMidY(thumb)) toView:nil];
-    HARNESS_CHECK([[window hitTest:onThumb withEvent:nil] isDescendantOfView:slider]);
-    SGHarnessDrag(window, onThumb, CGPointMake(onThumb.x, onThumb.y - 30), 0.3);
-    HARNESS_AWAIT(SGSingLevel() > 1.1f && SGSingLevel() < 1.9f && !slider.tracking);
-    HARNESS_CHECK(SGSingOn() && panelShown(mic));
-    HARNESS_CHECK(CGAffineTransformIsIdentity(glyphButton(mic).transform));
-    UIView *panel = [mic valueForKey:@"panel"];
-    CGPoint onCapsule = [panel convertPoint:CGPointMake(2, CGRectGetMidY(panel.bounds)) toView:nil];
-    SGHarnessTap(window, onCapsule);
-    idle(0.3);
-    HARNESS_CHECK(SGSingOn() && panelShown(mic));
-
-    // A level moved from elsewhere, the Sing page or VoiceOver, moves the open slider and the mark.
-    SGSetSingLevel(0.5f);
-    HARNESS_AWAIT(sliderOf(mic).value == 0.5f && [levelText(mic) isEqualToString:@"50%"]);
-    SGSetSingLevel(2);
-    HARNESS_AWAIT(sliderOf(mic).value == 2 && inkOf(glyphOf(mic)).coverage > sg_guide.coverage);
+// VoiceOver's steps step over as sung as the finger does, and read the level.
+static void checkVoiceOver(SGRSingButton *mic) {
+    show(mic, SGSingStateSinging, 0.9f);
+    [mic accessibilityIncrement];
+    if (!near(SGSingLevel(), 1.1f)) HARNESS_FAIL(@"up from 0.9 to %.2f", SGSingLevel());
+    HARNESS_CHECK([mic.accessibilityValue containsString:SGSingLevelText(SGSingLevel())]);
     [mic accessibilityDecrement];
-    HARNESS_AWAIT(fabsf(sliderOf(mic).value - 1.9f) < 0.001f && [levelText(mic) isEqualToString:@"Backing 10%"]);
-    HARNESS_CHECK([inkOf(glyphOf(mic)).alpha isEqual:sg_guide.alpha]);
-    hidePanel(mic);
-    puts("PASS hold");
+    if (!near(SGSingLevel(), 0.9f)) HARNESS_FAIL(@"down from 1.1 to %.2f", SGSingLevel());
+    show(mic, SGSingStateSinging, 2);
+    [mic accessibilityIncrement];
+    HARNESS_CHECK(SGSingLevel() == 2);
+    puts("PASS VoiceOver");
 }
 
-static void checkPanelGoesOff(SGRSingButton *mic, NSString *what, void (^turnOff)(void)) {
-    show(mic, SGSingStateSinging, 1);
-    [mic performSelector:@selector(showPanel)];
-    NSTimer *timer = [mic valueForKey:@"hide"];
-    if (!panelShown(mic) || !timer.valid) HARNESS_FAIL(@"%@: no open slider to close", what);
-    CGPoint onSlider = middleOf(sliderOf(mic));
-    turnOff();
-    if (SGSingOn() || panelShown(mic) || timer.valid || [mic valueForKey:@"hide"])
-        HARNESS_FAIL(@"%@: the slider outlived Sing (shown %d, timer %d)", what, panelShown(mic), timer.valid);
-    if ([[mic.window hitTest:onSlider withEvent:nil] isDescendantOfView:sliderOf(mic)]) HARNESS_FAIL(@"%@: the gone slider takes touches", what);
+// Each way the mic can go unseen or tucked under a finger takes the pill back at once and ends the finger's swipe.
+static void pillThen(SGRSingButton *mic, NSString *what, BOOL allStill, void (^cut)(void), void (^undo)(void)) {
+    show(mic, SGSingStateSinging, 0.5f);
+    CGPoint from = middleOf(mic);
+    UITouch *touch = pressAndRise(mic, 30);
+    if (!expanded(mic)) HARNESS_FAIL(@"%@: no pill to cut", what);
+    float level = SGSingLevel();
+    cut();
+    if (expanded(mic) || glassOf(mic).bounds.size.height != mic.bounds.size.width || trackOf(mic).alpha != 0)
+        HARNESS_FAIL(@"%@: the pill outlived it (%@)", what, NSStringFromCGRect(glassOf(mic).frame));
+    if (allStill && (!still(glassOf(mic).layer) || !still(trackOf(mic).layer)))
+        HARNESS_FAIL(@"%@: still animating: glass %@, track %@", what, glassOf(mic).layer.animationKeys, trackOf(mic).layer.animationKeys);
+    SGHarnessTouchMove(touch, CGPointMake(from.x, from.y - 100));
+    SGHarnessTouchUp(touch, CGPointMake(from.x, from.y - 100));
+    idle(0.1);
+    if (!near(SGSingLevel(), level) || expanded(mic)) HARNESS_FAIL(@"%@: the finger moved the level on to %.2f", what, SGSingLevel());
+    undo();
 }
 
-// Sing turned off by anything closes the open slider at once; once off, a hold opens it and it stays.
-static void checkOffClosesPanel(SGRSingButton *mic) {
-    checkPanelGoesOff(mic, @"the Sing page", ^{ SGSetSingOn(NO); });
-    checkPanelGoesOff(mic, @"the failure alert", ^{
-        setState(SGSingStateFailed);
-        SGHarnessTap(mic.window, middleOf(mic));
-        HARNESS_AWAIT([SGTopController() isKindOfClass:UIAlertController.class]);
-        UIAlertController *alert = (UIAlertController *)SGTopController();
-        UIAlertAction *off = alert.actions.firstObject;
-        // The action's own handler, as its button runs it: UIAlertAction has no public way to run one.
-        if (![off respondsToSelector:NSSelectorFromString(@"handler")]) HARNESS_FAIL(@"no handler on %@", off);
-        void (^handler)(UIAlertAction *) = [off valueForKey:@"handler"];
-        if (!handler) HARNESS_FAIL(@"the alert's %@ has no handler", off.title);
-        handler(off);
-        [alert dismissViewControllerAnimated:NO completion:nil];
-        HARNESS_AWAIT(![SGTopController() isKindOfClass:UIAlertController.class]);
+static void checkPillEnds(SGRSingButton *mic) {
+    UIView *host = mic.superview;
+    pillThen(mic, @"resigning active", YES, ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+    }, ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
     });
-    show(mic, SGSingStateOff, 1);
-    UITouch *hold = SGHarnessTouchDown(mic.window, middleOf(mic));
-    HARNESS_AWAIT(panelShown(mic));
-    SGHarnessTouchUp(hold, middleOf(mic));
-    [NSNotificationCenter.defaultCenter postNotificationName:SGSingChangedNotification object:nil];
-    HARNESS_CHECK(panelShown(mic) && [[mic valueForKey:@"hide"] isValid] && !SGSingOn());
-    hidePanel(mic);
-    puts("PASS off closes the slider");
+    pillThen(mic, @"the scene backgrounded", YES, ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:UISceneDidEnterBackgroundNotification object:mic.window.windowScene];
+    }, ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:UISceneDidActivateNotification object:mic.window.windowScene];
+    });
+    pillThen(mic, @"tucked", NO, ^{ mic.tucked = YES; }, ^{ mic.tucked = NO; });
+    pillThen(mic, @"out of the window", YES, ^{ [mic removeFromSuperview]; }, ^{ [host addSubview:mic]; });
+    HARNESS_CHECK(mic.userInteractionEnabled && glassOf(mic).bounds.size.height == mic.bounds.size.width);
+    puts("PASS pill cut short");
 }
 
-// Under Reduce Motion the start is a quarter ring standing still, and the glyph keeps its place under the finger.
+// Under Reduce Motion the start is a quarter ring standing still, and the mic is the pill and the mic again at once.
 static void checkReduceMotion(SGRSingButton *mic) {
     SGSingHarnessReduceMotion(YES);
     show(mic, SGSingStateOff, 1);
@@ -388,17 +468,15 @@ static void checkReduceMotion(SGRSingButton *mic) {
     HARNESS_CHECK(starting(mic) && ring.opacity == 1 && ring.strokeEnd == 0.25f && ![ring animationForKey:@"turn"]);
     HARNESS_AWAIT(!starting(mic));
     HARNESS_CHECK(ring.opacity == 0);
+    show(mic, SGSingStateBehind, 0.5f);
+    HARNESS_CHECK(ring.opacity == 1 && ring.strokeEnd == 0.25f && ![ring animationForKey:@"turn"]);
+    show(mic, SGSingStateSinging, 0.5f);
     CGPoint from = middleOf(mic);
-    UITouch *touch = SGHarnessTouchDown(mic.window, from);
-    for (CGFloat y = 10; y <= 40; y += 10) {
-        idle(0.05);
-        SGHarnessTouchMove(touch, CGPointMake(from.x, from.y - y));
-    }
-    HARNESS_CHECK(CGAffineTransformIsIdentity(glyphButton(mic).transform));
+    UITouch *touch = pressAndRise(mic, 40);
+    HARNESS_CHECK(expanded(mic) && glassOf(mic).bounds.size.height == kPill && shapeStill(glassOf(mic)) && shapeStill(trackOf(mic)));
     SGHarnessTouchUp(touch, CGPointMake(from.x, from.y - 40));
-    HARNESS_AWAIT(SGSingLevel() == 2);
-    HARNESS_CHECK(CGAffineTransformIsIdentity(glyphButton(mic).transform));
-    hidePanel(mic);
+    HARNESS_CHECK(!expanded(mic) && shapeStill(glassOf(mic)) && shapeStill(trackOf(mic)));
+    HARNESS_CHECK(SGSingLevel() > 0.5f && !near(SGSingLevel(), 1));
     SGSingHarnessReduceMotion(NO);
     puts("PASS reduce motion");
 }
@@ -412,11 +490,11 @@ void SGCheckSingButton(SGRSingButton *mic) {
     checkTapOn(mic);
     checkStartEnds(mic);
     checkTapOff(mic);
-    checkSwipes(mic);
-    checkHold(mic);
-    checkOffClosesPanel(mic);
+    checkPill(mic);
+    checkVoiceOver(mic);
+    checkPillEnds(mic);
     checkReduceMotion(mic);
-    NSLog(@"[harness] PASS sing button: glyphs, tap on and off, start cleanup, swipes, hold, Reduce Motion");
+    NSLog(@"[harness] PASS sing button: glyphs, waits, tap on and off, start cleanup, pill, VoiceOver, pill cleanup, Reduce Motion");
     fflush(stdout);
     exit(0);
 }

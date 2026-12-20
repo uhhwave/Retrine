@@ -20,6 +20,7 @@
 
 extern const CGFloat SGRHeaderInfoBottom;     // 14, under the content
 extern const CGFloat SGRHeaderInfoTitleRise;  // 56, of the content over the picture
+BOOL SGRHeroCoversStatusBar(UIView *hero);
 
 // Independent header layouts; an album's animated cover still fills the hero in Card mode.
 // The legacy setting migrates into both choices before either is read. Unset, an album is Card and a playlist
@@ -118,7 +119,8 @@ typedef struct { CGFloat titleTop, playTop; } SGRHeaderPlacement;
 // fading in over the 14pt under the line. Hand off the title as it approaches the line.
 // nil stops following and takes the clip off. The mask is the info's own; one someone else
 // set is left alone. The scroll view is held weakly.
-- (void)clipUnderTopBarFollowing:(UIScrollView *)scroll onPage:(UIView *)page;
+- (void)clipUnderTopBarFollowing:(UIScrollView *)scroll onPage:(UIView *)page hero:(UIView *)hero;
+- (void)sgr_updateHeroStatus;
 // Part of the scroll inset reserved for controls pulled down from above rest.
 @property (nonatomic) CGFloat reservedTopInset;
 @property (nonatomic, weak) UILabel *compactTitle;

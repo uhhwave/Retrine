@@ -156,6 +156,7 @@ their check executable in the workflow.
 | `library/rows-check.sh` | Simulator executable through Logos: the Library row separator spans from the artwork's text edge, mirrored right to left. |
 | `home-podcasts/check.sh` | Catalyst Home filter menu through Logos: the Podcasts and audiobooks switch shown and hidden, audiobook chips, return to the default chip once, live flip; the pill's Friday ring only on a Friday, its turn's pace, fading and stopping with the pill as the row scrolls, stopping and resuming as Reduce Motion is switched, staying still once hidden. |
 | `home-header/check.sh` | Catalyst Home header through Logos: the filter pill and the avatar 6pt apart, and the page's tint across its whole width, through an iPad's turns, window resizes, a feed that arrives after the page's last pass and a replaced page view. |
+| `home-tiles/check.sh` | Catalyst Home shortcut tiles: the Glass shortcuts preference, tints per strength, reuse as a shelf card, and the tinted surface under the listener's glass with no drawn outline, with the glass off, before iOS 26 and with Legacy glass. |
 | `playlist/creator-check.sh` | Simulator executable through Logos: the playlist header's creator lookup keeps one-character names and skips the facepile's initial. |
 | `playlist/rows-check.sh` | Simulator executable through Logos: the playlist track row separator spans from the artwork's text edge, mirrored right to left. |
 | `playlist/chip-check.sh` | Catalyst: the playlist chip row keeps its touches while moving, fades over 24 pt while pinned, and returns on the reverse scroll; unrelated siblings are untouched. |
@@ -203,7 +204,6 @@ by merely compiling them.
 | `connect/build.sh` | Opens loopback sockets; excluded by the no-network requirement. |
 | `driver/build.sh` | iOS simulator driver app. |
 | `haptics-page/build.sh` | iOS simulator UI. |
-| `home-tiles/build.sh` | iOS simulator UI. |
 | `haptics/build-sim.sh` | iOS simulator audio/haptics hooks. |
 | `head-gestures/sim/build.sh` | iOS simulator hooks and teaching UI with a fake motion manager: both Nothing actions stop the stream; another listener, teaching or paused Play/Pause recognition can still use it. |
 | `launch/build.sh` | Requires an untracked flag table extracted from a Spotify IPA. |

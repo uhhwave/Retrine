@@ -21,6 +21,7 @@ extern SGRThemePalette *(*SGRThemeForView)(UIView *view);
 // Component-owned ink and fill; pass nil for both to release a reused view.
 extern void (*SGRThemeStyle)(UIView *view, UIColor *ink, UIColor *fill);
 extern void (*SGRBindThemeTrackTitle)(UILabel *title);
+extern void (*SGRThemeHeaderCoverageChanged)(UIView *page);
 void SGRSetTokenTheme(NSDictionary<NSString *, SGRThemePalette *> *palettes);
 void SGRSetThemeAccent(NSNumber *rgb);
 NSInteger SGRInheritedAccentRGB(void);

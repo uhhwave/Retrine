@@ -7,6 +7,7 @@ No output artifact is published; every compiler input belongs to a tempdir.
 from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import os
 import struct
 import subprocess
 import sys
@@ -16,10 +17,25 @@ from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-from pixie_target import V9190, V9200, V9202, V9204, V9206
+from pixie_target import V9190, V9200, V9202, V9204, V9206, V9210
+
+# Clean IPAs live outside the worktree; prefer RETRINE_TEST_IPA, then worktree, then the Vitrine path.
+VITRINE_IPA = Path("/Users/oneul/Workspace/vitrine/ipa")
+
+
+def test_ipa(version):
+    name = f"Spotify-{version}.ipa"
+    candidates = []
+    env = os.environ.get("RETRINE_TEST_IPA")
+    if env:
+        candidates += [Path(env) / name, Path(env)]
+    candidates += [ROOT.parent / "ipa" / name, VITRINE_IPA / name]
+    return next((c for c in candidates if c.is_file()), None)
 from generate_target import generate_headers, validate_headers
 from build_retrine_9190 import prepare_foundation, verify_caves, reject_native_overlay, offline_backup
 from patch_native_restrictions import layout
+from patch_offline_access_default import reject_existing as reject_access
+from patch_offline_backup_default import patch as patch_backup
 from patch_lyrics_offline_cache import patch as patch_offline_lyrics
 import patch_export
 import patch_imports
@@ -37,6 +53,9 @@ ENTRIES = {
               0x10643c2c8, 0x105fbd35c, 0x1053ad598, 0x105fbd3ec, 0x1064eca88),
     "9.2.6": (0x10732ab3c, 0x10211fb8c, 0x107fe823c, 0x107601458,
               0x104b38340, 0x1003841c4, 0x109fc2d90, 0x100384254, 0x106053588),
+    # tools/discover_target.py on the clean 9.2.10 IPA (pointer-indirected manager layout).
+    "9.2.10": (0x1099804c0, 0x10a402844, 0x109a18be8, 0x109a18f3c,
+               0x109f44eac, 0x109fadaac, 0x109a0ef24, 0x109fadb3c, 0x109a103fc),
 }
 # Eevee tools/port/caves_9.2.2.json: tail-padding caves, in ENTRIES order.
 # 9.2.4 and 9.2.6 use header padding where a site is within branch range of it, else the text tail.
@@ -47,10 +66,12 @@ CAVES = {
               0x1000207c0, 0x100020960, 0x100020b00, 0x100020ca0, 0x100020e40),
     "9.2.6": (0x1000202b0, 0x100020450, 0x1000205f0, 0x100020790,
               0x100020930, 0x100020ad0, 0x10d5d6ae0, 0x100020c70, 0x100020e10),
+    "9.2.10": (0x10d922e60, 0x10d923000, 0x10d9231a0, 0x10d923340,
+               0x10d9234e0, 0x10d923680, 0x10d923820, 0x10d9239c0, 0x10d923b60),
 }
 DLSYM = {"9.1.90": 0x109b65b68, "9.2.0": 0x10a7bc268, "9.2.2": 0x10a868de0,
-         "9.2.4": 0x10aab7640, "9.2.6": 0x10abe6eb4}
-PROFILES = (V9190, V9200, V9202, V9204, V9206)
+         "9.2.4": 0x10aab7640, "9.2.6": 0x10abe6eb4, "9.2.10": 0x10af51a64}
+PROFILES = (V9190, V9200, V9202, V9204, V9206, V9210)
 
 
 def branch_target(word, pc):
@@ -65,7 +86,12 @@ def branch_target(word, pc):
 class Foundation(unittest.TestCase):
     def test_every_export_image(self):
         for profile in PROFILES:
-            with self.subTest(version=profile.version), ZipFile(ROOT.parent / f"ipa/Spotify-{profile.version}.ipa") as z:
+            path = test_ipa(profile.version)
+            if path is None:
+                with self.subTest(version=profile.version):
+                    self.skipTest(f"Spotify-{profile.version}.ipa not available (set RETRINE_TEST_IPA)")
+                continue
+            with self.subTest(version=profile.version), ZipFile(path) as z:
                 raw = z.read("Payload/Spotify.app/Spotify")
                 imported, imports = patch_imports.patch(raw)
                 patched, report = prepare_foundation(raw, profile)
@@ -147,7 +173,12 @@ class Foundation(unittest.TestCase):
 
     def test_export_rejections_preserve_input(self):
         for profile in PROFILES:
-            with ZipFile(ROOT.parent / f"ipa/Spotify-{profile.version}.ipa") as z:
+            path = test_ipa(profile.version)
+            if path is None:
+                with self.subTest(version=profile.version):
+                    self.skipTest(f"Spotify-{profile.version}.ipa not available (set RETRINE_TEST_IPA)")
+                continue
+            with ZipFile(path) as z:
                 raw = z.read("Payload/Spotify.app/Spotify")
             imported = patch_imports.patch(raw)[0]
             # Last byte, not just the beginning, must be within a zero-filled cave.
@@ -222,7 +253,12 @@ int main(void) {
 
     def test_offline_lyrics_patch(self):
         for profile in PROFILES:
-            with self.subTest(version=profile.version), ZipFile(ROOT.parent / f"ipa/Spotify-{profile.version}.ipa") as z:
+            path = test_ipa(profile.version)
+            if path is None:
+                with self.subTest(version=profile.version):
+                    self.skipTest(f"Spotify-{profile.version}.ipa not available (set RETRINE_TEST_IPA)")
+                continue
+            with self.subTest(version=profile.version), ZipFile(path) as z:
                 raw = z.read("Payload/Spotify.app/Spotify")
                 base, _ = prepare_foundation(raw, profile)
                 patched, report = patch_offline_lyrics(base, profile.version)
@@ -234,29 +270,88 @@ int main(void) {
                 with self.assertRaisesRegex(ValueError, "partial overlay"):
                     reject_native_overlay(patched, layout(patched)[2])
 
+    def assert_access_subsets_rejected(self, base, sites):
+        reject_access(base)
+        for mask in range(1, 1 << len(sites)):
+            chosen = [site for n, site in enumerate(sites) if mask >> n & 1]
+            if len(chosen) == len(sites):
+                continue
+            with self.subTest(access_sites=[site["address"] for site in chosen]):
+                existing = bytearray(base)
+                for site in chosen:
+                    existing[site["file_offset"]:site["file_offset"] + 4] = bytes.fromhex(site["new_bytes"])
+                with self.assertRaisesRegex(ValueError, "Existing Pixie Offline access patch or partial overlay"):
+                    reject_access(bytes(existing))
+                with self.assertRaisesRegex(ValueError, "partial overlay"):
+                    reject_native_overlay(bytes(existing), layout(existing)[2])
+
     def test_offline_backup_defaults(self):
-        # The primary target takes both patches; 9.2.0 has no automatic Offline access default, so neither is applied.
-        expected = {V9200.version: False, V9206.version: True}
-        for profile in (V9200, V9206):
-            with self.subTest(version=profile.version), ZipFile(ROOT.parent / f"ipa/Spotify-{profile.version}.ipa") as z:
+        # 9.2.6 and 9.2.10 take both patches. 9.2.0 has no automatic Offline access default. 9.2.10's access-default
+        # reason store goes through a register, and its Offline Backup default helper is shared with
+        # always_allow_key_cache with no default-true twin, so its fragments go to default-true caves instead.
+        expected = {V9200.version: False, V9206.version: True, V9210.version: True}
+        backup_sites = {V9206.version: 2, V9210.version: 4}
+        for profile in (V9200, V9206, V9210):
+            path = test_ipa(profile.version)
+            if path is None:
+                with self.subTest(version=profile.version):
+                    self.skipTest(f"Spotify-{profile.version}.ipa not available (set RETRINE_TEST_IPA)")
+                continue
+            with self.subTest(version=profile.version), ZipFile(path) as z:
                 base = z.read("Payload/Spotify.app/Spotify")
                 patched, report = offline_backup(base)
                 self.assertEqual(report["applied"], expected[profile.version], report)
                 if not report["applied"]:
                     self.assertIs(patched, base)
+                    self.assertFalse(report["access_default"]["applied"] or report["backup_default"]["applied"], report)
                     continue
-                sites = report["access_default"]["sites"] + report["backup_default"]["sites"]
-                self.assertEqual((len(report["access_default"]["sites"]), len(report["backup_default"]["sites"])), (3, 2))
+                access, backup = report["access_default"]["sites"], report["backup_default"]["sites"]
+                self.assertEqual((len(access), len(backup)), (3, backup_sites[profile.version]))
+                if profile is V9210:
+                    self.assertEqual([s["address"] for s in access], ["0x109f6bee0", "0x109f6beec", "0x109f6bef0"])
+                    self.assertEqual([(s.get("cave"), s.get("address"), s["to"]) for s in backup],
+                                     [("0x10d923ff0", None, "0x109a61488"), ("0x10d923fe0", None, "0x109a61398"),
+                                      (None, "0x109f3193c", "0x10d923ff0"), (None, "0x109f319a4", "0x10d923fe0")])
+                    self.assertTrue(all(int(s["cave"], 16) >= 0x10d923d00 for s in backup if "cave" in s))
+                    # A default that matched while the other cannot apply ships nothing and is not reported applied.
+                    occupied = bytearray(base)
+                    occupied[backup[0]["file_offset"]] = 1
+                    unchanged, withheld = offline_backup(bytes(occupied))
+                    self.assertFalse(withheld["applied"] or withheld["access_default"]["applied"]
+                                     or withheld["backup_default"]["applied"], withheld)
+                    self.assertEqual(unchanged, bytes(occupied))
+                    # Registration and read fragments go together; a malformed helper withholds the patch too.
+                    preferred = V9210.preferred
+                    for label, address, word, reason in (
+                            ("read fragment", 0x109f319a0, "1f2003d5", "registration and read"),
+                            ("registration fragment", 0x109f31938, "1f2003d5", "registration and read"),
+                            ("read helper", 0x10adefb90, "45008052", "another shape"),
+                            ("helper branch", 0x10adefba4, "1f2003d5", "another shape")):
+                        with self.subTest(broken=label):
+                            broken = bytearray(base)
+                            broken[address - preferred:address - preferred + 4] = bytes.fromhex(word)
+                            broken = bytes(broken)
+                            same, alone = patch_backup(broken)
+                            self.assertIs(same, broken)
+                            self.assertFalse(alone["applied"], alone)
+                            self.assertIn(reason, alone["reason"])
+                            same, combined = offline_backup(broken)
+                            self.assertIs(same, broken)
+                            self.assertFalse(combined["applied"] or combined["access_default"]["applied"]
+                                             or combined["backup_default"]["applied"], combined)
+                self.assert_access_subsets_rejected(base, access)
+                sites = access + backup
                 for site in sites:
-                    at = site["file_offset"]
-                    self.assertEqual(base[at:at + 4].hex(), site["old_bytes"])
-                    self.assertEqual(patched[at:at + 4].hex(), site["new_bytes"])
-                for kind in ("access_default", "backup_default", "both"):
-                    with self.subTest(existing=kind):
+                    at, size = site["file_offset"], len(site["new_bytes"]) // 2
+                    self.assertEqual(base[at:at + size].hex(), site["old_bytes"])
+                    self.assertEqual(patched[at:at + size].hex(), site["new_bytes"])
+                kinds = [[site] for site in backup] + [access, backup, sites]
+                for chosen in kinds:
+                    with self.subTest(existing=[site.get("address") or site.get("cave") for site in chosen]):
                         existing = bytearray(base)
-                        for site in sites if kind == "both" else report[kind]["sites"]:
-                            at = site["file_offset"]
-                            existing[at:at + 4] = patched[at:at + 4]
+                        for site in chosen:
+                            at, size = site["file_offset"], len(site["new_bytes"]) // 2
+                            existing[at:at + size] = patched[at:at + size]
                         with self.assertRaisesRegex(ValueError, "partial overlay"):
                             reject_native_overlay(existing, layout(existing)[2])
                 with self.assertRaisesRegex(ValueError, "partial overlay"):

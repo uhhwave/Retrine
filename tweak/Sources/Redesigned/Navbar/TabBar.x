@@ -351,11 +351,10 @@ static NSString *const kFindURI = @"spotify:find", *const kSearchURI = @"spotify
 static NSString *const kPremiumSymbol = @"crown";
 static NSString *const kOtherTabSymbol = @"square.grid.2x2";
 
-// Apple symbols' SF Symbol for the tab of Spotify's named `title`; nil with the switch off, and for a tab whose page
-// Spotify's list has not named, which keeps Spotify's own glyph.
+// Keep Spotify's glyph with the switch off or when the tab's page is unknown.
 static NSString *stockSymbol(NSString *title) {
-    if (!SGEnabled(SGRKeyNavbarSymbols) || !title) return nil;
-    NSString *uri = SGRNavbarStockURIs()[title];
+    if (!SGEnabled(SGRKeyNavbarSymbols)) return nil;
+    NSString *uri = SGRNavbarStockPage(title);
     if (!uri) return nil;
     if (SGRNavbarPageSymbols()[uri]) return SGRNavbarPageSymbols()[uri];
     if ([uri hasPrefix:@"spotify:upsell:"] || [uri hasPrefix:@"spotify:premium"]) return kPremiumSymbol;
@@ -379,7 +378,7 @@ static BOOL isSearch(UIView *item, SGRTabItemPass *pass) {
     NSString *uri = SGRTabPresentation(item)[SGRNavbarURI];
     if (!isOwnTab(item)) {
         NSString *title = sourceStockID(item, SGRTabViewsFor(item, pass).label);
-        uri = title ? SGRNavbarStockURIs()[title] : nil;
+        uri = SGRNavbarStockPage(title);
     }
     return [uri isEqualToString:kSearchURI] || [uri isEqualToString:kFindURI];
 }
@@ -1053,12 +1052,16 @@ static UIView *selectedSource(SGRSystemTabBar *bar) {
     return index < bar.sources.count ? bar.sources[index] : nil;
 }
 
-// The tab the minimized bar keeps on a circle at its trailing end: the last split tab, or with none Spotify's Search
-// wherever the row holds it, as the Music app keeps Search there. Nil for neither.
+// Keep Spotify's Search ahead of a custom shortcut to the same destination when both are visible.
 static UIView *trailingTab(NSArray<UIView *> *sources, NSArray<UIView *> *apart, SGRTabItemPass *pass) {
     if (apart.count) return apart.lastObject;
-    for (UIView *source in sources) if (!isOwnTab(source) && isSearch(source, pass)) return source;
-    return nil;
+    UIView *customSearch = nil;
+    for (UIView *source in sources) {
+        if (!isSearch(source, pass)) continue;
+        if (!isOwnTab(source)) return source;
+        if (!customSearch) customSearch = source;
+    }
+    return customSearch;
 }
 
 // Split tabs stand on a glass bar of their own at the trailing end, the way the Music app sets Search

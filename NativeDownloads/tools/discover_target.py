@@ -21,14 +21,12 @@ import target_patterns as patterns
 
 CATALOG = json.loads((ROOT / "targets/discovery-patterns.json").read_text())
 RUNTIME = "runtime-1.2.json"
-QUOTA_BLOCK_BASE = json.loads((ROOT / "targets" / RUNTIME).read_text())["quota_block_base"]
 # The primary target's replayed instructions and guarded request window.
 REFERENCE, = (profile for profile in PROFILES if profile.primary)
 # Header caves start past the load commands the IPA build inserts.
 HEADER_CAVES = 0x20000
 REACH = 0x8000000 - 0x1000
 SLOTS = {"setter": 0x30, "selector": 0xc0, "trace": (0xf0, 0x100, 0x100), "export": 0x1a0}
-PROVIDER_CONTEXT = (28, 0x28, bytes.fromhex("fc0308aa"))
 # Spotify 9.2.2's render callback; the diagnostic source graph treats 0 as unknown.
 RENDER_CALLBACK = bytes.fromhex(
     "a3050035f85fbca9f65701a9f44f02a9fd7b03a9fdc30091f30305aa16700291c8fe5f88"
@@ -104,6 +102,30 @@ class Caves:
         raise ValueError(f"No branch-reachable cave for {site:#x} ({size:#x} bytes)")
 
 
+def provider_context_register(text, provider):
+    """The register the key provider keeps its x8 context in: `mov xN, x8` at +0x28 (9.1.90 to 9.2.6), or in 9.2.10
+    inside the outlined prologue helper its first call reaches, before that helper returns."""
+    def saved(word):
+        return word & 0x1f if word & 0xffffffe0 == 0xaa0803e0 else None
+    def keeps_x8(word):  # mov xD, xM with D != x8
+        return word & 0xffe0ffe0 == 0xaa0003e0 and word & 0x1f != 8
+    register = saved(text.word(provider + 0x28))
+    if register is not None:
+        return register
+    cursor = provider + 0x28
+    while cursor < provider + 0x40 and keeps_x8(text.word(cursor)):
+        cursor += 4
+    if text.word(cursor) & 0xfc000000 == BL:
+        helper = branch_target(cursor, text.word(cursor))
+        for offset in range(0, 0x20, 4):
+            word = text.word(helper + offset)
+            if (register := saved(word)) is not None:
+                return register
+            if not keeps_x8(word):
+                break
+    raise ValueError("Key provider context register changed")
+
+
 def share_guards(text):
     """mov x0,x20; bl; mov x1,#0; mov x20,x24; bl, and the constructor call 0x60 into its second callee."""
     wrappers = [address - 8 for address in text.find(bytes.fromhex("010080d2f40318aa"))
@@ -123,19 +145,25 @@ def discover(native, info, shared_uuid):
     context = patterns.scan_context(native, CATALOG)
     setter = one("restriction setter", patterns.setter_candidates(native))[0]
     limits = patterns.setter_limit_fields(native, setter)
-    reservation = one("reservation check", context["reservation_check"])
+    # 9.2.10 stores the manager's limit/counter fields behind pointers; the quota
+    # block becomes the pointer-array base and its runtime profile marks it indirect.
+    indirect = patterns.setter_is_indirect(native, setter)
+    runtime_name = "runtime-1.3.json" if indirect else RUNTIME
+    quota_block_base = json.loads((ROOT / "targets" / runtime_name).read_text())["quota_block_base"]
+    reservation = one("reservation check",
+                      context["reservation_check_indirect"] if indirect else context["reservation_check"])
     counters = patterns.reservation_fields(native, reservation, limits)
-    patterns.reservation_flag_offsets(native, reservation)
-    if counters["tracks"] + 8 != limits["music_tracks"]:
+    if not indirect:
+        patterns.reservation_flag_offsets(native, reservation)
+    if counters["tracks"] + (0x10 if indirect else 8) != limits["music_tracks"]:
         raise ValueError("Reservation and limit fields are not contiguous")
-    shift = counters["tracks"] - QUOTA_BLOCK_BASE
+    shift = counters["tracks"] - quota_block_base
     if shift < 0:
         raise ValueError("Reservation counters precede the runtime quota block")
-    table = one("manager vtable", patterns.manager_vtable_candidates(native, setter, reservation - 0x7c))
+    reservation_entry = reservation - (0x90 if indirect else 0x7c)
+    table = one("manager vtable", patterns.manager_vtable_candidates(native, setter, reservation_entry))
     provider = one("key provider", patterns.provider_candidates(native))
-    register, offset, instruction = PROVIDER_CONTEXT
-    if code(provider["provider"] + offset, 4) != instruction:
-        raise ValueError("Key provider context register changed")
+    register = provider_context_register(text, provider["provider"])
     window = one("key request window", text.find(REFERENCE.request_bytes))
     request = one("key request function", patterns.request_function_candidates(native, window))
     success = one("success callback", context["trace_success_body"])
@@ -224,7 +252,7 @@ def discover(native, info, shared_uuid):
         "uuid": text.uuid.hex(), "shared_uuid": shared_uuid.hex(), "pixie_version": "1.4",
         "primary": False, "minimum_ios": "15.0", "preferred_address": hex(vm),
         "provenance": {"discovery": "tools/discover_target.py on the clean IPA"},
-        "runtime": RUNTIME,
+        "runtime": runtime_name,
         "admission": {"enabled": True, "reservation_counters_verified": True,
                       "runtime_layout_verified": True, "jailbreak": False},
         "native": native_fields, "trace_points": traces,

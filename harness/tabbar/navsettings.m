@@ -438,7 +438,7 @@ void SGHarnessRunSymbols(SGHarnessChrome *chrome) {
     SGRSetNavbarStock(spotifyTabs());
     NSDictionary<NSString *, NSString *> *stockURIs = @{@"Home": @"spotify:home", @"Search": @"spotify:find", @"Your Library": @"spotify:collection",
                                                         @"Create": @"spotify:internal:playlist-creation-container", SGHarnessOwnTabTitle: @"spotify:collection:tracks"};
-    SGRSetNavbarStockURIs(stockURIs);
+    SGRSetNavbarStockURIs(@{});
     NSMutableArray<NSDictionary *> *layout = [NSMutableArray array];
     for (NSString *title in spotifyTabs()) [layout addObject:@{SGRNavbarID: title, SGRNavbarTitle: title}];
     [layout addObject:@{SGRNavbarID: @"own", SGRNavbarTitle: SGHarnessOwnTabTitle, SGRNavbarURI: @"spotify:collection:tracks",

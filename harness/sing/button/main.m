@@ -1,10 +1,9 @@
 // Sing's mic button (Redesigned/Lyrics/SGRSingButton.m) on a field like the player's lyrics, in the state the
-// launch line asks for (sing-stubs.m), its slider opened with -panel 1, -side across (44 by default), for
+// launch line asks for (sing-stubs.m), grown into its pill with -expand 1, -side across (44 by default), for
 // screenshots in the simulator. -buttonCheck 1 runs button-check.m and -cardCheck 1 card-check.m instead.
 //
 //     ./build.sh && xcrun simctl install <udid> build/SingButtonHarness.app
-//     xcrun simctl launch <udid> com.vojta.singbuttonharness -state 7 -panel 1 -level 0.4
-//     xcrun simctl launch <udid> com.vojta.singbuttonharness -state 2 -progress 0.4 -waiting 1
+//     xcrun simctl launch <udid> com.vojta.singbuttonharness -state 7 -expand 1 -level 0.4
 //     xcrun simctl io <udid> screenshot shot.png
 #import <UIKit/UIKit.h>
 #import "Redesigned/Lyrics/SGRSingButton.h"
@@ -61,9 +60,9 @@ UIViewController *SGTopController(void) {
             return button.window.windowScene != nil && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
         }, ^{ SGCheckSingButton(button); });
     }
-    if ([NSUserDefaults.standardUserDefaults boolForKey:@"panel"]) {
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"expand"]) {
         HarnessWhen(@"attached Sing button", ^BOOL { return button.window.windowScene != nil; }, ^{
-            [button performSelector:@selector(showPanel)];
+            [button performSelector:@selector(expand)];
         });
     }
     return YES;

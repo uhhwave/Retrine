@@ -113,6 +113,31 @@ static LogoLayout logoLayout(CGSize master, CGRect ink, SGArtistLogoAdjustments 
     return (LogoLayout){slot, pixels, CGRectIntersection((CGRect){CGPointZero,slot}, marked)};
 }
 
+// Normalization gives even an opaque JPEG an alpha channel. Compare premultiplied ink with its own alpha.
+static BOOL whiteCutout(UIImage *image) {
+    if (!image.CGImage) return NO;
+    enum { side = 64, fringeAlpha = 32 };
+    const CGFloat whiteFloor = 0.90, neutralSpread = 0.05;
+    uint8_t pixels[side * side][4] = {};
+    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(pixels, side, side, 8, side * 4, rgb,
+        kCGBitmapByteOrder32Big | (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(rgb);
+    if (!ctx) return NO;
+    CGContextDrawImage(ctx, CGRectMake(0, 0, side, side), image.CGImage);
+    CGContextRelease(ctx);
+    BOOL clear = NO, ink = NO;
+    for (NSUInteger i = 0; i < side * side; i++) {
+        const uint8_t *p = pixels[i];
+        if (!p[3]) clear = YES;
+        if (p[3] < fringeAlpha) continue;
+        int low = MIN(p[0], MIN(p[1], p[2])), high = MAX(p[0], MAX(p[1], p[2]));
+        if (low < p[3] * whiteFloor || high - low > p[3] * neutralSpread) return NO;
+        ink = YES;
+    }
+    return clear && ink;
+}
+
 static BOOL visibleInk(UIImage *image, LogoLayout layout, CGFloat scale) {
     if (CGRectIsEmpty(layout.visible)) return NO;
     size_t w = ceil(layout.slot.width * scale), h = ceil(layout.slot.height * scale);
@@ -232,22 +257,32 @@ NSArray<UIImageView *> *SGRCreatorFaces(UIView *root) {
 
 @interface SGRPlaylistHero : UIView
 @property (nonatomic, readonly) BOOL squareOnly;
+@property (nonatomic, readonly) CGFloat dissolveHeight;
 @end
 
+static BOOL fullBleed(UIView *hero) {
+    if ([hero isKindOfClass:objc_lookUpClass("SGRPlaylistHero")]) return !((SGRPlaylistHero *)hero).squareOnly;
+    return [hero isKindOfClass:objc_lookUpClass("SGRStretchHero")] && ((SGRStretchHero *)hero).dissolves;
+}
+
+BOOL SGRHeroCoversStatusBar(UIView *hero) {
+    UIWindow *window = hero.window;
+    if (!window || hero.hidden || hero.alpha <= 0 || !fullBleed(hero)) return NO;
+    CGRect frame = [hero convertRect:hero.bounds toView:window];
+    // Converting through the playlist's fractional header offsets can leave a positive residue at y=0.
+    CGFloat scale = hero.traitCollection.displayScale;
+    return !CGRectIsEmpty(frame) && round(CGRectGetMinY(frame) * scale) <= 0 &&
+        CGRectGetMaxY(frame) >= window.safeAreaInsets.top;
+}
+
 static UIView *fullBleedBehind(UIView *info) {
-    Class stretch = objc_lookUpClass("SGRStretchHero");
     for (UIView *host = info.superview; host && host != info.window; host = host.superview) {
         if ([host isKindOfClass:UIImageView.class] && ((UIImageView *)host).image) return host;
         for (UIView *child in host.subviews) {
             UIView *hero = child;
-            if ([child.accessibilityIdentifier isEqual:@"_backgroundViewContainer"]) {
+            if ([child.accessibilityIdentifier isEqual:@"_backgroundViewContainer"])
                 hero = child.subviews.firstObject.subviews.firstObject;
-                if ([hero isKindOfClass:objc_lookUpClass("SGRPlaylistHero")])
-                    return ((SGRPlaylistHero *)hero).squareOnly ? nil : hero;
-            }
-            if ([child.subviews.firstObject isKindOfClass:objc_lookUpClass("SGRArtistHero")])
-                hero = child.subviews.firstObject;
-            if ([hero isKindOfClass:stretch]) return ((SGRStretchHero *)hero).dissolves ? hero : nil;
+            if (fullBleed(hero)) return hero;
         }
     }
     return nil;
@@ -280,6 +315,7 @@ static UIView *fullBleedBehind(UIView *info) {
     BOOL _placedRTL;
     NSUInteger _placedCount;
     UIImage *_titleImage;   // what the title's place is laid out for; the logo keeps its picture while it fades out
+    NSNumber *_whiteCutout;
     SGRMirrorButton *_shuffle, *_trailing;
     // Shuffle's place holds the page's own button (-showLeadingSymbol:label:action:).
     BOOL _leadingOwn;
@@ -294,6 +330,8 @@ static UIView *fullBleedBehind(UIView *info) {
     BOOL _clipsUnderBar;
     __weak UIScrollView *_clipScroll;
     __weak UIView *_clipPage;
+    __weak UIView *_clipHero;
+    BOOL _coversStatusBar;
     CGFloat _collapsed;
     BOOL _beside, _besideFonts;
     BOOL _themed;
@@ -344,12 +382,34 @@ static UIView *fullBleedBehind(UIView *info) {
     [_trailing setFlat:flat];
 }
 
+- (void)sgr_styleLogo:(SGRThemePalette *)palette {
+    if (!_titleImage) return;
+    BOOL original = _adjustments.tint == SGArtistLogoTintOriginal;
+    BOOL adapt = original && palette.style == UIUserInterfaceStyleLight;
+    if (adapt && !_whiteCutout) _whiteCutout = @(whiteCutout(_titleImage));
+    BOOL darkInk = adapt && _whiteCutout.boolValue;
+    UIImageRenderingMode mode = original && !darkInk
+        ? UIImageRenderingModeAlwaysOriginal : UIImageRenderingModeAlwaysTemplate;
+    UIColor *ink = _adjustments.tint == SGArtistLogoTintAccent ? (palette.accent ?: SGRAccent())
+                                                             : (darkInk ? palette.primary : UIColor.whiteColor);
+    if (SGRThemeStyle && self.window) SGRThemeStyle(_logoPixels, mode == UIImageRenderingModeAlwaysTemplate ? ink : nil, nil);
+    if (![_logoPixels.tintColor isEqual:ink]) _logoPixels.tintColor = ink;
+    if (_logoPixels.image.renderingMode != mode || _logoPixels.image.CGImage != _titleImage.CGImage)
+        _logoPixels.image = [_titleImage imageWithRenderingMode:mode];
+}
+
 - (void)sgr_refreshTheme {
     if (!self.window) return;
     SGRThemePalette *palette = SGRThemeForPage(@"detail");
     if (palette) {
-        UIView *hero = _beside ? nil : fullBleedBehind(self);
+        UIView *hero = _beside || self.artistControls ? nil : fullBleedBehind(self);
         CGRect cover = hero && !hero.hidden && hero.alpha > 0 ? [hero convertRect:hero.bounds toView:self] : CGRectNull;
+        if (palette.style == UIUserInterfaceStyleLight && !CGRectIsNull(cover) && fullBleed(hero)) {
+            // The page field dominates below the midpoint of the playlist's symmetric dissolve.
+            CGFloat fade = [hero isKindOfClass:objc_lookUpClass("SGRPlaylistHero")]
+                ? MIN(cover.size.height, ((SGRPlaylistHero *)hero).dissolveHeight) / 2 : SGRHeaderInfoTitleRise;
+            cover.size.height = MAX(0, cover.size.height - fade);
+        }
         for (UILabel *line in @[_title, _creator, _length, _about]) {
             BOOL overArt = CGRectContainsPoint(cover, line.center);
             UIColor *ink = line == _title ? (overArt ? UIColor.whiteColor : palette.primary)
@@ -360,7 +420,9 @@ static UIView *fullBleedBehind(UIView *info) {
         _title.textColor = UIColor.whiteColor;
         _creator.textColor = _length.textColor = _about.textColor = SGRStockSecondary();
     }
+    if (!_themed && palette) [self sgr_updateHeroStatus];
     _themed = palette != nil;
+    [self sgr_styleLogo:palette];
     if (self.artistControls) {
         _trailing.onGlyphColor = palette.accent;
         [_trailing refreshSymbolTint];
@@ -610,6 +672,7 @@ static UIView *fullBleedBehind(UIView *info) {
         _inkAtWidth = [NSMutableDictionary dictionary];
         [self addSubview:_logo];
     }
+    if (_titleImage != image) _whiteCutout = nil;
     _titleImage = image;
     _ink = rect;
     _adjustments = a;
@@ -617,8 +680,7 @@ static UIView *fullBleedBehind(UIView *info) {
     [_inkAtWidth removeAllObjects];
     if (image) {
         if (!_logoPixels.image) [UIView performWithoutAnimation:^{ self->_logo.frame = self->_title.frame; }];
-        _logoPixels.tintColor = a.tint == SGArtistLogoTintWhite ? UIColor.whiteColor : SGRAccent();
-        _logoPixels.image = [image imageWithRenderingMode:a.tint == SGArtistLogoTintOriginal ? UIImageRenderingModeAlwaysOriginal : UIImageRenderingModeAlwaysTemplate];
+        [self sgr_styleLogo:SGRThemeForPage(@"detail")];
     } else if (!_showingLogo) _logoPixels.image = nil;
     [self setNeedsLayout];
     if (_titleGeometryChanged) _titleGeometryChanged();
@@ -987,7 +1049,23 @@ static UIView *fullBleedBehind(UIView *info) {
     return _roundPlay ? kRoundRow : SGRActionHeight;
 }
 
-- (void)clipUnderTopBarFollowing:(UIScrollView *)scroll onPage:(UIView *)page {
+- (void)sgr_updateHeroStatus {
+    if (!SGRThemeHeaderCoverageChanged || !self.window) return;
+    BOOL covered = SGRHeroCoversStatusBar(_clipHero);
+    if (_coversStatusBar == covered) return;
+    _coversStatusBar = covered;
+    SGRThemeHeaderCoverageChanged(_clipPage);
+}
+
+- (void)clipUnderTopBarFollowing:(UIScrollView *)scroll onPage:(UIView *)page hero:(UIView *)hero {
+    if (_clipHero != hero) {
+        Class stretch = objc_lookUpClass("SGRStretchHero");
+        SGRStretchHero *old = [_clipHero isKindOfClass:stretch] ? (id)_clipHero : nil;
+        if (old.statusInfo == self) old.statusInfo = nil;
+        _clipHero = hero;
+        if ([hero isKindOfClass:stretch]) ((SGRStretchHero *)hero).statusInfo = self;
+    }
+    if (_clipPage != page) _coversStatusBar = NO;
     _clipPage = page;
     if (scroll != _clipScroll) {
         [_clipScroll removeObserver:self forKeyPath:@"contentOffset" context:kClipScrollContext];
@@ -1007,6 +1085,7 @@ static UIView *fullBleedBehind(UIView *info) {
 }
 
 - (void)clipUnderTopBar {
+    [self sgr_updateHeroStatus];
     CALayer *mask = self.layer.mask;
     if (mask && mask != _barClip) return;
     UIWindow *window = self.window;
@@ -1116,6 +1195,8 @@ static CGFloat stackedTextWidth(CGFloat width) { return MAX(0, width - 2 * kSide
 
 - (void)didMoveToWindow {
     [super didMoveToWindow];
+    if (self.window) [self sgr_updateHeroStatus];
+    else _coversStatusBar = NO;
     if (SGRThemeEnabled() || _themed) [self sgr_refreshTheme];
     UIView *page = _compactTitle.superview;
     if (page && ![self isDescendantOfView:page]) SGRDetachCompactTitle(page, self);

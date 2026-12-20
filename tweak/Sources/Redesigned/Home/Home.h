@@ -35,7 +35,7 @@ void SGRInstallHomeThemeAppearance(void);
 #define SGRHomeFollowingListKey @"followingList"
 #define SGRHomeShelvesChanged @"SGRHomeShelvesChanged"
 #define SGRHomeHeadingVisibilityChanged @"SGRHomeHeadingVisibilityChanged"
-// The shortcut tiles as tinted glass pills (HomeTiles.m): the rim, the stronger tint, the rounder pill and cover and the
+// The shortcut tiles as tinted glass pills (HomeTiles.m): the listener's glass, the stronger tint, the rounder pill and cover and the
 // bold names; off, Spotify's tiles. Its own switch, apart from the Home look; unset, it is what the Home look is, so
 // whoever had the look off keeps the plain shortcuts. SGRHomeShortcutGlass is read at launch; ...Stored as it is now,
 // for the settings page.
@@ -83,6 +83,7 @@ extern char SGRHomeHeadingAsideKey;                // transparent by Top picks, 
 NSString *SGRHomeShelfIdentityFrom(NSString *small, NSString *title);
 NSString *SGRHomeShelfTitle(UIView *shelf);        // the heading's title alone ("Chief Keef" under "More like")
 void SGRHomeNoteShelf(NSString *identity);         // seen on Home now
+void SGRHomeNoteShelves(NSArray<NSString *> *identities);
 NSArray<NSString *> *SGRHomeShelvesSeen(void);     // recent shelves plus hidden and selected ones
 NSArray<NSString *> *SGRHomeHiddenShelves(void);
 void SGRHomeSelectShelf(NSString *identity);
@@ -106,7 +107,7 @@ void SGRHomeMeasureAgain(UIView *view);
 // Styles a shortcut tile (id=Shortcut.Card.Home) and keeps its picture in step with its cover (HomeTiles.m).
 void SGRHomeStyleTile(UIView *tile);
 // Takes a tile's styling off a button Spotify has reused for something else (a shelf card), which would wear the
-// tile's surface and rim otherwise.
+// tile's surface and glass otherwise.
 void SGRHomeUnstyleTile(UIView *button);
 // A tile's corner radius: 14, measured off the reference's 48pt pills (41px at 3px/pt), continuous.
 extern const CGFloat SGRHomeTileRadius;

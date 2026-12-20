@@ -482,13 +482,14 @@ static void checkForegroundText(void) {
         [page.layer renderInContext:context];
         CGContextRelease(context);
         CGColorSpaceRelease(space);
-        BOOL ink = NO;
+        BOOL upper = NO, lower = NO;
         for (int y = 0; y < 40; y++) for (int x = 0; x < 200; x++) {
             BarPixel p = pixels[y][x];
             if (p.r == 255 && p.g == 0) HARNESS_FAIL(@"Native bar visible at %d,%d", x, y);
-            if (p.a) ink = YES;
+            if (p.a && y < 20) upper = YES;
+            if (p.a && y >= 20) lower = YES;
         }
-        HARNESS_CHECK(ink == expectInk);
+        HARNESS_CHECK(upper == expectInk && lower == expectInk);
     };
     void (^onlyOverlay)(void) = ^{
         checkPixels(YES);
@@ -510,7 +511,15 @@ static void checkForegroundText(void) {
     };
     resetNativeMasks();
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+    // Spotify repositions the same stack by one line before the switcher captures the page.
+    unit.frame = CGRectOffset(unit.frame, 0, 18);
+    placeText(page);
+    onlyOverlay();
     [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+    unit.frame = CGRectOffset(unit.frame, 0, -18);
+    placeText(page);
+    onlyOverlay();
     title.alpha = artist.alpha = device.alpha = 0;
     [UIView animateWithDuration:0.25 animations:^{
         title.alpha = artist.alpha = device.alpha = 1;
@@ -847,6 +856,97 @@ static void checkConnectButton(void) {
     shoot(sheet, sheet.bounds, @"connect-dj-sheet");
     if (sheetItem.hidden) HARNESS_FAIL(@"device button: hidden on the bar at the top of the DJ request sheet");
     sg_checks++;
+}
+
+@interface SGHarnessBannerPassthrough : UIView
+@end
+@implementation SGHarnessBannerPassthrough
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *hit = [super hitTest:point withEvent:event];
+    return hit == self ? nil : hit;
+}
+@end
+
+static void checkListeningBanner(BOOL nested) {
+    UIWindow *window = [(id)UIApplication.sharedApplication.delegate window];
+    UIView *root = [[UIView alloc] initWithFrame:window.bounds];
+    root.traitOverrides.displayScale = 1;
+    [window addSubview:root];
+    UIView *glass = [[UIView alloc] initWithFrame:CGRectMake(16, 300, 320, 56)];
+    UIView *anchor = [[SGHarnessConnectButtonView alloc] initWithFrame:CGRectMake(220, 6, 44, 44)];
+    [root addSubview:glass];
+    [glass addSubview:anchor];
+    UIView *presenter = root;
+    if (nested) {
+        presenter = [[SGHarnessBannerPassthrough alloc] initWithFrame:CGRectMake(0, 32, 352, 400)];
+        [root addSubview:presenter];
+    }
+    UIView *host = [SGHarnessBannerPassthrough new];
+    host.translatesAutoresizingMaskIntoConstraints = NO;
+    [presenter addSubview:host];
+    UIView *tooltip = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 352, 48)];
+    [host addSubview:tooltip];
+    UILabel *label = [UILabel new];
+    label.text = @"Listening on iPhone";
+    [tooltip addSubview:label];
+    UIButton *change = [[UIButton alloc] initWithFrame:CGRectMake(260, 0, 80, 40)];
+    [change setTitle:@"Change" forState:UIControlStateNormal];
+    [tooltip addSubview:change];
+    UIView *arrow = [UIView new];
+    arrow.translatesAutoresizingMaskIntoConstraints = NO;
+    [tooltip addSubview:arrow];
+    [NSLayoutConstraint activateConstraints:@[
+        [host.bottomAnchor constraintEqualToAnchor:anchor.topAnchor],
+        [host.leadingAnchor constraintEqualToAnchor:root.leadingAnchor],
+        [host.widthAnchor constraintEqualToConstant:352],
+        [host.heightAnchor constraintEqualToConstant:48],
+        [arrow.centerXAnchor constraintEqualToAnchor:anchor.centerXAnchor],
+        [arrow.bottomAnchor constraintEqualToAnchor:tooltip.bottomAnchor],
+        [arrow.widthAnchor constraintEqualToConstant:12],
+        [arrow.heightAnchor constraintEqualToConstant:6],
+    ]];
+    glass.transform = CGAffineTransformMakeTranslation(0, 64);
+    host.transform = CGAffineTransformMakeTranslation(0, 56);
+    [root layoutIfNeeded];
+    UIView *savedGlass = sg_cardGlass, *savedRoot = sgr_nowPlayingRoot;
+    sg_cardGlass = glass;
+    sgr_nowPlayingRoot = glass;
+    NSArray *formats = @[@[@"Listening on ", @""]];
+    unset(SGHideListeningBanner);
+    SGRBarTrackListeningBanner(tooltip, SGApplyListeningBanner(tooltip, formats));
+    HARNESS_CHECK(!tooltip.hidden && CGRectGetMaxY([arrow convertRect:arrow.bounds toView:root]) == 364);
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+    glass.transform = CGAffineTransformIdentity;
+    [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    CGRect tip = [arrow convertRect:arrow.bounds toView:root];
+    HARNESS_CHECK(CGRectGetMaxY(tip) == 300 && CGRectGetMidX(tip) == 258);
+    CGPoint visibleChange = CGPointMake(300, 272), player = CGPointMake(300, 334);
+    HARNESS_CHECK([root hitTest:visibleChange withEvent:nil] == change);
+    HARNESS_CHECK([root hitTest:player withEvent:nil] == glass);
+    anchor.hidden = YES;
+    SGRBarTrackListeningBanner(tooltip, SGApplyListeningBanner(tooltip, formats));
+    [root layoutIfNeeded];
+    HARNESS_CHECK(CGRectGetMidX([arrow convertRect:arrow.bounds toView:root]) == 176 && !tooltip.hidden);
+    SGSetEnabled(SGHideListeningBanner, YES);
+    SGApplyListeningBanner(tooltip, formats);
+    HARNESS_CHECK(tooltip.hidden);
+    HARNESS_CHECK([root hitTest:player withEvent:nil] == glass);
+    HARNESS_CHECK([root hitTest:visibleChange withEvent:nil] == root);
+    SGSetEnabled(SGHideListeningBanner, NO);
+    SGApplyListeningBanner(tooltip, formats);
+    HARNESS_CHECK(!tooltip.hidden);
+    SGSetEnabled(SGHideListeningBanner, YES);
+    label.text = @"Watch on TV?";
+    SGRBarTrackListeningBanner(tooltip, SGApplyListeningBanner(tooltip, formats));
+    [root layoutIfNeeded];
+    tip = [arrow convertRect:arrow.bounds toView:root];
+    HARNESS_CHECK(!tooltip.hidden && CGRectGetMaxY(tip) == 362 && CGRectGetMidX(tip) == 258);
+    unset(SGHideListeningBanner);
+    sg_cardGlass = savedGlass;
+    sgr_nowPlayingRoot = savedRoot;
+    [root removeFromSuperview];
+    sg_checks += 10;
 }
 
 static void checkDurationTracking(UIWindow *window) {
@@ -1350,6 +1450,8 @@ static void runDisabled(void) {
     checkSwipes();
     checkNextButton();
     checkConnectButton();
+    checkListeningBanner(NO);
+    checkListeningBanner(YES);
     checkArtworkShape();
     checkDurationTracking(UIApplication.sharedApplication.delegate.window);
     checkVideoCover(UIApplication.sharedApplication.delegate.window);

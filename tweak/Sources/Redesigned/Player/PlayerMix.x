@@ -1,16 +1,7 @@
-#import <TargetConditionals.h>
-#if defined(SG_MEDIA_CLOCK) && TARGET_OS_SIMULATOR && !defined(SG_WALL_CLOCK)
-#define SG_WALL_CLOCK SGHarnessWallTime
-#endif
+#import "Shared/AutoMix/SGTransitionCommands.h"
 #import "Shared/SGMediaClock.h"
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
-#import <os/lock.h>
 #import <stdatomic.h>
-#ifdef SG_WALL_CLOCK
-extern CFAbsoluteTime SG_WALL_CLOCK(void);
-#else
-#define SG_WALL_CLOCK CFAbsoluteTimeGetCurrent
-#endif
 // PlayerMix.h says what this is for.
 //
 // The facts are read again on their notification and on every player report (reconcile). The last facts with known
@@ -42,12 +33,14 @@ extern CFAbsoluteTime SG_WALL_CLOCK(void);
 
 static BOOL sg_progressOn, sg_queueOn, sg_artworkOn;
 static atomic_bool sg_mixEnabled;
+static void artworkCommand(uint64_t epoch, uint64_t serial);
 
 static void readOptions(void) {
     sg_progressOn = SGFlag(SGKeyAutoMixShowProgress, NO);
     sg_queueOn = SGFlag(SGKeyAutoMixShowQueue, NO);
     sg_artworkOn = SGFlag(SGKeyAutoMixArtwork, NO);
     atomic_store(&sg_mixEnabled, sg_progressOn || sg_queueOn || sg_artworkOn);
+    SGTransitionWatchArtworkCommands(atomic_load(&sg_mixEnabled) ? artworkCommand : NULL);
 }
 
 BOOL SGRMixShowsQueue(void) {
@@ -88,28 +81,8 @@ static NSHashTable<UISlider *> *sg_sliders;  // every progress slider laid out, 
 
 @class SGRMixStage;
 static SGRMixStage *sg_mixStage;
-typedef struct {
-    uint64_t epoch, sequence;
-    BOOL positionValid, durationValid;
-    double position, mediaTime, rate, duration, restartBefore;
-} SGRCommandClock;
-
-typedef struct {
-    uint64_t epoch, serial, watermark;
-    double issueMediaTime, issueWallTime, target, rate, restartBefore;
-    BOOL restartable, delivered;
-    uint64_t evidenceSequence;
-    double evidenceWallTime, evidencePosition;
-} SGRCommandIntent;
-
-static os_unfair_lock sg_clockLock = OS_UNFAIR_LOCK_INIT;
-static SGRCommandClock sg_clock = {.restartBefore = NAN};
-static SGRCommandIntent sg_latest;
 static NSString *sg_playURI, *sg_playUID;
-static NSDate *sg_reportTime;
-static double sg_reportPosition;
 static void stageFollows(void);
-static double sg_latestReportWall = -INFINITY;
 static SPTPlayerState *sg_acceptedState;
 static void acceptStageReport(void);
 static void occurrenceChanged(uint64_t epoch);
@@ -154,7 +127,6 @@ static void bandsChanged(void) {
 
 static void reconcile(BOOL report) {
     SPTPlayerState *state = SGPlayerState();
-    double wall = state.timestamp ? state.timestamp.timeIntervalSinceReferenceDate : NAN;
     NSString *uri = SGURIString(state.track.URI), *uid = SGRPlayerTrackUID(state.track);
     BOOL differentURI = !(uri == sg_playURI || [uri isEqual:sg_playURI]);
     BOOL changedOccurrence = differentURI || !compatibleUID(uid, sg_playUID);
@@ -162,57 +134,11 @@ static void reconcile(BOOL report) {
     if (changedOccurrence) {
         sg_playURI = uri.copy;
         sg_playUID = uid.copy;
-        sg_reportTime = nil;
-        sg_latestReportWall = -INFINITY;
     } else if (!sg_playUID && uid) sg_playUID = uid.copy;
-    BOOL distinct = report && state && (![state.timestamp isEqual:sg_reportTime] || state.positionAsOfTimestamp != sg_reportPosition);
-    BOOL rollback = distinct && isfinite(wall) && isfinite(sg_latestReportWall) && wall < sg_latestReportWall;
-    BOOL fresh = distinct && isfinite(wall) && wall > sg_latestReportWall;
-    if (distinct) {
-        if (isfinite(wall)) sg_latestReportWall = wall;
-        sg_reportTime = state.timestamp;
-        sg_reportPosition = state.positionAsOfTimestamp;
-    }
-    double duration = state.duration, speed = state.playbackSpeed;
+    BOOL distinct;
+    double speed = state.playbackSpeed;
     double rate = !state || stateHolds(state) || speed <= 0 ? 0 : speed;
-    double position = positionOf(state), media = SG_MEDIA_CLOCK();
-    BOOL validDuration = state && isfinite(duration) && duration > 0;
-    os_unfair_lock_lock(&sg_clockLock);
-    if (changedOccurrence) {
-        ++sg_clock.epoch;
-        sg_clock.positionValid = sg_clock.durationValid = NO;
-        sg_clock.restartBefore = NAN;
-    }
-    uint64_t epoch = sg_clock.epoch;
-    BOOL currentIntent = sg_latest.serial && sg_latest.epoch == epoch;
-    if (rollback && currentIntent) {
-        sg_latest.restartable = NO;
-        sg_latest.evidenceSequence = 0;
-    }
-    if (changedOccurrence || report || rate != sg_clock.rate || validDuration != sg_clock.durationValid ||
-        (validDuration && duration != sg_clock.duration)) {
-        sg_clock.durationValid = validDuration;
-        if (validDuration) sg_clock.duration = duration;
-        sg_clock.position = position;
-        sg_clock.mediaTime = media;
-        sg_clock.rate = rate;
-        if (changedOccurrence || report)
-            sg_clock.positionValid = state && isfinite(rate) && isfinite(position) && position >= 0;
-    }
-    if (distinct) ++sg_clock.sequence;
-    if (currentIntent && sg_latest.restartable && !sg_latest.evidenceSequence &&
-        sg_clock.sequence > sg_latest.watermark && fresh && wall > sg_latest.issueWallTime) {
-        // Spotify transports seek targets in milliseconds.
-        const double epsilon = 0.001;
-        double allowance = rate > 0 && isfinite(sg_latest.rate) ? MAX(0., wall - sg_latest.issueWallTime) * sg_latest.rate : 0;
-        if (sg_reportPosition >= sg_latest.target - epsilon && sg_reportPosition <= sg_latest.target + allowance + epsilon &&
-            sg_reportPosition < sg_latest.restartBefore) {
-            sg_latest.evidenceSequence = sg_clock.sequence;
-            sg_latest.evidenceWallTime = wall;
-            sg_latest.evidencePosition = sg_reportPosition;
-        }
-    }
-    os_unfair_lock_unlock(&sg_clockLock);
+    uint64_t epoch = SGTransitionUpdateCommandClock(state, changedOccurrence, report, rate, positionOf(state), &distinct);
     if (changedOccurrence) occurrenceChanged(epoch);
     SGTransitionFacts *now = SGAutoMixCurrentTransition();
     BOOL changed = NO;
@@ -566,7 +492,7 @@ typedef NS_ENUM(NSUInteger, SGRMixPhase) {
 - (void)evaluate;
 - (void)restart;
 - (void)wake;
-- (void)commandTarget:(SGRCommandIntent)issued;
+- (void)commandAtEpoch:(uint64_t)epoch serial:(uint64_t)serial;
 - (void)resumeIfReported;
 - (void)occurrenceChanged:(uint64_t)epoch;
 @end
@@ -814,9 +740,7 @@ static BOOL mixIsInactive(void) {
     [self endInto:usable && !_missed ? MixWatching : MixReleased];
     _plan = facts;
     double restartBefore = usable && _watchOccurrence == _occurrence && playing(facts.fromURI, facts.fromUID) ? facts.outStart : NAN;
-    os_unfair_lock_lock(&sg_clockLock);
-    sg_clock.restartBefore = restartBefore;
-    os_unfair_lock_unlock(&sg_clockLock);
+    SGTransitionSetRestartBoundary(restartBefore);
     ++_fromLoadToken;
     ++_toLoadToken;
     [_fromLoad cancel];
@@ -1083,27 +1007,15 @@ static BOOL mixIsInactive(void) {
 - (void)resumeIfReported {
     if (!_cancelledSerial || _occurrence != _watchOccurrence || !playing(_plan.fromURI, _plan.fromUID) ||
         !_plan.timesKnown || !sameTransitionFacts(_plan, sg_facts) || !sg_artworkOn) return;
-    double outStart = _plan.outStart;
-    os_unfair_lock_lock(&sg_clockLock);
-    BOOL authorized = sg_latest.epoch == sg_clock.epoch && sg_latest.epoch == _occurrence &&
-        sg_latest.serial == _cancelledSerial && sg_latest.delivered && sg_clock.restartBefore == outStart &&
-        sg_latest.restartable && sg_latest.evidenceSequence > sg_latest.watermark && sg_latest.evidencePosition < outStart &&
-        sg_latest.target < outStart;
-    if (authorized) sg_latest.restartable = NO;
-    os_unfair_lock_unlock(&sg_clockLock);
-    if (!authorized) return;
+    if (!SGTransitionConsumeRestart(_occurrence, _cancelledSerial, _plan.outStart)) return;
     _cancelledSerial = 0;
     _missed = NO;
     _phase = MixWatching;
 }
 
-- (void)commandTarget:(SGRCommandIntent)issued {
-    os_unfair_lock_lock(&sg_clockLock);
-    BOOL current = issued.epoch == sg_clock.epoch && issued.epoch == _occurrence && issued.serial == sg_latest.serial && !sg_latest.delivered;
-    if (current) sg_latest.delivered = YES;
-    os_unfair_lock_unlock(&sg_clockLock);
-    if (!current) return;
-    _cancelledSerial = issued.serial;
+- (void)commandAtEpoch:(uint64_t)epoch serial:(uint64_t)serial {
+    if (epoch != _occurrence) return;
+    _cancelledSerial = serial;
     _missed = YES;
     [self endInto:MixReleased];
     [self resumeIfReported];
@@ -1162,45 +1074,12 @@ void SGRPlayerMixCoverLaidOut(void) {
 
 static SGRMixWatcher *sg_mixWatcher;
 
-static void command(double position, long long relative) {
-    if (!atomic_load(&sg_mixEnabled)) return;
-    os_unfair_lock_lock(&sg_clockLock);
-    SGRCommandIntent issued = {.epoch = sg_clock.epoch, .serial = sg_latest.serial + 1, .watermark = sg_clock.sequence,
-        .issueMediaTime = SG_MEDIA_CLOCK(), .issueWallTime = SG_WALL_CLOCK(), .rate = sg_clock.rate,
-        .restartBefore = sg_clock.restartBefore, .target = NAN};
-    if (isfinite(position)) {
-        if (relative == 0) issued.target = position;
-        if (relative == 1 && sg_clock.durationValid) issued.target = sg_clock.duration + position;
-        if (relative == 2 && sg_clock.positionValid)
-            issued.target = sg_clock.position + issued.rate * MAX(0., issued.issueMediaTime - sg_clock.mediaTime) + position;
-    }
-    issued.restartable = isfinite(issued.target) && issued.target < issued.restartBefore;
-    sg_latest = issued;
-    sg_clock.positionValid = NO;
-    os_unfair_lock_unlock(&sg_clockLock);
-    dispatch_block_t apply = ^{ [sg_mixStage commandTarget:issued]; };
-    if (NSThread.isMainThread) apply();
-    else dispatch_async(dispatch_get_main_queue(), apply);
+static void artworkCommand(uint64_t epoch, uint64_t serial) {
+    [sg_mixStage commandAtEpoch:epoch serial:serial];
 }
-
-%hook SPTEsperantoPlayer
-- (id)seekTo:(double)position relative:(long long)relative options:(id)options creatorTimestampPositionMs:(double)creator {
-    command(position, relative);
-    return %orig;
-}
-- (id)skipToNextTrackWithOptions:(id)options track:(id)track loggingParams:(id)params {
-    command(NAN, 0);
-    return %orig;
-}
-- (id)skipToPreviousTrackWithOptions:(id)options track:(id)track loggingParams:(id)params {
-    command(0, 0);
-    return %orig;
-}
-%end
 
 %ctor {
     if (!SGRedesignedUI()) return;
-    %init;
     readOptions();
     sg_sliders = [NSHashTable weakObjectsHashTable];
     sg_mixStage = [SGRMixStage new];

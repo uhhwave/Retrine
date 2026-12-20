@@ -220,6 +220,9 @@ static void replaceCoverList(BOOL replaced) {
         sg_replacedCoverList = list;
     }
     if (list) list.alpha = 0;
+#if SG_CLOVER
+    SGRPlayerMotionCoverReplaced(replaced);
+#endif
     SGRPlayerRefreshCoverSpin();
 }
 

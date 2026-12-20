@@ -7,6 +7,7 @@
 #import "Core/SGCore.h"
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "Shared/Player/PlayerEvents.h"
+#import "Shared/Player/SGPlayingArtwork.h"
 #import "Redesigned/Kit/SGRAccent.h"
 #import "Redesigned/Kit/SGRBridges.h"
 #import "Redesigned/Kit/SGRField.h"
@@ -206,6 +207,7 @@ static void checkArtworkResume(UIImage *red, UIImage *blue) {
     CHECK(dispatch_semaphore_wait(released, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
     [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
     CHECK(SGRNowPlayingArtwork(NULL, NULL) == current);
+    CHECK(SGCurrentArtwork() == current);
     method_setImplementation(method, original);
     imp_removeBlock(replacement);
     CHECK([NSFileManager.defaultManager removeItemAtPath:pathA error:nil]);
@@ -255,6 +257,7 @@ static void checkBarArtworkResume(void) {
     imageView.image = current;
     NSString *uri = nil;
     CHECK(SGRNowPlayingArtwork(&uri, NULL) == previous && [uri isEqual:a.URI.absoluteString]);
+    CHECK(!SGCurrentArtwork());
     SGRSetNowPlayingArtwork(current, b.URI.absoluteString, SGRArtworkQualityLow);
     CHECK(SGRNowPlayingArtwork(&uri, NULL) == current && [uri isEqual:b.URI.absoluteString]);
 

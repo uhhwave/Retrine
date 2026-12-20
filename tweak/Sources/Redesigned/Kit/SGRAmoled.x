@@ -7,6 +7,7 @@
 // message bar and the player's bottom gradient view.
 #import "Core/SGCore.h"
 #import "SGRField.h"
+#import "Shared/AppBackground/SGAppBackground.h"
 
 static char artworkKey;
 void SGRPreserveArtworkColor(UIColor *color) {
@@ -30,7 +31,7 @@ static CGColorRef copyBlack(CGColorRef color) {
 
 %hook CALayer
 - (void)setBackgroundColor:(CGColorRef)color {
-    if (!isBaseGrey(color) || objc_getAssociatedObject((__bridge id)color, &artworkKey)) {
+    if (!isBaseGrey(color) || SGBackgroundLayer(self) || objc_getAssociatedObject((__bridge id)color, &artworkKey)) {
         %orig;
         return;
     }

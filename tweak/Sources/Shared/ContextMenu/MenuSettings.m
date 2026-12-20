@@ -42,6 +42,7 @@
         @"queue": SGL(@"settings.player.queue.menu", @"Playing Next"),
         @"lyricsSearch": SGL(@"settings.lyricstools.player.search", @"Search Lyrics"),
         @"lyricsStyle": SGL(@"settings.lyricsstyle.menu", @"Lyrics Style"),
+        @"customVideo": SGL(@"player.video.title", @"Music Video"),
         @"background": SGL(@"settings.player.background.a11y", @"Background"),
         @"lyricsSource": SGL(@"settings.lyricssources.pick.menu", @"Lyrics Source")
     };

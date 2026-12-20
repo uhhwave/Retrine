@@ -266,6 +266,7 @@ static UIButtonConfiguration *chipConfiguration(NSString *title, NSString *symbo
     self.tableView.tableHeaderView = _header;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(showLook) name:SGRLyricsLookDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(showLook) name:SGRLyricsStyleDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(tick) name:SGRLyricsStyleDidChangeNotification object:nil];
 }
 
 // Which preset the look is, lit and scrolled into sight; a look of the sliders' own lights their button.
@@ -379,6 +380,39 @@ static UIButtonConfiguration *chipConfiguration(NSString *title, NSString *symbo
 
 @end
 
+static SGModSection *colorSection(void) {
+    NSArray *choices = @[SGL(@"settings.lyricslook.place.default", @"Default"),
+                         SGL(@"settings.lyrics.colors.white", @"All white"),
+                         SGL(@"settings.lyrics.colors.custom", @"Custom colors"),
+                         SGL(@"settings.player.follows_cover.title", @"Follow the cover")];
+    SGModRow *mode = SGMenuRow(SGL(@"settings.lyrics.colors.title", @"Lyric colors"), choices,
+        ^NSString *{ return choices[SGRLyricsColorModeNow()]; },
+        ^(NSInteger index) { SGRSetLyricsColorMode(index); });
+    mode.searchIdentifier = @"lyrics.colors";
+    NSMutableArray *rows = [NSMutableArray arrayWithObject:mode];
+    BOOL (^custom)(void) = ^BOOL { return SGRLyricsColorModeNow() == SGRLyricsColorCustom; };
+    NSArray *titles = @[SGL(@"settings.lyrics.colors.solo", @"Solo lyrics"),
+                        SGL(@"settings.lyrics.colors.lead", @"Duet · lead"),
+                        SGL(@"settings.lyrics.colors.second", @"Duet · second voice"),
+                        SGL(@"settings.lyrics.colors.backing", @"Backing vocals")];
+    for (SGRLyricsVoice role = SGRLyricsSolo; role <= SGRLyricsBacking; role++) {
+        NSString *title = titles[role];
+        SGModRow *row = SGActionRow(title, nil, ^{
+            SGPickColor(title, SGRLyricsVoiceRGB(role), ^(NSInteger rgb) { SGRSetLyricsVoiceRGB(role, rgb); });
+        });
+        row.visible = custom;
+        row.swatch = ^UIColor *{ return SGColorRGB(SGRLyricsVoiceRGB(role)); };
+        row.value = ^NSString *{ return [NSString stringWithFormat:@"#%06lX", (long)SGRLyricsVoiceRGB(role)]; };
+        [rows addObject:row];
+    }
+    SGModRow *reset = SGActionRow(SGL(@"settings.lyrics.colors.reset", @"Reset custom colors"), nil, ^{
+        SGRResetLyricsColors();
+    });
+    reset.visible = custom;
+    [rows addObject:reset];
+    return SGSection(nil, rows);
+}
+
 UIViewController *SGRLyricsSettingsPage(NSString *title, NSString *intro, NSArray<SGModSection *> *sections) {
     SGModRow *rhymes = SGOptionRow(SGL(@"settings.lyrics.rhymes.title", @"Highlight English rhymes"),
                                    SGL(@"settings.lyrics.rhymes.subtitle", @"Underline rhyming words at the ends of nearby lines"),
@@ -394,5 +428,5 @@ UIViewController *SGRLyricsSettingsPage(NSString *title, NSString *intro, NSArra
         [NSNotificationCenter.defaultCenter postNotificationName:SGRLyricsStyleDidChangeNotification object:nil];
     };
     return [[SGRLyricsPage alloc] initWithTitle:title note:intro
-                                      sections:[@[SGSection(nil, @[rhymes, study])] arrayByAddingObjectsFromArray:sections]];
+                                      sections:[@[colorSection(), SGSection(nil, @[rhymes, study])] arrayByAddingObjectsFromArray:sections]];
 }

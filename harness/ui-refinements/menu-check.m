@@ -62,6 +62,7 @@ const CGFloat SGRSideMargin = 16;
 UIColor *SGRSecondary(void) { return [UIColor colorWithWhite:1 alpha:0.65]; }
 UIColor *SGRHairline(void) { return [UIColor colorWithWhite:1 alpha:0.15]; }
 BOOL SGRIsTrackContent(UIView *content) { return [content.accessibilityIdentifier isEqualToString:kTrackID]; }
+void SGRClearCellPaint(UIView *cell) { HARNESS_FAIL(@"unexpected footer in track menu"); }
 UIView *SGRAlbumPageOf(UIView *view) {
     for (UIView *v = view; v; v = v.superview) if ([v.accessibilityIdentifier isEqualToString:kPageID]) return v;
     return nil;
@@ -95,8 +96,6 @@ SGRLab SGRLabFromRGB(CGFloat red, CGFloat green, CGFloat blue) { return (SGRLab)
 void SGRLabToRGB(SGRLab lab, CGFloat *red, CGFloat *green, CGFloat *blue) { *red = *green = *blue = 0; }
 SGRLab SGRLabInSRGB(CGFloat L, CGFloat chroma, CGFloat hue) { return (SGRLab){L, 0, 0}; }
 BOOL SGRObserveImage(UIImageView *view, void (^changed)(UIImageView *view)) { return NO; }
-// Track numbers (the only layout/visibility observers AlbumRows.x asks for) stay off here.
-BOOL SGRObserveLayout(UIView *view, void (^laidOut)(UIView *view)) { return NO; }
 void SGRObserveVisibilityForKey(UIView *view, const void *key, dispatch_block_t changed) {}
 
 #pragma mark - an album's track cell
@@ -201,20 +200,26 @@ static void waitFor(BOOL (^ready)(void)) {
         [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.001]];
     expect(ready(), @"Spotify fixture completed before its deadline");
 }
+static NSString *spotifyLine(void) {
+    if (SGRAlbumPlayCountsWhere() != SGRAlbumPlayCountsInRow) return @"Spotify plays: 12,345";
+    return SGFlag(SGRKeyAlbumTrackNumbers, NO) ? @"Spotify plays: 5,729,067,795" : @"Spotify 재생 횟수: 5,729,067,795";
+}
 static BOOL showsSpotifyCount(UIView *view) {
-    if ([view isKindOfClass:UILabel.class] && [((UILabel *)view).text isEqual:@"Spotify plays: 12,345"]) return YES;
+    if ([view isKindOfClass:UILabel.class] && [((UILabel *)view).text isEqual:spotifyLine()]) return YES;
     for (UIView *child in view.subviews) if (showsSpotifyCount(child)) return YES;
     return NO;
 }
 static void deliverSpotifyCount(void) {
-    const uint8_t count[] = {0x18, 0xb9, 0x60};
-    NSData *any = SGPBSerialize(@[SGPBString(1, @"fixture.PlayCount"), SGPBBytes(2, [NSData dataWithBytes:count length:sizeof(count)])]);
+    uint64_t count = SGRAlbumPlayCountsWhere() == SGRAlbumPlayCountsInRow ? 5729067795 : 12345;
+    NSData *any = SGPBSerialize(@[SGPBString(1, @"fixture.PlayCount"), SGPBBytes(2, SGPBSerialize(@[SGPBVarint(3, count)]))]);
     NSData *entry = SGPBSerialize(@[SGPBString(2, sg_trackURI), SGPBBytes(1, SGPBSerialize(@[SGPBVarint(1, 200)])), SGPBBytes(3, any)]);
     NSData *reply = SGPBSerialize(@[SGPBBytes(2, SGPBSerialize(@[SGPBVarint(2, 185), SGPBBytes(3, entry)]))]);
     SGSpotifyMetadataReply done = sg_pendingMetadataReply;
     sg_pendingMetadataReply = nil;
     done(reply, 200, nil);
 }
+
+#import "../album-counts/row-layout.h"
 
 static void runSpotifyChecks(UIWindow *window, UIViewController *host, UIView *page, UIView *cell,
                              UILabel *title, UIControl *more, dispatch_block_t layoutCell) {
@@ -235,6 +240,10 @@ static void runSpotifyChecks(UIWindow *window, UIViewController *host, UIView *p
         return [header(sheet).accessibilityLabel isEqual:@"Spotify plays: 12,345"];
     });
     expect(inRow || !showsSpotifyCount(cell), @"menu placement does not also put counts on the row");
+    if (inRow) {
+        checkRowLayout(page, NO);
+        checkRowLayout(page, YES);
+    }
     window.rootViewController = host;
     title.text = @"No title matching is possible";
     layoutCell();

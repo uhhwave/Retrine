@@ -506,6 +506,87 @@ static void finishPosterWith(UIImage *poster) {
 }
 static void finishPoster(void) { finishPosterWith(blue); }
 #if SG_CLOVER
+#import "Shared/ShaderPort/SGShaderPort.h"
+static UIView *lyricsField;
+static UIView *SGRPlayerField(void) { return lyricsField; }
+static BOOL SGRPlayerStillOn(void) { return NO; }
+static BOOL SGRPlayerIsVisible(void) { return YES; }
+static BOOL seen(UIView *field) { return field == lyricsField; }
+#include "player-motion-visible.inc"
+
+void checkLyricsMotionDemand(UIView *field, dispatch_block_t removeBackdrop) {
+    extern BOOL harnessPlaying;
+    extern NSArray *harnessFutureTracks;
+    extern SPTPlayerTrack *harnessTrack(NSString *uri, NSString *title);
+    lyricsField = field;
+    SGRPlayerMotionCoverReplaced(YES);
+    harnessPlaying = YES;
+    harnessFutureTracks = @[harnessTrack(@"spotify:track:lyrics-next", @"Lyrics next")];
+    SGMotionFollower *player = [[SGMotionFollower alloc] initWithBegin:^BOOL(NSString *uri, SPTPlayerState *song) {
+        return consumerVisible();
+    } found:^(NSString *uri, NSURL *url) {}];
+    NSUInteger current = currentLookups, next = aheadLookups;
+    [player restart];
+    [player refreshAhead];
+    HARNESS_CHECK(currentLookups == current && aheadLookups == next);
+    id observer = [NSNotificationCenter.defaultCenter addObserverForName:SGShaderPortMotionChanged object:field queue:nil
+        usingBlock:^(NSNotification *note) { [player restart]; }];
+    SGRPlayerMotionCoverReplaced(YES);
+    [player refreshAhead];
+    HARNESS_CHECK(currentLookups == current && aheadLookups == next);
+    SGRPlayerMotionCoverReplaced(NO);
+    HARNESS_CHECK(currentLookups == current + 1 && aheadLookups == next + 1);
+    SGRPlayerMotionCoverReplaced(YES);
+    removeBackdrop();
+    [NSNotificationCenter.defaultCenter removeObserver:observer];
+    HARNESS_CHECK(currentLookups == current + 2 && aheadLookups == next + 2);
+    SGRPlayerMotionCoverReplaced(NO);
+    lyricsField = nil;
+    harnessPlaying = NO;
+    harnessFutureTracks = nil;
+    NSLog(@"Overlay: current/ahead 0/0 while covered, +1/+1 on sleeve restoration and +1/+1 on backdrop release");
+}
+
+static void checkLockMotionCoverage(void) {
+    extern BOOL harnessPlaying;
+    extern NSArray *harnessFutureTracks;
+    extern SPTPlayerTrack *harnessTrack(NSString *uri, NSString *title);
+    harnessPlaying = YES;
+    harnessFutureTracks = @[harnessTrack(@"spotify:track:before", @"Before")];
+    NSURL *file = [cacheRoot URLByAppendingPathComponent:@"covered.mp4"];
+    track(@"spotify:track:visible", SGLockArtworkMotion, file, @[]);
+    nativeInfo(blue);
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = 1;
+    UIImage *tall = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(18, 32) format:format]
+        imageWithActions:^(UIGraphicsImageRendererContext *c) { [blue drawAtPoint:CGPointZero]; }];
+    finishPosterWith(tall);
+    id old = artwork();
+    HARNESS_CHECK(old);
+    NSUInteger current = currentLookups, next = aheadLookups;
+    NSUInteger writes = makeFileCalls;
+    SGShaderPortSetLockOverride(YES);
+    Video retired = objc_getAssociatedObject(old, &videoKey);
+    __block BOOL replied = NO;
+    retired(CGSizeMake(24,32), ^(NSURL *url) { HARNESS_CHECK(!url); replied = YES; });
+    HARNESS_CHECK(replied && !artwork());
+    state = harnessState(@"spotify:track:under-shader", @"Song");
+    harnessFutureTracks = @[harnessTrack(@"spotify:track:after", @"After")];
+    report();
+    SGLockMotionNoteDemand();
+    drainMain();
+    HARNESS_CHECK(currentLookups == current && aheadLookups == next && makeFileCalls == writes && !posterCallbacks.count);
+    SGShaderPortSetLockOverride(NO);
+    HARNESS_CHECK(currentLookups == current + 1 && posterCallbacks.count);
+    finishPoster();
+    HARNESS_CHECK(artwork() && artwork() != old);
+    SGLockMotionNoteDemand();
+    HARNESS_AWAIT(aheadLookups == next + 1);
+    harnessFutureTracks = nil;
+    harnessPlaying = NO;
+    choose(SGLockArtworkOff);
+    NSLog(@"Lock shader: suppressed current, ahead and crop; restored current and next on demand");
+}
 #import "../shader-port/lock.inc"
 #endif
 #define await HarnessRunUntil

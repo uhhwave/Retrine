@@ -235,8 +235,17 @@ static void checkShortcuts(_TtC19Home_FunkisPageImpl20FunkisViewController *home
         for (NSInteger i = 3; i < 24; i++)
             [longFeed addObject:@[@"shelf", @[@"", [NSString stringWithFormat:@"Shelf %ld", (long)i]]]];
         feed = longFeed;
+        __block NSDictionary *firstHistory;
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        id observer = [center addObserverForName:NSUserDefaultsDidChangeNotification object:prefs queue:nil usingBlock:^(NSNotification *note) {
+            if (!NSThread.isMainThread || firstHistory) return;
+            NSDictionary *history = [prefs dictionaryForKey:SGRKeyHomeShelvesSeen];
+            if (history[@"Shelf 22"] || history[@"Shelf 23"]) firstHistory = history;
+        }];
         apply(20);
         expectTop(1);
+        [center removeObserver:observer];
+        HARNESS_CHECK(firstHistory[@"Shelf 22"] && firstHistory[@"Shelf 23"]);
         perform(headingButton(list, 2), use);
         expectTop(2);
         [list scrollToItemAtIndexPath:slot(13) atScrollPosition:UICollectionViewScrollPositionCenteredVertically animated:NO];

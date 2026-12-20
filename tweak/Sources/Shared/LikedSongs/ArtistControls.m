@@ -2,6 +2,8 @@
 #import "Core/SGLocalize.h"
 #import "Core/SGPrefs.h"
 #import "Core/SGViewTree.h"
+#import "Settings/SGEffectiveAccent.h"
+#import "Settings/SGModPage.h"
 
 @interface SGArtistHeaderSlot : UIView
 @property (nonatomic, strong) UIView *nativeHeader;
@@ -17,11 +19,21 @@
 }
 @end
 
+@interface SGArtistControls () <SGEffectiveAccentConsumer>
+@end
+
 @implementation SGArtistControls {
+    SGAccentReader _accent;
     dispatch_block_t _changed;
     __weak UITableView *_table;
     __weak SGArtistHeaderSlot *_wrapper;
     __weak UIView *_overlay;
+    __weak NSLayoutConstraint *_emptyTop;
+    __weak UILabel *_emptyLabel;
+    NSString *_nativeText;
+    NSAttributedString *_nativeAttributedText;
+    NSInteger _nativeLines;
+    NSString *_searchMessage;
     BOOL _pinned;
     BOOL _dismissOnDrag;
 }
@@ -44,6 +56,7 @@
     _field.delegate = self;
     [_field addTarget:self action:@selector(searchChanged) forControlEvents:UIControlEventEditingChanged | UIControlEventEditingDidEnd];
     [self addSubview:_field];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGEffectiveAccentRequested object:self];
 
     _sort = [UIButton buttonWithType:UIButtonTypeSystem];
     _sort.tintColor = UIColor.labelColor;
@@ -69,6 +82,16 @@
     _sort.showsMenuAsPrimaryAction = YES;
     [self addSubview:_sort];
     return self;
+}
+
+- (void)observeAccent:(SGAccentReader)reader notification:(NSNotificationName)notification {
+    _accent = reader;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(accentChanged:) name:notification object:nil];
+    [self accentChanged:nil];
+}
+
+- (void)accentChanged:(NSNotification *)note {
+    _field.tintColor = SGColorRGB(_accent());
 }
 
 - (void)searchChanged {
@@ -137,13 +160,63 @@
         name:UIContentSizeCategoryDidChangeNotification object:nil];
 }
 
+- (void)updateEmptyMessage:(UIView *)state {
+    NSString *query = state && SGLikedNormalized(_list.query).length
+        ? [_list.query stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] : nil;
+    UILabel *label = query ? (UILabel *)SGFirstView(state, ^BOOL(UIView *view) {
+        return [view isKindOfClass:UILabel.class];
+    }) : nil;
+    UILabel *previous = _emptyLabel;
+    if (_searchMessage && (previous != label || ![previous.text isEqualToString:_searchMessage])) {
+        previous.numberOfLines = _nativeLines;
+        if ([previous.text isEqualToString:_searchMessage]) {
+            if (_nativeAttributedText) previous.attributedText = _nativeAttributedText;
+            else previous.text = _nativeText;
+        }
+        _emptyLabel = nil;
+        _nativeText = nil;
+        _nativeAttributedText = nil;
+        _searchMessage = nil;
+    }
+    if (!label) return;
+    NSString *message = [NSString stringWithFormat:SGL(@"liked.search.no_results", @"No results found for “%@”."), query];
+    if ([_searchMessage isEqualToString:message]) return;
+    if (!_searchMessage) {
+        _emptyLabel = label;
+        _nativeText = label.text;
+        _nativeAttributedText = label.attributedText;
+        _nativeLines = label.numberOfLines;
+        label.numberOfLines = 0;
+    }
+    _searchMessage = message;
+    if (_nativeAttributedText.length) {
+        NSDictionary *attributes = [_nativeAttributedText attributesAtIndex:0 effectiveRange:NULL];
+        label.attributedText = [[NSAttributedString alloc] initWithString:message attributes:attributes];
+    } else {
+        label.text = message;
+    }
+}
+
 - (void)position {
-    if (!_pinned) return;
     UITableView *table = _table;
-    UIView *page = self.superview, *header = _overlay;
     SGArtistHeaderSlot *slot = _wrapper;
-    self.hidden = !slot || table.tableHeaderView != slot;
-    if (self.hidden) return;
+    BOOL installed = table.tableHeaderView == (slot ?: self);
+    if (_pinned) self.hidden = !installed;
+    UIView *footer = table.tableFooterView;
+    UIView *state = footer.subviews.firstObject;
+    BOOL artistEmpty = installed && footer.superview == table &&
+        [state.accessibilityIdentifier isEqualToString:@"EmptyState.CollectionArtist"];
+    if (!artistEmpty || _emptyTop.firstItem != footer) _emptyTop.active = NO;
+    [self updateEmptyMessage:artistEmpty ? state : nil];
+    if (!installed) return;
+    // Spotify constrains the empty footer horizontally and sizes it from its child, but leaves y free.
+    if (artistEmpty && !_emptyTop.active && [_wrapper ?: self isDescendantOfView:table]) {
+        NSLayoutConstraint *top = [footer.topAnchor constraintEqualToAnchor:self.bottomAnchor];
+        _emptyTop = top;
+        top.active = YES;
+    }
+    if (!_pinned) return;
+    UIView *page = self.superview, *header = _overlay;
     CGRect viewport = [table convertRect:table.bounds toView:page];
     CGRect spacer = [table convertRect:slot.frame toView:page];
     CGFloat nativeHeight = slot.nativeHeader.bounds.size.height;
@@ -159,6 +232,8 @@
 - (void)detach {
     [NSNotificationCenter.defaultCenter removeObserver:self name:UIContentSizeCategoryDidChangeNotification object:nil];
     [_field resignFirstResponder];
+    _emptyTop.active = NO;
+    [self updateEmptyMessage:nil];
     UITableView *table = _table;
     if (_dismissOnDrag && table.keyboardDismissMode == UIScrollViewKeyboardDismissModeOnDrag)
         table.keyboardDismissMode = UIScrollViewKeyboardDismissModeNone;

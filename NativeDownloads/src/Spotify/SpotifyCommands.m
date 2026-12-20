@@ -37,8 +37,8 @@ void SAPCallOfflineCommandOnce(NSString *method,NSData *payload,void (^completio
     SAPCallOfflineCommandOnceWithDisposition(method,payload,^(NSData *data,NSString *error,SAPCommandInvocationDisposition disposition){if(completion)completion(data,error);});
 }
 NSString *const SAPOfflineBackupService=@"spotify.offline_playable_cache_esperanto.proto.OfflinePlayableCache";
-void SAPAddOfflineBackupToLibraryOnce(void (^completion)(NSData *,NSString *)) {
-    callExplicitServiceOnce(SAPOfflineBackupService,@"SetAddedToYourLibrary",SAPProtoInteger(1,1),completion);
+void SAPSetOfflineBackupInLibraryOnce(BOOL added,void (^completion)(NSData *,NSString *)) {
+    callExplicitServiceOnce(SAPOfflineBackupService,@"SetAddedToYourLibrary",SAPProtoInteger(1,added),completion);
 }
 void SAPCallPlaylistModificationOnce(BOOL rootlist,NSData *payload,void (^completion)(NSData *,NSString *)) {
     NSArray *outer=SAPProtoFields(payload),*request=SAPProtoFields(SAPProtoData(outer,2));

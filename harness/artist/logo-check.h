@@ -94,13 +94,15 @@ static void verifyLogoHero(UIView *header, SGRHeaderInfo *info, UIScrollView *sc
     [info layoutIfNeeded];
     UIView *hero = veilFind(container,@"SGRArtistHero");
     HARNESS_CHECK(hero);
+    [hero layoutIfNeeded];
     CGFloat overhang = MIN(36, MAX(0, container.window.safeAreaInsets.top));
     CGFloat expectedArt = round(width);
     CGFloat contentH = [info contentHeightForWidth:width];
     CGFloat expectedTotal = expectedArt - 56 + contentH + SGRHeaderInfoBottom;
     CGFloat expectedExtra = MAX(0, round(expectedTotal - nativeH));
-    if (CGRectGetMaxY(hero.frame) != expectedArt || CGRectGetMinY(hero.frame) != -overhang)
-        HARNESS_FAIL(@"resting hero missed %.0f (frame %@)", expectedArt, NSStringFromCGRect(hero.frame));
+    UIView *photo = [hero valueForKey:@"picture"];
+    if (CGRectGetMaxY([photo convertRect:photo.bounds toView:container]) != expectedArt || CGRectGetMinY(hero.frame) != -overhang)
+        HARNESS_FAIL(@"resting photo missed %.0f (frame %@)", expectedArt, NSStringFromCGRect(photo.frame));
     if (fabs(tabs.transform.ty - expectedExtra) > 0.5)
         HARNESS_FAIL(@"tabs shift missed %.0f (got %.1f)", expectedExtra, tabs.transform.ty);
     HARNESS_CHECK(fabs(CGRectGetMaxY(info.frame) - CGRectGetMinY(tabs.frame)) < 0.5);
@@ -138,7 +140,7 @@ static void verifyLogoHero(UIView *header, SGRHeaderInfo *info, UIScrollView *sc
     // Pull past the top stretches the hero without altering its resting height.
     scroll.contentOffset = CGPointMake(0,-40);
     place(width, nativeH + 120, 0);
-    HARNESS_CHECK(CGRectGetMaxY(veilFind(container,@"SGRArtistHero").frame) == expectedArt);
+    HARNESS_CHECK(CGRectGetMaxY(veilFind(container,@"SGRArtistHero").frame) == CGRectGetMaxY(restHero));
     scroll.contentOffset = CGPointZero;
     container.frame = CGRectMake(0,0,width,568);
     element.frame = savedElement;

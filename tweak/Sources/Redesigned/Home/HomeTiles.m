@@ -1,7 +1,8 @@
 // Home redesign: a shortcut tile the way an Apple list row holds artwork. The cover sits inset from the tile's
 // edges with its own corners, the title follows it in, and the tile is a dark surface tinted faintly toward the
 // cover's dominant color (Kit/SGRPalette.h, +tintForImage:), so the grid is not one gray and white text always
-// reads. Until the cover has loaded, the tile is the untinted surface.
+// reads. Until the cover has loaded, the tile is the untinted surface. With the shortcuts' glass, the listener's
+// glass lies over that surface in the tile's corners, so its edges catch the light as the Kit's glass controls do.
 //
 // The surface sits behind Spotify's stack, over the tile's own fill, so the title, the playing indicator and
 // the button's touches stay Spotify's. The inset and the title's move are transforms, which Spotify's layout
@@ -21,12 +22,9 @@
 // 37pt covers at 5pt in, with corners of about 6).
 static const CGFloat kInset = 5, kCoverRadius = 6, kCoverRadiusBefore = 4;   // Before: with the shortcuts' glass off.
 const CGFloat SGRHomeTileRadius = 14;
-// The glass rim: a hairline of white around the tile, lit at the top and bottom edges and faint along the sides,
-// as the reference's pills are (brightness 178 over a fill of 65 in the first pixel row, none at the sides).
-static const CGFloat kRimAlpha = 0.5, kRimSideShare = 0.3;
 
-static char kSurfaceKey, kImageKey, kShownKey, kTitleKey, kMineKey, kPlayingKey, kRimKey, kOwnershipKey;
-static void rim(UIView *surface);
+static char kSurfaceKey, kImageKey, kShownKey, kTitleKey, kMineKey, kPlayingKey, kPaneKey, kOwnershipKey;
+static void glaze(UIView *tile, UIView *surface);
 // The tile's trailing padding, after the title or the playing indicator.
 static const CGFloat kTrailing = 12;
 
@@ -88,33 +86,78 @@ static UIView *surfaceIn(UIView *tile, UIView *fill) {
     }
     if (!CGRectEqualToRect(surface.frame, tile.bounds)) surface.frame = tile.bounds;
     if (SGRThemeStyle) SGRThemeStyle(surface, nil, SGRThemeForPage(@"home").card);
-    if (SGRHomeShortcutGlass()) rim(surface);
+    if (SGRHomeShortcutGlass()) glaze(tile, surface);
     return surface;
 }
 
-// The rim is a 1pt white border on a layer over the surface, its mask a vertical gradient opaque at the top and
-// bottom edges and kRimSideShare in between, so the sides carry a faint line and the edges the lit one.
-static void rim(UIView *surface) {
-    CALayer *border = objc_getAssociatedObject(surface, &kRimKey);
-    if (!border) {
-        border = [CALayer layer];
-        // Half of it lies outside the tile's own corner mask.
-        border.borderWidth = 1.5;
-        border.borderColor = [UIColor colorWithWhite:1 alpha:kRimAlpha].CGColor;
-        border.cornerCurve = kCACornerCurveContinuous;
-        CAGradientLayer *mask = [CAGradientLayer layer];
-        UIColor *edge = UIColor.whiteColor, *side = [UIColor colorWithWhite:1 alpha:kRimSideShare];
-        mask.colors = @[(id)edge.CGColor, (id)side.CGColor, (id)side.CGColor, (id)edge.CGColor];
-        mask.locations = @[@0, @0.2, @0.8, @1];
-        border.mask = mask;
-        [surface.layer addSublayer:border];
-        objc_setAssociatedObject(surface, &kRimKey, border, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+static void matchStyle(UIView *pane) {
+    SGRThemePalette *theme = SGRThemeStyle ? SGRThemeForPage(@"home") : nil;
+    UIUserInterfaceStyle style = theme ? theme.style : UIUserInterfaceStyleDark;
+    if (pane.overrideUserInterfaceStyle != style) pane.overrideUserInterfaceStyle = style;
+}
+
+// The glass in the page's theme, its tint the one a pane made now would take: SGRGlassEffect reads the accent as it
+// makes the effect, so a pane made under another theme keeps that theme's accent until given the new one.
+static void retheme(UIView *pane) {
+    matchStyle(pane);
+    if (![pane isKindOfClass:UIVisualEffectView.class]) return;
+    UIVisualEffectView *glass = (UIVisualEffectView *)pane;
+    UIVisualEffect *effect = SGRGlassEffect();
+    if (@available(iOS 26.0, *)) {
+        if ([glass.effect isKindOfClass:UIGlassEffect.class] && [effect isKindOfClass:UIGlassEffect.class]) {
+            UIColor *was = ((UIGlassEffect *)glass.effect).tintColor, *now = ((UIGlassEffect *)effect).tintColor;
+            if (was == now || [was isEqual:now]) return;
+        }
     }
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    if (!CGRectEqualToRect(border.frame, surface.bounds)) border.frame = border.mask.frame = surface.bounds;
-    if (border.cornerRadius != SGRHomeTileRadius) border.cornerRadius = SGRHomeTileRadius;
-    [CATransaction commit];
+    glass.effect = effect;
+}
+
+// Every tile's pane, those in Spotify's reuse pool off screen included, which no layout pass reaches when the theme
+// changes. Held weakly: a pane goes with its surface.
+static NSHashTable<UIView *> *panes(void) {
+    static NSHashTable *table;
+    if (!table) {
+        table = [NSHashTable weakObjectsHashTable];
+        [NSNotificationCenter.defaultCenter addObserverForName:SGPageThemeDidChange object:nil queue:nil usingBlock:^(NSNotification *note) {
+            for (UIView *pane in table.allObjects) retheme(pane);
+        }];
+    }
+    return table;
+}
+
+// The glass is the surface's own subview, so the tint shows through it and the tile's content stays above it.
+// Spotify's button keeps the touches and the glass answers them. Under Reduce Transparency the tinted surface stands alone.
+static void glaze(UIView *tile, UIView *surface) {
+    UIView *pane = objc_getAssociatedObject(surface, &kPaneKey);
+    if (!pane) {
+        pane = SGRGlassPane();
+        if (!pane) return;
+        objc_setAssociatedObject(surface, &kPaneKey, pane, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [panes() addObject:pane];
+    }
+    if (pane.superview != surface) [surface addSubview:pane];
+    if (!CGRectEqualToRect(pane.frame, surface.bounds)) pane.frame = surface.bounds;
+    SGShapeGlass(pane, SGRHomeTileRadius, NO);
+    matchStyle(pane);
+    BOOL hidden = SGRReduceTransparency();
+    if (pane.hidden != hidden) pane.hidden = hidden;
+    if ([tile isKindOfClass:UIControl.class]) SGRGlassBacks(pane, (UIControl *)tile);
+}
+
+// Encore bakes the artist's circle into the image alpha. Only the loading placeholder needs Spotify's dark square.
+static char kBackingKey;
+static void setArtworkVisible(UIView *square, BOOL visible) {
+    UIColor *backing = square.backgroundColor;
+    if (visible) {
+        if (!backing) return;
+        objc_setAssociatedObject(square, &kBackingKey, backing, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        square.backgroundColor = nil;
+    } else {
+        UIColor *saved = objc_getAssociatedObject(square, &kBackingKey);
+        if (!saved) return;
+        if (!backing) square.backgroundColor = saved;
+        objc_setAssociatedObject(square, &kBackingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
 }
 
 // The square scaled about its center so it clears the tile's edges by kInset, and everything after it in the
@@ -195,6 +238,8 @@ void SGRHomeUnstyleTile(UIView *button) {
     UIView *surface = objc_getAssociatedObject(button, &kSurfaceKey);
     UILabel *mine = objc_getAssociatedObject(button, &kMineKey);
     if (!surface && !mine) return;
+    // Out of the surface first: a Legacy pane takes its touch response off the button as it leaves its superview.
+    [objc_getAssociatedObject(surface, &kPaneKey) removeFromSuperview];
     [surface removeFromSuperview];
     [mine removeFromSuperview];
     objc_setAssociatedObject(button, &kSurfaceKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -203,6 +248,7 @@ void SGRHomeUnstyleTile(UIView *button) {
     UIView *theirs = SGRFindByIdentifier(button, @"Shortcut.Card.Home.Content.title-internal", &kTitleKey);
     if (theirs.alpha == 0) theirs.alpha = 1;
     UIView *square = partsOf(button).square;
+    setArtworkVisible(square, NO);
     for (UIView *sibling in square.superview.subviews) {
         if (!CGAffineTransformIsIdentity(sibling.transform)) sibling.transform = CGAffineTransformIdentity;
     }
@@ -228,6 +274,7 @@ static void refresh(UIView *tile) {
     if (SGRHomeShortcutGlass()) retitle(tile);
 
     UIImage *image = cover.image;
+    setArtworkVisible(square, image != nil);
     if (!image) {
         objc_setAssociatedObject(tile, &kShownKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         tint(tile, surface, nil, NO);

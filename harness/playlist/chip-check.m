@@ -5,6 +5,7 @@
 #import "Shared/LikedSongs/LikedSearch.h"
 
 NSString *const SGRPlaylistListIdentifier = @"Playlist.List";
+BOOL SGRedesignedUI(void) { return YES; }
 UIView *SGRPlaylistPageOf(UIView *view) { return view.superview; }
 CGFloat SGRPlaylistRestingOffset(UIScrollView *list) {
     if (list.contentInset.top == 640) return -506;
@@ -296,6 +297,66 @@ __attribute__((objc_runtime_name("_TtC35ListUXPlatform_FreeTierPlaylistImpl25FTP
 @implementation PlaylistList @end
 #endif
 
+__attribute__((objc_runtime_name("_TtC24ListUXPlatform_LayoutKit10ListLayout")))
+@interface ListLayout : UICollectionViewCompositionalLayout @end
+@implementation ListLayout @end
+
+@interface PlaylistFixture : NSObject
++ (NSObject *)populate:(UICollectionView *)list tracks:(NSInteger)tracks prompts:(BOOL)prompts;
+@end
+
+static void checkRecommendations(UIView *host, NSInteger tracks, BOOL prompts, CGFloat end, CGFloat withEstimates) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    id saved = [defaults objectForKey:SGRKeyPlaylistHideRecommendations];
+    SGSetEnabled(SGRKeyPlaylistHideRecommendations, YES);
+    PlaylistController *controller = [PlaylistController new];
+    [host addSubview:controller.view];
+    ListLayout *layout = [[ListLayout alloc] initWithSectionProvider:
+        ^NSCollectionLayoutSection *(NSInteger section, id<NSCollectionLayoutEnvironment> environment) {
+            NSCollectionLayoutSize *size = [NSCollectionLayoutSize
+                sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1]
+                heightDimension:section ? [NSCollectionLayoutDimension estimatedDimension:64] :
+                                          [NSCollectionLayoutDimension absoluteDimension:60]];
+            return [NSCollectionLayoutSection sectionWithGroup:
+                [NSCollectionLayoutGroup verticalGroupWithLayoutSize:size subitems:@[[NSCollectionLayoutItem itemWithLayoutSize:size]]]];
+        }];
+    UICollectionView *list = [[UICollectionView alloc] initWithFrame:CGRectMake(0, 0, 390, 844) collectionViewLayout:layout];
+    list.traitOverrides.displayScale = 3;
+    list.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    list.contentInset = UIEdgeInsetsMake(583, 0, 205, 0);
+    list.accessibilityIdentifier = SGRPlaylistListIdentifier;
+    [list registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"row"];
+    [controller.view addSubview:list];
+    __attribute__((objc_precise_lifetime)) NSObject *source = [PlaylistFixture populate:list tracks:tracks prompts:prompts];
+    CGFloat bottom = end + list.contentInset.bottom - list.bounds.size.height;
+    void (^scrollHidden)(void) = ^{
+        [controller viewWillAppear:NO];
+        for (NSNumber *offset in @[@(-list.contentInset.top), @(-307), @(bottom - 107), @(bottom)]) {
+            list.contentOffset = CGPointMake(0, offset.doubleValue);
+            [list layoutIfNeeded];
+            HARNESS_CHECK(list.contentSize.height == end && list.contentOffset.y == offset.doubleValue);
+            for (NSIndexPath *path in list.indexPathsForVisibleItems) HARNESS_CHECK(path.section <= 1);
+        }
+        HARNESS_CHECK([list.indexPathsForVisibleItems containsObject:[NSIndexPath indexPathForItem:tracks-1 inSection:1]]);
+    };
+    scrollHidden();
+    SGSetEnabled(SGRKeyPlaylistHideRecommendations, NO);
+    [controller viewWillAppear:NO];
+    list.contentOffset = CGPointMake(0, -list.contentInset.top);
+    [list layoutIfNeeded];
+    HARNESS_CHECK(list.contentSize.height == withEstimates);
+    list.contentOffset = CGPointMake(0, withEstimates + list.contentInset.bottom - list.bounds.size.height);
+    [list layoutIfNeeded];
+    for (NSInteger section = 2; section < list.numberOfSections; section++)
+        for (NSInteger item = 0; item < [list numberOfItemsInSection:section]; item++)
+            HARNESS_CHECK([list.indexPathsForVisibleItems containsObject:[NSIndexPath indexPathForItem:item inSection:section]]);
+    SGSetEnabled(SGRKeyPlaylistHideRecommendations, YES);
+    scrollHidden();
+    [controller.view removeFromSuperview];
+    [defaults setObject:saved forKey:SGRKeyPlaylistHideRecommendations];
+    SGPrefsChanged();
+}
+
 static void check(Class listClass, Class rowClass) {
     UIView *page = [UIView new];
     TestList *list = [[listClass alloc] initWithFrame:CGRectMake(0, 0, 320, 400)
@@ -330,6 +391,8 @@ static void check(Class listClass, Class rowClass) {
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     self.traitOverrides.displayScale = 3;
+    checkRecommendations(self.view, 11, NO, 764, 1276);
+    checkRecommendations(self.view, 1000, YES, 64060, 64636);
     checkMix(LegacyList.class, MixPage.class, YES);
     checkFreeToolbar(LegacyList.class);
     check(LegacyList.class, MockDefaultToolbarElement.class);

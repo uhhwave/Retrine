@@ -88,6 +88,10 @@ static void recoveryAfter(dispatch_time_t when, dispatch_queue_t queue, dispatch
 #define dispatch_source_cancel timerCancel
 #define dispatch_source_set_event_handler deadlineHandler
 #define send sg_lyrics_send
+#import "Shared/LyricsSources/LyricsInvocation.m"
+#import "Shared/LyricsSources/LyricsPins.m"
+#import "Shared/LyricsSources/LyricsRanking.m"
+#import "Shared/LyricsSources/LyricsTrackMetadata.m"
 #import "Shared/LyricsSources/LyricsSources.m"
 #undef send
 #undef dispatch_source_set_event_handler
@@ -1797,7 +1801,7 @@ static void checkBackgroundRecoveryClock(void) {
         [f advance];
         if (mode == 1) {
             CHECK(f.starts.count == 2 && walk.deferred && walk.retries == 0 && !walk.retryScheduled);
-            CHECK(walk.finished && !walk.settled && [blockers(walk) isEqual:@[@"musixmatch"]]);
+            CHECK(walk.finished && !walk.settled && [SGLyricsBlockers(walk) isEqual:@[@"musixmatch"]]);
             sg_testApplication.applicationState = UIApplicationStateActive;
             SGLyricsResumeDeferred();
             CHECK(!walk.deferred && !sg_virtualTimers.count);
@@ -2215,7 +2219,7 @@ static void checkSoundtrackRetry(void) {
                 if (walk) pending = [done copy];
                 else done([outcome isEqual:@"found"] ? expected : nil);
             };
-            SGLyricsInvoke(provider, query, ^BOOL { return !walk || currentWalk(walk); }, ^(SGLyricsResult *result, BOOL failed) {
+            SGLyricsInvoke(provider, query, ^BOOL { return !walk || SGLyricsCurrentWalk(walk); }, ^(SGLyricsResult *result, BOOL failed) {
                 CHECK(!finished && NSThread.isMainThread);
                 CHECK(result == (([outcome isEqual:@"found"] || (annotated && [outcome isEqual:@"empty"])) ? expected : nil));
                 CHECK(failed == ([outcome isEqual:@"timeout"] || [outcome isEqual:@"refused"]));
@@ -7342,7 +7346,7 @@ static SGLyricsResult *alsongResultWith(NSString *text, NSNumber *recordID) {
 
 static void checkAlsongPins(void) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    setUp();
+    SGLyricsSourcesSetUp();
     sg_testApplication.applicationState = UIApplicationStateActive;
 
     // 1. Separate pin dictionaries, mutual exclusion on replacement, and unpin clearing both.

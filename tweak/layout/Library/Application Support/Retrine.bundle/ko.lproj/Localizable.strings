@@ -204,18 +204,14 @@
 
 "clover.lock.cache" = "캐시 확인 중…";
 "clover.lock.card" = "카드 준비됨";
-"clover.lock.cards" = "카드 준비 완료";
 "clover.lock.clip" = "클립 준비됨";
 "clover.lock.clip_failed" = "클립 생성 실패";
 "clover.lock.encoding" = "카드 인코딩 실패";
 "clover.lock.foreground" = "포그라운드 대기 중";
-"clover.lock.partial" = "일부 캐시됨";
-"clover.lock.preparing_cards" = "카드 준비 중";
 "clover.lock.preparing_clip" = "클립 준비 중…";
 "clover.lock.preview" = "미리보기 준비 중…";
 "clover.lock.preview_failed" = "미리보기 실패";
 "clover.lock.support" = "3:4 아트워크 지원 대기 중";
-"clover.lock.unavailable" = "카드 사용 불가";
 
 "clover.metal.background" = "지원하지 않는 가사 배경 바인딩입니다.";
 "clover.metal.binding" = "지원하지 않는 프래그먼트 바인딩: %@";
@@ -247,9 +243,6 @@
 "clover.card.play" = "▶ 재생";
 "clover.card.post" = "←   게시물";
 "clover.card.rest" = "간주";
-"clover.design.native" = "기본";
-"clover.design.original" = "원본";
-"clover.design.title" = "카드 디자인";
 "clover.library.lyrics" = "동기화 가사 (내장)";
 "clover.lock.playback" = "재생 대기 중";
 "clover.performance.auto" = "자동";
@@ -261,7 +254,6 @@
 "clover.performance.saver" = "배터리 절약";
 "clover.performance.scaled" = "최대 %ld FPS · 플레이어 해상도 %ld%%";
 "clover.performance.title" = "성능";
-"clover.settings.card_intro" = "기본 디자인은 필요한 순간에만 가사를 그립니다. 원본은 WebKit으로 파일의 디자인을 그대로 구현합니다. 카드를 준비하는 동안 Spotify를 열어 두세요. 배터리를 더 소모할 수 있으며 파일이 바뀌면 기본 디자인으로 돌아갑니다.";
 "clover.settings.count" = "가져옴: %lu개";
 "clover.settings.discord" = "Discord";
 "clover.settings.enable" = "Clover 활성화";
@@ -335,6 +327,7 @@
 "liked.all" = "전체 선택";
 "liked.search" = "제목, 아티스트 또는 앨범";
 "liked.search.loading" = "검색 중…";
+"liked.search.no_results" = "‘%@’에 대한 검색 결과가 없어요.";
 "liked.search.partial" = "일부 곡을 검색할 수 없어요.";
 "liked.none" = "전체 선택 해제";
 "liked.color" = "다중 선택 색상";
@@ -388,6 +381,10 @@
 "player.audio_quality.tier.very_high" = "매우 높음";
 "player.audio_quality.title" = "오디오 품질";
 "player.audio_quality.yes" = "예";
+"player.automix.crossfading" = "크로스페이드 중";
+"player.automix.crossfading.accessibility" = "다음 곡으로 크로스페이드 중입니다";
+"player.automix.mixing" = "믹싱 중";
+"player.automix.mixing.accessibility" = "다음 곡으로 믹싱 중입니다";
 "player.grabber.close" = "플레이어 닫기";
 "player.video.add" = "동영상 추가";
 "player.video.confirm" = "이 뮤직비디오를 삭제할까요?";
@@ -554,6 +551,8 @@
 "settings.album.queue.songs_format" = "노래 %lu곡";
 "settings.album.title" = "앨범";
 "album.search" = "곡 제목 또는 아티스트";
+"album.search.like" = "좋아요한 곡에 추가";
+"album.search.menu_failed" = "곡 옵션을 열 수 없어요. 앨범에서 곡 옆의 ⋯을 눌러 보세요.";
 "settings.album.search" = "아래로 당겨 곡 검색";
 "settings.album.search_hint" = "앨범이나 EP 맨 위에서 아래로 당기면 곡 제목이나 피처링을 포함한 참여 아티스트 이름으로 검색할 수 있어요.";
 "settings.album.tracks.header" = "트랙";
@@ -621,6 +620,15 @@
 "settings.appearance.page_zoom.subtitle" = "누른 커버에서 앨범과 플레이리스트가 펼쳐지고, 뒤로 가면 커버로 돌아갑니다. 다시 시작하면 적용됩니다";
 "settings.appearance.title" = "화면 모양";
 
+"settings.appbackground.artwork" = "재생 중인 곡의 앨범 커버";
+"settings.appbackground.failed" = "배경 사진을 변경할 수 없어요";
+"settings.appbackground.keywords" = "배경화면 배경 사진 앨범 커버 아트워크 단색 색상";
+"settings.appbackground.note" = "탐색 화면에 바로 적용돼요. 글자가 잘 보이도록 색상과 사진을 조정해요. 전체 화면 플레이어는 별도의 배경 설정을 사용해요.";
+"settings.appbackground.photo" = "내 사진";
+"settings.appbackground.remove" = "사진 삭제";
+"settings.appbackground.replace" = "사진 교체";
+"settings.appbackground.solid" = "단색";
+
 "settings.appicon.choice.default" = "기본";
 "settings.appicon.error.alert.title" = "아이콘이 변경되지 않음";
 "settings.appicon.title" = "앱 아이콘";
@@ -634,6 +642,7 @@
 "settings.artist.artist_facts.title" = "아티스트 관련 정보";
 "settings.artist.cut_out_play.footer" = "재생 기호 모양으로 버튼을 뚫어 뒤 배경이 비칩니다.";
 "settings.artist.cut_out_play.title" = "뚫린 재생 버튼";
+"settings.artist.follow_heart.title" = "팔로우 버튼을 하트로 표시";
 "settings.artist.header.header" = "헤더";
 "settings.artist.hidden_releases.empty" = "숨긴 릴리스 없음";
 "settings.artist.hidden_releases.footer" = "아티스트 페이지나 모두 보기 목록에서 릴리스를 길게 누르면 그곳에서 숨길 수 있습니다. 여기서 쓸어넘기면 다시 표시됩니다.";
@@ -707,13 +716,16 @@
 "settings.artist.motion.title" = "움직이는 아티스트 아트워크";
 "settings.artist.native.hide.music_videos.title" = "뮤직비디오";
 "settings.artist.native.hide_on_page.header" = "페이지에서 숨기기";
-"settings.artist.photo.header" = "사진";
 "settings.artist.profile.busy" = "아티스트 프로필을 준비하는 중…";
 "settings.artist.profile.edit" = "아티스트 사진 또는 동영상 변경";
 "settings.artist.profile.error" = "프로필을 변경하지 못했어요. 파일과 저장 공간을 확인해 주세요.";
 "settings.artist.profile.hint" = "이 기기에서 현재 계정에만 적용돼요. 동영상은 최대 30초까지 소리 없이 반복 재생돼요.";
 "settings.artist.photo_fade.title" = "흐림 효과로 페이드";
 "settings.artist.play.header" = "재생";
+"settings.artist.popular.default" = "Spotify 기본값";
+"settings.artist.popular.hide" = "재생 횟수 숨기기";
+"settings.artist.popular.hint" = "표시할 최대 곡 수를 정하거나 Spotify의 더 보기 버튼을 그대로 사용합니다.";
+"settings.artist.popular.limit" = "인기 곡 표시 수";
 "settings.artist.preview.a11y" = "아티스트 미리보기";
 "settings.artist.share_in_header.title" = "헤더의 공유 버튼";
 "settings.artist.spotify_own.header" = "Spotify 자체 기능";
@@ -971,7 +983,7 @@
 "settings.automix.blendlength.title" = "블렌드 길이";
 "settings.automix.footer.note" = "AutoMix를 사용하려면 Premium이 필요합니다. 무료 계정은 'Premium, 광고 및 개인정보 보호'에서 'Premium 위장'을 켜세요.";
 "settings.automix.footer.style" = "비트 일치는 Spotify가 만든 일부 플레이리스트에만 적용됩니다. 내 플레이리스트는 Spotify 대기열이나 플레이리스트 화면의 ⋯ 메뉴에서 믹스도 켜세요.";
-"settings.automix.player.footer" = "재설계 플레이어에서 적용됩니다. 진행 막대와 커버에는 크로스페이드만 표시됩니다. 비트 일치 전환은 Spotify가 시각을 알려 주지 않기 때문입니다.";
+"settings.automix.player.footer" = "두 플레이어 모두 곡이 이어질 때 진행 막대가 빛나고 전환 방식이 표시됩니다. 재설계 플레이어에서는 대기열에 전환을 표시하고 진행 막대와 커버에서 크로스페이드를 미리 볼 수도 있습니다.";
 "settings.automix.preview.accessibility" = "AutoMix, %@, %@";
 "settings.automix.preview.beatmatched.subtitle" = "%ld초 블렌드, 비트에 맞춤";
 "settings.automix.preview.beatmatched.title" = "비트 매칭 믹스";
@@ -1529,7 +1541,7 @@
 "settings.library.playing_color.title" = "재생 중인 곡의 색상";
 "settings.library.liked.title" = "좋아요 표시한 곡 커버";
 "settings.library.liked.pin" = "검색·정렬 바 고정";
-"settings.library.liked.pin_hint" = "아티스트별 좋아요한 곡 목록을 스크롤해도 검색창과 정렬 버튼이 상단에 고정돼요.";
+"settings.library.liked.pin_hint" = "앨범, EP, 아티스트별 좋아요한 곡 목록을 스크롤해도 검색창이 상단에 고정돼요.";
 "settings.library.liked.pull" = "플레이리스트와 좋아요한 곡에서 당겨서 검색";
 "settings.library.liked.pull_hint" = "목록 맨 위에서 아래로 당기면 제목, 아티스트 또는 앨범으로 검색할 수 있어요.";
 "settings.library.liked.default" = "기본";
@@ -1920,6 +1932,14 @@
 "settings.lyricslook.adjust.hint.a11y" = "슬라이더 열기";
 "settings.lyricslook.adjust.value.custom" = "사용자 지정";
 "settings.lyricslook.blur.title" = "흐림";
+"settings.lyrics.colors.title" = "가사 색상";
+"settings.lyrics.colors.white" = "모두 흰색";
+"settings.lyrics.colors.custom" = "사용자 지정 색상";
+"settings.lyrics.colors.solo" = "솔로 가사";
+"settings.lyrics.colors.lead" = "듀엣 · 첫 번째 보컬";
+"settings.lyrics.colors.second" = "듀엣 · 두 번째 보컬";
+"settings.lyrics.colors.backing" = "코러스";
+"settings.lyrics.colors.reset" = "사용자 지정 색상 초기화";
 "settings.lyrics.rhymes.title" = "영어 가사 라임 강조";
 "settings.lyrics.study.actions" = "가사 줄 메뉴";
 "settings.lyrics.study.loading" = "단어를 찾는 중…";
@@ -2289,6 +2309,7 @@
 "settings.nowplayingbar.hide_like.title" = "좋아요 버튼";
 "settings.nowplayingbar.inline_artist.subtitle" = "탭 사이 막대에 공간이 될 때 두 번째 줄로 표시";
 "settings.nowplayingbar.inline_artist.title" = "최소화했을 때 제목 아래 아티스트";
+"settings.nowplayingbar.listening_banner.title" = "재생 중인 기기 배너";
 "settings.nowplayingbar.hold_drag_resize.title" = "길게 누르고 드래그하여 크기 조절";
 "settings.nowplayingbar.minimize.subtitle" = "페이지를 아래로 스크롤할 때 두 탭 사이에 배치";
 "settings.nowplayingbar.minimize.title" = "스크롤할 때 최소화";
@@ -2911,9 +2932,12 @@
 "settings.pixie.backup.off_confirm.message" = "이 기기에서 오프라인일 때 콘텐츠를 재생할 수 없게 됩니다. 다운로드한 항목이 모두 삭제됩니다.";
 "settings.pixie.backup.off_confirm.title" = "오프라인 액세스를 끌까요?";
 "settings.pixie.backup.open" = "Spotify에서 열기";
+"settings.pixie.backup.access" = "오프라인 액세스";
+"settings.pixie.backup.hide" = "오프라인 백업 숨기기";
+"settings.pixie.backup.visibility_error" = "Spotify에서 내 라이브러리를 업데이트하지 못했습니다. 다시 시도해 주세요.";
 "settings.pixie.backup.title" = "오프라인 백업";
 "settings.pixie.backup.unchanged" = "Spotify가 오프라인 액세스를 바꾸지 않았습니다. %@";
-"settings.pixie.footer.backup" = "새 트랙은 Spotify를 다시 시작한 뒤 오프라인 백업에 나타납니다. 이 스위치는 Spotify 자체의 오프라인 액세스입니다.";
+"settings.pixie.footer.backup" = "오프라인 백업을 숨기면 모든 기기의 내 라이브러리에서 사라지고, 숨기기를 해제하면 다시 표시됩니다. 오프라인 액세스나 다운로드에는 영향이 없습니다.";
 "settings.pixie.footer.lyrics" = "다운로드한 곡의 가사를 받고 저장된 가사를 관리합니다.";
 "settings.pixie.header.download_backup" = "다운로드 및 오프라인 백업";
 "settings.pixie.header.lyrics" = "가사";
@@ -3108,6 +3132,14 @@
 "settings.player.connect_sheet_switcher.title" = "비디오 전환기에서 연결 시트 열기";
 "settings.player.controls.footer" = "음량 설정은 이 iPhone의 음량 슬라이더를 컨트롤 아래에 추가하고, 다른 기기에서 재생 중일 때는 스피커 음량 슬라이더를 추가합니다. '커버 색상 따르기'를 켜면 좋아요, 셔플, 반복 버튼이 재생 중인 노래의 색상으로 표시됩니다. '음악 앱 아이콘'과 '기기 버튼에 색상 표시'는 즉시 적용됩니다. 일부 다른 설정은 Spotify를 다시 시작해야 적용됩니다.";
 "settings.player.controls.header" = "컨트롤";
+"settings.player.elements.header" = "플레이어 요소";
+"settings.player.elements.hidden" = "숨김";
+"settings.player.elements.options" = "가사 옵션 버튼";
+"settings.player.elements.options.keywords" = "번역 메뉴";
+"settings.player.elements.queue" = "대기열 검색창";
+"settings.player.elements.solid" = "글래스 없음";
+"settings.player.elements.timestamp" = "가사 스크롤 시간 표시";
+"settings.player.elements.timestamp.keywords" = "스크롤 중 시간 타임스탬프";
 "settings.player.cover_cd.subtitle" = "앨범 커버 옆에 회전하는 CD를 표시합니다";
 "settings.player.cover_cd.title" = "CD와 함께";
 "settings.player.disable_canvas.title" = "Canvas 비활성화";
@@ -3690,6 +3722,9 @@
 "settings.stats.time.hours_minutes" = "%lld시간 %lld분";
 "settings.stats.time.less_than_minute" = "1분 미만";
 "settings.stats.time.minutes" = "%lld분";
+
+"settings.streams.artist_liked" = "아티스트별 좋아요 표시한 곡";
+"settings.streams.show" = "Spotify 재생 횟수 표시";
 
 "settings.tabbar.action.add_tab" = "탭 추가…";
 "settings.tabbar.add_tab.title" = "탭 추가";

@@ -13,7 +13,7 @@
 
 <p align="center">
   <a href="https://github.com/oneulddu/Retrine/releases"><img src="https://img.shields.io/github/v/release/oneulddu/Retrine?label=Release&amp;color=1F6FEB" alt="GitHub Release"></a>
-  <img src="https://img.shields.io/badge/Spotify-9.1.90%20%7C%209.2.0%20%7C%209.2.2%20%7C%209.2.4%20%7C%209.2.6-16834B" alt="Spotify 9.1.90 | 9.2.0 | 9.2.2 | 9.2.4 | 9.2.6">
+  <img src="https://img.shields.io/badge/Spotify-9.1.90%20%7C%209.2.0%20%7C%209.2.2%20%7C%209.2.4%20%7C%209.2.6%20%7C%209.2.10-16834B" alt="Spotify 9.1.90 | 9.2.0 | 9.2.2 | 9.2.4 | 9.2.6 | 9.2.10">
   <img src="https://img.shields.io/badge/Redesign-iOS%2026%2B-4B5363" alt="Redesign · iOS 26+">
   <img src="https://img.shields.io/badge/Native-iOS%2016.1%2B-4B5363" alt="Native · iOS 16.1+">
   <a href="#지원-언어"><img src="https://img.shields.io/badge/Languages-6-526A86" alt="6 Languages"></a>
@@ -158,7 +158,7 @@ Retrine의 UI, 모드 설정, **Retrine에서 열기** Safari 확장 프로그�
 
 | 항목 | 지원 범위 |
 |---|---|
-| **Spotify** | **9.1.90**, **9.2.0**, **9.2.2**, **9.2.4**, **9.2.6**(배포 및 Pixie 기준 버전)의 복호화된 IPA를 지원합니다. 다른 버전에서도 빌드 시 IPA를 검사해 Pixie와 WireGuard를 자동으로 맞추며, 검증을 통과하지 못하면 빌드를 중단합니다. 지원 목록에 없는 버전에서는 경고를 표시하지만 앱 실행을 막지는 않습니다. |
+| **Spotify** | **9.1.90**, **9.2.0**, **9.2.2**, **9.2.4**, **9.2.6**(배포 및 Pixie 기준 버전), **9.2.10**(실험적 호환 버전)의 복호화된 IPA를 지원합니다. 다른 버전에서도 빌드 시 IPA를 검사해 Pixie와 WireGuard를 자동으로 맞추며, 검증을 통과하지 못하면 빌드를 중단합니다. 지원 목록에 없는 버전에서는 경고를 표시하지만 앱 실행을 막지는 않습니다. |
 | **재설계 화면 · 잠금 화면 전체 화면 아트워크** | **iOS 26 이상** |
 | **Spotify 기본 화면** | iOS 16.1 이상 |
 | **Live Activity** | iOS 17 이상 |
@@ -277,10 +277,11 @@ Mac에서 `make install`을 실행하면 프로비저닝 프로필에 명시된 
 
 ## Pixie 네이티브 다운로드 (실험적)
 
-IPA에는 Pixie의 네이티브 다운로드 관리자가 기본으로 포함되며, 오프라인 백업과 가사 자동 저장 기능을 함께 지원합니다. Spotify **9.1.90**, **9.2.0**, **9.2.2**, **9.2.4**, **9.2.6** 빌드는 저장소 프로필을 쓰고, 그 밖의 빌드는 빌드 시 IPA에서 패치 위치를 자동으로 찾아 검증합니다. 위치를 하나라도 증명하지 못하면 추측해서 패치하지 않고 빌드를 중단합니다. 제외하려면 `PIXIE=0`(파이프라인에서는 `--no-pixie`)을 지정하세요.
+IPA에는 Pixie의 네이티브 다운로드 관리자가 기본으로 포함되며, 오프라인 백업과 가사 자동 저장 기능을 함께 지원합니다. Spotify **9.1.90**, **9.2.0**, **9.2.2**, **9.2.4**, **9.2.6**, **9.2.10** 빌드는 저장소 프로필을 쓰고, 그 밖의 빌드는 빌드 시 IPA에서 패치 위치를 자동으로 찾아 검증합니다. 위치를 하나라도 증명하지 못하면 추측해서 패치하지 않고 빌드를 중단합니다. 제외하려면 `PIXIE=0`(파이프라인에서는 `--no-pixie`)을 지정하세요.
 
 - **9.2.0 · 9.2.2:** 다운로드, 앱 재시작 후 유지, 삭제를 실기기에서 확인했습니다. 9.2.2에서는 앨범 다운로드, 오프라인 재생, M4A·Ogg 내보내기도 확인했습니다.
 - **9.2.4 · 9.2.6:** 곡 다운로드와 9.2.6의 내보내기·오프라인 재생·재시작 유지를 실기기에서 확인했습니다.
+- **9.2.10(실험적 호환):** 제한·예약 필드가 포인터로 바뀌어 프로필과 런타임 어댑터를 거기에 맞췄습니다. 실기기에서 다운로드와 비행기 모드 오프라인 재생을 확인했으며, 콜드 스타트 후 오프라인 재생과 내보내기는 아직 확인하지 않았습니다.
 - 장기 오프라인 라이선스 갱신은 아직 검증되지 않았습니다.
 
 지원 빌드와 세부 제한 사항: [docs/pixie.md](docs/pixie.md) (영문)
@@ -310,6 +311,7 @@ IPA에는 Pixie의 네이티브 다운로드 관리자가 기본으로 포함되
 ## 개발자용 문서
 
 - [AGENTS.md](AGENTS.md): 소스 레이어, 검사 및 빌드 명령
+- [docs/tweaks.md](docs/tweaks.md): 소스 아키텍처 및 `tweak/Sources/` 모듈 맵
 - [CHANGELOG.md](CHANGELOG.md): 버전별 전체 변경 내역
 - [docs/wireguard.md](docs/wireguard.md): WireGuard / 프록시 설계와 검증
 - [docs/pixie.md](docs/pixie.md): Pixie 네이티브 다운로드 타깃과 제한 사항

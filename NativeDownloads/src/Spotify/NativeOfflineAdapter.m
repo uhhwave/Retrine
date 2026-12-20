@@ -204,45 +204,55 @@ static NSString *urlText(id value) {
     if([value respondsToSelector:@selector(absoluteString)])return [value absoluteString];
     return [value isKindOfClass:NSString.class]?value:nil;
 }
-#if SAP_PROFILE_QUOTA_INDIRECT
-// Some newer builds keep each quota counter behind its own pointer in the
-// manager instead of one contiguous block. The target records the pointer
-// slots and the width of the value each one addresses.
-static BOOL sapReadIndirectQuota(uintptr_t manager,uintptr_t pointerOffset,unsigned sourceSize,uint64_t *out) {
-    uintptr_t field=0;uint64_t value=0;uint32_t word=0;
-    if(!readMemory(manager+pointerOffset,&field,8)||!field)return NO;
-    if(sourceSize==4){if(!readMemory(field,&word,4))return NO;value=word;}
-    else if(sourceSize==8){if(!readMemory(field,&value,8))return NO;}
-    else return NO;
-    *out=value;return YES;
-}
-#endif
-
+#define SAPHex(value) [NSString stringWithFormat:@"0x%llx",(unsigned long long)(value)]
 static BOOL nativeState(id wrapper,void **manager,uintptr_t *image,NSMutableDictionary *out) {
-    if(!SAPRuntimeProfileAdmitted()||!SAPProfileReservationCountersVerified)return NO;
+    // native_failure names the first failed identity check so a device trace can pinpoint it.
+    if(!SAPRuntimeProfileAdmitted()){out[@"native_failure"]=@"profile_not_admitted";return NO;}
+    if(!SAPProfileReservationCountersVerified){out[@"native_failure"]=@"reservation_counters_unverified";return NO;}
     uintptr_t pointer=0,table=0;
-    if(!readMemory((uintptr_t)(__bridge void *)wrapper+8,&pointer,8)||!pointer||!readMemory(pointer,&table,8))return NO;
+    BOOL held=SAPProfileManagerHolderOffset!=0;
+    if(!readMemory((uintptr_t)(__bridge void *)wrapper+8,&pointer,8)){out[@"native_failure"]=held?@"wrapper_holder_unreadable":@"wrapper_manager_unreadable";return NO;}
+    if(!pointer){out[@"native_failure"]=held?@"wrapper_holder_null":@"wrapper_manager_null";return NO;}
+    // 9.2.10's ivar points at a holder object that keeps the offline manager at a profile-owned offset.
+    if(held) {
+        uintptr_t holder=pointer;pointer=0;
+        if(!readMemory(holder+SAPProfileManagerHolderOffset,&pointer,8)){out[@"native_failure"]=@"holder_manager_unreadable";out[@"observed_holder"]=SAPHex(holder);return NO;}
+        if(!pointer){out[@"native_failure"]=@"holder_manager_null";out[@"observed_holder"]=SAPHex(holder);return NO;}
+    }
+    if(!readMemory(pointer,&table,8)){out[@"native_failure"]=@"manager_vtable_unreadable";return NO;}
     Dl_info info={0};
-    if(!dladdr((void *)table,&info)||!info.dli_fbase)return NO;
+    if(!dladdr((void *)table,&info)||!info.dli_fbase){
+        out[@"native_failure"]=@"manager_vtable_unresolved";out[@"observed_vtable"]=SAPHex(table);return NO;
+    }
     *image=(uintptr_t)info.dli_fbase;
-    if(table-*image+UINT64_C(0x100000000)!=SAP_TARGET_MANAGER_VTABLE||!supportedImage(*image))return NO;
+    uint64_t normalized=table-*image+UINT64_C(0x100000000);
+    if(normalized!=SAP_TARGET_MANAGER_VTABLE||!supportedImage(*image)){
+        out[@"native_failure"]=normalized!=SAP_TARGET_MANAGER_VTABLE?@"manager_vtable_mismatch":@"manager_image_unsupported";
+        out[@"observed_vtable_va"]=SAPHex(normalized);out[@"expected_vtable_va"]=SAPHex(SAP_TARGET_MANAGER_VTABLE);
+        out[@"observed_vtable_image"]=info.dli_fname?@(info.dli_fname):@"unresolved";
+        out[@"observed_image_admitted"]=@(SAPProfileMatchesImage(*image));
+        return NO;
+    }
     // This wrapper is captured only from SPTOfflineManagerImplementation's
     // verified initializer. Require its C++ vtable and first method to resolve
     // inside the same exact Spotify image before using the unchanged field layout.
     uintptr_t firstMethod=0;Dl_info methodInfo={0};
-    if(!readMemory(table,&firstMethod,sizeof(firstMethod)) ||
-       !dladdr((void *)firstMethod,&methodInfo) ||
-       (uintptr_t)methodInfo.dli_fbase!=*image)return NO;
-    out[@"manager_vtable_va"]=[NSString stringWithFormat:@"0x%llx",(unsigned long long)(table-*image+UINT64_C(0x100000000))];
+    if(!readMemory(table,&firstMethod,sizeof(firstMethod))){out[@"native_failure"]=@"first_method_unreadable";return NO;}
+    if(!dladdr((void *)firstMethod,&methodInfo)||(uintptr_t)methodInfo.dli_fbase!=*image){
+        out[@"native_failure"]=@"first_method_outside_image";out[@"observed_first_method"]=SAPHex(firstMethod);
+        out[@"observed_first_method_image"]=methodInfo.dli_fname?@(methodInfo.dli_fname):@"unresolved";
+        return NO;
+    }
+    out[@"manager_vtable_va"]=SAPHex(normalized);
     uint8_t code[sizeof(setterCode)];
-    if(!readMemory(*image+setterOffset,code,sizeof(code)))return NO;
+    if(!readMemory(*image+setterOffset,code,sizeof(code))){out[@"native_failure"]=@"setter_unreadable";return NO;}
     BOOL guarded=!memcmp(code,SAPGuardedSetterHead,sizeof(SAPGuardedSetterHead));
     if(guarded) {
         uint8_t stub[sizeof(SAPRestrictionTrampoline)];
         if(memcmp(code+4,setterCode+4,sizeof(code)-4) ||
             !readMemory(*image+SAPRestrictionCaveOffset,stub,sizeof(stub)) ||
-            memcmp(stub,SAPRestrictionTrampoline,sizeof(stub)))return NO;
-    } else if(memcmp(code,setterCode,sizeof(code)))return NO;
+            memcmp(stub,SAPRestrictionTrampoline,sizeof(stub))){out[@"native_failure"]=@"setter_guard_mismatch";return NO;}
+    } else if(memcmp(code,setterCode,sizeof(code))){out[@"native_failure"]=@"setter_bytes_mismatch";return NO;}
     out[@"restriction_guard_active"]=@(guarded);
     int modeKind=keyModeKind(*image);
     out[@"key_mode_runtime_selectable"]=@(modeKind==2);
@@ -253,40 +263,58 @@ static BOOL nativeState(id wrapper,void **manager,uintptr_t *image,NSMutableDict
     // Widened to also cover +0x2b0/+0x2b4: the live reservation counters the slot-reserving
     // function (analysis/queue_track_limit.txt @0x10533b28c) compares against these same
     // limits before it returns TOO_MANY_TRACKS(19). Cross-checked against analysis/queue_restriction_refs.txt.
-    int32_t currentTracks=0,currentEpisodes=0,tracks=0,episodes=0;
-    int64_t duration=0,episodeDuration=0,abpDuration=0;
-#if SAP_PROFILE_QUOTA_INDIRECT
-    uint64_t quotaValue=0;
-    if(!sapReadIndirectQuota(pointer,SAPProfileQuotaPtrCurrentTracks,SAPProfileQuotaSizeCurrentTracks,&quotaValue))return NO;
-    currentTracks=(int32_t)quotaValue;
-    if(!sapReadIndirectQuota(pointer,SAPProfileQuotaPtrCurrentEpisodes,SAPProfileQuotaSizeCurrentEpisodes,&quotaValue))return NO;
-    currentEpisodes=(int32_t)quotaValue;
-    if(!sapReadIndirectQuota(pointer,SAPProfileQuotaPtrTracks,SAPProfileQuotaSizeTracks,&quotaValue))return NO;
-    tracks=(int32_t)quotaValue;
-    if(!sapReadIndirectQuota(pointer,SAPProfileQuotaPtrEpisodes,SAPProfileQuotaSizeEpisodes,&quotaValue))return NO;
-    episodes=(int32_t)quotaValue;
-    if(!sapReadIndirectQuota(pointer,SAPProfileQuotaPtrDuration,SAPProfileQuotaSizeDuration,&quotaValue))return NO;
-    duration=(int64_t)quotaValue;
-    if(!sapReadIndirectQuota(pointer,SAPProfileQuotaPtrEpisodeDuration,SAPProfileQuotaSizeEpisodeDuration,&quotaValue))return NO;
-    episodeDuration=(int64_t)quotaValue;
-    if(!sapReadIndirectQuota(pointer,SAPProfileQuotaPtrAbpDuration,SAPProfileQuotaSizeAbpDuration,&quotaValue))return NO;
-    abpDuration=(int64_t)quotaValue;
-#else
-    uint8_t data[0x30];
-    if(!readMemory(pointer+SAPProfileQuotaBlockOffset,data,sizeof(data)))return NO;
-    memcpy(&currentTracks,data,4);memcpy(&currentEpisodes,data+4,4);memcpy(&tracks,data+8,4);
-    memcpy(&duration,data+0x10,8);memcpy(&episodes,data+0x18,4);
-    memcpy(&episodeDuration,data+0x20,8);memcpy(&abpDuration,data+0x28,8);
-#endif
-    if(currentTracks<0||currentEpisodes<0||tracks<0||episodes<0||duration<0||duration>INT32_MAX||episodeDuration<0||episodeDuration>INT32_MAX||abpDuration<0||abpDuration>INT32_MAX)return NO;
+    int32_t currentTracks,currentEpisodes,tracks,episodes;int64_t duration,episodeDuration,abpDuration;
+    // 9.2.10 stores each quota/counter field behind a pointer at an 8-byte stride instead of
+    // inlining them in one contiguous block; dereference each field fail-closed on a null or
+    // unreadable pointer. Older builds keep the exact inline layout and offsets.
+    static const struct{uint16_t inlineOffset;uint8_t width;}quotaFields[7]=
+        {{0,4},{4,4},{8,4},{0x10,8},{0x18,4},{0x20,8},{0x28,8}};
+    int64_t quotaValues[7];
+    for(int i=0;i<7;i++){
+        uint64_t raw=0;uint8_t width=quotaFields[i].width;
+        if(SAPProfileQuotaIndirect){
+            uintptr_t field=0;
+            if(!readMemory(pointer+SAPProfileQuotaBlockOffset+(uintptr_t)i*8,&field,sizeof(field))||!field||!readMemory(field,&raw,width)){
+                out[@"native_failure"]=@"quota_field_unreadable";out[@"quota_field_index"]=@(i);return NO;
+            }
+        }else if(!readMemory(pointer+SAPProfileQuotaBlockOffset+quotaFields[i].inlineOffset,&raw,width)){
+            out[@"native_failure"]=@"quota_field_unreadable";out[@"quota_field_index"]=@(i);return NO;
+        }
+        quotaValues[i]=(width==4)?(int64_t)(int32_t)(uint32_t)raw:(int64_t)raw;
+    }
+    currentTracks=(int32_t)quotaValues[0];currentEpisodes=(int32_t)quotaValues[1];tracks=(int32_t)quotaValues[2];
+    duration=quotaValues[3];episodes=(int32_t)quotaValues[4];episodeDuration=quotaValues[5];abpDuration=quotaValues[6];
+    if(currentTracks<0||currentEpisodes<0||tracks<0||episodes<0||duration<0||duration>INT32_MAX||episodeDuration<0||episodeDuration>INT32_MAX||abpDuration<0||abpDuration>INT32_MAX){out[@"native_failure"]=@"quota_values_out_of_range";return NO;}
     out[@"current_tracks"]=@(currentTracks);out[@"current_episodes"]=@(currentEpisodes);
     out[@"music_limit"]=@(tracks);out[@"music_duration_seconds"]=@(duration);
     out[@"episode_limit"]=@(episodes);out[@"episode_duration_seconds"]=@(episodeDuration);out[@"abp_duration_seconds"]=@(abpDuration);
     out[@"supported_build"]=@YES;*manager=(void *)pointer;
-    // Queue field layout is verified separately from its target-owned offset.
+    // Queue field layout is verified separately from its target-owned offset; 0 means the
+    // profile has no verified queue-flag block.
     out[@"queue_flags_valid"]=@NO;
+    if(SAPProfileQueueFlagsOffset&&SAPProfileQueueFlagsIndirect) {
+        // 9.2.10 keeps each flag behind its own pointer. Slots are relative to the 0xc0 base:
+        // online, connection_allows_offlining, track/episode license expired, disk_full,
+        // sync_level (u32), allow_spotify_tracks, has_device_token.
+        static const struct{uint8_t slot,width;}flagFields[8]=
+            {{0x08,1},{0x10,1},{0x20,1},{0x28,1},{0x48,1},{0x80,4},{0x88,1},{0xa0,1}};
+        uint32_t v[8];BOOL readable=YES;
+        for(int i=0;i<8&&readable;i++){
+            uintptr_t field=0;v[i]=0;
+            readable=readMemory(pointer+SAPProfileQueueFlagsOffset+flagFields[i].slot,&field,sizeof(field))&&field&&
+                readMemory(field,&v[i],flagFields[i].width);
+        }
+        if(readable&&v[0]<=1&&v[1]<=1&&v[2]<=1&&v[3]<=1&&v[4]<=1&&v[5]<=64&&v[6]<=1&&v[7]<=1) {
+            out[@"queue_flags_valid"]=@YES;
+            out[@"online"]=@(v[0]);out[@"connection_allows_offlining"]=@(v[1]);
+            out[@"track_license_expired"]=@(v[2]);out[@"episode_license_expired"]=@(v[3]);
+            out[@"disk_full"]=@(v[4]);out[@"sync_level"]=@(v[5]);
+            out[@"allow_spotify_tracks"]=@(v[6]);out[@"token_flag"]=@(v[7]);
+        }
+        return YES;
+    }
     uint8_t flags[0x30];
-    if(readMemory(pointer+SAPProfileQueueFlagsOffset,flags,sizeof(flags))) {
+    if(SAPProfileQueueFlagsOffset&&readMemory(pointer+SAPProfileQueueFlagsOffset,flags,sizeof(flags))) {
         uint32_t syncLevel;memcpy(&syncLevel,flags+0x18,4);
         if(flags[1]<=1&&flags[2]<=1&&flags[4]<=1&&flags[0x1c]<=1&&syncLevel<=64) {
             out[@"queue_flags_valid"]=@YES;

@@ -15,14 +15,11 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 SOURCES = HERE.parent.parent / "tweak" / "Sources"
 MIX = "Redesigned/Player/PlayerMix.x"
+COMMANDS = "Shared/AutoMix/SGTransitionCommands.x"
 QUEUE = "Redesigned/Player/PlayerQueue.m"
 PREVIEW = "Shared/AutoMix/AutoMixPreview.m"
 
-# Renumber the same occurrence, including its page and stage ownership, not just the command clock.
-RENUMBER = """uint64_t old = _occurrence;
-        _occurrence = ++sg_clock.epoch;
-        if (old && _watchOccurrence == old) _watchOccurrence = _occurrence;
-        if (old && _blendOccurrence == old) _blendOccurrence = _occurrence;"""
+IGNORE_TARGET = ("confirmsTarget(sg_latest, reportPosition, wall, rate) && ", "")
 
 # The sliders' bands shared as one pair again: whichever slider lays out takes the pair into itself and places it anew.
 SHARED_BANDS = [
@@ -205,9 +202,10 @@ MUTATIONS = [
     (MIX, "a replacement cell proves B landed",
      [("SGRPlayerPageMatches(settled, sg_playURI, sg_playUID ?: _plan.toUID)", "(settled.cover && settled.cover != _anchor.cover)")],
      "artwork reloaded A at item zero never flashes red"),
-    (MIX, "a delayed command ignores the change of playing occurrence",
-     [("issued.epoch == sg_clock.epoch && issued.epoch == _occurrence && issued.serial == sg_latest.serial",
-       "issued.serial == sg_latest.serial")],
+    (COMMANDS, "a delayed command ignores the change of playing occurrence",
+     [("BOOL deliverArtwork = current && issued.epoch == sg_clock.epoch && sg_artwork;",
+       "uint64_t deliveryEpoch = sg_clock.epoch;\n        BOOL deliverArtwork = current && sg_artwork;"),
+      ("sg_artwork(issued.epoch, issued.serial);", "sg_artwork(deliveryEpoch, issued.serial);")],
      "artwork stale A command leaves B advancing over native A"),
     ("Redesigned/Player/PlayerArtwork.x", "geometry waits for settlement",
      [("    CGRect rect = [cell convertRect:geometry.localRect toView:host];",
@@ -229,11 +227,10 @@ MUTATIONS = [
     (MIX, "a replacement in A's slot is assumed to have rendered",
      [("if (eligible && (page != _renderCandidate || !page.cover.layer.presentationLayer))", "if (NO)")],
      "artwork replacement A is not snapshotted in its first frame"),
-    (MIX, "forward seeks enable restart from an in-flight report",
+    (COMMANDS, "forward seeks enable restart from an in-flight report",
      [("issued.restartable = isfinite(issued.target) && issued.target < issued.restartBefore;",
        "issued.restartable = isfinite(issued.target);"),
-      ("sg_reportPosition >= sg_latest.target - epsilon && sg_reportPosition <= sg_latest.target + allowance + epsilon &&",
-       ""),
+      IGNORE_TARGET,
       ("sg_latest.target < outStart;", "YES;")],
      "artwork forward seek ignores the in-flight pre-cut report"),
     (MIX, "both UIDs must be present for the incoming occurrence",
@@ -245,44 +242,42 @@ MUTATIONS = [
     (MIX, "an unanchored watcher sleeps until the acquisition window",
      [("[self waitSeconds:_anchor ? wait : MIN(wait, kHeldRetry)];", "[self waitSeconds:wait];")],
      "artwork silently settled A anchors before the lead"),
-    (MIX, "acknowledging a restart changes the command epoch",
-     # The old context advanced on acknowledgment of the delivered seek, even with a newer command enqueued.
-     # Merely renumbering after today's latest-serial check cannot drop that newer command: it prevents the restart.
-     [("    uint64_t _session, _cancelledSerial;", "    uint64_t _session, _cancelledSerial;\n    SGRCommandIntent _deliveredSeek;"),
-      ("    _cancelledSerial = issued.serial;", "    _deliveredSeek = issued;\n    _cancelledSerial = issued.serial;"),
-      ("    if (authorized) sg_latest.restartable = NO;",
-       "    authorized |= sg_latest.serial > _cancelledSerial && !sg_latest.delivered && "
-       "_deliveredSeek.serial == _cancelledSerial && _deliveredSeek.epoch == _occurrence && "
-       "_deliveredSeek.restartable && sg_clock.sequence > _deliveredSeek.watermark && "
-       "sg_latestReportWall > _deliveredSeek.issueWallTime && sg_reportPosition < outStart && "
-       "fabs(sg_reportPosition - _deliveredSeek.target) <= 0.001;\n"
-       "    if (authorized) { if (sg_latest.serial == _cancelledSerial) sg_latest.restartable = NO; " + RENUMBER + " }")],
+    (COMMANDS, "acknowledging a restart changes the command epoch",
+     # Acknowledging a delivered seek drops the newer intent still waiting on main.
+     [("static SGCommandIntent sg_latest;", "static SGCommandIntent sg_latest, delivered;"),
+      ("if (deliverArtwork) sg_latest.delivered = YES;",
+       "if (deliverArtwork) { sg_latest.delivered = YES; delivered = sg_latest; }"),
+      ("    if (*distinct) ++sg_clock.sequence;",
+       "    if (*distinct) ++sg_clock.sequence;\n"
+       "    if (currentIntent && !sg_latest.delivered && delivered.epoch == epoch && delivered.restartable && "
+       "fresh && wall > delivered.issueWallTime && confirmsTarget(delivered, reportPosition, wall, rate)) sg_latest = delivered;")],
      "artwork intervening restart report cannot drop the subsequent forward command"),
-    (MIX, "adopting facts changes the command epoch",
-     [("    sg_clock.restartBefore = restartBefore;", "    " + RENUMBER + "\n    sg_clock.restartBefore = restartBefore;")],
+    (COMMANDS, "adopting facts changes the command epoch",
+     [("static SGCommandIntent sg_latest;", "static SGCommandIntent sg_latest;\nstatic uint64_t revision;"),
+      ("sg_clock.restartBefore = position;", "++revision; sg_clock.restartBefore = position;"),
+      ("    sg_latest = issued;", "    uint64_t captured = revision;\n    sg_latest = issued;"),
+      ("BOOL current = issued.serial", "BOOL current = captured == revision && issued.serial")],
      "artwork cancellation survives same-occurrence fact loss and revision"),
-    (MIX, "the last delivered intent overrides the latest issued intent",
-     [("    BOOL current = issued.epoch", "    if (issued.epoch == sg_clock.epoch && issued.serial != sg_latest.serial) sg_latest = issued;\n    BOOL current = issued.epoch")],
+    (COMMANDS, "the last delivered intent overrides the latest issued intent",
+     [("        BOOL current = issued.serial", "        if (issued.epoch == sg_clock.epoch && issued.serial != sg_latest.serial) sg_latest = issued;\n        BOOL current = issued.serial")],
      "artwork older queued block cannot revive its superseded restart"),
-    (MIX, "delivery sequence alone establishes source freshness",
+    (COMMANDS, "delivery sequence alone establishes source freshness",
      [("sg_clock.sequence > sg_latest.watermark && fresh && wall > sg_latest.issueWallTime",
-       "sg_clock.sequence > sg_latest.watermark && distinct")],
+       "sg_clock.sequence > sg_latest.watermark && *distinct")],
      "artwork late delivery of a pre-command target sample cannot restart"),
-    (MIX, "any fresh early sample can acknowledge the seek",
-     [("sg_reportPosition >= sg_latest.target - epsilon && sg_reportPosition <= sg_latest.target + allowance + epsilon &&",
-       "")],
+    (COMMANDS, "any fresh early sample can acknowledge the seek",
+     [IGNORE_TARGET],
      "artwork fresh but incompatible pre-seek trajectory cannot restart"),
-    (MIX, "relative target is recomputed from the delivery-time player state",
-     [("dispatch_block_t apply = ^{ [sg_mixStage commandTarget:issued]; };",
-       "dispatch_block_t apply = ^{\n        SPTPlayerState *state = SGPlayerState();\n"
-       "        if (relative == 1 || relative == 2) {\n"
-       "            double late = position + (relative == 1 ? state.duration : positionOf(state));\n"
-       "            os_unfair_lock_lock(&sg_clockLock);\n            if (issued.serial == sg_latest.serial) {\n"
-       "                sg_latest.target = late; sg_latest.restartable = late < sg_latest.restartBefore;\n"
-       "            }\n            os_unfair_lock_unlock(&sg_clockLock);\n        }\n"
-       "        [sg_mixStage commandTarget:issued];\n    };")],
+    (COMMANDS, "relative target is recomputed from the delivery-time player state",
+     [("dispatch_block_t apply = ^{", "dispatch_block_t apply = ^{\n"
+       "        extern SPTPlayerState *SGPlayerState(void);\n        SPTPlayerState *state = SGPlayerState();\n"
+       "        double late = position + (relative == 1 ? state.duration : state.isPaused ? state.positionAsOfTimestamp : state.position);"),
+      ("if (deliverArtwork) sg_latest.delivered = YES;",
+       "if (current && (relative == 1 || relative == 2)) {\n"
+       "            sg_latest.target = late; sg_latest.restartable = late < sg_latest.restartBefore;\n"
+       "        }\n        if (deliverArtwork) sg_latest.delivered = YES;")],
      "artwork relative target is not counted twice after its report"),
-    (MIX, "project the seek base at unit speed",
+    (COMMANDS, "project the seek base at unit speed",
      [("sg_clock.position + issued.rate * MAX(", "sg_clock.position + MAX(")],
      "artwork relative projection uses the sampled double speed"),
     (MIX, "a paused clock advances at the transport speed",
@@ -298,19 +293,19 @@ MUTATIONS = [
      [("    if (conflict && [player respondsToSelector:@selector(state)]) {",
        "    if (conflict && !newer) { sg_publishedWall = wall; publish(state); return; }\n    if (conflict && [player respondsToSelector:@selector(state)]) {")],
      "reports pre-reset high stamp cannot undo the authoritative clock"),
-    (MIX, "mix rejects reports after clock rollback",
-     [("    BOOL distinct = report && state", "    if (report && wall < sg_latestReportWall) return;\n    BOOL distinct = report && state")],
+    (COMMANDS, "mix rejects reports after clock rollback",
+     [("    return epoch;", "    if (rollback && sg_artwork) sg_artwork(epoch, 0);\n    return epoch;")],
      "artwork clock rollback advances the active mix"),
     (MIX, "a recreated equivalent transition tears down the owned stage",
      [("if (a == b) return YES;", "return a == b;")],
      "artwork equivalent B-to-C facts keep the acquired stage"),
-    (MIX, "use the last positive duration after invalidation",
+    (COMMANDS, "use the last positive duration after invalidation",
      [("        sg_clock.durationValid = validDuration;", "        if (validDuration) sg_clock.durationValid = YES;")],
      "artwork invalidated duration cannot supply an end-relative target"),
-    (MIX, "reuse the old position for another relative command",
+    (COMMANDS, "reuse the old position for another relative command",
      [("    sg_latest = issued;\n    sg_clock.positionValid = NO;", "    sg_latest = issued;")],
      "artwork a second relative seek has no base before a report"),
-    (MIX, "off-main relative seeks cannot restart",
+    (COMMANDS, "off-main relative seeks cannot restart",
      [("command(position, relative);", "if (relative && !NSThread.isMainThread) command(INFINITY, 0);\n    else command(position, relative);")],
      "artwork off-main relative seek-back rearms A"),
     (MIX, "the outgoing URI wins after the second occurrence arrives",

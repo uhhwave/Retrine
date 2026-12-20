@@ -97,6 +97,13 @@ void SAPOfflineAccessSet(BOOL enabled, void (^completion)(BOOL, NSString *)) {
 // the core accepts, and a refusal waits for the next launch. Within a version the row is the user's: removing it is not
 // undone. The command saves the row to the account, so it shows on the user's other devices too.
 static NSString *const libraryAddedKey = @"PixieOfflineBackupAddedToLibrary";
+static NSString *const hiddenKey = @"PixieHideOfflineBackup";
+static BOOL updatingLibrary;
+static BOOL attempted;
+
+BOOL SAPOfflineBackupHidden(void) {
+    return [NSUserDefaults.standardUserDefaults boolForKey:hiddenKey];
+}
 
 // SetAddedToYourLibraryResponse { status { code = 1 } }: 200, or no code, is success.
 BOOL SAPOfflineBackupLibraryAccepted(NSData *reply) {
@@ -105,17 +112,37 @@ BOOL SAPOfflineBackupLibraryAccepted(NSData *reply) {
 BOOL SAPOfflineBackupLibraryInCore(NSString *version) {
     return [version isKindOfClass:NSString.class] && version.length && [version compare:@"9.2.4" options:NSNumericSearch] != NSOrderedAscending;
 }
-static void addToLibrary(void) {
-    static BOOL attempted;
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+static void refreshEntryPoints(void);
+
+static void updateLibrary(BOOL added, void (^completion)(BOOL)) {
     NSString *version = NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"];
-    if (lastAccess != 1 || attempted || !SAPOfflineBackupLibraryInCore(version) || [[defaults stringForKey:libraryAddedKey] isEqual:version]) return;
-    attempted = YES;
-    SAPAddOfflineBackupToLibraryOnce(^(NSData *reply, NSString *error) {
+    if (!SAPOfflineBackupLibraryInCore(version)) { completion(YES); return; }
+    updatingLibrary = YES;
+    SAPSetOfflineBackupInLibraryOnce(added, ^(NSData *reply, NSString *error) {
+        updatingLibrary = NO;
         BOOL accepted = !error && SAPOfflineBackupLibraryAccepted(reply);
-        if (accepted) [NSUserDefaults.standardUserDefaults setObject:version forKey:libraryAddedKey];
-        SAP_JOURNAL_ACTION(@"offline_backup_library_added", @{@"accepted": @(accepted), @"spotify_version": version, @"error": error ?: @""});
+        if (accepted && added) [NSUserDefaults.standardUserDefaults setObject:version forKey:libraryAddedKey];
+        SAP_JOURNAL_ACTION(@"offline_backup_library", @{@"added": @(added), @"accepted": @(accepted), @"spotify_version": version, @"error": error ?: @""});
+        completion(accepted);
     });
+}
+void SAPSetOfflineBackupHidden(BOOL hidden, void (^completion)(BOOL)) {
+    if (updatingLibrary) { completion(NO); return; }
+    if (hidden == SAPOfflineBackupHidden()) { completion(YES); return; }
+    updateLibrary(!hidden, ^(BOOL accepted) {
+        if (accepted) {
+            [NSUserDefaults.standardUserDefaults setBool:hidden forKey:hiddenKey];
+            refreshEntryPoints();
+        }
+        completion(accepted);
+    });
+}
+static void addToLibrary(void) {
+    NSString *version = NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"];
+    if (lastAccess != 1 || attempted || updatingLibrary || SAPOfflineBackupHidden() ||
+        !SAPOfflineBackupLibraryInCore(version) || [[NSUserDefaults.standardUserDefaults stringForKey:libraryAddedKey] isEqual:version]) return;
+    attempted = YES;
+    updateLibrary(YES, ^(BOOL accepted) {});
 }
 
 // OfflinePlaybackStatus { 2: allowed }. Spotify answers at once and again whenever the switch changes. A stream that
@@ -132,20 +159,66 @@ static void observeAccess(void) {
     });
 }
 
-// Spotify's own answers keep the backup page closed on this account even while the core holds tracks. With the core's
-// backup on, the page also opens while Offline access is on; Spotify's own yes is kept.
-// Native curation and minimum content still decide whether to show the library entry.
+@protocol SAPBackupProvider
+- (BOOL)isAvailable;
+- (BOOL)isAvailableAndWithEnoughContent;
+@end
+@protocol SAPBackupObserver <NSObject>
+- (void)playableCacheAvailabilityDidChange:(BOOL)available;
+- (void)playableCacheAvailabilityAndEnoughContentDidChange:(BOOL)available;
+@end
+
+// Home caches its promo until notified; the offline error page observes the content-qualified signal.
+static NSMapTable *entryObservers;
+static void refreshEntryPoints(void) {
+    NSArray *snapshot;
+    @synchronized (entryObservers) { snapshot = entryObservers.keyEnumerator.allObjects; }
+    for (id<SAPBackupObserver> observer in snapshot) {
+        id<SAPBackupProvider> provider;
+        @synchronized (entryObservers) { provider = [entryObservers objectForKey:observer]; }
+        if (!provider) continue;
+        if ([observer respondsToSelector:@selector(playableCacheAvailabilityDidChange:)])
+            [observer playableCacheAvailabilityDidChange:provider.isAvailable];
+        if ([observer respondsToSelector:@selector(playableCacheAvailabilityAndEnoughContentDidChange:)])
+            [observer playableCacheAvailabilityAndEnoughContentDidChange:provider.isAvailableAndWithEnoughContent];
+    }
+}
+static void hookAvailability(Class cls, SEL sel, BOOL allowWithAccess) {
+    Method method = class_getInstanceMethod(cls, sel);
+    if (!method || method_getNumberOfArguments(method) != 2) return;
+    char type[8];
+    method_getReturnType(method, type, sizeof(type));
+    if (type[0] != 'B' && type[0] != 'c') return;
+    BOOL (*original)(id, SEL) = (void *)method_getImplementation(method);
+    method_setImplementation(method, imp_implementationWithBlock(^BOOL(id self) {
+        return !SAPOfflineBackupHidden() && (original(self, sel) || (allowWithAccess && lastAccess == 1));
+    }));
+}
+static void hookObservation(Class cls, SEL sel, BOOL adding) {
+    Method method = class_getInstanceMethod(cls, sel);
+    if (!method || method_getNumberOfArguments(method) != 3) return;
+    char type[8];
+    method_getReturnType(method, type, sizeof(type));
+    if (type[0] != 'v') return;
+    method_getArgumentType(method, 2, type, sizeof(type));
+    if (type[0] != '@') return;
+    void (*original)(id, SEL, id) = (void *)method_getImplementation(method);
+    method_setImplementation(method, imp_implementationWithBlock(^(id self, id observer) {
+        @synchronized (entryObservers) {
+            if (adding) [entryObservers setObject:self forKey:observer];
+            else [entryObservers removeObjectForKey:observer];
+        }
+        original(self, sel, observer);
+    }));
+}
 static BOOL hookEntry(void) {
     Class cls = NSClassFromString(@"_TtC25Offline_PlayableCacheImpl47PlayableCacheAvailabilityProviderImplementation");
     if (!cls) return NO;
-    SEL sel = NSSelectorFromString(@"isAvailable");
-    Method method = class_getInstanceMethod(cls, sel);
-    if (!method) return YES;
-    char type[8];
-    method_getReturnType(method, type, sizeof(type));
-    if (type[0] != 'B' && type[0] != 'c') return YES;
-    BOOL (*original)(id, SEL) = (void *)method_getImplementation(method);
-    method_setImplementation(method, imp_implementationWithBlock(^BOOL(id self) { return original(self, sel) || lastAccess == 1; }));
+    entryObservers = NSMapTable.weakToWeakObjectsMapTable;
+    hookAvailability(cls, @selector(isAvailable), YES);
+    hookAvailability(cls, @selector(isAvailableAndWithEnoughContent), NO);
+    hookObservation(cls, NSSelectorFromString(@"addObserver:"), YES);
+    hookObservation(cls, NSSelectorFromString(@"removeObserver:"), NO);
     return YES;
 }
 
@@ -161,6 +234,6 @@ void SAPInstallOfflineBackup(void) {
         __block NSUInteger tries = 0;
         __block void (^hook)(void);
         hook = ^{ if (!hookEntry() && ++tries < 30) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)NSEC_PER_SEC), dispatch_get_main_queue(), hook); };
-        dispatch_async(dispatch_get_main_queue(), hook);
+        hook();
     });
 }

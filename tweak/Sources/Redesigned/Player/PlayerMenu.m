@@ -329,10 +329,8 @@ static NSArray<UIMenuElement *> *playerItems(__weak UIButton *button) {
     background.subtitle = kind == SGRPlayerBackgroundVisualiser ? [NSString stringWithFormat:@"%@ · %@", name,
         SGRVisualiserStyleNames()[[SGRVisualiserStyleIDs() indexOfObject:SGRVisualiserStyle()]]] : name;
     UIMenu *video = [SGCustomVideos() menuFrom:button sheet:nil];
-    // Keep the two visual controls in the same slot in customized player menu layouts.
-    if (video) [items addObject:[UIMenu menuWithTitle:@"" image:nil identifier:background.identifier
-        options:UIMenuOptionsDisplayInline children:@[video, background]]];
-    else [items addObject:background];
+    if (video) [items addObject:video];
+    [items addObject:background];
     NSString *lyricsTrack = lyricsMenuTrack();
     if (lyricsTrack) [items addObject:lyricsSourceItem(lyricsTrack, button)];
     return items;

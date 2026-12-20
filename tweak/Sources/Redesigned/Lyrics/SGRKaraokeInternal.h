@@ -18,7 +18,9 @@ static const double kBreakCollapse = 0.5;
 // Which of a line's texts are shown and how big, from the Lyrics page's order of the three and the
 // lyrics menu's switches: the first shown is set at the lyrics' own size. A translation alone
 // under the lyrics gets more room than one under a pronunciation.
+@class SGRThemePalette;
 @interface SGRKaraokeStyle : NSObject
+@property (nonatomic, strong) SGRThemePalette *playerPalette;
 @property (nonatomic) SGRLyricsDrawingStyle drawingStyle;
 @property (nonatomic, readonly) NSArray<NSNumber *> *order;   // SGRLyricsText, largest first, shown ones only
 @property (nonatomic, readonly) UIFont *lyrics, *pronunciation, *translation;   // nil for a text not shown
@@ -126,6 +128,7 @@ static const double kBreakCollapse = 0.5;
 // A word beside the dots naming the break (Intro, Interlude, Outro), nil for none. It comes and goes with them.
 @property (nonatomic, copy) NSString *label;
 - (instancetype)initWithFont:(UIFont *)font;
+- (void)setInk:(UIColor *)ink;
 - (void)playFrom:(NSInteger)start to:(NSInteger)end;
 - (void)showTime:(double)ms running:(BOOL)running at:(CFTimeInterval)shown;
 @end
