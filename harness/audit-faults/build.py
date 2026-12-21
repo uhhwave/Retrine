@@ -21,6 +21,14 @@ with TemporaryDirectory() as temp:
     }
     for name, body in sections.items():
         (out / (name + ".inc")).write_text(body)
+    # A second copy of the feed classifier runs after the malloc-failure
+    # experiment, so both the stripped markers and the keep list get real
+    # positive and negative cases.
+    probe = sections["feed"]
+    for name in ("hardMarkers", "intentMarkers", "surfaceMarkers", "keepMarkers",
+                 "containsAny", "adSection"):
+        probe = probe.replace(name, "probe_" + name)
+    (out / "feed_probe.inc").write_text(probe)
     subprocess.run(["xcrun", "--sdk", "macosx", "clang", "-fobjc-arc", "-I", str(src), "-I", temp,
                     str(here / "check.m"), str(src / "Shared/ListeningStats/SGPlayLog.m"),
                     str(src / "Core/SGLocalize.m"), "-framework", "Foundation", "-o", out / "check"], check=True)

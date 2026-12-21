@@ -9,6 +9,9 @@ static const char *const hardMarkers[] = {
     "spotify:ad:", "ad-formats", "advertisement", "brand-ad", "sponsored", "marquee", "promoted", "home-ads",
     "adsproduct", "leavebehind", "leave-behind", "premium-upsell", "premium_upsell", "premiumupsell",
     "referralsupsellcard",
+    // The same explicit ad vocabulary AdHubs.x and AdNetwork.x already strip.
+    "mobile-display-ad-card", "mobile-ads-display-ad-element", "upgrade-component",
+    "ad-item", "sponsored-item", "leaderboard", "fullbleed",
 };
 static const char *const intentMarkers[] = {
     "upsell", "upgrade", "subscribe", "premium", "promo", "promotion", "marketing", "offer",

@@ -26,6 +26,7 @@ static NSArray *SGCommonTabSymbols(void) { return @[@"heart"]; }
 #import "tabs.inc"
 #undef malloc
 #undef calloc
+#import "feed_probe.inc"
 
 // Return from the scan to a different screen. Neither the old owner nor a
 // newly presented controller should be handed the deletion alert.
@@ -61,7 +62,13 @@ int main(void) { @autoreleasepool {
     HARNESS_CHECK([describe(0x10123) isEqual:@"Test +0x123"]);
     symbol = "named";
     HARNESS_CHECK([describe(0x10123) isEqual:@"Test named+35"]);
-    HARNESS_CHECK(!adSection([@"sponsored" dataUsingEncoding:NSUTF8StringEncoding]));
+    HARNESS_CHECK(!adSection([@"sponsored" dataUsingEncoding:NSUTF8StringEncoding]));  // allocation failure
+    for (NSString *ad in @[@"mobile-display-ad-card", @"mobile-ads-display-ad-element",
+                           @"upgrade-component", @"ad-item", @"leaderboard", @"fullbleed"]) {
+        HARNESS_CHECK(probe_adSection([ad dataUsingEncoding:NSUTF8StringEncoding]));
+    }
+    HARNESS_CHECK(!probe_adSection([@"browse:chips" dataUsingEncoding:NSUTF8StringEncoding]));
+    HARNESS_CHECK(!probe_adSection([@"filter" dataUsingEncoding:NSUTF8StringEncoding]));
     HARNESS_CHECK(![[SGChartLog alloc] initWithPlays:@[[SGPlay new]] kind:SGChartKindSongs before:100]);
     __block BOOL delivered = NO;
     SGLoadSymbolNames(^(NSArray *names) {
