@@ -369,7 +369,7 @@ static UIViewController *modSettingsPage(void) {
 #endif
     [sections addObject:SGSection(SGL(@"settings.main.privacy.header", @"Privacy, network & downloads"), privacy)];
 
-    SGModRow *mod = foundBy(pageRow(SGL(@"settings.main.mod.title", @"Mod"), @"info.circle", SGColorRGB(0x7D7D81), ^UIViewController *{ return SGAboutPage(); }),
+    SGModRow *mod = foundBy(pageRow(SGL(@"settings.main.mod.title", @"Retrine"), @"info.circle", SGColorRGB(0x7D7D81), ^UIViewController *{ return SGAboutPage(); }),
                             namedFor(@"mod"),
                             SGL(@"settings.search.mod.keywords", @"about version update export import backup diagnostics"));
     mod.value = ^NSString *{ return @(SG_VERSION); };
