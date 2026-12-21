@@ -2232,7 +2232,7 @@
 "settings.mod.licenses.bs2b.subtitle" = "Crossfeed · Licencia MIT";
 "settings.mod.licenses.eevee.note" = "Por whoeevee (whoeevee/EeveeSpotify), bajo la Licencia Pública General de GNU v3.0, al igual que Retrine.\n\nAdaptado de ahí, en la página Premium, anuncios y privacidad: Ocultar anuncios (los servicios de anuncios impedidos de iniciarse, componentes de anuncios quitados de Inicio y Buscar, secciones de anuncios quitadas de los feeds, solicitudes de anuncios respondidas vacías), Ocultar promociones (las ventanas emergentes de Premium y las flags de anuncios y promociones que desactiva) y Simular Premium (los atributos de cuenta y reglas de flags que reescribe, y el crossfade bajo ello).";
 "settings.mod.licenses.eevee.subtitle" = "Anuncios, promociones, Simular Premium · GNU GPL v3.0";
-"settings.mod.licenses.intro" = "La propia licencia del mod y el código de terceros que incluye.";
+"settings.mod.licenses.intro" = "La licencia de Retrine y el código de terceros que incluye.";
 "settings.mod.licenses.light_voice_model.subtitle" = "Mini-BS-RoFormer-18M · Licencia MIT";
 "settings.mod.licenses.light_voice_model.title" = "Modelo de voz ligero de Karaoke";
 "settings.mod.licenses.title" = "Licencias";

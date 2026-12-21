@@ -2232,7 +2232,7 @@
 "settings.mod.licenses.bs2b.subtitle" = "交叉馈送 · MIT 许可证";
 "settings.mod.licenses.eevee.note" = "由 whoeevee（whoeevee/EeveeSpotify）编写，采用 GNU 通用公共许可证 v3.0，与 Retrine 相同。\n\n移植自此的“Premium、广告与隐私”页面上的功能：隐藏广告（阻止广告服务启动、从首页和搜索中移除广告组件、从信息流中移除广告区块、将广告请求返回空内容）、隐藏推广（Premium 弹窗及其关闭的广告和推广标志）、伪装 Premium（改写账户属性和标志规则，以及伪装 Premium 下的交叉淡入淡出）。";
 "settings.mod.licenses.eevee.subtitle" = "广告、推广、伪装 Premium · GNU GPL v3.0";
-"settings.mod.licenses.intro" = "Mod 本身的许可证，以及其中包含的他人代码。";
+"settings.mod.licenses.intro" = "Retrine 本身的许可证，以及其中包含的他人代码。";
 "settings.mod.licenses.light_voice_model.subtitle" = "Mini-BS-RoFormer-18M · MIT 许可证";
 "settings.mod.licenses.light_voice_model.title" = "卡拉 OK 的轻量人声模型";
 "settings.mod.licenses.title" = "许可证";

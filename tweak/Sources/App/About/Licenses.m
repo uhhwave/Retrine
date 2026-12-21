@@ -45,7 +45,7 @@ UIViewController *SGLicensesPage(void) {
     SGModRow *voice = SGLinkRow(SGL(@"settings.mod.licenses.voice_model.title", @"Karaoke's voice model"), SGL(@"settings.mod.licenses.voice_model.subtitle", @"Mel-Band RoFormer · MIT License"), @"https://huggingface.co/My-Name-Is-Jeff/vitrine-sing");
     SGModRow *lightVoice = SGLinkRow(SGL(@"settings.mod.licenses.light_voice_model.title", @"Karaoke's light voice model"), SGL(@"settings.mod.licenses.light_voice_model.subtitle", @"Mini-BS-RoFormer-18M · MIT License"),
                                      @"https://huggingface.co/HiDolen/Mini-BS-RoFormer-18M");
-    return [[SGModPage alloc] initWithTitle:SGL(@"settings.mod.licenses.title", @"Licenses") intro:SGL(@"settings.mod.licenses.intro", @"The mod's own license, and the code from others it includes.") sections:@[
+    return [[SGModPage alloc] initWithTitle:SGL(@"settings.mod.licenses.title", @"Licenses") intro:SGL(@"settings.mod.licenses.intro", @"Retrine's license, and the code from others it includes.") sections:@[
         SGSection(nil, @[mod, upstream, original]),
         SGNotedSection(nil, @[eevee], SGL(@"settings.mod.licenses.eevee.note", @"By whoeevee (whoeevee/EeveeSpotify), under the GNU General Public License v3.0, as Retrine is.\n\n"
                                       @"Ported from it, on the Premium, ads & privacy page: Hide ads (the ad services kept from starting, "

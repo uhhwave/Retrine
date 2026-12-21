@@ -2154,7 +2154,7 @@
 "settings.mod.licenses.bs2b.subtitle" = "Crossfeed · Giấy phép MIT";
 "settings.mod.licenses.eevee.note" = "Của whoeevee (whoeevee/EeveeSpotify), theo Giấy phép Công cộng GNU v3.0, tương tự như Retrine.\n\nĐược chuyển thể từ dự án đó, tại trang Premium, quảng cáo & quyền riêng tư: Ẩn quảng cáo (ngăn dịch vụ quảng cáo khởi chạy, loại bỏ thành phần quảng cáo khỏi Trang chủ và Tìm kiếm, bỏ mục quảng cáo khỏi bảng tin, trả về phản hồi rỗng cho yêu cầu quảng cáo), Ẩn mời nâng cấp (các cửa sổ bật lên Premium và các cờ quảng cáo/mời nâng cấp bị tắt) và Giả lập Premium (viết lại thuộc tính tài khoản và quy tắc cờ, cùng crossfade đi kèm).";
 "settings.mod.licenses.eevee.subtitle" = "Quảng cáo, mời nâng cấp, Giả lập Premium · GNU GPL v3.0";
-"settings.mod.licenses.intro" = "Giấy phép riêng của bản mod và mã nguồn từ các dự án khác mà bản mod sử dụng.";
+"settings.mod.licenses.intro" = "Giấy phép riêng của Retrine và mã nguồn từ các dự án khác mà Retrine sử dụng.";
 "settings.mod.licenses.light_voice_model.subtitle" = "Mini-BS-RoFormer-18M · Giấy phép MIT";
 "settings.mod.licenses.light_voice_model.title" = "Mô hình giọng hát nhẹ của Karaoke";
 "settings.mod.licenses.title" = "Giấy phép";

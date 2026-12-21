@@ -6,7 +6,7 @@
 #import "Shared/Flags/Flags.h"
 
 NSString *SGFakePremiumWarningText(void) {
-    return SGL(@"settings.privacy.spoof_premium.warning", @"This is the part of EeveeSpotify Spotify's takedown went after, and it has not been tested here. It can end in a forced logout or worse for the account. A Premium account gains nothing from it.");
+    return SGL(@"settings.privacy.spoof_premium.warning", @"This is the part of EeveeSpotify that Spotify's takedown went after, and it has not been tested here. It can end in a forced logout or worse for the account. A Premium account gains nothing from it.");
 }
 
 // Every switch here forces a flag Spotify ships on to off, so the titles name the blocking: on stops

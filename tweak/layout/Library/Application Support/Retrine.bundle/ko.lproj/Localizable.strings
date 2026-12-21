@@ -2235,7 +2235,7 @@
 "settings.mod.licenses.bs2b.subtitle" = "크로스피드 · MIT License";
 "settings.mod.licenses.eevee.note" = "Retrine과 마찬가지로 GNU General Public License v3.0에 따라 whoeevee(whoeevee/EeveeSpotify)가 제작했습니다.\n\n이 프로젝트에서 이식되어 'Premium, 광고 및 개인정보 보호' 페이지에 포함된 기능: 광고 숨기기(광고 서비스 시작 차단, 홈 및 검색에서 광고 컴포넌트 제거, 피드에서 광고 섹션 제거, 광고 요청에 빈 응답 반환), 업셀 숨기기(Premium 팝업 및 관련 광고/업셀 플래그 끄기) 및 Premium 위장(계정 속성 및 플래그 규칙 재작성, 해당 상태에서의 크로스페이드).";
 "settings.mod.licenses.eevee.subtitle" = "광고, 업셀, Premium 위장 · GNU GPL v3.0";
-"settings.mod.licenses.intro" = "모드 자체 라이선스 및 모드에 포함된 타사 코드의 라이선스입니다.";
+"settings.mod.licenses.intro" = "Retrine 자체 라이선스 및 포함된 타사 코드의 라이선스입니다.";
 "settings.mod.licenses.light_voice_model.subtitle" = "Mini-BS-RoFormer-18M · MIT License";
 "settings.mod.licenses.light_voice_model.title" = "노래방 경량 음성 모델";
 "settings.mod.licenses.title" = "라이선스";

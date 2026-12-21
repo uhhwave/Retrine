@@ -2257,7 +2257,7 @@
 "settings.mod.licenses.bs2b.subtitle" = "Crossfeed · MIT License";
 "settings.mod.licenses.eevee.note" = "By whoeevee (whoeevee/EeveeSpotify), under the GNU General Public License v3.0, as Retrine is.\n\nPorted from it, on the Premium, ads & privacy page: Hide ads (the ad services kept from starting, ad components taken out of Home and Search, ad sections out of the feeds, ad requests answered empty), Hide upsells (the Premium pop-ups, and the ad and upsell flags it turns off) and Spoof Premium (the account attributes and flag rules it rewrites, and crossfade under it).";
 "settings.mod.licenses.eevee.subtitle" = "Ads, upsells, Spoof Premium · GNU GPL v3.0";
-"settings.mod.licenses.intro" = "The mod's own license, and the code from others it includes.";
+"settings.mod.licenses.intro" = "Retrine's license, and the code from others it includes.";
 "settings.mod.licenses.light_voice_model.subtitle" = "Mini-BS-RoFormer-18M · MIT License";
 "settings.mod.licenses.light_voice_model.title" = "Karaoke's light voice model";
 "settings.mod.licenses.title" = "Licenses";
@@ -3548,7 +3548,7 @@
 "settings.privacy.reset_telemetry.action" = "Reset the telemetry counters";
 "settings.privacy.section.header" = "Privacy";
 "settings.privacy.spoof_premium.title" = "Spoof Premium";
-"settings.privacy.spoof_premium.warning" = "This is the part of EeveeSpotify Spotify's takedown went after, and it has not been tested here. It can end in a forced logout or worse for the account. A Premium account gains nothing from it.";
+"settings.privacy.spoof_premium.warning" = "This is the part of EeveeSpotify that Spotify's takedown went after, and it has not been tested here. It can end in a forced logout or worse for the account. A Premium account gains nothing from it.";
 "settings.privacy.statistics.summary" = "Ads %@ · Telemetry %@";
 "settings.privacy.statistics.title" = "Blocked statistics";
 "settings.privacy.telemetry_stats.header" = "Telemetry blocked so far";
