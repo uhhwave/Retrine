@@ -35,7 +35,9 @@ A new version also needs a `NativeDownloads` target profile (Pixie offline patch
 | 9.2.4 | Redesigned player on a Free account | Reinvented Free is the now playing mode of every Free account, and no flag turns it off. Only `-[…ReinventFreeNpvService load]` registers it | Spotify's Free player drew over the redesign; `Redesigned/Player/PlayerFree.x` skips that `load` |
 | 9.2.10 | Offline manager quota/counter | Fields moved behind pointers (`runtime-1.3.json`, `quota_indirect`) and the wrapper's ivar points at a holder (`manager_holder_offset`) | NativeDownloads profile/discovery failed until the pointer shape was described |
 
-`SGSpotifyUses92Architecture()` (`Core/SGSpotifyBuild.h`) is the gate for code that differs on 9.2.0 and later.
+There is no `SGSpotifyUses92Architecture()` / `Core/SGSpotifyBuild.h` in this checkout. The real 9.2 split is
+local: `Shared/AdBlock/AdNetwork.x` computes `premiumSplit` from the bundle version, `Shared/AdBlock/AdBlock.h`
+documents that 9.2 has no `v1/customize`, and Pixie chooses `runtime-1.3.json` for pointer-indirected quota fields.
 
 - The dump lists an Objective-C `-init` for a Swift class, but Swift code makes the object without calling it: a
   hook there never fires (tried on the Reinvented Free mode). Hook a method that is sent as a message, such as a
@@ -53,7 +55,8 @@ A new version also needs a `NativeDownloads` target profile (Pixie offline patch
 
 Class dumps live in `notes/spotify-<ver>/data/` (gitignored): `di-objc-<ver>.txt` holds `-[Class selector]`
 lines, `classes-<ver>.txt` every class name. The tool is `notes/spotify-9.2.0/tools/hook-sweep.py`; its
-`VERSIONS` tuple names the two versions to compare (currently `("9.1.90", "9.2.0")`). Copy the tools folder to
+`VERSIONS` tuple names the two versions to compare. Set it to the last admitted build and the new one
+(9.2.10 is admitted in `NativeDownloads/targets/spotify-9.2.10.json`). Copy the tools folder to
 the new version's notes and change the two version strings, then prepare a scratch directory with
 `<version>/Spotify`, `<version>/di.txt` from `xcrun dyld_info -objc`, and `<version>/ov.txt` from
 `otool -arch arm64 -ov`:
