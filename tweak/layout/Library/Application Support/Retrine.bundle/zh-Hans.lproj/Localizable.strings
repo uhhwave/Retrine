@@ -4397,3 +4397,4 @@
 "settings.wireguard.unsupported_title" = "不支持";
 "settings.wireguard.username" = "用户名";
 "settings.wireguard.yes" = "是";
+"settings.plan_label.preset.retrine.title" = "使用 Retrine";

@@ -4,24 +4,16 @@
 "album.countdown.time" = "%ldd · %02ldh · %02ldm · %02lds";
 
 "album.queue.add_failed" = "Spotify could not add the album to the queue.";
-
 "album.queue.busy" = "An album is already being added to the queue.";
-
 "album.queue.incomplete" = "Spotify did not return a complete album.";
-
 "album.queue.invalid" = "This is not a Spotify album.";
-
 "album.queue.load_failed" = "Spotify could not load the album. Try again.";
-
 "album.queue.no_result" = "Spotify did not return a queue result.";
-
 "album.queue.not_ready" = "Spotify's queue is not ready.";
-
 "album.queue.prepare_failed" = "Spotify could not prepare the album.";
-
 "album.queue.timeout" = "Spotify took too long to load the album. Try again.";
-
 "album.queue.unconfirmed" = "Spotify did not confirm the album was queued. Check the queue before trying again.";
+
 "album.search" = "Track title or artist";
 "album.search.like" = "Add to Liked Songs";
 "album.search.menu_failed" = "Can’t open track options. Try ⋯ next to the track on the album.";
@@ -80,7 +72,6 @@
 "clover.card.play" = "▶ PLAY";
 "clover.card.post" = "←   Post";
 "clover.card.rest" = "REST";
-
 
 "clover.draft.compile" = "WGSL compilation failed.";
 "clover.draft.export" = "This draft needs a Workshop export with generated Metal. Check libraries, images and labels.";
@@ -361,6 +352,7 @@
 "player.audio_quality.tier.very_high" = "Very high";
 "player.audio_quality.title" = "Audio Quality";
 "player.audio_quality.yes" = "Yes";
+
 "player.automix.crossfading" = "Crossfading";
 "player.automix.crossfading.accessibility" = "Crossfading into the next song";
 "player.automix.mixing" = "Mixing";
@@ -410,12 +402,19 @@
 "player.volume" = "Volume";
 
 "podcast.back" = "Back 15 seconds";
+
 "podcast.forward" = "Forward 15 seconds";
+
 "podcast.native" = "Open Spotify transcript";
+
 "podcast.no_matches" = "No matches.";
+
 "podcast.played" = "Played";
+
 "podcast.remaining" = "%@ left";
+
 "podcast.speed" = "Playback speed";
+
 "podcast.unavailable" = "No transcript is available for this episode.";
 
 "settings.addtab.action.use_link" = "Use Link";
@@ -3214,6 +3213,7 @@
 "settings.plan_label.mode.default" = "Default";
 "settings.plan_label.mode.hidden" = "Hidden";
 "settings.plan_label.mode.title" = "Mode";
+"settings.plan_label.preset.retrine.title" = "Use Retrine";
 "settings.plan_label.reset_color.title" = "Reset colors to default";
 "settings.plan_label.subtitle" = "Customize or hide the plan name in Account settings and the side drawer";
 "settings.plan_label.text.alert.message" = "Enter custom text for the plan label, or leave blank to keep Spotify's original text.";
@@ -4409,22 +4409,41 @@
 "settings.wireguard.yes" = "yes";
 
 "studio.album_logo" = "Album logo";
+
 "studio.album_logos" = "Custom album logos";
+
 "studio.all" = "All";
+
 "studio.confirm" = "Delete selected artwork (%lu)?";
+
 "studio.edit_cover" = "Edit Cover";
+
 "studio.effect" = "Design effect";
+
 "studio.empty" = "Hold an album cover or artist name to add artwork.";
+
 "studio.folder_covers" = "Custom folder covers";
+
 "studio.glass" = "Glass Tint";
+
 "studio.glow" = "Soft Glow";
+
 "studio.keywords" = "custom album covers artist logos artwork photos design effects focus scale";
+
 "studio.monochrome" = "Monochrome Contrast";
+
 "studio.no_matches" = "No matching artwork";
+
 "studio.search" = "Title, artist, URI or effect";
+
 "studio.shadow" = "Clean Shadow";
+
 "studio.storage" = "Album logos (%lu) are kept. Manage them in Appearance → Cover & Logo Studio.";
+
 "studio.title" = "Cover & Logo Studio";
+
 "studio.vignette" = "Soft Vignette";
+
 "studio.x" = "Horizontal focus";
+
 "studio.y" = "Vertical focus";

@@ -4319,3 +4319,4 @@
 "settings.wireguard.unsupported_title" = "Không được hỗ trợ";
 "settings.wireguard.username" = "Tên người dùng";
 "settings.wireguard.yes" = "có";
+"settings.plan_label.preset.retrine.title" = "Dùng Retrine";

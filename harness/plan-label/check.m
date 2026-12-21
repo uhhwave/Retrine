@@ -294,6 +294,7 @@ static void checkSettingsUI(PresenterController *presenter) {
     SGModRow *backgroundRow = page.sections[1].rows[1];
     SGModRow *colorRow = page.sections[1].rows[2];
     SGModRow *resetColorRow = page.sections[1].rows[3];
+    SGModRow *retrineRow = page.sections[1].rows[4];
 
     expect([page.tableView numberOfRowsInSection:0] == 1, @"Display section shows Mode row");
     expect([page.tableView numberOfRowsInSection:1] == 0, @"Custom section hidden in Default mode");
@@ -307,7 +308,7 @@ static void checkSettingsUI(PresenterController *presenter) {
 
     // Switch Mode -> Custom: refreshVisibility reveals text & color rows (reset color stays hidden).
     modeRow.chosen(SGPlanLabelModeCustom);
-    expect([page.tableView numberOfRowsInSection:1] == 3, @"Custom mode shows text and both color rows");
+    expect([page.tableView numberOfRowsInSection:1] == 4, @"Custom mode shows text, both colors and Retrine preset");
     expect([textRow.value() isEqualToString:@"Default"], @"text row shows Default initially");
     expect([colorRow.value() isEqualToString:@"Default"], @"color row shows Default initially");
     expect(sameRGB(colorRow.swatch(), 0xFFFFFF), @"color swatch defaults to white");
@@ -316,7 +317,7 @@ static void checkSettingsUI(PresenterController *presenter) {
     expect([backgroundRow.value() isEqualToString:@"#1A1A2E"] && sameRGB(backgroundRow.swatch(), 0x1A1A2E),
            @"background picker updates its hex and swatch");
     expect([entryRow.value() isEqualToString:@"#1A1A2E"] && SGPlanLabelIsActive(), @"background alone activates and updates summary");
-    expect([page.tableView numberOfRowsInSection:1] == 4, @"background alone reveals Reset");
+    expect([page.tableView numberOfRowsInSection:1] == 5, @"background alone reveals Reset");
 
     // Tap Label text row -> dark alert presented, save custom text.
     presenter.lastPresented = nil;
@@ -346,7 +347,15 @@ static void checkSettingsUI(PresenterController *presenter) {
     expect([colorRow.value() isEqualToString:@"Default"], @"color row reverts to Default");
     expect([backgroundRow.value() isEqualToString:@"Default"] && SGPlanLabelBackgroundColorRGB() == SGPlanLabelNoColor,
            @"reset clears background");
-    expect([page.tableView numberOfRowsInSection:1] == 3, @"Reset color row hides after reset");
+    expect([page.tableView numberOfRowsInSection:1] == 4, @"Reset color row hides after reset");
+
+    // One-tap Retrine preset: text, violet foreground, no badge background.
+    expect([retrineRow.searchIdentifier isEqualToString:@"action.planLabel.retrine"], @"Retrine preset search identifier");
+    retrineRow.action();
+    expect([SGPlanLabelCustomText() isEqualToString:@"Retrine"], @"Retrine preset sets the label text");
+    expect(SGPlanLabelCustomColorRGB() == 0x8C33D9, @"Retrine preset uses the onboarding violet");
+    expect(SGPlanLabelBackgroundColorRGB() == SGPlanLabelNoColor, @"Retrine preset clears the badge background");
+    expect([entryRow.value() isEqualToString:@"Retrine"], @"Retrine preset updates the summary");
 
     // Switch Mode -> Hidden: hides Custom section rows.
     modeRow.chosen(SGPlanLabelModeHidden);

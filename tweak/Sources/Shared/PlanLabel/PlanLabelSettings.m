@@ -6,6 +6,7 @@
 const NSUInteger SGPlanLabelMaxLength = 64;
 const NSInteger SGPlanLabelNoColor = -1;
 static const NSInteger kDefaultPickerRGB = 0xFFFFFF;
+static const NSInteger kRetrineLabelRGB = 0x8C33D9;  // onboarding logo violet
 
 SGPlanLabelMode SGPlanLabelModeNow(void) {
     NSInteger value = SGInt(SGKeyPlanLabelMode, SGPlanLabelModeDefault);
@@ -210,12 +211,24 @@ UIViewController *SGPlanLabelSettingsPage(void) {
     SGSearchIdentified(resetColorRow, @"action.planLabel.resetColor");
     SGWithSymbol(resetColorRow, @"arrow.counterclockwise");
 
+    SGModRow *retrineRow = SGActionRow(
+        SGL(@"settings.plan_label.preset.retrine.title", @"Use Retrine"), nil, ^{
+            SGPlanLabelSetMode(SGPlanLabelModeCustom);
+            SGPlanLabelSetCustomText(@"Retrine");
+            SGPlanLabelSetCustomColorRGB(kRetrineLabelRGB);
+            SGPlanLabelSetBackgroundColorRGB(SGPlanLabelNoColor);
+            refreshPage();
+        });
+    retrineRow.visible = ^BOOL { return SGPlanLabelModeNow() == SGPlanLabelModeCustom; };
+    SGSearchIdentified(retrineRow, @"action.planLabel.retrine");
+    SGWithSymbol(retrineRow, @"sparkles");
+
     SGModPage *page = [[SGModPage alloc] initWithTitle:SGL(@"settings.plan_label.title", @"Plan label")
         intro:SGL(@"settings.plan_label.intro", @"Changes how your plan name appears in Account settings and the side drawer. Your Spotify subscription and features stay the same.")
         sections:@[
             SGSection(SGL(@"settings.plan_label.display.header", @"Display"), @[modeRow]),
             SGNotedSection(SGL(@"settings.plan_label.custom.header", @"Custom appearance"),
-                           @[textRow, background, foreground, resetColorRow],
+                           @[textRow, background, foreground, resetColorRow, retrineRow],
                            SGL(@"settings.plan_label.custom.footer", @"The background changes only the plan badge in the side drawer. With a custom background and Text color set to Default, the badge uses black or white text for contrast.")),
         ]
         footer:nil];

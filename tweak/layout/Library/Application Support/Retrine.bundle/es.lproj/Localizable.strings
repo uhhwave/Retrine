@@ -4397,3 +4397,4 @@
 "settings.wireguard.unsupported_title" = "No compatible";
 "settings.wireguard.username" = "Nombre de usuario";
 "settings.wireguard.yes" = "sí";
+"settings.plan_label.preset.retrine.title" = "Usar Retrine";

@@ -4402,3 +4402,4 @@
 "settings.wireguard.unsupported_title" = "Не поддерживается";
 "settings.wireguard.username" = "Имя пользователя";
 "settings.wireguard.yes" = "да";
+"settings.plan_label.preset.retrine.title" = "Использовать Retrine";
