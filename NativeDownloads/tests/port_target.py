@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 # Load tools/port_target.py by path: this file has the same name, so a plain
@@ -79,7 +80,7 @@ def planted() -> dict:
     return sites
 
 
-def build_image(omit=None) -> bytes:
+def build_image(omit=None, indirect=False) -> bytes:
     sites = planted()
     payload = bytearray(0x1000)
     for name, (offset, code) in sites.items():
@@ -94,6 +95,13 @@ def build_image(omit=None) -> bytes:
         displacement = canonical + 8 + FIELD_MOVE
         word = 0xF9000000 | (((displacement // 8) & 0xFFF) << 10) | (19 << 5) | index
         struct.pack_into("<I", payload, 0x140 + index * 4, word)
+    if indirect:
+        # ldr xN,[x19,#imm]; ldr wN,[xN] -- the 9.2.10 pointer-chase shape.
+        for index, displacement in enumerate((0x210, 0x218, 0x220, 0x228, 0x230)):
+            register = 8 + index
+            outer = 0xF9400000 | ((displacement // 8) << 10) | (19 << 5) | register
+            inner = 0xB9400000 | (register << 5) | register
+            struct.pack_into("<II", payload, 0x160 + index * 8, outer, inner)
 
     total = FIRST + len(payload) + TAIL
     body = bytearray(total)
@@ -160,6 +168,24 @@ def source_json() -> dict:
     return source
 
 
+def outlined_provider():
+    """Source and image whose provider saves x8 inside its first outlined call."""
+    source = source_json()
+    raw = bytearray(build_image())
+    offset = planted()["provider"][0]
+    provider = synthetic_shifted(offset)
+    helper = synthetic_shifted(0xF00)
+    call = provider + 0x2C
+    code = (signature("provider", 40)
+            + struct.pack("<II", 0xAA0303FA, 0x94000000 | ((helper - call) // 4)))
+    source["native"]["provider"] = hex(provider - OLD_SHIFT)
+    source["native"]["provider_head"] = code.hex()
+    raw[FIRST + offset:FIRST + offset + len(code)] = code
+    helper_code = struct.pack("<III", 0xAA0303F4, 0xAA0803F3, 0xD65F03C0)
+    raw[FIRST + 0xF00:FIRST + 0xF00 + len(helper_code)] = helper_code
+    return source, bytes(raw)
+
+
 class PortTarget(unittest.TestCase):
     def write_source(self, folder: Path) -> Path:
         path = folder / "source.json"
@@ -216,6 +242,78 @@ class PortTarget(unittest.TestCase):
                                              b"\x22" * 16, "9.2.6", "920602000",
                                              allow_incomplete=True)
             self.assertEqual(draft["admission"]["enabled"], False)
+
+    def test_native_signatures_keep_source_lengths(self):
+        with tempfile.TemporaryDirectory(prefix="pixie-port-") as folder:
+            source = source_json()
+            path = Path(folder) / "source.json"
+            path.write_text(json.dumps(source))
+            draft, _, _, _, _ = draft_target(path, build_image(), b"\x22" * 16,
+                                             "9.2.6", "920602000")
+        for field in ("setter_original", "window_original", "provider_head",
+                      "mapping_original", "dlsym_stub_head"):
+            self.assertEqual(len(bytes.fromhex(draft["native"][field])),
+                             len(bytes.fromhex(source["native"][field])), field)
+
+    def test_provider_register_follows_outlined_helper(self):
+        with tempfile.TemporaryDirectory(prefix="pixie-port-") as folder:
+            source, raw = outlined_provider()
+            path = Path(folder) / "source.json"
+            path.write_text(json.dumps(source))
+            draft, report, _, _, _ = draft_target(path, raw, b"\x22" * 16,
+                                                  "9.2.10", "921003040")
+        # provider+0x28 is mov x26,x3; only the helper saves x8, into x19.
+        self.assertNotEqual(source["native"]["provider_context_register"], 19)
+        self.assertEqual(draft["native"]["provider_context_register"], 19)
+        self.assertIn("provider_context_register", report)
+
+    def test_shape_proofs_reproduce_admitted_9210(self):
+        ipa = ROOT.parent / "ipa" / "Spotify-9.2.10.ipa"
+        if not ipa.is_file():
+            self.skipTest("no 9.2.10 IPA for the shape-proof check")
+        target = json.loads((ROOT / "targets/spotify-9.2.10.json").read_text())
+        with ZipFile(ipa) as archive:
+            image = port_target.Image.parse(archive.read(port_target.MAIN_BINARY))
+
+        def resolution(key, address):
+            site = port_target.Site(key, address, None, None, True)
+            return port_target.Resolution(site, address, "matched")
+
+        results = {
+            "trace.Success": resolution(
+                "trace.Success", int(target["trace_points"][1]["address"], 16)),
+            "native.window": resolution(
+                "native.window", int(target["native"]["window"], 16)),
+            "export.windows.share_wrapper_guard": resolution(
+                "export.windows.share_wrapper_guard",
+                int(target["export"]["windows"]["share_wrapper_guard"]["address"], 16)),
+        }
+        for name in ("layout0", "layout1", "layout_entry", "layout_helper",
+                     "share_constructor_guard"):
+            results["export.windows." + name] = resolution("export.windows." + name, 0)
+        results["export.MediaKeyPath"] = resolution("export.MediaKeyPath", 0)
+
+        port_target.apply_shape_proofs(image, results)
+
+        for name in ("layout0", "layout1", "layout_entry", "layout_helper",
+                     "share_constructor_guard"):
+            self.assertEqual(results["export.windows." + name].new,
+                             int(target["export"]["windows"][name]["address"], 16))
+        self.assertEqual(results["export.MediaKeyPath"].new,
+                         int(target["export"]["points"]["MediaKeyPath"]["address"], 16))
+        self.assertEqual(results["export.windows.layout1"].descriptor, 0x120)
+
+    def test_indirect_quota_selects_runtime_and_offsets(self):
+        with tempfile.TemporaryDirectory(prefix="pixie-port-") as folder:
+            path = self.write_source(Path(folder))
+            draft, report, _, _, shift = draft_target(
+                path, build_image(indirect=True), b"\x22" * 16, "9.2.10", "921003040")
+        self.assertIsNone(shift)
+        self.assertEqual(draft["native"]["manager_field_shift"], 0)
+        self.assertEqual(draft["runtime"], "runtime-1.3.json")
+        self.assertEqual(draft["provenance"]["mechanical_port"]["quota_field_offsets"],
+                         [hex(value) for value in (0x210, 0x218, 0x220, 0x228, 0x230)])
+        self.assertIn("Pointer-indirected quota fields", report)
 
 
 if __name__ == "__main__":

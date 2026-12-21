@@ -21,7 +21,7 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 from pixie_target import TARGETS, select_profile  # noqa: E402
-from port_target import Image, field_shift_hint  # noqa: E402
+from port_target import Image, field_shift_hint, provider_context_register  # noqa: E402
 from generate_target import layout_headers  # noqa: E402
 from patch_imports import patch as patch_imports  # noqa: E402
 from patch_native_restrictions import layout  # noqa: E402
@@ -148,9 +148,10 @@ class StaticTarget(unittest.TestCase):
                                      f"{profile.version} setter loads vote shift {shift}")
                 layout_headers(profile)  # must decode every window
 
-                word = struct.unpack("<I", image.read(profile.provider + 0x28, 4))[0]
-                if word & 0xFFE003E0 == 0xAA0803E0:  # mov xd, x8 at provider+0x28
-                    self.assertEqual(word & 31, profile.provider_context_register)
+                # The register can be saved directly at provider+0x28 or in
+                # the outlined helper the prologue calls (9.2.10 uses x19).
+                self.assertEqual(provider_context_register(image, profile.provider),
+                                 profile.provider_context_register)
 
                 # Runtime ABI presence: every pinned class/selector/encoding
                 # string must exist in one of the two images. The FreeTier

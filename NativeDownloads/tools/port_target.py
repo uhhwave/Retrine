@@ -540,6 +540,93 @@ def find_dlsym_stub(image: "Image"):
     return None, "no stub is bound to _dlsym"
 
 
+def provider_context_register(image: Image, provider: int) -> Optional[int]:
+    """The register the key provider keeps its x8 context in, in the new image.
+
+    Up to 9.2.6 the prologue saves x8 with `mov xN, x8` at provider+0x28.
+    9.2.10 leaves `mov x26, x3` there and does the save inside the first
+    outlined helper the prologue calls. Walk the same shapes as
+    discover_target.provider_context_register so a port never inherits the
+    old build's register.
+    """
+    def word(address: int) -> Optional[int]:
+        raw = image.read(address, 4)
+        return None if raw is None else struct.unpack("<I", raw)[0]
+
+    def saved(value: int) -> Optional[int]:
+        return value & 31 if value & 0xFFFFFFE0 == 0xAA0803E0 else None
+
+    def keeps_x8(value: int) -> bool:
+        return value & 0xFFE0FFE0 == 0xAA0003E0 and value & 31 != 8
+
+    value = word(provider + 0x28)
+    register = None if value is None else saved(value)
+    if register is not None:
+        return register
+    cursor = provider + 0x28
+    while cursor < provider + 0x40:
+        value = word(cursor)
+        if value is None or not keeps_x8(value):
+            break
+        cursor += 4
+    value = word(cursor)
+    if value is None or value & 0xFC000000 != 0x94000000:  # BL
+        return None
+    displacement = value & 0x3FFFFFF
+    if displacement & 0x2000000:
+        displacement -= 0x4000000
+    helper = cursor + displacement * 4
+    for offset in range(0, 0x20, 4):
+        value = word(helper + offset)
+        if value is None:
+            return None
+        register = saved(value)
+        if register is not None:
+            return register
+        if not keeps_x8(value):
+            break
+    return None
+
+
+def quota_pointer_offsets(image: Image, setter: int) -> list:
+    """Manager offsets the setter reads through a pointer (indirect quota fields).
+
+    9.2.10 loads a pointer from the manager and then dereferences it. There is
+    no single field block to shift in that shape; reporting the offsets lets a
+    draft pick the pointer-indirected runtime instead of a bogus shift.
+    """
+    words = []
+    for index in range(0, 0x180, 4):
+        raw = image.read(setter + index, 4)
+        if raw is None:
+            break
+        words.append(struct.unpack("<I", raw)[0])
+    offsets = []
+    for current, following in zip(words, words[1:]):
+        if current & 0xFFC00000 != 0xF9400000:  # ldr xN, [xM, #imm]
+            continue
+        if following & 0xFFC00000 not in (0xB9400000, 0xF9400000):  # ldr w/xN, [xN]
+            continue
+        if (following >> 10) & 0xFFF:  # the dereference is at offset zero
+            continue
+        if ((following >> 5) & 31) != (current & 31) or (following & 31) != (current & 31):
+            continue
+        offsets.append(((current >> 10) & 0xFFF) * 8)
+    return sorted(set(offsets))
+
+
+def indirect_runtime() -> Optional[str]:
+    """The shared runtime file describing pointer-indirected quota fields."""
+    for path in sorted((ROOT / "targets").glob("runtime-*.json")):
+        try:
+            runtime = json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        if runtime.get("quota_indirect"):
+            return path.name
+    return None
+
+
 _MATCH_STATE = None
 
 
@@ -608,7 +695,33 @@ def parallel_matches(image, old_image, tasks, jobs, old_path=None, new_path=None
     return {key: (candidate, score, detail) for key, candidate, score, detail in results}
 
 
-def vtable_from_cluster(image: "Image", setter: int, minimum: int = 4) -> tuple:
+def proven_manager_vtable(image: Image, setter: int) -> tuple:
+    """Manager vtable proved by two methods and its two-word header.
+
+    The old build's vtable slot number is not stable (9.2.6 has the setter at
+    slot 69, 9.2.10 at slot 60), so subtracting the old slot from the setter's
+    new pointer site lands on a different class. Discovery proves the table
+    from the setter and reservation entry instead; reuse that proof here.
+    """
+    try:
+        import target_patterns
+        catalog = json.loads((ROOT / "targets" / "discovery-patterns.json").read_text())
+        context = target_patterns.scan_context(image.raw, catalog)
+        indirect = target_patterns.setter_is_indirect(image.raw, setter)
+        key = "reservation_check_indirect" if indirect else "reservation_check"
+        reservations = context.get(key, [])
+        if len(reservations) != 1:
+            return None, f"{key}: expected one reservation check, found {len(reservations)}"
+        entry = reservations[0] - (0x90 if indirect else 0x7C)
+        tables = target_patterns.manager_vtable_candidates(image.raw, setter, entry)
+        if len(tables) != 1:
+            return None, f"manager vtable: expected one table, found {len(tables)}"
+        return tables[0]["address"], "proved by the setter and reservation methods"
+    except (ImportError, OSError, ValueError) as error:
+        return None, f"vtable shape proof unavailable: {error}"
+
+
+def vtable_from_cluster(image: "Image", setter: int, minimum: int = 32) -> tuple:
     """Find consecutive pointer slots into the setter's code page.
 
     The virtual methods sit next to the setter in Spotify's own binary. When a
@@ -817,6 +930,72 @@ def find_semantic_window(image: "Image", old_code: bytes, anchor: Optional[int])
     return candidates[0], f"{len(candidates)} candidates, chose 0x{candidates[0]:x}"
 
 
+def apply_shape_proofs(image: Image, results: dict) -> None:
+    """Place rewritten windows and guards with the proofs discovery uses.
+
+    Short byte signatures and generic function matching land on lookalike
+    copies of these fragments. The success callback, the request prologue and
+    the share wrapper identify their own neighbours structurally, so trust
+    those proofs over a nearby copy.
+    """
+    try:
+        import target_patterns
+    except ImportError:
+        return
+    base = next((vm for name, vm, *_ in image.segments if name in (TEXT, b"__TEXT")),
+                0x100000000)
+    success = results.get("trace.Success")
+    if success is not None and success.new is not None:
+        try:
+            proof = target_patterns.offline_success_layout(image.raw, success.new)
+        except ValueError:
+            proof = {}
+        for key, name in (("guard0", "layout0"), ("guard1", "layout1"),
+                          ("entry_guard", "layout_entry"), ("helper_guard", "layout_helper")):
+            part = proof.get(key)
+            result = results.get(f"export.windows.{name}")
+            if part is None or result is None:
+                continue
+            address = base + int(part["offset"], 16)
+            code = bytes.fromhex(part["bytes"])
+            if image.read(address, len(code)) != code:
+                continue
+            result.new = address
+            result.status = "proof"
+            result.detail = f"proved from the success callback ({key})"
+            if name == "layout1":
+                result.descriptor = int(proof.get("owner_descriptor", "0x0"), 16)
+
+    window = results.get("native.window")
+    path = results.get("export.MediaKeyPath")
+    if window is not None and window.new is not None and path is not None:
+        try:
+            candidates = target_patterns.request_function_candidates(image.raw, window.new)
+        except ValueError:
+            candidates = []
+        if len(candidates) == 1:
+            path.new = candidates[0]
+            path.status = "proof"
+            path.detail = "proved from the guarded request prologue"
+
+    wrapper = results.get("export.windows.share_wrapper_guard")
+    constructor = results.get("export.windows.share_constructor_guard")
+    if wrapper is not None and wrapper.new is not None and constructor is not None:
+        raw = image.read(wrapper.new + 16, 4)
+        if raw is not None:
+            word = struct.unpack("<I", raw)[0]
+            if word & 0xFC000000 == 0x94000000:
+                displacement = word & 0x3FFFFFF
+                if displacement & 0x2000000:
+                    displacement -= 0x4000000
+                address = wrapper.new + 16 + displacement * 4 + 0x60
+                guard = bytes.fromhex("e00314aae20313aae30316aa")
+                if image.read(address, len(guard)) == guard:
+                    constructor.new = address
+                    constructor.status = "proof"
+                    constructor.detail = "proved from the share wrapper's second call"
+
+
 def resolve(image: Image, profile, old_image: "Image" = None, jobs: int = 1,
             old_path: Optional[Path] = None, new_path: Optional[Path] = None) -> dict:
     """Locate every recorded signature, then disambiguate the short ones."""
@@ -882,17 +1061,22 @@ def resolve(image: Image, profile, old_image: "Image" = None, jobs: int = 1,
         success.status = "derived"
         success.detail = "paired with the resolved failure callback at its old distance"
 
+    apply_shape_proofs(image, results)
+
     vtable = results.get("native.manager_vtable")
     setter = results.get("native.setter")
     if vtable is not None and vtable.new is None and setter is not None and setter.new is not None:
-        candidate, detail = (None, "")
-        if old_image is not None:
-            candidate, detail = vtable_from_setter_slot(
-                old_image, image, profile.vtable, profile.setter, setter.new)
+        candidate, detail = proven_manager_vtable(image, setter.new)
         if candidate is None:
-            cluster, cluster_detail = vtable_from_cluster(image, setter.new)
-            candidate = cluster
-            detail = (detail + "; " + cluster_detail).strip("; ")
+            if old_image is not None:
+                old_candidate, old_detail = vtable_from_setter_slot(
+                    old_image, image, profile.vtable, profile.setter, setter.new)
+                detail = (detail + "; " + old_detail).strip("; ")
+                candidate = old_candidate
+            if candidate is None:
+                cluster, cluster_detail = vtable_from_cluster(image, setter.new)
+                candidate = cluster
+                detail = (detail + "; " + cluster_detail).strip("; ")
         if candidate is not None:
             vtable.new, vtable.status, vtable.detail = candidate, "vtable", detail
         else:
@@ -931,7 +1115,8 @@ def resolve(image: Image, profile, old_image: "Image" = None, jobs: int = 1,
                 constructor.detail += f"; {detail}"
 
     anchors = [(result.site.old, result.new) for result in results.values()
-               if result.status in ("matched", "function", "vtable", "anchored", "semantic") and result.new is not None]
+               if result.status in ("matched", "proof", "function", "vtable", "anchored", "semantic")
+               and result.new is not None]
     for result in results.values():
         if result.status not in ("missing", "ambiguous") or result.site.original is None:
             continue
@@ -1004,7 +1189,7 @@ def resolve(image: Image, profile, old_image: "Image" = None, jobs: int = 1,
     # match this site's signature, trust the neighbour over a weak
     # function match; otherwise record the changed delta for the reviewer.
     for result in results.values():
-        if result.new is None or result.site.original is None:
+        if result.new is None or result.site.original is None or result.status == "proof":
             continue
         neighbours = []
         for other in results.values():
@@ -1125,9 +1310,10 @@ def field_shift_hint(image: Image, setter: int, source_shift: int) -> tuple:
     indirect = 0
     for index, word in enumerate(words[:-1]):
         following = words[index + 1]
-        # ldr xN,[xM,#imm] followed by ldr xN,[xN] is a pointer chase.
+        # ldr xN,[xM,#imm] followed by ldr x/wN,[xN] is a pointer chase: the
+        # quota fields have both 64-bit durations and 32-bit counters.
         if (word & 0xFFC00000 == 0xF9400000
-                and following & 0xFFC00000 == 0xF9400000
+                and following & 0xFFC00000 in (0xF9400000, 0xB9400000)
                 and (following >> 10) & 0xFFF == 0
                 and (following >> 5) & 31 == word & 31
                 and following & 31 == word & 31):
@@ -1266,7 +1452,7 @@ def results_export(profile, results):
 
 def build_draft(source_json: dict, profile, results: dict, caves: dict, image: Image,
                 version: str, build: str, main_uuid: bytes, shared_uuid: bytes,
-                shift: Optional[int]) -> dict:
+                shift: Optional[int], quota_offsets: Optional[list] = None) -> dict:
     """Answer sheet in the target schema, deliberately disabled."""
     draft = copy.deepcopy(source_json)
     draft["id"] = f"port-spotify-{version}-pixie-1.4"
@@ -1299,20 +1485,37 @@ def build_draft(source_json: dict, profile, results: dict, caves: dict, image: I
             draft["native"][field] = "0x0"
 
     # Read the confirmed bytes back from the new binary: they are what the
-    # guards will compare, not the old file's copy.
-    for field, key, length in (("setter_original", "native.setter", 16),
-                               ("window_original", "native.window", 20),
-                               ("provider_head", "native.provider", 48),
-                               ("mapping_original", "native.mapping", 18),
-                               ("dlsym_stub_head", "native.dlsym_stub", 12)):
+    # guards will compare, not the old file's copy. Use the source signature's
+    # own length; freezing 20/18 bytes here silently truncated the 9.2.10
+    # window and mapping guards.
+    for field, key in (("setter_original", "native.setter"),
+                       ("window_original", "native.window"),
+                       ("provider_head", "native.provider"),
+                       ("mapping_original", "native.mapping"),
+                       ("dlsym_stub_head", "native.dlsym_stub")):
         result = results.get(key)
         if result is not None and result.new is not None:
+            length = len(result.site.signature or b"")
             value = image.read(result.new, length)
             if value is not None:
                 draft["native"][field] = value.hex()
 
     if shift is not None:
         draft["native"]["manager_field_shift"] = shift
+    elif quota_offsets:
+        # Pointer-indirected quota fields have no single block to shift. The
+        # pointer-array base lives in the indirect runtime and the shift is
+        # zero; carrying the old build's shift would read the wrong address.
+        runtime = indirect_runtime()
+        if runtime is not None:
+            draft["runtime"] = runtime
+        draft["native"]["manager_field_shift"] = 0
+
+    provider = results.get("native.provider")
+    if provider is not None and provider.new is not None:
+        register = provider_context_register(image, provider.new)
+        if register is not None:
+            draft["native"]["provider_context_register"] = register
 
     allocations = caves.get("caves", {})
     if "selector" in allocations:
@@ -1381,6 +1584,10 @@ def build_draft(source_json: dict, profile, results: dict, caves: dict, image: I
         "notes": "Signatures located by byte scan and by offset from a matched site; "
                  "the C++ vtable, render callback and runtime ABI were not derived.",
     }
+    if quota_offsets:
+        draft["provenance"]["mechanical_port"]["quota_indirect"] = True
+        draft["provenance"]["mechanical_port"]["quota_field_offsets"] = [
+            hex(offset) for offset in quota_offsets]
     return draft
 
 
@@ -1423,7 +1630,7 @@ def report_text(source_json: dict, version: str, build: str, main_uuid: bytes, s
                 results: dict, caves: dict, shift, shift_votes, observed, output: Path,
                 image=None, shared_raw=None) -> str:
     def status_rank(status):
-        return {"matched": 0, "binding": 1, "function": 2, "vtable": 3, "semantic": 4,
+        return {"matched": 0, "proof": 0, "binding": 1, "function": 2, "vtable": 3, "semantic": 4,
                 "anchored": 5, "paired": 6, "derived": 7, "manual": 8,
                 "ambiguous": 9, "missing": 10}.get(status, 11)
 
@@ -1459,9 +1666,16 @@ def report_text(source_json: dict, version: str, build: str, main_uuid: bytes, s
     lines += ["", "## Manager field shift", ""]
     if shift is None:
         notes = [value if isinstance(value, str) else hex(value) for value in observed]
-        lines.append(f"No consistent movement found ({shift_votes} best votes). "
-                     f"Observed offsets: {', '.join(notes) or 'none'}. "
-                     "The draft keeps the source value: set this by hand.")
+        indirect = any(isinstance(value, str) and "indirect quota fields" in value
+                       for value in observed)
+        if indirect:
+            lines.append(f"Pointer-indirected quota fields ({', '.join(notes)}): there is no "
+                         "single block to shift. The draft selects the indirect runtime and "
+                         "sets the field shift to zero; confirm the pointer offsets and holder.")
+        else:
+            lines.append(f"No consistent movement found ({shift_votes} best votes). "
+                         f"Observed offsets: {', '.join(notes) or 'none'}. "
+                         "The draft keeps the source value: set this by hand.")
     else:
         source_shift = source_json.get("native", {}).get("manager_field_shift")
         lines.append(f"Suggested `{shift}` (source was `{source_shift}`), "
@@ -1485,8 +1699,11 @@ def report_text(source_json: dict, version: str, build: str, main_uuid: bytes, s
                      "at the cave, so a PC-relative instruction would branch to the wrong place): "
                      + ", ".join(f"`{key}`" for key in unsafe) + ".")
     if image is not None:
+        runtime_name = source_json.get("runtime", "runtime-1.2.json")
+        if any(isinstance(value, str) and "indirect quota fields" in value for value in observed):
+            runtime_name = indirect_runtime() or runtime_name
         try:
-            runtime = json.loads((ROOT / "targets" / source_json.get("runtime", "runtime-1.2.json")).read_text())
+            runtime = json.loads((ROOT / "targets" / runtime_name).read_text())
         except (OSError, ValueError):
             runtime = {}
         absent = []
@@ -1500,8 +1717,16 @@ def report_text(source_json: dict, version: str, build: str, main_uuid: bytes, s
             where = "both executables" if shared_raw is not None else "the main executable (shared image not checked)"
             lines.append(f"- Runtime ABI strings absent from {where}: "
                          + ", ".join(f"`{key}`" for key in absent) + ".")
-    lines.append("- `provider_context_register`: confirm from the provider prologue (was "
-                 f"`{source_json.get('native', {}).get('provider_context_register')}`).")
+    provider = results.get("native.provider")
+    register = (provider_context_register(image, provider.new)
+                if image is not None and provider is not None and provider.new is not None else None)
+    if register is not None:
+        lines.append(f"- `provider_context_register`: read from the new provider prologue as "
+                     f"`{register}` (source was "
+                     f"`{source_json.get('native', {}).get('provider_context_register')}`).")
+    else:
+        lines.append("- `provider_context_register`: confirm from the provider prologue (was "
+                     f"`{source_json.get('native', {}).get('provider_context_register')}`).")
     lines.append("- `targets/runtime-*.json`: the ObjC method ABI is not verified by this tool. "
                  "Run the runtime admission checks against the new binary.")
     lines.append("- Header generation: `generate_target.layout_headers` decodes the export windows. "
@@ -1541,16 +1766,27 @@ def draft_target(source_path: Path, raw: bytes, shared_uuid: bytes, version: str
     if missing and not allow_incomplete:
         raise ValueError("Unresolved critical sites: " + ", ".join(missing))
 
+    setter = results["native.setter"].new
     shift, votes, observed = field_shift_hint(
-        image, results["native.setter"].new, profile.manager_field_shift
-    ) if results["native.setter"].new is not None else (None, 0, [])
+        image, setter, profile.manager_field_shift
+    ) if setter is not None else (None, 0, [])
+    quota_offsets = []
+    if shift is None and setter is not None:
+        # The shape proof names every limit pointer, including the 32-bit
+        # tracks field a generic pointer-chase scan misses. Fall back to the
+        # scan when the verified instruction shape changed in a new build.
+        try:
+            import target_patterns
+            quota_offsets = sorted(target_patterns.setter_limit_fields(image.raw, setter).values())
+        except (ImportError, ValueError):
+            quota_offsets = quota_pointer_offsets(image, setter)
     if missing:
         caves = {"region": "none", "caves": {}, "export": {}, "export_base": 0,
                  "stride": profile.cave_capacity, "notes": ["not planned: unresolved sites"]}
     else:
         caves = plan_caves(image, profile, results)
     draft = build_draft(source_json, profile, results, caves, image, version, build,
-                        image.uuid, shared_uuid, shift)
+                        image.uuid, shared_uuid, shift, quota_offsets)
     report = report_text(source_json, version, build, image.uuid, shared_uuid, results,
                          caves, shift, votes, observed,
                          output or (ROOT / "targets" / f"spotify-{version}.json"), image, shared_raw)
