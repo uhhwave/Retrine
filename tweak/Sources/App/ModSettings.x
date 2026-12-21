@@ -426,7 +426,7 @@ static UIViewController *modSettingsPage(void) {
     _trackSlot = -1;
     _icon = SGSymbolView(@"slider.horizontal.3", 20, UIImageSymbolWeightRegular, 24);
     _title = [UILabel new];
-    _title.text = SGL(@"settings.main.entry.title", @"Mod Settings");
+    _title.text = SGL(@"settings.main.entry.title", @"Retrine Settings");
     _title.textColor = UIColor.whiteColor;
     _chevron = SGSymbolView(@"chevron.right", 11, UIImageSymbolWeightSemibold, 12);
     for (UIView *v in @[_icon, _title, _chevron]) [self addSubview:v];
