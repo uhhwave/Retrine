@@ -674,7 +674,7 @@ void SGSetSingIgnoresHeat(BOOL ignores) {
 
 NSString *SGSingMissing(void) {
     if (!SGSingOSSupported()) return [NSString stringWithFormat:SGL(@"settings.karaoke.error.os_unsupported", @"Karaoke needs iOS 18, the first its voice model runs on. This iPhone has iOS %@."), UIDevice.currentDevice.systemVersion];
-    if (SGSingModelCurrentState() != SGSingModelReady) return [NSString stringWithFormat:SGL(@"settings.karaoke.error.needs_model", @"Karaoke needs its voice model, which is downloaded from Mod Settings > Karaoke (%@)."), SGSingModelSizeText()];
+    if (SGSingModelCurrentState() != SGSingModelReady) return [NSString stringWithFormat:SGL(@"settings.karaoke.error.needs_model", @"Karaoke needs its voice model, which is downloaded from Retrine Settings > Karaoke (%@)."), SGSingModelSizeText()];
     return nil;
 }
 

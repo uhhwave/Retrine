@@ -1044,7 +1044,7 @@
 "settings.environment.current_version.subtitle" = "Esta es %@. Toca para ver qué implica";
 "settings.environment.eevee.message" = "Retrine ya bloquea anuncios y ofrece letras, y EeveeSpotify modifica las mismas partes de Spotify. Con ambos, Spotify puede congelarse al iniciar o mostrar letras incorrectas. Vuelve a firmar Spotify sin EeveeSpotify.";
 "settings.environment.eevee.title" = "EeveeSpotify también está inyectado";
-"settings.environment.fallback.message" = "Spotify no logró iniciar con el rediseño en iOS %@, así que volvió a Nativo y la interfaz rediseñada está desactivada. Configuración del mod puede activarla de nuevo.";
+"settings.environment.fallback.message" = "Spotify no logró iniciar con el rediseño en iOS %@, así que volvió a Nativo y la interfaz rediseñada está desactivada. Configuración de Retrine puede activarla de nuevo.";
 "settings.environment.fallback.title" = "El rediseño no se inició";
 "settings.environment.leftovers.action.keep" = "Conservar";
 "settings.environment.leftovers.alert.message" = "Su modelo de voz de Karaoke y sus vídeos guardados de pantalla de bloqueo siguen en el almacenamiento de Spotify, y Retrine no usa ninguno de los dos. Tu historial de escucha y efectos de audio permanecen.";
@@ -1337,7 +1337,7 @@
 "settings.karaoke.computeunits.note.cpu" = "Más lento y cálido, y algo menos de memoria";
 "settings.karaoke.computeunits.title" = "Se ejecuta en";
 "settings.karaoke.error.format_not_stereo" = "Karaoke no admite el formato de audio de Spotify, así que la canción suena tal cual.";
-"settings.karaoke.error.needs_model" = "Karaoke necesita su modelo de voz, que se descarga desde Configuración del mod > Karaoke (%@).";
+"settings.karaoke.error.needs_model" = "Karaoke necesita su modelo de voz, que se descarga desde Configuración de Retrine > Karaoke (%@).";
 "settings.karaoke.error.no_memory_song" = "Karaoke no pudo reservar memoria para la canción.";
 "settings.karaoke.error.os_unsupported" = "Karaoke requiere iOS 18, la primera versión en la que funciona su modelo de voz. Este iPhone tiene iOS %@.";
 "settings.karaoke.error.output_not_staged" = "No se pudo interceptar la salida de Spotify, así que Karaoke no puede acceder a su sonido.";
@@ -1840,7 +1840,7 @@
 "settings.lyrics.pip.center" = "Centro";
 "settings.lyrics.pip.close" = "Cerrar Imagen en imagen";
 "settings.lyrics.pip.credit_links" = "Ver créditos de fuentes";
-"settings.lyrics.pip.disabled" = "Activa las letras en Configuración del mod → Imagen en imagen y reinicia Spotify.";
+"settings.lyrics.pip.disabled" = "Activa las letras en Configuración de Retrine → Imagen en imagen y reinicia Spotify.";
 "settings.lyrics.pip.extras.note" = "Muestra la pronunciación y traducción disponibles según tu visualización de letras y reglas de idioma. Abrir Imagen en imagen nunca inicia traducciones ni IA.";
 "settings.lyrics.pip.failed" = "No se pudo iniciar Imagen en imagen. Es posible que este dispositivo o la sesión de reproducción actual de Spotify no lo admitan. Mantén Spotify en primer plano e inténtalo de nuevo.";
 "settings.lyrics.pip.fit.note" = "Los tamaños son máximos dentro del marco renderizado. El texto largo se ajusta y reduce para caber; los puntos suspensivos indican texto que aun así no cabe.";
@@ -4058,14 +4058,14 @@
 "settings.translation.error.keychanged" = "La clave de API cambió mientras se traducía. Inténtalo de nuevo.";
 "settings.translation.error.keyinvalid" = "Gemini rechazó la clave. Compruébala en Letras › Traducción e IA.";
 "settings.translation.error.linecount" = "Gemini respondió %lu líneas para las %lu de la canción. Inténtalo de nuevo.";
-"settings.translation.error.modelunavailable" = "Este modelo de Gemini no está disponible. Elige otro modelo en Configuración del mod > Letras > Traducción e IA > Gemini.";
+"settings.translation.error.modelunavailable" = "Este modelo de Gemini no está disponible. Elige otro modelo en Configuración de Retrine > Letras > Traducción e IA > Gemini.";
 "settings.translation.error.nokey" = "Añade primero una clave de API de Gemini en Letras › Traducción e IA.";
 "settings.translation.error.ratelimit" = "Se alcanzó por ahora el límite de Gemini para esta clave.";
 "settings.translation.error.recitation" = "Gemini se detuvo porque su respuesta repetía letra publicada.";
 "settings.translation.error.safety" = "Los filtros de Gemini bloquearon la letra de esta canción.";
 "settings.translation.error.status" = "Gemini no tradujo la canción (%ld).";
 "settings.translation.error.stopped" = "Gemini se detuvo antes de traducir la canción (%@).";
-"settings.translation.error.timeout" = "Se agotó el tiempo de Gemini. Prueba un tiempo límite mayor o elige otro modelo en Configuración del mod > Letras > Traducción e IA > Gemini.";
+"settings.translation.error.timeout" = "Se agotó el tiempo de Gemini. Prueba un tiempo límite mayor o elige otro modelo en Configuración de Retrine > Letras > Traducción e IA > Gemini.";
 "settings.translation.error.toolong" = "La canción es demasiado larga para una sola respuesta de Gemini.";
 "settings.translation.error.unreachable" = "No se pudo conectar con Gemini.";
 "settings.translation.error.unreadable" = "No se pudo leer la respuesta de Gemini. Inténtalo de nuevo.";

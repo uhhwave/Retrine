@@ -1067,7 +1067,7 @@
 "settings.environment.current_version.subtitle" = "현재 버전은 %@입니다. 탭하여 영향 확인";
 "settings.environment.eevee.message" = "Retrine은 이미 광고를 차단하고 가사를 제공하며, EeveeSpotify는 Spotify의 동일한 부분을 후킹합니다. 둘 다 사용하면 시작 시 Spotify가 멈추거나 잘못된 가사가 표시될 수 있습니다. EeveeSpotify 없이 Spotify를 다시 서명하세요.";
 "settings.environment.eevee.title" = "EeveeSpotify도 함께 주입됨";
-"settings.environment.fallback.message" = "iOS %@에서 Spotify가 재설계 상태로 시작되지 않아 네이티브로 돌아갔으며 재설계 UI가 꺼졌습니다. 모드 설정에서 다시 켤 수 있습니다.";
+"settings.environment.fallback.message" = "iOS %@에서 Spotify가 재설계 상태로 시작되지 않아 네이티브로 돌아갔으며 재설계 UI가 꺼졌습니다. Retrine 설정에서 다시 켤 수 있습니다.";
 "settings.environment.fallback.title" = "재설계가 시작되지 않음";
 "settings.environment.missing.live_activity" = "실시간 현황이 누락됨";
 "settings.environment.missing.music_haptics" = "iOS의 음악 햅틱 목록에 Spotify가 표시되지 않아 백그라운드에서 진동이 중단됨";
@@ -1354,7 +1354,7 @@
 "settings.karaoke.computeunits.note.cpu" = "속도가 느리고 발열이 발생하며 메모리를 약간 적게 사용";
 "settings.karaoke.computeunits.title" = "실행 장치";
 "settings.karaoke.error.format_not_stereo" = "노래방 기능에서 지원하지 않는 Spotify 오디오 형식이므로 노래가 원곡대로 재생됩니다.";
-"settings.karaoke.error.needs_model" = "노래방 기능을 사용하려면 음성 모델이 필요하며, 모드 설정 > 노래방(%@)에서 다운로드할 수 있습니다.";
+"settings.karaoke.error.needs_model" = "노래방 기능을 사용하려면 음성 모델이 필요하며, Retrine 설정 > 노래방(%@)에서 다운로드할 수 있습니다.";
 "settings.karaoke.error.os_unsupported" = "노래방 기능을 사용하려면 음성 모델이 지원되는 iOS 18 이상이 필요합니다. 이 iPhone의 버전은 iOS %@입니다.";
 "settings.karaoke.error.output_not_staged" = "Spotify의 오디오 출력을 인계받지 못하여 노래방 기능이 사운드에 액세스할 수 없습니다.";
 "settings.karaoke.error.output_unreachable" = "Spotify의 오디오 출력에 연결할 수 없습니다.";
@@ -1844,7 +1844,7 @@
 "settings.lyrics.pip.center" = "가운데";
 "settings.lyrics.pip.close" = "화면 속 화면 닫기";
 "settings.lyrics.pip.credit_links" = "가사 제공자 정보 보기";
-"settings.lyrics.pip.disabled" = "모드 설정 → 화면 속 화면에서 가사를 켠 후 Spotify를 다시 시작하세요.";
+"settings.lyrics.pip.disabled" = "Retrine 설정 → 화면 속 화면에서 가사를 켠 후 Spotify를 다시 시작하세요.";
 "settings.lyrics.pip.extras.note" = "가사 표시 설정과 언어별 규칙에 따라 사용 가능한 발음과 번역을 표시합니다. 화면 속 화면을 열어도 번역이나 AI 작업을 시작하지 않습니다.";
 "settings.lyrics.pip.failed" = "화면 속 화면을 시작할 수 없습니다. 이 기기 또는 Spotify의 현재 재생 세션에서 지원하지 않을 수 있습니다. Spotify를 화면에 둔 상태에서 다시 시도하세요.";
 "settings.lyrics.pip.fit.note" = "크기는 렌더링된 화면에서의 최대값입니다. 긴 텍스트는 줄바꿈하고 크기를 줄여 맞추며, 그래도 들어가지 않는 부분은 말줄임표로 표시합니다.";
@@ -3896,8 +3896,8 @@
 "settings.translation.error.safety" = "Gemini 필터가 이 노래의 가사를 차단했습니다.";
 "settings.translation.error.status" = "Gemini에서 노래를 번역하지 못했습니다(%ld).";
 "settings.translation.error.stopped" = "노래를 번역하기 전에 Gemini가 중단되었습니다(%@).";
-"settings.translation.error.modelunavailable" = "이 Gemini 모델은 사용할 수 없습니다. 모드 설정 > 가사 > 번역 및 AI > Gemini에서 다른 모델을 선택하세요.";
-"settings.translation.error.timeout" = "Gemini 응답 대기 시간이 초과되었습니다. 모드 설정 > 가사 > 번역 및 AI > Gemini에서 대기 시간을 늘리거나 다른 모델을 선택하세요.";
+"settings.translation.error.modelunavailable" = "이 Gemini 모델은 사용할 수 없습니다. Retrine 설정 > 가사 > 번역 및 AI > Gemini에서 다른 모델을 선택하세요.";
+"settings.translation.error.timeout" = "Gemini 응답 대기 시간이 초과되었습니다. Retrine 설정 > 가사 > 번역 및 AI > Gemini에서 대기 시간을 늘리거나 다른 모델을 선택하세요.";
 "settings.translation.error.toolong" = "Gemini의 1회 답변 허용 길이에 비해 노래가 너무 깁니다.";
 "settings.translation.error.unreachable" = "Gemini에 연결할 수 없습니다.";
 "settings.translation.error.unreadable" = "Gemini의 응답을 읽을 수 없습니다. 다시 시도하세요.";

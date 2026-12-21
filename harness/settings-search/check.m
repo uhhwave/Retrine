@@ -1,4 +1,4 @@
-// Mod Settings' search index (Settings/SGSettingsIndex.m) against pages of plain rows: the whole path a query takes
+// Retrine Settings' search index (Settings/SGSettingsIndex.m) against pages of plain rows: the whole path a query takes
 // from the page it was typed on to the rows two pages down, and the live field in both looks.
 //
 // The pages are the real SGModPage.h row model and the real index; the pages themselves are built by blocks of this

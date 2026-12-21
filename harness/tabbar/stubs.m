@@ -1,5 +1,5 @@
 // What the harness does not compile: the accent hook (SGRAccent.x), the repaint hook (SGRRepaint.x), the
-// tab bar's composition (Navbar.x) and Mod Settings. Spotify's order of tabs stays as the mock has it.
+// tab bar's composition (Navbar.x) and Retrine Settings. Spotify's order of tabs stays as the mock has it.
 #import <UIKit/UIKit.h>
 #import "Shared/Fonts/Fonts.h"
 #import "Shared/Haptics/Haptics.h"
@@ -59,7 +59,7 @@ void SGRRefreshTabBar(void) {
 
 #endif
 
-// How often a hold opened Mod Settings, for `symbols hold`.
+// How often a hold opened Retrine Settings, for `symbols hold`.
 NSUInteger sgHarnessModSettingsOpens = 0;
 void SGOpenModSettings(UIView *source) { sgHarnessModSettingsOpens++; }
 

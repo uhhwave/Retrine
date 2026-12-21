@@ -1,4 +1,4 @@
-// What about the install itself can work against the mod, said once and kept at the top of Mod Settings
+// What about the install itself can work against the mod, said once and kept at the top of Retrine Settings
 // while it lasts: EeveeSpotify injected beside it, a Spotify other than the one it is made for, the redesign without
 // the app changes the IPA build makes, and a
 // redesign below iOS 26 that did not start (Core/SGUIMode.h), which turned itself off. Also what another tweak,
@@ -80,7 +80,7 @@ static SGProblem appChanges(void) {
 
 static SGProblem fellBack(void) {
     return @[SGL(@"settings.environment.fallback.title", @"The redesign did not start"),
-             [NSString stringWithFormat:SGL(@"settings.environment.fallback.message", @"Spotify did not get going with the redesign on iOS %@, so it is back in Native and Redesigned UI is off. Mod Settings can turn it on again."),
+             [NSString stringWithFormat:SGL(@"settings.environment.fallback.message", @"Spotify did not get going with the redesign on iOS %@, so it is back in Native and Redesigned UI is off. Retrine Settings can turn it on again."),
                  UIDevice.currentDevice.systemVersion]];
 }
 
@@ -261,7 +261,7 @@ static void tellProblems(void) {
         [list addObjectsFromArray:installProblems()];
     }
     if (list.count) tell(list);
-    // The previous tweak's leftovers are offered once, after any problem; the row in Mod Settings stays while they do.
+    // The previous tweak's leftovers are offered once, after any problem; the row in Retrine Settings stays while they do.
     if (![store boolForKey:kCleanupOffered]) offerCleanup(YES);
 }
 

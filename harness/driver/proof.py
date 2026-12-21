@@ -123,7 +123,7 @@ phone("tab", "0")
 check(phone("state")["top"] == "HarnessHome", "tab by index: Home is shown again")
 
 phone("settings.open")
-check(phone("state")["top"] == "HarnessSettings", "settings.open: Mod Settings is pushed")
+check(phone("state")["top"] == "HarnessSettings", "settings.open: Retrine Settings is pushed")
 check(phone("settings.page", "Row 33")["ok"] and phone("wait", "--log", "harness: settings row Row 33")["ok"],
       "settings.page: a row below the fold is scrolled to and tapped")
 

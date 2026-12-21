@@ -377,13 +377,13 @@ static void expectOwnSymbol(NSString *moment, UITabBar *bar, UITabBar *preview) 
     fflush(stdout);
 }
 
-// stubs.m's SGOpenModSettings: how often a hold opened Mod Settings.
+// stubs.m's SGOpenModSettings: how often a hold opened Retrine Settings.
 extern NSUInteger sgHarnessModSettingsOpens;
 extern void SGHarnessHold(UIWindow *window, CGPoint point, NSTimeInterval seconds);
 
 // `symbols hold`: Apple symbols on, the names hidden (main.m) and the tab of the mod's own wearing house, as Home does,
 // drawn as the Music house for Home and the SF Symbol for the custom tab. A finger held on the tab of the mod's own, the bar's last, opens nothing; held on Home,
-// its first, Mod Settings once.
+// its first, Retrine Settings once.
 void SGHarnessOrganizerHold(UITabBar *bar, NSUInteger customIndex, NSUInteger homeIndex) {
     [bar.window layoutIfNeeded];
     // The tabs' buttons left to right, outside the copy UIKit draws lit under the selection's bubble.
@@ -406,10 +406,10 @@ void SGHarnessOrganizerHold(UITabBar *bar, NSUInteger customIndex, NSUInteger ho
     sgHarnessModSettingsOpens = 0;
     SGHarnessHold(window, middle(buttons[customIndex]), 0.8);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (sgHarnessModSettingsOpens != 0) HARNESS_FAIL(@"symbols hold: a hold on the tab of the mod's own opened Mod Settings");
+        if (sgHarnessModSettingsOpens != 0) HARNESS_FAIL(@"symbols hold: a hold on the tab of the mod's own opened Retrine Settings");
         SGHarnessHold(window, middle(buttons[homeIndex]), 0.8);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (sgHarnessModSettingsOpens != 1) HARNESS_FAIL(@"symbols hold: a hold on Home opened Mod Settings %lu times, not once", (unsigned long)sgHarnessModSettingsOpens);
+            if (sgHarnessModSettingsOpens != 1) HARNESS_FAIL(@"symbols hold: a hold on Home opened Retrine Settings %lu times, not once", (unsigned long)sgHarnessModSettingsOpens);
             printf("PASS hold on Home only\n");
             fflush(stdout);
             exit(0);

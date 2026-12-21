@@ -5,7 +5,7 @@
 // twenty that count are kept, which is what lets the Updates page show every version between this
 // build and the newest one even after a run of betas a release build skips. Betas count only while
 // Include betas is on: on by default for a beta build, off for a release. Asked a few seconds after
-// Spotify comes up (UpdateNotice.m) and when Mod Settings opens, with a six-hour cache per build, and on demand from the page. Off while
+// Spotify comes up (UpdateNotice.m) and when Retrine Settings opens, with a six-hour cache per build, and on demand from the page. Off while
 // SGUpdateURL is nil.
 #import "Core/SGCore.h"
 #import "About.h"

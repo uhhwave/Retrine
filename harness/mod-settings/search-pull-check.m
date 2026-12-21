@@ -1,4 +1,4 @@
-// Mod Settings' search field on the root as each look opens it, driven by touches made the way a finger's arrive
+// Retrine Settings' search field on the root as each look opens it, driven by touches made the way a finger's arrive
 // (harness/tabbar/touch.m). The redesign's root opens with the field scrolled up out of sight and the first row at
 // the top; a drag down brings the field out without opening the keyboard, and a tap on it then opens the search.
 // The native root shows the field at once. Launch with `search-pull`, with `redesign` for the redesign's root.
@@ -533,11 +533,11 @@ void SGCheckSearchPull(UINavigationController *nav) {
     [[SGSettingsIndex new] rememberPlace:@[@"page.allflags"]];
     BOOL redesigned = SGRedesignedUIStored();
     __block SGModPage *page = nil;
-    HarnessWhen(@"Mod Settings", ^BOOL {
+    HarnessWhen(@"Retrine Settings", ^BOOL {
         page = [nav.topViewController isKindOfClass:SGModPage.class] ? (SGModPage *)nav.topViewController : nil;
         return page.searchable;
     }, ^{
-        whenStill(@"Mod Settings at rest", page, ^{
+        whenStill(@"Retrine Settings at rest", page, ^{
             if (redesigned) redesignedRoot(page);
             else nativeRoot(page);
         });

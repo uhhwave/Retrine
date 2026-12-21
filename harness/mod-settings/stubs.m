@@ -1,4 +1,4 @@
-// What Mod Settings' main page links to and reads, stood in for: every page is an empty page of its own
+// What Retrine Settings' main page links to and reads, stood in for: every page is an empty page of its own
 // name, the values beside the chevrons are what a fresh install reads, and the update check does nothing.
 #import <UIKit/UIKit.h>
 #import "Core/SGCore.h"

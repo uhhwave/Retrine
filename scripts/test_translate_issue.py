@@ -22,7 +22,7 @@ SPEC.loader.exec_module(mod)
 BUG_REPORT_KO = """### 작성 전 확인 / Before you file
 
 - [x] 열린 이슈와 닫힌 이슈를 검색했고, 아직 제보되지 않았습니다. / I searched the open and closed issues and this isn't reported yet.
-- [x] 최신 릴리스를 사용 중입니다 (모드 설정 → 모드 → 업데이트). / I'm on the newest release (Mod Settings → Mod → Updates).
+- [x] 최신 릴리스를 사용 중입니다 (Retrine 설정 → 모드 → 업데이트). / I'm on the newest release (Retrine Settings → Mod → Updates).
 
 ### 모드 버전 / Mod version
 

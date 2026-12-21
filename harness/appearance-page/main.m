@@ -1,4 +1,4 @@
-// Mod Settings > Appearance as App/Pages.m builds it, with the real rows of either look's accent
+// Retrine Settings > Appearance as App/Pages.m builds it, with the real rows of either look's accent
 // (Native/Appearance/AppearanceSettings.m, Redesigned/Kit/SGRAppearanceSettings.m), the font rows and their import
 // (Shared/Fonts/FontImport.m) and the Settings/ framework, stubs.m for the hooks. The launch line sets the keys up
 // and then plays actions, one every 0.9 s from 1 s in; screenshot after.

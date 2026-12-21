@@ -9,7 +9,7 @@ IPA builds include it by default: top-level `make build`, `make release`,
 `make install`, `make quick` and direct pipeline/quick script invocations use
 `WIREGUARD=1`. These builds require the Go release pinned in `WireGuard/go.mod`.
 `WIREGUARD=0` excludes its sources, Go companion library, extra frameworks,
-license resource and Mod Settings row and does not require Go.
+license resource and Retrine Settings row and does not require Go.
 Direct `tweak/Makefile` builds still default to `WIREGUARD=0` for development,
 compile-only CI and harnesses.
 Mode changes invalidate the link output without recompiling the settings source;

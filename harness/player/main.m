@@ -8859,7 +8859,7 @@ static double bandDiff(NSData *a, NSData *b) {
 
     void (^open)(void) = ^{
         nav = [[UINavigationController alloc] initWithRootViewController:SGRPlayerSettingsPage(@[])];
-        // Over the player, which stays in the window and lays out as it would under Mod Settings.
+        // Over the player, which stays in the window and lays out as it would under Retrine Settings.
         nav.modalPresentationStyle = UIModalPresentationOverFullScreen;
         [self.window.rootViewController presentViewController:nav animated:NO completion:nil];
     };

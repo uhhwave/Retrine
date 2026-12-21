@@ -14,7 +14,7 @@
 // loading after the page, a list without its sort row and a filter with no clear chip the menu knows; `safearea` the
 // top safe area changing under the folded chips, and `bottomfirst` each page pass setting the list's bottom inset on a
 // set of its own before the whole inset, the top carried in it as it stands. `look compact`
-// opens the menu with a finger for a screenshot. `settings` checks the Library page of Mod Settings and its preview.
+// opens the menu with a finger for a screenshot. `settings` checks the Library page of Retrine Settings and its preview.
 #import <UIKit/UIKit.h>
 #import <os/log.h>
 #import <objc/runtime.h>

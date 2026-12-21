@@ -172,7 +172,7 @@ static UIAlertController *retryAlert;
             lyricsRetry = alert.actions.firstObject;
             return;
         }
-        SGTestAssert([alert.message isEqual:@"Enable lyrics in Mod Settings → Picture in Picture, then restart Spotify."],
+        SGTestAssert([alert.message isEqual:@"Enable lyrics in Retrine Settings → Picture in Picture, then restart Spotify."],
             [NSString stringWithFormat:@"disabled tap gives exact activation and restart guidance (got %@: %@)", alert.title, alert.message]);
         alerts++;
     }

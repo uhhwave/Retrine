@@ -24,7 +24,7 @@ static void checkGeminiGuidance(void) {
         });
         waitFor(^BOOL { return finished; });
         CHECK([problem containsString:timeout ? @"timed out" : @"unavailable"]);
-        CHECK([problem containsString:@"model"] && [problem containsString:@"Mod Settings"]);
+        CHECK([problem containsString:@"model"] && [problem containsString:@"Retrine Settings"]);
         CHECK([lastGeminiRequest.URL.path isEqual:@"/v1beta/models/gemini-3.8-flash:generateContent"]);
         CHECK([[defaults objectForKey:SGKeyLyricsGeminiModel] isEqual:@"gemini-3.8-flash"]);
     }

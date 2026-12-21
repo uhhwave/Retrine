@@ -1062,7 +1062,7 @@
 "settings.environment.current_version.subtitle" = "This is %@. Tap for what that does";
 "settings.environment.eevee.message" = "Retrine already blocks ads and brings lyrics, and EeveeSpotify hooks the same parts of Spotify. With both, Spotify can freeze as it starts or show the wrong lyrics. Sign Spotify again without EeveeSpotify.";
 "settings.environment.eevee.title" = "EeveeSpotify is injected too";
-"settings.environment.fallback.message" = "Spotify did not get going with the redesign on iOS %@, so it is back in Native and Redesigned UI is off. Mod Settings can turn it on again.";
+"settings.environment.fallback.message" = "Spotify did not get going with the redesign on iOS %@, so it is back in Native and Redesigned UI is off. Retrine Settings can turn it on again.";
 "settings.environment.fallback.title" = "The redesign did not start";
 "settings.environment.leftovers.action.keep" = "Keep";
 "settings.environment.leftovers.alert.message" = "Its Karaoke voice model and its saved lock screen videos are still in Spotify's storage, and Retrine uses neither. Your listening history and audio effects stay.";
@@ -1355,7 +1355,7 @@
 "settings.karaoke.computeunits.note.cpu" = "Slower and warmer, and a little less memory";
 "settings.karaoke.computeunits.title" = "Runs on";
 "settings.karaoke.error.format_not_stereo" = "Spotify's audio format isn't supported by Karaoke, so the song plays as it is.";
-"settings.karaoke.error.needs_model" = "Karaoke needs its voice model, which is downloaded from Mod Settings > Karaoke (%@).";
+"settings.karaoke.error.needs_model" = "Karaoke needs its voice model, which is downloaded from Retrine Settings > Karaoke (%@).";
 "settings.karaoke.error.no_memory_song" = "Karaoke could not set aside memory for the song.";
 "settings.karaoke.error.os_unsupported" = "Karaoke needs iOS 18, the first its voice model runs on. This iPhone has iOS %@.";
 "settings.karaoke.error.output_not_staged" = "Spotify's output could not be taken over, so Karaoke cannot reach its sound.";
@@ -1866,7 +1866,7 @@
 "settings.lyrics.pip.center" = "Center";
 "settings.lyrics.pip.close" = "Close Picture in Picture";
 "settings.lyrics.pip.credit_links" = "View source credits";
-"settings.lyrics.pip.disabled" = "Enable lyrics in Mod Settings → Picture in Picture, then restart Spotify.";
+"settings.lyrics.pip.disabled" = "Enable lyrics in Retrine Settings → Picture in Picture, then restart Spotify.";
 "settings.lyrics.pip.extras.note" = "Shows available pronunciation and translation using your lyrics display and language rules. Opening Picture in Picture never starts translation or AI.";
 "settings.lyrics.pip.failed" = "Picture in Picture could not start. This device or Spotify's current playback session may not support it. Keep Spotify in front and try again.";
 "settings.lyrics.pip.fit.note" = "Sizes are maximums in the rendered frame. Long text wraps and shrinks to fit; an ellipsis marks text that still cannot fit.";
@@ -4068,14 +4068,14 @@
 "settings.translation.error.keychanged" = "The API key changed while this was translating. Try again.";
 "settings.translation.error.keyinvalid" = "Gemini turned the key down. Check it in Lyrics › Translation & AI.";
 "settings.translation.error.linecount" = "Gemini answered %lu lines for the song's %lu. Try again.";
-"settings.translation.error.modelunavailable" = "This Gemini model is unavailable. Choose another model in Mod Settings > Lyrics > Translation & AI > Gemini.";
+"settings.translation.error.modelunavailable" = "This Gemini model is unavailable. Choose another model in Retrine Settings > Lyrics > Translation & AI > Gemini.";
 "settings.translation.error.nokey" = "Add a Gemini API key in Lyrics › Translation & AI first.";
 "settings.translation.error.ratelimit" = "Gemini's limit for this key is reached for now.";
 "settings.translation.error.recitation" = "Gemini stopped because its answer repeated published lyrics.";
 "settings.translation.error.safety" = "Gemini's filters blocked this song's lyrics.";
 "settings.translation.error.status" = "Gemini did not translate the song (%ld).";
 "settings.translation.error.stopped" = "Gemini stopped before translating the song (%@).";
-"settings.translation.error.timeout" = "Gemini timed out. Try a longer timeout or choose another model in Mod Settings > Lyrics > Translation & AI > Gemini.";
+"settings.translation.error.timeout" = "Gemini timed out. Try a longer timeout or choose another model in Retrine Settings > Lyrics > Translation & AI > Gemini.";
 "settings.translation.error.toolong" = "The song is too long for one answer from Gemini.";
 "settings.translation.error.unreachable" = "Gemini could not be reached.";
 "settings.translation.error.unreadable" = "Gemini's answer could not be read. Try again.";

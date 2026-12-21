@@ -66,7 +66,7 @@
 
 ## Two looks
 
-Choose a look under **Mod Settings → Redesigned UI**, then reopen Spotify. To open Mod Settings, **hold Home in the tab bar**, tap the first row in the side drawer, or scroll to the last row of Spotify’s Settings.
+Choose a look under **Retrine Settings → Redesigned UI**, then reopen Spotify. To open Retrine Settings, **hold Home in the tab bar**, tap the first row in the side drawer, or scroll to the last row of Spotify’s Settings.
 
 | | Redesigned UI | Spotify’s own look |
 |---|---|---|
@@ -77,7 +77,7 @@ Choose a look under **Mod Settings → Redesigned UI**, then reopen Spotify. To 
 
 The redesign turns off native-screen tweaks. Both looks share ad and privacy controls, lyrics sources, gestures, blocklists, vibrations, speed and pitch, and Live Activity.
 
-Search Mod Settings to jump straight to an option, or browse its six sections: **Look & navigation**, **Screens**, **Audio & playback**, **Outside Spotify & devices**, **Privacy, network & downloads**, and **Advanced & about**.
+Search Retrine Settings to jump straight to an option, or browse its six sections: **Look & navigation**, **Screens**, **Audio & playback**, **Outside Spotify & devices**, **Privacy, network & downloads**, and **Advanced & about**.
 
 Choose from 48 **app icons** under **Appearance → App icon**. See [icons/README.md](icons/README.md) for details and icon generation notes.
 
@@ -109,7 +109,7 @@ The redesigned player keeps artwork, lyrics, and the queue in the same view. Its
 
 ### Queue, navigation, and iPad
 
-- **Apple Music–style queue.** On iPhone, the queue uses Spotify’s layout by default. Choose **Apple Music** under **Mod Settings → Player → Queue** and restart Spotify to use shuffle, repeat, the sleep timer, and AutoMix inside the player, or drag songs by their handles to reorder them.
+- **Apple Music–style queue.** On iPhone, the queue uses Spotify’s layout by default. Choose **Apple Music** under **Retrine Settings → Player → Queue** and restart Spotify to use shuffle, repeat, the sleep timer, and AutoMix inside the player, or drag songs by their handles to reorder them.
 - **DJ queue & playback memory.** In either look, enable **DJ queue** and restart to see, reorder, or remove upcoming DJ tracks in Spotify’s queue. **Next DJ Set** skips a segment or asks the DJ for a fresh mix. **Remember Speed & Pitch** restores the last slider values when Spotify reopens.
 - **Player & browsing touches.** With **Music app icons**, the redesigned player shows the current output device and can tint its button. In Search, turn on **Spotify Codes** to scan a code from the header; in Your Library, tap `+` for Create actions. On Fridays the ring around Home’s header pill takes its color from New Music Friday artwork (the banner, then the card cover, else pink and purple).
 - **Recently played.** Show or hide recently played songs in the same player settings. **Clear** in the queue hides only the entries shown there and keeps your Spotify account’s listening history intact.
@@ -121,7 +121,7 @@ The redesigned player keeps artwork, lyrics, and the queue in the same view. Its
 - **Offline storage:** Save lyrics on device for offline reading, and import or paste your own LRC, TTML, XML, or TXT files. With Pixie enabled, lyrics can also be saved automatically for downloaded songs.
 - **Pronunciation & translation:** Display offline pronunciation in Latin letters or Hangul (and Romaji or Hiragana for Japanese), with saved per-language display rules. Translate using on-device **Apple Translate**, **Apple Intelligence**, **Google Translate**, **Bing Translator**, **DeepL**, or your own API key for **Gemini**, **Claude**, or **OpenAI-compatible** services — including AI pronunciation, cultural notes, custom prompts, batch album/playlist translation, and JSON/ZIP export/import for saved translations. API keys stay in your iPhone’s Keychain.
 - **Karaoke (Sing):** Lowers vocals on device with Mel-Band RoFormer, supporting up to 96 kHz Spotify output.
-- **Picture in Picture (PiP):** Enable **Mod Settings → Picture in Picture** to float synced lyrics (with optional pronunciation and translation) over other apps, with portrait/landscape layout, adjustable text size, and live preview.
+- **Picture in Picture (PiP):** Enable **Retrine Settings → Picture in Picture** to float synced lyrics (with optional pronunciation and translation) over other apps, with portrait/landscape layout, adjustable text size, and live preview.
 
 <details>
 <summary>Supported lyrics sources (17)</summary>
@@ -150,7 +150,7 @@ Imported lyrics (LRC, TTML, XML, TXT), BiniLyrics, Open Lyrics, LyricsPlus, Musi
 
 ## Supported languages
 
-Retrine’s interface, Mod Settings, and the **Open in Retrine** Safari extension ship with full localization in 6 languages:
+Retrine’s interface, Retrine Settings, and the **Open in Retrine** Safari extension ship with full localization in 6 languages:
 
 `English` · `한국어` · `Español` · `Tiếng Việt` · `Русский` · `简体中文`
 
@@ -257,7 +257,7 @@ On a Mac, `make install` re-signs the app with the explicit App ID in your provi
 <summary>Signing tools and free Apple IDs</summary>
 
 - In Feather, enter the App ID under **Identifier** and leave **PPQ protection** off. AltStore, SideStore, and Sideloadly configure this automatically.
-- A free Apple ID signature lasts **7 days**. Check the expiration date in Mod Settings.
+- A free Apple ID signature lasts **7 days**. Check the expiration date in Retrine Settings.
 - Free accounts have a tight App ID limit and each extension uses its own ID, so you will usually need **Remove every app extension**. This also removes Live Activity, the Open in Retrine share action, and Spotify’s widget, Siri, and notification extensions.
 - Signing `com.spotify.client` with a free Apple ID registers that ID to your Apple account. Reports of free accounts losing signing access prompted the GitHub Actions default change; the root cause remains unconfirmed.
 
@@ -290,7 +290,7 @@ Supported builds and limitations: [docs/pixie.md](docs/pixie.md)
 
 ### Updates
 
-**Mod Settings → Mod → Updates** checks this repository’s [GitHub Releases](https://github.com/oneulddu/Retrine/releases) and displays the changelog of every newer release. When a new release ships, an update sheet appears a few seconds after Spotify opens, once per release. Betas are checked only while **Include betas** is on (enabled by default on beta builds).
+**Retrine Settings → Mod → Updates** checks this repository’s [GitHub Releases](https://github.com/oneulddu/Retrine/releases) and displays the changelog of every newer release. When a new release ships, an update sheet appears a few seconds after Spotify opens, once per release. Betas are checked only while **Include betas** is on (enabled by default on beta builds).
 
 Releases do not attach an IPA. To update, sync your fork (**Sync fork**) and re-run the workflow, or pull the latest source and run `make release` on your Mac.
 
@@ -306,7 +306,7 @@ Releases do not attach an IPA. To update, sync your fork (**Sync fork**) and re-
 
 ### Bug reports and feature requests
 
-Open an issue on [Issues](https://github.com/oneulddu/Retrine/issues/new/choose) using the **Bug report** or **Feature request** template. Your mod and Spotify versions appear under **Mod Settings → Mod**, and attaching a file from **Export settings** on the same page makes setting-specific bugs much easier to diagnose.
+Open an issue on [Issues](https://github.com/oneulddu/Retrine/issues/new/choose) using the **Bug report** or **Feature request** template. Your mod and Spotify versions appear under **Retrine Settings → Mod**, and attaching a file from **Export settings** on the same page makes setting-specific bugs much easier to diagnose.
 
 ## For developers
 

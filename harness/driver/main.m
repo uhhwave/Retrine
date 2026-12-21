@@ -69,14 +69,14 @@ NSDictionary *SGAutoMixProbeCommand(NSDictionary *p, NSString **error) { *error 
 void SGSetSingOn(BOOL on) { SGLog(@"harness: sing %d", on); }
 void SGRPlayerShowLandscape(BOOL show) { SGLog(@"harness: landscape %d", show); }
 
-#pragma mark - Mod Settings
+#pragma mark - Retrine Settings
 
 @interface HarnessSettings : UITableViewController
 @end
 @implementation HarnessSettings
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Mod Settings";
+    self.title = @"Retrine Settings";
     [self.tableView registerClass:UITableViewCell.class forCellReuseIdentifier:@"row"];
 }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return 40; }

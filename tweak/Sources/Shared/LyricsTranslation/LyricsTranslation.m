@@ -183,7 +183,7 @@ NSArray<NSString *> *SGGeminiReplyIn(id root, NSInteger status, NSError *error, 
     NSString *googleSays = [failed isKindOfClass:NSString.class] ? failed : nil;
     if (error) {
         *problem = [error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorTimedOut
-            ? SGL(@"settings.translation.error.timeout", @"Gemini timed out. Try a longer timeout or choose another model in Mod Settings > Lyrics > Translation & AI > Gemini.")
+            ? SGL(@"settings.translation.error.timeout", @"Gemini timed out. Try a longer timeout or choose another model in Retrine Settings > Lyrics > Translation & AI > Gemini.")
             : SGL(@"settings.translation.error.unreachable", @"Gemini could not be reached.");
     } else if (status == 401 || status == 403 || (status == 400 && [googleSays localizedCaseInsensitiveContainsString:@"API key"])) {
         *problem = SGL(@"settings.translation.error.keyinvalid", @"Gemini turned the key down. Check it in Lyrics › Translation & AI.");
@@ -191,7 +191,7 @@ NSArray<NSString *> *SGGeminiReplyIn(id root, NSInteger status, NSError *error, 
         *problem = googleSays.length ? [NSString stringWithFormat:SGL(@"settings.translation.error.badrequestformat", @"Gemini did not take the request: %@"), googleSays]
                                      : SGL(@"settings.translation.error.badrequest", @"Gemini did not take the request (400).");
     } else if (status == 404) {
-        *problem = SGL(@"settings.translation.error.modelunavailable", @"This Gemini model is unavailable. Choose another model in Mod Settings > Lyrics > Translation & AI > Gemini.");
+        *problem = SGL(@"settings.translation.error.modelunavailable", @"This Gemini model is unavailable. Choose another model in Retrine Settings > Lyrics > Translation & AI > Gemini.");
     } else if (status == 429) {
         *problem = SGL(@"settings.translation.error.ratelimit", @"Gemini's limit for this key is reached for now.");
     } else if (status == 503 || status == 500) {

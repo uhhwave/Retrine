@@ -1,4 +1,4 @@
-// Mod Settings > Listening stats (Shared/ListeningStats) in the simulator: the page on the real Settings/ framework,
+// Retrine Settings > Listening stats (Shared/ListeningStats) in the simulator: the page on the real Settings/ framework,
 // the recorder of ListeningStats.x fed player states by hand, and an export picked through the page's own picker
 // delegate. The launch line plays actions, one every 0.7 s from 1 s in; screenshot after.
 //

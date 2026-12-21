@@ -1,4 +1,4 @@
-// What the harness does not compile: Mod Settings' opener, which SGPage.h declares, and for the Tab bar page
+// What the harness does not compile: Retrine Settings' opener, which SGPage.h declares, and for the Tab bar page
 // the glass bar's refresh, the titles' shrink as TabBar.x has it, and the glyphs TabBar.x
 // reads off Spotify's bar, which are drawn here the way the stand-in Encore views draw them (main.m).
 #import <UIKit/UIKit.h>

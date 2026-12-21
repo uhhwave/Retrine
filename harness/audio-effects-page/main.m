@@ -1,4 +1,4 @@
-// The Audio effects page (Shared/AudioEffects) in a navigation controller, the way Mod Settings pushes it,
+// The Audio effects page (Shared/AudioEffects) in a navigation controller, the way Retrine Settings pushes it,
 // with the real Settings/ framework and AudioEffectsSettings.m behind it and stubs.m standing in for the engine.
 // The launch line sets the page up and then plays actions, one every 0.7 s from 1 s in; screenshot after.
 //

@@ -1,4 +1,4 @@
-// The Library page of Mod Settings (Redesigned/Library/LibrarySettings.m) as its builder makes it, on real UIKit: its
+// The Library page of Retrine Settings (Redesigned/Library/LibrarySettings.m) as its builder makes it, on real UIKit: its
 // preview card reads the filter chips while Compact library is off and the menu once it is on, the switch on the page
 // stores the key, and the card grows with the text.
 #import <UIKit/UIKit.h>

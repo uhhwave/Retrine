@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the Mod Settings harness for the simulator: App/ModSettings.x run through Logos, App/Pages.m and the
+# Builds the Retrine Settings harness for the simulator: App/ModSettings.x run through Logos, App/Pages.m and the
 # AboutSettings.m and Settings/ framework as they are in the tweak, stubs.m for other pages and actions.
 set -e
 SRC=$(cd "$(dirname "$0")/../../tweak/Sources" && pwd)

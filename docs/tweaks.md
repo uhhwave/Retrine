@@ -55,7 +55,7 @@ Foundational infrastructure shared by every layer:
 Debug-only instrumentation compiled into FLEX/driver builds (`SG_DRIVER=1`): screen/view-tree dumps (`Diagnostics.x`), HTTP phone driver & auth (`Driver.m`, `SGDriverAuth`, `SGDriverCommand`), player-state inspection (`PlayerState.x`), and main-thread hang sampling (`SGHangSampler`).
 
 ### `Settings/`
-Mod Settings UI framework shared across layers: `SGPage` (page hosted on Spotify's navigation stack), `SGModPage` (declarative sections, switches, choices, sliders, links, conditional visibility), `SGPageStyle` (system Settings styling), `SGSettingsSearch` / `SGSettingsIndex`, `SGGlowSwitch`, `SGMarquee`, `SGEffectiveAccent`, `SGLikedColor`.
+Retrine Settings UI framework shared across layers: `SGPage` (page hosted on Spotify's navigation stack), `SGModPage` (declarative sections, switches, choices, sliders, links, conditional visibility), `SGPageStyle` (system Settings styling), `SGSettingsSearch` / `SGSettingsIndex`, `SGGlowSwitch`, `SGMarquee`, `SGEffectiveAccent`, `SGLikedColor`.
 
 ### `Shared/`
 Features that work identically under both Native and Redesigned UI (plus top-level `SGMediaClock.h`, `SGPrivateMediaFile.h`, and `SGSwiftBridge.h`):
@@ -162,6 +162,6 @@ Liquid Glass UI redesign (iOS 26+), active only when Redesigned UI is ON:
 
 ### `App/`
 Top-level composition layer wiring all lower layers together:
-- `ModSettings.x`, `Pages.h`, `Pages.m`: Mod Settings root entrypoints (long-press Home tab, side menu, Spotify Settings) and composed settings pages.
+- `ModSettings.x`, `Pages.h`, `Pages.m`: Retrine Settings root entrypoints (long-press Home tab, side menu, Spotify Settings) and composed settings pages.
 - `About/`: Version/release update checker (`Update.m`), settings backup/export/import (`Backup.m`), diagnostic report capture & redaction (`Report.m`, `CaptureReport.m`, `SGDiagnosticRedaction`), signing expiry display, and licenses.
 - `Onboarding/`: First-launch welcome tour, Spotify version compatibility list (`Onboarding.h`), and release changelog sheet (`WhatsNew.m`).

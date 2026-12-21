@@ -3,7 +3,7 @@
 // under a profile whose App ID is not the bundle id installs and plays but cannot be opened from the
 // now playing card: iOS asks for a bundle that is not installed and offers the App Store instead.
 // The signature decides this and nothing in the app can change it, so all the mod does is say so --
-// once on the first launch under a signature, and from a red row at the top of Mod Settings for as
+// once on the first launch under a signature, and from a red row at the top of Retrine Settings for as
 // long as it lasts. Both land on the same sheet, which names the bundle id to sign under and copies
 // it, because that one string is the whole fix.
 #import "Core/SGCore.h"
@@ -81,7 +81,7 @@ static void showFix(void) {
     }];
 }
 
-// nil while the signature is sound, which is what keeps the row out of Mod Settings entirely.
+// nil while the signature is sound, which is what keeps the row out of Retrine Settings entirely.
 SGModRow *SGSigningWarningRow(void) {
     if (SGSigningOpensFromLockScreen()) return nil;
     return SGWarningRow(SGL(@"settings.signing.mismatch.title", @"The lock screen cannot open Spotify"),

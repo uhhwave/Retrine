@@ -6,7 +6,7 @@
 //   -sheet S    opens the sliders' sheet S seconds in, as a tap on its button would
 //   -check 1    asserts the page's behavior (see runChecks), prints PASS and FAIL lines and quits with the
 //               number of failures
-//   -pushCheck 1 pushes the page as Mod Settings does, for Apple Music, Vivid and a look of the sliders', and checks
+//   -pushCheck 1 pushes the page as Retrine Settings does, for Apple Music, Vivid and a look of the sliders', and checks
 //               the presets arrive where they rest (see runPushCase), the same way
 //   -textCheck 1 asserts the Text sizes page and each text's look (see runTextChecks) the same way
 //   -textPage N opens the Text sizes page, then text N's own page (0 lyrics, 1 pronunciation, 2 translation),
@@ -144,7 +144,7 @@ static NSString *offsetsText(NSArray<NSNumber *> *offsets) {
     return [seen componentsJoinedByString:@" "];
 }
 
-// Mod Settings pushes the page: the presets come in already where they rest -- the chosen one in sight, or the first at
+// Retrine Settings pushes the page: the presets come in already where they rest -- the chosen one in sight, or the first at
 // the card's inset for a look of the sliders' -- and do not move once it is on screen (issue #41). A preset picked after
 // that still scrolls to it.
 static void runPushCase(UINavigationController *nav, NSArray *cases, NSUInteger index) {

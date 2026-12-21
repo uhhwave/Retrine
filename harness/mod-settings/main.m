@@ -1,4 +1,4 @@
-// Mod Settings' main page as App/ModSettings.x builds it, opened the way holding Home opens it
+// Retrine Settings' main page as App/ModSettings.x builds it, opened the way holding Home opens it
 // (SGOpenModSettings), with the real App/Pages.m behind its Redesigned UI switch and the real Settings/
 // framework and About page; stubs.m stands in for other pages and actions. The launch line sets the look up and then plays
 // actions, one every 0.9 s from 1 s in; screenshot after.
@@ -163,7 +163,7 @@ static NSUInteger searchControllerChecks(void) {
     return failures;
 }
 
-// A real search over the page Mod Settings makes: the places its rows are stored as are the rows' own names (their
+// A real search over the page Retrine Settings makes: the places its rows are stored as are the rows' own names (their
 // searchIdentifier, else their key), never their titles, so a place survives a language switch and a look switch.
 static NSUInteger searchPlacesChecks(void) {
     __block NSUInteger failures = 0;

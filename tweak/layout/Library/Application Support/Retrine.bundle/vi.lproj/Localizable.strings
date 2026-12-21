@@ -966,7 +966,7 @@
 "settings.environment.current_version.subtitle" = "Đây là %@. Chạm để xem tác động";
 "settings.environment.eevee.message" = "Retrine đã tự chặn quảng cáo và cung cấp lời bài hát, trong khi EeveeSpotify cũng hook vào cùng các phần của Spotify. Khi dùng chung cả hai, Spotify có thể bị treo khi khởi động hoặc hiển thị sai lời bài hát. Hãy ký lại Spotify mà không kèm EeveeSpotify.";
 "settings.environment.eevee.title" = "EeveeSpotify cũng đang được chèn";
-"settings.environment.fallback.message" = "Spotify không khởi chạy được giao diện thiết kế lại trên iOS %@, nên đã quay về giao diện gốc và tắt Redesigned UI. Bạn có thể bật lại trong Cài đặt Mod.";
+"settings.environment.fallback.message" = "Spotify không khởi chạy được giao diện thiết kế lại trên iOS %@, nên đã quay về giao diện gốc và tắt Redesigned UI. Bạn có thể bật lại trong Cài đặt Retrine.";
 "settings.environment.fallback.title" = "Giao diện thiết kế lại không khởi động được";
 "settings.environment.leftovers.action.keep" = "Giữ lại";
 "settings.environment.leftovers.alert.message" = "Mô hình giọng hát Karaoke và các video màn hình khóa đã lưu của tinh chỉnh đó vẫn còn trong bộ nhớ Spotify, và Retrine không dùng thứ nào trong số này. Lịch sử nghe và hiệu ứng âm thanh của bạn vẫn được giữ nguyên.";
@@ -1259,7 +1259,7 @@
 "settings.karaoke.computeunits.note.cpu" = "Chậm hơn, nóng hơn và tốn ít bộ nhớ hơn một chút";
 "settings.karaoke.computeunits.title" = "Chạy trên";
 "settings.karaoke.error.format_not_stereo" = "Karaoke không hỗ trợ định dạng âm thanh của Spotify nên bài hát sẽ phát nguyên bản.";
-"settings.karaoke.error.needs_model" = "Karaoke cần mô hình giọng hát, được tải từ Cài đặt Mod > Karaoke (%@).";
+"settings.karaoke.error.needs_model" = "Karaoke cần mô hình giọng hát, được tải từ Cài đặt Retrine > Karaoke (%@).";
 "settings.karaoke.error.no_memory_song" = "Karaoke không thể cấp phát bộ nhớ cho bài hát.";
 "settings.karaoke.error.os_unsupported" = "Karaoke cần iOS 18, phiên bản đầu tiên hỗ trợ mô hình giọng hát. iPhone này đang chạy iOS %@.";
 "settings.karaoke.error.output_not_staged" = "Không thể tiếp nhận đầu ra của Spotify nên Karaoke không thể xử lý âm thanh.";
@@ -1762,7 +1762,7 @@
 "settings.lyrics.pip.center" = "Giữa";
 "settings.lyrics.pip.close" = "Đóng Hình trong Hình";
 "settings.lyrics.pip.credit_links" = "Xem nguồn ghi nhận";
-"settings.lyrics.pip.disabled" = "Hãy bật lời bài hát trong Cài đặt Mod → Hình trong Hình, rồi khởi động lại Spotify.";
+"settings.lyrics.pip.disabled" = "Hãy bật lời bài hát trong Cài đặt Retrine → Hình trong Hình, rồi khởi động lại Spotify.";
 "settings.lyrics.pip.extras.note" = "Hiển thị phiên âm và bản dịch sẵn có theo cài đặt hiển thị lời bài hát và quy tắc ngôn ngữ của bạn. Mở Hình trong Hình không bao giờ tự kích hoạt dịch thuật hay AI.";
 "settings.lyrics.pip.failed" = "Không thể khởi chạy Hình trong Hình. Thiết bị này hoặc phiên phát hiện tại của Spotify có thể không hỗ trợ. Hãy giữ Spotify ở tiền cảnh và thử lại.";
 "settings.lyrics.pip.fit.note" = "Các kích thước là mức tối đa trong khung hiển thị. Văn bản dài sẽ tự xuống dòng và thu nhỏ cho vừa; dấu ba chấm đánh dấu phần văn bản vẫn không đủ chỗ.";
@@ -3980,14 +3980,14 @@
 "settings.translation.error.keychanged" = "Khóa API đã thay đổi trong khi đang dịch. Hãy thử lại.";
 "settings.translation.error.keyinvalid" = "Gemini từ chối khóa. Hãy kiểm tra trong Lời bài hát › Dịch & AI.";
 "settings.translation.error.linecount" = "Gemini trả về %lu dòng cho %lu dòng của bài hát. Hãy thử lại.";
-"settings.translation.error.modelunavailable" = "Mô hình Gemini này không khả dụng. Hãy chọn mô hình khác trong Cài đặt Mod > Lời bài hát > Dịch & AI > Gemini.";
+"settings.translation.error.modelunavailable" = "Mô hình Gemini này không khả dụng. Hãy chọn mô hình khác trong Cài đặt Retrine > Lời bài hát > Dịch & AI > Gemini.";
 "settings.translation.error.nokey" = "Hãy thêm khóa API Gemini trong Lời bài hát › Dịch & AI trước.";
 "settings.translation.error.ratelimit" = "Hiện đã đạt giới hạn của Gemini cho khóa này.";
 "settings.translation.error.recitation" = "Gemini đã dừng vì câu trả lời lặp lại lời bài hát đã xuất bản.";
 "settings.translation.error.safety" = "Bộ lọc của Gemini đã chặn lời bài hát này.";
 "settings.translation.error.status" = "Gemini không dịch được bài hát (%ld).";
 "settings.translation.error.stopped" = "Gemini đã dừng trước khi dịch bài hát (%@).";
-"settings.translation.error.timeout" = "Gemini đã hết thời gian chờ. Hãy thử đặt thời gian chờ dài hơn hoặc chọn mô hình khác trong Cài đặt Mod > Lời bài hát > Dịch & AI > Gemini.";
+"settings.translation.error.timeout" = "Gemini đã hết thời gian chờ. Hãy thử đặt thời gian chờ dài hơn hoặc chọn mô hình khác trong Cài đặt Retrine > Lời bài hát > Dịch & AI > Gemini.";
 "settings.translation.error.toolong" = "Bài hát quá dài cho một lần trả lời của Gemini.";
 "settings.translation.error.unreachable" = "Không thể kết nối tới Gemini.";
 "settings.translation.error.unreadable" = "Không thể đọc câu trả lời của Gemini. Hãy thử lại.";
