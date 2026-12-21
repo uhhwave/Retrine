@@ -502,11 +502,11 @@ static BOOL adFree(void) {
     _ads.onTintColor = SGGreen();
     _ads.on = adFree();
     _adsCard = [[SGLookCard alloc] initWithSymbol:@"speaker.slash" title:SGL(@"settings.onboarding.ads.title", @"No ads")
-                                         subtitle:SGL(@"settings.onboarding.ads.subtitle", @"No ads, no Premium upsells, and Premium spoofed.") accessory:_ads];
+                                         subtitle:SGL(@"settings.onboarding.ads.subtitle", @"Hide ads, hide upsells, and optionally spoof Premium.") accessory:_ads];
     [_adsCard addTarget:self action:@selector(toggleAds) forControlEvents:UIControlEventTouchUpInside];
     _adsCard.isAccessibilityElement = YES;
     _adsCard.accessibilityLabel = SGL(@"settings.onboarding.ads.title", @"No ads");
-    _adsCard.accessibilityHint = SGL(@"settings.onboarding.ads.subtitle", @"No ads, no Premium upsells, and Premium spoofed.");
+    _adsCard.accessibilityHint = SGL(@"settings.onboarding.ads.subtitle", @"Hide ads, hide upsells, and optionally spoof Premium.");
     _adsCard.accessibilityValue = _ads.on ? SGL(@"common.on", @"On") : SGL(@"common.off", @"Off");
     if (@available(iOS 17.0, *)) _adsCard.accessibilityTraits = UIAccessibilityTraitToggleButton;
     else _adsCard.accessibilityTraits = UIAccessibilityTraitButton;

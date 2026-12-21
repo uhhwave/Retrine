@@ -2367,7 +2367,7 @@
 "settings.nowplayingbar.video_miniplayer.title" = "Video in the mini player";
 
 "settings.onboarding.ads.note" = "Three switches of Premium, ads & privacy, applied at the restart; off leaves each as it is. Spoof Premium is untested and can end in a forced logout; a Premium account gains nothing from it. Offline, audio quality and sessions stay the server's.";
-"settings.onboarding.ads.subtitle" = "No ads, no Premium upsells, and Premium spoofed.";
+"settings.onboarding.ads.subtitle" = "Hide ads, hide upsells, and optionally spoof Premium.";
 "settings.onboarding.ads.title" = "No ads";
 "settings.onboarding.look.heading" = "Pick your look.";
 "settings.onboarding.look.native" = "Native";
