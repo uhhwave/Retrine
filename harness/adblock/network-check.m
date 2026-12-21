@@ -258,7 +258,16 @@ static int realSession(void) {
     configuration.protocolClasses = @[LocalProtocol.class];
     NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration];
     int failed = 0;
-    for (NSString *path in @[@"/ads", @"/esperanto/metadata/load"]) {
+    NSArray *cases = @[
+        @{@"path": @"/ads", @"ad": @YES},
+        @{@"path": @"/ad-card/leaderboard", @"ad": @YES},
+        @{@"path": @"/sponsored-shelf/card", @"ad": @YES},
+        @{@"path": @"/esperanto/ads/placements", @"ad": @YES},
+        // Whole-token rule: the "ad" inside metadata/load is not an ad route.
+        @{@"path": @"/esperanto/metadata/load", @"ad": @NO},
+    ];
+    for (NSDictionary *item in cases) {
+        NSString *path = item[@"path"];
         dispatch_semaphore_t done = dispatch_semaphore_create(0);
         __block NSData *received;
         __block NSError *failure;
@@ -274,7 +283,7 @@ static int realSession(void) {
             failed++;
             break;
         }
-        BOOL blocked = SGHidden(SGKeyHideAds) && [path isEqualToString:@"/ads"];
+        BOOL blocked = SGHidden(SGKeyHideAds) && [item[@"ad"] boolValue];
         BOOL cancelled = [failure.domain isEqualToString:NSURLErrorDomain] && failure.code == NSURLErrorCancelled;
         if (blocked ? (!cancelled || received.length) :
             (failure != nil || ![received isEqual:[@"ok" dataUsingEncoding:NSUTF8StringEncoding]])) {
