@@ -57,7 +57,9 @@ static id readKey(id object, NSString *key) {
     id model = readKey(popUp, @"model") ?: popUp;
     NSString *title = readKey(model, @"title") ?: readKey(model, @"dialogTitle");
     NSString *body = readKey(model, @"descriptionText") ?: readKey(model, @"body") ?: readKey(model, @"subtitle");
-    if (marked(popUp) || sells(title) || sells(body)) {
+    NSString *primary = readKey(model, @"primaryButtonTitle");
+    NSString *secondary = readKey(model, @"secondaryButtonTitle");
+    if (marked(popUp) || sells(title) || sells(body) || sells(primary) || sells(secondary)) {
         SGAdBlockCountOne(@"Popups");
         SGLog(@"dropped pop-up %@", title ?: @"(marked at its model)");
         return;
