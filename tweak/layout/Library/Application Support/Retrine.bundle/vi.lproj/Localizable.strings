@@ -2236,7 +2236,6 @@
 "settings.mod.update.status.not_checked" = "chưa kiểm tra";
 "settings.mod.update.status.rate_limited" = "hỏi quá nhiều lần";
 "settings.mod.update.status.up_to_date" = "đã cập nhật";
-"settings.mod.update.title" = "Cập nhật";
 "settings.mod.updates.title" = "Cập nhật";
 "settings.mod.version.title" = "Phiên bản";
 "settings.mod.whats_new.title" = "Có gì mới";
@@ -3870,7 +3869,6 @@
 "settings.tabbar.reset.alert.message" = "Mọi tab của Spotify sẽ quay về đúng vị trí Spotify đặt, các tab bạn thêm sẽ bị xóa và không tab nào bị tách riêng.";
 "settings.tabbar.reset.alert.title" = "Dùng thứ tự của Spotify";
 "settings.tabbar.reset.title" = "Dùng thứ tự của Spotify";
-"settings.tabbar.reset_alert.message" = "Mọi tab của Spotify sẽ quay về đúng vị trí Spotify đặt, các tab bạn thêm sẽ bị xóa và không tab nào bị tách riêng.";
 "settings.tabbar.reset_alert.title" = "Dùng các tab của Spotify";
 "settings.tabbar.split.intro" = "Các tab bật tại đây sẽ nằm tách riêng ở đầu bên phải thanh, giống cách ứng dụng Nhạc tách riêng Tìm kiếm. Các tab bị ẩn vẫn giữ nguyên trạng thái ẩn.";
 "settings.tabbar.split.status.default" = "Cùng các tab khác";

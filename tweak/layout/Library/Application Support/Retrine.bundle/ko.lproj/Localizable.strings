@@ -2288,7 +2288,6 @@
 "settings.mod.update.status.not_checked" = "확인하지 않음";
 "settings.mod.update.status.rate_limited" = "요청 횟수 초과";
 "settings.mod.update.status.up_to_date" = "최신 상태임";
-"settings.mod.update.title" = "업데이트";
 "settings.mod.updates.title" = "업데이트";
 "settings.mod.version.title" = "버전";
 "settings.mod.whats_new.title" = "새로운 기능";
@@ -3776,7 +3775,6 @@
 "settings.tabbar.reset.alert.message" = "모든 Spotify 기본 탭이 원래 위치로 돌아오고, 회원님이 추가한 탭은 제거되며, 분리된 탭이 해제됩니다.";
 "settings.tabbar.reset.alert.title" = "Spotify 기본 순서 사용";
 "settings.tabbar.reset.title" = "Spotify 기본 순서 사용";
-"settings.tabbar.reset_alert.message" = "Spotify의 모든 탭이 원래 위치로 복원되고 직접 추가한 탭은 삭제되며 탭 분리가 해제됩니다.";
 "settings.tabbar.reset_alert.title" = "Spotify 탭 사용";
 "settings.tabbar.split.intro" = "여기서 켠 탭은 음악 앱이 검색을 따로 두는 것처럼 탭 막대의 오른쪽 끝에 다른 탭과 떨어져 배치됩니다. 숨겨진 탭은 숨겨진 상태로 유지됩니다.";
 "settings.tabbar.split.status.default" = "다른 탭과 함께 표시";

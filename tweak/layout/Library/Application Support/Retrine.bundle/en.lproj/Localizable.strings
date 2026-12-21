@@ -2330,7 +2330,6 @@
 "settings.mod.update.status.not_checked" = "not checked";
 "settings.mod.update.status.rate_limited" = "asked too often";
 "settings.mod.update.status.up_to_date" = "up to date";
-"settings.mod.update.title" = "Updates";
 "settings.mod.updates.title" = "Updates";
 "settings.mod.version.title" = "Version";
 "settings.mod.whats_new.title" = "What's New";
@@ -3954,7 +3953,6 @@
 "settings.tabbar.reset.alert.message" = "Every tab of Spotify's comes back where Spotify put it, the tabs you added go, and no tab is split apart.";
 "settings.tabbar.reset.alert.title" = "Use Spotify's order";
 "settings.tabbar.reset.title" = "Use Spotify's order";
-"settings.tabbar.reset_alert.message" = "Every tab of Spotify's comes back where Spotify put it, the tabs you added go, and no tab is split apart.";
 "settings.tabbar.reset_alert.title" = "Use Spotify's tabs";
 "settings.tabbar.reset_backdrop" = "Reset blur and fade";
 "settings.tabbar.shader.subtitle" = "Show a soft, animated glow behind the tab bar, even when the fade is off";

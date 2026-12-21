@@ -108,7 +108,7 @@ static void showAppSource(void) {
 
 - (instancetype)init {
     if (!(self = [super initWithStyle:UITableViewStyleInsetGrouped])) return nil;
-    self.title = SGL(@"settings.mod.update.title", @"Updates");
+    self.title = SGL(@"settings.mod.updates.title", @"Updates");
     _groups = [self build];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(checkLanded)
                                                name:SGUpdateCheckedNotification object:nil];

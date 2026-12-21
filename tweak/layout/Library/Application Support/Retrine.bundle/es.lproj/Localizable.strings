@@ -2314,7 +2314,6 @@
 "settings.mod.update.status.not_checked" = "sin comprobar";
 "settings.mod.update.status.rate_limited" = "demasiadas consultas";
 "settings.mod.update.status.up_to_date" = "actualizado";
-"settings.mod.update.title" = "Actualizaciones";
 "settings.mod.updates.title" = "Actualizaciones";
 "settings.mod.version.title" = "Versión";
 "settings.mod.whats_new.title" = "Novedades";
@@ -3948,7 +3947,6 @@
 "settings.tabbar.reset.alert.message" = "Cada pestaña de Spotify vuelve al lugar donde Spotify la puso, las pestañas que añadiste desaparecen y ninguna pestaña queda separada.";
 "settings.tabbar.reset.alert.title" = "Usar el orden de Spotify";
 "settings.tabbar.reset.title" = "Usar el orden de Spotify";
-"settings.tabbar.reset_alert.message" = "Cada pestaña de Spotify vuelve al lugar donde Spotify la puso, las pestañas que añadiste desaparecen y ninguna pestaña queda separada.";
 "settings.tabbar.reset_alert.title" = "Usar las pestañas de Spotify";
 "settings.tabbar.split.intro" = "Las pestañas activadas aquí se sitúan aparte al extremo derecho de la barra, como Buscar en la app Música. Las pestañas ocultas siguen ocultas.";
 "settings.tabbar.split.status.default" = "Con las demás";

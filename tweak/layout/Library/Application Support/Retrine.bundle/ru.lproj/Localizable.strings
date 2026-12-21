@@ -2316,7 +2316,6 @@
 "settings.mod.update.status.not_checked" = "не проверялось";
 "settings.mod.update.status.rate_limited" = "слишком частые запросы";
 "settings.mod.update.status.up_to_date" = "актуальная версия";
-"settings.mod.update.title" = "Обновления";
 "settings.mod.updates.title" = "Обновления";
 "settings.mod.version.title" = "Версия";
 "settings.mod.whats_new.title" = "Что нового";
@@ -3953,7 +3952,6 @@
 "settings.tabbar.reset.alert.message" = "Все стандартные вкладки Spotify вернутся на свои места, добавленные вами вкладки удалятся, и разделение вкладок отключится.";
 "settings.tabbar.reset.alert.title" = "Порядок Spotify";
 "settings.tabbar.reset.title" = "Порядок Spotify";
-"settings.tabbar.reset_alert.message" = "Все стандартные вкладки Spotify вернутся на свои места, добавленные вами вкладки удалятся, и разделение вкладок отключится.";
 "settings.tabbar.reset_alert.title" = "Вкладки Spotify";
 "settings.tabbar.split.intro" = "Включённые здесь вкладки располагаются отдельно от остальных у правого края панели, как «Поиск» в приложении «Музыка». Скрытые вкладки остаются скрытыми.";
 "settings.tabbar.split.status.default" = "С остальными";
