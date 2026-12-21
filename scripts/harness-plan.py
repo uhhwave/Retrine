@@ -16,7 +16,10 @@ Python 3 standard library only: the plan job runs on ubuntu with no Apple SDK.
 import argparse
 import ast
 from collections import Counter
-import fcntl
+try:
+    import fcntl
+except ImportError:  # Windows: plan/explain work; running harnesses needs a Mac host
+    fcntl = None
 import io
 import json
 import os
@@ -491,6 +494,10 @@ def expand_braces(token):
 
 def expand_glob_token(token, script_dir):
     token = token.rstrip(".,:=+_/").lstrip(":=+_")
+    # Build scripts are shell source: \* is an escaped glob star, not a path
+    # separator. pathlib on Windows would read the backslash as one and refuse
+    # the pattern as non-relative.
+    token = re.sub(r"\\([*?\[\]])", r"\1", token)
     if not token or "/" not in token or "$" in token or token.startswith("~"):
         return []
     if "*" not in token and "?" not in token:
@@ -1530,6 +1537,8 @@ def harness_lock_resources(harness):
 
 @contextmanager
 def harness_locks(harness, *, cancel_event=None):
+    if fcntl is None:
+        raise RuntimeError("running harnesses requires a macOS host (fcntl is unavailable)")
     resources = harness_lock_resources(harness)
     waiting = False
     with ExitStack() as stack:

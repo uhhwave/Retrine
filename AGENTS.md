@@ -12,6 +12,8 @@ scripts/check-strings.py
 scripts/check-repo-rules.py
 ```
 
+On Windows use `python -B scripts/check-strings.py` (or `py -3`) for the Python checks; `check-layers.sh` needs a WSL distribution. Harness `plan`/`explain` run on Windows; actually running harnesses needs a Mac.
+
 Build the tweak without installing it on a device:
 
 ```sh

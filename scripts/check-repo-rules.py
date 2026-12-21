@@ -575,7 +575,7 @@ def dynamic_alloc(code, text, report):
 def metadata(root, error):
     def read(file):
         try:
-            return (root / file).read_text()
+            return (root / file).read_text(encoding="utf-8")
         except FileNotFoundError:
             error(file, 1, "missing version metadata")
             return ""
@@ -656,7 +656,7 @@ def harness_headers(root, file, text):
 
 def english_key_order(root, error):
     path = root / EN_TABLE
-    text = mask(path.read_text(), keep_strings=True)
+    text = mask(path.read_text(encoding="utf-8"), keep_strings=True)
     previous = None
     for entry in STRINGS["STR_ENTRY"].finditer(text):
         key = STRINGS["unescape"](entry[1])
@@ -725,7 +725,7 @@ DOC_LINK = re.compile(r"^ {0,3}(?P<fence>(?P<mark>[`~])(?P=mark){2,})[^\n]*\n"
 
 def documentation_links(root, error):
     for name in ("README.md", "README.en.md", "AGENTS.md"):
-        text = (root / name).read_text()
+        text = (root / name).read_text(encoding="utf-8")
         for link in DOC_LINK.finditer(text):
             target = link["html"] or link["angle"] or link["bare"]
             if not target:
@@ -763,7 +763,7 @@ def check(root, *, tweak_only=False):
                 continue
             seen.add(path)
             file = path.relative_to(root)
-            text = path.read_text()
+            text = path.read_text(encoding="utf-8")
             code, uncommented = mask_both(text)
 
             def report(pos, message):

@@ -6,5 +6,5 @@ Retrine
 App/About/Licenses.m	Vitrine
 App/About/Licenses.m	spoti.pw
 WDL
-EeveeSpotify
+App/About/Licenses.m	EeveeSpotify
 AutoEq

@@ -326,6 +326,8 @@ def main():
             if line and not line.startswith('#'):
                 allowed.add(tuple(line.split('\t', 1)) if '\t' in line else ('*', line))
     for rel, line, text in ui:
+        # Allow-list paths use '/', but relpath uses '\' on Windows.
+        rel = rel.replace(os.sep, '/')
         if ('*', text) in allowed or (rel, text) in allowed: continue
         problem(f'{rel}:{line}: untranslated text {text!r}: wrap it in SGL(@"key", ...) or list it in scripts/strings-allow.txt')
     info_plist = os.path.join(BUNDLE, 'Info.plist')
