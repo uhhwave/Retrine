@@ -4,10 +4,10 @@ Companion to `tasks/plan.md`. One conventional Korean commit per task; no PRs, d
 
 ## Phase 0 — Foundation
 
-- [ ] **Task 0 (S):** Make `check-strings.py`, `check-repo-rules.py`, `harness-plan.py` runnable on Windows (fcntl guard, UTF-8 reads, path-separator normalization, scoped allow entry, AGENTS.md invocation note).
+- [x] **Task 0 (S):** Make `check-strings.py`, `check-repo-rules.py`, `harness-plan.py` runnable on Windows — committed as `2a3f1bb1`.
 
 ### Checkpoint 0
-- [ ] All three checks run locally without OS-specific tracebacks; baseline recorded.
+- [x] All three checks run locally without OS-specific tracebacks; baseline: strings 0 problems, repo-rules 0 problems, harness plan 136 selected / 8 deferred.
 
 ## Phase 1 — Settings entry branding
 
