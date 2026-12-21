@@ -816,8 +816,9 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
                 HARNESS_CHECK(CGRectEqualToRect(badge.bounds, CGRectMake(0, 0, 44, 44)));
                 HARNESS_CHECK(CGRectGetMidX(badge.frame) == CGRectGetMidX(layout.bounds));
                 HARNESS_CHECK(CGRectGetMaxY(badge.frame) < CGRectGetMinY([title convertRect:title.bounds toView:layout]));
+                CGRect restingBadge = badge.frame;
                 UIView *toolbar = box(contentView, UIView.class,
-                    CGRectMake(0, CGRectGetMinY(badge.frame) - 26, W, 36), @"Components.Header.UI.Toolbar.Content");
+                    CGRectMake(0, CGRectGetMinY(badge.frame) - 44, W, 36), @"Components.Header.UI.Toolbar.Content");
                 [layout setNeedsLayout];
                 [layout layoutIfNeeded];
                 HARNESS_CHECK(badge.superlayer && badge.bounds.size.height > 0 &&
@@ -828,7 +829,8 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
                 toolbar.frame = CGRectMake(16, [title convertPoint:CGPointZero toView:layout].y - 54, W - 32, 36);
                 [layout setNeedsLayout];
                 [layout layoutIfNeeded];
-                HARNESS_CHECK(CGRectEqualToRect(badge.bounds, CGRectMake(0, 0, 44, 44)));
+                HARNESS_CHECK(badge.superlayer == layout.layer && CGRectEqualToRect(badge.frame, restingBadge));
+                CGRect titleFrame = title.frame;
                 accessory.alpha = 1;
                 for (NSNumber *distance in @[@16, @40, @16, @72, @136, @72, @0, @(-40), @0]) {
                     CGFloat pull = distance.doubleValue;
@@ -842,16 +844,14 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
                     toolbar.frame = CGRectMake(16, openingTitle - 54, W - 32, 36);
                     [layout setNeedsLayout];
                     [layout layoutIfNeeded];
-                    CGRect heart = [badge convertRect:badge.bounds toLayer:page.view.layer];
-                    HARNESS_CHECK(badge.superlayer && CGSizeEqualToSize(heart.size, CGSizeMake(44, 44)));
-                    if (pull >= 0) HARNESS_CHECK(!badge.hidden && badge.opacity == 1);
+                    [info layoutIfNeeded];
+                    HARNESS_CHECK(CGRectGetWidth(title.frame) == CGRectGetWidth(titleFrame) &&
+                                  CGRectGetMidX(title.frame) == CGRectGetMidX(titleFrame));
                     if (!accessory.hidden) {
-                        CGRect search = [toolbar convertRect:toolbar.bounds toView:page.view];
-                        HARNESS_CHECK(CGRectGetMinY(heart) >= page.view.window.safeAreaInsets.top);
-                        HARNESS_CHECK(CGRectGetMaxY(heart) + 8 <= CGRectGetMinY(search) ||
-                                      CGRectGetMinY(heart) >= CGRectGetMaxY(search) + 8);
-                        HARNESS_CHECK(!CGRectIntersectsRect(heart, [title convertRect:title.bounds toView:page.view]));
-                        if (pull < 72) HARNESS_CHECK(CGRectGetMinY(heart) >= veilBarLine(info));
+                        HARNESS_CHECK(!badge.superlayer);
+                    } else if (pull == 0) {
+                        HARNESS_CHECK(badge.superlayer == layout.layer && !badge.hidden && badge.opacity == 1 &&
+                                      CGRectEqualToRect(badge.frame, restingBadge));
                     }
                 }
             }

@@ -1,7 +1,7 @@
 #import "Redesigned/Kit/SGRTokens.h"
 
 // Each surface owns one pair of presentation animations. No snapshots or model-layer changes survive a handoff.
-static inline void SGRTrackMotion(UIView *cover, UIView *metadata) {
+static inline void SGRTrackMotion(UIView *cover, UIView *metadata, BOOL fadeCover) {
     static __weak CALayer *lastCover, *lastMetadata;
     NSString *key = @"retrine.track";
     [lastCover removeAnimationForKey:key];
@@ -21,6 +21,7 @@ static inline void SGRTrackMotion(UIView *cover, UIView *metadata) {
     motion.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
     lastCover = cover.layer;
     lastMetadata = metadata.layer;
-    [lastCover addAnimation:motion forKey:key];
     [lastMetadata addAnimation:motion forKey:key];
+    if (!fadeCover) motion.animations = @[enter];
+    [lastCover addAnimation:motion forKey:key];
 }

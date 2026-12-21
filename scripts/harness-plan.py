@@ -84,6 +84,10 @@ HARNESSES = [
      "run": "bash harness/album-counts/check.sh && sh harness/album/search-check.sh"},
     {"name": "Album cover", "dir": "album", "theos": True, "weight": 5,
      "run": "sh harness/album/cover-check.sh"},
+    {"name": "Album ordinal layout", "dir": "album", "theos": True,
+     "run": "sh harness/album/ordinal-check.sh"},
+    {"name": "Detail large titles", "dir": "action-row", "theos": True,
+     "run": "sh harness/action-row/large-title-check.sh"},
     {"name": "Album cover menu", "dir": "album-cover-menu",
      "run": "sh harness/album-cover-menu/check.sh"},
     {"name": "Album cover choices", "dir": "album-covers",
@@ -238,6 +242,10 @@ HARNESSES = [
      "run": "sh harness/player/title-style-check.sh"},
     {"name": "Player repeat transitions", "dir": "player",
      "run": "sh harness/player/repeat-check.sh"},
+    {"name": "Player speed label", "dir": "player",
+     "run": "sh harness/player/speed-label-check.sh"},
+    {"name": "Player lyrics scene gate", "dir": "player", "theos": True,
+     "run": "sh harness/player/lyrics-scene-gate-check.sh"},
     {"name": "Player lyrics layout", "dir": "player", "theos": True, "weight": 24, "simulator": True, "mixed": True,
      "builders": ["harness/player/build.sh", "harness/now-playing-bar/check.sh"],
      "run": "sh harness/player/lyrics-layout-check.sh"},
@@ -253,6 +261,8 @@ HARNESSES = [
      "builders": ["harness/player/build.sh"], "run": "python3 harness/player/ui-check.py rail-tail"},
     {"name": "Player backdrop ink", "dir": "player",
      "run": "sh harness/player/backdrop-ink-check.sh"},
+    {"name": "Player fluid fragment", "dir": "player",
+     "run": "bash harness/player/fluid-fragment-check.sh"},
     {"name": "Player motion lifecycle", "dir": "player",
      "run": "sh harness/player/motion-lifecycle-check.sh && sh harness/custom-video/check.sh"},
     {"name": "Player footer disc", "dir": "player", "theos": True,
@@ -1428,7 +1438,7 @@ def script_preference_domains(script_rel):
 
 @lru_cache(maxsize=None)
 def runner_domains(script):
-    # Non-shell builders, embedded programs and per-run randomized bundle IDs.
+    # Non-shell builders, embedded programs, mixed CLI/app outputs and randomized bundle IDs.
     special = {
         "harness/local-files/suggest-build.py": {"check"},
         "harness/album-covers/check.py": {"app.retrine.covers.check"},
@@ -1438,6 +1448,7 @@ def runner_domains(script):
         "harness/now-playing/build-resend.sh": {"resend"},
         "harness/home-podcasts/shelves.sh": {"com.retrine.homeshelves.check"},
         "harness/local-files/pages-build.sh": {"pages", "com.retrine.localpagesharness"},
+        "harness/player/fluid-fragment-check.sh": {"check", "com.retrine.player.fluidink"},
         "harness/prefs/last-track-check.sh": set(),
         "harness/prefs/mode-source.sh": set(),
     }

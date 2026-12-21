@@ -20,6 +20,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" \
     -I"$SRC" -I"$SRC/Redesigned/Home" -I"$HERE/.." -I"$OUT" -Wall -Werror -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations \
     -include "$HERE/../system-menu/focus.h" "$HERE/../system-menu/focus.m" \
+    -x objective-c "$HERE/../catalyst-start.c" -x none \
     "$HERE/check.m" "$HERE/../scene.m" "$HERE/stubs.m" "$OUT/HomeCards.gen.m" "$OUT/HomeHeadings.gen.m" \
     "$HERE/ambient.m" "$HERE/../shared/bars-player.m" "$SRC/Redesigned/Kit/SGRFlow.m" \
     "$SRC/Redesigned/Kit/SGRStretchHero.m" "$SRC/Redesigned/Kit/SGRHeroVeil.m" \
@@ -34,6 +35,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>home-header-check</string>
+<key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIdentifier</key><string>com.retrine.homeheader.check</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>UIApplicationSceneManifest</key><dict>
@@ -49,5 +51,5 @@ PLIST
 mkdir -p "$APP/Contents/Resources"
 cp -R "$SRC/../layout/Library/Application Support/Retrine.bundle" "$APP/Contents/Resources/"
 codesign -f -s - "$APP" >/dev/null 2>&1
-"$APP/Contents/MacOS/home-header-check"
-"$APP/Contents/MacOS/home-header-check" -harness.below26 YES -AppleLanguages '(ko)'
+sh "$HERE/../launch-catalyst.sh" "$APP" 'PASS shelf headings Title3, AX1–AX5, stacked/inline, info, Show all, RTL and reuse'
+sh "$HERE/../launch-catalyst.sh" "$APP" '\[harness\] PASS Korean Home filter' --args -harness.below26 YES -AppleLanguages '(ko)'

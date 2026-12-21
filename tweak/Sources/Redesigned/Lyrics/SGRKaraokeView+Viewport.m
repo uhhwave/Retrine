@@ -375,8 +375,8 @@ static void shortenCascade(CALayer *layer, CFTimeInterval time, NSTimeInterval b
     NSInteger openBreak = _browsing ? _browseBreak : _openBreak;
     CGFloat bottom = anchor + [self effectiveTopOfLine:_tops.count] - _focusTop + (openBreak >= 0 ? [self breakRoom] : 0);
     if (_credit.text.length) bottom = MAX(bottom, CGRectGetMaxY(_credit.frame));
-    // The third mask stop is the last fully opaque point, before the fade and bottom controls.
-    CGFloat visibleBottom = height * [_fade.locations[2] doubleValue];
+    // A retained mic can overlap the opaque region, but never the last line or credit at full scroll.
+    CGFloat visibleBottom = MIN(height * [_fade.locations[2] doubleValue], height - _micScrollClearance);
     CGFloat lastTop = [self effectiveTopOfLine:_tops.count - 1] + (openBreak >= 0 ? [self breakRoom] : 0);
     CGFloat topInset = _focusTop, bottomInset = MAX(MAX(0, lastTop - _focusTop), bottom - visibleBottom);
     if (_pinnedVerse) {

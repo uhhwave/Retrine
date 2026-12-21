@@ -96,6 +96,7 @@ void SGRPlayerPickPhoto(UIViewController *from, void (^done)(BOOL stored));
 
 // The field behind the player, nil until the player has laid out once (PlayerField.x).
 SGRArtworkField *SGRPlayerField(void);
+UIColor *SGRPlayerOpeningColor(void);
 // Sync the live field with the current clip lookup and hold its motion when paused or covered.
 void SGRPlayerHoldField(void);
 // Reconcile the live field's artwork with the playing track when lyrics or wide layout opens.
@@ -150,6 +151,8 @@ void SGRPlayerCancelTrackMotion(void);
 // The cover on screen as it is drawn, its paused shrink included, in `host`'s coordinates; CGRectNull
 // when no cover has laid out.
 CGRect SGRPlayerCoverFrameIn(UIView *host);
+CGRect SGRPlayerOpeningCoverIn(UIView *host);
+void SGRPlayerLandOpeningCover(UIView *host);
 CGRect SGRPlayerCoverCDFrameIn(UIView *host, CFTimeInterval *phase);
 
 // An attachment to the transitioning view, so detaching it retires the visual in the same turn.
@@ -315,6 +318,8 @@ SGModRow *SGRLyricsHideRow(void);
 // switch existed; applies at once.
 #define SGRKeyLyricsKeepMic @"spotifyglass.redesign.lyrics.keepMic"
 SGModRow *SGRLyricsKeepMicRow(void);
+#define SGRKeyLyricsBehindMic @"spotifyglass.redesign.lyrics.behindMic"
+SGModRow *SGRLyricsBehindMicRow(void);
 
 // A volume slider under the controls (PlayerVolume.m), the system's: this iPhone's, or the Connect device's.
 // On until switched off. Placed by the footer's layout, between the controls (`controls`) and the footer row
@@ -478,6 +483,7 @@ void SGRPlayerInkHidden(BOOL hidden);
 void SGRPlayerMotionCoverLaidOut(void);
 // A clip is playing in place of the cover, which is then hidden.
 BOOL SGRPlayerMotionShowing(void);
+BOOL SGRPlayerNativeVideoShowing(void);
 BOOL SGRPlayerMotionMoving(void);
 // The Visualizer's Poster or Cut shows a line (PlayerVisualiser.m): the cover fades away by the clip's own mask so the
 // type owns its place, and fades back when `takes` is NO, unless a clip holds it.

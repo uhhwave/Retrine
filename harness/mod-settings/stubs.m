@@ -104,7 +104,7 @@ ROW(SGLyricsAlphabetRow)
 SGModRow *SGDeleteSavedLyricsRow(dispatch_block_t open) { return SGActionRow(@"Delete saved lyrics", nil, open); }
 ROW(SGLyricsPronunciationNotationRow) ROW(SGRAutoTranslationOrderRow) ROW(SGRAutoTranslationRow)
 ROW(SGRLyricsKeepAwakeRow) ROW(SGRLyricsFullRateRow) ROW(SGSavedTranslationsRow) ROW(SGSimplifyTitlesRow) ROW(SGTranslateEverySongRow)
-ROW(SGRLyricsHideRow) ROW(SGRLyricsKeepMicRow)
+ROW(SGRLyricsHideRow) ROW(SGRLyricsKeepMicRow) ROW(SGRLyricsBehindMicRow)
 ROW(SGTranslateTitlesRow) ROW(SGPlanLabelRow)
 ROW(SGAppBackgroundRow)
 NSString *SGLyricsAIName(SGLyricsAI service) { return @[@"Gemini", @"Claude", @"OpenAI"][service]; }

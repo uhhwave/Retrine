@@ -74,6 +74,10 @@ static NSDictionary *encodeLine(SGKaraokeLine *line, NSUInteger depth) {
     NSMutableDictionary *record = [@{@"words": words, @"start": @(line.start), @"end": @(line.end),
         @"align": @(line.align), @"timing": @(line.timing), @"pronunciationMade": @(line.pronunciationMade)} mutableCopy];
     if (line.voice) record[@"voice"] = line.voice;
+    if (line.voice.length) {
+        record[@"voiceIndex"] = @(line.voiceIndex);
+        if (line.groupNumber) record[@"groupNumber"] = @(line.groupNumber);
+    }
     if (line.note) record[@"note"] = line.note;
     NSString *translation = line.translationMade ? nil : optionalText(line.translation);
     if (translation) record[@"translation"] = translation;
@@ -136,6 +140,17 @@ static SGKaraokeLine *decodeLine(id record, NSUInteger depth) {
     line.words = words; line.start = [record[@"start"] integerValue]; line.end = [record[@"end"] integerValue];
     line.align = [record[@"align"] unsignedIntegerValue]; line.timing = [record[@"timing"] unsignedIntegerValue];
     line.voice = record[@"voice"]; line.note = record[@"note"];
+    id index = record[@"voiceIndex"], group = record[@"groupNumber"];
+    if (index) {
+        if (!line.voice.length || !integer(index, 0, NSIntegerMax) ||
+            CFGetTypeID((__bridge CFTypeRef)index) == CFBooleanGetTypeID()) return nil;
+        line.voiceIndex = [index unsignedIntegerValue];
+    }
+    if (group) {
+        if (!index || !integer(group, 1, NSIntegerMax) || [group unsignedIntegerValue] > line.voiceIndex + 1 ||
+            CFGetTypeID((__bridge CFTypeRef)group) == CFBooleanGetTypeID()) return nil;
+        line.groupNumber = [group unsignedIntegerValue];
+    }
     line.translation = optionalText(record[@"translation"]);
     line.translationLanguage = line.translation ? optionalText(record[@"translationLanguage"]) : nil;
     line.pronunciationMade = [record[@"pronunciationMade"] boolValue];
@@ -157,11 +172,14 @@ NSArray<SGKaraokeLine *> *SGLyricsStoreDecode(id record, NSString **credit) {
         || ![record[@"lines"] isKindOfClass:NSArray.class] || ![record[@"lines"] count]
         || (record[@"credit"] && ![record[@"credit"] isKindOfClass:NSString.class])) return nil;
     NSMutableArray *lines = [NSMutableArray array];
+    BOOL indexed = NO;
     for (id item in record[@"lines"]) {
         SGKaraokeLine *line = decodeLine(item, 0);
         if (!line) return nil;
+        if (item[@"voiceIndex"]) indexed = YES;
         [lines addObject:line];
     }
+    if (!indexed) SGKaraokeAlignVoices(lines);
     if (credit) *credit = record[@"credit"];
     return lines;
 }

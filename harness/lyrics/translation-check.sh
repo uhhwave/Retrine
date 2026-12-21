@@ -1,6 +1,6 @@
 #!/bin/sh
 # translation-check.sh: the lyrics menu's translation checks (translation-check.m) built for Mac Catalyst and run on
-# the Mac, no simulator. Prints PASS and FAIL lines and exits with the number of failures.
+# the Mac, no simulator. Prints PASS and FAIL lines and exits nonzero on failure.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=${HARNESS_SOURCE_DIR:-$(cd "$HERE/../.." && pwd)/tweak/Sources}
@@ -18,7 +18,7 @@ sed -n '/^BOOL SGRPlayerLyricsAvailable(void) {/,/^}/p' "$SRC/Redesigned/Player/
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$OUT" -I"$SRC" -I"$SRC/Redesigned/Lyrics" -Wall -Wno-deprecated-declarations \
     "$HERE/main.m" "$HERE/../scene.m" "$HERE/stubs.m" "$HERE/translation-check.m" "$HERE/../sing/button/sing-stubs.m" \
-    $ACTIVITY -DSG_HARNESS_LYRICS_TOOLS "$OUT/tools.m" "$HERE/tools-stubs.m" \
+    "$HERE/../catalyst-start.c" $ACTIVITY -DSG_HARNESS_LYRICS_TOOLS "$OUT/tools.m" "$HERE/tools-stubs.m" \
     "$SRC"/Shared/LyricsSources/LyricsRequest.m "$SRC"/Shared/LyricsSources/LyricsHosts.m \
     "$SRC"/Redesigned/Lyrics/LyricsSourceControl.m -framework UniformTypeIdentifiers \
     "$SRC"/Redesigned/Lyrics/AutoTranslatorName.m \
@@ -37,6 +37,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>Check</string>
+<key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIdentifier</key><string>com.vojta.lyricsharness.translationcheck</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>UIApplicationSceneManifest</key><dict>
@@ -54,11 +55,19 @@ mkdir -p "$APP/Contents/Resources"
 cp "$HERE/fixtures/plain.lrc" "$HERE/fixtures/static.txt" "$HERE/fixtures/duet.ttml" "$APP/Contents/Resources/"
 codesign -f -s - "$APP" >/dev/null 2>&1
 if [ "${SG_LYRICS_CLOCK_ONLY:-0}" = 1 ]; then
-    "$APP/Contents/MacOS/Check" -ApplePersistenceIgnoreState YES -song plain -frameRateCheck 1
-    "$APP/Contents/MacOS/Check" -ApplePersistenceIgnoreState YES -song static -plainIdle 1
+    sh "$HERE/../launch-catalyst.sh" "$APP" 'PASS live lyrics frame rate: unset, off, on' \
+        --args -ApplePersistenceIgnoreState YES -song plain -frameRateCheck 1
+    sh "$HERE/../launch-catalyst.sh" "$APP" 'PASS plain idle, pause and zero-speed holds, timed replacement without redundant holds' \
+        --args -ApplePersistenceIgnoreState YES -song static -plainIdle 1
 else
     # AppKit's restore-windows prompt after an interrupted run blocks scene connection.
     set -- -ApplePersistenceIgnoreState YES -translationCheck 1
     if [ "${SG_LYRICS_PROGRESSIVE_BACKING_ONLY:-0}" = 1 ]; then set -- "$@" -progressiveBackingOnly 1; fi
-    "$APP/Contents/MacOS/Check" "$@"
+    sh "$HERE/../launch-catalyst.sh" "$APP" '0 failed' \
+        ${SG_LYRICS_TIMED_IDLE_ONLY+--env "SG_LYRICS_TIMED_IDLE_ONLY=$SG_LYRICS_TIMED_IDLE_ONLY"} \
+        ${SG_LYRICS_MODEL_BUDGET_ONLY+--env "SG_LYRICS_MODEL_BUDGET_ONLY=$SG_LYRICS_MODEL_BUDGET_ONLY"} \
+        ${SG_LYRICS_ROUND_ONE_ONLY+--env "SG_LYRICS_ROUND_ONE_ONLY=$SG_LYRICS_ROUND_ONE_ONLY"} \
+        ${SG_LYRICS_WRAP_ONLY+--env "SG_LYRICS_WRAP_ONLY=$SG_LYRICS_WRAP_ONLY"} \
+        ${SG_LYRICS_REVIEW_ONLY+--env "SG_LYRICS_REVIEW_ONLY=$SG_LYRICS_REVIEW_ONLY"} \
+        --args "$@"
 fi

@@ -113,6 +113,8 @@ static void checkClippedAvatar(UIView *page, UIImage *portrait) {
 
 @interface ProfileImageHolder : UIView
 - (void)display:(NSURL *)url loaded:(NSURL *)loaded;
+- (void)displayRow:(NSURL *)url;
+@property(nonatomic, readonly) UIImageView *bitmap;
 @end
 
 static uint8_t alphaAt(UIView *view, CGFloat x, CGFloat y) {
@@ -124,6 +126,68 @@ static uint8_t alphaAt(UIView *view, CGFloat x, CGFloat y) {
     CGContextRelease(context);
     CGColorSpaceRelease(rgb);
     return pixel[3];
+}
+
+@interface ProfileStats : NSObject
++ (void)configure:(UICollectionViewCell *)cell uri:(NSURL *)uri blurred:(BOOL)blurred;
+@end
+
+static void checkTopArtists(UIView *page, NSString *artist) {
+    UICollectionViewCell *cell = [[UICollectionViewCell alloc] initWithFrame:CGRectMake(16, 0, 358, 112)];
+    [page addSubview:cell];
+    NSURL *selected = [NSURL URLWithString:artist];
+    [ProfileStats configure:cell uri:selected blurred:NO];
+    HARNESS_AWAIT([cell.contentView.subviews.lastObject isKindOfClass:UIImageView.class]);
+    UIImageView *overlay = (id)cell.contentView.subviews.lastObject;
+    HARNESS_CHECK(CGRectEqualToRect(overlay.frame, CGRectMake(28, 12, 88, 88)));
+    HARNESS_CHECK(CGSizeEqualToSize(overlay.image.size, CGSizeMake(320, 640)));
+    HARNESS_CHECK(alphaAt(overlay, 1, 1) == 0 && alphaAt(overlay, 44, 44) == 255);
+    [ProfileStats configure:cell uri:[NSURL URLWithString:@"spotify:artist:1123456789abcdefghijkl"] blurred:NO];
+    HARNESS_CHECK(cell.contentView.subviews.count == 1);
+    [ProfileStats configure:cell uri:selected blurred:YES];
+    HARNESS_CHECK(cell.contentView.subviews.count == 1);
+    [ProfileStats configure:cell uri:selected blurred:NO];
+    HARNESS_AWAIT(cell.contentView.subviews.count == 2);
+    [cell prepareForReuse];
+    HARNESS_CHECK(cell.contentView.subviews.count == 1);
+    [cell removeFromSuperview];
+    puts("PASS Top artists Element props without UIImageView, circular portrait, non-custom, blurred and reused rows");
+}
+
+static void checkArtistCells(UIView *page, NSURL *portrait) {
+    NSURL *album = [NSURL URLWithString:@"spotify:image:ab67616d0000b273420000000000000000000000"];
+    for (NSString *identifier in @[@"Encore.ImageView", @"Artwork.Row.Library", @"Components.UI.CardLibrary.Artwork"]) {
+        BOOL stats = [identifier isEqual:@"Encore.ImageView"];
+        BOOL list = [identifier isEqual:@"Artwork.Row.Library"];
+        UICollectionViewCell *cell = [[UICollectionViewCell alloc] initWithFrame:CGRectMake(0, 0, 128, 128)];
+        [page addSubview:cell];
+        ProfileImageHolder *holder = [[ProfileImageHolder alloc] initWithFrame:cell.bounds];
+        holder.accessibilityIdentifier = identifier;
+        [cell.contentView addSubview:holder];
+        UIImageView *face = stats ? [UIImageView new] : holder.bitmap;
+        face.frame = holder.bounds;
+        [holder addSubview:face];
+        if (stats) [holder display:portrait loaded:nil];
+        else if (list) [holder displayRow:portrait];
+        else [holder display:portrait loaded:nil];
+        face.image = stockImage(YES);
+        if (stats) {
+            HARNESS_CHECK(!face.subviews.count);
+            [holder display:portrait loaded:portrait];
+            [face setNeedsLayout];
+            [face layoutIfNeeded];
+        }
+        HARNESS_AWAIT(face.subviews.count);
+        UIImageView *overlay = (id)face.subviews.firstObject;
+        HARNESS_CHECK(CGSizeEqualToSize(overlay.image.size, CGSizeMake(320, 640)));
+        HARNESS_CHECK(alphaAt(overlay, 1, 1) == 0 && alphaAt(overlay, 64, 64) == 255);
+        if (list) [holder displayRow:album];
+        else [holder display:album loaded:album];
+        face.image = stockImage(NO);
+        HARNESS_CHECK(!face.subviews.count);
+        [cell removeFromSuperview];
+    }
+    puts("PASS late Encore portrait, Library list/grid portraits and album reuse");
 }
 
 static void checkHomeShortcut(UIView *page) {
@@ -199,6 +263,8 @@ void checkAvatars(UIImageView *liked, NSString *artist, NSURL *file) {
     HARNESS_CHECK(alphaAt(card.subviews.firstObject, 1, 1) == 255);
     HARNESS_CHECK(alphaAt(sheet.subviews.firstObject, 1, 1) == 0 && alphaAt(sheet.subviews.firstObject, 24, 24) == 255);
     checkHomeShortcut(page);
+    checkArtistCells(page, portrait);
+    checkTopArtists(page, artist);
     [row display:portrait loaded:[NSURL URLWithString:@"spotify:image:ab67616d0000b273420000000000000000000000"]];
     sheet.image = [UIImage imageWithCGImage:sheet.image.CGImage];
     HARNESS_CHECK(!sheet.subviews.count);

@@ -14,7 +14,7 @@ xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -fobjc-arc -O0 -isysroot 
     -Wall -Werror -Wno-deprecated-declarations \
     -DUIAccessibilityIsReduceMotionEnabled=HarnessReduceMotion \
     -DUIAccessibilityIsReduceTransparencyEnabled=HarnessReduceTransparency \
-    "$HERE/check.m" "$SRC/Shared/GlassNotice/SGGlassNotice.m" \
+    "$HERE/../catalyst-start.c" "$HERE/check.m" "$SRC/Shared/GlassNotice/SGGlassNotice.m" \
     "$OUT/AlbumQueueMenu.m" "$SRC/Shared/AlbumQueue/AlbumQueue.m" "$SRC/Shared/AlbumQueue/AlbumQueueContext.m" \
     "$SRC/Core/SGLocalize.m" "$SRC/Core/SGViewTree.m" \
     "$SRC/Core/SGGlass.m" "$SRC/Core/SGGlassTouch.m" "$SRC/Core/SGLegacyGlass.m" \
@@ -24,6 +24,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>Check</string>
+<key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIdentifier</key><string>com.retrine.glassnoticecheck</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>LSUIElement</key><true/>
@@ -31,4 +32,5 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 PLIST
 sh "$HERE/../catalyst-scene.sh" "$APP" NoticeScene
 codesign -f -s - "$APP" >/dev/null
-"$APP/Contents/MacOS/Check" -spotifyglass.language 2
+sh "$HERE/../launch-catalyst.sh" "$APP" \
+    'Glass notice: stock, errors, queue suppression, compact, swipe and duration passed' --args -spotifyglass.language 2

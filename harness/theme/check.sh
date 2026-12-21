@@ -12,6 +12,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>Theme</string>
+<key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIdentifier</key><string>com.retrine.theme-check</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>UIApplicationSceneManifest</key><dict>
@@ -59,7 +60,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -isysroot "$
     -I"$OUT" -I"$SRC/Redesigned/Library" -I"$SRC/Redesigned/Home" "$HERE/check.m" "$OUT/SGRTheme.m" "$OUT/SearchField.m" \
     -I"$SRC/Redesigned/Search" "$OUT/SearchPage.m" "$OUT/SearchResultColor.m" "$OUT/HomeHeadings.m" "$OUT/LargeCard.m" "$OUT/SGRAmoled.m" "$OUT/SGRAccent.m" \
     "$SRC/Shared/LikedSongs/LikedMarks.m" "$SRC/Redesigned/Kit/SGRRestyle.m" "$SRC/Redesigned/Kit/SGRRollingDigits.m" \
-    "$SRC/Redesigned/Kit/SGRRefinements.m" \
+    "$HERE/../catalyst-start.c" "$SRC/Redesigned/Kit/SGRRefinements.m" \
     "$OUT/SGRRepaint.m" "$OUT/SGAppBackground.m" -I"$SRC/Shared/AppBackground" \
     "$SRC/Shared/AppBackground/SGAppBackgroundView.m" "$SRC/Shared/AppBackground/SGAppBackgroundStore.m" \
     "$SRC/Shared/AppBackground/SGAppBackgroundSettings.m" "$SRC/Shared/AppBackground/SGAppBackgroundPhoto.m" \
@@ -78,5 +79,5 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -isysroot "$
     -framework UIKit -framework CoreImage -framework CoreText -framework QuartzCore -framework CoreGraphics -framework Foundation \
     -o "$APP/Contents/MacOS/Theme"
 codesign -f -s - "$APP"
-"$APP/Contents/MacOS/Theme" themed-launch
-"$APP/Contents/MacOS/Theme"
+sh "$HERE/../launch-catalyst.sh" "$APP" 'theme: Spotify pick plus Light launch uses the clamped accent' --args themed-launch
+sh "$HERE/../launch-catalyst.sh" "$APP" 'theme: bright, dark, saturated, coverless, cleared and stale artwork passed'

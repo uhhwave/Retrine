@@ -87,12 +87,13 @@ static SGKaraokeLine *wordLine(NSArray *pieces, NSString *text, BOOL apple) {
     return line;
 }
 
-static SGLyricsResult *rowsResult(NSArray *rows, NSString *level, BOOL apple) {
+static SGLyricsResult *rowsResult(NSArray *rows, NSString *level, BOOL apple, id agents) {
     if (![rows isKindOfClass:NSArray.class] || rows.count > 2000) return nil;
     BOOL plain = [level isEqual:@"plain"] || [level isEqual:@"none"];
     BOOL lineOnly = [level isEqual:@"line"];
     NSMutableArray<SGKaraokeLine *> *lines = [NSMutableArray array];
     NSMutableArray *texts = [NSMutableArray array];
+    NSMutableArray *voices = [NSMutableArray array];
     for (NSDictionary *row in rows) {
         if (![row isKindOfClass:NSDictionary.class]) return nil;
         if ([row[@"isInstrumental"] isEqual:@YES] || [row[@"isCue"] isEqual:@YES]) continue;
@@ -101,8 +102,13 @@ static SGLyricsResult *rowsResult(NSArray *rows, NSString *level, BOOL apple) {
         if (apple && [pieces isKindOfClass:NSArray.class] && pieces.count == 1)
             text = SGLyricsString(SGLyricsField(pieces.firstObject, @"text"), 4096);
         if (text && !lines.count && !texts.count && credit(text)) continue;
+        NSString *voice = SGLyricsString(row[@"agent"], 64) ?: SGLyricsDecimalID(row[@"agent"]);
         if (plain) {
-            if (text.length) [texts addObject:text];
+            for (NSString *part in [text componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+                if (!texts.count && (credit(part) || ![part stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].length)) continue;
+                [texts addObject:part];
+                if (!SGKaraokeIsBreak(part)) [voices addObject:voice ?: @""];
+            }
             continue;
         }
         double start, end;
@@ -120,14 +126,21 @@ static SGLyricsResult *rowsResult(NSArray *rows, NSString *level, BOOL apple) {
             return nil;
         }
         if (!lines.count && credit(SGKaraokeLineText(line))) continue;
-        line.voice = SGLyricsString(row[@"agent"], 64);
+        line.voice = voice;
         if (apple) line.backing = wordLine(row[@"backgroundText"], nil, YES);
         if ([row[apple ? @"background" : @"isBackground"] isEqual:@YES] && lines.count && !lines.lastObject.backing)
             lines.lastObject.backing = line;
         else [lines addObject:line];
     }
-    if (plain) return plainResult([texts componentsJoinedByString:@"\n"]);
-    SGKaraokeAlignVoices(lines);
+    if (plain) {
+        SGLyricsResult *result = SGLyricsPlainTextResult([texts componentsJoinedByString:@"\n"], kProvider);
+        [result.karaokeLines enumerateObjectsUsingBlock:^(SGKaraokeLine *line, NSUInteger i, BOOL *stop) {
+            if ([voices[i] length]) line.voice = voices[i];
+        }];
+        SGLyricsApplyAgents(result.karaokeLines, agents);
+        return result;
+    }
+    SGLyricsApplyAgents(lines, agents);
     return SGLyricsResultWithLines(lines, kProvider);
 }
 
@@ -164,6 +177,7 @@ static id decode(SGLyricsQuery *query, SGOpenEndpoint endpoint, NSDictionary *ro
         }
         return best ?: (id)@(RejectedCandidate);
     }
+    id agents = SGLyricsField(root[@"metadata"], @"agents");
     if (endpoint == AppleLyrics) {
         id length = SGLyricsField(root[@"metadata"], @"duration");
         double duration;
@@ -175,9 +189,13 @@ static id decode(SGLyricsQuery *query, SGOpenEndpoint endpoint, NSDictionary *ro
         if (ttml.count) {
             NSUInteger first = 0;
             while (first < ttml.count && credit(SGKaraokeLineText(ttml[first]))) first++;
-            if (first < ttml.count) return SGLyricsResultWithLines([ttml subarrayWithRange:NSMakeRange(first, ttml.count - first)], kProvider);
+            if (first < ttml.count) {
+                if (first) ttml = [ttml subarrayWithRange:NSMakeRange(first, ttml.count - first)];
+                if (first || agents) SGLyricsApplyAgents(ttml, agents);
+                return SGLyricsResultWithLines(ttml, kProvider);
+            }
         }
-        return rowsResult(root[@"content"], SGLyricsString(root[@"type"], 32).lowercaseString, YES)
+        return rowsResult(root[@"content"], SGLyricsString(root[@"type"], 32).lowercaseString, YES, agents)
             ?: plainResult(SGLyricsString(root[@"plain"], 262144));
     }
     BOOL primary = endpoint == Liriqo;
@@ -197,7 +215,8 @@ static id decode(SGLyricsQuery *query, SGOpenEndpoint endpoint, NSDictionary *ro
         candidate.isrc = isrc;
     }
     NSString *level = SGLyricsString(primary ? track[@"syncLevel"] : SGLyricsField(root[@"meta"], @"level"), 32);
-    SGLyricsResult *result = rowsResult(primary ? track[@"timed"] : root[@"lines"], level.lowercaseString, NO)
+    agents = SGLyricsField(track[@"metadata"], @"agents") ?: agents ?: SGLyricsField(root[@"meta"], @"agents");
+    SGLyricsResult *result = rowsResult(primary ? track[@"timed"] : root[@"lines"], level.lowercaseString, NO, agents)
         ?: plainResult(SGLyricsString(primary ? track[@"plain"] : root[@"plain"], 262144));
     if (!candidate) return result;
     candidate.result = result;

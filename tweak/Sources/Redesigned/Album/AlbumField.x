@@ -25,6 +25,8 @@
 // look for the album's own elements and find none of them there.
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Kit/SGRPageTitle.h"
+#import "Shared/AlbumQueue/AlbumPage.h"
 #import "Album.h"
 
 static NSString *const kPageIdentifier = @"CreativeWorkPlatform.CreativeWorkTemplateView";
@@ -131,13 +133,12 @@ SGRArtworkField *SGRAlbumField(UIView *view) {
 
 void SGRClearPageNavigationBar(UIView *view) {
     static char kInstalledKey;
-    UIResponder *responder = view;
-    while (responder && !([responder isKindOfClass:UIViewController.class]
-                          && [((UIViewController *)responder).parentViewController isKindOfClass:UINavigationController.class]))
-        responder = responder.nextResponder;
-    UIViewController *page = (UIViewController *)responder;
+    UIViewController *page = SGRNavigationPage(view);
     if (!page) return;
     UINavigationItem *item = page.navigationItem;
+    // Episodes share the album template's paint, but not its replacement title.
+    if (item.largeTitleDisplayMode != UINavigationItemLargeTitleDisplayModeNever &&
+        (!SGRAlbumPageOf(view) || SGAlbumPageURI(view))) SGRDisableLargeTitle(item);
     // The item keeps a copy of each appearance it is given, so what is compared is what it handed back after ours.
     NSArray<UINavigationBarAppearance *> *installed = objc_getAssociatedObject(item, &kInstalledKey);
     if (installed && item.standardAppearance == installed[0] && item.scrollEdgeAppearance == installed[1] &&

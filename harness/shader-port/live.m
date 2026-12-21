@@ -211,13 +211,17 @@ static UIView *SGRPlayerField(void) { return nil; }
     CGFloat _fontSize, _margin;
     BOOL _browsing, _sweepsEstimates, _plain;
     CAGradientLayer *_fade;
-    UIView *_sing, *_extrasBox, *_study;
+    UIView *_sing, *_extrasBox, *_statusBox, *_study;
+    BOOL _extrasHidden, _behindMic;
+    CGFloat _micScrollClearance;
     CGFloat _anchorTop;
     struct { BOOL study; } _style;
 }
 - (void)placeLinesWithBudget:(NSTimeInterval)budget {}
 - (void)updateScrollExtent {}
+#define SGHidden(key) _behindMic
 #import "Redesigned/Lyrics/SGRKaraokeFade.inc"
+#undef SGHidden
 - (CGFloat)restingAnchor { return 0; }
 #import "Redesigned/ShaderPort/SGRShaderLines.inc"
 - (void)scrollViewDidScroll:(UIScrollView *)scrollView { [self sg_syncShaderGeometry]; }
@@ -268,6 +272,18 @@ static UIView *SGRPlayerField(void) { return nil; }
     [self clearBottomRow];
     HARNESS_AWAIT(maskAlpha(mask, 272) == 0);
     HARNESS_CHECK(renderedLine.fade == 1 && maskAlpha(mask, 260) > 0);
+    _behindMic = YES;
+    [self clearBottomRow];
+    HARNESS_CHECK(maskAlpha(mask, 272) == 0);
+    _extrasHidden = YES;
+    _extrasBox.userInteractionEnabled = YES;
+    [self clearBottomRow];
+    HARNESS_AWAIT(maskAlpha(mask, 256) == 0);
+    _extrasBox.userInteractionEnabled = NO;
+    [self addSubview:_statusBox = [UIView new]];
+    [self clearBottomRow];
+    HARNESS_AWAIT(maskAlpha(mask, 272) == 0 && maskAlpha(mask, 260) > 0);
+    _statusBox.userInteractionEnabled = NO;
     _style.study = YES;
     [self clearBottomRow];
     _scroll.contentOffset = CGPointMake(0, -179);
@@ -276,6 +292,7 @@ static UIView *SGRPlayerField(void) { return nil; }
     _scroll.contentOffset = CGPointMake(0, -180);
     HARNESS_AWAIT(renderedLine.rect.y == 280);
     HARNESS_CHECK(renderedLine.fade == 0);
+    _style.study = NO;
     self.sizePlace = 0;
     [self clearBottomRow];
     _scroll.contentOffset = CGPointMake(0, 144);
@@ -290,6 +307,8 @@ static UIView *SGRPlayerField(void) { return nil; }
     CGRect alone = CGRectMake(0, 55, 390, 747);
     self.sizePlace = SGRLyricsPlacePlayer;
     _style.study = NO;
+    _extrasHidden = NO;
+    _behindMic = YES;
     _anchorTop = 40;
     _sing.frame = CGRectMake(320, 350, 40, 40);
     void (^layout)(CGRect) = ^(CGRect frame) {
@@ -302,6 +321,7 @@ static UIView *SGRPlayerField(void) { return nil; }
     CALayer *mask = view.layer.mask;
     HARNESS_CHECK(CGRectEqualToRect(mask.frame, visible) && maskAlpha(mask, 350) == 0);
     SGPortLyricsStage(self, player, visible, YES);
+    _extrasHidden = YES;
     _anchorTop = 0;
     _sing.frame = CGRectMake(320, 677, 40, 40);
     layout(CGRectMake(0, 105, 390, 580));
@@ -314,10 +334,17 @@ static UIView *SGRPlayerField(void) { return nil; }
     [view placeLinesInWindow:&frame];
     HARNESS_CHECK(CGRectEqualToRect(drawnRenderer.stagePixels, CGRectMake(0, 110, 780, 1494)));
     SGPortLyricsStage(self, nil, CGRectZero, NO);
-    HARNESS_CHECK(CGRectEqualToRect(mask.frame, alone) && maskAlpha(mask, 100) == 255 && maskAlpha(mask, 677) == 0);
+    HARNESS_CHECK(CGRectEqualToRect(mask.frame, alone) && maskAlpha(mask, 100) == 255 && maskAlpha(mask, 677) > 0);
+    _behindMic = NO;
+    [self clearBottomRow];
+    HARNESS_AWAIT(maskAlpha(mask, 677) == 0);
+    _behindMic = YES;
+    [self clearBottomRow];
+    HARNESS_AWAIT(maskAlpha(mask, 677) > 0 && maskAlpha(mask, 677) < 255);
     SGPortLyricsStage(self, player, visible, NO);
     HARNESS_CHECK(CGRectEqualToRect(mask.frame, visible));
     _anchorTop = 40;
+    _extrasHidden = NO;
     _sing.frame = CGRectMake(320, 350, 40, 40);
     layout(visible);
     SGPortLyricsStage(self, nil, CGRectZero, NO);

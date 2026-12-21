@@ -22,7 +22,13 @@ second decision, and stopping without finishing with the transition owner still 
 
 Both interactive and automatic opens keep the bar-to-player morph. An interactive opening follower
 is interrupted by a different close owner, with and without reparenting the player. Late callbacks
-must leave the new close alone. Tap-close intermediate geometry, Reduce Motion, regular width,
+must leave the new close alone. An open whose player is drawn past the follower's last frame (the
+render server running ahead of the display link) must carry the card's color with the player's face,
+and an open whose clip takes the sleeve after it began keeps the bar's thumbnail on the card exactly
+once. A cold open starts without a cover slot or field, but paints the sleeve and prepared color from
+frame zero. The larger real slot arrives mid-drag without jumping, then takes the sleeve back on
+completion or cancellation.
+Tap-close intermediate geometry, Reduce Motion, regular width,
 missing card and the native 0.30-second duration are checked separately.
 
 An alternate owner fixture lacks the `overlayView` ivar. With the switch on it must retain the original

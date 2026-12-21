@@ -13,7 +13,7 @@ SDK=$(xcrun --sdk macosx --show-sdk-path)
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" \
     -I"$SRC" -I"$SRC/Redesigned/Player" -I"$HERE" -Wall -Wno-unused-parameter -Wno-deprecated-declarations \
-    "$OUT/PlayerTitle.m" "$HERE/title-style-check.m" "$HERE/../scene.m" \
+    "$HERE/../catalyst-start.c" "$OUT/PlayerTitle.m" "$HERE/title-style-check.m" "$HERE/../scene.m" \
     "$SRC/Settings/SGPageStyle.m" "$SRC/Redesigned/Kit/SGRTokens.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGLocalize.m" \
     "$HERE/../no-restart.m" -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation \
     -o "$APP/Contents/MacOS/Check"
@@ -22,10 +22,11 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>Check</string>
+<key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIdentifier</key><string>com.retrine.player.titlestylecheck</string>
 <key>CFBundleVersion</key><string>1</string>
 </dict></plist>
 PLIST
 sh "$HERE/../catalyst-scene.sh" "$APP" SGRHarnessScene
 codesign -f -s - "$APP" >/dev/null 2>&1
-"$APP/Contents/MacOS/Check"
+sh "$HERE/../launch-catalyst.sh" "$APP" 'title style checks: \([1-9][0-9]*\) of \1 right -- PASS'

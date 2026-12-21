@@ -317,7 +317,7 @@ static Class settingClass(NSString *key, NSDictionary *registered) {
             "dsp.limiterThreshold dsp.liveprog dsp.postGain dsp.reverb dsp.reverb.amount dsp.reverb.preset dsp.tube dsp.tube.drive dsp.wide dsp.wide.level "
             "headgestures.nodaction headgestures.shakeaction sing.model sing.level sing.spatial.distance sing.spatial.room sing.spatial.front sing.spatial.width lyrics.ai.timeout "
             "localfiles.suggest lyrics.pixie.enabled lyrics.pixie.paused player.keepPausedOnSkip redesign.animatedCoversEverywhere redesign.explicitBadgeStyle "
-            "redesign.home.playingColor redesign.library.playingColor redesign.lyrics.keepMic redesign.lyrics.progressiveBacking "
+            "redesign.home.playingColor redesign.library.playingColor redesign.lyrics.keepMic redesign.lyrics.behindMic redesign.lyrics.progressiveBacking "
             "redesign.lyricsSize.fullScreen redesign.lyricsSize.player redesign.menuIcons redesign.navbar.minimize.expandOnScrollUp redesign.nowPlayingBar.artists "
             "redesign.player.coverCD redesign.player.lyricLine.small redesign.player.musicClose redesign.player.queueStyle redesign.playingBars "
             "redesign.playlist.fullCover redesign.search.resultColor redesign.search.spotifyCodes redesign.tabbar.accent" componentsSeparatedByString:@" "]];
@@ -429,7 +429,8 @@ static BOOL importable(NSString *key, id value, NSDictionary *registered) {
             limit >= 0 && limit <= SGPopularExpanded && limit == floor(limit);
     }
     if (streamSwitch(key) || [key isEqual:SGKeyArtistSearchPinned] || [key isEqual:SGKeyLikedPullSearch] || [key isEqual:SGKeyAlbumPullSearch] ||
-        [key isEqual:SGRKeyPageAmbient] || [key isEqual:SGRKeyPageAmbientBeat] || [key isEqual:SGRKeyPodcast])
+        [key isEqual:SGRKeyPageAmbient] || [key isEqual:SGRKeyPageAmbientBeat] || [key isEqual:SGRKeyPodcast] ||
+        [key isEqual:SGRKeyLyricsBehindMic])
         return [value isEqual:@0] || [value isEqual:@1];
     if ([key isEqual:SGRKeyPageAmbientSpeed] || [key isEqual:SGRKeyLikedStyle] ||
         [key isEqual:SGRKeyMotionMode] || [key isEqual:SGRKeyHapticPolicy]) {

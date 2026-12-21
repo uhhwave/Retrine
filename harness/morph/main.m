@@ -15,9 +15,10 @@ static __weak UIView *sg_liveDisc;
 static BOOL sg_reduced, sg_stage, sg_coverHeld;
 static NSMutableSet *sg_claims;
 
+static UIColor *sg_fieldColor;
 @interface MorphField : UIView @end
 @implementation MorphField
-- (UIColor *)fieldColor { return UIColor.blackColor; }
+- (UIColor *)fieldColor { return sg_fieldColor ?: UIColor.blackColor; }
 @end
 static __weak MorphField *liveField;
 
@@ -69,9 +70,11 @@ CGFloat SGRPlayerCoverScale(void) { return 1; }
 BOOL SGRPlayerMotionShowing(void) { return NO; }
 BOOL SGRPlayerCoverHidden(void) { return sg_stage; }
 id SGRPlayerField(void) { return liveField; }
+UIColor *SGRPlayerOpeningColor(void) { return liveField.fieldColor ?: sg_fieldColor; }
+CGRect SGRPlayerOpeningCoverIn(UIView *host) { return CGRectMake(57, 130, 276, 276); }
 BOOL SGRPlayerBackdropShowing(void) { return NO; }
-NSNotificationName const SGRNowPlayingArtworkDidChangeNotification = @"morph.artwork";
-UIImage *SGRNowPlayingArtwork(NSString **uri, NSString **identity) { return sg_art; }
+NSNotificationName const SGCurrentArtworkDidChange = @"morph.artwork";
+UIImage *SGCurrentArtwork(void) { return sg_art; }
 const CGFloat SGRRadiusArtwork = 12;
 BOOL SGRReduceMotion(void) { return sg_reduced; }
 BOOL SGRedesignedUI(void) { return YES; }

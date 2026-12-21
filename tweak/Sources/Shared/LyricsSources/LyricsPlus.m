@@ -54,14 +54,19 @@ SGLyricsResult *SGLyricsPlusResult(id root) {
     if (!wordTimed && !plain && ![type isEqualToString:@"Line"]) return nil;
     id rows = SGLyricsField(root, @"lyrics");
     if (![rows isKindOfClass:NSArray.class] || [rows count] > 2000) return nil;
-    NSMutableArray *lines = [NSMutableArray array], *starts = [NSMutableArray array], *texts = [NSMutableArray array];
+    NSMutableArray<SGKaraokeLine *> *lines = [NSMutableArray array];
+    NSMutableArray *untimedWords = [NSMutableArray array];
     for (id row in rows) {
         double at, duration;
         NSString *text = SGLyricsString(SGLyricsField(row, @"text"), 4096);
         if (!text) return nil;
-        if (plain) { [texts addObject:text]; continue; }
-        if (!SGLyricsNumber(SGLyricsField(row, @"time"), &at) || !SGLyricsNumber(SGLyricsField(row, @"duration"), &duration) || at + duration > 86400000) return nil;
-        if (!wordTimed) { [starts addObject:@(llround(at))]; [texts addObject:text]; continue; }
+        if (!plain && (!SGLyricsNumber(SGLyricsField(row, @"time"), &at) || !SGLyricsNumber(SGLyricsField(row, @"duration"), &duration) || at + duration > 86400000)) return nil;
+        id singer = SGLyricsField(SGLyricsField(row, @"element"), @"singer");
+        NSString *voice = SGLyricsString(singer, 64) ?: SGLyricsDecimalID(singer);
+        if (!wordTimed) {
+            [untimedWords addObject:@{@"at": plain ? @0 : @(llround(at)), @"text": text, @"voice": voice ?: @""}];
+            continue;
+        }
         id pieces = SGLyricsField(row, @"syllabus");
         if (![pieces isKindOfClass:NSArray.class] || [pieces count] > 1000) return nil;
         SGKaraokeLine *line = wordsIn(pieces, NO, text);
@@ -72,20 +77,25 @@ SGLyricsResult *SGLyricsPlusResult(id root) {
         line.backing = backing;
         line.start = MIN(line.start, llround(at));
         line.end = MAX(line.end, llround(at + duration));
-        id singer = SGLyricsField(SGLyricsField(row, @"element"), @"singer");
-        line.voice = SGLyricsString(singer, 64) ?: SGLyricsDecimalID(singer);
+        line.voice = voice;
         [lines addObject:line];
     }
-    if (plain) {
-        [lines addObjectsFromArray:SGKaraokeStaticLines(texts) ?: @[]];
-    } else if (!wordTimed) {
-        NSMutableArray *sorted = [NSMutableArray array];
-        for (NSUInteger i = 0; i < starts.count; i++) [sorted addObject:@{@"at": starts[i], @"text": texts[i]}];
-        [sorted sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) { return [a[@"at"] compare:b[@"at"]]; }];
-        [lines addObjectsFromArray:SGKaraokeEstimatedLines([sorted valueForKey:@"at"], [sorted valueForKey:@"text"]) ?: @[]];
+    if (!wordTimed) {
+        if (!plain) [untimedWords sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) { return [a[@"at"] compare:b[@"at"]]; }];
+        NSArray *texts = [untimedWords valueForKey:@"text"];
+        NSArray *parsed = plain ? SGKaraokeStaticLines(texts) : SGKaraokeEstimatedLines([untimedWords valueForKey:@"at"], texts);
+        if (!parsed.count) return nil;
+        [lines addObjectsFromArray:parsed];
+        NSUInteger i = 0;
+        for (NSDictionary *row in untimedWords) {
+            if (SGKaraokeIsBreak(row[@"text"])) continue;
+            if ([row[@"voice"] length]) lines[i].voice = row[@"voice"];
+            i++;
+        }
     }
-    SGKaraokeAlignVoices(lines);
-    NSString *source = SGLyricsString(SGLyricsField(SGLyricsField(root, @"metadata"), @"source"), 128);
+    id metadata = SGLyricsField(root, @"metadata");
+    SGLyricsApplyAgents(lines, SGLyricsField(metadata, @"agents"));
+    NSString *source = SGLyricsString(SGLyricsField(metadata, @"source"), 128);
     return SGLyricsResultWithLines(lines, source.length ? [@"LyricsPlus · " stringByAppendingString:source] : @"LyricsPlus");
 }
 

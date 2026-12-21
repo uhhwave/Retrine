@@ -437,13 +437,12 @@ void SGRefreshTabBar(void) {
     Class list = NSClassFromString(@"_TtC28NavigationUI_TabBarItemsImpl29TabBarItemsNavigationListImpl");
     if (SGWGMethodMatches(class_getInstanceMethod(list, @selector(items)), "@", @[])) {
         %init(SGStockItems);
-    } else {
+    } else if (list) {
         SGLog(@"navbar: stock items getter unavailable");
     }
     SGRequireClasses(@[
         @"SPTEncoreIcon",
         @"SPTEncoreIconView",
         @"SPTEncoreLabel",
-        @"_TtC28NavigationUI_TabBarItemsImpl29TabBarItemsNavigationListImpl",
     ]);
 }

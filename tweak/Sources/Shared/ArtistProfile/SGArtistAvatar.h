@@ -1,6 +1,7 @@
 #import <UIKit/UIKit.h>
 
 void SGObserveArtistImages(void (^update)(UIImageView *, NSString *));
+void SGBindStatsArtist(UIView *content, NSString *uri);
 
 static inline NSString *SGArtistPortraitKey(NSString *identifier) {
     const NSUInteger fileIDLength = 40;

@@ -267,7 +267,9 @@ static void followPlayer(BOOL force) {
     wanted.revision = [key hasPrefix:@"choice:"] ? url.lastPathComponent : nil;
     wanted.generation = atomic_load(&sg_fetchGeneration);
     if (sg_wasBackgrounded && displayed && ![displayed.source isEqual:wanted.source]) display(nil);
-    if (previous != SGCurrentArtwork()) currentChanged();
+    UIImage *loaded = SGPlayingArtworkActive() && keys.count && url && !url.isFileURL && !SGCurrentArtwork()
+        ? SGAlbumCoverLoadedImage(keys) : nil;
+    if (!loaded && previous != SGCurrentArtwork()) currentChanged();
     if (!SGPlayingArtworkActive()) return;
     if ([key isEqual:displayed.source] && displayed.quality == SGArtworkQualityExact) {
         publish(displayed.image, key, SGArtworkQualityExact, SGArtworkDelivered);
@@ -275,6 +277,7 @@ static void followPlayer(BOOL force) {
     }
     if (url) fetchPicture(key, url, 0);
     else publishLocalCover();
+    if (loaded) publish(loaded, key, SGArtworkQualityLow, SGArtworkDelivered);
 }
 
 void SGOfferPlayingArtwork(UIImage *image, NSString *trackURI, SGArtworkQuality quality) {

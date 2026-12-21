@@ -11,7 +11,7 @@ if [ "${1:-}" = --catalyst ]; then
     target=macabi
     contents="$APP/Contents"
     binary="$contents/MacOS/Backup"
-    set -- -iframework "$SDK/System/iOSSupport/System/Library/Frameworks"
+    set -- -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" "$HERE/../catalyst-start.c"
 else
     SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
     target=simulator
@@ -37,10 +37,11 @@ xcrun clang -target "$(uname -m)-apple-ios17.0-$target" "$@" -fobjc-arc -Os -Wl,
     "$SRC/Shared/ContextMenu/MenuLayout.m" \
     "$SRC/Shared/AudioEffects/AudioEffectsPresets.m" "$SRC/Shared/AudioEffects/AudioEffectsSettings.m" \
     -framework UIKit -framework Foundation -framework OSLog -framework UniformTypeIdentifiers -o "$binary"
-cat > "$contents/Info.plist" <<'PLIST'
+cat > "$contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>Backup</string>
+$(if [ "$target" = macabi ]; then echo '<key>CFBundlePackageType</key><string>APPL</string>'; fi)
 <key>CFBundleIdentifier</key><string>com.retrine.backup-check</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>UILaunchScreen</key><dict/>
@@ -52,7 +53,7 @@ cat > "$contents/Info.plist" <<'PLIST'
 PLIST
 codesign -f -s - "$APP" >/dev/null
 if [ "$target" = macabi ]; then
-    "$binary"
+    sh "$HERE/../launch-catalyst.sh" "$APP" 'backup: ok'
     exit 0
 fi
 device=$(python3 "$HERE/../sim-pool.py" create "RetrineBackup-$$" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro)

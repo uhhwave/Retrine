@@ -544,7 +544,7 @@ static BOOL brieflyUnseen(void) {
 // Spotify's units that are showing its music video, held weakly: one that goes without saying so lets go.
 static NSHashTable *sg_videos;
 
-static BOOL videoShowing(void) {
+BOOL SGRPlayerNativeVideoShowing(void) {
     return sg_videos.allObjects.count > 0;
 }
 
@@ -556,7 +556,7 @@ static BOOL motionAllowed(void) {
 // What Animated artwork is shown under: Animated chosen and Spotify's video not showing.
 // Video clips additionally require motionAllowed(); static full-screen stills do not.
 static BOOL animatedBackground(void) {
-    return SGRPlayerBackground() == SGRPlayerBackgroundAnimated && !videoShowing() && !sg_customVideo;
+    return SGRPlayerBackground() == SGRPlayerBackgroundAnimated && !SGRPlayerNativeVideoShowing() && !sg_customVideo;
 }
 
 static BOOL clipWanted(void) {
@@ -814,10 +814,10 @@ void SGRPlayerMotionLyricsChanged(void) {
 
 static void videoSurface(id unit, BOOL attached) {
     dispatch_block_t update = ^{
-        BOOL was = videoShowing();
+        BOOL was = SGRPlayerNativeVideoShowing();
         if (attached) [sg_videos addObject:unit];
         else [sg_videos removeObject:unit];
-        if (videoShowing() == was) return;
+        if (SGRPlayerNativeVideoShowing() == was) return;
         SGLog(@"redesign player: Spotify's video %@", was ? @"gone, the clip looked up again" : @"showing, the clip away");
         // Track the surface now, but never take a clip view down inside Spotify's callback.
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1003,7 +1003,7 @@ static void lifecycleChanged(NSNotificationName name) {
     dispatch_async(dispatch_get_main_queue(), ^{
         SGCustomVideo *videos = SGCustomVideos();
         [videos useCover:^UIView *{
-            if (!seen(SGRPlayerField()) || !SGRPlayerIsVisible() || videoShowing() || sg_stageTakesCover || SGRPlayerPageOpen()) return nil;
+            if (!seen(SGRPlayerField()) || !SGRPlayerIsVisible() || SGRPlayerNativeVideoShowing() || sg_stageTakesCover || SGRPlayerPageOpen()) return nil;
             return SGRPlayerShowingCover();
         } motionChanged:^(UIView *video) {
             sg_customVideo = video;

@@ -24,6 +24,7 @@ BOOL SGAlbumCoverHasStills(void);
 NSURL *SGAlbumCoverStillURL(NSString *albumURI);
 NSURL *SGAlbumCoverPassiveStillURL(NSString *albumURI);
 NSString *SGAlbumCoverDigest(UIImage *image);
+UIImage *SGAlbumCoverLoadedImage(NSSet<NSString *> *keys);
 @protocol SGAlbumCoverPresentation <NSObject>
 @end
 #define SGAlbumCoverPosterDidAppear @"app.retrine.albumCover.posterDidAppear"

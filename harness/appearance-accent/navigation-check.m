@@ -52,14 +52,17 @@ static void accent(NSInteger want,NSString *what) {
     self.nav=[[UINavigationController alloc] initWithRootViewController:self.a]; self.nav.delegate=self;
     self.tabs=[UITabBarController new]; self.tabs.viewControllers=@[self.nav,self.other];
     self.window=[[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene]; self.window.rootViewController=self.tabs;
+    __weak NavigationScene *weakSelf=self;
     self.a.appeared=^{
+        NavigationScene *self=weakSelf;
         self.a.appeared=nil;
         accent(0xFFFF00,@"root appearance selects A");
         self.b.appeared=^{
+            NavigationScene *self=weakSelf;
             self.b.appeared=nil;
             accent(0xFFFFFF,@"push lifecycle selects B without color publication");
             self.interaction=[UIPercentDrivenInteractiveTransition new];
-            self.b.appeared=^{ [self afterCancel]; };
+            self.b.appeared=^{ [weakSelf afterCancel]; };
             [self.nav popViewControllerAnimated:YES];
             [self.interaction updateInteractiveTransition:.4];
             // A's late color during the actual interactive transition must not take ownership.
@@ -90,21 +93,25 @@ static void accent(NSInteger want,NSString *what) {
     expect(self.nav.topViewController==self.b,@"UIKit cancelled the pop");
     expect(SGTopControllerInWindow(self.window,nil,nil)==self.b,@"production traversal sees restored B");
     accent(0xFFFFFF,@"cancel completion keeps B");
+    __weak NavigationScene *weakSelf=self;
     self.other.appeared=^{
+        NavigationScene *self=weakSelf;
         self.other.appeared=nil;
         expect(SGTopControllerInWindow(self.window,nil,nil)==self.other,@"production traversal sees selected tab");
         accent(0x00FFFF,@"tab lifecycle selects other page");
         self.b.appeared=^{
+            NavigationScene *self=weakSelf;
             self.b.appeared=nil;
             accent(0xFFFFFF,@"tab return selects B");
             AppearancePage *player=[AppearancePage new]; player.modalPresentationStyle=UIModalPresentationFullScreen;
             __weak AppearancePage *weakPlayer=player;
             player.appeared=^{
+                NavigationScene *self=weakSelf;
                 AppearancePage *shown=weakPlayer; shown.appeared=nil;
                 expect(SGTopControllerInWindow(self.window,nil,nil)==shown,@"production traversal sees presented player");
                 accent(0x123456,@"player without artwork uses picked fallback, not underlying B");
                 self.b.appeared=^{
-                    self.b.appeared=nil;
+                    weakSelf.b.appeared=nil;
                     accent(0xFFFFFF,@"modal dismissal restores B");
                     printf("accent navigation: %lu checks passed\n",(unsigned long)checks); exit(0);
                 };

@@ -131,6 +131,11 @@
     [self sizeHeader:[UITraitCollection traitCollectionWithPreferredContentSizeCategory:category]];
 }
 
+- (BOOL)matchesTable:(UITableView *)table {
+    return table == _table && table.tableHeaderView == (_wrapper ?: self) &&
+        _pinned == SGFlag(SGKeyArtistSearchPinned, NO);
+}
+
 - (void)installOnTable:(UITableView *)table page:(UIView *)page {
     _table = table;
     _pinned = SGFlag(SGKeyArtistSearchPinned, NO);
@@ -147,8 +152,6 @@
         }
     }
     if (_pinned) {
-        static char headerKey;
-        _overlay = SGFindIdentifier(page, @"PL.Header", &headerKey);
         self.backgroundColor = UIColor.systemBackgroundColor;
         [page addSubview:self];
     }
@@ -216,7 +219,12 @@
         top.active = YES;
     }
     if (!_pinned) return;
-    UIView *page = self.superview, *header = _overlay;
+    UIView *page = self.superview;
+    if (![_overlay isDescendantOfView:page]) {
+        static char headerKey;
+        _overlay = SGFindIdentifier(page, @"PL.Header", &headerKey);
+    }
+    UIView *header = _overlay;
     CGRect viewport = [table convertRect:table.bounds toView:page];
     CGRect spacer = [table convertRect:slot.frame toView:page];
     CGFloat nativeHeight = slot.nativeHeader.bounds.size.height;

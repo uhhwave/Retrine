@@ -1761,6 +1761,8 @@
 "settings.lyrics.auto_translation.skip.switch" = "건너뜀: 가사 › 번역 및 AI에서 꺼져 있음";
 "settings.lyrics.auto_translation.subtitle" = "번역이 없는 가사를 자동으로 번역";
 "settings.lyrics.auto_translation.title" = "자동 번역";
+"settings.lyrics.behind_mic.subtitle" = "컨트롤이 숨겨지면 가사가 마이크 버튼 위가 아닌 화면 맨 아래에서 서서히 사라집니다.";
+"settings.lyrics.behind_mic.title" = "마이크 뒤까지 가사 표시";
 "settings.lyrics.break.interlude" = "간주";
 "settings.lyrics.break.intro" = "전주";
 "settings.lyrics.break.outro" = "후주";

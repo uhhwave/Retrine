@@ -67,6 +67,7 @@ static void checkFollow(UIView *header) {
     [header addSubview:stack];
     UIButton *follow = [UIButton buttonWithType:UIButtonTypeCustom];
     follow.accessibilityIdentifier = @"Curation.FollowButtonElementKit.FollowButton";
+    follow.accessibilityLabel = @"아티스트 팔로우";
     [follow setTitle:@"팔로우" forState:UIControlStateNormal];
     [follow addAction:[UIAction actionWithHandler:^(UIAction *action) {
         collection.update(SPTCollectionPlatformState.saved, nil);
@@ -90,7 +91,8 @@ static void checkFollow(UIView *header) {
     HARNESS_CHECK([icon.tintColor isEqual:UIColor.secondaryLabelColor]);
     if (!CGPointEqualToPoint(icon.center, follow.center))
         HARNESS_FAIL(@"heart %@ vs button %@", NSStringFromCGRect(icon.frame), NSStringFromCGRect(follow.frame));
-    HARNESS_CHECK([stack hitTest:icon.center withEvent:nil] == follow && [follow.accessibilityLabel isEqual:@"팔로우"]);
+    HARNESS_CHECK([stack hitTest:icon.center withEvent:nil] == follow);
+    HARNESS_CHECK([follow.accessibilityLabel isEqual:@"아티스트 팔로우"]);
     [follow sendActionsForControlEvents:UIControlEventTouchUpInside];
     HARNESS_AWAIT([icon.image isEqual:filled]);
     HARNESS_CHECK([icon.tintColor isEqual:UIColor.magentaColor]);

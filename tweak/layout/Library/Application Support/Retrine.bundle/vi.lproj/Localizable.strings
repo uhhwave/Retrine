@@ -1681,6 +1681,8 @@
 "settings.lyrics.auto_translation.skip.switch" = "Đã bỏ qua: đã tắt trong Lời bài hát › Dịch & AI";
 "settings.lyrics.auto_translation.subtitle" = "Dịch các lời bài hát chưa có bản dịch";
 "settings.lyrics.auto_translation.title" = "Dịch tự động";
+"settings.lyrics.behind_mic.subtitle" = "Khi các nút điều khiển ẩn đi, lời bài hát mờ dần ở mép dưới thay vì phía trên nút micro.";
+"settings.lyrics.behind_mic.title" = "Hiện lời bài hát sau nút micro";
 "settings.lyrics.break.interlude" = "Giang tấu";
 "settings.lyrics.break.intro" = "Mở đầu";
 "settings.lyrics.break.outro" = "Kết thúc";

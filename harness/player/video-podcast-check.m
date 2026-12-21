@@ -148,6 +148,9 @@ void SGRPlayerStackWithoutVolume(UIView *player, BOOL without);
 CGRect SGRPlayerNormalCover(UIView *host, UIView *tilt, CGFloat maxSide);
 void SGRPlayerEmptyStripIn(UIView *host);
 BOOL vp_testCoverCellIsNil(UIView *tilt);
+CGRect SGRPlayerOpeningCoverIn(UIView *host);
+static __weak SPTVideoSurfaceImpl *vp_nativeSurface;
+BOOL SGRPlayerNativeVideoShowing(void) { return vp_nativeSurface.isAttached; }
 void vp_reportPaused(BOOL paused);
 #define SGLog(...) ((void)0)
 
@@ -552,16 +555,19 @@ int main(void) {
             [[_TtC28NowPlaying_ContentLayersImpl23HorizontalVideoCellImpl alloc] initWithFrame:pager.bounds];
         [pager addSubview:videoCell];
         SPTVideoSurfaceImpl *surface = [[SPTVideoSurfaceImpl alloc] initWithFrame:videoCell.bounds];
+        vp_nativeSurface = surface;
         surface.isAttached = NO;
         [videoCell addSubview:surface];
         [player insertSubview:videoLayer atIndex:0];
         // Late attach on mounted surface triggers hook automatically.
+        HARNESS_CHECK(!CGRectIsNull(SGRPlayerOpeningCoverIn(player)));
         UIControl *videoControl = [[UIControl alloc] initWithFrame:CGRectMake(0, videoLayer.bounds.size.height - 44, 44, 44)];
         [videoLayer addSubview:videoControl];
         SGRPlayerLowerRow(footer);
         drainQueue();
         surface.isAttached = YES;
         drainQueue();
+        HARNESS_CHECK(CGRectIsNull(SGRPlayerOpeningCoverIn(player)));
         HARNESS_CHECK(fabs(CGRectGetMidY([surface convertRect:surface.bounds toView:vp_screen]) - audioCenter) <= 0.5);
         CGRect inlineFrame = [surface convertRect:surface.bounds toView:vp_screen];
         HARNESS_CHECK(CGRectEqualToRect(inlineFrame, [pager convertRect:pager.bounds toView:vp_screen]));

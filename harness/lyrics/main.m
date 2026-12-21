@@ -776,7 +776,7 @@ static void checkFailureUI(SGRKaraokeView *view) {
         row.changed(YES);
         checkRate(120);
         [args removeObjectForKey:SGRKeyLyricsFullRate];
-        NSLog(@"[harness] PASS live lyrics frame rate: unset, off, on");
+        puts("PASS live lyrics frame rate: unset, off, on");
         exit(0);
     });
 #endif
@@ -854,7 +854,7 @@ static void checkFailureUI(SGRKaraokeView *view) {
                                                     HARNESS_CHECK(!UIApplication.sharedApplication.idleTimerDisabled);
                                                     row.changed(YES);
                                                     HARNESS_CHECK(UIApplication.sharedApplication.idleTimerDisabled);
-                                                    NSLog(@"[harness] PASS plain idle, pause and zero-speed holds, timed replacement without redundant holds");
+                                                    puts("PASS plain idle, pause and zero-speed holds, timed replacement without redundant holds");
                                                     exit(0);
                                                 });
                                             });

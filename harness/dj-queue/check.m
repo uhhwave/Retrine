@@ -280,6 +280,7 @@ static void platformChecks(void) {
 + (void)show:(NSArray *)ids on:(id)source;
 @end
 static id<DJFixtureSource> dataSource;
+__attribute__((objc_runtime_name("_TtC14Queue_ViewImpl22PlayerStateEventSource")))
 @interface DJReader : NSObject <SGQueueReader>
 @property(nonatomic,weak) id receivedPlayer;
 @property(copy) dispatch_block_t onRows;
@@ -290,20 +291,17 @@ static id<DJFixtureSource> dataSource;
 @end
 @implementation DJReader
 - (void)player:(id)p queueDidChange:(DJQueueSnapshot *)q {
-    deliverQueue(self,p,q,YES,^(id receiver,id player,id shown) {
-        DJReader *reader = receiver;
-        reader.receivedPlayer = player;
-        if (reader.onEnvelope) reader.onEnvelope(shown);
-        id destination = dataSource;
-        dispatch_block_t build = ^{
-            NSArray *models = [shown nextTracks]; reader.rows = models;
-            if (reader.onRows) reader.onRows();
-            dispatch_block_t apply = ^{ if (destination) [SGDJFixture show:[models valueForKey:@"UID"] on:destination]; };
-            if (NSThread.isMainThread) apply(); else dispatch_async(dispatch_get_main_queue(),apply);
-        };
-        if (reader.deferBuild) reader.deferBuild(build);
-        else if (reader.async || !NSThread.isMainThread) dispatch_async(dispatch_get_main_queue(),build); else build();
-    });
+    self.receivedPlayer = p;
+    if (self.onEnvelope) self.onEnvelope(q);
+    id destination = dataSource;
+    dispatch_block_t build = ^{
+        NSArray *models = [q nextTracks]; self.rows = models;
+        if (self.onRows) self.onRows();
+        dispatch_block_t apply = ^{ if (destination) [SGDJFixture show:[models valueForKey:@"UID"] on:destination]; };
+        if (NSThread.isMainThread) apply(); else dispatch_async(dispatch_get_main_queue(),apply);
+    };
+    if (self.deferBuild) self.deferBuild(build);
+    else if (self.async || !NSThread.isMainThread) dispatch_async(dispatch_get_main_queue(),build); else build();
 }
 @end
 static DJReader *reader;
@@ -744,6 +742,7 @@ static void restoreCheck(NSString *scenario) {
 @property BOOL right;
 @end
 @implementation DJPan
+- (CGPoint)velocityInView:(UIView *)view { return CGPointMake(500,0); }
 - (UIGestureRecognizerState)state { return self.phase; }
 - (CGPoint)translationInView:(UIView *)view { return CGPointMake(self.right ? 120 : -120,0); }
 @end
@@ -1387,6 +1386,25 @@ static void nativeDJEdits(void) {
     HARNESS_CHECK(([rows() isEqual:@[@"c"]]) && source.writes == 1 && !dataSource.nativeMoves);
     [vc viewDidDisappear:NO]; send(snapshot(@"spotify:album:ordinary"));
     puts("PASS native DJ construction: prefix and suffix moves, tap, both swipes, toolbar Move Up and Remove");
+}
+static void projectedSwipeWithoutControllerCallback(void) {
+    enter();
+    DJTable *table = [DJTable new];
+    attach(table);
+    UIViewController *owner = [UIViewController new];
+    owner.view = [UIView new];
+    [owner.view addSubview:table];
+    sQueuePageView = owner.view;
+    presentSource(owner);
+    SGDJQueuePan *modern = nil;
+    for (UIGestureRecognizer *gesture in table.gestureRecognizers)
+        if ([gesture isKindOfClass:SGDJQueuePan.class]) modern = (id)gesture;
+    DJPan *pan = [DJPan new];
+    [table addGestureRecognizer:pan];
+    HARNESS_CHECK([modern.delegate gestureRecognizerShouldBegin:pan]);
+    pan.phase = UIGestureRecognizerStateEnded;
+    [modern finish:pan];
+    HARNESS_CHECK(([rows() isEqual:@[@"a",@"c"]]));
 }
 static void sheets(void) {
     enter();
@@ -2452,6 +2470,7 @@ int main(int argc, char **argv) {
         else if ([scenario hasPrefix:@"previous-protected-"]) previousProtected(scenario);
         else if ([scenario isEqual:@"rendered-metadata"]) renderedMetadata();
         else if ([scenario isEqual:@"sibling-readers"]) siblingReaders();
+        else if ([scenario isEqual:@"projected-swipe"]) projectedSwipeWithoutControllerCallback();
         else if ([scenario isEqual:@"pending-publisher-switch"]) pendingPublisherSwitch();
         else if ([scenario isEqual:@"identity-publisher-switch"]) identityPublisherSwitch();
         else if ([scenario isEqual:@"retirement-publisher-switch"]) retirementPublisherSwitch();

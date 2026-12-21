@@ -1090,6 +1090,8 @@ static UIView *fullBleedBehind(UIView *info) {
     if (mask && mask != _barClip) return;
     UIWindow *window = self.window;
     UILabel *compact = _compactTitle;
+    // UIKit notifies contentOffset during push teardown, before window geometry is usable again.
+    if (compact && _clipsUnderBar && !window) return;
     CGFloat bottom = compact ? [compact convertPoint:CGPointMake(0, CGRectGetMaxY(compact.bounds)) toView:nil].y
                              : window.safeAreaInsets.top + kTopBar;
     CGFloat line = [self convertPoint:CGPointMake(0, bottom) fromView:nil].y;
@@ -1195,7 +1197,8 @@ static CGFloat stackedTextWidth(CGFloat width) { return MAX(0, width - 2 * kSide
 
 - (void)didMoveToWindow {
     [super didMoveToWindow];
-    if (self.window) [self sgr_updateHeroStatus];
+    if (self.window && _compactTitle && _clipsUnderBar) [self clipUnderTopBar];
+    else if (self.window) [self sgr_updateHeroStatus];
     else _coversStatusBar = NO;
     if (SGRThemeEnabled() || _themed) [self sgr_refreshTheme];
     UIView *page = _compactTitle.superview;

@@ -336,6 +336,9 @@ static void checkSwipes(void) {
     [sg_swipe trackChanged:sg_state.future.firstObject visible:YES];
     [sg_swipe trackChanged:sg_state.track visible:YES];
     HARNESS_CHECK(art.layer.animationKeys.count == 1 && pager.layer.animationKeys.count == 1);
+    CAAnimationGroup *entry = (id)[art.layer animationForKey:art.layer.animationKeys.firstObject];
+    for (CAPropertyAnimation *part in entry.animations)
+        HARNESS_CHECK(![part.keyPath isEqual:@"opacity"] || ![((CABasicAnimation *)part).fromValue isEqual:@0]);
     [NSNotificationCenter.defaultCenter postNotificationName:SGPlayerTransitionNotification object:nil];
     HARNESS_CHECK(!art.layer.animationKeys.count && !pager.layer.animationKeys.count);
     harnessMotion = reduceMotion;
@@ -627,6 +630,25 @@ static void checkSwipes(void) {
     HARNESS_CHECK(art.layer.animationKeys.count && pager.layer.animationKeys.count);
     [sg_swipe reset];
     puts("PASS three rapid skips, coalesced final report and external replacement retire old expectations");
+
+    beginCommit(NO);
+    coverOwner = second.URI;
+    playingCover = picture(UIColor.greenColor, @"B");
+    play(second);
+    held(@"B");
+    CGRect full = art.frame;
+    art.frame = CGRectMake(60, 2, 36, 36);
+    art.layer.cornerRadius = 18;
+    [sg_swipe followPager:pager artwork:art];
+    HARNESS_CHECK(CGRectEqualToRect(sg_swipe.preview.frame, art.frame) && sg_swipe.preview.layer.cornerRadius == 18);
+    deliver(@"Next", picture(UIColor.redColor, @"A"));
+    held(@"B");
+    native.image = playingCover;
+    released();
+    playingCover = nil;
+    coverOwner = nil;
+    art.frame = full;
+    art.layer.cornerRadius = 0;
 
     id secondURI = second.URI;
     second.URI = start.URI;

@@ -361,8 +361,9 @@ static void runOrganizer(UIWindow *window) {
     content.view.frame = CGRectMake(0, 350, owner.view.bounds.size.width, 56);
     [owner.view addSubview:content.view];
     [content didMoveToParentViewController:owner];
-    HarnessWhen(@"organizer card ready", ^BOOL {
-        return SGRNowPlayingInlineHeight(window) > 0;
+    HarnessWhen(@"organizer active with card ready", ^BOOL {
+        return window.isKeyWindow && window.windowScene.activationState == UISceneActivationStateForegroundActive &&
+               SGRNowPlayingInlineHeight(window) > 0;
     }, ^{ checkOrganizer(owner); });
 }
 

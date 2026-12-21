@@ -6,6 +6,12 @@
 #import "Playlist.h"
 
 static char kToolbarFade;
+static Class toolbarClass(void) {
+    return NSClassFromString(@"Toolbar_Core.ToolbarBarView") ?: NSClassFromString(@"Reprise_ActionsBarKit.ActionsBarView");
+}
+static Class toolbarChipsClass(void) {
+    return NSClassFromString(@"Toolbar_Core.ToolbarChipCollectionView") ?: NSClassFromString(@"Reprise_ActionsBarKit.ActionsBarChipCollectionView");
+}
 @interface SGRToolbarFade : NSObject
 @property(nonatomic, weak) UICollectionView *list;
 @property(nonatomic, weak) UIView *toolbar, *page;
@@ -40,8 +46,9 @@ static char kToolbarFade;
         self.threshold = offset <= rest + 2 && candidate-offset >= height ? candidate : MIN(self.threshold, candidate);
     }
     CGFloat alpha = MAX(0, MIN(1, (self.threshold-offset)/height));
+    Class chips = toolbarChipsClass();
     for (UIView *part in toolbar.subviews) {
-        if (![part isKindOfClass:NSClassFromString(@"Toolbar_Core.ToolbarChipCollectionView")]) continue;
+        if (![part isKindOfClass:chips]) continue;
         [UIView performWithoutAnimation:^{ part.layer.opacity = alpha; }];
         part.userInteractionEnabled = alpha > 0.05;
     }
@@ -49,6 +56,7 @@ static char kToolbarFade;
 @end
 
 static void toolbarPass(UIView *toolbar) {
+    if (![toolbar isKindOfClass:toolbarClass()]) return;
     for (UIView *list = toolbar.superview; list; list = list.superview) {
         if (![list isKindOfClass:UICollectionView.class] || ![list.accessibilityIdentifier isEqual:SGRPlaylistListIdentifier]) continue;
         UIView *page = SGRPlaylistPageOf(list);
@@ -70,10 +78,10 @@ static void toolbarPass(UIView *toolbar) {
 %ctor {
     if (!SGRedesignedUI()) return;
     if (!SGBelowiOS26()) return;
-    Class toolbar = NSClassFromString(@"Toolbar_Core.ToolbarBarView");
+    Class toolbar = toolbarClass();
     SGRPassView(toolbar, ^(UIView *v) { toolbarPass(v); });
-    SGRPassView(NSClassFromString(@"Toolbar_Core.ToolbarChipCollectionView"), ^(UIView *v) {
-        if ([v.superview isKindOfClass:toolbar]) toolbarPass(v.superview);
+    SGRPassView(toolbarChipsClass(), ^(UIView *v) {
+        toolbarPass(v.superview);
     });
     SGRPassView(NSClassFromString(@"Toolbar_ChipKit.ToolbarChipControl"), ^(UIView *v) {
         if (!v.window || CGRectIsEmpty(v.bounds)) return;

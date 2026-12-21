@@ -245,6 +245,7 @@ static UIViewController *lyricsPage(void) {
                 backing,
                 SGRLyricsHideRow(),
                 SGRLyricsKeepMicRow(),
+                SGRLyricsBehindMicRow(),
                 SGSwitchRow(SGL(@"settings.lyrics.landscape.title", @"Landscape lyrics"), SGL(@"settings.lyrics.landscape.subtitle", @"Turn the phone with the lyrics open"), SGRKeyLyricsLandscape)],
                 SGL(@"settings.lyrics.pronunciation.alphabet.footer", @"Hangul reads Japanese and Chinese offline, replacing the Japanese reading choice. Other languages keep their usual readings. Applies at once."))];
     } else {

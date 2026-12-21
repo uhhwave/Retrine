@@ -12,9 +12,10 @@
 @end
 static UIImageView *sleeve;
 static const CGFloat SGRRadiusArtwork = 12;
-static NSString *const SGRNowPlayingArtworkDidChangeNotification = @"harness.art";
+static NSString *const SGCurrentArtworkDidChange = @"harness.art";
 static CGFloat SGRPlayerCoverScale(void) { return 0.73; }
 static CGRect SGRPlayerCoverFrameIn(UIView *host) { return [host convertRect:sleeve.bounds fromView:sleeve]; }
+static CGRect SGRPlayerOpeningCoverIn(UIView *host) { return CGRectNull; }
 static CGRect SGRNowPlayingCardFrameIn(UIView *host, CGFloat *radius) {
     *radius = 25;
     return CGRectMake(12, 720, 369, 58);
@@ -27,12 +28,24 @@ void SGAlbumCoverMarkOwnedImageView(UIImageView *view) {}
 #define SGRPlayerCoverCDFrameIn(host, phase) CGRectNull
 #define SGRPlayerCoverHidden() NO
 #define SGRPlayerSetCoverHidden(hiddenValue) sleeve.hidden = (hiddenValue)
-#define SGRNowPlayingArtwork(owner, identity) sleeve.image
+static UIImage *currentArtwork;
+static UIView *barCard;
+static __weak UIImageView *landed;
+static void SGRPlayerLandOpeningCover(UIView *host) {
+    UIImageView *picture = [[UIImageView alloc] initWithImage:currentArtwork];
+    picture.frame = sleeve.frame;
+    [host addSubview:picture];
+    landed = picture;
+}
+static UIView *SGRNowPlayingCardSource(UIView **glass) {
+    *glass = barCard;
+    return barCard;
+}
+#define SGCurrentArtwork() currentArtwork
 #define SGRPlayerBackdropShowing() YES
 #define SGRPlayerField() ((CoverOwner *)nil)
-#define SGRNowPlayingCardSource(glass) nil
 #define SGRInlineGlassSource(shift) nil
-#define SGRCopyBarGlass(glass) nil
+#define SGRCopyBarGlass(glass) [UIView new]
 #define SGRExtraCovers() ((CoverOwner *)nil)
 #define SGRSyncCompactStandIns(transition, bar, glass)
 #define SGBelowiOS26() NO
@@ -118,6 +131,7 @@ int main(void) { @autoreleasepool { @try {
     HARNESS_CHECK(coordinator.received == UIGestureRecognizerStateEnded);
     sleeve = [[UIImageView alloc] initWithFrame:CGRectMake(24, 150, 345, 345)];
     sleeve.image = [UIImage systemImageNamed:@"music.note"];
+    currentArtwork = sleeve.image;
     sleeve.layer.cornerRadius = 12;
     sleeve.transform = CGAffineTransformMakeScale(0.73, 0.73);
     [overlay addSubview:sleeve];
@@ -130,7 +144,14 @@ int main(void) { @autoreleasepool { @try {
     [morph apply:0.45];
     UIView *flyer = container.subviews.lastObject;
     HARNESS_CHECK(sleeve.hidden && flyer.frame.size.width < 200);
+    currentArtwork = nil;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGCurrentArtworkDidChange object:nil];
+    [morph apply:0.6];
+    HARNESS_CHECK(!sleeve.hidden && !((UIImageView *)flyer).image);
+    currentArtwork = [UIImage systemImageNamed:@"star.fill"];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGCurrentArtworkDidChange object:nil];
     [morph apply:1];
+    HARNESS_CHECK(sleeve.hidden && ((UIImageView *)flyer).image == currentArtwork);
     CGRect frame = flyer.frame;
     CGPoint leading = [title convertPoint:CGPointZero toView:container];
     HARNESS_CHECK(fabs(flyer.layer.cornerRadius - 8.76) < 0.001 && flyer.alpha == 1 && !flyer.hidden);
@@ -145,5 +166,56 @@ int main(void) { @autoreleasepool { @try {
     HARNESS_CHECK(CGPointEqualToPoint(leading, CGPointMake(24, 550)) &&
                   CGPointEqualToPoint(leading, [title convertPoint:CGPointZero toView:container]));
     puts("PASS paused live dismiss cancellation: matching sleeve, corners and long-title origin");
+
+    barCard = [[UIView alloc] initWithFrame:CGRectMake(12, 720, 369, 58)];
+    barCard.traitOverrides.displayScale = 3;
+    [container insertSubview:barCard belowSubview:overlay];
+    UIImage *placeholder = sleeve.image;
+    UIImage *replacement = currentArtwork;
+    NSArray *resting = container.subviews;
+    NSArray *native = overlay.subviews;
+    void (^open)(BOOL, BOOL) = ^(BOOL deliver, BOOL cancel) {
+        currentArtwork = nil;
+        SGRMorphRoute *opening = [SGRMorphRoute new];
+        opening.opening = YES;
+        SGRPlayerMorph *flight = [[SGRPlayerMorph alloc] initWithContainer:container overlay:overlay bar:nil route:opening];
+        [flight apply:.25];
+        UIImageView *art = (id)container.subviews.lastObject;
+        UIView *thumbnail = nil;
+        for (UIView *view in container.subviews)
+            if (CGRectEqualToRect(view.frame, barCard.frame) && view != barCard) thumbnail = view.subviews.lastObject;
+        HARNESS_CHECK(thumbnail && !thumbnail.hidden && !sleeve.hidden && sleeve.image == placeholder);
+        HARNESS_CHECK(![flight fliesSleeve] && !art.image);
+        if (deliver) {
+            currentArtwork = replacement;
+            [NSNotificationCenter.defaultCenter postNotificationName:SGCurrentArtworkDidChange object:nil];
+            [flight apply:.6];
+            HARNESS_CHECK([flight fliesSleeve] && sleeve.hidden && thumbnail.hidden);
+            HARNESS_CHECK(art.image == replacement && !art.hidden && art.alpha == 1 && art.bounds.size.width > 42);
+            if (cancel) {
+                currentArtwork = nil;
+                [NSNotificationCenter.defaultCenter postNotificationName:SGCurrentArtworkDidChange object:nil];
+                HARNESS_CHECK(![flight fliesSleeve] && !sleeve.hidden && !thumbnail.hidden && !art.image);
+                currentArtwork = replacement;
+                [NSNotificationCenter.defaultCenter postNotificationName:SGCurrentArtworkDidChange object:nil];
+            }
+        }
+        [flight apply:1];
+        [flight landOpeningCoverAtProgress:1 cancelled:cancel];
+        [flight finish];
+        HARNESS_CHECK(!sleeve.hidden && !overlay.layer.mask && [container.subviews isEqual:resting]);
+        if (cancel) HARNESS_CHECK([overlay.subviews isEqual:native]);
+        else {
+            HARNESS_CHECK(landed.image == replacement && landed.superview == overlay && overlay.subviews.count == native.count + 1);
+            [landed removeFromSuperview];
+        }
+        currentArtwork = placeholder;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGCurrentArtworkDidChange object:nil];
+        HARNESS_CHECK(!art.superview && art.image != placeholder && !sleeve.hidden);
+    };
+    open(NO, YES);
+    open(YES, YES);
+    open(YES, NO);
+    puts("PASS opening without art: delayed sleeve lands once, cancellation and withdrawal restore native art");
     return 0;
 } @catch (NSException *e) { HARNESS_FAIL(@"%@", e); } } }

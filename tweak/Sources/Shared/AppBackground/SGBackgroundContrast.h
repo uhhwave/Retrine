@@ -19,8 +19,8 @@ static inline NSInteger SGMixRGB(NSInteger a, NSInteger b, CGFloat share) {
 }
 
 // Search the quantized sRGB ramp: rounding after the search can miss the contrast target.
-static inline NSInteger SGConstrainRGB(NSInteger rgb, BOOL lighter, CGFloat target) {
-    if (lighter ? SGLuminanceRGB(rgb) >= target : SGLuminanceRGB(rgb) <= target) return rgb;
+static inline CGFloat SGBackgroundBlend(NSInteger rgb, BOOL lighter, CGFloat target) {
+    if (lighter ? SGLuminanceRGB(rgb) >= target : SGLuminanceRGB(rgb) <= target) return 0;
     NSInteger low = 0, high = 255, end = lighter ? 0xFFFFFF : 0;
     while (low + 1 < high) {
         NSInteger mid = (low + high) / 2;
@@ -28,5 +28,9 @@ static inline NSInteger SGConstrainRGB(NSInteger rgb, BOOL lighter, CGFloat targ
         if (lighter ? y >= target : y <= target) high = mid;
         else low = mid;
     }
-    return SGMixRGB(rgb, end, high / 255.0);
+    return high / 255.0;
+}
+
+static inline NSInteger SGConstrainRGB(NSInteger rgb, BOOL lighter, CGFloat target) {
+    return SGMixRGB(rgb, lighter ? 0xFFFFFF : 0, SGBackgroundBlend(rgb, lighter, target));
 }

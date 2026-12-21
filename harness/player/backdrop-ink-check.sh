@@ -17,7 +17,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" \
     -I"$SRC" -I"$SRC/Redesigned/Player" -I"$HERE" -I"$OUT" -Wall -Wno-unused-parameter -Wno-deprecated-declarations \
     "$HERE/backdrop-ink-check.m" "$SRC/Redesigned/Kit/SGRRestyle.m" "$SRC/Redesigned/Kit/SGRRollingDigits.m" "$SRC/Redesigned/Kit/SGRTokens.m" \
-    "$SRC/Redesigned/Kit/SGRFlow.m" \
+    "$HERE/../catalyst-start.c" "$SRC/Redesigned/Kit/SGRFlow.m" \
     "$SRC/Core/SGViewTree.m" "$SRC/Core/SGLog.m" "$SRC/Settings/SGPageStyle.m" "$SRC/Core/SGLocalize.m" "$SRC/Redesigned/Kit/SGRRefinements.m" \
     "$HERE/../no-restart.m" -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreText -framework Foundation \
     -framework AVFoundation -framework MediaPlayer -o "$APP/Contents/MacOS/Check"
@@ -26,10 +26,11 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>Check</string>
+<key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIdentifier</key><string>com.retrine.player.backdropinkcheck</string>
 <key>CFBundleVersion</key><string>1</string>
 </dict></plist>
 PLIST
 sh "$HERE/../catalyst-scene.sh" "$APP" BackdropInkApp
 codesign -f -s - "$APP" >/dev/null 2>&1
-"$APP/Contents/MacOS/Check"
+sh "$HERE/../launch-catalyst.sh" "$APP" 'backdrop ink checks: \([1-9][0-9]*\) of \1 right -- PASS'

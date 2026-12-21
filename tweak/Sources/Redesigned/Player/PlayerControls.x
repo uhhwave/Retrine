@@ -846,7 +846,8 @@ static CGFloat sg_scrubMiddle;
 typedef NS_ENUM(NSUInteger, SGRModelUpdate) { SGRNativeValue, SGRApplyingModel, SGRRestingModel };
 
 // NowPlaying_ECMKit.ProgressBar.Slider.model is an inline Swift Model?, not an Objective-C object.
-// 9.2.0's field descriptor and loads at 0x10838f0dc agree on this layout; nil has no segments storage.
+// 9.2.0's field descriptor and loads at 0x10838f0dc agree on this layout; nil has no segments storage. 9.2.6's
+// descriptors for Model and Slider (0x10c513160, 0x10c51322c) list the same fields in the same order.
 typedef struct {
     uint8_t disallowSeeking;
     double position, duration;
@@ -998,7 +999,7 @@ static void bindSliderModel(UISlider *slider, SGRBarRail *rail) {
     NSString *version = [app objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
     NSString *build = [app objectForInfoDictionaryKey:@"CFBundleVersion"];
     NSDictionary *verified = @{@"9.1.90": @"919002269", @"9.2.0": @"920002054",
-                               @"9.2.2": @"920202587", @"9.2.4": @"920402656"};
+                               @"9.2.2": @"920202587", @"9.2.4": @"920402656", @"9.2.6": @"920602785"};
     if (!version || ![verified[version] isEqual:build]) return;
     Class cls = NSClassFromString(@"_TtCO17NowPlaying_ECMKit11ProgressBar6Slider");
     if (![slider isKindOfClass:cls]) return;
@@ -1554,6 +1555,14 @@ static void silenceConfiguredTrack(UISlider *slider, BOOL minimum) {
     objc_setAssociatedObject(slider, key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+// The mini player's slider in Spotify's duration slot (NowPlayingBar.x), drawn by UIKit with no thumb shown.
+static BOOL miniBarSlider(UIView *slider) {
+    for (UIView *v = slider.superview; v; v = v.superview) {
+        if ([v.accessibilityIdentifier isEqualToString:@"now-playing-bar-duration"]) return YES;
+    }
+    return NO;
+}
+
 %hook _TtCO17NowPlaying_ECMKit11ProgressBar6Slider
 - (void)setValue:(float)value {
     UISlider *slider = (UISlider *)self;
@@ -1617,14 +1626,16 @@ static void silenceConfiguredTrack(UISlider *slider, BOOL minimum) {
 - (CGRect)thumbRectForBounds:(CGRect)bounds trackRect:(CGRect)track value:(float)value {
     CGRect thumb = %orig;
     UISlider *slider = (UISlider *)self;
-    if (thumb.size.width || !objc_getAssociatedObject(slider, &kBarKey)) return thumb;
+    BOOL rail = !thumb.size.width && objc_getAssociatedObject(slider, &kBarKey);
+    if (!rail && !miniBarSlider(slider)) return thumb;
     float minimum = slider.minimumValue, maximum = slider.maximumValue;
     if (maximum <= minimum) return thumb;
-    // The 9.2.0 rail images span x=3..343 on a 346pt slider: UIKit's track, not the 5..341 thumb travel.
+    // The 9.2.0 rail images span x=3..343 on a 346pt slider: UIKit's track, not the 5..341 thumb travel. UIKit ends
+    // the mini player's fill at the thumb's middle, 2pt short of the track's end with the whole song played.
     CGRect start = %orig(bounds, track, minimum);
     CGFloat share = MIN(1, MAX(0, (value - minimum) / (maximum - minimum)));
     if (CGRectGetMidX(start) > CGRectGetMidX(track)) share = 1 - share;
-    thumb.origin.x = CGRectGetMinX(track) + share * track.size.width;
+    thumb.origin.x = CGRectGetMinX(track) + share * track.size.width - thumb.size.width / 2;
     return thumb;
 }
 

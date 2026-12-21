@@ -18,6 +18,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>cutout-check</string>
+<key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIdentifier</key><string>com.retrine.artist.cutout-check</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>UIApplicationSceneManifest</key><dict>
@@ -31,7 +32,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 PLIST
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -g -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$SRC" -Wno-deprecated-declarations \
-    "$HERE/cutout-check.m" \
+    "$HERE/../catalyst-start.c" "$HERE/cutout-check.m" \
     "$SRC/Redesigned/Kit/SGRActionRow.m" "$SRC/Redesigned/Kit/SGRHeaderInfo.m" "$SRC/Redesigned/Kit/SGRGlass.m" \
     "$SRC/Redesigned/Kit/SGRGlyph.m" "$SRC/Redesigned/Kit/SGRRestyle.m" "$SRC/Redesigned/Kit/SGRDownload.m" \
     "$SRC/Redesigned/Kit/SGRTokens.m" "$SRC/Redesigned/Kit/SGRPalette.m" "$SRC/Redesigned/Kit/SGRPagePreview.m" \
@@ -45,12 +46,14 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -g -isysroot
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreImage -framework Foundation -framework Symbols -framework CoreText \
     -o "$APP/Contents/MacOS/cutout-check"
 codesign -f -s - "$APP" > /dev/null 2>&1
-CHECK="$APP/Contents/MacOS/cutout-check"
+check() {
+    sh "$HERE/../launch-catalyst.sh" "$APP" "PASS cut-out Play, $1" --env "CUTOUT_PNG=${CUTOUT_PNG:-}" --args "$@"
+}
 if [ "${1:-}" = baseline ]; then
-    "$CHECK" baseline
+    check baseline
     exit
 fi
-"$CHECK" off
-"$CHECK" on -spotifyglass.redesign.artist.roundPlay YES -spotifyglass.redesign.artist.cutOutPlay YES
-"$CHECK" accent -spotifyglass.redesign.artist.roundPlay YES -spotifyglass.redesign.artist.cutOutPlay YES \
+check off
+check on -spotifyglass.redesign.artist.roundPlay YES -spotifyglass.redesign.artist.cutOutPlay YES
+check accent -spotifyglass.redesign.artist.roundPlay YES -spotifyglass.redesign.artist.cutOutPlay YES \
     -spotifyglass.redesign.accentPlay YES -spotifyglass.artistFollowHeart YES

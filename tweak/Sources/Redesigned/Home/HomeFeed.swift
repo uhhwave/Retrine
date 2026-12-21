@@ -77,7 +77,7 @@ final class SGRHomeFeed: NSObject {
     // One entry per section: [enum case, [small line, title]], with an empty heading where it has none.
     // An unreadable item is NSNull; nil means the model is not where it was found.
     @objc(sectionsOf:) static func sections(of page: AnyObject?) -> NSArray? {
-        sections(of: page, items: nil, generation: nil)
+        sections(of: page, items: nil, generation: nil, awaitingGeneration: nil)
     }
 
     private static func objectGetter(_ owner: NSObject, _ name: String) -> NSObject? {
@@ -100,14 +100,16 @@ final class SGRHomeFeed: NSObject {
 
     // Identifiers can be reused with different props. Only the model that produced this snapshot may
     // classify it; a leading model keeps the prior generation, while a trailing model is unavailable.
-    @objc(sectionsOf:items:generation:)
-    static func sections(of page: AnyObject?, items identifiers: NSArray?, generation wanted: NSObject?) -> NSArray? {
+    @objc(sectionsOf:items:generation:awaitingGeneration:)
+    static func sections(of page: AnyObject?, items identifiers: NSArray?, generation wanted: NSObject?,
+                         awaitingGeneration: UnsafeMutablePointer<ObjCBool>?) -> NSArray? {
         guard let page, let renderer = ivar(page, "collectionViewRenderer"),
               let source = ivar(renderer, "contentDataSource") else { return nil }
         let snapshot: Any?
         if let wanted {
-            snapshot = ["contentSnapshot", "previousContentSnapshot"].compactMap { some(child(source, $0)) }
-                .first { generation(of: $0)?.isEqual(wanted) == true }
+            let snapshots = ["contentSnapshot", "previousContentSnapshot"].compactMap { some(child(source, $0)) }
+            snapshot = snapshots.first { generation(of: $0)?.isEqual(wanted) == true }
+            if snapshot == nil && !snapshots.isEmpty { awaitingGeneration?.pointee = true }
         } else {
             snapshot = child(source, "contentSnapshot")
         }

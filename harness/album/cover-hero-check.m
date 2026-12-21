@@ -1580,9 +1580,16 @@ static void checkMotionAlign(void) {
 }
 #endif
 
+static void finishCheck(int status) {
+    if (!status) printf("PASS album %s\n", NSProcessInfo.processInfo.arguments[1].UTF8String);
+    exit(status);
+}
+
 #if !SGR_COVER_BASELINE
 static void checkOpeningPlayback(UIWindow *window, NSURL *file, dispatch_block_t done);
+#define exit(status) finishCheck(status)
 #import "tall-page-check.h"
+#undef exit
 
 static void checkOpeningPlayback(UIWindow *window, NSURL *file, dispatch_block_t done) {
     controlledOpening = YES;
@@ -1646,7 +1653,7 @@ static void checkOpeningPlayback(UIWindow *window, NSURL *file, dispatch_block_t
 }
 #endif
 
-int main(int argc, char *argv[]) {
+static int runCheck(int argc, char *argv[]) {
     @autoreleasepool {
         NSString *mode = argc > 1 ? @(argv[1]) : @"";
         if ([mode isEqual:@"rebuilt"]) {
@@ -1805,6 +1812,12 @@ int main(int argc, char *argv[]) {
         }
 #endif
         HARNESS_FAIL(@"no such check: %@", mode);
+    }
+}
+
+int main(int argc, char *argv[]) {
+    @autoreleasepool {
+        finishCheck(runCheck(argc, argv));
     }
 }
 

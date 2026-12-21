@@ -209,8 +209,8 @@ class BuildInputSelection(unittest.TestCase):
         ])
 
     def test_tier_manifest_matches_selected_matrix(self):
-        registered = 144
-        for tier, count in (("full", 136), ("weekly", registered)):
+        registered = 149
+        for tier, count in (("full", 141), ("weekly", registered)):
             with self.subTest(tier=tier), TemporaryDirectory() as tmp, \
                     patch.object(planner, "build_index", return_value=self.index), redirect_stdout(io.StringIO()) as out:
                 path = Path(tmp) / "output"
@@ -314,6 +314,19 @@ class BuildInputSelection(unittest.TestCase):
                     {"Player settings", "Player background sheet", "Player AutoMix UI", "Player CD cover"},
                     {entry["name"] for entry in selected},
                 )
+
+    def test_player_catalyst_checks_follow_their_build_inputs(self):
+        checks = {
+            "Player fluid fragment": ("Kit/SGRFluidGPU.m", "Kit/SGRFluid.m"),
+            "Player lyrics scene gate": ("Player/PlayerLyrics.x", "Player/PlayerLyricLine.x",
+                                         "Lyrics/LyricsPage.x", "Lyrics/SGRKaraokeView.m"),
+            "Player speed label": ("Player/PlayerSpeedLabel.m",),
+        }
+        for name, sources in checks.items():
+            for source in sources:
+                with self.subTest(source=source):
+                    selected, _, _ = planner.plan(self.index, ["tweak/Sources/Redesigned/" + source], False)
+                    self.assertEqual(checks.keys() & {h["name"] for h in selected}, {name})
 
     def test_include_dir_does_not_pull_unrelated_siblings(self):
         selected, _, _ = planner.plan(self.index, ["tweak/Sources/Redesigned/Kit/SGRBridges.x"], False)

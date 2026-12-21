@@ -40,21 +40,62 @@ UIImage *SGRNowPlayingArtwork(NSString **trackURI, NSString **identity) {
 
 static char kBarCardKey, kBarImageKey;
 
-static void publishBarArtwork(void) {
-    if (!SGPlayingArtworkActive()) return;
+@interface SGRBarStill : UIImageView <SGAlbumCoverPresentation>
+@end
+@implementation SGRBarStill
+@end
+
+static __weak SGRBarStill *barStill;
+static NSSet *barKeys;
+
+static void syncBarStill(void) {
+    UIView *holder = sg_barCover.superview;
+    UIImage *current = SGCurrentArtwork();
+    NSString *native = SGAlbumCoverDigest(sg_barCover.image);
+    if (!holder || !current || !barKeys.count || (native && [barKeys containsObject:native]) ||
+        SGAlbumCoverStillToken(SGTrackAlbumURI(SGPlayerState().track))) {
+        [barStill removeFromSuperview];
+        barStill = nil;
+        return;
+    }
+    SGRBarStill *still = barStill;
+    if (!still) {
+        still = [[SGRBarStill alloc] initWithFrame:holder.bounds];
+        SGAlbumCoverMarkOwnedImageView(still);
+        still.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        still.contentMode = UIViewContentModeScaleAspectFill;
+        still.clipsToBounds = YES;
+        still.accessibilityElementsHidden = YES;
+        barStill = still;
+    }
+    if (still.image != current) still.image = current;
+    if (holder.subviews.lastObject != still) {
+        still.frame = holder.bounds;
+        [holder addSubview:still];
+    }
+}
+
+static void locateBarCover(void) {
     UIView *card = SGRFindByIdentifier(sg_barView, @"SPTNowPlayingBar", &kBarCardKey);
     UIView *holder = SGRFindByIdentifier(card, @"Encore.ImageView", &kBarImageKey);
     UIImageView *cover = nil;
     for (UIView *sub in holder.subviews) {
-        if ([sub isKindOfClass:UIImageView.class]) cover = (UIImageView *)sub;
+        if ([sub isKindOfClass:UIImageView.class] && ![sub conformsToProtocol:@protocol(SGAlbumCoverPresentation)])
+            cover = (UIImageView *)sub;
     }
     if (sg_barCover != cover) {
         UIImageView *old = sg_barCover;
         sg_barCover = cover;
         SGAlbumCoverBindHost(old, nil, nil);
     }
+}
+
+static void publishBarArtwork(void) {
+    if (!SGPlayingArtworkActive()) return;
+    locateBarCover();
     SGRefreshPlayingArtwork();
-    SGRSetNowPlayingArtwork(cover.image, nil, SGRArtworkQualityLow);
+    SGRSetNowPlayingArtwork(sg_barCover.image, nil, SGRArtworkQualityLow);
+    syncBarStill();
 }
 
 %group SGRBarArtworkHooks
@@ -65,7 +106,10 @@ static void publishBarArtwork(void) {
         if (NSThread.isMainThread) [SGRExtraCovers() imageChanged:self];
         else dispatch_async(dispatch_get_main_queue(), ^{ [SGRExtraCovers() imageChanged:self]; });
     }
-    if (NSThread.isMainThread && self == sg_barCover) SGRSetNowPlayingArtwork(self.image, nil, SGRArtworkQualityLow);
+    if (NSThread.isMainThread && self == sg_barCover) {
+        SGRSetNowPlayingArtwork(self.image, nil, SGRArtworkQualityLow);
+        syncBarStill();
+    }
 }
 %end
 %hook _TtC18NowPlaying_BarImpl27NowPlayingBarViewController
@@ -121,12 +165,20 @@ void SGRObservePlayerTransition(id owner, void (^changed)(id owner)) {
     SGInstallPlayingArtworkHosts(^BOOL{
         return SGRArtworkSceneCanPrepare(artworkWindow());
     }, ^(NSString *uri, NSString *album, NSSet *keys) {
+        // Encore can install or replace the bitmap after the controller lays out the bar.
+        BOOL rediscover = uri && sg_barView && ![sg_barCover isDescendantOfView:sg_barView];
+        if (rediscover) locateBarCover();
+        barKeys = keys;
         SGAlbumCoverBindHost(sg_barCover, uri, album);
         [SGRExtraCovers() barImage:uri ? sg_barCover : nil track:uri album:album keys:keys];
+        if (rediscover && sg_barCover && SGRCurrentTrackArtwork(NULL)) syncBarStill();
     }, ^(BOOL backgrounded) {
         publishBarArtwork();
         if (backgrounded) [NSNotificationCenter.defaultCenter postNotificationName:SGRNowPlayingArtworkWillResumeNotification object:nil];
     });
+    [NSNotificationCenter.defaultCenter addObserverForName:SGCurrentArtworkDidChange object:nil queue:nil usingBlock:^(NSNotification *note) {
+        syncBarStill();
+    }];
     [NSNotificationCenter.defaultCenter addObserverForName:SGRArtworkSceneDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         if (note.object != artworkWindow().windowScene) return;
         if (!SGRArtworkSceneCanPrepare(artworkWindow())) SGSuspendPlayingArtwork(YES);

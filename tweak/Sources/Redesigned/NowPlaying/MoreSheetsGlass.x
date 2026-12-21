@@ -1,6 +1,6 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRSurface.h"
-#import "Shared/WireGuard/SGWGABI.h"
+#import "Shared/ContextMenu/SGMenuPageURI.h"
 
 static UIViewController *attributionSheet(UIViewController *artist) {
     UIViewController *owner = artist.parentViewController;
@@ -9,7 +9,68 @@ static UIViewController *attributionSheet(UIViewController *artist) {
     return [owner.viewIfLoaded.accessibilityIdentifier isEqual:@"sheet-view"] ? owner : nil;
 }
 
+static void attributionBacking(UIView *sheet) {
+    if (SGBelowiOS26() && !CGRectIsEmpty(sheet.bounds)) SGRSheetPaneSurface(sheet);
+    else sheet.backgroundColor = [UIColor.secondarySystemBackgroundColor resolvedColorWithTraitCollection:
+        [UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleDark]];
+}
+
+static BOOL attributionPage(UIViewController *page) {
+    NSString *uri = [SGRPageURI(page, @"URI") componentsSeparatedByString:@"?"].firstObject;
+    return [uri isEqual:@"spotify:artist-attribution"] || [uri hasPrefix:@"spotify:artist-attribution:"];
+}
+
+static UIViewController *attributionContent(UIViewController *page) {
+    return page.childViewControllers.firstObject.childViewControllers.lastObject;
+}
+
+static BOOL attributionSpinner(UIViewController *content) {
+    return [content isKindOfClass:NSClassFromString(@"Tome_PageLoaderViewImpl.SpinnerLoadingView")];
+}
+
+// Encore's three-dot indicator occupies 144 pt. Its page requests half the
+// available height, while an unset height makes the hugging detent full screen.
+static const CGFloat kAttributionProgressHeight = 144;
+
 %group SGRArtistSheet
+%hook _TtC22NavigationUI_SheetImpl23ContainerViewController
+- (void)viewDidLoad {
+    %orig;
+    UIViewController *owner = (UIViewController *)self;
+    UIViewController *page = owner.childViewControllers.firstObject;
+    if (![owner.viewIfLoaded.accessibilityIdentifier isEqual:@"sheet-view"] || !attributionPage(page)) return;
+    [UIView performWithoutAnimation:^{
+        attributionBacking(owner.viewIfLoaded);
+        if (attributionSpinner(attributionContent(page)))
+            page.preferredContentSize = CGSizeMake(page.preferredContentSize.width, kAttributionProgressHeight);
+    }];
+}
+- (void)preferredContentSizeDidChangeForChildContentContainer:(id<UIContentContainer>)child {
+    UIViewController *owner = (UIViewController *)self;
+    UIViewController *page = owner.childViewControllers.firstObject;
+    if (child != page || ![owner.viewIfLoaded.accessibilityIdentifier isEqual:@"sheet-view"] || !attributionPage(page)) {
+        %orig;
+        return;
+    }
+    UIViewController *content = attributionContent(page);
+    if (attributionSpinner(content) && page.preferredContentSize.height != kAttributionProgressHeight) return;
+    if ([content isKindOfClass:NSClassFromString(@"Artist_ArtistAttributionPageImpl.ArtistAttributionBottomSheetViewController")]) {
+        // viewWillAppear reports padding alone before the row stack is laid out.
+        UIView *rows = SGFirstView(content.viewIfLoaded, ^BOOL(UIView *v) {
+            return [v.accessibilityIdentifier isEqual:@"Encore.StackView"];
+        });
+        if (rows && CGRectGetHeight(rows.bounds) == 0) return;
+    }
+    if (owner.sheetPresentationController && !owner.isBeingPresented) {
+        [owner.sheetPresentationController animateChanges:^{
+            %orig;
+        }];
+    } else {
+        %orig;
+    }
+}
+%end
+
 %hook _TtC32Artist_ArtistAttributionPageImpl42ArtistAttributionBottomSheetViewController
 - (void)viewDidLayoutSubviews {
     %orig;
@@ -18,13 +79,9 @@ static UIViewController *attributionSheet(UIViewController *artist) {
     UIView *sheet = owner.viewIfLoaded;
     if (!sheet || ![artist.viewIfLoaded isDescendantOfView:sheet]) return;
     [UIView performWithoutAnimation:^{
-        if (SGBelowiOS26()) SGRSheetSurface(artist);
-        else {
-            // The template fades inside the already moving sheet. Keep the
-            // backing on the sheet with the grabber, outside the loading page.
-            sheet.backgroundColor = [UIColor.secondarySystemBackgroundColor resolvedColorWithTraitCollection:
-                [UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleDark]];
-        }
+        attributionBacking(sheet);
+        // PageLoader adds its explicit opacity animation under a separate key after didMove.
+        [artist.viewIfLoaded.layer removeAnimationForKey:@"fadeIn"];
         if (!owner.isBeingPresented) return;
         for (UIView *view = artist.viewIfLoaded; view && view != sheet; view = view.superview) {
             view.alpha = 1;
@@ -56,9 +113,13 @@ static UIViewController *attributionSheet(UIViewController *artist) {
     if (!SGRedesignedUI()) return;
     SEL layout = @selector(viewDidLayoutSubviews);
     Class artist = NSClassFromString(@"Artist_ArtistAttributionPageImpl.ArtistAttributionBottomSheetViewController");
+    Class container = NSClassFromString(@"NavigationUI_SheetImpl.ContainerViewController");
     if ([artist isSubclassOfClass:UIViewController.class] && SGWGMethodMatches(class_getInstanceMethod(artist, layout), "v", @[]) &&
+        [container isSubclassOfClass:UIViewController.class] && SGWGMethodMatches(class_getInstanceMethod(container, @selector(viewDidLoad)), "v", @[]) &&
+        SGWGMethodMatches(class_getInstanceMethod(container, @selector(preferredContentSizeDidChangeForChildContentContainer:)), "v", @[@"@"]) &&
         SGWGMethodMatches(class_getInstanceMethod(artist, @selector(viewWillDisappear:)), "v", @[@"B"])) {
-        %init(SGRArtistSheet, _TtC32Artist_ArtistAttributionPageImpl42ArtistAttributionBottomSheetViewController = artist);
+        %init(SGRArtistSheet, _TtC32Artist_ArtistAttributionPageImpl42ArtistAttributionBottomSheetViewController = artist,
+            _TtC22NavigationUI_SheetImpl23ContainerViewController = container);
     }
     if (!SGBelowiOS26()) return;
     for (NSString *name in @[@"_TtC30PlaybackControl_SleepTimerImpl21OptionsViewController",

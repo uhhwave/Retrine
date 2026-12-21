@@ -19,6 +19,9 @@ static CFMutableSetRef sg_ancestors;
 static BOOL sg_inside;
 static SGRMinimizeTrack sg_track;
 static BOOL sg_waitForTouch;
+static BOOL sg_pending;
+static CGFloat sg_dragAnchor;
+static BOOL sg_dragging;
 
 static void clearClassified(void) {
     sg_classified = nil;
@@ -30,25 +33,65 @@ static BOOL inContainer(UIView *view) {
     return NO;
 }
 
-static void scrolled(UIScrollView *scrollView) {
-    CGFloat offset = scrollView.contentOffset.y;
-    if (scrollView != sg_page) {
-        sg_page = scrollView;
-        sg_track = (SGRMinimizeTrack){offset, SGRTabBarMinimized()};
-    }
-    // The bar changed some other way (a tab, the player): the scroll counts from here.
-    if (sg_track.minimized != SGRTabBarMinimized()) {
-        sg_track = (SGRMinimizeTrack){offset, SGRTabBarMinimized()};
-        sg_waitForTouch = YES;
-    }
-    if (scrollView.isTracking) sg_waitForTouch = NO;
+static CGFloat scrollPosition(UIScrollView *scrollView, CGFloat *range) {
     UIEdgeInsets inset = scrollView.adjustedContentInset;
-    CGFloat top = -inset.top, bottom = scrollView.contentSize.height + inset.bottom - scrollView.bounds.size.height;
+    *range = scrollView.contentSize.height + inset.top + inset.bottom - scrollView.bounds.size.height;
+    return scrollView.contentOffset.y + inset.top;
+}
+
+// UIKit can still report dragging during deceleration, after the pan has reset.
+static BOOL dragging(UIScrollView *scrollView) {
+    return scrollView.isTracking && scrollView.isDragging;
+}
+
+static void applyScroll(void) {
+    sg_pending = NO;
+    UIScrollView *scrollView = sg_page;
+    if (!scrollView || !(scrollView == sg_classified ? sg_inside : inContainer(scrollView))) return;
+    if (sg_track.minimized != SGRTabBarMinimized()) return;
+    CGFloat range;
+    CGFloat offset = scrollPosition(scrollView, &range);
+    // Rubber-band resistance at the foot isn't travel. A shrinking top inset can briefly put
+    // the feed above its new top, so keep the pan direction there without counting the excess.
+    if (dragging(scrollView) && offset <= range) {
+        offset = fmax(0, offset);
+        // A collapsing header can move the content under a steady finger between layout passes.
+        // Move the turn by that correction, leaving only the pan's travel toward the threshold.
+        CGFloat anchor = offset + [scrollView.panGestureRecognizer translationInView:scrollView.window].y;
+        CGFloat turn = sg_track.turn + (sg_dragging ? anchor - sg_dragAnchor : 0);
+        // A layout reset to the top is not a return to the top while still dragging forward.
+        BOOL advancing = sg_dragging && sg_track.minimized && turn <= offset;
+        sg_dragAnchor = anchor;
+        sg_dragging = YES;
+        sg_track.turn = fmax(0, fmin(range, advancing ? offset : turn));
+        if (advancing) return;
+    } else sg_dragging = NO;
     BOOL legacy = SGBelowiOS26();
-    BOOL minimized = SGRMinimizeStepEx(&sg_track, offset, top, bottom, !legacy || SGEnabled(SGRKeyNavbarExpandOnScrollUp));
+    BOOL minimized = SGRMinimizeStepEx(&sg_track, offset, 0, range, !legacy || SGEnabled(SGRKeyNavbarExpandOnScrollUp));
     if (minimized == SGRTabBarMinimized() || (minimized && !SGEnabled(SGRKeyNavbarMinimize))) return;
     if (minimized && sg_waitForTouch) return;
     SGRSetTabBarMinimized(minimized, !legacy || !SGRLegacyNowPlayingHeld());
+    // A slot that was not ready is not a tab tap: the rest of the fling still counts.
+    sg_track.minimized = SGRTabBarMinimized();
+}
+
+static void scrolled(UIScrollView *scrollView) {
+    // The bar changed some other way (a tab, the player): the scroll counts from here.
+    BOOL minimized = SGRTabBarMinimized();
+    if (scrollView != sg_page || sg_track.minimized != minimized) {
+        if (scrollView == sg_page) sg_waitForTouch = YES;
+        sg_page = scrollView;
+        sg_dragging = NO;
+        CGFloat range;
+        CGFloat offset = scrollPosition(scrollView, &range);
+        sg_track = (SGRMinimizeTrack){fmax(0, fmin(offset, range)), minimized};
+    }
+    if (scrollView.isTracking) sg_waitForTouch = NO;
+    // A header layout can write several offsets before the row is drawn. A minimize reversed
+    // in that pass would expand from circles that were never on screen.
+    if (sg_pending) return;
+    sg_pending = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{ applyScroll(); });
 }
 
 // Moving a wrapper mid-fling does not send didMoveToSuperview to its scroll view.
@@ -63,7 +106,10 @@ static void scrolled(UIScrollView *scrollView) {
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)recognizer {
     BOOL begin = %orig;
     // A wrapper may have changed page without changing our window or superview.
-    if (begin && recognizer == self.panGestureRecognizer && sg_classified == self) clearClassified();
+    if (begin && recognizer == self.panGestureRecognizer) {
+        if (sg_page == self) sg_dragging = NO;
+        if (sg_classified == self) clearClassified();
+    }
     return begin;
 }
 - (void)didMoveToWindow {
@@ -75,6 +121,7 @@ static void scrolled(UIScrollView *scrollView) {
     UIScrollView *scroll = (UIScrollView *)self;
     if (sg_classified == scroll && !sg_inside) return;
     if (!scroll.isTracking && !scroll.isDecelerating) return;
+    if (scroll != sg_page && dragging(sg_page) && !dragging(scroll) && [scroll isDescendantOfView:sg_page]) return;
     if (sg_classified != scroll) {
         sg_classified = scroll;
         sg_inside = inContainer(scroll);

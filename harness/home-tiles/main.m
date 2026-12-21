@@ -11,6 +11,11 @@
 #import "Redesigned/Kit/SGRPalette.h"
 #import "Redesigned/Theme/SGRTheme.h"
 #import "../harness-fail.h"
+#import "Shared/AppBackground/SGAppBackgroundStore.h"
+
+static SGBackgroundMode backgroundMode;
+SGBackgroundMode SGBackgroundEffectiveMode(void) { return backgroundMode; }
+NSNotificationName const SGAppBackgroundChanged = @"SGAppBackgroundChanged";
 
 @interface SGRThemePalette ()
 @property (nonatomic) UIUserInterfaceStyle style;
@@ -75,11 +80,9 @@ static UIColor *tintFor(UIImage *image, BOOL strong) {
 
 // One cover asked for at both strengths: Top picks' strong tint is not the shortcuts' weak one cached first, nor the
 // other way round.
+static UIImage *greenCover(void);
 static void checkTintStrengths(void) {
-    UIImage *cover = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(8, 8)] imageWithActions:^(UIGraphicsImageRendererContext *context) {
-        [UIColor.greenColor setFill];
-        [context fillRect:CGRectMake(0, 0, 8, 8)];
-    }];
+    UIImage *cover = greenCover();
     HARNESS_CHECK([tintFor(cover, NO) isEqual:weakTint()]);
     HARNESS_CHECK([tintFor(cover, YES) isEqual:strongTint()]);
     HARNESS_CHECK([tintFor(cover, NO) isEqual:weakTint()]);
@@ -162,7 +165,9 @@ static Expected expectedGlass(void) {
 }
 
 static UIImage *greenCover(void) {
-    return [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(8, 8)] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+    UIGraphicsImageRendererFormat *format = UIGraphicsImageRendererFormat.defaultFormat;
+    format.scale = 1;
+    return [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(8, 8) format:format] imageWithActions:^(UIGraphicsImageRendererContext *context) {
         [UIColor.greenColor setFill];
         [context fillRect:CGRectMake(0, 0, 8, 8)];
     }];
@@ -232,6 +237,15 @@ static void checkGlass(UIView *host) {
 
     BOOL glass = SGRHomeShortcutGlass();
     UIColor *tint = glass ? [strongTint() colorWithAlphaComponent:0.72] : weakTint();
+    HARNESS_CHECK([colorIn(surface.backgroundColor, button.traitCollection) isEqual:tint]);
+    backgroundMode = SGBackgroundSolid;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGAppBackgroundChanged object:nil];
+    CGFloat opacity = CGColorGetAlpha(surface.backgroundColor.CGColor);
+    HARNESS_CHECK(opacity > 0 && opacity < 0.5);
+    parts.cover.image = greenCover();
+    HARNESS_CHECK(CGColorGetAlpha(surface.backgroundColor.CGColor) < 0.5);
+    backgroundMode = SGBackgroundDefault;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGAppBackgroundChanged object:nil];
     HARNESS_CHECK([colorIn(surface.backgroundColor, button.traitCollection) isEqual:tint]);
     for (CALayer *layer in surface.layer.sublayers) HARNESS_CHECK(layer.borderWidth == 0);
     HARNESS_CHECK(surface.layer.borderWidth == 0);
@@ -328,7 +342,7 @@ static void checkThemeAccent(UIView *host) {
     checkArtworkReuse();
     checkThemeAccent(self.view);
     checkGlass(self.view);
-    NSLog(@"[harness] done");
+    puts("PASS Home tiles");
     exit(0);
 }
 @end
@@ -339,6 +353,7 @@ static void checkThemeAccent(UIView *host) {
 @implementation HomeTilesDelegate
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    self.window.traitOverrides.displayScale = 1;
     self.window.rootViewController = [HomeTilesController new];
     [self.window makeKeyAndVisible];
     return YES;

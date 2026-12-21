@@ -769,10 +769,8 @@ static double wholeFrom(SGKaraokeLine *run, BOOL sweepsEstimates) {
     _noteLit = style.noteLit;
     NSMutableArray<SGRKaraokeSweep *> *sweeps = [NSMutableArray array];
     _contrast = UIAccessibilityIsReduceTransparencyEnabled() || UIAccessibilityDarkerSystemColorsEnabled();
-    SGRLyricsVoice role = backing ? SGRLyricsBacking : line.align == SGKaraokeAlignTrailing ? SGRLyricsSecond
-                                : style.duet ? SGRLyricsLead : SGRLyricsSolo;
     SGRLyricsColorMode mode = SGRLyricsColorModeNow();
-    UIColor *voice = SGRLyricsVoiceColor(role, mode, _contrast);
+    UIColor *voice = SGRLyricsLineColor(line, backing, style.duet, mode, _contrast);
     BOOL tinted = voice && ![voice isEqual:UIColor.whiteColor];
     CGFloat waiting = _contrast ? 0.7 : tinted ? 0.49 : kDimAlpha;
     if (mode == SGRLyricsColorCover && tinted) waiting = _contrast ? 0.88 : 0.78;

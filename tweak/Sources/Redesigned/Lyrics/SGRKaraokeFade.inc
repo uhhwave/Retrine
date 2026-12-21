@@ -13,14 +13,18 @@ static BOOL cornerControlShown(UIView *view) {
     return view.superview && !view.hidden && view.userInteractionEnabled;
 }
 
-// The lines fade out above the bottom row (the mic and the extras button) and stay clear under
-// it, so none is read through the credit; with nothing there they fade out at the bottom edge.
 - (void)clearBottomRow {
     CGFloat height = self.bounds.size.height;
     if (height <= 0) return;
     CGFloat floor = height;
-    if (cornerControlShown(_sing)) floor = MIN(floor, CGRectGetMinY(_sing.frame));
-    if (cornerControlShown(_extrasBox)) floor = MIN(floor, CGRectGetMinY(_extrasBox.frame));
+    BOOL mic = cornerControlShown(_sing), extras = cornerControlShown(_extrasBox);
+    BOOL behindMic = _sizePlace == SGRLyricsPlacePlayer && _extrasHidden && mic && !extras &&
+        !cornerControlShown(_statusBox) && !_style.study && SGHidden(SGRKeyLyricsBehindMic);
+    CGFloat clearance = behindMic ? height - CGRectGetMinY(_sing.frame) + kControlClearance : 0;
+    BOOL clearanceChanged = clearance != _micScrollClearance;
+    _micScrollClearance = clearance;
+    if (mic && !behindMic) floor = MIN(floor, CGRectGetMinY(_sing.frame));
+    if (extras) floor = MIN(floor, CGRectGetMinY(_extrasBox.frame));
     // Study fits the sung word and paged gloss right up to the controls; don't fade the gloss.
     BOOL study = _sizePlace == SGRLyricsPlacePlayer && _style.study && floor < height;
     if (floor < height && !study) floor -= kControlClearance;
@@ -30,7 +34,10 @@ static BOOL cornerControlShown(UIView *view) {
     CGFloat top = _sizePlace == SGRLyricsPlacePlayer ? MIN(kHeaderClearance, _anchorTop) / height : 0;
     CGFloat fade = study ? 0 : edge;
     NSArray *locations = @[@(MIN(top, edge)), @(edge), @(bottom - fade), @(bottom), @1];
-    if ([_fade.locations isEqualToArray:locations]) return;
+    if ([_fade.locations isEqualToArray:locations]) {
+        if (clearanceChanged) [self updateScrollExtent];
+        return;
+    }
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _fade.locations = locations;

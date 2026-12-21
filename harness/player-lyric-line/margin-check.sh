@@ -21,15 +21,16 @@ mkdir -p "$APP/Contents/MacOS"
 SDK=$(xcrun --sdk macosx --show-sdk-path)
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$SRC" \
-    "$HERE/margin-check.m" "$OUT/margin.m" "$SRC/Core/SGViewTree.m" -framework UIKit -framework Foundation \
+    "$HERE/../catalyst-start.c" "$HERE/margin-check.m" "$OUT/margin.m" "$SRC/Core/SGViewTree.m" -framework UIKit -framework Foundation \
     -framework CoreGraphics -framework QuartzCore -o "$APP/Contents/MacOS/lyric-margin"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>lyric-margin</string>
+<key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIdentifier</key><string>com.retrine.player.lyricmargin</string>
 <key>CFBundleVersion</key><string>1</string>
 </dict></plist>
 PLIST
 sh "$HERE/../catalyst-scene.sh" "$APP" MarginApp
 codesign -f -s - "$APP"
-"$APP/Contents/MacOS/lyric-margin"
+sh "$HERE/../launch-catalyst.sh" "$APP" 'Player lyric preview margin: passed'

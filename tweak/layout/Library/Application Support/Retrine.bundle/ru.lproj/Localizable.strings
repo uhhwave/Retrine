@@ -1760,6 +1760,8 @@
 "settings.lyrics.auto_translation.skip.switch" = "Пропущено: выключено в Текст песни › Перевод и ИИ";
 "settings.lyrics.auto_translation.subtitle" = "Переводит тексты, пришедшие без перевода";
 "settings.lyrics.auto_translation.title" = "Автоматический перевод";
+"settings.lyrics.behind_mic.subtitle" = "Когда элементы управления скрыты, текст плавно исчезает у нижнего края, а не над микрофоном.";
+"settings.lyrics.behind_mic.title" = "Текст за микрофоном";
 "settings.lyrics.break.interlude" = "Проигрыш";
 "settings.lyrics.break.intro" = "Интро";
 "settings.lyrics.break.outro" = "Аутро";

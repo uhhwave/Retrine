@@ -156,7 +156,6 @@ static void bindBarPlay(UIView *page) {
 @property(nonatomic, strong) SGRPlaylistDescription *descriptionTarget;
 @property(nonatomic) BOOL playlistCard;
 @property(nonatomic, weak) CALayer *likedBadge;
-@property(nonatomic) CGFloat likedTextInset;
 - (void)fitSquare:(UIView *)cover;
 @end
 
@@ -910,16 +909,6 @@ static NSString *artistTitle(UIView *block) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     [self fitSquare:_square];
-    if (_likedTextInset) {
-        CGRect column = CGRectInset(self.bounds, _likedTextInset, 0);
-        for (UIView *line in self.subviews) {
-            if (![line isKindOfClass:UILabel.class] || line.hidden) continue;
-            CGRect frame = line.frame;
-            frame.origin.x = column.origin.x;
-            frame.size.width = column.size.width;
-            line.frame = frame;
-        }
-    }
     UILabel *label = _descriptionLabel;
     if (_descriptionTarget.hidden) return;
     CGRect frame = label.frame;
@@ -1397,8 +1386,6 @@ static void applyHeader(UIView *layout) {
     CGFloat reach = [info stackedPlacementForSize:resting pinnedTop:info.pinnedTop].titleTop + SGRHeaderInfoTitleRise;
     likedBackdrop(page, needsFallback);
     CGRect badge = CGRectZero;
-    UIView *badgeHost = layout;
-    info.likedTextInset = 0;
     if (needsFallback) {
         // The native stack changes its bounds independently during collapse. Anchor to the title instead.
         SGRHeaderPlacement position = [info stackedPlacementForSize:info.bounds.size pinnedTop:info.pinnedTop];
@@ -1406,30 +1393,12 @@ static void applyHeader(UIView *layout) {
         CGFloat side = SGRGlassCircleSize;
         CGFloat x = CGRectGetMidX(layout.bounds) - side / 2;
         CGRect search = SGRVisibleRectInWindow(toolbar);
-        if (!CGRectIsEmpty(search)) {
-            CGRect field = [layout convertRect:search fromView:toolbar.window];
-            CGFloat below = CGRectGetMaxY(field) + SGRGrid;
-            // A short header has no artwork row between Find and the title. Use the
-            // free centre above Find, keeping the same row through elastic stretch.
-            CGFloat above = CGRectGetMinY(search) - SGRGrid;
-            if (bottom - stretch - below < side) {
-                if (above - toolbar.window.safeAreaInsets.top >= side) {
-                    badgeHost = headerRoot;
-                    bottom = CGRectGetMinY(field) - SGRGrid;
-                } else {
-                    // Partial Find stops can leave neither vertical slot free.
-                    // Put the heart beside the text, clear of the action row.
-                    CGFloat margin = 2 * SGRGrid;
-                    info.likedTextInset = margin + side + SGRGrid;
-                    x = layout.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft
-                        ? CGRectGetMaxX(layout.bounds) - margin - side : CGRectGetMinX(layout.bounds) + margin;
-                    bottom = [info convertPoint:CGPointMake(0, position.playTop) toView:layout].y - SGRGrid;
-                }
-            }
-        }
-        badge = CGRectMake(x, bottom - side, side, side);
+        // Elastic stretch doesn't create a permanent artwork row between Find and the title.
+        if (CGRectIsEmpty(search) ||
+            bottom - side - stretch >= CGRectGetMaxY([layout convertRect:search fromView:toolbar.window]) + SGRGrid)
+            badge = CGRectMake(x, bottom - side, side, side);
     }
-    info.likedBadge = SGRPlaceLikedArtwork(layout, badgeHost, [layout convertRect:badge toView:badgeHost], SGRRadiusThumb);
+    info.likedBadge = SGRPlaceLikedArtwork(layout, layout, badge, SGRRadiusThumb);
     applyHero(layout, cover, plane, block, reach, stretch, beside, info);
     if (!cover && info.window && modelString(viewModelOf(headerVC), @"playlistName")) SGRPlaylistShowPage(layout);
 

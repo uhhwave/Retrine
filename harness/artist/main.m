@@ -507,6 +507,8 @@ static void checkArtistNavigation(UIViewController *host, BOOL rtl) {
     scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     [page insertSubview:scroll atIndex:0];
     SGRHeaderInfo *info = [[SGRHeaderInfo alloc] initWithFrame:CGRectMake(0, 0, page.bounds.size.width, 480)];
+    // Keep the collapsed offset in range when UIKit detaches the artist page during a push.
+    scroll.contentSize = CGSizeMake(scroll.bounds.size.width, CGRectGetMaxY(info.frame) + scroll.bounds.size.height);
     [scroll addSubview:info];
     [info showTitle:name creator:nil length:nil about:nil];
     [info layoutIfNeeded];
@@ -541,6 +543,7 @@ static void checkArtistNavigation(UIViewController *host, BOOL rtl) {
     HARNESS_CHECK(control.layer.mask && local.alpha == 0);
     if (rtl) compact.font = [UIFont fontWithName:@"Georgia" size:15];
     checkArtistTransitions(nav, compact, local);
+    HARNESS_AWAIT(!CGRectIsEmpty(SGRVisibleRectInWindow(veilFind(nav.navigationBar, @"_UIButtonBarButton"))));
     control = veilFind(nav.navigationBar, @"_UINavigationBarTitleControl");
     NSString *longTitle = @"A very long artist name which must be fitted and truncated between the pinned controls";
     local.text = longTitle;

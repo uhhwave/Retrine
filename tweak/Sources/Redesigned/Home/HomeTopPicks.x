@@ -43,6 +43,8 @@ static _Thread_local CGFloat sg_containerWidth;
 // large one is than it. 0 until a card is made.
 static _Thread_local CGFloat sg_cardWidth, sg_cardGrow;
 static NSInteger sg_topIndex = NSIntegerMax;
+static __weak UICollectionViewLayout *sg_topLayout;
+static CGFloat sg_topHeight;
 // SGRKeyHomeTopPicksHeading, read at launch.
 static BOOL sg_showHeading;
 
@@ -328,6 +330,7 @@ static void topFromFeed(UICollectionView *list) {
 // and every shelf on screen is measured again, so the next one takes the place now rather than on the next scroll.
 static void topLost(UICollectionView *list) {
     sg_topIndex = NSIntegerMax;
+    sg_topHeight = 0;
     sg_blocksKnown = NO;
     sg_largeShelf = nil;
     SGRHomeTintForList(list).color = nil;
@@ -363,6 +366,7 @@ static void resetSelection(void) {
         objc_setAssociatedObject(shelf.collectionViewLayout, &kServedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     sg_topIndex = NSIntegerMax;
+    sg_topHeight = 0;
     sg_feedSections = -1;
     sg_feed = nil;
     sg_blocksKnown = NO;
@@ -371,6 +375,10 @@ static void resetSelection(void) {
 
 BOOL SGRHomeTopPicksActive(void) {
     return sg_active && SGEnabled(SGRKeyHomeTopPicks) && SGEnabled(SGRKeyHomeLook);
+}
+
+CGFloat SGRHomeTopPicksHeight(UICollectionViewLayout *layout, id receipt, NSInteger section) {
+    return sg_topLayout == layout && sg_receipt == receipt && sg_topIndex / 10000 == section ? sg_topHeight : 0;
 }
 
 %hook _TtC12Element_List18CollectionViewCell
@@ -487,6 +495,11 @@ BOOL SGRHomeTopPicksActive(void) {
     if (natural && large && grow) result.size = CGSizeMake(result.size.width, MAX(natural.doubleValue + grow.doubleValue - offset,
                                                                               ceil(layout.collectionViewContentSize.height)));
     else if (natural && was) result.size = CGSizeMake(result.size.width, natural.doubleValue);
+    // The feed's fitting hook can run inside %orig, before the cards have grown.
+    if (large) {
+        sg_topLayout = listLayout;
+        sg_topHeight = result.size.height;
+    }
     return result;
 }
 %end

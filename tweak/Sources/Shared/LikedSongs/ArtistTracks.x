@@ -110,14 +110,13 @@ static NSString *artistURI(NSURL *url) {
 @property (nonatomic, strong) SGArtistList *list;
 @property (nonatomic) NSUInteger offlineStatus;
 @property (nonatomic, weak) UITableView *table;
-- (void)publishTracks;
+- (void)publishTracks:(NSArray *)displayed;
 - (void)publishMetadata;
 @end
 
 @implementation SGArtistScope
-- (void)publishTracks {
+- (void)publishTracks:(NSArray *)displayed {
     if (!self.tracksToken.cleanup || !self.list.source) return;
-    NSArray *displayed = self.list.displayed;
     if (self.table && ![displayed isEqualToArray:self.pageTracks]) SGArtistSelectionChanged(self.table, displayed);
     self.pageTracks = displayed;
     id<SGArtistResponse> result = [responseClass new];
@@ -170,7 +169,8 @@ static SGArtistScope *takePage(id loader, NSString *uri) {
 }
 
 // CollectionObserver requires MainActor even though the all-tracks loader emits
-// on its parsing queue. Main owns the feed and listeners; only filtering leaves it.
+// on its parsing queue. Keep the full snapshot on filterQueue so replacing it
+// doesn't tear down the entire previous library on the UI thread.
 @interface SGArtistFeed : NSObject
 @property (nonatomic, strong) NSMutableSet<SGArtistScope *> *listeners;
 @property (nonatomic, strong) id<SGArtistCancellation> upstream;
@@ -182,10 +182,16 @@ static SGArtistScope *takePage(id loader, NSString *uri) {
 @end
 
 @implementation SGArtistFeed
-- (void)filter:(id<SGArtistResponse>)snapshot generation:(NSUInteger)generation for:(SGArtistScope *)scope {
+- (void)filterGeneration:(NSUInteger)generation for:(SGArtistScope *)scope {
     NSString *artist = scope.artist;
+    if (scope.context && !scope.list) scope.list = [SGArtistList new];
+    NSString *query = scope.list.query;
+    SGArtistOrder order = scope.list.order;
+    BOOL page = scope.context != nil;
     dispatch_async(self.filterQueue, ^{
         if (generation != self.generation || !scope.tracksToken.cleanup) return;
+        id<SGArtistResponse> snapshot = self.latest;
+        if (!snapshot) return;
         NSMutableArray *matches = [NSMutableArray array];
         for (id<SGArtistTrack> track in snapshot.items) {
             for (id<SGArtistTrack> credit in track.artists) {
@@ -196,19 +202,24 @@ static SGArtistScope *takePage(id loader, NSString *uri) {
             }
         }
         NSUInteger status = snapshot.availableOfflineStatus;
+        NSArray *source = matches.copy;
+        NSArray *displayed = page ? [[SGArtistList displayedFrom:source query:query order:order] copy] : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             if (generation != self.generation || !scope.tracksToken.cleanup) return;
-            BOOL changed = !scope.count || scope.count.unsignedIntegerValue != matches.count;
-            scope.count = @(matches.count);
-            if (scope.context) {
-                if (!scope.list) scope.list = [SGArtistList new];
-                scope.list.source = matches;
+            if (page && (order != scope.list.order || (query != scope.list.query && ![query isEqual:scope.list.query]))) {
+                [self filterGeneration:generation for:scope];
+                return;
+            }
+            BOOL changed = !scope.count || scope.count.unsignedIntegerValue != source.count;
+            scope.count = @(source.count);
+            if (page) {
+                scope.list.source = source;
                 scope.offlineStatus = status;
-                [scope publishTracks];
+                [scope publishTracks:displayed];
             } else {
                 id<SGArtistResponse> result = [responseClass new];
-                result.items = matches;
-                result.unfilteredLength = result.unrangedLength = result.length = matches.count;
+                result.items = source;
+                result.unfilteredLength = result.unrangedLength = result.length = source.count;
                 result.availableOfflineStatus = status;
                 scope.update(result);
             }
@@ -220,18 +231,17 @@ static SGArtistScope *takePage(id loader, NSString *uri) {
 - (void)disconnect {
     id<SGArtistCancellation> upstream = self.upstream;
     self.upstream = nil;
-    self.latest = nil;
+    dispatch_async(self.filterQueue, ^{ self.latest = nil; });
     [upstream cancel];
 }
 
-- (void)receive:(id<SGArtistResponse>)response error:(NSError *)error {
+- (void)receiveUpdate:(BOOL)hasSnapshot error:(NSError *)error {
     if (!self.upstream) return;
     NSUInteger generation = ++self.generation;
-    if (response) self.latest = response;
-    else [self disconnect];
+    if (!hasSnapshot) [self disconnect];
     for (SGArtistScope *scope in self.listeners.allObjects) {
         if (generation != self.generation || !scope.tracksToken.cleanup) continue;
-        if (response) [self filter:response generation:generation for:scope];
+        if (hasSnapshot) [self filterGeneration:generation for:scope];
         else {
             scope.count = nil;
             scope.list.source = nil;
@@ -284,14 +294,28 @@ static SGArtistScope *takePage(id loader, NSString *uri) {
         if (scope.context) [activePages addObject:scope];
         feed = [self feedFor:loader policy:policy interval:fresh.minimumUpdateInterval];
         [feed.listeners addObject:scope];
-        if (feed.latest) [feed filter:feed.latest generation:feed.generation for:scope];
-        if (feed.upstream) return;
+        if (feed.upstream) {
+            [feed filterGeneration:feed.generation for:scope];
+            return;
+        }
         __weak SGArtistFeed *weakFeed = feed;
+        dispatch_queue_t filterQueue = feed.filterQueue;
         feed.upstream = [loader subscribeAllTracksWithPolicyProtocols:policy options:fresh
             completion:^(id<SGArtistResponse> response) {
-                dispatch_async(dispatch_get_main_queue(), ^{ [weakFeed receive:response error:nil]; });
+                BOOL hasSnapshot = response != nil;
+                // Empty the shared capture on filterQueue even if the feed vanished before delivery.
+                __block id<SGArtistResponse> pending = response;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    SGArtistFeed *active = weakFeed;
+                    if (!active.upstream) active = nil;
+                    dispatch_async(filterQueue, ^{
+                        active.latest = pending;
+                        pending = nil;
+                    });
+                    [active receiveUpdate:hasSnapshot error:nil];
+                });
             } onError:^(NSError *error) {
-                dispatch_async(dispatch_get_main_queue(), ^{ [weakFeed receive:nil error:error]; });
+                dispatch_async(dispatch_get_main_queue(), ^{ [weakFeed receiveUpdate:NO error:error]; });
             }];
     });
     return token;
@@ -372,12 +396,31 @@ static SGArtistScope *artistScope(UITableView *table, NSURL *page) {
     return available;
 }
 
-SGArtistControls *SGArtistSearch(UITableView *table) {
-    SGArtistScope *scope = artistScope(table, nil) ?: artistScope(table, [SGLikedTracks artistContextIn:table.dataSource]);
-    if (!scope.list) return nil;
-    if ([scope.list reloadOrder]) [scope publishTracks];
-    __weak SGArtistScope *weakScope = scope;
-    return [[SGArtistControls alloc] initWithList:scope.list changed:^{ [weakScope publishTracks]; }];
+BOOL SGArtistSearchBound(UITableView *table, SGArtistControls *controls) {
+    return [controls matchesTable:table] && artistScope(table, nil).list == controls.list;
+}
+
+SGArtistControls *SGArtistSearch(UITableView *table, SGArtistControls *existing) {
+    SGArtistScope *scope = artistScope(table, nil);
+    if (!scope && table.dataSource) scope = artistScope(table, [SGLikedTracks artistContextIn:table.dataSource]);
+    // The first track identifies the subscription, but the page owns the controls even before it arrives.
+    SGArtistList *list = existing.list ?: scope.list ?: [SGArtistList new];
+    BOOL reordered = [list reloadOrder];
+    BOOL publish = reordered;
+    if (scope && scope.list != list) {
+        publish |= scope.list.order != list.order || list.query.length;
+        list.source = scope.list.source;
+        scope.list = list;
+    }
+    if (publish) [scope publishTracks:list.displayed];
+    if (!reordered && [existing matchesTable:table]) return existing;
+    __weak UITableView *weakTable = table;
+    return [[SGArtistControls alloc] initWithList:list changed:^{
+        UITableView *table = weakTable;
+        if (!table) return;
+        SGArtistScope *current = artistScope(table, nil);
+        [current publishTracks:current.list.displayed];
+    }];
 }
 
 static void observeArtistCommand(id<SGPlaybackCommand> task, NSString *command, id player, SGArtistQueue *queue) {

@@ -318,6 +318,7 @@ static void stale(NSString *mode) {
 }
 static void lists(BOOL all) {
     tree = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 240, 240)];
+    tree.traitOverrides.displayScale = 2;
     SPTImageLoaderImplementation *loader = [SPTImageLoaderImplementation new];
     NSString *url = [@"https://i.scdn.co/image/" stringByAppendingString:imageID];
     UIImage *(^deliver)(UIImage *, NSString *) = ^UIImage *(UIImage *image, NSString *address) {
@@ -325,8 +326,10 @@ static void lists(BOOL all) {
         [loader dispatchSuccessCallbackWithImage:image forURL:[NSURL URLWithString:address] startTime:nil context:nil];
         return loader.delivered;
     };
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = 2;
     UIImage *(^blue)(int) = ^UIImage *(int side) {
-        return [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side)] imageWithActions:^(UIGraphicsImageRendererContext *c) {
+        return [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side) format:format] imageWithActions:^(UIGraphicsImageRendererContext *c) {
             [UIColor.blueColor setFill]; UIRectFill(CGRectMake(0, 0, side, side));
         }];
     };
@@ -341,6 +344,9 @@ static void lists(BOOL all) {
     UIView *trackRow = [[UIView alloc] initWithFrame:b.bounds];
     [tree addSubview:trackRow];
     [trackRow addSubview:b];
+    NSSet *keys = [NSSet setWithObject:@"0123456789abcdef01234567"];
+    HARNESS_CHECK(SGAlbumCoverLoadedImage(keys) == large);
+    HARNESS_CHECK(!SGAlbumCoverLoadedImage([NSSet setWithObject:@"ffffffffffffffffffffffff"]));
     UIView *signal = [[UIView alloc] initWithFrame:CGRectMake(0,0,12,12)];
     [trackRow addSubview:signal];
     listBars = YES;

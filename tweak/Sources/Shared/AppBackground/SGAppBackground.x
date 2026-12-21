@@ -37,8 +37,16 @@ static BOOL decoration(UIView *view) {
         ([view isKindOfClass:objc_lookUpClass("SGRArtworkField")] && [(id<SGPageField>)view accentPage]);
 }
 
+static BOOL libraryCard(NSString *identifier) {
+    return [identifier isEqual:@"Components.UI.CardLibrary"] ||
+        [identifier isEqual:@"Components.UI.AddArtistCardLibrary"] ||
+        [identifier isEqual:@"Components.UI.AddPodcastCardLibrary"] ||
+        [identifier isEqual:@"Components.UI.AddEventCardLibrary"] ||
+        [identifier isEqual:@"Components.UI.ImportMusicCardLibrary"];
+}
+
 static BOOL excluded(UIView *view) {
-    if (SGIsGlassSurface(view) || [view isKindOfClass:UIControl.class] || [view isKindOfClass:UIImageView.class] ||
+    if (SGIsGlassSurface(view) || [view isKindOfClass:UIImageView.class] ||
         [view isKindOfClass:UILabel.class] || [view isKindOfClass:UITextView.class] ||
         [view isKindOfClass:objc_lookUpClass("SGRPlayerBackground")] ||
         [view isKindOfClass:objc_lookUpClass("SGRKaraokeView")] ||
@@ -47,6 +55,8 @@ static BOOL excluded(UIView *view) {
         [view isKindOfClass:SGAppBackgroundView.class] || [view isKindOfClass:UINavigationBar.class] ||
         [view isKindOfClass:UITabBar.class] || [view isKindOfClass:UISearchBar.class]) return YES;
     NSString *identifier = view.accessibilityIdentifier;
+    if (([view isKindOfClass:UIControl.class] && !libraryCard(identifier)) ||
+        [identifier isEqual:@"Components.UI.CardLibrary.Artwork"] || [identifier isEqual:@"Artwork.Row.Library"]) return YES;
     if ([identifier isEqual:@"sheet-view"] || [identifier isEqual:@"SPTNowPlayingBar"] ||
         [identifier isEqual:@"SearchToolBar.Header"] || [identifier hasPrefix:@"NPV"]) return YES;
     UIResponder *owner = view.nextResponder;
@@ -59,17 +69,32 @@ static BOOL excluded(UIView *view) {
     return [(UIViewController *)owner presentingViewController] != nil;
 }
 
+static BOOL searchSwitcher(UIView *view) {
+    return [view.accessibilityIdentifier isEqual:@"SearchViewSwitcherViewController"];
+}
+
+static BOOL searchContent(UIView *view) {
+    for (UIView *v = view; v; v = v.superview) {
+        if ([v isKindOfClass:UICollectionReusableView.class] || [v isKindOfClass:UITableViewCell.class]) return NO;
+        if (searchSwitcher(v)) return YES;
+    }
+    return NO;
+}
+
 static BOOL candidate(UIView *view, CGColorRef color) {
     if (!color || view.layer.cornerRadius > 0) return NO;
     if (objc_getAssociatedObject((__bridge id)color, SGBackgroundCanvasKey())) return YES;
     if (!SGIsBaseSurface(color)) return NO;
+    NSString *identifier = view.accessibilityIdentifier;
     return [view isMemberOfClass:UIView.class] || [view isKindOfClass:UIScrollView.class] ||
         [view isKindOfClass:UICollectionReusableView.class] || [view isKindOfClass:UITableViewCell.class] ||
         SGBrowsingPage(view) || SGClassNamed(view.class, @"CellContentView") ||
         [view isKindOfClass:objc_lookUpClass("_TtC21YourLibrary_CommonKit22YourLibraryContentView")] ||
+        [view isKindOfClass:objc_lookUpClass("_TtC21YourLibrary_CommonKit47YourLibrarySwipeableCollectionViewCellContainer")] ||
+        libraryCard(identifier) || [identifier hasSuffix:@".Row.Library"] ||
         SGClassNamed(view.class, @"ListRow") || SGClassNamed(view.class, @"Shelf") ||
-        [view.accessibilityIdentifier hasPrefix:@"Components.UI.RetrievalRowElementUI"] ||
-        [view.accessibilityIdentifier isEqual:@"Encore.ListRow"];
+        [identifier hasPrefix:@"Components.UI.RetrievalRowElementUI"] || [identifier isEqual:@"Encore.ListRow"] ||
+        searchContent(view);
 }
 
 static BOOL participating(UIView *view) {
@@ -180,13 +205,16 @@ static void moved(UIView *view) {
     updating = YES;
     restore(view);
     if (view.window && !excluded(view)) {
-        if (SGBrowsingPage(view) && ![view isKindOfClass:UIScrollView.class]) {
+        // A switcher child arrives with its list already painted, without a fresh UIView callback for every descendant.
+        if (searchSwitcher(view.superview) && participating(view.superview)) {
+            scan(view, YES);
+        } else if (SGBrowsingPage(view) && ![view isKindOfClass:UIScrollView.class]) {
             BOOL allowed = YES;
             for (UIView *v = view.superview; v; v = v.superview) {
                 if (excluded(v) || SGBrowsingPage(v)) { allowed = NO; break; }
             }
             if (allowed) scan(view, NO);
-            else if (participating(view.superview)) bind(view);
+            else if (participating(view.superview)) scan(view, YES);
         } else if ((decoration(view) || candidate(view, view.layer.backgroundColor)) && participating(view.superview)) bind(view);
     }
     updating = NO;

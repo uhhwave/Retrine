@@ -17,6 +17,11 @@ sed -n -e '/^- (void)setValue:(float)value {$/,/^}/p' \
        "$SRC/Redesigned/Player/PlayerControls.x" |
     sed -e '/^- (void)setValue:(float)value {$/,/^}/s/%orig;/[super setValue:value];/' \
         -e 's/%orig;/[super setValue:value animated:animated];/' > "$OUT/slider-setters.inc"
+sed -n '/^static BOOL miniBarSlider(/,/^}/p' "$SRC/Redesigned/Player/PlayerControls.x" > "$OUT/mini-bar.inc"
+sed -n '/^- (CGRect)thumbRectForBounds:(CGRect)bounds trackRect:(CGRect)track value:(float)value {$/,/^}/p' \
+       "$SRC/Redesigned/Player/PlayerControls.x" |
+    sed -e 's/%orig(bounds, track, minimum)/[super thumbRectForBounds:bounds trackRect:track value:minimum]/' \
+        -e 's/%orig;/[super thumbRectForBounds:bounds trackRect:track value:value];/' > "$OUT/thumb-travel.inc"
 sed -n '/^UIFont \*SGMonospacedDigitsFont(/,/^}/p' "$SRC/Settings/SGPageStyle.m" > "$OUT/digits.inc"
 sed -n -e '/^static BOOL subclassable(/,/^#pragma mark - the class itself/p' \
        -e '/^static BOOL hasMonospacedDigits(/,/^void SGRTimeLabelLit(/{ /^void SGRTimeLabelLit(/!p; }' \

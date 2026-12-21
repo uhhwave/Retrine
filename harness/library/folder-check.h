@@ -290,11 +290,11 @@ static BOOL folderPixel(UIView *art, NSUInteger channel) {
 static void checkLiveFolderEdits(UIWindow *window, FolderFixture *fixture) {
     NSMutableArray *sources = [NSMutableArray array];
     NSMutableArray<UIView *> *hosts = [NSMutableArray array];
-    NSArray *modes = @[@0, @0, @0, @1, @3, @4];
+    NSArray *modes = @[@0, @0, @0, @1, @3, @4, @0];
     for (NSUInteger i = 0; i < modes.count; i++) {
-        BOOL pinned = i == 2, grid = i == 1 || pinned;
+        BOOL pinned = i == 2 || i == 6, grid = i == 1 || pinned;
         NSInteger mode = [modes[i] integerValue];
-        Class cls = pinned ? _TtC21YourLibrary_CommonKit35YourLibraryAnchorCollectionViewCell.class :
+        Class cls = i == 2 ? _TtC21YourLibrary_CommonKit35YourLibraryAnchorCollectionViewCell.class :
             _TtC21YourLibrary_CommonKit47YourLibrarySwipeableCollectionViewCellContainer.class;
         UICollectionViewCell *cell = [[cls alloc] initWithFrame:CGRectMake(0,0,320,80)];
         LibraryFixture *list = [[LibraryFixture alloc] initWithFrame:cell.bounds collectionViewLayout:[UICollectionViewFlowLayout new]];

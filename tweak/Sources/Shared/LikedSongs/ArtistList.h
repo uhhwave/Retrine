@@ -42,5 +42,6 @@ typedef NS_ENUM(NSInteger, SGArtistCommand) { SGArtistPlay, SGArtistPause, SGArt
 @property (nonatomic) SGArtistOrder order;
 - (BOOL)reloadOrder;
 @property (nonatomic, copy) NSString *query;
++ (NSArray<id<SGArtistTrack>> *)displayedFrom:(NSArray<id<SGArtistTrack>> *)source query:(NSString *)query order:(SGArtistOrder)order;
 - (NSArray<id<SGArtistTrack>> *)displayed;
 @end

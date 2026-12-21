@@ -4,6 +4,16 @@
 #import "Shared/SpotifyMetadata/SGStreamNumber.h"
 #import "Shared/SongStats/SongStats.h"
 
+@interface UIView : NSObject
+@property (nonatomic, weak) UIView *window;
+@property (nonatomic, copy) NSString *streams;
+@end
+@implementation UIView
+- (BOOL)isDescendantOfView:(UIView *)cell { return self.window == cell; }
+@end
+static void SGShowStreams(UIView *row, NSString *number) { row.streams = number; }
+#import "Shared/SongStats/StreamBinding.inc"
+
 BOOL SGRPageFullCover(NSString *key);
 static NSString *const album = @"spotify:album:0000000000000000000001";
 static NSString *const one = @"spotify:track:0000000000000000000001";
@@ -146,6 +156,10 @@ static void streamChecks(NSURL *dir) {
         });
     };
     SGSpotifyTrackCounts *store = [[SGSpotifyTrackCounts alloc] initWithCacheURL:url transport:transport];
+    UIView *cell = [UIView new], *row = [UIView new];
+    cell.window = cell;
+    row.window = cell;
+    bindTrack(cell, row, one, store);
     BOOL (^live)(void) = ^BOOL { return YES; };
     [store loadTrack:@"spotify:track:0000000000000000000004" current:^BOOL { return NO; }
           completion:^(NSNumber *value) { check(NO, @"discarded row received result"); }];
@@ -166,9 +180,21 @@ static void streamChecks(NSURL *dir) {
     }];
     waitFor(^BOOL { return waiting != nil; });
     [store loadTrack:one current:live completion:first];
+    bindTrack(cell, row, two, store);
     attached = NO;
     waiting(mixedReply(), 200, nil);
     waitFor(^BOOL { return delivered == 4; });
+    check([row.streams isEqual:@"300"], @"a filtered row rebound during the batch shows its current result on delivery");
+    unbind(cell);
+    check(!row.streams, @"a detached playlist cell restores its subtitle");
+    bindTrack(cell, row, one, store);
+    check([row.streams isEqual:@"12,345"], @"scroll-back renders in the same layout without a batch delay");
+    UIView *other = [UIView new];
+    other.window = cell;
+    bindTrack(cell, other, two, store);
+    check(!row.streams && [other.streams isEqual:@"300"], @"narrowing a playlist search moves the count to the replacement row");
+    bindTrack(cell, row, two, store);
+    check(!other.streams && [row.streams isEqual:@"300"], @"broadening the search preserves the same track count");
     NSDictionary *disk = [NSDictionary dictionaryWithContentsOfURL:url];
     check([disk[one][@"expires"] timeIntervalSinceDate:disk[one][@"saved"]] == 86400 &&
           [disk[two][@"expires"] timeIntervalSinceDate:disk[two][@"saved"]] == 86400 &&

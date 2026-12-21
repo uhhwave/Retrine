@@ -19,6 +19,14 @@
 
 #pragma mark - Spotify's classes, by the names the hooks look for
 
+@interface HarnessFeedScroll : UIScrollView
+@property (nonatomic) BOOL flinging;
+@end
+@implementation HarnessFeedScroll
+- (BOOL)isTracking { return !self.flinging; }
+- (BOOL)isDecelerating { return self.flinging; }
+@end
+
 @interface HarnessScrollWrapper : UIView
 @property (nonatomic) Class containerClass;
 @property (nonatomic) NSUInteger classifications;
@@ -1498,6 +1506,7 @@ __attribute__((constructor(101))) static void sgr_harnessDefaults(void) {
 void SGHarnessRunNavbarPage(SGHarnessChrome *chrome, void (^barChecked)(BOOL on));
 void SGHarnessRunSymbols(SGHarnessChrome *chrome);
 void SGHarnessRunSearch(UIView *stockBar);
+NSArray<NSString *> *SGHarnessVisibleTabs(UITabBar *bar);
 
 @interface SGHarnessApp : UIResponder <UIApplicationDelegate>
 @end
@@ -1587,9 +1596,54 @@ static void checkPlayerRestore(SGHarnessChrome *chrome) {
     puts("PASS inline cancel, reverse, reduced motion, tab change, committed open and strip change");
 }
 
+static void deliverOffset(UIScrollView *feed, CGFloat y) {
+    feed.contentOffset = CGPointMake(0, y);
+    __block BOOL delivered = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{ delivered = YES; });
+    HARNESS_AWAIT(delivered);
+}
+
+static void checkHomeScroll(SGHarnessChrome *chrome) {
+    HarnessFeedScroll *feed = [[HarnessFeedScroll alloc] initWithFrame:chrome.tabs.view.bounds];
+    feed.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    feed.contentSize = CGSizeMake(feed.bounds.size.width, feed.bounds.size.height + 1000);
+    [chrome.tabs.view insertSubview:feed atIndex:0];
+    feed.contentOffset = CGPointMake(0, -30);
+    feed.contentOffset = CGPointZero;
+    feed.contentOffset = CGPointMake(0, 30);
+    deliverOffset(feed, 4);
+    UITabBar *bar = systemBarIn(chrome.tabs.bar);
+    NSArray *expected = @[@"Home", @"Search", @"Your Library"];
+    HARNESS_CHECK(!SGRTabBarMinimized() && [SGHarnessVisibleTabs(bar) isEqual:expected]);
+    HARNESS_CHECK(!hasSpring(chrome.tabs.bar.layer) && !hasSpring(chrome.npb.layer));
+    UIView *card = firstOf(chrome.npb, ^BOOL(UIView *v) { return [v.accessibilityIdentifier isEqual:@"SPTNowPlayingBar"]; });
+    HARNESS_CHECK(card);
+    UIView *attachment = [[UIView alloc] initWithFrame:card.bounds];
+    [attachment addSubview:[[_TtGC7SwiftUI14_UIHostingViewV19Jam_AttachmentsImpl13JamHatElement_ alloc]
+        initWithFrame:CGRectMake(0, 0, card.bounds.size.width, 44)]];
+    [card.superview addSubview:attachment];
+    deliverOffset(feed, 40);
+    HARNESS_CHECK(!SGRTabBarMinimized() && [SGHarnessVisibleTabs(bar) isEqual:expected]);
+    attachment.hidden = YES;
+    feed.flinging = YES;
+    for (NSInteger y = 80; y <= 400; y += 40) {
+        deliverOffset(feed, y);
+        HARNESS_CHECK(SGRTabBarMinimized());
+    }
+    HARNESS_AWAIT(!hasSpring(chrome.tabs.bar.layer));
+    expectEdges(chrome, @"Home fling with hidden attachment");
+    [attachment removeFromSuperview];
+    feed.flinging = NO;
+    feed.contentOffset = CGPointZero;
+    HARNESS_AWAIT(!SGRTabBarMinimized() && !hasSpring(chrome.tabs.bar.layer));
+    HARNESS_CHECK([SGHarnessVisibleTabs(bar) isEqual:expected]);
+    [feed removeFromSuperview];
+}
+
 static void runEdges(SGHarnessChrome *chrome) {
     expectEdges(chrome, @"at rest");
     NSArray *args = SGHarnessTabArguments();
+    if ([args containsObject:@"three"]) checkHomeScroll(chrome);
     if ([args containsObject:@"none"] && ![args containsObject:@"regular"] && ![args containsObject:@"rtl"] &&
         ![args containsObject:@"one"] && ![args containsObject:@"three"]) checkPlayerRestore(chrome);
     NSUInteger tabs = systemBarIn(chrome.tabs.bar).items.count;

@@ -195,13 +195,16 @@ static void checkNestedToolbar(UIView *page) {
     [page addSubview:list];
     list.contentSize = CGSizeMake(320, 800);
     CGFloat edge = page.safeAreaInsets.top + 44;
-    UIView *toolbar = [[UIView alloc] initWithFrame:CGRectMake(0, edge+32, 320, 32)];
+    Class bar = objc_allocateClassPair(UIView.class, LEGACY_LIST ? "Toolbar_Core.ToolbarBarView" : "Reprise_ActionsBarKit.ActionsBarView", 0);
+    objc_registerClassPair(bar);
+    UIView *toolbar = [[bar alloc] initWithFrame:CGRectMake(0, edge+32, 320, 32)];
     [list addSubview:toolbar];
-    Class chips = objc_allocateClassPair(UIView.class, "Toolbar_Core.ToolbarChipCollectionView", 0);
+    Class chips = objc_allocateClassPair(UIView.class, LEGACY_LIST ? "Toolbar_Core.ToolbarChipCollectionView" :
+                                         "Reprise_ActionsBarKit.ActionsBarChipCollectionView", 0);
     objc_registerClassPair(chips);
     UIView *row = [[chips alloc] initWithFrame:toolbar.bounds];
     [toolbar addSubview:row];
-    toolbarPass(toolbar);
+    toolbarPass(row.superview);
     list.contentOffset = CGPointMake(0, 48);
     HARNESS_CHECK(fabs(row.layer.opacity-0.5) < 0.001 && row.userInteractionEnabled);
     toolbar.frame = CGRectOffset(toolbar.frame, 0, 32);

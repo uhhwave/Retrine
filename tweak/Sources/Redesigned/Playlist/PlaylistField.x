@@ -17,6 +17,7 @@
 // cover at all.
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Kit/SGRPageTitle.h"
 #import "Playlist.h"
 
 NSString *const SGRPlaylistListIdentifier = @"SPTFreeTierPlaylistTableView";
@@ -50,6 +51,7 @@ void SGRPlaylistShowPage(UIView *view) {
 // clear. The same for the playlist page and for the page of the songs the user liked by one artist, which is
 // Liked Songs' header kit with no cover: its field stays the neutral one.
 static SGRArtworkField *putFieldUnder(UIView *page) {
+    SGRDisableLargeTitle(SGRNavigationPage(page).navigationItem);
     sgr_playlistRoot = page;
     return SGRPageFieldIn(page, &kFieldKey, @"playlist");
 }

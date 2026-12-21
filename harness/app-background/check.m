@@ -86,6 +86,19 @@ NSNotificationName const SGLocalFileEditsDidChangeNotification = @"local-edit";
 
 @interface SGHomeGradientView : UIView @end
 @implementation SGHomeGradientView @end
+@interface SearchContent : UIView @end
+@implementation SearchContent @end
+@interface _TtC18Search_FeatureImpl10SearchView : UIView @end
+@implementation _TtC18Search_FeatureImpl10SearchView @end
+@interface _TtC18Search_FeatureImpl29TouchCancellingCollectionView : UICollectionView @end
+@implementation _TtC18Search_FeatureImpl29TouchCancellingCollectionView
+// Only the switcher child reports the attachment to the UIView hook.
+- (void)didMoveToWindow {}
+@end
+@interface _TtC18Search_FeatureImpl20HeaderViewController : UIViewController @end
+@implementation _TtC18Search_FeatureImpl20HeaderViewController @end
+@interface SGRSearchCardPlate : UIView @end
+@implementation SGRSearchCardPlate @end
 @interface _TtC28CreativeWorkPlatform_PageKit24CreativeWorkTemplateView : UIView @end
 @implementation _TtC28CreativeWorkPlatform_PageKit24CreativeWorkTemplateView @end
 @interface _TtC12Element_List18CollectionViewCell : UICollectionViewCell @end
@@ -107,17 +120,31 @@ NSNotificationName const SGLocalFileEditsDidChangeNotification = @"local-edit";
 }
 @end
 
-static NSURL *fixture(CGSize size, NSString *name) {
+static NSURL *fixture(CGSize size, NSString *name, CGFloat redWidth) {
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
     format.scale = 1;
     UIGraphicsImageRenderer *render = [[UIGraphicsImageRenderer alloc] initWithSize:size format:format];
     NSData *image = [render PNGDataWithActions:^(UIGraphicsImageRendererContext *context) {
-        [UIColor.redColor setFill];
+        [UIColor.blackColor setFill];
         UIRectFill((CGRect){CGPointZero, size});
+        [UIColor.redColor setFill];
+        UIRectFill(CGRectMake((size.width - redWidth) / 2, 0, redWidth, size.height));
     }];
     NSURL *url = [SGDataRoot(NSApplicationSupportDirectory) URLByAppendingPathComponent:name];
     HARNESS_CHECK([image writeToURL:url atomically:YES]);
     return url;
+}
+
+static void checkRedImage(UIView *background) {
+    [background layoutIfNeeded];
+    uint8_t pixel[4] = {};
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef context = CGBitmapContextCreate(pixel, 1, 1, 8, 4, space, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGContextTranslateCTM(context, -CGRectGetMidX(background.bounds), -CGRectGetMidY(background.bounds));
+    [background.layer renderInContext:context];
+    CGContextRelease(context);
+    CGColorSpaceRelease(space);
+    HARNESS_CHECK(pixel[0] >= 236 && pixel[0] <= 238 && pixel[1] < 3 && pixel[2] < 3 && pixel[3] == 255);
 }
 
 static SGModPage *checkPreview(UIWindow *window) {
@@ -141,6 +168,31 @@ static SGModPage *checkPreview(UIWindow *window) {
     return page;
 }
 
+@interface _TtC21YourLibrary_CommonKit47YourLibrarySwipeableCollectionViewCellContainer : UIView @end
+@implementation _TtC21YourLibrary_CommonKit47YourLibrarySwipeableCollectionViewCellContainer @end
+
+static void checkLibraryActions(UIView *folder) {
+    for (NSString *action in @[@"AddArtist", @"AddPodcast", @"AddEvent", @"ImportMusic"]) {
+        UIButton *card = [[UIButton alloc] initWithFrame:CGRectMake(0, 0, 108, 148)];
+        card.accessibilityIdentifier = [NSString stringWithFormat:@"Components.UI.%@CardLibrary", action];
+        UIView *tile = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 108, 108)];
+        tile.layer.cornerRadius = [action isEqual:@"AddArtist"] ? 54 : 12;
+        [card addSubview:tile];
+        UIStackView *row = [[UIStackView alloc] initWithFrame:CGRectMake(0, 0, 390, 80)];
+        row.accessibilityIdentifier = [action stringByAppendingString:@".Row.Library"];
+        card.backgroundColor = row.backgroundColor = tile.backgroundColor = UIColor.blackColor;
+        [folder addSubview:card];
+        [folder addSubview:row];
+        HARNESS_CHECK(!card.layer.backgroundColor && !row.layer.backgroundColor && tile.layer.backgroundColor);
+        card.layer.backgroundColor = row.layer.backgroundColor = UIColor.blackColor.CGColor;
+        HARNESS_CHECK(!card.layer.backgroundColor && !row.layer.backgroundColor);
+        [card removeFromSuperview];
+        [row removeFromSuperview];
+        HARNESS_CHECK(CGColorEqualToColor(card.layer.backgroundColor, UIColor.blackColor.CGColor));
+        HARNESS_CHECK(CGColorEqualToColor(row.layer.backgroundColor, UIColor.blackColor.CGColor));
+    }
+}
+
 static void photoTest(UIView *home, SGModPage *page) {
     NSURL *dir = [SGDataRoot(NSApplicationSupportDirectory) URLByAppendingPathComponent:@"Background"];
     NSURL *file = [dir URLByAppendingPathComponent:@"background.jpg"];
@@ -149,7 +201,41 @@ static void photoTest(UIView *home, SGModPage *page) {
         HarnessWhen(@"saved JPEG", ^BOOL{ return SGBackgroundEffectiveMode() == SGBackgroundPhoto; }, ^{
             HARNESS_CHECK(SGBackgroundPhotoImage().size.width == 80);
             HARNESS_CHECK(page.tableView.tableHeaderView.subviews.firstObject.layer.sublayers.firstObject.contents == (__bridge id)SGBackgroundPhotoImage().CGImage);
+            UIView *folder = [[_TtC22YourLibrary_FolderImpl10FolderView alloc] initWithFrame:home.bounds];
+            UIView *cell = [[_TtC21YourLibrary_CommonKit47YourLibrarySwipeableCollectionViewCellContainer alloc]
+                initWithFrame:CGRectMake(0, 0, 120, 170)];
+            cell.backgroundColor = UIColor.blackColor;
+            UIButton *card = [[UIButton alloc] initWithFrame:cell.bounds];
+            card.accessibilityIdentifier = @"Components.UI.CardLibrary";
+            card.backgroundColor = UIColor.blackColor;
+            [cell addSubview:card];
+            NSArray<UIControl *> *controls = @[[UIButton new], [UIControl new]];
+            for (UIControl *control in controls) {
+                control.frame = CGRectMake(0, 0, 44, 44);
+                control.backgroundColor = UIColor.blackColor;
+                UIView *fill = [[UIView alloc] initWithFrame:control.bounds];
+                fill.backgroundColor = UIColor.blackColor;
+                [control addSubview:fill];
+                [card addSubview:control];
+            }
+            [folder addSubview:cell];
+            [home.window addSubview:folder];
+            checkLibraryActions(folder);
+            SGBackgroundSelect(SGBackgroundSolid);
+            checkLibraryActions(folder);
+            SGBackgroundSelect(SGBackgroundPhoto);
+            HARNESS_CHECK(!cell.layer.backgroundColor && !card.layer.backgroundColor);
+            card.layer.backgroundColor = UIColor.blackColor.CGColor;
+            HARNESS_CHECK(!card.layer.backgroundColor);
+            for (UIControl *control in controls) {
+                UIView *fill = control.subviews.lastObject;
+                HARNESS_CHECK(control.layer.backgroundColor && fill.layer.backgroundColor);
+                fill.layer.backgroundColor = UIColor.blackColor.CGColor;
+                HARNESS_CHECK(fill.layer.backgroundColor);
+            }
             HARNESS_CHECK(SGBackgroundRemovePhoto() && !SGBackgroundPhotoImage());
+            HARNESS_CHECK(CGColorEqualToColor(card.layer.backgroundColor, UIColor.blackColor.CGColor));
+            HARNESS_CHECK(CGColorEqualToColor(cell.layer.backgroundColor, UIColor.blackColor.CGColor));
             HARNESS_CHECK(SGBackgroundEffectiveMode() == SGBackgroundDefault);
             HARNESS_CHECK(![NSFileManager.defaultManager fileExistsAtPath:file.path]);
             puts("background: reopen, remove and fallback passed");
@@ -159,13 +245,15 @@ static void photoTest(UIView *home, SGModPage *page) {
     }
     SGBackgroundSelect(SGBackgroundPhoto);
     HARNESS_CHECK(SGBackgroundEffectiveMode() == SGBackgroundDefault);
-    NSURL *wide = fixture(CGSizeMake(4096, 128), @"wide.png");
-    NSURL *small = fixture(CGSizeMake(80, 60), @"small.png");
+    NSURL *wide = fixture(CGSizeMake(4096, 128), @"wide.png", 768);
+    NSURL *small = fixture(CGSizeMake(80, 60), @"small.png", 80);
     PhotoProvider *old = [PhotoProvider new], *first = [PhotoProvider new];
     SGBackgroundImportPhoto(SGBackgroundCancelImport(), old, ^(BOOL ok) { HARNESS_FAIL(@"stale delivery was published"); });
     SGBackgroundImportPhoto(SGBackgroundCancelImport(), first, ^(BOOL ok) {
         HARNESS_CHECK(ok && SGBackgroundEffectiveMode() == SGBackgroundPhoto);
         HARNESS_CHECK(SGBackgroundPhotoImage().size.width == 2048);
+        checkRedImage(home.subviews.firstObject);
+        checkRedImage(page.tableView.tableHeaderView.subviews.firstObject);
         struct stat folder, original;
         HARNESS_CHECK(!stat(dir.fileSystemRepresentation, &folder) && (folder.st_mode & ALLPERMS) == 0700);
         HARNESS_CHECK(!stat(file.fileSystemRepresentation, &original) && (original.st_mode & ALLPERMS) == 0600);
@@ -192,6 +280,71 @@ static void photoTest(UIView *home, SGModPage *page) {
     });
     old.deliver(small, nil);
     first.deliver(wide, nil);
+}
+
+static void checkSearch(UIWindow *window) {
+    UIView *page = [[UIView alloc] initWithFrame:window.bounds];
+    page.accessibilityIdentifier = @"SearchUIContainerViewController.view";
+    UIView *switcher = [[UIView alloc] initWithFrame:page.bounds];
+    switcher.accessibilityIdentifier = @"SearchViewSwitcherViewController";
+    [page addSubview:switcher];
+    UIView *empty = [[SearchContent alloc] initWithFrame:switcher.bounds];
+    empty.backgroundColor = UIColor.blackColor;
+    [switcher addSubview:empty];
+    UIView *header = [[UIView alloc] initWithFrame:page.bounds];
+    header.accessibilityIdentifier = @"SearchToolBar.Header";
+    NSArray *protected = @[header, [[SGRSearchCardPlate alloc] initWithFrame:page.bounds],
+                           [[UILabel alloc] initWithFrame:page.bounds], [[UIImageView alloc] initWithFrame:page.bounds],
+                           [[UIControl alloc] initWithFrame:page.bounds]];
+    for (UIView *view in protected) {
+        view.layer.backgroundColor = UIColor.blackColor.CGColor;
+        [empty addSubview:view];
+    }
+    [window addSubview:page];
+    for (UIView *view in protected)
+        if (!view.layer.backgroundColor) HARNESS_FAIL(@"%@ has no initial fill", view.class);
+    SGBackgroundSelect(SGBackgroundSolid);
+    HARNESS_CHECK(!empty.layer.backgroundColor);
+    for (UIView *view in protected)
+        if (!view.layer.backgroundColor) HARNESS_FAIL(@"%@ lost its fill", view.class);
+    [empty removeFromSuperview];
+    HARNESS_CHECK(empty.layer.backgroundColor);
+    UIView *autocomplete = [_TtC18Search_FeatureImpl10SearchView new];
+    autocomplete.accessibilityIdentifier = @"AutocompleteSERPViewController";
+    UICollectionView *list = [[_TtC18Search_FeatureImpl29TouchCancellingCollectionView alloc]
+        initWithFrame:CGRectZero collectionViewLayout:[UICollectionViewFlowLayout new]];
+    list.backgroundColor = UIColor.blackColor;
+    [autocomplete addSubview:list];
+    UIViewController *bar = [_TtC18Search_FeatureImpl20HeaderViewController new];
+    bar.view.frame = page.bounds;
+    bar.view.backgroundColor = UIColor.blackColor;
+    [autocomplete addSubview:bar.view];
+    [switcher addSubview:autocomplete];
+    autocomplete.frame = switcher.bounds;
+    list.frame = autocomplete.bounds;
+    HARNESS_CHECK(!list.layer.backgroundColor && bar.view.layer.backgroundColor);
+    HARNESS_CHECK(autocomplete.subviews.firstObject == list);
+    [autocomplete removeFromSuperview];
+    UIView *filter = [[SearchContent alloc] initWithFrame:switcher.bounds];
+    filter.accessibilityIdentifier = @"FilterSERPViewController";
+    list.accessibilityIdentifier = @"search.results";
+    [filter addSubview:list];
+    list.layer.backgroundColor = UIColor.blackColor.CGColor;
+    [autocomplete addSubview:filter];
+    [switcher addSubview:autocomplete];
+    HARNESS_CHECK(!list.layer.backgroundColor && filter.subviews.firstObject == list);
+    SGBackgroundSelect(SGBackgroundArtwork);
+    list.layer.backgroundColor = SGColorRGB(0x121212).CGColor;
+    HARNESS_CHECK(!list.layer.backgroundColor);
+    [switcher addSubview:empty];
+    empty.layer.backgroundColor = UIColor.blackColor.CGColor;
+    HARNESS_CHECK(!empty.layer.backgroundColor);
+    SGBackgroundSelect(SGBackgroundDefault);
+    CGColorRef amoled = CGColorCreateGenericGray(0, 1);
+    HARNESS_CHECK(CGColorEqualToColor(list.layer.backgroundColor, amoled));
+    CGColorRelease(amoled);
+    HARNESS_CHECK(CGColorEqualToColor(empty.layer.backgroundColor, UIColor.blackColor.CGColor));
+    [page removeFromSuperview];
 }
 
 static void checkFirstLayout(UIWindow *window) {
@@ -244,7 +397,7 @@ static void checkNativeAlbum(UIWindow *window) {
     [window addSubview:album];
     [album layoutIfNeeded];
     HARNESS_CHECK([album.subviews.firstObject isKindOfClass:SGAppBackgroundView.class] && header.subviews.count == 1);
-    art.image = [UIImage imageWithContentsOfFile:fixture(CGSizeMake(16,16), @"album.png").path];
+    art.image = [UIImage imageWithContentsOfFile:fixture(CGSizeMake(16,16), @"album.png", 16).path];
     HARNESS_CHECK(header.subviews.count == 2);
     UIView *backdrop = header.subviews.lastObject;
     HARNESS_CHECK(SGBackdropImageView(backdrop).image != nil);
@@ -271,11 +424,11 @@ static void check(UIView *home) {
     NSArray *isolated = @[player.view, sheet, mini, button];
     for (UIView *v in isolated) { v.backgroundColor = UIColor.blackColor; [home addSubview:v]; }
     HARNESS_CHECK(home.layer.backgroundColor && !listener);
-    SGSetInt(SGKeyAppBackgroundRGB, 0x121212);
+    SGSetInt(SGKeyAppBackgroundRGB, 0xE00090);
     SGBackgroundSelect(SGBackgroundSolid);
     UIView *back = home.subviews.firstObject;
     HARNESS_CHECK([back isKindOfClass:SGAppBackgroundView.class] && !back.userInteractionEnabled);
-    HARNESS_CHECK(CGColorEqualToColor(back.layer.backgroundColor, SGColorRGB(0x121212).CGColor));
+    HARNESS_CHECK(CGColorEqualToColor(back.layer.backgroundColor, SGColorRGB(0xE00090).CGColor));
     HARNESS_CHECK(!list.layer.backgroundColor && gradient.hidden);
     for (UIView *v in isolated) HARNESS_CHECK(v.layer.backgroundColor);
     UIView *row = [[UIView alloc] initWithFrame:home.bounds];
@@ -297,16 +450,18 @@ static void check(UIView *home) {
     playing.URI = @"track:a";
     SGBackgroundSelect(SGBackgroundArtwork);
     HARNESS_CHECK(listener);
-    UIImage *image = [UIImage imageWithContentsOfFile:fixture(CGSizeMake(8,8), @"art.png").path];
+    UIImage *image = [UIImage imageWithContentsOfFile:fixture(CGSizeMake(8,8), @"art.png", 8).path];
     SGOfferPlayingArtwork(image, @"track:a", SGArtworkQualityHigh);
     CALayer *picture = back.layer.sublayers.firstObject;
-    HARNESS_CHECK(picture.contents == (__bridge id)image.CGImage && picture.opacity < 1);
+    HARNESS_CHECK(picture.contents == (__bridge id)image.CGImage);
+    checkRedImage(back);
+    checkRedImage(preview);
     HARNESS_CHECK(preview.layer.sublayers.firstObject.contents == (__bridge id)image.CGImage);
     playing.URI = @"track:b";
     [listener playerStateDidChange:SGPlayerState()];
     SGOfferPlayingArtwork(image, @"track:a", SGArtworkQualityHigh);
     HARNESS_CHECK(!picture.contents && SGDisplayedArtwork(NULL, NULL) == image);
-    UIImage *next = [UIImage imageWithContentsOfFile:fixture(CGSizeMake(4,4), @"next.png").path];
+    UIImage *next = [UIImage imageWithContentsOfFile:fixture(CGSizeMake(4,4), @"next.png", 4).path];
     SGOfferPlayingArtwork(next, @"track:b", SGArtworkQualityHigh);
     HARNESS_CHECK(picture.contents == (__bridge id)next.CGImage);
     playing.URI = @"spotify:local:Artist:Album:Paused:60";
@@ -332,6 +487,7 @@ static void check(UIView *home) {
     HARNESS_CHECK(!SGDisplayedArtwork(NULL, NULL));
     puts("background: live solid/AMOLED, isolation, reuse, current artwork and teardown passed");
     checkFirstLayout(home.window);
+    checkSearch(home.window);
     checkNativeAlbum(home.window);
     photoTest(home, page);
 }

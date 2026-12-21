@@ -148,6 +148,15 @@ static CGFloat shownOpacity(UIView *view) {
     return opacity;
 }
 
+NSArray<NSString *> *SGHarnessVisibleTabs(UITabBar *bar) {
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    SGForEachView(bar, ^(UIView *v) {
+        if (isButton(v) && !isLitCopy(v, bar) && shownOpacity(glyphIn(v)) >= .99)
+            [names addObject:itemOf(bar, v).accessibilityLabel ?: @"?"];
+    });
+    return names;
+}
+
 // CGRectNull for a view made since the screen last drew, whose presentation layer is not in the drawn tree yet.
 static CGRect shownFrame(UIView *view, UIView *top) {
     CALayer *layer = view.layer.presentationLayer, *topLayer = top.layer.presentationLayer ?: top.layer;

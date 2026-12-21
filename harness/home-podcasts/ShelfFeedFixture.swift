@@ -8,6 +8,7 @@ private struct Shelf {
     var sectionID: String?
 }
 private enum Props {
+    case shortcuts([Int])
     case shelf(Shelf)
     case musicPreview(Shelf)
     case fullBleedBanner(FullBleedBannerData)
@@ -50,6 +51,25 @@ final class ShelfFeedGeneration: NSObject {
     fileprivate init(_ model: ContentSnapshot) { self.model = model }
 }
 
+@MainActor @objc(ShelfSwiftSource)
+final class ShelfSwiftSource: NSObject {
+    private let source: UICollectionViewDiffableDataSource<Int, Int>
+
+    @objc(initWithList:provider:)
+    init(list: UICollectionView, provider: @escaping (UICollectionView, IndexPath, NSNumber) -> UICollectionViewCell) {
+        source = UICollectionViewDiffableDataSource<Int, Int>(collectionView: list) { list, path, item in
+            provider(list, path, NSNumber(value: item))
+        }
+    }
+
+    @objc(apply:completion:)
+    func apply(_ generation: ShelfFeedGeneration, completion: @escaping () -> Void) {
+        source.apply(generation.model.dataSourceSnapshot, animatingDifferences: false, completion: completion)
+    }
+
+    @objc var numberOfItems: Int { source.snapshot().numberOfItems }
+}
+
 // Only Spotify's model is a fixture. HomeFeed's ivar traversal, Swift reflection, enum and heading
 // extraction are compiled unchanged into the executable, alongside UIKit's real diffable source.
 @objc(ShelfFeedFixture)
@@ -87,6 +107,7 @@ final class ShelfFeedFixture: NSObject {
             items: Dictionary(uniqueKeysWithValues: snapshot.itemIdentifiers.map {
                 var itemProps = phase == 2 && $0 % 2 == 0
                     ? Props.shelf(Shelf(heading: .withText(text: "Hidden shelf"))) : props
+                if phase == 2 && $0 == order.first { itemProps = .shortcuts([1, 2]) }
                 if phase == 3 || phase == 5 {
                     switch $0 {
                     case 0: itemProps = .fullBleedBanner(.init(sectionID: phase == 5 ? "campaign-b" : "campaign-a"))

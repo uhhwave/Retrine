@@ -19,7 +19,7 @@ void SGRedesignForceFlags(NSString *owner, NSDictionary *flags) {}
 @interface SGRHomeFeed : NSObject
 @end
 @implementation SGRHomeFeed
-+ (NSArray *)sectionsOf:(id)page items:(NSArray *)items generation:(id)generation {
++ (NSArray *)sectionsOf:(id)page items:(NSArray *)items generation:(id)generation awaitingGeneration:(BOOL *)pending {
     return feed ?: @[@[@"musicPreview"]];
 }
 + (NSArray *)sectionsOf:(id)page { return feed; }

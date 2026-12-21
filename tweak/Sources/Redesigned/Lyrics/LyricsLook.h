@@ -64,6 +64,7 @@ NSInteger SGRLyricsVoiceRGB(SGRLyricsVoice voice);
 void SGRSetLyricsVoiceRGB(SGRLyricsVoice voice, NSInteger rgb);
 void SGRResetLyricsColors(void);
 UIColor *SGRLyricsVoiceColor(SGRLyricsVoice voice, SGRLyricsColorMode mode, BOOL contrast);
+UIColor *SGRLyricsLineColor(SGKaraokeLine *line, BOOL backing, BOOL duet, SGRLyricsColorMode mode, BOOL contrast);
 #define SGRKeyLyricsRhymes @"spotifyglass.redesign.lyrics.rhymes"
 typedef NS_ENUM(NSUInteger, SGRLyricsDrawingStyle) {
     SGRLyricsDrawingAppleMusic,

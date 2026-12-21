@@ -73,7 +73,7 @@ static id transportSharedApplication(id self, SEL _cmd) { return transportApp; }
 @property (nonatomic) NSTimeInterval resourceTimeout;
 + (instancetype)sharedSession;
 + (instancetype)sessionWithConfiguration:(NSURLSessionConfiguration *)configuration delegate:(id)delegate delegateQueue:(NSOperationQueue *)queue;
-- (TransportTask *)dataTaskWithRequest:(NSURLRequest *)request;
+- (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request;
 - (void)finishTasksAndInvalidate;
 - (TransportTask *)dataTaskWithRequest:(NSURLRequest *)request
                     completionHandler:(void (^)(NSData *, NSURLResponse *, NSError *))done;
@@ -90,7 +90,7 @@ static id transportSharedApplication(id self, SEL _cmd) { return transportApp; }
     return session;
 }
 - (void)finishTasksAndInvalidate { self.delegate = nil; }
-- (TransportTask *)dataTaskWithRequest:(NSURLRequest *)request {
+- (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request {
     if (SGLyricsProviderURLAllowed(request.URL)) CHECK(SGLyricsRequestIsMarked(request));
     if (SGLyricsBiniFileURLAllowed(request.URL) && [request.URL.path hasPrefix:@"/s/"]) {
         if ([request.URL.path hasSuffix:@"/sync"]) {
@@ -130,7 +130,7 @@ static id transportSharedApplication(id self, SEL _cmd) { return transportApp; }
             }];
         }];
     };
-    return task;
+    return (NSURLSessionDataTask *)task;
 }
 - (TransportTask *)dataTaskWithRequest:(NSURLRequest *)request
                     completionHandler:(void (^)(NSData *, NSURLResponse *, NSError *))done {
@@ -1085,12 +1085,16 @@ static void checkOpenLyrics(void) {
                     @{@"trackId": @3, @"trackName": @"Fixture", @"artistName": @"Singer", @"trackTimeMillis": @200020}]});
             }
             CHECK([url.host isEqual:@"lyrics.paxsenix.org"] && [url.path isEqual:@"/apple-music/lyrics"] && [fields[@"id"] isEqual:@"3"]);
-            return json(@{@"type": @"Syllable", @"metadata": @{@"duration": @200000}, @"content": @[
-                @{@"timestamp": @1000, @"endtime": @2100, @"text": @[
+            return json(@{@"type": @"Syllable", @"metadata": @{@"duration": @200000,
+                @"agents": @[@{@"id": @"V1000", @"type": @"group"}]}, @"content": @[
+                @{@"timestamp": @4000, @"text": @"All", @"agent": @"v1000"},
+                @{@"timestamp": @1000, @"endtime": @2100, @"agent": @"v1", @"text": @[
                     @{@"text": @"Sun", @"timestamp": @1000, @"endtime": @1200, @"part": @YES},
                     @{@"text": @"rise", @"timestamp": @1200, @"endtime": @1440, @"part": @NO},
                     @{@"text": @"now", @"timestamp": @1600, @"endtime": @2100, @"part": @NO}],
-                  @"backgroundText": @[@{@"text": @"Echo", @"timestamp": @1700, @"endtime": @2000}]}]});
+                  @"backgroundText": @[@{@"text": @"Echo", @"timestamp": @1700, @"endtime": @2000}]},
+                @{@"timestamp": @2200, @"text": @"Second", @"agent": @"v2"},
+                @{@"timestamp": @2200, @"text": @"Third", @"agent": @"v3"}]});
         };
         SGLyricsRequestContext *context = SGLyricsRequestContext.new;
         SGLyricsQuery *query = SGLyricsQuery.new;
@@ -1137,7 +1141,13 @@ static void checkOpenLyrics(void) {
             [result.texts.firstObject isEqual:@"Sunrise now and later"]);
         else {
             SGKaraokeLine *line = result.karaokeLines.firstObject;
-            CHECK(result.wordTimed && !context.failed && [result.provider isEqual:@"Open Lyrics"] && result.karaokeLines.count == 1);
+            CHECK(result.wordTimed && !context.failed && [result.provider isEqual:@"Open Lyrics"]);
+            if ([scenario isEqual:@"apple"]) {
+                CHECK([[result.karaokeLines valueForKey:@"voice"] isEqual:(@[@"v1",@"v2",@"v3",@"v1000"])]);
+                CHECK([[result.karaokeLines valueForKey:@"voiceIndex"] isEqual:(@[@0,@1,@2,@3])]);
+                CHECK([[result.karaokeLines valueForKey:@"align"] isEqual:(@[@0,@1,@0,@1])]);
+                CHECK(result.karaokeLines.lastObject.groupNumber == 1);
+            } else CHECK(result.karaokeLines.count == 1);
             CHECK([SGKaraokeLineText(line) isEqual:@"Sunrise now"] && line.words[1].end == 1440);
             if (![scenario isEqual:@"mux"]) CHECK(line.backing.start == 1700 && [SGKaraokeLineText(line.backing) isEqual:@"Echo"]);
         }

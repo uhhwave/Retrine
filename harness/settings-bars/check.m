@@ -239,7 +239,7 @@ static void runChecks(void) {
         retry();
         retry = nil;
         HARNESS_CHECK(!top.presented);
-        fprintf(stderr, "[settings-bars] ok\n");
+        puts("[settings-bars] ok");
         exit(0);
     });
 }

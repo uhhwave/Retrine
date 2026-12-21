@@ -21,9 +21,9 @@
 #import "Shared/Player/SpeedPitch.h"
 #import "Redesigned/Kit/SGRGlass.h"
 #import "Redesigned/Kit/SGRTokens.h"
+#import "Redesigned/Player/Player.h"
 #if SG_CLOVER
 #import "Shared/ShaderPort/SGPortHost.h"
-#import "Redesigned/Player/Player.h"
 #import "Redesigned/Kit/SGRField.h"
 #import "Redesigned/ShaderPort/SGRShaderAtlas.inc"
 @interface SGRKaraokeView () <SGPortLyricsHost>
@@ -64,6 +64,7 @@ static char kExtrasGlassKey;
     _correctedRuns = [NSMapTable weakToStrongObjectsMapTable];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(awakeSettingChanged) name:SGRKeyLyricsKeepAwake object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(frameRateChanged) name:SGRKeyLyricsFullRate object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(clearBottomRow) name:SGRKeyLyricsBehindMic object:nil];
     _fade = karaokeFade();
     _scroll = [[UIScrollView alloc] initWithFrame:self.bounds];
     _scroll.layer.mask = _fade;

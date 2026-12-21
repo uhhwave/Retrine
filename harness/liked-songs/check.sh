@@ -20,6 +20,8 @@ done
 "${CC[@]}" -c "$SRC/Settings/SGPageStyle.m" -o "$OUT/SGPageStyle.o"
 "${CC[@]}" -c "$SRC/Redesigned/Kit/SGRAccentContext.m" -o "$OUT/SGRAccentContext.o"
 sed '/^%hook/,$d' "$SRC/Shared/LikedSongs/LikedSelection.x" > "$OUT/LikedSelection.inc"
+sed '/^%hook/,/^%end/d; /^@interface SGLikedTracks /,/^@end/d; /^static void observeArtistCommand/,$d' \
+    "$SRC/Shared/LikedSongs/ArtistTracks.x" > "$OUT/ArtistTracks.inc"
 "${CC[@]}" -c "$SRC/Core/SGViewTree.m" -o "$OUT/SGViewTree.o"
 "${CC[@]}" -c "$SRC/Shared/AdBlock/Protobuf.m" -o "$OUT/Protobuf.o"
 "${CC[@]}" -c "$SRC/Shared/LikedSongs/LikedSearch.m" -o "$OUT/LikedSearch.o"
@@ -27,6 +29,7 @@ sed '/^%hook/,$d' "$SRC/Shared/LikedSongs/LikedSelection.x" > "$OUT/LikedSelecti
 "${CC[@]}" -c "$SRC/Shared/SongStats/StreamLabel.m" -o "$OUT/StreamLabel.o"
 "${CC[@]}" -c "$SRC/Redesigned/Theme/SGRThemeStore.m" -o "$OUT/SGRThemeStore.o"
 "${CC[@]}" -I"$OUT" -c "$HERE/check.m" -o "$OUT/check.o"
+"${CC[@]}" -c "$HERE/../catalyst-start.c" -o "$OUT/catalyst-start.o"
 xcrun swiftc -target "$TARGET" -sdk "$SDK" -Fsystem "$SDK/System/iOSSupport/System/Library/Frameworks" \
     -warnings-as-errors -parse-as-library -emit-object -module-name Search_FeatureImpl "$HERE/SearchFixture.swift" -o "$OUT/SearchFixture.o"
 xcrun swiftc -target "$TARGET" -sdk "$SDK" -Fsystem "$SDK/System/iOSSupport/System/Library/Frameworks" \
@@ -35,12 +38,13 @@ xcrun swiftc -target "$TARGET" -sdk "$SDK" -Fsystem "$SDK/System/iOSSupport/Syst
     "$SRC/Shared/LikedSongs/LikedTracks.swift" "$HERE/Fixture.swift" \
     "$OUT/ArtistList.o" "$OUT/ArtistControls.o" "$OUT/LikedMarks.o" "$OUT/SGPageStyle.o" "$OUT/SGRAccentContext.o" \
     "$OUT/LikedSearch.o" "$OUT/Protobuf.o" "$OUT/SGViewTree.o" "$OUT/SGRThemeStore.o" \
-    "$OUT/check.o" -Xlinker -dead_strip -framework UIKit -framework QuartzCore \
+    "$OUT/check.o" "$OUT/catalyst-start.o" -Xlinker -dead_strip -framework UIKit -framework QuartzCore \
     -framework CoreGraphics -o "$APP/Contents/MacOS/LikedSongs"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>LikedSongs</string>
+<key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIdentifier</key><string>app.retrine.harness.liked-songs</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>LSUIElement</key><true/>
@@ -48,4 +52,4 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 PLIST
 sh "$HERE/../catalyst-scene.sh" "$APP" LikedScene
 codesign -f -s - "$APP" >/dev/null
-"$APP/Contents/MacOS/LikedSongs"
+sh "$HERE/../launch-catalyst.sh" "$APP" 'PASS Liked Songs'

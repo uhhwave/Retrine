@@ -200,7 +200,10 @@ static void readingClocks(void) {
     SGKaraokeLine *old = SGKaraokeEstimatedLines(@[@0], @[@"Wanted now!"]).firstObject;
     old.pronunciation = SGLyricsPronunciation(nil, @"원 티드 나우", old);
     old.note = @"context";
+    old.voice = @"chorus"; old.voiceIndex = 3; old.groupNumber = 1; old.align = SGKaraokeAlignTrailing;
     SGKaraokeLine *merged = SGLyricsMergeTiming(@[old], @[source]).firstObject;
+    check([merged.voice isEqual:@"chorus"] && merged.voiceIndex == 3 && merged.groupNumber == 1 &&
+          merged.align == SGKaraokeAlignTrailing, @"untagged timing upgrade preserves the whole singer identity");
     check([SGKaraokeLineText(merged) isEqual:@"Wanted now!"] && [merged.note isEqual:@"context"] &&
         !merged.pronunciationMade && merged.pronunciation.words.lastObject.end == 5000 &&
         old.pronunciation.timing == SGKaraokeTimingLine, @"normalized timing upgrade keeps spelling and provider reading");
@@ -244,6 +247,11 @@ static void readingClocks(void) {
         winner.pronunciation.words.firstObject.start == 1100, @"native word-timed reading wins over AI");
 }
 
+static void finishTranslationCheck(void) {
+    printf("%d failed\n", sg_failed);
+    exit(sg_failed);
+}
+
 void SGHarnessRunTranslationCheck(UIWindow *window) {
 #if defined(SG_HARNESS_LYRICS_TOOLS) && defined(SGRKeyLyricsRhymes)
     if ([NSUserDefaults.standardUserDefaults boolForKey:@"previewOnly"]) {
@@ -254,44 +262,38 @@ void SGHarnessRunTranslationCheck(UIWindow *window) {
     if ([NSUserDefaults.standardUserDefaults boolForKey:@"progressiveBackingOnly"]) {
         [NSTimer scheduledTimerWithTimeInterval:0 repeats:NO block:^(NSTimer *timer) {
             progressiveBackingChecks(window);
-            exit(sg_failed);
+            finishTranslationCheck();
         }];
         return;
     }
     if (getenv("SG_LYRICS_TIMED_IDLE_ONLY")) {
         [NSTimer scheduledTimerWithTimeInterval:0 repeats:NO block:^(NSTimer *timer) {
             timedIdleChecks(window);
-            exit(sg_failed);
+            finishTranslationCheck();
         }];
         return;
     }
     modelBudgetChecks();
     if (getenv("SG_LYRICS_MODEL_BUDGET_ONLY")) {
-        exit(sg_failed ? 1 : 0);
+        finishTranslationCheck();
     }
     if (getenv("SG_LYRICS_ROUND_ONE_ONLY")) {
         [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:NO block:^(NSTimer *timer) {
             roundOneChecks(window);
-            printf("%d failed\n", sg_failed);
-            fflush(stdout);
-            exit(sg_failed);
+            finishTranslationCheck();
         }];
         return;
     }
     if (getenv("SG_LYRICS_WRAP_ONLY")) {
         wrapChecks();
-        printf("%d failed\n", sg_failed);
-        fflush(stdout);
-        exit(sg_failed);
+        finishTranslationCheck();
     }
     readingClocks();
     addToLookupChecks();
     if (getenv("SG_LYRICS_REVIEW_ONLY")) {
         [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:NO block:^(NSTimer *timer) {
             reviewChecks(window);
-            printf("%d failed\n", sg_failed);
-            fflush(stdout);
-            exit(sg_failed);
+            finishTranslationCheck();
         }];
         return;
     }
@@ -484,8 +486,6 @@ void SGHarnessRunTranslationCheck(UIWindow *window) {
         previewChecks(window);
 #endif
 #endif
-        printf("%d failed\n", sg_failed);
-        fflush(stdout);
-        exit(sg_failed);
+        finishTranslationCheck();
     }];
 }

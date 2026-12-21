@@ -1,51 +1,14 @@
 #import "Core/SGCore.h"
 #import "Shared/AlbumQueue/AlbumQueue.h"
 #import "Shared/LikedSongs/LikedMarks.h"
-#import "Shared/SpotifyMetadata/SGSpotifyCounts.h"
-#import "Shared/SpotifyMetadata/SGStreamNumber.h"
 #import "Popular.h"
 #import "SongPage.h"
 #import "StreamLabel.h"
 
-@interface SGStreamBinding : NSObject
-@property (nonatomic, weak) UIView *row;
-@property (nonatomic, copy) NSString *uri, *number;
-@end
-@implementation SGStreamBinding @end
+#import "StreamBinding.inc"
 
-static char bindingKey;
 static BOOL albums, playlists, liked, artistLiked, search, hidePopular;
 static NSInteger popularLimit;
-
-static void unbind(UIView *cell) {
-    SGStreamBinding *binding = objc_getAssociatedObject(cell, &bindingKey);
-    if (!binding) return;
-    SGShowStreams(binding.row, nil);
-    objc_setAssociatedObject(cell, &bindingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-
-static void bindTrack(UIView *cell, UIView *row, NSString *uri) {
-    SGStreamBinding *binding = objc_getAssociatedObject(cell, &bindingKey);
-    if (row && binding.row == row && [binding.uri isEqual:uri]) {
-        if (binding.number) SGShowStreams(row, binding.number);
-        return;
-    }
-    unbind(cell);
-    if (!cell.window || !row || !SGSpotifyValidURI(uri, @"track")) return;
-    binding = [SGStreamBinding new];
-    binding.row = row;
-    binding.uri = uri;
-    objc_setAssociatedObject(cell, &bindingKey, binding, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    __weak UIView *weakCell = cell;
-    [SGSpotifyTrackCounts.shared loadTrack:uri current:^BOOL {
-        UIView *live = weakCell;
-        return live.window && objc_getAssociatedObject(live, &bindingKey) == binding &&
-            [binding.row isDescendantOfView:live];
-    } completion:^(NSNumber *count) {
-        binding.number = SGStreamNumber(count);
-        if (binding.number) [weakCell setNeedsLayout];
-    }];
-}
 
 static NSString *menuTrack(UIView *row) {
     static char key;
@@ -67,7 +30,7 @@ static void layoutElement(UICollectionViewCell *cell) {
         row = SGAlbumStreamRow(cell);
         if (row) uri = menuTrack(row);
     }
-    bindTrack(cell, row, uri);
+    bindTrack(cell, row, uri, SGSpotifyTrackCounts.shared);
 }
 
 %group NativePopularSizing
@@ -102,6 +65,8 @@ static void layoutElement(UICollectionViewCell *cell) {
 
 %end
 
+static void layoutPlaylist(UIView *cell, BOOL artist);
+
 %group SongRows
 %hook _TtCE16Encore_LayoutKitO16EncoreFoundation6Encore7ListRow
 - (void)layoutSubviews {
@@ -111,6 +76,10 @@ static void layoutElement(UICollectionViewCell *cell) {
         UIView *cell = row.superview;
         while (cell && ![cell isKindOfClass:UICollectionViewCell.class] && ![cell isKindOfClass:UITableViewCell.class])
             cell = cell.superview;
+        if ((playlists || liked) && [cell isKindOfClass:%c(_TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell)]) {
+            layoutPlaylist(cell, NO);
+            return;
+        }
         SGStreamBinding *binding = objc_getAssociatedObject(cell, &bindingKey);
         if (binding.row == row && binding.number) SGShowStreams(row, binding.number);
         return;
@@ -138,7 +107,7 @@ static void layoutPlaylist(UIView *cell, BOOL artist) {
     }
     static char key;
     UIView *row = enabled ? SGFindIdentifier(cell, artist ? @"Track.Row" : @"Encore.ListRow", &key) : nil;
-    bindTrack(cell, row, row ? SGLikedTrackURI(list, cell) : nil);
+    bindTrack(cell, row, row ? SGLikedTrackURI(list, cell) : nil, SGSpotifyTrackCounts.shared);
 }
 
 %group SongPlaylist

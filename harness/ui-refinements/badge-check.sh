@@ -15,12 +15,14 @@ mkdir -p "$APP/Contents/MacOS"
 "$LOGOS" -c generator=internal "$SRC/Redesigned/Kit/SGRRepaint.x" > "$OUT/SGRRepaint.m"
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -g -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$SRC" -I"$SRC/Native/Appearance" -I"$SRC/Redesigned/Kit" \
+    "$HERE/../catalyst-start.c" \
     "$HERE/badge-check.m" "$OUT/Native.m" "$OUT/Repaint.m" "$OUT/Redesign.m" "$OUT/SGRRepaint.m" "$SRC/Core/SGPrefs.m" \
     "$SRC/Core/SGViewTree.m" -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation -o "$APP/Contents/MacOS/check"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>check</string>
+<key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIdentifier</key><string>com.retrine.badgecheck</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>UIApplicationSceneManifest</key><dict><key>UISceneConfigurations</key><dict>
@@ -30,5 +32,6 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict></array></dict></dict></dict></plist>
 PLIST
 codesign -f -s - "$APP"
-"$APP/Contents/MacOS/check"
-LOOK=redesign "$APP/Contents/MacOS/check"
+for look in native redesign; do
+    sh "$HERE/../launch-catalyst.sh" "$APP" "explicit badges ($look): [1-9][0-9]* checks passed" --env "LOOK=$look"
+done

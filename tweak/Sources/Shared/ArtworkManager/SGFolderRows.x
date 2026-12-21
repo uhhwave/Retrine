@@ -112,7 +112,8 @@ static void folderArtwork(UIView *cell) {
 }
 %end
 
-%hook _TtC21YourLibrary_CommonKit35YourLibraryAnchorCollectionViewCell
+%group SGFolderAnchors
+%hook SGFolderAnchorCell
 - (void)prepareForReuse {
     clearFolder((UIView *)self);
     %orig;
@@ -130,3 +131,10 @@ static void folderArtwork(UIView *cell) {
     folderArtwork(cell);
 }
 %end
+%end
+
+%ctor {
+    %init;
+    Class anchor = NSClassFromString(@"_TtC21YourLibrary_CommonKit35YourLibraryAnchorCollectionViewCell");
+    if (anchor) %init(SGFolderAnchors, SGFolderAnchorCell = anchor);
+}

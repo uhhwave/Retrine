@@ -1,6 +1,10 @@
 #import "Core/SGCore.h"
 #import "ListeningBanner.h"
 
+@interface SGListeningTooltip : NSObject
++ (NSString *)titleIn:(UIViewController *)controller;
+@end
+
 static id stringsAsset(NSBundle *bundle, NSString *name) {
     NSData *data = bundle ? [[NSDataAsset alloc] initWithName:name bundle:bundle].data : nil;
     return data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
@@ -35,6 +39,12 @@ NSArray<NSArray<NSString *> *> *SGListeningBannerFormats(void) {
 BOOL SGApplyListeningBanner(UIView *tooltip, NSArray<NSArray<NSString *> *> *formats) {
     BOOL listening = SGFirstView(tooltip, ^BOOL(UIView *view) {
         NSString *text = [view isKindOfClass:UILabel.class] ? ((UILabel *)view).text : view.accessibilityLabel;
+        // SwiftUI can insert key-press responders between a hosting view and its controller.
+        for (UIResponder *next = view.nextResponder; next && ![next isKindOfClass:UIView.class]; next = next.nextResponder) {
+            if (![next isKindOfClass:UIViewController.class]) continue;
+            text = [SGListeningTooltip titleIn:(UIViewController *)next] ?: text;
+            break;
+        }
         for (NSArray<NSString *> *parts in formats) {
             NSString *prefix = parts.firstObject, *suffix = parts.lastObject;
             if (text.length > prefix.length + suffix.length && (!prefix.length || [text hasPrefix:prefix]) &&

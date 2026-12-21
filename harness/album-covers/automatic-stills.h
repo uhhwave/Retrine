@@ -23,6 +23,11 @@ NSString *SGAlbumCoverImageKey(id value) {
 }
 #ifndef SG_FIXTURE_REAL_OVERLAY
 static char fixtureDigestKey;
+UIImage *SGFixtureLoadedImage;
+UIImage *SGAlbumCoverLoadedImage(NSSet<NSString *> *keys) {
+    NSString *digest = SGAlbumCoverDigest(SGFixtureLoadedImage);
+    return digest && [keys containsObject:digest] ? SGFixtureLoadedImage : nil;
+}
 void SGFixtureTag(UIImage *image, NSString *digest) { objc_setAssociatedObject(image, &fixtureDigestKey, digest, OBJC_ASSOCIATION_COPY); }
 NSString *SGAlbumCoverDigest(UIImage *image) { return objc_getAssociatedObject(image, &fixtureDigestKey); }
 void SGAlbumCoverMarkOwnedImageView(UIImageView *view) {}

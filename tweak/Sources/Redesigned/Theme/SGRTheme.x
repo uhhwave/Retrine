@@ -1,5 +1,6 @@
 #import "SGRTheme.h"
 #import "Shared/AppBackground/SGAppBackground.h"
+#import "Shared/AppBackground/SGAppBackgroundStore.h"
 #import "Core/SGCore.h"
 #import "Core/SGTopController.h"
 #import "Settings/SGModPage.h"
@@ -1015,6 +1016,8 @@ static void apply(void) {
         BOOL increased = SGRIncreaseContrast();
         next[@""] = SGRThemeResolve(preset, nil, field, increased);
         for (NSString *page in preset[@"pages"]) next[page] = SGRThemeResolve(preset, page, field, increased);
+        if (SGBackgroundEffectiveMode() != SGBackgroundDefault && !next[@"player"])
+            next[@"player"] = SGRThemeResolve(preset, @"player", field, increased);
         SGRThemePalette *base = next[@""], *player = next[@"player"];
         if (base.style == UIUserInterfaceStyleLight || player.style == UIUserInterfaceStyleLight) {
             // Native sheet ink must survive its brightest gray card.
@@ -1099,6 +1102,13 @@ static SGRThemeFollower *follower;
     if (!SGRedesignedUI()) return;
     dispatch_async(dispatch_get_main_queue(), ^{
         NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        __block BOOL customBackground = SGBackgroundEffectiveMode() != SGBackgroundDefault;
+        [center addObserverForName:SGAppBackgroundChanged object:nil queue:nil usingBlock:^(NSNotification *note) {
+            BOOL custom = SGBackgroundEffectiveMode() != SGBackgroundDefault;
+            if (custom == customBackground) return;
+            customBackground = custom;
+            if (SGRThemeEnabled()) apply();
+        }];
         [center addObserverForName:SGRThemeStored object:nil queue:nil usingBlock:^(NSNotification *note) {
             if (!bindings && ![SGRThemeDocument()[@"active"] isEqual:SGRThemeDark]) {
                 bindings = [NSMapTable weakToStrongObjectsMapTable];

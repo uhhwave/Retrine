@@ -2,11 +2,13 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Kit/SGRPass.h"
 #import "Redesigned/Kit/SGRChips.h"
+#import "Redesigned/Kit/SGRPageTitle.h"
 
 %ctor {
     if (!SGRedesignedUI()) return;
-    if (!SGBelowiOS26()) return;
     SGRPassView(NSClassFromString(@"Profile_CommonImpl.ProfileView"), ^(UIView *page) {
+        SGRDisableLargeTitle(SGRNavigationPage(page).navigationItem);
+        if (!SGBelowiOS26()) return;
         static char headerKey, moreKey, trailingKey, pinnedKey, backKey;
         UIView *header = SGRFindByIdentifier(page, @"Components.UI.ProfileHeader", &headerKey);
         if (!page.window || !header) return;

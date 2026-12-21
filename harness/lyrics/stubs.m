@@ -187,11 +187,11 @@ NSUInteger SGHarnessTranslationJobs(void) { return sg_jobTokens.count; }
 @implementation SGHarnessTrack
 - (NSString *)URI { return [@"spotify:track:" stringByAppendingString:SGKaraokePlayingTrack()]; }
 @end
-id SGKaraokeTrackFor(NSString *trackID) {
+SPTPlayerTrack *SGKaraokeTrackFor(NSString *trackID) {
     SGHarnessTrack *track = [SGHarnessTrack new];
     track.trackTitle = [NSUserDefaults.standardUserDefaults stringForKey:@"title"];
     track.artistName = [NSUserDefaults.standardUserDefaults stringForKey:@"artist"];
-    return track;
+    return (SPTPlayerTrack *)track;
 }
 // lyrics-page links the real Settings/ framework, which has both.
 #ifndef SG_HARNESS_SETTINGS

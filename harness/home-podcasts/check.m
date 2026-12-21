@@ -276,6 +276,7 @@ static void run(void) {
     checkFriday();
     [defaults() removeObjectForKey:SGRKeyHomeHidePodcasts];
     printf("[harness] home-podcasts: %lu checks passed\n", (unsigned long)sg_checks);
+    puts("PASS Home podcasts");
     fflush(stdout);
     exit(0);
 }

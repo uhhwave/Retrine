@@ -224,6 +224,82 @@ class RepoRulesTests(unittest.TestCase):
         good = "static void checkInk(void) { HARNESS_CHECK(hasInk()); }"
         self.mutations("harness/player/playing-ink-check.h", good, (1, good.replace("HARNESS_CHECK", "assert")))
 
+    def test_catalyst_scene_requires_launcher_startup_and_app_package(self):
+        valid = ('xcrun clang -target arm64-apple-ios17.0-macabi \\\n'
+                 '    ../scene.m ../catalyst-start.c -o "$APP/Contents/MacOS/Probe"\n'
+                 'cat > "$APP/Contents/Info.plist" <<\'PLIST\'\n'
+                 '<plist><dict><key>CFBundlePackageType</key>\n<string>APPL</string></dict></plist>\nPLIST\n'
+                 'sh "../launch-catalyst.sh" "$APP" PASS\n')
+        self.mutations("harness/ui/check.sh", valid,
+                       (2, valid.replace("../catalyst-start.c", "") + "# link catalyst-start.c\n"),
+                       (3, valid.replace("APPL", "BNDL")),
+                       (2, valid.replace('sh "../launch-catalyst.sh"', 'echo "../launch-catalyst.sh"')))
+
+    def test_catalyst_scene_rejects_direct_execution_even_after_launch(self):
+        binary = '"$APP/Contents/MacOS/Probe"'
+        valid = (f'clang ../catalyst-start.c -o {binary}\n'
+                 '<key>CFBundlePackageType</key><string>APPL</string>\n'
+                 'sh ../catalyst-scene.sh "$APP" Delegate\n'
+                 f'codesign -s - {binary}\notool -L {binary}\n'
+                 f'BIN={binary}\nsh ../launch-catalyst.sh "$APP" PASS\n')
+        self.mutations("harness/ui/build.sh", valid, *((8, valid + cmd) for cmd in (
+            binary, 'MODE=off ' + binary, 'env X=1 "$BIN"', 'exec "${BIN}"', '"$APP"/Contents/MacOS/Probe',
+            'test -n "$ALT" && "$OUT/Alt.app/Contents/MacOS/Alt"')))
+
+    def test_catalyst_inline_manifest_distinguishes_cli_sibling(self):
+        valid = ('cat > "$OUT/Tool.app/Contents/Info.plist" <<EOF\n<plist><dict/></plist>\nEOF\n'
+                 '"$OUT/Tool.app/Contents/MacOS/Tool"\n'
+                 'cat > "$APP/Contents/Info.plist" <<EOF\n'
+                 '<plist><dict><key>UIApplicationSceneManifest</key><dict/>\n'
+                 '<key>CFBundlePackageType</key><string>APPL</string></dict></plist>\nEOF\n'
+                 'cc ../catalyst-start.c -o "$APP/Contents/MacOS/UI"\n'
+                 'sh ../launch-catalyst.sh "$APP" PASS\n')
+        self.mutations("harness/ui/check.sh", valid, (11, valid + '"$APP/Contents/MacOS/UI"'))
+
+    def test_catalyst_requires_launcher_and_startup_for_each_scene_output(self):
+        nav_launch = 'sh ../launch-catalyst.sh "$NAV" PASS'
+        nav_link = 'clang ../catalyst-start.c -o "$OUT/Navigation.app/Contents/MacOS/navigation-check"'
+        valid = ('PLAYER="$OUT/Player.app"\nNAV="$OUT/Navigation.app"\n'
+                 '<key>CFBundlePackageType</key><string>APPL</string>\n'
+                 'clang ../catalyst-start.c -o "$PLAYER/Contents/MacOS/player-check"\n'
+                 'sh ../catalyst-scene.sh "$PLAYER" PlayerScene\n'
+                 'sh ../launch-catalyst.sh "$PLAYER" PASS\n'
+                 f'{nav_link}\nsh ../catalyst-scene.sh "$NAV" NavScene\n{nav_launch}\n')
+        self.mutations("harness/ui/check.sh", valid,
+                       (5, valid.replace(nav_launch, "")),
+                       (9, valid.replace(nav_launch, 'open -n -W "$NAV"')),
+                       (9, valid.replace(nav_launch, '(cd "$NAV/Contents/MacOS" && ./navigation-check)')),
+                       (7, valid.replace(nav_link, nav_link.replace("../catalyst-start.c", ""))))
+
+    def test_catalyst_reassigned_relative_executable(self):
+        valid = ('APP="$OUT/Meaning.app"\nif [ "$SIM" = 1 ]; then\n'
+                 '    INSIDE=Meaning\nelse\n    INSIDE=Contents/MacOS/Meaning\n'
+                 '    set -- ../catalyst-start.c\nfi\n'
+                 'clang "$@" ../scene.m -o "$APP/$INSIDE"\n'
+                 '<key>CFBundlePackageType</key><string>APPL</string>\n'
+                 'sh ../launch-catalyst.sh "$APP" PASS\n')
+        self.mutations("harness/ui/build.sh", valid,
+                       (11, valid + '"$APP/$INSIDE"'),
+                       (8, valid.replace('"$@" ', '')))
+
+    def test_catalyst_start_object_must_reach_final_link(self):
+        valid = ('"${CC[@]}" -c ../catalyst-start.c -o "$OUT/start.o"\n'
+                 'xcrun swiftc main.swift "$OUT/start.o" -o "$APP/Contents/MacOS/UI"\n'
+                 '<key>CFBundlePackageType</key><string>APPL</string>\n'
+                 'sh ../catalyst-scene.sh "$APP" Delegate\nsh ../launch-catalyst.sh "$APP" PASS\n')
+        self.mutations("harness/ui/check.sh", valid,
+                       (2, valid.replace(' "$OUT/start.o" -o', ' -o')),
+                       (2, valid.replace('catalyst-start.c', 'other.c')))
+
+    def test_catalyst_rule_excludes_helpers_cli_and_simulator(self):
+        cli = 'clang -target arm64-apple-ios17.0-macabi -o "$APP/Contents/MacOS/check"\n"$APP/Contents/MacOS/check"\n'
+        self.write("harness/ui/cli.sh", "# no scene.m\n" + cli)
+        self.write("harness/ui/build.sh", 'clang -target arm64-apple-ios17.0-macabi -o "$OUT/tool"\n'
+                   'xcrun --sdk iphonesimulator clang ../scene.m -o "$APP/UI"\n')
+        for helper in ("launch-catalyst.sh", "catalyst-scene.sh"):
+            self.write("harness/" + helper, "sh catalyst-scene.sh\n" + cli)
+        self.assertEqual(rules.check(self.root), [])
+
     def test_harness_failure_handler_itself_must_not_crash(self):
         self.write("harness/album/check.mm", '#import "../harness-fail.h"\nvoid check() { HARNESS_FAIL(@"missing"); }')
         good = 'static void HarnessFail(NSString *message) {\nNSLog(@"%@", message);\nexit(1);\n}'
@@ -381,10 +457,12 @@ class RepoRulesTests(unittest.TestCase):
     def test_tweak_only_checks_tweak_rules_and_skips_harness_and_docs(self):
         self.write("README.md", "[broken](docs/missing.md)\n")
         self.write("harness/ui/check.m", "void run(void) { abort(); }\n")
+        self.write("harness/ui/check.sh", 'clang ../scene.m -o "$APP/Contents/MacOS/UI"\n')
         self.assertEqual(rules.check(self.root, tweak_only=True), [])
         full = "\n".join(rules.check(self.root))
         self.assertRegex(full, r"(?m)^README\.md:1: ")
         self.assertRegex(full, r"(?m)^harness/ui/check\.m:1: ")
+        self.assertRegex(full, r"(?m)^harness/ui/check\.sh:1: ")
         self.write(SRC + "Core/Bad.h", '#import "App/Pages.h"\n')
         tweak_only = "\n".join(rules.check(self.root, tweak_only=True))
         self.assertRegex(tweak_only, rf"(?m)^{re.escape(SRC + 'Core/Bad.h')}:1: ")

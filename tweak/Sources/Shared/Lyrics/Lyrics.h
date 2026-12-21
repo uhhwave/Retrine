@@ -134,8 +134,9 @@ static const NSInteger SGKaraokeMaxTimeMs = 86400000;
 @property (nonatomic, copy) NSArray<SGKaraokeWord *> *words;
 @property (nonatomic) NSInteger start, end;
 // The voice singing the line, named as the source names it ("v1", "v2"), nil when it names none.
-// SGKaraokeAlignVoices turns these into alignments; nothing else reads it.
 @property (nonatomic, copy) NSString *voice;
+// First appearance, independent of the side. Group numbers start at one; zero means a soloist.
+@property (nonatomic) NSUInteger voiceIndex, groupNumber;
 @property (nonatomic) SGKaraokeAlign align;
 // How finely the source timed it; the words of a line built here from timed words are timed.
 @property (nonatomic) SGKaraokeTiming timing;
@@ -191,9 +192,9 @@ BOOL SGKaraokeUnspacedScript(NSString *text);
 BOOL SGKaraokeNeedsSpace(NSString *left, NSString *right);
 // Only for newly parsed clocks, before publication.
 BOOL SGKaraokeRepairClocks(NSArray<SGKaraokeLine *> *lines, NSInteger limitMs);
-// Gives every line the alignment its voice earns: the voice heard first leads, the next one to be
-// named trails, and any after that lead again. A track naming one voice or none is left alone.
+// Named voices alternate sides in first-heard order; unnamed providers keep explicit alignment.
 void SGKaraokeAlignVoices(NSArray<SGKaraokeLine *> *lines);
+BOOL SGKaraokeIsBreak(NSString *text);
 
 // A color-lyrics body, protobuf or JSON, as lines: timed by the line where Spotify synced it, plain
 // (SGKaraokeTimingNone) where it did not; nil for a body with no lines.

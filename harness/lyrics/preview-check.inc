@@ -148,10 +148,31 @@ static void vocalChecks(UIWindow *window) {
             for (SGRKaraokeLineView *row in @[a, b, echo])
                 check(![[firstMotionWord(row) valueForKey:@"lit"] isHidden], @"sung ink is visible");
         };
+    SGKaraokeLine *third = sungLine(3000, @"Third voice"), *chorus = sungLine(4000, @"Sing together");
+    third.voice = @"v3"; third.voiceIndex = 2;
+    chorus.voice = @"all"; chorus.voiceIndex = 3; chorus.groupNumber = 1; chorus.align = SGKaraokeAlignTrailing;
+    check(style.duet, @"a trailing voice enables the duet layout");
+    check(!SGRKaraokeSamePresentedLines(@[third], @[sungLine(3000, @"Third voice")]),
+          @"a change of speaker color invalidates a leading row");
+    NSArray<NSNumber *> *speakerColors = @[@0xA8CCFF, @0xFFB8C7, @0xE4D8FF, @0x9AE8D4, @0xFFD6B3,
+                                    @0xD6E4FF, @0xBFE8FF, @0xF6C8FF, @0xFFDDF2, @0xA8CCFF];
+    SGKaraokeLine *part = [third copy];
+    for (NSUInteger i = 0; i < speakerColors.count; i++) {
+        part.voiceIndex = i + 1;
+        check(matches(render(part), speakerColors[i].integerValue, 0.49), @"each singer keeps a tinted waiting color through wraparound");
+    }
+    for (NSNumber *rgb in @[@0xE4D8FF, @0xD6E4FF, @0xFFDDF2, @0xE4D8FF]) {
+        part.groupNumber++;
+        check(matches(render(part), rgb.integerValue, 0.49), @"groups cycle independently of solo slots");
+    }
+    part.voiceIndex = 0; part.groupNumber = 1;
+    check(matches(render(part), 0xFFFFFF, 0.3), @"a group singing first retains lead ink");
     for (NSInteger mode = 0; mode < 3; mode++) {
         SGHarnessContrast = @(mode == 1);
         SGHarnessTransparency = @(mode == 2);
         checkPalette(0xFFFFFF, 0xFFFFFF, 0xA8CCFF, 0xFFFFFF, mode ? 0.7 : 0.3, mode ? 0.7 : 0.49);
+        check(matches(render(third), 0xFFB8C7, mode ? 0.7 : 0.49) && matches(render(chorus), 0xE4D8FF, mode ? 0.7 : 0.49),
+              @"third and group ink stay readable with both accessibility options");
         SGRKaraokeLineView *a = render(lead), *echo = [a valueForKey:@"backing"];
         UILabel *main = [firstMotionWord(a) valueForKey:@"dim"], *back = [firstMotionWord(echo) valueForKey:@"dim"];
         check(back.font.pointSize < main.font.pointSize && CGRectGetMinY(echo.frame) > 0 &&
@@ -179,6 +200,7 @@ static void vocalChecks(UIWindow *window) {
     style.drawingStyle = SGRLyricsDrawingAppleMusic;
     SGRSetLyricsColorMode(SGRLyricsColorWhite);
     checkPalette(0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0.3, 0.49);
+    check(matches(render(third), 0xFFFFFF, 0.3) && matches(render(chorus), 0xFFFFFF, 0.3), @"white overrides all singers");
     for (NSString *identifier in SGRLyricsStyleIDs()) {
         style.drawingStyle = SGRLyricsDrawingStyleForID(identifier);
         UIView *lit = [firstMotionWord(render(other)) valueForKey:@"lit"];
@@ -198,6 +220,7 @@ static void vocalChecks(UIWindow *window) {
     SGRSetLyricsColorMode(SGRLyricsColorCover);
     SGRSetLyricsCoverColor([UIColor colorWithRed:0 green:0 blue:0.2 alpha:1]);
     checkPalette(0xCECEFF, 0xCECEFF, 0xCECEFF, 0xCECEFF, 0.3, 0.78);
+    check(matches(render(chorus), 0xCECEFF, 0.78), @"cover overrides group ink");
     SGHarnessContrast = @YES;
     check(matches(render(lead), 0xE1E1FF, 0.88), @"Increase Contrast brightens sung and waiting blue");
     SGHarnessContrast = @NO;
@@ -219,6 +242,8 @@ static void vocalChecks(UIWindow *window) {
     SGRSetLyricsVoiceRGB(SGRLyricsSecond, 0x00FFFF);
     SGRSetLyricsVoiceRGB(SGRLyricsBacking, 0xFF99FF);
     checkPalette(0x00FF00, 0xFFFF00, 0x00FFFF, 0xFF99FF, 0.3, 0.49);
+    check(matches(render(third), 0xFFB8C7, 0.49) && matches(render(chorus), 0xE4D8FF, 0.49),
+          @"custom duet picks leave extra singers and groups distinct");
     // The Catalyst harness doesn't install the global accent hook.
     SEL factory = @selector(colorWithRed:green:blue:alpha:);
     Method method = class_getClassMethod(UIColor.class, factory);

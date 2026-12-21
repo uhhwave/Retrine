@@ -25,6 +25,11 @@
 #import "Redesigned/Kit/SGRStretchHero.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Shared/AnimatedArtwork/SGMotionCatalog.h"
+#import "Shared/AppBackground/SGAppBackgroundStore.h"
+
+static SGBackgroundMode backgroundMode;
+SGBackgroundMode SGBackgroundEffectiveMode(void) { return backgroundMode; }
+NSNotificationName const SGAppBackgroundChanged = @"SGAppBackgroundChanged";
 #if __has_include("Redesigned/Kit/SGRCoverRead.h")
 #import "Redesigned/Kit/SGRCoverRead.h"
 #define PHOTO_READ 1
@@ -517,6 +522,16 @@ static void checkLayout(void) {
     CGFloat expectedTotal = 480;
     CGFloat expectedExtra = expectedTotal - nativeH;
     HARNESS_CHECK(hero.restHeight == 446 && CGRectGetMaxY(hero.frame) == 446);
+    backgroundMode = SGBackgroundSolid;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGAppBackgroundChanged object:nil];
+    [hero layoutIfNeeded];
+    NSData *fade = renderRegionIn(hero, CGRectMake(195, 200, 1, 190));
+    const uint8_t *alpha = (const uint8_t *)fade.bytes + 3;
+    HARNESS_CHECK(alpha[0] > 240 && alpha[70*4] > 0 && alpha[70*4] < 240);
+    for (NSUInteger y = 134; y < 190; ++y) HARNESS_CHECK(alpha[y*4] < 2);
+    backgroundMode = SGBackgroundDefault;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGAppBackgroundChanged object:nil];
+    [hero layoutIfNeeded];
     checkPhotoDissolve(hero);
     HARNESS_CHECK(CGAffineTransformIsIdentity(info.transform));
     HARNESS_CHECK(CGRectEqualToRect(info.frame, CGRectMake(0, 0, W, expectedTotal)));

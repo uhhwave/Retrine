@@ -39,6 +39,7 @@ static char kBoundHeroKey;
 #import "Redesigned/Kit/SGRCoverRead.h"
 #import "Redesigned/Kit/SGRHeroVeil.h"
 #import "Redesigned/Theme/SGRTheme.h"
+#import "Shared/AppBackground/SGAppBackgroundStore.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/AnimatedArtwork/SGMotionCatalog.h"
 #import "Shared/Navigation/Links.h"
@@ -363,6 +364,8 @@ static BOOL adaptivePhotoOn(void) {
     [reflection addSubview:_stage];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(setNeedsLayout)
                                                name:SGPageThemeDidChange object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(setNeedsLayout)
+                                               name:SGAppBackgroundChanged object:nil];
     _titleShade = [CAGradientLayer layer];
     _titleShade.zPosition = 2;
     [self.content.layer addSublayer:_titleShade];
@@ -462,9 +465,14 @@ static BOOL adaptivePhotoOn(void) {
     static const CGFloat fittedShade = 0.32, lightShade = 0.82;
     CGRect shade = media;
     shade.size.height += _reflectionHeight;
+    // Finish the dissolve before the title so it reads on the custom page itself, without a second tint.
+    BOOL custom = SGBackgroundEffectiveMode() != SGBackgroundDefault;
+    CAGradientLayer *mask = (CAGradientLayer *)self.content.layer.mask;
+    CGFloat title = photo.size.height - SGRHeaderInfoTitleRise;
+    mask.endPoint = CGPointMake(0.5, custom && title > 0 ? title / bounds.size.height : 1);
     SGRHeroTitleScrim(_titleShade, shade, SGRHeaderInfoTitleRise + _reflectionHeight,
                       light ? palette.canvas : UIColor.blackColor,
-                      light ? lightShade : _fitHeight ? fittedShade : SGRHeroTitleShade);
+                      custom ? 0 : light ? lightShade : _fitHeight ? fittedShade : SGRHeroTitleShade);
     _picture.frame = media;
     _motion.frame = media;
     [_veil artDidLayOut];

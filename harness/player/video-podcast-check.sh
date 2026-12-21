@@ -165,6 +165,12 @@ static inline void watchHold(UIView *tilt) {}
 static inline UIView *coverPagerOf(UIView *tilt) { return nil; }
 static inline UIView *showingTilt(void) { return nil; }
 static inline UIImageView *nativeHostIn(UIView *tilt) { return nil; }
+static inline BOOL SGRPlayerPageOpen(void) { return NO; }
+static inline BOOL SGRPlayerCoverHidden(void) { return NO; }
+BOOL SGRPlayerNativeVideoShowing(void);
+static inline BOOL SGRPlayerMotionOwnsSlot(UIView *slot) { return NO; }
+static inline UIImage *SGRCurrentTrackArtwork(NSString **identity) { return nil; }
+static inline void SGAlbumCoverMarkOwnedImageView(UIImageView *image) {}
 static inline void SGRPlayerRefreshCoverSlot(UIView *cover, UIView *removing) {}
 static inline void SGAlbumCoverBindHost(UIImageView *host, id a, id b) {}
 static inline void bindPlayerHost(void) {}

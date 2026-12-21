@@ -520,11 +520,13 @@ static void deliverQueue(id reader,id player,id queue,BOOL unsolicited,SGDJEndpo
     deliverQueue(self,p,q,YES,^(id r,id player,id queue){ imp(r,@selector(player:queueDidChange:),player,queue); });
 }
 %end
-%hook _TtC14Queue_ViewImpl20QueuedTracksObserver
+%group SGDJQueuedTracks
+%hook SGDJQueuedTracksObserver
 - (void)player:(id)p queueDidChange:(id)q {
     void (*imp)(id,SEL,id,id) = &%orig;
     deliverQueue(self,p,q,YES,^(id r,id player,id queue){ imp(r,@selector(player:queueDidChange:),player,queue); });
 }
+%end
 %end
 %hook _TtC16Queue_UpNextImpl19UpNextTrackProvider
 - (void)player:(id)p queueDidChange:(id)q {
@@ -985,21 +987,70 @@ static void editSelection(NSArray<SGDJGesture *> *selection,BOOL remove) {
     %orig;
 }
 %end
-static void presentSource(UIView *page) {
+static void swipeProjectedTrack(SGDJGesture *g, UIPanGestureRecognizer *pan) {
+    NSUInteger i = liveIndex(g);
+    if (i == NSNotFound || ![displayUID(g.table,g.from) isEqual:g.uid]) return;
+    SPTPlayerTrack *row = sQueue[i];
+    if (isCardRow(row)) return;
+    CGFloat x = [pan translationInView:pan.view].x;
+    if (x <= -110) { hideTrack(row,@"swipe"); abandonIntent(NO); refreshReaders(); }
+    else if (x >= 110) {
+        id wrapper = queueWrapper();
+        if (liveIndex(g)!=NSNotFound && [wrapper respondsToSelector:@selector(queueTrack:)])
+            ((id (*)(id,SEL,id))objc_msgSend)(wrapper,@selector(queueTrack:),originalOf(row));
+    }
+}
+
+// Without the queue controller's pan callback, claim only horizontal gestures on projected rows.
+@interface SGDJQueuePan : UIPanGestureRecognizer <UIGestureRecognizerDelegate>
+@property(nonatomic, weak) UIViewController *owner;
+@property(nonatomic, strong) SGDJGesture *row;
+@end
+@implementation SGDJQueuePan
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
+    UITableView *table = (id)self.view;
+    CGPoint velocity = [(UIPanGestureRecognizer *)gesture velocityInView:table];
+    if (!sDJActive || fabs(velocity.x) <= fabs(velocity.y) || queueInEdit(self.owner.viewIfLoaded)) return NO;
+    SGDJGesture *g = captureIn(self.owner,table,[table indexPathForRowAtPoint:[gesture locationInView:table]]);
+    if (!g || g.physical) return NO;
+    self.row = g;
+    return YES;
+}
+- (void)finish:(UIPanGestureRecognizer *)pan {
+    if (pan.state == UIGestureRecognizerStateEnded) swipeProjectedTrack(self.row,pan);
+    if (pan.state >= UIGestureRecognizerStateEnded) self.row = nil;
+}
+@end
+
+static BOOL controllerHandlesSwipe(Class controller) {
+    return [controller instancesRespondToSelector:NSSelectorFromString(@"onSwipePanGestureWithGesture:")];
+}
+static void presentSource(UIViewController *owner) {
     static __weak UITableView *presented;
     static __weak id source;
-    UITableView *table = tableInPage(page);
+    UITableView *table = tableInPage(owner.view);
     if (presented != table || source != table.dataSource) {
         presented = table; source = table.dataSource; invalidateProjection();
     }
     installSource(table);
+    if (table && !controllerHandlesSwipe(owner.class)) {
+        SGDJQueuePan *pan = objc_getAssociatedObject(table,&kSwipe);
+        if (!pan) {
+            pan = [SGDJQueuePan new];
+            pan.delegate = pan;
+            [pan addTarget:pan action:@selector(finish:)];
+            [table addGestureRecognizer:pan];
+            objc_setAssociatedObject(table,&kSwipe,pan,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        pan.owner = owner;
+    }
 }
 %hook _TtC14Queue_ViewImpl19QueueViewController
 - (void)viewDidLayoutSubviews {
     %orig;
     UIView *page = ((UIViewController *)(id)self).view;
     if (page != sQueuePageView) return;
-    presentSource(page);
+    presentSource((id)self);
     if (sEditTable && !queueInEdit(page)) clearOwnedSelection();
     drawNewSegmentButton(page); drawHeaderAvatar(page);
 }
@@ -1008,7 +1059,7 @@ static void presentSource(UIView *page) {
     UIView *page = ((UIViewController *)(id)self).view;
     if (sQueuePageView && sQueuePageView != page) invalidateProjection();
     sQueuePageView = page;
-    presentSource(page);
+    presentSource((id)self);
     drawNewSegmentButtonSoon(sQueuePageView); redrawSources();
 }
 - (void)viewDidDisappear:(BOOL)animated {
@@ -1051,6 +1102,9 @@ static void presentSource(UIView *page) {
     [table deselectRowAtIndexPath:path animated:YES];
     advanceTo(originalOf(row),isCardRow(row));
 }
+%end
+%group SGDJControllerSwipe
+%hook SGDJSwipeController
 - (void)onSwipePanGestureWithGesture:(UIPanGestureRecognizer *)pan {
     static __weak UIPanGestureRecognizer *active;
     if (pan.state == UIGestureRecognizerStateBegan) {
@@ -1074,28 +1128,25 @@ static void presentSource(UIView *page) {
     BOOL ended = pan.state == UIGestureRecognizerStateEnded;
     if (ended || pan.state == UIGestureRecognizerStateCancelled || pan.state == UIGestureRecognizerStateFailed)
         objc_setAssociatedObject(pan,&kSwipe,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    NSUInteger i = liveIndex(g);
-    if (i == NSNotFound || ![displayUID(g.table,g.from) isEqual:g.uid] || pan.state == UIGestureRecognizerStateCancelled || pan.state == UIGestureRecognizerStateFailed) return;
     if (g.physical) {
+        if (liveIndex(g) == NSNotFound || ![displayUID(g.table,g.from) isEqual:g.uid] || pan.state == UIGestureRecognizerStateCancelled || pan.state == UIGestureRecognizerStateFailed) return;
         %orig;
         return;
     }
-    SPTPlayerTrack *row = sQueue[i];
-    if (!ended || isCardRow(row)) return;
-    CGFloat x = [pan translationInView:pan.view].x;
-    if (x <= -110) { hideTrack(row,@"swipe"); abandonIntent(NO); refreshReaders(); }
-    else if (x >= 110) {
-        id wrapper = queueWrapper();
-        if (liveIndex(g)!=NSNotFound && [wrapper respondsToSelector:@selector(queueTrack:)])
-            ((id (*)(id,SEL,id))objc_msgSend)(wrapper,@selector(queueTrack:),originalOf(row));
-    }
+    if (ended) swipeProjectedTrack(g,pan);
 }
+%end
 %end
 %ctor {
     if (!SGEnabled(SGKeyDJQueue)) return;
     %init;
+    Class observer = NSClassFromString(@"_TtC14Queue_ViewImpl20QueuedTracksObserver");
+    if (observer) %init(SGDJQueuedTracks, SGDJQueuedTracksObserver = observer);
     Class vc = NSClassFromString(@"_TtC14Queue_ViewImpl19QueueViewController");
     if (vc) {
+        if (controllerHandlesSwipe(vc)) {
+            %init(SGDJControllerSwipe, SGDJSwipeController = vc);
+        }
         SEL deselect = @selector(tableView:didDeselectRowAtIndexPath:);
         nativeDeselect = (void *)method_getImplementation(class_getInstanceMethod(vc,deselect));
         class_replaceMethod(vc,deselect,(IMP)didDeselect,"v@:@@");

@@ -13,7 +13,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     -I"$SRC" -Wall -Wextra -Wno-unused-parameter -Wno-deprecated-declarations \
     "$SRC/Redesigned/Lyrics/AutoTranslationSettings.m" "$SRC/Settings/SGPage.m" \
     "$SRC/Redesigned/Lyrics/AutoTranslatorName.m" \
-    "$SRC/Core/SGLocalize.m" "$HERE/check.m" \
+    "$SRC/Core/SGLocalize.m" "$HERE/check.m" "$HERE/../catalyst-start.c" \
     -framework UIKit -framework QuartzCore -framework Foundation \
     -o "$APP/Contents/MacOS/Check"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
@@ -21,6 +21,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>Check</string>
+<key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIdentifier</key><string>com.retrine.auto-translation-settings-check</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>UIApplicationSceneManifest</key><dict>
@@ -33,4 +34,4 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 codesign -f -s - "$APP" >/dev/null 2>&1
-"$APP/Contents/MacOS/Check" -AppleLanguages '(en)'
+sh "$HERE/../launch-catalyst.sh" "$APP" 'PASS availability changes never remove rows' --args -AppleLanguages '(en)'

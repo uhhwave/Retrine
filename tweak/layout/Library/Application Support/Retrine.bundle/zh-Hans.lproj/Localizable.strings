@@ -1759,6 +1759,8 @@
 "settings.lyrics.auto_translation.skip.switch" = "已跳过：已在歌词 › 翻译与 AI 中关闭";
 "settings.lyrics.auto_translation.subtitle" = "翻译未附带译文的歌词";
 "settings.lyrics.auto_translation.title" = "自动翻译";
+"settings.lyrics.behind_mic.subtitle" = "隐藏控件时，歌词会在底部边缘淡出，而不是在麦克风按钮上方淡出。";
+"settings.lyrics.behind_mic.title" = "歌词延伸至麦克风按钮后方";
 "settings.lyrics.break.interlude" = "间奏";
 "settings.lyrics.break.intro" = "前奏";
 "settings.lyrics.break.outro" = "尾奏";

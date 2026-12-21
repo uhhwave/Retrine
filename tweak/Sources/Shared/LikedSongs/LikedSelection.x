@@ -66,6 +66,8 @@ static char pageKey, selectionKey, markKey, titleKey, listKey;
 @property (nonatomic, weak) UIViewController *page;
 @property (nonatomic, weak) UIScrollView *list;
 @property (nonatomic, weak) UINavigationItem *navigation;
+@property (nonatomic, weak) UINavigationController *artistNavigation;
+@property (nonatomic, weak) UIViewController *artistEntry;
 @property (nonatomic, strong) SGArtistControls *controls;
 @property (nonatomic, strong) SGLikedSearch *search;
 @property (nonatomic) BOOL artistBindingPending;
@@ -83,14 +85,21 @@ static char pageKey, selectionKey, markKey, titleKey, listKey;
 - (NSMutableOrderedSet<NSString *> *)selected { return self.choices.selected; }
 
 - (void)bindArtistControls {
-    if (self.controls) return;
     UITableView *table = (id)self.list;
-    self.controls = SGArtistSearch(table);
-    if (!self.controls) return;
+    SGArtistControls *controls = table ? SGArtistSearch(table, self.controls) : nil;
+    if (controls == self.controls) {
+        [controls position];
+        return;
+    }
+    [self.controls detach];
+    self.controls = controls;
     [self.controls installOnTable:table page:self.page.viewIfLoaded];
 }
 
-- (void)deferArtistBinding {
+- (void)layoutArtistControls {
+    [self.controls position];
+    if (SGArtistSearchBound((UITableView *)self.list, self.controls)) return;
+    // Replacing tableHeaderView during table layout can reenter layoutSubviews.
     if (self.artistBindingPending) return;
     self.artistBindingPending = YES;
     __weak typeof(self) weakSelf = self;
@@ -310,26 +319,6 @@ static char pageKey, selectionKey, markKey, titleKey, listKey;
 }
 @end
 
-static void attach(UIViewController *page, BOOL artist) {
-    SGLikedSelection *selection = objc_getAssociatedObject(page, &pageKey);
-    if (!selection) {
-        UINavigationItem *item = page.navigationController.navigationBar.topItem;
-        if (!item || (!artist && !SGLikedPlaylist(page))) return;
-        UIScrollView *list = (id)SGFindIdentifier(page.viewIfLoaded, artist ? @"CollectionArtistView.tableView" : @"SPTFreeTierPlaylistTableView", &listKey);
-        if (![list isKindOfClass:artist ? UITableView.class : UICollectionView.class]) return;
-        selection = [SGLikedSelection new];
-        selection.page = page;
-        selection.list = list;
-        selection.navigation = item;
-        objc_setAssociatedObject(page, &pageKey, selection, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    [selection install];
-    if (artist) {
-        objc_setAssociatedObject(selection.list, &pageKey, selection, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [selection bindArtistControls];
-    }
-}
-
 static void detach(UIViewController *page) {
     SGLikedSelection *selection = objc_getAssociatedObject(page, &pageKey);
     selection.artistBindingPending = NO;
@@ -337,6 +326,68 @@ static void detach(UIViewController *page) {
     [selection.controls detach];
     [selection uninstall];
     objc_setAssociatedObject(page, &pageKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static SGLikedSelection *prepareSelection(UIViewController *page, BOOL artist) {
+    SGLikedSelection *selection = objc_getAssociatedObject(page, &pageKey);
+    UIScrollView *list = (id)SGFindIdentifier(page.viewIfLoaded, artist ? @"CollectionArtistView.tableView" : @"SPTFreeTierPlaylistTableView", &listKey);
+    if (![list isKindOfClass:artist ? UITableView.class : UICollectionView.class]) return nil;
+    SGArtistControls *previous = nil;
+    if (selection && selection.list != list) {
+        previous = selection.controls;
+        detach(page);
+        selection = nil;
+    }
+    if (!selection) {
+        selection = [SGLikedSelection new];
+        selection.page = page;
+        selection.list = list;
+        selection.controls = previous;
+        objc_setAssociatedObject(page, &pageKey, selection, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (artist) {
+        UINavigationController *nav = page.navigationController;
+        UIViewController *entry = page;
+        while (entry.parentViewController && entry.parentViewController != nav) entry = entry.parentViewController;
+        selection.artistNavigation = nav;
+        selection.artistEntry = entry;
+        objc_setAssociatedObject(selection.list, &pageKey, selection, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [selection bindArtistControls];
+    }
+    return selection;
+}
+
+static void attach(UIViewController *page, BOOL artist) {
+    UINavigationItem *item = page.navigationController.navigationBar.topItem;
+    if (!item || (!artist && !SGLikedPlaylist(page))) return;
+    SGLikedSelection *selection = prepareSelection(page, artist);
+    if (selection.navigation != item) {
+        if (selection.navigation) [selection showButtons:@[]];
+        selection.selectButton = nil;
+        selection.navigation = item;
+    }
+    [selection install];
+}
+
+static void artistDidDisappear(UIViewController *page) {
+    SGLikedSelection *selection = objc_getAssociatedObject(page, &pageKey);
+    if (!selection) return;
+    // Spotify removes the whole navigation controller on tab changes. A pop removes its hosted entry.
+    UINavigationController *nav = selection.artistNavigation;
+    UIViewController *entry = selection.artistEntry;
+    if (!entry || ![nav.viewControllers containsObject:entry] || nav.isBeingDismissed || entry.isBeingDismissed || page.isBeingDismissed) {
+        detach(page);
+        return;
+    }
+    [selection.controls.field resignFirstResponder];
+    if (selection.controls && ![selection.controls matchesTable:(UITableView *)selection.list])
+        [selection bindArtistControls];
+    if (selection.navigation == entry.navigationItem || selection.navigation == page.navigationItem) {
+        if (selection.choices) [selection cancel];
+    } else {
+        [selection uninstall];
+        selection.navigation = nil;
+    }
 }
 
 void SGArtistSelectionChanged(UITableView *table, NSArray<id<SGArtistTrack>> *tracks) {
@@ -362,12 +413,17 @@ void SGArtistSelectionChanged(UITableView *table, NSArray<id<SGArtistTrack>> *tr
 %end
 
 %hook _TtC27CollectionArtist_ArtistImpl30CollectionArtistViewController
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    // The incoming table can draw before the navigation bar belongs to this page.
+    prepareSelection((id)self, YES);
+}
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
     attach((id)self, YES);
 }
 - (void)viewDidDisappear:(BOOL)animated {
-    detach((id)self);
+    artistDidDisappear((id)self);
     %orig;
 }
 %end
@@ -393,9 +449,7 @@ void SGArtistSelectionChanged(UITableView *table, NSArray<id<SGArtistTrack>> *tr
 %hook SPTTableView
 - (void)layoutSubviews {
     %orig;
-    SGLikedSelection *page = objc_getAssociatedObject(self, &pageKey);
-    if (page.controls) [page.controls position];
-    else [page deferArtistBinding];
+    [(SGLikedSelection *)objc_getAssociatedObject(self, &pageKey) layoutArtistControls];
     [(SGLikedSelection *)objc_getAssociatedObject(self, &selectionKey) refresh];
 }
 %end

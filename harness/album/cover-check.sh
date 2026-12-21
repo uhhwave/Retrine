@@ -31,6 +31,7 @@ codesign -f -s - "$OUT/CoverRead.app"
 # hero <out dir>: the album harness's sources under $SRC (build.sh's) with cover-hero-check.m for main.
 hero() {
     dir=$1
+    HERO_APP="$dir/CoverHero.app"
     mkdir -p "$dir/gen" "$dir/CoverHero.app/Contents/MacOS"
     cat > "$dir/CoverHero.app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -68,7 +69,7 @@ PLIST
         python3 "$HERE/cover-mutation.py" "$dir/gen/AlbumHeader.m" seams "$baseline"
     fi
     $CC -DSGR_COVER_BASELINE="$baseline" -I"$SRC" -I"$SRC/Redesigned/Album" -I"$SRC/Redesigned/Kit" -I"$dir/gen" \
-        "$HERE/cover-hero-check.m" "$HERE/stubs.m" "$dir"/gen/*.m $cover $clip $menu $countdown \
+        "$HERE/../catalyst-start.c" "$HERE/cover-hero-check.m" "$HERE/stubs.m" "$dir"/gen/*.m $cover $clip $menu $countdown \
         "$SRC/Redesigned/Kit/SGRPlayingBarsView.m" "$HERE/../shared/bars-player.m" \
         "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SG*Glass*.m "$SRC"/Core/SGFileHash.m \
         "$SRC"/Core/SGBackdrop.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m "$HERE/../page-style-with-presenter-stubs.m" \
@@ -90,36 +91,39 @@ PLIST
 }
 
 hero "$OUT/hero"
-export SGR_COVER_ROOT="$OUT/data"
-HERO_BIN="$OUT/hero/CoverHero.app/Contents/MacOS/cover-hero-check"
-"$HERO_BIN" countdown -spotifyglass.redesign.album.motion NO -spotifyglass.language 1
-"$HERO_BIN" tall-window -spotifyglass.redesign.album.fullCover YES -spotifyglass.redesign.album.motion NO
-"$HERO_BIN" tall-window -spotifyglass.redesign.album.fullCover YES -spotifyglass.redesign.album.motion NO -spotifyglass.redesign.hero.scrollVeil YES
-"$HERO_BIN" tall-window -spotifyglass.redesign.album.fullCover NO -spotifyglass.redesign.album.motion NO
-"$HERO_BIN" rebuilt
-"$HERO_BIN" motion-row
-"$HERO_BIN" nav-appearance
-"$HERO_BIN" row-settle
-"$HERO_BIN" motion-identifiers -spotifyglass.redesign.album.adaptiveCover YES
-"$HERO_BIN" motion-align
-"$HERO_BIN" tall-page -spotifyglass.redesign.album.fullCover YES -spotifyglass.redesign.album.motion NO
-"$HERO_BIN" tall-page -spotifyglass.redesign.album.fullCover YES -spotifyglass.redesign.album.motion NO -spotifyglass.redesign.album.adaptiveCover YES
-"$HERO_BIN" tall-page -spotifyglass.redesign.album.fullCover NO -spotifyglass.redesign.album.motion NO
-"$HERO_BIN" tall-page -spotifyglass.redesign.album.fullCover NO -spotifyglass.redesign.album.motion NO -spotifyglass.redesign.album.adaptiveCover YES -spotifyglass.redesign.hero.scrollVeil YES
-SGR_COVER_ROOT="$OUT/verified" "$HERO_BIN" motion-verified
-"$HERO_BIN" on -spotifyglass.redesign.album.adaptiveCover YES
-"$HERO_BIN" dissolve
-"$HERO_BIN" dissolve -spotifyglass.redesign.album.adaptiveCover YES
-"$HERO_BIN" pulled -spotifyglass.redesign.album.adaptiveCover YES
-"$HERO_BIN" swap -spotifyglass.redesign.album.adaptiveCover YES
-"$HERO_BIN" still-swap -spotifyglass.redesign.album.adaptiveCover YES
-"$HERO_BIN" cache-reuse -spotifyglass.redesign.album.adaptiveCover YES
-"$HERO_BIN" off "$OUT/off.png"
+SGR_COVER_ROOT="$OUT/data"
+check() {
+    sh "$HERE/../launch-catalyst.sh" "$HERO_APP" "PASS album $1" \
+        --env "SGR_COVER_ROOT=$SGR_COVER_ROOT" --args "$@"
+}
+check countdown -spotifyglass.redesign.album.motion NO -spotifyglass.language 1
+check tall-window -spotifyglass.redesign.album.fullCover YES -spotifyglass.redesign.album.motion NO
+check tall-window -spotifyglass.redesign.album.fullCover YES -spotifyglass.redesign.album.motion NO -spotifyglass.redesign.hero.scrollVeil YES
+check tall-window -spotifyglass.redesign.album.fullCover NO -spotifyglass.redesign.album.motion NO
+check rebuilt
+check motion-row
+check nav-appearance
+check row-settle
+check motion-identifiers -spotifyglass.redesign.album.adaptiveCover YES
+check motion-align
+check tall-page -spotifyglass.redesign.album.fullCover YES -spotifyglass.redesign.album.motion NO
+check tall-page -spotifyglass.redesign.album.fullCover YES -spotifyglass.redesign.album.motion NO -spotifyglass.redesign.album.adaptiveCover YES
+check tall-page -spotifyglass.redesign.album.fullCover NO -spotifyglass.redesign.album.motion NO
+check tall-page -spotifyglass.redesign.album.fullCover NO -spotifyglass.redesign.album.motion NO -spotifyglass.redesign.album.adaptiveCover YES -spotifyglass.redesign.hero.scrollVeil YES
+SGR_COVER_ROOT="$OUT/verified" check motion-verified
+check on -spotifyglass.redesign.album.adaptiveCover YES
+check dissolve
+check dissolve -spotifyglass.redesign.album.adaptiveCover YES
+check pulled -spotifyglass.redesign.album.adaptiveCover YES
+check swap -spotifyglass.redesign.album.adaptiveCover YES
+check still-swap -spotifyglass.redesign.album.adaptiveCover YES
+check cache-reuse -spotifyglass.redesign.album.adaptiveCover YES
+check off "$OUT/off.png"
 if [ -n "${BASELINE:-}" ]; then
     git -C "$HERE/../.." archive --prefix=baseline/ "$BASELINE" tweak/Sources | tar -x -C "$OUT"
     SRC=$OUT/baseline/tweak/Sources
     hero "$OUT/baseline/hero"
-    "$OUT/baseline/hero/CoverHero.app/Contents/MacOS/cover-hero-check" off "$OUT/baseline-off.png"
+    check off "$OUT/baseline-off.png"
     if ! cmp -s "$OUT/off.png" "$OUT/baseline-off.png"; then
         echo "[harness] FAIL the album hero with the setting off is not drawn as at $BASELINE"
         exit 1

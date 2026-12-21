@@ -757,6 +757,99 @@ def readme_parity(root, error):
               % (counts["README.md"], counts["README.en.md"]))
 
 
+def catalyst_launches(text, report):
+    code = re.sub(r"(?m)(?:^|[ \t])#[^\n]*", lambda m: " " * len(m[0]), text)
+    if "MacOS/" not in code and ("macabi" not in code or "iphonesimulator" in code):
+        return
+    scene = re.search(r"(?<![\w.-])scene\.m\b|catalyst-scene\.sh\b|UIApplicationSceneManifest", code)
+    if not scene:
+        return
+
+    # Keep line offsets while joining compiler commands. A script may also build CLI bundles.
+    code = code.replace("\\\n", "  ")
+    aliases = {}
+
+    def expand(path):
+        return re.sub(r"\$\{?(\w+)\}?", lambda m: aliases.get(m[1], m[0]), path)
+
+    def bundle(path):
+        return expand(path).partition("/Contents")[0]
+
+    # Simulator branches can assign the same executable variable a flat iOS path.
+    for name, value in re.findall(r"(?m)^[ \t]*(\w+)=(\S+)", code):
+        path = expand(value.replace('"', "").replace("'", ""))
+        if name not in aliases or re.search(r"(?:^|/)Contents(?:/|$)", path):
+            aliases[name] = path
+
+    plists = list(re.finditer(r'''([^\s"'<>]+)/Info\.plist["']?\s*<<[^\n]*\n(.*?</plist>)''', code, re.S))
+    scenes = {bundle(m[1]) for m in plists if "UIApplicationSceneManifest" in m[2]}
+    scenes.update(bundle(p) for p in re.findall(r'''catalyst-scene\.sh["']?\s+["']?([^\s"']+)''', code))
+    objects = set()
+    links = []
+    startup = "catalyst-start.c"
+    for command in re.finditer(r"[^;\n]+", code):
+        line = command[0].replace('"', "").replace("'", "")
+        if startup in line:
+            if re.match(r"\s*set -- ", line):
+                aliases["@"] = startup
+            loop = re.match(r"\s*for (\w+) in ", line)
+            if loop:
+                aliases[loop[1]] = startup
+        output_arg = re.search(r"\s-o\s+(\S+)", command[0])
+        if not output_arg or not re.search(r"\b(?:clang|cc|CC|swiftc)\b", line):
+            continue
+        line = re.sub(r"\$\(basename (\$\w+)\)", r"\1", line)
+        words = line.split()
+        output = expand(words.pop(words.index("-o") + 1))
+        inputs = {expand(word) if word != "$@" else aliases.get("@", word) for word in words}
+        has_start = any(word.rsplit("/", 1)[-1] == startup for word in inputs)
+        if "-c" in inputs:
+            if has_start:
+                objects.add(output)
+            continue
+        if "/Contents/MacOS/" not in output:
+            continue
+        app = output.partition("/Contents/")[0]
+        if any(word.rsplit("/", 1)[-1] == "scene.m" for word in inputs):
+            scenes.add(app)
+        linked = has_start or any(obj in inputs or os.path.dirname(obj) + "/*.o" in inputs for obj in objects)
+        links.append((app, command.start() + output_arg.start(1), linked))
+
+    cli = {bundle(m[1]) for m in plists} - scenes if scenes else set()
+    manifests = [(m.start(), m[2]) for m in plists if bundle(m[1]) not in cli]
+    for pos, manifest in manifests or [(scene.start(), code)]:
+        if not re.search(r"<key>CFBundlePackageType</key>\s*<string>APPL</string>", manifest):
+            report(pos, "Catalyst scene Info.plist must declare CFBundlePackageType APPL")
+
+    prefix = (r"(?:^|[;&|()]|\b(?:then|do|else)\s+)[ \t]*"
+              r'''(?:(?:exec|env|command|if|!|\w+=(?:"[^"\n]*"|'[^'\n]*'|[^\s"';&|]+))[ \t]+)*''')
+    launch = prefix + r'''(?:(?:ba)?sh\s+)?["']?(?:[^\s"']*/)?launch-catalyst\.sh["']?\s+["']?([^\s"';)]+)'''
+    launched = {bundle(m[1]) for m in re.finditer(launch, code, re.M)}
+    outputs = {app for app, _, _ in links} - cli
+    apps = scenes | outputs
+    for app in sorted(apps - launched):
+        report(scene.start(), f"Catalyst scene app {app} must run via launch-catalyst.sh")
+    for app, pos, linked in links:
+        if app not in cli and not linked:
+            report(pos, f"Catalyst scene app {app} must link catalyst-start.c")
+    for app in sorted(scenes - outputs):
+        report(scene.start(), f"no Catalyst link output for {app} with catalyst-start.c")
+
+    for m in re.finditer(prefix + r"(?:/usr/bin/)?open\s+([^\n;&|)]+)", code, re.M):
+        if any(bundle(arg.strip("\"'")) in apps for arg in m[1].split()):
+            report(m.start(1), "do not open a Catalyst scene app directly; use launch-catalyst.sh")
+    for m in re.finditer(prefix + r'''cd\s+["']?([^\s"']+)["']?\s*(?:&&|;)\s*["']?\./''', code, re.M):
+        if expand(m[1]).endswith("/Contents/MacOS") and bundle(m[1]) not in cli:
+            report(m.start(1), "do not execute a Catalyst scene binary directly; use launch-catalyst.sh")
+    for m in re.finditer(prefix + r'''([^\s;&|()]+)''', code, re.M):
+        path = m[1].replace('"', "").replace("'", "")
+        if "=" in path:
+            continue
+        path = expand(path)
+        if "/Contents/MacOS/" in path and path.partition("/Contents/")[0] not in cli:
+            report(m.start(1), "do not execute a Catalyst scene binary directly; use launch-catalyst.sh")
+
+
 def check(root, *, tweak_only=False):
     errors = []
 
@@ -775,7 +868,7 @@ def check(root, *, tweak_only=False):
     styled = set()
     roots = [(SOURCES, SOURCE_SUFFIXES)]
     if not tweak_only:
-        roots.append((Path("harness"), {".m", ".mm", ".swift"}))
+        roots.append((Path("harness"), {".m", ".mm", ".swift", ".sh"}))
     for base, suffixes in roots:
         files = sorted(p for p in (root / base).rglob("*") if p.suffix in suffixes and p.is_file())
         seen = set()
@@ -785,6 +878,10 @@ def check(root, *, tweak_only=False):
             seen.add(path)
             file = path.relative_to(root)
             text = path.read_text(encoding="utf-8")
+            if path.suffix == ".sh":
+                if file not in {Path("harness/catalyst-scene.sh"), Path("harness/launch-catalyst.sh")}:
+                    catalyst_launches(text, lambda pos, msg: error(file, text.count("\n", 0, pos) + 1, msg))
+                continue
             code, uncommented = mask_both(text)
 
             def report(pos, message):

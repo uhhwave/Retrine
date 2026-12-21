@@ -17,6 +17,7 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Home.h"
 #import "Redesigned/Theme/SGRTheme.h"
+#import "Redesigned/Kit/SGRSurface.h"
 
 // How far the cover sits in from the tile's top, bottom and leading edges, and its corners there (the reference's
 // 37pt covers at 5pt in, with corners of about 6).
@@ -25,6 +26,7 @@ const CGFloat SGRHomeTileRadius = 14;
 
 static char kSurfaceKey, kImageKey, kShownKey, kTitleKey, kMineKey, kPlayingKey, kPaneKey, kOwnershipKey;
 static void glaze(UIView *tile, UIView *surface);
+static NSHashTable<UIView *> *surfaces(void);
 // The tile's trailing padding, after the title or the playing indicator.
 static const CGFloat kTrailing = 12;
 
@@ -46,6 +48,8 @@ static UIColor *untinted(void) {
 static const CGFloat kGlassSurfaceAlpha = 0.72;
 
 static UIColor *surfaceColor(UIColor *color) {
+    UIColor *card = SGRBackgroundCard(@"home");
+    if (card) return card;
     color = color ?: untinted();
     return SGRHomeShortcutGlass() ? [color colorWithAlphaComponent:kGlassSurfaceAlpha] : color;
 }
@@ -78,6 +82,7 @@ static UIView *surfaceIn(UIView *tile, UIView *fill) {
         surface.userInteractionEnabled = NO;
         surface.accessibilityElementsHidden = YES;
         surface.backgroundColor = surfaceColor(nil);
+        [surfaces() addObject:surface];
         objc_setAssociatedObject(tile, &kSurfaceKey, surface, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (surface.superview != tile) {
@@ -85,7 +90,7 @@ static UIView *surfaceIn(UIView *tile, UIView *fill) {
         else [tile insertSubview:surface atIndex:0];
     }
     if (!CGRectEqualToRect(surface.frame, tile.bounds)) surface.frame = tile.bounds;
-    if (SGRThemeStyle) SGRThemeStyle(surface, nil, SGRThemeForPage(@"home").card);
+    if (SGRThemeStyle) SGRThemeStyle(surface, nil, SGRBackgroundCard(@"home") ?: SGRThemeForPage(@"home").card);
     if (SGRHomeShortcutGlass()) glaze(tile, surface);
     return surface;
 }
@@ -112,15 +117,26 @@ static void retheme(UIView *pane) {
     glass.effect = effect;
 }
 
-// Every tile's pane, those in Spotify's reuse pool off screen included, which no layout pass reaches when the theme
-// changes. Held weakly: a pane goes with its surface.
-static NSHashTable<UIView *> *panes(void) {
+// Offscreen tiles in the reuse pool may return with the same cover and no new tint callback.
+static NSHashTable<UIView *> *surfaces(void) {
     static NSHashTable *table;
     if (!table) {
         table = [NSHashTable weakObjectsHashTable];
-        [NSNotificationCenter.defaultCenter addObserverForName:SGPageThemeDidChange object:nil queue:nil usingBlock:^(NSNotification *note) {
-            for (UIView *pane in table.allObjects) retheme(pane);
-        }];
+        for (NSString *name in @[SGPageThemeDidChange, SGAppBackgroundChanged,
+                                 UIAccessibilityReduceTransparencyStatusDidChangeNotification,
+                                 UIAccessibilityDarkerSystemColorsStatusDidChangeNotification]) {
+            [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+                for (UIView *surface in table.allObjects) {
+                    UIView *tile = surface.superview;
+                    UIImage *image = objc_getAssociatedObject(tile, &kShownKey);
+                    UIColor *tint = image ? [tints(SGRHomeShortcutGlass()) objectForKey:image] : nil;
+                    surface.backgroundColor = surfaceColor(tint);
+                    UIView *pane = objc_getAssociatedObject(surface, &kPaneKey);
+                    if (pane) retheme(pane);
+                    if (tile) surfaceIn(tile, nil);
+                }
+            }];
+        }
     }
     return table;
 }
@@ -133,7 +149,6 @@ static void glaze(UIView *tile, UIView *surface) {
         pane = SGRGlassPane();
         if (!pane) return;
         objc_setAssociatedObject(surface, &kPaneKey, pane, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [panes() addObject:pane];
     }
     if (pane.superview != surface) [surface addSubview:pane];
     if (!CGRectEqualToRect(pane.frame, surface.bounds)) pane.frame = surface.bounds;

@@ -77,6 +77,7 @@ typedef NS_ENUM(NSInteger, SGTTMLPart) {
 
 @interface SGTTMLReader : NSObject <NSXMLParserDelegate>
 @property (nonatomic) BOOL exhausted;
+@property (nonatomic, strong) NSMutableSet<NSString *> *groups;
 @property (nonatomic, strong) NSMutableArray<SGKaraokeLine *> *lines;
 @property (nonatomic, strong) NSMutableArray *keys;   // each line's itunes:key, NSNull where it has none
 // By language, in the order the document lists them, then by the key of the line.
@@ -102,6 +103,7 @@ typedef NS_ENUM(NSInteger, SGTTMLPart) {
 - (instancetype)init {
     if (!(self = [super init])) return nil;
     _lines = [NSMutableArray array];
+    _groups = [NSMutableSet set];
     _keys = [NSMutableArray array];
     _stack = [NSMutableArray array];
     _translationLanguages = [NSMutableArray array];
@@ -138,6 +140,10 @@ typedef NS_ENUM(NSInteger, SGTTMLPart) {
             if (([name isEqualToString:@"byModel"] || [name hasSuffix:@":byModel"]) &&
                 [attributes[name] isEqualToString:@"true"]) _byModel = YES;
         }
+    }
+    if ([element isEqual:@"ttm:agent"] || [element isEqual:@"agent"]) {
+        NSString *identifier = attributes[@"xml:id"] ?: attributes[@"id"];
+        if (identifier.length && [attributes[@"type"].lowercaseString isEqual:@"group"]) [_groups addObject:identifier];
     }
     if ([element isEqualToString:@"p"]) {
         [self openLine];
@@ -440,12 +446,25 @@ static NSArray *timedSpelling(NSString *text, SGKaraokeLine *fresh) {
     return cursor == text.length && words.count ? words : fresh.words;
 }
 
+static NSUInteger voiceCountThroughLine(SGKaraokeLine *line) {
+    if (line.voice.length) return line.voiceIndex + 1;
+    return line.align == SGKaraokeAlignTrailing ? 2 : 0;
+}
+
 NSArray<SGKaraokeLine *> *SGLyricsMergeTiming(NSArray<SGKaraokeLine *> *shown, NSArray<SGKaraokeLine *> *fresh) {
     if (!shown.count || shown.count != fresh.count || shown == fresh) return fresh;
     BOOL upgrade = NO;
-    for (NSUInteger i = 0; i < fresh.count; i++)
-        if (fresh[i].timing < shown[i].timing) { upgrade = YES; break; }
+    NSUInteger oldVoices = 0, newVoices = 0, oldGroups = 0, newGroups = 0;
+    for (NSUInteger i = 0; i < fresh.count; i++) {
+        if (fresh[i].timing < shown[i].timing) upgrade = YES;
+        oldVoices = MAX(oldVoices, voiceCountThroughLine(shown[i]));
+        newVoices = MAX(newVoices, voiceCountThroughLine(fresh[i]));
+        oldGroups = MAX(oldGroups, shown[i].groupNumber);
+        newGroups = MAX(newGroups, fresh[i].groupNumber);
+    }
     if (!upgrade) return fresh;
+    // Voice ordinals belong to a whole sheet, never mix two providers' numbering.
+    BOOL keepVoices = oldVoices > newVoices || (oldVoices == newVoices && oldGroups > newGroups);
     NSMutableArray *merged = nil;
     for (NSUInteger i = 0; i < fresh.count; i++) {
         SGKaraokeLine *old = shown[i], *timed = fresh[i];
@@ -453,8 +472,14 @@ NSArray<SGKaraokeLine *> *SGLyricsMergeTiming(NSArray<SGKaraokeLine *> *shown, N
         NSString *original = SGKaraokeLineText(old), *incoming = SGKaraokeLineText(timed);
         BOOL same = [original isEqual:incoming];
         if (!same && ![SGLyricsBareText(original) isEqual:SGLyricsBareText(incoming)]) return fresh;
-        if (same && !old.translation && !old.pronunciation && !old.note && !old.backing) continue;
+        if (!keepVoices && same && !old.translation && !old.pronunciation && !old.note && !old.backing) continue;
         SGKaraokeLine *line = [timed copy];
+        if (keepVoices) {
+            line.voice = old.voice;
+            line.voiceIndex = old.voiceIndex;
+            line.groupNumber = old.groupNumber;
+            line.align = old.align;
+        }
         if (!same) line.words = timedSpelling(original, timed);
         if (old.translation) {
             line.translation = old.translation;
@@ -472,6 +497,10 @@ NSArray<SGKaraokeLine *> *SGLyricsMergeTiming(NSArray<SGKaraokeLine *> *shown, N
         }
         if (old.backing) line.backing = timed.backing ?
             SGLyricsMergeTiming(@[old.backing], @[timed.backing]).firstObject : old.backing;
+        if (line.backing && line.backing.align != line.align) {
+            line.backing = [line.backing copy];
+            line.backing.align = line.align;
+        }
         if (!merged) merged = [fresh mutableCopy];
         merged[i] = line;
     }
@@ -504,6 +533,30 @@ static void addHead(SGTTMLReader *reader) {
     }];
 }
 
+void SGLyricsApplyAgents(NSArray<SGKaraokeLine *> *lines, id agents) {
+    NSDictionary *byID = [agents isKindOfClass:NSDictionary.class] ? agents : nil;
+    if (byID || [agents isKindOfClass:NSArray.class]) {
+        NSMutableDictionary *exact = [NSMutableDictionary dictionary], *folded = [NSMutableDictionary dictionary];
+        for (id item in agents) {
+            id agent = byID ? byID[item] : item;
+            id rawID = byID ? item : SGLyricsField(agent, @"id");
+            NSString *identifier = SGLyricsString(rawID, 64) ?: SGLyricsDecimalID(rawID);
+            if (!identifier.length) continue;
+            NSString *alias = SGLyricsString(SGLyricsField(agent, @"alias"), 64);
+            exact[identifier] = agent;
+            folded[identifier.lowercaseString] = agent;
+            if (alias.length && !folded[alias.lowercaseString]) folded[alias.lowercaseString] = agent;
+        }
+        for (SGKaraokeLine *line in lines) {
+            if (!line.voice.length) continue;
+            id agent = exact[line.voice] ?: folded[line.voice.lowercaseString];
+            if ([SGLyricsString(SGLyricsField(agent, @"type"), 64).lowercaseString isEqual:@"group"])
+                line.groupNumber = 1;
+        }
+    }
+    SGKaraokeAlignVoices(lines);
+}
+
 NSArray<SGKaraokeLine *> *SGTTMLLines(NSString *xml) {
     const NSUInteger maxBytes = 4 * 1024 * 1024;
     if (![xml isKindOfClass:NSString.class] || !xml.length || xml.length > maxBytes ||
@@ -530,6 +583,8 @@ NSArray<SGKaraokeLine *> *SGTTMLLines(NSString *xml) {
         }
     }
     if (!SGKaraokeRepairClocks(reader.lines, SGKaraokeMaxTimeMs)) return nil;
+    for (SGKaraokeLine *line in reader.lines)
+        if (line.voice.length && [reader.groups containsObject:line.voice]) line.groupNumber = 1;
     SGKaraokeAlignVoices(reader.lines);
     addHead(reader);
     return reader.lines;

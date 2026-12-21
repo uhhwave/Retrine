@@ -14,6 +14,8 @@
     copy.start = _start;
     copy.end = _end;
     copy.voice = _voice;
+    copy.voiceIndex = _voiceIndex;
+    copy.groupNumber = _groupNumber;
     copy.align = _align;
     copy.timing = _timing;
     copy.backing = _backing;
@@ -230,16 +232,20 @@ static BOOL dictionaryScript(NSString *text) {
 }
 
 void SGKaraokeAlignVoices(NSArray<SGKaraokeLine *> *lines) {
-    NSMutableArray<NSString *> *heard = [NSMutableArray array];
-    for (SGKaraokeLine *line in lines) {
-        if (!line.voice.length || [heard containsObject:line.voice]) continue;
-        [heard addObject:line.voice];
-        if (heard.count == 2) break;
-    }
-    if (heard.count < 2) return;   // one voice, or none named: every line leads, as it already does
-    NSString *trailing = heard[1];
-    for (SGKaraokeLine *line in lines) {
-        line.align = [line.voice isEqualToString:trailing] ? SGKaraokeAlignTrailing : SGKaraokeAlignLeading;
+    NSMutableDictionary<NSString *, SGKaraokeLine *> *heard = [NSMutableDictionary dictionary];
+    NSUInteger groups = 0;
+    for (SGKaraokeLine *line in SGKaraokeInTimeOrder(lines)) {
+        if (!line.voice.length) continue;
+        SGKaraokeLine *first = heard[line.voice];
+        if (!first) {
+            line.voiceIndex = heard.count;
+            if (line.groupNumber) line.groupNumber = ++groups;
+            heard[line.voice] = line;
+        } else {
+            line.voiceIndex = first.voiceIndex;
+            line.groupNumber = first.groupNumber;
+        }
+        line.align = line.voiceIndex % 2 ? SGKaraokeAlignTrailing : SGKaraokeAlignLeading;
         line.backing.align = line.align;
     }
 }
@@ -318,7 +324,7 @@ static NSArray<SGKaraokeWord *> *piecesOf(NSString *line) {
     return pieces;
 }
 
-static BOOL isBreak(NSString *text) {
+BOOL SGKaraokeIsBreak(NSString *text) {
     NSString *trimmed = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     return trimmed.length == 0 || [trimmed isEqualToString:@"♪"];
 }
@@ -436,7 +442,7 @@ NSArray<SGKaraokeLine *> *SGKaraokeEstimatedLines(NSArray<NSNumber *> *starts, N
         next = start;
     }
     for (NSUInteger i = 0; i < count; i++) {
-        if (isBreak(texts[i])) continue;
+        if (SGKaraokeIsBreak(texts[i])) continue;
         NSInteger start = starts[i].integerValue, gap = gaps[@(start)].integerValue;
         [lines addObject:timedLine(texts[i], start, gap)];
     }
@@ -446,7 +452,7 @@ NSArray<SGKaraokeLine *> *SGKaraokeEstimatedLines(NSArray<NSNumber *> *starts, N
 NSArray<SGKaraokeLine *> *SGKaraokeStaticLines(NSArray<NSString *> *texts) {
     NSMutableArray<SGKaraokeLine *> *lines = [NSMutableArray array];
     for (NSString *text in texts) {
-        if (![text isKindOfClass:NSString.class] || isBreak(text)) continue;
+        if (![text isKindOfClass:NSString.class] || SGKaraokeIsBreak(text)) continue;
         NSArray<SGKaraokeWord *> *words = piecesOf(text);
         if (!words.count) continue;
         SGKaraokeLine *line = [SGKaraokeLine new];
@@ -565,7 +571,7 @@ static BOOL spotifySyllableLine(NSDictionary *row, NSInteger *lineStart, SGKarao
     if (row[@"endTimeMs"] && !jsonTime(row[@"endTimeMs"], &lineEnd)) return NO;
     // Spotify uses a zero line end for an unspecified end, including timed rows.
     if (lineEnd && lineEnd < *lineStart) return NO;
-    if (lineEnd && !isBreak(text)) {
+    if (lineEnd && !SGKaraokeIsBreak(text)) {
         SGKaraokeLine *line = timedLine(text, *lineStart, lineEnd - *lineStart);
         line.end = lineEnd;
         // The estimator treats a zero gap as unknown, not a supplied empty interval.
@@ -650,7 +656,7 @@ static NSArray<SGKaraokeLine *> *fromJSON(NSData *body) {
         if (syllableSynced) {
             SGKaraokeLine *precise = nil;
             if (![words isKindOfClass:NSString.class] || !spotifySyllableLine(line, &start, &precise)) return nil;
-            if (!isBreak(words)) [timed addObject:precise ?: NSNull.null];
+            if (!SGKaraokeIsBreak(words)) [timed addObject:precise ?: NSNull.null];
         } else if (synced && !jsonTime(line[@"startTimeMs"], &start)) return nil;
         [starts addObject:@(start)];
         [texts addObject:[words isKindOfClass:NSString.class] ? words : @""];

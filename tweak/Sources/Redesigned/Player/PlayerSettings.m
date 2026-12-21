@@ -1247,6 +1247,17 @@ SGModRow *SGRLyricsKeepMicRow(void) {
     return row;
 }
 
+SGModRow *SGRLyricsBehindMicRow(void) {
+    SGModRow *row = SGHideRow(SGL(@"settings.lyrics.behind_mic.title", @"Lyrics behind the mic"),
+                              SGL(@"settings.lyrics.behind_mic.subtitle", @"When the controls hide, lyrics fade at the bottom edge instead of above the mic."),
+                              SGRKeyLyricsBehindMic);
+    row.visible = ^BOOL { return SGRLyricsHideMode() != SGRLyricsHideOff; };
+    row.changed = ^(BOOL on) {
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRKeyLyricsBehindMic object:nil];
+    };
+    return row;
+}
+
 static NSArray<SGModSection *> *backgroundSections(SGModPage *(^host)(void), dispatch_block_t previewChanged,
                                                     dispatch_block_t previewFallback, dispatch_block_t previewHold) {
     BOOL sheet = !previewChanged;

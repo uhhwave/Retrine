@@ -157,6 +157,7 @@ static inline BOOL timedVerse(SGKaraokeLine *line) {
     SGKaraokeLine *_detachedAnchor;
     CGFloat _detachedAnchorY;
     CAGradientLayer *_fade;
+    CGFloat _micScrollClearance;
     SGRCreditLabel *_credit;
     NSString *_creditSource;   // the source the credit was settled on, nil until the lyrics name one
     NSArray<SGLyricsLink *> *_creditLinks;

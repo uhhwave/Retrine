@@ -2,6 +2,7 @@
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Shared/SGMediaClock.h"
 #import "Redesigned/Kit/SGRTokens.h"
+#import "Redesigned/Kit/SGRBridges.h"
 #import "Redesigned/Player/PlayerTrackMotion.h"
 #import "Shared/Haptics/Haptics.h"
 #import "Shared/Player/SGLastTrack.h"
@@ -71,7 +72,7 @@ static BOOL singleNativeCover(UIView *view, UIImageView **host) {
 - (void)reset {
     ++_generation;
     [self clearGesture];
-    SGRTrackMotion(nil, nil);
+    SGRTrackMotion(nil, nil, NO);
     [self stopFollowing];
     [self releaseMetadata];
     [_clip removeFromSuperview];
@@ -91,11 +92,22 @@ static BOOL singleNativeCover(UIView *view, UIImageView **host) {
         _playing = queueID(SGPlayerState().track);
         [pager.panGestureRecognizer addTarget:self action:@selector(panned:)];
     }
-    if (_artwork != artwork) {
+    if (_artwork != artwork || (_clip && _clip.superview != artwork.superview)) {
         [self reset];
         _artwork = artwork;
     }
+    if (_clip) [self placePreview];
     [self refreshArtwork];
+}
+
+- (void)placePreview {
+    _clip.frame = _artwork.frame;
+    _clip.layer.cornerRadius = _artwork.layer.cornerRadius;
+    _clip.layer.cornerCurve = _artwork.layer.cornerCurve;
+    if (_handoffDeadline) {
+        _outgoing.frame = _clip.bounds;
+        _pending.frame = _clip.bounds;
+    }
 }
 
 - (void)trackChanged:(SPTPlayerTrack *)track visible:(BOOL)visible {
@@ -114,7 +126,7 @@ static BOOL singleNativeCover(UIView *view, UIImageView **host) {
     [self reset];
     if (!changed || !visible || !_pager.window || _pager.dragging || _pager.decelerating) return;
     if (@available(iOS 17.4, *)) if (_pager.scrollAnimating) return;
-    SGRTrackMotion(_artwork, _pager);
+    SGRTrackMotion(_artwork, _pager, NO);
 }
 
 - (void)showPendingCover {
@@ -134,7 +146,7 @@ static BOOL singleNativeCover(UIView *view, UIImageView **host) {
     __weak UIImageView *target = picture;
     NSUInteger generation = _generation;
     SGShownTrackArtwork(shown, ^(UIImage *image) {
-        if (generation != self->_generation || !image) return;
+        if (generation != self->_generation || !image || target.image) return;
         target.image = image;
         if (target == self->_pending) {
             target.frame = self->_outgoing.frame;
@@ -207,6 +219,13 @@ static BOOL singleNativeCover(UIView *view, UIImageView **host) {
     BOOL unique = singleNativeCover(_artwork, &host);
     SGRBarCoverOwnership ownership = !unique ? SGRBarCoverMismatch :
         host ? [self ownershipOf:host forTrack:track] : SGRBarCoverUntagged;
+    if (_pending && ownership != SGRBarCoverOwned && [identity isEqual:queueID(_destination)]) {
+        UIImage *current = SGRCurrentTrackArtwork(NULL);
+        if (current) {
+            _pending.image = current;
+            [self showPendingCover];
+        }
+    }
     if (ownership == SGRBarCoverOwned || (expired && _pending)) [self reset];
     else if (expired) [self stopFollowing];
 }
@@ -228,12 +247,11 @@ static void drawPair(UIView *clip, UIView *outgoing, UIView *incoming, CGFloat p
         if (art.layer.mask || progress == 0) return;
         _outgoing = [art snapshotViewAfterScreenUpdates:NO];
         if (!_outgoing) return;
-        _clip = [[UIView alloc] initWithFrame:art.frame];
+        _clip = [UIView new];
         _clip.userInteractionEnabled = NO;
         _clip.accessibilityElementsHidden = YES;
         _clip.clipsToBounds = YES;
-        _clip.layer.cornerRadius = art.layer.cornerRadius;
-        _clip.layer.cornerCurve = art.layer.cornerCurve;
+        [self placePreview];
         [_clip addSubview:_outgoing];
         [art.superview insertSubview:_clip aboveSubview:art];
         _mask = [CALayer layer];

@@ -867,6 +867,10 @@ static void checkConnectButton(void) {
 }
 @end
 
+@interface SGHarnessTooltip : NSObject
++ (UIViewController *)hostWithTitle:(NSString *)title;
+@end
+
 static void checkListeningBanner(BOOL nested) {
     UIWindow *window = [(id)UIApplication.sharedApplication.delegate window];
     UIView *root = [[UIView alloc] initWithFrame:window.bounds];
@@ -886,9 +890,10 @@ static void checkListeningBanner(BOOL nested) {
     [presenter addSubview:host];
     UIView *tooltip = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 352, 48)];
     [host addSubview:tooltip];
-    UILabel *label = [UILabel new];
+    __attribute__((objc_precise_lifetime)) UIViewController *content = nested ? [SGHarnessTooltip hostWithTitle:@"Listening on iPhone"] : nil;
+    UILabel *label = nested ? nil : [UILabel new];
     label.text = @"Listening on iPhone";
-    [tooltip addSubview:label];
+    [tooltip addSubview:content.view ?: label];
     UIButton *change = [[UIButton alloc] initWithFrame:CGRectMake(260, 0, 80, 40)];
     [change setTitle:@"Change" forState:UIControlStateNormal];
     [tooltip addSubview:change];
@@ -938,6 +943,11 @@ static void checkListeningBanner(BOOL nested) {
     HARNESS_CHECK(!tooltip.hidden);
     SGSetEnabled(SGHideListeningBanner, YES);
     label.text = @"Watch on TV?";
+    if (nested) {
+        [content.view removeFromSuperview];
+        content = [SGHarnessTooltip hostWithTitle:@"Watch on TV?"];
+        [tooltip addSubview:content.view];
+    }
     SGRBarTrackListeningBanner(tooltip, SGApplyListeningBanner(tooltip, formats));
     [root layoutIfNeeded];
     tip = [arrow convertRect:arrow.bounds toView:root];
@@ -987,6 +997,17 @@ static void checkDurationTracking(UIWindow *window) {
     }
     sg_capsule = NO;
     sg_inline = nil;
+    // A duration slot holding Spotify's element view: taller than the slider's track, which UIKit insets in the slider.
+    [line removeFromSuperview];
+    duration.frame = CGRectMake(8, 18, 336, 30);
+    UIView *element = [[UIView alloc] initWithFrame:duration.bounds];
+    UISlider *slider = [[UISlider alloc] initWithFrame:CGRectMake(4, 5, 328, 20)];
+    [element addSubview:slider];
+    [duration addSubview:element];
+    [[SGRDurationFollower new] follow:duration glass:card];
+    CGRect drawn = [card convertRect:[slider trackRectForBounds:slider.bounds] fromView:slider];
+    HARNESS_CHECK(card.bounds.size.height == 48 && fabs(CGRectGetMinX(drawn) - 17.144) < 0.001 &&
+                  fabs(CGRectGetMaxX(drawn) - 334.856) < 0.001 && fabs(CGRectGetMaxY(drawn) - 47) < 0.001);
     [duration removeFromSuperview];
     UIView *stripe = [[UIView alloc] initWithFrame:CGRectMake(8, 46, 336, 2)];
     [card addSubview:stripe];
@@ -1271,18 +1292,30 @@ static void checkShownTitle(dispatch_block_t next) {
     });
 }
 
+static void finishBarCheck(void) {
+    puts("PASS now playing bar");
+    exit(0);
+}
+
+static void runCapsuleCheck(void) {
+    checkCapsule();
+#if TARGET_OS_MACCATALYST
+    finishBarCheck();
+#endif
+}
+
 static void runSplits(void);
 static void run(void) {
     if (getenv("HARNESS_CAPSULE")) {
         if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
-            checkCapsule();
+            runCapsuleCheck();
         } else {
             NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
             __block id active = [center addObserverForName:UIApplicationDidBecomeActiveNotification
                 object:nil queue:nil usingBlock:^(NSNotification *note) {
                     [NSNotificationCenter.defaultCenter removeObserver:active];
                     active = nil;
-                    checkCapsule();
+                    runCapsuleCheck();
                 }];
         }
         return;
@@ -1462,8 +1495,7 @@ static void runDisabled(void) {
     checkPlatterInvalidation(^{
         checkArtworkTint(^{
             printf("[harness] now-playing-bar: %lu checks passed\n", (unsigned long)sg_checks);
-            fflush(stdout);
-            exit(0);
+            finishBarCheck();
         });
     });
 }

@@ -92,6 +92,7 @@ UICollectionView *SGRHomeShelfList(UIView *shelf);
 id SGRHomeFeedReceipt(UICollectionView *list);
 NSArray *SGRHomeFeedModel(UICollectionView *list);
 BOOL SGRHomeTopPicksActive(void);
+CGFloat SGRHomeTopPicksHeight(UICollectionViewLayout *layout, id receipt, NSInteger section);
 NSString *SGRHomeShelfHideKey(NSString *identity);
 BOOL SGRHomeShelfHidden(NSString *identity);
 NSString *SGRHomeTopPicksFrom(void);               // the identity stored under SGRKeyHomeTopPicksFrom, nil for the first shelf

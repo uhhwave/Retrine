@@ -551,7 +551,8 @@ BOOL SGRKaraokeTranslationsDiffer(NSArray<SGKaraokeLine *> *before, NSArray<SGKa
 static BOOL sameLineContent(SGKaraokeLine *a, SGKaraokeLine *b, BOOL includeExtras) {
     if (a == b) return YES;
     if (!a || !b || a.start != b.start || a.end != b.end || a.timing != b.timing ||
-        a.align != b.align || a.words.count != b.words.count) return NO;
+        a.align != b.align || a.voiceIndex != b.voiceIndex || a.groupNumber != b.groupNumber ||
+        a.words.count != b.words.count) return NO;
     if (includeExtras && (a.translationMade != b.translationMade || a.pronunciationMade != b.pronunciationMade ||
         ![(a.translation ?: @"") isEqualToString:b.translation ?: @""] ||
         ![(a.translationLanguage ?: @"") isEqualToString:b.translationLanguage ?: @""] ||

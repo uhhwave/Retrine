@@ -741,10 +741,10 @@ static void checkPageMenus(void) {
         UIMenu *updated = findSubmenu(anchor.menu.children, @"More");
         check([actionTitles(updated.children) isEqual:@[@"Updated"]], @"More replaces stale control labels");
         session.fired = nil;
-        invokeAction(more.children.firstObject);
+        invokeAction((UIAction *)more.children.firstObject);
         if (session.pick) session.pick();
         check(!session.fired && session.sheetShown, @"a superseded action cannot fire a detached control");
-        invokeAction(updated.children.firstObject);
+        invokeAction((UIAction *)updated.children.firstObject);
         if (session.pick) session.pick();
         check(session.fired.control == replacement, @"updated action targets the replacement control");
         [prefs setObject:@{@"main":@[@"spotify"], @"more":@[@"bulkTranslate"]} forKey:key];

@@ -546,6 +546,7 @@ static void run(void) {
     checkPartialReply();
     checkProviders();
     printf("[harness] meaning-translate: %lu checks passed\n", (unsigned long)sg_checks);
+    puts("PASS meaning translation");
     fflush(stdout);
     exit(0);
 }

@@ -218,7 +218,12 @@ static BOOL inStrip(UIView *view, UIView *root) {
 }
 
 static UIView *stripIn(UIView *root) {
-    return SGFirstView(root, ^BOOL(UIView *v) { return isStrip(v); });
+    return SGFirstView(root, ^BOOL(UIView *v) {
+        if (!isStrip(v) || !v.window || v.bounds.size.height < 1) return NO;
+        for (UIView *up = v; up && up != root; up = up.superview)
+            if (up.hidden || up.alpha < 0.01) return NO;
+        return YES;
+    });
 }
 
 static BOOL eachOutsideStrip(UIView *view, UIView *root, BOOL (^visit)(UIView *)) {
@@ -833,6 +838,18 @@ static BOOL barIsActiveForView(UIView *view) {
     return !barSceneBackgrounded(owner);
 }
 
+// The line Spotify draws in the duration slot's view, in `bounds` (that view's, maybe its presentation's). The view can
+// be DurationViewController's element view, taller than its slider's track and wider by the track's insets: placing
+// the view itself left the line about 10 pt up the card and short of its round ends (issue #286).
+static CGRect drawnLine(UIView *track, CGRect bounds) {
+    UISlider *slider = (UISlider *)SGFirstView(track, ^BOOL(UIView *v) { return [v isKindOfClass:UISlider.class]; });
+    if (!slider) return bounds;
+    CGRect line = [track convertRect:[slider trackRectForBounds:slider.bounds] fromView:slider], model = track.bounds;
+    return CGRectMake(CGRectGetMinX(bounds) + CGRectGetMinX(line) - CGRectGetMinX(model),
+                      CGRectGetMinY(bounds) + CGRectGetMinY(line) - CGRectGetMinY(model),
+                      CGRectGetWidth(bounds) - CGRectGetWidth(model) + CGRectGetWidth(line), CGRectGetHeight(line));
+}
+
 @interface SGRDurationFollower : NSObject
 @property(nonatomic, weak) UIView *duration, *glass, *track;
 @property(nonatomic, strong) CADisplayLink *link;
@@ -862,12 +879,15 @@ static BOOL barIsActiveForView(UIView *view) {
         t = t.presentationLayer;
     }
     CGRect frame = [d convertRect:g.bounds fromLayer:g];
-    CGFloat width = CGRectGetWidth(t.bounds), stroke = CGRectGetHeight(t.bounds);
+    CGRect bounds = t.bounds, line = drawnLine(track, bounds);
+    CGFloat width = CGRectGetWidth(line), stroke = CGRectGetHeight(line);
     if (!isfinite(CGRectGetMidX(frame)) || !isfinite(CGRectGetMaxY(frame)) || width <= 0 || stroke <= 0 ||
         CGRectGetHeight(frame) < 20 || CGRectGetWidth(frame) < 40) return NO;
     CGRect target = progressFrame(frame, stroke, cardRadius(frame.size.height));
-    CGAffineTransform transform = CGAffineTransformMake(target.size.width/width, 0, 0, 1,
-        CGRectGetMidX(target)-t.position.x, CGRectGetMidY(target)-t.position.y);
+    CGFloat scale = target.size.width / width;
+    CGFloat dx = CGRectGetMidX(line) - CGRectGetMidX(bounds), dy = CGRectGetMidY(line) - CGRectGetMidY(bounds);
+    CGAffineTransform transform = CGAffineTransformMake(scale, 0, 0, 1,
+        CGRectGetMidX(target) - t.position.x - scale * dx, CGRectGetMidY(target) - t.position.y - dy);
     if (!CGAffineTransformEqualToTransform(track.transform, transform))
         [UIView performWithoutAnimation:^{ track.transform = transform; }];
     return YES;
@@ -1774,14 +1794,21 @@ UIView *SGRBarPreviewText(SPTPlayerTrack *track, UIScrollView *pager, CGFloat pa
 CGFloat SGRNowPlayingInlineHeight(UIWindow *window) {
     UIView *view = sg_container.viewIfLoaded;
     UIView *bar = sg_container.childViewControllers.firstObject.viewIfLoaded;
-    if (!window || view.window != window || !bar || bar.superview != view || sg_capsule || !barIsActiveForView(view)) return 0;
-    UIView *strip = stripIn(bar);
-    BOOL jam = strip && !strip.hidden && strip.alpha >= 0.01 && strip.window && strip.bounds.size.height >= 1;
-    if (jam) return 0;
+    NSString *reason = nil;
     CGFloat left, right;
-    if (!bar.translatesAutoresizingMaskIntoConstraints &&
-        (view.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft || !spotifyEdges(bar, &left, &right))) return 0;
-    return bar.bounds.size.height;
+    if (!window || view.window != window) reason = @"container off window";
+    else if (!bar || bar.superview != view) reason = @"card not attached";
+    else if (sg_capsule) reason = @"regular width capsule";
+    else if (!barIsActiveForView(view)) reason = @"inactive app or scene";
+    else if (stripIn(bar)) reason = @"visible attachment";
+    else if (!bar.translatesAutoresizingMaskIntoConstraints &&
+             (view.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft || !spotifyEdges(bar, &left, &right)))
+        reason = @"card edges unavailable";
+    else if (bar.bounds.size.height <= 0) reason = @"card not sized";
+    if (!reason) return bar.bounds.size.height;
+    static NSMutableSet<NSString *> *logged;
+    SGLogOnce(&logged, reason, @"now playing bar: no inline slot (%@)");
+    return 0;
 }
 
 static void placeInline(UIViewController *container, SGRBarButtons layout) {
@@ -1867,7 +1894,6 @@ static void styleNowPlayingBar(UIViewController *container) {
     container.view.layer.backgroundColor = NULL;
     SGStripBackgrounds(bar);
 
-    if (strip && (strip.hidden || strip.alpha < 0.01 || !strip.window)) strip = nil;
     // Spotify lays the strip out after the bar and moves it in, so the bar is styled again a moment after
     // the strip has moved, until it stays put.
     CGRect stripFrame = strip ? SGFrameIn(strip, container.view) : CGRectZero;
@@ -1879,7 +1905,6 @@ static void styleNowPlayingBar(UIViewController *container) {
             else sg_barNeedsStyle = YES;
         });
     }
-    if (strip.bounds.size.height < 1) strip = nil;
     BOOL capsule = SGRPlayerIPadRegular(container.view);
     if (capsule != sg_capsule) {
         sg_capsule = capsule;

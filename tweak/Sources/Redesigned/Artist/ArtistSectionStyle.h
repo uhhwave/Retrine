@@ -1,4 +1,5 @@
 // Private to ArtistSections.x. Element can reconfigure a mounted row without prepareForReuse.
+#import "Redesigned/Kit/SGRSurface.h"
 static char sectionStyleKey;
 static NSHashTable<UICollectionViewCell *> *cardCells;
 
@@ -8,6 +9,7 @@ static NSHashTable<UICollectionViewCell *> *cardCells;
 @property (nonatomic, strong) UIColor *paint;
 @property (nonatomic, strong) CAGradientLayer *film;
 @property (nonatomic, strong) UIColor *field;
+@property (nonatomic, strong) UIColor *card;
 @property (nonatomic) BOOL solid;
 @property (nonatomic) BOOL contrast;
 @property (nonatomic, strong) NSMapTable<UILabel *, UIColor *> *ink;
@@ -29,12 +31,20 @@ static void restoreSection(SGRArtistSectionStyle *style) {
 
 static void colorSectionCard(SGRArtistSectionStyle *style) {
     UIColor *field = SGRArtistFieldColor(style.element);
+    UIColor *card = latestElement(style.element) ? SGRBackgroundCard(@"detail") : nil;
     BOOL contrast = SGRIncreaseContrast();
     BOOL solid = contrast || SGRReduceTransparency();
-    if ([style.field isEqual:field] && style.solid == solid && style.contrast == contrast) return;
+    if ((card ? [style.card isEqual:card] : !style.card && [style.field isEqual:field]) &&
+        style.solid == solid && style.contrast == contrast) return;
     style.field = field;
+    style.card = card;
     style.solid = solid;
     style.contrast = contrast;
+    if (card) {
+        style.pane.effect = nil;
+        style.film.colors = @[(id)card.CGColor, (id)card.CGColor];
+        return;
+    }
     if (solid) style.pane.effect = nil;
     else if (!style.pane.effect) style.pane.effect = SGRGlassEffect();
     // The brighter end admits less backdrop to keep white text above 4.5:1 even over white.
@@ -47,7 +57,8 @@ static void colorSectionCard(SGRArtistSectionStyle *style) {
 
 static void observeSectionColors(void) {
     cardCells = [NSHashTable weakObjectsHashTable];
-    for (NSString *name in @[SGRFieldColorDidChangeNotification, UIAccessibilityReduceTransparencyStatusDidChangeNotification,
+    for (NSString *name in @[SGRFieldColorDidChangeNotification, SGAppBackgroundChanged, SGPageThemeDidChange,
+                             UIAccessibilityReduceTransparencyStatusDidChangeNotification,
                              UIAccessibilityDarkerSystemColorsStatusDidChangeNotification]) {
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
             for (UICollectionViewCell *cell in cardCells.allObjects)

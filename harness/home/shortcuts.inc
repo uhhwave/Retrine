@@ -5,6 +5,15 @@
 @interface FixtureHome_EvoPageImpl13HomeStructure : UIView @end
 @implementation FixtureHome_EvoPageImpl13HomeStructure @end
 
+@interface FixtureTopCard : NSObject <UICollectionViewDataSource>
+@end
+@implementation FixtureTopCard
+- (NSInteger)collectionView:(UICollectionView *)list numberOfItemsInSection:(NSInteger)section { return 1; }
+- (UICollectionViewCell *)collectionView:(UICollectionView *)list cellForItemAtIndexPath:(NSIndexPath *)path {
+    return [list dequeueReusableCellWithReuseIdentifier:@"card" forIndexPath:path];
+}
+@end
+
 static SGModRow *settingsRow(NSString *name) {
 #include "shelves.inc"
     if (!name) return from;
@@ -69,6 +78,7 @@ static void checkShortcuts(_TtC19Home_FunkisPageImpl20FunkisViewController *home
     list.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
     [list registerClass:_TtC12Element_List18CollectionViewCell.class forCellWithReuseIdentifier:@"shelf"];
     __block BOOL opened = NO;
+    FixtureTopCard *cards = [FixtureTopCard new];
     UICollectionViewDiffableDataSource *source = [[UICollectionViewDiffableDataSource alloc] initWithCollectionView:list
         cellProvider:^UICollectionViewCell *(UICollectionView *collection, NSIndexPath *path, id item) {
             UICollectionViewCell *cell = [collection dequeueReusableCellWithReuseIdentifier:@"shelf" forIndexPath:path];
@@ -76,7 +86,19 @@ static void checkShortcuts(_TtC19Home_FunkisPageImpl20FunkisViewController *home
             UIView *element = [[FixtureHome_EvoPageImpl13HomeStructure alloc] initWithFrame:CGRectMake(0, 0, 320, 84)];
             [cell.contentView addSubview:element];
             Class cls = path.section ? _TtC16Home_CarouselKit29TouchCancellingCollectionView.class : UICollectionView.class;
-            UICollectionView *shelf = [[cls alloc] initWithFrame:element.bounds collectionViewLayout:[UICollectionViewFlowLayout new]];
+            BOOL carousel = path.section == 1 && feed.count > 3;
+            UICollectionViewLayout *inner = carousel ? [[UICollectionViewCompositionalLayout alloc]
+                initWithSectionProvider:^NSCollectionLayoutSection *(NSInteger section, id<NSCollectionLayoutEnvironment> env) {
+                    NSCollectionLayoutSize *size = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension absoluteDimension:100]
+                        heightDimension:[NSCollectionLayoutDimension absoluteDimension:84]];
+                    return [NSCollectionLayoutSection sectionWithGroup:[NSCollectionLayoutGroup horizontalGroupWithLayoutSize:size
+                        subitems:@[[NSCollectionLayoutItem itemWithLayoutSize:size]]]];
+                }] : [UICollectionViewFlowLayout new];
+            UICollectionView *shelf = [[cls alloc] initWithFrame:element.bounds collectionViewLayout:inner];
+            if (carousel) {
+                [shelf registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"card"];
+                shelf.dataSource = cards;
+            }
             [element addSubview:shelf];
             if (!path.section) return cell;
             UIView *heading = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 64)];
@@ -246,6 +268,16 @@ static void checkShortcuts(_TtC19Home_FunkisPageImpl20FunkisViewController *home
         expectTop(1);
         [center removeObserver:observer];
         HARNESS_CHECK(firstHistory[@"Shelf 22"] && firstHistory[@"Shelf 23"]);
+        HARNESS_CHECK([layout layoutAttributesForItemAtIndexPath:slot(1)].size.height == 268);
+        for (NSNumber *offset in @[@720, @256, @0]) {
+            list.contentOffset = CGPointMake(0, offset.doubleValue);
+            if (offset.integerValue == 720) [layout invalidateLayout];
+            [list layoutIfNeeded];
+            HARNESS_CHECK(list.contentOffset.y == offset.doubleValue);
+            HARNESS_CHECK(list.contentSize.height == 2200);
+            HARNESS_CHECK([layout layoutAttributesForItemAtIndexPath:slot(1)].size.height == 268);
+        }
+        expectTop(1);
         perform(headingButton(list, 2), use);
         expectTop(2);
         [list scrollToItemAtIndexPath:slot(13) atScrollPosition:UICollectionViewScrollPositionCenteredVertically animated:NO];

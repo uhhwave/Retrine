@@ -1811,10 +1811,65 @@ static NSInteger pagePixel(UIView *page, CGFloat y) {
     return (pixel[0] << 16) | (pixel[1] << 8) | pixel[2];
 }
 
+@interface LibraryItemStack : UIView @end
+@implementation LibraryItemStack @end
+@interface InteractableLayoutBackingButton : UIButton @end
+@implementation InteractableLayoutBackingButton @end
+
+static void checkLibraryItemBackground(UIView *page) {
+    UICollectionViewCell *cell = [[_TtC21YourLibrary_CommonKit47YourLibrarySwipeableCollectionViewCellContainer alloc]
+        initWithFrame:CGRectMake(0, 200, 120, 170)];
+    UIView *art = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 64, 64)];
+    UIView *pin = [[UIView alloc] initWithFrame:CGRectMake(0, 64, 12, 12)];
+    pin.accessibilityIdentifier = @"Components.UI.PinIcon";
+    UILabel *title = [UILabel new];
+    title.accessibilityIdentifier = @"Encore.Label-internal";
+    title.text = @"Library";
+    title.textColor = UIColor.whiteColor;
+    for (NSString *name in @[@"Components.UI.CardLibrary", @"Playlist.Row.Library"]) {
+        BOOL grid = [name isEqual:@"Components.UI.CardLibrary"];
+        cell.frame = grid ? CGRectMake(0, 200, 120, 170) : CGRectMake(0, 200, 390, 80);
+        Class backing = grid ? InteractableLayoutBackingButton.class : LibraryItemStack.class;
+        UIView *item = [[backing alloc] initWithFrame:cell.bounds];
+        UIView *wrapper = [[UIView alloc] initWithFrame:item.bounds];
+        wrapper.backgroundColor = UIColor.blackColor;
+        [item addSubview:wrapper];
+        [item addSubview:art];
+        [item addSubview:pin];
+        [item addSubview:title];
+        [cell.contentView addSubview:item];
+        item.accessibilityIdentifier = name;
+        art.accessibilityIdentifier = grid ? @"Components.UI.CardLibrary.Artwork" : @"Artwork.Row.Library";
+        cell.contentView.backgroundColor = item.backgroundColor = art.backgroundColor = UIColor.blackColor;
+        [page addSubview:cell];
+        for (NSNumber *hidden in @[@NO, @YES]) {
+            pin.hidden = hidden.boolValue;
+            [cell setNeedsLayout];
+            [cell layoutIfNeeded];
+            HARNESS_CHECK(!item.layer.backgroundColor && !cell.contentView.layer.backgroundColor);
+            item.layer.backgroundColor = wrapper.layer.backgroundColor = UIColor.blackColor.CGColor;
+            HARNESS_CHECK(!item.layer.backgroundColor && !wrapper.layer.backgroundColor && art.layer.backgroundColor);
+            HARNESS_CHECK(pagePixel(page, 201) == 0x0E3B43);
+        }
+        HARNESS_CHECK(SGRThemeSelect(@"light"));
+        HARNESS_CHECK(!item.layer.backgroundColor && rgb(title.textColor) == 0x15171A);
+        HARNESS_CHECK(SGRThemeSelect(@"dark"));
+        HARNESS_CHECK(!item.layer.backgroundColor && rgb(title.textColor) == 0xFFFFFF);
+        SGBackgroundSelect(SGBackgroundDefault);
+        HARNESS_CHECK(CGColorEqualToColor(item.layer.backgroundColor, UIColor.blackColor.CGColor));
+        [cell removeFromSuperview];
+        [cell prepareForReuse];
+        [item removeFromSuperview];
+        SGBackgroundSelect(SGBackgroundSolid);
+    }
+    puts("background: Library grid/list, pin changes, repaint, theme and Original restoration passed");
+}
+
 static void checkLibraryBackground(UIWindow *window) {
     SGSetInt(SGKeyAppBackgroundRGB, 0x0E3B43);
     SGBackgroundReload();
     UIView *page = [_TtC28YourLibrary_YourLibraryXImpl15YourLibraryView new];
+    page.traitOverrides.displayScale = 1;
     UIView *content = [_TtC21YourLibrary_CommonKit22YourLibraryContentView new];
     UICollectionView *list = [[UICollectionView alloc] initWithFrame:CGRectZero collectionViewLayout:[UICollectionViewFlowLayout new]];
     list.backgroundView = [UIView new];
@@ -1827,6 +1882,7 @@ static void checkLibraryBackground(UIWindow *window) {
     list.frame = content.bounds;
     [page layoutIfNeeded];
     HARNESS_CHECK(pagePixel(page, 300) == 0x0E3B43);
+    checkLibraryItemBackground(page);
 
     UIView *underlap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 390, 180)];
     underlap.backgroundColor = UIColor.redColor;
@@ -1845,7 +1901,10 @@ static void checkLibraryBackground(UIWindow *window) {
     HARNESS_CHECK(pagePixel(page, 150) == 0xFF0000);
     cover = solidImage(UIColor.blueColor, CGSizeMake(16, 16));
     SGBackgroundSelect(SGBackgroundArtwork);
-    HARNESS_CHECK(pagePixel(page, 112) == pagePixel(page, 300) && pagePixel(page, 112) != 0);
+    HARNESS_CHECK(pagePixel(page, 112) == 0x0000FF && pagePixel(page, 300) == 0x0000FF);
+    cover = solidImage(UIColor.whiteColor, CGSizeMake(16, 16));
+    changed(SGCurrentArtworkDidChange);
+    HARNESS_CHECK(pagePixel(page, 112) == 0x767676 && pagePixel(page, 300) == 0x767676);
     cover = solidImage(UIColor.greenColor, CGSizeMake(16, 16));
     changed(SGCurrentArtworkDidChange);
     HARNESS_CHECK(pagePixel(page, 112) == pagePixel(page, 300) && (pagePixel(page, 112) & 0x00FF00));
@@ -1858,6 +1917,62 @@ static void checkLibraryBackground(UIWindow *window) {
     SGSetInt(SGKeyAppBackgroundRGB, 0x121212);
     SGBackgroundReload();
     puts("background: first Library visit, opaque page-matched chip backing, live artwork and Default restoration passed");
+}
+
+static void checkPictureCrop(BOOL light) {
+    UIGraphicsImageRendererFormat *format = UIGraphicsImageRendererFormat.defaultFormat;
+    format.scale = 1;
+    format.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(160, 90) format:format];
+    cover = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [(light ? UIColor.whiteColor : UIColor.blackColor) setFill];
+        [context fillRect:CGRectMake(0, 0, 160, 90)];
+        [(light ? UIColor.blackColor : UIColor.whiteColor) setFill];
+        [context fillRect:CGRectMake(64, 0, 32, 90)];
+    }];
+    SGAppBackgroundView *view = [SGAppBackgroundView new];
+    [view refresh:SGRThemeForPage(light ? nil : @"library")];
+    UIView *header = [UIView new];
+    [view addSubview:header];
+    [view coverBacking:header.layer];
+    NSInteger constrained = light ? (contrast ? 0xB3B3B3 : 0xA0A0A0) : (contrast ? 0x4D4D4D : 0x595959);
+    for (NSNumber *height in @[@433, @112, @433]) {
+        view.frame = CGRectMake(0, 0, 200, height.doubleValue);
+        header.frame = CGRectMake(0, 0, 200, 60);
+        [view layoutIfNeeded];
+        NSInteger expected = height.intValue == 112 ? (light ? 0 : 0xFFFFFF) : constrained;
+        NSInteger pageRGB = pagePixel(view, 80), headerRGB = pagePixel(header, 30);
+        if (pageRGB != expected || headerRGB != expected)
+            HARNESS_FAIL(@"crop height %@ light %d contrast %d: page #%06lX header #%06lX expected #%06lX",
+                         height, light, contrast, (long)pageRGB, (long)headerRGB, (long)expected);
+    }
+}
+
+static void checkPictureContrast(UIView *home, UIView *library) {
+    SGBackgroundSelect(SGBackgroundArtwork);
+    for (NSNumber *increased in @[@NO, @YES]) {
+        contrast = increased.boolValue;
+        changed(UIAccessibilityDarkerSystemColorsStatusDidChangeNotification);
+        UIView *dark = library.subviews.firstObject, *light = home.subviews.firstObject;
+        [dark layoutIfNeeded];
+        [light layoutIfNeeded];
+        cover = solidImage(UIColor.blackColor, CGSizeMake(16, 16));
+        changed(SGCurrentArtworkDidChange);
+        HARNESS_CHECK(pagePixel(dark, 100) == 0 && pagePixel(light, 100) == (contrast ? 0xB3B3B3 : 0xA0A0A0));
+        cover = solidImage(UIColor.whiteColor, CGSizeMake(16, 16));
+        changed(SGCurrentArtworkDidChange);
+        HARNESS_CHECK(pagePixel(light, 100) == 0xFFFFFF && pagePixel(dark, 100) == (contrast ? 0x4D4D4D : 0x595959));
+        cover = solidImage(UIColor.redColor, CGSizeMake(16, 16));
+        changed(SGCurrentArtworkDidChange);
+        HARNESS_CHECK(pagePixel(dark, 100) == (contrast ? 0xA00000 : 0xB60000));
+        HARNESS_CHECK(pagePixel(light, 100) == (contrast ? 0xFF9696 : 0xFF7474));
+        checkPictureCrop(NO);
+        checkPictureCrop(YES);
+    }
+    cover = nil;
+    contrast = NO;
+    changed(UIAccessibilityDarkerSystemColorsStatusDidChangeNotification);
+    SGBackgroundSelect(SGBackgroundSolid);
 }
 
 static void checkLive(UIView *home, UICollectionView *search) {
@@ -1877,18 +1992,28 @@ static void checkLive(UIView *home, UICollectionView *search) {
     checkLibraryBackground(home.window);
     NSString *mixed = SGRThemeDuplicate(@"light", @"Dark Library");
     HARNESS_CHECK(mixed && SGRThemeSetColor(mixed, @"library", @"canvas", @0));
+    HARNESS_CHECK(SGRThemeSetColor(mixed, @"library", @"glass", @0x292929));
     UIView *library = [[_TtC28YourLibrary_YourLibraryXImpl15YourLibraryView alloc] initWithFrame:home.bounds];
     [home.window addSubview:library];
     HARNESS_CHECK(SGPageColors.style == UIUserInterfaceStyleLight && library.overrideUserInterfaceStyle == UIUserInterfaceStyleDark);
     UIView *libraryBack = library.subviews.firstObject;
     HARNESS_CHECK([libraryBack isKindOfClass:SGAppBackgroundView.class]);
     HARNESS_CHECK(rgb([UIColor colorWithCGColor:libraryBack.layer.backgroundColor]) == 0x121212);
+    checkPictureContrast(home, library);
     [library removeFromSuperview];
     HARNESS_CHECK(SGRThemeDelete(mixed));
     puts("background: fresh dark Library uses its page contrast under a Light preset");
     HARNESS_CHECK(SGRThemeSelect(@"light"));
     HARNESS_CHECK(!home.layer.backgroundColor && rgb(SGRPrimary()) == 0x15171A);
-    HARNESS_CHECK(SGIsLightColor(home.subviews.firstObject.layer.backgroundColor));
+    UIColor *lightFill = [UIColor colorWithCGColor:home.subviews.firstObject.layer.backgroundColor];
+    HARNESS_CHECK(brightness(lightFill) >= 0.40 && brightness(lightFill) < 0.45);
+    HARNESS_CHECK(brightness(lightFill) / brightness(SGRSecondary()) >= 4.5);
+    contrast = YES;
+    changed(UIAccessibilityDarkerSystemColorsStatusDidChangeNotification);
+    UIColor *highFill = [UIColor colorWithCGColor:home.subviews.firstObject.layer.backgroundColor];
+    HARNESS_CHECK(brightness(highFill) > brightness(lightFill) && brightness(highFill) / brightness(SGRSecondary()) >= 7);
+    contrast = NO;
+    changed(UIAccessibilityDarkerSystemColorsStatusDidChangeNotification);
     options.sections.firstObject.rows[0].action();
     HARNESS_CHECK(rgb([UIColor colorWithCGColor:home.layer.backgroundColor]) == 0xF2F4F8);
     HARNESS_CHECK(SGRThemeSelect(@"dark"));

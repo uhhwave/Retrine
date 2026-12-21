@@ -1776,6 +1776,8 @@
 "settings.lyrics.auto_translation.skip.switch" = "Skipped: switched off in Lyrics › Translation & AI";
 "settings.lyrics.auto_translation.subtitle" = "Translates lyrics that come without a translation";
 "settings.lyrics.auto_translation.title" = "Automatic translation";
+"settings.lyrics.behind_mic.subtitle" = "When the controls hide, lyrics fade at the bottom edge instead of above the mic.";
+"settings.lyrics.behind_mic.title" = "Lyrics behind the mic";
 "settings.lyrics.break.interlude" = "Interlude";
 "settings.lyrics.break.intro" = "Intro";
 "settings.lyrics.break.outro" = "Outro";

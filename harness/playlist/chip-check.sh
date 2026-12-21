@@ -24,6 +24,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>playlist-chip</string>
+<key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIdentifier</key><string>com.retrine.playlist-chip</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>UIApplicationSceneManifest</key><dict>
@@ -38,10 +39,10 @@ PLIST
 for legacy in 0 1; do
     xcrun clang -DLEGACY_LIST=$legacy -target "$TARGET" -fobjc-arc -isysroot "$SDK" \
         -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$SRC" -I"$SRC/Redesigned/Playlist" -I"$OUT" \
-        "$HERE/chip-check.m" "$HERE/../scene.m" "$OUT/chip.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGPrefs.m" \
+        "$HERE/../catalyst-start.c" "$HERE/chip-check.m" "$HERE/../scene.m" "$OUT/chip.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGPrefs.m" \
         "$OUT/recommendations.m" "$OUT/sections.o" -L"$SDK/usr/lib/swift" -L"$SDK/System/iOSSupport/usr/lib/swift" \
         -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -o "$APP/Contents/MacOS/playlist-chip"
     codesign -f -s - "$APP" >/dev/null 2>&1
-    "$APP/Contents/MacOS/playlist-chip"
+    sh "$HERE/../launch-catalyst.sh" "$APP" 'Playlist chip row: passed'
 done
 HARNESS_BUILD_DIR="$OUT/detail" sh "$HERE/rows-check.sh" catalyst

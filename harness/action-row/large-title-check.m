@@ -1,0 +1,235 @@
+#import "Core/SGCore.h"
+#import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Album/Album.h"
+#import "Shared/AlbumQueue/AlbumPage.h"
+#import "pages.inc"
+
+#define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #expr); exit(1); } } while (0)
+
+static BOOL modern = YES, pinned;
+BOOL SGRedesignAvailable(void) { return modern; }
+BOOL SGRedesignedUI(void) { return YES; }
+BOOL SGRLayoutNavigationTitle(UINavigationController *navigation, UIView *control) { return pinned; }
+void SGRRefreshPinnedTitles(void) {}
+void SGRedesignForceFlags(NSString *owner, NSDictionary *flags) {}
+__weak UIView *sgr_albumRoot;
+NSNotificationName const SGRFieldColorDidChangeNotification = @"field";
+SGRArtworkField *SGRPageFieldIn(UIView *page, const void *key, NSString *name) { return nil; }
+SGRArtworkField *SGRPageFieldOn(UIView *view, const void *key) { return nil; }
+UIColor *SGRNeutralField(void) { return nil; }
+BOOL SGRPageFullCover(NSString *key) { return NO; }
+void SGRClearCellPaint(UIView *view) {}
+UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cacheKey) { return nil; }
+
+@implementation SGAlbumQueuePage
++ (NSString *)albumURI:(UIViewController *)page { return page.restorationIdentifier; }
+@end
+@interface _TtC18Profile_CommonImpl11ProfileView : UIView @end
+@implementation _TtC18Profile_CommonImpl11ProfileView @end
+@interface FTPViewController : UIViewController @end
+@implementation FTPViewController @end
+@interface CollectionArtistViewController : UIViewController @end
+@implementation CollectionArtistViewController @end
+
+@interface Item : UINavigationItem
+@property (nonatomic) NSUInteger writes;
+@end
+@implementation Item
+- (void)setStandardAppearance:(UINavigationBarAppearance *)appearance {
+    self.writes++;
+    [super setStandardAppearance:appearance];
+}
+@end
+
+@interface Page : UIViewController
+@property (nonatomic, strong) UINavigationItem *replacement;
+@end
+@implementation Page
+- (UINavigationItem *)navigationItem { return self.replacement ?: super.navigationItem; }
+@end
+
+@interface Swipe : NSObject
+@property (nonatomic, strong) UIViewController *from, *to;
+@property (nonatomic) BOOL isCancelled;
+@property (nonatomic, copy) void (^finish)(id);
+@end
+@implementation Swipe
+- (UIViewController *)viewControllerForKey:(UITransitionContextViewControllerKey)key {
+    return [key isEqual:UITransitionContextFromViewControllerKey] ? self.from : self.to;
+}
+- (BOOL)animateAlongsideTransition:(id)animation completion:(void (^)(id))completion {
+    self.finish = completion;
+    return YES;
+}
+@end
+
+@interface Navigation : UINavigationController
+@property (nonatomic, strong) Swipe *swipe;
+@end
+@implementation Navigation
+- (id<UIViewControllerTransitionCoordinator>)transitionCoordinator {
+    return self.swipe ? (id)self.swipe : super.transitionCoordinator;
+}
+@end
+
+static void checkMask(UIView *title, BOOL hidden) {
+    if ((title.layer.mask != nil) != hidden)
+        NSLog(@"expected hidden=%d: %@, children=%@", hidden, title, title.subviews);
+    CHECK((title.layer.mask != nil) == hidden);
+    CHECK(title.accessibilityElementsHidden == hidden);
+    CHECK(title.userInteractionEnabled != hidden);
+}
+
+static void swipe(Navigation *nav, UIView *title, UILabel *label, UIViewController *from, UIViewController *to,
+                  BOOL cancel, BOOL finalHidden) {
+    Swipe *swipe = [Swipe new];
+    swipe.from = from;
+    swipe.to = to;
+    swipe.isCancelled = cancel;
+    nav.swipe = swipe;
+    for (UIViewController *endpoint in @[from, to]) {
+        label.text = endpoint.navigationItem.title;
+        [title layoutSubviews];
+        checkMask(title, ![label.text isEqual:@"Home"]);
+        if ([endpoint isKindOfClass:Page.class])
+            CHECK(endpoint.navigationItem.largeTitleDisplayMode == UINavigationItemLargeTitleDisplayModeNever);
+    }
+    nav.swipe = nil;
+    CHECK(swipe.finish);
+    swipe.finish(swipe);
+    checkMask(title, finalHidden);
+}
+
+static void toggle(BOOL show) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults removeVolatileDomainForName:NSArgumentDomain];
+    [defaults setVolatileDomain:@{SGRKeyPageTitleWhenScrolled: @(show)} forName:NSArgumentDomain];
+    [NSNotificationCenter.defaultCenter postNotificationName:NSUserDefaultsDidChangeNotification object:defaults];
+    __block BOOL drained = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{ drained = YES; });
+    while (!drained) [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:NSDate.distantFuture];
+}
+
+int main(void) {
+    @autoreleasepool {
+        UIViewController *home = [UIViewController new];
+        home.title = @"Home";
+        home.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
+        Navigation *nav = [[Navigation alloc] initWithRootViewController:home];
+        nav.navigationBar.prefersLargeTitles = YES;
+        nav.traitOverrides.displayScale = 2;
+        [nav.view layoutIfNeeded];
+        UIView *large = [NSClassFromString(@"_UINavigationBarLargeTitleView") new];
+        UIView *small = [NSClassFromString(@"_UINavigationBarTitleControl") new];
+        CHECK(large && small);
+        UILabel *label = [UILabel new];
+        [large insertSubview:label atIndex:0];
+        for (UIView *title in @[large, small]) {
+            title.userInteractionEnabled = YES;
+            [nav.view addSubview:title];
+            [title didMoveToWindow];
+            checkMask(title, NO);
+        }
+        Page *album = [Page new];
+        album.restorationIdentifier = @"spotify:album:fixture";
+        album.view.accessibilityIdentifier = @"CreativeWorkPlatform.CreativeWorkTemplateView";
+        Page *artist = [Page new];
+        artist.view.accessibilityIdentifier = @"creator-page";
+        Page *profile = [Page new];
+        [profile.view addSubview:[_TtC18Profile_CommonImpl11ProfileView new]];
+        for (UIViewController *page in @[album, [FTPViewController new], [CollectionArtistViewController new], artist, profile]) {
+            page.title = NSStringFromClass(page.class);
+            page.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
+            [nav pushViewController:page animated:NO];
+            [page loadViewIfNeeded];
+            [page viewWillAppear:NO];
+            CHECK(page.navigationItem.largeTitleDisplayMode == UINavigationItemLargeTitleDisplayModeNever);
+            [large layoutSubviews];
+            checkMask(large, YES);
+            page.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAutomatic;
+            [large layoutSubviews];
+            CHECK(page.navigationItem.largeTitleDisplayMode == UINavigationItemLargeTitleDisplayModeNever);
+            [nav popViewControllerAnimated:NO];
+            [large layoutSubviews];
+            checkMask(large, NO);
+            CHECK(nav.navigationBar.prefersLargeTitles && home.navigationItem.largeTitleDisplayMode == UINavigationItemLargeTitleDisplayModeAlways);
+        }
+        puts("PASS album, playlist, collection artist, artist, profile and Home");
+        [nav pushViewController:album animated:NO];
+        Item *item = [[Item alloc] initWithTitle:@"Album"];
+        album.replacement = item;
+        [large layoutSubviews];
+        CHECK(album.navigationItem.largeTitleDisplayMode == UINavigationItemLargeTitleDisplayModeNever);
+        SGRClearPageNavigationBar(album.view);
+        CHECK(item.standardAppearance);
+        item.writes = 0;
+        album.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
+        SGRClearPageNavigationBar(album.view);
+        CHECK(album.navigationItem.largeTitleDisplayMode == UINavigationItemLargeTitleDisplayModeNever);
+        CHECK(!item.writes);
+        UINavigationBarAppearance *opaque = [UINavigationBarAppearance new];
+        [opaque configureWithOpaqueBackground];
+        opaque.backgroundColor = UIColor.blackColor;
+        item.scrollEdgeAppearance = opaque;
+        SGRClearPageNavigationBar(album.view);
+        CHECK(item.writes && ![item.scrollEdgeAppearance.backgroundColor isEqual:UIColor.blackColor]);
+        puts("PASS replacement item, mode reset and appearance idempotency");
+        artist.title = @"Artist";
+        swipe(nav, large, label, home, album, NO, YES);
+        swipe(nav, large, label, album, artist, NO, YES);
+        swipe(nav, large, label, album, home, YES, YES);
+        swipe(nav, large, label, album, home, NO, NO);
+        item.title = @"Home";
+        swipe(nav, large, label, home, album, NO, YES);
+        swipe(nav, large, label, album, home, YES, YES);
+        swipe(nav, large, label, album, home, NO, NO);
+        item.title = @"Album";
+        puts("PASS matching-name Home title during completed and cancelled mixed swipes");
+        UIViewController *settings = [UIViewController new];
+        settings.title = @"Settings";
+        CHECK(settings.navigationItem.largeTitleDisplayMode == UINavigationItemLargeTitleDisplayModeAutomatic);
+        item.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAutomatic;
+        [large layoutSubviews];
+        [nav pushViewController:settings animated:NO];
+        [settings loadViewIfNeeded];
+        [settings viewWillAppear:NO];
+        [large layoutSubviews];
+        CHECK(settings.navigationItem.largeTitleDisplayMode == UINavigationItemLargeTitleDisplayModeAlways);
+        checkMask(large, NO);
+        [nav popViewControllerAnimated:NO];
+        [large layoutSubviews];
+        CHECK(settings.navigationItem.largeTitleDisplayMode == UINavigationItemLargeTitleDisplayModeAutomatic);
+        CHECK(item.largeTitleDisplayMode == UINavigationItemLargeTitleDisplayModeNever);
+        checkMask(large, YES);
+        settings.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+        [nav pushViewController:settings animated:NO];
+        [settings viewWillAppear:NO];
+        CHECK(settings.navigationItem.largeTitleDisplayMode == UINavigationItemLargeTitleDisplayModeNever);
+        [nav popViewControllerAnimated:NO];
+        puts("PASS Automatic inherits Home across detail, resets on pop and respects explicit Never");
+        settings.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
+        [nav pushViewController:settings animated:NO];
+        [large layoutSubviews];
+        checkMask(large, NO);
+        CHECK(settings.navigationItem.largeTitleDisplayMode == UINavigationItemLargeTitleDisplayModeAlways);
+        [nav popViewControllerAnimated:NO];
+        [large layoutSubviews];
+        checkMask(large, YES);
+        puts("PASS mixed and detail transitions, interactive completion and cancellation");
+        for (NSNumber *available in @[@YES, @NO]) {
+            modern = available.boolValue;
+            toggle(NO);
+            checkMask(small, YES);
+            toggle(YES);
+            checkMask(small, NO);
+            pinned = YES;
+            [small layoutSubviews];
+            checkMask(small, modern);
+            pinned = NO;
+            [small layoutSubviews];
+            checkMask(large, YES);
+        }
+        puts("PASS compact title preference and pinned ownership on modern and legacy paths");
+    }
+    return 0;
+}

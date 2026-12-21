@@ -14,7 +14,7 @@ SDK=$(xcrun --sdk macosx --show-sdk-path)
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" \
     -I"$SRC" -I"$SRC/Redesigned/Home" -Wall -Werror -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations \
-    "$HERE/main.m" "$HERE/../scene.m" \
+    "$HERE/../catalyst-start.c" "$HERE/main.m" "$HERE/../scene.m" \
     "$SRC/Redesigned/Home/HomeTiles.m" "$SRC/Redesigned/Home/HomeShelves.m" "$SRC/Redesigned/Kit/SGRGlass.m" \
     "$SRC/Redesigned/Kit/SGRRestyle.m" "$SRC/Redesigned/Kit/SGRTokens.m" \
     "$SRC/Core/SGLog.m" "$SRC/Core/SGViewTree.m" "$SRC/Settings/SGPageStyle.m" "$SRC/Core/SGLocalize.m" \
@@ -27,6 +27,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>home-tiles-check</string>
+<key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIdentifier</key><string>com.retrine.hometiles.check</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>UIApplicationSceneManifest</key><dict>
@@ -40,8 +41,11 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 codesign -f -s - "$APP" >/dev/null 2>&1
-"$APP/Contents/MacOS/home-tiles-check"
-"$APP/Contents/MacOS/home-tiles-check" -spotifyglass.redesign.glass.tint 3
-"$APP/Contents/MacOS/home-tiles-check" -spotifyglass.redesign.home.shortcutGlass NO
-"$APP/Contents/MacOS/home-tiles-check" -harness.below26 YES
-"$APP/Contents/MacOS/home-tiles-check" -harness.below26 YES -spotifyglass.redesign.legacyglass YES
+check() {
+    sh "$HERE/../launch-catalyst.sh" "$APP" 'PASS Home tiles' --args "$@"
+}
+check
+check -spotifyglass.redesign.glass.tint 3
+check -spotifyglass.redesign.home.shortcutGlass NO
+check -harness.below26 YES
+check -harness.below26 YES -spotifyglass.redesign.legacyglass YES

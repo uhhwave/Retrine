@@ -78,6 +78,38 @@ static UIButton *lyricsMenuIn(UIView *stage) {
     [link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
 
+static void checkMicFade(SGRKaraokeView *lyrics) {
+    UIView *mic = [lyrics valueForKey:@"sing"];
+    UIScrollView *scroll = [lyrics valueForKey:@"scroll"];
+    UILabel *credit = [lyrics valueForKey:@"credit"];
+    CAGradientLayer *fade = (id)scroll.layer.mask;
+    BOOL hidden = mic.hidden;
+    NSString *text = credit.text;
+    CGRect frame = credit.frame;
+    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    id previous = [store objectForKey:SGRKeyLyricsBehindMic];
+    [store removeObjectForKey:SGRKeyLyricsBehindMic];
+    SGPrefsChanged();
+    mic.hidden = NO;
+    lyrics.extrasHidden = YES;
+    CGFloat height = lyrics.bounds.size.height;
+    HARNESS_CHECK(fade.locations.count == 5 && [fade.locations[3] doubleValue] * height < CGRectGetMinY(mic.frame));
+    credit.text = @"Lyrics from fixture";
+    credit.frame = CGRectMake(0, scroll.contentInset.bottom + height, 100, 24);
+    SGModRow *row = SGRLyricsBehindMicRow();
+    SGSetEnabled(row.key, YES);
+    row.changed(YES);
+    HARNESS_CHECK(fade.locations.count == 5 && [fade.locations[2] doubleValue] == .9 && [fade.locations[3] doubleValue] == 1);
+    CGFloat end = scroll.contentSize.height - scroll.bounds.size.height + scroll.contentInset.bottom;
+    HARNESS_CHECK(CGRectGetMaxY(credit.frame) - end < CGRectGetMinY(mic.frame));
+    credit.frame = frame;
+    credit.text = text;
+    mic.hidden = hidden;
+    lyrics.extrasHidden = NO;
+    [store setObject:previous forKey:row.key];
+    SGPrefsChanged();
+}
+
 - (void)runAdaptiveChecks {
     BOOL checkCompactHeader = !getenv("HARNESS_NO_LYRICS");
     BOOL checkLandscapeBadge = getenv("HARNESS_LANDSCAPE") != NULL;
@@ -286,6 +318,7 @@ static UIButton *lyricsMenuIn(UIView *stage) {
                                  CGRectGetMinY(thumbnail) - CGRectGetMaxY(grabber), NSStringFromCGRect(grabber));
                 NSLog(@"[harness] rendered compact lyrics thumbnail %@ 22 pt under the grabber %@", NSStringFromCGRect(thumbnail),
                       NSStringFromCGRect(grabber));
+                checkMicFade([compactOverlay valueForKey:@"madeLyrics"]);
             } else {
                 if (CGRectGetMinY(thumbnail) < CGRectGetMaxY(headerFrame))
                     HARNESS_FAIL(@"compact lyrics thumbnail %@ overlaps header %@", NSStringFromCGRect(thumbnail), NSStringFromCGRect(headerFrame));

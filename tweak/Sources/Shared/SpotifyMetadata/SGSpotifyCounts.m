@@ -174,10 +174,16 @@ static BOOL validCounts(id counts) {
         if ([record[@"expires"] timeIntervalSinceNow] > 0) _records[uri] = record;
     }
 }
+- (NSDictionary *)snapshot {
+    [self readCache];
+    return [_records copy];
+}
+static NSDictionary *liveCounts(NSDictionary *record) {
+    return [record[@"expires"] timeIntervalSinceNow] > 0 ? record[@"counts"] : nil;
+}
 - (NSDictionary *)countsForURI:(NSString *)uri {
     [self readCache];
-    NSDictionary *record = _records[uri];
-    return [record[@"expires"] timeIntervalSinceNow] > 0 ? record[@"counts"] : nil;
+    return liveCounts(_records[uri]);
 }
 - (void)storeCounts:(NSDictionary *)counts forURI:(NSString *)uri {
     [self readCache];
@@ -218,6 +224,7 @@ static const int64_t kBatchWindowMillis = 150;
     SGSpotifyCountsCache *_cache;
     dispatch_queue_t _queue;
     NSMutableArray<SGCountListener> *_waiting;
+    NSDictionary *_snapshot;
     BOOL _busy;
 }
 + (instancetype)shared {
@@ -235,10 +242,19 @@ static const int64_t kBatchWindowMillis = 150;
     _transport = [transport copy];
     _queue = dispatch_queue_create("retrine.track-counts", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
     _waiting = [NSMutableArray array];
+    dispatch_async(_queue, ^{
+        NSDictionary *snapshot = [self->_cache snapshot];
+        dispatch_async(dispatch_get_main_queue(), ^{ [self publish:snapshot]; });
+    });
     return self;
 }
 - (void)loadTrack:(NSString *)uri current:(BOOL (^)(void))current completion:(void (^)(NSNumber *))done {
     if (!SGSpotifyValidURI(uri, @"track")) { done(nil); return; }
+    NSDictionary *hit = liveCounts(_snapshot[uri]);
+    if (hit) {
+        if (current()) done(hit[uri]);
+        return;
+    }
     if (_waiting.count >= kMaxWaitingRows) {
         NSIndexSet *stale = [_waiting indexesOfObjectsPassingTest:^BOOL(SGCountListener listener, NSUInteger i, BOOL *stop) {
             return !listener(nil);
@@ -253,8 +269,22 @@ static const int64_t kBatchWindowMillis = 150;
     }];
     [self schedule];
 }
+- (void)publish:(NSDictionary *)snapshot {
+    _snapshot = snapshot;
+    NSArray *listeners = _waiting;
+    _waiting = [NSMutableArray array];
+    for (SGCountListener listener in listeners) {
+        NSString *uri = listener(nil);
+        if (!uri) continue;
+        NSDictionary *hit = liveCounts(snapshot[uri]);
+        if (hit) listener(hit);
+        else [_waiting addObject:listener];
+    }
+    _busy = NO;
+    [self schedule];
+}
 - (void)schedule {
-    if (_busy || !_waiting.count) return;
+    if (!_snapshot || _busy || !_waiting.count) return;
     _busy = YES;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kBatchWindowMillis * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         NSArray *listeners = self->_waiting;
@@ -265,16 +295,10 @@ static const int64_t kBatchWindowMillis = 150;
             if (uri) [tracks addObject:uri];
         }
         dispatch_async(self->_queue, ^{
-            NSMutableDictionary *result = [NSMutableDictionary dictionary];
-            NSMutableArray *missing = [NSMutableArray array];
-            for (NSString *uri in tracks) {
-                NSDictionary *hit = [self->_cache countsForURI:uri];
-                if (hit) [result addEntriesFromDictionary:hit];
-                else [missing addObject:uri];
-            }
+            NSArray *missing = tracks.array;
 #if DEBUG || SG_DRIVER
-            if (missing.count) SGLog(@"track counts: request kind=%llu tracks=%lu cached=%lu",
-                (unsigned long long)kPlayCountExtension, (unsigned long)missing.count, (unsigned long)(tracks.count - missing.count));
+            if (missing.count) SGLog(@"track counts: request kind=%llu tracks=%lu",
+                (unsigned long long)kPlayCountExtension, (unsigned long)missing.count);
 #endif
             SGSpotifyFetchCounts(missing, self->_transport, self->_queue, ^(NSDictionary *counts) {
 #if DEBUG || SG_DRIVER
@@ -284,14 +308,13 @@ static const int64_t kBatchWindowMillis = 150;
 #endif
                 for (NSString *uri in missing) {
                     NSNumber *count = counts[uri];
-                    if (count) result[uri] = count;
                     [self->_cache storeCounts:count ? @{uri: count} : nil forURI:uri];
                 }
                 if (missing.count) [self->_cache save];
+                NSDictionary *snapshot = [self->_cache snapshot];
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    for (SGCountListener listener in listeners) listener(result);
-                    self->_busy = NO;
-                    [self schedule];
+                    [self publish:snapshot];
+                    for (SGCountListener listener in listeners) listener(counts ?: @{});
                 });
             });
         });

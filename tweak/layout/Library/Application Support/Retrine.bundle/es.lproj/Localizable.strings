@@ -1759,6 +1759,8 @@
 "settings.lyrics.auto_translation.skip.switch" = "Omitido: desactivado en Letras › Traducción e IA";
 "settings.lyrics.auto_translation.subtitle" = "Traduce las letras que vienen sin traducción";
 "settings.lyrics.auto_translation.title" = "Traducción automática";
+"settings.lyrics.behind_mic.subtitle" = "Al ocultarse los controles, la letra se desvanece en el borde inferior en lugar de encima del micrófono.";
+"settings.lyrics.behind_mic.title" = "Letra detrás del micrófono";
 "settings.lyrics.break.interlude" = "Interludio";
 "settings.lyrics.break.intro" = "Intro";
 "settings.lyrics.break.outro" = "Outro";

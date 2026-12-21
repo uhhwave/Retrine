@@ -3,6 +3,7 @@
 #import "Settings/SGModPage.h"
 #import "Shared/AppBackground/SGBackgroundContrast.h"
 #import "Shared/AppBackground/SGAppBackground.h"
+#import "Shared/AppBackground/SGAppBackgroundStore.h"
 
 @interface SGRThemePalette ()
 @property (nonatomic) UIUserInterfaceStyle style;
@@ -50,6 +51,9 @@ SGRThemePalette *SGRThemeResolve(NSDictionary *preset, NSString *page, UIColor *
     CGFloat backdrop = SGLuminanceRGB(SGMixRGB(light ? 0 : 0xFFFFFF, glass, SGRThemeGlassOpacity));
     CGFloat worst = light ? MIN(SGLuminanceRGB(canvas), MIN(SGLuminanceRGB(card), backdrop))
                           : MAX(SGLuminanceRGB(canvas), MAX(SGLuminanceRGB(card), backdrop));
+    // Reserve the full readable surface range for browsing instead of matching the preset's own shades.
+    if (SGBackgroundEffectiveMode() != SGBackgroundDefault && ![page isEqual:@"player"])
+        worst = light ? MIN(worst, surface) : MAX(worst, surface);
     objc_setAssociatedObject((__bridge id)palette.canvas.CGColor, SGBackgroundCanvasKey(), @(worst), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     CGFloat textRatio = increasedContrast ? 7 : 4.5, lineRatio = increasedContrast ? 4.5 : 3;
     CGFloat ink = (worst + 0.05) * (light ? 1 / textRatio : textRatio) - 0.05;

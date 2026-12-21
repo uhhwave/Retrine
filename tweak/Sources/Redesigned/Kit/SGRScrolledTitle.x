@@ -3,6 +3,7 @@
 #import "Core/SGCore.h"
 #import "SGRActionRow.h"
 #import "SGRHeaderInfo.h"
+#import "SGRPageTitle.h"
 #import "Redesigned/Playlist/Playlist.h"
 #import "Redesigned/Artist/Artist.h"
 
@@ -10,7 +11,7 @@
 + (NSString *)albumURI:(id)controller;
 @end
 
-static char kTitleStateKey, kTransitionKey, kPageKey;
+static char kTitleStateKey, kTransitionKey, kPageKey, kInheritedTitleKey;
 static NSHashTable<UIView *> *sg_titles;
 static BOOL sg_showTitles;
 
@@ -75,6 +76,73 @@ static void restoreTitle(UIView *title) {
     objc_setAssociatedObject(title, &kTitleStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+static BOOL suppressLargeTitle(UIViewController *page) {
+    if (!isContentPage(page)) return NO;
+    SGRDisableLargeTitle(page.navigationItem);
+    return YES;
+}
+
+// Automatic asks the previous item, including a detail whose Never is ours rather than Spotify's.
+static void preserveInheritedTitle(UIViewController *page) {
+    UINavigationItem *item = page.navigationItem;
+    if (item.largeTitleDisplayMode != UINavigationItemLargeTitleDisplayModeAutomatic) return;
+    NSArray<UIViewController *> *stack = page.navigationController.viewControllers;
+    NSUInteger index = [stack indexOfObjectIdenticalTo:page];
+    if (index == NSNotFound || !index) return;
+    if (!objc_getAssociatedObject(stack[index - 1].navigationItem, SGRUnsuppressedModeKey())) return;
+    while (index) {
+        UINavigationItem *previous = stack[--index].navigationItem;
+        NSNumber *original = objc_getAssociatedObject(previous, SGRUnsuppressedModeKey());
+        UINavigationItemLargeTitleDisplayMode mode = original ? original.integerValue : previous.largeTitleDisplayMode;
+        if (mode == UINavigationItemLargeTitleDisplayModeNever) return;
+        if (mode == UINavigationItemLargeTitleDisplayModeAlways) break;
+    }
+    objc_setAssociatedObject(page, &kInheritedTitleKey, item, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    item.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
+}
+
+static void applyLargeTitle(UIView *title) {
+    UINavigationController *navigation = navigationOf(title);
+    id<UIViewControllerTransitionCoordinator> transition = navigation.transitionCoordinator;
+    UIViewController *from = [transition viewControllerForKey:UITransitionContextFromViewControllerKey];
+    UIViewController *to = [transition viewControllerForKey:UITransitionContextToViewControllerKey];
+    if (!from || !to || (from != navigation.topViewController && to != navigation.topViewController)) {
+        if (suppressLargeTitle(navigation.topViewController)) concealTitle(title);
+        else restoreTitle(title);
+        return;
+    }
+
+    BOOL leaving = suppressLargeTitle(from);
+    BOOL entering = suppressLargeTitle(to);
+    BOOL hide = leaving || entering;
+    if (leaving != entering) {
+        // UIKit can mount both endpoints' views under the same bar during a swipe.
+        NSString *other = (leaving ? to : from).navigationItem.title;
+        NSString *detail = (leaving ? from : to).navigationItem.title;
+        // Never already prevents the detail from expanding. A shared name cannot identify a stale detail.
+        hide = detail.length && ![other isEqual:detail] && SGFirstView(title, ^BOOL(UIView *v) {
+            return [v isKindOfClass:UILabel.class] && [((UILabel *)v).text isEqual:detail];
+        });
+    }
+    if (hide) concealTitle(title);
+    else restoreTitle(title);
+    if ((!leaving && !entering) || objc_getAssociatedObject(title, &kTransitionKey) == transition) return;
+    objc_setAssociatedObject(title, &kTransitionKey, transition, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIView *weakTitle = title;
+    __weak id weakTransition = transition;
+    BOOL registered = [transition animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        UIView *live = weakTitle;
+        if (!live || objc_getAssociatedObject(live, &kTransitionKey) != weakTransition) return;
+        objc_setAssociatedObject(live, &kTransitionKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        UIViewController *page = [context viewControllerForKey:context.isCancelled ?
+            UITransitionContextFromViewControllerKey : UITransitionContextToViewControllerKey];
+        if (navigationOf(live) && suppressLargeTitle(page)) concealTitle(live);
+        else restoreTitle(live);
+        [live setNeedsLayout];
+    }];
+    if (!registered) objc_setAssociatedObject(title, &kTransitionKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 static void applyTitle(UIView *title) {
     if (!title) return;
     if (sg_showTitles && SGBelowiOS26() && !objc_getAssociatedObject(title, &kTitleStateKey)) return;
@@ -98,6 +166,37 @@ static void applyTitle(UIView *title) {
     if (owned || (!sg_showTitles && isContentPage(navigation.topViewController))) concealTitle(title);
     else restoreTitle(title);
 }
+
+%hook UIViewController
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    if ([self.parentViewController isKindOfClass:UINavigationController.class] &&
+        self.navigationController.navigationBar.prefersLargeTitles && !suppressLargeTitle(self))
+        preserveInheritedTitle(self);
+}
+- (void)didMoveToParentViewController:(UIViewController *)parent {
+    %orig;
+    if (parent) return;
+    UINavigationItem *item = objc_getAssociatedObject(self, &kInheritedTitleKey);
+    if (!item) return;
+    objc_setAssociatedObject(self, &kInheritedTitleKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (item.largeTitleDisplayMode == UINavigationItemLargeTitleDisplayModeAlways)
+        item.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAutomatic;
+}
+%end
+
+%group LargeTitle
+%hook _UINavigationBarLargeTitleView
+- (void)didMoveToWindow {
+    %orig;
+    applyLargeTitle((UIView *)self);
+}
+- (void)layoutSubviews {
+    %orig;
+    applyLargeTitle((UIView *)self);
+}
+%end
+%end
 
 %hook _UINavigationBarTitleControl
 - (void)didMoveToWindow {
@@ -132,5 +231,8 @@ static void applyTitle(UIView *title) {
         });
     }];
     %init;
-    SGRequireClasses(@[@"_UINavigationBarTitleControl"]);
+    if (NSClassFromString(@"_UINavigationBarLargeTitleView")) {
+        %init(LargeTitle);
+    }
+    SGRequireClasses(@[@"_UINavigationBarTitleControl", @"_UINavigationBarLargeTitleView"]);
 }

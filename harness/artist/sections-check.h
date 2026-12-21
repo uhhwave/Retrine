@@ -1,4 +1,9 @@
 #import "Core/SGViewTree.h"
+#import "Shared/AppBackground/SGAppBackgroundStore.h"
+
+static SGBackgroundMode backgroundMode;
+SGBackgroundMode SGBackgroundEffectiveMode(void) { return backgroundMode; }
+NSNotificationName const SGAppBackgroundChanged = @"SGAppBackgroundChanged";
 
 extern BOOL fixtureReduceTransparency, fixtureContrast;
 
@@ -73,6 +78,21 @@ static void verifySections(UIView *page) {
             UIColor *tint = checkCardInk(card, word, NO, 4.5);
             HARNESS_CHECK(![tint isEqual:last]);
             last = tint;
+        }
+        if ([kind isEqual:@"Components.UI.AlbumReleaseCard"]) {
+            backgroundMode = SGBackgroundPhoto;
+            [NSNotificationCenter.defaultCenter postNotificationName:SGAppBackgroundChanged object:nil];
+            UIVisualEffectView *pane = (id)card.subviews.firstObject;
+            HARNESS_CHECK(!pane.effect && sameColor(word.textColor, UIColor.whiteColor));
+            CAGradientLayer *film = (id)pane.contentView.layer.sublayers.lastObject;
+            HARNESS_CHECK(film.colors.count > 0);
+            for (id color in film.colors) {
+                CGFloat opacity = CGColorGetAlpha((__bridge CGColorRef)color);
+                HARNESS_CHECK(opacity > 0 && opacity < 0.5);
+            }
+            backgroundMode = SGBackgroundDefault;
+            [NSNotificationCenter.defaultCenter postNotificationName:SGAppBackgroundChanged object:nil];
+            HARNESS_CHECK(sameColor(checkCardInk(card, word, NO, 4.5), last));
         }
         fixtureReduceTransparency = YES;
         [NSNotificationCenter.defaultCenter postNotificationName:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];

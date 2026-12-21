@@ -15,6 +15,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>FluidInk</string>
+<key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIdentifier</key><string>com.retrine.player.fluidink</string>
 <key>CFBundleVersion</key><string>1</string>
 </dict></plist>
@@ -25,7 +26,7 @@ xcrun clang -DSGR_FLUID_FRAME_PROBE -fobjc-arc -target "$(uname -m)-apple-ios17.
     "$here/fluid-ink-check.m" "$gpu" "$src/Redesigned/Kit/SGRFluid.m" "$src/Redesigned/Kit/SGRTokens.m" \
     "$src/Core/SGLog.m" "$src/Core/SGLocalize.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreImage -framework Metal \
-    -o "$app/Contents/MacOS/FluidInk"
+    "$here/../catalyst-start.c" -o "$app/Contents/MacOS/FluidInk"
 sh "$here/../catalyst-scene.sh" "$app" FluidInkApp
 codesign -f -s - "$app" >/dev/null
-"$app/Contents/MacOS/FluidInk"
+sh "$here/../launch-catalyst.sh" "$app" 'PASS: Smooth minimum blur .* area average, maximum channel/luma error .*'

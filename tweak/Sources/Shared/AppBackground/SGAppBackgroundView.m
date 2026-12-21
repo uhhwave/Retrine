@@ -11,9 +11,43 @@
 @implementation SGAppBackgroundLayer
 @end
 
+static NSInteger pictureSample(CGImageRef image, CGFloat aspect, BOOL light) {
+    enum { side = 16, count = side * side };
+    uint8_t pixels[count][4];
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef context = CGBitmapContextCreate(pixels, side, side, 8, side * 4, space,
+        kCGBitmapByteOrder32Big | (CGBitmapInfo)kCGImageAlphaNoneSkipLast);
+    CGColorSpaceRelease(space);
+    if (!context) return light ? 0 : 0xFFFFFF;
+    CGRect bounds = CGRectMake(0, 0, side, side);
+    CGContextSetGrayFillColor(context, light ? 1 : 0, 1);
+    CGContextFillRect(context, bounds);
+    // Map the page's centered aspect-fill crop, not the entire source, onto the sample grid.
+    CGFloat ratio = CGImageGetWidth(image) / (aspect * CGImageGetHeight(image));
+    CGFloat width = side * MAX(1, ratio), height = side * MAX(1, 1 / ratio);
+    CGContextDrawImage(context, CGRectMake((side - width) / 2, (side - height) / 2, width, height), image);
+    CGContextRelease(context);
+
+    // Ignore isolated highlights (shadows in Light), but retain the sample's hue for sRGB blending.
+    typedef struct { NSInteger rgb; CGFloat luminance; } Sample;
+    Sample samples[count];
+    for (int i = 0; i < count; i++) {
+        NSInteger rgb = (pixels[i][0] << 16) | (pixels[i][1] << 8) | pixels[i][2];
+        samples[i] = (Sample){rgb, SGLuminanceRGB(rgb)};
+    }
+    qsort_b(samples, count, sizeof(Sample), ^int(const void *a, const void *b) {
+        CGFloat x = ((const Sample *)a)->luminance, y = ((const Sample *)b)->luminance;
+        return x < y ? -1 : x > y;
+    });
+    const int quartile = count / 4;
+    return samples[light ? quartile : count - 1 - quartile].rgb;
+}
+
 @implementation SGAppBackgroundView {
     CALayer *_picture;
     SGAppBackgroundLayer *_region;
+    CGFloat _sampleAspect, _target;
+    BOOL _light;
 }
 
 + (Class)layerClass { return SGAppBackgroundLayer.class; }
@@ -31,11 +65,22 @@
     return self;
 }
 
+- (void)updatePictureOpacity {
+    if (!_picture.contents || CGRectIsEmpty(self.bounds)) return;
+    CGFloat aspect = self.bounds.size.width / self.bounds.size.height;
+    if (_sampleAspect == aspect) return;
+    _sampleAspect = aspect;
+    NSInteger rgb = pictureSample((__bridge CGImageRef)_picture.contents, aspect, _light);
+    _picture.opacity = 1 - SGBackgroundBlend(rgb, _light, _target);
+    _region.sublayers.firstObject.opacity = _picture.opacity;
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     _picture.frame = self.bounds;
+    [self updatePictureOpacity];
     if (_region.superlayer) [self coverBacking:_region.superlayer];
     [CATransaction commit];
 }
@@ -66,7 +111,8 @@
     SGBackgroundMode mode = SGBackgroundEffectiveMode();
     BOOL light = theme.style == UIUserInterfaceStyleLight;
     NSNumber *bound = objc_getAssociatedObject((__bridge id)theme.canvas.CGColor, SGBackgroundCanvasKey());
-    CGFloat target = bound ? bound.doubleValue : (UIAccessibilityDarkerSystemColorsEnabled() ? 0.025 : 0.055);
+    // Native and stock Dark use white primary text, not a resolved theme palette.
+    CGFloat target = bound ? bound.doubleValue : 1.05 / (UIAccessibilityDarkerSystemColorsEnabled() ? 7 : 4.5) - 0.05;
     UIColor *color = theme.canvas ?: UIColor.blackColor;
     UIImage *image = nil;
     if (mode == SGBackgroundSolid) color = SGColorRGB(SGConstrainRGB(SGBackgroundRGB(), light, target));
@@ -74,17 +120,18 @@
     else if (mode == SGBackgroundArtwork) image = SGCurrentArtwork();
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    if (image) {
+    if (image.CGImage) {
         color = light ? UIColor.whiteColor : UIColor.blackColor;
-        NSInteger extreme = SGConstrainRGB(light ? 0 : 0xFFFFFF, light, target) & 255;
-        _picture.opacity = (light ? 255 - extreme : extreme) / 255.0;
+        if (_light != light || _target != target) _sampleAspect = 0;
+        _light = light;
+        _target = target;
     }
     self.layer.backgroundColor = color.CGColor;
     _region.backgroundColor = color.CGColor;
     CALayer *copy = _region.sublayers.firstObject;
-    copy.opacity = _picture.opacity;
     id contents = (__bridge id)image.CGImage;
     if (_picture.contents != contents) {
+        _sampleAspect = 0;
         [_picture removeAnimationForKey:@"artwork"];
         [copy removeAnimationForKey:@"artwork"];
         if (contents && self.window && mode == SGBackgroundArtwork && !UIAccessibilityIsReduceMotionEnabled()) {
@@ -97,6 +144,7 @@
         _picture.contents = contents;
         copy.contents = contents;
     }
+    [self updatePictureOpacity];
     [CATransaction commit];
 }
 @end

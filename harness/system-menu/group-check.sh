@@ -18,6 +18,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>group-check</string>
+<key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIdentifier</key><string>com.retrine.system-menu.group-check</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>UIApplicationSceneManifest</key><dict>
@@ -32,7 +33,7 @@ PLIST
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -g -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$SRC" -Wno-deprecated-declarations \
     -I"$SRC/Redesigned/Kit" -I"$SRC/Redesigned/ContextMenu" -Wl,-dead_strip \
-    "$HERE/group-check.m" "$HERE/legacy-check.m" "$HERE/../scene.m" "$OUT"/*.gen.m \
+    "$HERE/../catalyst-start.c" "$HERE/group-check.m" "$HERE/legacy-check.m" "$HERE/../scene.m" "$OUT"/*.gen.m \
     "$SRC/Redesigned/ContextMenu/SGRDropdownController.m" "$SRC/Redesigned/Kit/SGRAlertScreen.m" "$SRC/Redesigned/NowPlaying/DJQueueButton.m" \
     "${RESTYLE_SOURCE:-$SRC/Redesigned/Kit/SGRRestyle.m}" "$SRC/Redesigned/Kit/SGRRollingDigits.m" "$SRC/Redesigned/Kit/SGRRefinements.m" \
     "$SRC/Redesigned/Kit/SGRGlass.m" "$SRC/Redesigned/Kit/SGRTokens.m" "$SRC/Redesigned/Kit/SGRPalette.m" \
@@ -41,6 +42,10 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -g -isysroot
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreImage -framework Foundation -framework CoreText \
     -o "$APP/Contents/MacOS/group-check"
 codesign -f -s - "$APP" > /dev/null 2>&1
-"$APP/Contents/MacOS/group-check" -spotifyglass.redesign.legacyglass YES
-"$APP/Contents/MacOS/group-check" -legacy-dropdown YES -AppleLanguages '(ko)'
-"$APP/Contents/MacOS/group-check" -legacy-dropdown YES -spotifyglass.redesign.legacyglass YES -AppleLanguages '(ko)'
+sh "$HERE/../launch-catalyst.sh" "$APP" '\[harness\] PASS header group' --args -spotifyglass.redesign.legacyglass YES
+legacy() {
+    sh "$HERE/../launch-catalyst.sh" "$APP" '\[harness\] PASS legacy dropdown, peer policy and alert' \
+        --args -legacy-dropdown YES "$@" -AppleLanguages '(ko)'
+}
+legacy
+legacy -spotifyglass.redesign.legacyglass YES

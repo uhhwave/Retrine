@@ -9,7 +9,7 @@ APP=$OUT/HomeShelvesCheck.app
 mkdir -p "$APP/Contents/MacOS"
 "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Redesigned/Home/HomeSections.x" > "$OUT/HomeSections.gen.m"
 SDK=$(xcrun --sdk macosx --show-sdk-path)
-for SOURCE in "$HERE/shelves.m" "$HERE/../scene.m" "$SRC/Redesigned/Home/HomeShelves.m" \
+for SOURCE in "$HERE/../catalyst-start.c" "$HERE/shelves.m" "$HERE/../scene.m" "$SRC/Redesigned/Home/HomeShelves.m" \
     "$SRC/Redesigned/Kit/SGRRestyle.m" "$SRC/Redesigned/Kit/SGRTokens.m" \
     "$SRC/Core/SGLocalize.m" "$SRC/Core/SGLog.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGPrefs.m"; do
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot "$SDK" \
@@ -28,6 +28,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>home-shelves-check</string>
+<key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIdentifier</key><string>com.retrine.homeshelves.check</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>UIApplicationSceneManifest</key><dict>
@@ -41,12 +42,11 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 codesign -f -s - "$APP" >/dev/null 2>&1
-"$APP/Contents/MacOS/home-shelves-check"
-SG_SHELF_ANIMATED=1 "$APP/Contents/MacOS/home-shelves-check"
-SG_SHELF_CASE=trailing "$APP/Contents/MacOS/home-shelves-check"
-SG_SHELF_CASE=unavailable "$APP/Contents/MacOS/home-shelves-check"
-SG_SHELF_CASE=store-apply "$APP/Contents/MacOS/home-shelves-check"
-SG_SHELF_CASE=store-alone "$APP/Contents/MacOS/home-shelves-check"
-SG_SHELF_CASE=store-drain "$APP/Contents/MacOS/home-shelves-check"
-SG_SHELF_CASE=store-drain-retained "$APP/Contents/MacOS/home-shelves-check"
-SG_SHELF_CASE=no-transaction "$APP/Contents/MacOS/home-shelves-check"
+check() {
+    sh "$HERE/../launch-catalyst.sh" "$APP" 'PASS Home shelves' "$@"
+}
+check
+check --env SG_SHELF_ANIMATED=1
+for scenario in trailing unavailable store-apply store-alone store-drain store-drain-retained no-transaction; do
+    check --env "SG_SHELF_CASE=$scenario"
+done

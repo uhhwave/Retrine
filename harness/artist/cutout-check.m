@@ -710,7 +710,7 @@ static void checkHiddenReleases(UINavigationController *nav) {
             checkSettings(nav);
             if ([sgh_mode isEqualToString:@"off"]) checkHiddenReleases(nav);
         }
-        NSLog(@"[harness] PASS cut-out Play, %@", sgh_mode);
+        printf("PASS cut-out Play, %s\n", sgh_mode.UTF8String);
         fflush(NULL);
         exit(0);
     });

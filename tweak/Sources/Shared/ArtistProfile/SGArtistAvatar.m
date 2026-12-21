@@ -36,13 +36,14 @@ static NSSet *portraitKeys(NSData *data, NSString *uri) {
 
 @interface SGArtistAvatar : NSObject
 @property (nonatomic, copy) NSString *key;
+@property (nonatomic, copy) NSString *statsURI;
 @property (nonatomic, copy) NSString *artist;
 @property (nonatomic, strong) UIImageView *overlay;
 @end
 
 // Only immutable inputs and decoded pixels cross the serial worker boundary.
 static dispatch_queue_t worker;
-static NSMapTable<UIImageView *, SGArtistAvatar *> *hosts;
+static NSMapTable<UIView *, SGArtistAvatar *> *hosts;
 static SGAccountScope *account;
 static NSUInteger generation;
 static NSMutableDictionary<NSString *, NSSet *> *portraits;
@@ -55,10 +56,15 @@ static NSTimeInterval retrySeconds;
 static dispatch_block_t retry;
 static BOOL renewed;
 
-static void refresh(UIImageView *host, SGArtistAvatar *binding, UIImage *loaded);
+static void refresh(UIView *host, SGArtistAvatar *binding, UIImage *loaded);
+
+static NSString *selectedArtist(SGArtistAvatar *binding) {
+    if (binding.statsURI) return [choices containsObject:binding.statsURI] ? binding.statsURI : nil;
+    return artists[binding.key];
+}
 
 static void refreshAll(void) {
-    for (UIImageView *host in hosts.keyEnumerator.allObjects) refresh(host, [hosts objectForKey:host], nil);
+    for (UIView *host in hosts.keyEnumerator.allObjects) refresh(host, [hosts objectForKey:host], nil);
 }
 
 static void load(NSString *uri) {
@@ -73,17 +79,24 @@ static void load(NSString *uri) {
             [loading removeObject:uri];
             if (!image) return;
             [cache setObject:image forKey:uri cost:CGImageGetBytesPerRow(image.CGImage) * CGImageGetHeight(image.CGImage)];
-            for (UIImageView *host in hosts.keyEnumerator.allObjects) {
+            for (UIView *host in hosts.keyEnumerator.allObjects) {
                 SGArtistAvatar *binding = [hosts objectForKey:host];
-                if ([artists[binding.key] isEqual:uri]) refresh(host, binding, image);
+                if ([selectedArtist(binding) isEqual:uri]) refresh(host, binding, image);
             }
         });
     });
 }
 
-static void refresh(UIImageView *host, SGArtistAvatar *binding, UIImage *loaded) {
-    NSString *uri = artists[binding.key];
+static CGRect avatarFrame(UIView *host, BOOL stats) {
     CGRect frame = host.bounds;
+    if (stats) {
+        // StatsDetailsArtistSwiftUIView draws the 88pt avatar after the rank, centered in a 112pt row.
+        const CGFloat side = 88, rankWidth = 28;
+        CGFloat x = host.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft ?
+            CGRectGetMaxX(frame) - rankWidth - side : CGRectGetMinX(frame) + rankWidth;
+        CGRect portrait = CGRectMake(x, CGRectGetMidY(frame) - side / 2, side, side);
+        return CGRectContainsRect(frame, portrait) ? portrait : CGRectZero;
+    }
     UIView *holder = host.superview;
     UIView *outer = [holder.accessibilityIdentifier isEqual:@"Encore.ImageView"] ? holder.superview : nil;
     for (UIView *clip = holder; clip; clip = clip == holder ? outer : nil) {
@@ -92,6 +105,12 @@ static void refresh(UIImageView *host, SGArtistAvatar *binding, UIImage *loaded)
         CGRect visible = [host convertRect:clip.bounds fromView:clip];
         if (CGRectContainsRect(frame, visible)) frame = visible;
     }
+    return frame;
+}
+
+static void refresh(UIView *host, SGArtistAvatar *binding, UIImage *loaded) {
+    NSString *uri = selectedArtist(binding);
+    CGRect frame = avatarFrame(host, binding.statsURI != nil);
     BOOL eligible = uri.length && account == SGAccountScope.current && host.window && !CGRectIsEmpty(frame) &&
         CGRectGetWidth(frame) == CGRectGetHeight(frame);
     UIImage *image = nil;
@@ -115,9 +134,14 @@ static void refresh(UIImageView *host, SGArtistAvatar *binding, UIImage *loaded)
     binding.artist = uri;
     if (binding.overlay.image != image) binding.overlay.image = image;
     if (!CGRectEqualToRect(binding.overlay.frame, frame)) binding.overlay.frame = frame;
+    if (binding.statsURI) {
+        binding.overlay.layer.cornerRadius = CGRectGetWidth(frame) / 2;
+        return;
+    }
 
     // Encore bakes the silhouette into the bitmap, independently of the tile's clipping.
-    CGImageRef bitmap = host.image.CGImage;
+    UIImage *source = ((UIImageView *)host).image;
+    CGImageRef bitmap = source.CGImage;
     CGImageAlphaInfo alpha = bitmap ? CGImageGetAlphaInfo(bitmap) : kCGImageAlphaNone;
     CALayer *layer = binding.overlay.layer;
     if (alpha == kCGImageAlphaNone || alpha == kCGImageAlphaNoneSkipFirst || alpha == kCGImageAlphaNoneSkipLast) {
@@ -129,13 +153,13 @@ static void refresh(UIImageView *host, SGArtistAvatar *binding, UIImage *loaded)
     [CATransaction setDisableActions:YES];
     mask.frame = [binding.overlay convertRect:host.bounds fromView:host];
     mask.contentsGravity = host.layer.contentsGravity;
-    mask.contentsScale = host.image.scale;
+    mask.contentsScale = source.scale;
     mask.contents = (__bridge id)bitmap;
     if (!layer.mask) layer.mask = mask;
     [CATransaction commit];
 }
 
-static void bindHost(UIImageView *host, NSString *key) {
+static void bindHost(UIView *host, NSString *key, NSString *statsURI) {
     SGArtistAvatar *binding = [hosts objectForKey:host];
     if (key && host.window && (!binding || ![key isEqual:binding.key])) {
         for (UIView *v = host; v; v = v.superview)
@@ -144,7 +168,7 @@ static void bindHost(UIImageView *host, NSString *key) {
                 break;
             }
     }
-    if (!key || !host.window) {
+    if ((!key && !statsURI) || !host.window) {
         [binding.overlay removeFromSuperview];
         [hosts removeObjectForKey:host];
         return;
@@ -154,7 +178,12 @@ static void bindHost(UIImageView *host, NSString *key) {
         [hosts setObject:binding forKey:host];
     }
     binding.key = key;
+    binding.statsURI = statsURI;
     refresh(host, binding, nil);
+}
+
+void SGBindStatsArtist(UIView *content, NSString *uri) {
+    bindHost(content, nil, SGSpotifyValidURI(uri, @"artist") ? uri : nil);
 }
 
 static void publish(NSArray<NSString *> *uris) {
@@ -233,6 +262,7 @@ static void reload(void) {
             [removed minusSet:[NSSet setWithArray:uris]];
             [portraits removeObjectsForKeys:removed.allObjects];
             choices = uris;
+            refreshAll();
             resolve(0, NO);
         });
     });
@@ -247,7 +277,7 @@ static void reload(void) {
     loading = [NSMutableSet set];
     cache = [NSCache new];
     cache.totalCostLimit = 16 * 1024 * 1024;
-    SGObserveArtistImages(^(UIImageView *host, NSString *key) { bindHost(host, key); });
+    SGObserveArtistImages(^(UIImageView *host, NSString *key) { bindHost(host, key, nil); });
     [NSNotificationCenter.defaultCenter addObserverForName:SGScopedHeadersDidChange object:nil queue:nil
         usingBlock:^(NSNotification *note) {
             if (note.object != account || !choices || portraits.count == choices.count) return;

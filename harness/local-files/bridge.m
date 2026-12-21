@@ -125,7 +125,9 @@ UIColor *SGRFieldColorFor(UIColor *color) { return color; }
 @end
 
 static UIImage *square(UIColor *color) {
-    return [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(4, 4)]
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = 2;
+    return [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(4, 4) format:format]
         imageWithActions:^(UIGraphicsImageRendererContext *context) {
             [color setFill]; UIRectFill(CGRectMake(0, 0, 4, 4));
         }];
@@ -260,6 +262,57 @@ static void checkBarArtworkResume(void) {
     CHECK(!SGCurrentArtwork());
     SGRSetNowPlayingArtwork(current, b.URI.absoluteString, SGRArtworkQualityLow);
     CHECK(SGRNowPlayingArtwork(&uri, NULL) == current && [uri isEqual:b.URI.absoluteString]);
+
+    holder.frame = CGRectMake(0, 0, 40, 40);
+    holder.traitOverrides.displayScale = 2;
+    a.metadata = @{@"image_large_url": @"https://127.0.0.1:0/image/a",
+                   @"image_url": @"spotify:image:ab67616d0000b2730123456789abcdef01234567"};
+    b.metadata = @{@"image_large_url": @"https://127.0.0.1:0/image/b",
+                   @"image_url": @"spotify:image:ab67616d0000b273bbbbbbbbbbbbbbbbbbbbbbbb"};
+    SGFixtureTag(previous, @"0123456789abcdef01234567");
+    SGFixtureTag(current, @"bbbbbbbbbbbbbbbbbbbbbbbb");
+    [imageView removeFromSuperview];
+    [bar viewDidLayoutSubviews];
+    SGFixtureLoadedImage = previous;
+    state.track = a;
+    reportTrack();
+    imageView.frame = holder.bounds;
+    imageView.image = nil;
+    imageView.alpha = 0;
+    [holder addSubview:imageView];
+    UIImageView *placeholder = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"photo"]];
+    UIView *placeholderView = [[UIView alloc] initWithFrame:holder.bounds];
+    [placeholderView addSubview:placeholder];
+    [holder addSubview:placeholderView];
+    reportTrack();
+    UIImageView *shown = (id)holder.subviews.lastObject;
+    CHECK(SGCurrentArtwork() == previous && [shown isKindOfClass:UIImageView.class] && shown.image == previous &&
+          !shown.hidden && shown.alpha == 1 && CGRectEqualToRect(shown.frame, holder.bounds));
+    [holder removeFromSuperview];
+    UIView *firstHolder = holder;
+    holder = [[UIView alloc] initWithFrame:firstHolder.frame];
+    holder.traitOverrides.displayScale = 2;
+    holder.accessibilityIdentifier = @"Encore.ImageView";
+    [card addSubview:holder];
+    UIImageView *nextBitmap = [[UIImageView alloc] initWithFrame:holder.bounds];
+    nextBitmap.alpha = 0;
+    [holder addSubview:nextBitmap];
+    SGFixtureLoadedImage = current;
+    state.track = b;
+    reportTrack();
+    CHECK(SGCurrentArtwork() == current && ((UIImageView *)holder.subviews.lastObject).image == current &&
+          holder.subviews.lastObject.alpha == 1 && !holder.subviews.lastObject.hidden && ![shown isDescendantOfView:firstHolder]);
+    nextBitmap.alpha = 1;
+    nextBitmap.image = square(UIColor.grayColor);
+    [bar viewDidLayoutSubviews];
+    nextBitmap.image = previous;
+    CHECK(SGCurrentArtwork() == current && ((UIImageView *)holder.subviews.lastObject).image == current);
+    nextBitmap.image = current;
+    CHECK(holder.subviews.count == 1 && holder.subviews.firstObject == nextBitmap);
+    SGFixtureLoadedImage = nil;
+    state.track = nil;
+    reportTrack();
+    puts("PASS: loaded row survives nil, placeholder and stale native delivery until handoff");
 
     puts("PASS: activation preserves the displayed owner until a track-bound delivery");
 }

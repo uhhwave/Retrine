@@ -216,18 +216,19 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     "$SRC/Core/SGViewTree.m" "$SRC/Core/SGLocalize.m" "$HERE/../no-restart.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreText \
     -framework Foundation -framework NaturalLanguage -framework Symbols \
-    -o "$APP/Contents/MacOS/SceneGate"
+    "$HERE/../catalyst-start.c" -o "$APP/Contents/MacOS/SceneGate"
 
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>SceneGate</string>
+<key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIdentifier</key><string>com.retrine.player.lyricsscenegate</string>
 <key>CFBundleVersion</key><string>1</string>
 </dict></plist>
 PLIST
 sh "$HERE/../catalyst-scene.sh" "$APP" SceneGateApp
 codesign -f -s - "$APP" >/dev/null 2>&1
-"$APP/Contents/MacOS/SceneGate"
-SG_GATE_LINE_OFF=1 "$APP/Contents/MacOS/SceneGate"
+sh "$HERE/../launch-catalyst.sh" "$APP" 'lyrics scene gate: .* passed'
+sh "$HERE/../launch-catalyst.sh" "$APP" 'lyrics scene gate (line off): .* passed' --env SG_GATE_LINE_OFF=1

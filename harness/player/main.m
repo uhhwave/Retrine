@@ -4446,6 +4446,18 @@ static void installSettingsWorkProbes(void) {
 // is covered, stopped once it is closed; the Buttons chips; and the card and the chips laid out whole at narrow widths
 // and the largest text.
 - (void)runSettingsChecks {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    id hideMode = [defaults objectForKey:SGRKeyLyricsAutoHide];
+    SGModRow *behindMic = SGRLyricsBehindMicRow();
+    HARNESS_CHECK(!behindMic.defaultOn && [behindMic.key isEqual:SGRKeyLyricsBehindMic]);
+    SGSetInt(SGRKeyLyricsAutoHide, SGRLyricsHideOff);
+    HARNESS_CHECK(!behindMic.visible());
+    SGSetInt(SGRKeyLyricsAutoHide, SGRLyricsHideControls);
+    HARNESS_CHECK(behindMic.visible());
+    SGSetInt(SGRKeyLyricsAutoHide, SGRLyricsHideAll);
+    HARNESS_CHECK(behindMic.visible());
+    [defaults setObject:hideMode forKey:SGRKeyLyricsAutoHide];
+    SGPrefsChanged();
     installSettingsWorkProbes();
     UIViewController *headerUnit = _units.firstObject;
     static char contextKey, closeKey, moreKey;

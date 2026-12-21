@@ -13,7 +13,7 @@ mkdir -p "$CFFIXED_USER_HOME/Library/Preferences"
 SDK=$(xcrun --sdk macosx --show-sdk-path)
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter \
     -Wno-deprecated-declarations -isysroot "$SDK" -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" \
-    -I "$SRC" \
+    -I "$SRC" "$HERE/../catalyst-start.c" \
     "$HERE/check.m" "$SRC/Settings/SGSettingsIndex.m" "$SRC/Settings/SGModPage.m" "$SRC/Settings/SGPage.m" \
     "$SRC/Settings/SGPageStyle.m" "$SRC/Settings/SGGlowSwitch.m" "$SRC/Core/SGLocalize.m" "$SRC/Core/SGPrefs.m" \
     "$SRC/Core/SGLog.m" "$SRC/Core/SGFlagForce.m" "$SRC/Core/SGUIMode.m" "$SRC/Core/SGViewTree.m" "$SRC"/Core/SG*Glass*.m \
@@ -24,6 +24,7 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>settings-search</string>
+<key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleIdentifier</key><string>com.retrine.settings-search-check</string>
 <key>CFBundleVersion</key><string>1</string>
 <key>LSUIElement</key><true/>
@@ -36,7 +37,8 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 codesign -f -s - "$APP"
-"$APP/Contents/MacOS/settings-search" -AppleLanguages '(en)'
-for look in native redesigned; do
-    "$APP/Contents/MacOS/settings-search" -AppleLanguages '(en)' "$look"
-done
+sh "$HERE/../launch-catalyst.sh" "$APP" 'settings search: \([1-9][0-9]*\)/\1 passed' --args -AppleLanguages '(en)'
+sh "$HERE/../launch-catalyst.sh" "$APP" 'PASS settings search tint: spotifyglass\.accent, cached and active, preferences and theme, Clear' \
+    --args -AppleLanguages '(en)' native
+sh "$HERE/../launch-catalyst.sh" "$APP" 'PASS settings search tint: spotifyglass\.redesign\.accent, cached and active, preferences and theme, Clear' \
+    --args -AppleLanguages '(en)' redesigned

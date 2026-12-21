@@ -663,6 +663,7 @@ static void checkNewSources(void) {
         ]} ]};
     result = SGLyricsPlusResult(plus);
     CHECK(result.wordTimed && result.karaokeLines.firstObject.timing == SGKaraokeTimingWords);
+    CHECK(!result.karaokeLines.firstObject.voiceIndex && result.karaokeLines.firstObject.align == SGKaraokeAlignLeading);
     CHECK([SGKaraokeLineText(result.karaokeLines.firstObject) isEqualToString:@"Hello world"]);
     CHECK(result.karaokeLines.firstObject.words[1].joined && !result.karaokeLines.firstObject.words[2].joined);
     CHECK(result.karaokeLines.firstObject.backing.start == 1700 && [result.provider isEqualToString:@"LyricsPlus · Made-up catalog"]);
@@ -681,6 +682,28 @@ static void checkNewSources(void) {
         @{@"time": @5000, @"duration": @1000, @"text": @"Second"}, @{@"time": @1000, @"duration": @1000, @"text": @"First"}]};
     result = SGLyricsPlusResult(linePlus);
     CHECK(result.synced && !result.wordTimed && result.karaokeLines.firstObject.start == 1000 && [result.provider isEqualToString:@"LyricsPlus"]);
+    NSDictionary *ensemble = @{@"type": @"Line", @"metadata": @{@"agents": @{
+        @"v1": @{@"type": @"person"}, @"V2": @{@"type": @"GROUP"}, @"v3": @{@"alias": @"Choir", @"type": @"group"}}},
+        @"lyrics": @[
+            @{@"time": @5000, @"duration": @500, @"text": @"Together", @"element": @{@"singer": @"choir"}},
+            @{@"time": @1000, @"duration": @500, @"text": @"First", @"element": @{@"singer": @"v1"}},
+            @{@"time": @2000, @"duration": @500, @"text": @"♪"},
+            @{@"time": @3000, @"duration": @500, @"text": @"Reply", @"element": @{@"singer": @"v2"}}]};
+    NSArray<SGKaraokeLine *> *parts = SGLyricsPlusResult(ensemble).karaokeLines;
+    CHECK([[parts valueForKey:@"voiceIndex"] isEqual:(@[@0,@1,@2])]);
+    CHECK([[parts valueForKey:@"groupNumber"] isEqual:(@[@0,@1,@2])]);
+    NSArray *wordRows = @[
+        @{@"time": @4000, @"duration": @500, @"text": @"Together", @"element": @{@"singer": @"choir"},
+          @"syllabus": @[@{@"time": @4000, @"duration": @500, @"text": @"Together"}]},
+        @{@"time": @1000, @"duration": @500, @"text": @"Lead", @"element": @{@"singer": @"v1"},
+          @"syllabus": @[@{@"time": @1000, @"duration": @500, @"text": @"Lead"}]},
+        @{@"time": @1000, @"duration": @500, @"text": @"Other", @"element": @{@"singer": @"v2"},
+          @"syllabus": @[@{@"time": @1000, @"duration": @500, @"text": @"Other"}]}];
+    parts = SGLyricsPlusResult(@{@"type": @"Word", @"metadata": ensemble[@"metadata"], @"lyrics": wordRows}).karaokeLines;
+    CHECK([[parts valueForKey:@"voice"] isEqual:(@[@"v1", @"v2", @"choir"])]);
+    CHECK([[parts valueForKey:@"voiceIndex"] isEqual:(@[@0,@1,@2])]);
+    CHECK([[parts valueForKey:@"groupNumber"] isEqual:(@[@0,@1,@2])]);
+    CHECK([[parts valueForKey:@"align"] isEqual:(@[@0,@1,@0])]);
     CHECK(!SGLyricsPlusResult(@{@"type": @"Word", @"lyrics": @[@{@"time": @0, @"duration": @1, @"text": @"x", @"syllabus": @[@{@"text": @"x", @"time": @"nan", @"duration": @1}]}]}));
     CHECK(!SGLyricsPlusResult(@{@"type": @"Line", @"lyrics": @[@{@"time": @YES, @"duration": @1, @"text": @"x"}]}));
 
@@ -897,7 +920,43 @@ static void checkLanguagesAndTitles(void) {
     printf("language: ja/ko/en/es, repeated lines, kana override and uncertainty passed; titles: %lu cases; furigana: 6 cases, UTF-16 and concurrent cache passed; note copy passed\n", (unsigned long)titles.count);
 }
 
+static void checkVoiceTimingUpgrade(void) {
+    NSArray<SGKaraokeLine *> *solo = SGKaraokeEstimatedLines(@[@1000, @2000], @[@"First", @"Reply"]);
+    for (SGKaraokeLine *line in solo) line.voice = @"v1";
+    SGKaraokeAlignVoices(solo);
+    NSArray<SGKaraokeLine *> *duet = SGTTMLLines(@"<tt><p><span begin='1' end='2'>First</span></p>"
+        "<p><span begin='2' end='3'>Reply</span></p></tt>");
+    duet[1].align = SGKaraokeAlignTrailing;
+    duet[1].backing = SGKaraokeEstimatedLines(@[@2000], @[@"Echo"]).firstObject;
+    duet[1].backing.align = SGKaraokeAlignTrailing;
+    NSArray<SGKaraokeLine *> *merged = SGLyricsMergeTiming(solo, duet);
+    CHECK(merged[0].align == SGKaraokeAlignLeading && merged[1].timing == SGKaraokeTimingWords);
+    CHECK(!merged[1].voice.length && merged[1].align == SGKaraokeAlignTrailing);
+    CHECK(merged[1].backing.align == SGKaraokeAlignTrailing);
+
+    solo[1].voice = @"choir";
+    solo[1].groupNumber = 1;
+    SGKaraokeAlignVoices(solo);
+    merged = SGLyricsMergeTiming(solo, duet);
+    CHECK([merged[1].voice isEqual:@"choir"] && merged[1].voiceIndex == 1 && merged[1].groupNumber == 1);
+    CHECK(merged[1].align == SGKaraokeAlignTrailing && merged[1].backing.align == SGKaraokeAlignTrailing);
+}
+
 static void checkVoiceScaling(void) {
+    NSArray<SGKaraokeLine *> *parts = SGTTMLLines(@"<tt xmlns:ttm='http://www.w3.org/ns/ttml#metadata'>"
+        "<head><metadata><ttm:agent type='group' xml:id='all'/><ttm:agent type='group' xml:id='choir'/></metadata></head>"
+        "<body><p begin='5' end='6' ttm:agent='choir'>Again</p>"
+        "<p begin='1' end='2' ttm:agent='all'>One</p><p begin='2' end='3' ttm:agent='b'>Two</p>"
+        "<p begin='2' end='4' ttm:agent='c'>Three</p><p begin='4' end='5' ttm:agent='choir'>"
+        "<span begin='4' end='5'>Four</span><span ttm:role='x-bg'><span begin='4' end='5'>Echo</span></span></p>"
+        "</body></tt>");
+    CHECK([[parts valueForKey:@"voice"] isEqual:(@[@"choir",@"all",@"b",@"c",@"choir"])]);
+    CHECK([[parts valueForKey:@"voiceIndex"] isEqual:(@[@3,@0,@1,@2,@3])]);
+    CHECK([[parts valueForKey:@"groupNumber"] isEqual:(@[@2,@1,@0,@0,@2])]);
+    CHECK([[parts valueForKey:@"align"] isEqual:(@[@1,@0,@1,@0,@1])]);
+    CHECK(parts[4].backing.align == SGKaraokeAlignTrailing);
+    SGKaraokeLine *copy = [parts[4] copy];
+    CHECK(copy.voiceIndex == 3 && copy.groupNumber == 2);
     for (NSNumber *size in @[@10000, @20000]) {
         NSMutableArray<SGKaraokeLine *> *lines = [NSMutableArray array];
         for (NSUInteger i = 0; i < size.unsignedIntegerValue; i++) {
@@ -912,11 +971,9 @@ static void checkVoiceScaling(void) {
         NSTimeInterval began = NSProcessInfo.processInfo.systemUptime;
         SGKaraokeAlignVoices(lines);
         NSTimeInterval elapsed = NSProcessInfo.processInfo.systemUptime - began;
-        for (SGKaraokeLine *line in lines) {
-            SGKaraokeAlign expected = [line.voice isEqual:@"voice-1"] ? SGKaraokeAlignTrailing : SGKaraokeAlignLeading;
-            CHECK(line.align == expected);
-            if (line.backing) CHECK(line.backing.align == expected);
-        }
+        CHECK(duplicate.voiceIndex == 0 && lines[2].align == SGKaraokeAlignLeading);
+        CHECK(lines.lastObject.voiceIndex == size.unsignedIntegerValue - 1);
+        CHECK(lines.lastObject.align == SGKaraokeAlignTrailing && lines.lastObject.backing.align == SGKaraokeAlignTrailing);
         printf("voice scaling: %lu distinct agents, %.6fs\n", (unsigned long)size.unsignedIntegerValue, elapsed);
     }
 }
@@ -1454,6 +1511,7 @@ int main(int argc, char **argv) {
         checkLRCTiming();
         checkMalformedTiming();
         checkVoiceScaling();
+        checkVoiceTimingUpgrade();
         checkQQWordsAndArtists();
         checkCloserCover();
         checkQQMixedCredit(@"林俊杰", @[], @206, YES);

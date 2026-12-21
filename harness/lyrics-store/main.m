@@ -389,6 +389,26 @@ int main(void) {
               @"start": @1000, @"end": @1500, @"align": @0, @"timing": @1, @"pronunciationMade": @NO}]};
         SGKaraokeLine *old = SGLyricsStoreDecode(legacy, &credit).firstObject;
         CHECK([old.words.firstObject.text isEqual:@"Old lyrics"] && !old.translation && [credit isEqual:@"Old provider"]);
+        NSMutableArray *voices = [NSMutableArray array];
+        for (NSString *name in @[@"v1", @"v2", @"v3", @"v4"]) {
+            NSMutableDictionary *part = [legacy[@"lines"][0] mutableCopy];
+            part[@"voice"] = name;
+            [voices addObject:part];
+        }
+        NSArray<SGKaraokeLine *> *ensemble = SGLyricsStoreDecode(@{@"v":@1, @"lines":voices}, NULL);
+        CHECK([[ensemble valueForKey:@"voiceIndex"] isEqual:(@[@0,@1,@2,@3])]);
+        CHECK(ensemble.lastObject.align == SGKaraokeAlignTrailing);
+        ensemble.lastObject.groupNumber = 1;
+        NSData *binary = [NSPropertyListSerialization dataWithPropertyList:SGLyricsStoreEncode(ensemble, nil)
+            format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+        SGKaraokeLine *chorus = SGLyricsStoreDecode([NSPropertyListSerialization propertyListWithData:binary options:0 format:nil error:nil], NULL).lastObject;
+        CHECK(chorus.voiceIndex == 3 && chorus.groupNumber == 1);
+        for (NSDictionary *invalid in @[@{@"voiceIndex": @(-1)}, @{@"voiceIndex": @YES}, @{@"voiceIndex": @1.5},
+                @{@"groupNumber": @1}, @{@"voiceIndex": @1, @"groupNumber": @3}, @{@"voiceIndex": @1, @"groupNumber": @"1"}]) {
+            NSMutableDictionary *part = [voices.lastObject mutableCopy];
+            [part addEntriesFromDictionary:invalid];
+            CHECK(!SGLyricsStoreDecode((@{@"v":@1, @"lines":@[part]}), NULL));
+        }
         NSString *oversized = [@"界" stringByPaddingToLength:22000 withString:@"界" startingAtIndex:0];
         for (id value in @[@42, @[], @{}, NSNull.null, oversized]) {
             NSMutableDictionary *damaged = [legacy[@"lines"][0] mutableCopy]; damaged[@"translation"] = value;
