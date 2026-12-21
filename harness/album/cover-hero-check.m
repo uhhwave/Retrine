@@ -665,7 +665,7 @@ static void checkVerifiedEdition(void) {
     NSString *portrait = @"spotify:album:0000000000000000000022";
     NSString *scoped = @"spotify:album:0000000000000000000023";
     NSString *store = NSLocale.currentLocale.countryCode.lowercaseString ?: @"us";
-    NSString *portraitKey = [NSString stringWithFormat:@"page-still\n%@\n%@\nartist\nfixture album", store, portrait];
+    NSString *portraitKey = [NSString stringWithFormat:@"page-still\n2\n%@\n%@\nartist\nfixture album", store, portrait];
     NSString *scopedKey = [NSString stringWithFormat:@"album\n8\n%@\nartist\nfixture album\nyear\n2024\ntracks\n12", store];
     NSString *detailKey = [NSString stringWithFormat:@"page-detail\n%@\nfixture album\n%g\n%@", store, SGMotionPixels(), address];
     NSDictionary *answers = @{[@"album\nverified4\n" stringByAppendingString:fixtureURI]: @{@"url":address, @"at":NSDate.date},

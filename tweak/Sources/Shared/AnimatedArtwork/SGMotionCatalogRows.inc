@@ -31,7 +31,8 @@ static id mergeRecord(id a, id b) {
 }
 
 // A full page may have left out the album beside its single, so only a complete result may fall back to one.
-static SGRowVideo rowVideoIndex(NSArray *records, NSString *artist, NSString *album, NSNumber *tracks, NSString **exactVideo, BOOL *identified, BOOL *hadCandidates) {
+static SGRowVideo rowVideoIndex(NSArray *records, NSString *artist, NSString *album, SGReleaseKind kind, NSNumber *tracks, NSNumber *year, NSNumber *explicit,
+                                NSString **exactVideo, BOOL *identified, BOOL *hadCandidates) {
     *identified = NO;
     if (hadCandidates) *hadCandidates = NO;
     NSMutableArray *candidates = [NSMutableArray array], *exactArtists = [NSMutableArray array], *foldedArtists = [NSMutableArray array];
@@ -39,14 +40,15 @@ static SGRowVideo rowVideoIndex(NSArray *records, NSString *artist, NSString *al
     NSString *singleVideo = nil, *foldedSingleVideo = nil;
     NSUInteger singles = 0, foldedSingles = 0;
     NSString *foldedArtist = foldedArtistCredit(artist);
-    for (id record in records) {
+    for (id record in inYear(records, year, NO)) {
         if (!sameRelease(record, album)) continue;
-        id isSingle = dig(record, @"attributes/isSingle");
+        SGReleaseKind candidate = appleKind(record);
+        if (!eligibleKind(kind, candidate, tracks)) continue;
         id recordArtist = dig(record, @"attributes/artistName");
         BOOL exact = [coverKey(recordArtist) isEqual:artist];
         BOOL folded = !exact && foldedArtist.length && [foldedArtistCredit(recordArtist) isEqual:foldedArtist];
-        if (!single && [isSingle isEqual:@YES]) {
-            if (complete && namedSingle(record)) {
+        if (!single && candidate == SGReleaseSingle) {
+            if (complete && [coverKey(dig(record, @"attributes/name")) hasSuffix:@" - single"]) {
                 if (exact) { singles++; singleVideo = videoOf(dig(record, @"attributes/editorialVideo")); }
                 else if (folded) { foldedSingles++; foldedSingleVideo = videoOf(dig(record, @"attributes/editorialVideo")); }
             }
@@ -54,7 +56,7 @@ static SGRowVideo rowVideoIndex(NSArray *records, NSString *artist, NSString *al
         }
         if (exact) [exactArtists addObject:record];
         else if (folded) [foldedArtists addObject:record];
-        if (!single && ![isSingle isEqual:@NO]) continue;
+        if (!single && candidate == SGReleaseUnknown) continue;
         [candidates addObject:record];
     }
     if (hadCandidates) *hadCandidates = candidates.count > 0;
@@ -62,8 +64,13 @@ static SGRowVideo rowVideoIndex(NSArray *records, NSString *artist, NSString *al
     if (exactArtists.count) {
         *identified = YES;
         NSArray *eligible = exactArtists.count > 1 && tracks.integerValue > 0 ? editionsWithCount(exactArtists, tracks) : exactArtists;
-        id record = eligible.count == 1 ? eligible.firstObject : explicitCleanPair(eligible, NULL);
+        id record = eligible.count == 1 ? eligible.firstObject : explicitCleanPair(eligible, explicit, NULL);
         *exactVideo = videoOf(dig(record, @"attributes/editorialVideo"));
+    }
+    if (!*exactVideo && exactArtists.count <= 1 && year.integerValue && permitsStudioCover(kind, album, records)) {
+        id sibling = studioCover(records, album, artist, year, nil, NO, explicit);
+        *exactVideo = videoOf(dig(sibling, @"attributes/editorialVideo"));
+        if (*exactVideo) *identified = YES;
     }
     if (!*identified && !candidates.count && singles == 1 && singleVideo) {
         *identified = YES;
@@ -75,7 +82,7 @@ static SGRowVideo rowVideoIndex(NSArray *records, NSString *artist, NSString *al
     }
     if (*identified || !candidates.count) return nil;
     if (candidates.count > 1 && tracks.integerValue > 0) [candidates setArray:editionsWithCount(candidates, tracks)];
-    id winner = explicitCleanPair(candidates, NULL);
+    id winner = explicitCleanPair(candidates, explicit, NULL);
     NSMutableArray *videos = [NSMutableArray array];
     if (winner) [videos addObject:videoOf(dig(winner, @"attributes/editorialVideo")) ?: (id)NSNull.null];
     NSMutableDictionary *exact = [NSMutableDictionary dictionary], *featured = [NSMutableDictionary dictionary];
@@ -115,11 +122,15 @@ static void matchAlbumRowsInStorefront(NSString *storefront, NSString *albumArti
     NSString *albumKey = coverKey(album);
     songCoverRecordsInStorefront(storefront, album, ^(NSArray *records) {
         if (!records || generation != sg_generation) { ready(nil); return; }
-        NSNumber *tracks = albumFact(uri, @"tracks");
+        SGReleaseKind kind = albumKind(uri);
+        NSNumber *tracks = albumFact(uri, @"tracks"), *year = albumFact(uri, @"year"), *explicit = albumRating(uri);
+        NSString *artist = coverKey(albumArtist);
+        NSNumber *identifiedYear = sg_kept[studioYearKey(uri, albumKey, artist)];
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             NSString *exact = nil;
             BOOL identified, hadCandidates = NO;
-            SGRowVideo lookup = rowVideoIndex(records, coverKey(albumArtist), albumKey, tracks, &exact, &identified, &hadCandidates);
+            NSNumber *original = identifiedYear ?: originalStudioYear(records, albumKey, artist, tracks, year);
+            SGRowVideo lookup = rowVideoIndex(records, artist, albumKey, kind, tracks, original ?: year, explicit, &exact, &identified, &hadCandidates);
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (generation != sg_generation) { ready(nil); return; }
                 if (verifiedClip(uri)) { ready(nil); deliver(nil); return; }

@@ -281,8 +281,9 @@ static dispatch_block_t sendSearch;
 static NSString *heldRecording;
 static dispatch_block_t sendRecording;
 static NSArray *spotifyArtists;           // the album metadata's artists, none by default
-static NSUInteger spotifyTrackCount = 1;  // its tracks; the first is spotify:track:0000000000000000000001
-static NSNumber *spotifyReleaseYear;
+static NSUInteger spotifyTrackCount = 2;  // its tracks; the first is spotify:track:0000000000000000000001
+static NSNumber *spotifyReleaseYear, *spotifyExplicit;
+static NSString *spotifyReleaseType;
 static BOOL spotifyMetadataFail;
 static NSString *fixtureLocale = @"en_US";
 static NSDictionary<NSString *, NSDictionary *> *storefrontBarcodes;
@@ -339,6 +340,8 @@ dispatch_block_t SGSpotifyMetadataRequestAllowConstrained(NSString *path, NSData
     for (NSString *name in spotifyArtists) [artists addObject:@{@"name": name}];
     NSMutableDictionary *payload = [@{@"external_id":ids, @"artist":artists, @"disc": @[@{@"track": gids}]} mutableCopy];
     if (spotifyReleaseYear) payload[@"date"] = @{@"year": spotifyReleaseYear};
+    if (spotifyExplicit) payload[@"explicit"] = spotifyExplicit;
+    if (spotifyReleaseType) payload[@"type"] = spotifyReleaseType;
     NSData *json = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
     dispatch_block_t send = ^{ dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ done(json, 200, nil); }); };
     if (holdMetadata) sendMetadata = send;
@@ -744,7 +747,9 @@ static void checkBarcode(void) {
     };
     spotifyUPC = nil;
     songsReply = replyWithAlbums(@[named(@"HANDS UP - Single", YES)]);
+    spotifyTrackCount = 1;
     BOOL recordingSingle = [coverWithURI(@"HANDS UP", song, @"spotify:album:0000000000000000000013").path isEqual:@"/1665303755/clip.mp4"];
+    spotifyTrackCount = 2;
     songsReply = replyWithAlbums(@[named(@"Rich Man - Single", YES)]);
     BOOL leadSingleKept = !coverWithURI(@"Rich Man - The 6th Mini Album", song, @"spotify:album:0000000000000000000014");
     fprintf(stderr, "motion: recording single %s, lead single not the album %s\n", recordingSingle ? "PASS" : "FAIL", leadSingleKept ? "PASS" : "FAIL");
@@ -980,10 +985,38 @@ static void checkArtistReleases(BOOL seed) {
     artistReleases = nil;
 }
 
+static void checkTitleScopeRelaunch(BOOL seed) {
+    NSString *albumURI = @"spotify:album:0000000000000000000813", *epURI = @"spotify:album:0000000000000000000814";
+    NSString *track = @"spotify:track:0000000000000000000002";
+    spotifyUPC = nil; spotifyArtists = @[@"Band"]; spotifyReleaseYear = @2016;
+    songsReply = recordingReply(@[]);
+    coverResults = @[appleEdition(@"album", @"X", @"Band", @12, @"full-album", nil),
+                     appleEdition(@"ep", @"X - EP", @"Band", @4, nil, nil)];
+    if (seed) {
+        spotifyReleaseType = @"ALBUM"; spotifyTrackCount = 12;
+        CHECK([playerCover(@"Band", @"X", @"Song", albumURI, track).path isEqual:@"/full-album/clip.mp4"]);
+        waitFor(^BOOL {
+            for (NSDictionary *entry in [NSDictionary dictionaryWithContentsOfURL:store].allValues)
+                if ([entry[@"url"] hasSuffix:@"/full-album/clip.mp4"]) return YES;
+            return NO;
+        });
+    }
+    spotifyReleaseType = @"EP"; spotifyTrackCount = 4;
+    SGMotionIdentifierOutcome outcome;
+    CHECK(!pageCover(@"Band", @"X", epURI, &outcome) && outcome == SGMotionIdentifierMiss);
+    CHECK(!playerCover(@"Band", @"X", @"Song", epURI, track));
+    if (!seed) {
+        spotifyReleaseType = @"ALBUM"; spotifyTrackCount = 12;
+        coverResults = @[];
+        CHECK([playerCover(@"Band", @"X", @"Song", albumURI, track).path isEqual:@"/full-album/clip.mp4"]);
+    }
+    spotifyReleaseType = nil;
+}
+
 static void checkPageRelaunch(BOOL seed) {
     NSString *uri = @"spotify:album:0000000000000000000811";
     NSString *artist = @"Artist", *title = @"Portrait";
-    NSString *key = [NSString stringWithFormat:@"page-still\nus\n%@\nartist\nportrait", uri];
+    NSString *key = [NSString stringWithFormat:@"page-still\n2\nus\n%@\nartist\nportrait", uri];
     NSString *address = @"https://fixture.invalid/player/clip.mp4";
     NSString *detailKey = [@"page-detail\nus\nportrait\n720\n" stringByAppendingString:address];
     if (seed) {
@@ -1114,7 +1147,7 @@ static void checkIssue133(void) {
             @{@"releaseDate": @"2024"}, @{@"releaseDate": @"202x"}, @{@"releaseDate": @"20220-01-01"}, @{@"releaseDate": NSNull.null},
             @{@"trackCount": @0}, @{@"trackCount": @14}, @{@"trackCount": NSNull.null},
             @{@"artistName": @"Other"}, @{@"name": @"HEROES + VILLAINS"},
-            @{@"editorialVideo": @{@"motionTallVideo3x4": @{@"video": @"https://fixture.invalid/other/master.m3u8"}}}]) {
+            @{@"releaseDate": @"2023", @"editorialVideo": @{@"motionTallVideo3x4": @{@"video": @"https://fixture.invalid/other/master.m3u8"}}}]) {
         clearCatalog();
         NSDictionary *clean = ratedEdition(name, artist, @15, change.count ? @"clean" : nil, @"2022", nil, songs);
         NSMutableDictionary *attrs = clean[@"attributes"];
@@ -1213,6 +1246,314 @@ static void checkIssue82(void) {
     clearCatalog(); // behind every answer write still queued, so the store directory can be removed
 }
 
+static void checkReissueYear(void) {
+    NSString *uri = @"spotify:album:0000000000000000000312", *track = @"spotify:track:0000000000000000000002";
+    NSString *artist = @"Nirvana", *title = @"In Utero (30th Anniversary Super Deluxe)";
+    NSString *song = @"Serve The Servants – 2023 Remaster";
+    spotifyArtists = @[artist]; spotifyTrackCount = 72; spotifyReleaseYear = @2023; spotifyReleaseType = @"ALBUM";
+    spotifyUPC = @"123456789012";
+    NSDictionary *still = appleEdition(@"1702925205", title, artist, @72, nil, nil);
+    NSMutableDictionary *attrs = still[@"attributes"];
+    attrs[@"releaseDate"] = @"1993-09-21";
+    attrs[@"upc"] = spotifyUPC;
+    NSDictionary *moving = appleEdition(@"1440858699", @"In Utero (20th Anniversary Edition)", artist, @12, @"utero", nil);
+    attrs = moving[@"attributes"];
+    attrs[@"releaseDate"] = @"1993-09-21";
+    NSMutableDictionary *videos = [attrs[@"editorialVideo"] mutableCopy];
+    videos[@"motionDetailTall"] = @{@"video":@"https://fixture.invalid/utero-detail/master.m3u8",
+                                    @"previewFrame":@{@"bgColor":@"070823"}};
+    attrs[@"editorialVideo"] = videos;
+    NSString *clip = @"/utero/clip.mp4";
+    SGMotionIdentifierOutcome outcome;
+    barcodeReply = @{@"data":@[still]};
+    coverResults = @[moving];
+    CHECK([playerCover(artist, title, song, uri, track).path isEqual:clip]);
+    clearCatalog();
+    NSURL *page = pageCover(artist, title, uri, &outcome);
+    CHECK([page.path isEqual:clip] && outcome == SGMotionIdentifierStill);
+    __block BOOL detail = NO;
+    SGMotionPageDetail(artist, title, page, 720, ^(NSURL *file, UIColor *color) {
+        CHECK([file.path isEqual:@"/utero-detail/clip.mp4"] && color);
+        detail = YES;
+    });
+    waitFor(^BOOL { return detail; });
+    detail = NO;
+    SGMotionPageDetail(artist, title, [NSURL URLWithString:@"https://fixture.invalid/other/clip.mp4"], 720, ^(NSURL *file, UIColor *color) {
+        CHECK(!file && !color);
+        detail = YES;
+    });
+    waitFor(^BOOL { return detail; });
+    clearCatalog();
+    spotifyUPC = nil; barcodeReply = nil;
+    songsReply = recordingReply(@[still, moving]);
+    coverResults = @[];
+    CHECK([playerCover(artist, title, song, uri, track).path isEqual:clip]);
+    CHECK(!SGMotionCachedAlbumAddress(uri, nil, 720));
+    clearCatalog();
+    songsReply = recordingReply(@[still]);
+    coverResults = @[moving];
+    CHECK([pageCover(artist, title, uri, &outcome).path isEqual:clip] && outcome == SGMotionIdentifierStill);
+    clearCatalog();
+    songsReply = recordingReply(@[]);
+    coverResults = @[still, moving];
+    CHECK([playerCover(artist, title, song, uri, track).path isEqual:clip]);
+    clearCatalog();
+    CHECK([pageCover(artist, title, uri, &outcome).path isEqual:clip] && outcome == SGMotionIdentifierMiss);
+    __block BOOL row = NO;
+    SGMotionAlbumRowMatcher(artist, title, uri, 720, ^(SGMotionRowMatch match) { CHECK(!match); },
+        ^(NSURL *file) { CHECK([file.path isEqual:clip]); row = YES; });
+    waitFor(^BOOL { return row; });
+    clearCatalog();
+    coverResults = @[moving];
+    CHECK(!pageCover(artist, title, uri, NULL));
+    clearCatalog();
+    spotifyReleaseYear = @1992;
+    coverResults = @[still, moving];
+    CHECK(!pageCover(artist, title, uri, NULL));
+    clearCatalog();
+    spotifyReleaseYear = @2023;
+    coverResults = @[ratedEdition(@"X", artist, @72, nil, @"1993", nil, nil),
+                     ratedEdition(@"X (Deluxe)", artist, @80, nil, @"1993", @"wrong", nil)];
+    CHECK(!playerCover(artist, @"X", song, uri, track));
+    clearCatalog();
+    coverResults = @[ratedEdition(@"X", artist, @72, nil, @"1993", @"wrong", nil)];
+    CHECK(!pageCover(artist, @"X", uri, NULL));
+    clearCatalog();
+    spotifyReleaseType = nil; spotifyReleaseYear = nil; spotifyArtists = nil; spotifyTrackCount = 2;
+    coverResults = nil; songsReply = nil; expectedTrack = nil;
+}
+
+static void checkStudioArtwork(void) {
+    NSString *track = @"spotify:track:0000000000000000000002", *uri = @"spotify:album:0000000000000000000310";
+    NSString *artist = @"Morgan Wallen", *name = @"I’m The Problem";
+    spotifyArtists = @[artist]; spotifyTrackCount = 37; spotifyReleaseYear = @2025;
+    NSArray *rows = @[@{@"attributes":@{@"name":@"What I Want", @"artistName":@"Morgan Wallen & Tate McRae"}}];
+    NSDictionary *clean = ratedEdition(name, artist, @37, @"clean", @"2025-05-16", @"P1126086521", rows);
+    NSDictionary *explicit = ratedEdition(name, artist, @37, @"explicit", @"2025-05-16", @"P1126084019", rows);
+    NSString *moving = @"/P1126084019/clip.mp4", *edited = @"/P1126086521/clip.mp4";
+    coverResults = @[clean, explicit];
+    CHECK([songCover(artist, name, nil).path isEqual:moving]);
+    for (NSString *credit in @[artist, @"Compilation"]) {
+        __block BOOL finished = NO;
+        SGMotionAlbumRowMatcher(credit, name, nil, 720, ^(SGMotionRowMatch match) {
+            if ([credit isEqual:artist]) CHECK(!match);
+            else CHECK(match && match(@"Morgan Wallen, Tate McRae", @"What I Want"));
+        }, ^(NSURL *file) { CHECK([file.path isEqual:moving]); finished = YES; });
+        waitFor(^BOOL { return finished; });
+    }
+    clearCatalog();
+    spotifyExplicit = @NO;
+    songsReply = recordingReply(@[explicit, clean, ratedEdition(name, artist, @37, @"clean", @"2025-05-16", nil, nil)]);
+    coverResults = @[];
+    CHECK([playerCover(artist, name, @"Just In Case", uri, track).path isEqual:edited]);
+    CHECK(!SGMotionCachedAlbumAddress(uri, nil, 720));
+    clearCatalog();
+    spotifyUPC = @"123456789012";
+    ((NSMutableDictionary *)clean[@"attributes"])[@"upc"] = spotifyUPC;
+    ((NSMutableDictionary *)explicit[@"attributes"])[@"upc"] = spotifyUPC;
+    barcodeReply = @{@"data":@[explicit, clean]};
+    CHECK([pageCover(artist, name, uri, NULL).path isEqual:edited]);
+    clearCatalog();
+    spotifyUPC = nil; spotifyExplicit = nil;
+    NSDictionary *single = appleEdition(@"single", @"What I Want - Single", artist, @1, nil, nil);
+    ((NSMutableDictionary *)single[@"attributes"])[@"isSingle"] = @YES;
+    songsReply = recordingReply(@[single]);
+    coverResults = @[ratedEdition(name, artist, @37, @"clean", @"2025-05-16", @"P1126086521", nil),
+                     ratedEdition(name, artist, @37, @"explicit", @"2025-05-16", @"P1126084019", nil)];
+    CHECK([playerCover(@"Morgan Wallen, Tate McRae", name, @"What I Want", uri, track).path isEqual:moving]);
+    CHECK([pageCover(artist, name, uri, NULL).path isEqual:moving]);
+    spotifyExplicit = @NO;
+    CHECK([pageCover(artist, name, @"spotify:album:0000000000000000000311", NULL).path isEqual:edited]);
+    spotifyExplicit = nil;
+    clearCatalog();
+    coverResults = @[explicit, ratedEdition(name, artist, @37, nil, @"2025-05-16", @"different", rows)];
+    songsReply = recordingReply(coverResults);
+    CHECK(!songCover(artist, name, nil));
+    CHECK(!playerCover(artist, name, @"Just In Case", uri, track));
+    clearCatalog();
+
+    artist = @"Nirvana";
+    spotifyArtists = @[artist]; spotifyReleaseYear = @1991; spotifyTrackCount = 40;
+    NSString *deluxe = @"Nevermind (Deluxe Edition)";
+    NSDictionary *still = ratedEdition(deluxe, artist, @40, nil, @"1991-09-24", nil, nil);
+    NSDictionary *plain = ratedEdition(@"Nevermind", artist, @13, nil, @"1991-09-24", @"nevermind", nil);
+    coverResults = @[still, ratedEdition(@"Nevermind (30th Anniversary Super Deluxe)", artist, @75, nil, @"1991-09-24", @"bonus", nil),
+                     plain, ratedEdition(@"Nevermind (Super Deluxe Edition)", artist, @70, nil, @"1991-09-24", @"expanded", nil)];
+    songsReply = recordingReply(@[still]);
+    CHECK([playerCover(artist, deluxe, @"Lithium", uri, track).path isEqual:@"/nevermind/clip.mp4"]);
+    CHECK(!SGMotionCachedAlbumAddress(uri, nil, 720));
+    clearCatalog();
+    spotifyTrackCount = 13; songsReply = recordingReply(@[]);
+    CHECK([pageCover(artist, @"Nevermind (Remastered)", uri, NULL).path isEqual:@"/nevermind/clip.mp4"]);
+    clearCatalog();
+    spotifyTrackCount = 40;
+    coverResults = @[];
+    NSMutableDictionary *standard = plain.mutableCopy;
+    standard[@"id"] = @"1440783617";
+    songsReply = recordingReply(@[still, standard]);
+    SGMotionIdentifierOutcome outcome;
+    CHECK([pageCover(artist, deluxe, uri, &outcome).path isEqual:@"/nevermind/clip.mp4"]);
+    CHECK(outcome == SGMotionIdentifierAmbiguous && !SGMotionCachedAlbumAddress(uri, nil, 720));
+    clearCatalog();
+    songsReply = recordingReply(@[]);
+    NSDictionary *anniversary = ratedEdition(@"In Utero (20th Anniversary Edition)", artist, @12, nil, @"1993-09-21", @"utero", nil);
+    NSString *superDeluxe = @"In Utero (30th Anniversary Super Deluxe)";
+    coverResults = @[anniversary, ratedEdition(superDeluxe, artist, @72, nil, @"1993-09-21", nil, nil),
+                     ratedEdition(@"In Utero (20th Anniversary Deluxe Edition)", artist, @43, nil, @"1993-09-21", nil, nil)];
+    spotifyReleaseYear = @1993;
+    for (NSString *title in @[@"In Utero - 20th Anniversary Remaster", @"In Utero", superDeluxe]) {
+        spotifyTrackCount = [title isEqual:superDeluxe] ? 72 : 12;
+        CHECK([playerCover(artist, title, @"Heart-Shaped Box", uri, track).path isEqual:@"/utero/clip.mp4"]);
+        clearCatalog();
+    }
+    songsReply = recordingReply(@[anniversary]);
+    coverResults = @[];
+    spotifyReleaseYear = nil;
+    CHECK([pageCover(artist, @"In Utero", uri, NULL).path isEqual:@"/utero/clip.mp4"]);
+    CHECK(!SGMotionCachedAlbumAddress(uri, nil, 720));
+    clearCatalog();
+    spotifyReleaseYear = @1993;
+    for (NSString *label in @[@"Live", @"Remix", @"Acoustic", @"Tribute", @"Karaoke", @"Instrumental",
+                              @"Commentary", @"Original Motion Picture Soundtrack", @"French Version"]) {
+        NSString *title = [NSString stringWithFormat:@"In Utero (%@)", label];
+        coverResults = @[ratedEdition(title, artist, @12, nil, @"1993", @"other", nil)];
+        songsReply = recordingReply(coverResults);
+        CHECK(!playerCover(artist, @"In Utero", @"Rape Me", uri, track));
+        clearCatalog();
+    }
+    coverResults = @[anniversary];
+    songsReply = recordingReply(coverResults);
+    spotifyReleaseYear = @1994;
+    CHECK(!pageCover(artist, @"In Utero", uri, NULL));
+    clearCatalog();
+    spotifyReleaseYear = @2016; spotifyArtists = @[@"Disney"];
+    NSString *moana = @"Moana (Original Motion Picture Soundtrack)";
+    songsReply = recordingReply(@[ratedEdition(moana, @"Disney", @12, nil, @"2016", nil, nil)]);
+    coverResults = @[ratedEdition(moana, @"Disney", @12, nil, @"2026", @"namesake", nil)];
+    CHECK(!pageCover(@"Disney", moana, uri, NULL));
+    clearCatalog();
+    songsReply = recordingReply(@[ratedEdition(@"Moana (Original Motion Picture Soundtrack/Japanese Version)",
+                                               @"Disney", @12, nil, @"2016", nil, nil)]);
+    CHECK(!playerCover(@"Disney", moana, @"How Far I'll Go", uri, track));
+    CHECK(!pageCover(@"Disney", moana, uri, &outcome) && outcome == SGMotionIdentifierStill);
+    clearCatalog();
+    songsReply = recordingReply(@[]);
+    spotifyArtists = @[@"Band"];
+    NSMutableDictionary *expanded = [ratedEdition(@"X (Deluxe)", @"Band", @18, nil, @"2016", @"studio", nil) mutableCopy];
+    expanded[@"id"] = @"expanded";
+    for (NSNumber *isSingle in @[@YES, @NO]) {
+        spotifyTrackCount = isSingle.boolValue ? 1 : 4;
+        NSDictionary *shortRelease = ratedEdition(isSingle.boolValue ? @"X - Single" : @"X - EP", @"Band",
+            @(spotifyTrackCount), nil, @"2016", isSingle.boolValue ? @"single" : nil, nil);
+        ((NSMutableDictionary *)shortRelease[@"attributes"])[@"isSingle"] = isSingle;
+        coverResults = @[shortRelease, expanded];
+        NSURL *player = playerCover(@"Band", @"X", @"Song", uri, track);
+        CHECK(isSingle.boolValue ? [player.path isEqual:@"/single/clip.mp4"] : !player);
+        NSURL *page = pageCover(@"Band", @"X", uri, NULL);
+        CHECK(isSingle.boolValue ? [page.path isEqual:@"/single/clip.mp4"] : !page);
+        __block BOOL ready = NO, delivered = NO;
+        SGMotionAlbumRowMatcher(@"Band", @"X", uri, 720, ^(SGMotionRowMatch match) {
+            CHECK(!match);
+            ready = YES;
+        }, ^(NSURL *file) {
+            CHECK(isSingle.boolValue && [file.path isEqual:@"/single/clip.mp4"]);
+            delivered = YES;
+        });
+        waitFor(^BOOL { return ready && (!isSingle.boolValue || delivered); });
+        CHECK([songCover(@"Band", @"X (Deluxe)", nil).path isEqual:@"/studio/clip.mp4"]);
+        clearCatalog();
+        coverResults = @[expanded];
+        if (isSingle.boolValue) {
+            songsReply = recordingReply(@[shortRelease, expanded]);
+            CHECK([playerCover(@"Band", @"X", @"X", uri, track).path isEqual:@"/single/clip.mp4"]);
+            clearCatalog();
+            spotifyTrackCount = 12;
+            CHECK(!playerCover(@"Band", @"X", @"X", uri, track));
+            CHECK(!SGMotionCachedAlbumAddress(uri, nil, 720));
+            clearCatalog();
+            spotifyReleaseType = @"ALBUM";
+            CHECK([playerCover(@"Band", @"X", @"X", uri, track).path isEqual:@"/studio/clip.mp4"]);
+            CHECK(!SGMotionCachedAlbumAddress(uri, nil, 720));
+            clearCatalog();
+            spotifyReleaseType = nil;
+            spotifyTrackCount = 2;
+        }
+        NSMutableDictionary *attributes = shortRelease[@"attributes"];
+        [attributes removeObjectForKey:@"editorialVideo"];
+        attributes[@"trackCount"] = @(spotifyTrackCount);
+        songsReply = recordingReply(@[shortRelease]);
+        CHECK(!playerCover(@"Band", @"X", @"X", uri, track));
+        CHECK(!pageCover(@"Band", @"X", uri, &outcome) && outcome == SGMotionIdentifierStill);
+        clearCatalog();
+        spotifyUPC = @"123456789012";
+        attributes[@"upc"] = spotifyUPC;
+        barcodeReply = @{@"data":@[shortRelease]};
+        CHECK(!pageCover(@"Band", @"X", uri, &outcome) && outcome == SGMotionIdentifierStill);
+        clearCatalog();
+        spotifyUPC = nil;
+        spotifyReleaseType = isSingle.boolValue ? @"SINGLE" : @"EP";
+        songsReply = recordingReply(@[]);
+        CHECK(!playerCover(@"Band", @"X", @"X", uri, track));
+        spotifyReleaseType = nil;
+        clearCatalog();
+    }
+    spotifyTrackCount = 4; spotifyReleaseType = @"EP";
+    NSMutableDictionary *lead = [ratedEdition(@"X - Single", @"Band", @1, nil, @"2016", @"lead", nil) mutableCopy];
+    lead[@"id"] = @"lead";
+    ((NSMutableDictionary *)lead[@"attributes"])[@"isSingle"] = @YES;
+    NSDictionary *ep = ratedEdition(@"X - EP", @"Band", @4, nil, @"2016", nil, nil);
+    songsReply = recordingReply(@[lead, ep]);
+    coverResults = @[lead, expanded];
+    CHECK(!playerCover(@"Band", @"X", @"X", uri, track));
+    CHECK(!pageCover(@"Band", @"X", uri, &outcome) && outcome == SGMotionIdentifierStill);
+    CHECK(!SGMotionCachedAlbumAddress(uri, nil, 720));
+    clearCatalog();
+    ((NSMutableDictionary *)ep[@"attributes"])[@"isSingle"] = @YES;
+    CHECK(!pageCover(@"Band", @"X", uri, &outcome) && outcome == SGMotionIdentifierStill);
+    clearCatalog();
+    spotifyReleaseType = @"ALBUM"; spotifyTrackCount = 12;
+    songsReply = recordingReply(@[]);
+    coverResults = @[lead, ep, expanded];
+    CHECK([pageCover(@"Band", @"X", uri, NULL).path isEqual:@"/studio/clip.mp4"]);
+    __block BOOL albumRow = NO;
+    SGMotionAlbumRowMatcher(@"Band", @"X", uri, 720, ^(SGMotionRowMatch match) { CHECK(!match); },
+        ^(NSURL *file) { CHECK([file.path isEqual:@"/studio/clip.mp4"]); albumRow = YES; });
+    waitFor(^BOOL { return albumRow; });
+    clearCatalog();
+    spotifyReleaseType = nil; spotifyTrackCount = 4;
+    songsReply = recordingReply(@[ep]);
+    heldRecording = expectedTrack = track;
+    NSUInteger before = metadataGets;
+    __block BOOL finished = NO;
+    SGMotionRequestSongCover(@"Band", @"X", @"X", uri, track, 720, ^(NSURL *file) {
+        CHECK(!file);
+        finished = YES;
+    });
+    waitFor(^BOOL { return sendRecording != nil; });
+    // Fill the launch cache while the recording request is outstanding, evicting the year and track count.
+    coverResults = @[];
+    __block NSUInteger pending = 201;
+    for (NSUInteger i = 0; i < 201; i++) {
+        NSString *title = [NSString stringWithFormat:@"Pressure %lu", (unsigned long)i];
+        SGMotionAlbumRowMatcher(@"Band", title, nil, 720, ^(SGMotionRowMatch match) { CHECK(!match); pending--; },
+            ^(NSURL *file) { CHECK(!file); });
+    }
+    waitFor(^BOOL { return pending == 0; });
+    coverResults = @[expanded];
+    sendRecording(); sendRecording = nil; heldRecording = nil;
+    waitFor(^BOOL { return finished; });
+    CHECK(metadataGets == before + 2 && !SGMotionCachedAlbumAddress(uri, nil, 720));
+    clearCatalog();
+    spotifyArtists = @[@"Lynyrd Skynyrd"]; spotifyReleaseYear = @1973;
+    NSString *pronounced = @"Pronounced' Leh-'Nerd 'Skin-'Nerd";
+    songsReply = recordingReply(@[ratedEdition(pronounced, spotifyArtists[0], @12, nil, @"1973", nil, nil)]);
+    coverResults = @[ratedEdition(pronounced, spotifyArtists[0], @8, nil, @"1973", @"reissue", nil)];
+    CHECK([pageCover(spotifyArtists[0], pronounced, uri, NULL).path isEqual:@"/reissue/clip.mp4"]);
+    clearCatalog();
+    spotifyArtists = nil; spotifyReleaseYear = nil; spotifyTrackCount = 2; expectedTrack = nil;
+    barcodeReply = nil; songsReply = nil; coverResults = nil;
+}
+
 static void checkReliability(void) {
     NSString *track = @"spotify:track:0000000000000000000002";
     fixtureLocale = @"en_US";
@@ -1229,7 +1570,7 @@ static void checkReliability(void) {
     CHECK(!songCover(stillArtist, stillAlbum, stillSong));
     waitFor(^BOOL {
         NSDictionary *d = [NSDictionary dictionaryWithContentsOfURL:store];
-        return [d[@"album\n8\nus\nstill artist\npoisoned album"][@"identified"] boolValue];
+        return [d[@"album\n9\nus\nstill artist\npoisoned album"][@"identified"] boolValue];
     });
     // Now a valid albumURI arrives with UPC proof pointing to a moving edition.
     spotifyUPC = @"00999999999991";
@@ -1301,7 +1642,7 @@ static void checkReliability(void) {
     coverResults = @[clipRelease(@"Still No Year", @"Artist", NO, @[], @"wrong-year")];
     CHECK(!playerCover(@"Artist", @"Still No Year", @"Track", noYearURI, track));
     CHECK(!pageCover(@"Artist", @"Still No Year", noYearURI, &outcome) && outcome == SGMotionIdentifierStill);
-    CHECK(![NSDictionary dictionaryWithContentsOfURL:store][@"album\n8\nus\nartist\nstill no year"]);
+    CHECK(![NSDictionary dictionaryWithContentsOfURL:store][@"album\n9\nus\nartist\nstill no year"]);
 
     // 5. Negative cache hygiene: ambiguity and 0-match miss NEVER persist to disk.
     clearCatalog();
@@ -1316,11 +1657,11 @@ static void checkReliability(void) {
     CHECK(!songCover(@"Dup Artist", @"Duplicate Title", nil));
     CHECK(!songCover(@"Dup Artist", @"Duplicate Title", @"Shared Song"));
     CHECK(!songCover(@"Dup Artist", @"Zero Match", nil));
-    // 6. Song disambiguation narrows ambiguous editions to exactly 1 -> plays clip & caches under song11 key, NOT album\n8!
+    // 6. A unique song disambiguates only that song, never the whole album.
     CHECK([songCover(@"Dup Artist", @"Duplicate Title", @"Unique Song A").path isEqual:@"/dup-a/clip.mp4"]);
     waitFor(^BOOL {
         NSDictionary *d = [NSDictionary dictionaryWithContentsOfURL:store];
-        for (NSString *k in d) if ([k hasPrefix:@"album\nsong11\nus\ndup artist\nduplicate title\nunique song a"]) return YES;
+        for (NSString *k in d) if ([k hasPrefix:@"album\nsong12\nus\ndup artist\nduplicate title\nunique song a"]) return YES;
         return NO;
     });
     NSDictionary *persisted = [NSDictionary dictionaryWithContentsOfURL:store];
@@ -1328,7 +1669,7 @@ static void checkReliability(void) {
         if (![k hasPrefix:@"album\n"]) continue;
         CHECK(![k containsString:@"zero match"]);
         CHECK(![k containsString:@"shared song"]);
-        CHECK(![k hasPrefix:@"album\n8\nus\ndup artist\nduplicate title"]);
+        CHECK(![k hasPrefix:@"album\n9\nus\ndup artist\nduplicate title"]);
     }
 
     // 7. Zero-match second search: short result (< 10) retries qualified term and succeeds; HTTP error does NOT retry;
@@ -1811,11 +2152,15 @@ int main(int argc, char **argv) {
         if (argc != 3) CHECK(([@{@"album\n4\nartist\nexpired": @{@"url": @"https://fixture.invalid/expired.mp4",
             @"at": [NSDate dateWithTimeIntervalSinceNow:-8 * 24 * 3600]},
             @"album\n1\nartist\noriginal": @{@"url": @"https://fixture.invalid/wrong-edition.mp4", @"at": NSDate.date},
-            @"album\n8\nus\nartist\ncached still": @{@"url":@"", @"identified":@YES, @"at":NSDate.date},
-            @"album\n8\nus\nartist\nmalformed": @{@"url":@"", @"identified":@[], @"at":NSDate.date},
+            @"album\n9\nus\nartist\ncached still": @{@"url":@"", @"identified":@YES, @"at":NSDate.date},
+            @"album\n9\nus\nartist\nmalformed": @{@"url":@"", @"identified":@[], @"at":NSDate.date},
+            @"album\n8\nus\nartist\nretry8": @{@"url":@"", @"identified":@YES, @"at":NSDate.date},
+            @"album\nsong11\nus\nartist\nretry8\none": @{@"url":@"", @"identified":@YES, @"at":NSDate.date},
+            @"album\n8\nus\nartist\neight": @{@"url":@"https://fixture.invalid/eight.mp4", @"at":NSDate.date},
+            @"album\nsong11\nus\nartist\neleven\none": @{@"url":@"https://fixture.invalid/eleven.mp4", @"at":NSDate.date},
             @"artist-albums\n812": @{@"records":@[@{@"attributes":@{@"name":@42}}], @"at":NSDate.date},
             @"page-detail\nus\nmalformed\n720\nhttps://fixture.invalid/test.mp4": @{@"records":@[@42], @"at":NSDate.date},
-            @"page-still\nus\nspotify:album:0000000000000000000812\nartist\nmalformed":
+            @"page-still\n2\nus\nspotify:album:0000000000000000000812\nartist\nmalformed":
                 @{@"records":@[@{@"identified":@[], @"facts":@{@"tracks":@[]}}], @"at":NSDate.date},
             @"album\nsong4\npink floyd\nlegacy still\none": @{@"url": @"", @"identified": @NO, @"at": NSDate.date},
             @"album\nsong4\npink floyd\nlegacy clip\none": @{@"url": @"https://fixture.invalid/legacy-clip.mp4", @"at": NSDate.date},
@@ -1845,6 +2190,10 @@ int main(int argc, char **argv) {
                 NSMutableDictionary *answers = [[NSDictionary dictionaryWithContentsOfURL:store] mutableCopy];
                 answers[[@"album\n6\npink floyd\n" stringByAppendingString:name.lowercaseString]] =
                     @{@"url":@"https://fixture.invalid/another-edition.mp4", @"at":NSDate.date};
+                answers[@"album\nrecording\nus\nspotify:album:0000000000000000000310\nspotify:track:0000000000000000000002\ni’m the problem"] =
+                    @{@"url":@"", @"identified":@YES, @"at":NSDate.date};
+                answers[@"album\nrecording\nus\nspotify:album:0000000000000000000310\nspotify:track:0000000000000000000003\ni’m the problem"] =
+                    @{@"url":@"https://fixture.invalid/recording.mp4", @"at":NSDate.date};
                 CHECK([answers writeToURL:store atomically:YES]);
             }
             coverSearches = [NSMutableArray array];
@@ -1880,6 +2229,18 @@ int main(int argc, char **argv) {
             }
             checkPageRelaunch(first);
             checkArtistReleases(first);
+            checkTitleScopeRelaunch(first);
+            if (!first) {
+                NSString *albumURI = @"spotify:album:0000000000000000000310", *title = @"I’m The Problem", *artist = @"Morgan Wallen";
+                spotifyUPC = nil; spotifyArtists = @[artist]; spotifyTrackCount = 37; spotifyReleaseYear = @2025;
+                coverResults = @[];
+                songsReply = recordingReply(@[ratedEdition(title, artist, @37, @"clean", @"2025", @"clean", nil),
+                                              ratedEdition(title, artist, @37, @"explicit", @"2025", @"explicit", nil)]);
+                catalogRequests = [NSMutableArray array];
+                CHECK([playerCover(artist, title, @"One", albumURI, @"spotify:track:0000000000000000000002").path isEqual:@"/explicit/clip.mp4"]);
+                CHECK([playerCover(artist, title, @"Two", albumURI, @"spotify:track:0000000000000000000003").path isEqual:@"/recording.mp4"]);
+                CHECK([catalogRequests isEqual:@[@"us/songs"]]);
+            }
             if (prior) [defaults setObject:prior forKey:tokenKey]; else [defaults removeObjectForKey:tokenKey];
             CHECK([NSFileManager.defaultManager removeItemAtURL:root error:nil]);
             return 0;
@@ -1913,11 +2274,14 @@ int main(int argc, char **argv) {
         CHECK([songCover(@"Artist", @"Nine", @"One").path isEqual:@"/nine.mp4"]);
         CHECK([album(@"Seven").path isEqual:@"/seven.mp4"]);
         CHECK([songCover(@"Artist", @"Ten", @"One").path isEqual:@"/ten.mp4"]);
+        CHECK([album(@"Eight").path isEqual:@"/eight.mp4"]);
+        CHECK([songCover(@"Artist", @"Eleven", @"One").path isEqual:@"/eleven.mp4"]);
         CHECK(catalogRequests.count == 0);
         catalogRequests = nil;
-        coverResults = @[release(@"Retry", @"Artist", NO, @[]), release(@"Retry7", @"Artist", NO, @[])];
+        coverResults = @[release(@"Retry", @"Artist", NO, @[]), release(@"Retry7", @"Artist", NO, @[]), release(@"Retry8", @"Artist", NO, @[])];
         CHECK(songCover(@"Artist", @"Retry", @"One"));
         CHECK(songCover(@"Artist", @"Retry7", @"One"));
+        CHECK(songCover(@"Artist", @"Retry8", @"One"));
         coverResults = nil;
         CHECK([album(@"Saved").absoluteString isEqual:@"https://fixture.invalid/saved.mp4"]);
         for (NSUInteger i = 0; i < 201; i++) {
@@ -1925,10 +2289,10 @@ int main(int argc, char **argv) {
             CHECK(album(name) != nil);
         }
         waitFor(^BOOL {
-            return [NSDictionary dictionaryWithContentsOfURL:store][@"album\n8\nus\nartist\nalbum 200"] != nil;
+            return [NSDictionary dictionaryWithContentsOfURL:store][@"album\n9\nus\nartist\nalbum 200"] != nil;
         });
         NSDictionary *saved = [NSDictionary dictionaryWithContentsOfURL:store];
-        CHECK(saved.count == 200 && !saved[@"album\n4\nartist\nexpired"] && !saved[@"album\n8\nus\nartist\nalbum 0"]);
+        CHECK(saved.count == 200 && !saved[@"album\n4\nartist\nexpired"] && !saved[@"album\n9\nus\nartist\nalbum 0"]);
         edition = @"second";
         CHECK([album(@"Album 200").absoluteString isEqual:@"https://fixture.invalid/first/Album-200/clip.mp4"]);
         CHECK([album(@"Album 0").absoluteString isEqual:@"https://fixture.invalid/second/Album-0/clip.mp4"]);
@@ -1996,11 +2360,13 @@ int main(int argc, char **argv) {
         CHECK(!isBlue(logo(@"Singer 4")));
         CHECK(isBlue(logo(@"Singer 0"))); // five 4 MiB rasters cannot all remain inside 16 MiB
         waitFor(^BOOL {
-            return [[NSDictionary dictionaryWithContentsOfURL:store][@"album\n8\nus\nartist\nalbum 0"][@"url"]
+            return [[NSDictionary dictionaryWithContentsOfURL:store][@"album\n9\nus\nartist\nalbum 0"][@"url"]
                 isEqual:@"https://fixture.invalid/second/Album-0/clip.mp4"];
         });
         checkIssue82(); // clears the catalog, so it follows every check of the stored answers
         checkIssue133();
+        checkReissueYear();
+        checkStudioArtwork();
         checkReliability();
         clearCatalog();
         appleOn = NO;

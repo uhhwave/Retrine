@@ -43,10 +43,32 @@ static BOOL sameRelease(id record, NSString *album) {
     return words.length && ([wordsKey(name) isEqual:words] || [wordsKey(releaseKey(name)) isEqual:words]);
 }
 
-// An Apple single that Spotify names without " - Single". It is taken only when no album or EP of that name
-// qualifies: a same-named single beside an album is that album's lead single, not the album.
-static BOOL namedSingle(id record) {
-    return [dig(record, @"attributes/isSingle") isEqual:@YES] && [coverKey(dig(record, @"attributes/name")) hasSuffix:@" - single"];
+typedef NS_ENUM(NSInteger, SGReleaseKind) {
+    SGReleaseUnknown, SGReleaseSingle, SGReleaseEP, SGReleaseAlbum
+};
+
+static SGReleaseKind appleKind(id record) {
+    NSString *name = coverKey(dig(record, @"attributes/name"));
+    if ([name hasSuffix:@" - ep"]) return SGReleaseEP;
+    id single = dig(record, @"attributes/isSingle");
+    if ([single isEqual:@YES] || [name hasSuffix:@" - single"]) return SGReleaseSingle;
+    return [single isEqual:@NO] ? SGReleaseAlbum : SGReleaseUnknown;
+}
+
+static BOOL isShortKind(SGReleaseKind kind) {
+    return kind == SGReleaseSingle || kind == SGReleaseEP;
+}
+
+static BOOL eligibleKind(SGReleaseKind wanted, SGReleaseKind candidate, NSNumber *tracks) {
+    if (wanted == SGReleaseSingle) return candidate == SGReleaseSingle;
+    if (candidate == SGReleaseSingle) return wanted == SGReleaseUnknown && tracks.integerValue <= 1;
+    return wanted != SGReleaseAlbum || candidate != SGReleaseEP;
+}
+
+static NSArray *eligibleRecords(NSArray *records, SGReleaseKind kind, NSNumber *tracks) {
+    NSMutableArray *eligible = [NSMutableArray array];
+    for (id record in records) if (eligibleKind(kind, appleKind(record), tracks)) [eligible addObject:record];
+    return eligible;
 }
 
 static NSString *joinedCredit(NSString *key) {
@@ -119,7 +141,7 @@ static BOOL hasCompleteTrackList(id record) {
     return YES;
 }
 
-static id explicitCleanPair(NSArray *records, BOOL *displayOnly) {
+static id explicitCleanPair(NSArray *records, NSNumber *explicit, BOOL *displayOnly) {
     if (displayOnly) *displayOnly = NO;
     if (records.count != 2) return nil;
     id a = records[0], b = records[1];
@@ -144,7 +166,11 @@ static id explicitCleanPair(NSArray *records, BOOL *displayOnly) {
         if (displayOnly) *displayOnly = YES;
         return a;
     }
-    if (va.length && vb.length && ![va isEqual:vb]) return nil;
+    if (va.length && vb.length && ![va isEqual:vb]) {
+        if (ya != yb || ![coverKey(dig(a, @"attributes/name")) isEqual:coverKey(dig(b, @"attributes/name"))]) return nil;
+        if (displayOnly) *displayOnly = YES;
+        return [ra isEqual:[explicit isEqual:@NO] ? @"clean" : @"explicit"] ? a : b;
+    }
     return !va.length && vb.length ? b : a;
 }
 
@@ -154,10 +180,112 @@ static NSArray *editionsWithCount(NSArray *records, NSNumber *tracks) {
     return counted;
 }
 
+// Only strip complete studio edition labels, never arbitrary bracketed words as in a search key.
+static NSString *studioBase(NSString *title) {
+    static NSRegularExpression *suffix, *excluded;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSString *label = @"(?:(?:[0-9]{4} )?remaster(?:ed)?|(?:super )?deluxe(?: edition)?|"
+                           "[0-9]+(?:st|nd|rd|th) anniversary(?: (?:edition|remaster(?:ed)?|(?:super )?deluxe(?: edition)?))?)";
+        suffix = [NSRegularExpression regularExpressionWithPattern:[NSString stringWithFormat:
+            @"(?: (?:\\(%@\\)|\\[%@\\]|- %@))+$", label, label, label] options:0 error:nil];
+        excluded = [NSRegularExpression regularExpressionWithPattern:
+            @"\\b(?:live|remix(?:es|ed)?|acoustic|tribute|karaoke|instrumentals?|commentary|soundtracks?|motion picture|single|ep)\\b"
+            options:0 error:nil];
+    });
+    NSString *words = wordsKey(title);
+    if ([excluded firstMatchInString:words options:0 range:NSMakeRange(0, words.length)]) return nil;
+    NSString *base = [suffix stringByReplacingMatchesInString:title options:0 range:NSMakeRange(0, title.length) withTemplate:@""];
+    if ([base containsString:@"("] || [base containsString:@"["] || [base containsString:@" - "]) return nil;
+    return wordsKey(base);
+}
+
+// An ISRC already identifies the mastering; Apple can omit its year on the same anniversary set.
+static NSString *recordingEdition(NSString *name) {
+    NSString *words = wordsKey(name);
+    return [words stringByReplacingOccurrencesOfString:@" (?:[0-9]{4} )?remaster(?:ed)?$" withString:@" remaster"
+                                              options:NSRegularExpressionSearch range:NSMakeRange(0, words.length)];
+}
+
+static BOOL hasShortRelease(NSArray *records, NSString *album) {
+    for (id record in records)
+        if (isShortKind(appleKind(record)) && sameRelease(record, album)) return YES;
+    return NO;
+}
+
+// Check the unfiltered set: a disallowed single can still make a bare title ambiguous.
+static BOOL permitsStudioCover(SGReleaseKind kind, NSString *album, NSArray *records) {
+    if (isShortKind(kind)) return NO;
+    if (kind == SGReleaseAlbum) return YES;
+    NSString *base = studioBase(album);
+    if (!base.length) return NO;
+    if (![base isEqual:wordsKey(album)]) return YES;
+    return !hasShortRelease(records, album);
+}
+
+// Apple can date a reissue to the original studio release. Only the exact, still
+// reissue can establish that earlier year; a sibling's date alone never can.
+static NSNumber *originalStudioYear(NSArray *records, NSString *album, NSString *artist, NSNumber *tracks, NSNumber *year) {
+    if (!year.integerValue || !artist.length) return nil;
+    NSString *base = studioBase(album);
+    if (!base.length || [base isEqual:wordsKey(album)]) return nil;
+    NSNumber *original = nil;
+    for (id record in records) {
+        if (appleKind(record) != SGReleaseAlbum || !sameRelease(record, album) ||
+            ![coverKey(dig(record, @"attributes/artistName")) isEqual:artist]) continue;
+        NSString *name = coverKey(dig(record, @"attributes/name"));
+        if (![studioBase(name) isEqual:base] || videoOf(dig(record, @"attributes/editorialVideo"))) return nil;
+        NSInteger count = positiveIntegerCount(dig(record, @"attributes/trackCount"));
+        if (tracks.integerValue && count != tracks.integerValue) return nil;
+        NSNumber *date = releaseDateYear(dig(record, @"attributes/releaseDate"));
+        if (!date.integerValue || date.integerValue >= year.integerValue || (original && ![original isEqual:date])) return nil;
+        original = date;
+    }
+    return original;
+}
+
+// Borrow only the picture. A plain studio release outranks expanded sets; competing
+// copies of the same title still have to resolve without using motion as evidence.
+static id studioCover(NSArray *records, NSString *album, NSString *artist, NSNumber *year,
+                      NSString *song, BOOL recording, NSNumber *explicit) {
+    NSString *base = studioBase(album);
+    if (!base.length || !artist.length || [artist isEqual:@"various artists"]) return nil;
+    NSMutableDictionary<NSString *, NSMutableArray *> *groups = [NSMutableDictionary dictionary];
+    for (id record in records) {
+        NSString *name = coverKey(dig(record, @"attributes/name"));
+        if (appleKind(record) != SGReleaseAlbum ||
+            ![coverKey(dig(record, @"attributes/artistName")) isEqual:artist]) continue;
+        if (![studioBase(name) isEqual:base]) continue;
+        id rawDate = dig(record, @"attributes/releaseDate");
+        NSNumber *date = releaseDateYear(rawDate);
+        if (rawDate && !date.integerValue) continue;
+        if (year.integerValue && date && ![year isEqual:date]) continue;
+        if (sameRelease(record, album)) continue;
+        if ((!year.integerValue || !date) && !recording && !(song.length && containsSong(record, song, artist))) continue;
+        NSString *key = wordsKey(name);
+        if (!groups[key]) groups[key] = [NSMutableArray array];
+        [groups[key] addObject:record];
+    }
+    id chosen = nil, plainRelease = nil;
+    for (NSString *key in groups) {
+        NSArray *group = groups[key];
+        id candidate = group.count == 1 ? group.firstObject : explicitCleanPair(group, explicit, NULL);
+        if (!candidate) {
+            if ([key isEqual:base]) return nil;
+            chosen = NSNull.null;
+            continue;
+        }
+        if (!videoOf(dig(candidate, @"attributes/editorialVideo"))) continue;
+        if ([key isEqual:base]) plainRelease = candidate;
+        else chosen = chosen ? NSNull.null : candidate;
+    }
+    return plainRelease ?: (chosen == NSNull.null ? nil : chosen);
+}
+
 // `withSingles` is the last resort, once neither the album nor the song found a release in a final result. `tracks` is
 // Spotify's track count for the album, nil when unknown. `several` (when given) is set when more than one release had
 // the title: the answer then belongs to Spotify's edition, not to the title.
-static NSString *coverVideo(NSArray *records, NSString *album, NSString *artist, NSString *song, BOOL withSingles, NSNumber *tracks,
+static NSString *coverVideo(NSArray *records, NSString *album, NSString *artist, NSString *song, BOOL withSingles, NSNumber *tracks, NSNumber *explicit,
                             NSUInteger *matches, BOOL *several, NSArray **ambiguous) {
     if (ambiguous) *ambiguous = nil;
     NSString *singleVideo = nil, *foldedSingleVideo = nil;
@@ -166,13 +294,13 @@ static NSString *coverVideo(NSArray *records, NSString *album, NSString *artist,
     NSString *foldedArtist = song.length ? @"" : foldedArtistCredit(artist);
     for (id record in records) {
         if (!sameRelease(record, album)) continue;
-        id single = dig(record, @"attributes/isSingle");
+        SGReleaseKind kind = appleKind(record);
         id recordArtist = dig(record, @"attributes/artistName");
         BOOL exact = song.length ? containsSong(record, song, artist)
                                  : [coverKey(recordArtist) isEqual:artist];
         BOOL folded = !exact && !song.length && foldedArtist.length && [foldedArtistCredit(recordArtist) isEqual:foldedArtist];
-        if (![album hasSuffix:@" - single"] && ([single isEqual:@YES] || (song.length && ![single isEqual:@NO]))) {
-            if (withSingles && namedSingle(record)) {
+        if (![album hasSuffix:@" - single"] && (kind == SGReleaseSingle || (song.length && kind == SGReleaseUnknown))) {
+            if (withSingles && kind == SGReleaseSingle && [coverKey(dig(record, @"attributes/name")) hasSuffix:@" - single"]) {
                 if (exact) { singles++; singleVideo = videoOf(dig(record, @"attributes/editorialVideo")); }
                 else if (folded) { foldedSingles++; foldedSingleVideo = videoOf(dig(record, @"attributes/editorialVideo")); }
             }
@@ -187,7 +315,7 @@ static NSString *coverVideo(NSArray *records, NSString *album, NSString *artist,
     if (found.count > 1 && several) *several = YES;
     if (found.count > 1) {
         NSArray *eligible = tracks.integerValue > 0 ? editionsWithCount(found, tracks) : found;
-        id winner = eligible.count == 1 ? eligible.firstObject : explicitCleanPair(eligible, NULL);
+        id winner = eligible.count == 1 ? eligible.firstObject : explicitCleanPair(eligible, explicit, NULL);
         if (winner) [found setArray:@[winner]];
         else if (ambiguous && eligible.count > 1) *ambiguous = eligible;
     }
