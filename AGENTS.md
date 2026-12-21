@@ -17,7 +17,7 @@ On Windows use `python -B scripts/check-strings.py` (or `py -3`) for the Python 
 Build the tweak without installing it on a device:
 
 ```sh
-THEOS=/Users/oneul/theos env -u MAKELEVEL gmake -C tweak
+THEOS="${THEOS:-$HOME/theos}" env -u MAKELEVEL gmake -C tweak
 ```
 
 To list the full harness plan, or inspect which harnesses CI selects for changed paths supplied one per line on standard input:

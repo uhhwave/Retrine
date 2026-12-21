@@ -1,7 +1,7 @@
 // What about the install itself can work against the mod, said once and kept at the top of Retrine Settings
 // while it lasts: EeveeSpotify injected beside it, a Spotify other than the one it is made for, the redesign without
-// the app changes the IPA build makes, and a
-// redesign below iOS 26 that did not start (Core/SGUIMode.h), which turned itself off. Also what another tweak,
+// the app changes the IPA build makes, and a redesign below iOS 26 that did not start (Core/SGUIMode.h),
+// which turned itself off. Also what another tweak,
 // installed over the same Spotify before, left behind, offered once for deleting.
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Haptics/Haptics.h"
