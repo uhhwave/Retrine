@@ -204,7 +204,7 @@ static void checkRetrineBootstrap(void) {
     expect(SGPlanLabelModeNow() == SGPlanLabelModeCustom, @"bootstrap enables Custom mode");
     expect([SGPlanLabelCustomText() isEqualToString:@"Retrine"], @"bootstrap sets Retrine text");
     expect(SGPlanLabelCustomColorRGB() == 0xFFFFFF, @"bootstrap uses white text on the violet badge");
-    expect(SGPlanLabelBackgroundColorRGB() == 0xC23BB5, @"bootstrap tints the badge violet");
+    expect(SGPlanLabelBackgroundColorRGB() == 0xDF4068, @"bootstrap tints the badge violet");
     expect([SGPlanLabelSummary() isEqualToString:@"Retrine"], @"bootstrap summary shows Retrine");
 
     [defaults removeObjectForKey:@"spotifyglass.planLabel.retrineBootstrap"];
@@ -376,7 +376,7 @@ static void checkSettingsUI(PresenterController *presenter) {
     retrineRow.action();
     expect([SGPlanLabelCustomText() isEqualToString:@"Retrine"], @"Retrine preset sets the label text");
     expect(SGPlanLabelCustomColorRGB() == 0xFFFFFF, @"Retrine preset uses dark text on the lilac badge");
-    expect(SGPlanLabelBackgroundColorRGB() == 0xC23BB5, @"Retrine preset tints the badge violet");
+    expect(SGPlanLabelBackgroundColorRGB() == 0xDF4068, @"Retrine preset tints the badge violet");
     expect([entryRow.value() isEqualToString:@"Retrine"], @"Retrine preset updates the summary");
 
     // Switch Mode -> Hidden: hides Custom section rows.

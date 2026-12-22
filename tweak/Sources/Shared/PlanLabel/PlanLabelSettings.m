@@ -7,7 +7,7 @@ const NSUInteger SGPlanLabelMaxLength = 64;
 const NSInteger SGPlanLabelNoColor = -1;
 static const NSInteger kDefaultPickerRGB = 0xFFFFFF;
 static const NSInteger kRetrineLabelRGB = 0xFFFFFF;  // white text on the Retrine violet badge
-static const NSInteger kRetrineBadgeRGB = 0xC23BB5;  // coral-violet blend from the Retrine icon
+static const NSInteger kRetrineBadgeRGB = 0xDF4068;  // coral-forward tone from the Retrine icon
 
 SGPlanLabelMode SGPlanLabelModeNow(void) {
     NSInteger value = SGInt(SGKeyPlanLabelMode, SGPlanLabelModeDefault);
