@@ -112,14 +112,24 @@ BOOL SGPlanLabelIsActive(void) {
 
 void SGPlanLabelBootstrapRetrine(void) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    static NSString *const appliedKey = @"spotifyglass.planLabel.retrineBootstrap";
-    if ([defaults boolForKey:appliedKey]) return;
-    [defaults setBool:YES forKey:appliedKey];
-    // Never overwrite a plan label the user already chose.
-    if ([defaults objectForKey:SGKeyPlanLabelMode]
-        || [defaults objectForKey:SGKeyPlanLabelText]
-        || [defaults objectForKey:SGKeyPlanLabelColor]
-        || [defaults objectForKey:SGKeyPlanLabelBackgroundColor]) return;
+    static NSString *const versionKey = @"spotifyglass.planLabel.retrineBootstrapVersion";
+    const NSInteger previous = [defaults integerForKey:versionKey];
+    if (previous >= 2) return;
+    [defaults setInteger:2 forKey:versionKey];
+
+    if (previous == 1) {
+        // Refresh installs still on the first Retrine look (violet on grey).
+        NSString *text = [defaults objectForKey:SGKeyPlanLabelText];
+        if (![text isEqualToString:@"Retrine"]
+            || [defaults integerForKey:SGKeyPlanLabelColor] != 0x8C33D9
+            || [defaults integerForKey:SGKeyPlanLabelBackgroundColor] != SGPlanLabelNoColor) return;
+    } else if ([defaults objectForKey:SGKeyPlanLabelMode]
+               || [defaults objectForKey:SGKeyPlanLabelText]
+               || [defaults objectForKey:SGKeyPlanLabelColor]
+               || [defaults objectForKey:SGKeyPlanLabelBackgroundColor]) {
+        // Fresh install: never overwrite a plan label the user already chose.
+        return;
+    }
     [defaults setInteger:SGPlanLabelModeCustom forKey:SGKeyPlanLabelMode];
     [defaults setObject:@"Retrine" forKey:SGKeyPlanLabelText];
     [defaults setInteger:kRetrineLabelRGB forKey:SGKeyPlanLabelColor];

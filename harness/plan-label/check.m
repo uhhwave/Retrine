@@ -198,20 +198,30 @@ static void checkZeroDefaultOverhead(UIWindow *window) {
 
 static void checkRetrineBootstrap(void) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    [defaults removeObjectForKey:@"spotifyglass.planLabel.retrineBootstrap"];
+    static NSString *const versionKey = @"spotifyglass.planLabel.retrineBootstrapVersion";
+    [defaults removeObjectForKey:versionKey];
     clearPlanLabelDefaults();
     SGPlanLabelBootstrapRetrine();
     expect(SGPlanLabelModeNow() == SGPlanLabelModeCustom, @"bootstrap enables Custom mode");
     expect([SGPlanLabelCustomText() isEqualToString:@"Retrine"], @"bootstrap sets Retrine text");
-    expect(SGPlanLabelCustomColorRGB() == 0xFFFFFF, @"bootstrap uses white text on the violet badge");
-    expect(SGPlanLabelBackgroundColorRGB() == 0xDF4068, @"bootstrap tints the badge violet");
+    expect(SGPlanLabelCustomColorRGB() == 0xFFFFFF, @"bootstrap uses white text on the coral badge");
+    expect(SGPlanLabelBackgroundColorRGB() == 0xDF4068, @"bootstrap tints the badge coral");
     expect([SGPlanLabelSummary() isEqualToString:@"Retrine"], @"bootstrap summary shows Retrine");
 
-    [defaults removeObjectForKey:@"spotifyglass.planLabel.retrineBootstrap"];
+    // An install still on the first Retrine look (violet on grey) upgrades on launch.
+    [defaults setInteger:1 forKey:versionKey];
+    SGPlanLabelSetCustomText(@"Retrine");
+    SGPlanLabelSetCustomColorRGB(0x8C33D9);
+    SGPlanLabelSetBackgroundColorRGB(SGPlanLabelNoColor);
+    SGPlanLabelBootstrapRetrine();
+    expect(SGPlanLabelCustomColorRGB() == 0xFFFFFF, @"v1 upgrade moves text to white");
+    expect(SGPlanLabelBackgroundColorRGB() == 0xDF4068, @"v1 upgrade tints the badge coral");
+
+    [defaults setInteger:1 forKey:versionKey];
     SGPlanLabelSetCustomText(@"My Plan");
     SGPlanLabelBootstrapRetrine();
     expect([SGPlanLabelCustomText() isEqualToString:@"My Plan"], @"bootstrap keeps an existing choice");
-    [defaults removeObjectForKey:@"spotifyglass.planLabel.retrineBootstrap"];
+    [defaults removeObjectForKey:versionKey];
     clearPlanLabelDefaults();
 }
 
@@ -375,7 +385,7 @@ static void checkSettingsUI(PresenterController *presenter) {
     expect([retrineRow.searchIdentifier isEqualToString:@"action.planLabel.retrine"], @"Retrine preset search identifier");
     retrineRow.action();
     expect([SGPlanLabelCustomText() isEqualToString:@"Retrine"], @"Retrine preset sets the label text");
-    expect(SGPlanLabelCustomColorRGB() == 0xFFFFFF, @"Retrine preset uses dark text on the lilac badge");
+    expect(SGPlanLabelCustomColorRGB() == 0xFFFFFF, @"Retrine preset uses white text on the coral badge");
     expect(SGPlanLabelBackgroundColorRGB() == 0xDF4068, @"Retrine preset tints the badge violet");
     expect([entryRow.value() isEqualToString:@"Retrine"], @"Retrine preset updates the summary");
 
