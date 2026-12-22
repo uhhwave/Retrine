@@ -7,6 +7,7 @@ const NSUInteger SGPlanLabelMaxLength = 64;
 const NSInteger SGPlanLabelNoColor = -1;
 static const NSInteger kDefaultPickerRGB = 0xFFFFFF;
 static const NSInteger kRetrineLabelRGB = 0x8C33D9;  // onboarding logo violet
+static const NSInteger kRetrineBadgeRGB = 0xE8D5FA;  // soft violet badge, ESR-style colorCode
 
 SGPlanLabelMode SGPlanLabelModeNow(void) {
     NSInteger value = SGInt(SGKeyPlanLabelMode, SGPlanLabelModeDefault);
@@ -122,6 +123,7 @@ void SGPlanLabelBootstrapRetrine(void) {
     [defaults setInteger:SGPlanLabelModeCustom forKey:SGKeyPlanLabelMode];
     [defaults setObject:@"Retrine" forKey:SGKeyPlanLabelText];
     [defaults setInteger:kRetrineLabelRGB forKey:SGKeyPlanLabelColor];
+    [defaults setInteger:kRetrineBadgeRGB forKey:SGKeyPlanLabelBackgroundColor];
 }
 
 NSString *SGPlanLabelSummary(void) {
@@ -231,7 +233,7 @@ UIViewController *SGPlanLabelSettingsPage(void) {
             SGPlanLabelSetMode(SGPlanLabelModeCustom);
             SGPlanLabelSetCustomText(@"Retrine");
             SGPlanLabelSetCustomColorRGB(kRetrineLabelRGB);
-            SGPlanLabelSetBackgroundColorRGB(SGPlanLabelNoColor);
+            SGPlanLabelSetBackgroundColorRGB(kRetrineBadgeRGB);
             refreshPage();
         });
     retrineRow.visible = ^BOOL { return SGPlanLabelModeNow() == SGPlanLabelModeCustom; };

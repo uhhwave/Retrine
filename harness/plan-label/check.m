@@ -204,6 +204,7 @@ static void checkRetrineBootstrap(void) {
     expect(SGPlanLabelModeNow() == SGPlanLabelModeCustom, @"bootstrap enables Custom mode");
     expect([SGPlanLabelCustomText() isEqualToString:@"Retrine"], @"bootstrap sets Retrine text");
     expect(SGPlanLabelCustomColorRGB() == 0x8C33D9, @"bootstrap uses Retrine violet");
+    expect(SGPlanLabelBackgroundColorRGB() == 0xE8D5FA, @"bootstrap tints the badge violet");
     expect([SGPlanLabelSummary() isEqualToString:@"Retrine"], @"bootstrap summary shows Retrine");
 
     [defaults removeObjectForKey:@"spotifyglass.planLabel.retrineBootstrap"];
@@ -370,12 +371,12 @@ static void checkSettingsUI(PresenterController *presenter) {
            @"reset clears background");
     expect([page.tableView numberOfRowsInSection:1] == 4, @"Reset color row hides after reset");
 
-    // One-tap Retrine preset: text, violet foreground, no badge background.
+    // One-tap Retrine preset: text, violet foreground and tinted badge.
     expect([retrineRow.searchIdentifier isEqualToString:@"action.planLabel.retrine"], @"Retrine preset search identifier");
     retrineRow.action();
     expect([SGPlanLabelCustomText() isEqualToString:@"Retrine"], @"Retrine preset sets the label text");
     expect(SGPlanLabelCustomColorRGB() == 0x8C33D9, @"Retrine preset uses the onboarding violet");
-    expect(SGPlanLabelBackgroundColorRGB() == SGPlanLabelNoColor, @"Retrine preset clears the badge background");
+    expect(SGPlanLabelBackgroundColorRGB() == 0xE8D5FA, @"Retrine preset tints the badge violet");
     expect([entryRow.value() isEqualToString:@"Retrine"], @"Retrine preset updates the summary");
 
     // Switch Mode -> Hidden: hides Custom section rows.
