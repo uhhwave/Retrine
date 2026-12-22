@@ -109,6 +109,21 @@ BOOL SGPlanLabelIsActive(void) {
     return NO;
 }
 
+void SGPlanLabelBootstrapRetrine(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    static NSString *const appliedKey = @"spotifyglass.planLabel.retrineBootstrap";
+    if ([defaults boolForKey:appliedKey]) return;
+    [defaults setBool:YES forKey:appliedKey];
+    // Never overwrite a plan label the user already chose.
+    if ([defaults objectForKey:SGKeyPlanLabelMode]
+        || [defaults objectForKey:SGKeyPlanLabelText]
+        || [defaults objectForKey:SGKeyPlanLabelColor]
+        || [defaults objectForKey:SGKeyPlanLabelBackgroundColor]) return;
+    [defaults setInteger:SGPlanLabelModeCustom forKey:SGKeyPlanLabelMode];
+    [defaults setObject:@"Retrine" forKey:SGKeyPlanLabelText];
+    [defaults setInteger:kRetrineLabelRGB forKey:SGKeyPlanLabelColor];
+}
+
 NSString *SGPlanLabelSummary(void) {
     SGPlanLabelMode mode = SGPlanLabelModeNow();
     if (mode == SGPlanLabelModeDefault) return SGL(@"settings.plan_label.mode.default", @"Default");

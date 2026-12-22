@@ -32,6 +32,8 @@ void SGPlanLabelSetBackgroundColorRGB(NSInteger rgb);
 
 BOOL SGPlanLabelIsActive(void);
 NSString *SGPlanLabelSummary(void);
+// One-time default so a fresh install shows "Retrine" in violet instead of "Spotify Free".
+void SGPlanLabelBootstrapRetrine(void);
 
 SGModRow *SGPlanLabelRow(void);
 UIViewController *SGPlanLabelSettingsPage(void);

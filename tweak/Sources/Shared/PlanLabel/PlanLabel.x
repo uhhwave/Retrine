@@ -741,6 +741,9 @@ static void installPlanLabelHooks(void) {
 }
 
 %ctor {
+#ifndef SG_PLAN_LABEL_HARNESS
+    SGPlanLabelBootstrapRetrine();
+#endif
     appliedSettings = planSettings();
     active = SGPlanLabelIsActive();
     if (active) installPlanLabelHooks();

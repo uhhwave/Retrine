@@ -196,6 +196,24 @@ static void checkZeroDefaultOverhead(UIWindow *window) {
     [overview removeFromSuperview];
 }
 
+static void checkRetrineBootstrap(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults removeObjectForKey:@"spotifyglass.planLabel.retrineBootstrap"];
+    clearPlanLabelDefaults();
+    SGPlanLabelBootstrapRetrine();
+    expect(SGPlanLabelModeNow() == SGPlanLabelModeCustom, @"bootstrap enables Custom mode");
+    expect([SGPlanLabelCustomText() isEqualToString:@"Retrine"], @"bootstrap sets Retrine text");
+    expect(SGPlanLabelCustomColorRGB() == 0x8C33D9, @"bootstrap uses Retrine violet");
+    expect([SGPlanLabelSummary() isEqualToString:@"Retrine"], @"bootstrap summary shows Retrine");
+
+    [defaults removeObjectForKey:@"spotifyglass.planLabel.retrineBootstrap"];
+    SGPlanLabelSetCustomText(@"My Plan");
+    SGPlanLabelBootstrapRetrine();
+    expect([SGPlanLabelCustomText() isEqualToString:@"My Plan"], @"bootstrap keeps an existing choice");
+    [defaults removeObjectForKey:@"spotifyglass.planLabel.retrineBootstrap"];
+    clearPlanLabelDefaults();
+}
+
 static void checkConfigAndSanitization(void) {
     expect(SGPlanLabelSanitizedText(nil) == nil, @"nil text sanitizes to nil");
     expect(SGPlanLabelSanitizedText(@123) == nil, @"non-string sanitizes to nil");
@@ -1011,6 +1029,7 @@ static void checkNotificationRefresh(UIWindow *window) {
         @autoreleasepool {
             // Zero-overhead check MUST run before any activation installs the lazy hook.
             checkZeroDefaultOverhead(window);
+            checkRetrineBootstrap();
             checkConfigAndSanitization();
             checkSettingsUI(presenter);
             checkDiscoveryAndRuntimeBehavior(window);

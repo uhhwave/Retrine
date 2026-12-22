@@ -25,6 +25,7 @@ extern id SGHarnessGetAssociatedObject(id object, const void *key);
 HDR
 
 COMMON_CFLAGS=(
+    -DSG_PLAN_LABEL_HARNESS
     -target "$(uname -m)-apple-ios17.0-macabi" -fobjc-arc -O0 -g
     -Wall -Wextra -Werror -Wno-unused-parameter -Wno-deprecated-declarations
     -isysroot "$SDK" -iframework "$SDK/System/iOSSupport/System/Library/Frameworks"
