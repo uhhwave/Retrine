@@ -18,10 +18,12 @@ __attribute__((visibility("default"))) dispatch_block_t SAPFetchDownloadedTrackM
 dispatch_block_t SAPFetchOfflineLibrary(void (^progress)(NSUInteger completed, NSUInteger total),
     void (^completion)(NSArray<NSDictionary *> *tracks, NSString *error));
 
-// Main-queue, process-lifetime display snapshot. nil means no completed scan;
+// Main-queue, memory-only display snapshot. nil means not loaded or unavailable;
 // an empty array is a successfully verified empty library. Never proves current
 // membership: SAPFetchOfflineLibrary still validates native contexts/items.
 NSArray<NSDictionary *> *SAPOfflineLibraryCachedTracks(void);
+// Main queue; immediately if warm, otherwise after the shared disk read.
+void SAPLoadOfflineLibrarySnapshot(void (^ready)(NSArray<NSDictionary *> *tracks));
 // Publish verified local deletion results; nil clears the display cache.
 // Invalidates cache writes from scans started before this update.
 void SAPUpdateOfflineLibraryCachedTracks(NSArray<NSDictionary *> *tracks);
@@ -31,4 +33,5 @@ void SAPUpdateOfflineLibraryCachedTracks(NSArray<NSDictionary *> *tracks);
 // in-memory snapshot so the next access reloads from disk like a fresh launch.
 void SAPOfflineLibraryStoreResetForTesting(NSString *directory);
 void SAPOfflineLibraryStoreFlushForTesting(void);
+extern dispatch_block_t SAPOfflineLibraryWillReadForTesting;
 #endif

@@ -81,10 +81,6 @@ static NSArray<NSURL *> *storedFiles(void) {
     return urls;
 }
 
-static NSString *importedFamily(void) {
-    return storedFiles().count ? [NSUserDefaults.standardUserDefaults stringForKey:SGKeyAppFontName] : nil;
-}
-
 // A replacement can reuse every filename and the family name. Identify the files themselves.
 static NSDictionary *importIdentity(void) {
     NSMutableDictionary *files = [NSMutableDictionary dictionary];
@@ -97,18 +93,105 @@ static NSDictionary *importIdentity(void) {
     return files.count && family.length ? @{@"family":family, @"files":files} : nil;
 }
 
-// A face iOS already carries under the same name (Chalkduster, say) is refused as a duplicate and is there
-// all the same, so what counts is whether the family has faces afterward. Files that are gone are skipped.
-static NSString *registerCustom(void) {
-    NSString *family = importedFamily();
-    for (NSURL *url in storedFiles()) {
-        CFErrorRef error = NULL;
-        if (!CTFontManagerRegisterFontsForURL((__bridge CFURLRef)url, kCTFontManagerScopeProcess, &error)) {
-            NSError *failure = CFBridgingRelease(error);
-            SGLog(@"fonts: %@ not registered: %@", url.lastPathComponent, failure.localizedDescription);
-        }
+// Only the import queue owns these registrations. A deleted launch font can still provide faces.
+static NSMutableSet<NSURL *> *registeredURLs;
+
+static NSSet<NSString *> *faceNames(NSURL *url) {
+    NSArray *faces = CFBridgingRelease(CTFontManagerCreateFontDescriptorsFromURL((__bridge CFURLRef)url));
+    NSMutableSet *names = [NSMutableSet set];
+    for (id face in faces) {
+        NSString *name = CFBridgingRelease(CTFontDescriptorCopyAttribute((__bridge CTFontDescriptorRef)face, kCTFontNameAttribute));
+        if (!name.length) return nil;
+        [names addObject:name];
     }
-    return family && [UIFont fontNamesForFamilyName:family].count ? family : nil;
+    return names;
+}
+
+static BOOL systemDuplicate(NSURL *url, NSSet<NSString *> *names) {
+    for (NSString *name in names) {
+        UIFont *font = [UIFont fontWithName:name size:17];
+        if (![font.fontName isEqual:name]) return NO;
+        NSURL *source = CFBridgingRelease(CTFontCopyAttribute((__bridge CTFontRef)font, kCTFontURLAttribute));
+        if (![source.path hasPrefix:@"/System/Library/Fonts/"] ||
+            ![NSFileManager.defaultManager contentsEqualAtPath:source.path andPath:url.path]) return NO;
+    }
+    return names.count > 0;
+}
+
+static NSError *registerFile(NSURL *url) {
+    CFErrorRef error = NULL;
+    if (CTFontManagerRegisterFontsForURL((__bridge CFURLRef)url, kCTFontManagerScopeProcess, &error)) {
+        if (!registeredURLs) registeredURLs = [NSMutableSet set];
+        [registeredURLs addObject:url];
+        return nil;
+    }
+    return CFBridgingRelease(error) ?: [NSError errorWithDomain:(__bridge NSString *)kCTFontManagerErrorDomain code:kCTFontManagerErrorRegistrationFailed userInfo:nil];
+}
+
+static BOOL unregisterFile(NSURL *url) {
+    if (!CTFontManagerUnregisterFontsForURL((__bridge CFURLRef)url, kCTFontManagerScopeProcess, NULL)) return NO;
+    [registeredURLs removeObject:url];
+    return YES;
+}
+
+static NSString *registerFiles(NSArray<NSURL *> *urls, NSString *family, NSArray<NSURL *> *previous) {
+    NSMutableArray *added = [NSMutableArray array];
+    NSMutableArray *displaced = [NSMutableArray array];
+    for (NSURL *url in urls) {
+        NSError *failure = registerFile(url);
+        if (failure.code == kCTFontManagerErrorAlreadyRegistered || failure.code == kCTFontManagerErrorDuplicatedName) {
+            if ([registeredURLs containsObject:url]) continue;
+            NSSet *names = faceNames(url);
+            if (!names.count) {
+                family = nil;
+                break;
+            }
+            if (systemDuplicate(url, names)) continue;
+            NSMutableSet *pinned = [NSMutableSet set];
+            NSMutableArray *conflicts = [NSMutableArray array];
+            for (NSURL *owner in registeredURLs) {
+                if (SGFontLaunchFile(owner.lastPathComponent) && [SGFontSingleFamily(familiesIn(owner)) isEqual:family]) {
+                    NSSet *active = faceNames(owner);
+                    if (active) [pinned unionSet:active];
+                } else if (!SGFontLaunchFile(owner.lastPathComponent) && [previous containsObject:owner] && [faceNames(owner) intersectsSet:names]) {
+                    [conflicts addObject:owner];
+                }
+            }
+            if ([names isSubsetOfSet:pinned]) continue;
+            // Some Core Text versions reject overlapping PostScript names even at distinct URLs.
+            for (NSURL *owner in conflicts) {
+                if (!unregisterFile(owner)) {
+                    family = nil;
+                    break;
+                }
+                [displaced addObject:owner];
+            }
+            if (!family) break;
+            if (conflicts.count) failure = registerFile(url);
+        }
+        if (failure) {
+            SGLog(@"fonts: %@ not registered: %@", url.lastPathComponent, failure.localizedDescription);
+            family = nil;
+            break;
+        }
+        [added addObject:url];
+    }
+    if (urls.count && family && [UIFont fontNamesForFamilyName:family].count) return family;
+    for (NSURL *url in added) unregisterFile(url);
+    for (NSURL *url in displaced) {
+        NSError *failure = registerFile(url);
+        if (failure) SGLog(@"fonts: could not restore %@: %@", url.lastPathComponent, failure.localizedDescription);
+    }
+    return nil;
+}
+
+static void reclaimStaging(NSURL *folder);
+
+static NSString *registerCustom(void) {
+    NSURL *folder = fontFolder();
+    if (folder) reclaimStaging(folder);
+    NSArray *urls = storedFiles();
+    return registerFiles(urls, [NSUserDefaults.standardUserDefaults stringForKey:SGKeyAppFontName], nil);
 }
 
 // What registerCustom answered, published on the main thread by SGRegisterCustomFont or SGRegisterCustomFontAsync.
@@ -142,8 +225,11 @@ static void publishCustom(NSString *family, NSDictionary *identity);
 NSString *SGRegisterCustomFont(void) {
     NSUInteger generation = ++sg_importGeneration;
     sg_registrationPending = NO;
-    __block NSString *family;
-    dispatch_sync(registrationQueue(), ^{ family = registerCustom(); });
+    __block NSString *family = SGRegisteredCustomFont();
+    NSDictionary *published = sg_displayIdentity;
+    dispatch_sync(registrationQueue(), ^{
+        if (!family || ![published isEqual:importIdentity()]) family = registerCustom();
+    });
     sg_registeredCustom = family;
     dispatch_async(registrationQueue(), ^{
         NSDictionary *identity = snapshotImport();
@@ -190,14 +276,20 @@ void SGRegisterCustomFontAsync(void) {
     });
 }
 
-// On the registration queue, after any previous use of the files by Core Text.
+// A launch file may predate batch names, so keep its exact leaf until a later process can unlink it.
+static NSString *const retiredFilesKey = @"spotifyglass.font.retired";
+
 static void removeImportedFiles(NSArray<NSURL *> *urls) {
-    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    NSMutableArray *retired = [NSMutableArray array];
     for (NSURL *url in urls) {
-        CTFontManagerUnregisterFontsForURL((__bridge CFURLRef)url, kCTFontManagerScopeProcess, NULL);
+        if (SGFontLaunchFile(url.lastPathComponent)) {
+            [retired addObject:url.lastPathComponent];
+            continue;
+        }
+        if ([registeredURLs containsObject:url]) unregisterFile(url);
         unlink(url.fileSystemRepresentation);
     }
-    for (NSString *key in @[SGKeyAppFontFiles, SGKeyAppFontName, SGKeyAppFontFilesRevision]) [store removeObjectForKey:key];
+    if (retired.count) [NSUserDefaults.standardUserDefaults setObject:retired forKey:retiredFilesKey];
 }
 
 static void resetCustomSelection(void) {
@@ -212,7 +304,11 @@ static void removeImported(NSDictionary *target, dispatch_block_t done) {
     sg_registrationPending = YES;
     dispatch_async(registrationQueue(), ^{
         BOOL removed = [target isEqual:importIdentity()];
-        if (removed) removeImportedFiles([target[@"files"] allKeys]);
+        if (removed) {
+            for (NSString *key in @[SGKeyAppFontFiles, SGKeyAppFontName, SGKeyAppFontFilesRevision])
+                [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
+            removeImportedFiles([target[@"files"] allKeys]);
+        }
         NSDictionary *remaining = snapshotImport();
         dispatch_async(dispatch_get_main_queue(), ^{
             if (generation == sg_importGeneration) sg_registrationPending = NO;
@@ -238,17 +334,37 @@ static UIAlertController *importAlert(NSString *title, NSString *message, BOOL r
     return alert;
 }
 
-// The files are checked and copied aside before the ones in use are touched, so files Core Text will not read,
-// of more than one family, or that fail to copy change nothing.
-// Only this serial worker creates directories among the installed files. A UUID
-// directory is a previous staging area whose worker didn't reach its cleanup.
+// UUID directories and unreferenced batch leaves can survive an interrupted import.
 static void reclaimStaging(NSURL *folder) {
     NSFileManager *files = NSFileManager.defaultManager;
-    for (NSURL *entry in [files contentsOfDirectoryAtURL:folder includingPropertiesForKeys:nil options:0 error:nil]) {
-        if (![[[NSUUID alloc] initWithUUIDString:entry.lastPathComponent].UUIDString isEqual:entry.lastPathComponent]) continue;
+    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    NSArray *installed = [store arrayForKey:SGKeyAppFontFiles];
+    NSString *legacy = [store stringForKey:SGKeyAppFontFile];
+    NSArray *retired = [store stringArrayForKey:retiredFilesKey];
+    NSArray *entries = [files contentsOfDirectoryAtURL:folder includingPropertiesForKeys:nil options:0 error:nil];
+    if (!entries) return;
+    BOOL keepRetired = NO;
+    for (NSURL *entry in entries) {
+        NSString *leaf = entry.lastPathComponent;
+        if ([installed containsObject:leaf] || [legacy isEqual:leaf]) continue;
+        BOOL deferred = [retired containsObject:leaf];
+        if (SGFontLaunchFile(leaf)) {
+            if (deferred) keepRetired = YES;
+            continue;
+        }
+        NSArray<NSString *> *parts = [leaf componentsSeparatedByString:@"."];
+        NSString *batch = parts.firstObject;
+        BOOL uuid = [[[[NSUUID alloc] initWithUUIDString:batch] UUIDString] isEqual:batch];
+        if (!deferred && !uuid) continue;
         struct stat st;
-        if (lstat(entry.fileSystemRepresentation, &st) == 0 && S_ISDIR(st.st_mode)) [files removeItemAtURL:entry error:nil];
+        if (lstat(entry.fileSystemRepresentation, &st)) continue;
+        if (S_ISDIR(st.st_mode) && uuid && parts.count == 1) [files removeItemAtURL:entry error:nil];
+        BOOL candidate = uuid && (parts.count == 2 || parts.count == 3) && [parts[1] isEqual:@(parts[1].integerValue).stringValue];
+        if (S_ISREG(st.st_mode) && (deferred || candidate)) {
+            if (unlink(entry.fileSystemRepresentation) && deferred) keepRetired = YES;
+        }
     }
+    if (retired.count && !keepRetired) [store removeObjectForKey:retiredFilesKey];
 }
 
 // Inspect the whole selection before staging even the first file. Keep each grant
@@ -326,7 +442,8 @@ static void import(NSArray<NSURL *> *picked, void (^done)(UIAlertController *)) 
     NSUInteger remaining = maxFontBytes;
     for (NSURL *url in picked) @autoreleasepool {
         if (!fonts) break;
-        NSString *name = url.lastPathComponent;
+        NSString *name = [NSString stringWithFormat:@"%@.%lu", incoming.lastPathComponent, (unsigned long)copied.count];
+        if (url.pathExtension.length) name = [name stringByAppendingPathExtension:url.pathExtension];
         __block NSData *data = nil;
         [[NSFileCoordinator new] coordinateReadingItemAtURL:url options:NSFileCoordinatorReadingWithoutChanges error:nil
             byAccessor:^(NSURL *reading) {
@@ -344,34 +461,32 @@ static void import(NSArray<NSURL *> *picked, void (^done)(UIAlertController *)) 
     removePickerCopies(picked);
     NSString *family = fonts ? SGFontSingleFamily(families) : nil;
     NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
-    BOOL replacing = family && copied.count == picked.count;
     NSString *registered = nil;
-    if (replacing) {
-        removeImportedFiles(storedFiles()); // replacing the files is not a user font selection
+    if (family && copied.count == picked.count) {
+        NSMutableArray<NSURL *> *moved = [NSMutableArray array];
         for (NSString *file in copied) {
-            NSURL *target = [fontFolder() URLByAppendingPathComponent:file];
-            unlink(target.fileSystemRepresentation);
-            if (![files moveItemAtURL:[incoming URLByAppendingPathComponent:file] toURL:target error:nil]) {
-                family = nil;
-                break;
-            }
+            NSURL *target = [folder URLByAppendingPathComponent:file];
+            if (![files moveItemAtURL:[incoming URLByAppendingPathComponent:file] toURL:target error:nil]) break;
+            [moved addObject:target];
         }
-        [store setObject:copied forKey:SGKeyAppFontFiles];
-        if (family) {
-            // This staging UUID identifies the entire installed batch, even when every filename is reused.
-            [store setObject:incoming.lastPathComponent forKey:SGKeyAppFontFilesRevision];
+        NSArray *previous = storedFiles();
+        if (moved.count == copied.count) registered = registerFiles(moved, family, previous);
+        if (registered) {
+            [store removeObjectForKey:SGKeyAppFontFile];
+            [store setObject:copied forKey:SGKeyAppFontFiles];
             [store setObject:family forKey:SGKeyAppFontName];
-            registered = registerCustom();
+            [store setObject:incoming.lastPathComponent forKey:SGKeyAppFontFilesRevision];
+            removeImportedFiles(previous);
+        } else {
+            for (NSURL *url in moved) unlink(url.fileSystemRepresentation);
         }
-        if (!registered) removeImportedFiles(storedFiles());
     }
     if (staged) [files removeItemAtURL:incoming error:nil];
     NSDictionary *identity = snapshotImport();
-    NSDictionary *installed = registered ? identity : nil;
     dispatch_async(dispatch_get_main_queue(), ^{
         if (generation == sg_importGeneration) sg_registrationPending = NO;
-        BOOL current = generation == sg_importGeneration || currentIdentity(installed);
-        if (current && replacing) publishCustom(registered, installed);
+        BOOL current = generation == sg_importGeneration || currentIdentity(identity);
+        if (current && registered) publishCustom(registered, identity);
         // Keep the imported family available even during a pending restart, but never change its
         // selection: a reset/restore may have left the same (including unset) preference values.
         if (registered) {
@@ -383,10 +498,7 @@ static void import(NSArray<NSURL *> *picked, void (^done)(UIAlertController *)) 
             done(alert);
             return;
         }
-        if (current) {
-            if (replacing) resetCustomSelection();
-            else SGRegisterCustomFontAsync(); // validation left the old files in place
-        }
+        if (current) SGRegisterCustomFontAsync();
         done(importAlert(SGL(@"settings.font.failed.alert.title", @"Font not imported"), fonts && !family ? SGL(@"settings.font.failed.multiple_families.alert.message", @"These files are more than one family. Pick the files of one family together.")
                                                : SGL(@"settings.font.failed.invalid_files.alert.message", @"Choose valid .ttf, .otf, .ttc or .otc font files."), NO));
     });
@@ -690,7 +802,8 @@ typedef NS_ENUM(NSInteger, SGFontSection) { SGFontBuiltIn, SGFontMore, SGFontFre
         title = _displayedImport[@"family"];
         font = previewFont(self.customFamily, YES, size);
         selected = chosen == SGAppFontCustom;
-        if (self.styleCount) subtitle = [NSString stringWithFormat:SGL(@"settings.font.style_count.format", @"%lu style%@"), (unsigned long)self.styleCount, self.styleCount == 1 ? @"" : @"s"];
+        if (self.styleCount) subtitle = [NSString stringWithFormat:self.styleCount == 1 ? SGL(@"settings.font.library.styles.singular", @"%lu style")
+                                                                                 : SGL(@"settings.font.library.styles.plural", @"%lu styles"), (unsigned long)self.styleCount];
     } else {
         SGFillCell(cell, SGL(@"settings.font.add_file.title", @"Add a font file"), nil, SGGreen(), nil);
         cell.selectionStyle = UITableViewCellSelectionStyleDefault;

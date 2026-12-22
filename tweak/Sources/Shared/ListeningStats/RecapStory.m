@@ -65,21 +65,26 @@ static NSCache<NSString *, SGRecap *> *recapCache(void) {
     return cache;
 }
 
-// The recap of the year holding `date`, from the loaded log; nil after a load error. Main queue in and out.
-static void buildRecap(NSDate *date, void (^done)(SGRecap *recap, NSError *error)) {
+// Main queue in and out; nil if loading failed or the snapshot became stale.
+static void buildRecap(NSDateInterval *year, NSCalendar *calendar, void (^done)(SGRecap *recap, NSError *error)) {
     SGPlayLog *log = SGListeningLog();
+    if (!log) { done(nil, nil); return; }
     [log loadWithCompletion:^{
         if (log.loadError) { done(nil, log.loadError); return; }
         NSArray<SGPlay *> *snapshot = log.plays;
-        NSCalendar *calendar = [NSCalendar.currentCalendar copy];
-        NSString *key = SGStatsCacheKey(SGPeriodInterval(SGStatsPeriodYear, date, calendar), calendar, log.playsGeneration, snapshot.count);
-        SGRecap *cached = [recapCache() objectForKey:key];
-        if (cached) { done(cached, nil); return; }
+        NSUInteger generation = log.playsGeneration;
         NSDate *now = NSDate.date;
+        NSString *key = [year.endDate compare:now] == NSOrderedDescending ? nil :
+            SGStatsCacheKey(year, calendar, generation, snapshot.count);
+        SGRecap *cached = key ? [recapCache() objectForKey:key] : nil;
+        if (cached) { done(cached, nil); return; }
         dispatch_async(recapQueue(), ^{
-            SGRecap *recap = SGRecapBuild(snapshot, date, now, calendar);
-            if (recap) [recapCache() setObject:recap forKey:key];
-            dispatch_async(dispatch_get_main_queue(), ^{ done(recap, nil); });
+            SGRecap *recap = SGRecapBuild(snapshot, year.startDate, now, calendar);
+            if (recap && key) [recapCache() setObject:recap forKey:key];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                BOOL current = generation == log.playsGeneration && snapshot.count == log.plays.count && !log.loadError;
+                done(current ? recap : nil, log.loadError);
+            });
         });
     }];
 }
@@ -174,7 +179,7 @@ static UIColor *cardTint(NSUInteger index) {
 - (void)fill:(SGRecap *)recap card:(SGRecapCard)card {
     BOOL fixed = _forImage;
     UIColor *soft = [UIColor colorWithWhite:1 alpha:0.75];
-    NSCalendar *calendar = NSCalendar.currentCalendar;
+    NSCalendar *calendar = recap.calendar;
     NSString *year = SGRecapYearTitle(recap.year, calendar);
     NSArray<NSString *> *kickers = @[SGL(@"settings.stats.recap.card.total", @"Listening time"), SGL(@"settings.stats.recap.card.artist", @"Top artist"),
                                      SGL(@"settings.stats.recap.card.song", @"Top song"), SGL(@"settings.stats.recap.card.album", @"Top album"),
@@ -455,7 +460,7 @@ static UIButton *storyButton(NSString *symbol, NSString *label) {
 
     _title = [UILabel new];
     _title.textColor = UIColor.whiteColor;
-    _title.text = [NSString stringWithFormat:SGL(@"settings.stats.recap.story.title", @"Your %@ Recap"), SGRecapYearTitle(_recap.year, NSCalendar.currentCalendar)];
+    _title.text = [NSString stringWithFormat:SGL(@"settings.stats.recap.story.title", @"Your %@ Recap"), SGRecapYearTitle(_recap.year, _recap.calendar)];
     _title.accessibilityTraits = UIAccessibilityTraitHeader;
     _title.translatesAutoresizingMaskIntoConstraints = NO;
     _title.adjustsFontSizeToFitWidth = YES;
@@ -723,7 +728,7 @@ static UIButton *storyButton(NSString *symbol, NSString *label) {
     card.insetsLayoutMarginsFromSafeArea = NO;
     card.layoutMargins = UIEdgeInsetsMake(size.height * 0.12, 28, 64, 28);
     UILabel *mark = [UILabel new];
-    mark.text = [NSString stringWithFormat:SGL(@"settings.stats.recap.share.mark", @"Retrine · %@ Recap"), SGRecapYearTitle(_recap.year, NSCalendar.currentCalendar)];
+    mark.text = [NSString stringWithFormat:SGL(@"settings.stats.recap.share.mark", @"Retrine · %@ Recap"), SGRecapYearTitle(_recap.year, _recap.calendar)];
     mark.font = cardFont(12, 12, YES, YES);
     mark.textColor = [UIColor colorWithWhite:1 alpha:0.7];
     [mark sizeToFit];
@@ -735,7 +740,7 @@ static UIButton *storyButton(NSString *symbol, NSString *label) {
     UIImage *image = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:format] imageWithActions:^(UIGraphicsImageRendererContext *context) {
         [card.layer renderInContext:context.CGContext];
     }];
-    NSString *name = [NSString stringWithFormat:@"Retrine-Recap-%@-%lu.png", SGRecapYearTitle(_recap.year, NSCalendar.currentCalendar), (unsigned long)index + 1];
+    NSString *name = [NSString stringWithFormat:@"Retrine-Recap-%@-%lu.png", SGRecapYearTitle(_recap.year, _recap.calendar), (unsigned long)index + 1];
     __weak SGRecapStoryController *weakSelf = self;
     dispatch_async(recapQueue(), ^{
         NSURL *directory = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
@@ -849,8 +854,9 @@ static NSString *notEnoughMessage(SGRecapYear *year, NSCalendar *calendar) {
         }
         NSArray<SGPlay *> *snapshot = log.plays;
         NSCalendar *calendar = [NSCalendar.currentCalendar copy];
+        NSDate *now = NSDate.date;
         dispatch_async(recapQueue(), ^{
-            NSArray<SGRecapYear *> *years = SGRecapYears(snapshot, calendar);
+            NSArray<SGRecapYear *> *years = SGRecapYearsAt(snapshot, now, calendar);
             dispatch_async(dispatch_get_main_queue(), ^{
                 SGRecapYearsController *page = weakSelf;
                 if (page && page.generation == generation) [page showYears:years calendar:calendar];
@@ -888,8 +894,12 @@ static NSString *notEnoughMessage(SGRecapYear *year, NSCalendar *calendar) {
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.stats.recap.not_ready.title", @"Not enough listening yet")
             message:notEnoughMessage(year, calendar) preferredStyle:UIAlertControllerStyleAlert];
         void (^importHistory)(void) = self.importHistory;
+        __weak UIAlertController *weakAlert = alert;
         [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.stats.action.import", @"Import history") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            if (importHistory) importHistory();
+            if (!importHistory) return;
+            if (![weakAlert.transitionCoordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+                if (!context.isCancelled) importHistory();
+            }]) importHistory();
         }]];
         [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.ok", @"OK") style:UIAlertActionStyleCancel handler:nil]];
         SGPresentDark(alert);
@@ -899,16 +909,17 @@ static NSString *notEnoughMessage(SGRecapYear *year, NSCalendar *calendar) {
     if (self.opening) return;
     self.opening = YES;
     __weak SGRecapYearsController *weakSelf = self;
-    buildRecap(year.interval.startDate, ^(SGRecap *recap, NSError *error) {
+    buildRecap(year.interval, calendar, ^(SGRecap *recap, NSError *error) {
         SGRecapYearsController *page = weakSelf;
         if (!page) return;
         page.opening = NO;
         // Left while the recap was added up: nothing shows over whatever is in front now.
         if (!canPresentFrom(page)) return;
-        if (!recap) {
+        if (error) {
             SGPresentInformation(page, SGL(@"settings.stats.error.load", @"Could not load history"), error.localizedDescription);
             return;
         }
+        if (!recap.eligible || !recap.cards.count) { [page reload]; return; }
         presentStory(recap, page);
     });
 }
@@ -940,7 +951,8 @@ UIViewController *SGRecapYearsPage(void (^importHistory)(void)) {
 static const NSInteger kPromptTries = 20;
 static const NSTimeInterval kPromptRetrySeconds = 3, kPromptSettleSeconds = 4;
 
-static void promptWhenClear(SGRecap *recap, NSInteger tries) {
+static void promptWhenClear(SGRecap *recap, NSUInteger generation, NSInteger tries) {
+    if (generation != SGListeningLog().playsGeneration) return;
     NSCalendar *calendar = [NSCalendar.currentCalendar copy];
     // While it waited the preference may have changed, the days passed, or the Recap page announced the year.
     if (!SGRecapPromptDue(recap.year, NSDate.date, calendar, announcement(), announcedYear())) return;
@@ -948,7 +960,7 @@ static void promptWhenClear(SGRecap *recap, NSInteger tries) {
     BOOL clear = top && !top.presentingViewController && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
     if (!clear) {
         if (tries > 0) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kPromptRetrySeconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            promptWhenClear(recap, tries - 1);
+            promptWhenClear(recap, generation, tries - 1);
         });
         return;
     }
@@ -960,7 +972,7 @@ static void promptWhenClear(SGRecap *recap, NSInteger tries) {
     // Either answer announces the year.
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.stats.recap.prompt.play", @"Play") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
         markAnnounced(recap.year, calendar);
-        presentStory(recap, top);
+        if (generation == SGListeningLog().playsGeneration) presentStory(recap, top);
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.stats.recap.prompt.later", @"Not now") style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
         markAnnounced(recap.year, calendar);
@@ -974,8 +986,8 @@ static void announceIfDue(void) {
     NSDate *now = NSDate.date;
     NSDateInterval *ended = SGRecapAnnouncedYear(now, calendar);
     if (!ended || !SGRecapPromptDue(ended, now, calendar, announcement(), announcedYear())) return;
-    buildRecap(ended.startDate, ^(SGRecap *recap, NSError *error) {
-        if (recap.eligible) promptWhenClear(recap, kPromptTries);
+    buildRecap(ended, calendar, ^(SGRecap *recap, NSError *error) {
+        if (recap.eligible && recap.cards.count) promptWhenClear(recap, SGListeningLog().playsGeneration, kPromptTries);
     });
 }
 

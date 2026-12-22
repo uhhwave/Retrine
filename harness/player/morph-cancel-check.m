@@ -53,6 +53,15 @@ static UIView *SGRNowPlayingCardSource(UIView **glass) {
 #define SGRRestoreInlineGlass() ((void)0)
 #define SGShapeGlass(view, radius, dark)
 #define SGLog(...) ((void)0)
+static __weak UIView *expectedOverlay;
+static __weak id retiredMorph;
+static NSUInteger retirements;
+void SGRPlayerFieldMorphChanged(id morph, BOOL active) {
+    HARNESS_CHECK(!active && sleeve.superview == expectedOverlay && !expectedOverlay.layer.mask &&
+                  CATransform3DIsIdentity(expectedOverlay.layer.sublayerTransform));
+    retiredMorph = morph;
+    retirements++;
+}
 #include "morph.inc"
 #include "dismiss.inc"
 
@@ -85,6 +94,7 @@ int main(void) { @autoreleasepool { @try {
     UIView *container = [[MorphContainer alloc] initWithFrame:CGRectMake(0, 0, 393, 852)];
     UIView *overlay = [[UIView alloc] initWithFrame:container.bounds];
     [container addSubview:overlay];
+    expectedOverlay = overlay;
     DismissFixture *pan = [DismissFixture new];
     [overlay addGestureRecognizer:pan];
     installCompactDismiss();
@@ -156,6 +166,8 @@ int main(void) { @autoreleasepool { @try {
     CGPoint leading = [title convertPoint:CGPointZero toView:container];
     HARNESS_CHECK(fabs(flyer.layer.cornerRadius - 8.76) < 0.001 && flyer.alpha == 1 && !flyer.hidden);
     [morph finish];
+    [morph finish];
+    HARNESS_CHECK(retiredMorph == morph && retirements == 1);
     HARNESS_CHECK(!sleeve.hidden && sleeve.superview == overlay && !flyer.superview);
     CGRect restored = SGRPlayerCoverFrameIn(container);
     CGFloat pixels = container.traitCollection.displayScale;
@@ -202,7 +214,9 @@ int main(void) { @autoreleasepool { @try {
         }
         [flight apply:1];
         [flight landOpeningCoverAtProgress:1 cancelled:cancel];
+        NSUInteger before = retirements;
         [flight finish];
+        HARNESS_CHECK(retiredMorph == flight && retirements == before + 1);
         HARNESS_CHECK(!sleeve.hidden && !overlay.layer.mask && [container.subviews isEqual:resting]);
         if (cancel) HARNESS_CHECK([overlay.subviews isEqual:native]);
         else {

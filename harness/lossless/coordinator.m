@@ -8,11 +8,25 @@
 #import "Shared/Sing/Sing.h"
 #import "Shared/SpotifyPrefs/SpotifyPrefs.h"
 #import "SGLossless.h"
-#import "SGLosslessStore.h"
+#import "SGLosslessFileGeneration.h"
+
+static NSUInteger generationChecks;
+static NSArray *checkedGeneration(NSString *path) {
+    HARNESS_CHECK(!NSThread.isMainThread);
+    ++generationChecks;
+    return SGLosslessFileGeneration(path);
+}
+static NSString *documents;
+static NSArray *fixtureDocuments(NSSearchPathDirectory d, NSSearchPathDomainMask m, BOOL tilde) { return @[documents]; }
+#define SGLosslessFileGeneration checkedGeneration
+#define NSSearchPathForDirectoriesInDomains fixtureDocuments
+#import "SGLosslessStore.m"
+#undef NSSearchPathForDirectoriesInDomains
 
 @interface SPTPlayerTrack ()
 @property (nonatomic, readwrite, strong) id URI;
 @property (nonatomic, readwrite, strong) NSString *trackTitle;
+@property (nonatomic, readwrite, strong) NSDictionary<NSString *, NSString *> *metadata;
 @end
 @implementation SPTPlayerTrack
 @end
@@ -44,6 +58,8 @@
 @end
 
 static BOOL loaded, sing, sourceSilent, anchorOK, watchArmed = YES, storeWritable = YES;
+static BOOL lastRelease, rejectWifi;
+static SGLosslessAnchorFailure failureReason = SGLosslessAnchorCorrelation;
 static SGPlayerSourceState sourceState = SGPlayerSourceStateUnknown;
 static uint64_t sourceLife = 1;
 static BOOL sourceSawSilence = NO;
@@ -69,7 +85,7 @@ static void schedule(dispatch_queue_t q, dispatch_block_t b);
 - (NSInteger)audioPlayBitrate { return cell; }
 - (NSInteger)audioPlayBitrateNonMetered { return wifi; }
 - (void)setAudioPlayBitrate:(NSInteger)x { cell = x; ++writes; }
-- (void)setAudioPlayBitrateNonMetered:(NSInteger)x { wifi = x; ++writes; }
+- (void)setAudioPlayBitrateNonMetered:(NSInteger)x { if (!rejectWifi) wifi = x; ++writes; }
 @end
 SPTPreferences *SGSpotifyPreferences(void) { return preferences.playbackSpeed ? preferences : nil; }
 @interface WithoutBitrate : NSObject
@@ -152,30 +168,32 @@ uint64_t SGLosslessReserve(uint64_t *e) {
 }
 BOOL SGLosslessCurrent(uint64_t t, uint64_t e) { return currentToken == t && epoch == e; }
 void SGLosslessCancel(uint64_t t, BOOL release) {
+    lastRelease = release;
     if (currentToken == t) {
         currentToken = 0;
         reservedEpoch = 0;
         maybeResetClassification();
     }
 }
-NSDictionary *SGLosslessAnchorReserved(uint64_t t, uint64_t e, NSString *path, double hint, NSString **error) {
+NSDictionary *SGLosslessAnchorReserved(uint64_t t, uint64_t e, NSString *path, double hint, NSString **error, SGLosslessAnchorFailure *failure) {
     lastAnchorHint = hint;
     [anchorHints addObject:@(hint)];
     double playing = isfinite(audioPosition) ? audioPosition : state.position;
     BOOL inWindow = hint < 0 || (playing >= MAX(0.0, hint - 8.0) && playing <= hint + 8.0);
+    *failure = failureReason;
     if (anchorOK && inWindow && SGLosslessCurrent(t, e)) return @{@"file_seconds": @(playing)};
-    *error = @"no match"; return nil;
+    *error = @"fixture failure"; return nil;
 }
-BOOL SGLosslessStoreObserve(dispatch_queue_t q, dispatch_block_t b) { storeChanged = [b copy]; return watchArmed; }
-uint64_t SGLosslessStoreRevision(void) { return revision; }
-NSString *SGLosslessStoreFile(NSString *uri, NSString *name, double duration) {
-    HARNESS_CHECK(storeChanged);
-    return ([indexed isEqual:uri] || ([title isEqual:name] && duration == 32)) ? file : nil;
+static BOOL fixtureObserve(dispatch_queue_t q, dispatch_block_t b) { storeChanged = [b copy]; return watchArmed; }
+static uint64_t fixtureRevision(void) { return revision; }
+static NSString *fixtureFile(NSString *uri, NSString *name, double duration, NSArray **generation) {
+    HARNESS_CHECK(storeChanged && !NSThread.isMainThread);
+    if (documents) return SGLosslessStoreFile(uri, name, duration, generation);
+    NSString *path = ([indexed isEqual:uri] || ([title isEqual:name] && duration == 32)) ? file : nil;
+    *generation = path ? SGLosslessFileGeneration(path) : nil;
+    return *generation ? path : nil;
 }
-BOOL SGLosslessStoreHas(NSString *uri, NSString *name) {
-    return file && ([indexed isEqual:uri] || [title isEqual:name]);
-}
-BOOL SGLosslessStoreRemember(NSString *uri, NSString *path) {
+static BOOL fixtureRemember(NSString *uri, NSString *path) {
     HARNESS_CHECK([path isEqual:file]); ++remembered;
     if ([indexed isEqual:uri]) return YES;
     if (!storeWritable) return NO;
@@ -192,7 +210,11 @@ static void schedule(dispatch_queue_t q, dispatch_block_t b) {
     [(q == dispatch_get_main_queue() ? mainQ : q == storeQueue ? storeQ : workers) addObject:[b copy]];
 }
 static void step(NSMutableArray *q) {
-    HARNESS_CHECK(q.count); dispatch_block_t b = q.firstObject; [q removeObjectAtIndex:0]; b();
+    HARNESS_CHECK(q.count); dispatch_block_t b = q.firstObject; [q removeObjectAtIndex:0];
+    if (q == mainQ) { b(); return; }
+    dispatch_group_t work = dispatch_group_create();
+    dispatch_group_async(work, q == storeQ ? storeQueue : dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), b);
+    HARNESS_CHECK(!dispatch_group_wait(work, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)));
 }
 static void deliverSliceTransition(SGPlayerSourceState toState, BOOL coalescedFollowupSounding);
 static void drain(void) {
@@ -260,7 +282,16 @@ static Timer *reconcileTimer, *retryTimer;
 #define NSProcessInfo Clock
 #undef SGLog
 #define SGLog(fmt, ...) do { if ([(fmt) hasPrefix:@"lossless: playing "]) ++playingLogs; } while (0)
+#define SGLosslessStoreRevision fixtureRevision
+#define SGLosslessStoreObserve fixtureObserve
+#define SGLosslessStoreFile fixtureFile
+#define SGLosslessStoreRemember fixtureRemember
 #import "Lossless.inc"
+#undef SGLosslessStoreRemember
+#undef SGLosslessStoreFile
+#undef SGLosslessStoreObserve
+#undef SGLosslessStoreRevision
+#undef SGLosslessFileGeneration
 #define _logos_register_hook _logos_register_hook_source_events
 #import "SGSourceEvents.inc"
 #undef _logos_register_hook
@@ -299,6 +330,119 @@ static void fireRetry(double seconds) {
     retryTimer = nil;
     t.block(t);
     drain();
+}
+
+static void restoreQuality(void) {
+    NSUserDefaults *defaults = NSUserDefaults.fixtureDefaults;
+    for (int manual = 0; manual < 4; ++manual) {
+        cell = 3; wifi = 5;
+        SGLosslessLowerQuality(YES);
+        HARNESS_CHECK(cell == 1 && wifi == 1);
+        if (manual & 1) cell = 4;
+        if (manual & 2) wifi = 2;
+        NSUInteger before = writes;
+        SGLosslessLowerQuality(NO);
+        HARNESS_CHECK(cell == (manual & 1 ? 4 : 3) && wifi == (manual & 2 ? 2 : 5));
+        HARNESS_CHECK(writes - before == (manual == 0 ? 2 : manual == 3 ? 0 : 1));
+        HARNESS_CHECK(![defaults arrayForKey:SGKeyLosslessSavedQuality]);
+    }
+    cell = 1; wifi = 5;
+    NSUInteger before = writes;
+    SGLosslessLowerQuality(YES);
+    HARNESS_CHECK(cell == 1 && wifi == 1 && writes == before + 1);
+    rejectWifi = YES;
+    SGLosslessLowerQuality(NO);
+    HARNESS_CHECK(wifi == 1 && [defaults arrayForKey:SGKeyLosslessSavedQuality].count == 2);
+    rejectWifi = NO;
+    loaded = NO;
+    SGLosslessLowerQuality(NO);
+    HARNESS_CHECK(writes == before + 2 && [defaults arrayForKey:SGKeyLosslessSavedQuality].count == 2);
+    loaded = YES; (void)SGSpotifyPreferences(); drain();
+    HARNESS_CHECK(cell == 1 && wifi == 5 && writes == before + 3 && ![defaults arrayForKey:SGKeyLosslessSavedQuality]);
+    cell = 3;
+}
+
+static void formatPolicy(SPTPlayerTrack *next, NSString *directory) {
+    documents = directory;
+    NSString *library = [directory stringByAppendingPathComponent:@"Lossless"];
+    NSString *path = [library stringByAppendingPathComponent:@"song.m4a"];
+    NSData *mono = [NSData dataWithContentsOfFile:[directory stringByAppendingPathComponent:@"mono.m4a"]];
+    NSData *stereo = [NSData dataWithContentsOfFile:[directory stringByAppendingPathComponent:@"stereo.m4a"]];
+    state.track.URI = @"absent"; state.track.trackTitle = nil; state.duration = 0;
+    next.URI = @"format"; next.trackTitle = @"Recording"; next.metadata = @{@"duration":@"6000"};
+    NSUInteger before = writes;
+    HARNESS_CHECK([mono writeToFile:path atomically:YES]);
+    report(); drain();
+    HARNESS_CHECK(cell == 3 && wifi == 5 && writes == before);
+    HARNESS_CHECK([stereo writeToFile:path atomically:YES]);
+    member();
+    HARNESS_CHECK(cell == 1 && wifi == 1 && writes == before + 2);
+    puts("PASS matching ALAC: mono preserved 3/5, stereo lowered to 1/1");
+
+    state.future = @[]; report(); drain();
+    HARNESS_CHECK(cell == 3 && wifi == 5);
+    before = writes;
+    HARNESS_CHECK([@{@"format":@"song.m4a"} writeToFile:[library stringByAppendingPathComponent:@".index.plist"] atomically:YES]);
+    next.metadata = nil; state.future = @[next];
+    report(); step(mainQ); step(storeQ);
+    HARNESS_CHECK([mono writeToFile:path atomically:YES]);
+    drain();
+    HARNESS_CHECK(cell == 3 && wifi == 5 && writes == before && !workers.count);
+    HARNESS_CHECK([stereo writeToFile:path atomically:YES]);
+    member();
+    HARNESS_CHECK(cell == 1 && wifi == 1);
+    HARNESS_CHECK([mono writeToFile:path atomically:YES]);
+    member();
+    HARNESS_CHECK(cell == 3 && wifi == 5);
+    puts("PASS indexed stereo replaced by mono: held result rejected and active lowering restored");
+    documents = nil;
+}
+
+static void generationPolicy(SPTPlayerTrack *next, NSString *directory) {
+    NSString *path = [directory stringByAppendingPathComponent:@"policy.flac"];
+    NSData *data = [@"first" dataUsingEncoding:NSUTF8StringEncoding];
+    HARNESS_CHECK([data writeToFile:path atomically:YES]);
+    file = path;
+    indexed = nil;
+    state.track.URI = @"unmatched"; state.track.trackTitle = nil; state.duration = 0;
+    next.URI = @"retry"; next.trackTitle = title; next.metadata = @{@"duration":@"32000"};
+    NSUInteger before = writes;
+    report(); step(mainQ); step(storeQ);
+    HARNESS_CHECK([NSFileManager.defaultManager removeItemAtPath:path error:NULL]);
+    drain();
+    HARNESS_CHECK(writes == before && !workers.count);
+    puts("PASS deleted candidate never lowered streaming quality");
+
+    HARNESS_CHECK([data writeToFile:path atomically:YES]);
+    state.track.URI = next.URI; state.track.trackTitle = title; state.duration = 32;
+    member();
+    HARNESS_CHECK(cell == 1 && wifi == 1 && workers.count == 1);
+    failureReason = SGLosslessAnchorTransient;
+    for (int i = 0; i < 3; ++i) {
+        fail();
+        HARNESS_CHECK(lastRelease && cell == 1 && wifi == 1);
+        if (i < 2) fireRetry(2);
+    }
+    HARNESS_CHECK(!retryTimer && !workers.count);
+    failureReason = SGLosslessAnchorCorrelation;
+    SGPlayerInvalidateSource(); notify(SGLosslessSourceDidChange);
+    for (int i = 0; i < 3; ++i) {
+        fail();
+        HARNESS_CHECK(lastRelease == (i == 2));
+        if (i < 2) fireRetry(2);
+    }
+    HARNESS_CHECK(!retryTimer && cell == 3 && wifi == 5);
+    next.URI = @"other"; report(); drain();
+    HARNESS_CHECK(cell == 1 && wifi == 1);
+    next.URI = @"retry"; report(); drain();
+    HARNESS_CHECK(cell == 3 && wifi == 5 && !workers.count);
+    HARNESS_CHECK([data writeToFile:path atomically:YES]);
+    member();
+    HARNESS_CHECK(cell == 1 && wifi == 1 && workers.count == 1);
+    succeed();
+    file = nil; member();
+    HARNESS_CHECK(cell == 3 && wifi == 5 && lastRelease);
+    next.metadata = nil;
 }
 
 static void metadataAndMembership(SPTPlayerTrack *next) {
@@ -920,8 +1064,9 @@ int main(int argc, char **argv) {
         [NSNotificationCenter.defaultCenter postNotificationName:SGPlayerSpeedDidChangeNotification object:nil];
         dispatch_block_t speed = mainQ.lastObject; [mainQ removeLastObject]; speed(); drain();
         HARNESS_CHECK(!currentToken && !remembered && !playingLogs && !reconcileTimer && !retryTimer);
+        HARNESS_CHECK(cell == 3 && wifi == 5);
         state.playbackSpeed = 1; notify(SGPlayerSpeedDidChangeNotification);
-        HARNESS_CHECK(admissions == 2 && reconcileTimer && !retryTimer);
+        HARNESS_CHECK(admissions == 2 && reconcileTimer && !retryTimer && cell == 1 && wifi == 1);
         state.playbackSpeed = 2; notify(SGPlayerSpeedDidChangeNotification);
         HARNESS_CHECK(!reconcileTimer && !retryTimer);
         state.playbackSpeed = 1; notify(SGPlayerSpeedDidChangeNotification);
@@ -931,7 +1076,9 @@ int main(int argc, char **argv) {
         state.isPaused = YES; report(); drain(); HARNESS_CHECK(!reconcileTimer && !retryTimer && !currentToken);
         state.isPaused = NO; report(); drain(); HARNESS_CHECK(reconcileTimer && !retryTimer && workers.count == 1);
         sing = YES; notify(SGLosslessSourceDidChange); HARNESS_CHECK(!reconcileTimer && !retryTimer && !currentToken);
+        HARNESS_CHECK(cell == 3 && wifi == 5);
         sing = NO; notify(SGLosslessSourceDidChange); HARNESS_CHECK(reconcileTimer && !retryTimer);
+        HARNESS_CHECK(cell == 1 && wifi == 1);
         fail(); succeed();
         state.playbackSpeed = 1.3; notify(SGPlayerSpeedDidChangeNotification);
         HARNESS_CHECK(!currentToken && !reconcileTimer && !retryTimer);
@@ -940,15 +1087,22 @@ int main(int argc, char **argv) {
         HARNESS_CHECK(!reconcileTimer && !retryTimer);
         HARNESS_CHECK(cell == 3 && wifi == 5);
         next.trackTitle = @"Match"; report(); drain();
+        HARNESS_CHECK(cell == 3 && wifi == 5);
+        for (id invalid in @[@"32000x", @"nan", @(-1), @0, NSNull.null, @35000]) {
+            next.metadata = @{@"duration":invalid}; report(); drain();
+            HARNESS_CHECK(cell == 3 && wifi == 5);
+        }
+        next.metadata = (id)@{@"duration":@32000}; report(); drain();
         HARNESS_CHECK(cell == 1 && wifi == 1);
         cell = 4; next.trackTitle = @"Other"; report(); drain();
-        HARNESS_CHECK(cell == 4 && wifi == 1);
+        HARNESS_CHECK(cell == 4 && wifi == 5);
         // Held hits with unchanged URI: metadata first, then a newer store generation.
+        NSUInteger heldWrites = writes;
         state.track.trackTitle = next.trackTitle = @"Match"; state.duration = 32;
         report(); step(mainQ); step(storeQ);
         state.track.trackTitle = next.trackTitle = @"Other"; report();
         NSUInteger prior = admissions;
-        drain(); HARNESS_CHECK(admissions == prior && cell == 4 && !reconcileTimer && !retryTimer);
+        drain(); HARNESS_CHECK(admissions == prior && cell == 4 && writes == heldWrites && !reconcileTimer && !retryTimer);
         state.track.trackTitle = next.trackTitle = @"Match"; report(); step(mainQ); step(storeQ);
         file = nil; ++revision; storeChanged(); drain();
         HARNESS_CHECK(admissions == prior && !reconcileTimer && !retryTimer && cell == 4);
@@ -957,7 +1111,7 @@ int main(int argc, char **argv) {
         b = currentToken; succeed();
         HARNESS_CHECK(currentToken == b && admissions == prior + 1 && !workers.count && reconcileTimer && !retryTimer);
         file = nil; member();
-        HARNESS_CHECK(!reconcileTimer && !retryTimer && !currentToken && cell == 4 && wifi == 1);
+        HARNESS_CHECK(!reconcileTimer && !retryTimer && !currentToken && cell == 4 && wifi == 5);
         state.position += 1; report(); drain(); HARNESS_CHECK(!storeQ.count && !reconcileTimer && !retryTimer);
         file = @(__FILE__); member();
         // A fails after a bare epoch change: old failure is ignored, 1 Hz reconcile recovers with full budget.
@@ -980,6 +1134,7 @@ int main(int argc, char **argv) {
         HARNESS_CHECK(workers.count == 1 && !retryTimer && admissions == prior + 2);
         fail();
         HARNESS_CHECK(!retryTimer && !reconcileTimer && !observingSource && !workers.count);
+        HARNESS_CHECK(cell == 4 && wifi == 5 && lastRelease);
         report(); drain();
         HARNESS_CHECK(admissions == prior + 2 && !workers.count && !retryTimer && !reconcileTimer);
         // Source invalidation + notification resets budget and recovers cleanly.
@@ -988,12 +1143,12 @@ int main(int argc, char **argv) {
         notify(SGLosslessSourceDidChange);
         HARNESS_CHECK(admissions == prior + 3 && workers.count == 1 && !retryTimer);
         succeed();
-        HARNESS_CHECK(currentToken && !workers.count && reconcileTimer && !retryTimer);
+        HARNESS_CHECK(currentToken && !workers.count && reconcileTimer && !retryTimer && cell == 1 && wifi == 1);
         // Writer failure retires reservation to Unknown, re-observes, schedules 2 s retry on sound, and recovers.
         b = currentToken; currentToken = 0; reservedEpoch = 0; maybeResetClassification();
         [NSNotificationCenter.defaultCenter postNotificationName:SGLosslessWriterFailed object:@(b)];
         drain();
-        HARNESS_CHECK(retryTimer && !retryTimer.repeats && retryTimer.interval == 2.0);
+        HARNESS_CHECK(retryTimer && !retryTimer.repeats && retryTimer.interval == 2.0 && lastRelease && cell == 1 && wifi == 1);
         fireRetry(2.0);
         HARNESS_CHECK(currentToken && currentToken != b && workers.count == 1 && !retryTimer);
         // Retry timer cancellation on pause, speed, Sing, track replacement, and file replacement.
@@ -1018,7 +1173,7 @@ int main(int argc, char **argv) {
         fail(); HARNESS_CHECK(retryTimer);
         staleTimer = retryTimer;
         state.track.URI = @"track-replaced"; report(); drain();
-        HARNESS_CHECK(!retryTimer && workers.count == 1 && reconcileTimer);
+        HARNESS_CHECK(!retryTimer && workers.count == 1 && reconcileTimer && lastRelease);
         staleTimer.block(staleTimer); drain(); HARNESS_CHECK(workers.count == 1);
         // File replacement on the same track cancels the pending retry timer and starts fresh.
         fail(); HARNESS_CHECK(retryTimer);
@@ -1026,13 +1181,16 @@ int main(int argc, char **argv) {
         NSString *replacementFile = [[@(argv[0]) stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"replacement.flac"];
         HARNESS_CHECK([[@"replacement" dataUsingEncoding:NSUTF8StringEncoding] writeToFile:replacementFile atomically:YES]);
         file = replacementFile; member();
-        HARNESS_CHECK(!retryTimer && workers.count == 1);
+        HARNESS_CHECK(!retryTimer && workers.count == 1 && lastRelease);
         now += 3; staleTimer.block(staleTimer); drain(); HARNESS_CHECK(workers.count == 1);
         fail(); HARNESS_CHECK(retryTimer);
         staleTimer = retryTimer;
         file = nil; member();
         HARNESS_CHECK(!retryTimer && !reconcileTimer && !workers.count);
         now += 3; staleTimer.block(staleTimer); drain(); HARNESS_CHECK(!workers.count);
+        restoreQuality();
+        formatPolicy(next, [@(argv[0]) stringByDeletingLastPathComponent]);
+        generationPolicy(next, [@(argv[0]) stringByDeletingLastPathComponent]);
         metadataAndMembership(next);
         reconciliationAndEvents();
         firstSliceClassification();
@@ -1041,6 +1199,8 @@ int main(int argc, char **argv) {
         NSUInteger previousWrites = writes;
         SGLosslessLowerQuality(YES); report(); drain();
         HARNESS_CHECK(writes == previousWrites && !reconcileTimer && !retryTimer);
+        HARNESS_CHECK(generationChecks);
+        printf("PASS all %zu file generation checks ran off main\n", generationChecks);
         puts("PASS registration, raw repeat, readiness, quality override, eligibility, stale lookups/results, membership, foreground, reconciliation, observer order, silence, races, remote seeks and retry budgets");
     }
     return 0;

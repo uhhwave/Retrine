@@ -35,3 +35,7 @@ BOOL HarnessImportIsQueuedBehindHeld(void) {
 #define dispatch_queue_attr_make_with_qos_class observedQos
 #define dispatch_async observedAsync
 #import "Shared/LocalFiles/LocalLyrics.m"
+
+void HarnessFinishLaunchRetirement(void) {
+    dispatch_sync(storeQueue(), ^{});
+}

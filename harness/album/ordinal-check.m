@@ -22,7 +22,7 @@ dispatch_block_t SGSpotifyMetadataRequest(NSString *path, NSData *body, SGSpotif
     done([NSJSONSerialization dataWithJSONObject:album options:0 error:nil], 200, nil);
     return ^{};
 }
-NSUInteger SGRAlbumPlayCount(NSString *album, NSString *title) { return [title isEqual:@"First"] ? 12 : 0; }
+NSUInteger SGRAlbumPlayCount(NSString *album, NSString *title) { return [title isEqual:@"First"] || [title hasPrefix:@"Everything is romantic"] ? 12 : 0; }
 void SGRAlbumPlaysMarkMenu(NSString *album, NSString *title) { HARNESS_FAIL(@"unexpected menu"); }
 void SGRAlbumPlaysMarkSpotifyMenu(NSString *uri, SGRAlbumCountPage *page) { HARNESS_FAIL(@"unexpected Spotify menu"); }
 NSNotificationName const SGRAlbumPlayCountsDidChangeNotification = @"FixtureCounts";
@@ -190,6 +190,45 @@ static void check(UIView *page) {
     HARNESS_CHECK([title convertRect:title.bounds toView:row].origin.x == (numbers ? 36 : 16));
     HARNESS_CHECK(CGRectGetMaxX([artist convertRect:artist.bounds toView:row]) < count.frame.origin.x);
 
+    UICollectionViewLayoutAttributes *natural = [layoutSpec layoutAttributesForItemAtIndexPath:path];
+    HARNESS_CHECK([cell preferredLayoutAttributesFittingAttributes:natural].size.height == 64);
+    box.clipsToBounds = line.clipsToBounds = YES;
+    CGRect originalMenu = menu.frame;
+    menu.frame = CGRectMake(220, 8, 48, 48);
+    title.text = @"Everything is romantic featuring caroline polachek";
+    layout(cell);
+    CGFloat taller = [cell preferredLayoutAttributesFittingAttributes:natural].size.height;
+    HARNESS_CHECK(taller > 64 && title.numberOfLines == 0 && title.bounds.size.height >= 5 * title.font.lineHeight);
+    artist.text = @"Charli xcx, Addison Rae, A. G. Cook, The 1975, Jon Hopkins, Caroline Polachek";
+    layout(cell);
+    CGFloat expanded = [cell preferredLayoutAttributesFittingAttributes:natural].size.height;
+    HARNESS_CHECK(expanded > taller && artist.numberOfLines == 0 && artist.bounds.size.height >= 5 * artist.font.lineHeight);
+    cell.bounds = CGRectMake(0, 0, 390, expanded);
+    layout(cell);
+    [box setNeedsLayout];
+    [box layoutIfNeeded];
+    CGRect heading = [title convertRect:title.bounds toView:cell], credit = [artist convertRect:artist.bounds toView:cell];
+    HARNESS_CHECK(!box.clipsToBounds && !line.clipsToBounds && CGRectContainsRect(cell.bounds, heading) && CGRectContainsRect(cell.bounds, credit));
+    HARNESS_CHECK(CGRectGetMaxY(heading) < CGRectGetMinY(credit) && CGRectGetMaxX(credit) < count.frame.origin.x);
+    CGRect icon = [badge convertRect:badge.bounds toView:cell];
+    HARNESS_CHECK(!find(row, UIImageView.class) && badge.alpha == 1 && CGRectContainsRect(cell.bounds, icon));
+    HARNESS_CHECK(CGRectGetMaxX(heading) == CGRectGetMinX(count.frame) - 8);
+    HARNESS_CHECK(CGRectGetMaxY(heading) < CGRectGetMinY(icon) && CGRectGetMaxX(icon) < CGRectGetMinX(credit));
+    HARNESS_CHECK(CGRectGetMidY(icon) > CGRectGetMinY(credit) && CGRectGetMidY(icon) < CGRectGetMinY(credit) + artist.font.lineHeight);
+    if (numbers) HARNESS_CHECK(CGRectGetMaxX(number.frame) < CGRectGetMinX(heading));
+    for (UIView *v in @[menu, count])
+        HARNESS_CHECK(fabs(CGRectGetMidY([v convertRect:v.bounds toView:cell]) - expanded / 2) <= .5);
+    HARNESS_CHECK([cell preferredLayoutAttributesFittingAttributes:natural].size.height == expanded);
+    menu.frame = originalMenu;
+    artist.text = @"Artist";
+    title.text = @"First";
+    layout(cell);
+    HARNESS_CHECK([cell preferredLayoutAttributesFittingAttributes:natural].size.height == 64);
+    cell.bounds = CGRectMake(0, 0, 390, 64);
+    layout(cell);
+    HARNESS_CHECK(box.clipsToBounds && line.clipsToBounds && title.numberOfLines == 1 && artist.numberOfLines == 1);
+    picture = find(row, UIImageView.class);
+    HARNESS_CHECK(picture.image && badge.alpha == 0);
     SGRAlbumSetArtist(page, @"Artist");
     layout(cell);
     UICollectionViewLayoutAttributes *attr = [cell preferredLayoutAttributesFittingAttributes:[layoutSpec layoutAttributesForItemAtIndexPath:path]];
@@ -234,6 +273,66 @@ static void check(UIView *page) {
 
     SGRFixturePlayingTrack(nil);
     signal.hidden = badge.hidden = YES;
+    cell.bounds = CGRectMake(0, 0, 390, 64);
+    NSString *longSong = @"I might say something stupid featuring the 1975 and Jon Hopkins";
+    if (!numbers) {
+        title.text = longSong;
+        for (NSUInteger pass = 0; pass < 2; pass++) {
+            layout(cell);
+            HARNESS_CHECK(!count.superview && !picture.superview && !find(row, ordinal) && artist.alpha == 0);
+            HARNESS_CHECK(title.numberOfLines == 0 && title.bounds.size.height > 22);
+            HARNESS_CHECK(CGRectGetMidY([title convertRect:title.bounds toView:cell]) == 32);
+        }
+        title.text = @"Brief";
+        layout(cell);
+        HARNESS_CHECK(title.numberOfLines == 1 && CGRectEqualToRect(title.bounds, box.bounds));
+        HARNESS_CHECK([cell preferredLayoutAttributesFittingAttributes:natural].size.height == 52);
+        artist.text = @"Guest";
+        layout(cell);
+        HARNESS_CHECK(artist.alpha == 1 && CGAffineTransformIsIdentity(title.transform) && CGRectEqualToRect(title.frame, box.bounds));
+        artist.text = @"Artist";
+        title.text = longSong;
+        layout(cell);
+        UICollectionViewLayoutAttributes *narrow = [natural copy];
+        narrow.size = CGSizeMake(320, 64);
+        [cell preferredLayoutAttributesFittingAttributes:narrow];
+        HARNESS_CHECK(title.numberOfLines == 1 && CGRectEqualToRect(title.frame, box.bounds) && CGAffineTransformIsIdentity(title.transform));
+        layout(cell);
+        HARNESS_CHECK(title.numberOfLines == 0 && CGRectGetMidY([title convertRect:title.bounds toView:cell]) == 32);
+        [cell prepareForReuse];
+        HARNESS_CHECK(CGRectEqualToRect(title.frame, box.bounds) && title.numberOfLines == 1 && CGAffineTransformIsIdentity(title.transform));
+    }
+    void (^checkPlaying)(BOOL) = ^(BOOL rtl) {
+        NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+        style.firstLineHeadIndent = 16;
+        style.baseWritingDirection = rtl ? NSWritingDirectionRightToLeft : NSWritingDirectionLeftToRight;
+        style.lineBreakMode = NSLineBreakByTruncatingTail;
+        NSAttributedString *playing = [[NSAttributedString alloc] initWithString:longSong attributes:@{
+            NSFontAttributeName: title.font, NSParagraphStyleAttributeName: style
+        }];
+        signal.hidden = NO;
+        SGRFixturePlayingTrack(rtl ? @"spotify:track:0000000000000000000002" : firstURI);
+        title.attributedText = playing;
+        layout(cell);
+        CGRect text = [title convertRect:title.bounds toView:row];
+        NSParagraphStyle *applied = [title.attributedText attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL];
+        HARNESS_CHECK(title.numberOfLines == 0 && title.bounds.size.height >= [title sizeThatFits:CGSizeMake(text.size.width, CGFLOAT_MAX)].height);
+        HARNESS_CHECK(rtl ? CGRectGetMaxX(text) - applied.firstLineHeadIndent == 324 : CGRectGetMinX(text) + applied.firstLineHeadIndent == 36);
+        HARNESS_CHECK(rtl ? CGRectGetMaxX(text) - applied.headIndent == 324 : CGRectGetMinX(text) + applied.headIndent == 36);
+        signal.hidden = YES;
+        SGRFixturePlayingTrack(nil);
+        if (!rtl) {
+            title.attributedText = [[NSAttributedString alloc] initWithString:longSong attributes:@{NSFontAttributeName: title.font}];
+            layout(cell);
+            NSParagraphStyle *plain = [title.attributedText attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL];
+            HARNESS_CHECK(plain.headIndent == 0 && CGRectGetMinX([title convertRect:title.bounds toView:row]) == 36);
+        }
+        [cell prepareForReuse];
+        NSParagraphStyle *original = [title.attributedText attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL];
+        HARNESS_CHECK(original.headIndent == 0 && original.firstLineHeadIndent == (rtl ? 16 : 0));
+        title.attributedText = nil;
+    };
+    if (numbers) checkPlaying(NO);
     title.text = @"Second";
     artist.text = @"Guest";
     menu.accessibilityIdentifier = @"Components.UI.ContextMenuButton-0000000000000000000002";
@@ -249,6 +348,17 @@ static void check(UIView *page) {
     HARNESS_CHECK(CGRectGetMaxX([title convertRect:title.bounds toView:row]) == (numbers ? 324 : 344));
     HARNESS_CHECK(CGRectGetMaxX([artist convertRect:artist.bounds toView:row]) == (numbers ? 324 : 344));
     if (numbers) HARNESS_CHECK([number.text isEqual:@"2"] && CGRectGetMaxX(number.frame) == 344);
+    title.text = @"Second song with a very long title and additional guest credits";
+    artist.text = @"Several guest artists, the 1975, Charli xcx, Jon Hopkins";
+    layout(cell);
+    HARNESS_CHECK(title.numberOfLines == 0 && artist.numberOfLines == 0);
+    HARNESS_CHECK(CGRectGetMaxX([title convertRect:title.bounds toView:row]) == (numbers ? 324 : 344));
+    HARNESS_CHECK(CGRectGetMaxX([artist convertRect:artist.bounds toView:row]) == (numbers ? 324 : 344));
+    [cell prepareForReuse];
+    HARNESS_CHECK(title.numberOfLines == 1 && artist.numberOfLines == 1 && CGAffineTransformIsIdentity(line.transform));
+    if (numbers) checkPlaying(YES);
+    title.text = @"Second";
+    artist.text = @"Guest";
     row.frame = CGRectMake(0, 0, 390, 64);
     box.frame = CGRectMake(60, 8, 314, 22);
     [row setNeedsLayout];

@@ -24,6 +24,10 @@ static inline double SGBiquadTick(const SGBiquad *q, SGBiquadState *s, double x)
 // A lane through `count` sections in turn, in place.
 void SGBiquadRun(const SGBiquad *sections, SGBiquadState *states, int count, float *lane, uint32_t frames);
 
+static inline bool SGDSPUsableFrequency(double rate, double frequency) {
+    return frequency < 0.46 * rate;
+}
+
 SGBiquad SGBiquadPeak(double rate, double frequency, double q, double gainDB);
 SGBiquad SGBiquadLowShelf(double rate, double frequency, double q, double gainDB);
 SGBiquad SGBiquadLowPass(double rate, double frequency, double q);

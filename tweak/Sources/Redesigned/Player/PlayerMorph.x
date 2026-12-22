@@ -71,9 +71,45 @@ static CGFloat screenRadius(void) {
 
 @interface SGRPlayerMorph : NSObject
 @property (nonatomic, readonly) CGFloat restY;
+@property (nonatomic, weak) UIViewPropertyAnimator *openingAnimator;
+@property (nonatomic, readonly) BOOL hasOpeningAnimator;
 @property (nonatomic,weak) SGRMorphAttachment *attachment;
+- (void)primeOpeningAnimations:(UIViewPropertyAnimator *)animator;
+- (void)unlockOpeningTarget;
+- (void)clearOpeningAnimations;
 - (void)finish;
 @end
+
+static BOOL hasExternalAnimations(CALayer *layer) {
+    for (NSString *key in layer.animationKeys) {
+        if (![key hasPrefix:@"sgr.morph."]) return YES;
+    }
+    return NO;
+}
+
+static CABasicAnimation *layerAnimationForKeyPath(CALayer *layer, NSString *keyPath) {
+    for (NSString *key in layer.animationKeys) {
+        CAAnimation *animation = [layer animationForKey:key];
+        if ([animation isKindOfClass:CABasicAnimation.class] && [((CABasicAnimation *)animation).keyPath isEqualToString:keyPath])
+            return (CABasicAnimation *)animation;
+    }
+    return nil;
+}
+
+static CABasicAnimation *openingMatch(CAAnimation *source, NSString *keyPath, id from, id to) {
+    if (![source isKindOfClass:CABasicAnimation.class]) return nil;
+    CABasicAnimation *animation = [source copy];
+    animation.keyPath = keyPath;
+    animation.fromValue = from;
+    animation.toValue = to;
+    animation.byValue = nil;
+    animation.additive = NO;
+    animation.cumulative = NO;
+    animation.delegate = nil;
+    animation.fillMode = kCAFillModeBoth;
+    animation.removedOnCompletion = NO;
+    return animation;
+}
 
 @implementation SGRPlayerMorph {
     __weak UIView *_container, *_overlay;
@@ -87,9 +123,11 @@ static CGFloat screenRadius(void) {
     CALayer *_mask, *_previousMask;
     CATransform3D _previousContents, _placedContents;
     BOOL _placed;
+    BOOL _openingAnimated, _coverAnimated, _lockedOpeningTarget;
+    CFRunLoopObserverRef _commitObserver;
     SGRMorphRoute *_route;
     CGRect _card, _barArtwork;
-    CGRect _openingCover;
+    CGRect _openingCover, _openingTarget;
     BOOL _slotFound;
     CGFloat _slotProgress;
     CGFloat _cardRadius, _barArtworkRadius;
@@ -458,7 +496,16 @@ static CGFloat screenRadius(void) {
             // heading for where the player's cover is while that is still below the screen.
             CGRect from = CGRectOffset(self->_barArtwork, -self->_card.origin.x, -self->_card.origin.y);
             [self prepareDisc:CGRectIsNull(coverInPlayer) ? CGRectNull : disc phase:discPhase];
-            if (self->_route.opening) coverInPlayer = [self openingDestination:coverInPlayer progress:t];
+            if (self->_route.opening) {
+                if (self->_lockedOpeningTarget && [self fliesSleeve]) {
+                    coverInPlayer = self->_openingTarget;
+                } else {
+                    self->_lockedOpeningTarget = NO;
+                    coverInPlayer = [self openingDestination:coverInPlayer progress:t];
+                    self->_openingTarget = coverInPlayer;
+                    if (self->_coverAnimated && ![self fliesSleeve]) [self clearCoverAnimation];
+                }
+            }
             if (self->_disc) {
                 CGRect to = CGRectApplyAffineTransform(disc, CGAffineTransformMakeScale(scale, scale));
                 [self placeDiscFromBar:CGRectOffset(from, sheet.origin.x, sheet.origin.y)
@@ -485,6 +532,103 @@ static CGFloat screenRadius(void) {
     [CATransaction commit];
 }
 
+// Keep the opening mask, scale, landing fade, and flying cover advancing on the render server
+// with Spotify's overlay animation so a main-thread stall on cold launch cannot float an
+// unexpanded pill while the stationary landing card stays behind.
+- (void)primeOpeningAnimations:(UIViewPropertyAnimator *)animator {
+    if (!_route.opening || _stage || _inlineShift != 0 || !_placed || !_container || !_overlay) return;
+    if (animator && !animator.isRunning) return;
+    CABasicAnimation *position = layerAnimationForKeyPath(_overlay.layer, @"position");
+    if (!position) return;
+    CABasicAnimation *opacity = layerAnimationForKeyPath(_overlay.layer, @"opacity") ?: position;
+    CGRect full = _container.bounds;
+    [_overlay.layer addAnimation:openingMatch(position, @"sublayerTransform",
+                                              [NSValue valueWithCATransform3D:_placedContents],
+                                              [NSValue valueWithCATransform3D:CATransform3DIdentity])
+                          forKey:@"sgr.morph.sublayerTransform"];
+    CGRect maskFrom = _mask.bounds;
+    CGRect maskTo = CGRectMake(0, 0, full.size.width, full.size.height);
+    [_mask addAnimation:openingMatch(position, @"bounds", [NSValue valueWithCGRect:maskFrom], [NSValue valueWithCGRect:maskTo])
+                 forKey:@"sgr.morph.bounds"];
+    [_mask addAnimation:openingMatch(position, @"position",
+                                     [NSValue valueWithCGPoint:CGPointMake(full.size.width / 2, maskFrom.size.height / 2)],
+                                     [NSValue valueWithCGPoint:CGPointMake(full.size.width / 2, full.size.height / 2)])
+                 forKey:@"sgr.morph.position"];
+    [_mask addAnimation:openingMatch(position, @"cornerRadius", @(_mask.cornerRadius), @(screenRadius()))
+                 forKey:@"sgr.morph.cornerRadius"];
+    if (_landing) {
+        [_landing.layer addAnimation:openingMatch(opacity, @"opacity", @(1), @(0)) forKey:@"sgr.morph.opacity"];
+    }
+    if (_cover && !_cover.hidden && _cover.alpha > 0 && !CGRectIsNull(_openingTarget) && !CGRectIsEmpty(_openingTarget)) {
+        CGRect from = CGRectMake(0, 0, _barArtwork.size.width, _barArtwork.size.height);
+        CGRect to = CGRectMake(0, 0, _openingTarget.size.width, _openingTarget.size.height);
+        [_cover.layer addAnimation:openingMatch(position, @"bounds", [NSValue valueWithCGRect:from], [NSValue valueWithCGRect:to])
+                            forKey:@"sgr.morph.bounds"];
+        [_cover.layer addAnimation:openingMatch(position, @"position",
+                                                [NSValue valueWithCGPoint:CGPointMake(CGRectGetMidX(_barArtwork), CGRectGetMidY(_barArtwork))],
+                                                [NSValue valueWithCGPoint:CGPointMake(CGRectGetMidX(_openingTarget), CGRectGetMidY(_openingTarget))])
+                            forKey:@"sgr.morph.position"];
+        [_cover.layer addAnimation:openingMatch(position, @"cornerRadius", @(_barArtworkRadius), @(SGRRadiusArtwork * SGRPlayerCoverScale()))
+                            forKey:@"sgr.morph.cornerRadius"];
+        _coverAnimated = YES;
+        // Lock every primed tap-open cover flight (cold or warm) to its target until finish or
+        // interactive takeover so a mid-flight hitch or transient slot cannot desync the cover.
+        _lockedOpeningTarget = YES;
+    }
+    _openingAnimator = animator;
+    _hasOpeningAnimator = animator != nil;
+    _openingAnimated = YES;
+    if (animator && !_commitObserver) {
+        __weak typeof(self) weak = self;
+        // Clear primed animations before Core Animation commits (order 2000000) if the caller pauses
+        // or stops the animator later in the same runloop turn.
+        _commitObserver = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, kCFRunLoopBeforeWaiting, false, 0,
+            ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) {
+                SGRPlayerMorph *strong = weak;
+                if (!strong) return;
+                if (strong->_commitObserver == observer) {
+                    CFRelease(strong->_commitObserver);
+                    strong->_commitObserver = NULL;
+                }
+                if (strong->_hasOpeningAnimator && (!strong->_openingAnimator || !strong->_openingAnimator.isRunning)) {
+                    [strong clearOpeningAnimations];
+                }
+            });
+        CFRunLoopAddObserver(CFRunLoopGetMain(), _commitObserver, kCFRunLoopCommonModes);
+    }
+}
+
+- (void)unlockOpeningTarget {
+    if (!_lockedOpeningTarget) return;
+    _lockedOpeningTarget = NO;
+    [self clearCoverAnimation];
+}
+
+- (void)clearCoverAnimation {
+    if (!_coverAnimated) return;
+    _coverAnimated = NO;
+    [_cover.layer removeAnimationForKey:@"sgr.morph.bounds"];
+    [_cover.layer removeAnimationForKey:@"sgr.morph.position"];
+    [_cover.layer removeAnimationForKey:@"sgr.morph.cornerRadius"];
+}
+
+- (void)clearOpeningAnimations {
+    if (_commitObserver) {
+        CFRunLoopObserverInvalidate(_commitObserver);
+        CFRelease(_commitObserver);
+        _commitObserver = NULL;
+    }
+    [self clearCoverAnimation];
+    if (!_openingAnimated) return;
+    _openingAnimated = NO;
+    _hasOpeningAnimator = NO;
+    [_overlay.layer removeAnimationForKey:@"sgr.morph.sublayerTransform"];
+    [_mask removeAnimationForKey:@"sgr.morph.bounds"];
+    [_mask removeAnimationForKey:@"sgr.morph.position"];
+    [_mask removeAnimationForKey:@"sgr.morph.cornerRadius"];
+    [_landing.layer removeAnimationForKey:@"sgr.morph.opacity"];
+}
+
 - (void)landOpeningCoverAtProgress:(CGFloat)progress cancelled:(BOOL)cancelled {
     if (_route.opening && progress == 1 && !cancelled && [self fliesSleeve]) SGRPlayerLandOpeningCover(_overlay);
 }
@@ -499,6 +643,8 @@ static CGFloat screenRadius(void) {
     UIView *overlay = _overlay;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
+    _lockedOpeningTarget = NO;
+    [self clearOpeningAnimations];
     [_dim removeFromSuperview];
     if (_placed && CATransform3DEqualToTransform(overlay.layer.sublayerTransform, _placedContents))
         overlay.layer.sublayerTransform = _previousContents;
@@ -532,6 +678,14 @@ static CGFloat screenRadius(void) {
     _coverHidden = NO;
     _cover = nil;
     if (!_route.drag) [SGRExtraCovers() claim:self active:NO];
+    SGRPlayerFieldMorphChanged(self, NO);
+}
+
+- (void)dealloc {
+    if (_commitObserver) {
+        CFRunLoopObserverInvalidate(_commitObserver);
+        CFRelease(_commitObserver);
+    }
 }
 
 @end
@@ -605,6 +759,14 @@ static void runAtSpeed(CALayer *layer, float speed) {
     // An open's first frame has no presentation layer yet and its model already holds the end; Spotify starts it at the bar.
     CGFloat y = drawn ? drawn.frame.origin.y : self.closing ? 0 : rest;
     CGFloat t = rest > 0 ? MIN(1, MAX(0, 1 - y / rest)) : 1;
+    if (self.context.isInteractive || self.context.transitionWasCancelled) {
+        [self.morph unlockOpeningTarget];
+    }
+    if (self.context.isInteractive || overlay.layer.speed == 0 ||
+        (self.morph.hasOpeningAnimator && (!self.morph.openingAnimator || !self.morph.openingAnimator.isRunning)) ||
+        (drawn && !hasExternalAnimations(overlay.layer))) {
+        [self.morph clearOpeningAnimations];
+    }
     [self.morph apply:t];
     if (self.closing) return;
     BOOL interactive = self.context.isInteractive;
@@ -613,7 +775,7 @@ static void runAtSpeed(CALayer *layer, float speed) {
     // which is not motion. Only once the player has left the bar: an open's first frames sit there too, easing out.
     if (t > kDepartedProgress) self.departed = YES;
     BOOL atRest = self.departed && !interactive && fabs(y - rest) < kAtRestPt;
-    BOOL moving = moved || interactive || (!atRest && overlay.layer.animationKeys.count > 0);
+    BOOL moving = moved || interactive || (!atRest && hasExternalAnimations(overlay.layer));
     self.lastY = y;
     self.still = moving ? 0 : self.still + 1;
     // Let go once still, or kGiveUp after it last moved whatever the layer holds: a mask and a transform left on the player
@@ -735,7 +897,9 @@ static void followTransition(id transition, id<UIViewControllerContextTransition
     follower.link.preferredFrameRateRange = CAFrameRateRangeMake(80, 120, 120);
     [follower.link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     route.visual = follower;
+    SGRPlayerFieldMorphChanged(morph, YES);
     [follower tick:follower.link];
+    if (route.opening && !context.isInteractive) [morph primeOpeningAnimations:animator];
     static NSUInteger logged;
     if (logged++ < 3) SGLog(@"player morph: follows CompactOverlayTransition (%@)", to.isBeingPresented ? @"open" : @"close");
 }

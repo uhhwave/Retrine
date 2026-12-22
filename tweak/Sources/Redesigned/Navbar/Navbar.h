@@ -5,6 +5,7 @@
 #import <UIKit/UIKit.h>
 #import "Core/SGPrefs.h"
 #import "Shared/Haptics/Haptics.h"
+#import "Shared/Navigation/StockNavbar.h"
 
 #define SGRKeyNavbar @"spotifyglass.redesign.navbar"
 void SGRRefreshSearchField(void);
@@ -58,10 +59,6 @@ extern NSNotificationName const SGRNavbarStockDidChange;
 NSDictionary<NSString *, NSString *> *SGRNavbarStockURIs(void);
 NSString *SGRNavbarStockPage(NSString *title);
 void SGRSetNavbarStockURIs(NSDictionary<NSString *, NSString *> *urisByTitle);
-// The SF Symbol for each page Spotify's tabs open, keyed by every URI Spotify opens that page by (NavbarLayout.m).
-NSDictionary<NSString *, NSString *> *SGRNavbarPageSymbols(void);
-// Whether two spotify: URIs open the same page: the same URI, or two names SGRNavbarPageSymbols gives one page.
-BOOL SGRNavbarSamePage(NSString *uri, NSString *other);
 // What a tab of the mod's own opens: its URI as typed or pasted, share links made spotify: URIs, and
 // the URIs of presets that never opened (spotify:collection:playlists, up to 0.20) moved to the ones
 // that replaced them, so a tab saved back then works without being added again.

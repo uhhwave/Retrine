@@ -3,7 +3,7 @@ name: Mac harnesses
 on:
   push:
     branches: [main, ci/harness]
-    paths: ['tweak/**', 'extension/OpenInRetrineSafari/**', 'harness/**', 'vendor/**', 'scripts/**', '.github/**', 'Makefile', 'version.txt', '.release-please-manifest.json', 'NativeDownloads/**']
+    paths: ['tweak/**', 'extension/OpenInRetrineSafari/**', 'harness/**', 'vendor/**', 'scripts/**', '.github/**', 'Makefile', 'version.txt', '.release-please-manifest.json', 'NativeDownloads/**', 'README.md', 'README.en.md', 'AGENTS.md']
   pull_request:
 
 permissions:
@@ -61,8 +61,15 @@ jobs:
           "$RUNNER_TEMP/runner-starvation/bin/python" -B .github/tests/test_runner_starvation.py
       - name: Check Safari link mapping
         run: node --test harness/open-in-retrine-safari.test.js
-      - name: Check bilingual release notes
-        run: python3 -B -m unittest discover -s scripts -p test_release_notes_en.py
+      - name: Check bilingual release notes and beta pin
+        run: |
+          python3 -B -m unittest discover -s scripts -p test_release_notes_en.py
+          python3 -B -m unittest discover -s scripts -p test_release_beta_pin.py
+      - name: Check simulator launch and device scripts
+        run: |
+          python3 -B -m unittest discover -s scripts -p test_sim_launch.py
+          python3 -B -m unittest discover -s scripts -p test_quick.py
+          python3 -B -m unittest discover -s scripts -p test_phone.py
       - name: Check local worktree path fallback
         run: python3 -B -m unittest discover -s scripts -p test_local_paths.py
       - name: Check issue translation
@@ -117,6 +124,8 @@ jobs:
       - name: Set up Theos for Logos hooks only
         if: matrix.theos
         uses: ./.github/actions/setup-theos
+        with:
+          logos-only: 'true'
       - uses: ./.github/actions/setup-clover
         if: contains(matrix.harnesses, 'Clover shaders')
       - name: Install ffmpeg for cover media checks

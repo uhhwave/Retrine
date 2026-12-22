@@ -75,7 +75,7 @@ static BOOL withoutAppChanges(void) {
 static SGProblem appChanges(void) {
     return @[SGL(@"settings.environment.app_changes.title", @"Installed without Retrine's app changes"),
              [NSString stringWithFormat:SGL(@"settings.environment.app_changes.message", @"Some of what Retrine does needs changes to the app that only its IPA build makes. Without them, %@. Build the IPA with Retrine instead of injecting its .deb."),
-                 joined(missingAppChanges(), @"and")]];
+                 joined(missingAppChanges(), SGL(@"settings.environment.app_changes.and", @"and"))]];
 }
 
 static SGProblem fellBack(void) {

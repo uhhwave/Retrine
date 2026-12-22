@@ -61,14 +61,20 @@ static BOOL shown(UIView *view, UIView *root) {
 
 // One of the sort row's controls while it is on the page, looked for afresh each time and never under a hidden view:
 // a cell the list has put away for reuse stays in it, hidden, its control no longer the row's.
-static UIView *liveIn(UIView *root, NSString *identifier) {
+static UIView *liveIn(UIView *root, BOOL (^match)(UIView *)) {
     if (root.hidden || root.alpha < 0.01) return nil;
-    if ([root.accessibilityIdentifier isEqualToString:identifier]) return root;
+    if (match(root)) return root;
     for (UIView *sub in root.subviews) {
-        UIView *found = liveIn(sub, identifier);
+        UIView *found = liveIn(sub, match);
         if (found) return found;
     }
     return nil;
+}
+
+static UIView *liveControl(UIView *root, NSString *identifier) {
+    return liveIn(root, ^BOOL(UIView *view) {
+        return [view.accessibilityIdentifier isEqualToString:identifier];
+    });
 }
 
 static UICollectionViewCell *clearChipIn(UICollectionView *chips) {
@@ -134,6 +140,15 @@ void SGRLibraryThemeControl(UIView *view) {
         SGRLibraryThemeFilters(view);
 }
 
+static void liveControls(UIView *root, UIView *__strong *sort, UIView *__strong *toggle) {
+    liveIn(root, ^BOOL(UIView *view) {
+        NSString *identifier = view.accessibilityIdentifier;
+        if (!*sort && [identifier isEqualToString:kSortID]) *sort = view;
+        if (!*toggle && [identifier isEqualToString:kViewID]) *toggle = view;
+        return *sort && *toggle;
+    });
+}
+
 void SGRLibraryThemeList(UIView *list) {
     if (!SGRThemeStyle || !list.window) return;
     UIColor *canvas = SGRThemeForPage(@"library").canvas;
@@ -143,8 +158,10 @@ void SGRLibraryThemeList(UIView *list) {
         for (UIView *v = list.superview; v != page.superview; v = v.superview)
             SGRThemeStyle(v, nil, canvas);
     }
-    themeControl(liveIn(list, kSortID), NO, NO);
-    themeControl(liveIn(list, kViewID), NO, NO);
+    UIView *sort = nil, *toggle = nil;
+    liveControls(list, &sort, &toggle);
+    themeControl(sort, NO, NO);
+    themeControl(toggle, NO, NO);
 }
 
 static BOOL filterOn(UICollectionView *chips) {
@@ -176,7 +193,7 @@ void SGRLibraryWatchFilterChanges(UIView *filters) {
         UIScrollView *list = SGRLibraryListIn(page);
         if (SGRThemeStyle) SGRLibraryThemeList(list);
         if (!list || list.tracking || list.dragging || list.decelerating) return;
-        UIView *sort = liveIn(list, kSortID);
+        UIView *sort = liveControl(list, kSortID);
         if (sort && CGRectIntersectsRect(SGFrameIn(sort, page), SGFrameIn(band, page)))
             list.contentOffset = CGPointMake(list.contentOffset.x, -list.adjustedContentInset.top);
     })) return;
@@ -267,7 +284,7 @@ static BOOL atTop(UIScrollView *list) {
 // scrolls to its top, in sight, and stays there, and the control fires once it is (SGRLibraryCollectionLaidOut), so
 // Spotify's sheet or its new view opens over the row it came from.
 static void fireRow(UIView *page, NSString *identifier) {
-    UIView *control = liveIn(page, identifier);
+    UIView *control = liveControl(page, identifier);
     if (control) {
         SGRActivate(control);
         return;
@@ -294,7 +311,7 @@ static void firePending(UICollectionView *list) {
     if (!atTop(list)) return;
     objc_setAssociatedObject(list, &kPendingKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
     UIView *page = SGRLibraryPageAbove(list);
-    UIView *control = page ? liveIn(page, identifier) : nil;
+    UIView *control = page ? liveControl(page, identifier) : nil;
     if (!control) {
         if (page) giveUp(page, identifier);
         return;
@@ -315,7 +332,11 @@ void SGRLibraryCollectionLaidOut(UICollectionView *view) {
         if (!page || objc_getAssociatedObject(page, &kFailedKey)) return;
         BOOL needSort = !seen(page, &kSortSeenKey), needView = !seen(page, &kViewSeenKey);
         if (!needSort && !needView) return;
-        noteSeen(page, needSort ? liveIn(view, kSortID) : nil, needView ? liveIn(view, kViewID) : nil);
+        UIView *sort = nil, *toggle = nil;
+        if (needSort && needView) liveControls(view, &sort, &toggle);
+        else if (needSort) sort = liveControl(view, kSortID);
+        else toggle = liveControl(view, kViewID);
+        noteSeen(page, sort, toggle);
         if (seen(page, &kSortSeenKey) && seen(page, &kViewSeenKey)) [page setNeedsLayout];
         return;
     }
@@ -358,8 +379,8 @@ NSArray<UIMenuElement *> *SGRLibraryMenuElements(UIView *page) {
 
     NSMutableArray<UIMenuElement *> *elements = [NSMutableArray array];
     __weak UIView *weakPage = page;
-    UIView *sort = liveIn(page, kSortID);
-    UIView *toggle = liveIn(page, kViewID);
+    UIView *sort = nil, *toggle = nil;
+    liveControls(page, &sort, &toggle);
     noteSeen(page, sort, toggle);
 
     if (seen(page, &kSortSeenKey)) {
@@ -419,7 +440,9 @@ BOOL SGRLibraryMenuStandsIn(UIView *page, UIView *filters) {
     objc_setAssociatedObject(chips, &kClearableKey, @(canClear), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     // Looked for until both have been seen; after that the menu looks as it opens.
     if (!seen(page, &kSortSeenKey) || !seen(page, &kViewSeenKey)) {
-        noteSeen(page, liveIn(page, kSortID), liveIn(page, kViewID));
+        UIView *sort = nil, *toggle = nil;
+        liveControls(page, &sort, &toggle);
+        noteSeen(page, sort, toggle);
         if (!seen(page, &kSortSeenKey) || !seen(page, &kViewSeenKey)) return NO;
     }
     return canClear;

@@ -71,6 +71,11 @@ dispatch_block_t SAPCallReadOnlyServiceCancellable(NSString *service,NSString *m
  return ^{if(done)return;done=YES;active--;cancels++;};
 }
 static void waitFor(BOOL(^f)(void)){NSDate *end=[NSDate dateWithTimeIntervalSinceNow:10];while(!f() && end.timeIntervalSinceNow>0)[NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.001]];assert(f());}
+static NSArray *coldSnapshot(void){
+ __block BOOL ready=NO;
+ SAPLoadOfflineLibrarySnapshot(^(NSArray *rows){assert(NSThread.isMainThread&&rows==SAPOfflineLibraryCachedTracks());ready=YES;});
+ waitFor(^{return ready;});return SAPOfflineLibraryCachedTracks();
+}
 static void reset(NSUInteger m,NSUInteger count){SAPUpdateOfflineLibraryCachedTracks(nil);mode=m;total=count;calls=cancels=active=maximum=batches=contextCalls=metadataCalls=artistCalls=0;pending=NSMutableArray.array;requestedBatches=NSMutableArray.array;}
 static NSArray *fetch(NSString **failure){__block BOOL done=NO;__block NSArray *rows;__block NSString *error;
  SAPFetchOfflineLibrary(^(NSUInteger a,NSUInteger b){assert(NSThread.isMainThread && a<=b);},^(NSArray *r,NSString *e){assert(NSThread.isMainThread);rows=r;error=e;done=YES;});waitFor(^{return done;});if(failure)*failure=error;return rows;}
@@ -150,36 +155,56 @@ int main(void){@autoreleasepool{
  waitFor(^{return (BOOL)(progressCalls>=2);});[NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.01]];
  assert(progressCalls==2 && !completed);
  puts("PASS: cancellation during cached hydration suppresses subsequent progress and completion");
- // Persistence: a fresh launch shows the last verified list at once and reuses its
+ // Persistence: a fresh launch loads the last verified list and reuses its
  // metadata, but a native scan still decides membership.
  NSString *dir=[NSTemporaryDirectory()stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
  SAPOfflineLibraryStoreResetForTesting(dir);reset(0,4);rows=fetch(&error);assert(!error && rows.count==2);
  SAPOfflineLibraryStoreFlushForTesting();
  SAPOfflineLibraryStoreResetForTesting(dir); // new launch
- assert([SAPOfflineLibraryCachedTracks() isEqual:rows] && "snapshot must be shown before any native read");
+ __block NSUInteger diskReads=0,deliveries=0;
+ SAPOfflineLibraryWillReadForTesting=^{assert(!NSThread.isMainThread);diskReads++;};
+ for(int i=0;i<2;i++)SAPLoadOfflineLibrarySnapshot(^(NSArray *snapshot){
+  assert(NSThread.isMainThread && [snapshot isEqual:rows]);deliveries++;
+ });
+ assert(!SAPOfflineLibraryCachedTracks()&&!deliveries);waitFor(^BOOL{return deliveries==2;});
+ SAPOfflineLibraryStoreFlushForTesting();assert(diskReads==1&&[SAPOfflineLibraryCachedTracks() isEqual:rows]);
+ SAPOfflineLibraryWillReadForTesting=nil;
  mode=0;calls=contextCalls=batches=metadataCalls=0;NSArray *relaunched=fetch(&error);
  assert(!error && [relaunched isEqual:rows] && contextCalls==1 && batches==1 && metadataCalls==0 && "persisted metadata is reused only after native item validation");
  // A track removed natively disappears even though it was persisted.
  SAPOfflineLibraryStoreFlushForTesting();SAPOfflineLibraryStoreResetForTesting(dir);total=1;calls=contextCalls=batches=metadataCalls=0;
  NSArray *shrunk=fetch(&error);assert(!error && shrunk.count==1 && metadataCalls==0);
  SAPOfflineLibraryStoreFlushForTesting();SAPOfflineLibraryStoreResetForTesting(dir);
- assert(SAPOfflineLibraryCachedTracks().count==1 && "scan result replaces the persisted snapshot");
+ assert(coldSnapshot().count==1 && "scan result replaces the persisted snapshot");
  // A failed scan never replaces the persisted snapshot.
  mode=1;assert(!fetch(&error) && error.length);SAPOfflineLibraryStoreFlushForTesting();SAPOfflineLibraryStoreResetForTesting(dir);
- assert(SAPOfflineLibraryCachedTracks().count==1);
+ assert(coldSnapshot().count==1);
+ for(NSNumber *live in @[@YES,@NO]){
+  SAPUpdateOfflineLibraryCachedTracks(rows);SAPOfflineLibraryStoreFlushForTesting();SAPOfflineLibraryStoreResetForTesting(dir);
+  dispatch_semaphore_t gate=dispatch_semaphore_create(0);
+  SAPOfflineLibraryWillReadForTesting=^{dispatch_semaphore_wait(gate,DISPATCH_TIME_FOREVER);};
+  __block NSUInteger callbacks=0;
+  SAPLoadOfflineLibrarySnapshot(^(NSArray *snapshot){assert([snapshot isEqual:@[]]);callbacks++;});
+  if(live.boolValue){mode=9;assert([fetch(&error)isEqual:@[]]);}
+  else SAPUpdateOfflineLibraryCachedTracks(@[]);
+  dispatch_semaphore_signal(gate);SAPOfflineLibraryStoreFlushForTesting();SAPOfflineLibraryWillReadForTesting=nil;
+  __block BOOL drained=NO;dispatch_async(dispatch_get_main_queue(),^{drained=YES;});waitFor(^{return drained;});
+  assert(callbacks==1&&[SAPOfflineLibraryCachedTracks()isEqual:@[]]);
+ }
+ puts("PASS: single off-main snapshot read yields to newer live scans and deletions");
  // Verified deletion persists; clearing removes the file.
  SAPUpdateOfflineLibraryCachedTracks(@[]);SAPOfflineLibraryStoreFlushForTesting();SAPOfflineLibraryStoreResetForTesting(dir);
- assert(SAPOfflineLibraryCachedTracks().count==0);
+ assert([coldSnapshot()isEqual:@[]]);
  SAPUpdateOfflineLibraryCachedTracks(nil);SAPOfflineLibraryStoreFlushForTesting();SAPOfflineLibraryStoreResetForTesting(dir);
- assert(!SAPOfflineLibraryCachedTracks() && ![NSFileManager.defaultManager fileExistsAtPath:[dir stringByAppendingPathComponent:@"offline-catalog.plist"]]);
+ assert(!coldSnapshot() && ![NSFileManager.defaultManager fileExistsAtPath:[dir stringByAppendingPathComponent:@"offline-catalog.plist"]]);
  // Damaged files are ignored; invalid rows are dropped individually.
  NSString *file=[dir stringByAppendingPathComponent:@"offline-catalog.plist"];
- [@"not a plist" writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:nil];SAPOfflineLibraryStoreResetForTesting(dir);assert(!SAPOfflineLibraryCachedTracks());
+ [@"not a plist" writeToFile:file atomically:YES encoding:NSUTF8StringEncoding error:nil];SAPOfflineLibraryStoreResetForTesting(dir);assert(!coldSnapshot());
  NSDictionary *good=@{@"uri":uri(1,@"track"),@"name":@"A",@"artist_name":@"B",@"album_name":@"C",@"category":@"Albums",@"year":@2026};
  NSDictionary *mixed=@{@"version":@1,@"rows":@[good,good,@{@"uri":@"spotify:track:bad",@"name":@"x"},@{@"uri":uri(2,@"track"),@"name":@[@"nested"]},@"junk",@{@"uri":uri(3,@"track")}]};
  [mixed writeToFile:file atomically:YES];SAPOfflineLibraryStoreResetForTesting(dir);
- assert(SAPOfflineLibraryCachedTracks().count==1 && [SAPOfflineLibraryCachedTracks().firstObject isEqual:good]);
- [@{@"version":@2,@"rows":@[good]} writeToFile:file atomically:YES];SAPOfflineLibraryStoreResetForTesting(dir);assert(!SAPOfflineLibraryCachedTracks());
+ assert([coldSnapshot()isEqual:@[good]]);
+ [@{@"version":@2,@"rows":@[good]} writeToFile:file atomically:YES];SAPOfflineLibraryStoreResetForTesting(dir);assert(!coldSnapshot());
  SAPOfflineLibraryStoreResetForTesting(nil);
- puts("PASS: persisted snapshot shows immediately, is replaced by native verification, and ignores damaged data");
+ puts("PASS: persisted snapshot loads asynchronously, is replaced by native verification, and ignores damaged data");
  }return 0;}

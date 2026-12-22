@@ -225,21 +225,75 @@ static void checkPublications(void) {
     CHECK(!events.length);
 }
 
-static void checkSupersession(NSString *stage, NSString *expected) {
+@interface ReenteringState : SPTPlayerState
+@property (nonatomic, copy) dispatch_block_t onRelease;
+@end
+@implementation ReenteringState
+- (void)dealloc { _onRelease(); }
+@end
+
+static void checkSnapshotOwnership(void) {
+    __block BOOL released = NO;
+    RatedState *initial = [RatedState new];
+    initial.seconds = 1;
+    @autoreleasepool {
+        ReenteringState *old = [ReenteringState new];
+        old.onRelease = ^{
+            CHECK(SGPlayerState() == initial);
+            released = YES;
+        };
+        publishFrom(nil, old);
+    }
+    publishFrom(nil, initial);
+    CHECK(released);
+    dispatch_semaphore_t ready = dispatch_semaphore_create(0);
+    dispatch_group_t reads = dispatch_group_create();
+    __block _Atomic BOOL finished = NO;
+    dispatch_group_async(reads, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        dispatch_semaphore_signal(ready);
+        double previous = 1;
+        do @autoreleasepool {
+            RatedState *snapshot = (RatedState *)SGPlayerState();
+            CHECK(snapshot.seconds >= previous);
+            previous = snapshot.seconds;
+        } while (!atomic_load(&finished));
+    });
+    dispatch_semaphore_wait(ready, DISPATCH_TIME_FOREVER);
+    for (int i = 2; i <= 10000; ++i) @autoreleasepool {
+        RatedState *snapshot = [RatedState new];
+        snapshot.seconds = i;
+        publishFrom(nil, snapshot);
+    }
+    atomic_store(&finished, YES);
+    dispatch_group_wait(reads, DISPATCH_TIME_FOREVER);
+    puts("PASS snapshot exchange and reentrant release");
+}
+
+static void checkSupersession(NSString *stage, NSString *expected, BOOL equalIdentity) {
     publishFrom(nil, [SPTPlayerState new]);
     uint64_t before = tickNS;
     SPTPlayerState *outer = [SPTPlayerState new], *inner = [SPTPlayerState new];
     outer.isPaused = YES;
-    inner.isPlaying = YES;
+    inner.isPaused = equalIdentity;
+    inner.isPlaying = !equalIdentity;
     outer.track = [SPTPlayerTrack new];
     outer.track.URI = @"spotify:track:outer";
     inner.track = [SPTPlayerTrack new];
-    inner.track.URI = [@"spotify:track:inner" stringByAppendingString:stage];
+    inner.track.URI = equalIdentity ? outer.track.URI : [@"spotify:track:inner" stringByAppendingString:stage];
     NSMutableString *events = [NSMutableString string];
     __attribute__((objc_precise_lifetime)) NSArray *probes = @[[PublicationProbe new], [PublicationProbe new]];
     __block BOOL nested = NO;
     for (PublicationProbe *probe in probes) {
+        __block BOOL receivedNext = NO, receivedChange = NO;
         probe.record = ^(NSString *event, SPTPlayerState *snapshot) {
+            if (equalIdentity && [event isEqual:@"N"]) {
+                CHECK(!receivedNext);
+                receivedNext = YES;
+            }
+            if (equalIdentity && [event isEqual:@"C"]) {
+                CHECK(!receivedChange);
+                receivedChange = YES;
+            }
             [events appendString:snapshot == outer ? event : event.lowercaseString];
             if (!nested && [event isEqual:stage]) {
                 nested = YES;
@@ -250,6 +304,11 @@ static void checkSupersession(NSString *stage, NSString *expected) {
     }
     publishFrom(nil, outer);
     CHECK([events isEqual:expected] && SGPlayerState() == inner);
+    if (equalIdentity) {
+        CHECK(tickNS - before == NSEC_PER_MSEC);
+        CHECK([SGPlaybackTransitionDiagnostics() hasSuffix:@" paused=1 playing=0 loading=0 shuffling=0 speed=1\n"]);
+        return;
+    }
     CHECK(tickNS - before == ([stage isEqual:@"C"] ? 2 : 1) * NSEC_PER_MSEC);
     CHECK([SGPlaybackTransitionDiagnostics() hasSuffix:@" paused=0 playing=1 loading=0 shuffling=0 speed=1\n"]);
 }
@@ -293,6 +352,7 @@ static NSDictionary<NSString *, NSNumber *> *storefrontStatuses;
 static NSMutableArray<NSString *> *catalogRequests;
 static BOOL failMaster;
 static NSArray *coverResults;
+static NSDictionary<NSString *, NSArray *> *searchResultsByTerm;
 static NSMutableArray *coverSearches;
 static NSUInteger masterHits, mediaHits;
 
@@ -459,6 +519,7 @@ static void waitFor(BOOL (^ready)(void)) {
             BOOL artist = [query[@"types"] isEqual:@"artists"];
             NSString *term = query[@"term"];
             NSArray *records = storefrontSearches ? (storefrontSearches[sf] ?: @[]) : coverResults;
+            if (searchResultsByTerm) records = searchResultsByTerm[term] ?: @[];
             if (records) {
                 [coverSearches addObject:term];
                 if (![query[@"include[albums]"] isEqual:@"tracks"]) { // the normal search has no track relationship
@@ -1383,6 +1444,44 @@ static void checkStudioArtwork(void) {
     CHECK([playerCover(artist, deluxe, @"Lithium", uri, track).path isEqual:@"/nevermind/clip.mp4"]);
     CHECK(!SGMotionCachedAlbumAddress(uri, nil, 720));
     clearCatalog();
+    songsReply = recordingReply(@[]);
+    NSString *qualified = @"Nirvana Nevermind";
+    searchResultsByTerm = @{deluxe:@[still], qualified:@[plain]};
+    CHECK([playerCover(artist, deluxe, @"Lithium", uri, track).path isEqual:@"/nevermind/clip.mp4"]);
+    clearCatalog();
+    spotifyReleaseYear = @2021;
+    CHECK([playerCover(artist, deluxe, @"Lithium", uri, track).path isEqual:@"/nevermind/clip.mp4"]);
+    clearCatalog();
+    searchResultsByTerm = @{deluxe:@[still], qualified:@[ratedEdition(@"Nevermind", artist, @13, nil, @"2021", @"namesake", nil)]};
+    CHECK(!playerCover(artist, deluxe, @"Lithium", uri, track));
+    clearCatalog();
+    spotifyReleaseYear = @1991;
+    for (NSString *label in @[@"Live", @"Unplugged", @"Remix", @"Tribute", @"Soundtrack"]) {
+        NSString *variant = [NSString stringWithFormat:@"Nevermind (%@)", label];
+        searchResultsByTerm = @{variant:@[ratedEdition(variant, artist, @40, nil, @"1991", nil, nil)], qualified:@[plain]};
+        CHECK(!playerCover(artist, variant, @"Lithium", uri, track));
+        clearCatalog();
+    }
+    for (NSString *kind in @[@"Single", @"EP"]) {
+        spotifyReleaseType = kind.uppercaseString;
+        spotifyTrackCount = [kind isEqual:@"Single"] ? 1 : 4;
+        NSString *shortTitle = [@"Nevermind - " stringByAppendingString:kind];
+        searchResultsByTerm = @{@"Nevermind":@[ratedEdition(shortTitle, artist, @(spotifyTrackCount), nil, @"1991", nil, nil)],
+                                qualified:@[plain]};
+        CHECK(!playerCover(artist, @"Nevermind", @"Lithium", uri, track));
+        clearCatalog();
+    }
+    spotifyReleaseType = nil;
+    searchResultsByTerm = @{deluxe:@[still]};
+    CHECK(!songCover(artist, deluxe, @"Lithium"));
+    __block BOOL identifiedStill = NO;
+    SGMotionPageAlbumCover(artist, deluxe, nil, YES, 720, ^(NSURL *file, BOOL identified) {
+        CHECK(!file && identified);
+        identifiedStill = YES;
+    });
+    waitFor(^BOOL { return identifiedStill; });
+    clearCatalog();
+    searchResultsByTerm = nil;
     spotifyTrackCount = 13; songsReply = recordingReply(@[]);
     CHECK([pageCover(artist, @"Nevermind (Remastered)", uri, NULL).path isEqual:@"/nevermind/clip.mp4"]);
     clearCatalog();
@@ -1439,6 +1538,13 @@ static void checkStudioArtwork(void) {
     clearCatalog();
     songsReply = recordingReply(@[]);
     spotifyArtists = @[@"Band"];
+    NSArray *songRows = @[@{@"attributes":@{@"name":@"Song", @"artistName":@"Band"}}];
+    NSDictionary *bare = appleEdition(@"bare", @"X", @"Band", @12, nil, nil);
+    NSDictionary *bonus = appleEdition(@"bonus", @"X (Deluxe)", @"Band", @18, @"bonus", songRows);
+    spotifyMetadataFail = YES;
+    searchResultsByTerm = @{@"X":@[bare], @"Band X":@[bonus]};
+    CHECK([playerCover(@"Band", @"X", @"Song", uri, track).path isEqual:@"/bonus/clip.mp4"]);
+    clearCatalog();
     NSMutableDictionary *expanded = [ratedEdition(@"X (Deluxe)", @"Band", @18, nil, @"2016", @"studio", nil) mutableCopy];
     expanded[@"id"] = @"expanded";
     for (NSNumber *isSingle in @[@YES, @NO]) {
@@ -1446,6 +1552,12 @@ static void checkStudioArtwork(void) {
         NSDictionary *shortRelease = ratedEdition(isSingle.boolValue ? @"X - Single" : @"X - EP", @"Band",
             @(spotifyTrackCount), nil, @"2016", isSingle.boolValue ? @"single" : nil, nil);
         ((NSMutableDictionary *)shortRelease[@"attributes"])[@"isSingle"] = isSingle;
+        spotifyMetadataFail = YES;
+        searchResultsByTerm = @{@"X":@[bare], @"Band X":@[shortRelease, bonus]};
+        CHECK(!playerCover(@"Band", @"X", @"Song", uri, track));
+        clearCatalog();
+        searchResultsByTerm = nil;
+        spotifyMetadataFail = NO;
         coverResults = @[shortRelease, expanded];
         NSURL *player = playerCover(@"Band", @"X", @"Song", uri, track);
         CHECK(isSingle.boolValue ? [player.path isEqual:@"/single/clip.mp4"] : !player);
@@ -2404,8 +2516,12 @@ int main(int argc, char **argv) {
         CHECK([NSFileManager.defaultManager removeItemAtURL:root error:nil]);
         puts("motion state: late Canvas, bounded catalog/album store and logo pixel budget passed");
     }
-    @autoreleasepool { checkSupersession(@"R", @"Rrrnncc"); }
-    @autoreleasepool { checkSupersession(@"N", @"RRNrrnncc"); }
-    @autoreleasepool { checkSupersession(@"C", @"RRNNCrrnncc"); }
+    @autoreleasepool { checkSnapshotOwnership(); }
+    @autoreleasepool { checkSupersession(@"R", @"Rrrnncc", NO); }
+    @autoreleasepool { checkSupersession(@"N", @"RRNrrnncc", NO); }
+    @autoreleasepool { checkSupersession(@"C", @"RRNNCrrnncc", NO); }
+    @autoreleasepool { checkSupersession(@"N", @"RRNrrncc", YES); }
+    @autoreleasepool { checkSupersession(@"C", @"RRNNCrrc", YES); }
+    puts("PASS nested up-next and change publications");
     return 0;
 }

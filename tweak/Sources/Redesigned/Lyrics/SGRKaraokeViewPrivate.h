@@ -69,6 +69,7 @@ static inline BOOL timedVerse(SGKaraokeLine *line) {
     UIScrollView *_scroll;
     SGRLyricTap *_tap;
     CALayer *_pressPlate;
+    NSHashTable<CALayer *> *_flashPlates;
     UILabel *_browseTime;
     UIView *_browsePlate;
     SGRPlayerElementStyle _timestampStyle;
@@ -215,6 +216,7 @@ static inline BOOL timedVerse(SGKaraokeLine *line) {
 
 @interface SGRKaraokeView (Actions) <UIEditMenuInteractionDelegate, UIGestureRecognizerDelegate>
 - (void)showPress:(BOOL)down;
+- (void)clearTapHighlights;
 - (void)applyPlateInk:(CALayer *)plate;
 - (void)tapped:(UITapGestureRecognizer *)tap;
 - (void)held:(UILongPressGestureRecognizer *)hold;

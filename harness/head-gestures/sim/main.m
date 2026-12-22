@@ -546,6 +546,32 @@ static Step waitFor(double seconds) {
     [steps addObjectsFromArray:[self action:SGHeadActionSeekForward makes:@[@"seek 110"] named:@"Forward 15 seconds, at most to the end"]];
     [steps addObjectsFromArray:[self action:SGHeadActionPlayPause makes:@[@"pause"] named:@"Play or pause, playing"]];
     [steps addObjectsFromArray:[self action:SGHeadActionNext makes:@[@"skip"] named:@"Next track"]];
+    for (int scenario = 0; scenario < 3; scenario++) {
+        BOOL restart = scenario != 0, keepMotion = scenario == 2;
+        [steps addObjectsFromArray:@[
+            ^BOOL {
+                [sg_calls removeAllObjects];
+                if (keepMotion) SGHeadMotionListen(@"fixture", ^(CMDeviceMotion *motion) {});
+                doubleNod(0.35, 0.4);
+                [sg_motionQueue waitUntilAllOperationsAreFinished];
+                [self setPlaying:NO];
+                check(sg_active == keepMotion, @"only the other listener keeps motion on pause");
+                if (restart) [self setPlaying:YES];
+                return YES;
+            },
+            ^BOOL {
+                check(!sg_calls.count, @"pause invalidates a queued nod even across immediate restart");
+                if (!restart) [self setPlaying:YES];
+                doubleNod(0.35, 0.4);
+                return YES;
+            },
+            ^BOOL {
+                check([sg_calls isEqualToArray:@[@"skip"]], @"only the fresh nod skips after resuming");
+                if (keepMotion) SGHeadMotionListen(@"fixture", nil);
+                return YES;
+            },
+        ]];
+    }
     [steps addObjectsFromArray:[self action:SGHeadActionPrevious makes:@[@"previous"] named:@"Previous track"]];
     [steps addObjectsFromArray:[self action:SGHeadActionShuffle makes:@[@"shuffle 1"] named:@"Shuffle, off"]];
     [steps addObject:^BOOL { sg_state.options.shufflingContext = YES; return YES; }];

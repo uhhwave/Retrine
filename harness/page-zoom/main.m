@@ -31,6 +31,23 @@ void SGRequireClasses(NSArray *names) {
         fromViewController:(UIViewController *)from toViewController:(UIViewController *)to { return nil; }
 @end
 
+@interface TransientDelegate : NSObject <UINavigationControllerDelegate>
+@property (nonatomic, weak) id<UINavigationControllerDelegate> original;
+@end
+@implementation TransientDelegate
+- (BOOL)respondsToSelector:(SEL)selector {
+    return [super respondsToSelector:selector] || [self.original respondsToSelector:selector];
+}
+- (id)forwardingTargetForSelector:(SEL)selector { return self.original; }
+- (id<UIViewControllerInteractiveTransitioning>)navigationController:(UINavigationController *)nav
+        interactionControllerForAnimationController:(id<UIViewControllerAnimatedTransitioning>)animator {
+    return nil;
+}
+- (void)navigationController:(UINavigationController *)nav didShowViewController:(UIViewController *)page animated:(BOOL)animated {
+    nav.delegate = self.original;
+}
+@end
+
 @interface LayoutOnlyView : UIView
 @property (nonatomic) BOOL fadedOut;
 @property (nonatomic) BOOL sgr_readyForPageZoom;
@@ -126,6 +143,42 @@ void SGRequireClasses(NSArray *names) {
 @property (nonatomic) BOOL started;
 @end
 @implementation SourcePage
+- (void)checkTransientDelegate:(UIButton *)button {
+    UINavigationController *nav = self.testedNavigation;
+    AlbumPage *page = [AlbumPage new];
+    __weak id proxy;
+    __weak TransientDelegate *released;
+    SEL interaction = @selector(navigationController:interactionControllerForAnimationController:);
+    @autoreleasepool {
+        SGRPageZoomCapture(button);
+        SGRPageZoomPrepare(nav, page, YES);
+        proxy = nav.delegate;
+        HARNESS_CHECK([nav.delegate navigationController:nav animationControllerForOperation:UINavigationControllerOperationPush
+            fromViewController:self toViewController:page]);
+    }
+    @autoreleasepool {
+        TransientDelegate *temporary = [TransientDelegate new];
+        released = temporary;
+        temporary.original = nav.delegate;
+        nav.delegate = temporary;
+        HARNESS_CHECK(nav.delegate == temporary);
+        HARNESS_CHECK([nav.delegate respondsToSelector:@selector(pageProbe)]);
+        HARNESS_CHECK([(id)nav.delegate pageProbe] == 73);
+        HARNESS_CHECK([nav.delegate respondsToSelector:interaction]);
+        SGRPageZoomCapture(button);
+        SGRPageZoomPrepare(nav, page, YES);
+        HARNESS_CHECK(nav.delegate == temporary);
+        HARNESS_CHECK([nav.delegate navigationController:nav animationControllerForOperation:UINavigationControllerOperationPush
+            fromViewController:self toViewController:page] == nil);
+        [nav.delegate navigationController:nav didShowViewController:page animated:YES];
+    }
+    HARNESS_CHECK(!released);
+    HARNESS_CHECK(proxy && nav.delegate == proxy);
+    HARNESS_CHECK(![nav.delegate respondsToSelector:interaction]);
+    HARNESS_CHECK([(id)nav.delegate pageProbe] == 73);
+    HARNESS_CHECK([nav.delegate navigationController:nav animationControllerForOperation:UINavigationControllerOperationPop
+        fromViewController:page toViewController:self] == nil);
+}
 - (void)open:(id)sender {
     [self.navigationController pushViewController:self.destination animated:YES];
 }
@@ -321,15 +374,16 @@ void SGRequireClasses(NSArray *names) {
         HARNESS_CHECK([delegate navigationController:source.testedNavigation
             animationControllerForOperation:UINavigationControllerOperationPush
             fromViewController:source.destination toViewController:[UIViewController new]] == nil);
-        // Delegate reassignment must retain Spotify's new owner, not replace the proxy.
         SPNavigationController *replacement = [SPNavigationController new];
         source.testedNavigation.delegate = replacement;
+        HARNESS_CHECK(source.testedNavigation.delegate == replacement);
         HARNESS_CHECK([(id)source.testedNavigation.delegate pageProbe] == 73);
-        source.testedNavigation.delegate = (id)source.testedNavigation;
+        source.testedNavigation.delegate = delegate;
         source.testContainer = [[UIView alloc] initWithFrame:source.destination.view.window.bounds];
         [source.destination.view.window addSubview:source.testContainer];
         [source checkPush:0];
     };
+    if (enabled) [self checkTransientDelegate:button];
     // Real UIControl activation also covers the path used without a finger by accessibility.
     [button sendActionsForControlEvents:UIControlEventTouchUpInside];
     HARNESS_CHECK(self.navigationController.topViewController == self.destination);

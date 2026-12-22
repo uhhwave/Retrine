@@ -19,6 +19,9 @@ void SGSetNavbarSplit(NSArray<NSString *> *split);
 // Spotify's own tabs in Spotify's order, as Navbar.x last saw them on the bar.
 NSArray<NSString *> *SGNavbarStock(void);
 void SGSetNavbarStock(NSArray<NSString *> *stock);
+void SGResolveNavbar(NSArray *stock, NSArray **layout, NSArray **split);
+NSMutableArray<NSMutableDictionary *> *SGNavbarEditorEntries(NSMutableArray **split);
+void SGSaveNavbarEditor(NSArray *entries, NSArray *split);
 
 // Navbar.x, called from the tab bar's layout passes in TabBarHooks.x.
 void SGComposeTabBar(UIView *tabBar);

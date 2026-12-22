@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/Spotify-9.1.90%20%7C%209.2.0%20%7C%209.2.2%20%7C%209.2.4%20%7C%209.2.6%20%7C%209.2.10-16834B" alt="Spotify 9.1.90 | 9.2.0 | 9.2.2 | 9.2.4 | 9.2.6 | 9.2.10">
   <img src="https://img.shields.io/badge/Redesign-iOS%2026%2B-4B5363" alt="Redesign · iOS 26+">
   <img src="https://img.shields.io/badge/Native-iOS%2016.1%2B-4B5363" alt="Native · iOS 16.1+">
-  <a href="#지원-언어"><img src="https://img.shields.io/badge/Languages-6-526A86" alt="6 Languages"></a>
+  <a href="#지원-언어"><img src="https://img.shields.io/badge/Languages-7-526A86" alt="7 Languages"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-526A86" alt="GPL-3.0"></a>
   <a href="https://github.com/oneulddu/Retrine/issues"><img src="https://img.shields.io/github/issues/oneulddu/Retrine?label=Issues&amp;color=6E7781" alt="GitHub Issues"></a>
 </p>
@@ -62,7 +62,7 @@
 | **커버 · 로컬 라이브러리 · FLAC** | 앨범의 다른 Apple Music 애니메이션 에디션이나 사진 앱의 이미지·영상으로 커스텀 커버를 지정하고, 로컬 오디오 가져오기와 로컬 FLAC/ALAC 스트림 대체 재생, `⋯` 메뉴 커스터마이징, Safari **Retrine에서 열기** 확장을 쓸 수 있습니다. |
 | **오디오 엔진 · 제스처 · 햅틱** | 그래픽 EQ, AutoEq, Convolver, 리버브, 크로스피드, Liveprog(EEL2), 속도·피치, Automix·크로스페이드 통합 설정, 더블 탭 영역, AirPods 머리 제스처, 백그라운드 iOS 음악 햅틱을 제공합니다. |
 | **개인정보 보호 · 투명한 빌드** | 감상 통계와 API 키는 기기에만 보관합니다. 텔레메트리 차단, 공유 링크 추적 정보 제거, 광고·업셀 숨기기, 선택형 앱 로컬 WireGuard/프록시와 실험적 Pixie 네이티브 다운로드를 지원합니다. |
-| **6개 언어 기본 지원** | 한국어, English, Español, Tiếng Việt, Русский, 简体中文을 앱 UI·설정·Safari 확장에 걸쳐 모두 지원합니다. |
+| **7개 언어 기본 지원** | 한국어, English, Español, Tiếng Việt, Русский, 简体中文, Čeština를 앱 UI·설정·Safari 확장에 걸쳐 모두 지원합니다. |
 
 ## 두 가지 화면
 
@@ -150,9 +150,9 @@
 
 ## 지원 언어
 
-Retrine의 UI, Retrine 설정, **Retrine에서 열기** Safari 확장 프로그램은 아래 6개 언어를 기본 지원합니다.
+Retrine의 UI, Retrine 설정, **Retrine에서 열기** Safari 확장 프로그램은 아래 7개 언어를 기본 지원합니다. upstream/main
 
-`한국어` · `English` · `Español` · `Tiếng Việt` · `Русский` · `简体中文`
+`한국어` · `English` · `Español` · `Tiếng Việt` · `Русский` · `简体中文` · `Čeština`
 
 ## 요구 사항
 

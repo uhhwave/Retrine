@@ -16,13 +16,18 @@
 #import "SGTopCharts.h"
 #import "SGRecap.h"
 
-static BOOL sg_importing, sg_exporting, sg_picking;
+static BOOL sg_importing;
 
 @class SGPeriodCell, SGChartCell, SGTopListCell;
 
 @interface SGListeningPage : SGModPage
 @property (nonatomic, copy) void (^refreshHistory)(void);
-@property (nonatomic) NSUInteger generation, periodGeneration;
+@property (nonatomic) NSUInteger generation, periodGeneration, snapshotGeneration;
+@property (nonatomic) BOOL periodRunning;
+@property (nonatomic, copy) NSString *periodKey, *summaryKey;
+@property (nonatomic, copy) NSArray<SGStatBucket *> *buckets;
+@property (nonatomic, copy) NSArray<SGRecapYear *> *recapYears;
+@property (nonatomic) int64_t totalMs;
 @property (nonatomic) BOOL loading;
 @property (nonatomic) BOOL observing;
 // The rows drawn by the cards below; they have no title, so Settings search passes them by.
@@ -64,6 +69,9 @@ NSString *SGStatsPlays(NSUInteger plays) {
     return [NSString stringWithFormat:plays == 1 ? SGL(@"settings.stats.plays.singular", @"%lu play") : SGL(@"settings.stats.plays.plural", @"%lu plays"), (unsigned long)plays];
 }
 NSString *SGStatsDays(NSUInteger days) {
+    // Czech counts two to four apart from five and up: 1 den, 3 dny, 5 dní.
+    if (days >= 2 && days <= 4 && [SGLanguage() isEqualToString:@"cs"])
+        return [NSString stringWithFormat:SGL(@"settings.stats.days.few", @"%lu days"), (unsigned long)days];
     return [NSString stringWithFormat:days == 1 ? SGL(@"settings.stats.days.singular", @"%lu day") : SGL(@"settings.stats.days.plural", @"%lu days"), (unsigned long)days];
 }
 static void present(UIViewController *controller) {
@@ -683,6 +691,14 @@ static UIButton *stepButton(NSString *symbol) {
     SGStatsPeriod kind = self.kind;
     NSDateInterval *shown = self.shown;
     NSCalendar *calendar = [self.calendar copy];
+    NSString *key = SGStatsCacheKey(shown, calendar, self.snapshotGeneration, snapshot.count);
+    if (self.statsKind == kind && [key isEqual:self.periodKey]) {
+        [self showStats:self.stats hours:self.hours buckets:self.buckets kind:kind shown:shown];
+        return;
+    }
+    // The current selection is the pending request. Don't queue intermediate snapshots.
+    if (self.periodRunning) return;
+    self.periodRunning = YES;
     __weak SGListeningPage *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         int64_t start = (int64_t)floor(shown.startDate.timeIntervalSince1970), end = (int64_t)floor(shown.endDate.timeIntervalSince1970);
@@ -691,7 +707,14 @@ static UIButton *stepButton(NSString *symbol) {
         NSArray<SGStatBucket *> *buckets = SGPeriodBuckets(snapshot, kind, shown.startDate, calendar);
         dispatch_async(dispatch_get_main_queue(), ^{
             SGListeningPage *page = weakSelf;
-            if (!page || page.periodGeneration != generation) return;
+            if (!page) return;
+            page.periodRunning = NO;
+            if (page.periodGeneration != generation) {
+                if (page.snapshot) [page showPeriod];
+                return;
+            }
+            page.periodKey = key;
+            page.buckets = buckets;
             [page showStats:stats hours:hours buckets:buckets kind:kind shown:shown];
         });
     });
@@ -714,7 +737,7 @@ static UIButton *stepButton(NSString *symbol) {
     NSDateFormatter *spoken = SGStatsDateFormatter(calendar, kind == SGStatsPeriodYear ? @"MMMMy" : @"EEEEMMMMd");
     NSMutableArray<NSString *> *labels = [NSMutableArray array], *spokenLabels = [NSMutableArray array], *spokenValues = [NSMutableArray array];
     NSInteger highlighted = -1;
-    int64_t now = (int64_t)time(NULL);
+    int64_t now = (int64_t)floor(NSDate.date.timeIntervalSince1970);
     for (NSUInteger i = 0; i < buckets.count; i++) {
         SGStatBucket *bucket = buckets[i];
         NSDate *day = [NSDate dateWithTimeIntervalSince1970:bucket.start];
@@ -746,7 +769,27 @@ static UIButton *stepButton(NSString *symbol) {
     [cell.second showValue:SGStatsDays(streaks.best) note:streaks.best ? dayRange(streaks.bestStart, streaks.bestEnd, calendar) : nil];
 }
 
+- (void)showSummary {
+    self.values[@"allTime"] = SGStatsDuration(self.totalMs);
+    self.values[@"plays"] = SGStatsCount(self.snapshot.count);
+    self.values[@"status"] = self.snapshot.count ? SGL(@"settings.stats.status.on_phone", @"On this phone") : SGL(@"settings.stats.status.no_plays", @"No plays yet");
+    SGRecapYear *due = SGRecapDueYear(self.recapYears, NSDate.date, self.calendar);
+    NSString *dueTitle = due ? SGRecapYearTitle(due.interval, self.calendar) : nil;
+    self.recapRow.subtitle = due ? [NSString stringWithFormat:SGL(@"settings.stats.recap.ready", @"Your %@ Recap is ready"), dueTitle] :
+        SGL(@"settings.stats.recap.subtitle", @"A year of listening, card by card");
+    self.recapRow.markedNewAs = due ? [@"stats.recap." stringByAppendingString:dueTitle] : nil;
+    self.loading = NO;
+    [self showStreaks];
+    [self updateNavigator];
+    [self.tableView reloadData];
+}
+
 - (void)showSummaryError {
+    self.summaryKey = self.periodKey = nil;
+    self.buckets = nil;
+    self.recapYears = nil;
+    self.recapRow.markedNewAs = nil;
+    self.recapRow.subtitle = SGL(@"settings.stats.recap.subtitle", @"A year of listening, card by card");
     self.snapshot = nil;
     self.streaks = nil;
     self.stats = nil;
@@ -767,36 +810,74 @@ static UIButton *stepButton(NSString *symbol) {
 
 #pragma mark - document picker
 
-@interface SGHistoryPicker : NSObject <UIDocumentPickerDelegate>
+@interface SGHistoryPicker : NSObject <UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate>
 @property (nonatomic, weak) SGListeningPage *page;
+@property (nonatomic, weak) UIViewController *owner;
+@property (nonatomic, strong) UIDocumentPickerViewController *picker;
 @property (nonatomic, strong) NSURL *temporaryDirectory;
 @end
+
+static SGHistoryPicker *pendingPicker;
+
+static UIViewController *pickerOwner(UIViewController *requester) {
+    if (!requester.viewIfLoaded.window || requester.isMovingFromParentViewController ||
+        (requester.navigationController && requester.navigationController.topViewController != requester)) return nil;
+    UIViewController *owner = SGTopController();
+    for (UIViewController *page = requester; page; page = page.parentViewController) {
+        if (page.isBeingDismissed || page.presentedViewController) return nil;
+        if (page == owner && page.viewIfLoaded.window) return owner;
+    }
+    return nil;
+}
+
 @implementation SGHistoryPicker
-- (void)finishExport {
+- (void)finish {
+    if (pendingPicker != self) return;
     NSURL *directory = self.temporaryDirectory;
-    self.temporaryDirectory = nil;
-    sg_exporting = NO;
-    [self.page.tableView reloadData];
+    SGListeningPage *page = self.page;
+    pendingPicker = nil;
+    if (directory) [page.tableView reloadData];
     if (directory) dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         [NSFileManager.defaultManager removeItemAtURL:directory error:nil];
     });
 }
+
+- (BOOL)attached {
+    if (self.picker.presentingViewController) return YES;
+    for (UIViewController *owner = self.owner; owner; owner = owner.parentViewController)
+        if (owner.presentedViewController == self.picker) return YES;
+    return NO;
+}
+
+- (void)presentPicker:(UIDocumentPickerViewController *)picker {
+    self.picker = picker;
+    picker.delegate = self;
+    SGPresentDark(picker);
+    [self.owner presentViewController:picker animated:YES completion:nil];
+    picker.presentationController.delegate = self;
+    if (![self attached]) [self finish];
+}
+
+- (void)presentationControllerDidDismiss:(UIPresentationController *)presentation {
+    if (presentation.presentedViewController == self.picker) [self finish];
+}
+
 - (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
-    sg_picking = NO;
-    if (self.temporaryDirectory) {
-        [self finishExport];
+    if (pendingPicker != self || controller != self.picker) return;
+    if (self.temporaryDirectory)
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, SGL(@"common.cancel", @"Cancel"));
-    }
+    [self finish];
 }
 - (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    sg_picking = NO;
+    if (pendingPicker != self || picker != self.picker) return;
     if (self.temporaryDirectory) {
-        [self finishExport];
+        [self finish];
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, SGL(@"settings.stats.a11y.exported", @"History exported"));
         return;
     }
     SGListeningPage *page = self.page;
     sg_importing = YES;
+    [self finish];
     [page.tableView reloadData];
     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, SGL(@"settings.stats.a11y.importing", @"Importing"));
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -822,59 +903,58 @@ static UIButton *stepButton(NSString *symbol) {
     });
 }
 @end
-static SGHistoryPicker *historyPicker(void) {
-    static SGHistoryPicker *delegate;
-    if (!delegate) delegate = [SGHistoryPicker new];
-    return delegate;
+static BOOL historyBusy(void) {
+    UIDocumentPickerViewController *picker = pendingPicker.picker;
+    if (picker && !picker.isBeingPresented && !picker.isBeingDismissed && ![pendingPicker attached]) [pendingPicker finish];
+    return sg_importing || pendingPicker;
 }
-static BOOL busy(SGListeningPage *page) {
-    return !page || sg_importing || sg_exporting || sg_picking || page.loading || !SGListeningLog() || SGListeningLog().loadError;
+static SGHistoryPicker *beginPicker(SGListeningPage *page, UIViewController *requester) {
+    if (!page || historyBusy() || page.loading || !SGListeningLog() || SGListeningLog().loadError) return nil;
+    UIViewController *owner = pickerOwner(requester);
+    if (!owner) return nil;
+    pendingPicker = [SGHistoryPicker new];
+    pendingPicker.owner = owner;
+    pendingPicker.page = page;
+    return pendingPicker;
 }
-static void pickExport(SGListeningPage *page, BOOL folder) {
-    if (busy(page)) return;
-    sg_picking = YES;
-    SGHistoryPicker *delegate = historyPicker();
-    delegate.page = page;
+static void pickExport(SGListeningPage *page, UIViewController *requester, BOOL folder) {
+    SGHistoryPicker *delegate = beginPicker(page, requester);
+    if (!delegate) return;
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
         initForOpeningContentTypes:folder ? @[UTTypeFolder] : @[UTTypeJSON, UTTypeZIP] asCopy:NO];
     picker.allowsMultipleSelection = YES;
-    picker.delegate = delegate;
-    present(picker);
+    [delegate presentPicker:picker];
 }
 static void exportHistory(SGListeningPage *page) {
-    if (busy(page)) return;
+    SGHistoryPicker *delegate = beginPicker(page, page);
+    if (!delegate) return;
     NSArray *snapshot = [SGListeningLog().plays copy];
-    if (!snapshot.count) { showAlert(SGL(@"settings.stats.alert.no_history_export.title", @"No history to export"), SGL(@"settings.stats.alert.no_history_export.message", @"Record or import some plays first.")); return; }
-    sg_exporting = YES;
+    if (!snapshot.count) { [delegate finish]; showAlert(SGL(@"settings.stats.alert.no_history_export.title", @"No history to export"), SGL(@"settings.stats.alert.no_history_export.message", @"Record or import some plays first.")); return; }
+    NSURL *directory = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+    delegate.temporaryDirectory = directory;
     [page.tableView reloadData];
     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, SGL(@"settings.stats.a11y.preparing_export", @"Preparing export"));
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSError *error;
         NSData *data = SGHistoryJSON(snapshot, &error);
-        NSURL *directory = [[NSURL fileURLWithPath:NSTemporaryDirectory() isDirectory:YES] URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
         NSURL *url = [directory URLByAppendingPathComponent:@"Retrine-listening-history.json"];
         BOOL saved = data && [NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:&error]
                           && [data writeToURL:url options:NSDataWritingAtomic error:&error];
-        if (!saved) [NSFileManager.defaultManager removeItemAtURL:directory error:nil];
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (!delegate.owner || pickerOwner(delegate.page) != delegate.owner) { [delegate finish]; return; }
             if (!saved) {
-                sg_exporting = NO;
-                [page.tableView reloadData];
+                [delegate finish];
                 showAlert(SGL(@"settings.stats.alert.export_failed.title", @"Could not export history"), error.localizedDescription ?: SGL(@"settings.stats.error.try_again", @"Please try again."));
                 return;
             }
-            SGHistoryPicker *delegate = historyPicker();
-            delegate.page = page;
-            delegate.temporaryDirectory = directory;
             UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[url] asCopy:YES];
-            picker.delegate = delegate;
-            present(picker);
+            [delegate presentPicker:picker];
         });
     });
 }
 static void confirmErase(SGListeningPage *page) {
     // Erase is also the recovery path for a damaged log, so loading and load errors must not disable it.
-    if (!page || sg_importing || sg_exporting || sg_picking) return;
+    if (!page || historyBusy()) return;
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.stats.alert.erase.title", @"Erase listening history?")
         message:SGL(@"settings.stats.alert.erase.message", @"Every play recorded on this phone and every one imported is deleted. Spotify's own history is untouched.")
         preferredStyle:UIAlertControllerStyleAlert];
@@ -924,7 +1004,12 @@ UIViewController *SGListeningStatsPage(void) {
 
     NSString *recapSubtitle = SGL(@"settings.stats.recap.subtitle", @"A year of listening, card by card");
     SGModRow *recap = SGPageRow(SGL(@"settings.stats.recap.title", @"Recap"), nil);
-    recap.page = ^UIViewController *{ return SGRecapYearsPage(^{ pickExport(weakPage, NO); }); };
+    recap.page = ^UIViewController *{
+        __block __weak UIViewController *requester;
+        UIViewController *years = SGRecapYearsPage(^{ pickExport(weakPage, requester, NO); });
+        requester = years;
+        return years;
+    };
     recap.subtitle = recapSubtitle;
 
     NSString *allTimeTitle = SGL(@"settings.stats.period.all_time", @"All time");
@@ -934,7 +1019,7 @@ UIViewController *SGListeningStatsPage(void) {
         ^NSString *{ return sg_importing ? SGL(@"settings.stats.status.importing", @"Importing…") : nil; }, nil), @"square.and.arrow.down");
     SGModRow *folder = SGActionRow(SGL(@"settings.stats.action.import_folder", @"Import a folder"), SGL(@"settings.stats.action.import_folder.subtitle", @"JSON files in the selected folder and its subfolders"), nil);
     SGModRow *export = SGWithSymbol(SGStatActionRow(SGL(@"settings.stats.action.export", @"Export history"), SGL(@"settings.stats.action.export.subtitle", @"Retrine JSON, ready to import again"),
-        ^NSString *{ return sg_exporting ? SGL(@"settings.stats.status.exporting", @"Exporting…") : nil; }, nil), @"square.and.arrow.up");
+        ^NSString *{ return pendingPicker.temporaryDirectory ? SGL(@"settings.stats.status.exporting", @"Exporting…") : nil; }, nil), @"square.and.arrow.up");
     SGModRow *erase = SGWithSymbol(SGActionRow(SGL(@"settings.stats.action.erase", @"Erase listening history"), nil, nil), @"trash");
     erase.color = SGRed();
     SGListeningPage *page = [[SGListeningPage alloc] initWithTitle:SGL(@"settings.stats.page.title", @"Listening stats") intro:nil sections:@[
@@ -971,6 +1056,8 @@ UIViewController *SGListeningStatsPage(void) {
         SGListeningPage *page = weakPage;
         if (!page) return;
         NSUInteger generation = ++page.generation;
+        page.periodGeneration++;
+        page.snapshot = nil;
         page.loading = YES;
         values[@"status"] = SGL(@"settings.stats.status.loading", @"Loading…");
         if (!SGListeningLog()) {
@@ -1000,7 +1087,19 @@ UIViewController *SGListeningStatsPage(void) {
             page.calendar = calendar;
             page.shown = SGPeriodInterval(page.kind, middle && [middle compare:now] == NSOrderedAscending ? middle : now, calendar);
             page.snapshot = snapshot;
+            page.snapshotGeneration = SGListeningLog().playsGeneration;
             [page showPeriod];
+            NSDate *start;
+            NSTimeInterval length;
+            [calendar rangeOfUnit:NSCalendarUnitDay startDate:&start interval:&length forDate:now];
+            NSDateInterval *day = [[NSDateInterval alloc] initWithStartDate:start duration:length];
+            NSString *summaryKey = SGStatsCacheKey(day, calendar, page.snapshotGeneration, snapshot.count);
+            BOOL checkRecap = SGRecapUnannouncedYear(now, calendar,
+                SGRecapAnnouncementFrom(SGInt(SGKeyRecapAnnouncement, SGRecapAnnounceInSettings)), SGInt(SGKeyRecapAnnouncedYear, 0)) != nil;
+            if ([summaryKey isEqual:page.summaryKey] && (!checkRecap || page.recapYears)) {
+                [page showSummary];
+                return;
+            }
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
                 SGListeningStreaks *streaks = SGStreaks(snapshot, now, calendar);
                 int64_t ms = 0, earliest = INT64_MAX;
@@ -1009,30 +1108,22 @@ UIViewController *SGListeningStatsPage(void) {
                     // As in SGStreaks, a damaged row's time outside NSDate's years is not a period to step to.
                     if (play.end >= -62135596800LL && play.end <= 253402300799LL) earliest = MIN(earliest, play.end);
                 }
-                NSDictionary *summary = @{@"allTime": SGStatsDuration(ms), @"plays": SGStatsCount(snapshot.count),
-                    @"status": snapshot.count ? SGL(@"settings.stats.status.on_phone", @"On this phone") : SGL(@"settings.stats.status.no_plays", @"No plays yet")};
-                NSArray<SGRecapYear *> *years = SGRecapYears(snapshot, calendar);
+                NSArray<SGRecapYear *> *years = checkRecap ? SGRecapYearsAt(snapshot, now, calendar) : nil;
                 dispatch_async(dispatch_get_main_queue(), ^{
                     SGListeningPage *page = weakPage;
                     if (!page || page.generation != generation) return;
-                    [values addEntriesFromDictionary:summary];
-                    // The year just ended, pointed out with the New mark until the row is opened.
-                    SGRecapYear *due = SGRecapDueYear(years, now, calendar);
-                    NSString *dueTitle = due ? SGRecapYearTitle(due.interval, calendar) : nil;
-                    page.recapRow.subtitle = due ? [NSString stringWithFormat:SGL(@"settings.stats.recap.ready", @"Your %@ Recap is ready"), dueTitle] : recapSubtitle;
-                    page.recapRow.markedNewAs = due ? [@"stats.recap." stringByAppendingString:dueTitle] : nil;
+                    page.summaryKey = summaryKey;
+                    page.recapYears = years;
+                    page.totalMs = ms;
                     page.streaks = streaks;
                     page.earliest = earliest;
-                    page.loading = NO;
-                    [page showStreaks];
-                    [page updateNavigator];
-                    [page.tableView reloadData];
+                    [page showSummary];
                 });
             });
         }];
     };
-    import.action = ^{ pickExport(weakPage, NO); };
-    folder.action = ^{ pickExport(weakPage, YES); };
+    import.action = ^{ pickExport(weakPage, weakPage, NO); };
+    folder.action = ^{ pickExport(weakPage, weakPage, YES); };
     export.action = ^{ exportHistory(weakPage); };
     erase.action = ^{ confirmErase(weakPage); };
     return page;

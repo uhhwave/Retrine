@@ -478,6 +478,50 @@ static void motionChecks(UIWindow *window) {
           @"re-grabbing and resuming a return keeps both visible bands populated");
     scroll.layer.speed = 1;
     scroll.layer.timeOffset = 0;
+    __block NSUInteger ends = 0, flicks = 0;
+    view.browsingEnded = ^{
+        ends++;
+        check(!time.alpha && CGPointEqualToPoint(scroll.contentOffset, CGPointZero),
+              @"destructive browse end sees a reset viewport and hidden timestamp");
+    };
+    view.browsingFlicked = ^(CGFloat velocity) { flicks++; };
+    void (^flick)(void) = ^{
+        CGPoint target = scroll.contentOffset;
+        [scroll.delegate scrollViewWillEndDragging:scroll withVelocity:CGPointMake(0, 1) targetContentOffset:&target];
+        [scroll.delegate scrollViewDidEndDragging:scroll willDecelerate:NO];
+        [scroll.delegate scrollViewDidEndDecelerating:scroll];
+    };
+    for (NSUInteger pass = 1; pass <= 2; pass++) {
+        [scroll.delegate scrollViewWillBeginDragging:scroll];
+        scroll.contentOffset = CGPointMake(0, [view topOfLine:20] + 6);
+        HARNESS_AWAIT(row(20) && time.alpha);
+        if (pass == 1) {
+            UIView *prior = row(20);
+            [view restyle];
+            HARNESS_AWAIT(row(20) && row(20) != prior);
+            [view removeFromSuperview];
+            [root.view addSubview:view];
+            autoTick(view);
+            HARNESS_AWAIT(row(20) && time.alpha);
+            check(!ends && scroll.contentOffset.y != 0, @"same-width restyle and temporary detach keep browsing");
+        }
+        flick();
+        check(flicks == pass, @"a fresh browse accepts a flick");
+        if (pass == 1) view.frame = CGRectMake(0, 0, 480, 320);
+        else {
+            SGHarnessPlayingTrack = @"motion-missing";
+            SGKaraokeKeepLines(SGHarnessPlayingTrack, nil);
+        }
+        autoTick(view);
+        HarnessDrainLyricsWork();
+        flick();
+        [view followSong];
+        check(ends == pass && flicks == pass && !scroll.contentOffset.y && !time.alpha,
+              pass == 1 ? @"width rebuild ends once and ignores late scroll callbacks" :
+                          @"track removal ends once without waiting for new lyrics");
+    }
+    view.browsingEnded = nil;
+    view.browsingFlicked = nil;
     SGKaraokeLine *plain = sungLine(0, @"Plain");
     plain.timing = SGKaraokeTimingNone;
     SGHarnessPlayingTrack = @"motion-plain";
@@ -519,6 +563,16 @@ static void motionChecks(UIWindow *window) {
         UILabel *glyph = extrasLabel(litRow, text);
         check([glyph.textColor isEqual:UIColor.darkGrayColor] || [glyph.textColor isEqual:UIColor.blackColor],
               [@"light player ink for " stringByAppendingString:text]);
+    }
+    UIView *echo = [litRow valueForKey:@"backing"];
+    UIColor *echoInk = extrasLabel(echo, @"Echo").textColor;
+    CGFloat room = echo.bounds.size.height;
+    for (NSUInteger cycle = 0; cycle < 2; cycle++) {
+        [(SGRKaraokeLineView *)litRow setBackingRevealed:NO room:room];
+        check(!echo.alpha, @"collapsed light backing is hidden");
+        [(SGRKaraokeLineView *)litRow setBackingRevealed:YES room:room];
+        check(echo.alpha == 1 && [extrasLabel(echo, @"Echo").textColor isEqual:echoInk],
+              @"repeated light backing reveal preserves opacity and ink");
     }
     UIView *word = firstMotionWord((id)litRow);
     check([[(UILabel *)[word valueForKey:@"lit"] textColor] isEqual:UIColor.blackColor] &&

@@ -43,8 +43,8 @@ static NSNumber *parseOffline(NSData *data,NSString *target) {
         if(![string(item,1)isEqual:target])continue;
         if(result)return nil;
         NSNumber *state=number(item,2,0,NO);if(!state)return nil;
-        NSUInteger n=state.unsignedIntegerValue;
-        if(album ? !(n==0||n==2||n==3||n==4||n==5) : !(n>=1&&n<=6))return nil;
+        uint64_t n=state.unsignedLongLongValue;
+        if(album ? !(n==0||n==2||n==3||n==4||n==5) : n>7)return nil;
         result=state;
     }
     return result;
@@ -110,8 +110,7 @@ static void readLibrary(NSArray<NSString *> *uris,void (^completion)(NSDictionar
 }
 - (void)verifyOffline:(NSUInteger)attempt {
     readOffline(self.target,^(NSNumber *state,__unused NSString *error){
-        NSUInteger absent=validURI(self.target,@"album")?0:1;
-        if(state&&state.unsignedIntegerValue==absent){[self restoreLibrary];return;}
+        if(state&&state.unsignedLongLongValue==0){[self restoreLibrary];return;}
         if(attempt+1>=maximumVerificationReads){[self finish:SAPL(@"settings.pixie.temporary.removal_unconfirmed",@"Spotify did not confirm removal of the temporary download. Saved library entries were left unchanged; cleanup is uncertain.")];return;}
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.2*NSEC_PER_SEC)),dispatch_get_main_queue(),^{[self verifyOffline:attempt+1];});
     });
@@ -175,8 +174,7 @@ void SAPCleanupTemporaryOfflineExport(NSDictionary *token,BOOL ourDownloadAccept
         if(owner.cleanupFinished){completion(owner.cleanupError);return;}
         if(!owner.completions)owner.completions=[NSMutableArray array];[owner.completions addObject:[completion copy]];
         if(owner.cleanupStarted)return;owner.cleanupStarted=YES;
-        NSUInteger absent=validURI(owner.target,@"album")?0:1;
-        if(!ourDownloadAccepted||owner.initialState!=absent){[owner finish:nil];return;}
+        if(!ourDownloadAccepted||owner.initialState!=0){[owner finish:nil];return;}
         [owner removeDownload];
     });
 }

@@ -47,7 +47,7 @@ static void checkTextImports(void) {
         NSURL *file = [dir URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:ext]];
         NSURL *link = [dir URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:ext]];
         NSMutableData *data = [NSMutableData dataWithLength:1 << 20];
-        const char *marker = kind == SGDSPFileLiveprog ? "@sample\n" : "SR_44100\nSR_48000\n";
+        const char *marker = kind == SGDSPFileLiveprog ? "@sample\n" : "SR_44100:0.5,0,0,0,0\nSR_48000:0.5,0,0,0,0\n";
         memcpy(data.mutableBytes, marker, strlen(marker));
         check([data writeToURL:file atomically:YES], @"write boundary file");
         check(SGDSPImportFile(kind, file, nil) != nil, @"1 MiB text file imports");
@@ -56,6 +56,12 @@ static void checkTextImports(void) {
         [data appendBytes:" " length:1];
         check([data writeToURL:file atomically:YES], @"grow boundary file");
         check(SGDSPImportFile(kind, file, nil) == nil, @"oversized text file cannot replace an import");
+        if (kind == SGDSPFileDDC) {
+            NSMutableString *text = [NSMutableString stringWithString:@"SR_44100:0.5,0,0,0,0\nSR_48000:"];
+            for (int i = 0; i < 65; i++) [text appendString:@"0.99,0,0,0,0,"];
+            check([text writeToURL:file atomically:YES encoding:NSUTF8StringEncoding error:nil], @"write oversized rate table");
+            check(SGDSPImportFile(kind, file, nil) == nil, @"65 DDC filters cannot replace an import");
+        }
         SGDSPDeleteFile(kind, file.lastPathComponent);
         SGDSPDeleteFile(kind, link.lastPathComponent);
     }

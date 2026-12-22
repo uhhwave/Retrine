@@ -134,6 +134,12 @@ static NSString *SAPOfflineReleaseKey(NSDictionary *row) {
     SAPOfflineLibraryController *root=self.root;
     root.title=SAPL(@"settings.pixie.library.title",@"Downloaded tracks");
     __weak typeof(self) weakSelf = self;
+    if(!self.tracks)SAPLoadOfflineLibrarySnapshot(^(NSArray *rows){
+        SAPOfflineLibraryState *self=weakSelf;
+        if(!self || self.dismissed || generation!=self.catalogGeneration || self.tracks || !rows)return;
+        self.tracks=rows;self.artists=[SAPOfflineLibraryController artistRowsForTracks:rows];
+        [self refresh];
+    });
     self.catalogCancel = SAPFetchOfflineLibrary(^(NSUInteger done, NSUInteger total) {
         SAPOfflineLibraryState *self = weakSelf; if (!self || self.dismissed || generation != self.catalogGeneration) return;
         self.loadCompleted=done;self.loadTotal=total;if(!self.tracks)[self.root updateLoading];

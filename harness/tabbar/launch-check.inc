@@ -63,18 +63,23 @@ static NSIndexPath *editableTab(UITableView *table, NSString *title) {
 static void runStockObservation(UIWindow *window) {
     SGSetEnabled(SGRKeyNavbar, YES);
     SGSetEnabled(SGRKeyNavbarHideLabels, NO);
-    SGRSetNavbarLayout(@[@{@"id":@"Home", @"hidden":@YES}, @{@"id":@"검색하기", @"title":@"Lookup"}]);
+    SGRSetNavbarLayout(@[@{@"id":@"Home", @"hidden":@YES}, @{@"id":@"Search", @"title":@"Lookup"}]);
     SGRSetNavbarSplit(@[]);
-    SGRSetNavbarStockURIs(@{@"검색하기":@"spotify:find"});
     UIViewController *owner = [UIViewController new];
     window.rootViewController = owner;
     [window makeKeyAndVisible];
     UIStackView *row = makeLaunchRow(owner);
     UIView *home = row.arrangedSubviews[0], *search = row.arrangedSubviews[1];
     UILabel *raw = (id)search.subviews.lastObject;
-    raw.text = @"검색하기";
     [home layoutSubviews];
     UITabBar *live = (id)viewsNamed(row.superview, @"SGRSystemTabBar").firstObject;
+    HARNESS_CHECK([live.items.firstObject.title isEqual:@"Lookup"]);
+    raw.text = @"검색하기";
+    SGRSetNavbarStockURIs(@{@"검색하기":@"spotify:collection"});
+    [home layoutSubviews];
+    HARNESS_CHECK([live.items.firstObject.title isEqual:@"검색하기"]);
+    SGRSetNavbarStockURIs(@{@"검색하기":@"spotify:find"});
+    [home layoutSubviews];
     HARNESS_CHECK([live.items.firstObject.title isEqual:@"Lookup"]);
     checkStockDiscovery(search);
     NSArray *stock = @[@"Home", @"검색하기", @"Your Library", @"Create"];
@@ -235,7 +240,7 @@ static void checkOrganizer(UIViewController *owner) {
     SGRSetNavbarStockURIs(@{@"Home":@"spotify:home", @"검색하기":[NSProcessInfo.processInfo.arguments containsObject:@"find"] ? @"spotify:find" : @"spotify:search"});
     NSDictionary *own = @{@"id":@"custom", @"uri":@"spotify:queue", @"title":@"Start", @"icon":@"house", @"iconSet":@"symbols"};
     NSMutableDictionary *homeEntry = [@{@"id":@"Home", @"title":@"Start"} mutableCopy];
-    NSDictionary *searchEntry = @{@"id":@"검색하기", @"title":@"Lookup", @"icon":@"sparkles", @"iconSet":@"symbols"};
+    NSDictionary *searchEntry = @{@"id":@"Search", @"title":@"Lookup", @"icon":@"sparkles", @"iconSet":@"symbols"};
     NSArray *original = row.arrangedSubviews;
     NSArray *main = @[own, homeEntry, searchEntry, @{@"id":@"Create"}];
     SGRSetNavbarLayout(main);

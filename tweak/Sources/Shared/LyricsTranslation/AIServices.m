@@ -223,6 +223,29 @@ static NSString *modelListFailure(SGLyricsAI service, NSInteger status, NSError 
 }
 @end
 
+static NSArray *modelPage(SGLyricsAI service, NSData *data, NSString **next) {
+    id root = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+    if (![root isKindOfClass:NSDictionary.class]) return nil;
+    NSArray *page = root[service == SGLyricsAIGemini ? @"models" : @"data"];
+    if (![page isKindOfClass:NSArray.class]) return nil;
+    if (service == SGLyricsAIClaude) {
+        id more = root[@"has_more"];
+        if (more && !SGLyricsAIJSONBoolean(more)) return nil;
+        if ([more boolValue]) {
+            id last = root[@"last_id"];
+            if (![last isKindOfClass:NSString.class] || ![last length]) return nil;
+            *next = last;
+        }
+    } else if (service == SGLyricsAIGemini) {
+        id token = root[@"nextPageToken"];
+        if (token && token != NSNull.null) {
+            if (![token isKindOfClass:NSString.class]) return nil;
+            if ([token length]) *next = token;
+        }
+    }
+    return page;
+}
+
 // Gemini and Claude list up to 1000 models a page. Their next-page cursors are followed, at most
 // ten pages in all, and only a complete merged list is ever delivered or kept.
 SGLyricsAIModelLoad *SGLyricsAIFetchModels(SGLyricsAI service, BOOL fresh,
@@ -245,77 +268,56 @@ SGLyricsAIModelLoad *SGLyricsAIFetchModels(SGLyricsAI service, BOOL fresh,
     SGLyricsAIModelLoad *load = [SGLyricsAIModelLoad new];
     NSMutableArray *entries = [NSMutableArray array];
     NSMutableSet<NSString *> *cursors = [NSMutableSet set];
-    __block NSUInteger pages = 1, lastStatus = 0;
+    __block NSUInteger pages = 1;
+    dispatch_queue_t worker = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
     __block void (^send)(NSURLRequest *);
     __block void (^received)(NSData *, NSInteger, NSError *);
     // `send` and `received` capture each other through their __block cells, and both capture `load`.
     // Every terminal path drops both so that cycle is broken and the finished load can be freed.
-    received = ^(NSData *data, NSInteger status, NSError *error) {
-        if (load.cancelled) { send = nil; received = nil; return; }
-        lastStatus = status;
-        NSString *failure = modelListFailure(service, status, error);
-        NSArray *page = nil;
-        NSString *next = nil;
-        if (!failure) {
-            id root = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-            page = [root isKindOfClass:NSDictionary.class] ? root[service == SGLyricsAIGemini ? @"models" : @"data"] : nil;
-            if (![page isKindOfClass:NSArray.class]) failure = unreadableModels();
-            else if (service == SGLyricsAIClaude) {
-                // Only a JSON boolean is a pagination flag: @"yes", @1 or a dict cannot mean "last page".
-                id more = root[@"has_more"];
-                if (!more || SGLyricsAIJSONBoolean(more)) {
-                    if (more && [more boolValue]) {
-                        id last = root[@"last_id"];
-                        if ([last isKindOfClass:NSString.class] && [last length]) next = last;
-                        else failure = unreadableModels();
-                    }
-                } else failure = unreadableModels();
-            } else if (service == SGLyricsAIGemini) {
-                // Absent, null or "" is the last page; any other non-string cursor is unreadable.
-                id token = root[@"nextPageToken"];
-                if (token && token != NSNull.null) {
-                    if (![token isKindOfClass:NSString.class]) failure = unreadableModels();
-                    else if ([token length]) next = token;
-                }
-            }
-        }
-        if (!failure && next) {
-            if (pages >= 10 || [cursors containsObject:next]) {
-                failure = unreadableModels();
-            } else {
-                [cursors addObject:next];
-            }
-        }
-        if (!failure) [entries addObjectsFromArray:page];
-        if (!failure && next) {
-            NSString *reason = nil;
-            NSURLRequest *more = service == SGLyricsAIGemini ? SGGeminiModelsPageRequest(next, &reason)
-                                                             : SGClaudeModelsPageRequest(next, &reason);
-            if (!more) {
-                SGLog(@"ai models: %@ %ld pages=%lu, %@", SGLyricsAIName(service), (long)lastStatus, (unsigned long)pages, reason);
-                done(nil, reason);
-                send = nil; received = nil;
-                return;
-            }
-            pages++;
-            send(more);
-            return;
-        }
-        NSArray *models = nil;
-        if (!failure) {
-            models = SGLyricsAIModelsCappedIn(service, @{service == SGLyricsAIGemini ? @"models" : @"data": entries}, NSUIntegerMax);
-            if (!models) failure = unreadableModels();
-        }
-        SGLog(@"ai models: %@ %ld pages=%lu, %@", SGLyricsAIName(service), (long)lastStatus, (unsigned long)pages,
+    void (^finish)(NSInteger, NSArray *, NSString *) = ^(NSInteger status, NSArray *models, NSString *failure) {
+        send = nil; received = nil;
+        if (load.cancelled) return;
+        if (!models && !failure) failure = unreadableModels();
+        SGLog(@"ai models: %@ %ld pages=%lu, %@", SGLyricsAIName(service), (long)status, (unsigned long)pages,
               models ? (id)@(models.count) : failure);
         if (models) SGLyricsCachePut(sg_modelLists, &sg_modelOrder, identity, models);
         done(models, failure);
-        send = nil; received = nil;
+    };
+    received = ^(NSData *data, NSInteger status, NSError *error) {
+        if (load.cancelled) { send = nil; received = nil; return; }
+        NSString *failure = modelListFailure(service, status, error);
+        if (failure) { finish(status, nil, failure); return; }
+        dispatch_async(worker, ^{
+            NSString *next = nil;
+            NSArray *page = modelPage(service, data, &next);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (load.cancelled || !page || (next && (pages >= 10 || [cursors containsObject:next]))) {
+                    finish(status, nil, nil);
+                    return;
+                }
+                [entries addObjectsFromArray:page];
+                if (next) {
+                    NSString *reason = nil;
+                    NSURLRequest *more = service == SGLyricsAIGemini ? SGGeminiModelsPageRequest(next, &reason)
+                                                                     : SGClaudeModelsPageRequest(next, &reason);
+                    if (!more) { finish(status, nil, reason); return; }
+                    [cursors addObject:next];
+                    pages++;
+                    send(more);
+                    return;
+                }
+                NSDictionary *snapshot = @{service == SGLyricsAIGemini ? @"models" : @"data": [entries copy]};
+                dispatch_async(worker, ^{
+                    NSArray *models = SGLyricsAIModelsCappedIn(service, snapshot, NSUIntegerMax);
+                    dispatch_async(dispatch_get_main_queue(), ^{ finish(status, models, nil); });
+                });
+            });
+        });
     };
     send = ^(NSURLRequest *next) {
         if (load.cancelled) { send = nil; received = nil; return; }
         NSURLSessionDataTask *task = SGLyricsTranslationSendOnceUpTo(next, 8 * 1024 * 1024, received);
-        if (load.cancelled) [task cancel];
+        if (load.cancelled) { [task cancel]; send = nil; received = nil; }
         else load.task = task;
     };
     send(request);

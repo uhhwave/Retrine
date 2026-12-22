@@ -6,6 +6,7 @@
 #import "Shared/Player/NowPlayingExtras.h"
 #import "Headers/SPTLocalAVAssetImageLoaderRequest.h"
 #import "load.h"
+#import "../harness-wait.h"
 #include <dlfcn.h>
 #include <stdatomic.h>
 
@@ -79,6 +80,17 @@ int main(void) { @autoreleasepool {
     CHECK([extras[@"localFiles.tags"][@"title"] isEqual:@"Original"]);
     MPMediaItemArtwork *artwork = extras[@"localFiles"][@"value"][MPMediaItemPropertyArtwork];
     CHECK([artwork imageWithSize:CGSizeMake(8, 8)].CGImage != NULL);
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    __block BOOL refreshed = NO;
+    id listener = [center addObserverForName:SGLocalFileEditsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        if ([note.object isEqual:uri]) refreshed = YES;
+    }];
+    [center postNotificationName:UIApplicationProtectedDataWillBecomeUnavailable object:nil];
+    [extras removeAllObjects];
+    [center postNotificationName:UIApplicationProtectedDataDidBecomeAvailable object:nil];
+    HARNESS_AWAIT(refreshed && [extras[@"localFiles"][@"title"] isEqual:@"Edited"]);
+    [center removeObserver:listener];
+    puts("unlock: playing URI refresh reaches lyrics observers and restores edited artwork");
     report(nil);
     CHECK(extras.count == 0);
     SGLocalFileSaveEdit(uri, @{}, nil, NO);

@@ -32,7 +32,7 @@ static void offMain(NSString *path) {
 - (NSArray *)testURLsForDirectory:(NSSearchPathDirectory)directory inDomains:(NSSearchPathDomainMask)domains {
     if (directory == NSCachesDirectory && missingRootTrim) {
         // The launch trim is resolving its folder. Queue a completion behind it.
-        SGMotionMakeFile(nil, ^BOOL { CHECK(NO); return NO; }, ^(BOOL ok) {
+        SGMotionMakeFile(nil, NO, ^BOOL(NSURL *stage) { CHECK(NO); return NO; }, ^(BOOL ok) {
             CHECK(!ok);
             dispatch_semaphore_signal(missingRootTrim);
         });
@@ -66,9 +66,9 @@ static void waitFor(BOOL (^ready)(void)) {
 }
 static void writeFile(NSURL *file) {
     __block BOOL done = NO;
-    SGMotionMakeFile(file, ^BOOL {
+    SGMotionMakeFile(file, YES, ^BOOL(NSURL *stage) {
         CHECK(!NSThread.isMainThread);
-        return [@"clip" writeToURL:file atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        return [@"clip" writeToURL:stage atomically:YES encoding:NSUTF8StringEncoding error:nil];
     }, ^(BOOL ok) { CHECK(ok); dispatch_async(dispatch_get_main_queue(), ^{ done = YES; }); });
     waitFor(^BOOL { return done; });
 }
@@ -101,7 +101,7 @@ static void checkByteTrim(NSURL *pinned) {
     watch = YES;
 }
 
-// Seed a previous launch's cache directly. Nothing asks the store for a clip or releases a lease.
+// Motion remains idle while a card encoder holds an active stage during launch cleanup.
 static void checkIdleLaunchTrim(NSURL *folder) {
     NSFileManager *fm = NSFileManager.defaultManager;
     CHECK([fm createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:nil]);
@@ -119,9 +119,42 @@ static void checkIdleLaunchTrim(NSURL *folder) {
         CHECK([fm setAttributes:@{NSFileModificationDate:[NSDate dateWithTimeIntervalSince1970:i+1]}
                    ofItemAtPath:clip.path error:nil]);
     }
+    NSURL *card = SGMotionCardFile(@"launch");
+    NSURL *leased = SGMotionCardFile(@"leased card");
+    NSURL *orphan = SGMotionCardFile(@"prior launch");
+    NSURL *poster = [orphan URLByAppendingPathExtension:@"jpg"];
+    NSURL *foreignCard = [card.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"unrelated.mp4"];
+    CHECK([fm createDirectoryAtURL:card.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil]);
+    for (NSURL *file in @[leased, orphan, poster, foreignCard])
+        CHECK([@"card" writeToURL:file atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+    writeFile(leased);
+    CHECK([fm fileExistsAtPath:orphan.path]);
+    NSURL *stale = [SGMotionCardFile(@"abandoned") URLByAppendingPathExtension:@"stage.partial"];
+    dispatch_semaphore_t release = dispatch_semaphore_create(0);
+    __block BOOL started = NO, finished = NO;
+    __block NSURL *output;
+    SGMotionMakeFile(card, NO, ^BOOL(NSURL *stage) {
+        output = stage;
+        CHECK([fm createFileAtPath:stale.path contents:nil attributes:nil]);
+        CHECK([fm createFileAtPath:stage.path contents:nil attributes:nil]);
+        CHECK([fm createFileAtPath:[stage URLByAppendingPathExtension:@"partial"].path contents:nil attributes:nil]);
+        dispatch_async(dispatch_get_main_queue(), ^{ started = YES; });
+        CHECK(!dispatch_semaphore_wait(release, dispatch_time(DISPATCH_TIME_NOW, 45 * NSEC_PER_SEC)));
+        return NO;
+    }, ^(BOOL ok) { CHECK(!ok); dispatch_async(dispatch_get_main_queue(), ^{ finished = YES; }); });
+    waitFor(^BOOL { return started; });
     watch = YES;
     waitFor(^BOOL { return access(clips.firstObject.fileSystemRepresentation, F_OK) == -1 && errno == ENOENT; });
+    dispatch_sync(SGMotionStoreQueue(), ^{});
     watch = NO;
+    NSURL *partial = [output URLByAppendingPathExtension:@"partial"];
+    CHECK(![fm fileExistsAtPath:orphan.path] && ![fm fileExistsAtPath:poster.path]);
+    CHECK([fm fileExistsAtPath:leased.path] && [fm fileExistsAtPath:foreignCard.path]);
+    CHECK([fm removeItemAtURL:foreignCard error:nil]);
+    CHECK(![fm fileExistsAtPath:stale.path] && [fm fileExistsAtPath:output.path] && [fm fileExistsAtPath:partial.path]);
+    dispatch_semaphore_signal(release);
+    waitFor(^BOOL { return finished; });
+    CHECK(![fm fileExistsAtPath:card.path] && ![fm fileExistsAtPath:output.path] && ![fm fileExistsAtPath:partial.path]);
     CHECK(![fm fileExistsAtPath:abandoned.path] && [fm fileExistsAtPath:foreign.path]);
     CHECK([fm removeItemAtURL:foreign error:nil]);
     for (NSUInteger i = 1; i < clips.count; i++) CHECK([fm removeItemAtURL:clips[i] error:nil]);
@@ -217,11 +250,131 @@ static uint64_t storeBytes(void) {
     return bytes;
 }
 
+static void checkCards(NSURL *motion, void (^clear)(void)) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSArray<NSURL *> *reusable = [fm contentsOfDirectoryAtURL:motion includingPropertiesForKeys:nil options:0 error:nil];
+    CHECK(reusable.count == 40);
+    NSURL *cards = SGMotionCardFile(@"cue").URLByDeletingLastPathComponent;
+    CHECK(![motion isEqual:cards]);
+    NSURL *foreign = [cards URLByAppendingPathComponent:@"other.mp4"];
+    CHECK([fm createFileAtPath:foreign.path contents:[NSData dataWithBytes:"other" length:5] attributes:nil]);
+    uint64_t before = storeBytes();
+    Method method = class_getInstanceMethod(AVAssetImageGenerator.class, @selector(generateCGImageAsynchronouslyForTime:completionHandler:));
+    IMP original = method_setImplementation(method, (IMP)holdFrame);
+    @autoreleasepool {
+        NSMutableArray<NSURL *> *retained = [NSMutableArray array];
+        for (int i = 0; i < 48; i++) @autoreleasepool {
+            NSURL *file = SGMotionCardFile(@(i).stringValue);
+            if (i < 10) [retained addObject:file];
+            __block BOOL made = NO;
+            SGMotionMakeFile(file, NO, ^BOOL(NSURL *stage) {
+                return [@"card" writeToURL:stage atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            }, ^(BOOL ok) { CHECK(ok); dispatch_async(dispatch_get_main_queue(), ^{ made = YES; }); });
+            waitFor(^BOOL { return made; });
+        }
+        for (NSURL *file in retained) CHECK([fm fileExistsAtPath:file.path]);
+        CHECK(storeBytes() >= before + 40 && !frameReply);
+    }
+    uint64_t bytes = storeBytes();
+    method_setImplementation(method, original);
+    NSUInteger count = [fm contentsOfDirectoryAtPath:cards.path error:nil].count - 1;
+    CHECK(count > 0 && count <= 8 && bytes == before + count * 4);
+    for (NSURL *file in reusable) CHECK([fm fileExistsAtPath:file.path]);
+    clear();
+    CHECK([fm fileExistsAtPath:foreign.path] && [fm contentsOfDirectoryAtPath:cards.path error:nil].count == 1);
+}
+
+static void checkEncoder(NSURL *cached, NSData *jpeg, void (^clear)(void)) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSURL *movie = SGMotionMadeFile(@"warm");
+    dispatch_semaphore_t release = dispatch_semaphore_create(0);
+    __block NSURL *output;
+    __block BOOL started = NO, warm = NO, joined = NO;
+    uint64_t before = storeBytes();
+    SGMotionMakeFile(movie, NO, ^BOOL(NSURL *stage) {
+        output = stage;
+        CHECK([jpeg writeToURL:stage atomically:YES]);
+        dispatch_async(dispatch_get_main_queue(), ^{ started = YES; });
+        CHECK(!dispatch_semaphore_wait(release, dispatch_time(DISPATCH_TIME_NOW, 45 * NSEC_PER_SEC)));
+        return YES;
+    }, ^(BOOL ok) { CHECK(ok); warm = YES; });
+    waitFor(^BOOL { return started; });
+    CHECK(![fm fileExistsAtPath:movie.path]);
+    SGMotionMakeFile(SGMotionMadeFile(@"warm"), NO, ^BOOL(NSURL *stage) {
+        CHECK(NO);
+        return NO;
+    }, ^(BOOL ok) { CHECK(ok && warm); dispatch_async(dispatch_get_main_queue(), ^{ joined = YES; }); });
+    writeFile(cached);
+    __block BOOL read = NO;
+    SGMotionPoster(cached, ^(UIImage *image) { CHECK(image); read = YES; });
+    waitFor(^BOOL { return read; });
+    CHECK(storeBytes() == before && !joined);
+    dispatch_semaphore_signal(release);
+    waitFor(^BOOL { return joined; });
+    CHECK([[NSData dataWithContentsOfURL:movie] isEqual:jpeg] && ![fm fileExistsAtPath:output.path]);
+
+    NSURL *stale = SGMotionMadeFile(@"stale");
+    started = NO;
+    __block BOOL finished = NO;
+    SGMotionMakeFile(stale, NO, ^BOOL(NSURL *stage) {
+        output = stage;
+        CHECK([jpeg writeToURL:stage atomically:YES]);
+        dispatch_async(dispatch_get_main_queue(), ^{ started = YES; });
+        CHECK(!dispatch_semaphore_wait(release, dispatch_time(DISPATCH_TIME_NOW, 45 * NSEC_PER_SEC)));
+        return YES;
+    }, ^(BOOL ok) { CHECK(!ok); dispatch_async(dispatch_get_main_queue(), ^{ finished = YES; }); });
+    waitFor(^BOOL { return started; });
+    clear();
+    CHECK([fm fileExistsAtPath:output.path]);
+    dispatch_semaphore_signal(release);
+    waitFor(^BOOL { return finished; });
+    CHECK(![fm fileExistsAtPath:stale.path] && ![fm fileExistsAtPath:output.path]);
+}
+
+static void checkDeferredClear(void (^clear)(void), UIImage *frame) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSURL *path = SGMotionMadeFile(@"overlap");
+    NSURL *poster = [path URLByAppendingPathExtension:@"jpg"];
+    @autoreleasepool {
+        NSURL *first = SGMotionMadeFile(@"overlap");
+        @autoreleasepool {
+            NSURL *second = SGMotionMadeFile(@"overlap");
+            CHECK(first != second);
+            writeFile(first);
+            writeFile(second);
+            writeFile(second);
+            clear();
+            CHECK([fm fileExistsAtPath:second.path]);
+        }
+        dispatch_sync(SGMotionStoreQueue(), ^{});
+        CHECK([fm fileExistsAtPath:first.path]);
+        frameReply = nil;
+        __block BOOL delivered = NO;
+        SGMotionPoster(first, ^(UIImage *image) { CHECK(image); delivered = YES; });
+        waitFor(^BOOL { return frameReply != nil; });
+        frameReply(frame.CGImage, kCMTimeZero, nil);
+        frameReply = nil;
+        waitFor(^BOOL { return delivered; });
+        CHECK([fm fileExistsAtPath:poster.path]);
+    }
+    dispatch_sync(SGMotionStoreQueue(), ^{});
+    CHECK(![fm fileExistsAtPath:path.path] && ![fm fileExistsAtPath:poster.path]);
+    @autoreleasepool {
+        NSURL *renewed = SGMotionMadeFile(@"overlap");
+        writeFile(renewed);
+        clear();
+        clear();
+        writeFile(renewed);
+    }
+    dispatch_sync(SGMotionStoreQueue(), ^{});
+    CHECK([fm fileExistsAtPath:path.path]);
+}
+
 static void checkClearDuringHandoff(UIImage *frame) {
     NSURL *clip = SGMotionMadeFile(@"clear after handoff");
     __block BOOL cleared = NO, made = NO;
-    SGMotionMakeFile(clip, ^BOOL {
-        if (![@"leased" writeToURL:clip atomically:YES encoding:NSUTF8StringEncoding error:nil]) return NO;
+    SGMotionMakeFile(clip, YES, ^BOOL(NSURL *stage) {
+        if (![@"leased" writeToURL:stage atomically:YES encoding:NSUTF8StringEncoding error:nil]) return NO;
         // The next directory listing is the trim after the lease has been attached.
         duringTrim = ^{
             dispatch_sync(dispatch_get_main_queue(), ^{
@@ -251,7 +404,9 @@ static void checkPosters(void (^clear)(void)) {
     IMP original = method_setImplementation(method, (IMP)holdFrame);
     NSURL *clip = SGMotionMadeFile(@"opening");
     NSURL *poster = [clip URLByAppendingPathExtension:@"jpg"];
-    UIImage *frame = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(12, 16)] imageWithActions:^(UIGraphicsImageRendererContext *renderer) {
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = 1;
+    UIImage *frame = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(12, 16) format:format] imageWithActions:^(UIGraphicsImageRendererContext *renderer) {
         [UIColor.redColor setFill];
         [renderer fillRect:CGRectMake(0, 0, 12, 16)];
     }];
@@ -287,6 +442,9 @@ static void checkPosters(void (^clear)(void)) {
     SGMotionOpeningPoster(clip, ^(UIImage *image) { CHECK(image); hit = image; });
     waitFor(^BOOL { return hit != nil; });
     CHECK(hit.size.width * 4 == hit.size.height * 3);
+    watch = NO;
+    checkEncoder(clip, jpeg, clear);
+    checkDeferredClear(clear, frame);
     checkClearDuringHandoff(frame);
     method_setImplementation(method, original);
     watch = NO;
@@ -470,7 +628,9 @@ int main(int argc, const char **argv) {
         CHECK(made.lastPathComponent.length == 44);
         watch = NO;
         CHECK(![NSFileManager.defaultManager fileExistsAtPath:root.path]);
-        checkIdleLaunchTrim(made.URLByDeletingLastPathComponent);
+        @autoreleasepool { checkIdleLaunchTrim(made.URLByDeletingLastPathComponent); }
+        dispatch_sync(SGMotionStoreQueue(), ^{});
+        CHECK([NSFileManager.defaultManager removeItemAtURL:SGMotionCardFile(@"leased card") error:nil]);
         watch = YES;
         writeFile(made);
         @autoreleasepool { checkByteTrim(made); }
@@ -478,8 +638,13 @@ int main(int argc, const char **argv) {
             @autoreleasepool { writeFile(SGMotionMadeFile([NSString stringWithFormat:@"clip-%lu", (unsigned long)i])); }
         }
         watch = NO;
-        CHECK([NSFileManager.defaultManager contentsOfDirectoryAtURL:made.URLByDeletingLastPathComponent
-            includingPropertiesForKeys:nil options:0 error:nil].count == 40);
+        __block BOOL cleared = NO;
+        void (^clear)(void) = ^{
+            cleared = NO;
+            SGMotionStoreClear(^(BOOL ok) { HARNESS_CHECK(ok); cleared = YES; });
+            waitFor(^BOOL { return cleared; });
+        };
+        checkCards(made.URLByDeletingLastPathComponent, clear);
         // Seed the documented address-hashed cache, then ask through the public remote entrypoint.
         NSURL *remote = [NSURL URLWithString:@"https://fixture.invalid/clip.mp4"];
         NSData *address = [remote.absoluteString dataUsingEncoding:NSUTF8StringEncoding];
@@ -507,8 +672,8 @@ int main(int argc, const char **argv) {
         for (NSUInteger i = 0; i < 41; i++) {
             @autoreleasepool {
                 NSURL *next = SGMotionMadeFile([NSString stringWithFormat:@"after-hit-%lu", (unsigned long)i]);
-                SGMotionMakeFile(next, ^BOOL {
-                    return [@"later" writeToURL:next atomically:YES encoding:NSUTF8StringEncoding error:nil];
+                SGMotionMakeFile(next, YES, ^BOOL(NSURL *stage) {
+                    return [@"later" writeToURL:stage atomically:YES encoding:NSUTF8StringEncoding error:nil];
                 }, ^(BOOL ok) { CHECK(ok); if (i == 40) dispatch_semaphore_signal(written); });
             }
         }
@@ -516,12 +681,6 @@ int main(int argc, const char **argv) {
         waitFor(^BOOL { return replies == 2; });
         checkCancellation();
         watch = NO;
-        __block BOOL cleared = NO;
-        void (^clear)(void) = ^{
-            cleared = NO;
-            SGMotionStoreClear(^(BOOL ok) { HARNESS_CHECK(ok); cleared = YES; });
-            waitFor(^BOOL { return cleared; });
-        };
         clear();
         HARNESS_CHECK([@"pinned" writeToURL:cached atomically:YES encoding:NSUTF8StringEncoding error:nil]);
         @autoreleasepool {
@@ -535,7 +694,7 @@ int main(int argc, const char **argv) {
             HARNESS_CHECK([[NSString stringWithContentsOfURL:lease encoding:NSUTF8StringEncoding error:nil] isEqual:@"pinned"]);
             lease = nil;
         }
-        clear();
+        dispatch_sync(SGMotionStoreQueue(), ^{});
         HARNESS_CHECK(![NSFileManager.defaultManager fileExistsAtPath:cached.path]);
         checkPosters(clear);
         CHECK([NSFileManager.defaultManager removeItemAtURL:root error:nil]);

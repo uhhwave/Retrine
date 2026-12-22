@@ -12,7 +12,7 @@ static const CGFloat kSide = 24;
 // The line being sung grows this much; the rest are dimmed to gray, #808080 on black, 5.3:1.
 static const CGFloat kCurrentScale = 1.06, kOtherAlpha = 0.5;
 
-@interface SGLocalLyricsViewer : UIViewController <SGPlayerStateObserver>
+@interface SGLocalLyricsViewer : UIViewController <SGPlayerStateObserver, UIScrollViewDelegate>
 @end
 
 @implementation SGLocalLyricsViewer {
@@ -27,6 +27,9 @@ static const CGFloat kCurrentScale = 1.06, kOtherAlpha = 0.5;
     NSArray<UILabel *> *_labels;
     BOOL _timed, _presented, _inactive, _dirty;
     NSInteger _current;
+    BOOL _needsCenter;
+    NSInteger _intervalStartMs, _nextMs, _scheduledMs;
+    double _scheduledRate;
     NSUInteger _loadGeneration;
 }
 
@@ -84,6 +87,7 @@ static UILabel *label(UIFontTextStyle style, UIFontWeight weight, CGFloat size, 
     _artist = label(UIFontTextStyleBody, UIFontWeightRegular, 17, [UIColor colorWithWhite:1 alpha:kOtherAlpha]);
 
     _scroll = [UIScrollView new];
+    _scroll.delegate = self;
     _scroll.translatesAutoresizingMaskIntoConstraints = NO;
     _scroll.showsVerticalScrollIndicator = NO;
     _stack = [UIStackView new];
@@ -130,6 +134,7 @@ static UILabel *label(UIFontTextStyle style, UIFontWeight weight, CGFloat size, 
     // Room above the first line and below the last for either to be scrolled to the middle.
     CGFloat half = _scroll.bounds.size.height / 2;
     _scroll.contentInset = UIEdgeInsetsMake(24, 0, half, 0);
+    [self centerCurrent];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -141,8 +146,7 @@ static UILabel *label(UIFontTextStyle style, UIFontWeight weight, CGFloat size, 
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
     _presented = NO;
-    [_timer invalidate];
-    _timer = nil;
+    [self stopTimer];
 }
 
 - (void)activity:(NSNotification *)note {
@@ -164,6 +168,9 @@ static UILabel *label(UIFontTextStyle style, UIFontWeight weight, CGFloat size, 
 #pragma mark - the lines
 
 - (void)clearLines {
+    [self stopTimer];
+    _intervalStartMs = _nextMs = 0;
+    _needsCenter = NO;
     _lines = nil;
     _current = -1;
     _timed = NO;
@@ -239,29 +246,55 @@ static UILabel *label(UIFontTextStyle style, UIFontWeight weight, CGFloat size, 
     _current = current;
     BOOL still = UIAccessibilityIsReduceMotionEnabled();
     void (^change)(void) = ^{
-        for (NSInteger i = 0; i < (NSInteger)self->_labels.count; i++) {
-            if (i != previous && i != current) continue;
-            UILabel *text = self->_labels[(NSUInteger)i];
-            BOOL lit = i == current;
-            text.alpha = lit ? 1 : kOtherAlpha;
-            text.transform = lit && !still ? CGAffineTransformMakeScale(kCurrentScale, kCurrentScale) : CGAffineTransformIdentity;
+        if (previous >= 0) {
+            UILabel *text = self->_labels[(NSUInteger)previous];
+            text.alpha = kOtherAlpha;
+            text.transform = CGAffineTransformIdentity;
+        }
+        if (current >= 0) {
+            UILabel *text = self->_labels[(NSUInteger)current];
+            text.alpha = 1;
+            text.transform = still ? CGAffineTransformIdentity : CGAffineTransformMakeScale(kCurrentScale, kCurrentScale);
         }
     };
     [UIView animateWithDuration:0.2 delay:0 options:UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionBeginFromCurrentState
                      animations:change completion:nil];
-    // A finger on the lines has them; the page follows again once they come to rest.
-    if (current < 0 || _scroll.isTracking || _scroll.isDecelerating) return;
-    UILabel *text = _labels[(NSUInteger)current];
+    _needsCenter = current >= 0;
+}
+
+- (void)centerCurrent {
+    if (!_needsCenter || !_presented || _inactive || UIApplication.sharedApplication.applicationState != UIApplicationStateActive ||
+        !_timed || (NSUInteger)_current >= _labels.count || _scroll.isTracking || _scroll.isDragging ||
+        _scroll.isDecelerating || _scroll.bounds.size.height <= 0 || _scroll.contentSize.height <= 0) return;
+    _needsCenter = NO;
+    UILabel *text = _labels[(NSUInteger)_current];
     CGFloat middle = [_scroll convertPoint:text.center fromView:_stack].y - _scroll.bounds.size.height / 2;
     CGFloat lowest = MAX(_scroll.contentSize.height + _scroll.contentInset.bottom - _scroll.bounds.size.height, -_scroll.contentInset.top);
     middle = MIN(MAX(middle, -_scroll.contentInset.top), lowest);
-    [_scroll setContentOffset:CGPointMake(0, middle) animated:!still];
+    [_scroll setContentOffset:CGPointMake(0, middle) animated:!UIAccessibilityIsReduceMotionEnabled()];
+}
+
+- (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
+    if (decelerate) return;
+    _needsCenter = YES;
+    [self centerCurrent];
+}
+
+- (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView {
+    _needsCenter = YES;
+    [self centerCurrent];
+}
+
+- (void)stopTimer {
+    [_timer invalidate];
+    _timer = nil;
 }
 
 - (void)tick {
-    [_timer invalidate];
-    _timer = nil;
-    if (!_presented || _inactive || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    if (!_presented || _inactive || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
+        [self stopTimer];
+        return;
+    }
     SPTPlayerState *state = SGPlayerState();
     NSString *uri = SGURIString(state.track.URI);
     if (_dirty || (uri != _uri && ![uri isEqualToString:_uri])) {
@@ -271,23 +304,37 @@ static UILabel *label(UIFontTextStyle style, UIFontWeight weight, CGFloat size, 
     }
     if (!_timed || !_labels.count) return;
     NSInteger ms = (NSInteger)((state.isPaused ? state.positionAsOfTimestamp : state.position) * 1000) - SGKaraokeDelayMs();
-    NSInteger current = SGKaraokeLeadLine(_lines, ms);
-    if (current != _current && current < (NSInteger)_labels.count) [self light:current];
-    if (!state || state.isPaused || !state.isPlaying || state.isLoading) return;
-    NSInteger next = NSIntegerMax;
-    for (SGKaraokeLine *line in _lines) {
-        if (line.start > ms) next = MIN(next, line.start);
+    // Until another start or the lead's sung end, even overlapping voices keep the same lead.
+    if (ms < _intervalStartMs || ms >= _nextMs) {
+        _intervalStartMs = ms;
+        NSInteger current = SGKaraokeLeadLine(_lines, ms);
+        if (current != _current) [self light:current];
+        _nextMs = NSIntegerMax;
+        for (SGKaraokeLine *line in _lines) {
+            if (line.start > ms) _nextMs = MIN(_nextMs, line.start);
+        }
+        if (current >= 0 && current + 1 < (NSInteger)_lines.count) {
+            NSInteger end = SGKaraokeSungEnd(_lines[(NSUInteger)current]);
+            if (end > ms) _nextMs = MIN(_nextMs, end);
+        }
     }
-    if (current >= 0 && current + 1 < (NSInteger)_lines.count) {
-        NSInteger end = SGKaraokeSungEnd(_lines[(NSUInteger)current]);
-        if (end > ms) next = MIN(next, end);
-    }
-    if (next == NSIntegerMax) return;
+    [self centerCurrent];
     double rate = state.playbackSpeed;
-    if (!(rate > 0)) return;
-    NSTimeInterval wait = (next - ms) / (1000.0 * rate);
+    if (state.isPaused || !state.isPlaying || state.isLoading || _nextMs == NSIntegerMax || !(rate > 0)) {
+        [self stopTimer];
+        return;
+    }
+    NSTimeInterval wait = (_nextMs - ms) / (1000.0 * rate);
+    if (_timer.valid && _scheduledRate == rate &&
+        (_scheduledMs == ms || fabs(_timer.fireDate.timeIntervalSinceNow - wait) * rate <= 0.001)) return;
+    [self stopTimer];
+    _scheduledMs = ms;
+    _scheduledRate = rate;
     __weak typeof(self) weakSelf = self;
-    _timer = [NSTimer timerWithTimeInterval:wait repeats:NO block:^(NSTimer *timer) { [weakSelf tick]; }];
+    _timer = [NSTimer timerWithTimeInterval:wait repeats:NO block:^(NSTimer *timer) {
+        [weakSelf stopTimer];
+        [weakSelf tick];
+    }];
     [NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];
 }
 

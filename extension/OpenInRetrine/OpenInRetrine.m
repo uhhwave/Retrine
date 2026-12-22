@@ -60,6 +60,8 @@ static const NSUInteger OIRMaximumItemProviders = 8;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             NSString *text = [item isKindOfClass:NSURL.class] ? [item absoluteString] :
                              ([item isKindOfClass:NSString.class] ? item : nil);
+            if ([item isKindOfClass:NSData.class] && [item length] <= SGMaximumSharedTextBytes)
+                text = [[NSString alloc] initWithData:item encoding:NSUTF8StringEncoding];
             NSURL *url = SGRetrineURLForSpotifyURL(SGSpotifyLinkInSharedText(text));
             if (url) [self finishWithURL:url];
             else [self loadItems:items index:index + 1];

@@ -68,6 +68,12 @@ static const NSTimeInterval kTapPlateHold = 0.12, kTapPlateFade = 0.45;
     if (timedVerse(row.line)) _pressPlate = [self plateBehind:row];
 }
 
+- (void)clearTapHighlights {
+    [self showPress:NO];
+    for (CALayer *plate in _flashPlates) [plate removeFromSuperlayer];
+    _flashPlates = nil;
+}
+
 - (void)tapped:(UITapGestureRecognizer *)tap {
     [self stir];
     SGRKaraokeLineView *view = [self seekRowForTap:tap performOtherActions:YES];
@@ -84,6 +90,7 @@ static const NSTimeInterval kTapPlateHold = 0.12, kTapPlateFade = 0.45;
 
 // The plate is the line's own sublayer, under its words, so it rides the glide to the anchor with it.
 - (CALayer *)plateBehind:(SGRKaraokeLineView *)view {
+    if (!SGFlag(SGRKeyLyricsTapHighlight, YES)) return nil;
     CALayer *plate = [CALayer layer];
     plate.frame = CGRectInset(view.bounds, -kTapPlateOut, -kTapPlateOutY);
     plate.cornerRadius = kTapPlateRadius;
@@ -95,6 +102,9 @@ static const NSTimeInterval kTapPlateHold = 0.12, kTapPlateFade = 0.45;
 
 - (void)flashPlateBehind:(SGRKaraokeLineView *)view {
     CALayer *plate = [self plateBehind:view];
+    if (!plate) return;
+    if (!_flashPlates) _flashPlates = [NSHashTable weakObjectsHashTable];
+    [_flashPlates addObject:plate];
     plate.opacity = 0;
     CAKeyframeAnimation *flash = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
     NSTimeInterval total = kTapPlateHold + kTapPlateFade;

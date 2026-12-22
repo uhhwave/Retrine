@@ -14,6 +14,7 @@ static BOOL gFailCreateDir;
 static void (^gOnCreateDir)(NSURL *url);
 static NSDictionary<NSString *, NSURL *> *gHostMap;
 static NSArray<NSString *> *gEntitlementValue;
+static NSString *gTeam;
 
 static int harness_stat(const char *path, struct stat *st) {
     gStatCalls++;
@@ -25,7 +26,9 @@ static HarnessSecTaskRef harness_SecTaskCreateFromSelf(CFAllocatorRef allocator)
     return (HarnessSecTaskRef)(uintptr_t)0x1;
 }
 static CFTypeRef harness_SecTaskCopyValueForEntitlement(HarnessSecTaskRef task, CFStringRef entitlement, CFErrorRef *error) {
-    if (!gEntitlementValue) return NULL;
+    if (CFEqual(entitlement, CFSTR("com.apple.developer.team-identifier")))
+        return (__bridge_retained CFTypeRef)gTeam;
+    if (!CFEqual(entitlement, CFSTR("com.apple.security.application-groups"))) return NULL;
     return (__bridge_retained CFTypeRef)[gEntitlementValue copy];
 }
 static void harness_CFRelease(CFTypeRef cf) {
@@ -246,7 +249,10 @@ int main(void) {
         HARNESS_CHECK(entitledDefaults != nil && gOrigSuiteCalls == 1 && gLastSuiteContainer == nil);
 
         // 6. Signer-suffixed real groups (AltStore/SideStore) resolve directly without creating a stand-in.
-        sEntitled = @[@"group.com.spotify.client.widget.TEAM123", @"group.host.a"];
+        NSString *signedWidget = @"group.com.spotify.client.widget.TEAM123";
+        gTeam = @"TEAM123";
+        gEntitlementValue = @[signedWidget, @"group.host.a"];
+        LoadAppGroupEntitlements();
         [sContainerCache removeAllObjects];
         resetCounters();
         NSURL *suffixedURL = nil;
@@ -256,7 +262,37 @@ int main(void) {
         HARNESS_CHECK(RedirectedContainer(widgetGroup, &suffixedURL) == SGRedirectReady && [suffixedURL isEqual:suffixedReal]);
         HARNESS_CHECK(gOrigContainerCalls == 0 && gStatCalls == 0 && gCreateDirCalls == 0);
 
+        NSString *laterWidget = @"group.com.spotify.client.widget.team123";
+        gHostMap = @{dataGroup: hostA, lifecycleGroup: hostB, signedWidget: suffixedReal, laterWidget: suffixedReal};
+        SEL container = @selector(containerURLForSecurityApplicationGroupIdentifier:);
+        NSURL *parent = [hostA URLByAppendingPathComponent:widgetGroup isDirectory:YES];
+        for (NSArray *order in @[@[dataGroup, lifecycleGroup], @[lifecycleGroup, dataGroup]]) {
+            gEntitlementValue = order;
+            LoadAppGroupEntitlements();
+            [sContainerCache removeAllObjects];
+            HARNESS_CHECK([SGContainerURL(fm, container, widgetGroup) isEqual:parent]);
+            HARNESS_CHECK([SGContainerURL(fm, container, dataGroup) isEqual:hostA]);
+            HARNESS_CHECK([SGContainerURL(fm, container, lifecycleGroup) isEqual:hostB]);
+            resetCounters();
+            HARNESS_CHECK(SGInitWithSuiteName([NSUserDefaults alloc], @selector(initWithSuiteName:), widgetGroup));
+            HARNESS_CHECK([gLastSuiteContainer isEqual:parent]);
+        }
+        gTeam = @"team123";
+        gEntitlementValue = @[laterWidget, dataGroup, lifecycleGroup];
+        LoadAppGroupEntitlements();
+        [sContainerCache removeAllObjects];
+        HARNESS_CHECK([SGContainerURL(fm, container, widgetGroup) isEqual:suffixedReal]);
+        gEntitlementValue = @[signedWidget];
+        for (NSString *team in @[@"OTHERTEAM1", @""]) {
+            gTeam = team.length ? team : nil;
+            LoadAppGroupEntitlements();
+            [sContainerCache removeAllObjects];
+            HARNESS_CHECK([SGContainerURL(fm, container, widgetGroup) isEqual:
+                [suffixedReal URLByAppendingPathComponent:widgetGroup isDirectory:YES]]);
+        }
+
         // 7. Cross-process contract: app and extensions with differently ordered entitlements pick the same container.
+        gHostMap = @{@"group.host.a": hostA, @"group.host.b": hostB};
         NSString *sharedGroup = @"group.com.spotify.client.shared";
         gEntitlementValue = @[@"group.host.b", @"group.host.a"];
         sEntitled = EntitledGroups(CFSTR("com.apple.security.application-groups"));

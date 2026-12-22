@@ -50,10 +50,13 @@ static unsigned ticks;
 #import "Sing.h"
 #import "SGSingLoader.h"
 #import "Shared/Player/SpeedPitch.h"
+extern void HarnessCaptureLoaderDelay(int64_t), HarnessFireLoaderDelay(void);
+extern BOOL HarnessLoaderDelayPending(void);
 static SGSingSeparator *loaded;
 static SGSingSeparator *harnessSeparator(void) { return loaded ?: SGSingLoaderSeparator(); }
 static AudioStreamBasicDescription clientFormat;
 static unsigned prepareCompletions;
+static BOOL downloading;
 @protocol HarnessSkip
 - (id)skipToNextTrackWithOptions:(id)options track:(id)track loggingParams:(id)params;
 @end
@@ -85,7 +88,7 @@ static void submit(dispatch_queue_t queue, dispatch_block_t block) {
 #define SGPlayerSpeedAllowed() YES
 #define dispatch_async submit
 #define SGSingModelURL() (SGSingChosenModel() == SGSingModelLight ? [NSURL fileURLWithPath:@"/mock/separator-light.mlmodelc"] : nil)
-#define SGSingModelCurrentState() (SGSingModelURL() ? SGSingModelReady : SGSingModelMissing)
+#define SGSingModelCurrentState() (SGSingModelURL() ? SGSingModelReady : downloading ? SGSingModelDownloading : SGSingModelMissing)
 #define SGSingLoaderSeparator() harnessSeparator()
 #define scheduledTimerWithTimeInterval batteryTimerWithTimeInterval
 #import "Sing.m"
@@ -422,6 +425,63 @@ static void checkPausedReconnect(void) {
     puts("PASS paused format reconnect publishes Ready without a watch tick");
 }
 
+static void checkMissingModel(void) {
+    float left[1024], right[1024];
+    SGSingEngineRender(engine, 1024, left, right, tone, NULL);
+    double lead = SGSingHeldLead();
+    HARNESS_CHECK(lead > 0);
+    SGSetSingChosenModel(SGSingModelFull);
+    HARNESS_CHECK(SGSingOn() && !SGSingEngineOn(engine) && !SGSingLoaderSeparator() && SGSingHeldLead() == lead);
+    SGKaraokeSeek(5000);
+    HARNESS_CHECK(!SGSingHeldLead());
+    SGSingEngineRender(engine, 1024, left, right, tone, NULL);
+    for (unsigned i = 0; i < 1024; ++i) HARNESS_CHECK(left[i] == 0.25f && right[i] == 0.25f);
+
+    HarnessCaptureLoaderDelay(60 * NSEC_PER_SEC);
+    downloading = YES;
+    announce();
+    announce();
+    downloading = NO;
+    HARNESS_CHECK(!HarnessLoaderDelayPending());
+    SGSetSingChosenModel(SGSingModelLight);
+    HARNESS_CHECK(SGSingEngineOn(engine) && !SGSingEngineSeparating(engine));
+    SGSingEngineRender(engine, 1024, left, right, tone, NULL);
+    HARNESS_CHECK(fabsf(left[1023] - 0.025f) < 1e-6f && fabsf(right[1023] - 0.025f) < 1e-6f);
+    until(^BOOL { return SGSingEngineSeparating(engine); }, 3, @"local separation after reselecting without a report");
+    SGSetSingLevel(1);
+    HARNESS_CHECK(sg_resting);
+    HarnessFireLoaderDelay();
+    SGSetSingChosenModel(SGSingModelFull);
+    HARNESS_CHECK(!sg_resting && !SGSingEngineOn(engine) && SGSingOn());
+    SGSetSingChosenModel(SGSingModelLight);
+    HARNESS_CHECK(sg_resting && SGSingEngineOn(engine));
+    SGSetSingLevel(0);
+    until(^BOOL { return SGSingEngineSeparating(engine); }, 3, @"leaving rest after model selection");
+    puts("PASS missing model retains lead, plays dry after seek and resumes quiet startup only with a ready model");
+}
+
+static void checkRefusedRelease(void) {
+    SGSingSeparator *kept = SGSingLoaderSeparator();
+    HARNESS_CHECK(kept && sg_refused == kElsewhere);
+    HarnessCaptureLoaderDelay(60 * NSEC_PER_SEC);
+    SGSetSingOn(NO);
+    HARNESS_CHECK(HarnessLoaderDelayPending() && SGSingLoaderSeparator() == kept);
+    localRender();
+    SGSetSingOn(YES);
+    until(^BOOL { return SGSingEngineSeparating(engine); }, 1.5, @"local return before release deadline");
+    HarnessFireLoaderDelay();
+    HARNESS_CHECK(SGSingLoaderSeparator() == kept);
+    until(^BOOL { return sg_refused == kElsewhere; }, 5, @"remote after quick re-enable");
+    HarnessCaptureLoaderDelay(60 * NSEC_PER_SEC);
+    SGSetSingOn(NO);
+    HARNESS_CHECK(SGSingLoaderSeparator() == kept);
+    HarnessFireLoaderDelay();
+    HARNESS_CHECK(!SGSingLoaderSeparator() && SGSingLoaderCurrentState() == SGSingLoaderIdle);
+    SGSingEngineFlush(engine);
+    localRender();
+    puts("PASS switching off during remote refusal releases after a minute unless re-enabled");
+}
+
 static void checkModelReselection(void) {
     clientFormat = (AudioStreamBasicDescription){.mSampleRate = kSGSingRate, .mFormatID = kAudioFormatLinearPCM,
         .mChannelsPerFrame = 2, .mBitsPerChannel = 32, .mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsNonInterleaved};
@@ -447,7 +507,9 @@ static void checkModelReselection(void) {
     SGSetSingChosenModel(SGSingModelLight);
     HARNESS_CHECK(!sg_refused && SGSingEngineOn(engine));
     until(^BOOL { return SGSingEngineSeparating(engine); }, 3, @"separation on the reselected model");
-    SGSetSingOn(NO);
+    checkMissingModel();
+    until(^BOOL { return sg_refused == kElsewhere; }, 5, @"remote with loaded separator");
+    checkRefusedRelease();
     musicOutputChanged(NULL);
     SGSingLoaderPurge(@"end model reselection case");
     until(^BOOL { return SGSingLoaderOutstanding() == 0; }, 3, @"model loads finished before restoring Core ML");
@@ -542,7 +604,9 @@ static void checkWatch(NSSet *listeners) {
     until(^BOOL { return !sg_elsewhere && sg_resting; }, 1.5, @"local output returning without a report");
     until(^BOOL { return sg_refused == kElsewhere; }, 5, @"remote output again before switching off");
     HARNESS_CHECK(!SGSingHeldLead());
+    HarnessCaptureLoaderDelay(60 * NSEC_PER_SEC);
     SGSetSingOn(NO);
+    HarnessFireLoaderDelay();
     noTicks();
     localRender();
     SGSetSingLevel(0);
@@ -613,6 +677,44 @@ static void checkHandback(void) {
     puts("PASS retained sub-threshold lead off/rest/hot; pause and route seek and resume at the heard frame");
 }
 
+@interface BatteryTrack : NSObject
+@property (nonatomic, copy) NSString *URI;
+@end
+@implementation BatteryTrack
+@end
+
+static void checkSeekDiagnostics(void) {
+    BatteryTrack *track = [BatteryTrack new];
+    track.URI = @"spotify:track:first";
+    [player setValue:track forKey:@"track"];
+    report(YES, 0);
+    float left[441], right[441];
+    for (int target = 1; target <= 2; ++target) {
+        SGSingEngineRender(engine, 441, left, right, tone, NULL);
+        uint64_t written = SGSingEngineReadStats(engine).writtenTicks;
+        SeekAnchor before = seekAnchor();
+        HARNESS_CHECK(written != before.written);
+        dispatch_semaphore_t issued = dispatch_semaphore_create(0);
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+            SGKaraokeSeek(target * 1000);
+            dispatch_semaphore_signal(issued);
+        });
+        SeekAnchor during = seekAnchor();
+        HARNESS_CHECK((during.target == before.target && during.written == before.written) ||
+                      (during.target == target && during.written == written));
+        HARNESS_CHECK(!dispatch_semaphore_wait(issued, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)));
+        SeekAnchor after = seekAnchor();
+        HARNESS_CHECK(after.target == target && after.written == written);
+        if (target == 2) track.URI = @"spotify:track:second";
+        report(YES, target);
+    }
+    noTicks();
+    SeekAnchor reset = seekAnchor();
+    HARNESS_CHECK(reset.target == -1 && !reset.written);
+    [player setValue:nil forKey:@"track"];
+    puts("PASS background absolute seeks publish coherent clocks and track change clears the last seek");
+}
+
 static void checkLandings(void) {
     SGSetSingOn(YES);
     SGSetSingSpatial(YES);
@@ -666,6 +768,7 @@ static void checkLandings(void) {
         report(YES, 0);
         noTicks();
     }
+    checkSeekDiagnostics();
     puts("PASS superseding parked seeks keep cap until current landing or its own scheduled timeout");
 }
 

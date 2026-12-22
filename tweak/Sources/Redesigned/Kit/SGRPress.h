@@ -44,7 +44,7 @@ typedef NS_OPTIONS(NSUInteger, SGRPressOptions) {
 // the platter back under the glyph and keeps the newest glyph; the platter and the watcher are made once.
 void SGRPressGlyph(UIView *control, UIView *glyph, UIView *platterHost, CGFloat diameter, SGRPressOptions options);
 
-// The highlight of a list row: a rounded white wash behind the cell's content while the row is pressed, the
+// The highlight of a list row: a rounded primary-ink wash behind the cell's content while the row is pressed, the
 // way a table view highlights its cells. `cell` is the collection view cell; `isRow` NO for a cell reused for
 // something that is not a track row, which then takes no highlight. Call it from the cell's layout passes.
 void SGRPressRow(UIView *cell, BOOL isRow);

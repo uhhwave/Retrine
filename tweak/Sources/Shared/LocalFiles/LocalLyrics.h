@@ -92,7 +92,7 @@ NSString *SGImportedLRCLinkedTo(NSString *uri);
 // file has it. Synchronous: callers on the UI thread use SGImportedLRCFetch instead.
 SGLyricsResult *SGImportedLRCFor(NSString *trackID, NSString *title, NSString *artist);
 // Entry/completion on main; snapshot names there, then scan and parse files on a serial worker.
-// An import/delete during lookup restarts against the new library before completing.
+// Completes immediately with nil if protected data is unavailable. An import/delete restarts the lookup.
 void SGImportedLRCFetch(NSString *trackID, NSString *title, NSString *artist, void (^done)(SGLyricsResult *result));
 // Automatic playback only (not the Imported provider): linked sheet, embedded lyrics at the
 // player's observed local_file_path, then local title/artist matches. Main entry and callback.

@@ -52,7 +52,16 @@ static HarnessState *playerState;
 @end
 #define MAMusicHapticsManager HarnessManager
 #define MAMusicHapticsManagerActiveStatusDidChangeNotification @"test.active"
+static BOOL captureGrace;
+static dispatch_block_t graceDeadline;
+static void schedule(dispatch_time_t when, dispatch_queue_t queue, dispatch_block_t work) {
+    if (!captureGrace) return dispatch_after(when, queue, work);
+    if (queue != dispatch_get_main_queue() || graceDeadline) HARNESS_FAIL(@"unexpected Ready deadline");
+    graceDeadline = [work copy];
+}
+#define dispatch_after schedule
 #include "SystemMusicHaptics.m"
+#undef dispatch_after
 static id<SGPlayerStateObserver> playerObserver;
 static NSString *uri;
 NSNotificationName const SGMusicHapticsSwitchesChangedNotification = @"test.switch";
@@ -111,6 +120,26 @@ static void flip(BOOL on) {
     background = on;
     [NSNotificationCenter.defaultCenter postNotificationName:SGMusicHapticsSwitchesChangedNotification object:nil];
 }
+
+static dispatch_block_t finishCatalog(NSString *isrc) {
+    if (!pendingCatalogReply) HARNESS_FAIL(@"missing catalog request");
+    void (^reply)(NSArray *) = pendingCatalogReply;
+    pendingCatalogReply = nil;
+    captureGrace = YES;
+    reply(@[@{@"id": @"987654321", @"attributes": @{@"isrc": isrc, @"durationInMillis": @180000, @"hasHaptics": @YES}}]);
+    if (pendingAvailabilityReply) {
+        void (^available)(BOOL) = pendingAvailabilityReply;
+        pendingAvailabilityReply = nil;
+        available(YES);
+    }
+    drain();
+    captureGrace = NO;
+    dispatch_block_t deadline = graceDeadline;
+    graceDeadline = nil;
+    if (!deadline || !lastExtras || !lastCovered) HARNESS_FAIL(@"missing Ready deadline, identifier or coverage");
+    return deadline;
+}
+
 int main(void) { @autoreleasepool {
     drain();
     if (reads || playerObserver) HARNESS_FAIL(@"system haptics active at off launch");
@@ -158,18 +187,25 @@ int main(void) { @autoreleasepool {
     drain();
     if (catalogRequests != 1 || !pendingCatalogReply)
         HARNESS_FAIL(@"ISRC reply did not query Apple catalog (cat=%d)", catalogRequests);
-    void (^catA)(NSArray *) = pendingCatalogReply;
-    pendingCatalogReply = nil;
-    catA(@[@{@"id": @"987654321", @"attributes": @{@"isrc": @"USRC17607839", @"durationInMillis": @180000, @"hasHaptics": @YES}}]);
-    if (pendingAvailabilityReply) {
-        void (^availA)(BOOL) = pendingAvailabilityReply;
-        pendingAvailabilityReply = nil;
-        availA(YES);
-    }
+    dispatch_block_t graceA = finishCatalog(@"USRC17607839");
+    allowMetadata = allowCatalog = allowAvailability = NO;
+    report(@"USRC17607839", NO);
     drain();
-    if (!lastExtras || !lastCovered)
-        HARNESS_FAIL(@"eligible track did not publish identifier and hold system coverage (extras=%@ covered=%d)",
-                     lastExtras, lastCovered);
+    if (!lastCovered) HARNESS_FAIL(@"early inactivity lost grace");
+    report(@"USRC17607839", YES);
+    drain();
+    graceA();
+    if (!lastCovered) HARNESS_FAIL(@"native playback lost coverage at expiry");
+    report(@"USRC17607839", NO);
+    drain();
+    if (lastCovered) HARNESS_FAIL(@"inactivity after active expiry suppressed fallback");
+    report(@"USRC17607839", YES);
+    drain();
+    if (!lastCovered) HARNESS_FAIL(@"matching playback did not regain coverage");
+    report(@"other", YES);
+    drain();
+    if (lastCovered) HARNESS_FAIL(@"wrong code covered after expiry");
+    allowMetadata = allowCatalog = allowAvailability = YES;
 
     // Pausing in Control Center while a lookup is in flight cancels retries, clears stale extras, releases fallback,
     // and invalidates a late callback from before the pause.
@@ -244,6 +280,21 @@ int main(void) { @autoreleasepool {
     drain();
     if (![sharedISRC isEqualToString:@"USRC17607842"])
         HARNESS_FAIL(@"shared ISRC service did not deliver ISRC (got=%@)", sharedISRC);
+
+    active = listed = YES;
+    playerState = makeTrackState(trackD);
+    flip(YES);
+    dispatch_block_t staleGrace = finishCatalog(@"USRC17607842");
+    playerState = makeTrackState(trackA);
+    [playerObserver playerStateDidChange:(id)playerState];
+    dispatch_block_t newGrace = finishCatalog(@"USRC17607839");
+    staleGrace();
+    report(@"other", NO);
+    drain();
+    if (!lastCovered) HARNESS_FAIL(@"previous track expired the new track's grace");
+    newGrace();
+    if (lastCovered) HARNESS_FAIL(@"inactive track still covered after grace");
+    puts("PASS Ready grace expires during native playback, fallback, matching restart and stale deadline isolation");
 
     puts("PASS off launch, zero callback work after disable, paused/unlisted gating, Control Center resume, late reply invalidation, shared ISRC");
     return 0;

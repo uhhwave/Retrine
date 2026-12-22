@@ -126,8 +126,8 @@ static void requestCardMovie(SGPortArtworkDelivery *job, void (^done)(NSURL *)) 
     if (!job || !job.current()) { done(nil); return; }
     job.request(job.current, ^(UIImage *image) {
         if (!image.CGImage || !job.current()) { done(nil); return; }
-        SGMotionMakeFile(job.movie, ^BOOL {
-            return job.current() && SGLyricsClipWriteWithLayout(job.movie, image.CGImage, NULL, nil, nil, nil, nil,
+        SGMotionMakeFile(job.movie, NO, ^BOOL(NSURL *stage) {
+            return job.current() && SGLyricsClipWriteWithLayout(stage, image.CGImage, NULL, nil, nil, nil, nil,
                 SGPortCardCanvas(), SGLyricsClipStill, SGLyricsClipLeft, job.current);
         }, ^(BOOL ready) {
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -153,7 +153,7 @@ static void offer(NSURL *file, SGPortCardImageRequest request, NSString *identif
     SGPortArtworkDelivery *job = delivery = [SGPortArtworkDelivery new];
     job.current = ^BOOL{ return !token.cancelled && !SGCloverPaused(); };
     job.request = request;
-    job.movie = file ?: SGMotionMadeFile(identifier);
+    job.movie = file ?: SGMotionCardFile(identifier);
     __weak SGPortArtworkDelivery *weak = job;
     BOOL card = selected.lockStyle != nil;
     SGShaderPortSetLockOverride(YES);

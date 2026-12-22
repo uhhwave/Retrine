@@ -287,20 +287,63 @@ static void check(OSStatus status, const char *what) {
     [AVAudioSession.sharedInstance setActive:YES error:nil];
     if ([NSProcessInfo.processInfo.arguments containsObject:@"maintenance"]) {
         extern void (^HarnessMaintenanceChanged)(BOOL);
-        atomic_store(&sg_mute, true);
+        extern void (^HarnessBeforeRestart)(void);
+        extern void HarnessAfterSetup(dispatch_block_t);
+        extern atomic_uint HarnessEffectsCalls;
+        __block unsigned setups = 0;
         __block NSUInteger phase = 0;
+        HarnessBeforeRestart = ^{
+            unsigned setup = ++setups;
+            if (setup != 2 && setup != 3) return;
+            dispatch_semaphore_t resume = dispatch_semaphore_create(0);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                unsigned calls = atomic_load(&HarnessEffectsCalls);
+                uint64_t start = atomic_load(&sg_outputFrames[0]);
+                HarnessWhen(@"rendering while restart is pending", ^BOOL {
+                    return atomic_load(&sg_outputFrames[0]) > start + 4096;
+                }, ^{
+                    HARNESS_CHECK(phase == 2 && atomic_load(&HarnessEffectsCalls) == calls);
+                    HARNESS_CHECK(AudioOutputUnitStop(self->_output) == noErr);
+                    if (setup == 2) {
+                        HARNESS_CHECK(AudioOutputUnitStart(self->_output) == noErr);
+                        HARNESS_CHECK(AudioOutputUnitStop(self->_output) == noErr);
+                        HARNESS_CHECK(AudioOutputUnitStart(self->_output) == noErr);
+                    } else {
+                        HarnessAfterSetup(^{
+                            HARNESS_CHECK(phase == 2);
+                            HARNESS_CHECK(AudioOutputUnitStart(self->_output) == noErr);
+                        });
+                    }
+                    dispatch_semaphore_signal(resume);
+                });
+            });
+            HARNESS_CHECK(!dispatch_semaphore_wait(resume, dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC)));
+        };
         HarnessMaintenanceChanged = ^(BOOL active) {
+            unsigned setup = setups;
             dispatch_async(dispatch_get_main_queue(), ^{
                 BOOL expected = phase != 1;
                 if (active != expected) { NSLog(@"FAIL unexpected maintenance lifecycle"); exit(1); }
                 phase++;
-                if (phase == 1) check(AudioOutputUnitStop(self->_output), "stop maintenance output");
-                else if (phase == 2) check(AudioOutputUnitStart(self->_output), "restart maintenance output");
-                else {
-                    HarnessMaintenanceChanged = nil;
-                    check(AudioOutputUnitStop(self->_output), "stop checked output");
-                    puts("PASS effects maintenance stops with output and resumes on start");
-                    exit(0);
+                if (phase == 1) {
+                    HarnessWhen(@"effects running before restart", ^BOOL {
+                        return atomic_load(&HarnessEffectsCalls) > 4;
+                    }, ^{
+                        HARNESS_CHECK(AudioOutputUnitStop(self->_output) == noErr);
+                        atomic_store(&sg_mute, true);
+                    });
+                } else if (phase == 2) {
+                    HARNESS_CHECK(AudioOutputUnitStart(self->_output) == noErr);
+                } else {
+                    HARNESS_CHECK(setup == 4);
+                    unsigned calls = atomic_load(&HarnessEffectsCalls);
+                    HarnessWhen(@"latest restart processing", ^BOOL {
+                        return atomic_load(&HarnessEffectsCalls) > calls + 4;
+                    }, ^{
+                        HARNESS_CHECK(AudioOutputUnitStop(self->_output) == noErr);
+                        puts("PASS effects maintenance stops with output and resumes on start; rapid restarts bypass stale setups");
+                        exit(0);
+                    });
                 }
             });
         };
@@ -344,8 +387,41 @@ static void check(OSStatus status, const char *what) {
             SGDSPSetString(SGKeyDSPLiveprogFile, @"swapChannels.eel");
             SGDSPSetSwitch(SGKeyDSPLiveprog, YES);
         }, @(nothing), @(sine)],
-        @[@"Liveprog off, reverb on (plate)", ^{
+        @[@"Liveprog holds the previous signal", ^{
+            SGDSPSetString(SGKeyDSPLiveprogFile, @"hold.eel");
+        }, @(nothing), @(-12.04)],
+        @[@"held signal during silence", ^{ atomic_store(&sg_mute, true); }, @(nothing), @(-12.04)],
+        @[@"same-rate restart clears held signal", ^{
+            HARNESS_CHECK(AudioOutputUnitStop(self->_output) == noErr);
+            HARNESS_CHECK(AudioOutputUnitStart(self->_output) == noErr);
+        }, @(nothing), @(nothing)],
+        @[@"same-rate restart restored script", ^{ atomic_store(&sg_mute, false); }, @(nothing), @(-12.04)],
+        @[@"master off with held signal", ^{
+            SGDSPSetSwitch(SGKeyDSP, NO);
+            atomic_store(&sg_mute, true);
+        }, @(nothing), @(nothing)],
+        @[@"master on clears held signal", ^{ SGDSPSetSwitch(SGKeyDSP, YES); }, @(nothing), @(nothing)],
+        @[@"DDC overflow quarantines only DDC", ^{
             SGDSPSetSwitch(SGKeyDSPLiveprog, NO);
+            SGDSPSetString(SGKeyDSPLiveprogFile, @"swapChannels.eel");
+            atomic_store(&sg_mute, false);
+            SGDSPSetString(SGKeyDSPDDCFile, @"overflow.vdc");
+            SGDSPSetSwitch(SGKeyDSPDDC, YES);
+        }, @(sine), @(nothing)],
+        @[@"same-rate restart keeps DDC quarantined", ^{
+            HARNESS_CHECK(SGDSPError(SGKeyDSPDDC) && !SGDSPError(SGKeyDSPConvolver));
+            NSString *path = [SGDSPLibraryDirectory(SGDSPFileDDC) stringByAppendingPathComponent:@"overflow.vdc"];
+            HARNESS_CHECK([@"SR_44100:0.5,0,0,0,0\nSR_48000:0.5,0,0,0,0" writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+            HARNESS_CHECK(AudioOutputUnitStop(self->_output) == noErr);
+            HARNESS_CHECK(AudioOutputUnitStart(self->_output) == noErr);
+        }, @(sine), @(nothing)],
+        @[@"explicit DDC selection retries corrected file", ^{
+            HARNESS_CHECK(SGDSPError(SGKeyDSPDDC));
+            SGDSPSetString(SGKeyDSPDDCFile, @"overflow.vdc");
+        }, @(sine - 6.02), @(nothing)],
+        @[@"DDC off, reverb on (plate)", ^{
+            HARNESS_CHECK(!SGDSPError(SGKeyDSPDDC));
+            SGDSPSetSwitch(SGKeyDSPDDC, NO);
             SGDSPSetSwitch(SGKeyDSPReverb, YES);
         }, @(any), @(any)],
         @[@"the source goes silent, the reverb rings out", ^{ atomic_store(&sg_mute, true); }, @(any), @(any)],
@@ -416,6 +492,12 @@ __attribute__((constructor(101))) static void sgr_harnessDefaults(void) {
     NSString *swap = @"desc: swap the channels\n@sample\nt = spl0;\nspl0 = spl1;\nspl1 = t;\n";
     [swap writeToFile:[SGDSPLibraryDirectory(SGDSPFileLiveprog) stringByAppendingPathComponent:@"swapChannels.eel"] atomically:YES
              encoding:NSUTF8StringEncoding error:nil];
+    [@"@sample\npeak = max(peak, abs(spl0)); spl1 = peak; spl0 = 0;\n"
+        writeToFile:[SGDSPLibraryDirectory(SGDSPFileLiveprog) stringByAppendingPathComponent:@"hold.eel"] atomically:YES
+            encoding:NSUTF8StringEncoding error:nil];
+    [@"SR_44100:1e40,0,0,0,0\nSR_48000:1e40,0,0,0,0"
+        writeToFile:[SGDSPLibraryDirectory(SGDSPFileDDC) stringByAppendingPathComponent:@"overflow.vdc"] atomically:YES
+            encoding:NSUTF8StringEncoding error:nil];
 }
 
 int main(int argc, char *argv[]) {

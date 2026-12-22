@@ -1,4 +1,5 @@
 #import "Shared/ShaderPort/SGPortRenderer.h"
+#import "metal-failure.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Settings/SGSettingsIndex.h"
 #import "../harness-wait.h"
@@ -253,6 +254,12 @@ static void checkCardImport(void) {
     HARNESS_CHECK([readCard().lockStyle[@"css"] isEqual:@"body{color:blue;}"]);
 }
 
+static id failPipeline(id device, SEL sel, MTLRenderPipelineDescriptor *descriptor, MTLPipelineOption options,
+                       MTLRenderPipelineReflection **reflection, NSError **error) {
+    if (error) *error = [NSError errorWithDomain:MTLLibraryErrorDomain code:MTLLibraryErrorInternal userInfo:nil];
+    return nil;
+}
+
 static NSURL *clipFor(SGPortShader *shader, SGShaderPortFeed *feed, BOOL allowRender) {
     __block BOOL finished = NO;
     __block NSURL *result;
@@ -305,7 +312,19 @@ int main(int argc, char **argv) { @autoreleasepool {
     HARNESS_CHECK([shader.imageFiles[@0] isEqual:asset]);
     HARNESS_CHECK(![manager fileExistsAtPath:SGMotionMadeFile(@"fresh").URLByDeletingLastPathComponent.path]);
     NSURL *leased = clipFor(shader, feed, YES);
-    SGPortShader *loop = prism(SGShaderPortSpotLockScreen);
+    SGShaderPortSetPick(SGShaderPortSpotLockScreen, @"builtin:prism");
+    SGPortShader *loop = SGShaderPortPick(SGShaderPortSpotLockScreen);
+    dispatch_block_t checkTransient = ^{
+        __block BOOL finished = NO;
+        SGShaderPortLockClip(loop, feed, YES, ^(NSURL *file) {
+            HARNESS_CHECK(!file);
+            finished = YES;
+        });
+        HARNESS_AWAIT(finished);
+        HARNESS_CHECK(!loop.problem && SGShaderPortPick(SGShaderPortSpotLockScreen) == loop);
+    };
+    withoutCommandQueue(checkTransient);
+    withMetalMethod(@selector(newRenderPipelineStateWithDescriptor:options:reflection:error:), (IMP)failPipeline, checkTransient);
     SGPortCompileMetrics before = SGPortCompilation();
     HARNESS_CHECK(!clipFor(loop, nil, NO));
     HARNESS_CHECK(SGPortCompilation().preparations == before.preparations && SGPortCompilation().skipped == before.skipped + 1);
@@ -332,16 +351,17 @@ int main(int argc, char **argv) { @autoreleasepool {
 
     NSURL *late = SGMotionMadeFile(@"in-flight");
     dispatch_semaphore_t resume = dispatch_semaphore_create(0);
-    __block BOOL cleared = NO, started = NO;
-    SGMotionMakeFile(late, ^BOOL {
+    __block BOOL cleared = NO, started = NO, finished = NO;
+    SGMotionMakeFile(late, NO, ^BOOL(NSURL *stage) {
         dispatch_async(dispatch_get_main_queue(), ^{ started = YES; });
         HARNESS_CHECK(!dispatch_semaphore_wait(resume, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * NSEC_PER_SEC)));
-        return [@"movie" writeToURL:late atomically:YES encoding:NSUTF8StringEncoding error:nil];
-    }, ^(BOOL ok) { HARNESS_CHECK(!ok); });
+        return [@"movie" writeToURL:stage atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    }, ^(BOOL ok) { HARNESS_CHECK(!ok); dispatch_async(dispatch_get_main_queue(), ^{ finished = YES; }); });
     HARNESS_AWAIT(started);
     SGMotionStoreClear(^(BOOL ok) { HARNESS_CHECK(ok); cleared = YES; });
-    dispatch_semaphore_signal(resume);
     HARNESS_AWAIT(cleared);
+    dispatch_semaphore_signal(resume);
+    HARNESS_AWAIT(finished);
     HARNESS_CHECK([manager fileExistsAtPath:leased.path] && ![manager fileExistsAtPath:late.path]);
     NSLog(@"Fresh motion store, active lease and clear during encode passed");
     return 0;

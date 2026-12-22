@@ -442,9 +442,6 @@ static const CGFloat kFridayDeepBrightnessShare = 0.74, kFridayDeepMinBrightness
 @implementation SGRHomeFridayPage
 @end
 
-// Whether the pill's glass material is shown (riseGlass).
-static BOOL sg_glassShown = YES;
-
 static BOOL isFriday(void) {
     return [NSCalendar.currentCalendar component:NSCalendarUnitWeekday fromDate:NSDate.date] == kFriday;
 }
@@ -1068,6 +1065,16 @@ static void probeFriday(UIView *page, UICollectionView *list) {
     takeFridayArtwork(page, art);
 }
 
+// The menu owns holder.hidden. Hide the pane itself when the row is gone, even if its effect is still fading.
+static const NSTimeInterval kGlassFade = 0.15;
+static void showPill(UIView *shape, CGFloat alpha, CGFloat previousAlpha, BOOL animate) {
+    if (shape.hidden != (alpha == 0)) shape.hidden = alpha == 0;
+    BOOL shown = alpha > 0.5;
+    if (shown == (previousAlpha > 0.5)) return;
+    if (animate) [UIView animateWithDuration:kGlassFade animations:^{ SGRShowGlass(shape, shown); }];
+    else SGRShowGlass(shape, shown);
+}
+
 static CGRect layoutPill(UIView *header, UIStackView *stack, UIView *face, CGRect faceFrame, CGRect safe, BOOL rtl) {
     SGRHomePillButtons *buttons = buttonsIn(header);
     UIView *glass = glassIn(header);
@@ -1083,6 +1090,7 @@ static CGRect layoutPill(UIView *header, UIStackView *stack, UIView *face, CGRec
     // The glass sits in its holder beside the buttons, so it is told the Filter button it backs (touch response). The
     // button and the avatar are one group, which the Filter menu takes away while it is up.
     UIView *shape = SGRGlassGroupPillInside(glass, face ? @[buttons.filter, face] : @[buttons.filter], &kPillGlassKey, pill.size);
+    showPill(shape, buttons.alpha, 1, NO);
     SGRGlassBacks(shape, buttons.filter);
     layoutFriday(glass, pill.size);
     return pill;
@@ -1222,22 +1230,6 @@ static void rise(UIView *part, CGAffineTransform transform, CGFloat alpha) {
     if (part.alpha != alpha) part.alpha = alpha;
 }
 
-// The pill's glass takes no alpha (SGRGlass.h): it rises with the row, and its material goes off once the row is
-// half faded and comes back with it.
-static const NSTimeInterval kGlassFade = 0.15;
-// When the material's last change ends: until then the glass keeps rising after the row has faded.
-static CFTimeInterval sg_glassFadeEnds;
-static void riseGlass(UIView *glass, CGAffineTransform transform, CGFloat alpha) {
-    if (!glass) return;
-    if (!CGAffineTransformEqualToTransform(glass.transform, transform)) glass.transform = transform;
-    BOOL shown = alpha > 0.5;
-    UIView *shape = objc_getAssociatedObject(glass, &kPillGlassKey);
-    if (!shape || shown == sg_glassShown) return;
-    sg_glassShown = shown;
-    sg_glassFadeEnds = CACurrentMediaTime() + kGlassFade;
-    [UIView animateWithDuration:kGlassFade animations:^{ SGRShowGlass(shape, shown); }];
-}
-
 // The Friday ring fades with the title, frame by frame as the page scrolls, with no animation of its own to lag behind.
 static void fadeRing(UIView *glass, CGFloat alpha) {
     CALayer *ring = objc_getAssociatedObject(glass, &kFridayKey);
@@ -1333,16 +1325,18 @@ static void followScroll(UIScrollView *scroll) {
     if (!title || !scroll) return;
     CGFloat scrolled = MAX(0, scroll.contentOffset.y + scroll.adjustedContentInset.top), faded = MAX(1, title.bounds.size.height);
     CGFloat alpha = 1 - MIN(1, scrolled / faded);
-    // Past the title's height the row has faded out, so it stops rising there and nothing is written again until it
-    // comes back; the glass keeps rising while its material is still going off.
+    // Past the title's height the whole row has faded out and stops rising.
     CGAffineTransform up = CGAffineTransformMakeTranslation(0, -MIN(scrolled, faded));
-    BOOL glassFading = CACurrentMediaTime() < sg_glassFadeEnds || (alpha > 0.5) != sg_glassShown;
     rise(title, up, alpha);
     revealCompactTitle(title);
     UIView *glass = objc_getAssociatedObject(sg_header, &kGlassKey);
-    riseGlass(glass, glassFading ? CGAffineTransformMakeTranslation(0, -scrolled) : up, alpha);
-    fadeRing(glass, alpha);
-    rise(objc_getAssociatedObject(sg_header, &kButtonsKey), up, alpha);
+    if (glass) {
+        UIView *buttons = objc_getAssociatedObject(sg_header, &kButtonsKey);
+        if (!CGAffineTransformEqualToTransform(glass.transform, up)) glass.transform = up;
+        if (buttons.alpha != alpha) showPill(objc_getAssociatedObject(glass, &kPillGlassKey), alpha, buttons.alpha, YES);
+        fadeRing(glass, alpha);
+        rise(buttons, up, alpha);
+    }
     UIView *face = sg_face;
     if ([face isDescendantOfView:sg_header]) {
         up.tx = face.transform.tx;
@@ -1600,7 +1594,8 @@ static void layoutHeader(UIViewController *page) {
     }
     sg_pageView = view;
     UIView *header = sg_header;
-    if (objc_getAssociatedObject(view, &kHomeRootKey) != header) objc_setAssociatedObject(view, &kHomeRootKey, header, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    BOOL newHeader = objc_getAssociatedObject(view, &kHomeRootKey) != header;
+    if (newHeader) objc_setAssociatedObject(view, &kHomeRootKey, header, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     UIStackView *stack = sg_stack;
     SGRVanish(sg_scrim);
     syncPodcastChips(stack);
@@ -1634,7 +1629,9 @@ static void layoutHeader(UIViewController *page) {
     if (![title.font isEqual:font]) title.font = font;
     placeRow(header, stack, face, title);
     revealCompactTitle(title);
+    UIScrollView *previousFeed = sg_feed;
     reconcileHome(view);
+    if (newHeader && sg_feed && sg_feed == previousFeed && !keepTitle()) followScroll(sg_feed);
 
     static dispatch_once_t once;
     dispatch_once(&once, ^{

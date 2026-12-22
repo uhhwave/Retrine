@@ -769,14 +769,25 @@ static SGMotionTicket *requestCover(NSString *artist, NSString *album, NSString 
             if (video && generation == sg_generation) masterFile(video, pixels, finish);
             else finish(nil);
         };
+        __block NSArray *stillRecords;
         BOOL (^select)(NSArray *, BOOL, BOOL) = ^BOOL(NSArray *found, BOOL allowSingles, BOOL allowUSFallback) {
             if (ticket.cancelled) return YES;
             if (generation != sg_generation) { deliver(nil, NO); return YES; }
             if (verifiedClip(albumURI)) { deliver(nil, NO); return YES; }
+            BOOL answered = found != nil;
+            NSArray *releaseEvidence = found;
+            if (stillRecords) {
+                releaseEvidence = [stillRecords arrayByAddingObjectsFromArray:found ?: @[]];
+                // The raw edition establishes the original year and still match. The qualified search
+                // only supplies siblings; it must not replace that edition or resolve its ambiguity.
+                NSMutableOrderedSet *combined = [NSMutableOrderedSet orderedSetWithArray:stillRecords];
+                for (id record in found) if (!sameRelease(record, albumKey)) [combined addObject:record];
+                found = combined.array;
+            }
             if (!found) { resolveVideo(nil, NO, NO, NO); return YES; }
             NSNumber *original = identifiedYear ?: originalStudioYear(found, albumKey, studioArtist, tracks, releaseYear);
             NSArray *dated = inYear(found, original ?: releaseYear, wantYear != nil || original != nil);
-            releaseDependent |= hasShortRelease(found, albumKey);
+            releaseDependent |= hasShortRelease(releaseEvidence, albumKey);
             NSArray *records = eligibleRecords(dated, kind, tracks);
             NSUInteger albums = 0, songs = 0;
             several = NO;
@@ -802,11 +813,15 @@ static SGMotionTicket *requestCover(NSString *artist, NSString *album, NSString 
                 }
             }
             if (!albums && !songs && needsSong) video = coverVideo(records, albumKey, artistKey, songKey, NO, tracks, explicit, &songs, &several, NULL);
-            if (!video && !several && (releaseYear.integerValue || needsSong) && permitsStudioCover(kind, albumKey, found)) {
+            if (!video && !several && (releaseYear.integerValue || needsSong) && permitsStudioCover(kind, albumKey, releaseEvidence)) {
                 id sibling = studioCover(records, albumKey, studioArtist, original ?: releaseYear, songKey, NO, explicit);
                 if (sibling) {
                     resolveVideo(videoOf(dig(sibling, @"attributes/editorialVideo")), NO, YES, NO);
                     return YES;
+                }
+                if (!allowSingles && albums == 1 && studioBase(albumKey).length) {
+                    stillRecords = found;
+                    return NO;
                 }
             }
             if (!albums && !songs && allowSingles) {
@@ -814,7 +829,7 @@ static SGMotionTicket *requestCover(NSString *artist, NSString *album, NSString 
                 if (!albums && needsSong) video = coverVideo(records, albumKey, artistKey, songKey, YES, tracks, explicit, &songs, &several, NULL);
             }
             if (!albums && !songs && (!allowSingles || allowUSFallback)) return NO;
-            BOOL cacheable = !(several && explicit) && !isShortKind(kind) && (!releaseDependent || SGSpotifyValidURI(albumURI, @"album"));
+            BOOL cacheable = answered && !(several && explicit) && !isShortKind(kind) && (!releaseDependent || SGSpotifyValidURI(albumURI, @"album"));
             resolveVideo(video, cacheable, albums == 1, songs == 1);
             return YES;
         };

@@ -22,7 +22,10 @@ static NSDate *SGDJAsked;
 static void SGDJLoad(void) {
     static NSUInteger requestSession;
     NSUInteger session = SGDJSessionGeneration();
-    if (requestSession == session && SGDJAsked && -SGDJAsked.timeIntervalSinceNow < 60) return;
+    if (!SGDJAsked || requestSession != session) {
+        SGDJCover = [UIImage imageWithContentsOfFile:SGDJCoverPath()];
+        if (SGDJCover) return;
+    } else if (-SGDJAsked.timeIntervalSinceNow < 60) return;
     requestSession = session;
     SGDJAsked = [NSDate date];
     NSURL *url = [NSURL URLWithString:@"https://lexicon-assets.spotifycdn.com/Your-DJ-Cover-Art-300.png"];
@@ -69,12 +72,8 @@ static void SGDJDraw(UIView *holder) {
         [SGDJHolders addObject:holder];
         objc_setAssociatedObject(holder, &SGDJRegisteredHolderKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    if (!SGDJCover) SGDJCover = [UIImage imageWithContentsOfFile:SGDJCoverPath()];
-    if (!SGDJCover) {
-        SGDJLoad();
-
-        return;
-    }
+    if (!SGDJCover) SGDJLoad();
+    if (!SGDJCover) return;
     if (!overlay) {
         overlay = [UIImageView new];
         overlay.tag = SGDJCoverTag;

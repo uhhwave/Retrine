@@ -225,9 +225,11 @@ static BOOL predict(MLModel *model, MLDictionaryFeatureProvider *features, float
     MLDictionaryFeatureProvider *features = input ? [[MLDictionaryFeatureProvider alloc] initWithDictionary:@{kInput: input} error:error] : nil;
     if (features) {
         CFAbsoluteTime began = CFAbsoluteTimeGetCurrent();
+        NSError *localError = nil;
         @autoreleasepool {
-            if (predict(model, features, out, error)) took = CFAbsoluteTimeGetCurrent() - began;
+            if (predict(model, features, out, &localError)) took = CFAbsoluteTimeGetCurrent() - began;
         }
+        if (error) *error = localError;
         // Silence must come back as silence, not as the non-finite numbers a half-precision floor makes of it.
         for (int i = 0; took >= 0 && i < kSGSingSpectrumFloats; i++) {
             if (!isfinite(out[i])) {

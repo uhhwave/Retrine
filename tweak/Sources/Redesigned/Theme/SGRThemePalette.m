@@ -5,6 +5,11 @@
 #import "Shared/AppBackground/SGAppBackground.h"
 #import "Shared/AppBackground/SGAppBackgroundStore.h"
 
+static void preserveThemeFill(UIColor *fill) {
+    SGRPreserveArtworkColor(fill);
+    objc_setAssociatedObject((__bridge id)fill.CGColor, SGRThemeFillKey(), @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 @interface SGRThemePalette ()
 @property (nonatomic) UIUserInterfaceStyle style;
 @property (nonatomic, strong) UIColor *canvas, *card, *primary, *secondary, *tertiary, *accent, *glass, *hairline;
@@ -12,6 +17,12 @@
 @property (nonatomic) NSInteger accentRGB;
 @end
 @implementation SGRThemePalette
+- (UIColor *)pressInkWithAlpha:(CGFloat)alpha {
+    UIColor *ink = [self.primary colorWithAlphaComponent:alpha];
+    // Alpha copies lose the primary's AMOLED and accent exemptions.
+    preserveThemeFill(ink);
+    return ink;
+}
 @end
 
 static NSDictionary *templateColors(NSString *base, UIColor *artwork) {
@@ -65,9 +76,7 @@ SGRThemePalette *SGRThemeResolve(NSDictionary *preset, NSString *page, UIColor *
     palette.accent = SGColorRGB(palette.accentRGB);
     palette.hairline = SGColorRGB(SGConstrainRGB(card, !light, line));
     // The Player also draws its grabber and active discs with ink as a layer fill.
-    for (UIColor *fill in @[palette.canvas, palette.card, palette.glass, palette.primary, palette.secondary, palette.tertiary]) {
-        SGRPreserveArtworkColor(fill);
-        objc_setAssociatedObject((__bridge id)fill.CGColor, SGRThemeFillKey(), @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
+    for (UIColor *fill in @[palette.canvas, palette.card, palette.glass, palette.primary, palette.secondary, palette.tertiary])
+        preserveThemeFill(fill);
     return palette;
 }

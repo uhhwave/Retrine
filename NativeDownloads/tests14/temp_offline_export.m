@@ -6,9 +6,10 @@
 #include <assert.h>
 static NSString *const track=@"spotify:track:0123456789012345678901";
 static NSString *const album=@"spotify:album:0123456789012345678901";
-static NSUInteger offlineState,offlineRemovals,collectionRemovals,nativeRemovals,containsReads;
+static NSUInteger offlineState,offlineRemovals,collectionRemovals,nativeRemovals,containsReads,offlineReads;
 static NSMutableDictionary *membership;
-static BOOL failedBaseline,missingMembership,stuckOffline,stuckLibrary,mutationTimeout,omitDefaultContext,missingOffline,badStatus;
+static BOOL failedBaseline,missingMembership,stuckOffline,stuckLibrary,mutationTimeout,omitDefaultContext,omitDefaultTrack,missingOffline,badStatus,wrongStateWire,duplicateStateField;
+static NSUInteger postRemoveState;
 static NSString *lastTarget;
 static NSData *stringField(unsigned n,NSString *s){return SAPProtoBytes(n,[s dataUsingEncoding:NSUTF8StringEncoding]);}
 void SAPCallReadOnlyService(NSString *service,NSString *method,NSData *payload,void (^reply)(NSData *,NSString *)) {
@@ -25,19 +26,26 @@ void SAPCallReadOnlyService(NSString *service,NSString *method,NSData *payload,v
         }
         reply(response,nil);return;
     }
-    assert([service isEqual:@"spotify.offline_esperanto.proto.Offline"]);
+    assert([service isEqual:@"spotify.offline_esperanto.proto.Offline"]);offlineReads++;
     if(missingOffline){reply([NSData data],nil);return;}
     BOOL context=[method isEqual:@"GetContexts"];
     NSString *uri=SAPProtoString(SAPProtoFields(payload),context?3:1);
     assert([uri isEqual:context?album:track]);
     if(context)assert(SAPProtoNumber(SAPProtoFields(SAPProtoData(SAPProtoFields(payload),1)),1,0)==1);
     NSMutableData *entry=[stringField(1,uri)mutableCopy];
-    if(!(context&&omitDefaultContext&&offlineState==0))[entry appendData:SAPProtoInteger(2,offlineState)];
+    if(wrongStateWire) {
+        [entry appendData:stringField(2,@"0")];
+    }else if(duplicateStateField) {
+        [entry appendData:SAPProtoInteger(2,offlineState)];
+        [entry appendData:SAPProtoInteger(2,offlineState)];
+    }else if(!((context&&omitDefaultContext&&offlineState==0)||(!context&&omitDefaultTrack&&offlineState==0))) {
+        [entry appendData:SAPProtoInteger(2,offlineState)];
+    }
     reply(SAPProtoBytes(1,context?SAPProtoBytes(1,entry):entry),nil);
 }
 void SAPCallOfflineCommandOnce(NSString *method,NSData *payload,void (^reply)(NSData *,NSString *)) {
     assert([method isEqual:@"RemoveDownload"]);offlineRemovals++;lastTarget=SAPProtoString(SAPProtoFields(payload),2);assert([lastTarget isEqual:track]);
-    if(!stuckOffline)offlineState=1;
+    if(!stuckOffline)offlineState=postRemoveState;
     reply(mutationTimeout?nil:SAPProtoInteger(1,0),mutationTimeout?@"synthetic timeout":nil);
 }
 void SAPResetEntityOffline(NSString *uri,void (^reply)(BOOL,NSString *)) {
@@ -66,40 +74,63 @@ static NSString *cleanup(NSDictionary *token,BOOL accepted) {
     SAPCleanupTemporaryOfflineExport(token,accepted,^(NSString *e){error=e;done=YES;});waitUntil(^BOOL{return done;});return error;
 }
 static void reset(NSUInteger state) {
-    offlineState=state;offlineRemovals=collectionRemovals=nativeRemovals=containsReads=0;
-    membership=[@{track:@NO,album:@NO}mutableCopy];failedBaseline=missingMembership=stuckOffline=stuckLibrary=mutationTimeout=omitDefaultContext=missingOffline=badStatus=NO;lastTarget=nil;
+    offlineState=state;postRemoveState=0;offlineRemovals=collectionRemovals=nativeRemovals=containsReads=offlineReads=0;
+    membership=[@{track:@NO,album:@NO}mutableCopy];failedBaseline=missingMembership=stuckOffline=stuckLibrary=mutationTimeout=omitDefaultContext=omitDefaultTrack=missingOffline=badStatus=wrongStateWire=duplicateStateField=NO;lastTarget=nil;
 }
 int main(void){@autoreleasepool {
     NSString *error=nil;reset(3);membership[track]=@YES;membership[album]=@YES;
     NSDictionary *token=capture(track,&error);assert(token&&!error);assert(!cleanup(token,YES));
     assert(!offlineRemovals&&!collectionRemovals&&[membership[track]boolValue]);
-    for(NSNumber *active in @[@2,@4,@5,@6]){reset(active.unsignedIntegerValue);token=capture(track,&error);assert(token&&!error);assert(!cleanup(token,YES));assert(!offlineRemovals&&!collectionRemovals);}
-    reset(1);membership[album]=@YES;token=capture(track,&error);assert(token&&!error);
+    // States 1..7 are recognized track states and NEVER authorize removal (1 and 7 are not absence).
+    for(NSNumber *preserved in @[@1,@2,@3,@4,@5,@6,@7]){
+        reset(preserved.unsignedIntegerValue);membership[track]=@YES;
+        token=capture(track,&error);assert(token&&!error);
+        assert(!cleanup(token,YES));
+        assert(!offlineRemovals&&!collectionRemovals&&[membership[track]boolValue]);
+    }
+    // Explicit 0 authorizes temporary cleanup and library restoration of newly created entries only.
+    reset(0);membership[album]=@YES;token=capture(track,&error);assert(token&&!error);
     offlineState=3;membership[track]=@YES;assert(!cleanup(token,YES));
     assert(offlineRemovals==1&&collectionRemovals==1&&![membership[track]boolValue]&&[membership[album]boolValue]);
     assert(!cleanup(token,YES));assert(offlineRemovals==1&&collectionRemovals==1);
-    reset(1);token=capture(track,&error);offlineState=3;assert(!cleanup(token,YES));assert(offlineRemovals==1&&!collectionRemovals);
-    reset(1);token=capture(track,&error);offlineState=3;assert(!cleanup(token,NO));assert(!offlineRemovals&&!collectionRemovals);
-    reset(1);failedBaseline=YES;assert(!capture(track,&error)&&error.length);assert(!offlineRemovals&&!collectionRemovals);
-    reset(1);missingMembership=YES;assert(!capture(track,&error)&&error.length);assert(!offlineRemovals&&!collectionRemovals);
-    reset(1);token=capture(track,&error);offlineState=3;membership[track]=@YES;stuckOffline=YES;
+    // Omitted proto3 default 0 on track also authorizes cleanup.
+    reset(0);omitDefaultTrack=YES;token=capture(track,&error);assert(token&&!error);
+    offlineState=3;membership[track]=@YES;assert(!cleanup(token,YES));
+    assert(offlineRemovals==1&&collectionRemovals==1&&![membership[track]boolValue]);
+    reset(0);token=capture(track,&error);offlineState=3;assert(!cleanup(token,YES));assert(offlineRemovals==1&&!collectionRemovals);
+    reset(0);token=capture(track,&error);offlineState=3;assert(!cleanup(token,NO));assert(!offlineRemovals&&!collectionRemovals);
+    reset(0);failedBaseline=YES;assert(!capture(track,&error)&&error.length);assert(!offlineRemovals&&!collectionRemovals);
+    reset(0);missingMembership=YES;assert(!capture(track,&error)&&error.length);assert(!offlineRemovals&&!collectionRemovals);
+    reset(0);token=capture(track,&error);offlineState=3;membership[track]=@YES;stuckOffline=YES;
     assert(cleanup(token,YES).length);assert(offlineRemovals==1&&!collectionRemovals);assert(cleanup(token,YES).length);assert(offlineRemovals==1);
-    reset(1);token=capture(track,&error);offlineState=3;membership[track]=@YES;stuckLibrary=YES;mutationTimeout=YES;
+    // Verification returning state 1 (or 7) is NOT absence: bounded 3 readbacks, no library removal.
+    reset(0);token=capture(track,&error);offlineState=3;postRemoveState=1;membership[track]=@YES;offlineReads=0;
+    assert(cleanup(token,YES).length);assert(offlineRemovals==1&&offlineReads==3&&!collectionRemovals&&[membership[track]boolValue]);
+    reset(0);token=capture(track,&error);offlineState=3;postRemoveState=7;membership[track]=@YES;offlineReads=0;
+    assert(cleanup(token,YES).length);assert(offlineRemovals==1&&offlineReads==3&&!collectionRemovals&&[membership[track]boolValue]);
+    reset(0);token=capture(track,&error);offlineState=3;membership[track]=@YES;stuckLibrary=YES;mutationTimeout=YES;
     assert(cleanup(token,YES).length);assert(offlineRemovals==1&&collectionRemovals==1);assert(cleanup(token,YES).length);assert(collectionRemovals==1);
-    reset(1);missingOffline=YES;assert(!capture(track,&error)&&error.length);assert(!offlineRemovals&&!collectionRemovals);
-    reset(0);assert(!capture(track,&error)&&error.length);assert(!offlineRemovals&&!collectionRemovals);
-    reset(1);badStatus=YES;assert(!capture(track,&error)&&error.length);assert(!offlineRemovals&&!collectionRemovals);
-    reset(1);token=capture(track,&error);offlineState=3;membership[track]=@YES;missingMembership=YES;
+    // Missing entity, unknown state (>7), wrong wire type, duplicate state field, bad status are all refused.
+    reset(0);missingOffline=YES;assert(!capture(track,&error)&&error.length);assert(!offlineRemovals&&!collectionRemovals);
+    reset(8);assert(!capture(track,&error)&&error.length);assert(!offlineRemovals&&!collectionRemovals);
+    reset(99);assert(!capture(track,&error)&&error.length);assert(!offlineRemovals&&!collectionRemovals);
+    reset(0);wrongStateWire=YES;assert(!capture(track,&error)&&error.length);assert(!offlineRemovals&&!collectionRemovals);
+    reset(0);duplicateStateField=YES;assert(!capture(track,&error)&&error.length);assert(!offlineRemovals&&!collectionRemovals);
+    reset(0);badStatus=YES;assert(!capture(track,&error)&&error.length);assert(!offlineRemovals&&!collectionRemovals);
+    reset(0);token=capture(track,&error);offlineState=3;membership[track]=@YES;missingMembership=YES;
     assert(cleanup(token,YES).length);assert(offlineRemovals==1&&!collectionRemovals);
-    reset(1);__block BOOL boundedDone=NO;__block NSDictionary *oversizedToken;__block NSString *boundedError;
+    reset(0);__block BOOL boundedDone=NO;__block NSDictionary *oversizedToken;__block NSString *boundedError;
     NSMutableArray *many=[NSMutableArray array];
     for(unsigned i=0;i<65;i++)[many addObject:@{@"uri":track,@"album_uri":[NSString stringWithFormat:@"spotify:album:%022u",i]}];
     SAPCaptureTemporaryOfflineExport(track,many,^(NSDictionary *t,NSString *e){oversizedToken=t;boundedError=e;boundedDone=YES;});
     waitUntil(^BOOL{return boundedDone;});assert(!oversizedToken&&boundedError.length&&containsReads==0);
+    // Album context semantics remain distinct (states 1, 6, 7 rejected; 0 is absent).
+    reset(1);assert(!capture(album,&error)&&error.length);
+    reset(7);assert(!capture(album,&error)&&error.length);
     reset(0);omitDefaultContext=YES;token=capture(album,&error);assert(token&&!error);offlineState=3;membership[album]=@YES;
     assert(!cleanup(token,YES));assert(nativeRemovals==1&&!offlineRemovals&&collectionRemovals==1&&![membership[album]boolValue]);
     reset(0);token=capture(album,&error);assert(token&&!error);
     // Cancellation can precede visibility of an accepted album pin.
     assert(!cleanup(token,YES));assert(nativeRemovals==1&&!offlineRemovals&&!collectionRemovals);
-    puts("PASS temporary baseline, existing state preservation, conditional restoration, no replay and truthful verification");
+    puts("PASS temporary baseline, track state 0-7 semantics, existing state preservation, conditional restoration, no replay and truthful verification");
 }return 0;}

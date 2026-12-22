@@ -1,5 +1,5 @@
 #import "SGTranslationTransfer.h"
-#import "SGTranslationFiles.h"
+#import "SGTranslationFiles+Import.h"
 #import "Core/SGFileHash.h"
 #import <zlib.h>
 #import <fcntl.h>
@@ -452,10 +452,10 @@ static BOOL readArchive(int fd, NSUInteger n, BOOL (^consume)(NSString *, NSData
     NSMutableDictionary *progress = [stage mutableCopy];
     progress[@"replace"] = @(replace);
     NSURL *receipt = [store.root URLByAppendingPathComponent:@"TranslationState/import.json"];
-    if (![store writeJSON:progress to:receipt grandfather:YES allowed:allowed error:error]) return progress;
+    if (![store prepare:error] || ![store writeJSON:progress to:receipt grandfather:YES allowed:allowed error:error]) return progress;
     NSURL *directory = [[store.root URLByAppendingPathComponent:@"TranslationImports"] URLByAppendingPathComponent:stage[@"directory"]];
     NSArray *items = stage[@"records"];
-    NSError *failure = nil;
+    __block NSError *failure = nil;
     NSNumber *caseSensitive = nil;
     if (![store.root getResourceValue:&caseSensitive forKey:NSURLVolumeSupportsCaseSensitiveNamesKey error:&failure] || !caseSensitive) {
         if (error) *error = failure ?: SGTranslationStorageError(@"Could not determine translation filesystem naming rules.");
@@ -468,7 +468,8 @@ static BOOL readArchive(int fd, NSUInteger n, BOOL (^consume)(NSString *, NSData
     }
     NSMutableDictionary *aliases = destinationAliases(store, targets, caseSensitive.boolValue, &failure);
     if (!aliases) { if (error) *error = failure; return progress; }
-    for (NSUInteger i = [stage[@"completed"] unsignedIntegerValue]; i < items.count; i++) { @autoreleasepool {
+    [store withImportAccounting:^{
+      for (NSUInteger i = [stage[@"completed"] unsignedIntegerValue]; i < items.count; i++) { @autoreleasepool {
         if (allowed && !allowed()) { failure = SGTranslationStorageError(@"Import interrupted; committed records were kept."); break; }
         NSDictionary *item = items[i];
         if (![store permitsImport:item authority:stage[@"authority"] error:&failure]) {
@@ -497,7 +498,8 @@ static BOOL readArchive(int fd, NSUInteger n, BOOL (^consume)(NSString *, NSData
         }
         progress[@"completed"] = @(i + 1);
         if (![store writeJSON:progress to:receipt grandfather:YES allowed:allowed error:&failure]) break;
-    }}
+      }}
+    }];
     if (failure && error) *error = failure;
     if ([progress[@"completed"] unsignedIntegerValue] == items.count && !failure) {
         if (![NSFileManager.defaultManager removeItemAtURL:directory error:error]) return progress;

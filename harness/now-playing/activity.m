@@ -122,6 +122,7 @@ NSData *HarnessActivityJPEGRepresentation(UIImage *image, CGFloat quality) {
 
 BOOL SGLyricsPiPActive(void) { return pip; }
 NSNotificationName const SGLyricsPiPDidChangeNotification = @"harness.pip";
+NSNotificationName const SGWillRestartNotification = @"spotifyglass.willRestart";
 // The card runs as on an IPA build with its extension; the settings page that checks the bundle is not built here.
 BOOL SGLiveActivityAllowedByInstall(void) { return YES; }
 // No string tables here: English, as SGL gives without one.

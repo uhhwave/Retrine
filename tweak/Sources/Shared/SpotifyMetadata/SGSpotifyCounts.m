@@ -176,7 +176,16 @@ static BOOL validCounts(id counts) {
 }
 - (NSDictionary *)snapshot {
     [self readCache];
+    if (_records.count > _limit) {
+        NSArray *oldest = [self oldestFirst];
+        [_records removeObjectsForKeys:[oldest subarrayWithRange:NSMakeRange(0, _records.count - _limit)]];
+    }
     return [_records copy];
+}
+- (NSArray *)oldestFirst {
+    return [_records keysSortedByValueUsingComparator:^NSComparisonResult(id a, id b) {
+        return [a[@"saved"] compare:b[@"saved"]];
+    }];
 }
 static NSDictionary *liveCounts(NSDictionary *record) {
     return [record[@"expires"] timeIntervalSinceNow] > 0 ? record[@"counts"] : nil;
@@ -200,9 +209,7 @@ static NSDictionary *liveCounts(NSDictionary *record) {
             data = [NSPropertyListSerialization dataWithPropertyList:_records format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
             if (data && data.length <= kMaxCacheBytes) break;
         }
-        if (!oldest) oldest = [_records keysSortedByValueUsingComparator:^NSComparisonResult(id a, id b) {
-            return [a[@"saved"] compare:b[@"saved"]];
-        }];
+        if (!oldest) oldest = [self oldestFirst];
         [_records removeObjectForKey:oldest[index++]];
     }
     if (!_records.count || !_url) return;
@@ -218,6 +225,7 @@ typedef NSString *(^SGCountListener)(NSDictionary *result);
 static const NSUInteger kMaxWaitingRows = 128;
 // Collect neighboring layouts and discard transient rows during fast scrolling.
 static const int64_t kBatchWindowMillis = 150;
+static const int64_t kTrackSaveDelaySeconds = 2;
 
 @implementation SGSpotifyTrackCounts {
     SGSpotifyCountTransport _transport;
@@ -225,6 +233,7 @@ static const int64_t kBatchWindowMillis = 150;
     dispatch_queue_t _queue;
     NSMutableArray<SGCountListener> *_waiting;
     NSDictionary *_snapshot;
+    NSObject *_pendingSave;
     BOOL _busy;
 }
 + (instancetype)shared {
@@ -242,11 +251,31 @@ static const int64_t kBatchWindowMillis = 150;
     _transport = [transport copy];
     _queue = dispatch_queue_create("retrine.track-counts", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
     _waiting = [NSMutableArray array];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(enteredBackground:)
+                                              name:@"UIApplicationDidEnterBackgroundNotification" object:nil];
     dispatch_async(_queue, ^{
         NSDictionary *snapshot = [self->_cache snapshot];
         dispatch_async(dispatch_get_main_queue(), ^{ [self publish:snapshot]; });
     });
     return self;
+}
+- (void)enteredBackground:(NSNotification *)notification {
+    dispatch_async(_queue, ^{ [self flushPendingSave]; });
+}
+- (void)flushPendingSave {
+    if (!_pendingSave) return;
+    _pendingSave = nil;
+    [_cache save];
+}
+- (void)schedulePersistence:(dispatch_block_t)save onQueue:(dispatch_queue_t)queue {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kTrackSaveDelaySeconds * NSEC_PER_SEC), queue, save);
+}
+- (void)markDirty {
+    if (_pendingSave) return;
+    NSObject *token = _pendingSave = [NSObject new];
+    [self schedulePersistence:^{
+        if (self->_pendingSave == token) [self flushPendingSave];
+    } onQueue:_queue];
 }
 - (void)loadTrack:(NSString *)uri current:(BOOL (^)(void))current completion:(void (^)(NSNumber *))done {
     if (!SGSpotifyValidURI(uri, @"track")) { done(nil); return; }
@@ -310,8 +339,8 @@ static const int64_t kBatchWindowMillis = 150;
                     NSNumber *count = counts[uri];
                     [self->_cache storeCounts:count ? @{uri: count} : nil forURI:uri];
                 }
-                if (missing.count) [self->_cache save];
                 NSDictionary *snapshot = [self->_cache snapshot];
+                if (missing.count) [self markDirty];
                 dispatch_async(dispatch_get_main_queue(), ^{
                     [self publish:snapshot];
                     for (SGCountListener listener in listeners) listener(counts ?: @{});

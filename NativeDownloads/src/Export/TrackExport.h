@@ -31,4 +31,6 @@ void SAPClearAudioExports(void (^completion)(BOOL,NSString *));
 
 // Manager pipeline: prefer reusable files in format; otherwise return tagged Ogg
 // for independent M4A conversion. Does not change the saved format preference.
-void SAPExportAudioURIForBatch(NSString *uri,NSString *format,void (^progress)(NSString *),void (^completion)(NSArray<NSURL *> *,NSString *));
+// Returns a main-queue-safe cancellation block scoped to this request (including
+// any deferred admission while a previous job's cleanup settles).
+dispatch_block_t SAPExportAudioURIForBatch(NSString *uri,NSString *format,void (^progress)(NSString *),void (^completion)(NSArray<NSURL *> *,NSString *));

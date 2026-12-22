@@ -4,7 +4,9 @@
 #import "../harness-fail.h"
 #import "Settings/SGPageStyle.h"
 bool harnessRegister(CFURLRef url, CTFontManagerScope scope, CFErrorRef *error);
+bool harnessUnregister(CFURLRef url, CTFontManagerScope scope, CFErrorRef *error);
 #define CTFontManagerRegisterFontsForURL harnessRegister
+#define CTFontManagerUnregisterFontsForURL harnessUnregister
 static BOOL inspected;
 static CFArrayRef inspectFont(CFURLRef url) CF_RETURNS_RETAINED {
     inspected = YES;
@@ -42,6 +44,7 @@ void harnessImportPlaceholder(NSURL *url, NSURL *metadata, NSURL *materialized, 
 }
 void harnessRemoveCustom(dispatch_block_t done) { removeImported(importIdentity(), done); }
 void harnessImport(NSURL *url, dispatch_block_t done) { import(@[url], ^(UIAlertController *alert){ done(); }); }
+void harnessImportPair(NSArray *urls, dispatch_block_t done) { import(urls, ^(UIAlertController *alert){ done(); }); }
 void harnessImportFiles(NSArray *urls, dispatch_block_t done) {
     inspected = NO;
     import(urls, ^(UIAlertController *alert){

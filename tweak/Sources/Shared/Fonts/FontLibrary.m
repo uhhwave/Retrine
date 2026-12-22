@@ -164,6 +164,22 @@ static NSURL *familyFolder(NSString *identifier) {
     return [libraryFolder() URLByAppendingPathComponent:identifier isDirectory:YES];
 }
 
+static NSArray<NSString *> *launchFiles;
+static NSString *launchLibrary;
+
+void SGFontPinLaunchFiles(NSArray<NSString *> *customFiles, NSString *libraryIdentifier) {
+    launchFiles = [customFiles copy];
+    launchLibrary = [libraryIdentifier copy];
+}
+
+BOOL SGFontLaunchFile(NSString *leaf) {
+    return [launchFiles containsObject:leaf];
+}
+
+static NSURL *removalMarker(NSString *identifier) {
+    return [familyFolder(identifier) URLByAppendingPathComponent:@".removed"];
+}
+
 static long long sizeOf(NSURL *url) {
     NSNumber *size = [url resourceValuesForKeys:@[NSURLFileSizeKey] error:nil][NSURLFileSizeKey];
     return size ? size.longLongValue : -1;
@@ -172,6 +188,7 @@ static long long sizeOf(NSURL *url) {
 BOOL SGFontLibraryInstalled(NSString *identifier) {
     SGLibraryFont *font = SGFontLibraryFont(identifier);
     if (!font) return NO;
+    if ([NSFileManager.defaultManager fileExistsAtPath:removalMarker(identifier).path]) return NO;
     NSURL *folder = familyFolder(identifier);
     for (const SGFontFileLine *file = font.line->files; file < font.line->files + 5 && file->name; file++) {
         if (sizeOf([folder URLByAppendingPathComponent:file->name]) != file->size) return NO;
@@ -229,6 +246,11 @@ static NSArray<NSURL *> *fontFiles(SGLibraryFont *font) {
 // Registration queue.
 static NSString *registerOnQueue(SGLibraryFont *font) {
     NSString *identifier = font.identifier;
+    NSFileManager *files = NSFileManager.defaultManager;
+    if (![launchLibrary isEqual:identifier] && [files fileExistsAtPath:removalMarker(identifier).path]) {
+        [files removeItemAtURL:familyFolder(identifier) error:nil];
+        return nil;
+    }
     NSString *known = registeredFamilies()[identifier];
     if (known) return known;
     if (!SGFontLibraryInstalled(identifier)) return nil;
@@ -281,13 +303,16 @@ NSString *SGFontLibraryRegisteredFamily(NSString *identifier) {
     return families()[identifier];
 }
 
+static NSMutableDictionary<NSString *, NSNumber *> *removals;
+
 void SGFontLibraryRegisterAsync(NSString *identifier, void (^done)(NSString *family)) {
     SGLibraryFont *font = SGFontLibraryFont(identifier);
+    NSUInteger generation = [removals[identifier] unsignedIntegerValue];
     dispatch_async(registrationQueue(), ^{
         NSString *family = font ? registerOnQueue(font) : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             // A removal that ran after the registration has taken the files and the family away.
-            BOOL here = family && SGFontLibraryInstalled(identifier);
+            BOOL here = family && generation == [removals[identifier] unsignedIntegerValue] && SGFontLibraryInstalled(identifier);
             if (here && publish(identifier, family)) changed(identifier);
             if (done) done(here ? family : nil);
         });
@@ -301,16 +326,25 @@ void SGFontLibraryRegisterInstalled(void) {
 void SGFontLibraryRemove(NSString *identifier) {
     SGLibraryFont *font = SGFontLibraryFont(identifier);
     if (!font) return;
+    __block BOOL removed = YES;
     dispatch_sync(registrationQueue(), ^{
-        for (NSURL *url in fontFiles(font)) {
-            if ([registered() containsObject:url.path]) {
-                CTFontManagerUnregisterFontsForURL((__bridge CFURLRef)url, kCTFontManagerScopeProcess, NULL);
-                [registered() removeObject:url.path];
+        if ([launchLibrary isEqual:identifier]) {
+            removed = [NSData.data writeToURL:removalMarker(identifier) atomically:YES];
+            if (!removed) return;
+        } else {
+            for (NSURL *url in fontFiles(font)) {
+                if ([registered() containsObject:url.path]) {
+                    CTFontManagerUnregisterFontsForURL((__bridge CFURLRef)url, kCTFontManagerScopeProcess, NULL);
+                    [registered() removeObject:url.path];
+                }
             }
+            [NSFileManager.defaultManager removeItemAtURL:familyFolder(identifier) error:nil];
         }
-        [NSFileManager.defaultManager removeItemAtURL:familyFolder(identifier) error:nil];
         [registeredFamilies() removeObjectForKey:identifier];
     });
+    if (!removed) return;
+    if (!removals) removals = [NSMutableDictionary dictionary];
+    removals[identifier] = @([removals[identifier] unsignedIntegerValue] + 1);
     [families() removeObjectForKey:identifier];
     NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
     if (SGAppFontChosen() == SGAppFontLibrary && [[store stringForKey:SGKeyAppFontLibrary] isEqualToString:identifier]) {
@@ -402,8 +436,16 @@ static double sg_progress;            // main thread
     NSFileManager *files = NSFileManager.defaultManager;
     NSURL *target = familyFolder(_font.identifier);
     NSError *error = nil;
-    [files removeItemAtURL:target error:nil];
-    if (![files moveItemAtURL:_incoming toURL:target error:&error]) {
+    if ([launchLibrary isEqual:_font.identifier]) {
+        // The catalog is immutable for this process. Keep Core Text's original URLs and inodes.
+        [files removeItemAtURL:_incoming error:nil];
+        NSURL *marker = removalMarker(_font.identifier);
+        if ([files fileExistsAtPath:marker.path]) [files removeItemAtURL:marker error:&error];
+    } else {
+        [files removeItemAtURL:target error:nil];
+        [files moveItemAtURL:_incoming toURL:target error:&error];
+    }
+    if (error) {
         [self fail:[NSString stringWithFormat:SGL(@"settings.font.library.error.disk", @"The font could not be saved on this iPhone: %@"), error.localizedDescription]];
         return;
     }

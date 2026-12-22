@@ -96,7 +96,10 @@ static NSDictionary *withEdit(NSDictionary *metadata, NSString *uri) {
 }
 
 - (void)editsChanged:(NSNotification *)note {
-    if ([note.object isEqual:_track]) [self show:SGPlayerState()];
+    if (!note.object && SGLocalFileIs(_track)) {
+        // The lyrics engine and artwork observers only refresh for the current URI.
+        [NSNotificationCenter.defaultCenter postNotificationName:SGLocalFileEditsDidChangeNotification object:_track];
+    } else if ([note.object isEqual:_track]) [self show:SGPlayerState()];
 }
 
 @end

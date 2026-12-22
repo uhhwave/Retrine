@@ -219,12 +219,26 @@ static NSInteger plainRestPosition(SPTPlayerState *state) {
     [self cancelAwakeDeadline];
     if (_plain && !plain) [self stir];
     _plain = plain;
-    __block BOOL timing = YES;
-    if (!_sample) [self loadSavedTranslationThen:^{
-        [self countTranslations];
-        if (!timing) [self restyle];
-    }];
-    timing = NO;
+    if (!_sample) {
+        NSMutableArray<NSString *> *before = [NSMutableArray arrayWithCapacity:count];
+        for (SGKaraokeLine *line in _lines) [before addObject:[line.translation copy] ?: @""];
+        __block BOOL timing = YES;
+        [self loadSavedTranslationThen:^{
+            BOOL made = self->_madeTranslation, has = self->_hasTranslation, missing = self->_untranslated;
+            [self countTranslations];
+            if (timing) return;
+            for (NSUInteger i = 0; i < count; i++) {
+                if (![before[i] isEqualToString:self->_lines[i].translation ?: @""]) {
+                    [self restyle];
+                    return;
+                }
+            }
+            if (made != self->_madeTranslation || has != self->_hasTranslation || missing != self->_untranslated)
+                [self offerExtras];
+            [self queueAutomaticTranslation];
+        }];
+        timing = NO;
+    }
     [self analyzeLanguage];
     if (!_sample) [self takeSavedAI];
     NSInteger sungTo = 0;   // the top of the song counts as where the singing before the first line ends

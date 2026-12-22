@@ -182,13 +182,20 @@ NSURLSessionDataTask *SGLyricsTranslationSendOnce(NSURLRequest *request, void (^
 
 NSURLSessionDataTask *SGLyricsTranslationSendOnceUpTo(NSURLRequest *request, NSUInteger limit, void (^finished)(NSData *, NSInteger, NSError *)) {
     SGLyricsTranslationRequest *receiver = [SGLyricsTranslationRequest new];
-    receiver.data = [NSMutableData data]; receiver.finished = finished; receiver.limit = limit;
+    receiver.data = [NSMutableData data];
+    receiver.limit = limit;
+    receiver.finished = ^(NSData *data, NSInteger status, NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{ finished(data, status, error); });
+    };
+    NSOperationQueue *queue = [NSOperationQueue new];
+    queue.maxConcurrentOperationCount = 1;
+    queue.qualityOfService = NSQualityOfServiceUtility;
     NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     config.URLCache = nil; config.HTTPCookieStorage = nil; config.URLCredentialStorage = nil;
     config.HTTPShouldSetCookies = NO; config.timeoutIntervalForResource = 20;
     NSMutableURLRequest *bounded = [request mutableCopy];
     bounded.timeoutInterval = 20; bounded.HTTPShouldHandleCookies = NO;
-    NSURLSession *session = [NSURLSession sessionWithConfiguration:config delegate:receiver delegateQueue:NSOperationQueue.mainQueue];
+    NSURLSession *session = [NSURLSession sessionWithConfiguration:config delegate:receiver delegateQueue:queue];
     NSURLSessionDataTask *task = [session dataTaskWithRequest:bounded];
     [task resume];
     return task;

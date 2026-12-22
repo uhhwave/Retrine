@@ -6,7 +6,6 @@
 
 @protocol SGRCollectionState <NSObject>
 + (id)saved;
-- (BOOL)contains:(id)state;
 - (NSInteger)rawValue;
 @end
 
@@ -160,18 +159,21 @@ static char kWatchKey;
 static void subscribe(SGRFollowWatch *watch, id provider) {
     Class stateClass = NSClassFromString(@"SPTCollectionPlatformState");
     if (![stateClass respondsToSelector:@selector(saved)]) return;
-    id saved = [(Class<SGRCollectionState>)stateClass saved];
+    id<SGRCollectionState> saved = [(Class<SGRCollectionState>)stateClass saved];
+    if (![saved respondsToSelector:@selector(rawValue)]) return;
+    NSInteger savedMask = saved.rawValue;
+    if (!savedMask) return;
     __weak SGRFollowWatch *weakWatch = watch;
     NSURL *uri = watch.uri;
     watch.subscribed = YES;
     SGLog(@"artist: follow subscribes for %@ on %@", uri.absoluteString, NSStringFromClass([provider class]));
     watch.token = [(id<SGRCollectionStateProvider>)provider subscribeCollectionStateForURL:uri completion:^(id state, NSError *error) {
-        if (error || ![state respondsToSelector:@selector(contains:)]) {
+        if (error || ![state respondsToSelector:@selector(rawValue)]) {
             SGLog(@"artist: follow state for %@ unreadable: %@ %@", uri.absoluteString, [state class], error);
             return;
         }
-        NSInteger raw = [state respondsToSelector:@selector(rawValue)] ? [(id<SGRCollectionState>)state rawValue] : -1;
-        BOOL following = [(id<SGRCollectionState>)state contains:saved];
+        NSInteger raw = [(id<SGRCollectionState>)state rawValue];
+        BOOL following = (raw & savedMask) == savedMask;
         dispatch_async(dispatch_get_main_queue(), ^{
             SGRFollowWatch *current = weakWatch;
             if (!current || current.following == following) return;

@@ -24,6 +24,10 @@
 NSArray<SGLibraryFont *> *SGFontLibrary(void);
 SGLibraryFont *SGFontLibraryFont(NSString *identifier);
 
+// Captured before installing the hooks, immutable while the registration queues serve the pages.
+void SGFontPinLaunchFiles(NSArray<NSString *> *customFiles, NSString *libraryIdentifier);
+BOOL SGFontLaunchFile(NSString *leaf);
+
 // Every file of the family is in its folder at its catalog size.
 BOOL SGFontLibraryInstalled(NSString *identifier);
 // Registers the installed family's files with Core Text for this process and answers the family name the files
@@ -51,5 +55,5 @@ NSString *SGFontLibraryDownloading(void);
 double SGFontLibraryProgress(void);
 void SGFontLibraryDownload(NSString *identifier, void (^done)(NSString *error));
 void SGFontLibraryCancel(void);
-// Unregisters and deletes the family's files. When it was the app's font, Spotify's comes back.
+// Removes the installation. The launch font remains registered until exit.
 void SGFontLibraryRemove(NSString *identifier);

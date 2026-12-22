@@ -51,6 +51,7 @@ static BOOL sg_shut;
 // Spotify's player (NowPlayingViewController) once laid out in a window, until it goes: the screen goes up in its
 // scene, and only while it is on screen.
 static __weak UIViewController *sg_player;
+static __weak UIViewController *sg_dismissingPlayer;
 
 #pragma mark - the screen
 
@@ -63,6 +64,9 @@ typedef NS_ENUM(NSUInteger, LandscapeScrub) {
 
 @implementation SGRLandscapeLyricsController {
     SGRArtworkField *_field;
+    UIView *_backdrop;
+    SGRPlayerBackgroundKind _background;
+    CGSize _laidOutSize;
     UIImageView *_cover;
     UIView *_scrim;
     UILabel *_clock, *_elapsed, *_remaining;
@@ -130,7 +134,6 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
     _field = [[SGRArtworkField alloc] initWithFrame:self.view.bounds];
     _field.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _field.showsBackdrop = YES;
-    _field.fluid = YES;
     [self.view addSubview:_field];
 
     _cover = [UIImageView new];
@@ -237,7 +240,26 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
     SGRLyricsHoldAwake(self, NO);
 }
 
+- (void)syncBackground:(SPTPlayerState *)state {
+    SGRPlayerBackgroundKind kind = SGRPlayerBackground();
+    if (kind != _background) {
+        _background = kind;
+        [_backdrop removeFromSuperview];
+        _backdrop = SGRPlayerBackdropPreview();
+        if (_backdrop) {
+            _backdrop.frame = _field.bounds;
+            _backdrop.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            [_field addSubview:_backdrop];
+        }
+        _field.backdropCovered = _backdrop != nil;
+    }
+    BOOL withoutClip = SGRPlayerTrackHasNoClip();
+    SGRPlayerConfigureField(_field, withoutClip);
+    _field.motionHeld = state.isPaused || _backdrop || (withoutClip && SGRPlayerNoClipHoldEnabled());
+}
+
 - (void)landscapeSettingsChanged {
+    [self syncBackground:SGPlayerState()];
     _cinema = SGFlag(SGRKeyLandscapeCinema, NO);
     _right = SGFlag(SGRKeyLandscapeRight, NO);
     _awake = SGFlag(SGRKeyLandscapeAwake, NO);
@@ -272,10 +294,17 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
     _lyrics.renderingSuspended = YES;
 }
 
+- (BOOL)hasLandscapeLayout {
+    [self.viewIfLoaded layoutIfNeeded];
+    return _laidOutSize.height > 0 && _laidOutSize.width > _laidOutSize.height &&
+        CGSizeEqualToSize(_laidOutSize, self.viewIfLoaded.bounds.size);
+}
+
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     CGRect safe = UIEdgeInsetsInsetRect(self.view.bounds, self.view.safeAreaInsets);
-    if (safe.size.width <= safe.size.height) return;
+    _laidOutSize = CGSizeZero;
+    if (CGRectIsEmpty(safe) || safe.size.width <= safe.size.height) return;
     if (!_progress.hidden) {
         CGFloat stamp = 74;
         safe.size.height -= kControlSide;
@@ -343,6 +372,7 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
         SPTPlayerState *state = SGPlayerState();
         _cd.playbackVisible = state.isPlaying && !state.isPaused;
     }
+    _laidOutSize = self.view.bounds.size;
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -447,6 +477,7 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
 - (void)titleSettingsChanged:(NSNotification *)note { [self updateTitleForState:SGPlayerState()]; }
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
+    [self syncBackground:state];
     if (_cd) _cd.playbackVisible = SGFlag(SGRKeyPlayerCoverCD, NO) && state.isPlaying && !state.isPaused;
     NSString *track = SGURIString(state.track.URI);
     if (track != _track && ![track isEqualToString:_track]) {
@@ -461,7 +492,6 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
     [_play setImage:[UIImage systemImageNamed:state.isPaused ? @"play.fill" : @"pause.fill" withConfiguration:
         [UIImageSymbolConfiguration configurationWithPointSize:30 weight:UIImageSymbolWeightBold]] forState:UIControlStateNormal];
     _play.accessibilityLabel = state.isPaused ? SGL(@"settings.player.landscape.play", @"Play") : SGL(@"settings.player.landscape.pause", @"Pause");
-    _field.motionHeld = state.isPaused;
     // A pause brings the controls back and keeps them; playing again, from here or anywhere, starts the
     // clock. The tap on the play button cannot: the state saying so arrives a beat after it.
     if (state.isPaused) [self setControlsShown:YES];
@@ -697,7 +727,15 @@ static void requestOrientations(UIWindowScene *scene, UIInterfaceOrientationMask
     UIWindowSceneGeometryPreferencesIOS *preferences = [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:mask];
     [scene requestGeometryUpdateWithPreferences:preferences errorHandler:^(NSError *error) {
         SGLog(@"redesign player: the scene did not turn: %@", error.localizedDescription);
-        dispatch_async(dispatch_get_main_queue(), ^{ reveal(window); });
+        if (mask != UIInterfaceOrientationMaskLandscape) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIWindow *requested = window;
+            if (!requested || requested != sg_window || requested.windowScene != scene) return;
+            if (UIInterfaceOrientationIsLandscape(scene.interfaceOrientation) &&
+                [(SGRLandscapeLyricsController *)requested.rootViewController hasLandscapeLayout])
+                reveal(requested);
+            else SGRPlayerShowLandscape(NO);
+        });
     }];
 }
 
@@ -800,11 +838,35 @@ static void reconcileOrientation(BOOL active, BOOL lyrics, BOOL player) {
 %hook _TtC19NowPlaying_ViewImpl24NowPlayingViewController
 - (void)viewDidLayoutSubviews {
     %orig;
-    if (((UIViewController *)self).viewIfLoaded.window) sg_player = (UIViewController *)self;
+    UIViewController *player = (UIViewController *)self;
+    if (player.viewIfLoaded.window && player != sg_dismissingPlayer) {
+        sg_dismissingPlayer = nil;
+        sg_player = player;
+    }
 }
 
 - (void)viewWillDisappear:(BOOL)animated {
-    if (sg_player == (UIViewController *)self) sg_player = nil;
+    UIViewController *player = (UIViewController *)self;
+    if (sg_player == player) {
+        sg_player = nil;
+        id<UIViewControllerTransitionCoordinator> coordinator = player.transitionCoordinator;
+        if (coordinator.isInteractive) {
+            sg_dismissingPlayer = player;
+            __weak UIViewController *weakPlayer = player;
+            BOOL registered = [coordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+                BOOL cancelled = context.isCancelled;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    UIViewController *owner = weakPlayer;
+                    if (!owner || sg_dismissingPlayer != owner) return;
+                    sg_dismissingPlayer = nil;
+                    if (!cancelled || !owner.viewIfLoaded.window) return;
+                    sg_player = owner;
+                    orientationChanged(sg_generatingOrientation);
+                });
+            }];
+            if (!registered) sg_dismissingPlayer = nil;
+        }
+    }
     %orig;
 }
 %end

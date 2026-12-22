@@ -117,16 +117,16 @@ static const NSTimeInterval kBrowseHold = 3;   // after scrolling by hand, how l
 
 // The Music app decides on its controls here, by the flick the finger leaves: toward the lines to come hides them, back toward the ones sung brings them back.
 - (void)scrollViewWillEndDragging:(UIScrollView *)scrollView withVelocity:(CGPoint)velocity targetContentOffset:(inout CGPoint *)target {
-    if (self.browsingFlicked) self.browsingFlicked(velocity.y);
+    if (_browsing && self.browsingFlicked) self.browsingFlicked(velocity.y);
 }
 
 // Plain text has no song to follow back to: it stays where it was scrolled to, as a page of text does.
 - (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
-    if (!decelerate && !_plain) [self performSelector:@selector(followSong) withObject:nil afterDelay:kBrowseHold];
+    if (_browsing && !decelerate && !_plain) [self performSelector:@selector(followSong) withObject:nil afterDelay:kBrowseHold];
 }
 
 - (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView {
-    if (!_plain) [self performSelector:@selector(followSong) withObject:nil afterDelay:kBrowseHold];
+    if (_browsing && !_plain) [self performSelector:@selector(followSong) withObject:nil afterDelay:kBrowseHold];
 }
 
 - (void)followSong {

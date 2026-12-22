@@ -191,10 +191,10 @@ static NSArray<QueueTrack *> *songs(NSString *prefix, NSInteger count) {
 }
 
 static NSUInteger revision;
-// Spotify reports `current` playing, `past` its History oldest first (its state lists it newest first) and `future`.
+// Spotify reports `current` playing, `past` its History oldest first and `future`.
 static void spotify(SPTPlayerTrack *current, NSArray *past, NSArray *future) {
     [state setValue:current forKey:@"track"];
-    [state setValue:past.reverseObjectEnumerator.allObjects forKey:@"reverse"];
+    [state setValue:past forKey:@"reverse"];
     [state setValue:future forKey:@"future"];
     player.currentQueue.track = current;
     player.currentQueue.prevTracks = past;

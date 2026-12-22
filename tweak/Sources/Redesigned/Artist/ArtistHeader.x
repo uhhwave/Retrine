@@ -83,7 +83,6 @@ NSString *SGRArtistURI(UIView *page, NSString *moreIdentifier) {
 
 // A picture shorter than this is one mid load.
 static const CGFloat kMinHero = 120;
-static const CGFloat kPortraitDissolveShare = 0.30;
 // How far at most the photo starts above the header's container, under the status bar.
 static const CGFloat kTopOverscanMax = 36;
 // On wide/landscape windows, cap artwork height to a share of the page so name, actions and list stay reachable.
@@ -268,15 +267,14 @@ static void teardownShift(UIView *header, UIView *container) {
 @end
 
 // Filter the live surface before its single dissolve; a separate material over the fade adds a second edge.
-static void blurReflection(CAReplicatorLayer *layer, CGFloat title) {
+static void blurReflection(CAReplicatorLayer *layer, CGFloat fold) {
     CAFilter *blur = [NSClassFromString(@"CAFilter") filterWithType:@"variableBlur"];
     if (!blur) return;
     CGRect bounds = layer.bounds;
     CAGradientLayer *arc = [CAGradientLayer layer];
     arc.frame = bounds;
     arc.colors = @[(id)UIColor.clearColor.CGColor, (id)UIColor.blackColor.CGColor];
-    SGRHeroArcRamp(arc, bounds.size.width, bounds.size.height, title - SGRHeaderInfoTitleRise,
-                   title + SGRHeaderInfoTitleRise / 2);
+    SGRHeroArcRamp(arc, bounds.size.width, bounds.size.height, fold - SGRHeaderInfoTitleRise, fold);
     UIGraphicsImageRendererFormat *format = UIGraphicsImageRendererFormat.defaultFormat;
     format.scale = 1;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:bounds format:format];
@@ -284,7 +282,7 @@ static void blurReflection(CAReplicatorLayer *layer, CGFloat title) {
         [arc renderInContext:ctx.CGContext];
     }];
     [blur setValue:(__bridge id)mask.CGImage forKey:@"inputMaskImage"];
-    [blur setValue:@(SGRHeaderInfoTitleRise / 2) forKey:@"inputRadius"];
+    [blur setValue:@(SGRHeaderInfoTitleRise / 4) forKey:@"inputRadius"];
     [blur setValue:@YES forKey:@"inputNormalizeEdges"];
     layer.filters = @[blur];
 }
@@ -304,6 +302,7 @@ static void blurReflection(CAReplicatorLayer *layer, CGFloat title) {
 // The same view again only re-reads it.
 - (void)followArtwork:(UIImageView *)source;
 - (void)updateAppleArtwork:(UIView *)header name:(NSString *)name;
+- (void)updateAppleArtwork:(UIView *)header name:(NSString *)name cell:(UICollectionViewCell *)cell;
 // The scroll veil over the photo (Kit/SGRHeroVeil.h); nil while it is off.
 @property (nonatomic, readonly) SGRHeroVeil *veil;
 @end
@@ -448,11 +447,11 @@ static BOOL adaptivePhotoOn(void) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     [_veil artWillLayOut];
-    _stage.frame = photo;
     CAReplicatorLayer *reflection = (CAReplicatorLayer *)_stage.superview.layer;
-    if (!CGRectEqualToRect(reflection.frame, bounds)) {
+    if (!CGRectEqualToRect(reflection.frame, bounds) || !CGRectEqualToRect(_stage.frame, photo)) {
+        _stage.frame = photo;
         reflection.frame = bounds;
-        if (!CGRectIsEmpty(bounds)) blurReflection(reflection, photo.size.height - SGRHeaderInfoTitleRise);
+        if (!CGRectIsEmpty(bounds)) blurReflection(reflection, photo.size.height);
     }
     reflection.instanceCount = _reflectionHeight > 0 ? 2 : 1;
     // Overlap by a texel even at 1x so a fractional pull cannot expose the field at the fold.
@@ -554,6 +553,11 @@ static BOOL adaptivePhotoOn(void) {
 
 #endif
 - (void)updateAppleArtwork:(UIView *)header name:(NSString *)name {
+    [self updateAppleArtwork:header name:name cell:nil];
+}
+- (void)updateAppleArtwork:(UIView *)header name:(NSString *)name cell:(UICollectionViewCell *)cell {
+    UIView *page = SGRArtistPageOf(header);
+    if (cell && (!page || SGRArtistPageOf(cell) != page)) return;
     UIView *previous = _profileHeader;
     if (previous && previous != header && objc_getAssociatedObject(previous, &kBoundHeroKey) == self) {
         SGArtistProfileBind(previous, nil, nil, nil, nil);
@@ -604,7 +608,6 @@ static BOOL adaptivePhotoOn(void) {
     NSString *identifier = more.accessibilityIdentifier;
     // A generic identifier is not a page identity.
     if (![identifier hasPrefix:@"Components.UI.ContextMenuButton-"]) return;
-    UIView *page = SGRArtistPageOf(header);
     NSString *identity = SGRArtistURI(page, identifier);
     if (!identity) return; // a transient missing button must not erase displayed artwork
     if (![_artistIdentity isEqual:identity]) {
@@ -637,7 +640,10 @@ static BOOL adaptivePhotoOn(void) {
     NSMutableArray *titles = [NSMutableArray array], *tracks = [NSMutableArray array];
     if (SGMotionArtistHasMatch(identity, name)) {
         if (motion && !_motion.visiblePoster) SGRArtistField(self).awaitingArtwork = YES;
-    } else SGRArtistCollectTitles(page, titles, tracks);
+    } else {
+        UIView *root = cell && [_request.identity isEqual:identity] ? cell : page;
+        SGRArtistCollectTitles(root, titles, tracks);
+    }
     [_request updateIdentity:identity name:name titles:titles tracks:tracks photo:photo
         motion:motion currentIdentity:^NSString *{
             SGRArtistHero *hero = weakSelf;
@@ -657,7 +663,7 @@ static void detachProfile(UIView *header) {
 
 #ifndef SG_ARTIST_HEADER_ARTWORK_TEST
 // The dissolve follows the resting container and the measured title, not the stretched photo.
-static void applyHero(UIView *container, UIView *artwork, CGFloat bottom, CGFloat collapseOffset, BOOL fitHeight, UIColor *fieldColor) {
+static void applyHero(UIView *container, UIView *artwork, CGFloat bottom, CGFloat totalH, CGFloat collapseOffset, BOOL fitHeight, UIColor *fieldColor) {
     SGRArtistHero *hero = objc_getAssociatedObject(container, &kHeroKey);
     if (!hero) {
         hero = [[SGRArtistHero alloc] initWithFrame:CGRectZero];
@@ -670,9 +676,10 @@ static void applyHero(UIView *container, UIView *artwork, CGFloat bottom, CGFloa
     // it was, so nothing new covers the list.
     CGFloat overhang = container.window ? MIN(kTopOverscanMax, MAX(0, container.window.safeAreaInsets.top)) : 0;
     CGFloat visible = MAX(kMinHero, round(bottom));
-    hero.reflectionHeight = SGRHeaderInfoTitleRise;
+    // Keep the original framing; only the mirrored edge continues under the actions to the tabs.
+    hero.reflectionHeight = MAX(0, totalH - visible);
     CGFloat target = visible + overhang + hero.reflectionHeight;
-    hero.dissolveHeight = hero.reflectionHeight + MIN(visible, MAX(SGRHeaderInfoTitleRise, round(visible * kPortraitDissolveShare)));
+    hero.dissolveHeight = hero.reflectionHeight + SGRHeaderInfoTitleRise;
     if (hero.restHeight != target) {
         hero.restHeight = target;
         [hero setNeedsLayout];
@@ -872,7 +879,7 @@ static void applyHeader(UIView *header, BOOL full) {
     setTabsShift(shiftState, tabs, shift);
     placeInfo(info, container, host, tabs, width, totalH, collapseOffset, firstPlacement);
     CGFloat bottom = tabs ? targetArt : MIN(targetArt, nativeH - SGRHeaderInfoBottom - contentH + SGRHeaderInfoTitleRise);
-    applyHero(container, artwork, bottom, collapseOffset, targetArt < fullArt, fieldColor);
+    applyHero(container, artwork, bottom, totalH, collapseOffset, targetArt < fullArt, fieldColor);
     SGRArtistHero *hero = objc_getAssociatedObject(container, &kHeroKey);
     // The container scrolls with the page's scroll view, the hero and the info with it.
     SGRHeroVeil *veil = hero.veil;
@@ -974,17 +981,21 @@ static void applyContent(UIView *header, UIView *container, SGRHeaderInfo *info,
 
 // Release rows can land after the header's last pass. Read their evidence then,
 // rather than a timer which either guesses too early or keeps a page alive.
-%hook _TtC12Element_List18CollectionViewCell
-- (void)layoutSubviews {
-    %orig;
-    UIView *page = SGRArtistPageOf((UIView *)self);
+void SGRArtistSupplyCellEvidence(UICollectionViewCell *cell) {
+    UIView *page = SGRArtistPageOf(cell);
     SGRArtistHeaderReference *reference = objc_getAssociatedObject(page, &kPageHeaderKey);
     UIView *header = reference.header;
     if (!header) return;
     UIView *container = containerOf(header);
     UIView *title = SGRFindByIdentifier(header, @"Encore.AdaptiveTitle", &kTitleKey);
     NSString *name = SGRFirstLabelText(title) ?: SGRFirstLabelText(keepBar(header));
-    [(SGRArtistHero *)objc_getAssociatedObject(container, &kHeroKey) updateAppleArtwork:header name:name];
+    [(SGRArtistHero *)objc_getAssociatedObject(container, &kHeroKey) updateAppleArtwork:header name:name cell:cell];
+}
+
+%hook _TtC12Element_List18CollectionViewCell
+- (void)layoutSubviews {
+    %orig;
+    SGRArtistSupplyCellEvidence((UICollectionViewCell *)self);
 }
 %end
 

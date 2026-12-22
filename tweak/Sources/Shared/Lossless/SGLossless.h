@@ -23,8 +23,12 @@ uint64_t SGLosslessReserve(uint64_t *epoch);
 BOOL SGLosslessCurrent(uint64_t token, uint64_t epoch);
 // A zero token with release drops the retained search only if no attempt owns it.
 void SGLosslessCancel(uint64_t token, BOOL release);
+typedef NS_ENUM(NSInteger, SGLosslessAnchorFailure) {
+    SGLosslessAnchorTransient,
+    SGLosslessAnchorCorrelation,
+};
 NSDictionary *_Nullable SGLosslessAnchorReserved(uint64_t token, uint64_t epoch, NSString *path, double hintSeconds,
-                                                 NSString *_Nullable *_Nonnull error);
+                                                 NSString *_Nullable *_Nonnull error, SGLosslessAnchorFailure *_Nullable failure);
 // Off-render discontinuity. Wakes only an attempt from an earlier source epoch.
 void SGLosslessSourceChanged(void);
 FOUNDATION_EXPORT NSNotificationName const SGLosslessWriterFailed; // main, object: retired token

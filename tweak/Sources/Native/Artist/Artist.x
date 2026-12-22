@@ -8,7 +8,7 @@
 //
 // Only the heading names the section, so the list remembers the heading above every cell it sizes
 // and a hidden section's cells all answer height 0, down to the next heading. The headings are
-// told apart by their English titles.
+// told apart by their localized titles.
 #import <objc/runtime.h>
 #import "Core/SGImageContext.h"
 #import "Core/SGCore.h"
@@ -142,8 +142,14 @@ static UIView *childOfHeader(UIView *view, UIView *header) {
 // the header's stack views crash on anything that changes their layout.
 static void closeUpTitle(UIView *header) {
     // The badge first: an artist without one is left alone before anything else is looked for.
-    UIView *badge = SGFindIdentifier(header, kBadge, &kBadgeKey);
-    if (!badge || badge.superview != header) return;
+    UIView *badge = nil;
+    for (UIView *child in header.subviews) {
+        if ([child.accessibilityIdentifier hasPrefix:kBadge]) {
+            badge = child;
+            break;
+        }
+    }
+    if (!badge) return;
     UIView *title = childOfHeader(SGFindIdentifier(header, @"Encore.AdaptiveTitle", &kTitleKey), header);
     UIView *listeners = SGFindIdentifier(header, kMetadata, &kMetadataKey);
     UIView *metadata = childOfHeader(listeners, header);
@@ -411,21 +417,62 @@ static void hideTabBar(UIView *strip) {
 
 #pragma mark - sections
 
-static const SGNativeSectionRule sections[] = {
-    {@"Popular", SGHideArtistPopular, NO},
-    {@"Artist pick", SGHideArtistPick, NO},
-    {@"Popular releases", SGHideArtistReleases, NO},
-    {@"Featuring ", SGHideArtistFeaturing, YES},
-    {@"Music videos", SGHideArtistVideos, NO},
-    {@"Watch more from ", SGHideArtistVideos, YES},
-    {@"About", SGHideArtistAbout, NO},
-    {@"Artist playlists", SGHideArtistPlaylists, NO},
-    {@"Fans also like", SGHideArtistFansAlsoLike, NO},
-    {@"Appears on", SGHideArtistAppearsOn, NO},
-    {@"Discovered on", SGHideArtistDiscoveredOn, NO},
-};
+// Creator_CreatorPageImpl titles (en, ko, es, ja, zh-Hans, ru, vi, cs) exceed the shared 32-rule mask.
+static NSSet<NSString *> *hiddenTitles;
+static BOOL hideFeaturing, hideVideos, hideLiked;
 
-enum { kSections = sizeof(sections) / sizeof(sections[0]) };
+static void refreshSections(void) {
+    hideLiked = SGHidden(SGHideArtistLikedSongs);
+    hideFeaturing = SGHidden(SGHideArtistFeaturing);
+    hideVideos = SGHidden(SGHideArtistVideos);
+    NSMutableSet *titles = [NSMutableSet set];
+    void (^add)(NSArray<NSString *> *) = ^(NSArray<NSString *> *names) {
+        for (NSString *name in names) [titles addObject:name.lowercaseString];
+    };
+    if (SGHidden(SGHideArtistPopular))
+        add(@[@"Popular", @"인기", @"Populares", @"人気の曲", @"热门", @"Популярное", @"Phổ biến", @"Oblíbené"]);
+    if (SGHidden(SGHideArtistPick))
+        add(@[@"Artist pick", @"아티스트 추천", @"Selección del artista", @"アーティストからのおすすめ",
+              @"艺人之选", @"Выбор исполнителя", @"Lựa chọn của nghệ sĩ", @"Výběr umělce"]);
+    if (SGHidden(SGHideArtistReleases))
+        add(@[@"Popular Releases", @"인기 발매 음악", @"Lanzamientos populares", @"ディスコグラフィ",
+              @"热门新歌", @"Популярные релизы", @"Bản phát hành nổi tiếng", @"Populární vydání"]);
+    if (hideVideos)
+        add(@[@"Music videos", @"뮤직비디오", @"Vídeos musicales", @"ミュージックビデオ",
+              @"MV", @"Клипы", @"Video nhạc", @"Videoklipy"]);
+    if (SGHidden(SGHideArtistAbout))
+        add(@[@"About", @"상세정보", @"Información", @"詳細情報", @"关于", @"Инфо", @"Giới thiệu", @"O\u00a0umělci"]);
+    if (SGHidden(SGHideArtistPlaylists))
+        add(@[@"Artist Playlists", @"아티스트 플레이리스트", @"Listas del artista", @"アーティストプレイリスト",
+              @"艺人歌单", @"Плейлисты исполнителя", @"Danh sách phát của nghệ sĩ", @"Playlisty umělce"]);
+    if (SGHidden(SGHideArtistFansAlsoLike))
+        add(@[@"Fans Also Like", @"팬들이 좋아하는 다른 음악", @"Sus fans también escuchan", @"ファンの間で人気",
+              @"粉丝也喜欢", @"Поклонникам также нравится", @"Người hâm mộ cũng thích", @"Fanouškům se dál líbí"]);
+    if (SGHidden(SGHideArtistAppearsOn))
+        add(@[@"Appears On", @"참여 앨범", @"Aparece en", @"参加作品", @"参与的专辑",
+              @"Еще с этим исполнителем", @"Xuất hiện trên", @"Také na těchto albech"]);
+    if (SGHidden(SGHideArtistDiscoveredOn)) add(@[@"Discovered on"]);
+    hiddenTitles = titles;
+}
+
+static BOOL namedHeading(NSString *title, NSString *prefix, NSString *suffix) {
+    return title.length > prefix.length + suffix.length &&
+        (!prefix.length || [title hasPrefix:prefix]) && (!suffix.length || [title hasSuffix:suffix]);
+}
+
+static BOOL sectionHidden(NSString *section) {
+    NSString *title = section.lowercaseString;
+    if ([hiddenTitles containsObject:title]) return YES;
+    // Russian Featuring is just the artist name, with no identifying text.
+    if (hideFeaturing && (namedHeading(title, @"featuring ", @"") || namedHeading(title, @"", @" 피처링") ||
+        namedHeading(title, @"con ", @"") || namedHeading(title, @"", @"をフィーチャー") ||
+        namedHeading(title, @"", @" 精选内容") || namedHeading(title, @"có sự xuất hiện của ", @"") ||
+        namedHeading(title, @"obsahuje: ", @""))) return YES;
+    return hideVideos && (namedHeading(title, @"watch more from ", @"") || namedHeading(title, @"", @"의 동영상 더 보기") ||
+        namedHeading(title, @"ver más de ", @"") || namedHeading(title, @"", @"をもっと見る") ||
+        namedHeading(title, @"观看 ", @" 发布的更多作品") || namedHeading(title, @"больше видео: ", @"") ||
+        namedHeading(title, @"xem thêm từ ", @"") || namedHeading(title, @"podívej se na další obsah od: ", @""));
+}
 
 // The heading's title, or @"" for a cell that is not a heading.
 static NSString *headingIn(UIView *cell) {
@@ -437,20 +484,18 @@ static NSString *headingIn(UIView *cell) {
     return title ?: @"";
 }
 
-static unsigned sectionMask;
-static BOOL hideLiked;
-
 static BOOL collapsed(UICollectionViewCell *cell, NSIndexPath *path) {
-    if (!hideLiked && !sectionMask) return NO;
+    BOOL hideSections = hiddenTitles.count || hideFeaturing;
+    if (!hideLiked && !hideSections) return NO;
     SGNativeListPage page;
     BOOL nested;
     UICollectionView *list = SGNativeOuterList(cell, &nested, &page);
     if (nested || (list ? page != SGNativeArtist : !artistPageOf(cell))) return NO;
     static char likedKey;
     if (hideLiked && SGFindIdentifier(cell, @"Components.UI.LikedSongs.Row", &likedKey)) return YES;
-    if (!sectionMask || !path || !list) return NO;
+    if (!hideSections || !path || !list) return NO;
     NSString *section = SGNativeRecordHeading(list, page, path, headingIn(cell));
-    return section && SGNativeSectionHidden(section, sections, kSections, sectionMask);
+    return section && sectionHidden(section);
 }
 
 %hook _TtC12Element_List18CollectionViewCell
@@ -467,10 +512,7 @@ static BOOL collapsed(UICollectionViewCell *cell, NSIndexPath *path) {
 
 %ctor {
     if (!SGNativeUI()) return;
-    SGObserveNativePreferences(^{
-        sectionMask = SGNativeSectionMask(sections, kSections);
-        hideLiked = SGHidden(SGHideArtistLikedSongs);
-    });
+    SGObserveNativePreferences(^{ refreshSections(); });
     %init;
     SGRequireClasses(@[
         @"_TtC35CreativeWorkPlatform_ImageHeaderKit15ImageHeaderView",

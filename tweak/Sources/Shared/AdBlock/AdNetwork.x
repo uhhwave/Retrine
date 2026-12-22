@@ -12,6 +12,7 @@
 #import "AdBlock.h"
 #import "Protobuf.h"
 #import "OfflineCompanion.h"
+#import "../Account/SGAccountScope.h"
 #import <mach-o/dyld.h>
 #import <mach-o/loader.h>
 
@@ -21,6 +22,8 @@ static BOOL ads, premium, upsells;
 static BOOL premiumSplit;
 static NSDate *started;
 static NSObject *cacheLock;
+static SGAccountScope *customizeScope;
+static char kCustomizeScopeKey;
 static NSData *cachedCustomize;   // the last rewritten customize body, for a 304 and the re-fetches
 static const NSUInteger offlineBodyLimitBytes = 4 * 1024 * 1024;
 @interface SGOfflineInput : NSObject
@@ -46,8 +49,23 @@ static char kBufferKey, kServedKey, kPassKey, kKindKey, kOfflineKey, kGeneration
 typedef NS_ENUM(NSInteger, SGNet) { SGNetPass, SGNetBlock, SGNetPatch };
 static char kPartialMessageURL;
 
+// Each authenticated session has its own scope object, even on reopening the same account.
+// A background change can precede the main-queue notification.
+static SGAccountScope *refreshScopeLocked(void) {
+    SGAccountScope *current = SGAccountScope.current;
+    if (current != customizeScope) {
+        customizeScope = current;
+        cachedCustomize = nil;
+        started = NSDate.date;
+    }
+    return current;
+}
+
 static NSTimeInterval elapsed(void) {
-    return -started.timeIntervalSinceNow;
+    @synchronized (cacheLock) {
+        refreshScopeLocked();
+        return -started.timeIntervalSinceNow;
+    }
 }
 
 static BOOL has(NSString *text, NSString *needle) {
@@ -223,8 +241,18 @@ static SGNet classify(NSURLSessionTask *task) {
     return kind & kPatched ? SGNetPatch : SGNetPass;
 }
 
-static NSData *cached(void) {
-    @synchronized (cacheLock) { return cachedCustomize; }
+static id customizeOrigin(NSURL *url) {
+    if (!isCustomize(url.path.lowercaseString)) return nil;
+    @synchronized (cacheLock) { return refreshScopeLocked() ?: (id)NSNull.null; }
+}
+
+static BOOL currentCustomizeLocked(NSURLSessionTask *task) {
+    SGAccountScope *scope = refreshScopeLocked();
+    return scope && scope == objc_getAssociatedObject(task, &kCustomizeScopeKey);
+}
+
+static NSData *cached(NSURLSessionTask *task) {
+    @synchronized (cacheLock) { return currentCustomizeLocked(task) ? cachedCustomize : nil; }
 }
 
 static uint64_t offlineContext(NSURLSession *session, NSURLRequest *request) {
@@ -313,16 +341,16 @@ static NSData *json(NSString *text) {
 
 // The body a blocked request is answered with: what its reader parses for, so that nothing is
 // retried and no logout path taken.
-static NSData *blockedReply(NSString *path) {
+static NSData *blockedReply(NSURLSessionTask *task, NSString *path) {
     if (has(path, @"signup/public")) return json(@"{\"status\":1,\"country\":\"US\",\"is_country_launched\":true}");
     if (has(path, @"trials-facade")) return json(@"{\"result\":\"NOT_ELIGIBLE\"}");
     if (has(path, @"premium-marketing") || has(path, @"pses/screenconfig")) return json(@"{}");
     if (isLogout(path) || has(path, @"apresolve")) return json(@"{\"status\":\"OK\"}");
-    if (isCustomize(path) && cached()) return cached();
+    if (isCustomize(path)) return cached(task) ?: NSData.data;
     return [NSData data];
 }
 
-static NSData *patched(NSURL *url, NSData *body) {
+static NSData *patched(NSURLSessionTask *task, NSURL *url, NSData *body) {
     NSString *path = url.path.lowercaseString ?: @"";
     if (isMessage(url)) {
         if (!hasPurchaseLink(body, 0)) return body;
@@ -339,7 +367,9 @@ static NSData *patched(NSURL *url, NSData *body) {
         return nil;
     }
     if (isCustomize(path)) {
-        @synchronized (cacheLock) { cachedCustomize = result; }
+        @synchronized (cacheLock) {
+            if (currentCustomizeLocked(task)) cachedCustomize = result;
+        }
     }
     SGAdBlockCountOne(@"Config rewrites");
     SGLog(@"rewrote %@, %lu -> %lu bytes", path, (unsigned long)body.length, (unsigned long)result.length);
@@ -494,7 +524,11 @@ static SGResponseHandler replayBody(id<NSURLSessionDataDelegate> delegate, NSURL
     if (!body) return handler;
     return ^(NSURLSessionResponseDisposition disposition) {
         void (^accepted)(void) = ^{
-            if (disposition == NSURLSessionResponseAllow) deliver(delegate, session, task, body);
+            BOOL allow = disposition == NSURLSessionResponseAllow;
+            if (allow && objc_getAssociatedObject(task, &kServedKey)) {
+                @synchronized (cacheLock) { allow = currentCustomizeLocked(task); }
+            }
+            if (allow) deliver(delegate, session, task, body);
             // Foundation may issue completion as soon as this is called.
             handler(disposition);
         };
@@ -512,7 +546,7 @@ static NSHTTPURLResponse *replayFor(NSURLSessionTask *task, NSURLResponse *respo
     if (!premium || ![response isKindOfClass:NSHTTPURLResponse.class] || ((NSHTTPURLResponse *)response).statusCode != 304) return nil;
     NSURL *url = task.currentRequest.URL;
     if (!isCustomize(url.path.lowercaseString ?: @"")) return nil;
-    NSData *body = cached();
+    NSData *body = cached(task);
     if (!body) return nil;
     objc_setAssociatedObject(task, &kServedKey, body, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return [[NSHTTPURLResponse alloc] initWithURL:url statusCode:200 HTTPVersion:@"HTTP/2.0" headerFields:@{}];
@@ -574,7 +608,7 @@ static void complete(id<NSURLSessionDataDelegate> delegate, NSURLSession *sessio
     switch (kind) {
         case SGNetBlock:
             SGLog(@"answered %@ empty", path);
-            deliver(delegate, session, task, blockedReply(path));
+            deliver(delegate, session, task, blockedReply(task, path));
             finish(nil);
             return;
         case SGNetPatch:
@@ -586,11 +620,11 @@ static void complete(id<NSURLSessionDataDelegate> delegate, NSURLSession *sessio
             // way, since a completion with none hangs some readers. 9.2's two are left as the server sent
             // them: an empty body there would clear the account's state instead of keeping the cached one.
             if (!buffer) {
-                if (!isSplitConfig(path)) deliver(delegate, session, task, (isCustomize(path) ? cached() : nil) ?: [NSData data]);
+                if (!isSplitConfig(path)) deliver(delegate, session, task, (isCustomize(path) ? cached(task) : nil) ?: [NSData data]);
                 finish(nil);
                 return;
             }
-            deliver(delegate, session, task, patched(url, buffer) ?: buffer);
+            deliver(delegate, session, task, patched(task, url, buffer) ?: buffer);
             finish(nil);
             return;
         default:
@@ -710,12 +744,16 @@ static NSURLResponse *messageResponse(NSURLSessionTask *task, NSURLResponse *res
 %group TaskRequests
 %hook NSURLSessionTask
 - (void)resume {
+    NSURL *url = self.currentRequest.URL ?: self.originalRequest.URL;
+    if (premium && !objc_getAssociatedObject(self, &kCustomizeScopeKey)) {
+        id origin = customizeOrigin(url);
+        if (origin) objc_setAssociatedObject(self, &kCustomizeScopeKey, origin, OBJC_ASSOCIATION_RETAIN);
+    }
     BOOL checkPremium = premium && elapsed() > 30;
     if (!ads && !checkPremium) {
         %orig;
         return;
     }
-    NSURL *url = self.currentRequest.URL ?: self.originalRequest.URL;
     BOOL ad = ads && (taskKind(self, url) & kAd);
     NSString *host = ad || checkPremium ? (url.host.lowercaseString ?: @"") : nil;
     BOOL spotify = checkPremium && (has(host, @"spotify") || has(host, @"spclient"));
@@ -795,7 +833,10 @@ static SGDataCompletion offlineCompletion(NSURLSession *session, NSURLRequest *r
 %group PremiumRequests
 %hook NSURLSession
 - (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request {
-    return %orig(unconditional(request) ?: request);
+    id origin = customizeOrigin(request.URL);
+    NSURLSessionDataTask *task = %orig(unconditional(request) ?: request);
+    if (origin) objc_setAssociatedObject(task, &kCustomizeScopeKey, origin, OBJC_ASSOCIATION_RETAIN);
+    return task;
 }
 %end
 %end
@@ -830,7 +871,10 @@ static SGDataCompletion offlineCompletion(NSURLSession *session, NSURLRequest *r
 %group PremiumLocalRequests
 %hook __NSURLSessionLocal
 - (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request {
-    return %orig(unconditional(request) ?: request);
+    id origin = customizeOrigin(request.URL);
+    NSURLSessionDataTask *task = %orig(unconditional(request) ?: request);
+    if (origin) objc_setAssociatedObject(task, &kCustomizeScopeKey, origin, OBJC_ASSOCIATION_RETAIN);
+    return task;
 }
 %end
 %end
@@ -921,6 +965,11 @@ static void offlineImageAdded(const struct mach_header *image, intptr_t slide) {
     premiumSplit = premium && version && [version compare:@"9.2" options:NSNumericSearch] != NSOrderedAscending;
     started = NSDate.date;
     cacheLock = [NSObject new];
+    if (premium) {
+        [NSNotificationCenter.defaultCenter addObserverForName:SGAccountDidChange object:nil queue:nil usingBlock:^(NSNotification *note) {
+            @synchronized (cacheLock) { refreshScopeLocked(); }
+        }];
+    }
     if (ads || premium || upsells) installDelegates();
     if (ads || premium) {
         %init(TaskRequests);

@@ -46,6 +46,16 @@ static CGFloat backingSpaceBefore(NSUInteger index, NSIndexSet *active, NSArray<
 }
 
 - (void)dropMeasuredLines {
+    BOOL ended = _browsing;
+    if (ended) {
+        _browsing = NO;
+        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(followSong) object:nil];
+        UIPanGestureRecognizer *pan = _scroll.panGestureRecognizer;
+        if (pan.enabled && (pan.state == UIGestureRecognizerStateBegan || pan.state == UIGestureRecognizerStateChanged)) {
+            pan.enabled = NO;
+            pan.enabled = YES;
+        }
+    }
     [self cancelAwakeDeadline];
     [self holdAwake:NO];
     [self dropLineViews];
@@ -55,6 +65,8 @@ static CGFloat backingSpaceBefore(NSUInteger index, NSIndexSet *active, NSArray<
     _revealedBackings = _browseRevealed = nil;
     _build++;
     [self forgetSung];
+    _scroll.contentOffset = CGPointZero;
+    if (ended && self.browsingEnded) self.browsingEnded();
 }
 
 // Nothing sung, no break open: the state a song starts from, before the clock places it. The dots
@@ -77,8 +89,6 @@ static CGFloat backingSpaceBefore(NSUInteger index, NSIndexSet *active, NSArray<
         return;
     }
     [self dropMeasuredLines];
-    _browsing = NO;
-    _scroll.contentOffset = CGPointZero;
     _builtWidth = self.bounds.size.width;
     CGFloat width = [self lineWidth];
     if (width <= 0) return;

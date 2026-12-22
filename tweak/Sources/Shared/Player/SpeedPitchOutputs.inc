@@ -1,5 +1,14 @@
 #pragma mark - the outputs (sg_outputsLock)
 
+static unsigned changingOutputs;
+
+static BOOL onRenderThread(void) {
+    pthread_t thread = pthread_self();
+    for (int i = 0; i < kMaxOutputs; ++i)
+        if (atomic_load(&sg_outputs[i].renderOwner) == thread) return YES;
+    return NO;
+}
+
 static BOOL isRemoteIO(AudioUnit unit) {
     AudioComponentDescription description = {0};
     if (!unit || AudioComponentGetDescription(AudioComponentInstanceGetComponent(unit), &description) != noErr) return NO;
@@ -14,7 +23,7 @@ static Output *outputOf(AudioUnit unit) {
 static Output *outputFor(AudioUnit unit) {
     Output *output = outputOf(unit);
     for (int i = 0; !output && i < kMaxOutputs; i++) {
-        if (atomic_load(&sg_outputs[i].unit)) continue;
+        if (atomic_load(&sg_outputs[i].unit) || (changingOutputs & (1u << i))) continue;
         output = &sg_outputs[i];
         atomic_store(&output->source, NULL);
         atomic_store(&output->taken, false);
@@ -47,7 +56,46 @@ static Output *outputFor(AudioUnit unit) {
     return output;
 }
 
-// Waits for the output's render in progress, if any, to end.
-static void waitFor(Output *output) {
-    for (int i = 0; i < 400 && atomic_load(&output->busy); i++) usleep(250);
+static void releaseOutputs(void) {
+    for (int i = 0; i < kMaxOutputs; ++i)
+        if (changingOutputs & (1u << i)) atomic_store(&sg_outputs[i].renderOwner, NULL);
+    changingOutputs = 0;
+}
+
+// A handoff may retire another output's DSP. Never keep a slot reserved while
+// waiting for that reader, or close the processing gate while waiting for a slot.
+static BOOL tryRouteChange(unsigned slots) {
+    if (pthread_mutex_trylock(&sg_processingChanges)) return NO;
+    unsigned idleGate = 0;
+    if (!atomic_compare_exchange_strong(&sg_processing.state, &idleGate, SGRenderGateClosed)) {
+        pthread_mutex_unlock(&sg_processingChanges);
+        return NO;
+    }
+    for (int i = 0; i < kMaxOutputs; ++i) {
+        if (!(slots & (1u << i))) continue;
+        void *idle = NULL;
+        if (!atomic_compare_exchange_strong(&sg_outputs[i].renderOwner, &idle, &changingOutputs)) {
+            releaseOutputs();
+            openProcessing();
+            return NO;
+        }
+        changingOutputs |= 1u << i;
+    }
+    return YES;
+}
+
+static BOOL beginRouteChange(unsigned slots) {
+    if (changingOutputs) return NO;
+    const double maxWaitSeconds = 0.5;
+    uint64_t start = mach_absolute_time();
+    while (!tryRouteChange(slots)) {
+        if (seconds(mach_absolute_time() - start) >= maxWaitSeconds) return NO;
+        usleep(250);
+    }
+    return YES;
+}
+
+static void endRouteChange(void) {
+    openProcessing();
+    releaseOutputs();
 }

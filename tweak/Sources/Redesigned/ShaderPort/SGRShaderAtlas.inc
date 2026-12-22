@@ -29,11 +29,25 @@ static CGRect wordBox(UIView *view) {
     return CGRectMake(view.center.x - size.width / 2, view.center.y - size.height / 2, size.width, size.height);
 }
 
+@interface NSObject (SGRShaderWordModel)
+- (SGKaraokeWord *)word;
+@end
+
+static SGKaraokeWord *wordModelFor(UIView *view, NSArray<SGKaraokeWord *> *fallback, NSUInteger index) {
+    if ([view respondsToSelector:@selector(word)]) {
+        id value = [(id)view word];
+        if ([value isKindOfClass:SGKaraokeWord.class]) return value;
+    }
+    return index < fallback.count ? fallback[index] : nil;
+}
+
 static BOOL matchesLayout(SGRShaderAtlas *entry, NSArray<UIView *> *views, SGKaraokeLine *line) {
-    if (entry.words.count != views.count || views.count != line.words.count) return NO;
+    BOOL hasModels = [views.firstObject respondsToSelector:@selector(word)];
+    if (entry.words.count != views.count || (!hasModels && views.count != line.words.count)) return NO;
     for (NSUInteger i = 0; i < views.count; i++) {
-        if (!CGRectEqualToRect(entry.words[i].bounds, wordBox(views[i])) ||
-            ![entry.words[i].text isEqual:line.words[i].text]) return NO;
+        SGKaraokeWord *source = wordModelFor(views[i], line.words, i);
+        if (!source || !CGRectEqualToRect(entry.words[i].bounds, wordBox(views[i])) ||
+            ![entry.words[i].text isEqual:source.text]) return NO;
     }
     return YES;
 }
@@ -49,13 +63,15 @@ static void prepareAtlas(SGRShaderLyricsState *state, UIView *row, NSArray<UIVie
     entry.layout = state.layout;
     entry.failed = YES;
     [state.atlases setObject:entry forKey:row];
-    if (CGRectIsEmpty(row.bounds) || em <= 0 || !views.count || views.count != line.words.count || views.count > 255) return;
+    BOOL hasModels = [views.firstObject respondsToSelector:@selector(word)];
+    if (CGRectIsEmpty(row.bounds) || em <= 0 || !views.count || (!hasModels && views.count != line.words.count) || views.count > 255) return;
     BOOL rtl = SGRKaraokeReadsRightToLeft(SGKaraokeLineText(line));
     BOOL timed = line.timing == SGKaraokeTimingWords || (line.timing == SGKaraokeTimingLine && estimate);
     NSMutableArray<SGPortWord *> *words = [NSMutableArray arrayWithCapacity:views.count];
     for (NSUInteger index = 0; index < views.count; index++) {
         UIView *view = views[index];
-        SGKaraokeWord *source = line.words[index];
+        SGKaraokeWord *source = wordModelFor(view, line.words, index);
+        if (!source) return;
         SGPortWord *word = [SGPortWord new];
         word.text = source.text;
         word.bounds = wordBox(view);

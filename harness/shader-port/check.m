@@ -3,6 +3,7 @@
 #import "Shared/ShaderPort/SGShaderPortStore.m"
 #import "Shared/ShaderPort/SGPortLine.m"
 #import "Shared/ShaderPort/SGPortRenderer.m"
+#import "metal-failure.h"
 #import "Redesigned/ShaderPort/SGRShaderSound.m"
 #include "clover_wgsl.h"
 
@@ -105,8 +106,16 @@ static void checkBindings(void) {
         "p.z+p.w+cloverSoundTexture.read(uint2(255,1)).x,1);}";
     s.params = paramsFromArray(@[@{@"id":@"tint",@"type":@"color",@"default":@"#204010",@"slot":@12},
                                  @{@"id":@"gain",@"default":@.25,@"slot":@15}]);
+    withoutCommandQueue(^{
+        SGPortRenderer *failed = [[SGPortRenderer alloc] initWithShader:s];
+        CHECK(failed.problem && failed.failure == SGPortFailureRetryable);
+    });
+    withLibraryError(MTLLibraryErrorCompileFailure, ^{
+        SGPortRenderer *failed = [[SGPortRenderer alloc] initWithShader:s];
+        CHECK(failed.problem && failed.failure == SGPortFailurePermanent);
+    });
     SGPortRenderer *r = [[SGPortRenderer alloc] initWithShader:s];
-    CHECK(!r.problem && r.feedback && r.wantsAudio && r.wantsSound);
+    CHECK(!r.problem && r.failure == SGPortFailureNone && r.feedback && r.wantsAudio && r.wantsSound);
     id<MTLTexture> sdr = [r reuse:nil width:8 height:8 format:MTLPixelFormatBGRA8Unorm];
     CHECK(sdr && [r reuse:sdr width:8 height:8 format:MTLPixelFormatBGRA8Unorm] == sdr);
     CHECK([r reuse:sdr width:16 height:8 format:MTLPixelFormatBGRA8Unorm].width == 16);
@@ -203,7 +212,8 @@ static void checkLineOverlay(SGPortShader *player, SGPortShader *line) {
         withString:@"texture2d<float> cloverSoundTexture [[texture(3)]], uint i [[vertex_id]]"];
     line.source = [line.source stringByReplacingOccurrencesOfString:@"float2 uv = float2(i"
         withString:@"float2 uv = cloverSoundTexture.read(uint2(0)).xy + float2(i"];
-    CHECK([[SGPortRenderer alloc] initWithShader:line].problem);
+    SGPortRenderer *invalid = [[SGPortRenderer alloc] initWithShader:line];
+    CHECK(invalid.problem && invalid.failure == SGPortFailurePermanent);
 }
 
 int main(int argc, char **argv) { @autoreleasepool {

@@ -10,6 +10,7 @@ static void sampleQuota(void) {
 
 // Each batch/context has its own identity. A reply to one GetItems batch cannot
 // acknowledge a different batch, and passive subscription updates acknowledge none.
+typedef void (^Verification)(NSDictionary *);
 @interface SAPJournalRead : NSObject
 @property(nonatomic,copy) NSString *identifier, *method;
 @property(nonatomic,copy) NSData *payload;
@@ -18,7 +19,7 @@ static void sampleQuota(void) {
 @property(nonatomic) NSUInteger attempt;
 @property(nonatomic) double sentAt;
 @property(nonatomic,copy) NSString *verificationURI;
-@property(nonatomic,copy) void (^verification)(NSDictionary *);
+@property(nonatomic,strong) NSMutableArray<Verification> *waiters;
 @end
 @implementation SAPJournalRead @end
 #ifdef SAP_TESTING
@@ -30,6 +31,12 @@ static void releaseRead(SAPJournalRead *operation, BOOL cancel) {
     if(operation.deadline){dispatch_source_cancel(operation.deadline);operation.deadline=nil;}
     if(cancel && [operation.lifetime respondsToSelector:@selector(cancel)]) [operation.lifetime performSelector:@selector(cancel)];
     operation.lifetime=nil;
+}
+static void deliverVerification(SAPJournalRead *operation, NSDictionary *result) {
+    NSArray *waiters=operation.waiters;operation.waiters=nil;
+    if(!waiters.count)return;
+    NSDictionary *snapshot=[result copy];
+    dispatch_async(dispatch_get_main_queue(),^{for(Verification waiter in waiters)waiter(snapshot);});
 }
 static void sendReadAttempt(SAPJournalRead *operation);
 static void readTimedOut(SAPJournalRead *operation, NSUInteger attempt, NSString *reason) {
@@ -46,8 +53,7 @@ static void readTimedOut(SAPJournalRead *operation, NSUInteger attempt, NSString
         @"requested_uris":SAPJournalStringList(SAPProtoFields(operation.payload),[operation.method isEqual:@"GetContexts"]?3:1)}];
     trimEvents(SAPJournalStateStorage.unanswered,maximumEvents);
     os_unfair_lock_unlock(&SAPJournalStateStorage.lock);
-    void (^completion)(NSDictionary *)=operation.verification;operation.verification=nil;
-    if(completion)dispatch_async(dispatch_get_main_queue(),^{completion(nil);});
+    deliverVerification(operation,nil);
 }
 static void sendReadAttempt(SAPJournalRead *operation) {
     NSUInteger attempt=operation.attempt;operation.sentAt=rightNow();
@@ -66,8 +72,7 @@ static void sendReadAttempt(SAPJournalRead *operation) {
                 SAPJournalWriterLog(@"reply", @"id=%@ %@ bytes=%lu route=%@",operation.identifier,operation.method,
                     (unsigned long)data.length,attempt?@"bridge":@"preferred");
                 SAPJournalDecodeCall(operation.method,operation.payload,data,attempt?@"probe:bridge":@"probe:preferred");
-                void (^completion)(NSDictionary *)=operation.verification;operation.verification=nil;
-                if(completion) {
+                if(operation.waiters.count) {
                     NSDictionary *result=nil;
                     for(NSArray *item in SAPJournalSubMessages(SAPProtoFields(data),1)) {
                         if(![SAPProtoString(item,1) isEqual:operation.verificationURI])continue;
@@ -80,7 +85,7 @@ static void sendReadAttempt(SAPJournalRead *operation) {
                         }
                         break;
                     }
-                    dispatch_async(dispatch_get_main_queue(),^{completion(result);});
+                    deliverVerification(operation,result);
                 }
                 SAPJournalEndSessionIfIdle();
             });
@@ -92,8 +97,30 @@ static void sendReadAttempt(SAPJournalRead *operation) {
         readTimedOut(operation,attempt,@"no response before timeout");
     });
 }
-static SAPJournalRead *send(NSString *method, NSData *payload, BOOL stream) {
-    if(!SAPJournalStateStorage.caller)return nil;
+static void requestRead(NSString *method,NSData *body,NSString *uri,Verification completion) {
+    SAPJournalRead *operation=nil;
+    for(SAPJournalRead *pending in SAPJournalStateStorage.outstanding.allValues)
+        if([pending.method isEqual:method] && [pending.payload isEqual:body]){operation=pending;break;}
+    BOOL start=!operation;
+    if(start) {
+        if(!SAPJournalStateStorage.caller || SAPJournalStateStorage.outstanding.count>=64) {
+            if(SAPJournalStateStorage.caller)SAPJournalWriterLog(@"call",@"%@ skipped: pending read limit",method);
+            if(completion)dispatch_async(dispatch_get_main_queue(),^{completion(nil);});
+            return;
+        }
+        operation=[SAPJournalRead new];operation.identifier=NSUUID.UUID.UUIDString;
+        operation.method=method;operation.payload=body;
+        os_unfair_lock_lock(&SAPJournalStateStorage.lock);SAPJournalStateStorage.outstanding[operation.identifier]=operation;os_unfair_lock_unlock(&SAPJournalStateStorage.lock);
+    }
+    if(uri)operation.verificationURI=uri;
+    if(completion) {
+        if(!operation.waiters)operation.waiters=NSMutableArray.array;
+        [operation.waiters addObject:[completion copy]];
+    }
+    if(start)sendReadAttempt(operation);
+}
+static void send(NSString *method, NSData *payload, BOOL stream) {
+    if(!SAPJournalStateStorage.caller)return;
     NSData *body=payload?:NSData.data;
     if(stream) {
         NSUInteger expected=SAPJournalStateStorage.subscriptionGeneration;
@@ -104,26 +131,17 @@ static SAPJournalRead *send(NSString *method, NSData *payload, BOOL stream) {
             });
         });
         if(lifetime)[SAPJournalStateStorage.lifetimes addObject:lifetime];
-        return nil;
+        return;
     }
-    // Coalesce identical pending reads, but retain separate operations for different payloads.
-    for(SAPJournalRead *pending in SAPJournalStateStorage.outstanding.allValues)
-        if([pending.method isEqual:method] && [pending.payload isEqual:body])return pending;
-    if(SAPJournalStateStorage.outstanding.count>=64) {SAPJournalWriterLog(@"call",@"%@ skipped: pending read limit",method);return nil;}
-    SAPJournalRead *operation=[SAPJournalRead new];operation.identifier=NSUUID.UUID.UUIDString;
-    operation.method=method;operation.payload=body;
-    os_unfair_lock_lock(&SAPJournalStateStorage.lock);SAPJournalStateStorage.outstanding[operation.identifier]=operation;os_unfair_lock_unlock(&SAPJournalStateStorage.lock);
-    sendReadAttempt(operation);return operation;
+    requestRead(method,body,nil,nil);
 }
 void SAPJournalVerifyTrack(NSString *uri,void (^completion)(NSDictionary *)) {
     if(![uri hasPrefix:@"spotify:track:"] || uri.length>256) {
-        if(completion)completion(nil);return;
+        if(completion)dispatch_async(dispatch_get_main_queue(),^{completion(nil);});return;
     }
     SAPJournalOnQueue(^{
         if(SAPDiagnosticsEnabled()){os_unfair_lock_lock(&SAPJournalStateStorage.lock);SAPJournalStateStorage.focusedURI=[uri copy];os_unfair_lock_unlock(&SAPJournalStateStorage.lock);}
-        SAPJournalRead *operation=send(@"GetItems",SAPProtoBytes(1,[uri dataUsingEncoding:NSUTF8StringEncoding]),NO);
-        if(operation) {operation.verificationURI=uri;operation.verification=completion;}
-        else if(completion)dispatch_async(dispatch_get_main_queue(),^{completion(nil);});
+        requestRead(@"GetItems",SAPProtoBytes(1,[uri dataUsingEncoding:NSUTF8StringEncoding]),uri,completion);
     });
 }
 void SAPJournalNoteCallIssue(NSString *method,NSString *uri,NSString *channel,NSString *issue) {

@@ -36,4 +36,11 @@ int SAPMediaDecryptFile(FILE *input, FILE *output, const SAPMediaVariant *varian
 // full-file pass for hypotheses that are obviously wrong.
 int SAPMediaPreview(FILE *input, const SAPMediaVariant *variant, uint64_t limit);
 
+// Preview cache: reads the encrypted prefix for each skip once and reuses it
+// across key/IV/counter hypotheses that share the same source file.
+typedef struct SAPMediaPreviewCache SAPMediaPreviewCache;
+SAPMediaPreviewCache *SAPMediaPreviewCacheCreate(FILE *input, uint64_t limit);
+int SAPMediaPreviewCached(SAPMediaPreviewCache *cache, const SAPMediaVariant *variant);
+void SAPMediaPreviewCacheFree(SAPMediaPreviewCache *cache);
+
 int SAPMediaDecryptFileCancellable(FILE *input,FILE *output,const SAPMediaVariant *variant,SAPExportContinue keepGoing,void *context);

@@ -361,8 +361,8 @@ static void loaderChanged(void) {
     if (engine) SGSingEngineSetSeparator(engine, separatorNow());
     switch (SGSingLoaderFastState()) {
         case SGSingFastReady: [NSUserDefaults.standardUserDefaults setObject:neuralCompiled() forKey:kNeuralReadyOn]; break;
-        case SGSingFastFailed: neuralFailed(@"did not load"); break;
-        case SGSingFastTimedOut: neuralFailed([NSString stringWithFormat:@"did not load in %.0f minutes", SGSingLoaderNeuralDeadline / 60]); break;
+        case SGSingFastFailed: neuralFailed(SGL(@"settings.karaoke.note.neural_reason.not_loaded", @"did not load")); break;
+        case SGSingFastTimedOut: neuralFailed([NSString stringWithFormat:SGL(@"settings.karaoke.note.neural_reason.timed_out", @"did not load in %.0f minutes"), SGSingLoaderNeuralDeadline / 60]); break;
         default: break;
     }
     holdBudget(engine);
@@ -561,8 +561,8 @@ static void apply(void) {
         else if (on && !held && !sg_stopped && !sg_refused) SGLog(@"sing: separates again (the vocals at %.2f, Spatial voice %@, the lines %@)", SGSingLevel(),
                    SGSingSpatial() ? @"on" : @"off", CFAbsoluteTimeGetCurrent() - sg_linesReadAt > kLinesGoneAfter ? @"not shown" : @"shown");
     }
-    if (sg_stopped || sg_refused) on = NO;
-    else if (!on) SGSingLoaderRelease();
+    if (!on) SGSingLoaderRelease();
+    else if (sg_stopped || sg_refused) on = NO;
     else if (held) SGSingLoaderPurge(@"the iPhone is too hot (thermal state serious or above)");
     else if (rest) { if (toRest) SGSingLoaderRelease(); }
     else if (sg_active && !standIn()) wantModel();
@@ -922,14 +922,24 @@ double SGSingLeadOf(SPTPlayerState *state) {
 
 // The last absolute seek's target and the frames pulled when it was asked: from then to the next track, what is heard
 // is the target run on by the frames played since, whatever Spotify's clock does. For the log only.
-static double sg_seekTarget = -1;
-static uint64_t sg_seekWritten;
+typedef struct {
+    double target;
+    uint64_t written;
+} SeekAnchor;
+static os_unfair_lock sg_seekLock = OS_UNFAIR_LOCK_INIT;
+static SeekAnchor sg_seek = {-1, 0};
 
-static void seekAnchor(double target) {
-    SGSingEngine *engine = atomic_load(&sg_engine);
-    if (!engine) return;
-    sg_seekTarget = target;
-    sg_seekWritten = SGSingEngineReadStats(engine).writtenTicks;
+static void setSeekAnchor(SeekAnchor anchor) {
+    os_unfair_lock_lock(&sg_seekLock);
+    sg_seek = anchor;
+    os_unfair_lock_unlock(&sg_seekLock);
+}
+
+static SeekAnchor seekAnchor(void) {
+    os_unfair_lock_lock(&sg_seekLock);
+    SeekAnchor anchor = sg_seek;
+    os_unfair_lock_unlock(&sg_seekLock);
+    return anchor;
 }
 
 // Every 5 s while a lead is held or was: Spotify's clock against what the engine pulled and played, for the state
@@ -956,6 +966,7 @@ static void logClock(SGSingEngine *engine) {
     id player = SGKaraokePlayer();
     SPTPlayerState *read = [player respondsToSelector:@selector(state)] ? [(id<SPTPlayer>)player state] : nil;
     NSArray *states = read && read != reported ? @[reported ?: (id)NSNull.null, read] : @[reported ?: (id)NSNull.null];
+    SeekAnchor anchor = seekAnchor();
     for (NSUInteger i = 0; i < states.count; i++) {
         SPTPlayerState *state = states[i];
         if (![state isKindOfClass:objc_getClass("SPTPlayerState")]) continue;
@@ -965,8 +976,8 @@ static void logClock(SGSingEngine *engine) {
                            raw, rawAsOf(state), at ? now - at.timeIntervalSinceReferenceDate : -1, state.isPaused ? @", paused" : @"", correction];
         if (i == 0 && rawBefore >= 0 && elapsed > 0) [line appendFormat:@", moved %.2f s", raw - rawBefore];
         if (i == 0) rawBefore = raw;
-        if (i == 0 && sg_seekTarget >= 0) {
-            double heard = sg_seekTarget + ((double)stats.playedTicks - (double)sg_seekWritten) / kSGSingTicksPerSecond;
+        if (i == 0 && anchor.target >= 0) {
+            double heard = anchor.target + ((double)stats.playedTicks - (double)anchor.written) / kSGSingTicksPerSecond;
             [line appendFormat:@", heard by the last seek %.2f s (Spotify's position less that: %.2f s)", heard, raw - heard];
         }
     }
@@ -1182,7 +1193,7 @@ static void tick(void) {
     if (current && [current stats].fastFailed) {
         // Even with the screen locked: the CPU may no longer be resident in this running session.
         SGSingLoaderDropFast(@"failed a window");
-        neuralFailed(@"failed a window");
+        neuralFailed(SGL(@"settings.karaoke.note.neural_reason.failed_window", @"failed a window"));
     }
     if (engine && SGSingOn() && !sg_stopped && SGSingEngineGaveUp(engine)) {
         BOOL forGood = ++sg_giveUps >= kGiveUpsKept;
@@ -1299,7 +1310,7 @@ static void reconcileWatch(void) {
     if (state.isPaused && !sg_interrupted && !SGSingEngineSeparating(engine)) dropLead(@"paused while not separating", state);
     NSString *track = SGURIString(state.track.URI);
     BOOL another = track && sg_lastTrack && ![track isEqualToString:sg_lastTrack];
-    if (another) sg_seekTarget = -1;
+    if (another) setSeekAnchor((SeekAnchor){-1, 0});
     // The queue's next track, up to a crossfade early, is reached: its lead is kept.
     static NSString *expected;
     double slack = kEndSlack + kWatchEvery + (another && [track isEqualToString:expected] ? kCrossfadeMost : 0);
@@ -1404,7 +1415,10 @@ static void readHeat(void) {
 }
 - (id)seekTo:(double)position relative:(long long)relative options:(id)options creatorTimestampPositionMs:(double)creator {
     commanded(@"Spotify seeks", relative == 0 ? position : -1);
-    if (relative == 0) seekAnchor(position);
+    if (relative == 0) {
+        SGSingEngine *engine = atomic_load(&sg_engine);
+        if (engine) setSeekAnchor((SeekAnchor){position, SGSingEngineReadStats(engine).writtenTicks});
+    }
     return %orig;
 }
 // Every skip of Spotify's ends up in one of these two; a skip back early in a track starts it again, at 0.
@@ -1510,9 +1524,14 @@ static void readHeat(void) {
             if (NSThread.isMainThread) memoryWarning();
             else dispatch_async(dispatch_get_main_queue(), memoryWarning);
         }];
+        __block BOOL modelReady = SGSingModelCurrentState() == SGSingModelReady;
         [center addObserverForName:SGSingChangedNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-            if (SGSingModelCurrentState() != SGSingModelReady) {
-                SGSingLoaderPurge(@"the voice model is gone from the iPhone");
+            BOOL wasReady = modelReady;
+            modelReady = SGSingModelCurrentState() == SGSingModelReady;
+            if (!modelReady) {
+                if (wasReady) SGSingLoaderPurge(@"the voice model is gone from the iPhone");
+                SGSingEngine *engine = atomic_load(&sg_engine);
+                if (sg_resting || (engine && SGSingEngineOn(engine))) apply();
             } else if (SGSingOn() && sg_active && !sg_resting && !(sg_hot && !SGHidden(SGKeySingIgnoreHeat))
                        && (SGSingLoaderCurrentState() == SGSingLoaderIdle || ![SGSingLoaderURL() isEqual:SGSingModelURL()])) {
                 // A download finishing with the mic already on loads the model, or the update in place of the old one

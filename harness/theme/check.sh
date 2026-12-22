@@ -60,7 +60,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -isysroot "$
     -I"$OUT" -I"$SRC/Redesigned/Library" -I"$SRC/Redesigned/Home" "$HERE/check.m" "$OUT/SGRTheme.m" "$OUT/SearchField.m" \
     -I"$SRC/Redesigned/Search" "$OUT/SearchPage.m" "$OUT/SearchResultColor.m" "$OUT/HomeHeadings.m" "$OUT/LargeCard.m" "$OUT/SGRAmoled.m" "$OUT/SGRAccent.m" \
     "$SRC/Shared/LikedSongs/LikedMarks.m" "$SRC/Redesigned/Kit/SGRRestyle.m" "$SRC/Redesigned/Kit/SGRRollingDigits.m" \
-    "$HERE/../catalyst-start.c" "$SRC/Redesigned/Kit/SGRRefinements.m" \
+    "$HERE/../catalyst-start.c" "$SRC/Redesigned/Kit/SGRRefinements.m" "$SRC/Redesigned/Kit/SGRPress.m" \
     "$OUT/SGRRepaint.m" "$OUT/SGAppBackground.m" -I"$SRC/Shared/AppBackground" \
     "$SRC/Shared/AppBackground/SGAppBackgroundView.m" "$SRC/Shared/AppBackground/SGAppBackgroundStore.m" \
     "$SRC/Shared/AppBackground/SGAppBackgroundSettings.m" "$SRC/Shared/AppBackground/SGAppBackgroundPhoto.m" \

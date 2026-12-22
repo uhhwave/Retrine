@@ -677,7 +677,7 @@
 "settings.artist.hide_in_header.header" = "헤더에서 숨기기";
 "settings.artist.hide_on_page.footer" = "비디오와 탭은 처음부터 숨겨져 있으며, 스위치를 끄면 다시 표시됩니다. 나머지는 처음에 표시됩니다.";
 "settings.artist.hide_on_page.header" = "아티스트 페이지에서 숨기기";
-"settings.artist.hide_on_page.note" = "Spotify가 영어로 설정되어 있을 때만 작동합니다.";
+"settings.artist.hide_on_page.note" = "Spotify의 언어 설정에 따라 일부 섹션은 숨겨지지 않을 수 있습니다.";
 "settings.artist.listeners_in_about.subtitle" = "월별 리스너 수는 Spotify의 정보 섹션에 표시됩니다. 정보 섹션을 숨기면 아티스트 이름 아래에 그대로 표시됩니다.";
 "settings.artist.listeners_in_about.title" = "정보에 월별 청취자 표시";
 "settings.artist.logos.subtitle" = "아티스트의 이름이나 로고를 길게 눌러 원하는 로고를 선택하세요.";
@@ -1059,6 +1059,7 @@
 
 "settings.environment.app_changes.message" = "Retrine의 일부 기능은 IPA 빌드 과정에서만 적용할 수 있는 앱 수정 사항이 필요합니다. 이러한 수정이 없으면 %@. .deb 파일을 주입하는 대신 Retrine을 포함하여 IPA를 직접 빌드하세요.";
 "settings.environment.app_changes.title" = "Retrine의 앱 수정 사항 없이 설치됨";
+"settings.environment.app_changes.and" = "그리고";
 "settings.environment.leftovers.action.keep" = "유지";
 "settings.environment.leftovers.alert.message" = "이전에 설치한 트윅의 노래방 음성 모델과 저장된 잠금 화면 비디오가 여전히 Spotify 저장 공간에 남아 있으며, Retrine은 둘 다 사용하지 않습니다. 감상 기록과 오디오 효과는 유지됩니다.";
 "settings.environment.leftovers.alert.title" = "이전 트윅이 이 iPhone에 남긴 파일 %@";
@@ -1138,7 +1139,6 @@
 "settings.font.library.title" = "무료 서체";
 "settings.font.more.header" = "서체 더 보기";
 "settings.font.row.title" = "서체";
-"settings.font.style_count.format" = "%lu개 스타일%@";
 "settings.font.title" = "서체";
 "settings.font.yours.header" = "내 서체";
 
@@ -1438,6 +1438,9 @@
 "settings.karaoke.note.loads_on_open" = "음성 모델은 Spotify가 열리면 로드됩니다.";
 "settings.karaoke.note.low_memory_cpu" = "Neural Engine 복사본을 로드하기에 메모리가 부족하여 노래방 기능이 CPU에서만 실행됩니다.";
 "settings.karaoke.note.neural_engine_failed" = "음성 모델의 Neural Engine 복사본을 사용할 수 없어(%@) Spotify를 다시 열 때까지 노래방 기능이 CPU에서 실행됩니다.";
+"settings.karaoke.note.neural_reason.failed_window" = "오디오 구간 처리 실패";
+"settings.karaoke.note.neural_reason.timed_out" = "%.0f분 안에 로드하지 못함";
+"settings.karaoke.note.neural_reason.not_loaded" = "로드 실패";
 "settings.karaoke.note.neural_failed_cpu" = "Neural Engine이 음성 모델을 로드할 수 없어 노래방 기능이 CPU에서만 실행됩니다.";
 "settings.karaoke.note.neural_timeout_cpu" = "Neural Engine이 %.0f분 동안 음성 모델을 로드하지 못하여 노래방 기능이 CPU에서만 실행됩니다.";
 "settings.karaoke.note.no_neural_engine" = "이 iPhone에는 노래방 기능이 사용할 수 있는 Neural Engine이 없어 CPU에서 실행됩니다.";
@@ -1948,6 +1951,8 @@
 "settings.lyrics.study.setup" = "뜻과 쓰임을 보려면 가사 › 번역 및 AI에서 서비스를 설정하세요.";
 "settings.lyrics.study.subtitle" = "현재 줄에 단어별 발음을 표시해요. 길게 누르면 문맥 해설을 볼 수 있어요. AI를 설정하면 뜻을 찾기 위해 가사를 한 줄씩 전송해요.";
 "settings.lyrics.study.title" = "단어별 뜻·발음 학습";
+"settings.lyrics.tap_highlight.subtitle" = "가사를 누르거나 탭하면 해당 줄에 배경을 표시합니다";
+"settings.lyrics.tap_highlight.title" = "터치한 가사 강조";
 "settings.lyrics.rhymes.subtitle" = "가까운 가사 줄 끝에서 운이 맞는 단어에 밑줄을 그어요";
 "settings.lyricslook.anchor" = "현재 가사 위치";
 "settings.lyricslook.anchor.center" = "가운데";
@@ -2209,6 +2214,7 @@
 "settings.mod.language.title" = "Retrine 언어";
 "settings.mod.language.system" = "시스템";
 "settings.mod.language.chinese" = "简体中文";
+"settings.mod.language.czech" = "Čeština";
 
 "settings.mod.language.english" = "English";
 "settings.mod.language.korean" = "한국어";
@@ -3563,6 +3569,8 @@
 "settings.spatial.preview.a11y.degrees" = "목소리가 %ld도 %@ 방향에 있습니다";
 "settings.spatial.preview.a11y.infront" = "목소리가 정면에 있습니다";
 "settings.spatial.preview.a11y.label" = "공간 음성 미리보기: 점들로 이루어진 공간 한가운데에 회원님이 위치하고, 목소리는 회원님 앞의 한 점으로 표시됩니다";
+"settings.spatial.preview.a11y.left" = "왼쪽";
+"settings.spatial.preview.a11y.right" = "오른쪽";
 "settings.spatial.preview.live" = "머리 움직임을 추적 중입니다. 고개를 돌려도 목소리는 공간의 원래 위치에 유지되고 노래의 나머지 부분은 함께 회전합니다. 고개를 돌린 채 유지하면 목소리가 다시 정면으로 돌아옵니다.";
 "settings.spatial.preview.nopermission" = "Spotify의 동작 및 피트니스 권한이 꺼져 있어 목소리가 정면에 유지됩니다. 설정 > 개인정보 보호 및 보안 > 동작 및 피트니스에서 켤 수 있습니다.";
 "settings.spatial.preview.off" = "머리 움직임을 추적 중입니다. 고개를 돌릴 때 목소리가 위치를 유지하는 것을 들으려면 공간 음성을 켜세요.";
@@ -3633,6 +3641,7 @@
 "settings.stats.chart.run.weeks" = "%lu주 연속 상위 %lu위";
 "settings.stats.chart.run.years" = "%lu년 연속 상위 %lu위";
 "settings.stats.days.plural" = "%lu일";
+"settings.stats.days.few" = "%lu일";
 "settings.stats.days.singular" = "%lu일";
 "settings.stats.empty" = "아직 없음";
 "settings.stats.error.export_play_limit" = "청취 기록이 내보내기 한도인 100만 회를 초과했습니다. 이 기기의 청취 기록은 그대로 유지됩니다.";

@@ -122,7 +122,7 @@ static OSStatus fixtureItem(CFDictionaryRef query, CFTypeRef *result) {
     NSDictionary *attributes = (__bridge NSDictionary *)query;
     if (![attributes[(__bridge id)kSecAttrAccount] isEqual:@"proxy-password"]) return errSecItemNotFound;
     if (!keychainUnlocked) return errSecInteractionNotAllowed;
-    NSDictionary *entry = @{@"identity": @[@"socks5", @"127.0.0.1", @"1080", @"fixture"], @"password": @"unlock-test"};
+    NSDictionary *entry = @{@"identity": @[NSProcessInfo.processInfo.environment[@"SGWG_TEST_KIND"], @"127.0.0.1", @"1080", @"fixture"], @"password": @"unlock-test"};
     *result = CFBridgingRetain([NSJSONSerialization dataWithJSONObject:entry options:0 error:nil]);
     return errSecSuccess;
 }
@@ -241,6 +241,15 @@ static void registerRemovals(void (*callback)(const struct mach_header *, intptr
     else _dyld_register_func_for_remove_image(callback);
 }
 #define _dyld_register_func_for_remove_image registerRemovals
+#import "Shared/WireGuard/SGWGCredentials.h"
+__attribute__((constructor)) static void seedProxyFixture(void) {
+    if (!getenv("SGWG_TEST_LOCKED_PROXY")) return;
+    @autoreleasepool {
+        keychainUnlocked = getenv("SGWG_TEST_UNLOCKED") != NULL;
+        [NSUserDefaults.standardUserDefaults setVolatileDomain:@{SGWGDefaultsKey:
+            @{@"host": @"127.0.0.1", @"port": @"1080", @"username": @"fixture"}} forName:NSArgumentDomain];
+    }
+}
 #import "Shared/WireGuard/SGWGCore.m"
 #undef nw_path_monitor_set_queue
 #undef nw_path_monitor_set_update_handler
@@ -270,14 +279,61 @@ static dispatch_semaphore_t handoff, releaseHandoff;
 static dispatch_semaphore_t oldProfileRead, finishOldAttempt;
 static int sessionPort;
 static CreateSocksFn realCreateSocks;
+static CreateHTTPConnectFn realCreateHTTP;
+static SetUserPassFn realSetUserPass;
+static BOOL usedHTTP, usedTLS, usedCredentials;
+static NSURLSessionConfiguration *earlyConfiguration;
+static NSURLSession *earlySession;
 static void *recordSocksEndpoint(void *endpoint) {
     sessionPort = nw_endpoint_get_port((__bridge nw_endpoint_t)endpoint);
+    usedHTTP = usedTLS = usedCredentials = NO;
     return realCreateSocks(endpoint);
+}
+static void *recordHTTPEndpoint(void *endpoint, void *tls) {
+    sessionPort = nw_endpoint_get_port((__bridge nw_endpoint_t)endpoint);
+    usedHTTP = YES;
+    usedTLS = tls != NULL;
+    usedCredentials = NO;
+    return realCreateHTTP(endpoint, tls);
+}
+static void recordUserPass(void *config, const char *user, const char *pass) {
+    usedCredentials = user && *user && pass && *pass;
+    realSetUserPass(config, user, pass);
 }
 static dispatch_semaphore_t admissionEntered, admissionContinue;
 #define CHECK(value) do { if (!(value)) { fprintf(stderr, "FAIL readiness:%d %s\n", __LINE__, #value); exit(1); } } while (0)
 
-BOOL SGWGInstallNativePatches(void) { ++nativeScans; return patches; }
+static void checkExternalRoute(NSURLSessionConfiguration *configuration, BOOL blocked) {
+    NSArray *proxies = [configuration valueForKey:@"proxyConfigurations"];
+    CHECK(proxies.count == 1 && !pGetFailover((__bridge void *)proxies.firstObject));
+    CHECK(sessionPort == (blocked ? 1 : 1080));
+    CHECK(usedHTTP == (!blocked && ![gKind isEqual:SGWGKindSOCKS5]));
+    CHECK(usedTLS == (!blocked && [gKind isEqual:SGWGKindHTTPS]));
+    CHECK(usedCredentials == (!blocked && (getenv("SGWG_TEST_LOCKED_PROXY") || getenv("SGWG_TEST_SAVE_PASSWORD"))));
+}
+
+BOOL SGWGInstallNativePatches(void) {
+    if (++nativeScans == 1 && getenv("SGWG_TEST_EARLY")) {
+        CHECK(!SGWGReady() && !SGWGCreateNativeProxyConfig());
+        realCreateSocks = pCreateSocks;
+        realCreateHTTP = pCreateHTTPConnect;
+        realSetUserPass = pSetUserPass;
+        pCreateSocks = recordSocksEndpoint;
+        pCreateHTTPConnect = recordHTTPEndpoint;
+        pSetUserPass = recordUserPass;
+        earlyConfiguration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+        BOOL blocked = getenv("SGWG_TEST_DELAY_ADMISSION") || getenv("SGWG_TEST_REFUSED") ||
+            (getenv("SGWG_TEST_LOCKED_PROXY") && !keychainUnlocked);
+        checkExternalRoute(earlyConfiguration, blocked);
+        NSString *mode = TestEnv(@"SGWG_TEST_EARLY");
+        if ([mode isEqual:@"shared"]) earlySession = NSURLSession.sharedSession;
+        else if ([mode isEqual:@"session"])
+            earlySession = [NSURLSession sessionWithConfiguration:earlyConfiguration delegate:nil delegateQueue:nil];
+        else CHECK([mode isEqual:@"config"]);
+        if (earlySession) checkExternalRoute(earlySession.configuration, blocked);
+    }
+    return patches;
+}
 BOOL SGWGIsSupportedVersion(void) { return admitted; }
 BOOL SGWGCheckAdmission(BOOL *pendingImages) {
     ++admissions;
@@ -305,9 +361,11 @@ NSArray *SGWGScanTransportClasses(void) { return @[]; }
 NSArray *SGWGAdmissionReportLines(void) { return @[]; }
 void SGWGNotifyRecovery(void) {
     notices++;
-    CHECK(!SGWGReady());
+    BOOL restart;
+    dispatch_block_t completion = SGWGRecoveryPresentationCompletion(&restart);
+    CHECK(restart == SGWGReady());
     if (presenterAvailable) {
-        presentedNotice = SGWGRecoveryPresentationCompletion();
+        presentedNotice = completion;
         CHECK(presentedNotice);
         presentedNotice();
     }
@@ -669,7 +727,7 @@ static void checkOfflinePauseLifecycle(void) {
     drain();
     CHECK(starts == 0 && !SGWGReady() && SGWGHealthy());
     CHECK(SGWGCurrentState() == SGWGStatePaused && SGWGCurrentFailureReason() == SGWGFailureNone);
-    CHECK(SGWGRecoveryPresentationCompletion() == nil && notices == 0);
+    CHECK(SGWGRecoveryPresentationCompletion(NULL) == nil && notices == 0);
     dispatch_sync(gQueue, ^{ CHECK(fireRecovery() == 0); });
     NSString *deferredReport = SGWGDiagnosticsReport(nil);
     CHECK([deferredReport containsString:@"state: paused (offline)"]);
@@ -723,7 +781,7 @@ static void checkOfflinePauseLifecycle(void) {
     });
     CHECK(!SGWGReady() && SGWGHealthy() && SGWGCurrentState() == SGWGStatePaused);
     CHECK(SGWGCurrentFailureReason() == SGWGFailureNone && pauseCalls == 1 && lastPausedArg == 1);
-    CHECK(notices == 0 && SGWGRecoveryPresentationCompletion() == nil && gListenerFD >= 0 && !gBlockAll);
+    CHECK(notices == 0 && SGWGRecoveryPresentationCompletion(NULL) == nil && gListenerFD >= 0 && !gBlockAll);
     offlineStatusJSON = "{\"running\":true,\"paused\":true,\"handshakeAgeSec\":999,\"wgRxBytes\":10,\"wgTxBytes\":20,\"uptimeSec\":30}";
     NSString *pausedReport = SGWGDiagnosticsReport(nil);
     CHECK([pausedReport containsString:@"wireguard.handshake: paused (offline)"]);
@@ -762,7 +820,7 @@ static void checkOfflinePauseLifecycle(void) {
     drain();
     CHECK(SGWGCurrentState() == SGWGStateFailed && !SGWGHealthy());
     CHECK(SGWGCurrentFailureReason() == SGWGFailureEngineRuntimeUnavailable && notices == 1);
-    dispatch_block_t staleCompletion = SGWGRecoveryPresentationCompletion();
+    dispatch_block_t staleCompletion = SGWGRecoveryPresentationCompletion(NULL);
     CHECK(staleCompletion != nil);
     EngineChanged(SGWGEnginePaused);
     drain();
@@ -772,7 +830,7 @@ static void checkOfflinePauseLifecycle(void) {
     drain();
     EngineChanged(SGWGEngineUnavailable);
     drain();
-    CHECK(notices == 2 && SGWGRecoveryPresentationCompletion() != nil);
+    CHECK(notices == 2 && SGWGRecoveryPresentationCompletion(NULL) != nil);
     puts("PASS offline pause/resume: deferred startup, 2s handoff debounce, positive ack, structural failure precedence");
 }
 
@@ -1138,6 +1196,10 @@ int main(int argc, char **argv) {
 
             // 3. Preflight reports exact Keychain and admission failure reasons.
             OSStatus credStatus = errSecSuccess;
+            BOOL stored;
+            NSDictionary *summary;
+            CHECK(SGWGReadSettingsSnapshot(SGWGKindWireGuard, &credStatus, &stored, &summary) == SGWGFailureNone);
+            CHECK(stored && [summary[@"ok"] boolValue]);
             CHECK(SGWGPreflightFailureReason(SGWGKindWireGuard, &credStatus) == SGWGFailureNone && credStatus == errSecSuccess);
             mockReadStatus = errSecMissingEntitlement;
             CHECK(SGWGPreflightFailureReason(SGWGKindWireGuard, &credStatus) == SGWGFailureKeychainMissingEntitlement && credStatus == errSecMissingEntitlement);
@@ -1158,6 +1220,10 @@ int main(int argc, char **argv) {
                   [reason isEqualToString:@"enter a password for this proxy user name"]);
             CHECK(SGWGSaveConnection(SGWGKindSOCKS5, @"proxy.example", @"1080", @"alice", @"secret1", &reason));
             CHECK(SGWGPreflightFailureReason(SGWGKindSOCKS5, &credStatus) == SGWGFailureNone);
+            CHECK(SGWGReadSettingsSnapshot(SGWGKindSOCKS5, &credStatus, &stored, &summary) == SGWGFailureNone);
+            CHECK(stored && !summary);
+            CHECK(SGWGReadSettingsSnapshot(SGWGKindHTTP, &credStatus, &stored, &summary) == SGWGFailureProxyPasswordMissing);
+            CHECK(!stored && !summary);
             NSData *originalPass = [mockStore[kKeychainProxyAccount] copy];
             unsigned deletesBefore = mockDeletes;
             // Changing identity without supplying a new password must fail without deleting previous secret.
@@ -1199,7 +1265,7 @@ int main(int argc, char **argv) {
             CHECK(SGWGSaveConnection(SGWGKindHTTPS, @"secure.example", @"443", @"httpsuser", @"httpspass", &reason));
             dispatch_sync(gQueue, ^{ RetryPendingStart(NO); });
             CHECK(SGWGCurrentState() == SGWGStateBlocked && SGWGCurrentFailureReason() == SGWGFailureKindChangedRestartRequired &&
-                  !SGWGReady() && gBlockAll && gProxyUser == NULL && gProxyPass == NULL);
+                  !SGWGReady() && gBlockAll && !gExternalRoute);
             gActive = NO;
             gBlockAll = NO;
             atomic_store(&gState, SGWGStateOff);
@@ -1308,12 +1374,12 @@ int main(int argc, char **argv) {
             return 0;
         }
         if (argc == 2 && !strcmp(argv[1], "--external-proxy")) {
-            CHECK([gKind isEqualToString:SGWGKindSOCKS5]);
+            CHECK([gKind isEqualToString:TestEnv(@"SGWG_TEST_KIND")]);
             NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
             id previousSettings = [defaults objectForKey:kDefaultsKey];
             if (getenv("SGWG_TEST_DELAY_ADMISSION")) {
                 CHECK(!SGWGReady() && !transports);
-                if (getenv("SGWG_TEST_LOCKED_PROXY") || getenv("SGWG_TEST_SAVE_PASSWORD")) {
+                if (getenv("SGWG_TEST_SAVE_PASSWORD")) {
                     [NSUserDefaults.standardUserDefaults setVolatileDomain:@{kDefaultsKey:
                         @{@"host": @"127.0.0.1", @"port": @"1080", @"username": @"fixture"}} forName:NSArgumentDomain];
                 }
@@ -1332,8 +1398,19 @@ int main(int argc, char **argv) {
                 CHECK(nativeScans == scans && admissions == checks && !transports);
                 CHECK(SGWGCurrentState() == SGWGStateBlocked);
                 CHECK(SGWGCurrentFailureReason() == SGWGFailureImageUUIDMismatch);
+                BOOL restart;
+                CHECK(!SGWGExternalRoutePending(gKind));
+                CHECK(SGWGRecoveryPresentationCompletion(&restart) && !restart);
+                CHECK(earlySession == NSURLSession.sharedSession);
+                checkExternalRoute([NSURLSession sessionWithConfiguration:earlyConfiguration].configuration, YES);
                 puts("PASS refused proxy stays guarded without periodic image scans");
                 return 0;
+            }
+            if (getenv("SGWG_TEST_SAVE_PASSWORD") || (getenv("SGWG_TEST_LOCKED_PROXY") && !keychainUnlocked)) {
+                BOOL restart;
+                CHECK(SGWGExternalRoutePending(gKind));
+                CHECK(SGWGRecoveryPresentationCompletion(&restart) && !restart);
+                if (earlySession) checkExternalRoute([NSURLSession sessionWithConfiguration:earlyConfiguration].configuration, YES);
             }
             if (getenv("SGWG_TEST_SAVE_PASSWORD")) {
                 CHECK(SGWGCurrentState() == SGWGStateBlocked && !gBlockAll && gCredentialStatus == errSecItemNotFound);
@@ -1345,9 +1422,10 @@ int main(int argc, char **argv) {
                 drain();
                 if (previousSettings) [defaults setObject:previousSettings forKey:kDefaultsKey];
                 else [defaults removeObjectForKey:kDefaultsKey];
-                CHECK(SGWGReady() && SGWGCurrentFailureReason() == SGWGFailureNone && gCredentialStatus == errSecSuccess && gProxyPass && !strcmp(gProxyPass, "replacement"));
-            } else if (getenv("SGWG_TEST_LOCKED_PROXY")) {
-                CHECK(SGWGCurrentState() == SGWGStateWaitingProfile && !SGWGReady() && !gProxyPass);
+                CHECK(SGWGReady() && SGWGCurrentFailureReason() == SGWGFailureNone && gCredentialStatus == errSecSuccess);
+                CHECK([ExternalRoute()[@"password"] isEqual:@"replacement"]);
+            } else if (getenv("SGWG_TEST_LOCKED_PROXY") && !keychainUnlocked) {
+                CHECK(SGWGCurrentState() == SGWGStateWaitingProfile && !SGWGReady() && !ExternalRoute());
                 CHECK(gCredentialStatus == errSecInteractionNotAllowed && SGWGFailedCredentialStatus() == errSecInteractionNotAllowed);
                 CHECK(SGWGCurrentFailureReason() == SGWGFailureKeychainLocked);
                 keychainUnlocked = YES;
@@ -1356,10 +1434,38 @@ int main(int argc, char **argv) {
                 else
                     [NSNotificationCenter.defaultCenter postNotificationName:@"UIApplicationProtectedDataDidBecomeAvailable" object:nil];
                 drain();
-                CHECK(gCredentialStatus == errSecSuccess && SGWGCurrentFailureReason() == SGWGFailureNone && gProxyUser && !strcmp(gProxyUser, "fixture"));
-                CHECK(gProxyPass && !strcmp(gProxyPass, "unlock-test"));
+                CHECK(gCredentialStatus == errSecSuccess && SGWGCurrentFailureReason() == SGWGFailureNone);
+                CHECK([ExternalRoute()[@"username"] isEqual:@"fixture"] && [ExternalRoute()[@"password"] isEqual:@"unlock-test"]);
             }
             CHECK(gListenerFD == -1 && SGWGReady() && SGWGCurrentState() == SGWGStateExternalProxy && transports == 1);
+            CHECK(!SGWGExternalRoutePending(gKind));
+            if (earlyConfiguration) {
+                NSURLSession *fresh = [NSURLSession sessionWithConfiguration:earlyConfiguration];
+                checkExternalRoute(fresh.configuration, NO);
+                if ([TestEnv(@"SGWG_TEST_EARLY") isEqual:@"shared"]) CHECK(earlySession == NSURLSession.sharedSession);
+                // First session construction can load CFNetwork images and queue a guard refresh.
+                drain();
+                CHECK(SGWGReady());
+                BOOL affected = earlySession && (getenv("SGWG_TEST_DELAY_ADMISSION") ||
+                    (getenv("SGWG_TEST_LOCKED_PROXY") && !getenv("SGWG_TEST_UNLOCKED")));
+                BOOL restart;
+                dispatch_block_t completion = SGWGRecoveryPresentationCompletion(&restart);
+                CHECK(restart == affected);
+                CHECK((completion != nil) == affected);
+                if (affected) {
+                    CHECK(notices > 0);
+                    [NSNotificationCenter.defaultCenter postNotificationName:@"UIApplicationDidBecomeActiveNotification" object:nil];
+                    dispatch_sync(gQueue, ^{
+                        unsigned before = notices;
+                        CHECK(fireRecovery() && notices > before);
+                    });
+                    completion();
+                    drain();
+                    CHECK(!SGWGRecoveryPresentationCompletion(NULL));
+                }
+                [fresh invalidateAndCancel];
+                printf("PASS %s early %s, recovered restart guidance: %s\n", gKind.UTF8String, getenv("SGWG_TEST_EARLY"), affected ? "yes" : "no");
+            }
             if (getenv("SGWG_TEST_REPLAY")) {
                 CHECK(registeredAdd && scansAtRegistration > 0);
                 dispatch_sync(gQueue, ^{

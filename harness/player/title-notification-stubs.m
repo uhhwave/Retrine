@@ -1,6 +1,7 @@
 // Offline dependencies only. The controller, notification subscriptions, timer, controls,
 // title/artist labels and animation helpers are compiled from production sources.
 #import "title-notification-stubs.h"
+#import "../harness-fail.h"
 #import "../album-covers/automatic-stills.h"
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
@@ -101,7 +102,8 @@ BOOL SGFlag(NSString *key, BOOL fallback) {
     if ([key isEqual:SGKeyLyricsTranslateTitles]) return translations;
     return fallback;
 }
-BOOL SGRPlayerIsTransitioning(void) { return NO; }
+BOOL landscapeTransitioning;
+BOOL SGRPlayerIsTransitioning(void) { return landscapeTransitioning; }
 void SGRPlayerPreparePortraitLyricsForReveal(void) {}
 NSNotificationName const SGRPlayerVisibilityDidChangeNotification = @"harness.visibility";
 NSString *const SGPlayerTransitionEndedNotification = @"harness.playerTransitionEnded";
@@ -125,6 +127,25 @@ UIImage *SGRNowPlayingArtwork(NSString **uri, NSString **identity) {
     return SGTitleHarnessArtwork;
 }
 UIColor *SGRAccentColor(void) { return nil; }
+
+SGRPlayerBackgroundKind SGRPlayerBackground(void) {
+    return [NSUserDefaults.standardUserDefaults integerForKey:SGRKeyPlayerBackground];
+}
+BOOL SGRPlayerTrackHasNoClip(void) { return [SGURIString(state.track.URI) isEqual:@"spotify:track:no-clip"]; }
+BOOL SGRPlayerNoClipHoldEnabled(void) { return NO; }
+void SGRPlayerConfigureField(SGRArtworkField *field, BOOL withoutClip) {
+    SGRPlayerBackgroundKind kind = SGRPlayerBackground();
+    field.flows = kind == SGRPlayerBackgroundColours || (kind == SGRPlayerBackgroundAnimated && withoutClip);
+    field.fluid = !field.flows && kind != SGRPlayerBackgroundStill;
+}
+UIView *SGRPlayerBackdropPreview(void) {
+    SGRPlayerBackgroundKind kind = SGRPlayerBackground();
+    if (SGRPlayerBackgroundFromArtwork(kind)) return nil;
+    UIView *preview = [UIView new];
+    preview.tag = kind;
+    return preview;
+}
+void SGRPlayerBackdropLaidOut(SGRArtworkField *field) { HARNESS_FAIL(@"landscape replaced portrait backdrop"); }
 
 @implementation SGRArtworkField
 - (void)clearArtwork { self.layer.contents = nil; }

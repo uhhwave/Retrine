@@ -1877,6 +1877,11 @@ static void lockedPickChecks(void) {
 }
 
 typedef void (^Reply)(NSData *,NSURLResponse *,NSError *);
+__attribute__((objc_runtime_name("_TtCE15Encore_MediaKitO16EncoreFoundation6Encore9ImageView")))
+@interface DJCardHolder : UIView
+@end
+@implementation DJCardHolder
+@end
 @interface InertTask : NSObject
 @end
 @implementation InertTask
@@ -1920,7 +1925,40 @@ static void artworkChecks(void) {
     display = withoutCard(untitled);
     HARNESS_CHECK([display.metadata[@"title"] isEqual:@"Fresh"] && [display.metadata[@"artist_name"] isEqual:@"Current"]);
     HARNESS_CHECK([(UIImageView *)art.subviews.firstObject image]);
-    method_setImplementation(task,orig);
+    NSArray *payloads = @[@"[]", @"{\"title\":42}", @"{", @"{\"title\":\"Song\",\"thumbnail_url\":\"cover\"}"];
+    NSArray *uris = @[@"spotify:track:array", @"spotify:track:number", @"spotify:track:broken", @"spotify:track:valid"];
+    [replies removeAllObjects];
+    for (NSString *uri in uris) askName(uri);
+    NSArray *stale = [replies copy];
+    send(snapshot(@"spotify:album:other")); enter();
+    [replies removeAllObjects];
+    for (NSString *uri in uris) askName(uri);
+    HARNESS_CHECK(stale.count == uris.count && replies.count == uris.count);
+    __block BOOL refreshed = NO;
+    reader.onRows = ^{ refreshed = YES; };
+    for (NSUInteger i = 0; i < uris.count; i++) {
+        NSString *uri = uris[i];
+        NSData *data = [payloads[i] dataUsingEncoding:NSUTF8StringEncoding];
+        @try {
+            ((Reply)stale[i])(data,nil,nil);
+            drain();
+            HARNESS_CHECK(!refreshed && !sNamed[uri] && !sNameFailed[uri] && [sNameAsked containsObject:uri]);
+            ((Reply)replies[i])(data,nil,nil);
+            drain();
+        } @catch (NSException *exception) {
+            fprintf(stderr,"FAIL oEmbed: %s\n",exception.reason.UTF8String);
+            exit(1);
+        }
+        if (i + 1 == uris.count) {
+            HARNESS_CHECK(refreshed && [sNamed[uri][@"title"] isEqual:@"Song"] && [sNamed[uri][@"image"] isEqual:@"cover"]);
+        } else {
+            HARNESS_CHECK(!refreshed && !sNamed[uri] && sNameFailed[uri] && ![sNameAsked containsObject:uri]);
+            askName(uri);
+            HARNESS_CHECK(replies.count == uris.count);
+        }
+    }
+    reader.onRows = nil;
+    puts("PASS oEmbed stale, malformed, retry and reader refresh");
     method_setImplementation(artistTask,originalArtist);
     UIView *card = [UIView new]; card.accessibilityIdentifier = @"Components.UI.HomeCard";
     card.accessibilityLabel = @"DJ, Playlist, Spotify";
@@ -1934,6 +1972,41 @@ static void artworkChecks(void) {
     HARNESS_CHECK(!SGDJArtworkNeedsPlaceholder(card,native,4,&retry));
     native.image = nil; card.accessibilityLabel = @"DJ, Playlist, Listener";
     HARNESS_CHECK(!SGDJArtworkNeedsPlaceholder(card,native,6,&retry) && !retry);
+    [replies removeAllObjects];
+    card.accessibilityLabel = @"DJ, Your AI DJ";
+    DJCardHolder *holder = [[DJCardHolder alloc] initWithFrame:CGRectMake(0,0,48,48)];
+    [card addSubview:holder];
+    __block NSUInteger reads = 0;
+    __block UIImage *diskImage = nil;
+    Method disk = class_getClassMethod(UIImage.class, @selector(imageWithContentsOfFile:));
+    IMP originalDisk = method_setImplementation(disk, imp_implementationWithBlock(^UIImage *(id cls, NSString *path) {
+        HARNESS_CHECK([path.lastPathComponent isEqual:@"SG-DJ-cover-v2.png"]);
+        reads++;
+        return diskImage;
+    }));
+    NSDate *expired = [NSDate dateWithTimeIntervalSinceNow:-61];
+    Method date = class_getClassMethod(NSDate.class, @selector(date));
+    IMP originalDate = method_setImplementation(date, imp_implementationWithBlock(^NSDate *(id cls) { return expired; }));
+    [holder layoutSubviews];
+    method_setImplementation(date, originalDate);
+    HARNESS_CHECK(reads == 1 && replies.count == 1 && !holder.subviews.count);
+    ((Reply)replies.firstObject)(nil,nil,[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut userInfo:nil]);
+    for (int i = 0; i < 10; ++i) [holder layoutSubviews];
+    HARNESS_CHECK(reads == 1 && replies.count == 2);
+    send(snapshot(@"spotify:album:other"));
+    ((Reply)replies.lastObject)(png,nil,nil);
+    drain();
+    HARNESS_CHECK(!holder.subviews.count);
+    diskImage = [UIImage imageWithData:png];
+    [holder layoutSubviews];
+    [holder layoutSubviews];
+    method_setImplementation(disk, originalDisk);
+    method_setImplementation(task,orig);
+    HARNESS_CHECK(reads == 2 && replies.count == 2 && holder.subviews.count == 1 &&
+                  [(UIImageView *)holder.subviews.firstObject image] == diskImage);
+    card.accessibilityLabel = @"DJ, Playlist, Listener";
+    [holder layoutSubviews];
+    HARNESS_CHECK(!holder.subviews.count);
 }
 static void catchUp(NSString *name) {
     BOOL byTrack = [name hasSuffix:@"track"], reject = [name hasSuffix:@"reject"];

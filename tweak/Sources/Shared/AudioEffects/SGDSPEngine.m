@@ -25,13 +25,6 @@ _Static_assert(kSGDSPEngineBlock == kSGDSPConvolverBlock && kSGDSPEngineBlock ==
 // and the one just made, with room to spare.
 enum { kRing = 4 * kSGDSPEngineBlock };
 
-// The order a block goes through the effects: tone, then dynamics and color, the script, the stereo image,
-// and the rooms last.
-typedef enum {
-    SlotBass, SlotEqualizer, SlotGraphicEq, SlotDDC, SlotCompander, SlotTube, SlotLiveprog, SlotWide, SlotCrossfeed,
-    SlotConvolver, SlotReverb, SlotCount,
-} Slot;
-
 static void runConvolver(void *state, float *left, float *right, uint32_t frames) {
     SGDSPConvolverProcess(state, left, right);
 }
@@ -63,6 +56,11 @@ typedef struct {
     bool fade;        // the next block crossfades from `leaving` to `state`, NULL being the dry sound
 } Effect;
 
+static void freeEffect(SGDSPSlot slot, Effect retired) {
+    if (retired.state) kKinds[slot].free(retired.state);
+    if (retired.leaving) kKinds[slot].free(retired.leaving);
+}
+
 struct SGDSPEngine {
     pthread_mutex_t lock;             // config writers only
     SGRenderGate effectsGate;         // bounded render admission; config waits for the old block
@@ -85,9 +83,10 @@ struct SGDSPEngine {
     float ringLeft[kRing], ringRight[kRing];
 
     atomic_uint_fast64_t blocks, dry, faults;
+    atomic_uint numericalFaults;
     atomic_uint_fast64_t averageBits, peakNanos;
     atomic_bool liveprogTripped;
-    atomic_bool collectPending;  // a fade finished with an old state, or the VM newly tripped
+    atomic_bool collectPending;  // a fade finished with an old state, or a slot tripped
     unsigned liveprogOverBudget;
     bool liveprogTailPending;
     float liveprogTailLeft, liveprogTailRight;
@@ -95,10 +94,12 @@ struct SGDSPEngine {
 
 enum { kLiveprogConsecutiveBlocks = 8, kLiveprogStartSeconds = 2 };
 static const char kLiveprogRunError[] = "This script took too long and was turned off.";
+static const char kNumericalError[] = "This effect produced non-finite audio and was turned off.";
 static const char kLiveprogStartError[] = "This script took too long to start.";
 // The host has one selected script. Rebuilding its engine must not retry a
 // quarantined script; only its explicit switch/file action clears this latch.
-static atomic_bool sg_liveprogQuarantined;
+enum { LiveprogOK, LiveprogOverBudget, LiveprogNonFinite };
+static atomic_int sg_liveprogQuarantined;
 
 static double sg_nanosPerTick;
 static float sg_ramp[kSGDSPEngineBlock];   // a crossfade's, half a cosine from 0 to 1
@@ -183,25 +184,23 @@ SGDSPEngine *SGDSPEngineCreate(double sampleRate) {
 
 // Every effect off at once, with nothing to fade: what was running is freed.
 static void dropAll(SGDSPEngine *engine, double rate) {
-    void *dropped[SlotCount][2];
+    Effect dropped[SlotCount];
     beginConfig(engine);
     for (int s = 0; s < SlotCount; s++) {
         Effect *effect = &engine->effects[s];
-        dropped[s][0] = effect->state;
-        dropped[s][1] = effect->leaving;
+        dropped[s] = *effect;
         *effect = (Effect){0};
     }
+    engine->liveprogOverBudget = 0;
+    engine->liveprogTailPending = false;
+    engine->liveprogTailLeft = engine->liveprogTailRight = 0;
     engine->rate = rate;
     storeDouble(&engine->rateBits, rate);
     engine->configuredOutput.release = (float)exp(-1000 / (engine->releaseMS * rate));
     atomic_store_explicit(&engine->collectPending, false, memory_order_relaxed);
     engine->resetOutput = true;
     endConfig(engine);
-    for (int s = 0; s < SlotCount; s++) {
-        for (int i = 0; i < 2; i++) {
-            if (dropped[s][i]) kKinds[s].free(dropped[s][i]);
-        }
-    }
+    for (int s = 0; s < SlotCount; s++) freeEffect(s, dropped[s]);
 }
 
 void SGDSPEngineFree(SGDSPEngine *engine) {
@@ -225,28 +224,24 @@ void SGDSPEngineReset(SGDSPEngine *engine) {
 
 void SGDSPEngineCollect(SGDSPEngine *engine) {
     if (!atomic_load_explicit(&engine->collectPending, memory_order_acquire)) return;
-    void *done[SlotCount] = {0};
-    void *tripped = NULL;
+    Effect done[SlotCount] = {0};
     beginConfig(engine);
     // Only an admitted render can set this. A later fade or trip will request the next collection.
     atomic_store_explicit(&engine->collectPending, false, memory_order_relaxed);
+    unsigned faults = atomic_load_explicit(&engine->numericalFaults, memory_order_acquire);
     for (int s = 0; s < SlotCount; s++) {
         Effect *effect = &engine->effects[s];
-        if (s == SlotLiveprog && atomic_load_explicit(&engine->liveprogTripped, memory_order_relaxed)) {
-            tripped = effect->state;
-            done[s] = effect->leaving;
+        if ((faults & (1u << s)) || (s == SlotLiveprog && atomic_load_explicit(&engine->liveprogTripped, memory_order_relaxed))) {
+            done[s] = *effect;
             *effect = (Effect){0};
             continue;
         }
         if (effect->fade || !effect->leaving) continue;
-        done[s] = effect->leaving;
+        done[s].leaving = effect->leaving;
         effect->leaving = NULL;
     }
     endConfig(engine);
-    if (tripped) SGDSPLiveprogFree(tripped);
-    for (int s = 0; s < SlotCount; s++) {
-        if (done[s]) kKinds[s].free(done[s]);
-    }
+    for (int s = 0; s < SlotCount; s++) freeEffect(s, done[s]);
 }
 
 #pragma mark - the render thread
@@ -258,7 +253,7 @@ static bool allFinite(const float *left, const float *right) {
     return sum == sum;
 }
 
-static void crossfade(SGDSPEngine *engine, Slot slot, float *left, float *right, bool heldTail) {
+static bool crossfade(SGDSPEngine *engine, SGDSPSlot slot, float *left, float *right, bool heldTail) {
     Effect *effect = &engine->effects[slot];
     if (heldTail) {
         // Never execute a runaway VM again, even to fade it out. Continue from
@@ -276,15 +271,17 @@ static void crossfade(SGDSPEngine *engine, Slot slot, float *left, float *right,
             if (effect->leaving) kKinds[slot].run(effect->leaving, engine->fromLeft, engine->fromRight, kSGDSPEngineBlock);
             if (effect->state) kKinds[slot].run(effect->state, left, right, kSGDSPEngineBlock);
         }
+        effect->fade = false;
+        if (effect->leaving) {
+            atomic_store_explicit(&engine->collectPending, true, memory_order_release);
+            if (!allFinite(engine->fromLeft, engine->fromRight)) return false;
+        }
     }
     for (uint32_t i = 0; i < kSGDSPEngineBlock; i++) {
-        left[i] = engine->fromLeft[i] + (left[i] - engine->fromLeft[i]) * sg_ramp[i];
-        right[i] = engine->fromRight[i] + (right[i] - engine->fromRight[i]) * sg_ramp[i];
+        left[i] = engine->fromLeft[i] + ((double)left[i] - engine->fromLeft[i]) * sg_ramp[i];
+        right[i] = engine->fromRight[i] + ((double)right[i] - engine->fromRight[i]) * sg_ramp[i];
     }
-    if (!heldTail) {
-        effect->fade = false;
-        if (effect->leaving) atomic_store_explicit(&engine->collectPending, true, memory_order_release);
-    }
+    return true;
 }
 
 // The gain, moving to a new one over the block, then a limiter with no lookahead: it clamps a peak the
@@ -293,45 +290,51 @@ static void output(SGDSPEngine *engine, float *left, float *right) {
     SGOutputProcess(&engine->outputEnvelope, engine->outputSettings, left, right, kSGDSPEngineBlock);
 }
 
-// The block through what is on; answers whether anything touched it.
+// A failed leaving state is retired by its completed fade, not charged to its replacement.
 static bool process(SGDSPEngine *engine, float *left, float *right) {
-    bool active = false;
+    unsigned faults = atomic_load_explicit(&engine->numericalFaults, memory_order_relaxed);
     for (int s = 0; s < SlotCount; s++) {
+        if (faults & (1u << s)) continue;
         Effect *effect = &engine->effects[s];
         if (s == SlotLiveprog) {
             if (engine->liveprogTailPending) {
                 crossfade(engine, SlotLiveprog, left, right, true);
                 engine->liveprogTailPending = false;
-                active = true;
                 continue;
             }
             if (atomic_load_explicit(&engine->liveprogTripped, memory_order_relaxed)) continue;
         }
+        bool leavingOK = true;
+        bool fading = effect->fade;
         uint64_t start = s == SlotLiveprog ? mach_absolute_time() : 0;
-        if (effect->fade) crossfade(engine, (Slot)s, left, right, false);
+        if (fading) leavingOK = crossfade(engine, s, left, right, false);
         else if (effect->state) kKinds[s].run(effect->state, left, right, kSGDSPEngineBlock);
         else continue;
+        bool finite = allFinite(left, right);
         if (s == SlotLiveprog) {
             double nanos = (mach_absolute_time() - start) * sg_nanosPerTick;
             double durationNanos = kSGDSPEngineBlock / engine->rate * 1e9;
-            engine->liveprogOverBudget = nanos > durationNanos * 0.5 ? engine->liveprogOverBudget + 1 : 0;
-            if (isfinite(left[kSGDSPEngineBlock - 1]) && isfinite(right[kSGDSPEngineBlock - 1])) {
+            bool leavingFailed = !leavingOK || (fading && SGDSPLiveprogTripped(effect->leaving));
+            engine->liveprogOverBudget = !leavingFailed && nanos > durationNanos * 0.5 ? engine->liveprogOverBudget + 1 : 0;
+            bool slow = SGDSPLiveprogTripped(effect->state) || (!leavingFailed && effect->state &&
+                (nanos > durationNanos || engine->liveprogOverBudget >= kLiveprogConsecutiveBlocks));
+            if (slow || !finite) {
+                engine->liveprogTailPending = finite && leavingOK;
                 engine->liveprogTailLeft = left[kSGDSPEngineBlock - 1];
                 engine->liveprogTailRight = right[kSGDSPEngineBlock - 1];
-            }
-            if (nanos > durationNanos || engine->liveprogOverBudget >= kLiveprogConsecutiveBlocks ||
-                SGDSPLiveprogTripped(effect->state) || SGDSPLiveprogTripped(effect->leaving)) {
-                engine->liveprogTailPending = true;
+                atomic_store_explicit(&sg_liveprogQuarantined, slow ? LiveprogOverBudget : LiveprogNonFinite, memory_order_release);
                 atomic_store_explicit(&engine->liveprogTripped, true, memory_order_release);
                 atomic_store_explicit(&engine->collectPending, true, memory_order_release);
-                atomic_store_explicit(&sg_liveprogQuarantined, true, memory_order_release);
             }
-            // Let runBlock silence and count the fault, before it enters a stateful effect.
-            if (!allFinite(left, right)) return true;
         }
-        active = true;
+        if (!finite) {
+            atomic_fetch_or_explicit(&engine->numericalFaults, 1u << s, memory_order_release);
+            atomic_store_explicit(&engine->collectPending, true, memory_order_release);
+            return false;
+        }
+        if (!leavingOK) return false;
     }
-    return active;
+    return true;
 }
 
 // The gathered block through admitted effects, then output control, into the ring. The ring is a
@@ -341,12 +344,13 @@ static void runBlock(SGDSPEngine *engine, bool outputControl) {
     float *left = engine->ringLeft + at, *right = engine->ringRight + at;
     memcpy(left, engine->blockLeft, sizeof engine->blockLeft);
     memcpy(right, engine->blockRight, sizeof engine->blockRight);
+    bool finite = allFinite(left, right);
     if (!SGRenderGateEnter(&engine->effectsGate)) {
         atomic_fetch_add_explicit(&engine->dry, 1, memory_order_relaxed);
     } else {
         uint64_t start = mach_absolute_time();
         adoptOutput(engine);
-        bool active = process(engine, left, right);
+        if (finite) finite = process(engine, left, right);
         SGRenderGateLeave(&engine->effectsGate);
         uint64_t nanos = (uint64_t)((mach_absolute_time() - start) * sg_nanosPerTick);
         double average = loadDouble(&engine->averageBits);
@@ -355,13 +359,11 @@ static void runBlock(SGDSPEngine *engine, bool outputControl) {
             atomic_store_explicit(&engine->peakNanos, nanos, memory_order_relaxed);
         }
         atomic_fetch_add_explicit(&engine->blocks, 1, memory_order_relaxed);
-        // An effect gone unstable would put NaN into its own state and every block after; silence rather
-        // than noise, and the config side resets the engine when it sees the count move.
-        if (active && !allFinite(left, right)) {
-            memset(left, 0, sizeof engine->blockLeft);
-            memset(right, 0, sizeof engine->blockRight);
-            atomic_fetch_add_explicit(&engine->faults, 1, memory_order_relaxed);
-        }
+    }
+    if (!finite) {
+        memset(left, 0, sizeof engine->blockLeft);
+        memset(right, 0, sizeof engine->blockRight);
+        atomic_fetch_add_explicit(&engine->faults, 1, memory_order_relaxed);
     }
     // Output control never passes dry, even when an effect configuration is busy
     // or every optional effect is off.
@@ -414,6 +416,7 @@ SGDSPEngineStats SGDSPEngineReadStats(SGDSPEngine *engine, bool takePeak) {
         .blocks = atomic_load_explicit(&engine->blocks, memory_order_relaxed),
         .dry = atomic_load_explicit(&engine->dry, memory_order_relaxed),
         .faults = atomic_load_explicit(&engine->faults, memory_order_relaxed),
+        .numericalFaults = atomic_load_explicit(&engine->numericalFaults, memory_order_acquire),
         .averageMS = loadDouble(&engine->averageBits) / 1e6,
         .peakMS = (takePeak ? atomic_exchange_explicit(&engine->peakNanos, 0, memory_order_relaxed)
                             : atomic_load_explicit(&engine->peakNanos, memory_order_relaxed)) / 1e6,
@@ -427,25 +430,23 @@ SGDSPEngineStats SGDSPEngineReadStats(SGDSPEngine *engine, bool takePeak) {
 
 // A new state for the slot (NULL: off), crossfaded in over the next block. A fade still to be heard keeps
 // what is heard now as its start, and the state it was going to drops.
-static bool install(SGDSPEngine *engine, Slot slot, void *state) {
+static bool install(SGDSPEngine *engine, SGDSPSlot slot, void *state) {
     Effect *effect = &engine->effects[slot];
     void *dropped;
     beginConfig(engine);
-    if (slot == SlotLiveprog) {
-        // Recheck under admission: the old VM can trip while its replacement
-        // compiles or while a disable waits for the last render to finish.
-        if (atomic_load_explicit(&sg_liveprogQuarantined, memory_order_acquire) ||
-            atomic_load_explicit(&engine->liveprogTripped, memory_order_relaxed)) {
-            Effect retired = *effect;
-            *effect = (Effect){0};
-            endConfig(engine);
-            SGDSPLiveprogFree(retired.state);
-            SGDSPLiveprogFree(retired.leaving);
-            SGDSPLiveprogFree(state);
-            return state == NULL;
-        }
-        engine->liveprogOverBudget = 0;
+    // Recheck under admission: a slot can trip while its replacement is being prepared.
+    if ((atomic_load_explicit(&engine->numericalFaults, memory_order_relaxed) & (1u << slot)) ||
+        (slot == SlotLiveprog && SGDSPEngineLiveprogError(engine))) {
+        Effect retired = *effect;
+        *effect = (Effect){0};
+        if (!state && slot != SlotLiveprog)
+            atomic_fetch_and_explicit(&engine->numericalFaults, ~(1u << slot), memory_order_release);
+        endConfig(engine);
+        freeEffect(slot, retired);
+        if (state) kKinds[slot].free(state);
+        return state == NULL;
     }
+    if (slot == SlotLiveprog) engine->liveprogOverBudget = 0;
     if (effect->fade) {
         dropped = effect->state;
     } else {
@@ -461,9 +462,10 @@ static bool install(SGDSPEngine *engine, Slot slot, void *state) {
 }
 
 // The running state, under the lock, for a setter to change in place; NULL (and the lock released) when off.
-static void *running(SGDSPEngine *engine, Slot slot) {
+static void *running(SGDSPEngine *engine, SGDSPSlot slot) {
     beginConfig(engine);
-    void *state = engine->effects[slot].state;
+    void *state = (atomic_load_explicit(&engine->numericalFaults, memory_order_relaxed) & (1u << slot))
+        ? NULL : engine->effects[slot].state;
     if (!state) endConfig(engine);
     return state;
 }
@@ -596,9 +598,10 @@ bool SGDSPEngineSetGraphicEq(SGDSPEngine *engine, bool on, const char *nodes, ch
     const float *responses[1] = {impulse};
     SGDSPConvolver *convolver = impulse ? SGDSPConvolverCreate(responses, 1, (size_t)taps) : NULL;
     free(impulse);
-    install(engine, SlotGraphicEq, convolver);
-    if (!convolver) copyError(error, errorSize, "Not enough memory for the curve");
-    return convolver != NULL;
+    bool installed = install(engine, SlotGraphicEq, convolver);
+    if (!installed) copyError(error, errorSize, kNumericalError);
+    else if (!convolver) copyError(error, errorSize, "Not enough memory for the curve");
+    return installed && convolver;
 }
 
 bool SGDSPEngineSetConvolver(SGDSPEngine *engine, bool on, const char *path, int mode, char *error, size_t errorSize) {
@@ -614,9 +617,10 @@ bool SGDSPEngineSetConvolver(SGDSPEngine *engine, bool on, const char *path, int
     }
     SGDSPConvolver *convolver = SGDSPConvolverCreate((const float *const *)impulse.responses, impulse.paths, impulse.length);
     SGDSPFreeImpulse(&impulse);
-    install(engine, SlotConvolver, convolver);
-    if (!convolver) copyError(error, errorSize, "Not enough memory for the impulse response");
-    return convolver != NULL;
+    bool installed = install(engine, SlotConvolver, convolver);
+    if (!installed) copyError(error, errorSize, kNumericalError);
+    else if (!convolver) copyError(error, errorSize, "Not enough memory for the impulse response");
+    return installed && convolver;
 }
 
 bool SGDSPEngineSetDDC(SGDSPEngine *engine, bool on, const char *text, char *error, size_t errorSize) {
@@ -634,9 +638,10 @@ bool SGDSPEngineSetDDC(SGDSPEngine *engine, bool on, const char *text, char *err
     SGBiquad *sections = SGDSPDDCFor(&ddc, engine->rate, &count);
     SGDSPFreeDDC(&ddc);
     SGDSPCascade *cascade = sections ? SGDSPCascadeCreate(sections, count) : NULL;
-    install(engine, SlotDDC, cascade);
-    if (!cascade) copyError(error, errorSize, "Not enough memory for the DDC file");
-    return cascade != NULL;
+    bool installed = install(engine, SlotDDC, cascade);
+    if (!installed) copyError(error, errorSize, kNumericalError);
+    else if (!cascade) copyError(error, errorSize, "Not enough memory for the DDC file");
+    return installed && cascade;
 }
 
 // A load job owns its script and VM, never the engine. After abandonment only
@@ -655,8 +660,9 @@ typedef struct {
 static atomic_bool sg_liveprogLoading;
 
 const char *SGDSPEngineLiveprogError(const SGDSPEngine *engine) {
-    return (atomic_load_explicit(&sg_liveprogQuarantined, memory_order_acquire) ||
-            (engine && atomic_load_explicit(&engine->liveprogTripped, memory_order_acquire))) ? kLiveprogRunError : NULL;
+    int reason = atomic_load_explicit(&sg_liveprogQuarantined, memory_order_acquire);
+    if (reason == LiveprogNonFinite) return kNumericalError;
+    return (reason || (engine && atomic_load_explicit(&engine->liveprogTripped, memory_order_acquire))) ? kLiveprogRunError : NULL;
 }
 
 void SGDSPEngineLiveprogUserChange(SGDSPEngine *engine) {
@@ -666,14 +672,14 @@ void SGDSPEngineLiveprogUserChange(SGDSPEngine *engine) {
         if (atomic_exchange_explicit(&engine->liveprogTripped, false, memory_order_acq_rel)) {
             retired = engine->effects[SlotLiveprog];
             engine->effects[SlotLiveprog] = (Effect){0};
+            atomic_fetch_and_explicit(&engine->numericalFaults, ~(1u << SlotLiveprog), memory_order_release);
         }
         engine->liveprogOverBudget = 0;
     }
-    atomic_store_explicit(&sg_liveprogQuarantined, false, memory_order_release);
+    atomic_store_explicit(&sg_liveprogQuarantined, LiveprogOK, memory_order_release);
     if (engine) endConfig(engine);
     // The cached-tail transition is independent of VM lifetime and quarantine.
-    SGDSPLiveprogFree(retired.state);
-    SGDSPLiveprogFree(retired.leaving);
+    freeEffect(SlotLiveprog, retired);
 }
 
 bool SGDSPEngineSetLiveprog(SGDSPEngine *engine, bool on, const char *script, char *error, size_t errorSize) {
@@ -681,9 +687,10 @@ bool SGDSPEngineSetLiveprog(SGDSPEngine *engine, bool on, const char *script, ch
         install(engine, SlotLiveprog, NULL);
         return true;
     }
-    if (SGDSPEngineLiveprogError(engine)) {
+    const char *quarantine = SGDSPEngineLiveprogError(engine);
+    if (quarantine) {
         install(engine, SlotLiveprog, NULL);
-        copyError(error, errorSize, kLiveprogRunError);
+        copyError(error, errorSize, quarantine);
         return false;
     }
     if (atomic_exchange_explicit(&sg_liveprogLoading, true, memory_order_acq_rel)) {
@@ -735,7 +742,7 @@ bool SGDSPEngineSetLiveprog(SGDSPEngine *engine, bool on, const char *script, ch
     if (!liveprog) copyError(error, errorSize, job->error);
     free(job);
     bool installed = install(engine, SlotLiveprog, liveprog);
-    if (!installed) copyError(error, errorSize, kLiveprogRunError);
+    if (!installed) copyError(error, errorSize, SGDSPEngineLiveprogError(engine));
     return liveprog != NULL && installed;
 }
 

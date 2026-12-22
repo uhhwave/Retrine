@@ -124,7 +124,7 @@ jobs:
       - name: Install cyan and ldid
         if: steps.kit.outputs.route == 'linux'
         run: |
-          pipx install git+https://github.com/asdfzxcvbn/pyzule-rw.git
+          pipx install git+https://github.com/asdfzxcvbn/pyzule-rw.git@740d3716dcd98c20c000f12cdb88f1f0b2a533a4
           bash scripts/install-ldid.sh
 
       - name: Assemble IPA
@@ -284,11 +284,15 @@ jobs:
       # Never build against an iOS SDK older than the one the code is known to build with (Xcode 26.6's): if an
       # image ever ships an older newest Xcode, this stops here and says so instead of failing on a missing API.
       - name: Check the iOS SDK
+        id: sdk
         env:
           MIN_IOS_SDK: "26.5"
         run: |
           sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
-          echo "runner ${{ inputs.runner || 'macos-latest' }} ($(uname -m)), $(xcodebuild -version | head -1), iOS SDK $sdk"
+          xcode="$(xcodebuild -version)"
+          echo "runner ${{ inputs.runner || 'macos-latest' }} ($(uname -m)), $(head -1 <<< "$xcode"), iOS SDK $sdk"
+          build="$(sed -n 's/^Build version //p' <<< "$xcode")"
+          echo "xcode=${build:?Missing Xcode build identifier}" >> "$GITHUB_OUTPUT"
           if [ "$(printf '%s\n%s\n' "$MIN_IOS_SDK" "$sdk" | sort -V | head -1)" != "$MIN_IOS_SDK" ]; then
             echo "::error::this runner's newest Xcode has the iOS $sdk SDK; Retrine is built against iOS $MIN_IOS_SDK or newer. Pick another runner."
             exit 1
@@ -307,7 +311,7 @@ jobs:
         run: test "$(go env GOVERSION)" = "go$(awk '$1 == "go" {print $2}' WireGuard/go.mod)"
 
       - name: Install cyan
-        run: python3 -m pip install --break-system-packages git+https://github.com/asdfzxcvbn/pyzule-rw.git
+        run: python3 -m pip install --break-system-packages git+https://github.com/asdfzxcvbn/pyzule-rw.git@740d3716dcd98c20c000f12cdb88f1f0b2a533a4
 
       - name: Download IPA
         timeout-minutes: 10
@@ -322,7 +326,7 @@ jobs:
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         with:
           path: out/extension
-          key: extension-${{ steps.spotify.outputs.version }}-${{ hashFiles('extension/LiveActivity/**', 'extension/OpenInRetrine/**', 'extension/OpenInRetrineSafari/**', 'icons/Retrine.png', 'tweak/Sources/Shared/LiveActivity/**', 'tweak/Sources/Shared/Navigation/LinkURL.*', 'scripts/build-extension.sh', 'scripts/extension-plist.py') }}
+          key: extension-${{ steps.spotify.outputs.version }}-${{ steps.sdk.outputs.xcode }}-${{ hashFiles('extension/LiveActivity/**', 'extension/OpenInRetrine/**', 'extension/OpenInRetrineSafari/**', 'icons/Retrine.png', 'tweak/Sources/Shared/LiveActivity/**', 'tweak/Sources/Shared/Navigation/LinkURL.*', 'scripts/build-extension.sh', 'scripts/extension-plist.py') }}
 
       - name: Check Safari link mapping
         run: node --test harness/open-in-retrine-safari.test.js

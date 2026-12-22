@@ -7,9 +7,10 @@ static NSUInteger running,maximum;static BOOL nativeBusy,overlap;
 static NSProgress *job;
 NSString *SAPAudioExportFormat(void){return @"m4a";}
 void SAPCancelAudioExport(void){nativeBusy=NO;}
-void SAPExportAudioURIForBatch(NSString *uri,NSString *format,void (^progress)(NSString *),void (^completion)(NSArray *,NSString *)) {
+dispatch_block_t SAPExportAudioURIForBatch(NSString *uri,NSString *format,void (^progress)(NSString *),void (^completion)(NSArray *,NSString *)) {
  assert(!nativeBusy && [format isEqual:@"m4a"]);nativeBusy=YES;[calls addObject:uri];if(running)overlap=YES;
  dispatch_async(dispatch_get_main_queue(),^{nativeBusy=NO;completion(@[[NSURL fileURLWithPath:[@"/tmp/"stringByAppendingString:[[uri substringFromIndex:14]stringByAppendingPathExtension:@"ogg"]]]],nil);});
+ return nil;
 }
 void SAPExportAudioURI(NSString *uri,void (^progress)(NSString *),void (^completion)(NSArray *,NSString *)){SAPExportAudioURIForBatch(uri,@"m4a",progress,completion);}
 NSDictionary *SAPAttachedExportArtwork(NSURL *file){return @{@"share_filename":@"Title.ogg",@"encoding_metadata":@{@"uri":[@"spotify:track:"stringByAppendingString:file.lastPathComponent.stringByDeletingPathExtension],@"name":@"Resolved title",@"artist_name":@"Resolved artist"}};}

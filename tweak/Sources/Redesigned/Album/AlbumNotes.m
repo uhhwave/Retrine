@@ -536,7 +536,7 @@ void SGRAlbumNotesObserveCell(UICollectionViewCell *cell) {
     SGRAlbumNotesState *state = stateOf(page);
     if (state.snapshotDepth) return; // cells may still hold the previous batch's content
     BOOL changed = NO;
-    if ([NSStringFromClass(content.class) containsString:@"RetrievalListStructuredData"]) {
+    if (SGClassNamed(content.class, @"RetrievalListStructuredData")) {
         UICollectionView *list = nil;
         for (UIView *parent = cell.superview; parent && !list; parent = parent.superview)
             if ([parent isKindOfClass:UICollectionView.class]) list = (UICollectionView *)parent;
@@ -560,22 +560,27 @@ void SGRAlbumNotesObserveCell(UICollectionViewCell *cell) {
         if (oldCount && ![oldCount isEqual:count]) resetSnapshot(page, state, @"track section count changed at cell");
         UIView *row = SGRFindByIdentifier(content, @"Components.UI.RetrievalRowElementUI_Loaded", NULL)
                    ?: SGRFindByIdentifier(content, @"Components.UI.RetrievalRowElementUI", NULL);
-        UIView *titleView = SGRFindByIdentifier(row, @"EncoreConsumerMobile.View.Granular.Title", NULL);
-        if (!titleView) {
-            // Loaded 9.1.90 tracks use RetrievalRowKit's TitleView with Encore.Label
-            // inside, not the Granular.Title identifier used by loading rows.
-            __block UIView *loadedTitle = nil;
-            SGForEachView(row, ^(UIView *view) {
-                if (!loadedTitle && [NSStringFromClass(view.class) isEqual:@"_TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI9TitleView"])
-                    loadedTitle = view;
-            });
-            titleView = loadedTitle;
-        }
-        NSString *title = SGRFirstLabelText(titleView);
+        if (!row) return;
+        __block UIView *granularTitle = nil, *loadedTitle = nil;
+        __block UIView *subtitle = nil, *granularSubtitle = nil;
+        __block BOOL explicit = NO;
+        SGForEachView(row, ^(UIView *view) {
+            NSString *identifier = view.accessibilityIdentifier;
+            if (!granularTitle && [identifier isEqualToString:@"EncoreConsumerMobile.View.Granular.Title"])
+                granularTitle = view;
+            else if (!subtitle && [identifier isEqualToString:@"RetrievalRowElementUI.Subtitle.Label"])
+                subtitle = view;
+            else if (!granularSubtitle && [identifier isEqualToString:@"EncoreConsumerMobile.View.Granular.Subtitle"])
+                granularSubtitle = view;
+            else if (!explicit && ([identifier isEqualToString:@"Components.UI.19andOverIcon"] ||
+                                   [identifier isEqualToString:@"Components.UI.ExplicitIcon"]))
+                explicit = YES;
+            if (!granularTitle && !loadedTitle && SGClassIs(view.class, @"_TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI9TitleView"))
+                loadedTitle = view;
+        });
+        NSString *title = SGRFirstLabelText(granularTitle ?: loadedTitle);
         if (!title.length) return; // a placeholder cannot prove clean or erase known evidence
-        UIView *subtitle = SGRFindByIdentifier(row, @"RetrievalRowElementUI.Subtitle.Label", NULL)
-                        ?: SGRFindByIdentifier(row, @"EncoreConsumerMobile.View.Granular.Subtitle", NULL);
-        NSString *artist = SGRFirstLabelText(subtitle) ?: @"";
+        NSString *artist = SGRFirstLabelText(subtitle ?: granularSubtitle) ?: @"";
         NSDictionary *old = state.tracks[path];
         BOOL sameTrack = [old[@"title"] isEqual:title] && [old[@"artist"] isEqual:artist];
         if (old && !sameTrack) {
@@ -584,8 +589,6 @@ void SGRAlbumNotesObserveCell(UICollectionViewCell *cell) {
             resetSnapshot(page, state, @"track title/artist changed at index path");
             old = nil;
         }
-        BOOL explicit = SGRFindByIdentifier(row, @"Components.UI.19andOverIcon", NULL) ||
-                        SGRFindByIdentifier(row, @"Components.UI.ExplicitIcon", NULL);
         if (sameTrack) explicit |= [old[@"explicit"] boolValue];
         if (sameTrack && explicit == [old[@"explicit"] boolValue]) return;
         // Recycling within the same snapshot leaves prior track evidence intact.

@@ -70,9 +70,13 @@ UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cach
     }
     return nil;
 }
+extern NSArray<NSString *> *SGRPlayerMenuIdentity(void);
 // The real request owner, for supersession without replaying UIKit's still-dismissing menu animation.
 // Other delayed scenarios exercise creation and release entirely through the real pull-down menu.
 @interface SGRMenuSession : NSObject
+@property (nonatomic, copy) NSString *kind;
+@property (nonatomic, copy) NSArray<NSString *> *playerIdentity;
+- (void)storeRows;
 @property (nonatomic) BOOL direct;
 @property (nonatomic, weak) UIControl *spotify;
 @property (nonatomic, weak) UIViewController *presented;
@@ -317,10 +321,19 @@ static BOOL sg_inPlaylist, sg_hideGrayed;
 
 // Rows as a playlist's sheet leaves them stored: Spotify's Like row and Hide in this playlist, enabled.
 static void storePlaylistRows(void) {
-    [NSUserDefaults.standardUserDefaults setObject:@[@[@{@"title": @"Add to Liked Songs", @"enabled": @YES, @"identifier": @"18"},
-                                                       @{@"title": @"Hide in this playlist", @"enabled": @YES, @"identifier": @"7"},
-                                                       @{@"title": @"Go to album", @"enabled": @YES, @"identifier": @"1"}]]
-                                           forKey:@"spotifyglass.redesign.player.menuRows.track"];
+    SGRMenuSession *session = [SGRMenuSession new];
+    session.kind = @"track";
+    session.playerIdentity = SGRPlayerMenuIdentity();
+    NSMutableArray *rows = [NSMutableArray array];
+    for (NSArray *entry in @[@[@"Add to Liked Songs", @"18"], @[@"Hide in this playlist", @"7"], @[@"Go to album", @"1"]]) {
+        SGRSheetRow *row = [SGRSheetRow new];
+        row.title = entry[0];
+        row.identifier = entry[1];
+        row.enabled = YES;
+        [rows addObject:row];
+    }
+    [session setValue:@[rows] forKey:@"groups"];
+    [session storeRows];
 }
 
 // The rows of 9.1.78's player sheet, with their item numbers; Sleep timer last, below what the sheet shows.
@@ -1830,7 +1843,8 @@ static BOOL noIcons(UIMenuElement *item) {
                         if (timeout) {
                             after(3.2, ^{
                                 check(session == nil, @"a timed-out request releases its session");
-                                check(sg_selectionCount == 0, @"a timed-out request fires no action");
+                                check(sg_spotifyTaps == 1 && sg_selectionCount == 0 && !self.sheet,
+                                      @"a timed-out request neither reopens Spotify nor fires an action");
                                 finish();
                             });
                             return;
@@ -2084,21 +2098,26 @@ static BOOL noIcons(UIMenuElement *item) {
         // ⋯ action), the loading row (`notup`) gives way, and the add button and the X are in the menu, also where
         // stored rows stood for them (`notup-stored`); the X's item fires the X.
         BOOL stored = [run isEqualToString:@"notup-stored"];
+        __weak id session = [self.front valueForKey:@"session"];
+        check(session != nil, @"the open player menu owns its session");
         check(stored ? menuShows(@"Hide in this playlist") && !menuShowsAny(@[@"Save to Your Library", @"Don't play this"])
                      : [shownOrder(self.front) containsObject:@"<loading>"],
               stored ? @"the stored Like and Hide stand for the add button and the X at first" : @"the loading row stands for Spotify's rows at first");
         waitFor(^BOOL { return menuShowsAll(@[@"Save to Your Library", @"Don't play this"]) && ![shownOrder(self.front) containsObject:@"<loading>"]; }, 5, ^{
             NSArray<NSString *> *order = shownOrder(self.front);
             CFTimeInterval waited = CACurrentMediaTime() - sg_sheetAskedAt;
-            check(![order containsObject:@"<loading>"] && (stored || [order containsObject:@"Spotify's options did not load"]),
+            NSArray *expired = [quickTitles() arrayByAddingObjectsFromArray:@[@"Hide in this playlist", @"Add to Liked Songs", @"Go to album"]];
+            check(![order containsObject:@"<loading>"] && [order containsObject:@"Spotify's options did not load"] &&
+                  ![[NSSet setWithArray:order] intersectsSet:[NSSet setWithArray:expired]],
                   [NSString stringWithFormat:@"the loading row is gone %.1f s after Spotify's sheet was asked for: %@", waited, [order componentsJoinedByString:@" | "]]);
             check(menuShowsAll(@[@"Save to Your Library", @"Don't play this"]) && waited < 4,
                   [NSString stringWithFormat:@"the add button and the X are in the menu within the request window (%.1f s)", waited]);
             check(sg_spotifyTaps == 1 && !self.sheetWindow, @"Spotify's sheet was asked for once and never came up");
             check(openMenu() != nil && sg_selectionCount == 0, @"the menu is still up, nothing fired");
             pick(@"Don't play this");
-            waitFor(^BOOL { return self.banTaps == 1; }, 2, ^{
+            waitFor(^BOOL { return self.banTaps == 1 && !session; }, 2, ^{
                 check(self.banTaps == 1 && self.addTaps == 0, @"picking the X's item fired Spotify's X");
+                check(!session && sg_spotifyTaps == 1 && !sg_selectionCount, @"expired sheet releases without a late pick or second request");
                 finish();
             });
         });

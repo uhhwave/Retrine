@@ -40,3 +40,11 @@ cat > "$OUT/LiveActivityPageHarness.app/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 echo "built $OUT/LiveActivityPageHarness.app"
+
+SDK=$(xcrun --sdk macosx --show-sdk-path)
+sed 's/^%ctor {/static void launchProducer(void) {/' "$SRC/Shared/LiveActivity/LiveActivity.x" > "$OUT/producer.inc"
+xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -isysroot "$SDK" \
+    -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -fobjc-arc -Wall -Werror \
+    -I"$SRC" -I"$SRC/Shared/LiveActivity" -I"$OUT" "$(dirname "$0")/producer.m" \
+    -framework UIKit -framework MediaPlayer -framework CoreGraphics -o "$OUT/producer"
+"$OUT/producer"

@@ -780,6 +780,87 @@ static void checkSelection(void) {
     expect([normal isEqual:table.gestureRecognizers], @"exit removes only the hold gesture");
 }
 
+@interface CountingMark : SGLikedMark
+@property (nonatomic) NSUInteger binds;
+@end
+@implementation CountingMark
+- (void)bind:(NSString *)uri selected:(BOOL)selected {
+    self.binds++;
+    [super bind:uri selected:selected];
+}
+@end
+
+@interface SelectionTable : Table
+@property (nonatomic, strong) UITableViewCell *fixtureCell;
+@property (nonatomic, strong) LikedFixture *binder;
+@property (nonatomic) NSUInteger resolutions, section;
+@end
+@implementation SelectionTable
+- (NSArray *)visibleCells { return self.fixtureCell ? @[self.fixtureCell] : @[]; }
+- (id<UITableViewDataSource>)dataSource { return (id)self.binder; }
+- (NSIndexPath *)indexPathForCell:(UITableViewCell *)cell {
+    self.resolutions++;
+    return [NSIndexPath indexPathForRow:0 inSection:self.section];
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    [(SGLikedSelection *)objc_getAssociatedObject(self, &selectionKey) refresh];
+}
+@end
+
+static void checkLayoutBinding(void) {
+    NSURL *a = [NSURL URLWithString:@"spotify:track:1111111111111111111111"];
+    NSURL *b = [NSURL URLWithString:@"spotify:track:2222222222222222222222"];
+    SelectionTable *table = [SelectionTable new];
+    table.traitOverrides.displayScale = 2;
+    table.fixtureCell = [UITableViewCell new];
+    table.binder = [[LikedFixture alloc] initWithURLs:@[]];
+    SGLikedSelection *selection = [SGLikedSelection new];
+    selection.list = table;
+    [selection begin];
+    CountingMark *mark = [[CountingMark alloc] initWithFrame:table.fixtureCell.bounds];
+    [table.fixtureCell addSubview:mark];
+    [selection.marks addObject:mark];
+    objc_setAssociatedObject(table.fixtureCell, &markKey, mark, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    table.binder = [[LikedFixture alloc] initWithURLs:@[a, b]];
+    [table layoutSubviews];
+    expect([mark.uri isEqual:a.absoluteString], @"late artist model populates existing cell");
+    NSUInteger reads = table.resolutions, binds = mark.binds;
+    for (int i = 0; i < 5; i++) [table layoutSubviews];
+    expect(table.resolutions >= reads + 5 && mark.binds == binds, @"layouts resolve rows without rebinding unchanged marks");
+    table.binder = [[LikedFixture alloc] initWithURLs:@[b, a]];
+    [selection toggle:mark];
+    expect(!selection.selected.count && [mark.uri isEqual:b.absoluteString], @"tap verifies reordered model at same index");
+    Press *press = [Press new];
+    [table addGestureRecognizer:press];
+    press.phase = UIGestureRecognizerStateBegan;
+    [selection.choices drag:press];
+    expect(mark.selected && [mark.indicator.tintColor isEqual:SGColorRGB(0x00FFFF)], @"drag selects reordered row with page accent");
+    press.phase = UIGestureRecognizerStateEnded;
+    [selection.choices drag:press];
+    SGRAccentPublishPageColor(front.view, UIColor.yellowColor);
+    expect([mark.indicator.tintColor isEqual:SGColorRGB(0xFFFF00)], @"explicit accent update still rebinds");
+    binds = mark.binds;
+    [table layoutSubviews];
+    expect(mark.binds == binds, @"layout does not repeat explicit accent binding");
+    custom = 0x00FF00;
+    [table layoutSubviews];
+    expect([mark.indicator.tintColor isEqual:SGColorRGB(0x00FF00)], @"changed custom selection color applies on layout");
+    custom = -1;
+    [table layoutSubviews];
+    expect([mark.indicator.tintColor isEqual:SGColorRGB(0xFFFF00)], @"clearing custom color restores live accent");
+    table.section = 1;
+    binds = mark.binds;
+    [table layoutSubviews];
+    [table layoutSubviews];
+    expect(mark.hidden && !mark.uri && !mark.selected && mark.binds == binds + 1, @"non-track transition clears only once");
+    table.section = 0;
+    table.binder = [[LikedFixture alloc] initWithURLs:@[a]];
+    [table layoutSubviews];
+    expect(!mark.hidden && !mark.selected && [mark.uri isEqual:a.absoluteString], @"filtered model restores current row");
+    [selection end];
+}
+
 static void checkMark(void) {
     SGArtistControls *native = [[SGArtistControls alloc] initWithList:[SGArtistList new] changed:^{}];
     expect([native.field.tintColor isEqual:native.tintColor], @"native field retains inherited tint");
@@ -821,6 +902,8 @@ static void checkMark(void) {
            CGColorGetAlpha(mark.backgroundColor.CGColor) == 0, @"reuse resets selection and overlay");
     [mark bind:nil selected:NO];
     expect(mark.hidden && !mark.uri, @"non-track reuse hides mark");
+    custom = -1;
+    checkLayoutBinding();
 }
 
 @interface Pull : UIPanGestureRecognizer
@@ -1098,6 +1181,13 @@ static void checkPull(UIWindowScene *scene) {
     [list layoutIfNeeded];
     SGLikedMark *mark = (id)SGFirstView(list, ^BOOL(UIView *v) { return [v isKindOfClass:SGLikedMark.class]; });
     expect(mark.selected, @"visible mark selected after filtering");
+    UIView *cell = mark.superview;
+    cell.accessibilityIdentifier = @"Playlist.Recommendation";
+    [selection refresh];
+    expect(mark.hidden && !mark.uri, @"recommendation reuse clears track");
+    cell.accessibilityIdentifier = @"Playlist.ItemCell";
+    [selection refresh];
+    expect(mark.selected && !mark.hidden, @"return to playlist restores selected track");
     expect(!pull(80) && complete && [selection.selected.array isEqual:[urls valueForKey:@"absoluteString"]],
            @"selection replaces search, blocks pulls and retains full select-all");
     [selection cancel];

@@ -1,4 +1,7 @@
 #define SG_PROFILE_HARNESS 1
+#undef fsync
+#import <fcntl.h>
+#import <unistd.h>
 #import "../artist-artwork/header-check.m"
 #import "../harness-wait.h"
 #import "Shared/GlassNotice/SGGlassNotice.h"
@@ -509,6 +512,49 @@ static void redesign(ProfileHeader *header, UIImage *poster) {
 }
 UIImageView *avatarRow(UIView *parent);
 void checkAvatars(UIImageView *liked, NSString *artist, NSURL *file);
+int profileSync(int fd) {
+    dispatch_block_t gate = NSThread.currentThread.threadDictionary[@"mediaGate"];
+    if (gate) {
+        char path[PATH_MAX];
+        HARNESS_CHECK(!fcntl(fd, F_GETPATH, path));
+        if ([[NSString stringWithUTF8String:path] hasSuffix:NSThread.currentThread.threadDictionary[@"mediaSuffix"]]) gate();
+    }
+    return fsync(fd);
+}
+
+static NSArray *partials(NSURL *folder) {
+    NSArray *names = [NSFileManager.defaultManager contentsOfDirectoryAtPath:folder.path error:nil];
+    HARNESS_CHECK(names);
+    return [names filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF ENDSWITH '.partial'"]];
+}
+
+static BOOL gatedImport(NSURL *folder, NSURL *input, UTType *type, dispatch_block_t during) {
+    SGArtistProfileEdit *edit = begin();
+    dispatch_semaphore_t resume = dispatch_semaphore_create(0);
+    __block BOOL blocked = NO, done = NO, result = NO;
+    BOOL video = [type conformsToType:UTTypeMovie];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSMutableDictionary *thread = NSThread.currentThread.threadDictionary;
+        thread[@"mediaSuffix"] = video ? @".mp4.partial" : @".still.jpg.partial";
+        thread[@"mediaGate"] = ^{
+            dispatch_async(dispatch_get_main_queue(), ^{ blocked = YES; });
+            HARNESS_CHECK(!dispatch_semaphore_wait(resume, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * NSEC_PER_SEC)));
+        };
+        BOOL ok = [edit importFile:input type:type];
+        [thread removeObjectsForKeys:@[@"mediaGate", @"mediaSuffix"]];
+        dispatch_async(dispatch_get_main_queue(), ^{ result = ok; done = YES; });
+    });
+    HARNESS_AWAIT(blocked || done);
+    HARNESS_CHECK(blocked && partials(folder).count == (video ? 2 : 1));
+    NSArray *active = partials(folder);
+    during();
+    HARNESS_CHECK([active isEqual:partials(folder)]);
+    dispatch_semaphore_signal(resume);
+    HARNESS_AWAIT(done);
+    HARNESS_CHECK(!partials(folder).count);
+    return result;
+}
+
 static void runChecks(UIWindow *window) {
     @autoreleasepool {
         HARNESS_CHECK(!SGAccountScope.current && !begin());
@@ -593,17 +639,19 @@ static void runChecks(UIWindow *window) {
         HARNESS_AWAIT(liked.subviews.count);
         UIImage *previous = [(UIImageView *)liked.subviews.firstObject image];
         makeMovie(video);
-        __block BOOL done = NO;
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            HARNESS_CHECK([begin() importFile:video type:UTTypeMPEG4Movie]);
-            dispatch_async(dispatch_get_main_queue(), ^{ done = YES; });
-        });
-        HARNESS_AWAIT(done);
+        SGArtistProfile *existing = [SGArtistProfile forArtist:uri];
+        HARNESS_CHECK(gatedImport(folder, video, UTTypeMPEG4Movie, ^{
+            HARNESS_CHECK([SGArtistProfile forArtist:uri] == existing);
+            HARNESS_CHECK([[SGArtistProfileEdit begin:other account:SGAccountScope.current] importFile:image type:UTTypeJPEG]);
+        }));
+        HARNESS_CHECK([SGArtistProfile forArtist:other].poster);
+        HARNESS_CHECK([[SGArtistProfileEdit begin:other account:SGAccountScope.current] remove]);
         HARNESS_AWAIT(liked.subviews.count && [(UIImageView *)liked.subviews.firstObject image] != previous);
         NSURL *path;
         @autoreleasepool {
             SGArtistProfile *lease = [SGArtistProfile forArtist:uri];
             HARNESS_CHECK(CGSizeEqualToSize(lease.poster.size, CGSizeMake(90, 160)));
+            HARNESS_CHECK(CFEqual(CGColorSpaceGetName(CGImageGetColorSpace(lease.poster.CGImage)), kCGColorSpaceSRGB));
             replaceHeader(header, lease);
             path = lease.video;
             AVURLAsset *asset = [AVURLAsset URLAssetWithURL:path options:nil];
@@ -620,8 +668,29 @@ static void runChecks(UIWindow *window) {
         }
         HARNESS_AWAIT(access(path.fileSystemRepresentation, F_OK) && ![SGArtistProfile forArtist:uri]);
         HARNESS_AWAIT(!liked.subviews.count);
+        HARNESS_CHECK(!gatedImport(folder, image, UTTypeJPEG, ^{
+            HARNESS_CHECK([begin() importFile:image type:UTTypeJPEG]);
+        }));
+        HARNESS_CHECK([SGArtistProfile forArtist:uri].poster);
+        HARNESS_CHECK(!gatedImport(folder, image, UTTypeJPEG, ^{
+            HARNESS_CHECK(SGArtistProfilesClear(SGAccountScope.current) == SGProfileClearComplete);
+        }));
+        HARNESS_CHECK(![SGArtistProfile forArtist:uri]);
         [directory invalidate];
         [auth logout];
+        __block SPTAuthSessionImplementation *session = authenticate(@"fixture-A");
+        HARNESS_CHECK(!gatedImport(folder, image, UTTypeJPEG, ^{
+            NSURL *abandoned = [orphan URLByAppendingPathExtension:@"partial"];
+            HARNESS_CHECK([NSFileManager.defaultManager createFileAtPath:abandoned.path contents:NSData.data attributes:@{NSFilePosixPermissions:@0600}]);
+            [session logout];
+            session = authenticate(@"fixture-B");
+            HARNESS_CHECK(![SGArtistProfile forArtist:uri]);
+            [session logout];
+            session = authenticate(@"fixture-A");
+            HARNESS_CHECK(![SGArtistProfile forArtist:uri] && access(abandoned.fileSystemRepresentation, F_OK));
+        }));
+        HARNESS_CHECK(![SGArtistProfile forArtist:uri]);
+        [session logout];
         puts("PASS artist profiles: account hooks, identity, storage, still/video, leases, native fade and redesigned precedence");
     }
 }

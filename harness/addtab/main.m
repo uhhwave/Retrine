@@ -19,10 +19,19 @@
 @implementation SGHarnessGlyph
 @end
 
-@interface SPTEncoreIcon : NSObject
+static NSUInteger homeCalls, otherCalls, excludedCalls;
+@interface GlyphParent : NSObject
+@end
+@implementation GlyphParent
++ (id)inherited { excludedCalls++; return [SGHarnessGlyph new]; }
+@end
+@interface SPTEncoreIcon : GlyphParent
 @end
 @implementation SPTEncoreIcon
-static id glyph(NSString *name) { SGHarnessGlyph *g = [SGHarnessGlyph new]; g.name = name; return g; }
+static id glyph(NSString *name) {
+    if ([name isEqual:@"home"]) homeCalls++; else otherCalls++;
+    SGHarnessGlyph *g = [SGHarnessGlyph new]; g.name = name; return g;
+}
 + (id)home { return glyph(@"home"); }
 + (id)search { return glyph(@"search"); }
 + (id)heart { return glyph(@"heart"); }
@@ -33,9 +42,13 @@ static id glyph(NSString *name) { SGHarnessGlyph *g = [SGHarnessGlyph new]; g.na
 + (id)queue { return glyph(@"queue"); }
 + (id)collection { return glyph(@"collection"); }
 // Not glyphs: one takes an argument, one returns no object, one has no name.
-+ (id)iconNamed:(NSString *)name { return glyph(name); }
-+ (NSInteger)count { return 8; }
-+ (id)helper { return [NSObject new]; }
++ (id)iconNamed:(NSString *)name { excludedCalls++; return glyph(name); }
++ (NSInteger)count { excludedCalls++; return 8; }
++ (id)_privateGlyph { excludedCalls++; return glyph(@"private"); }
++ (id)self { excludedCalls++; return [super self]; }
++ (id)helper { otherCalls++; return [NSObject new]; }
++ (id)emptyGlyph { return glyph(@""); }
++ (id)brokenGlyph { otherCalls++; @throw [NSException exceptionWithName:@"fixture" reason:@"no glyph" userInfo:nil]; }
 @end
 
 @interface SPTEncoreIconView : UIImageView
@@ -314,15 +327,27 @@ static void checkPresetGlyphs(UITableViewController *page, NSArray<NSArray<NSStr
 }
 
 static void checkAliases(UITableViewController *page) {
-    checkPresetGlyphs(page, @[@[@"Find", @"magnifyingglass"], @[@"Make", @"plus"]], @"preset glyphs by page alias");
+    checkPresetGlyphs(page, @[@[@"Find", @"magnifyingglass"], @[@"Make", @"plus"], @[@"Bibliothèque", @"books.vertical"]],
+                      @"preset glyphs by page alias and unavailable stock");
 }
 
 // Spotify's tabs saved under their English labels, read back with Spotify and the mod both in Korean: no item on the
 // bar and no preset has those labels any more.
 static void checkStaleTitles(UITableViewController *page) {
     if (![SGLanguage() isEqual:@"ko"]) HARNESS_FAIL(@"the mod reads %@, not Korean", SGLanguage());
-    checkPresetGlyphs(page, @[@[@"Home", @"house"], @[@"Search", @"magnifyingglass"], @[@"Your Library", @"books.vertical"],
-                              @[@"Create", @"plus"]], @"preset glyphs by stale stock titles");
+    UITableView *table = page.tableView;
+    NSMutableArray *names = [NSMutableArray array];
+    for (NSInteger section = 0; section < table.numberOfSections; section++) {
+        for (NSInteger row = 0; row < [table numberOfRowsInSection:section]; row++) {
+            NSIndexPath *path = [NSIndexPath indexPathForRow:row inSection:section];
+            if ([table.dataSource tableView:table canMoveRowAtIndexPath:path])
+                [names addObject:[table.dataSource tableView:table cellForRowAtIndexPath:path].accessibilityLabel];
+        }
+    }
+    HARNESS_CHECK(([names isEqual:@[@"홈", @"내 라이브러리", @"만들기", @"검색"]]));
+    HARNESS_CHECK(rowNamed(page, @"검색").section != rowNamed(page, @"홈").section);
+    checkPresetGlyphs(page, @[@[@"홈", @"star"], @[@"검색", @"magnifyingglass"], @[@"내 라이브러리", @"books.vertical"],
+                              @[@"만들기", @"plus"]], @"preset glyphs by stale stock titles");
 }
 
 static void runNavbar(UIViewController *root, NSString *mode) {
@@ -356,18 +381,18 @@ static void runNavbar(UIViewController *root, NSString *mode) {
     // Spotify's Search and Create under names no preset has, opening their pages by the URIs 9.1.90 uses for them.
     if ([mode isEqual:@"aliases"]) {
         SGRSetNavbarStockURIs(@{@"Find": @"spotify:find", @"Make": @"spotify:internal:playlist-creation-container"});
-        SGRSetNavbarStock(@[@"Home", @"Find", @"Your Library", @"Make"]);
+        SGRSetNavbarStock(@[@"Home", @"Find", @"Make"]);
         SGRSetNavbarLayout(@[@{SGRNavbarID: @"Home", SGRNavbarTitle: @"Home"}, @{SGRNavbarID: @"Find", SGRNavbarTitle: @"Find"},
-                             @{SGRNavbarID: @"Your Library", SGRNavbarTitle: @"Your Library"}, @{SGRNavbarID: @"Make", SGRNavbarTitle: @"Make"}]);
+                             @{SGRNavbarID: @"Bibliothèque"}, @{SGRNavbarID: @"Make", SGRNavbarTitle: @"Make"}]);
         SGRSetNavbarSplit(@[]);
     }
     if ([mode isEqual:@"stale-titles"]) {
         SGRSetNavbarStockURIs(@{@"홈": @"spotify:home", @"검색하기": @"spotify:find", @"내 라이브러리": @"spotify:collection",
                                 @"만들기": @"spotify:internal:playlist-creation-container"});
         SGRSetNavbarStock(@[@"홈", @"검색하기", @"내 라이브러리", @"만들기"]);
-        SGRSetNavbarLayout(@[@{SGRNavbarID: @"Home", SGRNavbarTitle: @"Home"}, @{SGRNavbarID: @"Search", SGRNavbarTitle: @"Search"},
+        SGRSetNavbarLayout(@[@{SGRNavbarID: @"Home", SGRNavbarTitle: @"Home", SGRNavbarIcon:@"star"},
                              @{SGRNavbarID: @"Your Library", SGRNavbarTitle: @"Your Library"}, @{SGRNavbarID: @"Create", SGRNavbarTitle: @"Create"}]);
-        SGRSetNavbarSplit(@[]);
+        SGRSetNavbarSplit(@[@{SGRNavbarID: @"Search", SGRNavbarTitle: @"Search"}]);
     }
     if ([mode isEqualToString:@"audit"]) {
         NSMutableArray *hidden = [NSMutableArray array];
@@ -490,6 +515,18 @@ static void inspectNavbar(UITableViewController *page, NSString *mode) {
     }
     [self.window makeKeyAndVisible];
 
+    UIColor *color = UIColor.whiteColor;
+    if (![SGTabIconView(@"home", NO, color) isKindOfClass:SPTEncoreIconView.class] ||
+        homeCalls != 1 || otherCalls || excludedCalls) HARNESS_FAIL(@"single lookup invoked unrelated or duplicate selectors");
+    for (NSString *name in @[@"inherited", @"_privateGlyph", @"self", @"iconNamed:", @"count", @"helper", @"emptyGlyph", @"brokenGlyph"]) {
+        if (![SGTabIconSymbolName(SGTabIconView(name, NO, color)) isEqual:@"star.fill"])
+            HARNESS_FAIL(@"invalid glyph accepted: %@", name);
+    }
+    if (![SGTabIconView(@"", NO, color) isKindOfClass:SPTEncoreIconView.class] ||
+        ![SGTabIconSymbolName(SGTabIconView(@"heart.fill", YES, color)) isEqual:@"heart.fill"])
+        HARNESS_FAIL(@"star or SF fallback");
+    NSArray *expected = @[@"collection", @"heart", @"home", @"playlist", @"plus", @"podcasts", @"queue", @"search", @"star"];
+    if (![SGEncoreGlyphNames() isEqual:expected] || excludedCalls) HARNESS_FAIL(@"catalog: %@", SGEncoreGlyphNames());
     NSLog(@"[harness] glyphs %@", SGEncoreGlyphNames());
     CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
     SGLoadSymbolNames(^(NSArray<NSString *> *names) {

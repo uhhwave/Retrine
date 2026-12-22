@@ -65,13 +65,29 @@ static UIViewController *sg_sheet, *sg_root;
 @end
 
 // The words on the rows PlaylistMenu.x put in the sheet's table header, in order.
-static NSArray<NSString *> *sheetRows(UIViewController *sheet) {
+static NSArray<NSString *> *sheetRows(UIViewController *sheet, BOOL rtl) {
     [sheet.view setNeedsLayout];
     [sheet.view layoutIfNeeded];
     UIView *header = ((UITableView *)sheet.view).tableHeaderView;
     NSMutableArray<NSString *> *words = [NSMutableArray array];
     for (UIView *row in header.subviews) {
-        if (!row.hidden && row.accessibilityLabel) [words addObject:row.accessibilityLabel];
+        if (row.hidden || !row.accessibilityLabel) continue;
+        row.semanticContentAttribute = rtl ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
+        [row setNeedsLayout];
+        [row layoutIfNeeded];
+        CGFloat width = header.bounds.size.width;
+        HARNESS_CHECK(width > 72 && CGRectEqualToRect(row.frame, CGRectMake(0, words.count * 56, width, 56)));
+        UIImageView *glyph = nil;
+        UILabel *word = nil;
+        for (UIView *child in row.subviews) {
+            if ([child isKindOfClass:UIImageView.class]) glyph = (id)child;
+            if ([child isKindOfClass:UILabel.class]) word = (id)child;
+        }
+        HARNESS_CHECK(CGRectEqualToRect(glyph.frame, CGRectMake(rtl ? width - 40 : 16, 16, 24, 24)));
+        HARNESS_CHECK(CGRectGetMinX(word.frame) == (rtl ? 16 : 56) && CGRectGetMaxX(word.frame) == width - (rtl ? 56 : 16));
+        HARNESS_CHECK(word.textAlignment == (rtl ? NSTextAlignmentRight : NSTextAlignmentLeft));
+        HARNESS_CHECK([word.text isEqual:row.accessibilityLabel]);
+        [words addObject:row.accessibilityLabel];
     }
     return words;
 }
@@ -170,9 +186,11 @@ static void runCheck(UIWindow *window) {
         HARNESS_FAIL(@"a tap on the ⋯ in the header info: Spotify's ⋯ ran %lu times, sheet %@", (unsigned long)sg_spotifyTaps, sg_sheet);
     }
     if (SGRPinnedMoreRecentButton()) HARNESS_FAIL(@"the sheet taken over, the pinned ⋯ still claims the next one");
-    NSArray<NSString *> *rows = sheetRows(sg_sheet);
-    if (![rows isEqualToArray:(@[@"Sort", @"Mix"])]) {
-        HARNESS_FAIL(@"the ⋯ in the header info: the taken sheet has rows %@, wanted the playlist's Sort and Mix", rows);
+    for (NSNumber *rtl in @[@NO, @YES, @NO]) {
+        NSArray<NSString *> *rows = sheetRows(sg_sheet, rtl.boolValue);
+        if (![rows isEqualToArray:(@[@"Sort", @"Mix"])]) {
+            HARNESS_FAIL(@"the ⋯ in the header info: the taken sheet has rows %@, wanted the playlist's Sort and Mix", rows);
+        }
     }
     NSLog(@"[harness] PASS the ⋯ in the header info claims the playlist's page, whose Sort and Mix rows are on the taken sheet");
     printf("[harness] PASS pinned ⋯ claim\n");

@@ -60,7 +60,8 @@
 - (void)pumpAdmissions {
     if(self.admitting || self.stopBatchDepth || self.watchSuspended || self.repairing)return;
     // A recovery owns the original FIFO reservation through its deliberate zero.
-    for(SAPArtistAlbumOperation *owned in self.operations.allValues)if(owned.recoveryStage.length)return;
+    for(SAPArtistAlbumOperation *owned in self.operations.allValues)
+        if(owned.recoveryStage.length && ![owned.recoveryStage isEqual:@"preflight_halted"])return;
     self.admitting=YES;
     // Albums are sent as soon as they are prepared. Ordered contexts keep the
     // pair/near-tail admission and uncertain outcomes still reserve slots.

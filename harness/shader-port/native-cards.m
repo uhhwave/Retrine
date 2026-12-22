@@ -65,6 +65,12 @@ static SGPortCardCueText *cue(NSString *line, NSString *translation, NSString *n
                                        previous:@"Before we started" index:4 count:15 timeMs:65000 nextTimeMs:69000];
 }
 
+@interface DecliningFontCache : NSCache
+@end
+@implementation DecliningFontCache
+- (void)setObject:(id)object forKey:(id)key {}
+@end
+
 static void cacheTests(SGPortCardDrawing *drawing, SGPortCardCueText *text) {
     // Queue two requests before either has completed. They must return the
     // same image object, not simply two rasterizations with identical pixels.
@@ -82,9 +88,10 @@ static void cacheTests(SGPortCardDrawing *drawing, SGPortCardCueText *text) {
     waitFor(done);
     check(first && first == second, @"simultaneous consumers share the raster");
     check(!render(drawing,@"shared",text,^BOOL { return NO; }),@"stale requests do not receive cached images");
-    render(drawing,@"other",text,nil);
+    [drawing setValue:[DecliningFontCache new] forKey:@"sizedFonts"];
+    check([pixels(first) isEqual:pixels(render(drawing,@"other",text,nil))], @"fallback fonts survive refused cache inserts");
     check(render(drawing,@"shared",text,nil) == first,@"previous cue still hits the cache");
-    render(drawing,@"third",text,nil);
+    check([pixels(first) isEqual:pixels(render(drawing,@"third",text,nil))], @"repeated sizes render without a cache");
     render(drawing,@"fourth",text,nil);
     check(render(drawing,@"shared",text,nil) != first,@"two-image bound evicts old cues");
     __block BOOL current = YES;

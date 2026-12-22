@@ -2,6 +2,7 @@
 #import "Redesigned/ContextMenu/PageURI.h"
 #import "Shared/ArtworkManager/SGFolderCovers.h"
 #import <PhotosUI/PhotosUI.h>
+#import <objc/runtime.h>
 #import "folder-probe.h"
 #undef NSCache
 #undef fstatat
@@ -288,7 +289,17 @@ static BOOL folderPixel(UIView *art, NSUInteger channel) {
 }
 
 static void checkLiveFolderEdits(UIWindow *window, FolderFixture *fixture) {
+    Method resolver = class_getClassMethod(SGRLibraryItem.class, @selector(folderURIIn:));
+    IMP original = method_getImplementation(resolver);
+    __block NSUInteger reflections = 0;
+    IMP probe = imp_implementationWithBlock(^NSString *(id cls, UIView *cell) {
+        reflections++;
+        return ((NSString *(*)(id, SEL, UIView *))original)(cls, @selector(folderURIIn:), cell);
+    });
+    method_setImplementation(resolver, probe);
+    NSUInteger before = mainStats;
     NSMutableArray *sources = [NSMutableArray array];
+    NSMutableArray<UICollectionViewCell *> *cells = [NSMutableArray array];
     NSMutableArray<UIView *> *hosts = [NSMutableArray array];
     NSArray *modes = @[@0, @0, @0, @1, @3, @4, @0];
     for (NSUInteger i = 0; i < modes.count; i++) {
@@ -297,6 +308,7 @@ static void checkLiveFolderEdits(UIWindow *window, FolderFixture *fixture) {
         Class cls = i == 2 ? _TtC21YourLibrary_CommonKit35YourLibraryAnchorCollectionViewCell.class :
             _TtC21YourLibrary_CommonKit47YourLibrarySwipeableCollectionViewCellContainer.class;
         UICollectionViewCell *cell = [[cls alloc] initWithFrame:CGRectMake(0,0,320,80)];
+        [cells addObject:cell];
         LibraryFixture *list = [[LibraryFixture alloc] initWithFrame:cell.bounds collectionViewLayout:[UICollectionViewFlowLayout new]];
         [sources addObject:[fixture source:mode]];
         list.dataSource = sources.lastObject;
@@ -330,15 +342,32 @@ static void checkLiveFolderEdits(UIWindow *window, FolderFixture *fixture) {
         }
         return YES;
     };
+    dispatch_block_t checkEmpty = ^{
+        HARNESS_CHECK([SGFolderCovers knownEmpty]);
+        NSUInteger stats = mainStats;
+        reflections = 0;
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillEnterForegroundNotification object:nil];
+        for (UICollectionViewCell *cell in cells)
+            for (int i = 0; i < 10; i++) [cell layoutSubviews];
+        HARNESS_CHECK(!reflections && mainStats == stats);
+    };
+    checkEmpty();
+    HARNESS_CHECK(mainStats == before);
     NSArray *uris = @[firstFolder, secondFolder];
     for (NSString *uri in uris)
         HARNESS_CHECK([[SGFolderEdit begin:uri] save:photoURL title:@"Alice"] == SGFolderEditCommitted);
     HarnessWhen(@"live green folder covers", ^BOOL { return rendered(1); }, ^{
+        HARNESS_CHECK(reflections && ![SGFolderCovers knownEmpty]);
+        reflections = 0;
         for (NSString *uri in uris)
             HARNESS_CHECK([[SGFolderEdit begin:uri] save:replacementURL title:@"Updated"] == SGFolderEditCommitted);
         HarnessWhen(@"live red replacements", ^BOOL { return rendered(0); }, ^{
+            HARNESS_CHECK(reflections);
             HARNESS_CHECK([SGFolderCovers remove:[NSSet setWithArray:uris] error:nil]);
             HarnessWhen(@"live blue stock icons", ^BOOL { return rendered(2); }, ^{
+                checkEmpty();
+                method_setImplementation(resolver, original);
+                imp_removeBlock(probe);
                 HARNESS_CHECK(sources.count == hosts.count && fixture);
                 for (UIView *art in hosts) HARNESS_CHECK(art.subviews.count == 1 && art.subviews.firstObject.alpha == 1);
                 printf("PASS %s live save, replace, remove pixels: pinned list, grid, pinned grid, nested, search and recent\n",
@@ -376,5 +405,7 @@ static void checkFolders(UIWindowScene *scene) {
     puts("PASS root pinned/content, weak nested binder, search/recent and missing, non-folder, malformed or out-of-window items");
     photoURL = folderPhoto(@"test.png", UIColor.greenColor);
     replacementURL = folderPhoto(@"replacement.png", UIColor.redColor);
-    checkLiveFolderEdits(window, fixture);
+    HarnessWhen(@"empty folder store validated off main", ^BOOL { return [SGFolderCovers knownEmpty]; }, ^{
+        checkLiveFolderEdits(window, fixture);
+    });
 }

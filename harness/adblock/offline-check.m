@@ -3,6 +3,7 @@
 #import <dlfcn.h>
 #import "AdBlock.h"
 #import "Protobuf.h"
+#import "Core/SGDataRoot.h"
 #include <stdbool.h>
 #include <stdatomic.h>
 
@@ -52,6 +53,19 @@ NSData *SGStripFeed(NSData *data) { return data; }
 @interface SPTCoreURLSessionDataDelegate : AttributeDelegate @end
 @implementation SPTCoreURLSessionDataDelegate @end
 #include "AdNetwork.m"
+
+extern void SGDrainConfigurationDiagnostics(void);
+NSNotificationName const SGAccountDidChange = @"SGAccountDidChange";
+static SGAccountScope *activeScope;
+@implementation SGAccountScope
++ (instancetype)current { return activeScope; }
+@end
+
+static void changeScope(NSString *key) {
+    activeScope = key ? [SGAccountScope new] : nil;
+    [activeScope setValue:key forKey:@"key"];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGAccountDidChange object:nil];
+}
 
 static atomic_uint failures, checks;
 static void check(BOOL condition, NSString *name) {
@@ -134,6 +148,96 @@ static AttributeDelegate *receive(Class cls, NSURL *url, NSInteger status, NSDat
                                      [body subdataWithRange:NSMakeRange(split, body.length - split)]] : @[];
     return receiveChunks(cls, NSURLSession.sharedSession, [NSURLRequest requestWithURL:url], status, @{}, chunks, error);
 }
+static void customizeCases(void) {
+    Class cls = SPTDataLoaderService.class;
+    NSURL *url = urlFor(0);
+    NSURLSession *session = NSURLSession.sharedSession;
+    NSURLRequest *request = [NSURLRequest requestWithURL:url];
+    NSData *input = envelope(account(NO), 0);
+    changeScope(@"A");
+    AttributeDelegate *a = receive(cls, url, 200, input, nil);
+    [[session dataTaskWithRequest:[NSURLRequest requestWithURL:[NSURL URLWithString:@"https://spclient.wg.spotify.com/product-state"]]] cancel];
+    check([receive(cls, url, 304, nil, nil).body isEqual:a.body], @"routine product state keeps customize");
+    check(receive(SPTCoreURLSessionDataDelegate.class, url, 304, nil, nil).status == 304, @"core never replays customize");
+    NSURLSessionDataTask *late = [session dataTaskWithRequest:request];
+    NSURLSessionDataTask *pending = [session dataTaskWithRequest:request];
+    AttributeDelegate *delegate = [_TtC26Connectivity_HttpClientKit20HttpClientURLSession new];
+    delegate.deferResponse = YES;
+    NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:url statusCode:304 HTTPVersion:nil headerFields:nil];
+    dispatch_semaphore_t answered = dispatch_semaphore_create(0);
+    [delegate URLSession:session dataTask:pending didReceiveResponse:response completionHandler:^(NSURLSessionResponseDisposition d) {
+        dispatch_semaphore_signal(answered);
+    }];
+    check(delegate.status == 200 && !delegate.body.length, @"customize awaits disposition");
+    @synchronized (cacheLock) { started = [NSDate dateWithTimeIntervalSinceNow:-31]; }
+    changeScope(@"B");
+    AttributeDelegate *empty = receive(cls, url, 304, nil, nil);
+    check(empty.status == 304 && !empty.body.length, @"account change drops expired customize");
+    AttributeDelegate *b = receive(cls, url, 200, envelope(account(YES), 0), nil);
+    delegate.decision(NSURLSessionResponseAllow);
+    check(!dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC)) && !delegate.body.length,
+          @"late Allow forwards decision without either account's bytes");
+    [pending cancel];
+    receiveTask(cls, session, late, 200, @{}, @[input], nil);
+    check(![a.body isEqual:b.body] && [receive(cls, url, 304, nil, nil).body isEqual:b.body], @"late A cannot overwrite B");
+    changeScope(@"B");
+    check(receive(cls, url, 304, nil, nil).status == 304, @"same-key reopening starts a new session");
+    receive(cls, url, 200, input, nil);
+    changeScope(nil);
+    NSURLSessionDataTask *unscoped = [session dataTaskWithRequest:request];
+    check(receive(cls, url, 304, nil, nil).status == 304, @"logout or destroy clears customize");
+    changeScope(@"A");
+    receive(cls, url, 200, input, nil);
+    empty = receiveTask(cls, session, unscoped, 304, @{}, @[], nil);
+    check(empty.status == 304 && !empty.body.length, @"unscoped task cannot replay new session");
+}
+
+static SGPBField *assignment(NSString *scope, NSString *name, NSData *payload) {
+    NSData *identifier = SGPBSerialize(@[SGPBString(1, scope), SGPBString(2, name)]);
+    return SGPBBytes(3, join(SGPBSerialize(@[SGPBBytes(1, identifier)]), payload));
+}
+
+static NSData *remote(NSArray *fields) {
+    return SGPBSerialize(@[SGPBBytes(1, SGPBSerialize(fields))]);
+}
+
+static void configurationCases(void) {
+    SGPBField *integer = assignment(@"other", @"enable_playback_timeout_service", hex("2202082a"));
+    SGPBField *wrongCase = assignment(@"other", @"Enable_playback_timeout_service", hex("1a020801"));
+    SGPBField *wrongScope = assignment(@"other", @"crossfade_enabled", hex("1a00"));
+    SGPBField *unknown = SGPBVarint(99, 123);
+    NSData *input = remote(@[unknown, integer, wrongCase, wrongScope,
+        assignment(@"ios-feature-shuffletoggleupsell", @"is_enabled_pt2", hex("22020801")),
+        assignment(@"ios-feature-queue", @"is_reshuffle_enabled", hex("1a0098067b")),
+        assignment(@"ios-adsnowplaying-embeddednpv-impl", @"foreground_enabled", hex("1a02080198067b")),
+        assignment(@"other", @"playback_timeout_action", hex("2a050a034f6c64")),
+        assignment(@"other", @"enable_playback_timeout_service", hex("1a02080198067b"))]);
+    NSData *expectedPrefix = SGPBSerialize(@[unknown, integer, wrongCase, wrongScope,
+        assignment(@"ios-feature-shuffletoggleupsell", @"is_enabled_pt2", hex("1a00")),
+        assignment(@"other", @"playback_timeout_action", hex("2a090a074e6f7468696e67")),
+        assignment(@"other", @"enable_playback_timeout_service", hex("98067b1a00")),
+        assignment(@"ios-feature-settings", @"crossfade_enabled", hex("1a020801"))]);
+    NSData *first = SGPatchRemoteConfiguration(input);
+    NSData *values = SGPBFirst(SGPBParse(first), 1).payload;
+    check(values.length >= expectedPrefix.length && [[values subdataWithRange:NSMakeRange(0, expectedPrefix.length)] isEqual:expectedPrefix],
+          @"ordered wildcard/exact, Set type, case, scope, enum, unknown fields and first missing Force");
+    for (SGPBField *forced in @[assignment(@"ios-feature-queue", @"is_reshuffle_enabled", hex("1a020801")),
+                               assignment(@"ios-adsnowplaying-embeddednpv-impl", @"foreground_enabled", hex("1a00"))]) {
+        check([values rangeOfData:SGPBSerialize(@[forced]) options:0 range:NSMakeRange(0, values.length)].location != NSNotFound,
+              @"Remove overlapping Force is appended without removed metadata");
+    }
+    NSData *last = remote(@[assignment(@"playback-settings", @"use_playback_settings_crossfade", hex("1a020801")),
+                            assignment(@"other", @"playback_timeout_action", hex("2a050a034f6c64"))]);
+    NSData *output = SGPatchRemoteConfiguration(last);
+    check([SGPatchRemoteConfiguration(input) isEqual:first] && [SGPatchRemoteConfiguration(last) isEqual:output],
+          @"interleaved diagnostic writes preserve exact transformed bytes");
+    SGDrainConfigurationDiagnostics();
+    NSURL *file = [SGDataRoot(NSCachesDirectory) URLByAppendingPathComponent:@"live-config.txt"];
+    NSString *expected = @"playback-settings.use_playback_settings_crossfade = true\nother.playback_timeout_action = Old\n";
+    check([[NSData dataWithContentsOfURL:file] isEqual:[expected dataUsingEncoding:NSUTF8StringEncoding]],
+          @"last diagnostic contains only original server values in order");
+}
+
 static void attributesMatch(NSData *data, NSUInteger shape, BOOL admitted, BOOL spoof, BOOL existing) {
     NSData *attrs = unwrap(data, shape);
     if (shape != 2) {
@@ -530,8 +634,10 @@ static int recheckRegressions(const char *libraryPath) {
 int main(int argc, const char **argv) {
     @autoreleasepool {
         check(argc == 2, @"companion fixture path");
+        changeScope(@"A");
         if (getenv("RECHECK_REGRESSIONS")) return recheckRegressions(argv[1]);
         if (getenv("REVIEW_REGRESSIONS")) return reviewRegressions(argv[1]);
+        if (premium) customizeCases();
         protocolCases(NO, NO);
         splitCases(NO);
         void *library = dlopen(argv[1], RTLD_NOW | RTLD_GLOBAL);
@@ -566,6 +672,7 @@ int main(int argc, const char **argv) {
         AttributeDelegate *replay = receive(SPTDataLoaderService.class, urlFor(2), 304, nil, nil);
         check(replay.status==304 && !replay.body.length, @"rejected input did not seed a cache");
         protocolCases(YES, YES);
+        if (premium) customizeCases();
         splitCases(YES);
         completionCases();
         securityCases();
@@ -577,6 +684,7 @@ int main(int argc, const char **argv) {
         check(empty.status == 304 && !empty.body.length, @"uncached 304 never fabricates attributes");
         NSError *error = [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut userInfo:nil];
         check([receive(SPTCoreURLSessionDataDelegate.class, urlFor(2), 200, input, error).body isEqual:input], @"failed core request preserves raw body");
+        if (premium) configurationCases();
         printf("offline attributes: Spoof Premium=%d checks=%u failures=%u\n", premium, checks, failures);
         return failures ? 1 : 0;
     }

@@ -7,26 +7,31 @@
 static NSArray<NSDictionary *> *cachedTracks;
 static NSUInteger cacheGeneration;
 static BOOL snapshotLoaded;
+static NSMutableArray *snapshotWaiters;
 #ifdef SAP_TESTING
 static NSString *snapshotDirectory;
+dispatch_block_t SAPOfflineLibraryWillReadForTesting;
 #endif
-static void loadPersistedSnapshot(void);
 static void persistSnapshot(NSArray<NSDictionary *> *tracks);
 NSArray<NSDictionary *> *SAPOfflineLibraryCachedTracks(void) {
  NSCAssert(NSThread.isMainThread,@"Offline library snapshots are main-queue only");
- loadPersistedSnapshot();
  return cachedTracks;
+}
+static void publishSnapshot(NSArray *tracks) {
+ snapshotLoaded=YES;cachedTracks=[tracks copy];
+ NSArray *callbacks=snapshotWaiters;snapshotWaiters=nil;
+ for(void(^ready)(NSArray *) in callbacks)ready(cachedTracks);
 }
 void SAPUpdateOfflineLibraryCachedTracks(NSArray<NSDictionary *> *tracks) {
  NSCAssert(NSThread.isMainThread,@"Offline library snapshots are main-queue only");
- snapshotLoaded=YES;cacheGeneration++;cachedTracks=[tracks copy];persistSnapshot(cachedTracks);
+ cacheGeneration++;publishSnapshot(tracks);persistSnapshot(cachedTracks);
 }
 
 static NSString *const OfflineService=@"spotify.offline_esperanto.proto.Offline";
 static NSString *const MetadataService=@"spotify.metadata_esperanto.proto.ClassicMetadataService";
 static BOOL validURI(NSString *uri,NSString *kind){
  NSString *prefix=[NSString stringWithFormat:@"spotify:%@:",kind];
- if(![uri hasPrefix:prefix] || uri.length!=prefix.length+22)return NO;
+ if(![uri isKindOfClass:NSString.class] || ![uri hasPrefix:prefix] || uri.length!=prefix.length+22)return NO;
  NSCharacterSet *invalid=[NSCharacterSet characterSetWithCharactersInString:@"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"].invertedSet;
  return [[uri substringFromIndex:prefix.length]rangeOfCharacterFromSet:invalid].location==NSNotFound;
 }
@@ -66,8 +71,8 @@ static void applyArtist(NSMutableDictionary *row,NSArray *artist){
  NSString *name=SAPProtoString(artist,2),*identity=uriFromGID(SAPProtoData(artist,1),@"artist");
  if(name.length)row[@"artist_name"]=name;if(identity)row[@"artist_uri"]=identity;
 }
-// The last verified snapshot also survives a launch, so the first open shows
-// the list at once and reuses its metadata. It stays a display hint exactly like
+// The last verified snapshot survives a launch for metadata reuse.
+// It stays a display hint exactly like
 // the in-process cache: SAPFetchOfflineLibrary still validates every track
 // against the native catalog and replaces it.
 static NSString *snapshotPath(void) {
@@ -84,12 +89,10 @@ static dispatch_queue_t snapshotQueue(void) {
  return queue;
 }
 static BOOL plainValue(id value){return [value isKindOfClass:NSString.class] || [value isKindOfClass:NSNumber.class];}
-static void loadPersistedSnapshot(void) {
- if(snapshotLoaded)return;snapshotLoaded=YES;
- if(cachedTracks)return; // A scan or verified deletion already published newer truth.
- NSString *path=snapshotPath();NSDictionary *file=path?[NSDictionary dictionaryWithContentsOfFile:path]:nil;
+static NSArray *readSnapshot(NSString *path) {
+ NSDictionary *file=path?[NSDictionary dictionaryWithContentsOfFile:path]:nil;
  NSArray *stored=[file[@"version"]isEqual:@1]?file[@"rows"]:nil;
- if(![stored isKindOfClass:NSArray.class])return;
+ if(![stored isKindOfClass:NSArray.class])return nil;
  NSMutableArray *rows=NSMutableArray.array;NSMutableSet *seen=NSMutableSet.set;
  for(NSDictionary *row in stored) {
   // Drop anything the scanner could not have produced; a damaged entry only
@@ -101,7 +104,26 @@ static void loadPersistedSnapshot(void) {
   if(!valid)continue;
   [seen addObject:row[@"uri"]];[rows addObject:[row copy]];
  }
- cachedTracks=[rows copy];
+ return [rows copy];
+}
+void SAPLoadOfflineLibrarySnapshot(void (^ready)(NSArray *)) {
+ NSCAssert(NSThread.isMainThread,@"Offline library snapshots are main-queue only");
+ if(snapshotLoaded){ready(cachedTracks);return;}
+ if(snapshotWaiters){[snapshotWaiters addObject:[ready copy]];return;}
+ NSMutableArray *flight=snapshotWaiters=[NSMutableArray arrayWithObject:[ready copy]];
+ NSString *path=snapshotPath();
+#ifdef SAP_TESTING
+ dispatch_block_t willRead=SAPOfflineLibraryWillReadForTesting;
+#endif
+ dispatch_async(snapshotQueue(),^{@autoreleasepool{
+#ifdef SAP_TESTING
+  if(willRead)willRead();
+#endif
+  NSArray *rows=readSnapshot(path);
+  dispatch_async(dispatch_get_main_queue(),^{
+   if(snapshotWaiters==flight)publishSnapshot(rows);
+  });
+ }});
 }
 static void persistSnapshot(NSArray<NSDictionary *> *tracks) {
  NSString *path=snapshotPath();if(!path)return;
@@ -116,7 +138,7 @@ static void persistSnapshot(NSArray<NSDictionary *> *tracks) {
 }
 #ifdef SAP_TESTING
 void SAPOfflineLibraryStoreResetForTesting(NSString *directory) {
- snapshotDirectory=[directory copy];snapshotLoaded=NO;cachedTracks=nil;
+ snapshotDirectory=[directory copy];snapshotLoaded=NO;cachedTracks=nil;snapshotWaiters=nil;cacheGeneration++;
 }
 void SAPOfflineLibraryStoreFlushForTesting(void) {dispatch_sync(snapshotQueue(),^{});}
 #endif
@@ -147,7 +169,7 @@ void SAPOfflineLibraryStoreFlushForTesting(void) {dispatch_sync(snapshotQueue(),
  for(dispatch_block_t cancel in self.reads.allValues)cancel();[self.reads removeAllObjects];[self.metadataWaiters removeAllObjects];
  // Errors/cancellation never replace the previous display snapshot. A later
  // scan or a verified deletion supersedes this writer.
- if(rows && !self.identitiesOnly && self.snapshotGeneration==cacheGeneration){cachedTracks=[rows copy];persistSnapshot(cachedTracks);}
+ if(rows && !self.identitiesOnly && self.snapshotGeneration==cacheGeneration)SAPUpdateOfflineLibraryCachedTracks(rows);
  void(^callback)(NSArray *,NSString *)=self.completion;self.completion=nil;self.progress=nil;if(callback)callback(rows,error);
 }
 - (void)read:(NSString *)service method:(NSString *)method payload:(NSData *)payload reply:(void(^)(NSData *,NSString *))reply{
@@ -171,12 +193,7 @@ void SAPOfflineLibraryStoreFlushForTesting(void) {dispatch_sync(snapshotQueue(),
 }
 - (void)begin{
  if([self isStopped])return;
- if(!self.identitiesOnly){
-  loadPersistedSnapshot();self.snapshotGeneration=++cacheGeneration;
-  NSMutableDictionary *previous=NSMutableDictionary.dictionary;
-  for(NSDictionary *row in cachedTracks)if([row[@"metadata_complete"]isEqual:@YES] && validURI(row[@"uri"],@"track"))previous[row[@"uri"]]=row;
-  self.previousRows=previous;
- }
+ if(!self.identitiesOnly)self.snapshotGeneration=++cacheGeneration;
  self.reads=NSMutableDictionary.dictionary;self.candidates=NSMutableOrderedSet.orderedSet;
  self.downloaded=NSMutableArray.array;self.rows=NSMutableDictionary.dictionary;self.metadataCache=NSMutableDictionary.dictionary;self.metadataWaiters=NSMutableDictionary.dictionary;
  // Descriptor at executable offset 0xa4a60e0: no pagination fields exist.
@@ -215,7 +232,14 @@ void SAPOfflineLibraryStoreFlushForTesting(void) {dispatch_sync(snapshotQueue(),
    userInfo:@{@"completed":@(self.validationOffset),@"total":@(self.candidates.count)}];
  if(self.validationOffset==self.candidates.count){
   if(self.identitiesOnly){[self finish:nil rows:self.downloaded.copy];return;}
-  if(self.progress)self.progress(0,self.downloaded.count);[self hydrateNext];return;}
+  if(!self.downloaded.count){[self finish:nil rows:@[]];return;}
+  SAPLoadOfflineLibrarySnapshot(^(NSArray *snapshot){
+   if([self isStopped])return;
+   NSMutableDictionary *previous=NSMutableDictionary.dictionary;
+   for(NSDictionary *row in snapshot)if([row[@"metadata_complete"]isEqual:@YES] && validURI(row[@"uri"],@"track"))previous[row[@"uri"]]=row;
+   self.previousRows=previous;
+   if(self.progress)self.progress(0,self.downloaded.count);[self hydrateNext];
+  });return;}
  NSUInteger count=MIN((NSUInteger)128,self.candidates.count-self.validationOffset);
  NSArray *batch=[self.candidates.array subarrayWithRange:NSMakeRange(self.validationOffset,count)];
  NSMutableData *payload=NSMutableData.data;for(NSString *uri in batch)[payload appendData:SAPProtoBytes(1,[uri dataUsingEncoding:NSUTF8StringEncoding])];

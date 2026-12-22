@@ -1,6 +1,24 @@
 #import "PlaylistDownloadsInternal.h"
 #import "Localization.h"
 
+static const NSUInteger itemRetryLimit=2;
+static const double itemRetryDelaySeconds=0.5;
+
+@interface SAPPlaylistItemChunk : NSObject
+@property(nonatomic,copy) NSSet *requested;
+@property(nonatomic,copy) NSData *payload;
+@property(nonatomic,copy) dispatch_block_t cancel;
+@property(nonatomic,strong) dispatch_source_t retry;
+@property(nonatomic) NSUInteger generation,retries;
+@end
+@implementation SAPPlaylistItemChunk
+- (void)invalidate {
+    self.generation++;
+    if(self.cancel){self.cancel();self.cancel=nil;}
+    if(self.retry){dispatch_source_cancel(self.retry);self.retry=nil;}
+}
+@end
+
 @interface SAPReleaseItemObservation ()
 @property(nonatomic,strong) NSMutableSet *scope,*dirtyMemberships;
 @property(nonatomic,strong) NSMutableDictionary *membership;
@@ -9,10 +27,10 @@
 @property(nonatomic,strong) NSMutableSet *subscribedTracks;
 @property(nonatomic,copy) NSString *token;
 @property(nonatomic,strong) NSMutableDictionary *items,*states,*reverseIndex,*observationErrors;
-@property(nonatomic,strong) NSMutableArray *cancellations;
+@property(nonatomic,strong) NSMutableArray<SAPPlaylistItemChunk *> *chunks;
 @property(nonatomic,strong) dispatch_queue_t decodeQueue;
 @property(nonatomic,copy) void (^completion)(NSDictionary *);
-@property(nonatomic) NSUInteger generation,seenTaskRevision;
+@property(nonatomic) NSUInteger seenTaskRevision;
 @property(nonatomic) BOOL detached,scopeDirty;
 #ifdef SAP_TESTING
 @property(nonatomic) NSUInteger validationWork,indexWork;
@@ -24,13 +42,16 @@
 static NSMutableDictionary<NSString *,SAPReleaseItemObservation *> *itemObservers;
 @implementation SAPReleaseItemObservation
 - (void)invalidate {
-    if(self.detached)return;self.detached=YES;[itemObservers removeObjectForKey:self.token];SAPPlaylistItemScopeRevision++;self.generation++;for(dispatch_block_t cancel in self.cancellations)cancel();[self.cancellations removeAllObjects];self.completion=nil;self.items=nil;self.states=nil;self.membership=nil;self.catalogMembership=nil;self.taskMembership=nil;self.reverseIndex=nil;self.observationErrors=nil;self.subscribedTracks=nil;self.scope=nil;[self.dirtyMemberships removeAllObjects];SAPPlaylistReconcileItemObservers();
+    if(self.detached)return;self.detached=YES;[itemObservers removeObjectForKey:self.token];SAPPlaylistItemScopeRevision++;
+    for(SAPPlaylistItemChunk *chunk in self.chunks)[chunk invalidate];
+    [self.chunks removeAllObjects];self.completion=nil;self.items=nil;self.states=nil;self.membership=nil;self.catalogMembership=nil;self.taskMembership=nil;self.reverseIndex=nil;self.observationErrors=nil;self.subscribedTracks=nil;self.scope=nil;[self.dirtyMemberships removeAllObjects];SAPPlaylistReconcileItemObservers();
 }
 - (void)renderReleases:(NSSet *)uris {
     BOOL changed=NO;
     for(NSString *uri in uris){
         NSArray *tracks=self.membership[uri];if(!tracks){if(self.states[uri]){[self.states removeObjectForKey:uri];changed=YES;}continue;}NSUInteger done=0,known=0;BOOL downloading=NO,failed=NO,pending=NO;double singleProgress=0;NSString *observationError=nil;
-        for(NSString *track in tracks){if(self.observationErrors[track])observationError=self.observationErrors[track];NSDictionary *item=self.items[track];if(!item)continue;known++;NSUInteger code=[item[@"code"]unsignedIntegerValue];done+=code==3;downloading|=code==5;pending|=code==4||code==5||code==6;failed|=code==1||code==7;if(tracks.count==1 && code==5)singleProgress=[item[@"percent"]doubleValue]/100.;}
+        for(NSString *track in tracks){if(!observationError.length && self.observationErrors[track])observationError=self.observationErrors[track];NSDictionary *item=self.items[track];if(!item)continue;known++;NSUInteger code=[item[@"code"]unsignedIntegerValue];done+=code==3;downloading|=code==5;pending|=code==4||code==5||code==6;failed|=code==1||code==7;if(tracks.count==1 && code==5)singleProgress=[item[@"percent"]doubleValue]/100.;}
+        if(failed)observationError=nil;
         BOOL full=tracks.count>0&&known==tracks.count&&done==tracks.count,owned=[self.flags[uri][@"active"]boolValue],stopping=[self.flags[uri][@"stopping"]boolValue];
         NSString *phase=full?@"downloaded":stopping?@"stopping":observationError?@"unknown":failed?@"failed":downloading?@"downloading":owned&&[self.flags[uri][@"queued"]boolValue]?@"queued":owned||pending?@"waiting":@"idle";
         NSString *kind=full?@"downloaded":observationError?@"unknown":done||owned||pending?@"partial":known==tracks.count?@"not_downloaded":@"unknown";
@@ -77,28 +98,54 @@ static NSMutableDictionary<NSString *,SAPReleaseItemObservation *> *itemObserver
         for(NSString *track in tracks){NSMutableSet *sources=self.reverseIndex[track];if(!sources)self.reverseIndex[track]=sources=[NSMutableSet set];[sources addObject:uri];if(![self.subscribedTracks containsObject:track])[all addObject:track];}
         [affected addObject:uri];
     }
-    [self.dirtyMemberships removeAllObjects];[self.subscribedTracks addObjectsFromArray:all.array];NSUInteger generation=self.generation;
+    [self.dirtyMemberships removeAllObjects];[self.subscribedTracks addObjectsFromArray:all.array];
     [self renderReleases:affected];if(self.detached)return;
     // Reserve identities before delivering callbacks; extending a catalog never
     // rebuilds existing links or replaces a healthy native item stream.
-    NSArray *uris=all.array;__weak typeof(self) weak=self;dispatch_queue_t decodeQueue=self.decodeQueue;
+    NSArray *uris=all.array;
     for(NSUInteger offset=0;offset<uris.count;offset+=256){
         NSArray *chunk=[uris subarrayWithRange:NSMakeRange(offset,MIN(256,uris.count-offset))];NSSet *requested=[NSSet setWithArray:chunk];NSMutableData *payload=[NSMutableData data];for(NSString *uri in chunk)[payload appendData:SAPPlaylistString(1,uri)];
-        dispatch_block_t cancel=SAPSubscribeReadOnlyService(@"spotify.offline_esperanto.proto.Offline",@"SubscribeItems",payload,^(NSData *data,NSString *error){
+        SAPPlaylistItemChunk *stream=[SAPPlaylistItemChunk new];stream.requested=requested;stream.payload=payload;
+        [self.chunks addObject:stream];[self subscribeChunk:stream];
+    }
+}
+- (void)subscribeChunk:(SAPPlaylistItemChunk *)chunk {
+    __weak typeof(self) weak=self;__weak SAPPlaylistItemChunk *weakChunk=chunk;
+    dispatch_queue_t decodeQueue=self.decodeQueue;NSSet *requested=chunk.requested;
+    NSUInteger generation=chunk.generation;
+    chunk.cancel=SAPSubscribeReadOnlyService(@"spotify.offline_esperanto.proto.Offline",@"SubscribeItems",chunk.payload,^(NSData *data,NSString *error){
             // Preserve native event order while decoding away from UIKit.
             dispatch_async(decodeQueue,^{
                 NSArray *fields=error?nil:SAPProtoFields(data);NSMutableDictionary *updates=[NSMutableDictionary dictionary];
                 if(fields)for(NSArray *item in SAPPlaylistMessages(fields,1)){NSString *uri=SAPProtoString(item,1);uint64_t code=SAPProtoNumber(item,2,0);if([requested containsObject:uri] && code<=7)updates[uri]=@{@"code":@(code),@"percent":@(MIN(100,SAPProtoNumber(item,4,0)))};}
                 dispatch_async(dispatch_get_main_queue(),^{
-                    typeof(self) observer=weak;if(!observer || observer.detached || observer.generation!=generation)return;NSMutableSet *affected=[NSMutableSet set];
-                    if(!fields){for(NSString *track in requested){[observer.items removeObjectForKey:track];observer.observationErrors[track]=error?:SAPL(@"settings.pixie.playlist.invalid_item_response",@"Invalid native item response");[affected unionSet:observer.reverseIndex[track]?:[NSSet set]];}SAP_JOURNAL_ACTION(@"playlist_item_observation_failed",@{@"tracks":@(requested.count),@"error":error?:@"Invalid native item response"});}
+                    typeof(self) observer=weak;SAPPlaylistItemChunk *stream=weakChunk;
+                    if(!observer || observer.detached || !stream || stream.generation!=generation)return;
+                    NSMutableSet *affected=[NSMutableSet set];
+                    if(!fields){
+                        [stream invalidate];
+                        NSString *reason=error.length?error:SAPL(@"settings.pixie.playlist.invalid_item_response",@"Invalid native item response");
+                        // A replacement's first snapshot is not evidence of sustained stream health.
+                        if(stream.retries<itemRetryLimit){
+                            stream.retries++;
+                            stream.retry=SAPScheduleDeadline(dispatch_get_main_queue(),itemRetryDelaySeconds*stream.retries,^{
+                                SAPPlaylistItemChunk *pending=weakChunk;
+                                if(!pending.retry)return;
+                                pending.retry=nil;[weak subscribeChunk:pending];
+                            });
+                        }
+                        for(NSString *track in requested){
+                            [observer.items removeObjectForKey:track];
+                            observer.observationErrors[track]=stream.retry?@"":reason;
+                            [affected unionSet:observer.reverseIndex[track]?:[NSSet set]];
+                        }
+                        SAP_JOURNAL_ACTION(@"playlist_item_observation_failed",@{@"tracks":@(requested.count),@"error":reason});
+                    }
                     for(NSString *track in updates)if(![observer.items[track]isEqual:updates[track]]){observer.items[track]=updates[track];[observer.observationErrors removeObjectForKey:track];[affected unionSet:observer.reverseIndex[track]?:[NSSet set]];}
                     [observer renderReleases:affected];
                 });
             });
         });
-        if(cancel)[self.cancellations addObject:cancel];
-    }
 }
 @end
 NSDictionary *SAPPlaylistCaptureStoppedVisuals(NSSet *scope){
@@ -125,7 +172,7 @@ void SAPPlaylistReconcileItemObservers(void){
 }
 SAPReleaseItemObservation *SAPObserveReleaseItems(NSArray *releases,void (^completion)(NSDictionary *)){
     NSCAssert(NSThread.isMainThread,@"Item observations belong to main");SAPPlaylistEnsureState();if(!itemObservers)itemObservers=[NSMutableDictionary dictionary];
-    SAPReleaseItemObservation *observer=[SAPReleaseItemObservation new];observer.token=NSUUID.UUID.UUIDString;observer.scope=[NSMutableSet set];observer.dirtyMemberships=[NSMutableSet set];observer.membership=[NSMutableDictionary dictionary];observer.reverseIndex=[NSMutableDictionary dictionary];SAPPlaylistItemScopeRevision++;observer.completion=completion;observer.catalogMembership=[NSMutableDictionary dictionary];observer.subscribedTracks=[NSMutableSet set];observer.items=[NSMutableDictionary dictionary];observer.states=[NSMutableDictionary dictionary];observer.observationErrors=[NSMutableDictionary dictionary];observer.cancellations=[NSMutableArray array];observer.decodeQueue=dispatch_queue_create("local.pixie.native-item-decode",dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INITIATED,0));itemObservers[observer.token]=observer;[observer updateReleases:releases];return observer;
+    SAPReleaseItemObservation *observer=[SAPReleaseItemObservation new];observer.token=NSUUID.UUID.UUIDString;observer.scope=[NSMutableSet set];observer.dirtyMemberships=[NSMutableSet set];observer.membership=[NSMutableDictionary dictionary];observer.reverseIndex=[NSMutableDictionary dictionary];SAPPlaylistItemScopeRevision++;observer.completion=completion;observer.catalogMembership=[NSMutableDictionary dictionary];observer.subscribedTracks=[NSMutableSet set];observer.items=[NSMutableDictionary dictionary];observer.states=[NSMutableDictionary dictionary];observer.observationErrors=[NSMutableDictionary dictionary];observer.chunks=[NSMutableArray array];observer.decodeQueue=dispatch_queue_create("local.pixie.native-item-decode",dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL,QOS_CLASS_USER_INITIATED,0));itemObservers[observer.token]=observer;[observer updateReleases:releases];return observer;
 }
 dispatch_block_t SAPObservePlaylistReleaseItems(NSArray *releases,void (^completion)(NSDictionary *)){
     SAPReleaseItemObservation *observer=SAPObserveReleaseItems(releases,completion);return ^{[observer invalidate];SAPPlaylistReconcileItemObservers();};

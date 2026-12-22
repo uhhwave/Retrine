@@ -40,7 +40,7 @@ static void watch(void) {
     NSString *song = [directory stringByAppendingPathComponent:@"song.m4a"];
     NSString *source = [root stringByAppendingPathComponent:@"one.m4a"];
     dispatch_block_t insert = ^{ HARNESS_CHECK(link(source.fileSystemRepresentation, song.fileSystemRepresentation) == 0); };
-    BOOL (^has)(void) = ^BOOL{ return [SGLosslessStoreFile(@"A", @"First", 0.1) isEqual:song] && SGLosslessStoreHas(@"A", @"First"); };
+    BOOL (^has)(void) = ^BOOL{ return [SGLosslessStoreFile(@"A", @"First", 0.1, NULL) isEqual:song] && !SGLosslessStoreFile(@"A", @"First", 0, NULL); };
     dispatch_sync(store, ^{
         HARNESS_CHECK([@"not a directory" writeToFile:directory atomically:NO encoding:NSUTF8StringEncoding error:NULL]);
         HARNESS_CHECK(SGLosslessStoreObserve(store, ^{ changed(); }));
@@ -84,7 +84,7 @@ static void watch(void) {
         });
         observeChange(insert, has);
     }
-    observeChange(^{ SGLosslessStoreRemember(@"A", song); }, ^BOOL{ return [SGLosslessStoreFile(@"A", @"", 0) isEqual:song]; });
+    observeChange(^{ SGLosslessStoreRemember(@"A", song); }, ^BOOL{ return [SGLosslessStoreFile(@"A", @"", 0, NULL) isEqual:song]; });
     puts("PASS mkdir recovery/reuse, initial membership, rename/delete/replacement re-arm and index-only lookup");
 }
 int main(int argc, char **argv) {

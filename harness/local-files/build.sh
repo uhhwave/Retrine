@@ -47,10 +47,10 @@ xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$SDK
     -framework UIKit -framework MediaPlayer -framework CoreGraphics -framework Foundation -framework ImageIO "$SRC/Core/SGDataRoot.m" -o "$OUT/now-playing"
 CFFIXED_USER_HOME="$OUT/home" "$OUT/now-playing"
 # Audio import: the copy's names, never overwriting, the list of what was imported and the delete. AUDIO_SOURCE
-# names the file under test, so a deliberately broken copy can be checked to fail.
+# names the file under test, so a deliberately broken copy can be checked to fail. The page uses UIKit and UTTypeAudio.
 xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$SDK" -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" \
     -fobjc-arc -g -Wall -Werror -I"$SRC" "$HERE/audio.m" "${AUDIO_SOURCE:-$SRC/Shared/LocalFiles/LocalAudioImport.m}" \
-    -framework Foundation -o "$OUT/audio"
+    -framework UIKit -framework UniformTypeIdentifiers -framework Foundation -o "$OUT/audio"
 CFFIXED_USER_HOME="$OUT/home" "$OUT/audio" "$OUT/audio-files"
 # Pure local-library grouping and queue submission order.
 BUILD_DIR="$OUT" bash "$HERE/pages-build.sh"

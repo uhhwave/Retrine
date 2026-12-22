@@ -170,14 +170,17 @@ void SGMotionFile(NSURL *remote, void (^done)(NSURL *file));
 // Where a video the mod makes itself is kept under `key`, among the downloads, which are kept to the
 // newest few. Pure filename derivation; does not access the filesystem. Any thread.
 NSURL *SGMotionMadeFile(NSString *key);
-// Serial store queue: checks for an existing file, creates/trims the folder, then writes if needed.
-// Both blocks run off main on that queue. done reports whether the file is ready.
+// Per-cue Lock Screen movies have a separate budget from reusable clips.
+NSURL *SGMotionCardFile(NSString *key);
+// On a miss, write synchronously to the supplied staging URL on the serial encoder queue.
+// The store queue owns lookup, publication, optional poster warming and done (also off main).
 // The supplied URL pins a ready file until its last consumer releases that URL.
-void SGMotionMakeFile(NSURL *file, BOOL (^write)(void), void (^done)(BOOL));
+void SGMotionMakeFile(NSURL *file, BOOL warm, BOOL (^write)(NSURL *stage), void (^done)(BOOL));
 
-// Clips and companion posters: their bytes (`done` on main), and removal of all but retained clips. Removal
+// Clips and companion posters: their bytes (`done` on main), and removal deferred for retained clips
+// until final release unless handed off again after the clear. Removal
 // is main queue; it cancels the downloads in flight, whose consumers get nil, and `done(complete)` on main is NO
-// when a clip could not be removed.
+// when immediate removal fails. Deferred errors are logged.
 void SGMotionStoreBytes(void (^done)(uint64_t bytes));
 void SGMotionStoreClear(void (^done)(BOOL complete));
 

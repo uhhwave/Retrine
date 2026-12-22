@@ -189,10 +189,14 @@ void SGRPlaylistTakeCuration(UIView *cell) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGRect bounds = self.bounds;
-    _glyph.frame = CGRectMake(kSideMargin, round((bounds.size.height - kGlyphSide) / 2), kGlyphSide, kGlyphSide);
+    BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    CGFloat glyphX = rtl ? CGRectGetMaxX(bounds) - kSideMargin - kGlyphSide : CGRectGetMinX(bounds) + kSideMargin;
+    _glyph.frame = CGRectMake(glyphX, round(CGRectGetMidY(bounds) - kGlyphSide / 2), kGlyphSide, kGlyphSide);
     CGFloat lead = kSideMargin + kGlyphSide + kGlyphGap;
+    _word.textAlignment = rtl ? NSTextAlignmentRight : NSTextAlignmentLeft;
     [_word sizeToFit];
-    _word.frame = CGRectMake(lead, round((bounds.size.height - _word.bounds.size.height) / 2),
+    _word.frame = CGRectMake(CGRectGetMinX(bounds) + (rtl ? kSideMargin : lead),
+                             round(CGRectGetMidY(bounds) - _word.bounds.size.height / 2),
                              MAX(0, bounds.size.width - lead - kSideMargin), _word.bounds.size.height);
 }
 

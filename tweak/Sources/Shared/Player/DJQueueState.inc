@@ -160,7 +160,8 @@ static void askName(NSString *uri) {
     if (!url) return;
     if (!sArtists[uri]) askArtist(uri);
     [[[NSURLSession sharedSession] dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
-        NSDictionary *json = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        id root = data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        NSDictionary *json = [root isKindOfClass:NSDictionary.class] ? root : nil;
         NSString *title = [json[@"title"] isKindOfClass:NSString.class] ? json[@"title"] : nil;
         NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
         SGLog(@"queue: name of %@: %@", uri, title ?: [NSString stringWithFormat:@"none (http %ld, %lu bytes, %@)", (long)status,

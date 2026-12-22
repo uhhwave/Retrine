@@ -2,12 +2,14 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -117,6 +119,81 @@ func pipeEngine() (*Engine, net.Conn, chan struct{}) {
 	go func() { e.serve(a, func() {}); a.Close(); close(done) }()
 	b.SetDeadline(time.Now().Add(2 * time.Second))
 	return e, b, done
+}
+
+func TestProxyReplyDeadline(t *testing.T) {
+	for _, protocol := range []string{"SOCKS", "CONNECT"} {
+		for _, outcome := range []string{"timeout", "connected", "blocked"} {
+			t.Run(protocol+"/"+outcome, func(t *testing.T) {
+				synctest.Test(t, func(t *testing.T) {
+					e, client, done := pipeEngine()
+					defer client.Close()
+					client.SetDeadline(time.Now().Add(5 * time.Second))
+					upstream, peer := net.Pipe()
+					defer peer.Close()
+					defer upstream.Close()
+					peer.SetDeadline(time.Now().Add(5 * time.Second))
+					e.stack = fixtureStack{dial: func(ctx context.Context, _ string) (net.Conn, error) {
+						if outcome == "timeout" {
+							<-ctx.Done()
+							return nil, ctx.Err()
+						}
+						time.Sleep(900 * time.Millisecond)
+						return upstream, nil
+					}}
+					var request, want string
+					if protocol == "SOCKS" {
+						if r := socksHandshake(t, client, []byte{2}, "user-0123", "pass-4567"); r[1] != 0 {
+							t.Fatalf("authentication failed: %v", r)
+						}
+						request = "\x05\x01\x00\x01\x01\x01\x01\x01\x01\xbb"
+						want = "\x05\x00\x00\x01\x00\x00\x00\x00\x00\x00"
+						if outcome == "timeout" {
+							want = "\x05\x04\x00\x01\x00\x00\x00\x00\x00\x00"
+						}
+					} else {
+						auth := base64.StdEncoding.EncodeToString([]byte("user-0123:pass-4567"))
+						request = "CONNECT 1.1.1.1:443 HTTP/1.1\r\nProxy-Authorization: Basic " + auth + "\r\n\r\n"
+						want = "HTTP/1.1 200 Connection Established\r\n\r\n"
+						if outcome == "timeout" {
+							want = "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+						}
+					}
+					start := time.Now()
+					if _, err := io.WriteString(client, request); err != nil {
+						t.Fatal(err)
+					}
+					if outcome == "blocked" {
+						if _, err := peer.Read(make([]byte, 1)); err != io.EOF {
+							t.Fatalf("upstream not closed: %v", err)
+						}
+						if elapsed := time.Since(start); elapsed <= time.Second || elapsed > 2*time.Second {
+							t.Fatalf("blocked reply closed after %v", elapsed)
+						}
+						<-done
+						return
+					}
+					time.Sleep(1100 * time.Millisecond)
+					got := make([]byte, len(want))
+					if _, err := io.ReadFull(client, got); err != nil || string(got) != want {
+						t.Fatalf("reply %q, %v; want %q", got, err, want)
+					}
+					if outcome == "connected" {
+						time.Sleep(time.Second)
+						if _, err := client.Write([]byte("x")); err != nil {
+							t.Fatal(err)
+						}
+						if _, err := io.ReadFull(peer, got[:1]); err != nil || got[0] != 'x' {
+							t.Fatalf("pipe after deadline: %q, %v", got[:1], err)
+						}
+						client.Close()
+						peer.Close()
+					}
+					<-done
+				})
+			})
+		}
+	}
 }
 
 func TestSOCKSRejectsNoAuthAndWrongPassword(t *testing.T) {

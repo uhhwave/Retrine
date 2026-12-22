@@ -42,6 +42,7 @@
 static const double kApplyAfter = 0.03;
 // How often a summary of the engine's work goes to the log while it runs.
 static const double kSummaryEvery = 60;
+static atomic_uint_fast64_t sg_restartRequested;
 
 enum { kScratchFrames = 4096 };
 
@@ -51,6 +52,7 @@ typedef enum { SGOutputUnseen, SGOutputPCM, SGOutputUnsupported } SGOutputState;
 
 static _Atomic(SGDSPEngine *) sg_engine;       // made once on the queue, never freed
 static atomic_bool sg_running;                 // the switch on and the engine set up for the output
+static atomic_uint_fast64_t sg_restartComplete;
 static atomic_int sg_outputState;
 static BOOL sg_reachable;                      // Shared/Player reaches Spotify's output
 // The format of the buffers the notify gets: the rate, and the layout packed into one word so the render
@@ -121,7 +123,8 @@ static void readOut(SGAudioOutputReader reader, AudioUnitRenderActionFlags flags
 // Shared/Player admits these callbacks, with its always-run per-output control
 // between the effects and the reader. Refusal bypasses effects, never attenuation.
 static BOOL renderEffects(float *left, float *right, UInt32 frames, double rate) {
-    if (atomic_load_explicit(&sg_running, memory_order_acquire)) {
+    if (atomic_load_explicit(&sg_running, memory_order_acquire) &&
+        atomic_load_explicit(&sg_restartComplete, memory_order_acquire) == atomic_load_explicit(&sg_restartRequested, memory_order_acquire)) {
         SGDSPEngine *engine = atomic_load_explicit(&sg_engine, memory_order_acquire);
         // A new rate is being set up on the queue: until then the sound passes as it is.
         if (engine && SGDSPEngineSampleRate(engine) == rate) {
@@ -173,24 +176,18 @@ static BOOL readFormat(AudioUnit unit) {
     storeDouble(&sg_rateBits, format.mSampleRate);
     atomic_store(&sg_layout, (uint64_t)format.mFormatFlags | (uint64_t)(format.mChannelsPerFrame & 0xffff) << 32 | (uint64_t)bytes << 48);
     atomic_store(&sg_outputState, SGOutputPCM);
-    // The engine is made, or follows a new rate, when the switch is on.
-    dispatch_async(dispatch_get_main_queue(), ^{
-        applyStartedOutput();
-    });
     return YES;
 }
 
 // The music's output started, changed or changed format (Shared/Player): its format read, the notify on it.
 static void listenTo(AudioUnit unit) {
-    if (!unit || !SGPlayerMusicOutputRunning()) {
-        dispatch_async(dispatch_get_main_queue(), ^{ SGDSPApply(SGKeyDSP); });
-        return;
-    }
-    if (!readFormat(unit)) return;
-    // The sound held from before the output stopped, or from another output, would play first; the stream
-    // starts over instead.
-    SGDSPEngine *engine = atomic_load(&sg_engine);
-    if (engine) SGDSPEngineRestart(engine);
+    BOOL started = unit && SGPlayerMusicOutputRunning() && readFormat(unit);
+    // Shared/Player holds the output lock here. Publish before it opens processing; never wait for main.
+    atomic_fetch_add_explicit(&sg_restartRequested, 1, memory_order_release);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (started) applyStartedOutput();
+        else SGDSPApply(SGKeyDSP);
+    });
 }
 
 #pragma mark - errors
@@ -218,9 +215,10 @@ static void setError(NSString *effect, NSString *message) {
         [message isEqualToString:@"This script took too long and was turned off."]) message = liveprogRunawayMessage();
     os_unfair_lock_lock(&sg_errorLock);
     if (!sg_errors) sg_errors = [NSMutableDictionary dictionary];
+    BOOL changed = ![sg_errors[effect] isEqualToString:message];
     sg_errors[effect] = message;
     os_unfair_lock_unlock(&sg_errorLock);
-    if (message) SGLog(@"dsp: %@ did not take: %@", effectName(effect), message);
+    if (changed && message) SGLog(@"dsp: %@ did not take: %@", effectName(effect), message);
 }
 
 NSString *SGDSPError(NSString *switchKey) {
@@ -233,7 +231,8 @@ NSString *SGDSPError(NSString *switchKey) {
     // A failed load takes precedence over the previous VM's retained trip.
     if (!message && [switchKey isEqualToString:SGKeyDSPLiveprog]) {
         SGDSPEngine *engine = atomic_load_explicit(&sg_engine, memory_order_acquire);
-        if (SGDSPEngineLiveprogError(engine)) return liveprogRunawayMessage();
+        const char *reason = SGDSPEngineLiveprogError(engine);
+        if (reason) return !strcmp(reason, "This script took too long and was turned off.") ? liveprogRunawayMessage() : @(reason);
     }
     return message;
 }
@@ -289,8 +288,7 @@ static void applyOutput(SGDSPEngine *engine) {
     logged = text;
 }
 
-static void applyEffect(SGDSPEngine *engine, NSString *effect) {
-    BOOL on = SGDSPSwitch(effect);
+static void setEffect(SGDSPEngine *engine, NSString *effect, BOOL on) {
     char error[300] = "";
     BOOL ok = YES;
     NSString *what = @"";
@@ -367,6 +365,31 @@ static void applyEffect(SGDSPEngine *engine, NSString *effect) {
     if (ok) SGLog(@"dsp: %@", what);
 }
 
+static NSString *const kSlotKeys[SlotCount] = {
+    [SlotBass] = SGKeyDSPBass, [SlotEqualizer] = SGKeyDSPEqualizer, [SlotGraphicEq] = SGKeyDSPGraphicEq,
+    [SlotDDC] = SGKeyDSPDDC, [SlotCompander] = SGKeyDSPCompander, [SlotTube] = SGKeyDSPTube,
+    [SlotLiveprog] = SGKeyDSPLiveprog, [SlotWide] = SGKeyDSPStereoWide, [SlotCrossfeed] = SGKeyDSPCrossfeed,
+    [SlotConvolver] = SGKeyDSPConvolver, [SlotReverb] = SGKeyDSPReverb,
+};
+
+static unsigned slotMask(NSString *effect) {
+    for (int s = 0; s < SlotCount; s++) if ([effect isEqualToString:kSlotKeys[s]]) return 1u << s;
+    return 0;
+}
+
+static void reportFault(SGDSPEngine *engine, NSString *effect) {
+    const char *reason = [effect isEqualToString:SGKeyDSPLiveprog] ? SGDSPEngineLiveprogError(engine) : NULL;
+    setError(effect, reason ? @(reason) : @"This effect produced non-finite audio and was turned off.");
+}
+
+static void applyEffect(SGDSPEngine *engine, NSString *effect) {
+    if (SGDSPEngineReadStats(engine, false).numericalFaults & slotMask(effect)) {
+        reportFault(engine, effect);
+        return;
+    }
+    setEffect(engine, effect, SGDSPSwitch(effect));
+}
+
 #pragma mark - the queue: the engine
 
 static dispatch_queue_t applyQueue(void) {
@@ -383,20 +406,15 @@ static void applyAll(SGDSPEngine *engine) {
     for (NSString *effect in SGDSPEffectSwitches()) applyEffect(engine, effect);
 }
 
-// Once a second while the engine lives: what the effects replaced freed, an engine gone non-finite started
-// over, and now and then a summary.
+// Retire replaced or faulted states without reapplying a failed setting.
 static void tend(void) {
     SGDSPEngine *engine = atomic_load(&sg_engine);
     SGDSPEngineCollect(engine);
-    static uint64_t faults, blocks;
+    static uint64_t blocks;
     static CFAbsoluteTime summarized;
     SGDSPEngineStats stats = SGDSPEngineReadStats(engine, true);
-    if (stats.faults != faults) {
-        faults = stats.faults;
-        SGLog(@"dsp: the output stopped being finite (%llu blocks silenced), the engine starts over", stats.faults);
-        SGDSPEngineReset(engine);
-        applyAll(engine);
-    }
+    for (int s = 0; s < SlotCount; s++)
+        if (stats.numericalFaults & (1u << s)) reportFault(engine, kSlotKeys[s]);
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     if (stats.blocks != blocks && now - summarized >= kSummaryEvery) {
         summarized = now;
@@ -423,24 +441,24 @@ static void setTending(BOOL on) {
 // The switch and the output's format: the engine made or moved to the output's rate, everything set when
 // it was, and the notify let in or kept out. Answers whether every effect was set.
 static BOOL applyMaster(void) {
-    if (!SGPlayerMusicOutputRunning()) {
-        setTending(NO);
-        SGDSPEngine *engine = atomic_load(&sg_engine);
-        if (engine) SGDSPEngineCollect(engine);
-    }
+    uint64_t generation = atomic_load_explicit(&sg_restartRequested, memory_order_acquire);
+    SGDSPEngine *engine = atomic_load(&sg_engine);
     if (!SGDSPSwitch(SGKeyDSP)) {
         SGPlayerSetOutputEffects(NULL);
         SGPlayerSetOutputControl(NO, 0, 0, 100);
         setTending(NO);
+        if (engine) SGDSPEngineCollect(engine);
         if (atomic_exchange(&sg_running, false)) SGLog(@"dsp: off, Spotify's sound passes as it is");
         return NO;
     }
     double rate = loadDouble(&sg_rateBits);
-    if (atomic_load(&sg_outputState) != SGOutputPCM || rate <= 0) {
+    if (!SGPlayerMusicOutputRunning() || atomic_load(&sg_outputState) != SGOutputPCM || rate <= 0) {
+        atomic_store(&sg_running, false);
+        setTending(NO);
+        if (engine) SGDSPEngineCollect(engine);
         SGLog(@"dsp: on, waiting for Spotify to start its output");
         return NO;
     }
-    SGDSPEngine *engine = atomic_load(&sg_engine);
     BOOL everything = NO;
     if (!engine) {
         engine = SGDSPEngineCreate(rate);
@@ -462,15 +480,24 @@ static BOOL applyMaster(void) {
         SGDSPEngineSetSampleRate(engine, rate);
         SGLog(@"dsp: the engine follows the output to %.0f Hz", rate);
         everything = YES;
+    } else if (!atomic_load(&sg_running) || generation != atomic_load(&sg_restartComplete)) {
+        SGDSPEngineReset(engine);
+        everything = YES;
     }
-    if (everything) applyAll(engine);
-    else applyOutput(engine);
-    if (!atomic_load(&sg_running)) {
+    if (everything) {
+        applyAll(engine);
         SGDSPEngineRestart(engine);
+        atomic_store_explicit(&sg_restartComplete, generation, memory_order_release);
+    } else applyOutput(engine);
+    if (!SGPlayerMusicOutputRunning() || generation != atomic_load(&sg_restartRequested)) {
+        setTending(NO);
+        return everything;
+    }
+    if (!atomic_load(&sg_running)) {
         atomic_store_explicit(&sg_running, true, memory_order_release);
         SGLog(@"dsp: on");
     }
-    setTending(SGPlayerMusicOutputRunning());
+    setTending(YES);
     SGPlayerSetOutputEffects(renderEffects);
     return everything;
 }
@@ -478,22 +505,27 @@ static BOOL applyMaster(void) {
 static os_unfair_lock sg_pendingLock = OS_UNFAIR_LOCK_INIT;
 static NSMutableOrderedSet<NSString *> *sg_pending;
 static BOOL sg_drainScheduled;
-static BOOL sg_liveprogUserChange;
+static unsigned sg_userChanges;
 static BOOL sg_followingRoute; // main thread: a route preset uses the same setting setters as the page
 
 static void drain(void) {
     os_unfair_lock_lock(&sg_pendingLock);
     NSArray<NSString *> *effects = sg_pending.array;
-    BOOL liveprogUserChange = sg_liveprogUserChange;
-    sg_liveprogUserChange = NO;
+    unsigned userChanges = sg_userChanges;
+    sg_userChanges = 0;
     sg_pending = nil;
     sg_drainScheduled = NO;
     os_unfair_lock_unlock(&sg_pendingLock);
     // Consume explicit intent before a master/rate update can applyAll and return.
     // Output notifications enqueue only SGKeyDSP and never clear quarantine.
-    if (liveprogUserChange) SGDSPEngineLiveprogUserChange(atomic_load(&sg_engine));
-    if ([effects containsObject:SGKeyDSP] && applyMaster()) return;
     SGDSPEngine *engine = atomic_load(&sg_engine);
+    if (userChanges & (1u << SlotLiveprog)) SGDSPEngineLiveprogUserChange(engine);
+    if (engine && userChanges) {
+        unsigned retry = userChanges & SGDSPEngineReadStats(engine, false).numericalFaults;
+        for (int s = 0; s < SlotCount; s++)
+            if (retry & (1u << s)) setEffect(engine, kSlotKeys[s], NO);
+    }
+    if ([effects containsObject:SGKeyDSP] && applyMaster()) return;
     // Without an engine nothing is set: it is set up with every effect when it is made.
     if (!engine) return;
     for (NSString *effect in effects) {
@@ -503,10 +535,13 @@ static void drain(void) {
 
 void SGDSPApply(NSString *effect) {
     if (!effect) return;
+    // An off/on pair may coalesce into one drain that sees only the final on setting.
+    if ([effect isEqualToString:SGKeyDSP] && !SGDSPSwitch(SGKeyDSP))
+        atomic_fetch_add_explicit(&sg_restartRequested, 1, memory_order_release);
     os_unfair_lock_lock(&sg_pendingLock);
     if (!sg_pending) sg_pending = [NSMutableOrderedSet orderedSet];
     [sg_pending addObject:effect];
-    if ([effect isEqualToString:SGKeyDSPLiveprog] && !sg_followingRoute) sg_liveprogUserChange = YES;
+    if (![effect isEqualToString:SGKeyDSP] && !sg_followingRoute) sg_userChanges |= slotMask(effect);
     BOOL schedule = !sg_drainScheduled;
     sg_drainScheduled = YES;
     os_unfair_lock_unlock(&sg_pendingLock);

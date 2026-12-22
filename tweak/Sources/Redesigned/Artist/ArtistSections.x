@@ -358,9 +358,10 @@ static NSString *visiblePopularURI(UIView *cell, UIView **listRow, UIView **art,
 }
 
 static void popularBars(UICollectionViewCell *cell) {
-    if ([SGRExtraCovers() watch:cell]) {
-        UIView *row, *art, *wrapper;
-        NSString *uri = visiblePopularURI(cell, &row, &art, &wrapper, NULL);
+    BOOL covers = [SGRExtraCovers() watch:cell], bars = SGRPlayingBarsEnabled();
+    UIView *row = nil, *art = nil, *wrapper = nil, *leading = nil;
+    NSString *uri = covers || bars ? visiblePopularURI(cell, &row, &art, &wrapper, &leading) : nil;
+    if (covers) {
         __weak UIView *weakCell = cell, *weakArt = art;
         [SGRExtraCovers() trackRow:cell artwork:uri ? art : nil track:uri valid:^BOOL {
             UIView *liveRow, *liveArt, *liveWrapper;
@@ -369,9 +370,7 @@ static void popularBars(UICollectionViewCell *cell) {
         }];
     }
     SGRWatchBarsRow(cell, SGRBarsArtist);
-    if (SGRPlayingBarsEnabled()) {
-        UIView *row, *art, *wrapper, *leading;
-        NSString *uri = visiblePopularURI(cell, &row, &art, &wrapper, &leading);
+    if (bars) {
         UICollectionView *list = listOf(cell);
         SGRObserveIndicator(cell, wrapper, row, leading, list, uri);
         if ([uri isEqual:SGURIString(SGPlayerState().track.URI)] && SGRVisibleThroughRow(wrapper, row)) {
@@ -452,9 +451,11 @@ static void mountShelves(UICollectionViewCell *cell, SGRArtistDiscography *shelv
     SGRCollapseCell(cell, natural, &kSettledKey);
     cell.accessibilityElementsHidden = NO;
     shelves.semanticContentAttribute = listOf(cell).semanticContentAttribute;
-    if (shelves.superview != cell) [cell addSubview:shelves];
+    BOOL mounting = shelves.superview != cell;
+    if (mounting) [cell addSubview:shelves];
     shelves.frame = cell.bounds;
     objc_setAssociatedObject(cell, &kShelvesKey, shelves, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (mounting) SGRArtistSupplyCellEvidence(cell);
 }
 
 static BOOL matchesHost(UICollectionViewCell *cell, UICollectionView *list, SGRReleaseSizes *sizes, NSIndexPath *path) {

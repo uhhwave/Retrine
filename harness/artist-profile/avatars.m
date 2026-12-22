@@ -22,6 +22,10 @@ dispatch_block_t SGSpotifyMetadataRequestAllowConstrained(NSString *path, NSData
     HARNESS_CHECK(headersReady && SGAccountScope.current && [path isEqual:@"/extended-metadata/v0/extended-metadata"]);
     NSArray *entity = SGPBParse(SGPBFirst(SGPBParse(body), 2).payload);
     NSString *uri = SGPBText(SGPBFirst(entity, 1));
+    if ([uri isEqual:@"spotify:artist:0000000000000000000002"]) {
+        done(nil, 404, nil);
+        return ^{};
+    }
     HARNESS_CHECK([uri isEqual:@"spotify:artist:0123456789abcdefghijkl"] &&
         SGPBFirst(SGPBParse(SGPBFirst(entity, 2).payload), 1).varint == 8);
     if (!refused) {

@@ -168,7 +168,7 @@ API_AVAILABLE(ios(18.0))
     id _observer;
     NSString *_observedCode;
     BOOL _observedActive;
-    BOOL _graceOver;   // Ready for kReadyGrace with no report that iOS plays the song
+    BOOL _graceOver;
     dispatch_block_t _cancelISRC;
 }
 
@@ -195,8 +195,9 @@ API_AVAILABLE(ios(18.0))
         });
     } else if (phase == SGNativeReady) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kReadyGrace * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (revision != self->_revision || self->_phase != SGNativeReady || [self iOSPlays]) return;
+            if (revision != self->_revision || self->_phase != SGNativeReady) return;
             self->_graceOver = YES;
+            if ([self iOSPlays]) return;
             SGLog(@"music haptics: iOS has not reported %@ playing in %.0f s, the mod's own plays", self->_track, kReadyGrace);
             [self showStatus];
         });

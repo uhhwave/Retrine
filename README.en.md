@@ -16,7 +16,7 @@
   <img src="https://img.shields.io/badge/Spotify-9.1.90%20%7C%209.2.0%20%7C%209.2.2%20%7C%209.2.4%20%7C%209.2.6%20%7C%209.2.10-16834B" alt="Spotify 9.1.90 | 9.2.0 | 9.2.2 | 9.2.4 | 9.2.6 | 9.2.10">
   <img src="https://img.shields.io/badge/Redesign-iOS%2026%2B-4B5363" alt="Redesign · iOS 26+">
   <img src="https://img.shields.io/badge/Native-iOS%2016.1%2B-4B5363" alt="Native · iOS 16.1+">
-  <a href="#supported-languages"><img src="https://img.shields.io/badge/Languages-6-526A86" alt="6 Languages"></a>
+  <a href="#supported-languages"><img src="https://img.shields.io/badge/Languages-7-526A86" alt="7 Languages"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-526A86" alt="GPL-3.0"></a>
   <a href="https://github.com/oneulddu/Retrine/issues"><img src="https://img.shields.io/github/issues/oneulddu/Retrine?label=Issues&amp;color=6E7781" alt="GitHub Issues"></a>
 </p>
@@ -62,7 +62,7 @@
 | **Custom Covers, Local Library & FLAC** | Pick alternate Apple Music animated editions or photos/videos from Photos as custom album covers, import and browse local audio files, replace Spotify streams with local FLAC/ALAC files, customize `⋯` menus, and use the **Open in Retrine** Safari extension. |
 | **Audio Engine, Gestures & Haptics** | Graphic EQ, AutoEq, Convolver, reverb, crossfeed, Liveprog (EEL2), speed & pitch, unified Automix/Crossfade controls, double-tap zones, AirPods head gestures, and background-capable iOS Music Haptics. |
 | **Privacy & Transparent Builds** | Listening stats stay on device and API keys stay in the iOS Keychain. Includes telemetry blocking, tracking-parameter stripping on shared links, ad/upsell hiding, optional app-local WireGuard/proxy, and experimental Pixie native downloads. |
-| **6 Built-in Languages** | Full localization in English, 한국어, Español, Tiếng Việt, Русский, and 简体中文 across the UI, settings, and Safari extension. |
+| **7 Built-in Languages** | Full localization in English, 한국어, Español, Tiếng Việt, Русский, 简体中文, and Čeština across the UI, settings, and Safari extension. |
 
 ## Two looks
 
@@ -150,9 +150,9 @@ Imported lyrics (LRC, TTML, XML, TXT), BiniLyrics, Open Lyrics, LyricsPlus, Musi
 
 ## Supported languages
 
-Retrine’s interface, Retrine Settings, and the **Open in Retrine** Safari extension ship with full localization in 6 languages:
+Retrine’s interface, Retrine Settings, and the **Open in Retrine** Safari extension ship with full localization in 7 languages: upstream/main
 
-`English` · `한국어` · `Español` · `Tiếng Việt` · `Русский` · `简体中文`
+`English` · `한국어` · `Español` · `Tiếng Việt` · `Русский` · `简体中文` · `Čeština`
 
 ## Requirements
 

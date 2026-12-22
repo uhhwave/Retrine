@@ -9,12 +9,15 @@
 #import "Shared/AppBackground/SGAppBackgroundStore.h"
 #import "Shared/AudioEffects/AudioEffectsPresets.h"
 #import "Shared/SponsorBlock/SponsorBlock.h"
+#import "Shared/ShaderPort/SGShaderPort.h"
+#import "Shared/LiveActivity/LiveActivity.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsBackground/LyricsBackground.h"
 #import "Shared/Flags/Flags.h"
 #import "Settings/SGPageStyle.h"
 #import "Settings/SGModPage.h"
 #import "Settings/SGSettingsIndex.h"
+#import "Settings/SGLikedColor.h"
 #import "About.h"
 #import "SGDiagnosticRedaction.h"
 #import "Redesigned/Kit/SGRHeaderInfo.h"
@@ -34,6 +37,7 @@
 #import "Shared/SongStats/SongStats.h"
 #import "Shared/ContextMenu/MenuLayout.h"
 #import "Shared/Player/DJQueue.h"
+#import "Shared/Player/QueueToast.h"
 #import "Shared/Player/SGPlaybackTransitions.h"
 #import "Shared/Player/SpeedPitchSongs.h"
 #import "Shared/LyricsSources/LyricsSources.h"
@@ -317,7 +321,7 @@ static Class settingClass(NSString *key, NSDictionary *registered) {
             "dsp.limiterThreshold dsp.liveprog dsp.postGain dsp.reverb dsp.reverb.amount dsp.reverb.preset dsp.tube dsp.tube.drive dsp.wide dsp.wide.level "
             "headgestures.nodaction headgestures.shakeaction sing.model sing.level sing.spatial.distance sing.spatial.room sing.spatial.front sing.spatial.width lyrics.ai.timeout "
             "localfiles.suggest lyrics.pixie.enabled lyrics.pixie.paused player.keepPausedOnSkip redesign.animatedCoversEverywhere redesign.explicitBadgeStyle "
-            "redesign.home.playingColor redesign.library.playingColor redesign.lyrics.keepMic redesign.lyrics.behindMic redesign.lyrics.progressiveBacking "
+            "redesign.home.playingColor redesign.library.playingColor redesign.lyrics.keepMic redesign.lyrics.behindMic redesign.lyrics.progressiveBacking redesign.lyrics.tapHighlight "
             "redesign.lyricsSize.fullScreen redesign.lyricsSize.player redesign.menuIcons redesign.navbar.minimize.expandOnScrollUp redesign.nowPlayingBar.artists "
             "redesign.player.coverCD redesign.player.lyricLine.small redesign.player.musicClose redesign.player.queueStyle redesign.playingBars "
             "redesign.playlist.fullCover redesign.search.resultColor redesign.search.spotifyCodes redesign.tabbar.accent" componentsSeparatedByString:@" "]];
@@ -416,6 +420,13 @@ static BOOL importable(NSString *key, id value, NSDictionary *registered) {
             [value isKindOfClass:NSNumber.class] || (def->type == SGFlagUnknown && [value isKindOfClass:NSString.class]);
     }
     if ([key isEqual:SGRKeyLyricsColors]) return SGRLyricsColorsValid(value);
+    if ([key isEqual:SGKeyQueueToastStyle]) return SGBackgroundValidNumber(value, SGQueueToastHidden);
+    if ([key isEqual:SGKeyQueueToastSeconds]) return SGBackgroundValidNumber(value, SGQueueToastMaxSeconds);
+    if ([key isEqual:SGKeyLikedColor]) return [value isEqual:@(-1)] || SGBackgroundValidNumber(value, 0xFFFFFF);
+    if ([key isEqual:SGKeyQueueToastSwipe] || [key isEqual:SGKeyLiveActivityExplicitBadge] ||
+        [key isEqual:SGRKeyPlayerHideDislike] || [key isEqual:SGRKeyPlayerHideAIChat] ||
+        [key isEqual:SGRKeyPlayerDeviceSymbols] || [key isEqual:SGKeyShaderPort])
+        return [value isEqual:@0] || [value isEqual:@1];
     Class kind = settingClass(key, registered);
     if (!kind || ![value isKindOfClass:kind]) return NO;
     if ([key isEqual:SGKeyAppBackgroundMode]) return SGBackgroundValidNumber(value, SGBackgroundArtwork);
@@ -430,7 +441,7 @@ static BOOL importable(NSString *key, id value, NSDictionary *registered) {
     }
     if (streamSwitch(key) || [key isEqual:SGKeyArtistSearchPinned] || [key isEqual:SGKeyLikedPullSearch] || [key isEqual:SGKeyAlbumPullSearch] ||
         [key isEqual:SGRKeyPageAmbient] || [key isEqual:SGRKeyPageAmbientBeat] || [key isEqual:SGRKeyPodcast] ||
-        [key isEqual:SGRKeyLyricsBehindMic])
+        [key isEqual:SGRKeyLyricsBehindMic] || [key isEqual:SGRKeyLyricsTapHighlight])
         return [value isEqual:@0] || [value isEqual:@1];
     if ([key isEqual:SGRKeyPageAmbientSpeed] || [key isEqual:SGRKeyLikedStyle] ||
         [key isEqual:SGRKeyMotionMode] || [key isEqual:SGRKeyHapticPolicy]) {

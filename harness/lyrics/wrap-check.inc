@@ -2,6 +2,8 @@
 // syllable (the items after the first joined) is never split across two rows unless it is wider than a row.
 // Widths are measured from the style's own font, so the rows below hold at any font; a line view is made
 // as wide as the row each case wants.
+#import "Redesigned/Lyrics/SGRKaraokeInternal.h"
+extern NSNumber *SGHarnessReducedMotion;
 
 static SGKaraokeLine *wrapLine(NSArray<NSString *> *texts, NSIndexSet *joined) {
     NSMutableArray<SGKaraokeWord *> *words = [NSMutableArray array];
@@ -174,4 +176,264 @@ static void wrapChecks(void) {
             CGRectGetMinY(aboveWords[5].frame) < CGRectGetMinY(aboveWords[2].frame);
     }
     check(aboveAligned, @"pronunciation-first order places each fragment above its own source row");
+
+    // Issue #302: an unspaced CJK line delivered as a single word wraps within the viewport without
+    // losing characters, breaking sweep continuity, or breaking sourceOffsetAt:.
+    NSString *cjkLine = @"我喝來喝去可樂還是要剩一點";
+    SGKaraokeLine *singleCJK = wrapLine(@[cjkLine], NSIndexSet.indexSet);
+    singleCJK.words.firstObject.start = 1000;
+    singleCJK.words.firstObject.end = 4900;
+    singleCJK.start = 1000;
+    singleCJK.end = 4900;
+    CGFloat cjkWidth = 10 * wrapWide(@"我", font) + 1;
+    UIView *cjkView = wrapView(singleCJK, cjkWidth, style);
+    NSArray<UIView *> *cjkWords = [cjkView valueForKey:@"lyricWords"];
+    NSMutableString *rebuiltCJK = [NSMutableString string];
+    BOOL cjkFits = cjkWords.count >= 2;
+    BOOL cjkTimes = cjkWords.count >= 2;
+    CGFloat expectedOffset = 0;
+    NSInteger prevEnd = 1000;
+    NSMutableSet<NSNumber *> *cjkRowYs = [NSMutableSet set];
+    for (NSUInteger i = 0; i < cjkWords.count; i++) {
+        UIView *wView = cjkWords[i];
+        SGKaraokeWord *w = [wView valueForKey:@"word"];
+        [rebuiltCJK appendString:w.text ?: @""];
+        [cjkRowYs addObject:@(round(CGRectGetMinY(wView.frame)))];
+        cjkFits &= CGRectGetMinX(wView.frame) >= -0.01 && CGRectGetMaxX(wView.frame) <= cjkWidth + 0.01;
+        CGFloat off = [[wView valueForKey:@"offset"] doubleValue];
+        cjkFits &= fabs(off - expectedOffset) < 0.01;
+        expectedOffset += wView.bounds.size.width;
+        cjkTimes &= (i == 0 ? !w.joined : w.joined) && w.start == prevEnd && w.end >= w.start;
+        prevEnd = w.end;
+    }
+    cjkTimes &= prevEnd == 4900;
+    check([rebuiltCJK isEqualToString:cjkLine] && cjkRowYs.count >= 2 && cjkFits,
+          @"single-token unspaced CJK line wraps across rows within viewport width with continuous sweep offsets");
+    check(cjkTimes, @"wrapped single-token CJK fragments partition timing monotonically from start to end");
+    NSUInteger hitSecondRow = ((NSUInteger (*)(id, SEL, CGPoint))objc_msgSend)(cjkView,
+        NSSelectorFromString(@"sourceOffsetAt:"), cjkWords.lastObject.center);
+    check(hitSecondRow != NSNotFound && hitSecondRow < cjkLine.length && hitSecondRow > 0,
+          @"sourceOffsetAt: resolves taps on wrapped fragments without indexing past line.words");
+
+    // Reported second overflowing Traditional Chinese line also wraps cleanly.
+    NSString *cjkSecond = @"一年前的我們過得那麼快樂";
+    UIView *cjkSecondView = wrapView(wrapLine(@[cjkSecond], NSIndexSet.indexSet), cjkWidth, style);
+    NSArray<UIView *> *cjkSecondWords = [cjkSecondView valueForKey:@"lyricWords"];
+    BOOL cjkSecondFits = cjkSecondWords.count >= 2;
+    for (UIView *wView in cjkSecondWords)
+        cjkSecondFits &= CGRectGetMinX(wView.frame) >= -0.01 && CGRectGetMaxX(wView.frame) <= cjkWidth + 0.01;
+    check(cjkSecondFits && [[[cjkSecondWords valueForKey:@"word"] valueForKey:@"text"] componentsJoinedByString:@""].length == cjkSecond.length,
+          @"second reported unspaced CJK line wraps within viewport width");
+
+    // Oversized unbroken non-CJK token wraps on composed character boundaries without splitting combining marks.
+    NSString *longToken = @"Supercalifragilisticexpialidocious";
+    CGFloat narrowWidth = 8 * wrapWide(@"m", font);
+    UIView *longView = wrapView(wrapLine(@[longToken], NSIndexSet.indexSet), narrowWidth, style);
+    NSArray<UIView *> *longWords = [longView valueForKey:@"lyricWords"];
+    BOOL longFits = longWords.count >= 2;
+    for (UIView *wView in longWords)
+        longFits &= CGRectGetMinX(wView.frame) >= -0.01 && CGRectGetMaxX(wView.frame) <= narrowWidth + 0.01;
+    check(longFits && [[[[longWords valueForKey:@"word"] valueForKey:@"text"] componentsJoinedByString:@""] isEqualToString:longToken],
+          @"oversized unbroken non-CJK token wraps within viewport width without losing characters");
+
+    NSString *combining = @"a\u0301b\u0301c\u0301d\u0301e\u0301f\u0301";
+    CGFloat combWidth = 2 * wrapWide(@"a\u0301", font) + 1;
+    UIView *combView = wrapView(wrapLine(@[combining], NSIndexSet.indexSet), combWidth, style);
+    NSArray<UIView *> *combWords = [combView valueForKey:@"lyricWords"];
+    BOOL combIntact = combWords.count >= 2;
+    for (UIView *wView in combWords) {
+        NSString *piece = [[wView valueForKey:@"word"] text];
+        combIntact &= piece.length > 0 && [piece characterAtIndex:0] != 0x0301 &&
+            CGRectGetMaxX(wView.frame) <= combWidth + 0.01;
+    }
+    check(combIntact && [[[[combWords valueForKey:@"word"] valueForKey:@"text"] componentsJoinedByString:@""] isEqualToString:combining],
+          @"oversized token splitting preserves composed character sequences");
+
+    // Duet right-aligned oversized CJK line and RTL oversized token both stay right-aligned within [0, width].
+    SGKaraokeLine *duetCJK = wrapLine(@[cjkLine], NSIndexSet.indexSet);
+    duetCJK.align = SGKaraokeAlignTrailing;
+    UIView *duetView = wrapView(duetCJK, cjkWidth, style);
+    NSArray<UIView *> *duetWords = [duetView valueForKey:@"lyricWords"];
+    BOOL duetRight = duetWords.count >= 2;
+    for (UIView *wView in duetWords)
+        duetRight &= CGRectGetMinX(wView.frame) >= -0.01 && fabs(CGRectGetMaxX(wView.frame) - cjkWidth) < 0.01;
+    check(duetRight, @"duet right-aligned oversized CJK line aligns each wrapped row to the trailing edge");
+
+    NSString *rtlToken = @"مرحباأهلاوسهلابكمجميعا";
+    CGFloat rtlWidth = 8 * wrapWide(@"م", font);
+    UIView *rtlView = wrapView(wrapLine(@[rtlToken], NSIndexSet.indexSet), rtlWidth, style);
+    NSArray<UIView *> *rtlWords = [rtlView valueForKey:@"lyricWords"];
+    BOOL rtlRight = rtlWords.count >= 2;
+    for (UIView *wView in rtlWords)
+        rtlRight &= CGRectGetMinX(wView.frame) >= -0.01 && fabs(CGRectGetMaxX(wView.frame) - rtlWidth) < 0.01;
+    check(rtlRight && [[[[rtlWords valueForKey:@"word"] valueForKey:@"text"] componentsJoinedByString:@""] isEqualToString:rtlToken],
+          @"oversized RTL token wraps right-aligned within viewport width");
+
+    // Paired generated pronunciation and backing vocals on an oversized single-token CJK line both wrap within bounds.
+    SGKaraokeLine *pairedCJK = wrapLine(@[cjkLine], NSIndexSet.indexSet);
+    pairedCJK.backing = wrapLine(@[cjkSecond], NSIndexSet.indexSet);
+    wrapExtras(paired, pairedCJK, @[], @"wohelaihequkelehaishengyidian");
+    UIView *pairedCJKView = wrapView(pairedCJK, cjkWidth, paired);
+    NSArray<UIView *> *pairedAll = [pairedCJKView valueForKey:@"words"];
+    NSArray<UIView *> *pairedLyrics = [pairedCJKView valueForKey:@"lyricWords"];
+    NSArray<UIView *> *pairedSpoken = [pairedAll subarrayWithRange:NSMakeRange(pairedLyrics.count, pairedAll.count - pairedLyrics.count)];
+    BOOL pairedFits = pairedLyrics.count >= 2 && pairedSpoken.count >= 2;
+    for (UIView *wView in pairedAll)
+        pairedFits &= CGRectGetMinX(wView.frame) >= -0.01 && CGRectGetMaxX(wView.frame) <= cjkWidth + 0.01;
+    UIView *backingView = [pairedCJKView valueForKey:@"backing"];
+    NSArray<UIView *> *backingWords = [backingView valueForKey:@"lyricWords"];
+    CGFloat narrowBackingWidth = 5 * wrapWide(@"一", [font fontWithSize:round(font.pointSize * 0.62)]);
+    SGKaraokeLine *narrowParent = wrapLine(@[@"hi"], NSIndexSet.indexSet);
+    narrowParent.backing = wrapLine(@[cjkSecond], NSIndexSet.indexSet);
+    UIView *narrowBackingParent = wrapView(narrowParent, narrowBackingWidth, style);
+    NSArray<UIView *> *narrowBackingWords = [[narrowBackingParent valueForKey:@"backing"] valueForKey:@"lyricWords"];
+    BOOL backingFits = backingWords.count >= 1 && narrowBackingWords.count >= 2;
+    for (UIView *wView in narrowBackingWords)
+        backingFits &= CGRectGetMinX(wView.frame) >= -0.01 && CGRectGetMaxX(wView.frame) <= narrowBackingWidth + 0.01;
+    check(pairedFits && backingFits, @"paired pronunciation and backing vocals wrap oversized tokens within row bounds");
+
+    // Held-word glow, letter-wave, and motion continuity across wrapped fragments (issue #302 B1).
+    NSNumber *savedReduced = SGHarnessReducedMotion;
+    SGRLyricsLook savedLook = SGRLyricsLookNow();
+    SGHarnessReducedMotion = @NO;
+    SGRKaraokeSetWordScales(1, 1);
+    SGRLyricsLook motionLook = savedLook;
+    motionLook.motion = SGRLyricsMotionNatural;
+    SGRSetLyricsLook(motionLook, nil);
+
+    // 1) Held word (1200 ms >= 900 ms) split into two fragments each < 900 ms still glows and waves continuously.
+    SGKaraokeLine *shortHeld = wrapLine(@[cjkLine], NSIndexSet.indexSet);
+    shortHeld.words.firstObject.start = 1000;
+    shortHeld.words.firstObject.end = 2200;
+    shortHeld.start = 1000;
+    shortHeld.end = 2200;
+    CGFloat halfCJKWidth = 7 * wrapWide(@"我", font) + 1;
+    SGRKaraokeLineView *heldView = (SGRKaraokeLineView *)wrapView(shortHeld, halfCJKWidth, style);
+    heldView.active = YES;
+    NSArray<UIView *> *heldWords = [heldView valueForKey:@"lyricWords"];
+    BOOL eachSub900 = heldWords.count == 2;
+    for (UIView *wView in heldWords) {
+        SGKaraokeWord *w = [wView valueForKey:@"word"];
+        eachSub900 &= (w.end - w.start) < 900;
+    }
+    NSArray<UILabel *> *frag0Letters = heldWords.count == 2 ? [heldWords[0] valueForKey:@"litLetters"] : nil;
+    NSArray<UILabel *> *frag1Letters = heldWords.count == 2 ? [heldWords[1] valueForKey:@"litLetters"] : nil;
+    check(eachSub900 && frag0Letters.count > 0 && frag1Letters.count > 0,
+          @"wrapped held word >= 900 ms keeps letter-wave on fragments individually shorter than 900 ms");
+
+    [heldView showTime:1400];
+    CGFloat glow0At1400 = [[heldWords[0] valueForKey:@"lit"] layer].shadowOpacity;
+    CGFloat wave0FirstAt1400 = frag0Letters.firstObject.transform.ty;
+    CGFloat wave1LastAt1400 = frag1Letters.lastObject.transform.ty;
+    check(glow0At1400 > 0 && wave0FirstAt1400 < 0 && wave1LastAt1400 == 0,
+          @"wrapped held word glows and lifts early letters while later row letters wait for the sweep");
+
+    [heldView showTime:1900];
+    CGFloat glow0At1900 = [[heldWords[0] valueForKey:@"lit"] layer].shadowOpacity;
+    CGFloat glow1At1900 = [[heldWords[1] valueForKey:@"lit"] layer].shadowOpacity;
+    CGFloat wave0FirstAt1900 = frag0Letters.firstObject.transform.ty;
+    CGFloat wave1FirstAt1900 = frag1Letters.firstObject.transform.ty;
+    double nextAt1900 = [heldView nextMotionAt:1900];
+    check(glow0At1900 > glow0At1400 && fabs(glow0At1900 - glow1At1900) < 0.001 &&
+          wave0FirstAt1900 < 0 && wave1FirstAt1900 < 0 && nextAt1900 == 1900,
+          @"wrapped held word keeps continuous glow, wave, and motion across the fragment boundary");
+
+    [heldView showTime:2150];
+    CGFloat peakGlow = [[heldWords[0] valueForKey:@"lit"] layer].shadowOpacity;
+    [heldView showTime:2425];
+    CGFloat fadeGlow0 = [[heldWords[0] valueForKey:@"lit"] layer].shadowOpacity;
+    CGFloat fadeGlow1 = [[heldWords[1] valueForKey:@"lit"] layer].shadowOpacity;
+    [heldView showTime:2750];
+    CGFloat endGlow0 = [[heldWords[0] valueForKey:@"lit"] layer].shadowOpacity;
+    CGFloat endGlow1 = [[heldWords[1] valueForKey:@"lit"] layer].shadowOpacity;
+    check(fadeGlow0 > 0 && fadeGlow0 < peakGlow && fabs(fadeGlow0 - fadeGlow1) < 0.001 &&
+          endGlow0 == 0 && endGlow1 == 0 && frag0Letters.firstObject.transform.ty == 0 && frag1Letters.lastObject.transform.ty == 0,
+          @"wrapped held word fades glow and lands letter-wave together after the original word ends");
+
+    // 2) Longer held word (3000 ms) with each fragment >= 900 ms does not restart glow or lift at fragment boundary.
+    SGKaraokeLine *longHeld = wrapLine(@[cjkLine], NSIndexSet.indexSet);
+    longHeld.words.firstObject.start = 1000;
+    longHeld.words.firstObject.end = 4000;
+    longHeld.start = 1000;
+    longHeld.end = 4000;
+    SGRKaraokeLineView *longHeldView = (SGRKaraokeLineView *)wrapView(longHeld, halfCJKWidth, style);
+    longHeldView.active = YES;
+    NSArray<UIView *> *longHeldWords = [longHeldView valueForKey:@"lyricWords"];
+    SGKaraokeWord *firstLongFrag = [longHeldWords.firstObject valueForKey:@"word"];
+    [longHeldView showTime:firstLongFrag.end - 50];
+    CGFloat beforeCut0 = [[longHeldWords[0] valueForKey:@"lit"] layer].shadowOpacity;
+    CGFloat beforeCut1 = [[longHeldWords[1] valueForKey:@"lit"] layer].shadowOpacity;
+    CGFloat liftBefore0 = longHeldWords[0].transform.ty;
+    CGFloat liftBefore1 = longHeldWords[1].transform.ty;
+    [longHeldView showTime:firstLongFrag.end + 50];
+    CGFloat afterCut0 = [[longHeldWords[0] valueForKey:@"lit"] layer].shadowOpacity;
+    CGFloat afterCut1 = [[longHeldWords[1] valueForKey:@"lit"] layer].shadowOpacity;
+    CGFloat liftAfter0 = longHeldWords[0].transform.ty;
+    CGFloat liftAfter1 = longHeldWords[1].transform.ty;
+    check(beforeCut0 > 0 && fabs(beforeCut0 - beforeCut1) < 0.001 &&
+          afterCut0 >= beforeCut0 && fabs(afterCut0 - afterCut1) < 0.001 &&
+          liftBefore0 < 0 && fabs(liftBefore0 - liftBefore1) < 0.01 &&
+          liftAfter0 < 0 && fabs(liftAfter0 - liftAfter1) < 0.01,
+          @"long wrapped held word does not restart glow or drop lift across fragment boundaries");
+
+    // 3) Paired generated reading on a 1200 ms wrapped CJK lyric retains continuous glow, wave, and motion
+    // across row fragments, and composes spans monotonically when fitWords splits a reading fragment again.
+    SGKaraokeLine *pairedHeld = wrapLine(@[cjkLine], NSIndexSet.indexSet);
+    pairedHeld.words.firstObject.start = 1000;
+    pairedHeld.words.firstObject.end = 2200;
+    pairedHeld.start = 1000;
+    pairedHeld.end = 2200;
+    wrapExtras(paired, pairedHeld, @[], @"wohelaihequkelehaishengyidian");
+    SGKaraokeLine *pairedSpokenModel = ((SGLyricsPreparedExtras *)[paired valueForKey:@"extras"][pairedHeld.words]).pronunciation;
+    pairedSpokenModel.words.firstObject.start = 1000;
+    pairedSpokenModel.words.firstObject.end = 2200;
+    pairedSpokenModel.start = 1000;
+    pairedSpokenModel.end = 2200;
+    SGRKaraokeLineView *pairedHeldView = (SGRKaraokeLineView *)wrapView(pairedHeld, halfCJKWidth, paired);
+    pairedHeldView.active = YES;
+    NSArray<UIView *> *pairedHeldAll = [pairedHeldView valueForKey:@"words"];
+    NSArray<UIView *> *pairedHeldLyrics = [pairedHeldView valueForKey:@"lyricWords"];
+    NSArray<UIView *> *pairedHeldSpoken = [pairedHeldAll subarrayWithRange:NSMakeRange(pairedHeldLyrics.count, pairedHeldAll.count - pairedHeldLyrics.count)];
+    NSArray<UILabel *> *spoken0Letters = pairedHeldSpoken.count >= 2 ? [pairedHeldSpoken.firstObject valueForKey:@"litLetters"] : nil;
+    NSArray<UILabel *> *spoken1Letters = pairedHeldSpoken.count >= 2 ? [pairedHeldSpoken.lastObject valueForKey:@"litLetters"] : nil;
+    [pairedHeldView showTime:1400];
+    CGFloat spGlow0At1400 = [[pairedHeldSpoken.firstObject valueForKey:@"lit"] layer].shadowOpacity;
+    CGFloat spWave0At1400 = spoken0Letters.firstObject.transform.ty;
+    CGFloat spWave1At1400 = spoken1Letters.lastObject.transform.ty;
+    [pairedHeldView showTime:1900];
+    CGFloat spGlow0At1900 = [[pairedHeldSpoken.firstObject valueForKey:@"lit"] layer].shadowOpacity;
+    CGFloat spGlow1At1900 = [[pairedHeldSpoken.lastObject valueForKey:@"lit"] layer].shadowOpacity;
+    CGFloat spWave0At1900 = spoken0Letters.firstObject.transform.ty;
+    CGFloat spWave1At1900 = spoken1Letters.firstObject.transform.ty;
+    [pairedHeldView showTime:2750];
+    CGFloat spGlowEnd = [[pairedHeldSpoken.lastObject valueForKey:@"lit"] layer].shadowOpacity;
+    check(pairedHeldSpoken.count >= 2 && spoken0Letters.count > 0 && spoken1Letters.count > 0 &&
+          spGlow0At1400 > 0 && spWave0At1400 < 0 && spWave1At1400 == 0 &&
+          spGlow0At1900 > spGlow0At1400 && fabs(spGlow0At1900 - spGlow1At1900) < 0.001 &&
+          spWave0At1900 < 0 && spWave1At1900 < 0 && spGlowEnd == 0 && spoken1Letters.lastObject.transform.ty == 0,
+          @"paired generated reading split by readingsForRows retains continuous glow, wave, and motion across rows");
+
+    // When a readingsForRows fragment also exceeds width and is split again by fitWords, spans compose cleanly in [0, 1].
+    wrapExtras(paired, pairedHeld, @[], @"wohelaihequkelehaishengyidianwohelaihequkelehaishengyidian");
+    pairedSpokenModel = ((SGLyricsPreparedExtras *)[paired valueForKey:@"extras"][pairedHeld.words]).pronunciation;
+    pairedSpokenModel.words.firstObject.start = 1000;
+    pairedSpokenModel.words.firstObject.end = 2200;
+    pairedSpokenModel.start = 1000;
+    pairedSpokenModel.end = 2200;
+    SGRKaraokeLayout *composedLayout = SGRKaraokeLayoutForLine(pairedHeld, halfCJKWidth, paired, -1);
+    BOOL spansComposed = composedLayout.spokenSpans.count >= 3 && composedLayout.spokenSpans.count == composedLayout.spokenWords.count;
+    CGFloat prevTo = 0;
+    for (NSUInteger i = 0; i < composedLayout.spokenSpans.count; i++) {
+        SGRKaraokeWordSpan span;
+        [composedLayout.spokenSpans[i] getValue:&span];
+        spansComposed &= span.start == 1000 && span.end == 2200 &&
+            span.from >= -0.001 && span.to <= 1.001 && span.from <= span.to &&
+            fabs(span.from - prevTo) < 0.001;
+        prevTo = span.to;
+    }
+    spansComposed &= fabs(prevTo - 1.0) < 0.001;
+    check(spansComposed, @"readingsForRows followed by fitWords composes spokenSpans monotonically across [0, 1]");
+
+    SGHarnessReducedMotion = savedReduced;
+    SGRSetLyricsLook(savedLook, nil);
 }

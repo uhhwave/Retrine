@@ -19,21 +19,28 @@ NSDictionary *SAPCurrentExportTrack(void){return @{};}
 void SAPFetchExportAlbumMetadata(NSString *uri,void (^completion)(NSDictionary *,NSString *)){completion(nil,@"fixture");}
 void SAPInvokeServiceOnce(NSString *service,NSString *method,NSData *payload,void (^reply)(NSData *,NSString *,SAPCommandInvocationDisposition)){reply(nil,@"fixture",SAPCommandNotInvoked);}
 #ifndef SAP_EXPORT_WORKFLOW_TEST
+static NSUInteger testOfflineCommands,testPrepareCalls;
 void SAPCallReadOnlyService(NSString *service,NSString *method,NSData *payload,void (^completion)(NSData *,NSString *)){completion(nil,@"fixture");}
-void SAPCallOfflineCommandOnce(NSString *method,NSData *payload,void (^completion)(NSData *,NSString *)){completion(nil,@"fixture");}
-void SAPPrepareNativeOffline(BOOL (^requested)(void),void (^completion)(BOOL,NSString *)){completion(NO,@"fixture");}
+void SAPCallOfflineCommandOnce(NSString *method,NSData *payload,void (^completion)(NSData *,NSString *)){testOfflineCommands++;completion(nil,@"fixture");}
+void SAPCallOfflineCommandOnceWithDisposition(NSString *method,NSData *payload,void (^completion)(NSData *,NSString *,SAPCommandInvocationDisposition)){testOfflineCommands++;completion(nil,@"fixture",SAPCommandNotInvoked);}
+void SAPPrepareNativeOffline(BOOL (^requested)(void),void (^completion)(BOOL,NSString *)){testPrepareCalls++;completion(NO,@"fixture");}
+void SAPResetEntityOffline(NSString *uri,void (^reply)(BOOL,NSString *)){reply(YES,nil);}
 #endif
 void SAPMakeEntityAvailableOffline(NSString *uri,NSArray<NSString *> *tracks,void (^reply)(BOOL,NSString *)) {
     SAPCallOfflineCommandOnce(@"AddDownload",SAPProtoBytes(2,[uri dataUsingEncoding:NSUTF8StringEncoding]),^(NSData *data,NSString *error){
         reply(data && SAPProtoNumber(SAPProtoFields(data),1,0)==0,error);
     });
 }
-void SAPResetEntityOffline(NSString *uri,void (^reply)(BOOL,NSString *)){reply(YES,nil);}
 static int keepTwoBlocks(void *value){NSUInteger *polls=value;return (*polls)++<2;}
 static NSData *fixture(void){return [NSData dataWithContentsOfFile:[NSString stringWithUTF8String:getenv("SAP_OGG_FIXTURE")]];}
 static NSString *cachePath(NSData *id,NSString *root){NSString *s=hex(id);return [[SAPExportTestHome stringByAppendingPathComponent:root] stringByAppendingPathComponent:[NSString stringWithFormat:@"%@/%@.file",[s substringToIndex:2],s]];}
 static void store(NSString *path,NSData *data){[NSFileManager.defaultManager createDirectoryAtPath:path.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];NSCAssert([data writeToFile:path atomically:YES],@"fixture write");}
 #ifndef SAP_EXPORT_WORKFLOW_TEST
+static NSUInteger testFstatCallCount,testFstatFailOnCall;
+static int testFstatHook(int fd,struct stat *st) {
+    if(testFstatFailOnCall&&++testFstatCallCount==testFstatFailOnCall){errno=EIO;return -1;}
+    return fstat(fd,st);
+}
 int main(void){@autoreleasepool {
     SAPExportTestHome=[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     NSMutableDictionary *protectedDisk=[NSMutableDictionary dictionary];
@@ -139,7 +146,17 @@ int main(void){@autoreleasepool {
     NSCAssert([[NSData dataWithContentsOfURL:result]isEqual:taggedAudio],@"invalid art destroyed export");
 
     [NSFileManager.defaultManager removeItemAtPath:path error:nil];NSString *persistent=cachePath(identifier,@"Library/Application Support/PersistentCache/Storage");store(persistent,plain);
-    NSCAssert(exportTrack(track,folder,2,&result,&error,NULL),@"plaintext persistent export");
+    __block BOOL snapshotReady=NO;
+    NSCAssert(SAPExportTrackFromCache(track,folder,2,&result,&error,NULL,^BOOL{
+        if(!snapshotReady&&[[NSFileManager.defaultManager attributesOfItemAtPath:workingPath error:nil][NSFileSize]unsignedLongLongValue]==plain.length) {
+            snapshotReady=YES;
+            NSCAssert(truncate(persistent.fileSystemRepresentation,0)==0,@"could not simulate cache eviction");
+        }
+        return NO;
+    }),@"plaintext persistent export");
+    NSCAssert(snapshotReady&&[[NSData dataWithContentsOfURL:result]isEqual:[plain subdataWithRange:NSMakeRange(167,plain.length-167)]],@"live cache was not snapshotted");
+    NSCAssert(![NSFileManager.defaultManager fileExistsAtPath:workingPath],@"physical snapshot retained");
+    store(persistent,plain);
     traceActive=YES;traceEvents=[NSMutableArray array];
     NSCAssert(exportTrack(track,folder,4,&result,&error,NULL),@"export with diagnostic details");
     BOOL sawDetails=NO;
@@ -219,7 +236,231 @@ int main(void){@autoreleasepool {
     NSCAssert([SAPExportKeyVaultReport()[@"read_hits"]unsignedLongLongValue]>=2,@"cold fixture did not restore media and storage keys");
     NSCAssert([[NSData dataWithContentsOfURL:result]isEqual:[plain subdataWithRange:NSMakeRange(167,plain.length-167)]],@"cold restored audio changed");
 
-    [NSFileManager.defaultManager removeItemAtPath:SAPExportTestHome error:nil];puts("PASS encrypted/plaintext exports; original cache unchanged; truncation rejected; scratch cleanup; filename bounds; diagnostics off/on with exact reasons");
+    // Regression (#2): distinct local I/O failure classification across candidate,
+    // chunk assembly, and all refresh/prepare consumers, independent of Diagnostics.
+    [NSFileManager.defaultManager removeItemAtPath:wrappedPath error:nil];
+    SAPNativeCacheMapResetForTesting();SAPCacheStorageResetForTesting();SAPVaultResetMemoryForTesting();
+    memset(keys,0,sizeof(keys));memset(keyBlobs,0,sizeof(keyBlobs));
+    // Absent candidate lookup must stay no_cache_file (not io_failed).
+    NSDictionary *absentEvidence=nil;NSString *absentError=nil;NSURL *absentResult=nil;
+    NSCAssert(!SAPExportTrackFromCache(track,folder,10,&absentResult,&absentError,&absentEvidence,nil),@"absent cache unexpectedly succeeded");
+    NSCAssert([absentEvidence[@"stage"]isEqual:@"no_cache_file"]&&![absentEvidence[@"io_failed"]boolValue],@"absent lookup misclassified as io_failed: %@",absentEvidence);
+
+    // Valid plaintext cache with read-only output folder -> io_failed (Diagnostics off and on).
+    store(persistent,plain);
+    for(NSNumber *diag in @[@NO,@YES]) {
+        traceActive=diag.boolValue;traceEvents=traceActive?[NSMutableArray array]:nil;
+        NSURL *roFolder=[NSURL fileURLWithPath:[SAPExportTestHome stringByAppendingPathComponent:diag.boolValue?@"ro-diag-on":@"ro-diag-off"]];
+        [NSFileManager.defaultManager createDirectoryAtURL:roFolder withIntermediateDirectories:YES attributes:nil error:nil];
+        NSCAssert(chmod(roFolder.path.fileSystemRepresentation,0555)==0,@"chmod ro folder");
+        NSURL *ioRes=nil;NSString *ioErr=nil;NSDictionary *ioEv=nil;
+        NSCAssert(!SAPExportTrackFromCache(track,roFolder,11,&ioRes,&ioErr,&ioEv,nil),@"read-only folder unexpectedly succeeded");
+        NSCAssert(!ioRes&&ioErr.length&&[ioEv[@"stage"]isEqual:@"io_failed"]&&[ioEv[@"io_failed"]boolValue],@"read-only output not classified as io_failed (diag=%@): %@",diag,ioEv);
+        NSCAssert([[NSData dataWithContentsOfFile:persistent]isEqual:plain],@"io failure modified source cache");
+        chmod(roFolder.path.fileSystemRepresentation,0755);
+        NSCAssert([NSFileManager.defaultManager contentsOfDirectoryAtPath:roFolder.path error:nil].count==0,@"read-only output left partial files");
+
+        // Destination collision after full Ogg validation (no media key!) must be io_failed, NEVER no_media_key.
+        NSURL *destDirFolder=[NSURL fileURLWithPath:[SAPExportTestHome stringByAppendingPathComponent:diag.boolValue?@"dest-diag-on":@"dest-diag-off"]];
+        NSURL *blockingDest=[destDirFolder URLByAppendingPathComponent:@"Test _ track.ogg"];
+        [NSFileManager.defaultManager createDirectoryAtURL:blockingDest withIntermediateDirectories:YES attributes:nil error:nil];
+        ioRes=nil;ioErr=nil;ioEv=nil;
+        NSCAssert(!SAPExportTrackFromCache(track,destDirFolder,12,&ioRes,&ioErr,&ioEv,nil),@"blocked destination unexpectedly succeeded");
+        NSCAssert(!ioRes&&[ioEv[@"stage"]isEqual:@"io_failed"]&&[ioEv[@"io_failed"]boolValue],@"writeExportFile failure fell through (diag=%@): %@",diag,ioEv);
+        NSCAssert(!SAPShouldRefreshCachedTrack(YES,NO,YES,ioEv),@"io_failed authorized refresh");
+        BOOL isDir=NO;NSCAssert([NSFileManager.defaultManager fileExistsAtPath:blockingDest.path isDirectory:&isDir]&&isDir,@"existing destination was not preserved");
+        NSCAssert(![NSFileManager.defaultManager fileExistsAtPath:[blockingDest.path stringByAppendingString:@".export-tmp"]],@"staged export tmp leaked");
+        NSCAssert(![NSFileManager.defaultManager fileExistsAtPath:[destDirFolder URLByAppendingPathComponent:@".working"].path],@"working scratch leaked");
+        NSCAssert([[NSData dataWithContentsOfFile:persistent]isEqual:plain],@"dest collision modified source cache");
+    }
+    traceActive=NO;traceEvents=nil;
+
+    // Direct writeExportFile failure preserves pre-existing destination file and leaves no partial output.
+    NSURL *preserveFolder=[NSURL fileURLWithPath:[SAPExportTestHome stringByAppendingPathComponent:@"preserve-dest"]];
+    [NSFileManager.defaultManager createDirectoryAtURL:preserveFolder withIntermediateDirectories:YES attributes:nil error:nil];
+    NSURL *existingDest=[preserveFolder URLByAppendingPathComponent:@"Test _ track.ogg"];
+    NSData *sentinel=[@"existing-valid-export" dataUsingEncoding:NSUTF8StringEncoding];
+    NSCAssert([sentinel writeToURL:existingDest atomically:YES],@"write sentinel");
+    FILE *shortTemp=tmpfile();NSCAssert(shortTemp,@"tmpfile");
+    fwrite("abc",1,3,shortTemp);fflush(shortTemp);
+    NSURL *preserveResult=nil;BOOL preserveIO=NO;
+    NSCAssert(!writeExportFile(shortTemp,preserveFolder,1,@"Test / track",0,1024,&preserveResult,nil,&preserveIO),@"short temp write succeeded");
+    fclose(shortTemp);
+    NSCAssert(preserveIO&&!preserveResult,@"short write did not report ioFailed");
+    NSCAssert([[NSData dataWithContentsOfURL:existingDest]isEqual:sentinel],@"failed write destroyed existing file");
+    NSCAssert(![NSFileManager.defaultManager fileExistsAtPath:[existingDest.path stringByAppendingString:@".export-tmp"]],@"export-tmp leaked");
+
+    // Chunk assembly local I/O failure propagates io_failed and cleans up all chunk/assembled scratch.
+    const uint8_t *oggBytes=(const uint8_t *)plain.bytes+167;size_t oggLen=plain.length-167;
+    size_t splitAt=0;
+    for(size_t pos=27;pos+4<=oggLen;pos++)if(!memcmp(oggBytes+pos,"OggS",4)){splitAt=pos;break;}
+    NSCAssert(splitAt>0&&splitAt<oggLen,@"could not locate second Ogg page for chunk test");
+    NSData *(^makePlainEnvelope)(NSData *,uint8_t)=^NSData *(NSData *chunkPayload,uint8_t kind){
+        uint32_t len=(uint32_t)chunkPayload.length;
+        uint32_t blocks=(len+16383)/16384;
+        NSMutableData *buf=[chunkPayload mutableCopy];
+        [buf increaseLengthBy:blocks*4];
+        uint8_t head[64]={0};
+        uint32_t magic=0x617233ab;memcpy(head+4,&magic,4);memcpy(head+8,&len,4);head[32]=kind;
+        uint32_t a=1,b=0;for(size_t k=4;k<64;k++){a=(a+head[k])%65521;b=(b+a)%65521;}
+        uint32_t sum=(b<<16)|a;memcpy(head,&sum,4);
+        [buf appendBytes:head length:sizeof(head)];
+        return buf;
+    };
+    uint8_t chunkFile[20]={9,8,7,6,5,4,3,2,1,0,9,8,7,6,5,4,3,2,1,0};
+    NSData *chunkID=[NSData dataWithBytes:chunkFile length:20];
+    uint8_t *chunkImg=calloc(1,0x1daf100);memcpy(chunkImg+0x1daf0e0,mapGuard,sizeof(mapGuard));
+    uint8_t chunkOwner[0x244]={0},chunkDesc[24]={0};memcpy(chunkDesc,chunkFile,20);chunkDesc[20]=7;
+    uint64_t chunkFrame[2]={(uintptr_t)chunkOwner,(uintptr_t)chunkDesc};
+    chunkDesc[22]=0;SAPNativeCacheObserve(chunkFrame,(uintptr_t)chunkImg);
+    chunkDesc[22]=1;SAPNativeCacheObserve(chunkFrame,(uintptr_t)chunkImg);
+    free(chunkImg);
+    NSArray *chunkCands=SAPNativeCacheCandidates(chunkID);NSCAssert(chunkCands.count==2,@"expected 2 chunk candidates");
+    NSData *part0=[plain subdataWithRange:NSMakeRange(0,167+splitAt)];
+    NSData *part1=[plain subdataWithRange:NSMakeRange(167+splitAt,oggLen-splitAt)];
+    for(NSDictionary *cand in chunkCands) {
+        NSString *cid=cand[@"cache_id_hex"];
+        NSString *cpath=[[SAPExportTestHome stringByAppendingPathComponent:@"Library/Caches/VolatileCache"] stringByAppendingPathComponent:[NSString stringWithFormat:@"%@/%@.file",[cid substringToIndex:2],cid]];
+        store(cpath,makePlainEnvelope([cand[@"index"]unsignedIntValue]==0?part0:part1,7));
+    }
+    NSDictionary *chunkTrack=@{@"uri":@"spotify:track:0123456789012345678908",@"files":@[chunkID],@"duration_ms":@10000,@"name":@"Chunk / track"};
+    NSURL *chunkOkFolder=[NSURL fileURLWithPath:[SAPExportTestHome stringByAppendingPathComponent:@"chunk-ok"]];
+    [NSFileManager.defaultManager createDirectoryAtURL:chunkOkFolder withIntermediateDirectories:YES attributes:nil error:nil];
+    NSURL *chunkRes=nil;NSString *chunkErr=nil;NSDictionary *chunkEv=nil;
+    NSCAssert(SAPExportTrackFromCache(chunkTrack,chunkOkFolder,13,&chunkRes,&chunkErr,&chunkEv,nil),@"valid chunk assembly failed: %@",chunkErr);
+    NSCAssert([[NSData dataWithContentsOfURL:chunkRes]isEqual:[plain subdataWithRange:NSMakeRange(167,oggLen)]],@"assembled audio mismatch");
+    NSURL *chunkFailFolder=[NSURL fileURLWithPath:[SAPExportTestHome stringByAppendingPathComponent:@"chunk-io-fail"]];
+    [NSFileManager.defaultManager createDirectoryAtURL:[chunkFailFolder URLByAppendingPathComponent:@"Chunk _ track.ogg"] withIntermediateDirectories:YES attributes:nil error:nil];
+    chunkRes=nil;chunkErr=nil;chunkEv=nil;
+    NSCAssert(!SAPExportTrackFromCache(chunkTrack,chunkFailFolder,14,&chunkRes,&chunkErr,&chunkEv,nil),@"chunk io failure unexpectedly succeeded");
+    NSCAssert(!chunkRes&&[chunkEv[@"stage"]isEqual:@"io_failed"]&&[chunkEv[@"io_failed"]boolValue],@"chunk assembly io failure misclassified: %@",chunkEv);
+    NSCAssert(![NSFileManager.defaultManager fileExistsAtPath:[chunkFailFolder URLByAppendingPathComponent:@".assembled"].path],@"assembled scratch leaked");
+    NSCAssert(![NSFileManager.defaultManager fileExistsAtPath:[chunkFailFolder URLByAppendingPathComponent:@".chunk-0"].path],@"chunk scratch leaked");
+
+    // Unreadable cache file (EACCES) -> io_failed, and NEVER triggers share preparation,
+    // automatic refresh, or manual confirmRefresh in SAPExportJob (Diagnostics off and on).
+    NSCAssert(chmod(persistent.fileSystemRepresentation,0000)==0,@"chmod cache unreadable");
+    for(NSNumber *diag in @[@NO,@YES]) {
+        traceActive=diag.boolValue;traceEvents=traceActive?[NSMutableArray array]:nil;
+        NSURL *eaRes=nil;NSString *eaErr=nil;NSDictionary *eaEv=nil;
+        NSCAssert(!SAPExportTrackFromCache(track,folder,15,&eaRes,&eaErr,&eaEv,nil),@"unreadable cache succeeded");
+        NSCAssert([eaEv[@"stage"]isEqual:@"io_failed"]&&[eaEv[@"io_failed"]boolValue],@"EACCES cache open not classified as io_failed: %@",eaEv);
+
+        testOfflineCommands=0;testPrepareCalls=0;
+        NSMutableDictionary *ioTrack=[track mutableCopy];ioTrack[@"uri"]=@"spotify:track:0123456789012345678907";
+        __block BOOL ioJobDone=NO,ioRefreshAsked=NO;__block NSString *ioJobError=nil;
+        SAPExportJob *ioShareJob=[SAPExportJob new];
+        ioShareJob.shareOnly=YES;ioShareJob.format=@"ogg";ioShareJob.targetURI=ioTrack[@"uri"];
+        ioShareJob.confirmedDownloadedURIs=[NSSet setWithObject:ioTrack[@"uri"]];
+        ioShareJob.resolved=[@[ioTrack] mutableCopy];
+        ioShareJob.confirmRefresh=^(NSUInteger count,void (^decide)(BOOL)){ioRefreshAsked=YES;decide(YES);};
+        ioShareJob.completion=^(NSArray *files,NSString *err){NSCAssert(!files.count&&err.length,@"io job should fail");ioJobError=err;ioJobDone=YES;};
+        [ioShareJob beginWrite];
+        limit=[NSDate dateWithTimeIntervalSinceNow:3];
+        while(!ioJobDone&&limit.timeIntervalSinceNow>0)[NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+        NSCAssert(ioJobDone&&!ioShareJob.preparationStarted&&!ioShareJob.refreshAttempted&&!ioRefreshAsked&&testOfflineCommands==0&&testPrepareCalls==0,@"io_failed triggered share prep/refresh (diag=%@)",diag);
+
+        ioJobDone=NO;ioRefreshAsked=NO;
+        SAPExportJob *ioManualJob=[SAPExportJob new];
+        ioManualJob.shareOnly=NO;ioManualJob.format=@"ogg";ioManualJob.targetURI=ioTrack[@"uri"];
+        ioManualJob.resolved=[@[ioTrack] mutableCopy];
+        ioManualJob.confirmRefresh=^(NSUInteger count,void (^decide)(BOOL)){ioRefreshAsked=YES;decide(YES);};
+        ioManualJob.completion=^(NSArray *files,NSString *err){NSCAssert(!files.count&&err.length,@"manual io job should fail");ioJobDone=YES;};
+        [ioManualJob beginWrite];
+        limit=[NSDate dateWithTimeIntervalSinceNow:3];
+        while(!ioJobDone&&limit.timeIntervalSinceNow>0)[NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+        NSCAssert(ioJobDone&&!ioManualJob.refreshAttempted&&!ioRefreshAsked&&testOfflineCommands==0,@"io_failed triggered manual confirmRefresh (diag=%@)",diag);
+    }
+    chmod(persistent.fileSystemRepresentation,0644);
+    traceActive=NO;traceEvents=nil;
+
+    // Blocker 4 (#2): Post-decode fstat I/O failure must be classified as io_failed (not no_media_key)
+    // across both diagnostics off and on, and must never trigger refresh or removal.
+    uint8_t fstatFile[20]={5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5};
+    NSData *fstatID=[NSData dataWithBytes:fstatFile length:20];
+    uint8_t *fstatImg=calloc(1,0x1daf100);memcpy(fstatImg+0x1daf0e0,mapGuard,sizeof(mapGuard));
+    uint8_t fstatOwner[0x244]={0},fstatDesc[24]={0};memcpy(fstatDesc,fstatFile,20);fstatDesc[20]=1;
+    uint64_t fstatFrame[2]={(uintptr_t)fstatOwner,(uintptr_t)fstatDesc};
+    SAPNativeCacheObserve(fstatFrame,(uintptr_t)fstatImg);free(fstatImg);
+    NSString *fstatCID=SAPNativeCacheCandidates(fstatID)[0][@"cache_id_hex"];
+    NSString *fstatCachePath=[[SAPExportTestHome stringByAppendingPathComponent:@"Library/Application Support/PersistentCache/Storage"] stringByAppendingPathComponent:[NSString stringWithFormat:@"%@/%@.file",[fstatCID substringToIndex:2],fstatCID]];
+    store(fstatCachePath,makePlainEnvelope(plain,1));
+    NSDictionary *fstatTrack=@{@"uri":@"spotify:track:0123456789012345678908",@"files":@[fstatID],@"duration_ms":@10000,@"name":@"Fstat / track"};
+    for(NSNumber *diag in @[@NO,@YES]) {
+        traceActive=diag.boolValue;traceEvents=[NSMutableArray array];
+        NSURL *fstatFolder=[NSURL fileURLWithPath:[SAPExportTestHome stringByAppendingPathComponent:[NSString stringWithFormat:@"fstat-out-%@",diag]]];
+        [NSFileManager.defaultManager createDirectoryAtURL:fstatFolder withIntermediateDirectories:YES attributes:nil error:nil];
+        // Fail the 2nd fstat (post-decode stability check) after pre-decode fstat + envelope decode succeed.
+        testFstatCallCount=0;testFstatFailOnCall=2;SAPExportTestFstatHook=testFstatHook;
+        NSURL *fRes=nil;NSString *fErr=nil;NSDictionary *fEv=nil;
+        NSCAssert(!SAPExportTrackFromCache(fstatTrack,fstatFolder,1,&fRes,&fErr,&fEv,nil),@"post-decode fstat failure unexpectedly succeeded");
+        SAPExportTestFstatHook=NULL;
+        NSCAssert(testFstatCallCount>=2,@"fstat hook did not reach post-decode check");
+        NSCAssert(!fRes&&[fEv[@"stage"]isEqual:@"io_failed"]&&[fEv[@"io_failed"]boolValue],@"post-decode fstat fell through to %@ (diag=%@): %@",fEv[@"stage"],diag,fEv);
+        NSCAssert([fEv[@"storage_decoded"]unsignedIntegerValue]==1&&![fEv[@"media_key_available"]boolValue],@"expected decoded payload without key: %@",fEv);
+        NSCAssert(!SAPShouldRefreshCachedTrack(YES,NO,YES,fEv),@"post-decode fstat io_failed authorized refresh");
+
+        // End-to-end SAPExportJob: neither automatic refresh nor manual confirmRefresh may fire.
+        testOfflineCommands=0;testPrepareCalls=0;
+        testFstatCallCount=0;testFstatFailOnCall=2;SAPExportTestFstatHook=testFstatHook;
+        __block BOOL fJobDone=NO,fRefreshAsked=NO;
+        SAPExportJob *fShareJob=[SAPExportJob new];
+        fShareJob.shareOnly=YES;fShareJob.format=@"ogg";fShareJob.targetURI=fstatTrack[@"uri"];
+        fShareJob.confirmedDownloadedURIs=[NSSet setWithObject:fstatTrack[@"uri"]];
+        fShareJob.resolved=[@[fstatTrack] mutableCopy];
+        fShareJob.confirmRefresh=^(NSUInteger count,void (^decide)(BOOL)){fRefreshAsked=YES;decide(YES);};
+        fShareJob.completion=^(NSArray *files,NSString *err){NSCAssert(!files.count&&err.length,@"fstat job should fail");fJobDone=YES;};
+        [fShareJob beginWrite];
+        NSDate *fLimit=[NSDate dateWithTimeIntervalSinceNow:3];
+        while(!fJobDone&&fLimit.timeIntervalSinceNow>0)[NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+        SAPExportTestFstatHook=NULL;
+        NSCAssert(fJobDone&&!fShareJob.preparationStarted&&!fShareJob.refreshAttempted&&!fRefreshAsked&&testOfflineCommands==0&&testPrepareCalls==0,@"post-decode fstat triggered refresh/removal (diag=%@)",diag);
+
+        // Also verify pre-decode fstat failure (1st call) is classified as io_failed.
+        testFstatCallCount=0;testFstatFailOnCall=1;SAPExportTestFstatHook=testFstatHook;
+        fRes=nil;fErr=nil;fEv=nil;
+        NSCAssert(!SAPExportTrackFromCache(fstatTrack,fstatFolder,2,&fRes,&fErr,&fEv,nil),@"pre-decode fstat failure unexpectedly succeeded");
+        SAPExportTestFstatHook=NULL;
+        NSCAssert(!fRes&&[fEv[@"stage"]isEqual:@"io_failed"]&&[fEv[@"io_failed"]boolValue],@"pre-decode fstat fell through (diag=%@): %@",diag,fEv);
+    }
+    traceActive=NO;traceEvents=nil;
+
+    NSURL *payloadFolder=[NSURL fileURLWithPath:[SAPExportTestHome stringByAppendingPathComponent:@"plain-envelope"]];
+    NSURL *blockedScratch=[payloadFolder URLByAppendingPathComponent:@".working"];
+    NSString *payloadPath=[payloadFolder URLByAppendingPathComponent:@".cache-payload"].path;
+    NSCAssert([NSFileManager.defaultManager createDirectoryAtURL:blockedScratch withIntermediateDirectories:YES attributes:nil error:nil],@"block redundant snapshot");
+    NSURL *payloadResult=nil;NSString *payloadError=nil;NSDictionary *payloadEvidence=nil;
+    traceActive=YES;traceEvents=[NSMutableArray array];
+    NSCAssert(exportTrack(fstatTrack,payloadFolder,1,&payloadResult,&payloadError,NULL),@"private payload required .working: %@",payloadError);
+    NSCAssert([[NSData dataWithContentsOfURL:payloadResult]isEqual:[plain subdataWithRange:NSMakeRange(167,oggLen)]],@"private payload exported incorrect stream");
+    BOOL sawPayloadOffset=NO;
+    for(NSDictionary *event in traceEvents)if([event[@"stage"]isEqual:@"cache_candidate_validated"]&&[event[@"facts"][@"complete_ogg_validated"]boolValue])
+        sawPayloadOffset=[event[@"facts"][@"stream_offset"]unsignedLongLongValue]==167;
+    NSCAssert(sawPayloadOffset&&![NSFileManager.defaultManager fileExistsAtPath:payloadPath],@"missing payload offset or leaked payload");
+    traceActive=NO;traceEvents=nil;
+    NSCAssert([NSFileManager.defaultManager removeItemAtURL:payloadResult error:nil],@"remove successful export");
+    payloadResult=nil;
+    __block BOOL cancelPayload=NO;
+    NSCAssert(!SAPExportTrackFromCache(fstatTrack,payloadFolder,1,&payloadResult,&payloadError,&payloadEvidence,^BOOL{
+        cancelPayload=cancelPayload||[[NSFileManager.defaultManager attributesOfItemAtPath:payloadPath error:nil][NSFileSize]unsignedLongLongValue]==plain.length;
+        return cancelPayload;
+    }),@"decoded payload ignored cancellation");
+    NSCAssert(cancelPayload&&!payloadResult&&!payloadEvidence&&[payloadError containsString:@"cancelled"],@"payload cancellation misclassified");
+    NSCAssert(![NSFileManager.defaultManager fileExistsAtPath:payloadPath],@"cancelled payload retained");
+
+    NSURL *blockedOutput=[payloadFolder URLByAppendingPathComponent:@"Fstat _ track.ogg"];
+    NSCAssert([NSFileManager.defaultManager createDirectoryAtURL:blockedOutput withIntermediateDirectories:NO attributes:nil error:nil],@"block payload output");
+    NSCAssert(!exportTrack(fstatTrack,payloadFolder,1,&payloadResult,&payloadError,&payloadEvidence),@"blocked payload output succeeded");
+    NSCAssert(!payloadResult&&[payloadEvidence[@"stage"]isEqual:@"io_failed"]&&[payloadEvidence[@"io_failed"]boolValue],@"payload write failure misclassified: %@",payloadEvidence);
+    NSCAssert(![NSFileManager.defaultManager fileExistsAtPath:payloadPath]&&![NSFileManager.defaultManager fileExistsAtPath:[blockedOutput.path stringByAppendingString:@".export-tmp"]],@"failed payload output leaked files");
+    NSCAssert([NSFileManager.defaultManager removeItemAtURL:blockedOutput error:nil],@"blocked destination removed");
+
+    store(fstatCachePath,makePlainEnvelope([plain subdataWithRange:NSMakeRange(0,plain.length-1)],1));
+    payloadEvidence=nil;
+    NSCAssert(!exportTrack(fstatTrack,payloadFolder,1,&payloadResult,&payloadError,&payloadEvidence),@"truncated private payload accepted");
+    NSCAssert(!payloadResult&&[payloadEvidence[@"storage_decoded"]unsignedIntegerValue]==1&&[payloadEvidence[@"stage"]isEqual:@"no_media_key"],@"validation rejection misclassified: %@",payloadEvidence);
+    NSCAssert(([[NSFileManager.defaultManager contentsOfDirectoryAtPath:payloadFolder.path error:nil]isEqual:@[@".working"]]),@"payload rejection left files or removed unrelated scratch");
+    [NSFileManager.defaultManager removeItemAtPath:SAPExportTestHome error:nil];puts("PASS encrypted/plaintext exports; original cache unchanged; truncation rejected; scratch cleanup; filename bounds; io_failed isolation; diagnostics off/on with exact reasons");
 }return 0;}
 
 #endif

@@ -3,6 +3,7 @@
 #import "Shared/HeadGestures/HeadGestures.h"
 #import "Shared/Player/SongMenu.h"
 #import "LikedMarks.h"
+#import "Settings/SGLikedColor.h"
 #import "LikedSearch.h"
 #import "ArtistControls.h"
 
@@ -62,7 +63,8 @@ NSString *SGLikedTrackURI(UIScrollView *list, UIView *cell) {
 
 static char pageKey, selectionKey, markKey, titleKey, listKey;
 
-@interface SGLikedSelection : NSObject
+@interface SGLikedSelection : NSObject <SGEffectiveAccentConsumer>
+@property (nonatomic) SGAccentReader accentReader;
 @property (nonatomic, weak) UIViewController *page;
 @property (nonatomic, weak) UIScrollView *list;
 @property (nonatomic, weak) UINavigationItem *navigation;
@@ -166,7 +168,11 @@ static char pageKey, selectionKey, markKey, titleKey, listKey;
     self.actions.accessibilityLabel = [NSString stringWithFormat:SGL(@"liked.selected", @"Selected: %lu"), (unsigned long)self.selected.count];
 }
 
+- (void)observeAccent:(SGAccentReader)reader notification:(NSNotificationName)notification {
+    self.accentReader = reader;
+}
 - (void)begin {
+    [NSNotificationCenter.defaultCenter postNotificationName:SGEffectiveAccentRequested object:self];
     [self.search detach];
     self.search = nil;
     self.choices = [[SGLikedMarks alloc] initWithList:self.list];
@@ -255,11 +261,12 @@ static char pageKey, selectionKey, markKey, titleKey, listKey;
     NSArray *cells;
     if ([list isKindOfClass:UITableView.class]) cells = [(UITableView *)list visibleCells];
     else cells = [(UICollectionView *)list visibleCells];
+    UIColor *selectionColor = nil;
     for (UIView *cell in cells) {
         SGLikedMark *mark = objc_getAssociatedObject(cell, &markKey);
-            NSString *uri = SGLikedTrackURI(list, cell);
+        NSString *uri = SGLikedTrackURI(list, cell);
         if (!uri) {
-            [mark bind:nil selected:NO];
+            if (mark && (mark.uri || !mark.hidden || mark.selected)) [mark bind:nil selected:NO];
             continue;
         }
         if (!mark) {
@@ -269,11 +276,16 @@ static char pageKey, selectionKey, markKey, titleKey, listKey;
             objc_setAssociatedObject(cell, &markKey, mark, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             [cell addSubview:mark];
         }
+        BOOL selected = [self.selected containsObject:uri];
         if (![mark.uri isEqualToString:uri]) {
             UIView *title = SGFindIdentifier(cell, @"Track.Row.Content.Title", &titleKey);
             mark.accessibilityLabel = title.accessibilityLabel ?: cell.accessibilityLabel ?: self.selectButton.accessibilityLabel;
+        } else if (!mark.hidden && mark.selected == selected) {
+            if (!selected) continue;
+            if (!selectionColor) selectionColor = SGLikedColor(self.accentReader);
+            if ([mark.indicator.tintColor isEqual:selectionColor]) continue;
         }
-        [mark bind:uri selected:[self.selected containsObject:uri]];
+        [mark bind:uri selected:selected];
     }
 }
 

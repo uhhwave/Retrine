@@ -120,10 +120,12 @@ static BOOL openStore(void) {
 }
 
 static atomic_ulong generation;
+static atomic_bool empty;
 static NSMutableDictionary<NSString *, NSString *> *observedRevisions;
 static BOOL unavailable;
 
 static void changed(void) {
+    empty = !unavailable && choices && !choices.count;
     generation++;
     dispatch_async(dispatch_get_main_queue(), ^{
         [NSNotificationCenter.defaultCenter postNotificationName:SGFolderCoverChanged object:nil];
@@ -132,7 +134,7 @@ static void changed(void) {
 
 static BOOL validateStore(void) {
     BOOL valid = openStore();
-    if (unavailable != !valid) {
+    if (unavailable != !valid || (valid && !choices.count && !empty)) {
         unavailable = !valid;
         changed();
     }
@@ -142,7 +144,10 @@ static BOOL validateStore(void) {
 static BOOL commit(NSDictionary *updated) {
     NSData *data = [NSPropertyListSerialization dataWithPropertyList:@{@"version":@1, @"choices":updated}
         format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
-    if (!data || !publish(manifest, data)) return NO;
+    if (!data || !publish(manifest, data)) {
+        validateStore();
+        return NO;
+    }
     snapshot = data;
     manifestID = (struct stat){0};
     choices = updated;
@@ -169,6 +174,20 @@ static UIImage *decode(NSData *data) {
 static NSMapTable<NSString *, SGFolderEdit *> *edits;
 
 @implementation SGFolderCovers
++ (BOOL)knownEmpty {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dispatch_block_t refresh = ^{
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                @synchronized (SGFolderCovers.class) { validateStore(); }
+            });
+        };
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillEnterForegroundNotification
+            object:nil queue:nil usingBlock:^(NSNotification *note) { refresh(); }];
+        refresh();
+    });
+    return empty;
+}
 + (NSDictionary *)titles {
     @synchronized (self) {
         if (!validateStore()) return nil;
@@ -275,7 +294,11 @@ static NSMapTable<NSString *, SGFolderEdit *> *edits;
         NSString *file = [NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"jpg"];
         NSMutableDictionary *updated = choices.mutableCopy;
         updated[_uri] = @{@"title":title.length ? title : choices[_uri][@"title"] ?: @"", @"file":file};
-        BOOL ok = publish(file, jpeg) && commit(updated);
+        if (!publish(file, jpeg)) {
+            validateStore();
+            return SGFolderEditFailed;
+        }
+        BOOL ok = commit(updated);
         cleanup();
         return ok ? SGFolderEditCommitted : SGFolderEditFailed;
     }

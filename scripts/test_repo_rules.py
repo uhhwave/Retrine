@@ -3,6 +3,7 @@ from pathlib import Path
 import re
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 spec = importlib.util.spec_from_file_location("repo_rules", Path(__file__).with_name("check-repo-rules.py"))
@@ -43,6 +44,21 @@ class RepoRulesTests(unittest.TestCase):
                 self.write(file, text)
                 self.assertRegex("\n".join(rules.check(self.root)), rf"(?m)^{re.escape(file)}:{line}: ")
         self.write(file, valid)
+
+    def test_header_strings(self):
+        self.write(SRC + "Shared/Page.h", 'SGL(@"page.title", @"Page");')
+        self.write("NativeDownloads/src/UI/Cell.h", 'cell.title = @"Raw title";')
+        scan = rules.STRINGS["scan_sources"]
+        with patch.dict(scan.__globals__, ROOT=str(self.root), SOURCES=str(self.root / SRC),
+                        PIXIE_SOURCES=str(self.root / "NativeDownloads/src")):
+            used, ui = scan()
+        self.assertEqual(used, {"page.title": ("Page", "Shared/Page.h")})
+        self.assertEqual(ui, [("NativeDownloads/src/UI/Cell.h", 1, "Raw title")])
+
+    def test_pragma_apostrophes_do_not_hide_ungated_hook(self):
+        source = " \t#pragma mark - Player's layout\n%s\n#pragma mark - Player's artwork\n"
+        self.mutations(SRC + "Native/Player/Artwork.x", source % "",
+                       (2, source % "%hook PlayerView\n%end"))
 
     def test_english_key_order_reports_inversion_and_duplicate_at_later_key(self):
         file = TABLE.format("en.lproj")

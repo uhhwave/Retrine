@@ -19,6 +19,9 @@
 // URI -> {title, artist, album, cover (a file name in SGLocalFileCoversDirectory), number}.
 #define SGKeyLocalFileEdits @"spotifyglass.localFiles.edits"
 
+// Zero while locked or unknown. Compare before and after reading protected defaults.
+NSUInteger SGLocalProtectedDataGeneration(void);
+
 // A local file's URI, or a lyrics key made from one.
 BOOL SGLocalFileIs(NSString *uri);
 // What the lyrics engine keeps a local file under: its URI, and once its names are edited the edit's
@@ -38,7 +41,7 @@ NSDictionary<NSString *, id> *SGLocalFileEditFor(NSString *uri);
 // Stores the names (an empty or missing one, or one the file already has, falls back to the file's
 // own) and a new cover when `cover` is set; `keepCover` NO drops the stored one. The file's own names
 // with no cover remove the edit. Main thread; picker images are already bounded thumbnails.
-void SGLocalFileSaveEdit(NSString *uri, NSDictionary<NSString *, NSString *> *names, UIImage *cover, BOOL keepCover);
+BOOL SGLocalFileSaveEdit(NSString *uri, NSDictionary<NSString *, NSString *> *names, UIImage *cover, BOOL keepCover);
 // Call on main. Loads/decodes the current edited cover off main; completes on main with nil if
 // absent, unreadable, or replaced during the read. Consumers must also reject stale track/editor requests.
 void SGLocalFileLoadCover(NSString *uri, void (^completion)(UIImage *image));
@@ -57,7 +60,7 @@ NSString *SGLocalFileCoverPath(NSDictionary<NSString *, id> *edit);
 // an address that is not one of these covers.
 NSString *SGLocalFileCoverURL(NSString *path);
 NSString *SGLocalFileCoverInURL(NSString *url);
-// Posted on the main thread after an edit is stored or forgotten, object the URI.
+// Posted on main with the URI of a changed edit, or nil when protected data becomes available.
 extern NSNotificationName const SGLocalFileEditsDidChangeNotification;
 
 // EditInfoMenu.x: the editor for a local file, presented over `presenter`.

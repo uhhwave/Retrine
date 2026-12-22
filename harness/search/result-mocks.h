@@ -8,6 +8,14 @@
 #import "Redesigned/Kit/SGRRestyle.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Theme/SGRTheme.h"
+#import "Shared/AppBackground/SGAppBackgroundStore.h"
+NSNotificationName const SGAppBackgroundChanged = @"SGAppBackgroundChanged";
+static SGBackgroundMode backgroundMode;
+SGBackgroundMode SGBackgroundEffectiveMode(void) { return backgroundMode; }
+SGRThemePalette *SGRThemeForPage(NSString *page) { return nil; }
+UIColor *SGRFlatControlFill(void) { return [UIColor colorWithWhite:0.18 alpha:1]; }
+static BOOL mockReduceTransparency;
+BOOL SGRReduceTransparency(void) { return mockReduceTransparency; }
 SGRThemePalette *(*SGRThemeForView)(UIView *);
 void (*SGRThemeStyle)(UIView *, UIColor *, UIColor *);
 
@@ -119,6 +127,7 @@ static UIImage *picture(void) {
     BOOL _attached;
 }
 - (void)layoutSubviews {}
+- (NSArray<UICollectionViewCell *> *)visibleCells { return _first ? @[_first] : @[]; }
 - (void)didMoveToWindow {}
 - (void)reloadData {}
 - (void)reloadItemsAtIndexPaths:(NSArray *)paths {}

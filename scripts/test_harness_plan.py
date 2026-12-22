@@ -173,6 +173,42 @@ class CrashDiagnostics(unittest.TestCase):
             self.assertEqual(len(list(reports.glob("*.ips"))), 4)
 
 
+class IndexSnapshots(unittest.TestCase):
+    def repository(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / "tweak/Sources").mkdir(parents=True)
+        (root / "harness/demo").mkdir(parents=True)
+        return root
+
+    def deps(self, root, imports):
+        (root / "harness/demo/main.m").write_text("".join(f'#import "{name}"\n' for name in imports))
+        harness = {"dir": "demo", "run": "true"}
+        with patch.multiple(planner, REPO=root, HARNESSES=[harness]):
+            return planner.build_index()[0]["deps"]
+
+    def test_changed_import_and_new_header_between_builds(self):
+        root = self.repository()
+        (root / "tweak/Sources/Old.h").touch()
+        self.assertEqual(self.deps(root, ["Old.h", "New.h"]), ["tweak/Sources/Old.h"])
+        (root / "tweak/Sources/New.h").touch()
+        self.assertEqual(self.deps(root, ["New.h"]), ["tweak/Sources/New.h"])
+
+    def test_imports_follow_repository_root(self):
+        for header in ("First.h", "Second.h"):
+            root = self.repository()
+            (root / "tweak/Sources" / header).touch()
+            self.assertEqual(self.deps(root, [header]), ["tweak/Sources/" + header])
+
+    def test_symlink_keeps_lexical_path_and_exact_case(self):
+        root = self.repository()
+        (root / "Header.h").touch()
+        (root / "tweak/Sources/Link").symlink_to(root, target_is_directory=True)
+        self.assertEqual(self.deps(root, ["Link/Header.h", "link/Header.h", "Link/header.h"]),
+                         ["tweak/Sources/Link/Header.h"])
+
+
 class BuildInputSelection(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

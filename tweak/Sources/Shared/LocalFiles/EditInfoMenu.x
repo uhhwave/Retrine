@@ -349,7 +349,7 @@ static NSString *trimmed(NSString *text) {
     [_infoLookup cancel];
     _coverRequest++;
     [self.view endEditing:YES];
-    SGLocalFileSaveEdit(_uri, self.names, _coverChange == SGCoverPicked ? _cover : nil, _coverChange != SGCoverRemoved);
+    if (!SGLocalFileSaveEdit(_uri, self.names, _coverChange == SGCoverPicked ? _cover : nil, _coverChange != SGCoverRemoved)) return;
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 

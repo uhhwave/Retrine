@@ -1,4 +1,5 @@
 #import "SGDSPFilters.h"
+#import "SGDSPDDCTables.h"
 #import <Accelerate/Accelerate.h>
 #import <math.h>
 #import <stdio.h>
@@ -78,7 +79,7 @@ void SGDSPDesignEqualizer(double rate, const double frequencies[15], const doubl
     double own[15];
     bool usable[15];
     for (int i = 0; i < 15; i++) {
-        usable[i] = frequencies[i] < 0.46 * rate;
+        usable[i] = SGDSPUsableFrequency(rate, frequencies[i]);
         own[i] = usable[i] ? gains[i] : 0;
     }
     // Each band's gain corrected by what the cascade misses at its center, until it misses by nothing audible.
@@ -129,41 +130,6 @@ double SGDSPSmoothCurve(const double *frequencies, const double *values, int cou
 
 #pragma mark - ViPER DDC
 
-// Every number between `from` and `to`, whatever separates them. malloc'd, NULL when there are none.
-static double *numbersIn(const char *from, const char *to, int *count) {
-    int capacity = 64;
-    double *numbers = malloc(capacity * sizeof *numbers);
-    *count = 0;
-    for (const char *p = from; numbers && p < to;) {
-        if (!strchr("0123456789+-.", *p)) {
-            p++;
-            continue;
-        }
-        char *end;
-        double value = strtod(p, &end);
-        if (end == p || end > to) {
-            p++;
-            continue;
-        }
-        p = end;
-        if (*count == capacity) {
-            capacity *= 2;
-            double *grown = capacity <= (1 << 20) ? realloc(numbers, capacity * sizeof *numbers) : NULL;
-            if (!grown) {
-                free(numbers);
-                return NULL;
-            }
-            numbers = grown;
-        }
-        numbers[(*count)++] = value;
-    }
-    if (numbers && !*count) {
-        free(numbers);
-        numbers = NULL;
-    }
-    return numbers;
-}
-
 static bool stable(double a1, double a2) {
     return isfinite(a1) && isfinite(a2) && fabs(a2) < 1 && fabs(a1) < 1 + a2;
 }
@@ -174,26 +140,10 @@ static void copyError(char *error, size_t size, const char *text) {
 
 bool SGDSPParseDDC(const char *text, SGDSPDDC *ddc, char *error, size_t errorSize) {
     memset(ddc, 0, sizeof *ddc);
-    static const char *markers[2] = {"SR_44100", "SR_48000"};
-    double *numbers[2] = {NULL, NULL};
-    int counts[2] = {0, 0};
-    const char *end = text + strlen(text);
-    bool ok = true;
-    for (int s = 0; s < 2 && ok; s++) {
-        const char *at = strstr(text, markers[s]);
-        if (!at) {
-            ok = false;
-            break;
-        }
-        at += strlen(markers[s]);
-        const char *next = strstr(at, "SR_");
-        numbers[s] = numbersIn(at, next ? next : end, &counts[s]);
-        ok = numbers[s] && counts[s] % 5 == 0;
-    }
-    if (!ok) {
-        free(numbers[0]);
-        free(numbers[1]);
-        copyError(error, errorSize, "Not a ViPER DDC file: it has filters for SR_44100 and SR_48000, five numbers each");
+    SGDSPDDCTables tables;
+    const char *problem = SGDSPReadDDCTables(text, &tables);
+    if (problem) {
+        copyError(error, errorSize, problem);
         return false;
     }
     // The feedback's sign: added (y += f1 y1 + f2 y2) unless only subtracted keeps every filter stable.
@@ -201,24 +151,25 @@ bool SGDSPParseDDC(const char *text, SGDSPDDC *ddc, char *error, size_t errorSiz
     for (int candidate = -1; candidate <= 1 && !sign; candidate += 2) {
         bool all = true;
         for (int s = 0; s < 2 && all; s++) {
-            for (int i = 0; i < counts[s] && all; i += 5) all = stable(candidate * numbers[s][i + 3], candidate * numbers[s][i + 4]);
+            for (int i = 0; i < tables.counts[s] && all; i++) {
+                const double *n = tables.numbers[s] + i * kDDCSectionSize;
+                all = stable(candidate * n[3], candidate * n[4]);
+            }
         }
         if (all) sign = candidate;
     }
     for (int s = 0; s < 2 && sign; s++) {
-        ddc->counts[s] = counts[s] / 5;
+        ddc->counts[s] = tables.counts[s];
         ddc->sections[s] = malloc(ddc->counts[s] * sizeof(SGBiquad));
         if (!ddc->sections[s]) {
             sign = 0;
             break;
         }
         for (int i = 0; i < ddc->counts[s]; i++) {
-            const double *n = numbers[s] + i * 5;
+            const double *n = tables.numbers[s] + i * kDDCSectionSize;
             ddc->sections[s][i] = (SGBiquad){n[0], n[1], n[2], sign * n[3], sign * n[4]};
         }
     }
-    free(numbers[0]);
-    free(numbers[1]);
     if (!sign) {
         SGDSPFreeDDC(ddc);
         copyError(error, errorSize, "The DDC file's filters are not stable either way their feedback is read");

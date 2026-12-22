@@ -111,6 +111,12 @@ __attribute__((constructor(101))) static void installTransport(void) {
 
 #include "AdNetwork.m"
 
+NSNotificationName const SGAccountDidChange = @"SGAccountDidChange";
+static SGAccountScope *activeScope;
+@implementation SGAccountScope
++ (instancetype)current { return activeScope; }
+@end
+
 // Count matcher entries without adding instrumentation to the production chunk path.
 static _Thread_local NSUInteger adMatches;
 __attribute__((no_instrument_function)) void __cyg_profile_func_enter(void *fn, void *caller) {
@@ -463,6 +469,42 @@ static void request(NSString *address, BOOL fallback, BOOL blocked) {
         failures++;
     }
 }
+static void customizeSessions(void) {
+    NSString *address = @"https://spclient.wg.spotify.com/v1/customize";
+    NSURLRequest *req = [NSURLRequest requestWithURL:[NSURL URLWithString:address]];
+    ProbeTask *(^begin)(void) = ^{
+        ProbeTask *task = class_createInstance(ProbeTask.class, 0);
+        task.current = req;
+        [task resume];
+        return task;
+    };
+    NSData *(^finish)(ProbeTask *, NSString *) = ^NSData *(ProbeTask *task, NSString *text) {
+        DelegateProbe *delegate = [SPTDataLoaderService new];
+        if (text) [delegate URLSession:NSURLSession.sharedSession dataTask:(id)task didReceiveData:[text dataUsingEncoding:NSUTF8StringEncoding]];
+        [delegate URLSession:NSURLSession.sharedSession task:task didCompleteWithError:nil];
+        return delegate.body;
+    };
+    ProbeTask *anonymous = begin();
+    activeScope = [SGAccountScope new];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGAccountDidChange object:nil];
+    NSData *a = finish(begin(), @"A");
+    ProbeTask *late = begin();
+    @synchronized (cacheLock) { started = [NSDate dateWithTimeIntervalSinceNow:-31]; }
+    if (![finish(begin(), nil) isEqual:a] || !a.length) { NSLog(@"FAIL scoped blocked replay"); failures++; }
+    activeScope = [SGAccountScope new];
+    request(address, NO, NO);
+    if (finish(begin(), nil).length) { NSLog(@"FAIL prior scope before notification"); failures++; }
+    NSData *b = finish(begin(), @"B");
+    [NSNotificationCenter.defaultCenter postNotificationName:SGAccountDidChange object:nil];
+    finish(late, @"late A");
+    finish(anonymous, @"anonymous");
+    if (![finish(begin(), nil) isEqual:b] || !b.length) { NSLog(@"FAIL delayed completion replaced B"); failures++; }
+    activeScope = nil;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGAccountDidChange object:nil];
+    finish(begin(), @"unscoped");
+    if (finish(begin(), nil).length) { NSLog(@"FAIL logout/unscoped replay"); failures++; }
+}
+
 int main(void) {
     @autoreleasepool {
         if (getenv("MESSAGES")) {
@@ -491,9 +533,10 @@ int main(void) {
             request([@"https://spclient.wg.spotify.com" stringByAppendingString:path], NO, NO);
         }
         request(@"https://spclient.wg.spotify.com/v1/customize", NO, NO);
-        started = [NSDate dateWithTimeIntervalSinceNow:-31];
+        @synchronized (cacheLock) { started = [NSDate dateWithTimeIntervalSinceNow:-31]; }
         request(@"https://spclient.wg.spotify.com/v1/customize", NO, spoof);
         request(@"https://spclient.wg.spotify.com/ads", NO, hideAds);
+        if (spoof) customizeSessions();
         printf("network: Hide ads=%d Spoof Premium=%d failures=%d\n", hideAds, spoof, failures);
     }
     return failures ? EXIT_FAILURE : EXIT_SUCCESS;

@@ -21,8 +21,45 @@ void SAPInvokeServiceOnce(NSString *service, NSString *method, NSData *payload,
     libraryReply = done;
 }
 static void (^accessReply)(NSData *, NSString *);
+extern dispatch_source_t (^SAPBackupRetryForTesting)(double,dispatch_block_t);
+static NSUInteger subscriptions;
+static BOOL reject;
+static dispatch_block_t retry;
+static double delay;
+static dispatch_source_t timer;
 dispatch_block_t SAPSubscribeReadOnlyService(NSString *service, NSString *method, NSData *payload,
-                                            void (^reply)(NSData *, NSString *)) { accessReply = reply; return ^{}; }
+                                            void (^reply)(NSData *, NSString *)) {
+    subscriptions++;accessReply=reply;
+    if(reject)reply(nil,@"unsupported");
+    return ^{};
+}
+static void fireRetry(void){
+    dispatch_block_t fire=retry;retry=nil;dispatch_source_cancel(timer);fire();
+}
+static void checkRetries(void){
+    assert(subscriptions==1);
+    void (^oldReply)(NSData *,NSString *)=accessReply;
+    accessReply(nil,@"ended");oldReply(nil,@"duplicate");
+    reject=YES;
+    for(NSNumber *seconds in @[@10,@20,@40,@80,@160,@300,@300]){
+        assert(retry&&delay==seconds.doubleValue);
+        if(subscriptions==7)reject=NO;
+        fireRetry();
+    }
+    assert(subscriptions==8&&!retry);
+    oldReply(BYTES(16,0),nil);assert(SAPOfflineAccessLastState()==1);
+    accessReply(BYTES(16,1),nil);accessReply(nil,@"ended");assert(delay==10);
+    fireRetry();accessReply(nil,@"ended");assert(delay==20);
+    dispatch_block_t stale=retry;retry=nil;
+    NSString *foreground=@"UIApplicationWillEnterForegroundNotification";
+    [NSNotificationCenter.defaultCenter postNotificationName:foreground object:nil];
+    assert(dispatch_source_testcancel(timer)&&subscriptions==10);
+    [NSNotificationCenter.defaultCenter postNotificationName:foreground object:nil];
+    accessReply(nil,@"ended");assert(delay==10&&subscriptions==10);
+    stale();assert(subscriptions==10);
+    fireRetry();assert(subscriptions==11&&!retry);
+    puts("PASS: capped stream retries, synchronous rejection, foreground and status resets, stale callbacks ignored");
+}
 static void (^respond)(NSData *, NSString *);
 void SAPCallReadOnlyService(NSString *service, NSString *method, NSData *payload, void (^done)(NSData *, NSString *)) {
     assert([service isEqual:SAPOfflineBackupService] && [method isEqual:@"GetTracks"]);
@@ -56,6 +93,11 @@ static void checkEntry(BOOL hidden) {
     [defaults removeObjectForKey:@"PixieOfflineBackupAddedToLibrary"];
     [defaults setBool:hidden forKey:@"PixieHideOfflineBackup"];
     [defaults registerDefaults:@{@"PixieOfflineAccess": @2}];
+    SAPBackupRetryForTesting=^dispatch_source_t(double seconds,dispatch_block_t callback){
+        assert(!retry);retry=callback;delay=seconds;
+        timer=dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER,0,0,dispatch_get_main_queue());
+        dispatch_resume(timer);return timer;
+    };
     SAPInstallOfflineBackup();
     dispatch_async(dispatch_get_main_queue(), ^{
         _TtC25Offline_PlayableCacheImpl47PlayableCacheAvailabilityProviderImplementation *provider =
@@ -63,6 +105,7 @@ static void checkEntry(BOOL hidden) {
         if (hidden) {
             accessReply(BYTES(16,1),nil);
             assert(![provider isAvailable] && SAPOfflineAccessLastState()==1);
+            checkRetries();
             [defaults removeObjectForKey:@"PixieHideOfflineBackup"];
             [defaults removeObjectForKey:@"PixieOfflineAccess"];
             exit(0);
@@ -100,7 +143,8 @@ static void checkEntry(BOOL hidden) {
         [defaults removeObjectForKey:@"PixieOfflineBackupAddedToLibrary"];
         exit(0);
     });
-    dispatch_main();
+    [NSRunLoop.currentRunLoop run];
+    abort();
 }
 
 int main(int argc, char **argv) { @autoreleasepool {

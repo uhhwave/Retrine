@@ -706,9 +706,11 @@ static NSDictionary<NSString *, SGCommand> *commands(void) {
                 });
             },
             // A PiP frame drawn to PNG, for checking the layout where PiP cannot start (the simulator):
-            // pip.frame --current X --next Y --credit Z. Pure CoreGraphics, so no main hop is needed.
+            // pip.frame --current X --next Y --credit Z. The style/font cache and UIKit font lookup belong on main.
             @"pip.frame" : ^NSDictionary *(NSDictionary *p) {
-                NSData *png = SGLyricsPiPFramePNG(@[p[@"current"] ?: @"", p[@"next"] ?: @"", p[@"credit"] ?: @""]);
+                NSData *png = onMain(^id {
+                    return SGLyricsPiPFramePNG(@[p[@"current"] ?: @"", p[@"next"] ?: @"", p[@"credit"] ?: @""]);
+                });
                 if (!png.length) fail(@"the frame could not be drawn");
                 return @{@"png" : [png base64EncodedStringWithOptions:0]};
             },

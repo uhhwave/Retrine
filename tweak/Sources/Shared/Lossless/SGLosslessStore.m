@@ -1,6 +1,6 @@
 #import "SGLosslessStore.h"
 #import "SGLosslessFileGeneration.h"
-#import <AudioToolbox/AudioToolbox.h>
+#import "SGLosslessFormat.h"
 #import <errno.h>
 #import <fcntl.h>
 #import <stdatomic.h>
@@ -15,6 +15,16 @@ static uint64_t sg_indexRevision;
 static NSArray<NSString *> *sg_dirFiles;
 static NSArray<NSNumber *> *sg_dirGeneration;
 static uint64_t sg_dirRevision;
+
+@interface SGLosslessTagSummary : NSObject
+@property (nonatomic, strong) NSArray *generation;
+@property (nonatomic, strong) NSString *foldedTitle;
+@property (nonatomic) double duration;
+@property (nonatomic) BOOL supported;
+@end
+@implementation SGLosslessTagSummary
+@end
+static NSMutableDictionary<NSString *, SGLosslessTagSummary *> *sg_summaries;
 
 static void invalidateStoreCaches(void) {
     sg_indexCache = nil;
@@ -101,18 +111,21 @@ static NSString *folded(NSString *text) {
 
 // A file's title tag and length, read once per file and kept by name and modification date. Lossless.x
 // looks things up on one serial queue, which is all that touches the cache.
-static NSDictionary *tags(NSString *path) {
+static NSDictionary *tags(NSString *path, NSArray *generation) {
     static NSMutableDictionary<NSString *, NSDictionary *> *cache;
     if (!cache) cache = [NSMutableDictionary dictionary];
-    NSArray *generation = SGLosslessFileGeneration(path);
     if (!generation) { [cache removeObjectForKey:path]; return nil; }
     NSDictionary *entry = cache[path];
     if ([entry[@"generation"] isEqual:generation]) return entry[@"tags"];
     NSMutableDictionary *found = [NSMutableDictionary dictionary];
     AudioFileID file;
     if (AudioFileOpenURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], kAudioFileReadPermission, 0, &file) == noErr) {
+        AudioStreamBasicDescription source = {0};
+        UInt32 size = sizeof source;
+        if (AudioFileGetProperty(file, kAudioFilePropertyDataFormat, &size, &source) == noErr && SGLosslessSupportsFormat(source))
+            found[@"supported"] = @YES;
         CFDictionaryRef info = NULL;
-        UInt32 size = sizeof info;
+        size = sizeof info;
         if (AudioFileGetProperty(file, kAudioFilePropertyInfoDictionary, &size, &info) == noErr && info) {
             NSDictionary *read = CFBridgingRelease(info);
             if (read[@kAFInfoDictionary_Title]) found[@"title"] = read[@kAFInfoDictionary_Title];
@@ -123,6 +136,25 @@ static NSDictionary *tags(NSString *path) {
     if (!entry && cache.count >= 256) [cache removeObjectForKey:cache.keyEnumerator.nextObject];
     cache[path] = @{@"generation":generation, @"tags":found};
     return found;
+}
+
+static SGLosslessTagSummary *summary(NSString *name, NSString *path) {
+    NSArray *generation = SGLosslessFileGeneration(path);
+    SGLosslessTagSummary *entry = sg_summaries[name];
+    if ([generation isEqual:entry.generation]) return entry;
+    NSDictionary *tag = tags(path, generation);
+    if (!tag || ![generation isEqual:SGLosslessFileGeneration(path)]) {
+        [sg_summaries removeObjectForKey:name];
+        return nil;
+    }
+    entry = [SGLosslessTagSummary new];
+    entry.generation = generation;
+    entry.foldedTitle = tag[@"title"] ? folded(tag[@"title"]) : nil;
+    entry.duration = [tag[@"duration"] doubleValue];
+    entry.supported = [tag[@"supported"] boolValue];
+    if (!sg_summaries) sg_summaries = [NSMutableDictionary dictionary];
+    sg_summaries[name] = entry;
+    return entry;
 }
 
 static NSDictionary *cachedIndex(void) {
@@ -159,6 +191,11 @@ static NSArray<NSString *> *audioFilesIn(NSString *directory) {
         NSString *extension = name.pathExtension.lowercaseString;
         if ([@[@"flac", @"m4a", @"caf"] containsObject:extension]) [audio addObject:name];
     }
+    if (sg_summaries.count) {
+        NSSet *members = [NSSet setWithArray:audio];
+        for (NSString *name in sg_summaries.allKeys)
+            if (![members containsObject:name]) [sg_summaries removeObjectForKey:name];
+    }
     return audio;
 }
 
@@ -168,6 +205,7 @@ static NSArray<NSString *> *cachedAudioFiles(NSString *directory) {
     if (!generation) {
         sg_dirFiles = nil;
         sg_dirGeneration = nil;
+        if (err == ENOENT) sg_summaries = nil;
         return err == ENOENT ? nil : audioFilesIn(directory);
     }
     uint64_t revision = atomic_load(&sg_revision);
@@ -187,33 +225,33 @@ static NSArray<NSString *> *cachedAudioFiles(NSString *directory) {
     return audio;
 }
 
-static NSString *find(NSString *uri, NSString *title, double duration) {
+NSString *SGLosslessStoreFile(NSString *uri, NSString *title, double duration, NSArray **generation) {
+    if (generation) *generation = nil;
     NSString *directory = directoryPath();
     NSDictionary *index = cachedIndex();
     NSString *known = index[uri];
     if (known) {
         NSString *path = [directory stringByAppendingPathComponent:known];
-        if ([NSFileManager.defaultManager fileExistsAtPath:path]) return path;
+        SGLosslessTagSummary *entry = summary(known, path);
+        if (entry.supported) {
+            if (generation) *generation = entry.generation;
+            return path;
+        }
     }
-    if (!title.length) return nil;
+    if (!title.length || !isfinite(duration) || duration <= 0) return nil;
     NSString *wanted = folded(title);
     for (NSString *name in cachedAudioFiles(directory)) {
         NSString *path = [directory stringByAppendingPathComponent:name];
-        NSDictionary *tag = tags(path);
-        NSString *fileTitle = tag[@"title"];
-        BOOL titled = fileTitle ? [folded(fileTitle) isEqualToString:wanted]
-                                : [folded(name.stringByDeletingPathExtension) containsString:wanted];
-        if (titled && (duration < 0 || fabs([tag[@"duration"] doubleValue] - duration) <= 2)) return path;
+        SGLosslessTagSummary *entry = summary(name, path);
+        if (!entry.supported || !(fabs(entry.duration - duration) <= 2)) continue;
+        BOOL titled = entry.foldedTitle ? [entry.foldedTitle isEqualToString:wanted]
+                                        : [folded(name.stringByDeletingPathExtension) containsString:wanted];
+        if (titled) {
+            if (generation) *generation = entry.generation;
+            return path;
+        }
     }
     return nil;
-}
-
-NSString *SGLosslessStoreFile(NSString *uri, NSString *title, double duration) {
-    return duration > 0 ? find(uri, title, duration) : find(uri, @"", 0);
-}
-
-BOOL SGLosslessStoreHas(NSString *uri, NSString *title) {
-    return find(uri, title, -1) != nil;
 }
 
 BOOL SGLosslessStoreRemember(NSString *uri, NSString *path) {

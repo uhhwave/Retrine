@@ -38,6 +38,7 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     "$SRC"/Core/SGBackdrop.m "$SRC"/Core/SGFlagForce.m "$mode" "$SRC"/Settings/SGPageStyle.m \
     "$SRC"/Redesigned/Kit/SGRTokens.m "$SRC"/Redesigned/Kit/SGRGlass.m "$SRC"/Redesigned/Kit/SGRPress.m "$SRC"/Redesigned/Kit/SGRHeroVeil.m "$SRC"/Settings/SGMarquee.m \
     "$SRC"/Redesigned/Navbar/NavbarLayout.m "$SRC"/Redesigned/Navbar/TabBarRoom.m "$SRC"/Redesigned/Navbar/TabBarLens.m "$SRC"/Shared/Navigation/TabIcons.m \
+    "$SRC"/Shared/Navigation/StockNavbar.m \
     "$SRC"/Redesigned/Kit/SGRMotionPolicy.m \
     -framework UIKit -framework IOKit -framework QuartzCore -framework CoreGraphics -framework CoreImage -framework Foundation \
     -o "$OUT/TabBarHarness.app/TabBarHarness"

@@ -16,11 +16,13 @@ enum { SGRecapActiveDaysNeeded = 30, SGRecapTopLength = 5 };
 @property (nonatomic) NSUInteger activeDays;
 @property (nonatomic, readonly) BOOL eligible;
 @end
-// Every year with music plays, the latest first, each with its active days.
+// Every year with music plays through the current second, latest first.
 NSArray<SGRecapYear *> *SGRecapYears(NSArray<SGPlay *> *plays, NSCalendar *calendar);
+NSArray<SGRecapYear *> *SGRecapYearsAt(NSArray<SGPlay *> *plays, NSDate *now, NSCalendar *calendar);
 
 @interface SGRecap : NSObject
 @property (nonatomic, strong) NSDateInterval *year;
+@property (nonatomic, copy) NSCalendar *calendar;
 @property (nonatomic) NSUInteger plays, activeDays;
 @property (nonatomic) int64_t ms;
 @property (nonatomic, readonly) BOOL eligible;

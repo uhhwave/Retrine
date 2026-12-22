@@ -655,7 +655,7 @@
 "settings.artist.hide_in_header.header" = "Скрыть в шапке";
 "settings.artist.hide_on_page.footer" = "Видео и вкладки скрыты по умолчанию; выключите, чтобы показать. Остальное показано по умолчанию.";
 "settings.artist.hide_on_page.header" = "Скрыть на странице исполнителя";
-"settings.artist.hide_on_page.note" = "Работает только при английском языке Spotify.";
+"settings.artist.hide_on_page.note" = "В зависимости от языка Spotify некоторые разделы могут остаться видимыми.";
 "settings.artist.listeners_in_about.subtitle" = "В разделе «Об исполнителе» отображается число слушателей. Скройте «Об исполнителе», чтобы оно осталось под именем.";
 "settings.artist.listeners_in_about.title" = "Слушатели за месяц в «Об исполнителе»";
 "settings.artist.logo.accent" = "Акцент";
@@ -1041,6 +1041,7 @@
 
 "settings.environment.app_changes.message" = "Некоторые функции Retrine требуют изменений приложения, которые вносит только сборка IPA. Без них %@. Соберите IPA с Retrine вместо ручной инъекции .deb.";
 "settings.environment.app_changes.title" = "Установлено без изменений приложения от Retrine";
+"settings.environment.app_changes.and" = "и";
 "settings.environment.current_version.subtitle" = "Текущая версия: %@. Нажмите, чтобы узнать детали";
 "settings.environment.eevee.message" = "Retrine уже блокирует рекламу и добавляет тексты песен, а EeveeSpotify перехватывает те же части Spotify. При совместной работе Spotify может зависать при запуске или показывать неверные тексты. Переподпишите Spotify без EeveeSpotify.";
 "settings.environment.eevee.title" = "Также установлен EeveeSpotify";
@@ -1118,7 +1119,6 @@
 "settings.font.library.title" = "Бесплатные шрифты";
 "settings.font.more.header" = "Другие шрифты";
 "settings.font.row.title" = "Шрифт";
-"settings.font.style_count.format" = "%lu начертан.%@";
 "settings.font.title" = "Шрифт";
 "settings.font.yours.header" = "Ваши шрифты";
 
@@ -1424,6 +1424,9 @@
 "settings.karaoke.note.loads_on_open" = "Голосовая модель загружается при открытии Spotify.";
 "settings.karaoke.note.low_memory_cpu" = "Недостаточно свободной памяти для копии на Neural Engine, поэтому Караоке работает только на CPU.";
 "settings.karaoke.note.neural_engine_failed" = "Копия голосовой модели для Neural Engine: %@, поэтому Караоке работает на CPU до следующего запуска Spotify.";
+"settings.karaoke.note.neural_reason.failed_window" = "не удалось обработать фрагмент аудио";
+"settings.karaoke.note.neural_reason.timed_out" = "не удалось загрузить за %.0f минут";
+"settings.karaoke.note.neural_reason.not_loaded" = "не удалось загрузить";
 "settings.karaoke.note.neural_failed_cpu" = "Neural Engine не удалось загрузить голосовую модель, поэтому Караоке работает только на CPU.";
 "settings.karaoke.note.neural_timeout_cpu" = "Neural Engine не загрузил голосовую модель за %.0f мин, поэтому Караоке работает только на CPU.";
 "settings.karaoke.note.no_neural_engine" = "На этом iPhone нет подходящего Neural Engine для Караоке, поэтому используется CPU.";
@@ -1952,6 +1955,8 @@
 "settings.lyrics.study.setup" = "Чтобы видеть значения и пояснения, настройте сервис в разделе «Текст песни › Перевод и ИИ».";
 "settings.lyrics.study.subtitle" = "Показывает произношение в текущей строке. Удерживайте слово для разбора. Если настроен ИИ, ему отправляется каждая строка для определения значений.";
 "settings.lyrics.study.title" = "Изучение слов";
+"settings.lyrics.tap_highlight.subtitle" = "Выделять строку фоном при касании или нажатии";
+"settings.lyrics.tap_highlight.title" = "Подсветка при касании";
 "settings.lyrics.rhymes.subtitle" = "Подчёркивать рифмующиеся слова в конце близких строк";
 "settings.lyricslook.anchor" = "Положение текущей строки";
 "settings.lyricslook.anchor.center" = "По центру";
@@ -2222,6 +2227,7 @@
 "settings.mod.keychain.failed.title" = "Связка ключей не очищена";
 "settings.mod.keychain.title" = "Очистить Связку ключей";
 "settings.mod.language.chinese" = "简体中文";
+"settings.mod.language.czech" = "Čeština";
 
 "settings.mod.language.english" = "English";
 "settings.mod.language.footer" = "Применяется после перезапуска Spotify.";
@@ -3698,6 +3704,8 @@
 "settings.spatial.preview.a11y.degrees" = "Голос на %ld градусах от вас (%@)";
 "settings.spatial.preview.a11y.infront" = "Голос прямо перед вами";
 "settings.spatial.preview.a11y.label" = "Предпросмотр пространственного голоса: вы в центре поля точек, а голос — точка перед вами";
+"settings.spatial.preview.a11y.left" = "слева";
+"settings.spatial.preview.a11y.right" = "справа";
 "settings.spatial.preview.live" = "Отслеживает вашу голову. Поверните её — голос останется на месте в комнате, а остальная музыка повернётся с вами; если задержаться, голос снова окажется спереди.";
 "settings.spatial.preview.nopermission" = "Для Spotify отключён доступ к «Движению и фитнесу», поэтому голос остаётся спереди. Включите в Настройки > Конфиденциальность и безопасность > Движение и фитнес.";
 "settings.spatial.preview.off" = "Отслеживает вашу голову. Включите «Пространственный голос», чтобы слышать, как голос остаётся на месте при повороте.";
@@ -3805,6 +3813,7 @@
 "settings.stats.chart.run.weeks" = "%lu нед. в топ-%lu";
 "settings.stats.chart.run.years" = "%lu г. в топ-%lu";
 "settings.stats.days.plural" = "%lu дн.";
+"settings.stats.days.few" = "%lu дн.";
 "settings.stats.days.singular" = "%lu день";
 "settings.stats.empty" = "Пока ничего нет";
 "settings.stats.error.export_play_limit" = "История превышает лимит экспорта в один миллион прослушиваний. История на этом телефоне не изменена.";

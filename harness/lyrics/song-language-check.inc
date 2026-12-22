@@ -1,6 +1,6 @@
 #import "Redesigned/Lyrics/SongLanguage.h"
 
-static void songLanguageChecks(void) {
+static void songLanguageChecks(UIWindow *window) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSArray *keys = @[SGKeyLyricsTrackLanguages, SGKeyLyricsLanguageRules,
                       SGRKeyLyricsTranslation, SGRKeyLyricsPronunciation];
@@ -73,6 +73,30 @@ static void songLanguageChecks(void) {
     check(tapped && ruled && translation && !pronunciation && applied,
           @"a current Keep action still stores the selected display switches");
 
+    SGKaraokeKeepLines(track, lines);
+    SGRKaraokeView *page = [[SGRKaraokeView alloc] initWithFrame:CGRectMake(0, 0, 360, 600)];
+    page.traitOverrides.displayScale = 2;
+    [window addSubview:page];
+    autoTick(page);
+    HARNESS_AWAIT([page valueForKey:@"tops"] && item(page, @"Song Language"));
+    __block NSUInteger loads = 0;
+    SGHarnessSavedLoad = ^(NSArray *source, void (^finish)(BOOL)) {
+        if (source == lines) loads++;
+        finish(YES);
+    };
+    UIAction *japanese = (id)item(page, SGRLanguageName(@"ja"));
+    check(tap(japanese) && loads == 1 && shown() && [defaults boolForKey:SGRKeyLyricsPronunciation] &&
+          [(UIAction *)item(page, SGRLanguageName(@"ja")) state] == UIMenuElementStateOn,
+          @"view language pick loads once and follows the Japanese rule");
+    loads = 0;
+    check(tap(item(page, @"Automatic")) && loads == 1 && !SGLyricsTrackLanguage(track) &&
+          [(UIAction *)item(page, @"Automatic") state] == UIMenuElementStateOn,
+          @"view Automatic choice clears the override in one load");
+    loads = 0;
+    SGHarnessPlayingTrack = @"language-menu-next";
+    check(tap(japanese) && !loads && !SGLyricsTrackLanguage(track), @"old view language choice is inert");
+    SGHarnessSavedLoad = nil;
+    [page removeFromSuperview];
     for (NSString *key in keys) {
         if (saved[key] == NSNull.null) [defaults removeObjectForKey:key];
         else [defaults setObject:saved[key] forKey:key];

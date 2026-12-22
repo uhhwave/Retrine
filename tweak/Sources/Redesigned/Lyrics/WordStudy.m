@@ -140,7 +140,6 @@ static NSArray<UILabel *> *studyContinuations(UILabel *chip, CGFloat width, CGFl
     _time = -1;
     self.userInteractionEnabled = NO;
     self.isAccessibilityElement = YES;
-    [self render];
     return self;
 }
 
@@ -162,12 +161,13 @@ static NSArray<UILabel *> *studyContinuations(UILabel *chip, CGFloat width, CGFl
 - (void)applyRows:(NSArray *)rows {
     if (_words.rows == rows || !SGFlag(SGRKeyLyricsStudy, NO)) return;
     _words.rows = rows;
+    if (!_chips) return;
     [self render];
     _resize();
 }
 
 - (CGFloat)fitBelowLine:(CGFloat)lineHeight viewport:(CGFloat)height compact:(BOOL)compact {
-    if (_available != height - lineHeight || _viewport != height || _compact != compact) {
+    if (!_chips || _available != height - lineHeight || _viewport != height || _compact != compact) {
         _viewport = height;
         _available = height - lineHeight;
         _compact = compact;

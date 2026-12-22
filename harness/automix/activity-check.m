@@ -100,7 +100,7 @@ static SPTPlayerTrack *track(NSString *uid) {
         @"automix.fade_in_cuepoint.tempo":@"142"} : @{@"duration":@(duration * 1000)};
     return item;
 }
-static void report(NSString *uid, double position, double speed) {
+static void prepareReport(NSString *uid, double position, double speed) {
     state = [SPTPlayerState new];
     state.track = track(uid);
     state.future = [uid isEqual:@"a1"] ? @[track(@"b1")] : @[];
@@ -109,6 +109,9 @@ static void report(NSString *uid, double position, double speed) {
     state.duration = duration;
     state.isPlaying = YES;
     state.playbackSpeed = speed;
+}
+static void report(NSString *uid, double position, double speed) {
+    prepareReport(uid, position, speed);
     sendReport();
 }
 static void idle(void) {
@@ -183,7 +186,63 @@ int main(void) {
         now++;
         report(@"a1", 197, 1);
         idle();
+        for (int order = 0; order < 2; ++order) {
+            [player seekTo:20 relative:0 options:nil creatorTimestampPositionMs:0];
+            report(@"a1", 20, 1);
+            idle();
+            now++;
+            prepareReport(@"a1", 20, 1);
+            state.future = @[];
+            sendReport();
+            idle();
+            REQUIRE(!SGAutoMixCurrentTransition() && [diagnostics()[@"interrupted"] boolValue]);
+            now++;
+            report(@"a1", 20, 1);
+            REQUIRE(boundary.valid && delay == 175);
+            observers = observers.reverseObjectEnumerator.allObjects.mutableCopy;
+        }
+
         [player seekTo:20 relative:0 options:nil creatorTimestampPositionMs:0];
+        duration = 24;
+        now++;
+        report(@"a1", 20, 1);
+        idle();
+        REQUIRE([diagnostics()[@"interrupted"] boolValue]);
+        duration = 200;
+        now++;
+        report(@"a1", 20, 1);
+        REQUIRE(boundary.valid && delay == 175);
+
+        [player seekTo:20 relative:0 options:nil creatorTimestampPositionMs:0];
+        setBlend(0);
+        now++;
+        report(@"a1", 20, 1);
+        setBlend(5000);
+        idle();
+        REQUIRE([diagnostics()[@"interrupted"] boolValue]);
+
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        id replacement = [center addObserverForName:SGAutoMixTransitionDidChangeNotification object:nil queue:nil
+            usingBlock:^(NSNotification *note) { report(@"a1", 40, 1); }];
+        duration = 201;
+        now++;
+        report(@"a1", 20, 1);
+        [center removeObserver:replacement];
+        idle();
+        REQUIRE([diagnostics()[@"interrupted"] boolValue]);
+
+        id supersede = [center addObserverForName:SGAutoMixTransitionDidChangeNotification object:nil queue:nil
+            usingBlock:^(NSNotification *note) {
+                [player seekTo:20 relative:0 options:nil creatorTimestampPositionMs:0];
+            }];
+        duration = 200;
+        now++;
+        prepareReport(@"a1", 20, 1);
+        state.timestamp = [NSDate dateWithTimeIntervalSinceReferenceDate:now + 0.1];
+        sendReport();
+        [center removeObserver:supersede];
+        idle();
+        REQUIRE([diagnostics()[@"interrupted"] boolValue]);
         now++;
         report(@"a1", 20, 1);
         REQUIRE(boundary.valid && delay == 175);

@@ -51,6 +51,8 @@ UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cach
 @interface Swipe : NSObject
 @property (nonatomic, strong) UIViewController *from, *to;
 @property (nonatomic) BOOL isCancelled;
+@property (nonatomic) BOOL refuses;
+@property (nonatomic) NSUInteger registrations;
 @property (nonatomic, copy) void (^finish)(id);
 @end
 @implementation Swipe
@@ -58,6 +60,8 @@ UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cach
     return [key isEqual:UITransitionContextFromViewControllerKey] ? self.from : self.to;
 }
 - (BOOL)animateAlongsideTransition:(id)animation completion:(void (^)(id))completion {
+    self.registrations++;
+    if (self.refuses) return NO;
     self.finish = completion;
     return YES;
 }
@@ -108,6 +112,65 @@ static void toggle(BOOL show) {
     __block BOOL drained = NO;
     dispatch_async(dispatch_get_main_queue(), ^{ drained = YES; });
     while (!drained) [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:NSDate.distantFuture];
+}
+
+static void compactSwipes(Navigation *nav, UIView *title) {
+    modern = YES;
+    pinned = YES;
+    Swipe *refused = [Swipe new];
+    refused.refuses = YES;
+    nav.swipe = refused;
+    [title layoutSubviews];
+    checkMask(title, YES);
+    pinned = NO;
+    [title layoutSubviews];
+    [title layoutSubviews];
+    CHECK(refused.registrations == 1 && !refused.finish);
+    checkMask(title, NO);
+
+    Swipe *old = [Swipe new], *cancelled = [Swipe new];
+    nav.swipe = old;
+    [title layoutSubviews];
+    CHECK(old.finish);
+    pinned = YES;
+    nav.swipe = cancelled;
+    [title layoutSubviews];
+    CHECK(cancelled.finish);
+    old.finish(old);
+    [title layoutSubviews];
+    CHECK(cancelled.registrations == 1);
+    cancelled.isCancelled = YES;
+    nav.swipe = nil;
+    cancelled.finish(cancelled);
+    [title layoutSubviews];
+    checkMask(title, YES);
+
+    Swipe *pop = [Swipe new];
+    nav.swipe = pop;
+    [title layoutSubviews];
+    CHECK(pop.finish);
+    nav.swipe = nil;
+    pinned = NO;
+    [nav popViewControllerAnimated:NO];
+    pop.finish(pop);
+    [title layoutSubviews];
+    checkMask(title, NO);
+
+    Swipe *late = [Swipe new];
+    __weak UIView *released;
+    @autoreleasepool {
+        UIView *temporary = [NSClassFromString(@"_UINavigationBarTitleControl") new];
+        released = temporary;
+        nav.swipe = late;
+        [nav.view addSubview:temporary];
+        [temporary layoutSubviews];
+        CHECK(late.finish);
+        [temporary removeFromSuperview];
+        nav.swipe = nil;
+    }
+    CHECK(!released);
+    late.finish(late);
+    puts("PASS compact refusal, overlapping completion, cancellation, pop and released title");
 }
 
 int main(void) {
@@ -230,6 +293,7 @@ int main(void) {
             checkMask(large, YES);
         }
         puts("PASS compact title preference and pinned ownership on modern and legacy paths");
+        compactSwipes(nav, small);
     }
     return 0;
 }

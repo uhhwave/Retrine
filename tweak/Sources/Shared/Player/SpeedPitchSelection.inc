@@ -47,7 +47,7 @@ static void reselect(BOOL always, NSString *why) {
     Output *previous = music(), *next = choose();
     if (next == previous && !always) return;
     if (next != previous) invalidateDSPLocked();
-    closeProcessing();
+    if (!changingOutputs) closeProcessing();
     if (next != previous) {
         if (previous) {
             os_unfair_lock_lock(&sg_clockLock);
@@ -65,6 +65,6 @@ static void reselect(BOOL always, NSString *why) {
     SGPlayerInvalidateSource();
     tellWatchers();
     if (next) atomic_store(&next->stageGeneration, atomic_load(&next->formatVerified));
-    openProcessing();
+    if (!changingOutputs) openProcessing();
     applyToFormat();
 }

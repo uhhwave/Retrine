@@ -214,7 +214,7 @@ static NSArray<NSString *> *textsOf(NSArray<SGKaraokeLine *> *lines) {
     UIDeferredMenuElement *tools = [UIDeferredMenuElement elementWithUncachedProvider:^(void (^completion)(NSArray<UIMenuElement *> *)) {
         completion(@[[SGRKaraokeView songToolsFor:track view:weakSelf]]);
     }];
-    UIMenu *songLanguage = SGRSongLanguageMenu(track, _detectedLanguage, ^{ [weakSelf translationsChanged]; });
+    UIMenu *songLanguage = SGRSongLanguageMenu(track, _detectedLanguage, nil);
     NSMutableArray<UIMenuElement *> *groups = [NSMutableArray array];
     if (items.count) [groups addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:items]];
     [groups addObject:songLanguage];

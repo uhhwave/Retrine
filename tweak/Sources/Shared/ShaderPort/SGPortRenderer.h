@@ -30,9 +30,18 @@ SGPortCompileMetrics SGPortCompilation(void);
 void SGPortSkipPreparation(void);
 void SGPortCancelPreparation(NSProgress *job);
 
+typedef NS_ENUM(NSUInteger, SGPortFailure) {
+    SGPortFailureNone,
+    SGPortFailurePermanent,
+    SGPortFailureRetryable,
+    SGPortFailureSuspended,
+};
+SGPortFailure SGPortCommandFailure(NSError *error);
+
 @interface SGPortRenderer : NSObject
 @property (nonatomic, readonly) id<MTLDevice> device;
 @property (nonatomic, readonly) NSString *problem;
+@property (nonatomic, readonly) SGPortFailure failure;
 @property (nonatomic, readonly) BOOL wantsLyrics;
 @property (nonatomic, readonly) BOOL wantsWordAtlas;
 @property (nonatomic, readonly) BOOL feedback, wantsClip, wantsText;

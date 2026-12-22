@@ -3,6 +3,7 @@
 #import "SGRPress.h"
 #import "SGRHeroVeil.h"
 #import "SGRTokens.h"
+#import "Redesigned/Theme/SGRTheme.h"
 
 // A scrolling press waits this long for the finger to rest, and is over once it moves this far: a scroll view
 // waits about as long before it hands a touch to what is under it.
@@ -19,12 +20,20 @@ static const NSTimeInterval kNudgeOut = 0.12;
 // The row's wash, inset from the cell's edges so its corners show.
 static const CGFloat kRowInsetX = 8, kRowInsetY = 2, kRowRadius = 10;
 
+@interface SGRThemePalette (Press)
+- (UIColor *)pressInkWithAlpha:(CGFloat)alpha;
+@end
+
+static UIColor *pressInk(NSString *page, CGFloat alpha) {
+    return [SGRThemeForPage(page) pressInkWithAlpha:alpha] ?: [SGRPrimary() colorWithAlphaComponent:alpha];
+}
+
 static UIColor *platterColor(void) {
-    return [UIColor colorWithWhite:1 alpha:SGRIncreaseContrast() ? 0.22 : 0.14];
+    return pressInk(@"player", SGRIncreaseContrast() ? 0.22 : 0.14);
 }
 
 static UIColor *rowWashColor(void) {
-    return [UIColor colorWithWhite:1 alpha:SGRIncreaseContrast() ? 0.14 : 0.09];
+    return pressInk(@"detail", SGRIncreaseContrast() ? 0.14 : 0.09);
 }
 
 #pragma mark - the watcher
@@ -324,6 +333,7 @@ static void washRow(UIView *cell, BOOL pressed) {
     [wash removeAnimationForKey:@"opacity"];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
+    if (pressed) wash.backgroundColor = rowWashColor().CGColor;
     wash.opacity = to;
     [CATransaction commit];
     // On at once, the way a table view highlights; off over a fade.

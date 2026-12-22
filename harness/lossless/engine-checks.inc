@@ -2,12 +2,13 @@ static NSString *assetPath;
 static double fixtureRate;
 static dispatch_semaphore_t arrived, resume, inWait;
 static dispatch_block_t beforeCommit, betweenBounds, delayedError, duringError;
-static BOOL holdCapture, deferError;
+static BOOL holdCapture, deferError, timeoutCapture;
+static dispatch_block_t partialCapture;
 static dispatch_time_t parkDelay;
 static enum { Clock, Cancel, BeforeWait } parkMode;
 static enum { Good, OpenFailure, SeekFailure, ReadFailure, EmptyFirst, PrefixFailure, LaterFailure } fault;
 static ExtAudioFileRef playbackReader;
-static unsigned searchSeeks, prefixReads;
+static unsigned searchSeeks, prefixReads, searchOpens;
 static atomic_uint failuresReported;
 static uint64_t reportedToken;
 
@@ -47,7 +48,16 @@ static int captureClock(useconds_t delay) {
         return 0;
     }
     if (sg_capState == kArmed) {
-        for (uint64_t f = 0; sg_capState == kArmed; f += 512) blockAt(f, YES, NO);
+        if (timeoutCapture) {
+            if (!sg_capFill) blockAt(0, YES, NO);
+            return 0;
+        }
+        if (partialCapture) {
+            dispatch_block_t b = partialCapture;
+            partialCapture = nil;
+            b();
+        }
+        for (uint64_t f = sg_capFill; f < 384000 && sg_capState == kArmed; f += 512) blockAt(f, YES, NO);
         return 0;
     }
     return usleep(delay);
@@ -56,6 +66,7 @@ static OSStatus testOpen(CFURLRef url, ExtAudioFileRef *file) {
     if (sg_reader.file && fault == OpenFailure) return kAudioFileFileNotFoundError;
     OSStatus status = ExtAudioFileOpenURL(url, file);
     if (!status && sg_reader.file) playbackReader = *file;
+    if (!status && !sg_reader.file) ++searchOpens;
     return status;
 }
 static OSStatus testSeek(ExtAudioFileRef file, SInt64 at) {
@@ -96,8 +107,9 @@ static long testPark(dispatch_semaphore_t wake, dispatch_time_t delay) {
 }
 static NSDictionary *runAnchor(uint64_t token, uint64_t epoch) {
     NSString *error;
-    NSDictionary *result = SGLosslessAnchorReserved(token, epoch, assetPath, 0, &error);
-    if (!result) HARNESS_CHECK(error.length);
+    SGLosslessAnchorFailure reason;
+    NSDictionary *result = SGLosslessAnchorReserved(token, epoch, assetPath, 0, &error, &reason);
+    if (!result) HARNESS_CHECK(error.length && reason == SGLosslessAnchorTransient);
     return result;
 }
 static uint64_t admit(void) {
@@ -115,10 +127,12 @@ static void stop(void) {
 }
 static void prepare(NSString *directory, int rate) {
     assetPath = [directory stringByAppendingPathComponent:[NSString stringWithFormat:@"%d.flac", rate]];
-    sg_capRate = fixtureRate = rate;
+    fixtureRate = rate;
     barriers();
 }
 static void precommitRace(BOOL changeEpoch) {
+    uint64_t replaced = sg_replaced;
+    HARNESS_CHECK(replaced > 0);
     uint64_t epoch = sourceEpoch, a = admit();
     beforeCommit = ^{ dispatch_semaphore_signal(arrived); await(resume); };
     dispatch_semaphore_t finished = dispatch_semaphore_create(0);
@@ -131,7 +145,58 @@ static void precommitRace(BOOL changeEpoch) {
     blockAt(sg_capNext, NO, NO);
     dispatch_semaphore_signal(resume);
     await(finished);
-    HARNESS_CHECK(!SGLosslessPlaying());
+    HARNESS_CHECK(!SGLosslessPlaying() && !sg_anchorEpoch && sg_replaced == replaced);
+    stop();
+}
+
+static void exerciseCapture(NSString *directory) {
+    NSString *error;
+    parkMode = Cancel;
+    prepare(directory, 96000);
+    uint64_t first = admit();
+    HARNESS_CHECK(runAnchor(first, sourceEpoch));
+    await(inWait);
+    HARNESS_CHECK(sg_capFill == 384000 && sg_capRate == 96000);
+    blockAt(sg_capNext, NO, YES);
+    NSDictionary *check = SGLosslessCheck(&error);
+    HARNESS_CHECK(sg_capFill == 96000 && [check[@"offset_frames"] isEqual:@0]);
+    HARNESS_CHECK([check[@"replaced_s"] doubleValue] == 512.0/96000);
+    fixtureRate = 44100;
+    check = SGLosslessCheck(&error);
+    HARNESS_CHECK(sg_capFill == 44100 && check[@"note"] && !check[@"offset_frames"]);
+    stop();
+
+    prepare(directory, 44100);
+    uint64_t token = admit();
+    HARNESS_CHECK(sg_replaced == 512 && runAnchor(token, sourceEpoch));
+    await(inWait);
+    HARNESS_CHECK(sg_replaced == 0 && sg_capFill == 176400 && sg_capRate == 44100);
+    blockAt(sg_capNext, NO, YES);
+    HARNESS_CHECK([[SGLosslessCheck(&error) objectForKey:@"replaced_s"] doubleValue] == 512.0/44100);
+    stop();
+
+    token = admit();
+    timeoutCapture = YES;
+    HARNESS_CHECK(!record(4, token, sourceEpoch, &error) && sg_capState == kIdle && sg_capFill == 512);
+    timeoutCapture = NO;
+    releaseCapture();
+    partialCapture = ^{
+        for (NSNumber *invalid in @[@0, @(-1), @(NAN), @(INFINITY), @192000]) {
+            fixtureRate = invalid.doubleValue;
+            blockAt(0, YES, NO);
+            HARNESS_CHECK(!sg_capFill && sg_capState == kArmed);
+        }
+        fixtureRate = 44100;
+        blockAt(0, YES, NO);
+        HARNESS_CHECK(sg_capFill == 512 && sg_capLength == 44100);
+        fixtureRate = 96000;
+        blockAt(512, YES, NO);
+        HARNESS_CHECK(sg_capFill == 512 && sg_capStart == 512 && sg_capLength == 96000);
+        blockAt(0, YES, NO);
+        HARNESS_CHECK(sg_capFill == 512 && sg_capStart == 0);
+    };
+    HARNESS_CHECK(record(1, token, sourceEpoch, &error) && sg_capFill == 96000 && sg_capRate == 96000);
+    releaseCapture();
     stop();
 }
 static void exerciseRing(NSString *directory, int rate) {
@@ -191,6 +256,7 @@ static void runEngineChecks(NSString *directory) {
     [NSNotificationCenter.defaultCenter addObserverForName:SGLosslessWriterFailed object:nil queue:nil usingBlock:^(NSNotification *note) {
         reportedToken = [note.object unsignedLongLongValue]; ++failuresReported;
     }];
+    exerciseCapture(directory);
     prepare(directory, 44100);
     NSString *candidate = [directory stringByAppendingPathComponent:@"candidate.flac"];
     HARNESS_CHECK(!link(assetPath.fileSystemRepresentation, candidate.fileSystemRepresentation));
@@ -203,7 +269,18 @@ static void runEngineChecks(NSString *directory) {
     dispatch_sync(queue(), ^{});
     NSString *other = [directory stringByAppendingPathComponent:@"silent.flac"];
     HARNESS_CHECK(!rename(other.fileSystemRepresentation, candidate.fileSystemRepresentation));
-    HARNESS_CHECK(!SGLosslessAnchor(candidate, 0, &error) && [error hasPrefix:@"no match"] && !SGLosslessPlaying());
+    unsigned before = searchOpens;
+    for (int i = 0; i < 3; ++i) {
+        uint64_t t = admit();
+        SGLosslessAnchorFailure reason;
+        HARNESS_CHECK(!SGLosslessAnchorReserved(t, sourceEpoch, candidate, 0, &error, &reason));
+        HARNESS_CHECK(reason == SGLosslessAnchorCorrelation && !SGLosslessPlaying());
+        SGLosslessCancel(t, i == 2);
+        dispatch_sync(queue(), ^{});
+        HARNESS_CHECK((sg_coarse != NULL) == (i < 2));
+    }
+    HARNESS_CHECK(searchOpens == before + 1);
+    printf("PASS three no-match attempts, %u search decode\n", searchOpens - before);
     blockAt(sg_capNext, NO, NO);
     stop();
     barriers();
@@ -242,6 +319,12 @@ static void runEngineChecks(NSString *directory) {
             if (sg_writer) HARNESS_CHECK(!dispatch_group_wait(sg_writer, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)));
         });
         HARNESS_CHECK(!SGLosslessPlaying());
+        if (mode == 1) {
+            HARNESS_CHECK(sg_coarse);
+            SGLosslessCancel(token, YES);
+            dispatch_sync(queue(), ^{});
+            HARNESS_CHECK(!sg_coarse);
+        }
         stop();
         HARNESS_CHECK(atomic_load(&installedObserver) == NULL);
     }

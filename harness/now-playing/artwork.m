@@ -306,6 +306,10 @@ NSURL *SGMotionMadeFile(NSString *key) {
     return [cacheRoot URLByAppendingPathComponent:[name stringByAppendingPathExtension:@"mp4"]];
 }
 
+NSURL *SGMotionCardFile(NSString *key) {
+    return SGMotionMadeFile([@"card\n" stringByAppendingString:key]);
+}
+
 static UIImage *image(UIColor *color) {
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
     format.scale = 1;
@@ -330,13 +334,15 @@ static UIImage *image(UIColor *color) {
 }
 @end
 static NSUInteger makeFileCalls;
-void SGMotionMakeFile(NSURL *file, BOOL (^write)(void), void (^done)(BOOL)) {
+void SGMotionMakeFile(NSURL *file, BOOL warm, BOOL (^write)(NSURL *), void (^done)(BOOL)) {
     @synchronized (cacheRoot) { makeFileCalls++; }
     static dispatch_queue_t store;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ store = dispatch_queue_create("harness.motion.store", DISPATCH_QUEUE_SERIAL); });
     dispatch_async(store, ^{
-        done([NSFileManager.defaultManager fileExistsAtPath:file.path] || write());
+        NSFileManager *fm = NSFileManager.defaultManager;
+        NSURL *stage = [file URLByAppendingPathExtension:@"stage"];
+        done([fm fileExistsAtPath:file.path] || (write(stage) && [fm moveItemAtURL:stage toURL:file error:nil]));
     });
 }
 SGAppFont SGAppFontDrawn(void) { return SGAppFontSystem; }

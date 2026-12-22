@@ -91,7 +91,7 @@ static void restoreFit(UIView *cell, const void *key) {
     objc_setAssociatedObject(cell, key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-static void fitLine(UIView *cell, const void *key, UIView *row, UIView *line, CGFloat leading, CGFloat end, BOOL rtl) {
+static UILabel *fitLabel(UIView *row, UIView *line) {
     UILabel *label = (id)SGFirstView(line, ^BOOL(UIView *v) {
         if (![v isKindOfClass:UILabel.class]) return NO;
         for (UIView *p = v; p && p != row; p = p.superview)
@@ -99,7 +99,11 @@ static void fitLine(UIView *cell, const void *key, UIView *row, UIView *line, CG
                 [p.accessibilityIdentifier isEqual:@"Components.UI.19andOverIcon"]) return NO;
         return YES;
     });
-    if (!label || !CGAffineTransformIsIdentity(label.transform)) return;
+    return label && CGAffineTransformIsIdentity(label.transform) ? label : nil;
+}
+
+static void fitLine(UIView *cell, const void *key, UIView *row, UILabel *label, CGFloat leading, CGFloat end,
+                    BOOL rtl, UIView *const __strong *marks, NSUInteger count) {
     if (label.numberOfLines == 1 && label.lineBreakMode != NSLineBreakByTruncatingTail)
         label.lineBreakMode = NSLineBreakByTruncatingTail;
     if (key == &kSubtitleFit && ![label.textColor isEqual:SGRSecondary()]) label.textColor = SGRSecondary();
@@ -107,8 +111,8 @@ static void fitLine(UIView *cell, const void *key, UIView *row, UIView *line, CG
     CGFloat width = row.bounds.size.width;
     CGFloat start = rtl ? width - CGRectGetMaxX(box) : CGRectGetMinX(box);
     CGFloat stop = start + box.size.width;
-    for (NSString *identifier in @[@"Components.UI.ExplicitIcon", @"Components.UI.19andOverIcon", @"Components.UI.PlayIndicator"]) {
-        UIView *mark = SGRFindByIdentifier(row, identifier, NULL);
+    for (NSUInteger i = 0; i < count; i++) {
+        UIView *mark = marks[i];
         if (!mark || !SGRVisibleThroughRow(mark, row)) continue;
         CGRect badge = [mark convertRect:mark.bounds toView:row];
         if (CGRectGetMaxY(badge) <= CGRectGetMinY(box) || CGRectGetMinY(badge) >= CGRectGetMaxY(box)) continue;
@@ -162,8 +166,17 @@ static BOOL applyRow(UIView *cell) {
         end = (rtl ? row.bounds.size.width - CGRectGetMaxX(frame) : CGRectGetMinX(frame)) - SGRGrid;
     }
     if (!art) leading = SGRSideMargin;
-    fitLine(cell, &kTitleFit, row, title, leading, end, rtl);
-    fitLine(cell, &kSubtitleFit, row, subtitle, leading, end, rtl);
+    UILabel *main = fitLabel(row, title), *detail = fitLabel(row, subtitle);
+    if (main || detail) {
+        UIView *marks[] = {
+            SGRFindByIdentifier(row, @"Components.UI.ExplicitIcon", NULL),
+            SGRFindByIdentifier(row, @"Components.UI.19andOverIcon", NULL),
+            SGRFindByIdentifier(row, @"Components.UI.PlayIndicator", NULL),
+        };
+        NSUInteger count = sizeof(marks) / sizeof(*marks);
+        if (main) fitLine(cell, &kTitleFit, row, main, leading, end, rtl, marks, count);
+        if (detail) fitLine(cell, &kSubtitleFit, row, detail, leading, end, rtl, marks, count);
+    }
 
     applyHairline(row, leading, rtl);
     return YES;

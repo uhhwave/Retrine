@@ -281,7 +281,7 @@ else
   done
 fi
 # Localized InfoPlist.strings wins over the overlay's English permission text.
-echo "==> Korean permission prompts (ko InfoPlist.strings)"
+echo "==> Localized permission prompts (InfoPlist.strings)"
 python3 -B "$ROOT/scripts/patch-infoplist-ko.py" "$APP" "$APP_DIR" "$IN"
 
 if [ -n "$PREBUILT" ]; then

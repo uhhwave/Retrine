@@ -224,6 +224,8 @@ void SGRequireClasses(NSArray<NSString *> *names) {}
 @property (nonatomic) BOOL isAttached;
 @end
 @implementation SPTVideoSurfaceImpl @end
+@interface HarnessSPTVideoSurfaceImpl : SPTVideoSurfaceImpl @end
+@implementation HarnessSPTVideoSurfaceImpl @end
 
 @interface _TtC28NowPlaying_ContentLayersImpl23HorizontalVideoCellImpl : UIView @end
 @implementation _TtC28NowPlaying_ContentLayersImpl23HorizontalVideoCellImpl @end
@@ -542,7 +544,7 @@ static void runChecks(void) {
         [[_TtC28NowPlaying_ContentLayersImpl23HorizontalVideoCellImpl alloc] initWithFrame:CGRectMake(0, 0, 393, 220)];
     [clipScroll addSubview:hCell];
 
-    SPTVideoSurfaceImpl *contentSurface = [[SPTVideoSurfaceImpl alloc] initWithFrame:CGRectMake(0, 0, 393, 220)];
+    SPTVideoSurfaceImpl *contentSurface = [[HarnessSPTVideoSurfaceImpl alloc] initWithFrame:CGRectMake(0, 0, 393, 220)];
     contentSurface.identifier = @"now-playing-view";
     contentSurface.isAttached = NO;
     [hCell addSubview:contentSurface];

@@ -465,6 +465,7 @@ void SGRPlayerMotionFieldLaidOut(void);
 BOOL SGRPlayerIsVisible(void);
 // An interactive close has begun (viewWillDisappear) and has not finished yet, while the field is still in its window.
 BOOL SGRPlayerClosePending(void);
+void SGRPlayerFieldMorphChanged(id morph, BOOL active);
 // The settled field in window coordinates, or CGRectNull. Coverage requires didAppear and a finished
 // opening morph, and ends at willDisappear. Moving or resizing a settled field also notifies.
 CGRect SGRSettledPlayerRect(UIWindow *window);

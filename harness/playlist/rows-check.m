@@ -126,11 +126,21 @@ __attribute__((constructor(101))) static void sgr_rowsDefaults(void) {
     [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"spotifyglass.redesign"];
 }
 
-static CGRect hairlineOf(BOOL rtl) {
+@interface MarkerProbe : UIView
+@property(nonatomic) NSUInteger reads;
+@end
+@implementation MarkerProbe
+- (NSString *)accessibilityIdentifier {
+    _reads++;
+    return [super accessibilityIdentifier];
+}
+@end
+
+static CGRect hairlineOf(BOOL rtl, NSString *identifier) {
     UISemanticContentAttribute direction = rtl ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
     UIView *cell = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 402, 64)];
     UIView *row = [[UIView alloc] initWithFrame:cell.bounds];
-    row.accessibilityIdentifier = @"Encore.ListRow";
+    row.accessibilityIdentifier = identifier;
     cell.semanticContentAttribute = row.semanticContentAttribute = direction;
     [cell addSubview:row];
     UIView *art = [[UIView alloc] initWithFrame:CGRectMake(rtl ? 402 - 16 - 48 : 16, 8, 48, 48)];
@@ -147,19 +157,45 @@ static CGRect hairlineOf(BOOL rtl) {
     UIView *menu = [[UIView alloc] initWithFrame:CGRectMake(rtl ? 16 : 342, 10, 44, 44)];
     menu.accessibilityIdentifier = @"Components.UI.ContextMenuButton";
     [row addSubview:menu];
+    // Track.Row also has one unsuccessful Encore.ListRow search.
+    NSUInteger rowMisses = [identifier isEqual:@"Track.Row"] ? 1 : 0;
+    MarkerProbe *probe = [MarkerProbe new];
+    [row addSubview:probe];
     UIView *badge = [[UIView alloc] initWithFrame:CGRectMake(rtl ? 312 : 76, 34, 14, 14)];
     badge.accessibilityIdentifier = @"Components.UI.ExplicitIcon";
     [row addSubview:badge];
     UIView *signal = [[UIView alloc] initWithFrame:CGRectMake(rtl ? 310 : 76, 9, 16, 16)];
     signal.accessibilityIdentifier = @"Components.UI.PlayIndicator";
     [row addSubview:signal];
+    probe.reads = 0;
     HARNESS_CHECK(applyRow(cell));
+    HARNESS_CHECK(probe.reads == rowMisses + 3);
     HARNESS_CHECK(CGRectEqualToRect(title.frame, CGRectMake(rtl ? 68 : 96, 6, 238, 22)));
     HARNESS_CHECK(CGRectEqualToRect(subtitle.frame, CGRectMake(rtl ? 68 : 94, 31, 240, 20)));
     HARNESS_CHECK(title.lineBreakMode == NSLineBreakByTruncatingTail && [subtitle.textColor isEqual:SGRSecondary()]);
     badge.hidden = signal.hidden = YES;
     HARNESS_CHECK(applyRow(cell));
     HARNESS_CHECK(title.frame.size.width == 258 && subtitle.frame.size.width == 258);
+    UIView *holder = [[UIView alloc] initWithFrame:row.bounds];
+    [row addSubview:holder];
+    UIView *age = [[UIView alloc] initWithFrame:CGRectMake(rtl ? 86 : 300, 20, 16, 20)];
+    age.accessibilityIdentifier = @"Components.UI.19andOverIcon";
+    [holder addSubview:age];
+    HARNESS_CHECK(applyRow(cell));
+    HARNESS_CHECK(CGRectEqualToRect(title.frame, CGRectMake(rtl ? 106 : 76, 6, 220, 22)));
+    HARNESS_CHECK(CGRectEqualToRect(subtitle.frame, CGRectMake(rtl ? 106 : 76, 31, 220, 20)));
+    holder.hidden = YES;
+    HARNESS_CHECK(applyRow(cell));
+    HARNESS_CHECK(title.frame.size.width == 258 && subtitle.frame.size.width == 258);
+    [age removeFromSuperview];
+    UIView *replacement = [[UIView alloc] initWithFrame:CGRectMake(rtl ? 106 : 280, 31, 16, 16)];
+    replacement.accessibilityIdentifier = age.accessibilityIdentifier;
+    [row addSubview:replacement];
+    HARNESS_CHECK(applyRow(cell));
+    HARNESS_CHECK(title.frame.size.width == 258 && subtitle.frame.size.width == 200);
+    title.transform = subtitle.transform = CGAffineTransformMakeScale(0.9, 0.9);
+    probe.reads = 0;
+    HARNESS_CHECK(applyRow(cell) && probe.reads == rowMisses);
     CALayer *line = nil;
     for (CALayer *layer in row.layer.sublayers) if (CGRectGetHeight(layer.frame) < 1) line = layer;
     if (!line || line.hidden || CGRectGetWidth(line.frame) < 1)
@@ -182,8 +218,9 @@ int main(int argc, char *argv[]) {
         checkPlaylistDetails();
         [NSNotificationCenter.defaultCenter postNotificationName:SGWillRestartNotification object:nil];
 #endif
-        expect(@"left to right", hairlineOf(NO), 76, 386);
-        expect(@"right to left", hairlineOf(YES), 16, 326);
+        expect(@"left to right", hairlineOf(NO, @"Encore.ListRow"), 76, 386);
+        expect(@"right to left", hairlineOf(YES, @"Encore.ListRow"), 16, 326);
+        expect(@"liked artist", hairlineOf(NO, @"Track.Row"), 76, 386);
         NSLog(@"[harness] PASS rows");
         fprintf(stderr, "[harness] PASS rows\n");
     }

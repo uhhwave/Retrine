@@ -41,14 +41,13 @@ UIImage *SGSymbolImage(NSString *name) {
     return [image imageByApplyingSymbolConfiguration:config] ?: image;
 }
 
-// SPTEncoreIcon exposes one class method per glyph ("podcasts", "heart"), 538 of them in 9.1.78.
+static id encoreGlyph(NSString *name);
+
 static UIView *encoreView(NSString *name, UIColor *color) {
-    Class icon = NSClassFromString(@"SPTEncoreIcon");
     Class view = NSClassFromString(@"SPTEncoreIconView");
     name = name.length ? name : @"star";
-    if (!view || ![SGEncoreGlyphNames() containsObject:name]) return nil;
-    SEL glyphSel = NSSelectorFromString(name);
-    id glyph = ((id (*)(id, SEL))objc_msgSend)(icon, glyphSel);
+    if (!view) return nil;
+    id glyph = encoreGlyph(name);
     SPTEncoreIconView *encore = glyph ? [[view alloc] initWithIcon:glyph] : nil;
     [encore setForegroundColor:color];
     return encore;
@@ -91,13 +90,11 @@ static BOOL notAGlyph(NSString *name) {
     return [name hasPrefix:@"_"] || [name hasPrefix:@"."] || [names containsObject:name];
 }
 
-// The class methods on SPTEncoreIcon's metaclass that take nothing and return an object, each called
-// once and kept when what it returns has a name.
-NSArray<NSString *> *SGEncoreGlyphNames(void) {
-    static NSArray<NSString *> *glyphs;
-    if (glyphs) return glyphs;
+static NSSet<NSString *> *glyphSelectors(void) {
+    static NSSet *selectors;
+    if (selectors) return selectors;
     Class icon = NSClassFromString(@"SPTEncoreIcon");
-    NSMutableArray<NSString *> *found = [NSMutableArray array];
+    NSMutableSet *eligible = [NSMutableSet set];
     unsigned int count = 0;
     Method *methods = icon ? class_copyMethodList(object_getClass(icon), &count) : NULL;
     for (unsigned int i = 0; i < count; i++) {
@@ -106,14 +103,31 @@ NSArray<NSString *> *SGEncoreGlyphNames(void) {
         if (method_getNumberOfArguments(methods[i]) != 2 || [name containsString:@":"] || notAGlyph(name)) continue;
         const char *types = method_getTypeEncoding(methods[i]);
         if (!types || types[0] != '@') continue;
-        @try {
-            id glyph = ((id (*)(id, SEL))objc_msgSend)(icon, method_getName(methods[i]));
-            if ([glyph respondsToSelector:@selector(name)] && [[glyph name] isKindOfClass:NSString.class] && [glyph name].length) [found addObject:name];
-        } @catch (NSException *e) {
-            SGLog(@"tab icons: +[SPTEncoreIcon %@] threw %@", name, e.reason);
-        }
+        [eligible addObject:name];
     }
     free(methods);
+    selectors = eligible.copy;
+    return selectors;
+}
+
+static id encoreGlyph(NSString *name) {
+    NSString *selector = [glyphSelectors() member:name];
+    if (!selector) return nil;
+    @try {
+        id glyph = ((id (*)(id, SEL))objc_msgSend)(NSClassFromString(@"SPTEncoreIcon"), NSSelectorFromString(selector));
+        id value = [glyph respondsToSelector:@selector(name)] ? [glyph name] : nil;
+        if ([value isKindOfClass:NSString.class] && [value length]) return glyph;
+    } @catch (NSException *e) {
+        SGLog(@"tab icons: +[SPTEncoreIcon %@] threw %@", name, e.reason);
+    }
+    return nil;
+}
+
+NSArray<NSString *> *SGEncoreGlyphNames(void) {
+    static NSArray<NSString *> *glyphs;
+    if (glyphs) return glyphs;
+    NSMutableArray<NSString *> *found = [NSMutableArray array];
+    for (NSString *name in glyphSelectors()) if (encoreGlyph(name)) [found addObject:name];
     glyphs = [found sortedArrayUsingSelector:@selector(caseInsensitiveCompare:)];
     SGLog(@"tab icons: %lu Encore glyphs", (unsigned long)glyphs.count);
     return glyphs;

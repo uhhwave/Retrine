@@ -1,4 +1,5 @@
 #import <Foundation/Foundation.h>
+#import <sys/stat.h>
 #import "Redesigned/Album/AlbumSpotifyCounts.h"
 #import "Core/SGPrefs.h"
 #import "Shared/SpotifyMetadata/SGStreamNumber.h"
@@ -115,6 +116,83 @@ static void coverChecks(void) {
     check(!SGRPageFullCover(albumKey) && !SGRPageFullCover(playlistKey), @"reset preserves stock fallback");
     [prefs removeObjectForKey:SGKeyStock]; SGPrefsChanged();
 }
+@interface ManualTrackStore : SGSpotifyTrackCounts
+@property (nonatomic, strong) dispatch_queue_t persistenceQueue;
+@property (nonatomic, copy) dispatch_block_t deadline;
+@property (nonatomic) NSUInteger scheduled;
+@end
+@implementation ManualTrackStore
+- (void)schedulePersistence:(dispatch_block_t)save onQueue:(dispatch_queue_t)queue {
+    self.scheduled++;
+    self.persistenceQueue = queue;
+    self.deadline = save;
+}
+- (void)fireDeadline {
+    dispatch_block_t save = self.deadline;
+    self.deadline = nil;
+    dispatch_async(self.persistenceQueue, save);
+    [self awaitPersistence];
+}
+- (void)awaitPersistence {
+    __block BOOL finished = NO;
+    dispatch_async(self.persistenceQueue, ^{
+        dispatch_async(dispatch_get_main_queue(), ^{ finished = YES; });
+    });
+    waitFor(^BOOL { return finished; });
+}
+@end
+
+static void persistenceChecks(NSURL *dir) {
+    NSURL *url = [dir URLByAppendingPathComponent:@"bounded.plist"];
+    NSMutableDictionary *seed = [NSMutableDictionary dictionary];
+    NSDate *now = NSDate.date;
+    for (int i = 1; i <= 2048; i++) {
+        NSString *uri = [NSString stringWithFormat:@"spotify:track:%022d", i];
+        seed[uri] = @{@"counts": @{uri: @7}, @"saved": [now dateByAddingTimeInterval:-3000 + i],
+                      @"expires": [now dateByAddingTimeInterval:i == 2 ? -1 : 3600]};
+    }
+    check([seed writeToURL:url atomically:YES], @"seed full track cache");
+    NSData *original = [NSData dataWithContentsOfURL:url];
+    __block NSUInteger requests = 0;
+    ManualTrackStore *store = [[ManualTrackStore alloc] initWithCacheURL:url transport:^(NSString *path, NSData *body, SGSpotifyMetadataReply done) {
+        requests++;
+        done(nil, 404, nil);
+    }];
+    BOOL (^live)(void) = ^BOOL { return YES; };
+    __block NSUInteger received = 0;
+    void (^negative)(NSNumber *) = ^(NSNumber *count) {
+        check(!count && NSThread.isMainThread, @"expired or missing track delivered on main");
+        received++;
+    };
+    [store loadTrack:two current:live completion:negative];
+    waitFor(^BOOL { return received == 1; });
+    [store loadTrack:two current:live completion:negative];
+    check(received == 2 && requests == 1, @"negative entry available immediately before persistence");
+    NSString *next = @"spotify:track:0000000000000000002049";
+    [store loadTrack:next current:live completion:negative];
+    waitFor(^BOOL { return received == 3; });
+    [store loadTrack:one current:live completion:negative];
+    waitFor(^BOOL { return received == 4; });
+    check(requests == 3 && store.scheduled == 1 && [[NSData dataWithContentsOfURL:url] isEqual:original],
+          @"oldest row evicted in memory, successive batches keep first deadline without writing");
+    [store fireDeadline];
+    NSDictionary *saved = [NSDictionary dictionaryWithContentsOfURL:url];
+    check(saved.count == 2048 && saved[one] && saved[two] && saved[next] && !saved[missing],
+          @"one coalesced write contains all batches within the track limit");
+    [store loadTrack:missing current:live completion:negative];
+    waitFor(^BOOL { return received == 5; });
+    [NSNotificationCenter.defaultCenter postNotificationName:@"UIApplicationDidEnterBackgroundNotification" object:nil];
+    [store awaitPersistence];
+    check([NSDictionary dictionaryWithContentsOfURL:url][missing] != nil, @"background flush precedes deadline");
+    NSFileHandle *file = [NSFileHandle fileHandleForReadingFromURL:url error:nil];
+    [store fireDeadline];
+    NSDictionary *attributes = [NSFileManager.defaultManager attributesOfItemAtPath:url.path error:nil];
+    struct stat info;
+    check(file && !fstat(file.fileDescriptor, &info) && info.st_ino == attributes.fileSystemFileNumber,
+          @"old deadline does not replace the flushed file");
+    [file closeFile];
+}
+
 static void streamChecks(NSURL *dir) {
     check([SGStreamNumber(@12345678901) isEqual:@"12,345,678,901"] && [SGStreamNumber(@0) isEqual:@"0"] &&
           !SGStreamNumber(nil), @"grouped 64-bit counts distinguish zero from missing");
@@ -195,6 +273,7 @@ static void streamChecks(NSURL *dir) {
     check(!row.streams && [other.streams isEqual:@"300"], @"narrowing a playlist search moves the count to the replacement row");
     bindTrack(cell, row, two, store);
     check(!other.streams && [row.streams isEqual:@"300"], @"broadening the search preserves the same track count");
+    waitFor(^BOOL { return [NSFileManager.defaultManager fileExistsAtPath:url.path]; });
     NSDictionary *disk = [NSDictionary dictionaryWithContentsOfURL:url];
     check([disk[one][@"expires"] timeIntervalSinceDate:disk[one][@"saved"]] == 86400 &&
           [disk[two][@"expires"] timeIntervalSinceDate:disk[two][@"saved"]] == 86400 &&
@@ -212,6 +291,7 @@ static void streamChecks(NSURL *dir) {
     }];
     waitFor(^BOOL { return delivered == 7; });
     waiting = nil;
+    persistenceChecks(dir);
 }
 
 int main(void) {

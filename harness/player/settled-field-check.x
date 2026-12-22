@@ -41,20 +41,9 @@ static CGRect drawn;
 - (CGRect)convertRect:(CGRect)rect toView:(UIView *)view { return drawn; }
 @end
 
-@interface SGRPlayerMorph : NSObject
-- (void)follow;
-- (void)tearDown;
-@end
-@implementation SGRPlayerMorph
-- (void)follow { drawn = CGRectMake(21, 0, 360, 782.687); }
-- (void)tearDown { drawn = screen.bounds; }
-@end
-
-// Replaced by progress-check.sh with the production cache and its Logos hooks.
 FIELD_GEOMETRY
 
 int main(void) { @autoreleasepool {
-    FIELD_INIT
     SettledSceneStub *scene = [SettledSceneStub new];
     scene.activationState = UISceneActivationStateForegroundActive;
     screen = [[SettledScreen alloc] initWithFrame:CGRectMake(0, 0, 402, 874)];
@@ -62,18 +51,46 @@ int main(void) { @autoreleasepool {
     SGRArtworkField *field = [[SGRArtworkField alloc] initWithFrame:screen.bounds];
     sg_field = field;
     CGRect mini = CGRectMake(27, 781, 348, 2);
-    __block BOOL covered = NO;
+    __block CGRect published = CGRectNull;
+    __block NSUInteger notifications = 0;
     [NSNotificationCenter.defaultCenter addObserverForName:SGRPlayerVisibilityDidChangeNotification object:nil queue:nil
                                                usingBlock:^(NSNotification *note) {
-        covered = CGRectContainsRect(SGRSettledPlayerRect((UIWindow *)screen), mini);
+        published = SGRSettledPlayerRect((UIWindow *)screen);
+        notifications++;
     }];
-    SGRPlayerMorph *morph = [SGRPlayerMorph new];
-    [morph follow];
+    NSObject *morph = [NSObject new], *replacement = [NSObject new];
+    drawn = CGRectMake(21, 0, 360, 782.687);
+    SGRPlayerFieldMorphChanged(morph, YES);
     sg_appeared = YES;
     visibilityChanged(); // didAppear; the coordinator finishes while the follower is still running
-    HARNESS_CHECK(!covered);
-    [morph tearDown];
-    HARNESS_CHECK(covered); // no later layout or touch, and no second run-loop turn
+    HARNESS_CHECK(CGRectIsNull(SGRSettledPlayerRect((UIWindow *)screen)));
+    drawn = screen.bounds;
+    SGRPlayerFieldMorphChanged(morph, NO);
+    HARNESS_CHECK(CGRectEqualToRect(published, screen.bounds) && CGRectContainsRect(published, mini));
+    SGRPlayerFieldMorphChanged(morph, YES);
+    HARNESS_CHECK(CGRectIsNull(published));
+    sg_appeared = NO;
+    visibilityChanged();
+    SGRPlayerFieldMorphChanged(replacement, YES);
+    sg_appeared = YES; // cancelled close
+    visibilityChanged();
+    NSUInteger before = notifications;
+    SGRPlayerFieldMorphChanged(morph, NO);
+    HARNESS_CHECK(notifications == before && CGRectIsNull(SGRSettledPlayerRect((UIWindow *)screen)));
+    SGRPlayerFieldMorphChanged(replacement, NO);
+    SGRPlayerFieldMorphChanged(replacement, NO);
+    HARNESS_CHECK(notifications == before + 1 && CGRectEqualToRect(published, screen.bounds));
+    SGRPlayerFieldMorphChanged(morph, YES);
+    sg_appeared = NO;
+    visibilityChanged();
+    SGRPlayerFieldMorphChanged(morph, NO);
+    HARNESS_CHECK(CGRectIsNull(published));
+    SGRPlayerFieldMorphChanged(replacement, YES);
+    SGRPlayerFieldMorphChanged(replacement, NO);
+    HARNESS_CHECK(CGRectIsNull(SGRSettledPlayerRect((UIWindow *)screen)));
+    sg_appeared = YES;
+    visibilityChanged();
+    HARNESS_CHECK(CGRectEqualToRect(published, screen.bounds));
     landscapeCovers = YES;
     visibilityChanged();
     HARNESS_CHECK(field.offscreen);

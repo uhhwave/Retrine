@@ -5,6 +5,9 @@
 // loads keep their own schedules; the model still loads on its real worker.
 static int64_t captureNs;
 static dispatch_block_t pending;
+BOOL HarnessLoaderDelayPending(void) {
+    return pending != nil;
+}
 void HarnessCaptureLoaderDelay(int64_t ns) {
     HARNESS_CHECK(!captureNs && !pending && ns > 0);
     captureNs = ns;

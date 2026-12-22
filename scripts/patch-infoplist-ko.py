@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Localize overlay permission prompts in all Korean InfoPlist.strings.
+"""Localize overlay permission prompts in all Korean and Czech InfoPlist.strings.
 
 Usage: patch-infoplist-ko.py <ipa|app> <Payload/X.app/> [original-ipa]
 Pass the original IPA after injection: the overlay may already have supplied
@@ -17,9 +17,15 @@ import sys
 import tempfile
 import zipfile
 
-MOTION = ("AirPods 제스처와 공간 음성은 회원님의 머리 움직임을 읽습니다. 고개를 두 번 끄덕여 노래에 좋아요를 표시하고, "
-          "고개를 저어 건너뛰며, 회원님이 고개를 돌려도 노래방 기능의 목소리가 정면에 머물 수 있습니다.")
-LOCAL_NET = "Spotify Connect 및 Cast에 사용할 주변 스피커와 기기를 찾습니다."
+# Language code: the motion prompt, the local-network prompt.
+PROMPTS = {
+    "ko": ("AirPods 제스처와 공간 음성은 회원님의 머리 움직임을 읽습니다. 고개를 두 번 끄덕여 노래에 좋아요를 표시하고, "
+           "고개를 저어 건너뛰며, 회원님이 고개를 돌려도 노래방 기능의 목소리가 정면에 머물 수 있습니다.",
+           "Spotify Connect 및 Cast에 사용할 주변 스피커와 기기를 찾습니다."),
+    "cs": ("Gesta AirPods a Prostorový hlas čtou pohyb tvojí hlavy. Dvojím kývnutím označíš skladbu jako oblíbenou, "
+           "zavrtěním ji přeskočíš a hlas v Karaoke zůstane před tebou, i když otočíš hlavu.",
+           "Hledá reproduktory a zařízení v okolí pro Spotify Connect a Cast."),
+}
 
 
 def parse_openstep(text):
@@ -130,13 +136,17 @@ def patch(ipa, app_dir, original):
 
         app = root(ipa)
         info = plistlib.loads((root(original) / "Info.plist").read_bytes())
-        targets = sorted(d.name for d in app.iterdir()
-                         if d.is_dir() and re.fullmatch(r"ko.*\.lproj", d.name))
+        targets = {}
+        for d in app.iterdir():
+            if d.is_dir() and d.name.endswith(".lproj"):
+                language = re.split("[-_]", Path(d.name).stem, maxsplit=1)[0]
+                if language in PROMPTS:
+                    targets[d.name] = PROMPTS[language]
         if not targets:
-            print("warning: app has no Korean localization; permission prompts unchanged", file=sys.stderr)
+            print("warning: app has no Korean or Czech localization; permission prompts unchanged", file=sys.stderr)
             return
         output = {}
-        for locale in targets:
+        for locale, (motion, local_net) in sorted(targets.items()):
             member = f"{locale}/InfoPlist.strings"
             path = app / member
             raw = path.read_bytes() if path.exists() else b""
@@ -144,10 +154,10 @@ def patch(ipa, app_dir, original):
             data = load_strings(raw)
             if not isinstance(data, dict):
                 raise ValueError(f"{member}: expected a strings dictionary")
-            data["NSMotionUsageDescription"] = MOTION
+            data["NSMotionUsageDescription"] = motion
             # Keep Spotify's localized wording even if its base plist lacks it.
             if not info.get("NSLocalNetworkUsageDescription") and not data.get("NSLocalNetworkUsageDescription"):
-                data["NSLocalNetworkUsageDescription"] = LOCAL_NET
+                data["NSLocalNetworkUsageDescription"] = local_net
             if binary:
                 output[member] = plistlib.dumps(data, fmt=plistlib.FMT_BINARY)
             else:
@@ -167,7 +177,7 @@ def patch(ipa, app_dir, original):
             subprocess.run(["zip", "-q", str(Path(ipa).resolve()), *(app_dir + m for m in output)],
                            cwd=tmp, check=True)
     for member in output:
-        print(f"    {member}: Korean permission prompts updated")
+        print(f"    {member}: permission prompts updated")
 
 
 if __name__ == "__main__":

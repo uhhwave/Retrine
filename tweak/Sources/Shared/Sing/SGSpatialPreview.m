@@ -418,7 +418,7 @@ static CAGradientLayer *floorLight(CGPoint at, CGFloat size, UIColor *color, CGF
     if (!_live) return _caption.text;
     long degrees = lround(fabs(remainder(_angle, 2 * M_PI)) * 180 / M_PI);
     NSString *where = degrees < 3 ? SGL(@"settings.spatial.preview.a11y.infront", @"The voice is in front of you") : [NSString stringWithFormat:SGL(@"settings.spatial.preview.a11y.degrees", @"The voice is %ld degrees to your %@"),
-                                                                       degrees, remainder(_angle, 2 * M_PI) > 0 ? @"right" : @"left"];
+                                                                       degrees, remainder(_angle, 2 * M_PI) > 0 ? SGL(@"settings.spatial.preview.a11y.right", @"right") : SGL(@"settings.spatial.preview.a11y.left", @"left")];
     return [NSString stringWithFormat:@"%@. %@", where, _caption.text];
 }
 

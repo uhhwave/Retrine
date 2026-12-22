@@ -137,7 +137,7 @@ HARNESSES = [
     {"name": "Library and page headers", "dir": "library", "theos": True,
      "run": "sh harness/library/header-check.sh"},
     {"name": "Settings bars inset", "dir": "settings-bars",
-     "run": "sh harness/settings-bars/build.sh"},
+     "run": "sh harness/settings-bars/build.sh && sh harness/report/build.sh"},
     {"name": "Ad block hubs", "dir": "adblock", "theos": True,
      "run": "sh harness/adblock/build.sh"},
     {"name": "Free fonts registration", "dir": "fonts",
@@ -596,12 +596,18 @@ def resolve_path_token(token, script_dir, from_flag=False):
     return None
 
 
+@lru_cache(maxsize=None)
+def directory_names(path):
+    return frozenset(os.listdir(path))
+
+
+@lru_cache(maxsize=None)
 def exact_case(path):
     """Existence with Ubuntu's case-sensitive semantics, even on a Mac."""
     try:
         current = REPO
         for part in path.relative_to(REPO).parts:
-            if part not in os.listdir(current):
+            if part not in directory_names(current):
                 return False
             current = current / part
     except (OSError, ValueError):
@@ -789,12 +795,13 @@ def script_refs(script_rel, hdir):
     return files, search_dirs, build_dirs
 
 
-def quoted_imports(rel):
+@lru_cache(maxsize=None)
+def quoted_imports(path):
     try:
-        text = (REPO / rel).read_text(errors="replace")
+        text = path.read_text(errors="replace")
     except OSError:
-        return set()
-    return {a or b for a, b in IMPORT_RE.findall(text)}
+        return frozenset()
+    return frozenset(a or b for a, b in IMPORT_RE.findall(text))
 
 
 def fixture_refs(rel, hdir):
@@ -919,7 +926,7 @@ def derive_deps(harness, *, shared_dir=False):
         current = queue.pop()
         if current.startswith(hdir + "/"):
             own_used.update(fixture_refs(current, hdir))
-        for name in quoted_imports(current):
+        for name in quoted_imports(REPO / current):
             for resolved in resolve_import(name, current, hdir, roots):
                 if resolved in seen:
                     continue
@@ -1090,20 +1097,30 @@ def harness_weight(harness, deps):
     )
 
 
+def clear_index_caches():
+    directory_names.cache_clear()
+    exact_case.cache_clear()
+    quoted_imports.cache_clear()
+
+
 def build_index():
-    dir_counts = Counter(h["dir"] for h in HARNESSES)
-    index = []
-    for harness in HARNESSES:
-        shared_dir = dir_counts[harness["dir"]] > 1
-        own, deps = derive_deps(harness, shared_dir=shared_dir)
-        entry = dict(harness)
-        entry["files"] = own
-        entry["deps"] = deps
-        entry["shared_dir"] = shared_dir
-        entry["weight"] = harness_weight(harness, deps)
-        entry["always"] = not any(rel.startswith(TWEAK + "/") for rel in deps)
-        index.append(entry)
-    return index
+    clear_index_caches()
+    try:
+        dir_counts = Counter(h["dir"] for h in HARNESSES)
+        index = []
+        for harness in HARNESSES:
+            shared_dir = dir_counts[harness["dir"]] > 1
+            own, deps = derive_deps(harness, shared_dir=shared_dir)
+            entry = dict(harness)
+            entry["files"] = own
+            entry["deps"] = deps
+            entry["shared_dir"] = shared_dir
+            entry["weight"] = harness_weight(harness, deps)
+            entry["always"] = not any(rel.startswith(TWEAK + "/") for rel in deps)
+            index.append(entry)
+        return index
+    finally:
+        clear_index_caches()
 
 
 def dependency_root(path):

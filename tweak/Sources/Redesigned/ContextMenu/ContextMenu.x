@@ -534,6 +534,10 @@ static void raiseHost(UIView *container) {
     return !_stalePlayer;
 }
 
+- (BOOL)canPickSheetOption {
+    return !self.ended && !_failed && [self playerCurrent];
+}
+
 - (BOOL)acceptPlayerSheet {
     if (!self.playerIdentity) return YES;
     UIViewController *sheet = self.sheet;
@@ -750,6 +754,7 @@ static void raiseHost(UIView *container) {
         SGLog(came ? @"system menu: Spotify's sheet came but was not up in the mod's window %.0f s after it was asked for"
                    : @"system menu: Spotify's sheet did not come %.0f s after it was asked for", kRequestWindow);
         session->_waiting = NO;
+        if (session.items) session->_whenRead = nil;
         if (session.libraryCreate && !session.displayed && session.anchor.session == session) {
             session.ended = YES;
             session.anchor.session = nil;
@@ -939,6 +944,8 @@ static UIMenuElement *withoutIcon(UIMenuElement *item) {
 
 - (UIMenu *)menuWithRows:(NSArray *)rows {
     if (self.pageLayoutKey && !_groups) return [UIMenu menuWithChildren:rows];
+    BOOL unavailable = self.items && _failed && !_groups;
+    if (unavailable) rows = [self unavailable];
     BOOL defaultLayout = SGRMenuLayoutIsDefault(self.layoutKey, _layout);
     if (self.pageLayoutKey && self.pageURI && !_modItems) {
         __weak SGRMenuSession *weak = self;
@@ -953,7 +960,7 @@ static UIMenuElement *withoutIcon(UIMenuElement *item) {
     NSArray *spotify = rows ? [self arrangeRows:rows slots:slots] : @[[self deferredRows]];
     if (spotify.count || defaultLayout) slots[@"spotify"] = [UIMenu menuWithTitle:@"" image:nil identifier:kMoreMenu options:UIMenuOptionsDisplayInline children:spotify];
     NSMutableArray *main = [NSMutableArray array];
-    UIMenu *quick = self.items ? [self quickRow] : nil;
+    UIMenu *quick = self.items && !unavailable ? [self quickRow] : nil;
     if (quick) [main addObject:quick];
     if (defaultLayout) {
         NSMutableArray *lead = [NSMutableArray array];
@@ -1004,7 +1011,7 @@ static UIMenuElement *withoutIcon(UIMenuElement *item) {
         _modItems = plain;
         for (UIAction *action in _leadItems) action.image = nil;
     }
-    if (!_groups && (!self.playerIdentity || [self.playerIdentity isEqual:sg_cachedPlayer])) {
+    if (!_failed && !_groups && (!self.playerIdentity || [self.playerIdentity isEqual:sg_cachedPlayer])) {
         NSArray *stored = [self storedElements];
         if (stored.count) _storedItems = stored;
     }
@@ -1177,7 +1184,7 @@ static NSString *storedKey(NSString *kind) {
             NSString *stableKey = counts && [identifier hasPrefix:SGRSpotifyIDPrefix] ? identifier : nil;
             BOOL sharedTitle = [titles countForObject:[title stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]] > 1;
             UIAction *action = [UIAction actionWithTitle:title image:SGRShowMenuIcons() ? SGRContextMenuStoredGlyph(row) : nil identifier:identifier handler:^(UIAction *picked) {
-                if (weakSelf.ended || ![weakSelf playerCurrent]) return;
+                if (![weakSelf canPickSheetOption]) return;
                 weakSelf.pick = ^{ [weakSelf fireTitle:title stableKey:stableKey sharedTitle:sharedTitle]; };
             }];
             NSString *subtitle = row[@"subtitle"];
@@ -1229,7 +1236,7 @@ static NSString *storedKey(NSString *kind) {
         if (_failed) SGRDropdownUpdate(self.anchor, [UIMenu menuWithChildren:[self unavailable]]);
         return;
     }
-    // The original flat menu keeps cached options on timeout, but its title controls come back.
+    // A presented sheet can still be revealed after its row wait expires.
     NSArray<UIMenuElement *> *live = _groups ? [self rowElements]
         : SGRMenuLayoutIsDefault(self.layoutKey, _layout) ? _storedItems : nil;
     if (!_groups && !live.count) live = [self unavailable];
@@ -1332,7 +1339,7 @@ static BOOL samePlayerGroups(NSArray<NSArray<SGRSheetRow *> *> *before, NSArray<
         SGRSheetRow *row = [self rowForQuick:quick];
         if (_groups ? !row : (cached && !cached[quick])) continue;
         UIAction *action = [UIAction actionWithTitle:item[0] image:[UIImage systemImageNamed:item[1]] identifier:quick handler:^(UIAction *picked) {
-            if (weakSelf.ended || ![weakSelf playerCurrent] || (picked.attributes & UIMenuElementAttributesDisabled)) return;
+            if (![weakSelf canPickSheetOption] || (picked.attributes & UIMenuElementAttributesDisabled)) return;
             SGRSheetRow *live = row ?: [weakSelf rowForQuick:quick];
             if (live && ![weakSelf playerRowCurrent:live]) return;
             weakSelf.pick = ^{ if (live) [weakSelf fire:live]; else [weakSelf fireQuick:quick]; };
@@ -1536,7 +1543,7 @@ static BOOL samePlayerGroups(NSArray<NSArray<SGRSheetRow *> *> *before, NSArray<
 // A quick item picked: its row fired, after the rows come in if they are not in yet, for up to kQuickWait;
 // with no such row, or none in time, Spotify's sheet is shown, so the pick is never lost.
 - (void)fireQuick:(NSString *)quick {
-    if (![self acceptPlayerSheet]) return;
+    if (_failed || ![self acceptPlayerSheet]) return;
     if (_groups) {
         [self fireQuickNow:quick];
         return;

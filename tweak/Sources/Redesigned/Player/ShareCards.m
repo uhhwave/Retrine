@@ -181,6 +181,7 @@ static UIImage *songCardImage(UIImage *cover, NSString *title, NSString *artist,
         CGRect art = CGRectMake((kCardPixels.width - kArtPixels) / 2, kArtTop, kArtPixels, kArtPixels);
         CGContextSaveGState(cg);
         CGContextSetShadowWithColor(cg, CGSizeMake(0, kArtShadowDrop), kArtShadowBlur, [UIColor colorWithWhite:0 alpha:kArtShadow].CGColor);
+        [UIColor.blackColor setFill];
         [[UIBezierPath bezierPathWithRoundedRect:art cornerRadius:kArtRadius] fill];
         CGContextRestoreGState(cg);
         drawRounded(cover, art, kArtRadius, cg);

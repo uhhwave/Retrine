@@ -272,8 +272,12 @@ UIColor *SGRFieldShownColor(UIColor *color) {
     return color ? paint([CALayer layer], color) : nil;
 }
 
-// The veil over a held page: black, the redesign's field before a color arrives (SGRAmoled.x), painted on a
-// sublayer for the reason the field is, so the repaint hook does not take it for Spotify's base surface.
+static void runOnMainSyncOrAsync(dispatch_block_t work) {
+    if (NSThread.isMainThread) work();
+    else dispatch_async(dispatch_get_main_queue(), work);
+}
+
+// Paint on a sublayer so the repaint hook does not take the veil for Spotify's base surface.
 @interface SGRFieldVeil : UIView
 @end
 
@@ -287,9 +291,16 @@ UIColor *SGRFieldShownColor(UIColor *color) {
     self.accessibilityElementsHidden = YES;
     _paint = [CALayer layer];
     _paint.actions = noActions();
-    _paint.backgroundColor = UIColor.blackColor.CGColor;
+    [self themeChanged:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(themeChanged:) name:SGPageThemeDidChange object:nil];
     [self.layer addSublayer:_paint];
     return self;
+}
+
+- (void)themeChanged:(NSNotification *)note {
+    runOnMainSyncOrAsync(^{
+        self->_paint.backgroundColor = (SGRThemeForPage(@"detail").canvas ?: UIColor.blackColor).CGColor;
+    });
 }
 
 - (void)layoutSubviews {
@@ -330,11 +341,6 @@ static NSHashTable *sg_backgroundedScenes;
 static NSHashTable *sg_enteringScenes;
 NSNotificationName const SGRArtworkSceneDidChangeNotification = @"spotifyglass.redesign.artworkSceneDidChange";
 
-static void runOnMainSyncOrAsync(dispatch_block_t work) {
-    if (NSThread.isMainThread) work();
-    else dispatch_async(dispatch_get_main_queue(), work);
-}
-
 static id fieldWindowScene(UIWindow *window) {
     return [window respondsToSelector:@selector(windowScene)] ? window.windowScene : nil;
 }
@@ -356,6 +362,12 @@ BOOL SGRArtworkSceneCanPrepare(UIWindow *window) {
     sg_backgroundedScenes = [NSHashTable weakObjectsHashTable];
     sg_enteringScenes = [NSHashTable weakObjectsHashTable];
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserverForName:SGPageThemeDidChange object:nil queue:nil usingBlock:^(NSNotification *note) {
+        runOnMainSyncOrAsync(^{
+            for (SGRArtworkField *live in sg_liveFields.allObjects)
+                if (!live->_color) [live applyColor:nil animated:NO];
+        });
+    }];
     for (NSNotificationName name in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification]) {
         [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
             atomic_store(&sg_fieldAppResigned, YES);
@@ -665,16 +677,18 @@ BOOL SGRArtworkSceneCanPrepare(UIWindow *window) {
 }
 
 - (void)applyColor:(UIColor *)color animated:(BOOL)animated {
-    if (color == _color || [color isEqual:_color]) return;
+    if (color && (color == _color || [color isEqual:_color])) return;
+    UIColor *previous = _shownColor;
+    BOOL refreshingNeutral = !color && !_color;
+    if (refreshingNeutral) [_solid removeAnimationForKey:@"backgroundColor"];
     BOOL front = [self isFrontActive];
     animated = animated && front;
     CALayer *shown = _solid.presentationLayer ?: _solid;
     id from = (__bridge id)shown.backgroundColor;
     _color = color;
-    color = color ?: SGRNeutralField();
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _shownColor = paint(_solid, color);
+    _shownColor = paint(_solid, color ?: SGRNeutralField());
     if (animated && from) {
         [CATransaction setCompletionBlock:[self backdropCompletion]];
         CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"backgroundColor"];
@@ -685,7 +699,9 @@ BOOL SGRArtworkSceneCanPrepare(UIWindow *window) {
         [_solid addAnimation:fade forKey:@"backgroundColor"];
     }
     [CATransaction commit];
-    [NSNotificationCenter.defaultCenter postNotificationName:SGRFieldColorDidChangeNotification object:self userInfo:@{@"color": color}];
+    if (refreshingNeutral && [_shownColor isEqual:previous]) return;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRFieldColorDidChangeNotification object:self
+                                                    userInfo:color ? @{@"color": color} : nil];
     if (_backdropChanged && front) _backdropChanged(animated ? SGRCrossfade : 0);
 }
 

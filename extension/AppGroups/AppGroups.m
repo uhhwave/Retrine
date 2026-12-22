@@ -35,6 +35,7 @@ extern CFTypeRef SecTaskCopyValueForEntitlement(SecTaskRef task, CFStringRef ent
 
 static os_log_t sLog;
 static NSArray<NSString *> *sEntitled;
+static NSString *sTeamIdentifier;
 static os_unfair_lock sContainerCacheLock = OS_UNFAIR_LOCK_INIT;
 static NSMutableDictionary<NSString *, NSURL *> *sContainerCache;
 static NSURL *(*sOrigContainerURL)(id, SEL, NSString *);
@@ -45,15 +46,25 @@ static NSArray<NSString *> *sKeychainEntitled;
 static NSString *sKeychainGroup;
 static id (*sOrigBaseDictionary)(id, SEL, id, id, NSString *, id, BOOL);
 
-static NSArray<NSString *> *EntitledGroups(CFStringRef entitlement) {
+static id SigningEntitlement(CFStringRef entitlement) {
   SecTaskRef task = SecTaskCreateFromSelf(NULL);
-  if (!task) return @[];
+  if (!task) return nil;
   CFTypeRef value = SecTaskCopyValueForEntitlement(task, entitlement, NULL);
   CFRelease(task);
-  NSArray *groups = CFBridgingRelease(value);
+  return CFBridgingRelease(value);
+}
+
+static NSArray<NSString *> *EntitledGroups(CFStringRef entitlement) {
+  NSArray *groups = SigningEntitlement(entitlement);
   if (![groups isKindOfClass:NSArray.class]) return @[];
   // Sorted, so the app and its extensions pick the same host group whatever order the signer wrote.
   return [groups sortedArrayUsingSelector:@selector(compare:)];
+}
+
+static void LoadAppGroupEntitlements(void) {
+  sEntitled = EntitledGroups(CFSTR("com.apple.security.application-groups"));
+  NSString *team = SigningEntitlement(CFSTR("com.apple.developer.team-identifier"));
+  sTeamIdentifier = [team isKindOfClass:NSString.class] && team.length ? team : nil;
 }
 
 static BOOL EnsurePreferencesDirectory(NSURL *container) {
@@ -86,19 +97,15 @@ static SGRedirectResult RedirectedContainer(NSString *group, NSURL **outURL) {
   NSFileManager *fm = NSFileManager.defaultManager;
   // AltStore and SideStore register the original group with the team appended, which is the
   // real thing already.
-  NSString *prefix = [group stringByAppendingString:@"."];
-  for (NSString *entitled in sEntitled) {
-    if ([entitled hasPrefix:prefix]) {
-      NSURL *url = sOrigContainerURL(fm, @selector(containerURLForSecurityApplicationGroupIdentifier:), entitled);
-      if (url) {
-        os_unfair_lock_lock(&sContainerCacheLock);
-        sContainerCache[group] = url;
-        os_unfair_lock_unlock(&sContainerCacheLock);
-        if (outURL) *outURL = url;
-        return SGRedirectReady;
-      }
-      return SGRedirectNone;
-    }
+  NSString *signedGroup = sTeamIdentifier ? [group stringByAppendingFormat:@".%@", sTeamIdentifier] : nil;
+  if (signedGroup && [sEntitled containsObject:signedGroup]) {
+    NSURL *url = sOrigContainerURL(fm, @selector(containerURLForSecurityApplicationGroupIdentifier:), signedGroup);
+    if (!url) return SGRedirectNone;
+    os_unfair_lock_lock(&sContainerCacheLock);
+    sContainerCache[group] = url;
+    os_unfair_lock_unlock(&sContainerCacheLock);
+    if (outURL) *outURL = url;
+    return SGRedirectReady;
   }
   for (NSString *entitled in sEntitled) {
     NSURL *host = sOrigContainerURL(fm, @selector(containerURLForSecurityApplicationGroupIdentifier:), entitled);
@@ -186,7 +193,7 @@ static void InstallKeychainHook(void) {
 static void InstallAppGroups(void) {
   sLog = os_log_create("spotifyglass", "appgroups");
   InstallKeychainHook();
-  sEntitled = EntitledGroups(CFSTR("com.apple.security.application-groups"));
+  LoadAppGroupEntitlements();
   if (sEntitled.count == 0) return;
   sContainerCache = [NSMutableDictionary dictionary];
 

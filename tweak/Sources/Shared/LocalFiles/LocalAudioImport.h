@@ -30,8 +30,10 @@ NSString *SGLocalAudioNumberedName(NSString *name, NSUInteger attempt);
 NSArray<NSString *> *SGLocalAudioImport(NSArray<NSURL *> *urls, NSURL *folder, NSUserDefaults *store, NSArray<NSString *> **failed);
 
 // The listed names whose file in `folder` is still the file the copy made (same device, inode and size, not
-// followed through a link). Any other entry leaves the list.
+// followed through a link). Unverifiable entries stay registered but are not returned.
 NSArray<NSString *> *SGLocalAudioImportedNames(NSURL *folder, NSUserDefaults *store);
+// For page snapshots, nil distinguishes an inconclusive scan from confirmed absence.
+NSArray<NSString *> *SGLocalAudioScanImportedNames(NSURL *folder, NSUserDefaults *store);
 
 // Deletes the imported file of a listed name with a single non-recursive unlink and unlists it; a name already
 // gone from `folder` is unlisted and counts as deleted. Under a name whose file is no longer the import

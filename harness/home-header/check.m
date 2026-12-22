@@ -11,6 +11,7 @@
 #import "harness-fail.h"
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Theme/SGRTheme.h"
 #import "Home.h"
 #define SGUseLegacyGlass() SGBelowiOS26()
 #include "HomeHeader.gen.m"
@@ -1003,6 +1004,71 @@ static void checkFeedIndicator(void) {
     closePage(page);
 }
 
+@interface HarnessPillTheme : NSObject
+@property UIUserInterfaceStyle style;
+@end
+@implementation HarnessPillTheme
+- (UIColor *)glass { return self.style == UIUserInterfaceStyleDark ? UIColor.blackColor : UIColor.cyanColor; }
+@end
+
+static HarnessPillTheme *pillTheme;
+static SGRThemePalette *themeForPill(UIView *view) {
+    return [view isKindOfClass:SGRHomeGlassHolder.class] ? (id)pillTheme : nil;
+}
+
+static void checkScrollPill(BOOL pinned) {
+    HarnessHomePage *page = openPage(kPortrait, NO);
+    arrive(page, @[]);
+    UIView *header = page.element.header;
+    UIView *holder = objc_getAssociatedObject(header, &kGlassKey);
+    UIView *pane = holder.subviews.firstObject;
+    SGRHomePillButtons *buttons = buttonsIn(header);
+    HARNESS_CHECK(pane && !pane.hidden && !holder.hidden);
+    scrollTitle(page, 2);
+    if (pinned) {
+        HARNESS_CHECK(!pane.hidden && !holder.hidden && buttons.alpha == 1 && page.avatar.alpha == 1);
+        closePage(page);
+        return;
+    }
+    HARNESS_CHECK(pane.hidden && buttons.alpha == 0 && page.avatar.alpha == 0);
+    HarnessHomeHeaderView *replacement = [HarnessHomeHeaderView new];
+    replacement.frame = header.frame;
+    replacement.stack = page.element.header.stack;
+    [replacement addSubview:replacement.stack];
+    [header removeFromSuperview];
+    page.element.header = replacement;
+    [page.element addSubview:replacement];
+    [page viewDidLayoutSubviews];
+    holder = objc_getAssociatedObject(replacement, &kGlassKey);
+    buttons = buttonsIn(replacement);
+    HARNESS_CHECK(holder.subviews.firstObject.hidden && buttons.alpha == 0);
+    SGRThemeForView = themeForPill;
+    for (NSNumber *style in @[@(UIUserInterfaceStyleDark), @(UIUserInterfaceStyleLight)]) {
+        pillTheme = [HarnessPillTheme new];
+        pillTheme.style = style.integerValue;
+        [page viewDidLayoutSubviews];
+        UIVisualEffectView *glass = (id)holder.subviews.firstObject;
+        HARNESS_CHECK(glass.hidden && !glass.effect && CGColorGetAlpha(glass.contentView.backgroundColor.CGColor) == 0);
+        scrollTitle(page, 0);
+        HARNESS_CHECK(!glass.hidden && CGColorGetAlpha(glass.contentView.backgroundColor.CGColor) > 0);
+        SGRGlassGroupMenuOpened(buttons.filter, nil);
+        HARNESS_CHECK(holder.hidden);
+        scrollTitle(page, 0.25);
+        scrollTitle(page, 0.75);
+        HARNESS_CHECK(holder.hidden && !glass.effect);
+        scrollTitle(page, 1);
+        SGRGlassGroupMenuClosed(buttons.filter);
+        HARNESS_CHECK(!holder.hidden && glass.hidden && page.avatar.alpha == 0);
+    }
+    SGRThemeForView = NULL;
+    pillTheme = nil;
+    [page viewDidLayoutSubviews];
+    HARNESS_CHECK(holder.subviews.firstObject.hidden);
+    scrollTitle(page, 0);
+    HARNESS_CHECK(!holder.subviews.firstObject.hidden && buttons.alpha == 1 && page.avatar.alpha == 1);
+    closePage(page);
+}
+
 static void checkCompactTitleEdge(void) {
     if (@available(iOS 26.0, *)) {
         HarnessHomePage *page = openPage(kPortrait, NO);
@@ -1635,6 +1701,12 @@ static void checkFridayListReplaced(void) {
 @end
 
 static void run(void) {
+    BOOL pinned = [NSUserDefaults.standardUserDefaults boolForKey:SGRKeyHomeKeepTitle];
+    withPage(^{ checkScrollPill(pinned); });
+    if (pinned) {
+        puts("PASS pinned Home pill");
+        exit(0);
+    }
     if (SGBelowiOS26()) {
         UIEdgeInsets saved = host().additionalSafeAreaInsets;
         host().additionalSafeAreaInsets = UIEdgeInsetsMake(44, saved.left, saved.bottom, saved.right);

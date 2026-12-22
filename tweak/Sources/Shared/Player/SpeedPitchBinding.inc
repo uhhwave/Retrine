@@ -5,6 +5,10 @@ static void rebind(void) {
         mach_timebase_info(&timebase);
         sg_secondsPerTick = (double)timebase.numer / timebase.denom / 1e9;
         sg_outputsQueue = dispatch_queue_create("spotifyglass.outputs", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
+        dispatch_source_t signal = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_OR, 0, 0, sg_outputsQueue);
+        dispatch_source_set_event_handler(signal, ^{ drainDisposals(); });
+        dispatch_resume(signal);
+        sg_disposalSignal = (__bridge_retained void *)signal;
         // Choose one installation mechanism, so a writable speed slot cannot take over before
         // a read-only lifecycle slot fails. Non-jailbroken installs keep the original rebind path.
         if (SGJailbroken()) {

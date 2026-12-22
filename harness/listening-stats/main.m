@@ -515,15 +515,16 @@ static void recapChecks(void) {
     on(date(@"2026-01-01T00:00:00-05:00"), 30000, @"Song D", @"Future");                  // the next year's first
     on(localDay(ny, 2025, 9, 1, 12, 0), 900000, @"Episode", @"Host").uri = @"spotify:episode:1";
 
-    NSArray<SGRecapYear *> *years = SGRecapYears(plays, ny);
+    NSDate *march = date(@"2026-03-01T12:00:00-05:00");
+    NSArray<SGRecapYear *> *years = SGRecapYearsAt(plays, march, ny);
     CHECK(years.count == 3 && years[0].activeDays == 1 && years[1].activeDays == 30 && years[1].eligible && years[2].activeDays == 1,
           "recap years: 2026, 2025 (30 active days, eligible), 2024, the latest first");
     NSMutableArray *fewer = [plays mutableCopy];
     [fewer removeObject:aug7];
-    years = SGRecapYears(fewer, ny);
+    years = SGRecapYearsAt(fewer, march, ny);
     CHECK(years[1].activeDays == 29 && !years[1].eligible, "recap years: 29 active days is not enough");
 
-    SGRecap *recap = SGRecapBuild(plays, localDay(ny, 2025, 7, 1, 12, 0), date(@"2026-03-01T12:00:00-05:00"), ny);
+    SGRecap *recap = SGRecapBuild(plays, localDay(ny, 2025, 7, 1, 12, 0), march, ny);
     CHECK(spans(recap.year, @"2025-01-01T00:00:00-05:00", @"2026-01-01T00:00:00-05:00") && recap.eligible && recap.activeDays == 30,
           "recap: the calendar year, 30 active days");
     CHECK(recap.plays == 30 && recap.ms == 10 * 300000 + 19 * 60000 + 30000,
@@ -539,6 +540,32 @@ static void recapChecks(void) {
           "recap: the peak hour (21h) and month (March)");
     NSArray *cards = @[@(SGRecapCardTotal), @(SGRecapCardArtists), @(SGRecapCardSongs), @(SGRecapCardDiscoveries), @(SGRecapCardDays), @(SGRecapCardPeak)];
     CHECK([recap.cards isEqualToArray:cards], "recap: the album card is dropped, the others kept in order");
+
+    [plays removeAllObjects];
+    NSDate *now = [localDay(ny, 2024, 2, 29, 17, 0) dateByAddingTimeInterval:0.75];
+    on(localDay(ny, 2023, 12, 31, 23, 59), 30000, @"Known", @"Veteran");
+    for (NSInteger day = 1; day <= 29; day++) on(localDay(ny, 2024, 2, day, 9, 0), 60000, @"Known", @"Veteran").album = @"Old";
+    on(now, 40000, @"Today", @"New").album = @"Today";
+    on([now dateByAddingTimeInterval:1], 3000000, @"Next", @"Later").album = @"Later";
+    NSDate *tomorrow = localDay(ny, 2024, 3, 1, 20, 0);
+    on(tomorrow, 6000000, @"Tomorrow", @"Future").album = @"Future";
+    on(localDay(ny, 2025, 1, 1, 0, 0), 9000000, @"Next year", @"Future");
+    years = SGRecapYearsAt(plays, now, ny);
+    recap = SGRecapBuild(plays, now, now, ny);
+    CHECK(years.count == 2 && years.firstObject.activeDays == 29 && !years.firstObject.eligible &&
+          !recap.eligible && recap.activeDays == 29 && recap.plays == 30 && recap.ms == 1780000,
+          "recap: leap day includes this second but not the next, tomorrow or next year");
+    CHECK(recap.songs.count == 2 && recap.artists.count == 2 && recap.albums.count == 2 &&
+          [recap.albums.firstObject.name isEqual:@"Old"] && recap.newSongs == 1 && recap.newArtists == 1 &&
+          [recap.topNewArtist.name isEqual:@"New"] && recap.longestStreak == 29 && recap.peakHour == 9 &&
+          recap.peakHourMs == 1740000 && recap.peakMonthMs == 1780000,
+          "recap: future artists, albums and durations affect no ranking, discovery, streak or peak");
+    years = SGRecapYearsAt(plays, tomorrow, ny);
+    recap = SGRecapBuild(plays, now, tomorrow, ny);
+    CHECK(years.firstObject.eligible && years.firstObject.activeDays == 30 && recap.eligible && recap.plays == 32 &&
+          recap.ms == 10780000 && recap.newArtists == 3 && recap.newSongs == 3 && recap.longestStreak == 30 &&
+          recap.peakHour == 20 && recap.peakMonthMs == 6000000 && [recap.topNewArtist.name isEqual:@"Future"],
+          "recap: advancing now alone admits the next second and the 30th active day");
 
     CHECK(!SGRecapAnnouncedYear(date(@"2025-12-31T12:00:00-05:00"), ny), "announcement: not on 31 December");
     CHECK(spans(SGRecapAnnouncedYear(date(@"2026-01-01T00:00:00-05:00"), ny), @"2025-01-01T00:00:00-05:00", @"2026-01-01T00:00:00-05:00"),
@@ -681,6 +708,67 @@ static void localHistoryChecks(NSString *dir, NSArray<SGPlay *> *existing) {
     while (!done && deadline.timeIntervalSinceNow > 0)
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
     CHECK(done && corrupt.loadError != nil, "async TSV load: corrupt encoding is an explicit error, not empty history");
+}
+
+static void importOrderChecks(NSString *dir) {
+    int64_t start = 1800000000;
+    NSDictionary *a = extendedRow(start, 40000, @"Short Song", @"Artist", @"Album");
+    NSDictionary *b = extendedRow(start + 40, 40000, @"Short Song", @"Artist", @"Album");
+    NSDictionary *c = extendedRow(start + 80, 40000, @"Short Song", @"Artist", @"Album");
+    NSData *extended = json(@[a, b, a]);
+    NSArray *precise = SGPlaysFromExport(extended);
+    SGPlayLog *(^fresh)(void) = ^{ return openLog([dir stringByAppendingPathComponent:NSUUID.UUID.UUIDString]); };
+    SGPlayLog *log = fresh();
+    CHECK(([log merge:precise] == 2 && [log merge:precise] == 0 &&
+           [[log.plays valueForKey:@"end"] isEqual:@[@1800000000, @1800000040]]),
+          "extended JSON: two short repeats, one duplicate, no additions on reimport");
+    NSURL *(^write)(NSData *) = ^NSURL *(NSData *data) {
+        NSString *name = [NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"json"];
+        NSURL *url = [NSURL fileURLWithPath:[dir stringByAppendingPathComponent:name]];
+        CHECK([data writeToURL:url atomically:YES], "write import fixture");
+        return url;
+    };
+    NSURL *first = write(extended), *second = write(json(@[b, c]));
+    NSURL *basic = write(json(@[basicRow(start + 60, 40000, @"SHORT\tSONG", @"artist")]));
+    SGPlay *local = play(start + 10, 37000, @"Short Song", @"ARTIST", @"Backup");
+    NSURL *backup = write(SGHistoryJSON(@[local], nil));
+    for (NSArray *selection in @[@[basic, first, second], @[second, first, basic], @[backup, first, basic], @[basic, first, backup]]) {
+        SGHistoryImport *input = SGReadHistoryURLs(selection);
+        log = fresh();
+        BOOL exact = [selection containsObject:backup];
+        CHECK(input.files == 3 && !input.skipped && [log merge:input.plays] == (exact ? 1 : 3) &&
+              [log.plays.firstObject.album isEqual:exact ? @"Backup" : @"Album"] &&
+              [log merge:SGReadHistoryURLs(selection).plays] == 0,
+              "selected files: %s wins in either order and overlapping plays are counted once", exact ? "backup" : "extended");
+    }
+    int64_t ten = (int64_t)date(@"2025-01-01T10:00:00Z").timeIntervalSince1970;
+    NSURL *atTen = write(json(@[extendedRow(ten, 40000, @"Overlap", @"Artist", @"Album")]));
+    NSDictionary *middle = basicRow(ten + 180, 40000, @"Overlap", @"Artist");
+    NSURL *fileA = write(json(@[basicRow(ten, 40000, @"Overlap", @"Artist"),
+                                basicRow(ten + 120, 40000, @"Overlap", @"Artist"), middle,
+                                basicRow(ten + 240, 40000, @"Overlap", @"Artist")]));
+    NSURL *fileB = write(json(@[middle]));
+    NSArray *expected = @[@(ten), @(ten + 120), @(ten + 240)];
+    for (NSArray *selection in @[@[atTen, fileA, fileB], @[atTen, fileB, fileA]]) {
+        SGHistoryImport *input = SGReadHistoryURLs(selection);
+        log = fresh();
+        CHECK(input.files == 3 && !input.skipped && [log merge:input.plays] == 3 &&
+              [[log.plays valueForKey:@"end"] isEqual:expected] && [log merge:SGReadHistoryURLs(selection).plays] == 0,
+              "overlapping basic exports %s retain 10:00, 10:02 and 10:04 once", selection[1] == fileA ? "A/B" : "B/A");
+    }
+    log = fresh();
+    [log record:play(start - 50, 31000, @"SHORT\nSong", @"ARTIST", @"Recorded")];
+    CHECK(!writesAndWait(log) && [log merge:precise] == 0 && [log.plays.firstObject.album isEqual:@"Recorded"],
+          "extended rows still match a normalized recorded title and artist at up to 90 s drift");
+    NSMutableArray *rows = [NSMutableArray array];
+    for (NSNumber *delta in @[@-91, @-90, @90, @91]) {
+        NSString *title = delta.stringValue;
+        [log record:play(start + delta.intValue, 40000, title, @"Artist", @"")];
+        [rows addObject:basicRow(start, 40000, title, @"Artist")];
+    }
+    CHECK((!writesAndWait(log) && [log merge:SGPlaysFromExport(json(rows))] == 2 &&
+           [[[log playsFromIndex:5] valueForKey:@"title"] isEqual:@[@"-91", @"91"]]),
+          "basic Spotify minute stamps match both signs at 90 s but neither at 91 s");
 }
 
 static void persistenceChecks(NSString *dir) {
@@ -883,7 +971,64 @@ static void recorderRecoveryChecks(NSString *dir) {
           "non-destructive recovery persists only the successful record");
 }
 
+static NSString *faultDirectory, *hiddenSegment;
+static NSArray *(*listDirectory)(id, SEL, NSString *, NSError **);
+static NSArray *faultyList(id object, SEL selector, NSString *path, NSError **error) {
+    if (![path isEqual:faultDirectory]) return listDirectory(object, selector, path, error);
+    if (hiddenSegment) {
+        NSMutableArray *names = [listDirectory(object, selector, path, error) mutableCopy];
+        [names removeObject:hiddenSegment];
+        return names;
+    }
+    if (error) *error = [NSError errorWithDomain:NSPOSIXErrorDomain code:EIO userInfo:nil];
+    return nil;
+}
+
+static void enumerationChecks(NSString *dir) {
+    NSString *folder = [dir stringByAppendingPathComponent:@"journal-fault"];
+    NSString *path = [folder stringByAppendingPathComponent:@"history.tsv"];
+    SGPlayLog *log = openLog(path);
+    [log record:play(1, 32000, @"First", @"Artist", @"")];
+    CHECK(!log.loadError && !writesAndWait(log) && openLog(path).plays.count == 1,
+          "a missing parent permits the first recorder write and recovery");
+    NSString *active = [path stringByAppendingString:@".journal"];
+    NSString *segment = [active stringByAppendingString:@".00000000000000000001"];
+    NSData *a = [@"2\t35000\t\tA\tArtist\t\t11111111-1111-4111-8111-111111111111\n" dataUsingEncoding:NSUTF8StringEncoding];
+    NSData *b = [@"3\t40000\t\tB\tArtist\t\t22222222-2222-4222-8222-222222222222\n" dataUsingEncoding:NSUTF8StringEncoding];
+    CHECK([a writeToFile:segment atomically:YES] && [b writeToFile:active atomically:YES], "seed two ordered journal UUIDs");
+    Method method = class_getInstanceMethod(NSFileManager.class, @selector(contentsOfDirectoryAtPath:error:));
+    faultDirectory = folder;
+    listDirectory = (void *)method_setImplementation(method, (IMP)faultyList);
+    NSError *error;
+    CHECK(mergeAndWait(log, @[], &error) == 0 && error.code == EIO, "failed rotation enumeration reaches merge completion");
+    [log record:play(4, 40000, @"Rejected", @"Artist", @"")];
+    CHECK(writesAndWait(log).code == EIO && [[NSData dataWithContentsOfFile:segment] isEqual:a] &&
+          [[NSData dataWithContentsOfFile:active] isEqual:b], "recorder acknowledges rotation error and preserves both journal byte sequences");
+    hiddenSegment = segment.lastPathComponent;
+    CHECK(openLog(path).loadError.code == EEXIST && [[NSData dataWithContentsOfFile:segment] isEqual:a] &&
+          [[NSData dataWithContentsOfFile:active] isEqual:b], "rotation cannot replace an unlisted destination");
+    hiddenSegment = nil;
+    NSString *stage = [path stringByAppendingFormat:@".stage.%@", NSUUID.UUID.UUIDString];
+    CHECK([a writeToFile:stage atomically:YES] && openLog(path).loadError.code == EIO &&
+          [[NSData dataWithContentsOfFile:stage] isEqual:a], "startup propagates stage enumeration failure");
+    [log erase];
+    CHECK(writesAndWait(log).code == EIO && log.loadError.code == EIO && [[NSData dataWithContentsOfFile:active] isEqual:b],
+          "erase reports an incomplete enumeration instead of claiming success");
+    method_setImplementation(method, (IMP)listDirectory);
+    faultDirectory = nil;
+    for (int i = 0; i < 2; i++) {
+        SGPlayLog *recovered = openLog(path);
+        CHECK((!recovered.loadError && [[recovered.plays valueForKey:@"title"] isEqual:@[@"First", @"A", @"B"]]),
+              "reopen %d recovers both UUIDs once in order", i + 1);
+    }
+    NSString *maximum = [active stringByAppendingString:@".18446744073709551615"];
+    CHECK([a writeToFile:maximum atomically:YES] && [b writeToFile:active atomically:YES] &&
+          openLog(path).loadError.code == EOVERFLOW && [[NSData dataWithContentsOfFile:maximum] isEqual:a] &&
+          [[NSData dataWithContentsOfFile:active] isEqual:b], "maximum segment ordinal fails without wrapping");
+}
+
 static void reviewPersistenceChecks(NSString *dir) {
+    enumerationChecks(dir);
     slowRecorderChecks(dir);
     eraseGenerationChecks(dir);
     recorderRecoveryChecks(dir);
@@ -1105,6 +1250,7 @@ int main(int argc, const char **argv) {
         chartChecks();
         recapChecks();
         localHistoryChecks(dir, reread.plays);
+        importOrderChecks(dir);
         persistenceChecks(dir);
         recorderClockChecks();
         reviewPersistenceChecks(dir);

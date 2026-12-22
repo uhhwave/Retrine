@@ -574,10 +574,18 @@ static BOOL isSettingsRoot(UIViewController *list) {
         SGModSettingsRow *row = objc_getAssociatedObject(sub, &kRowKey);
         // A page that laid itself out before it was on the stack looked like the list for as long
         // as that took; the row goes again as soon as it can be seen for what it is.
-        if (!root) {
+        if (!root && !row.drawer) {
+            UICollectionView *list = (UICollectionView *)sub;
+            NSValue *applied = objc_getAssociatedObject(list, &kInsetKey);
+            objc_setAssociatedObject(list, &kInsetKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             [row untrack];
             [row removeFromSuperview];
             objc_setAssociatedObject(sub, &kRowKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            UIEdgeInsets inset = list.contentInset;
+            if (row && applied && inset.bottom == applied.UIEdgeInsetsValue.bottom) {
+                inset.bottom -= kRowHeight;
+                list.contentInset = inset;
+            }
             continue;
         }
         if (row) continue;

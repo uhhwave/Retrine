@@ -25,6 +25,7 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     "$SRC"/Core/SGBackdrop.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m "$SRC"/Core/SGLocalize.m \
     "$SRC"/Shared/Gestures/GestureHold.m "$SRC"/Shared/Gestures/GestureZones.m \
     "$SRC"/Native/Declutter/Declutter.m "$SRC"/Native/Appearance/NativePreferences.m "$SRC"/Native/Appearance/PlayerSurfaces.m "$SRC"/Native/Navbar/NavbarLayout.m \
+    "$SRC"/Shared/Navigation/StockNavbar.m \
     "$SRC"/Native/LocalFiles/LocalLyricsPage.m "$SRC"/Shared/Lyrics/KaraokeTiming.m "$SRC"/Shared/AdBlock/Protobuf.m "$SRC"/Core/SGImageContext.m \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreImage -framework Foundation \
     -o "$OUT/NativePlayerHarness.app/NativePlayerHarness"

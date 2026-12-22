@@ -4,6 +4,7 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -35,6 +36,24 @@ class PermissionStringsTests(unittest.TestCase):
         for fmt in (plistlib.FMT_BINARY, plistlib.FMT_XML):
             with self.subTest(fmt=fmt):
                 self.assertEqual(self.fallback(plistlib.dumps({"key": "값"}, fmt=fmt)), {"key": "값"})
+
+    def test_czech_prompts_preserve_localized_network_description(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp)
+            (app / "Info.plist").write_bytes(plistlib.dumps({}))
+            for locale in ("cs", "cs-CZ", "cs_CZ", "ko-KR", "kok"):
+                (app / f"{locale}.lproj").mkdir()
+            regional = app / "cs-CZ.lproj/InfoPlist.strings"
+            regional.write_bytes(plistlib.dumps({"NSLocalNetworkUsageDescription": "Původní text"}))
+            localize.patch(app, "Payload/Test.app/", app)
+            for locale in ("cs", "cs-CZ", "cs_CZ", "ko-KR"):
+                data = localize.load_strings((app / f"{locale}.lproj/InfoPlist.strings").read_bytes())
+                self.assertIn("머리" if locale == "ko-KR" else "hlavy", data["NSMotionUsageDescription"])
+                if locale == "cs-CZ":
+                    self.assertEqual(data["NSLocalNetworkUsageDescription"], "Původní text")
+                elif locale == "cs":
+                    self.assertIn("reproduktory", data["NSLocalNetworkUsageDescription"])
+            self.assertFalse((app / "kok.lproj/InfoPlist.strings").exists())
 
     def test_no_partial_table_for_malformed_tail(self):
         for tail in ('"open', "/* unfinished", 'x="y"', 'x="\\U00gg";', 'x=;', '}'):

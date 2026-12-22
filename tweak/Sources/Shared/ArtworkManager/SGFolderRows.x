@@ -4,10 +4,9 @@
 
 static char kFolderKey;
 
-static NSString *folderURI(UIView *cell, UIView *host) {
-    if (!cell.window || cell.hidden || ![host isDescendantOfView:cell]) return nil;
-    if (!gridArtwork(host) && ![itemAround(cell, host).accessibilityIdentifier isEqual:@"Folder.Row.Library"]) return nil;
-    return [SGRLibraryItem folderURIIn:cell];
+static BOOL folderCandidate(UIView *cell, UIView *host) {
+    return cell.window && !cell.hidden && [host isDescendantOfView:cell] &&
+        (gridArtwork(host) || [itemAround(cell, host).accessibilityIdentifier isEqual:@"Folder.Row.Library"]);
 }
 
 @interface SGLibraryFolderCover : NSObject
@@ -55,15 +54,20 @@ static void clearFolder(UIView *cell) {
 static void folderArtwork(UIView *cell) {
     SGLibraryFolderCover *binding = objc_getAssociatedObject(cell, &kFolderKey);
     UIView *host = artworkIn(cell);
-    NSString *uri = folderURI(cell, host);
-    if (!uri) { [binding clear]; return; }
+    if (!folderCandidate(cell, host)) { [binding clear]; return; }
+    BOOL empty = [SGFolderCovers knownEmpty];
+    NSString *uri = empty ? nil : [SGRLibraryItem folderURIIn:cell];
+    if (!empty && !uri) { [binding clear]; return; }
     if (!binding) {
         binding = [SGLibraryFolderCover new];
         binding.cell = cell;
-        binding.concealed = NSMapTable.weakToStrongObjectsMapTable;
         [NSNotificationCenter.defaultCenter addObserver:binding selector:@selector(changed:) name:SGFolderCoverChanged object:nil];
         [NSNotificationCenter.defaultCenter addObserver:binding selector:@selector(changed:) name:UIApplicationWillEnterForegroundNotification object:nil];
         objc_setAssociatedObject(cell, &kFolderKey, binding, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (empty) {
+        if (binding.uri) [binding clear];
+        return;
     }
     if (binding.host == host && [binding.uri isEqual:uri]) {
         [binding display];
@@ -78,8 +82,8 @@ static void folderArtwork(UIView *cell) {
         SGLibraryFolderCover *live = weakBinding;
         if (!live || live.generation != generation) return;
         UIView *owner = live.cell, *target = live.host;
-        if (!owner.window || owner.hidden || ![target isDescendantOfView:owner] ||
-            artworkIn(owner) != target || ![uri isEqual:folderURI(owner, target)]) {
+        if (!folderCandidate(owner, target) || artworkIn(owner) != target ||
+            [SGFolderCovers knownEmpty] || ![uri isEqual:[SGRLibraryItem folderURIIn:owner]]) {
             [live clear];
             return;
         }
@@ -89,6 +93,7 @@ static void folderArtwork(UIView *cell) {
         overlay.contentMode = UIViewContentModeScaleAspectFill;
         overlay.clipsToBounds = YES;
         live.overlay = overlay;
+        if (!live.concealed) live.concealed = NSMapTable.weakToStrongObjectsMapTable;
         [live display];
     }];
 }

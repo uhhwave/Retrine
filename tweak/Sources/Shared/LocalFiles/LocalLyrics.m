@@ -70,6 +70,7 @@ static const NSUInteger kStoredReadBytes = SGLyricsImportMaxBytes / 2 * 3;
 static NSString *const linkedIdentities = @"spotifyglass.localFiles.linkedLyricIdentities";
 static void unretire(NSString *name);
 static NSString *directory(void);
+static NSArray<NSString *> *retireNow(void);
 
 #pragma mark - the files
 
@@ -93,7 +94,10 @@ static NSString *directory(void) {
 static dispatch_queue_t storeQueue(void) {
     static dispatch_queue_t queue;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ queue = dispatch_queue_create("app.retrine.imported-lyrics-store", DISPATCH_QUEUE_SERIAL); });
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("app.retrine.imported-lyrics-store", DISPATCH_QUEUE_SERIAL);
+        dispatch_async(queue, ^{ @autoreleasepool { retireNow(); } });
+    });
     return queue;
 }
 
@@ -101,6 +105,7 @@ static dispatch_queue_t storeQueue(void) {
 // store is touched. Imports and pastes therefore reach the store in the order they were asked for, so a slow
 // one cannot be overtaken by, and then overwrite the link of, a later one for the same track.
 static dispatch_queue_t importQueue(void) {
+    SGLocalProtectedDataGeneration();
     static dispatch_queue_t queue;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -121,24 +126,40 @@ NSArray<NSString *> *SGImportedLRCFiles(void) {
 
 static NSDictionary<NSString *, NSString *> *sg_links;
 static os_unfair_lock sg_linksLock = OS_UNFAIR_LOCK_INIT;
+static NSUInteger sg_linksGeneration;
 
-static NSDictionary<NSString *, NSString *> *allLinks(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        id stored = [NSUserDefaults.standardUserDefaults dictionaryForKey:SGKeyImportedLRCLinks];
-        os_unfair_lock_lock(&sg_linksLock);
-        sg_links = [stored isKindOfClass:NSDictionary.class] ? stored : @{};
-        os_unfair_lock_unlock(&sg_linksLock);
-    });
+static NSDictionary *storedLinks(NSUInteger generation) {
+    if (!generation) return nil;
+    id stored = [NSUserDefaults.standardUserDefaults objectForKey:SGKeyImportedLRCLinks];
+    if (stored && ![stored isKindOfClass:NSDictionary.class]) return nil;
+    for (id uri in stored)
+        if (![uri isKindOfClass:NSString.class] || !SGImportSafeFilename(stored[uri])) return nil;
+    if (generation != SGLocalProtectedDataGeneration()) return nil;
+    return [stored copy] ?: @{};
+}
+
+static NSDictionary<NSString *, NSString *> *allLinks(NSUInteger generation) {
+    if (!generation) return nil;
     os_unfair_lock_lock(&sg_linksLock);
-    NSDictionary *links = sg_links;
+    NSDictionary *links = generation == sg_linksGeneration ? sg_links : nil;
+    os_unfair_lock_unlock(&sg_linksLock);
+    if (links) return links;
+    links = storedLinks(generation);
+    os_unfair_lock_lock(&sg_linksLock);
+    if (generation != SGLocalProtectedDataGeneration()) links = nil;
+    else if (generation == sg_linksGeneration) links = sg_links;
+    else if (links.count) {
+        sg_links = links;
+        sg_linksGeneration = generation;
+    }
     os_unfair_lock_unlock(&sg_linksLock);
     return links;
 }
 
-static void storeLinks(NSDictionary<NSString *, NSString *> *links) {
+static void storeLinks(NSDictionary<NSString *, NSString *> *links, NSUInteger generation) {
     os_unfair_lock_lock(&sg_linksLock);
     sg_links = [links copy];
+    sg_linksGeneration = generation;
     os_unfair_lock_unlock(&sg_linksLock);
     if (links.count) [NSUserDefaults.standardUserDefaults setObject:links forKey:SGKeyImportedLRCLinks];
     else [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyImportedLRCLinks];
@@ -160,8 +181,7 @@ static NSString *bareURI(NSString *uri) {
 NSString *SGImportedLRCLinkedTo(NSString *uri) {
     NSString *bare = bareURI(uri);
     if (!bare) return nil;
-    id name = allLinks()[bare];
-    return SGImportSafeFilename(name) ? name : nil;
+    return allLinks(SGLocalProtectedDataGeneration())[bare];
 }
 
 #pragma mark - reading a file
@@ -173,6 +193,7 @@ NSString *SGImportedLRCLinkedTo(NSString *uri) {
 @property (nonatomic, copy) NSArray<NSNumber *> *starts;
 @property (nonatomic, copy) NSArray<NSString *> *texts;
 @property (nonatomic) BOOL synced;
+@property (nonatomic) NSUInteger lastSelection;
 @end
 
 @implementation SGImportedLyrics
@@ -416,10 +437,12 @@ SGImportedLyrics *SGImportedLyricsFromData(NSData *data, NSError **error) {
 
 // Read sheets are bounded independently of the number of imported files.
 static NSMutableDictionary<NSString *, SGImportedLyrics *> *sg_sheets;
-static NSUInteger sg_sheetGeneration;
+static NSUInteger sg_sheetGeneration, sg_selection;
 static const NSUInteger kKeptSheets = 40;
 
-static SGImportedLyrics *sheetNamed(NSString *name) {
+static BOOL sheetMatches(SGImportedLyrics *sheet, NSString *name, NSString *wanted, NSArray<NSString *> *foldedArtists);
+
+static SGImportedLyrics *sheetNamed(NSString *name, NSString *wanted, NSArray<NSString *> *artists) {
     if (!SGImportSafeFilename(name)) return nil;
     NSUInteger generation;
     SGImportedLyrics *kept;
@@ -435,20 +458,31 @@ static SGImportedLyrics *sheetNamed(NSString *name) {
     int fd = SGOpenImportFile(dir, name.fileSystemRepresentation, kStoredReadBytes);
     close(dir);
     if (fd < 0) return nil;
-    if (kept) {
-        close(fd);
-        @synchronized (SGImportedLyrics.class) { return generation == sg_sheetGeneration ? kept : nil; }
+    SGImportedLyrics *sheet = kept;
+    if (kept) close(fd);
+    else {
+        NSData *data = SGReadImportFile(fd, kStoredReadBytes);
+        NSString *text = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+        sheet = text ? sheetFromText(text) : nil;
+        if (!sheet.lines.count) return nil;
     }
-    NSData *data = SGReadImportFile(fd, kStoredReadBytes);
-    NSString *text = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
-    SGImportedLyrics *sheet = text ? sheetFromText(text) : nil;
-    if (!sheet.lines.count) return nil;
+    BOOL selected = !wanted || sheetMatches(sheet, name, wanted, artists);
     @synchronized (SGImportedLyrics.class) {
         if (generation != sg_sheetGeneration) return nil;
-        if (sg_sheets.count >= kKeptSheets && !sg_sheets[name]) [sg_sheets removeAllObjects];
-        sg_sheets[name] = sheet;
+        if (!sg_sheets[name]) {
+            if (sg_sheets.count >= kKeptSheets) {
+                // A scan miss never displaces a cached sheet. Unselected sheets rank before every selection.
+                if (!selected) return nil;
+                NSString *oldest = nil;
+                for (NSString *key in sg_sheets)
+                    if (!oldest || sg_sheets[key].lastSelection < sg_sheets[oldest].lastSelection) oldest = key;
+                [sg_sheets removeObjectForKey:oldest];
+            }
+            sg_sheets[name] = sheet;
+        }
+        if (selected) sg_sheets[name].lastSelection = ++sg_selection;
     }
-    return sheet;
+    return selected ? sheet : nil;
 }
 
 static void forgetSheets(void) {
@@ -541,21 +575,24 @@ static SGLyricsResult *resultOf(SGImportedLyrics *sheet, NSString *title, NSStri
 static SGLyricsResult *lookup(NSString *linked, NSString *title, NSArray<NSString *> *artists) {
     // A track with a file linked to it has that file's lines and no other: a link that points at nothing
     // leaves the track with none, rather than with another song's.
-    if (linked) return resultOf(sheetNamed(linked), title, artists.firstObject);
+    if (linked) return resultOf(sheetNamed(linked, nil, nil), title, artists.firstObject);
     NSString *wanted = folded(title);
     NSMutableArray<NSString *> *foldedArtists = [NSMutableArray arrayWithCapacity:artists.count];
     for (NSString *artist in artists) [foldedArtists addObject:folded(artist)];
     for (NSString *name in SGImportedLRCFiles()) {
         @autoreleasepool {
-            SGImportedLyrics *sheet = sheetNamed(name);
-            if (sheet.lines.count && sheetMatches(sheet, name, wanted, foldedArtists)) return resultOf(sheet, nil, nil);
+            SGImportedLyrics *sheet = sheetNamed(name, wanted, foldedArtists);
+            if (sheet) return resultOf(sheet, nil, nil);
         }
     }
     return nil;
 }
 
 SGLyricsResult *SGImportedLRCFor(NSString *trackID, NSString *title, NSString *artist) {
-    NSString *linked = SGImportedLRCLinkedTo(trackID);
+    NSDictionary *links = allLinks(SGLocalProtectedDataGeneration());
+    NSString *bare = bareURI(trackID);
+    if (!links || !bare) return nil;
+    NSString *linked = links[bare];
     if (!SGLocalFileIs(trackID) && !linked) return nil;
     NSMutableArray<NSString *> *artists = [NSMutableArray array];
     if (SGLocalFileIs(trackID) && !title.length) localNames(trackID, &title, artists);
@@ -563,10 +600,21 @@ SGLyricsResult *SGImportedLRCFor(NSString *trackID, NSString *title, NSString *a
     return lookup(linked, title, artists);
 }
 
-static void fetch(NSString *trackID, NSString *title, NSString *artist, NSString *path, void (^done)(SGLyricsResult *)) {
+static void fetch(NSString *trackID, NSString *title, NSString *artist, NSString *path, SGLyricsRequestContext *context, void (^done)(SGLyricsResult *)) {
+    if (context.cancelled) return;
     NSUInteger generation;
     @synchronized (SGImportedLyrics.class) { generation = sg_sheetGeneration; }
-    NSString *resolved = title, *linked = SGImportedLRCLinkedTo(trackID);
+    NSUInteger access = SGLocalProtectedDataGeneration();
+    NSDictionary *links = allLinks(access);
+    if (!links) {
+        // An unverified miss must not retire the user's explicit source choice.
+        [context noteFailure:YES];
+        done(nil);
+        return;
+    }
+    NSString *bare = bareURI(trackID);
+    if (!bare) { done(nil); return; }
+    NSString *resolved = title, *linked = links[bare];
     if (!linked && !SGLocalFileIs(trackID)) { done(nil); return; }
     NSMutableArray<NSString *> *artists = [NSMutableArray array];
     if (SGLocalFileIs(trackID) && !resolved.length) localNames(trackID, &resolved, artists);
@@ -576,29 +624,39 @@ static void fetch(NSString *trackID, NSString *title, NSString *artist, NSString
     dispatch_once(&once, ^{ queue = dispatch_queue_create("app.retrine.imported-lyrics", DISPATCH_QUEUE_SERIAL); });
     dispatch_async(queue, ^{
         @autoreleasepool {
-            SGLyricsResult *result = linked ? resultOf(sheetNamed(linked), resolved, artists.firstObject) : nil;
-            if (!result && path) result = SGEmbeddedLyrics(path);
-            if (!result && !linked) result = lookup(nil, resolved, artists);
+            if (context.cancelled) return;
+            SGLyricsResult *result = nil;
+            if (access == SGLocalProtectedDataGeneration()) {
+                if (linked) result = lookup(linked, resolved, artists);
+                if (!result && path) result = SGEmbeddedLyrics(path);
+                if (!result && !linked) result = lookup(nil, resolved, artists);
+            }
             dispatch_async(dispatch_get_main_queue(), ^{
+                if (context.cancelled) return;
+                if (access != SGLocalProtectedDataGeneration()) {
+                    [context noteFailure:YES];
+                    done(nil);
+                    return;
+                }
                 BOOL changed;
                 @synchronized (SGImportedLyrics.class) { changed = generation != sg_sheetGeneration; }
-                if (changed) { fetch(trackID, title, artist, path, done); return; }
-                done(result);
+                if (changed) fetch(trackID, title, artist, path, context, done);
+                else done(result);
             });
         }
     });
 }
 
 void SGImportedLRCFetch(NSString *trackID, NSString *title, NSString *artist, void (^done)(SGLyricsResult *)) {
-    fetch(trackID, title, artist, nil, done);
+    fetch(trackID, title, artist, nil, nil, done);
 }
 
 void SGPlaybackLyricsFetch(NSString *trackID, NSString *path, void (^done)(SGLyricsResult *)) {
-    fetch(trackID, nil, nil, SGLocalFileIs(trackID) && [path isKindOfClass:NSString.class] ? path : nil, done);
+    fetch(trackID, nil, nil, SGLocalFileIs(trackID) && [path isKindOfClass:NSString.class] ? path : nil, nil, done);
 }
 
 SGLyricsAsk SGImportedLRCAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *result)) {
-    SGImportedLRCFetch(query.trackID, query.title, query.artist, done);
+    fetch(query.trackID, query.title, query.artist, nil, query.requestContext, done);
 };
 
 #pragma mark - importing and deleting
@@ -641,35 +699,62 @@ static NSString *freeName(NSString *given, SGLyricsImportKind kind) {
 // launch that ends in between would find no link and no old file either. SGRetireImportedLyrics decides at
 // the next launch, when it knows which link was kept.
 static NSString *storeLyrics(SGImportedLyrics *lyrics, NSString *given, NSString *uri, NSError **error) {
-    if (!directory()) {
+    NSUInteger generation = SGLocalProtectedDataGeneration();
+    NSDictionary *snapshot = allLinks(generation);
+    if (!snapshot || !directory()) {
         if (error) *error = refusal(SGLyricsImportErrorStorage);
         return nil;
     }
     BOOL first = SGImportedLRCFiles().count == 0;
     NSString *name = freeName(given, lyrics.kind);
     NSString *bare = bareURI(uri);
-    NSString *replaced = bare ? allLinks()[bare] : nil;
+    NSString *replaced = bare ? snapshot[bare] : nil;
     NSError *writeError = nil;
     NSDictionary *receipt = nil;
-    [NSFileManager.defaultManager createDirectoryAtPath:directory() withIntermediateDirectories:YES attributes:nil error:&writeError];
-    if (!SGWriteImportedLyric(lyrics.text, [NSURL fileURLWithPath:[directory() stringByAppendingPathComponent:name]], &receipt, &writeError)) {
-        SGLog(@"lyrics: %@ not written: %@", name, writeError);
+    BOOL (^available)(void) = ^BOOL{ return generation == SGLocalProtectedDataGeneration(); };
+    if (!available()) {
         if (error) *error = refusal(SGLyricsImportErrorStorage);
         return nil;
     }
-    if (bare) {
-        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-        NSMutableDictionary *proofs = [[defaults dictionaryForKey:linkedIdentities] mutableCopy] ?: [NSMutableDictionary dictionary];
-        NSDictionary *old = proofs[bare];
-        if (replaced && [old[@"name"] isEqual:replaced] && ![replaced isEqual:name]) {
-            NSArray *pending = [defaults arrayForKey:SGKeyRetiredImportedLyrics] ?: @[];
-            [defaults setObject:[pending arrayByAddingObject:old] forKey:SGKeyRetiredImportedLyrics];
-        }
-        proofs[bare] = receipt;
-        [defaults setObject:proofs forKey:linkedIdentities];
-        NSMutableDictionary *links = [allLinks() mutableCopy];
-        links[bare] = name;
-        storeLinks(links);
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSMutableDictionary *proofs = bare ? [[defaults dictionaryForKey:linkedIdentities] mutableCopy] ?: [NSMutableDictionary dictionary] : nil;
+    NSDictionary *old = bare ? proofs[bare] : nil;
+    BOOL retire = replaced && [old[@"name"] isEqual:replaced] && ![replaced isEqual:name];
+    NSArray *pending = retire ? [defaults arrayForKey:SGKeyRetiredImportedLyrics] ?: @[] : nil;
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSURL *folder = [NSURL fileURLWithPath:directory() isDirectory:YES];
+    NSURL *destination = [folder URLByAppendingPathComponent:name];
+    // The private replacement directory is on the same volume but outside the name-matched library.
+    NSURL *staging = nil;
+    if (available() && [files createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:&writeError])
+        staging = [files URLForDirectory:NSItemReplacementDirectory inDomain:NSUserDomainMask appropriateForURL:folder
+                                create:YES error:&writeError];
+    NSURL *staged = [staging URLByAppendingPathComponent:name];
+    __block BOOL committed = NO;
+    __block int moveError = 0;
+    if (staged && available() && SGWriteImportedLyricIf(lyrics.text, staged, available, &receipt, &writeError) && receipt && available()) {
+        [[NSFileCoordinator new] coordinateWritingItemAtURL:destination options:0 error:&writeError byAccessor:^(NSURL *target) {
+            if (!available()) return;
+            if (renamex_np(staged.fileSystemRepresentation, target.fileSystemRepresentation, RENAME_EXCL)) {
+                moveError = errno;
+                return;
+            }
+            if (bare) {
+                if (retire) [defaults setObject:[pending arrayByAddingObject:old] forKey:SGKeyRetiredImportedLyrics];
+                proofs[bare] = receipt;
+                [defaults setObject:proofs forKey:linkedIdentities];
+                NSMutableDictionary *links = [snapshot mutableCopy];
+                links[bare] = name;
+                storeLinks(links, generation);
+            }
+            committed = YES;
+        }];
+    }
+    if (staging && available()) [files removeItemAtURL:staging error:nil];
+    if (!committed) {
+        SGLog(@"lyrics: %@ not written: %@ (%d)", name, writeError, moveError);
+        if (error) *error = refusal(SGLyricsImportErrorStorage);
+        return nil;
     }
     if (first || bare) moveToTop();
     SGLog(@"lyrics: imported %@%@", name, bare ? [@" for " stringByAppendingString:bare] : @"");
@@ -729,24 +814,28 @@ BOOL SGDeleteImportedLRC(NSString *name, void (^completion)(BOOL deleted)) {
     }
     // Deleting a file has to happen where the rest of the store changes do, or it can race the launch's
     // retire step into deleting a file an import has just taken the name of. The answer comes back on main.
+    SGLocalProtectedDataGeneration();
     if (completion) completion = [completion copy];
     dispatch_async(storeQueue(), ^{
         @autoreleasepool {
-            NSString *folder = directory();
+            NSUInteger generation = SGLocalProtectedDataGeneration();
+            NSDictionary *snapshot = allLinks(generation);
+            NSString *folder = snapshot ? directory() : nil;
             int dir = folder ? open(folder.fileSystemRepresentation, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) : -1;
             // unlinkat without AT_REMOVEDIR cannot recursively delete a directory, even on a race.
-            BOOL deleted = dir >= 0 && unlinkat(dir, name.fileSystemRepresentation, 0) == 0;
+            BOOL deleted = dir >= 0 && generation == SGLocalProtectedDataGeneration() && unlinkat(dir, name.fileSystemRepresentation, 0) == 0;
             int failure = folder ? errno : EINVAL;
             if (dir >= 0) close(dir);
-            if (!deleted && failure == ENOENT && [allLinks() allKeysForObject:name].count) deleted = YES;
+            if (!deleted && failure == ENOENT && generation == SGLocalProtectedDataGeneration() && [snapshot allKeysForObject:name].count) deleted = YES;
+            if (deleted && generation != SGLocalProtectedDataGeneration()) deleted = NO;
             if (deleted) {
-                NSMutableDictionary *links = [allLinks() mutableCopy];
+                NSMutableDictionary *links = [snapshot mutableCopy];
                 NSArray *uris = [links allKeysForObject:name];
                 NSMutableDictionary *proofs = [[NSUserDefaults.standardUserDefaults dictionaryForKey:linkedIdentities] mutableCopy];
                 [proofs removeObjectsForKeys:uris];
                 if (proofs) [NSUserDefaults.standardUserDefaults setObject:proofs forKey:linkedIdentities];
                 [links removeObjectsForKeys:uris];
-                storeLinks(links);
+                storeLinks(links, generation);
                 unretire(name);
                 changed(uris);
             } else {
@@ -785,30 +874,36 @@ static void unretire(NSString *name) {
 // storeQueue and on nothing else. It only ever considers the names the retired list holds, so a by-name
 // import, a hand-copied file and anything else nobody linked are never candidates.
 static NSArray<NSString *> *retireNow(void) {
+    NSUInteger generation = SGLocalProtectedDataGeneration();
+    if (!generation) return @[];
     NSArray *names = retired();
     if (!names.count || !directory()) return @[];
     // The links as the defaults hold them now, not as the running app first read them: this runs at launch
     // before any import of the launch, and a name an import retired but whose link update never reached
     // disk is still linked here, so it stays.
-    id stored = [NSUserDefaults.standardUserDefaults dictionaryForKey:SGKeyImportedLRCLinks];
-    NSSet<NSString *> *linked = [NSSet setWithArray:([stored isKindOfClass:NSDictionary.class] ? [stored allValues] : @[])];
+    NSDictionary *stored = storedLinks(generation);
+    if (!stored) return @[];
+    NSSet<NSString *> *linked = [NSSet setWithArray:stored.allValues];
     NSMutableArray *kept = [NSMutableArray array];
     NSMutableArray<NSString *> *removed = [NSMutableArray array];
     NSURL *folder = [NSURL fileURLWithPath:directory() isDirectory:YES];
     for (id record in names) {
+        if (generation != SGLocalProtectedDataGeneration()) break;
         NSString *name = [record isKindOfClass:NSDictionary.class] ? record[@"name"] : nil;
         if (name && [linked containsObject:name]) {
             [kept addObject:record];
             continue;
         }
         BOOL deleted;
-        if (!SGRemoveRetiredLyric(folder, record, &deleted)) [kept addObject:record];
+        if (!SGRemoveRetiredLyricIf(folder, record, ^BOOL{
+            return generation == SGLocalProtectedDataGeneration();
+        }, &deleted)) [kept addObject:record];
         if (deleted) {
             [removed addObject:name];
             SGLog(@"lyrics: retired %@ removed", name);
         }
     }
-    storeRetired(kept);
+    if (generation == SGLocalProtectedDataGeneration()) storeRetired(kept);
     if (removed.count) changed(@[]);
     return removed;
 }
@@ -823,9 +918,17 @@ void SGRetireImportedLyrics(void (^completion)(NSArray<NSString *> *removed)) {
     });
 }
 
-// Once per launch, early, and first in the store's queue: this is enqueued before anything this launch can
-// ask the store to change, so it reads the store as the launch found it.
+// A pre-UIApplication injection waits for the launch observers to sample protection.
+// An earlier mutation starts the same queue, with retirement still its first operation.
 __attribute__((constructor)) static void sg_retireImportedLyricsAtLaunch(void) {
-    dispatch_async(storeQueue(), ^{ @autoreleasepool { retireNow(); } });
+    [NSNotificationCenter.defaultCenter addObserverForName:SGLocalFileEditsDidChangeNotification object:nil queue:nil
+        usingBlock:^(NSNotification *note) {
+            if (note.object) return;
+            NSString *key = SGKaraokePlayingTrack();
+            if (!SGLocalFileIs(key) && SGImportedLRCLinkedTo(key)) SGKaraokeRequestLyrics(key);
+        }];
+    if (SGLocalProtectedDataGeneration()) { storeQueue(); return; }
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidFinishLaunchingNotification object:nil queue:nil
+        usingBlock:^(NSNotification *note) { dispatch_async(dispatch_get_main_queue(), ^{ storeQueue(); }); }];
 }
 #endif

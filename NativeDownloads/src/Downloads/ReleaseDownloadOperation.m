@@ -58,7 +58,10 @@
     if(self.stopped && ([raw[@"stop_removal_pending"]boolValue] || [self.session.forcedOfflineStops containsObject:uri])){if(code==0 && [raw[@"stop_confirmed"]boolValue])[self finish:nil];return;}
     // A completion seen while Remove is pending cannot prove that the
     // destructive command will not take effect later. Keep the FIFO lease.
-    if([raw[@"recovery_removal_pending"]boolValue] && !self.stopped)return;
+    if([raw[@"recovery_removal_pending"]boolValue] && !self.stopped){
+        if([self.recoveryStage isEqual:@"awaiting_zero"] && [raw[@"native_state"]isEqual:@0] && [self recoveryExclusive])[self confirmRecoveryZero];
+        return;
+    }
     if([raw[@"native_state"]isEqual:@3]){if(!self.playlistFeedOpen || self.stopped)[self finish:nil];return;}
     if(!self.downloadSent)return;
     if(code==1){[self finish:SAPL(@"settings.pixie.session.download_error",@"Spotify reported a download error. Tap to retry.")];return;}
@@ -100,17 +103,19 @@
 }
 - (void)haltRecovery:(NSString *)reason {
     if(![self isCurrent])return;
-    [self cancelRecoveryObservation];self.recoveryStage=@"halted";
+    BOOL preflight=!self.recoveryOwnZero;
+    [self cancelRecoveryObservation];self.recoveryStage=preflight?@"preflight_halted":@"halted";
     self.session.states[self.uri][@"error"]=reason;
     SAP_JOURNAL_ACTION(@"artist_native_reregistration_halted",@{@"album_uri":self.uri,@"reason":reason,@"attempts":@1,@"mutation_replay":@NO,@"native_state":self.session.states[self.uri][@"native_state"]?:@0});
     [self.session publish];[self evaluate];
+    if(preflight)[self.session pumpAdmissions];
 }
 - (void)considerRecovery {
     if(self.recoveryAttempted || self.recoveryStage.length || ![self recoveryEligible])return;
     self.recoveryStage=@"settling";NSUInteger generation=++self.recoveryEpoch;__weak typeof(self) weak=self;
     self.recoveryTimer=SAPScheduleDeadline(dispatch_get_main_queue(),SAPArtistRecoverySettleSeconds,^{
         typeof(self) op=weak;if(!op || ![op isCurrent] || op.recoveryEpoch!=generation)return;op.recoveryTimer=nil;
-        if(![op recoveryEligible]){op.recoveryStage=nil;return;}
+        if(![op recoveryEligible]){op.recoveryStage=nil;[op.session pumpAdmissions];return;}
         op.recoveryAttempted=YES;op.recoveryStage=@"verifying";
         SAP_JOURNAL_ACTION(@"artist_native_reregistration_verifying",@{@"album_uri":op.uri,@"original_add_acknowledged":@YES,@"trusted_full_progress":@YES,@"exclusive_owner":@YES,@"max_attempts":@1});
         [op readService:offlineService method:@"GetContexts" payload:urisRequest(@[op.uri],3) completion:^(NSData *data,NSString *error){
@@ -168,14 +173,26 @@
 }
 - (void)confirmRecoveryZero {
     if(![self recoveryExclusive]){[self haltRecovery:SAPL(@"settings.pixie.recovery.ownership_changed_after_remove",@"Album ownership changed after recovery Remove. Recovery Add was not sent; refresh or Stop this task.")];return;}
+    BOOL delayed=[self.recoveryStage isEqual:@"awaiting_zero"];
+    NSUInteger watchEpoch=self.session.watchEpoch;
     self.recoveryStage=@"confirming_zero";
     [self readService:offlineService method:@"GetContexts" payload:urisRequest(@[self.uri],3) completion:^(NSData *data,NSString *error){
         if(self.stopped || self.paused || ![self.recoveryStage isEqual:@"confirming_zero"])return;
         NSNumber *fresh=error.length?nil:exactContextState(data,self.uri);
-        if(!fresh){[self haltRecovery:SAPL(@"settings.pixie.recovery.removal_state_unconfirmed",@"Spotify did not confirm the recovery removal state. Recovery Add was not sent; refresh or Stop this task.")];return;}
+        if(self.session.watchEpoch!=watchEpoch || ![self recoveryExclusive] || (delayed && ![self.session.states[self.uri][@"native_state"]isEqual:@0])){[self haltRecovery:SAPL(@"settings.pixie.recovery.ownership_changed_after_remove",@"Album ownership changed after recovery Remove. Recovery Add was not sent; refresh or Stop this task.")];return;}
+        if(![fresh isEqual:@0]){
+            NSString *reason=fresh?SAPL(@"settings.pixie.recovery.removal_pending",@"Spotify has not confirmed recovery removal. Recovery Add was not sent; refresh or Stop this task."):SAPL(@"settings.pixie.recovery.removal_state_unconfirmed",@"Spotify did not confirm the recovery removal state. Recovery Add was not sent; refresh or Stop this task.");
+            if(delayed){[self haltRecovery:reason];return;}
+            self.recoveryStage=@"awaiting_zero";
+            self.session.states[self.uri][@"error"]=reason;
+            [self.session publish];[self evaluate];return;
+        }
         [self.session apply:data progress:NO];if(![self isCurrent])return;
-        if(![fresh isEqual:@0] || ![self recoveryExclusive]){[self haltRecovery:SAPL(@"settings.pixie.recovery.removal_pending",@"Spotify has not confirmed recovery removal. Recovery Add was not sent; refresh or Stop this task.")];return;}
+        if(self.stopped || self.paused || ![self.recoveryStage isEqual:@"confirming_zero"])return;
+        if(self.session.watchEpoch!=watchEpoch || ![self recoveryExclusive] || ![self.session.states[self.uri][@"native_state"]isEqual:@0]){[self haltRecovery:SAPL(@"settings.pixie.recovery.removal_pending",@"Spotify has not confirmed recovery removal. Recovery Add was not sent; refresh or Stop this task.")];return;}
         self.recoveryStage=@"readding";self.commandPending=YES;self.recoveryOwnZero=NO;self.hasTrustedCounts=NO;
+        self.submittedWatchEpoch=self.session.watchEpoch;
+        [self.session.states[self.uri]removeObjectForKey:@"error"];
         // A new native activation must be observed before its zero can mean
         // external cancellation. Recovery's initial zero is expected.
         self.sawNativeActive=NO;
@@ -190,7 +207,7 @@
             if(disposition!=SAPCommandInvoked || failure.length || !response || code){self.recoveryOwnZero=YES;[self haltRecovery:SAPL(@"settings.pixie.recovery.add_unconfirmed",@"Spotify did not confirm the recovery Add. It will not be retried; refresh or Stop this task.")];return;}
             self.recoveryStage=@"awaiting_native";[self evaluate];[self.session publish];
         });
-        if([self isCurrent] && self.epoch==epoch){self.session.watchNeedsRenewal=YES;[self.session startWatch];}
+        if([self isCurrent] && self.epoch==epoch){self.session.watchNeedsRenewal=YES;[self.session startWatch];[self.session publish];}
     }];
 }
 - (void)preflight {

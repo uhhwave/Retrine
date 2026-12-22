@@ -24,6 +24,9 @@ for ads in 0 1; do
         SPOTIFY_920=1 HIDE_ADS=$ads HIDE_UPSELLS=$upsells "$OUT/services-check"
     done
 done
+xcrun clang -fobjc-arc -fblocks -O0 -Wall -Werror -I shim -I ../shared/foundation -I "$SRC/Shared/AdBlock" \
+    feeds-check.m "$SRC/Shared/AdBlock/Feeds.m" "$SRC/Shared/AdBlock/Protobuf.m" -framework Foundation -o "$OUT/feeds-check"
+"$OUT/feeds-check"
 python3 dj-check.py
 sh network-build.sh
 sh offline-build.sh

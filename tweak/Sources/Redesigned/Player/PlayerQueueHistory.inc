@@ -10,9 +10,10 @@ static BOOL sameSong(SPTPlayerTrack *a, SPTPlayerTrack *b) {
     return uriA.length && [uriA isEqualToString:SGURIString(b.URI) ?: @""];
 }
 
-// The state's History, oldest first (Spotify lists it newest first).
+// Like prevTracks, reverse ends with the nearest past track.
 static NSArray *statePast(SPTPlayerState *state) {
-    return [state.reverse isKindOfClass:NSArray.class] ? state.reverse.reverseObjectEnumerator.allObjects : @[];
+    NSArray *past = state.reverse;
+    return [past isKindOfClass:NSArray.class] ? past : @[];
 }
 
 // Where `track` last stands in `tracks`: by identity, or by URI when no identity matches.

@@ -378,11 +378,40 @@ static const SGRule rules[] = {
     {"ios-feature-nowplaying", "floating_music_videos_unit_enabled", SGRuleForce, YES, NULL},
     {"ios-musicvideos-relatedvideopage-impl", "npv_music_video_enabled", SGRuleForce, YES, NULL},
 };
-static const size_t ruleCount = sizeof(rules) / sizeof(rules[0]);
+enum { ruleCount = sizeof(rules) / sizeof(rules[0]) };
 
-static BOOL ruleMatches(const SGRule *rule, NSString *scope, NSString *name) {
-    if (rule->scope && ![scope isEqualToString:@(rule->scope)]) return NO;
-    return !rule->name || [name isEqualToString:@(rule->name)];
+static NSString *ruleScopes[ruleCount], *ruleNames[ruleCount];
+static NSIndexSet *forcedRules;
+static NSDictionary<NSString *, NSIndexSet *> *byName, *byScope;
+
+static void indexRules(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableDictionary *names = [NSMutableDictionary new], *scopes = [NSMutableDictionary new];
+        NSMutableIndexSet *forced = [NSMutableIndexSet new];
+        for (NSUInteger i = 0; i < ruleCount; i++) {
+            if (rules[i].scope) ruleScopes[i] = @(rules[i].scope);
+            if (rules[i].name) ruleNames[i] = @(rules[i].name);
+            NSMutableDictionary *index = ruleNames[i] ? names : scopes;
+            id key = ruleNames[i] ?: ruleScopes[i] ?: (id)NSNull.null;
+            if (!index[key]) index[key] = [NSMutableIndexSet new];
+            [index[key] addIndex:i];
+            if (rules[i].kind == SGRuleForce && ruleScopes[i] && ruleNames[i]) [forced addIndex:i];
+        }
+        byName = [[NSDictionary alloc] initWithDictionary:names copyItems:YES];
+        byScope = [[NSDictionary alloc] initWithDictionary:scopes copyItems:YES];
+        forcedRules = forced.copy;
+    });
+}
+
+static NSIndexSet *matchingRules(NSString *scope, NSString *name) {
+    NSIndexSet *named = byName[name], *wildcard = byScope[scope], *all = byScope[(id)NSNull.null];
+    if (!all && (!named || !wildcard)) return named ?: wildcard;
+    NSMutableIndexSet *ordered = [NSMutableIndexSet new];
+    if (named) [ordered addIndexes:named];
+    if (wildcard) [ordered addIndexes:wildcard];
+    if (all) [ordered addIndexes:all];
+    return ordered;
 }
 
 // A false BoolValue is an empty message, as protobuf writes it.
@@ -427,10 +456,26 @@ static void keepLiveConfiguration(NSArray<SGPBField *> *fields) {
     [text writeToURL:[folder URLByAppendingPathComponent:@"live-config.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 
+static dispatch_queue_t diagnosticQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        queue = dispatch_queue_create("com.retrine.live-config",
+            dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+    });
+    return queue;
+}
+
+void SGDrainConfigurationDiagnostics(void) {
+    dispatch_sync(diagnosticQueue(), ^{});
+}
+
 static NSData *patchConfiguration(NSData *configuration) {
     NSMutableArray<SGPBField *> *fields = SGPBParse(configuration);
     if (!fields) return nil;
-    keepLiveConfiguration(fields);
+    NSData *snapshot = configuration.copy;
+    dispatch_async(diagnosticQueue(), ^{ keepLiveConfiguration(SGPBParse(snapshot)); });
+    indexRules();
     NSMutableArray<SGPBField *> *out = [NSMutableArray array];
     NSMutableSet<NSString *> *present = [NSMutableSet set];
     for (SGPBField *field in fields) {
@@ -443,8 +488,9 @@ static NSData *patchConfiguration(NSData *configuration) {
         }
         NSString *scope = SGPBText(SGPBFirst(parts, 1)) ?: @"", *name = SGPBText(SGPBFirst(parts, 2)) ?: @"";
         BOOL removed = NO;
-        for (size_t i = 0; i < ruleCount && !removed; i++) {
-            if (!ruleMatches(&rules[i], scope, name)) continue;
+        NSIndexSet *matches = matchingRules(scope, name);
+        for (NSUInteger i = matches ? matches.firstIndex : NSNotFound; i != NSNotFound && !removed; i = [matches indexGreaterThanIndex:i]) {
+            if (ruleScopes[i] && ![scope isEqualToString:ruleScopes[i]]) continue;
             switch (rules[i].kind) {
                 case SGRuleRemove: removed = YES; break;
                 case SGRuleSet:
@@ -461,10 +507,9 @@ static NSData *patchConfiguration(NSData *configuration) {
         field.payload = SGPBSerialize(value);
         [out addObject:field];
     }
-    for (size_t i = 0; i < ruleCount; i++) {
-        if (rules[i].kind != SGRuleForce || !rules[i].scope || !rules[i].name) continue;
-        if ([present containsObject:[NSString stringWithFormat:@"%s.%s", rules[i].scope, rules[i].name]]) continue;
-        NSData *identifier = SGPBSerialize(@[SGPBString(1, @(rules[i].scope)), SGPBString(2, @(rules[i].name))]);
+    for (NSUInteger i = forcedRules.firstIndex; i != NSNotFound; i = [forcedRules indexGreaterThanIndex:i]) {
+        if ([present containsObject:[NSString stringWithFormat:@"%@.%@", ruleScopes[i], ruleNames[i]]]) continue;
+        NSData *identifier = SGPBSerialize(@[SGPBString(1, ruleScopes[i]), SGPBString(2, ruleNames[i])]);
         [out addObject:SGPBBytes(3, SGPBSerialize(@[SGPBBytes(1, identifier), SGPBBytes(3, boolValue(rules[i].on))]))];
     }
     return SGPBSerialize(out);

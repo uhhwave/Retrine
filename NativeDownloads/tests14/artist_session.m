@@ -166,6 +166,42 @@ static void ready(NSArray *uris){for(NSString *u in uris){native[u]=@0;members[u
 static void assertSubmitted(NSArray *uris){assert([submittedUnfinishedURIs isEqual:[NSSet setWithArray:uris]]);}
 static void initFixture(void){native=[NSMutableDictionary dictionary];members=[NSMutableDictionary dictionary];contexts=[NSMutableDictionary dictionary];progressStreams=[NSMutableDictionary dictionary];sent=[NSMutableArray array];streamCancels=[NSMutableArray array];heldContains=[NSMutableArray array];heldInitialReads=[NSMutableArray array];readURIs=[NSMutableArray array];addReplies=[NSMutableDictionary dictionary];removeReplies=[NSMutableDictionary dictionary];snapshot=nil;reads=streamStarts=peakSubmittedUnfinished=0;holdContains=holdPrepare=holdCatalogReads=NO;initialReadStates=nil;addSubmissionOrder=[NSMutableArray array];heldPreparations=[NSMutableArray array];submittedUnfinishedURIs=[NSMutableSet set];terminalCounts=[NSMutableDictionary dictionary];heldStreamResponses=[NSMutableArray array];streamLeaseEvents=[NSMutableArray array];autoStreamResponses=holdStreamResponses=failContextReads=NO;holdNextContextRead=NO;heldVerificationRead=nil;repairJournal=[NSMutableArray array];progressSnapshots=[NSMutableDictionary dictionary];}
 
+static void checkRecoveryGates(int base,BOOL direct){
+    NSString *delayed=uri(base),*halted=uri(base+1),*peer=uri(base+2),*error=nil;
+    ready(@[delayed,halted,peer]);verifiedFixtureTrackCounts[delayed]=@8;verifiedFixtureTrackCounts[halted]=@8;
+    __block NSDictionary *view=nil;
+    SAPArtistSessionObservation *observer=SAPObserveArtistSession(@[release(base),release(base+1),release(base+2)],^(NSDictionary *value){view=value[@"album_states"];});
+    for(int n=base;n<=base+1;n++){
+        NSString *u=uri(n);
+        assert(SAPAppendArtistDownloadSessionReleases(@[release(n)],&error));
+        waitForSession(^BOOL{return addReplies[u]!=nil;});acceptAdd(u);
+        if(direct)waitForSession(^BOOL{for(NSDictionary *request in contextRequests.allValues)if(![request[@"state_only"]boolValue] && [request[@"uris"]containsObject:u])return YES;return NO;});
+        native[u]=@5;emitState(@[u]);emitProgress(u,NO,8,8);
+        if(n==base){
+            waitForSession(^BOOL{return removeReplies[u]!=nil;});
+            failRemove(u,NSData.data,nil);
+            waitForSession(^BOOL{return [view[u][@"error"]length]>0;});
+            holdRecoveryZeroRead=YES;cancelNative(u);emitState(@[u]);
+            assert(heldRecoveryZeroRead && !addReplies[u] && [view[u][@"owned"]boolValue]);
+            NSUInteger starts=streamStarts;
+            heldRecoveryZeroRead();heldRecoveryZeroRead=nil;
+            waitForSession(^BOOL{return addReplies[u]!=nil && streamStarts>starts;});
+            assert(![view[u][@"state"]isEqual:@"downloaded"] && ![view[u][@"error"]length]);
+            acceptAdd(u);complete(u);
+            assert(sentExactCount([@"RemoveDownload:"stringByAppendingString:u])==1 && sentExactCount([@"AddDownload:"stringByAppendingString:u])==2);
+        }else{
+            recoveryMissingItem=YES;
+            assert(SAPAppendArtistDownloadSessionReleases(@[release(base+2)],&error));
+            waitForSession(^BOOL{return addReplies[peer]!=nil;});recoveryMissingItem=NO;
+            assert([view[u][@"owned"]boolValue] && [view[u][@"error"]length] && !removeReplies[u]);
+            acceptAdd(peer);
+            if(direct)waitForSession(^BOOL{for(NSDictionary *request in contextRequests.allValues)if(![request[@"state_only"]boolValue] && [request[@"uris"]containsObject:peer])return YES;return NO;});
+            complete(peer);complete(u);
+        }
+    }
+    [observer invalidate];
+    printf("PASS: %s recovery waits for fresh exact delayed zero; failed item verification admits a peer without releasing its lease\n",direct?"direct":"ordered");
+}
 int main(){setbuf(stdout,NULL);@autoreleasepool{
     // Albums now use the direct path in production; this suite first keeps
     // proving the ordered window that playlists still use.
@@ -849,7 +885,7 @@ int main(){setbuf(stdout,NULL);@autoreleasepool{
     assert(sentCount(@"RemoveDownload:")==forcedRemoves);[forcedObservation invalidate];assert(!SAPCancelArtistDownloadOwner(ownerA,@"forced-stop-review"));
     puts("PASS: failed queued playlist Stop leaves no hidden forced removal intent");
     [reviewObservation invalidate];
-    [recoveryObservation invalidate];SAPArtistSessionSetRecoverySettleForTesting(2);
+    [recoveryObservation invalidate];checkRecoveryGates(11200,NO);SAPArtistSessionSetRecoverySettleForTesting(2);
     assertSubmitted(@[]);assert(peakSubmittedUnfinished==2);assert(addReplies.count==0 && removeReplies.count==0);
     for(NSString *u in addSubmissionOrder)assert(([terminalCounts[u]unsignedIntegerValue]==[addSubmissionOrder filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF == %@",u]].count));
     printf("PASS: reliable-tail native overlap peak=%lu, conservative unknown-count FIFO, paused reservation cap and unproven-zero recovery, adopted pre-tail gate, independent progress and out-of-order completion, ACK-held capacity, ambiguous reconciliation, scoped stop ordering, stale reads/watches, inactivity pause/recovery, detached cleanup and cache protection\n",(unsigned long)peakSubmittedUnfinished);
@@ -915,5 +951,6 @@ int main(){setbuf(stdout,NULL);@autoreleasepool{
     native[adopted]=@3;emitState(@[adopted]);waitForSession(^BOOL{return [snapshot[@"active"]boolValue]==NO;});
     [directObservation invalidate];pump(.02);
     puts("PASS: direct path adopts an already active native download without another AddDownload");
+    SAPArtistSessionSetRecoverySettleForTesting(.04);checkRecoveryGates(11300,YES);SAPArtistSessionSetRecoverySettleForTesting(2);
     return 0;
 }}

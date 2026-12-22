@@ -368,11 +368,14 @@ static void runChecks(void) {
     BOOL automatic=SGFlag(SGRKeyAccentAuto,NO), follow=SGRPlayerFollowsCover();
     [NSUserDefaults.standardUserDefaults setVolatileDomain:@{SGRKeyAccentAuto:@(automatic),SGRKeyPlayerFollowsCover:@(follow),SGRKeyAccent:@0xFFFF00} forName:NSArgumentDomain];
     SGPrefsChanged(); SGRAccentStart(); SGRAccentPublishPageColor(front.view,color(0x402020));
-    NSInteger first=automatic?0xC3B9B9:0xFFFF00;
+    NSInteger first=automatic?0xFFA3A3:0xFFFF00;
     expectRGB(SGRAccentRGB(),first,@"resolved page accent");
     if (!automatic) expect(SGRPlayerAccentLike(color(0xFFFF00)),@"Picked preserves the footer's existing lit-control classification");
     UIStackView *stack=[[UIStackView alloc] initWithFrame:CGRectMake(0,0,300,200)]; [front.view addSubview:stack];
     TestFooter *footer = [[TestFooter alloc] initInStack:stack color:SGRAccentColor()];
+    UIView *dot = [UIView new];
+    dot.backgroundColor = SGRAccentColor();
+    [stack addSubview:dot];
     UIImageView *owned=[[UIImageView alloc] initWithImage:knownIcon(SGRAccentColor())];
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     [stack addSubview:button];
@@ -420,6 +423,23 @@ static void runChecks(void) {
         SGRPlayerPaintCover(stack);
         SGRPlayerPaintCover(stack); // unchanged repaint must be idempotent, including delegates
         expectRGB(imageRGB(owned.image),follow?0xFF26FF:first,@"complete tint operation follows the cover");
+        if (follow) {
+            for (id replacement in @[UIColor.redColor, NSNull.null, UIColor.clearColor]) {
+                UIColor *plain = replacement == NSNull.null ? nil : replacement;
+                dot.backgroundColor = plain;
+                SGRPlayerSetCoverAccent(UIColor.blueColor);
+                expect(dot.backgroundColor == plain || [dot.backgroundColor isEqual:plain], @"cover change respects the replacement background");
+                SGRPlayerSetCoverAccent(nil);
+                expect(dot.backgroundColor == plain || [dot.backgroundColor isEqual:plain], @"release leaves an unowned background alone");
+                dot.backgroundColor = SGRAccentColor();
+                SGRPlayerSetCoverAccent(color(0xFF00FF));
+                expectRGB(rgb(dot.backgroundColor),0xFF26FF,@"reused dot follows its new token");
+            }
+            dot.backgroundColor = [SGRAccentColor() colorWithAlphaComponent:.5];
+            SGRPlayerPaintCover(stack);
+            expectRGB(rgb(dot.backgroundColor),0xFF26FF,@"replacement token follows the active cover");
+            expect(CGColorGetAlpha(dot.backgroundColor.CGColor)==.5,@"replacement token supplies the new alpha");
+        }
         [button setImage:objcIcon(SGRAccentColor()) forState:UIControlStateSelected];
         button.selected = YES;
         // Check a delivered UIImageView assignment synchronously, before UIKit can lay out the button.
@@ -452,6 +472,10 @@ static void runChecks(void) {
             expectRGB(rgb([UIColor colorWithCGColor:(__bridge CGColorRef)installed.fromValue]),follow?0xFF26FF:pageB,@"next natural animation gets current tint");
             if (follow) {
                 SGRPlayerSetCoverAccent(UIColor.grayColor);
+                expectRGB(rgb(dot.backgroundColor),pageB,@"release restores the latest page accent");
+                expect(SGRAccentIsToken(dot.backgroundColor) && CGColorGetAlpha(dot.backgroundColor.CGColor)==.5,
+                       @"release restores the replacement dynamic token and alpha");
+                dot.backgroundColor = [SGRAccentColor() colorWithAlphaComponent:.25];
                 [footer expectLit:pageB];
                 expectRGB(imageRGB(owned.image),pageB,@"gray cover restores the current page or picked color");
                 expect((pixel(derived.image,4)&255)==128,@"gray cover restores Encore's original half opacity");
@@ -468,6 +492,11 @@ static void runChecks(void) {
                 expect((pixel(derived.image,4)&255)==128,@"restoration preserves derived alpha");
                 expectRGB(imageRGB(derived.image),0x091A2B,@"derived icon restores the current picked tint with half alpha");
                 expectRGB(rgb([UIColor colorWithCGColor:shape.fillColor]),0x123456,@"grey cover restores current model color");
+                if (follow) {
+                    expectRGB(rgb(dot.backgroundColor),0x123456,@"reused dot restores the new global accent");
+                    expect(SGRAccentIsToken(dot.backgroundColor) && CGColorGetAlpha(dot.backgroundColor.CGColor)==.25,
+                           @"inactive replacement owns the next cycle");
+                }
                 checkAnimations(shape,first,origin);
             });
         });

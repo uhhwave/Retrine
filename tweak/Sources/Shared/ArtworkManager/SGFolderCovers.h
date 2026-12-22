@@ -4,6 +4,7 @@
 #define SGFolderCoverChanged @"app.retrine.folderCover.changed"
 
 @interface SGFolderCovers : NSObject
++ (BOOL)knownEmpty;
 + (NSDictionary<NSString *, NSString *> *)titles;
 + (NSString *)revisionForURI:(NSString *)uri;
 + (void)load:(NSString *)uri done:(void (^)(UIImage *))done;

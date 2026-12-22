@@ -18,6 +18,7 @@
 #import "SGPlayLog.h"
 
 NSNotificationName const SGPlayLogDidChangeNotification = @"SGPlayLogDidChange";
+NSNotificationName const SGPlayLogDidEraseNotification = @"SGPlayLogDidErase";
 
 @implementation SGPlay
 @end
@@ -157,6 +158,7 @@ static SGPlay *playFrom(NSDictionary *row) {
         title.length > SGHistoryFieldLimit || artist.length > SGHistoryFieldLimit ||
         album.length > SGHistoryFieldLimit || uri.length > SGHistoryFieldLimit) return nil;
     SGPlay *play = [SGPlay new];
+    play.extendedImport = row[@"ts"] != nil;
     play.end = end;
     play.ms = ms;
     play.uri = uri;
@@ -491,14 +493,24 @@ static SGHistoryFileKind historyFileKind(NSString *suffix) {
     return SGHistorySegment;
 }
 
-- (NSArray<NSString *> *)ownedFilesOfKind:(SGHistoryFileKind)kind {
+- (NSArray<NSString *> *)ownedFilesOfKind:(SGHistoryFileKind)kind error:(NSError **)error {
+    NSString *parent = _path.stringByDeletingLastPathComponent;
+    NSArray *names = [NSFileManager.defaultManager contentsOfDirectoryAtPath:parent error:error];
+    if (!names) {
+        struct stat directory;
+        if (lstat(parent.fileSystemRepresentation, &directory) && errno == ENOENT) {
+            *error = nil;
+            return @[];
+        }
+        return nil;
+    }
     NSString *prefix = [_path.lastPathComponent stringByAppendingString:@"."];
     NSMutableArray *found = [NSMutableArray array];
-    for (NSString *name in [NSFileManager.defaultManager contentsOfDirectoryAtPath:_path.stringByDeletingLastPathComponent error:nil]) {
+    for (NSString *name in names) {
         if (![name hasPrefix:prefix]) continue;
         SGHistoryFileKind actual = historyFileKind([name substringFromIndex:prefix.length]);
         if (actual != SGHistoryOther && (!kind || kind == actual))
-            [found addObject:[_path.stringByDeletingLastPathComponent stringByAppendingPathComponent:name]];
+            [found addObject:[parent stringByAppendingPathComponent:name]];
     }
     return [found sortedArrayUsingSelector:@selector(compare:)];
 }
@@ -699,12 +711,23 @@ static BOOL sameHistory(struct stat a, struct stat b) {
 // Caller holds the journal lock. Before the first append, isolate any interrupted final row
 // from the previous process so it cannot absorb a newly completed play.
 - (NSArray<NSString *> *)rotateJournal:(NSError **)error {
-    NSArray *segments = [self ownedFilesOfKind:SGHistorySegment];
-    unsigned long long next = segments.count ? strtoull([segments.lastObject pathExtension].UTF8String, NULL, 10) + 1 : 1;
+    _journalPrepared = NO;
+    NSArray *segments = [self ownedFilesOfKind:SGHistorySegment error:error];
+    if (!segments) return nil;
     NSString *active = [_path stringByAppendingString:@".journal"];
-    NSString *rotated = [_path stringByAppendingFormat:@".journal.%020llu", next];
-    if (rename(active.fileSystemRepresentation, rotated.fileSystemRepresentation) == 0) segments = [segments arrayByAddingObject:rotated];
-    else if (errno != ENOENT) { *error = historyPOSIXError(errno, active); return nil; }
+    struct stat journal;
+    if (lstat(active.fileSystemRepresentation, &journal)) {
+        if (errno != ENOENT) { *error = historyPOSIXError(errno, active); return nil; }
+    } else {
+        unsigned long long last = segments.count ? strtoull([segments.lastObject pathExtension].UTF8String, NULL, 10) : 0;
+        if (last == ULLONG_MAX) { *error = historyPOSIXError(EOVERFLOW, active); return nil; }
+        NSString *rotated = [_path stringByAppendingFormat:@".journal.%020llu", last + 1];
+        if (renamex_np(active.fileSystemRepresentation, rotated.fileSystemRepresentation, RENAME_EXCL)) {
+            *error = historyPOSIXError(errno, active);
+            return nil;
+        }
+        segments = [segments arrayByAddingObject:rotated];
+    }
     _journalPrepared = YES;
     return segments;
 }
@@ -785,7 +808,9 @@ static BOOL sameHistory(struct stat a, struct stat b) {
     }
     if (_ready) return YES;
     NSError *error;
-    for (NSString *stage in [self ownedFilesOfKind:SGHistoryStage]) {
+    NSArray *stages = [self ownedFilesOfKind:SGHistoryStage error:&error];
+    if (!stages) { _loadError = error; return NO; }
+    for (NSString *stage in stages) {
         if (![NSFileManager.defaultManager removeItemAtPath:stage error:&error] && error.code != NSFileNoSuchFileError) {
             _loadError = error; return NO;
         }
@@ -877,6 +902,10 @@ static BOOL hasNearbyEnd(NSDictionary *buckets, int64_t end) {
            (after && [after[0] longLongValue] - end <= SGHistoryMatchSeconds);
 }
 
+static NSString *importTrackKey(SGPlay *play) {
+    return [NSString stringWithFormat:@"%@\x1f%@", field(play.title).lowercaseString, field(play.artist).lowercaseString];
+}
+
 - (NSUInteger)mergeOnQueue:(NSArray<SGPlay *> *)incoming error:(NSError **)error {
     if (![self load]) { *error = _loadError; return 0; }
     if (![self foldJournal:error]) return 0;
@@ -895,14 +924,37 @@ static BOOL hasNearbyEnd(NSDictionary *buckets, int64_t end) {
         if (needsExact) [exact addObject:lineOf(play)];
     }
     NSMutableArray<SGPlay *> *added = [NSMutableArray array];
+    NSMutableArray<SGPlay *> *spotify = [NSMutableArray array];
     for (SGPlay *play in incoming) {
-        NSString *key = [NSString stringWithFormat:@"%@\x1f%@", field(play.title).lowercaseString, field(play.artist).lowercaseString];
-        NSString *exactKey = needsExact ? lineOf(play) : nil;
-        BOOL have = play.exactImport && [exact containsObject:exactKey];
-        if (!play.exactImport) have = hasNearbyEnd(ends[key], play.end);
-        if (have) continue;
+        if (!play.exactImport) { [spotify addObject:play]; continue; }
+        NSString *line = lineOf(play);
+        if ([exact containsObject:line]) continue;
+        [exact addObject:line];
+        indexEnd(ends, importTrackKey(play), play.end);
+        [added addObject:play];
+    }
+    // A basic minute can match both neighbours even when they don't match each other.
+    // Prefer the earliest candidate, breaking equal timestamps by persisted content.
+    [spotify sortUsingComparator:^NSComparisonResult(SGPlay *a, SGPlay *b) {
+        if (a.end != b.end) return a.end < b.end ? NSOrderedAscending : NSOrderedDescending;
+        @autoreleasepool { return [lineOf(a) compare:lineOf(b) options:NSLiteralSearch]; }
+    }];
+    // Do not let the first short repeat mask its neighbours. Index precise timestamps
+    // separately until all extended exports (including overlapping files) have been read.
+    NSMutableSet *precise = [NSMutableSet set];
+    for (SGPlay *play in spotify) if (play.extendedImport) {
+        NSString *key = importTrackKey(play);
+        if (hasNearbyEnd(ends[key], play.end)) continue;
+        NSString *stamp = [NSString stringWithFormat:@"%lld\t%@", play.end, key];
+        if ([precise containsObject:stamp]) continue;
+        [precise addObject:stamp];
+        [added addObject:play];
+    }
+    for (SGPlay *play in added) if (play.extendedImport) indexEnd(ends, importTrackKey(play), play.end);
+    for (SGPlay *play in spotify) if (!play.extendedImport) {
+        NSString *key = importTrackKey(play);
+        if (hasNearbyEnd(ends[key], play.end)) continue;
         indexEnd(ends, key, play.end);
-        if (needsExact) [exact addObject:exactKey];
         [added addObject:play];
     }
     if (![self append:added journalRows:nil error:error]) return 0;
@@ -925,11 +977,13 @@ static BOOL hasNearbyEnd(NSDictionary *buckets, int64_t end) {
     _visible = nil;
     [_tail removeAllObjects];
     [_pending removeAllObjects];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGPlayLogDidEraseNotification object:self];
     dispatch_block_t finishTask = beginHistoryWriteTask();
     dispatch_async(_writer, ^{
         NSError *failure;
         @synchronized (self->_journalLock) {
-            for (NSString *file in [[self ownedFilesOfKind:SGHistoryOther] arrayByAddingObject:self->_path]) {
+            NSArray *owned = [self ownedFilesOfKind:SGHistoryOther error:&failure];
+            for (NSString *file in [owned arrayByAddingObject:self->_path]) {
                 NSError *error;
                 if (![NSFileManager.defaultManager removeItemAtPath:file error:&error] && error.code != NSFileNoSuchFileError)
                     failure = failure ?: error;

@@ -122,9 +122,9 @@ void SGRPlayerLyricStageTakesCover(BOOL takes) { gCoverTaken = takes; }
 @implementation HarnessApplication
 @end
 
-// A song that is playing, so the Lyrics style keeps its clock.
+static BOOL gPaused;
 @implementation SPTPlayerState
-- (BOOL)isPaused { return NO; }
+- (BOOL)isPaused { return gPaused; }
 @end
 SPTPlayerState *SGPlayerState(void) {
     static SPTPlayerState *playing;
@@ -151,6 +151,7 @@ SPTPlayerState *SGPlayerState(void) {
 - (void)setBlurred:(BOOL)blurred animated:(BOOL)animated;
 - (void)readLine;
 - (void)playerStateDidReport:(id)state;
+- (void)playerStateDidChange:(SPTPlayerState *)state;
 - (void)stopRendering;
 - (void)showCover;
 @end
@@ -170,11 +171,18 @@ SPTPlayerState *SGPlayerState(void) {
 // The window the view reports while set; UIKit's own hierarchy code never sees it, as it would take it for a
 // UIWindow, so it is set only around the calls that read the screen's rate.
 static FakeWindow *gWindow;
+static NSUInteger hillDraws;
 
 static UIView *visualiser(void) {
     static Class made;
     if (!made) {
         made = objc_allocateClassPair(NSClassFromString(@"SGRVisualiserView"), "HarnessVisualiser", 0);
+        SEL draw = NSSelectorFromString(@"draw");
+        void (*render)(id, SEL) = (void *)class_getMethodImplementation(class_getSuperclass(made), draw);
+        class_addMethod(made, draw, imp_implementationWithBlock(^(UIView *view) {
+            render(view, draw);
+            if (!CGRectIsEmpty(view.bounds)) hillDraws++;
+        }), "v@:");
         class_addMethod(made, @selector(window), imp_implementationWithBlock(^id(id self) { return gWindow; }), "@@:");
         objc_registerClassPair(made);
     }
@@ -335,21 +343,19 @@ static NSString *shownWords(UIView *view) {
     return nil;
 }
 
-// How many of `ticks` ticks of a 120 Hz link the view draws on, counted by the clock it keeps for dt.
-static NSUInteger drawsOf(UIView *view, NSUInteger ticks) {
-    FakeLink *link = [FakeLink new];
-    link.duration = 1.0 / 120;
-    [view setValue:@0 forKey:@"_last"];
-    NSUInteger draws = 0;
-    CFTimeInterval before = 0;
-    for (NSUInteger i = 0; i < ticks; i++) {
-        link.timestamp = 100 + (double)i / 120;
-        [(id<Probe>)view tick:link];
-        CFTimeInterval after = [[view valueForKey:@"_last"] doubleValue];
-        if (after != before) draws++;
-        before = after;
+static NSUInteger drawsOf(UIView *view, FakeLink *link, NSUInteger ticks, BOOL sound) {
+    float samples[4096];
+    if (sound) {
+        HARNESS_CHECK(outputReader);
+        for (NSUInteger i = 0; i < 4096; i++) samples[i] = sin(2 * M_PI * 440 * i / 48000);
     }
-    return draws;
+    NSUInteger before = hillDraws;
+    for (NSUInteger i = 0; i < ticks; i++) {
+        if (sound) outputReader(samples, 4096, 48000);
+        link.timestamp += link.duration;
+        [(id<Probe>)view tick:link];
+    }
+    return hillDraws - before;
 }
 
 int main(void) {
@@ -443,13 +449,42 @@ int main(void) {
         window.screen.maximumFramesPerSecond = 120;
         SGRSetVisualiserStyle(@"builtin:lyrics");
 
+        FakeLink *clock = [FakeLink new];
+        clock.duration = 1.0 / 120;
+        clock.timestamp = 100;
+        CAShapeLayer *front = [view valueForKey:@"_frontShape"];
+        CGRect full = view.bounds;
+        view.bounds = CGRectZero;
+        front.path = nil;
+        HARNESS_CHECK(drawsOf(view, clock, 4, NO) == 0 && !front.path);
+        view.bounds = full;
+        HARNESS_CHECK(drawsOf(view, clock, 2, NO) == 1 && front.path);
+        gPositionMs = -1;
+        HARNESS_CHECK(drawsOf(view, clock, 120, NO) == 0 && !shownWords(view));
+        gPositionMs = 1000;
+        HARNESS_CHECK(drawsOf(view, clock, 2, NO) == 0 && [shownWords(view) isEqual:@"hold me close"]);
+        view.bounds = CGRectMake(0, 0, 320, 480);
+        [view layoutIfNeeded];
+        HARNESS_CHECK(CGPathGetBoundingBox(front.path).size.width == 320 && drawsOf(view, clock, 2, NO) == 0);
+        CGFloat flat = CGPathGetBoundingBox(front.path).size.height;
+        HARNESS_CHECK(drawsOf(view, clock, 1, YES) == 1 && CGPathGetBoundingBox(front.path).size.height > flat);
         // The hills draw 60 times a second normally, 30 behind the player's lyrics and 15 with Reduce Motion.
-        HARNESS_CHECK(drawsOf(view, 120) == 60);
+        HARNESS_CHECK(drawsOf(view, clock, 120, YES) == 60);
         [probe setBlurred:YES animated:NO];
-        HARNESS_CHECK(drawsOf(view, 120) == 30);
+        HARNESS_CHECK(drawsOf(view, clock, 120, YES) == 30);
         [probe setBlurred:NO animated:NO];
         gReduceMotion = YES;
-        HARNESS_CHECK(drawsOf(view, 120) == 15);
+        HARNESS_CHECK(drawsOf(view, clock, 120, YES) == 15);
+        // Reduce Motion takes several three-second time constants to reach rest.
+        HARNESS_CHECK(drawsOf(view, clock, 15 * 120, NO) > 1);
+        HARNESS_CHECK(CGPathGetBoundingBox(front.path).size.height == flat);
+        HARNESS_CHECK(drawsOf(view, clock, 120, NO) == 0);
+        gPaused = YES;
+        [probe playerStateDidChange:SGPlayerState()];
+        HARNESS_CHECK(![view valueForKey:@"_link"] && !outputReader);
+        gPaused = NO;
+        [probe playerStateDidChange:SGPlayerState()];
+        HARNESS_CHECK([view valueForKey:@"_link"] && drawsOf(view, clock, 1, YES) == 1);
         gReduceMotion = NO;
         // The link holds its target: down, the view goes.
         [probe setMoving:NO];
@@ -558,12 +593,17 @@ int main(void) {
         gWindow = window;
         FakeLink *frames = [FakeLink new];
         frames.duration = 1.0 / 120;
+        [probe playerStateDidChange:SGPlayerState()];
+        frames.timestamp = 199;
+        [probe tick:frames];
+        NSUInteger resting = hillDraws;
         for (int i = 0; i < 240; i++) {
             frames.timestamp = 200 + i / 120.0;
             gPositionMs = 1000 + i * 13;   // up to 4107: into the second line, before its last word
             [probe tick:frames];
         }
         gWindow = nil;
+        HARNESS_CHECK(hillDraws == resting);
         HARNESS_CHECK(near(inkAlpha(v, @"hold"), 1) && near(inkAlpha(v, @"forever"), 0.35));
         HARNESS_CHECK(printOf(v) == print);
         UIView *again = visualiser();
@@ -577,10 +617,16 @@ int main(void) {
         readAt(v, 2000);
         shoot(v, @"poster");
         UIImage *artA = gArtwork;
+        CAGradientLayer *fill = [v valueForKey:@"_frontFill"];
+        NSArray *oldColors = fill.colors;
+        NSArray *originalFlow = gFlow;
+        gFlow = @[UIColor.redColor, UIColor.yellowColor, UIColor.greenColor, UIColor.blueColor, UIColor.magentaColor];
         gArtwork = coverArt(UIColor.darkGrayColor, UIColor.blackColor, UIColor.whiteColor);
         gArtworkID = @"art-b";
         [NSNotificationCenter.defaultCenter postNotificationName:SGRNowPlayingArtworkDidChangeNotification object:nil];
         HARNESS_AWAIT(printOf(v) != nil && printOf(v) != print);
+        HARNESS_CHECK(![fill.colors isEqual:oldColors]);
+        gFlow = originalFlow;
         HARNESS_CHECK(printOf(v) != print);
 
         // A print that cannot be made (a cover with no bitmap: the nil answer a failed allocation gives) is final for
@@ -640,9 +686,14 @@ int main(void) {
         gBeforeAnimate = nil;
 
         // Cut: the word whose start passed last, switching exactly at each start; the whole line under it.
+        resting = hillDraws;
         SGRSetVisualiserStyle(cut);
-        HARNESS_CHECK([v.accessibilityValue isEqualToString:@"Cut"]);
+        HARNESS_CHECK([v.accessibilityValue isEqualToString:@"Cut"] && hillDraws > resting);
         UILabel *(^shownWord)(void) = ^UILabel *{ return [stageOf(v) valueForKey:@"_wordLabel"]; };
+        gWindow = window;
+        gPositionMs = 1300;
+        HARNESS_CHECK(drawsOf(v, frames, 120, NO) == 0 && [shownWord().text isEqual:@"run"]);
+        gWindow = nil;
         NSArray *boundaries = @[@[@1000, @"we"], @[@1299, @"we"], @[@1300, @"run"], @[@1599, @"run"], @[@1600, @"tonight"],
                                 @[@3399, @"light"], @[@3400, @"hold"], @[@4199, @"on"], @[@4200, @"forever"]];
         for (NSArray *boundary in boundaries) {

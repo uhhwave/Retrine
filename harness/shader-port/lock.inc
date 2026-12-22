@@ -265,7 +265,11 @@ void cloverChecks(void) {
     dispatch_semaphore_signal(clipRelease);
     HARNESS_AWAIT(cancelled);
     HARNESS_CHECK([stoppedLines containsObject:@"card"] && !clipGateTimedOut);
-    HARNESS_CHECK(artwork() && artwork() != second && !preview(second) && video(artwork()));
+    id currentCard = artwork();
+    HARNESS_CHECK(currentCard && currentCard != second && !preview(second) && !video(second));
+    NSURL *movie = video(currentCard);
+    NSUInteger encoded = encodedLines.count;
+    HARNESS_CHECK(movie && [video(currentCard) isEqual:movie] && encodedLines.count == encoded);
     checkLockedLyrics();
     harnessPlaying = NO;
     harnessRate = 1;
@@ -274,6 +278,7 @@ void cloverChecks(void) {
     [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
     [defaults setBool:NO forKey:SGKeyShaderPort];
     SGShaderPortChanged();
+    HARNESS_CHECK(!video(currentCard) && [NSData dataWithContentsOfURL:movie].length);
     HARNESS_CHECK(!SGShaderPortNeedsLockLyrics() && !artwork() && [harnessSystem()[MPMediaItemPropertyArtist] isEqual:@"First"]);
     [NSFileManager.defaultManager removeItemAtURL:cacheRoot error:nil];
     NSLog(@"Delayed artwork during and after encoding, same-artist handoff and native lyric restoration passed");

@@ -6,10 +6,10 @@
 // where Spotify plays; a block the ring does not hold yet keeps Spotify's sound.
 #import "SGLossless.h"
 #import "SGLosslessFileGeneration.h"
+#import "SGLosslessFormat.h"
 #import "Core/SGCore.h"
 #import "Shared/Player/SpeedPitch.h"
 #import <Accelerate/Accelerate.h>
-#import <AudioToolbox/AudioToolbox.h>
 #import <stdatomic.h>
 
 enum { kIdle, kArmed, kFull };
@@ -17,12 +17,15 @@ enum { kCoarse = 16 };                      // decimation for the coarse search
 enum { kRing = 1 << 19 };                   // frames the ring holds, about 12 s at 44.1 kHz
 enum { kChunk = 8192 };                     // frames per read
 static const double kAnchorSeconds = 4, kCheckSeconds = 1, kHintWindow = 8;
+static const double kMaxCaptureRate = 96000;
 static const float kMinMatch = 0.8f;        // normalized correlation below this is another recording or master
 _Static_assert(ATOMIC_LLONG_LOCK_FREE == 2 && ATOMIC_INT_LOCK_FREE == 2, "render atomics must be lock-free");
 
 #pragma mark - capture (render thread writes while armed)
 
 static float *sg_cap;
+static double sg_capSeconds;
+static uint32_t sg_capCapacity;
 static _Atomic uint32_t sg_capLength;
 static _Atomic uint32_t sg_capFill;
 static _Atomic int sg_capState;
@@ -36,9 +39,17 @@ static void capture(AudioUnit output, uint64_t epoch, double sourceFrame, double
     if (atomic_load(&sg_capState) != kArmed) return;
     const float *l = data->mBuffers[0].mData, *r = data->mBuffers[1].mData;
     uint32_t fill = atomic_load(&sg_capFill), length = atomic_load(&sg_capLength);
-    if (fill && ((uint64_t)sourceFrame != sg_capNext || epoch != sg_capEpoch || output != sg_capUnit)) fill = 0;
-    if (fill >= length) return;
-    if (!fill) { sg_capStart = (uint64_t)sourceFrame; sg_capEpoch = epoch; sg_capUnit = output; sg_capRate = rate; }
+    if (fill && fill >= length) return;
+    if (fill && ((uint64_t)sourceFrame != sg_capNext || epoch != sg_capEpoch || output != sg_capUnit || rate != sg_capRate)) fill = 0;
+    if (!fill) {
+        double count = rate * sg_capSeconds;
+        if (!isfinite(rate) || rate <= 0 || rate > kMaxCaptureRate || !(count >= kCoarse && count <= sg_capCapacity)) {
+            atomic_store(&sg_capFill, 0);
+            return;
+        }
+        sg_capLength = length = (uint32_t)count;
+        sg_capStart = (uint64_t)sourceFrame; sg_capEpoch = epoch; sg_capUnit = output; sg_capRate = rate;
+    }
     UInt32 n = MIN(frames, length - fill);
     for (UInt32 i = 0; i < n; i++) sg_cap[fill + i] = 0.5f * (l[i] + r[i]);
     sg_capNext = (uint64_t)sourceFrame + frames;
@@ -134,12 +145,12 @@ static BOOL openReader(Reader *reader, NSString *path, double rate, NSString **e
     OSStatus status = ExtAudioFileGetProperty(file, kExtAudioFileProperty_FileDataFormat, &size, &source);
     size = sizeof frames;
     if (!status) status = ExtAudioFileGetProperty(file, kExtAudioFileProperty_FileLengthFrames, &size, &frames);
-    BOOL lossless = source.mFormatID == kAudioFormatFLAC || source.mFormatID == kAudioFormatAppleLossless;
+    BOOL supported = SGLosslessSupportsFormat(source) && frames > 0;
     AudioStreamBasicDescription client = {rate, kAudioFormatLinearPCM,
         kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved, 4, 1, 4, 2, 32, 0};
-    if (!status && lossless && source.mChannelsPerFrame == 2 && frames > 0)
+    if (!status && supported)
         status = ExtAudioFileSetProperty(file, kExtAudioFileProperty_ClientDataFormat, sizeof client, &client);
-    if (status || !lossless || source.mChannelsPerFrame != 2 || frames <= 0) {
+    if (status || !supported) {
         ExtAudioFileDispose(file);
         *error = @"not stereo FLAC or ALAC";
         return NO;
@@ -349,10 +360,10 @@ static uint64_t refine(int64_t from, int64_t to, float *score, float *gain) {
 static uint64_t search(uint64_t from, uint64_t to, float *score, float *gain) {
     uint64_t lo = from / kCoarse, hi = MIN(to / kCoarse, sg_coarseCount);
     vDSP_Length capN = sg_capLength / kCoarse;
-    if (hi <= lo || hi - lo <= capN) { *score = 0; return 0; }
+    if (hi <= lo || hi - lo <= capN) { *score = -2; return 0; }
     vDSP_Length fileN = hi - lo, lags = fileN - capN + 1, batch = MIN(lags, kChunk);
     float *cap = malloc(capN * sizeof(float)), *corr = malloc(batch * sizeof(float));
-    if (!cap || !corr) { free(cap); free(corr); *score = 0; return 0; }
+    if (!cap || !corr) { free(cap); free(corr); *score = -2; return 0; }
     float filter[kCoarse], one = 1.0f / kCoarse;
     vDSP_vfill(&one, filter, 1, kCoarse);
     vDSP_desamp(sg_cap, kCoarse, filter, cap, capN, kCoarse);
@@ -378,8 +389,11 @@ static BOOL record(double seconds, uint64_t token, uint64_t epoch, NSString **er
     atomic_store(&sg_capState, kIdle);
     // A render call that saw the last recording armed (one that timed out) would carry its fill into this one.
     while (atomic_load(&sg_capturing)) usleep(100);
-    sg_capLength =(uint32_t)(MIN(seconds, kAnchorSeconds) * MIN(sg_capRate > 0 ? sg_capRate : 44100, 96000));
-    sg_cap = malloc(sg_capLength * sizeof(float));
+    if (!(seconds > 0 && seconds <= kAnchorSeconds)) { *error = @"invalid capture duration"; return NO; }
+    sg_capSeconds = seconds;
+    sg_capCapacity = (uint32_t)(seconds * kMaxCaptureRate);
+    sg_capLength = 0;
+    sg_cap = malloc(sg_capCapacity * sizeof(float));
     if (!sg_cap) { *error = @"not enough memory to record"; return NO; }
     atomic_store(&sg_capFill, 0);
     atomic_store(&sg_capState, kArmed);
@@ -516,7 +530,7 @@ uint64_t SGLosslessReserve(uint64_t *epoch) {
     return token;
 }
 
-static NSDictionary *anchor(uint64_t token, uint64_t epoch, NSString *path, double hint, NSString **error) {
+static NSDictionary *anchor(uint64_t token, uint64_t epoch, NSString *path, double hint, NSString **error, SGLosslessAnchorFailure *failure) {
     if (!SGLosslessCurrent(token, epoch)) { *error = @"attempt replaced"; return nil; }
     if (!record(kAnchorSeconds, token, epoch, error)) return nil;
     double rate = sg_capRate;
@@ -534,8 +548,13 @@ static NSDictionary *anchor(uint64_t token, uint64_t epoch, NSString *path, doub
     uint64_t lag = search(from, to, &score, &gain);
     double took = CFAbsoluteTimeGetCurrent() - start;
     SGLog(@"lossless: match %.4f at file %.3f s (hint %.1f s), gain %.3f, search %.2f s", score, lag / rate, hint, gain, took);
-    if (score < kMinMatch) { *error = [NSString stringWithFormat:@"no match (%.3f)", score]; return nil; }
     if (sg_capEpoch != epoch || !SGLosslessCurrent(token, epoch)) { *error = @"the source changed while matching"; return nil; }
+    if (score == -2) { *error = @"could not search the match window"; return nil; }
+    if (score < kMinMatch) {
+        *failure = SGLosslessAnchorCorrelation;
+        *error = [NSString stringWithFormat:@"no match (%.3f)", score];
+        return nil;
+    }
     // The writer's buffers, before the anchor is called good: a writer that could not start would leave it live
     // and empty, Spotify's sound playing and no new anchor asked for until the source changes.
     float *l = malloc(kChunk * sizeof(float)), *r = malloc(kChunk * sizeof(float));
@@ -575,6 +594,7 @@ static NSDictionary *anchor(uint64_t token, uint64_t epoch, NSString *path, doub
         }];
         writer.qualityOfService = NSQualityOfServiceUserInitiated;
         writer.name = @"spotifyglass.lossless.writer";
+        atomic_store(&sg_replaced, 0);
         atomic_store(&sg_anchorEpoch, epoch);
         [writer start];
         committed = YES;
@@ -593,7 +613,7 @@ static NSDictionary *check(NSString **error) {
     NSMutableDictionary *result = [@{@"replaced_s" : @(atomic_load(&sg_replaced) / sg_reader.rate),
                                      @"epoch_current" : @(epoch == SGPlayerSourceEpoch())} mutableCopy];
     if (!record(kCheckSeconds, sg_generation, epoch, error)) return nil;
-    if (sg_capUnit != sg_playUnit || sg_capEpoch != epoch) {
+    if (sg_capUnit != sg_playUnit || sg_capEpoch != epoch || sg_capRate != sg_playRate) {
         result[@"note"] = @"the source changed since the anchor: Spotify plays its own sound again";
         return result;
     }
@@ -636,14 +656,16 @@ static void releaseCapture(void) {
 NSDictionary *SGLosslessAnchor(NSString *path, double hintSeconds, NSString **error) {
     uint64_t epoch;
     uint64_t token = SGLosslessReserve(&epoch);
-    return SGLosslessAnchorReserved(token, epoch, path, hintSeconds, error);
+    return SGLosslessAnchorReserved(token, epoch, path, hintSeconds, error, NULL);
 }
 
-NSDictionary *SGLosslessAnchorReserved(uint64_t token, uint64_t epoch, NSString *path, double hintSeconds, NSString **error) {
+NSDictionary *SGLosslessAnchorReserved(uint64_t token, uint64_t epoch, NSString *path, double hintSeconds, NSString **error, SGLosslessAnchorFailure *failure) {
     __block NSDictionary *result;
-    __block NSString *failure;
-    dispatch_sync(queue(), ^{ NSString *e; result = anchor(token, epoch, path, hintSeconds, &e); releaseCapture(); failure = e; });
-    *error = failure;
+    __block NSString *message;
+    __block SGLosslessAnchorFailure reason = SGLosslessAnchorTransient;
+    dispatch_sync(queue(), ^{ NSString *e; result = anchor(token, epoch, path, hintSeconds, &e, &reason); releaseCapture(); message = e; });
+    *error = message;
+    if (failure) *failure = reason;
     return result;
 }
 
@@ -668,7 +690,10 @@ void SGLosslessCancel(uint64_t token, BOOL release) {
         if (token && token == sg_generation) {
             retire(release, NO);
             syncSourceObserver();
-        } else if (release && !token && !sg_reservedEpoch) dispatch_async(queue(), ^{ drop(); });
+        } else if (release && !sg_reservedEpoch && (!token || token + 1 == sg_generation)) {
+            // Source invalidation may already have retired this reservation before the track change arrives.
+            dispatch_async(queue(), ^{ drop(); });
+        }
     });
 }
 

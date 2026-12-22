@@ -47,6 +47,13 @@ static BOOL adopt(UIView *view, const char *prefix, void (^install)(Class subcla
     return YES;
 }
 
+static BOOL adoptObserver(UIView *view, const char *prefix, void (^install)(Class subclass, Class original)) {
+    for (Class cls = class_getSuperclass(object_getClass(view)); cls; cls = class_getSuperclass(cls)) {
+        if (strncmp(class_getName(cls), prefix, strlen(prefix)) == 0) return YES;
+    }
+    return adopt(view, prefix, install);
+}
+
 static void addOverride(Class subclass, Class original, SEL selector, id block) {
     Method method = class_getInstanceMethod(original, selector);
     if (method) class_addMethod(subclass, selector, imp_implementationWithBlock(block), method_getTypeEncoding(method));
@@ -580,7 +587,7 @@ BOOL SGRObserveImageForKey(UIImageView *view, const void *key, void (^changed)(U
         objc_setAssociatedObject(view, &kImageObserverKey, blocks, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     blocks[slot] = [changed copy];
-    BOOL kept = adopt(view, "SGRImageObserved_", ^(Class subclass, Class original) {
+    BOOL kept = adoptObserver(view, "SGRImageObserved_", ^(Class subclass, Class original) {
         addOverride(subclass, original, @selector(setImage:), ^(UIImageView *self, UIImage *image) {
             struct objc_super parent = {self, original};
             ((void (*)(struct objc_super *, SEL, id))objc_msgSendSuper)(&parent, @selector(setImage:), image);
@@ -602,7 +609,7 @@ BOOL SGRObserveImageForKey(UIImageView *view, const void *key, void (^changed)(U
 BOOL SGRObserveText(UILabel *label, void (^changed)(UILabel *label)) {
     if (![label isKindOfClass:UILabel.class]) return NO;
     objc_setAssociatedObject(label, &kTextObserverKey, changed, OBJC_ASSOCIATION_COPY_NONATOMIC);
-    BOOL kept = adopt(label, "SGRTextObserved_", ^(Class subclass, Class original) {
+    BOOL kept = adoptObserver(label, "SGRTextObserved_", ^(Class subclass, Class original) {
         for (NSString *name in @[@"setText:", @"setAttributedText:"]) {
             SEL selector = NSSelectorFromString(name);
             addOverride(subclass, original, selector, ^(UILabel *self, id value) {
@@ -624,7 +631,7 @@ static BOOL sg_reportingLayout = NO;
 BOOL SGRObserveLayout(UIView *view, void (^laidOut)(UIView *view)) {
     if (![view isKindOfClass:UIView.class]) return NO;
     objc_setAssociatedObject(view, &kLayoutObserverKey, laidOut, OBJC_ASSOCIATION_COPY_NONATOMIC);
-    BOOL kept = adopt(view, "SGRLayoutObserved_", ^(Class subclass, Class original) {
+    BOOL kept = adoptObserver(view, "SGRLayoutObserved_", ^(Class subclass, Class original) {
         addOverride(subclass, original, @selector(layoutSubviews), ^(UIView *self) {
             struct objc_super parent = {self, original};
             ((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&parent, @selector(layoutSubviews));

@@ -8,7 +8,7 @@ static NSDictionary *identity(NSURL *url, struct stat st) {
         @"modified":@(st.st_mtimespec.tv_sec), @"modifiedNS":@(st.st_mtimespec.tv_nsec), @"size":@(st.st_size)};
 }
 
-BOOL SGWriteImportedLyric(NSString *text, NSURL *url, NSDictionary **receipt, NSError **error) {
+BOOL SGWriteImportedLyricIf(NSString *text, NSURL *url, BOOL (^available)(void), NSDictionary **receipt, NSError **error) {
     __block BOOL written = NO;
     __block NSError *failure = nil;
     __block NSDictionary *proof = nil;
@@ -16,6 +16,10 @@ BOOL SGWriteImportedLyric(NSString *text, NSURL *url, NSDictionary **receipt, NS
         struct stat st;
         if (!lstat(target.fileSystemRepresentation, &st) || errno != ENOENT) {
             failure = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteFileExistsError userInfo:nil];
+            return;
+        }
+        if (available && !available()) {
+            failure = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteNoPermissionError userInfo:nil];
             return;
         }
         written = [text writeToURL:target atomically:YES encoding:NSUTF8StringEncoding error:&failure];
@@ -26,7 +30,7 @@ BOOL SGWriteImportedLyric(NSString *text, NSURL *url, NSDictionary **receipt, NS
     return written;
 }
 
-BOOL SGRemoveRetiredLyric(NSURL *folder, id receipt, BOOL *removed) {
+BOOL SGRemoveRetiredLyricIf(NSURL *folder, id receipt, BOOL (^available)(void), BOOL *removed) {
     *removed = NO;
     // Old name-only retirements cannot authorize deletion, even if that name exists today.
     NSString *name = [receipt isKindOfClass:NSDictionary.class] ? receipt[@"name"] : nil;
@@ -40,6 +44,7 @@ BOOL SGRemoveRetiredLyric(NSURL *folder, id receipt, BOOL *removed) {
         struct stat st;
         if (lstat(target.fileSystemRepresentation, &st)) { done = errno == ENOENT; return; }
         if (!S_ISREG(st.st_mode) || ![receipt isEqual:identity(target, st)]) { done = YES; return; }
+        if (available && !available()) return;
         done = deleted = unlink(target.fileSystemRepresentation) == 0;
     }];
     *removed = deleted;

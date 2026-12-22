@@ -7,6 +7,7 @@
 #import <stdatomic.h>
 #import <stdlib.h>
 #import <unistd.h>
+#import <errno.h>
 #import <string.h>
 #import "Core/SGCore.h"
 #import "Core/SGDataRoot.h"
@@ -15,31 +16,35 @@
 
 static const NSUInteger kFiles = 40;
 static const uint64_t kStoreBytes = 300 * 1000 * 1000;
+static NSString *const kCards = @"MotionCards";
+static const NSUInteger kCardFiles = 8;
+static const uint64_t kCardBytes = 30 * 1000 * 1000;
 static NSCountedSet<NSString *> *sg_inUse; // store queue only; counts retained handoff URLs
-static BOOL sg_trimPending;
+static NSMutableSet<NSString *> *sg_pendingClear, *sg_trimPending;
+static NSString *sg_activeStage;
 // Bumped by each clear. A file the mod was asked to make before a clear is not made after it.
 static _Atomic uint64_t sg_clearGeneration;
 static uint64_t sg_clearedGeneration; // main queue: no inline hits while a clear drains the store
-static void trim(void);
+static void trim(NSURL *directory, BOOL launch);
 static BOOL ownedClip(NSURL *file);
 static void warmPoster(NSURL *file, uint64_t generation);
+static void forgetPoster(NSString *name);
 
-static NSURL *folder(void) {
-    return [SGDataRoot(NSCachesDirectory) URLByAppendingPathComponent:@"Motion" isDirectory:YES];
+static NSURL *folder(BOOL cards) {
+    return [SGDataRoot(NSCachesDirectory) URLByAppendingPathComponent:cards ? kCards : @"Motion" isDirectory:YES];
+}
+
+static BOOL removeOwned(NSURL *file) {
+    if (!unlink(file.fileSystemRepresentation) || errno == ENOENT) return YES;
+    SGLog(@"motion: cannot remove %@: %s", file.lastPathComponent, strerror(errno));
+    return NO;
 }
 
 // An existing cache can be over budget even if artwork is never requested this launch.
 __attribute__((constructor)) static void scheduleLaunchTrim(void) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), SGMotionStoreQueue(), ^{
-        NSURL *directory = folder();
-        if (!directory) return;
-        // Local generators run synchronously on this queue; no partial here can be active.
-        for (NSURL *file in [NSFileManager.defaultManager contentsOfDirectoryAtURL:directory
-               includingPropertiesForKeys:nil options:NSDirectoryEnumerationSkipsHiddenFiles error:nil]) {
-            if ([file.pathExtension isEqual:@"partial"] && ownedClip(file.URLByDeletingPathExtension))
-                unlink(file.fileSystemRepresentation);
-        }
-        trim();
+        trim(folder(NO), YES);
+        trim(folder(YES), YES);
     });
 }
 
@@ -54,7 +59,17 @@ __attribute__((constructor)) static void scheduleLaunchTrim(void) {
     NSString *path = _path;
     dispatch_async(SGMotionStoreQueue(), ^{
         [sg_inUse removeObject:path];
-        if (sg_trimPending) trim();
+        if ([sg_inUse containsObject:path]) return;
+        if ([sg_pendingClear containsObject:path]) {
+            [sg_pendingClear removeObject:path];
+            forgetPoster(path);
+            NSURL *clip = [NSURL fileURLWithPath:path];
+            removeOwned(clip);
+            removeOwned([clip URLByAppendingPathExtension:@"jpg"]);
+        }
+        NSString *directory = path.stringByDeletingLastPathComponent;
+        if ([sg_trimPending containsObject:directory.lastPathComponent])
+            trim([NSURL fileURLWithPath:directory isDirectory:YES], NO);
     });
 }
 @end
@@ -63,26 +78,30 @@ static char leaseKey;
 NSURL *SGMotionHandoffAddress(NSURL *file) {
     return ((SGMotionFileLease *)objc_getAssociatedObject(file, &leaseKey)).remote;
 }
-static void handOff(NSURL *file, NSURL *remote) {
+static BOOL handOff(NSURL *file, NSURL *remote, uint64_t generation) {
+    if (generation != atomic_load(&sg_clearGeneration)) return NO;
     [NSFileManager.defaultManager setAttributes:@{NSFileModificationDate: NSDate.date} ofItemAtPath:file.path error:nil];
     [file removeCachedResourceValueForKey:NSURLContentModificationDateKey];
-    if (objc_getAssociatedObject(file, &leaseKey)) return;
+    NSString *path = file.URLByResolvingSymlinksInPath.path;
+    [sg_pendingClear removeObject:path];
+    if (objc_getAssociatedObject(file, &leaseKey)) return YES;
     if (!sg_inUse) sg_inUse = [NSCountedSet set];
     SGMotionFileLease *lease = [SGMotionFileLease new];
     lease.remote = remote;
     // Directory enumeration resolves aliases (for example /tmp to /private/tmp).
     // Use the same physical identity for both handoffs and trimming.
-    lease.path = file.URLByResolvingSymlinksInPath.path;
+    lease.path = path;
     [sg_inUse addObject:lease.path];
     objc_setAssociatedObject(file, &leaseKey, lease, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return YES;
 }
-static NSURL *localFor(NSString *key) {
+static NSURL *localFor(NSString *key, BOOL cards) {
     NSData *address = [key dataUsingEncoding:NSUTF8StringEncoding];
     unsigned char digest[CC_SHA1_DIGEST_LENGTH];
     CC_SHA1(address.bytes, (CC_LONG)address.length, digest);
     NSMutableString *name = [NSMutableString string];
     for (int i = 0; i < CC_SHA1_DIGEST_LENGTH; i++) [name appendFormat:@"%02x", digest[i]];
-    return [folder() URLByAppendingPathComponent:[name stringByAppendingPathExtension:@"mp4"]];
+    return [folder(cards) URLByAppendingPathComponent:[name stringByAppendingPathExtension:@"mp4"]];
 }
 
 CGFloat SGMotionPixels(void) {
@@ -90,27 +109,58 @@ CGFloat SGMotionPixels(void) {
 }
 
 NSURL *SGMotionMadeFile(NSString *key) {
-    return localFor([@"made\n" stringByAppendingString:key]);
+    return localFor([@"made\n" stringByAppendingString:key], NO);
 }
 
-void SGMotionMakeFile(NSURL *file, BOOL (^write)(void), void (^done)(BOOL)) {
+NSURL *SGMotionCardFile(NSString *key) {
+    return localFor([@"card\n" stringByAppendingString:key], YES);
+}
+
+void SGMotionMakeFile(NSURL *file, BOOL warm, BOOL (^write)(NSURL *), void (^done)(BOOL)) {
     uint64_t generation = atomic_load(&sg_clearGeneration);
     dispatch_async(SGMotionStoreQueue(), ^{
-        if (!file || generation != atomic_load(&sg_clearGeneration)) { done(NO); return; }
-        BOOL existing = [NSFileManager.defaultManager fileExistsAtPath:file.path];
-        BOOL ok = existing;
-        if (!existing) {
-            ok = [NSFileManager.defaultManager createDirectoryAtURL:folder() withIntermediateDirectories:YES attributes:nil error:nil];
-            if (ok) { trim(); ok = write(); }
-        }
-        // A clear can start during a synchronous encode. Leave that file unpinned for the queued clear.
-        if (generation != atomic_load(&sg_clearGeneration)) ok = NO;
-        if (ok) {
-            handOff(file, nil);
-            trim();
-            if (!existing) warmPoster(file, generation);
-        }
-        done(ok);
+        NSFileManager *fm = NSFileManager.defaultManager;
+        NSURL *directory = file.URLByDeletingLastPathComponent;
+        void (^deliver)(BOOL created) = ^(BOOL created) {
+            if (!handOff(file, nil, generation)) { done(NO); return; }
+            trim(directory, NO);
+            if (created && warm) warmPoster(file, generation);
+            done(YES);
+        };
+        BOOL (^needsWrite)(void) = ^BOOL {
+            if (!file || generation != atomic_load(&sg_clearGeneration)) { done(NO); return NO; }
+            if (![fm fileExistsAtPath:file.path]) return YES;
+            deliver(NO);
+            return NO;
+        };
+        if (!needsWrite()) return;
+        static dispatch_queue_t encoder;
+        if (!encoder) encoder = dispatch_queue_create("retrine.motion.encode", DISPATCH_QUEUE_SERIAL);
+        dispatch_async(encoder, ^{
+            __block NSURL *stage;
+            // A preceding warm write may have published this key while we waited for the encoder.
+            dispatch_sync(SGMotionStoreQueue(), ^{
+                if (!needsWrite()) return;
+                NSURL *destination = [file URLByAppendingPathExtension:@"stage"];
+                if (![fm createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:nil] ||
+                    !removeOwned(destination)) { done(NO); return; }
+                stage = destination;
+                sg_activeStage = [directory.URLByResolvingSymlinksInPath.path stringByAppendingPathComponent:stage.lastPathComponent];
+            });
+            if (!stage) return;
+            BOOL wrote = write(stage);
+            dispatch_async(SGMotionStoreQueue(), ^{
+                sg_activeStage = nil;
+                if (!wrote || generation != atomic_load(&sg_clearGeneration) ||
+                    ![fm moveItemAtURL:stage toURL:file error:nil]) {
+                    removeOwned(stage);
+                    removeOwned([stage URLByAppendingPathExtension:@"partial"]);
+                    done(NO);
+                    return;
+                }
+                deliver(YES);
+            });
+        });
     });
 }
 
@@ -240,10 +290,11 @@ static BOOL hasValidISOBMFFHeader(NSURL *file, uint64_t totalBytes) {
     if (invalidHeader) self.rejected = YES;
     __block BOOL kept = NO;
     if (validMedia) dispatch_sync(SGMotionStoreQueue(), ^{
-        if (self.cancelled) return;
-        if (![NSFileManager.defaultManager createDirectoryAtURL:folder() withIntermediateDirectories:YES attributes:nil error:nil]) return;
+        if (self.cancelled || self.generation != atomic_load(&sg_clearGeneration)) return;
+        NSURL *directory = self.local.URLByDeletingLastPathComponent;
+        if (![NSFileManager.defaultManager createDirectoryAtURL:directory withIntermediateDirectories:YES attributes:nil error:nil]) return;
         kept = [NSFileManager.defaultManager moveItemAtURL:self.temporary toURL:self.local error:nil];
-        if (kept) { handOff(self.local, self.remote); trim(); warmPoster(self.local, self.generation); }
+        if (kept && handOff(self.local, self.remote, self.generation)) { trim(directory, NO); warmPoster(self.local, self.generation); }
     });
     if (!kept && self.temporary) {
         NSError *cleanup = nil;
@@ -297,9 +348,8 @@ SGMotionTicket *SGMotionPeekFile(NSURL *remote, void (^done)(NSURL *file)) {
     SGMotionTicket *ticket = [SGMotionTicket new];
     uint64_t generation = atomic_load(&sg_clearGeneration);
     dispatch_block_t read = dispatch_block_create(0, ^{
-        NSURL *local = remote ? localFor(remote.absoluteString) : nil;
-        BOOL exists = local && [NSFileManager.defaultManager fileExistsAtPath:local.path];
-        if (exists) handOff(local, remote);
+        NSURL *local = remote ? localFor(remote.absoluteString, NO) : nil;
+        BOOL exists = local && [NSFileManager.defaultManager fileExistsAtPath:local.path] && handOff(local, remote, generation);
         dispatch_async(dispatch_get_main_queue(), ^{
             ticket.onCancel = nil;
             if (!ticket.cancelled) done(exists && generation == atomic_load(&sg_clearGeneration) ? local : nil);
@@ -344,9 +394,9 @@ SGMotionTicket *SGMotionRequestFile(NSURL *remote, void (^done)(NSURL *file)) {
     };
     if (joined) return ticket;
     dispatch_async(SGMotionStoreQueue(), ^{
-        NSURL *local = localFor(remote.absoluteString);
+        NSURL *local = localFor(remote.absoluteString, NO);
         BOOL exists = [NSFileManager.defaultManager fileExistsAtPath:local.path];
-        if (exists) handOff(local, remote);
+        if (exists) handOff(local, remote, owner.generation);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (sg_downloads[remote] != owner) return;
             owner.local = local;
@@ -383,23 +433,32 @@ static BOOL ownedPoster(NSURL *file) {
     return [file.pathExtension isEqual:@"jpg"] && ownedClip(file.URLByDeletingPathExtension);
 }
 
-// Store queue. *error is set when a folder that exists could not be read; one not made yet has no clips.
-static NSArray<NSURL *> *ownedFiles(NSError **error) {
+// Store queue. A folder not yet made is empty; a listing or cleanup failure makes a clear incomplete.
+static NSArray<NSURL *> *ownedFiles(NSURL *directory, BOOL cleanStages, BOOL *complete) {
+    if (!directory) return @[];
     NSError *listing = nil;
     NSArray *keys = @[NSURLFileSizeKey, NSURLIsRegularFileKey, NSURLContentModificationDateKey];
-    NSArray<NSURL *> *files = [NSFileManager.defaultManager contentsOfDirectoryAtURL:folder() includingPropertiesForKeys:keys
+    NSArray<NSURL *> *files = [NSFileManager.defaultManager contentsOfDirectoryAtURL:directory includingPropertiesForKeys:keys
                                                                              options:NSDirectoryEnumerationSkipsHiddenFiles error:&listing];
     if (!files) {
-        if (![NSFileManager.defaultManager fileExistsAtPath:folder().path]) return @[];
-        if (error) *error = listing;
+        if (![NSFileManager.defaultManager fileExistsAtPath:directory.path]) return @[];
+        SGLog(@"motion: cannot list clips: %@", listing.localizedDescription);
+        if (complete) *complete = NO;
         return @[];
     }
     NSMutableArray<NSURL *> *owned = [NSMutableArray array];
     for (NSURL *file in files) {
         NSNumber *regular = nil;
-        if ((ownedClip(file) || ownedPoster(file)) &&
-            [file getResourceValue:&regular forKey:NSURLIsRegularFileKey error:nil] && regular.boolValue)
-            [owned addObject:file];
+        if (![file getResourceValue:&regular forKey:NSURLIsRegularFileKey error:nil] || !regular.boolValue) continue;
+        if (ownedClip(file) || ownedPoster(file)) [owned addObject:file];
+        else if (cleanStages) {
+            // The shape and lyric encoders also use a private .partial beside their stage.
+            NSURL *stage = [file.pathExtension isEqual:@"partial"] ? file.URLByDeletingPathExtension : file;
+            BOOL staged = [stage.pathExtension isEqual:@"stage"] && ownedClip(stage.URLByDeletingPathExtension);
+            if (!staged && !ownedClip(stage)) continue;
+            NSString *path = [directory.URLByResolvingSymlinksInPath.path stringByAppendingPathComponent:stage.lastPathComponent];
+            if (![sg_activeStage isEqual:path] && !removeOwned(file) && complete) *complete = NO;
+        }
     }
     return owned;
 }
@@ -441,16 +500,20 @@ static void forgetPoster(NSString *name) {
     finishPoster(name, nil);
 }
 
-static void trim(void) {
+static void trim(NSURL *directory, BOOL launch) {
+    if (!directory) return;
+    BOOL cards = [directory.lastPathComponent isEqual:kCards];
+    NSUInteger maxFiles = cards ? kCardFiles : kFiles;
+    uint64_t maxBytes = cards ? kCardBytes : kStoreBytes;
     NSMutableArray<NSURL *> *files = [NSMutableArray array];
     NSMutableDictionary<NSString *, NSURL *> *companions = [NSMutableDictionary dictionary];
     uint64_t bytes = 0;
-    for (NSURL *file in ownedFiles(NULL)) {
+    for (NSURL *file in ownedFiles(directory, launch, NULL)) {
         if (ownedPoster(file)) {
             NSURL *clip = file.URLByDeletingPathExtension;
             if (![NSFileManager.defaultManager fileExistsAtPath:clip.path] &&
-                [NSFileManager.defaultManager removeItemAtURL:file error:nil]) {
-                forgetPoster(clip.lastPathComponent);
+                removeOwned(file)) {
+                forgetPoster(clip.URLByResolvingSymlinksInPath.path);
                 continue;
             }
             companions[clip.lastPathComponent] = file;
@@ -458,8 +521,10 @@ static void trim(void) {
         bytes += clipBytes(file);
     }
     NSUInteger count = files.count;
-    sg_trimPending = NO;
-    if (count <= kFiles && bytes <= kStoreBytes) return;
+    [sg_trimPending removeObject:directory.lastPathComponent];
+    // Card identifiers contain a session UUID, so previous launches cannot yield cache hits.
+    BOOL sweepCards = launch && cards;
+    if (!sweepCards && count <= maxFiles && bytes <= maxBytes) return;
     NSArray *oldestFirst = [files sortedArrayUsingComparator:^NSComparisonResult(NSURL *a, NSURL *b) {
         NSDate *left = nil, *right = nil;
         [a getResourceValue:&left forKey:NSURLContentModificationDateKey error:nil];
@@ -467,32 +532,56 @@ static void trim(void) {
         return [left compare:right];
     }];
     for (NSURL *file in oldestFirst) {
-        if ([sg_inUse containsObject:file.URLByResolvingSymlinksInPath.path]) continue;
+        NSString *path = file.URLByResolvingSymlinksInPath.path;
+        if ([sg_inUse containsObject:path]) continue;
         uint64_t size = clipBytes(file);
-        if (![NSFileManager.defaultManager removeItemAtURL:file error:nil]) continue;
-        forgetPoster(file.lastPathComponent);
+        if (!removeOwned(file)) continue;
+        forgetPoster(path);
         NSURL *poster = companions[file.lastPathComponent];
         if (poster) {
             uint64_t posterSize = clipBytes(poster);
-            if ([NSFileManager.defaultManager removeItemAtURL:poster error:nil]) bytes -= posterSize;
+            if (removeOwned(poster)) bytes -= posterSize;
         }
         count--;
         bytes -= size;
-        if (count <= kFiles && bytes <= kStoreBytes) break;
+        if (!sweepCards && count <= maxFiles && bytes <= maxBytes) return;
     }
-    sg_trimPending = count > kFiles || bytes > kStoreBytes;
+    if (count <= maxFiles && bytes <= maxBytes) return;
+    if (!sg_trimPending) sg_trimPending = [NSMutableSet set];
+    [sg_trimPending addObject:directory.lastPathComponent];
 }
 
 void SGMotionStoreBytes(void (^done)(uint64_t bytes)) {
     dispatch_async(SGMotionStoreQueue(), ^{
         uint64_t total = 0;
-        for (NSURL *file in ownedFiles(NULL)) total += clipBytes(file);
+        for (BOOL cards = NO; ; cards = YES) {
+            for (NSURL *file in ownedFiles(folder(cards), NO, NULL)) total += clipBytes(file);
+            if (cards) break;
+        }
         dispatch_async(dispatch_get_main_queue(), ^{ done(total); });
     });
 }
 
 void SGMotionStoreClear(void (^done)(BOOL complete)) {
     uint64_t generation = atomic_fetch_add(&sg_clearGeneration, 1) + 1;
+    dispatch_async(SGMotionStoreQueue(), ^{
+        BOOL complete = YES;
+        for (NSString *name in posterJobs.allKeys) finishPoster(name, nil);
+        [posters() removeAllObjects];
+        if (!sg_pendingClear) sg_pendingClear = [NSMutableSet set];
+        for (BOOL cards = NO; ; cards = YES) {
+            for (NSURL *file in ownedFiles(folder(cards), YES, &complete)) {
+                NSString *path = file.URLByResolvingSymlinksInPath.path;
+                if ([sg_inUse containsObject:path]) [sg_pendingClear addObject:path];
+                else if (!removeOwned(file)) complete = NO;
+            }
+            if (cards) break;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            sg_clearedGeneration = generation;
+            done(complete);
+        });
+    });
     [NSNotificationCenter.defaultCenter postNotificationName:SGMotionLocalAvailabilityChanged object:nil];
     // A download from before the clear may not land afterwards, nor may a request after it join one:
     // its consumers get nothing and the next request fetches again.
@@ -510,29 +599,6 @@ void SGMotionStoreClear(void (^done)(BOOL complete)) {
             if (completion) completion(nil);
         }
     }
-    dispatch_async(SGMotionStoreQueue(), ^{
-        NSError *listing = nil;
-        BOOL complete = YES;
-        for (NSString *name in posterJobs.allKeys) finishPoster(name, nil);
-        [posters() removeAllObjects];
-        for (NSURL *file in ownedFiles(&listing)) {
-            // A clip a consumer holds stays; it goes with the next trim once released.
-            if ([sg_inUse containsObject:file.URLByResolvingSymlinksInPath.path]) continue;
-            NSError *error = nil;
-            if (![NSFileManager.defaultManager removeItemAtURL:file error:&error] && [NSFileManager.defaultManager fileExistsAtPath:file.path]) {
-                SGLog(@"motion: cannot remove clip: %@", error.localizedDescription);
-                complete = NO;
-            }
-        }
-        if (listing) {
-            SGLog(@"motion: cannot list clips: %@", listing.localizedDescription);
-            complete = NO;
-        }
-        dispatch_async(dispatch_get_main_queue(), ^{
-            sg_clearedGeneration = generation;
-            done(complete);
-        });
-    });
 }
 
 static void extractPoster(NSURL *file, PosterReply done) {
@@ -545,7 +611,7 @@ static void extractPoster(NSURL *file, PosterReply done) {
 
 // Store queue. A write racing eviction or clear cannot publish into a later lifetime of this name.
 static void generatePoster(NSURL *file, PosterReply reply) {
-    NSString *name = file.lastPathComponent;
+    NSString *name = file.URLByResolvingSymlinksInPath.path;
     NSMutableArray *job = posterJobs[name];
     if (job) {
         if (reply) [job addObject:reply];
@@ -566,7 +632,8 @@ static void generatePoster(NSURL *file, PosterReply reply) {
                 return;
             }
             finishPoster(name, image);
-            if ([jpeg writeToURL:[source URLByAppendingPathExtension:@"jpg"] atomically:YES]) trim();
+            if ([jpeg writeToURL:[source URLByAppendingPathExtension:@"jpg"] atomically:YES])
+                trim(source.URLByDeletingLastPathComponent, NO);
         });
     });
 }
@@ -580,12 +647,13 @@ static void warmPoster(NSURL *file, uint64_t generation) {
 }
 
 static void readPoster(NSURL *file, BOOL opening, PosterReply done) {
-    if (!objc_getAssociatedObject(file, &leaseKey)) {
+    SGMotionFileLease *lease = objc_getAssociatedObject(file, &leaseKey);
+    if (!lease) {
         if (opening) done(nil);
         else extractPoster(file, ^(UIImage *image) { dispatch_async(dispatch_get_main_queue(), ^{ done(image); }); });
         return;
     }
-    NSString *name = file.lastPathComponent;
+    NSString *name = lease.path;
     uint64_t generation = atomic_load(&sg_clearGeneration);
     if (opening && sg_clearedGeneration == generation) {
         UIImage *cached = [posters() objectForKey:name];

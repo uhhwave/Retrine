@@ -22,7 +22,7 @@ static AVComposition *pictureOnly(NSURL *file) {
     NSString *_key;
     NSTimer *_clock;
     BOOL _inactive, _seeking, _failed;
-    double _duration;
+    double _duration, _seekLatency;
 }
 
 - (instancetype)initWithStore:(SGCustomVideoStore *)store {
@@ -54,6 +54,7 @@ static AVComposition *pictureOnly(NSURL *file) {
     [_player pause];
     _player = nil;
     _seeking = NO;
+    _seekLatency = 0;
     _failed = failed;
     if (_display) _display(nil, failed);
 }
@@ -63,7 +64,11 @@ static AVComposition *pictureOnly(NSURL *file) {
     [_player pause];
 }
 
-- (void)sync:(SPTPlayerState *)state {
+- (double)seekClock {
+    return CACurrentMediaTime();
+}
+
+- (void)sync:(SPTPlayerState *)state correcting:(BOOL)correcting expected:(double)expected {
     AVPlayer *player = _player;
     if (!player) return;
     if (player.status == AVPlayerStatusFailed || player.currentItem.status == AVPlayerItemStatusFailed) {
@@ -81,8 +86,12 @@ static AVComposition *pictureOnly(NSURL *file) {
     if (!isfinite(position) || _seeking) return;
     double target = MIN(MAX(0, position), _duration);
     double now = CMTimeGetSeconds(player.currentTime);
-    if (!isfinite(now) || fabs(now - target) > kDriftSeconds) {
+    BOOL continuous = advancing && isfinite(expected) && fabs(position - expected) <= kDriftSeconds;
+    double tolerance = advancing ? kDriftSeconds : 1.0 / kVideoScale;
+    if (!(correcting && continuous) && (!isfinite(now) || fabs(now - target) > tolerance)) {
         _seeking = YES;
+        double start = [self seekClock];
+        if (advancing) target = MIN(target + speed * _seekLatency, _duration);
         __weak typeof(self) weak = self;
         __weak AVPlayer *seeking = player;
         [player seekToTime:CMTimeMakeWithSeconds(target, kVideoScale) toleranceBefore:kCMTimeZero toleranceAfter:kCMTimeZero
@@ -91,11 +100,18 @@ static AVComposition *pictureOnly(NSURL *file) {
                     SGCustomVideoPlayback *owner = weak;
                     if (!owner || !seeking || owner.player != seeking) return;
                     owner->_seeking = NO;
-                    if (finished) [owner sync:SGPlayerState()];
+                    if (!finished) return;
+                    double elapsed = [owner seekClock] - start;
+                    if (advancing) owner->_seekLatency = elapsed;
+                    [owner sync:SGPlayerState() correcting:continuous expected:advancing ? position + speed * elapsed : NAN];
                 });
             }];
     }
     if (advancing && player.rate != (float)speed) player.rate = speed;
+}
+
+- (void)sync:(SPTPlayerState *)state {
+    [self sync:state correcting:NO expected:NAN];
 }
 
 - (void)refresh {

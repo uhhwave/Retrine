@@ -19,6 +19,7 @@ static NSMapTable<NSProgress *,SAPOfflineLibraryExportJob *> *activeJobs;
 @property(nonatomic,copy) void (^progress)(NSUInteger,NSUInteger,NSString *);
 @property(nonatomic,copy) void (^completion)(NSURL *,NSArray *,NSString *);
 @property(nonatomic,copy) void (^event)(NSDictionary *);
+@property(nonatomic,copy) dispatch_block_t cancelCurrentExport;
 @property(nonatomic) BOOL packaging,finished,ownsCurrentExport,zip;
 @property(nonatomic) double packageFraction;
 @property(nonatomic) NSUInteger completed,nextIndex,packageGeneration;
@@ -32,7 +33,8 @@ static NSMapTable<NSProgress *,SAPOfflineLibraryExportJob *> *activeJobs;
     [activeJobs removeObjectForKey:self.operation];
     // Finish may happen while other conversions are still running. Their output
     // URL leases survive until their worker callbacks return; source files stay intact.
-    if(self.ownsCurrentExport){self.ownsCurrentExport=NO;SAPCancelAudioExport();}
+    dispatch_block_t cancelExport=self.cancelCurrentExport;self.cancelCurrentExport=nil;
+    if(self.ownsCurrentExport){self.ownsCurrentExport=NO;if(cancelExport)cancelExport();else SAPCancelAudioExport();}
     for(NSProgress *progress in self.conversions.allValues)[progress cancel];
     if(!package)[self.packageProgress cancel];
     if(self.event)self.event(@{@"phase":self.operation.cancelled?@"cancelled":package?@"ready":@"failed",@"message":error?:SAPL(@"settings.pixie.export.ready",@"Files ready"),@"failed":@(self.failures.count)});
@@ -126,10 +128,12 @@ static NSMapTable<NSProgress *,SAPOfflineLibraryExportJob *> *activeJobs;
     if(self.ownsCurrentExport || self.nextIndex==self.tracks.count || self.conversions.count>=20)return;
     NSDictionary *track=self.tracks[self.nextIndex++];[self report:track[@"name"]?:SAPL(@"settings.pixie.export.preparing_track",@"Preparing track…") uri:track[@"uri"] phase:@"preparing"];
     self.ownsCurrentExport=YES;
-    SAPExportAudioURIForBatch(track[@"uri"],self.format,^(NSString *message){[self report:message uri:track[@"uri"] phase:@"preparing"];},^(NSArray<NSURL *> *files,NSString *error){
-        self.ownsCurrentExport=NO;if(self.finished)return;
+    __block BOOL callbackRan=NO;
+    dispatch_block_t cancelExport=SAPExportAudioURIForBatch(track[@"uri"],self.format,^(NSString *message){[self report:message uri:track[@"uri"] phase:@"preparing"];},^(NSArray<NSURL *> *files,NSString *error){
+        callbackRan=YES;
+        self.ownsCurrentExport=NO;self.cancelCurrentExport=nil;if(self.finished)return;
         if(self.operation.cancelled){[self cancel];return;}
-        if(SAPAudioExportIsBusy(error)){[self finish:nil error:SAPAudioExportErrorText(error)];return;}
+        if(SAPAudioExportIsBusy(error)&&!self.completed&&!self.prepared.count&&!self.conversions.count){[self finish:nil error:SAPAudioExportErrorText(error)];return;}
         NSURL *file=files.count==1?files.firstObject:nil;
         NSDictionary *resolved=SAPAttachedExportArtwork(file)[@"encoding_metadata"];
         NSDictionary *encodingTrack=track;
@@ -139,6 +143,7 @@ static NSMapTable<NSProgress *,SAPOfflineLibraryExportJob *> *activeJobs;
         if(!error.length && [self.format isEqual:@"m4a"] && [file.pathExtension.lowercaseString isEqual:@"ogg"]){[self convert:file track:encodingTrack];[self schedule];}
         else [self completeTrack:encodingTrack file:file error:SAPAudioExportErrorText(error)];
     });
+    if(!callbackRan&&!self.finished)self.cancelCurrentExport=cancelExport;
 }
 @end
 static NSProgress *SAPStartOfflineLibraryExport(NSArray<NSDictionary *> *tracks,BOOL zip,void (^progress)(NSUInteger,NSUInteger,NSString *),void (^event)(NSDictionary *),void (^completion)(NSURL *,NSArray *,NSString *)) {

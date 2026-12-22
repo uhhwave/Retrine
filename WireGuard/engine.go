@@ -900,6 +900,7 @@ func (e *Engine) serveSOCKS(c net.Conn, r *bufio.Reader, authenticated func()) {
 	}
 	e.viaSOCKS.Add(1)
 	upstream, err := e.dial(host, port)
+	c.SetWriteDeadline(time.Now().Add(e.dialTimeout))
 	if err != nil {
 		c.Write([]byte{5, 4, 0, 1, 0, 0, 0, 0, 0, 0}) // host unreachable
 		return
@@ -982,6 +983,7 @@ func (e *Engine) serveCONNECT(c net.Conn, r *bufio.Reader, authenticated func())
 	}
 	e.viaCONNECT.Add(1)
 	upstream, err := e.dial(host, port)
+	c.SetWriteDeadline(time.Now().Add(e.dialTimeout))
 	if err != nil {
 		io.WriteString(c, "HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
 		return

@@ -11,7 +11,7 @@
 + (NSString *)albumURI:(id)controller;
 @end
 
-static char kTitleStateKey, kTransitionKey, kPageKey, kInheritedTitleKey;
+static char kTitleStateKey, kTransitionKey, kRefusedKey, kPageKey, kInheritedTitleKey;
 static NSHashTable<UIView *> *sg_titles;
 static BOOL sg_showTitles;
 
@@ -143,23 +143,41 @@ static void applyLargeTitle(UIView *title) {
     if (!registered) objc_setAssociatedObject(title, &kTransitionKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+@interface SGRRefusedTransition : NSObject
+@property (nonatomic, weak) id coordinator;
+@end
+@implementation SGRRefusedTransition
+@end
+
 static void applyTitle(UIView *title) {
     if (!title) return;
     if (sg_showTitles && SGBelowiOS26() && !objc_getAssociatedObject(title, &kTitleStateKey)) return;
     UINavigationController *navigation = navigationOf(title);
     id<UIViewControllerTransitionCoordinator> transition = navigation.transitionCoordinator;
     BOOL owned = !SGBelowiOS26() && SGRLayoutNavigationTitle(navigation, title);
-    if (transition) {
+    SGRRefusedTransition *refused = objc_getAssociatedObject(title, &kRefusedKey);
+    if (refused && refused.coordinator != transition)
+        objc_setAssociatedObject(title, &kRefusedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (transition && refused.coordinator != transition) {
         if (owned || objc_getAssociatedObject(title, &kTitleStateKey)) concealTitle(title);
-        if (!objc_getAssociatedObject(title, &kTransitionKey)) {
-            objc_setAssociatedObject(title, &kTransitionKey, transition, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            __weak UIView *weakTitle = title;
-            [transition animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
-                UIView *liveTitle = weakTitle;
-                if (!liveTitle) return;
-                objc_setAssociatedObject(liveTitle, &kTransitionKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                [liveTitle setNeedsLayout];
-            }];
+        if (objc_getAssociatedObject(title, &kTransitionKey) == transition) return;
+        objc_setAssociatedObject(title, &kTransitionKey, transition, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        __weak UIView *weakTitle = title;
+        __weak id weakTransition = transition;
+        BOOL registered = [transition animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+            UIView *liveTitle = weakTitle;
+            id current = weakTransition;
+            if (!liveTitle || !current || objc_getAssociatedObject(liveTitle, &kTransitionKey) != current) return;
+            objc_setAssociatedObject(liveTitle, &kTransitionKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [liveTitle setNeedsLayout];
+        }];
+        if (!registered && objc_getAssociatedObject(title, &kTransitionKey) == transition) {
+            objc_setAssociatedObject(title, &kTransitionKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            // Reconcile once even if UIKit still exposes the refusing coordinator on the next layout.
+            refused = [SGRRefusedTransition new];
+            refused.coordinator = transition;
+            objc_setAssociatedObject(title, &kRefusedKey, refused, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [title setNeedsLayout];
         }
         return;
     }

@@ -1,4 +1,5 @@
 #import "SGWGCore.h"
+#import "SGWGSettingsState.h"
 #import "SGWGBridge.h"
 #import "SGWGLoaderPolicy.h"
 #import <crt_externs.h>
@@ -85,8 +86,8 @@ static atomic_uint gRebinds;
 
 // External proxy mode (HTTP / HTTPS / SOCKS5) for this launch.
 static NSString *gKind = @"";
-static char gProxyHost[256], gProxyPort[8];
-static char *gProxyUser, *gProxyPass; // strdup'ed, NULL when no authentication
+static NSDictionary<NSString *, NSString *> *gExternalRoute; // immutable, published under gReadinessLock
+static BOOL gBlockedProxySession, gProxyRestartPresented; // protected by gReadinessLock
 static atomic_bool gBlockAll;
 static atomic_int gCredentialStatus;
 static atomic_int gFailureReason = SGWGFailureNone;
@@ -448,8 +449,23 @@ static void BlockConfiguration(NSURLSessionConfiguration *config) {
         config.protocolClasses = [@[SGWGBlockedURLProtocol.class] arrayByAddingObjectsFromArray:classes];
 }
 
+static NSDictionary<NSString *, NSString *> *ExternalRoute(void) {
+    os_unfair_lock_lock(&gReadinessLock);
+    NSDictionary *route = gBlockAll || gAdmissionPending ? nil : gExternalRoute;
+    os_unfair_lock_unlock(&gReadinessLock);
+    return route;
+}
+
+BOOL SGWGExternalRoutePending(NSString *kind) {
+    if (!gActive || ![kind isEqual:gKind] || [kind isEqual:SGWGKindWireGuard]) return NO;
+    os_unfair_lock_lock(&gReadinessLock);
+    BOOL pending = !gBlockAll && !gExternalRoute;
+    os_unfair_lock_unlock(&gReadinessLock);
+    return pending;
+}
+
 // One nw_proxy_config for the mode of this launch. NULL means "block".
-static id CreateProxyConfig(void) {
+static id CreateProxyConfig(BOOL *deferred) {
     if (!SGWGIsSupportedOS()) return nil;
     // WebSocket tasks do not use NSURLProtocol. Give an invalid configuration
     // a real, fail-closed proxy too, so those tasks cannot use a direct route.
@@ -467,11 +483,13 @@ static id CreateProxyConfig(void) {
         os_unfair_lock_unlock(&gReadinessLock);
         if (publish) return proxy;
     }
-    if (gBlockAll || !atomic_load(&gEngineReady)) {
+    NSDictionary<NSString *, NSString *> *route = tunnel ? nil : ExternalRoute();
+    if (!route) {
+        if (deferred) *deferred = !tunnel && !gBlockAll;
         nw_endpoint_t endpoint = nw_endpoint_create_host("127.0.0.1", "1");
         return endpoint ? (__bridge_transfer id)pCreateSocks((__bridge void *)endpoint) : nil;
     }
-    nw_endpoint_t endpoint = nw_endpoint_create_host(gProxyHost, gProxyPort);
+    nw_endpoint_t endpoint = nw_endpoint_create_host(route[@"host"].UTF8String, route[@"port"].UTF8String);
     if (!endpoint) return nil;
     id proxy = nil;
     if ([gKind isEqualToString:SGWGKindSOCKS5]) {
@@ -481,12 +499,13 @@ static id CreateProxyConfig(void) {
         nw_protocol_options_t tls = [gKind isEqualToString:SGWGKindHTTPS] ? nw_tls_create_options() : nil;
         proxy = (__bridge_transfer id)pCreateHTTPConnect((__bridge void *)endpoint, (__bridge void *)tls);
     }
-    if (proxy && gProxyUser) pSetUserPass((__bridge void *)proxy, gProxyUser, gProxyPass);
+    if (proxy && route[@"username"].length)
+        pSetUserPass((__bridge void *)proxy, route[@"username"].UTF8String, route[@"password"].UTF8String);
     return proxy;
 }
 
 id SGWGCreateNativeProxyConfig(void) {
-    id proxy = SGWGReady() ? CreateProxyConfig() : nil;
+    id proxy = SGWGReady() ? CreateProxyConfig(NULL) : nil;
     if (proxy) pSetFailover((__bridge void *)proxy, false);
     return proxy;
 }
@@ -499,9 +518,21 @@ id SGWGCreateNativeProxyConfig(void) {
 }
 @end
 
-static void ApplyProxy(NSURLSessionConfiguration *config) {
-    if (objc_getAssociatedObject(config, &kLyricsDirectConfiguration) || !gActive || ![config isKindOfClass:NSURLSessionConfiguration.class]) return;
+// A factory may delegate to another hooked initializer after the route recovers.
+// The guard on the session's final copy identifies which route it retained.
+@interface SGWGDeferredProxyProtocol : SGWGUnavailableProtocol
+@end
+@implementation SGWGDeferredProxyProtocol
+@end
+
+static BOOL ApplyProxy(NSURLSessionConfiguration *config) {
+    if (objc_getAssociatedObject(config, &kLyricsDirectConfiguration) || !gActive || ![config isKindOfClass:NSURLSessionConfiguration.class]) return NO;
     NSArray *classes = config.protocolClasses ?: @[];
+    if ([classes containsObject:SGWGDeferredProxyProtocol.class]) {
+        NSMutableArray *updated = [classes mutableCopy];
+        [updated removeObject:SGWGDeferredProxyProtocol.class];
+        classes = updated;
+    }
     if (![classes containsObject:SGWGLyricsDirectProtocol.class])
         classes = [@[SGWGLyricsDirectProtocol.class] arrayByAddingObjectsFromArray:classes];
     if (![classes containsObject:SGWGUnavailableProtocol.class])
@@ -510,17 +541,39 @@ static void ApplyProxy(NSURLSessionConfiguration *config) {
     if (![classes containsObject:SGWGLocalAddressProtocol.class])
         config.protocolClasses = [@[SGWGLocalAddressProtocol.class] arrayByAddingObjectsFromArray:classes];
     @try {
-        id proxy = CreateProxyConfig();
+        BOOL deferred = NO;
+        id proxy = CreateProxyConfig(&deferred);
         if (!proxy) {
             BlockConfiguration(config);
-            return;
+            return NO;
         }
         pSetFailover((__bridge void *)proxy, false);
         config.connectionProxyDictionary = nil;
         ((void (*)(id, SEL, id))objc_msgSend)(config, sSetProxyConfigurations, @[proxy]);
+        if (deferred) {
+            NSMutableArray *updated = [config.protocolClasses mutableCopy];
+            updated[[updated indexOfObject:SGWGUnavailableProtocol.class]] = SGWGDeferredProxyProtocol.class;
+            config.protocolClasses = updated;
+        }
         atomic_fetch_add(&gConfigsProxied, 1);
+        return deferred;
     } @catch (NSException *exception) {
         BlockConfiguration(config);
+        return NO;
+    }
+}
+
+static void UpdateRecoveryTimer(void);
+
+static void RecordDeferredSession(NSURLSession *session) {
+    if (![session.configuration.protocolClasses containsObject:SGWGDeferredProxyProtocol.class]) return;
+    os_unfair_lock_lock(&gReadinessLock);
+    BOOL notify = !gBlockedProxySession && SGWGReady();
+    gBlockedProxySession = YES;
+    os_unfair_lock_unlock(&gReadinessLock);
+    if (notify) {
+        SGWGNotifyRecovery();
+        dispatch_async(gQueue, ^{ UpdateRecoveryTimer(); });
     }
 }
 
@@ -568,15 +621,19 @@ static id HookBackground(id self, SEL _cmd, id identifier) {
 // configuration object by the app cannot remove it.
 static id HookSession(id self, SEL _cmd, NSURLSessionConfiguration *config) {
     NSURLSessionConfiguration *copy = CopyRoutingConfiguration(config);
-    ApplyProxy(copy);
+    BOOL deferred = ApplyProxy(copy);
     atomic_fetch_add(&gSessionsProxied, 1);
-    return origSession(self, _cmd, copy);
+    NSURLSession *session = origSession(self, _cmd, copy);
+    if (deferred) RecordDeferredSession(session);
+    return session;
 }
 static id HookSessionDelegate(id self, SEL _cmd, NSURLSessionConfiguration *config, id delegate, id queue) {
     NSURLSessionConfiguration *copy = CopyRoutingConfiguration(config);
-    ApplyProxy(copy);
+    BOOL deferred = ApplyProxy(copy);
     atomic_fetch_add(&gSessionsProxied, 1);
-    return origSessionDelegate(self, _cmd, copy, delegate, queue);
+    NSURLSession *session = origSessionDelegate(self, _cmd, copy, delegate, queue);
+    if (deferred) RecordDeferredSession(session);
+    return session;
 }
 static id HookShared(id self, SEL _cmd) {
     static NSURLSession *session;
@@ -677,8 +734,10 @@ static BOOL InstallInitializers(void) {
         IMP replacement = imp_implementationWithBlock(^void *(void *receiver, NSURLSessionConfiguration *configuration,
                                                              id delegate, id queue, id dispatchQueue) {
             NSURLSessionConfiguration *copy = CopyRoutingConfiguration(configuration);
-            ApplyProxy(copy);
-            return original(receiver, sessionInit, copy, delegate, queue, dispatchQueue);
+            BOOL deferred = ApplyProxy(copy);
+            void *session = original(receiver, sessionInit, copy, delegate, queue, dispatchQueue);
+            if (deferred) RecordDeferredSession((__bridge NSURLSession *)session);
+            return session;
         });
         if (!ReplaceMethod(cls, sessionInit, replacement, "@", @[@"@", @"@", @"@", @"@"])) valid = NO;
     }
@@ -792,7 +851,7 @@ static BOOL ValidProxyCredential(NSString *value) {
         [value rangeOfCharacterFromSet:NSCharacterSet.controlCharacterSet].location == NSNotFound;
 }
 
-static NSString *ReadProxyPasswordForKind(NSString *kind, OSStatus *outStatus) {
+static NSString *ReadProxyPasswordForKind(NSString *kind, NSDictionary *settings, OSStatus *outStatus) {
 #ifdef SGWG_TESTING
     if (TestEnv(@"SGWG_TEST_HOST")) {
         if (outStatus) *outStatus = errSecSuccess;
@@ -815,7 +874,6 @@ static NSString *ReadProxyPasswordForKind(NSString *kind, OSStatus *outStatus) {
         return nil;
     }
     id value = [NSJSONSerialization JSONObjectWithData:(NSData *)rawData options:0 error:nil];
-    NSDictionary *settings = SGWGSettingExternalProxy();
     NSArray *identity = ProxyIdentity(kind, settings[@"host"], settings[@"port"], settings[@"username"]);
     if (![value isKindOfClass:NSDictionary.class] || ![value[@"identity"] isEqual:identity] ||
         !ValidProxyCredential(value[@"password"]) || ![value[@"password"] length]) {
@@ -827,7 +885,7 @@ static NSString *ReadProxyPasswordForKind(NSString *kind, OSStatus *outStatus) {
 }
 
 static NSString *ReadProxyPassword(OSStatus *outStatus) {
-    return ReadProxyPasswordForKind(SGWGSettingKind(), outStatus);
+    return ReadProxyPasswordForKind(SGWGSettingKind(), SGWGSettingExternalProxy(), outStatus);
 }
 
 BOOL SGWGCheckProxyPassword(OSStatus *outStatus) { return ReadProxyPassword(outStatus).length > 0; }
@@ -1223,11 +1281,16 @@ NSDictionary *SGWGEngineStatus(void) {
 
 static void RefuseListener(void);
 static void CancelPauseDebounce(void);
-static void UpdateRecoveryTimer(void);
 
-static uint64_t PendingRecoveryNotice(void) {
+static BOOL RestartPendingLocked(void) {
+    return gBlockedProxySession && !gProxyRestartPresented && SGWGReady();
+}
+
+static uint64_t PendingRecoveryNotice(BOOL *restartRequired) {
     os_unfair_lock_lock(&gReadinessLock);
-    uint64_t outage = !SGWGHealthy() && gPresentedOutage != gOutage ? gOutage : 0;
+    BOOL restart = RestartPendingLocked();
+    if (restartRequired) *restartRequired = restart;
+    uint64_t outage = restart || (!SGWGHealthy() && gPresentedOutage != gOutage) ? gOutage : 0;
     os_unfair_lock_unlock(&gReadinessLock);
     return outage;
 }
@@ -1268,7 +1331,7 @@ static void EngineChanged(int state) {
         gOfflineStartDeferred = NO;
     }
     os_unfair_lock_unlock(&gReadinessLock);
-    if (failure && !gBlockAll && PendingRecoveryNotice()) SGWGNotifyRecovery();
+    if (failure && !gBlockAll && PendingRecoveryNotice(NULL)) SGWGNotifyRecovery();
     dispatch_async(gQueue, ^{
         if (state == SGWGEngineStopped && !gBlockAll && gListenerFD >= 0) RefuseListener();
         SGWGRefreshReadiness();
@@ -1325,7 +1388,7 @@ static void RefuseListener(void) {
 
 static int ProxyAdmitted(void) { return SGWGReady(); }
 static void StartEngine(void);
-static void StartExternalProxy(void);
+static void StartExternalProxy(BOOL prepared);
 static void ObservePath(void);
 
 static BOOL PrepareStart(void) {
@@ -1435,7 +1498,7 @@ static void FinishStart(enum SGWGStartResult result) {
         SGWGFailureReason loadReason = FailureReasonForEngineLoad(loadStatus);
         atomic_store(&gFailureReason, loadReason != SGWGFailureNone ? loadReason : SGWGFailureEngineStartRefused);
         RefuseListener();
-        if (PendingRecoveryNotice()) SGWGNotifyRecovery();
+        if (PendingRecoveryNotice(NULL)) SGWGNotifyRecovery();
     }
 }
 
@@ -1706,7 +1769,7 @@ static void RetryPendingStart(BOOL credentialsChanged) {
         !(state == SGWGStateBlocked && !gBlockAll && !gEngineReady &&
           (credentialsChanged || !gCredentialStatus) && SGWGIsSupportedOS())) return;
     if ([gKind isEqualToString:SGWGKindWireGuard]) StartEngine();
-    else StartExternalProxy();
+    else StartExternalProxy(NO);
 }
 
 static void CredentialsChanged(NSString *kind) {
@@ -1718,8 +1781,6 @@ static void CredentialsChanged(NSString *kind) {
         else RetryPendingStart(YES);
     });
 }
-
-static void UpdateRecoveryTimer(void);
 
 static void ObserveLifecycle(void) {
     // UIKit notification names as strings: this file is Foundation-only so the
@@ -1774,30 +1835,23 @@ static void ObservePath(void) {
 
 // HTTP / HTTPS / SOCKS5 server chosen by the user. No local engine runs; the
 // same URLSession hooks apply an nw_proxy_config with failover disabled.
-static void StartExternalProxy(void) {
-    if (!PrepareStart()) return;
+static void PrepareExternalRoute(void) {
+    NSDictionary *cfg = SGWGSettingExternalProxy();
+    NSString *host = cfg[@"host"], *port = cfg[@"port"], *user = cfg[@"username"], *pass = nil;
     if (![SGWGSettingKind() isEqualToString:gKind]) {
         gBlockAll = YES;
         atomic_store(&gFailureReason, SGWGFailureKindChangedRestartRequired);
-        atomic_store(&gState, SGWGStateBlocked);
-        os_unfair_lock_lock(&gReadinessLock);
-        gReadinessGeneration++;
-        gEngineAvailable = NO;
-        atomic_store(&gEngineReady, false);
-        atomic_store_explicit(&gReady, false, memory_order_release);
-        os_unfair_lock_unlock(&gReadinessLock);
-        SGWGRefreshReadiness();
-        return;
-    }
-    NSDictionary *cfg = SGWGSettingExternalProxy();
-    NSString *host = cfg[@"host"], *port = cfg[@"port"], *user = cfg[@"username"], *pass = nil;
-    if (!ValidateExternal(gKind, host, port, user, NULL)) {
+    } else if (!ValidateExternal(gKind, host, port, user, NULL)) {
         gBlockAll = YES;
         atomic_store(&gFailureReason, SGWGFailureProxyConfigInvalid);
     }
-    if (!gBlockAll && user.length) {
+    if (gBlockAll) {
+        atomic_store(&gState, SGWGStateBlocked);
+        return;
+    }
+    if (user.length) {
         OSStatus status = errSecSuccess;
-        pass = ReadProxyPasswordForKind(gKind, &status);
+        pass = ReadProxyPasswordForKind(gKind, cfg, &status);
         atomic_store(&gCredentialStatus, status);
         if (status != errSecSuccess || !pass.length) {
             atomic_store(&gFailureReason, FailureReasonForKeychain(status, YES));
@@ -1806,20 +1860,25 @@ static void StartExternalProxy(void) {
             return;
         }
     }
-    if (!gBlockAll) {
-        atomic_store(&gCredentialStatus, errSecSuccess);
-        atomic_store(&gFailureReason, SGWGFailureNone);
-        strlcpy(gProxyHost, host.UTF8String, sizeof(gProxyHost));
-        strlcpy(gProxyPort, port.UTF8String, sizeof(gProxyPort));
-        if (user.length) {
-            gProxyUser = strdup(user.UTF8String);
-            gProxyPass = strdup(pass.UTF8String);
-        }
-    }
-    atomic_store(&gState, gBlockAll ? SGWGStateBlocked : SGWGStateExternalProxy);
+    NSDictionary *route = @{@"host": host, @"port": port, @"username": user, @"password": pass ?: @""};
     os_unfair_lock_lock(&gReadinessLock);
+    if (!gBlockAll) gExternalRoute = route;
+    os_unfair_lock_unlock(&gReadinessLock);
+}
+
+static void StartExternalProxy(BOOL prepared) {
+    if (!PrepareStart()) return;
+    if (!prepared) PrepareExternalRoute();
+    os_unfair_lock_lock(&gReadinessLock);
+    if (!gExternalRoute || gBlockAll) {
+        os_unfair_lock_unlock(&gReadinessLock);
+        return;
+    }
+    atomic_store(&gCredentialStatus, errSecSuccess);
+    atomic_store(&gFailureReason, SGWGFailureNone);
+    atomic_store(&gState, SGWGStateExternalProxy);
     gReadinessGeneration++;
-    gEngineAvailable = !gBlockAll;
+    gEngineAvailable = YES;
     atomic_store(&gEngineReady, false);
     atomic_store_explicit(&gReady, false, memory_order_release);
     os_unfair_lock_unlock(&gReadinessLock);
@@ -1830,36 +1889,37 @@ static void StartExternalProxy(void) {
 // keep retrying the notice too: UIKit may not yet have an eligible presenter.
 static void UpdateRecoveryTimer(void) {
     if (!gRecovery) return;
+    dispatch_time_t wake = DISPATCH_TIME_FOREVER;
     if (SGWGHealthy()) {
-        if (gRecoveryWake)
-            dispatch_source_set_timer(gRecovery, DISPATCH_TIME_FOREVER, DISPATCH_TIME_FOREVER, 0);
-        gRecoveryWake = gRepairDeadline = 0;
+        gRepairDeadline = 0;
         gRecoveryDelay = InitialRecoverySeconds;
     } else {
         if (!gRepairDeadline) gRepairDeadline = dispatch_time(DISPATCH_TIME_NOW, gRecoveryDelay * (int64_t)NSEC_PER_SEC);
-        dispatch_time_t wake = gRepairDeadline;
-        if (gAppActive && !gAwaitingInitialPath && PendingRecoveryNotice()) {
-            // Retrying presentation must neither advance the repair scan nor
-            // postpone an earlier notice already waiting for its presenter.
-            dispatch_time_t notice = dispatch_time(DISPATCH_TIME_NOW, InitialRecoverySeconds * (int64_t)NSEC_PER_SEC);
-            wake = MIN(wake, notice);
-            if (gRecoveryWake) wake = MIN(wake, gRecoveryWake);
-        }
-        if (wake != gRecoveryWake) {
-            gRecoveryWake = wake;
-            dispatch_source_set_timer(gRecovery, wake, DISPATCH_TIME_FOREVER, NSEC_PER_SEC);
-        }
+        wake = gRepairDeadline;
+    }
+    if (gAppActive && !gAwaitingInitialPath && PendingRecoveryNotice(NULL)) {
+        // A missing presenter needs another wake, even after the route recovered.
+        dispatch_time_t notice = dispatch_time(DISPATCH_TIME_NOW, InitialRecoverySeconds * (int64_t)NSEC_PER_SEC);
+        wake = MIN(wake, notice);
+        if (gRecoveryWake) wake = MIN(wake, gRecoveryWake);
+    }
+    if (wake != (gRecoveryWake ?: DISPATCH_TIME_FOREVER)) {
+        gRecoveryWake = wake == DISPATCH_TIME_FOREVER ? 0 : wake;
+        dispatch_source_set_timer(gRecovery, wake, DISPATCH_TIME_FOREVER, NSEC_PER_SEC);
     }
 }
 
 // UIKit calls this block after presentation, not when presentation is requested.
-dispatch_block_t SGWGRecoveryPresentationCompletion(void) {
-    uint64_t outage = PendingRecoveryNotice();
+dispatch_block_t SGWGRecoveryPresentationCompletion(BOOL *restartRequired) {
+    BOOL restart;
+    uint64_t outage = PendingRecoveryNotice(&restart);
+    if (restartRequired) *restartRequired = restart;
     if (!outage) return nil;
     return ^{
         os_unfair_lock_lock(&gReadinessLock);
-        BOOL current = outage == gOutage && !SGWGHealthy();
-        if (current) gPresentedOutage = outage;
+        BOOL current = restart ? gBlockedProxySession : outage == gOutage && !SGWGHealthy();
+        if (restart) gProxyRestartPresented = YES;
+        else if (current) gPresentedOutage = outage;
         os_unfair_lock_unlock(&gReadinessLock);
         if (current) dispatch_async(gQueue, ^{ UpdateRecoveryTimer(); });
     };
@@ -1878,7 +1938,7 @@ static void InstallRecoveryTimer(void) {
             if (!gNativeGuardsReady || gAdmissionPending) SGWGRefreshReadiness();
             RetryPendingStart(NO);
         }
-        if (!gAwaitingInitialPath && PendingRecoveryNotice()) SGWGNotifyRecovery();
+        if (!gAwaitingInitialPath && PendingRecoveryNotice(NULL)) SGWGNotifyRecovery();
         UpdateRecoveryTimer();
     });
     dispatch_resume(gRecovery);
@@ -1911,6 +1971,7 @@ void SGWGRefreshReadiness(void) {
     BOOL healthy = ready || healthyPaused;
     os_unfair_lock_lock(&gReadinessLock);
     BOOL current = generation == gReadinessGeneration;
+    BOOL notifyRestart = NO;
     if (current) {
         // Completing an outage invalidates even a UIKit completion still in flight.
         BOOL wasHealthy = atomic_load_explicit(&gReady, memory_order_relaxed) ||
@@ -1929,8 +1990,10 @@ void SGWGRefreshReadiness(void) {
         atomic_store(&gEngineReady, available);
         atomic_store_explicit(&gHealthyPaused, healthyPaused, memory_order_release);
         atomic_store_explicit(&gReady, ready, memory_order_release);
+        notifyRestart = !wasHealthy && RestartPendingLocked();
     }
     os_unfair_lock_unlock(&gReadinessLock);
+    if (notifyRestart) SGWGNotifyRecovery();
     if (current && !admitted && !pending && !gBlockAll)
         RefuseListener();
     if (dispatch_get_specific(&kQueueKey)) UpdateRecoveryTimer();
@@ -1950,32 +2013,52 @@ SGWGFailureReason SGWGCurrentFailureReason(void) {
     return SGWGFailureNone;
 }
 
-SGWGFailureReason SGWGPreflightFailureReason(NSString *kind, OSStatus *outCredentialStatus) {
-    if (outCredentialStatus) *outCredentialStatus = errSecSuccess;
+static SGWGFailureReason PreflightEnvironment(NSString *kind) {
     if (!SGWGIsSupportedOS()) return SGWGFailureUnsupportedOS;
     SGWGAdmissionStatus admission = SGWGInspectAdmission();
     if (admission != SGWGAdmissionOK) return FailureReasonForAdmission(admission);
     if ([kind isEqualToString:SGWGKindWireGuard]) {
         SGWGEngineLoadStatus load = SGWGPreflightEngineLoad();
         if (load != SGWGEngineLoadOK) return FailureReasonForEngineLoad(load);
-        OSStatus status = errSecSuccess;
-        if (!SGWGCheckProfile(&status)) {
-            if (outCredentialStatus) *outCredentialStatus = status;
-            return FailureReasonForKeychain(status, NO);
-        }
-        return SGWGFailureNone;
-    }
-    NSDictionary *cfg = SGWGSettingExternalProxy();
-    if (!ValidateExternal(kind, cfg[@"host"], cfg[@"port"], cfg[@"username"], NULL))
-        return SGWGFailureProxyConfigInvalid;
-    if ([cfg[@"username"] length]) {
-        OSStatus status = errSecSuccess;
-        if (!ReadProxyPasswordForKind(kind, &status).length) {
-            if (outCredentialStatus) *outCredentialStatus = status;
-            return FailureReasonForKeychain(status, YES);
-        }
     }
     return SGWGFailureNone;
+}
+
+SGWGFailureReason SGWGReadSettingsSnapshot(NSString *kind, OSStatus *outCredentialStatus,
+                                          BOOL *hasStoredCredential, NSDictionary **profileSummary) {
+    if (outCredentialStatus) *outCredentialStatus = errSecSuccess;
+    if (hasStoredCredential) *hasStoredCredential = NO;
+    if (profileSummary) *profileSummary = nil;
+    SGWGFailureReason environment = PreflightEnvironment(kind);
+    if (environment && !hasStoredCredential) return environment;
+    OSStatus status = errSecSuccess;
+    BOOL tunnel = [kind isEqualToString:SGWGKindWireGuard];
+    BOOL present;
+    if (tunnel) {
+        NSString *profile = ReadProfile(&status);
+        present = profile.length > 0;
+        if (present && profileSummary) {
+            *profileSummary = SGWGInspectProfile(profile, NULL);
+            if (!*profileSummary && !environment) {
+                environment = FailureReasonForEngineLoad(SGWGPreflightEngineLoad());
+                if (!environment) environment = SGWGFailureEngineStartRefused;
+            }
+        }
+    } else {
+        NSDictionary *cfg = SGWGSettingExternalProxy();
+        if (!ValidateExternal(kind, cfg[@"host"], cfg[@"port"], cfg[@"username"], NULL))
+            return environment ?: SGWGFailureProxyConfigInvalid;
+        if (![cfg[@"username"] length]) return environment;
+        present = ReadProxyPasswordForKind(kind, cfg, &status).length > 0;
+    }
+    if (hasStoredCredential) *hasStoredCredential = present;
+    if (environment || present) return environment;
+    if (outCredentialStatus) *outCredentialStatus = status;
+    return FailureReasonForKeychain(status, !tunnel);
+}
+
+SGWGFailureReason SGWGPreflightFailureReason(NSString *kind, OSStatus *outCredentialStatus) {
+    return SGWGReadSettingsSnapshot(kind, outCredentialStatus, NULL, NULL);
 }
 
 static void ImageChanged(const struct mach_header *header, intptr_t slide) {
@@ -2022,6 +2105,7 @@ __attribute__((constructor)) static void SGWGInit(void) {
         if (!supported) atomic_store(&gFailureReason, SGWGFailureUnsupportedOS);
         else if (!admitted && !gBlockAll) atomic_store(&gFailureReason, FailureReasonForAdmission(admission));
         if (!admitted && !pending) RefuseListener();
+        if (admitted && !tunnel) PrepareExternalRoute();
         gSessionGuards = InstallSessionHooks();
         // Arm existing slots before dyld replays the image list. This pass
         // installs guards but must not publish readiness.
@@ -2046,7 +2130,7 @@ __attribute__((constructor)) static void SGWGInit(void) {
             return;
         }
         if (!tunnel) {
-            StartExternalProxy();
+            StartExternalProxy(YES);
             return;
         }
         atomic_store(&gState, gBlockAll ? SGWGStateBlocked : SGWGStateStarting);
@@ -2099,7 +2183,7 @@ NSString *SGWGDiagnosticsReport(NSDictionary<NSString *, NSString *> *checks) {
     NSString *mode = gActive ? gKind : SGWGSettingKind();
     [lines addObject:[NSString stringWithFormat:@"mode: %@%@", mode,
         [mode isEqualToString:SGWGKindWireGuard] ? @" (in-app tunnel)" :
-        [NSString stringWithFormat:@" (external proxy, auth %@)", gProxyUser ? @"yes" : @"no"]]];
+        [NSString stringWithFormat:@" (external proxy, auth %@)", ExternalRoute()[@"username"].length ? @"yes" : @"no"]]];
 
     NSDictionary *st = SGWGEngineStatus();
     if ([st[@"running"] boolValue]) {

@@ -352,7 +352,7 @@ static void afterFrames(void (^block)(void)) {
     UIButton *control = [[UIButton alloc] initWithFrame:CGRectMake(24, 490, 42, 44)];
     [player addSubview:control];
     self.control = control;
-    sg_stage = self.variant == 4;
+    sg_stage = self.variant == 4 || self.variant == 10;
     if (self.cropCheck) {
         sg_art = markedCover();
         UIView *mini = [[UIView alloc] initWithFrame:CGRectMake(8,8,40,40)];
@@ -393,7 +393,8 @@ static void afterFrames(void (^block)(void)) {
             case 8:
                 mini.backgroundColor = UIColor.redColor;
                 break;
-            case 9: {
+            case 9:
+            case 10: {
                 self.delayedSlot = slot;
                 [slot removeFromSuperview];
                 [field removeFromSuperview];
@@ -503,6 +504,7 @@ static void afterFrames(void (^block)(void)) {
     CGRect art = [self drawn:self.flyer];
     HARNESS_CHECK(mask.cornerRadius > 24 && mask.cornerRadius < 55);
     HARNESS_CHECK(mask.bounds.size.width < 390 && mask.bounds.size.width >= 374);
+    HARNESS_CHECK(activeMorphs.count);
     HARNESS_CHECK(mask.bounds.size.height < 844 && mask.bounds.size.height > 56);
     HARNESS_CHECK(sg_coverHeld && sg_cover.alpha == 0 && art.size.width > 40 && art.size.width < 342);
     nearValue(art.size.width, art.size.height, @"square flying sleeve");
@@ -570,6 +572,7 @@ static void afterFrames(void (^block)(void)) {
     HARNESS_CHECK(!sg_claims.count && self.context.containerView.layer.speed != 1.5);
     HarnessWhen(@"Spotify completes its decision", ^BOOL { return self.context.completed; }, ^{
         HARNESS_CHECK(self.context.completions == 1 && self.context.result != cancel && !sg_claims.count);
+        HARNESS_CHECK(!activeMorphs.count);
         HARNESS_CHECK(!self.context.from.view.layer.mask && !sg_coverHeld && !self.flyer && !transitionLinks.count);
         HARNESS_CHECK(CATransform3DIsIdentity(self.context.from.view.layer.sublayerTransform));
         next();
@@ -731,6 +734,7 @@ static void afterFrames(void (^block)(void)) {
         if (variant == 4) HARNESS_CHECK(!self.flyingDisc && self.flyer.layer.presentationLayer.opacity == 0);
         if (running) [self.transition releaseCancelling:NO];
         [self.transition->animator stopAnimation:YES];
+        HARNESS_CHECK(!activeMorphs.count);
         HARNESS_CHECK(!self.context.from.view.layer.mask && !self.transition->npbSnapshotView.layer.mask &&
             !self.face && !self.flyer && !self.flyingDisc && !sg_coverHeld && !transitionLinks.count && !sg_claims.count);
         afterFrames(^{
@@ -851,6 +855,7 @@ static void afterFrames(void (^block)(void)) {
                                 nearValue([self drawn:overlay].origin.y, 697, @"native close endpoint");
                                 [self release:NO then:^{
                                     [self checkRestoredField:overlay];
+                                    HARNESS_CHECK(!activeMorphs.count);
                                     if (!reparent) [self interrupted:YES];
                                     else [self tapCheck];
                                 }];
@@ -964,8 +969,206 @@ static void afterFrames(void (^block)(void)) {
                 HARNESS_CHECK(self.context.result == !cancel && !self.flyer && !sg_coverHeld && sg_cover.alpha == 1);
                 HARNESS_CHECK(!overlay.layer.backgroundColor);
                 if (cancel) [self coldFirstOpenCancelling:NO];
-                else [self tapOpen:4];
+                else [self stalledColdTapOpen];
             });
+        });
+    });
+}
+// Cold-launch tap open when the main thread stalls before the display link ticks: the render server
+// advances Spotify's overlay animation, so the mask, scale, landing fade, and flying cover must
+// advance with it instead of floating an unexpanded pill while the landing card stays opaque below.
+// When a transient displaced native slot arrives at landing before finish, the locked predicted cover
+// target must keep the flyer at the landed slot instead of jumping over the controls.
+- (void)stalledColdTapOpen {
+    sg_coverScale = 0.73;
+    self.variant = 9;
+    [self fixtureInteractive:NO opening:YES];
+    self.observedLink.paused = YES;
+    __block CFTimeInterval completedAt = 0;
+    __weak typeof(self) weakSelf = self;
+    self.context.atCompletion = ^{
+        completedAt = CACurrentMediaTime();
+        weakSelf.coordinator.transition = nil;
+        weakSelf.transition = nil;
+    };
+    UIView *overlay = self.context.to.view;
+    UIView *landing = nil;
+    for (UIView *view in self.context.containerView.subviews)
+        if (SGIsGlassSurface(view.subviews.firstObject)) landing = view;
+    HARNESS_CHECK(landing && overlay.layer.mask);
+    CGRect predicted = SGRPlayerOpeningCoverIn(overlay);
+    HarnessWhen(@"stalled cold tap open advances on the render server", ^BOOL {
+        CGRect drawn = [self drawn:overlay];
+        return !CGRectIsNull(drawn) && drawn.origin.y < 420;
+    }, ^{
+        CGRect drawn = [self drawn:overlay];
+        CALayer *mask = overlay.layer.mask.presentationLayer;
+        HARNESS_CHECK(mask && mask.bounds.size.height > 200);
+        HARNESS_CHECK(landing.layer.presentationLayer.opacity < 0.7);
+        CGRect art = [self drawn:self.flyer];
+        HARNESS_CHECK(!CGRectIsNull(art) && art.size.width > 80 && CGRectGetMidY(art) < 600);
+        CALayer *scene = self.context.containerView.layer.presentationLayer;
+        uint8_t pixel[4] = {};
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGContextRef ctx = CGBitmapContextCreate(pixel, 1, 1, 8, 4, space,
+                                                 kCGBitmapByteOrder32Big | (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+        CGColorSpaceRelease(space);
+        // Sample clear of the flying cover (maxX <= 333) and 64pt below a frozen 56pt pill.
+        CGContextTranslateCTM(ctx, -360, -floor(drawn.origin.y + 120));
+        [scene renderInContext:ctx];
+        CGContextRelease(ctx);
+        if (pixel[0] < 40)
+            HARNESS_FAIL(@"stalled cold open stayed pill-sized at y=%.1f: pixel (%d,%d,%d) mask h=%.1f",
+                         drawn.origin.y, pixel[0], pixel[1], pixel[2], mask.bounds.size.height);
+        // Keep display link paused through animator completion and transition release, then inject a
+        // transient +332pt vertically displaced native cover slot and tick once before finish.
+        HarnessWhen(@"stalled cold tap open completes underneath paused display link", ^BOOL {
+            return self.context.completed && completedAt > 0;
+        }, ^{
+            CGRect displaced = CGRectOffset(predicted, 0, 332);
+            self.delayedSlot.frame = displaced;
+            self.delayedSlot.alpha = sg_coverHeld ? 0 : 1;
+            [overlay addSubview:self.delayedSlot];
+            SEL tick = self.observedTick;
+            ((void (*)(id,SEL,id))[self.observedTarget methodForSelector:tick])(self.observedTarget, tick, self.observedLink);
+            HARNESS_CHECK(overlay.layer.mask && self.flyer && sg_coverHeld && sg_cover.alpha == 0);
+            nearValue(self.flyer.frame.origin.y, predicted.origin.y, @"model flyer y stays at predicted slot");
+            nearValue(self.flyer.frame.size.width, predicted.size.width, @"model flyer width stays at predicted slot");
+            CGRect drawnFlyer = [self drawn:self.flyer];
+            if (!CGRectIsNull(drawnFlyer)) {
+                nearValue(drawnFlyer.origin.y, predicted.origin.y, @"presented flyer y stays at predicted slot");
+                nearValue(drawnFlyer.size.width, predicted.size.width, @"presented flyer width stays at predicted slot");
+            }
+            uint8_t controlPixel[4] = {};
+            CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+            CGContextRef cctx = CGBitmapContextCreate(controlPixel, 1, 1, 8, 4, rgb,
+                                                      kCGBitmapByteOrder32Big | (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+            CGColorSpaceRelease(rgb);
+            CGContextTranslateCTM(cctx, -CGRectGetMidX(displaced), -CGRectGetMidY(displaced));
+            [self.context.containerView.layer renderInContext:cctx];
+            CGContextRelease(cctx);
+            if (controlPixel[2] > 40 || controlPixel[0] < 150)
+                HARNESS_FAIL(@"flyer jumped into +332pt controls zone: pixel (%d,%d,%d) model %@",
+                             controlPixel[0], controlPixel[1], controlPixel[2], NSStringFromCGRect(self.flyer.frame));
+            self.delayedSlot.frame = predicted;
+            self.delayedSlot = nil;
+            CFTimeInterval unpausedAt = CACurrentMediaTime();
+            self.observedLink.paused = NO;
+            HarnessWhen(@"stalled cold tap open finishes promptly without duplicate cover", ^BOOL {
+                return !overlay.layer.mask;
+            }, ^{
+                CFTimeInterval settleDelay = CACurrentMediaTime() - unpausedAt;
+                if (settleDelay >= 0.45)
+                    HARNESS_FAIL(@"stalled cold tap open hung %.2fs after resume (retained sgr.morph.* keys)", settleDelay);
+                sg_coverScale = 1;
+                sg_fieldColor = nil;
+                HARNESS_CHECK(self.context.result && !overlay.layer.backgroundColor && !overlay.layer.animationKeys.count);
+                HARNESS_CHECK(!landing.superview && !self.flyer && !sg_coverHeld && sg_cover.alpha == 1);
+                [self stalledColdFullBleedTapOpen];
+            });
+        });
+    });
+}
+- (void)stalledColdFullBleedTapOpen {
+    self.variant = 10;
+    [self fixtureInteractive:NO opening:YES];
+    self.observedLink.paused = YES;
+    __block CFTimeInterval completedAt = 0;
+    __weak typeof(self) weakSelf = self;
+    self.context.atCompletion = ^{
+        completedAt = CACurrentMediaTime();
+        weakSelf.coordinator.transition = nil;
+        weakSelf.transition = nil;
+    };
+    UIView *overlay = self.context.to.view;
+    UIView *landing = nil;
+    for (UIView *view in self.context.containerView.subviews)
+        if (SGIsGlassSurface(view.subviews.firstObject)) landing = view;
+    HARNESS_CHECK(landing && overlay.layer.mask && SGRPlayerCoverHidden());
+    HARNESS_CHECK(!self.flyer || self.flyer.hidden || self.flyer.alpha == 0);
+    HarnessWhen(@"stalled full-bleed cold tap open advances on the render server", ^BOOL {
+        CGRect drawn = [self drawn:overlay];
+        return !CGRectIsNull(drawn) && drawn.origin.y < 420;
+    }, ^{
+        CGRect drawn = [self drawn:overlay];
+        CALayer *mask = overlay.layer.mask.presentationLayer;
+        HARNESS_CHECK(mask && mask.bounds.size.height > 200);
+        HARNESS_CHECK(landing.layer.presentationLayer.opacity < 0.7);
+        HARNESS_CHECK(!self.flyer || self.flyer.hidden || self.flyer.alpha == 0);
+        CALayer *scene = self.context.containerView.layer.presentationLayer;
+        uint8_t pixel[4] = {};
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGContextRef ctx = CGBitmapContextCreate(pixel, 1, 1, 8, 4, space,
+                                                 kCGBitmapByteOrder32Big | (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+        CGColorSpaceRelease(space);
+        CGContextTranslateCTM(ctx, -360, -floor(drawn.origin.y + 120));
+        [scene renderInContext:ctx];
+        CGContextRelease(ctx);
+        if (pixel[0] < 40)
+            HARNESS_FAIL(@"stalled full-bleed cold open stayed pill-sized at y=%.1f: pixel (%d,%d,%d)",
+                         drawn.origin.y, pixel[0], pixel[1], pixel[2]);
+        self.observedLink.paused = NO;
+        HarnessWhen(@"stalled full-bleed cold tap open finishes promptly", ^BOOL {
+            return self.context.completed && completedAt > 0 && !overlay.layer.mask;
+        }, ^{
+            CFTimeInterval settleDelay = CACurrentMediaTime() - completedAt;
+            if (settleDelay >= 0.45)
+                HARNESS_FAIL(@"stalled full-bleed cold tap open hung %.2fs after completion", settleDelay);
+            sg_stage = NO;
+            sg_fieldColor = nil;
+            self.delayedSlot = nil;
+            HARNESS_CHECK(self.context.result && !overlay.layer.backgroundColor && !overlay.layer.animationKeys.count);
+            HARNESS_CHECK(!landing.superview && !self.flyer && !sg_coverHeld);
+            [self stalledWarmTapOpen];
+        });
+    });
+}
+// Warm non-interactive tap open where the native cover slot already exists at t=0: an early tick
+// followed by a mid-flight main-thread hitch must keep sgr.morph.* active on the flyer so it
+// advances in lockstep with the overlay instead of lagging over the title/artist region.
+- (void)stalledWarmTapOpen {
+    self.variant = 0;
+    [self fixtureInteractive:NO opening:YES];
+    __block CFTimeInterval completedAt = 0;
+    __weak typeof(self) weakSelf = self;
+    self.context.atCompletion = ^{
+        completedAt = CACurrentMediaTime();
+        weakSelf.coordinator.transition = nil;
+        weakSelf.transition = nil;
+    };
+    UIView *overlay = self.context.to.view;
+    UIView *landing = nil;
+    for (UIView *view in self.context.containerView.subviews)
+        if (SGIsGlassSurface(view.subviews.firstObject)) landing = view;
+    HARNESS_CHECK(landing && overlay.layer.mask && self.flyer && !CGRectIsNull(SGRPlayerCoverFrameIn(overlay)));
+    SEL tick = self.observedTick;
+    ((void (*)(id,SEL,id))[self.observedTarget methodForSelector:tick])(self.observedTarget, tick, self.observedLink);
+    HARNESS_CHECK(self.flyer.layer.animationKeys.count > 0);
+    self.observedLink.paused = YES;
+    HarnessWhen(@"stalled warm tap open advances flyer in lockstep with overlay", ^BOOL {
+        CGRect drawn = [self drawn:overlay];
+        return !CGRectIsNull(drawn) && drawn.origin.y < 120;
+    }, ^{
+        CGRect drawn = [self drawn:overlay];
+        CGFloat t = 1 - drawn.origin.y / 697;
+        CGFloat expectedW = 40 + (342 - 40) * t;
+        CGFloat expectedY = 705 + (115 - 705) * t;
+        CGRect art = [self drawn:self.flyer];
+        HARNESS_CHECK(self.flyer.layer.animationKeys.count > 0);
+        if (CGRectIsNull(art) || fabs(art.size.width - expectedW) > 25 || fabs(art.origin.y - expectedY) > 40)
+            HARNESS_FAIL(@"warm tap-open flyer lagged behind overlay at t=%.2f (expected w=%.1f y=%.1f): %@",
+                         t, expectedW, expectedY, NSStringFromCGRect(art));
+        CFTimeInterval unpausedAt = CACurrentMediaTime();
+        self.observedLink.paused = NO;
+        HarnessWhen(@"stalled warm tap open finishes promptly", ^BOOL {
+            return self.context.completed && completedAt > 0 && !overlay.layer.mask;
+        }, ^{
+            CFTimeInterval settleDelay = CACurrentMediaTime() - MAX(completedAt, unpausedAt);
+            if (settleDelay >= 0.45)
+                HARNESS_FAIL(@"stalled warm tap open hung %.2fs after resume", settleDelay);
+            HARNESS_CHECK(self.context.result && !overlay.layer.backgroundColor && !overlay.layer.animationKeys.count);
+            HARNESS_CHECK(!landing.superview && !self.flyer && !sg_coverHeld && sg_cover.alpha == 1);
+            [self tapOpen:4];
         });
     });
 }
@@ -1110,6 +1313,7 @@ static void afterFrames(void (^block)(void)) {
             }
         }
         HARNESS_CHECK(transitionLinks.count == 1 && self.transition->tabBarView.alpha == 1);
+        HARNESS_CHECK(activeMorphs.count == 1);
         HARNESS_CHECK(disc && disc.rotationPhase == 2 && disc.superview.clipsToBounds);
         HARNESS_CHECK(CGRectContainsRect(disc.superview.bounds,disc.frame) && disc.bounds.size.width == 100);
         HARNESS_CHECK(glass.window && glass.overrideUserInterfaceStyle == UIUserInterfaceStyleDark);
@@ -1130,6 +1334,7 @@ static void afterFrames(void (^block)(void)) {
             HARNESS_CHECK(self.transition->tabBarView.alpha == 1 && CGRectEqualToRect(self.transition->tabBarView.frame,realFrame));
         }
         HarnessWhen(@"compact animator completes", ^BOOL { return self.context.completed; }, ^{
+            HARNESS_CHECK(!activeMorphs.count);
             HARNESS_CHECK(!transitionLinks.count && !overlay.layer.mask && !sg_claims.count && !sg_coverHeld && !disc.window && !glass.window);
             HARNESS_CHECK(self.context.result == !cancel);
             if (path < 4) [self legacyTerminal:path+1];
@@ -1182,6 +1387,7 @@ static void afterFrames(void (^block)(void)) {
         HARNESS_CHECK(sheet.clipsToBounds && !sheet.userInteractionEnabled && sheet.window==overlay.window);
         HARNESS_CHECK(overlay.layer.mask && sg_coverHeld && sg_claims.count);
         [animator stopAnimation:immediate.boolValue];
+        HARNESS_CHECK(!activeMorphs.count);
         if (holder.window || overlay.layer.mask || sg_coverHeld || sg_claims.count || transitionLinks.count)
             HARNESS_FAIL(@"%@ stop %@: holder %@ mask %@ cover %d claims %lu links %lu",opening.boolValue ? @"open":@"close",
                 immediate,holder.window,overlay.layer.mask,sg_coverHeld,(unsigned long)sg_claims.count,(unsigned long)transitionLinks.count);

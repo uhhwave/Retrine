@@ -262,13 +262,28 @@ int main(void) {
         // containing another URI must not turn a previous cached status into proof.
         __block __weak FakeLifetime *weakLifetime;
         __block void (^pendingRead)(NSData *);
+        __block NSUInteger itemRequests=0,firstCount=0,secondCount=0;
+        __block NSDictionary *firstResult,*secondResult;
+        void (^firstWaiter)(NSDictionary *)=^(NSDictionary *result){assert(NSThread.isMainThread);firstCount++;firstResult=result;};
+        void (^secondWaiter)(NSDictionary *)=^(NSDictionary *result){assert(NSThread.isMainThread);secondCount++;secondResult=result;};
+        dispatch_block_t drainReplies=^{
+            SAPJournalDrainForTesting();
+            __block BOOL drained=NO;
+            dispatch_async(dispatch_get_main_queue(),^{drained=YES;});
+            NSDate *end=[NSDate dateWithTimeIntervalSinceNow:1];
+            while(!drained&&end.timeIntervalSinceNow>0)[NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:end];
+            assert(drained);
+        };
         SAPJournalSetCaller(^id(NSString *method,NSData *payload,BOOL stream,NSUInteger attempt,void (^response)(NSData *)) {
             if(stream)return nil;
+            if([method isEqual:@"GetItems"])itemRequests++;
             pendingRead=response;
             FakeLifetime *lifetime=[FakeLifetime new];weakLifetime=lifetime;return lifetime;
         });
         SAPJournalDrainForTesting();
         __block BOOL verifiedDone=NO;__block NSDictionary *verifiedResult;
+        SAPJournalVerifyTrack(trackA,firstWaiter);
+        SAPJournalVerifyTrack(trackA,nil);
         SAPJournalVerifyTrack(trackA,^(NSDictionary *track){verifiedResult=track;verifiedDone=YES;});
         SAPJournalDrainForTesting();assert(weakLifetime!=nil);
         pendingRead(item(trackB,3,100));SAPJournalDrainForTesting();
@@ -276,6 +291,7 @@ int main(void) {
         while(!verifiedDone && deadline.timeIntervalSinceNow>0)
             [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.001]];
         assert(verifiedDone && verifiedResult==nil && weakLifetime==nil);
+        assert(firstCount==1&&!firstResult&&itemRequests==1);
         assert([SAPJournalReport()[@"focused_uri"] isEqual:trackA]);
         verifiedDone=NO;
         SAPJournalVerifyTrack(trackA,^(NSDictionary *track){verifiedResult=track;verifiedDone=YES;});
@@ -284,6 +300,21 @@ int main(void) {
         while(!verifiedDone && deadline.timeIntervalSinceNow>0)
             [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.001]];
         assert(verifiedDone && [verifiedResult[@"uri"] isEqual:trackA] && [verifiedResult[@"state"] isEqual:@"downloaded"]);
+        SAPJournalNoteRowState(trackB,3);SAPJournalDrainForTesting();assert(itemRequests==3);
+        void (^backgroundReply)(NSData *)=pendingRead;
+        SAPJournalVerifyTrack(trackB,firstWaiter);SAPJournalVerifyTrack(trackB,secondWaiter);
+        SAPJournalVerifyTrack(trackA,nil);SAPJournalVerifyTrack(trackA,firstWaiter);
+        SAPJournalDrainForTesting();assert(itemRequests==4);
+        void (^otherReply)(NSData *)=pendingRead;
+        backgroundReply(item(trackB,3,100));backgroundReply(item(trackB,0,0));drainReplies();
+        assert(firstCount==2&&secondCount==1&&firstResult==secondResult&&[firstResult[@"uri"]isEqual:trackB]);
+        otherReply(item(trackA,3,100));drainReplies();
+        assert(firstCount==3&&secondCount==1&&[firstResult[@"uri"]isEqual:trackA]);
+        SAPJournalVerifyTrack(trackA,firstWaiter);SAPJournalVerifyTrack(trackA,secondWaiter);SAPJournalDrainForTesting();
+        for(int i=0;i<4;i++)SAPJournalTimeoutsForTesting();
+        pendingRead(item(trackA,3,100));drainReplies();
+        assert(itemRequests==8&&firstCount==4&&secondCount==2&&!firstResult&&!secondResult);
+        puts("PASS: concurrent journal waiters share exact reads, mismatch and terminal timeout; late replies ignored");
         SAPJournalReset();SAPJournalDrainForTesting();pendingRead=nil;
 
         // URI-specific native error is authoritative evidence, not temporal
@@ -316,7 +347,11 @@ int main(void) {
         // Diagnostics OFF must be quiet. Explicit verification still returns
         // the exact GetItems response without starting a collection session.
         SAPJournalRefresh(@"enable cancellation test");SAPJournalDrainForTesting();
+        SAPJournalVerifyTrack(trackA,firstWaiter);SAPJournalVerifyTrack(trackA,secondWaiter);SAPJournalDrainForTesting();
+        void (^shutdownReply)(NSData *)=pendingRead;
         SAPDiagnosticsSetEnabled(false);SAPJournalDrainForTesting();
+        shutdownReply(item(trackA,3,100));drainReplies();
+        assert(firstCount==5&&secondCount==3&&firstResult==secondResult&&[firstResult[@"uri"]isEqual:trackA]);
         NSUInteger oldReads=reads.count,oldSent=sent.count;
         SAPJournalNoteEntityRequest(playlist,@[[NSURL URLWithString:trackA]]);
         SAPJournalNoteRowState(trackA,3);SAPJournalNoteUIStatus(trackA,3);
@@ -341,6 +376,11 @@ int main(void) {
             [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.001]];
         assert(verifiedDone && [verifiedResult[@"state"] isEqual:@"downloaded"]);
         assert([verifiedResult[@"source"] isEqual:@"manual:GetItems"]);
+        SAPJournalSetCaller(^id(NSString *method,NSData *payload,BOOL stream,NSUInteger attempt,void (^response)(NSData *)){
+            @throw [NSException exceptionWithName:@"unsupported" reason:nil userInfo:nil];
+        });
+        SAPJournalVerifyTrack(trackA,firstWaiter);drainReplies();assert(firstCount==6&&!firstResult);
+        SAPJournalSetCaller(nil);SAPJournalDrainForTesting();
         assert([SAPJournalReport()[@"session"] count]==0 && ![SAPJournalReport()[@"subscribed"] boolValue]);
         SAPDiagnosticsSetEnabled(true);SAPJournalDrainForTesting();SAPJournalReset();SAPJournalDrainForTesting();
         puts("PASS: diagnostics OFF stops journal subscriptions and collection; manual verification remains independent");

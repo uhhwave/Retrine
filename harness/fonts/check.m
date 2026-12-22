@@ -12,6 +12,7 @@
 static atomic_int sg_mainCalls, sg_workerCalls;
 extern void harnessRemoveCustom(dispatch_block_t done);
 extern void harnessImport(NSURL *url, dispatch_block_t done);
+extern void harnessImportPair(NSArray *urls, dispatch_block_t done);
 extern void harnessImportFiles(NSArray *urls, dispatch_block_t done);
 extern void harnessImportPlaceholder(NSURL *url, NSURL *metadata, NSURL *materialized, void (^done)(BOOL));
 extern NSArray *harnessStoredFontNames(void);
@@ -20,6 +21,10 @@ extern void harnessRejectedImport(NSURL *invalid, void (^done)(BOOL));
 // imported font's file waits on a semaphore of its own, so the two kinds land one after the other.
 static dispatch_semaphore_t sg_holdRegistration, sg_holdImported;
 static atomic_uint sg_registrationEntries;
+static NSUInteger failAt;
+static BOOL rejectDuplicate;
+static NSString *restoredLeaf;
+static NSMutableArray<NSString *> *releasedFonts;
 static CFArrayRef harnessDescriptors(CFURLRef url) {
     atomic_fetch_add(NSThread.isMainThread ? &sg_mainCalls : &sg_workerCalls, 1);
     CTFontDescriptorRef face = CTFontDescriptorCreateWithNameAndSize(CFSTR("Helvetica"), 12);
@@ -28,6 +33,16 @@ static CFArrayRef harnessDescriptors(CFURLRef url) {
     return faces;
 }
 bool harnessRegister(CFURLRef url, CTFontManagerScope scope, CFErrorRef *error) {
+    if (rejectDuplicate) {
+        rejectDuplicate = NO;
+        *error = CFErrorCreate(NULL, kCTFontManagerErrorDomain, kCTFontManagerErrorDuplicatedName, NULL);
+        return false;
+    }
+    if (failAt && !--failAt) {
+        *error = CFErrorCreate(NULL, kCTFontManagerErrorDomain, kCTFontManagerErrorInvalidFontData, NULL);
+        return false;
+    }
+    if ([restoredLeaf isEqual:((__bridge NSURL *)url).lastPathComponent]) restoredLeaf = nil;
     atomic_fetch_add(NSThread.isMainThread ? &sg_mainCalls : &sg_workerCalls, 1);
     dispatch_semaphore_t hold = [((__bridge NSURL *)url).lastPathComponent isEqual:@"Harness.ttf"] ? sg_holdImported : sg_holdRegistration;
     if (hold) {
@@ -38,7 +53,8 @@ bool harnessRegister(CFURLRef url, CTFontManagerScope scope, CFErrorRef *error) 
     }
     return true;
 }
-static bool harnessUnregister(CFURLRef url, CTFontManagerScope scope, CFErrorRef *error) {
+bool harnessUnregister(CFURLRef url, CTFontManagerScope scope, CFErrorRef *error) {
+    [releasedFonts addObject:((__bridge NSURL *)url).lastPathComponent];
     return true;
 }
 #define CTFontManagerCreateFontDescriptorsFromURL harnessDescriptors
@@ -132,7 +148,9 @@ static void checkInboxCopies(NSURL *font, NSURL *picks, NSURL *installedFolder) 
     harnessImport(selected, ^{ completed = YES; });
     pumpUntil(^BOOL { return completed; });
     HARNESS_CHECK(![fm fileExistsAtPath:selected.path]);
-    NSURL *installed = [installedFolder URLByAppendingPathComponent:@"Picked.otf"];
+    NSString *leaf = harnessStoredFontNames().firstObject;
+    HARNESS_CHECK([leaf.pathExtension isEqual:@"otf"] && [leaf isEqual:leaf.lastPathComponent]);
+    NSURL *installed = [installedFolder URLByAppendingPathComponent:leaf];
     HARNESS_CHECK([fm contentsEqualAtPath:font.path andPath:installed.path]);
 
     NSMutableArray<NSURL *> *many = [NSMutableArray array];
@@ -182,7 +200,7 @@ static void checkInboxCopies(NSURL *font, NSURL *picks, NSURL *installedFolder) 
     HARNESS_CHECK([[fm destinationOfSymbolicLinkAtPath:link.path error:nil] isEqual:outside.path]);
     BOOL isDirectory = NO;
     HARNESS_CHECK([fm fileExistsAtPath:directory.path isDirectory:&isDirectory] && isDirectory);
-    HARNESS_CHECK(([harnessStoredFontNames() isEqual:@[@"Picked.otf"]]));
+    HARNESS_CHECK(([harnessStoredFontNames() isEqual:@[leaf]]));
     HARNESS_CHECK([fm removeItemAtURL:inbox error:nil]);
     puts("PASS owned picker copies removed, installed font and non-owned picks preserved");
 }
@@ -229,9 +247,12 @@ int main(void) { @autoreleasepool {
     SGFontLibraryRegisterInstalled();
     SGFontLibraryRemove(@"poppins");
     HARNESS_CHECK(!SGFontLibraryInstalled(@"poppins") && !SGFontLibraryRegisteredFamily(@"poppins"));
+    install(@"poppins");
     pumpUntil(^BOOL { return [announced containsObject:@"jua"]; });
     drainRegistrations(registrationQueue());
     HARNESS_CHECK(!SGFontLibraryRegisteredFamily(@"poppins"));
+    HARNESS_CHECK([SGFontLibraryRegister(@"poppins") isEqual:@"Helvetica"]);
+    SGFontLibraryRemove(@"poppins");
 
     // The synchronous entry still answers a family nothing has registered yet, and publishes it.
     install(@"barlow");
@@ -240,6 +261,17 @@ int main(void) { @autoreleasepool {
     HARNESS_CHECK([SGFontLibraryRegisteredFamily(@"barlow") isEqual:@"Helvetica"]);
 
     [NSNotificationCenter.defaultCenter removeObserver:token];
+    releasedFonts = [NSMutableArray array];
+    SGFontPinLaunchFiles(nil, @"barlow");
+    SGSetInt(SGKeyAppFont, SGAppFontSystem);
+    SGFontLibraryRemove(@"barlow");
+    HARNESS_CHECK(!SGFontLibraryInstalled(@"barlow") && !SGFontLibraryRegisteredFamily(@"barlow"));
+    HARNESS_CHECK(!releasedFonts.count && SGAppFontChosen() == SGAppFontSystem);
+    SGFontLibraryRemove(@"lato");
+    HARNESS_CHECK(releasedFonts.count && !SGFontLibraryInstalled(@"lato"));
+    SGFontPinLaunchFiles(nil, nil);
+    releasedFonts = nil;
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyAppFont];
     for (NSString *identifier in @[@"nanumgothic", @"lato", @"jua", @"barlow"]) SGFontLibraryRemove(identifier);
     [NSFileManager.defaultManager removeItemAtURL:libraryFolder() error:nil];
 
@@ -482,6 +514,8 @@ int main(void) { @autoreleasepool {
     NSURL *oversize = many.firstObject;
     NSURL *stale = [importedFolder URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
     HARNESS_CHECK([fm createDirectoryAtURL:stale withIntermediateDirectories:YES attributes:nil error:nil]);
+    NSURL *interrupted = [importedFolder URLByAppendingPathComponent:[stale.lastPathComponent stringByAppendingString:@".0.ttf"]];
+    HARNESS_CHECK([fm copyItemAtURL:original toURL:interrupted error:nil]);
     for (NSArray *batch in @[@[oversize], @[many[1], oversize]]) {
         NSFileHandle *handle = [NSFileHandle fileHandleForWritingToURL:oversize error:nil];
         HARNESS_CHECK([handle truncateAtOffset:64 * 1024 * 1024 + (batch.count == 1) error:nil] && [handle closeAndReturnError:nil]);
@@ -490,7 +524,7 @@ int main(void) { @autoreleasepool {
         pumpUntil(^BOOL { return completed; });
         HARNESS_CHECK(![store objectForKey:SGKeyAppFontFiles]);
     }
-    HARNESS_CHECK(![fm fileExistsAtPath:stale.path]);
+    HARNESS_CHECK(![fm fileExistsAtPath:stale.path] && ![fm fileExistsAtPath:interrupted.path]);
     NSURL *legacy = [importedFolder URLByAppendingPathComponent:@"Legacy.ttf"];
     HARNESS_CHECK([fm moveItemAtURL:oversize toURL:legacy error:nil]);
     NSFileHandle *handle = [NSFileHandle fileHandleForWritingToURL:legacy error:nil];
@@ -502,6 +536,17 @@ int main(void) { @autoreleasepool {
     harnessRemoveCustom(^{ removedLegacy = YES; });
     pumpUntil(^BOOL { return removedLegacy; });
     HARNESS_CHECK(![fm fileExistsAtPath:legacy.path]);
+    HARNESS_CHECK([fm copyItemAtURL:original toURL:legacy error:nil]);
+    [store setObject:@"Legacy.ttf" forKey:SGKeyAppFontFile];
+    HARNESS_CHECK([SGRegisterCustomFont() isEqual:@"Chalkduster"]);
+    HARNESS_CHECK(([harnessStoredFontNames() isEqual:@[@"Legacy.ttf"]]));
+    SGFontPinLaunchFiles(harnessStoredFontNames(), nil);
+    removedLegacy = NO;
+    harnessRemoveCustom(^{ removedLegacy = YES; });
+    pumpUntil(^BOOL { return removedLegacy; });
+    HARNESS_CHECK([fm fileExistsAtPath:legacy.path] && !SGRegisteredCustomFont());
+    SGFontPinLaunchFiles(nil, nil);
+    HARNESS_CHECK(!SGRegisterCustomFont() && ![fm fileExistsAtPath:legacy.path]);
     NSURL *cloudPick = [picks URLByAppendingPathComponent:@"Cloud.ttf"];
     NSURL *largePromise = [picks URLByAppendingPathComponent:@"large-promise"];
     HARNESS_CHECK([fm createFileAtPath:largePromise.path contents:nil attributes:nil]);
@@ -516,8 +561,59 @@ int main(void) { @autoreleasepool {
     __block BOOL importedCloud = NO;
     harnessImportPlaceholder(cloudPick, many[1], many[1], ^(BOOL requested) { importedCloud = requested; });
     pumpUntil(^BOOL { return importedCloud; });
-    HARNESS_CHECK(([harnessStoredFontNames() isEqual:@[@"Cloud.ttf"]] && [SGRegisteredCustomFont() isEqual:@"Chalkduster"]));
+    NSArray *cloud = harnessStoredFontNames();
+    NSString *revision = [store stringForKey:SGKeyAppFontFilesRevision];
+    HARNESS_CHECK(cloud.count == 1 && [cloud.firstObject hasPrefix:revision] && [SGRegisteredCustomFont() isEqual:@"Chalkduster"]);
+    SGSetInt(SGKeyAppFont, SGAppFontCustom);
+    releasedFonts = [NSMutableArray array];
+    failAt = 2;
+    __block BOOL failed = NO;
+    harnessImportPair(@[many[1], many[1]], ^{ failed = YES; });
+    pumpUntil(^BOOL { return failed; });
+    HARNESS_CHECK(!failAt && releasedFonts.count == 1 && ![cloud containsObject:releasedFonts.firstObject]);
+    HARNESS_CHECK([[fm contentsOfDirectoryAtPath:importedFolder.path error:nil] isEqual:cloud]);
+    HARNESS_CHECK([[store stringForKey:SGKeyAppFontFilesRevision] isEqual:revision] && SGAppFontChosen() == SGAppFontCustom);
+    HARNESS_CHECK([SGRegisteredCustomFont() isEqual:@"Chalkduster"]);
+    // Catalyst can accept duplicate names. Model a stricter registry and use a non-identical
+    // copy so the system-font exception cannot settle the conflict.
+    NSURL *variant = [picks URLByAppendingPathComponent:@"Variant.ttf"];
+    NSMutableData *variantData = [NSMutableData dataWithContentsOfURL:original];
+    [variantData increaseLengthBy:4];
+    HARNESS_CHECK([variantData writeToURL:variant atomically:YES]);
+    [releasedFonts removeAllObjects];
+    restoredLeaf = cloud.firstObject;
+    rejectDuplicate = YES;
+    failAt = 2;
+    failed = NO;
+    harnessImportPair(@[variant, many[1]], ^{ failed = YES; });
+    pumpUntil(^BOOL { return failed; });
+    HARNESS_CHECK(!rejectDuplicate && !failAt && !restoredLeaf && [releasedFonts containsObject:cloud.firstObject]);
+    HARNESS_CHECK([[fm contentsOfDirectoryAtPath:importedFolder.path error:nil] isEqual:cloud]);
+    HARNESS_CHECK([[store stringForKey:SGKeyAppFontFilesRevision] isEqual:revision] && [SGRegisteredCustomFont() isEqual:@"Chalkduster"]);
+    SGFontPinLaunchFiles(cloud, nil);
+    [releasedFonts removeAllObjects];
+    rejectDuplicate = YES;
+    __block BOOL reused = NO;
+    harnessImport(variant, ^{ reused = YES; });
+    pumpUntil(^BOOL { return reused; });
+    HARNESS_CHECK(!rejectDuplicate && !releasedFonts.count && ![harnessStoredFontNames() isEqual:cloud]);
+    HARNESS_CHECK([SGRegisteredCustomFont() isEqual:@"Chalkduster"]);
     checkInboxCopies(original, picks, importedFolder);
+    HARNESS_CHECK(!releasedFonts.count && [fm fileExistsAtPath:[importedFolder URLByAppendingPathComponent:cloud.firstObject].path]);
+    NSArray *replacement = harnessStoredFontNames();
+    __block BOOL removed = NO;
+    harnessRemoveCustom(^{ removed = YES; });
+    pumpUntil(^BOOL { return removed; });
+    HARNESS_CHECK([releasedFonts isEqual:replacement] && !SGRegisteredCustomFont());
+    [store setObject:cloud forKey:SGKeyAppFontFiles];
+    [store setObject:@"Chalkduster" forKey:SGKeyAppFontName];
+    SGSetInt(SGKeyAppFont, SGAppFontSystem);
+    removed = NO;
+    harnessRemoveCustom(^{ removed = YES; });
+    pumpUntil(^BOOL { return removed; });
+    HARNESS_CHECK([releasedFonts isEqual:replacement] && !harnessStoredFontNames().count && SGAppFontChosen() == SGAppFontSystem);
+    HARNESS_CHECK([fm fileExistsAtPath:[importedFolder URLByAppendingPathComponent:cloud.firstObject].path]);
+    puts("PASS registration rollback, interrupted batches, launch-active replacement and deletion");
     HARNESS_CHECK([fm removeItemAtURL:picks error:nil]);
     return 0;
 } }

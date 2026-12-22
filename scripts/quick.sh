@@ -12,7 +12,6 @@ export WIREGUARD="${WIREGUARD-1}"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CACHE="$ROOT/out/quick"
-TRANSPORT_STAMP="$ROOT/out/quick.transport-scan-ok"
 IPA="$(ls -t "$ROOT"/out/*.ipa 2>/dev/null | grep -v -- '-signed\.ipa$' | head -1 || true)"
 REF="$IPA"
 # With the IPA moved away, the app already unpacked from it still serves.
@@ -22,9 +21,21 @@ if [ -z "$IPA" ]; then
   REF="$CACHE/.from"
 fi
 
-# What only the full pipeline builds: the Live Activity widget (its Swift, some of it beside the tweak's
-# sources), the App Group shim, the plist overlay and the icons. Changed since that build, it is stale here.
-stale="$(find "$ROOT/extension" "$ROOT/plist" "$ROOT/icons" "$ROOT/tweak/Sources" \( -name '*.swift' -o -path "$ROOT/extension/*" -o -path "$ROOT/plist/*" -o -path "$ROOT/icons/*" \) -type f -newer "$REF" 2>/dev/null | head -3)"
+# Only the full pipeline rebuilds the extensions, App Group shim and companion.
+inputs=("$ROOT"/{extension,plist,icons}
+        "$ROOT"/tweak/Sources/Shared/LiveActivity/{LiveActivityShared,AppShortcuts}.swift
+        "$ROOT"/tweak/Sources/Shared/Navigation/LinkURL.{h,m}
+        "$ROOT"/scripts/{build-extension.sh,extension-plist.py,build-appgroups.sh,merge-appintents.py})
+if [ "${PIXIE:-1}" = 1 ]; then
+  inputs+=("$ROOT"/NativeDownloads/{src,targets,tools})
+fi
+stale=""
+for input in "${inputs[@]}"; do
+  [ -e "$input" ] || continue
+  stale="$(find "$input" -name __pycache__ -prune -o -type f \
+    ! -name '*.pyc' ! -name '*.pyo' ! -name .DS_Store -newer "$REF" -print -quit)"
+  [ -z "$stale" ] || break
+done
 if [ -n "$stale" ]; then
   printf 'changed since the last full build, which make quick does not rebuild:\n%s\nrun make install once\n' "$stale" >&2
   exit 1
@@ -32,7 +43,7 @@ fi
 
 if [ ! -f "$CACHE/.from" ] || [ "$IPA" -nt "$CACHE/.from" ] || [ "$(cat "$CACHE/.from")" != "$IPA" ]; then
   echo "==> unpacking $IPA"
-  rm -rf "$CACHE" "$TRANSPORT_STAMP"
+  rm -rf "$CACHE"
   mkdir -p "$CACHE"
   unzip -q "$IPA" -d "$CACHE"
   # The App Store's DRM records, which a decrypted app does not need, and which make the phone refuse the
@@ -53,22 +64,7 @@ if [ "$cached_pixie" != "${PIXIE:-1}" ]; then
 fi
 
 if [ "$WIREGUARD" = 1 ]; then
-  TRANSPORT_SIG=""
-  if [ -f "$APP/Spotify" ] && [ -f "$APP/Frameworks/SpotifyShared.framework/SpotifyShared" ] && [ -f "$APP/Info.plist" ]; then
-    if _t_sha="$(shasum -a 256 \
-          "$APP/Spotify" \
-          "$APP/Frameworks/SpotifyShared.framework/SpotifyShared" \
-          "$ROOT/scripts/spotify-transport-scan.py" \
-          "$ROOT/scripts/macho_inspect.py" \
-          "$APP/Info.plist" 2>/dev/null)"; then
-      TRANSPORT_SIG="$_t_sha"
-    fi
-  fi
-  if [ -z "$TRANSPORT_SIG" ] || [ ! -f "$TRANSPORT_STAMP" ] || [ "$(cat "$TRANSPORT_STAMP" 2>/dev/null)" != "$TRANSPORT_SIG" ]; then
-    rm -f "$TRANSPORT_STAMP"
-    python3 -B "$ROOT/scripts/spotify-transport-scan.py" "$APP" --wireguard-compatible
-    [ -n "$TRANSPORT_SIG" ] && printf '%s\n' "$TRANSPORT_SIG" > "$TRANSPORT_STAMP"
-  fi
+  python3 -B "$ROOT/scripts/spotify-transport-scan.py" "$APP" --wireguard-compatible
 fi
 
 # A build with FLEX carries the phone driver (tweak/Makefile, SG_DRIVER). tweak/Makefile's

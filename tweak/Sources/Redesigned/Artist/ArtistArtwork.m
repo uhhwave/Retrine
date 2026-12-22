@@ -47,7 +47,6 @@ NSString *SGRArtistRowTitle(UIView *row) {
 }
 
 @implementation SGRArtistArtworkRequest {
-    NSString *_identity;
     NSMutableSet<NSString *> *_releases, *_tracks;
     BOOL _attempted, _finished, _deliveryPending;
     UIImage *_photo;

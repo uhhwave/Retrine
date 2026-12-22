@@ -63,23 +63,32 @@ static void counterRelease(SAPCounterCipher *state) {
 // little-endian counter after a 12-byte nonce.
 static int counterXOR(SAPCounterCipher *state, uint8_t *buffer, size_t length, uint64_t offset) {
     if (!state || !state->aes || !buffer) return 0;
-    uint8_t keystream[16], block[16];
+    enum { BATCH_BLOCKS = 256 };
+    uint8_t counters[BATCH_BLOCKS * 16], keystream[BATCH_BLOCKS * 16];
     size_t skip = (size_t)(offset % 16);
     size_t at = 0;
     while (at < length) {
+        size_t blocks = (skip + (length - at) + 15) / 16;
+        if (blocks > BATCH_BLOCKS) blocks = BATCH_BLOCKS;
+        for (size_t b = 0; b < blocks; b++) {
+            memcpy(counters + b * 16, state->counter, 16);
+            addBlocks(state->counter, 1, state->littleEndian);
+        }
         size_t written = 0;
-        memcpy(block, state->counter, 16);
-        if (CCCryptorUpdate(state->aes, block, 16, keystream, sizeof(keystream), &written) != kCCSuccess ||
-            written != 16) return 0;
-        size_t take = 16 - skip;
+        if (CCCryptorUpdate(state->aes, counters, blocks * 16, keystream, sizeof(keystream), &written) != kCCSuccess ||
+            written != blocks * 16) {
+            memset(counters, 0, sizeof(counters));
+            memset(keystream, 0, sizeof(keystream));
+            return 0;
+        }
+        size_t take = blocks * 16 - skip;
         if (take > length - at) take = length - at;
         for (size_t i = 0; i < take; i++) buffer[at + i] ^= keystream[skip + i];
         at += take;
         skip = 0;
-        addBlocks(state->counter, 1, state->littleEndian);
     }
+    memset(counters, 0, sizeof(counters));
     memset(keystream, 0, sizeof(keystream));
-    memset(block, 0, sizeof(block));
     return 1;
 }
 
@@ -123,6 +132,83 @@ int SAPMediaPreview(FILE *input, const SAPMediaVariant *variant, uint64_t limit)
     memset(buffer, 0, capacity);
     free(buffer);
     return found;
+}
+
+enum { PREVIEW_CACHE_SLOTS = 8 };
+
+typedef struct {
+    uint64_t skip;
+    uint8_t *bytes;
+    size_t length;
+} SAPMediaPreviewSlot;
+
+struct SAPMediaPreviewCache {
+    FILE *input;
+    size_t capacity;
+    SAPMediaPreviewSlot slots[PREVIEW_CACHE_SLOTS];
+};
+
+SAPMediaPreviewCache *SAPMediaPreviewCacheCreate(FILE *input, uint64_t limit) {
+    if (!input || !limit) return NULL;
+    SAPMediaPreviewCache *cache = calloc(1, sizeof(*cache));
+    if (!cache) return NULL;
+    cache->input = input;
+    cache->capacity = (size_t)(limit > 512 * 1024 ? 512 * 1024 : limit);
+    return cache;
+}
+
+static SAPMediaPreviewSlot *previewSlot(SAPMediaPreviewCache *cache, uint64_t skip) {
+    for (size_t i = 0; i < PREVIEW_CACHE_SLOTS; i++)
+        if (cache->slots[i].bytes && cache->slots[i].skip == skip) return &cache->slots[i];
+    for (size_t i = 0; i < PREVIEW_CACHE_SLOTS; i++) {
+        if (cache->slots[i].bytes) continue;
+        if (skip > (uint64_t)LLONG_MAX || fseeko(cache->input, (off_t)skip, SEEK_SET)) return NULL;
+        uint8_t *bytes = malloc(cache->capacity);
+        if (!bytes) return NULL;
+        size_t n = fread(bytes, 1, cache->capacity, cache->input);
+        if (ferror(cache->input)) {
+            memset(bytes, 0, cache->capacity);
+            free(bytes);
+            return NULL;
+        }
+        cache->slots[i].skip = skip;
+        cache->slots[i].bytes = bytes;
+        cache->slots[i].length = n;
+        return &cache->slots[i];
+    }
+    return NULL;
+}
+
+int SAPMediaPreviewCached(SAPMediaPreviewCache *cache, const SAPMediaVariant *variant) {
+    if (!cache || !variant) return 0;
+    SAPMediaPreviewSlot *slot = previewSlot(cache, variant->skip);
+    if (!slot) return SAPMediaPreview(cache->input, variant, cache->capacity);
+    size_t n = slot->length;
+    if (n < 64) return 0;
+    uint8_t *buffer = malloc(cache->capacity);
+    if (!buffer) return 0;
+    memcpy(buffer, slot->bytes, n);
+    int found = 0;
+    SAPCounterCipher state;
+    if (counterInit(&state, variant->key, variant->keyLength, variant->iv, variant->little_endian, variant->counter)) {
+        if (counterXOR(&state, buffer, n, variant->counter)) found = SAPOggBufferHasVorbisBOS(buffer, n, NULL);
+        counterRelease(&state);
+    }
+    memset(buffer, 0, cache->capacity);
+    free(buffer);
+    return found;
+}
+
+void SAPMediaPreviewCacheFree(SAPMediaPreviewCache *cache) {
+    if (!cache) return;
+    for (size_t i = 0; i < PREVIEW_CACHE_SLOTS; i++) {
+        if (cache->slots[i].bytes) {
+            memset(cache->slots[i].bytes, 0, cache->capacity);
+            free(cache->slots[i].bytes);
+        }
+    }
+    memset(cache, 0, sizeof(*cache));
+    free(cache);
 }
 
 static void hmacSHA1(const uint8_t *key, size_t keyLength, const uint8_t *bytes, size_t length, uint8_t out[20]) {

@@ -218,21 +218,130 @@ NSString *SGRKaraokeReadingFragment(NSString *reading, NSString *source, NSRange
         boundaries[until].unsignedIntegerValue - boundaries[from].unsignedIntegerValue)];
 }
 
+// Splits any single word wider than `width` along composed character sequence boundaries so unbroken
+// CJK spans and oversized tokens wrap within the viewport instead of clipping off-screen. Normal words
+// that fit on a fresh row are left intact; timing is partitioned proportionally by fragment width while
+// `spans` preserves (and composes onto any incoming spans) each source word's held span and slice.
+static NSArray<SGKaraokeWord *> *fitWords(NSArray<SGKaraokeWord *> *words, UIFont *font, CGFloat width,
+                                          NSArray<NSValue *> **ranges, BOOL sliceRanges, NSArray<NSValue *> **spans) {
+    if (!words.count || !font || width <= 0) return words;
+    NSDictionary *attributes = @{NSFontAttributeName: font};
+    BOOL overflow = NO;
+    for (SGKaraokeWord *word in words) {
+        if (ceil([word.text sizeWithAttributes:attributes].width) > width) {
+            overflow = YES;
+            break;
+        }
+    }
+    if (!overflow) return words;
+    NSArray<NSValue *> *sourceRanges = ranges ? *ranges : nil;
+    NSArray<NSValue *> *sourceSpans = spans ? *spans : nil;
+    NSMutableArray<SGKaraokeWord *> *fitted = [NSMutableArray arrayWithCapacity:words.count];
+    NSMutableArray<NSValue *> *fittedRanges = sourceRanges ? [NSMutableArray arrayWithCapacity:sourceRanges.count] : nil;
+    NSMutableArray<NSValue *> *fittedSpans = spans ? [NSMutableArray arrayWithCapacity:words.count] : nil;
+    for (NSUInteger i = 0; i < words.count; i++) {
+        SGKaraokeWord *word = words[i];
+        NSString *text = word.text ?: @"";
+        SGRKaraokeWordSpan base = {word.start, word.end, 0, 1};
+        if (i < sourceSpans.count) [sourceSpans[i] getValue:&base];
+        if (ceil([text sizeWithAttributes:attributes].width) <= width) {
+            [fitted addObject:word];
+            if (fittedRanges) [fittedRanges addObject:sourceRanges[i]];
+            if (fittedSpans) [fittedSpans addObject:[NSValue valueWithBytes:&base objCType:@encode(SGRKaraokeWordSpan)]];
+            continue;
+        }
+        NSMutableArray<NSNumber *> *boundaries = [NSMutableArray arrayWithObject:@0];
+        [text enumerateSubstringsInRange:NSMakeRange(0, text.length)
+                                 options:NSStringEnumerationByComposedCharacterSequences | NSStringEnumerationSubstringNotRequired
+                              usingBlock:^(NSString *substring, NSRange range, NSRange enclosing, BOOL *stop) {
+            [boundaries addObject:@(NSMaxRange(range))];
+        }];
+        if (boundaries.count <= 2) {
+            [fitted addObject:word];
+            if (fittedRanges) [fittedRanges addObject:sourceRanges[i]];
+            if (fittedSpans) [fittedSpans addObject:[NSValue valueWithBytes:&base objCType:@encode(SGRKaraokeWordSpan)]];
+            continue;
+        }
+        NSMutableArray<NSString *> *pieces = [NSMutableArray array];
+        NSMutableArray<NSValue *> *pieceRanges = [NSMutableArray array];
+        NSMutableArray<NSNumber *> *pieceWidths = [NSMutableArray array];
+        CGFloat totalWidth = 0;
+        NSUInteger from = 0, total = boundaries.count - 1;
+        while (from < total) {
+            NSUInteger startUTF16 = boundaries[from].unsignedIntegerValue;
+            NSUInteger lo = from + 1, hi = total;
+            while (lo < hi) {
+                NSUInteger mid = lo + (hi - lo + 1) / 2;
+                NSRange candidate = NSMakeRange(startUTF16, boundaries[mid].unsignedIntegerValue - startUTF16);
+                if (ceil([[text substringWithRange:candidate] sizeWithAttributes:attributes].width) <= width) lo = mid;
+                else hi = mid - 1;
+            }
+            NSRange part = NSMakeRange(startUTF16, boundaries[lo].unsignedIntegerValue - startUTF16);
+            NSString *piece = [text substringWithRange:part];
+            CGFloat pieceWidth = MAX(1, ceil([piece sizeWithAttributes:attributes].width));
+            [pieces addObject:piece];
+            [pieceRanges addObject:[NSValue valueWithRange:part]];
+            [pieceWidths addObject:@(pieceWidth)];
+            totalWidth += pieceWidth;
+            from = lo;
+        }
+        NSRange origRange = sourceRanges ? sourceRanges[i].rangeValue : NSMakeRange(0, 0);
+        NSInteger start = word.start, end = word.end, duration = end > start ? end - start : 0;
+        NSInteger cursor = start;
+        CGFloat walked = 0, baseSpan = base.to - base.from;
+        for (NSUInteger k = 0; k < pieces.count; k++) {
+            CGFloat before = walked;
+            walked += pieceWidths[k].doubleValue;
+            SGKaraokeWord *fragment = [SGKaraokeWord new];
+            fragment.text = pieces[k];
+            fragment.joined = k == 0 ? word.joined : YES;
+            if (duration > 0) {
+                fragment.start = k == 0 ? start : cursor;
+                NSInteger stop = k + 1 == pieces.count ? end : start + (NSInteger)llround((double)duration * walked / totalWidth);
+                fragment.end = MAX(fragment.start, MIN(end, stop));
+                cursor = fragment.end;
+            } else {
+                fragment.start = start;
+                fragment.end = end;
+            }
+            [fitted addObject:fragment];
+            if (fittedRanges) {
+                NSRange part = pieceRanges[k].rangeValue;
+                NSRange mapped = sliceRanges ? NSMakeRange(origRange.location + part.location, part.length) : origRange;
+                [fittedRanges addObject:[NSValue valueWithRange:mapped]];
+            }
+            if (fittedSpans) {
+                CGFloat localFrom = totalWidth > 0 ? before / totalWidth : 0;
+                CGFloat localTo = k + 1 == pieces.count ? 1 : (totalWidth > 0 ? walked / totalWidth : 1);
+                SGRKaraokeWordSpan span = {
+                    base.start, base.end,
+                    base.from + localFrom * baseSpan,
+                    k + 1 == pieces.count ? base.to : base.from + localTo * baseSpan
+                };
+                [fittedSpans addObject:[NSValue valueWithBytes:&span objCType:@encode(SGRKaraokeWordSpan)]];
+            }
+        }
+    }
+    if (fittedRanges) *ranges = fittedRanges;
+    if (fittedSpans) *spans = fittedSpans;
+    return fitted;
+}
+
 // flow remains the owner of wrapping, including joined groups. Only a generated reading whose
 // source crosses those rows is split; provider readings retain their timestamp-based alignment.
-static NSArray<SGKaraokeWord *> *readingsForRows(SGKaraokeLine *line, UIFont *font, CGFloat width,
-    NSArray<SGKaraokeWord *> *spoken, NSArray<NSValue *> *wordRanges, NSArray<NSValue *> **readingRanges) {
-    SGRPlace *places = calloc(line.words.count + 1, sizeof(SGRPlace));
-    flow(line.words, font, width, places);
-    NSString *text = SGKaraokeLineText(line);
+static NSArray<SGKaraokeWord *> *readingsForRows(NSArray<SGKaraokeWord *> *lyricWords, NSString *text, UIFont *font, CGFloat width,
+    NSArray<SGKaraokeWord *> *spoken, NSArray<NSValue *> *wordRanges, NSArray<NSValue *> **readingRanges, NSArray<NSValue *> **spokenSpans) {
+    SGRPlace *places = calloc(lyricWords.count + 1, sizeof(SGRPlace));
+    flow(lyricWords, font, width, places);
     NSMutableArray<SGKaraokeWord *> *words = [NSMutableArray array];
     NSMutableArray<NSValue *> *ranges = [NSMutableArray array];
+    NSMutableArray<NSValue *> *spans = [NSMutableArray array];
     BOOL split = NO;
     for (NSUInteger j = 0; j < spoken.count; j++) {
         NSRange source = (*readingRanges)[j].rangeValue;
         NSMutableArray<NSValue *> *fragments = [NSMutableArray array];
         NSUInteger row = NSNotFound;
-        for (NSUInteger i = 0; i < line.words.count; i++) {
+        for (NSUInteger i = 0; i < lyricWords.count; i++) {
             NSRange overlap = NSIntersectionRange(source, wordRanges[i].rangeValue);
             if (!overlap.length) continue;
             if (row == places[i].row) {
@@ -245,10 +354,14 @@ static NSArray<SGKaraokeWord *> *readingsForRows(SGKaraokeLine *line, UIFont *fo
         if (fragments.count <= 1) {
             [words addObject:spoken[j]];
             [ranges addObject:(*readingRanges)[j]];
+            SGRKaraokeWordSpan span = {spoken[j].start, spoken[j].end, 0, 1};
+            [spans addObject:[NSValue valueWithBytes:&span objCType:@encode(SGRKaraokeWordSpan)]];
             continue;
         }
         split = YES;
         BOOL first = YES;
+        NSUInteger groupBegin = words.count;
+        NSInteger groupStart = NSIntegerMax, groupEnd = 0;
         for (NSUInteger k = 0; k < fragments.count; k++) {
             // Include separators between source words in exactly one fragment.
             NSUInteger from = k ? fragments[k].rangeValue.location : source.location;
@@ -261,20 +374,42 @@ static NSArray<SGKaraokeWord *> *readingsForRows(SGKaraokeLine *line, UIFont *fo
             // These are existing source-word clocks, not invented subdivisions of a word.
             word.start = NSIntegerMax;
             word.end = 0;
-            for (NSUInteger i = 0; i < line.words.count; i++) {
+            for (NSUInteger i = 0; i < lyricWords.count; i++) {
                 if (!NSIntersectionRange(NSMakeRange(from, until - from), wordRanges[i].rangeValue).length) continue;
-                word.start = MIN(word.start, line.words[i].start);
-                word.end = MAX(word.end, line.words[i].end);
+                word.start = MIN(word.start, lyricWords[i].start);
+                word.end = MAX(word.end, lyricWords[i].end);
             }
+            if (word.start == NSIntegerMax) word.start = spoken[j].start;
+            groupStart = MIN(groupStart, word.start);
+            groupEnd = MAX(groupEnd, word.end);
             word.joined = first ? spoken[j].joined : YES;
             first = NO;
             [words addObject:word];
             [ranges addObject:[NSValue valueWithRange:NSMakeRange(from, until - from)]];
         }
+        NSUInteger groupCount = words.count - groupBegin;
+        if (groupStart == NSIntegerMax) groupStart = spoken[j].start;
+        if (spoken[j].end > spoken[j].start) {
+            groupStart = MIN(groupStart, spoken[j].start);
+            groupEnd = MAX(groupEnd, spoken[j].end);
+        }
+        double groupDuration = groupEnd > groupStart ? (double)(groupEnd - groupStart) : 0;
+        for (NSUInteger g = 0; g < groupCount; g++) {
+            SGKaraokeWord *part = words[groupBegin + g];
+            CGFloat sliceFrom = groupDuration > 0
+                ? MAX(0, MIN(1, (part.start - groupStart) / groupDuration))
+                : (CGFloat)g / MAX(1, groupCount);
+            CGFloat sliceTo = g + 1 == groupCount ? 1
+                : (groupDuration > 0 ? MAX(sliceFrom, MIN(1, (part.end - groupStart) / groupDuration))
+                                     : (CGFloat)(g + 1) / MAX(1, groupCount));
+            SGRKaraokeWordSpan span = {groupStart, groupEnd, sliceFrom, sliceTo};
+            [spans addObject:[NSValue valueWithBytes:&span objCType:@encode(SGRKaraokeWordSpan)]];
+        }
     }
     free(places);
     if (!split) return spoken;
     *readingRanges = ranges;
+    if (spokenSpans) *spokenSpans = spans;
     return words;
 }
 
@@ -452,11 +587,13 @@ SGRKaraokeLayout *SGRKaraokeLayoutForLine(SGKaraokeLine *line, CGFloat width, SG
     SGKaraokeLine *pronunciation = line.pronunciation ?: extras.pronunciation;
     NSArray *wordRanges = line.pronunciation ? nil : extras.wordRanges;
     NSArray *readingRanges = line.pronunciation ? nil : extras.sourceRanges;
+    NSArray<NSValue *> *lyricSpans = nil, *spokenSpans = nil;
+    NSArray<SGKaraokeWord *> *lyricWords = fitWords(line.words, style.lyrics, width, &wordRanges, YES, &lyricSpans);
     NSArray<SGKaraokeWord *> *spoken = style.pronunciation ? pronunciation.words : nil;
     NSString *translation = style.translation ? line.translation : nil;
     // A translator hands back a line already in the language as it was; the line says it once. It stays
     // translated, so it is not asked again.
-    NSString *lineText = translation.length ? SGKaraokeLineText(line) : nil;
+    NSString *lineText = SGKaraokeLineText(line);
     if (translation.length && [SGLyricsBareText(translation) isEqualToString:SGLyricsBareText(lineText)]) translation = nil;
     NSMutableArray<NSNumber *> *parts = [NSMutableArray array];
     for (NSNumber *text in style.order) {
@@ -482,12 +619,13 @@ SGRKaraokeLayout *SGRKaraokeLayoutForLine(SGKaraokeLine *line, CGFloat width, SG
             NSArray<NSNumber *> *pairedOffsets;
             NSArray<SGKaraokeWord *> *unfragmented = spoken;
             if (wordRanges && readingRanges)
-                spoken = readingsForRows(line, style.lyrics, width, spoken, wordRanges, &readingRanges);
+                spoken = readingsForRows(lyricWords, lineText, style.lyrics, width, spoken, wordRanges, &readingRanges, &spokenSpans);
+            spoken = fitWords(spoken, style.pronunciation, width, &readingRanges, NO, &spokenSpans);
             BOOL lyricFlow = lyrics || spoken != unfragmented;
             // The lyrics' rows make room for furigana above them, whichever of the two leads.
             CGFloat ruby = style.furigana && hasKanji(line) ? ceil(style.furigana.lineHeight) : 0;
-            y = layPair(lyricFlow ? line.words : spoken, lyricFlow ? style.lyrics : style.pronunciation,
-                        lyricFlow ? spoken : line.words, lyricFlow ? style.pronunciation : style.lyrics,
+            y = layPair(lyricFlow ? lyricWords : spoken, lyricFlow ? style.lyrics : style.pronunciation,
+                        lyricFlow ? spoken : lyricWords, lyricFlow ? style.pronunciation : style.lyrics,
                         width, layout.right, y, &frames, &offsets, &pairedFrames, &pairedOffsets, lyricFlow ? ruby : 0, lyricFlow ? 0 : ruby,
                         lyricFlow ? wordRanges : readingRanges, lyricFlow ? readingRanges : wordRanges, !lyrics && lyricFlow);
             layout.lyricFrames = lyricFlow ? frames : pairedFrames;
@@ -497,7 +635,8 @@ SGRKaraokeLayout *SGRKaraokeLayoutForLine(SGKaraokeLine *line, CGFloat width, SG
             p++;
             lyrics = YES;
         } else {
-            y = layRun(lyrics ? line.words : spoken, lyrics ? style.lyrics : style.pronunciation, width, layout.right, y, &frames, &offsets,
+            if (!lyrics) spoken = fitWords(spoken, style.pronunciation, width, NULL, NO, &spokenSpans);
+            y = layRun(lyrics ? lyricWords : spoken, lyrics ? style.lyrics : style.pronunciation, width, layout.right, y, &frames, &offsets,
                        lyrics && style.furigana && hasKanji(line) ? ceil(style.furigana.lineHeight) : 0);
             if (lyrics) {
                 layout.lyricFrames = frames;
@@ -513,7 +652,10 @@ SGRKaraokeLayout *SGRKaraokeLayoutForLine(SGKaraokeLine *line, CGFloat width, SG
             y += layout.backingRoom;
         }
     }
+    layout.lyricWords = lyricWords;
     layout.spokenWords = spoken;
+    layout.lyricSpans = lyricSpans;
+    layout.spokenSpans = spokenSpans;
     // A cultural note goes last, under everything the line shows, and only for a line of its own.
     if (right < 0 && style.note && line.note.length) {
         layout.note = blockFrame(line.note, style.note, width, y + kPartGap);

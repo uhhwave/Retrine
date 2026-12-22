@@ -18,6 +18,7 @@ extern char **environ;
 #import "../harness-wait.h"
 extern void HarnessImportHeld(void), HarnessObserveNextImport(void);
 extern BOOL HarnessImportIsQueuedBehindHeld(void);
+extern void HarnessFinishLaunchRetirement(void);
 #define CHECK(cond) HARNESS_CHECK(cond)
 
 // What LyricsSources.m and KaraokeSource.x give the tweak, here as little as the file needs.
@@ -27,8 +28,32 @@ extern BOOL HarnessImportIsQueuedBehindHeld(void);
 @end
 @implementation SGLyricsProvider
 @end
+@interface HarnessRequest : NSObject
+@property (atomic) BOOL failed, cancelled, definiteMiss;
+@end
+@implementation HarnessRequest
+- (void)noteFailure:(BOOL)failed { if (failed) self.failed = YES; }
+- (void)cancelRequests { self.cancelled = YES; }
+@end
+
+static SGLyricsQuery *providerQuery(NSString *track) {
+    SGLyricsQuery *query = [SGLyricsQuery new];
+    query.trackID = track;
+    query.requestContext = (id)[HarnessRequest new];
+    return query;
+}
+
+static NSString *playingKey, *watchedTrack;
+static NSMutableArray<NSString *> *requests;
+static NSUInteger watchedLookups;
+NSString *SGKaraokePlayingTrack(void) { return playingKey; }
+void SGKaraokeRequestLyrics(NSString *track) {
+    CHECK(NSThread.isMainThread);
+    [requests addObject:track];
+}
 static NSArray<NSString *> *sg_order;
 static atomic_bool sg_requireWorker;
+static atomic_uint cacheParses;
 NSArray<NSString *> *SGLyricsOrder(void) { return sg_order ?: @[]; }
 void SGLyricsSetOrder(NSArray<NSString *> *keys) { sg_order = keys; }
 SGLyricsProvider *SGLyricsProviderFor(NSString *key) {
@@ -41,6 +66,7 @@ static atomic_bool sg_holdSlow;
 static dispatch_semaphore_t sg_slowEntered, sg_slowRelease;
 void SGLyricsPageLines(NSArray<SGKaraokeLine *> *lines, NSArray<NSNumber *> **starts, NSArray<NSString *> **texts) {
     if (atomic_load(&sg_requireWorker)) CHECK(!NSThread.isMainThread);
+    if ([SGKaraokeLineText(lines.firstObject) isEqual:@"Cached words"]) atomic_fetch_add(&cacheParses, 1);
     if (lines.count && [SGKaraokeLineText(lines.firstObject) isEqual:@"Slow A"] && atomic_exchange(&sg_holdSlow, false)) {
         HarnessImportHeld();
         dispatch_semaphore_signal(sg_slowEntered);
@@ -54,7 +80,10 @@ void SGLyricsPageLines(NSArray<SGKaraokeLine *> *lines, NSArray<NSNumber *> **st
     *starts = at;
     *texts = said;
 }
-SPTPlayerTrack *SGKaraokeTrackFor(NSString *trackID) { return nil; }
+SPTPlayerTrack *SGKaraokeTrackFor(NSString *trackID) {
+    if (NSThread.isMainThread && [trackID isEqual:watchedTrack]) watchedLookups++;
+    return nil;
+}
 // SGTTML.m reads it for a translation in the language the Lyrics page asks for; this fixture has no page.
 NSString *SGLyricsTranslationLanguage(void) { return nil; }
 // The name a paste is kept under; this fixture has no settings bundle.
@@ -114,10 +143,10 @@ static void invalidationCheck(BOOL asynchronous) {
 static SGLyricsResult *asyncLyrics(NSString *track, NSString *title) {
     __block BOOL done = NO;
     __block SGLyricsResult *answer;
-    SGLyricsQuery *query = [SGLyricsQuery new];
-    query.trackID = track; query.title = title; query.artist = @"Cache";
+    SGLyricsQuery *query = providerQuery(track);
+    query.title = title; query.artist = @"Cache";
     SGImportedLRCAsk(query, ^(SGLyricsResult *result) {
-        CHECK(NSThread.isMainThread); answer = result; done = YES;
+        CHECK(NSThread.isMainThread && !query.requestContext.failed && !done); answer = result; done = YES;
     });
     CHECK(!done);
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:60];
@@ -152,6 +181,205 @@ static NSArray<NSString *> *freshFolder(void) {
 
 static NSArray<NSString *> *retiredNames(void) {
     return [[NSUserDefaults.standardUserDefaults arrayForKey:SGKeyRetiredImportedLyrics] valueForKey:@"name"] ?: @[];
+}
+
+static void interruptCoordination(NSString *name, BOOL afterWrite, dispatch_block_t request) {
+    SEL selector = @selector(coordinateWritingItemAtURL:options:error:byAccessor:);
+    Method method = class_getInstanceMethod(NSFileCoordinator.class, selector);
+    IMP original = method_getImplementation(method);
+    typedef void (*Coordinate)(id, SEL, NSURL *, NSFileCoordinatorWritingOptions, NSError **, void (^)(NSURL *));
+    __block BOOL interrupted = NO;
+    IMP interceptor = imp_implementationWithBlock(^(id coordinator, NSURL *url, NSFileCoordinatorWritingOptions options,
+                                                   NSError **error, void (^access)(NSURL *)) {
+        if (![url.lastPathComponent isEqual:name]) {
+            ((Coordinate)original)(coordinator, selector, url, options, error, access);
+            return;
+        }
+        ((Coordinate)original)(coordinator, selector, url, options, error, ^(NSURL *target) {
+            CHECK(!NSThread.isMainThread);
+            if (afterWrite) access(target);
+            dispatch_semaphore_t resume = dispatch_semaphore_create(0);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                interrupted = YES;
+                [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationProtectedDataWillBecomeUnavailable object:nil];
+                dispatch_semaphore_signal(resume);
+            });
+            CHECK(!dispatch_semaphore_wait(resume, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * NSEC_PER_SEC)));
+            if (!afterWrite) access(target);
+        });
+    });
+    method_setImplementation(method, interceptor);
+    request();
+    method_setImplementation(method, original);
+    imp_removeBlock(interceptor);
+    CHECK(interrupted);
+}
+
+static void providerRecoveryCheck(NSString *track, NSString *byName) {
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    __block BOOL libraryChanged = NO;
+    id mutations = [center addObserverForName:SGImportedLRCDidChangeNotification object:nil queue:nil
+        usingBlock:^(NSNotification *note) { libraryChanged = YES; }];
+    requests = [NSMutableArray array];
+    playingKey = @"other";
+    [center postNotificationName:UIApplicationProtectedDataWillBecomeUnavailable object:nil];
+    watchedTrack = byName;
+    watchedLookups = 0;
+    __block NSUInteger replies = 0;
+    NSHashTable *sentinels = [NSHashTable weakObjectsHashTable];
+    for (NSString *key in @[byName, track, playingKey, byName]) {
+        @autoreleasepool {
+            NSObject *sentinel = [NSObject new];
+            [sentinels addObject:sentinel];
+            SGLyricsQuery *query = providerQuery(key);
+            SGLyricsRequestContext *context = query.requestContext;
+            NSUInteger before = replies;
+            SGImportedLRCAsk(query, ^(SGLyricsResult *result) {
+                CHECK(NSThread.isMainThread && sentinel && !result && context.failed && !context.definiteMiss);
+                BOOL dropChoice = !context.failed && !result.karaokeLines.count;
+                CHECK(!dropChoice);
+                replies++;
+            });
+            CHECK(replies == before + 1);
+            [context cancelRequests];
+        }
+    }
+    CHECK(!sentinels.allObjects.count && !SGLocalProtectedDataGeneration());
+    __block BOOL uiCompleted = NO;
+    SGImportedLRCFetch(byName, nil, nil, ^(SGLyricsResult *result) {
+        CHECK(!result && NSThread.isMainThread && !uiCompleted);
+        uiCompleted = YES;
+    });
+    CHECK(uiCompleted);
+    [center postNotificationName:UIApplicationProtectedDataDidBecomeAvailable object:nil];
+    HARNESS_AWAIT(requests.count != 0);
+    CHECK([requests isEqual:@[@"other"]]);
+    CHECK([asyncLyrics(byName, @"Wrong").texts.firstObject isEqual:@"Wrong match"]);
+    CHECK(!asyncLyrics(@"spotify:local:Test::Absent:60", @"Absent"));
+    [center postNotificationName:UIApplicationProtectedDataWillBecomeUnavailable object:nil];
+    playingKey = @"unlinked";
+    __block BOOL refreshed = NO;
+    id observer = [center addObserverForName:SGLocalFileEditsDidChangeNotification object:nil queue:nil
+        usingBlock:^(NSNotification *note) { if (!note.object) refreshed = YES; }];
+    [center postNotificationName:UIApplicationProtectedDataDidBecomeAvailable object:nil];
+    HARNESS_AWAIT(refreshed);
+    CHECK([asyncLyrics(track, @"Wrong").texts.firstObject isEqual:@"Linked"]);
+    CHECK([requests isEqual:@[@"other"]] && !libraryChanged && replies == 4 && !watchedLookups);
+    [center removeObserver:observer];
+    [center removeObserver:mutations];
+    playingKey = watchedTrack = nil;
+    requests = nil;
+    puts("provider: immediate transient replies, choice retained, all weak captures released while locked, accessible miss not failed");
+    puts("unlock: fresh by-name and linked answers, no replay or library change, only current linked catalogue key requested");
+}
+
+static void interruptedProviderCheck(BOOL cancel) {
+    NSString *track = @"spotify:local:Test::Held:90";
+    CHECK([importLRC(lrc(@"held.lrc", @"[00:01]Slow A"), track, nil) isEqual:@"held.lrc"]);
+    sg_slowEntered = dispatch_semaphore_create(0);
+    sg_slowRelease = dispatch_semaphore_create(0);
+    atomic_store(&sg_holdSlow, true);
+    watchedTrack = track;
+    watchedLookups = 0;
+    __block NSUInteger replies = 0;
+    SGLyricsQuery *query = providerQuery(track);
+    SGImportedLRCAsk(query, ^(SGLyricsResult *result) {
+        CHECK(NSThread.isMainThread && !cancel && !result && query.requestContext.failed);
+        replies++;
+    });
+    CHECK(!dispatch_semaphore_wait(sg_slowEntered, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * NSEC_PER_SEC)));
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center postNotificationName:UIApplicationProtectedDataWillBecomeUnavailable object:nil];
+    if (cancel) [query.requestContext cancelRequests];
+    [center postNotificationName:UIApplicationProtectedDataDidBecomeAvailable object:nil];
+    dispatch_semaphore_signal(sg_slowRelease);
+    CHECK([asyncLyrics(track, @"Held").texts.firstObject isEqual:@"Slow A"]);
+    CHECK(watchedLookups == 1 && replies == (cancel ? 0 : 1));
+    watchedTrack = nil;
+    CHECK(deleteLRC(@"held.lrc"));
+}
+
+static void protectedLinksCheck(void) {
+    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    NSString *key = @"spotifyglass.localFiles.linkedLyricIdentities";
+    NSString *track = @"spotify:local:Test::Wrong:60", *other = @"spotify:track:other";
+    NSDictionary *links = @{track:@"current.lrc", other:@"other.lrc"};
+    CHECK([NSFileManager.defaultManager createDirectoryAtPath:lyricsPath(@"current.lrc").stringByDeletingLastPathComponent
+        withIntermediateDirectories:YES attributes:nil error:nil]);
+    NSMutableDictionary *proofs = [NSMutableDictionary dictionary];
+    for (NSString *uri in links) {
+        NSDictionary *proof;
+        CHECK(SGWriteImportedLyric(@"[00:01]Linked", [NSURL fileURLWithPath:lyricsPath(links[uri])], &proof, nil));
+        proofs[uri] = proof;
+    }
+    NSDictionary *retired;
+    CHECK(SGWriteImportedLyric(@"[00:01]Wrong match", [NSURL fileURLWithPath:lyricsPath(@"Wrong.lrc")], &retired, nil));
+    [store setObject:proofs forKey:key];
+    [store setObject:@[retired] forKey:SGKeyRetiredImportedLyrics];
+    [store setObject:links forKey:SGKeyImportedLRCLinks];
+    NSArray *before = SGImportedLRCFiles();
+    NSURL *replacement = lrc(@"replacement.lrc", @"[00:02]Replacement");
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationProtectedDataWillBecomeUnavailable object:nil];
+    for (id root in @[links, @[]]) {
+        if (root != links) {
+            [store setObject:root forKey:SGKeyImportedLRCLinks];
+            [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationProtectedDataDidBecomeAvailable object:nil];
+        }
+        CHECK(!SGImportedLRCLinkedTo(track) && !SGImportedLRCFor(track, @"Wrong", nil));
+        NSError *error;
+        CHECK(!importLRC(replacement, track, &error) && error.code == SGLyricsImportErrorStorage);
+        CHECK(!deleteLRC(@"current.lrc") && !retireLRC().count);
+        CHECK([before isEqual:SGImportedLRCFiles()]);
+        CHECK([[store objectForKey:SGKeyImportedLRCLinks] isEqual:root]);
+        CHECK([[store objectForKey:key] isEqual:proofs]);
+        CHECK([[store objectForKey:SGKeyRetiredImportedLyrics] isEqual:@[retired]]);
+    }
+    [store setObject:links forKey:SGKeyImportedLRCLinks];
+    CHECK([SGImportedLRCFor(track, nil, nil).texts.firstObject isEqual:@"Linked"]);
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    NSString *byName = @"spotify:local:Test::Wrong:90";
+    CHECK(!SGImportedLRCLinkedTo(byName) && [SGImportedLRCFor(byName, nil, nil).texts.firstObject isEqual:@"Wrong match"]);
+    providerRecoveryCheck(track, byName);
+    for (NSString *operation in @[@"retire", @"write", @"publish"]) {
+        BOOL retire = [operation isEqual:@"retire"], written = [operation isEqual:@"publish"];
+        interruptCoordination(retire ? @"Wrong.lrc" : @"replacement.lrc", written, ^{
+            if (retire) CHECK(!retireLRC().count);
+            else {
+                NSError *failure;
+                CHECK(!importLRC(replacement, track, &failure) && failure.code == SGLyricsImportErrorStorage);
+            }
+        });
+        CHECK([before isEqual:SGImportedLRCFiles()]);
+        CHECK(![NSFileManager.defaultManager fileExistsAtPath:lyricsPath(@"replacement.lrc")]);
+        CHECK([[store objectForKey:SGKeyImportedLRCLinks] isEqual:links]);
+        CHECK([[store objectForKey:key] isEqual:proofs]);
+        CHECK([[store objectForKey:SGKeyRetiredImportedLyrics] isEqual:@[retired]]);
+        __block BOOL missed = NO;
+        NSString *path = lyricsPath(@"Wrong.lrc");
+        SGPlaybackLyricsFetch(track, path, ^(SGLyricsResult *result) { CHECK(!result); missed = YES; });
+        HARNESS_AWAIT(missed);
+        __block NSString *recovered;
+        id observer = [center addObserverForName:SGLocalFileEditsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            CHECK(NSThread.isMainThread);
+            SGPlaybackLyricsFetch(track, path, ^(SGLyricsResult *result) { recovered = result.texts.firstObject; });
+        }];
+        [center postNotificationName:UIApplicationProtectedDataDidBecomeAvailable object:nil];
+        HARNESS_AWAIT([recovered isEqual:@"Linked"]);
+        [center removeObserver:observer];
+        CHECK(!SGImportedLRCFor(@"spotify:local:Test::replacement:60", @"replacement", nil));
+    }
+    puts("links: lock during coordination blocks write/unlink and post-IO publication; unlock refreshes same URI/path");
+    CHECK([importLRC(replacement, track, nil) isEqual:@"replacement.lrc"]);
+    puts("interrupted publication: no visible file or name match; retry took replacement.lrc");
+    CHECK([[store dictionaryForKey:SGKeyImportedLRCLinks][other] isEqual:@"other.lrc"]);
+    CHECK([[store dictionaryForKey:key][other] isEqual:proofs[other]]);
+    CHECK(([retiredNames() isEqual:@[@"Wrong.lrc", @"current.lrc"]]));
+    CHECK([SGImportedLRCFor(track, nil, nil).texts.firstObject isEqual:@"Replacement"]);
+    for (NSString *name in SGImportedLRCFiles()) CHECK(deleteLRC(name));
+    interruptedProviderCheck(YES);
+    interruptedProviderCheck(NO);
+    puts("provider: held cancelled lookup did not restart or deliver; interrupted live lookup failed once");
+    puts("links: locked/malformed store refuses writes, deletion and retirement; replacement preserves unrelated links");
 }
 
 // Every asynchronous store request this check makes is counted, so the wait below knows when all of them
@@ -507,7 +735,23 @@ static void asyncLibraryCheck(void) {
         }
     }
     CHECK(retainedLines.allObjects.count <= 40);
+    NSString *selected = @"spotify:local:Cache:Album:Track40:120";
+    CHECK([asyncLyrics(selected, nil).texts.firstObject isEqual:@"Cached words"]);
     CHECK([asyncLyrics(@"spotify:local:Cache:Album:Track0:120", nil).texts.firstObject isEqual:@"Cached words"]);
+    unsigned before = atomic_load(&cacheParses);
+    CHECK([asyncLyrics(selected, nil).texts.firstObject isEqual:@"Cached words"]);
+    CHECK(atomic_load(&cacheParses) == before);
+    for (int scan = 0; scan < 2; scan++) {
+        CHECK(!asyncLyrics(@"spotify:local:::unlinked:120", @"Missing title"));
+        unsigned afterScan = atomic_load(&cacheParses);
+        CHECK(afterScan - before == 40);
+        CHECK([asyncLyrics(selected, nil).texts.firstObject isEqual:@"Cached words"]);
+        CHECK(atomic_load(&cacheParses) == afterScan);
+        before = afterScan;
+    }
+    CHECK(deleteLRC(@"cache-40.lrc"));
+    CHECK([importLRC(lrc(@"cache-40.lrc", @"[00:02]New selection"), selected, nil) isEqual:@"cache-40.lrc"]);
+    CHECK([asyncLyrics(selected, nil).texts.firstObject isEqual:@"New selection"]);
     atomic_store(&sg_requireWorker, false);
     puts("LRC async: worker-only scanning/parsing, main completion and bounded retained sheets passed");
 }
@@ -534,7 +778,43 @@ static void embeddedCheck(void) {
         CHECK([plain.texts.firstObject isEqual:@"café"] && !plain.synced && [plain.provider isEqual:@"From the file"]);
         SGLyricsResult *sync = playbackTag([NSString stringWithFormat:@"sync%ld",(long)v]);
         CHECK((sync.synced && [sync.starts isEqual:@[@511,@4000]] && [sync.texts isEqual:@[@"First",@"Second"]]));
+        CHECK(sync.karaokeLines.firstObject.timing == SGKaraokeTimingLine);
     }
+    SGLyricsResult *marked = playbackTag(@"marked");
+    CHECK(([marked.starts isEqual:@[@200, @1000, @2200]] && [marked.texts isEqual:@[@"Hello world", @"你好", @"One more"]]));
+    CHECK(marked.wordTimed && marked.karaokeLines.count == 3);
+    for (SGKaraokeLine *line in marked.karaokeLines)
+        CHECK(line.fileOwned && line.timing == SGKaraokeTimingWords && line.words.count == 2);
+    SGKaraokeLine *latin = marked.karaokeLines.firstObject, *han = marked.karaokeLines[1], *last = marked.karaokeLines.lastObject;
+    CHECK([latin.words.firstObject.text isEqual:@"Hello"] && latin.words.firstObject.start == 200 &&
+          latin.words.firstObject.end == 600 && latin.words.lastObject.start == 600 && latin.words.lastObject.end == 1000);
+    CHECK(han.words.firstObject.start == 1000 && han.words.firstObject.end == 1400 &&
+          han.words.lastObject.start == 1400 && han.words.lastObject.end == 1800 && han.words.lastObject.joined);
+    CHECK(last.words.firstObject.end == 2600 && last.words.lastObject.start == 2600 &&
+          last.end > 2600 && last.end == last.words.lastObject.end);
+    for (NSString *tag in @[@"duplicate", @"reversed"]) {
+        SGLyricsResult *bad = playbackTag(tag);
+        CHECK([bad.texts.firstObject isEqual:@"No guess"] && bad.karaokeLines.firstObject.timing == SGKaraokeTimingLine);
+    }
+    CHECK(!playbackTag(@"past-limit") && !playbackTag(@"too-many-chars") && !playbackTag(@"only-separators"));
+    CHECK(!playbackTag(@"expanded-overflow"));
+    SGLyricsResult *beforeBreak = playbackTag(@"trailing-break");
+    CHECK(beforeBreak.wordTimed && [beforeBreak.texts isEqual:@[@"Hello world"]] && [beforeBreak.starts isEqual:@[@200]]);
+    CHECK(beforeBreak.karaokeLines.count == 1);
+    SGKaraokeLine *sung = beforeBreak.karaokeLines.firstObject;
+    CHECK(sung.timing == SGKaraokeTimingWords && sung.words.count == 2 && sung.words.firstObject.start == 200 &&
+          sung.words.firstObject.end == 600 && sung.words.lastObject.start == 600 && sung.words.lastObject.end == 1000 && sung.end == 1000);
+    puts("SYLT: discarded trailing break preserves word clocks at 200/600/1000 ms");
+    SGLyricsResult *note = playbackTag(@"trailing-note");
+    SGKaraokeLine *mixed = note.karaokeLines.firstObject;
+    CHECK([note.texts.firstObject isEqual:@"Hello ♪"] && mixed.start == 200 && mixed.end > mixed.start);
+    CHECK(mixed.words.count == 2);
+    NSInteger end = mixed.start;
+    for (SGKaraokeWord *word in mixed.words) {
+        CHECK(word.start >= end && word.end > word.start && word.end <= mixed.end);
+        end = word.end;
+    }
+    puts("SYLT: rejected 4097 expanded lines; trailing note has positive ordered clocks");
     CHECK([playbackTag(@"flac-plain").texts.firstObject isEqual:@"Plain text"]);
     SGLyricsResult *flac = playbackTag(@"flac-synced");
     CHECK(flac.synced && [flac.starts isEqual:@[@1250]] && [flac.texts.firstObject isEqual:@"Stamped"]);
@@ -577,19 +857,20 @@ int main(int argc, char *argv[]) {
         if (argc > 1 && strcmp(argv[1], "fresh-launch") == 0) {
             // The launch's own step is already in the store's queue, so this call runs after it: once its
             // answer is in, the launch has done everything it would do on its own.
-            retireLyrics(^(NSArray<NSString *> *removed) {});
-            waitForStore();
+            HarnessFinishLaunchRetirement();
             [NSUserDefaults.standardUserDefaults synchronize];
             return 0;
         }
     }
     @autoreleasepool {
+        HarnessFinishLaunchRetirement();
         temporaryDirectory = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
         CHECK([NSFileManager.defaultManager createDirectoryAtURL:temporaryDirectory withIntermediateDirectories:YES attributes:nil error:nil]);
         NSString *documents = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
         [NSFileManager.defaultManager removeItemAtPath:[documents stringByAppendingPathComponent:@"Retrine/Lyrics"] error:nil];
         [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyImportedLRCLinks];
         [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyRetiredImportedLyrics];
+        protectedLinksCheck();
         sg_order = @[@"lrclib"];
         NSError *error = nil;
 

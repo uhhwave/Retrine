@@ -262,11 +262,22 @@ static void checkDescriptionHit(SGRPlaylistHeaderInfo *info, UIView *button) {
 
 @interface FreeTierPlaylistFixture : _TtC35ListUXPlatform_FreeTierPlaylistImpl17FTPViewController
 @property(nonatomic, copy) NSString *playlistName;
+@property(nonatomic, strong) NSString *playlistDescription;
 @end
 @implementation FreeTierPlaylistFixture
+- (BOOL)isOwnedBySelf { return NO; }
 - (id)headerController { return self; }
 - (id)defaultHeaderViewModel { return self; }
-- (NSString *)playlistDescription { return @"Daily chart\nUpdated today"; }
+@end
+
+@interface FixtureGradientView : UIView
+@property(nonatomic) NSUInteger visits;
+@end
+@implementation FixtureGradientView
+- (NSArray<UIView *> *)subviews {
+    _visits++;
+    return super.subviews;
+}
 @end
 
 @interface FixtureHeaderContentLayout : UIView
@@ -331,6 +342,8 @@ static void checkPlaylistCard(void) {
     label(@"Spotify", row);
     label(@"50 songs", block).accessibilityIdentifier = @"Components.Header.UI.Metadata";
     page.playlistName = @"Top 50 - 대한민국";
+    NSString *original = @"Daily chart\nUpdated today";
+    page.playlistDescription = original;
     sg_creatorLine = sg_description = YES;
     SGSetEnabled(SGRKeyPlaylistFullCover, YES);
     [layout settle];
@@ -340,6 +353,61 @@ static void checkPlaylistCard(void) {
     SGRPlaylistHero *hero = (id)plane.subviews.firstObject;
     CGFloat y = [title convertPoint:CGPointZero toView:layout].y;
     HARNESS_CHECK(!hero.squareOnly && y < 426 && cover.layer.hidden && CGRectGetMaxY(hero.frame) == y + 56);
+
+    FixtureGradientView *sentinel = [FixtureGradientView new];
+    [hero addSubview:sentinel];
+    FixtureGradientView *gradient = [FixtureGradientView new];
+    [plane addSubview:gradient];
+    UIView *paint = [UIView new];
+    [gradient addSubview:paint];
+    paint.backgroundColor = background.backgroundColor = UIColor.blackColor;
+    sentinel.visits = 0;
+    HARNESS_CHECK(applyBackground(layout) == plane);
+    HARNESS_CHECK(!sentinel.visits && !sentinel.layer.hidden);
+    HARNESS_CHECK(gradient.layer.hidden && [paint.backgroundColor isEqual:UIColor.clearColor] &&
+                  [background.backgroundColor isEqual:UIColor.clearColor]);
+    gradient.layer.hidden = NO;
+    paint.backgroundColor = UIColor.blackColor;
+    UIButton *save = [UIButton new];
+    save.accessibilityIdentifier = @"Components.UI.AddToButton";
+    [block addSubview:save];
+    [layout settle];
+    HARNESS_CHECK(gradient.layer.hidden && [paint.backgroundColor isEqual:UIColor.clearColor]);
+    HARNESS_CHECK(SGFirstView(info, ^BOOL(UIView *v) {
+        return [v isKindOfClass:SGRMirrorButton.class] && ((SGRMirrorButton *)v).source == save && !v.hidden;
+    }));
+    [save removeFromSuperview];
+    [sentinel removeFromSuperview];
+    [gradient removeFromSuperview];
+
+    HARNESS_CHECK([info.descriptionTarget.body isEqual:original]);
+    NSMutableString *html = [@"<a>Today</a> &amp; &quot;tomorrow&quot;" mutableCopy];
+    page.playlistDescription = html;
+    [layout settle];
+    HARNESS_CHECK([info.descriptionLabel.text isEqual:@"Today & \"tomorrow\""]);
+    [html setString:@"<b>Rock</b>&nbsp;&#39;n&#x27; &lt;Roll&gt;"];
+    [layout settle];
+    HARNESS_CHECK([info.descriptionLabel.text isEqual:@"Rock 'n' <Roll>"]);
+    page.playlistDescription = nil;
+    [layout settle];
+    HARNESS_CHECK(!info.descriptionTarget.body && info.descriptionTarget.hidden);
+    page.playlistDescription = @" <b></b>&nbsp;\n";
+    [layout settle];
+    HARNESS_CHECK(!info.descriptionTarget.body && info.descriptionTarget.hidden);
+    NSString *longBody = [@"Live " stringByPaddingToLength:300 withString:@"music " startingAtIndex:0];
+    page.playlistDescription = longBody;
+    [layout settle];
+    NSString *wide = info.descriptionLabel.text;
+    page.playlistDescription = [longBody mutableCopy];
+    [layout settle];
+    HARNESS_CHECK([info.descriptionLabel.text isEqual:wide] && [wide containsString:@"…"]);
+    page.view.frame = CGRectMake(0, 0, 240, 844);
+    [layout settle];
+    HARNESS_CHECK(info.descriptionLabel.text.length < wide.length && [info.descriptionTarget.body isEqual:longBody]);
+    page.view.frame = CGRectMake(0, 0, 390, 844);
+    page.playlistDescription = original;
+    [layout settle];
+    HARNESS_CHECK([info.descriptionTarget.body isEqual:original]);
 
     SGSetEnabled(SGRKeyPlaylistFullCover, NO);
     [layout settle];

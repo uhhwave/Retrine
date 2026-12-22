@@ -18,8 +18,8 @@
 // The row's paint is cleared here rather than left to the Kit's repaint hook, which only hears about a
 // color when Spotify sets it and not when a reused cell already carries one.
 //
-// The collection can trim the padding of a single line. Spotify's content keeps its measured size,
-// centred in the shorter cell, so the invisible artist stack never has to compress.
+// The collection trims a single line or adds room for wrapping. Spotify's content keeps its measured
+// size, centred in the cell, so Encore's stacks and trailing buttons never have to change height.
 //
 // **The artist line, where it only repeats the album's.** The Music app shows a track's title alone on a
 // standard album, so the line goes where AlbumCredits.m finds it says nothing the header does not. It goes by
@@ -235,25 +235,44 @@ static UIImageView *drawnBadgeFor(UIView *cell, UIView *badge, SGRExplicitBadgeS
     return kept.view;
 }
 
-static char kBadgeVisibility, kTitleLayout, kLabelFrames;
+static char kBadgeVisibility, kTitleLayout, kLabelFrames, kEncoreLayout;
 
 @interface SGRAlbumLabelFrame : NSObject
 @property (nonatomic) CGRect natural, settled;
+@property (nonatomic) BOOL wrapped;
+@property (nonatomic, copy) NSParagraphStyle *sourceParagraph, *alignedParagraph;
 @end
 @implementation SGRAlbumLabelFrame @end
 
 typedef NSMapTable<UILabel *, SGRAlbumLabelFrame *> SGRAlbumFrames;
 
+static const NSInteger kTrackLines = 0;
+
+static BOOL fitsTrackLine(UILabel *label, CGFloat width, CGSize *measured) {
+    CGSize text = [label sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)];
+    if (measured) *measured = text;
+    return text.width <= width && [label.text rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location == NSNotFound;
+}
+
+static BOOL singleLineSource(SGRAlbumFrames *frames, UILabel *label) {
+    return label.numberOfLines == 1 || ([frames objectForKey:label].wrapped && label.numberOfLines == kTrackLines);
+}
+
+static CGRect layoutFrame(UILabel *label) {
+    CGSize size = label.bounds.size;
+    return CGRectMake(label.center.x - size.width / 2, label.center.y - size.height / 2, size.width, size.height);
+}
+
 static CGRect labelFrame(SGRAlbumFrames *frames, UILabel *label) {
     SGRAlbumLabelFrame *frame = [frames objectForKey:label];
-    return frame ? frame.settled : label.frame;
+    return frame ? frame.settled : layoutFrame(label);
 }
 
 static void reserveLabel(SGRAlbumFrames *frames, UILabel *label, CGRect rect) {
     SGRAlbumLabelFrame *frame = [frames objectForKey:label];
     if (!frame) {
         frame = [SGRAlbumLabelFrame new];
-        frame.natural = label.frame;
+        frame.natural = layoutFrame(label);
         [frames setObject:frame forKey:label];
     }
     frame.settled = rect;
@@ -528,8 +547,6 @@ static void applyCredit(UIView *cell, UIView *row, UIView *page, UIView *contain
     BOOL drawBadge = badge && style != SGRExplicitBadgeHidden;
     if (!hideArtistLine && !badge) return;
 
-    BOOL centerTitle = hideArtistLine && !occupied;
-    BOOL canPlaceBadge = NO;
     CGFloat room = drawBadge ? badge.bounds.size.width + kBadgeGap : 0;
     CGFloat narrowWidth = frame.size.width - room;
     NSTextAlignment alignment = title.textAlignment;
@@ -537,36 +554,10 @@ static void applyCredit(UIView *cell, UIView *row, UIView *page, UIView *contain
     CGSize text = CGSizeZero;
     // The model geometry already describes the destination during a row animation.
     BOOL titleReady = CGAffineTransformIsIdentity(title.transform) && narrowWidth >= title.font.lineHeight;
-    if (titleReady && drawBadge) {
-        text = [title textRectForBounds:CGRectMake(0, 0, narrowWidth, CGFLOAT_MAX) limitedToNumberOfLines:title.numberOfLines].size;
-        // One line only: a wrapped title's last line ends somewhere this does not measure.
-        canPlaceBadge = alignment != NSTextAlignmentCenter && text.height <= title.font.lineHeight * 1.5;
-    }
-
-    if (centerTitle && (!titleReady || (drawBadge && !canPlaceBadge))) {
-        if (titleReady && badge) {
-            SGRCreditChange *skipped = startCreditChange(cell, subtitle, loadedContainer, NO);
-            skipped.subtitleOccupied = occupied;
-            skipped.badge = badge;
-            skipped.otherBadge = other;
-            skipped.badgeAlpha = badge.alpha;
-            skipped.otherBadgeAlpha = other ? other.alpha : 0;
-            skipped.badgeSkipped = YES;
-        }
-        return;
-    }
-    if (!hideArtistLine && drawBadge && !canPlaceBadge) {
-        if (titleReady) {
-            SGRCreditChange *skipped = startCreditChange(cell, subtitle, loadedContainer, NO);
-            skipped.subtitleOccupied = occupied;
-            skipped.badge = badge;
-            skipped.otherBadge = other;
-            skipped.badgeAlpha = badge.alpha;
-            skipped.otherBadgeAlpha = other ? other.alpha : 0;
-            skipped.badgeSkipped = YES;
-        }
-        return;
-    }
+    BOOL canPlaceBadge = titleReady && drawBadge && alignment != NSTextAlignmentCenter &&
+        fitsTrackLine(title, narrowWidth, &text);
+    BOOL centerTitle = hideArtistLine && !occupied && (!drawBadge || canPlaceBadge);
+    if (centerTitle && !titleReady) return;
 
     UIImageView *drawn = canPlaceBadge ? drawnBadgeFor(cell, badge, style) : nil;
     SGRCreditChange *change = startCreditChange(cell, subtitle, loadedContainer, hideArtistLine);
@@ -582,12 +573,12 @@ static void applyCredit(UIView *cell, UIView *row, UIView *page, UIView *contain
     if (centerTitle) {
         change.titleCentered = YES;
         CGFloat scale = row.window.screen.scale ?: UIScreen.mainScreen.scale;
-        CGPoint centre = [title.superview convertPoint:title.center toView:row];
+        CGPoint centre = [title.superview convertPoint:CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame)) toView:row];
         CGFloat dy = round((CGRectGetMidY(row.bounds) - centre.y) * scale) / scale;
         change.shift = CGAffineTransformMakeTranslation(0, dy);
         title.transform = change.shift;
         if (indicator && !CGRectIsEmpty(indicator.bounds) && CGAffineTransformIsIdentity(indicator.transform)) {
-            CGFloat offset = CGRectGetMidY([title convertRect:title.bounds toView:row])
+            CGFloat offset = centre.y + dy
                            - CGRectGetMidY([indicator convertRect:indicator.bounds toView:row]);
             offset = round(offset * scale) / scale;
             if (offset != 0) {
@@ -1051,17 +1042,48 @@ static SGRAlbumFrames *beginLabelLayout(UIView *cell) {
     SGRAlbumFrames *frames = objc_getAssociatedObject(cell, &kLabelFrames);
     for (UILabel *label in frames.keyEnumerator.allObjects) {
         SGRAlbumLabelFrame *frame = [frames objectForKey:label];
-        if (CGRectEqualToRect(label.frame, frame.settled)) frame.settled = frame.natural;
-        else [frames removeObjectForKey:label];
+        CGRect current = layoutFrame(label);
+        if (!CGRectEqualToRect(current, frame.settled)) frame.natural = current;
+        frame.settled = frame.natural;
     }
     return frames ?: [NSMapTable weakToStrongObjectsMapTable];
+}
+
+static void alignContinuation(UILabel *label, SGRAlbumLabelFrame *frame, BOOL align) {
+    if (!align && !frame.alignedParagraph) return;
+    NSAttributedString *text = label.attributedText;
+    NSRange range;
+    NSParagraphStyle *style = text.length ? [text attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:&range] : nil;
+    NSParagraphStyle *replacement = nil;
+    if (frame.alignedParagraph && [style isEqual:frame.alignedParagraph]) {
+        if (align) return;
+        replacement = frame.sourceParagraph;
+    }
+    frame.sourceParagraph = frame.alignedParagraph = nil;
+    if (align && style.firstLineHeadIndent && style.headIndent != style.firstLineHeadIndent) {
+        NSMutableParagraphStyle *aligned = [style mutableCopy];
+        aligned.headIndent = style.firstLineHeadIndent;
+        frame.sourceParagraph = style;
+        replacement = frame.alignedParagraph = aligned;
+    }
+    if (replacement) {
+        NSMutableAttributedString *updated = [text mutableCopy];
+        [updated addAttribute:NSParagraphStyleAttributeName value:replacement range:range];
+        label.attributedText = updated;
+    }
 }
 
 static void restoreLabels(UIView *cell) {
     SGRAlbumFrames *frames = objc_getAssociatedObject(cell, &kLabelFrames);
     for (UILabel *label in frames) {
         SGRAlbumLabelFrame *frame = [frames objectForKey:label];
-        if (CGRectEqualToRect(label.frame, frame.settled)) label.frame = frame.natural;
+        alignContinuation(label, frame, NO);
+        if (frame.wrapped && label.numberOfLines == kTrackLines) label.numberOfLines = 1;
+        if (CGRectEqualToRect(layoutFrame(label), frame.settled)) {
+            CGRect bounds = label.bounds;
+            bounds.size = frame.natural.size;
+            setTitleGeometry(label, (SGRTitleGeometry){CGPointMake(CGRectGetMidX(frame.natural), CGRectGetMidY(frame.natural)), bounds});
+        }
     }
     objc_setAssociatedObject(cell, &kLabelFrames, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
@@ -1090,9 +1112,11 @@ static void keepLabelLayout(UIView *cell, UILabel *title, CGRect frame, NSMutabl
     void (^layout)(UIView *) = ^(UIView *view) {
         for (dispatch_block_t check in active) check();
     };
-    // Swift owners are covered by the row hooks. Resizing a label from its own
-    // layout callback can make its owner reset the frame indefinitely.
-    SGRObserveLayout(owner, layout);
+    // Encore.StackView observes its arranged labels' hidden state through KVO,
+    // so the Kit can't subclass those owners. Observe their class pass instead.
+    if ([owner isKindOfClass:%c(SPTEncoreLabel)])
+        objc_setAssociatedObject(owner, &kEncoreLayout, layout, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    else SGRObserveLayout(owner, layout);
 }
 
 // Between the number's column, or the bars', and the text.
@@ -1346,7 +1370,7 @@ static SGROrdinal *applyOrdinal(UIView *cell, UIView *row, UIView *page, BOOL ba
 
 // The number's box on the title's line: the middle of the row where the artist line's change centred the title there,
 // else of the title's element, which the row measured for its type and not for the glyphs in it.
-static void placeOrdinal(SGROrdinal *number, UIView *row) {
+static void placeOrdinal(SGROrdinal *number, UIView *row, CGFloat offset) {
     CGFloat scale = row.window.screen.scale ?: UIScreen.mainScreen.scale;
     UILabel *title = number.titleLabel;
     UIView *box = titleBoxOf(row);
@@ -1354,7 +1378,7 @@ static void placeOrdinal(SGROrdinal *number, UIView *row) {
                                                                    : CGRectGetMidY(row.bounds);
     CGFloat height = ceil(number.font.lineHeight * scale) / scale;
     CGRect frame = number.slot;
-    frame.origin.y = round((middle - height / 2) * scale) / scale;
+    frame.origin.y = round((middle + offset - height / 2) * scale) / scale;
     frame.size.height = height;
     if (!CGRectEqualToRect(number.frame, frame)) number.frame = frame;
 }
@@ -1380,7 +1404,10 @@ static char kTrackFitKey;
 @property (nonatomic, copy) NSString *category;
 @property (nonatomic) CGSize natural;
 @property (nonatomic) UIViewAutoresizing resizing;
-@property (nonatomic) BOOL clipped, compact;
+@property (nonatomic) BOOL clipped;
+@property (nonatomic) CGFloat height, titleOffset;
+@property (nonatomic, strong) NSHashTable<UIView *> *unclipped;
+@property (nonatomic, strong) NSMapTable<UIView *, NSArray<NSValue *> *> *shifts;
 @end
 @implementation SGRAlbumTrackFit @end
 
@@ -1390,10 +1417,21 @@ static UIView *trackPage(UICollectionViewCell *cell) {
     return page && ![SGRCreativeWorkURI(page) hasPrefix:@"spotify:show:"] ? page : nil;
 }
 
+static void restoreTrackShifts(SGRAlbumTrackFit *fit) {
+    for (UIView *view in fit.shifts) {
+        NSArray<NSValue *> *shift = [fit.shifts objectForKey:view];
+        if (CGAffineTransformEqualToTransform(view.transform, shift.lastObject.CGAffineTransformValue))
+            view.transform = shift.firstObject.CGAffineTransformValue;
+    }
+    [fit.shifts removeAllObjects];
+}
+
 static void restoreTrackFit(UICollectionViewCell *cell) {
     SGRAlbumTrackFit *fit = objc_getAssociatedObject(cell, &kTrackFitKey);
     if (!fit) return;
     objc_setAssociatedObject(cell, &kTrackFitKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    restoreTrackShifts(fit);
+    for (UIView *view in fit.unclipped) view.clipsToBounds = YES;
     cell.contentView.autoresizingMask = fit.resizing;
     cell.contentView.frame = cell.bounds;
     cell.clipsToBounds = fit.clipped;
@@ -1407,12 +1445,38 @@ static void placeTrack(UICollectionViewCell *cell, SGRAlbumTrackFit *fit) {
     if (!CGRectEqualToRect(content.frame, frame)) content.frame = frame;
 }
 
+static CGFloat wrapTrackLabel(SGRAlbumFrames *frames, UILabel *label, BOOL inGutter) {
+    if (!label.text.length || !singleLineSource(frames, label)) return 0;
+    CGRect frame = labelFrame(frames, label);
+    if (CGRectIsEmpty(frame)) return 0;
+    if (fitsTrackLine(label, frame.size.width, NULL)) return 0;
+    if (inGutter && titleIndent(label)) alignContinuation(label, [frames objectForKey:label], YES);
+    if (label.numberOfLines != kTrackLines) label.numberOfLines = kTrackLines;
+    CGFloat height = ceil([label sizeThatFits:CGSizeMake(frame.size.width, CGFLOAT_MAX)].height);
+    if (height <= frame.size.height) {
+        label.numberOfLines = 1;
+        return 0;
+    }
+    CGFloat extra = height - frame.size.height;
+    frame.size.height = height;
+    reserveLabel(frames, label, frame);
+    return extra;
+}
+
+static void shiftTrackPart(SGRAlbumTrackFit *fit, UIView *view, CGFloat dy) {
+    if (!view || !dy) return;
+    if (!fit.shifts) fit.shifts = [NSMapTable weakToStrongObjectsMapTable];
+    CGAffineTransform shift = CGAffineTransformTranslate(view.transform, 0, dy);
+    [fit.shifts setObject:@[[NSValue valueWithCGAffineTransform:view.transform], [NSValue valueWithCGAffineTransform:shift]] forKey:view];
+    view.transform = shift;
+}
+
 // Only a settled row knows about the final title width, moved badges and late metadata.
 // Ask the collection to refit on a transition, never from inside the fitting pass.
-static CGFloat fitTrack(UICollectionViewCell *cell, UIView *row, SGRCreditChange *credit) {
+static CGFloat fitTrack(UICollectionViewCell *cell, UIView *row, SGRCreditChange *credit, UILabel *title,
+                        UILabel *artist, NSArray<UIView *> *line, UIView *indicator, SGRAlbumFrames *frames) {
     SGRAlbumTrackFit *fit = objc_getAssociatedObject(cell, &kTrackFitKey);
     CGFloat bottom = CGRectGetMaxY(row.bounds);
-    if (!fit && !credit.titleCentered) return bottom;
     UICollectionView *list = (id)cell.superview;
     if (![list isKindOfClass:UICollectionView.class] ||
         ![list.collectionViewLayout isKindOfClass:UICollectionViewCompositionalLayout.class] ||
@@ -1421,13 +1485,18 @@ static CGFloat fitTrack(UICollectionViewCell *cell, UIView *row, SGRCreditChange
         return bottom;
     }
     NSString *category = cell.traitCollection.preferredContentSizeCategory;
-    UILabel *title = credit.title;
-    BOOL compact = credit.titleCentered && title.numberOfLines == 1 && title.text.length &&
+    if (!fit && (!cell.contentView.translatesAutoresizingMaskIntoConstraints ||
+        !CGRectEqualToRect([row convertRect:row.bounds toView:cell], cell.bounds))) return bottom;
+    BOOL compact = credit.titleCentered && singleLineSource(frames, title) && title.text.length &&
         UIContentSizeCategoryCompareToCategory(category, UIContentSizeCategoryLarge) != NSOrderedDescending &&
-        MAX(title.font.lineHeight, title.bounds.size.height) < kSingleLineHeight;
+        MAX(title.font.lineHeight, labelFrame(frames, title).size.height) < kSingleLineHeight &&
+        (fit ? fit.natural.height : cell.bounds.size.height) > kSingleLineHeight;
+    SGROrdinal *number = objc_getAssociatedObject(cell, &kOrdinal);
+    CGFloat heading = wrapTrackLabel(frames, title, number.titleLabel == title && number.inGutter);
+    CGFloat credits = title && SGRVisibleThroughRow(artist, row) ? wrapTrackLabel(frames, artist, NO) : 0;
+    CGFloat extra = heading + credits;
     if (!fit) {
-        if (!compact || cell.bounds.size.height <= kSingleLineHeight || !cell.contentView.translatesAutoresizingMaskIntoConstraints ||
-            !CGRectEqualToRect([row convertRect:row.bounds toView:cell], cell.bounds)) return bottom;
+        if (!compact && !extra) return bottom;
         fit = [SGRAlbumTrackFit new];
         fit.content = cell.contentView.subviews.firstObject;
         fit.category = category;
@@ -1436,18 +1505,39 @@ static CGFloat fitTrack(UICollectionViewCell *cell, UIView *row, SGRCreditChange
         fit.clipped = cell.clipsToBounds;
         objc_setAssociatedObject(cell, &kTrackFitKey, fit, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    if (fit.compact != compact) {
-        fit.compact = compact;
+    fit.titleOffset = -extra / 2;
+    if (!extra && fit.unclipped) {
+        for (UIView *view in fit.unclipped) view.clipsToBounds = YES;
+        fit.unclipped = nil;
+    }
+    if (extra) {
+        if (!fit.unclipped) fit.unclipped = [NSHashTable weakObjectsHashTable];
+        for (UIView *part in @[title.superview, artist.superview ?: row]) {
+            for (UIView *v = part; v && v != cell; v = v.superview) {
+                if (!v.clipsToBounds) continue;
+                [fit.unclipped addObject:v];
+                v.clipsToBounds = NO;
+            }
+        }
+        reserveLabel(frames, title, CGRectOffset(labelFrame(frames, title), 0, fit.titleOffset));
+        for (UIView *part in line) shiftTrackPart(fit, part, heading + fit.titleOffset);
+        if (!sg_trackNumbers) shiftTrackPart(fit, indicator, fit.titleOffset);
+        UIImageView *badge = credit.drawnBadge;
+        badge.frame = CGRectOffset(badge.frame, 0, fit.titleOffset);
+    }
+    CGFloat height = (compact ? kSingleLineHeight : fit.natural.height) + ceil(extra);
+    if (fit.height != height) {
+        fit.height = height;
         __weak UICollectionViewCell *weakCell = cell;
         dispatch_async(dispatch_get_main_queue(), ^{
             UICollectionViewCell *current = weakCell;
             if (current.superview != list || objc_getAssociatedObject(current, &kTrackFitKey) != fit ||
-                fit.compact != compact || current.contentView.subviews.firstObject != fit.content) return;
+                fit.height != height || current.contentView.subviews.firstObject != fit.content) return;
             NSIndexPath *path = [list indexPathForCell:current];
-            if (path) SGRFitHeight(list.collectionViewLayout, path, compact ? kSingleLineHeight : fit.natural.height);
+            if (path) SGRFitHeight(list.collectionViewLayout, path, height);
         });
     }
-    if (!compact && cell.bounds.size.height == fit.natural.height) restoreTrackFit(cell);
+    if (!compact && !extra && cell.bounds.size.height == fit.natural.height) restoreTrackFit(cell);
     else placeTrack(cell, fit);
     return CGRectGetMaxY([cell convertRect:cell.bounds toView:row]);
 }
@@ -1495,7 +1585,7 @@ static void applyRow(UIView *cell, UIView *page) {
     if (inRow) [title.superview layoutIfNeeded];
     if (container && container != subtitle) [subtitle.superview layoutIfNeeded];
     if (inRow) [subtitle layoutIfNeeded];
-    NSArray<UIView *> *line = sg_trackNumbers || inRow ? lineOf(row, container ?: subtitle) : nil;
+    NSArray<UIView *> *line = lineOf(row, container ?: subtitle);
     SGRGutter gutter = gutterOf(page, row, title, rtl);
     if (countsPlace() == SGRAlbumPlayCountsInMenu) watchMenu(cell, row);
     BOOL mark = NO;
@@ -1512,10 +1602,17 @@ static void applyRow(UIView *cell, UIView *page) {
     if (!number) restoreOrdinal(cell);
     if (inRow) applyCount(cell, row, page, line, title, frames);
     applyCredit(cell, row, page, container, subtitle, title, wrapper, frames);
+    SGRCreditChange *credit = objc_getAssociatedObject(cell, &kChangeKey);
+    CGFloat bottom = fitTrack((id)cell, row, credit, title, onlyLabel(subtitle), line, indicator, frames);
+    SGRAlbumTrackFit *fit = objc_getAssociatedObject(cell, &kTrackFitKey);
     if (frames.count) {
         NSMutableArray *checks = [NSMutableArray array];
         for (UILabel *label in frames.keyEnumerator.allObjects) {
             SGRAlbumLabelFrame *frame = [frames objectForKey:label];
+            BOOL wrapped = frame.settled.size.height > frame.natural.size.height;
+            if (!wrapped || label != number.titleLabel || !number.inGutter) alignContinuation(label, frame, NO);
+            if (!wrapped && frame.wrapped && label.numberOfLines == kTrackLines) label.numberOfLines = 1;
+            frame.wrapped = wrapped;
             BOOL restored = CGRectEqualToRect(frame.natural, frame.settled);
             keepLabelLayout(cell, label, frame.settled, restored ? nil : checks);
             if (restored) [frames removeObjectForKey:label];
@@ -1526,17 +1623,15 @@ static void applyRow(UIView *cell, UIView *page) {
     objc_setAssociatedObject(row, &kRowSizeKey, [NSValue valueWithCGSize:row.bounds.size], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     // Under the text where it is drawn: after the numbers' column where the text was moved past it, else at the margin.
     CGFloat column = columnOf(gutter, rtl);
-    SGRCreditChange *credit = objc_getAssociatedObject(cell, &kChangeKey);
-    CGFloat bottom = fitTrack((id)cell, row, credit);
     applyHairline(row, !number.inGutter ? SGRSideMargin : rtl ? CGRectGetWidth(row.bounds) - column : column, rtl, bottom);
     if (number) {
         UILabel *title = number.titleLabel;
         if (number.inGutter) {
-            placeOrdinal(number, row);
+            placeOrdinal(number, row, fit.titleOffset);
             if (indicator && !mark) centreSignal(number, row, indicator);
         } else {
             CGRect frame = number.slot;
-            frame.origin.y = CGRectGetMidY([title convertRect:title.bounds toView:row]) - frame.size.height / 2;
+            frame.origin.y = CGRectGetMinY([title convertRect:title.bounds toView:row]);
             if (!CGRectEqualToRect(number.frame, frame)) number.frame = frame;
         }
     }
@@ -1587,8 +1682,7 @@ static void rowLaidOut(UIView *view) {
         }
     }
     BOOL wantDrawn = badge != nil && style != SGRExplicitBadgeHidden;
-    if ((applied.artistHidden && occupied == applied.titleCentered) ||
-        (applied && !applied.artistHidden && applied.badge && occupied != applied.subtitleOccupied) ||
+    if ((applied && occupied != applied.subtitleOccupied) ||
         badge != applied.badge || other != applied.otherBadge ||
         (!applied.badgeSkipped && (wantDrawn != (applied.drawnBadge != nil))))
         [cell setNeedsLayout];
@@ -1656,13 +1750,19 @@ static void motionBatch(UICollectionView *list, NSInteger delta) {
     if (!fit) return %orig;
     if (fit.content != cell.contentView.subviews.firstObject || !trackPage(cell) ||
         fit.natural.width != attributes.size.width || ![fit.category isEqual:cell.traitCollection.preferredContentSizeCategory]) {
-        [UIView performWithoutAnimation:^{ restoreTrackFit(cell); }];
+        [UIView performWithoutAnimation:^{
+            objc_setAssociatedObject(cell, &kTitleLayout, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            restoreTrackFit(cell);
+            restoreSignal(cell);
+            restoreCredit(cell);
+            restoreLabels(cell);
+        }];
         [cell setNeedsLayout];
         return %orig;
     }
     UICollectionViewLayoutAttributes *natural = %orig;
     UICollectionViewLayoutAttributes *result = [natural copy];
-    result.size = CGSizeMake(result.size.width, fit.compact ? kSingleLineHeight : fit.natural.height);
+    result.size = CGSizeMake(result.size.width, fit.height);
     return result;
 }
 
@@ -1678,6 +1778,7 @@ static void motionBatch(UICollectionView *list, NSInteger delta) {
     objc_setAssociatedObject(cell, &kTitleLayout, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [UIView performWithoutAnimation:^{
         restoreSignal(cell);
+        restoreTrackShifts(objc_getAssociatedObject(cell, &kTrackFitKey));
         restoreCredit(cell);
     }];
     // Flagged again below while it is still an album's track row.
@@ -1744,6 +1845,13 @@ static void motionBatch(UICollectionView *list, NSInteger delta) {
 %end
 
 %group SGRLoadedCreditLayouts
+%hook SPTEncoreLabel
+- (void)layoutSubviews {
+    %orig;
+    void (^layout)(UIView *) = objc_getAssociatedObject(self, &kEncoreLayout);
+    if (layout) layout((UIView *)self);
+}
+%end
 %hook _TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI9TitleView
 - (void)layoutSubviews {
     UIView *cell = cellOf((UIView *)self);

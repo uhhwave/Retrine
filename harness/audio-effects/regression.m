@@ -85,6 +85,49 @@ static void contention(void) {
     SGDSPEngineFree(engine);
 }
 
+static void faultDuringChanges(void) {
+    SGDSPEngine *engine = SGDSPEngineCreate(48000);
+    SGDSPEngineSetOutput(engine, 0, -12, 10);
+    SGDSPEngineSetReverb(engine, true, 0, 0);
+    const char *bad = "SR_44100:1e40,0,0,0,0\nSR_48000:1e40,0,0,0,0";
+    check(SGDSPEngineSetDDC(engine, true, bad, NULL, 0), "load a stable filter that exceeds Float32 headroom");
+    float left[kSGDSPEngineBlock], right[kSGDSPEngineBlock];
+    constantBlock(engine, left, right);
+    constantBlock(engine, left, right);
+    check(left[0] == 0 && right[0] == 0 && SGDSPEngineReadStats(engine, false).numericalFaults == (1u << SlotDDC),
+          "overflow silences the offending block");
+
+    atomic_store(&setterEntered, false);
+    atomic_store(&releaseSetter, false);
+    atomic_store(&holdParameters, true);
+    pthread_t writer;
+    pthread_create(&writer, NULL, changeRoom, engine);
+    HARNESS_AWAIT(atomic_load(&setterEntered));
+    dispatch_group_t config = dispatch_group_create();
+    dispatch_queue_t queue = dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0);
+    dispatch_group_async(config, queue, ^{ SGDSPEngineCollect(engine); });
+    dispatch_group_async(config, queue, ^{
+        SGDSPEngineSetDDC(engine, false, NULL, NULL, 0);
+        SGDSPEngineSetDDC(engine, true, "SR_44100:0.125,0,0,0,0\nSR_48000:0.125,0,0,0,0", NULL, 0);
+    });
+    bool limited = true;
+    for (int i = 0; i < 3; i++) {
+        constantBlock(engine, left, right);
+        for (unsigned j = 0; j < kSGDSPEngineBlock; j++)
+            limited &= fabsf(left[j] - 0.25118864f) < 1e-6 && fabsf(right[j] - 0.25118864f) < 1e-6;
+    }
+    atomic_store(&releaseSetter, true);
+    pthread_join(writer, NULL);
+    atomic_store(&holdParameters, false);
+    dispatch_group_wait(config, DISPATCH_TIME_FOREVER);
+    check(limited, "mandatory limiter holds during fault bypass and concurrent configuration");
+    for (int i = 0; i < 8; i++) constantBlock(engine, left, right);
+    SGDSPEngineStats stats = SGDSPEngineReadStats(engine, false);
+    check(stats.faults == 1 && !stats.numericalFaults && fabsf(left[0] - 0.125f) < 1e-5 && fabsf(right[0] - 0.125f) < 1e-5,
+          "collection cannot retire the user's healthy replacement");
+    SGDSPEngineFree(engine);
+}
+
 typedef struct {
     SGRenderGate gate;
     atomic_bool closed, transferred;
@@ -128,6 +171,7 @@ int main(int argc, const char **argv) {
         limiter();
         if (argc == 1 || strcmp(argv[1], "limiter")) {
             contention();
+            faultDuringChanges();
             admission();
         }
         return failures ? 1 : 0;

@@ -466,9 +466,24 @@ static UIView *partView(UIView *parent, UIView *child, NSString *identifier) {
     child.frame = CGRectMake(0,0,48,48); child.accessibilityIdentifier = identifier;
     [parent addSubview:child]; return child;
 }
+@interface PopularCoverCell : UICollectionViewCell
+@property (nonatomic) NSUInteger lookups;
+@property (nonatomic) BOOL followLayout;
+@end
+@implementation PopularCoverCell
+- (NSString *)accessibilityIdentifier {
+    _lookups++;
+    return super.accessibilityIdentifier;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (_followLayout) CoverFixtureArtist(self);
+}
+@end
+
 static void artistAndRevision(void) {
     window.rootViewController = [UIViewController new];
-    UICollectionViewCell *cell = [[UICollectionViewCell alloc] initWithFrame:CGRectMake(20,70,240,64)];
+    PopularCoverCell *cell = [[PopularCoverCell alloc] initWithFrame:CGRectMake(20,70,240,64)];
     [window.rootViewController.view addSubview:cell];
     UIView *loaded = partView(cell.contentView, [UIView new], @"Components.UI.RetrievalRowElementUI_Loaded");
     UIView *row = partView(loaded, [UIView new], @"Encore.ListRow");
@@ -480,16 +495,46 @@ static void artistAndRevision(void) {
     partView(row, [UIView new], @"Components.UI.PlayIndicator");
     [state.track setValue:@"spotify:track:0000000000000000000001" forKey:@"URI"];
     [state.track setValue:@{@"album_uri":albumA} forKey:@"metadata"];
-    playingBars = @NO; setting(YES); holdRead = YES;
+    playingBars = @YES; setting(YES); holdRead = YES;
+    cell.lookups = 0;
     CoverFixtureArtist(cell);
+    HARNESS_CHECK(cell.lookups == 1 && SGRHasMountedBars(cell));
     HARNESS_AWAIT(heldRead != nil);
     menu.accessibilityIdentifier = @"Components.UI.ContextMenuButton-0000000000000000000002";
+    cell.lookups = 0;
     heldRead(); heldRead = nil;
-    HARNESS_CHECK(!video(art));
+    HARNESS_CHECK(cell.lookups > 0 && !video(art));
+    CoverFixtureArtist(cell);
+    HARNESS_CHECK(!SGRHasMountedBars(cell));
     menu.accessibilityIdentifier = menuA;
+    holdRead = YES;
+    CoverFixtureArtist(cell);
+    HARNESS_AWAIT(heldRead != nil);
+    UIImageView *old = art;
+    old.accessibilityIdentifier = nil;
+    art = (id)partView(row, [UIImageView new], @"Encore.ImageView");
+    cell.lookups = 0;
+    heldRead(); heldRead = nil;
+    HARNESS_CHECK(cell.lookups > 0 && !video(old) && !video(art));
+    [old removeFromSuperview];
     CoverFixtureArtist(cell);
     HARNESS_AWAIT(video(art).readyForDisplay);
-    setting(NO); holdRead = YES; setting(YES); CoverFixtureArtist(cell);
+    HARNESS_CHECK(SGRHasMountedBars(cell));
+    setting(NO);
+    cell.lookups = 0;
+    CoverFixtureArtist(cell);
+    HARNESS_CHECK(cell.lookups == 1 && SGRHasMountedBars(cell) && !video(art));
+    cell.followLayout = YES;
+    leading.alpha = 0;
+    HARNESS_AWAIT(!SGRHasMountedBars(cell));
+    leading.alpha = 1;
+    HARNESS_AWAIT(SGRHasMountedBars(cell));
+    cell.followLayout = NO;
+    playingBars = @NO;
+    cell.lookups = 0;
+    CoverFixtureArtist(cell);
+    HARNESS_CHECK(!cell.lookups && !SGRHasMountedBars(cell));
+    holdRead = YES; setting(YES); CoverFixtureArtist(cell);
     HARNESS_AWAIT(heldRead != nil);
     NSNumber *revision = SGAlbumCoverGeneration(albumA);
     HARNESS_CHECK(revision && SGAlbumCoverPeekRecord(albumA) && SGAlbumCoverRemove(albumA,nil));

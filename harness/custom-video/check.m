@@ -74,17 +74,23 @@ static void checkMenus(void) {
 @property (nonatomic) BOOL muted, allowsExternalPlayback, preventsDisplaySleepDuringVideoPlayback;
 @property (nonatomic) CMTime currentTime;
 @property (nonatomic, strong) AVPlayerItem *currentItem;
+@property (nonatomic) BOOL deferred;
+@property (nonatomic, copy) void (^pending)(BOOL);
 @end
 @implementation MovieClock
 - (AVPlayerStatus)status { return AVPlayerStatusReadyToPlay; }
 - (void)pause { self.rate = 0; }
 - (void)seekToTime:(CMTime)time toleranceBefore:(CMTime)left toleranceAfter:(CMTime)right completionHandler:(void (^)(BOOL))done {
     self.currentTime = time;
-    done(YES);
+    if (self.deferred) {
+        check(!self.pending, @"one outstanding seek");
+        self.pending = done;
+    } else done(YES);
 }
 @end
 
 @interface Playback : SGCustomVideoPlayback
+@property (nonatomic) double seekClock;
 @end
 @implementation Playback
 - (AVPlayer *)newPlayerWithItem:(AVPlayerItem *)item {
@@ -183,7 +189,10 @@ static void selectSong(NSString *uri) {
 @end
 
 static UIView *find(UIView *view, Class type, NSString *label) {
-    if ([view isKindOfClass:type] && (!label || [view.accessibilityLabel isEqual:label])) return view;
+    if ([view isKindOfClass:type]) {
+        NSString *value = type == UILabel.class ? ((UILabel *)view).text : view.accessibilityLabel;
+        if (!label || [value isEqual:label]) return view;
+    }
     for (UIView *child in view.subviews) {
         UIView *match = find(child, type, label);
         if (match) return match;
@@ -405,6 +414,57 @@ static void checkSleepPolicy(SGCustomVideoStore *store) {
     NSLog(@"PASS: real AVPlayer muted, inline/fullscreen display sleep policy");
 }
 
+static void drainSeekCompletion(void) {
+    __block BOOL drained = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{ drained = YES; });
+    waitFor(^BOOL { return drained; }, @"seek reconciliation");
+}
+
+static void finishSeek(MovieClock *clock, BOOL success) {
+    void (^done)(BOOL) = clock.pending;
+    check(done != nil, @"expected deferred seek");
+    clock.pending = nil;
+    done(success);
+    drainSeekCompletion();
+}
+
+static void slowSeeks(Playback *playback, MovieClock *clock) {
+    clock.deferred = YES;
+    for (NSNumber *speed in @[@1, @1.5]) {
+        song.playbackSpeed = speed.doubleValue;
+        song.position = 0.375;
+        report();
+        playback.seekClock += 0.5;
+        song.position += 0.5 * song.playbackSpeed;
+        finishSeek(clock, YES);
+        check(CMTimeGetSeconds(clock.currentTime) == (speed.doubleValue == 1 ? 1.375 : 1.875),
+              [NSString stringWithFormat:@"speed-scaled latency correction at %@x: %f", speed, CMTimeGetSeconds(clock.currentTime)]);
+        clock.rate = 0;
+        playback.seekClock += 0.875;
+        song.position += 0.875 * song.playbackSpeed;
+        finishSeek(clock, YES);
+        check(!clock.pending && clock.rate == song.playbackSpeed, @"slow correction resumes without chaining");
+    }
+    song.position = 0;
+    report();
+    playback.seekClock += 0.5;
+    song.position = 2.9;
+    report();
+    finishSeek(clock, YES);
+    check(CMTimeCompare(clock.currentTime, clock.currentItem.asset.duration) == 0, @"changed target clamped at clip end");
+    song.isPaused = YES;
+    song.positionAsOfTimestamp = 2.9;
+    report();
+    finishSeek(clock, YES);
+    check(clock.rate == 0 && CMTimeGetSeconds(clock.currentTime) == 2.9, @"paused scrub exact during seek");
+    song.positionAsOfTimestamp = 1;
+    finishSeek(clock, NO);
+    check(!clock.pending, @"cancelled seek never retries");
+    song.isPaused = NO;
+    song.position = 0.5;
+    report();
+}
+
 static void checkStationary(MovieClock *clock, double position, NSString *message) {
     song.position = position;
     projectPosition = YES;
@@ -513,10 +573,17 @@ static void checkStationary(MovieClock *clock, double position, NSString *messag
         song.position = 0.5;
         report();
         waitFor(^BOOL { return clock.rate == 1.5 && CMTimeGetSeconds(clock.currentTime) == 0.5; }, @"seek back into short clip");
+        drainSeekCompletion();
+        clock.currentTime = kCMTimeZero;
+        slowSeeks(playback, clock);
         [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
         check(!playback.player && clock.rate == 0, @"background releases player");
         [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
         waitFor(^BOOL { return playback.player.rate == 1.5; }, @"foreground recreates visible playback");
+        drainSeekCompletion();
+        song.position = 2;
+        finishSeek(clock, YES);
+        check(CMTimeGetSeconds(playback.player.currentTime) == 0.5, @"old seek cannot affect replacement player");
         visible = NO;
         [playback refresh];
         check(!playback.player, @"dismissal stops player");

@@ -8,9 +8,12 @@
 
 static NSUInteger checks;
 static NSUInteger associatedObjectLookups;
+static __weak UILabel *traversalProbe;
+static NSUInteger traversalReads;
 
 id SGHarnessGetAssociatedObject(id object, const void *key) {
     associatedObjectLookups++;
+    if (object == traversalProbe) traversalReads++;
     return objc_getAssociatedObject(object, key);
 }
 
@@ -939,6 +942,58 @@ static void checkPostActivationDefaultShortCircuit(UIWindow *window) {
            @"B1: zero mutations on ordinary label in Default mode after prior activation");
 }
 
+@interface TraversalProbe : UILabel
+@end
+@implementation TraversalProbe
+// Isolate hierarchy visits from UIKit-triggered label layout hooks.
+- (void)layoutSubviews {}
+@end
+
+static void checkNotificationRefresh(UIWindow *window) {
+    UIView *root = window.rootViewController.view;
+    TraversalProbe *probe = [TraversalProbe new];
+    [root addSubview:probe];
+    SGPlanLabelSetCustomText(@"Initial");
+    SGPlanLabelSetMode(SGPlanLabelModeCustom);
+    UILabel *target = [UILabel new];
+    target.text = @"Original";
+    target.accessibilityIdentifier = @"Components.UI.CurrentPlanCard.HeaderTitleLabel";
+    [root addSubview:target];
+    expect([target.text isEqual:@"Initial"], @"late plan label styled on insertion");
+    SGPlanLabelSetCustomText(@"Applied");
+    expect([target.text isEqual:@"Applied"], @"setter applies synchronously");
+    [root layoutIfNeeded];
+    traversalProbe = probe;
+    traversalReads = 0;
+    SGRefreshPlanLabels();
+    expect(traversalReads == 1, @"unchanged explicit refresh still walks");
+    traversalReads = 0;
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults setBool:YES forKey:@"fixture.unrelated"];
+    [defaults setObject:@"  Applied\n" forKey:SGKeyPlanLabelText];
+    [defaults setInteger:-42 forKey:SGKeyPlanLabelColor];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+        [NSNotificationCenter.defaultCenter postNotificationName:NSUserDefaultsDidChangeNotification object:defaults];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            expect(!traversalReads, @"unrelated, normalized and background notifications skip traversal");
+            for (int i = 0; i < 20; i++) {
+                [defaults setObject:[NSString stringWithFormat:@"Burst %d", i] forKey:SGKeyPlanLabelText];
+                [NSNotificationCenter.defaultCenter postNotificationName:NSUserDefaultsDidChangeNotification object:defaults];
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (![target.text isEqual:@"Burst 19"] || traversalReads != 1)
+                    HARNESS_FAIL(@"burst expected one walk with final value, got %lu walks and %@", (unsigned long)traversalReads, target.text);
+                SGPlanLabelSetMode(SGPlanLabelModeDefault);
+                expect([target.text isEqual:@"Original"], @"Default restores immediately before notification delivery");
+                [defaults removeObjectForKey:@"fixture.unrelated"];
+                clearPlanLabelDefaults();
+                printf("plan-label: %lu checks passed\n", (unsigned long)checks);
+                exit(0);
+            });
+        });
+    });
+}
+
 @interface PlanLabelScene : UIResponder <UIWindowSceneDelegate>
 @property (nonatomic, strong) UIWindow *window;
 @end
@@ -967,9 +1022,8 @@ static void checkPostActivationDefaultShortCircuit(UIWindow *window) {
             checkSetterSequenceTypographyRestore(window);
             checkAccessibilityRestore(window);
             checkPostActivationDefaultShortCircuit(window);
-            printf("plan-label: %lu checks passed\n", (unsigned long)checks);
+            checkNotificationRefresh(window);
         }
-        exit(0);
     });
 }
 

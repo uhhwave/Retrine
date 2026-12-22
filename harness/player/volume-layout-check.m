@@ -2,6 +2,7 @@
 #import <objc/runtime.h>
 
 static char kReachKey;
+static BOOL SGClassNamed(Class cls, NSString *marker) { return [NSStringFromClass(cls) containsString:marker]; }
 static NSString *const SGRKeyPlayerVolume = @"harness.volume";
 // The Volume switch, on unless HARNESS_VOLUME=0; production reads it once per launch.
 static BOOL SGEnabled(NSString *key) {
@@ -73,6 +74,8 @@ static BOOL SGRPlayerLyricsFadeView(UIView *view, BOOL fits) {
 @end
 @implementation SPTVideoSurfaceImpl
 @end
+@interface ScopedSPTVideoSurfaceImplView : SPTVideoSurfaceImpl @end
+@implementation ScopedSPTVideoSurfaceImplView @end
 
 static BOOL sg_volumeResigned;
 static BOOL volumeAppIsActive(void) { return !sg_volumeResigned; }
@@ -876,7 +879,7 @@ static BOOL checkVideoClampAndChapterSlider(void) {
         // must NOT collapse rhythm or hide volume.
         _TtC28NowPlaying_ContentLayersImpl31VerticalVideoCellImplementation *verticalCell =
             [[_TtC28NowPlaying_ContentLayersImpl31VerticalVideoCellImplementation alloc] initWithFrame:player.bounds];
-        SPTVideoSurfaceImpl *verticalSurface = [[SPTVideoSurfaceImpl alloc] initWithFrame:player.bounds];
+        SPTVideoSurfaceImpl *verticalSurface = [[ScopedSPTVideoSurfaceImplView alloc] initWithFrame:player.bounds];
         verticalSurface.attached = YES;
         [verticalCell addSubview:verticalSurface];
         [player insertSubview:verticalCell atIndex:0];
@@ -924,7 +927,7 @@ static BOOL checkVideoClampAndChapterSlider(void) {
         _TtC28NowPlaying_ContentLayersImpl23HorizontalVideoCellImpl *videoCell =
             [[_TtC28NowPlaying_ContentLayersImpl23HorizontalVideoCellImpl alloc] initWithFrame:videoLayer.bounds];
         [videoLayer addSubview:videoCell];
-        SPTVideoSurfaceImpl *surface = [[SPTVideoSurfaceImpl alloc] initWithFrame:videoCell.bounds];
+        SPTVideoSurfaceImpl *surface = [[ScopedSPTVideoSurfaceImplView alloc] initWithFrame:videoCell.bounds];
         surface.attached = YES;
         [videoCell addSubview:surface];
         [player insertSubview:videoLayer atIndex:0];

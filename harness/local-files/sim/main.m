@@ -247,6 +247,12 @@ static void installInfoFixture(void) {
         CHECK(@"a typed name turns Save on and holds a swipe", editor.navigationItem.rightBarButtonItem.enabled && editor.modalInPresentation);
         [editor performSelector:@selector(useCover:) withObject:redSquare()];
         CHECK(@"a picked cover is not stored before Save", !SGLocalFileEditFor(kURI));
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationProtectedDataWillBecomeUnavailable object:nil];
+        [editor performSelector:@selector(save)];
+        CHECK(@"a refused Save keeps the draft open for retry", !editor.navigationController.isBeingDismissed &&
+              visible(editor) && [fields[0].text isEqual:@"One More Time (Edit)"] && editor.navigationItem.rightBarButtonItem.enabled &&
+              !SGLocalFileEditFor(kURI));
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationProtectedDataDidBecomeAvailable object:nil];
     });
     shot(@"edited");
     STEP(visible([self editorOver:player]), ^{

@@ -151,6 +151,8 @@ static void bindBarPlay(UIView *page) {
 
 @class SGRPlaylistDescription;
 @interface SGRPlaylistHeaderInfo : SGRHeaderInfo
+@property(nonatomic, copy) NSString *rawDescription;
+@property(nonatomic, copy) NSString *plainDescription;
 @property(nonatomic, copy) NSString *playlistURI;
 @property(nonatomic, weak) UILabel *descriptionLabel;
 @property(nonatomic, strong) SGRPlaylistDescription *descriptionTarget;
@@ -958,7 +960,15 @@ static void showPlaylist(SGRPlaylistHeaderInfo *info, UIView *block, UIView *roo
     NSString *title = modelString(model, @"playlistName") ?: (artistPage ? artistTitle(block) : firstText(block, nil, 2));
     BOOL line = artistPage || sg_creatorLine;
     NSString *name = line && !liked ? creatorIn(block) : nil, *length = line ? lengthIn(block) : nil;
-    NSString *body = !liked && (artistPage || sg_description) ? plainText(modelString(model, @"playlistDescription")) : nil;
+    NSString *body = nil;
+    if (!liked && (artistPage || sg_description)) {
+        NSString *raw = modelString(model, @"playlistDescription");
+        if (raw != info.rawDescription && ![raw isEqualToString:info.rawDescription]) {
+            info.rawDescription = raw;
+            info.plainDescription = plainText(info.rawDescription);
+        }
+        body = info.plainDescription;
+    }
     if (artistPage) [info showTitle:title creator:name length:length about:body];
     else showDetails(info, title, name, length, body, root.bounds.size.width - 2 * 20);
 
@@ -1198,7 +1208,7 @@ static void applyScrims(UIView *headerRoot) {
     if (!bar) bar = NSClassFromString(@"_TtC28EncoreConsumerMobile_BaseKit19HeaderNavigationBar");
     UIView *navigation = firstOfClass(headerRoot, bar);
     for (UIView *sub in navigation.subviews) {
-        if (![NSStringFromClass(sub.class) containsString:@"GradientView"]) continue;
+        if (!SGClassNamed(sub.class, @"GradientView")) continue;
         SGRConcealView(sub);
         objc_setAssociatedObject(headerRoot, &kBarScrimKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -1213,6 +1223,17 @@ static void applyScrims(UIView *headerRoot) {
 // whole (device, trees/continuous/1.txt 2026-09-20, issue #53). So the paint comes off everything on the
 // plane as well, which is the same thing the field does to the rest of the page. The hero is left alone:
 // the picture is drawn in it.
+static void clearBackgroundTree(UIView *view, UIView *hero) {
+    if (view == hero) return;
+    if (SGClassNamed(view.class, @"GradientView")) {
+        SGRConcealView(view);
+    } else {
+        CGColorRef color = view.layer.backgroundColor;
+        if (color && SGIsBaseSurface(color)) view.backgroundColor = UIColor.clearColor;
+    }
+    for (UIView *child in view.subviews) clearBackgroundTree(child, hero);
+}
+
 static UIView *applyBackground(UIView *layout) {
     UIView *container = nil;
     for (UIView *v = layout.superview; v && !container; v = v.superview) {
@@ -1222,15 +1243,7 @@ static UIView *applyBackground(UIView *layout) {
     }
     UIView *plane = container.subviews.firstObject;
     SGRPlaylistHero *hero = objc_getAssociatedObject(plane, &kHeroKey);
-    SGForEachView(container, ^(UIView *v) {
-        if (hero && (v == hero || [v isDescendantOfView:hero])) return;
-        if ([NSStringFromClass(v.class) containsString:@"GradientView"]) {
-            SGRConcealView(v);
-            return;
-        }
-        CGColorRef color = v.layer.backgroundColor;
-        if (color && SGIsBaseSurface(color)) v.backgroundColor = UIColor.clearColor;
-    });
+    clearBackgroundTree(container, hero);
     return plane;
 }
 

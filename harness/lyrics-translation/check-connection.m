@@ -2,6 +2,7 @@
 #import "Shared/LyricsTranslation/ConnectionTest.h"
 #import <objc/runtime.h>
 NSURLSessionDataTask *SGLyricsTranslationRealSendOnce(NSURLRequest *, void (^)(NSData *, NSInteger, NSError *));
+NSURLSessionDataTask *SGLyricsTranslationRealSendOnceUpTo(NSURLRequest *, NSUInteger, void (^)(NSData *, NSInteger, NSError *));
 @interface SGConnectionFakeTask : NSObject
 @property BOOL cancelled;
 @end
@@ -69,13 +70,13 @@ static SGTranslationConnectionReport *connectionResult(SGConnectionTestKind kind
     if (kind == SGConnectionTestModels) {
         CHECK(connectionModelSends == beforeModels + 1 && connectionSends == before);
         connectionModelReply(data, status, error);
-        connectionModelReply(data, status, error); // Deliberately hostile duplicate transport callback.
+        connectionModelReply(nil, 401, nil); // A duplicate must not win while the first reply is being parsed.
     } else {
         CHECK(connectionSends == before + 1 && connectionModelSends == beforeModels);
         connectionReply(data, status, error);
         connectionReply(data, status, error);
     }
-    connectionDrain(); CHECK(calls == 1);
+    waitFor(^BOOL { return calls == 1; });
     connectionReply = nil;
     connectionModelReply = nil;
     return out;
@@ -133,6 +134,25 @@ static void checkConnectionModels(void) {
     CHECK(report.stage == SGConnectionCheckModels && report.reachable == SGConnectionFactYes &&
           report.authenticated == SGConnectionFactUnknown && report.models == SGConnectionFactUnknown);
     CHECK([report.problem containsString:@"could not be read"] && [report.diagnostic containsString:@"http=200"]);
+    for (NSNumber *stale in @[@NO, @YES]) {
+        __weak SGTranslationConnectionTest *pending;
+        __block NSUInteger calls = 0;
+        @autoreleasepool {
+            pending = SGTestOpenAIConnection(SGConnectionTestModels, ^(SGTranslationConnectionReport *result) { calls++; });
+        }
+        CHECK(pending);
+        NSData *data = connectionModels(@[@"offline-model"]);
+        deliverModelProbe(data, ^{
+            if (stale.boolValue) [openAIKeys removeAllObjects];
+            else [pending cancel];
+        }, ^{
+            connectionModelReply(data, 200, nil);
+            connectionModelReply(nil, 401, nil);
+            connectionModelReply = nil;
+        }, ^BOOL { return pending == nil; });
+        CHECK(connectionModelTask.cancelled && !calls);
+        connectionConfigure();
+    }
     connectionModelTransport = nil;
 }
 
@@ -179,6 +199,12 @@ static NSURLSessionConfiguration *connectionFixtureConfiguration;
 // Test the exact production redirect delegate separately: NSURLProtocol redirects are not portable.
 @interface SGLyricsTranslationRequest : NSObject <NSURLSessionDataDelegate>
 @end
+@implementation SGLyricsTranslationRequest (SGConnectionProbe)
+- (void)sg_session:(NSURLSession *)session task:(NSURLSessionDataTask *)task data:(NSData *)data {
+    CHECK(!NSThread.isMainThread && session.delegateQueue.maxConcurrentOperationCount == 1);
+    [self sg_session:session task:task data:data];
+}
+@end
 static void checkConnectionTransport(void) {
     Method original = class_getClassMethod(NSURLSessionConfiguration.class, @selector(ephemeralSessionConfiguration));
     Method fixture = class_getClassMethod(NSURLSessionConfiguration.class, @selector(sg_connectionEphemeral));
@@ -205,6 +231,21 @@ static void checkConnectionTransport(void) {
         });
         waitFor(^BOOL { return calls > 0; });
     }
+    Method receive = class_getInstanceMethod(SGLyricsTranslationRequest.class, @selector(URLSession:dataTask:didReceiveData:));
+    Method probe = class_getInstanceMethod(SGLyricsTranslationRequest.class, @selector(sg_session:task:data:));
+    method_exchangeImplementations(receive, probe);
+    const NSUInteger modelLimit = 8 * 1024 * 1024;
+    for (NSUInteger size = modelLimit; size <= modelLimit + 1; size++) {
+        connectionHTTPData = [NSMutableData dataWithLength:size];
+        __block NSUInteger calls = 0;
+        SGLyricsTranslationRealSendOnceUpTo(request, modelLimit, ^(NSData *data, NSInteger status, NSError *error) {
+            CHECK(NSThread.isMainThread && ++calls == 1 && status == 200);
+            if (size == modelLimit) CHECK(!error && [data isEqual:connectionHTTPData] && ![data isKindOfClass:NSMutableData.class]);
+            else CHECK(!data && error.code == NSURLErrorCancelled);
+        });
+        waitFor(^BOOL { return calls == 1; });
+    }
+    method_exchangeImplementations(receive, probe);
     connectionHTTPHold = YES;
     NSUInteger before = connectionHTTPStarts;
     __block NSUInteger calls = 0;

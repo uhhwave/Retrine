@@ -16,14 +16,13 @@ import time
 NOTE_EXITSTATUS = 0x04000000
 
 
-def wait_for_app(pid, stdout, stderr, deadline, live):
-    streams = [(stdout, sys.stdout.buffer), (stderr, sys.stderr.buffer)]
+def drain(streams):
+    for source, dest in streams:
+        shutil.copyfileobj(source, dest)
+        dest.flush()
 
-    def drain():
-        for source, dest in streams:
-            shutil.copyfileobj(source, dest)
-            dest.flush()
 
+def wait_for_app(pid, streams, deadline, live):
     with closing(select.kqueue()) as queue:
         # Simulator app PIDs are local Darwin PIDs on both Intel and ARM.
         # Subscribe before SIGCONT so even an immediate exit leaves a status.
@@ -45,7 +44,7 @@ def wait_for_app(pid, stdout, stderr, deadline, live):
             ready = queue.control([], len(events), remaining)
             if not ready:
                 raise TimeoutError
-            drain()
+            drain(streams)
             for event in ready:
                 if event.filter == select.KQ_FILTER_PROC:
                     return os.waitstatus_to_exitcode(event.data)
@@ -63,15 +62,20 @@ def launch(args):
         deadline = time.monotonic() + args.timeout
         # Follow and drain the same inodes from before launch through the exit event.
         with stdout.open("x+b") as out, stderr.open("x+b") as err:
+            streams = [(out, sys.stdout.buffer), (err, sys.stderr.buffer)]
             try:
                 result = subprocess.run([*cmd, args.udid, args.bundle, *args.app_args],
                                         stdout=subprocess.PIPE, text=True, timeout=args.timeout)
                 if result.returncode:
                     return result.returncode
                 pid = int(result.stdout.rsplit(":", 1)[1])
-                status = wait_for_app(pid, out, err, deadline, args.live)
-            except BaseException:
-                subprocess.run(["xcrun", "simctl", "terminate", args.udid, args.bundle], timeout=30)
+                status = wait_for_app(pid, streams, deadline, args.live)
+            except BaseException as error:
+                try:
+                    subprocess.run(["xcrun", "simctl", "terminate", args.udid, args.bundle], timeout=30)
+                finally:
+                    if isinstance(error, (TimeoutError, subprocess.TimeoutExpired)):
+                        drain(streams)
                 raise
         if status < 0:
             print(f"{args.bundle} died by signal {-status} ({signal.strsignal(-status)})", file=sys.stderr)

@@ -123,6 +123,8 @@ static NSArray *snapshot;
 static NSMutableArray *requests;
 static NSUInteger cancellations;
 NSArray *SAPOfflineLibraryCachedTracks(void) {return snapshot;}
+static void (^snapshotReady)(NSArray *);
+void SAPLoadOfflineLibrarySnapshot(void (^ready)(NSArray *)){snapshotReady=[ready copy];}
 dispatch_block_t SAPFetchOfflineLibrary(void(^progress)(NSUInteger,NSUInteger),void(^completion)(NSArray *,NSString *)) {
     [requests addObject:@{@"progress":[progress copy],@"completion":[completion copy]}];
     // Keep callback intentionally deliverable after cancel to check the real
@@ -204,7 +206,13 @@ int main(void) {@autoreleasepool {
     puts("PASS: superseded/dismissed callbacks ignored; successful empty refresh replaces old rows without blocking next check");
     root=openManager(@[]);[root viewDidAppear:NO];assert(requests.count==1 && !root.loadingSpinner.animating);
     root=openManager(nil);[root viewDidAppear:NO];assert(requests.count==1 && root.loadingSpinner.animating);
+    snapshotReady(@[b]);assert(!root.loadingSpinner.animating && [root.state.tracks isEqual:@[b]] && root.state.artists.count==1 && root.applications==1);
     deliver(0,@[a],nil);assert(!root.loadingSpinner.animating && root.state.tracks.count==1);
+    assert([root.state.tracks isEqual:@[a]]);
+    root=openManager(nil);[root viewDidAppear:NO];void (^olderSnapshot)(NSArray *)=snapshotReady;
+    [root refreshCatalog];olderSnapshot(@[a]);assert(!root.state.tracks);
+    deliver(1,@[],nil);snapshotReady(@[b]);assert([root.state.tracks isEqual:@[]]);
+    root=openManager(nil);[root viewDidAppear:NO];[root.state cancelWork];snapshotReady(@[a]);assert(!root.state.tracks);
     puts("PASS: cached empty results still revalidate; only the first uncached scan shows blocking loading");
     NSDictionary *unknown=@{@"uri":@"a",@"artist_name":@"Unknown artist",@"album_name":@"Unknown album"};
     root=openManager(@[unknown]);state=root.state;

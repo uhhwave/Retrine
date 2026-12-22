@@ -692,6 +692,53 @@ func TestPauseResumeCoalescingForcesAvailabilityAck(t *testing.T) {
 	}
 }
 
+func TestFailedResumeRejectsWorkUntilRecoveryAck(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		l, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		dev := &pauseDevice{}
+		events := make(chan int, 8)
+		e := &Engine{
+			dev: dev, listener: l, hasV4: true,
+			dnsServers:   []netip.Addr{netip.MustParseAddr("10.0.0.1")},
+			stateChanged: func(s int) { events <- s },
+		}
+		defer e.Close()
+		if err := e.SetPaused(true); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-events; got != enginePaused {
+			t.Fatalf("pause event = %d", got)
+		}
+		dev.failUp.Store(true)
+		if err := e.SetPaused(false); err != nil {
+			t.Fatal(err)
+		}
+		if got := <-events; got != engineUnavailable {
+			t.Fatalf("failed resume event = %d", got)
+		}
+		if _, err := e.Resolve("1.1.1.1", time.Second); !errors.Is(err, errPaused) {
+			t.Fatalf("resolve while down: %v", err)
+		}
+		if _, err := e.dial("1.1.1.1", 443); !errors.Is(err, errPaused) {
+			t.Fatalf("dial while down: %v", err)
+		}
+		dev.failUp.Store(false)
+		if got := <-events; got != engineAvailable {
+			t.Fatalf("resume ACK = %d", got)
+		}
+		if _, err := e.Resolve("1.1.1.1", time.Second); err != nil {
+			t.Fatalf("work rejected after ACK: %v", err)
+		}
+		synctest.Wait()
+		if len(events) != 0 {
+			t.Fatalf("unexpected extra event = %d", <-events)
+		}
+	})
+}
+
 func TestResumeUsesUpWithBoundedRetriesAndNeverBindUpdateWhenDown(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		l, err := net.Listen("tcp4", "127.0.0.1:0")

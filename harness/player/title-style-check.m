@@ -4,7 +4,9 @@
 // Then the title row as 9.2.0 builds it (runRow): the title reaching the ⋯ and one explicit mark after it, closed and
 // slid beside the lyrics' thumbnail as PlayerLyrics.x moves it.
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
 #import "Core/SGCore.h"
+#import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Fonts/Fonts.h"
 #import "Shared/Player/PlayerState.h"
 #import "Redesigned/Kit/SGRKit.h"
@@ -23,9 +25,15 @@ static int checked, failed;
 SGAppFont SGAppFontDrawn(void) { return drawn; }
 BOOL SGRStarAddOn(void) { return starAdd; }
 BOOL SGRedesignedUI(void) { return YES; }
-BOOL SGFlag(NSString *key, BOOL fallback) { return fallback; }
+static BOOL simplify;
+BOOL SGFlag(NSString *key, BOOL fallback) { return [key isEqual:SGKeyLyricsSimplifyTitles] ? simplify : fallback; }
 static NSInteger badgeStyle = -1;
-NSInteger SGInt(NSString *key, NSInteger fallback) { return [key isEqual:SGRKeyExplicitBadgeStyle] ? badgeStyle : fallback; }
+static NSUInteger badgeReads;
+NSInteger SGInt(NSString *key, NSInteger fallback) {
+    if (![key isEqual:SGRKeyExplicitBadgeStyle]) return fallback;
+    badgeReads++;
+    return badgeStyle;
+}
 static void selectBadge(SGRExplicitBadgeStyle style) {
     badgeStyle = style;
     [NSNotificationCenter.defaultCenter postNotificationName:SGRExplicitBadgeDidChangeNotification object:nil];
@@ -147,10 +155,20 @@ static NSString *const kShapeNames[] = {@"with the ⋯ in the add button's slot"
 // The pill as 9.2.0 draws "건너뛰기": a 16 pt icon, the word and 13 pt insets (design/issue28/IMG_0116.png, 91 pt).
 static const CGFloat kPillWidth = 91;
 
+@interface PhoneTitleRow : UIStackView
+@end
+@implementation PhoneTitleRow
+- (UITraitCollection *)traitCollection {
+    return [[super traitCollection] traitCollectionByModifyingTraits:^(id<UIMutableTraits> traits) {
+        traits.userInterfaceIdiom = UIUserInterfaceIdiomPhone;
+    }];
+}
+@end
+
 static Row buildRow(UIWindow *window, NSString *title, BOOL rtl, RowShape shape, NSString *artistText) {
     Row r = {0};
     r.unit = [[UIView alloc] initWithFrame:CGRectMake(0, 200, 402, 64)];
-    r.row = [[UIStackView alloc] initWithFrame:CGRectMake(32, 8, 338, 48)];
+    r.row = [[PhoneTitleRow alloc] initWithFrame:CGRectMake(32, 8, 338, 48)];
     r.row.spacing = 12;
     r.element = [UIView new];
     [r.element setContentHuggingPriority:UILayoutPriorityDefaultLow - 1 forAxis:UILayoutConstraintAxisHorizontal];
@@ -331,6 +349,25 @@ static BOOL shownWhole(UIView *view) {
     return YES;
 }
 
+static void checkQuietFade(UIView *view, NSArray<NSNumber *> *steps) {
+    settle();
+    NSUInteger before = badgeReads;
+    for (NSNumber *step in steps) {
+        view.alpha = step.doubleValue;
+        settle();
+        check(badgeReads == before, @"same-side opacity changes leave the title row alone");
+    }
+}
+
+static void checkQuietSlide(CGFloat slide) {
+    settle();
+    NSUInteger before = badgeReads;
+    SGRShownTitleSlide(slide);
+    SGRShownTitleSlide(slide);
+    settle();
+    check(badgeReads == before, @"repeating the current slide leaves the title row alone");
+}
+
 static void runRow(UIWindow *window) {
     drawn = SGAppFontSystem;
     lyricsOpen = NO;
@@ -339,10 +376,14 @@ static void runRow(UIWindow *window) {
     cold.thumb.hidden = NO;
     UIView *tilt = [[HeaderCoverArtTiltView alloc] initWithFrame:CGRectMake(0, 0, 48, 48)];
     tilt.hidden = YES;
+    cold.thumb.alpha = 0;
     [cold.thumb addSubview:tilt];
     cold.ageHolder.hidden = NO;
     [cold.row layoutIfNeeded];
     SGRShownTitleWatch(cold.unit);
+    cold.title.label.font = cold.artist.label.font = [UIFont systemFontOfSize:12];
+    check(cold.title.label.font.pointSize == 20 && cold.artist.label.font.pointSize == 20,
+          @"ordinary title and artist still intercept Spotify's setters");
     CGRect first = [cold.title convertRect:cold.title.bounds toView:cold.unit];
     CGRect markFrame = inRow(cold, drawnMark(cold));
     check(first.origin.x == 32 && first.size.width == 288 && markFrame.size.width > 0 &&
@@ -353,8 +394,14 @@ static void runRow(UIWindow *window) {
           CGRectEqualToRect(markFrame, inRow(cold, drawnMark(cold))), @"collapsing the header after a drag does not move the mark or title");
     cold.thumb.hidden = NO;
     tilt.hidden = NO;
-    SGRShownTitleWatch(cold.unit);
+    settle();
+    checkQuietFade(cold.thumb, @[@0.003, @0.009]);
+    cold.thumb.alpha = 0.011;
+    settle();
     check(CGRectGetMinX(inRow(cold, cold.title)) == 60, @"visible episode cover takes its width and gap again");
+    cold.thumb.alpha = 0.009;
+    settle();
+    check(CGRectGetMinX(inRow(cold, cold.title)) == 0, @"transparent episode cover releases its gap");
     [cold.unit removeFromSuperview];
     // A plain song with a short title: the title's view reaches the ⋯, over Spotify's X and the add button's gap.
     Row r = buildRow(window, @"Whiplash - Remastered", NO, RowAddSlot, @"Metallica");
@@ -365,6 +412,28 @@ static void runRow(UIWindow *window) {
           [NSString stringWithFormat:@"the title's view ends at the ⋯ (%.1f, ⋯ at %.1f; Spotify's ended at 242)",
            CGRectGetMaxX(inRow(r, r.element)), CGRectGetMinX(r.more.frame)]);
     check(marksSeen(r) == 0, @"a song that is not explicit shows no mark");
+    checkQuietSlide(0);
+    CGFloat width = r.element.bounds.size.width;
+    SGRShownTitleSlide(kLyricsSlide);
+    check(r.element.bounds.size.width < width, @"changed slide narrows the title");
+    checkQuietSlide(kLyricsSlide);
+    SGRShownTitleSlide(0);
+    check(r.element.bounds.size.width == width, @"returning to zero restores the title width");
+
+    CGRect bounds = window.bounds;
+    window.bounds = CGRectMake(0, 0, 402, 874);
+    UIControl *control = [UIControl new];
+    [window addSubview:control];
+    check(SGRPlayerTitleSetVideoSwitch(control, NO, ^BOOL { return YES; }), @"title mounts the video switch");
+    r.unit.alpha = 0.01;
+    settle();
+    check(!SGRFindByIdentifier(r.row, SGRTitleVideoSwitchIdentifier, NULL), @"transparent unit releases the auxiliary slot");
+    r.unit.alpha = 1;
+    settle();
+    check(SGRFindByIdentifier(r.row, SGRTitleVideoSwitchIdentifier, NULL) != nil, @"visible unit restores the auxiliary slot");
+    SGRPlayerTitleSetVideoSwitch(nil, NO, nil);
+    [control removeFromSuperview];
+    window.bounds = bounds;
 
     // Explicit: Spotify shows both of its marks, as in IMG_2565.
     r.ageHolder.hidden = NO;
@@ -386,28 +455,37 @@ static void runRow(UIWindow *window) {
     ((UILabel *)e.subviews.firstObject).text = @"E";
     selectBadge(SGRExplicitBadgeSpotify);
     settle();
-    r.ageHolder.alpha = 0;
+    checkQuietFade(age, @[@0.7, @0.2, @1]);
+    checkQuietFade(r.ageHolder, @[@0.6, @0.011]);
+    r.ageHolder.alpha = 0.01;
     settle();
     check(!mark.hidden && [picture.image isEqual:[UIImage systemImageNamed:@"e.square.fill"]] &&
           mark.isAccessibilityElement && [mark.accessibilityLabel isEqual:@"Explicit"],
           @"changing only the age holder's opacity switches both the symbol and VoiceOver source to E");
+    checkQuietFade(r.ageHolder, @[@0.005, @0]);
     r.ageHolder.alpha = 1;
     settle();
     check([picture.image isEqual:[UIImage systemImageNamed:@"19.circle.fill"]] && [mark.accessibilityLabel isEqual:@"19"],
           @"restoring the age holder's opacity restores its symbol and VoiceOver label");
     for (NSNumber *choice in @[@(SGRExplicitBadgeE), @(SGRExplicitBadge19)]) {
         age.hidden = YES;
+        settle();
+        check([mark.accessibilityLabel isEqual:@"Explicit"], @"hidden glyph yields its VoiceOver label");
         selectBadge((SGRExplicitBadgeStyle)choice.integerValue);
         check(!mark.hidden && [mark.accessibilityLabel isEqual:@"Explicit"], @"VoiceOver uses the visible source when the age icon is hidden");
         e.subviews.firstObject.alpha = 0;
         settle();
         check(mark.hidden, @"shown holders with hidden and transparent glyphs produce no mark");
         e.subviews.firstObject.alpha = 1;
+        settle();
+        check(!mark.hidden, @"restoring glyph opacity restores the mark");
         CGRect bounds = e.bounds;
         e.bounds = CGRectZero;
         settle();
         check(mark.hidden, @"an empty icon contributes no mark even when its holder is shown");
         e.bounds = bounds;
+        settle();
+        check(!mark.hidden, @"restoring icon bounds restores the mark");
         age.hidden = NO;
     }
     selectBadge(SGRExplicitBadgeHidden);
@@ -798,6 +876,138 @@ static void runStar(UIWindow *window) {
     starAdd = NO;
 }
 
+@interface TitleObserver : NSObject
+@property (nonatomic) BOOL blanked;
+@end
+@implementation TitleObserver
+- (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    if ([key isEqual:@"text"] && ![(UILabel *)object text].length) self.blanked = YES;
+}
+@end
+
+static void runObservedRow(UIWindow *window, NSHashTable *lifetime) {
+    lyricsOpen = NO;
+    Row r = buildRow(window, @"First title", NO, RowBare, @"First artist");
+    UILabel *title = r.title.label, *artist = r.artist.label;
+    r.explicitHolder.hidden = NO;
+    [r.row layoutIfNeeded];
+    TitleObserver *observer = [TitleObserver new];
+    NSArray<UIView *> *views = @[title, artist, r.container, r.explicitHolder];
+    for (UIView *view in views) [lifetime addObject:view];
+    [lifetime addObject:r.row];
+    NSMutableArray *classes = [NSMutableArray array];
+    for (UIView *view in views) {
+        [view addObserver:observer forKeyPath:@"hidden" options:0 context:NULL];
+        if ([view isKindOfClass:UILabel.class]) [view addObserver:observer forKeyPath:@"text" options:0 context:NULL];
+        [classes addObject:object_getClass(view)];
+        if (![NSStringFromClass(object_getClass(view)) hasPrefix:@"NSKVONotifying_"]) HARNESS_FAIL(@"fixture requires KVO isa");
+    }
+    SGRShownTitleWatch(r.unit);
+    for (NSUInteger i = 0; i < views.count; i++) {
+        if (object_getClass(views[i]) != classes[i]) HARNESS_FAIL(@"title watch replaced KVO's class");
+    }
+    title.text = @"Whiplash - Remastered";
+    artist.text = @"Metallica";
+    simplify = YES;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGSimplifyTitlesDidChangeNotification object:nil];
+    settle();
+    check(!observer.blanked && [title.text isEqual:@"Whiplash - Remastered"] && [artist.text isEqual:@"Metallica"],
+          @"settings refresh keeps both observed labels' latest text");
+    lyricsOpen = YES;
+    SGRShownTitleRestyle();
+    check(title.font.pointSize == 17 && artist.font.pointSize == 15, @"observed labels restyle with their own roles");
+    lyricsOpen = NO;
+    SGRShownTitleRestyle();
+    settle();
+    UIView *mark = drawnMark(r);
+    check(r.explicitHolder.hidden && mark && marksSeen(r) == 1, @"observed explicit holder yields one replacement");
+    CGFloat start = CGRectGetMinX(mark.frame);
+    r.row.frame = CGRectMake(32, 8, 150, 48);
+    [r.row layoutIfNeeded];
+    settle();
+    check(r.title.layer.mask && CGRectGetMinX(mark.frame) < start && CGRectGetMaxX(mark.frame) <= r.row.bounds.size.width + 1,
+          @"observed container resize moves the mark and fades overflow");
+    // Keep the title box fixed: no stack spacing adjustment can trigger another layout.
+    CGRect fixed = r.element.frame;
+    [r.row removeArrangedSubview:r.element];
+    r.element.translatesAutoresizingMaskIntoConstraints = YES;
+    r.element.frame = fixed;
+    [r.row layoutIfNeeded];
+    settle();
+    CGFloat width = r.container.bounds.size.width;
+    title.text = @"Hi";
+    settle();
+    CGFloat shortX = CGRectGetMinX(mark.frame);
+    check(!r.title.layer.mask && shortX > title.intrinsicContentSize.width && shortX < width / 2,
+          @"short plain text clears the fade and brings the mark back beside the letters");
+    title.text = @"Whiplash - Remastered";
+    settle();
+    check(r.container.bounds.size.width == width && r.title.layer.mask && CGRectGetMinX(mark.frame) >= width,
+          @"long plain text alone fades and moves the mark to the fixed marquee's end");
+    title.attributedText = [[NSAttributedString alloc] initWithString:@"Hi" attributes:@{NSFontAttributeName:title.font}];
+    settle();
+    check(r.container.bounds.size.width == width && !r.title.layer.mask && fabs(CGRectGetMinX(mark.frame) - shortX) < 1,
+          @"short attributed text alone clears overflow and restores the short title's mark");
+    r.explicitHolder.hidden = YES;
+    settle();
+    check(marksSeen(r) == 0, @"Spotify can hide the replacement even while its holder is already hidden");
+    r.explicitHolder.hidden = NO;
+    settle();
+    check(r.explicitHolder.hidden && !mark.hidden && marksSeen(r) == 1, @"observed holder is hidden again without losing its mark");
+    for (NSNumber *hidden in @[@YES, @NO]) {
+        [r.explicitHolder removeFromSuperview];
+        SGRShownTitleRestyle();
+        check(r.explicitHolder.hidden != hidden.boolValue && mark.hidden,
+              @"detaching the observed holder restores Spotify's previous visibility");
+        r.explicitHolder.hidden = hidden.boolValue;
+        [r.badges insertArrangedSubview:r.explicitHolder atIndex:0];
+        SGRShownTitleRestyle();
+        settle();
+        check(r.explicitHolder.hidden && mark.hidden == hidden.boolValue && marksSeen(r) == (hidden.boolValue ? 0 : 1),
+              hidden.boolValue ? @"hidden while detached suppresses the replacement on reuse"
+                               : @"shown while detached restores the replacement on reuse");
+    }
+    for (UIView *view in views) {
+        if ([view isKindOfClass:UILabel.class]) [view removeObserver:observer forKeyPath:@"text"];
+        [view removeObserver:observer forKeyPath:@"hidden"];
+    }
+    r.explicitHolder.hidden = YES;
+    simplify = NO;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGSimplifyTitlesDidChangeNotification object:nil];
+    settle();
+    check(marksSeen(r) == 0 && !observer.blanked, @"removing Spotify's observers leaves the mark responsive");
+    [r.unit removeFromSuperview];
+}
+
+static void checkObservedTeardown(UIWindow *window) {
+    NSHashTable *lifetime = [NSHashTable weakObjectsHashTable];
+    @autoreleasepool {
+        runObservedRow(window, lifetime);
+    }
+    @autoreleasepool {
+        [CATransaction flush];
+        settle();
+    }
+    check(!lifetime.allObjects.count, [NSString stringWithFormat:@"held holder, labels, container and row deallocate together; remaining: %@", lifetime.allObjects]);
+    TitleObserver *observer = [TitleObserver new];
+    UIView *holder = [UIView new];
+    UILabel *title = [UILabel new];
+    [holder addObserver:observer forKeyPath:@"hidden" options:0 context:NULL];
+    [title addObserver:observer forKeyPath:@"text" options:0 context:NULL];
+    holder.hidden = YES;
+    title.text = @"Next";
+    [holder removeObserver:observer forKeyPath:@"hidden"];
+    [title removeObserver:observer forKeyPath:@"text"];
+    check(holder.hidden && [title.text isEqual:@"Next"] && !observer.blanked, @"fresh views accept KVO after held row teardown");
+}
+
+__attribute__((objc_runtime_name("_TtC6Encore5Title")))
+@interface SwiftNamedTitle : UILabel @end
+@implementation SwiftNamedTitle @end
+__attribute__((objc_runtime_name("Encore.Artist")))
+@interface SwiftNamedArtist : UILabel @end
+@implementation SwiftNamedArtist @end
+
 static void run(UIWindow *window) {
     window.traitOverrides.displayScale = 3;
     NSString *titleText = @"밤양갱", *artistText = @"비비 (BIBI)";
@@ -805,7 +1015,7 @@ static void run(UIWindow *window) {
     UIView *unit = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 402, 120)];
     UIView *marquee = [[UIView alloc] initWithFrame:CGRectMake(32, 0, 338, 40)];
     marquee.accessibilityIdentifier = @"now-playing-title-label";
-    UILabel *title = [UILabel new], *artist = [UILabel new];
+    UILabel *title = [SwiftNamedTitle new], *artist = [SwiftNamedArtist new];
     artist.accessibilityIdentifier = @"now-playing-subtitle-label";
     [marquee addSubview:title];
     [unit addSubview:marquee];
@@ -857,6 +1067,7 @@ static void run(UIWindow *window) {
     runShapes(window);
     runPill(window);
     runStar(window);
+    checkObservedTeardown(window);
     printf("title style checks: %d of %d right -- %s\n", checked - failed, checked, failed ? "FAIL" : "PASS");
     fflush(stdout);
     exit(failed ? 1 : 0);

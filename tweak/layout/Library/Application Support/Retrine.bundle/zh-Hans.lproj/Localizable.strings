@@ -655,7 +655,7 @@
 "settings.artist.hide_in_header.header" = "在页头中隐藏";
 "settings.artist.hide_on_page.footer" = "视频和各标签页默认隐藏；关闭对应开关即可显示。其余项目默认显示。";
 "settings.artist.hide_on_page.header" = "在艺人页中隐藏";
-"settings.artist.hide_on_page.note" = "仅适用于英文版 Spotify。";
+"settings.artist.hide_on_page.note" = "根据 Spotify 的语言设置，部分内容板块可能仍会显示。";
 "settings.artist.listeners_in_about.subtitle" = "Spotify 的“简介”会显示该数字。隐藏“简介”可将其保留在艺人姓名下方。";
 "settings.artist.listeners_in_about.title" = "在“简介”中显示每月听众数";
 "settings.artist.logo.accent" = "强调色";
@@ -1041,6 +1041,7 @@
 
 "settings.environment.app_changes.message" = "Retrine 的部分功能需要对应用作改动，而这只有其 IPA 构建才能做到。没有这些改动时，%@。请用 Retrine 构建 IPA，而不是注入其 .deb。";
 "settings.environment.app_changes.title" = "安装时未包含 Retrine 的应用改动";
+"settings.environment.app_changes.and" = "以及";
 "settings.environment.current_version.subtitle" = "当前为 %@。轻点查看其用途";
 "settings.environment.eevee.message" = "Retrine 已经可以屏蔽广告并提供歌词，而 EeveeSpotify 会挂钩 Spotify 的相同部分。两者同时启用时，Spotify 可能在启动时卡住或显示错误歌词。请重新签名 Spotify，且不要注入 EeveeSpotify。";
 "settings.environment.eevee.title" = "同时注入了 EeveeSpotify";
@@ -1118,7 +1119,6 @@
 "settings.font.library.title" = "免费字体";
 "settings.font.more.header" = "更多字体";
 "settings.font.row.title" = "字体";
-"settings.font.style_count.format" = "%lu 种样式%@";
 "settings.font.title" = "字体";
 "settings.font.yours.header" = "你的字体";
 
@@ -1423,6 +1423,9 @@
 "settings.karaoke.note.loads_on_open" = "人声模型会在 Spotify 打开后加载。";
 "settings.karaoke.note.low_memory_cpu" = "剩余内存不足以运行神经网络引擎版本，因此卡拉 OK 仅使用 CPU。";
 "settings.karaoke.note.neural_engine_failed" = "人声模型的神经网络引擎副本%@，因此在再次打开 Spotify 前，卡拉 OK 在 CPU 上运行。";
+"settings.karaoke.note.neural_reason.failed_window" = "未能处理一段音频";
+"settings.karaoke.note.neural_reason.timed_out" = "未能在 %.0f 分钟内加载";
+"settings.karaoke.note.neural_reason.not_loaded" = "未能加载";
 "settings.karaoke.note.neural_failed_cpu" = "神经网络引擎无法加载人声模型，因此卡拉 OK 仅在 CPU 上运行。";
 "settings.karaoke.note.neural_timeout_cpu" = "神经网络引擎未在 %.0f 分钟内加载人声模型，因此卡拉 OK 仅使用 CPU 运行。";
 "settings.karaoke.note.no_neural_engine" = "这台 iPhone 没有可供卡拉 OK 使用的神经网络引擎，因此将使用 CPU 运行。";
@@ -1951,6 +1954,8 @@
 "settings.lyrics.study.setup" = "请在「歌词 › 翻译与 AI」中设置服务，以查看词义和用法说明。";
 "settings.lyrics.study.subtitle" = "显示当前行的单词读音，长按查看语境解析。配置 AI 后，将逐行发送歌词以查询词义。";
 "settings.lyrics.study.title" = "单词学习";
+"settings.lyrics.tap_highlight.subtitle" = "按下或轻点歌词时，显示该行的背景色";
+"settings.lyrics.tap_highlight.title" = "轻点时高亮";
 "settings.lyrics.rhymes.subtitle" = "为相近歌词行末尾的押韵词添加下划线";
 "settings.lyricslook.anchor" = "当前歌词位置";
 "settings.lyricslook.anchor.center" = "居中";
@@ -2221,6 +2226,7 @@
 "settings.mod.keychain.failed.title" = "钥匙串未清除";
 "settings.mod.keychain.title" = "清除钥匙串";
 "settings.mod.language.chinese" = "简体中文";
+"settings.mod.language.czech" = "Čeština";
 
 "settings.mod.language.english" = "English";
 "settings.mod.language.footer" = "重启 Spotify 后生效。";
@@ -3694,6 +3700,8 @@
 "settings.spatial.preview.a11y.degrees" = "人声距你正前方 %ld 度，偏向 %@ 侧";
 "settings.spatial.preview.a11y.infront" = "人声就在你前方";
 "settings.spatial.preview.a11y.label" = "空间音频人声预览：你位于一片圆点中央，人声是你前方的一个点";
+"settings.spatial.preview.a11y.left" = "左";
+"settings.spatial.preview.a11y.right" = "右";
 "settings.spatial.preview.live" = "跟随你的头部。转头时，人声会保持在房间中的原位置，而歌曲其余部分随你转动；保持转向，人声会再次回到正前方。";
 "settings.spatial.preview.nopermission" = "Spotify 的“运动与健身”已关闭，因此人声会保持在正前方。请前往“设置”>“隐私与安全性”>“运动与健身”将其开启。";
 "settings.spatial.preview.off" = "跟随头部转动。开启空间音频人声后，转动头部时人声会保持在原位。";
@@ -3801,6 +3809,7 @@
 "settings.stats.chart.run.weeks" = "有 %lu 周进入前 %lu 名";
 "settings.stats.chart.run.years" = "%lu 年进入前 %lu 名";
 "settings.stats.days.plural" = "%lu 天";
+"settings.stats.days.few" = "%lu 天";
 "settings.stats.days.singular" = "%lu 天";
 "settings.stats.empty" = "暂无内容";
 "settings.stats.error.export_play_limit" = "播放历史超过 100 万次的导出上限。此手机上的历史记录未更改。";

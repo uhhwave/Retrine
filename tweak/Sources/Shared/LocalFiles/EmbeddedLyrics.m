@@ -59,6 +59,67 @@ static SGLyricsResult *textResult(NSString *text) {
     r.synced = sheet.synced; r.karaokeLines = sheet.lines; r.starts = sheet.starts; r.texts = sheet.texts;
     return r;
 }
+
+static NSArray<SGKaraokeLine *> *syltLines(NSArray<NSNumber *> *starts, NSArray<NSString *> *texts) {
+    NSCharacterSet *breaks = [NSCharacterSet characterSetWithCharactersInString:@"\r\n"];
+    BOOL marked = NO;
+    for (NSString *text in texts) {
+        if ([text rangeOfCharacterFromSet:breaks].location != NSNotFound) { marked = YES; break; }
+    }
+    if (!marked) return SGKaraokeEstimatedLines(starts, texts);
+
+    NSMutableArray<SGKaraokeLine *> *lines = [NSMutableArray array];
+    NSMutableArray<SGKaraokePiece *> *pieces = [NSMutableArray array];
+    __block BOOL ordered = YES;
+    void (^finishLine)(void) = ^{
+        if (!pieces.count) return;
+        SGKaraokeLine *line = SGKaraokePieceLine(pieces, pieces.firstObject.start, pieces.lastObject.end);
+        if (!SGKaraokeIsBreak(SGKaraokeLineText(line))) {
+            NSInteger end = lines.lastObject.end;
+            for (SGKaraokePiece *piece in pieces) {
+                if (piece.start < end || piece.end <= piece.start) ordered = NO;
+                end = piece.end;
+            }
+            [lines addObject:line];
+        }
+        [pieces removeAllObjects];
+    };
+    NSCharacterSet *space = NSCharacterSet.whitespaceCharacterSet;
+    NSUInteger expanded = 0;
+    for (NSUInteger i = 0; i < texts.count; i++) {
+        NSInteger start = starts[i].integerValue;
+        if (start >= SGKaraokeMaxTimeMs) return nil;
+        NSArray<NSString *> *parts = [texts[i] componentsSeparatedByCharactersInSet:breaks];
+        for (NSUInteger j = 0; j < parts.count; j++) {
+            if (j) finishLine();
+            NSString *part = parts[j];
+            if (!part.length) continue;
+            NSString *word = [part stringByTrimmingCharactersInSet:space];
+            if (!word.length) { pieces.lastObject.spaceAfter = YES; continue; }
+            if (!pieces.count && ++expanded > SGFileLyricsMaxLines) return nil;
+            SGKaraokePiece *piece = [SGKaraokePiece new];
+            piece.text = word;
+            piece.spaceBefore = [space characterIsMember:[part characterAtIndex:0]];
+            piece.spaceAfter = [space characterIsMember:[part characterAtIndex:part.length - 1]];
+            piece.start = start;
+            if (i + 1 < starts.count) piece.end = starts[i + 1].integerValue;
+            else {
+                SGKaraokeLine *estimate = SGKaraokeEstimatedLines(@[@(start)], @[word]).firstObject;
+                piece.end = MIN(estimate.end, SGKaraokeMaxTimeMs);
+            }
+            [pieces addObject:piece];
+        }
+    }
+    finishLine();
+    if (ordered) return lines;
+    NSMutableArray *times = [NSMutableArray array], *words = [NSMutableArray array];
+    for (SGKaraokeLine *line in lines) {
+        [times addObject:@(line.start)];
+        [words addObject:SGKaraokeLineText(line)];
+    }
+    return SGKaraokeEstimatedLines(times, words);
+}
+
 static SGLyricsResult *id3Lyrics(Span s, BOOL synced) {
     static const NSStringEncoding encs[] = {NSISOLatin1StringEncoding, NSUTF16StringEncoding,
                                            NSUTF16BigEndianStringEncoding, NSUTF8StringEncoding};
@@ -87,10 +148,18 @@ static SGLyricsResult *id3Lyrics(Span s, BOOL synced) {
         skip(&s,4);
     }
     if (!texts.count) return nil;
-    NSArray *lines = SGKaraokeEstimatedLines(starts,texts);
+    NSArray *lines = syltLines(starts, texts);
     if (!lines.count) return nil;
     SGLyricsResult *r = [SGLyricsResult new];
-    r.synced = YES; r.karaokeLines = lines; r.starts = starts; r.texts = texts;
+    r.synced = YES; r.karaokeLines = lines;
+    r.wordTimed = SGKaraokeLinesTiming(lines) == SGKaraokeTimingWords;
+    [starts removeAllObjects];
+    [texts removeAllObjects];
+    for (SGKaraokeLine *line in lines) {
+        [starts addObject:@(line.start)];
+        [texts addObject:SGKaraokeLineText(line)];
+    }
+    r.starts = starts; r.texts = texts;
     return r;
 }
 static NSData *unstuff(Span s) {

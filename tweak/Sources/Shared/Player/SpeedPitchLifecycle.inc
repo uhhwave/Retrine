@@ -65,6 +65,7 @@ static BOOL alreadySet(AudioUnit unit, AudioUnitScope scope, AudioUnitElement el
 
 static OSStatus setProperty(AudioUnit unit, AudioUnitPropertyID property, AudioUnitScope scope, AudioUnitElement element,
                             const void *data, UInt32 size) {
+    if (property == kAudioUnitProperty_MakeConnection && onRenderThread()) return kAudioUnitErr_CannotDoInCurrentContext;
     if (property != kAudioUnitProperty_MakeConnection || scope != kAudioUnitScope_Input || element != 0 || !data
         || size < sizeof(AudioUnitConnection) || !isRemoteIO(unit)) {
         // Invalidate before applying a format change: Core Audio's listener may arrive later. Even
@@ -93,19 +94,30 @@ static OSStatus setProperty(AudioUnit unit, AudioUnitPropertyID property, AudioU
         return status;
     }
     const AudioUnitConnection *connection = data;
-    SGPlayerInvalidateSource();
     pthread_mutex_lock(&sg_outputsLock);
-    Output *output = outputFor(unit);
+    if (changingOutputs || disposalPending(unit) || disposalPending(connection->sourceAudioUnit)) {
+        pthread_mutex_unlock(&sg_outputsLock);
+        return kAudioUnitErr_CannotDoInCurrentContext;
+    }
+    Output *existing = outputOf(unit);
+    Output *output = existing ?: outputFor(unit);
     if (!output) {
         pthread_mutex_unlock(&sg_outputsLock);
         return sg_setProperty(unit, property, scope, element, data, size);
     }
+    BOOL reserved = beginRouteChange(1u << (output - sg_outputs));
+    if (!reserved || disposalPending(unit) || disposalPending(connection->sourceAudioUnit)) {
+        if (!existing) atomic_store(&output->unit, NULL);
+        if (reserved) endRouteChange();
+        pthread_mutex_unlock(&sg_outputsLock);
+        return kAudioUnitErr_CannotDoInCurrentContext;
+    }
+    SGPlayerInvalidateSource();
     if (!connection->sourceAudioUnit) {
         if (output == music()) invalidateDSPLocked();
         BOOL wasTaken = atomic_exchange(&output->taken, false);
         atomic_store(&output->source, NULL);
         updateChecking();
-        waitFor(output);
         if (wasTaken) {
             AURenderCallbackStruct none = {0};
             sg_setProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &none, sizeof none);
@@ -113,6 +125,7 @@ static OSStatus setProperty(AudioUnit unit, AudioUnitPropertyID property, AudioU
         SGLog(@"audio: Spotify disconnected output %p", unit);
         OSStatus status = sg_setProperty(unit, property, scope, element, data, size);
         reselect(output == music(), @"its output disconnected");
+        endRouteChange();
         pthread_mutex_unlock(&sg_outputsLock);
         return status;
     }
@@ -124,7 +137,6 @@ static OSStatus setProperty(AudioUnit unit, AudioUnitPropertyID property, AudioU
         atomic_store(&output->taken, false);
         atomic_store(&output->source, NULL);
         updateChecking();
-        waitFor(output);
         output->sourceBus = connection->sourceOutputNumber;
         output->sourceTime = 0;
         atomic_store(&output->source, connection->sourceAudioUnit);
@@ -139,6 +151,7 @@ static OSStatus setProperty(AudioUnit unit, AudioUnitPropertyID property, AudioU
     SGLog(@"audio: Spotify connects mixer %p (bus %u) to output %p, %@%@", connection->sourceAudioUnit, (unsigned)connection->sourceOutputNumber,
           unit, formatText(&client), why ? [@"; its own connection kept: " stringByAppendingString:why] : @"; fed through the mod's callback");
     reselect(output == music() && (newSource || formatChanged), @"Spotify connected it last");
+    endRouteChange();
     pthread_mutex_unlock(&sg_outputsLock);
     return status;
 }
@@ -279,6 +292,10 @@ static void finishRun(Output *output, SGRunCall *call, OSStatus status) {
 static OSStatus startOutput(AudioUnit unit) {
     if (!isRemoteIO(unit)) return sg_startOutput(unit);
     pthread_mutex_lock(&sg_outputsLock);
+    if (disposalPending(unit)) {
+        pthread_mutex_unlock(&sg_outputsLock);
+        return kAudioUnitErr_CannotDoInCurrentContext;
+    }
     Output *output = outputFor(unit);
     SGRunCall call = {.isStart = true};
     if (output) {
@@ -326,48 +343,117 @@ static OSStatus stopOutput(AudioUnit unit) {
 
 static OSStatus (*sg_dispose)(AudioComponentInstance unit);
 
-// Every output fed by the unit loses it, and the unit's own output is forgotten, before it goes; renders in
-// progress end first.
-static OSStatus disposeUnit(AudioComponentInstance unit) {
+static unsigned disposalSlots(AudioUnit unit) {
+    unsigned slots = 0;
+    for (int i = 0; unit && i < kMaxOutputs; ++i) {
+        AudioUnit outputUnit = atomic_load(&sg_outputs[i].unit);
+        if (outputUnit && (outputUnit == unit || atomic_load(&sg_outputs[i].source) == unit)) slots |= 1u << i;
+    }
+    return slots;
+}
+
+// The signal is created before installing the hooks. Publishing the request
+// also closes render admission for every output sharing this unit.
+static OSStatus deferDisposal(AudioUnit unit) {
+    if (disposalPending(unit)) return noErr;
+    atomic_fetch_add(&sg_disposalCount, 1);
+    for (int i = 0; i < kDisposalCapacity; ++i) {
+        AudioUnit empty = NULL;
+        if (atomic_compare_exchange_strong(&sg_disposals[i], &empty, unit)) {
+            dispatch_source_merge_data((__bridge dispatch_source_t)sg_disposalSignal, 1);
+            return noErr;
+        }
+        if (empty == unit) {
+            atomic_fetch_sub(&sg_disposalCount, 1);
+            return noErr;
+        }
+    }
+    atomic_fetch_sub(&sg_disposalCount, 1);
+    return kAudioUnitErr_CannotDoInCurrentContext;
+}
+
+static OSStatus disposeReserved(AudioUnit unit, unsigned slots) {
     SGPlayerInvalidateSource();
-    pthread_mutex_lock(&sg_outputsLock);
-    BOOL changed = NO, selected = NO;
+    BOOL selected = NO;
+    Output *device = NULL;
     for (int i = 0; i < kMaxOutputs; i++) {
+        if (!(slots & (1u << i))) continue;
         Output *output = &sg_outputs[i];
         AudioUnit outputUnit = atomic_load(&output->unit);
-        if (!outputUnit) continue;
+        if (output == music()) { invalidateDSPLocked(); selected = YES; }
+        atomic_store(&output->source, NULL);
         if (outputUnit == unit) {
-            if (output == music()) { invalidateDSPLocked(); selected = YES; }
+            device = output;
             output->pending = NULL;
             output->runningCheckDeferred = NO;
             output->baseRunning = false;
             publishRunning(output);
-            atomic_store(&output->source, NULL);
-            updateChecking();
-            waitFor(output);
             atomic_fetch_add(&output->unitGeneration, 1);
-            atomic_store(&output->unit, NULL);
             if (output != music()) {
                 os_unfair_lock_lock(&sg_clockLock);
                 discardPendingNativeLocked(output);
                 os_unfair_lock_unlock(&sg_clockLock);
             }
-            SGLog(@"audio: output %p disposed (Spotify's side %.0f Hz)", unit, rateOf(&output->client));
-            changed = YES;
-        } else if (atomic_load(&output->source) == unit) {
-            if (output == music()) { invalidateDSPLocked(); selected = YES; }
-            atomic_store(&output->source, NULL);
-            updateChecking();
-            waitFor(output);
-            SGLog(@"audio: mixer %p disposed, output %p plays silence until Spotify connects another", unit, outputUnit);
-            changed = YES;
         }
     }
-    if (changed) {
+    if (slots) {
+        updateChecking();
         reselect(selected, @"a unit disposed");
     }
-    // Under the lock, so its slot is not used again while its last render may still be running.
     OSStatus status = sg_dispose(unit);
+    if (status == noErr) {
+        if (device) atomic_store(&device->unit, NULL);
+    } else SGLog(@"audio: disposal of %p failed (%d)", unit, (int)status);
+    if (slots) endRouteChange();
+    return status;
+}
+
+static void drainDisposals(void) {
+    // Only sg_outputsQueue touches retry state. Keep the request published
+    // during backoff so another wakeup cannot dispose the same unit early.
+    enum { maxAttempts = 3, firstRetryMS = 10 };
+    static unsigned failures[kDisposalCapacity];
+    static BOOL backingOff[kDisposalCapacity];
+    BOOL blocked = NO;
+    pthread_mutex_lock(&sg_outputsLock);
+    for (int i = 0; i < kDisposalCapacity; ++i) {
+        AudioUnit unit = atomic_load(&sg_disposals[i]);
+        if (!unit || backingOff[i]) continue;
+        unsigned slots = disposalSlots(unit);
+        if (slots && !tryRouteChange(slots)) {
+            blocked = YES;
+            continue;
+        }
+        if (disposeReserved(unit, slots) != noErr && ++failures[i] < maxAttempts) {
+            backingOff[i] = YES;
+            int64_t delay = (firstRetryMS * NSEC_PER_MSEC) << (failures[i] - 1);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay), sg_outputsQueue, ^{
+                backingOff[i] = NO;
+                drainDisposals();
+            });
+            continue;
+        }
+        failures[i] = 0;
+        atomic_store(&sg_disposals[i], NULL);
+        atomic_fetch_sub(&sg_disposalCount, 1);
+    }
+    pthread_mutex_unlock(&sg_outputsLock);
+    if (blocked) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_MSEC), sg_outputsQueue, ^{
+        dispatch_source_merge_data((__bridge dispatch_source_t)sg_disposalSignal, 1);
+    });
+}
+
+static OSStatus disposeUnit(AudioComponentInstance unit) {
+    if (disposalPending(unit)) return noErr;
+    if (onRenderThread()) return unit ? deferDisposal(unit) : kAudioUnitErr_CannotDoInCurrentContext;
+    pthread_mutex_lock(&sg_outputsLock);
+    OSStatus status = noErr;
+    if (!disposalPending(unit)) {
+        unsigned slots = disposalSlots(unit);
+        if (changingOutputs || (slots && !beginRouteChange(slots))) status = deferDisposal(unit);
+        else if (slots && disposalPending(unit)) endRouteChange();
+        else status = disposeReserved(unit, slots);
+    }
     pthread_mutex_unlock(&sg_outputsLock);
     return status;
 }

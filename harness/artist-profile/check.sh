@@ -28,7 +28,7 @@ LOGOS=${THEOS:-$HOME/theos}/bin/logos.pl
 xcrun swiftc -target "$TARGET" -sdk "$SDK" -F "$SDK/System/iOSSupport/System/Library/Frameworks" -parse-as-library -emit-object -wmo -module-name ProfileHeader \
     "$SRC/Shared/AlbumQueue/AlbumPage.swift" "$SRC/Shared/ArtistProfile/SGArtistIdentity.swift" Header.swift -o "$OUT/header.o"
 xcrun clang -target "$TARGET" -isysroot "$SDK" -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" \
-    -fobjc-arc -Wno-deprecated-declarations -I"$SRC" -I"$SRC/Shared/Account" -I"$SRC/Shared/AnimatedArtwork" -I"$SRC/Native/Artist" -I"$OUT" \
+    -fobjc-arc -Dfsync=profileSync -Wno-deprecated-declarations -I"$SRC" -I"$SRC/Shared/Account" -I"$SRC/Shared/AnimatedArtwork" -I"$SRC/Native/Artist" -I"$OUT" \
     -L"$(dirname "$(xcrun --find swiftc)")/../lib/swift/maccatalyst" -L"$SDK/usr/lib/swift" \
     ../catalyst-start.c -framework UIKit -framework QuartzCore -framework Foundation -framework CoreGraphics -framework AVFoundation \
     -framework CoreImage -framework CoreVideo -framework CoreMedia -framework ImageIO -framework UniformTypeIdentifiers -framework PhotosUI \

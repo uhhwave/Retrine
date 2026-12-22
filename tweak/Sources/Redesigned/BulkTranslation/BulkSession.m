@@ -102,11 +102,16 @@ static BOOL quotaExhausted(NSInteger status, NSData *data) {
 }
 - (void)send:(NSURLRequest *)request translating:(BOOL)translating done:(SGRBulkHTTPReply)done {
     if (!self.active) return;
-    if (!request) { [self spotifyUnavailable]; return; }
+    // During a song, Spotify supplies optional metadata and fallback lyrics. Only page loads require it.
+    BOOL optional = !translating && self.stage == SGRBulkRunning;
+    if (!request) {
+        if (optional) done(nil, 0, nil);
+        else [self spotifyUnavailable];
+        return;
+    }
     [self wait:translating ? kTranslatorSpacingSeconds : kSpotifySpacingSeconds then:^{
         if (translating && ![self settingsCurrent]) return;
-        // During a song, Spotify supplies optional metadata and fallback lyrics. Only page loads require it.
-        SGLyricsRequestContext *source = !translating && self.stage == SGRBulkRunning ? [SGLyricsRequestContext new] : nil;
+        SGLyricsRequestContext *source = optional ? [SGLyricsRequestContext new] : nil;
         if (source && SGLyricsSkipRateLimitedHost(source, request.URL)) { done(nil, 0, nil); return; }
         NSURLSessionDataTask *task = SGBoundedRequestTask(request, request.timeoutInterval, ^(NSData *data, NSURLResponse *response, NSError *error) {
             [source noteResponse:response error:error];
@@ -121,6 +126,7 @@ static BOOL quotaExhausted(NSInteger status, NSData *data) {
                 if (translating && ![self settingsCurrent]) return;
                 if (quota) self->_message = SGL(@"bulk.quota", @"Your translation quota or credit is used up. Check your provider account.");
                 else if (status == 401 || status == 403) {
+                    if (optional) { done(nil, status, error); return; }
                     if (!translating) { [self spotifyUnavailable]; return; }
                     self->_message = SGL(@"bulk.auth", @"The translator refused access. Check your API key or account.");
                 } else if (retry && (self->_retries == kRetryLimit || minimum > kMaxPauseSeconds)) {

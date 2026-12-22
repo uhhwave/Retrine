@@ -669,6 +669,50 @@ static NSArray<UIView *> *karaokeRowViews(SGRKaraokeView *karaoke) {
     return rows;
 }
 
+@interface SGRKaraokeView (GateTap)
+- (void)showPress:(BOOL)down;
+- (void)tapped:(UITapGestureRecognizer *)tap;
+@end
+
+@interface GateLineTap : UITapGestureRecognizer
+@property (nonatomic, weak) UIView *row;
+@end
+
+@implementation GateLineTap
+- (CGPoint)locationInView:(UIView *)view {
+    return [self.row.superview convertPoint:self.row.center toView:view];
+}
+@end
+
+static void checkTapHighlight(SGRKaraokeView *karaoke, UIView *row) {
+    GateLineTap *tap = [GateLineTap new];
+    tap.row = row;
+    id originalTap = [karaoke valueForKey:@"tap"];
+    [karaoke setValue:tap forKey:@"tap"];
+    NSInteger position = g_positionMs;
+    NSUInteger layers = row.layer.sublayers.count;
+    [karaoke showPress:YES];
+    HARNESS_CHECK(row.layer.sublayers.count == layers + 1 && row.layer.sublayers.firstObject.backgroundColor);
+    [karaoke showPress:NO];
+    HARNESS_CHECK(row.layer.sublayers.count == layers);
+    [karaoke tapped:tap];
+    HARNESS_CHECK(g_positionMs == 0 && [row.layer.sublayers.firstObject animationForKey:@"flash"]);
+
+    [karaoke showPress:YES];
+    HARNESS_CHECK(row.layer.sublayers.count == layers + 2);
+    SGSetEnabled(SGRKeyLyricsTapHighlight, NO);
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRKeyLyricsTapHighlight object:nil];
+    HARNESS_CHECK(row.layer.sublayers.count == layers);
+    [karaoke showPress:YES];
+    HARNESS_CHECK(row.layer.sublayers.count == layers);
+    g_positionMs = position;
+    [karaoke tapped:tap];
+    HARNESS_CHECK(g_positionMs == 0 && row.layer.sublayers.count == layers);
+    g_positionMs = position;
+    [gatePrefs() removeObjectForKey:SGRKeyLyricsTapHighlight];
+    [karaoke setValue:originalTap forKey:@"tap"];
+}
+
 static void setSceneActive(GateMockScene *scene, BOOL active) {
     scene.activationState = active ? UISceneActivationStateForegroundActive : UISceneActivationStateForegroundInactive;
     NSNotificationName name = active ? UISceneDidActivateNotification : UISceneWillDeactivateNotification;
@@ -1113,6 +1157,7 @@ static void runSceneGateChecks(UIWindowScene *scene) {
         HARNESS_CHECK(karaokeRowViews(karaoke).count == 0);
         [windowA addSubview:karaoke];
         HARNESS_CHECK(karaokeRowViews(karaoke).count == 1);
+        checkTapHighlight(karaoke, karaokeRowViews(karaoke).firstObject);
         [karaoke removeFromSuperview];
         g_trackedKaraoke = nil;
         g_transitionEnds = 0;

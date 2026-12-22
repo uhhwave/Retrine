@@ -1,4 +1,5 @@
 #import "Shared/ShaderPort/SGPortHost.h"
+#import "metal-failure.h"
 #import "Shared/Player/PlayerState.h"
 #import "../now-playing/artwork.h"
 #import <QuartzCore/QuartzCore.h>
@@ -444,7 +445,7 @@ static UIView *SGRPlayerField(void) { return nil; }
     deliverFailure = nil;
     drainMain();
     HARNESS_CHECK(!shader.problem && first.superview && second.superview);
-    injected = [NSError errorWithDomain:MTLCommandBufferErrorDomain code:MTLCommandBufferErrorTimeout userInfo:nil];
+    injected = [NSError errorWithDomain:MTLCommandBufferErrorDomain code:MTLCommandBufferErrorInvalidResource userInfo:nil];
     SGPortLyricsChanged(self);
     HARNESS_AWAIT(deliverFailure != nil);
     harnessPlaying = YES;
@@ -812,6 +813,90 @@ static void checkPreparation(SGShaderPortSpot spot) {
         (compiled.pipelineNS-before.pipelineNS)/1e6);
 }
 
+static dispatch_block_t heldGPUError(TestSurface *view, MTLCommandBufferError code) {
+    injected = [NSError errorWithDomain:MTLCommandBufferErrorDomain code:code userInfo:nil];
+    [view requestFrame];
+    HARNESS_AWAIT(deliverFailure != nil);
+    dispatch_block_t completion = deliverFailure;
+    deliverFailure = nil;
+    return completion;
+}
+
+static void checkRecovery(SGPortShader *shader) {
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    UIView *host = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
+    TestSurface *view = [[TestSurface alloc] initWithShader:shader];
+    view.frame = host.bounds;
+    ((TestLayer *)view.layer).render = YES;
+    [host addSubview:view];
+    objc_setAssociatedObject(host, &kViewKey, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    view.display = [Screen new];
+    HARNESS_AWAIT(SGShaderPortFieldCoverage(host) != SGShaderPortUncovered);
+    TestSurface *peer = [[TestSurface alloc] initWithShader:shader];
+    UIView *other = [[UIView alloc] initWithFrame:host.bounds];
+    peer.frame = other.bounds;
+    ((TestLayer *)peer.layer).render = YES;
+    [other addSubview:peer];
+    objc_setAssociatedObject(other, &kViewKey, peer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    peer.display = [Screen new];
+    HARNESS_AWAIT(SGShaderPortFieldCoverage(other) != SGShaderPortUncovered);
+    dispatch_block_t stale = heldGPUError(view, MTLCommandBufferErrorInvalidResource);
+    __weak SGPortRenderer *failed = drawnRenderer;
+    heldGPUError(view, MTLCommandBufferErrorTimeout)();
+    drainMain();
+    HARNESS_CHECK(view.hidden && !failed && view.superview == host && !shader.problem);
+    HARNESS_CHECK(SGShaderPortFieldCoverage(host) == SGShaderPortUncovered &&
+                  SGShaderPortFieldCoverage(other) != SGShaderPortUncovered && !peer.hidden);
+    NSUInteger attempts = SGPortCompilation().preparations;
+    for (int i = 0; i < 3; i++) {
+        [view layoutSubviews];
+        SGShaderPortAttach(host, SGShaderPortSpotPlayer, YES);
+        [view playerStateDidChange:SGPlayerState()];
+        [view playerStateDidReport:SGPlayerState()];
+    }
+    dispatch_sync(preparationQueue(), ^{});
+    drainMain();
+    HARNESS_CHECK(view.hidden && SGPortCompilation().preparations == attempts && SGShaderPortPick(shader.spot) == shader);
+    [center postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+    [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    HARNESS_AWAIT(SGShaderPortFieldCoverage(host) != SGShaderPortUncovered);
+    stale();
+    drainMain();
+    HARNESS_CHECK(!shader.problem && !view.hidden && SGPortCompilation().preparations == attempts + 1);
+    heldGPUError(view, MTLCommandBufferErrorOutOfMemory)();
+    drainMain();
+    SPTPlayerTrack *original = SGPlayerState().track;
+    withoutCommandQueue(^{
+        harnessReport(@"new-track", @"Song");
+        [view playerStateDidChange:SGPlayerState()];
+        dispatch_sync(preparationQueue(), ^{});
+        drainMain();
+        HARNESS_CHECK(view.hidden && !shader.problem && SGPortCompilation().preparations == attempts + 2);
+    });
+    [view layoutSubviews];
+    [view playerStateDidChange:SGPlayerState()];
+    dispatch_sync(preparationQueue(), ^{});
+    drainMain();
+    HARNESS_CHECK(view.hidden && SGPortCompilation().preparations == attempts + 2);
+    beforeDelivery = ^(SGPortRenderer *renderer) {
+        HARNESS_CHECK(renderer.failure == SGPortFailureRetryable);
+        HARNESS_CHECK([SGURIString(SGPlayerState().track.URI) isEqual:@"track-c"]);
+        beforeDelivery = nil;
+    };
+    withoutCommandQueue(^{
+        harnessReport(@"track-b", @"Song B");
+        [view playerStateDidChange:SGPlayerState()];
+        dispatch_sync(preparationQueue(), ^{});
+    });
+    harnessReport(@"track-c", @"Song C");
+    [view playerStateDidChange:SGPlayerState()];
+    HARNESS_AWAIT(SGShaderPortFieldCoverage(host) != SGShaderPortUncovered);
+    HARNESS_CHECK(!beforeDelivery && !shader.problem && SGPortCompilation().preparations == attempts + 4);
+    [view removeFromSuperview];
+    [peer removeFromSuperview];
+    harnessReport(SGURIString(original.URI), original.trackTitle);
+}
+
 void checkSurfaces(void) {
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     SGShaderPortSetPick(SGShaderPortSpotPlayer, @"builtin:prism");
@@ -820,9 +905,19 @@ void checkSurfaces(void) {
     TestSurface *view = [[TestSurface alloc] initWithShader:shader];
     view.frame = host.bounds;
     [host addSubview:view];
-    view.display = [Screen new];
-    view.display.activationState = UISceneActivationStateForegroundActive;
+    NSUInteger cold = SGPortCompilation().libraries;
+    withLibraryError(MTLLibraryErrorInternal, ^{
+        view.display = [Screen new];
+        view.display.activationState = UISceneActivationStateForegroundActive;
+        dispatch_sync(preparationQueue(), ^{});
+        drainMain();
+        HARNESS_CHECK(SGPortCompilation().libraries == cold + 1 && view.hidden && !shader.problem);
+        HARNESS_CHECK(SGShaderPortPick(SGShaderPortSpotPlayer) == shader);
+    });
+    [center postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+    [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
     HARNESS_AWAIT(drawableRequests > 0);
+    HARNESS_CHECK(SGPortCompilation().libraries == cold + 2);
     HARNESS_CHECK(!links && !readers && !shader.problem);
     harnessPlaying = YES;
     [view playerStateDidChange:SGPlayerState()];
@@ -856,6 +951,7 @@ void checkSurfaces(void) {
     HARNESS_CHECK(!links && !readers && drawableRequests == before + 2);
     [view removeFromSuperview];
     checkProfiles();
+    checkRecovery(shader);
     checkDeallocation(shader);
     SGShaderPortSetPick(SGShaderPortSpotPlayer, nil);
     checkPreparation(SGShaderPortSpotPlayer);

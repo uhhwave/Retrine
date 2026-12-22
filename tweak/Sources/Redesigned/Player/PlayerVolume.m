@@ -250,6 +250,10 @@ static UIImageView *glyph(NSString *symbol) {
     return NO;
 }
 
+- (BOOL)panOwnsLevel:(float)level {
+    return [_panOwn containsObject:@(level)];
+}
+
 - (void)refreshVolume {
     if (!volumeAppIsActive()) {
         _needsRefresh = YES;
@@ -295,10 +299,10 @@ static UIImageView *glyph(NSString *symbol) {
     _remote.enabled = !locked;
     // Locked, MPVolumeView may show the route's name where its slider was: it goes, and its layout still runs.
     _volume.hidden = remote || locked;
+    BOOL echo = remote && _panSlider == _remote && [self panOwnsLevel:value];
     if (locked) _remote.value = _remote.minimumValue;
-    // A level the Connect device reports during a drag of the row shows too: the drag goes on from it (panned:).
-    else if (remote && !_remote.tracking) _remote.value = value;
-    SGRPlayerHeldVolumeBarMoved(_remote);
+    else if (remote && !_remote.tracking && !echo) _remote.value = value;
+    if (!echo) SGRPlayerHeldVolumeBarMoved(_remote);
     // The other slider now shows, or this one locked: the drag ends without touching it.
     if (_panSlider && ![self canDrag:_panSlider]) [self cancelDrag];
 }
@@ -375,7 +379,7 @@ static UIImageView *glyph(NSString *symbol) {
     if (moving || state == UIGestureRecognizerStateEnded) {
         if (![self canDrag:slider]) { [self cancelDrag]; return; }
         float now = slider.value;
-        if (![_panOwn containsObject:@(now)]) {
+        if (![self panOwnsLevel:now]) {
             _panStart = now;
             _panFrom = _panAt;
         }

@@ -1473,7 +1473,7 @@ static void retirePlaceholderTilt(UIView *tilt) {
     watchInsets(tilt.window);
     SGRCoverLiftWatch *watch = followTilt(tilt, cell.window && cell.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone
                                                && cell.bounds.size.height > cell.bounds.size.width ? cell : nil);
-    if (sg_coverKeptHidden && !sg_morphPager) sg_morphPager = coverPagerOf(showingTilt());
+    if (sg_coverKeptHidden && !sg_morphPager) sg_morphPager = coverPagerOf(showingTilt() ?: tilt);
     UIImageView *native = nativeHostIn(tilt);
     if (sg_landedCover.superview == cover && !needsOpeningPicture(tilt)) [sg_landedCover removeFromSuperview];
     if (native != settledHost) SGAlbumCoverBindHost(native, nil, nil);

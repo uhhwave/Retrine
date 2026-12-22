@@ -108,7 +108,7 @@ static const CGFloat kQueueSearchHeight = 48;
     [self endReturning];
     _query = query;
     [self presentGroupsRestoring:nil];
-    if (!_query.length) [self jumpToCurrent];
+    if (!_query.length) [self scrollToCurrent];
     else {
         [self restoreOffsetY:[self leastOffset]];
         [self reportScroll];
@@ -127,6 +127,10 @@ static const CGFloat kQueueSearchHeight = 48;
         [self searchChanged];
         return;
     }
+    [self scrollToCurrent];
+}
+
+- (void)scrollToCurrent {
     if (_musicStyle) {
         [self endReturning];
         [self.tableView layoutIfNeeded];

@@ -54,7 +54,8 @@ static BOOL studyPairVisible(SGRKaraokeView *page, NSUInteger index, NSString *m
     UIView *content = [strip.subviews.firstObject isKindOfClass:UIScrollView.class] ? strip.subviews.firstObject : strip;
     for (UILabel *label in content.subviews) {
         if (![label isKindOfClass:UILabel.class] || ![label.text containsString:meaning]) continue;
-        return CGRectContainsRect(band, [label convertRect:label.bounds toView:page]);
+        return [label.backgroundColor isEqual:UIColor.labelColor] &&
+               CGRectContainsRect(band, [label convertRect:label.bounds toView:page]);
     }
     return NO;
 }
@@ -314,6 +315,7 @@ static void studyChecks(UIWindow *window) {
     [UIApplication.sharedApplication sendAction:done.action to:done.target from:done forEvent:nil];
     HARNESS_AWAIT(!root.presentedViewController && !list.view.window && !root.transitionCoordinator);
     check([page valueForKey:@"study"] == paused && [paused.accessibilityLabel containsString:@"행"] &&
+          [paused.subviews.firstObject.backgroundColor isEqual:UIColor.labelColor] &&
           SGHarnessStudyRequests == retryCount, @"sheet retry refreshes the same paused strip without another lookup");
     SGHarnessStudyResponse = nil;
 
@@ -337,18 +339,39 @@ static void studyChecks(UIWindow *window) {
     SGHarnessLyricCardPresented = nil;
     [page removeFromSuperview];
     compactStudyChecks(root);
-    NSUInteger requests = SGHarnessStudyRequests;
     SGRKaraokeStyle *style = [[SGRKaraokeStyle alloc] initWithSize:30 order:@[@(SGRLyricsTextLyrics)]
         pronunciation:NO translation:NO romanised:NO];
     style.study = YES;
     SGKaraokeLine *arabic = sungLine(0, @"نور القمر");
     SGKaraokeLine *sample = SGRLyricsSampleLines().firstObject;
     NSArray *rooms;
-    SGRKaraokeLineTops(@[arabic, sample], 320, style, 16, NO, &rooms);
+    SGKaraokeLine *numbers = sungLine(0, @"one two");
+    SGRKaraokeLineTops(@[arabic, sample, numbers], 320, style, 16, NO, &rooms);
+    SGHarnessStudyResponse = ^(BOOL retry, SGLyricsStudyReply done) {
+        done(@[@[@"wʌn", @"first number", @"cardinal"], @[@"tuː", @"second number", @"cardinal"]], NO);
+    };
+    SGRWordStudy *cached = [[SGRWordStudy alloc] initWithLine:numbers index:2 style:style width:320 size:30 preview:NO];
+    cached.traitOverrides.displayScale = 2;
+    __block BOOL resized = NO;
+    [cached loadWithResize:^{ resized = YES; }];
+    SGHarnessStudyResponse = nil;
+    check(cached && !resized && !cached.subviews.count, @"cached study rows wait for fitting without a resize");
+    [cached showTime:650];
+    [cached fitBelowLine:0 viewport:0 compact:NO];
+    UIView *chip = cached.subviews.lastObject;
+    check([cached.accessibilityLabel containsString:@"second number"] &&
+          [chip.backgroundColor isEqual:UIColor.labelColor], @"first fit at initial dimensions shows the cached current token");
+    [cached fitBelowLine:0 viewport:0 compact:NO];
+    check(chip == cached.subviews.lastObject, @"equal fit reuses cached chips");
+    [cached fitBelowLine:0 viewport:320 compact:NO];
+    check(chip != cached.subviews.lastObject && [cached.subviews.lastObject.backgroundColor isEqual:UIColor.labelColor],
+          @"viewport change refits and retains highlight");
+    NSUInteger requests = SGHarnessStudyRequests;
     SGRWordStudy *(^preview)(SGKaraokeLine *) = ^SGRWordStudy *(SGKaraokeLine *song) {
         SGRWordStudy *band = [[SGRWordStudy alloc] initWithLine:song index:0 style:style width:320 size:30 preview:YES];
         band.traitOverrides.displayScale = 2;
         [band loadWithResize:^{}];
+        [band fitBelowLine:0 viewport:320 compact:NO];
         return band;
     };
     SGRWordStudy *rtl = preview(arabic);

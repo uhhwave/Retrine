@@ -34,31 +34,68 @@ SGRThemePalette *SGRThemePreview(NSString *page) {
     return SGRThemeForPage(page) ?: SGRThemeResolve(SGRThemePreset(SGRThemeDocument()[@"active"]), page, field, SGRIncreaseContrast());
 }
 
+// Main-thread tree walks; a class absent on first use can still load later.
+#define ThemeClass(key, name) static Class key(void) { \
+    static Class cls; \
+    if (!cls) cls = objc_lookUpClass(name); \
+    return cls; \
+}
+ThemeClass(controlsClass, "_TtC20NowPlaying_ModesImpl28PlaybackControlsElementsUnit")
+ThemeClass(folderHeaderClass, "_TtC22YourLibrary_FolderImpl16FolderHeaderView")
+ThemeClass(styleCellClass, "SGRLyricsStyleCell")
+ThemeClass(karaokeClass, "SGRKaraokeView")
+ThemeClass(lyricsPageClass, "SGRLyricsPage")
+ThemeClass(textStyleClass, "SGRLyricsTextStylePage")
+ThemeClass(scrollClass, "_TtC21NowPlaying_ScrollImpl23NPVScrollViewController")
+ThemeClass(tapScrollClass, "_TtC21NowPlaying_ScrollImpl28NPVTapToScrollViewController")
+ThemeClass(playerBackgroundClass, "_TtC21NowPlaying_ScrollImpl27NPVBackgroundViewController")
+ThemeClass(searchHeaderClass, "_TtC18Search_FeatureImpl20HeaderViewController")
+ThemeClass(settingsClass, "_TtC21Settings_PlatformImpl26SettingsListViewController")
+ThemeClass(appBackgroundClass, "SGAppBackgroundView")
+ThemeClass(ambientClass, "SGRPageAmbient")
+ThemeClass(glassClass, "SGRGlassShape")
+ThemeClass(veilClass, "SGRHeroVeil")
+ThemeClass(searchPlateClass, "SGRSearchCardPlate")
+ThemeClass(surfaceClass, "SGRSurfacePlate")
+ThemeClass(likedClass, "SGLikedMark")
+ThemeClass(tabBarClass, "SGRSystemTabBar")
+ThemeClass(barTextClass, "SGRBarText")
+ThemeClass(fieldClass, "SGRArtworkField")
+ThemeClass(overlayClass, "SGRPlayerLyricsOverlay")
+ThemeClass(encoreIconClass, "SPTEncoreIconView")
+ThemeClass(homeTintClass, "SGRHomeTintView")
+ThemeClass(libraryRowClass, "_TtC21YourLibrary_CommonKit47YourLibrarySwipeableCollectionViewCellContainer")
+ThemeClass(libraryHeaderClass, "_TtC28YourLibrary_YourLibraryXImpl21YourLibraryHeaderView")
+ThemeClass(homeHeadingButtonClass, "_TtCOOOE11Home_ECMKitO19LegacyUI_ECMCoreKit10Components18SectionHeadingHome2UI7Private28NoIntrinsicContentSizeButton")
+ThemeClass(glyphClass, "SGRGlyphView")
+ThemeClass(pageHostingClass, "_TtC33Navigation_PageAPIIntegrationImpl35IdentifiedPageHostingViewController")
+#undef ThemeClass
+
 // These anchors scope ink without giving a header, shelf or track row an opaque background.
 static NSString *headerPage(UIView *view) {
     NSString *identifier = view.accessibilityIdentifier;
     if ([identifier isEqual:SGRPlayerTitleID] ||
-        [view.nextResponder isKindOfClass:objc_lookUpClass("_TtC20NowPlaying_ModesImpl28PlaybackControlsElementsUnit")]) return @"player";
+        [view.nextResponder isKindOfClass:controlsClass()]) return @"player";
     if ([identifier isEqual:@"Components.UI.SectionHeadingHome"] || SGClassNamed(view.class, @"HomeHeaderView")) return @"home";
     if ([identifier isEqual:@"SearchToolBar.Header"] || SGClassEndsWith(view.class, @"SearchHeaderView") ||
         [identifier hasSuffix:@"RowSearch"] || [identifier hasPrefix:@"SearchBarSearch"]) return @"";
     if (SGClassNamed(view.class, @"YourLibraryHeaderView") ||
-        [view isKindOfClass:objc_lookUpClass("_TtC22YourLibrary_FolderImpl16FolderHeaderView")]) return @"library";
+        [view isKindOfClass:folderHeaderClass()]) return @"library";
     if ([identifier hasPrefix:@"Components.UI.RetrievalRowElementUI"] || [identifier isEqual:@"Encore.ListRow"] ||
         SGClassIs(view.class, @"Encore.ListRow")) return @"detail";
     return nil;
 }
 
 static BOOL lyricsPreview(UIView *view) {
-    if ([view isKindOfClass:objc_lookUpClass("SGRLyricsStyleCell")]) return YES;
+    if ([view isKindOfClass:styleCellClass()]) return YES;
     BOOL pill = [view isKindOfClass:UIButton.class];
     if (!pill && !([view isMemberOfClass:UIView.class] && view.isAccessibilityElement &&
-                   [view.subviews.firstObject isKindOfClass:objc_lookUpClass("SGRKaraokeView")])) return NO;
+                   [view.subviews.firstObject isKindOfClass:karaokeClass()])) return NO;
     for (UIResponder *owner = view.nextResponder; owner; owner = owner.nextResponder) {
         if (![owner isKindOfClass:UIViewController.class]) continue;
-        if ([owner isKindOfClass:objc_lookUpClass("SGRLyricsPage")])
+        if ([owner isKindOfClass:lyricsPageClass()])
             return !pill || [view isDescendantOfView:((UITableViewController *)owner).tableView.tableHeaderView];
-        return !pill && [owner isKindOfClass:objc_lookUpClass("SGRLyricsTextStylePage")];
+        return !pill && [owner isKindOfClass:textStyleClass()];
     }
     return NO;
 }
@@ -75,11 +112,9 @@ static NSString *rootPage(UIView *view) {
     if (lyricsPreview(view)) return @"";
     UIResponder *owner = view.nextResponder;
     if (![owner isKindOfClass:UIViewController.class]) return nil;
-    if ([owner isKindOfClass:objc_lookUpClass("_TtC21NowPlaying_ScrollImpl23NPVScrollViewController")] ||
-        [owner isKindOfClass:objc_lookUpClass("_TtC21NowPlaying_ScrollImpl28NPVTapToScrollViewController")] ||
-        [owner isKindOfClass:objc_lookUpClass("_TtC21NowPlaying_ScrollImpl27NPVBackgroundViewController")]) return @"player";
-    if ([owner isKindOfClass:objc_lookUpClass("_TtC18Search_FeatureImpl20HeaderViewController")] ||
-        [owner isKindOfClass:objc_lookUpClass("_TtC21Settings_PlatformImpl26SettingsListViewController")]) return @"";
+    if ([owner isKindOfClass:scrollClass()] || [owner isKindOfClass:tapScrollClass()] ||
+        [owner isKindOfClass:playerBackgroundClass()]) return @"player";
+    if ([owner isKindOfClass:searchHeaderClass()] || [owner isKindOfClass:settingsClass()]) return @"";
     return nil;
 }
 
@@ -384,7 +419,7 @@ static void restore(UIView *view, SGRThemePaint *paint, BOOL reapplying) {
         if (styled) label.attributedText = paint.attributed;
     }
     if (paint.tint) view.tintColor = source(paint.tint);
-    if ([view isKindOfClass:objc_lookUpClass("SPTEncoreIconView")]) {
+    if ([view isKindOfClass:encoreIconClass()]) {
         SPTEncoreIconView *icon = (id)view;
         icon.foregroundColor = source(paint.encore);
         icon.activeForegroundColor = source(paint.activeEncore);
@@ -409,13 +444,13 @@ static void restore(UIView *view, SGRThemePaint *paint, BOOL reapplying) {
         }
         if (paint.configuration) button.configuration = paint.configuration;
     }
-    if ([view isKindOfClass:objc_lookUpClass("SGRHomeTintView")]) view.layer.opacity = paint.opacity;
+    if ([view isKindOfClass:homeTintClass()]) view.layer.opacity = paint.opacity;
     [paint.coverPlate removeFromSuperview];
     [bindings removeObjectForKey:view];
 }
 
 static BOOL playerLyricsPanel(UIView *view) {
-    return [view.superview.superview isKindOfClass:objc_lookUpClass("SGRPlayerLyricsOverlay")];
+    return [view.superview.superview isKindOfClass:overlayClass()];
 }
 
 // UIKit can notify children before their container. Resolve against actual ancestors, never callback order.
@@ -424,12 +459,12 @@ static SGRThemePalette *attachedPalette(UIView *view, NSString *page, BOOL *shee
     for (UIView *v = view; v; v = v.superview) {
         if (candidate && ([v.nextResponder isKindOfClass:SGPage.class] ||
             ([v isKindOfClass:UITableView.class] && [((UITableView *)v).delegate isKindOfClass:SGPage.class]))) return nil;
-        if ([v isKindOfClass:objc_lookUpClass("SGAppBackgroundView")] ||
-            [v isKindOfClass:objc_lookUpClass("SGRPageAmbient")] || [v isKindOfClass:objc_lookUpClass("SGRGlassShape")] ||
-            [v isKindOfClass:objc_lookUpClass("SGRHeroVeil")] || [v isKindOfClass:objc_lookUpClass("SGRSearchCardPlate")] ||
-            [v isKindOfClass:objc_lookUpClass("SGRSurfacePlate")] || [v isKindOfClass:objc_lookUpClass("SGLikedMark")] ||
-            [v isKindOfClass:objc_lookUpClass("SGRSystemTabBar")] || [v isKindOfClass:objc_lookUpClass("SGRBarText")]) return nil;
-        if ([v isKindOfClass:objc_lookUpClass("SGRKaraokeView")]) {
+        if ([v isKindOfClass:appBackgroundClass()] ||
+            [v isKindOfClass:ambientClass()] || [v isKindOfClass:glassClass()] ||
+            [v isKindOfClass:veilClass()] || [v isKindOfClass:searchPlateClass()] ||
+            [v isKindOfClass:surfaceClass()] || [v isKindOfClass:likedClass()] ||
+            [v isKindOfClass:tabBarClass()] || [v isKindOfClass:barTextClass()]) return nil;
+        if ([v isKindOfClass:karaokeClass()]) {
             if (!playerLyricsPanel(v)) return nil;
             SGRThemePalette *player = SGRThemeForPage(@"player");
             if (player.style != UIUserInterfaceStyleLight) {
@@ -441,10 +476,10 @@ static SGRThemePalette *attachedPalette(UIView *view, NSString *page, BOOL *shee
             }
             return [view isKindOfClass:UILabel.class] || [view isKindOfClass:UIButton.class] ? player : nil;
         }
-        if (v != view && ([v isKindOfClass:objc_lookUpClass("SGRArtworkField")] ||
+        if (v != view && ([v isKindOfClass:fieldClass()] ||
             ([v isKindOfClass:UIImageView.class] && ((UIImageView *)v).image))) return nil;
         SGRThemePaint *paint = [bindings objectForKey:v];
-        if (v != view && (paint.preview || [v isKindOfClass:objc_lookUpClass("SGRLyricsStyleCell")])) return nil;
+        if (v != view && (paint.preview || [v isKindOfClass:styleCellClass()])) return nil;
         if (paint) return paint.palette;
         NSString *root = (v == view ? page : rootPage(v)) ?: headerPage(v);
         if (root) return SGRThemeForPage(root);
@@ -475,10 +510,10 @@ static SGRThemePaint *labelPaint(UILabel *label, UIColor *color, NSAttributedStr
 
 static void refreshLibraryLayers(UIView *view) {
     if (SGRThemeStyle) SGRLibraryThemeControl(view);
-    if ([view isKindOfClass:objc_lookUpClass("_TtC21YourLibrary_CommonKit47YourLibrarySwipeableCollectionViewCellContainer")])
+    if ([view isKindOfClass:libraryRowClass()])
         SGRLibraryRefreshRowLayers(view);
-    else if ([view isKindOfClass:objc_lookUpClass("_TtC28YourLibrary_YourLibraryXImpl21YourLibraryHeaderView")] ||
-             [view isKindOfClass:objc_lookUpClass("_TtC22YourLibrary_FolderImpl16FolderHeaderView")])
+    else if ([view isKindOfClass:libraryHeaderClass()] ||
+             [view isKindOfClass:folderHeaderClass()])
         SGRLibraryRefreshHeaderLayers(view);
 }
 
@@ -489,7 +524,7 @@ static void refreshComponents(UIView *view) {
     BOOL homeCard = [view.accessibilityIdentifier isEqual:@"Components.UI.HomeCard"];
     if (homeCard && !SGRThemeStyle) SGRHomeResetLargeCard(view);
     if (homeCard || [view.accessibilityIdentifier isEqual:@"Shortcut.Card.Home"] || headerPage(view) ||
-        [view isKindOfClass:objc_lookUpClass("_TtCOOOE11Home_ECMKitO19LegacyUI_ECMCoreKit10Components18SectionHeadingHome2UI7Private28NoIntrinsicContentSizeButton")])
+        [view isKindOfClass:homeHeadingButtonClass()])
         [view setNeedsLayout];
 }
 
@@ -522,11 +557,11 @@ static void bindView(UIView *view, SGRThemePalette *theme, BOOL root, UIColor *f
         }
         if (paint.preview && [view.backgroundColor isEqual:theme.card]) paint.background = lyricsBackdrop();
     }
-    if ([view isKindOfClass:objc_lookUpClass("SGRHomeTintView")]) {
+    if ([view isKindOfClass:homeTintClass()]) {
         paint.opacity = view.layer.opacity;
         view.layer.opacity = 0;
     }
-    if ([view isKindOfClass:objc_lookUpClass("SGRArtworkField")]) {
+    if ([view isKindOfClass:fieldClass()]) {
         UIView *plate = [[UIView alloc] initWithFrame:view.bounds];
         plate.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         plate.userInteractionEnabled = NO;
@@ -540,7 +575,7 @@ static void bindView(UIView *view, SGRThemePalette *theme, BOOL root, UIColor *f
     if (color != view.backgroundColor && ![color isEqual:view.backgroundColor]) view.backgroundColor = color;
     if (fill && !CGColorEqualToColor(SGBackgroundPaint ? SGBackgroundUnderlyingFill(view) : view.layer.backgroundColor, fill.CGColor))
         view.layer.backgroundColor = fill.CGColor;
-    if ([view isKindOfClass:objc_lookUpClass("SPTEncoreIconView")]) {
+    if ([view isKindOfClass:encoreIconClass()]) {
         SPTEncoreIconView *icon = (id)view;
         if (first) {
             paint.encore = icon.foregroundColor;
@@ -618,7 +653,7 @@ static void styleView(UIView *view, UIColor *foreground, UIColor *fill) {
         if (![editor.tintColor isEqual:paint.palette.accent]) editor.tintColor = paint.palette.accent;
     } else if (view.window && (paint.foreground != foreground || paint.fill != fill ||
                                (foreground && [view isKindOfClass:UILabel.class] && ![((UILabel *)view).textColor isEqual:foreground]) ||
-                               (foreground && [view isKindOfClass:objc_lookUpClass("SGRGlyphView")] && ![view.tintColor isEqual:foreground]) ||
+                               (foreground && [view isKindOfClass:glyphClass()] && ![view.tintColor isEqual:foreground]) ||
                                (fill && !CGColorEqualToColor(SGBackgroundPaint ? SGBackgroundUnderlyingFill(view) : view.layer.backgroundColor, fill.CGColor)))) {
         bindView(view, themeForView(view), rootPage(view) != nil, foreground, fill);
     }
@@ -660,7 +695,7 @@ static BOOL lightPageStatus(UIViewController *owner) {
 static char pageStatusKey;
 
 static void headerCoverageChanged(UIView *page) {
-    Class hosting = objc_lookUpClass("_TtC33Navigation_PageAPIIntegrationImpl35IdentifiedPageHostingViewController");
+    Class hosting = pageHostingClass();
     for (UIResponder *r = page; r; r = r.nextResponder) {
         if (![r isKindOfClass:hosting]) continue;
         UIViewController *owner = (UIViewController *)r;
@@ -678,7 +713,7 @@ static UIColor *componentInk(UIView *view, SGRThemePalette *palette) {
     if (queryInput(view)) return palette.primary;
     BOOL label = [view isKindOfClass:UILabel.class];
     BOOL icon = [view isKindOfClass:UIImageView.class] || [view isKindOfClass:UIButton.class] ||
-                [view isKindOfClass:objc_lookUpClass("SPTEncoreIconView")];
+                [view isKindOfClass:encoreIconClass()];
     if (!label && !icon) return nil;
     for (UIView *host = view; host; host = host.superview) {
         NSString *identifier = host.accessibilityIdentifier;
@@ -701,7 +736,7 @@ static void attach(UIView *view) {
         return;
     }
     if (old || [view isKindOfClass:UIVisualEffectView.class]) return;
-    if ([view isKindOfClass:objc_lookUpClass("SGRKaraokeView")]) {
+    if ([view isKindOfClass:karaokeClass()]) {
         // The lyrics and both tools leave the shared stage together when the Queue replaces them.
         SGRThemePalette *player = SGRThemeForPage(@"player");
         if (player.style == UIUserInterfaceStyleLight && playerLyricsPanel(view))
@@ -1080,13 +1115,14 @@ static void refreshArtwork(BOOL settingsChanged) {
     if (image != cover || !(picture == identity || [picture isEqual:identity])) {
         cover = image;
         picture = [identity copy];
-        field = nil;
         NSUInteger expected = ++generation;
         if (image) [SGRPalette paletteForImage:image request:(SGRPaletteRequest){.mainColor = YES} completion:^(SGRPalette *result) {
             if (expected != generation || SGRCurrentTrackArtwork(NULL) != image) return;
             field = result.fieldColor;
             apply();
         }];
+        else field = nil;
+        if (image && !settingsChanged) return;
     } else if (!settingsChanged) return;
     apply();
 }

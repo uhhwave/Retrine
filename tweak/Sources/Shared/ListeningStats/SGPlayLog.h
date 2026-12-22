@@ -15,12 +15,14 @@
 @property (nonatomic) int64_t end;   // Unix seconds, when the play stopped
 @property (nonatomic) int64_t ms;    // how long it was listened to
 @property (nonatomic, copy) NSString *uri, *title, *artist, *album;   // uri and album may be empty, never nil
-// Parser-only provenance. Retrine backups retain distinct nearby plays and deduplicate exact rows;
-// Spotify exports use the tolerant title/artist/time match described on -merge:completion:.
+// Parser-only provenance; neither flag is persisted. Basic Spotify rows set neither.
 @property (nonatomic) BOOL exactImport;
+@property (nonatomic) BOOL extendedImport;
 @end
 
 FOUNDATION_EXPORT NSNotificationName const SGPlayLogDidChangeNotification;
+// Synchronous on main, once per erase, before any new recorder interval can publish.
+FOUNDATION_EXPORT NSNotificationName const SGPlayLogDidEraseNotification;
 
 // A play counts once it has run 30 s, or half of a track shorter than a minute.
 enum { SGPlayMinimumMs = 30000 };
@@ -72,9 +74,9 @@ SGHistoryImport *SGReadHistoryURLs(NSArray<NSURL *> *urls);
 - (void)finishPendingWritesWithCompletion:(void (^)(NSError *error))completion;
 // UIApplicationWillTerminate and the mod's own restart (SGWillRestartNotification) only: waits at most one second for the recorder, never bulk work/main callbacks.
 - (BOOL)drainForTermination;
-// Adds the plays the log does not have yet, and answers how many that was. Spotify rows match the same
-// track and artist within 90 s, covering basic-export minute precision and clock drift. Retrine rows
-// match all six persisted fields exactly, so a backup restores legitimate nearby repeats losslessly.
+// Retrine rows match all six persisted fields exactly and take precedence over Spotify. Spotify matches
+// the same track and artist within 90 s of existing history or a Retrine row. Among new extended rows
+// distinct end seconds retain repeats; basic minute stamps match all sources within 90 s.
 - (void)merge:(NSArray<SGPlay *> *)plays completion:(void (^)(NSUInteger added, NSError *error))completion;
 // Clears the snapshot immediately; disk deletion follows earlier recorder writes on their queue.
 - (void)erase;

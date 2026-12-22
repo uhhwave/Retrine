@@ -47,7 +47,7 @@ static void accent(NSInteger want,NSString *what) {
     SGPrefsChanged();
     self.a=[AppearancePage new]; self.b=[AppearancePage new]; self.other=[AppearancePage new];
     SGRAccentPublishPageColor(self.a.view,UIColor.yellowColor);
-    SGRAccentPublishPageColor(self.b.view,UIColor.whiteColor);
+    SGRAccentPublishPageColor(self.b.view,UIColor.greenColor);
     SGRAccentPublishPageColor(self.other.view,UIColor.cyanColor);
     self.nav=[[UINavigationController alloc] initWithRootViewController:self.a]; self.nav.delegate=self;
     self.tabs=[UITabBarController new]; self.tabs.viewControllers=@[self.nav,self.other];
@@ -60,14 +60,14 @@ static void accent(NSInteger want,NSString *what) {
         self.b.appeared=^{
             NavigationScene *self=weakSelf;
             self.b.appeared=nil;
-            accent(0xFFFFFF,@"push lifecycle selects B without color publication");
+            accent(0x00FF00,@"push lifecycle selects B without color publication");
             self.interaction=[UIPercentDrivenInteractiveTransition new];
             self.b.appeared=^{ [weakSelf afterCancel]; };
             [self.nav popViewControllerAnimated:YES];
             [self.interaction updateInteractiveTransition:.4];
             // A's late color during the actual interactive transition must not take ownership.
             SGRAccentPublishPageColor(self.a.view,UIColor.cyanColor);
-            accent(0xFFFFFF,@"interactive pop holds committed B");
+            accent(0x00FF00,@"interactive pop holds committed B");
             [self.interaction cancelInteractiveTransition];
         };
         [self.nav pushViewController:self.b animated:NO];
@@ -92,7 +92,7 @@ static void accent(NSInteger want,NSString *what) {
     self.b.appeared=nil; self.interaction=nil;
     expect(self.nav.topViewController==self.b,@"UIKit cancelled the pop");
     expect(SGTopControllerInWindow(self.window,nil,nil)==self.b,@"production traversal sees restored B");
-    accent(0xFFFFFF,@"cancel completion keeps B");
+    accent(0x00FF00,@"cancel completion keeps B");
     __weak NavigationScene *weakSelf=self;
     self.other.appeared=^{
         NavigationScene *self=weakSelf;
@@ -102,7 +102,7 @@ static void accent(NSInteger want,NSString *what) {
         self.b.appeared=^{
             NavigationScene *self=weakSelf;
             self.b.appeared=nil;
-            accent(0xFFFFFF,@"tab return selects B");
+            accent(0x00FF00,@"tab return selects B");
             AppearancePage *player=[AppearancePage new]; player.modalPresentationStyle=UIModalPresentationFullScreen;
             __weak AppearancePage *weakPlayer=player;
             player.appeared=^{
@@ -112,7 +112,7 @@ static void accent(NSInteger want,NSString *what) {
                 accent(0x123456,@"player without artwork uses picked fallback, not underlying B");
                 self.b.appeared=^{
                     weakSelf.b.appeared=nil;
-                    accent(0xFFFFFF,@"modal dismissal restores B");
+                    accent(0x00FF00,@"modal dismissal restores B");
                     printf("accent navigation: %lu checks passed\n",(unsigned long)checks); exit(0);
                 };
                 [shown dismissViewControllerAnimated:NO completion:nil];

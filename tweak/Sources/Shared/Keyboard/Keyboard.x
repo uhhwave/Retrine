@@ -141,6 +141,9 @@ static BOOL pressControl(UIControl *control) {
 // The one MPVolumeView, off screen: its slider is the system volume's, so a press moves the volume the way
 // the hardware buttons do, and nothing here sends a volume command to a Connect device.
 static MPVolumeView *sg_volumeView;
+static NSUInteger sg_volumeGeneration;
+// Outlast MediaPlayer's one-second notification delay, then release the hardware volume HUD.
+static const NSTimeInterval kVolumeIdleDelay = 1.5;
 
 static UISlider *volumeSlider(void) {
     UIWindow *window = SGAppWindow();
@@ -155,6 +158,10 @@ static UISlider *volumeSlider(void) {
         [sg_volumeView removeFromSuperview];
         [window addSubview:sg_volumeView];
     }
+    NSUInteger generation = ++sg_volumeGeneration;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kVolumeIdleDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (generation == sg_volumeGeneration) [sg_volumeView removeFromSuperview];
+    });
     // The view makes its slider in its own layout pass, which the system volume then keeps in step.
     [sg_volumeView layoutIfNeeded];
     for (UIView *subview in sg_volumeView.subviews) {

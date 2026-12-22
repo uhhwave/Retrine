@@ -14,7 +14,13 @@
 static BOOL motionOn = YES;
 static BOOL requestedPhoto, requestedMotion;
 #ifndef SG_PROFILE_HARNESS
-static NSUInteger scanVisits;
+static NSUInteger scanVisits, siblingVisits;
+static UIView *sibling;
+@interface LateShelf : UIView <SGRArtistReleaseTitles>
+@end
+@implementation LateShelf
+- (NSArray<NSString *> *)sgr_releaseTitles { return @[@"Dawn FM"]; }
+@end
 #endif
 static NSMutableArray *pending, *requestedTitles;
 static char kMoreKey;
@@ -36,6 +42,7 @@ UIView *SGRArtistPageOf(UIView *view) {
 void SGForEachView(UIView *view, void (^visit)(UIView *)) {
     if (!view) return;
     scanVisits++;
+    if (view == sibling) siblingVisits++;
     visit(view);
     for (UIView *child in view.subviews) SGForEachView(child, visit);
 }
@@ -93,6 +100,7 @@ static const CGFloat kBar = 100;
     __weak UIView *_profileHeader;
 }
 - (void)updateAppleArtwork:(UIView *)header name:(NSString *)name;
+- (void)updateAppleArtwork:(UIView *)header name:(NSString *)name cell:(UICollectionViewCell *)cell;
 - (void)takeArtwork:(UIImageView *)source late:(BOOL)late;
 @end
 @interface SGRArtistHero (ImageBoundary)
@@ -147,14 +155,25 @@ int main(void) {
         hero->_artwork = [UIImageView new];
         hero->_artwork.image = picture(UIColor.greenColor);
         hero->_motion = [HeaderMotionBoundary new];
-        UIView *popular = [UIView new];
-        [page addSubview:popular];
-        row(popular, @"Billie Jean", @"3,433,745,138");
-        [hero updateAppleArtwork:header name:@"Michael Jackson"];
-        CHECK(scanVisits > 0 && pending.count == 0);
-        row(popular, @"Beat It", @"1,000,000");
-        [hero updateAppleArtwork:header name:@"Michael Jackson"];
-        CHECK(pending.count == 1);
+        UICollectionViewCell *first = [UICollectionViewCell new], *second = [UICollectionViewCell new];
+        sibling = [UIView new];
+        [page addSubview:sibling];
+        [page addSubview:first];
+        [page addSubview:second];
+        [hero updateAppleArtwork:header name:@"Michael Jackson" cell:first];
+        CHECK(siblingVisits == 1 && pending.count == 0);
+        row(first.contentView, @"Billie Jean", @"3,433,745,138");
+        [hero updateAppleArtwork:header name:@"Michael Jackson" cell:first];
+        CHECK(pending.count == 0);
+        row(second.contentView, @"Beat It", @"1,000,000");
+        UIView *otherPage = [UIView new];
+        [otherPage addSubview:second];
+        scanVisits = 0;
+        [hero updateAppleArtwork:header name:@"Michael Jackson" cell:second];
+        CHECK(scanVisits == 0 && pending.count == 0);
+        [page addSubview:second];
+        [hero updateAppleArtwork:header name:@"Michael Jackson" cell:second];
+        CHECK(siblingVisits == 1 && pending.count == 1);
         scanVisits = 0;
         UIImage *apple = picture(UIColor.redColor);
         NSURL *clip = [NSURL fileURLWithPath:@"/fixture/header.mp4"];
@@ -170,31 +189,36 @@ int main(void) {
 
         [defaults setVolatileDomain:@{SGKeyArtistPhotoSources:@[@"spotify"], SGKeyMotionSources:@[@"applemusic"]} forName:NSArgumentDomain];
         motionOn = NO;
-        [popular removeFromSuperview];
-        row(page, @"After Hours", nil);
-        row(page, @"Starboy", nil);
+        [first removeFromSuperview];
+        [second removeFromSuperview];
+        UICollectionViewCell *host = [UICollectionViewCell new];
+        [page addSubview:host];
+        row(sibling, @"After Hours", nil);
+        row(sibling, @"Starboy", nil);
         more.accessibilityIdentifier = @"Components.UI.ContextMenuButton-second";
         for (NSUInteger layout = 0; layout < 100; layout++) [hero updateAppleArtwork:header name:@"Another Artist"];
         CHECK(scanVisits == 0 && pending.count == 1);
         [defaults setVolatileDomain:artistFirst forName:NSArgumentDomain];
         motionOn = YES;
-        [hero updateAppleArtwork:header name:@"Another Artist"];
-        CHECK(scanVisits > 0 && pending.count == 2);
+        [hero updateAppleArtwork:header name:@"Another Artist" cell:host];
+        CHECK(siblingVisits == 2 && pending.count == 2);
         CHECK(hero->_picture.image == hero->_artwork.image && hero->_motion.file == nil);
-        row(page, @"Dawn FM", nil);
-        [hero updateAppleArtwork:header name:@"Another Artist"];
-        CHECK(pending.count == 2); // evidence collected without a parallel request
+        [host addSubview:[LateShelf new]];
+        [hero updateAppleArtwork:header name:@"Another Artist" cell:host];
+        CHECK(siblingVisits == 2 && pending.count == 2);
         ((void (^)(UIImage *, NSURL *, SGMotionArtistArtworkOutcome))pending[1])(nil, nil, SGMotionArtistArtworkNeedsEvidence);
         // No further layout: NeedsEvidence must immediately use the rows which
         // arrived in flight, rather than waiting for another scroll.
         CHECK(pending.count == 3);
         CHECK([requestedTitles[2] containsObject:@"Dawn FM"]);
-        ((void (^)(UIImage *, NSURL *, SGMotionArtistArtworkOutcome))pending[2])(nil, nil, SGMotionArtistArtworkFinished);
-        scanVisits = 0;
-        for (NSUInteger layout = 0; layout < 100; layout++) [hero updateAppleArtwork:header name:@"Another Artist"];
-        CHECK(scanVisits == 0 && pending.count == 3);
+        ((void (^)(UIImage *, NSURL *, SGMotionArtistArtworkOutcome))pending[2])(nil, nil, SGMotionArtistArtworkNeedsEvidence);
+        [hero updateAppleArtwork:header name:@"Another Artist" cell:host];
+        CHECK(siblingVisits == 2 && pending.count == 3);
+        [hero updateAppleArtwork:header name:@"Another Artist"];
+        CHECK(siblingVisits == 3 && pending.count == 3);
         more.accessibilityIdentifier = @"Components.UI.ContextMenuButton-third";
-        [hero updateAppleArtwork:header name:@"Third Artist"];
+        [hero updateAppleArtwork:header name:@"Third Artist" cell:host];
+        CHECK(siblingVisits == 4 && pending.count == 4);
         more.accessibilityIdentifier = @"Components.UI.ContextMenuButton";
         ((void (^)(UIImage *, NSURL *, SGMotionArtistArtworkOutcome))pending[3])(apple, clip, SGMotionArtistArtworkFinished);
         more.accessibilityIdentifier = @"Components.UI.ContextMenuButton-fourth";
@@ -234,7 +258,7 @@ int main(void) {
         [hero updateAppleArtwork:header name:@"Ready artist"];
         CHECK(pending.count == 8 && hero->_picture.image == spotify);
         [defaults setVolatileDomain:artistFirst forName:NSArgumentDomain];
-        [hero updateAppleArtwork:header name:@"Ready artist"];
+        [hero updateAppleArtwork:header name:@"Ready artist" cell:host];
         CHECK(pending.count == 9 && requestedPhoto && !requestedMotion && hero->_picture.image == spotify);
         ((void (^)(UIImage *, NSURL *, SGMotionArtistArtworkOutcome))pending[8])(apple, nil, SGMotionArtistArtworkFinished);
         [hero takeArtwork:hero->_artwork late:YES];
@@ -244,6 +268,7 @@ int main(void) {
         else [defaults removeObjectForKey:SGKeyArtistPhotoSources];
         puts("artist header: cold legacy opt-out, motion only, Apple fallback, late Spotify precedence and Apple first passed");
         puts("artist header: zero release rows, two Popular tracks; result delivered on identity restore without another scan");
+        puts("artist header: cell scans skip siblings, reject stale pages, include late shelves and reseed on identity/settings changes");
         puts("artist header: rows collected in flight trigger NeedsEvidence retry without another layout; off and finished do zero release traversal");
     }
     return 0;

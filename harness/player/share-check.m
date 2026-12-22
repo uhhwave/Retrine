@@ -7,6 +7,18 @@
 #import "Shared/Lyrics/Lyrics.h"
 #import "../harness-fail.h"
 
+static uint8_t bandBrightness(CGImageRef image, CGFloat y) {
+    CGImageRef band = CGImageCreateWithImageInRect(image, CGRectMake(440, y, 200, 8));
+    uint8_t value = 0;
+    CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+    CGContextRef sample = CGBitmapContextCreate(&value, 1, 1, 8, 1, gray, (CGBitmapInfo)kCGImageAlphaNone);
+    CGContextDrawImage(sample, CGRectMake(0, 0, 1, 1), band);
+    CGContextRelease(sample);
+    CGColorSpaceRelease(gray);
+    CGImageRelease(band);
+    return value;
+}
+
 // Measure the real UIKit boundaries without substituting the sheet or the renderer.
 void SGRHarnessRunShare(UIWindow *window, BOOL systemOnly) {
     NSString *scenario = systemOnly ? @"share-system" : @"share";
@@ -43,6 +55,13 @@ void SGRHarnessRunShare(UIWindow *window, BOOL systemOnly) {
             UIImage *card = items.firstObject;
             if (![card isKindOfClass:UIImage.class] || CGImageGetWidth(card.CGImage) != 1080 || CGImageGetHeight(card.CGImage) != 1350) {
                 HARNESS_FAIL(@"shared card pixels are not 1080x1350");
+            }
+            if (!sheets) {
+                HARNESS_CHECK(card.scale == 1);
+                uint8_t shadow = bandBrightness(card.CGImage, 892);
+                uint8_t backdrop = bandBrightness(card.CGImage, 80);
+                if (shadow >= backdrop * 0.75)
+                    HARNESS_FAIL(@"weak cover shadow: %u against %u", shadow, backdrop);
             }
         }
         CFTimeInterval began = CACurrentMediaTime();

@@ -5,7 +5,10 @@
 #import "Shared/Fonts/FontLibrary.h"
 
 NSString *SGL(NSString *key, NSString *english) { return english; }
-SGAppFont SGAppFontChosen(void) { return SGAppFontSystem; }
+SGAppFont SGAppFontChosen(void) {
+    if (!NSThread.isMainThread) [NSException raise:NSInternalInconsistencyException format:@"SGAppFontChosen called off main"];
+    return SGAppFontSystem;
+}
 NSArray<NSString *> *SGAppFontFamilies(void) { return @[]; }
 NSString *SGRegisterCustomFont(void) { return nil; }
 NSArray<SGLibraryFont *> *SGFontLibrary(void) { return @[]; }

@@ -46,4 +46,29 @@ xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$SDK
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation -framework CoreText -framework UniformTypeIdentifiers \
     "$SRC/Core/SGDataRoot.m" -o "$OUT/FontsSelection.app/Contents/MacOS/FontsSelection"
 codesign -f -s - "$OUT/FontsSelection.app"
-CFFIXED_USER_HOME="$OUT/selection-home" "$OUT/FontsSelection.app/Contents/MacOS/FontsSelection"
+SPACE_MONO="$SRC/../CloverShaders/Fonts/space-mono" CFFIXED_USER_HOME="$OUT/selection-home" "$OUT/FontsSelection.app/Contents/MacOS/FontsSelection"
+
+mkdir -p "$OUT/hooks-home" "$OUT/FontsHooks.app/Contents/MacOS"
+cat > "$OUT/FontsHooks.app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>FontsHooks</string>
+<key>CFBundleIdentifier</key><string>com.retrine.harness.fonts.hooks</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+PLIST
+# Compile the two Spotify request hooks as IMPs, omitting the separate system design hooks.
+sed -e '/^%group Designs/,/^%end/d' -e '/^%hook UIFont/d' -e '/^%end/d' \
+    -e 's/^+ (UIFont \*)fontWithName:.*/static UIFont *byName(id cls, SEL cmd, NSString *name, CGFloat size) {/' \
+    -e 's/^+ (UIFont \*)fontWithDescriptor:.*/static UIFont *byDescriptor(id cls, SEL cmd, UIFontDescriptor *descriptor, CGFloat size) {/' \
+    -e '/^static UIFont \*byName(/,/^}/s/%orig/originalName(cls, cmd, name, size)/g' \
+    -e '/^static UIFont \*byDescriptor(/,/^}/s/%orig/fixture(cls, cmd, descriptor, size)/g' \
+    -e 's/^%ctor {/static void launch(void) {/' -e 's/%init;/installHooks();/' -e '/%init(Designs)/d' \
+    "$SRC/Shared/Fonts/Fonts.x" > "$OUT/Fonts.inc"
+xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$SDK" -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" \
+    -fobjc-arc -g -Wall -Werror -Wno-deprecated-declarations -I"$SRC" -I"$OUT" "$HERE/hooks.m" \
+    -framework UIKit -framework Foundation -framework CoreText -o "$OUT/FontsHooks.app/Contents/MacOS/FontsHooks"
+codesign -f -s - "$OUT/FontsHooks.app"
+for family in "Circular Std" CircularSp CircularSp-Bold "CircularSp UI"; do
+    IMPORT_FAMILY="$family" CFFIXED_USER_HOME="$OUT/hooks-home" "$OUT/FontsHooks.app/Contents/MacOS/FontsHooks"
+done

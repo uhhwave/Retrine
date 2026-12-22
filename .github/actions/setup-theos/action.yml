@@ -2,6 +2,11 @@ name: Set up Theos
 description: >
   Xcode, Theos and the build tools for the tweak, with Theos's Swift support tools and the compiler's
   output (ccache) kept between runs so an unchanged file is not compiled again.
+inputs:
+  logos-only:
+    description: Select Xcode and check out Theos without installing the compiler toolchain.
+    required: false
+    default: 'false'
 runs:
   using: composite
   steps:
@@ -18,6 +23,7 @@ runs:
         submodules: recursive
 
     - id: keys
+      if: inputs.logos-only != 'true'
       shell: bash
       run: |
         echo "theos=$(git -C theos rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -25,12 +31,14 @@ runs:
 
     # swift-bootstrapper.pl's marker tracks the hash and Swift version, not the host architecture.
     - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+      if: inputs.logos-only != 'true'
       with:
         path: theos/vendor/swift-support/.theos_build
         key: swift-support-${{ runner.arch }}-${{ steps.keys.outputs.theos }}-${{ steps.keys.outputs.xcode }}
 
     - name: Install bottle-only build tools
       id: tools
+      if: inputs.logos-only != 'true'
       shell: bash
       run: |
         python3 -B scripts/install-bottles.py make
@@ -41,17 +49,18 @@ runs:
         if command -v ccache >/dev/null; then echo "ccache=true" >> "$GITHUB_OUTPUT"; fi
 
     - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
-      if: steps.tools.outputs.ccache == 'true'
+      if: inputs.logos-only != 'true' && steps.tools.outputs.ccache == 'true'
       with:
         path: ${{ runner.temp }}/ccache
-        key: ccache-${{ runner.arch }}-${{ steps.keys.outputs.xcode }}-${{ github.sha }}
-        restore-keys: ccache-${{ runner.arch }}-${{ steps.keys.outputs.xcode }}-
+        key: ccache-v2-${{ github.workflow }}-${{ runner.arch }}-${{ steps.keys.outputs.xcode }}-${{ github.sha }}
+        restore-keys: ccache-v2-${{ github.workflow }}-${{ runner.arch }}-${{ steps.keys.outputs.xcode }}-
 
     # Theos takes its compiler from TARGET_CC/TARGET_CXX when they are set. Its modules flags need
     # ccache's depend mode. The dSYM Theos makes after linking is never shipped, so it is skipped.
     # Logos's output follows Perl's hash order, which is random per run, so without a fixed seed a
     # third of the .x files come out different each time and never hit the cache.
     - shell: bash
+      if: inputs.logos-only != 'true'
       run: |
         echo "MAKEFLAGS=-- TARGET_DSYMUTIL=" >> "$GITHUB_ENV"
         if [[ "${{ steps.tools.outputs.ccache }}" != true ]]; then exit 0; fi

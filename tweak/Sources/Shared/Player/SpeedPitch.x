@@ -125,8 +125,7 @@ typedef struct SGRunCall {
     uint64_t markedOrder;
 } SGRunCall;
 
-// A RemoteIO unit of Spotify's. A slot whose unit is NULL is free; slots are used again, never freed, since a
-// render thread may hold one.
+// A RemoteIO unit of Spotify's. Disposal reserves the slot through the system call.
 typedef struct {
     _Atomic(AudioUnit) unit;
     // What Spotify connected to it, NULL when nothing is; `taken` while this file's callback stands in for that
@@ -151,7 +150,8 @@ typedef struct {
     double nativeRate;
     NSMutableData *nativeIntervals;
     uint64_t recordedFormats, discardedGeneration;
-    atomic_bool running, busy;
+    atomic_bool running;
+    _Atomic(void *) renderOwner;
     SGOutputPublication outputPublication;
     SGOutputSettings outputSettings;         // last complete snapshot, render-owned
     SGOutputEnvelope outputEnvelope;         // render-owned, never shared between units
@@ -175,6 +175,24 @@ typedef struct {
 } Output;
 
 static Output sg_outputs[kMaxOutputs];
+_Static_assert(ATOMIC_POINTER_LOCK_FREE == 2, "render ownership must be lock-free");
+// One device and one mixer per live slot. Requests stay published through disposal.
+enum { kDisposalCapacity = 2 * kMaxOutputs };
+static _Atomic(AudioUnit) sg_disposals[kDisposalCapacity];
+static atomic_uint sg_disposalCount;
+static void *sg_disposalSignal;
+
+static bool disposalPending(AudioUnit unit) {
+    if (!unit || !atomic_load(&sg_disposalCount)) return false;
+    for (int i = 0; i < kDisposalCapacity; ++i)
+        if (atomic_load(&sg_disposals[i]) == unit) return true;
+    return false;
+}
+
+static bool retiring(Output *output) {
+    return atomic_load(&sg_disposalCount) &&
+        (disposalPending(atomic_load(&output->unit)) || disposalPending(atomic_load(&output->source)));
+}
 static atomic_bool multipleRunningOutputs;
 static _Atomic(Output *) sg_music;           // the output carrying the processors
 static SGRenderGate sg_processing;
@@ -503,6 +521,12 @@ static NSString *settle(Output *output, AudioStreamBasicDescription *client, Aud
         atomic_store(&output->chunk, slice);
     }
     NSString *why = source ? refusal(output, client) : @"not connected";
+    BOOL reserve = source && !connectionStatus && (output->needsConnection || (why && atomic_load(&output->taken)));
+    if (reserve && !beginRouteChange(1u << (output - sg_outputs))) {
+        output->needsConnection = YES;
+        if (changed) *changed = NO;
+        return @"render in progress";
+    }
     BOOL take = !why;
     const AudioStreamBasicDescription *active = take ? client : hardware;
     PitchRoute proposed = pitchRoute(output, take, active->mSampleRate, active->mChannelsPerFrame,
@@ -528,7 +552,6 @@ static NSString *settle(Output *output, AudioStreamBasicDescription *client, Aud
         AudioUnitConnection connection = {source, output->sourceBus, 0};
         status = sg_setProperty(unit, kAudioUnitProperty_MakeConnection, kAudioUnitScope_Input, 0, &connection, sizeof connection);
         if (!status) atomic_store(&output->taken, false);
-        waitFor(output);
     }
     output->needsConnection = status != noErr;
     if (connectionStatus) *connectionStatus = status;
@@ -542,6 +565,7 @@ static NSString *settle(Output *output, AudioStreamBasicDescription *client, Aud
     BOOL moved = clientChanged || hardwareChanged || wasTaken != atomic_load(&output->taken) || staged != generation;
     if (!moved && verifiedFormat(output)) atomic_store(&output->stageGeneration, staged);
     if (changed) *changed = moved;
+    if (reserve) endRouteChange();
     return why;
 }
 

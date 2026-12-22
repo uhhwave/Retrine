@@ -215,8 +215,9 @@ static BOOL modelPageScripted;
 static NSMutableArray<NSURLRequest *> *modelPageRequests;
 static NSMutableArray *modelPageCompletions;
 static NSMutableArray<SGModelListFakeTask *> *modelPageTasks;
+static void waitFor(BOOL (^ready)(void));
 static void modelPageDeliverData(NSUInteger index, NSData *data, NSInteger status, NSError *error) {
-    CHECK(index < modelPageCompletions.count);
+    waitFor(^BOOL { return index < modelPageCompletions.count; });
     void (^done)(NSData *, NSInteger, NSError *) = modelPageCompletions[index];
     modelPageCompletions[index] = [^{} copy];
     done(data, status, error);

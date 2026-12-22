@@ -53,9 +53,11 @@ static NSString *const kAddButtonID = @"Components.UI.AddToButton";
 // this one, and the call would come back here forever.
 static NSMutableDictionary<NSString *, NSValue *> *sg_setters;
 static BOOL sg_simplify, sg_on, sg_placeQueued;
-static __weak UILabel *sg_titleLabel, *sg_artistLabel;
+static __weak UILabel *sg_titleLabel;
+static __weak UILabel *sg_artistLabel;
 // The views of Spotify's that carry the two ids: the marquees, or the labels themselves.
-static __weak UIView *sg_titleView, *sg_artistView;
+static __weak UIView *sg_titleView;
+static __weak UIView *sg_artistView;
 static NSString *const kLabelPrefix = @"SGRShownTitle_", *const kHolderPrefix = @"SGRHeldMark_", *const kContainerPrefix = @"SGRTitleRow_";
 static BOOL sg_placing;
 static NSString *const kExplicitID = @"Components.UI.ExplicitIcon", *const kAgeID = @"Components.UI.19andOverIcon";
@@ -366,6 +368,13 @@ static BOOL wantsHidden(UIView *holder) {
     return wish ? wish.boolValue : holder.hidden;
 }
 
+static void releaseMarkHolder(UIView *holder) {
+    NSNumber *wish = objc_getAssociatedObject(holder, &kWantsHiddenKey);
+    if (!wish) return;
+    objc_setAssociatedObject(holder, &kWantsHiddenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (holder.hidden != wish.boolValue) holder.hidden = wish.boolValue;
+}
+
 // A held mark's holder stays hidden whatever Spotify asks, and the one mark after the title follows the wish.
 static void setHeldHidden(UIView *self, SEL _cmd, BOOL hidden) {
     if (!objc_getAssociatedObject(self, &kWantsHiddenKey)) {
@@ -389,6 +398,8 @@ typedef struct { SEL selector; IMP ours; } SGROverride;
 
 // `original` subclassed under `prefix` with `overrides` in place of its own methods, made once per class Spotify uses.
 static Class subclassOf(Class original, NSString *prefix, const SGROverride *overrides, size_t count) {
+    // KVO owns this isa until its last observer is removed.
+    if ([NSStringFromClass(original) hasPrefix:@"NSKVONotifying_"]) return Nil;
     NSString *name = [prefix stringByAppendingString:NSStringFromClass(original)];
     Class made = NSClassFromString(name);
     if (made) return made;
@@ -440,8 +451,8 @@ static void adopt(UILabel *label, BOOL title) {
 
 static void refresh(void) {
     UILabel *title = sg_titleLabel, *artist = sg_artistLabel;
-    if (title) [title setText:objc_getAssociatedObject(title, &kOriginalKey)];
-    if (artist) [artist setText:objc_getAssociatedObject(artist, &kOriginalKey)];
+    if (objc_getAssociatedObject(title, &kRoleKey)) [title setText:objc_getAssociatedObject(title, &kOriginalKey)];
+    if (objc_getAssociatedObject(artist, &kRoleKey)) [artist setText:objc_getAssociatedObject(artist, &kOriginalKey)];
 }
 
 void SGRShownTitleRestyle(void) {
@@ -452,7 +463,9 @@ void SGRShownTitleRestyle(void) {
         });
     }
     for (UILabel *label in @[sg_titleLabel ?: (id)NSNull.null, sg_artistLabel ?: (id)NSNull.null]) {
-        if ([label isKindOfClass:UILabel.class] && ![label.font isEqual:shownFont(isTitle(label), label.font)]) [label setFont:label.font];
+        if (![label isKindOfClass:UILabel.class]) continue;
+        UIFont *font = shownFont(label == sg_titleLabel, label.font);
+        if (![label.font isEqual:font]) label.font = font;
     }
     placeRow();
 }
@@ -493,18 +506,68 @@ static UIView *arrangedHolder(UIView *view, UIView *root) {
     return nil;
 }
 
+// The container owns the registrations, not the observed children. Keep each child
+// alive until its observer is removed, even when the whole row is torn down.
+@interface SGRTitleObservation : NSObject
+@property (nonatomic, strong, readonly) UIView *child;
+- (instancetype)initWithChild:(UIView *)child keys:(NSArray<NSString *> *)keys;
+@end
+@implementation SGRTitleObservation {
+    NSArray<NSString *> *_keys;
+}
+- (instancetype)initWithChild:(UIView *)child keys:(NSArray<NSString *> *)keys {
+    if ((self = [super init])) {
+        _child = child;
+        _keys = keys;
+        for (NSString *key in keys) [child addObserver:self forKeyPath:key options:0 context:&_child];
+    }
+    return self;
+}
+- (void)dealloc {
+    for (NSString *key in _keys) [_child removeObserver:self forKeyPath:key context:&_child];
+    if ([_keys containsObject:@"hidden"]) releaseMarkHolder(_child);
+}
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    if (context != &_child) { [super observeValueForKeyPath:path ofObject:object change:change context:context]; return; }
+    if ([path isEqual:@"hidden"]) {
+        if (!objc_getAssociatedObject(_child, &kWantsHiddenKey)) return;
+        objc_setAssociatedObject(_child, &kWantsHiddenKey, @(_child.hidden), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    placeSoon();
+}
+@end
+
+static char kTextSlot;
+static void observeTitleChild(UIView *container, const void *slot, UIView *child) {
+    SGRTitleObservation *watch = objc_getAssociatedObject(container, slot);
+    if (watch.child == child) return;
+    watch = child ? [[SGRTitleObservation alloc] initWithChild:child
+                    keys:slot == &kTextSlot ? @[@"text", @"attributedText"] : @[@"hidden"]] : nil;
+    objc_setAssociatedObject(container, slot, watch, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 // An alpha or hidden change on the glyph need not lay out the title container. Observe just
 // the model layers of the source icons, their labels and holders.
 @interface SGRMarkVisibility : NSObject
 @property (nonatomic, strong) CALayer *layer;
+@property (nonatomic) BOOL tracksLayout;
 @end
 @implementation SGRMarkVisibility {
     NSArray<NSString *> *_observedKeys;
 }
 - (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     if (context != &_layer) { [super observeValueForKeyPath:path ofObject:object change:change context:context]; return; }
-    if ([path isEqual:@"bounds"] && CGRectIsEmpty([change[NSKeyValueChangeOldKey] CGRectValue]) ==
-                                    CGRectIsEmpty([change[NSKeyValueChangeNewKey] CGRectValue])) return;
+    if ([path isEqual:@"opacity"]) {
+        NSNumber *old = change[NSKeyValueChangeOldKey], *new = change[NSKeyValueChangeNewKey];
+        if ([old isKindOfClass:NSNumber.class] && [new isKindOfClass:NSNumber.class]) {
+            double before = old.doubleValue, after = new.doubleValue;
+            if ((before <= 0.01) == (after <= 0.01) && (before < 0.01) == (after < 0.01)) return;
+        }
+    }
+    if ([path isEqual:@"bounds"]) {
+        CGRect before = [change[NSKeyValueChangeOldKey] CGRectValue], after = [change[NSKeyValueChangeNewKey] CGRectValue];
+        if (_tracksLayout ? CGRectEqualToRect(before, after) : CGRectIsEmpty(before) == CGRectIsEmpty(after)) return;
+    }
     if (NSThread.isMainThread) placeSoon();
     else dispatch_async(dispatch_get_main_queue(), ^{ placeSoon(); });
 }
@@ -523,10 +586,14 @@ static UIView *arrangedHolder(UIView *view, UIView *root) {
 }
 @end
 
-static void watchMarkVisibility(UIView *view, BOOL holder) {
+static SGRMarkVisibility *watchMarkVisibility(UIView *view, BOOL holder) {
     static char key;
-    if (!objc_getAssociatedObject(view, &key))
-        objc_setAssociatedObject(view, &key, [[SGRMarkVisibility alloc] initWithView:view holder:holder], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    SGRMarkVisibility *watch = objc_getAssociatedObject(view, &key);
+    if (!watch) {
+        watch = [[SGRMarkVisibility alloc] initWithView:view holder:holder];
+        objc_setAssociatedObject(view, &key, watch, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return watch;
 }
 
 // Only this tweak's forced hidden flag is ignored. Spotify can leave the holder shown
@@ -876,7 +943,12 @@ static void placeRowNow(void) {
         SGROverride laying[] = {{@selector(layoutSubviews), (IMP)layoutTitleContainer}};
         Class watched = subclassOf(object_getClass(container), kContainerPrefix, laying, 1);
         if (watched) object_setClass(container, watched);
+        else {
+            watchMarkVisibility(container, NO).tracksLayout = YES;
+            watchMarkVisibility(titleView, NO).tracksLayout = YES;
+        }
     }
+    observeTitleChild(container, &kTextSlot, objc_getAssociatedObject(title, &kRoleKey) ? nil : title);
     // Spotify's marks, the circled one first: the shown one is drawn and both holders stay hidden.
     UIStackView *badges = nil;
     UIView *shown = nil;
@@ -885,7 +957,11 @@ static void placeRowNow(void) {
     for (NSString *identifier in @[kAgeID, kExplicitID]) {
         UIView *spotify = spotifyMark(container, identifier);
         UIView *holder = arrangedHolder(spotify, container);
-        if (!holder) continue;
+        const void *slot = identifier == kAgeID ? &kAgeID : &kExplicitID;
+        if (!holder) {
+            observeTitleChild(container, slot, nil);
+            continue;
+        }
         if (!badges) badges = (UIStackView *)holder.superview;
         UILabel *label = drawingLabel(spotify);
         watchMarkVisibility(holder, YES);
@@ -893,26 +969,34 @@ static void placeRowNow(void) {
         if (label && label != spotify) watchMarkVisibility(label, NO);
         UIImage *drawn = style == SGRExplicitBadgeSpotify ? markGlyph(label.text) : nil;
         if (style == SGRExplicitBadgeSpotify && !drawn) {
-            NSNumber *wish = objc_getAssociatedObject(holder, &kWantsHiddenKey);
-            if (wish) {
-                objc_setAssociatedObject(holder, &kWantsHiddenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-                holder.hidden = wish.boolValue;
-            }
+            observeTitleChild(container, slot, nil);
+            releaseMarkHolder(holder);
             static BOOL logged;
             if (!logged) SGLog(@"redesign player: no symbol for Spotify's mark \"%@\", which stays as Spotify draws it", drawingLabel(spotify).text);
             logged = YES;
             continue;
         }
-        if (!madeUnder(holder, kHolderPrefix)) {
+        BOOL intercepted = madeUnder(holder, kHolderPrefix);
+        if (!intercepted && !objc_getAssociatedObject(holder, &kWantsHiddenKey)) {
             SGROverride hiding[] = {{@selector(setHidden:), (IMP)setHeldHidden}};
             Class held = subclassOf(object_getClass(holder), kHolderPrefix, hiding, 1);
-            if (!held) continue;
-            object_setClass(holder, held);
+            if (held) {
+                object_setClass(holder, held);
+                intercepted = YES;
+            }
         }
         if (!objc_getAssociatedObject(holder, &kWantsHiddenKey)) {
             BOOL wish = holder.hidden;
             objc_setAssociatedObject(holder, &kWantsHiddenKey, @(wish), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            holder.hidden = wish;
+            if (intercepted) holder.hidden = wish;
+        }
+        observeTitleChild(container, slot, intercepted ? nil : holder);
+        if (!intercepted && !holder.hidden) {
+            // Ignore only our own forced write, after Spotify's KVO delivery.
+            NSNumber *wish = objc_getAssociatedObject(holder, &kWantsHiddenKey);
+            objc_setAssociatedObject(holder, &kWantsHiddenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            holder.hidden = YES;
+            objc_setAssociatedObject(holder, &kWantsHiddenKey, wish, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         if (!shown && markIsShown(spotify, holder)) {
             shown = spotify;
@@ -1070,6 +1154,7 @@ BOOL SGRPlayerTitleDJSlotRectIn(UIView *host, CGRect *rectOut) {
 }
 
 void SGRShownTitleSlide(CGFloat slide) {
+    if (sg_slide == slide) return;
     sg_slide = slide;
     placeRow();
 }

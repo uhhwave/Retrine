@@ -12,11 +12,15 @@ static NSString *flushFailureDirectory, *flushFailureTarget;
 static NSDictionary *flushFailureContents;
 static NSUInteger largestAliasLookup;
 static NSUInteger flushCount;
+static NSUInteger accountingScans;
 static BOOL launched;
 BOOL SGLyricsTestProtectedDataAvailable(void) {
     return NSThread.isMainThread && (!getenv("SG_TEST_PRELAUNCH") || launched);
 }
 void SGLyricsTestAliasLookupSize(NSUInteger count) { largestAliasLookup = MAX(largestAliasLookup, count); }
+void SGLyricsTestDirectoryScan(NSURL *directory) {
+    if ([directory.lastPathComponent isEqual:@"TranslationState"]) accountingScans++;
+}
 int SGLyricsTestFsync(int fd) {
     flushCount++;
     char path[PATH_MAX], actual[PATH_MAX], expected[PATH_MAX];
@@ -88,6 +92,79 @@ static void checkStorageLifecycle(void) {
     CHECK(saved && !error && [reopened[@"line"] isEqual:@"durable after recreation"]);
 }
 
+static void checkPrepareIdentity(void) {
+    NSURL *root = storageFixture();
+    SGTranslationFiles *store = fixtureStore(root);
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSURL *state = [store.root URLByAppendingPathComponent:@"TranslationState"];
+    NSURL *original = [root URLByAppendingPathComponent:@"original"];
+    CHECK([store removeRecords:@[] all:YES error:nil]);
+    CHECK([fm moveItemAtURL:state toURL:original error:nil]);
+    CHECK([fm createDirectoryAtURL:state withIntermediateDirectories:NO attributes:nil error:nil]);
+    CHECK([[store importAuthority:nil] isEqual:@0]);
+    clearFixture(state);
+    CHECK([fm moveItemAtURL:original toURL:state error:nil]);
+    CHECK([[store importAuthority:nil] isEqual:@1]);
+    CHECK([fm moveItemAtURL:state toURL:original error:nil]);
+    CHECK([fm createSymbolicLinkAtURL:state withDestinationURL:original error:nil]);
+    CHECK(![store prepare:nil]);
+    clearFixture(state);
+    fixtureJSON(state, @{});
+    CHECK(![store prepare:nil]);
+    clearFixture(state);
+    CHECK([[store importAuthority:nil] isEqual:@0]);
+    CHECK([store removeRecords:@[] all:YES error:nil]);
+    CHECK([store bytes:nil] > 0);
+    NSURL *backup = [root URLByAppendingPathComponent:@"old-root"];
+    CHECK([fm moveItemAtURL:store.root toURL:backup error:nil]);
+    CHECK([fm createSymbolicLinkAtURL:store.root withDestinationURL:backup error:nil]);
+    CHECK(![store prepare:nil]);
+    clearFixture(store.root);
+    NSURL *pending = [store.root URLByAppendingPathComponent:@"AI/.pending-22BB227E-4E90-47FC-93AC-6E6E1D9CBADE"];
+    fixtureJSON(pending, @{});
+    CHECK([[store importAuthority:nil] isEqual:@0]);
+    CHECK([store bytes:nil] == 0 && ![fm fileExistsAtPath:pending.path]);
+    clearFixture(root);
+}
+
+static void checkPendingReclamation(void) {
+    NSURL *root = storageFixture();
+    SGTranslationFiles *store = fixtureStore(root);
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *name = @".pending-E51EAE06-F87E-49F3-B2A2-EFF4621AA574";
+    NSArray *spaces = @[@"Translations", @"AI", @"TranslationRecovery", @"TranslationState"];
+    for (NSString *space in spaces)
+        fixtureJSON([[store.root URLByAppendingPathComponent:space] URLByAppendingPathComponent:name], @{});
+    NSURL *legacy = [[store.legacy URLByAppendingPathComponent:@"AI"] URLByAppendingPathComponent:name];
+    NSURL *stage = [[store.root URLByAppendingPathComponent:@"TranslationImports"] URLByAppendingPathComponent:name];
+    fixtureJSON(legacy, @{});
+    fixtureJSON(stage, @{});
+    NSURL *active = [store.root URLByAppendingPathComponent:@"Translations"];
+    NSArray *malformed = @[@".pending-not-a-uuid", [name stringByAppendingString:@".json"],
+        @".pending-aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee"];
+    for (NSString *other in malformed) fixtureJSON([active URLByAppendingPathComponent:other], @{});
+    fixtureJSON([active URLByAppendingPathComponent:@"kept.json"], @{});
+    NSUInteger before = accountingScans;
+    CHECK([store migrateSpace:@"Translations" key:@"kept.json" error:nil]);
+    CHECK([store read:@"Translations" key:@"kept.json" error:nil]);
+    CHECK(accountingScans == before && [fm fileExistsAtPath:[active URLByAppendingPathComponent:name].path]);
+    NSURL *link = [active URLByAppendingPathComponent:@".pending-A3926D68-309C-4115-9F2D-430EFDBD55AC"];
+    CHECK([fm createSymbolicLinkAtURL:link withDestinationURL:stage error:nil]);
+    NSError *error = nil;
+    CHECK([store bytes:&error] == 0 && error);
+    CHECK([fm destinationOfSymbolicLinkAtPath:link.path error:nil]);
+    clearFixture(link);
+    store.ceiling = 10; // Three malformed names plus two records, each containing {}.
+    CHECK([store save:@{} space:@"AI" key:@"new.json" replace:NO preserveMissing:YES grandfather:NO allowed:nil error:nil]);
+    for (NSString *space in spaces)
+        CHECK(![fm fileExistsAtPath:[[store.root URLByAppendingPathComponent:space] URLByAppendingPathComponent:name].path]);
+    for (NSString *other in malformed) CHECK([fm fileExistsAtPath:[active URLByAppendingPathComponent:other].path]);
+    CHECK([fm fileExistsAtPath:legacy.path] && [fm fileExistsAtPath:stage.path]);
+    CHECK(([[store summary:nil] isEqual:@{@"count":@2, @"bytes":@10}]));
+    CHECK(![store save:@{} space:@"AI" key:@"over.json" replace:NO preserveMissing:YES grandfather:NO allowed:nil error:nil]);
+    clearFixture(root);
+}
+
 static void checkStorageRetention(void) {
     NSURL *root = storageFixture();
     SGTranslationFiles *store = fixtureStore(root);
@@ -142,6 +219,43 @@ static void checkDeletionSuppression(void) {
     CHECK([store migrate:nil]);
     CHECK(![store read:@"AI" key:@"hash.json" error:nil]);
     CHECK(fixtureCount(store) == 0);
+    clearFixture(root);
+}
+static void checkDeleteAllPreviousCache(void) {
+    NSURL *root = storageFixture(), *support = [root URLByAppendingPathComponent:@"Support"];
+    NSURL *cache = [root URLByAppendingPathComponent:@"Retrine"], *previous = [root URLByAppendingPathComponent:@"Vitrine"];
+    NSURL *outside = [root URLByAppendingPathComponent:@"outside"];
+    NSURL *untouched = [outside URLByAppendingPathComponent:@"Translations/keep.json"];
+    NSFileManager *fm = NSFileManager.defaultManager;
+    fixtureJSON(untouched, @{});
+    CHECK([fm createSymbolicLinkAtURL:previous withDestinationURL:outside error:nil]);
+    SGTranslationFiles *store = [[SGTranslationFiles alloc] initWithRoot:support renamedCache:cache];
+    NSError *error = nil;
+    CHECK(![store removeRecords:@[] all:YES error:&error] && error);
+    CHECK([fm fileExistsAtPath:untouched.path] && [fm destinationOfSymbolicLinkAtPath:previous.path error:nil]);
+    clearFixture(previous);
+    NSURL *ai = [previous URLByAppendingPathComponent:@"AI/old.json"];
+    NSURL *translations = [previous URLByAppendingPathComponent:@"Translations"];
+    NSURL *other = [previous URLByAppendingPathComponent:@"Other/keep.json"];
+    fixtureJSON(ai, @{@"line":@"old"});
+    fixtureJSON(other, @{});
+    store = [[SGTranslationFiles alloc] initWithRoot:support renamedCache:cache];
+    CHECK([[store importAuthority:nil] isEqual:@1] && [store migrate:nil]);
+    CHECK(![store read:@"AI" key:@"old.json" error:nil]);
+    CHECK([fm createSymbolicLinkAtURL:translations withDestinationURL:outside error:nil]);
+    error = nil;
+    CHECK(![store removeRecords:@[] all:YES error:&error] && error);
+    CHECK([fm fileExistsAtPath:untouched.path] && [fm destinationOfSymbolicLinkAtPath:translations.path error:nil]);
+    clearFixture(translations);
+    fixtureJSON([translations URLByAppendingPathComponent:@"old.json"], @{});
+    flushFailureDirectory = previous.path;
+    error = nil;
+    BOOL removed = [store removeRecords:@[] all:YES error:&error];
+    flushFailureDirectory = nil;
+    CHECK(!removed && error.code == EIO);
+    CHECK([store removeRecords:@[] all:YES error:nil]);
+    CHECK(![fm fileExistsAtPath:translations.path] && ![fm fileExistsAtPath:ai.path]);
+    CHECK([fm fileExistsAtPath:other.path] && [fm fileExistsAtPath:untouched.path]);
     clearFixture(root);
 }
 static void checkStoreAdmission(void) {
@@ -239,12 +353,75 @@ static void checkImportResume(void) {
     } error:&error];
     CHECK(error && fixtureCount(destination) == 1);
     CHECK([partial[@"completed"] integerValue] == 1);
+    NSUInteger before = accountingScans;
+    destination.ceiling = 1;
+    CHECK(![destination save:@{} space:@"AI" key:@"extra.json" replace:NO preserveMissing:YES grandfather:NO allowed:nil error:nil]);
+    CHECK(accountingScans == before + 1);
     destination = fixtureStore(target);
     error = nil;
     NSDictionary *pending = [SGTranslationTransfer pendingStage:destination error:&error];
     CHECK(pending && !error && [pending[@"completed"] integerValue] == 1);
     NSDictionary *done = [SGTranslationTransfer applyStage:pending replace:NO store:destination allowed:nil error:&error];
     CHECK(!error && [done[@"completed"] integerValue] == 2 && fixtureCount(destination) == 2);
+    clearFixture([files.firstObject URLByDeletingLastPathComponent]);
+    clearFixture(root); clearFixture(target);
+}
+static void checkImportAccounting(void) {
+    NSURL *root = storageFixture(), *target = storageFixture();
+    SGTranslationFiles *source = fixtureStore(root), *destination = fixtureStore(target);
+    for (NSUInteger i = 0; i < 11; i++) {
+        NSString *path = [NSString stringWithFormat:@"AI/item-%lu.json", (unsigned long)i];
+        fixtureJSON([source.root URLByAppendingPathComponent:path], @{@"x":@"y"});
+    }
+    NSArray *files = [SGTranslationTransfer exportRecords:nil sessionRecords:@{} store:source error:nil];
+    CHECK(files.count == 1);
+    NSDictionary *stage = [SGTranslationTransfer stageURL:files.firstObject store:destination error:nil];
+    NSArray *items = stage[@"records"];
+    CHECK(items.count == 11);
+    NSURL *active = [destination.root URLByAppendingPathComponent:@"AI"];
+    NSString *key = items.firstObject[@"key"];
+    NSDictionary *old = @{@"x":@"a much longer local value"};
+    fixtureJSON([active URLByAppendingPathComponent:key], old);
+    NSDictionary *recovery = SGTranslationEnvelope(@"AI", key, old, YES);
+    NSMutableDictionary *receipt = [stage mutableCopy];
+    receipt[@"replace"] = @YES;
+    receipt[@"completed"] = @10;
+    NSUInteger overhead = [NSJSONSerialization dataWithJSONObject:recovery options:0 error:nil].length +
+        [NSJSONSerialization dataWithJSONObject:receipt options:0 error:nil].length;
+    // Each {"x":"y"} is nine bytes. The tenth progress update adds one digit,
+    // leaving the last record exactly one byte over the normal limit.
+    const off_t ceiling = 512LL * 1024 * 1024;
+    off_t padding = ceiling + 1 - overhead - 11 * 9;
+    NSURL *filler = [destination.root URLByAppendingPathComponent:@"TranslationState/filler"];
+    int fd = open(filler.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    CHECK(fd >= 0 && ftruncate(fd, padding) == 0 && close(fd) == 0);
+    NSUInteger before = accountingScans;
+    NSError *error = nil;
+    NSDictionary *report = [SGTranslationTransfer applyStage:stage replace:YES store:destination allowed:nil error:&error];
+    NSUInteger scans = accountingScans - before;
+    CHECK(error && [report[@"completed"] isEqual:@10] && scans == 1);
+    CHECK([fixtureStore(target) bytes:nil] == ceiling - 8);
+    CHECK([fixtureRecords(destination) containsObject:recovery]);
+    CHECK(truncate(filler.fileSystemRepresentation, padding - 1) == 0);
+    NSDictionary *pending = [SGTranslationTransfer pendingStage:destination error:nil];
+    CHECK([pending[@"completed"] isEqual:@10]);
+    NSURL *last = [active URLByAppendingPathComponent:items.lastObject[@"key"]];
+    flushFailureDirectory = active.path;
+    flushFailureTarget = last.path;
+    error = nil;
+    [SGTranslationTransfer applyStage:pending replace:YES store:destination allowed:nil error:&error];
+    flushFailureDirectory = flushFailureTarget = nil;
+    CHECK(error.code == EIO && [NSFileManager.defaultManager fileExistsAtPath:last.path]);
+    destination = fixtureStore(target);
+    pending = [SGTranslationTransfer pendingStage:destination error:nil];
+    CHECK([pending[@"completed"] isEqual:@10]);
+    error = nil;
+    report = [SGTranslationTransfer applyStage:pending replace:YES store:destination allowed:nil error:&error];
+    CHECK(!error && [report[@"completed"] isEqual:@11]);
+    NSDictionary *summary = [fixtureStore(target) summary:nil];
+    CHECK([summary[@"count"] isEqual:@12] && [summary[@"bytes"] longLongValue] == ceiling);
+    fprintf(stderr, "Import accounting: %lu scan, 10 commits before quota, %lld bytes after retry\n",
+        (unsigned long)scans, [summary[@"bytes"] longLongValue]);
     clearFixture([files.firstObject URLByDeletingLastPathComponent]);
     clearFixture(root); clearFixture(target);
 }
@@ -626,10 +803,10 @@ static void checkWarmAIReadPreparesOnce(void) {
     SGLyricsSavedAI(@"notes", @"barrier", @"ko");
     NSUInteger before = flushCount;
     CHECK([SGLyricsSavedAI(@"notes", @"warm-read", @"ko")[@"line"] isEqual:@"saved note"]);
-    CHECK(flushCount - before == 4);
+    CHECK(flushCount - before == 0);
     before = flushCount;
     CHECK(!SGLyricsSavedAI(@"notes", @"warm-missing", @"ko"));
-    CHECK(flushCount - before == 4);
+    CHECK(flushCount - before == 0);
     SGLyricsDeleteSavedTranslations();
 }
 static void checkImportedReadInvalidation(void) {
@@ -703,11 +880,11 @@ static void checkPreviewSurvivesUnlock(void) {
     SGLyricsSavedAI(@"notes", @"barrier", @"ko"); // Drain import's queued summary before measuring the lookup.
     NSUInteger before = flushCount;
     SGLyricsSyncSavedTranslation(@"unlock-preview", @"ko", lines);
-    CHECK(flushCount - before == 4);
+    CHECK(flushCount - before == 0);
     CHECK([lines[0].translation isEqual:@"imported"]);
     before = flushCount;
     SGLyricsSyncSavedTranslation(@"missing-preview", @"ko", lines);
-    CHECK(flushCount - before == 4 && !lines[0].translation);
+    CHECK(flushCount - before == 0 && !lines[0].translation);
     clearFixture(root);
     SGLyricsDeleteSavedTranslations();
 }
@@ -942,14 +1119,18 @@ static void checkDurableStorage(void) {
     clearFixture(root);
     CHECK(!removed && [version isEqual:@1]);
     checkStorageLifecycle();
+    checkPrepareIdentity();
+    checkPendingReclamation();
     checkStorageRetention();
     checkMigrationResume();
     checkMigrationConflict();
     checkDeletionSuppression();
+    checkDeleteAllPreviousCache();
     checkStoreAdmission();
     checkTransferMerge();
     checkTransferRejection();
     checkImportResume();
+    checkImportAccounting();
     checkDeletedImportAuthority();
     checkUncertainCommitRetry();
     checkDirectoryLinkDurability();

@@ -412,6 +412,48 @@ static void checkHiddenReleaseBackups(NSUserDefaults *store, NSString *suite) {
 
 void SGRRefreshTabBar(void) {}
 
+static void checkStockLanguages(NSUserDefaults *store, NSString *suite, NSString *main, NSString *apart, NSString *legacy) {
+    NSData *(^snapshot)(void) = ^{
+        return [NSPropertyListSerialization dataWithPropertyList:[store persistentDomainForName:suite]
+                                                          format:NSPropertyListXMLFormat_v1_0 options:0 error:NULL];
+    };
+    NSDictionary *custom = @{@"id":@"Buscar", @"uri":@"spotify:find", @"title":@"Search"};
+    NSDictionary *hidden = @{@"id":@"Home", @"hidden":@YES};
+    NSDictionary *library = @{@"id":@"Your Library", @"title":@"Books", @"icon":@"star", @"iconSet":@"symbols", @"extra":@1};
+    NSDictionary *search = @{@"id":@"Search", @"title":@"Search"};
+    NSArray *en = @[@[library, custom, hidden], @[search]];
+    [store setPersistentDomain:@{main:[en[0] arrayByAddingObject:@{@"id":@"Search", @"hidden":@YES}], apart:en[1]} forName:suite];
+    NSData *before = snapshot();
+    NSArray *ko = SGRReadNavbarGroups(store, @[@"홈", @"검색하기", @"내 라이브러리"]);
+    HARNESS_CHECK(([ko isEqual:@[@[@{@"id":@"내 라이브러리", @"title":@"Books", @"icon":@"star", @"iconSet":@"symbols", @"extra":@1},
+                                  custom, @{@"id":@"홈", @"hidden":@YES}], @[@{@"id":@"검색하기", @"title":@"검색하기"}]]]));
+    HARNESS_CHECK([SGRNavbarEntryTitle(ko[1][0]) isEqual:@"검색"] && [before isEqual:snapshot()]);
+    [store setPersistentDomain:@{main:ko[0], apart:ko[1]} forName:suite];
+    HARNESS_CHECK([SGRReadNavbarGroups(store, (@[@"Home", @"Search", @"Your Library"])) isEqual:en]);
+
+    NSDictionary *exact = @{@"id":@"검색하기", @"title":@"Lookup"};
+    NSDictionary *unknown = @{@"id":@"Missing", @"title":@"Home"};
+    [store setPersistentDomain:@{main:@[search, unknown], apart:@[exact]} forName:suite];
+    HARNESS_CHECK(([SGRReadNavbarGroups(store, @[@"검색하기", @0, @"홈"]) isEqual:
+                    @[@[search, unknown, @{@"id":@0}, @{@"id":@"홈", @"title":@"홈"}], @[exact]]]));
+    [store setPersistentDomain:@{main:@[search], apart:@[exact]} forName:suite];
+    HARNESS_CHECK(([SGRReadNavbarGroups(store, @[@"Buscar"]) isEqual:
+                    @[@[search, @{@"id":@"Buscar", @"title":@"Buscar"}], @[exact]]]));
+    [store setPersistentDomain:@{main:@[search]} forName:suite];
+    HARNESS_CHECK(([[SGRReadNavbarGroups(store, @[@"Buscar", @"검색하기"])[0] valueForKey:@"id"]
+                    isEqual:@[@"Search", @"Buscar", @"검색하기"]]));
+
+    [store setPersistentDomain:@{main:@[hidden], legacy:@[@"Home", @"Search"]} forName:suite];
+    before = snapshot();
+    HARNESS_CHECK(([SGRReadNavbarGroups(store, @[@"홈", @"검색하기"]) isEqual:
+                    @[@[@{@"id":@"홈", @"hidden":@YES}], @[@{@"id":@"검색하기", @"title":@"검색하기"}]]]));
+    HARNESS_CHECK([before isEqual:snapshot()]);
+    [store setObject:@[] forKey:apart];
+    HARNESS_CHECK(([SGRReadNavbarGroups(store, @[@"홈", @"검색하기"]) isEqual:
+                    @[@[@{@"id":@"홈", @"hidden":@YES}, @{@"id":@"검색하기", @"title":@"검색하기"}], @[]]]));
+    puts("backup: localized stock tabs and legacy splits");
+}
+
 static void checkMovingCustomTab(NSDictionary *entry, NSString *main, NSString *apart, NSString *legacy) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSString *domain = NSBundle.mainBundle.bundleIdentifier;
@@ -534,6 +576,48 @@ static void checkSongBackups(NSUserDefaults *store, NSString *suite) {
 
 #import "theme-check.inc"
 
+static void checkPlayerPreferenceBackups(NSUserDefaults *store, NSString *suite) {
+    NSDictionary *defaults = @{SGKeyQueueToastStyle:@0, SGKeyQueueToastSeconds:@0, SGKeyLikedColor:@(-1),
+        SGKeyQueueToastSwipe:@NO, SGKeyLiveActivityExplicitBadge:@0, SGRKeyPlayerHideDislike:@NO,
+        SGRKeyPlayerHideAIChat:@0, SGRKeyPlayerDeviceSymbols:@NO, SGKeyShaderPort:@0};
+    NSDictionary *upper = @{SGKeyQueueToastStyle:@2, SGKeyQueueToastSeconds:@3, SGKeyLikedColor:@0xFFFFFF,
+        SGKeyQueueToastSwipe:@1, SGKeyLiveActivityExplicitBadge:@YES, SGRKeyPlayerHideDislike:@1,
+        SGRKeyPlayerHideAIChat:@YES, SGRKeyPlayerDeviceSymbols:@1, SGKeyShaderPort:@YES};
+    for (NSDictionary *snapshot in @[defaults, upper]) {
+        NSData *json = [NSJSONSerialization dataWithJSONObject:exportSettings(snapshot) options:0 error:nil];
+        importSettings([NSJSONSerialization JSONObjectWithData:json options:0 error:nil], store, [store persistentDomainForName:suite]);
+        HARNESS_CHECK([[store persistentDomainForName:suite] isEqual:snapshot]);
+    }
+    for (id bad in @[@"1", @0.5, @(-2)]) {
+        NSMutableDictionary *invalid = [NSMutableDictionary dictionary];
+        for (NSString *key in upper) invalid[key] = bad;
+        importSettings(invalid, store, upper);
+        HARNESS_CHECK(!exportSettings(invalid).count && [[store persistentDomainForName:suite] isEqual:upper]);
+    }
+    for (NSNumber *flag in @[@YES, @NO]) {
+        NSMutableDictionary *invalid = [upper mutableCopy];
+        invalid[SGKeyQueueToastStyle] = invalid[SGKeyQueueToastSeconds] = invalid[SGKeyLikedColor] = flag;
+        importSettings(invalid, store, upper);
+        HARNESS_CHECK([[store persistentDomainForName:suite] isEqual:upper]);
+    }
+    NSDictionary *mixed = @{SGKeyQueueToastStyle:@3, SGKeyQueueToastSeconds:@4, SGKeyLikedColor:@0x1000000,
+        SGKeyQueueToastSwipe:@2, SGKeyLiveActivityExplicitBadge:@2, SGRKeyPlayerHideDislike:@2,
+        SGRKeyPlayerHideAIChat:@2, SGRKeyPlayerDeviceSymbols:@2, SGKeyShaderPort:@NO, SGKeyShaderPortPlayer:@"foreign"};
+    NSMutableDictionary *expected = [upper mutableCopy];
+    expected[SGKeyShaderPort] = @NO;
+    importSettings(mixed, store, upper);
+    HARNESS_CHECK([[store persistentDomainForName:suite] isEqual:expected]);
+    HARNESS_CHECK(([exportSettings(mixed) isEqual:@{SGKeyShaderPort:@NO}]));
+
+    [store setObject:@123 forKey:@"spotifyglass.liveActivity.startedAt"];
+    [store setObject:@"local" forKey:SGKeyShaderPortPlayer];
+    importSettings(@{SGKeyLegacyGlass:@YES}, store, [store persistentDomainForName:suite]);
+    HARNESS_CHECK(([[store persistentDomainForName:suite] isEqual:@{SGKeyLegacyGlass:@YES,
+        @"spotifyglass.liveActivity.startedAt":@123, SGKeyShaderPortPlayer:@"local"}]));
+    [store removePersistentDomainForName:suite];
+    puts("backup: nine player preferences round-trip, invalid entries skipped, older snapshots reset preferences");
+}
+
 static void checkAppearanceBackups(NSUserDefaults *store, NSString *suite) {
     checkThemeBackup(store, suite);
     NSDictionary *tints = @{SGRKeyTabTint:@0, SGRKeyMiniTint:@0xFFFFFF, SGRKeyMiniTintMode:@2};
@@ -650,12 +734,14 @@ static void runChecks(UIWindowScene *scene) {
         HARNESS_CHECK(([SGRReadNavbarGroups(store, @[]) isEqual:@[old[main], @[]]]));
         [store setObject:@[search, search] forKey:apart];
         HARNESS_CHECK(([SGRReadNavbarGroups(store, @[@"Library"]) isEqual:@[@[home, own, @{@"id":@"Library", @"title":@"Library"}], @[search]]]));
+        checkStockLanguages(store, suite, main, apart, legacy);
         checkPresetBackups(store, suite);
         checkHiddenReleaseBackups(store, suite);
         checkSourceBackups(store, suite);
         checkCoverBackups(store, suite);
         checkSongBackups(store, suite);
         checkAppearanceBackups(store, suite);
+        checkPlayerPreferenceBackups(store, suite);
         NSDictionary *switches = @{@"spotifyglass.speed.remember":@NO, @"spotifyglass.redesign.player.litDevice":@NO,
                                    SGRKeyQueueSearchStyle:@1, SGRKeyLyricsOptionsStyle:@2, SGRKeyLyricsTimestampStyle:@0,
                                    @"spotifyglass.nowPlayingBar.hideListeningBanner":@YES,
@@ -737,6 +823,7 @@ static void runChecks(UIWindowScene *scene) {
             @"spotifyglass.redesign.lyricsColors":@{@"mode":@2, @"solo":@0, @"lead":@0xFFFFFF, @"second":@0x55FFAA, @"backing":@0xAACCEE},
             @"spotifyglass.redesign.lyrics.study":@YES,
             @"spotifyglass.redesign.lyrics.behindMic":@YES,
+            @"spotifyglass.redesign.lyrics.tapHighlight":@NO,
             @"spotifyglass.redesign.lyricsSize.player":@2, @"spotifyglass.redesign.lyricsStyle":@"neon", @"spotifyglass.lockscreen.background.blur":@40,
             @"spotifyglass.lyrics.pip.background.mode":@2, @"spotifyglass.redesign.lyrics.autoTranslationOrder":@[@1, @0],
             @"spotifyglass.redesign.playerMenuLayout":@{@"main":@[@"queue"], @"more":@[]},
@@ -821,6 +908,7 @@ static void runChecks(UIWindowScene *scene) {
             @"spotifyglass.redesign.lyricsTextLook.translation.scale":@"110", @"spotifyglass.lockscreen.background.blur":@[],
             @"spotifyglass.lyrics.pip.background.mode":@{}, @"spotifyglass.redesign.lyrics.autoTranslationOrder":@[@1, @"0"],
             @"spotifyglass.redesign.lyrics.behindMic":@2,
+            @"spotifyglass.redesign.lyrics.tapHighlight":@2,
             @"spotifyglass.lyrics.pip.pronunciation.size":@22.5, @"spotifyglass.lyrics.pip.translation.weight":@4,
             @"spotifyglass.lyrics.pip.original.weight":@"2",
             @"spotifyglass.planLabel.mode":@"custom", @"spotifyglass.planLabel.color":@"#FFD700", @"spotifyglass.planLabel.text":@123,

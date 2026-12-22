@@ -1,5 +1,4 @@
 #import <Foundation/Foundation.h>
-#if HARNESS_OWNERSHIP
 #import <stdatomic.h>
 #import "SGDSPEngine.h"
 atomic_uint HarnessEffectsCalls;
@@ -8,7 +7,12 @@ static void countedEffects(SGDSPEngine *engine, float *left, float *right, uint3
     SGDSPEngineProcessEffects(engine, left, right, frames);
 }
 #define SGDSPEngineProcessEffects countedEffects
-#endif
+void (^HarnessBeforeRestart)(void);
+static void observedRestart(SGDSPEngine *engine) {
+    if (HarnessBeforeRestart) HarnessBeforeRestart();
+    SGDSPEngineRestart(engine);
+}
+#define SGDSPEngineRestart observedRestart
 void (^HarnessMaintenanceChanged)(BOOL);
 static void maintenanceResume(dispatch_source_t source) {
     dispatch_resume(source);
@@ -21,3 +25,9 @@ static void maintenanceSuspend(dispatch_source_t source) {
 #define dispatch_resume maintenanceResume
 #define dispatch_suspend maintenanceSuspend
 #import "AudioEffects.m"
+
+void HarnessAfterSetup(dispatch_block_t callback) {
+    dispatch_async(applyQueue(), ^{
+        dispatch_async(dispatch_get_main_queue(), callback);
+    });
+}

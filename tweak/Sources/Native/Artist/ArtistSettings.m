@@ -34,7 +34,7 @@ UIViewController *SGArtistSettingsPage(void) {
             SGHideRow(SGL(@"settings.artist.hide.fans_like.title", @"Fans also like"), nil, SGHideArtistFansAlsoLike),
             SGHideRow(SGL(@"settings.artist.hide.appears_on.title", @"Appears on"), nil, SGHideArtistAppearsOn),
             SGHideRow(SGL(@"settings.artist.hide.discovered_on.title", @"Discovered on"), nil, SGHideArtistDiscoveredOn),
-        ], SGL(@"settings.artist.hide_on_page.note", @"Works only with Spotify in English.")),
+        ], SGL(@"settings.artist.hide_on_page.note", @"Some sections may stay visible depending on Spotify’s language.")),
         SGSection(SGL(@"settings.artist.spotify_own.header", @"Spotify's own"), @[
             SGFlagRow(SGL(@"settings.artist.share_in_header.title", @"Share button in the header"), @"ios-creator-impl.share_in_action_row_enabled_artist"),
             SGFlagRow(SGL(@"settings.artist.more_in_nav.title", @"More options in the navigation bar"), @"ios-creator-impl.context_menu_in_navigation_bar_enabled_artist"),

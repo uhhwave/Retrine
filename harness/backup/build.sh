@@ -33,6 +33,7 @@ xcrun clang -target "$(uname -m)-apple-ios17.0-$target" "$@" -fobjc-arc -Os -Wl,
     -framework ImageIO -framework Vision -framework CoreImage -framework CoreVideo -lz \
     "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" "$SRC/Core/SGUIMode.m" -framework QuartzCore -framework CoreGraphics \
     "$SRC/Redesigned/Navbar/NavbarLayout.m" \
+    "$SRC/Shared/Navigation/StockNavbar.m" \
     "$SRC/Redesigned/Theme/SGRThemeStore.m" \
     "$SRC/Shared/ContextMenu/MenuLayout.m" \
     "$SRC/Shared/AudioEffects/AudioEffectsPresets.m" "$SRC/Shared/AudioEffects/AudioEffectsSettings.m" \

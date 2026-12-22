@@ -32,7 +32,13 @@
 #import "App/About/About.h"
 #import "App/Pages.h"
 #import "Shared/LocalFiles/LocalAudioImport.h"
-#import "../harness-fail.h"
+#import "Shared/LocalFiles/LocalMusicStore.h"
+#import "../harness-wait.h"
+#import <stdatomic.h>
+
+extern atomic_uint playbackReads;
+extern BOOL holdPlaybackResult;
+extern dispatch_block_t heldPlaybackResult;
 
 // Spotify's page protocol, so SGRegisterPages finds one and the page is pushed as on the phone.
 @protocol SPTPageController <NSObject>
@@ -231,6 +237,9 @@ static NSUInteger searchPlacesChecks(void) {
     SGSetEnabled(SGKeyRedesign, savedLook);
     // One real import and one stale record. Read the parent first: visiting Imported files prunes stale records.
     NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    NSArray *savedImports = [store arrayForKey:SGKeyLocalAudioImported];
+    [store removeObjectForKey:SGKeyLocalAudioImported];
+    atexit_b(^{ [store setObject:savedImports forKey:SGKeyLocalAudioImported]; });
     NSURL *input = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
     HARNESS_CHECK([NSData.data writeToURL:input atomically:YES]);
     NSArray *failed;
@@ -242,8 +251,39 @@ static NSUInteger searchPlacesChecks(void) {
     SGModRow *local = nil;
     for (SGModSection *group in playback.sections) for (SGModRow *row in group.rows)
         if ([row.searchIdentifier isEqual:@"page.player.localfiles"]) local = row;
-    check(local.value && [local.value() isEqual:@"1"], @"Local files summary counts existing imports, not stale records");
+    HARNESS_CHECK(local.value && local.value() && playbackReads == 0);
+    [playback loadViewIfNeeded];
+    [playback beginAppearanceTransition:YES animated:NO];
+    [playback endAppearanceTransition];
+    HARNESS_AWAIT([local.value() isEqual:@"1"]);
+    HARNESS_CHECK([store arrayForKey:SGKeyLocalAudioImported].count == 1);
+    unsigned reads = playbackReads;
+    for (int i = 0; i < 3; i++) {
+        [playback tick];
+        HARNESS_CHECK([local.value() isEqual:@"1"]);
+    }
+    HARNESS_CHECK(reads > 0 && playbackReads == reads);
+    NSString *second = SGLocalAudioImport(@[input], SGLocalAudioFolder(), store, &failed).firstObject;
+    HARNESS_CHECK(second && !failed.count);
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center postNotificationName:SGLocalMusicFilesDidChangeNotification object:nil];
+    HARNESS_AWAIT([local.value() isEqual:@"2"]);
+    holdPlaybackResult = YES;
+    [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    HARNESS_AWAIT(heldPlaybackResult != nil);
+    holdPlaybackResult = NO;
+    HARNESS_CHECK(SGLocalAudioDelete(second, SGLocalAudioFolder(), store));
+    [center postNotificationName:SGLocalMusicFilesDidChangeNotification object:nil];
+    HARNESS_AWAIT([local.value() isEqual:@"1"]);
+    heldPlaybackResult();
+    heldPlaybackResult = nil;
+    HARNESS_CHECK([local.value() isEqual:@"1"]);
     HARNESS_CHECK(SGLocalAudioDelete(copied, SGLocalAudioFolder(), store));
+    [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    HARNESS_AWAIT([local.value() isEqual:@"0"]);
+    [playback beginAppearanceTransition:NO animated:NO];
+    [playback endAppearanceTransition];
+    fprintf(stderr, "[harness] playback: search and ticks 0 reads, worker counts 1→2→1→0, stale result ignored\n");
     [store removeObjectForKey:SGKeyLocalAudioImported];
     HARNESS_CHECK([NSFileManager.defaultManager removeItemAtURL:input error:nil]);
     window.hidden = YES;
@@ -414,7 +454,7 @@ static void findViews(UIView *root, Class kind, NSMutableArray *found) {
 
 // With `rows` on the launch line, Spotify's settings list controller and the side drawer's list by their own
 // names, made before ModSettings.x's %ctor hooks them (constructor priorities hold within this binary).
-static const char *const kDrawerClass = "_TtC23SideDrawer_ListPageImplP33_1D8CA7A9CC41E8D184AF8B9AAE4E684E28SideDrawerListCollectionView";
+static const char *const kDrawerClass = "_TtC23SideDrawer_ListPageImplP33_EC26843CE7F7B34D401C435D0D00839328SideDrawerListCollectionView";
 static const char *const kSettingsClass = "_TtC21Settings_PlatformImpl26SettingsListViewController";
 
 __attribute__((constructor(101))) static void harnessClasses(void) {
@@ -564,9 +604,12 @@ static void pageStyleChecks(void) {
         exit(failures ? 1 : 0);
     }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"search-places"]) {
-        NSUInteger failures = searchPlacesChecks();
-        NSLog(@"[harness] search places %@", failures ? @"failed" : @"passed");
-        exit(failures ? 1 : 0);
+        [NSTimer scheduledTimerWithTimeInterval:0 repeats:NO block:^(NSTimer *timer) {
+            NSUInteger failures = searchPlacesChecks();
+            NSLog(@"[harness] search places %@", failures ? @"failed" : @"passed");
+            exit(failures ? 1 : 0);
+        }];
+        return YES;
     }
     NSLog(@"[harness] page protocol %@", NSStringFromProtocol(@protocol(SPTPageController)));
     NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
@@ -687,18 +730,38 @@ static void pageStyleChecks(void) {
                                                                          collectionViewLayout:[UICollectionViewFlowLayout new]];
         [self.window addSubview:drawer];
         [drawer layoutIfNeeded];
-        NSUInteger drawerFirst = count(drawer);
+        HARNESS_CHECK(count(drawer) == 1 && drawer.contentInset.top == 56);
         empty(drawer);
+        HARNESS_CHECK(count(drawer) == 1 && drawer.contentInset.top == 56);
         UIViewController *settings = [NSClassFromString(@(kSettingsClass)) new];
         UICollectionView *list = [[UICollectionView alloc] initWithFrame:CGRectMake(0, 0, 390, 600) collectionViewLayout:[UICollectionViewFlowLayout new]];
+        list.contentInset = UIEdgeInsetsMake(2, 3, 17, 5);
         [settings.view addSubview:list];
         [settings viewDidLayoutSubviews];
         [list layoutIfNeeded];
-        NSUInteger settingsFirst = count(list);
+        HARNESS_CHECK(count(list) == 1 && list.contentInset.bottom == 73);
         empty(list);
-        NSLog(@"[harness] rows: drawer %lu on its first layout, %lu after it was emptied; settings %lu, %lu after it was emptied",
-              (unsigned long)drawerFirst, (unsigned long)count(drawer), (unsigned long)settingsFirst, (unsigned long)count(list));
+        HARNESS_CHECK(count(list) == 1 && list.contentInset.bottom == 73);
+        UIViewController *root = [NSClassFromString(@(kSettingsClass)) new];
+        UINavigationController *stack = [[UINavigationController alloc] initWithRootViewController:root];
+        for (NSNumber *replacement in @[@NO, @YES]) {
+            list.contentInset = UIEdgeInsetsMake(9, 3, replacement.boolValue ? 42 : 73, 5);
+            stack.viewControllers = @[root, settings];
+            [settings viewDidLayoutSubviews];
+            [settings viewDidLayoutSubviews];
+            [list layoutSubviews];
+            HARNESS_CHECK(count(list) == 0);
+            HARNESS_CHECK(UIEdgeInsetsEqualToEdgeInsets(list.contentInset, UIEdgeInsetsMake(9, 3, replacement.boolValue ? 42 : 17, 5)));
+            if (replacement.boolValue) list.contentInset = UIEdgeInsetsMake(2, 3, 73, 5);
+            stack.viewControllers = @[settings];
+            [settings viewDidLayoutSubviews];
+            [list layoutSubviews];
+            HARNESS_CHECK(count(list) == 1 && list.contentInset.bottom == (replacement.boolValue ? 129 : 73));
+        }
+        HARNESS_CHECK(count(drawer) == 1 && drawer.contentInset.top == 56);
         [drawer removeFromSuperview];
+        fprintf(stderr, "[harness] rows PASS: restored 17, preserved 42, reattached 73/129, drawer 56\n");
+        if ([NSProcessInfo.processInfo.arguments.lastObject isEqual:@"rows"]) exit(0);
     } else if ([verb isEqualToString:@"needs"]) {
         [self.nav pushViewController:[[SGModPage alloc] initWithTitle:@"Lock screen" intro:nil sections:@[
             SGSection(@"Lock screen artwork", @[SGLockScreenArtworkNeedsRow()]),

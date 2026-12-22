@@ -389,10 +389,8 @@ static BOOL ownedBarItems(UIView *view, UINavigationItem *destination, UIBarButt
 @end
 
 id<UINavigationControllerDelegate> SGRPageZoomDelegate(UINavigationController *navigation, id<UINavigationControllerDelegate> delegate) {
-    SGRPageZoomDelegateProxy *proxy = objc_getAssociatedObject(navigation, &proxyKey);
-    if (!proxy || delegate == (id)proxy) return delegate;
-    proxy.original = delegate;
-    return (id)proxy;
+    // Temporary delegates can wrap the proxy. UIKit must see each identity change to refresh its delegate flags.
+    return delegate;
 }
 
 static BOOL artworkHolder(UIView *view) {
@@ -451,6 +449,11 @@ void SGRPageZoomReuse(UIView *cell) {
 void SGRPageZoomPrepare(UINavigationController *navigation, UIViewController *page, BOOL animated) {
     SGRPageZoomSource *source = pending;
     pending = nil;
+    SGRPageZoomDelegateProxy *proxy = objc_getAssociatedObject(navigation, &proxyKey);
+    if (proxy && navigation.delegate != (id)proxy) {
+        objc_setAssociatedObject(page, &sourceKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
     if (!SGFlag(SGRKeyPageZoom, NO) || !animated || !source ||
         source.navigation != navigation || source.page != navigation.topViewController ||
         !source.visibleArtwork || ![page respondsToSelector:@selector(URI)]) return;
@@ -462,7 +465,6 @@ void SGRPageZoomPrepare(UINavigationController *navigation, UIViewController *pa
     if (!source.album && ![value hasPrefix:@"spotify:playlist:"]) return;
     if (@available(iOS 26.0, *)) {
         objc_setAssociatedObject(page, &sourceKey, source, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        SGRPageZoomDelegateProxy *proxy = objc_getAssociatedObject(navigation, &proxyKey);
         if (!proxy) {
             proxy = [SGRPageZoomDelegateProxy alloc];
             proxy.original = navigation.delegate;

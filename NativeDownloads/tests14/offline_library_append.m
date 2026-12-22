@@ -12,10 +12,11 @@ NSDictionary *SAPAttachedExportArtwork(NSURL *url){return @{};}
 void SAPAttachExportArtwork(NSURL *url,NSDictionary *art){}
 void SAPRetainTemporaryAudioFiles(NSArray *urls,NSURL *root){}
 NSProgress *SAPQueueM4AConversion(NSURL *input,NSURL *output,NSDictionary *track,NSDictionary *art,BOOL(^cancelled)(void),void(^completion)(SAPM4AExportStatus)){assert(0);return nil;}
-void SAPExportAudioURIForBatch(NSString *uri,NSString *format,void(^progress)(NSString *),void(^completion)(NSArray *,NSString *)){
+dispatch_block_t SAPExportAudioURIForBatch(NSString *uri,NSString *format,void(^progress)(NSString *),void(^completion)(NSArray *,NSString *)){
     [calls addObject:uri];
     if(holdNative)[nativeReplies addObject:[completion copy]];
     else dispatch_async(dispatch_get_main_queue(),^{completion(@[input],nil);});
+    return nil;
 }
 NSProgress *SAPPrepareOfflineLibraryPackage(NSArray *tracks,BOOL zip,void(^progress)(double),void(^completion)(NSURL *,NSError *)){
     NSProgress *p=[NSProgress progressWithTotalUnitCount:1];p.cancellable=YES;

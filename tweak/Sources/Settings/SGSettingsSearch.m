@@ -11,15 +11,17 @@
 
 static char kSearchKey;
 
-// Retrine preferences that can affect visible rows, excluding search recents so Spotify's own defaults writes
-// and recent-item updates never tear down the active search index.
+// Counters, badges, imported files and search history don't change which settings are indexed.
 static NSDictionary<NSString *, id> *retrinePrefsSnapshot(void) {
     NSString *domain = NSBundle.mainBundle.bundleIdentifier;
     NSDictionary *source = domain ? [NSUserDefaults.standardUserDefaults persistentDomainForName:domain] : nil;
     if (!source) source = NSUserDefaults.standardUserDefaults.dictionaryRepresentation;
     NSMutableDictionary<NSString *, id> *prefs = [NSMutableDictionary dictionary];
     [source enumerateKeysAndObjectsUsingBlock:^(NSString *key, id value, BOOL *stop) {
-        if ([key hasPrefix:@"spotifyglass."] && ![key isEqualToString:SGKeySearchRecents]) prefs[key] = value;
+        if (![key hasPrefix:@"spotifyglass."] || [key isEqualToString:SGKeySearchRecents] ||
+            [key isEqualToString:@"spotifyglass.adblock.counts"] || [key isEqualToString:@"spotifyglass.privacy.counts"] ||
+            [key isEqualToString:SGKeySeenNew] || [key isEqualToString:@"spotifyglass.localfiles.imported"]) return;
+        prefs[key] = value;
     }];
     return prefs;
 }

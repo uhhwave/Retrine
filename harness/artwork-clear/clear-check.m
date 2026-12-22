@@ -302,7 +302,7 @@ static UIImage *logo(NSString *artist) {
 static void makeClip(NSString *key, NSUInteger bytes, NSURL *__strong *keep) {
     __block BOOL done = NO;
     NSURL *file = SGMotionMadeFile(key);
-    SGMotionMakeFile(file, ^BOOL { return [[NSMutableData dataWithLength:bytes] writeToURL:file atomically:YES]; },
+    SGMotionMakeFile(file, YES, ^BOOL(NSURL *stage) { return [[NSMutableData dataWithLength:bytes] writeToURL:stage atomically:YES]; },
                      ^(BOOL ok) { CHECK(ok); dispatch_async(dispatch_get_main_queue(), ^{ done = YES; }); });
     waitFor(^BOOL { return done; });
     if (keep) *keep = file;
@@ -439,7 +439,7 @@ int main(void) {
 
         // Owned files: three more clips (one held by a consumer), the Saved clip and the saved answers.
         NSURL *leased = nil;
-        makeClip(@"leased", 1000, &leased);
+        @autoreleasepool { makeClip(@"leased", 1000, &leased); }
         @autoreleasepool { makeClip(@"second", 2000, NULL); makeClip(@"third", 3000, NULL); }
         CHECK(cacheBytes() == 6000 + 100 + sizeOf(answers));   // the release of the two others has run before the sum did
         CHECK(ownedClipNames().count == 4);
@@ -489,13 +489,13 @@ int main(void) {
         dispatch_semaphore_t gate = dispatch_semaphore_create(0);
         dispatch_semaphore_t entered = dispatch_semaphore_create(0);
         __block BOOL queuedDone = NO, queuedMade = YES;
-        SGMotionMakeFile(SGMotionMadeFile(@"blocker"), ^BOOL {
+        SGMotionMakeFile(SGMotionMadeFile(@"blocker"), YES, ^BOOL(NSURL *stage) {
             dispatch_semaphore_signal(entered);
             return dispatch_semaphore_wait(gate, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * NSEC_PER_SEC)) == 0;
         }, ^(BOOL ok) {});
         CHECK(dispatch_semaphore_wait(entered, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * NSEC_PER_SEC)) == 0);
         NSURL *queued = SGMotionMadeFile(@"queued before the clear");
-        SGMotionMakeFile(queued, ^BOOL { return [@"x" writeToURL:queued atomically:YES encoding:NSUTF8StringEncoding error:nil]; },
+        SGMotionMakeFile(queued, YES, ^BOOL(NSURL *stage) { return [@"x" writeToURL:stage atomically:YES encoding:NSUTF8StringEncoding error:nil]; },
                          ^(BOOL ok) { queuedMade = ok; dispatch_async(dispatch_get_main_queue(), ^{ queuedDone = YES; }); });
 
         // Clear.
@@ -604,6 +604,7 @@ int main(void) {
         if (priorToken) [defaults setObject:priorToken forKey:@"spotifyglass.motion.token"];
         else [defaults removeObjectForKey:@"spotifyglass.motion.token"];
         leased = nil;
+        CHECK(!cacheBytes() && !ownedClipNames().count);
         CHECK([files() removeItemAtURL:sandbox error:nil]);
         puts("artwork clear: size, confirmation, owned scope, leases, stale work and failure reporting passed");
         return 0;

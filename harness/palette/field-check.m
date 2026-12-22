@@ -1,6 +1,8 @@
 // Production field and flow layers, with palette completions delivered in a chosen order.
 #import <UIKit/UIKit.h>
 #import "Redesigned/Kit/SGRField.h"
+#import "Redesigned/Kit/SGRTokens.h"
+#import "Redesigned/Theme/SGRTheme.h"
 #import "Redesigned/Kit/SGRFlow.h"
 #import "Redesigned/Kit/SGRFluid.h"
 #import "Redesigned/Kit/SGRFluidGPU.h"
@@ -209,6 +211,76 @@ static void checkDrift(void) {
 - (UIWindow *)window { return _hostWindow ? (UIWindow *)_hostWindow : (self.attached ? (UIWindow *)self : nil); }
 - (UIWindowScene *)windowScene { return nil; }
 @end
+
+@interface FieldTheme : NSObject
+@property (nonatomic, strong) UIColor *canvas;
+@end
+@implementation FieldTheme
+@end
+
+static void setTheme(UIColor *detail) {
+    FieldTheme *base = [FieldTheme new], *page = [FieldTheme new];
+    base.canvas = UIColor.whiteColor;
+    page.canvas = detail;
+    SGRSetTokenTheme(detail ? @{@"": (id)base, @"detail": (id)page} : nil);
+    [NSNotificationCenter.defaultCenter postNotificationName:SGPageThemeDidChange object:detail ? base : nil];
+}
+
+static void checkThemeRefresh(UIImage *image) {
+    setTheme(UIColor.yellowColor);
+    UIView *page = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 300, 500)];
+    HarnessAttachedField *field = [[HarnessAttachedField alloc] initWithFrame:page.bounds];
+    field.attached = YES;
+    field.accentPage = page;
+    [field holdPage:page];
+    UIView *veil = page.subviews.lastObject;
+    CALayer *cover = veil.layer.sublayers.firstObject;
+    CALayer *solid = field.layer.sublayers.firstObject;
+    check(CGColorEqualToColor(cover.backgroundColor, UIColor.yellowColor.CGColor) &&
+          CGColorEqualToColor(solid.backgroundColor, UIColor.whiteColor.CGColor), "held page uses detail canvas, field uses base");
+    setTheme(UIColor.cyanColor);
+    check(CGColorEqualToColor(cover.backgroundColor, UIColor.cyanColor.CGColor), "held veil follows detail-only change");
+    SGRArtworkField *resolved = [SGRArtworkField new], *fixed = [SGRArtworkField new];
+    [resolved setArtwork:image identity:@"resolved" animated:NO];
+    deliver(takeReplies());
+    fixed.overrideColor = UIColor.blueColor;
+    [field setArtwork:image identity:@"pending" animated:NO];
+    NSArray *replies = takeReplies();
+    field.attached = NO;
+    [field didMoveToWindow];
+    __block UIColor *hero, *accent;
+    id observer = [NSNotificationCenter.defaultCenter addObserverForName:SGRFieldColorDidChangeNotification object:field
+        queue:nil usingBlock:^(NSNotification *note) {
+            hero = [note.object fieldColor];
+            if (note.userInfo[@"color"]) accent = note.userInfo[@"color"];
+        }];
+    setTheme(nil);
+    UIColor *stock = SGRNeutralField();
+    check(!field.resolvedColor && [hero isEqual:stock] && !accent && CGColorEqualToColor(solid.backgroundColor, stock.CGColor),
+          "detached unresolved field refreshes hero and solid without publishing artwork accent");
+    field.attached = YES;
+    [field didMoveToWindow];
+    check(!field.resolvedColor && [field.fieldColor isEqual:stock] && [resolved.fieldColor isEqual:UIColor.redColor] &&
+          [fixed.fieldColor isEqual:UIColor.blueColor], "reattachment keeps neutral and preserves resolved and override paints");
+    check(veil.superview == page && CGColorEqualToColor(cover.backgroundColor, UIColor.blackColor.CGColor),
+          "Default restores black without releasing hold");
+    __block NSUInteger will = 0, did = 0;
+    field.willRevealPage = ^{ will++; };
+    field.didRevealPage = ^{ did++; };
+    [field showPage];
+    setTheme(UIColor.yellowColor);
+    check(CGColorEqualToColor(cover.backgroundColor, UIColor.yellowColor.CGColor), "veil refresh survives fade start");
+    [field sgr_revealImmediately];
+    setTheme(nil);
+    [field holdPage:page];
+    [field sgr_revealImmediately];
+    deliver(replies);
+    HARNESS_AWAIT(did);
+    check(!page.subviews.count && will == 1 && did == 1, "immediate release remains one-shot");
+    check([field.resolvedColor isEqual:UIColor.redColor] && [accent isEqual:UIColor.redColor],
+          "pending palette still resolves and publishes artwork accent");
+    [NSNotificationCenter.defaultCenter removeObserver:observer];
+}
 
 static void finishPreparation(void) {
     HARNESS_CHECK(preparation);
@@ -448,6 +520,7 @@ int main(void) {
             [UIColor.blueColor setFill];
             UIRectFill(CGRectMake(0, 0, 8, 8));
         }];
+        checkThemeRefresh(image);
         SGRArtworkField *field = [[SGRArtworkField alloc] initWithFrame:CGRectMake(0, 0, 300, 500)];
         [field setArtwork:image identity:@"cover" animated:NO];
         NSArray *oldStill = takeReplies();

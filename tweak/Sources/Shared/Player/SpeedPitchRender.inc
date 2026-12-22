@@ -69,10 +69,22 @@ static BOOL verifiedFormat(Output *output) {
     return verified == atomic_load(&output->formatIngress);
 }
 
+static bool enterRender(Output *output) {
+    void *idle = NULL;
+    if (!atomic_compare_exchange_strong(&output->renderOwner, &idle, pthread_self())) return false;
+    if (!retiring(output)) return true;
+    atomic_store(&output->renderOwner, NULL);
+    return false;
+}
+
 static OSStatus feed(void *refCon, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *timestamp, UInt32 bus,
                      UInt32 frames, AudioBufferList *data) {
     Output *output = refCon;
-    atomic_store(&output->busy, true);
+    if (!enterRender(output)) {
+        silence(data);
+        *flags |= kAudioUnitRenderAction_OutputIsSilence;
+        return noErr;
+    }
     AudioUnit source = atomic_load(&output->source);
     OSStatus status = noErr;
     *flags &= ~kAudioUnitRenderAction_OutputIsSilence;
@@ -119,7 +131,7 @@ static OSStatus feed(void *refCon, AudioUnitRenderActionFlags *flags, const Audi
             SGPlayerEndProcessing();
         }
     }
-    atomic_store_explicit(&output->busy, false, memory_order_release);
+    atomic_store_explicit(&output->renderOwner, NULL, memory_order_release);
     return status;
 }
 
@@ -345,24 +357,21 @@ static void applyOutputControl(Output *output, AudioUnitRenderActionFlags *flags
 
 // On every started output, `refCon` its Output: notes when it has sound, and shifts the pitch on the music's
 // when it is not fed by the callback.
-static OSStatus rendered(void *refCon, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *timestamp, UInt32 bus,
-                         UInt32 frames, AudioBufferList *data) {
-    Output *output = refCon;
-    if (bus != 0) return noErr;
+static void renderNotification(Output *output, AudioUnitRenderActionFlags *flags, UInt32 frames, AudioBufferList *data) {
     if (*flags & kAudioUnitRenderAction_PreRender) {
         output->bufferBalance = atomic_load_explicit(&sg_balanceTarget, memory_order_relaxed);
         output->musicBuffer = output == atomic_load_explicit(&sg_music, memory_order_relaxed);
         output->filledMusic = NO;
     }
-    if (!(*flags & kAudioUnitRenderAction_PostRender) || !data || !data->mNumberBuffers || !frames) return noErr;
+    if (!(*flags & kAudioUnitRenderAction_PostRender) || !data || !data->mNumberBuffers || !frames) return;
     uint32_t work = atomic_load_explicit(&sg_workMask, memory_order_acquire);
     BOOL isMusic = output == atomic_load_explicit(&sg_music, memory_order_relaxed);
     BOOL musicBuffer = output->musicBuffer || isMusic;
     uint64_t controlGen = atomic_load_explicit(&sg_controlGen, memory_order_acquire);
     BOOL controlSettled = (output->settledControlGen == controlGen) && (output->settledMusic == musicBuffer);
-    if (!(work & kWorkPostMask) && controlSettled) return noErr;
+    if (!(work & kWorkPostMask) && controlSettled) return;
     if (!(work & (kWorkPostMask & ~kWorkClock)) && controlSettled
-        && atomic_load_explicit(&output->taken, memory_order_acquire)) return noErr;
+        && atomic_load_explicit(&output->taken, memory_order_acquire)) return;
     if ((work & kWorkMetering)
         && atomic_load_explicit(&output->running, memory_order_relaxed)
         && atomic_load_explicit(&output->source, memory_order_relaxed)) {
@@ -414,5 +423,19 @@ static OSStatus rendered(void *refCon, AudioUnitRenderActionFlags *flags, const 
         }
     }
     if (admitted) SGPlayerEndProcessing();
+}
+
+static OSStatus rendered(void *refCon, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *timestamp, UInt32 bus,
+                         UInt32 frames, AudioBufferList *data) {
+    Output *output = refCon;
+    if (bus != 0) return noErr;
+    if (enterRender(output)) {
+        renderNotification(output, flags, frames, data);
+        atomic_store_explicit(&output->renderOwner, NULL, memory_order_release);
+    } else if ((*flags & kAudioUnitRenderAction_PostRender) && data) {
+        // Never deliver uncontrolled audio during a route change.
+        silence(data);
+        *flags |= kAudioUnitRenderAction_OutputIsSilence;
+    }
     return noErr;
 }

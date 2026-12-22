@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
@@ -14,12 +15,86 @@ GITHUB = Path(__file__).resolve().parents[1] / ".github"
 WORKFLOWS = GITHUB / "workflows"
 
 
+def unpinned_git_urls(run):
+    urls = re.findall(r"""git\+https://[^\s'"`;|&()]+""", run)
+    return [url for url in urls if not re.search(r"@[0-9a-fA-F]{40}$", url)]
+
+
 class WorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.release = yaml.safe_load((WORKFLOWS / "release.yml").read_text(encoding="utf-8"))
         cls.jobs = cls.release["jobs"]
         cls.watch = cls.jobs["runner-watchdog"]["steps"][0]
+        cls.theos = yaml.safe_load((GITHUB / "actions/setup-theos/action.yml").read_text())
+
+    def test_git_installs_reject_missing_and_branch_refs(self):
+        for ref in ("", "@main"):
+            with self.subTest(ref=ref):
+                url = "git+https://example.org/tool.git" + ref
+                self.assertEqual(unpinned_git_urls(f'pip install "{url}"'), [url])
+
+    def test_workflow_and_composite_git_installs_pin_commits(self):
+        for suffix in ("yml", "yaml"):
+            for path in [*WORKFLOWS.glob(f"*.{suffix}"), *GITHUB.glob(f"actions/**/action.{suffix}")]:
+                with self.subTest(path=path):
+                    config = yaml.safe_load(path.read_text())
+                    jobs = config["jobs"].values() if path.parent == WORKFLOWS else [config["runs"]]
+                    for job in jobs:
+                        for step in job.get("steps", []):
+                            self.assertEqual(unpinned_git_urls(step.get("run", "")), [])
+
+    def test_ccache_restore_stays_in_workflow_and_toolchain(self):
+        cache = next(step["with"] for step in self.theos["runs"]["steps"]
+                     if step.get("with", {}).get("path") == "${{ runner.temp }}/ccache")
+        prefix = "ccache-v2-${{ github.workflow }}-${{ runner.arch }}-${{ steps.keys.outputs.xcode }}-"
+        self.assertEqual(cache["key"], prefix + "${{ github.sha }}")
+        self.assertEqual(cache["restore-keys"].strip(), prefix)
+
+    def test_only_harness_requests_logos_only(self):
+        default = self.theos["inputs"]["logos-only"]["default"]
+        self.assertEqual(default, "false")
+        for name in ("harness", "build-ipa", "release", "wireguard-check"):
+            with self.subTest(workflow=name):
+                jobs = yaml.safe_load((WORKFLOWS / f"{name}.yml").read_text())["jobs"]
+                modes = [step.get("with", {}).get("logos-only", default)
+                         for job in jobs.values() for step in job.get("steps", [])
+                         if step.get("uses") == "./.github/actions/setup-theos"]
+                self.assertEqual(modes, ["true" if name == "harness" else "false"])
+
+    def test_logos_only_selects_xcode_and_checks_out_theos(self):
+        steps = self.theos["runs"]["steps"]
+        xcode, checkout = [step for step in steps if "if" not in step]
+        self.assertTrue(xcode["uses"].startswith("maxim-lobanov/setup-xcode@"))
+        self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
+        self.assertEqual(checkout["with"]["repository"], "theos/theos")
+        self.assertRegex(checkout["with"]["ref"], r"^[0-9a-f]{40}$")
+        self.assertEqual(checkout["with"]["submodules"], "recursive")
+        for step in steps:
+            if "if" in step:
+                self.assertIn("inputs.logos-only != 'true'", step["if"].split(" && "))
+
+    def test_extension_cache_changes_with_xcode_build(self):
+        steps = yaml.safe_load((WORKFLOWS / "build-ipa.yml").read_text())["jobs"]["build"]["steps"]
+        cache = next(step for step in steps if step.get("with", {}).get("path") == "out/extension")
+        sdk = next(step for step in steps[:steps.index(cache)] if step.get("id") == "sdk")
+        self.assertNotIn("restore-keys", cache["with"])
+        key = cache["with"]["key"]
+        self.assertIn("${{ steps.spotify.outputs.version }}", key)
+        self.assertIn("${{ hashFiles(", key)
+        keys = []
+        for build in ("17A100", "17A101"):
+            with TemporaryDirectory() as tmp:
+                script = """xcrun() { echo "$MIN_IOS_SDK"; }
+xcodebuild() { echo 'Xcode 26.5'; echo "Build version $BUILD"; }
+""" + sdk["run"].replace("${{ inputs.runner || 'macos-latest' }}", "macos-latest")
+                result = subprocess.run(["bash", "-ec", script], cwd=tmp, capture_output=True, text=True,
+                                        env={**sdk["env"], "BUILD": build, "GITHUB_OUTPUT": "output"})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                output = dict(line.split("=", 1) for line in (Path(tmp) / "output").read_text().splitlines())
+                self.assertEqual(output["xcode"], build)
+                keys.append(key.replace("${{ steps.sdk.outputs.xcode }}", output["xcode"]))
+        self.assertNotEqual(*keys)
 
     def test_pull_request_diff_and_fallback_cover_weekly_checks(self):
         workflow = yaml.safe_load((WORKFLOWS / "harness.yml").read_text())

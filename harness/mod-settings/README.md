@@ -28,8 +28,8 @@ away again.
 
 `rows` on the launch line makes Spotify's settings list controller and the side drawer's list class under their own
 names before the hooks are set, then lays a drawer list out and a settings list out under its controller, empties
-each of its subviews as Spotify can, and lays it out again. It logs how many Mod Settings rows each has: 1 and 1 for
-both. With main's ModSettings.x before the fix it read 0 and 0 for the drawer and 1 then 0 for the settings list.
+each of its subviews as Spotify can, and lays it out again. It checks that each keeps one row, then moves the
+settings list between root and subpage, checking owned and replaced insets and the drawer's top padding.
 
 The pure initials and matching cases live with the index, keywords and recents in
 `harness/settings-search/check.m`, which runs offline through `harness/settings-search/build.sh`.

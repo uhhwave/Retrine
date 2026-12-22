@@ -17,7 +17,7 @@ static const char *const intentMarkers[] = {
     "upsell", "upgrade", "subscribe", "premium", "promo", "promotion", "marketing", "offer",
 };
 static const char *const surfaceMarkers[] = {
-    "banner", "card", "popup", "pop-up", "sheet", "interstitial", "promotion", "promo",
+    "banner", "card", "popup", "pop-up", "sheet", "interstitial",
 };
 // The filter chips of Search carry "browse" and "chip" in their ids and are never the ad.
 static const char *const keepMarkers[] = {"filter", "chip", "pillar", "browse:chips"};

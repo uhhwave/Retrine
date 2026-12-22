@@ -31,10 +31,14 @@ static NSArray<SGPlay *> *musicByEnd(NSArray<SGPlay *> *plays, int64_t start, in
 }
 
 NSArray<SGRecapYear *> *SGRecapYears(NSArray<SGPlay *> *plays, NSCalendar *calendar) {
+    return SGRecapYearsAt(plays, NSDate.date, calendar);
+}
+
+NSArray<SGRecapYear *> *SGRecapYearsAt(NSArray<SGPlay *> *plays, NSDate *now, NSCalendar *calendar) {
     NSCalendar *cal = [calendar copy];
     NSMutableArray<SGRecapYear *> *years = [NSMutableArray array];
     __block SGRecapYear *current;
-    eachDay(musicByEnd(plays, INT64_MIN, INT64_MAX), cal, ^(NSDate *start) {
+    eachDay(musicByEnd(plays, INT64_MIN, unixSeconds(now) + 1), cal, ^(NSDate *start) {
         // The days come in order, so a day past the year's end begins the next year with plays.
         if (!current || [start compare:current.interval.endDate] != NSOrderedAscending) {
             NSDateInterval *year = SGPeriodInterval(SGStatsPeriodYear, start, cal);
@@ -69,9 +73,10 @@ SGRecap *SGRecapBuild(NSArray<SGPlay *> *plays, NSDate *date, NSDate *now, NSCal
     NSCalendar *cal = [calendar copy];
     NSDateInterval *year = SGPeriodInterval(SGStatsPeriodYear, date, cal);
     if (!year) return nil;
-    int64_t start = unixSeconds(year.startDate), end = unixSeconds(year.endDate);
+    int64_t start = unixSeconds(year.startDate), end = MIN(unixSeconds(year.endDate), unixSeconds(now) + 1);
     SGRecap *recap = [SGRecap new];
     recap.year = year;
+    recap.calendar = cal;
 
     SGChartLog *songs = [[SGChartLog alloc] initWithPlays:plays kind:SGChartKindSongs before:end];
     SGChartLog *artists = [[SGChartLog alloc] initWithPlays:plays kind:SGChartKindArtists before:end];

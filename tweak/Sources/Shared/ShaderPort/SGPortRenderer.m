@@ -110,6 +110,7 @@ static id<MTLRenderCommandEncoder> beginPass(id<MTLCommandBuffer> command, id<MT
 @interface SGPortProgram : NSObject {
 @public
     NSString *_problem;
+    BOOL _retryable;
     id<MTLRenderPipelineState> _pipeline, _mapPass, _backPass, _upscale, _statePass;
     MTLStructType *_structure;
     NSUInteger _uniformBytes;
@@ -141,6 +142,12 @@ static id<MTLRenderCommandEncoder> beginPass(id<MTLCommandBuffer> command, id<MT
     }
 }
 
+- (void)creationFailed:(NSError *)error message:(NSString *)message {
+    _retryable = ([error.domain isEqual:MTLLibraryErrorDomain] && error.code == MTLLibraryErrorInternal) ||
+        SGPortCommandFailure(error) == SGPortFailureRetryable;
+    _problem = error.localizedDescription ?: message;
+}
+
 - (instancetype)initWithShader:(SGPortShader *)shader source:(NSString *)source device:(id<MTLDevice>)device job:(NSProgress *)job {
     if (!(self = [super init])) return nil;
     _textures = [NSMutableDictionary dictionary];
@@ -150,7 +157,7 @@ static id<MTLRenderCommandEncoder> beginPass(id<MTLCommandBuffer> command, id<MT
     id<MTLLibrary> library = compileLibrary(device, linePass ? [source stringByAppendingString:auxiliary] : source, &error);
     if (job.cancelled) return nil;
     if (!library) {
-        _problem = error.localizedDescription ?: SGL(@"clover.metal.compile", @"Metal source did not compile.");
+        [self creationFailed:error message:SGL(@"clover.metal.compile", @"Metal source did not compile.")];
         return self;
     }
     MTLRenderPipelineDescriptor *descriptor = [MTLRenderPipelineDescriptor new];
@@ -168,7 +175,7 @@ static id<MTLRenderCommandEncoder> beginPass(id<MTLCommandBuffer> command, id<MT
     MTLRenderPipelineReflection *reflection = nil;
     _pipeline = compilePipeline(device, descriptor, &reflection, &error, job);
     if (!_pipeline || !reflection) {
-        _problem = error.localizedDescription ?: SGL(@"clover.metal.reflection", @"Metal pipeline reflection unavailable.");
+        [self creationFailed:_pipeline ? nil : error message:SGL(@"clover.metal.reflection", @"Metal pipeline reflection unavailable.")];
         return self;
     }
     if (linePass) {
@@ -187,7 +194,10 @@ static id<MTLRenderCommandEncoder> beginPass(id<MTLCommandBuffer> command, id<MT
         color.blendingEnabled = NO;
         MTLRenderPipelineReflection *state = nil;
         _statePass = compilePipeline(device, descriptor, &state, &error, job);
-        if (!_statePass || !state) { _problem = error.localizedDescription ?: SGL(@"clover.metal.state", @"Invalid state pass."); return self; }
+        if (!_statePass || !state) {
+            [self creationFailed:_statePass ? nil : error message:SGL(@"clover.metal.state", @"Invalid state pass.")];
+            return self;
+        }
         bindings = [bindings arrayByAddingObjectsFromArray:state.fragmentBindings];
     }
     for (id<MTLBinding> binding in bindings) {
@@ -282,14 +292,14 @@ static id<MTLRenderCommandEncoder> beginPass(id<MTLCommandBuffer> command, id<MT
         MTLRenderPipelineReflection *back = nil;
         _backPass = compilePipeline(library.device, d, &back, &error, job);
         if (!_backPass || ![self checkLines:back background:YES]) {
-            _problem = error.localizedDescription ?: SGL(@"clover.metal.background", @"Unsupported lyrics background bindings.");
+            [self creationFailed:_backPass ? nil : error message:SGL(@"clover.metal.background", @"Unsupported lyrics background bindings.")];
             return;
         }
         d.vertexFunction = [library newFunctionWithName:@"sgFullscreen"];
         d.fragmentFunction = [library newFunctionWithName:@"sgUpscale"];
         d.colorAttachments[0].blendingEnabled = NO;
         _upscale = compilePipeline(library.device, d, NULL, &error, job);
-        if (!_upscale) { _problem = error.localizedDescription ?: SGL(@"clover.metal.scale", @"Cannot scale background."); return; }
+        if (!_upscale) { [self creationFailed:error message:SGL(@"clover.metal.scale", @"Cannot scale background.")]; return; }
     }
     if (_textures[@6]) {
         d.vertexFunction = lineVertex;
@@ -299,11 +309,24 @@ static id<MTLRenderCommandEncoder> beginPass(id<MTLCommandBuffer> command, id<MT
         color.blendingEnabled = YES;
         color.rgbBlendOperation = color.alphaBlendOperation = MTLBlendOperationMax;
         _mapPass = compilePipeline(library.device, d, NULL, &error, job);
-        if (!_mapPass) _problem = error.localizedDescription ?: SGL(@"clover.metal.map", @"Cannot render lyrics map.");
+        if (!_mapPass) [self creationFailed:error message:SGL(@"clover.metal.map", @"Cannot render lyrics map.")];
     }
 }
 
 @end
+
+SGPortFailure SGPortCommandFailure(NSError *error) {
+    if ([error.domain isEqual:MTLCommandBufferErrorDomain]) {
+        switch (error.code) {
+            case MTLCommandBufferErrorNotPermitted: return SGPortFailureSuspended;
+            case MTLCommandBufferErrorInternal:
+            case MTLCommandBufferErrorTimeout:
+            case MTLCommandBufferErrorOutOfMemory:
+            case MTLCommandBufferErrorMemoryless: return SGPortFailureRetryable;
+        }
+    }
+    return SGPortFailurePermanent;
+}
 
 @implementation SGPortRenderer {
     id<MTLCommandQueue> _queue;
@@ -352,17 +375,22 @@ static id<MTLRenderCommandEncoder> beginPass(id<MTLCommandBuffer> command, id<MT
     return job.cancelled ? nil : self;
 }
 
+- (void)resourceFailure:(NSString *)message {
+    _failure = SGPortFailureRetryable;
+    _problem = message;
+}
+
 - (void)prepare:(SGPortShader *)shader job:(NSProgress *)job {
     _device = MTLCreateSystemDefaultDevice();
     _queue = [_device newCommandQueue];
     if (!_queue) {
-        _problem = SGL(@"clover.metal.queue", @"Metal command queue unavailable.");
+        [self resourceFailure:SGL(@"clover.metal.queue", @"Metal command queue unavailable.")];
         return;
     }
     _program = [SGPortProgram programFor:shader device:_device job:job];
     if (!_program) return;
     _problem = _program->_problem;
-    if (_problem) return;
+    if (_problem) { _failure = _program->_retryable ? SGPortFailureRetryable : SGPortFailurePermanent; return; }
     _structure = _program->_structure;
     if (_program->_uniformBytes) _uniforms = [NSMutableData dataWithLength:_program->_uniformBytes];
     _textures = _program->_textures;
@@ -388,21 +416,26 @@ static id<MTLRenderCommandEncoder> beginPass(id<MTLCommandBuffer> command, id<MT
         CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)url,NULL);
         CGImageRef image = src ? CGImageSourceCreateImageAtIndex(src,0,NULL) : NULL;
         if (src) CFRelease(src);
-        if (image && CGImageGetWidth(image) <= 4096 && CGImageGetHeight(image) <= 4096)
-            _images[i] = [self texture:image width:CGImageGetWidth(image) height:CGImageGetHeight(image) mipmaps:YES];
-        if (image) CGImageRelease(image);
-        if (!_images[i]) { _problem = [NSString stringWithFormat:SGL(@"clover.metal.decode", @"Cannot decode %@"), url.lastPathComponent]; return; }
+        if (!image || CGImageGetWidth(image) > 4096 || CGImageGetHeight(image) > 4096) {
+            if (image) CGImageRelease(image);
+            _failure = SGPortFailurePermanent;
+            _problem = [NSString stringWithFormat:SGL(@"clover.metal.decode", @"Cannot decode %@"), url.lastPathComponent];
+            return;
+        }
+        _images[i] = [self texture:image width:CGImageGetWidth(image) height:CGImageGetHeight(image) mipmaps:YES];
+        CGImageRelease(image);
+        if (!_images[i]) return;
         _imageReady[i] = 1;
     }
     if (_textures.count || _linePass) {
         _blank = [self texture:NULL width:1 height:1];
-        if (!_blank) _problem = SGL(@"clover.metal.texture", @"Could not allocate a texture.");
+        if (!_blank) return;
     }
     if (_samplers.count) {
         MTLSamplerDescriptor *sampler = [MTLSamplerDescriptor new];
         sampler.minFilter = sampler.magFilter = MTLSamplerMinMagFilterLinear;
         _sampler = [_device newSamplerStateWithDescriptor:sampler];
-        if (!_sampler) _problem = SGL(@"clover.metal.sampler", @"Could not allocate a sampler.");
+        if (!_sampler) [self resourceFailure:SGL(@"clover.metal.sampler", @"Could not allocate a sampler.")];
     }
 }
 
@@ -437,7 +470,10 @@ static id<MTLRenderCommandEncoder> beginPass(id<MTLCommandBuffer> command, id<MT
     CGContextRef context = CGBitmapContextCreate(NULL, width, height, 8, 4 * width, space,
         kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Little);
     CGColorSpaceRelease(space);
-    if (!context) return nil;
+    if (!context) {
+        [self resourceFailure:SGL(@"clover.metal.texture", @"Could not allocate a texture.")];
+        return nil;
+    }
     CGRect rect = CGRectMake(0, 0, width, height);
     CGContextClearRect(context, rect);
     if (image) CGContextDrawImage(context, rect, image);
@@ -449,9 +485,14 @@ static id<MTLRenderCommandEncoder> beginPass(id<MTLCommandBuffer> command, id<MT
     [texture replaceRegion:MTLRegionMake2D(0, 0, width, height) mipmapLevel:0
                  withBytes:CGBitmapContextGetData(context) bytesPerRow:4 * width];
     CGContextRelease(context);
+    if (!texture) [self resourceFailure:SGL(@"clover.metal.texture", @"Could not allocate a texture.")];
     if (texture.mipmapLevelCount > 1) {
         id<MTLCommandBuffer> command = [_queue commandBuffer];
         id<MTLBlitCommandEncoder> blit = [command blitCommandEncoder];
+        if (!blit) {
+            [self resourceFailure:SGL(@"clover.metal.frame", @"Could not encode the Metal frame.")];
+            return nil;
+        }
         [blit generateMipmapsForTexture:texture];
         [blit endEncoding];
         [command commit];
@@ -529,7 +570,10 @@ static id<MTLRenderCommandEncoder> beginPass(id<MTLCommandBuffer> command, id<MT
     CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
     CGContextRef ctx = CGBitmapContextCreate(NULL,width,h*4,8,width,gray,(CGBitmapInfo)kCGImageAlphaNone);
     CGColorSpaceRelease(gray);
-    if (!ctx) return;
+    if (!ctx) {
+        [self resourceFailure:SGL(@"clover.metal.texture", @"Could not allocate a texture.")];
+        return;
+    }
     CGContextSetGrayFillColor(ctx,1,1);
     CTFontRef face = CTFontCreateUIFontForLanguage(kCTFontUIFontEmphasizedSystem,68,NULL);
     NSDictionary *attrs = @{(id)kCTFontAttributeName:(__bridge id)face,(id)kCTForegroundColorFromContextAttributeName:@YES};
@@ -570,6 +614,7 @@ static id<MTLRenderCommandEncoder> beginPass(id<MTLCommandBuffer> command, id<MT
         MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatR8Unorm
             width:width height:h*4 mipmapped:NO];
         _lyrics = [_device newTextureWithDescriptor:d];
+        if (!_lyrics) [self resourceFailure:SGL(@"clover.metal.texture", @"Could not allocate a texture.")];
         [_lyrics replaceRegion:MTLRegionMake2D(0,0,width,h*4) mipmapLevel:0 withBytes:CGBitmapContextGetData(ctx) bytesPerRow:width];
     }
     CGContextRelease(ctx);
@@ -983,6 +1028,7 @@ static id<MTLRenderCommandEncoder> beginPass(id<MTLCommandBuffer> command, id<MT
     id<MTLCommandBuffer> command = [self encode:frame into:target opaque:opaque];
     if (!command) {
         [self cancelFrame];
+        if (target && !_problem) [self resourceFailure:SGL(@"clover.metal.frame", @"Could not encode the Metal frame.")];
         return nil;
     }
     dispatch_semaphore_t permit = _permits[_slot];

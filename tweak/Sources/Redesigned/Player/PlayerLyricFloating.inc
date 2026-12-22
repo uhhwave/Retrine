@@ -557,7 +557,7 @@ static BOOL videoSurfaceVisibleInWindow(UIView *surface, UIView *host) {
 
 static BOOL hasActivePlayerVideoSurface(UIView *root, UIView *host) {
     if (!root || !host || root.hidden || root.alpha <= 0.01) return NO;
-    if ([NSStringFromClass(root.class) containsString:@"SPTVideoSurfaceImpl"]) {
+    if (SGClassNamed(root.class, @"SPTVideoSurfaceImpl")) {
         return videoSurfaceHasContentCellID(root) && videoSurfaceIsAttached(root) && videoSurfaceVisibleInWindow(root, host);
     }
     for (UIView *child in root.subviews) {
@@ -695,7 +695,7 @@ static NSArray<NSString *> *videoSurfaceWatchKeys(void) {
 
 static BOOL containsContentVideoSurface(UIView *root) {
     if (!root) return NO;
-    if ([NSStringFromClass(root.class) containsString:@"SPTVideoSurfaceImpl"]) {
+    if (SGClassNamed(root.class, @"SPTVideoSurfaceImpl")) {
         return videoSurfaceHasContentCellID(root) && videoSurfaceIsAttached(root);
     }
     for (UIView *child in root.subviews) {
@@ -706,7 +706,7 @@ static BOOL containsContentVideoSurface(UIView *root) {
 
 static void collectVideoSurfaceAncestorLayers(UIView *root, UIView *host, NSMutableSet<CALayer *> *layers) {
     if (!root) return;
-    if ([NSStringFromClass(root.class) containsString:@"SPTVideoSurfaceImpl"]) {
+    if (SGClassNamed(root.class, @"SPTVideoSurfaceImpl")) {
         if (videoSurfaceHasContentCellID(root) && videoSurfaceIsAttached(root)) {
             UIWindow *window = host.window;
             for (UIView *v = root; v; v = v.superview) {

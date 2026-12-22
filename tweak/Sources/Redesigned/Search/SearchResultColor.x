@@ -8,9 +8,8 @@
 // header (the LiquidGlass GradientView the Browse page loses in SearchPage.x) is hidden for as long as the wash shows,
 // so nothing cuts it off at the header.
 //
-// The top result row stands on a card: a solid surface a step lighter than the wash (SGRElevated), darkened where it
-// has to be for SGRSecondary text on it to keep WCAG AA (AAA with Increase Contrast), the card radius, continuous.
-// Not glass: glass is for controls only (SGRGlass.h), and so the card is the same under Reduce Transparency. Its title
+// The top result stands on the page's card over a custom background. Otherwise it stands a step lighter than the
+// wash (SGRElevated), darkened for SGRSecondary to keep WCAG AA (AAA with Increase Contrast). Its title
 // takes its own family's bold face. Every result row's square cover takes the thumbnail radius, continuous; an artist's
 // circle stays a circle. A suggestion row gets a hairline from its text's leading edge.
 //
@@ -19,6 +18,7 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRPalette.h"
 #import "Redesigned/Kit/SGRRestyle.h"
+#import "Redesigned/Kit/SGRSurface.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Theme/SGRTheme.h"
 #import "Search.h"
@@ -95,6 +95,7 @@ static BOOL sg_color;
 @property(nonatomic, strong) UIFont *boldFont;
 @property(nonatomic, strong) NSMapTable<UILabel *, UIColor *> *spotifyInks;
 @property(nonatomic, strong) UIColor *ink;
+@property(nonatomic) BOOL backgroundCard;
 @end
 
 @implementation SGRSearchCard
@@ -348,7 +349,7 @@ static BOOL canFade(SGRSearchWash *wash) {
 static void show(SGRSearchWash *wash, BOOL fade) {
     UICollectionView *list = wash.list;
     UIColor *color = SGRThemeForView && wash.color ? SGRThemeForView(list).card : wash.color;
-    if (!color || !list) {
+    if (!color || !list || SGBackgroundEffectiveMode() != SGBackgroundDefault) {
         hide(wash);
         return;
     }
@@ -533,7 +534,7 @@ static void themeResultRow(UICollectionViewCell *cell, UIView *query, SGRSearchC
     });
     if (row) SGRThemeStyle(row, nil, UIColor.clearColor);
     CGFloat r, g, b;
-    BOOL artwork = card && [card.backgroundColor getRed:&r green:&g blue:&b alpha:NULL] &&
+    BOOL artwork = card && !card.backgroundCard && [card.backgroundColor getRed:&r green:&g blue:&b alpha:NULL] &&
                    textContrast(UIColor.whiteColor, r, g, b) >= (SGRIncreaseContrast() ? kTextContrastIncreased : kTextContrast);
     UIColor *primary = artwork ? UIColor.whiteColor : palette.primary;
     if (query) themeSearchIcons(query, primary);
@@ -607,12 +608,13 @@ static void unstyleCard(SGRSearchWash *wash) {
     [card removeFromSuperview];
 }
 
-static void styleCard(SGRSearchWash *wash) {
+static void styleCard(SGRSearchWash *wash, BOOL result) {
     UICollectionViewCell *row = wash.row;
     if (!row) return;
-    UIView *cover = SGFirstView(row.contentView, ^BOOL(UIView *view) { return isCover(view); });
+    if (result) roundCovers(row);
+    UIView *cover = result ? SGFirstView(row.contentView, ^BOOL(UIView *view) { return isCover(view); }) : nil;
     CGSize size = row.bounds.size;
-    if (!cover || !resultRow(row)) {
+    if (!cover) {
         unstyleCard(wash);
         return;
     }
@@ -630,14 +632,15 @@ static void styleCard(SGRSearchWash *wash) {
     fitCard(card);
     CGFloat radius = MIN(SGRRadiusCard, size.height / 2);
     if (card.layer.cornerRadius != radius) card.layer.cornerRadius = radius;
-    UIColor *fill = cardColor(wash.color);
+    UIColor *background = SGRBackgroundCard(nil);
+    UIColor *fill = background ?: cardColor(wash.color);
     if (![card.backgroundColor isEqual:fill]) {
-        if (card.backgroundColor && canFade(wash))
+        if (!background && !card.backgroundCard && card.backgroundColor && canFade(wash))
             crossfade(card.layer, @"backgroundColor", (__bridge id)(card.layer.presentationLayer.backgroundColor ?: card.backgroundColor.CGColor));
         else [card.layer removeAnimationForKey:@"backgroundColor"];
         [UIView performWithoutAnimation:^{ card.backgroundColor = fill; }];
     }
-    roundCovers(row);
+    card.backgroundCard = background != nil;
     NSArray<UILabel *> *lines = linesIn(row);
     emboldenTitle(card, lines.firstObject);
     if (SGRThemeStyle) themeResultRow(row, nil, card, lines);
@@ -741,7 +744,8 @@ static void styleSuggestion(UICollectionViewCell *cell, UILabel *text, NSString 
 
 static void styleRow(UICollectionViewCell *cell) {
     UIView *query = queryRow(cell);
-    updateSave(cell);
+    BOOL result = !query && cell.bounds.size.height <= kRowHeight;
+    updateSave(cell, result);
     UICollectionView *list = (id)cell.superview;
     UILabel *text = suggestionLabel(query);
     BOOL reconfigured = objc_getAssociatedObject(cell, &kReconfiguredWinner) != nil;
@@ -751,16 +755,16 @@ static void styleRow(UICollectionViewCell *cell) {
         field = searchField(list);
         updateRowCompletion(list, cell, text, field);
     }
-    if (SGRThemeStyle && (query || resultRow(cell))) {
+    if (SGRThemeStyle && (query || result)) {
         SGRSearchWash *wash = objc_getAssociatedObject(cell, &kRow);
         if (!(wash.row == cell && wash.card.superview == cell))
             themeResultRow(cell, query, nil, sg_color && [query.accessibilityIdentifier isEqual:kSuggestionRow] ? nil : linesIn(cell));
     }
     if (!sg_color) return;
     styleSuggestion(cell, text, field.text);
-    if (resultRow(cell)) roundCovers(cell);
     SGRSearchWash *wash = objc_getAssociatedObject(cell, &kRow);
-    if (wash.row == cell) styleCard(wash);
+    if (wash.row == cell) styleCard(wash, result);
+    else if (result) roundCovers(cell);
 }
 
 #pragma mark - state
@@ -790,7 +794,7 @@ static void abandonReplacement(SGRSearchWash *wash) {
         wash.color = nil;
         wash.displayedImage = nil;
         hide(wash);
-        styleCard(wash);
+        styleCard(wash, resultRow(wash.row));
     }
     cancelRead(wash);
 }
@@ -833,7 +837,7 @@ static void sample(SGRSearchWash *wash, UIImage *image) {
         current.displayedImage = color ? current.image : nil;
         current.color = color;
         show(current, YES);
-        styleCard(current);
+        styleCard(current, resultRow(current.row));
     }];
 }
 
@@ -863,6 +867,8 @@ static void inspect(SGRSearchWash *wash, UICollectionViewCell *row, UIImageView 
     sample(wash, cover.image);
 }
 
+static NSHashTable<UICollectionView *> *resultLists;
+
 %group ResultLists
 %hook SGRResultList
 - (void)layoutSubviews {
@@ -870,6 +876,7 @@ static void inspect(SGRSearchWash *wash, UICollectionViewCell *row, UIImageView 
     UICollectionView *list = (UICollectionView *)self;
     if (SGRThemeStyle && resultList(list)) themeResultList(list);
     if (!hasResults(list)) { removeCompletion(list); clear(list); return; }
+    [resultLists addObject:list];
     updateCompletion(list);
     if (!sg_color) return;
     BOOL none = NO;
@@ -900,7 +907,7 @@ static void inspect(SGRSearchWash *wash, UICollectionViewCell *row, UIImageView 
     }
     wash.replacing = wash.color != nil;
     wash.resultPath = path;
-    styleCard(wash);
+    styleCard(wash, resultRow(row));
     inspect(wash, row, nil);
     wash.refreshing = NO;
     show(wash, NO);
@@ -909,7 +916,7 @@ static void inspect(SGRSearchWash *wash, UICollectionViewCell *row, UIImageView 
 - (void)didMoveToWindow {
     %orig;
     UICollectionView *list = (UICollectionView *)self;
-    if (!list.window) { removeCompletion(list); clear(list); }
+    if (!list.window) { [resultLists removeObject:list]; removeCompletion(list); clear(list); }
     else [list setNeedsLayout];
 }
 - (void)reloadData {
@@ -1013,6 +1020,13 @@ static void inspect(SGRSearchWash *wash, UICollectionViewCell *row, UIImageView 
     sg_headerClass = NSClassFromString(@"_TtC18Search_FeatureImpl20HeaderViewController");
     sg_scrimClass = NSClassFromString(kScrimClass);
     if (sg_listClass) {
+        resultLists = [NSHashTable weakObjectsHashTable];
+        for (NSString *name in @[SGAppBackgroundChanged, UIAccessibilityReduceTransparencyStatusDidChangeNotification,
+                                 UIAccessibilityDarkerSystemColorsStatusDidChangeNotification]) {
+            [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                for (UICollectionView *list in resultLists.allObjects) SGRRefreshSearchResults(list);
+            }];
+        }
         %init(ResultLists, SGRResultList = sg_listClass);
         if (sg_color) {
             %init(ResultImages);

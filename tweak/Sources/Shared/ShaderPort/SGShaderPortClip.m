@@ -126,19 +126,17 @@ void SGShaderPortLockClip(SGPortShader *shader, SGShaderPortFeed *feed, BOOL all
         [key appendString:shader.source];
         NSURL *file = SGMotionMadeFile(key);
         __block NSString *problem;
-        SGMotionMakeFile(file, ^BOOL {
+        SGMotionMakeFile(file, NO, ^BOOL(NSURL *stage) {
             if (work.cancelled) return NO;
             if (!active || SGCloverPaused()) { SGPortSkipPreparation(); return NO; }
             SGPortRenderer *renderer = [[SGPortRenderer alloc] initWithShader:shader job:work];
-            problem = renderer.problem;
-            if (problem || work.cancelled) return NO;
+            if (!renderer || work.cancelled) return NO;
+            if (renderer.problem) {
+                if (renderer.failure == SGPortFailurePermanent) problem = renderer.problem;
+                return NO;
+            }
             if (!shader.builtInPrism) [renderer takeFeed:feed];
-            NSURL *temporary = [file URLByAppendingPathExtension:@"partial"];
-            NSFileManager *manager = NSFileManager.defaultManager;
-            if (writeMovie(temporary, work, renderer, frame) && !work.cancelled &&
-                [manager moveItemAtURL:temporary toURL:file error:nil]) return YES;
-            [manager removeItemAtURL:temporary error:nil];
-            return NO;
+            return writeMovie(stage, work, renderer, frame) && !work.cancelled;
         }, ^(BOOL ready) { finish(ready ? file : nil, problem); });
     });
 }

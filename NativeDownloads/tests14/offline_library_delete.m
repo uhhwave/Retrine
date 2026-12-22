@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import "OfflineLibraryDelete.h"
+#import "OfflineLibrarySelection.h"
 #import "WireProto.h"
 #import "TrackDownload.h"
 #import "DiagnosticTrace.h"
@@ -31,6 +32,9 @@ static NSData *item(NSString *u,NSUInteger s){return join(@[text(1,u),SAPProtoIn
 static NSUInteger mode,mutations,resetAlbum,resetPlaylist,trackRemoves,libraryRemoves,cancelReads,reads,completions;
 static NSProgress *cancelDuringSkips;static NSUInteger readsAtCancel;
 static BOOL lagAlbumReadbackOnce;
+static NSUInteger verificationRound;
+extern void (^SAPDeleteVerificationDeadlineForTesting)(dispatch_block_t);
+static NSData *invalidItems,*invalidSaved;
 static BOOL albumHeld,playlistHeld;static NSMutableDictionary *states,*saved;static NSMutableArray *pending;static NSMutableSet *removedLibrary;
 static void setUp(NSUInteger m){mode=m;mutations=resetAlbum=resetPlaylist=trackRemoves=libraryRemoves=cancelReads=reads=completions=0;traceBegins=0;traceEvents=NSMutableArray.array;removedLyrics=NSMutableArray.array;albumHeld=(m==0||m==1||m==7||m==13||m>=20);playlistHeld=(m==2||m==3||m==14);states=[@{uri(1,@"track"):@3,uri(2,@"track"):@3}mutableCopy];saved=[@{uri(1,@"track"):@YES,uri(2,@"track"):@YES,uri(20,@"album"):@YES}mutableCopy];pending=NSMutableArray.array;removedLibrary=NSMutableSet.set;}
 static void clearUnheld(void){if(!albumHeld&&!playlistHeld)for(NSString *u in states.allKeys)states[u]=@0;}
@@ -58,18 +62,34 @@ dispatch_block_t SAPCallReadOnlyServiceCancellable(NSString *s,NSString *method,
   if(mode==19){NSMutableData *many=NSMutableData.data;for(NSUInteger n=1;n<=300;n++)[many appendData:SAPProtoBytes(1,join(@[SAPProtoBytes(1,item(uri(1000+n,@"album"),3)),SAPProtoBytes(2,item(uri(n,@"track"),3)),SAPProtoBytes(2,item(uri(50000,@"track"),3))]))];response=many;}
   if(mode==4)response=[NSData dataWithBytes:(uint8_t[]){0x0a,0xff} length:2];
  }else if([method isEqual:@"GetItems"]){
+  if(mode==16&&libraryRemoves&&fields.count==128){
+   verificationRound++;
+   if(verificationRound==2){states[uri(1,@"track")]=@3;saved[uri(2,@"track")]=@YES;}
+  }
   assert(fields.count<=128);NSMutableData *d=NSMutableData.data;for(NSDictionary *f in fields){NSString *u=[[NSString alloc]initWithData:f[@"value"]encoding:NSUTF8StringEncoding];assert(f[@"number"]&&[f[@"number"]intValue]==1);if(mode==5)continue;
-   NSUInteger state=mode==9&&mutations?1:[states[u]unsignedIntegerValue];[d appendData:SAPProtoBytes(1,item(u,state))];}response=d;
+   if(mode==16&&verificationRound==2&&[u isEqual:uri(3,@"track")])continue;
+   NSUInteger state=mode==9&&mutations?1:[states[u]unsignedIntegerValue];
+   [d appendData:SAPProtoBytes(1,mode==8&&!state?text(1,u):item(u,state))];}response=invalidItems?:d;
  }else if([method isEqual:@"Contains"]){
   assert([s isEqual:@"spotify.your_library_esperanto.proto.YourLibraryService"]&&fields.count<=64);NSMutableData *d=[SAPProtoInteger(98,200)mutableCopy];
   for(NSDictionary *f in fields){assert([f[@"number"]intValue]==3);NSString *u=[[NSString alloc]initWithData:f[@"value"]encoding:NSUTF8StringEncoding];
    BOOL present=[saved[u]boolValue];
+   if(mode==16&&verificationRound==2&&[u isEqual:uri(3,@"track")])continue;
    if(lagAlbumReadbackOnce&&libraryRemoves&&[u isEqual:uri(20,@"album")]){present=YES;lagAlbumReadbackOnce=NO;}
-   [d appendData:SAPProtoBytes(2,join(@[text(1,u),SAPProtoInteger(2,present)]))];}response=d;
+   [d appendData:SAPProtoBytes(2,mode==8&&!present?text(1,u):item(u,present))];}response=invalidSaved?:d;
   if(mode==11)response=SAPProtoInteger(98,200);
  }else {assert([method isEqual:@"GetEntity"]);response=metadata();}
+ BOOL stall=NO;
+ if(libraryRemoves&&(mode==15||mode==16||mode==12)){
+  BOOL items=[method isEqual:@"GetItems"];
+  NSString *first=[[NSString alloc]initWithData:fields.firstObject[@"value"] encoding:NSUTF8StringEncoding];
+  if(items&&[first isEqual:uri(129,@"track")])response=NSData.data;
+  if(!items&&[first isEqual:uri(65,@"track")]){stall=mode==15;error=@"rejected";}
+  if(mode==16&&verificationRound>2)error=@"unavailable";
+  if(mode==12&&[first isEqual:uri(20,@"album")])response=SAPProtoInteger(98,200);
+ }
  __block BOOL cancelled=NO;dispatch_block_t deliver=^{if((mode==21||mode==22)&&[method isEqual:@"GetEntity"]){eventsBeforeReset=traceEvents.count;traceGeneration++;if(mode==21)tracing=NO;}reply(response,error);if(mode==19&&[method isEqual:@"Contains"]&&[SAPProtoString(fields,3)isEqual:uri(1300,@"album")]){readsAtCancel=reads;dispatch_async(dispatch_get_main_queue(),^{[cancelDuringSkips cancel];});}};
- if(mode==10)[pending addObject:[deliver copy]];else dispatch_async(dispatch_get_main_queue(),deliver);
+ if(mode==10||stall)[pending addObject:[deliver copy]];else dispatch_async(dispatch_get_main_queue(),deliver);
  return ^{if(!cancelled){cancelled=YES;cancelReads++;}};
 }
 void SAPInvokeServiceOnce(NSString *service,NSString *method,NSData *payload,void(^reply)(NSData *,NSString *,SAPCommandInvocationDisposition)){
@@ -125,7 +145,22 @@ int main(void){@autoreleasepool{
  setUp(3);r=run(rows(NO,NO),&error);assert(resetPlaylist==0&&trackRemoves==1&&![r[0][@"offline_removed"]boolValue]&&removedLyrics.count==0);puts("PASS partial playlist preserves other music");
  for(NSUInteger m=4;m<=5;m++){setUp(m);r=run(rows(NO,NO),&error);assert(error.length&&mutations==0);}setUp(11);r=run(rows(NO,NO),&error);assert(error.length&&mutations==0);setUp(0);r=run(@[@{@"uri":@"bad"}],&error);assert(error.length&&mutations==0);puts("PASS malformed/missing baselines and invalid selection fail closed");
  setUp(6);r=run(rows(NO,NO),&error);assert(trackRemoves==1&&libraryRemoves==1&&![r[0][@"offline_removed"]boolValue]&&![r[0][@"library_removed"]boolValue]&&removedLyrics.count==0);puts("PASS ACK without fresh effect never succeeds");
- setUp(8);r=run(rows(NO,NO),&error);assert(!error&&trackRemoves==1&&libraryRemoves==1&&[r[0][@"offline_removed"]boolValue]&&[r[0][@"library_removed"]boolValue]);puts("PASS timeout followed by actual verified effect succeeds without replay");
+ setUp(8);states[uri(2,@"track")]=@0;saved[uri(2,@"track")]=@NO;
+ r=run(rows(YES,NO),&error);assert(!error&&trackRemoves==1&&libraryRemoves==1&&r.count==2);
+ for(NSDictionary *result in r)assert([result[@"offline_removed"]boolValue]&&[result[@"library_removed"]boolValue]);
+ puts("PASS omitted proto3 zero and false accepted before and after commands; timed-out commands not replayed");
+ NSString *target=uri(1,@"track");
+ for(unsigned field=1;field<=2;field++){
+  NSData *entry=SAPProtoBytes(field,text(1,target));
+  for(NSData *bad in @[join(@[entry,entry]),SAPProtoBytes(field,join(@[item(target,0),SAPProtoInteger(2,0)])),
+                       SAPProtoBytes(field,item(target,field==1?8:2)),SAPProtoBytes(field,join(@[text(1,target),text(2,@"0")]))]){
+   setUp(17);
+   if(field==1)invalidItems=bad;else invalidSaved=join(@[SAPProtoInteger(98,200),bad]);
+   run(rows(NO,NO),&error);assert(error.length&&!mutations);
+   invalidItems=invalidSaved=nil;
+  }
+ }
+ puts("PASS duplicate entries, duplicate scalar values, invalid ranges and wrong wires reject preflight");
  setUp(7);r=run(rows(YES,YES),&error);assert(resetAlbum==0&&![removedLibrary containsObject:uri(20,@"album")]);puts("PASS foreign album metadata never authorizes broad removal");
  setUp(13);r=run(rows(YES,NO),&error);assert(error.length&&resetAlbum==1);for(NSDictionary *v in r)assert([v[@"offline_removed"]boolValue]&&![v[@"library_removed"]boolValue]);puts("PASS retained wholly selected saved album propagates to every member even without row album metadata");
  NSMutableArray *mixed=r.mutableCopy;
@@ -140,6 +175,44 @@ int main(void){@autoreleasepool{
  setUp(0);__block BOOL immediateDone=NO;__block NSArray *immediateResults=nil;NSProgress *immediate=SAPDeleteOfflineLibrarySelection(rows(YES,YES),nil,^(NSArray *v,NSString *e){assert(e.length);immediateResults=v;immediateDone=YES;completions++;});[immediate cancel];waitFor(^{return immediateDone;});assert(immediateResults.count==2&&mutations==0&&reads==0&&completions==1);for(NSDictionary *v in immediateResults)assert(![v[@"offline_removed"]boolValue]&&![v[@"library_removed"]boolValue]);puts("PASS immediate cancellation returns all selected rows as unverified");
  setUp(14);r=run(rows(YES,NO),&error);assert(resetPlaylist==0&&trackRemoves==2);for(NSDictionary *v in r)assert(![v[@"offline_removed"]boolValue]);puts("PASS freshly read playlist unselected member blocks broad reset");
  setUp(17);NSMutableArray *many=NSMutableArray.array;for(NSUInteger n=1;n<=129;n++)[many addObject:@{@"uri":uri(n,@"track"),@"name":@"Song"}];[many addObject:many[0]];r=run(many,&error);assert(r.count==129&&!error&&trackRemoves==2);puts("PASS 129 selected identities batch at native limits and duplicate rows deduplicate");
+ [many removeLastObject];
+ observer=[NSNotificationCenter.defaultCenter addObserverForName:@"SAPOfflineTracksRemoved" object:nil queue:nil usingBlock:^(NSNotification *note){[removedBatches addObject:note.object];}];
+ for(NSString *scenarioName in @[@"cancel",@"timeout",@"mixed"]){
+  BOOL timeout=[scenarioName isEqual:@"timeout"];
+  NSUInteger scenario=[scenarioName isEqual:@"mixed"]?16:15;
+  setUp(scenario);verificationRound=0;[removedBatches removeAllObjects];
+  if(scenario==15){
+   __block NSArray *partial=nil;
+   NSMutableArray *deadlines=NSMutableArray.array;
+   if(timeout)SAPDeleteVerificationDeadlineForTesting=^(dispatch_block_t fire){[deadlines addObject:[fire copy]];};
+   NSProgress *progress=SAPDeleteOfflineLibrarySelection(many,nil,^(NSArray *v,NSString *e){
+    assert(e.length);if(timeout)assert([e isEqual:@"Native verification timed out. Unconfirmed removals remain uncertain."]);
+    partial=v;completions++;
+   });
+   waitFor(^BOOL{return pending.count>0;});
+   if(timeout){
+    SAPDeleteVerificationDeadlineForTesting=nil;
+    dispatch_block_t stale=deadlines.firstObject,current=deadlines.lastObject;
+    stale();assert(!partial);current();
+   }else [progress cancel];
+   waitFor(^BOOL{return partial!=nil;});
+   for(dispatch_block_t late in pending)late();
+   __block BOOL drained=NO;dispatch_async(dispatch_get_main_queue(),^{drained=YES;});waitFor(^{return drained;});r=partial;
+  }else{r=run(many,&error);assert(error.length);}
+  assert(completions==1&&r.count==129);
+  for(NSUInteger i=0;i<129;i++){
+   assert([r[i][@"offline_removed"]boolValue]==(i<128&&!(scenario==16&&i==0)));
+   assert([r[i][@"library_removed"]boolValue]==(i<64&&!(scenario==16&&i==1)));
+  }
+  NSArray *confirmed=[[many subarrayWithRange:scenario==15?NSMakeRange(0,128):NSMakeRange(1,127)]valueForKey:@"uri"];
+  assert([removedLyrics isEqual:confirmed]&&[removedBatches isEqual:@[confirmed]]);
+  NSArray *remaining=scenario==15?@[many[128]]:@[many[0],many[128]];
+  assert([SAPOfflineLibraryRemainingTracks(many,many,r)isEqual:remaining]);
+ }
+ [NSNotificationCenter.defaultCenter removeObserver:observer];
+ setUp(12);NSMutableArray *withAlbum=[[many subarrayWithRange:NSMakeRange(0,64)]mutableCopy];withAlbum[0]=rows(NO,YES)[0];
+ r=run(withAlbum,&error);assert(error.length&&![r[0][@"library_removed"]boolValue]&&![r[1][@"library_removed"]boolValue]&&[r[2][@"library_removed"]boolValue]);
+ puts("PASS partial batches survive cancellation and deadline expiry; mixed replies override removals and missing album evidence stays unverified");
  setUp(18);__block BOOL submittedDone=NO;NSProgress *submitted=SAPDeleteOfflineLibrarySelection(rows(NO,NO),nil,^(NSArray *v,NSString *e){assert(e.length&&v.count==1&&![v[0][@"offline_removed"]boolValue]);submittedDone=YES;completions++;});waitFor(^{return (BOOL)(trackRemoves>0);});[submitted cancel];waitFor(^{return submittedDone;});for(dispatch_block_t late in pending)late();[NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:.02]];assert(trackRemoves==1&&libraryRemoves==0&&completions==1);puts("PASS cancellation after submitted mutation never submits saved removal or replays late command");
  setUp(0);__block BOOL snapshotDone=NO;__block NSArray *snapshotResults=nil;NSMutableDictionary *mutableRow=[rows(NO,NO)[0]mutableCopy];SAPDeleteOfflineLibrarySelection(@[mutableRow],nil,^(NSArray *v,NSString *e){snapshotResults=v;snapshotDone=YES;});mutableRow[@"uri"]=uri(2,@"track");waitFor(^{return snapshotDone;});assert([snapshotResults[0][@"uri"]isEqual:uri(1,@"track")]);puts("PASS caller mutation after entry cannot change confirmed selection");
  setUp(19);NSMutableArray *partials=NSMutableArray.array;for(NSUInteger n=1;n<=300;n++)[partials addObject:@{@"uri":uri(n,@"track"),@"album_uri":uri(1000+n,@"album")}];__block BOOL skipsDone=NO;cancelDuringSkips=SAPDeleteOfflineLibrarySelection(partials,nil,^(NSArray *v,NSString *e){assert(e.length&&v.count==300);skipsDone=YES;completions++;});waitFor(^{return skipsDone;});assert(reads==readsAtCancel&&mutations==0&&completions==1);cancelDuringSkips=nil;puts("PASS many preserved contexts yield to cancellation before any new target command/read");

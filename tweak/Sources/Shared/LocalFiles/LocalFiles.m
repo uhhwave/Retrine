@@ -3,6 +3,7 @@
 // Threading: the edits are read on whatever thread Spotify reads a track's metadata on, so the table is
 // swapped whole under a lock; they are written on the main thread.
 #import <os/lock.h>
+#import <stdatomic.h>
 #import <ImageIO/ImageIO.h>
 #import "Core/SGCore.h"
 #import "Core/SGDataRoot.h"
@@ -17,23 +18,83 @@ NSNotificationName const SGLocalFileEditsDidChangeNotification = @"spotifyglass.
 static NSDictionary<NSString *, NSDictionary *> *sg_edits;
 static os_unfair_lock sg_lock = OS_UNFAIR_LOCK_INIT;
 
+static _Atomic(NSUInteger) protectionGeneration;
+static void checkAvailability(void);
+
+NSUInteger SGLocalProtectedDataGeneration(void) {
+    NSUInteger generation = atomic_load(&protectionGeneration);
+    // A delegate can start an import before DidFinishLaunching is posted.
+    if (!generation && NSThread.isMainThread) {
+        checkAvailability();
+        generation = atomic_load(&protectionGeneration);
+    }
+    return generation & 1 ? generation : 0;
+}
+
+static void setAvailable(BOOL available) {
+    NSUInteger previous = atomic_load(&protectionGeneration);
+    if (previous && !!(previous & 1) == available) return;
+    // Zero is unknown; a known lock must not be resampled during WillBecomeUnavailable.
+    NSUInteger generation = previous ? previous + 1 : available ? 1 : 2;
+    atomic_store(&protectionGeneration, generation);
+    if (available) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (generation == SGLocalProtectedDataGeneration())
+                [NSNotificationCenter.defaultCenter postNotificationName:SGLocalFileEditsDidChangeNotification object:nil];
+        });
+    }
+}
+
+static void checkAvailability(void) {
+    UIApplication *app = UIApplication.sharedApplication;
+#if TARGET_OS_MACCATALYST
+    // Headless Mac tools have no UIApplication or iOS file protection.
+    if (!app) { setAvailable(YES); return; }
+#endif
+    if (app) setAvailable(app.isProtectedDataAvailable);
+}
+
+__attribute__((constructor)) static void observeProtection(void) {
+    void (^setup)(void) = ^{
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        [center addObserverForName:UIApplicationDidFinishLaunchingNotification object:nil queue:nil
+            usingBlock:^(NSNotification *note) { checkAvailability(); }];
+        [center addObserverForName:UIApplicationProtectedDataDidBecomeAvailable object:nil queue:nil
+            usingBlock:^(NSNotification *note) { setAvailable(YES); }];
+        [center addObserverForName:UIApplicationProtectedDataWillBecomeUnavailable object:nil queue:nil
+            usingBlock:^(NSNotification *note) { setAvailable(NO); }];
+        checkAvailability();
+    };
+    if (NSThread.isMainThread) setup();
+    else dispatch_async(dispatch_get_main_queue(), setup);
+}
+
 BOOL SGLocalFileIs(NSString *uri) {
     return [uri isKindOfClass:NSString.class] && [uri hasPrefix:kLocalPrefix];
 }
 
-// nil means unknown/unavailable, not an authoritative empty collection. In particular a locked
-// launch must not permanently cache an empty table.
-static NSDictionary *readStoredEdits(void) {
-    if (!UIApplication.sharedApplication.isProtectedDataAvailable) return nil;
-    id stored = [NSUserDefaults.standardUserDefaults objectForKey:SGKeyLocalFileEdits];
-    if (![stored isKindOfClass:NSDictionary.class]) return nil;
-    for (id edit in [stored allValues]) {
-        if (![edit isKindOfClass:NSDictionary.class]) return nil;
-        id cover = edit[@"cover"];
-        if (cover && (![cover isKindOfClass:NSString.class] || ![cover length] ||
-                      ![cover isEqual:[cover lastPathComponent]])) return nil;
+static BOOL validEdit(NSString *uri, NSDictionary *edit) {
+    if (!SGLocalFileTags(uri) || [uri containsString:@"#"] || ![edit isKindOfClass:NSDictionary.class]) return NO;
+    for (NSString *field in @[@"title", @"artist", @"album"]) {
+        if (edit[field] && ![edit[field] isKindOfClass:NSString.class]) return NO;
     }
-    return UIApplication.sharedApplication.isProtectedDataAvailable ? stored : nil;
+    if (edit[@"number"] && ![edit[@"number"] isKindOfClass:NSNumber.class]) return NO;
+    NSString *cover = edit[@"cover"];
+    return !cover || ([cover isKindOfClass:NSString.class] && cover.length &&
+        ![cover isEqual:@"."] && ![cover isEqual:@".."] && ![cover containsString:@"/"] &&
+        [cover rangeOfString:@"\0" options:NSLiteralSearch].location == NSNotFound && [cover isEqual:cover.lastPathComponent]);
+}
+
+static NSDictionary *readStoredEdits(NSUInteger generation) {
+    if (!generation) return nil;
+    id stored = [NSUserDefaults.standardUserDefaults objectForKey:SGKeyLocalFileEdits];
+    if (stored && ![stored isKindOfClass:NSDictionary.class]) return nil;
+    NSMutableDictionary *valid = [NSMutableDictionary dictionary];
+    for (NSString *uri in stored) {
+        if (validEdit(uri, stored[uri])) valid[uri] = stored[uri];
+    }
+    if (([stored count] && !valid.count) || generation != SGLocalProtectedDataGeneration()) return nil;
+    return [valid copy];
 }
 
 static NSDictionary<NSString *, NSDictionary *> *allEdits(void) {
@@ -41,10 +102,10 @@ static NSDictionary<NSString *, NSDictionary *> *allEdits(void) {
     NSDictionary *edits = sg_edits;
     os_unfair_lock_unlock(&sg_lock);
     if (edits) return edits;
-    NSDictionary *stored = readStoredEdits();
-    if (!stored) return @{}; // a temporary read result only; retry after data becomes available
+    NSUInteger generation = SGLocalProtectedDataGeneration();
+    NSDictionary *stored = readStoredEdits(generation);
     os_unfair_lock_lock(&sg_lock);
-    if (!sg_edits) sg_edits = stored; // do not overwrite a concurrent publication
+    if (!sg_edits && stored.count && generation == SGLocalProtectedDataGeneration()) sg_edits = stored;
     edits = sg_edits;
     os_unfair_lock_unlock(&sg_lock);
     return edits;
@@ -220,9 +281,11 @@ static void changed(NSString *uri) {
     [NSNotificationCenter.defaultCenter postNotificationName:SGLocalFileEditsDidChangeNotification object:uri];
 }
 
-void SGLocalFileSaveEdit(NSString *uri, NSDictionary<NSString *, NSString *> *names, UIImage *cover, BOOL keepCover) {
-    if (!SGLocalFileIs(uri) || !SGLocalFileCoversDirectory()) return;
-    NSDictionary *tags = SGLocalFileTags(uri), *old = SGLocalFileEditFor(uri);
+BOOL SGLocalFileSaveEdit(NSString *uri, NSDictionary<NSString *, NSString *> *names, UIImage *cover, BOOL keepCover) {
+    NSDictionary *tags = SGLocalFileTags(uri);
+    NSDictionary *snapshot = readStoredEdits(SGLocalProtectedDataGeneration());
+    if (!tags || !snapshot || !SGLocalFileCoversDirectory()) return NO;
+    NSDictionary *old = snapshot[uri];
     NSMutableDictionary<NSString *, id> *edit = [NSMutableDictionary dictionary];
     for (NSString *field in @[@"title", @"artist", @"album"]) {
         NSString *name = [names[field] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -230,6 +293,7 @@ void SGLocalFileSaveEdit(NSString *uri, NSDictionary<NSString *, NSString *> *na
     }
     NSString *oldCover = SGLocalFileCoverPath(old);
     NSString *newCover = cover ? writeCover(cover) : nil;
+    if (cover && !newCover) return NO;
     if (newCover) edit[@"cover"] = newCover;
     else if (keepCover && oldCover) edit[@"cover"] = old[@"cover"];
 
@@ -241,9 +305,9 @@ void SGLocalFileSaveEdit(NSString *uri, NSDictionary<NSString *, NSString *> *na
         renamed = renamed || !(edit[field] == old[field] || [edit[field] isEqual:old[field]]);
     }
     // Milliseconds, so no two renames of a track share a lyrics key, a reset in between or not.
-    if (named) edit[@"number"] = renamed || !old[@"number"] ? @((long long)(NSDate.date.timeIntervalSince1970 * 1000)) : old[@"number"];
+    if (named) edit[@"number"] = renamed ? @((long long)(NSDate.date.timeIntervalSince1970 * 1000)) : old[@"number"];
 
-    NSMutableDictionary *edits = [allEdits() mutableCopy];
+    NSMutableDictionary *edits = [snapshot mutableCopy];
     if (edit.count) {
         edits[uri] = edit;
     } else {
@@ -253,4 +317,5 @@ void SGLocalFileSaveEdit(NSString *uri, NSDictionary<NSString *, NSString *> *na
     if (oldCover && ![edit[@"cover"] isEqual:old[@"cover"]]) [NSFileManager.defaultManager removeItemAtPath:oldCover error:nil];
     SGLog(@"local files: %@ %@", uri, edit.count ? [NSString stringWithFormat:@"edited: %@", edit] : @"back to its own tags");
     changed(uri);
+    return YES;
 }

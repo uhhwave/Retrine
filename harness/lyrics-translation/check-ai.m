@@ -368,6 +368,49 @@ static NSString *modelPageQuery(NSURLRequest *request, NSString *name) {
     }
     return nil;
 }
+#import <objc/runtime.h>
+
+// Stop at the actual worker boundary, not a guessed interval after sending the reply.
+@interface SGModelProbeEntry : NSDictionary
+@property (nonatomic, copy) dispatch_block_t duringNormalization;
+@end
+@implementation SGModelProbeEntry
+- (instancetype)initWithObjects:(const id [])objects forKeys:(const id<NSCopying> [])keys count:(NSUInteger)count {
+    return self;
+}
+- (NSUInteger)count { return 1; }
+- (NSEnumerator *)keyEnumerator { return [@[@"id"] objectEnumerator]; }
+- (id)objectForKey:(id)key {
+    if (![key isEqual:@"id"]) return nil;
+    CHECK(!NSThread.isMainThread);
+    dispatch_sync(dispatch_get_main_queue(), self.duringNormalization);
+    return @"discard";
+}
+@end
+
+@implementation NSJSONSerialization (SGModelProbe)
++ (id)sg_modelJSON:(NSData *)data options:(NSJSONReadingOptions)options error:(NSError **)error {
+    id probe = objc_getAssociatedObject(data, @selector(sg_modelJSON:options:error:));
+    if (!probe) return [self sg_modelJSON:data options:options error:error];
+    CHECK(!NSThread.isMainThread);
+    if ([probe isKindOfClass:SGModelProbeEntry.class]) return @{@"data": @[probe]};
+    dispatch_sync(dispatch_get_main_queue(), probe);
+    return [self sg_modelJSON:data options:options error:error];
+}
+@end
+
+static void deliverModelProbe(NSData *data, id probe, void (^deliver)(void), BOOL (^released)(void)) {
+    SEL selector = @selector(sg_modelJSON:options:error:);
+    Method original = class_getClassMethod(NSJSONSerialization.class, @selector(JSONObjectWithData:options:error:));
+    Method fixture = class_getClassMethod(NSJSONSerialization.class, selector);
+    objc_setAssociatedObject(data, selector, probe, OBJC_ASSOCIATION_RETAIN);
+    method_exchangeImplementations(original, fixture);
+    deliver();
+    waitFor(released);
+    method_exchangeImplementations(original, fixture);
+    objc_setAssociatedObject(data, selector, nil, OBJC_ASSOCIATION_RETAIN);
+}
+
 static void checkModelPagination(void) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSSet *keptKeys = testKeys;
@@ -391,6 +434,7 @@ static void checkModelPagination(void) {
     CHECK([[modelPageRequests[0] valueForHTTPHeaderField:@"x-api-key"] isEqual:@"offline-test-key"]);
     CHECK([[modelPageRequests[0] valueForHTTPHeaderField:@"anthropic-version"] isEqual:@"2023-06-01"]);
     modelPageDeliver(0, @{@"data": @[@{@"id": @"a"}, @{@"id": @"b"}], @"has_more": @YES, @"last_id": @"a b/+"}, 200, nil);
+    waitFor(^BOOL { return modelPageRequests.count == 2; });
     CHECK(modelPageRequests.count == 2 && !calls);
     CHECK([modelPageQuery(modelPageRequests[1], @"limit") isEqual:@"1000"]);
     CHECK([modelPageQuery(modelPageRequests[1], @"after_id") isEqual:@"a b/+"]);
@@ -421,6 +465,8 @@ static void checkModelPagination(void) {
         models = list; failure = problem;
     });
     CHECK(load && modelPageRequests.count == 3);
+    [load cancel];
+    modelPageDeliver(2, nil, 0, nil);
     modelPagesDone();
 
     // Gemini: a pageToken needing percent-encoding survives the query intact.
@@ -436,7 +482,8 @@ static void checkModelPagination(void) {
     modelPageDeliver(0, @{@"models": @[@{@"name": @"models/g1", @"supportedGenerationMethods": @[@"generateContent"]},
                                        @{@"name": @"models/embed", @"supportedGenerationMethods": @[@"embedContent"]}],
                            @"nextPageToken": token}, 200, nil);
-    CHECK(modelPageRequests.count == 2 && !calls);
+    waitFor(^BOOL { return modelPageRequests.count == 2; });
+    CHECK(!calls);
     NSURLComponents *second = [NSURLComponents componentsWithURL:modelPageRequests[1].URL resolvingAgainstBaseURL:NO];
     CHECK([modelPageQuery(modelPageRequests[1], @"pageToken") isEqual:token]);
     CHECK([modelPageQuery(modelPageRequests[1], @"pageSize") isEqual:@"1000"]);
@@ -516,7 +563,7 @@ static void checkModelPagination(void) {
         CHECK(NSThread.isMainThread && ++calls == 1);
         models = list; failure = problem;
     });
-    for (NSUInteger page = 0; !calls && page < 12; page++) {
+    for (NSUInteger page = 0; page < 10; page++) {
         modelPageDeliver(page, @{@"models": @[@{@"name": [NSString stringWithFormat:@"models/m%lu", (unsigned long)page],
                                                 @"supportedGenerationMethods": @[@"generateContent"]}],
                                  @"nextPageToken": [NSString stringWithFormat:@"t%lu", (unsigned long)page]}, 200, nil);
@@ -572,7 +619,7 @@ static void checkModelPagination(void) {
         models = list; failure = problem;
     });
     modelPageDeliver(0, @{@"data": @[@{@"id": @"a"}], @"has_more": @YES, @"last_id": @"p1"}, 200, nil);
-    CHECK(modelPageRequests.count == 2);
+    waitFor(^BOOL { return modelPageRequests.count == 2; });
     [load cancel];
     CHECK(modelPageTasks[1].cancelled);
     modelPageDeliver(1, @{@"data": @[@{@"id": @"b"}], @"has_more": @YES, @"last_id": @"p2"}, 200, nil);
@@ -592,8 +639,7 @@ static void checkModelPagination(void) {
         modelPageDeliver(0, @{@"data": @[@{@"id": @"a"}], @"has_more": @YES, @"last_id": @"p1"}, 200, nil);
         modelPageDeliver(1, @{@"data": @[@{@"id": @"b"}], @"has_more": @NO, @"last_id": @"b"}, 200, nil);
     }
-    waitFor(^BOOL { return ended; });
-    CHECK(weakLoad == nil);
+    waitFor(^BOOL { return ended && weakLoad == nil; });
     modelPagesDone();
 
     modelPagesReset();
@@ -606,8 +652,7 @@ static void checkModelPagination(void) {
         modelPageDeliver(0, @{@"data": @[@{@"id": @"a"}], @"has_more": @YES, @"last_id": @"p1"}, 200, nil);
         modelPageDeliver(1, nil, 500, nil);
     }
-    waitFor(^BOOL { return ended; });
-    CHECK(weakLoad == nil);
+    waitFor(^BOOL { return ended && weakLoad == nil; });
     modelPagesDone();
 
     modelPagesReset();
@@ -618,11 +663,36 @@ static void checkModelPagination(void) {
         });
         weakLoad = cancelled;
         modelPageDeliver(0, @{@"data": @[@{@"id": @"a"}], @"has_more": @YES, @"last_id": @"p1"}, 200, nil);
+        waitFor(^BOOL { return modelPageRequests.count == 2; });
         [cancelled cancel];
         modelPageDeliver(1, @{@"data": @[@{@"id": @"b"}], @"has_more": @YES, @"last_id": @"p2"}, 200, nil);
     }
     CHECK(!ended && weakLoad == nil);
     modelPagesDone();
+
+    for (NSNumber *normalize in @[@NO, @YES]) {
+        modelPagesReset();
+        @autoreleasepool {
+            weakLoad = SGLyricsAIFetchModels(SGLyricsAIClaude, YES, ^(NSArray *list, NSString *problem) { ended = YES; });
+        }
+        CHECK(weakLoad);
+        __block BOOL interrupted = NO;
+        dispatch_block_t cancel = ^{
+            interrupted = YES;
+            [weakLoad cancel];
+        };
+        SGModelProbeEntry *entry = [SGModelProbeEntry new];
+        entry.duringNormalization = cancel;
+        NSData *data = [@"{\"data\":[],\"has_more\":true,\"last_id\":\"more\"}" dataUsingEncoding:NSUTF8StringEncoding];
+        deliverModelProbe(data, normalize.boolValue ? (id)entry : (id)cancel, ^{
+            modelPageDeliverData(0, data, 200, nil);
+        }, ^BOOL { return weakLoad == nil; });
+        CHECK(interrupted && !ended && modelPageRequests.count == 1);
+        models = nil;
+        CHECK(!SGLyricsAIFetchModels(SGLyricsAIClaude, NO, ^(NSArray *list, NSString *problem) { models = list; }));
+        CHECK(([[models valueForKey:@"id"] isEqual:@[@"a", @"b"]]));
+        modelPagesDone();
+    }
 
     // OpenAI-compatible lists stay one request, whatever pagination fields the reply carries.
     [defaults setObject:@"https://openrouter.ai/api/v1" forKey:SGKeyLyricsOpenAIBaseURL];

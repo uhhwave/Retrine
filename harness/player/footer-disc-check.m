@@ -99,6 +99,7 @@ BOOL SGLogFirst(NSMutableSet<NSString *> *__strong *logged, NSString *key) { ret
 void SGRPressGlyph(UIView *control, UIView *glyph, UIView *platterHost, CGFloat diameter, SGRPressOptions options) {}
 void SGRVanish(UIView *view) { view.alpha = 0; view.userInteractionEnabled = NO; view.accessibilityElementsHidden = YES; }
 #if !defined(SGR_PLAYER_ACCENT_CHECK) && !defined(SGR_ROUTE_CHECK)
+BOOL SGClassNamed(Class cls, NSString *marker) { return [NSStringFromClass(cls) containsString:marker]; }
 BOOL SGRObserveImage(UIImageView *view, void (^changed)(UIImageView *view)) { return NO; }
 #endif
 UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cacheKey) {

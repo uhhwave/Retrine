@@ -55,12 +55,19 @@ static const double kBreakCollapse = 0.5;
 // sweep, the translation's frame and the backing's top. The page lays every line of a song out with
 // it off the main thread to stack them, and a line view lays itself out by it when it is made, so the
 // two can never disagree about a height.
+// Original word's held span and normalized [from, to] slice along it when a word is split across wrapped rows.
+typedef struct {
+    NSInteger start, end;
+    CGFloat from, to;
+} SGRKaraokeWordSpan;
+
 @interface SGRKaraokeLayout : NSObject
 @property (nonatomic) BOOL right;
 @property (nonatomic) CGFloat height;
 @property (nonatomic, copy) NSArray<NSValue *> *lyricFrames, *spokenFrames;
 @property (nonatomic, copy) NSArray<NSNumber *> *lyricOffsets, *spokenOffsets;
-@property (nonatomic, copy) NSArray<SGKaraokeWord *> *spokenWords;
+@property (nonatomic, copy) NSArray<SGKaraokeWord *> *lyricWords, *spokenWords;
+@property (nonatomic, copy) NSArray<NSValue *> *lyricSpans, *spokenSpans;
 @property (nonatomic) CGRect translation;   // CGRectNull without one
 @property (nonatomic) CGFloat backingTop;   // 0 without a backing row
 @property (nonatomic) CGFloat backingRoom;

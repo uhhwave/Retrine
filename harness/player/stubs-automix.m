@@ -3,6 +3,7 @@
 // facts are made by the scenario and posted the way the real cache posts them, on main, only when they change.
 #import <UIKit/UIKit.h>
 #import "Shared/AutoMix/AutoMix.h"
+#import "Shared/AutoMix/SGTransitionFactsInternal.h"
 #import "Shared/Player/PlayerState.h"
 #import "Core/SGPrefs.h"
 
@@ -38,6 +39,7 @@ void SGRHarnessSourceReport(id player, id state, BOOL platform) { report(player,
 
 NSNotificationName const SGAutoMixTransitionDidChangeNotification = @"SGAutoMixTransitionDidChangeNotification";
 static SGTransitionFacts *sg_harnessFacts;
+void SGAutoMixRefreshTransition(void) {}
 SGTransitionFacts *SGAutoMixCurrentTransition(void) { return sg_harnessFacts; }
 void SGRHarnessSetTransition(SGTransitionFacts *facts) {
     if (facts == sg_harnessFacts) return;

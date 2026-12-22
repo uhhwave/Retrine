@@ -890,6 +890,51 @@ static void checkSheet(void) {
     [prefs removeObjectForKey:SGKeyTrackMenuCatalog];
 }
 
+static void checkPlayerTimeout(SGRMenuAnchor *front, ChaptersButton *save, ChaptersButton *hide) {
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    id previous = [prefs objectForKey:SGRKeyPlayerMenuLayout];
+    [prefs removeObjectForKey:SGRKeyPlayerMenuLayout];
+    for (NSNumber *custom in @[@NO, @YES]) {
+        if (custom.boolValue)
+            [prefs setObject:@{@"main":@[@"save", @"hide", @"blockSong", @"spotify.id:39"], @"more":@[@"spotify"]}
+                      forKey:SGRKeyPlayerMenuLayout];
+        [front beginSession];
+        SGRMenuSession *session = front.session;
+        UIMenu *opening = [session menu];
+        UIAction *credits = findAction(opening.children, @"spotify.id:39");
+        UIAction *queue = findAction(opening.children, @"add to queue");
+        check(credits && queue && !(queue.attributes & UIMenuElementAttributesDisabled),
+              @"a fresh session offers stored and quick options before expiry");
+        deadlines = [NSMutableArray array];
+        [session requestSheet];
+        for (dispatch_block_t expiry in deadlines.copy) expiry();
+        deadlines = nil;
+        invokeAction(credits);
+        invokeAction(queue);
+        check(!session.pick, @"expired handlers cannot queue a stored or quick pick");
+        UIMenu *updated = [session visibleMenu:opening withRows:[session unavailable]];
+        for (UIMenu *menu in @[updated, [session menu]]) {
+            UIMenu *section = custom.boolValue ? findSubmenu(menu.children, @"More") : menu;
+            UIAction *notice = nil;
+            for (UIMenuElement *group in section.children) {
+                if (![group isKindOfClass:UIMenu.class]) continue;
+                for (UIAction *item in ((UIMenu *)group).children)
+                    if ([item.title isEqual:@"Spotify's options did not load"]) notice = item;
+            }
+            check((notice.attributes & UIMenuElementAttributesDisabled) &&
+                  ![actionTitles(menu.children) containsObject:@"Credits"] && !findAction(menu.children, @"add to queue") &&
+                  findAction(menu.children, @"blockSong"), @"timeout replaces Spotify options without losing mod actions");
+        }
+        invokeAction(findAction(updated.children, @"save"));
+        invokeAction(findAction(updated.children, @"hide"));
+        check(save.fires == 1 && hide.fires == 1, @"title controls still work after request failure");
+        save.fires = hide.fires = 0;
+        [session menuEnded];
+    }
+    if (previous) [prefs setObject:previous forKey:SGRKeyPlayerMenuLayout];
+    else [prefs removeObjectForKey:SGRKeyPlayerMenuLayout];
+}
+
 static void checkPlayerRefresh(SGRMenuAnchor *front, UIView *title, UIControl *header) {
     starAdd = NO;
     ChaptersButton *save = [[ChaptersButton alloc] initWithFrame:CGRectMake(0, 0, 44, 44)];
@@ -935,6 +980,9 @@ static void checkPlayerRefresh(SGRMenuAnchor *front, UIView *title, UIControl *h
     [session menuEnded];
     check(!front.session, @"dismissal releases the active player session");
 
+    enqueue.enabled = YES;
+    checkPlayerTimeout(front, save, hide);
+    enqueue.enabled = NO;
     save.selected = YES;
     [front beginSession];
     session = front.session;

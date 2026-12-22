@@ -304,7 +304,7 @@ static void offerVideo(void) {
             if (token.cancelled && ![NSFileManager.defaultManager fileExistsAtPath:crop.path]) { done(nil); return; }
             SGAlbumCoverMakeCrop(file, crop, ratio, done);
         } else {
-            SGMotionMakeFile(shaped, ^BOOL { return !token.cancelled && SGMotionClipShapeWithProgress(file, ratio, shaped, token); },
+            SGMotionMakeFile(shaped, YES, ^BOOL(NSURL *stage) { return !token.cancelled && SGMotionClipShapeWithProgress(file, ratio, stage, token); },
                              ^(BOOL ok) { done(ok ? shaped : nil); });
         }
     };
@@ -556,15 +556,15 @@ static void offerCover(void) {
                 dispatch_sync(sg_queue, ^{ image = renderBackdropOnQueue(); });
                 return image;
             };
-            BOOL (^write)(void) = ^BOOL {
+            BOOL (^write)(NSURL *) = ^BOOL(NSURL *stage) {
                 if (offered.cancelled || encodeToken.cancelled) return NO;
                 UIImage *image = resolveBackdrop();
-                return image && !offered.cancelled && !encodeToken.cancelled && SGFluidClipWrite(file, image.CGImage, size, ^BOOL {
+                return image && !offered.cancelled && !encodeToken.cancelled && SGFluidClipWrite(stage, image.CGImage, size, ^BOOL {
                     return !offered.cancelled && !encodeToken.cancelled;
                 });
             };
             // The store serializes the warm write and subsequent requests, including cache hits.
-            if (cover && mayPrimeVideo()) SGMotionMakeFile(file, write, ^(BOOL ok) {});
+            if (cover && mayPrimeVideo()) SGMotionMakeFile(file, YES, write, ^(BOOL ok) {});
             MPMediaItemAnimatedArtwork *artwork = [[MPMediaItemAnimatedArtwork alloc] initWithArtworkID:file.lastPathComponent
                 previewImageRequestHandler:^(CGSize wanted, void (^completion)(UIImage *)) {
                     if (offered.cancelled) { completion(nil); return; }
@@ -586,7 +586,7 @@ static void offerCover(void) {
                 videoAssetFileURLRequestHandler:^(CGSize wanted, void (^completion)(NSURL *)) {
                     if (offered.cancelled) { completion(nil); return; }
                     if (!encodeToken.cancelled) SGLockMotionNoteDemand();
-                    SGMotionMakeFile(file, write, ^(BOOL ok) {
+                    SGMotionMakeFile(file, YES, write, ^(BOOL ok) {
                         completion(ok && !offered.cancelled ? file : nil);
                     });
                 }];

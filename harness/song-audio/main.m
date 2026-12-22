@@ -28,6 +28,20 @@ static SPTPlayerState *current;
     positionAsOfTimestamp, timestamp, playbackSpeed, duration, future, reverse;
 @end
 
+@interface CountedLocalURI : NSString
+@property (nonatomic, copy) NSString *value;
+@property (nonatomic) NSUInteger splits;
+@end
+@implementation CountedLocalURI
+- (NSUInteger)length { return self.value.length; }
+- (unichar)characterAtIndex:(NSUInteger)index { return [self.value characterAtIndex:index]; }
+- (id)copyWithZone:(NSZone *)zone { return self; }
+- (NSArray *)componentsSeparatedByString:(NSString *)separator {
+    self.splits++;
+    return [self.value componentsSeparatedByString:separator];
+}
+@end
+
 NSString *SGURIString(id uri) {
     return [uri isKindOfClass:NSURL.class] ? [uri absoluteString] : uri;
 }
@@ -230,6 +244,30 @@ int main(int argc, const char **argv) {
         check(records(defaults)[key] != nil, @"local keep writes immediately");
         values(1.5, 3, NO, 45);
         [owner flush];
+        play(@"spotify:track:unkept");
+        CountedLocalURI *counted = [CountedLocalURI new];
+        counted.value = local;
+        admitted = NO;
+        play(counted);
+        check(speed == 0.75 && pitch == -2, @"local controls wait for admission");
+        admitted = YES;
+        play(counted);
+        play(counted);
+        check(counted.splits == 1, @"identical local reports normalize once");
+        expect(1.5, 3, NO, 45, @"cached local report retries pending controls");
+        NSMutableString *variant = [@"spotify:local:Art%20ist:Album:Song:123" mutableCopy];
+        play(variant);
+        check(owner.kept, @"escaped equivalent keeps the song");
+        [variant appendString:@"4"];
+        [owner playerStateDidReport:current];
+        check(owner.hasSong && !owner.kept, @"mutating the reported URI changes songs");
+        play(@"spotify:local:bad");
+        check(!owner.hasSong, @"invalid local report clears the song");
+        play(@"spotify:track:unkept");
+        check(owner.hasSong && !owner.kept, @"catalogue song after invalid local report");
+        play(counted);
+        check(owner.kept && counted.splits == 2, @"return from catalogue normalizes again");
+        puts("PASS local URI memoization and pending admission");
         check([defaults synchronize], @"persist test suite before separate-process relaunch");
         puts("PASS record, apply, restore, unkeep, eviction, coalescing, admission, local identifier");
     }

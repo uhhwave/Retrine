@@ -237,7 +237,7 @@ int main(void) {
         UIViewController *a = [UIViewController new], *b = [UIViewController new], *noArt = [UIViewController new], *player = [UIViewController new];
         PageFieldNotice *field = [PageFieldNotice new]; field.accentPage = a.view;
         [NSNotificationCenter.defaultCenter postNotificationName:SGRFieldColorDidChangeNotification object:field userInfo:@{@"color": UIColor.yellowColor}];
-        SGRAccentPublishPageColor(b.view, UIColor.whiteColor);
+        SGRAccentPublishPageColor(b.view, UIColor.greenColor);
         SGRAccentPublishPageColor(noArt.view, nil);
         show(a);
         rgb(0x123456, @"page publication cannot change Picked");
@@ -253,22 +253,22 @@ int main(void) {
         CGColorRef green = CGColorCreate(space, components);
         shape.fillColor = green; CGColorRelease(green); CGColorSpaceRelease(space);
         show(b);
-        rgb(0xFFFFFF, @"A to B");
-        expect(colorRGB(label.textColor) == 0xFFFFFF, @"assigned token text follows B");
-        expect(colorRGB(control.tintColor) == 0xFFFFFF, @"assigned control tint follows B");
-        expect(colorRGB([UIColor colorWithCGColor:shape.fillColor]) == 0xFFFFFF, @"Lottie shape follows B");
+        rgb(0x00FF00, @"A to B");
+        expect(colorRGB(label.textColor) == 0x00FF00, @"assigned token text follows B");
+        expect(colorRGB(control.tintColor) == 0x00FF00, @"assigned control tint follows B");
+        expect(colorRGB([UIColor colorWithCGColor:shape.fillColor]) == 0x00FF00, @"Lottie shape follows B");
         UIColor *constructed = [[UIColor alloc] initWithRed:30/255.0 green:215/255.0 blue:96/255.0 alpha:1];
-        expect(colorRGB(constructed) == 0xFFFFFF, @"UIColor initializer preserves token behavior");
+        expect(colorRGB(constructed) == 0x00FF00, @"UIColor initializer preserves token behavior");
 
         Transition *pop = [Transition new];
         SGRAccentTrackTransition((id)pop);
         front = a; // interactive transition's tentative top, not a committed owner
         SGRAccentPublishPageColor(a.view, UIColor.cyanColor);
-        rgb(0xFFFFFF, @"interactive pop retains committed B");
+        rgb(0x00FF00, @"interactive pop retains committed B");
         front = b; pop.completion(nil);
-        rgb(0xFFFFFF, @"cancelled pop returns to B");
+        rgb(0x00FF00, @"cancelled pop returns to B");
         SGRAccentPublishPageColor(a.view, UIColor.yellowColor);
-        rgb(0xFFFFFF, @"late A color cannot repaint B");
+        rgb(0x00FF00, @"late A color cannot repaint B");
 
         trackURI = @"spotify:track:one";
         coverTrack = trackURI; cover = [UIImage new];
@@ -279,7 +279,7 @@ int main(void) {
         show(b); show(player);
         rgb(0x00FFFF, @"player open uses cover, not underlying page");
         show(b);
-        rgb(0xFFFFFF, @"player close restores page");
+        rgb(0x00FF00, @"player close restores page");
         show(player);
         UIImage *replacement = [UIImage new];
         cover = replacement;
@@ -291,10 +291,16 @@ int main(void) {
         rgb(0x123456, @"a cleared cover's late palette cannot recolor the same track");
         cover = replacement;
         [NSNotificationCenter.defaultCenter postNotificationName:SGRNowPlayingArtworkDidChangeNotification object:nil];
-        deliver(0, UIColor.cyanColor);
-        rgb(0x00FFFF, @"the same image can supply an accent again after a clear");
+        deliver(0, [UIColor colorWithRed:.338051 green:.254712 blue:.220509 alpha:1]);
+        NSInteger warm = SGRAccentRGB();
+        CGFloat hue, saturation;
+        [control.tintColor getHue:&hue saturation:&saturation brightness:NULL alpha:NULL];
+        expect(hue > .04 && hue < .06 && saturation > .3, @"muted brown cover keeps a visibly warm tint on live controls");
+        SGRAccentPublishPageColor(noArt.view, UIColor.grayColor);
+        show(noArt);
+        rgb(warm, @"neutral page uses the playing cover");
         trackURI = @"spotify:track:two";
-        rgb(0x00FFFF, @"playback can advance while the same displayed cover supplies the accent");
+        rgb(warm, @"playback can advance while the same displayed cover supplies the accent");
         coverTrack = trackURI; cover = [UIImage new];
         [NSNotificationCenter.defaultCenter postNotificationName:SGRNowPlayingArtworkDidChangeNotification object:nil];
         trackURI = @"spotify:track:three";
@@ -305,6 +311,8 @@ int main(void) {
 
         show(a);
         SGRAccentPublishPageColor(a.view, UIColor.blackColor);
+        rgb(0x123456, @"neutral field without a cover restores the pick");
+        SGRAccentPublishPageColor(a.view, [UIColor colorWithRed:.1 green:.1 blue:.2 alpha:1]);
         NSInteger result = SGRAccentRGB();
         double luminance = .2126*linear(((result>>16)&255)/255.0)+.7152*linear(((result>>8)&255)/255.0)+.0722*linear((result&255)/255.0);
         expect((luminance+.05)/.12 >= 4.5, @"dark artwork accent reaches 4.5:1 against the darkest allowed field boundary");

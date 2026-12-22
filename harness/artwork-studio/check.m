@@ -387,6 +387,7 @@ static NSString *const orphan = @"FolderCovers/AAAAAAAA-1111-2222-3333-000000000
 
 static void folderSave(void) {
     directory(@"FolderCovers");
+    HARNESS_AWAIT([SGFolderCovers knownEmpty]);
     NSURL *input = file(@"photo.png");
     HARNESS_CHECK([UIImagePNGRepresentation(offCentreLogo()) writeToURL:input atomically:YES]);
     for (NSString *bad in @[@"", album, @"Music", @"0123456789abcdef", @"https://example.org/image.jpg",
@@ -400,6 +401,7 @@ static void folderSave(void) {
         HARNESS_CHECK(![SGFolderCovers revisionForURI:bad] && ![SGFolderCovers remove:[NSSet setWithObject:bad] error:nil]);
     }
     HARNESS_CHECK([[SGFolderEdit begin:folder] save:input title:@"First"] == SGFolderEditCommitted);
+    HARNESS_CHECK(![SGFolderCovers knownEmpty]);
     NSString *initial = [SGFolderCovers revisionForURI:folder];
     HARNESS_CHECK(initial && ![SGFolderCovers revisionForURI:other]);
     NSData *before = [NSData dataWithContentsOfURL:file(choicesPath)];
@@ -428,7 +430,9 @@ static void folderSave(void) {
     puts("PASS canonical folder keys, isolated users, modes, atomic failure preservation and replacement");
 }
 static void folderReopen(void) {
+    HARNESS_CHECK(![SGFolderCovers knownEmpty]);
     HARNESS_CHECK([[SGFolderCovers titles][folder] isEqual:@"Updated"] && files(@"FolderCovers").count == 2);
+    HARNESS_CHECK(![SGFolderCovers knownEmpty]);
     HARNESS_CHECK([[SGFolderEdit begin:other] save:file(@"photo.png") title:@"Second"] == SGFolderEditCommitted);
     NSArray<SGArtworkItem *> *items = SGArtworkItems(nil);
     HARNESS_CHECK(items.count == 2 && [items.firstObject.uri isEqual:other]);
@@ -459,8 +463,11 @@ static void folderAfterRemoval(void) {
     __block UIImage *loaded;
     [SGFolderCovers load:folder done:^(UIImage *image) { loaded = image; }];
     HARNESS_AWAIT(loaded);
+    NSData *saved = [NSData dataWithContentsOfURL:file(choicesPath)];
+    HARNESS_CHECK([saved writeToURL:file(@"saved.plist") atomically:YES]);
     HARNESS_CHECK([@"broken" writeToURL:file(choicesPath) atomically:NO encoding:NSUTF8StringEncoding error:nil]);
     HARNESS_CHECK(![SGFolderCovers revisionForURI:folder]);
+    HARNESS_CHECK(![SGFolderCovers knownEmpty]);
     __block BOOL rejected = NO;
     [SGFolderCovers load:folder done:^(UIImage *image) {
         HARNESS_CHECK(!image);
@@ -472,6 +479,16 @@ static void folderAfterRemoval(void) {
 static void folderCorrupt(void) {
     HARNESS_CHECK(![SGFolderCovers titles] && [[SGFolderEdit begin:folder] save:file(@"photo.png") title:nil] == SGFolderEditFailed);
     HARNESS_CHECK(![SGFolderCovers remove:[NSSet setWithObject:folder] error:nil] && files(@"FolderCovers").count == 2);
+    HARNESS_CHECK(![SGFolderCovers knownEmpty]);
+    HARNESS_CHECK([[NSData dataWithContentsOfURL:file(@"saved.plist")] writeToURL:file(choicesPath) atomically:NO]);
+    HARNESS_CHECK([SGFolderCovers revisionForURI:folder] && ![SGFolderCovers knownEmpty]);
+    HARNESS_CHECK([[SGFolderEdit begin:folder] remove] == SGFolderEditCommitted);
+    HARNESS_CHECK([SGFolderCovers knownEmpty]);
+    NSData *empty = [NSData dataWithContentsOfURL:file(choicesPath)];
+    HARNESS_CHECK([@"invalid" writeToURL:file(choicesPath) atomically:NO encoding:NSUTF8StringEncoding error:nil]);
+    HARNESS_CHECK(![SGFolderCovers titles] && ![SGFolderCovers knownEmpty]);
+    HARNESS_CHECK([empty writeToURL:file(choicesPath) atomically:NO]);
+    HARNESS_CHECK([SGFolderCovers titles] && [SGFolderCovers knownEmpty]);
     puts("PASS corrupt manifest on restart preserved media and rejected writes");
 }
 int main(int argc, char **argv) {

@@ -29,6 +29,10 @@ private extension EnvironmentValues {
 private typealias State = SGLyricsAttributes.ContentState
 private typealias Tab = SGLyricsAttributes.Tab
 
+private extension State {
+    var hasLyric: Bool { !line.isEmpty && line != "♪" }
+}
+
 @main
 struct SGLiveActivityBundle: WidgetBundle {
     var body: some Widget {
@@ -220,8 +224,8 @@ private struct FamilyAwareView: View {
 private struct SmallView: View {
     let state: State
 
-    private var lines: (String, String) {
-        if state.view == .lyrics, !state.line.isEmpty {
+    var lines: (String, String) {
+        if state.view == .lyrics, state.hasLyric {
             return (state.line, state.translation.flatMap { $0.isEmpty ? nil : $0 } ?? state.nextLine)
         }
         return (state.title, state.artist)
@@ -389,7 +393,7 @@ private struct LyricsView: View {
     var body: some View {
         // No line being sung (before the first, in a break, without lyrics): the track holds the place, and on a
         // track with no timed lyrics under Without lyrics' Note, at its own size over a line saying so.
-        if state.line.isEmpty || state.line == "♪" {
+        if !state.hasLyric {
             if state.noLyrics == true, (state.withoutLyrics ?? 0) == 0 {
                 note
             } else {

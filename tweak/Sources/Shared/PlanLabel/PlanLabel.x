@@ -4,6 +4,7 @@
 // via a lightweight UILabel mirror and updated on async Spotify mutations so reverting to Default
 // restores Spotify's latest original state and short-circuits every hook on `!active`.
 #import <objc/runtime.h>
+#import <stdatomic.h>
 #import "Core/SGCore.h"
 #import "PlanLabel.h"
 
@@ -422,11 +423,20 @@ void SGPlanLabelApplyToViewHierarchy(UIView *root) {
     applyHierarchy(root, YES);
 }
 
+static NSArray *appliedSettings;
+static atomic_bool refreshPending;
+
+static NSArray *planSettings(void) {
+    return @[@(SGPlanLabelModeNow()), SGPlanLabelCustomText() ?: @"",
+             @(SGPlanLabelCustomColorRGB()), @(SGPlanLabelBackgroundColorRGB())];
+}
+
 void SGRefreshPlanLabels(void) {
     if (!NSThread.isMainThread) {
         dispatch_async(dispatch_get_main_queue(), ^{ SGRefreshPlanLabels(); });
         return;
     }
+    appliedSettings = planSettings();
     active = SGPlanLabelIsActive();
     if (!active) {
         detachedPills = nil;
@@ -731,15 +741,18 @@ static void installPlanLabelHooks(void) {
 }
 
 %ctor {
+    appliedSettings = planSettings();
     active = SGPlanLabelIsActive();
     if (active) installPlanLabelHooks();
     [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification
                                                     object:nil
                                                      queue:nil
                                                 usingBlock:^(NSNotification *note) {
+        if (atomic_exchange(&refreshPending, true)) return;
         dispatch_async(dispatch_get_main_queue(), ^{
+            atomic_store(&refreshPending, false);
             SGPrefsChanged();
-            SGRefreshPlanLabels();
+            if (![appliedSettings isEqual:planSettings()]) SGRefreshPlanLabels();
         });
     }];
 }

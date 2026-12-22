@@ -44,8 +44,9 @@ FLAG_PREAMBLES = {
     "Redesigned/Player/PlayerField.x", "Redesigned/Playlist/PlaylistField.x",
 }
 IMPORT = re.compile(r'(?m)^[ \t]*#\s*(?:include|import)\s*["<]([^">]+)[">]')
-LEXEME = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"""[\s\S]*?"""|"(?:\\[\s\S]|[^"\\])*"|'
-                    r"'(?:\\[\s\S]|[^'\\])*'")
+LEXEME = re.compile(r'(?m)(?P<comment>^[ \t]*#pragma[ \t]+mark\b[^\n]*|//[^\n]*|/\*[\s\S]*?\*/)|'
+                    r'"""[\s\S]*?"""|"(?:\\[\s\S]|[^"\\\n])*"|'
+                    r"'(?:\\[\s\S]|[^'\\\n])*'")
 
 
 def _blank(s):
@@ -56,7 +57,7 @@ def _blank(s):
 
 def mask(text, keep_strings=False):
     if keep_strings:
-        return LEXEME.sub(lambda m: _blank(m[0]) if m[0][0] == "/" else m[0], text)
+        return LEXEME.sub(lambda m: _blank(m[0]) if m.lastgroup == "comment" else m[0], text)
     return LEXEME.sub(lambda m: _blank(m[0]), text)
 
 
@@ -73,7 +74,7 @@ def mask_both(text):
         s = m[0]
         blank = _blank(s)
         code_parts.append(blank)
-        uncommented_parts.append(blank if s[0] == "/" else s)
+        uncommented_parts.append(blank if m.lastgroup == "comment" else s)
         pos = end
     if pos < len(text):
         tail = text[pos:]

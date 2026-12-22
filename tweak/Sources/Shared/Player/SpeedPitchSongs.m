@@ -68,7 +68,7 @@ static BOOL validRecord(id record) {
 @implementation SGSpeedPitchSongs {
     NSUserDefaults *_defaults;
     NSMutableDictionary<NSString *, NSDictionary *> *_records;
-    NSString *_song;
+    NSString *_rawURI, *_song;
     NSDictionary *_before;
     NSNumber *_pendingSpeed, *_pendingPitch, *_pendingFollows, *_globalSpeed, *_globalPitch;
     NSNumber *_holdBase;
@@ -220,7 +220,12 @@ static BOOL validRecord(id record) {
 - (void)playerStateDidChange:(SPTPlayerState *)state {}
 - (void)playerStateDidReport:(SPTPlayerState *)state {
     if (!state) return; // Startup may run before the first actual player report.
-    NSString *song = SGSpeedPitchSongIdentifier(SGURIString(state.track.URI));
+    NSString *uri = SGURIString(state.track.URI);
+    NSString *song = _song;
+    if (uri != _rawURI && ![_rawURI isEqualToString:uri]) {
+        _rawURI = [uri copy];
+        song = SGSpeedPitchSongIdentifier(_rawURI);
+    }
     if (!_reported || (![_song isEqualToString:song] && (_song || song))) {
         _reported = YES;
         [self flush]; // Do not lose the last slider movement on a skip.

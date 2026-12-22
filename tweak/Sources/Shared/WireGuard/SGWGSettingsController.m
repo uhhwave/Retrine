@@ -1,5 +1,6 @@
 #import "SGWGSettingsController.h"
 #import "SGWGCore.h"
+#import "SGWGSettingsState.h"
 #import "Core/SGPrefs.h"
 
 #import "Core/SGLocalize.h"
@@ -236,6 +237,8 @@ static NSString *SGWGFormatStateLine(NSDictionary *status, SGWGFailureReason pre
 @implementation SGWGSettingsController {
     BOOL _freshFromLoad;
     BOOL _visible;
+    BOOL _profileLoaded;
+    NSUInteger _snapshotGeneration;
     atomic_bool _statusPollInFlight;
     dispatch_queue_t _statusQueue;
 }
@@ -254,6 +257,7 @@ static NSString *SGWGFormatStateLine(NSDictionary *status, SGWGFailureReason pre
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
     _visible = NO;
+    ++_snapshotGeneration;
 }
 
 - (void)applyStatusLine:(NSString *)line {
@@ -319,7 +323,7 @@ static NSString *SGWGFormatStateLine(NSDictionary *status, SGWGFailureReason pre
     self.portField = [self field:@"8080" text:server[@"port"]];
     self.portField.keyboardType = UIKeyboardTypeNumberPad;
     self.userField = [self field:SGL(@"settings.wireguard.optional", @"optional") text:server[@"username"]];
-    self.passField = [self field:SGWGHasStoredProxyPassword() ? SGL(@"settings.wireguard.password_saved", @"saved (leave empty to keep)") : SGL(@"settings.wireguard.optional", @"optional") text:nil];
+    self.passField = [self field:nil text:nil];
     self.passField.secureTextEntry = YES;
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     self.tableView.rowHeight = UITableViewAutomaticDimension;
@@ -358,18 +362,41 @@ static NSArray<NSString *> *Kinds(void) { return @[SGWGKindWireGuard, SGWGKindHT
 - (NSString *)selectedKind { return Kinds()[MAX(0, self.kindControl.selectedSegmentIndex)]; }
 - (BOOL)selectedWireGuard { return [self.selectedKind isEqualToString:SGWGKindWireGuard]; }
 
-- (void)refreshPreflight {
-    OSStatus credStatus = errSecSuccess;
-    SGWGFailureReason reason = SGWGPreflightFailureReason(self.selectedKind, &credStatus);
-    if (reason == SGWGFailureNone && self.selectedWireGuard && self.hasStoredProfile && !self.profile)
-        reason = SGWGFailureEngineStartRefused;
-    self.preflightReason = reason;
-    self.preflightCredentialStatus = credStatus;
+- (void)refreshSnapshot {
+    NSUInteger generation = ++_snapshotGeneration;
+    NSString *kind = self.selectedKind;
+    self.preflightReason = SGWGFailureNone;
+    self.preflightCredentialStatus = errSecSuccess;
+    self.passField.attributedPlaceholder = nil;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(_statusQueue, ^{
+        OSStatus status;
+        BOOL present;
+        NSDictionary *summary;
+        SGWGFailureReason reason = SGWGReadSettingsSnapshot(kind, &status, &present, &summary);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SGWGSettingsController *page = weakSelf;
+            if (!page || generation != page->_snapshotGeneration) return;
+            page.preflightReason = reason;
+            page.preflightCredentialStatus = status;
+            if ([kind isEqualToString:SGWGKindWireGuard]) {
+                page->_profileLoaded = YES;
+                page.hasStoredProfile = present;
+                page.profile = summary;
+                [page.tableView reloadSections:[NSIndexSet indexSetWithIndex:WGSectionProfile] withRowAnimation:UITableViewRowAnimationNone];
+            } else {
+                NSString *placeholder = present ? SGL(@"settings.wireguard.password_saved", @"saved (leave empty to keep)") : SGL(@"settings.wireguard.optional", @"optional");
+                page.passField.attributedPlaceholder = [[NSAttributedString alloc] initWithString:placeholder
+                    attributes:@{NSForegroundColorAttributeName: SGGrey(), NSFontAttributeName: page.passField.font}];
+            }
+            [page applyStatusLine:SGWGFormatStateLine(page.lastEngineStatus, reason, status)];
+        });
+    });
 }
 
 - (void)kindChanged {
     [self.view endEditing:YES];
-    [self refreshPreflight];
+    [self refreshSnapshot];
     [self.tableView reloadData];
 }
 
@@ -378,11 +405,11 @@ static NSArray<NSString *> *Kinds(void) { return @[SGWGKindWireGuard, SGWGKindHT
         NSUInteger index = [Kinds() indexOfObject:SGWGSettingKind()];
         self.kindControl.selectedSegmentIndex = index == NSNotFound ? 0 : (NSInteger)index;
     }
-    OSStatus profileStatus = errSecSuccess;
-    self.hasStoredProfile = SGWGCheckProfile(&profileStatus);
-    self.profile = self.hasStoredProfile ? SGWGStoredProfileSummary() : nil;
+    _profileLoaded = NO;
+    self.profile = nil;
+    self.hasStoredProfile = NO;
     self.enabledSwitch.on = SGWGSettingEnabled();
-    [self refreshPreflight];
+    [self refreshSnapshot];
     [self.tableView reloadData];
 }
 
@@ -421,6 +448,7 @@ static NSArray<NSString *> *Kinds(void) { return @[SGWGKindWireGuard, SGWGKindHT
             if (!self.selectedWireGuard) return 5; // host, port, user, password, save
             return [SGWGSettingKind() isEqualToString:SGWGKindWireGuard] ? 0 : 1; // save
         case WGSectionProfile:
+            if (self.selectedWireGuard && !_profileLoaded) return 1;
             return self.selectedWireGuard ? (NSInteger)self.profileRows.count + 2 + ((self.profile || self.hasStoredProfile) ? 1 : 0) : 0;
         case WGSectionChecks: return WGCheckCount;
         case WGSectionResult: return self.resultText.length ? 1 : 0;
@@ -551,6 +579,7 @@ static NSArray<NSString *> *Kinds(void) { return @[SGWGKindWireGuard, SGWGKindHT
             cell.accessoryView = field;
         }
     } else if (indexPath.section == WGSectionProfile) {
+        if (!_profileLoaded) return [self cellTitled:SGL(@"settings.stats.status.loading", @"Loading…") subtitle:nil color:nil];
         NSArray *rows = self.profileRows;
         if (row < (NSInteger)rows.count) {
             cell = [self cellTitled:rows[row][0] subtitle:rows[row][1] color:nil];
@@ -597,6 +626,7 @@ static NSArray<NSString *> *Kinds(void) { return @[SGWGKindWireGuard, SGWGKindHT
     } else if (indexPath.section == WGSectionServer && (self.selectedWireGuard || indexPath.row == 4)) {
         [self saveConnection];
     } else if (indexPath.section == WGSectionProfile) {
+        if (!_profileLoaded) return;
         NSInteger action = indexPath.row - (NSInteger)self.profileRows.count;
         if (action == 0) [self pickFile];
         else if (action == 1) [self importText:UIPasteboard.generalPasteboard.string fromPasteboard:YES];
@@ -619,7 +649,7 @@ static NSArray<NSString *> *Kinds(void) { return @[SGWGKindWireGuard, SGWGKindHT
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-- (void)offerRestart {
+static UIAlertController *RestartAlert(void) {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.wireguard.restart_title", @"Restart required")
         message:SGL(@"settings.wireguard.restart_message", @"Fully close and reopen Spotify to apply this setting.") preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.wireguard.later", @"Later") style:UIAlertActionStyleCancel handler:nil]];
@@ -627,7 +657,11 @@ static NSArray<NSString *> *Kinds(void) { return @[SGWGKindWireGuard, SGWGKindHT
         SGRestartSpotify();
     }]];
     SGPresentDark(alert);
-    [self presentViewController:alert animated:YES completion:nil];
+    return alert;
+}
+
+- (void)offerRestart {
+    [self presentViewController:RestartAlert() animated:YES completion:nil];
 }
 
 - (void)saveConnection {
@@ -657,17 +691,17 @@ static NSArray<NSString *> *Kinds(void) { return @[SGWGKindWireGuard, SGWGKindHT
     }
     NSString *password = self.passField.text.length ? self.passField.text : (self.userField.text.length ? nil : @"");
     NSString *reason = nil;
+    BOOL recovering = SGWGExternalRoutePending(self.selectedKind) && SGWGSettingEnabled();
     if (!SGWGSaveConnection(self.selectedKind, self.hostField.text, self.portField.text, self.userField.text, password, &reason)) {
         NSString *localized = SGWGLocalizedCoreError(reason, !self.selectedWireGuard, NULL);
-        [self refreshPreflight];
-        [self applyStatusLine:SGWGFormatStateLine(self.lastEngineStatus, self.preflightReason, self.preflightCredentialStatus)];
+        [self refreshSnapshot];
         [self alert:SGL(@"settings.wireguard.save_failed", @"Could not save") message:localized ?: @""];
         return;
     }
     self.passField.text = nil;
-    NSString *passPlaceholder = SGWGHasStoredProxyPassword() ? SGL(@"settings.wireguard.password_saved", @"saved (leave empty to keep)") : SGL(@"settings.wireguard.optional", @"optional");
-    self.passField.attributedPlaceholder = [[NSAttributedString alloc] initWithString:passPlaceholder attributes:@{NSForegroundColorAttributeName: SGGrey(), NSFontAttributeName: self.passField.font}];
     [self reloadState];
+    // Recovery owns the restart prompt only if a session retained the blocked route.
+    if (recovering) return;
     if (SGWGSettingEnabled() || SGWGActiveThisLaunch()) [self offerRestart];
     else [self alert:SGL(@"settings.wireguard.saved", @"Saved") message:SGL(@"settings.wireguard.saved_enable", @"Turn on \"Use this connection in the app\", then restart the app.")];
 }
@@ -778,8 +812,7 @@ static NSArray<NSString *> *Kinds(void) { return @[SGWGKindWireGuard, SGWGKindHT
     if (!SGWGImportProfile(text, &reason)) {
         BOOL systemError = NO;
         NSString *localized = SGWGLocalizedCoreError(reason, NO, &systemError);
-        [self refreshPreflight];
-        [self applyStatusLine:SGWGFormatStateLine(self.lastEngineStatus, self.preflightReason, self.preflightCredentialStatus)];
+        [self refreshSnapshot];
         NSString *message = systemError
             ? localized
             : [NSString stringWithFormat:@"%@\n\n%@", SGL(@"settings.wireguard.import_hint", @"Choose a standard WireGuard .conf file (64 KB or smaller)."), localized ?: @""];
@@ -969,11 +1002,11 @@ static NSString *ErrorText(NSError *error) {
 @end
 
 static BOOL sg_recoveryPending;
-extern dispatch_block_t SGWGRecoveryPresentationCompletion(void);
 
 static void PresentPendingRecovery(void) {
         if (!sg_recoveryPending) return;
-        dispatch_block_t presented = SGWGRecoveryPresentationCompletion();
+        BOOL restartRequired;
+        dispatch_block_t presented = SGWGRecoveryPresentationCompletion(&restartRequired);
         if (!presented || !SGWGActiveThisLaunch()) {
             sg_recoveryPending = NO;
             return;
@@ -988,6 +1021,11 @@ static void PresentPendingRecovery(void) {
         if (!presenter) return;
         while (presenter.presentedViewController) presenter = presenter.presentedViewController;
         if ([presenter isKindOfClass:UIAlertController.class]) return;
+        if (restartRequired) {
+            [presenter presentViewController:RestartAlert() animated:YES completion:presented];
+            sg_recoveryPending = NO;
+            return;
+        }
         SGWGFailureReason failureReason = SGWGCurrentFailureReason();
         NSString *failureDetail = SGWGLocalizedFailureReason(failureReason, SGWGFailedCredentialStatus());
         NSString *recoveryBody = SGL(@"settings.wireguard.recovery_message", @"Installed guards continue blocking unavailable paths. Other transports are not protected. Turn off the in-app VPN and restart Spotify to recover direct access.");
@@ -1016,7 +1054,7 @@ void SGWGNotifyRecovery(void) {
             }];
     });
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (!SGWGReady()) sg_recoveryPending = YES;
+        sg_recoveryPending = YES;
         PresentPendingRecovery();
     });
 }

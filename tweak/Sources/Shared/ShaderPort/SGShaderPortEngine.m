@@ -123,6 +123,8 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
     BOOL _hdr, _extended, _edrUnavailable;
     BOOL _noDrawable, _reading;
     BOOL _ownsField, _inactive, _sceneInactive, _stillQueued, _needsStill, _waitingForPermit;
+    BOOL _suppressed;
+    NSUInteger _attempt;
     SGKaraokeLine *_line;
     NSArray<SGKaraokeLine *> *_lyricSource;
     NSInteger _lyricFocus;
@@ -157,6 +159,7 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
 - (void)prepareRenderer {
     if (_preparation) return;
     self.hidden = YES;
+    _track = SGURIString(SGPlayerState().track.URI);
     SGPortShader *shader = _shader;
     NSProgress *job = _preparation = [NSProgress discreteProgressWithTotalUnitCount:1];
     __weak SGShaderPortView *weak = self;
@@ -172,9 +175,20 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
     });
 }
 
-- (void)fail:(NSString *)message {
-    _shader.problem = message ?: SGL(@"clover.metal.render", @"Metal failed to render this shader.");
-    SGLog(@"shader port: %@ failed: %@", _shader.identifier, _shader.problem);
+- (void)fail:(SGPortFailure)failure message:(NSString *)message {
+    message = message ?: SGL(@"clover.metal.render", @"Metal failed to render this shader.");
+    SGLog(@"shader port: %@ failed: %@", _shader.identifier, message);
+    if (failure == SGPortFailureRetryable) {
+        _suppressed = YES;
+        [self stop];
+        _renderer = nil;
+        _tilt = nil;
+        _line = nil;
+        _trackAt = 0;
+        _index = 0;
+        return;
+    }
+    _shader.problem = message;
     for (UIView *host in hosts.allObjects) {
         SGShaderPortView *view = objc_getAssociatedObject(host, &kViewKey);
         if (view.shader != _shader) continue;
@@ -187,7 +201,10 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
 - (void)compiled:(SGPortRenderer *)renderer {
     _preparation = nil;
     if (_shader.problem) return;
-    if (renderer.problem || !renderer) { [self fail:renderer.problem]; return; }
+    if (renderer.problem || !renderer) {
+        [self fail:renderer ? renderer.failure : SGPortFailureRetryable message:renderer.problem];
+        return;
+    }
     _renderer = renderer;
     CAMetalLayer *metal = (CAMetalLayer *)self.layer;
     metal.device = renderer.device;
@@ -213,9 +230,22 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
     [self setNeedsLayout];
 }
 
+- (void)invalidateAttempt {
+    _attempt++;
+    SGPortCancelPreparation(_preparation);
+    _preparation = nil;
+}
+
 - (void)playerStateDidChange:(SPTPlayerState *)state {
+    NSString *uri = SGURIString(state.track.URI);
+    BOOL changed = uri != _track && ![_track isEqual:uri];
+    if (_suppressed) {
+        if (!uri.length || !changed) return;
+        _suppressed = NO;
+    }
+    if (changed) [self invalidateAttempt];
     if (_link && _index && !_shader.linePass && _shader.spot != SGShaderPortSpotTabBar &&
-        (!state.isPlaying || state.isPaused) && [_track isEqual:SGURIString(state.track.URI)]) {
+        (!state.isPlaying || state.isPaused) && [_track isEqual:uri]) {
         // Detaching video inputs must not repaint the last drawable with the static cover.
         _stillPosition = state.position;
         _needsStill = NO;
@@ -246,10 +276,14 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
         return;
     }
     if ([name isEqual:UIApplicationWillResignActiveNotification] || [name isEqual:UIApplicationDidEnterBackgroundNotification]) _inactive = YES;
-    if ([name isEqual:UIApplicationDidBecomeActiveNotification]) _inactive = NO;
+    if ([name isEqual:UIApplicationDidBecomeActiveNotification]) {
+        if (_inactive) _suppressed = NO;
+        _inactive = NO;
+    }
     if ([name isEqual:UISceneWillDeactivateNotification] || [name isEqual:UISceneDidEnterBackgroundNotification] ||
         [name isEqual:UISceneDidActivateNotification]) {
         if (note.object != self.window.windowScene) return;
+        if (_sceneInactive && [name isEqual:UISceneDidActivateNotification]) _suppressed = NO;
         _sceneInactive = ![name isEqual:UISceneDidActivateNotification];
     }
     if ([name isEqual:SGShaderPortDidChangeNotification] && note.object && ![note.object isEqual:@(_shader.spot)]) return;
@@ -315,8 +349,7 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
 }
 
 - (void)stop {
-    SGPortCancelPreparation(_preparation);
-    _preparation = nil;
+    [self invalidateAttempt];
     [self freeze];
     [self setExtended:NO];
     _waitingForPermit = NO;
@@ -421,6 +454,7 @@ static void configureOutput(CAMetalLayer *layer, BOOL extended) {
 }
 
 - (void)updateMotion {
+    if (_suppressed) return;
     if (![self eligible]) {
         if (!_renderer && !_preparation && !self.hidden && !CGRectIsEmpty(self.bounds)) SGPortSkipPreparation();
         [self stop];
@@ -801,7 +835,7 @@ static void configureOutput(CAMetalLayer *layer, BOOL extended) {
     id<MTLCommandBuffer> command = [_renderer draw:frame into:drawable.texture opaque:NO];
     _renderer.backdrop = nil;
     if (!command) {
-        if (_renderer.problem) [self fail:_renderer.problem];
+        if (_renderer.problem) [self fail:_renderer.failure message:_renderer.problem];
         else {
             [_page sg_restoreWords];
             _page = nil;
@@ -815,6 +849,7 @@ static void configureOutput(CAMetalLayer *layer, BOOL extended) {
     BOOL coverPlayer = _shader.spot == SGShaderPortSpotLyrics && _shader.drawsBackground && ![activeLyrics containsObject:self];
     BOOL reveal = player && !_replacesCover;
     CVMetalTextureRef held = _video ? (CVMetalTextureRef)CFRetain(_video) : NULL;
+    NSUInteger attempt = _attempt;
     [command addCompletedHandler:^(id<MTLCommandBuffer> result) {
         if (held) CFRelease(held);
         BOOL completed = result.status == MTLCommandBufferStatusCompleted;
@@ -822,10 +857,11 @@ static void configureOutput(CAMetalLayer *layer, BOOL extended) {
         if (!completed) SGLog(@"shader port: GPU error: %@", error);
         dispatch_async(dispatch_get_main_queue(), ^{
             SGShaderPortView *view = self;
-            if (view.shader.problem) return;
+            if (view.shader.problem || view->_attempt != attempt) return;
             // A buffer submitted just before suspension can be refused even after we resume.
-            if (!completed && !([error.domain isEqual:MTLCommandBufferErrorDomain] && error.code == MTLCommandBufferErrorNotPermitted)) {
-                [view fail:error.localizedDescription];
+            SGPortFailure failure = completed ? SGPortFailureNone : SGPortCommandFailure(error);
+            if (!completed && failure != SGPortFailureSuspended) {
+                [view fail:failure message:error.localizedDescription];
                 return;
             }
             if (view->_waitingForPermit) [view requestFrame];

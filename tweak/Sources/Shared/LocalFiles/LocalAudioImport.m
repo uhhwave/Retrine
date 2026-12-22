@@ -5,7 +5,6 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-// The list is changed from the import's worker and from the page on main.
 static NSObject *listLock(void) {
     static NSObject *lock;
     static dispatch_once_t once;
@@ -30,25 +29,38 @@ NSString *SGLocalAudioNumberedName(NSString *name, NSUInteger attempt) {
 // not the import: it is neither listed nor deleted.
 static NSString *const kName = @"name", *const kDevice = @"device", *const kInode = @"inode", *const kSize = @"size";
 
-// `name` directly in the folder open as `directory`, without following a link. NO unless it is a regular file.
-static BOOL statRegular(int directory, NSString *name, struct stat *info) {
-    return fstatat(directory, name.fileSystemRepresentation, info, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(info->st_mode);
+typedef NS_ENUM(NSUInteger, Inspection) { Regular, Absent, Mismatch, Unavailable };
+
+static Inspection inspect(int directory, NSString *name, struct stat *info) {
+    if (fstatat(directory, name.fileSystemRepresentation, info, AT_SYMLINK_NOFOLLOW) != 0) {
+        int failure = errno;
+        return failure == ENOENT ? Absent : Unavailable;
+    }
+    return S_ISREG(info->st_mode) ? Regular : Mismatch;
 }
 
 static NSDictionary *entryFor(NSString *name, const struct stat *info) {
     return @{kName: name, kDevice: @((long long)info->st_dev), kInode: @((unsigned long long)info->st_ino), kSize: @((long long)info->st_size)};
 }
 
-static BOOL entryMatches(NSDictionary *entry, const struct stat *info) {
-    return [entry[kDevice] longLongValue] == (long long)info->st_dev && [entry[kInode] unsignedLongLongValue] == (unsigned long long)info->st_ino
-        && [entry[kSize] longLongValue] == (long long)info->st_size;
+static Inspection inspectEntry(int directory, NSDictionary *entry) {
+    struct stat info;
+    Inspection result = inspect(directory, entry[kName], &info);
+    if (result != Regular) return result;
+    return [entry[kDevice] longLongValue] == (long long)info.st_dev && [entry[kInode] unsignedLongLongValue] == (unsigned long long)info.st_ino
+        && [entry[kSize] longLongValue] == (long long)info.st_size ? Regular : Mismatch;
 }
 
 // Locked by the caller.
 static NSArray<NSDictionary *> *listed(NSUserDefaults *store) {
     NSMutableArray<NSDictionary *> *entries = [NSMutableArray array];
     for (id entry in [store arrayForKey:SGKeyLocalAudioImported]) {
-        if ([entry isKindOfClass:NSDictionary.class] && [entry[kName] isKindOfClass:NSString.class] && [entry[kInode] isKindOfClass:NSNumber.class]) [entries addObject:entry];
+        if (![entry isKindOfClass:NSDictionary.class]) continue;
+        NSString *name = entry[kName];
+        if ([name isKindOfClass:NSString.class] && name.length && [name isEqual:name.lastPathComponent] &&
+            [name rangeOfString:@"\0" options:NSLiteralSearch].location == NSNotFound &&
+            [entry[kDevice] isKindOfClass:NSNumber.class] && [entry[kInode] isKindOfClass:NSNumber.class] &&
+            [entry[kSize] isKindOfClass:NSNumber.class]) [entries addObject:entry];
     }
     return entries;
 }
@@ -93,7 +105,7 @@ NSArray<NSString *> *SGLocalAudioImport(NSArray<NSURL *> *urls, NSURL *folder, N
         // Taken right after the copy; a file that cannot be read back is left unlisted, so never deleted.
         int directory = openFolder(folder);
         struct stat info;
-        BOOL made = directory >= 0 && statRegular(directory, name, &info);
+        BOOL made = directory >= 0 && inspect(directory, name, &info) == Regular;
         if (directory >= 0) close(directory);
         if (!made) continue;
         @synchronized(listLock()) {
@@ -105,20 +117,23 @@ NSArray<NSString *> *SGLocalAudioImport(NSArray<NSURL *> *urls, NSURL *folder, N
 }
 
 NSArray<NSString *> *SGLocalAudioImportedNames(NSURL *folder, NSUserDefaults *store) {
+    return SGLocalAudioScanImportedNames(folder, store) ?: @[];
+}
+
+NSArray<NSString *> *SGLocalAudioScanImportedNames(NSURL *folder, NSUserDefaults *store) {
     @synchronized(listLock()) {
         int directory = openFolder(folder);
+        if (directory < 0) return nil;
         NSMutableArray<NSDictionary *> *present = [NSMutableArray array];
         NSMutableArray<NSString *> *names = [NSMutableArray array];
         for (NSDictionary *entry in listed(store)) {
-            struct stat info;
-            if (directory >= 0 && [entry[kName] isEqualToString:[entry[kName] lastPathComponent]] && statRegular(directory, entry[kName], &info) && entryMatches(entry, &info)) {
-                [present addObject:entry];
-                [names addObject:entry[kName]];
-            }
+            Inspection result = inspectEntry(directory, entry);
+            if (result == Regular || result == Unavailable) [present addObject:entry];
+            if (result == Regular) [names addObject:entry[kName]];
         }
-        if (directory >= 0) close(directory);
+        close(directory);
         if (present.count != [store arrayForKey:SGKeyLocalAudioImported].count) setListed(store, present);
-        return names;
+        return !names.count && present.count ? nil : names;
     }
 }
 
@@ -127,20 +142,18 @@ BOOL SGLocalAudioDelete(NSString *name, NSURL *folder, NSUserDefaults *store) {
         NSMutableArray<NSDictionary *> *entries = [listed(store) mutableCopy];
         NSDictionary *entry = nil;
         for (NSDictionary *candidate in entries) if ([candidate[kName] isEqualToString:name]) entry = candidate;
-        if (!entry || ![name isEqualToString:name.lastPathComponent]) return NO;
+        if (!entry) return NO;
         int directory = openFolder(folder);
         if (directory < 0) return NO;
         // Nothing there any more: nothing to delete. Anything else under the name that is not the imported file
         // leaves the entry unlisted and the thing itself alone. unlinkat without AT_REMOVEDIR never removes a
         // folder, so a folder that arrives after the check is refused too.
-        struct stat info;
-        BOOL gone = fstatat(directory, name.fileSystemRepresentation, &info, AT_SYMLINK_NOFOLLOW) != 0 && errno == ENOENT;
-        BOOL ours = !gone && statRegular(directory, name, &info) && entryMatches(entry, &info);
-        BOOL removed = ours && unlinkat(directory, name.fileSystemRepresentation, 0) == 0;
+        Inspection result = inspectEntry(directory, entry);
+        BOOL removed = result == Regular && unlinkat(directory, name.fileSystemRepresentation, 0) == 0;
         close(directory);
-        if (ours && !removed) return NO;
+        if (result == Unavailable || (result == Regular && !removed)) return NO;
         [entries removeObject:entry];
         setListed(store, entries);
-        return gone || removed;
+        return result == Absent || removed;
     }
 }

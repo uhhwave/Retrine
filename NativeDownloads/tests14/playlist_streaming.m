@@ -247,5 +247,61 @@ int main(void){@autoreleasepool{
  assert([playlistItems[playlist(19)]isEqual:combine(albumTracks[album(17000)],albumTracks[album(17100)])]);detachA();detachB();
  assert(itemStreams.count==0 && nativeObservers.count==0 && !reservedLeases.count);
  puts("PASS: Stop All stops active and queued tasks only for artist A; artist B's queued task survives on the same playlist and Continue A resumes both accepted tasks in order");
+ reset();choice=oneAlbum(18000,257);playlistItems[playlist(20)]=@[];
+ detachA=SAPObservePlaylistReleaseDownloadsForArtist(artist(22),choice,^(NSDictionary *v){a=v;});
+ assert(SAPStartPlaylistReleaseDownloadForArtist(artist(22),choice,playlist(20),@"Repair",&error));
+ waitFor(^BOOL{return itemStreams.count==2;});
+ NSDictionary *broken=nil,*healthy=nil;
+ for(NSDictionary *stream in itemStreams.allValues)if([stream[@"uris"]count]==1)broken=stream;else healthy=stream;
+ assert(broken && [healthy[@"uris"]count]==256);
+ ((void(^)(NSData*,NSString*))broken[@"callback"])(nil,@"Disconnected");
+ waitFor(^BOOL{return itemStreams.count==1;});
+ assert([a[@"active"]boolValue] && itemStreams.allValues.firstObject==healthy);
+ for(NSString *u in healthy[@"uris"])nativeItems[u]=@{@"code":@3};
+ ((void(^)(NSData*,NSString*))healthy[@"callback"])(itemData(healthy[@"uris"]),nil);
+ nativeItems[[broken[@"uris"]firstObject]]=@{@"code":@3};emitNative(album(18000));
+ firstPlaylistStarts=playlistStarts;
+ waitFor(^BOOL{return ![a[@"active"]boolValue];});
+ assert(playlistStarts==firstPlaylistStarts+1 && [albumAddCounts[album(18000)]intValue]==1 && !itemStreams.count);detachA();
+ puts("PASS: healthy 256-track chunk continues while only the failed chunk resubscribes and completes the album");
+
+ reset();choice=oneAlbum(19000,2);playlistItems[playlist(21)]=@[];playlistItems[playlist(22)]=@[];
+ detachA=SAPObservePlaylistReleaseDownloadsForArtist(artist(23),choice,^(NSDictionary *v){a=v;});
+ detachB=SAPObservePlaylistReleaseDownloadsForArtist(artist(24),choice,^(NSDictionary *v){b=v;});
+ assert(SAPStartPlaylistReleaseDownloadForArtist(artist(23),choice,playlist(21),@"Shared A",&error));
+ waitFor(^BOOL{return itemStreams.count==1;});
+ broken=itemStreams.allValues.firstObject;
+ assert(SAPStartPlaylistReleaseDownloadForArtist(artist(24),choice,playlist(22),@"Shared B",&error));
+ waitFor(^BOOL{return itemStreams.count==2;});
+ ((void(^)(NSData*,NSString*))broken[@"callback"])(nil,@"Disconnected");
+ waitFor(^BOOL{return itemStreams.count==1;});
+ SAPCancelPlaylistReleaseDownloadsForArtist(artist(23));
+ assert(![a[@"active"]boolValue] && [b[@"active"]boolValue] && hasNativeOwner(album(19000),artist(24)));
+ completeTracks(albumTracks[album(19000)]);waitFor(^BOOL{return ![b[@"active"]boolValue];});detachA();detachB();
+
+ reset();choice=oneAlbum(20000,1);playlistItems[playlist(23)]=@[];
+ detachA=SAPObservePlaylistReleaseDownloadsForArtist(artist(25),choice,^(NSDictionary *v){a=v;});
+ assert(SAPStartPlaylistReleaseDownloadForArtist(artist(25),choice,playlist(23),@"Exhaustion",&error));
+ for(int attempt=0;attempt<3;attempt++){
+     waitFor(^BOOL{return itemStreams.count==1;});
+     assert([a[@"active"]boolValue]);
+     NSDictionary *stream=itemStreams.allValues.firstObject;
+     assert([stream[@"uris"]isEqual:@[track(20000)]]);
+     void(^reply)(NSData*,NSString*)=stream[@"callback"];
+     reply(itemData(stream[@"uris"]),nil);reply(nil,@"Disconnected");
+     waitFor(^BOOL{return !itemStreams.count;});
+ }
+ waitFor(^BOOL{return ![a[@"active"]boolValue];});
+ assert([[a[@"jobs"]lastObject][@"error"]isEqual:@"Disconnected"] && [albumAddCounts[album(20000)]intValue]==1);detachA();
+ puts("PASS: cancelling during backoff leaves shared tracks streaming for the other task; repeated snapshot/error cycles exhaust retries and surface terminal failure");
+ for(NSNumber *code in @[@1,@7]){
+     int n=21000+code.intValue;reset();choice=oneAlbum(n,1);playlistItems[playlist(n)]=@[];
+     detachA=SAPObservePlaylistReleaseDownloadsForArtist(artist(n),choice,^(NSDictionary *v){a=v;});
+     assert(SAPStartPlaylistReleaseDownloadForArtist(artist(n),choice,playlist(n),@"Native error",&error));
+     waitFor(^BOOL{return itemStreams.count==1;});emitItem(track(n),code.intValue,0);
+     waitFor(^BOOL{return ![a[@"active"]boolValue];});
+     assert([[a[@"jobs"]lastObject][@"error"]length] && !itemStreams.count);detachA();
+ }
+ puts("PASS: native error and limit states remain terminal");
  return 0;
 }}

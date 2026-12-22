@@ -217,13 +217,14 @@ static const CFTimeInterval kLoopSeconds[SGRBarCount] = {1.21, .93, 1.07, .87, 1
 static const CFTimeInterval kPhaseSeconds[SGRBarCount] = {.37, .11, 0, .53, .24};
 
 // Each loop runs from the bar's dot (0) to its peak (1) and closes on its first value.
-static NSArray<NSArray<NSNumber *> *> *motionShapes(void) {
-    return @[@[@.15, @.70, @.35, @1, @.25, @.55, @.15],
-             @[@.35, @1, @.50, @.80, @.20, @.95, @.35],
-             @[@.50, @.85, @1, @.40, @.90, @.30, @.50],
-             @[@.30, @.75, @.20, @1, @.55, @.85, @.30],
-             @[@.20, @.60, @1, @.30, @.75, @.45, @.20]];
-}
+enum { SGRMotionLevels = 7 };
+static const CGFloat kMotionShapes[SGRBarCount][SGRMotionLevels] = {
+    {.15, .70, .35, 1, .25, .55, .15},
+    {.35, 1, .50, .80, .20, .95, .35},
+    {.50, .85, 1, .40, .90, .30, .50},
+    {.30, .75, .20, 1, .55, .85, .30},
+    {.20, .60, 1, .30, .75, .45, .20}
+};
 
 @implementation SGRPlayingBarsView {
     BOOL _inline;
@@ -264,17 +265,17 @@ static NSArray<NSArray<NSNumber *> *> *motionShapes(void) {
     SPTPlayerState *state = SGPlayerState();
     BOOL moving = _validated && displayed && state.isPlaying && !state.isPaused && !SGRReduceMotion();
     BOOL resized = !CGSizeEqualToSize(_animatedSize, _barSize);
-    NSArray<NSArray<NSNumber *> *> *shapes = motionShapes();
     CGFloat dot = _barSize.width, box = _barSize.height;
     NSInteger i = 0;
     for (CALayer *bar in self.layer.sublayers) {
         CAAnimation *running = [bar animationForKey:kMotionKey];
-        if (!moving) [bar removeAnimationForKey:kMotionKey];
-        else if (!running || resized) {
+        if (!moving) {
+            if (running) [bar removeAnimationForKey:kMotionKey];
+        } else if (!running || resized) {
             CGFloat peak = MAX(dot, kPeakHeights[i] * box);
             NSMutableArray *heights = [NSMutableArray array], *curves = [NSMutableArray array];
-            for (NSNumber *level in shapes[i]) {
-                [heights addObject:@(dot + level.doubleValue * (peak - dot))];
+            for (NSInteger j = 0; j < SGRMotionLevels; j++) {
+                [heights addObject:@(dot + kMotionShapes[i][j] * (peak - dot))];
                 if (heights.count > 1) [curves addObject:[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut]];
             }
             CAKeyframeAnimation *motion = [CAKeyframeAnimation animationWithKeyPath:kMotionKey];

@@ -40,9 +40,9 @@ BOOL SGStreamQuality(NSInteger *metered, NSInteger *nonMetered) {
 BOOL SGSetStreamQuality(NSInteger metered, NSInteger nonMetered) {
     SPTPreferences *preferences = SGSpotifyPreferences();
     if (!qualityAPI(preferences)) return NO;
-    preferences.audioPlayBitrate = metered;
-    preferences.audioPlayBitrateNonMetered = nonMetered;
-    return YES;
+    if (preferences.audioPlayBitrate != metered) preferences.audioPlayBitrate = metered;
+    if (preferences.audioPlayBitrateNonMetered != nonMetered) preferences.audioPlayBitrateNonMetered = nonMetered;
+    return preferences.audioPlayBitrate == metered && preferences.audioPlayBitrateNonMetered == nonMetered;
 }
 
 void SGLosslessLowerQuality(BOOL lower) {
@@ -59,9 +59,11 @@ void SGLosslessLowerQuality(BOOL lower) {
         SGSetStreamQuality(kLowest, kLowest);
         SGLog(@"lossless: Spotify's quality lowered for the next track (was %ld, %ld)", (long)metered, (long)nonMetered);
     } else if (!lower && saved.count == 2) {
-        if (metered == kLowest && nonMetered == kLowest) SGSetStreamQuality(saved[0].integerValue, saved[1].integerValue);
+        NSInteger cell = metered == kLowest ? saved[0].integerValue : metered;
+        NSInteger wifi = nonMetered == kLowest ? saved[1].integerValue : nonMetered;
+        if ((cell != metered || wifi != nonMetered) && !SGSetStreamQuality(cell, wifi)) return;
         [defaults removeObjectForKey:SGKeyLosslessSavedQuality];
-        SGLog(@"lossless: Spotify's quality back to %ld, %ld", (long)saved[0].integerValue, (long)saved[1].integerValue);
+        SGLog(@"lossless: Spotify's quality back to %ld, %ld", (long)cell, (long)wifi);
     }
 }
 

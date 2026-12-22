@@ -3,6 +3,7 @@
 #import "SpotifyTransport.h"
 #import "TrackJournal.h"
 #import "WireProto.h"
+#import "Deadline.h"
 #import <objc/runtime.h>
 
 // Offline access, Spotify's switch for Offline Backup: 1 on, 0 off, -1 not reported yet.
@@ -26,8 +27,6 @@ static void noteAccess(NSInteger state) {
     invalidateCount();
     lastAccess = state;
     [NSUserDefaults.standardUserDefaults setInteger:state + 1 forKey:savedAccessKey];
-    // The status stream answers on a transport thread; the page observes on the main queue, so the post goes
-    // there rather than make this thread wait for the main queue.
     dispatch_async(dispatch_get_main_queue(), ^{
         [NSNotificationCenter.defaultCenter postNotificationName:SAPOfflineAccessDidChangeNotification object:nil];
     });
@@ -147,16 +146,35 @@ static void addToLibrary(void) {
 
 // OfflinePlaybackStatus { 2: allowed }. Spotify answers at once and again whenever the switch changes. A stream that
 // ends or fails is opened again after a pause.
+enum { initialRetrySeconds=10, maximumRetrySeconds=300 };
+static NSUInteger retrySeconds=initialRetrySeconds, accessEpoch;
+static dispatch_block_t cancelAccess;
+static dispatch_source_t accessRetry;
+#ifdef SAP_TESTING
+dispatch_source_t (^SAPBackupRetryForTesting)(double,dispatch_block_t);
+#endif
 static void observeAccess(void) {
-    static dispatch_block_t cancel;
-    if (cancel) return;
-    cancel = SAPSubscribeReadOnlyService(SAPOfflineService, @"SubscribeOfflinePlaybackStatus", NSData.data, ^(NSData *status, NSString *error) {
+    if (cancelAccess || accessRetry) return;
+    NSUInteger epoch=++accessEpoch;
+    dispatch_block_t cancel=SAPSubscribeReadOnlyService(SAPOfflineService, @"SubscribeOfflinePlaybackStatus", NSData.data, ^(NSData *status, NSString *error) {
+        if(epoch!=accessEpoch)return;
         NSArray *fields = status ? SAPProtoFields(status) : nil;
-        if (fields) { noteAccess(SAPProtoNumber(fields, 2, 0) != 0); addToLibrary(); return; }
+        if (fields) { retrySeconds=initialRetrySeconds; noteAccess(SAPProtoNumber(fields, 2, 0) != 0); addToLibrary(); return; }
         if (!error) return;
-        cancel = nil;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(10 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ observeAccess(); });
+        cancelAccess=nil;
+        NSUInteger retryEpoch=++accessEpoch;
+        dispatch_block_t retry=^{
+            if(retryEpoch!=accessEpoch)return;
+            accessRetry=nil;observeAccess();
+        };
+#ifdef SAP_TESTING
+        if(SAPBackupRetryForTesting)accessRetry=SAPBackupRetryForTesting(retrySeconds,retry);
+        else
+#endif
+        accessRetry=SAPScheduleDeadline(dispatch_get_main_queue(),retrySeconds,retry);
+        retrySeconds=MIN(retrySeconds*2,maximumRetrySeconds);
     });
+    if(epoch==accessEpoch)cancelAccess=cancel;
 }
 
 @protocol SAPBackupProvider
@@ -229,7 +247,15 @@ void SAPInstallOfflineBackup(void) {
         // Until the stream answers, the state from the last launch decides the page and the entry points.
         NSInteger saved = [NSUserDefaults.standardUserDefaults integerForKey:savedAccessKey];
         if (saved > 0) lastAccess = saved - 1;
-        dispatch_async(dispatch_get_main_queue(), ^{ observeAccess(); });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [NSNotificationCenter.defaultCenter addObserverForName:@"UIApplicationWillEnterForegroundNotification"
+                object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+                retrySeconds=initialRetrySeconds;
+                if(accessRetry){++accessEpoch;dispatch_source_cancel(accessRetry);accessRetry=nil;}
+                observeAccess();
+            }];
+            observeAccess();
+        });
         // The Swift classes register during launch: retry for half a minute.
         __block NSUInteger tries = 0;
         __block void (^hook)(void);

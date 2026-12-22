@@ -106,8 +106,10 @@ static BOOL validSample(NSString *text) {
     self.observers = observers;
     BOOL models = self.kind == SGConnectionTestModels;
     NSUInteger limit = models ? kModelListLimit : 512 * 1024;
+    __block BOOL accepted = NO;
     void (^finished)(NSData *, NSInteger, NSError *) = ^(NSData *data, NSInteger status, NSError *error) {
-        if (self.cancelled || !self.done) return;
+        if (accepted || self.cancelled || !self.done) return;
+        accepted = YES;
         if (![self matchesConfiguration]) { [self cancel]; return; }
         SGTranslationConnectionReport *report = [SGTranslationConnectionReport new];
         if (status <= 0) {
@@ -138,14 +140,19 @@ static BOOL validSample(NSString *text) {
         } else if (models) {
             report.stage = SGConnectionCheckModels;
             if (status == 200) {
-                id root = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-                NSArray *list = SGLyricsAIModelsIn(SGLyricsAIOpenAI, root);
-                if (list) {
-                    report.models = SGConnectionFactYes;
-                } else {
-                    report.models = SGConnectionFactUnknown;
-                    report.problem = SGL(@"settings.translation.models.error.unreadable", @"The model list could not be read. Enter a model by hand.");
-                }
+                dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                    id root = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+                    BOOL valid = SGLyricsAIModelsIn(SGLyricsAIOpenAI, root) != nil;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (self.cancelled || !self.done) return;
+                        if (![self matchesConfiguration]) { [self cancel]; return; }
+                        if (valid) report.models = SGConnectionFactYes;
+                        else report.problem = SGL(@"settings.translation.models.error.unreadable", @"The model list could not be read. Enter a model by hand.");
+                        report.diagnostic = diagnosticLine(report, status, error, @"sent=yes");
+                        [self complete:report];
+                    });
+                });
+                return;
             } else if (status == 404 || status == 405) {
                 // No model list is not proof that a chat request would fail; say so instead of guessing.
                 report.models = SGConnectionFactUnknown;
@@ -176,7 +183,7 @@ static BOOL validSample(NSString *text) {
                 report.problem = [NSString stringWithFormat:SGL(@"settings.translation.openai.error.status", @"The service did not translate the song (%ld)."), (long)status];
             }
         }
-        if (!report.problem && report.translated != SGConnectionFactYes && !(models && report.models == SGConnectionFactYes)) {
+        if (!report.problem && report.translated != SGConnectionFactYes) {
             report.problem = SGL(@"settings.translation.openai.error.unreadable", @"The translation service's answer could not be read. Try again.");
         }
         report.diagnostic = diagnosticLine(report, status, error, @"sent=yes");

@@ -62,10 +62,10 @@ static NSDictionary *readMeta(NSURL *folder) {
     return [json isKindOfClass:NSDictionary.class] ? json : nil;
 }
 
-static void writeMeta(NSURL *folder, NSDictionary *meta) {
+static BOOL writeMeta(NSURL *folder, NSDictionary *meta) {
     // Updates never recreate a deleted report; only ensureReport creates a new folder.
     NSData *data = [NSJSONSerialization dataWithJSONObject:meta options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys error:nil];
-    [data writeToURL:[folder URLByAppendingPathComponent:kReportFile] atomically:YES];
+    return [data writeToURL:[folder URLByAppendingPathComponent:kReportFile] atomically:YES];
 }
 
 static NSArray<NSString *> *recordingsIn(NSDictionary *meta) {
@@ -75,7 +75,8 @@ static NSArray<NSString *> *recordingsIn(NSDictionary *meta) {
 
 static void appendRecording(NSString *identifier, NSString *name) {
     NSURL *folder = reportFolder(identifier);
-    NSMutableDictionary *meta = [readMeta(folder) mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSMutableDictionary *meta = [readMeta(folder) mutableCopy];
+    if (!meta) return;
     NSMutableArray<NSString *> *recordings = [recordingsIn(meta) mutableCopy];
     if (![recordings containsObject:name]) [recordings addObject:name];
     meta[@"recordings"] = recordings;
@@ -128,6 +129,7 @@ static void reportAlert(NSString *title, NSString *message) {
 typedef NS_ENUM(NSInteger, SGReportRecordingState) {
     SGReportRecordingIdle,
     SGReportRecordingStarting,    // startRecordingWithHandler was asked; the recorder has not answered
+    SGReportRecordingStopPending,
     SGReportRecordingRecording,
     SGReportRecordingStopping,    // Stop asked for the file; the completion handler keeps it
 };
@@ -173,7 +175,6 @@ static CAShapeLayer *reportRedSquare(UIButton *button) {
 }
 
 static void stopReportRecording(void);
-static void returnToReportPage(void);
 static void showCapsule(void);
 
 static void hideCapsule(void) {
@@ -263,45 +264,36 @@ static void showCapsule(void) {
 // ---- ReplayKit -----------------------------------------------------------------------------------------
 
 @interface SGReportRecorder : NSObject <RPScreenRecorderDelegate>
-+ (instancetype)shared;
 @end
 
-@implementation SGReportRecorder
+static SGReportRecorder *sg_session;
 
-+ (instancetype)shared {
-    static SGReportRecorder *recorder;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ recorder = [SGReportRecorder new]; });
-    return recorder;
+static void clearRecording(void) {
+    sg_session = nil;
+    sg_recordingState = SGReportRecordingIdle;
+    sg_recordingReport = nil;
+    sg_recordingName = nil;
+    sg_recordingPage = nil;
+    hideCapsule();
 }
+
+@implementation SGReportRecorder
 
 // The recorder ended on its own (an interruption, the screen locking): the file is not there to keep,
 // and the capsule must not stay over Spotify for it.
 - (void)screenRecorder:(RPScreenRecorder *)recorder didStopRecordingWithPreviewViewController:(RPPreviewViewController *)preview error:(NSError *)error {
     dispatch_async(dispatch_get_main_queue(), ^{
         // Our own Stop asked for the file: the completion handler below is the one that keeps it.
-        if (sg_recordingState == SGReportRecordingStopping) return;
-        if (sg_recordingState == SGReportRecordingIdle) return;
-        NSString *identifier = sg_recordingReport;
-        NSString *name = sg_recordingName;
-        sg_recordingState = SGReportRecordingIdle;
-        hideCapsule();
-        sg_recordingReport = nil;
-        sg_recordingName = nil;
-        if (identifier && name) {
-            NSURL *url = [reportFolder(identifier) URLByAppendingPathComponent:name];
-            [NSFileManager.defaultManager removeItemAtURL:url error:nil];
-        }
-        [sg_recordingPage recordingFailed:error.localizedDescription];
-        sg_recordingPage = nil;
+        if (self != sg_session || sg_recordingState == SGReportRecordingStopping) return;
+        SGReportPage *page = sg_recordingPage;
+        clearRecording();
+        [page recordingFailed:error.localizedDescription];
     });
 }
 
 @end
 
-static void returnToReportPage(void) {
-    SGReportPage *page = sg_recordingPage;
-    if (!page) return;
+static void returnToReportPage(SGReportPage *page) {
     UINavigationController *nav = page.navigationController;
     if (nav && nav.viewControllers.count > 1 && nav.topViewController != page) {
         [nav popToViewController:page animated:YES];
@@ -316,16 +308,8 @@ static void returnToReportPage(void) {
 }
 
 static void finishRecording(NSString *identifier, NSString *name, NSURL *url, NSError *error) {
-    sg_recordingState = SGReportRecordingIdle;
-    hideCapsule();
     SGReportPage *page = sg_recordingPage;
-    sg_recordingReport = nil;
-    sg_recordingName = nil;
-    if (!identifier || !name) {
-        sg_recordingPage = nil;
-        returnToReportPage();
-        return;
-    }
+    clearRecording();
     if (error) {
         [NSFileManager.defaultManager removeItemAtURL:url error:nil];
         [page recordingFailed:error.localizedDescription];
@@ -333,32 +317,29 @@ static void finishRecording(NSString *identifier, NSString *name, NSURL *url, NS
         appendRecording(identifier, name);
         [page recordingSaved:name];
     }
-    returnToReportPage();
-    sg_recordingPage = nil;
+    returnToReportPage(page);
 }
 
 static void stopReportRecording(void) {
     // Stop can be pressed twice (a double tap, or the capsule and its button): the file is asked for once.
-    if (sg_recordingState == SGReportRecordingStopping) return;
+    if (sg_recordingState != SGReportRecordingStarting && sg_recordingState != SGReportRecordingRecording) return;
     RPScreenRecorder *recorder = RPScreenRecorder.sharedRecorder;
-    NSString *identifier = sg_recordingReport;
-    NSString *name = sg_recordingName;
-    if (!recorder.isRecording || !identifier || !name) {
-        sg_recordingState = SGReportRecordingIdle;
-        hideCapsule();
-        returnToReportPage();
-        sg_recordingReport = nil;
-        sg_recordingName = nil;
-        sg_recordingPage = nil;
+    sg_capsuleStop.enabled = NO;
+    if (sg_recordingState == SGReportRecordingStarting && !recorder.isRecording) {
+        sg_recordingState = SGReportRecordingStopPending;
         return;
     }
+    SGReportRecorder *session = sg_session;
+    NSString *identifier = sg_recordingReport;
+    NSString *name = sg_recordingName;
     NSURL *url = [reportFolder(identifier) URLByAppendingPathComponent:name];
     // ReplayKit writes a new file there, so nothing may hold the name already.
     [NSFileManager.defaultManager removeItemAtURL:url error:nil];
     sg_recordingState = SGReportRecordingStopping;
-    sg_capsuleStop.enabled = NO;
     [recorder stopRecordingWithOutputURL:url completionHandler:^(NSError *error) {
-        dispatch_async(dispatch_get_main_queue(), ^{ finishRecording(identifier, name, url, error); });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (session == sg_session) finishRecording(identifier, name, url, error);
+        });
     }];
 }
 
@@ -378,29 +359,28 @@ static void startReportRecording(NSString *identifier, SGReportPage *page) {
         return;
     }
     recorder.microphoneEnabled = NO;
-    recorder.delegate = SGReportRecorder.shared;
+    SGReportRecorder *session = [SGReportRecorder new];
+    sg_session = session;
+    recorder.delegate = session;
     sg_recordingState = SGReportRecordingStarting;
     sg_recordingReport = identifier;
-    sg_recordingName = [NSString stringWithFormat:@"recording-%lu.mov", (unsigned long)NSDate.date.timeIntervalSince1970];
+    sg_recordingName = [NSString stringWithFormat:@"recording-%@.mov", NSUUID.UUID.UUIDString];
     sg_recordingPage = page;
     watchSceneActivation();
     [recorder startRecordingWithHandler:^(NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (session != sg_session || sg_recordingState == SGReportRecordingStopping) return;
             if (error) {
-                sg_recordingState = SGReportRecordingIdle;
-                hideCapsule();
-                sg_recordingReport = nil;
-                sg_recordingName = nil;
-                sg_recordingPage = nil;
+                clearRecording();
                 [page recordingFailed:error.localizedDescription
                                  ?: SGL(@"settings.report.recording.unavailable.message",
                                         @"This iPhone does not offer ReplayKit's recording, or screen recording is turned off in Settings.")];
                 return;
             }
-            // A Stop asked for while starting owns the session now; its handler ends it.
-            if (sg_recordingState == SGReportRecordingStopping) return;
+            BOOL stopPending = sg_recordingState == SGReportRecordingStopPending;
             sg_recordingState = SGReportRecordingRecording;
-            showCapsule();
+            if (stopPending) stopReportRecording();
+            else showCapsule();
         });
     }];
 }
@@ -460,41 +440,61 @@ enum { SGReportSectionText, SGReportSectionActions, SGReportSectionList, SGRepor
 // a send. Its identifier is a uuid, its created date the moment it was.
 - (NSString *)ensureReport {
     if (_deleted) return nil;
-    if (_identifier) return _identifier;
+    if (_identifier) return readMeta(reportFolder(_identifier)) ? _identifier : nil;
     NSURL *folder = SGCreateReportFolder(reportRoot());
     if (!folder) return nil;
+    NSMutableDictionary *initial = [NSMutableDictionary dictionary];
+    initial[@"created"] = isoNow();
+    initial[@"mod"] = @(SG_VERSION);
+    initial[@"spotify"] = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"unknown";
+    initial[@"ios"] = UIDevice.currentDevice.systemVersion;
+    initial[@"text"] = @"";
+    initial[@"recordings"] = @[];
+    if (!writeMeta(folder, initial)) {
+        [NSFileManager.defaultManager removeItemAtURL:folder error:nil];
+        return nil;
+    }
     _identifier = folder.lastPathComponent;
-    _meta[@"created"] = isoNow();
-    _meta[@"mod"] = @(SG_VERSION);
-    _meta[@"spotify"] = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"unknown";
-    _meta[@"ios"] = UIDevice.currentDevice.systemVersion;
-    _meta[@"text"] = @"";
-    _meta[@"recordings"] = @[];
-    writeMeta(folder, _meta);
+    _meta = initial;
     return _identifier;
 }
 
-- (void)saveText {
-    if (_deleted) return;
+- (BOOL)hasTextEdits {
+    return _text && ![(_text.text ?: @"") isEqualToString:_meta[@"text"] ?: @""];
+}
+
+- (BOOL)updateMeta:(NSDictionary *)changes {
+    if (_deleted || !_identifier) return NO;
+    NSURL *folder = reportFolder(_identifier);
+    NSMutableDictionary *current = [readMeta(folder) mutableCopy];
+    if (!current) return NO;
+    if (changes.count) {
+        [current addEntriesFromDictionary:changes];
+        if (!writeMeta(folder, current)) return NO;
+    }
+    if (_text && ![self hasTextEdits] && ![_text.text isEqualToString:current[@"text"] ?: @""]) {
+        _text.text = current[@"text"] ?: @"";
+        _hint.hidden = _text.text.length > 0;
+    }
+    _meta = current;
+    return YES;
+}
+
+- (BOOL)saveText {
+    if (_deleted) return NO;
     // A page whose text card was never drawn has nothing to write over what the file holds.
-    if (!_text) return;
+    if (!_text) return YES;
     NSString *trimmed = [_text.text ?: @"" stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     // Empty text on a report with nothing on disk makes no report: Back from a blank page leaves no folder.
-    if (!_identifier && !trimmed.length) return;
-    NSString *identifier = [self ensureReport];
-    if (!identifier) return;
-    _meta[@"text"] = _text.text ?: @"";
-    writeMeta(reportFolder(identifier), _meta);
+    if (!_identifier && !trimmed.length) return YES;
+    if (!_identifier && ![self ensureReport]) return NO;
+    return [self updateMeta:[self hasTextEdits] ? @{@"text": _text.text ?: @""} : nil];
 }
 
 - (void)recordingSaved:(NSString *)name {
     if (_deleted) return;
     _recordingStatus = SGL(@"settings.report.recording.saved", @"Recording saved to this report.");
-    // The recorder wrote the name into the folder's report.json itself; Send reads this copy of it.
-    if (_identifier) {
-        NSDictionary *meta = readMeta(reportFolder(_identifier));
-        if (meta) _meta = [meta mutableCopy];
-    }
+    [self updateMeta:nil];
     [self reloadList];
 }
 
@@ -524,19 +524,15 @@ enum { SGReportSectionText, SGReportSectionActions, SGReportSectionList, SGRepor
 
 - (void)send {
     if (_deleted || _sending || !SGDiagnosticsCanPresentFrom(self)) return;
-    [self saveText];
+    if (![self saveText]) return;
     [self reloadList];
-    NSString *text = _text ? _text.text : (_meta[@"text"] ?: @"");
-    BOOL hasText = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0;
     // Nothing written and nothing recorded: there is no report to make on disk just to say so.
-    if (!_identifier && !hasText) {
+    if (!_identifier) {
         reportAlert(SGL(@"settings.report.share.empty.title", @"Nothing to send yet"),
                     SGL(@"settings.report.share.empty.message", @"Write what went wrong, record the screen, or both."));
         return;
     }
-    NSString *identifier = [self ensureReport];
-    if (!identifier) return;
-    NSURL *folder = reportFolder(identifier);
+    NSURL *folder = reportFolder(_identifier);
     _sending = YES;
     SGExportDiagnosticsToURL([folder URLByAppendingPathComponent:kDiagnosticsFile], ^(NSError *error) {
         // The flag owns the export only. A skipped or refused presentation must never latch Send.
@@ -546,11 +542,13 @@ enum { SGReportSectionText, SGReportSectionActions, SGReportSectionList, SGRepor
             reportAlert(SGL(@"settings.mod.share_diagnostics.title", @"Share diagnostics"), error.localizedDescription);
             return;
         }
-        [self shareText:text folder:folder];
+        [self shareFolder:folder];
     });
 }
 
-- (void)shareText:(NSString *)text folder:(NSURL *)folder {
+- (void)shareFolder:(NSURL *)folder {
+    if (![self updateMeta:nil]) return;
+    NSString *text = _meta[@"text"] ?: @"";
     BOOL hasText = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0;
     NSMutableArray *items = [NSMutableArray array];
     if (hasText) [items addObject:text];
@@ -574,12 +572,11 @@ enum { SGReportSectionText, SGReportSectionActions, SGReportSectionList, SGRepor
     }
     __weak SGReportPage *weakSelf = self;
     sheet.completionWithItemsHandler = ^(UIActivityType type, BOOL completed, NSArray *returned, NSError *error) {
-        SGReportPage *page = weakSelf;
-        if (!page) return;
-        if (!completed || page->_deleted || !page->_identifier) return;
-        page->_meta[@"shared"] = isoNow();
-        writeMeta(reportFolder(page->_identifier), page->_meta);
-        [page reloadList];
+        if (!completed) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SGReportPage *page = weakSelf;
+            if ([page updateMeta:@{@"shared": isoNow()}]) [page reloadList];
+        });
     };
     SGPresentDark(sheet);
     [self presentViewController:sheet animated:YES completion:nil];
@@ -685,12 +682,13 @@ enum { SGReportSectionText, SGReportSectionActions, SGReportSectionList, SGRepor
     if (cell) return [self styleTextCell:cell];
     cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:identifier];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    NSString *text = _text.text ?: _meta[@"text"] ?: @"";
     _text = [UITextView new];
     _text.translatesAutoresizingMaskIntoConstraints = NO;
     _text.backgroundColor = UIColor.clearColor;
     _text.font = SGTitleFont();
     _text.textContainerInset = UIEdgeInsetsMake(8, 6, 8, 6);
-    _text.text = _meta[@"text"] ?: @"";
+    _text.text = text;
     _text.delegate = self;
     _text.accessibilityLabel = SGL(@"settings.report.what.title", @"What went wrong");
     [cell.contentView addSubview:_text];

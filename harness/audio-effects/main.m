@@ -453,6 +453,22 @@ static void checkBass(void) {
     vDSP_maxmgv(loud.left + loud.frames / 2, 1, &peak, loud.frames / 2);
     CHECK(20 * log10(peak) < -2.5, "10 dB, a 40 Hz tone at -6 dBFS: lifted only to %.2f dBFS peak (the knee is -3)", 20 * log10(peak));
     freeAudio(loud);
+    for (int rate = 48000; rate <= 96000; rate *= 2) {
+        SGDSPEngineSetSampleRate(engine, rate);
+        SGDSPEngineSetBassBoost(engine, true, 10);
+        Audio hot = tone(40, 0.5, 2, rate, false);
+        run(engine, hot, kPatternMixed);
+        freeAudio(hot);
+        for (int gain = 10; gain <= 11; gain++) {
+            if (gain == 11) SGDSPEngineSetBassBoost(engine, true, gain);
+            Audio quiet = tone(10, 0.01, 4, rate, false);
+            run(engine, quiet, kPatternMixed);
+            double measured = toneLevel(quiet.left + 3 * rate, rate, 10, rate) + 40;
+            CHECK(fabs(measured - gain) < 0.02, "%d Hz: %s, 10 Hz shelf %.3f dB", rate,
+                  gain == 10 ? "10 dB after a loud tone" : "+1 dB setting change", measured);
+            freeAudio(quiet);
+        }
+    }
     SGDSPEngineFree(engine);
 }
 
@@ -674,11 +690,41 @@ static NSString *ddcText(int sign) {
     return text;
 }
 
+static NSString *ddcTables(int low, int high) {
+    NSMutableString *text = [NSMutableString string];
+    for (int s = 0; s < 2; s++) {
+        [text appendString:s ? @"\nSR_48000:" : @"SR_44100:"];
+        for (int i = 0; i < (s ? high : low); i++) [text appendString:@"0.98505,0,0,0.005,0,"];
+    }
+    return text;
+}
+
 static void checkDDC(void) {
     printf("\nViPER DDC\n");
     char error[300] = "";
     const double rates[] = {48000, 44100, 96000};
     for (int r = 0; r < 3; r++) {
+        SGDSPEngine *bounded = SGDSPEngineCreate(rates[r]);
+        for (int s = 0; s < 2; s++) {
+            const char *over = ddcTables(s ? 1 : 65, s ? 65 : 1).UTF8String;
+            CHECK(!SGDSPEngineSetDDC(bounded, true, over, error, sizeof error),
+                  "%.0f Hz refuses 65 sections at %d Hz", rates[r], s ? 48000 : 44100);
+        }
+        const int sizes[][2] = {{64,64}, {64,1}, {2,64}};
+        for (int t = 0; t < 3; t++) {
+            int low = sizes[t][0], high = sizes[t][1];
+            bool loaded = SGDSPEngineSetDDC(bounded, true, ddcTables(low, high).UTF8String, error, sizeof error);
+            Audio dc = makeAudio(4 * kSGDSPEngineBlock);
+            for (size_t i = 0; i < dc.frames; i++) dc.left[i] = dc.right[i] = 0.25f;
+            run(bounded, dc, kPatternMixed);
+            float peak;
+            double expected = 0.25 * pow(0.99, r == 1 ? low : high);
+            CHECK(loaded && finiteAndBounded(dc, 0.26, &peak) && SGDSPEngineReadStats(bounded, false).faults == 0 &&
+                  fabs(dc.left[dc.frames - 1] - expected) < 1e-6,
+                  "%.0f Hz: %d/%d stable sections, DC %.6f", rates[r], low, high, dc.left[dc.frames - 1]);
+            freeAudio(dc);
+        }
+        SGDSPEngineFree(bounded);
         for (int sign = 1; sign >= -1; sign -= 2) {
             SGDSPEngine *engine = SGDSPEngineCreate(rates[r]);
             allOff(engine);
@@ -695,6 +741,8 @@ static void checkDDC(void) {
     SGDSPEngine *engine = SGDSPEngineCreate(kRate);
     bool ok = SGDSPEngineSetDDC(engine, true, "SR_44100:1,2,3\nSR_48000:1,2,3,", error, sizeof error);
     CHECK(!ok, "a malformed file is refused: \"%s\"", error);
+    CHECK(!SGDSPEngineSetDDC(engine, true, "SR_44100:1,0,0,0\nSR_48000:1,0,0,0,0", error, sizeof error),
+          "an incomplete section at the unused rate is refused");
     bool oneWay = SGDSPEngineSetDDC(engine, true, "SR_44100:1,0,0,1.5,0.9\nSR_48000:1,0,0,1.5,0.9", error, sizeof error);
     bool neither = SGDSPEngineSetDDC(engine, true, "SR_44100:1,0,0,2.5,-1.9\nSR_48000:1,0,0,2.5,-1.9", error, sizeof error);
     CHECK(oneWay && !neither, "filters stable one way load, unstable both ways are refused: \"%s\"", error);
@@ -785,6 +833,82 @@ static void checkLiveprog(void) {
                   ok ? "compiled" : "refused", ok ? "" : error[0] ? "" : " (no message)");
         }
     }
+    SGDSPEngineFree(engine);
+}
+
+static bool blockIs(Audio audio, size_t block, float sample) {
+    for (size_t i = block * kSGDSPEngineBlock; i < (block + 1) * kSGDSPEngineBlock; i++)
+        if (audio.left[i] != sample || audio.right[i] != sample) return false;
+    return true;
+}
+
+static Audio constantAudio(size_t blocks) {
+    Audio audio = makeAudio(blocks * kSGDSPEngineBlock);
+    for (size_t i = 0; i < audio.frames; i++) audio.left[i] = audio.right[i] = 0.25f;
+    return audio;
+}
+
+static void checkFaults(void) {
+    printf("\nnumerical quarantine\n");
+    const char *half = "@sample\nspl0 *= 0.5; spl1 *= 0.5;\n";
+    const char *bad = "@sample\nspl1 = 10^100;\n";
+    const char *ddc = "SR_44100:0.5,0,0,0,0\nSR_48000:0.5,0,0,0,0";
+    const char *overflow = "SR_44100:1e40,0,0,0,0\nSR_48000:1e40,0,0,0,0";
+    char error[300] = "";
+    for (int vm = 0; vm <= 1; vm++) {
+        SGDSPEngine *engine = SGDSPEngineCreate(kRate);
+        SGDSPEngineLiveprogUserChange(engine);
+        CHECK(SGDSPEngineSetDDC(engine, true, vm ? ddc : overflow, error, sizeof error) &&
+              SGDSPEngineSetLiveprog(engine, true, vm ? bad : half, error, sizeof error), "load fault chain: %s", error);
+        Audio audio = constantAudio(5);
+        run(engine, audio, kPatternMixed);
+        SGDSPEngineStats stats = SGDSPEngineReadStats(engine, false);
+        CHECK(stats.faults == 1 && stats.numericalFaults == (1u << (vm ? SlotLiveprog : SlotDDC)) &&
+              blockIs(audio, 1, 0) && blockIs(audio, 3, 0.125f) && blockIs(audio, 4, 0.125f),
+              "%s fault silences once; healthy gain continues", vm ? "Liveprog" : "DDC");
+        freeAudio(audio);
+        SGDSPEngineCollect(engine);
+        SGDSPEngineReset(engine);
+        SGDSPEngineRestart(engine);
+        bool reapplied = vm ? SGDSPEngineSetLiveprog(engine, true, half, error, sizeof error)
+                            : SGDSPEngineSetDDC(engine, true, ddc, error, sizeof error);
+        CHECK(!reapplied && strstr(error, "non-finite"), "collection and rebuild retain numerical quarantine: %s", error);
+        if (vm) SGDSPEngineLiveprogUserChange(engine);
+        else SGDSPEngineSetDDC(engine, false, NULL, NULL, 0);
+        bool retried = vm ? SGDSPEngineSetLiveprog(engine, true, half, error, sizeof error)
+                          : SGDSPEngineSetDDC(engine, true, ddc, error, sizeof error);
+        audio = constantAudio(4);
+        run(engine, audio, kPatternOdd);
+        CHECK(retried && !SGDSPEngineReadStats(engine, false).numericalFaults && blockIs(audio, 3, 0.125f),
+              "%s explicit retry restores audio", vm ? "Liveprog" : "DDC");
+        freeAudio(audio);
+        SGDSPEngineFree(engine);
+    }
+    SGDSPEngine *engine = SGDSPEngineCreate(kRate);
+    const char *late = "@block\nn += 1;\n@sample\nn > 1 ? spl0 = 10^100;\n";
+    bool ok = SGDSPEngineSetLiveprog(engine, true, late, error, sizeof error);
+    Audio first = constantAudio(1);
+    run(engine, first, kPattern1024);
+    freeAudio(first);
+    ok = ok && SGDSPEngineSetLiveprog(engine, true, half, error, sizeof error);
+    Audio audio = constantAudio(4);
+    run(engine, audio, kPattern1024);
+    SGDSPEngineCollect(engine);
+    CHECK(ok && SGDSPEngineReadStats(engine, false).faults == 1 && !SGDSPEngineLiveprogError(engine) &&
+          blockIs(audio, 1, 0) && blockIs(audio, 2, 0.125f) && blockIs(audio, 3, 0.125f),
+          "faulty leaving VM silenced once without quarantining its replacement");
+    freeAudio(audio);
+    SGDSPEngineFree(engine);
+    engine = SGDSPEngineCreate(kRate);
+    ok = SGDSPEngineSetDDC(engine, true, "SR_44100:0.25,0,0,0.5,0\nSR_48000:0.25,0,0,0.5,0", error, sizeof error);
+    audio = constantAudio(5);
+    audio.left[0] = NAN;
+    audio.right[2 * kSGDSPEngineBlock - 1] = INFINITY;
+    run(engine, audio, kPatternMixed);
+    SGDSPEngineStats stats = SGDSPEngineReadStats(engine, false);
+    CHECK(ok && stats.faults == 2 && !stats.numericalFaults && blockIs(audio, 1, 0) && blockIs(audio, 2, 0) &&
+          blockIs(audio, 4, 0.125f), "invalid input never contaminates or quarantines the first stateful filter");
+    freeAudio(audio);
     SGDSPEngineFree(engine);
 }
 
@@ -913,6 +1037,33 @@ static void checkCompander(void) {
     for (int i = 0; i < 24; i++) worst = fmax(worst, fabs(stepGain(engine, 30 * pow(600, i / 23.0), 0.25, kRate, NULL)));
     CHECK(worst < 0.02, "every band at 0: flat from 30 Hz to 18 kHz within %.4f dB", worst);
     SGDSPEngineFree(engine);
+    const int rates[] = {8000, 10977, 10978, 11025, 44100, 48000, 96000};
+    for (size_t r = 0; r < sizeof rates / sizeof *rates; r++) {
+        int rate = rates[r];
+        engine = SGDSPEngineCreate(rate);
+        SGDSPEngineSetCompander(engine, true, 0.1, kCompanderFrequencies, zeros);
+        Audio impulse = makeAudio(8 * kSGDSPEngineBlock);
+        impulse.left[kSGDSPEngineBlock] = impulse.right[kSGDSPEngineBlock] = 0.5;
+        run(engine, impulse, kPatternMixed);
+        float energy, peak;
+        vDSP_svesq(impulse.left, 1, &energy, impulse.frames);
+        CHECK(finiteAndBounded(impulse, 0.5, &peak) && fabs(energy - 0.25) < 1e-4, "%d Hz: flat impulse energy %.6f", rate, energy);
+        freeAudio(impulse);
+        double bass = stepGain(engine, 80, 0.01, rate, NULL);
+        double high = stepGain(engine, 0.48 * rate, 0.01, rate, NULL);
+        CHECK(fabs(bass) < 0.02 && fabs(high) < 0.02, "%d Hz: zero amounts, bass %.3f dB, treble %.3f dB", rate, bass, high);
+        double highest[7] = {0, 0, 0, 0, 0, 0, 1};
+        bool edge = rate == 10977 || rate == 10978;
+        SGDSPEngineSetCompander(engine, true, 0.1, kCompanderFrequencies, edge ? highest : plus);
+        Audio rise = tone(0.48 * rate, 0.25, 1, rate, false);
+        run(engine, rise, kPatternOdd);
+        double change = toneLevel(rise.left + kSGDSPEngineBlock + rate / 10, rate / 10, 0.48 * rate, rate) - 20 * log10(0.25);
+        CHECK((rate == 10977 ? fabs(change) < 0.02 : change < -2) && finiteAndBounded(rise, 1, &peak) &&
+              SGDSPEngineReadStats(engine, false).faults == 0, "%d Hz: %s-band compression %.2f dB, no silenced blocks",
+              rate, edge ? "seventh" : "all", change);
+        freeAudio(rise);
+        SGDSPEngineFree(engine);
+    }
     const double *settings[] = {plus, minus};
     for (int s = 0; s < 2; s++) {
         engine = SGDSPEngineCreate(kRate);
@@ -973,6 +1124,37 @@ static bool setEffect(SGDSPEngine *engine, Effect effect, bool on) {
 
 static void allOn(SGDSPEngine *engine) {
     for (Effect e = 0; e < kEffectCount; e++) setEffect(engine, e, true);
+}
+
+static void checkRestartTails(void) {
+    SGDSPEngine *engine = SGDSPEngineCreate(kRate), *fresh = SGDSPEngineCreate(kRate);
+    allOn(engine);
+    Audio pulse = makeAudio(5 * kSGDSPEngineBlock + 77);
+    pulse.left[kSGDSPEngineBlock] = 0.5;
+    run(engine, pulse, kPatternOdd);
+    float peak;
+    CHECK(finiteAndBounded(pulse, 1, &peak) && peak > 0 && !blockIs(pulse, 4, 0), "impulse leaves a stateful tail before restart");
+    freeAudio(pulse);
+    SGDSPEngineReset(engine);
+    allOn(engine);
+    SGDSPEngineRestart(engine);
+    allOn(fresh);
+    Audio restarted = makeAudio(16 * kSGDSPEngineBlock);
+    restarted.left[8 * kSGDSPEngineBlock] = 0.5;
+    Audio reference = copyAudio(restarted);
+    run(engine, restarted, kPatternMixed);
+    run(fresh, reference, kPatternMixed);
+    bool match = true;
+    for (size_t i = 0; i < restarted.frames; i++) {
+        if (i < 8 * kSGDSPEngineBlock) match &= fabs(restarted.left[i]) + fabs(restarted.right[i]) < 1e-7;
+        match &= fabs(restarted.left[i] - reference.left[i]) + fabs(restarted.right[i] - reference.right[i]) < 1e-6;
+    }
+    CHECK(match && finiteAndBounded(restarted, 1, &peak) && peak > 0 && !SGDSPEngineReadStats(engine, false).faults,
+          "same-rate reset, reinstall and restart: silence then fresh-engine response");
+    freeAudio(restarted);
+    freeAudio(reference);
+    SGDSPEngineFree(engine);
+    SGDSPEngineFree(fresh);
 }
 
 // A 2.5 s stereo room: decaying noise, the far channel a little later.
@@ -1240,6 +1422,7 @@ int main(int argc, const char *argv[]) {
 #endif
         printf("song: %.1f s at %.0f Hz\n", song.frames / kRate, kRate);
         makeRoom();
+        checkFaults();
         if (stressOnly) {
             checkConvolver(song);
             checkStress(song, true);
@@ -1248,6 +1431,7 @@ int main(int argc, const char *argv[]) {
         } else {
             checkBypass(song);
             checkRestart(song);
+            checkRestartTails();
             checkOutput(song);
             checkEqualizer();
             checkBass();

@@ -37,15 +37,20 @@ static void checkTruncatedBadge(UICollectionViewCell *cell, UIView *row, UILabel
     [title.layer removeAnimationForKey:@"fade"];
     UIImageView *picture = nil;
     for (UIView *v in row.subviews) if ([v isKindOfClass:UIImageView.class]) picture = (id)v;
-    HARNESS_CHECK(picture.image && badge.alpha == 0);
+    HARNESS_CHECK(!picture && badge.alpha > 0);
     HARNESS_CHECK(title.lineBreakMode == NSLineBreakByTruncatingTail);
     HARNESS_CHECK(CGColorEqualToColor(hairlineIn(row).backgroundColor, SGRHairline().CGColor));
     title.bounds = owner.bounds;
     title.center = CGPointMake(CGRectGetMidX(owner.bounds), CGRectGetMidY(owner.bounds));
     [owner setNeedsLayout];
     [owner layoutIfNeeded];
+    HARNESS_CHECK(title.intrinsicContentSize.width > title.bounds.size.width);
+    title.text = @"Talk";
+    [cell setNeedsLayout];
+    [cell layoutIfNeeded];
+    for (UIView *v in row.subviews) if ([v isKindOfClass:UIImageView.class]) picture = (id)v;
+    HARNESS_CHECK(picture.image && badge.alpha == 0);
     CGFloat width = title.bounds.size.width;
-    HARNESS_CHECK(title.intrinsicContentSize.width > width);
     CGRect text = [title convertRect:[title textRectForBounds:title.bounds limitedToNumberOfLines:1] toView:row];
     HARNESS_CHECK(fabs(CGRectGetMinX(picture.frame) - CGRectGetMaxX(text) - 4) < 1);
     HARNESS_CHECK(fabs(CGRectGetMidY(picture.frame) - CGRectGetMidY([title convertRect:title.bounds toView:row])) < 1);
@@ -358,12 +363,31 @@ static void checkTrackDensity(UIWindow *window) {
         UICollectionViewLayoutAttributes *attrs = [[list layoutAttributesForItemAtIndexPath:path] copy];
         HARNESS_CHECK([cell preferredLayoutAttributesFittingAttributes:attrs].size.height == 52);
         HARNESS_CHECK(!cell.layer.needsLayout);
-        title.numberOfLines = 2;
-        title.text = @"A title\non two lines";
+        title.text = @"I might say something stupid featuring the 1975 & jon hopkins (extended live recording with additional guest vocals)";
         [cell setNeedsLayout];
+        [cell layoutIfNeeded];
+        CGFloat wrappedHeight = [cell preferredLayoutAttributesFittingAttributes:attrs].size.height;
+        NSLog(@"[harness] wrapped title: %@, requested height %.2f", NSStringFromCGRect(title.bounds), wrappedHeight);
+        HARNESS_CHECK(wrappedHeight > 64 && title.bounds.size.height > 18);
+        layoutWhen(@"wrapped album title", ^BOOL {
+            [list layoutIfNeeded];
+            return cell.bounds.size.height == wrappedHeight;
+        }, ^{
+            CGRect text = [title convertRect:title.bounds toView:cell];
+            HARNESS_CHECK(artist.alpha == 0 && text.size.height > 18 && CGRectContainsRect(cell.bounds, text));
+            UIView *explicitIcon = byIdentifier(row, @"Components.UI.ExplicitIcon");
+            CGRect native = [explicitIcon convertRect:explicitIcon.bounds toView:cell];
+            HARNESS_CHECK(!badge.superview && explicitIcon.alpha == 1 && CGRectContainsRect(cell.bounds, native));
+            HARNESS_CHECK(CGRectGetMaxY(text) < CGRectGetMinY(native));
+            HARNESS_CHECK(CGRectGetMaxY([row convertRect:hairlineIn(row).frame toView:cell]) == cell.bounds.size.height);
+            HARNESS_CHECK(CGRectGetMinY([list layoutAttributesForItemAtIndexPath:[NSIndexPath indexPathForItem:1 inSection:0]].frame) == cell.bounds.size.height);
+            title.numberOfLines = 2;
+            title.text = @"A title\non two lines";
+            [cell setNeedsLayout];
+        });
         layoutWhen(@"restored two-line height", ^BOOL {
             [list layoutIfNeeded];
-            return cell.bounds.size.height == 64;
+            return title.numberOfLines == 2 && cell.bounds.size.height == 64;
         }, ^{
             HARNESS_CHECK(cell.contentView.autoresizingMask == source.originalMask && cell.clipsToBounds == source.originalClip);
             title.numberOfLines = 1;

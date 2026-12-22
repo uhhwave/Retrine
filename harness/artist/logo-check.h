@@ -369,12 +369,15 @@ static void verifyLogos(MockArtistPageController *root, UIView *header, UIScroll
     tabs.center = CGPointMake(restTabsCenter.x, 432 + restTabsSize.height / 2);
     [info showTitleImage:master trimRect:saved.trimRect adjustments:(SGArtistLogoAdjustments){YES,0.5,0,0}];
     [header setNeedsLayout]; [header layoutIfNeeded];
-    CGFloat shortHero = [[hero valueForKey:@"restHeight"] doubleValue];
+    UIView *photo = [hero valueForKey:@"picture"];
+    [hero layoutIfNeeded];
+    CGRect shortPhoto = photo.frame;
     CGFloat shortShift = tabs.transform.ty;
     [info showTitleImage:master trimRect:saved.trimRect adjustments:(SGArtistLogoAdjustments){YES,2,0,0}];
     [header layoutIfNeeded];
     [info layoutIfNeeded];
-    HARNESS_CHECK([[hero valueForKey:@"restHeight"] doubleValue] == shortHero);
+    [hero layoutIfNeeded];
+    HARNESS_CHECK(CGRectEqualToRect(photo.frame, shortPhoto));
     HARNESS_CHECK(fabs((tabs.transform.ty - shortShift) - 50) < 0.5);
     CGFloat tallShift = tabs.transform.ty;
     // With a tall logo shown at nativeH=432, partial collapse must keep the logo over the hero,
@@ -411,7 +414,8 @@ static void verifyLogos(MockArtistPageController *root, UIView *header, UIScroll
     header.frame = element.bounds;
     tabs.center = CGPointMake(restTabsCenter.x, 432 - 60 + restTabsSize.height / 2);
     [header setNeedsLayout]; [header layoutIfNeeded];
-    HARNESS_CHECK([[hero valueForKey:@"restHeight"] doubleValue] == shortHero);
+    [hero layoutIfNeeded];
+    HARNESS_CHECK(CGRectEqualToRect(photo.frame, shortPhoto));
     HARNESS_CHECK(fabs((tabs.transform.ty - tallShift) - 60) < 0.5);
     container.frame = rest;
     element.frame = restElement;

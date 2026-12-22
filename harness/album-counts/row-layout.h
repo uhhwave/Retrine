@@ -10,8 +10,21 @@
 }
 @end
 
+@interface _TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI9TitleView : UIView @end
+@implementation _TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI9TitleView @end
+@interface _TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI12SubtitleView : UIView @end
+@implementation _TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI12SubtitleView @end
+@interface _TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI10BadgesView : UIView @end
+@implementation _TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI10BadgesView @end
+
+@interface SPTEncoreLabel : AlbumTextBox @end
+@implementation SPTEncoreLabel
+- (void)layoutSubviews { [super layoutSubviews]; }
+@end
+
 BOOL SGRObserveLayout(UIView *view, void (^laidOut)(UIView *)) {
     if (![view isKindOfClass:AlbumTextBox.class]) return NO;
+    if ([NSStringFromClass(object_getClass(view)) hasPrefix:@"NSKVONotifying_"]) return NO;
     ((AlbumTextBox *)view).afterLayout = laidOut;
     return YES;
 }
@@ -36,6 +49,7 @@ static void checkRowLayout(UIView *page, BOOL rtl) {
         label.font = [UIFont systemFontOfSize:label == title ? 16 : 13];
         label.text = label == title ? @"Blinding Lights (Extended Version)" : @"The Weeknd featuring a long list of artists";
         label.lineBreakMode = NSLineBreakByClipping;
+        label.semanticContentAttribute = row.semanticContentAttribute;
         label.textAlignment = rtl ? NSTextAlignmentRight : NSTextAlignmentLeft;
         label.frame = box.bounds;
         [box addSubview:label];
@@ -66,19 +80,19 @@ static void checkRowLayout(UIView *page, BOOL rtl) {
     }
     expect(count && count.bounds.size.width >= count.intrinsicContentSize.width && !CGRectIntersectsRect(stack.frame, count.frame),
            @"long localized count fits before saved and menu controls");
-    if (numbered) expect(number && picture.image && !CGRectIntersectsRect(picture.frame, count.frame), @"number and explicit badge fit beside count");
+    if (numbered) expect(number && !picture && badge.alpha == 1 && !CGRectIntersectsRect(badge.frame, count.frame), @"long title leaves the native badge clear of count");
     for (UILabel *label in @[title, artist]) {
         UIView *owner = label.superview;
         expect(label.bounds.size.width < owner.bounds.size.width, @"initial layout narrows text");
         [owner setNeedsLayout];
         [owner layoutIfNeeded];
         CGRect text = [label convertRect:label.bounds toView:row];
-        expect(rtl ? CGRectGetMinX(text) > CGRectGetMaxX(count.frame) : CGRectGetMaxX(text) < CGRectGetMinX(count.frame),
+        expect(rtl ? CGRectGetMinX(text) >= CGRectGetMaxX(count.frame) + 8 : CGRectGetMaxX(text) <= CGRectGetMinX(count.frame) - 8,
                [NSString stringWithFormat:@"independent child pass keeps %@ %@ clear of count %@ (rtl=%d)",
                 label.text, NSStringFromCGRect(text), NSStringFromCGRect(count.frame), rtl]);
         expect(text.size.width > 0 && text.size.width < label.intrinsicContentSize.width && label.lineBreakMode == NSLineBreakByTruncatingTail,
                @"text truncates at tail");
-        if (numbered && label == title) expect(!CGRectIntersectsRect(text, number.frame) && !CGRectIntersectsRect(text, picture.frame),
+        if (numbered && label == title) expect(!CGRectIntersectsRect(text, number.frame) && !CGRectIntersectsRect(text, badge.frame),
                                               @"truncated title clears both decorations");
     }
     [cell prepareForReuse];
@@ -106,5 +120,69 @@ static void checkRowLayout(UIView *page, BOOL rtl) {
     expect(!showsSpotifyCount(row) && title.bounds.size.width > 0 && CGRectContainsRect(title.superview.bounds, title.frame),
            [NSString stringWithFormat:@"narrow accessibility row omits the count (rtl=%d, title %@, count %@, %.1f pt)", rtl,
             NSStringFromCGRect([title convertRect:title.bounds toView:row]), NSStringFromCGRect(count.frame), title.font.pointSize]);
+    [cell prepareForReuse];
+    cell.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryLarge;
+    [cell updateTraitsIfNeeded];
+    row.accessibilityIdentifier = @"Components.UI.RetrievalRowElementUI_Loaded";
+    row.frame = CGRectMake(0, 0, 390, 64);
+    stack.frame = CGRectMake(rtl ? 8 : 286, 8, 96, 48);
+    title.font = [UIFont systemFontOfSize:16];
+    title.text = @"Talk";
+    UIView *titleBox = [[_TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI9TitleView alloc]
+                        initWithFrame:CGRectMake(rtl ? 116 : 16, 13, 258, 19)];
+    [row addSubview:titleBox];
+    [titleBox addSubview:title.superview];
+    title.superview.accessibilityIdentifier = @"Encore.Label";
+    title.superview.frame = titleBox.bounds;
+    UIView *sub = [[_TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI12SubtitleView alloc]
+                   initWithFrame:CGRectMake(rtl ? 116 : 16, 36, 258, 16)];
+    [row addSubview:sub];
+    UIView *inner = [[UIView alloc] initWithFrame:CGRectMake(rtl ? 26 : 0, 0, 232, 16)];
+    inner.accessibilityIdentifier = @"Encore.StackView";
+    [sub addSubview:inner];
+    UIView *badges = [[_TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI10BadgesView alloc]
+                      initWithFrame:CGRectMake(rtl ? 219 : 0, 0, 13, 16)];
+    [inner addSubview:badges];
+    [badge removeFromSuperview];
+    badge.accessibilityIdentifier = @"Components.UI.ExplicitIcon";
+    [artist.superview removeFromSuperview];
+    UIView *wrapper = [SPTEncoreLabel new];
+    [inner addSubview:wrapper];
+    [wrapper addSubview:artist];
+    [wrapper addObserver:inner forKeyPath:@"hidden" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld context:NULL];
+    wrapper.accessibilityIdentifier = @"RetrievalRowElementUI.Subtitle.Label";
+    artist.accessibilityIdentifier = @"RetrievalRowElementUI.Subtitle.Label-internal";
+    artist.text = @"Charli xcx, Addison Rae, A. G. Cook";
+    void (^checkLoaded)(UIView *) = ^(UIView *icon) {
+        badges.hidden = !icon;
+        if (icon) {
+            icon.frame = CGRectMake(0, 1, 13, 13);
+            [badges addSubview:icon];
+        }
+        CGRect natural = CGRectMake(rtl == (icon != nil) ? 0 : 17, 0, 215, 16);
+        wrapper.frame = natural;
+        artist.lineBreakMode = NSLineBreakByClipping;
+        [cell setNeedsLayout];
+        [cell layoutIfNeeded];
+        [wrapper setNeedsLayout];
+        [wrapper layoutIfNeeded];
+        CGRect credit = [artist convertRect:artist.bounds toView:row];
+        CGRect heading = [title convertRect:title.bounds toView:row];
+        CGFloat gap = rtl ? CGRectGetMinX(credit) - CGRectGetMaxX(count.frame) : CGRectGetMinX(count.frame) - CGRectGetMaxX(credit);
+        expect(count.superview == row && gap >= 8 && credit.size.width > 0 && credit.size.width < artist.intrinsicContentSize.width
+               && artist.lineBreakMode == NSLineBreakByTruncatingTail, @"loaded artist truncates clear of count after independent Encore layout");
+        CGFloat indent = rtl ? CGRectGetMaxX(heading) - CGRectGetMaxX(credit) : CGRectGetMinX(credit) - CGRectGetMinX(heading);
+        expect(indent == (icon == download ? 17 : 0),
+               [NSString stringWithFormat:@"artist uses vacated explicit slot but clears download (rtl=%d, icon=%@, title %@, artist %@)",
+                rtl, icon.accessibilityIdentifier, NSStringFromCGRect(heading), NSStringFromCGRect(credit)]);
+        [cell prepareForReuse];
+        expect(CGRectEqualToRect(wrapper.frame, natural) && CGRectEqualToRect(artist.frame, wrapper.bounds) && !count.superview,
+               @"reuse releases loaded label geometry and badge translation");
+        [icon removeFromSuperview];
+    };
+    checkLoaded(nil);
+    checkLoaded(badge);
+    checkLoaded(download);
+    [wrapper removeObserver:inner forKeyPath:@"hidden"];
     [cell removeFromSuperview];
 }

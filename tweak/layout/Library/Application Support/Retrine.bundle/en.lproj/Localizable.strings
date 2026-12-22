@@ -672,7 +672,7 @@
 "settings.artist.hide_in_header.header" = "Hide in the header";
 "settings.artist.hide_on_page.footer" = "Videos and the tabs start hidden; switch one off to show it. The rest start shown.";
 "settings.artist.hide_on_page.header" = "Hide on an artist's page";
-"settings.artist.hide_on_page.note" = "Works only with Spotify in English.";
+"settings.artist.hide_on_page.note" = "Some sections may stay visible depending on Spotify’s language.";
 "settings.artist.listeners_in_about.subtitle" = "Spotify’s About shows the count. Hide About to keep it under the artist’s name.";
 "settings.artist.listeners_in_about.title" = "Monthly listeners in About";
 "settings.artist.logo.accent" = "Accent";
@@ -1056,6 +1056,7 @@
 "settings.edit_info.suggest.year" = "Year";
 "settings.edit_info.title" = "Edit info";
 
+"settings.environment.app_changes.and" = "and";
 "settings.environment.app_changes.message" = "Some of what Retrine does needs changes to the app that only its IPA build makes. Without them, %@. Build the IPA with Retrine instead of injecting its .deb.";
 "settings.environment.app_changes.title" = "Installed without Retrine's app changes";
 "settings.environment.current_version.subtitle" = "This is %@. Tap for what that does";
@@ -1135,7 +1136,6 @@
 "settings.font.library.title" = "Free fonts";
 "settings.font.more.header" = "More fonts";
 "settings.font.row.title" = "Font";
-"settings.font.style_count.format" = "%lu style%@";
 "settings.font.title" = "Font";
 "settings.font.yours.header" = "Your fonts";
 
@@ -1441,6 +1441,9 @@
 "settings.karaoke.note.low_memory_cpu" = "Too little memory is left for the Neural Engine copy, so Karaoke runs on the CPU alone.";
 "settings.karaoke.note.neural_engine_failed" = "The Neural Engine copy of the voice model %@, so Karaoke runs on the CPU until Spotify is opened again.";
 "settings.karaoke.note.neural_failed_cpu" = "The Neural Engine could not load the voice model, so Karaoke runs on the CPU alone.";
+"settings.karaoke.note.neural_reason.failed_window" = "failed a window";
+"settings.karaoke.note.neural_reason.not_loaded" = "did not load";
+"settings.karaoke.note.neural_reason.timed_out" = "did not load in %.0f minutes";
 "settings.karaoke.note.neural_timeout_cpu" = "The Neural Engine did not load the voice model in %.0f minutes, so Karaoke runs on the CPU alone.";
 "settings.karaoke.note.no_neural_engine" = "This iPhone has no Neural Engine Karaoke can use, so it runs on the CPU.";
 "settings.karaoke.note.not_a_song" = "Karaoke turns down the vocals of songs, and what plays now is not one, so it plays as it is.";
@@ -1948,6 +1951,8 @@
 "settings.lyrics.study.setup" = "Set up a service in Lyrics › Translation & AI for meanings and usage notes.";
 "settings.lyrics.study.subtitle" = "See readings on the current line. Hold for context. With AI set up, each line is sent for meanings.";
 "settings.lyrics.study.title" = "Word study";
+"settings.lyrics.tap_highlight.subtitle" = "Show a background behind the line you press or tap";
+"settings.lyrics.tap_highlight.title" = "Highlight on tap";
 "settings.lyrics.timing.footer" = "Every line shows this much later than the song, for Bluetooth headphones that play a little behind the lyrics. Applies at once.";
 "settings.lyrics.timing.footer.redesigned" = "Every line shows this much later than the song, for Bluetooth headphones that play a little behind the lyrics. Sync in the lyrics' corner menu adds an offset for one song, and one for the headphones it plays through. Applies at once.";
 "settings.lyrics.timing.header" = "Timing";
@@ -2247,6 +2252,7 @@
 "settings.mod.keychain.failed.title" = "Keychain not cleared";
 "settings.mod.keychain.title" = "Clear Keychain";
 "settings.mod.language.chinese" = "简体中文";
+"settings.mod.language.czech" = "Čeština";
 "settings.mod.language.english" = "English";
 "settings.mod.language.footer" = "Applies after you restart Spotify.";
 "settings.mod.language.korean" = "한국어";
@@ -3704,6 +3710,8 @@
 "settings.spatial.preview.a11y.degrees" = "The voice is %ld degrees to your %@";
 "settings.spatial.preview.a11y.infront" = "The voice is in front of you";
 "settings.spatial.preview.a11y.label" = "Spatial voice preview: you in the middle of a field of dots, the voice a point in front of you";
+"settings.spatial.preview.a11y.left" = "left";
+"settings.spatial.preview.a11y.right" = "right";
 "settings.spatial.preview.live" = "Following your head. Turn it, and the voice keeps its place in the room while the rest of the song turns with you; stay turned, and it comes round in front again.";
 "settings.spatial.preview.nopermission" = "Motion & Fitness is off for Spotify, so the voice stays ahead. Settings > Privacy & Security > Motion & Fitness turns it on.";
 "settings.spatial.preview.off" = "Following your head. Turn Spatial voice on to hear the voice keep its place as you turn.";
@@ -3810,6 +3818,7 @@
 "settings.stats.chart.run.months" = "%lu months in the top %lu";
 "settings.stats.chart.run.weeks" = "%lu weeks in the top %lu";
 "settings.stats.chart.run.years" = "%lu years in the top %lu";
+"settings.stats.days.few" = "%lu days";
 "settings.stats.days.plural" = "%lu days";
 "settings.stats.days.singular" = "%lu day";
 "settings.stats.empty" = "Nothing yet";

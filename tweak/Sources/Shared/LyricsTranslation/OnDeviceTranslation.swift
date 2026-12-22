@@ -270,6 +270,39 @@ public final class SGOnDeviceTranslation: NSObject {
         return model.availability == .available && model.supportedLanguages.contains { same($0, target) }
     }
 
+    @available(iOS 26.0, *)
+    struct ModelAnswers {
+        private let lines: [String]
+        let wanted: [Int]
+        private(set) var out: [String]
+        private(set) var translated = 0
+        private(set) var before: [(String, String)] = []
+
+        init(_ lines: [String]) {
+            self.lines = lines
+            wanted = lines.indices.filter { !lines[$0].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+            out = [String](repeating: "", count: lines.count)
+        }
+
+        mutating func record(_ answers: [String?], at indices: [Int]) {
+            before = []
+            for (index, answer) in zip(indices, answers) {
+                guard let answer, !answer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { continue }
+                out[index] = answer
+                translated += 1
+                before.append((lines[index], answer))
+            }
+        }
+
+        func result(failure: Error?) -> ([String]?, String?) {
+            let left = wanted.count - translated
+            if left == 0 { return (out, nil) }
+            if translated == 0, let failure { return (nil, problem(failure)) }
+            return (translated == 0 ? nil : out,
+                    "Apple Intelligence left \(left) of the song's \(wanted.count) lines untranslated. Ask again to try those lines once more.")
+        }
+    }
+
     @objc public static func translateWithAppleIntelligence(_ lines: [String], to languageTag: String, song: String?, progress: @escaping ([String]) -> Void,
                                                             done: @escaping ([String]?, String?) -> Void) {
         guard #available(iOS 26.0, *) else { return finish(done, nil, "Apple Intelligence needs iOS 26.") }
@@ -277,15 +310,13 @@ public final class SGOnDeviceTranslation: NSObject {
         // Only the lines given text ("" for those translated already or with no words), 12 to a batch. A batch
         // the model refuses is asked again in halves (translateSplitting), and one that fails is left out while
         // the rest go on, so an explicit line costs only itself.
-        let wanted = lines.indices.filter { !lines[$0].isEmpty }
         DispatchQueue.main.async {
             modelLane.submit(runModel, progress: progress) { done($0.0, $0.1) }
         }
         func runModel(_ report: @escaping ([String]) -> Void) async -> SGModelLane.Result {
-            var out = [String](repeating: "", count: lines.count)
-            var before: [(String, String)] = []   // the batch just done, lines and translations, for the next one's sense
+            var answers = ModelAnswers(lines)
+            let wanted = answers.wanted
             var failure: Error?
-            var translated = 0
             let started = Date()
             for first in stride(from: 0, to: wanted.count, by: chunkLines) {
                 if Task.isCancelled { return (nil, nil) }
@@ -293,25 +324,19 @@ public final class SGOnDeviceTranslation: NSObject {
                 let chunkStarted = Date()
                 do {
                     let chunk = indices.map { lines[$0] }
-                    let answer = try await translateSplitting(chunk, into: language, song: song, before: before, failure: &failure)
-                    for (index, translation) in zip(indices, answer) where translation != nil {
-                        out[index] = translation!
-                        translated += 1
-                    }
-                    before = zip(chunk, answer).compactMap { line, translation in translation.map { (line, $0) } }
+                    let answer = try await translateSplitting(chunk, into: language, song: song, before: answers.before, failure: &failure)
+                    answers.record(answer, at: indices)
                     log.notice("intelligence: \(first + indices.count) of \(wanted.count) lines in \(Date().timeIntervalSince(chunkStarted), format: .fixed(precision: 1)) s")
                 } catch {
                     failure = error
-                    before = []
+                    answers.record([], at: indices)
                     log.error("intelligence: lines \(first + 1)-\(first + indices.count) of \(wanted.count) failed: \(String(describing: error), privacy: .public)")
                 }
-                if first + chunkLines < wanted.count { report(out) }
+                if Task.isCancelled { return (nil, nil) }
+                if first + chunkLines < wanted.count { report(answers.out) }
             }
-            log.notice("intelligence: \(translated) of \(wanted.count) lines into \(languageTag, privacy: .public) in \(Date().timeIntervalSince(started), format: .fixed(precision: 1)) s")
-            if translated == 0, let failure { return (nil, problem(failure)) }
-            let left = wanted.count - translated
-            return (out, left == 0 ? nil
-                : "Apple Intelligence left \(left) of the song's \(wanted.count) lines untranslated. Ask again to try those lines once more.")
+            log.notice("intelligence: \(answers.translated) of \(wanted.count) lines into \(languageTag, privacy: .public) in \(Date().timeIntervalSince(started), format: .fixed(precision: 1)) s")
+            return Task.isCancelled ? (nil, nil) : answers.result(failure: failure)
         }
     }
 

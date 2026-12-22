@@ -68,7 +68,9 @@ enum { kMonoFrames = 4096 };
 
 #pragma mark - shared between the threads
 
-static atomic_bool sg_active, sg_systemCovers, sg_listening, sg_interrupted;
+static atomic_bool sg_active, sg_systemCovers, sg_listening;
+enum { SGUninterrupted, SGInterrupted, SGInterruptedStopped };
+static atomic_int sg_interrupted;
 static atomic_uint sg_generation;
 static atomic_uint_fast64_t sg_latencyBits;
 static atomic_uint sg_lastFrames;
@@ -669,27 +671,56 @@ static void readLatency(void) {
     if (logged++ < 6) SGLog(@"music haptics: output latency %.0f ms, IO buffer %.0f ms, route %@", session.outputLatency * 1000, session.IOBufferDuration * 1000, session.currentRoute.outputs.firstObject.portType);
 }
 
-static void updateListening(void) {
-    BOOL listening = SGMusicHapticsOn() && atomic_load(&sg_active) && !atomic_load(&sg_systemCovers) && !atomic_load(&sg_interrupted) && hasHaptics();
-    if (atomic_load(&sg_listening) == listening) return;
-    if (listening) {
-        if (!SGPlayerSetDemandWatcher(listenTo, YES)) {
-            SGLog(@"music haptics: disposal-safe output watcher unavailable");
-            return;
-        }
-        readLatency();
-        static dispatch_once_t once;
-        dispatch_once(&once, ^{
-            pthread_attr_t attributes;
-            pthread_attr_init(&attributes);
-            pthread_attr_set_qos_class_np(&attributes, QOS_CLASS_USER_INTERACTIVE, 0);
-            pthread_t thread;
-            pthread_create(&thread, &attributes, playerLoop, NULL);
-            pthread_attr_destroy(&attributes);
-        });
+// Began can precede the output stop. Keep only a lifecycle observer, not a render notify.
+static void observeStop(AudioUnit unit) {
+    if (SGPlayerMusicOutputRunning()) return;
+    int began = SGInterrupted;
+    atomic_compare_exchange_strong(&sg_interrupted, &began, SGInterruptedStopped);
+}
+
+static void watchForStop(BOOL on) {
+    static BOOL watching;
+    if (watching == on) return;
+    if (SGPlayerSetDemandWatcher(observeStop, on)) watching = on;
+}
+
+// Demand replay pins the unit against disposal. Player marks pending starts running
+// before AudioOutputUnitStart returns, so only the unit can confirm a restart.
+static void checkRestart(AudioUnit unit) {
+    if (!unit || !NSThread.isMainThread || !SGPlayerMusicOutputRunning()) return;
+    UInt32 running = 0, size = sizeof running;
+    if (AudioUnitGetProperty(unit, kAudioOutputUnitProperty_IsRunning, kAudioUnitScope_Global, 0, &running, &size) == noErr &&
+        size == sizeof running && running) {
+        int stopped = SGInterruptedStopped;
+        atomic_compare_exchange_strong(&sg_interrupted, &stopped, SGUninterrupted);
     }
-    atomic_store(&sg_listening, listening);
-    if (!listening) SGPlayerSetDemandWatcher(listenTo, NO);
+}
+
+static void updateListening(void) {
+    BOOL enabled = SGMusicHapticsOn() && !atomic_load(&sg_systemCovers);
+    int interruption = atomic_load(&sg_interrupted);
+    BOOL listening = enabled && atomic_load(&sg_active) && !interruption && hasHaptics();
+    if (!listening && atomic_exchange(&sg_listening, false)) {
+        SGPlayerSetDemandWatcher(listenTo, NO);
+        dispatch_semaphore_signal(sg_wake);
+    }
+    watchForStop(enabled && interruption == SGInterrupted);
+    if (!listening || atomic_load(&sg_listening)) return;
+    if (!SGPlayerSetDemandWatcher(listenTo, YES)) {
+        SGLog(@"music haptics: disposal-safe output watcher unavailable");
+        return;
+    }
+    readLatency();
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        pthread_attr_t attributes;
+        pthread_attr_init(&attributes);
+        pthread_attr_set_qos_class_np(&attributes, QOS_CLASS_USER_INTERACTIVE, 0);
+        pthread_t thread;
+        pthread_create(&thread, &attributes, playerLoop, NULL);
+        pthread_attr_destroy(&attributes);
+    });
+    atomic_store(&sg_listening, true);
     dispatch_semaphore_signal(sg_wake);
 }
 
@@ -741,6 +772,10 @@ void SGMusicHapticsWatchTaps(void (^watcher)(float intensity)) {
     }];
     [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         atomic_store(&sg_active, true);
+        if (atomic_load(&sg_interrupted) == SGInterruptedStopped) {
+            watchForStop(NO);
+            if (SGPlayerSetDemandWatcher(checkRestart, YES)) SGPlayerSetDemandWatcher(checkRestart, NO);
+        }
         updateListening();
     }];
     [center addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
@@ -750,7 +785,10 @@ void SGMusicHapticsWatchTaps(void (^watcher)(float intensity)) {
     // Posted on the audio session's thread: a main-queue observer would make it wait for main (AGENTS.md).
     [center addObserverForName:AVAudioSessionInterruptionNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         BOOL interrupted = [note.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue] == AVAudioSessionInterruptionTypeBegan;
-        atomic_store(&sg_interrupted, interrupted);
+        // AVAudioSessionInterruptionReasonAppWasSuspended is a legacy payload, no longer emitted since iOS 16.
+        const AVAudioSessionInterruptionReason legacyAppWasSuspended = 1;
+        if (interrupted && [note.userInfo[AVAudioSessionInterruptionReasonKey] unsignedIntegerValue] == legacyAppWasSuspended) return;
+        atomic_store(&sg_interrupted, interrupted ? SGInterrupted : SGUninterrupted);
         dispatch_semaphore_signal(sg_wake);
         dispatch_async(dispatch_get_main_queue(), ^{
             updateListening();

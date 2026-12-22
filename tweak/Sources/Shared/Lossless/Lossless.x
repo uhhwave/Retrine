@@ -15,8 +15,45 @@ static const double kRetrySeconds = 2;
 static dispatch_queue_t sg_storeQueue;
 
 static BOOL same(id a, id b) { return a == b || [a isEqual:b]; }
-static NSString *resolveCurrent(NSArray *request) {
-    return request.count ? SGLosslessStoreFile(request[0], request[1], [request[2] doubleValue]) : nil;
+static NSString *resolve(NSArray *request, NSArray **generation) {
+    return request.count ? SGLosslessStoreFile(request[0], request[1], [request[2] doubleValue], generation) : nil;
+}
+
+static void validateMatches(NSString *path, NSArray *generation, NSString *nextPath, NSArray *nextGeneration,
+                            void (^apply)(BOOL changed, BOOL nextChanged)) {
+    // Let queued membership events run before revalidating the generations read during lookup.
+    dispatch_async(sg_storeQueue, ^{
+        BOOL changed = path && ![generation isEqual:SGLosslessFileGeneration(path)];
+        BOOL nextChanged = nextPath && ![nextGeneration isEqual:SGLosslessFileGeneration(nextPath)];
+        dispatch_async(dispatch_get_main_queue(), ^{ apply(changed, nextChanged); });
+    });
+}
+
+static BOOL supportsReplacement(SPTPlayerState *state) {
+    return fabs(state.playbackSpeed - 1) <= 0.001 && !SGSingOn();
+}
+
+static NSArray *currentRequest(SPTPlayerState *state) {
+    NSString *uri = SGURIString(state.track.URI);
+    return uri ? @[uri, state.track.trackTitle ?: @"", @(state.duration)] : @[];
+}
+
+static double nextDuration(SPTPlayerTrack *track) {
+    NSDictionary *metadata = [track respondsToSelector:@selector(metadata)] ? track.metadata : nil;
+    id value = [metadata isKindOfClass:NSDictionary.class] ? metadata[@"duration"] : nil;
+    if (![value isKindOfClass:NSString.class] && ![value isKindOfClass:NSNumber.class]) return 0;
+    NSScanner *scanner = [NSScanner scannerWithString:[value description]];
+    scanner.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    double ms;
+    return [scanner scanDouble:&ms] && scanner.isAtEnd && isfinite(ms) && ms > 0 ? ms / 1000.0 : 0;
+}
+
+static NSArray *nextRequest(SPTPlayerState *state) {
+    id future = [state respondsToSelector:@selector(future)] ? state.future : nil;
+    id first = [future isKindOfClass:NSArray.class] ? [future firstObject] : nil;
+    SPTPlayerTrack *item = [first isKindOfClass:objc_getClass("SPTPlayerTrack")] ? first : nil;
+    NSString *uri = SGURIString(item.URI);
+    return uri ? @[uri, item.trackTitle ?: @"", @(nextDuration(item))] : @[];
 }
 
 @interface SGLosslessCoordinator : NSObject <SGPlayerStateObserver>
@@ -26,19 +63,22 @@ static NSString *resolveCurrent(NSArray *request) {
 @implementation SGLosslessCoordinator {
     NSArray *_current, *_next;
     NSArray *_storeCurrent; // Store queue only.
-    NSString *_path;
-    NSArray *_generation;
+    NSString *_path, *_nextPath;
+    NSArray *_generation, *_nextGeneration;
+    NSMutableDictionary<NSString *, NSArray *> *_mismatches;
     uint64_t _epoch, _token, _revision, _waitToken;
     uint64_t _pendingFirstSoundLife, _pendingFirstSoundEpoch;
     uint64_t _timerAuthLife, _timerAuthEpoch;
-    int _failures;
+    int _failures, _correlationFailures;
     double _retryAt;
-    BOOL _eligible, _storeUnavailable, _confirmed, _reconcileScheduled, _pendingRefresh, _reconcileRequested;
+    BOOL _eligible, _storeUnavailable, _confirmed, _nextPending, _reconcileScheduled, _pendingRefresh, _reconcileRequested;
     NSNumber *_lower;
     NSTimer *_epochCheck, *_retryTimer;
 }
 
-- (void)lower:(BOOL)lower {
+- (void)updateQuality:(SPTPlayerState *)state {
+    BOOL lower = _nextPath && supportsReplacement(state) && ![_nextGeneration isEqual:_mismatches[_next.firstObject]];
+    if (lower && _nextPending) return;
     if ([_lower isEqual:@(lower)]) return;
     _lower = @(lower);
     SGLosslessLowerQuality(lower);
@@ -147,16 +187,24 @@ static NSString *resolveCurrent(NSArray *request) {
     if (_token || release) SGLosslessCancel(_token, release);
     _token = 0;
     _failures = 0;
+    _correlationFailures = 0;
     [self cancelRetry];
 }
 
-- (void)failed:(uint64_t)token {
+- (void)failed:(uint64_t)token reason:(SGLosslessAnchorFailure)reason {
     if (_token != token || _epoch != SGPlayerSourceEpoch()) return;
-    SGLosslessCancel(token, YES);
-    _token = 0;
     ++_failures;
+    BOOL retry = _eligible && _confirmed && _path && _failures < kTries;
+    BOOL mismatch = reason == SGLosslessAnchorCorrelation;
+    SGLosslessCancel(token, !retry || !mismatch);
+    _token = 0;
     [self cancelRetry];
-    if (!_eligible || !_confirmed || !_path || _failures >= kTries) {
+    if (mismatch && ++_correlationFailures == kTries) {
+        if (!_mismatches) _mismatches = [NSMutableDictionary dictionary];
+        _mismatches[_current.firstObject] = _generation;
+        [self updateQuality:SGPlayerState()];
+    }
+    if (!retry) {
         [self cancelWait];
         _eligible = NO;
         [self stopReconcileTimer];
@@ -181,8 +229,7 @@ static NSString *resolveCurrent(NSArray *request) {
 
 - (void)play:(SPTPlayerState *)state authorizedLife:(uint64_t)authorizedLife authorizedEpoch:(uint64_t)authorizedEpoch {
     uint64_t epoch = SGPlayerSourceEpoch();
-    BOOL baseEligible = _path && state.isPlaying && !state.isPaused && fabs(state.playbackSpeed - 1) <= 0.001
-        && !SGSingOn();
+    BOOL baseEligible = _path && state.isPlaying && !state.isPaused && supportsReplacement(state);
     if (!baseEligible) {
         [self cancelWait];
         if (_eligible || _epoch != epoch || _token || _failures || _retryAt) {
@@ -337,21 +384,31 @@ static NSString *resolveCurrent(NSArray *request) {
     double hint = state.position;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSString *error;
-        NSDictionary *anchored = SGLosslessAnchorReserved(token, epoch, path, hint, &error);
+        SGLosslessAnchorFailure reason;
+        NSDictionary *anchored = SGLosslessAnchorReserved(token, epoch, path, hint, &error, &reason);
+        BOOL unchanged = [generation isEqual:SGLosslessFileGeneration(path)];
         dispatch_async(dispatch_get_main_queue(), ^{
             if (self->_token != token || !SGLosslessCurrent(token, epoch)) return;
+            if (!unchanged) {
+                [self reset:YES];
+                [self scheduleReconcile:YES];
+                return;
+            }
             if (anchored) {
+                [self->_mismatches removeObjectForKey:track];
+                [self updateQuality:SGPlayerState()];
                 double fileSeconds = [anchored[@"file_seconds"] doubleValue];
                 dispatch_async(sg_storeQueue, ^{
                     NSArray *request = self->_storeCurrent;
                     if (!SGLosslessCurrent(token, epoch) || ![track isEqual:request.firstObject]) return;
-                    NSString *resolved = resolveCurrent(request);
-                    if (![resolved isEqualToString:path] || ![generation isEqual:SGLosslessFileGeneration(path)]) return;
+                    NSArray *resolvedGeneration;
+                    NSString *resolved = resolve(request, &resolvedGeneration);
+                    if (![resolved isEqualToString:path] || ![generation isEqual:resolvedGeneration]) return;
                     if (SGLosslessCurrent(token, epoch) && SGLosslessStoreRemember(track, path))
                         SGLog(@"lossless: playing %@ from %.2f s", path.lastPathComponent, fileSeconds);
                 });
             } else {
-                [self failed:token];
+                [self failed:token reason:reason];
                 SGLog(@"lossless: no anchor (%@)", error);
             }
         });
@@ -359,44 +416,51 @@ static NSString *resolveCurrent(NSArray *request) {
 }
 
 - (void)reconcile:(SPTPlayerState *)state refresh:(BOOL)refresh authorizedLife:(uint64_t)authorizedLife authorizedEpoch:(uint64_t)authorizedEpoch {
-    NSString *uri = SGURIString(state.track.URI);
-    NSArray *current = uri ? @[uri, state.track.trackTitle ?: @"", @(state.duration)] : @[];
-    id future = [state respondsToSelector:@selector(future)] ? state.future : nil;
-    id first = [future isKindOfClass:NSArray.class] ? [future firstObject] : nil;
-    SPTPlayerTrack *item = [first isKindOfClass:objc_getClass("SPTPlayerTrack")] ? first : nil;
-    NSString *nextURI = SGURIString(item.URI);
-    NSArray *next = nextURI ? @[nextURI, item.trackTitle ?: @""] : @[];
+    NSArray *current = currentRequest(state);
+    NSArray *next = nextRequest(state);
     uint64_t revision = SGLosslessStoreRevision();
     BOOL c = ![current isEqual:_current], n = ![next isEqual:_next];
     refresh |= _revision != revision || (_storeUnavailable && (c || n));
     _revision = revision;
-    if (!same(uri, _current.firstObject)) { [self reset:YES]; _path = nil; _generation = nil; }
-    if (!_next || !same(nextURI, _next.firstObject)) [self lower:NO];
+    if (!same(current.firstObject, _current.firstObject)) { [self reset:YES]; _path = nil; _generation = nil; }
+    if (!same(next.firstObject, _next.firstObject)) { _nextPath = nil; _nextGeneration = nil; }
     if (refresh || c || n) {
         _storeUnavailable = NO;
         if (refresh || c) { _current = current; _confirmed = NO; }
-        if (refresh || n) _next = next;
+        if (refresh || n) { _next = next; _nextPending = YES; }
         dispatch_async(sg_storeQueue, ^{
             if (refresh || c) self->_storeCurrent = current;
             BOOL ready = SGLosslessStoreObserve(sg_storeQueue, ^{ [self scheduleReconcile:NO]; });
-            NSString *path = (refresh || c) ? resolveCurrent(self->_storeCurrent) : nil;
-            NSArray *generation = path ? SGLosslessFileGeneration(path) : nil;
-            if (!generation) path = nil;
-            BOOL has = (refresh || n) && nextURI && SGLosslessStoreHas(nextURI, next[1]);
-            dispatch_async(dispatch_get_main_queue(), ^{
+            NSArray *generation, *nextGeneration;
+            NSString *path = (refresh || c) ? resolve(self->_storeCurrent, &generation) : nil;
+            NSString *nextPath = (refresh || n) ? resolve(next, &nextGeneration) : nil;
+            validateMatches(path, generation, nextPath, nextGeneration, ^(BOOL changed, BOOL nextChanged) {
                 if (revision != SGLosslessStoreRevision()) return;
+                BOOL applyCurrent = (refresh || c) && self->_current == current && [current isEqual:currentRequest(SGPlayerState())];
+                BOOL applyNext = (refresh || n) && self->_next == next && [next isEqual:nextRequest(SGPlayerState())];
+                if (!applyCurrent && !applyNext) return;
+                if ((applyCurrent && changed) || (applyNext && nextChanged)) {
+                    [self scheduleReconcile:YES];
+                    return;
+                }
                 self->_storeUnavailable = !ready;
-                if ((refresh || c) && self->_current == current) {
+                if (applyCurrent) {
                     self->_confirmed = YES;
                     if (!same(self->_path, path) || !same(self->_generation, generation)) {
                         [self reset:YES]; self->_path = path; self->_generation = generation;
                     }
                     [self scheduleReconcile:NO];
                 }
-                if ((refresh || n) && self->_next == next) [self lower:has];
+                if (applyNext) {
+                    self->_nextPending = NO;
+                    self->_nextPath = nextPath;
+                    self->_nextGeneration = nextGeneration;
+                    [self updateQuality:SGPlayerState()];
+                }
             });
         });
     }
+    [self updateQuality:state];
     [self play:state authorizedLife:authorizedLife authorizedEpoch:authorizedEpoch];
 }
 
@@ -420,8 +484,8 @@ static NSString *resolveCurrent(NSArray *request) {
     }
     [center addObserverForName:SGLosslessWriterFailed object:nil queue:nil usingBlock:^(NSNotification *note) {
         uint64_t token = [note.object unsignedLongLongValue];
-        if (NSThread.isMainThread) [self failed:token];
-        else dispatch_async(dispatch_get_main_queue(), ^{ [self failed:token]; });
+        if (NSThread.isMainThread) [self failed:token reason:SGLosslessAnchorTransient];
+        else dispatch_async(dispatch_get_main_queue(), ^{ [self failed:token reason:SGLosslessAnchorTransient]; });
     }];
     [self scheduleReconcile:YES];
 }

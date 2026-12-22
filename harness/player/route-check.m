@@ -249,7 +249,20 @@ dispatch_block_t deliverProduct(uint16_t product, BOOL disconnect);
 void missingPnP(void);
 void failPnPRead(NSError *error);
 
-@interface FixtureImageLayer : CALayer @end
+@interface FixtureWatchedLayer : CALayer
+@property (nonatomic) NSUInteger adds, removes;
+@end
+@implementation FixtureWatchedLayer
+- (void)addObserver:(NSObject *)observer forKeyPath:(NSString *)key options:(NSKeyValueObservingOptions)options context:(void *)context {
+    [super addObserver:observer forKeyPath:key options:options context:context];
+    if ([observer isKindOfClass:NSClassFromString(@"SGRSheetMark")]) self.adds++;
+}
+- (void)removeObserver:(NSObject *)observer forKeyPath:(NSString *)key {
+    [super removeObserver:observer forKeyPath:key];
+    if ([observer isKindOfClass:NSClassFromString(@"SGRSheetMark")]) self.removes++;
+}
+@end
+@interface FixtureImageLayer : FixtureWatchedLayer @end
 @implementation FixtureImageLayer @end
 @interface FixturePlayIndicator : UIView @end
 @implementation FixturePlayIndicator @end
@@ -1097,6 +1110,33 @@ static void productChecks(UIWindow *window, UIView *footer, FixtureService *serv
     if (sessionQueries != sessions || aggregatorQueries != lookups || sheetWalks != walks)
         HARNESS_FAIL(@"idle commits: %lu session, %lu aggregator, %lu layer/view visits",
                      sessionQueries - sessions, aggregatorQueries - lookups, sheetWalks - walks);
+    FixtureImageLayer *watched = (id)glyph;
+    NSUInteger adds = watched.adds, removes = watched.removes;
+    HARNESS_CHECK(adds > removes);
+    CGRect initial = overlay.frame;
+    for (int step = 1; step <= 4; step++) {
+        playing.bounds = CGRectMake(0, step, 190, 85);
+        drain();
+        HARNESS_CHECK(CGRectEqualToRect(overlay.frame, CGRectOffset(initial, 0, -step)));
+        HARNESS_CHECK(watched.adds == adds && watched.removes == removes);
+    }
+    playing.bounds = CGRectMake(0, 0, 190, 85);
+    FixtureWatchedLayer *branch = [FixtureWatchedLayer layer];
+    branch.frame = playing.bounds;
+    [playing.layer addSublayer:branch];
+    [branch addSublayer:glyph];
+    drain();
+    HARNESS_CHECK(branch.adds && !branch.removes && glyph.mask && CGRectEqualToRect(overlay.frame, initial));
+    NSUInteger branchAdds = branch.adds;
+    branch.bounds = CGRectOffset(branch.bounds, 3, 0);
+    drain();
+    HARNESS_CHECK(CGRectEqualToRect(overlay.frame, CGRectOffset(initial, -3, 0)));
+    HARNESS_CHECK(branch.adds == branchAdds && !branch.removes);
+    [playing.layer addSublayer:glyph];
+    [branch removeFromSuperlayer];
+    drain();
+    HARNESS_CHECK(branch.removes == branchAdds && watched.adds == adds && watched.removes == removes);
+    HARNESS_CHECK(glyph.mask && CGRectEqualToRect(overlay.frame, initial));
     ink.fillColor = UIColor.redColor.CGColor;
     drain();
     HARNESS_CHECK(CGColorEqualToColor(overlay.tintColor.CGColor, UIColor.redColor.CGColor));
@@ -1107,6 +1147,8 @@ static void productChecks(UIWindow *window, UIView *footer, FixtureService *serv
     drain();
     HARNESS_CHECK(overlay.superview && glyph.mask);
 
+    adds = watched.adds;
+    removes = watched.removes;
     CALayer *competing = [FixtureImageLayer layer];
     competing.frame = CGRectOffset(glyph.frame, -20, 0);
     competing.contents = glyph.contents;
@@ -1125,13 +1167,20 @@ static void productChecks(UIWindow *window, UIView *footer, FixtureService *serv
     competing.mask = foreign;
     drain();
     HARNESS_CHECK(!overlay.superview && glyph.mask && competing.mask == foreign);
+    HARNESS_CHECK(watched.adds == adds && watched.removes == removes);
     [competing removeFromSuperlayer];
     spin(0.2);
     HARNESS_CHECK(overlay.superview && glyph.mask && competing.mask == foreign);
+    HARNESS_CHECK([(FixtureImageLayer *)competing adds] > 0 &&
+                  [(FixtureImageLayer *)competing adds] == [(FixtureImageLayer *)competing removes]);
     glyph.opacity = 0;
     drain();
     HARNESS_CHECK(overlay.superview && glyph.mask && glyph.opacity == 0);
+    glyph.position = CGPointMake(glyph.position.x - 1, glyph.position.y);
     [sheet viewDidDisappear:NO];
+    drain();
+    HARNESS_CHECK(watched.removes == watched.adds && !overlay.superview);
+    glyph.position = CGPointMake(glyph.position.x + 1, glyph.position.y);
     HARNESS_CHECK(!glyph.mask && glyph.opacity == 0 && competing.mask == foreign);
     glyph.opacity = nativeOpacity;
     [sheet viewWillAppear:NO];

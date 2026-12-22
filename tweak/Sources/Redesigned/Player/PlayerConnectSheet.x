@@ -25,26 +25,28 @@ static void forEachLayer(CALayer *layer, NSUInteger depth, void (^fn)(CALayer *)
 @property (nonatomic, copy) NSString *symbol;
 @property (nonatomic) BOOL reconciling;
 - (void)watch:(CALayer *)layer key:(NSString *)key;
-- (void)clearWatches;
+- (void)finishWatches;
 - (void)maskGlyphs:(NSArray<CALayer *> *)acquired;
 @end
 static void markSheet(UIViewController *picker);
 @implementation SGRSheetMark {
-    NSMutableDictionary<NSString *, NSMutableSet<CALayer *> *> *_watched;
+    NSMutableDictionary<NSString *, NSMutableSet<CALayer *> *> *_watched, *_desired;
     BOOL _scheduled;
 }
 - (void)watch:(CALayer *)layer key:(NSString *)key {
-    if (!_watched) _watched = [NSMutableDictionary dictionary];
-    NSMutableSet *layers = _watched[key];
-    if (!layers) _watched[key] = layers = [NSMutableSet set];
-    if ([layers containsObject:layer]) return;
+    if (!_desired) _desired = [NSMutableDictionary dictionary];
+    NSMutableSet *layers = _desired[key];
+    if (!layers) _desired[key] = layers = [NSMutableSet set];
     [layers addObject:layer];
-    [layer addObserver:self forKeyPath:key options:0 context:NULL];
 }
-- (void)clearWatches {
+- (void)finishWatches {
     for (NSString *key in _watched) for (CALayer *layer in _watched[key])
-        [layer removeObserver:self forKeyPath:key];
-    [_watched removeAllObjects];
+        if (![_desired[key] containsObject:layer]) [layer removeObserver:self forKeyPath:key];
+    for (NSString *key in _desired) for (CALayer *layer in _desired[key])
+        if (![_watched[key] containsObject:layer]) [layer addObserver:self forKeyPath:key options:0 context:NULL];
+    _watched = _desired;
+    _desired = nil;
+    _reconciling = NO;
 }
 - (void)invalidate {
     if (_scheduled || self.reconciling) return;
@@ -80,7 +82,7 @@ static void markSheet(UIViewController *picker);
     [CATransaction commit];
 }
 - (void)dealloc {
-    [self clearWatches];
+    [self finishWatches];
     if (_observer) [NSNotificationCenter.defaultCenter removeObserver:_observer];
     [self maskGlyphs:nil];
     [_glyph removeFromSuperview];
@@ -256,7 +258,6 @@ static void markSheet(UIViewController *picker) {
     SGRSheetMark *mark = objc_getAssociatedObject(picker, &kMarkKey);
     if (!mark || mark.reconciling) return;
     mark.reconciling = YES;
-    [mark clearWatches];
     UIView *root = picker.view;
     NSString *symbol = root.window ? SGRPlayerLocalProductSymbol() : nil;
     UIImage *image = symbol ? SGSymbolImage(symbol) : nil;
@@ -266,7 +267,7 @@ static void markSheet(UIViewController *picker) {
     NSArray *acquired = cardGlyphs(card, mark);
     if (!acquired.count) {
         if (!holdGlyphs(mark)) [mark.glyph removeFromSuperview];
-        mark.reconciling = NO;
+        [mark finishWatches];
         return;
     }
     mark.lost = 0;
@@ -298,7 +299,7 @@ static void markSheet(UIViewController *picker) {
     glyph.frame = frame;
     if (glyph.superview != root) [root addSubview:glyph];
     else if (root.subviews.lastObject != glyph) [root bringSubviewToFront:glyph];
-    mark.reconciling = NO;
+    [mark finishWatches];
 }
 
 %group ConnectSheet

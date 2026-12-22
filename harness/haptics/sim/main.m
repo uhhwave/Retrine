@@ -340,13 +340,44 @@ extern void *HarnessOutputSlot(AudioUnit);
     [b stopChain];
     [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
     HARNESS_CHECK(HarnessHapticsAttachedOutput == _output);
-    for (NSNumber *kind in @[@(AVAudioSessionInterruptionTypeBegan), @(AVAudioSessionInterruptionTypeEnded)]) {
+    void (^interrupt)(AVAudioSessionInterruptionType, AVAudioSessionInterruptionReason) =
+    ^(AVAudioSessionInterruptionType kind, AVAudioSessionInterruptionReason reason) {
         [NSNotificationCenter.defaultCenter postNotificationName:AVAudioSessionInterruptionNotification object:nil
-            userInfo:@{AVAudioSessionInterruptionTypeKey:kind}];
-        HARNESS_AWAIT(HarnessHapticsAttachedOutput == (kind.intValue == AVAudioSessionInterruptionTypeBegan ? NULL : self->_output));
-    }
+            userInfo:@{AVAudioSessionInterruptionTypeKey:@(kind), AVAudioSessionInterruptionReasonKey:@(reason)}];
+    };
+    interrupt(AVAudioSessionInterruptionTypeBegan, 1); // Legacy AVAudioSessionInterruptionReasonAppWasSuspended.
     FakeHapticsTake();
     HARNESS_AWAIT(FakeHapticsTake().kicks > 0);
+    HARNESS_CHECK(HarnessHapticsAttachedOutput == _output);
+    interrupt(AVAudioSessionInterruptionTypeBegan, AVAudioSessionInterruptionReasonDefault);
+    HARNESS_AWAIT(!HarnessHapticsAttachedOutput && !FakeHapticsTake().running);
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    HARNESS_CHECK(!HarnessHapticsAttachedOutput);
+    interrupt(AVAudioSessionInterruptionTypeEnded, AVAudioSessionInterruptionReasonDefault);
+    HARNESS_AWAIT(HarnessHapticsAttachedOutput == self->_output);
+    FakeHapticsTake();
+    HARNESS_AWAIT(FakeHapticsTake().kicks > 0);
+    interrupt(AVAudioSessionInterruptionTypeBegan, AVAudioSessionInterruptionReasonDefault);
+    HARNESS_AWAIT(!HarnessHapticsAttachedOutput && !FakeHapticsTake().running);
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+    HARNESS_CHECK(AudioOutputUnitStop(_output) == noErr);
+    HARNESS_CHECK(AudioOutputUnitStart(_output) == noErr && !HarnessHapticsAttachedOutput);
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    HARNESS_CHECK(HarnessHapticsAttachedOutput == _output);
+    FakeHapticsTake();
+    HARNESS_AWAIT(FakeHapticsTake().kicks > 0);
+    puts("PASS Began before inactive stop and restart, reactivation without Ended resumes taps");
+    HARNESS_CHECK(AudioOutputUnitStop(_output) == noErr);
+    interrupt(AVAudioSessionInterruptionTypeBegan, AVAudioSessionInterruptionReasonDefault);
+    HARNESS_AWAIT(!FakeHapticsTake().running);
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    HARNESS_CHECK(AudioOutputUnitStart(_output) == noErr && !HarnessHapticsAttachedOutput);
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    HARNESS_CHECK(HarnessHapticsAttachedOutput == _output);
+    FakeHapticsTake();
+    HARNESS_AWAIT(FakeHapticsTake().kicks > 0);
+    puts("PASS suspended delivery, balanced interruption, activation without restart and verified output recovery");
     enable(NO);
     HARNESS_CHECK(!HarnessHapticsAttachedOutput);
     SGDSPSetSwitch(SGKeyDSP, YES);

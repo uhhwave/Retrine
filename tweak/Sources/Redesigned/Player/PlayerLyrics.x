@@ -270,17 +270,18 @@ static BOOL horizontalAttribute(NSLayoutAttribute attribute) {
         || attribute == NSLayoutAttributeCenterX || attribute == NSLayoutAttributeWidth;
 }
 
-static BOOL restoreColumn(SGRLyricsColumn *column) {
+static BOOL restoreColumn(SGRLyricsColumn *column, UIView *stack, UIView *host) {
+    if (!column.autoresizing) [NSLayoutConstraint deactivateConstraints:@[column.left, column.width]];
+    if (![stack isDescendantOfView:host]) return NO;
     if (column.autoresizing) {
-        CGRect frame = column.stack.frame;
+        CGRect frame = stack.frame;
         // Restore only the horizontal values we still own; Spotify's latest vertical layout stays.
         if (frame.origin.x == column.placedFrame.origin.x) frame.origin.x = column.originalFrame.origin.x;
         if (frame.size.width == column.placedFrame.size.width) frame.size.width = column.originalFrame.size.width;
-        if (CGRectEqualToRect(frame, column.stack.frame)) return NO;
-        column.stack.frame = frame;
+        if (CGRectEqualToRect(frame, stack.frame)) return NO;
+        stack.frame = frame;
         return YES;
     }
-    [NSLayoutConstraint deactivateConstraints:@[column.left, column.width]];
     [NSLayoutConstraint activateConstraints:column.original];
     return YES;
 }
@@ -295,8 +296,9 @@ static void placeColumn(UIView *host, BOOL open) {
         sg_placingColumn = NO;
         return;
     }
-    if (column && column.stack != stack) {
-        changed = restoreColumn(column);
+    UIView *stored = column.stack;
+    if (column && (!stored || stored != stack)) {
+        changed = restoreColumn(column, stored, host);
         objc_setAssociatedObject(host, &kColumnKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         column = nil;
         if (changed) [host setNeedsLayout];

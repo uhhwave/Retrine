@@ -66,7 +66,8 @@ def setting(name):
 
 DEFAULT_PORT = 8085
 PORT = int(setting("PHONE_PORT") or DEFAULT_PORT)
-DEVICE_PORT = int(setting("PHONE_DEVICE_PORT") or DEFAULT_PORT)
+DEVICE_PORT_SETTING = setting("PHONE_DEVICE_PORT")
+DEVICE_PORT = int(DEVICE_PORT_SETTING or DEFAULT_PORT)
 UDID = setting("PHONE_UDID")
 # Tailscale destination. Authentication uses PHONE_TOKEN or reads the stored key through the cable;
 # that lookup bypasses HOST so it never needs the credential it is trying to retrieve.
@@ -147,7 +148,7 @@ def ensure_tunnel():
         if not shutil.which("iproxy"):
             sys.exit(f"nothing answers on 127.0.0.1:{PORT} and there is no iproxy (brew install libimobiledevice)")
         args = ["iproxy", "-s", "127.0.0.1", "-l", "-u", UDID, f"{PORT}:{DEVICE_PORT}"] if UDID else [
-            "iproxy", f"{PORT}:{PORT}"]
+            "iproxy", f"{PORT}:{DEVICE_PORT if DEVICE_PORT_SETTING else PORT}"]
         try:
             subprocess.Popen(args, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         except OSError:

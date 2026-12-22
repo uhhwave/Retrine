@@ -53,13 +53,14 @@ static void checkModelListLRU(void) {
         __block NSArray *models;
         NSUInteger page = modelPageRequests.count;
         SGLyricsAIModelLoad *load = SGLyricsAIFetchModels(SGLyricsAIOpenAI, fresh, ^(NSArray *list, NSString *problem) {
-            CHECK(!problem && list);
+            CHECK(NSThread.isMainThread && !problem && list);
             models = list;
         });
         if (hit) CHECK(!load);
         else {
             CHECK(load);
             modelPageDeliver(page, @{@"data": @[@{@"id": expected}]}, 200, nil);
+            waitFor(^BOOL { return models != nil; });
         }
         CHECK([[models valueForKey:@"id"] isEqual:@[expected]]);
     };

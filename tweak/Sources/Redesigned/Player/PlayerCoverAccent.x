@@ -18,7 +18,7 @@ static NSInteger sg_cover = -1;   // 0xRRGGBB while a cover gives one, else -1
 static __weak UIView *sg_stack;   // the bottom stack last painted
 static BOOL sg_coverInactive;
 static BOOL sg_coverDirty;
-static char kOriginalKey, kTintedKey, kTintedCoverKey, kInkKey, kOriginalFillKey, kOriginalStrokeKey;
+static char kOriginalKey, kPaintedBackgroundKey, kTintedKey, kTintedCoverKey, kInkKey, kOriginalFillKey, kOriginalStrokeKey;
 static char kPaintedFillKey, kPaintedStrokeKey;
 
 static BOOL coverAppIsActive(void) {
@@ -147,13 +147,26 @@ static void paintImageView(UIImageView *view) {
 static void paintBackground(UIView *view) {
     UIColor *original = objc_getAssociatedObject(view, &kOriginalKey);
     UIColor *current = view.backgroundColor;
-    if (!original && !SGRAccentIsToken(current)) return;
+    if (original) {
+        BOOL owned = !SGRAccentIsToken(current) && [current isEqual:objc_getAssociatedObject(view, &kPaintedBackgroundKey)];
+        if (!owned || sg_cover < 0) {
+            objc_setAssociatedObject(view, &kOriginalKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(view, &kPaintedBackgroundKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (owned) view.backgroundColor = original;
+            original = nil;
+        }
+    }
+    if (sg_cover < 0) return;
     if (!original) {
+        if (!SGRAccentIsToken(current)) return;
         original = current;
         objc_setAssociatedObject(view, &kOriginalKey, original, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    UIColor *color = sg_cover < 0 ? original : [coverColor() colorWithAlphaComponent:SGRAccentSource(original).alpha];
-    if (![view.backgroundColor isEqual:color]) view.backgroundColor = color;
+    UIColor *color = [coverColor() colorWithAlphaComponent:SGRAccentSource(original).alpha];
+    if (current == original || ![current isEqual:color]) {
+        view.backgroundColor = color;
+        objc_setAssociatedObject(view, &kPaintedBackgroundKey, color, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
 }
 
 static void paintShape(CAShapeLayer *layer) {

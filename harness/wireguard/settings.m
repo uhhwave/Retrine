@@ -1,7 +1,10 @@
 // UIKit integration fixture. Real settings controller/localization, stubbed tunnel service.
 #import <Security/Security.h>
+#import <stdatomic.h>
 #import "Shared/WireGuard/SGWGSettingsController.h"
 #import "Shared/WireGuard/SGWGCore.h"
+#import "Shared/WireGuard/SGWGSettingsState.h"
+#import "Core/SGLocalize.h"
 
 @interface SGWGSettingsController (WGSettingsHarness)
 - (void)importText:(NSString *)text fromPasteboard:(BOOL)fromPasteboard;
@@ -75,7 +78,8 @@ static BOOL recoveryFixture, readyFixture;
 static SGWGState currentStateFixture = SGWGStateOff;
 static NSString *savedKindFixture = @"wireguard";
 static BOOL supportedOSFixture = YES;
-static BOOL hasProfileFixture;
+static atomic_bool hasProfileFixture;
+static dispatch_block_t duringSnapshot;
 static BOOL importSucceedsFixture;
 static SGWGFailureReason currentFailureFixture = SGWGFailureNone;
 static SGWGFailureReason preflightFailureFixture = SGWGFailureNone;
@@ -88,8 +92,6 @@ SGWGLyricsRoute SGWGSettingLyricsRoute(void) { return lyricsRoute; }
 void SGWGSetSettingLyricsRoute(SGWGLyricsRoute value) { lyricsRoute = value; }
 NSString *SGWGSettingKind(void) { return savedKindFixture; }
 NSDictionary *SGWGSettingExternalProxy(void) { return @{}; }
-BOOL SGWGHasStoredProxyPassword(void) { return NO; }
-BOOL SGWGCheckProxyPassword(OSStatus *outStatus) { if (outStatus) *outStatus = errSecItemNotFound; return NO; }
 BOOL SGWGSaveConnection(NSString *k, NSString *h, NSString *p, NSString *u, NSString *pw, NSString **reason) { savedKindFixture = k; return YES; }
 NSString *SGWGActiveKind(void) { return @""; }
 BOOL SGWGActiveThisLaunch(void) { return recoveryFixture; }
@@ -99,26 +101,41 @@ SGWGAdmissionStatus SGWGInspectAdmission(void) { return SGWGAdmissionOK; }
 SGWGEngineLoadStatus SGWGPreflightEngineLoad(void) { return SGWGEngineLoadOK; }
 SGWGFailureReason SGWGCurrentFailureReason(void) { return currentFailureFixture; }
 SGWGFailureReason SGWGPreflightFailureReason(NSString *kind, OSStatus *outCredentialStatus) {
+    HARNESS_CHECK(NSThread.isMainThread);
     if (outCredentialStatus) *outCredentialStatus = preflightCredStatusFixture;
     return preflightFailureFixture;
 }
 OSStatus SGWGFailedCredentialStatus(void) { return failedCredStatusFixture; }
 BOOL SGWGReady(void) { return readyFixture; }
-dispatch_block_t SGWGRecoveryPresentationCompletion(void) {
-    static BOOL presented;
-    if (readyFixture || presented) return nil;
+BOOL SGWGExternalRoutePending(NSString *kind) { return recoveryFixture && [kind isEqual:SGWGKindSOCKS5]; }
+dispatch_block_t SGWGRecoveryPresentationCompletion(BOOL *restartRequired) {
+    static BOOL presented, restarted;
+    *restartRequired = readyFixture;
+    if (readyFixture) {
+        if (restarted) return nil;
+        return ^{ restarted = YES; };
+    }
+    if (presented) return nil;
     return ^{ presented = YES; };
 }
 BOOL SGWGGuardsInstalled(void) { return NO; }
 SGWGState SGWGCurrentState(void) { return currentStateFixture; }
-BOOL SGWGHasProfile(void) { return hasProfileFixture; }
-BOOL SGWGCheckProfile(OSStatus *outStatus) {
-    if (outStatus) *outStatus = hasProfileFixture ? errSecSuccess : errSecItemNotFound;
-    return hasProfileFixture;
-}
 NSDictionary *SGWGStoredProfileSummary(void) {
     if (!hasProfileFixture) return nil;
     return @{@"addresses": @[@"10.2.0.2/32"], @"dns": @[@"10.2.0.1"], @"endpoint": @"1.2.3.4:51820", @"mtu": @1280, @"keepalive": @25, @"presharedKey": @NO};
+}
+SGWGFailureReason SGWGReadSettingsSnapshot(NSString *kind, OSStatus *status, BOOL *present, NSDictionary **summary) {
+    HARNESS_CHECK(!NSThread.isMainThread);
+    BOOL tunnel = [kind isEqual:SGWGKindWireGuard];
+    *summary = tunnel ? SGWGStoredProfileSummary() : nil;
+    *present = tunnel ? *summary != nil : [kind isEqual:SGWGKindHTTPS];
+    *status = *present ? errSecSuccess : errSecItemNotFound;
+    SGWGFailureReason reason = *present ? SGWGFailureNone :
+        (tunnel ? SGWGFailureProfileMissing : SGWGFailureProxyPasswordMissing);
+    dispatch_block_t step = duringSnapshot;
+    duringSnapshot = nil;
+    if (step) dispatch_sync(dispatch_get_main_queue(), step);
+    return reason;
 }
 BOOL SGWGImportProfile(NSString *text, NSString **reason) {
     if (!importSucceedsFixture) return NO;
@@ -161,14 +178,80 @@ static void checkPendingRecovery(void) {
             [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
             dispatch_async(dispatch_get_main_queue(), ^{
                 HARNESS_CHECK(alerts == 1);
-                method_setImplementation(present, original);
-                imp_removeBlock(capture);
-                SGHarnessEndTimerCapture();
-                puts("PASS background structural failure is presented once on foreground without status polling");
-                exit(0);
+                readyFixture = YES;
+                SGWGNotifyRecovery();
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    HARNESS_CHECK(alerts == 2);
+                    HARNESS_CHECK([lastMessage isEqual:SGL(@"settings.wireguard.restart_message", @"Fully close and reopen Spotify to apply this setting.")]);
+                    method_setImplementation(present, original);
+                    imp_removeBlock(capture);
+                    SGHarnessEndTimerCapture();
+                    puts("PASS foreground outage and recovered restart notices are presented separately");
+                    exit(0);
+                });
             });
         });
     });
+}
+
+static void afterSnapshots(SGWGSettingsController *page, dispatch_block_t check) {
+    dispatch_queue_t queue = [page valueForKey:@"statusQueue"];
+    dispatch_async(queue, ^{ dispatch_async(dispatch_get_main_queue(), check); });
+}
+
+static void checkDismissal(dispatch_block_t done) {
+    __block SGWGSettingsController *page = [SGWGSettingsController new];
+    __weak SGWGSettingsController *weakPage = page;
+    duringSnapshot = ^{
+        [page viewDidDisappear:NO];
+        page = nil;
+        HARNESS_CHECK(!weakPage);
+    };
+    @autoreleasepool {
+        [page loadViewIfNeeded];
+        afterSnapshots(page, done);
+    }
+}
+
+static void checkSnapshotRaces(SGWGSettingsController *page, dispatch_block_t done) {
+    UISegmentedControl *kind = [page valueForKey:@"kindControl"];
+    UITextField *password = [page valueForKey:@"passField"];
+    UITextField *host = [page valueForKey:@"hostField"];
+    savedKindFixture = SGWGKindWireGuard;
+    importSucceedsFixture = YES;
+    hasProfileFixture = NO;
+    duringSnapshot = ^{
+        HARNESS_CHECK([page tableView:page.tableView numberOfRowsInSection:2] == 1);
+        savedKindFixture = SGWGKindSOCKS5;
+        duringSnapshot = ^{
+            // The pre-import result has reached the main queue, but must not replace the loading row.
+            HARNESS_CHECK([page tableView:page.tableView numberOfRowsInSection:2] == 1);
+        };
+        [page importText:@"[Interface]\n" fromPasteboard:NO];
+        afterSnapshots(page, ^{
+            HARNESS_CHECK(kind.selectedSegmentIndex == 0);
+            HARNESS_CHECK([page tableView:page.tableView numberOfRowsInSection:2] == 7);
+            duringSnapshot = ^{
+                duringSnapshot = ^{
+                    HARNESS_CHECK(!password.placeholder.length && kind.selectedSegmentIndex == 2);
+                };
+                kind.selectedSegmentIndex = 2;
+                [kind sendActionsForControlEvents:UIControlEventValueChanged];
+                host.text = @"edited.example";
+                password.text = NSUUID.UUID.UUIDString;
+                NSString *edited = password.text;
+                afterSnapshots(page, ^{
+                    HARNESS_CHECK([password.placeholder isEqual:SGL(@"settings.wireguard.password_saved", @"saved (leave empty to keep)")]);
+                    HARNESS_CHECK([password.text isEqual:edited] && [host.text isEqual:@"edited.example"]);
+                    host.text = password.text = nil;
+                    checkDismissal(done);
+                });
+            };
+            kind.selectedSegmentIndex = 1;
+            [kind sendActionsForControlEvents:UIControlEventValueChanged];
+        });
+    };
+    [page reloadState];
 }
 
 @interface WGSettingsApp : UIResponder <UIApplicationDelegate>
@@ -194,7 +277,8 @@ static void checkPendingRecovery(void) {
         }];
         return YES;
     }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+    [page loadViewIfNeeded];
+    afterSnapshots(page, ^{
         HARNESS_CHECK([page numberOfSectionsInTableView:page.tableView] == 6);
         HARNESS_CHECK([page tableView:page.tableView numberOfRowsInSection:3] == 3);
         [page tableView:page.tableView didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:3]];
@@ -271,6 +355,19 @@ static void checkPendingRecovery(void) {
         HARNESS_CHECK([savedKindFixture isEqualToString:SGWGKindSOCKS5] && [alertMessage containsString:@"libsgwg.dylib"]);
         enabled = NO;
         preflightFailureFixture = SGWGFailureNone;
+        [page saveConnection];
+        HARNESS_CHECK([savedKindFixture isEqual:SGWGKindWireGuard]);
+        toggle.on = YES;
+        [toggle sendActionsForControlEvents:UIControlEventValueChanged];
+        HARNESS_CHECK(enabled && toggle.on);
+        alertTitle = alertMessage = nil;
+        recoveryFixture = YES;
+        kind.selectedSegmentIndex = 3;
+        [kind sendActionsForControlEvents:UIControlEventValueChanged];
+        [page saveConnection];
+        HARNESS_CHECK([savedKindFixture isEqual:SGWGKindSOCKS5] && !alertTitle);
+        recoveryFixture = NO;
+        enabled = NO;
 
         // 5. Unsupported OS keeps switch interactive so alert explains why, and restore fixture state.
         alertTitle = alertMessage = nil;
@@ -304,15 +401,21 @@ static void checkPendingRecovery(void) {
         importSucceedsFixture = NO;
         preflightFailureFixture = SGWGFailureNone;
         preflightCredStatusFixture = errSecSuccess;
-        method_setImplementation(present, original);
-        imp_removeBlock(capture);
         [page reloadState];
-        if ([NSProcessInfo.processInfo.arguments containsObject:@"proxy"]) {
-            kind.selectedSegmentIndex = 3;
-            [kind sendActionsForControlEvents:UIControlEventValueChanged];
-        }
-        printf("PASS WireGuard settings: mode changes, secure password, dark style, localized rows\n");
-        fflush(stdout);
+        afterSnapshots(page, ^{
+            checkSnapshotRaces(page, ^{
+                method_setImplementation(present, original);
+                imp_removeBlock(capture);
+                hasProfileFixture = NO;
+                importSucceedsFixture = NO;
+                savedKindFixture = [NSProcessInfo.processInfo.arguments containsObject:@"proxy"] ? SGWGKindSOCKS5 : SGWGKindWireGuard;
+                [page reloadState];
+                afterSnapshots(page, ^{
+                    printf("PASS WireGuard settings: mode changes, secure password, dark style, localized rows, asynchronous snapshots\n");
+                    fflush(stdout);
+                });
+            });
+        });
     });
     return YES;
 }

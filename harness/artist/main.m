@@ -155,7 +155,6 @@ static void checkPageIndicator(UIView *host) {
 + (instancetype)saved { return [[self alloc] initWithRawValue:1]; }
 + (instancetype)banned { return [[self alloc] initWithRawValue:2]; }
 + (instancetype)none { return [[self alloc] initWithRawValue:4]; }
-- (BOOL)contains:(SPTCollectionPlatformState *)other { return (_rawValue & other.rawValue) == other.rawValue; }
 @end
 
 @interface MockRequestToken : NSObject
@@ -618,7 +617,7 @@ static void verifyPlay(UIView *root) {
     [info layoutIfNeeded];
     UIControl *play = [info valueForKey:@"play"];
     UIControl *about = [info valueForKey:@"shuffle"];
-    UIView *follow = [info valueForKey:@"trailing"], *shuffle = about;
+    UIControl *follow = [info valueForKey:@"trailing"], *shuffle = about;
     HARNESS_CHECK(!about.hidden && [about.accessibilityLabel isEqual:@"About"]);
     [about layoutIfNeeded];
     HARNESS_CHECK([buttonGlyph(about).tintColor isEqual:SGRSecondary()] &&
@@ -627,6 +626,9 @@ static void verifyPlay(UIView *root) {
         [UIImageSymbolConfiguration configurationWithWeight:UIImageSymbolWeightMedium]];
     HARNESS_CHECK([buttonGlyph(about).image isEqual:[infoSymbol imageWithAlignmentRectInsets:UIEdgeInsetsZero]]);
     HARNESS_AWAIT([buttonGlyph(follow).image isEqual:[UIImage systemImageNamed:@"star"]]);
+    HARNESS_CHECK(!follow.hidden && follow.userInteractionEnabled && !buttonGlyph(follow).hidden);
+    [follow sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_AWAIT([buttonGlyph(follow).image isEqual:[UIImage systemImageNamed:@"star.fill"]]);
     artistHarnessRoute = nil;
     [about sendActionsForControlEvents:UIControlEventTouchUpInside];
     HARNESS_CHECK([artistHarnessRoute.absoluteString isEqual:@"spotify:artist:7n2wHs1TKAczGzO7Dd2rGr:about"]);
@@ -1094,6 +1096,7 @@ static void verifyTitle(UIView *root, BOOL rtl) {
 
     // What the redesign's Follow draws: nothing before the state, then the glyph for it. A tap on it at
     // 2.5 s, which Spotify answers with Following.
+    BOOL checkPlay = [NSProcessInfo.processInfo.arguments containsObject:@"verify-play"];
     for (NSNumber *when in @[@0.5, @1.5, @2.5, @3.0]) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(when.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             NSMutableArray *lines = [NSMutableArray array];
@@ -1121,7 +1124,7 @@ static void verifyTitle(UIView *root, BOOL rtl) {
                                   v.userInteractionEnabled, v.accessibilityLabel, [drawn componentsJoinedByString:@", "]]];
             }
             NSLog(@"[harness] follow at %.1fs: %@", when.doubleValue, [lines componentsJoinedByString:@" | "]);
-            if (when.doubleValue == 2.5) [tapped sendActionsForControlEvents:UIControlEventTouchUpInside];
+            if (!checkPlay && when.doubleValue == 2.5) [tapped sendActionsForControlEvents:UIControlEventTouchUpInside];
         });
     }
 
@@ -1166,7 +1169,7 @@ static void verifyTitle(UIView *root, BOOL rtl) {
               pinned ? NSStringFromCGRect(pinned.frame) : @"MISSING", pinned.alpha);
     });
     UIView *rootView = root.view;
-    if ([NSProcessInfo.processInfo.arguments containsObject:@"verify-play"])
+    if (checkPlay)
         HarnessWhen(@"artist play and field colour", ^BOOL {
             return [veilFind(rootView, @"SGRHeaderInfo") valueForKey:@"play"] && [veilFind(rootView, @"SGRArtistHero") valueForKey:@"fieldColor"];
         }, ^{ verifyPlay(rootView); });

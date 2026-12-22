@@ -3,11 +3,13 @@
 #import <stdatomic.h>
 
 extern NSString *SGHarnessPlayingTrack;
+extern void (^SGHarnessSavedLoad)(NSArray *, void (^)(BOOL));
 extern void (^SGHarnessAIRequested)(NSString *kind, NSString *track);
 static atomic_bool reviewReadOffMain;
 
 @interface SGRKaraokeView (PublicationHarness)
 - (void)placeLinesWithBudget:(NSTimeInterval)budget;
+- (NSNumber *)browseAnchorAt:(CGFloat *)viewportY;
 @end
 
 @interface SGPublicationView : SGRKaraokeView
@@ -56,6 +58,69 @@ static BOOL reviewShowsText(UIView *view, NSString *text) {
     if ([view isKindOfClass:UILabel.class] && [((UILabel *)view).text isEqualToString:text]) return YES;
     for (UIView *child in view.subviews) if (reviewShowsText(child, text)) return YES;
     return NO;
+}
+
+static void savedLoadChecks(UIWindow *window) {
+    NSString *previous = SGHarnessPlayingTrack;
+    SGPublicationView *view = [[SGPublicationView alloc] initWithFrame:CGRectMake(0, 0, 360, 600)];
+    view.traitOverrides.displayScale = 2;
+    [window addSubview:view];
+    UIScrollView *scroll = [view valueForKey:@"scroll"];
+    UIView *(^row)(void) = ^UIView * { return [view valueForKey:@"shown"][@0]; };
+    if (!SGHarnessSavedTranslations) SGHarnessSavedTranslations = [NSMutableDictionary dictionary];
+    for (NSString *test in @[@"unchanged", @"error", @"metadata", @"addition", @"replacement", @"removal", @"stale"]) {
+        SGHarnessPlayingTrack = [@"saved-" stringByAppendingString:test];
+        NSString *key = [SGHarnessPlayingTrack stringByAppendingString:@"|en"];
+        SGKaraokeLine *line = sungLine(0, @"bonjour");
+        BOOL adding = [test isEqual:@"addition"], removing = [test isEqual:@"removal"];
+        BOOL metadata = [test isEqual:@"metadata"], replacing = [test isEqual:@"replacement"];
+        if (!adding) line.translation = @"hello";
+        line.translationMade = !adding && !metadata;
+        NSArray *lines = @[line, sungLine(4000, @"salut")];
+        SGKaraokeKeepLines(SGHarnessPlayingTrack, lines);
+        __block void (^reply)(BOOL);
+        SGHarnessSavedLoad = ^(NSArray *source, void (^finish)(BOOL)) {
+            if (source == lines) reply = finish;
+            else finish(YES);
+        };
+        autoTick(view);
+        HARNESS_AWAIT(reply && row() && [[view valueForKey:@"languageReady"] boolValue]);
+        HarnessDrainLyricsWork();
+        SGHarnessSavedLoad = nil;
+        if ([test isEqual:@"stale"]) {
+            SGHarnessPlayingTrack = @"saved-next";
+            SGKaraokeKeepLines(SGHarnessPlayingTrack, @[sungLine(0, @"next")]);
+            autoTick(view);
+            HARNESS_AWAIT([row().accessibilityLabel isEqual:@"next"]);
+            UIView *next = row();
+            reply(YES);
+            HarnessDrainLyricsWork();
+            check(row() == next && !row().accessibilityValue.length && [line.translation isEqual:@"hello"],
+                  @"a superseded saved read changes neither the old model nor the next song");
+            continue;
+        }
+        [scroll.delegate scrollViewWillBeginDragging:scroll];
+        scroll.contentOffset = CGPointMake(0, 24);
+        CGFloat y, after;
+        NSNumber *anchor = [view browseAnchorAt:&y];
+        UIView *before = row();
+        if (metadata) {
+            check(!item(view, @"Translate Again"), @"provider text starts without generated actions");
+            line.translationMade = YES;
+        }
+        if (!removing) SGHarnessSavedTranslations[key] = @{@"bonjour": replacing || adding ? @"welcome" : [@"hello" mutableCopy]};
+        reply(![test isEqual:@"error"]);
+        HarnessDrainLyricsWork();
+        NSString *expected = removing ? @"" : replacing || adding ? @"welcome" : @"hello";
+        BOOL stable = [anchor isEqual:[view browseAnchorAt:&after]] && fabs(y - after) < 1;
+        check(stable && [(row().accessibilityValue ?: @"") isEqual:expected] &&
+              (adding || replacing || removing || row() == before) &&
+              (!!item(view, @"Translate Again") == !removing),
+              [@"saved translation retains browse anchor and correct text, menu and row: " stringByAppendingString:test]);
+        [SGHarnessSavedTranslations removeObjectForKey:key];
+    }
+    [view removeFromSuperview];
+    SGHarnessPlayingTrack = previous;
 }
 
 #include "round-two-check.inc"
@@ -127,6 +192,7 @@ static void reviewChecks(UIWindow *window) {
     [args setBool:NO forKey:@"ai"];
     [args removeObjectForKey:@"translateTo"];
     roundTwoChecks(window);
-    songLanguageChecks();
+    savedLoadChecks(window);
+    songLanguageChecks(window);
     extrasChecks(window);
 }

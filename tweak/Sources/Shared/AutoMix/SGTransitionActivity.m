@@ -1,5 +1,6 @@
 #import "SGTransitionActivity.h"
 #import "SGTransitionCommands.h"
+#import "SGTransitionFactsInternal.h"
 #import "AutoMix.h"
 #import "AutoMixPreview.h"
 #import "Shared/Player/PlayerState.h"
@@ -191,8 +192,11 @@ static BOOL usablePlan(SGTransitionFacts *plan) {
     if (_interrupted) {
         NSString *uid = [_interrupted respondsToSelector:@selector(UID)] ? _interrupted.UID : nil;
         if (matches(state.track, SGURIString(_interrupted.URI), uid)) {
+            uint64_t command = _command;
+            SGAutoMixRefreshTransition();
+            if (!_enabled || _inactive || !_interrupted || state != SGPlayerState() || !canPlay(state)) return;
             SGTransitionFacts *plan = SGAutoMixCurrentTransition();
-            if (!usablePlan(plan) || !SGTransitionCommandConfirmed(_command, state, plan.timesKnown ? plan.outStart : INFINITY)) return;
+            if (!usablePlan(plan) || !SGTransitionCommandConfirmed(command, state, plan.timesKnown ? plan.outStart : INFINITY)) return;
         }
         _interrupted = nil;
     }

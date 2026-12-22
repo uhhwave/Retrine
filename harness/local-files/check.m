@@ -6,6 +6,7 @@
 #import <ImageIO/ImageIO.h>
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "load.h"
+#import "../harness-wait.h"
 #include <dlfcn.h>
 #include <spawn.h>
 #include <sys/wait.h>
@@ -36,14 +37,27 @@ static NSString *const legacyCoverName = @"11111111-1111-4111-8111-111111111111.
 @interface CoverProtection : NSObject
 @property(atomic, getter=isProtectedDataAvailable) BOOL protectedDataAvailable;
 @end
-@implementation CoverProtection @end
+@implementation CoverProtection
+@synthesize protectedDataAvailable = _protectedDataAvailable;
+- (BOOL)isProtectedDataAvailable {
+    CHECK(NSThread.isMainThread);
+    return _protectedDataAvailable;
+}
+- (void)setProtectedDataAvailable:(BOOL)available {
+    _protectedDataAvailable = available;
+}
+@end
 static CoverProtection *protection;
 static IMP originalApplication;
 static void installProtectionFixture(void) {
     protection = [CoverProtection new];
     protection.protectedDataAvailable = YES;
     Method method = class_getClassMethod(UIApplication.class, @selector(sharedApplication));
-    originalApplication = method_setImplementation(method, imp_implementationWithBlock(^id(id cls) { return protection; }));
+    originalApplication = method_setImplementation(method, imp_implementationWithBlock(^id(id cls) {
+        CHECK(NSThread.isMainThread);
+        return protection;
+    }));
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidFinishLaunchingNotification object:nil];
 }
 static void removeProtectionFixture(void) {
     Method method = class_getClassMethod(UIApplication.class, @selector(sharedApplication));
@@ -104,15 +118,73 @@ static void unavailableCache(NSString *mode) {
     NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
     NSDictionary *stored = [store dictionaryForKey:SGKeyLocalFileEdits];
     CHECK(stored[recoveryURI][@"cover"]);
+    if ([mode isEqual:@"--mixed"]) {
+        NSMutableDictionary *mixed = [stored mutableCopy];
+        NSString *legacy = @"spotify:local:A:B:C:1";
+        mixed[legacy] = @{@"title": @"Legacy"};
+        NSArray *bad = @[@{@"album": @1}, @{@"artist": @[]}, @{@"title": @{}}, @{@"number": @"bad"},
+                         @{@"cover": @"../bad.jpg"}, @{@"cover": @".."}, @{@"cover": @1}, @42];
+        for (NSUInteger i = 0; i < bad.count; i++) mixed[[legacy stringByAppendingFormat:@"%lu", (unsigned long)i]] = bad[i];
+        mixed[@"spotify:local:broken"] = @{@"title": @"bad"};
+        [store setObject:mixed forKey:SGKeyLocalFileEdits];
+        CHECK([SGLocalFileInfo(legacy)[@"title"] isEqual:@"Legacy"]);
+        CHECK(SGLocalFileEditFor(recoveryURI)[@"cover"]);
+        CHECK(!SGLocalFileEditFor(@"spotify:local:broken"));
+        for (NSUInteger i = 0; i < bad.count; i++) CHECK(!SGLocalFileEditFor([legacy stringByAppendingFormat:@"%lu", (unsigned long)i]));
+        CHECK([[store objectForKey:SGKeyLocalFileEdits] isEqual:mixed]);
+        CHECK(SGLocalFileSaveEdit(legacy, @{@"title": @"Legacy"}, square(), YES));
+        CHECK([SGLocalFileLyricsKey(legacy) isEqual:legacy]);
+        CHECK([store dictionaryForKey:SGKeyLocalFileEdits][recoveryURI][@"cover"]);
+        CHECK(SGLocalFileSaveEdit(legacy, @{}, nil, NO));
+        removeProtectionFixture();
+        puts("edits: mixed rows isolated; legacy cover-only save preserves lyrics key");
+        return;
+    }
     id invalid = [mode isEqual:@"--invalid-root"] ? (id)@[] :
                  [mode isEqual:@"--invalid-row"] ? (id)@{recoveryURI: @42} : nil;
     BOOL locked = [mode isEqual:@"--protected"];
-    if (locked) protection.protectedDataAvailable = NO;
+    if (locked) {
+        protection.protectedDataAvailable = NO;
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationProtectedDataWillBecomeUnavailable object:nil];
+    }
     else if (invalid) [store setObject:invalid forKey:SGKeyLocalFileEdits];
     else [store removeObjectForKey:SGKeyLocalFileEdits];
-    CHECK(!SGLocalFileEditFor(recoveryURI));
+    __block NSDictionary *first;
+    dispatch_semaphore_t finished = dispatch_semaphore_create(0);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        first = SGLocalFileEditFor(recoveryURI);
+        dispatch_semaphore_signal(finished);
+    });
+    CHECK(!dispatch_semaphore_wait(finished, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)));
+    CHECK(!first);
+    if (locked || invalid) {
+        NSString *directory = SGLocalFileCoversDirectory();
+        NSFileManager *files = NSFileManager.defaultManager;
+        NSSet *before = [NSSet setWithArray:[files contentsOfDirectoryAtPath:directory error:nil]];
+        __block BOOL notified = NO;
+        id observer = [NSNotificationCenter.defaultCenter addObserverForName:SGLocalFileEditsDidChangeNotification
+            object:nil queue:nil usingBlock:^(NSNotification *notification) { notified = YES; }];
+        CHECK(!SGLocalFileSaveEdit(recoveryURI, @{@"title": @"Refused"}, square(), NO));
+        [NSNotificationCenter.defaultCenter removeObserver:observer];
+        CHECK(!notified && !SGLocalFileEditFor(recoveryURI));
+        CHECK([[store objectForKey:SGKeyLocalFileEdits] isEqual:invalid ?: stored]);
+        CHECK([before isEqual:[NSSet setWithArray:[files contentsOfDirectoryAtPath:directory error:nil]]]);
+    }
     protection.protectedDataAvailable = YES;
     [store setObject:stored forKey:SGKeyLocalFileEdits];
+    if (locked) {
+        __block NSDictionary *recovered;
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        id observer = [center addObserverForName:SGLocalFileEditsDidChangeNotification object:nil queue:nil
+            usingBlock:^(NSNotification *note) {
+                CHECK(NSThread.isMainThread);
+                if (!note.object || [note.object isEqual:recoveryURI]) recovered = SGLocalFileEditFor(recoveryURI);
+            }];
+        [center postNotificationName:UIApplicationProtectedDataDidBecomeAvailable object:nil];
+        HARNESS_AWAIT([recovered[@"cover"] isEqual:stored[recoveryURI][@"cover"]]);
+        [center removeObserver:observer];
+        puts("edits: unlock notification recovers the same URI without a save");
+    }
     CHECK([SGLocalFileEditFor(recoveryURI)[@"cover"] isEqual:stored[recoveryURI][@"cover"]]);
     CHECK([store synchronize]);
     removeProtectionFixture();
@@ -122,7 +194,7 @@ static void unavailableCache(NSString *mode) {
 static void recoveryChecks(void) {
     extern char **environ;
     for (NSString *mode in @[@"--legacy", @"--unavailable", @"--invalid-root",
-                            @"--invalid-row", @"--protected"]) {
+                            @"--invalid-row", @"--protected", @"--mixed"]) {
         const char *executable = NSProcessInfo.processInfo.arguments.firstObject.fileSystemRepresentation;
         char *args[] = {(char *)executable, (char *)mode.UTF8String, NULL};
         pid_t child;

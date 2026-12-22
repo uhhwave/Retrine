@@ -20,6 +20,12 @@ extern NSString *SAPExportTestHome;
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <unistd.h>
+#ifdef SAP_EXPORT_TESTING
+static int (*SAPExportTestFstatHook)(int,struct stat *)=NULL;
+static int exportFstat(int fd,struct stat *st){return SAPExportTestFstatHook?SAPExportTestFstatHook(fd,st):fstat(fd,st);}
+#else
+#define exportFstat fstat
+#endif
 
 // One track: native cache file -> storage envelope -> media layer -> complete,
 // validated Ogg in the export folder. Also file-level helpers the export job
@@ -78,27 +84,50 @@ static NSArray *orderedCandidates(NSArray *observed,NSString *legacyIdentifier) 
     }];
     return list;
 }
+static BOOL isLookupOpenIOError(int err) {
+    return err!=ENOENT&&err!=ENOTDIR&&err!=ELOOP;
+}
+static BOOL isEnvelopeIOError(const char *status) {
+    return status&&(!strcmp(status,"seek_failed")||!strcmp(status,"header_read_failed")||
+                    !strcmp(status,"block_table_read_failed")||!strcmp(status,"output_reset_failed")||
+                    !strcmp(status,"payload_copy_failed"));
+}
+static BOOL isOggValidationIOError(SAPOggExportStatus status) {
+    return status==SAPOggExportSeekFailed||status==SAPOggExportTellFailed||status==SAPOggExportReadFailed;
+}
 static BOOL writeExportFile(FILE *temporary,NSURL *folder,NSUInteger number,NSString *title,
-                            uint64_t start,uint64_t length,NSURL **result,BOOL (^cancelled)(void)) {
+                            uint64_t start,uint64_t length,NSURL **result,BOOL (^cancelled)(void),BOOL *ioFailed) {
+    if(ioFailed)*ioFailed=NO;
+    if(cancelled&&cancelled())return NO;
     NSFileManager *fm=NSFileManager.defaultManager;
     NSString *name=[NSString stringWithFormat:@"%@.ogg",safeName(title)];
     NSURL *destination=[folder URLByAppendingPathComponent:name];
-    FILE *out=fopen(destination.path.fileSystemRepresentation,"wb");
-    if(!out)return NO;
-    BOOL ok=!fseeko(temporary,(off_t)start,SEEK_SET);uint64_t remaining=length;uint8_t buffer[65536];
+    NSURL *staged=[destination URLByAppendingPathExtension:@"export-tmp"];
+    FILE *out=fopen(staged.path.fileSystemRepresentation,"wb");
+    if(!out){if(ioFailed)*ioFailed=YES;return NO;}
+    BOOL ok=!fseeko(temporary,(off_t)start,SEEK_SET),wasCancelled=NO;uint64_t remaining=length;uint8_t buffer[65536];
     while(ok&&remaining) {
-        if(cancelled&&cancelled()){ok=NO;break;}
+        if(cancelled&&cancelled()){wasCancelled=YES;ok=NO;break;}
         size_t count=remaining>sizeof(buffer)?sizeof(buffer):(size_t)remaining;
         ok=fread(buffer,1,count,temporary)==count&&fwrite(buffer,1,count,out)==count;
         if(ok)remaining-=count;
     }
     memset_s(buffer,sizeof(buffer),0,sizeof(buffer));
     if(fclose(out))ok=NO;
-    NSDictionary *attributes=[fm attributesOfItemAtPath:destination.path error:nil];
-    ok=ok&&[attributes[NSFileSize]unsignedLongLongValue]==length;
-    if(!ok){[fm removeItemAtURL:destination error:nil];return NO;}
+    if(ok){
+        NSDictionary *attributes=[fm attributesOfItemAtPath:staged.path error:nil];
+        ok=attributes!=nil&&[attributes[NSFileSize]unsignedLongLongValue]==length;
+    }
+    if(ok&&cancelled&&cancelled()){wasCancelled=YES;ok=NO;}
+    if(ok&&rename(staged.path.fileSystemRepresentation,destination.path.fileSystemRepresentation)!=0)ok=NO;
+    if(!ok){
+        [fm removeItemAtURL:staged error:nil];
+        if(!wasCancelled&&ioFailed)*ioFailed=YES;
+        return NO;
+    }
     [fm setAttributes:@{NSFileProtectionKey:NSFileProtectionCompleteUntilFirstUserAuthentication} ofItemAtPath:destination.path error:nil];
-    *result=destination;return YES;
+    if(result)*result=destination;
+    return YES;
 }
 BOOL SAPExportValidExistingAudio(NSURL *file,NSDictionary *track,NSString *format,BOOL (^cancelled)(void)) {
     if(cancelled&&cancelled())return NO;
@@ -165,19 +194,25 @@ static BOOL oggPageFields(const uint8_t *bytes,size_t length,size_t *offset,uint
 // chunks are readable. Assemble every observed kind-7 chunk in page-sequence
 // order and validate the result; nothing is accepted without a full Ogg check.
 static BOOL tryChunkAssembly(NSData *identifier,NSArray *candidates,NSURL *folder,NSUInteger number,
-                             NSDictionary *track,NSURL **result,NSString **failure,BOOL (^cancelled)(void)) {
+                             NSDictionary *track,NSURL **result,NSString **failure,BOOL (^cancelled)(void),
+                             BOOL *chunkIOFailed,BOOL *outputWriteFailed) {
+    if(chunkIOFailed)*chunkIOFailed=NO;
+    if(outputWriteFailed)*outputWriteFailed=NO;
     NSString *idHex=hex(identifier);NSMutableArray *chunks=[NSMutableArray array];
-    NSFileManager *fm=NSFileManager.defaultManager;
+    NSFileManager *fm=NSFileManager.defaultManager;BOOL ioFailed=NO;
     for(NSDictionary *candidate in candidates) {
-        if(exportWasCancelled(cancelled,failure))return NO;
+        if(exportWasCancelled(cancelled,failure))break;
         if([candidate[@"descriptor_kind"]unsignedIntValue]!=7)continue;
         NSString *cacheID=candidate[@"cache_id_hex"];if(cacheID.length!=40)continue;
         for(NSString *cacheRoot in @[@"Library/Application Support/PersistentCache/Storage",@"Library/Caches/VolatileCache"]) {
-            if(exportWasCancelled(cancelled,failure))return NO;
+            if(exportWasCancelled(cancelled,failure))break;
             NSString *path=[[NSHomeDirectory() stringByAppendingPathComponent:cacheRoot] stringByAppendingPathComponent:[NSString stringWithFormat:@"%@/%@.file",[cacheID substringToIndex:2],cacheID]];
-            int descriptor=open(path.fileSystemRepresentation,O_RDONLY|O_NOFOLLOW);if(descriptor<0)continue;
-            struct stat before;if(fstat(descriptor,&before)||!S_ISREG(before.st_mode)||before.st_size<30||before.st_size>1024LL*1024*1024){close(descriptor);continue;}
-            FILE *physical=fdopen(descriptor,"rb");if(!physical){close(descriptor);continue;}
+            int descriptor=open(path.fileSystemRepresentation,O_RDONLY|O_NOFOLLOW);
+            if(descriptor<0){if(isLookupOpenIOError(errno))ioFailed=YES;continue;}
+            struct stat before;
+            if(exportFstat(descriptor,&before)!=0){ioFailed=YES;close(descriptor);continue;}
+            if(!S_ISREG(before.st_mode)||before.st_size<30||before.st_size>1024LL*1024*1024){close(descriptor);continue;}
+            FILE *physical=fdopen(descriptor,"rb");if(!physical){close(descriptor);ioFailed=YES;continue;}
             uint8_t storageKey[16]={0};BOOL haveStorageKey=SAPCopyCacheStorageKey(candidate[@"namespace_id_hex"],storageKey);
         if(!haveStorageKey)haveStorageKey=SAPVaultCopyStorage(candidate[@"namespace_id_hex"],storageKey);
             uint8_t nativeDescriptor[24]={0};memcpy(nativeDescriptor,identifier.bytes,20);
@@ -189,14 +224,20 @@ static BOOL tryChunkAssembly(NSData *identifier,NSArray *candidates,NSURL *folde
             BOOL decoded=payload&&SAPExtractCacheEnvelopeCancellable(physical,payload,haveStorageKey?storageKey:NULL,nativeDescriptor,&envelope,exportContinue,(__bridge void *)cancelled);
             memset_s(storageKey,sizeof(storageKey),0,sizeof(storageKey));
             fclose(physical);
-            if(!decoded){if(payload)fclose(payload);[fm removeItemAtURL:payloadURL error:nil];continue;}
-            fflush(payload);
-            uint8_t *head=malloc(262144);size_t n=0;
-            if(head){rewind(payload);n=fread(head,1,262144,payload);}
+            if(!payload){ioFailed=YES;[fm removeItemAtURL:payloadURL error:nil];continue;}
+            if(!decoded){if(isEnvelopeIOError(envelope.status)&&!(cancelled&&cancelled()))ioFailed=YES;fclose(payload);[fm removeItemAtURL:payloadURL error:nil];continue;}
+            BOOL readErr=fflush(payload)!=0;
+            uint8_t *head=readErr?NULL:malloc(262144);size_t n=0;
+            if(!readErr&&!head)readErr=YES;
+            if(!readErr){
+                if(fseeko(payload,0,SEEK_SET)!=0)readErr=YES;
+                else {n=fread(head,1,262144,payload);if(ferror(payload))readErr=YES;}
+            }
             size_t off=0;uint32_t serial=0,seq=0;int bos=0;uint64_t granule=0;
-            BOOL page=head&&oggPageFields(head,n,&off,&serial,&seq,&bos,&granule);
+            BOOL page=!readErr&&head&&oggPageFields(head,n,&off,&serial,&seq,&bos,&granule);
             if(head)free(head);
-            fclose(payload);
+            if(fclose(payload)!=0)readErr=YES;
+            if(readErr){ioFailed=YES;[fm removeItemAtURL:payloadURL error:nil];continue;}
             SAP_TRACE("export","chunk_candidate",0,@{@"file_identifier":idHex,@"cache_id_hex":cacheID,@"cache_root":cacheRoot,
                 @"descriptor_kind":@(7),@"descriptor_index":@(index),@"payload_bytes":@(envelope.payload_bytes),
                 @"storage_decoded":@YES,@"first_page_offset":page?@(off):NSNull.null,@"first_page_sequence":page?@(seq):NSNull.null,
@@ -206,7 +247,11 @@ static BOOL tryChunkAssembly(NSData *identifier,NSArray *candidates,NSURL *folde
                 @"bos":@(bos),@"offset":@(off),@"bytes":@(envelope.payload_bytes)}];
         }
     }
-    if(chunks.count<2){for(NSDictionary *c in chunks)[fm removeItemAtURL:[NSURL fileURLWithPath:c[@"path"]] error:nil];return NO;}
+    if(exportWasCancelled(cancelled,failure)||chunks.count<2){
+        for(NSDictionary *c in chunks)[fm removeItemAtURL:[NSURL fileURLWithPath:c[@"path"]] error:nil];
+        if(chunkIOFailed&&!(cancelled&&cancelled()))*chunkIOFailed=ioFailed;
+        return NO;
+    }
     [chunks sortUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b){
         unsigned long long sa=[a[@"sequence"]unsignedLongLongValue],sb=[b[@"sequence"]unsignedLongLongValue];
         if(sa==sb){unsigned long long ia=[a[@"index"]unsignedLongLongValue],ib=[b[@"index"]unsignedLongLongValue];if(ia==ib)return NSOrderedSame;return ia<ib?NSOrderedAscending:NSOrderedDescending;}
@@ -214,58 +259,69 @@ static BOOL tryChunkAssembly(NSData *identifier,NSArray *candidates,NSURL *folde
     }];
     NSURL *assembled=[folder URLByAppendingPathComponent:@".assembled"];
     FILE *out=fopen(assembled.path.fileSystemRepresentation,"w+b");
-    BOOL copied=out!=NULL;uint64_t total=0;
+    BOOL copied=out!=NULL,copyIOFailed=(out==NULL);uint64_t total=0;
     for(NSUInteger i=0;copied&&i<chunks.count;i++) {
-        NSDictionary *chunk=chunks[i];FILE *in=fopen([chunk[@"path"]fileSystemRepresentation],"rb");if(!in){copied=NO;break;}
+        NSDictionary *chunk=chunks[i];FILE *in=fopen([chunk[@"path"]fileSystemRepresentation],"rb");if(!in){copied=NO;copyIOFailed=YES;break;}
         uint64_t strip=0;BOOL isBos=[chunk[@"bos"]boolValue];uint64_t offset=[chunk[@"offset"]unsignedLongLongValue];
         if(i==0)strip=isBos?offset:0;
         else if(isBos&&offset<=200)strip=offset; // repeated Spotify prefix on a chunk
         if(strip>=[chunk[@"bytes"]unsignedLongLongValue]){fclose(in);copied=NO;break;}
-        if(fseeko(in,(off_t)strip,SEEK_SET)){fclose(in);copied=NO;break;}
-        uint8_t buffer[65536];size_t got;while((got=fread(buffer,1,sizeof(buffer),in))>0){if(cancelled&&cancelled()){copied=NO;break;}if(fwrite(buffer,1,got,out)!=got){copied=NO;break;}total+=got;}
-        if(ferror(in))copied=NO;fclose(in);
+        if(fseeko(in,(off_t)strip,SEEK_SET)){fclose(in);copied=NO;copyIOFailed=YES;break;}
+        uint8_t buffer[65536];size_t got;while((got=fread(buffer,1,sizeof(buffer),in))>0){if(cancelled&&cancelled()){copied=NO;break;}if(fwrite(buffer,1,got,out)!=got){copied=NO;copyIOFailed=YES;break;}total+=got;}
+        if(ferror(in)){copied=NO;copyIOFailed=YES;}
+        fclose(in);
     }
-    if(out&&fclose(out))copied=NO;
+    if(out&&fclose(out)){copied=NO;if(!(cancelled&&cancelled()))copyIOFailed=YES;}
+    if(copyIOFailed&&!(cancelled&&cancelled()))ioFailed=YES;
     uint64_t start=0,length=0;SAPOggExportDiagnostics details={0};
     FILE *assembledFile=copied?fopen(assembled.path.fileSystemRepresentation,"rb"):NULL;
-    BOOL valid=assembledFile&&SAPValidateOggExportDetailedCancellable(assembledFile,[track[@"duration_ms"]unsignedLongLongValue],&start,&length,SAPTraceIsActive()?&details:NULL,exportContinue,(__bridge void *)cancelled);
+    if(copied&&!assembledFile&&!(cancelled&&cancelled()))ioFailed=YES;
+    BOOL valid=assembledFile&&SAPValidateOggExportDetailedCancellable(assembledFile,[track[@"duration_ms"]unsignedLongLongValue],&start,&length,&details,exportContinue,(__bridge void *)cancelled);
+    if(assembledFile&&!valid&&isOggValidationIOError(details.status))ioFailed=YES;
     SAP_TRACE("export","chunk_assembly",0,@{@"file_identifier":idHex,@"chunks":@(chunks.count),@"assembled_bytes":@(total),
         @"copy_completed":@(copied),@"complete_ogg_validated":@(valid),@"validation_status":SAPTraceIsActive()?statusName(details.status):NSNull.null,
         @"stream_offset":details.has_stream_offset?@(details.stream_offset):NSNull.null,@"pages_validated":@(details.pages_validated),
         @"failure_offset":@(details.failure_offset),@"observed_duration_ms":@(details.observed_duration_ms),
         @"expected_duration_ms":track[@"duration_ms"]?:NSNull.null,@"key_in_log":@NO});
-    BOOL success=valid&&writeExportFile(assembledFile,folder,number,track[@"name"],start,length,result,cancelled);
+    BOOL writeIO=NO;
+    BOOL success=valid&&writeExportFile(assembledFile,folder,number,track[@"name"],start,length,result,cancelled,&writeIO);
+    if(writeIO){ioFailed=YES;if(outputWriteFailed)*outputWriteFailed=YES;}
     if(assembledFile)fclose(assembledFile);
     for(NSDictionary *c in chunks)[fm removeItemAtURL:[NSURL fileURLWithPath:c[@"path"]] error:nil];
     [fm removeItemAtURL:assembled error:nil];
-    if(!success&&!valid)*failure=SAPL(@"settings.pixie.export.ogg_incomplete",@"The streamed cache chunks could not be assembled into a complete Ogg track.");
+    if(chunkIOFailed)*chunkIOFailed=ioFailed;
+    if(!success&&!valid&&!ioFailed&&failure)*failure=SAPL(@"settings.pixie.export.ogg_incomplete",@"The streamed cache chunks could not be assembled into a complete Ogg track.");
     return success;
 }
 BOOL SAPExportTrackFromCache(NSDictionary *track,NSURL *folder,NSUInteger number,NSURL **result,NSString **failure,NSDictionary **evidence,BOOL (^cancelled)(void)) {
     if(evidence)*evidence=nil;
     if(exportWasCancelled(cancelled,failure))return NO;
-    NSFileManager *fm=NSFileManager.defaultManager;BOOL cacheSeen=NO,keySeen=NO,anyMediaKey=NO;NSUInteger openedCount=0,decodedCount=0,matrixTotal=0,matrixHits=0;NSString *lastID=nil;
+    NSFileManager *fm=NSFileManager.defaultManager;BOOL cacheSeen=NO,keySeen=NO,anyMediaKey=NO,ioFailed=NO,outputWriteFailed=NO;NSUInteger openedCount=0,decodedCount=0,matrixTotal=0,matrixHits=0;NSString *lastID=nil;
     for(NSData *identifier in track[@"files"]) {
         if(exportWasCancelled(cancelled,failure))return NO;
         NSString *idHex=hex(identifier);lastID=idHex;
         NSArray *observed=SAPNativeCacheCandidates(identifier);
-        if(tryChunkAssembly(identifier,observed,folder,number,track,result,failure,cancelled))return YES;
+        BOOL chunkIO=NO;
+        if(tryChunkAssembly(identifier,observed,folder,number,track,result,failure,cancelled,&chunkIO,&outputWriteFailed))return YES;
+        ioFailed|=chunkIO;
         if(exportWasCancelled(cancelled,failure))return NO;
+        if(outputWriteFailed)break;
         NSArray *candidates=orderedCandidates(observed,idHex);
         NSUInteger lookupCount=0,openFailureCount=0;NSMutableArray *lookupFailures=SAPTraceIsActive()?[NSMutableArray array]:nil;
         for(NSDictionary *candidate in candidates) {
-        if(exportWasCancelled(cancelled,failure))return NO;
+        if(exportWasCancelled(cancelled,failure)||outputWriteFailed)break;
         NSString *cacheID=candidate[@"cache_id_hex"];
         if(cacheID.length!=40)continue;
         for(NSString *cacheRoot in @[@"Library/Application Support/PersistentCache/Storage",@"Library/Caches/VolatileCache"]) {
-            if(exportWasCancelled(cancelled,failure))return NO;
+            if(exportWasCancelled(cancelled,failure)||outputWriteFailed)break;
         NSString *path=[[NSHomeDirectory() stringByAppendingPathComponent:cacheRoot] stringByAppendingPathComponent:[NSString stringWithFormat:@"%@/%@.file",[cacheID substringToIndex:2],cacheID]];
         // Reject symlinks, non-regular files and unreasonable sizes before reading.
         int descriptor=open(path.fileSystemRepresentation,O_RDONLY|O_NOFOLLOW);lookupCount++;
-        if(descriptor<0){int saved=errno;openFailureCount++;if(lookupFailures&&lookupFailures.count<32)[lookupFailures addObject:@{@"cache_id_hex":cacheID,@"root":cacheRoot,@"errno":@(saved)}];continue;}struct stat before;
-        if(fstat(descriptor,&before)||!S_ISREG(before.st_mode)||before.st_size<30||before.st_size>1024LL*1024*1024){close(descriptor);continue;}cacheSeen=YES;openedCount++;
+        if(descriptor<0){int saved=errno;openFailureCount++;if(isLookupOpenIOError(saved))ioFailed=YES;if(lookupFailures&&lookupFailures.count<32)[lookupFailures addObject:@{@"cache_id_hex":cacheID,@"root":cacheRoot,@"errno":@(saved)}];continue;}struct stat before;
+        if(exportFstat(descriptor,&before)!=0){ioFailed=YES;close(descriptor);continue;}
+        if(!S_ISREG(before.st_mode)||before.st_size<30||before.st_size>1024LL*1024*1024){close(descriptor);continue;}cacheSeen=YES;openedCount++;
         SAP_TRACE("export","cache_candidate_opened",0,@{@"file_identifier":idHex,@"cache_root":cacheRoot,@"cache_id_hex":cacheID,@"native_mapping":@(candidate[@"namespace_id_hex"]!=nil),@"descriptor_kind":candidate[@"descriptor_kind"]?:NSNull.null,@"descriptor_index":candidate[@"index"]?:NSNull.null,@"bytes":@(before.st_size)});
-        FILE *physical=fdopen(descriptor,"rb");if(!physical){close(descriptor);continue;}
+        FILE *physical=fdopen(descriptor,"rb");if(!physical){close(descriptor);ioFailed=YES;continue;}
         FILE *input=physical,*payload=NULL;uint8_t key[16]={0},storageKey[16]={0},nativeDescriptor[24]={0};
         BOOL haveKey=SAPExportKeyStoreCopyKey(identifier,key);BOOL nativeUnsealed=haveKey&&SAPExportKeyStoreIsUnsealed(identifier);
         if(!nativeUnsealed&&SAPVaultCopyMedia(identifier,candidate[@"namespace_id_hex"],key)){haveKey=YES;nativeUnsealed=YES;}
@@ -288,63 +344,84 @@ BOOL SAPExportTrackFromCache(NSDictionary *track,NSURL *folder,NSUInteger number
                 @"payload_offset":@(envelope.payload_offset),@"block_count":@(envelope.blocks),
                 @"storage_encrypted":@(envelope.encrypted),@"metadata_at_end":@(envelope.metadata_at_end),@"key_in_log":@NO});
             if(decoded){input=payload;decodedCount++;}
-            else {if(payload)fclose(payload);payload=NULL;[fm removeItemAtURL:payloadURL error:nil];}
+            else {
+                if((!payload||isEnvelopeIOError(envelope.status))&&!(cancelled&&cancelled()))ioFailed=YES;
+                if(payload)fclose(payload);payload=NULL;[fm removeItemAtURL:payloadURL error:nil];
+            }
         }
         memset_s(storageKey,sizeof(storageKey),0,sizeof(storageKey));
-        NSURL *scratch=[folder URLByAppendingPathComponent:@".working"];BOOL success=NO;
+        NSURL *scratch=[folder URLByAppendingPathComponent:@".working"];BOOL success=NO;SAPMediaPreviewCache *previewCache=NULL;
         uint8_t keyBlob[28]={0};BOOL haveKeyBlob=SAPExportKeyStoreCopyBlob(identifier,keyBlob);anyMediaKey|=(haveKey||haveKeyBlob);
         struct stat after;
-        BOOL stable=!fstat(descriptor,&after)&&before.st_size==after.st_size&&before.st_mtimespec.tv_sec==after.st_mtimespec.tv_sec&&before.st_mtimespec.tv_nsec==after.st_mtimespec.tv_nsec;
+        BOOL afterStatOK=(exportFstat(descriptor,&after)==0);
+        if(!afterStatOK&&!(cancelled&&cancelled()))ioFailed=YES;
+        BOOL stable=afterStatOK&&before.st_size==after.st_size&&before.st_mtimespec.tv_sec==after.st_mtimespec.tv_sec&&before.st_mtimespec.tv_nsec==after.st_mtimespec.tv_nsec;
         // A plaintext payload needs no key. This is the cheapest and safest case.
         if(stable) {
-            rewind(input);FILE *temporary=fopen(scratch.path.fileSystemRepresentation,"w+b");
-            if(temporary) {
-                BOOL copied=transformCancellable(input,temporary,NULL,cancelled);uint64_t start=0,length=0;
-                BOOL diagnosing=SAPTraceIsActive();uint64_t diagnosticGeneration=diagnosing?SAPTraceGeneration():0;SAPOggExportDiagnostics details={0};
-                BOOL valid=copied&&SAPValidateOggExportDetailedCancellable(temporary,[track[@"duration_ms"]unsignedLongLongValue],&start,&length,diagnosing?&details:NULL,exportContinue,(__bridge void *)cancelled);
-                if(copied&&diagnosing)SAPTraceOggValidationCancellable(temporary,&details,[track[@"duration_ms"]unsignedLongLongValue],@{@"track_uri":track[@"uri"]?:@"",@"file_identifier":idHex,@"cache_id_hex":cacheID,@"route":@"plaintext",@"source_stable":@(stable)},diagnosticGeneration,exportContinue,(__bridge void *)cancelled);
-                SAP_TRACE("export","cache_candidate_validated",0,@{@"file_identifier":idHex,@"cache_root":cacheRoot,@"cache_id_hex":cacheID,
-                    @"descriptor_kind":candidate[@"descriptor_kind"]?:NSNull.null,@"descriptor_index":candidate[@"index"]?:NSNull.null,
-                    @"key_available":@(haveKey),@"media_variant":@"plaintext",@"decryption_attempted":@NO,@"copy_completed":@(copied),@"source_stable":@(stable),
-                    @"complete_ogg_validated":@(valid),@"validation_status":!copied?@"copy_failed":statusName(details.status),
-                    @"input_bytes":@(details.input_bytes),@"stream_offset":details.has_stream_offset?@(details.stream_offset):NSNull.null,
-                    @"pages_validated":@(details.pages_validated),@"failure_offset":@(details.failure_offset),@"sample_rate":@(details.sample_rate),
-                    @"observed_duration_ms":@(details.observed_duration_ms),@"expected_duration_ms":track[@"duration_ms"]?:NSNull.null,@"key_in_log":@NO});
-                if(valid)success=writeExportFile(temporary,folder,number,track[@"name"],start,length,result,cancelled);
-                fclose(temporary);[fm removeItemAtURL:scratch error:nil];
+            if(fseeko(input,0,SEEK_SET)!=0){
+                if(!(cancelled&&cancelled()))ioFailed=YES;
+            } else {
+                BOOL needsSnapshot=input!=payload;
+                FILE *temporary=needsSnapshot?fopen(scratch.path.fileSystemRepresentation,"w+b"):payload;
+                if(!temporary) {
+                    if(!(cancelled&&cancelled()))ioFailed=YES;
+                } else {
+                    BOOL copied=!needsSnapshot||transformCancellable(input,temporary,NULL,cancelled);uint64_t start=0,length=0;
+                    BOOL diagnosing=SAPTraceIsActive();uint64_t diagnosticGeneration=diagnosing?SAPTraceGeneration():0;SAPOggExportDiagnostics details={0};
+                    BOOL valid=copied&&SAPValidateOggExportDetailedCancellable(temporary,[track[@"duration_ms"]unsignedLongLongValue],&start,&length,&details,exportContinue,(__bridge void *)cancelled);
+                    if(!copied&&!(cancelled&&cancelled()))ioFailed=YES;
+                    if(copied&&!valid&&isOggValidationIOError(details.status))ioFailed=YES;
+                    if(copied&&diagnosing)SAPTraceOggValidationCancellable(temporary,&details,[track[@"duration_ms"]unsignedLongLongValue],@{@"track_uri":track[@"uri"]?:@"",@"file_identifier":idHex,@"cache_id_hex":cacheID,@"route":@"plaintext",@"source_stable":@(stable)},diagnosticGeneration,exportContinue,(__bridge void *)cancelled);
+                    SAP_TRACE("export","cache_candidate_validated",0,@{@"file_identifier":idHex,@"cache_root":cacheRoot,@"cache_id_hex":cacheID,
+                        @"descriptor_kind":candidate[@"descriptor_kind"]?:NSNull.null,@"descriptor_index":candidate[@"index"]?:NSNull.null,
+                        @"key_available":@(haveKey),@"media_variant":@"plaintext",@"decryption_attempted":@NO,@"copy_completed":@(copied),@"source_stable":@(stable),
+                        @"complete_ogg_validated":@(valid),@"validation_status":!copied?@"copy_failed":statusName(details.status),
+                        @"input_bytes":@(details.input_bytes),@"stream_offset":details.has_stream_offset?@(details.stream_offset):NSNull.null,
+                        @"pages_validated":@(details.pages_validated),@"failure_offset":@(details.failure_offset),@"sample_rate":@(details.sample_rate),
+                        @"observed_duration_ms":@(details.observed_duration_ms),@"expected_duration_ms":track[@"duration_ms"]?:NSNull.null,@"key_in_log":@NO});
+                    if(valid){BOOL writeIO=NO;success=writeExportFile(temporary,folder,number,track[@"name"],start,length,result,cancelled,&writeIO);if(writeIO){ioFailed=YES;outputWriteFailed=YES;}}
+                    if(needsSnapshot) {
+                        if(fclose(temporary)!=0&&!success&&!(cancelled&&cancelled()))ioFailed=YES;
+                        [fm removeItemAtURL:scratch error:nil];
+                    }
+                }
             }
         }
         // Encrypted media layer. The native key record is opaque, so try a
         // bounded, deduplicated list of key/IV/counter/skip interpretations.
         // Only a full Ogg validation can select one; nothing is guessed into
         // the exported file.
-        if(!success&&stable&&(haveKey||haveKeyBlob)&&exportContinue((__bridge void *)cancelled)) {
+        if(!success&&!outputWriteFailed&&stable&&(haveKey||haveKeyBlob)&&exportContinue((__bridge void *)cancelled)) {
             SAPMediaVariant *variants=calloc(4096,sizeof(SAPMediaVariant));
-            if(!variants){memset_s(keyBlob,sizeof(keyBlob),0,sizeof(keyBlob));if(payload){fclose(payload);[fm removeItemAtURL:payloadURL error:nil];}fclose(physical);memset_s(key,sizeof(key),0,sizeof(key));continue;}
+            if(!variants){ioFailed=YES;memset_s(keyBlob,sizeof(keyBlob),0,sizeof(keyBlob));if(payload){fclose(payload);[fm removeItemAtURL:payloadURL error:nil];}fclose(physical);memset_s(key,sizeof(key),0,sizeof(key));continue;}
+            previewCache=SAPMediaPreviewCacheCreate(input,128*1024);
             // Exact native record from the key-setter tail:
             // [20-byte derived value][16-byte per-file key]. Try the two
             // observed layouts before the broader bounded matrix.
             uint8_t records[4*56]={0};NSUInteger recordCount=SAPCopyRecentMediaRecords(records,4);
-            for(NSUInteger q=0;q<recordCount&&!success&&!(cancelled&&cancelled());q++) {
+            for(NSUInteger q=0;q<recordCount&&!success&&!outputWriteFailed&&!(cancelled&&cancelled());q++) {
                 const uint8_t *recordFile=records+q*56,*record=recordFile+20;
                 if(identifier.length!=20||memcmp(recordFile,identifier.bytes,20))continue;
                 const uint8_t *recordKeys[3]={record+20,record,record+4};const uint8_t recordKeyLengths[3]={16,16,16};
                 const char *recordKeyLabels[3]={"record_key","record_first16","record_4"};
                 uint8_t recordIVs[2][16];memcpy(recordIVs[0],record,16);memcpy(recordIVs[1],record+4,16);
                 const char *recordIVLabels[2]={"record_iv","record_iv4"};
-                for(unsigned rk=0;rk<3&&!success&&!(cancelled&&cancelled());rk++)for(unsigned ri=0;ri<2&&!success;ri++)
-                for(unsigned endian=0;endian<2&&!success;endian++)for(unsigned sm=0;sm<4&&!success;sm++) {
+                for(unsigned rk=0;rk<3&&!success&&!outputWriteFailed&&!(cancelled&&cancelled());rk++)for(unsigned ri=0;ri<2&&!success&&!outputWriteFailed;ri++)
+                for(unsigned endian=0;endian<2&&!success&&!outputWriteFailed;endian++)for(unsigned sm=0;sm<4&&!success&&!outputWriteFailed;sm++) {
                     static const uint64_t recordSkips[4]={0,167,0,167};
                     static const uint64_t recordCounters[4]={0,0,167,167};
                     SAPMediaVariant rv={0};memcpy(rv.key,recordKeys[rk],recordKeyLengths[rk]);rv.keyLength=recordKeyLengths[rk];
                     memcpy(rv.iv,recordIVs[ri],16);rv.little_endian=(int)endian;rv.skip=recordSkips[sm];rv.counter=recordCounters[sm];
                     rv.keyLabel=recordKeyLabels[rk];rv.ivLabel=recordIVLabels[ri];
                     if(cancelled&&cancelled())break;
-                    if(!SAPMediaPreview(input,&rv,128*1024))continue;
-                    rewind(input);FILE *rtmp=fopen(scratch.path.fileSystemRepresentation,"w+b");if(!rtmp)break;
+                    if(!(previewCache?SAPMediaPreviewCached(previewCache,&rv):SAPMediaPreview(input,&rv,128*1024)))continue;
+                    if(fseeko(input,0,SEEK_SET)!=0){if(!(cancelled&&cancelled()))ioFailed=YES;break;}
+                    FILE *rtmp=fopen(scratch.path.fileSystemRepresentation,"w+b");if(!rtmp){if(!(cancelled&&cancelled()))ioFailed=YES;break;}
                     BOOL rcopied=SAPMediaDecryptFileCancellable(input,rtmp,&rv,exportContinue,(__bridge void *)cancelled);uint64_t rstart=0,rlength=0;
                     BOOL rdiagnosing=SAPTraceIsActive();uint64_t rgeneration=rdiagnosing?SAPTraceGeneration():0;SAPOggExportDiagnostics rdetails={0};
-                    BOOL rvalid=rcopied&&SAPValidateOggExportDetailedCancellable(rtmp,[track[@"duration_ms"]unsignedLongLongValue],&rstart,&rlength,rdiagnosing?&rdetails:NULL,exportContinue,(__bridge void *)cancelled);
+                    BOOL rvalid=rcopied&&SAPValidateOggExportDetailedCancellable(rtmp,[track[@"duration_ms"]unsignedLongLongValue],&rstart,&rlength,&rdetails,exportContinue,(__bridge void *)cancelled);
+                    if(!rcopied&&!(cancelled&&cancelled()))ioFailed=YES;
+                    if(rcopied&&!rvalid&&isOggValidationIOError(rdetails.status))ioFailed=YES;
                     if(rcopied&&rdiagnosing)SAPTraceOggValidationCancellable(rtmp,&rdetails,[track[@"duration_ms"]unsignedLongLongValue],@{@"track_uri":track[@"uri"]?:@"",@"file_identifier":idHex,@"cache_id_hex":cacheID,@"route":@"cached_media_record",@"skip":@(rv.skip),@"counter":@(rv.counter),@"counter_endian":rv.little_endian?@"little":@"big",@"key_source":@(rv.keyLabel),@"iv_source":@(rv.ivLabel)},rgeneration,exportContinue,(__bridge void *)cancelled);
                     SAP_TRACE("export","media_record_variant_tried",0,@{@"file_identifier":idHex,@"cache_id_hex":cacheID,
                         @"key_source":@(recordKeyLabels[rk]),@"iv_source":@(recordIVLabels[ri]),@"counter_endian":endian?@"little":@"big",
@@ -356,27 +433,33 @@ BOOL SAPExportTrackFromCache(NSDictionary *track,NSURL *folder,NSUInteger number
                             @"key_available":@YES,@"media_key_source":@(recordKeyLabels[rk]),@"media_iv_source":@(recordIVLabels[ri]),
                             @"decryption_attempted":@YES,@"copy_completed":@YES,@"source_stable":@YES,
                             @"complete_ogg_validated":@YES,@"validation_status":@"ok",@"key_in_log":@NO});
-                        success=writeExportFile(rtmp,folder,number,track[@"name"],rstart,rlength,result,cancelled);
+                        BOOL writeIO=NO;
+                        success=writeExportFile(rtmp,folder,number,track[@"name"],rstart,rlength,result,cancelled,&writeIO);
+                        if(writeIO){ioFailed=YES;outputWriteFailed=YES;}
                     }
-                    fclose(rtmp);[fm removeItemAtURL:scratch error:nil];
+                    if(fclose(rtmp)!=0&&!success&&!(cancelled&&cancelled()))ioFailed=YES;
+                    [fm removeItemAtURL:scratch error:nil];
                 }
             }
             memset_s(records,sizeof(records),0,sizeof(records));
             uint8_t nativeKeys24[4*24]={0},nativeContexts24[4*64]={0},nativeLengths24[4]={0},recentContexts[4*64]={0},recentContextLengths[4]={0};NSUInteger nativeKeyCount=SAPCopyRecentMediaKeys24(nativeKeys24,nativeContexts24,nativeLengths24,4);NSUInteger recentContextCount=SAPCopyRecentMediaContexts(recentContexts,recentContextLengths,4);
             unsigned kind=[candidate[@"descriptor_kind"]unsignedIntValue],index=[candidate[@"index"]unsignedIntValue];
-            size_t variantCount=(cancelled&&cancelled())?0:SAPMediaBuildVariants(identifier.bytes,kind,index,haveKey?key:NULL,haveKeyBlob?keyBlob:NULL,nativeKeyCount?nativeKeys24:NULL,nativeKeyCount,recentContextCount?recentContexts:NULL,recentContextLengths,recentContextCount,variants,4096);matrixTotal+=variantCount;
+            size_t variantCount=(outputWriteFailed||(cancelled&&cancelled()))?0:SAPMediaBuildVariants(identifier.bytes,kind,index,haveKey?key:NULL,haveKeyBlob?keyBlob:NULL,nativeKeyCount?nativeKeys24:NULL,nativeKeyCount,recentContextCount?recentContexts:NULL,recentContextLengths,recentContextCount,variants,4096);matrixTotal+=variantCount;
             if(nativeUnsealed)for(size_t i=0;i<variantCount;i++)
                 if(!strcmp(variants[i].keyLabel,"callback"))variants[i].keyLabel="native_unsealed";
             memset_s(nativeKeys24,sizeof(nativeKeys24),0,sizeof(nativeKeys24));memset_s(nativeContexts24,sizeof(nativeContexts24),0,sizeof(nativeContexts24));memset_s(recentContexts,sizeof(recentContexts),0,sizeof(recentContexts));
             NSUInteger previewHits=0;
-            for(size_t i=0;i<variantCount&&!success;i++) {
+            for(size_t i=0;i<variantCount&&!success&&!outputWriteFailed;i++) {
                 if(cancelled&&cancelled())break;
-                    if(!SAPMediaPreview(input,&variants[i],128*1024))continue;
+                    if(!(previewCache?SAPMediaPreviewCached(previewCache,&variants[i]):SAPMediaPreview(input,&variants[i],128*1024)))continue;
                 previewHits++;
-                rewind(input);FILE *temporary=fopen(scratch.path.fileSystemRepresentation,"w+b");if(!temporary)break;
+                if(fseeko(input,0,SEEK_SET)!=0){if(!(cancelled&&cancelled()))ioFailed=YES;break;}
+                FILE *temporary=fopen(scratch.path.fileSystemRepresentation,"w+b");if(!temporary){if(!(cancelled&&cancelled()))ioFailed=YES;break;}
                 BOOL copied=SAPMediaDecryptFileCancellable(input,temporary,&variants[i],exportContinue,(__bridge void *)cancelled);uint64_t start=0,length=0;
                 BOOL diagnosing=SAPTraceIsActive();uint64_t diagnosticGeneration=diagnosing?SAPTraceGeneration():0;SAPOggExportDiagnostics details={0};
-                BOOL valid=copied&&SAPValidateOggExportDetailedCancellable(temporary,[track[@"duration_ms"]unsignedLongLongValue],&start,&length,diagnosing?&details:NULL,exportContinue,(__bridge void *)cancelled);
+                BOOL valid=copied&&SAPValidateOggExportDetailedCancellable(temporary,[track[@"duration_ms"]unsignedLongLongValue],&start,&length,&details,exportContinue,(__bridge void *)cancelled);
+                if(!copied&&!(cancelled&&cancelled()))ioFailed=YES;
+                if(copied&&!valid&&isOggValidationIOError(details.status))ioFailed=YES;
                 if(copied&&diagnosing)SAPTraceOggValidationCancellable(temporary,&details,[track[@"duration_ms"]unsignedLongLongValue],@{@"track_uri":track[@"uri"]?:@"",@"file_identifier":idHex,@"cache_id_hex":cacheID,@"route":@"media_variant",@"skip":@(variants[i].skip),@"counter":@(variants[i].counter),@"counter_endian":variants[i].little_endian?@"little":@"big",@"key_source":@(variants[i].keyLabel),@"iv_source":@(variants[i].ivLabel)},diagnosticGeneration,exportContinue,(__bridge void *)cancelled);
                 SAP_TRACE("export","media_variant_tried",0,@{@"file_identifier":idHex,@"cache_id_hex":cacheID,
                     @"key_source":@(variants[i].keyLabel),@"iv_source":@(variants[i].ivLabel),@"counter_endian":variants[i].little_endian?@"little":@"big",
@@ -391,9 +474,12 @@ BOOL SAPExportTrackFromCache(NSDictionary *track,NSURL *folder,NSUInteger number
                         @"input_bytes":@(details.input_bytes),@"stream_offset":details.has_stream_offset?@(details.stream_offset):NSNull.null,
                         @"pages_validated":@(details.pages_validated),@"failure_offset":@(details.failure_offset),@"sample_rate":@(details.sample_rate),
                         @"observed_duration_ms":@(details.observed_duration_ms),@"expected_duration_ms":track[@"duration_ms"]?:NSNull.null,@"key_in_log":@NO});
-                    success=writeExportFile(temporary,folder,number,track[@"name"],start,length,result,cancelled);
+                    BOOL writeIO=NO;
+                    success=writeExportFile(temporary,folder,number,track[@"name"],start,length,result,cancelled,&writeIO);
+                    if(writeIO){ioFailed=YES;outputWriteFailed=YES;}
                 }
-                fclose(temporary);[fm removeItemAtURL:scratch error:nil];
+                if(fclose(temporary)!=0&&!success&&!(cancelled&&cancelled()))ioFailed=YES;
+                [fm removeItemAtURL:scratch error:nil];
             }
             SAP_TRACE("export","media_decode_matrix",0,@{@"file_identifier":idHex,@"cache_id_hex":cacheID,
                 @"candidates":@(variantCount),@"preview_hits":@(previewHits),@"validated":@(success),@"native_keys_24":@(nativeKeyCount),@"native_contexts":@(recentContextCount),@"native_unsealed_key_available":@(nativeUnsealed),@"key_in_log":@NO});
@@ -402,13 +488,13 @@ BOOL SAPExportTrackFromCache(NSDictionary *track,NSURL *folder,NSUInteger number
             // The native key-store derivation returns a 32-byte result whose
             // first 16 bytes are the IV. Try it directly with the per-file
             // 28-byte key record before declaring the scheme unknown.
-            if(!success && !(cancelled&&cancelled())) {
+            if(!success && !outputWriteFailed && !(cancelled&&cancelled())) {
                 uint8_t outputs[4*32]={0},outputLengths[4]={0};
                 NSUInteger outputCount=SAPCopyRecentMediaOutputs(outputs,outputLengths,4);
                 NSURL *nativeScratch=[folder URLByAppendingPathComponent:@".native-output"];
-                for(NSUInteger q=0;q<outputCount&&!success;q++) {
+                for(NSUInteger q=0;q<outputCount&&!success&&!outputWriteFailed;q++) {
                     if(outputLengths[q]<16)continue;
-                    for(unsigned kc=0;kc<5&&!success;kc++) {
+                    for(unsigned kc=0;kc<5&&!success&&!outputWriteFailed;kc++) {
                         uint8_t candidateKey[32]={0};uint8_t keyLength=0;const char *keyLabel=NULL;
                         switch(kc) {
                             case 0:if(!haveKey)continue;memcpy(candidateKey,key,16);keyLength=16;keyLabel="callback";break;
@@ -417,17 +503,20 @@ BOOL SAPExportTrackFromCache(NSDictionary *track,NSURL *folder,NSUInteger number
                             case 3:memcpy(candidateKey,keyBlob+12,16);keyLength=16;keyLabel="blob12";break;
                             default:memcpy(candidateKey,keyBlob,24);keyLength=24;keyLabel="blob24";break;
                         }
-                        for(unsigned sk=0;sk<2&&!success;sk++) {
+                        for(unsigned sk=0;sk<2&&!success&&!outputWriteFailed;sk++) {
                             uint64_t skip=sk?167:0;
                             SAPMediaVariant variant={0};memcpy(variant.key,candidateKey,keyLength);variant.keyLength=keyLength;
                             memcpy(variant.iv,outputs+q*32,16);variant.little_endian=0;variant.skip=skip;variant.counter=0;
                             variant.keyLabel=keyLabel;variant.ivLabel="native_output";
                             if(cancelled&&cancelled())break;
-                    if(!SAPMediaPreview(input,&variant,128*1024))continue;
-                            rewind(input);FILE *temporary=fopen(nativeScratch.path.fileSystemRepresentation,"w+b");if(!temporary)break;
+                    if(!(previewCache?SAPMediaPreviewCached(previewCache,&variant):SAPMediaPreview(input,&variant,128*1024)))continue;
+                            if(fseeko(input,0,SEEK_SET)!=0){if(!(cancelled&&cancelled()))ioFailed=YES;break;}
+                            FILE *temporary=fopen(nativeScratch.path.fileSystemRepresentation,"w+b");if(!temporary){if(!(cancelled&&cancelled()))ioFailed=YES;break;}
                             BOOL copied=SAPMediaDecryptFileCancellable(input,temporary,&variant,exportContinue,(__bridge void *)cancelled);uint64_t start=0,length=0;
                             SAPOggExportDiagnostics details={0};
-                            BOOL valid=copied&&SAPValidateOggExportDetailedCancellable(temporary,[track[@"duration_ms"]unsignedLongLongValue],&start,&length,SAPTraceIsActive()?&details:NULL,exportContinue,(__bridge void *)cancelled);
+                            BOOL valid=copied&&SAPValidateOggExportDetailedCancellable(temporary,[track[@"duration_ms"]unsignedLongLongValue],&start,&length,&details,exportContinue,(__bridge void *)cancelled);
+                            if(!copied&&!(cancelled&&cancelled()))ioFailed=YES;
+                            if(copied&&!valid&&isOggValidationIOError(details.status))ioFailed=YES;
                             SAP_TRACE("export","media_output_variant_tried",0,@{@"file_identifier":idHex,@"cache_id_hex":cacheID,
                                 @"key_source":@(keyLabel),@"iv_source":@"native_output",@"iv_fingerprint":@(q),@"skip":@(skip),
                                 @"copy_completed":@(copied),@"complete_ogg_validated":@(valid),@"pages_validated":@(details.pages_validated),@"key_in_log":@NO});
@@ -437,9 +526,12 @@ BOOL SAPExportTrackFromCache(NSDictionary *track,NSURL *folder,NSUInteger number
                                     @"key_available":@YES,@"media_key_source":@(keyLabel),@"media_iv_source":@"native_output",
                                     @"decryption_attempted":@YES,@"copy_completed":@YES,@"source_stable":@YES,
                                     @"complete_ogg_validated":@YES,@"validation_status":@"ok",@"key_in_log":@NO});
-                                success=writeExportFile(temporary,folder,number,track[@"name"],start,length,result,cancelled);
+                                BOOL writeIO=NO;
+                                success=writeExportFile(temporary,folder,number,track[@"name"],start,length,result,cancelled,&writeIO);
+                                if(writeIO){ioFailed=YES;outputWriteFailed=YES;}
                             }
-                            fclose(temporary);[fm removeItemAtURL:nativeScratch error:nil];
+                            if(fclose(temporary)!=0&&!success&&!(cancelled&&cancelled()))ioFailed=YES;
+                            [fm removeItemAtURL:nativeScratch error:nil];
                         }
                     }
                 }
@@ -447,29 +539,35 @@ BOOL SAPExportTrackFromCache(NSDictionary *track,NSURL *folder,NSUInteger number
             }
         }
         memset_s(keyBlob,sizeof(keyBlob),0,sizeof(keyBlob));
+        SAPMediaPreviewCacheFree(previewCache);
         if(payload){fclose(payload);[fm removeItemAtURL:payloadURL error:nil];}
         fclose(physical);memset_s(key,sizeof(key),0,sizeof(key));if(success)return YES;
         }
         }
         SAP_TRACE("export","cache_lookup_summary",0,@{@"file_identifier":idHex,@"observed_native_candidates":@(observed.count),@"lookup_count":@(lookupCount),@"open_failures":lookupFailures?:@[],@"open_failure_count":@(openFailureCount),@"failure_details_truncated":@(openFailureCount>lookupFailures.count)});
+        if(outputWriteFailed)break;
     }
     if(exportWasCancelled(cancelled,failure))return NO;
-    NSString *stage=!cacheSeen?@"no_cache_file":(!openedCount?@"cache_file_rejected":(!decodedCount?@"storage_decode_failed":(!anyMediaKey?@"no_media_key":(!matrixHits?@"media_scheme_not_recognized":@"audio_validation_failed"))));
-    if(evidence)*evidence=@{@"stage":stage,@"cache_seen":@(cacheSeen),@"storage_decoded":@(decodedCount),@"media_key_available":@(anyMediaKey)};
+    NSString *stage=ioFailed?@"io_failed":(!cacheSeen?@"no_cache_file":(!openedCount?@"cache_file_rejected":(!decodedCount?@"storage_decode_failed":(!anyMediaKey?@"no_media_key":(!matrixHits?@"media_scheme_not_recognized":@"audio_validation_failed")))));
+    if(evidence)*evidence=@{@"stage":stage,@"cache_seen":@(cacheSeen),@"storage_decoded":@(decodedCount),@"media_key_available":@(anyMediaKey),@"io_failed":@(ioFailed)};
     SAP_TRACE("export","export_failure",0,@{@"file_identifier":lastID?:@"",@"stage":stage,
         @"cache_seen":@(cacheSeen),@"opened":@(openedCount),@"storage_decoded":@(decodedCount),
         @"callback_key":@(keySeen),@"blob_available":@(anyMediaKey&&!keySeen),@"media_key_available":@(anyMediaKey),
-        @"matrix_candidates":@(matrixTotal),@"matrix_preview_hits":@(matrixHits),@"key_in_log":@NO});
-    if(!cacheSeen)
-        *failure=SAPL(@"settings.pixie.export.cache_not_found",@"No supported cache file was found for this track. Play or download the track once, then retry. Export the support log with Diagnostics for the exact lookup list.");
-    else if(!decodedCount)
-        *failure=SAPL(@"settings.pixie.export.cache_decode_failed",@"The cache file was found but its storage container could not be decoded. Export the support log with Diagnostics enabled.");
-    else if(!anyMediaKey)
-        *failure=SAPL(@"settings.pixie.export.key_unobserved",@"The audio is present but no media key or key record was observed in this app session. Play the track for a few seconds, then retry with Diagnostics enabled.");
-    else if(!matrixHits)
-        *failure=SAPL(@"settings.pixie.export.scheme_unsupported",@"The cached audio is encrypted with a media scheme outside the recognised set. Export the support log with Diagnostics enabled; the log names the key/IV candidates tried.");
-    else
-        *failure=SAPL(@"settings.pixie.export.ogg_invalid",@"The decrypted audio did not pass complete Ogg validation (container, CRC, sequence, EOS or duration). Export the support log with Diagnostics enabled.");
+        @"io_failed":@(ioFailed),@"matrix_candidates":@(matrixTotal),@"matrix_preview_hits":@(matrixHits),@"key_in_log":@NO});
+    if(failure){
+        if(ioFailed)
+            *failure=SAPL(@"settings.pixie.export.storage_failed",@"Could not create temporary audio storage.");
+        else if(!cacheSeen)
+            *failure=SAPL(@"settings.pixie.export.cache_not_found",@"No supported cache file was found for this track. Play or download the track once, then retry. Export the support log with Diagnostics for the exact lookup list.");
+        else if(!decodedCount)
+            *failure=SAPL(@"settings.pixie.export.cache_decode_failed",@"The cache file was found but its storage container could not be decoded. Export the support log with Diagnostics enabled.");
+        else if(!anyMediaKey)
+            *failure=SAPL(@"settings.pixie.export.key_unobserved",@"The audio is present but no media key or key record was observed in this app session. Play the track for a few seconds, then retry with Diagnostics enabled.");
+        else if(!matrixHits)
+            *failure=SAPL(@"settings.pixie.export.scheme_unsupported",@"The cached audio is encrypted with a media scheme outside the recognised set. Export the support log with Diagnostics enabled; the log names the key/IV candidates tried.");
+        else
+            *failure=SAPL(@"settings.pixie.export.ogg_invalid",@"The decrypted audio did not pass complete Ogg validation (container, CRC, sequence, EOS or duration). Export the support log with Diagnostics enabled.");
+    }
     return NO;
 }
 

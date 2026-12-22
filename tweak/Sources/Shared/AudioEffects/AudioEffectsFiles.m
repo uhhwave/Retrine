@@ -11,6 +11,7 @@
 #import "Core/SGDataRoot.h"
 #import "AudioEffects.h"
 #import "AudioEffectsApply.h"
+#import "SGDSPDDCTables.h"
 
 static NSString *const SGDSPFileErrorDomain = @"spotifyglass.dsp.files";
 
@@ -148,7 +149,10 @@ static BOOL looksLike(SGDSPFileKind kind, NSData *data) {
     }
     NSString *text = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]
                      ?: [[NSString alloc] initWithData:data encoding:NSISOLatin1StringEncoding];
-    if (kind == SGDSPFileDDC) return [text containsString:@"SR_44100"] && [text containsString:@"SR_48000"];
+    if (kind == SGDSPFileDDC) {
+        SGDSPDDCTables tables;
+        return text.length && !SGDSPReadDDCTables(text.UTF8String, &tables);
+    }
     return [text containsString:@"@sample"];
 }
 

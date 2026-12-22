@@ -1,4 +1,4 @@
-#import "SGTranslationFiles.h"
+#import "SGTranslationFiles+Import.h"
 #import "Core/SGFileHash.h"
 #import <TargetConditionals.h>
 NSNotificationName const SGTranslationStorageAvailable = @"retrine.translationStorageAvailable";
@@ -53,6 +53,14 @@ NSUInteger const SGTranslationRecordBytes = 9 * 1024 * 1024;
 NSUInteger const SGTranslationTransferBytes = 256 * 1024 * 1024;
 NSUInteger const SGTranslationTransferEntries = 10000;
 static unsigned long long const kReserveBytes = 64ULL * 1024 * 1024;
+static NSString *const pendingPrefix = @".pending-";
+
+static BOOL pendingFilename(NSString *name) {
+    if (![name hasPrefix:pendingPrefix]) return NO;
+    NSString *suffix = [name substringFromIndex:pendingPrefix.length];
+    NSUUID *uuid = [[NSUUID alloc] initWithUUIDString:suffix];
+    return [uuid.UUIDString isEqualToString:suffix];
+}
 
 NSError *SGTranslationStorageError(NSString *message) {
     return [NSError errorWithDomain:@"Retrine.TranslationStorage" code:1 userInfo:@{NSLocalizedDescriptionKey:message}];
@@ -227,9 +235,11 @@ NSDictionary *SGTranslationRecordDescriptor(NSDictionary *record, unsigned long 
     NSURL *_legacyConflicts;
     NSMutableDictionary *_metadata;
     NSMutableArray *_unresolved;
-    BOOL _ready;
-    dev_t _rootDevice;
-    ino_t _rootInode;
+    BOOL _ready, _pendingSwept;
+    BOOL _importing;
+    NSNumber *_importBytes;
+    dev_t _rootDevice, _stateDevice;
+    ino_t _rootInode, _stateInode;
 }
 - (instancetype)initWithRoot:(NSURL *)root legacy:(NSURL *)legacy {
     if ((self = [super init])) { _root = root; _legacy = legacy; _ceiling = 512ULL * 1024 * 1024; _unresolved = [NSMutableArray array]; }
@@ -264,12 +274,20 @@ NSDictionary *SGTranslationRecordDescriptor(NSDictionary *record, unsigned long 
 - (BOOL)prepare:(NSError **)error {
     if (!SGTranslationStorageUnlocked()) return fail(error, @"Storage unavailable before unlock.");
     if (!_root || !_legacy) return fail(error, @"Translation storage is unavailable.");
-    if (![self directory:_root error:error] || ![self directory:self.metadataURL.URLByDeletingLastPathComponent error:error]) return NO;
-    struct stat root;
-    if (lstat(_root.fileSystemRepresentation, &root) != 0) return posixFailure(error);
-    if (!S_ISDIR(root.st_mode)) return fail(error, @"Translation directory is not a directory.");
-    if (_ready && root.st_dev == _rootDevice && root.st_ino == _rootInode) return YES;
+    NSURL *stateDirectory = self.metadataURL.URLByDeletingLastPathComponent;
+    struct stat root, directory;
+    BOOL sameRoot = lstat(_root.fileSystemRepresentation, &root) == 0 && S_ISDIR(root.st_mode) &&
+        root.st_dev == _rootDevice && root.st_ino == _rootInode;
+    if (_ready && sameRoot && lstat(stateDirectory.fileSystemRepresentation, &directory) == 0 &&
+        S_ISDIR(directory.st_mode) && directory.st_dev == _stateDevice && directory.st_ino == _stateInode) return YES;
+    if (!sameRoot) _pendingSwept = NO;
+    _importBytes = nil;
     _ready = NO;
+    _metadata = nil;
+    if (![self directory:_root error:error] || ![self directory:stateDirectory error:error]) return NO;
+    if (lstat(_root.fileSystemRepresentation, &root) != 0 ||
+        lstat(stateDirectory.fileSystemRepresentation, &directory) != 0) return posixFailure(error);
+    if (!S_ISDIR(root.st_mode) || !S_ISDIR(directory.st_mode)) return fail(error, @"Translation directory is not a directory.");
     NSError *failure = nil;
     NSData *data = [self data:self.metadataURL missing:YES error:&failure];
     if (failure) { if (error) *error = failure; return NO; }
@@ -287,6 +305,8 @@ NSDictionary *SGTranslationRecordDescriptor(NSDictionary *record, unsigned long 
     _metadata[@"deletedAt"] = [state[@"deletedAt"] mutableCopy] ?: [NSMutableDictionary dictionary];
     _rootDevice = root.st_dev;
     _rootInode = root.st_ino;
+    _stateDevice = directory.st_dev;
+    _stateInode = directory.st_ino;
     _ready = YES;
     return YES;
 }
@@ -309,7 +329,7 @@ NSDictionary *SGTranslationRecordDescriptor(NSDictionary *record, unsigned long 
     if (!S_ISREG(st.st_mode) || st.st_size < 0 || (unsigned long long)st.st_size > SGTranslationRecordBytes) { fail(error, @"Invalid or oversized translation file."); return nil; }
     return [NSData dataWithContentsOfURL:url options:0 error:error];
 }
-- (BOOL)visitDirectory:(NSURL *)directory visit:(BOOL (^)(NSURL *, NSError **))visit error:(NSError **)error {
+- (BOOL)visitDirectory:(NSURL *)directory visit:(BOOL (^)(int, NSURL *, NSError **))visit error:(NSError **)error {
     struct stat st;
     if (lstat(directory.fileSystemRepresentation, &st) != 0) {
         if (errno == ENOENT) return YES;
@@ -320,6 +340,10 @@ NSDictionary *SGTranslationRecordDescriptor(NSDictionary *record, unsigned long 
     if (fd < 0) return posixFailure(error);
     DIR *stream = fdopendir(fd);
     if (!stream) { int saved = errno; close(fd); errno = saved; return posixFailure(error); }
+#ifdef SG_LYRICS_TEST_STORE
+    extern void SGLyricsTestDirectoryScan(NSURL *);
+    SGLyricsTestDirectoryScan(directory);
+#endif
     NSError *failure = nil;
     BOOL ok = YES;
     for (;;) {
@@ -330,7 +354,7 @@ NSDictionary *SGTranslationRecordDescriptor(NSDictionary *record, unsigned long 
         @autoreleasepool {
             NSString *name = [[NSString alloc] initWithUTF8String:entry->d_name];
             if (!name) ok = fail(&failure, @"Invalid translation filename.");
-            else ok = visit([directory URLByAppendingPathComponent:name], &failure);
+            else ok = visit(dirfd(stream), [directory URLByAppendingPathComponent:name isDirectory:NO], &failure);
         }
         if (!ok) break;
     }
@@ -339,19 +363,34 @@ NSDictionary *SGTranslationRecordDescriptor(NSDictionary *record, unsigned long 
     return ok;
 }
 - (unsigned long long)bytes:(NSError **)error {
+    if (![self prepare:error]) return 0;
     __block unsigned long long total = 0;
     for (NSString *name in @[@"Translations", @"AI", @"TranslationRecovery", @"TranslationState"]) {
-        if (![self visitDirectory:[_root URLByAppendingPathComponent:name] visit:^BOOL(NSURL *url, NSError **failure) {
+        if (![self visitDirectory:[_root URLByAppendingPathComponent:name] visit:^BOOL(int fd, NSURL *url, NSError **failure) {
             struct stat st;
-            if (lstat(url.fileSystemRepresentation, &st) != 0) return posixFailure(failure);
+            NSString *filename = url.lastPathComponent;
+            if (fstatat(fd, filename.fileSystemRepresentation, &st, AT_SYMLINK_NOFOLLOW) != 0) return posixFailure(failure);
             if (!S_ISREG(st.st_mode)) return fail(failure, @"Unexpected item in translation storage.");
+            if (!self->_pendingSwept && pendingFilename(filename))
+                return unlinkat(fd, filename.fileSystemRepresentation, 0) == 0 || posixFailure(failure);
             total += (unsigned long long)st.st_size;
             return YES;
         } error:error]) return 0;
     }
+    _pendingSwept = YES;
     return total;
 }
+- (void)withImportAccounting:(void (^)(void))apply {
+    _importing = YES;
+    @try {
+        apply();
+    } @finally {
+        _importBytes = nil;
+        _importing = NO;
+    }
+}
 - (BOOL)writeJSON:(id)value to:(NSURL *)url grandfather:(BOOL)grandfather allowed:(BOOL (^)(void))allowed error:(NSError **)error {
+    if (_importing && ![self prepare:error]) return NO;
     NSError *failure = nil;
     NSData *data;
     BOOL valid;
@@ -372,11 +411,13 @@ NSDictionary *SGTranslationRecordDescriptor(NSDictionary *record, unsigned long 
         if (allowed && !allowed()) return fail(error, @"Translation write was cancelled.");
         return [self protect:url error:error] && flushURL(url, error) && [self directory:url.URLByDeletingLastPathComponent error:error];
     }
-    if (!grandfather && data.length > oldLength) {
+    NSUInteger newLength = data.length;
+    if (!grandfather && newLength > oldLength) {
         NSError *sizeError = nil;
-        unsigned long long total = [self bytes:&sizeError];
+        unsigned long long total = _importBytes ? _importBytes.unsignedLongLongValue : [self bytes:&sizeError];
         if (sizeError) { if (error) *error = sizeError; return NO; }
-        if (total + data.length - oldLength > _ceiling)
+        if (_importing && !_importBytes) _importBytes = @(total);
+        if (total + newLength - oldLength > _ceiling)
             return fail(error, @"Storage ceiling reached; export or delete records before adding data.");
     }
     if (![self directory:url.URLByDeletingLastPathComponent error:error]) return NO;
@@ -384,7 +425,7 @@ NSDictionary *SGTranslationRecordDescriptor(NSDictionary *record, unsigned long 
     if (!disk) return NO;
     if ([disk[NSFileSystemFreeSize] unsignedLongLongValue] < kReserveBytes + data.length)
         return fail(error, @"Insufficient free space to save translations safely.");
-    NSURL *temporary = [url.URLByDeletingLastPathComponent URLByAppendingPathComponent:[@".pending-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+    NSURL *temporary = [url.URLByDeletingLastPathComponent URLByAppendingPathComponent:[pendingPrefix stringByAppendingString:NSUUID.UUID.UUIDString]];
     BOOL ok = [data writeToURL:temporary options:NSDataWritingWithoutOverwriting | NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication error:error];
     data = nil;
     if (ok) {
@@ -404,10 +445,11 @@ NSDictionary *SGTranslationRecordDescriptor(NSDictionary *record, unsigned long 
         ok = NO;
     }
     if (!ok) {
+        _importBytes = nil;
         NSError *cleanup = nil;
         if ([NSFileManager.defaultManager fileExistsAtPath:temporary.path] && ![NSFileManager.defaultManager removeItemAtURL:temporary error:&cleanup] && error && !*error) *error = cleanup;
         if (error && !*error) *error = SGTranslationStorageError(@"Translation write verification failed.");
-    }
+    } else if (_importBytes) _importBytes = @(_importBytes.unsignedLongLongValue - oldLength + newLength);
     return ok;
 }
 - (NSDictionary *)read:(NSString *)space key:(NSString *)key error:(NSError **)error {
@@ -463,7 +505,7 @@ NSDictionary *SGTranslationRecordDescriptor(NSDictionary *record, unsigned long 
       if (!S_ISDIR(st.st_mode)) return fail(error, @"Invalid legacy cache directory.");
       for (NSString *space in onlySpace ? @[onlySpace] : @[@"Translations", @"AI"]) {
         NSURL *directory = [base URLByAppendingPathComponent:space];
-        BOOL (^visit)(NSURL *, NSError **) = ^BOOL(NSURL *file, NSError **listingError) {
+        BOOL (^visit)(int, NSURL *, NSError **) = ^BOOL(int fd, NSURL *file, NSError **listingError) {
             NSString *key = file.lastPathComponent, *identity = [space stringByAppendingFormat:@"/%@", key];
             NSString *receipt = [base isEqual:self->_legacy] ? identity : [@"leftover/" stringByAppendingString:identity];
             if ([self->_metadata[@"suppressed"][identity] boolValue]) return YES;
@@ -503,7 +545,7 @@ NSDictionary *SGTranslationRecordDescriptor(NSDictionary *record, unsigned long 
             NSString *storedName = nil;
             if (![file getResourceValue:&storedName forKey:NSURLNameKey error:error]) return NO;
             if (!storedName) return fail(error, @"Missing legacy translation filename.");
-            if (!visit([directory URLByAppendingPathComponent:storedName], error)) return NO;
+            if (!visit(AT_FDCWD, [directory URLByAppendingPathComponent:storedName], error)) return NO;
         }
       }
     }
@@ -514,8 +556,8 @@ NSDictionary *SGTranslationRecordDescriptor(NSDictionary *record, unsigned long 
     if (![self prepare:error]) return NO;
     NSArray *spaces = includeRecovery ? @[@"Translations", @"AI", @"TranslationRecovery"] : @[@"Translations", @"AI"];
     for (NSString *space in spaces) {
-        if (![self visitDirectory:[_root URLByAppendingPathComponent:space] visit:^BOOL(NSURL *url, NSError **failure) {
-            if ([url.lastPathComponent hasPrefix:@".pending-"]) return YES;
+        if (![self visitDirectory:[_root URLByAppendingPathComponent:space] visit:^BOOL(int fd, NSURL *url, NSError **failure) {
+            if ([url.lastPathComponent hasPrefix:pendingPrefix]) return YES;
             struct stat st;
             if (lstat(url.fileSystemRepresentation, &st) != 0) return posixFailure(failure);
             if (!S_ISREG(st.st_mode) || !SGTranslationRecordKeyValid(url.lastPathComponent)) return fail(failure, @"Invalid saved record.");
@@ -581,8 +623,19 @@ NSDictionary *SGTranslationRecordDescriptor(NSDictionary *record, unsigned long 
     _metadata = state;
     NSMutableArray<NSURL *> *targets = [NSMutableArray array];
     if (all) {
-        for (NSURL *base in @[_root, _legacy]) for (NSString *space in @[@"Translations", @"AI"])
-            [targets addObject:[base URLByAppendingPathComponent:space]];
+        for (NSURL *base in _legacyConflicts ? @[_root, _legacy, _legacyConflicts] : @[_root, _legacy]) {
+            struct stat st;
+            if (lstat(base.path.fileSystemRepresentation, &st) != 0) { if (errno == ENOENT) continue; return posixFailure(error); }
+            if (!S_ISDIR(st.st_mode)) return fail(error, @"Invalid translation cache directory.");
+            for (NSString *space in @[@"Translations", @"AI"]) {
+                NSURL *directory = [base URLByAppendingPathComponent:space isDirectory:NO];
+                if (lstat(directory.fileSystemRepresentation, &st) != 0) { if (errno == ENOENT) continue; return posixFailure(error); }
+                if (!S_ISDIR(st.st_mode) && ([base isEqual:_legacyConflicts] || !S_ISREG(st.st_mode)))
+                    return fail(error, @"Invalid translation namespace directory.");
+                if (![NSFileManager.defaultManager removeItemAtURL:directory error:error]) return NO;
+            }
+            if (!flushURL(base, error)) return NO;
+        }
         [targets addObject:[_root URLByAppendingPathComponent:@"TranslationRecovery"]];
         [targets addObject:[_root URLByAppendingPathComponent:@"TranslationImports"]];
         [targets addObject:[_root URLByAppendingPathComponent:@"TranslationState/import.json"]];
@@ -597,12 +650,7 @@ NSDictionary *SGTranslationRecordDescriptor(NSDictionary *record, unsigned long 
         struct stat st;
         if (lstat(url.fileSystemRepresentation, &st) != 0) { if (errno == ENOENT) continue; return posixFailure(error); }
         if (![NSFileManager.defaultManager removeItemAtURL:url error:error]) return NO;
-        int fd = open(url.URLByDeletingLastPathComponent.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW);
-        if (fd < 0) return posixFailure(error);
-        BOOL ok = fsync(fd) == 0;
-        if (!ok) posixFailure(error);
-        if (close(fd) != 0 && ok) ok = posixFailure(error);
-        if (!ok) return NO;
+        if (!flushURL(url.URLByDeletingLastPathComponent, error)) return NO;
     }
     return YES;
 }

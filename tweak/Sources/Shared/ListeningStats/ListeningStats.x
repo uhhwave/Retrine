@@ -104,6 +104,7 @@ static BOOL isMusic(NSString *uri) {
 }
 
 - (void)playerStateDidReport:(SPTPlayerState *)state {
+    if (_playbackID && [playbackIDOf(state) isEqualToString:_finishedPlaybackID]) return;
     _state = state;
     if (![SGURIString(state.track.URI) isEqualToString:_play.uri]) return;
     if ([self replayedIn:state]) {
@@ -120,7 +121,7 @@ static BOOL isMusic(NSString *uri) {
     [_clock setPlaying:NO elapsed:elapsed at:now];
     NSString *uri = SGURIString(state.track.URI);
     if (![uri isEqualToString:_play.uri] || [self replayedIn:state]) {
-        [self finish];
+        if (_play) [self finish];
         if (isMusic(uri)) {
             _play = [SGPlay new];
             _play.uri = uri;
@@ -137,6 +138,14 @@ static BOOL isMusic(NSString *uri) {
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
     [self updateState:state elapsed:continuousSeconds() at:NSDate.date.timeIntervalSince1970];
+}
+
+- (void)historyErased {
+    if (![SGURIString(_state.track.URI) isEqualToString:_play.uri]) _playbackID = nil;
+    _play = nil;
+    _clock = nil;
+    _recordingEnabled = SGEnabled(SGKeyListeningStats);
+    [self playerStateDidChange:_state];
 }
 
 // Only enabled intervals own a play. Finish the old interval before changing
@@ -165,6 +174,13 @@ static BOOL isMusic(NSString *uri) {
     static uint_fast64_t appliedRevision;
     recorder = [SGPlayRecorder new];
     SGAddPlayerStateObserver(recorder);
+    [NSNotificationCenter.defaultCenter addObserverForName:SGPlayLogDidEraseNotification object:nil queue:nil
+        usingBlock:^(NSNotification *note) {
+            if (note.object != sg_log) return;
+            // A queued consent transition from before erase cannot restart the clock in the past.
+            appliedRevision = atomic_fetch_add_explicit(&notificationRevision, 1, memory_order_relaxed) + 1;
+            [recorder historyErased];
+        }];
     [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil
         usingBlock:^(NSNotification *note) {
             // Invalidate before reading: defaults observers have no ordering.

@@ -23,7 +23,7 @@ void SGDSPEngineFree(SGDSPEngine *engine);
 double SGDSPEngineSampleRate(const SGDSPEngine *engine);
 // A new rate, every effect off until the caller sets them again.
 void SGDSPEngineSetSampleRate(SGDSPEngine *engine, double sampleRate);
-// Every effect off, for when the output stopped being finite.
+// Discard all effect histories without clearing quarantine. Reinstall settings before restarting the FIFO.
 void SGDSPEngineReset(SGDSPEngine *engine);
 // Frees what the effects replaced once their crossfades are over; the setters do it too.
 void SGDSPEngineCollect(SGDSPEngine *engine);
@@ -51,7 +51,7 @@ bool SGDSPEngineSetConvolver(SGDSPEngine *engine, bool on, const char *path, int
 bool SGDSPEngineSetDDC(SGDSPEngine *engine, bool on, const char *text, char *error, size_t errorSize);
 // A Liveprog script's text; an error names the file's line. Compile/@init runs on a
 // worker, with a two-second deadline. A timeout preserves the previous effect.
-// Automatic reapplication never clears a runaway quarantine, even on a new engine.
+// Automatic reapplication never clears a runaway or numerical quarantine, even on a new engine.
 bool SGDSPEngineSetLiveprog(SGDSPEngine *engine, bool on, const char *script, char *error, size_t errorSize);
 // Config side only, on an explicit Liveprog switch/file change, before applying it.
 // NULL is allowed before the host creates its engine. Preserves any pending fade.
@@ -73,6 +73,13 @@ void SGDSPEngineRestart(SGDSPEngine *engine);
 
 #pragma mark - diagnostics, any thread
 
+// Render order, not settings order. A numerical fault survives collection and reset.
+// Acknowledge it by explicitly switching that effect off before reapplying (Liveprog: UserChange).
+typedef enum {
+    SlotBass, SlotEqualizer, SlotGraphicEq, SlotDDC, SlotCompander, SlotTube, SlotLiveprog, SlotWide, SlotCrossfeed,
+    SlotConvolver, SlotReverb, SlotCount,
+} SGDSPSlot;
+
 typedef struct {
     uint64_t blocks;        // processed
     uint64_t dry;           // passed through because a setting was being changed
@@ -80,6 +87,7 @@ typedef struct {
     double averageMS;       // processing time of a block, a running average
     double peakMS;          // the longest since the peak was last taken
     double load;            // averageMS over the block's duration
+    unsigned numericalFaults; // 1u << SGDSPSlot
 } SGDSPEngineStats;
 
 // takePeak starts the peak over; one reader takes it, the others leave it.

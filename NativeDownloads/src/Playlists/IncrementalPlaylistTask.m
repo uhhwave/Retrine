@@ -152,8 +152,8 @@
         return;
     }
     if(!self.albumStarted || !self.batchCommitted)return;
-    if([self.albumContextState[@"native_cancelled"]boolValue]){[self publishMessage:SAPL(@"settings.pixie.playlist.wait_restart",@"Stopped in Spotify. Waiting for restart…")];return;}
     if([self.batchState[@"error"]length]){self.stopped=YES;[self finish:self.batchState[@"error"]];return;}
+    if([self.albumContextState[@"native_cancelled"]boolValue]){[self publishMessage:SAPL(@"settings.pixie.playlist.wait_restart",@"Stopped in Spotify. Waiting for restart…")];return;}
     NSUInteger done=[self.batchState[@"downloaded_tracks"]unsignedIntegerValue];
     if([self.albumContextState[@"state"]isEqual:@"downloaded"] && ![self.albumContextState[@"owned"]boolValue] && ![self.albumContextState[@"submission_pending"]boolValue] && [self.batchState[@"state"]isEqual:@"downloaded"] && [self.batchState[@"known_tracks"]unsignedIntegerValue]==self.currentBatch.count){
         [self.completedTracks addObjectsFromArray:self.currentBatch];self.offset=self.completedTracks.count;self.releaseIndex++;[self detachBatch];SAP_JOURNAL_ACTION(@"playlist_release_completed",@{@"operation":self.token,@"release_uri":self.batchRelease[@"uri"],@"completed_releases":@(self.releaseIndex),@"selected_releases":@(self.releasePlan.count)});[self advanceRelease];

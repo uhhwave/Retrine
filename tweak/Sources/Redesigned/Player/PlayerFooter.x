@@ -695,18 +695,18 @@ typedef struct {
 
 static void scanVideoBottom(UIView *root, UIView *player, UIView *skip, UIView *cell, CGFloat stackTop, SGRVideoGeometry *video) {
     if (!root || root == skip || root.hidden || root.alpha <= 0.01) return;
-    NSString *name = NSStringFromClass(root.class);
-    if ([name containsString:@"VerticalVideoCellImplementation"]) return;
-    BOOL horizontal = [name containsString:@"HorizontalVideoCellImpl"];
+    Class cls = root.class;
+    if (SGClassNamed(cls, @"VerticalVideoCellImplementation")) return;
+    BOOL horizontal = SGClassNamed(cls, @"HorizontalVideoCellImpl");
     if (horizontal) cell = root;
-    if (horizontal || [name containsString:@"CoverArtCellImpl"] || [name containsString:@"VideoFirstPlaceholderCellImplementation"]) {
+    if (horizontal || SGClassNamed(cls, @"CoverArtCellImpl") || SGClassNamed(cls, @"VideoFirstPlaceholderCellImplementation")) {
         CGRect visible = CGRectIntersection([root convertRect:root.bounds toView:player], player.bounds);
         if (!CGRectIsEmpty(visible) && CGRectContainsPoint(visible, CGPointMake(CGRectGetMidX(player.bounds), CGRectGetMidY(visible)))) {
             if (horizontal) video->horizontalPage = YES;
             else video->ordinaryPage = YES;
         }
     }
-    if ([name containsString:@"SPTVideoSurfaceImpl"]) {
+    if (SGClassNamed(cls, @"SPTVideoSurfaceImpl")) {
         if (videoSurfaceActive(root)) {
             CGRect rect = [root convertRect:root.bounds toView:player];
             CGRect visible = CGRectIntersection(rect, player.bounds);
@@ -947,7 +947,7 @@ static void settleRhythm(UIView *player, UIView *row) {
 }
 
 static BOOL hasAttachedVideoSurface(UIView *view) {
-    if ([NSStringFromClass(view.class) containsString:@"SPTVideoSurfaceImpl"]) return videoSurfaceActive(view);
+    if (SGClassNamed(view.class, @"SPTVideoSurfaceImpl")) return videoSurfaceActive(view);
     for (UIView *child in view.subviews) {
         if (hasAttachedVideoSurface(child)) return YES;
     }

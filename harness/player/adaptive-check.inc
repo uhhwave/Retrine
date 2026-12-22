@@ -116,6 +116,7 @@ static void checkMicFade(SGRKaraokeView *lyrics) {
     __block CGRect originalHost, originalBand;
     __block UIUserInterfaceSizeClass originalWidthClass;
     __block UIView *compactOverlay;
+    __block id previousHide;
     __block UIView *expandHolder;
     runScript(@[
         @[^BOOL {
@@ -209,6 +210,57 @@ static void checkMicFade(SGRKaraokeView *lyrics) {
                     [self layOut];
                     HARNESS_CHECK(SGRPlayerTwoColumns());
                     NSLog(@"[harness] regular-width shrink restores single-column frames: PASS");
+                    UIView *host = self->_host;
+                    NSString *identifier = bottom.accessibilityIdentifier;
+                    bottom.accessibilityIdentifier = nil;
+                    UIView *pinned = box(host, UIStackView.class, singleControls, identifier);
+                    pinned.translatesAutoresizingMaskIntoConstraints = NO;
+                    NSLayoutConstraint *left = [pinned.leftAnchor constraintEqualToAnchor:host.leftAnchor];
+                    NSLayoutConstraint *right = [pinned.rightAnchor constraintEqualToAnchor:host.rightAnchor];
+                    [NSLayoutConstraint activateConstraints:@[
+                        left, right, [pinned.topAnchor constraintEqualToAnchor:host.topAnchor constant:singleControls.origin.y],
+                        [pinned.heightAnchor constraintEqualToConstant:singleControls.size.height]
+                    ]];
+                    [self layOut];
+                    HARNESS_CHECK(!left.active && !right.active && pinned.bounds.size.width < singleControls.size.width);
+                    self.window.traitOverrides.horizontalSizeClass = UIUserInterfaceSizeClassCompact;
+                    [self layOut];
+                    HARNESS_CHECK(left.active && right.active && fabs(pinned.bounds.size.width - singleControls.size.width) < 1);
+                    self.window.traitOverrides.horizontalSizeClass = UIUserInterfaceSizeClassRegular;
+                    [self layOut];
+                    HARNESS_CHECK(!left.active && !right.active);
+                    NSLayoutConstraint *width = nil;
+                    for (NSLayoutConstraint *constraint in pinned.constraints)
+                        if (constraint.firstAttribute == NSLayoutAttributeWidth) width = constraint;
+                    HARNESS_CHECK(width.active);
+                    [pinned removeFromSuperview];
+                    __weak UIView *missing;
+                    __weak NSLayoutConstraint *saved;
+                    @autoreleasepool {
+                        UIView *replacement = box(host, UIStackView.class, singleControls, identifier);
+                        missing = replacement;
+                        replacement.translatesAutoresizingMaskIntoConstraints = NO;
+                        NSLayoutConstraint *original = [replacement.widthAnchor constraintEqualToAnchor:host.widthAnchor];
+                        saved = original;
+                        [NSLayoutConstraint activateConstraints:@[
+                            original, [replacement.leftAnchor constraintEqualToAnchor:host.leftAnchor],
+                            [replacement.topAnchor constraintEqualToAnchor:host.topAnchor constant:singleControls.origin.y],
+                            [replacement.heightAnchor constraintEqualToConstant:singleControls.size.height]
+                        ]];
+                        [self layOut];
+                        HARNESS_CHECK(!left.active && !right.active && !width.active);
+                        HARNESS_CHECK(replacement.bounds.size.width < singleControls.size.width);
+                        host.accessibilityElements = nil;
+                        [replacement removeFromSuperview];
+                    }
+                    HARNESS_CHECK(!missing && saved);
+                    self.window.traitOverrides.horizontalSizeClass = UIUserInterfaceSizeClassCompact;
+                    [self layOut];
+                    HARNESS_CHECK(!SGRPlayerTwoColumns() && !saved);
+                    bottom.accessibilityIdentifier = identifier;
+                    self.window.traitOverrides.horizontalSizeClass = UIUserInterfaceSizeClassRegular;
+                    [self layOut];
+                    HARNESS_CHECK(SGRPlayerTwoColumns() && bottom.bounds.size.width < singleControls.size.width);
                 }
                 NSLog(@"[harness] adaptive frames: artwork %@ controls %@ side %@", NSStringFromCGRect(art),
                       NSStringFromCGRect(controls), NSStringFromCGRect(side));
@@ -289,6 +341,9 @@ static void checkMicFade(SGRKaraokeView *lyrics) {
             }
             [self layOut];
             HARNESS_CHECK(!SGRPlayerTwoColumns() && !SGRPlayerLyricsOpen());
+            // A slow first frame can outlast the idle fade; measure the header with controls visible.
+            previousHide = [NSUserDefaults.standardUserDefaults objectForKey:SGRKeyLyricsAutoHide];
+            SGSetInt(SGRKeyLyricsAutoHide, SGRLyricsHideOff);
             SGRPlayerToggleLyrics();
             compactOverlay = firstOfClass(self->_host, @"SGRPlayerLyricsOverlay");
             HARNESS_CHECK(SGRPlayerLyricsOpen() && compactOverlay.superview == self->_host);
@@ -343,6 +398,8 @@ static void checkMicFade(SGRKaraokeView *lyrics) {
             return !checkCompactHeader || !compactOverlay.superview;
         }, ^{
             if (!checkCompactHeader) return;
+            [NSUserDefaults.standardUserDefaults setObject:previousHide forKey:SGRKeyLyricsAutoHide];
+            SGPrefsChanged();
             [expandHolder removeFromSuperview];
             self->_host.frame = originalHost;
             self->_tilt.superview.superview.frame = originalBand;

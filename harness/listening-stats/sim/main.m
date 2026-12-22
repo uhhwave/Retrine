@@ -15,6 +15,7 @@
 // opens, moves on by VoiceOver's swipe and by itself after 6 s, and closes; takes 11 s), storyopen (only opens it).
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
+#import <stdatomic.h>
 #import "../../harness-fail.h"
 #import "../../harness-wait.h"
 #import "../../timer-lifecycle.h"
@@ -24,6 +25,7 @@
 #import "Shared/Player/PlayerState.h"
 #import "Shared/ListeningStats/ListeningStats.h"
 #import "Shared/ListeningStats/SGPlayLog.h"
+#import "Shared/ListeningStats/SGRecap.h"
 
 extern id<SGPlayerStateObserver> SGHarnessObserver;
 
@@ -34,6 +36,8 @@ BOOL UIAccessibilityIsVoiceOverRunning(void) { return voiceOver; }
 - (void)dragged:(UIPanGestureRecognizer *)pan;
 - (void)tick:(CADisplayLink *)link;
 - (void)shareCard;
+- (void)stepBack;
+- (void)stepForward;
 @end
 @interface StoryClock : NSObject
 @property CFTimeInterval timestamp;
@@ -80,13 +84,105 @@ static SPTPlayerState *state(NSString *uri, NSString *title, NSString *artist, d
 // The simulator's picker is a remote service that may never appear, so the page's picker is kept rather than
 // presented, and pick hands its delegate the files.
 static UIDocumentPickerViewController *SGHarnessPicker;
+static __weak UIViewController *pickerOwner;
+static BOOL dropPresentation;
+static NSUInteger pickerAttempts;
+static NSURL *lastExport;
 
 @implementation UIViewController (Harness)
+- (UIViewController *)harness_presented {
+    return self == pickerOwner && SGHarnessPicker ? SGHarnessPicker : [self harness_presented];
+}
 - (void)harness_present:(UIViewController *)page animated:(BOOL)animated completion:(void (^)(void))completion {
-    if ([page isKindOfClass:UIDocumentPickerViewController.class]) SGHarnessPicker = (UIDocumentPickerViewController *)page;
-    else [self harness_present:page animated:animated completion:completion];
+    if (![page isKindOfClass:UIDocumentPickerViewController.class]) {
+        [self harness_present:page animated:animated completion:completion];
+        return;
+    }
+    pickerAttempts++;
+    UIDocumentPickerViewController *picker = (id)page;
+    lastExport = [(NSObject *)picker.delegate valueForKey:@"temporaryDirectory"];
+    if (dropPresentation) return;
+    SGHarnessPicker = picker;
+    pickerOwner = self;
+    if (completion) completion();
 }
 @end
+
+static void dismissPicker(BOOL swipe) {
+    UIDocumentPickerViewController *picker = SGHarnessPicker;
+    HARNESS_CHECK(picker && picker.delegate);
+    SGHarnessPicker = nil;
+    if (swipe) {
+        UIPresentationController *presentation = [[UIPresentationController alloc] initWithPresentedViewController:picker presentingViewController:pickerOwner];
+        [(id<UIAdaptivePresentationControllerDelegate>)picker.delegate presentationControllerDidDismiss:presentation];
+    } else [picker.delegate documentPickerWasCancelled:picker];
+}
+
+static BOOL settled(SGModPage *page) {
+    return ![[page valueForKey:@"loading"] boolValue] && ![[page valueForKey:@"periodRunning"] boolValue];
+}
+
+static void seedPlays(NSArray<SGPlay *> *plays) {
+    __block BOOL done = NO;
+    [SGListeningLog() merge:plays completion:^(NSUInteger added, NSError *error) {
+        HARNESS_CHECK(!error && added == plays.count);
+        done = YES;
+    }];
+    HARNESS_AWAIT(done);
+}
+
+static NSArray *monthOfPlays(NSCalendar *calendar, NSInteger year) {
+    NSMutableArray *plays = [NSMutableArray array];
+    for (NSInteger day = 1; day <= 30; day++) {
+        NSDate *date = [calendar dateWithEra:1 year:year month:1 day:day hour:1 minute:0 second:0 nanosecond:0];
+        [plays addObject:play(date.timeIntervalSince1970, 40000, @"Daily", @"Artist", @"Album")];
+    }
+    return plays;
+}
+
+static atomic_uint traversals;
+static atomic_bool holdNext;
+static dispatch_semaphore_t resumeTraversal;
+static BOOL failLoad;
+
+@interface MeasuredPlays : NSArray
+@property (nonatomic, strong) NSArray *rows;
+@end
+@implementation MeasuredPlays
+- (id)copyWithZone:(NSZone *)zone { return self; }
+- (NSUInteger)count { return self.rows.count; }
+- (id)objectAtIndex:(NSUInteger)index {
+    if (!index && !NSThread.isMainThread) {
+        atomic_fetch_add(&traversals, 1);
+        if (atomic_exchange(&holdNext, NO) &&
+            dispatch_semaphore_wait(resumeTraversal, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * NSEC_PER_SEC)))
+            HARNESS_FAIL(@"period worker not released");
+    }
+    return self.rows[index];
+}
+@end
+
+@implementation SGPlayLog (Measured)
+- (NSArray *)measuredPlays {
+    MeasuredPlays *result = [MeasuredPlays new];
+    result.rows = [self measuredPlays];
+    return result;
+}
+- (NSError *)measuredError {
+    return failLoad ? [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadUnknownError userInfo:nil] : [self measuredError];
+}
+@end
+
+static void measureHistory(void) {
+    method_exchangeImplementations(class_getInstanceMethod(SGPlayLog.class, @selector(plays)),
+                                   class_getInstanceMethod(SGPlayLog.class, @selector(measuredPlays)));
+    method_exchangeImplementations(class_getInstanceMethod(SGPlayLog.class, @selector(loadError)),
+                                   class_getInstanceMethod(SGPlayLog.class, @selector(measuredError)));
+}
+
+static void refreshHistory(void) {
+    [NSNotificationCenter.defaultCenter postNotificationName:SGPlayLogDidChangeNotification object:SGListeningLog()];
+}
 
 @interface AppDelegate : UIResponder <UIApplicationDelegate>
 @property (nonatomic, strong) UIWindow *window;
@@ -99,6 +195,8 @@ static UIDocumentPickerViewController *SGHarnessPicker;
     NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
     method_exchangeImplementations(class_getInstanceMethod(UIViewController.class, @selector(presentViewController:animated:completion:)),
                                    class_getInstanceMethod(UIViewController.class, @selector(harness_present:animated:completion:)));
+    method_exchangeImplementations(class_getInstanceMethod(UIViewController.class, @selector(presentedViewController)),
+                                   class_getInstanceMethod(UIViewController.class, @selector(harness_presented)));
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     NSArray<NSString *> *actions = [args subarrayWithRange:NSMakeRange(1, args.count - 1)];
@@ -184,24 +282,29 @@ static UIDocumentPickerViewController *SGHarnessPicker;
 
     // The import row presents the picker; it is handed the files the way the system would.
     UIDocumentPickerViewController *picker = SGHarnessPicker;
+    HARNESS_CHECK(picker.delegate && picker.allowsMultipleSelection);
+    NSUInteger before = SGListeningLog().plays.count;
     NSLog(@"[harness] presented %@, multiple %d", NSStringFromClass(picker.class), picker.allowsMultipleSelection);
+    SGHarnessPicker = nil;
     [picker.delegate documentPicker:picker didPickDocumentsAtURLs:@[json, zipURL]];
     // The import row while the files are read, before the merge comes back, and the guard against a second pick.
     UITableView *table = self.table;
     NSIndexPath *importRow = [NSIndexPath indexPathForRow:0 inSection:8];   // Import history
     UITableViewCell *row = [table.dataSource tableView:table cellForRowAtIndexPath:importRow];
-    SGHarnessPicker = nil;
     [table.delegate tableView:table didSelectRowAtIndexPath:importRow];
     NSLog(@"[harness] importing: the row reads \"%@\", a second tap %@", [(UILabel *)row.accessoryView text],
           SGHarnessPicker ? @"opens the picker again" : @"is ignored");
-    [self after:1.5 do:^{
-        UITableViewCell *after = [table.dataSource tableView:table cellForRowAtIndexPath:importRow];
-        NSLog(@"[harness] imported: the row reads \"%@\"", [(UILabel *)after.accessoryView text]);
-    }];
-    [self after:2 do:^{
+    SGModRow *action = ((SGModPage *)self.nav.topViewController).sections[8].rows[0];
+    HARNESS_CHECK(!SGHarnessPicker && action.value().length);
+    HarnessWhen(@"two unique imported songs", ^BOOL {
+        return [self.nav.presentedViewController isKindOfClass:UIAlertController.class] && !action.value();
+    }, ^{
         UIAlertController *alert = (UIAlertController *)self.nav.presentedViewController;
         NSLog(@"[harness] import says \"%@\": %@", alert.title, alert.message);
-    }];
+        HARNESS_CHECK(SGListeningLog().plays.count == before + 2);
+        puts("PASS picker imports extended and basic ZIP, second tap ignored");
+        exit(0);
+    });
 }
 
 // The chart's four weeks, ending a minute ago: moves up and down, New entries and runs in the top 5. Then 40 days
@@ -408,11 +511,266 @@ static UIDocumentPickerViewController *SGHarnessPicker;
     }];
 }
 
+- (SGModPage *)yearsWithRow:(SGModRow *)recap {
+    SGModPage *years = (id)recap.page();
+    [self.nav pushViewController:years animated:NO];
+    HARNESS_AWAIT(years.sections[0].rows.firstObject.action != nil);
+    return years;
+}
+
+- (void)recapEdges:(SGModPage *)page {
+    NSTimeZone *original = NSTimeZone.defaultTimeZone;
+    NSTimeZone.defaultTimeZone = [NSTimeZone timeZoneWithName:@"Asia/Tokyo"];
+    NSCalendar *east = [NSCalendar.currentCalendar copy];
+    NSMutableArray *plays = [monthOfPlays(east, 2025) mutableCopy];
+    __block NSDate *now = [east dateWithEra:1 year:2025 month:1 day:30 hour:13 minute:0 second:0 nanosecond:0];
+    [plays addObject:play(now.timeIntervalSince1970 + 1, 40000, @"Next second", @"Artist", @"Album")];
+    Method date = class_getClassMethod(NSDate.class, @selector(date));
+    IMP clock = imp_implementationWithBlock(^NSDate *(id cls) { return now; });
+    IMP realDate = method_setImplementation(date, clock);
+    seedPlays(plays);
+    SGModPage *years = [self yearsWithRow:page.sections[5].rows[0]];
+    SGModRow *row = years.sections[0].rows.firstObject;
+    HARNESS_CHECK([row.title isEqual:@"2025"]);
+    NSTimeZone.defaultTimeZone = [NSTimeZone timeZoneWithName:@"America/Los_Angeles"];
+    HARNESS_CHECK(![east.timeZone isEqual:NSCalendar.currentCalendar.timeZone]);
+    row.action();
+    HARNESS_AWAIT(self.nav.presentedViewController.viewIfLoaded.window && !self.nav.presentedViewController.transitionCoordinator);
+    UIViewController *story = self.nav.presentedViewController;
+    HARNESS_CHECK([story isKindOfClass:NSClassFromString(@"SGRecapStoryController")]);
+    SGRecap *result = [story valueForKey:@"recap"];
+    HARNESS_CHECK(result.cards.count && result.plays == 30 && result.eligible && SGRecapYearNumber(result.year, east) == 2025);
+    [story dismissViewControllerAnimated:NO completion:nil];
+    HARNESS_AWAIT(!self.nav.presentedViewController && years.view.window);
+    now = [now dateByAddingTimeInterval:1];
+    row.action();
+    HARNESS_AWAIT(self.nav.presentedViewController.viewIfLoaded.window && !self.nav.presentedViewController.transitionCoordinator);
+    story = self.nav.presentedViewController;
+    HARNESS_CHECK([story isKindOfClass:NSClassFromString(@"SGRecapStoryController")]);
+    HARNESS_CHECK([(SGRecap *)[story valueForKey:@"recap"] plays] == 31);
+    [story dismissViewControllerAnimated:NO completion:nil];
+    HARNESS_AWAIT(!self.nav.presentedViewController && years.view.window);
+    measureHistory();
+    resumeTraversal = dispatch_semaphore_create(0);
+    atomic_store(&holdNext, YES);
+    row.action();
+    HARNESS_AWAIT(!atomic_load(&holdNext));
+    [SGListeningLog() erase];
+    dispatch_semaphore_signal(resumeTraversal);
+    HARNESS_AWAIT(![[years valueForKey:@"opening"] boolValue] && !years.sections[0].rows.firstObject.action);
+    measureHistory();
+    method_setImplementation(date, realDate);
+    imp_removeBlock(clock);
+    HARNESS_CHECK(!self.nav.presentedViewController);
+    NSTimeZone.defaultTimeZone = east.timeZone;
+    seedPlays(@[plays.firstObject]);
+    HARNESS_AWAIT(years.sections[0].rows.firstObject.action != nil);
+    row.action();
+    HARNESS_AWAIT(![[years valueForKey:@"opening"] boolValue]);
+    HARNESS_CHECK(!self.nav.presentedViewController);
+    years.sections[0].rows.firstObject.action();
+    HARNESS_AWAIT([self.nav.presentedViewController isKindOfClass:UIAlertController.class]);
+    NSTimeZone.defaultTimeZone = original;
+    puts("PASS eastern calendar row survives westward move; erased and replaced history reject stale story");
+}
+
+- (void)pickerEdges:(SGModPage *)page {
+    seedPlays(@[play(1735800000, 40000, @"One", @"Artist", @"Album")]);
+    HARNESS_AWAIT(settled(page));
+    SGModRow *open = page.sections[8].rows[0], *save = page.sections[8].rows[2], *erase = page.sections[9].rows[0];
+    [self.nav pushViewController:[UIViewController new] animated:NO];
+    open.action();
+    HARNESS_CHECK(!pickerAttempts);
+    [self.nav popViewControllerAnimated:NO];
+    HARNESS_AWAIT(settled(page));
+    erase.action();
+    HARNESS_AWAIT([self.nav.presentedViewController isKindOfClass:UIAlertController.class] && !self.nav.presentedViewController.transitionCoordinator);
+    open.action();
+    save.action();
+    HARNESS_CHECK(!pickerAttempts && !save.value());
+    [self.nav dismissViewControllerAnimated:NO completion:nil];
+    HARNESS_AWAIT(!self.nav.presentedViewController);
+    dropPresentation = YES;
+    open.action();
+    HARNESS_CHECK(pickerAttempts == 1 && !SGHarnessPicker);
+    save.action();
+    HARNESS_AWAIT(lastExport && !save.value() && ![NSFileManager.defaultManager fileExistsAtPath:lastExport.path]);
+    dropPresentation = NO;
+    NSUInteger attempts = pickerAttempts;
+    save.action();
+    HARNESS_CHECK(save.value());
+    [self.nav pushViewController:[UIViewController new] animated:NO];
+    HARNESS_AWAIT(!save.value() && ![[[NSFileManager.defaultManager subpathsAtPath:NSTemporaryDirectory()] valueForKey:@"lastPathComponent"]
+        containsObject:@"Retrine-listening-history.json"]);
+    HARNESS_CHECK(pickerAttempts == attempts);
+    [self.nav popViewControllerAnimated:NO];
+    HARNESS_AWAIT(settled(page));
+    open.action();
+    UIDocumentPickerViewController *old = SGHarnessPicker;
+    id<UIDocumentPickerDelegate> stale = old.delegate;
+    HARNESS_CHECK(stale);
+    open.action();
+    HARNESS_CHECK(SGHarnessPicker == old);
+    dismissPicker(YES);
+    save.action();
+    HARNESS_AWAIT(SGHarnessPicker && lastExport);
+    NSURL *folder = lastExport;
+    HARNESS_CHECK([NSFileManager.defaultManager fileExistsAtPath:folder.path] && save.value());
+    [stale documentPickerWasCancelled:old];
+    [stale documentPicker:old didPickDocumentsAtURLs:@[]];
+    [(id<UIAdaptivePresentationControllerDelegate>)stale presentationControllerDidDismiss:
+        [[UIPresentationController alloc] initWithPresentedViewController:old presentingViewController:self.nav]];
+    HARNESS_CHECK(!open.value() && save.value() && [NSFileManager.defaultManager fileExistsAtPath:folder.path]);
+    dismissPicker(YES);
+    HARNESS_AWAIT(!save.value() && ![NSFileManager.defaultManager fileExistsAtPath:folder.path]);
+    open.action();
+    dismissPicker(NO);
+    SGModPage *years = [self yearsWithRow:page.sections[5].rows[0]];
+    Method factory = class_getClassMethod(UIAlertAction.class, @selector(actionWithTitle:style:handler:));
+    IMP original = method_getImplementation(factory);
+    __block void (^import)(UIAlertAction *);
+    IMP capture = imp_implementationWithBlock(^id(id cls, NSString *title, UIAlertActionStyle style, void (^handler)(UIAlertAction *)) {
+        if (style == UIAlertActionStyleDefault) import = handler;
+        return ((id (*)(id, SEL, id, UIAlertActionStyle, id))original)(cls, @selector(actionWithTitle:style:handler:), title, style, handler);
+    });
+    method_setImplementation(factory, capture);
+    years.sections[0].rows.firstObject.action();
+    method_setImplementation(factory, original);
+    imp_removeBlock(capture);
+    HARNESS_AWAIT([self.nav.presentedViewController isKindOfClass:UIAlertController.class] && !self.nav.presentedViewController.transitionCoordinator);
+    HARNESS_CHECK(import);
+    [self.nav dismissViewControllerAnimated:NO completion:^{ import(nil); }];
+    HARNESS_AWAIT(SGHarnessPicker);
+    dismissPicker(NO);
+    [self.nav popViewControllerAnimated:NO];
+    HARNESS_AWAIT(settled(page));
+    erase.action();
+    HARNESS_AWAIT([self.nav.presentedViewController isKindOfClass:UIAlertController.class]);
+    puts("PASS picker rejects unavailable presenters, releases failed operations, ignores stale delegates and imports from Recap");
+}
+
+- (void)aggregateEdges:(SGModPage *)page {
+    NSCalendar *calendar = [[NSCalendar alloc] initWithCalendarIdentifier:NSCalendarIdentifierGregorian];
+    calendar.timeZone = [NSTimeZone timeZoneWithName:@"America/New_York"];
+    calendar.firstWeekday = 2;
+    NSISO8601DateFormatter *iso = [NSISO8601DateFormatter new];
+    __block NSDate *now = [iso dateFromString:@"2026-03-07T23:30:00-05:00"];
+    Method date = class_getClassMethod(NSDate.class, @selector(date));
+    Method current = class_getClassMethod(NSCalendar.class, @selector(currentCalendar));
+    IMP clock = imp_implementationWithBlock(^NSDate *(id cls) { return now; });
+    IMP zone = imp_implementationWithBlock(^NSCalendar *(id cls) { return [calendar copy]; });
+    IMP realDate = method_setImplementation(date, clock);
+    IMP realCalendar = method_setImplementation(current, zone);
+    measureHistory();
+    SGSetInt(SGKeyRecapAnnouncement, SGRecapAnnounceOff);
+    SGSetInt(SGKeyRecapAnnouncedYear, 0);
+    NSMutableArray *plays = [monthOfPlays(calendar, 2025) mutableCopy];
+    [plays addObject:play([iso dateFromString:@"2025-12-25T12:00:00-08:00"].timeIntervalSince1970, 65000, @"Before erase", @"Artist", @"Album")];
+    [plays addObject:play(now.timeIntervalSince1970, 40000, @"Saturday", @"Artist", @"Album")];
+    [plays addObject:play(now.timeIntervalSince1970 + 3600, 50000, @"Sunday", @"Artist", @"Album")];
+    seedPlays(plays);
+    HARNESS_AWAIT(settled(page));
+    SGStats *(^stats)(void) = ^{ return (SGStats *)[page valueForKey:@"stats"]; };
+    NSUInteger (^streak)(void) = ^{ return [(SGListeningStreaks *)[page valueForKey:@"streaks"] current]; };
+    HARNESS_CHECK(stats().ms == 90000 && streak() == 1 && atomic_load(&traversals));
+    atomic_store(&traversals, 0);
+    [self.nav pushViewController:[UIViewController new] animated:NO];
+    [self.nav popViewControllerAnimated:NO];
+    HARNESS_AWAIT(settled(page));
+    HARNESS_CHECK(!atomic_load(&traversals));
+    now = [iso dateFromString:@"2026-03-08T04:30:00-04:00"];
+    refreshHistory();
+    HARNESS_AWAIT(settled(page));
+    HARNESS_CHECK(streak() == 2 && stats().plays == 2 && atomic_load(&traversals));
+    atomic_store(&traversals, 0);
+    SGPlay *append = play(now.timeIntervalSince1970, 60000, @"Appended", @"Artist", @"Album");
+    [SGListeningLog() record:append];
+    HARNESS_AWAIT(settled(page) && stats().plays == 3);
+    HARNESS_CHECK(atomic_load(&traversals) && stats().ms == 150000);
+    [self.nav pushViewController:[UIViewController new] animated:NO];
+    [SGListeningLog() erase];
+    [plays addObject:play(now.timeIntervalSince1970, 100000, @"Replaced", @"Artist", @"Album")];
+    seedPlays(plays);
+    atomic_store(&traversals, 0);
+    [self.nav popViewControllerAnimated:NO];
+    HARNESS_AWAIT(settled(page));
+    HARNESS_CHECK(stats().ms == 190000 && atomic_load(&traversals));
+    calendar.firstWeekday = 1;
+    refreshHistory();
+    HARNESS_AWAIT(settled(page));
+    HARNESS_CHECK(stats().ms == 40000);
+    [page stepForward];
+    HARNESS_AWAIT(settled(page));
+    HARNESS_CHECK(stats().ms == 150000);
+    calendar.timeZone = [NSTimeZone timeZoneWithName:@"America/Los_Angeles"];
+    refreshHistory();
+    HARNESS_AWAIT(settled(page));
+    HARNESS_CHECK(stats().ms == 100000);
+
+    atomic_store(&traversals, 0);
+    [page stepBack];
+    HARNESS_AWAIT(settled(page));
+    unsigned onePeriod = atomic_exchange(&traversals, 0);
+    HARNESS_CHECK(onePeriod && stats().ms == 90000);
+    resumeTraversal = dispatch_semaphore_create(0);
+    atomic_store(&holdNext, YES);
+    [page stepBack];
+    HARNESS_AWAIT(!atomic_load(&holdNext));
+    [page stepBack]; [page stepBack]; [page stepForward]; [page stepForward]; [page stepForward];
+    [page stepForward];
+    dispatch_semaphore_signal(resumeTraversal);
+    HARNESS_AWAIT(settled(page));
+    HARNESS_CHECK(atomic_load(&traversals) == 2 * onePeriod && stats().ms == 100000);
+    atomic_store(&holdNext, YES);
+    [page stepBack];
+    HARNESS_AWAIT(!atomic_load(&holdNext));
+    failLoad = YES;
+    refreshHistory();
+    HARNESS_AWAIT(![[page valueForKey:@"loading"] boolValue] && !stats());
+    dispatch_semaphore_signal(resumeTraversal);
+    HARNESS_AWAIT(settled(page));
+    HARNESS_CHECK(!stats());
+    failLoad = NO;
+    now = [iso dateFromString:@"2026-01-02T10:00:00-08:00"];
+    refreshHistory();
+    HARNESS_AWAIT(settled(page));
+    SGModRow *recap = page.sections[5].rows[0];
+    HARNESS_CHECK(stats() && !recap.markedNewAs);
+    SGSetInt(SGKeyRecapAnnouncement, SGRecapAnnounceInSettings);
+    refreshHistory();
+    HARNESS_AWAIT(settled(page));
+    HARNESS_CHECK([recap.markedNewAs isEqual:@"stats.recap.2025"]);
+    [self yearsWithRow:recap];
+    [self.nav popViewControllerAnimated:NO];
+    HARNESS_AWAIT(settled(page));
+    HARNESS_CHECK(!recap.markedNewAs && SGInt(SGKeyRecapAnnouncedYear, 0) == 2025);
+    atomic_store(&holdNext, YES);
+    [page stepBack];
+    HARNESS_AWAIT(!atomic_load(&holdNext));
+    [SGListeningLog() erase];
+    dispatch_semaphore_signal(resumeTraversal);
+    HARNESS_AWAIT(settled(page) && stats() && !stats().plays && !streak());
+    measureHistory();
+    method_setImplementation(date, realDate);
+    method_setImplementation(current, realCalendar);
+    imp_removeBlock(clock);
+    imp_removeBlock(zone);
+    printf("PASS aggregation unchanged return 0 traversals; burst %u traversals for two periods; append, replacement, DST, retry, announcement, erase\n", 2 * onePeriod);
+}
+
 - (void)run:(NSString *)action {
     NSArray<NSString *> *parts = [action componentsSeparatedByString:@"="];
     NSString *verb = parts.firstObject, *value = parts.count > 1 ? parts[1] : @"";
     UITableView *table = self.table;
-    if ([verb isEqualToString:@"erase"]) {
+    if ([@[@"recapedges", @"pickeredges", @"aggregateedges"] containsObject:verb]) {
+        SGModPage *page = (id)self.nav.topViewController;
+        HarnessWhen(@"initial stats", ^BOOL { return settled(page); }, ^{
+            if ([verb isEqual:@"recapedges"]) [self recapEdges:page];
+            if ([verb isEqual:@"pickeredges"]) [self pickerEdges:page];
+            if ([verb isEqual:@"aggregateedges"]) [self aggregateEdges:page];
+            exit(0);
+        });
+    } else if ([verb isEqualToString:@"erase"]) {
         [SGListeningLog() erase];
     } else if ([verb isEqualToString:@"seed"]) {
         int64_t now = time(NULL), day = 86400;

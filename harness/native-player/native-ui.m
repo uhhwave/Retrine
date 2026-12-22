@@ -2,6 +2,7 @@
 #import "../shared/no-artist-profile.h"
 #import <objc/runtime.h>
 #import "Core/SGViewTree.h"
+#import "Core/SGPrefs.h"
 #import "Native/Appearance/Repaint.h"
 #import "Native/Appearance/Appearance.h"
 #import "Native/Album/Album.h"
@@ -166,7 +167,63 @@ static void checkAppearance(void) {
     HARNESS_CHECK(badge.layer.mask == original);
 }
 
+static void checkTabLanguage(void) {
+    NSArray *english = @[@"Home", @"Search", @"Your Library", @"Create"];
+    NSArray *korean = @[@"홈", @"검색하기", @"내 라이브러리", @"만들기"];
+    SGSetNavbarLayout(@[@{SGNavbarID:@"Search", SGNavbarTitle:@"Search"},
+                        @{SGNavbarID:@"Your Library", SGNavbarTitle:@"Shelf"},
+                        @{SGNavbarID:@"Home", SGNavbarTitle:@"Home"},
+                        @{SGNavbarID:@"Create", SGNavbarHidden:@YES}]);
+    SGSetNavbarSplit(@[@"Search"]);
+    SGSetEnabled(SGKeyNavbar, YES);
+    NSMutableArray *split;
+    for (NSArray *labels in @[korean, english]) {
+        UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 310, 48)];
+        UIStackView *stack = [[UIStackView alloc] initWithFrame:bar.bounds];
+        [bar addSubview:stack];
+        for (NSString *title in labels) {
+            SPTEncoreLabel *label = [SPTEncoreLabel new];
+            label.text = title;
+            UIView *slot = [UIView new];
+            [slot addSubview:label];
+            [stack addArrangedSubview:slot];
+        }
+        SGComposeTabBar(bar);
+        [stack layoutSubviews];
+        NSArray<UIView *> *slots = stack.arrangedSubviews;
+        HARNESS_CHECK(slots[3].hidden);
+        HARNESS_CHECK(CGRectGetMinX(slots[2].frame) == 0 && CGRectGetMinX(slots[0].frame) == 100);
+        HARNESS_CHECK(CGRectGetMinX(slots[1].frame) == 210);
+
+        NSArray *entries = SGNavbarEditorEntries(&split);
+        HARNESS_CHECK(([[entries valueForKey:SGNavbarID] isEqual:@[labels[1], labels[2], labels[0], labels[3]]]));
+        HARNESS_CHECK([entries[0][SGNavbarTitle] isEqual:labels[1]] && [entries[1][SGNavbarTitle] isEqual:@"Shelf"]);
+        HARNESS_CHECK([split isEqual:@[labels[1]]]);
+        SGSaveNavbarEditor(entries, split);
+        HARNESS_CHECK([SGNavbarLayout() isEqual:entries] && [SGNavbarSplit() isEqual:split]);
+    }
+    SGSetEnabled(SGKeyNavbar, NO);
+    NSArray *ambiguous = @[@{SGNavbarID:@"Home"}, @{SGNavbarID:@"Accueil", SGNavbarHidden:@YES},
+                           @{SGNavbarID:@"Search"}, @{SGNavbarID:@"Search", SGNavbarTitle:@"Other"}];
+    SGSetNavbarStock(@[@"홈", @"검색하기", @"만들기"]);
+    SGSetNavbarLayout(ambiguous);
+    SGSetNavbarSplit(@[@"Accueil", @"Search", @"Create"]);
+    NSArray *entries = SGNavbarEditorEntries(&split);
+    SGSaveNavbarEditor(entries, split);
+    HARNESS_CHECK(([[SGNavbarLayout() valueForKey:SGNavbarID] isEqual:
+                    @[@"Home", @"Accueil", @"Search", @"Search", @"홈", @"검색하기", @"만들기"]]));
+    HARNESS_CHECK(([[SGNavbarLayout() subarrayWithRange:NSMakeRange(0, 4)] isEqual:ambiguous]));
+    HARNESS_CHECK(([SGNavbarSplit() isEqual:@[@"Accueil", @"Search", @"만들기"]]));
+    SGSetNavbarStock(@[@"홈", @"Accueil"]);
+    SGSetNavbarLayout(@[@{SGNavbarID:@"Home"}]);
+    SGSetNavbarSplit(@[@"Home"]);
+    entries = SGNavbarEditorEntries(&split);
+    HARNESS_CHECK(([[entries valueForKey:SGNavbarID] isEqual:@[@"Home", @"홈", @"Accueil"]] && [split isEqual:@[@"Home"]]));
+    SGSetNavbarSplit(@[]);
+}
+
 static void checkTabLabels(void) {
+    SGSetEnabled(SGKeyNavbar, NO);
     SGSetNavbarStock(@[@"Previous", @"Library"]);
     SGSetNavbarLayout(@[]);
     UIView *bar = [UIView new];
@@ -182,6 +239,12 @@ static void checkTabLabels(void) {
     UIView *slot = first.superview;
     SPTEncoreIconView *icon = [[SPTEncoreIconView alloc] initWithFrame:CGRectMake(0, 0, 24, 24)];
     [slot addSubview:icon];
+    UIView *library = second.superview;
+    library.hidden = YES;
+    slot.frame = CGRectMake(8, 2, 94, 45);
+    slot.transform = CGAffineTransformMakeTranslation(2, 3);
+    CGRect nativeFrame = slot.frame;
+    first.center = CGPointMake(7, 14);
     first.text = @"Home";
     SGComposeTabBar(bar);
     HARNESS_CHECK(([SGNavbarStock() isEqual:@[@"Previous", @"Library"]]));
@@ -191,6 +254,39 @@ static void checkTabLabels(void) {
     second.text = @"Library";
     SGComposeTabBar(bar);
     HARNESS_CHECK(([SGNavbarStock() isEqual:@[@"Home", @"Library"]]));
+    HARNESS_CHECK(library.hidden && CGRectEqualToRect(slot.frame, nativeFrame) &&
+                  slot.transform.tx == 2 && first.center.x == 7);
+    first.center = CGPointMake(4, 20);
+    HARNESS_CHECK(first.center.x == 4);
+    NSDictionary *custom = @{SGNavbarID:@"saved", SGNavbarURI:@"spotify:home", SGNavbarTitle:@"Custom"};
+    NSDictionary *old = @{SGNavbarID:@"Previous", SGNavbarTitle:@"Previous", SGNavbarHidden:@YES};
+    SGSetNavbarLayout(@[old, custom]);
+    SGSetNavbarSplit(@[@"Previous", @"saved", @"Missing"]);
+    NSMutableArray *split;
+    NSMutableArray<NSMutableDictionary *> *entries = SGNavbarEditorEntries(&split);
+    entries[2][SGNavbarHidden] = @YES;
+    SGSaveNavbarEditor(entries, split);
+    HARNESS_CHECK([SGNavbarLayout()[0] isEqual:old] && [SGNavbarLayout()[1] isEqual:custom] &&
+                  ([SGNavbarSplit() isEqual:@[@"Previous", @"saved", @"Missing"]]));
+    for (NSUInteger pass = 0; pass < 2; pass++) {
+        SGSetEnabled(SGKeyNavbar, YES);
+        SGComposeTabBar(bar);
+        [stack layoutSubviews];
+        UIView *extra = stack.arrangedSubviews.lastObject;
+        HARNESS_CHECK(stack.arrangedSubviews.count == 3 && stack.arrangedSubviews[0] == slot &&
+                      stack.arrangedSubviews[1] == library && slot.hidden && !library.hidden &&
+                      CGRectGetMinX(extra.frame) == 165 && [[extra valueForKey:@"uri"] isEqual:@"spotify:home"]);
+        SGSetEnabled(SGKeyNavbar, NO);
+        SGComposeTabBar(bar);
+        HARNESS_CHECK(!extra.superview && !slot.hidden && library.hidden);
+    }
+    SGSetNavbarSplit(@[]);
+    SGSetNavbarLayout(@[@{SGNavbarID:@"Home", SGNavbarHidden:@YES}, @{SGNavbarID:@"Library", SGNavbarHidden:@YES}]);
+    SGSetEnabled(SGKeyNavbar, YES);
+    SGComposeTabBar(bar);
+    HARNESS_CHECK(!slot.hidden && !library.hidden);
+    SGSetNavbarLayout(@[]);
+    SGComposeTabBar(bar);
     [stack layoutSubviews];
     first.center = CGPointMake(4, 20);
     HARNESS_CHECK(first.center.x == 80);
@@ -217,6 +313,7 @@ static void checkTabLabels(void) {
     icon.center = CGPointMake(33, 44);
     other.measuring = NO;
     HARNESS_CHECK(first.walks == beforeMove && first.requestedCenter.x == 4 && icon.requestedCenter.x == 33);
+    SGSetEnabled(SGKeyNavbar, NO);
 }
 
 static UICollectionViewCell *newCell(void) {
@@ -244,6 +341,10 @@ static void checkTabPass(void (^done)(void)) {
     }];
     dispatch_async(dispatch_get_main_queue(), ^{
         HARNESS_CHECK([SGNavbarStock() isEqual:titles]);
+        NSUInteger holds = 0;
+        for (UIGestureRecognizer *gesture in stack.arrangedSubviews.firstObject.gestureRecognizers)
+            if ([gesture isKindOfClass:NSClassFromString(@"SGHomeHold")]) holds++;
+        HARNESS_CHECK(holds == 1);
         done();
     });
 }
@@ -349,9 +450,10 @@ static void checkAlbum(UIWindow *window) {
     [page removeFromSuperview];
 }
 
-static void checkRecycledCard(void) {
+static void checkRecycledCard(UIWindow *window) {
     [NSUserDefaults.standardUserDefaults setBool:YES forKey:SGKeyLyricsCard];
     UICollectionViewCell *cell = newCell();
+    [window addSubview:cell];
     UIView *lyrics = [_TtC22Lyrics_CardElementImpl8CardView new];
     UIStackView *stack = [UIStackView new];
     StackGradientView *gradient = [StackGradientView new];
@@ -379,6 +481,7 @@ static void checkRecycledCard(void) {
     HARNESS_CHECK(CGColorEqualToColor(cell.layer.backgroundColor, UIColor.redColor.CGColor));
     cell.layer.backgroundColor = UIColor.greenColor.CGColor;
     HARNESS_CHECK(CGColorEqualToColor(cell.layer.backgroundColor, UIColor.greenColor.CGColor));
+    [cell removeFromSuperview];
 }
 
 @interface HarnessTrack : NSObject
@@ -440,6 +543,9 @@ static void checkLocalLyrics(void) {
     state.track.URI = @"spotify:local:fixture";
     sheet = [SGLyricsResult new];
     sheet.karaokeLines = SGKaraokeEstimatedLines(@[@60000, @80000], @[@"First", @"Next"]);
+    SGKaraokeLine *lead = sheet.karaokeLines.firstObject;
+    lead.backing = [SGKaraokeLine new];
+    lead.backing.end = 85000;
     UIViewController *viewer = SGLocalLyricsPage();
     [viewer loadViewIfNeeded];
     scheduled = [NSMutableArray array];
@@ -457,6 +563,8 @@ static void checkLocalLyrics(void) {
         return [t.fireDate timeIntervalSinceDate:before] >= 30 && [t.fireDate timeIntervalSinceDate:after] <= 30;
     }]];
     HARNESS_CHECK([boundaryTimers containsObject:timer]);
+    [observer playerStateDidReport:SGPlayerState()];
+    HARNESS_CHECK(timer.valid && [viewer valueForKey:@"timer"] == timer);
     before = NSDate.date;
     state.playbackSpeed = 2;
     [NSNotificationCenter.defaultCenter postNotificationName:SGPlayerSpeedDidChangeNotification object:nil];
@@ -470,6 +578,19 @@ static void checkLocalLyrics(void) {
     [observer playerStateDidReport:SGPlayerState()];
     HARNESS_CHECK(!timer.valid && lineIn(viewer.view, @"First").alpha == 1);
     timer = [viewer valueForKey:@"timer"];
+    state.position = 72;
+    [observer playerStateDidReport:SGPlayerState()];
+    HARNESS_CHECK(!timer.valid && lineIn(viewer.view, @"First").alpha == 1);
+    state.position = 83;
+    [observer playerStateDidReport:SGPlayerState()];
+    HARNESS_CHECK(lineIn(viewer.view, @"First").alpha == 1 && [[viewer valueForKey:@"timer"] isValid]);
+    state.position = 85;
+    [observer playerStateDidReport:SGPlayerState()];
+    HARNESS_CHECK(lineIn(viewer.view, @"Next").alpha == 1 && lineIn(viewer.view, @"First").alpha < 1);
+    state.position = 61;
+    [observer playerStateDidReport:SGPlayerState()];
+    timer = [viewer valueForKey:@"timer"];
+    HARNESS_CHECK(timer.valid);
     [viewer viewDidDisappear:NO];
     HARNESS_CHECK(!timer.valid);
     for (NSTimer *pending in boundaryTimers) HARNESS_CHECK(!pending.valid);
@@ -483,9 +604,10 @@ static void checkLocalLyrics(void) {
 }
 
 void CheckNativeUI(UIWindow *window, void (^done)(void)) {
+    checkTabLanguage();
     checkTabLabels();
     checkAlbum(window);
-    checkRecycledCard();
+    checkRecycledCard(window);
     checkLocalLyrics();
     checkOverlays(window);
     checkAppearance();

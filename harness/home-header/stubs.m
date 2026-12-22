@@ -1,11 +1,10 @@
-// What HomeHeader.x links against and the header's layout does not use: the glass, the title's font, the edge effect,
+// What HomeHeader.x links against and the header's layout does not use: the title's font, the edge effect,
 // Top picks' Show all, the probes and the digits Kit/SGRRestyle.m rolls. The Home look is on, so the pill is laid out.
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "Core/SGUIMode.h"
 #import "Core/SGViewTree.h"
 #import "Settings/SGPageStyle.h"
-#import "Redesigned/Kit/SGRGlass.h"
 #import "Redesigned/Kit/SGRRestyle.h"
 #import "Home.h"
 #import "../album/motion-player-double.h"
@@ -39,15 +38,6 @@ UIFont *SGCategoryCappedFont(UIFontTextStyle style, UIFontWeight weight, UIConte
     UITraitCollection *traits = [UITraitCollection traitCollectionWithPreferredContentSizeCategory:largest];
     return [UIFont systemFontOfSize:[UIFont preferredFontForTextStyle:style compatibleWithTraitCollection:traits].pointSize weight:weight];
 }
-UIView *SGRGlassCapsuleInside(UIView *control, const void *key, CGSize size, BOOL prominent) { return nil; }
-void SGRShowGlass(UIView *shape, BOOL shown) {}
-void SGRGlassBacks(UIView *shape, UIControl *control) {}
-// The pill's group with no menu up (system-menu/group-check.sh runs the Kit's group for real): the avatar fades itself.
-UIView *SGRGlassGroupPillInside(UIView *holder, NSArray<UIView *> *controls, const void *key, CGSize size) { return nil; }
-void SGRGlassGroupMenuOpened(UIView *source, id<UIContextMenuInteractionAnimating> animator) {}
-void SGRGlassGroupDropdownOpened(UIView *source, void (*hold)(UIView *, BOOL)) {}
-void SGRGlassGroupMenuClosed(UIView *source) {}
-void SGRGlassGroupSetAlpha(UIView *control, CGFloat alpha) { control.alpha = alpha; }
 void SGRHardTopEdge(UIScrollView *scrollView) {
     if (@available(iOS 26.0, *)) scrollView.topEdgeEffect.style = UIScrollEdgeEffectStyle.hardStyle;
 }

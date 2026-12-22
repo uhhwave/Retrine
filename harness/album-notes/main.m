@@ -22,6 +22,7 @@ UIColor *SGRTertiary(void) { return UIColor.grayColor; }
 BOOL SGRedesignedUI(void) { return YES; }
 BOOL SGEnabled(NSString *key) { return ![key isEqual:SGRKeyAlbumHideConcerts]; }
 BOOL SGClassNamed(Class cls, NSString *name) { return [NSStringFromClass(cls) containsString:name]; }
+BOOL SGClassIs(Class cls, NSString *name) { return [NSStringFromClass(cls) isEqualToString:name]; }
 void SGRRestoreCell(UICollectionViewCell *cell, const void *key) {
     objc_setAssociatedObject(cell, key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
@@ -36,8 +37,11 @@ void SGPresentDark(UIViewController *controller) {}
 @end
 static PresentRecorder *presenter;
 UIViewController *SGTopController(void) { return presenter; }
+static UIView *rowProbe;
+static NSUInteger walkVisits, searchVisits;
 void SGForEachView(UIView *view, void (^visit)(UIView *)) {
     if (!view) return;
+    if (rowProbe == view) walkVisits++;
     visit(view);
     for (UIView *child in view.subviews) SGForEachView(child, visit);
 }
@@ -52,6 +56,7 @@ UIView *SGRAlbumPageOf(UIView *view) {
     return view;
 }
 UIView *SGRFindByIdentifier(UIView *view, NSString *identifier, const void *key) {
+    if (rowProbe && rowProbe == view) searchVisits++;
     if ([view.accessibilityIdentifier isEqual:identifier]) return view;
     for (UIView *sub in view.subviews) { UIView *found = SGRFindByIdentifier(sub, identifier, NULL); if (found) return found; }
     return nil;
@@ -157,6 +162,13 @@ static NotesCell *slot(NotesPage *fixture) {
     [fixture.list addSubview:cell];
     return cell;
 }
+static UILabel *addTrackLabel(UIView *parent, NSString *identifier, NSString *text) {
+    UILabel *label = [UILabel new];
+    label.accessibilityIdentifier = identifier;
+    label.text = text;
+    [parent addSubview:label];
+    return label;
+}
 static void showTrackAt(NotesCell *cell, NSUInteger section, NSUInteger index, NSString *title, NSString *badgeIdentifier) {
     cell.trackPath = [NSIndexPath indexPathForItem:index inSection:section];
     for (UIView *old in cell.contentView.subviews) [old removeFromSuperview];
@@ -165,10 +177,7 @@ static void showTrackAt(NotesCell *cell, NSUInteger section, NSUInteger index, N
     UIView *row = [UIView new];
     row.accessibilityIdentifier = @"Components.UI.RetrievalRowElementUI_Loaded";
     [payload addSubview:row];
-    UILabel *label = [UILabel new];
-    label.accessibilityIdentifier = @"EncoreConsumerMobile.View.Granular.Title";
-    label.text = title;
-    [row addSubview:label];
+    addTrackLabel(row, @"EncoreConsumerMobile.View.Granular.Title", title);
     if (badgeIdentifier) {
         UIView *badge = [UIView new];
         badge.accessibilityIdentifier = badgeIdentifier;
@@ -503,6 +512,68 @@ static void checkFooterHeadingReload(void) {
     }
 }
 
+static UIView *loadedTitleView(void) {
+    return [deviceClass(@"_TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI9TitleView", UIView.class) new];
+}
+
+static void checkTrackEvidence(void) {
+    NotesPage *fixture = makePage(2);
+    NotesCell *cell = slot(fixture);
+    showTrack(cell, 0, @"Song", @"Components.UI.19andOverIcon");
+    UIView *payload = cell.contentView.subviews.firstObject;
+    UIView *row = payload.subviews.firstObject;
+    for (UIView *child in row.subviews) [child removeFromSuperview];
+    UIView *unrelated = [deviceClass(@"UnrelatedTitleView", UIView.class) new];
+    [row addSubview:unrelated];
+    addTrackLabel(unrelated, nil, @"Wrong title");
+    UIView *fallback = loadedTitleView();
+    [row addSubview:fallback];
+    UILabel *fallbackLabel = addTrackLabel(fallback, nil, @"Song");
+    [cell layoutSubviews];
+    CHECK([SGRAlbumNotesEdition(fixture.page)[@"explicit"] isEqual:@YES]);
+    fallbackLabel.text = @"Other song";
+    [cell layoutSubviews];
+    CHECK(SGRAlbumNotesEdition(fixture.page)[@"explicit"] == nil);
+
+    UIView *loading = [UIView new];
+    loading.accessibilityIdentifier = @"Components.UI.RetrievalRowElementUI";
+    [payload insertSubview:loading atIndex:0];
+    UILabel *loadingTitle = addTrackLabel(loading, @"EncoreConsumerMobile.View.Granular.Title", @"Loading");
+    addTrackLabel(row, @"EncoreConsumerMobile.View.Granular.Subtitle", @"Wrong artist");
+    UILabel *title = addTrackLabel(row, @"EncoreConsumerMobile.View.Granular.Title", @"Song");
+    UILabel *artist = addTrackLabel(row, @"RetrievalRowElementUI.Subtitle.Label", @"Artist");
+    addTrackLabel(row, title.accessibilityIdentifier, @"Later song");
+    addTrackLabel(row, artist.accessibilityIdentifier, @"Later artist");
+    UIView *badge = [UIView new];
+    badge.accessibilityIdentifier = @"Components.UI.ExplicitIcon";
+    badge.hidden = YES;
+    [row addSubview:badge];
+    [cell layoutSubviews];
+    CHECK([SGRAlbumNotesEdition(fixture.page)[@"explicit"] isEqual:@YES]);
+    [badge removeFromSuperview];
+
+    // The first child is below the row lookup and outside either label extraction.
+    rowProbe = unrelated;
+    walkVisits = searchVisits = 0;
+    NSUInteger before = recomputations;
+    SGRAlbumNotesObserveCell(cell);
+    rowProbe = nil;
+    CHECK(walkVisits == 1 && searchVisits == 0);
+    CHECK(recomputations == before);
+    title.text = @"";
+    [cell layoutSubviews];
+    CHECK([SGRAlbumNotesEdition(fixture.page)[@"explicit"] isEqual:@YES]);
+    [row removeFromSuperview];
+    loadingTitle.text = @"Song";
+    UILabel *loadingArtist = addTrackLabel(loading, @"EncoreConsumerMobile.View.Granular.Subtitle", @"Artist");
+    [cell layoutSubviews];
+    CHECK([SGRAlbumNotesEdition(fixture.page)[@"explicit"] isEqual:@YES]);
+    loadingArtist.text = @"Replacement";
+    [cell layoutSubviews];
+    CHECK(SGRAlbumNotesEdition(fixture.page)[@"explicit"] == nil);
+    puts("album notes: exact fallback, row and label priorities, placeholder, artist replacement; one evidence walk, no repeated searches");
+}
+
 // Structure recorded on Korean 9.1.90: the loaded TitleView has no Granular
 // identifier; its label and explicit badge remain evidence even when dimmed.
 static void showDeviceTrack(NotesCell *cell) {
@@ -513,7 +584,7 @@ static void showDeviceTrack(NotesCell *cell) {
     UIView *row = [deviceClass(@"_TtGC27ListUXPlatform_ListSwipeKit9SwipeViewOV36CreativeWorkPlatform_RetrievalRowKit19RetrievalRowElement5Event_", UIView.class) new];
     row.accessibilityIdentifier = @"Components.UI.RetrievalRowElementUI_Loaded";
     [payload addSubview:row];
-    UIView *title = [deviceClass(@"_TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI9TitleView", UIView.class) new];
+    UIView *title = loadedTitleView();
     [row addSubview:title];
     UIView *encore = [deviceClass(@"SPTEncoreLabel", UIView.class) new];
     encore.accessibilityIdentifier = @"Encore.Label";
@@ -714,6 +785,7 @@ int main(int argc, const char **argv) {
         CHECK(SGRAlbumNotesEdition(reloaded.page)[@"explicit"] == nil);
         puts("album notes: real collection hooks: unrelated 0 walks / 0 wraps; reload and targeted track batches invalidate, no-op batches preserve evidence");
 
+        checkTrackEvidence();
         NotesPage *loading = makePage(14);
         loading.list.snapshotCounts = @[@1, @14, @4];
         NotesCell *loadingSlot = slot(loading);

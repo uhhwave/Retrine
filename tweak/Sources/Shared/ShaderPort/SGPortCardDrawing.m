@@ -385,7 +385,7 @@ static dispatch_queue_t cardQueue(void) {
     else if (family.length) _family = family;
 }
 
-- (CTFontRef)font:(Face)face size:(CGFloat)size {
+- (id)font:(Face)face size:(CGFloat)size {
     static NSString *const file[] = {
         [Sans] = @"geist/Geist.ttf", [Bold] = @"geist/Geist.ttf",
         [Mono] = @"space-mono/SpaceMono-Regular.ttf", [MonoBold] = @"space-mono/SpaceMono-Bold.ttf",
@@ -405,7 +405,7 @@ static dispatch_queue_t cardQueue(void) {
     size = MAX(9, round(size));
     NSNumber *key = @((face << 16) | (NSUInteger)size);
     id cached = [_sizedFonts objectForKey:key];
-    if (cached) return (__bridge CTFontRef)cached;
+    if (cached) return cached;
     id master = _fontMasters[@(face)];
     if (!master) {
         CTFontRef font = NULL;
@@ -429,7 +429,7 @@ static dispatch_queue_t cardQueue(void) {
     }
     cached = CFBridgingRelease(CTFontCreateCopyWithAttributes((__bridge CTFontRef)master, size, NULL, NULL));
     [_sizedFonts setObject:cached forKey:key];
-    return (__bridge CTFontRef)cached;
+    return cached;
 }
 
 - (NSAttributedString *)label:(NSString *)text face:(Face)face size:(CGFloat)size alignment:(CTTextAlignment)alignment
@@ -444,7 +444,7 @@ static dispatch_queue_t cardQueue(void) {
     CGFloat rgba[] = {component(color,16), component(color,8), component(color,0), alpha};
     id paint = CFBridgingRelease(CGColorCreate(rgbSpace(), rgba));
     NSMutableAttributedString *label = [[NSMutableAttributedString alloc] initWithString:text attributes:@{
-        (__bridge NSString *)kCTFontAttributeName: (__bridge id)[self font:face size:size],
+        (__bridge NSString *)kCTFontAttributeName: [self font:face size:size],
         (__bridge NSString *)kCTForegroundColorAttributeName: paint,
         (__bridge NSString *)kCTParagraphStyleAttributeName: paragraph,
         (__bridge NSString *)kCTStrokeWidthAttributeName: @(stroke),
