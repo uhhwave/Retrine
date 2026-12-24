@@ -33,6 +33,23 @@ runs:
             print(f"{ipa}: no app extensions")
         PY
 
+    - name: Name IPA with the commit hash
+      shell: bash
+      env:
+        RELEASE_TAG: ${{ inputs.release_tag }}
+        SHA: ${{ github.event.inputs.sha || github.sha }}
+      run: |
+        set -euo pipefail
+        version="${RELEASE_TAG:-v$(cat version.txt)}"
+        version="${version#v}"
+        sha="${SHA::8}"
+        shopt -s nullglob
+        for f in out/*.ipa; do
+          target="out/retrine-${version}-${sha}.ipa"
+          if [ "$f" != "$target" ]; then mv -f "$f" "$target"; fi
+          echo "publishing ${target}"
+        done
+
     # The artifact service is sometimes out of reach for a moment (run 35: "Failed to CreateArtifact: Unable to
     # make request: ENOTFOUND" after a good build), so a failed upload is tried once more instead of losing the IPA.
     - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
