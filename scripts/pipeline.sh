@@ -71,7 +71,12 @@ if [ -n "$PREBUILT" ]; then
   [ "$WITH_FLEX" = 1 ] && KIT_VARIANT="$KIT_VARIANT-driver"
   [ -f "$PREBUILT/tweak/$KIT_VARIANT/spotifyglass.dylib" ] \
     || { echo "the kit has no $KIT_VARIANT tweak (FLEX builds need a kit built with --driver)" >&2; exit 1; }
-  python3 -B "$ROOT/scripts/prebuilt_kit.py" check-ipa "$IN" --kit "$PREBUILT" --check-inputs \
+  KIT_CHECK_ARGS=(--check-inputs)
+  if [ "${PREBUILT_ALLOW_SOURCE_MISMATCH:-0}" = "1" ]; then
+    KIT_CHECK_ARGS=()
+    echo "warning: assembling from the prebuilt kit without the source-identity check (PREBUILT_ALLOW_SOURCE_MISMATCH=1); kit digests, manifest and Pixie companion are still verified" >&2
+  fi
+  python3 -B "$ROOT/scripts/prebuilt_kit.py" check-ipa "$IN" --kit "$PREBUILT" "${KIT_CHECK_ARGS[@]}" \
       --enable-pixie "$PIXIE" --enable-wireguard "$WIREGUARD" --enable-clover "${CLOVER-1}" \
     || { echo "the kit cannot assemble this IPA from these sources; build on a Mac without --prebuilt" >&2; exit 1; }
 fi

@@ -151,6 +151,7 @@ jobs:
           BUNDLE_ID: ${{ inputs.bundle_id || 'app.retrine.player' }}
           WIREGUARD: ${{ inputs.enable_wireguard && '1' || '0' }}
           PIXIE: ${{ inputs.enable_pixie && '1' || '0' }}
+          PREBUILT_ALLOW_SOURCE_MISMATCH: ${{ inputs.linux_fallback && '1' || '0' }}
         run: |
           if [[ "$BUNDLE_ID" == "com.spotify.client" ]]; then export BUNDLE_ID=; fi
           make release IPA=ipa/spotify.ipa NO_PLUGINS=${{ inputs.remove_plugins && '1' || '0' }} PREBUILT="$RUNNER_TEMP/kit"
