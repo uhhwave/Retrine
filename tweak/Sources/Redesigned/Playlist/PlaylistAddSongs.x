@@ -1,8 +1,12 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRPass.h"
 #import "Redesigned/Kit/SGRGlass.h"
+#import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Kit/SGRChips.h"
 #import "Redesigned/Kit/SGRRestyle.h"
+#import "Playlist.h"
+
+static char kBoxGlassKey;
 
 // The row, and the + tile in it, get their frames from layouts below the cell's, after its pass has returned: on a
 // first display that pass sees a row with no width and a tile that is not 48pt yet, so each is styled again from its
@@ -13,8 +17,11 @@ static void glassAddBoxes(UIView *holder) {
     for (UIView *box in holder.subviews) {
         if (SGRIsGlassShape(box)) continue;
         glassAddBoxes(box);
-        if (![box isMemberOfClass:UIView.class] || !SGIsVisibleColor(box.layer.backgroundColor)) continue;
-        if (circle && CGSizeEqualToSize(box.bounds.size, holder.bounds.size)) SGRGlassFlatBox(box, NO);
+        if (![box isMemberOfClass:UIView.class] || (!SGIsVisibleColor(box.layer.backgroundColor) && !objc_getAssociatedObject(box, &kBoxGlassKey))) continue;
+        if (circle && CGSizeEqualToSize(box.bounds.size, holder.bounds.size)) {
+            if (SGBelowiOS26()) SGRGlassFlatBox(box, NO);
+            else SGRGlassAddBox(box, &kBoxGlassKey, SGRRadiusThumb);
+        }
         else SGRObserveLayout(box, ^(UIView *laidOut) { glassAddBoxes(laidOut.superview); });
     }
 }
@@ -36,6 +43,7 @@ static void styleRow(UICollectionViewCell *cell, UIView *row) {
 
 %ctor {
     if (!SGRedesignedUI()) return;
+    if (!SGBelowiOS26() && !SGHidden(SGRKeyGlassAddButtons)) return;
     SGRPassView(NSClassFromString(@"_TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell"), ^(UIView *cell) {
         if (!cell.window) return;
         static char key;

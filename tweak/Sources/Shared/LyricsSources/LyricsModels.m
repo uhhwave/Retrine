@@ -19,6 +19,9 @@ SGLyricsResult *SGLyricsSnapshot(SGLyricsResult *result) {
     copy.creditLinks = result.creditLinks; copy.creditRequired = result.creditRequired;
     copy.synced = result.synced; copy.wordTimed = result.wordTimed;
     copy.starts = result.starts; copy.texts = result.texts; copy.karaokeLines = result.karaokeLines;
+    copy.sourceTexts = result.sourceTexts; copy.filledTexts = result.filledTexts;
+    copy.starsAskAgain = result.starsAskAgain;
+    copy.lineSource = result.lineSource; copy.pageSource = result.pageSource;
     copy.title = result.title; copy.artist = result.artist; copy.album = result.album; copy.seconds = result.seconds;
     copy.instrumental = result.instrumental; copy.picked = result.picked; copy.provisional = result.provisional;
     copy.doubtful = result.doubtful;

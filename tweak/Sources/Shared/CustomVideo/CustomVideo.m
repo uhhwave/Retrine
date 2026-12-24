@@ -1,8 +1,13 @@
 #import "CustomVideo.h"
 #import "CustomVideoPlayback.h"
+#import "CustomVideoPiP.h"
+#import "Shared/LyricsPiP/LyricsPiP.h"
 #import "Core/SGLocalize.h"
 #import "Core/SGGlass.h"
 #import "Core/SGTopController.h"
+#if SG_DRIVER
+#import "Core/SGLog.h"
+#endif
 #import <PhotosUI/PhotosUI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <objc/runtime.h>
@@ -93,18 +98,32 @@ static void showError(UIViewController *host, NSString *message) {
 @property (nonatomic) BOOL visible, fill;
 - (void)close;
 - (void)failed:(BOOL)failed;
+- (void)showPiP:(BOOL)show enabled:(BOOL)enabled active:(BOOL)active;
 - (void)progress:(double)position duration:(double)duration playing:(BOOL)playing;
 @end
 
-@interface SGCustomVideo ()
+@interface SGCustomVideo () <AVPictureInPictureControllerDelegate>
 @property (nonatomic, weak) SGCustomVideoPlayerController *viewer;
 - (BOOL)attached:(NSString *)key;
 @end
+
+static const NSTimeInterval kRestoreDeadlineSeconds = 5;
+static const NSTimeInterval kStopResponseSeconds = 1;
 
 @implementation SGCustomVideo {
     SGCustomVideoStore *_store;
     SGCustomVideoPlayback *_playback;
     SGCustomVideoSurface *_surface;
+    SGCustomVideoPiP *_pip;
+    Class _pipClass;
+    __weak UIWindow *_sourceWindow;
+    __weak SGCustomVideoPlayerController *_restoreViewer;
+    void (^_restoreCompletion)(BOOL);
+    NSTimer *_stopCheck;
+#if SG_DRIVER
+    void (^_closeReply)(NSDictionary *);
+#endif
+    BOOL _stopping, _stopOnActivation;
     UIView *(^_cover)(void);
     void (^_motionChanged)(UIView *);
     NSMutableSet<NSString *> *_hidden;
@@ -121,15 +140,30 @@ static void showError(UIViewController *host, NSString *message) {
     _store = [SGCustomVideoStore new];
     _hidden = [NSMutableSet setWithArray:[NSUserDefaults.standardUserDefaults stringArrayForKey:SGKeyHiddenVideos] ?: @[]];
     _playback = [[SGCustomVideoPlayback alloc] initWithStore:_store];
+    _pipClass = AVPictureInPictureController.class;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(lyricsPiPChanged:)
+        name:SGLyricsPiPDidChangeNotification object:nil];
+    for (NSNotificationName name in @[UIApplicationDidBecomeActiveNotification, UISceneDidActivateNotification])
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(activated:) name:name object:nil];
     __weak typeof(self) weak = self;
-    _playback.visible = ^BOOL(NSString *key) { return [weak target:key] != nil; };
+    _playback.visible = ^BOOL(NSString *key) { return [weak visible:key]; };
     _playback.display = ^(AVPlayer *player, BOOL failed) {
         [weak display:player failed:failed];
     };
-    _playback.progress = ^(double position, double duration, BOOL playing) {
-        [weak.viewer progress:position duration:duration playing:playing];
+    _playback.progress = ^(double position, double duration, double rate) {
+        typeof(self) owner = weak;
+        if (!owner) return;
+        [owner bindSurface];
+        [owner.viewer progress:position duration:duration playing:rate > 0];
+        [owner->_pip updatePosition:position duration:duration rate:rate];
+        [owner updatePiPButton];
+        if (owner->_restoreViewer) [owner checkRestoreAtPosition:position];
     };
     return self;
+}
+
+- (BOOL)visible:(NSString *)key {
+    return (_playback.floating && ![_hidden containsObject:key]) || [self target:key] != nil;
 }
 
 - (UIView *)target:(NSString *)key {
@@ -157,17 +191,38 @@ static void showError(UIViewController *host, NSString *message) {
     [self refresh];
 }
 
+- (void)bindSurface {
+    // Only the sample-buffer layer belongs to PiP. An attached inline player layer
+    // lets iOS pause this decoder on background entry.
+    BOOL detach = _playback.floating && _playback.inactive && !_restoreCompletion && !_playback.restoring;
+    AVPlayerLayer *layer = (id)_surface.layer;
+    AVPlayer *player = detach ? nil : _playback.player;
+    if (layer.player != player) layer.player = player;
+}
+
 - (void)place {
+    [self bindSurface];
     UIView *target = _surface ? [self target:currentKey()] : nil;
     if (target) {
         if (_surface.superview != target) [target addSubview:_surface];
         _surface.frame = target.bounds;
         ((AVPlayerLayer *)_surface.layer).videoGravity = _viewer.fill ? AVLayerVideoGravityResizeAspectFill : AVLayerVideoGravityResizeAspect;
+    } else [_surface removeFromSuperview];
+    if (!_pip) return;
+    UIView *stage = _viewer.visible ? _viewer.stage : nil;
+    if (stage) {
+        if (_pip.superview != stage) [stage insertSubview:_pip atIndex:0];
+        _pip.frame = stage.bounds;
+        _pip.alpha = 1;
+    } else if (_pip.superview != _sourceWindow) {
+        _pip.alpha = 0;
+        [_sourceWindow addSubview:_pip];
     }
 }
 
 - (void)display:(AVPlayer *)player failed:(BOOL)failed {
     [_viewer failed:failed];
+    [self configurePiP:player failed:failed];
     if (_surface) {
         ((AVPlayerLayer *)_surface.layer).player = nil;
         [_surface removeFromSuperview];
@@ -179,17 +234,354 @@ static void showError(UIViewController *host, NSString *message) {
         _surface.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         _surface.clipsToBounds = YES;
         _surface.backgroundColor = UIColor.blackColor;
-        ((AVPlayerLayer *)_surface.layer).player = player;
     }
     [self place];
-    if (_motionChanged) _motionChanged(_surface);
+    if (_motionChanged) _motionChanged(_surface.superview ? _surface : nil);
 }
 
 - (void)refresh {
+    [self resumeDeferredStop];
+    if (_restoreViewer && (_restoreViewer != _viewer || !_viewer.visible || _viewer.isBeingDismissed)) [self cancelRestore];
     _playback.fullscreen = _viewer.visible;
+    [self configurePiP:_playback.player failed:NO];
     [_playback refresh];
+    BOOL attached = _surface.superview != nil;
     [self place];
+    if (_motionChanged && attached != (_surface.superview != nil)) _motionChanged(attached ? nil : _surface);
 }
+
+- (void)lyricsPiPChanged:(NSNotification *)note {
+    [self refresh];
+}
+
+- (BOOL)allowsPiP {
+    NSString *key = currentKey();
+    return !SGLyricsPiPActive() && !SGLyricsPiPStarting() && [self attached:key] && ![_hidden containsObject:key];
+}
+
+- (void)configurePiP:(AVPlayer *)player failed:(BOOL)failed {
+    if (!_pip && (!_viewer.visible || !player || ![_pipClass isPictureInPictureSupported])) {
+        [self updatePiPButton];
+        return;
+    }
+    BOOL eligible = !failed && [self allowsPiP];
+    if (!eligible) {
+        [self cancelRestore];
+        if (_pip.acceptingCommands) _pip.acceptingCommands = NO;
+        if (_playback.floating && !_stopOnActivation) [self stopPiP];
+    }
+    if (!_playback.floating && (!eligible || !_viewer.visible || !player)) {
+        _pip.controller.delegate = nil;
+        _pip.availabilityChanged = nil;
+        _pip.player = nil;
+        [_pip removeFromSuperview];
+        _pip = nil;
+    } else if (!_pip) {
+        _pip = [[SGCustomVideoPiP alloc] initWithControllerClass:_pipClass];
+        _pip.controller.delegate = self;
+        __weak typeof(self) weak = self;
+        _pip.availabilityChanged = ^{ [weak updatePiPButton]; };
+    }
+    _pip.player = player;
+    player.audiovisualBackgroundPlaybackPolicy = _playback.floating
+        ? AVPlayerAudiovisualBackgroundPlaybackPolicyContinuesIfPossible : AVPlayerAudiovisualBackgroundPlaybackPolicyAutomatic;
+    [self updatePiPButton];
+}
+
+- (void)updatePiPButton {
+    BOOL automatic = _pip.primed && _viewer.visible && !_viewer.isBeingDismissed && !_playback.floating;
+    if (_pip.controller.canStartPictureInPictureAutomaticallyFromInline != automatic)
+        _pip.controller.canStartPictureInPictureAutomaticallyFromInline = automatic;
+    _playback.automatic = automatic && ![_pip pictureInPictureControllerIsPlaybackPaused:_pip.controller];
+    [_viewer showPiP:_pip != nil enabled:!_stopping && (_playback.floating ? _pip.acceptingCommands : _pip.primed && _pip.controller.isPictureInPicturePossible)
+              active:_pip.acceptingCommands];
+}
+
+- (void)togglePiP {
+    if (_playback.floating) {
+        if (_pip.acceptingCommands) [self stopPiP];
+    } else if (_pip.primed && _pip.controller.isPictureInPicturePossible && [self allowsPiP]) {
+        [self beginPiP];
+        [_pip.controller startPictureInPicture];
+    }
+}
+
+- (void)beginPiP {
+    _sourceWindow = _viewer.view.window;
+    _playback.floating = YES;
+    [self refresh];
+}
+
+- (void)stopPiP {
+    if (_stopCheck || _stopping) return;
+    [self cancelRestore];
+    // AVKit can ignore a stop across foreground activation. A request isn't
+    // acknowledgement: keep rendering and accepting transport until willStop.
+    [self watchStopAllowingRetry:YES];
+    [_pip.controller stopPictureInPicture];
+}
+
+- (void)watchStopAllowingRetry:(BOOL)retry {
+    _stopOnActivation = NO;
+    [_stopCheck invalidate];
+    _stopCheck = [NSTimer timerWithTimeInterval:kStopResponseSeconds target:self selector:@selector(checkStop:)
+        userInfo:@(retry) repeats:NO];
+    [NSRunLoop.mainRunLoop addTimer:_stopCheck forMode:NSRunLoopCommonModes];
+}
+
+- (void)activated:(NSNotification *)note {
+    if ([note.name isEqual:UISceneDidActivateNotification] && (note.object != _sourceWindow.windowScene || _playback.inactive)) return;
+    if (_stopOnActivation) {
+        // Let playback process the activation notification before consulting its activity state.
+        dispatch_async(dispatch_get_main_queue(), ^{ [self resumeDeferredStop]; });
+    } else if ([_stopCheck.userInfo boolValue]) _stopCheck.fireDate = NSDate.date;
+}
+
+- (void)resumeDeferredStop {
+    if (!_stopOnActivation || _playback.inactive) return;
+    if (_pip.controller.isPictureInPictureActive) [self stopPiP];
+    else [self endPiP];
+}
+
+- (void)checkStop:(NSTimer *)check {
+    if (check != _stopCheck) return;
+    if (_restoreCompletion) return;
+    _stopCheck = nil;
+    if (!_pip.controller.isPictureInPictureActive) {
+        [self endPiP];
+        return;
+    }
+    if ([check.userInfo boolValue] && !_playback.inactive) {
+        [self watchStopAllowingRetry:NO];
+        [_pip.controller stopPictureInPicture];
+        return;
+    }
+    // A background refusal outlives its timer, even when there is no longer a
+    // decoder to deliver a display callback on foreground entry.
+    _stopOnActivation = _playback.inactive;
+    _stopping = NO;
+    _playback.restoring = NO;
+    _pip.acceptingCommands = _pip.player && [self allowsPiP];
+    [self bindSurface];
+    [self updatePiPButton];
+#if SG_DRIVER
+    SGLog(@"music video PiP: stop unconfirmed, still active");
+    [self replyToClose:NO];
+#endif
+}
+
+- (void)pictureInPictureControllerWillStartPictureInPicture:(AVPictureInPictureController *)controller {
+    if (controller == _pip.controller && !_playback.floating) [self beginPiP];
+}
+
+- (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)controller {
+    if (controller != _pip.controller || _stopCheck || _stopping || _stopOnActivation) {
+        [controller stopPictureInPicture];
+        return;
+    }
+    if (![self allowsPiP]) {
+        [self stopPiP];
+        return;
+    }
+    _pip.acceptingCommands = YES;
+#if SG_DRIVER
+    SGLog(@"music video PiP: started");
+#endif
+    [self refresh];
+}
+
+- (void)pictureInPictureControllerWillStopPictureInPicture:(AVPictureInPictureController *)controller {
+    if (controller != _pip.controller) return;
+    _stopping = YES;
+    _pip.acceptingCommands = NO;
+    [self watchStopAllowingRetry:NO];
+    [self updatePiPButton];
+}
+
+- (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)controller {
+    if (controller != _pip.controller) return;
+#if SG_DRIVER
+    SGLog(@"music video PiP: stopped");
+#endif
+    [self endPiP];
+}
+
+- (void)endPiP {
+    [self cancelRestore];
+    [_stopCheck invalidate];
+    _stopCheck = nil;
+    _stopOnActivation = NO;
+    _stopping = NO;
+    _pip.acceptingCommands = NO;
+    _playback.floating = NO;
+    _sourceWindow = nil;
+    [self refresh];
+#if SG_DRIVER
+    [self replyToClose:YES];
+#endif
+}
+
+- (void)pictureInPictureController:(AVPictureInPictureController *)controller failedToStartPictureInPictureWithError:(NSError *)error {
+    if (controller != _pip.controller) return;
+#if SG_DRIVER
+    SGLog(@"music video PiP: start failed (%@ %ld)", error.domain, (long)error.code);
+#endif
+    [self endPiP];
+}
+
+- (void)presentViewer:(NSString *)key in:(UIViewController *)host completion:(void (^)(void))completion {
+    SGCustomVideoPlayerController *viewer = [SGCustomVideoPlayerController new];
+    viewer.key = key;
+    viewer.modalPresentationStyle = UIModalPresentationFullScreen;
+    viewer.transitioningDelegate = viewer;
+    SGPresentDark(viewer);
+    [host presentViewController:viewer animated:completion == nil completion:completion];
+}
+
+- (void)pictureInPictureController:(AVPictureInPictureController *)controller
+    restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL))completion {
+    if (controller != _pip.controller || !_playback.floating || ![self allowsPiP]) {
+        completion(NO);
+        return;
+    }
+    [self cancelRestore];
+    _restoreCompletion = [completion copy];
+    // Bound both UIKit presentation and local movie preparation, even if neither calls back.
+    [self performSelector:@selector(cancelRestore) withObject:nil afterDelay:kRestoreDeadlineSeconds inModes:@[NSRunLoopCommonModes]];
+    [self restoreViewerForRequest:_restoreCompletion];
+}
+
+- (void)finishRestore:(BOOL)restored {
+    if (!_restoreCompletion) return;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(cancelRestore) object:nil];
+    void (^completion)(BOOL) = _restoreCompletion;
+    _restoreCompletion = nil;
+    _restoreViewer = nil;
+    _playback.restoring = restored;
+    if (_stopCheck) [self watchStopAllowingRetry:!_stopping && [_stopCheck.userInfo boolValue]];
+    [self bindSurface];
+#if SG_DRIVER
+    SGLog(@"music video PiP: restore %@", restored ? @"ready" : @"cancelled");
+#endif
+    completion(restored);
+}
+
+- (void)cancelRestore {
+    [self finishRestore:NO];
+}
+
+- (void)checkRestoreAtPosition:(double)position {
+    if (_restoreViewer != _viewer || !_viewer.visible || _viewer.isBeingDismissed || ![self allowsPiP]) {
+        [self cancelRestore];
+        return;
+    }
+    AVPlayerLayer *layer = (id)_surface.layer;
+    if (![_viewer.key isEqual:currentKey()] || _surface.superview != _viewer.stage || !_surface.window ||
+        layer.player != _playback.player || !layer.readyForDisplay || ![_playback readyAtPosition:position]) return;
+    [_viewer.view layoutIfNeeded];
+    [self finishRestore:YES];
+}
+
+- (void)restoreViewerForRequest:(void (^)(BOOL))request {
+    if (_restoreCompletion != request) return;
+    if (_viewer.isBeingDismissed && [_viewer.transitionCoordinator animateAlongsideTransition:nil
+        completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+            [self restoreViewerForRequest:request];
+        }]) return;
+    void (^finish)(void) = ^{
+        if (self->_restoreCompletion != request) return;
+        if (!self.viewer.visible || self.viewer.isBeingDismissed || ![self allowsPiP]) {
+            [self cancelRestore];
+            return;
+        }
+        self->_restoreViewer = self.viewer;
+        [self.viewer playerStateDidChange:SGPlayerState()];
+    };
+    if (_viewer) {
+        finish();
+        return;
+    }
+    UIViewController *host = SGTopControllerInWindow(_sourceWindow, nil, nil);
+    if (!host.viewIfLoaded.window || host.isBeingDismissed || host.presentedViewController) {
+        [self cancelRestore];
+        return;
+    }
+    [self presentViewer:currentKey() in:host completion:finish];
+}
+
+#if SG_DRIVER
+- (NSDictionary *)driverPiPState {
+    AVPlayerLayer *surface = (id)_surface.layer;
+    AVPlayer *player = _playback.player;
+    AVPictureInPictureController *controller = _pip.controller;
+    CVPixelBufferRef frame = _pip.lastFrame;
+    double time = player ? CMTimeGetSeconds(player.currentTime) : NAN;
+    return @{
+        @"pipSupported": @([_pipClass isPictureInPictureSupported]),
+        @"pipPossible": @(controller.isPictureInPicturePossible), @"pipActive": @(controller.isPictureInPictureActive),
+        @"canStartAutomatically": @(controller.canStartPictureInPictureAutomaticallyFromInline),
+        @"floating": @(_playback.floating), @"viewerVisible": @(_viewer.visible),
+        @"surfaceAttached": @(_surface.superview != nil), @"surfaceHasPlayer": @(surface.player != nil),
+        @"surfaceReadyForDisplay": @(surface.readyForDisplay), @"playerRate": @(player.rate),
+        @"playerTimeControlStatus": @(player.timeControlStatus), @"playerTime": isfinite(time) ? @(time) : NSNull.null,
+        @"enqueuedFrames": @(_pip.enqueuedFrames), @"lastFrameWidth": @(frame ? CVPixelBufferGetWidth(frame) : 0),
+        @"lastFrameHeight": @(frame ? CVPixelBufferGetHeight(frame) : 0),
+        @"lastFramePTS": frame && isfinite(_pip.lastFramePTS) ? @(_pip.lastFramePTS) : NSNull.null,
+        @"lastFrameLuma": [_pip lastFrameLuma] ?: NSNull.null,
+        @"sampleLayerStatus": @(_pip.sampleLayerStatus),
+        @"currentKey": currentKey() ?: NSNull.null, @"restorePending": @(_restoreCompletion != nil),
+        @"stopPending": @(_stopCheck != nil || _stopOnActivation), @"stopDeferred": @(_stopOnActivation),
+        @"stopping": @(_stopping), @"acceptingCommands": @(_pip.acceptingCommands)
+    };
+}
+
+- (void)replyToClose:(BOOL)closed {
+    void (^reply)(NSDictionary *) = _closeReply;
+    _closeReply = nil;
+    if (reply) reply(closed ? @{@"closed": @YES} : @{@"closed": @NO, @"error": @"AVKit left music video PiP active"});
+}
+
+- (void)driverPiP:(NSDictionary *)params completion:(void (^)(NSDictionary *))completion {
+    NSString *action = params[@"arg"] ?: @"state";
+    AVPictureInPictureController *controller = _pip.controller;
+    if ([action isEqual:@"state"]) {
+        completion([self driverPiPState]);
+    } else if (!controller.isPictureInPictureActive) {
+        completion(@{@"error": @"music video PiP is not active"});
+    } else if (!_pip.acceptingCommands || (_closeReply && ([action isEqual:@"close"] || [action isEqual:@"restore"]))) {
+        completion(@{@"error": @"music video PiP is transitioning"});
+    } else if ([action isEqual:@"close"]) {
+        _closeReply = [completion copy];
+        [self stopPiP];
+    } else if ([action isEqual:@"restore"]) {
+        [self pictureInPictureController:controller restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:^(BOOL restored) {
+            if (!restored) {
+                completion(@{@"restored": @NO});
+                return;
+            }
+            self->_closeReply = ^(NSDictionary *result) {
+                NSMutableDictionary *answer = [result mutableCopy];
+                answer[@"restored"] = @YES;
+                completion(answer);
+            };
+            [self stopPiP];
+        }];
+    } else if (!_pip.player) {
+        completion(@{@"error": @"video is preparing"});
+    } else if ([action isEqual:@"play"] || [action isEqual:@"pause"]) {
+        [_pip pictureInPictureController:controller setPlaying:[action isEqual:@"play"]];
+        completion(@{});
+    } else if ([action isEqual:@"skip"]) {
+        double seconds = [params[@"by"] doubleValue];
+        if (!isfinite(seconds) || seconds == 0) {
+            completion(@{@"error": @"mv.pip skip takes --by seconds"});
+            return;
+        }
+        [_pip pictureInPictureController:controller skipByInterval:CMTimeMakeWithSeconds(seconds, 1000)
+            completionHandler:^{ completion(@{@"skipAcknowledged": @YES}); }];
+    } else completion(@{@"error": @"mv.pip takes state, play, pause, skip, restore or close"});
+}
+#endif
 
 - (void)pick:(BOOL)photos in:(UIViewController *)host key:(NSString *)key {
     if (!_store) {
@@ -242,12 +634,7 @@ static void showError(UIViewController *host, NSString *message) {
         [items addObject:[UIAction actionWithTitle:SGL(@"player.video.watch", @"Watch Full Screen") image:[UIImage systemImageNamed:@"play.rectangle"]
             identifier:nil handler:^(UIAction *action) {
                 present(^(UIViewController *host) {
-                    SGCustomVideoPlayerController *viewer = [SGCustomVideoPlayerController new];
-                    viewer.key = key;
-                    viewer.modalPresentationStyle = UIModalPresentationFullScreen;
-                    viewer.transitioningDelegate = viewer;
-                    SGPresentDark(viewer);
-                    [host presentViewController:viewer animated:YES completion:nil];
+                    [self presentViewer:key in:host completion:nil];
                 });
             }]];
     }
@@ -302,15 +689,18 @@ static NSString *videoTime(double seconds) {
     return [NSString stringWithFormat:@"%ld:%02ld", (long)(time / 60), (long)(time % 60)];
 }
 
+static const NSTimeInterval restartThresholdSeconds = 3;
+
 @implementation SGCustomVideoPlayerController {
     UIView *_canvas, *_chrome;
-    UIButton *_play, *_resize, *_close;
+    UIButton *_previous, *_play, *_next, *_rotate, *_resize, *_close, *_pip;
     SGVideoMenuButton *_more;
     UILabel *_error, *_track, *_artist, *_elapsed, *_duration;
     UISlider *_progress;
     NSTimer *_hide;
-    UIDeviceOrientation _direction;
-    BOOL _watchRotation, _scrubbing, _playing, _menuOpen;
+    UIDeviceOrientation _direction, _physicalDirection;
+    BOOL _watchRotation, _manualRotation, _scrubbing, _playing, _menuOpen;
+    CFTimeInterval _restartPendingUntil;
     UIPercentDrivenInteractiveTransition *_swipe;
 }
 
@@ -365,7 +755,13 @@ static NSString *videoTime(double seconds) {
     _chrome.backgroundColor = [UIColor colorWithWhite:0 alpha:0.32];
     [_canvas addSubview:_chrome];
     _close = [self button:@"xmark" label:SGL(@"settings.cover_viewer.close", @"Close") action:@selector(close)];
+    _pip = [self button:@"pip.enter" label:SGL(@"settings.main.pip.title", @"Picture in Picture") action:@selector(togglePiP)];
+    [_pip setImage:[UIImage systemImageNamed:@"pip.exit"] forState:UIControlStateSelected];
+    _pip.hidden = YES;
+    _previous = [self button:@"backward.fill" label:SGL(@"settings.gestures.action.previous", @"Previous track") action:@selector(previous)];
     _play = [self button:@"play.fill" label:nil action:@selector(togglePlay)];
+    _next = [self button:@"forward.fill" label:SGL(@"settings.gestures.action.next", @"Next track") action:@selector(next)];
+    _rotate = [self button:@"rotate.right" label:nil action:@selector(toggleRotation)];
     _resize = [self button:@"arrow.up.left.and.arrow.down.right" label:SGL(@"player.video.fill", @"Fill Screen") action:@selector(resize)];
     _more = (id)[self button:@"ellipsis" label:SGL(@"menu.more", @"More") action:NULL];
     _more.showsMenuAsPrimaryAction = YES;
@@ -396,7 +792,7 @@ static NSString *videoTime(double seconds) {
     _watchRotation = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone;
     if (_watchRotation) {
         [UIDevice.currentDevice beginGeneratingDeviceOrientationNotifications];
-        _direction = UIDevice.currentDevice.orientation;
+        _direction = _physicalDirection = UIDevice.currentDevice.orientation;
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(rotate:) name:UIDeviceOrientationDidChangeNotification object:nil];
     }
 }
@@ -413,7 +809,23 @@ static NSString *videoTime(double seconds) {
 
 - (void)orient:(UIDeviceOrientation)direction {
     if (direction != UIDeviceOrientationPortrait && !UIDeviceOrientationIsLandscape(direction)) return;
+    _physicalDirection = direction;
+    // Resume sensor control only once the phone catches up with the chosen orientation.
+    if (_manualRotation && UIDeviceOrientationIsLandscape(direction) != UIDeviceOrientationIsLandscape(_direction)) return;
+    _manualRotation = NO;
     _direction = direction;
+    [self turnCanvas];
+}
+
+- (void)toggleRotation {
+    if (_canvas.bounds.size.width > _canvas.bounds.size.height) _direction = UIDeviceOrientationPortrait;
+    else _direction = UIDeviceOrientationIsLandscape(_physicalDirection) ? _physicalDirection : UIDeviceOrientationLandscapeLeft;
+    _manualRotation = _direction != _physicalDirection;
+    [self turnCanvas];
+    [self scheduleHide];
+}
+
+- (void)turnCanvas {
     [UIView animateWithDuration:0.25 animations:^{
         [self.view setNeedsLayout];
         [self.view layoutIfNeeded];
@@ -425,8 +837,11 @@ static NSString *videoTime(double seconds) {
     // Spotify's iPhone window can be locked to portrait. Rotate just this surface and its controls.
     if (_swipe) return;
     CGRect bounds = self.view.bounds;
-    BOOL sideways = bounds.size.height > bounds.size.width && UIDeviceOrientationIsLandscape(_direction);
-    CGAffineTransform transform = sideways ? CGAffineTransformMakeRotation(_direction == UIDeviceOrientationLandscapeLeft ? M_PI_2 : -M_PI_2)
+    BOOL wide = bounds.size.width > bounds.size.height;
+    BOOL landscape = _direction == UIDeviceOrientationUnknown ? wide : UIDeviceOrientationIsLandscape(_direction);
+    BOOL sideways = wide != landscape;
+    if (!_watchRotation && !sideways) _direction = UIDeviceOrientationUnknown;
+    CGAffineTransform transform = sideways ? CGAffineTransformMakeRotation(_direction == UIDeviceOrientationLandscapeRight || wide ? -M_PI_2 : M_PI_2)
                                           : CGAffineTransformIdentity;
     _canvas.bounds = (CGRect){CGPointZero, CGRectApplyAffineTransform(bounds, transform).size};
     _canvas.center = CGPointMake(CGRectGetMidX(bounds), CGRectGetMidY(bounds));
@@ -438,16 +853,22 @@ static NSString *videoTime(double seconds) {
     _error.frame = CGRectInset(safe, 0, side);
     _close.frame = CGRectMake(x, y, side, side);
     _more.frame = CGRectMake(right - side, y, side, side);
+    _pip.frame = CGRectMake(CGRectGetMinX(_more.frame) - gap - side, y, side, side);
     _resize.frame = CGRectMake(right - side, bottom, side, side);
+    _rotate.frame = CGRectMake(CGRectGetMinX(_resize.frame) - gap - side, bottom, side, side);
+    [_rotate setImage:[UIImage systemImageNamed:landscape ? @"rotate.left" : @"rotate.right"] forState:UIControlStateNormal];
+    _rotate.accessibilityLabel = landscape ? SGL(@"player.video.rotate_portrait", @"Rotate to portrait")
+                                           : SGL(@"player.video.rotate_landscape", @"Rotate to landscape");
     _play.frame = CGRectMake(CGRectGetMidX(safe) - play / 2, CGRectGetMidY(safe) - play / 2, play, play);
-    _play.hidden = !_error.hidden;
-    for (UIButton *button in @[_close, _more, _resize, _play]) button.layer.cornerRadius = button.bounds.size.height / 2;
-    CGFloat textWidth = safe.size.width - 2 * (side + gap);
+    _previous.frame = CGRectMake(CGRectGetMinX(_play.frame) - 2 * gap - side, _play.center.y - side / 2, side, side);
+    _next.frame = CGRectMake(CGRectGetMaxX(_play.frame) + 2 * gap, _play.center.y - side / 2, side, side);
+    for (UIButton *button in @[_close, _more, _pip, _rotate, _resize, _previous, _play, _next]) button.layer.cornerRadius = button.bounds.size.height / 2;
+    CGFloat textWidth = safe.size.width - (_pip.hidden ? 2 : 3) * (side + gap);
     _track.frame = CGRectMake(x + side + gap, y, textWidth, 24);
     _artist.frame = CGRectMake(x + side + gap, y + 24, textWidth, 18);
     _elapsed.frame = CGRectMake(x, bottom, stamp, side);
-    _duration.frame = CGRectMake(right - side - gap - stamp, bottom, stamp, side);
-    _progress.frame = CGRectMake(x + stamp, bottom, safe.size.width - 2 * stamp - side - gap, side);
+    _duration.frame = CGRectMake(CGRectGetMinX(_rotate.frame) - gap - stamp, bottom, stamp, side);
+    _progress.frame = CGRectMake(x + stamp, bottom, CGRectGetMinX(_duration.frame) - x - stamp, side);
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -491,6 +912,7 @@ static NSString *videoTime(double seconds) {
         if (_menuOpen) [_more.contextMenuInteraction dismissMenu];
         [_progress cancelTrackingWithEvent:nil];
         _scrubbing = NO;
+        _restartPendingUntil = 0;
         _key = key;
     }
     _track.text = state.track.trackTitle;
@@ -509,11 +931,12 @@ static NSString *videoTime(double seconds) {
 
 - (void)failed:(BOOL)failed {
     _error.hidden = !failed;
-    _play.hidden = failed;
+    _previous.hidden = _play.hidden = _next.hidden = failed;
     if (failed) [self setChromeHidden:NO];
 }
 
 - (void)progress:(double)position duration:(double)duration playing:(BOOL)playing {
+    if (position <= restartThresholdSeconds) _restartPendingUntil = 0;
     if (_playing != playing) {
         _playing = playing;
         [self scheduleHide];
@@ -535,7 +958,10 @@ static NSString *videoTime(double seconds) {
 - (void)previewSeek {
     _elapsed.text = videoTime(_progress.value);
     _progress.accessibilityValue = _elapsed.text;
-    if (!_scrubbing) [(id<SPTPlayer>)SGPlayerInstance() seekTo:_progress.value];
+    if (!_scrubbing) {
+        _restartPendingUntil = 0;
+        [(id<SPTPlayer>)SGPlayerInstance() seekTo:_progress.value];
+    }
 }
 
 - (void)commitSeek {
@@ -551,10 +977,51 @@ static NSString *videoTime(double seconds) {
     [self scheduleHide];
 }
 
+- (void)previous {
+    if (_scrubbing) return;
+    [self scheduleHide];
+    id<SPTPlayer> player = SGPlayerInstance();
+    SPTPlayerState *state = SGPlayerState();
+    if (!state) return;
+    double position = state.isPlaying && !state.isPaused ? state.position : state.positionAsOfTimestamp;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (position > restartThresholdSeconds && now >= _restartPendingUntil) {
+        if (![player respondsToSelector:@selector(seekTo:)]) return;
+        // A second tap can arrive before Spotify reports the seek.
+        _restartPendingUntil = now + restartThresholdSeconds;
+        [player seekTo:0];
+    } else if ([player respondsToSelector:@selector(skipToPreviousTrackWithOptions:)]) {
+        [player skipToPreviousTrackWithOptions:nil];
+    }
+}
+
+- (void)next {
+    if (_scrubbing) return;
+    [self scheduleHide];
+    id<SPTPlayer> player = SGPlayerInstance();
+    if ([player respondsToSelector:@selector(skipToNextTrackWithOptions:)]) [player skipToNextTrackWithOptions:nil];
+}
+
 - (void)togglePlay {
+    [self scheduleHide];
     id<SPTPlayer> player = SGPlayerInstance();
     if (SGPlayerState().isPaused) [player resume:nil];
     else [player pause:nil];
+}
+
+- (void)showPiP:(BOOL)show enabled:(BOOL)enabled active:(BOOL)active {
+    if (_pip.hidden == show) [self.view setNeedsLayout];
+    _pip.hidden = !show;
+    _pip.enabled = enabled;
+    if (_pip.selected == active) return;
+    _pip.selected = active;
+    _pip.accessibilityLabel = active ? SGL(@"settings.lyrics.pip.close", @"Close Picture in Picture")
+                                     : SGL(@"settings.main.pip.title", @"Picture in Picture");
+}
+
+- (void)togglePiP {
+    [self scheduleHide];
+    [SGCustomVideos() togglePiP];
 }
 
 - (void)toggleChrome {
@@ -636,6 +1103,7 @@ static NSString *videoTime(double seconds) {
 }
 
 - (void)resize {
+    [self scheduleHide];
     _fill = !_fill;
     [_resize setImage:[UIImage systemImageNamed:_fill ? @"arrow.down.right.and.arrow.up.left" : @"arrow.up.left.and.arrow.down.right"]
              forState:UIControlStateNormal];

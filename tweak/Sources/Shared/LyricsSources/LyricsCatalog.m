@@ -26,7 +26,7 @@ NSArray<SGLyricsProvider *> *SGLyricsAllProviders(void) {
             provider.detail = detail;
             // A source that matches by Spotify's own track id has everything it needs from the
             // start; the rest wait for the player to name the track before they can search.
-            provider.needsName = ![key isEqualToString:@"musixmatch"] && ![key isEqualToString:SGSpicyLyricsKey];
+            provider.needsName = ![key isEqual:@"musixmatch"] && ![key isEqual:@"amll"] && ![key isEqual:SGSpicyLyricsKey];
             provider.untimed = [key isEqualToString:@"genius"];
             provider.lineTimingOnly = [key isEqual:@"bugs"] || [key isEqual:@"genie"] || [key isEqual:@"alsong"];
             provider.parallelWords = !provider.untimed && !provider.lineTimingOnly && ![key isEqual:SGImportedLRCKey]
@@ -37,6 +37,7 @@ NSArray<SGLyricsProvider *> *SGLyricsAllProviders(void) {
         all = @[
             make(SGImportedLRCKey, SGL(@"settings.lyricssources.importedlrc.title", @"Imported lyrics"), SGL(@"settings.lyricssources.importedlrc.subtitle", @"Your own LRC, TTML or text files"), SGImportedLRCAsk),
             make(@"binilyrics", @"BiniLyrics", SGL(@"settings.lyricssources.binilyrics.subtitle", @"Apple Music word timing"), SGBiniLyricsAsk),
+            make(@"amll", @"AMLL", SGL(@"settings.lyricssources.amll.subtitle", @"Community word timing, limited catalog"), SGAMLLAsk),
             make(@"open-lyrics", @"Open Lyrics", SGL(@"settings.lyricssources.openlyrics.subtitle", @"Word and line timing, including Apple Music"), SGOpenLyricsAsk),
             make(@"lyricsplus", @"LyricsPlus", SGL(@"settings.lyricssources.lyricsplus.subtitle", @"Word and line timing, multiple catalogs"), SGLyricsPlusAsk),
             make(@"musixmatch", @"Musixmatch", SGL(@"settings.lyricssources.musixmatch.subtitle", @"Spotify's licensed catalog"), SGMusixmatchAsk),
@@ -74,7 +75,7 @@ static NSArray<NSString *> *fromLegacyKeys(void) {
 }
 
 static NSArray<NSString *> *defaultOrder(void) {
-    NSMutableArray *order = [@[SGImportedLRCKey, @"binilyrics", @"open-lyrics", @"lyricsplus", @"musixmatch"] mutableCopy];
+    NSMutableArray *order = [@[SGImportedLRCKey, @"binilyrics", @"amll", @"open-lyrics", @"lyricsplus", @"musixmatch"] mutableCopy];
     if (SGSpicyLyricsKeySet()) [order addObject:SGSpicyLyricsKey];
     if (SGDeezerARLSet()) [order addObject:@"deezer"];
     [order addObject:@"lrclib"];

@@ -186,6 +186,7 @@ static BOOL selectedLine(UIView *view, NSString *text) {
     player.dismissal = dismissal;
     [player viewWillDisappear:YES];
     SGRKaraokeView *lines = [overlay valueForKey:@"madeLyrics"];
+    HARNESS_CHECK(([lines valueForKey:@"rotate"] != nil) == (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone));
     HARNESS_CHECK(SGRPlayerLyricsOpen() && lines.window && !lines.renderingSuspended && !overlay.hidden);
     HARNESS_CHECK(lyricsRelayout(info, YES));
     SGRHarnessDrag(YES);

@@ -264,6 +264,24 @@ static SGKeyboardRunStep searchFocusProbe(UIControl **control, UIResponder **fie
     return SGKeyboardRunTake;
 }
 
+// Search opened, and 450 ms later its bar pressed and the input page's field taken (searchFocusProbe), unless the user
+// is somewhere else by then. A second call starts a run of its own, so the earlier run's delay and steps ask
+// SGKeyboardRunOwns first and do nothing at all.
+void SGKeyboardOpenSearch(void) {
+    UIWindow *window = SGAppWindow();
+    if (!window) return;
+    sg_searchWindow = window;
+    sg_searchBrowse = nil;   // nothing is pressed yet, and any page of the last press is not this one's
+    sg_searchPressed = NO;
+    if (!openDestination(@"spotify:search")) return;
+    // The run owns the work from here, its first step being the press: a later call starts its own run, and this one's
+    // delay and every step of it then do nothing. Its presses go through the app's own way of pressing a control.
+    SGKeyboardRunBegin(^SGKeyboardRunStep(UIControl **control, UIResponder **field) {
+        return searchFocusProbe(control, field);
+    }, ^(UIControl *control) {
+        pressControl(control);
+    }, kSearchFocusDelay, kSearchFocusStep, kSearchFocusAttempts);
+}
 
 #pragma mark - the player's close
 
@@ -368,24 +386,9 @@ static UIControl *visiblePlayerClose(UIWindow *window) {
     openDestination(@"spotify:collection");
 }
 
-// ⌘F: Search opened, and 450 ms later its bar pressed and the input page's field taken (beginSearchFocus), unless the
-// user is somewhere else by then. A second ⌘F starts a run of its own, so the earlier run's delay and steps ask
-// SGKeyboardRunOwns first and do nothing at all.
 %new
 - (void)sg_keyboardFind:(UIKeyCommand *)key {
-    UIWindow *window = SGAppWindow();
-    if (!window) return;
-    sg_searchWindow = window;
-    sg_searchBrowse = nil;   // nothing is pressed yet, and any page of the last press is not this one's
-    sg_searchPressed = NO;
-    if (!openDestination(@"spotify:search")) return;
-    // The run owns the work from here, its first step being the press: a later ⌘F starts its own run, and this one's
-    // delay and every step of it then do nothing. Its presses go through the app's own way of pressing a control.
-    SGKeyboardRunBegin(^SGKeyboardRunStep(UIControl **control, UIResponder **field) {
-        return searchFocusProbe(control, field);
-    }, ^(UIControl *control) {
-        pressControl(control);
-    }, kSearchFocusDelay, kSearchFocusStep, kSearchFocusAttempts);
+    SGKeyboardOpenSearch();
 }
 
 %new

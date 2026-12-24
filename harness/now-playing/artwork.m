@@ -411,9 +411,15 @@ BOOL SGLyricsClipWriteOverMotionWithFont(NSURL *file, NSURL *motion, NSString *p
     return recordClip(file, line, translation, current) && writeFrame(file, blue.CGImage);
 }
 static NSString *lastMotionPreview;
+static dispatch_semaphore_t previewEntered, previewRelease;
+static BOOL previewTimedOut;
 CGImageRef SGLyricsClipMotionFrameWithFont(NSURL *motion, NSString *previous, NSString *line, NSString *translation,
                                    NSString *next, double from, double seconds, SGLyricsClipLayout layout, SGLyricsClipTextSize textSize, SGLyricsClipFont face) {
-    @synchronized (cacheRoot) { lastMotionPreview = line; }
+    @synchronized (cacheRoot) { lastMotionPreview = line ?: @""; }
+    if ([line isEqual:@"Held seek"] && !NSThread.isMainThread) {
+        dispatch_semaphore_signal(previewEntered);
+        previewTimedOut = dispatch_semaphore_wait(previewRelease, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * (int64_t)NSEC_PER_SEC)) != 0;
+    }
     return CGImageRetain(blue.CGImage);
 }
 static BOOL harnessFailShape;
@@ -679,11 +685,122 @@ void HarnessArtDispatch(dispatch_queue_t queue, dispatch_block_t block) {
     }
 }
 extern void harnessAfterClipRequests(dispatch_block_t marker);
+extern void harnessEvictPreviews(void);
 extern int64_t harnessRowDelay;
 extern BOOL harnessPlaying;
 extern double harnessRate;
 NSUInteger harnessRowFires, harnessArtFires;
 extern BOOL HarnessRowArmed(void);
+static BOOL synchronousMotionPreview(void) {
+    Preview request = objc_getAssociatedObject(artwork(), &previewKey);
+    __block BOOL ready = NO;
+    if (request) request(CGSizeMake(24, 32), ^(UIImage *frame) {
+        if (NSThread.isMainThread) ready = sameImage(frame, blue);
+    });
+    return ready;
+}
+
+static void movingPreviewChecks(NSURL *file) {
+    choose(SGLockArtworkOff);
+    nativeInfo(red);
+    id native = harnessSystem()[MPMediaItemPropertyArtwork];
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    NSDictionary *original = [prefs volatileDomainForName:NSArgumentDomain];
+    [prefs setVolatileDomain:@{SGKeyLockScreenKeepWidgetCover: @YES} forName:NSArgumentDomain];
+    harnessPlaying = YES;
+    harnessExtrasNow += 30;
+    track(@"motion-widget", SGLockArtworkMotionLyrics, file,
+          @[lineOf(@"Start", 0, 9000), lineOf(@"Advance", 10000, 19000), lineOf(@"Following", 50000, 59000),
+            lineOf(@"Skipped", 60000, 69000), lineOf(@"Held seek", 70000, 79000), lineOf(@"Latest", 80000, 89000)]);
+    HARNESS_AWAIT([name(artwork()) containsString:file.lastPathComponent]);
+    harnessEvictPreviews();
+    @synchronized (cacheRoot) { lastMotionPreview = nil; }
+    id start = artwork();
+    position = 10000;
+    report();
+    harnessEvictPreviews();
+    check(artwork() != start && !lastMotionPreview, @"without preview demand a line publishes immediately without drawing");
+    position = 0;
+    report();
+    check(sameImage(preview(artwork()), blue), @"the Lock Screen starts following motion previews");
+    harnessEvictPreviews();
+    start = artwork();
+    position = 10000;
+    report();
+    check(artwork() != start && synchronousMotionPreview() && harnessSystem()[MPMediaItemPropertyArtwork] == native,
+          @"the next line answers synchronously after eviction without changing the widget cover");
+    harnessEvictPreviews();
+    id advance = artwork();
+    position = 24000;
+    report();
+    check(artwork() != advance && synchronousMotionPreview() && harnessSystem()[MPMediaItemPropertyArtwork] == native,
+          @"a prefetched lyric break answers synchronously after eviction with native widget identity");
+    harnessEvictPreviews();
+    check(synchronousMotionPreview(), @"the active rest preview survives cache eviction");
+
+    id rest = artwork();
+    harnessExtrasNow += 22;
+    harnessEvictPreviews();
+    position = 46000;
+    report();
+    check(artwork() != rest && [name(artwork()) isEqual:name(advance)] && synchronousMotionPreview(),
+          @"the previous line resumes synchronously after a long break outlasts preview demand");
+    harnessEvictPreviews();
+    position = 50000;
+    report();
+    id outgoing = artwork();
+    check(outgoing != rest && ![name(outgoing) isEqual:name(advance)] && synchronousMotionPreview(),
+          @"resuming the previous line primes the following line for synchronous delivery");
+
+    NSURL *cached = video(outgoing);
+    Video ask = objc_getAssociatedObject(outgoing, &videoKey);
+    __block NSUInteger completions = 0, expiredURLs = 0;
+    void (^delivered)(NSURL *) = ^(NSURL *url) {
+        dispatch_async(dispatch_get_main_queue(), ^{ completions++; if (url) expiredURLs++; });
+    };
+    // Queue a cache-hit delivery on main, then force the second request through the encoder.
+    ask(CGSizeMake(24, 32), delivered);
+    check(cached && [NSFileManager.defaultManager removeItemAtURL:cached error:nil], @"evict the outgoing clip after its cache hit");
+    clipEntered = dispatch_semaphore_create(0);
+    clipRelease = dispatch_semaphore_create(0);
+    @synchronized (cacheRoot) {
+        [stoppedLines removeAllObjects];
+        heldClip = @"Following";
+    }
+    ask(CGSizeMake(24, 32), delivered);
+    check(dispatch_semaphore_wait(clipEntered, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * (int64_t)NSEC_PER_SEC)) == 0,
+          @"the outgoing clip is encoding before the seek");
+    previewEntered = dispatch_semaphore_create(0);
+    previewRelease = dispatch_semaphore_create(0);
+    startForwardedCapture();
+    position = 70000;
+    report();
+    check(dispatch_semaphore_wait(previewEntered, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * (int64_t)NSEC_PER_SEC)) == 0 &&
+          artwork() == outgoing, @"the outgoing animation stays live while a cold seek renders off main");
+    dispatch_semaphore_signal(clipRelease);
+    HARNESS_AWAIT(completions == 2);
+    @synchronized (cacheRoot) {
+        check(!clipGateTimedOut && [stoppedLines containsObject:@"Following"] && !expiredURLs && artwork() == outgoing,
+              @"the held handoff cancels the outgoing encode and rejects both it and the queued cache hit");
+    }
+    position = 80000;
+    report();
+    check(artwork() == outgoing, @"a newer cold seek also waits for its preview");
+    dispatch_semaphore_signal(previewRelease);
+    HARNESS_AWAIT(artwork() != outgoing);
+    id latest = artwork();
+    BOOL stale = NO;
+    for (NSDictionary *info in snapshotForwarded()) {
+        id offer = info[MPNowPlayingInfoProperty3x4AnimatedArtwork];
+        if (offer != outgoing && offer != latest) stale = YES;
+    }
+    stopForwardedCapture();
+    check(!previewTimedOut && !stale && synchronousMotionPreview() && harnessSystem()[MPMediaItemPropertyArtwork] == native,
+          @"only the latest seek publishes and its preview is immediately available");
+    choose(SGLockArtworkOff);
+    [prefs setVolatileDomain:original forName:NSArgumentDomain];
+    harnessPlaying = NO;
+}
 static void failedLookup(void) {
     extern BOOL harnessLookupFailed;
     extern void (^harnessLyricsRequested)(NSString *);
@@ -1347,7 +1464,7 @@ static void skipRaceChecks(void) {
           @"skipping during a fluid clip encode cancels it via current() and delivers nil");
     nativeInfoForTrack(@"spotify:track:fluid-b", @"Fluid B", blue, nil);
     HARNESS_AWAIT(artwork() && artwork() != fluidOfferA && sameImage(preview(artwork()), blue));
-    NSURL *warm = [cacheRoot URLByAppendingPathComponent:name(artwork())];
+    NSURL *warm = [cacheRoot URLByAppendingPathComponent:name(artwork()).lastPathComponent];
     HARNESS_AWAIT([NSFileManager.defaultManager fileExistsAtPath:warm.path]);
     check(sameImage([UIImage imageWithContentsOfFile:warm.path], blue),
           @"after active lock-screen demand the new cover is encoded before the first video request");
@@ -1390,6 +1507,36 @@ static void skipRaceChecks(void) {
 
     choose(SGLockArtworkOff);
     nativeInfo(nil);
+}
+
+static void sameAlbumChecks(NSURL *source) {
+    supported = @[MPNowPlayingInfoProperty1x1AnimatedArtwork, MPNowPlayingInfoProperty3x4AnimatedArtwork];
+    sourceFile = source;
+    harnessLines(@[]);
+    NSMutableSet *ids = [NSMutableSet set];
+    NSURL *sharedClip = nil;
+    for (NSString *title in @[@"First", @"Second", @"Third", @"Fourth"]) {
+        NSString *uri = [@"spotify:track:album-" stringByAppendingString:title];
+        state = harnessState(uri, title);
+        harnessMetadata(@{@"album_uri": @"spotify:album:0000000000000000000336", @"image_url": @"spotify:image:shared"});
+        nativeInfoForTrack(uri, title, red, nil);
+        report();
+        if (!ids.count) choose(source ? SGLockArtworkMotion : SGLockArtworkEverySong);
+        if (source) {
+            HARNESS_AWAIT(posterCallbacks.count);
+            finishPoster();
+        }
+        HARNESS_AWAIT(artwork());
+        id current = artwork();
+        check(!artwork1x1() && CGSizeEqualToSize(preview(current).size, CGSizeMake(24, 32)),
+              @"each album track presents only a tall animated preview");
+        check(![ids containsObject:name(current)], @"new album track cannot resolve to retired artwork handlers");
+        [ids addObject:name(current)];
+        NSURL *clip = video(current);
+        if (!sharedClip) sharedClip = clip;
+        check([clip isEqual:sharedClip], @"album tracks still serve the same video file");
+    }
+    choose(SGLockArtworkOff);
 }
 
 static BOOL rowMatches(UIImage *image, CGFloat y, UIImage *color) {
@@ -1476,7 +1623,7 @@ static void lockScreenMotionIssue160Checks(void) {
     SGLockMotionNoteDemand();
     finishPosterWith(canvas);
     HARNESS_AWAIT(artwork());
-    NSURL *prepared = [cacheRoot URLByAppendingPathComponent:name(artwork())];
+    NSURL *prepared = [cacheRoot URLByAppendingPathComponent:name(artwork()).lastPathComponent];
     checkPortraitPoster();
     check(![prepared isEqual:videoFileB] && [NSFileManager.defaultManager fileExistsAtPath:prepared.path] &&
           [video(artwork()) isEqual:prepared], @"recent demand publishes a finished Canvas cut, not the original video");
@@ -2801,7 +2948,7 @@ void artworkChecks(void) {
     check(oldPreviewCalls == 1 && !oldPreviewImg && oldVideoCalls == 1 && !oldVideoURL,
           @"superseded Every song preview and video each complete once with nil");
     @synchronized (cacheRoot) { check(diskJobs == diskBefore, @"superseded Every song never starts a wasted disk encode"); }
-    check(![NSFileManager.defaultManager fileExistsAtPath:[cacheRoot URLByAppendingPathComponent:name(oldOffer)].path],
+    check(![NSFileManager.defaultManager fileExistsAtPath:[cacheRoot URLByAppendingPathComponent:name(oldOffer).lastPathComponent].path],
           @"superseded Every song video writes no stale clip");
     check(sameImage(preview(artwork()), red), @"replacement Every song offer still renders after superseding");
 
@@ -3003,6 +3150,7 @@ void artworkChecks(void) {
     check(video(artwork()) != nil && await(^BOOL {
         @synchronized (cacheRoot) { return diskJobs == diskBefore + 1 && [encodedLines.lastObject isEqual:@"After warning"]; }
     }), @"fresh video demand primes the discarded clip again on the same paused line");
+    movingPreviewChecks(file);
     method_setImplementation(thermal, originalThermal);
     imp_removeBlock(nominal);
 
@@ -3013,6 +3161,8 @@ void artworkChecks(void) {
     [NSUserDefaults.standardUserDefaults setVolatileDomain:@{} forName:NSArgumentDomain];
     choose(SGLockArtworkOff);
     skipRaceChecks();
+    sameAlbumChecks(file);
+    sameAlbumChecks(nil);
     lockScreenMotionIssue160Checks();
     inactiveMotionMetadataChecks();
     interleavedMode();

@@ -18,6 +18,13 @@ static void stored(NSArray *releases, BOOL betas) {
 
 int main(void) {
     @autoreleasepool {
+        HARNESS_CHECK(!SGBuildIsBeta());
+        HARNESS_CHECK(!SGVersionIsNewer(@"1.0.0+build.1", @"1.0.0"));
+        HARNESS_CHECK(!SGVersionIsNewer(@"1.0.0", @"1.0.0+20130313-1"));
+        HARNESS_CHECK(!SGVersionIsNewer(@"1.0.0-beta.1+build.2", @"1.0.0-beta.1"));
+        HARNESS_CHECK(SGVersionIsNewer(@"1.0.0-beta.2", @"1.0.0-beta.1+build.2"));
+        stored(@[@{@"version":@"2.0.0+build-meta"}], NO);
+        HARNESS_CHECK([SGUpdateVersion() isEqual:@"2.0.0+build-meta"] && !SGUpdateNewestRelease().prerelease);
         NSArray *releases = @[
             @"not a release",
             @{},

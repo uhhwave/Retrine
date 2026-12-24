@@ -296,7 +296,7 @@ static void requestRoute(BOOL resolveProduct) {
         ((sg_portSource == BLESource || sg_portSource == StoredSource) &&
          (quickSource != sg_portSource || ![specific isEqual:sg_portSymbol])) ||
         // The first sight's neutral glyph is never kept: past its hold the port's glyph replaces it.
-        [sg_portSymbol isEqual:kConnectSymbol]) {
+        (bluetooth && [sg_portSymbol isEqual:kConnectSymbol])) {
         sg_portSource = quickSource;
         sg_portSymbol = specific ?: (resolveProduct && holdFirstSight(device) ? kConnectSymbol : portSymbol(port));
     }
@@ -1200,6 +1200,23 @@ static void placeQueueGlyph(UIView *host, UIView *spotifyQueue, CGPoint center) 
         [sg_queueStoodIn addObject:spotifyQueue];
     }
 }
+
+%hook _TtC23Connect_EntryPointsImpl37ConnectButtonOutputSwitcherViewHolder
+- (void)layoutSubviews {
+    %orig;
+    UIView *connect = (UIView *)self;
+    SGRModelMenu *menu = objc_getAssociatedObject(connect, &kModelMenuKey);
+    UIView *footer = menu.footer;
+    if (!footer) return;
+    UIView *glyph = connectGlyphIn(connect);
+    if (!glyph) return;
+    CGRect layout = { [glyph convertPoint:CGPointMake(CGRectGetMidX(glyph.bounds), CGRectGetMidY(glyph.bounds)) toView:connect],
+                      connect.bounds.size };
+    if (CGRectEqualToRect(menu.glyphLayout, layout)) return;
+    menu.glyphLayout = layout;
+    [footer setNeedsLayout];
+}
+%end
 
 %hook _TtC20NowPlaying_ModesImpl18FooterElementsUnit
 - (void)viewDidLayoutSubviews {

@@ -134,6 +134,7 @@ static UILabel *labelTitled(UIView *root, NSString *text) {
 }
 
 static void verifyHeldRelease(UINavigationController *navigation, UICollectionView *list, SGRListSource *source);
+static void verifyNativeEditor(UICollectionViewCell *wonder, dispatch_block_t done);
 static void verifyDroppedRelease(UINavigationController *navigation, UICollectionView *list, SGRListSource *source);
 
 static void verifyFullDiscography(UICollectionView *list, NSArray *albums, NSMutableArray *heights) {
@@ -350,11 +351,15 @@ static void verifyHiddenReleases(UINavigationController *navigation, UIView *hea
     HARNESS_CHECK(!SGRArtistPageArtist(SGRArtistPageOf(list), NULL));
     SGRFindByIdentifier(header, @"Components.UI.ContextMenuButton", NULL).accessibilityIdentifier = @"Components.UI.ContextMenuButton-7n2wHs1TKAczGzO7Dd2rGr";
     [header setNeedsLayout];
-    HarnessWhen(@"the release saved hidden dropped once the header named the artist", ^BOOL { return wonderHeight(list, items, 0); }, ^{
+    HarnessWhen(@"the release saved hidden dropped once the header named the artist", ^BOOL {
+        return fittedRows(list, @[@36,@64,@0,@64,@64,@64]);
+    }, ^{
         expectOnlyWonderDropped(list, items, YES);
         SGRArtistSetReleaseHidden(kHiddenArtist, kAlbumWonder, nil, nil, NO);
         HarnessWhen(@"the Music list showed the release again", ^BOOL { return wonderHeight(list, items, 64); }, ^{
-            verifyHeldRelease(navigation, list, source);
+            verifyNativeEditor([list cellForItemAtIndexPath:[NSIndexPath indexPathForItem:2 inSection:0]], ^{
+                verifyHeldRelease(navigation, list, source);
+            });
         });
     });
 }
@@ -407,7 +412,9 @@ static void verifyDroppedRelease(UINavigationController *navigation, UICollectio
         // Every row moves: the cells, the dropped one with them, go to other releases.
         source.items = @[items[0], items[2], items[1], items[4], items[3], items[5]];
         [list reloadData];
-        HarnessWhen(@"the reloaded Music list laid out", ^BOOL { return list.visibleCells.count == items.count && wonderHeight(list, source.items, 0); }, ^{
+        HarnessWhen(@"the reloaded Music list laid out", ^BOOL {
+            return list.visibleCells.count == items.count && fittedRows(list, @[@36,@0,@64,@64,@64,@64]);
+        }, ^{
             expectOnlyWonderDropped(list, source.items, YES);
 
             UIViewController *releases = [SGRReleasesPageFixture controller];
@@ -437,10 +444,12 @@ static void verifyDroppedRelease(UINavigationController *navigation, UICollectio
                 HARNESS_CHECK(![defaults objectForKey:SGRKeyArtistHiddenReleases]);
                 HarnessWhen(@"Show all brought the release back", ^BOOL { return wonderHeight(showAll, showAllSource.items, 72); }, ^{
                     expectOnlyWonderDropped(showAll, showAllSource.items, NO);
+                    verifyNativeEditor([showAll cellForItemAtIndexPath:[NSIndexPath indexPathForItem:2 inSection:0]], ^{
                     [navigation popViewControllerAnimated:NO];
                     HarnessWhen(@"the Music list brought the release back", ^BOOL { return wonderHeight(list, source.items, 64); }, ^{
                         expectOnlyWonderDropped(list, source.items, NO);
                         verifyMusicScroll(navigation, list, source);
+                    });
                     });
                 });
             });

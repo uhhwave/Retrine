@@ -17,8 +17,21 @@ import zipfile
 import prebuilt_kit
 
 sys.path.insert(0, str(prebuilt_kit.ROOT / "NativeDownloads/tools"))
-from companion_build import companion_identity, copy_prebuilt_companion  # noqa: E402
+from companion_build import companion_identity, copy_prebuilt_companion, uses_generated_headers  # noqa: E402
 from pixie_target import PROFILES, Target  # noqa: E402
+
+
+class CompanionTests(unittest.TestCase):
+    def test_transitive_generated_header_in_clang_dependencies(self):
+        deps = "unit: source.m shared.h \\\n  /build\\ dir/include/Generated/Profile.h\n"
+        self.assertTrue(uses_generated_headers(deps, Path("/build dir/include")))
+
+    def test_similarly_named_source_directory_is_shared(self):
+        self.assertFalse(uses_generated_headers("unit: file.c /src/includes/foo.h", Path("/src/include")))
+
+    def test_missing_clang_output_cannot_authorize_sharing(self):
+        with self.assertRaisesRegex(ValueError, "dependencies"):
+            uses_generated_headers("", Path("/include"))
 
 
 class ArchiveTests(unittest.TestCase):

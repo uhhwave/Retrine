@@ -48,6 +48,8 @@ reads lighter than the palette's field for dark, white, yellow and blue covers. 
 card (frame, radius, solid fill, bold title, SGRSecondary lines held to AA, AAA under Increase Contrast), that a row
 that stops being the top through typing, reuse or reconfiguring keeps nothing of it, that a banner ahead of the results
 is passed over, the covers' radius with an artist's circle kept, and the suggestions' ink and hairline.
+Self-sizing rows exercise the arrow and pill actions, large card on both pages, reuse, and independent launch
+switches. The filter check runs the frosted layer hook together with the chip clipping fix.
 
 The list reports window attachment to check the wash and card animations and Reduce Motion. Spotify's real search
 views and the composited frames during an interrupted fade need a device check.

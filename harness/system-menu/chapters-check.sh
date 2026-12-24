@@ -26,6 +26,10 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     -iquote "$SRC/Core" -Wall -Wno-unused-parameter -Wno-deprecated-declarations \
     "$OUT/ContextMenu.m" "$OUT/PlayerLyricLine.m" "$OUT/SongMenu.m" "$HERE/chapters-check.m" \
     "$SRC/Redesigned/Player/PlayerMenu.m" "$SRC/Shared/ContextMenu/MenuLayout.m" \
+    "$SRC/Shared/TrackColors/TrackColors.m" \
+    "$SRC/Shared/SpotifyMetadata/SGTrackReleases.m" \
+    "$SRC/Shared/Player/SongMenuAlbum.m" "$SRC/Shared/ArtistBlock/ArtistBlock.m" \
+    "$SRC/Shared/Haptics/SGHapticTrack.m" "$SRC/Shared/LikedSongs/ArtistList.m" \
     -I"$SRC/Shared/ContextMenu" "$OUT/SheetMenu.m" "$SRC/Shared/ContextMenu/MenuSettings.m" \
     "$SRC/Redesigned/ContextMenu/FireControl.m" "$SRC/Shared/ContextMenu/SGRContextMenuRows.m" \
     "$SRC/Redesigned/Player/PlayerLyricFit.m" "$SRC/Shared/Lyrics/KaraokeTiming.m" "$SRC/Shared/AdBlock/Protobuf.m" \

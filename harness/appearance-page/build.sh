@@ -16,6 +16,7 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     "$OUT/SGRPlainBar.m" "$OUT/ModPageBar.m" "$OUT/PageAppearance.m" "$OUT/BrowseViewport.m" "$OUT/ChatComposerGlass.m" "$SRC/Redesigned/Pages/PageBar.m" "$SRC/Redesigned/Kit/SGRPass.m" "$SRC/Redesigned/Kit/SGRSurface.m" \
     "$(dirname "$0")/main.m" "$(dirname "$0")/secondary.m" "$(dirname "$0")/../scene.m" "$(dirname "$0")/../fonts/import-io.m" "$(dirname "$0")/stubs.m" \
     "$SRC"/Native/Appearance/AppearanceSettings.m "$SRC"/Redesigned/Kit/SGRAppearanceSettings.m "$SRC"/Shared/Fonts/FontImport.m \
+    "$SRC/Shared/TrackColors/TrackColors.m" "$SRC/Shared/TrackColors/TrackColorSettings.m" \
     "$SRC"/Native/Appearance/AccentHistory.m "$SRC"/Native/Appearance/AccentSheet.m \
     "$SRC"/Redesigned/Kit/SGRAccentHistory.m "$SRC"/Redesigned/Kit/SGRAccentSheet.m \
     "$SRC"/Shared/ContextMenu/MenuLayout.m "$SRC"/Shared/ContextMenu/MenuSettings.m "$SRC"/Shared/ContextMenu/MenuSection.m \

@@ -3,6 +3,9 @@
 "album.countdown.released" = "Vydáno";
 "album.countdown.time" = "%ld d · %02ld h · %02ld min · %02ld s";
 
+"album.download.remove" = "Odstranit stažené album";
+"album.download.retry" = "Zkusit stáhnout znovu";
+
 "album.queue.add_failed" = "Spotify nedokázalo přidat album do fronty.";
 "album.queue.busy" = "Do fronty se už nějaké album přidává.";
 "album.queue.incomplete" = "Spotify nevrátilo úplné album.";
@@ -17,6 +20,7 @@
 "album.search" = "Název skladby nebo interpret";
 "album.search.like" = "Přidat do Oblíbených skladeb";
 "album.search.menu_failed" = "Možnosti skladby se nepodařilo otevřít. Zkus ⋯ vedle skladby v albu.";
+"album.search.order" = "Pořadí skladeb";
 
 "bulk.all_saved" = "Všechny skladby už mají v tomto jazyce uložený překlad.";
 
@@ -226,6 +230,7 @@
 "folder.cover.edit" = "Upravit obal složky";
 "folder.cover.error" = "Obal složky se nepodařilo změnit. Zkontroluj fotku a volné místo.";
 
+"liked.added" = "Přidáno do Oblíbených skladeb";
 "liked.all" = "Vybrat vše";
 
 "liked.color" = "Barva hromadného výběru";
@@ -260,6 +265,13 @@
 "menu.album_discover_hint" = "Otevři u alba nabídku ⋯ a jeho možnosti Spotify se objeví tady.";
 
 "menu.chapters" = "Kapitoly";
+"menu.releases" = "Zobrazit vydání skladby";
+"menu.releases.current" = "Aktuální vydání";
+"menu.releases.empty" = "Nebyla nalezena žádná odpovídající vydání.";
+"menu.releases.failed" = "Kontrolu vydání se nepodařilo dokončit.";
+"menu.releases.only" = "Nebyla nalezena žádná další vydání.";
+"menu.releases.partial" = "Další shody se nenašly. Byla prohledána jen část katalogu.";
+"menu.releases.scope" = "Prohledává se část katalogu Spotify včetně singlů interpretů skladby. Pokud chybí kód nahrávky, porovnává se název a interpret.";
 
 "menu.custom" = "Vlastní";
 
@@ -394,6 +406,8 @@
 "player.video.hide" = "Skrýt videoklip";
 "player.video.inline" = "Obal alba";
 "player.video.remove_error" = "Videoklip se nepodařilo odebrat.";
+"player.video.rotate_landscape" = "Otočit na šířku";
+"player.video.rotate_portrait" = "Otočit na výšku";
 "player.video.title" = "Videoklip";
 "player.video.watch" = "Přehrát na celé obrazovce";
 
@@ -487,7 +501,10 @@
 "settings.album.cover_choice.unavailable" = "Animovaný obal této edice teď nejde přehrát.";
 "settings.album.cover_choice.unsupported" = "Vyber obrázek nebo video.";
 "settings.album.cover_layout" = "Rozložení obalu";
+"settings.album.disc.title" = "Obal s CD";
+"settings.album.disc.subtitle" = "Zpoza čtvercového obalu se vysune disk se stejným obrázkem. Animovaný obal nadále vyplní horní část obrazovky.";
 "settings.album.cover_viewer.cover" = "Obal alba";
+"settings.album.download_menu" = "Přesunout tlačítko Stáhnout do nabídky ⋯";
 "settings.album.genre" = "Žánr alba";
 "settings.album.header" = "Záhlaví";
 "settings.album.hide.add_to_library.title" = "Přidat do knihovny";
@@ -531,6 +548,7 @@
 "settings.album.queue.one_song" = "1 skladba";
 "settings.album.queue.songs_format" = "Skladby: %lu";
 "settings.album.search" = "Hledat ve skladbách potažením dolů";
+"settings.album.search_button" = "Zobrazit tlačítko vyhledávání";
 "settings.album.search_hint" = "Potáhni dolů nahoře na stránce alba nebo EP a hledej podle názvu skladby nebo interpreta, včetně hostů.";
 "settings.album.title" = "Alba";
 "settings.album.track_numbers" = "Čísla skladeb";
@@ -637,13 +655,33 @@
 "settings.artist.artist_facts.title" = "Fakta o interpretovi";
 "settings.artist.cut_out_play.footer" = "Trojúhelník je v tlačítku vyříznutý.";
 "settings.artist.cut_out_play.title" = "Vyříznuté Přehrát";
+"settings.artist.disc.date" = "Datum vydání";
+"settings.artist.disc.earlier" = "Posunout k začátku";
+"settings.artist.disc.edit" = "Upravit vydání";
+"settings.artist.disc.ep" = "EP";
+"settings.artist.disc.format" = "RRRR nebo RRRR-MM-DD. Pro obnovení původní hodnoty ponechte prázdné.";
+"settings.artist.disc.hide_local" = "Vydání ze Spotify se na této stránce skryjí. Místní alba se odpojí bez smazání souborů.";
+"settings.artist.disc.later" = "Posunout ke konci";
+"settings.artist.disc.link" = "Propojit místní alba";
+"settings.artist.disc.loading" = "Vyhledávají se skladby a spolupráce…";
+"settings.artist.disc.missing" = "Soubory nejsou dostupné";
+"settings.artist.disc.mixtape" = "Mixtape";
+"settings.artist.disc.mixtapes" = "Mixtapy";
+"settings.artist.disc.partial" = "Prohledala se jen část skladeb a spoluprací.";
+"settings.artist.disc.reset" = "Obnovit údaje o vydání";
+"settings.artist.disc.reset_order" = "Obnovit pořadí vydání interpreta";
+"settings.artist.disc.type" = "Typ vydání";
+"settings.artist.disc.unlink" = "Odpojit album";
 "settings.artist.follow_heart.title" = "Srdce jako ikona Sledovat";
 "settings.artist.header.header" = "Záhlaví";
 "settings.artist.hidden_releases.empty" = "Žádná skrytá vydání";
 "settings.artist.hidden_releases.footer" = "Podržením vydání na stránce interpreta nebo v jeho seznamu Zobrazit vše ho tam skryješ. Přejetím ho tady zase zobrazíš.";
 "settings.artist.hidden_releases.hide.action" = "Skrýt vydání";
 "settings.artist.hidden_releases.hide.message" = "Jen na stránce tohoto interpreta a v jeho seznamu Zobrazit vše. Vrátíš ho v Obrazovky › Interpreti › Skrytá vydání.";
+"settings.artist.hidden_releases.hide.selected" = "Skrýt vybrané";
 "settings.artist.hidden_releases.note" = "Podržením vydání na stránce interpreta ho skryješ z jeho stránky a ze seznamu Zobrazit vše. Na samotném Spotify se nic nemění.";
+"settings.artist.hidden_releases.search" = "Vydání, skladba, interpret, rok nebo typ";
+"settings.artist.hidden_releases.selected_one" = "Vybraná vydání: 1";
 "settings.artist.hidden_releases.show" = "Zobrazit";
 "settings.artist.hidden_releases.title" = "Skrytá vydání";
 "settings.artist.hide.about.title" = "O interpretovi";
@@ -715,7 +753,10 @@
 "settings.artist.profile.edit" = "Upravit fotku nebo video interpreta";
 "settings.artist.profile.error" = "Obrázek interpreta se nepodařilo změnit. Zkontroluj soubor a volné místo.";
 "settings.artist.profile.hint" = "Jen pro tento účet v tomto zařízení. Videa se přehrávají ve smyčce bez zvuku, nejvýš 30 sekund.";
+"settings.artist.releases.featured.subtitle" = "Zobrazit hostování mezi nejnovějšími vydáními na stránkách interpretů a v části Domů › Sledovaní.";
+"settings.artist.releases.featured.title" = "Zahrnout vydání s hostováním";
 "settings.artist.releases.header" = "Vydání";
+"settings.artist.releases.latest" = "Nejnovější vydání";
 "settings.artist.share_in_header.title" = "Tlačítko sdílení v záhlaví";
 "settings.artist.spotify_own.header" = "Funkce samotného Spotify";
 "settings.artist.tabs.header" = "Panely";
@@ -761,6 +802,16 @@
 
 "settings.audioeffects.amount.title" = "Míra";
 "settings.audioeffects.analogmodeling.subtitle" = "Teplo elektronkového zesilovače";
+"settings.audioeffects.ambient.title" = "Zvuk na pozadí";
+"settings.audioeffects.ambient.subtitle" = "Déšť, vlny, vítr nebo šum na pozadí hudby";
+"settings.audioeffects.ambient.sound" = "Zvuk";
+"settings.audioeffects.ambient.level" = "Hlasitost";
+"settings.audioeffects.ambient.rain" = "Déšť";
+"settings.audioeffects.ambient.waves" = "Vlny";
+"settings.audioeffects.ambient.wind" = "Vítr";
+"settings.audioeffects.ambient.white" = "Bílý šum";
+"settings.audioeffects.ambient.pink" = "Růžový šum";
+"settings.audioeffects.ambient.brown" = "Hnědý šum";
 "settings.audioeffects.analogmodeling.title" = "Analogové modelování";
 "settings.audioeffects.autoeq.error.cache_read" = "Uložený seznam se nepodařilo načíst";
 "settings.audioeffects.autoeq.error.empty_list" = "V seznamu AutoEq nejsou žádná sluchátka";
@@ -999,6 +1050,10 @@
 
 "settings.common.new" = "Nové";
 
+"settings.community.beta_help" = "Dotazy, pomoc s instalací a novinky o betaverzích";
+"settings.community.header" = "Komunita";
+"settings.community.release_help" = "Dotazy, pomoc s instalací a novinky o vydáních";
+
 "settings.context_menu.options_not_loaded" = "Možnosti Spotify se nenačetly";
 "settings.context_menu.quick.add_to_playlist" = "Přidat do playlistu";
 
@@ -1021,6 +1076,234 @@
 "settings.dj.section" = "DJ";
 "settings.dj.skip" = "Přeskočit na další část od DJ";
 "settings.dj.skip_note" = "Spustí další část bez odeslání požadavku.";
+"settings.dj.match.download_message" = "%@%@ z Hugging Face. Čeká na Wi-Fi, pokud nepovolíš mobilní data. Zůstává v tomto iPhonu a nic o tom, co přehráváš, jej neopouští.";
+"settings.dj.match.download_title" = "Stáhnout soubor shod?";
+"settings.dj.match.file" = "Soubor shod";
+"settings.dj.match.footer" = "Soubor určuje, které skladby lidé dávají do stejných playlistů. Ve slepém testu oba soubory poskytly stejně dobré sety. DJ soubor používá pro rádia a pro požadavky jako nálada, žánr nebo skladby podobné jiné. Novinky v něm nejsou, takže se neshodují. Vypnutím Shody skladeb soubor zůstane.";
+"settings.dj.match.large" = "1 milion skladeb";
+"settings.dj.match.large_detail" = "Obsahuje i méně běžné skladby";
+"settings.dj.match.remove" = "Odstranit soubor shod";
+"settings.dj.match.remove_message" = "Uvolní to %@. Dokud jej znovu nestáhneš, DJ bude vybírat skladby jako dříve.";
+"settings.dj.match.remove_other" = "Odstranit druhý soubor shod";
+"settings.dj.match.remove_other_message" = "DJ používá pouze vybraný soubor shod. Odstraněním druhého se uvolní %@ a jeho opětovným výběrem se znovu stáhne.";
+"settings.dj.match.remove_other_title" = "Odstranit druhý soubor shod?";
+"settings.dj.match.remove_title" = "Odstranit soubor shod?";
+"settings.dj.match.small" = "500 000 skladeb";
+"settings.dj.match.small_detail" = "Skladby v nejvíce playlistech. Doporučeno";
+"settings.dj.match.subtitle" = "DJ vybírá skladby, které k sobě lépe ladí. Vyžaduje stažení";
+"settings.dj.match.switch_message" = "Stahovaný soubor shod se zastaví a to, co se stáhlo, zůstane pro případ, že jej znovu vybereš.";
+"settings.dj.match.title" = "Shoda skladeb";
+"settings.dj.model.cellular" = "Použít mobilní data";
+"settings.dj.model.cellular_message" = "Stahování čeká na Wi-Fi. Přes mobilní data nebo v režimu nízkých dat spotřebuje až %@ z tvého tarifu.";
+"settings.dj.model.cellular_title" = "Stáhnout přes mobilní data?";
+"settings.dj.model.checking" = "Kontrola…";
+"settings.dj.model.checksum" = ", jiný kontrolní součet";
+"settings.dj.model.continue" = "Pokračovat ve stahování?";
+"settings.dj.model.download" = "Stáhnout";
+"settings.dj.model.downloaded" = "Staženo";
+"settings.dj.model.failed" = "Poslední pokus selhal: %@
+
+";
+"settings.dj.model.free" = "Uvolní to %@. Nové stahování začne od začátku.";
+"settings.dj.model.keep_error" = "%@ se nepodařilo zachovat (%@)";
+"settings.dj.model.move_error" = "Stahování se nepodařilo umístit (%@)";
+"settings.dj.model.network" = "Čekání na síť";
+"settings.dj.model.no_space" = "iPhone má %@ volného místa a %@ potřebuje ještě %@.";
+"settings.dj.model.noun" = "soubor shod";
+"settings.dj.model.pause" = "Pozastavit";
+"settings.dj.model.pause_message" = "To, co se stáhlo, zůstane, takže příští stahování naváže.";
+"settings.dj.model.pause_title" = "Pozastavit stahování?";
+"settings.dj.model.paused" = "Pozastaveno · %@ z %@";
+"settings.dj.model.remove" = "Odstranit";
+"settings.dj.model.remove_paused" = "Odstranit pozastavené stahování?";
+"settings.dj.model.resume" = "Pokračovat";
+"settings.dj.model.status" = "Server odpověděl %ld pro %@";
+"settings.dj.model.stop" = "Zastavit stahování?";
+"settings.dj.model.switch" = "Přepnout";
+"settings.dj.model.try_again" = "Selhalo, zkusit znovu";
+"settings.dj.model.unavailable" = "Nedostupné";
+"settings.dj.model.update" = "Aktualizovat";
+"settings.dj.model.update_available" = "Dostupná aktualizace · %@";
+"settings.dj.model.update_failed" = "Aktualizace selhala, zkusit znovu";
+"settings.dj.model.update_paused" = "Aktualizace pozastavena · %@ z %@";
+"settings.dj.model.wifi" = "Čekání na Wi-Fi";
+"settings.dj.model.wrong_file" = "%@ není soubor, který %@ očekává (%lld bajtů%@)";
+"settings.dj.reason.asked" = "Požádal jsi o {request}";
+"settings.dj.reason.asked_any" = "Co sis vyžádal";
+"settings.dj.reason.asked_known" = "Požádal jsi o skladby, které znáš";
+"settings.dj.reason.asked_like" = "Požádal jsi o podobné jako {seed}";
+"settings.dj.reason.asked_new" = "Požádal jsi o něco nového";
+"settings.dj.reason.asked_popular" = "Požádal jsi o to, co je populární";
+"settings.dj.reason.daylist" = "Z tvého daylistu";
+"settings.dj.reason.decade" = "{decade}. léta, vybráno pro tebe";
+"settings.dj.reason.genre" = "{genre}, vybráno pro tebe";
+"settings.dj.reason.known" = "Skladby, které znáš";
+"settings.dj.reason.known_list" = "Skladby, které znáš, z {playlist}";
+"settings.dj.reason.like" = "Více jako {seed}";
+"settings.dj.reason.like_known" = "Více jako skladba, kterou znáš";
+"settings.dj.reason.mood" = "{mood}, vybráno pro tebe";
+"settings.dj.reason.most_played" = "Skladby, které jsi v poslední době hrál nejvíce";
+"settings.dj.reason.new" = "Nové výběry pro tebe";
+"settings.dj.reason.new_list" = "Nové výběry pro tebe z {playlist}";
+"settings.dj.reason.popular" = "Populární skladby";
+"settings.dj.reason.popular_list" = "Populární skladby z {playlist}";
+"settings.dj.reason.usual" = "Blízké tomu, co obvykle hraješ";
+"settings.dj.retrine.artists_only" = "DJ může vynechat pouze interprety.";
+"settings.dj.retrine.automatic" = "Automaticky";
+"settings.dj.retrine.back" = "Vrátit se k poslednímu setu";
+"settings.dj.retrine.claude" = "Anthropic získá text skladby, když jej překládáš pomocí Claude, a tvůj požadavek, když se Retrine DJ zeptá Claude. Použij vlastní klíč z Claude Console. Zůstává v tomto iPhonu.";
+"settings.dj.retrine.empty" = "Retrine DJ nenašel žádné skladby. Zkus to znovu.";
+"settings.dj.retrine.every_set" = "Každý set";
+"settings.dj.retrine.finding" = "Hledání skladeb";
+"settings.dj.retrine.footer" = "Retrine DJ přehrává krátké sety skladeb na obrazovce DJ ve Spotify. Sety se střídají mezi skladbami, které znáš, novinkami, tvými mixy a žebříčky, a upřednostňují mixy, které méně přeskakuješ. Má řádek ve Tvé knihovně a tlačítko DJ v přehrávači spustí další set nebo přijme požadavek. Požádej o interpreta, skladbu, náladu, žánr nebo dekádu, o skladby podobné jiné nebo o to, co vynechat. Klepnutím na DJ v horní části přehrávače získáš více či méně toho, co hraje, nebo se vrátíš o set zpět. Na iPhonu s Apple Intelligence telefon sám pochopí, co myslíš. Místo toho může skladby vybírat AI: dostane slova tvého požadavku na tvůj vlastní klíč z API klíčů. Její hlas je jedním z vlastních hlasů tvého iPhonu. Pro lepší hlas otevři aplikaci Nastavení, pak Zpřístupnění, pak Čtení a předčítání nebo Předčítaný obsah, pak Hlasy a stáhni si Vylepšený nebo Prémiový hlas pro tento jazyk.";
+"settings.dj.retrine.gemini" = "Google získá text skladby, když jej překládáš pomocí Gemini, a tvůj požadavek, když se Retrine DJ zeptá Gemini. Použij vlastní klíč z Google AI Studio. Zůstává v tomto iPhonu.";
+"settings.dj.retrine.greeting" = "Tady tvůj DJ. Co ti mám pustit?";
+"settings.dj.retrine.guest" = "Dnes ne podle mě";
+"settings.dj.retrine.guest_detail" = "Do rána nic z toho, co pustíš, nezmění to, co si DJ myslí, že máš rád";
+"settings.dj.retrine.incompatible" = "Retrine DJ nefunguje s touto verzí Spotify.";
+"settings.dj.retrine.keys" = "API klíče";
+"settings.dj.retrine.keys_intro" = "Tvé vlastní klíče pro texty a Retrine DJ. Zůstávají v Klíčence tohoto iPhonu a záloha nastavení je vynechá.";
+"settings.dj.retrine.less" = "Méně takových";
+"settings.dj.retrine.more" = "Více takových";
+"settings.dj.retrine.more_detail" = "Další sety se k tomu přikloní";
+"settings.dj.retrine.no_answer" = "Spotify neodpovědělo";
+"settings.dj.retrine.no_artist" = "Žádný interpret jménem „%@“";
+"settings.dj.retrine.no_more" = "Nic dalšího neodpovídá „%@“";
+"settings.dj.retrine.no_results" = "Pro „%@“ nebylo nic nalezeno";
+"settings.dj.retrine.no_songs" = "%@ neuvedl žádné skladby. Zkus jiná slova.";
+"settings.dj.retrine.on_request" = "Pouze na požádání";
+"settings.dj.retrine.openai" = "Níže uvedený server získá text skladby, když jej tam překládáš, a tvůj požadavek, když se jej Retrine DJ zeptá. Je to vlastní server OpenAI, pokud neuvedeš jiný, například OpenRouter nebo Ollama ve tvé síti (pro místní adresy funguje http). Klíč zůstává v tomto iPhonu; pro server bez klíčů zkopíruj libovolné slovo a vlož jej.";
+"settings.dj.retrine.picked" = "Vybral %@";
+"settings.dj.retrine.picking" = "%@ vybírá skladby";
+"settings.dj.retrine.playing" = "Hraje %@";
+"settings.dj.retrine.playing_known" = "Hrají skladby, které znáš";
+"settings.dj.retrine.playing_like" = "Hrají skladby jako %@";
+"settings.dj.retrine.playing_new" = "Hraje něco nového";
+"settings.dj.retrine.playing_popular" = "Hraje to, co je populární";
+"settings.dj.retrine.publisher" = "Retrine";
+"settings.dj.retrine.quoted" = "„%@“";
+"settings.dj.retrine.rephrase" = "Požádej o to jinými slovy.";
+"settings.dj.retrine.requests" = "Požadavky na skladby";
+"settings.dj.retrine.requests_apple" = "Kdo vybírá skladby podle toho, o co požádáš DJ. Automaticky používá Apple Intelligence.";
+"settings.dj.retrine.requests_detail" = "Kdo vybírá skladby podle toho, o co požádáš DJ";
+"settings.dj.retrine.restart" = "Restartuj Spotify pro zapnutí Retrine DJ.";
+"settings.dj.retrine.sometimes" = "Občas";
+"settings.dj.retrine.start" = "Spustit Retrine DJ";
+"settings.dj.retrine.start_detail" = "Pustí set hned";
+"settings.dj.retrine.subtitle" = "DJ vytvořený v tvém telefonu místo DJ ze Spotify";
+"settings.dj.retrine.talks" = "DJ mluví";
+"settings.dj.retrine.title" = "Retrine DJ";
+"settings.dj.retrine.try_artist" = "Zkus interpreta, skladbu, náladu nebo žánr.";
+"settings.dj.retrine.until" = "Do %@";
+"settings.dj.retrine.voice" = "Hlas DJ";
+"settings.dj.retrine.voice_detail" = "DJ uvede každý set a jeho první skladbu";
+"settings.dj.retrine.without" = "Bez %@";
+"settings.dj.voice.around_1" = "Postavme set kolem jedné skladby.";
+"settings.dj.voice.around_2" = "Tady je jedna skladba a pak další podobné.";
+"settings.dj.voice.around_3" = "Tenhle začíná jednou skladbou a pokračuje dál.";
+"settings.dj.voice.around_4" = "Nejprve jedna skladba a pak pár dalších, které k ní pasují.";
+"settings.dj.voice.asked_1" = "Chtěl jsi {request}, tady to máš.";
+"settings.dj.voice.asked_2" = "{request}, hned to bude.";
+"settings.dj.voice.asked_3" = "Tady je to, co jsem našel pro {request}.";
+"settings.dj.voice.asked_4" = "Chtěl jsi {request}, tak jdeme na to.";
+"settings.dj.voice.change_1" = "Dobře, měníme to.";
+"settings.dj.voice.change_2" = "Jasně, měníme rytmus.";
+"settings.dj.voice.change_3" = "Žádný problém, tady je něco jiného.";
+"settings.dj.voice.change_4" = "Není to ta správná nálada? Nevadí.";
+"settings.dj.voice.change_5" = "Dobře, nový směr.";
+"settings.dj.voice.change_6" = "Fér, jdeme dál.";
+"settings.dj.voice.decade_1" = "Tady je trochu hudby z {decade}. let.";
+"settings.dj.voice.decade_2" = "Co takhle něco z {decade}. let?";
+"settings.dj.voice.decade_3" = "Poslechněme si pár kousků z {decade}. let.";
+"settings.dj.voice.first_1" = "Jako první {song}, hraje {artist}.";
+"settings.dj.voice.first_10" = "A teď {song}, hraje {artist}.";
+"settings.dj.voice.first_11" = "Další je {song}, hraje {artist}.";
+"settings.dj.voice.first_12" = "Hned následuje {song}, hraje {artist}.";
+"settings.dj.voice.first_2" = "Začínáme skladbou {song}, hraje {artist}.";
+"settings.dj.voice.first_3" = "Startujeme skladbou {song}, hraje {artist}.";
+"settings.dj.voice.first_4" = "Tady je {artist} se skladbou {song}.";
+"settings.dj.voice.first_5" = "Tohle je {song}, hraje {artist}.";
+"settings.dj.voice.first_6" = "Začněme skladbou {song}, hraje {artist}.";
+"settings.dj.voice.first_7" = "Otevíráme skladbou {song}, hraje {artist}.";
+"settings.dj.voice.first_8" = "První je {song}, hraje {artist}.";
+"settings.dj.voice.first_9" = "Jako první {artist} se skladbou {song}.";
+"settings.dj.voice.genre_1" = "Co takhle trochu žánru {genre}?";
+"settings.dj.voice.genre_2" = "Je čas na {genre}.";
+"settings.dj.voice.genre_3" = "Pusťme si {genre}.";
+"settings.dj.voice.genre_4" = "Tady je pro tebe {genre}.";
+"settings.dj.voice.goes_on_1" = "Tady je ještě něco z toho, co máš rád.";
+"settings.dj.voice.goes_on_2" = "Ještě pár takových.";
+"settings.dj.voice.goes_on_3" = "Pokračujeme v tom.";
+"settings.dj.voice.goes_on_4" = "Je toho víc ze stejného soudku.";
+"settings.dj.voice.goes_on_5" = "A jedeme dál s několika dalšími.";
+"settings.dj.voice.goes_on_asked_1" = "Pořád pokračujeme s {request}.";
+"settings.dj.voice.goes_on_asked_2" = "Zůstáváme u {request}.";
+"settings.dj.voice.goes_on_known_1" = "Ještě pár dalších, které znáš.";
+"settings.dj.voice.goes_on_known_2" = "A ještě několik tvých oblíbených.";
+"settings.dj.voice.goes_on_new_1" = "Ještě pár novinek.";
+"settings.dj.voice.goes_on_new_2" = "Tady je několik dalších, které možná neznáš.";
+"settings.dj.voice.goes_on_popular_1" = "Ještě pár hitů.";
+"settings.dj.voice.goes_on_popular_2" = "A ještě několik, které teď hraje spousta lidí.";
+"settings.dj.voice.greet_1" = "Ahoj, tady Retrine, tvůj DJ. Rád tě tu vidím.";
+"settings.dj.voice.greet_2" = "Čau, já jsem Retrine, tvůj DJ. Jsem rád, že jsi tady.";
+"settings.dj.voice.greet_3" = "Ahoj, já jsem tvůj DJ, Retrine. Pohodlně se usaď a poslouchej.";
+"settings.dj.voice.greet_4" = "Dobrý den, tady Retrine, tvůj DJ. Rád tě tu vítám.";
+"settings.dj.voice.greet_5" = "Tady Retrine, tvůj DJ. Skvělé, že jsi s námi.";
+"settings.dj.voice.greet_6" = "Ahoj, tady Retrine, tvůj DJ. Hudba je na cestě.";
+"settings.dj.voice.known_1" = "Tady je pár skladeb, které už znáš.";
+"settings.dj.voice.known_2" = "Tady jsou některé z tvých oblíbených.";
+"settings.dj.voice.known_3" = "Čas na skladby, které znáš.";
+"settings.dj.voice.known_4" = "Pusťme si pár kousků, které znáš.";
+"settings.dj.voice.known_5" = "Tyhle budeš znát.";
+"settings.dj.voice.like_1" = "Tady je více jako {seed}.";
+"settings.dj.voice.like_2" = "Jestli máš rád {seed}, tohle je pro tebe.";
+"settings.dj.voice.like_3" = "Tady je pár kousků ve stylu {seed}.";
+"settings.dj.voice.like_4" = "Co takhle hudba jako {seed}?";
+"settings.dj.voice.like_5" = "Poslechněme si, co se hodí k {seed}.";
+"settings.dj.voice.listed_1" = "Nahlédněme do playlistu {playlist}.";
+"settings.dj.voice.listed_2" = "Tady je pár skladeb z playlistu {playlist}.";
+"settings.dj.voice.listed_3" = "Tyhle jsou přímo z playlistu {playlist}.";
+"settings.dj.voice.listed_4" = "Podívejme se, co je v playlistu {playlist}.";
+"settings.dj.voice.listening_1" = "Vidím, že posloucháš {seed}. Tady je něco podobného.";
+"settings.dj.voice.listening_2" = "V poslední době sis pouštěl {seed}, tak tady je něco podobného.";
+"settings.dj.voice.listening_3" = "Poslouchal jsi {seed}, jak vidím. Tady je víc toho zvuku.";
+"settings.dj.voice.mood_1" = "Tady je trochu hudby s náladou {mood}.";
+"settings.dj.voice.mood_2" = "Pusťme si hudbu s náladou {mood}.";
+"settings.dj.voice.mood_3" = "Mám pro tenhle set téma: {mood}.";
+"settings.dj.voice.mood_4" = "Tentokrát je téma: {mood}.";
+"settings.dj.voice.most_played_1" = "Tady jsou některé z tvých nejhranějších skladeb.";
+"settings.dj.voice.most_played_2" = "K těmhle se pořád vracíš.";
+"settings.dj.voice.most_played_3" = "Tyhle jsi v poslední době hrál hodně.";
+"settings.dj.voice.most_played_4" = "Poslechněme si skladby, které hraješ nejčastěji.";
+"settings.dj.voice.new_1" = "Čas na něco nového.";
+"settings.dj.voice.new_2" = "Tady je pár skladeb, které jsi možná ještě neslyšel.";
+"settings.dj.voice.new_3" = "Najděme ti něco nového.";
+"settings.dj.voice.new_4" = "Mám pro tebe pár novinek.";
+"settings.dj.voice.new_5" = "Uvidíme, jestli se tu najde nový oblíbenec.";
+"settings.dj.voice.past_1" = "Vraťme se do {decade}. let.";
+"settings.dj.voice.past_2" = "Vracíme se zpět do {decade}. let.";
+"settings.dj.voice.popular_1" = "Tady je to, co teď hraje spousta lidí.";
+"settings.dj.voice.popular_2" = "Podívejme se na hity.";
+"settings.dj.voice.popular_3" = "Čas na velké hity.";
+"settings.dj.voice.popular_4" = "Tady je pár oblíbených kousků publika.";
+"settings.dj.voice.search_1" = "Podívám se, co najdu.";
+"settings.dj.voice.search_2" = "Dobře, zkusím to najít.";
+"settings.dj.voice.search_3" = "Moment, něco ti najdu.";
+"settings.dj.voice.search_4" = "Jasně, dej mi vteřinu.";
+"settings.dj.voice.search_5" = "Pracuji na tom, jen moment.";
+"settings.dj.voice.search_6" = "Dobře, už to hledám.";
+"settings.dj.voice.set_1" = "Rozjeďme trochu hudby.";
+"settings.dj.voice.set_2" = "Mám pro tebe čerstvý set.";
+"settings.dj.voice.set_3" = "Tady je pár kousků, které jsem pro tebe vybral.";
+"settings.dj.voice.set_4" = "Nový set, hned to bude.";
+"settings.dj.voice.set_5" = "Mám pro tebe připravený set.";
+"settings.dj.voice.set_6" = "Čas na trochu hudby.";
+"settings.dj.voice.set_7" = "Co takhle pár skladeb?";
+"settings.dj.voice.set_8" = "Připraven na trochu hudby?";
+"settings.dj.voice.usual_1" = "Tady je něco blízkého tomu, co obvykle hraješ.";
+"settings.dj.voice.usual_2" = "Tohle by mělo znít přesně jako ty.";
+"settings.dj.voice.usual_3" = "Pojďme do tvého stylu hudby.";
+"settings.dj.voice.usual_4" = "Tohle je přesně podle tvého gusta.";
 
 "settings.edit_info.cover.change" = "Změnit";
 "settings.edit_info.cover.change_a11y" = "Změnit obal";
@@ -1256,6 +1539,9 @@
 "settings.home.cards_from.title" = "Zdroj karet";
 "settings.home.dj.title" = "DJ";
 "settings.home.filter" = "Filtrovat domovskou stránku";
+"settings.home.following" = "Sledované";
+"settings.home.following_button.subtitle" = "Vedle filtru na domovské stránce můžete přepínat mezi možnostmi Sledované a Vše";
+"settings.home.following_button.title" = "Tlačítko Sledované";
 "settings.home.gradient.color.title" = "Barva";
 "settings.home.gradient.header" = "Barevný přechod";
 "settings.home.gradient.height.medium" = "Střední";
@@ -1326,6 +1612,34 @@
 "settings.home.show_all.titled" = "Zobrazit vše · %@";
 "settings.home.song_suggestions.subtitle" = "Řada skladeb na vyzkoušení od Spotify, když ji domovská stránka nabízí";
 "settings.home.song_suggestions.title" = "Návrhy skladeb";
+"radio.all" = "Vše";
+"radio.ambient" = "Ambient";
+"radio.buffer" = "Připojování…";
+"radio.chill" = "Odpočinek";
+"radio.classical" = "Klasická hudba";
+"radio.electronic" = "Elektronická hudba";
+"radio.energy" = "Energie";
+"radio.failed" = "Nelze přehrát. Klepnutím to zkusíte znovu.";
+"radio.focus" = "Soustředění";
+"radio.hiphop" = "Hip hop";
+"radio.indie" = "Indie";
+"radio.jazz" = "Jazz";
+"radio.live" = "Živě";
+"radio.lofi" = "Lo-fi";
+"radio.pause" = "Pozastavit";
+"radio.paused" = "Pozastaveno";
+"radio.placement" = "Vyberte, kde chcete procházet živé stanice podle žánru a nálady.";
+"radio.play" = "Přehrát";
+"radio.pop" = "Pop";
+"radio.retry" = "Zkusit znovu";
+"radio.rock" = "Rock";
+"radio.shelf" = "Sekce na úvodní stránce";
+"radio.sleep" = "Spánek";
+"radio.stop" = "Zastavit";
+"radio.tab" = "Samostatná karta";
+"radio.title" = "Rádio";
+"radio.wait" = "Pozastavování Spotify…";
+"radio.world" = "Hudba světa";
 "settings.home.title" = "Domů";
 "settings.home.top_picks.subtitle" = "První řada na domovské stránce, nad zkratkami, jako velké karty v barvách obalů";
 "settings.home.top_picks.title" = "Nejlepší výběr";
@@ -1542,10 +1856,22 @@
 "settings.library.compact.note" = "Složky si volby filtrů nechají. Když se nabídka nedostane k ovládání Spotify, volby zůstanou.";
 "settings.library.compact.subtitle" = "Skryje volby filtrů pod názvem. Nabídka vedle něj řadí, přepíná mezi seznamem a mřížkou a ruší filtr přes ovládání samotného Spotify.";
 "settings.library.compact.title" = "Kompaktní knihovna";
+"settings.library.glass_add.title" = "Skleněná tlačítka pro přidání";
+"settings.library.glass_add.subtitle" = "Tlačítka Přidat skladby v playlistu a Importovat v místních souborech ve stylu Liquid Glass";
 "settings.library.liked.cobalt" = "Kobaltová";
 "settings.library.liked.default" = "Výchozí";
 "settings.library.liked.light" = "Světle modrá";
 "settings.library.liked.navy" = "Námořnická modrá";
+"settings.library.liked.sunset" = "Západ slunce";
+"settings.library.liked.ocean" = "Oceán";
+"settings.library.liked.forest" = "Les";
+"settings.library.liked.berry" = "Lesní ovoce";
+"settings.library.liked.graphite" = "Grafit";
+"settings.library.liked.accent" = "Barva zvýraznění";
+"playlist.liked.song" = "%lu skladba";
+"playlist.liked.songs" = "Počet skladeb: %lu";
+"playlist.liked.release" = "%lu vydání";
+"playlist.liked.releases" = "%lu vydání";
 "settings.library.liked.pin" = "Připnout hledání a řazení";
 "settings.library.liked.pin_hint" = "Při posouvání alb, EP nebo Oblíbených skladeb interpreta zůstane pole hledání nahoře.";
 "settings.library.liked.pull" = "Hledat v playlistech a Oblíbených skladbách potažením dolů";
@@ -1622,7 +1948,7 @@
 "settings.liveactivity.textsize.choice.large" = "Velká";
 "settings.liveactivity.textsize.choice.medium" = "Střední";
 "settings.liveactivity.textsize.choice.small" = "Malá";
-"settings.liveactivity.textsize.title" = "Velikost textu";
+"settings.liveactivity.textsize.title" = "Velikost textu v živé aktivitě";
 "settings.liveactivity.title" = "Živá aktivita";
 "settings.liveactivity.translations.subtitle" = "Pod řádkem, když ho text má";
 "settings.liveactivity.translations.title" = "Překlady";
@@ -1726,7 +2052,7 @@
 "settings.lockscreen.lyrics_size.choice.medium" = "Střední";
 "settings.lockscreen.lyrics_size.choice.small" = "Malá";
 "settings.lockscreen.lyrics_size.subtitle" = "Velikost textu a překladu na zamykací obrazovce.";
-"settings.lockscreen.lyrics_size.title" = "Velikost textu";
+"settings.lockscreen.lyrics_size.title" = "Velikost textu skladby na zamčené obrazovce";
 "settings.lockscreen.lyrics_style.choice.animated" = "Animovaný";
 "settings.lockscreen.lyrics_style.choice.still" = "Statický";
 "settings.lockscreen.lyrics_style.subtitle" = "Statický vykreslí každý řádek jednou; Animovaný jemně hýbe vybraným pozadím. Platí, když není k dispozici pohyblivý obal.";
@@ -1804,6 +2130,8 @@
 "settings.lyrics.delay.title" = "Zpoždění";
 "settings.lyrics.display.header" = "Zobrazení";
 "settings.lyrics.files.header" = "Offline a importované texty";
+"settings.lyrics.fill_words.subtitle" = "Slova skrytá hvězdičkami doplnit z dalších zapnutých zdrojů";
+"settings.lyrics.fill_words.title" = "Doplnit cenzurovaná slova";
 "settings.lyrics.full_rate.subtitle" = "Když je vypnuto, text se vykresluje nejvýš na 60 Hz a šetří baterii. Rozdíl je vidět jen na displejích ProMotion.";
 "settings.lyrics.full_rate.title" = "Plynulý text (120 Hz)";
 "settings.lyrics.furigana.subtitle" = "Čtení nad znaky kandži v japonských skladbách";
@@ -1989,24 +2317,25 @@
 "settings.lyricslook.context.full" = "Všechny řádky";
 "settings.lyricslook.footer" = "Rozostření určuje, jak moc změknou řádky mimo ten zpívaný. Záře a Vlna určují, jak silně držené slovo září a jak se zvedají jeho písmena. 100 % je jako v Apple Music.";
 "settings.lyricslook.format.percent" = "%.0f %%";
-"settings.lyricslook.format.pt" = "%.0f b.";
+"settings.lyricslook.format.pt" = "%g pt";
 "settings.lyricslook.glow.title" = "Záře";
 "settings.lyricslook.motion.choice" = "Pohyb slov: %@";
 "settings.lyricslook.motion.default" = "Výchozí";
 "settings.lyricslook.motion.expressive" = "Výrazný";
 "settings.lyricslook.motion.natural" = "Přirozený";
 "settings.lyricslook.place.default" = "Výchozí";
-"settings.lyricslook.place.footer" = "Výchozí používá Velikost textu. Procenta mění jen dané místo.";
+"settings.lyricslook.place.footer" = "Výchozí volba použije základní velikost. Ostatní velikosti v pt se mění úměrně základní velikosti jen ve vybraném zobrazení.";
 "settings.lyricslook.place.full_screen" = "Na šířku a celá obrazovka";
 "settings.lyricslook.place.header" = "Velikost na jednotlivých místech";
 "settings.lyricslook.place.player" = "V přehrávači";
 "settings.lyricslook.preview.a11y" = "Náhled textu";
-"settings.lyricslook.size.title" = "Velikost textu";
+"settings.lyricslook.size.title" = "Základní velikost textu skladby";
 "settings.lyricslook.spacing.title" = "Řádkování";
 "settings.lyricslook.title" = "Doladit vzhled";
 "settings.lyricslook.wave.title" = "Vlna";
 
 "settings.lyricssources.alsong.subtitle" = "Časování řádků, může obsahovat výslovnost a korejský překlad";
+"settings.lyricssources.amll.subtitle" = "Časování slov od komunity, omezený výběr skladeb";
 "settings.lyricssources.binilyrics.subtitle" = "Časování slov z Apple Music";
 "settings.lyricssources.bugs.subtitle" = "Časování řádků, korejský katalog";
 "settings.lyricssources.deezer.action.cancel" = "Zrušit";
@@ -2079,18 +2408,18 @@
 "settings.lyricstext.footer.style" = "Klepnutím nastavíš velikost, tloušťku a jas.";
 "settings.lyricstext.order.header" = "Od největšího";
 "settings.lyricstext.row.hint.a11y" = "Otevře velikost, tloušťku a jas";
-"settings.lyricstext.row.title" = "Velikosti textu";
+"settings.lyricstext.row.title" = "Velikost podle typu textu";
 "settings.lyricstext.size.choice.largest" = "Největší";
 "settings.lyricstext.size.choice.smaller" = "Menší";
 "settings.lyricstext.size.choice.smallest" = "Nejmenší";
 "settings.lyricstext.style.brightness.title" = "Jas";
-"settings.lyricstext.style.footer.lyrics" = "Velikost násobí rozměr, který určuje místo v pořadí. Text skladby si nechává svůj jas, takže zpívaná slova vyniknou jako dřív.";
-"settings.lyricstext.style.footer.other" = "Velikost násobí rozměr, který určuje místo v pořadí. 100 % je obvyklý vzhled.";
+"settings.lyricstext.style.footer.lyrics" = "Velikost v náhledu (pt) závisí na základní velikosti a pořadí. Jas textu skladby se nemění, aby zpívaná slova vynikla.";
+"settings.lyricstext.style.footer.other" = "Velikost v náhledu (pt) závisí na základní velikosti a pořadí. Výchozí jas je 100 %.";
 "settings.lyricstext.style.reset" = "Obnovit výchozí";
 "settings.lyricstext.style.size.title" = "Velikost";
 "settings.lyricstext.style.weight.title" = "Tloušťka";
 "settings.lyricstext.summary.brightness" = "Jas %@";
-"settings.lyricstext.title" = "Velikosti textu";
+"settings.lyricstext.title" = "Pořadí a styl textu skladby";
 "settings.lyricstext.weight.choice.bold" = "Tučné";
 "settings.lyricstext.weight.choice.regular" = "Normální";
 "settings.lyricstext.weight.choice.semibold" = "Polotučné";
@@ -2260,9 +2589,18 @@
 "settings.mod.language.spanish" = "Español";
 "settings.mod.language.system" = "Podle systému";
 "settings.mod.language.title" = "Jazyk";
+"settings.mod.language.ukrainian" = "Українська";
 "settings.mod.language.vietnamese" = "Tiếng Việt";
 "settings.mod.licenses.autoeq.subtitle" = "Korekce sluchátek · licence MIT";
 "settings.mod.licenses.bs2b.subtitle" = "Crossfeed · licence MIT";
+"settings.mod.licenses.dj.note" = "Track2Vec od GD Studio, https://huggingface.co/GD-Studio/embeat-track2vec, jehož README uvádí kód i váhy pod licencí MIT.
+Dva soubory, které Retrine DJ stahuje: Vitrine, z jeho vektorů skladeb, zaokrouhleno a zabaleno.
+
+Copyright (c) GD Studio (README neuvádí rok)
+
+";
+"settings.mod.licenses.dj.subtitle" = "Embeat Track2Vec · licence MIT";
+"settings.mod.licenses.dj.title" = "Soubor shod Retrine DJ";
 "settings.mod.licenses.eevee.note" = "Od whoeevee (whoeevee/EeveeSpotify), s licencí GNU General Public License v3.0 stejně jako Retrine.\n\nPřevzato na stránku Premium, reklamy a soukromí: Skrýt reklamy (reklamní služby se nespustí, reklamní prvky zmizí z domovské stránky a Hledání, reklamní sekce z kanálů a na reklamní požadavky přijde prázdná odpověď), Skrýt nabídky Premium (vyskakovací okna Premium a vypínané příznaky reklam a nabídek) a Předstírat Premium (přepisované atributy účtu a pravidla příznaků a prolínání pod nimi).";
 "settings.mod.licenses.eevee.subtitle" = "Reklamy, nabídky, Předstírat Premium · GNU GPL v3.0";
 "settings.mod.licenses.intro" = "Licence samotného modu a kódu od jiných autorů, který obsahuje.";
@@ -2358,6 +2696,7 @@
 "settings.nowplayingbar.hide_device_button.subtitle" = "V plném miniaturním přehrávači";
 "settings.nowplayingbar.hide_device_button.title" = "Tlačítko zařízení";
 "settings.nowplayingbar.hide_like.title" = "Tlačítko Líbí se mi";
+"settings.nowplayingbar.hide_progress.title" = "Skrýt ukazatel průběhu";
 "settings.nowplayingbar.hold_drag_resize.title" = "Podržením a tažením změnit velikost";
 "settings.nowplayingbar.inline_artist.subtitle" = "Druhý řádek na liště mezi panely, když se vejde";
 "settings.nowplayingbar.inline_artist.title" = "Interpret pod názvem při minimalizaci";
@@ -3045,7 +3384,11 @@
 "settings.pixie.probe.source_not_registered" = "neregistrováno";
 "settings.pixie.probe.support_log_failed_format" = "Záznam pro podporu se nepodařilo uložit: %@";
 "settings.pixie.probe.yes" = "ano";
+"settings.pixie.progress.downloading" = "Stahování…";
 "settings.pixie.progress.partial" = "Částečně staženo";
+"settings.pixie.progress.preparing" = "Příprava…";
+"settings.pixie.progress.queued" = "Ve frontě";
+"settings.pixie.progress.stopped_short" = "Zastaveno";
 "settings.pixie.progress.partial_count" = "Částečně staženo, skladby %lu z %lu";
 "settings.pixie.progress.partial_suffix" = " · Částečně staženo";
 "settings.pixie.progress.stopped" = "Zastaveno. Poslední průběh stahování: %.0f procent";
@@ -3343,6 +3686,8 @@
 "settings.player.keep_paused.subtitle" = "Při přeskočení nechá přehrávání v tomto zařízení pozastavené";
 "settings.player.keep_paused.title" = "Zůstat pozastaveno při přeskočení";
 "settings.player.landscape.awake" = "Nechat obrazovku při přehrávání zapnutou";
+"settings.player.landscape.button1" = "Tlačítko 1";
+"settings.player.landscape.button2" = "Tlačítko 2";
 "settings.player.landscape.cinema" = "Kino";
 "settings.player.landscape.clock" = "Zobrazit hodiny";
 "settings.player.landscape.first" = "Zobrazit text, když je k dispozici";
@@ -3449,6 +3794,7 @@
 "settings.player.rolling_digits.subtitle" = "Měnící se číslice pod ukazatelem průběhu se plynule přetočí.";
 "settings.player.rolling_digits.title" = "Přetáčení číslic času";
 "settings.player.sheet_style.title" = "Přehrávač jako okno";
+"settings.player.shrink_on_pause.title" = "Zmenšit obal při pozastavení";
 "settings.player.sleep_fade.subtitle" = "Když je v Laboratoři vynucené Postupné ztišení, vlastní časovač Spotify se ztišuje po svém.";
 "settings.player.song_card.menu" = "Sdílet kartu skladby";
 "settings.player.sound_menu" = "Rychlost, výška tónu a dozvuk";
@@ -3486,6 +3832,8 @@
 "settings.playlist.hide.more.title" = "Více";
 "settings.playlist.hide.pills.subtitle" = "Přidat, Mix, Seřadit a další, nad první skladbou";
 "settings.playlist.hide.pills.title" = "Tlačítka úprav";
+"settings.playlist.glass_chips.title" = "Skleněná tlačítka playlistu";
+"settings.playlist.glass_chips.subtitle" = "Žánry v oblíbených skladbách a tlačítka Přidat, Mix a Upravit v playlistu ve stylu Liquid Glass";
 "settings.playlist.hide.recommendations.subtitle" = "Skryje doporučení a tlačítko Obnovit pod skladbami. Projeví se po novém otevření playlistu";
 "settings.playlist.hide.recommendations.title" = "Doporučené skladby";
 "settings.playlist.hide.share.title" = "Sdílet";
@@ -3657,6 +4005,11 @@
 "settings.search_tab.preview.a11y" = "Náhled Hledání";
 "settings.search_tab.result_color.subtitle" = "Zabarví stránku s výsledky podle obalu prvního výsledku";
 "settings.search_tab.result_color.title" = "Barva nejlepšího výsledku";
+"settings.search_tab.top_card.title" = "Karta prvního výsledku";
+"settings.search_tab.top_card.subtitle" = "Zvýrazní první výsledek hledání jako kartu";
+"settings.search_tab.completion.title" = "Doplňování dotazu";
+"settings.search_tab.completion.subtitle" = "Nejpravděpodobnější dotaz doplní psaný text, ostatní návrhy se zobrazí v řadě tlačítek";
+"settings.search_tab.completion.action" = "Doplnit na %@";
 "settings.search_tab.results.header" = "Výsledky hledání";
 "settings.search_tab.spotify_codes.subtitle" = "Fotoaparát Spotify vedle avataru ke skenování kódu Spotify";
 "settings.search_tab.spotify_codes.title" = "Kódy Spotify";
@@ -3748,6 +4101,10 @@
 "settings.sponsorblock.respect_note" = "Když se posuneš dovnitř části nebo v ní obnovíš přehrávání, nejdřív se zeptá.";
 "settings.sponsorblock.rules" = "Pravidla přehrávání";
 "settings.sponsorblock.saved" = "Ušetřený čas";
+"settings.trim_silence.section" = "Podcasty";
+"settings.trim_silence.title" = "Zkrátit ticho";
+"settings.trim_silence.subtitle" = "Zkrátí dlouhé pauzy v podcastech a audioknihách. Hudba se nezmění.";
+"settings.trim_silence.saved" = "Čas ušetřený zkrácením pauz";
 "settings.sponsorblock.seconds" = "%.0f s";
 "settings.sponsorblock.selfpromo" = "Vlastní propagace";
 "settings.sponsorblock.server" = "Server SponsorBlock";
@@ -3760,6 +4117,8 @@
 "settings.sponsorblock.subtitle" = "Části označené komunitou SponsorBlock. Hudby se to netýká.";
 "settings.sponsorblock.title" = "SponsorBlock";
 "settings.sponsorblock.undo" = "Zpět";
+"settings.startpage.footer" = "Panel, na kterém se Spotify otevře při příštím spuštění. Odkaz, oznámení, widget nebo zkratka dál otevírají svou vlastní stránku. Když panel skryješ nebo odebereš, Spotify začne tam, kde obvykle.";
+"settings.startpage.title" = "Úvodní stránka";
 
 "settings.stats.a11y.exported" = "Historie exportována";
 "settings.stats.a11y.importing" = "Importuje se";
@@ -3999,6 +4358,13 @@
 "settings.tabbar.tabs.header" = "Panely";
 "settings.tabbar.title" = "Lišta panelů";
 "settings.tabbar.use_spotify_tabs.title" = "Použít panely Spotify";
+"settings.taps.action.search" = "Hledat s klávesnicí";
+"settings.taps.double" = "Dvojité klepnutí";
+"settings.taps.double.footer" = "Kde je dvojité klepnutí nastavené, čeká jedno klepnutí 0,3 sekundy na druhé. S volbou Nic jsou klepnutí stejně rychlá jako dřív.";
+"settings.taps.hold" = "Podržení";
+"settings.taps.hold.footer" = "Podržení panelu Domů vždy otevře nastavení Retrine.";
+"settings.taps.subtitle" = "Na panelech a miniaturním přehrávači";
+"settings.taps.title" = "Dvojité klepnutí a podržení";
 
 "settings.theme.artwork" = "Zabarvení podle obalu";
 "settings.theme.base" = "Všechny stránky";
@@ -4226,12 +4592,22 @@
 "settings.translation.text.error.toolong" = "Toto vysvětlení je na překlad touto službou příliš dlouhé.";
 "settings.translation.text.error.unreadable" = "Odpověď s překladem se nepodařilo přečíst. Zkus to znovu.";
 "settings.translation.text.noservice" = "Nejdřív nastav překladovou službu v Texty › Překlad a AI.";
+"settings.translation.thinking.auto" = "Automaticky";
 "settings.translation.thinking.high" = "Vysoké";
 "settings.translation.thinking.low" = "Nízké";
+"settings.translation.thinking.max" = "Maximální";
 "settings.translation.thinking.medium" = "Střední";
+"settings.translation.thinking.minimal" = "Minimální";
+"settings.translation.thinking.none" = "Vypnuto";
+"settings.translation.thinking.subtitle" = "Úrovně odpovídají API dané služby. Automaticky použije její obvyklou hodnotu; pokud vybraný model úroveň odmítne, požadavek se zopakuje bez tohoto nastavení.";
 "settings.translation.thinking.title" = "Přemýšlení";
+"settings.translation.thinking.xhigh" = "Velmi vysoké";
+"settings.translation.timeout.hours" = "%ld h";
+"settings.translation.timeout.minutes" = "%ld min";
 "settings.translation.timeout.seconds" = "%ld s";
+"settings.translation.timeout.subtitle" = "Jak dlouho čekat na každou odpověď AI. Bez omezení čeká, dokud služba neodpoví nebo požadavek nezrušíte.";
 "settings.translation.timeout.title" = "Časový limit";
+"settings.translation.timeout.unlimited" = "Bez omezení";
 "settings.translation.titles.subtitle" = "Název a interpret se odešlou prvnímu zapnutému překladači";
 "settings.translation.titles.title" = "Překládat názvy skladeb";
 "settings.translation.translateanysong.subtitle" = "Nabídka překladu i u skladeb, které už jsou ve tvém jazyce";
@@ -4456,3 +4832,19 @@
 
 "studio.y" = "Svislé zaostření";
 "settings.plan_label.preset.retrine.title" = "Použít Retrine";
+
+"trackcolors.album_hint" = "Na stránce tohoto alba mají barvy jednotlivých skladeb přednost před barvami alba. Výchozí volba použije globální nastavení.";
+
+"trackcolors.artist" = "Barva jména interpreta";
+
+"trackcolors.global" = "Globální barva: #%06lX";
+
+"trackcolors.limit" = "Celkem lze upravit až %lu skladeb a alb. Nejprve obnovte výchozí barvy jiné skladby nebo alba.";
+
+"trackcolors.menu" = "Barvy textu v seznamu skladeb";
+
+"trackcolors.reset" = "Obnovit obě výchozí barvy";
+
+"trackcolors.song_hint" = "Ve výchozím nastavení se pro tuto skladbu na stránce alba použije barva alba, pokud je nastavená. Jinak platí globální nastavení.";
+
+"trackcolors.title" = "Barva názvu skladby";

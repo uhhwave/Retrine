@@ -10,9 +10,15 @@
 // so observers are called there.
 #import <UIKit/UIKit.h>
 #import "Headers/SPTPlayer.h"
+#import "PlayerRestrictions.h"
 
 // A URI Spotify types as id (NSURL or NSString) as a string; nil for anything else.
 NSString *SGURIString(id uri);
+
+static inline NSString *SGTrackUID(SPTPlayerTrack *track) {
+    id value = [track respondsToSelector:@selector(UID)] ? track.UID : nil;
+    return [value isKindOfClass:NSString.class] && [value length] ? value : nil;
+}
 
 static inline NSString *SGTrackAlbumURI(SPTPlayerTrack *track) {
     NSDictionary *metadata = [track respondsToSelector:@selector(metadata)] ? track.metadata : nil;
@@ -26,7 +32,7 @@ NSArray<SPTPlayerTrack *> *SGPlayerUpcomingTracks(SPTPlayerState *state, NSUInte
 // Only the first future item, if it is a track with a nonempty URI different from current.
 SPTPlayerTrack *SGPlayerUpNextIn(SPTPlayerState *state);
 
-// Spotify's Repeat button's next mode: off, then the playlist or album, then the track, then off again.
+// Spotify's Repeat button's next mode, skipping modes disallowed by the current context.
 // Sends Spotify's combined options override request when available, falling back to the legacy setters.
 id SGPlayerAdvanceRepeat(id<SPTPlayer> player, SPTPlayerOptions *options);
 

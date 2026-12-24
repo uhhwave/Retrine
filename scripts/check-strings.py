@@ -317,6 +317,11 @@ def main():
         for k in sorted(set(table) - set(english)): problem(f'{lang} has {k}, which no SGL(...) uses')
         for k in sorted(set(table) & set(english)):
             read, wanted = specifiers(table[k]), specifiers(english[k])
+            if k.startswith(('settings.dj.voice.', 'settings.dj.reason.')):
+                if sorted(re.findall(r'\{\w+\}', table[k])) != sorted(re.findall(r'\{\w+\}', english[k])):
+                    problem(f'{lang} {k}: the {{names}} differ from the English')
+                if k.startswith('settings.dj.voice.') and not table[k].endswith(tuple('.?!。？！')):
+                    problem(f'{lang} {k}: a line of the DJ without a full stop at its end')
             if read is None or wanted is None or read != wanted:
                 problem(f'{lang} {k}: specifiers {read} differ from the English {wanted}')
             if not table[k].strip(): problem(f'{lang} {k} is empty')

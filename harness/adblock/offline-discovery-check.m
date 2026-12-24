@@ -165,8 +165,12 @@ static const struct mach_header *shim_dyld_get_image_header(uint32_t index) {
     return _dyld_get_image_header(index);
 }
 
+static bool loadingCompanion;
+
 static void *shim_dlopen(const char *path, int mode) {
     recordViolation("dlopen");
+    // During add-image delivery dyld can enumerate the companion before NOLOAD can open it.
+    if (loadingCompanion && (mode & RTLD_NOLOAD)) return NULL;
     return dlopen(path, mode);
 }
 
@@ -261,6 +265,23 @@ static int runArrivalDuringMiss(const char *statusPath) {
     return failures ? 1 : 0;
 }
 
+static int runArrivalBeforeOpenable(const char *statusPath) {
+    check(!SGOfflineCompanionLoaded(), @"companion absent before late load");
+    void *handle = dlopen(statusPath, RTLD_NOW | RTLD_LOCAL);
+    check(handle != NULL, @"late companion dlopen succeeded");
+    if (!handle) return 1;
+    void (*setAdmitted)(bool) = dlsym(handle, "SGTestSetAdmitted");
+    check(setAdmitted != NULL, @"late companion admission export found");
+    if (setAdmitted) setAdmitted(true);
+
+    loadingCompanion = true;
+    check(!SGOfflineCompanionLoaded(), @"in-flight companion cannot be used before NOLOAD succeeds");
+    loadingCompanion = false;
+    check(SGOfflineCompanionLoaded(), @"companion discovered once openable without another image event");
+    dlclose(handle);
+    return failures ? 1 : 0;
+}
+
 static int runLoaderLockConcurrent(const char *dummyPath) {
     concurrentScanEntered = dispatch_semaphore_create(0);
     concurrentCallbackDone = dispatch_semaphore_create(0);
@@ -341,6 +362,7 @@ int main(int argc, const char **argv) {
         if (!strcmp(scenario, "startup-absent")) return runStartupAbsent();
         if (!strcmp(scenario, "startup-preloaded") && argc == 3) return runStartupPreloaded(argv[2]);
         if (!strcmp(scenario, "arrival-during-miss") && argc == 3) return runArrivalDuringMiss(argv[2]);
+        if (!strcmp(scenario, "arrival-before-openable") && argc == 3) return runArrivalBeforeOpenable(argv[2]);
         if (!strcmp(scenario, "removal-during-scan") && argc == 4) return runRemovalDuringScan(argv[2], argv[3]);
         if (!strcmp(scenario, "loader-lock-concurrent") && argc == 3) return runLoaderLockConcurrent(argv[2]);
         fprintf(stderr, "unknown shim scenario: %s\n", scenario);

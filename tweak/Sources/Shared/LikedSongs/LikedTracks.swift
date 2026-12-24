@@ -2,38 +2,63 @@ import UIKit
 
 @MainActor private protocol LikedPlaylistSource {
     var playlistIdentifiers: [Any] { get }
+    func isSupplementary(_ path: IndexPath) -> Bool
 }
 
 extension UICollectionViewDiffableDataSource: LikedPlaylistSource {
-    fileprivate var playlistIdentifiers: [Any] { snapshot().itemIdentifiers }
+    private func afterItems(_ section: SectionIdentifierType) -> Bool {
+        Mirror(reflecting: section).descendant("afterItemListSection") != nil
+    }
+
+    fileprivate var playlistIdentifiers: [Any] {
+        let state = snapshot()
+        var items = [Any]()
+        for section in state.sectionIdentifiers where !afterItems(section) {
+            items.append(contentsOf: state.itemIdentifiers(inSection: section))
+        }
+        return items
+    }
+
+    fileprivate func isSupplementary(_ path: IndexPath) -> Bool {
+        if let section = sectionIdentifier(for: path.section), afterItems(section) { return true }
+        guard let identifier = itemIdentifier(for: path) else { return false }
+        return Mirror(reflecting: identifier).children.first?.label == "sectionElement"
+    }
 }
 
 @objc(SGLikedTracks)
 final class SGLikedTracks: NSObject {
+    @MainActor @objc(isSupplementary:inList:)
+    static func isSupplementary(_ path: IndexPath, in list: UICollectionView) -> Bool {
+        (list.dataSource as? LikedPlaylistSource)?.isSupplementary(path) == true
+    }
+
     @objc(playlistModel:)
     static func playlistModel(_ controller: NSObject) -> NSObject? {
         SGStoredField.child(controller, "playlistViewModel") as? NSObject
     }
 
-    @objc(renderedTrackIn:)
-    static func renderedTrack(in content: NSObject) -> Any? {
+    @objc(renderedTrackIn:disabled:)
+    static func renderedTrack(in content: NSObject, disabled: UnsafeMutablePointer<ObjCBool>?) -> Any? {
         guard let configuration = SGStoredField.child(content, "elementConfiguration") else { return nil }
         guard let props = SGStoredField.child(configuration, "props"),
               let item = SGStoredField.child(props, "item") else { return NSNull() }
-        return trackURL(item)
+        return trackURL(item, disabled: disabled)
     }
 
-    @objc(legacyTrackIn:)
-    static func legacyTrack(in view: NSObject) -> Any? {
+    @objc(legacyTrackIn:disabled:)
+    static func legacyTrack(in view: NSObject, disabled: UnsafeMutablePointer<ObjCBool>?) -> Any? {
         guard let optional = SGStoredField.child(view, "track"),
               let track = Mirror(reflecting: optional).children.first?.value else { return nil }
-        return trackURL(track)
+        return trackURL(track, disabled: disabled)
     }
 
-    private static func trackURL(_ item: Any) -> Any {
+    private static func trackURL(_ item: Any, disabled: UnsafeMutablePointer<ObjCBool>? = nil) -> Any {
         // A known non-track or recommendation must not fall through to the legacy menu identifier.
         guard SGStoredField.child(item, "isRecommendation") as? Bool != true,
               let url = SGStoredField.child(item, "url") as? URL else { return NSNull() }
+        disabled?.pointee = ObjCBool(SGStoredField.child(item, "isEnabled") as? Bool == false ||
+                                    SGStoredField.child(item, "isPlayStatePlayable") as? Bool == false)
         return url
     }
 
@@ -110,10 +135,12 @@ final class SGLikedTracks: NSObject {
         return tracks.map { trackURL($0) }
     }
 
-    private static func url<C: RandomAccessCollection>(in tracks: C, row: Int) -> URL? {
+    private static func url<C: RandomAccessCollection>(in tracks: C, row: Int, disabled: UnsafeMutablePointer<ObjCBool>?) -> URL? {
         guard row >= 0, row < tracks.count else { return nil }
         let index = tracks.index(tracks.startIndex, offsetBy: row)
-        return SGStoredField.child(tracks[index], "url") as? URL
+        let track = tracks[index]
+        disabled?.pointee = ObjCBool(SGStoredField.child(track, "isPlayStatePlayable") as? Bool == false)
+        return SGStoredField.child(track, "url") as? URL
     }
 
     private static func artistModel(_ binder: NSObject) -> Any? {
@@ -129,11 +156,11 @@ final class SGLikedTracks: NSObject {
         return SGStoredField.child(track, "contextURL") as? URL
     }
 
-    @objc(artistTrackIn:row:)
-    static func artistTrack(in binder: NSObject, row: Int) -> URL? {
+    @objc(artistTrackIn:row:disabled:)
+    static func artistTrack(in binder: NSObject, row: Int, disabled: UnsafeMutablePointer<ObjCBool>?) -> URL? {
         guard let model = artistModel(binder),
               let tracks = SGStoredField.child(model, "tracks") as? any RandomAccessCollection else { return nil }
-        return url(in: tracks, row: row)
+        return url(in: tracks, row: row, disabled: disabled)
     }
 
     @objc(playbackContextIn:shuffling:)

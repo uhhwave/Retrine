@@ -6,9 +6,11 @@
 #import "Shared/Navigation/AddTabSheet.h"
 #import "Shared/Navigation/TabIcons.h"
 #import "Redesigned/Navbar/Navbar.h"
+#import "Redesigned/Radio/RadioPlacement.h"
 #import "Core/SGViewTree.h"
 #import "Core/SGLocalize.h"
-#import "../harness-fail.h"
+#import "Settings/SGPage.h"
+#import "../harness-wait.h"
 #import "../tabbar/touch.h"
 
 #pragma mark - Spotify's classes, by the names TabIcons.m looks for
@@ -205,6 +207,66 @@ static void checkStockShrink(UITableViewController *page) {
     exit(0);
 }
 
+@interface SGTabIconPage : SGPage
+- (instancetype)initWithDraft:(id)draft;
+@end
+@interface InteractiveIcons : SGTabIconPage
+@property(nonatomic) BOOL leaving;
+@end
+@implementation InteractiveIcons
+- (BOOL)initiallyInteractive { return YES; }
+- (id<UIViewControllerTransitionCoordinator>)transitionCoordinator {
+    return self.leaving ? (id)self : super.transitionCoordinator;
+}
+@end
+
+static void activateIconSearch(UITableViewController *icons, void (^ready)(UISearchController *)) {
+    HarnessWhen(@"mounted icon picker", ^BOOL {
+        UINavigationController *nav = icons.navigationController;
+        return nav.topViewController == icons && icons.viewIfLoaded.window && !nav.transitionCoordinator &&
+               icons.navigationItem.searchController != nil;
+    }, ^{
+        UISearchController *search = icons.navigationItem.searchController;
+        search.active = YES;
+        HarnessWhen(@"active icon search", ^BOOL {
+            return search.active && !search.isBeingPresented && search.presentingViewController != nil;
+        }, ^{
+            search.searchBar.text = @"heart";
+            ready(search);
+        });
+    });
+}
+
+static void checkCancelledIconSearch(UITableViewController *sheet, dispatch_block_t done) {
+    InteractiveIcons *icons = [[InteractiveIcons alloc] initWithDraft:[sheet valueForKey:@"draft"]];
+    UINavigationController *nav = sheet.navigationController;
+    [nav pushViewController:icons animated:NO];
+    activateIconSearch(icons, ^(UISearchController *search) {
+        BOOL hidden = nav.toolbarHidden;
+        icons.leaving = YES;
+        [icons viewWillDisappear:YES];
+        HARNESS_CHECK(search.active && nav.toolbarHidden == hidden);
+        icons.leaving = NO;
+        [icons viewWillAppear:YES];
+        [icons viewDidAppear:YES];
+        HARNESS_CHECK(search.active && [search.searchBar.text isEqual:@"heart"] && nav.toolbarHidden == hidden);
+        icons.leaving = YES;
+        [icons viewWillDisappear:YES];
+        HARNESS_CHECK(search.active && nav.toolbarHidden == hidden);
+        icons.leaving = NO;
+        [icons viewDidDisappear:YES];
+        HarnessWhen(@"search dismissal", ^BOOL {
+            return !search.presentingViewController && !icons.presentedViewController;
+        }, ^{
+            HARNESS_CHECK(!search.active && nav.toolbarHidden);
+            [nav popViewControllerAnimated:NO];
+            done();
+        });
+    });
+}
+
+static void checkOrganizerAfterPick(UITableViewController *page);
+
 static void checkOrganizer(UITableViewController *page) {
     [UIView setAnimationsEnabled:NO];
     NSArray *before = SGRNavbarLayout();
@@ -219,14 +281,25 @@ static void checkOrganizer(UITableViewController *page) {
     finishDraft(page, NO);
     HARNESS_CHECK([before isEqual:SGRNavbarLayout()] && SGRNavbarSplit().count == 1);
     sheet = openDraft(page, @"검색");
-    tapName(sheet, @"Icon");
-    tapName(topPage(page), @"heart");
+    checkCancelledIconSearch(sheet, ^{
+        tapName(sheet, @"Icon");
+        UITableViewController *icons = topPage(page);
+        activateIconSearch(icons, ^(UISearchController *search) {
+            tapName(icons, @"heart");
+            HarnessWhen(@"pop after search result", ^BOOL {
+                return !search.active && topPage(page) == sheet && !sheet.navigationController.transitionCoordinator;
+            }, ^{ checkOrganizerAfterPick(page); });
+        });
+    });
+}
+
+static void checkOrganizerAfterPick(UITableViewController *page) {
     finishDraft(page, YES);
     NSDictionary *stock = SGRNavbarSplit().firstObject;
     HARNESS_CHECK([stock[@"id"] isEqual:@"검색하기"] && [stock[@"title"] isEqual:@"검색하기"] && !stock[@"uri"] && [stock[@"icon"] isEqual:@"heart"] && !stock[@"iconSet"]);
     HARNESS_CHECK(![[SGRNavbarLayout() valueForKey:@"id"] containsObject:@"검색하기"]);
-    sheet = openDraft(page, @"검색");
-    field = nameField(sheet);
+    UITableViewController *sheet = openDraft(page, @"검색");
+    UITextField *field = nameField(sheet);
     field.text = @"검색 \n";
     [field sendActionsForControlEvents:UIControlEventEditingChanged];
     tapName(sheet, @"Use automatic icon");
@@ -433,6 +506,24 @@ static void inspectNavbar(UITableViewController *page, NSString *mode) {
             NSLog(@"[harness] FAIL split-only preview shows %@", titles);
             exit(1);
         }
+        NSInteger original = SGRRadioLocation();
+        for (NSNumber *placement in @[@(SGRRadioTab), @(SGRRadioHome)]) {
+            SGSetInt(SGRKeyRadioPlacement, placement.integerValue);
+            [NSNotificationCenter.defaultCenter postNotificationName:SGRRadioPlacementChanged object:nil];
+            [page.view layoutIfNeeded];
+            [titles removeAllObjects];
+            for (UIView *view in preview.subviews)
+                if ([view isKindOfClass:UITabBar.class] && !view.hidden)
+                    [titles addObjectsFromArray:[((UITabBar *)view).items valueForKey:@"title"]];
+            BOOL radio = placement.integerValue == SGRRadioTab;
+            HARNESS_CHECK(([titles isEqual:radio ? @[@"Radio", @"Podcasts"] : @[@"Podcasts"]]));
+            for (NSString *key in @[@"withNames", @"iconsOnly"]) {
+                NSArray<UIImageView *> *glyphs = [[page valueForKey:key] valueForKey:@"glyphs"];
+                HARNESS_CHECK((glyphs[1].image != nil) == radio);
+            }
+        }
+        SGSetInt(SGRKeyRadioPlacement, original);
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRRadioPlacementChanged object:nil];
         for (NSUInteger i = 0; i < 20; i++) {
             [page.tableView reloadData];
             [page.tableView layoutIfNeeded];

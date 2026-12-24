@@ -17,6 +17,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" \
     -I"$SRC" -I"$SRC/Redesigned/Player" -I"$HERE" -I"$OUT" -Wall -Wno-unused-parameter -Wno-deprecated-declarations \
     "$HERE/backdrop-ink-check.m" "$SRC/Redesigned/Kit/SGRRestyle.m" "$SRC/Redesigned/Kit/SGRRollingDigits.m" "$SRC/Redesigned/Kit/SGRTokens.m" \
+    "$SRC/Shared/TrackColors/TrackInk.m" \
     "$HERE/../catalyst-start.c" "$SRC/Redesigned/Kit/SGRFlow.m" \
     "$SRC/Core/SGViewTree.m" "$SRC/Core/SGLog.m" "$SRC/Settings/SGPageStyle.m" "$SRC/Core/SGLocalize.m" "$SRC/Redesigned/Kit/SGRRefinements.m" \
     "$HERE/../no-restart.m" -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreText -framework Foundation \

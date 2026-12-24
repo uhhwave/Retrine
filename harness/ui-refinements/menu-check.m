@@ -13,6 +13,8 @@
 #import "Redesigned/Album/AlbumSpotifyCounts.h"
 #import "Redesigned/Kit/SGRCoverRead.h"
 #import "../harness-fail.h"
+#import "../sheet-footer.h"
+#import "../album/track-only.h"
 
 #pragma mark - stubs for what the files call
 
@@ -26,8 +28,9 @@ dispatch_block_t SGSpotifyMetadataRequest(NSString *path, NSData *body, SGSpotif
     if (body) {
         dispatch_async(dispatch_get_main_queue(), ^{ sg_pendingMetadataReply = done; });
     } else {
-        NSData *json = [NSJSONSerialization dataWithJSONObject:@{@"disc": @[@{@"track":
-            @[@{@"uri": sg_trackURI}, @{@"uri": @"spotify:track:0000000000000000000002"}]}]} options:0 error:nil];
+        NSMutableArray *tracks = [NSMutableArray array];
+        for (int i = 1; i <= 14; i++) [tracks addObject:@{@"uri": [NSString stringWithFormat:@"spotify:track:%022d", i]}];
+        NSData *json = [NSJSONSerialization dataWithJSONObject:@{@"disc": @[@{@"track": tracks}]} options:0 error:nil];
         done(json, 200, nil);
     }
     return ^{ sg_pendingMetadataReply = nil; };
@@ -63,6 +66,8 @@ UIColor *SGRSecondary(void) { return [UIColor colorWithWhite:1 alpha:0.65]; }
 UIColor *SGRHairline(void) { return [UIColor colorWithWhite:1 alpha:0.15]; }
 BOOL SGRIsTrackContent(UIView *content) { return [content.accessibilityIdentifier isEqualToString:kTrackID]; }
 void SGRClearCellPaint(UIView *cell) { HARNESS_FAIL(@"unexpected footer in track menu"); }
+void SGRHoldContent(UICollectionViewCell *cell, CGRect frame) { cell.contentView.frame = frame; }
+void SGRReleaseContent(UICollectionViewCell *cell, UIViewAutoresizing resizing) { cell.contentView.frame = cell.bounds; }
 UIView *SGRAlbumPageOf(UIView *view) {
     for (UIView *v = view; v; v = v.superview) if ([v.accessibilityIdentifier isEqualToString:kPageID]) return v;
     return nil;
@@ -82,9 +87,11 @@ UIColor *SGRAccent(void) { return UIColor.greenColor; }
 CGRect SGRSettledPlayerRect(UIWindow *window) { return CGRectNull; }
 NSNotificationName const SGRPlayerVisibilityDidChangeNotification = @"FixturePlayerVisibility";
 BOOL SGRReduceMotion(void) { return NO; }
-BOOL SGRCreditRepeatsAlbum(NSString *albumArtist, NSString *rowArtist, NSString *title) { return NO; }
-UIFont *SGCategoryCappedFont(UIFontTextStyle style, UIFontWeight weight, UIContentSizeCategory largest) { return [UIFont preferredFontForTextStyle:style]; }
-UIFont *SGMonospacedDigitsFont(UIFont *font) { return font; }
+BOOL SGRCreditRepeatsAlbum(NSString *albumArtist, NSString *rowArtist, NSString *title) { return [albumArtist isEqual:rowArtist]; }
+UIFont *SGCategoryCappedFont(UIFontTextStyle style, UIFontWeight weight, UIContentSizeCategory largest) {
+    return [style isEqual:UIFontTextStyleCaption1] ? [UIFont systemFontOfSize:12 weight:weight] : [UIFont preferredFontForTextStyle:style];
+}
+UIFont *SGMonospacedDigitsFont(UIFont *font) { return [UIFont monospacedDigitSystemFontOfSize:font.pointSize weight:UIFontWeightRegular]; }
 // AlbumRows.x's ⋯ in the page's colour: the mock page has no field, and nothing watches its glyphs.
 UIColor *SGRAlbumFieldColor(UIView *view) { return nil; }
 UIColor *SGRAlbumResolvedColor(UIView *view) { return nil; }
@@ -115,13 +122,13 @@ void SGRObserveVisibilityForKey(UIView *view, const void *key, dispatch_block_t 
 #pragma mark - Spotify's sheet
 
 @interface _TtC24ContextMenu_InternalImpl25ContextMenuViewController : UIViewController <UITableViewDataSource>
-@property (nonatomic, strong) UITableView *table;
+@property (nonatomic, strong) HarnessSheetTable *table;
 @end
 
 @implementation _TtC24ContextMenu_InternalImpl25ContextMenuViewController
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.table = [[UITableView alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
+    self.table = [[HarnessSheetTable alloc] initWithFrame:self.view.bounds style:UITableViewStylePlain];
     self.table.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     self.table.dataSource = self;
     [self.view addSubview:self.table];
@@ -202,7 +209,7 @@ static void waitFor(BOOL (^ready)(void)) {
 }
 static NSString *spotifyLine(void) {
     if (SGRAlbumPlayCountsWhere() != SGRAlbumPlayCountsInRow) return @"Spotify plays: 12,345";
-    return SGFlag(SGRKeyAlbumTrackNumbers, NO) ? @"Spotify plays: 5,729,067,795" : @"Spotify 재생 횟수: 5,729,067,795";
+    return SGInt(@"spotifyglass.language", 0) == 2 ? @"Spotify 재생 횟수: 5,729,067,795" : @"Spotify plays: 5,729,067,795";
 }
 static BOOL showsSpotifyCount(UIView *view) {
     if ([view isKindOfClass:UILabel.class] && [((UILabel *)view).text isEqual:spotifyLine()]) return YES;
@@ -236,7 +243,7 @@ static void runSpotifyChecks(UIWindow *window, UIViewController *host, UIView *p
     }
     deliverSpotifyCount();
     waitFor(^BOOL{
-        if (inRow) { layoutCell(); return showsSpotifyCount(cell); }
+        if (inRow) { [cell layoutIfNeeded]; return showsSpotifyCount(cell); }
         return [header(sheet).accessibilityLabel isEqual:@"Spotify plays: 12,345"];
     });
     expect(inRow || !showsSpotifyCount(cell), @"menu placement does not also put counts on the row");
@@ -309,7 +316,8 @@ static void runActionChecks(UIWindow *window) {
     [other addTarget:spotify action:@selector(fire) forControlEvents:UIControlEventTouchUpInside];
     [host.view addSubview:other];
     window.rootViewController = host;
-    SGRAlbumSetTitle(page, @"Hurry Up Tomorrow");
+    if (!SGRAlbumUsesSpotifyCounts() || SGRAlbumPlayCountsWhere() != SGRAlbumPlayCountsInRow)
+        SGRAlbumSetTitle(page, @"Hurry Up Tomorrow");
     void (^layOutCell)(void) = ^{
         [cell setNeedsLayout];
         [cell layoutIfNeeded];
@@ -358,6 +366,7 @@ static void runActionChecks(UIWindow *window) {
 }
 
 static void run(UIWindow *window) {
+    window.traitOverrides.displayScale = 3;
     if (SGRAlbumUsesSpotifyCounts()) {
         runActionChecks(window);
         printf("ui-refinements Spotify %s: %lu checks passed\n", SGRAlbumPlayCountsWhere() == SGRAlbumPlayCountsInRow ? "row" : "menu", (unsigned long)sg_checks);
@@ -407,6 +416,15 @@ static void run(UIWindow *window) {
     expect(header(sheet) == spotify, @"a pass leaves Spotify's header in place");
     countsChanged(6);
     expect(header(sheet) == spotify, @"a change leaves Spotify's header in place");
+
+    SGRAlbumPlaysMarkMenu(@"Hurry Up Tomorrow", @"Cry For Me");
+    __auto_type footerSheet = [_TtC24ContextMenu_InternalImpl25ContextMenuViewController new];
+    [footerSheet loadViewIfNeeded];
+    footerSheet.table.tableHeaderView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 300, 40)];
+    window.rootViewController = footerSheet;
+    layOut(footerSheet);
+    expect([footerSheet.table.tableFooterView.accessibilityLabel isEqual:@"Your plays: 6"], @"a native header leaves plays in the footer");
+    [footerSheet.table checkStableFooterIn:footerSheet];
 
     runActionChecks(window);
 

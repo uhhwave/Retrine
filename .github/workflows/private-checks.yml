@@ -1,10 +1,10 @@
-# A push to main starts the Mac checks in Retrine-CI at once. That repository's own schedule
-# stays as the fallback: GitHub starts scheduled runs late or not at all.
+# Manual dispatch for Mac checks in Retrine-CI. Routine main checks run on Retrine-CI's
+# off-peak schedule so active local work on the Mac mini is not interrupted on every push;
+# release certification is dispatched separately by release.yml.
 name: Start private checks
 
 on:
-  push:
-    branches: [main]
+  workflow_dispatch:
 
 permissions: {}
 

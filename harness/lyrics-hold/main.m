@@ -23,7 +23,7 @@
 #import "Core/SGCore.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsMeanings/Meanings.h"
-#import "../harness-fail.h"
+#import "../harness-wait.h"
 #include "screen-tree.inc"
 #include "lyric-card-picker.inc"
 
@@ -257,16 +257,15 @@ static void runChecks(SGRKaraokeView *view) {
             check(!CGRectIsNull(before) && !holding(view) && CGRectIsNull(targetOf(view, dropped)),
                   @"and so does the song's lines being dropped");
         } else {
-            printf("SKIP the restyled view has no line 1 to hold\n");
+            check(NO, @"the restyled view has line 1 to hold");
         }
         after(1.2, runRest);   // the lines come back on the next frames
     });
-    // A line scrolled far off the page is let go of, and its menu with it. The page reads the offset off its
-    // scroll's presentation layer, which follows a content offset on the next commit.
+    // Ordinary browsing uses the model offset. The next layout restores the six-line scroll extent.
     runRest = ^{
         UIView *far = lineViewAt(view, 4);
         if (!far) {
-            printf("SKIP there is no distant line view to scroll out of sight\n");
+            check(NO, @"there is a distant line view to scroll out of sight");
             runActionChecks(view, lines);
             return;
         }
@@ -275,17 +274,19 @@ static void runChecks(SGRKaraokeView *view) {
         CGRect before = targetOf(view, scrolled);
         UIScrollView *scroll = [view valueForKey:@"scroll"];
         [(id<UIScrollViewDelegate>)view scrollViewWillBeginDragging:scroll];
-        scroll.contentSize = CGSizeMake(scroll.bounds.size.width, scroll.bounds.size.height * 10);   // five lines are short of a screen
+        scroll.contentSize = CGSizeMake(scroll.bounds.size.width, scroll.bounds.size.height * 10);
         scroll.contentOffset = CGPointMake(0, scroll.bounds.size.height * 5);
-        after(0.2, ^{
-            [(id<UIScrollViewDelegate>)view scrollViewDidScroll:scroll];
-            check(!CGRectIsNull(before) && !lineViewAt(view, 4) && !holding(view) && CGRectIsNull(targetOf(view, scrolled)),
-                  [NSString stringWithFormat:@"a line let go of out of sight lets the menu go too (held %@, line 4 %@, anchor %@)",
-                   rectText(before), lineViewAt(view, 4) ? @"still there" : @"gone", rectText(targetOf(view, scrolled))]);
-            scroll.contentOffset = CGPointZero;
-            scroll.contentSize = scroll.bounds.size;
-            [view setValue:@NO forKey:@"browsing"];
-            after(0.3, ^{ runActionChecks(view, lines); });
+        [(id<UIScrollViewDelegate>)view scrollViewDidScroll:scroll];
+        check(!CGRectIsNull(before) && !far.superview && !lineViewAt(view, 4) && !holding(view) && CGRectIsNull(targetOf(view, scrolled)),
+              [NSString stringWithFormat:@"a line let go of out of sight lets the menu go too (held %@, line 4 %@, anchor %@)",
+               rectText(before), lineViewAt(view, 4) ? @"still there" : @"gone", rectText(targetOf(view, scrolled))]);
+        scroll.contentOffset = CGPointZero;
+        scroll.contentSize = scroll.bounds.size;
+        [view setValue:@NO forKey:@"browsing"];
+        HarnessWhen(@"the six lines after returning from browsing", ^BOOL {
+            return [[view valueForKey:@"shown"] count] == lines.count;
+        }, ^{
+            runActionChecks(view, lines);
         });
     };
 }
@@ -323,7 +324,7 @@ static void runActionChecks(SGRKaraokeView *view, NSArray<SGKaraokeLine *> *line
         check(menuFor(view, taken).children.count == 0 && CGRectIsNull(targetOf(view, taken)),
               @"a press on the lyrics' own button gets no menu of its own, and takes the last one away");
     } else {
-        printf("SKIP the lyrics' own button is not in this render\n");
+        check(NO, @"the lyrics' own button is in this render");
     }
 
     NSArray<NSString *> *actions = [[meaningful accessibilityCustomActions] valueForKey:@"name"];
@@ -670,7 +671,7 @@ static void runSavedChecks(SGRKaraokeView *view, NSArray<SGKaraokeLine *> *lines
 // Replacing a sheet with the same line count and timing class while changing both lyrics and a translation must not
 // leave old rows bound to the new sheet's indices; a translation-only refresh still restyles in place and edits cleanly.
 static void runRefreshBindingChecks(SGRKaraokeView *view, NSArray<SGKaraokeLine *> *originalLines, NSString *track) {
-    UIView *oldRow = lineViewAt(view, 0);
+    __attribute__((objc_precise_lifetime)) UIView *oldRow = lineViewAt(view, 0);
     UIAccessibilityCustomAction *staleEdit = oldRow.accessibilityCustomActions.lastObject;
     NSMutableArray<SGKaraokeLine *> *replaced = [NSMutableArray arrayWithCapacity:originalLines.count];
     SGKaraokeLine *changedLine = sungLine(1000, @"a completely different line");
@@ -680,12 +681,27 @@ static void runRefreshBindingChecks(SGRKaraokeView *view, NSArray<SGKaraokeLine 
     SGKaraokeKeepLines(track, replaced);
     ((void (*)(id, SEL))objc_msgSend)(view, NSSelectorFromString(@"tick"));
     BOOL droppedImmediately = oldRow && lineViewAt(view, 0) != oldRow && !oldRow.superview;
-    BOOL staleRejected = !(staleEdit.actionHandler && staleEdit.actionHandler(staleEdit)) && !editor();
-    check(droppedImmediately && staleRejected && !storedCorrections(),
-          @"a replacement sheet with changed lyrics and a translation drops old rows immediately so Edit cannot misbind");
-    after(1.5, ^{
+    check(droppedImmediately && !storedCorrections(),
+          @"a replacement sheet with changed lyrics and a translation drops old rows immediately");
+    // A retained VoiceOver action edits its row's captured source, never the new row at the same index.
+    HARNESS_CHECK(staleEdit.actionHandler && staleEdit.actionHandler(staleEdit));
+    UIAlertController *oldEditor = editor();
+    HARNESS_CHECK([oldEditor.textFields.firstObject.text isEqualToString:@"a plain line"]);
+    HarnessWhen(@"the retained row's editor", ^BOOL {
+        return oldEditor.view.window && !oldEditor.isBeingPresented && !oldEditor.transitionCoordinator;
+    }, ^{
+        typeInto(oldEditor, @"previous sheet, fixed");
+        tapButton(oldEditor, @"Save");
+        NSDictionary *saved = storedCorrections()[track];
+        check(saved.count == 1 && [saved[@"1000|a plain line|0"] isEqualToString:@"previous sheet, fixed"],
+              @"a retained Edit action saves only the previous sheet's source line");
+    });
+    HarnessWhen(@"the replacement row after dismissing the previous editor", ^BOOL {
+        return !presentedController() && storedCorrections() && lineViewAt(view, 0);
+    }, ^{
         check([shownText(view, 0) isEqualToString:@"a completely different line"],
               [NSString stringWithFormat:@"the replacement sheet renders its own words (\"%@\")", shownText(view, 0)]);
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyLyricsLineCorrections];
         NSMutableArray<SGKaraokeLine *> *retranslated = [NSMutableArray arrayWithCapacity:replaced.count];
         for (NSUInteger i = 0; i < replaced.count; i++) {
             SGKaraokeLine *copy = [replaced[i] copy];

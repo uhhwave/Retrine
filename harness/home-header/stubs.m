@@ -13,6 +13,11 @@
 BOOL SGRedesignedUI(void) { return YES; }
 BOOL SGRedesignAvailable(void) { return ![NSUserDefaults.standardUserDefaults boolForKey:@"harness.below26"]; }
 BOOL SGRHomeLook(void) { return YES; }
+UIView *SGRRadioHomeShelf(void) {
+    UIView *shelf = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, 180)];
+    shelf.accessibilityIdentifier = @"radio.shelf";
+    return shelf;
+}
 BOOL harnessFridaySection;
 NSArray<NSURL *> *harnessItemURIs;
 NSURL *harnessCampaignTarget;

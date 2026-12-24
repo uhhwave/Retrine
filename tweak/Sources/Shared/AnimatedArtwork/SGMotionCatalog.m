@@ -144,14 +144,35 @@ static void discardAlbumAnswer(NSString *key, id records) {
     saveAlbumAnswers();
 }
 
+static NSString *identifierKey(NSString *uri);
+
+static NSString *playerStillPrefix(NSString *uri) {
+    return [NSString stringWithFormat:@"album\nnone1\n%@\n", uri];
+}
+
+static void storeStillAnswer(NSString *key) {
+    sg_albumAnswers[key] = @{@"url": @"", @"identified": @YES, @"at": NSDate.date};
+}
+
 static void keepAlbumAnswer(NSString *key, id value, NSString *scopeURI) {
     if ([value isKindOfClass:NSArray.class])
         sg_albumAnswers[key] = @{@"records": value, @"at": NSDate.date};
-    else if ([value isKindOfClass:NSURL.class])
+    else if ([value isKindOfClass:NSURL.class]) {
+        NSString *verifiedPrefix = identifierKey(@"");
+        if ([key hasPrefix:verifiedPrefix]) {
+            NSString *prefix = playerStillPrefix([key substringFromIndex:verifiedPrefix.length]);
+            for (NSString *candidate in sg_albumAnswers.allKeys)
+                if ([candidate hasPrefix:prefix]) [sg_albumAnswers removeObjectForKey:candidate];
+            for (NSString *candidate in sg_kept.allKeys) {
+                if (![candidate hasPrefix:prefix]) continue;
+                [sg_kept removeObjectForKey:candidate];
+                [sg_keptOrder removeObject:candidate];
+            }
+        }
         sg_albumAnswers[key] = scopeURI ? @{@"url": [value absoluteString], @"at": NSDate.date, @"scopeURI":scopeURI}
                                        : @{@"url": [value absoluteString], @"at": NSDate.date};
-    else if (isStillAnswer(value))
-        sg_albumAnswers[key] = @{@"url": @"", @"identified": @YES, @"at": NSDate.date};
+    } else if (isStillAnswer(value))
+        storeStillAnswer(key);
     else
         return;
     pruneAlbumAnswers();
@@ -160,14 +181,21 @@ static void keepAlbumAnswer(NSString *key, id value, NSString *scopeURI) {
 
 static BOOL validStoredAnswer(NSString *key, NSDictionary *answer);
 
-static void setUp(void) {
+static void setUpMemory(void) {
     if (sg_kept) return;
+    sg_kept = [NSMutableDictionary dictionary];
+    sg_keptOrder = [NSMutableArray array];
+    sg_waiting = [NSMutableDictionary dictionary];
+    sg_tokenWaiting = [NSMutableArray array];
+}
+
+static void setUp(void) {
+    if (sg_albumAnswers) return;
     NSURL *file = albumAnswersFile();
     if (!file) return;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        sg_kept = [NSMutableDictionary dictionary];
-        sg_keptOrder = [NSMutableArray array];
+        setUpMemory();
         sg_albumAnswers = [NSMutableDictionary dictionary];
         NSDictionary *stored = sg_answersCleared ? nil : [NSDictionary dictionaryWithContentsOfURL:file];
         NSDictionary *legacyPrefixes = @{@"album\n8\n":@"album\n9\n", @"album\nsong11\n":@"album\nsong12\n",
@@ -191,8 +219,6 @@ static void setUp(void) {
             NSString *url = sg_albumAnswers[key][@"url"];
             keepValue(key, sg_albumAnswers[key][@"records"] ?: (url.length ? [NSURL URLWithString:url] : (id)@NO));
         }
-        sg_waiting = [NSMutableDictionary dictionary];
-        sg_tokenWaiting = [NSMutableArray array];
     });
 }
 
@@ -364,8 +390,7 @@ static void searchInStorefront(NSString *storefront, NSString *type, NSString *t
 // Runs `look` once per key and launch. `look` calls `answer` exactly once; `keep` is NO for a failure
 // worth asking again.
 static void lookUpWithStatus(NSString *key, void (^done)(id value, BOOL definitive), void (^look)(void (^answer)(id value, BOOL keep))) {
-    setUp();
-    if (!sg_kept) { done(nil, NO); return; }
+    setUpMemory();
     id kept = sg_kept[key];
     if (kept) {
         done(kept == NSNull.null ? nil : kept, YES);
@@ -393,6 +418,8 @@ static void lookUpWithStatus(NSString *key, void (^done)(id value, BOOL definiti
 }
 
 static void lookUp(NSString *key, void (^done)(id value), void (^look)(void (^answer)(id value, BOOL keep))) {
+    setUp();
+    if (!sg_albumAnswers) { done(nil); return; }
     lookUpWithStatus(key, ^(id value, BOOL definitive) { done(value); }, look);
 }
 
@@ -704,10 +731,18 @@ static SGMotionTicket *requestCover(NSString *artist, NSString *album, NSString 
         deliver(nil, NO);
         return ticket;
     }
+    NSString *playerStill = nil;
     if (!year) {
         if (wantsIdentifiers) {
             if ([sg_kept[key] isKindOfClass:NSURL.class]) {
                 deliver(sg_kept[key], NO);
+                return ticket;
+            }
+            playerStill = [playerStillPrefix(albumURI) stringByAppendingFormat:@"%@\n%@\n%@\n%@\n%@",
+                           storefront, trackURI ?: @"", artistKey, albumKey, songKey];
+            NSDate *stored = sg_albumAnswers[playerStill][@"at"];
+            if (stored && isStillAnswer(sg_kept[playerStill]) && [NSDate.date timeIntervalSinceDate:stored] <= kAlbumAnswerLife) {
+                deliver(@NO, NO);
                 return ticket;
             }
         } else if (sg_kept[key] && sg_kept[key] != NSNull.null && !(albumURI && isStillAnswer(sg_kept[key]))) {
@@ -762,6 +797,10 @@ static SGMotionTicket *requestCover(NSString *artist, NSString *album, NSString 
                     if (releaseDependent) cacheKey = releaseScopedKey(cacheKey, albumURI);
                     else if (several) cacheKey = editionKeyForTracks(cacheKey, tracks);
                     keepValue(cacheKey, result);
+                    if (playerStill && isStillAnswer(result)) {
+                        keepValue(playerStill, result);
+                        storeStillAnswer(playerStill);
+                    }
                     keepAlbumAnswer(cacheKey, result, (releaseDependent || several || wantYear) && (!needsSong || albumMatch) ? albumURI : nil);
                 }
                 deliver(result, NO);

@@ -238,6 +238,7 @@ static double now;
 @end
 @interface Timer : NSObject
 @property (nonatomic, assign) double interval;
+@property (nonatomic, assign) double tolerance;
 @property (nonatomic, assign) BOOL repeats;
 @property (nonatomic, assign) BOOL invalidated;
 @property (nonatomic, copy) void (^block)(Timer *);
@@ -317,6 +318,7 @@ static void fail(void) { anchorOK = NO; step(workers); drain(); }
 static void fireReconcile(double seconds) {
     now += seconds;
     HARNESS_CHECK(reconcileTimer && reconcileTimer.repeats && reconcileTimer.interval == 1.0);
+    HARNESS_CHECK(reconcileTimer.tolerance == 0.3);
     ++reconcileTimerFires;
     Timer *t = reconcileTimer;
     t.block(t);

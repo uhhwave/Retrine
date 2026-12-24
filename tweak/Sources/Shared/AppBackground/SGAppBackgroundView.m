@@ -3,6 +3,7 @@
 #import "SGAppBackgroundStore.h"
 #import "SGAppBackgroundPhoto.h"
 #import "SGBackgroundContrast.h"
+#import "Core/SGUIMode.h"
 #import "Shared/Player/SGPlayingArtwork.h"
 #import "Settings/SGModPage.h"
 
@@ -111,8 +112,18 @@ static NSInteger pictureSample(CGImageRef image, CGFloat aspect, BOOL light) {
     SGBackgroundMode mode = SGBackgroundEffectiveMode();
     BOOL light = theme.style == UIUserInterfaceStyleLight;
     NSNumber *bound = objc_getAssociatedObject((__bridge id)theme.canvas.CGColor, SGBackgroundCanvasKey());
-    // Native and stock Dark use white primary text, not a resolved theme palette.
-    CGFloat target = bound ? bound.doubleValue : 1.05 / (UIAccessibilityDarkerSystemColorsEnabled() ? 7 : 4.5) - 0.05;
+    BOOL increased = UIAccessibilityDarkerSystemColorsEnabled();
+    CGFloat target = bound ? bound.doubleValue : 1.05 / (increased ? 7 : 4.5) - 0.05;
+    if (!bound && !SGNativeUI()) {
+        for (UIResponder *owner = self.superview; owner; owner = owner.nextResponder) {
+            if (!SGAlbumPageHost(owner)) continue;
+            // The custom background replaces the album field. Even over black the stock
+            // secondary ink is only 65% white (80% with Increase Contrast).
+            CGFloat ink = SGLinearComponent(increased ? 204 : 165);
+            target = (ink + 0.05) / (increased ? 7 : 4.5) - 0.05;
+            break;
+        }
+    }
     UIColor *color = theme.canvas ?: UIColor.blackColor;
     UIImage *image = nil;
     if (mode == SGBackgroundSolid) color = SGColorRGB(SGConstrainRGB(SGBackgroundRGB(), light, target));

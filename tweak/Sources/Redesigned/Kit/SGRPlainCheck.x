@@ -20,6 +20,7 @@
 #import "SGRRefinements.h"
 
 static const CGFloat kCheckSize = 19, kDotSize = 10, kSavedHeartSize = 18, kStarSize = 22;
+static const CGFloat kSearchHeartOpticalDrop = 1;
 static char kGlyphKey, kAnimationKey;
 
 SGRSavedMark SGRSavedMarkChosen(void) {
@@ -101,7 +102,17 @@ static void showState(UIButton *button) {
         view.accessibilityIdentifier = nil;
     }
     if (view && view.superview != button) [button addSubview:view];
-    view.frame = button.bounds;
+    CGRect frame = button.bounds;
+    // The filled heart carries more ink above center inside Search's circular plate.
+    if (glyph == SGRAddGlyphSavedHeart) {
+        for (UIView *v = button.superview; v && ![v isKindOfClass:UICollectionViewCell.class]; v = v.superview) {
+            if ([v.accessibilityIdentifier isEqual:@"Components.TrackRowSearch.SaveButton"]) {
+                frame.origin.y += kSearchHeartOpticalDrop;
+                break;
+            }
+        }
+    }
+    view.frame = frame;
     view.alpha = drawn ? 1 : 0;
     // Alpha, not hidden: Lottie's own state keeps running under it.
     animation.alpha = drawn ? 0 : 1;

@@ -111,6 +111,7 @@ static void checkMicFade(SGRKaraokeView *lyrics) {
 }
 
 - (void)runAdaptiveChecks {
+    extern BOOL HarnessLyricsMoving(void);
     BOOL checkCompactHeader = !getenv("HARNESS_NO_LYRICS");
     BOOL checkLandscapeBadge = getenv("HARNESS_LANDSCAPE") != NULL;
     __block CGRect originalHost, originalBand;
@@ -351,7 +352,8 @@ static void checkMicFade(SGRKaraokeView *lyrics) {
         @[^BOOL {
             if (!checkCompactHeader) return YES;
             UIView *thumb = [compactOverlay valueForKey:@"thumb"], *stage = [compactOverlay valueForKey:@"stage"];
-            return thumb.layer.presentationLayer && !thumb.layer.animationKeys.count &&
+            // The last drawn frame can precede the completion that hands scrolling back to the queue.
+            return !HarnessLyricsMoving() && thumb.layer.presentationLayer && !thumb.layer.animationKeys.count &&
                    stage.layer.presentationLayer.opacity > 0.99;
         }, ^{
             if (!checkCompactHeader) return;
@@ -381,18 +383,30 @@ static void checkMicFade(SGRKaraokeView *lyrics) {
             }
             if (expandHolder) {
                 SGRPlayerToggleQueuePage();
-                UITableView *list = (id)SGRFindByIdentifier(compactOverlay, @"retrine.queue", NULL);
-                HARNESS_CHECK(SGRPlayerQueueShown() && list.window);
-                [list layoutIfNeeded];
-                CGRect rest = [thumb convertRect:thumb.bounds toView:self->_host];
-                CGFloat clearance = CGRectGetMinY(rest) - CGRectGetMaxY(headerFrame);
-                HARNESS_CHECK(clearance >= 0 && thumb.alpha == 1);
-                list.contentOffset = CGPointMake(0, list.contentOffset.y + clearance + 1);
-                HARNESS_CHECK(thumb.alpha == 0);
-                SGRPlayerToggleQueuePage();
             } else {
                 SGRPlayerToggleLyrics();
             }
+        }],
+        @[^BOOL {
+            if (!expandHolder) return YES;
+            // The queue enters the window before the outgoing lyrics fade and the thumbnail can ride the list.
+            UIView *stage = [compactOverlay valueForKey:@"stage"];
+            UIView *page = stage.subviews.firstObject;
+            return stage.subviews.count == 1 && !stage.layer.animationKeys.count &&
+                   !page.layer.animationKeys.count && page.layer.presentationLayer.opacity > 0.99;
+        }, ^{
+            if (!expandHolder) return;
+            UITableView *list = (id)SGRFindByIdentifier(compactOverlay, @"retrine.queue", NULL);
+            HARNESS_CHECK(SGRPlayerQueueShown() && list.window);
+            [list layoutIfNeeded];
+            UIView *thumb = [compactOverlay valueForKey:@"thumb"], *header = self->_units[0].view;
+            CGRect rest = [thumb convertRect:thumb.bounds toView:self->_host];
+            CGRect headerFrame = [header convertRect:header.bounds toView:self->_host];
+            CGFloat clearance = CGRectGetMinY(rest) - CGRectGetMaxY(headerFrame);
+            HARNESS_CHECK(clearance >= 0 && thumb.alpha == 1);
+            list.contentOffset = CGPointMake(0, list.contentOffset.y + clearance + 1);
+            HARNESS_CHECK(thumb.alpha == 0);
+            SGRPlayerToggleQueuePage();
         }],
         @[^BOOL {
             return !checkCompactHeader || !compactOverlay.superview;

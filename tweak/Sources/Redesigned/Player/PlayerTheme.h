@@ -9,6 +9,14 @@ static NSString *const SGRPlayerPreviousID = @"SPTNowPlayingPreviousTrackButton"
 static NSString *const SGRPlayerPlayID = @"SPTNowPlayingPlayButton";
 static NSString *const SGRPlayerNextID = @"SPTNowPlayingNextTrackButton";
 
+// Retained glyphs can rejoin the window outside the player unit that placed them.
+static inline const void *SGRPlayerGlyphKey(void) { return sel_registerName("sgr_playerPrimaryGlyph"); }
+
+static inline void SGRBindPlayerGlyph(UIView *view) {
+    objc_setAssociatedObject(view, SGRPlayerGlyphKey(), @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (SGRThemeStyle) SGRThemeStyle(view, SGRThemeForPage(@"player").primary, nil);
+}
+
 static inline BOOL SGRPlayerIsTransport(NSString *identifier) {
     return [identifier isEqual:SGRPlayerPreviousID] || [identifier isEqual:SGRPlayerPlayID] || [identifier isEqual:SGRPlayerNextID];
 }

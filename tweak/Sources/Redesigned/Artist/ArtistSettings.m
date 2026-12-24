@@ -11,6 +11,7 @@
 #import "Redesigned/Kit/SGRActionRow.h"
 #import "Redesigned/Kit/SGRHeaderInfo.h"
 #import "Artist.h"
+#import "ArtistDiscography.h"
 #import "ArtistHiddenReleases.h"
 #import "Shared/SongStats/PopularSettings.inc"
 
@@ -335,7 +336,10 @@ UIViewController *SGRArtistSettingsPage(void) {
         SGPopularSettings(),
         SGNotedSection(SGL(@"settings.artist.hide_on_page.header", @"Hide on an artist's page"), hide,
                        SGL(@"settings.artist.hide_on_page.footer", @"Videos and the tabs start hidden; switch one off to show it. The rest start shown.")),
-        SGNotedSection(SGL(@"settings.artist.releases.header", @"Releases"), @[hiddenReleases],
+        SGNotedSection(SGL(@"settings.artist.releases.header", @"Releases"), @[
+            SGOptionRow(SGL(@"settings.artist.releases.featured.title", @"Include featured releases"),
+                SGL(@"settings.artist.releases.featured.subtitle", @"Show guest appearances in Latest releases on artist pages and in Home › Following."), SGRKeyFeaturedReleases),
+            hiddenReleases],
                        SGL(@"settings.artist.hidden_releases.note", @"Touch and hold a release on an artist’s page to hide it from that artist’s page and Show all list. Spotify itself is not changed.")),
     ]);
 }

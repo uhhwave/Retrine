@@ -32,6 +32,7 @@ typedef NS_ENUM(NSInteger, SGBulkWrite) { SGBulkFailed, SGBulkWritten, SGBulkAlr
 // Object is the changed track, or nil if multiple/unknown entries may have changed.
 extern NSNotificationName const SGLyricsStoreChanged;
 void SGLyricsStoreInventory(NSArray<NSString *> *tracks, void (^done)(NSSet<NSString *> *present, unsigned long long writableBytes));
+void SGLyricsStoreMayRefreshAutomatic(NSString *track, void (^done)(BOOL));
 void SGLyricsStoreSaveAutomatic(NSString *track, SGLyricsResult *result, SGLyricsLease *lease, BOOL refresh, void (^done)(SGBulkWrite));
 void SGLyricsStoreRemoveAutomatic(NSArray<NSString *> *tracks);
 

@@ -28,10 +28,20 @@ static BOOL sg_running;
 @implementation SGUpdateRelease
 @end
 
+static NSString *withoutBuild(NSString *version) {
+    return [version componentsSeparatedByString:@"+"].firstObject;
+}
+
+static BOOL isPrerelease(NSString *version) {
+    return [withoutBuild(version) containsString:@"-"];
+}
+
 // Semantic versions: the numbers position by position, a missing one counting zero, then a release
 // above its own pre-releases ("1.0.0" over "1.0.0-beta.9"), then the pre-release's parts in turn, a
 // number by its value and a word by its letters ("beta.10" over "beta.9", "rc.1" over "beta.9").
 BOOL SGVersionIsNewer(NSString *candidate, NSString *current) {
+    candidate = withoutBuild(candidate);
+    current = withoutBuild(current);
     NSRange dashA = [candidate rangeOfString:@"-"], dashB = [current rangeOfString:@"-"];
     NSString *coreA = dashA.location == NSNotFound ? candidate : [candidate substringToIndex:dashA.location];
     NSString *coreB = dashB.location == NSNotFound ? current : [current substringToIndex:dashB.location];
@@ -74,7 +84,7 @@ static NSString *githubLink(id value) {
 }
 
 BOOL SGBuildIsBeta(void) {
-    return strchr(SG_VERSION, '-') != NULL;
+    return isPrerelease(@(SG_VERSION));
 }
 
 // A build told of betas is offered the newest newer release, beta or not (1.0.0-beta.1, then
@@ -174,7 +184,7 @@ static NSString *eligibleVersion(id entry, BOOL betas) {
     if (![entry isKindOfClass:NSDictionary.class]) return nil;
     NSString *version = stringOr(entry[@"version"], nil);
     if (!version.length) return nil;
-    if (!betas && ([entry[@"prerelease"] boolValue] || [version containsString:@"-"])) return nil;
+    if (!betas && ([entry[@"prerelease"] boolValue] || isPrerelease(version))) return nil;
     return version;
 }
 
@@ -185,7 +195,7 @@ NSArray<SGUpdateRelease *> *SGUpdateReleases(void) {
     for (id entry in stored) {
         NSString *version = eligibleVersion(entry, betas);
         if (!version) continue;
-        BOOL prerelease = [entry[@"prerelease"] boolValue] || [version containsString:@"-"];
+        BOOL prerelease = [entry[@"prerelease"] boolValue] || isPrerelease(version);
         SGUpdateRelease *release = [SGUpdateRelease new];
         release.version = version;
         release.prerelease = prerelease;
@@ -247,7 +257,7 @@ NSArray<NSDictionary *> *SGUpdateReleasesFrom(NSData *data) {
         NSString *tag = stringOr(release[@"tag_name"], nil);
         if (!tag.length || [release[@"draft"] boolValue]) continue;
         // A beta tag published without GitHub's mark is still a beta.
-        BOOL prerelease = [release[@"prerelease"] boolValue] || [tag containsString:@"-"];
+        BOOL prerelease = [release[@"prerelease"] boolValue] || isPrerelease(tag);
         if (prerelease && !betas) continue;
         [entries addObject:@{
             @"version": [tag hasPrefix:@"v"] ? [tag substringFromIndex:1] : tag,

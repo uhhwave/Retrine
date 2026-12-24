@@ -1,9 +1,10 @@
-// The device button of Spotify's own now playing bar, hidden on request.
+// The device button and progress line of Spotify's own now playing bar, hidden independently.
 //
 // Tree (trees/test6.txt): the button row is a UIStackView holding Connect_EntryPointsImpl.ConnectStateView
 // (the connected device) and .ConnectButtonView, each wrapped; hiding the wrapper closes the gap.
 // The ConnectStateView under the title ("playing on ...") sits in InformationContainer and stays.
 #import "Core/SGCore.h"
+#import "Shared/Player/SGBarProgress.h"
 #import "NowPlayingBar.h"
 
 static BOOL insideClass(UIView *view, NSString *marker) {
@@ -25,7 +26,21 @@ static void hideConnectButton(UIView *bar) {
 %hook _TtC18NowPlaying_BarImpl27NowPlayingBarViewController
 - (void)viewDidLayoutSubviews {
     %orig;
-    hideConnectButton(((UIViewController *)self).view);
+    UIView *bar = ((UIViewController *)self).view;
+    static __weak UIView *hiddenLine;
+    if (SGBarInSheet(bar)) {
+        if ([hiddenLine isDescendantOfView:bar]) SGHideBarLine(&hiddenLine, nil);
+        return;
+    }
+    if (SGHidden(SGHideBarConnect)) hideConnectButton(bar);
+    if (SGHidden(SGHideBarProgress)) {
+        UIView *line = SGBarDuration(bar) ?: SGFirstView(bar, ^BOOL(UIView *v) {
+            if (!SGBarProgressLine(v)) return NO;
+            for (UIView *p = v; p != bar; p = p.superview) if (SGBarJamStrip(p)) return NO;
+            return YES;
+        });
+        SGHideBarLine(&hiddenLine, line);
+    } else if (hiddenLine) SGHideBarLine(&hiddenLine, nil);
 }
 %end
 
@@ -44,7 +59,7 @@ static void hideConnectButton(UIView *bar) {
     if (tooltip) {
         %init(ListeningBanner, SGNativeTooltip = tooltip);
     }
-    if (!SGHidden(SGHideBarConnect)) return;
+    if (!SGHidden(SGHideBarConnect) && !SGHidden(SGHideBarProgress)) return;
     %init;
     SGRequireClasses(@[@"_TtC18NowPlaying_BarImpl27NowPlayingBarViewController"]);
 }

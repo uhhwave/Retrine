@@ -20,6 +20,11 @@ def run(*args, **kw):
     return subprocess.run(args, check=True, timeout=timeout, **kw)
 
 
+def require(condition, detail):
+    if not condition:
+        raise SystemExit(f"Album cover check failed: {detail}")
+
+
 def main(out):
     sdk = run("xcrun", "--sdk", "macosx", "--show-sdk-path", capture_output=True, text=True).stdout.strip()
     target = platform.machine() + "-apple-ios17.0-macabi"
@@ -72,15 +77,15 @@ def main(out):
         run(exe, home, "encode", source, result)
         data = json.loads(run("ffprobe", "-v", "error", "-show_streams", "-of", "json", result, capture_output=True).stdout)
         stream, = data["streams"]
-        assert (stream["codec_name"], stream["width"], stream["height"], float(stream["duration"])) == ("h264", w, h, seconds), stream
-        assert stream["color_transfer"] == "bt709" and stream["color_primaries"] == "bt709" and not stream.get("side_data_list"), stream
+        require((stream["codec_name"], stream["width"], stream["height"], float(stream["duration"])) == ("h264", w, h, seconds), stream)
+        require(stream["color_transfer"] == "bt709" and stream["color_primaries"] == "bt709" and not stream.get("side_data_list"), stream)
         if source.stem == "rotated":
             def quadrants(path):
                 buf = run(*ff, "-i", path, "-frames:v", "1", "-vf", "format=rgb24,scale=2:4:flags=neighbor", "-f", "rawvideo", "-pix_fmt", "rgb24",
                           "-", capture_output=True).stdout
                 return tuple(max(range(3), key=buf[i:i+3].__getitem__) for i in range(0, len(buf), 3))
             reference = quadrants(source)
-            assert quadrants(result) == reference and len(set(reference)) == 3
+            require(quadrants(result) == reference and len(set(reference)) == 3, "rotated quadrants")
     run(exe, home, "lease", image)
     run(exe, out/"peek-import", "peek-import", movie)
     run(exe, out/"cancel-frame", "cancel-frame", movie)
@@ -101,13 +106,13 @@ def main(out):
     folder = seed/"Covers"
     key = "spotify:album:0000000000000000000001"
     race = plistlib.loads((out/"race"/"Covers"/"choices.plist").read_bytes())[key]
-    assert race["spotifyImages"] == ["0123456789abcdef01234567"]
+    require(race["spotifyImages"] == ["0123456789abcdef01234567"], race)
     edition = out/"edition-art"
     run(exe, edition, "edition-art", movie)
     revision = plistlib.loads((edition/"Covers"/"choices.plist").read_bytes())[key]["stillRevision"]
     jpeg = edition/"Covers"/(revision+".still.jpg")
     pixels = run(*ff, "-i", jpeg, "-pix_fmt", "rgb24", "-f", "rawvideo", "-", capture_output=True).stdout
-    assert len(pixels) == 640*640*3 and pixels[1] > 230 and max(pixels[0], pixels[2]) < 20
+    require(len(pixels) == 640*640*3 and pixels[1] > 230 and max(pixels[0], pixels[2]) < 20, "edition artwork")
 
     def current(base):
         return plistlib.loads((base/"choices.plist").read_bytes()).get(key, {}).get("revision")
@@ -132,7 +137,7 @@ def main(out):
     (legacy/"choices.plist").write_bytes(plistlib.dumps({key:record, key[:-1]+"2":record}))
     run(exe, legacy.parent, "legacy-serial", movie)
     run(exe, seed, "invalid-still", image)
-    assert current(folder) == original
+    require(current(folder) == original, "invalid still replaced original")
     for kind in ("photo", "edition"):
         sandbox = out/("old-"+kind)
         base = sandbox/"Covers"
@@ -149,7 +154,7 @@ def main(out):
         revision = migrated["revision" if kind == "photo" else "stillRevision"]
         info = json.loads(run("ffprobe", "-v", "error", "-show_streams", "-of", "json", base/(revision+".still.jpg"), capture_output=True).stdout)
         still, = info["streams"]
-        assert still["codec_name"] == "mjpeg" and 0 < still["width"] == still["height"] <= 640
+        require(still["codec_name"] == "mjpeg" and 0 < still["width"] == still["height"] <= 640, still)
     invalid = out/"invalid.png"
     invalid.write_bytes(b"not an image")
     run(exe, seed, "invalid", invalid)
@@ -171,25 +176,26 @@ def main(out):
             (base/(original+".still.jpg.partial")).write_bytes(b"interrupted")
             (base/(str(uuid.uuid4()).upper()+".still.jpg")).write_bytes(b"uncommitted")
             status = subprocess.run([exe, sandbox, action, movie if stage == "encoding" else image, stage], timeout=30).returncode
-            assert status == -signal.SIGKILL, (action, stage, status)
+            require(status == -signal.SIGKILL, (action, stage, status))
             rev = current(base)
             if stage == "manifest-published":
-                assert (rev is None) if action == "remove" else (rev and rev != original)
+                require((rev is None) if action == "remove" else (rev and rev != original), (action, stage, rev))
             else:
-                assert rev == original
+                require(rev == original, (action, stage, rev))
             files = [rev+".mp4"] if rev else []
             run(exe, sandbox, "recover", image, *files)
             expected = {"choices.plist", "foreign", symlink.name, directory.name, *files}
             if rev:
                 expected.add(rev+".still.jpg")
-            assert {p.name for p in base.iterdir()} == expected
-            assert symlink.is_symlink() and directory.is_dir()
+            actual = {p.name for p in base.iterdir()}
+            require(actual == expected, (action, stage, actual ^ expected))
+            require(symlink.is_symlink() and directory.is_dir(), (action, stage, "unrelated paths changed"))
     (folder/"choices.plist").write_bytes(b"corrupt")
     run(exe, seed, "broken", image)
     for revision in [original, ["not a revision"]]:
         (folder/"choices.plist").write_bytes(plistlib.dumps({key:{"kind":"edition", "storefront":"gb", "id":"123", "revision":revision}}))
         run(exe, seed, "broken", image)
-    assert (folder/(original+".mp4")).is_file()
+    require((folder/(original+".mp4")).is_file(), "unreadable manifest lost original")
     print("Album covers: media, leases, late callbacks, crash recovery and unreadable manifest passed.")
 
 

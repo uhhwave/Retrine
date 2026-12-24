@@ -327,12 +327,47 @@ BOOL SGRIsTrackContent(UIView *content) {
     return SGClassNamed(object_getClass(content), @"RetrievalListStructuredData");
 }
 
+static char kHeldKey;   // where the content was put and the size the cell had, SGRHoldContent
+
+static NSArray<NSValue *> *contentPlacement(UICollectionViewCell *cell) {
+    return @[[NSValue valueWithCGRect:cell.contentView.frame], [NSValue valueWithCGSize:cell.bounds.size]];
+}
+
+@interface SGRHeldCells : NSObject
+@end
+@implementation SGRHeldCells
+// The hooks on Spotify's cells keep the implementation they replaced, UICollectionViewCell's own, from the image's
+// constructors on; +load runs before those, so all of them still run over a pass this leaves out.
++ (void)load {
+    overrideOnClass(UICollectionViewCell.class, @selector(layoutSubviews), ^id(IMP replaced) {
+        return ^(UICollectionViewCell *cell) {
+            NSArray *held = objc_getAssociatedObject(cell, &kHeldKey);
+            if (held && [held isEqual:contentPlacement(cell)]) return;
+            ((void (*)(id, SEL))replaced)(cell, @selector(layoutSubviews));
+        };
+    });
+}
+@end
+
+void SGRHoldContent(UICollectionViewCell *cell, CGRect frame) {
+    UIView *content = cell.contentView;
+    if (content.autoresizingMask & UIViewAutoresizingFlexibleHeight) content.autoresizingMask &= ~UIViewAutoresizingFlexibleHeight;
+    if (!CGRectEqualToRect(content.frame, frame)) content.frame = frame;
+    NSArray *placement = contentPlacement(cell);
+    if (![placement isEqual:objc_getAssociatedObject(cell, &kHeldKey)])
+        objc_setAssociatedObject(cell, &kHeldKey, placement, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+void SGRReleaseContent(UICollectionViewCell *cell, UIViewAutoresizing resizing) {
+    objc_setAssociatedObject(cell, &kHeldKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    cell.contentView.autoresizingMask = resizing;
+    cell.contentView.frame = cell.bounds;
+}
+
 void SGRCollapseCell(UICollectionViewCell *cell, CGFloat natural, const void *key) {
     UIView *content = cell.contentView;
     objc_setAssociatedObject(cell, key, @(natural), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (content.autoresizingMask & UIViewAutoresizingFlexibleHeight) content.autoresizingMask &= ~UIViewAutoresizingFlexibleHeight;
-    CGRect frame = CGRectMake(0, 0, cell.bounds.size.width, natural);
-    if (!CGRectEqualToRect(content.frame, frame)) content.frame = frame;
+    SGRHoldContent(cell, CGRectMake(0, 0, cell.bounds.size.width, natural));
     if (!content.hidden) content.hidden = YES;
     if (!cell.clipsToBounds) cell.clipsToBounds = YES;
     cell.accessibilityElementsHidden = YES;
@@ -341,8 +376,7 @@ void SGRCollapseCell(UICollectionViewCell *cell, CGFloat natural, const void *ke
 void SGRRestoreCell(UICollectionViewCell *cell, const void *key) {
     UIView *content = cell.contentView;
     objc_setAssociatedObject(cell, key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    content.autoresizingMask |= UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    content.frame = cell.bounds;
+    SGRReleaseContent(cell, content.autoresizingMask | UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight);
     content.hidden = NO;
     cell.clipsToBounds = NO;
     cell.accessibilityElementsHidden = NO;
@@ -798,56 +832,6 @@ static void clearPaint(UIView *view, UIView *cell, CGFloat wide) {
 void SGRClearCellPaint(UIView *cell) {
     if (!cell) return;
     clearPaint(cell, cell, cell.bounds.size.width * kPaintedShare);
-}
-
-// The way a tap on Spotify's own button would fire it: the first control under it, through the actions
-// it registered, and through accessibility for an Encore control that reads its touches from a gesture
-// recognizer instead -- which is every one of Spotify's own Swift controls.
-static UIControl *firstControlIn(UIView *source) {
-    UIControl *control = (UIControl *)SGFirstView(source, ^BOOL(UIView *v) {
-        return [v isKindOfClass:UIControl.class];
-    });
-    return control;
-}
-
-// UIKit can synthesize NotEnabled on a UIControl when concealment turns off touches.
-// Its enabled flag remains authoritative then; a wrapper's own trait still applies.
-BOOL SGRSourceEnabled(UIView *source) {
-    if (!source) return NO;
-    UIControl *control = firstControlIn(source);
-    if (source != control && (source.accessibilityTraits & UIAccessibilityTraitNotEnabled)) return NO;
-    if (!control) return YES;
-    return control.enabled && (!control.userInteractionEnabled || !(control.accessibilityTraits & UIAccessibilityTraitNotEnabled));
-}
-
-BOOL SGRActivate(UIView *source) {
-    if (!SGRSourceEnabled(source)) return NO;
-    UIControl *control = firstControlIn(source);
-    if (control && SGRFire(control)) return YES;
-    id target = control ?: source;
-    static NSMutableSet<NSString *> *logged;
-    NSString *name = NSStringFromClass([target class]);
-    SGLogOnce(&logged, name, @"redesign kit: %@ fired through accessibility");
-    [target accessibilityActivate];
-    return YES;
-}
-
-BOOL SGRFire(UIControl *control) {
-    if (![control isKindOfClass:UIControl.class]) return NO;
-    __block UIControlEvents registered = control.allControlEvents;
-    [control enumerateEventHandlers:^(UIAction *action, id target, SEL selector, UIControlEvents events, BOOL *stop) {
-        registered |= events;
-    }];
-    UIControlEvents fire = (registered & UIControlEventPrimaryActionTriggered) ? UIControlEventPrimaryActionTriggered
-                         : (registered & UIControlEventTouchUpInside) ? UIControlEventTouchUpInside : 0;
-    static NSMutableSet<NSString *> *logged;
-    NSString *name = NSStringFromClass(control.class);
-    if (SGLogFirst(&logged, name)) {
-        SGLog(@"redesign kit: %@ fires %@ (events 0x%lx)", name, fire == UIControlEventPrimaryActionTriggered ? @"its primary action" : fire ? @"touch up inside" : @"nothing", (unsigned long)registered);
-    }
-    if (!fire) return NO;
-    [control sendActionsForControlEvents:fire];
-    return YES;
 }
 
 #pragma mark - the ink over a light backdrop (SGRBackdropInk.h)

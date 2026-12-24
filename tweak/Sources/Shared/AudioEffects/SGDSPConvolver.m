@@ -350,6 +350,13 @@ static bool makeMinimumPhase(SGDSPImpulse *impulse) {
     return ok;
 }
 
+static bool finiteSamples(const float *samples, size_t count) {
+    for (size_t i = 0; i < count; i++) {
+        if (!isfinite(samples[i])) return false;
+    }
+    return true;
+}
+
 bool SGDSPReadImpulse(const char *path, double rate, SGDSPImpulseMode mode, SGDSPImpulse *impulse, char *error, size_t errorSize) {
     memset(impulse, 0, sizeof *impulse);
     int channels = 0;
@@ -363,6 +370,10 @@ bool SGDSPReadImpulse(const char *path, double rate, SGDSPImpulseMode mode, SGDS
         free(samples);
         copyError(error, errorSize, "The impulse response is empty");
         return false;
+    }
+    if (!finiteSamples(samples, frames * channels)) {
+        free(samples);
+        goto nonfinite;
     }
     size_t length = frames < kSGDSPConvolverMaxFrames ? frames : kSGDSPConvolverMaxFrames;
     impulse->paths = channels;
@@ -379,7 +390,12 @@ bool SGDSPReadImpulse(const char *path, double rate, SGDSPImpulseMode mode, SGDS
             for (size_t i = 0; i < 4096; i++) impulse->responses[p][length - 4096 + i] *= (float)(0.5 + 0.5 * cos(M_PI * (i + 1) / 4096));
         }
     }
-    if (ok && mode == SGDSPImpulseMinimumPhase) ok = makeMinimumPhase(impulse);
+    if (ok && mode == SGDSPImpulseMinimumPhase) {
+        ok = makeMinimumPhase(impulse);
+        for (int p = 0; ok && p < channels; p++) {
+            if (!finiteSamples(impulse->responses[p], length)) goto nonfinite;
+        }
+    }
     if (ok && mode != SGDSPImpulseOriginal) impulse->length = audibleLength(impulse);
     if (!ok) {
         SGDSPFreeImpulse(impulse);
@@ -394,8 +410,10 @@ bool SGDSPReadImpulse(const char *path, double rate, SGDSPImpulseMode mode, SGDS
         int output = channels == 4 ? p & 1 : p & (channels > 1);
         power[output] += sum;
     }
+    if (!isfinite(power[0]) || !isfinite(power[1])) goto nonfinite;
     double loudest = fmax(power[0], power[1]);
-    if (!(loudest > 1e-12) || !isfinite(loudest)) {
+    if (!isfinite(loudest)) goto nonfinite;
+    if (!(loudest > 1e-12)) {
         SGDSPFreeImpulse(impulse);
         copyError(error, errorSize, "The impulse response is silent");
         return false;
@@ -403,6 +421,11 @@ bool SGDSPReadImpulse(const char *path, double rate, SGDSPImpulseMode mode, SGDS
     float scale = (float)(1 / sqrt(loudest));
     for (int p = 0; p < channels; p++) vDSP_vsmul(impulse->responses[p], 1, &scale, impulse->responses[p], 1, impulse->length);
     return true;
+
+nonfinite:
+    SGDSPFreeImpulse(impulse);
+    copyError(error, errorSize, "The impulse response contains non-finite samples or channel power");
+    return false;
 }
 
 void SGDSPFreeImpulse(SGDSPImpulse *impulse) {

@@ -237,6 +237,9 @@ static void rendering(UIImage *image) {
         [outputs addObject:first];
     }
     HARNESS_CHECK(outputs.count == 6);
+    NSData *white = rgba(SGArtworkRender(image, (SGArtworkDesign){0.5,0.5,1,SGArtworkWhiteLogo}, 144, NO));
+    const uint8_t *ink = (const uint8_t *)white.bytes + (24 * 144 + 72) * 4;
+    HARNESS_CHECK(ink[0] == 255 && ink[1] == 255 && ink[2] == 255 && ink[3] == 255);
     artistEffects();
 }
 static void backup(void) {
@@ -251,7 +254,11 @@ static void backup(void) {
     NSUserDefaults *store = [[NSUserDefaults alloc] initWithSuiteName:NSUUID.UUID.UUIDString];
     HARNESS_CHECK(!importSettings([NSJSONSerialization JSONObjectWithData:json options:0 error:nil], store, @{}));
     HARNESS_CHECK([SGArtworkDesigns(nil) isEqual:expected]);
-    for (NSDictionary *change in @[@{@"scale":@YES}, @{@"y":@1.1}, @{@"effect":@1.3}, @{@"effect":@6}, @{@"file":@"logo.png"}, @{@"x":NSNull.null}]) {
+    NSMutableDictionary *white = [expected[@"albumLogo/spotify:album:0000000000000000000001"] mutableCopy];
+    white[@"effect"] = @6;
+    HARNESS_CHECK(SGArtworkValidDesigns(@{@"albumLogo/spotify:album:0000000000000000000001":white}));
+    HARNESS_CHECK(!SGArtworkValidDesigns(@{@"artistLogo/spotify:artist:0000000000000000000002":white}));
+    for (NSDictionary *change in @[@{@"scale":@YES}, @{@"y":@1.1}, @{@"effect":@1.3}, @{@"effect":@7}, @{@"file":@"logo.png"}, @{@"x":NSNull.null}]) {
         NSMutableDictionary *invalid = [expected.allValues.firstObject mutableCopy];
         [invalid addEntriesFromDictionary:change];
         NSDictionary *payload = @{SGKeyArtworkDesigns:@{expected.allKeys.firstObject:invalid}};

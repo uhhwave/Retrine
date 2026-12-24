@@ -4,6 +4,7 @@
 //     ./build.sh && build/track
 #import "Shared/Haptics/SGHapticTrack.h"
 #import "Shared/AdBlock/Protobuf.h"
+#import "Shared/SpotifyMetadata/SGShowCover.h"
 
 static int failures;
 
@@ -87,6 +88,22 @@ int main(void) {
         check([SGHapticSongIn(@[song(@"live", code, @260000, @YES), song(@"studio", code, @215000, @YES)], code, 215000) isEqualToString:@"studio"],
               @"of two with the ISRC, the one of the right length");
         check(!SGHapticSongIn((id)@{}, code, 215000) && !SGHapticSongIn(@[@"x", @{}], code, 215000), @"anything but songs is passed over");
+
+        NSData *(^picture)(uint8_t, uint64_t) = ^NSData *(uint8_t digit, uint64_t width) {
+            NSMutableData *file = [NSMutableData dataWithLength:20];
+            memset(file.mutableBytes, digit, 20);
+            return message(@[SGPBBytes(1, file), SGPBVarint(3, width * 2)]);
+        };
+        NSString *showURI = @"spotify:show:a";
+        NSData *(^show)(uint64_t, NSData *) = ^NSData *(uint64_t kind, NSData *body) {
+            NSData *any = message(@[SGPBString(1, @"type.googleapis.com/spotify.metadata.Show"), SGPBBytes(2, body)]);
+            NSData *entry = message(@[SGPBBytes(1, message(@[SGPBVarint(1, 200)])), SGPBString(2, showURI), SGPBBytes(3, any)]);
+            return message(@[SGPBBytes(2, message(@[SGPBVarint(2, kind), SGPBBytes(3, entry)]))]);
+        };
+        NSData *pictures = message(@[SGPBBytes(69, message(@[SGPBBytes(1, picture(0x11, 300)), SGPBBytes(1, picture(0xab, 640)), SGPBBytes(1, picture(0x22, 64))]))]);
+        check([SGShowCoverIn(show(11, pictures), showURI) isEqual:@"abababababababababababababababababababab"], @"the show's widest cover");
+        check(!SGShowCoverIn(show(10, pictures), showURI) && !SGShowCoverIn(show(11, pictures), @"spotify:show:b"), @"another kind or another show has no cover here");
+        check(!SGShowCoverIn(show(11, message(@[SGPBString(2, @"Show")])), showURI), @"a show without artwork");
 
         printf("%s: %d failed\n", failures ? "FAILED" : "all passed", failures);
     }

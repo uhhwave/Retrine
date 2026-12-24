@@ -4,6 +4,7 @@
 #import "TranslationInventory.h"
 
 @class SGKaraokeLine, SGModRow;
+typedef NS_ENUM(NSInteger, SGLyricsAI) { SGLyricsAIGemini = 0, SGLyricsAIClaude, SGLyricsAIOpenAI };
 
 BOOL SGGeminiKeySet(void);
 
@@ -36,10 +37,18 @@ BOOL SGDeepLForgetKey(void);
 void SGLyricsAlertKeyNotRemoved(void);
 // The same for a Save the Keychain refused: the old key, if any, is still the one in use. Main queue.
 void SGLyricsAlertKeyNotSaved(void);
-// Gemini-only tuning; the fork keeps each provider's transport and settings.
+// Per-provider AI thinking values come from each provider's API and, once its model list has loaded, from
+// that model's advertised levels. Unset uses the provider's usual default (Gemini keeps low). The timeout is
+// shared by all AI requests, in seconds; 0 means no practical client-imposed deadline. The rows live in Translation & AI.
 #define SGKeyAIThinking @"spotifyglass.lyrics.gemini.thinking"
+#define SGKeyAIClaudeThinking @"spotifyglass.lyrics.claude.thinking"
+#define SGKeyAIOpenAIThinking @"spotifyglass.lyrics.openai.thinking"
 #define SGKeyAITimeout @"spotifyglass.lyrics.ai.timeout"
-NSArray<SGModRow *> *SGGeminiTuningRows(void);
+extern const NSTimeInterval SGLyricsAIUnlimitedTimeout;
+NSString *SGLyricsAIThinkingLevel(SGLyricsAI service);
+NSTimeInterval SGLyricsAIRequestTimeout(void);
+SGModRow *SGLyricsAIThinkingRow(SGLyricsAI service);
+SGModRow *SGLyricsAITimeoutRow(void);
 
 // Shared lyric-only instructions. Invalid restored values use the default; saves reject overlong text.
 #define SGKeyLyricsTranslationPrompt @"spotifyglass.lyrics.translationPrompt"
@@ -172,7 +181,6 @@ void SGLyricsTranslateWithClaude(NSString *trackID, NSArray<SGKaraokeLine *> *li
                                  void (^done)(NSArray<NSString *> *translations, NSString *error));
 SGModRow *SGOpenAIPresetRow(void);
 
-typedef NS_ENUM(NSInteger, SGLyricsAI) { SGLyricsAIGemini = 0, SGLyricsAIClaude, SGLyricsAIOpenAI };
 // A service's credential generation: bumped before every save, Remove and Clear of its key, also when the Keychain
 // refuses. A job captures it once its request carries the key; a retry, a later batch or a memo write whose
 // captured generation is no longer the current one is dropped, and the job ends with SGLyricsKeyChangedProblem().
@@ -181,6 +189,10 @@ void SGLyricsCredentialChanged(SGLyricsAI service);
 NSString *SGLyricsKeyChangedProblem(void);
 NSArray<NSNumber *> *SGLyricsAIAvailable(void);
 NSString *SGLyricsAIName(SGLyricsAI service);
+NSArray<NSString *> *SGAIListProviders(void);
+NSString *SGAIProviderName(NSString *tag);
+NSString *SGAIProviderProblem(NSString *tag);
+void SGAIAskForList(NSString *tag, NSString *prompt, NSUInteger count, NSString *things, void (^done)(NSArray<NSString *> *list, NSString *error));
 
 // Gemini's model, picked on its page; gemini-flash-latest until one is.
 #define SGKeyLyricsGeminiModel @"spotifyglass.lyrics.gemini.model"

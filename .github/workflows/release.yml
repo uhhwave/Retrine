@@ -11,7 +11,7 @@ on:
         default: ""
         type: string
       runner:
-        description: "macOS kit runner. After 60 s in the queue the watchdog tries the other pool"
+        description: "macOS kit runner. After 480 s in the queue the watchdog tries the other pool"
         default: macos-latest
         type: choice
         options: [macos-latest, macos-26-intel]
@@ -103,7 +103,7 @@ jobs:
     needs: release-please
     if: ${{ !cancelled() && github.repository == 'oneulddu/Retrine' && (needs.release-please.outputs.tag || inputs.kit_tag) && inputs.runner_hops >= 0 && inputs.runner_hops < 5 }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       actions: write
     steps:
@@ -114,7 +114,7 @@ jobs:
           TAG: ${{ needs.release-please.outputs.tag || inputs.kit_tag }}
           CURRENT_RUNNER: ${{ inputs.runner || 'macos-latest' }}
           HOPS: ${{ inputs.runner_hops || 0 }}
-          RUNNER_WAIT_SECONDS: "60"
+          RUNNER_WAIT_SECONDS: "480"
         shell: python3 -B {0}
         run: |
           import json
@@ -192,10 +192,15 @@ jobs:
 
       - uses: ./.github/actions/setup-theos
       - name: Set up Rust for Clover
+        id: clover
         if: hashFiles('vendor/clover-wgsl/Cargo.lock') != ''
+        shell: bash
         run: |
           rustup target add aarch64-apple-ios
           echo "CLOVER_CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" >> "$GITHUB_ENV"
+          git rev-parse HEAD:vendor/clover-wgsl | sed 's/^/tree=/' >> "$GITHUB_OUTPUT"
+          rustc -Vv | shasum -a 256 | awk '{print "rustc="$1}' >> "$GITHUB_OUTPUT"
+          xcodebuild -version | sed -n 's/^Build version /xcode=/p' >> "$GITHUB_OUTPUT"
       - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
         if: hashFiles('vendor/clover-wgsl/Cargo.lock') != ''
         with:
@@ -203,6 +208,11 @@ jobs:
             ${{ env.CLOVER_CARGO_HOME }}/registry/index
             ${{ env.CLOVER_CARGO_HOME }}/registry/cache
           key: clover-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('vendor/clover-wgsl/Cargo.lock') }}
+      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5
+        if: hashFiles('vendor/clover-wgsl/Cargo.lock') != ''
+        with:
+          path: vendor/clover-wgsl/build/target
+          key: clover-target-${{ runner.os }}-${{ runner.arch }}-${{ steps.clover.outputs.rustc }}-${{ steps.clover.outputs.xcode }}-${{ steps.clover.outputs.tree }}
 
       - name: Check the iOS SDK
         env:

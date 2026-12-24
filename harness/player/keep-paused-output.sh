@@ -9,6 +9,7 @@ trap 'rm -rf "$OUT"' EXIT
 xcrun --sdk iphonesimulator clang -target "$(uname -m)-apple-ios17.0-simulator" -fobjc-arc -O1 \
     -I"$SRC" -I"$SRC/Shared/Player" -I"$OUT" -Wno-deprecated-declarations \
     "$HERE/keep-paused-output.m" "$SRC/Shared/Player/SGMixerLimit.m" "$SRC/Shared/Player/SGTimePitch.m" \
+    "$SRC/Shared/Player/SGTrimSilence.m" -framework Accelerate \
     "$SRC/Core/SGRebind.m" "$SRC/Core/SGLog.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGUIMode.m" "$SRC/Core/SGFlagForce.m" \
     -framework UIKit -framework Foundation -framework AVFoundation -framework AudioToolbox -framework QuartzCore \
     -o "$OUT/keep-paused-output"

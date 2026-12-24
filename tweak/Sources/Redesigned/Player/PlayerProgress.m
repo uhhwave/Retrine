@@ -1,6 +1,7 @@
 // DurationTrackerImpl publishes to Combine before it gets anywhere near the slider. Stop its clock,
 // not just the final UIKit write. Spotify still owns the link, its target, and its requested pause.
 #import "Player.h"
+#import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 #import "Core/SGUIMode.h"
 #import "Redesigned/Kit/SGRRestyle.h"
 #import "Shared/Player/PlayerEvents.h"
@@ -33,7 +34,7 @@
 static char kClock, kFireHook, kWriters, kRail;
 static NSHashTable<SGRProgressClock *> *clocks;
 static double trackSeconds, playbackRate;
-static const float slowHz = 10;
+static const float verySlowHz = 5, slowHz = 10, defaultRailHz = 20;
 __thread __unsafe_unretained SGRProgressClock *SGRWritingProgress;
 static BOOL controlsFaded, transitioning, inactive;
 static void (*setPause)(CADisplayLink *, SEL, BOOL);
@@ -94,7 +95,9 @@ static BOOL visible(UIView *view, BOOL *sticky) {
     UIWindow *window = view.window;
     if (!window || SGRSceneBackgrounded(window) || SGRPlayerLandscapeCovers(window)) return NO;
     BOOL mini = NO, player = NO, hidden = NO, header = NO;
+    UIView *hiddenLine = sgr_hiddenBarProgress;
     for (UIView *v = view; v; v = v.superview) {
+        if (v == hiddenLine) return NO;
         NSString *name = v.accessibilityIdentifier;
         header |= [name isEqualToString:@"now-playing-sticky-header"];
         mini |= [name isEqualToString:@"SPTNowPlayingBar"];
@@ -129,15 +132,25 @@ static BOOL visible(UIView *view, BOOL *sticky) {
     BOOL asleep = inactive || UIApplication.sharedApplication.applicationState != UIApplicationStateActive;
     BOOL hold = asleep;
     BOOL seen = NO, hasRail = NO, sticky = NO;
-    BOOL slow = trackSeconds > 0 && isfinite(trackSeconds) && playbackRate > 0 && isfinite(playbackRate);
+    if (trackSeconds <= 0 || playbackRate <= 0) {
+        SPTPlayerState *state = SGPlayerState();
+        double seconds = state.duration, rate = state.playbackSpeed;
+        if (seconds > 0 && rate > 0) {
+            trackSeconds = seconds;
+            playbackRate = rate;
+        }
+    }
+    BOOL steady = trackSeconds > 0 && isfinite(trackSeconds) && playbackRate > 0 && isfinite(playbackRate);
+    CGFloat widest = 0;
     for (UIView *v in asleep ? nil : outputs) {
         hold = YES;
         seen |= visible(v, &sticky);
         SGRProgressRail *rail = objc_getAssociatedObject(v, &kRail);
         if (!rail) continue;
         hasRail = YES;
-        slow &= v.window && !rail.tracking && rail.pixels > 0 && isfinite(rail.pixels) &&
-            rail.pixels * MAX(1., playbackRate) <= slowHz * trackSeconds;
+        if (rail.pixels <= 0 && v.window) rail.pixels = railPixels((UISlider *)v);
+        steady &= v.window && !rail.tracking && rail.pixels > 0 && isfinite(rail.pixels);
+        widest = MAX(widest, rail.pixels);
     }
     hold = asleep || (hold && !discovering && !seen);
     BOOL rerun = NO;
@@ -146,14 +159,19 @@ static BOOL visible(UIView *view, BOOL *sticky) {
         if (hold) refreshPending = YES;
         BOOL pause = hold || requested;
         CAFrameRateRange range = self.requestedRange;
-        if (!discovering && !sticky && !pause && hasRail && slow &&
-            (!range.preferred || range.preferred > slowHz) &&
-            (!range.maximum || range.maximum > slowHz)) range = CAFrameRateRangeMake(slowHz, slowHz, slowHz);
+        if (!discovering && !sticky && !pause && hasRail && steady) {
+            double travel = widest * playbackRate;
+            float hz = travel <= verySlowHz * trackSeconds ? verySlowHz : slowHz;
+            if (travel <= slowHz * trackSeconds && (!range.preferred || range.preferred > hz) &&
+                (!range.maximum || range.maximum > hz)) range = CAFrameRateRangeMake(hz, hz, hz);
+            else if (!range.preferred && !range.maximum)
+                range = CAFrameRateRangeMake(defaultRailHz, defaultRailHz, defaultRailHz);
+        }
         if (!CAFrameRateRangeIsEqualToRange(getRange(clock, @selector(preferredFrameRateRange)), range))
             setRange(clock, @selector(setPreferredFrameRateRange:), range);
         if (getPause(clock, @selector(isPaused)) != pause)
             setPause(clock, @selector(setPaused:), pause);
-        // Waiting for the next 20 Hz callback would expose up to 50 ms of stale UI. The callback
+        // Waiting for the next 5 Hz callback would expose up to 200 ms of stale UI. The callback
         // reads the current playback position, not an accumulated tick count.
         if (refreshPending && !pause && !discovering) {
             refreshPending = NO;
@@ -198,7 +216,6 @@ static void recordOutput(UIView *view) {
 }
 
 void SGRProgressSliderWrote(UISlider *slider) {
-    if (!SGRWritingProgress->discovering) return;
     if (!objc_getAssociatedObject(slider, &kRail)) {
         SGRProgressRail *rail = [SGRProgressRail new];
         rail.pixels = railPixels(slider);
@@ -260,9 +277,8 @@ static void hookFire(Class cls, SEL sel) {
         // The digits subclass caches the input after its superclass setter returns, even on a veto.
         for (UIView *label in clock->vetoedLabels) [label setNeedsDisplay];
         [clock->vetoedLabels removeAllObjects];
-        if (!discovering) return;
-        clock->firing = NO;
-        if (!clock->resetOutputs && clock->wrote && bindingComplete(clock)) {
+        if (discovering) clock->firing = NO;
+        if (discovering && !clock->resetOutputs && clock->wrote && bindingComplete(clock)) {
             clock->discovering = NO;
             clock->changed = YES;
         }

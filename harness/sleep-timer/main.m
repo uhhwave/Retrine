@@ -17,6 +17,7 @@ BOOL SGPlayerWatchMusicOutput(SGPlayerOutputWatcher watcher) { outputWatcher = w
 
 @interface SPTPlayerTrack ()
 @property (nonatomic, readwrite) id URI;
+@property (nonatomic, readwrite, copy) NSString *UID;
 @property (nonatomic, readwrite, copy) NSString *provider;
 @property (nonatomic, readwrite) NSDictionary<NSString *, NSString *> *metadata;
 @property (nonatomic, readwrite) NSString *trackTitle;
@@ -202,6 +203,14 @@ int main(void) {
         CHECK(!SGSleepTimerOnLastOfContext(state(b, @[c, a], @[a], YES)), "repeating, mid album: not the last");
         CHECK(!SGSleepTimerOnLastOfContext(state(c, @[a, b], @[b, a], NO)), "not repeating, a track played before to come: not the last");
         CHECK(!SGSleepTimerOnLastOfContext(state(b, @[@"not a track", c], @[a], NO)), "what is not a track is skipped");
+        SPTPlayerTrack *first = track(@"a", @"context", nil), *duplicate = track(@"a", @"context", nil);
+        first.UID = @"item-1";
+        duplicate.UID = @"item-2";
+        CHECK(!SGSleepTimerOnLastOfContext(state(first, @[duplicate], @[], YES)), "adjacent playlist duplicates are distinct items");
+        CHECK(!SGSleepTimerOnLastOfContext(state(b, @[duplicate], @[first], YES)), "a duplicate of a previous item is not a wrap");
+        SPTPlayerTrack *wrapped = track(@"a", @"context", nil);
+        wrapped.UID = @"item-1";
+        CHECK(SGSleepTimerOnLastOfContext(state(duplicate, @[wrapped], @[first], YES)), "repeating reaches the first playlist item again");
 
         // The timer, in real time.
         sg_player = [MockPlayer new];
@@ -333,6 +342,24 @@ int main(void) {
         runFor(0.4);
         CHECK(sg_player.pauses == 7 && sg_gain == 1, "fade Off: paused at the end at full volume");
         runFor(1.2);
+
+        for (NSNumber *fade in @[@0, @1]) {
+            sg_fadeChoice = fade;
+            sg_player.state = state(a, @[b], @[], NO);
+            sg_player.state.playbackSpeed = 3;
+            sg_positionMs = 96350;
+            SGSetSleepTimer(SGSleepTimerEndOfTrack, 0);
+            NSInteger asks = sg_playerAsks;
+            for (int tick = 1; tick <= 4; tick++) {
+                sg_positionMs += 750;
+                HarnessClockAdvance(.25);
+            }
+            CHECK(!sg_player.state.isPaused && (fade.integerValue || asks == sg_playerAsks), "3x playback keeps unity samples asleep until the boundary");
+            sg_positionMs = 99500;
+            HarnessClockAdvance(.05);
+            CHECK(sg_player.state.isPaused, "3x playback pauses at the half-second boundary before the next fade tick");
+            HarnessClockAdvance(1.2);
+        }
 
         sg_fadeChoice = @3;   // 1 minute
         sg_player.state = state(a, @[b, c], @[], NO);

@@ -2,8 +2,7 @@
 // with shuffle, repeat, lyrics and queue buttons (no switch; Redesigned/Player/Player.h's SGRPlayerIPadRegular), Spotify's device button
 // on that card hidden on request (BarConnect.x), glass behind the bar's and the tab bar's stand-ins while
 // the player opens and closes (BarTransition.x), and the bar's rows in Mod Settings
-// (NowPlayingBarSettings.m). The redesign keeps its own copy of the hide switch and its own key; the
-// native look's lives in Native/NowPlayingBar/.
+// (NowPlayingBarSettings.m). The redesign keeps separate hide switches from Native/NowPlayingBar/.
 #import <UIKit/UIKit.h>
 #import "Shared/Connect/ListeningBanner.h"
 
@@ -12,6 +11,8 @@
 // The device button on the card, hidden until switched back on (BarConnect.x), as the Music app's mini player has none.
 // The minimized row's own choice (SGRKeyBarInlineConnect) wins there.
 #define SGRHideBarConnect @"spotifyglass.redesign.hide.barConnect"
+#define SGRHideBarProgress @"spotifyglass.redesign.hide.barProgress"
+extern __weak UIView *sgr_hiddenBarProgress;
 // Whether the card is in the minimized tab bar's row with its device button kept there (NowPlayingBar.x tuckExtras).
 BOOL SGRBarRowKeepsConnect(void);
 // The device button hidden while SGRHideBarConnect is on and the row does not keep it (SGRBarRowKeepsConnect), and
@@ -19,9 +20,6 @@ BOOL SGRBarRowKeepsConnect(void);
 // as the card goes into the row or leaves it, so both read the same state in one pass.
 void SGRBarPlaceConnect(UIView *bar);
 void SGRBarTrackListeningBanner(UIView *tooltip, BOOL listening);
-// Whether `view` stands in one of Spotify's sheets (the DJ request one has the bar's class at its top), where the bar is
-// Spotify's own and the redesign leaves it as it is (NowPlayingBar.x).
-BOOL SGRBarInSheet(UIView *view);
 // Spotify's own flag for the card's add button. Without an override (the Mini player section's row stores one either
 // way, the All flags page may too) the redesign answers it off at launch (NowPlayingBarSettings.m), so the card ends
 // in play and Next as the Music app's does; a reset to stock shows it.

@@ -1,5 +1,6 @@
 #import "Core/SGCore.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Player/SpeedPitch.h"
 #import "Shared/Haptics/Haptics.h"
 #import "SponsorBlock.h"
 
@@ -137,6 +138,10 @@ static BOOL methodMatches(Class cls, SEL selector, const char *result, NSArray<N
         sg_session.schedule = ^dispatch_block_t(double delay, dispatch_block_t fire) { return scheduleBoundary(delay, fire); };
         sg_session.readLive = ^BOOL(NSString *episode, SGSponsorBlockReading *sample) { return readLive(episode, sample); };
         sg_observer = [SGSponsorBlockObserver new];
+        sg_session.trimmedSeconds = ^{ return SGPlayerTrimmedSeconds(); };
+        [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerSilenceTrimmedNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            [sg_observer playerStateDidReport:SGPlayerState()];
+        }];
         SGAddPlayerStateObserver(sg_observer);
         if (SGPlayerState()) [sg_observer playerStateDidReport:SGPlayerState()];
     });

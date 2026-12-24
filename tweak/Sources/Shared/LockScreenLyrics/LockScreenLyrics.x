@@ -426,7 +426,7 @@ static void lookNow(void) {
 
 %hook MPNowPlayingInfoCenter
 - (void)setNowPlayingInfo:(NSDictionary *)info {
-    if (sg_resending) {
+    if (sg_resending || self != MPNowPlayingInfoCenter.defaultCenter) {
         %orig;
         return;
     }
@@ -464,6 +464,7 @@ static void lookNow(void) {
 }
 
 - (NSDictionary *)nowPlayingInfo {
+    if (self != MPNowPlayingInfoCenter.defaultCenter) return %orig;
     NSDictionary *info;
     @synchronized (sg_lock) {
         info = sg_spotifyInfo;
@@ -520,9 +521,11 @@ static void lookNow(void) {
     [NSNotificationCenter.defaultCenter addObserverForName:SGLockArtworkOverrideChanged object:nil queue:nil
         usingBlock:^(NSNotification *note) { tick(NO); }];
 #endif
-    [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerSpeedDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-        [player playerStateDidReport:SGPlayerState()];
-    }];
+    for (NSString *name in @[SGPlayerSpeedDidChangeNotification, SGPlayerSilenceTrimmedNotification]) {
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+            [player playerStateDidReport:SGPlayerState()];
+        }];
+    }
     // A translation saved while the player is paused has no tick to pick it up (Shared/LyricsTranslation).
     // Heard on the writing thread and handed to main without waiting (AGENTS.md).
     for (NSNotificationName name in @[SGLyricsTranslationSavedNotification, SGLyricsTranslationsDidChangeNotification]) {

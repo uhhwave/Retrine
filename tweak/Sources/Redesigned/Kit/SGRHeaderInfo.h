@@ -20,6 +20,9 @@
 
 extern const CGFloat SGRHeaderInfoBottom;     // 14, under the content
 extern const CGFloat SGRHeaderInfoTitleRise;  // 56, of the content over the picture
+// The width of the text in a header `width` wide, its cover above it: 20pt in from the edges, and on an iPad from the
+// edges of the column the songs stand in.
+CGFloat SGRHeaderTextWidth(CGFloat width);
 BOOL SGRHeroCoversStatusBar(UIView *hero);
 
 // Independent header layouts; an album's animated cover still fills the hero in Card mode.
@@ -51,6 +54,7 @@ typedef struct { CGFloat titleTop, playTop; } SGRHeaderPlacement;
 - (void)sgr_refreshTheme;
 // YES when anything shown changed. nil or empty hides that line.
 - (BOOL)showTitle:(NSString *)title creator:(NSString *)creator length:(NSString *)length about:(NSString *)about;
+- (BOOL)showAbout:(NSString *)about;
 // Spotify's own control behind the creator line -- the album's artist row, the playlist's collaborators
 // button -- so a tap on the line opens whoever made it, and several of them open Spotify's own picker.
 // The line keeps its color: it is the page's one piece of secondary text, not a link to be tinted. nil
@@ -143,4 +147,4 @@ UIImageView *SGRCreatorPicture(UIView *root);
 // The name is the first label shown with text outside every avatar, its picture shown or hidden (an avatar's initial is
 // not it). In the order they
 // read, leading first. Empty when there is none, and when the line shows no name label to measure them against.
-NSArray<UIImageView *> *SGRCreatorFaces(UIView *root);
+NSArray<UIImageView *> *SGRCreatorFaces(UIView *root, NSString **creator);

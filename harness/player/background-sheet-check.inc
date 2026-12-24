@@ -307,8 +307,8 @@ static SGModRow *shownRow(SGModPage *page, NSString *title) {
 }
 
 - (void)runBackgroundSheet {
-    extern void SGRHarnessCheckAttributionSheet(void);
-    SGRHarnessCheckAttributionSheet();
+    extern void SGRHarnessCheckAttributionSheet(UIViewController *, dispatch_block_t);
+    __block BOOL checkedSheet = NO;
     UIViewController *root = self.window.rootViewController;
     UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
     [root.view addSubview:button];
@@ -339,7 +339,10 @@ static SGModRow *shownRow(SGModPage *page, NSString *title) {
         row.chosen([row.menu indexOfObject:choice]);
     };
     runScript(@[
-        @[PLAYER_GATE(SGRPlayerIsVisible() && self.window.isKeyWindow), ^{ open(); [button removeFromSuperview]; }],
+        @[PLAYER_GATE(SGRPlayerIsVisible() && self.window.isKeyWindow), ^{
+            SGRHarnessCheckAttributionSheet(root, ^{ checkedSheet = YES; });
+        }],
+        @[PLAYER_GATE(checkedSheet), ^{ open(); [button removeFromSuperview]; }],
         @[@0, ^{ HARNESS_CHECK(!root.presentedViewController); [root.view addSubview:button]; open(); current = NO; }],
         @[@0, ^{ HARNESS_CHECK(!root.presentedViewController); current = YES; open(); open(); }],
         @[PLAYER_GATE(root.presentedViewController && !root.presentedViewController.transitionCoordinator), ^{

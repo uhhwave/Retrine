@@ -15,11 +15,24 @@ BOOL SGRArtistReleaseHidden(NSString *artistURI, NSString *albumURI) {
 }
 
 void SGRArtistSetReleaseHidden(NSString *artistURI, NSString *albumURI, NSString *title, NSString *artistName, BOOL hidden) {
-    if (!SGSpotifyValidURI(artistURI, @"artist") || !SGSpotifyValidURI(albumURI, @"album")) return;
+    if (albumURI) SGRArtistSetReleasesHidden(artistURI, @{albumURI:title ?: @""}, artistName, hidden);
+}
+
+void SGRArtistSetReleasesHidden(NSString *artistURI, NSDictionary<NSString *, NSString *> *titles, NSString *artistName, BOOL hidden) {
+    if (!SGSpotifyValidURI(artistURI, @"artist")) return;
+    if (!NSThread.isMainThread) {
+        NSDictionary *snapshot = [titles copy];
+        dispatch_async(dispatch_get_main_queue(), ^{ SGRArtistSetReleasesHidden(artistURI, snapshot, artistName, hidden); });
+        return;
+    }
     NSMutableDictionary *all = [SGRArtistHiddenReleases() mutableCopy];
     NSMutableDictionary *releases = [all[artistURI] mutableCopy] ?: [NSMutableDictionary dictionary];
-    if (hidden) releases[albumURI] = @[title ?: @"", artistName ?: @""];
-    else [releases removeObjectForKey:albumURI];
+    for (NSString *album in titles) {
+        if (!SGSpotifyValidURI(album, @"album")) continue;
+        if (hidden) releases[album] = @[titles[album], artistName ?: @""];
+        else [releases removeObjectForKey:album];
+    }
+    if ([releases isEqual:all[artistURI] ?: @{}]) return;
     all[artistURI] = releases.count ? releases : nil;
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     if (all.count) [defaults setObject:all forKey:SGRKeyArtistHiddenReleases];
@@ -29,6 +42,8 @@ void SGRArtistSetReleaseHidden(NSString *artistURI, NSString *albumURI, NSString
 
 @interface SGRReleaseHold : NSObject <UIGestureRecognizerDelegate>
 @property (nonatomic, copy) SGRHeldRelease held;
+@property (nonatomic, copy) void (^selectRelease)(NSString *);
+@property (nonatomic, copy) void (^editRelease)(NSString *, NSString *);
 @end
 
 @implementation SGRReleaseHold
@@ -50,6 +65,10 @@ void SGRArtistSetReleaseHidden(NSString *artistURI, NSString *albumURI, NSString
     NSString *album = self.held(cell, &artist, &title, &name);
     UIViewController *top = SGTopController();
     if (!album || !top) return;
+    if (self.editRelease && !SGSpotifyValidURI(album, @"album")) {
+        self.editRelease(artist, album);
+        return;
+    }
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:title
         message:SGL(@"settings.artist.hidden_releases.hide.message", @"Only on this artist’s page and its Show all list. Bring it back in Screens › Artists › Hidden releases.")
         preferredStyle:UIAlertControllerStyleActionSheet];
@@ -57,6 +76,18 @@ void SGRArtistSetReleaseHidden(NSString *artistURI, NSString *albumURI, NSString
                                               style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
         SGRArtistSetReleaseHidden(artist, album, title, name, YES);
     }]];
+    if (self.editRelease) {
+        [sheet addAction:[UIAlertAction actionWithTitle:SGL(@"settings.artist.disc.edit", @"Edit release")
+                                                  style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            self.editRelease(artist, album);
+        }]];
+    }
+    if (self.selectRelease) {
+        [sheet addAction:[UIAlertAction actionWithTitle:SGL(@"settings.pixie.library.select", @"Select")
+                                                  style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            self.selectRelease(album);
+        }]];
+    }
     [sheet addAction:[UIAlertAction actionWithTitle:SGL(@"common.cancel", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = cell;
     sheet.popoverPresentationController.sourceRect = cell.bounds;
@@ -65,9 +96,12 @@ void SGRArtistSetReleaseHidden(NSString *artistURI, NSString *albumURI, NSString
 }
 @end
 
-void SGRArtistAddReleaseHold(UICollectionViewCell *cell, SGRHeldRelease held) {
+void SGRArtistAddReleaseHold(UICollectionViewCell *cell, SGRHeldRelease held, void (^selectRelease)(NSString *),
+                             void (^editRelease)(NSString *, NSString *)) {
     SGRReleaseHold *handler = [SGRReleaseHold new];
     handler.held = held;
+    handler.selectRelease = selectRelease;
+    handler.editRelease = editRelease;
     UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:handler action:@selector(held:)];
     hold.delegate = handler;
     hold.delaysTouchesEnded = NO;

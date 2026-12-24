@@ -21,8 +21,7 @@
 #import "Shared/WireGuard/SGWGCore.h"
 #endif
 
-// Every key of the mod's is under one prefix, so a reset is a sweep of the defaults with the stock
-// marker of SGPrefs.h left behind; the hooks read them at launch, so it ends in a restart.
+// Reset preferences, not the history of which introductions have already been shown.
 static void resetAll(void) {
     // Spotify's own settings that AutoMix and Lossless changed go back first, while the keys that hold them are there.
     SGAutoMixApply(NO);
@@ -31,6 +30,8 @@ static void resetAll(void) {
     NSUInteger removed = 0;
     for (NSString *key in [store persistentDomainForName:NSBundle.mainBundle.bundleIdentifier].allKeys) {
         if (![key hasPrefix:@"spotifyglass."]) continue;
+        if ([key isEqualToString:SGKeyOnboardingSeen] || [key isEqualToString:SGKeyWhatsNewSeen]) continue;
+        if ([key isEqual:SGKeyVitrineDJQueues]) continue;
         [store removeObjectForKey:key];
         removed++;
     }
@@ -262,7 +263,8 @@ UIViewController *SGAboutPage(void) {
           SGL(@"settings.mod.language.vietnamese", @"Tiếng Việt"),
           SGL(@"settings.mod.language.russian", @"Русский"),
           SGL(@"settings.mod.language.chinese", @"简体中文"),
-          SGL(@"settings.mod.language.czech", @"Čeština")], 0);
+          SGL(@"settings.mod.language.czech", @"Čeština"),
+          SGL(@"settings.mod.language.ukrainian", @"Українська")], 0);
     language.choiceFooter = SGL(@"settings.mod.language.footer", @"Applies after you restart Spotify.");
     SGModRow *reset = SGWithSymbol(SGActionRow(SGL(@"settings.mod.reset.title", @"Reset all settings"), nil, ^{ confirmReset(); }), @"trash");
     reset.color = SGRed();
@@ -279,6 +281,8 @@ UIViewController *SGAboutPage(void) {
     NSMutableArray<SGModRow *> *links = [NSMutableArray array];
     if (SGRepoURL) [links addObject:SGWithSymbol(SGLinkRow(@"GitHub", nil, SGRepoURL), @"chevron.left.forwardslash.chevron.right")];
     [links addObjectsFromArray:@[
+        SGWithSymbol(SGLinkRow(@"Discord", nil, SGDiscordURL), @"bubble.left.and.bubble.right"),
+        SGWithSymbol(SGLinkRow(@"Telegram", nil, SGTelegramURL), @"paperplane"),
         SGWithSymbol(SGPageRow(SGL(@"settings.mod.licenses.title", @"Licenses"), ^UIViewController *{ return SGLicensesPage(); }), @"doc.text"),
         SGWithSymbol(SGActionRow(SGL(@"settings.mod.tour.title", @"Welcome tour"), nil, ^{ SGShowOnboarding(); }), @"map"),
     ]];

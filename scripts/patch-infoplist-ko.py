@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Localize overlay permission prompts in all Korean and Czech InfoPlist.strings.
+"""Localize overlay permission prompts in Korean, Czech and Ukrainian InfoPlist.strings.
 
 Usage: patch-infoplist-ko.py <ipa|app> <Payload/X.app/> [original-ipa]
 Pass the original IPA after injection: the overlay may already have supplied
@@ -25,6 +25,9 @@ PROMPTS = {
     "cs": ("Gesta AirPods a Prostorový hlas čtou pohyb tvojí hlavy. Dvojím kývnutím označíš skladbu jako oblíbenou, "
            "zavrtěním ji přeskočíš a hlas v Karaoke zůstane před tebou, i když otočíš hlavu.",
            "Hledá reproduktory a zařízení v okolí pro Spotify Connect a Cast."),
+    "uk": ("Жести AirPods і просторовий голос використовують дані про рухи голови. Двічі кивніть, щоб уподобати пісню, "
+           "або похитайте головою, щоб пропустити її. У караоке голос звучатиме спереду, навіть коли ви повертаєте голову.",
+           "Пошук динаміків і пристроїв поблизу для Spotify Connect і Cast."),
 }
 
 
@@ -143,7 +146,7 @@ def patch(ipa, app_dir, original):
                 if language in PROMPTS:
                     targets[d.name] = PROMPTS[language]
         if not targets:
-            print("warning: app has no Korean or Czech localization; permission prompts unchanged", file=sys.stderr)
+            print(f"warning: no matching app localization ({', '.join(PROMPTS)}); permission prompts unchanged", file=sys.stderr)
             return
         output = {}
         for locale, (motion, local_net) in sorted(targets.items()):

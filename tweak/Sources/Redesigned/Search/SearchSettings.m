@@ -162,6 +162,12 @@ NSArray<SGModSection *> *SGRSearchSections(void) {
             SGSwitchRow(SGL(@"settings.search_tab.result_color.title", @"Top result's color"),
                         SGL(@"settings.search_tab.result_color.subtitle", @"Tint the results page with the first result's artwork"),
                         SGRKeySearchResultColor),
+            SGSwitchRow(SGL(@"settings.search_tab.top_card.title", @"Top result card"),
+                        SGL(@"settings.search_tab.top_card.subtitle", @"The first search result stands out as a card"),
+                        SGRKeySearchTopCard),
+            SGSwitchRow(SGL(@"settings.search_tab.completion.title", @"Search completion"),
+                        SGL(@"settings.search_tab.completion.subtitle", @"The likeliest search completes what you type, the others are a row of pills"),
+                        SGRKeySearchCompletion),
         ]),
     ];
 }

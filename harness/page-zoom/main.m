@@ -20,12 +20,27 @@ void SGRequireClasses(NSArray *names) {
 - (UIGestureRecognizerState)state { return self.reportedState; }
 @end
 
+@interface BarRoot : UIViewController
+@property (nonatomic) BOOL hiddenBar, synchronous;
+@end
+@implementation BarRoot
+- (NSInteger)preferredNavigationBarState { return self.hiddenBar ? 2 : 0; }
+@end
+
 @interface SPNavigationController : UINavigationController <UINavigationControllerDelegate>
 @property (nonatomic, strong) EdgeGesture *testEdge;
 @end
 @implementation SPNavigationController
 - (UIGestureRecognizer *)interactivePopGestureRecognizer { return self.testEdge ?: [super interactivePopGestureRecognizer]; }
 - (NSInteger)pageProbe { return 73; }
+- (void)navigationController:(UINavigationController *)nav willShowViewController:(UIViewController *)page animated:(BOOL)animated {
+    if (![page isKindOfClass:BarRoot.class] || !animated) return;
+    BarRoot *root = (id)page;
+    if (root.synchronous && root.hiddenBar) [nav setNavigationBarHidden:YES animated:YES];
+    [nav.transitionCoordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        if (context.isCancelled) [nav setNavigationBarHidden:NO animated:NO];
+    }];
+}
 - (id<UIViewControllerAnimatedTransitioning>)navigationController:(UINavigationController *)nav
         animationControllerForOperation:(UINavigationControllerOperation)operation
         fromViewController:(UIViewController *)from toViewController:(UIViewController *)to { return nil; }
@@ -390,6 +405,8 @@ void SGRequireClasses(NSArray *names) {
 }
 @end
 
+#import "bar-pop.h"
+
 @interface App : UIResponder <UIApplicationDelegate>
 @property (nonatomic, strong) UIWindow *window;
 @end
@@ -398,6 +415,11 @@ void SGRequireClasses(NSArray *names) {
     harnessMotion = allowMotion;
     NSLog(@"[harness] page zoom launched");
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"checkBar"]) {
+        self.window.traitOverrides.displayScale = 3;
+        self.window.rootViewController = [[BarPop alloc] initWithRootViewController:[BarRoot new]];
+        return YES;
+    }
     self.window.rootViewController = [[SPNavigationController alloc] initWithRootViewController:[SourcePage new]];
     return YES;
 }

@@ -49,7 +49,7 @@ void SGRPlaylistShowPage(UIView *view) {
 
 // The field goes under the page as its bottom-most view and the repaint hook keeps what Spotify paints over it
 // clear. The same for the playlist page and for the page of the songs the user liked by one artist, which is
-// Liked Songs' header kit with no cover: its field stays the neutral one.
+// Liked Songs' header kit with the artist's photo.
 static SGRArtworkField *putFieldUnder(UIView *page) {
     SGRDisableLargeTitle(SGRNavigationPage(page).navigationItem);
     sgr_playlistRoot = page;
@@ -75,12 +75,11 @@ static SGRArtworkField *putFieldUnder(UIView *page) {
 %end
 
 // The songs liked by one artist (CollectionArtistView: the list, then the 207pt header over it, as here).
-// No cover to wait for, so the page is not held.
 %hook _TtC27CollectionArtist_ArtistImpl30CollectionArtistViewController
 - (void)viewDidLayoutSubviews {
     %orig;
     UIView *page = ((UIViewController *)self).viewIfLoaded;
-    if (page && page.bounds.size.height >= 200) putFieldUnder(page);
+    if (page && page.bounds.size.height >= 200) [putFieldUnder(page) holdPage:page];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -102,7 +101,13 @@ static SGRArtworkField *putFieldUnder(UIView *page) {
     UIScrollView *list = (UIScrollView *)self;
     if (list.backgroundColor && SGIsBaseSurface(list.backgroundColor.CGColor)) list.backgroundColor = UIColor.clearColor;
     for (UIView *sub in list.subviews) {
-        if ([sub isMemberOfClass:UICollectionViewCell.class]) SGRClearCellPaint(sub);
+        if (![sub isMemberOfClass:UICollectionViewCell.class]) continue;
+        SGRClearCellPaint(sub);
+        // A new one gets its label after this pass. A short playlist may have no next pass.
+        static char kSeenKey;
+        if (objc_getAssociatedObject(sub, &kSeenKey)) continue;
+        objc_setAssociatedObject(sub, &kSeenKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        dispatch_async(dispatch_get_main_queue(), ^{ if (sub.superview == list) SGRClearCellPaint(sub); });
     }
 }
 %end
@@ -115,6 +120,7 @@ static SGRArtworkField *putFieldUnder(UIView *page) {
     %orig;
     UIView *list = (UIView *)self;
     if (![list.accessibilityIdentifier isEqualToString:SGRCollectionArtistListIdentifier]) return;
+    SGRPlaylistArtistListed((UITableView *)self);
     if (list.backgroundColor && SGIsBaseSurface(list.backgroundColor.CGColor)) list.backgroundColor = UIColor.clearColor;
 }
 %end

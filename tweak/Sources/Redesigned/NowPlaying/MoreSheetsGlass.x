@@ -1,4 +1,5 @@
 #import "Core/SGCore.h"
+#import <objc/runtime.h>
 #import "Redesigned/Kit/SGRSurface.h"
 #import "Shared/ContextMenu/SGMenuPageURI.h"
 
@@ -32,6 +33,71 @@ static BOOL attributionSpinner(UIViewController *content) {
 // available height, while an unset height makes the hugging detent full screen.
 static const CGFloat kAttributionProgressHeight = 144;
 
+static BOOL attributionSizeReady(UIViewController *page) {
+    UIViewController *content = attributionContent(page);
+    if (attributionSpinner(content)) return page.preferredContentSize.height == kAttributionProgressHeight;
+    if ([content isKindOfClass:NSClassFromString(@"Artist_ArtistAttributionPageImpl.ArtistAttributionBottomSheetViewController")]) {
+        // viewWillAppear reports padding alone before the row stack is laid out.
+        UIView *rows = SGFirstView(content.viewIfLoaded, ^BOOL(UIView *v) {
+            return [v.accessibilityIdentifier isEqual:@"Encore.StackView"];
+        });
+        if (rows && CGRectGetHeight(rows.bounds) == 0) return NO;
+    }
+    return YES;
+}
+
+@interface SGRAttributionDismissal : NSObject
+@property(nonatomic, weak) UIViewController *page;
+@property(nonatomic) CGSize size;
+@property(nonatomic) BOOL deferred;
+@property(nonatomic) BOOL restoring;
+@end
+@implementation SGRAttributionDismissal
+@end
+
+static char kAttributionDismissal;
+
+static SGRAttributionDismissal *attributionDismissal(UIViewController *owner) {
+    SGRAttributionDismissal *pending = objc_getAssociatedObject(owner, &kAttributionDismissal);
+    if (pending) return pending;
+    id<UIViewControllerTransitionCoordinator> coordinator = owner.transitionCoordinator;
+    if (!owner.isBeingDismissed && !coordinator.initiallyInteractive) return nil;
+    if ([coordinator viewControllerForKey:UITransitionContextFromViewControllerKey] != owner) return nil;
+    pending = [SGRAttributionDismissal new];
+    UIViewController *restingPage = owner.childViewControllers.firstObject;
+    CGSize restingSize = restingPage.preferredContentSize;
+    if (owner.sheetPresentationController && isfinite(restingSize.height) && restingSize.height > 0 &&
+        attributionPage(restingPage) && attributionSizeReady(restingPage)) {
+        pending.page = restingPage;
+        pending.size = restingSize;
+    }
+    UIView *card = owner.viewIfLoaded;
+    while (card && card.superview != coordinator.containerView) card = card.superview;
+    CGPoint center = card.center;
+    BOOL registered = [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        if (!card) return;
+        // A scaled, inset card can still straddle the bottom after UIKit slides it.
+        CGFloat bottom = CGRectGetMaxY(context.containerView.bounds);
+        CGRect end = card.frame;
+        if (CGRectGetMinY(end) < bottom && CGRectGetMaxY(end) > bottom)
+            card.center = CGPointMake(card.center.x, card.center.y + bottom - CGRectGetMinY(end));
+    } completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        if (context.isCancelled) {
+            card.center = center;
+            UIViewController *page = pending.page;
+            if (page.parentViewController == owner && (pending.deferred || !CGSizeEqualToSize(page.preferredContentSize, pending.size))) {
+                pending.restoring = YES;
+                if (!CGSizeEqualToSize(page.preferredContentSize, pending.size)) page.preferredContentSize = pending.size;
+                if (pending.restoring) [owner preferredContentSizeDidChangeForChildContentContainer:page];
+            }
+        }
+        objc_setAssociatedObject(owner, &kAttributionDismissal, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }];
+    if (!registered) return nil;
+    objc_setAssociatedObject(owner, &kAttributionDismissal, pending, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return pending;
+}
+
 %group SGRArtistSheet
 %hook _TtC22NavigationUI_SheetImpl23ContainerViewController
 - (void)viewDidLoad {
@@ -52,22 +118,34 @@ static const CGFloat kAttributionProgressHeight = 144;
         %orig;
         return;
     }
-    UIViewController *content = attributionContent(page);
-    if (attributionSpinner(content) && page.preferredContentSize.height != kAttributionProgressHeight) return;
-    if ([content isKindOfClass:NSClassFromString(@"Artist_ArtistAttributionPageImpl.ArtistAttributionBottomSheetViewController")]) {
-        // viewWillAppear reports padding alone before the row stack is laid out.
-        UIView *rows = SGFirstView(content.viewIfLoaded, ^BOOL(UIView *v) {
-            return [v.accessibilityIdentifier isEqual:@"Encore.StackView"];
-        });
-        if (rows && CGRectGetHeight(rows.bounds) == 0) return;
-    }
-    if (owner.sheetPresentationController && !owner.isBeingPresented) {
-        [owner.sheetPresentationController animateChanges:^{
-            %orig;
-        }];
-    } else {
+    SGRAttributionDismissal *pending = objc_getAssociatedObject(owner, &kAttributionDismissal);
+    if (pending.restoring) {
+        pending.restoring = NO;
         %orig;
+        return;
     }
+    if (!attributionSizeReady(page)) return;
+    UISheetPresentationController *sheet = owner.sheetPresentationController;
+    if (!sheet || owner.isBeingPresented) {
+        %orig;
+        return;
+    }
+    pending = attributionDismissal(owner);
+    if (pending) {
+        CGSize size = page.preferredContentSize;
+        if (!isfinite(size.height) || size.height <= 0) return;
+        pending.page = page;
+        pending.size = size;
+        pending.deferred = YES;
+        return;
+    }
+    if (owner.isBeingDismissed || owner.transitionCoordinator.isInteractive) {
+        %orig;
+        return;
+    }
+    [sheet animateChanges:^{
+        %orig;
+    }];
 }
 %end
 
@@ -92,19 +170,7 @@ static const CGFloat kAttributionProgressHeight = 144;
 - (void)viewWillDisappear:(BOOL)animated {
     %orig;
     UIViewController *owner = attributionSheet((UIViewController *)self);
-    id<UIViewControllerTransitionCoordinator> coordinator = owner.transitionCoordinator;
-    if (!animated || !owner.isBeingDismissed || [coordinator viewControllerForKey:UITransitionContextFromViewControllerKey] != owner) return;
-    UIView *card = owner.viewIfLoaded;
-    while (card && card.superview != coordinator.containerView) card = card.superview;
-    if (!card) return;
-    // The floating card is inset and scaled. Sliding by the content height
-    // can leave its top edge inside the transition container.
-    [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> context) {
-        CGFloat bottom = CGRectGetMaxY(context.containerView.bounds);
-        CGRect end = card.frame;
-        if (CGRectGetMinY(end) < bottom && CGRectGetMaxY(end) > bottom)
-            card.center = CGPointMake(card.center.x, card.center.y + bottom - CGRectGetMinY(end));
-    } completion:nil];
+    if (animated && owner) attributionDismissal(owner);
 }
 %end
 %end

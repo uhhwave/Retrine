@@ -85,6 +85,17 @@ static NSString *primaryGenre(id names) {
     return nil;
 }
 
+// A note without a short form: about three lines, never cut inside a character.
+static NSString *albumTeaser(NSString *note) {
+    static const NSUInteger kTeaserLength = 120;
+    NSString *line = [note componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet].firstObject;
+    if (line.length <= kTeaserLength) return line;
+    NSUInteger end = [line rangeOfComposedCharacterSequenceAtIndex:kTeaserLength].location;
+    NSRange space = [line rangeOfString:@" " options:NSBackwardsSearch range:NSMakeRange(0, end)];
+    if (space.location != NSNotFound && space.location > kTeaserLength / 2) end = space.location;
+    return [[line substringToIndex:end] stringByAppendingString:@"…"];
+}
+
 static NSDictionary *albumMetadataIn(NSArray *records, NSString *artist, NSString *album, NSDictionary *edition, BOOL *conclusiveMiss) {
     if (conclusiveMiss) *conclusiveMiss = NO;
     NSString *artistKey = plain(artist), *editionKey = plain(album);
@@ -136,8 +147,9 @@ static NSDictionary *albumMetadataIn(NSArray *records, NSString *artist, NSStrin
     }
     NSString *shortText = SGMotionEditorialText(dig(match, @"editorialNotes/short"));
     NSString *standard = SGMotionEditorialText(dig(match, @"editorialNotes/standard"));
-    BOOL accepted = shortText.length && standard.length;
-    if (!accepted) reason = @"short/standard editorial text missing or empty after cleanup";
+    if (!shortText.length) shortText = albumTeaser(standard);
+    BOOL accepted = shortText.length > 0;
+    if (!accepted) reason = @"editorial text missing or empty after cleanup";
     catalogDiagnostic(identity, accepted ? @"accepted" : reason,
         accepted ? @"accept: exact edition and editorial text" : [@"refuse: " stringByAppendingString:reason]);
     NSString *genre = primaryGenre(match[@"genreNames"]);
@@ -145,7 +157,7 @@ static NSDictionary *albumMetadataIn(NSArray *records, NSString *artist, NSStrin
     NSMutableDictionary *result = [NSMutableDictionary dictionary];
     if (accepted) {
         result[@"short"] = shortText;
-        result[@"standard"] = standard;
+        result[@"standard"] = standard.length ? standard : shortText;
     }
     result[@"genre"] = genre;
     return result;

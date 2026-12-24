@@ -3,6 +3,7 @@
 #define SGSearchTrackRowIdentifier @"Components.UI.TrackRowSearch"
 
 @interface SGSongRow : NSObject
++ (BOOL)albumTrackDisabled:(UIView *)content;
 + (NSString *)searchTrack:(UIView *)content;
 + (UIView *)searchContent:(UIView *)row;
 + (UIView *)subtitleIn:(UIView *)row;

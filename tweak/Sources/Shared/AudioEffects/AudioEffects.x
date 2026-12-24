@@ -122,13 +122,22 @@ static void readOut(SGAudioOutputReader reader, AudioUnitRenderActionFlags flags
 
 // Shared/Player admits these callbacks, with its always-run per-output control
 // between the effects and the reader. Refusal bypasses effects, never attenuation.
-static BOOL renderEffects(float *left, float *right, UInt32 frames, double rate) {
+static uint64_t sg_processedAt;
+
+BOOL SGAudioMusicAlone(uint64_t hostTime, float *mono, uint32_t frames) {
+    if (hostTime != sg_processedAt) return NO;
+    SGDSPEngine *engine = atomic_load_explicit(&sg_engine, memory_order_acquire);
+    return engine && SGDSPEngineMusic(engine, mono, frames);
+}
+
+static BOOL renderEffects(float *left, float *right, UInt32 frames, double rate, uint64_t hostTime) {
     if (atomic_load_explicit(&sg_running, memory_order_acquire) &&
         atomic_load_explicit(&sg_restartComplete, memory_order_acquire) == atomic_load_explicit(&sg_restartRequested, memory_order_acquire)) {
         SGDSPEngine *engine = atomic_load_explicit(&sg_engine, memory_order_acquire);
         // A new rate is being set up on the queue: until then the sound passes as it is.
         if (engine && SGDSPEngineSampleRate(engine) == rate) {
             SGDSPEngineProcessEffects(engine, left, right, frames);
+            sg_processedAt = hostTime;
             return YES;
         }
     }
@@ -198,6 +207,7 @@ static NSString *effectName(NSString *effect) {
         SGKeyDSPCompander: @"compander", SGKeyDSPBass: @"bass boost", SGKeyDSPEqualizer: @"equalizer", SGKeyDSPGraphicEq: @"graphic EQ",
         SGKeyDSPConvolver: @"convolver", SGKeyDSPDDC: @"DDC", SGKeyDSPLiveprog: @"Liveprog", SGKeyDSPReverb: @"reverb",
         SGKeyDSPStereoWide: @"stereo widening", SGKeyDSPCrossfeed: @"crossfeed", SGKeyDSPTube: @"analog modeling",
+        SGKeyDSPAmbient: @"ambient sound",
     };
     return names[effect] ?: effect;
 }
@@ -358,6 +368,10 @@ static void setEffect(SGDSPEngine *engine, NSString *effect, BOOL on) {
         double drive = SGDSPNumber(SGKeyDSPTubeDrive);
         SGDSPEngineSetTube(engine, on, drive);
         what = [NSString stringWithFormat:@"analog modeling %@, %.1f dB", onOff(on), drive];
+    } else if ([effect isEqualToString:SGKeyDSPAmbient]) {
+        double level = SGDSPNumber(SGKeyDSPAmbientLevel);
+        SGDSPEngineSetAmbient(engine, on, (int)SGDSPNumber(SGKeyDSPAmbientSound), level);
+        what = [NSString stringWithFormat:@"ambient sound %@, %@, %.0f%%", onOff(on), choice(SGDSPAmbientSoundNames(), SGKeyDSPAmbientSound), level];
     } else {
         return;
     }
@@ -369,7 +383,7 @@ static NSString *const kSlotKeys[SlotCount] = {
     [SlotBass] = SGKeyDSPBass, [SlotEqualizer] = SGKeyDSPEqualizer, [SlotGraphicEq] = SGKeyDSPGraphicEq,
     [SlotDDC] = SGKeyDSPDDC, [SlotCompander] = SGKeyDSPCompander, [SlotTube] = SGKeyDSPTube,
     [SlotLiveprog] = SGKeyDSPLiveprog, [SlotWide] = SGKeyDSPStereoWide, [SlotCrossfeed] = SGKeyDSPCrossfeed,
-    [SlotConvolver] = SGKeyDSPConvolver, [SlotReverb] = SGKeyDSPReverb,
+    [SlotConvolver] = SGKeyDSPConvolver, [SlotReverb] = SGKeyDSPReverb, [SlotAmbient] = SGKeyDSPAmbient,
 };
 
 static unsigned slotMask(NSString *effect) {
@@ -424,7 +438,7 @@ static void tend(void) {
     }
 }
 
-// The engine is read out once a second while it runs. With the switch off there is nothing in it to
+// The engine is read out periodically while it runs. With the switch off there is nothing in it to
 // read, so the source is suspended rather than left ticking for the rest of the app's life: the engine
 // is never freed, and a timer tied to its making would outlive every use of it. Only ever touched from
 // applyMaster, which is to say on applyQueue().
@@ -444,11 +458,13 @@ static BOOL applyMaster(void) {
     uint64_t generation = atomic_load_explicit(&sg_restartRequested, memory_order_acquire);
     SGDSPEngine *engine = atomic_load(&sg_engine);
     if (!SGDSPSwitch(SGKeyDSP)) {
+        // A callback that already fetched renderEffects must not mix after the limiter is removed.
+        BOOL wasRunning = atomic_exchange(&sg_running, false);
         SGPlayerSetOutputEffects(NULL);
         SGPlayerSetOutputControl(NO, 0, 0, 100);
         setTending(NO);
         if (engine) SGDSPEngineCollect(engine);
-        if (atomic_exchange(&sg_running, false)) SGLog(@"dsp: off, Spotify's sound passes as it is");
+        if (wasRunning) SGLog(@"dsp: off, Spotify's sound passes as it is");
         return NO;
     }
     double rate = loadDouble(&sg_rateBits);
@@ -471,7 +487,8 @@ static BOOL applyMaster(void) {
         atomic_store(&sg_engine, engine);
         // A source comes up suspended; setTending below is what starts it.
         sg_tendTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, applyQueue());
-        dispatch_source_set_timer(sg_tendTimer, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), NSEC_PER_SEC, NSEC_PER_SEC / 4);
+        const uint64_t interval = 5 * NSEC_PER_SEC;
+        dispatch_source_set_timer(sg_tendTimer, dispatch_time(DISPATCH_TIME_NOW, interval), interval, NSEC_PER_SEC);
         dispatch_source_set_event_handler(sg_tendTimer, ^{
             tend();
         });

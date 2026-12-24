@@ -2,6 +2,7 @@
 // and devices flags. The Player page that holds them is App/Pages.m's.
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
+#import "Shared/Flags/Flags.h"
 #import "NowPlaying.h"
 #import "Shared/Player/PlayerSettings.h"
 
@@ -45,6 +46,9 @@ SGModRow *SGGlassLyricsRow(void) {
 }
 
 UIViewController *SGQueueSettingsPage(void) {
+    NSString *key = @"ios-feature-queue.is_play_next_context_menu_enabled";
+    SGModRow *playNext = SGFlagRow(SGL(@"settings.player.play_next_menu.title", @"Play next in the context menu"), key);
+    playNext.visible = ^BOOL { return SGFlagCatalogContains(SGGetFlagCatalog(), key); };
     return [[SGModPage alloc] initWithTitle:SGL(@"settings.player.queue_and_devices.title", @"Queue & devices") intro:SGRestartNote sections:@[
         SGSection(SGL(@"settings.player.bottom_sheets.header", @"Bottom sheets"), @[
             SGFlagRow(SGL(@"settings.player.queue_bottom_sheet.title", @"Queue as a bottom sheet"), @"ios-feature-nowplaying.bottom_sheet_queue_enabled"),
@@ -53,7 +57,7 @@ UIViewController *SGQueueSettingsPage(void) {
         ]),
         SGSection(SGL(@"settings.player.queue.header", @"Queue"), @[
             SGFlagRow(SGL(@"settings.player.queue_flip.title", @"Queue flip transition"), @"ios-feature-nowplaying.queue_flip_transition_enabled"),
-            SGFlagRow(SGL(@"settings.player.play_next_menu.title", @"Play next in the context menu"), @"ios-feature-queue.is_play_next_context_menu_enabled"),
+            playNext,
         ]),
     ] footer:nil];
 }

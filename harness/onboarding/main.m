@@ -23,6 +23,7 @@ static BOOL sg_old;
 static NSDictionary *sg_installInfo;
 void CheckSponsorBlockScreens(UIWindow *window);
 void CheckKeptCleanup(UIWindow *window);
+void CheckWhatsNew(UIWindow *window);
 
 @interface NSBundle (SGInstallFixture)
 - (id)sg_installObjectForInfoDictionaryKey:(NSString *)key;
@@ -130,7 +131,7 @@ static int checkInstallWarnings(void) {
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
     self.window.rootViewController = home;
     [self.window makeKeyAndVisible];
-    if ([arguments containsObject:@"kept-cleanup"] || [arguments containsObject:@"sponsorblock-check"]) return;
+    if ([arguments containsObject:@"kept-cleanup"] || [arguments containsObject:@"sponsorblock-check"] || [arguments containsObject:@"whatsnew-check"]) return;
 
     if ([arguments containsObject:@"environment"]) {
         [NSUserDefaults.standardUserDefaults removeObjectForKey:@"spotifyglass.environment.told"];
@@ -175,6 +176,8 @@ static int checkInstallWarnings(void) {
         dispatch_async(dispatch_get_main_queue(), ^{ CheckKeptCleanup(self.window); });
     } else if ([arguments containsObject:@"sponsorblock-check"]) {
         dispatch_async(dispatch_get_main_queue(), ^{ CheckSponsorBlockScreens(self.window); });
+    } else if ([arguments containsObject:@"whatsnew-check"]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ CheckWhatsNew(self.window); });
     }
 }
 

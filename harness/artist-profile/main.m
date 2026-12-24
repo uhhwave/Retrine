@@ -185,6 +185,7 @@ static SPTAuthSessionImplementation *authenticate(NSString *name) {
     [SPTAuthSessionImplementation setFixtureUser:name];
     return [[SPTAuthSessionImplementation alloc] initWithSession:NULL accesspointHandler:NULL credentialsStorage:NULL coreThreadScheduler:nil];
 }
+#import "Shared/SpotifyMetadata/SGSpotifyCollection.h"
 static void checkOwners(void) {
     SPTUserDirectoryManager *directory = login(@"fixture-A");
     HARNESS_CHECK(!SGAccountScope.current && !begin());
@@ -202,7 +203,12 @@ static void checkOwners(void) {
     @autoreleasepool {
         directory = login(@"fixture-A");
         HARNESS_CHECK(SGAccountScope.current);
+        SGAccountScope *scope = SGAccountScope.current;
+        NSArray *page = SGPBParse([scope artistPageRequestAfter:@"cursor" limit:7]);
+        HARNESS_CHECK([SGPBText(SGPBFirst(page, 1)) isEqual:@"fixture-A"] && [SGPBText(SGPBFirst(page, 2)) isEqual:@"artist"]);
+        HARNESS_CHECK([SGPBText(SGPBFirst(page, 3)) isEqual:@"cursor"] && SGPBFirst(page, 4).varint == 7);
         directory = nil;
+        HARNESS_CHECK(![scope artistPageRequestAfter:nil limit:7]);
     }
     [auth canonicalUsername];
     HARNESS_CHECK(!SGAccountScope.current);

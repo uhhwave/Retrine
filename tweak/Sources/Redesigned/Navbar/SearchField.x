@@ -17,6 +17,7 @@
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Navbar/Navbar.h"
 #import "Settings/SGPageTheme.h"
+#import "Shared/WireGuard/SGWGABI.h"
 
 // Spotify's glyph view, resolved at runtime; declared on UIView so the call and the hook below
 // share one declaration.
@@ -97,6 +98,20 @@ static void traceFieldArriving(UIView *button) {
     sampleField(button, 0);
 }
 
+static UIView *fieldGlass(UIView *host) {
+    UIView *glass = SGGlassAt(host, 0);
+    // The listener's material, tint and touch response (Appearance), once per pane: a pass hands back the same one.
+    if ([glass isKindOfClass:UIVisualEffectView.class] && ((UIVisualEffectView *)glass).effect && !objc_getAssociatedObject(glass, &kListenerGlassKey) && !SGBelowiOS26()) {
+        ((UIVisualEffectView *)glass).effect = SGRGlassEffect();
+        objc_setAssociatedObject(glass, &kListenerGlassKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    UIUserInterfaceStyle style = SGPageColors ? SGPageColors.style : UIUserInterfaceStyleDark;
+    if (glass.overrideUserInterfaceStyle != style) glass.overrideUserInterfaceStyle = style;
+    glass.frame = host.bounds;
+    SGShapeGlass(glass, host.bounds.size.height / 2, YES);
+    return glass;
+}
+
 static void styleSearchField(UIView *button) {
     CGSize size = button.bounds.size;
     if (size.width < 200 || size.height < 40 || size.height > 60) return;
@@ -108,18 +123,7 @@ static void styleSearchField(UIView *button) {
     button.layer.backgroundColor = NULL;
     button.layer.cornerRadius = size.height / 2;
     button.layer.cornerCurve = kCACornerCurveContinuous;
-
-    UIView *glass = SGGlassAt(button, 0);
-    // The listener's material, tint and touch response (Appearance), once per pane: a pass hands back the same one.
-    if ([glass isKindOfClass:UIVisualEffectView.class] && ((UIVisualEffectView *)glass).effect && !objc_getAssociatedObject(glass, &kListenerGlassKey) && !SGBelowiOS26()) {
-        ((UIVisualEffectView *)glass).effect = SGRGlassEffect();
-        objc_setAssociatedObject(glass, &kListenerGlassKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    UIUserInterfaceStyle style = SGPageColors ? SGPageColors.style : UIUserInterfaceStyleDark;
-    if (glass.overrideUserInterfaceStyle != style) glass.overrideUserInterfaceStyle = style;
-    glass.frame = button.bounds;
-    SGShapeGlass(glass, size.height / 2, YES);
-    SGGlassInteractive(button, glass);
+    SGGlassInteractive(button, fieldGlass(button));
 
     UIColor *color = SGRPrimary();
     SGForEachView(button, ^(UIView *v) { fieldInk(v, color); });
@@ -130,6 +134,68 @@ void SGRRefreshSearchField(void) {
     UIView *button = sg_searchField;
     if (button.window) styleSearchField(button);
 }
+
+// The pop animator adds its tap proxy after assembling the stand-ins, before starting the animation.
+%group SGRSearchTransition
+%hook SGRSearchProxy
+- (void)didMoveToSuperview {
+    %orig;
+    UIView *proxy = (UIView *)self, *container = proxy.superview, *field = sg_searchField;
+    if (!container || ![field.accessibilityIdentifier isEqual:@"SearchHeaderFind.SearchBar"]) return;
+
+    UIView *page = field;
+    while (page && page.superview != container) page = page.superview;
+    if (!page) return;
+    NSArray<UIView *> *parts = page.subviews.lastObject.subviews;
+    // SearchToBrowseBarPopAnimator: page bitmap, Browse field bitmap, outgoing field.
+    // The bitmap has the ink but not the live backdrop. Draw the ink above its glass.
+    if (parts.count == 3 && [parts[0] isKindOfClass:UIImageView.class] &&
+        [parts[1] isKindOfClass:UIImageView.class] && parts[1].clipsToBounds &&
+        [parts[2] isMemberOfClass:UIView.class]) {
+        UIImageView *image = (UIImageView *)parts[1];
+        if (!image.image || image.subviews.count) return;
+        UIImageView *ink = [[UIImageView alloc] initWithImage:image.image];
+        ink.frame = image.bounds;
+        ink.contentMode = image.contentMode;
+        image.image = nil;
+        fieldGlass(image).autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        ink.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [image addSubview:ink];
+    }
+}
+%end
+%end
+
+// Push only installs a proxy for SearchBarSearch.BackButton, not the CancelButton layout.
+static void stylePushBacking(UIView *container) {
+    NSArray<UIView *> *siblings = container.subviews;
+    for (NSUInteger i = 1; i < siblings.count; i++) {
+        UIView *backing = siblings[i - 1], *snapshot = siblings[i];
+        if (![backing isMemberOfClass:UIView.class] || ![backing.backgroundColor isEqual:UIColor.whiteColor] ||
+            backing.userInteractionEnabled || !backing.clipsToBounds || !snapshot.clipsToBounds ||
+            !CGRectEqualToRect(backing.frame, snapshot.frame)) continue;
+        backing.backgroundColor = UIColor.clearColor;
+        fieldGlass(backing).autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        return;
+    }
+}
+
+%group SGRSearchPushTransition
+%hook SGRSearchPush
+- (void)animateTransition:(id<UIViewControllerContextTransitioning>)context {
+    // Spotify starts its cached animator inside %orig. Without a destination the builder
+    // completes the transition immediately instead of caching it, so leave that path alone.
+    if ([context viewControllerForKey:UITransitionContextToViewControllerKey])
+        [(id<UIViewControllerAnimatedTransitioning>)self interruptibleAnimatorForTransition:context];
+    %orig;
+}
+- (id)interruptibleAnimatorForTransition:(id<UIViewControllerContextTransitioning>)context {
+    id animator = %orig;
+    stylePushBacking(context.containerView);
+    return animator;
+}
+%end
+%end
 
 %hook _TtCCE16Encore_ButtonKitO16EncoreFoundation6Encore6Button8Tertiary
 - (void)layoutSubviews {
@@ -176,5 +242,14 @@ void SGRRefreshSearchField(void) {
 %ctor {
     if (!SGRedesignedUI()) return;
     %init;
-    SGRequireClasses(@[@"_TtCCE16Encore_ButtonKitO16EncoreFoundation6Encore6Button8Tertiary", @"SPTEncoreIconView"]);
+    NSString *proxyName = @"_TtC18Search_FeatureImplP33_559EC12468D116245D704246CB34AE0722TransitionProxyControl";
+    Class proxy = NSClassFromString(proxyName);
+    if ([proxy isSubclassOfClass:UIControl.class]) %init(SGRSearchTransition, SGRSearchProxy = proxy);
+    NSString *pushName = @"_TtC18Search_FeatureImplP33_559EC12468D116245D704246CB34AE0729BrowseToSearchBarPushAnimator";
+    Class push = NSClassFromString(pushName);
+    if (SGWGMethodMatches(class_getInstanceMethod(push, @selector(animateTransition:)), "v", @[@"@"]) &&
+        SGWGMethodMatches(class_getInstanceMethod(push, @selector(interruptibleAnimatorForTransition:)), "@", @[@"@"])) {
+        %init(SGRSearchPushTransition, SGRSearchPush = push);
+    }
+    SGRequireClasses(@[@"_TtCCE16Encore_ButtonKitO16EncoreFoundation6Encore6Button8Tertiary", @"SPTEncoreIconView", proxyName, pushName]);
 }

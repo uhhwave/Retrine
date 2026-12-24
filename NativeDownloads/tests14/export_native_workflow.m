@@ -18,6 +18,7 @@ static void (^customCommandHandler)(NSString *method,NSString *uri,void (^reply)
 static void (^customReadHandler)(NSString *method,NSData *request,void (^reply)(NSData *,NSString *));
 static NSMutableArray<NSDictionary *> *commandLog;
 static NSString *lastError;
+static void (^resetHandler)(NSString *uri);
 static NSString *const trackURI=@"spotify:track:0123456789012345678901";
 static NSString *const secondURI=@"spotify:track:0123456789012345678902";
 
@@ -61,7 +62,7 @@ void SAPPrepareNativeOffline(BOOL (^requested)(void),void (^reply)(BOOL,NSString
     preparations++;assert(requested());reply(prepareOK,@"synthetic preparation failure");
 }
 void SAPResetEntityOffline(NSString *uri,void (^reply)(BOOL,NSString *)) {
-    nativeResets++;reply(nativeResetAttempted,nil);
+    nativeResets++;if(resetHandler)resetHandler(uri);reply(nativeResetAttempted,nil);
 }
 void SAPCallOfflineCommandOnceWithDisposition(NSString *method,NSData *payload,void (^reply)(NSData *,NSString *,SAPCommandInvocationDisposition)) {
     assert([method isEqual:@"AddDownload"] || [method isEqual:@"RemoveDownload"]);
@@ -93,7 +94,7 @@ static NSArray *recoveryTargets;
 static SAPExportJob *job(BOOL album) {
     state=secondState=contextState=readCount=commands=preparations=writes=completions=nativeResets=resultCode=0;
     prepareOK=YES;holdRead=invalidReply=NO;nativeResetAttempted=YES;lateRead=nil;lastError=nil;
-    customCommandHandler=nil;customReadHandler=nil;commandLog=[NSMutableArray array];
+    customCommandHandler=nil;customReadHandler=nil;resetHandler=nil;commandLog=[NSMutableArray array];
     SAPExportWorkflowFixture *j=[SAPExportWorkflowFixture new];
     j.refreshVerifyDelay=0.01;j.refreshCleanupTimeout=0.5;
     j.targetURI=album?@"spotify:album:0123456789012345678901":trackURI;
@@ -101,6 +102,15 @@ static SAPExportJob *job(BOOL album) {
     if(album)[j.resolved addObject:@{@"uri":secondURI,@"name":@"Second"}];
     j.completion=^(NSArray *files,NSString *error){completions++;lastError=error;};
     activeJob=j;atomic_store(&exporting,true);return j;
+}
+static NSData *context(NSString *uri,NSUInteger code,NSArray<NSString *> *members) {
+    NSMutableData *head=[SAPProtoBytes(1,[uri dataUsingEncoding:NSUTF8StringEncoding])mutableCopy];[head appendData:SAPProtoInteger(2,code)];
+    NSMutableData *info=[SAPProtoBytes(1,head)mutableCopy];
+    for(NSString *member in members) {
+        NSMutableData *entry=[SAPProtoBytes(1,[member dataUsingEncoding:NSUTF8StringEncoding])mutableCopy];[entry appendData:SAPProtoInteger(2,3)];
+        [info appendData:SAPProtoBytes(2,entry)];
+    }
+    return SAPProtoBytes(1,info);
 }
 static NSUInteger countCommands(NSString *method,NSString *uri) {
     NSUInteger n=0;
@@ -545,5 +555,60 @@ int main(void){@autoreleasepool {
     [foreign finish:nil error:@"done"];drain();
     exportCleanupRetryInterval=0.3;
 
-    puts("PASS 32 native export workflows, safe refresh restoration ledger, and cancellable deferred batch admission scenarios; Diagnostics off");
+    // 17-20. A downloaded album or playlist still holds the removed track.
+    NSString *const albumURI=@"spotify:album:0123456789012345678901",*const playlistURI=@"spotify:playlist:0123456789012345678901";
+    __block BOOL held=YES,busyAlbum=NO,playlistHolds=NO,ownDownload=NO;
+    void (^holdTrack)(void)=^{
+        held=YES;busyAlbum=playlistHolds=ownDownload=NO;state=3;
+        resetHandler=^(NSString *uri){assert([uri isEqual:albumURI]);held=NO;state=0;};
+        customCommandHandler=^(NSString *method,NSString *uri,void (^reply)(NSData *,NSString *,SAPCommandInvocationDisposition)){
+            if([uri isEqual:trackURI])ownDownload=[method isEqual:@"AddDownload"];
+            if([method isEqual:@"AddDownload"]){state=3;if([uri isEqual:albumURI])held=YES;}
+            reply(SAPProtoInteger(1,0),nil,SAPCommandInvoked);
+        };
+        customReadHandler=^(NSString *method,NSData *request,void (^reply)(NSData *,NSString *)){
+            if(![method isEqual:@"GetContexts"]){reply(itemsForRequest(request),nil);return;}
+            NSMutableData *all=[context(@"spotify:album:9999999999999999999999",3,@[secondURI])mutableCopy];
+            if(held)[all appendData:context(albumURI,busyAlbum?4:3,@[trackURI,secondURI])];
+            if(ownDownload)[all appendData:context(trackURI,3,@[trackURI])];
+            if(playlistHolds)[all appendData:context(playlistURI,3,@[trackURI])];
+            reply(all,nil);
+        };
+    };
+    void (^drainSlow)(void)=^{
+        NSDate *end=[NSDate dateWithTimeIntervalSinceNow:12];
+        while(!completions&&end.timeIntervalSinceNow>0)[NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        assert(completions==1);
+    };
+    // 17. The holding album is released once, given back, and the file is written. The track is added again
+    // by itself only when it was a download of its own.
+    for(NSUInteger own=0;own<2;own++) {
+        j=job(NO);j.automaticKeyRefresh=YES;holdTrack();ownDownload=own;
+        [j refreshKeysForTracks:@[@{@"uri":trackURI}]];drainSlow();
+        assert(!lastError.length&&writes==1&&nativeResets==1&&held&&ownDownload==own);
+        assert(countCommands(@"AddDownload",albumURI)==1&&countCommands(@"AddDownload",trackURI)==own);
+        assert([commandLog[1][@"uri"]isEqual:albumURI]);
+    }
+    // 18. Cancelled with the album released: it is still given back, exactly once.
+    j=job(NO);j.automaticKeyRefresh=YES;holdTrack();
+    resetHandler=^(NSString *uri){held=NO;state=0;SAPCancelAudioExport();};
+    [j refreshKeysForTracks:@[@{@"uri":trackURI}]];drainSlow();
+    assert(held&&nativeResets==1&&writes==0&&countCommands(@"AddDownload",albumURI)==1&&!ownDownload&&[lastError isEqual:SAPAudioExportCancelledIdentifier]);
+    // 19. A playlist, or an album still downloading, holds it: nothing is released and the reason is reported.
+    for(NSUInteger kind=0;kind<2;kind++) {
+        j=job(NO);j.automaticKeyRefresh=YES;holdTrack();playlistHolds=kind==0;busyAlbum=kind==1;
+        [j refreshKeysForTracks:@[@{@"uri":trackURI}]];drainSlow();
+        assert(held&&nativeResets==0&&writes==0&&countCommands(@"AddDownload",nil)==0&&[lastError hasPrefix:@"Spotify kept"]);
+    }
+    // 20. The native handler refuses to take the album back: the export reports it instead of passing.
+    j=job(NO);j.automaticKeyRefresh=YES;holdTrack();ownDownload=YES;
+    void (^accept)(NSString *,NSString *,void (^)(NSData *,NSString *,SAPCommandInvocationDisposition))=customCommandHandler;
+    customCommandHandler=^(NSString *method,NSString *uri,void (^reply)(NSData *,NSString *,SAPCommandInvocationDisposition)){
+        if([uri isEqual:albumURI]){reply(SAPProtoInteger(1,9),@"album refused",SAPCommandInvoked);return;}
+        accept(method,uri,reply);
+    };
+    [j refreshKeysForTracks:@[@{@"uri":trackURI}]];drainSlow();
+    assert(writes==0&&[lastError isEqual:@"album refused"]&&countCommands(@"AddDownload",albumURI)==1&&state==3);
+
+    puts("PASS 38 native export workflows, safe refresh restoration ledger, and cancellable deferred batch admission scenarios; Diagnostics off");
 }}

@@ -876,6 +876,81 @@ static void djMuteCase(void) {
     SGPCMReplacementCancel();
 }
 
+#import "SGMixerLimit.m"
+
+static _Atomic int64_t mixerTime;
+static int64_t interveningRead;
+static BOOL interruptRebase;
+static int64_t mixerClock(void) {
+    int64_t sample = mixerTime;
+    if (interruptRebase) {
+        interruptRebase = NO;
+        mixerTime += 100;
+        interveningRead = warped(mixerClock);
+    }
+    return sample;
+}
+
+static dispatch_semaphore_t sampled, rebased;
+static int64_t crossingClock(void) {
+    int64_t sample = mixerTime;
+    dispatch_semaphore_signal(sampled);
+    HARNESS_CHECK(!dispatch_semaphore_wait(rebased, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)));
+    return sample;
+}
+
+static void mixerClockCase(void) {
+    sg_realNow = mixerClock;
+    sg_timelines[0].rate = 1;
+    mixerTime = 100;
+    SGMixerLimitSetSpeed(2);
+    mixerTime = 200;
+    HARNESS_CHECK(warped(mixerClock) == 300);
+    interruptRebase = YES;
+    SGMixerLimitSetSpeed(1);
+    HARNESS_CHECK(interveningRead == 500 && warped(mixerClock) == 500);
+    mixerTime = 400;
+    HARNESS_CHECK(warped(mixerClock) == 600);
+    interruptRebase = YES;
+    SGMixerLimitSetSpeed(2);
+    HARNESS_CHECK(interveningRead == 700 && warped(mixerClock) == 700);
+    mixerTime = 600;
+    HARNESS_CHECK(warped(mixerClock) == 900);
+
+    sampled = dispatch_semaphore_create(0);
+    rebased = dispatch_semaphore_create(0);
+    dispatch_group_t readers = dispatch_group_create();
+    __block int64_t crossed;
+    dispatch_group_async(readers, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        crossed = warped(crossingClock);
+    });
+    for (int i = 0; i < 2; i++) {
+        HARNESS_CHECK(!dispatch_semaphore_wait(sampled, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)));
+        mixerTime += 100;
+        SGMixerLimitSetSpeed(i ? 2 : 1);
+        dispatch_semaphore_signal(rebased);
+    }
+    HARNESS_CHECK(!dispatch_group_wait(readers, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)));
+    HARNESS_CHECK(crossed >= 900 && crossed <= 1200 && warped(mixerClock) == 1200);
+
+    for (int i = 0; i < 2; i++) {
+        dispatch_group_async(readers, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            int64_t previous = 1200;
+            for (int j = 0; j < 4096; j++) {
+                int64_t next = warped(mixerClock);
+                HARNESS_CHECK(next >= previous && next <= 10800);
+                previous = next;
+            }
+        });
+    }
+    for (int i = 0; i < 64; i++) {
+        mixerTime += 100;
+        SGMixerLimitSetSpeed(i & 1 ? 2 : 1);
+    }
+    HARNESS_CHECK(!dispatch_group_wait(readers, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)));
+    HARNESS_CHECK(warped(mixerClock) == 10800);
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         HARNESS_CHECK(argc == 3);
@@ -883,6 +958,7 @@ int main(int argc, char **argv) {
         NSUserDefaults *d = [[NSUserDefaults alloc] initWithSuiteName:suite];
         [d removePersistentDomainForName:suite];
         NSString *scenario = @(argv[2]);
+        if ([scenario isEqual:@"mixer"]) mixerClockCase();
         if (![@[@"report",@"mixer"] containsObject:scenario]) {
             sg_songs = [[SGSpeedPitchSongs alloc] initWithDefaults:d];
             if ([scenario isEqual:@"manual"]) manualCases(d);

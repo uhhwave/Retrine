@@ -128,11 +128,14 @@ static void checkAIGaps(void) {
     CHECK(bounded.count == 3 && [bounded[0] length] == 64000 && [bounded[1] length] == 64000 && ![bounded[2] length] && problem.length);
     // Old files may contain whitespace-only "translations". They remain missing after restore.
     NSURL *legacy = [SGLyricsTestCacheRoot() URLByAppendingPathComponent:@"Translations/legacy-gap.ko.json"];
-    NSData *legacyData = [NSJSONSerialization dataWithJSONObject:@{@"First": @"첫째", @"Second": @" \r\n"} options:0 error:nil];
+    NSData *legacyData = [NSJSONSerialization dataWithJSONObject:@{@"First": @"첫째", @"Second": @" \r\n", @"\u2F3C ****": @"마음"} options:0 error:nil];
     CHECK([legacyData writeToURL:legacy atomically:YES]);
-    NSArray<SGKaraokeLine *> *legacyLines = aiLines(@[@"First", @"Second"]);
+    NSArray<SGKaraokeLine *> *legacyLines = aiLines(@[@"First", @"Second", @"心 green"]);
+    legacyLines[2].sourceWords = [aiLines(@[@"心 ****"]).firstObject words];
+    legacyLines[2].filledWords = legacyLines[2].words;
     SGLyricsSyncSavedTranslation(@"legacy-gap", @"ko", legacyLines);
     CHECK([legacyLines[0].translation isEqual:@"첫째"] && !legacyLines[1].translation && !legacyLines[1].translationMade);
+    CHECK([legacyLines[2].translation isEqual:@"마음"]);
     legacyLines[1].translation = @" \n"; legacyLines[1].translationMade = YES;
     SGLyricsSaveTranslation(@"legacy-gap", @"ko", legacyLines);
     SGLyricsSyncSavedTranslation(@"legacy-gap", @"ko", legacyLines);

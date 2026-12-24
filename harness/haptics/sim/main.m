@@ -33,6 +33,10 @@
 #import "../../harness-wait.h"
 #import "fakehaptics.h"
 
+#ifndef HARNESS_OWNERSHIP
+BOOL SGAudioMusicAlone(uint64_t hostTime, float *mono, uint32_t frames) { return NO; }
+#endif
+
 // Shared/Player/PlayerState.x's, which SpeedPitch.x reads for its clock away from 1x: no player here.
 @class SPTPlayerState;
 SPTPlayerState *SGPlayerState(void) {

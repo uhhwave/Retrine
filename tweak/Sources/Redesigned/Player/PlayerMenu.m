@@ -22,11 +22,15 @@
 #import "Core/SGCore.h"
 #import "Redesigned/ContextMenu/ContextMenu.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Player/SongMenu.h"
+#import "Shared/Player/TrackReleasesSheet.h"
+#import "Shared/ContextMenu/MenuLayout.h"
 #import "Shared/Player/SpeedPitch.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsSources/LyricsSources.h"
 #import "Settings/SGPageStyle.h"
 #import "Player.h"
+#import "PlayerTheme.h"
 #import "Redesigned/Lyrics/LyricsTools.h"
 #import "Redesigned/Lyrics/LyricsLook.h"
 #import "Core/SGLocalize.h"
@@ -289,11 +293,17 @@ static NSArray<UIMenuElement *> *playerItems(__weak UIButton *button) {
                                         identifier:@"songCard" handler:^(UIAction *action) {
             if ([identity isEqual:SGRPlayerMenuIdentity()]) SGRShareSongCard(button);
         }]];
+        NSString *canonical = SGSongMenuCanonicalURI(uri);
+        if (SGSpotifyValidURI(canonical, @"track"))
+            [items addObject:[UIAction actionWithTitle:SGL(@"menu.releases", @"View Track Releases") image:symbol(@"square.stack")
+                identifier:SGMenuTrackReleases handler:^(UIAction *action) {
+                    if ([identity isEqual:SGRPlayerMenuIdentity()]) SGShowTrackReleases(canonical, nil);
+                }]];
         BOOL blocked = SGSongBlocked(uri);
         NSString *title = track.trackTitle;
         NSString *artist = track.artistName;
         UIAction *block = [UIAction actionWithTitle:blocked ? SGL(@"settings.songblock.unblock", @"Unblock This Song") : SGL(@"settings.songblock.block", @"Block This Song")
-                                              image:symbol(blocked ? @"hand.raised.slash" : @"hand.raised") identifier:@"blockSong"
+                                              image:symbol(blocked ? @"hand.raised.slash" : @"hand.raised") identifier:SGMenuBlockSong
                                             handler:^(UIAction *action) {
             if ([identity isEqual:SGRPlayerMenuIdentity()] && SGSongBlocked(uri) == blocked)
                 SGSetSongBlocked(uri, title, artist, !blocked);
@@ -353,6 +363,12 @@ static BOOL shownBySpotify(UIView *button, UIView *row) {
         if (view.hidden) return NO;
     }
     return YES;
+}
+
+UIControl *SGRPlayerSaveControl(void) {
+    UIView *row = sg_moreButton.superview;
+    UIControl *add = rowControl(row, @"Components.UI.AddToButton", &kAddKey);
+    return shownBySpotify(add, row) ? add : nil;
 }
 
 static UIAction *titleRowAction(UIControl *button, NSString *title, NSString *symbol, NSString *slot) {
@@ -415,6 +431,14 @@ void SGRPlayerMenuWatch(UIView *button) {
 
 // The Music app's ⋯ glyph beside the title, in the title's color.
 static const CGFloat kMoreGlyphSize = 20;
+
+static void configureMoreGlyph(UIButton *more) {
+    UIImageSymbolConfiguration *size = [UIImageSymbolConfiguration configurationWithPointSize:kMoreGlyphSize weight:UIImageSymbolWeightSemibold];
+    [more setImage:[UIImage systemImageNamed:@"ellipsis" withConfiguration:size] forState:UIControlStateNormal];
+    more.tintColor = UIColor.whiteColor;
+    SGRBindPlayerGlyph(more);
+}
+
 // The slot the ⋯ takes in the row's end, where the row has no add button or keeps it for the star: Spotify's add
 // button's own size.
 static const CGFloat kMoreSlot = 48;
@@ -447,9 +471,7 @@ void SGRPlayerMenuInTitleRow(UIView *title) {
     BOOL created = (sg_moreButton != more);
     if (created) {
         sg_moreButton = more;
-        UIImageSymbolConfiguration *size = [UIImageSymbolConfiguration configurationWithPointSize:kMoreGlyphSize weight:UIImageSymbolWeightSemibold];
-        [more setImage:[UIImage systemImageNamed:@"ellipsis" withConfiguration:size] forState:UIControlStateNormal];
-        more.tintColor = SGRPrimary();
+        configureMoreGlyph(more);
         SGLog(@"redesign player: the ⋯ beside the title, %@%@", !add ? @"in place of no add button"
               : SGRStarAddOn() ? @"in the row's end after the add button" : @"in place of the add button",
               ban ? @" and Spotify's X" : @"");

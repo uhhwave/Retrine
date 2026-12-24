@@ -1,6 +1,7 @@
 #import "Shared/SongStats/Popular.h"
 #import "Shared/SongStats/SongPage.h"
 #import "Shared/SongStats/StreamLabel.h"
+#import "Shared/TrackColors/TrackInk.h"
 
 @interface CreativeWorkFixture : UIViewController
 @property (nonatomic, copy) NSString *spt_pageURI;
@@ -8,6 +9,8 @@
 @implementation CreativeWorkFixture @end
 
 @interface SGSongFixture : UIView
+- (void)setDimmed:(BOOL)dimmed;
+- (void)setPlaylistEnabled:(BOOL)enabled;
 - (void)setRank:(NSInteger)rank preview:(BOOL)preview;
 - (void)setFooter;
 - (void)setSearch;
@@ -180,7 +183,71 @@ static void checkCreditObstacles(BOOL rtl) {
     expect(CGRectGetWidth(streamLine(row, @"2,123,456,789").frame) == 206, @"Add remains protected after the checkmark disappears");
 }
 
+static NSData *creditPixels(UILabel *line) {
+    UIGraphicsImageRendererFormat *format = UIGraphicsImageRendererFormat.defaultFormat;
+    format.scale = 2;
+    format.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:line.bounds.size format:format];
+    UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [line drawTextInRect:line.bounds];
+    }];
+    return CFBridgingRelease(CGDataProviderCopyData(CGImageGetDataProvider(image.CGImage)));
+}
+
+static void checkStreamInk(void) {
+    UIView *row = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 360, 60)];
+    row.traitOverrides.displayScale = 2;
+    row.accessibilityIdentifier = @"Track.Row";
+    UILabel *credit = [[UILabel alloc] initWithFrame:CGRectMake(16, 30, 230, 20)];
+    credit.text = @"Artist";
+    credit.accessibilityIdentifier = @"Track.Row.Content.Subtitle";
+    credit.alpha = 0.75;
+    credit.textColor = [UIColor.grayColor colorWithAlphaComponent:0.5];
+    [row addSubview:credit];
+    UILabel *badge = [[UILabel alloc] initWithFrame:CGRectMake(0, 30, 12, 20)];
+    badge.accessibilityIdentifier = @"Components.UI.ExplicitIcon";
+    badge.text = @"E";
+    [row addSubview:badge];
+    NSData *badgePixels = creditPixels(badge);
+    for (UIColor *ink in @[UIColor.redColor, UIColor.blueColor]) {
+        SGSetTrackInk(row, nil, nil, credit, ink);
+        SGShowStreams(row, @"123");
+        UILabel *line = streamLine(row, @"123");
+        expect(line && line.alpha == 0.75 && !credit.alpha, @"stream line retains the source opacity");
+        UILabel *reference = [[UILabel alloc] initWithFrame:line.bounds];
+        reference.textAlignment = NSTextAlignmentLeft;
+        reference.font = credit.font;
+        NSMutableAttributedString *text = [[NSMutableAttributedString alloc] initWithString:@"▶︎ 123 · "
+            attributes:@{NSForegroundColorAttributeName:credit.textColor}];
+        [text appendAttributedString:[[NSAttributedString alloc] initWithString:@"Artist"
+            attributes:@{NSForegroundColorAttributeName:ink}]];
+        reference.attributedText = text;
+        expect([creditPixels(line) isEqual:creditPixels(reference)] && [badgePixels isEqual:creditPixels(badge)],
+               @"late and refreshed streams color the artist only, leaving count and badge untouched");
+    }
+    SGClearTrackInk(row);
+    SGShowStreams(row, @"123");
+    UILabel *line = streamLine(row, @"123");
+    UILabel *plain = [[UILabel alloc] initWithFrame:line.bounds];
+    plain.textAlignment = NSTextAlignmentLeft;
+    plain.font = credit.font;
+    plain.textColor = credit.textColor;
+    plain.text = @"▶︎ 123 · Artist";
+    expect([creditPixels(line) isEqual:creditPixels(plain)], @"clearing custom ink restores plain stream text");
+    SGSetTrackInk(row, nil, nil, credit, UIColor.greenColor);
+    credit.enabled = NO;
+    SGShowStreams(row, @"123");
+    expect([creditPixels(line) isEqual:creditPixels(plain)], @"disabled credits retain native ink even with a count");
+    credit.enabled = YES;
+    SGShowStreams(row, @"123");
+    SGShowStreams(row, nil);
+    SGClearTrackInk(row);
+    expect(!line.superview && credit.alpha == 0.75 && [creditPixels(line) isEqual:creditPixels(plain)],
+           @"reuse removes stream ink and restores the original artist");
+}
+
 static void checkSongStats(UIWindowScene *scene) {
+    checkStreamInk();
     checkSearchStreams();
     for (int rtl = 0; rtl <= 1; rtl++) {
         checkShortCredit(rtl);
@@ -200,16 +267,26 @@ static void checkSongStats(UIWindowScene *scene) {
     options.accessibilityIdentifier = @"Components.UI.ContextMenuButton-0123456789012345678901";
     [retrieval addSubview:options];
     [cell.contentView addSubview:retrieval];
-    expect(!SGAlbumStreamRow(cell), @"unidentified creative work cannot supply a song");
+    expect(!SGAlbumStreamRow(cell, NULL), @"unidentified creative work cannot supply a song");
     page.spt_pageURI = @"spotify:album:0123456789012345678901";
-    expect(SGAlbumStreamRow(cell) == retrieval, @"album admits the track row");
+    NSString *album = nil;
+    expect(SGAlbumStreamRow(cell, &album) == retrieval && [album isEqual:@"spotify:album:0123456789012345678901"], @"album admits the track row");
     page.spt_pageURI = @"spotify:show:0123456789012345678901";
-    expect(!SGAlbumStreamRow(cell), @"show excludes the same retrieval row and menu ID");
+    expect(!SGAlbumStreamRow(cell, NULL), @"show excludes the same retrieval row and menu ID");
     page.spt_pageURI = @"spotify:episode:0123456789012345678901";
-    expect(!SGAlbumStreamRow(cell), @"episode excludes a reusable song row");
+    expect(!SGAlbumStreamRow(cell, NULL), @"episode excludes a reusable song row");
     [retrieval removeFromSuperview];
     SGSongFixture *fixture = [SGSongFixture new];
     expect(!SGPopularSongIn(fixture).rank, @"release is not a ranked song");
+    [fixture setDimmed:YES];
+    expect([SGSongRow albumTrackDisabled:fixture], @"a dimmed album item is unavailable");
+    [fixture setDimmed:NO];
+    expect(![SGSongRow albumTrackDisabled:fixture], @"a reused active album item can be colored");
+    BOOL disabled = NO;
+    [fixture setPlaylistEnabled:NO];
+    expect([SGLikedTracks renderedTrackIn:fixture disabled:&disabled] && disabled, @"a disabled playlist item retains its identity without custom ink");
+    [fixture setPlaylistEnabled:YES];
+    expect([SGLikedTracks renderedTrackIn:fixture disabled:&disabled] && !disabled, @"a playable playlist item without play state is enabled");
     [fixture setSearch];
     expect([[SGSongRow searchTrack:fixture] isEqual:@"spotify:track:0123456789012345678901"], @"search model URI");
     [fixture setSearchEntity];

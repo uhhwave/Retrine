@@ -40,6 +40,9 @@
 
 CGRect SGRPlayerCoverFrameIn(UIView *host) { return CGRectMake(20,80,260,260); }
 UIColor *SGRPlayerOpeningColor(void) { return UIColor.blackColor; }
+UIView *SGRPlayerOpeningStill(UIImage *image, CGRect bounds) { return nil; }
+BOOL SGRPlayerWantsStill(void) { return NO; }
+void SGRPlayerOpeningCoverChanged(UIView *overlay, BOOL opening) {}
 CGRect SGRPlayerOpeningCoverIn(UIView *host) { return CGRectNull; }
 void SGRPlayerLandOpeningCover(UIView *host) {}
 CGRect SGRPlayerCoverCDFrameIn(UIView *host, CFTimeInterval *phase) { return CGRectNull; }

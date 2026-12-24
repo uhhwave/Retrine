@@ -88,6 +88,7 @@ def build(out, host=False):
         "-fobjc-arc", "-Wno-deprecated-declarations", root / "harness/animated-covers/bar-surface.m",
         root / "harness/animated-covers/transition.m", out / "Morph.m", out / "fields.o", "-I", src / "Redesigned/Player",
         src / "Redesigned/Player/PlayerCoverCD.m",
+        src / "Redesigned/Library/SGRLikedArtwork.m", kit / "SGRDrawnCover.m", src / "Shared/Navigation/TabIcons.m",
         out / "appearance.m", out / "poster.m", "-I", art, "-I", src / "Redesigned/Artist",
         root / "harness/animated-covers/media-fixture.m",
         root / "harness/animated-covers/artist-surface.m",

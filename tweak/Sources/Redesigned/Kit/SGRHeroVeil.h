@@ -26,8 +26,16 @@ static inline CGFloat SGRHeroVeilRamp(CGFloat x) {
 }
 extern const CGFloat SGRStretchHeroDissolve;
 void SGRHeroDissolve(CAGradientLayer *mask, CGRect bounds, CGFloat fade);
+// Over the hero's top for the white status bar, black unless SGRHeroTopScrimColor gives it the page's color.
 void SGRHeroTopScrim(CAGradientLayer *layer, CGRect bounds);
-void SGRHeroTitleScrim(CAGradientLayer *layer, CGRect bounds, CGFloat rise, UIColor *color, CGFloat alpha);
+// The page's color, as strong as white artwork needs behind the status bar's text and easing out from the top.
+void SGRHeroTopScrimColor(CAGradientLayer *layer, UIColor *color);
+// Holds the scrim behind the status bar while `hero` scrolls up under it, never past the hero's foot, where it would
+// end in an edge. Called on every step of the scroll; it draws nothing anew.
+void SGRHeroPinTopScrim(CAGradientLayer *layer, UIView *hero);
+static const CGFloat SGRHeroScrimLead = 48;
+// `alpha` of `color` over the last `rise` points of `bounds`, coming in over the `lead` points above them.
+void SGRHeroTitleScrim(CAGradientLayer *layer, CGRect bounds, CGFloat rise, CGFloat lead, UIColor *color, CGFloat alpha);
 static const CGFloat SGRHeroTitleShade = 0.48;
 
 // A circle through the ramp's start in the middle and 44pt higher at the sides.

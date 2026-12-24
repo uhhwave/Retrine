@@ -91,9 +91,10 @@ static void testControls(UIView *host) {
     check(slider.value == 0.25 && !toggle.on, @"installing the thumb changed the control value");
     if (legacyExpected()) {
         check([slider thumbImageForState:UIControlStateNormal] != original, @"Legacy slider did not replace its native thumb");
-        check(SGGlassSwitchContains(toggle, CGPointMake(-4, CGRectGetMidY(toggle.bounds))), [NSString stringWithFormat:@"Legacy switch did not cover the extra track outside %@", NSStringFromCGRect(toggle.bounds)]);
+        CGPoint track = CGPointMake(-4, CGRectGetMidY(toggle.bounds));
+        check([toggle pointInside:track withEvent:nil], [NSString stringWithFormat:@"Legacy switch did not cover the extra track outside %@", NSStringFromCGRect(toggle.bounds)]);
         SGGlassSwitchDetach(toggle);
-        check(!SGGlassSwitchContains(toggle, CGPointMake(-4, CGRectGetMidY(toggle.bounds))), @"detached switch kept its extended hit target");
+        check(![toggle pointInside:track withEvent:nil], @"detached switch kept its extended hit target");
     } else check([slider thumbImageForState:UIControlStateNormal] == original && !SGGlassSwitchContains(toggle, CGPointZero), @"Chrome restyled a native control");
     [slider removeFromSuperview];
     [toggle removeFromSuperview];

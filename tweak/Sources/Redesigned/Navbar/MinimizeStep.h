@@ -22,6 +22,8 @@ typedef struct {
 static inline bool SGRMinimizeStepEx(SGRMinimizeTrack *track, CGFloat offset, CGFloat top, CGFloat bottom, bool expandsOnUp) {
     if (bottom - top < kSGRMinimizeRange) return track->minimized;
     offset = fmin(fmax(offset, top), bottom);
+    // Self-sizing rows can shorten the list during a fling. The old foot is no longer reachable.
+    track->turn = fmin(track->turn, bottom);
     if (offset <= top + 1) {
         track->minimized = false;
         track->turn = offset;

@@ -17,6 +17,6 @@ xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$(xc
 fi
 # Compile the real shared JSON transport without the unrelated keeper/UI implementation.
 xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$(xcrun --sdk macosx --show-sdk-path)" -iframework "$(xcrun --sdk macosx --show-sdk-path)/System/iOSSupport/System/Library/Frameworks" -fobjc-arc -g -Wall -I"$SRC" -DSG_VERSION=\"0.0.0\" \
-    "$HERE/transport-check.m" "$LS/LyricsRequest.m" "$LS/LyricsHosts.m" "$LS/QQMusic.m" "$LS/SongMatch.m" "$LS/LrcLib.m" "$LS/Lyricsfile.m" "$LS/Genie.m" "$LS/Alsong.m" "$LS/Genius.m" "$LS/Unison.m" "$LS/BiniLyrics.m" "$LS/SGTTML.m" "$LS/TTMLResult.m" "$SRC/Shared/Lyrics/KaraokeTiming.m" "$SRC/Shared/AdBlock/Protobuf.m" \
+    "$HERE/transport-check.m" "$LS/LyricsRequest.m" "$LS/LyricsHosts.m" "$LS/QQMusic.m" "$LS/SongMatch.m" "$LS/LrcLib.m" "$LS/Lyricsfile.m" "$LS/Genie.m" "$LS/Alsong.m" "$LS/Genius.m" "$LS/Unison.m" "$LS/BiniLyrics.m" "$LS/AMLL.m" "$LS/SGTTML.m" "$LS/TTMLResult.m" "$SRC/Shared/Lyrics/KaraokeTiming.m" "$SRC/Shared/AdBlock/Protobuf.m" \
     -framework UIKit -framework Foundation -framework NaturalLanguage -lz -o "$BUILD/transport-check"
 "$BUILD/transport-check"

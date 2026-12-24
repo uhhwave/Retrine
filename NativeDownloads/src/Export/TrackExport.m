@@ -101,11 +101,33 @@ static NSDictionary<NSString *,NSNumber *> *parseRefreshTrackStates(NSData *data
     }
     return states.count==wanted.count?states:nil;
 }
+// Every downloaded entity Spotify reports, with its state and member URIs; nil when the reply is not whole.
+static NSDictionary<NSString *,NSDictionary *> *parseRefreshContexts(NSData *data) {
+    NSArray *fields=data?SAPProtoFields(data):nil;
+    NSNumber *err=refreshProtoNumber(fields,2,0);
+    if(!err||err.unsignedLongLongValue!=0)return nil;
+    NSMutableDictionary<NSString *,NSDictionary *> *contexts=[NSMutableDictionary dictionary];
+    for(NSDictionary *field in fields) {
+        if([field[@"number"]unsignedIntValue]!=1||[field[@"wire"]unsignedIntValue]!=2)continue;
+        NSArray *info=SAPProtoFields(field[@"value"]),*context=SAPProtoFields(SAPProtoData(info,1));
+        NSString *uri=refreshProtoString(context,1);NSNumber *state=refreshProtoNumber(context,2,0);
+        if(!uri.length||!state||contexts[uri])return nil;
+        NSMutableArray<NSString *> *members=[NSMutableArray array];
+        for(NSDictionary *entry in info) {
+            if([entry[@"number"]unsignedIntValue]!=2||[entry[@"wire"]unsignedIntValue]!=2)continue;
+            NSString *member=refreshProtoString(SAPProtoFields(entry[@"value"]),1);
+            if(!member.length)return nil;
+            [members addObject:member];
+        }
+        contexts[uri]=@{@"state":state,@"members":members};
+    }
+    return contexts;
+}
 static BOOL isRefreshActiveOrCompleteState(uint64_t state){return state==3||state==4||state==5||state==6;}
 
 @interface SAPRefreshLedgerEntry:NSObject
 @property(nonatomic,copy) NSString *uri;
-@property(nonatomic) BOOL baselineVerified,preExistingDownload;
+@property(nonatomic) BOOL baselineVerified,preExistingDownload,heldByAlbumOnly;
 @property(nonatomic) uint64_t baselineState;
 @property(nonatomic) BOOL nativeResetAttempted;
 @property(nonatomic) BOOL removeInFlight,removeInvoked,removeAcked,removeRejected,removeOutcomeUnknown;
@@ -149,6 +171,10 @@ static BOOL isRefreshActiveOrCompleteState(uint64_t state){return state==3||stat
 @property(nonatomic,strong) dispatch_source_t refreshTimer,refreshCleanupWait;
 @property(nonatomic) BOOL refreshFinalizing,refreshRestorationStarted,refreshFinalized;
 @property(nonatomic) NSUInteger refreshGeneration;
+@property(nonatomic) NSUInteger removalPolls;
+@property(nonatomic) BOOL holdersChecked;
+@property(nonatomic,strong) NSDictionary<NSString *,NSDictionary *> *baselineContexts;
+@property(nonatomic,strong) NSDictionary<NSString *,NSArray<NSString *> *> *releasedAlbums;
 - (void)beginWrite;
 - (void)requestKeyRefresh;
 - (void)resolveNext;
@@ -162,6 +188,7 @@ static BOOL isRefreshActiveOrCompleteState(uint64_t state){return state==3||stat
 - (void)beginRefreshFinalization;
 - (void)continueRefreshFinalization;
 - (void)finishTemporaryOrDeliver;
+- (NSString *)restoreReleasedAlbums;
 - (void)completeTemporaryFinish;
 - (void)deliverFiles:(NSArray *)files error:(NSString *)error;
 @end
@@ -173,6 +200,8 @@ static BOOL isRefreshActiveOrCompleteState(uint64_t state){return state==3||stat
     if(self.poll){dispatch_source_cancel(self.poll);self.poll=nil;}self.progress=nil;
     if(self.refreshTimer){dispatch_source_cancel(self.refreshTimer);self.refreshTimer=nil;}
     if(self.deadline){dispatch_source_cancel(self.deadline);self.deadline=nil;}
+    NSString *albumError=[self restoreReleasedAlbums];
+    if(albumError.length){NSString *base=SAPAudioExportErrorText(error);error=base.length?[base stringByAppendingFormat:@"\n%@",albumError]:albumError;}
     self.finishingFiles=files;self.finishingError=error;
     if([self needsRefreshFinalization]){[self beginRefreshFinalization];return;}
     [self finishTemporaryOrDeliver];
@@ -717,15 +746,28 @@ static BOOL isRefreshActiveOrCompleteState(uint64_t state){return state==3||stat
                 self.refreshLedger[uri]=entry;
                 if(self.automaticKeyRefresh&&!entry.preExistingDownload){[self finish:nil error:SAPL(@"settings.pixie.export.original_unverified",@"Could not verify the original Spotify state.")];return;}
             }
-            [self status:SAPL(@"settings.pixie.export.remove_old",@"Requesting removal of the old offline copies…")];
-            __weak SAPExportJob *weak=self;__block BOOL prepHandled=NO;
-            SAPPrepareNativeOffline(^BOOL{SAPExportJob *job=weak;return job&&!atomic_load(&job->ended);},^(BOOL ready,NSString *reason){
-                runOnMain(^{
-                    if(prepHandled||self.finished)return;prepHandled=YES;
-                    if(!ready){[self finish:nil error:reason?:SAPL(@"settings.pixie.export.download_preparation_failed",@"Spotify download preparation failed.")];return;}
-                    [self removeNext:0];
-                });
-            });
+            [self readBaselineContexts];
+        });
+    });
+}
+- (void)readBaselineContexts {
+    __block BOOL handled=NO;
+    SAPCallReadOnlyService(@"spotify.offline_esperanto.proto.Offline",@"GetContexts",SAPProtoBytes(1,SAPProtoInteger(1,1)),^(NSData *data,NSString *error){
+        runOnMain(^{
+            if(handled||self.finished)return;handled=YES;
+            self.baselineContexts=error.length?nil:parseRefreshContexts(data);
+            [self prepareRemoval];
+        });
+    });
+}
+- (void)prepareRemoval {
+    [self status:SAPL(@"settings.pixie.export.remove_old",@"Requesting removal of the old offline copies…")];
+    __weak SAPExportJob *weak=self;__block BOOL prepHandled=NO;
+    SAPPrepareNativeOffline(^BOOL{SAPExportJob *job=weak;return job&&!atomic_load(&job->ended);},^(BOOL ready,NSString *reason){
+        runOnMain(^{
+            if(prepHandled||self.finished)return;prepHandled=YES;
+            if(!ready){[self finish:nil error:reason?:SAPL(@"settings.pixie.export.download_preparation_failed",@"Spotify download preparation failed.")];return;}
+            [self removeNext:0];
         });
     });
 }
@@ -788,7 +830,7 @@ static BOOL isRefreshActiveOrCompleteState(uint64_t state){return state==3||stat
     SAPCallReadOnlyService(@"spotify.offline_esperanto.proto.Offline",@"GetItems",request,^(NSData *data,NSString *error){
         runOnMain(^{
             if(handled||self.finished)return;handled=YES;
-            NSArray *fields=data?SAPProtoFields(data):nil;NSUInteger stillComplete=0;NSMutableSet *seen=[NSMutableSet set];
+            NSArray *fields=data?SAPProtoFields(data):nil;NSMutableSet *held=[NSMutableSet set],*seen=[NSMutableSet set];
             if(!fields){[self finish:nil error:error?:SAPL(@"settings.pixie.export.removal_state_missing",@"Spotify did not return the removal state. Nothing was downloaded again.")];return;}
             for(NSDictionary *field in fields) {
                 if([field[@"number"]unsignedIntValue]!=1||[field[@"wire"]unsignedIntValue]!=2)continue;
@@ -797,17 +839,81 @@ static BOOL isRefreshActiveOrCompleteState(uint64_t state){return state==3||stat
                 if(![self.refreshURIs containsObject:uri]||[seen containsObject:uri])continue;
                 [seen addObject:uri];
                 uint64_t state=SAPProtoNumber(item,2,0);
-                if(isRefreshActiveOrCompleteState(state))stillComplete++;
+                if(isRefreshActiveOrCompleteState(state))[held addObject:uri];
             }
             BOOL timedOut=NSDate.timeIntervalSinceReferenceDate-self.refreshStarted>25;
-            SAP_TRACE("export","key_refresh_removal_state",0,@{@"still_complete":@(stillComplete),@"requested":@(self.refreshURIs.count),@"timed_out":@(timedOut)});
+            SAP_TRACE("export","key_refresh_removal_state",0,@{@"still_complete":@(held.count),@"requested":@(self.refreshURIs.count),@"timed_out":@(timedOut)});
             if(seen.count!=self.refreshURIs.count){
                 if(timedOut){[self finish:nil error:SAPL(@"settings.pixie.export.removal_incomplete",@"Spotify did not report every requested removal. Nothing was downloaded again.")];return;}
                 [self scheduleRefreshStep:1.5 block:^{[weak waitRemoved];}];return;
             }
-            if(stillComplete&&timedOut){[self finish:nil error:SAPL(@"settings.pixie.export.copies_retained",@"Spotify kept the downloaded copies (another downloaded playlist or album may still hold them), so no new key could be issued. No files were shared.")];return;}
-            if(stillComplete){[self scheduleRefreshStep:1.5 block:^{[weak waitRemoved];}];return;}
-            [self addNext:0];
+            if(held.count&&timedOut){[self finish:nil error:SAPL(@"settings.pixie.export.copies_retained",@"Spotify kept the downloaded copies (another downloaded playlist or album may still hold them), so no new key could be issued. No files were shared.")];return;}
+            if(held.count){
+                if(!self.holdersChecked&&self.removalPolls++){[self releaseAlbumsHolding:held];return;}
+                [self scheduleRefreshStep:1.5 block:^{[weak waitRemoved];}];return;
+            }
+            NSArray<NSString *> *albums=self.releasedAlbums.allKeys;NSString *albumError=[self restoreReleasedAlbums];
+            if(albumError.length){[self finish:nil error:albumError];return;}
+            self.refreshStarted=NSDate.timeIntervalSinceReferenceDate;
+            [self confirmAlbumsRestored:albums];
+        });
+    });
+}
+// Spotify keeps a removed track downloaded while a downloaded album still lists it, and unseals the
+// track's key only once nothing holds it. Such albums are released here and given back in full by
+// restoreReleasedAlbums. Playlists are not: giving a long one back is not certain enough to do unasked.
+- (void)releaseAlbumsHolding:(NSSet<NSString *> *)tracks {
+    self.holdersChecked=YES;
+    __weak SAPExportJob *weak=self;__block BOOL handled=NO;
+    SAPCallReadOnlyService(@"spotify.offline_esperanto.proto.Offline",@"GetContexts",SAPProtoBytes(1,SAPProtoInteger(1,1)),^(NSData *data,NSString *error){
+        runOnMain(^{
+            if(handled||self.finished)return;handled=YES;
+            NSDictionary<NSString *,NSDictionary *> *contexts=error.length?nil:parseRefreshContexts(data);
+            NSMutableDictionary<NSString *,NSArray<NSString *> *> *albums=[NSMutableDictionary dictionary];
+            BOOL releasable=contexts!=nil;
+            for(NSString *uri in contexts) {
+                NSArray<NSString *> *members=contexts[uri][@"members"];
+                if([tracks containsObject:uri]||![tracks intersectsSet:[NSSet setWithArray:members]])continue;
+                releasable=releasable&&[uri hasPrefix:@"spotify:album:"]&&uri.length==36&&[contexts[uri][@"state"]unsignedLongLongValue]==3;
+                for(NSString *member in members)releasable=releasable&&[member hasPrefix:@"spotify:track:"]&&member.length==36;
+                albums[uri]=members;
+            }
+            SAP_TRACE("export","key_refresh_holders",0,@{@"holders":albums.allKeys,@"releasable":@(releasable),@"error":error?:NSNull.null});
+            if(!releasable){[self finish:nil error:SAPL(@"settings.pixie.export.copies_retained",@"Spotify kept the downloaded copies (another downloaded playlist or album may still hold them), so no new key could be issued. No files were shared.")];return;}
+            // Adding such a track by itself would leave the user a separate download, and a like, they never made.
+            for(NSArray<NSString *> *members in albums.allValues)for(NSString *uri in members) {
+                SAPRefreshLedgerEntry *entry=self.refreshLedger[uri];
+                if(self.baselineContexts&&!self.baselineContexts[uri]){entry.heldByAlbumOnly=YES;entry.preExistingDownload=NO;}
+            }
+            self.releasedAlbums=albums;
+            for(NSString *uri in albums)SAPResetEntityOffline(uri,^(BOOL attempted,NSString *why){
+                SAP_TRACE("export","key_refresh_album_released",0,@{@"uri":uri,@"attempted":@(attempted),@"reason":why?:NSNull.null});
+            });
+            if(albums.count)[self waitRemoved];else [self scheduleRefreshStep:1.5 block:^{[weak waitRemoved];}];
+        });
+    });
+}
+- (NSString *)restoreReleasedAlbums {
+    NSDictionary<NSString *,NSArray<NSString *> *> *albums=self.releasedAlbums;self.releasedAlbums=nil;
+    __block NSString *failure=nil;
+    for(NSString *uri in albums)SAPMakeEntityAvailableOffline(uri,albums[uri],^(BOOL attempted,NSString *why){
+        SAP_TRACE("export","key_refresh_album_restored",0,@{@"uri":uri,@"attempted":@(attempted),@"track_count":@(albums[uri].count),@"reason":why?:NSNull.null});
+        if(!attempted)failure=why?:SAPL(@"settings.pixie.export.download_unconfirmed",@"Spotify did not confirm the download request. It was not sent again.");
+    });
+    return failure;
+}
+- (void)confirmAlbumsRestored:(NSArray<NSString *> *)albums {
+    if(self.finished)return;
+    if(!albums.count){[self addNext:0];return;}
+    __weak SAPExportJob *weak=self;__block BOOL handled=NO;
+    SAPCallReadOnlyService(@"spotify.offline_esperanto.proto.Offline",@"GetContexts",SAPProtoBytes(1,SAPProtoInteger(1,1)),^(NSData *data,NSString *error){
+        runOnMain(^{
+            if(handled||self.finished)return;handled=YES;
+            NSDictionary<NSString *,NSDictionary *> *contexts=error.length?nil:parseRefreshContexts(data);
+            BOOL restored=contexts!=nil;for(NSString *uri in albums)restored=restored&&contexts[uri]!=nil;
+            if(restored){[self addNext:0];return;}
+            if(NSDate.timeIntervalSinceReferenceDate-self.refreshStarted>25){[self finish:nil error:SAPL(@"settings.pixie.export.download_unconfirmed",@"Spotify did not confirm the download request. It was not sent again.")];return;}
+            [self scheduleRefreshStep:1.5 block:^{[weak confirmAlbumsRestored:albums];}];
         });
     });
 }
@@ -816,6 +922,7 @@ static BOOL isRefreshActiveOrCompleteState(uint64_t state){return state==3||stat
     if(index>=self.refreshURIs.count){self.commandRequested=YES;self.refreshStarted=NSDate.timeIntervalSinceReferenceDate;self.completeSamples=0;[self status:SAPL(@"settings.pixie.export.wait_requested",@"Waiting for Spotify to finish the requested downloads…")];[self waitKeys];return;}
     NSString *uri=self.refreshURIs[index];
     SAPRefreshLedgerEntry *entry=self.refreshLedger[uri];
+    if(entry.heldByAlbumOnly){[self addNext:index+1];return;}
     NSUInteger gen=self.refreshGeneration;
     if(entry)entry.addInFlight=YES;
     __block BOOL handled=NO;

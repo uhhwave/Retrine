@@ -15,7 +15,7 @@ static inline BOOL HarnessRunUntil(BOOL (^ready)(void)) {
 }
 
 #define HARNESS_AWAIT(...) do { \
-    if (!HarnessRunUntil(^BOOL { return (__VA_ARGS__); })) \
+    if (!HarnessRunUntil(^BOOL { return (__VA_ARGS__) ? YES : NO; })) \
         HARNESS_FAIL(@"still waiting for %s", #__VA_ARGS__); \
 } while (0)
 

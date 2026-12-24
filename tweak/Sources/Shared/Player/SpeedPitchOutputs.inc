@@ -31,6 +31,7 @@ static Output *outputFor(AudioUnit unit) {
         atomic_store(&output->chunk, 1024);
         atomic_store(&output->loudAt, 0);
         output->sourceTime = 0;
+        output->playedRemainderUS = 0;
         output->outputSettings = (SGOutputSettings){1, INFINITY, 0};
         output->outputEnvelope = (SGOutputEnvelope){1, 1};
         output->sleepGain = 1;

@@ -40,6 +40,7 @@ static BOOL storeKey(NSString *key) {
     SGTranslationMemoClear(&sg_done);
     OSStatus status = SGStoreDeviceKey(keyQuery(), key);
     if (status != errSecSuccess) SGLog(@"claude: the key could not be kept (%d)", (int)status);
+    if (status == errSecSuccess) SGLyricsAIForgetRecentModels(SGLyricsAIClaude);
     return status == errSecSuccess;
 }
 BOOL SGClaudeKeySet(void) { return sg_keyAvailable ? sg_keyAvailable.boolValue : storedKey() != nil; }
@@ -51,7 +52,9 @@ BOOL SGClaudeForgetKey(void) {
     OSStatus status = SecItemDelete((__bridge CFDictionaryRef)@{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
                                                                 (__bridge id)kSecAttrService: kService});
     if (status != errSecSuccess && status != errSecItemNotFound) SGLog(@"claude: the keys could not be cleared (%d)", (int)status);
-    return status == errSecSuccess || status == errSecItemNotFound;
+    BOOL removed = status == errSecSuccess || status == errSecItemNotFound;
+    if (removed) SGLyricsAIForgetRecentModels(SGLyricsAIClaude);
+    return removed;
 }
 NSString *SGClaudeModel(void) {
     return SGLyricsAICleanModel([NSUserDefaults.standardUserDefaults objectForKey:SGKeyLyricsClaudeModel]) ?: kModel;
@@ -95,7 +98,7 @@ NSArray<NSString *> *SGClaudeReplyIn(id root, NSInteger status, NSError *error, 
             if (valid && [reply[@"stop_reason"] isEqual:@"end_turn"]) out = SGLyricsIndexedRowsIn(text, count);
         } else if (format == SGLyricsReplyProse) {
             if (valid && [reply[@"stop_reason"] isEqual:@"end_turn"]) out = SGLyricsAIArrayIn(text, count);
-        } else if (valid && ![reply[@"stop_reason"] isEqual:@"max_tokens"]) out = SGLyricsAIArrayIn(text, count);
+        } else if (valid && ![reply[@"stop_reason"] isEqual:@"max_tokens"]) out = SGLyricsAIListIn(text, count, format);
         if (!out) failure = unreadable();
     }
     if (problem) *problem = failure;
@@ -107,12 +110,15 @@ NSURLRequest *SGClaudeRequest(NSString *system, NSString *prompt, NSString **pro
     if (!key) { *problem = SGL(@"settings.translation.claude.error.nokey", @"Add a Claude API key in Lyrics › Translation & AI first."); return nil; }
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://api.anthropic.com/v1/messages"]];
     request.HTTPMethod = @"POST";
-    request.timeoutInterval = 60;
+    request.timeoutInterval = SGLyricsAIRequestTimeout();
     [request setValue:key forHTTPHeaderField:@"x-api-key"];
     [request setValue:@"2023-06-01" forHTTPHeaderField:@"anthropic-version"];
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
-    request.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"model": model, @"max_tokens": @(SGClaudeMaxOutputTokens), @"system": system,
-        @"messages": @[@{@"role": @"user", @"content": prompt}]} options:0 error:nil];
+    NSMutableDictionary *body = [@{@"model": model, @"max_tokens": @(SGClaudeMaxOutputTokens), @"system": system,
+        @"messages": @[@{@"role": @"user", @"content": prompt}]} mutableCopy];
+    NSString *thinking = SGLyricsAIThinkingLevel(SGLyricsAIClaude);
+    if (thinking) body[@"output_config"] = @{@"effort": thinking};
+    request.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
     return request;
 }
 
@@ -133,7 +139,8 @@ void SGClaudeTranslateLyrics(NSString *trackID, NSArray *lines, NSString *langua
         if (!SGClaudeKeySet()) { done(nil, SGL(@"settings.translation.claude.error.nokey", @"Add a Claude API key in Lyrics › Translation & AI first.")); return; }
         NSString *model = SGClaudeModel();
         NSString *instruction = SGLyricsTranslationInstructionForLanguage(format, languageTag);
-        NSString *memo = [NSString stringWithFormat:@"%@|%@|%ld|%@", trackID, languageTag, (long)format, instruction];
+        NSString *memo = [NSString stringWithFormat:@"%@|%@|%ld|%@|%@", trackID, languageTag, (long)format,
+            SGLyricsAIThinkingLevel(SGLyricsAIClaude) ?: @"automatic", instruction];
         NSArray *cached = SGTranslationMemoRead(&sg_done, trackID ? memo : nil, texts, model, nil);
         if (cached) { done(cached, nil); return; }
         if (![[texts componentsJoinedByString:@""] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) { done(texts, nil); return; }

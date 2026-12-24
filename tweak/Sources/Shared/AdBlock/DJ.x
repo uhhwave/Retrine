@@ -4,6 +4,7 @@
 // Swift) while the DJ plays on, so that dialog is closed before it shows.
 #import "Core/SGCore.h"
 #import "AdBlock.h"
+#import "Shared/VitrineDJ/VitrineDJ.h"
 
 @interface SPTEncorePopUpPresenter : NSObject
 + (instancetype)shared;
@@ -66,7 +67,7 @@ static NSSet<NSString *> *regionTitles(void) {
 %end
 
 %ctor {
-    if (!SGHidden(SGKeyFakePremium)) return;
+    if (!SGHidden(SGKeyFakePremium) && !SGVitrineDJOn()) return;
     %init(PopUpContainer = objc_getClass("_TtC29EncoreConsumerMobile_Wrappers25PopUpPresentableContainer"));
     SGRequireClasses(@[@"_TtC16Endless_AIDJImpl26AIDJEligibilityCheckerImpl", @"_TtC29EncoreConsumerMobile_Wrappers25PopUpPresentableContainer"]);
 }

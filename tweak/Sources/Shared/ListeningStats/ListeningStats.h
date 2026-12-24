@@ -17,11 +17,13 @@
 // Threading: main thread only.
 #import <UIKit/UIKit.h>
 
-@class SGPlayLog;
+@class SGPlayLog, SPTPlayerTrack;
 
 // Plays are written down unless this is switched off; it applies at once.
 #define SGKeyListeningStats @"spotifyglass.stats.record"
 
 SGPlayLog *SGListeningLog(void);
+SGPlayLog *SGListeningChosenLog(void);
+void SGListeningSetDJChoice(BOOL (^chosen)(SPTPlayerTrack *track, NSString *uri));
 NSString *SGListeningStatsSummary(void);
 UIViewController *SGListeningStatsPage(void);

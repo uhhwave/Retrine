@@ -88,7 +88,11 @@ static int compareVoiceEvents(const void *a, const void *b) {
     [self scheduleLink];
 }
 
-// Smooth lyrics asks for 80–120 Hz by default; switching it off asks for 30–60 Hz, preferring 60.
+static void setLyricsFrameRate(CADisplayLink *link, CAFrameRateRange range) {
+    if (!CAFrameRateRangeIsEqualToRange(link.preferredFrameRateRange, range))
+        link.preferredFrameRateRange = range;
+}
+
 - (void)startLink {
     if (_renderingSuspended || _link || !SGViewForegroundActive(self)) return;
     _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(displayTick:)];
@@ -119,6 +123,8 @@ static int compareVoiceEvents(const void *a, const void *b) {
 }
 
 - (void)resumeFrames {
+    if (!_link) return;
+    setLyricsFrameRate(_link, lyricsFrameRate());
     if (!_link.paused) return;
     [_boundaryWake invalidate];
     _boundaryWake = nil;
@@ -374,7 +380,7 @@ static SPTPlayerState *lyricsPlayerState(void) {
 }
 
 - (void)tick {
-    if (_seekAt || _scroll.isTracking || _scroll.isDecelerating) [self stir];
+    if (_seekAt || _scroll.isTracking || _scroll.isDragging || _scroll.isDecelerating) [self stir];
     NSString *track = _sample ? @"sample" : SGKaraokePlayingTrack();
     if (!(track == _track || [track isEqualToString:_track])) {
         SGLog(@"karaoke: page shows track %@, lyrics %@", track, [self linesFor:track] ? @"captured" : @"not captured yet");
@@ -457,7 +463,11 @@ static SPTPlayerState *lyricsPlayerState(void) {
     _syncingSung = NO;
     CFTimeInterval frame = [self frameTime];
     if (_dots.superview) [_dots showTime:now running:_clockRate == 1 at:frame];
-    if (!_link || _link.paused || frame - _stirredAt <= kCalmAfter || _sightOffset != _scroll.contentOffset.y) return;
+    if (!_link || _link.paused) return;
+    if (frame - _stirredAt <= kCalmAfter || _sightOffset != _scroll.contentOffset.y) {
+        setLyricsFrameRate(_link, lyricsFrameRate());
+        return;
+    }
     if (_stillSince) {
         if (frame - _stillSince > kCalmAfter) _link.paused = YES;
         return;
@@ -473,13 +483,19 @@ static SPTPlayerState *lyricsPlayerState(void) {
         SGRKaraokeLineView *row = _shown[@(_sung[i])];
         if (!row) return;
         next = MIN(next, [row nextMotionAt:now]);
-        if (next <= now) return;
+        if (next <= now) {
+            setLyricsFrameRate(_link, lyricsSteadyFrameRate());
+            return;
+        }
     }
     // Only the 1x break runs autonomously on the layer clock.
     if (_clockRate <= 0 || (_openBreak >= 0 && _clockRate != 1)) return;
     // Sing can acquire lead while on, and retain it after switch-off. An output flush can
     // then advance this same state without a report; no wall-clock deadline is safe.
-    if (!_sample && (SGSingOn() || SGSingHeldLead() > 0)) return;
+    if (!_sample && (SGSingOn() || SGSingHeldLead() > 0)) {
+        setLyricsFrameRate(_link, lyricsSingIdleFrameRate());
+        return;
+    }
     if (fabs(now - (_reported + (frame - CACurrentMediaTime()) * 1000 * _clockRate)) > 2) return;
     next = MIN(next, _boundaries[_cursor + 1].ms);
     if (_backingRooms) next = MIN(next, _backingUntil);

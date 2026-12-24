@@ -37,6 +37,10 @@ static BOOL decoration(UIView *view) {
         ([view isKindOfClass:objc_lookUpClass("SGRArtworkField")] && [(id<SGPageField>)view accentPage]);
 }
 
+static BOOL pageVeil(UIView *view) {
+    return [view isKindOfClass:objc_lookUpClass("SGRFieldVeil")];
+}
+
 static BOOL libraryCard(NSString *identifier) {
     return [identifier isEqual:@"Components.UI.CardLibrary"] ||
         [identifier isEqual:@"Components.UI.AddArtistCardLibrary"] ||
@@ -85,6 +89,8 @@ static BOOL candidate(UIView *view, CGColorRef color) {
     if (!color || view.layer.cornerRadius > 0) return NO;
     if (objc_getAssociatedObject((__bridge id)color, SGBackgroundCanvasKey())) return YES;
     if (!SGIsBaseSurface(color)) return NO;
+    UIResponder *owner = view.nextResponder;
+    if ([owner isKindOfClass:UIViewController.class] && SGAlbumPageHost(((UIViewController *)owner).parentViewController)) return YES;
     NSString *identifier = view.accessibilityIdentifier;
     return [view isMemberOfClass:UIView.class] || [view isKindOfClass:UIScrollView.class] ||
         [view isKindOfClass:UICollectionReusableView.class] || [view isKindOfClass:UITableViewCell.class] ||
@@ -180,17 +186,21 @@ SGAppBackgroundView *SGBackgroundForRoot(UIView *root) {
 }
 
 void SGBackgroundRefreshRoot(UIView *root) {
-    [[hosts objectForKey:root] refresh:objc_getAssociatedObject(root, SGBackgroundCanvasKey()) ?: SGPageColors];
+    UIView *page = pageVeil(root) ? root.superview : root;
+    [[hosts objectForKey:root] refresh:objc_getAssociatedObject(page, SGBackgroundCanvasKey()) ?: SGPageColors];
 }
 
 static void scan(UIView *view, BOOL inside) {
     if (excluded(view)) return;
-    if (!inside && SGBrowsingPage(view) && ![view isKindOfClass:UIScrollView.class]) {
+    // The artwork hold covers the page with a separate opaque layer until its first reveal.
+    BOOL veil = inside && pageVeil(view);
+    if (veil || (!inside && SGBrowsingPage(view) && ![view isKindOfClass:UIScrollView.class])) {
         inside = YES;
         if (![hosts objectForKey:view]) {
             SGAppBackgroundView *back = [[SGAppBackgroundView alloc] initWithFrame:view.bounds];
             [hosts setObject:back forKey:view];
-            [view insertSubview:back atIndex:0];
+            if (veil) [view addSubview:back];
+            else [view insertSubview:back atIndex:0];
             SGBackgroundRefreshRoot(view);
             [NSNotificationCenter.defaultCenter postNotificationName:SGBackgroundHostDidChange object:view];
         }
@@ -206,7 +216,7 @@ static void moved(UIView *view) {
     restore(view);
     if (view.window && !excluded(view)) {
         // A switcher child arrives with its list already painted, without a fresh UIView callback for every descendant.
-        if (searchSwitcher(view.superview) && participating(view.superview)) {
+        if ((searchSwitcher(view.superview) || pageVeil(view)) && participating(view.superview)) {
             scan(view, YES);
         } else if (SGBrowsingPage(view) && ![view isKindOfClass:UIScrollView.class]) {
             BOOL allowed = YES;

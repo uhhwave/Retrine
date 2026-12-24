@@ -63,6 +63,118 @@ static UIWindow *landscape(UIWindowScene *scene) {
     return nil;
 }
 
+static __weak UIWindow *queueWindow;
+static UIControl *nativeSave;
+static BOOL picker;
+void SGRPlayerShowQueue(UIView *from, BOOL fromBar) {
+    HARNESS_CHECK(!fromBar);
+    queueWindow = from.window;
+}
+UIControl *SGRPlayerSaveControl(void) { return nativeSave; }
+NSString *SGRFireControl(UIControl *control) {
+    HARNESS_CHECK(control == nativeSave);
+    if (control.selected) picker = control.window.isKeyWindow && !landscape(control.window.windowScene);
+    else control.selected = YES;
+    return @"primary action";
+}
+
+static void buttons(NSInteger first, NSInteger second) {
+    [NSUserDefaults.standardUserDefaults setVolatileDomain:@{SGRKeyPlayerLandscape:@NO, SGRKeyLyricsLandscape:@NO,
+        SGRKeyLandscapeButton1:@(first), SGRKeyLandscapeButton2:@(second)} forName:NSArgumentDomain];
+    post(NSUserDefaultsDidChangeNotification);
+}
+
+@interface RepeatRestrictions : NSObject
+@property(nonatomic) BOOL disallowTogglingRepeatContext, disallowTogglingRepeatTrack;
+@end
+@implementation RepeatRestrictions
+@end
+
+static void checkRepeat(SGRLandscapeLyricsController *screen, UIButton *repeat, BOOL blockContext, BOOL blockTrack, NSArray *modes) {
+    RepeatRestrictions *rules = [RepeatRestrictions new];
+    rules.disallowTogglingRepeatContext = blockContext;
+    rules.disallowTogglingRepeatTrack = blockTrack;
+    [SGPlayerState() setValue:rules forKey:@"restrictions"];
+    [screen playerStateDidReport:SGPlayerState()];
+    HARNESS_CHECK(repeat.enabled == (modes.count > 0));
+    for (NSNumber *mode in modes) {
+        [repeat sendActionsForControlEvents:UIControlEventTouchUpInside];
+        [screen playerStateDidReport:SGPlayerState()];
+        SPTPlayerOptions *options = SGPlayerState().options;
+        HARNESS_CHECK(options.repeatingTrack == (mode.integerValue == 2));
+        HARNESS_CHECK(options.repeatingContext == (mode.integerValue == 1 || (mode.integerValue == 2 && !blockContext)));
+        HARNESS_CHECK([repeat.tintColor isEqual:mode.integerValue ? UIColor.systemGreenColor : UIColor.whiteColor]);
+    }
+}
+
+static void checkManual(UIWindow *window) {
+    UIWindowScene *scene = window.windowScene;
+    LandscapeDevice *device = LandscapeDevice.currentDevice;
+    SGRPlayerRotateLyrics();
+    UIWindow *shown = landscape(scene);
+    HARNESS_CHECK(shown && subscriptions == 2);
+    post(UIDeviceOrientationDidChangeNotification);
+    post(UIApplicationWillResignActiveNotification);
+    post(UIApplicationDidBecomeActiveNotification);
+    HARNESS_CHECK(landscape(scene) == shown);
+    device.orientation = UIDeviceOrientationLandscapeRight;
+    post(UIDeviceOrientationDidChangeNotification);
+    HARNESS_CHECK(landscape(scene) == shown);
+    device.orientation = UIDeviceOrientationPortrait;
+    post(UIDeviceOrientationDidChangeNotification);
+    HARNESS_CHECK(!landscape(scene) && subscriptions == 1);
+    SGRPlayerRotateLyrics();
+    HARNESS_CHECK([landscape(scene).rootViewController accessibilityPerformEscape] && subscriptions == 1);
+    HARNESS_CHECK(!landscape(scene));
+    SGRPlayerRotateLyrics();
+    SGRLandscapeLyricsController *screen = (id)landscape(scene).rootViewController;
+    [screen loadViewIfNeeded];
+    UIStackView *controls = [screen valueForKey:@"_controls"];
+    HARNESS_CHECK(controls.arrangedSubviews.count == 3);
+    buttons(1, 1);
+    HARNESS_CHECK(controls.arrangedSubviews.count == 4);
+    UIButton *queue = (id)controls.arrangedSubviews.firstObject;
+    [queue sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK(queueWindow && queueWindow == landscape(scene));
+    [screen rest];
+    buttons(3, 4);
+    HARNESS_CHECK(controls.arrangedSubviews.count == 5 && !controls.alpha && [[screen valueForKey:@"_shield"] superview]);
+    [screen wake];
+    HARNESS_CHECK(controls.alpha && ![[screen valueForKey:@"_shield"] superview]);
+    UIButton *shuffle = (id)controls.arrangedSubviews.firstObject, *repeat = (id)controls.arrangedSubviews.lastObject;
+    NSTimer *timer = [screen valueForKey:@"_rest"];
+    [shuffle sendActionsForControlEvents:UIControlEventTouchUpInside];
+    checkRepeat(screen, repeat, NO, NO, @[@1, @2, @0]);
+    checkRepeat(screen, repeat, NO, YES, @[@1, @0]);
+    checkRepeat(screen, repeat, YES, NO, @[@2, @0]);
+    checkRepeat(screen, repeat, YES, YES, @[]);
+    puts("PASS repeat 0-1-2-0, 0-1-0, 0-2-0 and disabled");
+    HARNESS_CHECK(!timer.valid && [[screen valueForKey:@"_rest"] isValid] && SGPlayerState().options.shufflingContext &&
+                  [shuffle.tintColor isEqual:UIColor.systemGreenColor]);
+    nativeSave = [UIControl new];
+    [window addSubview:nativeSave];
+    buttons(0, 2);
+    UIButton *save = (id)controls.arrangedSubviews.firstObject;
+    UIImage *plus = save.currentImage;
+    [save sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK(nativeSave.selected && save.currentImage != plus && landscape(scene));
+    nativeSave.selected = NO;
+    SGTitleHarnessState(@"spotify:track:C", @"Next", @"Artist", NO);
+    HARNESS_CHECK([save.tintColor isEqual:UIColor.whiteColor]);
+    nativeSave.selected = YES;
+    [screen playerStateDidReport:SGPlayerState()];
+    [save sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK(picker && subscriptions == 1);
+    [nativeSave removeFromSuperview];
+    nativeSave = nil;
+    SGRPlayerRotateLyrics();
+    UIStackView *reopened = [landscape(scene).rootViewController valueForKey:@"_controls"];
+    HARNESS_CHECK(reopened.arrangedSubviews.count == 4 && ![(UIButton *)reopened.arrangedSubviews.firstObject isEnabled]);
+    [landscape(scene).rootViewController accessibilityPerformEscape];
+    settings(NO, NO);
+    puts("PASS manual entry, alignment, escape, live action slots, queue window and native picker handoff");
+}
+
 static void options(BOOL enabled) {
     [NSUserDefaults.standardUserDefaults setVolatileDomain:@{SGRKeyPlayerLandscape:@YES, SGRKeyLyricsLandscape:@NO,
         SGRKeyLandscapeClock:@(enabled), SGRKeyLandscapeProgress:@(enabled), SGRKeyLandscapeTapOnly:@(enabled),
@@ -395,6 +507,7 @@ void checkLandscapeLifecycle(UIWindowScene *scene) {
     HARNESS_CHECK(subscriptions == 1 && !landscape(scene));
     settings(YES, NO);
     if (device.userInterfaceIdiom == UIUserInterfaceIdiomPad) {
+        SGRPlayerRotateLyrics();
         SGRPlayerShowLandscape(YES);
         HARNESS_CHECK(subscriptions == 1 && !landscape(scene));
         puts("PASS iPad does not acquire or present");
@@ -464,6 +577,7 @@ void checkLandscapeLifecycle(UIWindowScene *scene) {
         device.orientation = UIDeviceOrientationPortrait;
         post(UIApplicationDidBecomeActiveNotification);
         HARNESS_CHECK(!landscape(scene) && subscriptions == 1);
+        checkManual(window);
         checkGeometry(window, player);
     });
 }

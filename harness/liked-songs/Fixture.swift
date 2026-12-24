@@ -5,6 +5,11 @@ private enum SectionItemIdentifier: Hashable {
     case sectionElement(id: String, position: Int)
 }
 
+private enum PlaylistSection: Hashable {
+    case itemList
+    case afterItemListSection(String)
+}
+
 private struct Sections {
     let allIdentifiers: [SectionItemIdentifier]
 }
@@ -34,7 +39,7 @@ final class PlaylistPageFixture: UIViewController {
     @MainActor @objc(dataSourceFor:)
     func dataSource(for list: UICollectionView) -> NSObject {
         list.register(UICollectionViewCell.self, forCellWithReuseIdentifier: "row")
-        let source = UICollectionViewDiffableDataSource<Int, SectionItemIdentifier>(collectionView: list) { list, path, identifier in
+        let source = UICollectionViewDiffableDataSource<PlaylistSection, SectionItemIdentifier>(collectionView: list) { list, path, identifier in
             let cell = list.dequeueReusableCell(withReuseIdentifier: "row", for: path)
             if case .playlistTrack(let url, _) = identifier {
                 cell.accessibilityIdentifier = "Playlist.ItemCell"
@@ -42,9 +47,11 @@ final class PlaylistPageFixture: UIViewController {
             }
             return cell
         }
-        var snapshot = NSDiffableDataSourceSnapshot<Int, SectionItemIdentifier>()
-        snapshot.appendSections([0])
+        var snapshot = NSDiffableDataSourceSnapshot<PlaylistSection, SectionItemIdentifier>()
+        snapshot.appendSections([.itemList])
         snapshot.appendItems(cellProviderCoordinator.currentSections!.allIdentifiers)
+        snapshot.appendSections([.afterItemListSection("listExtenderTracks")])
+        snapshot.appendItems([.playlistTrack(track: URL(string: "spotify:track:9999999999999999999999")!, rowId: "suggestion")])
         source.applySnapshotUsingReloadData(snapshot)
         return source
     }
@@ -68,7 +75,7 @@ private struct Model {
     let tracks: [Track]
 }
 
-@objc(LikedFixture)
+@objc(_TtC27CollectionArtist_ArtistImpl31CollectionArtistTableViewBinder)
 final class LikedFixture: NSObject {
     @objc let playlistURL = URL(string: "spotify:collection:tracks")!
     @objc let formatListType = "liked"

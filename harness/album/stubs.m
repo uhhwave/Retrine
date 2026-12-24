@@ -54,8 +54,8 @@ SGPlayLog *SGListeningLog(void) {
     return log;
 }
 
-// Shared/AlbumQueue/AlbumQueueMenu.x: the ⋯ menu's album queue is a part of a native menu, not of the page.
-void SGAlbumQueueMarkSource(UIView *view) {}
+void SGArtistProfileMarkSource(UIView *view) {}
+void SGAlbumQueueAdd(NSString *uri, void (^done)(NSUInteger count, NSString *error)) {}
 
 // Redesigned/Album/AlbumPlaysMenu.x: a track's plays in its ⋯ menu belong to the native menu, not to the page.
 void SGRAlbumPlaysMarkMenu(NSString *album, NSString *title) {}
@@ -68,6 +68,14 @@ dispatch_block_t barsIndexReply;
 NSData *countdownAlbumFixture;
 NSArray<NSString *> *barsFixtureArguments;
 dispatch_block_t SGSpotifyMetadataRequest(NSString *path, NSData *body, SGSpotifyMetadataReply done) {
+    if (body && [NSProcessInfo.processInfo.arguments containsObject:@"verify-show"] &&
+        [path isEqual:SGSpotifyExtendedMetadataPath]) {
+        NSArray *entity = SGPBParse(SGPBFirst(SGPBParse(body), 2).payload);
+        HARNESS_CHECK([SGPBText(SGPBFirst(entity, 1)) isEqual:@"spotify:show:0sf12qNH5qcw8qpgymFOqD"]);
+        HARNESS_CHECK(SGPBFirst(SGPBParse(SGPBFirst(entity, 2).payload), 1).varint == 11);
+        done(nil, 404, nil);
+        return ^{};
+    }
     if (countdownAlbumFixture && !body) {
         NSData *json = countdownAlbumFixture;
         countdownAlbumFixture = nil;
@@ -75,7 +83,7 @@ dispatch_block_t SGSpotifyMetadataRequest(NSString *path, NSData *body, SGSpotif
         return ^{};
     }
     NSArray<NSString *> *args = barsFixtureArguments ?: NSProcessInfo.processInfo.arguments;
-    BOOL loadedOrdinal = [args containsObject:@"verify-loaded-credit-hidden-ordinals"];
+    BOOL loadedOrdinal = [args containsObject:@"verify-loaded-credit-hidden-ordinals"] || [args containsObject:@"verify-show"];
     if (([args containsObject:@"ordinal-layout"] || loadedOrdinal) && !body) {
         BOOL bars = [args containsObject:@"playing-bars"];
         if (bars && !SGFlag(@"spotifyglass.redesign.album.trackNumbers", NO)) HARNESS_FAIL(@"bars requested album metadata with numbers off");

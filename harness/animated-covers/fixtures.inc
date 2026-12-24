@@ -34,6 +34,11 @@ BOOL CoverFixtureAutoplay(void) { return autoplay; }
     }
     return self;
 }
+- (void)play {
+    HARNESS_CHECK(!self.pipeline.stoppedLooping);
+    self.pipeline.paused = NO;
+    [super play];
+}
 - (void)pause { [super pause]; self.pipeline.paused = YES; }
 - (void)removeAllItems { [super removeAllItems]; self.pipeline.emptied = YES; }
 - (void)dealloc { allocatedGraphs--; }
@@ -54,7 +59,7 @@ BOOL CoverFixtureAutoplay(void) { return autoplay; }
     [self didChangeValueForKey:@"status"];
 }
 @end
-static NSString *activeGraphField(void) {
+static NSString *attachedGraphField(void) {
     @autoreleasepool {
         SGRAnimatedCovers *arbiter = SGRExtraCovers();
         for (NSString *key in @[@"player", @"loop", @"layer", @"lease"])
@@ -63,12 +68,14 @@ static NSString *activeGraphField(void) {
         if (!latest.paused) return @"!latest.paused";
         if (!latest.emptied) return @"!latest.emptied";
         if (!latest.stoppedLooping) return @"!latest.stoppedLooping";
-        if (latest.player.rate != 0) return @"latest.player.rate";
         if (latest.player.items.count) return @"latest.player.items.count";
         if (latest.layer.player) return @"latest.layer.player";
         if (latest.layer.superlayer) return @"latest.layer.superlayer";
         return nil;
     }
+}
+static NSString *activeGraphField(void) {
+    return attachedGraphField() ?: (latest.player.rate != 0 ? @"latest.player.rate" : nil);
 }
 static AVPlayerLayer *video(UIView *host);
 static void assertInactiveAt(UIView *host, const char *file, int line) {
@@ -147,8 +154,21 @@ static AVPlayerLayer *video(UIView *host) {
 }
 static void setting(BOOL on) {
     extras = on;
-    @autoreleasepool { [NSNotificationCenter.defaultCenter postNotificationName:SGRExtraCoverPreferencesChanged object:nil]; }
-    if (!on) { assertInactive(latest.host); CoverFixtureAwaitRelease(); }
+    @autoreleasepool {
+        CoverPipeline *graph = latest;
+        __attribute__((objc_precise_lifetime)) AVQueuePlayer *retiring = on ? nil : graph.player;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRExtraCoverPreferencesChanged object:nil];
+        if (on) return;
+        HARNESS_CHECK(latest == graph);
+        NSString *field = attachedGraphField();
+        if (field) HARNESS_FAIL(@"active cover graph: %@", field);
+        HARNESS_CHECK(!video(graph.host) && retiring.timeControlStatus != AVPlayerTimeControlStatusPlaying);
+        // Pin this player: neither deallocation nor a replacement can satisfy the rate check.
+        HARNESS_AWAIT(retiring.rate == 0 && retiring.timeControlStatus == AVPlayerTimeControlStatusPaused);
+        HARNESS_CHECK(latest == graph);
+        assertInactive(graph.host);
+    }
+    CoverFixtureAwaitRelease();
 }
 static void checkpoint(dispatch_block_t check) {
     __block BOOL done = NO;
@@ -763,8 +783,10 @@ static void checkRowsAndBar(void) {
         MeasuredCoverLooper *looper = [arbiter valueForKey:@"loop"];
         [looper failForFixture];
         HARNESS_CHECK(playing());
-        checkpoint(^{ HARNESS_CHECK(!video(bar)); });
+        checkpoint(^{ assertInactive(bar); });
     }
+    // The failure already revoked this graph. Don't sample its retiring player as a new preference teardown.
+    CoverFixtureAwaitRelease();
     [card.layer addSublayer:[CALayer layer]];
     setting(NO); setting(YES);
     HARNESS_AWAIT(playing());

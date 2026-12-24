@@ -135,7 +135,8 @@ void SGRLibraryThemeFilters(UIView *filters) {
 void SGRLibraryThemeControl(UIView *view) {
     NSString *identifier = view.accessibilityIdentifier;
     if ([identifier isEqual:SGRLibraryListIdentifier]) SGRLibraryThemeList(view);
-    else if ([identifier isEqual:kSortID] || [identifier isEqual:kViewID]) themeControl(view, NO, NO);
+    else if ([identifier isEqual:kSortID] || [identifier isEqual:kViewID] || SGRLibraryHeaderAction(identifier))
+        themeControl(view, NO, NO);
     else if ([view isKindOfClass:objc_lookUpClass("_TtC21YourLibrary_CommonKit35YourLibraryHeaderContentFiltersView")])
         SGRLibraryThemeFilters(view);
 }

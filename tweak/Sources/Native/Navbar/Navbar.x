@@ -16,7 +16,11 @@
 #import "Core/SGCore.h"
 #import "Navbar.h"
 #import "Native/Appearance/NativePreferences.h"
+#import "Shared/Gestures/TapActions.h"
+#import "Shared/Navigation/BarTabs.h"
 #import "Shared/Navigation/Links.h"
+#import "Shared/Navigation/StartPage.h"
+#import "Shared/Navigation/StockNavbar.h"
 #import "Shared/Navigation/TabIcons.h"
 #import "Shared/WireGuard/SGWGABI.h"
 #import <objc/message.h>
@@ -79,7 +83,7 @@ static UIView *iconView(NSDictionary *entry) {
     _title.textColor = itemColor();
     [self addSubview:_title];
     [self applyEntry:entry];
-    [self addTarget:self action:@selector(open) forControlEvents:UIControlEventTouchUpInside];
+    [self addTarget:self action:@selector(tapped:event:) forControlEvents:UIControlEventTouchUpInside];
     return self;
 }
 
@@ -117,6 +121,13 @@ static UIView *iconView(NSDictionary *entry) {
 - (void)setHighlighted:(BOOL)highlighted {
     [super setHighlighted:highlighted];
     self.alpha = highlighted ? 0.5 : 1;
+}
+
+// A tap passed on by the mod itself (TabRoute.m) comes with no event, and is no first of two.
+- (void)tapped:(id)sender event:(UIEvent *)event {
+    __weak typeof(self) weakSelf = self;
+    if (event && SGTapWaits(SGBarTabID(self), ^{ [weakSelf open]; }, nil)) return;
+    [self open];
 }
 
 // Through the app's own link dispatcher (Shared/Navigation/Links.h).
@@ -254,8 +265,11 @@ void SGComposeTabBar(UIView *tabBar) {
     for (UIView *item in members) {
         if (item.hidden != [pass.hiddenItems containsObject:item]) sameVisibility = NO;
         if ([item isKindOfClass:SGTabItemView.class]) continue;
-        [labels addObject:measureItem(item)];
+        NSString *label = measureItem(item);
+        [labels addObject:label];
+        if (label.length) SGBarTabPlaced(SGBarStockTabID(label, SGStockNavbarPage(label)), nil, item);
     }
+    if (SGStartPagePending) SGStartPageTabsPlaced();
     if (!sg_enabled) {
         SGSetNavbarStock(labels);
         return;
@@ -295,6 +309,7 @@ void SGComposeTabBar(UIView *tabBar) {
             SGTabItemView *item = custom[ident];
             if (item) [item applyEntry:entry];
             else custom[ident] = item = [[SGTabItemView alloc] initWithEntry:entry];
+            SGBarTabPlaced(ident, entry[SGNavbarURI], item);
             [keep addObject:ident];
             [wanted addObject:item];
             if ([split containsObject:ident]) [apart addObject:item];

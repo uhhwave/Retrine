@@ -582,6 +582,11 @@ static CGPoint clampedOffset(UIScrollView *scroll, CGPoint offset) {
 
 #pragma mark - commands
 
+@protocol SGDriverMusicVideo <NSObject>
++ (instancetype)shared;
+- (void)driverPiP:(NSDictionary *)params completion:(void (^)(NSDictionary *))completion;
+@end
+
 typedef NSDictionary *(^SGCommand)(NSDictionary *p);
 
 // The log number when the last command that does something began: a log wait looks from there, so
@@ -713,6 +718,25 @@ static NSDictionary<NSString *, SGCommand> *commands(void) {
                 });
                 if (!png.length) fail(@"the frame could not be drawn");
                 return @{@"png" : [png base64EncodedStringWithOptions:0]};
+            },
+            @"mv.pip" : ^NSDictionary *(NSDictionary *p) {
+                // Only the server thread waits: a restore or seek may finish on a later main turn.
+                dispatch_semaphore_t done = dispatch_semaphore_create(0);
+                __block NSDictionary *answer;
+                onMain(^id {
+                    Class<SGDriverMusicVideo> type = (id)NSClassFromString(@"SGCustomVideo");
+                    id<SGDriverMusicVideo> videos = [type shared];
+                    if (!videos) fail(@"music video player unavailable");
+                    [videos driverPiP:p completion:^(NSDictionary *result) {
+                        answer = result;
+                        dispatch_semaphore_signal(done);
+                    }];
+                    return nil;
+                });
+                if (dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * kMainTimeout * NSEC_PER_SEC))))
+                    fail(@"music video PiP did not answer");
+                if (answer[@"error"]) fail(@"%@", answer[@"error"]);
+                return answer;
             },
             @"log" : ^NSDictionary *(NSDictionary *p) {
                 uint64_t last = SGLogLastSeq();

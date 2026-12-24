@@ -26,6 +26,7 @@ class WorkflowTests(unittest.TestCase):
         cls.release = yaml.safe_load((WORKFLOWS / "release.yml").read_text(encoding="utf-8"))
         cls.jobs = cls.release["jobs"]
         cls.watch = cls.jobs["runner-watchdog"]["steps"][0]
+        cls.wait = int(cls.watch["env"]["RUNNER_WAIT_SECONDS"])
         cls.theos = yaml.safe_load((GITHUB / "actions/setup-theos/action.yml").read_text())
 
     def test_git_installs_reject_missing_and_branch_refs(self):
@@ -127,8 +128,36 @@ xcodebuild() { echo 'Xcode 26.5'; echo "Build version $BUILD"; }
             action = step.get("uses", "")
             if action.startswith("./"):
                 self.assertIn(action, available, "local actions resolve before step conditions")
-            if "rustup" in step.get("run", "") or "CLOVER_CARGO_HOME" in step.get("with", {}).get("path", ""):
+            if "rustup" in step.get("run", "") or "clover-" in step.get("with", {}).get("key", ""):
                 self.assertEqual(step.get("if"), "hashFiles('vendor/clover-wgsl/Cargo.lock') != ''")
+
+    def test_release_clover_target_cache_requires_same_toolchain_and_source_tree(self):
+        steps = self.jobs["prebuilt-kit"]["steps"]
+        cache, = [step for step in steps if step.get("with", {}).get("path") == "vendor/clover-wgsl/build/target"]
+        self.assertNotIn("restore-keys", cache["with"])
+        key = cache["with"]["key"]
+        for field in ("runner.os", "runner.arch"):
+            self.assertIn("${{ " + field + " }}", key)
+        setup = next(step for step in steps[:steps.index(cache)] if step.get("id") == "clover")
+        script = """
+rustup() { :; }
+rustc() { echo "$RUST"; }
+xcodebuild() { echo "Build version $BUILD"; }
+git() { [[ "$*" == 'rev-parse HEAD:vendor/clover-wgsl' ]] && echo "$TREE"; }
+"""
+        keys = set()
+        with TemporaryDirectory() as folder:
+            for rust, build, tree in [("1", "A", "abc"), ("2", "A", "abc"), ("1", "B", "abc"), ("1", "A", "def")]:
+                output = Path(folder) / str(len(keys))
+                subprocess.run(["bash", "-eo", "pipefail", "-c", script + setup["run"]], check=True,
+                               env=dict(os.environ, GITHUB_ENV=os.devnull, GITHUB_OUTPUT=str(output),
+                                        RUST=rust, BUILD=build, TREE=tree))
+                rendered = key
+                for line in output.read_text().splitlines():
+                    name, value = line.split("=", 1)
+                    rendered = rendered.replace("${{ steps.clover.outputs." + name + " }}", value)
+                keys.add(rendered)
+        self.assertEqual(len(keys), 4)
 
     def test_release_limits_write_access_by_job(self):
         self.assertEqual(self.release["permissions"], {})
@@ -178,6 +207,8 @@ xcodebuild() { echo 'Xcode 26.5'; echo "Build version $BUILD"; }
 
     def test_release_watchdog_only_watches_eligible_kits_before_last_hop(self):
         watchdog = self.jobs["runner-watchdog"]
+        self.assertEqual(self.wait, 480)
+        self.assertGreater(watchdog["timeout-minutes"] * 60, self.wait)
         self.assertEqual(watchdog["needs"], "release-please")
         self.assertEqual(watchdog["runs-on"], "ubuntu-latest")
         self.assertIn("!cancelled()", watchdog["if"])
@@ -203,7 +234,7 @@ xcodebuild() { echo 'Xcode 26.5'; echo "Build version $BUILD"; }
             nonlocal elapsed
             self.assertGreater(seconds, 0)
             elapsed += seconds
-            self.assertLessEqual(elapsed, 60)
+            self.assertLessEqual(elapsed, self.wait)
 
         def api(command, **kwargs):
             if command[2] == "repos/owner/repo/actions/runs/101/jobs":
@@ -226,9 +257,9 @@ xcodebuild() { echo 'Xcode 26.5'; echo "Build version $BUILD"; }
 
     def test_release_watchdog_leaves_a_build_started_before_deadline_alone(self):
         elapsed, dispatches, cancellations = self.run_watchdog(
-            "macos-latest", "0", lambda seconds, dispatched: "in_progress" if seconds >= 20 else "queued")
-        self.assertGreaterEqual(elapsed, 20)
-        self.assertLess(elapsed, 60)
+            "macos-latest", "0", lambda seconds, dispatched: "in_progress" if seconds >= 400 else "queued")
+        self.assertGreaterEqual(elapsed, 400)
+        self.assertLess(elapsed, self.wait)
         self.assertEqual(dispatches, [])
         self.assertEqual(cancellations, [])
 
@@ -244,7 +275,7 @@ xcodebuild() { echo 'Xcode 26.5'; echo "Build version $BUILD"; }
             with self.subTest(runner=runner):
                 _, dispatches, cancellations = self.run_watchdog(
                     runner, hops, lambda seconds, dispatched: status if dispatched else "queued")
-                self.assertEqual(dispatches, [(60, {
+                self.assertEqual(dispatches, [(self.wait, {
                     "ref": "main", "return_run_details": True,
                     "inputs": {"kit_tag": "v1.0.2-beta.4", "runner": alternate, "runner_hops": next_hops},
                 })])

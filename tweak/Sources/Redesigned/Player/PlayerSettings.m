@@ -59,6 +59,8 @@
 #import "PlayerLyricLine.h"
 
 extern NSString *const SGRKeyPlayerMusicClose;
+extern NSString *const SGRKeyPlayerShrinkOnPause;
+extern void SGRPlayerRefreshCoverScale(void);
 
 // The card's height at the top of the page and once the rows have scrolled up, each capped by the room between the
 // bars: expanded it takes at most kPreviewExpandedShare of it, compact kPreviewCompactShare, so the settings always
@@ -1412,6 +1414,8 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
         }), @"playerAddButton");
     SGSearchIdentified(addButton, SGRKeyPlayerAddStyle);
     addButton.subtitle = SGL(@"settings.player.add_button.subtitle", @"The player's add button beside the song title, next to the ⋯, as a star, Spotify's checkmark or a heart. The ⋯ menu then leaves out its add item. Applies after you restart Spotify.");
+    SGModRow *shrink = SGSwitchRow(SGL(@"settings.player.shrink_on_pause.title", @"Shrink cover when paused"), nil, SGRKeyPlayerShrinkOnPause);
+    shrink.changed = ^(BOOL on) { SGRPlayerRefreshCoverScale(); };
     SGModRow *coverCD = SGOptionRow(SGL(@"settings.player.cover_cd.title", @"With CD"),
                                    SGL(@"settings.player.cover_cd.subtitle", @"Spinning CD beside the album cover"), SGRKeyPlayerCoverCD);
     coverCD.changed = ^(BOOL on) {
@@ -1434,7 +1438,7 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
                                       SGWithNew(SGOptionRow(SGL(@"settings.player.lyric_line.title", @"Lyrics Line"),
                                                   SGL(@"settings.player.lyric_line.subtitle", @"The line being sung, under the cover. Tap it to open the lyrics."),
                                                   SGRKeyPlayerLyricLine), @"playerLyricLine"),
-                                      size, coverCD, SGSimplifyTitlesRow(),
+                                      size, shrink, coverCD, SGSimplifyTitlesRow(),
                                       SGWithNew(SGSwitchRow(SGL(@"settings.player.rolling_digits.title", @"Rolling time digits"),
                                                   SGL(@"settings.player.rolling_digits.subtitle", @"The digits that change under the progress bar roll into place."),
                                                   SGRKeyPlayerRollingDigits), @"playerRollingDigits"),
@@ -1461,6 +1465,10 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
     if (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone) {
         [sections addObject:SGSection(SGL(@"settings.player.landscape.title", @"Landscape player"), @[
             landscape,
+            SGChoiceRow(SGL(@"settings.player.landscape.button1", @"Button 1"), nil, SGRKeyLandscapeButton1,
+                SGRLandscapeActionNames(), SGRLandscapeNone),
+            SGChoiceRow(SGL(@"settings.player.landscape.button2", @"Button 2"), nil, SGRKeyLandscapeButton2,
+                SGRLandscapeActionNames(), SGRLandscapeNone),
             SGChoiceRow(SGL(@"settings.player.landscape.layout", @"Layout"), nil, SGRKeyLandscapeCinema,
                 @[SGL(@"settings.player.landscape.split", @"Side by side"), SGL(@"settings.player.landscape.cinema", @"Cinema")], 0),
             SGChoiceRow(SGL(@"settings.player.landscape.side", @"Artwork in side-by-side mode"), nil, SGRKeyLandscapeRight,

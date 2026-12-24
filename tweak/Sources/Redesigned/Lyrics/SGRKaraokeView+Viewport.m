@@ -51,7 +51,7 @@ static const NSUInteger kLinesPerFrame = 4;
         if (!self->_sample) {
             view.sourceTrack = self->_track;
             view.correctionKey = [self correctionKeys][(NSUInteger)index];
-            view.sourceText = SGKaraokeLineText(source);
+            view.sourceText = SGKaraokeSourceText(source);
             view.corrected = corrected;
             if (corrected) SGViewSetRedactsDiagnosticText(view, YES);
         }
@@ -94,7 +94,11 @@ static const NSUInteger kLinesPerFrame = 4;
             };
         }
         if (self->_plain) [view showPlain];
-        else view.active = [self isSung:index];
+        else {
+            view.active = [self isSung:index];
+            if (self->_style.drawingStyle == SGRLyricsDrawingOutline)
+                [view setOutlineCompleted:!view.active && index <= self->_boundaries[self->_cursor].last];
+        }
         [view markMeaning:self->_meanings[@(index)]];
         [self->_scroll addSubview:view];
         self->_shown[@(index)] = view;
@@ -484,6 +488,12 @@ static NSString *breakName(NSInteger line, NSArray<SGKaraokeLine *> *lines) {
         BOOL jump = labs(focus - _focus) > 2 && _cursor != previous + 1;
         memcpy(_sung, sung, count * sizeof(NSInteger));
         _sungCount = count;
+        if (_style.drawingStyle == SGRLyricsDrawingOutline) {
+            for (NSNumber *key in _shown) {
+                SGRKaraokeLineView *row = _shown[key];
+                [row setOutlineCompleted:!row.active && key.integerValue <= _boundaries[_cursor].last];
+            }
+        }
         _focus = focus;
         _openBreak = openBreak;
         _arrangement++;

@@ -56,7 +56,7 @@ static void renderData(Output *output, UInt32 frames, AudioBufferList *data) {
     rendered(output, &flags, &stamp, 0, frames, data);
 }
 
-static BOOL boost(float *left, float *right, UInt32 frames, double sampleRate) {
+static BOOL boost(float *left, float *right, UInt32 frames, double sampleRate, uint64_t hostTime) {
     for (UInt32 i = 0; i < frames; ++i) {
         left[i] *= 2;
         right[i] *= 2;
@@ -167,7 +167,7 @@ static void *replaceUnit(void *context) {
 
 static SGDSPEngine *balanceEngine;
 
-static BOOL renderEngine(float *left, float *right, UInt32 frames, double rate) {
+static BOOL renderEngine(float *left, float *right, UInt32 frames, double rate, uint64_t hostTime) {
     if (rate != SGDSPEngineSampleRate(balanceEngine)) return NO;
     SGDSPEngineProcessEffects(balanceEngine, left, right, frames);
     return YES;

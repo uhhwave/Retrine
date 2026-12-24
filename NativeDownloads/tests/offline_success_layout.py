@@ -68,6 +68,8 @@ HARNESS = r'''
 BOOL SAPTraceIsActive(void){return NO;}
 void SAPTraceEvent(const char *c,const char *s,SAPTraceID o,NSDictionary *f){}
 void SAPVaultObserveMedia(NSData *f,NSData *k){}
+void SAPVaultObserveMapping(NSData *f,NSString *n){}
+NSString *SAPNativeCacheNamespace(NSData *f){return nil;}
 int main(int argc,char **argv){@autoreleasepool{
     unsigned descriptorOffset=(unsigned)strtoul(argv[1],NULL,0);
     uint8_t file[20]={7},key[16]={9},descriptor[24]={0},owner[0x200]={0};

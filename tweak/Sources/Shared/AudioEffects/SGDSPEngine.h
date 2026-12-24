@@ -41,6 +41,7 @@ void SGDSPEngineSetStereoWide(SGDSPEngine *engine, bool on, double levelPercent)
 // preset: an index of SGDSPCrossfeedPresetCount, lightest first.
 void SGDSPEngineSetCrossfeed(SGDSPEngine *engine, bool on, int preset);
 void SGDSPEngineSetTube(SGDSPEngine *engine, bool on, double driveDB);
+void SGDSPEngineSetAmbient(SGDSPEngine *engine, bool on, int sound, double levelPercent);
 
 // These answer false and say why in `error` when the effect could not take; it is then off.
 // AutoEq's GraphicEQ format, "GraphicEQ: 20 -1.2; 21 -1.1; ...".
@@ -67,6 +68,8 @@ void SGDSPEngineProcess(SGDSPEngine *engine, float *left, float *right, uint32_t
 // For a host whose per-output stage owns mandatory output control. Use one
 // processing mode for an engine's stream; this variant does not apply gain/limiting.
 void SGDSPEngineProcessEffects(SGDSPEngine *engine, float *left, float *right, uint32_t frames);
+// Under the same render admission: last slice before ambient and mandatory output control.
+bool SGDSPEngineMusic(const SGDSPEngine *engine, float *mono, uint32_t frames);
 // The next SGDSPEngineProcess starts over from a block of silence, for a stream that stopped and starts
 // again (the sound held from before it would otherwise play first). Any thread.
 void SGDSPEngineRestart(SGDSPEngine *engine);
@@ -77,7 +80,7 @@ void SGDSPEngineRestart(SGDSPEngine *engine);
 // Acknowledge it by explicitly switching that effect off before reapplying (Liveprog: UserChange).
 typedef enum {
     SlotBass, SlotEqualizer, SlotGraphicEq, SlotDDC, SlotCompander, SlotTube, SlotLiveprog, SlotWide, SlotCrossfeed,
-    SlotConvolver, SlotReverb, SlotCount,
+    SlotConvolver, SlotReverb, SlotAmbient, SlotCount,
 } SGDSPSlot;
 
 typedef struct {

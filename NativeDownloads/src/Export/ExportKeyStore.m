@@ -1,6 +1,7 @@
 #import "ExportKeyStore.h"
 #import "TrackExport.h"
 #import "ExportKeyVault.h"
+#import "NativeCacheMap.h"
 #import "ExportObservation.h"
 #import "ExportLayout.h"
 #import "ExportMediaUnsealPatch.h"
@@ -126,7 +127,13 @@ static void storeKeyWithOrigin(const uint8_t file[20],const uint8_t key[16],BOOL
     if(slot==1024)slot=nextKey++%1024;
     memcpy(keys[slot].file,file,20);memcpy(keys[slot].key,key,16);keys[slot].used=YES;keys[slot].unsealed=unsealed;
     os_unfair_lock_unlock(&keyLock);atomic_fetch_add(&storedKeyCallbacks,1);
-    if(unsealed&&changed)SAPVaultObserveMedia([NSData dataWithBytes:file length:20],[NSData dataWithBytes:key length:16]);
+    if(!unsealed||!changed)return;
+    NSData *identifier=[NSData dataWithBytes:file length:20];
+    SAPVaultObserveMedia(identifier,[NSData dataWithBytes:key length:16]);
+    // A mapping is announced once, and the vault keeps fewer of them than the cache map does. Without
+    // this, a key unsealed after the vault dropped its file's namespace is never saved.
+    NSString *space=SAPNativeCacheNamespace(identifier);
+    if(space)SAPVaultObserveMapping(identifier,space);
 }
 BOOL SAPExportKeyStoreCopyKey(NSData *file,uint8_t key[16]) {
     if(![file isKindOfClass:NSData.class] || file.length!=20 || !key)return NO;

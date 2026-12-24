@@ -15,6 +15,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -isysroot "$
     "$HERE/rows-check.m" "$SRC/App/Pages.m" -Wl,-dead_strip \
     "$SRC/Shared/LocalFiles/LocalAudioImport.m" "$OUT/local-notification.m" \
     "$SRC/Native/Appearance/AppearanceSettings.m" "$SRC/Native/Appearance/AccentHistory.m" \
+    "$SRC/Shared/TrackColors/TrackColors.m" "$SRC/Shared/TrackColors/TrackColorSettings.m" \
     "$SRC/Redesigned/Kit/SGRAppearanceSettings.m" "$SRC/Redesigned/Kit/SGRAccentHistory.m" \
     "$SRC/Shared/ContextMenu/MenuLayout.m" "$SRC/Shared/ContextMenu/MenuSection.m" \
     "$SRC/Core/SGGlass.m" "$SRC/Core/SGGlassTouch.m" "$HERE/../glass-choices/legacy-renderer.m" \

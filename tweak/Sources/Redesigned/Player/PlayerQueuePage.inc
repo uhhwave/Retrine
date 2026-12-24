@@ -259,11 +259,7 @@ static BOOL mixToggleActive(void) {
     self.view.backgroundColor = UIColor.clearColor;
     self.view.accessibilityIdentifier = @"retrine.player.queue.page";
     _shuffle = [[SGRQueueToggle alloc] initWithSymbol:@"shuffle" title:SGL(@"settings.player.ipad.shuffle", @"Shuffle")];
-    _shuffle.onTap = ^{
-        SPTPlayerState *state = SGPlayerState();
-        id<SPTPlayer> player = (id<SPTPlayer>)SGPlayer();
-        if ([player respondsToSelector:@selector(setShufflingContext:)]) [player setShufflingContext:!state.options.shufflingContext];
-    };
+    _shuffle.onTap = ^{ SGRPlayerToggleShuffle(); };
     _repeat = [[SGRQueueToggle alloc] initWithSymbol:@"repeat" title:SGL(@"settings.player.ipad.repeat", @"Repeat")];
     _repeat.onTap = ^{
         SGPlayerAdvanceRepeat((id<SPTPlayer>)SGPlayer(), SGPlayerState().options);
@@ -417,14 +413,18 @@ static BOOL mixToggleActive(void) {
     [CATransaction commit];
 }
 
-// Whether the player's restrictions say no to `name` (-[SPTPlayerRestrictions disallowTogglingShuffle] and the like,
-// BOOL properties, 9.2.0), read from the state Spotify reported. Radio and autoplay publish shuffle and repeat ones that
-// Shared/AdBlock/RadioModes.m lifts when it is on; with them up, Spotify drops the command, so the toggle is dimmed.
-static BOOL restricted(SPTPlayerState *state, NSString *name) {
-    id restrictions = queueValue(state, @"restrictions");
-    SEL selector = NSSelectorFromString(name);
-    if (![restrictions respondsToSelector:selector]) return NO;
-    return ((BOOL (*)(id, SEL))objc_msgSend)(restrictions, selector);
+void SGRPlayerToggleShuffle(void) {
+    id<SPTPlayer> player = (id<SPTPlayer>)SGPlayer();
+    if ([player respondsToSelector:@selector(setShufflingContext:)]) [player setShufflingContext:!SGPlayerState().options.shufflingContext];
+}
+
+BOOL SGRPlayerCanShuffle(SPTPlayerState *state) {
+    return state.track && !SGPlayerRestricted(state, @"disallowTogglingShuffle");
+}
+
+BOOL SGRPlayerCanRepeat(SPTPlayerState *state) {
+    // Repeat goes off, then the context, then the song: usable while any step of it is.
+    return state.track && !(SGPlayerRestricted(state, @"disallowTogglingRepeatContext") && SGPlayerRestricted(state, @"disallowTogglingRepeatTrack"));
 }
 
 // Shuffle and repeat as the player reports them, repeat with its 1 while it repeats the song; AutoMix as its switch is,
@@ -438,7 +438,7 @@ static BOOL restricted(SPTPlayerState *state, NSString *name) {
     _needsOptionsSync = NO;
     SPTPlayerState *state = SGPlayerState();
     SPTPlayerOptions *options = state.options;
-    BOOL playable = state.track != nil, track = options.repeatingTrack, context = options.repeatingContext;
+    BOOL track = options.repeatingTrack, context = options.repeatingContext;
     animated = animated && self.view.window;
     [_shuffle setOn:options.shufflingContext animated:animated];
     [_repeat setOn:track || context animated:animated];
@@ -454,9 +454,7 @@ static BOOL restricted(SPTPlayerState *state, NSString *name) {
     _mix.accessibilityValue = mix ? on : off;
     BOOL mixShown = SGAutoMixAccountAllows();
     if (_mix.hidden == mixShown) _mix.hidden = !mixShown;
-    BOOL shuffles = playable && !restricted(state, @"disallowTogglingShuffle");
-    // Repeat goes off, then the context, then the song: usable while any step of it is.
-    BOOL repeats = playable && !(restricted(state, @"disallowTogglingRepeatContext") && restricted(state, @"disallowTogglingRepeatTrack"));
+    BOOL shuffles = SGRPlayerCanShuffle(state), repeats = SGRPlayerCanRepeat(state);
     if (_shuffle.enabled != shuffles) _shuffle.enabled = shuffles;
     if (_repeat.enabled != repeats) _repeat.enabled = repeats;
 }

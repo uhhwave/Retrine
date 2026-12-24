@@ -35,6 +35,11 @@ Back at rest the hero must be the height it had at 4 s: a hero that kept its pul
 
 What it does not cover: the real element framework's autolayout, and the flags `PlaylistField.x` forces.
 
+`chip-check.sh` also exercises the Liquid Glass switch on Catalyst, the Liked Songs and Local Files header
+height hooks, cover changes in an open header and on a loaded tile, the image loader's next delivery,
+and the song and release counts of an artist's liked songs. The original short-header fixture keeps
+checking the heart badge when Spotify's height hook is unavailable.
+
 `rows-check.sh` runs `PlaylistRows.x`'s row pass on a 402x64 track row with its 48pt artwork, as a plain executable in a
 simulator of its own: the separator runs from 12pt after the artwork to 16pt short of the trailing edge, left to right
 76..386 and right to left, with the artwork on the right, 16..326.

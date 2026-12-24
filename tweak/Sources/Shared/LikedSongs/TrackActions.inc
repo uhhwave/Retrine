@@ -9,9 +9,12 @@ static BOOL SGAddTracksToPlaylist(NSArray<NSString *> *tracks) {
     return SGOpenSpotifyURI(components.URL);
 }
 
-static void SGQueueTracksWithConfirmation(NSArray<NSString *> *tracks, UIWindow *window) {
+static void SGQueueTracksWithConfirmation(NSArray<NSString *> *tracks, UIWindow *window, dispatch_block_t success) {
     SGQueueTrackURIs(tracks, ^(BOOL queued) {
-        if (queued) SGShowQueueConfirmation(window, nil);
+        if (queued) {
+            if (success) success();
+            SGShowQueueConfirmation(window, nil);
+        }
         else [SGGlassNotice showIn:window
             title:SGL(@"liked.queue_failed", @"Couldn’t confirm the selection was queued. Check the queue before trying again.")
             detail:nil symbol:@"exclamationmark.circle"];

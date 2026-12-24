@@ -34,6 +34,8 @@
 #import "Shared/ArtistProfile/SGArtistProfileMenu.h"
 #import "ContextMenu.h"
 #import "Shared/ContextMenu/MenuLayout.h"
+#import "Shared/TrackColors/TrackColorSettings.h"
+#import "Settings/SGPageStyle.h"
 #import "Shared/ContextMenu/SGRContextMenuRows.h"
 #import "SGRDropdownController.h"
 
@@ -146,6 +148,14 @@ static UIViewController *outerController(UIViewController *vc) {
     return vc;
 }
 
+static BOOL systemMenu(UIViewController *controller) {
+    if ([controller isKindOfClass:NSClassFromString(@"_UIContextMenuActionsOnlyViewController")]) return YES;
+    id transition = controller.transitioningDelegate;
+    return transition && ![controller isKindOfClass:UIAlertController.class] &&
+           [NSBundle bundleForClass:[transition class]] == [NSBundle bundleForClass:UIView.class] &&
+           [NSBundle bundleForClass:controller.class] == [NSBundle bundleForClass:UIView.class];
+}
+
 static UIViewController *presentedInTree(UIViewController *vc) {
     UIViewController *presented = vc.presentedViewController;
     if (presented) return presentedInTree(presented) ?: presented;
@@ -241,6 +251,7 @@ static UIMenu *inlineGroup(NSArray<UIMenuElement *> *children) {
 @property (nonatomic, copy) NSString *pageLayoutKey;
 @property (nonatomic, copy) NSString *pageURI;
 @property (nonatomic) BOOL bulkSelected;
+@property (nonatomic, copy) NSString *colorSubject;
 @property (nonatomic) BOOL direct;
 @property (nonatomic) BOOL libraryCreate;
 // Spotify's ⋯ (direct), whose action brings its sheet up, and the controller Spotify presented that sheet from.
@@ -792,7 +803,7 @@ static void raiseHost(UIView *container) {
         }
         if (self.displayed && self.anchor.session == self) {
             UIViewController *menu = _requestSource.presentedViewController;
-            if ([menu isKindOfClass:NSClassFromString(@"_UIContextMenuActionsOnlyViewController")]) {
+            if (systemMenu(menu)) {
                 _requestMenu = menu;
                 _menuOwner = menu.presentingViewController;
             }
@@ -881,7 +892,8 @@ static void raiseHost(UIView *container) {
     UIViewController *from = outer.presentingViewController;
     BOOL ownsSheet = from && from.presentedViewController == outer && !outer.isBeingDismissed &&
                      !self.revealed && objc_getAssociatedObject(outer, &kSessionKey) == self;
-    if (ownsSheet && (!self.direct || self.libraryCreate)) {
+    // Dismissing a presenter also tears down UIKit's menu. Wait for it to disappear first.
+    if (ownsSheet && (!self.direct || self.libraryCreate || systemMenu(presentedInTree(outer)))) {
         UIViewController *successor = [self watchSuccessor];
         if (successor) return successor;
     }
@@ -942,6 +954,25 @@ static UIMenuElement *withoutIcon(UIMenuElement *item) {
     return result;
 }
 
+- (NSArray *)addingColorItemTo:(NSArray *)items {
+    BOOL album = [self.pageLayoutKey isEqual:SGRKeyAlbumMenuLayout];
+    NSString *subject = SGTrackColorSubject(album ? self.pageURI : self.playerIdentity.firstObject);
+    if (!subject || album != [subject hasPrefix:@"spotify:album:"] || !SGTrackColorMenuEnabled()) return items;
+    __weak SGRMenuSession *weak = self;
+    UIAction *colors = [UIAction actionWithTitle:SGTrackColorsTitle()
+        image:SGRShowMenuIcons() ? [UIImage systemImageNamed:@"paintpalette"] : nil
+        identifier:SGMenuTrackColors handler:^(UIAction *action) {
+            SGRMenuSession *session = weak;
+            if (!session || session.ended || ![session playerCurrent]) return;
+            if (album) {
+                SGRMirrorButton *button = (id)session.anchor.superview;
+                if (![button respondsToSelector:@selector(menuURI)] || ![subject isEqual:SGTrackColorSubject(button.menuURI)]) return;
+            }
+            session.colorSubject = subject;
+        }];
+    return [items arrayByAddingObject:colors];
+}
+
 - (UIMenu *)menuWithRows:(NSArray *)rows {
     if (self.pageLayoutKey && !_groups) return [UIMenu menuWithChildren:rows];
     BOOL unavailable = self.items && _failed && !_groups;
@@ -949,9 +980,9 @@ static UIMenuElement *withoutIcon(UIMenuElement *item) {
     BOOL defaultLayout = SGRMenuLayoutIsDefault(self.layoutKey, _layout);
     if (self.pageLayoutKey && self.pageURI && !_modItems) {
         __weak SGRMenuSession *weak = self;
-        _modItems = @[[UIAction actionWithTitle:SGL(@"bulk.title", @"Translate Lyrics in Bulk")
+        _modItems = [self addingColorItemTo:@[[UIAction actionWithTitle:SGL(@"bulk.title", @"Translate Lyrics in Bulk")
             image:SGRShowMenuIcons() ? [UIImage systemImageNamed:@"character.book.closed"] : nil
-            identifier:SGRMenuBulkTranslate handler:^(UIAction *action) { if (!weak.ended) weak.bulkSelected = YES; }]];
+            identifier:SGRMenuBulkTranslate handler:^(UIAction *action) { if (!weak.ended) weak.bulkSelected = YES; }]]];
     }
     if (self.pageLayoutKey && defaultLayout) return [UIMenu menuWithChildren:_modItems.count ?
         [rows arrayByAddingObject:inlineGroup(_modItems)] : rows];
@@ -1004,7 +1035,7 @@ static UIMenuElement *withoutIcon(UIMenuElement *item) {
     }
     _layout = SGRMenuLayoutForKey(self.layoutKey);
     _leadItems = self.lead ? self.lead(self.anchor) : @[];
-    _modItems = self.items(self.anchor);
+    _modItems = [self addingColorItemTo:self.items(self.anchor)];
     if (!SGRShowMenuIcons()) {
         NSMutableArray *plain = [NSMutableArray array];
         for (UIMenuElement *item in _modItems) [plain addObject:withoutIcon(item)];
@@ -1681,6 +1712,7 @@ static BOOL sameToggle(NSString *cached, NSString *live) {
         if (self.direct && !presented) {
             if (pick) pick();
             else self->_dropOnArrival = YES;
+            if (self.colorSubject && [self playerCurrent]) SGShowTrackColors(SGTopController(), self.colorSubject);
             return;
         }
         if (!presented.presentingViewController) return;
@@ -1690,6 +1722,8 @@ static BOOL sameToggle(NSString *cached, NSString *live) {
             [presenter dismissViewControllerAnimated:NO completion:^{
                 [self restorePresenterDimmers];
                 if (self.bulkSelected) SGRPresentBulkTranslation(presenter, self.pageURI);
+                else if (self.colorSubject && [self playerCurrent])
+                    SGShowTrackColors(self.direct ? SGTopController() : presenter, self.colorSubject);
                 else SGRDropdownReturnFocus(trigger);
             }];
             // Never a hidden sheet left behind: should UIKit have turned the dismissal down, it is asked again.
@@ -2044,7 +2078,7 @@ static void passCreateSheet(UIViewController *sheet);
     dispatch_async(dispatch_get_main_queue(), restore);
 }
 - (void)presentViewController:(UIViewController *)presented animated:(BOOL)animated completion:(void (^)(void))completion {
-    if (sg_redirecting) {
+    if (sg_redirecting || systemMenu(presented)) {
         %orig;
         return;
     }

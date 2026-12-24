@@ -212,6 +212,10 @@ void SGNowPlayingSetHideExplicit(BOOL hide) {
 
 %hook MPNowPlayingInfoCenter
 - (void)setNowPlayingInfo:(NSDictionary *)info {
+    if (self != MPNowPlayingInfoCenter.defaultCenter) {
+        %orig;
+        return;
+    }
     ensureInit();
     NSMutableDictionary *added = nil;
     NSMutableArray *removed = nil;
@@ -290,6 +294,10 @@ void SGNowPlayingSetHideExplicit(BOOL hide) {
     SGAddPlayerStateObserver(observer);
     [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerSpeedDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         atomic_store(&sg_playerClockNewer, true);
+    }];
+    [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerSilenceTrimmedNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        atomic_store(&sg_playerClockNewer, true);
+        SGNowPlayingResend(nil, nil);
     }];
     %init;
 }

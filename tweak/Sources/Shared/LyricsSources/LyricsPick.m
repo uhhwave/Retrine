@@ -10,6 +10,7 @@
 #import "Core/SGCore.h"
 #import "LyricsSources.h"
 #import "LyricsCache.h"
+#import "LyricsWords.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "Shared/LocalFiles/LocalLyrics.h"
@@ -98,6 +99,7 @@ static void askMissing(SGLyricsOfferAsk *ask, NSArray<NSString *> *sources) {
                   failed ? @", a request failed on the way; not kept" : @"");
             if (!failed) ask.answers[key] = result.karaokeLines.count ? result : NSNull.null;
             [ask.asking removeObjectForKey:key];
+            if (sg_asks[trackID] == ask) SGLyricsWordReply(trackID, key, result, failed);
             offersChanged(trackID);
         });
     }
@@ -141,12 +143,18 @@ NSDictionary<NSString *, SGLyricsResult *> *SGLyricsOffersSoFar(NSString *trackI
     return ask ? offersIn(ask) : @{};
 }
 
+id SGLyricsWordOffer(NSString *track, NSString *key, BOOL *pending) {
+    SGLyricsOfferAsk *ask = sg_asks[track];
+    *pending = ask.asking[key] != nil;
+    return ask.answers[key];
+}
+
 // The track's lines and credit everywhere they show, at once.
 static void show(NSString *trackID, NSString *credit, NSArray<SGKaraokeLine *> *lines) {
     // The credit before the lines, which the lyrics page asks for once it has them.
     id answer = SGLyricsKeptAnswer(trackID);
     if ([answer isKindOfClass:SGLyricsResult.class] && [credit isEqual:[answer provider]]) {
-        SGKaraokeKeepSourceLines(trackID, lines, answer);
+        SGKaraokeKeepSourceLines(trackID, SGLyricsSelectWords(lines, SGFlag(SGKeyLyricsFillWords, YES)), answer);
     } else if ([credit isEqualToString:@"Spotify"]) {
         SGKaraokeKeepSpotifyLines(trackID, lines);
     } else {

@@ -96,7 +96,8 @@ static void recents(UIView *root) {
     NSDictionary *lists = @{
         @"LiveEvents_LiveEventsPageImpl.LiveEventsPageViewController": @"LiveEventsPage.ContentScrollView",
         @"LiveEvents_GalleryPageImpl.GalleryPageViewController": @"GalleryPage.ContentScrollView",
-        @"Creator_ReleasesPageImpl.ReleasesViewController": @"Releases.Page.CollectionView"
+        @"Creator_ReleasesPageImpl.ReleasesViewController": @"Releases.Page.CollectionView",
+        @"CreatorPages_ReleasesPageImpl.ReleasesViewController": @"Releases.Page.CollectionView"
     };
     for (NSString *name in lists) {
         NSString *identifier = lists[name];

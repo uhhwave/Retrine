@@ -171,6 +171,12 @@ static NSArray<SGUpdateRelease *> *releasesToShow(void) {
 
     [groups addObject:SGSection(nil, self.sg_searchPageRows)];
 
+    // Over the changelog, which can run to several releases.
+    [groups addObject:SGSection(SGL(@"settings.community.header", @"Community"), @[
+        SGWithSymbol(SGLinkRow(@"Discord", SGL(@"settings.community.beta_help", @"Questions, setup help, and beta news"), SGDiscordURL), @"bubble.left.and.bubble.right"),
+        SGWithSymbol(SGLinkRow(@"Telegram", SGL(@"settings.community.release_help", @"Questions, setup help, and release news"), SGTelegramURL), @"paperplane"),
+    ])];
+
     for (SGUpdateRelease *release in releasesToShow()) {
         NSMutableArray<NSString *> *kinds = [NSMutableArray array];
         NSMutableDictionary<NSString *, NSMutableArray<SGModRow *> *> *byKind = [NSMutableDictionary dictionary];

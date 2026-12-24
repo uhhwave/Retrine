@@ -19,6 +19,27 @@ def run(args, **kwargs):
     return subprocess.run([str(a) for a in args], check=True, **kwargs)
 
 
+host = (FX / "AudioEffects.x").read_text()
+
+
+def host_slice(start, end):
+    for marker in (start, end):
+        if host.count(marker) != 1:
+            raise RuntimeError(f"AudioEffects.x: expected exactly one {marker!r}")
+    first, last = host.index(start), host.index(end)
+    if first >= last:
+        raise RuntimeError(f"AudioEffects.x: expected {start!r} before {end!r}")
+    return host[first:last]
+
+
+queue = "#pragma mark - the queue: setting the effects"
+errors = host_slice("#pragma mark - errors", queue)
+constants = host_slice("static const double kApplyAfter", "enum { kScratchFrames")
+config = host_slice(queue, "static dispatch_source_t sg_tendTimer;")
+pending = host_slice("static os_unfair_lock sg_pendingLock", "#pragma mark - what the page shows")
+route = host_slice("static void followRoute(void)", "%ctor {")
+
+
 with tempfile.TemporaryDirectory(prefix="retrine-liveprog-guard-") as directory:
     out = pathlib.Path(directory)
     run(["make", "-s", "-C", VENDOR, "PLATFORM=mac", f"BUILD={out / 'vendor'}", "-j8"])
@@ -28,22 +49,14 @@ with tempfile.TemporaryDirectory(prefix="retrine-liveprog-guard-") as directory:
         flags += ["-isystem", VENDOR / include]
     objects = []
     for name in ("SGDSPFilters", "SGDSPConvolver", "SGDSPTone", "SGDSPDynamics",
-                 "SGDSPCrossfeed", "SGDSPReverb", "SGDSPLiveprog"):
+                 "SGDSPCrossfeed", "SGDSPReverb", "SGDSPAmbient", "SGDSPLiveprog"):
         obj = out / f"{name}.o"
         run(flags + ["-c", FX / f"{name}.m", "-o", obj])
         objects.append(obj)
     source = (FX / "SGDSPEngine.m").read_text()
-    host = (FX / "AudioEffects.x").read_text()
-    errors = host.split("#pragma mark - errors\n", 1)[1].split(
-        "#pragma mark - the queue: setting the effects\n", 1)[0]
     (out / "AudioEffectsErrors.m").write_text(errors)
-    constants = host[host.index("static const double kApplyAfter"):host.index("enum { kScratchFrames")]
-    config = host.split("#pragma mark - the queue: setting the effects\n", 1)[1].split(
-        "// The engine is read out once a second", 1)[0]
-    pending = host[host.index("static os_unfair_lock sg_pendingLock"):host.index("#pragma mark - what the page shows")]
     (out / "AudioEffectsConfig.m").write_text(constants + config)
     (out / "AudioEffectsApply.m").write_text(pending)
-    route = host[host.index("static void followRoute(void)"):host.index("%ctor {")]
     (out / "AudioEffectsRoute.m").write_text(route)
     flags += ["-I", out]
     localize = out / "SGLocalize.o"
@@ -72,6 +85,7 @@ with tempfile.TemporaryDirectory(prefix="retrine-liveprog-guard-") as directory:
     if not args.mutations:
         raise SystemExit(0)
 
+    admission = "if ((atomic_load_explicit(&engine->numericalFaults, memory_order_relaxed) & (1u << slot)) ||"
     mutations = [
         ("consecutive", "engine->liveprogOverBudget >= kLiveprogConsecutiveBlocks",
          "engine->liveprogOverBudget > kLiveprogConsecutiveBlocks", "thresholds"),
@@ -88,14 +102,12 @@ with tempfile.TemporaryDirectory(prefix="retrine-liveprog-guard-") as directory:
          "            copyError(error, errorSize, kLiveprogStartError);\n            return false;", "deadline"),
         ("cleanup", "SGDSPLiveprogFree(job->result);", "(void)job->result;", "abandonment"),
         ("slow", "if (job->expired || job->slow) {", "if (job->expired) {", "limits"),
-        ("quarantine",
-         "if (slot == SlotLiveprog) {\n        // Recheck",
+        ("quarantine", admission,
          "if (slot == SlotLiveprog) {\n"
-         "        atomic_store(&sg_liveprogQuarantined, false);\n"
-         "        atomic_store(&engine->liveprogTripped, false);\n        // Recheck", "quarantine"),
-        ("adjacent",
-         "if (slot == SlotLiveprog) {\n        // Recheck",
-         "if (slot == SlotLiveprog) {\n        engine->liveprogTailPending = false;\n        // Recheck",
+         "        atomic_store(&sg_liveprogQuarantined, LiveprogOK);\n"
+         "        atomic_store(&engine->liveprogTripped, false);\n    }\n    " + admission, "quarantine"),
+        ("adjacent", admission,
+         "if (slot == SlotLiveprog) engine->liveprogTailPending = false;\n    " + admission,
          "adjacent"),
     ]
     for name, old, new, case in mutations:
@@ -119,10 +131,10 @@ with tempfile.TemporaryDirectory(prefix="retrine-liveprog-guard-") as directory:
     print(f"PASS mutation route: {result.stderr.strip()}", flush=True)
     (out / "AudioEffectsApply.m").write_text(pending)
 
-    old = "if (SGDSPEngineLiveprogError(engine))"
+    old = "if (reason) return"
     if errors.count(old) != 1:
         raise RuntimeError("message mutation: expected one live source match")
-    (out / "AudioEffectsErrors.m").write_text(errors.replace(old, "if (engine && false)"))
+    (out / "AudioEffectsErrors.m").write_text(errors.replace(old, "if (false) return"))
     mutant = build("messages", source)
     result = subprocess.run([str(mutant), "messages"], text=True, capture_output=True, timeout=15)
     if result.returncode != 1 or "SGDSPError exposes the runaway message" not in result.stderr:

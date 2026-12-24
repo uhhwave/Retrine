@@ -5,8 +5,10 @@
 
 static NSUInteger impacts;
 void SGPlayFeedback(SGFeedback feedback) { impacts++; }
-BOOL SGRSourceEnabled(UIView *source) { return YES; }
-BOOL SGRActivate(UIView *source) { HARNESS_FAIL(@"cancelled hold activated a control"); }
+NSDictionary<NSString *, NSSet<NSString *> *> *SGRSpotifyControlWords(void) { HARNESS_FAIL(@"unexpected Spotify shuffle lookup"); }
+BOOL SGRPlayButtonPlaying(UIView *button, BOOL *playing) { HARNESS_FAIL(@"unexpected Spotify playback lookup"); }
+UIView *SGFirstView(UIView *source, BOOL (^match)(UIView *)) { return match(source) ? source : nil; }
+BOOL SGLogFirst(NSMutableSet<NSString *> *__strong *logged, NSString *key) { HARNESS_FAIL(@"cancelled hold activated a control"); }
 
 @interface HoldFixture : SGRArtistHold
 @property(nonatomic) UIGestureRecognizerState phase;

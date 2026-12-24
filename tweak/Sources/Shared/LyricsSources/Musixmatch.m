@@ -9,6 +9,7 @@
 #import "LyricsCache.h"
 #import "LyricsHosts.h"
 #import "Shared/LocalFiles/LocalFiles.h"
+#import "Shared/Lyrics/KaraokeTiming.h"
 
 static NSString *const kAPI = @"https://apic-appmobile.musixmatch.com/ws/1.1/";
 static NSString *const kAppID = @"mac-ios-v2.0";
@@ -478,7 +479,7 @@ static BOOL lostStatus(NSInteger status) {
 
 NSString *SGMusixmatchLineKey(NSString *text) {
     if (![text isKindOfClass:NSString.class]) return @"";
-    NSString *folded = [text stringByFoldingWithOptions:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch locale:nil];
+    NSString *folded = [SGKaraokeOrdinaryKanji(text) stringByFoldingWithOptions:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch locale:nil];
     NSMutableArray<NSString *> *words = [NSMutableArray array];
     for (NSString *word in [folded componentsSeparatedByCharactersInSet:NSCharacterSet.alphanumericCharacterSet.invertedSet]) {
         if (word.length) [words addObject:word];
@@ -654,7 +655,8 @@ NSArray<SGKaraokeLine *> *SGMusixmatchTranslatedLines(NSArray<SGKaraokeLine *> *
     NSMutableArray<SGKaraokeLine *> *translated = nil;
     for (NSUInteger i = 0; i < lines.count; i++) {
         SGKaraokeLine *line = lines[i];
-        NSString *text = byLine[SGMusixmatchLineKey(SGKaraokeLineText(line))];
+        NSString *text = byLine[SGMusixmatchLineKey(SGKaraokeFilledText(line))];
+        if (!text && line.sourceWords) text = byLine[SGMusixmatchLineKey(SGKaraokeSourceText(line))];
         if (!text.length || line.translation.length) continue;
         if (!translated) translated = [lines mutableCopy];
         SGKaraokeLine *copy = [line copy];

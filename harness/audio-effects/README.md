@@ -10,6 +10,7 @@ and 471 in turn, 512, and a mix down to single frames), and each check prints a 
 
 - bypass exact to the sample one block late below the limiter ceiling, and again once effects are switched off;
 - output gain, the limiter's ceiling with +12 dB into it, its release;
+- `build/audio-effects ambient` (no song argument) checks all six ambient sounds, loudness, level, limiter, bypass and the music-only tap. `sh chain-check.sh` checks the sleep fade, haptics tap and audible mix in the muted simulator chain;
 - the equalizer's bands at their gains by a stepped sine (smile, all +12, alternating ±12, one band, random),
   the page's curve between them, at 44.1 kHz too; bass boost lifting a quiet 40 Hz tone by the shelf's gain and
   holding a loud one under its knee;

@@ -11,9 +11,11 @@
 #import "LyricsInvocation.h"
 #import "LyricsSourceState.h"
 #import "LyricsWalk.h"
+#import "LyricsWords.h"
 #import "Shared/LyricsSources/LyricsCache.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Lyrics/LyricsStore.h"
+#import "Shared/Lyrics/KaraokeTiming.h"
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "Shared/LocalFiles/LocalLyrics.h"
 
@@ -245,6 +247,7 @@ static void recoveryChanged(SGLyricsWalk *walk) {
 }
 
 static void retireWalk(NSString *track, id kept) {
+    SGLyricsCancelWords(track);
     SGLyricsWalk *walk = sg_walks[track];
     if (walk.emptyReplies.count && !kept)
         [sg_partialMisses setObject:@{@"replies":walk.emptyReplies.copy, @"at":NSDate.date} forKey:walk.missKey];
@@ -303,6 +306,7 @@ static BOOL pruneWalk(SGLyricsWalk *walk) {
 
 void SGLyricsForgetAnswer(NSString *track) {
     if (!track.length) return;
+    SGAMLLForget(track);
     SGLyricsInvalidateDelivery(track);
     SGLyricsCacheRemove(sg_kept, &sg_keptOrder, track);
     NSArray *pending = takeWaiters(track);
@@ -324,6 +328,10 @@ void SGLyricsForgetAnswerForImportChange(NSString *track) {
 
 static void keepWalkAnswer(NSString *track, id answer) {
     sg_kept[track] = answer;
+    if ([answer isKindOfClass:SGLyricsResult.class]) {
+        SGLyricsUseWords(track, answer);
+        SGLyricsFillWords(track, answer, sg_walks[track]);
+    }
     NSString *oldest = SGLyricsCacheAdmit(&sg_keptOrder, track);
     if (!oldest) return;
     // Retirement can synchronously start another fetch. Detach only the old
@@ -331,6 +339,17 @@ static void keepWalkAnswer(NSString *track, id answer) {
     id kept = sg_kept[oldest];
     [sg_kept removeObjectForKey:oldest];
     if (kept) retireAnswer(oldest, kept);
+}
+
+void SGLyricsFillWordsChanged(void) {
+    NSString *playing = SGKaraokePlayingTrack() ?: sg_playing;
+    for (NSString *track in sg_kept.allKeys) {
+        id result = sg_kept[track];
+        if (![result isKindOfClass:SGLyricsResult.class]) continue;
+        SGLyricsUseWords(track, result);
+        if (!SGFlag(SGKeyLyricsFillWords, YES)) SGLyricsCancelWords(track);
+        if ([track isEqual:playing]) SGLyricsFillWords(track, result, sg_walks[track]);
+    }
 }
 
 id SGLyricsPersistenceAuthority(NSString *track) {
@@ -489,6 +508,7 @@ void SGLyricsPlaybackChanged(NSString *track) {
     NSString *left = sg_playing;
     sg_playing = [track copy];
     sg_visit = [NSObject new];
+    if (left) SGLyricsCancelWords(left);
     if (left) SGKaraokeLeavePlayback(left);
     SGLyricsWalk *walk = left ? sg_walks[left] : nil;
     if (left && !walk.settled && (sg_waiting[left] || walk) &&
@@ -531,7 +551,7 @@ static BOOL syncEligible(SGLyricsWalk *walk) {
 
 static NSArray<NSString *> *sungTexts(NSArray<NSString *> *texts) {
     NSMutableArray *sung = [NSMutableArray array];
-    for (NSString *text in texts) if (text.length && ![text isEqual:@"♪"]) [sung addObject:text];
+    for (NSString *text in texts) if (text.length && ![text isEqual:@"♪"]) [sung addObject:SGKaraokeOrdinaryKanji(text)];
     return sung;
 }
 
@@ -650,6 +670,23 @@ static void recordOutcome(SGLyricsWalk *walk, NSString *key, SGLyricsResult *fre
             walk.emptyReplies[key] = NSNull.null;
         }
     }
+}
+
+static BOOL finishInvocation(SGLyricsWalk *walk, NSString *key, SGLyricsResult *fresh, BOOL failed, BOOL confirmed) {
+    if (!ownsWalk(walk) || ![walk.inFlight containsObject:key]) return NO;
+    [walk.inFlight removeObject:key];
+    if (!walk.inFlight.count) playbackRequestEnded();
+    if (walk.finished) {
+        id kept = sg_kept[walk.query.trackID];
+        if ([kept isKindOfClass:SGLyricsResult.class] && SGLyricsNeedsWords(kept)) {
+            SGLyricsKeepReply(walk, key, fresh);
+            recordOutcome(walk, key, fresh, failed, confirmed);
+            SGLyricsWordReply(walk.query.trackID, key, fresh, failed);
+        }
+        return NO;
+    }
+    recordOutcome(walk, key, fresh, failed, confirmed);
+    return YES;
 }
 
 static BOOL acceptReply(SGLyricsWalk *walk, SGLyricsProvider *provider, SGLyricsResult *fresh) {
@@ -834,13 +871,13 @@ static void step(SGLyricsWalk *walk) {
             if ([walk.originalOrder indexOfObject:key] < walk.lineRank) return;
     }
     if (walk.terminal || ((!walk.typeFirst || (merged.wordTimed && !earlierPending)) && SGLyricsCompleteSync(merged))) {
-        if (walk.wordWindow && walk.inFlight.count) {
+        if (walk.wordWindow && walk.inFlight.count && !SGLyricsNeedsWords(merged)) {
             [walk.inFlight removeAllObjects];
             playbackRequestEnded();
             for (SGLyricsRequestContext *context in [walk.invocations copy]) [context cancelRequests];
             if (!SGLyricsCurrentWalk(walk)) return;
         }
-        if (walk.inFlight.count) releaseAnswer(walk);
+        if (walk.inFlight.count && !walk.wordWindow) releaseAnswer(walk);
         else finish(walk);
         return;
     }
@@ -903,11 +940,7 @@ static void step(SGLyricsWalk *walk) {
         });
     }
     SGLyricsRequestContext *context = SGLyricsInvokeWalk(provider, query, ^BOOL { return SGLyricsCurrentWalk(walk) && !walk.budgetReached; }, ^(SGLyricsResult *fresh, BOOL failed, BOOL confirmedMiss) {
-        if (!ownsWalk(walk) || ![walk.inFlight containsObject:provider.key]) return;
-        [walk.inFlight removeObject:provider.key];
-        if (!walk.inFlight.count) playbackRequestEnded();
-        if (!SGLyricsCurrentWalk(walk)) return;
-        recordOutcome(walk, provider.key, fresh, failed, confirmedMiss);
+        if (!finishInvocation(walk, provider.key, fresh, failed, confirmedMiss)) return;
         // Instrumental counts as no lines here; a failed request does not, as the server may only be busy.
         if ([provider.key isEqualToString:walk.picked] && !fresh.karaokeLines.count && !failed) {
             SGLyricsDropChoice(query.trackID, walk.picked);
@@ -959,11 +992,7 @@ static void askAll(SGLyricsWalk *walk) {
             // Imported files, missing keys and cached replies may answer synchronously. Every
             // initial eligible ask must start before any reply can merge or exhaust the walk.
             dispatch_async(dispatch_get_main_queue(), ^{
-                if (!ownsWalk(walk) || ![walk.inFlight containsObject:key]) return;
-                [walk.inFlight removeObject:key];
-                if (!walk.inFlight.count) playbackRequestEnded();
-                if (!SGLyricsCurrentWalk(walk)) return;
-                recordOutcome(walk, key, fresh, failed, confirmedMiss);
+                if (!finishInvocation(walk, key, fresh, failed, confirmedMiss)) return;
                 if (acceptReply(walk, provider, fresh)) askAll(walk);
             });
         })];
@@ -1191,6 +1220,8 @@ void SGLyricsImprove(NSString *track, SGLyricsResult *answer, SGLyricsInterest *
         if (!found) [active.waiting addObject:interest];
     }
     if (answer.offlineCopy && SGFlag(SGKeyLyricsOffline, YES)) checkFreshness(track, answer, NSDate.date, interest);
+    if (!interest.advance && answer == sg_kept[track] && (!active || active.settled))
+        SGLyricsFillWords(track, answer, active);
     if (!answer.offlineCopy && !answer.provisional && answer.selection && answer.fetchedAt &&
         (!active || (active.settled && !active.pending)) && !answer.karaokeLines.firstObject.fileOwned && !answer.picked &&
         !SGLyricsPinnedID(track) && !SGLyricsChosenSource(track) &&

@@ -48,6 +48,11 @@ static NSString *playingEpisode(void) {
     return [uri hasPrefix:prefix] && uri.length > prefix.length ? [uri substringFromIndex:prefix.length] : nil;
 }
 
+BOOL SGRPlayerOpenTranscript(void) {
+    NSString *episode = playingEpisode();
+    return episode && SGOpenSpotifyURI([NSURL URLWithString:[@"spotify:readalong:" stringByAppendingString:episode]]);
+}
+
 static void updateLyricsButton(SGRGlyphButton *glyph) {
     BOOL episode = playingEpisode() != nil, open = SGRPlayerLyricsOpen();
     glyph.accessibilityLabel = glyph.largeContentTitle = episode ? SGL(@"settings.player.transcript", @"Transcript")
@@ -109,10 +114,9 @@ SGRGlyphButton *SGRPlayerLyricsGlyphIn(UIView *host) {
         glyph.glyph.tintColor = footerRest(glyph);
         __weak SGRGlyphButton *source = glyph;
         glyph.onTap = ^{
-            NSString *episode = playingEpisode();
-            if (episode && !SGRPlayerLyricsOpen()) {
+            if (playingEpisode() && !SGRPlayerLyricsOpen()) {
                 if (SGRPodcastPresent && SGRPodcastPresent(source)) return;
-                SGOpenSpotifyURI([NSURL URLWithString:[@"spotify:readalong:" stringByAppendingString:episode]]);
+                SGRPlayerOpenTranscript();
             } else SGRPlayerToggleLyrics();
         };
         footerPress(glyph);

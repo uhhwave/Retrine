@@ -59,6 +59,7 @@ NSURLSessionDataTask *SGBoundedRequestTask(NSURLRequest *request, NSTimeInterval
     config.HTTPShouldSetCookies = NO;
     config.URLCredentialStorage = nil;
     config.URLCache = nil;
+    if (request.timeoutInterval > 0) config.timeoutIntervalForRequest = request.timeoutInterval;
     if (resourceTimeout) config.timeoutIntervalForResource = resourceTimeout;
     SGLyricsSourceTransfer *transfer = [SGLyricsSourceTransfer new];
     transfer.data = [NSMutableData data];

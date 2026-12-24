@@ -48,20 +48,20 @@ static UIImage *swatchImage(NSInteger rgb, BOOL current) {
 }
 
 @interface SGAccentSheet : UIViewController
+@property (nonatomic, readonly) UIColorPickerViewController *picker;
 @end
 
 @implementation SGAccentSheet {
     NSInteger _current;
     NSArray<NSNumber *> *_recent;
-    void (^_chosen)(NSInteger rgb);
-    UIColorPickerViewController *_picker;
+    UIScrollView *_strip;
 }
 
-- (instancetype)initWithCurrent:(NSInteger)current recent:(NSArray<NSNumber *> *)recent chosen:(void (^)(NSInteger rgb))chosen {
+- (instancetype)initWithCurrent:(NSInteger)current recent:(NSArray<NSNumber *> *)recent {
     if (!(self = [super initWithNibName:nil bundle:nil])) return nil;
     _current = current;
     _recent = [recent copy];
-    _chosen = [chosen copy];
+    _picker = [UIColorPickerViewController new];
     return self;
 }
 
@@ -87,7 +87,6 @@ static UIImage *swatchImage(NSInteger rgb, BOOL current) {
     [super viewDidLoad];
     UIView *view = self.view;
     view.backgroundColor = UIColor.systemBackgroundColor;
-    _picker = [UIColorPickerViewController new];
     _picker.supportsAlpha = NO;
     _picker.selectedColor = SGColorRGB(_current);
     [self addChildViewController:_picker];
@@ -95,7 +94,6 @@ static UIImage *swatchImage(NSInteger rgb, BOOL current) {
     pickerView.translatesAutoresizingMaskIntoConstraints = NO;
     [view addSubview:pickerView];
 
-    NSLayoutYAxisAnchor *pickerTop = view.safeAreaLayoutGuide.topAnchor;
     if (_recent.count) {
         UILabel *caption = [UILabel new];
         caption.text = SGL(@"settings.appearance.accent_recent.header", @"Recent colors");
@@ -111,7 +109,7 @@ static UIImage *swatchImage(NSInteger rgb, BOOL current) {
         for (NSNumber *rgb in _recent) [swatches addArrangedSubview:[self swatchFor:rgb.integerValue]];
         swatches.translatesAutoresizingMaskIntoConstraints = NO;
         // Eight fit across a 375pt iPhone; a narrower sheet scrolls them.
-        UIScrollView *strip = [UIScrollView new];
+        UIScrollView *strip = _strip = [UIScrollView new];
         strip.showsHorizontalScrollIndicator = NO;
         strip.translatesAutoresizingMaskIntoConstraints = NO;
         [strip addSubview:swatches];
@@ -134,10 +132,10 @@ static UIImage *swatchImage(NSInteger rgb, BOOL current) {
             [swatches.trailingAnchor constraintEqualToAnchor:strip.contentLayoutGuide.trailingAnchor],
             [swatches.heightAnchor constraintEqualToAnchor:strip.frameLayoutGuide.heightAnchor],
         ]];
-        pickerTop = strip.bottomAnchor;
     }
+    // UIKit only hides the sheet for the eyedropper when the picker fills its bounds.
     [NSLayoutConstraint activateConstraints:@[
-        [pickerView.topAnchor constraintEqualToAnchor:pickerTop],
+        [pickerView.topAnchor constraintEqualToAnchor:view.topAnchor],
         [pickerView.leadingAnchor constraintEqualToAnchor:view.leadingAnchor],
         [pickerView.trailingAnchor constraintEqualToAnchor:view.trailingAnchor],
         [pickerView.bottomAnchor constraintEqualToAnchor:view.bottomAnchor],
@@ -145,37 +143,22 @@ static UIImage *swatchImage(NSInteger rgb, BOOL current) {
     [_picker didMoveToParentViewController:self];
 }
 
-- (void)choose:(NSInteger)rgb {
-    void (^chosen)(NSInteger rgb) = _chosen;
-    [self.navigationController dismissViewControllerAnimated:YES completion:nil];
-    chosen(rgb);
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    if (_strip) {
+        CGFloat height = CGRectGetMaxY(_strip.frame) - self.view.safeAreaInsets.top;
+        _picker.additionalSafeAreaInsets = UIEdgeInsetsMake(height, 0, 0, 0);
+    }
 }
 
 - (void)swatchTapped:(UIButton *)button {
-    [self choose:button.tag];
-}
-
-- (void)confirm {
-    CGFloat r = 0, g = 0, b = 0, a = 0;
-    [_picker.selectedColor getRed:&r green:&g blue:&b alpha:&a];
-    [self choose:(lround(MIN(1, MAX(0, r)) * 255) << 16) | (lround(MIN(1, MAX(0, g)) * 255) << 8) | lround(MIN(1, MAX(0, b)) * 255)];
-}
-
-- (void)cancel {
-    [self.navigationController dismissViewControllerAnimated:YES completion:nil];
+    SGChooseSheetColor(self, button.tag);
 }
 
 @end
 
 void SGPickAccent(NSString *title, NSInteger current, NSArray<NSNumber *> *recent, void (^chosen)(NSInteger rgb)) {
-    SGAccentSheet *sheet = [[SGAccentSheet alloc] initWithCurrent:current recent:recent chosen:chosen];
+    SGAccentSheet *sheet = [[SGAccentSheet alloc] initWithCurrent:current recent:recent];
     sheet.navigationItem.title = title;
-    UIBarButtonItem *done = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"checkmark"] style:UIBarButtonItemStyleDone target:sheet action:@selector(confirm)];
-    done.accessibilityLabel = SGL(@"common.done", @"Done");
-    sheet.navigationItem.rightBarButtonItem = done;
-    sheet.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:sheet action:@selector(cancel)];
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:sheet];
-    nav.modalPresentationStyle = UIModalPresentationPageSheet;
-    SGPresentDark(nav);
-    [SGTopController() presentViewController:nav animated:YES completion:nil];
+    SGPresentColorSheet(sheet, sheet.picker, chosen);
 }

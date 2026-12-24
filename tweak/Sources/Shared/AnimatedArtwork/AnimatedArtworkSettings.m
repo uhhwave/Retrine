@@ -41,7 +41,7 @@ NSArray *SGLockScreenMotionRows(void) {
         dim.visible = ^BOOL {
             return SGLockArtworkShowsLyrics(SGLockScreenArtwork()) && SGInt(SGKeyLockScreenLyricsLayout, SGLyricsClipLeft) == SGLyricsClipOverArtwork;
         };
-        SGModRow *size = SGChoiceRow(SGL(@"settings.lockscreen.lyrics_size.title", @"Text size"),
+        SGModRow *size = SGChoiceRow(SGL(@"settings.lockscreen.lyrics_size.title", @"Lock Screen lyrics size"),
                                      SGL(@"settings.lockscreen.lyrics_size.subtitle", @"Size of the lyrics and translation on the lock screen."),
                                      SGKeyLockScreenLyricsSize, @[SGL(@"settings.lockscreen.lyrics_size.choice.small", @"Small"),
                                                                   SGL(@"settings.lockscreen.lyrics_size.choice.medium", @"Medium"),

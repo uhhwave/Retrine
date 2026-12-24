@@ -1433,6 +1433,10 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
                 SGRHeaderInfo *info = (id)besideFind(header, @"SGRHeaderInfo");
                 UIView *hero = besideFind(header, @"SGRPlaylistHero");
                 HARNESS_CHECK(info.sgr_coverBeside && hero);
+                if (entry) {
+                    UIView *veil = veilFind(page.view, @"SGRFieldVeil");
+                    if (veil) HARNESS_CHECK(page.view.subviews.lastObject == veil);
+                }
                 [info layoutIfNeeded];
                 if (entry) {
                     HARNESS_CHECK(!lateModel.playlistDescription);
@@ -1608,6 +1612,45 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
                     } else {
                         HARNESS_CHECK(!cover.layer.hidden && !cover.layer.mask && picture.hidden && scrim.hidden);
                     }
+                    SGSetEnabled(SGRKeyCoverBeside, YES);
+                } else if (!landscape) {
+                    UILabel *label = besideDescription(info);
+                    layout.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryExtraExtraExtraLarge;
+                    [layout updateTraitsIfNeeded];
+                    SGSetEnabled(SGRKeyCoverBeside, NO);
+                    [layout setNeedsLayout];
+                    [layout layoutIfNeeded];
+                    [info layoutIfNeeded];
+                    HARNESS_CHECK(!info.sgr_coverBeside && label.bounds.size.width > 0);
+                    // Fill the second line at the actual stacked width, leaving word breaks for XXXL.
+                    CGFloat textWidth = label.bounds.size.width;
+                    NSString *word = @"Mix ";
+                    NSDictionary *stackedFont = @{NSFontAttributeName:label.font};
+                    NSUInteger words = floor(textWidth / [word sizeWithAttributes:stackedFont].width);
+                    NSString *line = [word stringByPaddingToLength:words * word.length withString:word startingAtIndex:0];
+                    line = [line stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+                    HARNESS_CHECK([line sizeWithAttributes:stackedFont].width <= textWidth);
+                    NSString *body = [@"Mix\n" stringByAppendingString:line];
+                    lateModel.playlistDescription = body;
+                    SGSetEnabled(SGRKeyCoverBeside, YES);
+                    [layout setNeedsLayout];
+                    [layout layoutIfNeeded];
+                    [info layoutIfNeeded];
+                    HARNESS_CHECK(info.sgr_coverBeside);
+                    HARNESS_CHECK([layout.traitCollection.preferredContentSizeCategory isEqual:UIContentSizeCategoryExtraExtraExtraLarge]);
+                    HARNESS_CHECK([line sizeWithAttributes:@{NSFontAttributeName:label.font}].width > textWidth);
+                    UIView *target = besideFind(info, @"SGRPlaylistDescription");
+                    CGFloat largeSize = label.font.pointSize;
+                    HARNESS_CHECK(target && !target.hidden && [label.text containsString:@"…"]);
+                    SGSetEnabled(SGRKeyCoverBeside, NO);
+                    // Invoke the hooked pass alone: a follow-up block layout would mask a stale preview.
+                    [layout layoutSubviews];
+                    HARNESS_CHECK(!info.sgr_coverBeside && label.font.pointSize < largeSize && label.numberOfLines == 2);
+                    HARNESS_CHECK([label.text isEqual:body] && label.isAccessibilityElement);
+                    HARNESS_CHECK(target.hidden && !target.isAccessibilityElement);
+                    lateModel.playlistDescription = initialDescription;
+                    [layout.traitOverrides removeTrait:UITraitPreferredContentSizeCategory.class];
+                    [layout updateTraitsIfNeeded];
                     SGSetEnabled(SGRKeyCoverBeside, YES);
                 }
             }

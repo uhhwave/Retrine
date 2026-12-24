@@ -7,6 +7,7 @@
 // (the connected device) and .ConnectButtonView, each wrapped; hiding the wrapper closes the gap.
 // The ConnectStateView under the title ("playing on ...") sits in InformationContainer and stays.
 #import "Core/SGCore.h"
+#import "Shared/Player/SGBarProgress.h"
 #import "NowPlayingBar.h"
 
 static BOOL insideClass(UIView *view, NSString *marker) {
@@ -25,7 +26,7 @@ void SGRBarPlaceConnect(UIView *bar) {
         for (UIView *item in items) item.hidden = NO;
         return;
     }
-    if (SGRBarInSheet(bar)) return;
+    if (SGBarInSheet(bar)) return;
     SGForEachView(bar, ^(UIView *v) {
         NSString *name = NSStringFromClass(v.class);
         if (![name containsString:@"ConnectButtonView"] && ![name containsString:@"ConnectStateView"]) return;

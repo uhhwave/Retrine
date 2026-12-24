@@ -10,7 +10,7 @@ SGArtworkDesign SGArtworkClamp(SGArtworkDesign d) {
     d.x = bounded(d.x, 0, 1, SGArtworkDefault.x);
     d.y = bounded(d.y, 0, 1, SGArtworkDefault.y);
     d.scale = bounded(d.scale, SGArtworkMinScale, SGArtworkMaxScale, SGArtworkDefault.scale);
-    if (d.effect < SGArtworkOriginal || d.effect > SGArtworkMonochrome) d.effect = SGArtworkOriginal;
+    if (d.effect < SGArtworkOriginal || d.effect > SGArtworkWhiteLogo) d.effect = SGArtworkOriginal;
     return d;
 }
 NSString *SGArtworkEffectName(SGArtworkEffect effect) {
@@ -21,6 +21,7 @@ NSString *SGArtworkEffectName(SGArtworkEffect effect) {
         case SGArtworkGlass: return SGL(@"studio.glass", @"Glass Tint");
         case SGArtworkVignette: return SGL(@"studio.vignette", @"Soft Vignette");
         case SGArtworkMonochrome: return SGL(@"studio.monochrome", @"Monochrome Contrast");
+        case SGArtworkWhiteLogo: return SGL(@"settings.artist.logo.white", @"White");
     }
 }
 static UIGraphicsImageRenderer *renderer(CGSize size) {
@@ -89,6 +90,10 @@ static UIImage *render(UIImage *image, SGArtworkDesign design, CGFloat maxPixels
     CGSize source = image.size;
     if (source.width <= 0 || source.height <= 0) return nil;
     SGArtworkDesign d = SGArtworkClamp(design);
+    if (d.effect == SGArtworkWhiteLogo) {
+        tint = UIColor.whiteColor;
+        d.effect = SGArtworkOriginal;
+    }
     if (d.effect == SGArtworkMonochrome) {
         image = monochrome(image, tint);
         if (!image) return nil;

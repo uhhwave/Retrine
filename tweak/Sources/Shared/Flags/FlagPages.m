@@ -3,10 +3,6 @@
 #import "Settings/SGModPage.h"
 #import "Flags.h"
 
-static int compareKey(const void *key, const void *def) {
-    return strcmp(key, ((const SGFlagDef *)def)->key);
-}
-
 // Only the rows for flags this Spotify has: the table comes from the IPA the build is for, and a flag
 // it lacks would force nothing. A section left empty goes too.
 static NSArray<SGModSection *> *known(NSArray<SGModSection *> *sections) {
@@ -14,7 +10,7 @@ static NSArray<SGModSection *> *known(NSArray<SGModSection *> *sections) {
     NSMutableArray<SGModSection *> *kept = [NSMutableArray array];
     for (SGModSection *section in sections) {
         NSIndexSet *rows = [section.rows indexesOfObjectsPassingTest:^BOOL(SGModRow *row, NSUInteger i, BOOL *stop) {
-            return !row.flag || (catalog.count && bsearch(row.key.UTF8String, catalog.entries, catalog.count, sizeof *catalog.entries, compareKey));
+            return !row.flag || SGFlagCatalogContains(catalog, row.key);
         }];
         if (!rows.count) continue;
         section.rows = [section.rows objectsAtIndexes:rows];

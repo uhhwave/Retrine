@@ -235,8 +235,18 @@ static const CGFloat minimumStageHeight = 104;
     _work = [NSProgress progressWithTotalUnitCount:-1];
 }
 - (BOOL)active {
-    return !_work.cancelled && self.anchor.window && self.current() && self.navigationController.presentingViewController &&
-        !self.navigationController.isBeingDismissed;
+    return !_work.cancelled && self.anchor.window && self.current() && self.navigationController.presentingViewController;
+}
+- (void)afterDismissalDecision:(dispatch_block_t)finish {
+    UINavigationController *nav = self.navigationController;
+    if (!nav.isBeingDismissed) { finish(); return; }
+    id<UIViewControllerTransitionCoordinator> coordinator = nav.transitionCoordinator;
+    if (!coordinator) { [self discard]; finish(); return; }
+    // The return value describes the animation, not whether completion will run.
+    [coordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        if (!context.isCancelled) [self discard];
+        finish();
+    }];
 }
 - (void)editCover { [self loadSaved:YES]; }
 - (void)editSaved { [self loadSaved:NO]; }
@@ -246,16 +256,18 @@ static const CGFloat minimumStageHeight = 104;
     NSProgress *selection = _work;
     _editingCover = cover;
     void (^show)(UIImage *, CGRect, NSError *) = ^(UIImage *image, CGRect ink, NSError *error) {
-        if (selection.cancelled) return;
-        if (![self active]) { [self close]; return; }
-        if (self.edit.superseded) { [self menu]; [self failure:nil reason:staleProblem()]; return; }
-        if (!image) { [self menu]; [self failure:error reason:imageProblem()]; return; }
-        self->_image = image; self->_ink = ink; self->_draft = self.edit ? self.edit.adjustments : defaultDraft();
-        SGArtworkKind kind = cover ? SGArtworkCover : self.albumURI ? SGArtworkAlbumLogo : SGArtworkArtistLogo;
-        NSDictionary *record = SGArtworkRecord(kind, self.albumURI ?: self.edit.artistURI);
-        self->_design = SGArtworkReadDesign(record);
-        if (record) self->_draft.scale = self->_design.scale;
-        [self editor];
+        [self afterDismissalDecision:^{
+            if (selection.cancelled) return;
+            if (![self active]) { [self close]; return; }
+            if (self.edit.superseded) { [self menu]; [self failure:nil reason:staleProblem()]; return; }
+            if (!image) { [self menu]; [self failure:error reason:imageProblem()]; return; }
+            self->_image = image; self->_ink = ink; self->_draft = self.edit ? self.edit.adjustments : defaultDraft();
+            SGArtworkKind kind = cover ? SGArtworkCover : self.albumURI ? SGArtworkAlbumLogo : SGArtworkArtistLogo;
+            NSDictionary *record = SGArtworkRecord(kind, self.albumURI ?: self.edit.artistURI);
+            self->_design = SGArtworkReadDesign(record);
+            if (record) self->_draft.scale = self->_design.scale;
+            [self editor];
+        }];
     };
     if (cover) {
         NSURL *file = SGAlbumCoverPassiveStillURL(self.albumURI);
@@ -287,25 +299,33 @@ static const CGFloat minimumStageHeight = 104;
 - (void)copied:(NSURL *)file error:(NSError *)reason progress:(NSProgress *)progress {
     void (^finish)(NSData *, CGRect, NSError *) = ^(NSData *png, CGRect rect, NSError *error) {
         UIImage *image = png ? [UIImage imageWithData:png] : nil;
+        if (image && self.albumURI && !progress.cancelled) {
+            // The album studio saves the image it previews, unlike artist logos with a separate trim record.
+            image = SGArtistLogoForeground(image, &rect);
+            CGRect pixels = CGRectApplyAffineTransform(rect, CGAffineTransformMakeScale(image.size.width, image.size.height));
+            CGImageRef trimmed = CGImageCreateWithImageInRect(image.CGImage, CGRectIntegral(pixels));
+            image = trimmed ? [UIImage imageWithCGImage:trimmed] : nil;
+            CGImageRelease(trimmed);
+            png = image ? UIImagePNGRepresentation(image) : nil;
+            if (!png) image = nil;
+            rect = CGRectMake(0, 0, 1, 1);
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (progress.cancelled) {
-                if (file) [NSFileManager.defaultManager removeItemAtURL:file error:nil];
-                return;
-            }
-            if (!image || ![self active] || self.edit.superseded) {
-                if (file) [NSFileManager.defaultManager removeItemAtURL:file error:nil];
-                if ([self active]) {
+            [self afterDismissalDecision:^{
+                if (progress.cancelled || !image || ![self active] || self.edit.superseded) {
+                    if (file) [NSFileManager.defaultManager removeItemAtURL:file error:nil];
+                    if (progress.cancelled) return;
+                    if (![self active]) { [self close]; return; }
                     [self menu];
                     if (self.edit.superseded) [self failure:nil reason:staleProblem()];
                     else if (!([error.domain isEqual:NSCocoaErrorDomain] && error.code == NSUserCancelledError)) [self failure:error reason:imageProblem()];
+                    return;
                 }
-                else if (!progress.cancelled) [self close];
-                return;
-            }
-            self->_file = file; self->_ink = rect; self->_image = image; self->_draft = defaultDraft();
-            self->_design = SGArtworkDefault;
-            if (self.albumURI) self->_albumPNG = png;
-            [self editor];
+                self->_file = file; self->_ink = rect; self->_image = image; self->_draft = defaultDraft();
+                self->_design = SGArtworkDefault;
+                if (self.albumURI) self->_albumPNG = png;
+                [self editor];
+            }];
         });
     };
     if (!file) finish(nil, CGRectZero, reason);
@@ -412,7 +432,8 @@ static const CGFloat minimumStageHeight = 104;
 - (void)effectMenu {
     NSMutableArray *actions = [NSMutableArray array];
     __weak typeof(self) weak = self;
-    for (SGArtworkEffect effect = SGArtworkOriginal; effect <= SGArtworkMonochrome; effect++) {
+    SGArtworkEffect last = self.albumURI && !_editingCover ? SGArtworkWhiteLogo : SGArtworkMonochrome;
+    for (SGArtworkEffect effect = SGArtworkOriginal; effect <= last; effect++) {
         UIAction *item = [UIAction actionWithTitle:SGArtworkEffectName(effect) image:nil identifier:nil handler:^(UIAction *action) {
             SGRArtistLogoSheet *sheet = weak;
             if (!sheet) return;
@@ -445,17 +466,21 @@ static const CGFloat minimumStageHeight = 104;
     __weak typeof(self) weak = self;
     _selection = SGArtistLogoPreviewForeground(_image, _ink, ^(UIImage *image, CGRect ink) {
         SGRArtistLogoSheet *sheet = weak;
-        if (!sheet || ![sheet active] || sheet.edit.superseded) return;
-        if (image == sheet->_image) {
-            [sheet->_removeBackground setOn:NO animated:YES];
-            sheet->_draft.removeBackground = NO;
-            sheet.navigationItem.prompt = SGL(@"settings.artist.logo.no_subject", @"Couldn’t isolate a subject. Keeping the original logo.");
-        } else {
-            sheet->_foreground = image;
-            sheet->_foregroundInk = ink;
-        }
-        [sheet adjust];
-        sheet.navigationItem.rightBarButtonItem.enabled = YES;
+        if (!sheet) return;
+        NSProgress *selection = sheet->_selection;
+        [sheet afterDismissalDecision:^{
+            if (selection.cancelled || ![sheet active] || sheet.edit.superseded) return;
+            if (image == sheet->_image) {
+                [sheet->_removeBackground setOn:NO animated:YES];
+                sheet->_draft.removeBackground = NO;
+                sheet.navigationItem.prompt = SGL(@"settings.artist.logo.no_subject", @"Couldn’t isolate a subject. Keeping the original logo.");
+            } else {
+                sheet->_foreground = image;
+                sheet->_foregroundInk = ink;
+            }
+            [sheet adjust];
+            sheet.navigationItem.rightBarButtonItem.enabled = YES;
+        }];
     });
 }
 - (void)reset { _design = SGArtworkDefault; _draft = defaultDraft(); [self updateControls]; }

@@ -48,7 +48,7 @@ WIREGUARD ?= 0
 ifneq ($(WIREGUARD),1)
 spotifyglass_FILES := $(filter-out Sources/Shared/WireGuard/%,$(spotifyglass_FILES))
 endif
-spotifyglass_CFLAGS := -fobjc-arc -ISources -DSG_VERSION=\"$(SG_VERSION)\"
+spotifyglass_CFLAGS := -fobjc-arc -ISources
 # The phone driver (Diagnostics/Driver.m) goes only into builds that carry FLEX: scripts/pipeline.sh sets
 # SG_DRIVER=1 for those, and every other build (make release, the release workflow's .deb) leaves it out.
 SG_DRIVER ?= 0
@@ -56,7 +56,7 @@ spotifyglass_CFLAGS += -DSG_DRIVER=$(SG_DRIVER)
 spotifyglass_FRAMEWORKS := UIKit CoreBluetooth QuartzCore UniformTypeIdentifiers PhotosUI MediaPlayer CoreImage AudioToolbox AVFoundation AVKit CoreMedia CoreVideo CoreHaptics Accelerate CoreMotion CoreML CoreText OSLog Metal ReplayKit
 # zlib unpacks KuGou's KRC lyrics (Shared/LyricsSources/KuGou.m).
 spotifyglass_LIBRARIES := z sqlite3
-spotifyglass_FRAMEWORKS += Vision ImageIO
+spotifyglass_FRAMEWORKS += Vision ImageIO NaturalLanguage
 # Runtime swizzling instead of Substrate so the dylib has no extra dependency inside the IPA.
 spotifyglass_LOGOS_DEFAULT_GENERATOR := internal
 
@@ -88,7 +88,6 @@ spotifyglass_FILES := $(filter-out Sources/Shared/ShaderPort/% Sources/Redesigne
 endif
 
 ifeq ($(WIREGUARD),1)
-spotifyglass_CFLAGS += -DSG_WIREGUARD=1
 spotifyglass_FRAMEWORKS += Network Security CoreFoundation
 SG_WIREGUARD_DYLIB := ../WireGuard/build/libsgwg.dylib
 SG_WIREGUARD_DEPS := Sources/Shared/WireGuard/SGWGBridge.h $(shell find ../WireGuard -path ../WireGuard/build -prune -o -type f \( -name '*.go' -o -name '*.c' -o -name '*.h' -o -name 'go.mod' -o -name 'go.sum' -o -name 'build-ios.sh' \) -print | sort)
@@ -108,6 +107,31 @@ include $(THEOS_MAKE_PATH)/tweak.mk
 # already-built objects or when a source file is removed. Tracking the build
 # mode and sorted source list forces a relink from current objects without clean.
 ifeq ($(THEOS_CURRENT_INSTANCE),spotifyglass)
+# Per-source flags don't enter Theos's object tag. Stamp their values and
+# reject header uses, which would require tracking transitive consumers.
+SG_MACROS := $(shell find Sources -type f -exec awk '/^[[:space:]]*\/\// {next} /SG_VERSION/ {print "version:" FILENAME} /SG_WIREGUARD/ {print "wg:" FILENAME}' {} +)
+ifneq ($(.SHELLSTATUS),0)
+$(error Cannot scan build macros)
+endif
+SG_UNSUPPORTED := $(filter-out %.m %.x,$(SG_MACROS))
+ifneq ($(SG_UNSUPPORTED),)
+$(error Build macros must be used directly in .m or .x files: $(sort $(SG_UNSUPPORTED)))
+endif
+SG_VERSION_FILES := $(sort $(patsubst version:%,%,$(filter version:%,$(SG_MACROS))))
+SG_WG_FILES := $(sort $(patsubst wg:%,%,$(filter wg:%,$(SG_MACROS))))
+$(foreach file,$(SG_VERSION_FILES),$(eval $(file)_CFLAGS += -DSG_VERSION=\"$(SG_VERSION)\"))
+ifeq ($(WIREGUARD),1)
+$(foreach file,$(SG_WG_FILES),$(eval $(file)_CFLAGS += -DSG_WIREGUARD=1))
+endif
+
+$(patsubst %,$(THEOS_OBJ_DIR)/%.$(_THEOS_OBJ_FILE_TAG).o,$(SG_VERSION_FILES)): $(THEOS_OBJ_DIR)/.version
+$(patsubst %,$(THEOS_OBJ_DIR)/%.$(_THEOS_OBJ_FILE_TAG).o,$(SG_WG_FILES)): $(THEOS_OBJ_DIR)/.wireguard
+$(THEOS_OBJ_DIR)/.version: private value := $(SG_VERSION)
+$(THEOS_OBJ_DIR)/.wireguard: private value := $(WIREGUARD)
+$(THEOS_OBJ_DIR)/.version $(THEOS_OBJ_DIR)/.wireguard: sg-link-mode
+	@mkdir -p "$(THEOS_OBJ_DIR)"
+	@printf '%s\n' "$(value)" | cmp -s - "$@" || printf '%s\n' "$(value)" > "$@"
+
 # A removed Swift source is no longer a prerequisite. Refresh the output map
 # that drives Theos's .swift-stamp and thus the whole-module compile.
 .PHONY: sg-swift-sources

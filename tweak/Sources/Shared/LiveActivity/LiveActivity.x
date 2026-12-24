@@ -870,7 +870,7 @@ void SGSetLiveActivityEnabled(BOOL on) {
                     tick();
                 }];
             }
-            for (NSNotificationName name in @[SGNowPlayingInfoDidChangeNotification, SGPlayerSpeedDidChangeNotification]) {
+            for (NSNotificationName name in @[SGNowPlayingInfoDidChangeNotification, SGPlayerSpeedDidChangeNotification, SGPlayerSilenceTrimmedNotification]) {
                 [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) { tick(); }];
             }
             static atomic_bool defaultsPending;

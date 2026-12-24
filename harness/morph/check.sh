@@ -9,8 +9,7 @@ cleanup() {
     status=$?
     cleanup_status=0
     if [ -n "$DEVICE" ]; then
-        xcrun simctl shutdown "$DEVICE" || cleanup_status=$?
-        xcrun simctl delete "$DEVICE" || cleanup_status=$?
+        python3 "$ROOT/harness/sim-pool.py" release "$DEVICE" || cleanup_status=$?
     fi
     rm -rf "$OUT" || cleanup_status=$?
     if [ "$status" -ne 0 ]; then exit "$status"; fi
@@ -19,9 +18,7 @@ cleanup() {
 trap cleanup EXIT
 export MORPH_OUT="$OUT/normal" MORPH_UNSUPPORTED_OWNER=0
 sh "$ROOT/harness/morph/build.sh"
-DEVICE=$(xcrun simctl create "MorphClose-$$" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro com.apple.CoreSimulator.SimRuntime.iOS-26-5)
-xcrun simctl boot "$DEVICE"
-xcrun simctl bootstatus "$DEVICE" -b
+DEVICE=$(python3 "$ROOT/harness/sim-pool.py" create "MorphClose-$$")
 xcrun simctl install "$DEVICE" "$MORPH_OUT/MorphHarness.app"
 run_case() {
 python3 - "$DEVICE" "$1" <<'PY'

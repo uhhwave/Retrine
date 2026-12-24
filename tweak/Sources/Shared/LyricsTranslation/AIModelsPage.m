@@ -280,19 +280,82 @@ static SGModRow *modelRow(SGLyricsAI service) {
     return row;
 }
 
+static NSString *thinkingKey(SGLyricsAI service) {
+    switch (service) {
+        case SGLyricsAIGemini: return SGKeyAIThinking;
+        case SGLyricsAIClaude: return SGKeyAIClaudeThinking;
+        case SGLyricsAIOpenAI: return SGKeyAIOpenAIThinking;
+    }
+    return nil;
+}
+
+static NSString *thinkingLabel(NSString *level) {
+    if (!level) return SGL(@"settings.translation.thinking.auto", @"Automatic");
+    if ([level isEqualToString:@"none"]) return SGL(@"settings.translation.thinking.none", @"Off");
+    if ([level isEqualToString:@"minimal"]) return SGL(@"settings.translation.thinking.minimal", @"Minimal");
+    if ([level isEqualToString:@"low"]) return SGL(@"settings.translation.thinking.low", @"Low");
+    if ([level isEqualToString:@"medium"]) return SGL(@"settings.translation.thinking.medium", @"Medium");
+    if ([level isEqualToString:@"high"]) return SGL(@"settings.translation.thinking.high", @"High");
+    if ([level isEqualToString:@"xhigh"]) return SGL(@"settings.translation.thinking.xhigh", @"Extra high");
+    if ([level isEqualToString:@"max"]) return SGL(@"settings.translation.thinking.max", @"Max");
+    return level;
+}
+
+static UIViewController *thinkingPage(SGLyricsAI service) {
+    NSString *key = thinkingKey(service);
+    NSString *subtitle = SGL(@"settings.translation.thinking.subtitle",
+        @"Levels follow this provider's API. Automatic uses its usual default; a level the selected model rejects is retried without it.");
+    NSMutableArray<SGModRow *> *rows = [NSMutableArray array];
+    __block __weak SGModPage *weakPage = nil;
+    SGModRow *automatic = SGActionRow(thinkingLabel(nil), nil, ^{
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
+        SGLyricsTranslationServiceSettingsChanged();
+        [weakPage.navigationController popViewControllerAnimated:YES];
+    });
+    automatic.checked = ^BOOL { return SGLyricsAIThinkingLevel(service) == nil; };
+    [rows addObject:automatic];
+    for (NSString *level in SGLyricsAIThinkingLevels(service)) {
+        NSString *choice = level;
+        SGModRow *row = SGActionRow(thinkingLabel(choice), nil, ^{
+            [NSUserDefaults.standardUserDefaults setObject:choice forKey:key];
+            SGLyricsTranslationServiceSettingsChanged();
+            [weakPage.navigationController popViewControllerAnimated:YES];
+        });
+        row.checked = ^BOOL { return [SGLyricsAIThinkingLevel(service) isEqual:choice]; };
+        [rows addObject:row];
+    }
+    SGModPage *page = [[SGModPage alloc] initWithTitle:SGL(@"settings.translation.thinking.title", @"Thinking")
+        intro:nil sections:@[SGSection(nil, rows)] footer:subtitle];
+    weakPage = page;
+    return page;
+}
+
+SGModRow *SGLyricsAIThinkingRow(SGLyricsAI service) {
+    NSString *key = thinkingKey(service);
+    if (!key) return nil;
+    SGModRow *row = SGPageRow(SGL(@"settings.translation.thinking.title", @"Thinking"), ^UIViewController *{
+        return thinkingPage(service);
+    });
+    row.subtitle = SGL(@"settings.translation.thinking.subtitle",
+        @"Levels follow this provider's API. Automatic uses its usual default; a level the selected model rejects is retried without it.");
+    row.value = ^NSString *{ return thinkingLabel(SGLyricsAIThinkingLevel(service)); };
+    row.searchIdentifier = [NSString stringWithFormat:@"page.lyrics.ai.thinking.%ld", (long)service];
+    return row;
+}
+
 static UIViewController *servicePage(SGLyricsAI service) {
     NSArray<SGModSection *> *sections = nil;
     switch (service) {
         case SGLyricsAIGemini:
-            sections = @[SGNotedSection(nil, [@[SGGeminiKeyRow(), modelRow(service)] arrayByAddingObjectsFromArray:SGGeminiTuningRows()],
+            sections = @[SGNotedSection(nil, @[SGGeminiKeyRow(), modelRow(service), SGLyricsAIThinkingRow(service)],
                 SGL(@"settings.translation.ai.gemini.footer", @"Translations, pronunciations and notes send the song's lyrics to Google, on your own key from Google AI Studio. The key stays on this iPhone."))];
             break;
         case SGLyricsAIClaude:
-            sections = @[SGNotedSection(nil, @[SGClaudeKeyRow(), modelRow(service)],
+            sections = @[SGNotedSection(nil, @[SGClaudeKeyRow(), modelRow(service), SGLyricsAIThinkingRow(service)],
                 SGL(@"settings.translation.ai.claude.footer", @"Translations, pronunciations and notes send the song's lyrics to Anthropic, on your own key from the Claude Console. The key stays on this iPhone."))];
             break;
         case SGLyricsAIOpenAI:
-            sections = @[SGNotedSection(nil, @[SGOpenAIPresetRow(), SGOpenAIBaseURLRow(), SGOpenAIKeyRow(), modelRow(service)],
+            sections = @[SGNotedSection(nil, @[SGOpenAIPresetRow(), SGOpenAIBaseURLRow(), SGOpenAIKeyRow(), modelRow(service), SGLyricsAIThinkingRow(service)],
                              SGL(@"settings.translation.ai.openai.footer", @"Translations, pronunciations and notes send the song's lyrics to the service at this address, on your own key. A service sets the address and a model; each host keeps its own key on this iPhone.")),
                          SGSection(nil, @[SGOpenAIConnectionTestRow(), SGOpenAITranslationTestRow()])];
             break;

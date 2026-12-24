@@ -469,7 +469,7 @@ static BOOL adaptivePhotoOn(void) {
     CAGradientLayer *mask = (CAGradientLayer *)self.content.layer.mask;
     CGFloat title = photo.size.height - SGRHeaderInfoTitleRise;
     mask.endPoint = CGPointMake(0.5, custom && title > 0 ? title / bounds.size.height : 1);
-    SGRHeroTitleScrim(_titleShade, shade, SGRHeaderInfoTitleRise + _reflectionHeight,
+    SGRHeroTitleScrim(_titleShade, shade, SGRHeaderInfoTitleRise + _reflectionHeight, SGRHeroScrimLead,
                       light ? palette.canvas : UIColor.blackColor,
                       custom ? 0 : light ? lightShade : _fitHeight ? fittedShade : SGRHeroTitleShade);
     _picture.frame = media;
@@ -1001,6 +1001,7 @@ void SGRArtistSupplyCellEvidence(UICollectionViewCell *cell) {
 
 %ctor {
     if (!SGRedesignedUI()) return;
+    dispatch_async(dispatch_get_main_queue(), ^{ [SGRArtistLogoBinding preloadChoices:nil]; });
     %init;
     SGRequireClasses(@[@"_TtC35CreativeWorkPlatform_ImageHeaderKit15ImageHeaderView"]);
 }

@@ -1,10 +1,12 @@
-// What drives the native look's navbar: Spotify's tab bar composed on its layout passes (Navbar.x), and
-// holding Home opens Mod Settings.
+// What drives the native look's navbar: Spotify's tab bar composed on its layout passes (Navbar.x),
+// holding Home opens Mod Settings, and the double taps and holds the user set (TapActions.h).
 //
 // Tree (trees/home.txt): NavigationUI_TabBarImpl.TabBarView > TabBarCompactView > UIStackView of
 //   ElementContentView<TabBarItemElement>, each with an SPTEncoreIconView and an SPTEncoreLabel.
 #import "Core/SGCore.h"
 #import "Navbar.h"
+#import "Shared/Gestures/TapActions.h"
+#import "Shared/Navigation/BarTabs.h"
 #import "Shared/Navigation/TabItems.h"
 #import "Settings/SGPage.h"
 
@@ -27,6 +29,18 @@ static void holdHome(UIView *stockBar) {
     [home addGestureRecognizer:[[SGHomeHold alloc] initWithTarget:SGHomeHold.class action:@selector(held:)]];
 }
 
+static void takeTaps(UIView *stockBar) {
+    static BOOL took;
+    if (!took && !SGTapAnySet()) return;
+    took = YES;
+    for (UIView *item in SGRowIn(stockBar).arrangedSubviews) {
+        NSString *ident = SGBarTabID(item);
+        if (!ident) continue;
+        SGTapAttach(item, ident);
+        SGTapSpeakIn(item, ident);
+    }
+}
+
 static void SGRequestTabBarLayout(UIView *bar) {
     static char pendingKey;
     if (objc_getAssociatedObject(bar, &pendingKey)) return;
@@ -35,6 +49,7 @@ static void SGRequestTabBarLayout(UIView *bar) {
         objc_setAssociatedObject(bar, &pendingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         SGComposeTabBar(bar);
         holdHome(bar);
+        takeTaps(bar);
     });
 }
 

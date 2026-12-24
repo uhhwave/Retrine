@@ -165,6 +165,15 @@ static void detach(SGRStretchHero *hero, UIScrollView *list, SGRPageIndicator *i
     [self setNeedsLayout];
 }
 
+- (void)setScrimColor:(UIColor *)color {
+    if ([_scrimColor isEqual:color]) return;
+    _scrimColor = [color copy];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    SGRHeroTopScrimColor(_scrim, color);
+    [CATransaction commit];
+}
+
 - (void)setDissolveHeight:(CGFloat)dissolveHeight {
     if (_dissolveHeight == dissolveHeight) return;
     _dissolveHeight = dissolveHeight;
@@ -184,6 +193,7 @@ static void detach(SGRStretchHero *hero, UIScrollView *list, SGRPageIndicator *i
                                                                        : self.stretch + _restHeight / 2);
     _content.transform = CGAffineTransformMakeScale(scale, scale);
     SGRHeroTopScrim(_scrim, self.bounds);
+    if (_scrimColor) SGRHeroPinTopScrim(_scrim, self);
     if (_dissolves) SGRHeroDissolve(_mask, rest, fade);
     [CATransaction commit];
 }
@@ -201,6 +211,7 @@ static void detach(SGRStretchHero *hero, UIScrollView *list, SGRPageIndicator *i
         return;
     }
     if (self.pull > 0 || self.stretch > 0) [self sgr_place];
+    if (_scrimColor) SGRHeroPinTopScrim(_scrim, self);
 }
 
 - (void)didMoveToWindow {

@@ -95,7 +95,8 @@ SGModRow *SGStatActionRow(NSString *title, NSString *subtitle, NSString *(^value
 UIViewController *SGTopController(void) { return nil; }
 NSArray *SGLyricsOrder(void) { return @[]; }
 void SGLyricsSetOrder(NSArray *keys) {}
-NSString *SGLyricsTranslationLanguage(void) { return nil; }
+static NSString *translationTarget;
+NSString *SGLyricsTranslationLanguage(void) { return translationTarget; }
 void SGDeezerAskWith(NSString *arl, SGLyricsQuery *query, void (^done)(SGLyricsResult *));
 static id (^sg_sourceAnswer)(NSURL *, NSDictionary *, NSData *, NSInteger *);
 static NSUInteger sg_sourceRequests;
@@ -942,6 +943,45 @@ static void checkVoiceTimingUpgrade(void) {
     CHECK(merged[1].align == SGKaraokeAlignTrailing && merged[1].backing.align == SGKaraokeAlignTrailing);
 }
 
+static void checkTTMLRoles(void) {
+    NSArray<SGKaraokeLine *> *lines = SGTTMLLines(@"<tt xmlns:ttm='http://www.w3.org/ns/ttml#metadata'>"
+        "<p begin='1' end='3'> <span ttm:role='x-bg'><span begin='1' end='2'>(Ooh)</span></span> </p>"
+        "<p begin='3' end='5'><span ttm:role='x-bg'>(Ooh)</span></p></tt>");
+    CHECK(lines.count == 2);
+    CHECK([SGKaraokeLineText(lines[0]) isEqual:@"(Ooh)"] && !lines[0].backing && lines[0].words.firstObject.end == 2000);
+    CHECK([SGKaraokeLineText(lines[1]) isEqual:@"(Ooh)"] && !lines[1].backing && lines[1].start == 3000);
+
+    SGKaraokeLine *line = SGTTMLLines(@"<tt xmlns:ttm='http://www.w3.org/ns/ttml#metadata'><p begin='1' end='4'>"
+        "Hello <span begin='1' end='2'>wo<span ttm:role='x-roman'>ROMAN</span>rld</span>"
+        "<span ttm:role='x-translation'><span begin='2' end='3'>TRANSLATED</span></span>!"
+        "<span ttm:role='x-bg'>Oh <span begin='2' end='3'>yeah<span role='x-translation'>TEXT</span></span>"
+        "<span ttm:role='x-roman'><span>ROMAN</span></span>!</span></p></tt>").firstObject;
+    CHECK([SGKaraokeLineText(line) isEqual:@"Hello world!"] && line.words.count == 1);
+    CHECK([SGKaraokeLineText(line.backing) isEqual:@"Oh yeah!"] && line.backing.words.count == 1);
+}
+
+static void checkTTMLVariants(void) {
+    NSString *xml = @"<tt><head><translation xml:lang='zh-HK'><text for='a'>繁體</text></translation>"
+        "<translation xml:lang='zh-CN'><text for='a'>简体</text></translation>"
+        "<translation xml:lang='en-US'><text for='a'>Hi</text></translation></head>"
+        "<p key='a' begin='1' end='3'>Hello <span begin='1.5' end='2'>world</span>!"
+        "<span role='x-bg'><span>Oh </span><span begin='2' end='3'>yeah</span>!</span></p></tt>";
+    SGKaraokeLine *line = SGTTMLLines(xml).firstObject;
+    CHECK([line.translationLanguage isEqual:@"zh-HK"]);
+    CHECK([SGKaraokeLineText(line) isEqual:@"Hello world!"] && line.words.firstObject.start == 1500);
+    CHECK([SGKaraokeLineText(line.backing) isEqual:@"Oh yeah!"]);
+    for (NSArray *pair in @[@[@"zh-Hans", @"zh-CN"], @[@"zh-TW", @"zh-HK"], @[@"en", @"en-US"]]) {
+        translationTarget = pair[0];
+        CHECK([SGTTMLLines(xml).firstObject.translationLanguage isEqual:pair[1]]);
+    }
+    translationTarget = @"zh-Hant";
+    CHECK(!SGTTMLLines(@"<tt><translation lang='zh-Hans-CN'><text for='a'>简体</text></translation>"
+        "<p key='a' begin='1' end='2'>Hello</p></tt>").firstObject.translation);
+    translationTarget = nil;
+    line = SGTTMLLines(@"<tt><p><span begin='1' end='2'>你</span>好<span begin='2' end='3'>呀</span></p></tt>").firstObject;
+    CHECK([SGKaraokeLineText(line) isEqual:@"你好呀"] && line.words.lastObject.joined);
+}
+
 static void checkVoiceScaling(void) {
     NSArray<SGKaraokeLine *> *parts = SGTTMLLines(@"<tt xmlns:ttm='http://www.w3.org/ns/ttml#metadata'>"
         "<head><metadata><ttm:agent type='group' xml:id='all'/><ttm:agent type='group' xml:id='choir'/></metadata></head>"
@@ -1510,6 +1550,8 @@ int main(int argc, char **argv) {
         checkTimingNames();
         checkLRCTiming();
         checkMalformedTiming();
+        checkTTMLVariants();
+        checkTTMLRoles();
         checkVoiceScaling();
         checkVoiceTimingUpgrade();
         checkQQWordsAndArtists();

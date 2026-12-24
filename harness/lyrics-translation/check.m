@@ -7,6 +7,7 @@
 #import <sys/xattr.h>
 #import "Core/SGDataRoot.h"
 #import "Shared/Lyrics/Lyrics.h"
+#import "Shared/Lyrics/KaraokeTiming.h"
 #import "Shared/LyricsSources/LyricsSources.h"
 #import "Shared/LyricsTranslation/AIServicesInternal.h"
 #import "Settings/SGModPage.h"
@@ -665,6 +666,53 @@ static void checkTranslationExpiry(void) {
     puts("Saved translations: policy mismatch, expired generated map and legacy map passed");
 }
 
+static void checkWordTranslation(void) {
+    NSString *track = @"word-identity";
+    NSArray *original = @[@"a gr**n lamp", @"a green lamp"];
+    for (NSNumber *on in @[@NO, @YES]) {
+        NSArray<SGKaraokeLine *> *lines = aiLines(original);
+        lines[0].sourceWords = lines[0].words;
+        if (on.boolValue) lines[0].words = lines[1].words;
+        lines[0].translation = @"가려진 줄";
+        lines[1].translation = @"원래 줄";
+        lines[0].translationMade = lines[1].translationMade = YES;
+        __block BOOL saved = NO;
+        SGLyricsSaveTranslationWithCompletion(track, @"ko", lines, ^(BOOL written, NSError *error) {
+            CHECK(written && !error); saved = YES;
+        });
+        waitFor(^BOOL { return saved; });
+        NSArray<SGKaraokeLine *> *other = aiLines(original);
+        if (!on.boolValue) {
+            other[0].sourceWords = other[0].words;
+            other[0].words = other[1].words;
+        }
+        SGLyricsSyncSavedTranslation(track, @"ko", other);
+        CHECK([other[0].translation isEqual:@"가려진 줄"] && [other[1].translation isEqual:@"원래 줄"]);
+        SGLyricsDeleteTranslation(track, @"ko");
+    }
+    NSArray<SGKaraokeLine *> *filled = aiLines(@[@"心 a green lamp", @"心 a brown lamp", @"心 a green lamp"]);
+    SGKaraokeLine *starred = aiLines(@[@"\u2F3C a **** lamp"]).firstObject;
+    for (NSUInteger i = 0; i < filled.count; i++) {
+        if (i < 2) {
+            filled[i].sourceWords = starred.words;
+            filled[i].filledWords = filled[i].words;
+        }
+        filled[i].translationMade = YES;
+        filled[i].translation = (@[@"초록", @"갈색", @"원문"])[i];
+    }
+    SGLyricsSaveTranslation(track, @"ko", filled);
+    for (SGKaraokeLine *line in filled) line.translation = nil;
+    SGLyricsSyncSavedTranslation(track, @"ko", filled);
+    CHECK(([[filled valueForKey:@"translation"] isEqual:@[@"초록", @"갈색", @"원문"]]));
+    for (SGKaraokeLine *line in filled) if (line.sourceWords) line.words = line.sourceWords;
+    SGLyricsSyncSavedTranslation(track, @"ko", filled);
+    CHECK([filled[0].translation isEqual:@"초록"] && [filled[1].translation isEqual:@"갈색"]);
+    SGLyricsSyncSavedTranslation(track, @"ko", @[starred]);
+    CHECK(starred.translation.length);
+    SGLyricsDeleteTranslation(track, @"ko");
+    puts("Saved translations: distinct filled variants, natural text, folded keys and legacy starred fallback passed");
+}
+
 int main(int argc, const char **argv) {
     @autoreleasepool {
         Method ephemeral = class_getClassMethod(NSURLSessionConfiguration.class, @selector(ephemeralSessionConfiguration));
@@ -732,6 +780,10 @@ int main(int argc, const char **argv) {
         CHECK(!readReply(@"{\"error\":{}}", 403, 2, &problem) && [problem containsString:@"key"]);
         CHECK(!readReply(@"{\"error\":{\"message\":\"API key not valid. Please pass a valid API key.\"}}", 400, 2, &problem) && [problem containsString:@"key"]);
         CHECK(!readReply(@"{\"error\":{\"message\":\"Invalid JSON payload\"}}", 400, 2, &problem) && [problem containsString:@"Invalid JSON payload"]);
+        CHECK(!readReply(@"{\"error\":{\"status\":\"INVALID_ARGUMENT\",\"message\":\"Model unavailable for this API key tier\"}}", 400, 2, &problem) && [problem containsString:@"Model unavailable"]);
+        CHECK(!readReply(@"{\"error\":{\"status\":\"PERMISSION_DENIED\",\"details\":[{\"reason\":\"SERVICE_DISABLED\"}]}}", 403, 2, &problem) && [problem containsString:@"403"]);
+        CHECK(!readReply(@"{\"error\":{\"status\":\"PERMISSION_DENIED\",\"message\":\"Requests from this iOS application are blocked.\",\"details\":[{\"reason\":\"API_KEY_IOS_APP_BLOCKED\"}]}}", 403, 2, &problem) && [problem containsString:@"Requests from this iOS application are blocked."]);
+        CHECK(!readReply(@"{\"error\":{\"status\":\"INVALID_ARGUMENT\",\"details\":[{\"reason\":\"API_KEY_INVALID\"}]}}", 400, 2, &problem) && [problem containsString:@"key"]);
         CHECK(!readReply(@"{\"error\":{}}", 503, 2, &problem) && [problem containsString:@"busy"]);
         CHECK(!readReply(@"{\"error\":{\"status\":\"UNAUTHENTICATED\"}}", 401, 2, &problem) && [problem containsString:@"key"]);
         CHECK(!readReply(@"{\"error\":{}}", 429, 2, &problem) && [problem containsString:@"limit"]);
@@ -739,6 +791,7 @@ int main(int argc, const char **argv) {
         checkProviders();
         checkBing();
         checkNewAI();
+        checkWordTranslation();
         checkDurableStorage();
         checkTranslationExpiry();
         checkModelNetworkProblems();

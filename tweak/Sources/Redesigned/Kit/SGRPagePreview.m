@@ -6,6 +6,7 @@
 #import "SGRTokens.h"
 #import "SGRPalette.h"
 #import "SGRPagePreview.h"
+#import "SGRDiscView.h"
 
 // The card sits at the inset of the page's rows, rounded as the Player and Lyrics pages' cards are, and frames the
 // mock page in a bezel of the card's color, so the mock's black reads as a screen on the settings page's black.
@@ -618,6 +619,10 @@ SGRPreviewHeader *SGRPreviewAddHeader(SGRPagePreview *card, NSUInteger cover, NS
         CGFloat coverSide = MIN(artworkHeight, width - 2 * SGRPagePreviewMargin);
         artwork.frame = header.fullCover ? CGRectMake(0, 0, width, artworkHeight)
             : CGRectMake((width - coverSide) / 2, 0, coverSide, coverSide);
+        if (header.disc && !header.disc.hidden) {
+            if (header.disc.superview != view) [view insertSubview:header.disc belowSubview:artwork];
+            artwork.frame = SGRDiscPair(header.disc, artwork.frame, width, SGRPagePreviewMargin);
+        }
         artwork.layer.cornerRadius = header.fullCover ? 0 : 8 * unit;
         dissolve.alpha = header.fullCover;
         dissolve.frame = CGRectMake(0, artworkHeight * kDissolveFrom, width, artworkHeight * (1 - kDissolveFrom) + 1);

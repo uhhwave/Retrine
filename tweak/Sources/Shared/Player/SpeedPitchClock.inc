@@ -1,7 +1,7 @@
 // The position Spotify counted in the last -position on this thread, before the own clock and before Sing's lead.
 @interface SGPitchAnchor : NSObject {
 @public
-    double raw, played, lead, held, stamp;
+    double raw, played, lead, held, stamp, sourceSpeed, trimPlayed;
     NSString *track;
     uint64_t generation;
 }
@@ -15,9 +15,9 @@ static _Thread_local SGPitchAnchor *__unsafe_unretained sg_sampling;
 // after `notBefore` as its start. What it hands back is in Spotify's terms, a report's own lead on top, which Sing's
 // -position (outside this one) takes off again: a report after the lead was built carries all of it, one before it none.
 static struct {
-    BOOL on, armed;
+    BOOL on, armed, trimOnly;
     CFAbsoluteTime notBefore;
-    double position, played, lead;
+    double position, played, lead, sourceSpeed, trimPlayed;
 } sg_clock;
 
 // Sing's -position asks [self position] again for the raw one, and its readers below may too, so this hook may run
@@ -50,7 +50,7 @@ static double leadOfState(SPTPlayerState *state) {
 // (sg_speedChangedAt). A false stall moves it 1.2 s at most.
 static struct {
     CFAbsoluteTime stamp;
-    double asOf, speed;
+    double asOf, speed, trimmed;
 } sg_lastReport;
 static CFAbsoluteTime sg_speedChangedAt;
 static const double kSeekGap = 3;
@@ -64,8 +64,22 @@ static NSString *trackOf(SPTPlayerState *state) {
 
 static int sg_clockProvisional;
 
+// When only trimming owned the clock, the final drain releases render demand.
+// Until a fresh report, extrapolate from exactly the sample where it stopped.
+static double releasedProgressLocked(void) {
+    uint64_t ended = atomic_load(&sg_trimReleasedNS);
+    if (!sg_clock.trimOnly || !ended || atomic_load(&sg_trimSuspended) || loadFloat(&sg_speedBits) != 1) return 0;
+    return (clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - ended) * sg_clock.sourceSpeed / NSEC_PER_SEC;
+}
+
+static void resumeTrimClockLocked(void) {
+    sg_clock.position += releasedProgressLocked();
+    atomic_store(&sg_trimReleasedNS, 0);
+}
+
 static void syncClockWorkLocked(void) {
-    if (sg_clock.on || sg_clock.armed || sg_clockProvisional > 0)
+    BOOL speedClock = loadFloat(&sg_speedBits) != 1 || !(sg_clock.trimOnly || (sg_clock.armed && sg_trims));
+    if (((sg_clock.on || sg_clock.armed) && speedClock) || sg_clockProvisional > 0)
         atomic_fetch_or_explicit(&sg_workMask, kWorkClock, memory_order_seq_cst);
     else
         atomic_fetch_and_explicit(&sg_workMask, ~kWorkClock, memory_order_seq_cst);
@@ -77,15 +91,20 @@ static void clockDiscontinuityLocked(void) {
     ++sg_clockGeneration;
 }
 
-static void rearmClockLocked(void) {
+static BOOL needsClock(void) {
+    return !sg_remoteClock && (loadFloat(&sg_speedBits) != 1 || atomic_load(&sg_trims));
+}
+
+static void rearmClockLocked(CFAbsoluteTime from) {
+    if (sg_clock.armed) from = MAX(from, sg_clock.notBefore);
     clockDiscontinuityLocked();
-    sg_clock = (typeof(sg_clock)){.armed = !sg_remoteClock && loadFloat(&sg_speedBits) != 1, .notBefore = CFAbsoluteTimeGetCurrent()};
+    sg_clock = (typeof(sg_clock)){.armed = needsClock(), .notBefore = from};
     syncClockWorkLocked();
 }
 
 static void rearmClock(void) {
     os_unfair_lock_lock(&sg_clockLock);
-    rearmClockLocked();
+    rearmClockLocked(CFAbsoluteTimeGetCurrent());
     os_unfair_lock_unlock(&sg_clockLock);
 }
 
@@ -101,6 +120,7 @@ static SGPitchAnchor *sampleAnchor(void) {
     sg_sampling = nil;
     a->track = trackOf(state);
     a->stamp = state.timestamp.timeIntervalSinceReferenceDate;
+    a->sourceSpeed = SGPlayerNativePlaybackSpeed(state);
     a->lead = leadOfState(state);
     a->held = heldLeadNow();
     return a;
@@ -111,16 +131,21 @@ static BOOL publishClockLocked(SGPitchAnchor *anchor, BOOL releaseProvisional) {
     os_unfair_lock_lock(&sg_clockLock);
     BOOL changed = rate != loadFloat(&sg_speedBits);
     if (changed) {
+        if (rate != 1 && sg_clock.trimOnly) {
+            resumeTrimClockLocked();
+            sg_clock.trimOnly = NO;
+        }
         BOOL invalidated = anchor && anchor->generation != sg_clockGeneration;
         if (rate != 1 && (!sg_clock.on || invalidated || (anchor && ![anchor->track isEqual:sg_clockTrack]))) {
             if (anchor && anchor->raw >= 0 && !invalidated && anchor->stamp >= sg_clock.notBefore) {
                 sg_clock = (typeof(sg_clock)){.on = YES, .position = anchor->raw - anchor->lead,
-                    .played = anchor->played, .lead = anchor->held};
+                    .played = anchor->played, .lead = anchor->held, .sourceSpeed = anchor->sourceSpeed > 0 ? anchor->sourceSpeed : 1,
+                    .trimPlayed = anchor->trimPlayed};
                 sg_clockTrack = anchor->track;
             } else {
                 sg_clock = (typeof(sg_clock)){.armed = YES, .notBefore = CFAbsoluteTimeGetCurrent()};
             }
-        } else if (rate == 1 && !sg_clock.on) {
+        } else if (rate == 1 && !sg_clock.on && !atomic_load(&sg_trims)) {
             sg_clock = (typeof(sg_clock)){.notBefore = sg_clock.notBefore};
         }
         ++sg_clockGeneration;

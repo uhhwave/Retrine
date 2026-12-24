@@ -167,7 +167,7 @@ static char kExtrasGlassKey;
     // The menu says the song's offsets and whether its lyrics were picked by hand.
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(offerExtras) name:SGLyricsOffsetsDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(stir) name:SGLyricsOffsetsDidChangeNotification object:nil];
-    for (NSNotificationName name in @[SGPlayerSpeedDidChangeNotification, SGSingChangedNotification])
+    for (NSNotificationName name in @[SGPlayerSpeedDidChangeNotification, SGPlayerSilenceTrimmedNotification, SGSingChangedNotification])
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(playbackClockChanged:) name:name object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(stir) name:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
     // A translator switched on or off on the Lyrics page leaves or joins the menu.
@@ -305,9 +305,27 @@ static char kExtrasGlassKey;
 
 - (BOOL)untimed { return _plain; }
 
+- (void)addRotationAction:(UIAction *)action {
+    if (_sample || _rotate || _sizePlace != SGRLyricsPlacePlayer) return;
+    _rotateBox = [UIView new];
+    _rotateBox.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    _rotate = [UIButton buttonWithType:UIButtonTypeSystem primaryAction:action];
+    [_rotate setImage:[UIImage systemImageNamed:@"arrow.up.left.and.arrow.down.right"
+        withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightBold]]
+        forState:UIControlStateNormal];
+    _rotate.accessibilityLabel = SGL(@"player.video.rotate_landscape", @"Rotate to landscape");
+    _rotate.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [_rotateBox addSubview:_rotate];
+    [self addSubview:_rotateBox];
+    _rotateBox.userInteractionEnabled = !_extrasHidden;
+    _rotate.alpha = _extrasHidden ? 0 : 1;
+    [self setNeedsLayout];
+}
+
 - (BOOL)gestureOverControls:(UIGestureRecognizer *)gesture {
     CGPoint point = [gesture locationInView:self];
     return (cornerControlShown(_extrasBox) && CGRectContainsPoint(_extrasBox.frame, point)) ||
+        (cornerControlShown(_rotateBox) && CGRectContainsPoint(_rotateBox.frame, point)) ||
         (_statusBox.userInteractionEnabled && CGRectContainsPoint(_statusBox.frame, point)) ||
         (cornerControlShown(_sing) && [_sing pointInside:[gesture locationInView:_sing] withEvent:nil]);
 }
@@ -315,6 +333,7 @@ static char kExtrasGlassKey;
 - (CGFloat)bottomAboveControls:(CGFloat)bottom {
     if (cornerControlShown(_sing)) bottom = MIN(bottom, CGRectGetMinY(_sing.frame));
     if (cornerControlShown(_extrasBox)) bottom = MIN(bottom, CGRectGetMinY(_extrasBox.frame));
+    if (cornerControlShown(_rotateBox)) bottom = MIN(bottom, CGRectGetMinY(_rotateBox.frame));
     if (_status.showsNote) bottom = MIN(bottom, CGRectGetMinY(_statusBox.frame));
     return bottom;
 }
@@ -329,28 +348,30 @@ static char kExtrasGlassKey;
     [self updateBrowseTime];
 }
 
-- (void)updateExtrasGlass {
+- (void)updateGlassFor:(UIButton *)button inBox:(UIView *)box {
     SGRPlayerElementStyle style = SGRPlayerElement(SGRKeyLyricsOptionsStyle);
-    UIColor *ink = style == SGRPlayerElementSolid ? (playerLyricsPalette(self).primary ?: UIColor.whiteColor) : UIColor.whiteColor;
-    UIButtonConfiguration *config = _extras.configuration;
-    if (![config.baseForegroundColor isEqual:ink]) {
+    UIColor *ink = style == SGRPlayerElementGlass ? UIColor.whiteColor : (playerLyricsPalette(self).primary ?: UIColor.whiteColor);
+    UIButtonConfiguration *config = button.configuration;
+    if (!config) button.tintColor = ink;
+    else if (![config.baseForegroundColor isEqual:ink]) {
         config.baseForegroundColor = ink;
-        _extras.configuration = config;
+        button.configuration = config;
     }
-    _extras.backgroundColor = UIColor.clearColor;
+    button.backgroundColor = UIColor.clearColor;
     if (style != SGRPlayerElementGlass) {
-        [objc_getAssociatedObject(_extrasBox, &kExtrasGlassKey) removeFromSuperview];
-        objc_setAssociatedObject(_extrasBox, &kExtrasGlassKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [objc_getAssociatedObject(box, &kExtrasGlassKey) removeFromSuperview];
+        objc_setAssociatedObject(box, &kExtrasGlassKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
     }
     CGFloat side = _sizePlace == SGRLyricsPlacePlayer ? kPlayerExtrasSide : kExtrasSide;
-    UIView *shape = SGRGlassInside(_extrasBox, &kExtrasGlassKey, side);
-    SGRGlassBacks(shape, _extras);
+    UIView *shape = SGRGlassInside(box, &kExtrasGlassKey, side);
+    SGRGlassBacks(shape, button);
     SGRShowGlass(shape, !_extrasHidden);
 }
 
 - (void)refreshGlass {
     if (_extrasBox && !_extrasHidden) SGRRefreshGlass(objc_getAssociatedObject(_extrasBox, &kExtrasGlassKey));
+    if (_rotateBox && !_extrasHidden) SGRRefreshGlass(objc_getAssociatedObject(_rotateBox, &kExtrasGlassKey));
     [_sing refreshGlass];
 }
 
@@ -360,11 +381,16 @@ static char kExtrasGlassKey;
     [self stir];
     _extrasHidden = hidden;
     if (_extrasBox) {
-        [self updateExtrasGlass];
+        [self updateGlassFor:_extras inBox:_extrasBox];
         _extras.alpha = hidden ? 0 : 1;
         _extrasBox.userInteractionEnabled = !hidden;
     }
     _statusBox.alpha = hidden ? 0 : 1;
+    if (_rotateBox) {
+        [self updateGlassFor:_rotate inBox:_rotateBox];
+        _rotate.alpha = hidden ? 0 : 1;
+        _rotateBox.userInteractionEnabled = !hidden;
+    }
     [self updateStatusInteraction];
     _sing.tucked = hidden && !_keepsSing;
     [self clearBottomRow];
@@ -509,7 +535,7 @@ static char kExtrasGlassKey;
     BOOL player = _sizePlace == SGRLyricsPlacePlayer;
     CGFloat side = player ? kPlayerExtrasSide : kExtrasSide, bottom = player ? kPlayerExtrasBottom : kExtrasBottom;
     if (!_empty.hidden) {
-        CGFloat inset = (_sing && !_sing.hidden) || (_extrasBox && !_extrasBox.hidden) ? side + bottom : 0;
+        CGFloat inset = _rotate || (_sing && !_sing.hidden) || (_extrasBox && !_extrasBox.hidden) ? side + bottom : 0;
         CGFloat width = MAX(0, self.bounds.size.width - 2 * _margin);
         CGFloat height = MAX(0, self.bounds.size.height - inset);
         _empty.frame = CGRectMake(_margin, 0, width, height);
@@ -521,11 +547,18 @@ static char kExtrasGlassKey;
     _sing.frame = CGRectMake(self.bounds.size.width - _margin - side, self.bounds.size.height - side - bottom, side, side);
     if (_extrasBox && !_extrasBox.hidden) {
         _extrasBox.frame = CGRectMake(_margin, self.bounds.size.height - side - bottom, side, side);
-        [self updateExtrasGlass];
+        [self updateGlassFor:_extras inBox:_extrasBox];
     }
-    if (_statusBox) {
+    if (_statusBox || _rotate) {
         CGFloat left = _margin + (_extrasBox && !_extrasBox.hidden ? side + 8 : 0);
         CGFloat right = _sing && !_sing.hidden ? CGRectGetMinX(_sing.frame) - 8 : self.bounds.size.width - _margin;
+        if (_rotate) {
+            BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+            _rotateBox.frame = CGRectMake(rtl ? right - side : left, self.bounds.size.height - side - bottom, side, side);
+            [self updateGlassFor:_rotate inBox:_rotateBox];
+            if (rtl) right -= side + 8;
+            else left += side + 8;
+        }
         _statusBox.frame = CGRectMake(left, self.bounds.size.height - side - bottom, MAX(0, right - left), side);
     }
     [self clearBottomRow];
@@ -719,6 +752,7 @@ static char kTranslationCoverContext;
         if (_study && key.integerValue == _study.index) [elements addObject:_study];
     }
     if (cornerControlShown(_extrasBox)) [elements addObject:_extrasBox];
+    if (cornerControlShown(_rotateBox)) [elements addObject:_rotateBox];
     if (_status.showsNote && _statusBox.alpha > 0) [elements addObject:_status];
     if (!_credit.hidden) [elements addObject:_credit];
     if (_sing && !_sing.hidden) [elements addObject:_sing];

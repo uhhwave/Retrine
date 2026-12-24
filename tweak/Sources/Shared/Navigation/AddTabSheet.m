@@ -183,6 +183,7 @@ static UIView *withChevron(UIView *view) {
     NSString *_footer;
     NSUInteger _generation;   // a search that finishes after a newer one began is dropped
     BOOL _popAfterSearch;
+    __weak UINavigationController *_exitingNavigation;
 }
 
 - (instancetype)initWithDraft:(SGTabDraft *)draft {
@@ -228,6 +229,7 @@ static UIView *withChevron(UIView *view) {
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    _exitingNavigation = nil;
     if (@available(iOS 26.0, *)) [self.navigationController setToolbarHidden:NO animated:animated];
     // Hundreds of rows want the whole height.
     UISheetPresentationController *sheet = self.navigationController.sheetPresentationController;
@@ -238,8 +240,23 @@ static UIView *withChevron(UIView *view) {
 
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];
+    UINavigationController *nav = self.navigationController;
+    if (self.transitionCoordinator.initiallyInteractive || nav.transitionCoordinator.initiallyInteractive) {
+        _exitingNavigation = nav;
+        return;
+    }
+    [self endSearchIn:nav animated:animated];
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    if (_exitingNavigation) [self endSearchIn:_exitingNavigation animated:NO];
+    _exitingNavigation = nil;
+}
+
+- (void)endSearchIn:(UINavigationController *)nav animated:(BOOL)animated {
     _search.active = NO;
-    [self.navigationController setToolbarHidden:YES animated:animated];
+    [nav setToolbarHidden:YES animated:animated];
 }
 
 - (void)didDismissSearchController:(UISearchController *)search {

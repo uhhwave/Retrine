@@ -8,7 +8,7 @@ typedef NS_ENUM(NSInteger, SGArtworkKind) {
     SGArtworkAll, SGArtworkCover, SGArtworkAlbumLogo, SGArtworkArtistLogo
 };
 typedef NS_ENUM(NSInteger, SGArtworkEffect) {
-    SGArtworkOriginal, SGArtworkShadow, SGArtworkGlow, SGArtworkGlass, SGArtworkVignette, SGArtworkMonochrome
+    SGArtworkOriginal, SGArtworkShadow, SGArtworkGlow, SGArtworkGlass, SGArtworkVignette, SGArtworkMonochrome, SGArtworkWhiteLogo
 };
 typedef struct {
     CGFloat x, y, scale;

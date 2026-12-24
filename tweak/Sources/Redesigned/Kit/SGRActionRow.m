@@ -6,6 +6,7 @@
 // it is watched afterward, because Spotify swaps play for pause without laying the header out again.
 #import "Core/SGCore.h"
 #import "SGRActionRow.h"
+#import "SGRField.h"
 #import "SGRGlass.h"
 #import "SGRRestyle.h"
 #import "SGRTokens.h"
@@ -1426,7 +1427,7 @@ SGRMirrorButton *SGRPinnedMore(UIView *page, const void *key, UIView *source) {
 // Right under ⋯, which is the page's top subview once it has brought itself to the front, with nothing between
 // the two: the capsule download carries is ⋯'s glass as well, ⋯ drawing none of its own, so anything laid between
 // them would cover that half of the capsule and leave ⋯ its glyph alone. The field's veil was, for the hold of a
-// page opening (up to SGRFieldHoldLimit); SGRField.m -holdPage: now lays it under every pinned button at the top of
+// page opening (up to SGRFieldHoldLimit); SGRField.m lays it under every pinned button at the top of
 // the page, so the pair is drawn whole over the veil from the first frame. Moved only when out of place, as ⋯ is: a
 // move lays the page out again, and two buttons each taking the top would trade places on every pass.
 static void keepUnderMore(UIView *page, UIView *button) {
@@ -1442,6 +1443,8 @@ static void keepUnderMore(UIView *page, UIView *button) {
 static void placeBesideMore(UIView *page, SGRMirrorButton *button, BOOL visible) {
     BOOL inlineHeader = [button.superview isKindOfClass:SGRHeaderInfo.class];
     if (!inlineHeader) keepUnderMore(page, button);
+    SGRArtworkField *field = (id)page.subviews.firstObject;
+    if ([field respondsToSelector:@selector(sgr_layoutPageVeil:)]) [field sgr_layoutPageVeil:page];
     placePinned(page, button, SGRGlassCircleSize, visible);
     SGRMirrorButton *more = nil;
     for (UIView *view in (inlineHeader ? button.superview : page).subviews.reverseObjectEnumerator) {

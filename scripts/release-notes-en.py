@@ -18,6 +18,10 @@ BETA_KO = ("> **안내:** 이 베타(프리릴리스) 버전은 아직 실기기
            "안정적인 사용을 원하시면 정식 버전 사용을 권장합니다.")
 BETA_EN = ("> **Note:** This pre-release (beta) build has not undergone physical-device thermal or "
            "performance testing yet. For daily stability, we recommend using the latest stable release.")
+COMMUNITY_KO = ("> 💬 **커뮤니티:** 사용법 질문·설치 도움·업데이트 소식은 [Discord](https://discord.gg/mWHvvFhBrz)와 "
+                "[Telegram](https://t.me/RetrineChat)에서 확인하세요.")
+COMMUNITY_EN = ("> 💬 **Community:** Join [Discord](https://discord.gg/mWHvvFhBrz) or "
+                "[Telegram](https://t.me/RetrineChat) for Q&A, setup help, and updates.")
 DIVIDER = re.compile(r"^[^\S\n]*<!-- en -->[^\S\n]*$", re.M)
 LEAD_BLANK = re.compile(r"^(?:[^\S\n]*\n)*")
 TRAIL_BLANK = re.compile(r"\n[^\S\n]*\Z")
@@ -320,11 +324,14 @@ def release(tag, cache):
         replacement = notes.rstrip("\n") + current[len(current.rstrip("\n")):]
         if replacement != current:
             publish("main", sha, before + replacement + after, version)
+    korean, english = DIVIDER.split(notes)
+    ko_header, en_header = COMMUNITY_KO, COMMUNITY_EN
     if "-" in version:
-        korean, english = DIVIDER.split(notes)
-        notes = "\n" + "\n\n".join((BETA_KO, korean.strip(), MARKER + "\n" + TITLE,
-                                    BETA_EN, english.removeprefix("\n" + TITLE).lstrip()))
-    new = render_notes(prefix, notes)
+        ko_header = BETA_KO + "\n\n" + ko_header
+        en_header = BETA_EN + "\n\n" + en_header
+    new = render_notes(prefix, "\n" + "\n\n".join((
+        ko_header, korean.strip(), MARKER + "\n" + TITLE,
+        en_header, english.removeprefix("\n" + TITLE).lstrip())))
     if published["body"] != new:
         api(f"/releases/{published['id']}", method="PATCH", data={"body": new})
 

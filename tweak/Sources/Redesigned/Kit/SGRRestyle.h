@@ -156,6 +156,12 @@ SGRShadowPlate *SGRShadowPlateIn(UIView *host, const void *key);
 
 // Element_List's retrieval content, identified once per runtime class (nil is not track content).
 BOOL SGRIsTrackContent(UIView *content);
+// Puts the cell's content at `frame` and keeps UIKit's own layout pass of the cell out for as long as the content stands
+// there and the cell keeps its size: that pass fills the cell with its content again, putting it back starts another
+// one, and inside an animation (an iPad's player opening beside the page) the two never ended. Every hook on the cell's
+// layoutSubviews still runs. Released, the content fills the cell with `resizing` for its mask.
+void SGRHoldContent(UICollectionViewCell *cell, CGRect frame);
+void SGRReleaseContent(UICollectionViewCell *cell, UIViewAutoresizing resizing);
 // A dropped cell keeps its content's natural height, hidden and clipped, rather than squeezing Spotify's
 // constraints to zero. Each page keeps its own key, including across layout and reuse.
 void SGRCollapseCell(UICollectionViewCell *cell, CGFloat natural, const void *key);
@@ -174,20 +180,7 @@ void SGRRestoreCell(UICollectionViewCell *cell, const void *key);
 // into: its own row decides for it.
 void SGRClearCellPaint(UIView *cell);
 
-// Fires one of Spotify's own buttons the way a tap on it would: the first control under `source`, through
-// SGRFire, and through -accessibilityActivate when that control answers its touches some other way. For a
-// control the redesign conceals and draws itself (the action row's buttons, a header's creator line).
-// A source Spotify has disabled is not fired at all, by either route: NO, and nothing was dispatched.
-BOOL SGRActivate(UIView *source);
-
-// Whether Spotify's button is enabled: its first control is enabled and neither it nor `source` carries the
-// not-enabled accessibility trait. NO for nil. What a mirror of the button copies and SGRActivate checks.
-BOOL SGRSourceEnabled(UIView *source);
-
-// Fires a control's action the way a tap would: the actions registered for primary action triggered,
-// else those for touch up inside. NO when the control has neither (an Encore control that reads its
-// touches through a gesture recognizer); what was found is logged once per class.
-BOOL SGRFire(UIControl *control);
+#import "Shared/SpotifyControls/SGControlActivation.h"
 
 // Gives a scroll view the hard top edge effect, a dark band, and keeps the soft one SGREdgeEffect.x sets on every
 // other scroll view off it: for text that stays over a page scrolling under it (Home's kept title, HomeHeader.x).

@@ -4,18 +4,22 @@ import Foundation
 final class SGSongMenuModel: NSObject {
     @objc let uri: String
     @objc let album: String?
+    @objc let trackTitle: String?
+    @objc let artist: String?
     private static var key: UInt8 = 0
 
-    private init(_ uri: String, album: String? = nil) {
+    private init(_ uri: String, album: String? = nil, title: String? = nil, artist: String? = nil) {
         self.uri = SGSongMenuCanonicalURI(uri)
         self.album = album
+        self.trackTitle = title
+        self.artist = artist
     }
 
     // The legacy adapter copies each task into ContextMenuItem.action.data.
     // Attach to those per-menu tasks, not a shared action or a presenting window.
-    @objc(record:uri:album:)
-    static func record(_ actions: [NSObject], uri: String?, album: String?) {
-        let model = uri.map { SGSongMenuModel($0, album: album) }
+    @objc(record:uri:album:title:artist:)
+    static func record(_ actions: [NSObject], uri: String?, album: String?, title: String?, artist: String?) {
+        let model = uri.map { SGSongMenuModel($0, album: album, title: title, artist: artist) }
         for task in actions where NSStringFromClass(type(of: task)) == "SPTContextMenuTaskAction" {
             objc_setAssociatedObject(task, &key, model, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
         }
@@ -46,7 +50,8 @@ final class SGSongMenuModel: NSObject {
                   let value = object(track, "URI"),
                   let uri = (value as? URL)?.absoluteString ?? value as? String else { return nil }
             let metadata = object(track, "metadata") as? NSDictionary
-            return SGSongMenuModel(uri, album: metadata?["album_title"] as? String)
+            return SGSongMenuModel(uri, album: metadata?["album_title"] as? String,
+                                   title: metadata?["title"] as? String, artist: metadata?["artist_name"] as? String)
         default: return nil
         }
         guard let uri = SGStoredField.child(action, field) as? URL else { return nil }
@@ -73,8 +78,13 @@ final class SGSongMenuModel: NSObject {
         var result: SGSongMenuModel?
         for data in actions(sheet) {
             guard let candidate = song(data) else { continue }
-            if let result, result.uri != candidate.uri { return nil }
-            if result == nil || candidate.album?.isEmpty == false { result = candidate }
+            guard let previous = result else { result = candidate; continue }
+            guard previous.uri == candidate.uri else { return nil }
+            if candidate === previous { continue }
+            result = SGSongMenuModel(candidate.uri,
+                                     album: candidate.album?.isEmpty == false ? candidate.album : previous.album,
+                                     title: candidate.trackTitle?.isEmpty == false ? candidate.trackTitle : previous.trackTitle,
+                                     artist: candidate.artist?.isEmpty == false ? candidate.artist : previous.artist)
         }
         return result
     }

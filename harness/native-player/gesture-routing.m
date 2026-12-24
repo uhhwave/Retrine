@@ -8,7 +8,17 @@
 extern BOOL SGGestureHandlesTap(UIView *);
 static id core;
 id SGPlayer(void) { return core; }
-SPTPlayerState *SGPlayerState(void) { return nil; }
+@interface Song : NSObject
+@property (nonatomic, copy) NSString *URI;
+@end
+@implementation Song
+- (id)track { return self; }
+@end
+static Song *song;
+static NSUInteger likes, answers;
+SPTPlayerState *SGPlayerState(void) { return (id)song; }
+NSString *SGURIString(id uri) { return uri; }
+BOOL SGLikePlayingTrack(void) { likes++; return YES; }
 id SGPlayerAdvanceRepeat(id<SPTPlayer> player, SPTPlayerOptions *options) { return nil; }
 static SGGestureAction left = SGGestureSeekForward;
 static BOOL enabled = YES;
@@ -123,6 +133,17 @@ int main(void) { @autoreleasepool {
         HARNESS_CHECK(!input(reopened, 1, YES) && player.seeks == 2);
     }
     HARNESS_CHECK(input(reopened, 1, NO) == 1 && SGGestureHandlesTap(reopened));
+    left = SGGestureLike;
+    song = [Song new];
+    SGGestureSetObserver(^(SGGestureAction action) { answers += action == SGGestureLike; });
+    for (NSString *uri in @[@"spotify:episode:e", @"spotify:ad:a"]) {
+        song.URI = uri;
+        HARNESS_CHECK(!input(reopened, 1, YES) && !likes);
+    }
+    song.URI = @"spotify:track:t";
+    HARNESS_CHECK(input(reopened, 1, YES) == 1 && likes == 1 && answers == 1 && player.seeks == 2);
+    left = SGGestureSeekForward;
+    HARNESS_CHECK(input(reopened, 1, NO) == 1);
     enabled = NO;
     HARNESS_CHECK(!SGGestureHandlesTap(reopened) && !input(reopened, 1, YES) && player.seeks == 2);
     puts("gesture routing: PASS");

@@ -256,6 +256,7 @@ void SGSetSongBlocked(NSString *uri, NSString *title, NSString *artist, BOOL blo
 static __weak UIView *sg_pinnedMore;
 UIView *SGRPinnedMoreRecentButton(void) { return sg_pinnedMore; }
 void SGRPresentBulkTranslation(UIViewController *presenter, NSString *uri) {}
+void SGShowTrackColors(UIViewController *presenter, NSString *uri) {}
 void SGRPinnedMoreTaken(void) { sg_pinnedMore = nil; }
 void SGRAnimate(NSInteger motion, void (^animations)(void), void (^completion)(BOOL finished)) {
     [UIView animateWithDuration:0.2 animations:animations completion:completion];
@@ -277,6 +278,7 @@ void SGDSPShowSettingsSheet(UIView *from) { sg_effectsSheets++; sg_effectsFrom =
 UIAction *SGRLyricsSearchAction(NSString *trackID) { return nil; }
 // ShareCards.m is not built; with no track playing, the menu offers no song card.
 void SGRShareSongCard(UIView *source) {}
+void SGShowTrackReleases(NSString *track, UIViewController *menu) {}
 NSString *SGLyricsPiPMenuTitle(void) { return @"Open lyrics Picture in Picture"; }
 void SGLyricsPiPToggle(UIView *from) { NSLog(@"[harness] lyrics PiP"); }
 // LyricsStyle.m and PlayerQueue.m are not built. Playing Next presents a real navigation panel, after the
@@ -509,6 +511,8 @@ static SGHarnessPlayer *sg_player;
     NSLog(@"[harness] selected %@", row.title);
     if (is(@"player-presenter")) {
         UIViewController *panel = [UIViewController new];
+        panel.modalPresentationStyle = UIModalPresentationPageSheet;
+        panel.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.largeDetent];
         sg_player.sleepSheet = panel;
         [self presentViewController:panel animated:NO completion:nil];
         return;
@@ -686,6 +690,12 @@ static UIView *menuView(UIView *root) {
     }
     return nil;
 }
+
+// Ordinary primary-action buttons are converted to dropdowns on legacy iOS.
+@interface SGHarnessUIKitMenuButton : UIButton <SGRDropdownSessionSource>
+@end
+@implementation SGHarnessUIKitMenuButton
+@end
 
 static UIView *openMenu(void) {
     for (UIWindowScene *scene in UIApplication.sharedApplication.connectedScenes) {
@@ -1406,17 +1416,43 @@ static BOOL noIcons(UIMenuElement *item) {
         return;
     }
     if ([run isEqual:@"legacy-replace"]) {
+        __block NSString *waiting = @"the dropdown's live Player rows";
+        // HarnessWhen's 60 s deadline is later than this scenario's 45 s launcher limit.
+        after(30, ^{
+            if (waiting) HARNESS_FAIL(@"still waiting for %@", waiting);
+        });
         [self touch:self.front];
         waitFor(^BOOL { return dropdownRow(self.view.window, @"Go to album") != nil; }, 4, ^{
             check(dropdownRow(self.view.window, @"Go to album") && self.sheetAlpha == 0, @"dropdown read the live Player sheet rows");
-            UIViewController *replacement = [UIViewController new];
-            [self presentViewController:replacement animated:NO completion:^{
-                check(self.presentedViewController == replacement && !dropdownRow(self.view.window, @"Go to album") && sg_spotifyTaps == 1, @"modal replaces the dropdown without reopening it on finger-up");
-                waitFor(^BOOL { return self.sheetGone; }, 3, ^{
-                    check(self.sheetGone && self.presentedViewController == replacement, @"dropdown cleanup dismissed the replacement");
-                    finish();
+            UIButton *button = [[SGHarnessUIKitMenuButton alloc] initWithFrame:CGRectMake(20, 100, 44, 44)];
+            button.menu = [UIMenu menuWithChildren:@[[UIAction actionWithTitle:@"Test" image:nil identifier:nil handler:^(UIAction *action) {}]]];
+            button.showsMenuAsPrimaryAction = YES;
+            [self.view addSubview:button];
+            check(button.showsMenuAsPrimaryAction, @"the fixture still opens a UIKit menu");
+            waiting = @"UIKit to present its own menu and finish transitioning";
+            [button performPrimaryAction];
+            HarnessWhen(waiting, ^BOOL { return openMenu() && !self.transitionCoordinator; }, ^{
+                check(SGRDropdownSource(self.view.window) == self.front && self.sheetAlpha == 0,
+                      @"UIKit's menu did not interrupt the dropdown or discard its live sheet");
+                waiting = @"UIKit to close its menu and release its presentation";
+                [button.contextMenuInteraction dismissMenu];
+                HarnessWhen(waiting, ^BOOL { return !openMenu() && !self.presentedViewController; }, ^{
+                    [button removeFromSuperview];
+                    check(SGRDropdownSource(self.view.window) == self.front && self.sheetAlpha == 0,
+                          @"the dropdown and live sheet survived UIKit menu dismissal");
+                    UIViewController *replacement = [UIViewController new];
+                    waiting = @"replacement modal presentation completion";
+                    [self presentViewController:replacement animated:NO completion:^{
+                        check(self.presentedViewController == replacement && !dropdownRow(self.view.window, @"Go to album") && sg_spotifyTaps == 1, @"modal replaces the dropdown without reopening it on finger-up");
+                        waiting = @"the hidden Player sheet to close";
+                        waitFor(^BOOL { return self.sheetGone; }, 3, ^{
+                            check(self.sheetGone && self.presentedViewController == replacement, @"dropdown cleanup preserved the replacement");
+                            waiting = nil;
+                            finish();
+                        });
+                    }];
                 });
-            }];
+            });
         });
         return;
     }
@@ -1789,7 +1825,17 @@ static BOOL noIcons(UIMenuElement *item) {
                             pick(@"Go to album");
                             HarnessWhen(@"row presents on the player after the pull-down closes", ^BOOL {
                                 return self.sleepSheet.viewIfLoaded.window == self.view.window && self.presentedViewController == self.sleepSheet;
-                            }, finish);
+                            }, ^{
+                                UIViewController *panel = self.sleepSheet;
+                                HarnessWhen(@"backing card gone; first page remains visible", ^BOOL {
+                                    return self.sheetGone && !panel.isBeingPresented;
+                                }, ^{
+                                    check(self.presentedViewController == panel && panel.view.window == self.view.window &&
+                                          panel.view.bounds.size.height > 0 && panel.presentationController.containerView.alpha == 1,
+                                          @"the row opened a nonempty page in the app window");
+                                    [self dismissViewControllerAnimated:NO completion:finish];
+                                });
+                            });
                         });
                     }];
                 }];
@@ -2443,15 +2489,15 @@ static BOOL noIcons(UIMenuElement *item) {
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     if (is(@"normalize")) {
         NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-        NSArray *all = @[@"save", @"hide", @"chapters", @"spotify", @"sound", @"audioEffects", @"songCard", @"blockSong",
-                         @"lyricsPiP", @"queue", @"lyricsSearch", @"lyricsStyle", @"customVideo", @"background", @"lyricsSource"];
+        NSArray *all = @[@"save", @"hide", @"chapters", @"spotify", @"sound", @"audioEffects", @"songCard", @"trackReleases", @"blockSong",
+                         @"lyricsPiP", @"queue", @"lyricsSearch", @"lyricsStyle", @"customVideo", @"background", @"lyricsSource", @"trackColors"];
         for (id corrupt in @[@"not a dictionary", @{@"main": @1, @"more": @{}}]) {
             [defaults setObject:corrupt forKey:SGRKeyPlayerMenuLayout];
             check([SGRMenuLayoutForKey(SGRKeyPlayerMenuLayout) isEqual:@{@"main":all, @"more":@[], @"hidden":@[]}], @"malformed layout restores default order");
         }
         [defaults setObject:@{@"main":@[@"queue", @17, @"invalid", @"queue"], @"more":@[@"queue", @"sound", @"sound", @{}]} forKey:SGRKeyPlayerMenuLayout];
-        check([SGRMenuLayoutForKey(SGRKeyPlayerMenuLayout) isEqual:@{@"main":@[@"queue", @"save", @"hide", @"chapters", @"spotify", @"audioEffects", @"songCard", @"blockSong",
-             @"lyricsPiP", @"lyricsSearch", @"lyricsStyle", @"customVideo", @"background", @"lyricsSource"], @"more":@[@"sound"], @"hidden":@[]}], @"main wins duplicates and missing known items return in default order");
+        check([SGRMenuLayoutForKey(SGRKeyPlayerMenuLayout) isEqual:@{@"main":@[@"queue", @"save", @"hide", @"chapters", @"spotify", @"audioEffects", @"songCard", @"trackReleases", @"blockSong",
+             @"lyricsPiP", @"lyricsSearch", @"lyricsStyle", @"customVideo", @"background", @"lyricsSource", @"trackColors"], @"more":@[@"sound"], @"hidden":@[]}], @"main wins duplicates and missing known items return in default order");
         exit(0);
     }
     if (is(@"lyrics-hold")) {

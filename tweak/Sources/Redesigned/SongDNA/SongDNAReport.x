@@ -5,7 +5,9 @@
 %ctor {
     if (!SGRedesignedUI()) return;
     if (!SGBelowiOS26()) return;
-    SGRPassView(NSClassFromString(@"SongDNA_ReportPageImpl.DataSourcesCardView"), ^(UIView *v) {
-        if ([v.accessibilityIdentifier isEqual:@"song-dna-report-data-sources-card"]) SGRSurfaceIn(v, 8);
-    });
+    for (NSString *name in @[@"SongDNA_ReportPageImpl.DataSourcesCardView",
+                              @"SongDNAPages_ReportPageImpl.DataSourcesCardView"])
+        SGRPassView(NSClassFromString(name), ^(UIView *v) {
+            if ([v.accessibilityIdentifier isEqual:@"song-dna-report-data-sources-card"]) SGRSurfaceIn(v, 8);
+        });
 }

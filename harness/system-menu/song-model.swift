@@ -26,7 +26,7 @@ private final class TaskAction: NSObject {
 }
 private final class Track: NSObject {
     @objc let URI: String
-    @objc let metadata = ["album_title": "Record"]
+    @objc let metadata = ["album_title": "Record", "title": "Track", "artist_name": "A • B"]
     init(_ uri: String) { URI = uri }
 }
 private final class PlayNextAction: NSObject {
@@ -54,14 +54,17 @@ struct Check {
         task.resolvedAction = ACUAddToPlaylistAction(url)
         binder.listItems = [.action(Action(data: task))]
         check(SGSongMenuModel.model(sheet)?.uri == uri, "resolved playlist task")
-        SGSongMenuModel.record([task], uri: uri + "?context=spotify:playlist:37i9dQZF1F5p3rmiWPIYgZ&rowId=abc", album: "After Hours")
+        SGSongMenuModel.record([task], uri: uri + "?context=spotify:playlist:37i9dQZF1F5p3rmiWPIYgZ&rowId=abc",
+                               album: "After Hours", title: "Blinding Lights", artist: "The Weeknd")
         binder.listItems.append(.action(Action(data: TrackCreditsContextMenuAction(url))))
         let playlist = SGSongMenuModel.model(sheet)
         check(playlist?.uri == uri && playlist?.album == "After Hours", "bare credits and contextual task share the album")
+        check(playlist?.trackTitle == "Blinding Lights" && playlist?.artist == "The Weeknd", "credits preserve the presenter track")
         binder.listItems = []
         binder.priorityItems = [.action(Action(data: PlayNextAction(uri + "#queue")))]
         let queue = SGSongMenuModel.model(sheet)
         check(queue?.uri == uri && queue?.album == "Record", "queue item carries its own album")
+        check(queue?.trackTitle == "Track" && queue?.artist == "A • B", "queue track carries the credit separately")
         let otherURI = "spotify:playlist:0000000000000000000002"
         guard let other = URL(string: otherURI + "?track=" + uri) else { exit(1) }
         binder.listItems = [.action(Action(data: ACUAddToPlaylistAction(other)))]

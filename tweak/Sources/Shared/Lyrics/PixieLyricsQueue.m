@@ -1,6 +1,7 @@
 #import "PixieLyricsQueue.h"
 #import "LyricsStore.h"
 #import "Shared/LyricsSources/LyricsSources.h"
+#import "Shared/LyricsSources/LyricsWordMatch.h"
 #import "Shared/LocalFiles/LocalLyrics.h"
 #import "Core/SGDataRoot.h"
 #import "Core/SGOptionalWork.h"
@@ -27,6 +28,16 @@ static NSString *trackID(id uri) {
     if (![uri isKindOfClass:NSString.class] || ![uri hasPrefix:@"spotify:track:"]) return nil;
     NSString *key = [uri substringFromIndex:14];
     return SGLyricsIsSpotifyTrackID(key) ? key : nil;
+}
+static NSSet *eventTrackIDs(NSNotification *note) {
+    NSSet *prepared = note.userInfo[@"trackIDs"];
+    if (prepared) return prepared;
+    NSMutableSet *ids = NSMutableSet.set;
+    for (id uri in note.userInfo[@"tracks"] ?: note.object) {
+        NSString *t = trackID(uri);
+        if (t) [ids addObject:t];
+    }
+    return ids;
 }
 static NSString *downloadSource(void) {
     if (SGLyricsEnabled()) for (NSString *key in SGLyricsOrder())
@@ -232,9 +243,10 @@ static void removeTracks(NSSet *ids, BOOL all) {
     [verified minusSet:ids]; [members minusSet:ids]; [suppressed minusSet:ids];
     [present minusSet:ids]; [capacity minusSet:ids];
     [refresh minusSet:ids]; [sleeping minusSet:ids]; [projected minusSet:ids];
-    [pending removeObjectsInArray:ids.allObjects]; [marks removeObjectsForKeys:ids.allObjects];
-    SGLyricsStoreRemoveAutomatic(ids.allObjects);
-    removeProjection(all ? nil : ids.allObjects,nil);
+    NSArray *tracks = ids.allObjects;
+    [pending removeObjectsInArray:tracks]; [marks removeObjectsForKeys:tracks];
+    SGLyricsStoreRemoveAutomatic(tracks);
+    removeProjection(all ? nil : tracks,nil);
 }
 static void budget(unsigned long long room) {
     if (room > writableBytes) {
@@ -356,7 +368,7 @@ static void writeFailed(NSString *t, SGBulkWrite outcome) {
 static void project(NSString *t, NSUInteger epoch, SGLyricsResult *sheet) {
     BOOL refreshing = [refresh containsObject:t];
     NSArray *starts, *texts;
-    SGLyricsPageLines(sheet.karaokeLines,&starts,&texts);
+    SGLyricsPageLines(SGLyricsSelectWords(sheet.karaokeLines, NO),&starts,&texts);
     [SGOfflineLyricsStore save:t texts:texts starts:starts synced:SGKaraokeLinesTiming(sheet.karaokeLines)!=SGKaraokeTimingNone
                       provider:sheet.provider ?: @"Retrine" done:^(NSString *error, SGProjectionRollback rollback) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -392,9 +404,10 @@ static void project(NSString *t, NSUInteger epoch, SGLyricsResult *sheet) {
 }
 
 static void askNext(NSString *t, NSUInteger epoch, SGLyricsQuery *query, BOOL namedResponse, NSArray *order,
-                    NSUInteger index, SGLyricsResult *best) {
+                    NSUInteger index, SGLyricsResult *best, BOOL filling) {
     if (epoch != jobEpoch) return;
     if (!canWork()) { retireJob(); return; }
+    if (filling && (!SGEnabled(SGKeyLyricsFillWords) || !SGLyricsStarred(best.karaokeLines, nil))) index = order.count;
     NSTimeInterval now = NSDate.date.timeIntervalSince1970;
     for (; index < order.count; index++) {
         NSString *key = order[index];
@@ -414,7 +427,14 @@ static void askNext(NSString *t, NSUInteger epoch, SGLyricsQuery *query, BOOL na
                 NSString *retryKey = [@"429:" stringByAppendingString:key];
                 SGLyricsResult *winner = best;
                 if (retryAt > at) providerUntil[key] = @(MAX(retryAt,[providerUntil[key] doubleValue]));
-                if (reply == SGBulkFound) {
+                if (reply == SGBulkFound && filling) {
+                    SGLyricsMatchWords(best.karaokeLines, result.karaokeLines, nil, nil, ^(NSArray *filled, NSArray *page) {
+                        if (epoch != jobEpoch) return;
+                        if (SGEnabled(SGKeyLyricsFillWords)) best.karaokeLines = filled;
+                        askNext(t,epoch,query,namedResponse,order,next,best,YES);
+                    });
+                    return;
+                } else if (reply == SGBulkFound) {
                     if (!winner || SGKaraokeLinesTiming(result.karaokeLines) < SGKaraokeLinesTiming(winner.karaokeLines)) winner = result;
                 } else if (reply == SGBulkMiss || reply == SGBulkFiltered) mark(t,key,reply == SGBulkMiss ? @(-1) : @(-2));
                 else if (reply == SGBulkCredentialRejected) providerUntil[key] = @(at + day);
@@ -426,7 +446,15 @@ static void askNext(NSString *t, NSUInteger epoch, SGLyricsQuery *query, BOOL na
                 } else mark(t,key,@(at + day));
                 BOOL preferWords = SGInt(SGKeyLyricsAskMode,1) != 0 || SGFlag(SGKeyLyricsPreferWordTiming,NO);
                 BOOL enough = winner && (winner.wordTimed || (!preferWords && winner.synced) || [key isEqual:SGLyricsChosenSource(t)]);
-                askNext(t,epoch,query,namedResponse,order,enough ? order.count : next,winner);
+                if (!filling && enough && next < order.count && [refresh containsObject:t] && [present containsObject:t] &&
+                    SGEnabled(SGKeyLyricsFillWords) && SGLyricsStarred(winner.karaokeLines, nil)) {
+                    // A foreground record cannot be replaced, and the projection always uses source words.
+                    SGLyricsStoreMayRefreshAutomatic(t, ^(BOOL automatic) {
+                        askNext(t,epoch,query,namedResponse,order,automatic ? next : order.count,winner,YES);
+                    });
+                    return;
+                }
+                askNext(t,epoch,query,namedResponse,order,next,winner,filling || enough);
             });
         });
         return;
@@ -514,7 +542,7 @@ static void pump(void) {
                 SGLyricsQuery *q = SGLyricsQuery.new; q.trackID = t;
                 BOOL valid = [row[@"uri"] isEqual:uri] && ![row[@"unavailable"] boolValue];
                 if (valid) { q.title = row[@"name"]; q.artist = row[@"artist_name"]; q.album = row[@"album_name"]; q.seconds = [row[@"duration_ms"] integerValue]/1000; }
-                askNext(t,epoch,q,valid,order,0,nil);
+                askNext(t,epoch,q,valid,order,0,nil,NO);
             });
         });
         return;
@@ -676,10 +704,7 @@ __attribute__((constructor)) static void install(void) {
         [nc addObserverForName:@"SAPOfflineLyricsRequested" object:nil queue:nil usingBlock:^(NSNotification *n) {
             catalogKnown = NO;
             if (enabled()) load(^{
-                for (NSString *uri in n.userInfo[@"tracks"]) {
-                    NSString *t = trackID(uri);
-                    if (t) [members addObject:t];
-                }
+                [members unionSet:eventTrackIDs(n)];
                 persist();
             });
             notify();
@@ -689,10 +714,9 @@ __attribute__((constructor)) static void install(void) {
             dispatch_async(dispatch_get_main_queue(),^{
                 load(^{
                 BOOL all = [n.userInfo[@"all"] boolValue];
-                NSMutableSet *ids = all ? members.mutableCopy : NSMutableSet.set;
-                for (id uri in n.userInfo[@"tracks"] ?: n.object) { NSString *t = trackID(uri); if (t) [ids addObject:t]; }
+                NSSet *ids = all ? [members setByAddingObjectsFromSet:eventTrackIDs(n)] : eventTrackIDs(n);
                 if (all) { stopScan(); catalogKnown = NO; }
-                for (NSString *t in ids) scanEvents[t] = @NO;
+                if (scanEvents) for (NSString *t in ids) scanEvents[t] = @NO;
                 removeTracks(ids,all); persist(); schedule(0);
                 });
             });

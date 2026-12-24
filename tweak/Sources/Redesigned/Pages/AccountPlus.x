@@ -6,7 +6,8 @@
     if (!SGRedesignedUI()) return;
     if (!SGBelowiOS26()) return;
     for (NSString *name in @[@"AccountSwitching_AccountSwitchingUIImpl.AddAccountCell",
-                              @"AccountSwitching_AccountPickerImpl.AccountPickerAddAccountTableViewCell"])
+                              @"AccountSwitching_AccountPickerImpl.AccountPickerAddAccountTableViewCell",
+                              @"AccountSwitching_AccountPickerPageImpl.AccountPickerAddAccountTableViewCell"])
         SGRPassView(NSClassFromString(name), ^(UIView *row) {
             static char key;
             if (!row.window) return;

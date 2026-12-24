@@ -249,6 +249,67 @@ static void waitFor(BOOL *finished) {
     CHECK(*finished);
 }
 static NSData *json(id value) { return [NSJSONSerialization dataWithJSONObject:value options:0 error:nil]; }
+
+static SGLyricsResult *amllAnswer(NSString *track, NSInteger seconds) {
+    SGLyricsQuery *query = SGLyricsQuery.new;
+    query.trackID = track;
+    query.title = @"Not sent";
+    query.seconds = seconds;
+    query.requestContext = SGLyricsRequestContext.new;
+    __block BOOL finished = NO;
+    __block SGLyricsResult *answer;
+    SGAMLLAsk(query, ^(SGLyricsResult *result) {
+        CHECK(NSThread.isMainThread && !finished);
+        answer = result;
+        finished = YES;
+    });
+    waitFor(&finished);
+    return answer;
+}
+
+static void checkAMLL(void) {
+    NSString *ttml = @"<tt xmlns=\"http://www.w3.org/ns/ttml\" xmlns:ttm=\"http://www.w3.org/ns/ttml#metadata\">"
+        "<body><div><p begin=\"00:01.000\" end=\"00:03.000\" ttm:agent=\"v1\">"
+        "<span begin=\"00:01.000\" end=\"00:02.000\">made</span> <span begin=\"00:02.000\" end=\"00:03.000\">up</span>"
+        "<span ttm:role=\"x-translation\" xml:lang=\"zh-CN\">编的</span><span ttm:role=\"x-roman\">meido appu</span>"
+        "<span ttm:role=\"x-bg\"><span begin=\"00:02.500\" end=\"00:03.000\">(oh)</span></span></p>"
+        "<p begin=\"00:04.000\" end=\"00:06.000\" ttm:agent=\"v2\"><span begin=\"00:04.000\" end=\"00:06.000\">words</span></p></div></body></tt>";
+    __block NSInteger requests = 0;
+    __block NSString *xml = ttml;
+    reply = ^NSData *(NSURLRequest *request) {
+        requests++;
+        CHECK(SGLyricsRequestIsMarked(request) && [request.URL.host isEqual:@"api.amll.dev"]);
+        CHECK([request.URL.path isEqual:@"/v1/lyrics/get"] && request.URL.query.length == 32 &&
+            [request.URL.query hasPrefix:@"spotifyId="] && !request.HTTPBody.length);
+        return json(@{@"data": @{@"lyrics": xml}});
+    };
+    replyStatus = 200;
+    SGLyricsResult *got = amllAnswer(@"aaaaaaaaaaaaaaaaaaaaa1", 2);
+    CHECK(got.synced && got.wordTimed && got.karaokeLines.count == 2);
+    CHECK(got.karaokeLines[0].words.count == 2 && [got.karaokeLines[0].translation isEqual:@"编的"]);
+    CHECK(got.karaokeLines[0].pronunciation && got.karaokeLines[0].backing);
+    CHECK(got.karaokeLines[0].align != got.karaokeLines[1].align);
+    CHECK(!amllAnswer(@"aaaaaaaaaaaaaaaaaaaaa2", 1) && !amllAnswer(@"aaaaaaaaaaaaaaaaaaaaa2", 1) && requests == 2);
+    CHECK(amllAnswer(@"aaaaaaaaaaaaaaaaaaaaa3", 0));
+    CHECK(!amllAnswer(@"spotify:local:a:b:c:1", 200) && requests == 3);
+    NSString *missing = @"bbbbbbbbbbbbbbbbbbbbb1";
+    replyStatus = 404;
+    CHECK(!amllAnswer(missing, 200) && !amllAnswer(missing, 200) && requests == 4);
+    SGAMLLForget(missing);
+    replyStatus = 200;
+    xml = @"<tt><body><p begin=";
+    CHECK(!amllAnswer(missing, 200) && !amllAnswer(missing, 200) && requests == 5);
+    xml = ttml;
+    for (NSNumber *status in @[@429, @503]) {
+        replyStatus = status.integerValue;
+        CHECK(!amllAnswer(@"ccccccccccccccccccccc1", 200));
+        SGLyricsResetHostRateLimits();
+    }
+    replyStatus = 200;
+    CHECK(amllAnswer(@"ccccccccccccccccccccc1", 200) && requests == 8);
+    puts("AMLL: marked id-only request, TTML voices and extras, duration, remembered misses, forget and transient errors passed");
+}
+
 static void checkUpstream404(void) {
     for (NSString *upstream in @[@"RTO", @"BAD", @"NOT_FOUND"]) {
         replyStatus = 404;
@@ -685,6 +746,10 @@ static void checkGeneratedLyrics(NSString *xml) {
     answer = probeSync(@"GBABC2400002", json(@{@"timeUnit": @"ms", @"lyrics": @[
         @{@"text": @"One", @"words": @[@{@"text": @"One", @"start": @30, @"end": @100}]}]}));
     CHECK(answer.wordTimed && answer.karaokeLines.firstObject.start == 30 && answer.karaokeLines.firstObject.end == 100);
+    answer = probeSync(@"GBABC2400009", json(@{@"timeUnit": @"ms", @"lyrics": @[
+        @{@"text": @"\u2F3Cと", @"words": @[@{@"text": @"\u2F3C", @"start": @30, @"end": @100},
+                                         @{@"text": @"と", @"start": @120, @"end": @190}]}]}));
+    CHECK(answer.wordTimed && [answer.texts.firstObject isEqual:@"心と"] && answer.karaokeLines.firstObject.words.lastObject.start == 120);
     answer = probeSync(@"GBABC2400003", [xml dataUsingEncoding:NSUTF8StringEncoding]);
     CHECK(answer.wordTimed && [answer.texts.firstObject isEqual:@"Generated"]);
     NSDictionary *badBeat = @{@"startMs":@(-100), @"endMs":@90000000, @"word":@"there"};
@@ -2179,6 +2244,7 @@ int main(void) {
         // Classification covers legacy adapters too; worker-thread checks below belong to shared transforms.
         checkUpstream404();
         checkProbeShapes();
+        checkAMLL();
         atomic_store(&sg_failures, 0);
         Method jsonMethod = class_getClassMethod(NSJSONSerialization.class, @selector(JSONObjectWithData:options:error:));
         originalJSON = method_setImplementation(jsonMethod, class_getMethodImplementation(object_getClass(TransportJSON.class), @selector(JSONObjectWithData:options:error:)));

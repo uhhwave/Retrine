@@ -45,6 +45,8 @@ jobs:
           fetch-depth: 0
       - name: Check harness selection
         run: python3 -B -m unittest discover -s scripts -p test_harness_plan.py
+      - name: Check CI tool installation
+        run: python3 -B -m unittest discover -s scripts -p test_install_tools.py
       - name: Check Korean permission strings
         run: python3 -B -m unittest discover -s scripts -p test_patch_infoplist_ko.py
       - name: Check Mach-O inspection and flag extraction
@@ -130,7 +132,7 @@ jobs:
         if: contains(matrix.harnesses, 'Clover shaders')
       - name: Install ffmpeg for cover media checks
         if: contains(matrix.harnesses, 'Album cover choices') || contains(matrix.harnesses, 'Header decoder suspension') || contains(matrix.harnesses, 'Local cover election')
-        run: command -v ffmpeg >/dev/null || python3 -B scripts/install-bottles.py ffmpeg
+        run: bash scripts/install-ffmpeg.sh
       - name: Install Pillow for pixel checks
         if: contains(matrix.harnesses, 'Header decoder suspension') || contains(matrix.harnesses, 'Local cover election')
         run: |

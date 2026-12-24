@@ -298,6 +298,28 @@ void SGHarnessRunTranslationCheck(UIWindow *window) {
         return;
     }
     NSUserDefaults *args = NSUserDefaults.standardUserDefaults;
+    NSDictionary *domain = [args volatileDomainForName:NSArgumentDomain];
+    NSMutableDictionary *fixture = [domain mutableCopy];
+    fixture[SGRKeyLyricsLineCorrections] = @{@"pre-fold": @{@"1000|\u2F3Cと手 ****|1": @"心の手"}};
+    [args setVolatileDomain:fixture forName:NSArgumentDomain];
+    SGRKaraokeView *corrected = [[SGRKaraokeView alloc] initWithFrame:CGRectZero];
+    [corrected setValue:@"pre-fold" forKey:@"track"];
+    SGKaraokeLine *green = sungLine(1000, @"心と手 green"), *blue = sungLine(1000, @"心と手 blue");
+    green.sourceWords = blue.sourceWords = sungLine(1000, @"\u2F3Cと手 ****").words;
+    green.filledWords = green.words;
+    blue.filledWords = blue.words;
+    [corrected setValue:@[green, blue] forKey:@"lines"];
+    NSArray<SGKaraokeLine *> *shownLines = [corrected valueForKey:@"shownLines"];
+    check([SGKaraokeLineText(shownLines.firstObject) isEqual:@"心と手 green"] &&
+          [SGKaraokeLineText(shownLines.lastObject) isEqual:@"心の手"],
+          @"a saved radical-key correction still targets the right filled repeat");
+    SGKaraokeLine *unfilled = sungLine(1000, @"\u2F3Cと手 ****");
+    [corrected setValue:@[unfilled, [unfilled copy]] forKey:@"lines"];
+    shownLines = [corrected valueForKey:@"shownLines"];
+    check([SGKaraokeLineText(shownLines.firstObject) isEqual:@"心と手 ****"] &&
+          [SGKaraokeLineText(shownLines.lastObject) isEqual:@"心の手"],
+          @"the same correction survives switching off the fill");
+    [args setVolatileDomain:domain forName:NSArgumentDomain];
     for (NSString *key in @[@"translateTo", SGRKeyLyricsTranslation]) [args removeObjectForKey:key];
 #ifdef SG_HARNESS_AUTO_TRANSLATION
     [args removeObjectForKey:SGRKeyLyricsAutoTranslation];
@@ -324,6 +346,13 @@ void SGHarnessRunTranslationCheck(UIWindow *window) {
     CGRect bounds = root.view.bounds;
     SGRKaraokeView *player = [[SGRKaraokeView alloc] initWithFrame:CGRectMake(0, 0, bounds.size.width, bounds.size.height / 2)];
     SGRKaraokeView *page = [[SGRKaraokeView alloc] initWithFrame:CGRectMake(0, bounds.size.height / 2, bounds.size.width, bounds.size.height / 2)];
+    __block BOOL rotated = NO;
+    UIAction *rotateAction = [UIAction actionWithHandler:^(UIAction *action) { rotated = YES; }];
+    player.sizePlace = SGRLyricsPlacePlayer;
+    [player addRotationAction:rotateAction];
+    page.sizePlace = SGRLyricsPlaceFullScreen;
+    [page addRotationAction:rotateAction];
+    check(![page valueForKey:@"rotate"], @"fullscreen lyrics do not offer portrait rotation");
     for (SGRKaraokeView *view in @[player, page]) {
         // Each real lyrics host owns its siblings' opacity. Let both views reach their on-screen state.
         UIView *host = [[UIView alloc] initWithFrame:view.frame];
@@ -333,6 +362,48 @@ void SGHarnessRunTranslationCheck(UIWindow *window) {
         autoTick(view);
     }
     check(extrasWait(^BOOL { return !player.hidden && !page.hidden; }), @"both manual translation menus are on screen");
+    UIButton *rotate = [player valueForKey:@"rotate"];
+    UIView *rotateBox = rotate.superview;
+    CGRect originalFrame = player.frame;
+    player.frame = CGRectMake(0, 0, 320, 375);
+    player.traitOverrides.displayScale = 2;
+    for (NSNumber *rtl in @[@NO, @YES]) {
+        player.semanticContentAttribute = rtl.boolValue ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
+        [player setNeedsLayout];
+        [player layoutIfNeeded];
+        UIView *note = [player valueForKey:@"statusBox"];
+        check(rotate.window && rotate.currentImage, @"portrait rotation glyph is visible");
+        check(CGRectContainsRect(player.bounds, rotateBox.frame) &&
+              (rtl.boolValue ? CGRectGetMinX(rotateBox.frame) > CGRectGetMaxX(note.frame) : CGRectGetMaxX(rotateBox.frame) < CGRectGetMinX(note.frame)) &&
+              !CGRectIntersectsRect(rotateBox.frame, [[player valueForKey:@"extrasBox"] frame]) &&
+              !CGRectIntersectsRect(rotateBox.frame, [[player valueForKey:@"sing"] frame]), @"rotation clears extras, status and mic");
+    }
+    check(SGRIsGlassShape(rotateBox.subviews.firstObject) && CGSizeEqualToSize(rotateBox.bounds.size, CGSizeMake(38, 38)) &&
+          CGRectEqualToRect(rotateBox.bounds, rotate.frame) && [player hitTest:rotateBox.center withEvent:nil] == rotate,
+          @"rotation has a 38pt glass backing and hits the button");
+    id oldStyle = [args objectForKey:SGRKeyLyricsOptionsStyle];
+    for (NSNumber *style in @[@1, @2]) {
+        SGSetInt(SGRKeyLyricsOptionsStyle, style.integerValue);
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerElementChanged object:SGRKeyLyricsOptionsStyle];
+        [player layoutIfNeeded];
+        [player refreshGlass];
+        check(!SGRIsGlassShape(rotateBox.subviews.firstObject) && rotate.tintColor &&
+              [player.accessibilityElements containsObject:rotateBox] && [player hitTest:rotateBox.center withEvent:nil] == rotate,
+              @"rotation remains accessible in solid and hidden options styles");
+    }
+    [args setObject:oldStyle forKey:SGRKeyLyricsOptionsStyle];
+    SGPrefsChanged();
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerElementChanged object:SGRKeyLyricsOptionsStyle];
+    [player layoutIfNeeded];
+    player.extrasHidden = YES;
+    check(!rotate.alpha && !rotateBox.userInteractionEnabled, @"lyrics-only mode hides rotation");
+    player.extrasHidden = NO;
+    [player refreshGlass];
+    [rotate sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
+    check(rotated && rotate.alpha && rotateBox.userInteractionEnabled && SGRIsGlassShape(rotateBox.subviews.firstObject),
+          @"rotation returns with glass and dispatches the host action");
+    player.semanticContentAttribute = UISemanticContentAttributeUnspecified;
+    player.frame = originalFrame;
     NSArray<SGRKaraokeView *> *views = @[player, page];
     BOOL (^both)(BOOL (^)(SGRKaraokeView *)) = ^BOOL(BOOL (^test)(SGRKaraokeView *)) { return test(player) && test(page); };
     NSDictionary *(^saved)(void) = ^NSDictionary * { return SGHarnessSavedTranslations[@"harness|en"]; };

@@ -17,7 +17,9 @@
 #import "../harness-wait.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "Core/SGCore.h"
+#import "Core/SGViewTree.h"
 #import "Settings/SGModPage.h"
+#import "Shared/TrackColors/TrackColorSettings.h"
 #import "Native/Appearance/Appearance.h"
 #import "Redesigned/Kit/SGRAccent.h"
 #import "Redesigned/Kit/SGRGlass.h"
@@ -52,7 +54,7 @@
 - (NSURL *)URI { return [NSURL URLWithString:@"spotify:internal:playlists:edit-profile-visibility"]; }
 @end
 
-__attribute__((objc_runtime_name("Creator_ReleasesPageImpl.ReleasesViewController")))
+__attribute__((objc_runtime_name("CreatorPages_ReleasesPageImpl.ReleasesViewController")))
 @interface ReleasesPage : UIViewController @end
 @implementation ReleasesPage @end
 
@@ -90,6 +92,117 @@ static NSInteger hex(NSString *text) {
     return [text isEqualToString:@"-1"] ? -1 : (NSInteger)strtol(text.UTF8String, NULL, 16);
 }
 
+@interface UITableView (MenuReorder)
+- (BOOL)_beginReorderingForCell:(UITableViewCell *)cell touch:(UITouch *)touch;
+- (void)_draggingReorderingCell:(UITableViewCell *)cell yDelta:(CGFloat)delta touch:(UITouch *)touch;
+- (void)_endReorderingForCell:(UITableViewCell *)cell wasCancelled:(BOOL)cancelled animated:(BOOL)animated;
+@end
+@interface UITouch (MenuReorder)
+- (void)setWindow:(UIWindow *)window;
+- (void)setView:(UIView *)view;
+- (void)_setLocationInWindow:(CGPoint)point resetPrevious:(BOOL)reset;
+@end
+
+static void whenMenuRowVisible(UITableView *table, NSIndexPath *path, dispatch_block_t next) {
+    HarnessWhen([NSString stringWithFormat:@"menu section %ld row %ld visible", (long)path.section, (long)path.row], ^BOOL {
+        if (@available(iOS 17.4, *)) {
+            if (table.scrollAnimating) return NO;
+        }
+        return [table.indexPathsForVisibleRows containsObject:path] && [table cellForRowAtIndexPath:path].window;
+    }, next);
+}
+
+static void showMenuRow(UITableView *table, NSIndexPath *path, dispatch_block_t next) {
+    HarnessWhen(@"menu editor mounted", ^BOOL {
+        return table.window.windowScene && !CGRectIsEmpty(table.bounds);
+    }, ^{
+        [table layoutIfNeeded];
+        [table scrollToRowAtIndexPath:path atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
+        whenMenuRowVisible(table, path, next);
+    });
+}
+
+static void tapMenuRow(UITableView *table, NSIndexPath *from, NSIndexPath *to, dispatch_block_t next) {
+    showMenuRow(table, from, ^{
+        [table.delegate tableView:table didSelectRowAtIndexPath:from];
+        whenMenuRowVisible(table, to, next);
+    });
+}
+
+static void checkMenuRow(UITableView *table, NSIndexPath *path, NSString *symbol) {
+    [table layoutIfNeeded];
+    UITableViewCell *cell = [table cellForRowAtIndexPath:path];
+    HARNESS_CHECK(cell.window && [table.visibleCells containsObject:cell]);
+    CGRect frame = [cell convertRect:cell.bounds toView:table];
+    CGRect row = [table rectForRowAtIndexPath:path];
+    if (CGRectGetMinY(frame) != CGRectGetMinY(row) || CGRectGetMaxY(frame) != CGRectGetMaxY(row))
+        HARNESS_FAIL(@"%@ cell %@ expected %@", path, NSStringFromCGRect(frame), NSStringFromCGRect(row));
+    CGRect header = [table rectForHeaderInSection:path.section];
+    if (path.section) {
+        CGRect previousFooter = [table rectForFooterInSection:path.section - 1];
+        HARNESS_CHECK(CGRectGetMaxY(previousFooter) <= CGRectGetMinY(header));
+    }
+    HARNESS_CHECK(CGRectGetMaxY(header) <= CGRectGetMinY(frame));
+    CGRect footer = [table rectForFooterInSection:path.section];
+    if (!CGRectIsEmpty(footer)) HARNESS_CHECK(CGRectGetMaxY(frame) <= CGRectGetMinY(footer));
+    UIImage *image = ((UIListContentConfiguration *)cell.contentConfiguration).image;
+    HARNESS_CHECK([image isEqual:[UIImage systemImageNamed:symbol withConfiguration:image.configuration]]);
+}
+
+static void dragMenuRow(UITableView *table, NSIndexPath *from, CGFloat y, dispatch_block_t next) {
+    UITableViewCell *cell = [table cellForRowAtIndexPath:from];
+    UIView *grip = SGFirstView(cell, ^BOOL(UIView *view) {
+        return [view isKindOfClass:NSClassFromString(@"UITableViewCellReorderControl")];
+    });
+    HARNESS_CHECK(grip.window && !grip.hidden);
+    CGPoint handle = [grip convertPoint:CGPointMake(CGRectGetMidX(grip.bounds), CGRectGetMidY(grip.bounds)) toView:table.window];
+    HARNESS_CHECK([[table.window hitTest:handle withEvent:nil] isDescendantOfView:grip]);
+    UITouch *touch = [UITouch new];
+    [touch setWindow:table.window];
+    [touch setView:grip];
+    [touch _setLocationInWindow:handle resetPrevious:YES];
+    CGFloat delta = y - CGRectGetMidY([table rectForRowAtIndexPath:from]);
+    HARNESS_CHECK([table _beginReorderingForCell:cell touch:touch]);
+    // Cross the section boundary gradually, then drop off-center to animate the snap into place.
+    const NSInteger frames = 60;
+    __block NSInteger frame = 0;
+    [NSTimer scheduledTimerWithTimeInterval:1.0 / frames repeats:YES block:^(NSTimer *timer) {
+        frame++;
+        [touch _setLocationInWindow:CGPointMake(handle.x, handle.y + delta * frame / frames) resetPrevious:NO];
+        [table _draggingReorderingCell:cell yDelta:delta / frames touch:touch];
+        if (frame != frames) return;
+        [timer invalidate];
+        [CATransaction begin];
+        [CATransaction setCompletionBlock:^{
+            HarnessWhen(@"menu drop settled", ^BOOL {
+                for (UITableViewCell *v in table.visibleCells) if (v.layer.animationKeys.count) return NO;
+                return !table.hasUncommittedUpdates;
+            }, next);
+        }];
+        [table _endReorderingForCell:cell wasCancelled:NO animated:YES];
+        [CATransaction commit];
+    }];
+}
+
+static void checkMore(UITableView *table, NSArray *order) {
+    NSArray *stored = [NSUserDefaults.standardUserDefaults dictionaryForKey:SGRKeyPlayerMenuLayout][@"more"];
+    if (![stored isEqual:order]) HARNESS_FAIL(@"More: %@ expected %@", stored, order);
+    HARNESS_CHECK([table numberOfRowsInSection:1] == (NSInteger)order.count);
+    CGFloat top = CGRectGetMaxY([table rectForHeaderInSection:1]);
+    for (NSInteger i = 0; i < (NSInteger)order.count; i++) {
+        NSIndexPath *path = [NSIndexPath indexPathForRow:i inSection:1];
+        checkMenuRow(table, path, @"eye.slash");
+        CGRect row = [table rectForRowAtIndexPath:path];
+        HARNESS_CHECK(CGRectGetMinY(row) == top);
+        top = CGRectGetMaxY(row);
+    }
+}
+
+static CGFloat moreDrop(UITableView *table) {
+    CGRect first = [table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:1]];
+    return CGRectGetMinY(first) + CGRectGetHeight(first) / 4;
+}
+
 @interface AppDelegate : UIResponder <UIApplicationDelegate>
 @property (nonatomic, strong) UIWindow *window;
 @property (nonatomic, strong) UINavigationController *nav;
@@ -118,6 +231,7 @@ static NSInteger hex(NSString *text) {
 }
 
 - (void)checkMenuEditor {
+    self.window.traitOverrides.displayScale = 2;
     NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
     [prefs removeObjectForKey:SGRKeyPlayerMenuLayout];
     SGModRow *editor = nil, *icons = nil;
@@ -136,32 +250,90 @@ static NSInteger hex(NSString *text) {
     HARNESS_CHECK(table.editing);
     HARNESS_CHECK(page.overrideUserInterfaceStyle == UIUserInterfaceStyleDark);
     HARNESS_CHECK(table.numberOfSections == 3);
+    NSIndexPath *colors = [NSIndexPath indexPathForRow:[table numberOfRowsInSection:0] - 1 inSection:0];
+    NSIndexPath *more = [NSIndexPath indexPathForRow:0 inSection:1];
+    NSIndexPath *hidden = [NSIndexPath indexPathForRow:0 inSection:2];
+    NSIndexPath *spotify = [NSIndexPath indexPathForRow:3 inSection:0];
+    HARNESS_CHECK([[table.delegate tableView:table targetIndexPathForMoveFromRowAtIndexPath:spotify
+                         toProposedIndexPath:hidden] isEqual:spotify]);
+    NSIndexPath *background = [NSIndexPath indexPathForRow:colors.row - 2 inSection:0];
+    tapMenuRow(table, background, more, ^{
+        checkMore(table, @[@"background"]);
+        NSIndexPath *last = [NSIndexPath indexPathForRow:colors.row - 1 inSection:0];
+        checkMenuRow(table, last, @"ellipsis.circle");
+        dragMenuRow(table, last, moreDrop(table), ^{
+            checkMore(table, @[@"background", SGMenuTrackColors]);
+            NSIndexPath *source = [NSIndexPath indexPathForRow:last.row - 1 inSection:0];
+            dragMenuRow(table, source, moreDrop(table), ^{
+                checkMore(table, @[@"background", @"lyricsSource", SGMenuTrackColors]);
+                [self checkReverseMenuMoves:editor];
+            });
+        });
+    });
+}
+
+- (void)checkReverseMenuMoves:(SGModRow *)editor {
+    UITableView *table = self.table;
+    NSIndexPath *more = [NSIndexPath indexPathForRow:0 inSection:1];
+    NSIndexPath *hidden = [NSIndexPath indexPathForRow:0 inSection:2];
+    dragMenuRow(table, more, CGRectGetMidY([table rectForHeaderInSection:2]), ^{
+        checkMenuRow(table, hidden, @"plus.circle");
+        NSIndexPath *last = [NSIndexPath indexPathForRow:[table numberOfRowsInSection:0] - 1 inSection:0];
+        dragMenuRow(table, hidden, CGRectGetMaxY([table rectForRowAtIndexPath:last]), ^{
+            HARNESS_CHECK(![table numberOfRowsInSection:2]);
+            checkMenuRow(table, [NSIndexPath indexPathForRow:last.row + 1 inSection:0], @"ellipsis.circle");
+            UIBarButtonItem *reset = self.nav.topViewController.navigationItem.rightBarButtonItem;
+            [UIApplication.sharedApplication sendAction:reset.action to:reset.target from:reset forEvent:nil];
+            HARNESS_CHECK(![table numberOfRowsInSection:1] && [editor.value() isEqual:@"Default"]);
+            [self checkMenuTaps:editor];
+        });
+    });
+}
+
+- (void)checkMenuTaps:(SGModRow *)editor {
+    UITableView *table = self.table;
     NSIndexPath *mainFirst = [NSIndexPath indexPathForRow:0 inSection:0], *moreFirst = [NSIndexPath indexPathForRow:0 inSection:1];
-    [table.delegate tableView:table didSelectRowAtIndexPath:mainFirst];
-    [table.delegate tableView:table didSelectRowAtIndexPath:mainFirst];
-    HARNESS_CHECK([editor.value() isEqual:@"2 in More"]);
-    [table.dataSource tableView:table moveRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:1] toIndexPath:moreFirst];
+    NSIndexPath *moreSecond = [NSIndexPath indexPathForRow:1 inSection:1];
+    tapMenuRow(table, mainFirst, moreFirst, ^{
+        checkMenuRow(table, moreFirst, @"eye.slash");
+        tapMenuRow(table, mainFirst, moreSecond, ^{
+            HARNESS_CHECK([editor.value() isEqual:@"2 in More"]);
+            dragMenuRow(table, moreSecond, CGRectGetMidY([table rectForRowAtIndexPath:moreFirst]), ^{
+                [self checkReopenedMenu:editor];
+            });
+        });
+    });
+}
+
+- (void)checkReopenedMenu:(SGModRow *)editor {
     [self.nav popViewControllerAnimated:NO];
-    page = (UITableViewController *)editor.page();
+    UITableViewController *page = (UITableViewController *)editor.page();
     [self.nav pushViewController:page animated:NO];
-    table = page.tableView;
-    UITableViewCell *cell = [table.dataSource tableView:table cellForRowAtIndexPath:moreFirst];
-    HARNESS_CHECK([((UIListContentConfiguration *)cell.contentConfiguration).text isEqual:@"Hide song"]);
-    [table.delegate tableView:table didSelectRowAtIndexPath:moreFirst];
-    HARNESS_CHECK([editor.value() isEqual:@"1 hidden"]);
-    [table.delegate tableView:table didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:2]];
-    HARNESS_CHECK([editor.value() isEqual:@"1 in More"]);
-    UIBarButtonItem *reset = page.navigationItem.rightBarButtonItem;
-    [UIApplication.sharedApplication sendAction:reset.action to:reset.target from:reset forEvent:nil];
-    HARNESS_CHECK(![table numberOfRowsInSection:1] && [editor.value() isEqual:@"Default"]);
-    NSLog(@"[harness] player menu editor passed");
-    exit(0);
+    UITableView *table = page.tableView;
+    NSIndexPath *moreFirst = [NSIndexPath indexPathForRow:0 inSection:1];
+    NSIndexPath *hidden = [NSIndexPath indexPathForRow:0 inSection:2];
+    showMenuRow(table, moreFirst, ^{
+        UITableViewCell *cell = [table cellForRowAtIndexPath:moreFirst];
+        HARNESS_CHECK([((UIListContentConfiguration *)cell.contentConfiguration).text isEqual:@"Hide song"]);
+        [table.delegate tableView:table didSelectRowAtIndexPath:moreFirst];
+        HARNESS_CHECK([editor.value() isEqual:@"1 hidden"]);
+        whenMenuRowVisible(table, hidden, ^{
+            checkMenuRow(table, hidden, @"plus.circle");
+            [table.delegate tableView:table didSelectRowAtIndexPath:hidden];
+            HARNESS_CHECK([editor.value() isEqual:@"1 in More"]);
+            UIBarButtonItem *reset = page.navigationItem.rightBarButtonItem;
+            [UIApplication.sharedApplication sendAction:reset.action to:reset.target from:reset forEvent:nil];
+            HARNESS_CHECK(![table numberOfRowsInSection:1] && [editor.value() isEqual:@"Default"]);
+            NSLog(@"[harness] player menu editor passed");
+            exit(0);
+        });
+    });
 }
 
 // Exercise the production look-specific sections and the shared font controls.
 - (UIViewController *)appearancePage {
     NSArray *sections = SGFlag(SGKeyRedesign, NO) ? SGRAppearanceSections() : SGNativeAppearanceSections();
-    return [[SGModPage alloc] initWithTitle:@"Appearance" intro:SGRestartNote
+    return [[SGTrackColorPage alloc] initWithTitle:@"Appearance" intro:SGRestartNote
         sections:[sections arrayByAddingObject:SGSection(@"Font & app icon", SGAppFontRows())] footer:nil];
 }
 

@@ -1,4 +1,4 @@
-<p align="right"><b>한국어</b> · <a href="README.en.md">English</a></p>
+<p align="right"><b>한국어</b> · <a href="README.en.md">English</a> · <a href="README.cs.md">Čeština</a></p>
 
 <p align="center">
   <img src="docs/icon.png" width="128" alt="Retrine 앱 아이콘">
@@ -16,9 +16,11 @@
   <img src="https://img.shields.io/badge/Spotify-9.1.90%20%7C%209.2.0%20%7C%209.2.2%20%7C%209.2.4%20%7C%209.2.6%20%7C%209.2.10-16834B" alt="Spotify 9.1.90 | 9.2.0 | 9.2.2 | 9.2.4 | 9.2.6 | 9.2.10">
   <img src="https://img.shields.io/badge/Redesign-iOS%2026%2B-4B5363" alt="Redesign · iOS 26+">
   <img src="https://img.shields.io/badge/Native-iOS%2016.1%2B-4B5363" alt="Native · iOS 16.1+">
-  <a href="#지원-언어"><img src="https://img.shields.io/badge/Languages-7-526A86" alt="7 Languages"></a>
+  <a href="#지원-언어"><img src="https://img.shields.io/badge/Languages-8-526A86" alt="8 Languages"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-526A86" alt="GPL-3.0"></a>
   <a href="https://github.com/oneulddu/Retrine/issues"><img src="https://img.shields.io/github/issues/oneulddu/Retrine?label=Issues&amp;color=6E7781" alt="GitHub Issues"></a>
+  <a href="https://discord.gg/mWHvvFhBrz"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
+  <a href="https://t.me/RetrineChat"><img src="https://img.shields.io/badge/Telegram-Join-26A5E4?logo=telegram&amp;logoColor=white" alt="Telegram"></a>
 </p>
 
 <p align="center">
@@ -28,8 +30,12 @@
   <a href="#플레이어와-가사">플레이어와 가사</a> ·
   <a href="#직접-빌드하기">빌드</a> ·
   <a href="#서명과-번들-id">서명</a> ·
+  <a href="docs/user-guide.md">사용자 가이드</a> ·
+  <a href="docs/faq.md">FAQ</a> ·
   <a href="#업데이트와-문제-해결">문제 해결</a> ·
   <a href="AGENTS.md">개발 안내</a> ·
+  <a href="https://discord.gg/mWHvvFhBrz">Discord</a> ·
+  <a href="https://t.me/RetrineChat">Telegram</a> ·
   <a href="https://github.com/oneulddu/Retrine/issues/new/choose">버그 제보</a>
 </p>
 
@@ -62,7 +68,7 @@
 | **커버 · 로컬 라이브러리 · FLAC** | 앨범의 다른 Apple Music 애니메이션 에디션이나 사진 앱의 이미지·영상으로 커스텀 커버를 지정하고, 로컬 오디오 가져오기와 로컬 FLAC/ALAC 스트림 대체 재생, `⋯` 메뉴 커스터마이징, Safari **Retrine에서 열기** 확장을 쓸 수 있습니다. |
 | **오디오 엔진 · 제스처 · 햅틱** | 그래픽 EQ, AutoEq, Convolver, 리버브, 크로스피드, Liveprog(EEL2), 속도·피치, Automix·크로스페이드 통합 설정, 더블 탭 영역, AirPods 머리 제스처, 백그라운드 iOS 음악 햅틱을 제공합니다. |
 | **개인정보 보호 · 투명한 빌드** | 감상 통계와 API 키는 기기에만 보관합니다. 텔레메트리 차단, 공유 링크 추적 정보 제거, 광고·업셀 숨기기, 선택형 앱 로컬 WireGuard/프록시와 실험적 Pixie 네이티브 다운로드를 지원합니다. |
-| **7개 언어 기본 지원** | 한국어, English, Español, Tiếng Việt, Русский, 简体中文, Čeština를 앱 UI·설정·Safari 확장에 걸쳐 모두 지원합니다. |
+| **8개 언어 기본 지원** | 한국어, English, Español, Tiếng Việt, Русский, 简体中文, Čeština, Українська를 앱 UI·설정·Safari 확장에 걸쳐 모두 지원합니다. |
 
 ## 두 가지 화면
 
@@ -126,7 +132,7 @@
 <details>
 <summary>지원하는 가사 소스 (17종)</summary>
 
-가져온 가사(LRC·TTML·XML·TXT), BiniLyrics, Open Lyrics, LyricsPlus, Musixmatch, Unison, NetEase, LRCLIB, Bugs, Genie, ALSong, PetitLyrics, Spicy Lyrics, QQ Music, KuGou, Deezer, Genius.
+가져온 가사(LRC·TTML·XML·TXT), BiniLyrics, [AMLL](https://github.com/amll-dev/amll-ttml-db), Open Lyrics, LyricsPlus, Musixmatch, Unison, NetEase, LRCLIB, Bugs, Genie, ALSong, PetitLyrics, Spicy Lyrics, QQ Music, KuGou, Deezer, Genius.
 
 </details>
 
@@ -145,14 +151,14 @@
 | **오디오 효과와 재생** | 그래픽 EQ와 공유 가능한 프리셋, AutoEq 헤드폰 보정, Convolver(IR), 리버브, 크로스피드, Liveprog(EEL2 스크립트), 속도·피치를 조절하고, Spotify의 Automix와 크로스페이드를 한 페이지에서 설정합니다. |
 | **제스처와 진동** | 플레이어의 더블 탭 영역, AirPods 머리 제스처, 컨트롤 햅틱과 백그라운드에서도 동작하는 iOS 음악 햅틱을 지원합니다. |
 | **차단과 개인정보 보호** | 차단한 곡·아티스트를 건너뜁니다. 팟캐스트용 SponsorBlock은 기본으로 꺼져 있습니다. 감상 통계는 기기에만 저장하며, 텔레메트리를 차단하고 공유 링크에서 추적 정보를 지울 수 있습니다. |
-| **광고와 Premium 상태** | 첫 실행의 **광고 없음**으로 광고 숨기기·업셀 숨기기·Premium 위장을 함께 켭니다. 업셀 숨기기는 앱 내 Premium 가입 권유도 거르며, Premium 위장은 DJ, SongDNA 카드, 뮤직 비디오 옵션과 앨범 페이지의 **대기열에 추가**를 활성화합니다. |
+| **광고와 Premium 상태** | 첫 실행의 **광고 없음**으로 광고 숨기기·업셀 숨기기·Premium 위장을 함께 켭니다. 업셀 숨기기는 앱 내 Premium 가입 권유도 거르며, Premium 위장은 SongDNA 카드, 뮤직 비디오 옵션과 앨범 페이지의 **대기열에 추가**를 활성화합니다(DJ는 서버 측 제한으로 실제 Premium 계정에서만 동작). |
 | **네트워크** | Spotify 앱 안에서 WireGuard나 프록시를 사용할 수 있습니다. 직접 설정한 뒤 켜야 합니다. [적용 범위와 한계](#wireguard와-프록시) |
 
 ## 지원 언어
 
-Retrine의 UI, Retrine 설정, **Retrine에서 열기** Safari 확장 프로그램은 아래 7개 언어를 기본 지원합니다. upstream/main
+Retrine의 UI, Retrine 설정, **Retrine에서 열기** Safari 확장 프로그램은 아래 8개 언어를 기본 지원합니다.
 
-`한국어` · `English` · `Español` · `Tiếng Việt` · `Русский` · `简体中文` · `Čeština`
+`한국어` · `English` · `Español` · `Tiếng Việt` · `Русский` · `简体中文` · `Čeština` · `Українська`
 
 ## 요구 사항
 
@@ -296,6 +302,8 @@ IPA에는 Pixie의 네이티브 다운로드 관리자가 기본으로 포함되
 
 ### 자주 묻는 문제 해결
 
+전체 설정 메뉴와 기본값은 [사용자 가이드](docs/user-guide.md), 더 많은 질문과 증상별 해결 방법은 [FAQ 및 문제 해결](docs/faq.md)을 참고하세요.
+
 | 증상 | 확인 및 해결 방법 |
 |---|---|
 | 잠금 화면 플레이어를 눌러도 앱이 열리지 않음 | 서명 인증서의 App ID와 IPA의 **Bundle ID**가 일치하는지 확인하세요. Feather 사용 시 **PPQ protection**을 꺼야 합니다. |
@@ -304,7 +312,9 @@ IPA에는 Pixie의 네이티브 다운로드 관리자가 기본으로 포함되
 | 백그라운드에서 iOS 음악 햅틱이 멈춤 | `.deb` 수동 주입이 아니라 Retrine IPA 빌드로 설치해야 백그라운드 권한이 포함됩니다. |
 | WireGuard/프록시 활성화 후 연결이 차단됨 | 복구 안내에서 **앱 내 VPN 끄기**를 선택하고 Spotify를 다시 시작하세요. |
 
-### 버그 제보와 기능 제안
+### 커뮤니티 · 버그 제보와 기능 제안
+
+사용법 질문, 실시간 Q&A 및 업데이트 소식은 [Discord](https://discord.gg/mWHvvFhBrz)와 [Telegram](https://t.me/RetrineChat) 커뮤니티에서 확인할 수 있습니다.
 
 [Issues](https://github.com/oneulddu/Retrine/issues/new/choose)에서 **Bug report** 또는 **Feature request** 템플릿을 골라 작성해 주세요. 모드와 Spotify 버전은 **Retrine 설정 → 모드**에서 확인할 수 있으며, 같은 페이지의 **설정 내보내기** 파일을 첨부하면 특정 설정에서만 발생하는 문제를 훨씬 빠르게 찾을 수 있습니다.
 

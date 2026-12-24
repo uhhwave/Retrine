@@ -20,8 +20,17 @@ UIFont *SGMonospacedDigitsFont(UIFont *font) { return font; }
 // The Friday ring's reading of a page (HomeHeader.x), which these sections do not need.
 void SGRHomeContentChanged(UIView *view) {}
 CGFloat SGRHomeTopPicksHeight(UICollectionViewLayout *layout, id receipt, NSInteger section) { return 0; }
+BOOL SGRHomeTopPicksActive(void) { return NO; }
+BOOL SGRHomeInTopPicks(UIView *view) { return NO; }
+UIFont *SGCategoryCappedFont(UIFontTextStyle style, UIFontWeight weight, UIContentSizeCategory largest) {
+    return [UIFont systemFontOfSize:17 weight:weight];
+}
 UIImageView *SGRHomeFridayBannerImage(UIView *root) { return nil; }
 
+@interface _TtCOOOE11Home_ECMKitO19LegacyUI_ECMCoreKit10Components18SectionHeadingHome2UI7Private28NoIntrinsicContentSizeButton : UIButton
+@end
+@implementation _TtCOOOE11Home_ECMKitO19LegacyUI_ECMCoreKit10Components18SectionHeadingHome2UI7Private28NoIntrinsicContentSizeButton
+@end
 @interface ShelfNoIntrinsicContentSizeButton : UIView
 @end
 @implementation ShelfNoIntrinsicContentSizeButton
@@ -128,6 +137,8 @@ static Class fixtureClass(NSString *name) {
 @implementation _TtC30Discovery_MediumDensityCardKit9DJMDCView @end
 @interface _TtC16Home_EvoPageImpl33EvoLoadableResourceViewController : UIViewController <UICollectionViewDelegate> @end
 @implementation _TtC16Home_EvoPageImpl33EvoLoadableResourceViewController @end
+@interface _TtC16Home_EvoPageImpl39HomeIAEvoLoadableResourceViewController : UIViewController <UICollectionViewDelegate> @end
+@implementation _TtC16Home_EvoPageImpl39HomeIAEvoLoadableResourceViewController @end
 
 static void djReuse(void) {
     UICollectionViewCell *cell = [[_TtC12Element_List18CollectionViewCell alloc] initWithFrame:CGRectMake(0,0,400,200)];
@@ -223,6 +234,7 @@ static void observeStoreState(id self, SEL command, id state) {
 @property id generation;
 @property BOOL unavailableCase;
 @end
+static void waitUntil(BOOL (^condition)(void), NSString *event);
 static void finishShelves(void) {
     [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRHomeShelfHideKey(@"Hidden shelf")];
     puts("PASS Home shelves");
@@ -273,7 +285,9 @@ static void finishShelves(void) {
             UICollectionViewCell *grid = [list dequeueReusableCellWithReuseIdentifier:@"shortcuts" forIndexPath:path];
             UIView *element = grid.contentView.subviews.firstObject;
             [element.subviews.firstObject removeFromSuperview];
-            [element addSubview:[[UICollectionView alloc] initWithFrame:element.bounds collectionViewLayout:[UICollectionViewFlowLayout new]]];
+            UICollectionView *shortcuts = [[UICollectionView alloc] initWithFrame:element.bounds collectionViewLayout:[UICollectionViewFlowLayout new]];
+            shortcuts.backgroundColor = UIColor.blackColor;
+            [element addSubview:shortcuts];
             return grid;
         }
         _TtC12Element_List18CollectionViewCell *cell = [list dequeueReusableCellWithReuseIdentifier:@"shelf" forIndexPath:path];
@@ -297,28 +311,46 @@ static void finishShelves(void) {
 }
 - (NSInteger)collectionView:(UICollectionView *)list numberOfItemsInSection:(NSInteger)section { return 1; }
 - (UICollectionViewCell *)collectionView:(UICollectionView *)list cellForItemAtIndexPath:(NSIndexPath *)path {
-    return [list dequeueReusableCellWithReuseIdentifier:@"bare" forIndexPath:path];
+    _TtC12Element_List18CollectionViewCell *cell = (id)[list dequeueReusableCellWithReuseIdentifier:@"bare" forIndexPath:path];
+    cell.heading.text = nil;
+    return cell;
 }
 - (void)checkUntrackedList {
     NSCollectionLayoutSize *size = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1]
-        heightDimension:[NSCollectionLayoutDimension absoluteDimension:50]];
+        heightDimension:[NSCollectionLayoutDimension estimatedDimension:200]];
     NSCollectionLayoutGroup *group = [NSCollectionLayoutGroup verticalGroupWithLayoutSize:size subitems:@[[NSCollectionLayoutItem itemWithLayoutSize:size]]];
     ShelfLayout *layout = [[ShelfLayout alloc] initWithSection:[NSCollectionLayoutSection sectionWithGroup:group]];
-    UICollectionView *list = [[UICollectionView alloc] initWithFrame:CGRectMake(0, 0, 100, 100) collectionViewLayout:layout];
-    list.delegate = self;
+    UICollectionView *list = [[ShelvesList alloc] initWithFrame:CGRectMake(0, 0, 400, 400) collectionViewLayout:layout];
+    list.traitOverrides.displayScale = 3;
+    _TtC16Home_EvoPageImpl39HomeIAEvoLoadableResourceViewController *page = [_TtC16Home_EvoPageImpl39HomeIAEvoLoadableResourceViewController new];
+    list.delegate = page;
     list.dataSource = self;
-    [list registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"bare"];
+    [list registerClass:_TtC12Element_List18CollectionViewCell.class forCellWithReuseIdentifier:@"bare"];
     [self.view addSubview:list];
     [list layoutIfNeeded];
-    UICollectionViewCell *cell = list.visibleCells.firstObject;
-    HARNESS_CHECK(cell && !SGRHomeArtworkSlots(list, NULL, NULL, NULL) && !list.hasUncommittedUpdates);
+    _TtC12Element_List18CollectionViewCell *cell = (id)list.visibleCells.firstObject;
+    NSIndexPath *path = [list indexPathForCell:cell];
+    HARNESS_CHECK(path && !SGRHomeFeedReceipt(list) && !list.hasUncommittedUpdates);
+    HARNESS_CHECK([layout layoutAttributesForItemAtIndexPath:path].size.height == 200 && !cell.contentView.hidden);
+    UIView *heading = cell.heading.superview.superview;
+    [cell.heading.superview removeFromSuperview];
+    UIButton *button = [[_TtCOOOE11Home_ECMKitO19LegacyUI_ECMCoreKit10Components18SectionHeadingHome2UI7Private28NoIntrinsicContentSizeButton alloc] initWithFrame:heading.bounds];
+    [heading addSubview:button];
+    [button addSubview:cell.heading];
+    cell.heading.text = @"Hidden shelf";
     holdUpdates = YES;
-    SGRHomeMeasureAgain(cell);
-    dispatch_async(dispatch_get_main_queue(), ^{
-        holdUpdates = NO;
-        [list removeFromSuperview];
-        CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{ [self checkStoreBoundary:YES]; });
-    });
+    [button setNeedsLayout];
+    [button layoutIfNeeded];
+    waitUntil(^BOOL{ return listState(list, YES).link != nil; }, @"late heading held during untracked update");
+    holdUpdates = NO;
+    waitUntil(^BOOL{
+        [list layoutIfNeeded];
+        UICollectionViewLayoutAttributes *attrs = [layout layoutAttributesForItemAtIndexPath:path];
+        return attrs && attrs.size.height == 0 && ![list.indexPathsForVisibleItems containsObject:path];
+    }, @"late hidden shelf to collapse without a store receipt");
+    HARNESS_CHECK(list.delegate == page && !SGRHomeFeedReceipt(list));
+    [list removeFromSuperview];
+    CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{ [self checkStoreBoundary:YES]; });
 }
 static void waitUntil(BOOL (^condition)(void), NSString *event) {
     CFTimeInterval end = CACurrentMediaTime() + 5;
@@ -478,7 +510,7 @@ static void waitUntil(BOOL (^condition)(void), NSString *event) {
     dispatch_block_t completion = ^{
         HARNESS_CHECK(NSThread.isMainThread);
         // Deferred refits can need a display tick and main-queue work after this completion returns.
-        if (self.phase == 2)
+        if (self.phase == 2 || self.phase == 4)
             CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{ [self settle:0]; });
         else [self settle:24];
     };
@@ -500,7 +532,12 @@ static void waitUntil(BOOL (^condition)(void), NSString *event) {
         dispatch_async(dispatch_get_main_queue(), ^{ [self settle:passes - 1]; });
         return;
     }
-    if (self.phase == 2) {
+    if (self.phase == 4) {
+        waitUntil(^BOOL{
+            [self.list layoutIfNeeded];
+            return !self.list.visibleCells.count && self.list.collectionViewLayout.collectionViewContentSize.height == 0;
+        }, @"outgoing visible cells to leave the collapsed feed");
+    } else if (self.phase == 2) {
         // Odd identifiers occupy even sections after reversal. Six visible shelves
         // include 24 points of spacing each; hidden shelves must cost nothing even offscreen.
         waitUntil(^BOOL{
@@ -542,15 +579,28 @@ static void waitUntil(BOOL (^condition)(void), NSString *event) {
         finishShelves();
     }
     if (self.phase == 2) {
-        // Rebuild while shortcuts are offscreen, then bring the estimated grid back into view.
+        BOOL lookOff = [NSProcessInfo.processInfo.environment[@"SG_SHELF_CASE"] isEqual:@"look-off"];
+        if (lookOff) HARNESS_CHECK(!SGRHomeLook());
+        NSIndexPath *grid = [NSIndexPath indexPathForItem:0 inSection:0];
+        NSIndexPath *firstShelf = [NSIndexPath indexPathForItem:0 inSection:2];
+        UICollectionViewLayout *layout = self.list.collectionViewLayout;
         for (NSNumber *offset in @[@0, @224, @448, @544, @300, @224, @0]) {
             self.list.contentOffset = CGPointMake(0, offset.doubleValue);
-            if (offset.integerValue == 544) [self.list.collectionViewLayout invalidateLayout];
             [self.list layoutIfNeeded];
+            if (offset.integerValue == 544) {
+                HARNESS_CHECK(![self.list.indexPathsForVisibleItems containsObject:grid]);
+                HARNESS_CHECK(![self.list.indexPathsForVisibleItems containsObject:firstShelf]);
+                [layout invalidateLayout];
+                [self.list layoutIfNeeded];
+            }
             HARNESS_CHECK(self.list.contentOffset.y == offset.doubleValue);
             HARNESS_CHECK(self.list.contentSize.height == 1344);
+            HARNESS_CHECK([layout layoutAttributesForItemAtIndexPath:grid].size.height == 200);
+            HARNESS_CHECK([layout layoutAttributesForItemAtIndexPath:firstShelf].size.height == 200);
         }
-        HARNESS_CHECK([self.list cellForItemAtIndexPath:[NSIndexPath indexPathForItem:0 inSection:0]] != nil);
+        UICollectionViewCell *cell = [self.list cellForItemAtIndexPath:grid];
+        HARNESS_CHECK(cell != nil);
+        if (lookOff) HARNESS_CHECK([cell.contentView.subviews.firstObject.subviews.firstObject.backgroundColor isEqual:UIColor.blackColor]);
         // With real item attributes UIKit may retain a measured, zero-height shelf as a prepared cell.
         HARNESS_CHECK(![self.list.indexPathsForVisibleItems containsObject:[NSIndexPath indexPathForItem:0 inSection:1]]);
         NSLog(@"[harness] PASS trailing model does not lend stale classifications to a same-identity reordered commit");
@@ -562,11 +612,13 @@ static void waitUntil(BOOL (^condition)(void), NSString *event) {
         HARNESS_CHECK(self.list.collectionViewLayout.collectionViewContentSize.height == 2688);
         NSString *scenario = NSProcessInfo.processInfo.environment[@"SG_SHELF_CASE"];
         if ([scenario hasPrefix:@"store-"]) {
-            if ([scenario isEqual:@"store-apply"]) [self checkUntrackedList];
-            else if ([scenario hasPrefix:@"store-drain"]) CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
-                [self checkDrainAt:[NSIndexPath indexPathForItem:0 inSection:0] acrossStore:[scenario isEqual:@"store-drain-retained"]];
+            // The waits pump the run loop, but cannot reenter the main queue that delivers the drain.
+            CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
+                if ([scenario isEqual:@"store-apply"]) [self checkUntrackedList];
+                else if ([scenario hasPrefix:@"store-drain"])
+                    [self checkDrainAt:[NSIndexPath indexPathForItem:0 inSection:0] acrossStore:[scenario isEqual:@"store-drain-retained"]];
+                else [self checkStoreBoundary:NO];
             });
-            else CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{ [self checkStoreBoundary:NO]; });
             return;
         }
         NSLog(@"[harness] PASS next generation replaces unavailable and previous classifications");

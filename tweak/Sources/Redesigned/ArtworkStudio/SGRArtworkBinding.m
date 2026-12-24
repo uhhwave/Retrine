@@ -59,6 +59,17 @@ void SGRBindAlbumLogo(SGRHeaderInfo *info, NSString *uri, NSString *title, NSStr
     binding.uri = uri;
     binding.artist = artist;
     binding.title = title;
+    if (changed) {
+        __weak SGRAlbumLogoBinding *weak = binding;
+        info.chooseLogo = uri ? ^{
+            SGRAlbumLogoBinding *current = weak;
+            UIResponder *owner = current.info;
+            while (owner && ![owner isKindOfClass:UIViewController.class]) owner = owner.nextResponder;
+            UIViewController *controller = (UIViewController *)owner;
+            if (current.info.window && current.uri && controller && !controller.presentedViewController)
+                SGROpenAlbumStudio(controller, current.uri, current.title, current.artist, SGArtworkAll);
+        } : (dispatch_block_t)nil;
+    }
     if (changed || gotTitle) [binding refresh:nil];
 }
 

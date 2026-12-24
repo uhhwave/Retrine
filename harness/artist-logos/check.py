@@ -1,6 +1,8 @@
 """Run the production logo store and ImageIO pipeline as Catalyst processes."""
 from pathlib import Path
 import base64
+import json
+import os
 import plistlib
 import shutil
 import struct
@@ -106,6 +108,18 @@ def main(tmp, mutation):
                 raise RuntimeError(f"unexpected mutation outcome: {result.returncode}: {result.stderr}")
             print(f"Mutation caught: {expected}")
         return
+    layout = sandbox("layout")
+    run(exe, layout, "seed-layout")
+    run(exe, layout, "layout")
+    run(exe, sandbox("accent"), "accent")
+    full = sandbox("full-size")
+    png(full/"full.png", 1200, 400, (b"\0" + b"\xff"*4800)*400)
+    run(exe, full, "full-size")
+    cold = sandbox("cold-catalog")
+    logo = {"url":"https://fixture.invalid/logo.png", "width":1000, "height":1000}
+    attributes = {"name":"Echo", "editorialArtwork":{"musicContentColorLogoTrimmed":logo}}
+    (cold/"catalog.json").write_text(json.dumps({"results":{"artists":{"data":[{"attributes":attributes}]}}}))
+    run(exe, cold, "cold-catalog", env={**os.environ, "RETRINE_TEST_ROOT":str(cold/"catalog")})
     for mode in ("freshness", "lifecycle", "menu-order", "binding", "storage", "writes", "unaccounted", "corruption", "rollback", "equal", "higher", "missing-manifest", "directory-swap",
                  "restored-mtime", "matching-clock", "initial-stat", "xattr",
                  "directory-rename", "retire-retry", "decode-isolation", "admitted-original", "admitted-empty",

@@ -16,6 +16,15 @@
 @end
 @implementation SPTPlayerState
 @end
+@implementation SPTPlayerOptions
+@end
+@implementation SPTPlayerOptionOverrides
+@end
+@interface LandscapeState : SPTPlayerState
+@property(nonatomic, strong) id restrictions;
+@end
+@implementation LandscapeState
+@end
 
 static SPTPlayerState *state;
 static NSHashTable *observers;
@@ -27,7 +36,8 @@ void SGTitleHarnessState(id uri, NSString *title, NSString *artist, BOOL paused)
     [track setValue:uri forKey:@"URI"];
     [track setValue:title forKey:@"trackTitle"];
     [track setValue:artist forKey:@"artistName"];
-    state = [SPTPlayerState new];
+    state = [LandscapeState new];
+    [state setValue:[SPTPlayerOptions new] forKey:@"options"];
     [state setValue:track forKey:@"track"];
     [state setValue:@(paused) forKey:@"isPaused"];
     [state setValue:@(!paused) forKey:@"isPlaying"];
@@ -74,7 +84,9 @@ NSNotificationName const SGTitleTranslationSettingsDidChangeNotification = @"har
 NSNotificationName const SGRNowPlayingArtworkDidChangeNotification = @"harness.artworkDidChange";
 
 BOOL SGRedesignedUI(void) { return YES; }
-NSInteger SGInt(NSString *key, NSInteger fallback) { return fallback; }
+NSInteger SGInt(NSString *key, NSInteger fallback) {
+    return [NSUserDefaults.standardUserDefaults objectForKey:key] ? [NSUserDefaults.standardUserDefaults integerForKey:key] : fallback;
+}
 void SGPresentDark(UIViewController *controller) {}
 void SGPrefsChanged(void) {}
 BOOL SGEnabled(NSString *key) {
@@ -114,8 +126,17 @@ double landscapeSeek = -1;
 @implementation LandscapePlayer
 - (id)pause:(id)options { return nil; }
 - (void)seekTo:(double)seconds { landscapeSeek = seconds; }
+- (id)setOptions:(SPTPlayerOptionOverrides *)options loggingParams:(id)params {
+    [state.options setValue:options.repeatingContext forKey:@"repeatingContext"];
+    [state.options setValue:options.repeatingTrack forKey:@"repeatingTrack"];
+    return nil;
+}
 @end
 id SGKaraokePlayer(void) { return [LandscapePlayer new]; }
+id SGPlayer(void) { return SGKaraokePlayer(); }
+BOOL SGRPlayerCanShuffle(SPTPlayerState *current) { return current.track != nil; }
+void SGRPlayerToggleShuffle(void) { [state.options setValue:@YES forKey:@"shufflingContext"]; }
+#include "repeat.inc"
 UIImage *SGTitleHarnessArtwork;
 NSString *SGTitleHarnessArtworkOwner;
 NSString *SGRTrackArtworkSource(SPTPlayerTrack *track, NSURL **url) {

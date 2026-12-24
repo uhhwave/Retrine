@@ -13,6 +13,7 @@
 #import "../shared/bars-check.h"
 #import "../shared/bars-player.h"
 #import "Core/SGPrefs.h"
+#import "Shared/AlbumQueue/AlbumQueue.h"
 #import "motion-visibility.h"
 #import "hero-veil-check.h"
 #import "Redesigned/Kit/SGRHeroVeil.h"
@@ -416,6 +417,7 @@ static NSUInteger barsVariant;
 + (NSString *)albumURI:(id)controller {
     if (barsVariants) return [NSString stringWithFormat:@"spotify:album:%022lu", (unsigned long)barsVariant + 1];
     NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
+    if ([args containsObject:@"verify-show"]) return @"spotify:album:3OxfaVgvTxUTy7276t7SPU";
     return ([args containsObject:@"ordinal-layout"] || [args containsObject:@"verify-loaded-credit-hidden-ordinals"])
         ? @"spotify:album:0000000000000000000001" : nil;
 }
@@ -829,7 +831,7 @@ static void albumVeilEdges(UIWindow *window, BOOL square) {
         fixture = [fixture arrayByAddingObjectsFromArray:[barsVariants[barsVariant] componentsSeparatedByString:@" "]];
         barsFixtureArguments = fixture;
     }
-    if ([fixture containsObject:@"playing-bars"]) self.window.traitOverrides.displayScale = 3;
+    if ([fixture containsObject:@"playing-bars"] || [fixture containsObject:@"verify-show"]) self.window.traitOverrides.displayScale = 3;
     CGFloat W = self.window.bounds.size.width, H = self.window.bounds.size.height;
     CGFloat fixtureWidth = [NSUserDefaults.standardUserDefaults doubleForKey:@"header-width"];
     if (fixtureWidth > 0) W = fixtureWidth;
@@ -1358,6 +1360,13 @@ static void albumVeilEdges(UIWindow *window, BOOL square) {
     }, ^{
         UIStackView *row = (id)self->_actionRow;
         UIView *pinned = byIdentifier(page, @"Retrine.Album.Download");
+        HARNESS_CHECK(pinned.window && !pinned.hidden);
+        SGSetEnabled(SGKeyAlbumDownloadMenu, YES);
+        [row setNeedsLayout]; [row layoutIfNeeded];
+        HARNESS_CHECK(pinned.hidden);
+        HARNESS_CHECK(checkFind(page, ^BOOL(UIView *v) {
+            return [v isKindOfClass:SGRMirrorButton.class] && !v.hidden && [v.accessibilityLabel isEqual:@"More options"];
+        }));
         UIControl *gear = (id)box(row, UIControl.class, CGRectMake(0,0,44,44), @"SettingsButton");
         gear.accessibilityLabel = @"설정";
         __block BOOL opened = NO;
@@ -1423,6 +1432,10 @@ static void albumVeilEdges(UIWindow *window, BOOL square) {
         HARNESS_CHECK([icon.image isEqual:[UIImage systemImageNamed:@"bell"]]);
         root.spt_pageURI = [NSURL URLWithString:@"spotify:album:3OxfaVgvTxUTy7276t7SPU"];
         [row setNeedsLayout]; [row layoutIfNeeded];
+        HARNESS_CHECK(pinned.hidden);
+        SGSetEnabled(SGKeyAlbumDownloadMenu, NO);
+        [row setNeedsLayout]; [row layoutIfNeeded];
+        HARNESS_CHECK(!pinned.hidden);
         HARNESS_CHECK(!capsule.hidden && ![capsule.accessibilityLabel isEqual:@"팔로잉"]);
         HARNESS_CHECK(![leading.accessibilityLabel isEqual:@"설정"] && ![trailing.accessibilityLabel isEqual:@"새 에피소드"]);
         HARNESS_CHECK(!trailing.accessibilityValue && !(trailing.accessibilityTraits & UIAccessibilityTraitSelected));
@@ -1668,7 +1681,7 @@ static void albumVeilEdges(UIWindow *window, BOOL square) {
     // `more` (more-check.h): the track rows' ⋯ in the page's colour, once the field has read the cover.
     if ([NSProcessInfo.processInfo.arguments containsObject:@"faces"]) afterPinnedHold(^{
         layoutWhen(@"album header mounted", ^BOOL { return facesInfo(root.view).window != nil; }, ^{
-            facesRun(root.view, (UIControl *)parentRow);
+            facesRun(root.view, (UIControl *)parentRow, byIdentifier(trackCells[1], @"EncoreConsumerMobile.View.Granular.Subtitle"));
         });
     });
     if ([NSProcessInfo.processInfo.arguments containsObject:@"more"])

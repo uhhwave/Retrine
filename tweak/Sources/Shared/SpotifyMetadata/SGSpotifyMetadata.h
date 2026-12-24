@@ -26,3 +26,13 @@ static inline NSData *SGSpotifyExtensionRequest(NSArray<NSString *> *uris, NSArr
     return SGPBSerialize(entities);
 }
 #define SGSpotifyExtendedMetadataPath @"/extended-metadata/v0/extended-metadata"
+
+// DJ requests wait for the current account's headers, including catalog lookups for a set.
+void SGSpotifyDJMetadata(NSData *body, SGSpotifyMetadataReply done);
+
+// What Spotify's server answers to `path` as JSON, nil when it could not be read, and the status, 0 for no answer.
+// `done` runs on the main queue.
+void SGSpotifyJSON(NSString *path, void (^done)(id json, NSInteger status));
+// What Spotify's search answers to `words` as a protobuf message, best first, nil when it could not be asked. `types` is
+// what to look for: any of artist, track, album and playlist, with commas between. `done` runs on the main queue.
+void SGSpotifySearch(NSString *types, NSString *words, void (^done)(NSData *answer));

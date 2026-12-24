@@ -37,6 +37,43 @@ static void checkRoll(UIView *host, BOOL minimize) {
     HARNESS_AWAIT(!ink.superview);
 }
 
+static UIView *raisedArtwork(UIView *platter, UIView *normal) {
+    UIView *artwork = nil;
+    for (UIView *group in platter.subviews) if (group.layer.mask && group != normal) artwork=group.subviews.firstObject;
+    HARNESS_CHECK(artwork && artwork.layer.shouldRasterize && [artwork.layer valueForKey:@"meshTransform"]);
+    return artwork;
+}
+
+static void checkLegacyScrub(SGHarnessChrome *chrome, UIView *platter, BOOL cancel) {
+    UIWindow *window = platter.window;
+    UITabBar *main = (id)platter.superview;
+    HARNESS_CHECK(main.items.count == 2 && main.selectedItem == main.items.firstObject && stockLit(chrome, @"Home"));
+    HARNESS_CHECK([main.items.lastObject.accessibilityLabel isEqual:@"Search"]);
+    CGPoint start = [platter convertPoint:CGPointMake(30,31) toView:window];
+    CGPoint target = [platter convertPoint:CGPointMake(CGRectGetWidth(platter.bounds)-30,31) toView:window];
+    UIView *button = [window hitTest:start withEvent:nil];
+    HARNESS_CHECK([button isKindOfClass:UIButton.class] && [button isDescendantOfView:platter]);
+    UIView *normal = button.superview;
+    UIGestureRecognizer *drag = platter.gestureRecognizers.firstObject;
+    HARNESS_CHECK([drag isKindOfClass:NSClassFromString(@"SGRLegacyTabDrag")] && !normal.layer.mask);
+    NSUInteger before = navigationTaps;
+    UITouch *touch = SGHarnessTouchDown(window,start);
+    SGHarnessTouchMove(touch,target);
+    HARNESS_AWAIT(normal.layer.mask);
+    UIView *artwork = raisedArtwork(platter,normal);
+    if (cancel) {
+        target.y -= 200;
+        SGHarnessTouchMove(touch,target);
+    }
+    SGHarnessTouchUp(touch,target);
+    HARNESS_AWAIT(!normal.layer.mask);
+    HARNESS_CHECK(drag.state == UIGestureRecognizerStateEnded || drag.state == UIGestureRecognizerStatePossible);
+    HARNESS_CHECK(!artwork.layer.shouldRasterize && ![artwork.layer valueForKey:@"meshTransform"]);
+    HARNESS_CHECK(navigationTaps == before + (cancel ? 0 : 1));
+    HARNESS_CHECK(main.selectedItem == (cancel ? main.items.firstObject : main.items.lastObject));
+    HARNESS_CHECK(stockLit(chrome, cancel ? @"Home" : @"Search"));
+}
+
 static void runLegacy(UIWindow *window) {
     checkUnsizedPlatter();
     NSArray *args = NSProcessInfo.processInfo.arguments;
@@ -76,6 +113,11 @@ static void runLegacy(UIWindow *window) {
             live = YES;
         }
         HARNESS_CHECK(live);
+    }
+    if ([args containsObject:@"scrub"]) {
+        checkLegacyScrub(chrome, platters.firstObject, [args containsObject:@"cancel"]);
+        puts("[harness] PASS forced Legacy scrub");
+        exit(0);
     }
     if (!one) {
         HARNESS_CHECK(apart.items.count == 1 && [apart.items.firstObject.accessibilityLabel isEqual:@"Create"]);
@@ -123,9 +165,7 @@ static void runLegacy(UIWindow *window) {
             CAShapeLayer *cutout = (id)normal.mask;
             HARNESS_CHECK([cutout isKindOfClass:CAShapeLayer.class] && [cutout.fillRule isEqual:kCAFillRuleEvenOdd]);
             HARNESS_CHECK(!CGPathContainsPoint(cutout.path,NULL,[platter convertPoint:at fromView:window],YES));
-            UIView *artwork = nil;
-            for (UIView *group in platter.subviews) if (group.layer.mask && group != button.superview) artwork=group.subviews.firstObject;
-            HARNESS_CHECK(artwork && artwork.layer.shouldRasterize && [artwork.layer valueForKey:@"meshTransform"]);
+            UIView *artwork = raisedArtwork(platter,button.superview);
             CGPoint other = [platter convertPoint:CGPointMake(CGRectGetWidth(platter.bounds)-30,31) toView:window];
             NSUInteger before = navigationTaps;
             UITabBarItem *selection = main.selectedItem;

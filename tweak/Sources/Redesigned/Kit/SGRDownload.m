@@ -1,123 +1,14 @@
-// Reading Spotify's download and add-to buttons, and the glyph drawn for the download.
-#import <objc/runtime.h>
+// Reading Spotify's add-to button and drawing the download glyph.
 #import "Core/SGCore.h"
 #import "SGRDownload.h"
 #import "SGRRestyle.h"
 #import "SGRTokens.h"
 
-#pragma mark - reading Spotify's button
-
-static NSString *const kIdentifierPrefix = @"DownloadButton.Granular.";
-// The plain button the songs liked by one artist have, whose identifier says nothing of the state.
-static NSString *const kPlainIdentifier = @"Components.UI.DownloadButton";
-
-// The Encore object behind the button: the target of the button's own action (-performAction).
-static id ownerOf(UIView *button, NSString *kind) {
-    if (![button isKindOfClass:UIControl.class]) return nil;
-    for (id target in ((UIControl *)button).allTargets) {
-        if ([NSStringFromClass(object_getClass(target)) containsString:kind]) return target;
-    }
-    return nil;
-}
-
-// `length` bytes of the stored property `name`, NULL when the class has no such property or it would reach
-// past the end of the instance.
-static const uint8_t *propertyBytes(id object, const char *name, size_t length) {
-    if (!object) return NULL;
-    Class cls = object_getClass(object);
-    Ivar ivar = class_getInstanceVariable(cls, name);
-    if (!ivar) return NULL;
-    ptrdiff_t offset = ivar_getOffset(ivar);
-    if (offset <= 0 || (size_t)offset + length > class_getInstanceSize(cls)) return NULL;
-    return (const uint8_t *)(__bridge void *)object + offset;
-}
-
-static BOOL stateFromIdentifier(NSString *identifier, SGRDownloadState *state) {
-    NSDictionary<NSString *, NSNumber *> *states = @{
-        @"None": @(SGRDownloadNone), @"Waiting": @(SGRDownloadWaiting), @"Downloading": @(SGRDownloadDownloading),
-        @"Downloaded": @(SGRDownloadDownloaded), @"Error": @(SGRDownloadError),
-    };
-    NSNumber *found = states[[identifier substringFromIndex:kIdentifierPrefix.length]];
-    if (!found) return NO;
-    *state = found.integerValue;
-    return YES;
-}
-
-BOOL SGRReadDownload(UIView *source, SGRDownloadState *state, CGFloat *progress) {
-    // Either button in one walk, since every mirror button of a row asks (shuffle, Play, Add, ⋯). The plain one's
-    // owner keeps its state in `currentStatus`, with cases of its own (none, waiting, downloading, downloaded;
-    // device log on a Premium account, 2026-10-15). It keeps no progress while it downloads, so the ring turns, as
-    // it does while waiting. A value outside the cases leaves the arrow.
-    __block UIView *button = nil;
-    __block BOOL plain = NO;
-    if (source) SGFirstView(source, ^BOOL(UIView *v) {
-        NSString *identifier = v.accessibilityIdentifier;
-        if ([identifier hasPrefix:kIdentifierPrefix]) button = v;
-        else if ([identifier hasPrefix:kPlainIdentifier]) {
-            button = v;
-            plain = YES;
-        }
-        return button != nil;
-    });
-    if (!button) return NO;
-    SGRDownloadState said = SGRDownloadNone;
-    BOOL named = !plain && stateFromIdentifier(button.accessibilityIdentifier, &said);
-
-    // What the button draws from. Its state is a Swift enum without payloads, one byte, its cases numbered
-    // in the order they are declared; its progress an optional 8 byte number, the value then a byte that is
-    // 1 when there is none. The identifier says the same state in words, and is what counts when the model
-    // cannot be read.
-    id owner = ownerOf(button, plain ? @"DownloadButton" : @"GranularDownloadButton");
-    const uint8_t *current = propertyBytes(owner, plain ? "currentStatus" : "currentState", 1);
-    const uint8_t *stored = plain ? NULL : propertyBytes(owner, "progress", 9);
-    BOOL modelled = current && *current <= (plain ? 3 : 5);
-    static const SGRDownloadState fromModel[] = {
-        SGRDownloadNone, SGRDownloadWaiting, SGRDownloadDownloading, SGRDownloadWaiting, SGRDownloadDownloaded, SGRDownloadError,
-    };
-    static const SGRDownloadState fromPlainModel[] = {
-        SGRDownloadNone, SGRDownloadWaiting, SGRDownloadDownloading, SGRDownloadDownloaded,
-    };
-    SGRDownloadState modelState = modelled ? (plain ? fromPlainModel : fromModel)[*current] : SGRDownloadNone;
-    SGRDownloadState result = modelled ? modelState : said;
-    if (!modelled && !named) return NO;
-
-    CGFloat value = -1;
-    if (result == SGRDownloadDownloading && stored && stored[8] == 0) {
-        double raw;
-        memcpy(&raw, stored, sizeof raw);
-        // A fraction, or a percentage should it ever be one.
-        if (isfinite(raw) && raw > 1.0001 && raw <= 100) raw /= 100;
-        if (isfinite(raw) && raw >= 0 && raw <= 1.0001) value = MIN(1, raw);
-    }
-    // Downloading with nothing to show how far is the ring turning, as while waiting.
-    if (result == SGRDownloadDownloading && value < 0) result = SGRDownloadWaiting;
-
-    // Said once for each combination read, so the first device run shows which of the two signals moved.
-    static NSMutableSet<NSString *> *logged;
-    NSString *mark = [NSString stringWithFormat:@"%@ %d %d", button.accessibilityIdentifier, current ? *current : -1, stored != NULL];
-    if (SGLogFirst(&logged, mark)) {
-        SGLog(@"redesign kit: download %@, model %@ state %d progress %@, label \"%@\" value \"%@\"",
-              button.accessibilityIdentifier, owner ? NSStringFromClass(object_getClass(owner)) : @"missing",
-              current ? *current : -1, stored ? (stored[8] == 0 ? @"set" : @"none") : @"unreadable",
-              button.accessibilityLabel, button.accessibilityValue);
-    }
-    if (modelled && named && modelState != said && !(modelState == SGRDownloadWaiting && said == SGRDownloadDownloading)) {
-        static NSMutableSet<NSString *> *disagreed;
-        if (SGLogFirst(&disagreed, mark)) {
-            SGLog(@"redesign kit: download model says %d where the identifier says %@, the model wins", *current,
-                  button.accessibilityIdentifier);
-        }
-    }
-    if (state) *state = result;
-    if (progress) *progress = value;
-    return YES;
-}
-
 BOOL SGRReadAddTo(UIView *source, BOOL *added) {
     UIView *button = SGRFindByIdentifier(source, @"Components.UI.AddToButton*", NULL);
     if (!button) return NO;
     // A Swift enum without payloads, one byte: notAdded, added.
-    const uint8_t *status = propertyBytes(ownerOf(button, @"AddToButton"), "currentStatus", 1);
+    const uint8_t *status = SGControlPropertyBytes(SGControlOwner(button, @"AddToButton"), "currentStatus", 1);
     int raw = status ? *status : -1;
     static int logged = -2;
     if (raw != logged) {

@@ -175,6 +175,16 @@ static void testFormat(void) {
         assert(!url && error.length); assert(calls.count==1 && !packaged && !cancelled); testCancel();
     });
 }
+static void testBusy(void);
+static void testSingleFailureError(void) {
+    reset(@"single_bad");
+    operation=SAPExportOfflineLibrarySelection(@[row(@"bad")],YES,nil,^(NSURL *url,NSArray *failures,NSString *error){
+        assert(!url && !packaged && failures.count==1);
+        assert([failures[0][@"error"] containsString:@"No readable"]);
+        assert([error isEqualToString:failures[0][@"error"]]);
+        testBusy();
+    });
+}
 static void testBusy(void) {
     reset(@"busy");
     operation=SAPExportOfflineLibrarySelection(@[row(@"a"),row(@"b")],YES,nil,^(NSURL *url,NSArray *failures,NSString *error){
@@ -193,7 +203,7 @@ int main(void) { @autoreleasepool {
         assert(prepared.count==3 && [prepared[0][@"uri"]hasSuffix:@"a"] && ![prepared[1][@"success"]boolValue]);
         assert([events.lastObject[@"phase"]isEqual:@"ready"]);
         NSArray *packing=[events filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"phase == 'packaging'"]];
-        assert(packing.count>=3 && [packing.lastObject[@"fraction"]doubleValue]==.75);testBusy();
+        assert(packing.count>=3 && [packing.lastObject[@"fraction"]doubleValue]==.75);testSingleFailureError();
     });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,5*NSEC_PER_SEC),dispatch_get_main_queue(),^{fputs("fixture timeout\n",stderr);exit(2);});
     dispatch_main();

@@ -361,6 +361,13 @@ static BOOL behaviorsAndMarkers(void) {
 
 static BOOL manualAndOwnSeeks(void) {
     NSDictionary *rules = @{@"sponsor": @(SGBlockAuto), @"intro": @(SGBlockAuto)};
+    SBProbe *trim = [[SBProbe alloc] initWithStatus:200 rules:rules minimum:1 respect:YES body:fixture];
+    __block double trimmed = 0;
+    trim.session.trimmedSeconds = ^{ return trimmed; };
+    [trim at:8];
+    trimmed = 6;
+    [trim at:14];
+    CHECK([trim.seeks isEqual:@[@20.05]] && !trim.ask, "trimmed pauses are not manual seeks");
     SBProbe *p = [[SBProbe alloc] initWithStatus:200 rules:rules minimum:1 respect:YES body:fixture];
     [p at:8]; [p at:14]; [p at:15];
     CHECK(p.ask && !p.seeks.count, "jump into Auto remains Ask on following reports");

@@ -194,6 +194,7 @@ NSURLSessionDataTask *SGLyricsTranslationSendOnceUpTo(NSURLRequest *request, NSU
     config.URLCache = nil; config.HTTPCookieStorage = nil; config.URLCredentialStorage = nil;
     config.HTTPShouldSetCookies = NO; config.timeoutIntervalForResource = 20;
     NSMutableURLRequest *bounded = [request mutableCopy];
+    config.timeoutIntervalForRequest = 20;
     bounded.timeoutInterval = 20; bounded.HTTPShouldHandleCookies = NO;
     NSURLSession *session = [NSURLSession sessionWithConfiguration:config delegate:receiver delegateQueue:queue];
     NSURLSessionDataTask *task = [session dataTaskWithRequest:bounded];
@@ -225,8 +226,9 @@ static void sendRequest(NSURLRequest *request, BOOL retryServer, BOOL (^allowed)
     NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     config.URLCache = nil;
     config.HTTPShouldSetCookies = NO;
-    // A Gemini job's chosen timeout (30–300 s) bounds the whole job; every other caller asks for 60 s or less.
-    config.timeoutIntervalForResource = MAX(60, request.timeoutInterval);
+    // An AI job's chosen timeout bounds the whole reply; other translators keep the request's own 60 s cap.
+    config.timeoutIntervalForRequest = request.timeoutInterval > 0 ? request.timeoutInterval : 60;
+    config.timeoutIntervalForResource = request.timeoutInterval > 0 ? request.timeoutInterval : 60;
     NSURLSession *session = [NSURLSession sessionWithConfiguration:config delegate:receiver delegateQueue:NSOperationQueue.mainQueue];
     NSURLSessionDataTask *task = [session dataTaskWithRequest:request];
     if (started) started(task);

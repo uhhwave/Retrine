@@ -22,6 +22,11 @@ static NSTimeInterval continuousSeconds(void) {
 }
 
 static SGPlayLog *sg_log;
+static BOOL (^sg_djChoice)(SPTPlayerTrack *, NSString *);
+
+void SGListeningSetDJChoice(BOOL (^chosen)(SPTPlayerTrack *, NSString *)) {
+    sg_djChoice = [chosen copy];
+}
 
 SGPlayLog *SGListeningLog(void) {
     if (!sg_log) {
@@ -29,6 +34,15 @@ SGPlayLog *SGListeningLog(void) {
         if (file) sg_log = [[SGPlayLog alloc] initWithPath:file.path];
     }
     return sg_log;
+}
+
+SGPlayLog *SGListeningChosenLog(void) {
+    static SGPlayLog *log;
+    if (!log) {
+        NSURL *file = [SGDataRoot(NSApplicationSupportDirectory) URLByAppendingPathComponent:@"Chosen.tsv"];
+        if (file) log = [[SGPlayLog alloc] initWithPath:file.path];
+    }
+    return log;
 }
 
 NSString *SGListeningStatsSummary(void) {
@@ -61,6 +75,7 @@ static NSString *playbackIDOf(SPTPlayerState *state) {
     NSString *_finishedPlaybackID; // the one finished last: a late report of it is stale, not a replay
     SPTPlayerState *_state;
     BOOL _recordingEnabled;
+    BOOL _chosen;
 }
 
 - (instancetype)init {
@@ -88,6 +103,14 @@ static BOOL isMusic(NSString *uri) {
         _play.end = (int64_t)_clock.endedAt;
         _play.ms = (int64_t)(_clock.listenedSeconds * 1000);
         [SGListeningLog() record:_play];
+        if (_chosen) {
+            SGPlay *choice = [SGPlay new];
+            choice.uri = _play.uri;
+            choice.title = choice.artist = choice.album = @"";
+            choice.end = _play.end;
+            choice.ms = _play.ms;
+            [SGListeningChosenLog() record:choice];
+        }
     }
     _play = nil;
     _clock = nil;
@@ -125,6 +148,7 @@ static BOOL isMusic(NSString *uri) {
         if (isMusic(uri)) {
             _play = [SGPlay new];
             _play.uri = uri;
+            _chosen = sg_djChoice && sg_djChoice(state.track, uri);
             _duration = 0;
             _clock = [SGPlayClock new];
         }
@@ -163,6 +187,8 @@ static BOOL isMusic(NSString *uri) {
     [self finish];
     if (![SGListeningLog() drainForTermination])
         NSLog(@"[spotifyglass] history: final recorder write not confirmed before termination");
+    if (sg_djChoice && ![SGListeningChosenLog() drainForTermination])
+        NSLog(@"[spotifyglass] history: final chosen song write not confirmed before termination");
 }
 
 @end
@@ -177,6 +203,7 @@ static BOOL isMusic(NSString *uri) {
     [NSNotificationCenter.defaultCenter addObserverForName:SGPlayLogDidEraseNotification object:nil queue:nil
         usingBlock:^(NSNotification *note) {
             if (note.object != sg_log) return;
+            [SGListeningChosenLog() erase];
             // A queued consent transition from before erase cannot restart the clock in the past.
             appliedRevision = atomic_fetch_add_explicit(&notificationRevision, 1, memory_order_relaxed) + 1;
             [recorder historyErased];

@@ -17,6 +17,7 @@
 #import "Shared/ShaderPort/SGShaderPort.h"
 #endif
 #import "Shared/LyricsSources/LyricsSources.h"
+#import "Shared/LyricsSources/LyricsWords.h"
 #import "Shared/Sing/Sing.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/LiveActivity/LiveActivity.h"
@@ -433,6 +434,14 @@ id SGLyricsResolveAnswer(NSString *track, NSArray **display, BOOL *protectedAnsw
 
 static NSMutableDictionary<NSString *, NSArray *> *sg_translationRequests;
 
+static BOOL sameSourceWords(NSArray<SGKaraokeLine *> *a, NSArray<SGKaraokeLine *> *b) {
+    if (a == b) return YES;
+    if (a.count != b.count) return NO;
+    for (NSUInteger i = 0; i < a.count; i++)
+        if ((a[i].sourceWords ?: a[i].words) != (b[i].sourceWords ?: b[i].words)) return NO;
+    return YES;
+}
+
 static void cancelTranslationRequest(NSString *track) {
     if (!track.length) return;
     NSArray *pending = sg_translationRequests[track];
@@ -453,7 +462,7 @@ static void translate(NSString *track, SGLyricsInterest *interest) {
     NSArray *sheet = sg_lyrics[track];
     if (!language || !sheet.count || SGLyricsHasTranslations(sheet)) return;
     NSArray *pending = sg_translationRequests[track];
-    if (pending.firstObject == sheet && [pending[1] isEqual:language] && SGLyricsInterestCurrent(pending[2])) return;
+    if (sameSourceWords(pending.firstObject, sheet) && [pending[1] isEqual:language] && SGLyricsInterestCurrent(pending[2])) return;
     cancelTranslationRequest(track);
     if (!sg_translationRequests) sg_translationRequests = [NSMutableDictionary dictionary];
     SGLyricsRequestContext *context = [SGLyricsRequestContext new];
@@ -464,7 +473,7 @@ static void translate(NSString *track, SGLyricsInterest *interest) {
         [sg_translationRequests removeObjectForKey:track];
         if (context.cancelled) return;
         if (![generation isEqual:SGLyricsPinGeneration(track)] || sg_sheetAuthorities[track] == fileAuthority) return;
-        if (!SGLyricsInterestCurrent(interest) || sg_lyrics[track] != sheet) return;
+        if (!SGLyricsInterestCurrent(interest) || !sameSourceWords(sg_lyrics[track], sheet)) return;
         NSArray<SGKaraokeLine *> *kept = sg_lyrics[track];
         if (!byLine || !kept.count || ![language isEqualToString:SGLyricsTranslationLanguage()]
             || SGLyricsHasTranslations(kept)) return;
@@ -607,6 +616,48 @@ static void installLines(NSString *track, NSArray<SGKaraokeLine *> *lines, BOOL 
 static void keep(NSString *track, NSArray<SGKaraokeLine *> *lines, BOOL fromStore) {
     installLines(track, lines, fromStore);
     announce(track);
+}
+
+// Translation copies share their word arrays with the source. Match by those arrays, not
+// by position (the keeper sorts) or text (a chorus can repeat).
+void SGKaraokeTakeWords(NSString *track, NSArray *before, SGLyricsResult *result, BOOL save) {
+    id authority = sg_sheetAuthorities[track];
+    if (authority == fileAuthority || sg_storeRequests[track].importedFirst || SGLyricsKeptAnswer(track) != result) return;
+    NSArray<SGKaraokeLine *> *kept = sg_lyrics[track];
+    if (authority != result && (![authority isKindOfClass:SGLyricsResult.class] ||
+        [authority karaokeLines] != before || ![[authority provider] isEqual:result.provider])) return;
+    sg_sheetAuthorities[track] = result;
+    if (save) {
+        if (SGLyricsMayPersist(track, result)) installLines(track, kept, NO);
+        return;
+    }
+    NSMapTable *changes = [NSMapTable mapTableWithKeyOptions:NSPointerFunctionsObjectPointerPersonality
+                                               valueOptions:NSPointerFunctionsStrongMemory];
+    for (NSUInteger i = 0; i < before.count; i++) {
+        SGKaraokeLine *old = before[i], *line = result.karaokeLines[i];
+        if (old != line && old.words) [changes setObject:line forKey:old.words];
+    }
+    NSMutableArray *updated = nil;
+    for (NSUInteger i = 0; i < kept.count; i++) {
+        SGKaraokeLine *old = kept[i], *line = [changes objectForKey:old.words];
+        if (!line) continue;
+        SGKaraokeLine *copy = [old copy];
+        copy.words = line.words;
+        copy.sourceWords = line.sourceWords;
+        copy.filledWords = line.filledWords;
+        if (old.backing && line.backing && old.backing.words != line.backing.words) {
+            copy.backing = [old.backing copy];
+            copy.backing.words = line.backing.words;
+            copy.backing.sourceWords = line.backing.sourceWords;
+            copy.backing.filledWords = line.backing.filledWords;
+        }
+        if (!updated) updated = [kept mutableCopy];
+        updated[i] = copy;
+    }
+    if (updated) {
+        sg_lyrics[track] = updated.copy;
+        announce(track);
+    }
 }
 
 void SGKaraokeKeepLines(NSString *track, NSArray<SGKaraokeLine *> *lines) {
@@ -1126,7 +1177,7 @@ static void deliverSaved(NSString *trackID, SGOfflineRead *read, NSArray *lines,
     sg_sheetAuthorities[trackID] = metadata;
     SGLyricsInterest *survivor = SGLyricsDeliverOfflineAnswer(trackID, metadata);
     if (SGLyricsKeptAnswer(trackID) != metadata) return;
-    keep(trackID, lines, YES);
+    keep(trackID, metadata.karaokeLines, YES);
     SGKaraokeReconcile(trackID, SGLyricsInterestCurrent(read.keeper) ? read.keeper : survivor);
 }
 

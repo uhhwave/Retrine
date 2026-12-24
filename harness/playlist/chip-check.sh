@@ -4,15 +4,9 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SRC=${SRC:-$(cd "$HERE/../../tweak/Sources" && pwd)}
 OUT=$(mktemp -d)
 trap 'rm -rf "$OUT"' EXIT
-{
-    printf '#import <UIKit/UIKit.h>\n#import <objc/runtime.h>\n#import "Core/SGViewTree.h"\n'
-    printf '#import "Playlist.h"\n'
-    awk '/^#pragma mark - Spotify.s chip row/ { chip=1 } chip; /^static void installChipRow/ { init=1 } init && /^}/ { exit }' "$SRC/Redesigned/Playlist/PlaylistRows.x"
-    printf '%%ctor {\n    installChipRow();\n}\n'
-} > "$OUT/chip.x"
-"${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$OUT/chip.x" > "$OUT/chip.m"
+"${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Redesigned/Playlist/PlaylistChips.x" > "$OUT/chips.m"
+"${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Redesigned/Playlist/PlaylistChipsGlass.x" > "$OUT/glass.m"
 "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Redesigned/Playlist/PlaylistRecommendations.x" > "$OUT/recommendations.m"
-sed '/^%ctor/,$d' "$SRC/Redesigned/Playlist/PlaylistChips.x" > "$OUT/toolbar.inc"
 SDK=$(xcrun --sdk macosx --show-sdk-path)
 TARGET="$(uname -m)-apple-ios17.0-macabi"
 xcrun swiftc -target "$TARGET" -sdk "$SDK" -Fsystem "$SDK/System/iOSSupport/System/Library/Frameworks" \
@@ -36,13 +30,26 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict></array></dict></dict>
 </dict></plist>
 PLIST
+HARNESS_BUILD_DIR="$OUT/detail" sh "$HERE/rows-check.sh" chips
 for legacy in 0 1; do
-    xcrun clang -DLEGACY_LIST=$legacy -target "$TARGET" -fobjc-arc -isysroot "$SDK" \
-        -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$SRC" -I"$SRC/Redesigned/Playlist" -I"$OUT" \
-        "$HERE/../catalyst-start.c" "$HERE/chip-check.m" "$HERE/../scene.m" "$OUT/chip.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGPrefs.m" \
-        "$OUT/recommendations.m" "$OUT/sections.o" -L"$SDK/usr/lib/swift" -L"$SDK/System/iOSSupport/usr/lib/swift" \
-        -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -o "$APP/Contents/MacOS/playlist-chip"
+    xcrun clang -DLEGACY_LIST=$legacy @"$OUT/detail/chips.rsp" \
+        "$HERE/../catalyst-start.c" "$HERE/../scene.m" "$HERE/chip-check.m" \
+        "$OUT/chips.m" "$OUT/glass.m" "$OUT/recommendations.m" "$OUT/sections.o" \
+        -L"$SDK/usr/lib/swift" -L"$SDK/System/iOSSupport/usr/lib/swift" \
+        -o "$APP/Contents/MacOS/playlist-chip"
     codesign -f -s - "$APP" >/dev/null 2>&1
-    sh "$HERE/../launch-catalyst.sh" "$APP" 'Playlist chip row: passed'
+    for redesign in NO YES; do
+        CFFIXED_USER_HOME="$OUT" sh "$HERE/../launch-catalyst.sh" "$APP" 'Playlist chip row: passed' \
+            --args -harness.below26 YES -spotifyglass.redesign.untested YES -spotifyglass.redesign "$redesign"
+    done
+    if [ "$legacy" = 0 ]; then
+        CFFIXED_USER_HOME="$OUT" sh "$HERE/../launch-catalyst.sh" "$APP" 'Playlist chip row: passed' \
+            --args -spotifyglass.redesign YES -harness.glass YES
+        CFFIXED_USER_HOME="$OUT" sh "$HERE/../launch-catalyst.sh" "$APP" 'Playlist chip row: passed' \
+            --args -spotifyglass.redesign YES -harness.glass YES -spotifyglass.redesign.playlist.glassChips YES \
+            -spotifyglass.redesign.playlist.hide.curation NO
+        CFFIXED_USER_HOME="$OUT" sh "$HERE/../launch-catalyst.sh" "$APP" 'Playlist chip row: passed' \
+            --args -spotifyglass.redesign YES -harness.glass YES -spotifyglass.redesign.playlist.glassChips YES
+    fi
 done
 HARNESS_BUILD_DIR="$OUT/detail" sh "$HERE/rows-check.sh" catalyst

@@ -8,6 +8,7 @@ APP=$OUT/Check.app
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp -R "$SRC/../layout/Library/Application Support/Retrine.bundle" "$APP/Contents/Resources/"
 "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Shared/AlbumQueue/AlbumQueueMenu.x" > "$OUT/AlbumQueueMenu.m"
+"${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Native/Album/Album.x" > "$OUT/Album.m"
 SDK=$(xcrun --sdk macosx --show-sdk-path)
 xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -fobjc-arc -O0 -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$SRC" -I"$SRC/Shared/AlbumQueue" \
@@ -16,9 +17,11 @@ xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -fobjc-arc -O0 -isysroot 
     -DUIAccessibilityIsReduceTransparencyEnabled=HarnessReduceTransparency \
     "$HERE/../catalyst-start.c" "$HERE/check.m" "$SRC/Shared/GlassNotice/SGGlassNotice.m" \
     "$OUT/AlbumQueueMenu.m" "$SRC/Shared/AlbumQueue/AlbumQueue.m" "$SRC/Shared/AlbumQueue/AlbumQueueContext.m" \
+    -I"$SRC/Native/Album" "$OUT/Album.m" "$SRC/Native/Declutter/Declutter.m" "$SRC/Core/SGBackdrop.m" \
+    "$SRC/Shared/ContextMenu/MenuLayout.m" "$SRC/Shared/ContextMenu/SGRContextMenuRows.m" "$SRC/Core/SGLog.m" \
     "$SRC/Core/SGLocalize.m" "$SRC/Core/SGViewTree.m" \
     "$SRC/Core/SGGlass.m" "$SRC/Core/SGGlassTouch.m" "$SRC/Core/SGLegacyGlass.m" \
-    -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation \
+    -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation -framework Symbols \
     -o "$APP/Contents/MacOS/Check"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

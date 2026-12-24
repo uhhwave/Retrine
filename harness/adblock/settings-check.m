@@ -56,6 +56,8 @@ static SGModRow *SGActionRow(NSString *title, NSString *detail, void (^action)(v
 #define SGKeyHideUpsells @"upsells"
 #define SGFakePremiumWarning @"warning"
 static SGModSection *SGSponsorBlockSettingsSection(void) { return SGSection(nil, @[]); }
+static SGModRow *SGTrimSilenceRow(void) { return SGFlagRow(@"Trim silence", @"trim"); }
+static SGModRow *SGTrimSavedRow(void) { return SGStatRow(@"Time saved by trimming", ^{ return @"0 s"; }); }
 static SGModSection *SGPrivacySection(void) { return SGSection(nil, @[]); }
 static SGModSection *SGPrivacyCountersSection(void) { return SGSection(nil, @[SGStatRow(@"Telemetry fixture", ^{ return @"4"; })]); }
 static NSArray *SGAdBlockLabels(void) { return @[@"Requests"]; }

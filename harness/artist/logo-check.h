@@ -1,4 +1,8 @@
 extern dispatch_block_t artistEditReadAdmitted;
+extern void beginLogoDismissal(UINavigationController *, BOOL);
+extern BOOL logoSwipePending(void);
+extern void finishLogoDismissal(UINavigationController *, BOOL);
+extern NSProgress *importLogoDraft(UIViewController *, NSURL *);
 #import <UIKit/UIGestureRecognizerSubclass.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -431,10 +435,43 @@ static void verifyLogos(MockArtistPageController *root, UIView *header, UIScroll
     HARNESS_CHECK([saved.revisionID isEqual:committed.revisionID] && committed.adjustments.trim &&
         committed.adjustments.scale == 1.5 && committed.adjustments.offsetY == 32 && committed.adjustments.tint == SGArtistLogoTintAccent);
     HARNESS_AWAIT(([info layoutIfNeeded], !picture.hidden && [logoDrawing(picture) isEqual:chosenPixels]));
-    info.chooseLogo(); HARNESS_AWAIT(root.presentedViewController.viewIfLoaded.window);
+    for (id decision in @[@YES, @NO, NSNull.null]) {
+        BOOL coordinated = decision != NSNull.null;
+        BOOL cancelSwipe = coordinated && [decision boolValue];
+        info.chooseLogo(); HARNESS_AWAIT(root.presentedViewController.viewIfLoaded.window && !root.presentedViewController.isBeingPresented);
+        nav = (id)root.presentedViewController; sheet = nav.topViewController;
+        NSURL *draft = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+        HARNESS_CHECK([UIImagePNGRepresentation(red) writeToURL:draft atomically:YES]);
+        NSProgress *work = importLogoDraft(sheet, draft);
+        beginLogoDismissal(nav, coordinated);
+        HARNESS_AWAIT(logoSwipePending() || work.cancelled || sheet.navigationItem.rightBarButtonItem.enabled);
+        HARNESS_CHECK(!sheet.navigationItem.rightBarButtonItem.enabled && (coordinated ? logoSwipePending() : work.cancelled));
+        finishLogoDismissal(nav, cancelSwipe);
+        if (cancelSwipe) {
+            HARNESS_CHECK(root.presentedViewController == nav && sheet.navigationItem.rightBarButtonItem.enabled &&
+                          !work.cancelled && [NSFileManager.defaultManager fileExistsAtPath:draft.path]);
+            [nav.presentationController.delegate presentationControllerDidDismiss:nav.presentationController];
+        } else HARNESS_CHECK(!sheet.navigationItem.rightBarButtonItem.enabled);
+        HARNESS_CHECK(work.cancelled && ![NSFileManager.defaultManager fileExistsAtPath:draft.path]);
+        [root dismissViewControllerAnimated:NO completion:nil];
+        HARNESS_AWAIT(!root.presentedViewController);
+    }
+    info.chooseLogo(); HARNESS_AWAIT(root.presentedViewController.viewIfLoaded.window && !root.presentedViewController.isBeingPresented);
     nav = (id)root.presentedViewController; sheet = nav.topViewController;
+    artistEditReadAdmitted = ^{ beginLogoDismissal((id)root.presentedViewController, YES); };
     [logoButton(sheet.view, @"Edit Logo") sendActionsForControlEvents:UIControlEventTouchUpInside];
-    HARNESS_AWAIT(sheet.navigationItem.rightBarButtonItem.enabled);
+    HARNESS_AWAIT(logoSwipePending());
+    HARNESS_CHECK(!sheet.navigationItem.rightBarButtonItem.enabled);
+    finishLogoDismissal(nav, YES);
+    HARNESS_CHECK(sheet.navigationItem.rightBarButtonItem.enabled);
+    UISwitch *background = [sheet valueForKey:@"removeBackground"];
+    background.on = YES;
+    [background sendActionsForControlEvents:UIControlEventValueChanged];
+    beginLogoDismissal(nav, YES);
+    HARNESS_AWAIT(logoSwipePending());
+    HARNESS_CHECK(!sheet.navigationItem.rightBarButtonItem.enabled);
+    finishLogoDismissal(nav, YES);
+    HARNESS_CHECK(sheet.navigationItem.rightBarButtonItem.enabled);
     [logoButton(sheet.view, @"Reset") sendActionsForControlEvents:UIControlEventTouchUpInside];
     UIBarButtonItem *cancel = sheet.navigationItem.leftBarButtonItem;
     [UIApplication.sharedApplication sendAction:cancel.action to:cancel.target from:cancel forEvent:nil];

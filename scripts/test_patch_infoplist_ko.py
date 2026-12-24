@@ -55,6 +55,21 @@ class PermissionStringsTests(unittest.TestCase):
                     self.assertIn("reproduktory", data["NSLocalNetworkUsageDescription"])
             self.assertFalse((app / "kok.lproj/InfoPlist.strings").exists())
 
+    def test_ukrainian_prompts_match_only_uk_language_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp)
+            (app / "Info.plist").write_bytes(plistlib.dumps({}))
+            locales = ("uk", "uk-UA", "uk_UA")
+            for locale in (*locales, "ukr"):
+                (app / f"{locale}.lproj").mkdir()
+            localize.patch(app, "Payload/Test.app/", app)
+            for locale in locales:
+                with self.subTest(locale=locale):
+                    data = localize.load_strings((app / f"{locale}.lproj/InfoPlist.strings").read_bytes())
+                    self.assertIn("рухи голови", data["NSMotionUsageDescription"])
+                    self.assertIn("динаміків", data["NSLocalNetworkUsageDescription"])
+            self.assertFalse((app / "ukr.lproj/InfoPlist.strings").exists())
+
     def test_no_partial_table_for_malformed_tail(self):
         for tail in ('"open', "/* unfinished", 'x="y"', 'x="\\U00gg";', 'x=;', '}'):
             with self.subTest(tail=tail), self.assertRaises(ValueError):

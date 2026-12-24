@@ -4,6 +4,7 @@
 #import "Headers/SPTLinkDispatcherImplementation.h"
 #import "Links.h"
 #import "InboundLinks.h"
+#import "StartPage.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
 
@@ -12,7 +13,9 @@ static SGInboundLinks *sg_inboundLinks;
 static char sg_consumedContextsKey, sg_consumedActivitiesKey;
 
 static BOOL acceptInbound(NSURL *url) {
-    return [sg_inboundLinks acceptURL:url];
+    BOOL accepted = [sg_inboundLinks acceptURL:url];
+    if (accepted) SGStartPageGiveUp();
+    return accepted;
 }
 
 id SGLinkDispatcher(void) {
@@ -22,7 +25,9 @@ id SGLinkDispatcher(void) {
 // A nil reason crashes: the Swift dispatcher reads it as a nonoptional enum.
 BOOL SGOpenSpotifyURI(NSURL *uri) {
     SPTLinkDispatcherImplementation *dispatcher = sg_linkDispatcher;
-    if (!uri || !dispatcher) return NO;
+    if (!uri) return NO;
+    SGStartPageGiveUp();
+    if (!dispatcher) return NO;
     // alloc and init by hand, outside ARC: init consumes what alloc made and returns its own +1.
     Class reasonClass = NSClassFromString(@"SPTUBINavigationReason");
     SEL init = NSSelectorFromString(@"initWithSourceApplication:interactionID:");

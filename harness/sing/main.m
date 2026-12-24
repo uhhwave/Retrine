@@ -73,7 +73,9 @@ static void workerSignal(SGSingEngine *engine);
 #define pthread_cond_wait(cond, lock) workerWait(engine, NULL)
 #define pthread_cond_timedwait_relative_np(cond, lock, delay) workerWait(engine, delay)
 #define pthread_cond_signal(cond) workerSignal(engine)
+#define SGSingEngineFlush publishFlush
 #import "Shared/Sing/SGSingEngine.m"
+#undef SGSingEngineFlush
 #undef pthread_cond_signal
 #undef pthread_cond_timedwait_relative_np
 #undef pthread_cond_wait
@@ -807,6 +809,39 @@ static void checkClientSignal(unsigned rate) {
     }
     free(input.left);
     free(input.right);
+    SGSingEngineDestroy(engine);
+}
+
+static void (^renderAtFlush)(void);
+void SGSingEngineFlush(SGSingEngine *engine) {
+    publishFlush(engine);
+    if (renderAtFlush) renderAtFlush();
+}
+
+static void checkCommandFlush(void) {
+    SGSingEngine *engine = SGSingEngineCreate();
+    SGSingEngineSetPlaybackPaused(engine, true);
+    SGSingEngineSetSeparator(engine, [[SGWholeSeparator alloc] initWithModel:nil]);
+    SGSingEngineSetOn(engine, true);
+    __block Source source = {0};
+    void (^render)(void) = ^{
+        float left[512], right[512];
+        SGSingEngineRender(engine, 512, left, right, pullSource, &source);
+    };
+    render();
+    CHECK(SGSingEngineLead(engine) > 0, "the mixer is reading ahead before the seek");
+    size_t before = source.pulled;
+    renderAtFlush = render;
+    SGSingCommandBegin(engine, @"track:a", 42, 100);
+    renderAtFlush = nil;
+    CHECK(source.pulled == before + 512 && !SGSingEngineLead(engine), "render at seek publication pulls only what plays");
+    SGSingCommandCap(engine, INFINITY);
+    render();
+    CHECK(!SGSingEngineLead(engine), "queue updates cannot restore read-ahead before landing");
+    SGSingCommandFinish(SGSingCommandRead());
+    SGSingCommandCap(engine, INFINITY);
+    render();
+    CHECK(SGSingEngineLead(engine) > 0, "read-ahead resumes after landing");
     SGSingEngineDestroy(engine);
 }
 
@@ -1638,6 +1673,7 @@ int main(int argc, char **argv) {
             sg_clock.enabled = true;
             sg_outDir = NSTemporaryDirectory();
             checkClientClock();
+            checkCommandFlush();
             checkStalePrediction();
             for (NSNumber *rate in @[@44100, @48000, @88200, @96000]) checkClientSignal(rate.unsignedIntValue);
             checkSTFT();

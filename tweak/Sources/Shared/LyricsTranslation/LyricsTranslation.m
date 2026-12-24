@@ -31,17 +31,9 @@ static NSURL *geminiEndpoint(void) {
     return model ? [NSURL URLWithString:[NSString stringWithFormat:@"https://generativelanguage.googleapis.com/v1beta/models/%@:generateContent", model]] : nil;
 }
 
-static const NSInteger kDefaultAITimeout = 120;
-
-static NSTimeInterval aiTimeout(void) {
-    NSInteger seconds = [NSUserDefaults.standardUserDefaults integerForKey:SGKeyAITimeout];
-    return seconds > 0 ? seconds : kDefaultAITimeout;
-}
-
 static NSString *geminiThinkingLevel(void) {
-    // Only the menu's levels: Gemini rejects unsupported thinking levels.
-    NSString *level = [NSUserDefaults.standardUserDefaults stringForKey:SGKeyAIThinking];
-    return [@[@"medium", @"high"] containsObject:level] ? level : @"low";
+    // Automatic keeps Gemini's long-standing low default.
+    return SGLyricsAIThinkingLevel(SGLyricsAIGemini) ?: @"low";
 }
 
 static NSMutableDictionary *geminiGenerationConfig(SGLyricsReplyFormat format) {
@@ -68,7 +60,7 @@ static NSDictionary *geminiBody(NSString *system, NSString *prompt, SGLyricsRepl
 static NSMutableURLRequest *geminiRequest(NSString *key, NSDictionary *body) {
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:geminiEndpoint()];
     request.HTTPMethod = @"POST";
-    request.timeoutInterval = aiTimeout();
+    request.timeoutInterval = SGLyricsAIRequestTimeout();
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     [request setValue:key forHTTPHeaderField:@"x-goog-api-key"];
     request.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
@@ -111,6 +103,7 @@ static BOOL storeKey(NSString *key) {
     SGTranslationMemoClear(&sg_done);
     OSStatus status = SGStoreDeviceKey(keyQuery(), key);
     if (status != errSecSuccess) SGLog(@"gemini: the key could not be kept (%d)", (int)status);
+    if (status == errSecSuccess) SGLyricsAIForgetRecentModels(SGLyricsAIGemini);
     return status == errSecSuccess;
 }
 
@@ -156,6 +149,28 @@ static NSString *blockedBecause(NSString *reason) {
     return [NSString stringWithFormat:SGL(@"settings.translation.error.stopped", @"Gemini stopped before translating the song (%@)."), reason];
 }
 
+BOOL SGGeminiKeyRejected(id root, NSInteger status) {
+    if (status != 400 && status != 403) return status == 401;
+    id failure = [root isKindOfClass:NSDictionary.class] ? root[@"error"] : nil;
+    if (![failure isKindOfClass:NSDictionary.class]) failure = nil;
+    if ([failure[@"status"] isEqual:@"UNAUTHENTICATED"]) return YES;
+    id details = failure[@"details"];
+    if ([details isKindOfClass:NSArray.class]) {
+        for (id detail in details) {
+            id reason = [detail isKindOfClass:NSDictionary.class] ? detail[@"reason"] : nil;
+            if ([reason isKindOfClass:NSString.class] && [reason length])
+                return [reason isEqual:@"API_KEY_INVALID"] || [reason isEqual:@"API_KEY_EXPIRED"];
+        }
+    }
+    id message = failure[@"message"];
+    if ([message isKindOfClass:NSString.class]) {
+        NSString *text = [message lowercaseString];
+        return [text containsString:@"api key not valid"] || [text containsString:@"invalid api key"] ||
+               [text containsString:@"api key expired"];
+    }
+    return status == 403 && ![failure count];
+}
+
 NSArray<NSString *> *SGGeminiTranslationsIn(id root, NSInteger status, NSError *error, NSUInteger count, NSString **problem) {
     return SGGeminiReplyIn(root, status, error, count, SGLyricsReplyJSON, problem);
 }
@@ -185,9 +200,9 @@ NSArray<NSString *> *SGGeminiReplyIn(id root, NSInteger status, NSError *error, 
         *problem = [error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorTimedOut
             ? SGL(@"settings.translation.error.timeout", @"Gemini timed out. Try a longer timeout or choose another model in Retrine Settings > Lyrics > Translation & AI > Gemini.")
             : SGL(@"settings.translation.error.unreachable", @"Gemini could not be reached.");
-    } else if (status == 401 || status == 403 || (status == 400 && [googleSays localizedCaseInsensitiveContainsString:@"API key"])) {
+    } else if (SGGeminiKeyRejected(reply, status)) {
         *problem = SGL(@"settings.translation.error.keyinvalid", @"Gemini turned the key down. Check it in Lyrics › Translation & AI.");
-    } else if (status == 400) {
+    } else if (status == 400 || (status == 403 && googleSays.length)) {
         *problem = googleSays.length ? [NSString stringWithFormat:SGL(@"settings.translation.error.badrequestformat", @"Gemini did not take the request: %@"), googleSays]
                                      : SGL(@"settings.translation.error.badrequest", @"Gemini did not take the request (400).");
     } else if (status == 404) {
@@ -208,7 +223,7 @@ NSArray<NSString *> *SGGeminiReplyIn(id root, NSInteger status, NSError *error, 
             (format == SGLyricsReplyProse ? [finished isEqual:@"STOP"] : (!finished || [finished isEqual:@"STOP"]))) {
             if (format == SGLyricsReplyIndexed) {
                 if ([finished isEqual:@"STOP"]) answer = SGLyricsIndexedRowsIn(text, count);
-            } else answer = SGLyricsAIArrayIn(text, count);
+            } else answer = SGLyricsAIListIn(text, count, format);
         }
         if (answer) return answer;
         if (format == SGLyricsReplyJSON && valid && !reply[@"error"]) {
@@ -254,7 +269,7 @@ static void sendToGemini(NSURLRequest *request, NSURLRequest *plain, NSUInteger 
         finished(data, status, error);
     };
     if (transport) { transport(request, allowed, receive); return; }
-    [SGBoundedRequestTask(request, 0, ^(NSData *data, NSURLResponse *response, NSError *error) {
+    [SGBoundedRequestTask(request, request.timeoutInterval, ^(NSData *data, NSURLResponse *response, NSError *error) {
         NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
         receive(data, status, error);
     }) resume];
@@ -269,7 +284,9 @@ BOOL SGGeminiForgetKey(void) {
     OSStatus status = SecItemDelete((__bridge CFDictionaryRef)@{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
                                                                 (__bridge id)kSecAttrService: kService});
     if (status != errSecSuccess && status != errSecItemNotFound) SGLog(@"gemini: the keys could not be cleared (%d)", (int)status);
-    return status == errSecSuccess || status == errSecItemNotFound;
+    BOOL removed = status == errSecSuccess || status == errSecItemNotFound;
+    if (removed) SGLyricsAIForgetRecentModels(SGLyricsAIGemini);
+    return removed;
 }
 
 void SGLyricsTranslateWithGemini(NSString *trackID, NSArray<SGKaraokeLine *> *lines, NSString *languageTag,
@@ -302,11 +319,7 @@ void SGGeminiTranslateLyrics(NSString *trackID, NSArray *lines, NSString *langua
     NSDictionary *body = geminiBody(instruction, SGLyricsTranslationPromptForFormat(rows, languageTag, format), format);
     NSMutableURLRequest *request = geminiRequest(key, body);
     if (!request.HTTPBody || request.HTTPBody.length > 1024 * 1024) { receive(nil, SGL(@"settings.translation.error.unreadable", @"Gemini's answer could not be read. Try again.")); return; }
-    NSMutableURLRequest *plain = [request mutableCopy];
-    NSMutableDictionary *plainBody = [body mutableCopy], *plainConfig = [body[@"generationConfig"] mutableCopy];
-    [plainConfig removeObjectForKey:@"thinkingConfig"];
-    plainBody[@"generationConfig"] = plainConfig;
-    plain.HTTPBody = [NSJSONSerialization dataWithJSONObject:plainBody options:0 error:nil];
+    NSURLRequest *plain = SGLyricsAIPlainRequest(request, SGLyricsAIGemini);
     sendToGemini(request, plain, 0, transport, ^BOOL { return generation == SGLyricsCredentialGeneration(SGLyricsAIGemini); }, ^(NSData *data, NSInteger status, NSError *error) {
         id root = data && data.length <= 512 * 1024 ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
         NSString *problem = nil;
@@ -399,28 +412,4 @@ NSURLRequest *SGGeminiAIRequestWithFormat(NSString *system, NSString *prompt, SG
     NSString *key = storedKey();
     if (!key) { *problem = SGL(@"settings.translation.error.nokey", @"Add a Gemini API key in Lyrics › Translation & AI first."); return nil; }
     return geminiRequest(key, geminiBody(system, prompt, format));
-}
-
-NSArray<SGModRow *> *SGGeminiTuningRows(void) {
-    // Low first: 3.8 Flash refuses minimal.
-    NSArray<NSString *> *levels = @[@"low", @"medium", @"high"];
-    NSArray<NSString *> *thinkingLevels = @[SGL(@"settings.translation.thinking.low", @"Low"), SGL(@"settings.translation.thinking.medium", @"Medium"), SGL(@"settings.translation.thinking.high", @"High")];
-    SGModRow *thinking = SGMenuRow(SGL(@"settings.translation.thinking.title", @"Thinking"), thinkingLevels, ^NSString *{
-        return thinkingLevels[[levels indexOfObject:geminiThinkingLevel()]];
-    }, ^(NSInteger index) {
-        if (index == 0) [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyAIThinking];
-        else [NSUserDefaults.standardUserDefaults setObject:levels[index] forKey:SGKeyAIThinking];
-        SGLyricsTranslationServiceSettingsChanged();
-    });
-    NSArray<NSNumber *> *timeoutSeconds = @[@30, @60, @90, @(kDefaultAITimeout), @180, @240, @300];
-    NSMutableArray<NSString *> *timeouts = [NSMutableArray array];
-    for (NSNumber *seconds in timeoutSeconds) [timeouts addObject:[NSString stringWithFormat:SGL(@"settings.translation.timeout.seconds", @"%ld s"), seconds.longValue]];
-    SGModRow *timeout = SGMenuRow(SGL(@"settings.translation.timeout.title", @"Timeout"), timeouts, ^NSString *{
-        return [NSString stringWithFormat:SGL(@"settings.translation.timeout.seconds", @"%ld s"), (long)aiTimeout()];
-    }, ^(NSInteger index) {
-        NSInteger seconds = timeoutSeconds[index].integerValue;
-        if (seconds == kDefaultAITimeout) [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyAITimeout];
-        else [NSUserDefaults.standardUserDefaults setInteger:seconds forKey:SGKeyAITimeout];
-    });
-    return @[thinking, timeout];
 }

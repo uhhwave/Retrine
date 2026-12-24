@@ -1,9 +1,13 @@
 // What the harness does not compile: the accent hook (SGRAccent.x), the repaint hook (SGRRepaint.x), the
 // tab bar's composition (Navbar.x) and Retrine Settings. Spotify's order of tabs stays as the mock has it.
 #import <UIKit/UIKit.h>
+#import "Core/SGLog.h"
 #import "Shared/Fonts/Fonts.h"
+#import "Shared/Gestures/TapActions.h"
+#import "Shared/Navigation/StartPage.h"
 #import "Shared/Haptics/Haptics.h"
 #import "Shared/Player/SGLastTrack.h"
+#import "Redesigned/Radio/RadioStream.h"
 
 SGAppFont SGAppFontDrawn(void) { return SGAppFontSystem; }
 
@@ -63,6 +67,12 @@ void SGRRefreshTabBar(void) {
 NSUInteger sgHarnessModSettingsOpens = 0;
 void SGOpenModSettings(UIView *source) { sgHarnessModSettingsOpens++; }
 
+// The double taps and holds (TapActions.x): only that they were performed.
+void SGTapPerform(NSString *place, SGTapKind kind) { SGLog(@"taps: %@ on %@", kind == SGTapDouble ? @"double tap" : @"hold", place); }
+void SGTapHeld(NSString *place) { SGTapPerform(place, SGTapHold); }
+void SGTapSpeak(UIView *view, NSString *place) {}
+void SGTapActionsChanged(void) {}
+
 // The full player never covers the mini player in this harness.
 NSNotificationName const SGRPlayerVisibilityDidChangeNotification = @"SGRPlayerVisibilityDidChange";
 CGRect SGRSettledPlayerRect(UIWindow *window) { return CGRectNull; }
@@ -79,6 +89,19 @@ NSString *SGRShownTitle(NSString *trackID, NSString *title, NSString *artist, NS
 // card's text is split by its line alone.
 @class SPTPlayerState;
 SPTPlayerState *SGPlayerState(void) { return nil; }
+id SGPublishedPlayer(void) { return nil; }
+id SGPlayerInstance(void) { return nil; }
+@implementation SGRRadioStream
+- (void)start:(NSURL *)url station:(NSString *)name {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [SGRRadioPlayer.shared stream:self changed:SGRRadioPlaying];
+        [SGRRadioPlayer.shared stream:self metadata:@"Quartet"];
+    });
+}
+- (void)pause {}
+- (void)closeRestoringAudioCategory:(BOOL)restore {}
+@end
+void SGRProgressVisibilityChanged(void) {}
 NSString *SGURIString(id uri) { return [uri description]; }
 // The player the card's next button skips on (NowPlayingBar.x): none here, so a tap on it does nothing.
 id SGPlayer(void) { return nil; }

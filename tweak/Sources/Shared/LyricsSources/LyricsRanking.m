@@ -169,6 +169,7 @@ static BOOL mergeReply(SGLyricsWalk *walk, SGLyricsProvider *provider, SGLyricsR
         if (!fresh.provider) fresh.provider = provider.name;
         if (!walk.offline) SGLyricsNoteCredit(fresh);
         walk.merged = fresh;
+        fresh.lineSource = fresh.pageSource = provider.key;
         walk.pickedAnswered = pick;
         walk.merged.picked = pick;
         walk.lineRank = walk.pageRank = [walk.originalOrder indexOfObject:provider.key];
@@ -208,6 +209,7 @@ static BOOL mergeReply(SGLyricsWalk *walk, SGLyricsProvider *provider, SGLyricsR
         replaceText = finer;
     if (finer) {
         walk.lineRank = rank;
+        merged.lineSource = provider.key;
         merged.karaokeLines = SGLyricsMergeTiming(merged.karaokeLines, fresh.karaokeLines);
         merged.doubtful = fresh.doubtful;
         merged.wordTimed = timing == SGKaraokeTimingWords;
@@ -219,6 +221,7 @@ static BOOL mergeReply(SGLyricsWalk *walk, SGLyricsProvider *provider, SGLyricsR
     }
     if (replaceText) {
         walk.pageRank = rank;
+        merged.pageSource = provider.key;
         walk.pageTiming = timing;
         merged.starts = fresh.starts;
         merged.texts = fresh.texts;

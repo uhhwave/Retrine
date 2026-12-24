@@ -2,7 +2,7 @@
 #import "LocalMusicCache.h"
 
 @interface SGLocalMusicSong : NSObject
-@property (nonatomic, readonly, copy) NSString *name, *metadataURI, *title, *artist, *album, *folder;
+@property (nonatomic, readonly, copy) NSString *name, *metadataURI, *title, *artist, *performer, *album, *folder;
 @property (nonatomic, readonly) NSInteger disc, track;
 @property (nonatomic, readonly, strong) SGLocalMusicArtworkReference *artwork;
 // Attached by the store before publication, from Spotify's observed file identity.

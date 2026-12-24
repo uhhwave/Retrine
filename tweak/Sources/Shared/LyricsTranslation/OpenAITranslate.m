@@ -57,12 +57,15 @@ NSArray<NSString *> *SGOpenAIReplyIn(id root, NSUInteger count, SGLyricsReplyFor
         // Optional no-call values vary across compatible servers; only the list field admits [].
         if (tools && tools != NSNull.null && (![tools isKindOfClass:NSArray.class] || [tools count])) return nil;
         if (function && function != NSNull.null) return nil;
-        return format == SGLyricsReplyIndexed ? SGLyricsIndexedRowsIn(content, count) : SGLyricsAIArrayIn(content, count);
+        return format == SGLyricsReplyIndexed ? SGLyricsIndexedRowsIn(content, count) : SGLyricsAIListIn(content, count, format);
     }
     return SGLyricsAIArrayIn(content, count);
 }
 
 NSArray<NSString *> *SGLyricsAIArrayIn(id content, NSUInteger count) {
+    return SGLyricsAIListIn(content, count, SGLyricsReplyJSON);
+}
+NSArray<NSString *> *SGLyricsAIListIn(id content, NSUInteger count, SGLyricsReplyFormat format) {
     if (count > 2000 || ![content isKindOfClass:NSString.class] || [content length] > 256000) return nil;
     NSString *text = [content stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if ([text hasPrefix:@"```"]) {
@@ -81,7 +84,13 @@ NSArray<NSString *> *SGLyricsAIArrayIn(id content, NSUInteger count) {
         if ([parsed count] != 1) return nil;
         parsed = [[parsed allValues] firstObject];
     }
-    if (![parsed isKindOfClass:NSArray.class] || [parsed count] != count) return nil;
+    if (![parsed isKindOfClass:NSArray.class]) return nil;
+    if (format == SGLyricsReplyList) {
+        NSMutableArray *list = [NSMutableArray array];
+        for (id item in parsed) if ([item isKindOfClass:NSString.class] && [item length] && list.count < count) [list addObject:item];
+        return list;
+    }
+    if ([parsed count] != count) return nil;
     NSUInteger size = 0;
     for (id line in parsed) {
         if (![line isKindOfClass:NSString.class] || [line length] > 64000) return nil;
@@ -152,6 +161,7 @@ static BOOL storeKey(NSString *key, NSString *host) {
         }
     }
     if (status != errSecSuccess) SGLog(@"openai translation: the key could not be kept (%d)", (int)status);
+    if (status == errSecSuccess) SGLyricsAIForgetRecentModels(SGLyricsAIOpenAI);
     return status == errSecSuccess;
 }
 // A bare hostname does not identify a custom service, even when it matches the active host.
@@ -233,7 +243,9 @@ BOOL SGOpenAIForgetKeys(void) {
     OSStatus status = SecItemDelete((__bridge CFDictionaryRef)@{(__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
                                                                 (__bridge id)kSecAttrService: kService});
     if (status != errSecSuccess && status != errSecItemNotFound) SGLog(@"openai translation: the keys could not be cleared (%d)", (int)status);
-    return status == errSecSuccess || status == errSecItemNotFound;
+    BOOL removed = status == errSecSuccess || status == errSecItemNotFound;
+    if (removed) SGLyricsAIForgetRecentModels(SGLyricsAIOpenAI);
+    return removed;
 }
 NSString *SGOpenAIModel(void) {
     return SGLyricsAICleanModel([NSUserDefaults.standardUserDefaults objectForKey:SGKeyLyricsOpenAIModel]) ?: kModel;
@@ -277,7 +289,8 @@ void SGOpenAITranslateLyrics(NSString *trackID, NSArray *lines, NSString *langua
         }
         if (!hasText) { done([texts copy], nil); return; }
         NSString *instruction = SGLyricsTranslationInstructionForLanguage(format, languageTag);
-        NSString *memo = [NSString stringWithFormat:@"%@|%@|%ld|%@", trackID, languageTag, (long)format, instruction];
+        NSString *memo = [NSString stringWithFormat:@"%@|%@|%ld|%@|%@", trackID, languageTag, (long)format,
+            SGLyricsAIThinkingLevel(SGLyricsAIOpenAI) ?: @"automatic", instruction];
         NSArray *cached = SGTranslationMemoRead(&sg_done, trackID ? memo : nil, texts, model, base);
         if (cached) { done(cached, nil); return; }
         NSUInteger generation = SGLyricsCredentialGeneration(SGLyricsAIOpenAI);
@@ -288,7 +301,7 @@ void SGOpenAITranslateLyrics(NSString *trackID, NSArray *lines, NSString *langua
         NSString *requestProblem = nil;
         NSURLRequest *request = SGOpenAIRequest(instruction, prompt, format, &requestProblem);
         if (!request || !request.HTTPBody || request.HTTPBody.length > 1024 * 1024) { receive(nil, requestProblem ?: unreadable()); return; }
-        SGTranslationSend(transport, request, YES, ^BOOL { return generation == SGLyricsCredentialGeneration(SGLyricsAIOpenAI); }, ^(NSData *data, NSInteger status, NSError *error) {
+        SGLyricsAISendPreferringThinking(request, SGLyricsAIOpenAI, transport, YES, ^BOOL { return generation == SGLyricsCredentialGeneration(SGLyricsAIOpenAI); }, ^(NSData *data, NSInteger status, NSError *error) {
             if (generation != SGLyricsCredentialGeneration(SGLyricsAIOpenAI)) { receive(nil, SGLyricsKeyChangedProblem()); return; }
             NSString *problem = nil;
             NSArray *translated = nil;
@@ -330,6 +343,7 @@ static void askForBase(void) {
         NSString *base = [weakAlert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if (!SGOpenAICompletionURL(base) || !migrateKey()) return;
         [NSUserDefaults.standardUserDefaults setObject:base forKey:SGKeyLyricsOpenAIBaseURL];
+        SGLyricsAIForgetRecentModels(SGLyricsAIOpenAI);
         SGTranslationMemoClear(&sg_done);
         SGLyricsTranslationServiceSettingsChanged();
     }];
@@ -406,6 +420,7 @@ SGModRow *SGOpenAIPresetRow(void) {
             if (!migrateKey()) return;
             [NSUserDefaults.standardUserDefaults setObject:preset[@"base"] forKey:SGKeyLyricsOpenAIBaseURL];
             [NSUserDefaults.standardUserDefaults setObject:preset[@"model"] forKey:SGKeyLyricsOpenAIModel];
+            SGLyricsAIForgetRecentModels(SGLyricsAIOpenAI);
             SGLyricsTranslationServiceSettingsChanged();
             SGTranslationMemoClear(&sg_done);
         });
@@ -429,11 +444,13 @@ NSURLRequest *SGOpenAIRequest(NSString *system, NSString *prompt, SGLyricsReplyF
     if (!endpoint) { *problem = SGL(@"settings.translation.openai.error.settings", @"Check the translation service's base URL and model in Lyrics › Translation & AI."); return nil; }
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:endpoint];
     request.HTTPMethod = @"POST";
-    request.timeoutInterval = 60;
+    request.timeoutInterval = SGLyricsAIRequestTimeout();
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     [request setValue:[@"Bearer " stringByAppendingString:key] forHTTPHeaderField:@"Authorization"];
     NSMutableDictionary *body = [@{@"model": model, @"messages": @[
         @{@"role": @"system", @"content": system}, @{@"role": @"user", @"content": prompt}]} mutableCopy];
+    NSString *thinking = SGLyricsAIThinkingLevel(SGLyricsAIOpenAI);
+    if (thinking) body[@"reasoning_effort"] = thinking;
     if (format == SGLyricsReplyProse) body[@"max_tokens"] = @(SGLyricsAIProseOutputTokens(SGLyricsAIOpenAI));
     request.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
     return request;

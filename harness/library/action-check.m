@@ -68,6 +68,12 @@ static void checkLikedGlass(UIImageView *badge) {
         printf("PASS glass %ld: heart contrast %.2f:1\n", (long)style, contrast);
     }
     HARNESS_CHECK(palettes.count == 3);
+    SGRChooseLikedStyle(4);
+    HARNESS_CHECK(badge.image && badge.image != standard && detail.contents == (__bridge id)badge.image.CGImage);
+    HARNESS_CHECK(![wash.colors isEqual:original] && ![palettes containsObject:wash.colors]);
+    UIImage *sunset = badge.image;
+    SGRChooseLikedStyle(9);
+    HARNESS_CHECK(badge.image && badge.image != sunset && detail.contents == (__bridge id)badge.image.CGImage);
     selectStyle(0);
     HARNESS_CHECK(badge.image == standard && !badge.layer.borderWidth && !detail.borderWidth && [wash.colors isEqual:original]);
     [prefs setObject:prior forKey:SGRKeyLikedStyle];
@@ -104,6 +110,7 @@ BOOL SGRedesignAvailable(void) { return YES; }
 BOOL SGFlag(NSString *key, BOOL fallback) { return fallback; }
 BOOL SGEnabled(NSString *key) { return YES; }
 UIColor *SGRAccentColor(void) { return UIColor.orangeColor; }
+NSNotificationName const SGRAccentDidChangeNotification = @"FixtureAccentChange";
 static UIContentSizeCategory category;
 UIFont *SGCategoryCappedFont(UIFontTextStyle style, UIFontWeight weight, UIContentSizeCategory largest) {
     // Catalyst fixes Dynamic Type at Large. Supply the iOS footnote at the requested cap.

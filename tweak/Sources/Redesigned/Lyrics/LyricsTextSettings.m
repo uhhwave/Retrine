@@ -13,6 +13,11 @@ static NSString *percent(double value) {
     return [NSString stringWithFormat:SGL(@"settings.lyricslook.format.percent", @"%.0f%%"), value];
 }
 
+static NSString *textSize(SGRLyricsText text, NSInteger scale) {
+    NSUInteger rank = [SGRLyricsTextOrder() indexOfObject:@(text)];
+    return SGRLyricsPoints(SGRLyricsTextPoints(SGRLyricsLookNow().size, rank, scale, NO));
+}
+
 #pragma mark - one text's look
 
 @interface SGRLyricsTextStylePage : SGModPage
@@ -75,7 +80,7 @@ UIViewController *SGRLyricsTextLookPage(SGRLyricsText text) {
             SGRLyricsTextLook look = SGRLyricsTextLookOf(text);
             look.scale = lround(value);
             SGRSetLyricsTextLook(text, look);
-        }, ^NSString *(double value) { return percent(value); })];
+        }, ^NSString *(double value) { return textSize(text, lround(value)); })];
     [rows addObject:SGMenuRow(SGL(@"settings.lyricstext.style.weight.title", @"Weight"), SGRLyricsTextWeightNames(),
         ^NSString *{ return SGRLyricsTextWeightNames()[(NSUInteger)SGRLyricsTextLookOf(text).weight]; },
         ^(NSInteger index) {
@@ -99,8 +104,8 @@ UIViewController *SGRLyricsTextLookPage(SGRLyricsText text) {
     });
     reset.visible = ^BOOL { return !SGRLyricsTextLookIsDefault(text); };
     NSString *footer = text == SGRLyricsTextLyrics
-        ? SGL(@"settings.lyricstext.style.footer.lyrics", @"Size multiplies the size its place in the order gives it. The lyrics keep their brightness, so the words being sung stand out as before.")
-        : SGL(@"settings.lyricstext.style.footer.other", @"Size multiplies the size its place in the order gives it. 100% is the usual look.");
+        ? SGL(@"settings.lyricstext.style.footer.lyrics", @"The preview size in pt follows the base size and order. Lyrics keep their brightness so sung words stand out.")
+        : SGL(@"settings.lyricstext.style.footer.other", @"The preview size in pt follows the base size and order. Default brightness is 100%.");
     SGRLyricsTextStylePage *page = [[SGRLyricsTextStylePage alloc] initWithTitle:SGRLyricsTextName(text) intro:nil
         sections:@[SGNotedSection(nil, rows, footer), SGSection(nil, @[reset])] footer:nil];
     owner = page;
@@ -119,7 +124,7 @@ UIViewController *SGRLyricsTextLookPage(SGRLyricsText text) {
 
 - (instancetype)init {
     if (!(self = [super initWithStyle:UITableViewStyleInsetGrouped])) return nil;
-    self.title = SGL(@"settings.lyricstext.title", @"Text sizes");
+    self.title = SGL(@"settings.lyricstext.title", @"Lyrics order and style");
     return self;
 }
 
@@ -173,7 +178,7 @@ UIViewController *SGRLyricsTextLookPage(SGRLyricsText text) {
     // Its place's size, then how the text's own page sets it.
     SGRLyricsTextLook look = SGRLyricsTextLookOf(text);
     NSMutableArray<NSString *> *summary = [NSMutableArray arrayWithObjects:sizes[MIN((NSUInteger)path.row, sizes.count - 1)],
-                                           percent(look.scale), SGRLyricsTextWeightNames()[(NSUInteger)look.weight], nil];
+                                           textSize(text, look.scale), SGRLyricsTextWeightNames()[(NSUInteger)look.weight], nil];
     if (text != SGRLyricsTextLyrics) {
         [summary addObject:[NSString stringWithFormat:SGL(@"settings.lyricstext.summary.brightness", @"Brightness %@"), percent(look.brightness)]];
     }
@@ -217,5 +222,5 @@ UIViewController *SGRLyricsTextLookPage(SGRLyricsText text) {
 @end
 
 SGModRow *SGRLyricsTextSizesRow(void) {
-    return SGPageRow(SGL(@"settings.lyricstext.row.title", @"Text sizes"), ^UIViewController *{ return [SGRLyricsTextPage new]; });
+    return SGPageRow(SGL(@"settings.lyricstext.row.title", @"Sizes by lyric type"), ^UIViewController *{ return [SGRLyricsTextPage new]; });
 }

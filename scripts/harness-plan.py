@@ -9,35 +9,43 @@ Python 3 standard library only: the plan job runs on ubuntu with no Apple SDK.
 
     harness-plan.py explain <path>...
     harness-plan.py plan --changed-from <file|-> [--all] [--github-output PATH]
-    harness-plan.py run --names "Pitch" "Palette"
+    harness-plan.py run [--reuse-receipts] --names "Pitch" "Palette"
     harness-plan.py run --shard 1/5 --names pitch,palette
+    harness-plan.py check-receipts --base SHA --head SHA [--tier weekly|full] [--scope host|sim|all] [--json]
 """
 
 import argparse
 import ast
 from collections import Counter
+from difflib import SequenceMatcher
+import errno
+import hashlib
 try:
     import fcntl
 except ImportError:  # Windows: plan/explain work; running harnesses needs a Mac host
     fcntl = None
 import io
 import json
+import math
 import os
+import platform
 import plistlib
 import posixpath
 import re
 import runpy
 import select
 import shlex
+import shutil
 import signal
 import socket
+import sqlite3
 import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import time
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, closing, contextmanager, nullcontext
 from functools import lru_cache
 from pathlib import Path
 
@@ -53,6 +61,8 @@ HARNESSES = [
      "run": "bash harness/shader-port/check.sh && bash harness/shader-port/native-cards.sh && bash harness/shader-port/draft.sh && bash vendor/clover-wgsl/smoke.sh"},
     {"name": "DJ queue", "dir": "dj-queue", "theos": True,
      "run": "sh harness/dj-queue/check.sh"},
+    {"name": "Retrine DJ", "dir": "vitrine-dj",
+     "run": "sh harness/vitrine-dj/build.sh && cd harness/vitrine-dj && ./build/vitrine-dj"},
     {"name": "Glass notice", "dir": "glass-notice", "theos": True,
      "run": "sh harness/glass-notice/check.sh"},
     {"name": "Tab organizer backup", "dir": "backup", "weight": 8, "simulator": True,
@@ -90,7 +100,7 @@ HARNESSES = [
      "run": "sh harness/action-row/large-title-check.sh"},
     {"name": "Album cover menu", "dir": "album-cover-menu",
      "run": "sh harness/album-cover-menu/check.sh"},
-    {"name": "Album cover choices", "dir": "album-covers",
+    {"name": "Album cover choices", "dir": "album-covers", "theos": True,
      "run": "python3 harness/album-covers/check.py && sh harness/artwork-studio/check.sh"},
     {"name": "Local cover election", "dir": "animated-covers", "theos": True, "weight": 12, "simulator": True,
      "run": "python3 harness/animated-covers/check.py"},
@@ -101,6 +111,8 @@ HARNESSES = [
      "builders": ["harness/artist/build.sh"],
      "run": "python3 harness/artist/title-check.py --logos"},
     {"name": "Artist hidden releases", "dir": "artist", "theos": True, "weight": 10, "simulator": True,
+     "inputs": ["tweak/layout/Library/Application Support/Retrine.bundle/uk.lproj/Localizable.strings",
+                "tweak/layout/Library/Application Support/Retrine.bundle/ko.lproj/Localizable.strings"],
      "builders": ["harness/artist/build.sh"],
      "run": "python3 harness/artist/hidden-releases-check.py"},
     {"name": "Header decoder suspension", "dir": "album", "theos": True, "weight": 19, "simulator": True,
@@ -166,6 +178,10 @@ HARNESSES = [
      "run": "sh harness/audio-effects/build.sh format && harness/audio-effects/build/audio-format-check"},
     {"name": "Audio effects presets", "dir": "audio-effects",
      "run": "sh harness/audio-effects/build.sh presets && harness/audio-effects/build/preset-files-check"},
+    {"name": "Audio effects ambient", "dir": "audio-effects",
+     "run": "sh harness/audio-effects/build.sh && harness/audio-effects/build/audio-effects ambient"},
+    {"name": "Audio effects output chain", "dir": "audio-effects", "theos": True, "weight": 12, "simulator": True,
+     "run": "sh harness/audio-effects/chain-check.sh"},
     {"name": "Automatic translation settings", "dir": "auto-translation-settings",
      "run": "sh harness/auto-translation-settings/check.sh"},
     {"name": "AutoEq offline", "dir": "autoeq",
@@ -178,7 +194,7 @@ HARNESSES = [
      "run": "sh harness/driver/auth-check.sh && sh harness/driver/command-check.sh && python3 harness/driver/phone-check.py"},
     {"name": "Fluid clips", "dir": "fluid-clip",
      "run": "sh harness/fluid-clip/build.sh && harness/fluid-clip/build/fluid-clip"},
-    {"name": "Haptic track", "dir": "haptics",
+    {"name": "Haptic track", "dir": "haptics", "theos": True,
      "run": "sh harness/haptics/build.sh && harness/haptics/build/track"},
     {"name": "Hangul pronunciation", "dir": "hangul-pronunciation",
      "run": "bash harness/hangul-pronunciation/check.sh && bash harness/hangul-pronunciation/settings.sh"},
@@ -186,7 +202,9 @@ HARNESSES = [
      "run": "python3 harness/liveprog-guard/run.py"},
     {"name": "Gesture hold speed", "dir": "gesture-hold",
      "run": "sh harness/gesture-hold/check.sh"},
-    {"name": "Head gestures", "dir": "head-gestures", "simulator": "HEAD_GESTURES_SIM",
+    {"name": "Tab actions and start page", "dir": "tap-actions", "theos": True,
+     "run": "sh harness/tap-actions/check.sh"},
+    {"name": "Head gestures", "dir": "head-gestures", "theos": True, "simulator": "HEAD_GESTURES_SIM",
      "run": "sh harness/head-gestures/build.sh && harness/head-gestures/build/head-gestures"},
     {"name": "Keyboard commands", "dir": "keyboard-commands",
      "run": "sh harness/keyboard-commands/build.sh"},
@@ -208,6 +226,8 @@ HARNESSES = [
      "run": "sh harness/lyrics-pip/build.sh && harness/lyrics-pip/build/lyrics-pip"},
     {"name": "Lyrics sources", "dir": "lyrics-sources",
      "run": "sh harness/lyrics-sources/build.sh"},
+    {"name": "Lyrics words", "dir": "lyrics-words",
+     "run": "sh harness/lyrics-words/build.sh"},
     {"name": "Genius lyrics", "dir": "genius-lyrics",
      "run": "sh harness/genius-lyrics/build.sh"},
     {"name": "Offline lyrics store", "dir": "lyrics-store",
@@ -250,7 +270,7 @@ HARNESSES = [
      "builders": ["harness/player/build.sh", "harness/now-playing-bar/check.sh"],
      "run": "sh harness/player/lyrics-layout-check.sh"},
     {"name": "Player lyrics open", "dir": "player", "theos": True, "weight": 9, "simulator": True,
-     "builders": ["harness/player/build.sh"], "run": "python3 harness/player/ui-check.py lyrics-open lyrics-open-offline lyrics-placeholder lyrics-placeholder-line"},
+     "builders": ["harness/player/build.sh"], "run": "python3 harness/player/ui-check.py lyrics-open lyrics-open-offline lyrics-placeholder lyrics-placeholder-line offline-lyrics-toggle"},
     {"name": "Player Connect volume", "dir": "player", "theos": True,
      "run": "sh harness/player/volume-check.sh"},
     {"name": "Player volume layout", "dir": "player",
@@ -283,7 +303,7 @@ HARNESSES = [
      "run": "sh harness/player/floating-pills-check.sh"},
     {"name": "Queue history", "dir": "queue-history",
      "run": "sh harness/queue-history/check.sh"},
-    {"name": "Queue toast", "dir": "queue-toast",
+    {"name": "Queue toast", "dir": "queue-toast", "theos": True,
      "run": "sh harness/queue-toast/check.sh"},
     {"name": "Queue playing bars", "dir": "player",
      "run": "sh harness/player/queue-check.sh"},
@@ -328,6 +348,10 @@ HARNESSES = [
      "run": "sh harness/prefs/check.sh"},
     {"name": "Radio modes", "dir": "radio-modes",
      "run": "sh harness/radio-modes/build.sh"},
+    {"name": "Live radio playback", "dir": "live-radio",
+     "run": "sh harness/live-radio/check.sh"},
+    {"name": "Redesign radio browsing", "dir": "tabbar", "theos": True, "weight": 8, "simulator": True,
+     "builders": ["harness/tabbar/build.sh"], "run": "sh harness/tabbar/radio-check.sh"},
     {"name": "Right-to-left layout", "dir": "rtl", "theos": True, "weight": 8, "simulator": True,
      "run": "sh harness/rtl/check.sh"},
     {"name": "Song audio retention", "dir": "song-audio",
@@ -342,14 +366,28 @@ HARNESSES = [
      "run": "sh harness/sleep-timer/build.sh && harness/sleep-timer/build/sleep-timer"},
     {"name": "Spicy lyrics", "dir": "spicy-lyrics",
      "run": "sh harness/spicy-lyrics/build.sh"},
-    {"name": "SponsorBlock", "dir": "sponsorblock",
+    {"name": "SponsorBlock", "dir": "sponsorblock", "theos": True,
      "run": "sh harness/sponsorblock/build.sh"},
-    {"name": "SponsorBlock screens", "dir": "onboarding", "weight": 12, "simulator": True,
+    {"name": "SponsorBlock screens", "dir": "onboarding", "weight": 14, "simulator": True,
+     "inputs": ["tweak/layout/Library/Application Support/Retrine.bundle/en.lproj/Localizable.strings",
+                "tweak/layout/Library/Application Support/Retrine.bundle/ko.lproj/Localizable.strings",
+                "tweak/layout/Library/Application Support/Retrine.bundle/es.lproj/Localizable.strings",
+                "tweak/layout/Library/Application Support/Retrine.bundle/vi.lproj/Localizable.strings",
+                "tweak/layout/Library/Application Support/Retrine.bundle/ru.lproj/Localizable.strings",
+                "tweak/layout/Library/Application Support/Retrine.bundle/zh-Hans.lproj/Localizable.strings",
+                "tweak/layout/Library/Application Support/Retrine.bundle/cs.lproj/Localizable.strings",
+                "tweak/layout/Library/Application Support/Retrine.bundle/uk.lproj/Localizable.strings"],
      "run": "sh harness/onboarding/sponsorblock-check.sh"},
+    {"name": "Trim silence", "dir": "trim-silence", "theos": True,
+     "run": "sh harness/trim-silence/build.sh"},
     {"name": "UI refinements album menu", "dir": "ui-refinements", "theos": True,
      "run": "sh harness/ui-refinements/menu-check.sh"},
     {"name": "Update offline", "dir": "update",
      "run": "sh harness/update/offline-check.sh"},
+    {"name": "Update page", "dir": "update", "weight": 8, "simulator": True,
+     "inputs": ["tweak/layout/Library/Application Support/Retrine.bundle/en.lproj/Localizable.strings",
+                "tweak/layout/Library/Application Support/Retrine.bundle/ko.lproj/Localizable.strings"],
+     "run": "sh harness/update/page-check.sh"},
     {"name": "Visualizer", "dir": "visualiser",
      "run": "sh harness/visualiser/build.sh && harness/visualiser/build/spectrum"},
     {"name": "Plan label", "dir": "plan-label", "theos": True,
@@ -654,6 +692,10 @@ def reference_paths(text, script_dir):
                     resolved = resolve_path_token(part, script_dir)
                     if resolved:
                         (search_dirs if resolved[1] else files).add(resolved[0])
+                        # A direct relative assignment can name a whole source tree
+                        # (ENGINE, SING), not just an include search path.
+                        if resolved[1] and part.startswith("../") and resolved[0].startswith(TWEAK + "/"):
+                            positional_dirs.add(resolved[0])
             else:
                 is_search_flag = any(token.startswith(flag) and len(token) > len(flag) for flag in SEARCH_PATH_FLAGS)
                 from_search_prev = prev in SEARCH_PATH_FLAGS
@@ -726,6 +768,48 @@ def expanded_loops(text):
     return bodies, text
 
 
+def shell_source(text):
+    """Strip standalone comments while leaving embedded source intact."""
+    quote = None
+    documents = []
+    for line in text.splitlines(keepends=True):
+        if documents:
+            yield line
+            if line.rstrip("\n").lstrip("\t") == documents[0]:
+                documents.pop(0)
+            continue
+        if not quote and line.lstrip().startswith("#"):
+            if re.match(r"\s*#\s*(?:import|include)\b", line):
+                yield line
+            else:
+                yield "\n"
+            continue
+        yield line
+        i = 0
+        while i < len(line):
+            char = line[i]
+            if char == "\\" and quote != "'":
+                i += 2
+                continue
+            if quote:
+                if char == quote:
+                    quote = None
+            elif char in "'\"":
+                quote = char
+            elif char == "#" and (not i or line[i - 1] in " \t;|&()"):
+                break
+            elif line.startswith("<<<", i):
+                i += 3
+                continue
+            elif line.startswith("<<", i):
+                match = re.match(r"""<<-?\s*(?:'([^']+)'|"([^"]+)"|\\?([\w.-]+))""", line[i:])
+                if match:
+                    documents.append(next(value for value in match.groups() if value))
+                    i += match.end()
+                    continue
+            i += 1
+
+
 def script_refs(script_rel, hdir):
     """Repo paths (files, search_dirs, build_dirs) a build/check script uses."""
     try:
@@ -733,6 +817,7 @@ def script_refs(script_rel, hdir):
     except OSError:
         return set(), set(), set()
     script_dir = posixpath.dirname(script_rel)
+    raw_text = "".join(shell_source(raw_text))
     text = raw_text.replace("\\\n", " ")
     values = shell_vars(text, script_dir)
     text = normalize_dirname(text, script_dir)
@@ -855,6 +940,7 @@ def derive_deps(harness, *, shared_dir=False):
     if harness.get("simulator"):
         deps.add("harness/sim-pool.py")
     roots = set()
+    script_dirs = set()
 
     # Follow executed runners, not every script beside them (manual/mutation runners stay out).
     entries = entry_scripts(harness)
@@ -877,6 +963,7 @@ def derive_deps(harness, *, shared_dir=False):
         if rel.endswith(".sh"):
             s_files, s_search, s_build = script_refs_for(rel)
             roots |= s_search
+            script_dirs.update(s_build)
             for path in s_files:
                 compiled.add(path)
                 if path.startswith(hdir + "/"):
@@ -915,6 +1002,7 @@ def derive_deps(harness, *, shared_dir=False):
 
     # Quoted imports of the harness's own sources and of everything found above,
     # then the transitive closure.
+    direct = deps.union(harness.get("inputs", ()))
     queue = list(deps - (read_only - compiled))
     seen = set(queue)
     own_seed = own_used if shared_dir else own_all
@@ -941,8 +1029,10 @@ def derive_deps(harness, *, shared_dir=False):
     # directories keep the directory rule at selection time; shared directories
     # select per-harness using ``own_used``.
     deps = {rel for rel in deps if not rel.startswith(hdir + "/")}
+    deps.update(harness.get("inputs", ()))
     own = sorted(own_used) if shared_dir else own_all
-    return own, sorted(deps)
+    imported = [rel for rel in deps - direct if not any(rel.startswith(d + "/") for d in script_dirs)]
+    return own, sorted(deps), sorted(imported)
 
 
 def script_refs_for(script_rel):
@@ -1017,6 +1107,9 @@ def script_calls(script_rel):
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
                 continue
+            if (isinstance(node.func, ast.Name) and node.func.id == "run" and len(node.args) >= 2
+                    and value(node.args[0]) in ("sh", "bash", "python", "python3")):
+                keep(value(node.args[1]), invoked=True)
             if isinstance(node.func, ast.Attribute):
                 if node.func.attr in {"read_text", "read_bytes"}:
                     keep(value(node.func.value), read_only=True)
@@ -1110,10 +1203,11 @@ def build_index():
         index = []
         for harness in HARNESSES:
             shared_dir = dir_counts[harness["dir"]] > 1
-            own, deps = derive_deps(harness, shared_dir=shared_dir)
+            own, deps, imported = derive_deps(harness, shared_dir=shared_dir)
             entry = dict(harness)
             entry["files"] = own
             entry["deps"] = deps
+            entry["imported"] = imported
             entry["shared_dir"] = shared_dir
             entry["weight"] = harness_weight(harness, deps)
             entry["always"] = not any(rel.startswith(TWEAK + "/") for rel in deps)
@@ -1194,11 +1288,331 @@ def registry_parts(source, *, check_runtime=False):
     return (prefix, suffix), entries
 
 
-def read_base_planner():
-    base = os.environ.get("HARNESS_PLAN_BASE", "")
+def read_base_file(path, base):
+    if base is None:
+        base = os.environ.get("HARNESS_PLAN_BASE", "")
     if not re.fullmatch(r"[0-9a-fA-F]{40}", base):
         raise ValueError("missing or invalid HARNESS_PLAN_BASE")
-    return subprocess.check_output(["git", "show", base + ":" + PLANNER_PATH], cwd=REPO)
+    return subprocess.check_output(["git", "show", base + ":" + path], cwd=REPO, stderr=subprocess.PIPE)
+
+
+def read_base_planner(base=None):
+    return read_base_file(PLANNER_PATH, base)
+
+
+HEADER_LEXEMES = re.compile(r'''//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|/\*|\*/|["']''', re.S)
+IDENT = r"[A-Za-z_][A-Za-z_0-9]*"
+PROJECT_NAME = r"SG[A-Z_][A-Za-z_0-9]*"
+RESERVED_WORDS = set("""
+    auto break case char const continue default do double else enum extern float for goto if inline int
+    long register restrict return short signed sizeof static struct switch typedef union unsigned void
+    volatile while asm bool class constexpr delete false friend namespace new operator private protected
+    public template this throw true try typename using virtual YES NO nil NULL self super
+""".split())
+
+
+def balance(code, stack):
+    for token in re.findall(r"[(){}\[\]]", code):
+        if token in "([{":
+            stack.append(token)
+        elif not stack or stack.pop() != {")": "(", "]": "[", "}": "{"}[token]:
+            raise ValueError("unbalanced declaration")
+
+
+def header_units(text):
+    """Split only at file scope. Keep opaque declarations and conditional regions intact."""
+    if re.search(r"\\[ \t]*(?:\n|$)|\?\?|%:|##|__LINE__|__COUNTER__|__builtin_LINE|__TIMESTAMP__|\x00|\r", text):
+        raise ValueError("position-sensitive or preprocessing syntax")
+
+    def clean(match):
+        token = match.group()
+        if token in ('"', "'", "/*", "*/") or (token.startswith("/*") and "/*" in token[2:]):
+            raise ValueError("malformed comment or literal")
+        if token.startswith("/"):
+            return " " + "\n" * token.count("\n")
+        return token
+
+    source = HEADER_LEXEMES.sub(clean, text)
+    units, pending, stack, regions = [], [], [], []
+    objc = False
+    for raw, line in zip(text.split("\n"), source.split("\n")):
+        code = HEADER_LEXEMES.sub('""', line).strip()
+        if code.startswith("#"):
+            if pending or not (directive := re.match(r"#\s*(\w+)", code)):
+                raise ValueError("embedded or malformed directive")
+            op = directive[1]
+            protected = bool(regions) or op != "define"
+            if op in ("if", "ifdef", "ifndef"):
+                regions.append(False)
+            elif op in ("else", "elif", "endif"):
+                if not regions or (regions[-1] and op != "endif"):
+                    raise ValueError("unbalanced conditional")
+                if op == "endif":
+                    regions.pop()
+                elif op == "else":
+                    regions[-1] = True
+            units.append((raw, None if protected else line.strip(), not regions))
+            continue
+        if not pending and not code:
+            units.append((raw, None if regions else "", not regions))
+            continue
+        pending.append((raw, line.strip()))
+        balance(code, stack)
+        for token in re.findall(r"@(?:interface|protocol|end)\b", code):
+            if objc == (token != "@end"):
+                raise ValueError("unbalanced Objective-C declaration")
+            objc = not objc
+        if not objc and not stack and code.endswith((";", "}", "@end")):
+            unit = " ".join(s for _, s in pending if s)
+            units.append(("\n".join(r for r, _ in pending), None if regions else unit, not regions))
+            pending.clear()
+    if pending or regions:
+        raise ValueError("incomplete header")
+    return units
+
+
+def earlier_types(code, objects, scalars):
+    if not code or code.startswith("#") or '"' in code or "'" in code:
+        return
+    forward = re.fullmatch(rf"@class\s+({IDENT}(?:\s*,\s*{IDENT})*)\s*;", code)
+    if forward:
+        objects.update(re.findall(IDENT, forward[1]))
+        return
+    enum = re.fullmatch(rf"typedef NS_ENUM\(\s*NSU?Integer\s*,\s*({IDENT})\s*\)\s*\{{[^{{}}]+\}}\s*;", code)
+    if enum:
+        scalars.add(enum[1])
+        return
+    proto = re.fullmatch(rf"(?:extern\s+)?({IDENT}(?:<\w+\s*\*>)?)(\s*\*+|\s+){PROJECT_NAME}\s*\(([^;{{}}]*)\)\s*;", code)
+    if proto:
+        if "*" in proto[2]:
+            objects.add(proto[1])
+        elif proto[1][0].isupper():
+            scalars.add(proto[1])
+        # A bare identifier in a parameter list can be a K&R parameter name.
+        for arg in re.split(r",\s*", proto[3]):
+            match = re.fullmatch(r"([A-Z]\w*)(\s*\*+|\s+)\s*[a-z]\w*", arg.strip())
+            if match:
+                (objects if "*" in match[2] else scalars).add(match[1])
+    if proto or code.startswith(("@interface ", "@protocol ")):
+        objects.update(re.findall(r"(?:\(|@property\s*(?:\([^)]*\)\s*)?)\s*([A-Z]\w*(?:<\w+\s*\*>)?)\s*\*", code))
+
+
+def check_parameters(args, value, *, block=True):
+    if args.strip() == "void":
+        return
+    # ARC infers ownership for object double pointers only in parameter position.
+    parameter = rf"{value}(?:(?<=\*)\*)?"
+    params = set()
+    while True:
+        arg = re.match(rf"{parameter}(?:(?:(?<=\*)\s*|\s+)([a-z]\w*))?\s*(,|$)", args.strip(), re.ASCII)
+        if not arg and block:
+            arg = re.match(rf"(?:void|{value})\s*\(\^\s*([a-z]\w*)\)\s*\(([^()]*)\)\s*(,|$)", args.strip(), re.ASCII)
+            if arg:
+                check_parameters(arg[2], value, block=False)
+        if not arg or arg[1] in params or arg[1] in RESERVED_WORDS:
+            raise ValueError("unsupported parameter or non-prototype")
+        if arg[1]:
+            params.add(arg[1])
+        if not arg.groups()[-1]:
+            return
+        args = args.strip()[arg.end():]
+
+
+def declaration_names(code, framework, objects, scalars):
+    """Accept only project-owned symbols and types available at this declaration."""
+    name = PROJECT_NAME
+    macro = re.fullmatch(rf"#\s*define\s+({name})(?:\(([^()]*)\))?(?:\s+(.+))?", code)
+    if macro:
+        params = macro[2].split(",") if macro[2] else []
+        params = [p.strip() for p in params]
+        body = HEADER_LEXEMES.sub('""', macro[3] or "")
+        if (len(set(params)) == len(params) and all(re.fullmatch(IDENT, p) for p in params)
+                and not re.search(r'#|\\|__VA_|_Pragma|__has_|__attribute__', macro[3] or "")):
+            stack = []
+            balance(body, stack)
+            if not stack:
+                return {macro[1]}
+        raise ValueError("unsupported macro")
+    if re.fullmatch(rf"@class\s+{name}(?:\s*,\s*{name})*\s*;", code):
+        return set(re.findall(name, code))
+
+    scalar = r"int|double|float|long"
+    obj = set(objects)
+    if framework:
+        scalar += r"|BOOL|NSInteger|NSUInteger|NSTimeInterval"
+        obj.update(("NSString", "NSArray", "NSObject", "NSURL", "NSDictionary"))
+    if framework == "UIKit":
+        scalar += r"|CGFloat"
+    scalar = rf"(?:{scalar})"
+    classes = "|".join(map(re.escape, sorted(obj)))
+    value = rf"(?:{scalar}|(?:{classes})\s*\*)" if obj else scalar
+    typed = rf"{value}(?:(?<=\*)\s*|\s+)"
+    constant = re.fullmatch(rf"extern\s+(?:(?:const\s+)?{scalar}\s+|{typed}const\s+)({name})\s*;", code)
+    if constant:
+        return {constant[1]}
+    if scalars:
+        value = "(?:" + "|".join([value, *sorted(scalars)]) + ")"
+        typed = rf"{value}(?:(?<=\*)\s*|\s+)"
+    prototype = re.fullmatch(rf"(?:extern\s+)?(?:void\s+|{typed})({name})\s*\((.*)\)\s*;", code)
+    if prototype:
+        check_parameters(prototype[2], value)
+        return {prototype[1]}
+    if framework:
+        constant = re.fullmatch(rf'static\s+NSString\s*\*\s*const\s+({name})\s*=\s*@"[^"\\]*"\s*;', code)
+        if constant:
+            return {constant[1]}
+    constant = re.fullmatch(rf"static\s+const\s+(?!BOOL){scalar}\s+({name})\s*=\s*(?:0|[1-9]\d{{0,3}})\s*;", code)
+    if constant:
+        return {constant[1]}
+
+    enum = re.fullmatch(rf"(?:typedef\s+)?enum(?:\s+({name}))?\s*\{{([^{{}}]+)\}}\s*({name})?\s*;", code)
+    if framework and code.startswith("typedef NS_ENUM"):
+        enum = re.fullmatch(rf"typedef NS_ENUM\(\s*NSU?Integer\s*,\s*({name})\s*\)\s*\{{([^{{}}]+)\}}\s*();", code)
+    if enum and (code.startswith("typedef") == bool(enum[3]) or code.startswith("typedef NS_ENUM")):
+        names = {n for n in (enum[1], enum[3]) if n}
+        for field in enum[2].rstrip().removesuffix(",").split(","):
+            match = re.fullmatch(rf"\s*({name})(?:\s*=\s*(?:0|[1-9]\d{{0,3}}))?\s*", field)
+            if not match or match[1] in names:
+                raise ValueError("unsupported enum member")
+            names.add(match[1])
+        return names
+    struct = re.fullmatch(rf"(?:typedef\s+)?struct(?:\s+({name}))?\s*\{{([^{{}}]+)\}}\s*({name})?\s*;", code)
+    if struct and (struct[1] or struct[3]) and code.startswith("typedef") == bool(struct[3]):
+        names = {n for n in (struct[1], struct[3]) if n}
+        body = struct[2]
+        member = rf"{scalar}\s+({IDENT})"
+    else:
+        objc = re.fullmatch(rf"(?:@interface\s+({name})\s*:\s*NSObject|@protocol\s+({name}))\s+(.*?)@end", code)
+        if not objc or (objc[1] and not framework):
+            raise ValueError("unsupported declaration, type or inline body")
+        names = {objc[1] or objc[2]}
+        body = objc[3]
+        member = rf"(?:@property\s*(?:\(nonatomic(?:,\s*readonly)?\)\s*)?{scalar}\s+|[-+]\s*\((?:void|{scalar})\)\s*)({IDENT})"
+    if body.strip() and not body.strip().endswith(";"):
+        raise ValueError("incomplete member")
+    for field in body.strip().split(";")[:-1]:
+        match = re.fullmatch(member, field.strip())
+        if not match or match[1] in names or match[1] in RESERVED_WORDS or match[1].startswith("_"):
+            raise ValueError("unsupported member")
+        names.add(match[1])
+        if field.strip().startswith("@property"):
+            names.add("set" + match[1][0].upper() + match[1][1:])
+    return names
+
+
+def header_delta(old, new):
+    if old == new:
+        raise ValueError("no content difference")
+    if old.endswith("\n") and not new.endswith("\n"):
+        raise ValueError("missing final newline")
+    before, after = header_units(old), header_units(new)
+    names, remainder, identifiers = set(), [], set()
+    seen = [set(), set()]
+    objects, scalars = set(), set()
+    pointer = False
+
+    def keys(units):
+        return [(raw if code is None else code, code is None, top) for raw, code, top in units]
+
+    for tag, i, j, k, l in SequenceMatcher(None, keys(before), keys(after), autojunk=False).get_opcodes():
+        if tag == "equal":
+            for raw, code, top in before[i:j]:
+                if top:
+                    earlier_types(code, objects, scalars)
+                remainder.append(code if code is not None else raw)
+            continue
+        for side, (units, start, end) in enumerate(((before, i, j), (after, k, l))):
+            prefix = [raw.strip() for raw, code, top in units[:start] if code is None and top]
+            framework = None
+            for lib in ("Foundation", "UIKit"):
+                if f"#import <{lib}/{lib}.h>" in prefix:
+                    framework = lib
+            for raw, code, _ in units[start:end]:
+                if code is None:
+                    raise ValueError("directive or conditional changed")
+                if code:
+                    declared = declaration_names(code, framework, objects, scalars)
+                    if not code.startswith("#"):
+                        identifiers.update(re.findall(IDENT, code))
+                        pointer |= "*" in code or "^" in code
+                    if seen[side].intersection(declared):
+                        raise ValueError("multiple declarations of one name")
+                    seen[side].update(declared)
+                    names.update(declared)
+                    remainder.append(re.sub(r"\b(?:" + "|".join(sorted(declared)) + r")\b", "", code))
+    if pointer and re.search(r"(?i)nullable|nonnull|null_unspecified|null_resettable", old + "\n" + new):
+        raise ValueError("nullability context")
+    rest = HEADER_LEXEMES.sub(lambda m: " " if m[0].startswith("/") else m[0], "\n".join(remainder))
+    if identifiers.intersection(re.findall(r"#\s*define\s+(" + IDENT + ")", rest)):
+        raise ValueError("macro in declaration")
+    if any(name in rest for name in names):
+        raise ValueError("name used elsewhere in header")
+    return names, identifiers - names
+
+
+def selection_for_changes(index, changed, base, reasons):
+    @lru_cache(maxsize=None)
+    def usage(rel):
+        text = (REPO / rel).read_bytes().decode("utf-8", "replace").replace("\\\r\n", "").replace("\\\n", "")
+        script = rel.endswith((".sh", ".py"))
+        executable = "".join(shell_source(text)) if rel.endswith(".sh") else text
+        walk = (script or not rel.startswith(("tweak/", "vendor/"))) and re.search(
+            r"\b(?:r?glob|opendir|readdir)\s*\(|enumeratorAt|contentsOfDirectory", executable)
+        if script:
+            walk = walk or re.search(r"(?<!-)(?<!\.py )\bfind[ \t]+|[*?]\.h\b|\b(?:walk|iterdir|listdir|scandir)\s*\(", executable)
+        paste = False
+        if script or Path(rel).suffix in SOURCE_SUFFIXES | {".hpp", ".hh", ".cxx", ".xm", ".inl"}:
+            # Shell prefix removal and GNU comma elision cannot paste identifiers.
+            tokens = executable
+            if rel.endswith(".sh"):
+                tokens = re.sub(r"\$\{\w+##[^{}]*\}|/\^## ", "", tokens)
+            elif not script and "##" in tokens:
+                tokens = HEADER_LEXEMES.sub(" ", tokens)
+            paste = "%:%:" in tokens or "??=" in tokens or ("##" in tokens and
+                    "##" in re.sub(r",\s*##\s*__VA_ARGS__\b", "", tokens))
+        macros = set(re.findall(r"(?:#\s*define\s+|-[DU]\s*)(" + IDENT + ")", text))
+        return text, executable, bool(walk), paste, macros
+
+    def reached(entry, path, names, identifiers):
+        basename = posixpath.basename(path)
+        if (path not in entry.get("imported", ()) or basename in entry["run"]
+                or identifiers.intersection(re.findall(r"-[DU]\s*(" + IDENT + ")", entry["run"]))):
+            return True
+        if names and entry["shared_dir"]:
+            for rel in harness_files("harness/" + entry["dir"]):
+                if rel not in entry["files"] and any(n in usage(rel)[0] for n in names):
+                    return True
+        for rel in [*entry["files"], *entry["deps"]]:
+            if rel == path:
+                continue
+            text, executable, walk, paste, macros = usage(rel)
+            if walk or macros.intersection(identifiers) or names and (paste or any(n in text for n in names)):
+                return True
+            if basename in executable:
+                if Path(rel).suffix in SOURCE_SUFFIXES and not re.search(r'\b(?:u8|u|U|L)?R"[^()\s\\]*\(', executable):
+                    executable = re.sub(r"(?m)^[ \t]*//[^\n]*", "", IMPORT_RE.sub("", executable))
+                if basename in executable:
+                    return True
+        return any(n in entry["run"] for n in names)
+
+    for path in changed:
+        path = posixpath.normpath(path)
+        matches = selected_for(path, index)
+        if path.startswith(TWEAK + "/") and path.endswith(".h"):
+            try:
+                old = read_base_file(path, base).decode()
+                names, identifiers = header_delta(old, (REPO / path).read_bytes().decode())
+                kept = [h["name"] for h in index if h["name"] in matches and reached(h, path, names, identifiers)]
+                if len(kept) == len(matches):
+                    reasons.append(f"{path}: whole header (all dependents may use it)")
+                else:
+                    reasons.append(f"{path}: narrowed {len(matches)} to {len(kept)}")
+                matches = kept
+            except subprocess.CalledProcessError:
+                reasons.append(f"{path}: whole header (not found at base)")
+            except (OSError, ValueError) as error:
+                reasons.append(f"{path}: whole header ({error})")
+        yield path, matches
 
 
 def changed_registry_entries(old_source, new_source):
@@ -1268,7 +1682,7 @@ def in_tier(harness, tier):
     return tier == "weekly" or harness["name"] not in WEEKLY_ONLY
 
 
-def plan(index, changed, all_harnesses, *, max_shards=DEFAULT_MAX_SHARDS, tier=None):
+def plan(index, changed, all_harnesses, *, max_shards=DEFAULT_MAX_SHARDS, tier=None, base=None):
     tier = tier or ("full" if all_harnesses else "weekly")
     reasons = []
     always = [h["name"] for h in index if h["always"]]
@@ -1287,7 +1701,7 @@ def plan(index, changed, all_harnesses, *, max_shards=DEFAULT_MAX_SHARDS, tier=N
             reasons.append("run all: deleted or renamed away, a harness may still use it: " + ", ".join(gone))
         if not reasons and PLANNER_PATH in changed:
             try:
-                registry_names = changed_registry_entries(read_base_planner(), (REPO / PLANNER_PATH).read_bytes())
+                registry_names = changed_registry_entries(read_base_planner(base), (REPO / PLANNER_PATH).read_bytes())
             except (OSError, subprocess.CalledProcessError, SyntaxError, ValueError, TypeError,
                     RecursionError, MemoryError) as error:
                 reasons.append("run all: cannot isolate registry change: %s" % error)
@@ -1297,8 +1711,8 @@ def plan(index, changed, all_harnesses, *, max_shards=DEFAULT_MAX_SHARDS, tier=N
             if PLANNER_PATH in changed:
                 reasons.append("registry change selects: " + (", ".join(registry_names) or "(none)"))
             names = set(registry_names)
-            for path in changed:
-                names.update(selected_for(path, index))
+            for _, matches in selection_for_changes(index, changed, base, reasons):
+                names.update(matches)
             selected = [h for h in index if h["always"] or h["name"] in names]
     if always and not all_harnesses:
         for name in always:
@@ -1356,7 +1770,8 @@ def cmd_plan(args):
     elif not args.all:
         print("error: plan needs --changed-from <file|-> (or --all)", file=sys.stderr)
         return 2
-    selected, matrix, reasons = plan(index, changed, unknown, max_shards=max_shards, tier=tier)
+    selected, matrix, reasons = plan(index, changed, unknown, max_shards=max_shards, tier=tier,
+                                     base=getattr(args, "base", None))
     manifest = json.dumps({"tier": tier, "scope": "all" if args.all else "changed",
                            "selected": len(selected), "eligible": sum(in_tier(h, tier) for h in index),
                            "registered": len(index)}, separators=(",", ":"))
@@ -1472,7 +1887,13 @@ def runner_domains(script):
     if script in special:
         return special[script]
     domains = script_preference_domains(script) if script.endswith(".sh") else set()
-    for nested in script_calls(script)[1]:
+    try:
+        calls = script_calls(script)[1]
+    except SyntaxError as error:
+        # Python rejects the entire module before any nested command can run.
+        print(f"warning: cannot parse {script}: {error}", file=sys.stderr)
+        return domains
+    for nested in calls:
         # --clover runs just the primary executable, not the other Now playing checks.
         if script == "harness/shader-port/check.sh" and nested == "harness/now-playing/build.sh":
             domains.update(script_preference_domains(nested))
@@ -1520,22 +1941,18 @@ def order_simulators(harnesses):
     phone = "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"
     ios = [r for r in inventory.get("runtimes", []) if r["isAvailable"]
            and r["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-")]
-    first = ios[0]["identifier"] if ios else "first-available"
     last = ios[-1]["identifier"] if ios else "latest"
     versioned = [r for r in ios if r.get("version")]
     latest = max(versioned, key=lambda r: tuple(map(int, r["version"].split("."))))["identifier"] if versioned else last
 
     def profile(harness):
         name = harness["name"]
-        if name in ("Legacy tab bar", "Legacy sheet menus", "Head gestures"):
-            return phone, "com.apple.CoreSimulator.SimRuntime.iOS-26-5", 0
-        if name in ("Artist logo editor", "Artist hidden releases"):
-            return phone, first, 0
-        if name == "Page playing bars":
+        if name in ("Legacy tab bar", "Legacy sheet menus", "Head gestures",
+                    "Artist logo editor", "Artist hidden releases", "Page playing bars"):
             if inventory.get("devicetypes") and versioned:
-                resolve = runpy.run_path(str(REPO / "harness/album/playing-bars-check.py"))["simulator_profile"]
+                resolve = runpy.run_path(str(REPO / "harness/sim-pool.py"))["iphone_profile"]
                 try:
-                    runtime, device = resolve(versioned, inventory["devicetypes"])
+                    device, runtime = resolve(inventory, "17.4" if name == "Legacy sheet menus" else "17.0")
                     return device, runtime, 0
                 except RuntimeError as error:
                     print(f"warning: cannot group {name}: {error}", file=sys.stderr)
@@ -1607,40 +2024,293 @@ class HarnessInterrupted(KeyboardInterrupt):
 
 
 def harness_group_exists(process):
-    process.poll()
+    leader_alive = process.poll() is None
     try:
         os.killpg(process.pid, 0)
     except ProcessLookupError:
         return False
+    except PermissionError as error:
+        if error.errno != errno.EPERM:
+            raise
+        if leader_alive:
+            return True
+        # Darwin can report EPERM while the last grandchild is being reaped.
+        # Distinguish zombies from a live group we cannot signal.
+        groups = subprocess.check_output(["ps", "-A", "-o", "pgid=,stat="], text=True)
+        return any(pgid == str(process.pid) and not state.startswith("Z")
+                   for pgid, state in map(str.split, groups.splitlines()))
     return True
 
 
 def terminate_harness(process):
+    for signum in (signal.SIGTERM, signal.SIGKILL):
+        deadline = time.monotonic() + HARNESS_TERMINATION_GRACE_SECONDS
+        sent = False
+        while True:
+            if not sent:
+                try:
+                    os.killpg(process.pid, signum)
+                    sent = True
+                except ProcessLookupError:
+                    process.wait()
+                    return
+                except PermissionError as error:
+                    if error.errno != errno.EPERM:
+                        raise
+            if not harness_group_exists(process):
+                process.wait()
+                return
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(HARNESS_GROUP_POLL_SECONDS)
+    raise OSError(f"harness process group {process.pid} still active after SIGKILL deadline")
+
+
+TEMPLATE_MIN_SECONDS = 60
+TEMPLATE_IDLE_SECONDS = 15
+TEMPLATE_TIMEOUT_SECONDS = 240
+TEMPLATE_POLL_SECONDS = 1
+TEMPLATE_IDLE_CPU_PERCENT = 20
+
+
+def interrupt_simulator(signum, frame):
+    raise HarnessInterrupted(signum)
+
+
+@contextmanager
+def simulator_signals(handler):
+    with ExitStack() as stack:
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            stack.callback(signal.signal, sig, signal.signal(sig, handler))
+        yield
+
+
+@contextmanager
+def defer_simulator_interrupt():
+    pending = None
+
+    def defer(signum, frame):
+        nonlocal pending
+        pending = signum
+
     try:
-        os.killpg(process.pid, signal.SIGTERM)
-    except ProcessLookupError:
-        process.wait()
-        return
-    deadline = time.monotonic() + HARNESS_TERMINATION_GRACE_SECONDS
-    # Reap the terminating leader before probing its group: Darwin can report
-    # EPERM for killpg(0) while the last member is exiting.
-    try:
-        process.wait(timeout=HARNESS_TERMINATION_GRACE_SECONDS)
-    except subprocess.TimeoutExpired:
-        pass
-    while harness_group_exists(process):
-        if time.monotonic() >= deadline:
-            try:
-                os.killpg(process.pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-            break
-        time.sleep(HARNESS_GROUP_POLL_SECONDS)
-    process.wait()
-    # Grandchildren are reaped by their parent (or the OS after reparenting).
-    # Do not release shared resources while any member of the group remains.
-    while harness_group_exists(process):
-        time.sleep(HARNESS_GROUP_POLL_SECONDS)
+        with simulator_signals(defer):
+            yield
+    finally:
+        if pending:
+            raise HarnessInterrupted(pending)
+
+
+def simctl_output(*args, timeout=None):
+    return subprocess.check_output(["xcrun", "simctl", *args], text=True,
+                                   start_new_session=True, timeout=timeout).strip()
+
+
+def simulator_devices(runtime):
+    devices = json.loads(simctl_output("list", "devices", "-j"))["devices"]
+    return {device["udid"]: device for device in devices.get(runtime, [])}
+
+
+def simulator_data(device):
+    path = Path(device["dataPath"]) if device.get("dataPath") else (
+        Path.home() / "Library/Developer/CoreSimulator/Devices" / device["udid"] / "data")
+    if path.is_symlink() or not path.is_dir():
+        raise ValueError(f"missing simulator data: {path}")
+    return path
+
+
+def simulator_cpu(udid, timeout):
+    jobs = simctl_output("spawn", udid, "launchctl", "list", timeout=timeout)
+    running = set(re.findall(r"^\s*([1-9]\d*)\s", jobs, re.MULTILINE))
+    processes = subprocess.check_output(["ps", "-A", "-o", "pid=,ppid=,%cpu="], text=True,
+                                        env=dict(os.environ, LC_ALL="C"))
+    children = {}
+    usage = {}
+    for line in processes.splitlines():
+        pid, parent, cpu = line.split()
+        children.setdefault(parent, []).append(pid)
+        usage[pid] = float(cpu)
+    pending = list(running.intersection(usage))
+    if not pending:
+        raise ValueError("no running simulator services")
+    total = 0
+    while pending:
+        pid = pending.pop()
+        total += usage.pop(pid, 0)
+        pending.extend(children.pop(pid, ()))
+    return total
+
+
+def settle_template(udid):
+    start = time.monotonic()
+    deadline = start + TEMPLATE_TIMEOUT_SECONDS
+    idle_since = None
+    while (remaining := deadline - time.monotonic()) > 0:
+        cpu = simulator_cpu(udid, remaining)
+        now = time.monotonic()
+        if cpu < TEMPLATE_IDLE_CPU_PERCENT:
+            if idle_since is None:
+                idle_since = now
+            if now - start >= TEMPLATE_MIN_SECONDS and now - idle_since >= TEMPLATE_IDLE_SECONDS:
+                return
+        else:
+            idle_since = None
+        time.sleep(max(0, min(TEMPLATE_POLL_SECONDS, deadline - now)))
+    raise TimeoutError("template CPU did not settle")
+
+
+def simulator_entries(directory):
+    with os.scandir(directory) as entries:
+        for entry in entries:
+            if entry.is_dir(follow_symlinks=False):
+                yield from simulator_entries(entry.path)
+            else:
+                yield entry
+
+
+def remove_location_cache(data):
+    # locationd's class-2 cache files cannot be read during the offline UDID rewrite.
+    path = data
+    for part in ("Library", "Caches", "locationd", "locScoreInfo"):
+        path = path / part
+        try:
+            mode = path.lstat().st_mode
+        except FileNotFoundError:
+            return
+        if not stat.S_ISDIR(mode):
+            return
+    shutil.rmtree(path)
+
+
+def checkpoint_template(data):
+    remove_location_cache(data)
+    for entry in simulator_entries(data):
+        if not entry.name.endswith("-wal") or not entry.is_file(follow_symlinks=False):
+            continue
+        database = Path(entry.path[:-4])
+        try:
+            if not database.is_symlink() and database.is_file():
+                with closing(sqlite3.connect(database.as_uri() + "?mode=rw", uri=True)) as connection:
+                    connection.execute("PRAGMA wal_checkpoint(TRUNCATE);").fetchall()
+        except (OSError, sqlite3.Error) as error:
+            print(f"Template checkpoint {database}: {error}", file=sys.stderr)
+
+
+def rewrite_clone(data, template, clone):
+    if len(template) != len(clone) or template.lower() == clone.lower():
+        raise ValueError("invalid clone UDID")
+    ids = [(template.upper(), clone.upper()), (template.lower(), clone.lower())]
+    patterns = [(old.encode(codec), new.encode(codec)) for old, new in ids
+                for codec in ("ascii", "utf-16le")]
+    for verify in (False, True):
+        for entry in simulator_entries(data):
+            link = entry.is_symlink()
+            if not link and not entry.is_file(follow_symlinks=False):
+                continue
+            path = Path(entry.path)
+            original = os.readlink(path) if link else path.read_bytes()
+            updated = original
+            for old, new in ids if link else patterns:
+                if old in updated:
+                    if verify:
+                        raise ValueError(f"remaining template UDID in {path}")
+                    updated = updated.replace(old, new)
+            if updated != original:
+                if link:
+                    path.unlink()
+                    path.symlink_to(updated)
+                else:
+                    with path.open("r+b") as stream:
+                        stream.write(updated)
+
+
+@contextmanager
+def new_simulator(pool, operation, *args):
+    with ExitStack() as cleanup:
+        with defer_simulator_interrupt():
+            result = subprocess.run(["xcrun", "simctl", operation, *args], text=True,
+                                    stdout=subprocess.PIPE, start_new_session=True)
+            udid = result.stdout.strip()
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", udid) or (
+                    operation == "clone" and udid.lower() == args[0].lower()):
+                raise ValueError(f"invalid simctl {operation} result (exit {result.returncode})")
+            cleanup.callback(pool.discard_partial, udid)
+            result.check_returncode()
+        yield udid, cleanup
+
+
+def settled_template(pool, directory, device_type, runtime):
+    pool.clone_stage = "runtime lookup"
+    runtimes = json.loads(simctl_output("list", "runtimes", "-j"))["runtimes"]
+    build = next((item.get("buildversion") for item in runtimes if item["identifier"] == runtime), None)
+    pool.clone_stage = "Xcode lookup"
+    version = subprocess.check_output(["xcodebuild", "-version"], text=True)
+    xcode = re.search(r"^Build version (\S+)", version, re.MULTILINE)
+    if not build or not xcode:
+        raise ValueError("missing runtime or Xcode build")
+    key = [device_type, runtime, build, xcode[1]]
+    profile = hashlib.sha256(json.dumps(key[:2]).encode()).hexdigest()
+    registry = directory / f"{profile}.json"
+    name = f"HarnessTemplate-{profile}"
+    pool.clone_stage = "cached template lookup"
+    if registry.exists():
+        try:
+            cached = json.loads(registry.read_text())
+        except ValueError:
+            registry.unlink()
+            raise
+        if not isinstance(cached, dict) or not isinstance(cached.get("udid"), str):
+            registry.unlink()
+            raise ValueError(f"invalid template registry: {registry}")
+        previous = cached.get("key")
+        build_changed = (isinstance(previous, list) and len(previous) == len(key)
+                         and previous[:2] == key[:2] and previous != key
+                         and all(isinstance(build_id, str) and build_id for build_id in previous[2:]))
+        device = simulator_devices(runtime).get(cached["udid"])
+        if device and device.get("name") == name:
+            if (previous == key and device.get("state") == "Shutdown"
+                    and device.get("isAvailable", True)
+                    and device.get("deviceTypeIdentifier", device_type) == device_type):
+                try:
+                    data = simulator_data(device)
+                except (ValueError, TypeError):
+                    pass
+                else:
+                    pool.clone_stage = "cached template location cache removal"
+                    remove_location_cache(data)
+                    return device["udid"]
+            with defer_simulator_interrupt():
+                simctl_output("delete", device["udid"])
+        registry.unlink()
+        if not build_changed:
+            raise ValueError(f"missing or invalid cached template {cached['udid']}")
+
+    pool.clone_stage = "template create"
+    with new_simulator(pool, "create", name, device_type, runtime) as (udid, cleanup):
+        pool.clone_stage = "template bootstatus"
+        simctl_output("bootstatus", udid, "-b", timeout=TEMPLATE_TIMEOUT_SECONDS)
+        pool.clone_stage = "settle_template"
+        settle_template(udid)
+        pool.clone_stage = "template shutdown"
+        simctl_output("shutdown", udid, timeout=TEMPLATE_TIMEOUT_SECONDS)
+        deadline = time.monotonic() + TEMPLATE_TIMEOUT_SECONDS
+        while (device := simulator_devices(runtime)[udid])["state"] != "Shutdown":
+            if time.monotonic() >= deadline:
+                raise TimeoutError("template did not shut down")
+            time.sleep(TEMPLATE_POLL_SECONDS)
+        data = simulator_data(device)
+        pool.clone_stage = "checkpoint_template"
+        try:
+            checkpoint_template(data)
+        except OSError as error:
+            print(f"Template checkpoint {data}: {error}", file=sys.stderr)
+        pool.clone_stage = "template registry write"
+        pending = registry.with_suffix(".tmp")
+        pending.write_text(json.dumps({"key": key, "udid": udid}))
+        with defer_simulator_interrupt():
+            pending.replace(registry)
+            cleanup.pop_all()
+    return udid
 
 
 class SimulatorPool:
@@ -1649,7 +2319,39 @@ class SimulatorPool:
         self.listener = listener
         self.app_cache = app_cache
         self.devices = {}
+        self.pending_deletes = set()
         self.installed = None
+
+    def discard_partial(self, udid):
+        with defer_simulator_interrupt():
+            try:
+                simctl_output("delete", udid)
+            except (OSError, subprocess.SubprocessError) as error:
+                self.pending_deletes.add(udid)
+                print(f"Cannot delete simulator {udid}: {error}; retained for pool cleanup", file=sys.stderr)
+
+    def clone_template(self, key):
+        if fcntl is None:
+            raise RuntimeError("running harnesses requires a macOS host (fcntl is unavailable)")
+        self.clone_stage = "template lock"
+        state = Path(os.environ.get("XDG_STATE_HOME") or Path.home() / ".local/state")
+        directory = Path(os.environ.get("RETRINE_SIM_TEMPLATE_DIR") or state / "vitrine/sim-templates")
+        directory.mkdir(parents=True, exist_ok=True)
+        with (directory / "lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            template = settled_template(self, directory, *key)
+            self.clone_stage = "simctl clone"
+            with new_simulator(self, "clone", template, f"Harness-{os.getpid()}") as (clone, cleanup):
+                self.clone_stage = "validate clone data"
+                devices = simulator_devices(key[1])
+                data = simulator_data(devices[clone])
+                if data.samefile(simulator_data(devices[template])):
+                    raise ValueError("clone shares template data directory")
+                self.clone_stage = "rewrite_clone"
+                rewrite_clone(data, template, clone)
+                with defer_simulator_interrupt():
+                    self.devices[key] = clone
+                    cleanup.pop_all()
 
     def acquire(self, device_type, runtime, install=None):
         key = device_type, runtime
@@ -1658,10 +2360,19 @@ class SimulatorPool:
         if key not in self.devices:
             if self.devices:
                 self.clear()
-            udid = subprocess.check_output(
-                ["xcrun", "simctl", "create", f"Harness-{os.getpid()}", device_type, runtime],
-                text=True, start_new_session=True).strip()
-            self.devices[key] = udid
+            if os.environ.get("RETRINE_SIM_CLONE_TEMPLATE") == "1" and not os.environ.get("GITHUB_ACTIONS"):
+                with simulator_signals(interrupt_simulator):
+                    try:
+                        self.clone_template(key)
+                    except (OSError, subprocess.SubprocessError, ValueError, KeyError, TypeError) as error:
+                        print(f"Simulator template clone failed at {self.clone_stage}: {error}; falling back to simctl create",
+                              file=sys.stderr, flush=True)
+            if key not in self.devices:
+                udid = subprocess.check_output(
+                    ["xcrun", "simctl", "create", f"Harness-{os.getpid()}", device_type, runtime],
+                    text=True, start_new_session=True).strip()
+                self.devices[key] = udid
+            udid = self.devices[key]
             print(f"=== Created {device_type} {udid}", flush=True)
             return udid, True, False
         udid = self.devices[key]
@@ -1684,41 +2395,29 @@ class SimulatorPool:
                 connection.sendall(json.dumps(result).encode())
 
     def clear(self):
-        pending = None
-
-        def defer(signum, frame):
-            nonlocal pending
-            pending = signum
-
-        with ExitStack() as stack:
-            for sig in (signal.SIGINT, signal.SIGTERM):
-                stack.callback(signal.signal, sig, signal.signal(sig, defer))
-            for key, udid in list(self.devices.items()):
-                # delete accepts both booted and stopped devices, including a failed boot.
-                subprocess.run(["xcrun", "simctl", "delete", udid], check=True, start_new_session=True)
-                del self.devices[key]
-        if pending:
-            raise HarnessInterrupted(pending)
+        with defer_simulator_interrupt():
+            try:
+                for key, udid in list(self.devices.items()):
+                    # delete accepts both booted and stopped devices, including a failed boot.
+                    subprocess.run(["xcrun", "simctl", "delete", udid], check=True, start_new_session=True)
+                    del self.devices[key]
+            finally:
+                for udid in self.pending_deletes.copy():
+                    simctl_output("delete", udid)
+                    self.pending_deletes.remove(udid)
 
 
 @contextmanager
 def simulator_pool():
-    def interrupt(signum, frame):
-        raise HarnessInterrupted(signum)
-
     with tempfile.TemporaryDirectory() as directory, socket.socket(socket.AF_UNIX) as listener:
         listener.bind(str(Path(directory) / "sim"))
         listener.listen()
         pool = SimulatorPool(listener, app_cache=Path(directory) / "app-cache")
-        previous = {sig: signal.signal(sig, interrupt) for sig in (signal.SIGINT, signal.SIGTERM)}
-        try:
-            yield pool
-        finally:
+        with simulator_signals(interrupt_simulator):
             try:
-                pool.clear()
+                yield pool
             finally:
-                for sig, handler in previous.items():
-                    signal.signal(sig, handler)
+                pool.clear()
 
 
 def run_harness(command, *, output=None, cancel_event=None, pool=None, on_failure=None):
@@ -2068,28 +2767,41 @@ def _print_unclaimed_parallel_crashes(directory, existing, started, batch_harnes
             print("Cannot summarize crash report %r (%s)" % (path.name, error), file=stream, flush=True)
 
 
-def _run_sequential_harness(harness, reports, pool):
+def _run_sequential_harness(harness, reports, pool, phase, phone_results, before):
     start = time.monotonic()
+    name = harness["name"]
+    command = harness["run"]
+    if phase:
+        command = f"export HARNESS_DEVICE_PHASE={phase}; " + command
     with harness_locks(harness):
-        print("=== %s: %s" % (harness["name"], harness["run"]), flush=True)
+        if name in before:
+            update_receipt(before[name], False)
+        print("=== %s: %s" % (name, command), flush=True)
         existing = set(reports.rglob("*.ips"))
         started = time.time()
         if is_simulator_harness(harness):
-            returncode = run_harness(harness["run"], pool=pool)
+            returncode = run_harness(command, pool=pool)
         else:
-            returncode = run_harness(harness["run"])
+            returncode = run_harness(command)
         if returncode:
             watch = returncode < 0 or returncode > 128 or is_simulator_harness(harness)
             print_new_crashes(reports, existing, started, watch)
             if is_simulator_harness(harness):
                 pool.clear()
+        passed = returncode == 0 and (phase != "ipad" or phone_results[name][0])
+        if passed and phase != "iphone":
+            publish_pass(harness, before)
     seconds = time.monotonic() - start
-    return (harness["name"], returncode == 0, seconds)
+    return name, passed, seconds
 
 
-def _run_parallel_host_harnesses(harnesses, reports, jobs, *, fail_fast=False):
+def _run_parallel_host_harnesses(harnesses, reports, jobs, before, *, fail_fast=False):
     def weight(h):
-        deps = () if h.get("weight") or h.get("theos") else derive_deps(h, shared_dir=True)[1]
+        try:
+            deps = () if h.get("weight") or h.get("theos") else derive_deps(h, shared_dir=True)[1]
+        except RECEIPT_INPUT_ERRORS as error:
+            print(f"warning: cannot derive weight for {h['name']}: {error}", file=sys.stderr)
+            deps = ()
         return harness_weight(h, deps)
 
     pending = sorted(harnesses, key=weight, reverse=True)
@@ -2138,6 +2850,8 @@ def _run_parallel_host_harnesses(harnesses, reports, jobs, *, fail_fast=False):
         try:
             with tempfile.TemporaryFile(mode="w+b") as log_file:
                 with harness_locks(harness, cancel_event=cancel_event):
+                    if harness["name"] in before:
+                        update_receipt(before[harness["name"]], False)
                     existing = set(reports.rglob("*.ips"))
                     started = time.time()
                     options = {"on_failure": cancel_event.set} if fail_fast else {}
@@ -2148,6 +2862,8 @@ def _run_parallel_host_harnesses(harnesses, reports, jobs, *, fail_fast=False):
                             reports, existing, started, watch, harness, harnesses,
                             claimed_reports, crash_lock, crash_buf,
                         )
+                    else:
+                        publish_pass(harness, before)
                 log_file.seek(0)
                 captured = log_file.read().decode("utf-8", errors="replace")
         except HarnessInterrupted:
@@ -2220,13 +2936,243 @@ def _run_parallel_host_harnesses(harnesses, reports, jobs, *, fail_fast=False):
     return results_by_name
 
 
+RECEIPT_SCHEMA = 1
+RECEIPT_INPUT_ERRORS = (OSError, ValueError, TypeError, KeyError, SyntaxError, RuntimeError, subprocess.SubprocessError)
+RECEIPT_OVERRIDES = set("""
+    APPEARANCE CONTENT_SIZE BASELINE BASELINE_FLAGS BUILD_DIR CATALOG CFFIXED_USER_HOME
+    CONTEXT ENGINE HEADERS HEAD_GESTURES_SIM IPA LYRICS_SOURCE_ROOT MEANING_SIMULATOR
+    MEANING_UI_ONLY MODE MOTION_PIXELS_PYTHON OFFLINE_PREMIUM_CASES ONLY_GUARD OPT OUT
+    PLAYER_INCREMENTAL PLAYER_MAIN PLAYER_SCREENSHOTS PREFS_CASE REAL_SESSION
+    RECHECK_REGRESSIONS REVIEW_ONLY REVIEW_REGRESSIONS SANITIZE SHOTS SIM SIMULATOR
+    SPOTIFY_920 SPOTIFY_IPA SRC STATES THEOS UBSAN SDKROOT DEVELOPER_DIR
+    ACCENT_HOOK CUTOUT_PNG SETTINGS STORE PORT DRIVER_UDID SYSTEM_HAPTICS HOME_CARDS
+    TAB_MINIMIZE LOCAL LOSSLESS_PROBE_OUT LIGHT_SHOTS NPB_SHOTS QUEUE_SCREENSHOT
+    SONGS_DIR NATIVE_BADGE REDESIGN_BADGE
+    MESSAGES FOREIGN_COMPANION OLD_COMPANION FAKE_PREMIUM SGR_COVER_ROOT ORDINAL_CACHE
+    NATIVE_HEART SPACE_MONO IMPORT_FAMILY LIBRARY_NATIVE ARTIST_MISSING_TOKEN LOSSLESS_OFF
+    LOSSLESS_HTTP_BASE LSL ARTIST_SKIP PAGE_PREVIEWS_PNG INCOMPLETE NATIVE LANDSCAPE_DEVICE
+    BAD_SIGNATURE SEARCH_LEGACY_GLASS LOOK ALBUM_COUNTS_CACHE
+""".split())
+
+
+def receipt_runtime(simulator):
+    runtime = ["sim" if simulator else "host", platform.machine(), platform.release()]
+    if simulator or sys.platform == "darwin":
+        version = subprocess.check_output(["xcodebuild", "-version"], text=True)
+        build = re.search(r"^Build version (\S+)", version, re.MULTILINE)
+        if not build:
+            raise ValueError("missing Xcode build")
+        runtime.append(build[1])
+    if simulator:
+        items = json.loads(simctl_output("list", "runtimes", "-j"))["runtimes"]
+        runtime.append(sorted([r["identifier"], r["buildversion"], r["isAvailable"]] for r in items
+                              if ".iOS-" in r["identifier"]))
+    else:
+        compiler = ["xcrun", "clang"] if sys.platform == "darwin" else ["cc"]
+        runtime.append(subprocess.check_output([*compiler, "--version"], text=True).strip())
+    return runtime
+
+
+def receipt_slug(name):
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+
+def git_paths(*args):
+    return set(os.fsdecode(subprocess.check_output(["git", *args, "-z"], cwd=REPO)).split("\0")) - {""}
+
+
+def receipt_snapshots(harnesses):
+    if not harnesses:
+        return {}
+    snapshots = {}
+    clear_index_caches()
+    try:
+        paths = git_paths("ls-files", "--cached", "--others", "--exclude-standard")
+        shared = {p for p in paths if re.fullmatch(r"harness/[^/]+\.(sh|py)", p)}
+        overrides = {k: v for k, v in os.environ.items()
+                     if k in RECEIPT_OVERRIDES or k.endswith(("_SOURCE", "_FIXTURE_ROOT"))
+                     or k.startswith(("SG_", "SGWG_", "RETRINE_", "PLAYER_", "MORPH_", "HARNESS_", "SIMCTL_CHILD_"))
+                     and not k.startswith(("HARNESS_PLAN_", "HARNESS_MAX_", "RETRINE_SIM_"))}
+        root = Path(os.environ.get("VITRINE_RECEIPT_DIR", "~/.local/state/vitrine/receipts")).expanduser()
+        counts = Counter(h["dir"] for h in HARNESSES)
+        runtimes = {}
+        hashes = {}
+    except RECEIPT_INPUT_ERRORS as error:
+        print(f"warning: cannot compute receipt digest: {error}", file=sys.stderr)
+        return {}
+    for harness in harnesses:
+        name = harness["name"]
+        try:
+            sim = is_simulator_harness(harness)
+            if sim not in runtimes:
+                runtimes[sim] = receipt_runtime(sim)
+            runtime = runtimes[sim]
+            directory = harness["dir"]
+            _, deps, _ = derive_deps(harness, shared_dir=counts[directory] > 1)
+            files = {p for p in paths if p.startswith(f"harness/{directory}/")}
+            files.update(shared, paths.intersection(deps), ["tweak/Makefile"])
+            inputs = {}
+            for rel in sorted(files):
+                if rel == PLANNER_PATH or (SKIP_PARTS | {"__pycache__"}).intersection(rel.split("/")):
+                    continue
+                if rel not in hashes:
+                    hashes[rel] = hashlib.sha256((REPO / rel).read_bytes()).hexdigest()
+                inputs[rel] = hashes[rel]
+            payload = json.dumps([RECEIPT_SCHEMA, harness, runtime, overrides, inputs], sort_keys=True)
+            digest = hashlib.sha256(payload.encode()).hexdigest()
+            path = root / receipt_slug(name) / (digest + ".json")
+            snapshots[name] = path, dict(name=name, digest=digest, runtime=runtime)
+        except RECEIPT_INPUT_ERRORS as error:
+            print(f"warning: cannot compute receipt digest for {name}: {error}", file=sys.stderr)
+        finally:
+            clear_index_caches()
+    return snapshots
+
+
+def valid_receipt(snapshot):
+    if not snapshot:
+        return False
+    path, expected = snapshot
+    try:
+        data = json.loads(path.read_bytes())
+        if not isinstance(data, dict):
+            return False
+        timestamp = data.pop("timestamp", None)
+        return (type(timestamp) in (float, int) and math.isfinite(timestamp) and timestamp > 0
+                and data == expected)
+    except (OSError, ValueError, OverflowError, RecursionError):
+        return False
+
+
+def update_receipt(snapshot, passed):
+    path, data = snapshot
+    try:
+        if not passed:
+            path.unlink(missing_ok=True)
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=path.parent, mode="w", delete=False) as output:
+            pending = Path(output.name)
+            try:
+                json.dump(dict(data, timestamp=time.time()), output)
+                output.flush()
+                pending.replace(path)
+            finally:
+                pending.unlink(missing_ok=True)
+    except OSError as error:
+        print(f"warning: cannot update receipt {path}: {error}", file=sys.stderr)
+
+
+def publish_pass(harness, before):
+    # Publish before releasing the harness lock: a later failure must stay invalidated.
+    name = harness["name"]
+    if name in before and receipt_snapshots([harness]).get(name) == before[name]:
+        update_receipt(before[name], True)
+
+
+def cmd_check_receipts(args):
+    try:
+        def commit(ref):
+            return subprocess.check_output(["git", "rev-parse", "--verify", "--end-of-options",
+                                            ref + "^{commit}"], cwd=REPO, text=True).strip()
+
+        def require_checkout():
+            if commit("HEAD") != head or git_paths("status", "--porcelain", "--untracked-files=all"):
+                raise ValueError("working tree must be clean and HEAD must match --head")
+
+        base, head = commit(args.base), commit(args.head)
+        require_checkout()
+        changed = sorted(git_paths("diff", "--name-only", "--no-renames", base, head))
+        selected, _, _ = plan(build_index(), changed, False, base=base, tier=args.tier)
+        names = [h["name"] for h in selected if args.scope == "all"
+                 or is_simulator_harness(h) == (args.scope == "sim")]
+        snapshots = receipt_snapshots([h for h in HARNESSES if h["name"] in names])
+        if len(snapshots) != len(names):
+            return 2
+        report = {"covered": [], "missing": []}
+        for name in names:
+            report["covered" if valid_receipt(snapshots.get(name)) else "missing"].append(name)
+        require_checkout()
+        if args.json:
+            print(json.dumps(report))
+        else:
+            print("Missing receipts:", *report["missing"], sep="\n")
+        return int(bool(report["missing"]))
+    except RECEIPT_INPUT_ERRORS as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+
+
 def build_lease_slots(chosen):
-    if len(chosen) > 2 or any(
+    if any(
         is_simulator_harness(h) or h.get("kind") in ("sim", "simulator") or h.get("tier") in ("sim", "simulator")
         for h in chosen
     ):
         return 2
     return 1
+
+
+def run_phase(harnesses, jobs, fail_fast, results, before):
+    reports = Path.home() / "Library/Logs/DiagnosticReports"
+    simulator = is_simulator_harness(harnesses[0])
+    if not simulator and jobs > 1 and len(harnesses) > 1:
+        results.update(_run_parallel_host_harnesses(harnesses, reports, jobs, before, fail_fast=fail_fast))
+        return
+    if simulator:
+        harnesses = order_simulators(harnesses)
+    phone_results = {}
+    with simulator_pool() if simulator else nullcontext() as pool:
+        phases = [(h, "iphone" if h.get("mixed") else None) for h in harnesses]
+        phases.extend((h, "ipad") for h in harnesses if h.get("mixed"))
+        for harness, phase in phases:
+            name = harness["name"]
+            _, passed, seconds = _run_sequential_harness(harness, reports, pool, phase, phone_results, before)
+            if phase == "iphone" and (passed or not fail_fast):
+                phone_results[name] = passed, seconds
+                print(f"=== {name}: iphone {'passed' if passed else 'failed'} ({seconds:.1f}s)", flush=True)
+                continue
+            if phase == "ipad":
+                seconds += phone_results[name][1]
+            results[name] = name, passed, seconds
+            print(f"=== {name}: {'PASS' if passed else 'FAIL'} ({seconds:.1f}s)", flush=True)
+            if fail_fast and not passed:
+                break
+
+
+def leased_phase(lease, slots, held, harnesses, jobs, fail_fast, results):
+    names = [h["name"] for h in harnesses]
+    summary = names[0] + (f" +{len(names) - 1}" if len(names) > 1 else "")
+    command = [str(lease), "run", "--slots", str(slots), "--name", f"harness-plan:{summary}"]
+    if held == 1:
+        # An upgrade can wait on another upgrader or an exclusive waiter blocked by our parent.
+        command.extend(["--timeout", str(LEASE_UPGRADE_TIMEOUT_SECONDS)])
+    with tempfile.TemporaryDirectory(prefix="harness-phase-") as directory:
+        output = Path(directory) / "results.json"
+        command.extend(["--", sys.executable, "-B", __file__, "run", "--phase-results", str(output)])
+        if jobs is not None:
+            command.extend(["--jobs", str(jobs)])
+        if fail_fast:
+            command.append("--fail-fast")
+        command.extend(["--names", *names])
+        interrupted = None
+        process = None
+
+        def forward(signum, frame):
+            nonlocal interrupted
+            interrupted = signum
+            if process is not None:
+                process.send_signal(signum)
+
+        with simulator_signals(forward):
+            process = subprocess.Popen(command, start_new_session=True)
+            if interrupted:
+                process.send_signal(interrupted)
+            code = process.wait()
+        if output.exists():
+            results.update(json.loads(output.read_text()))
+        if interrupted:
+            raise HarnessInterrupted(interrupted)
+        return 128 - code if code < 0 else code
 
 
 def cmd_run(args):
@@ -2254,81 +3200,62 @@ def cmd_run(args):
         if harness not in chosen:
             chosen.append(harness)
 
-    try:
-        check_preference_lock_coverage()
-        held = int(os.environ.get("VITRINE_BUILD_LEASE_HELD") or 0)
-        slots = build_lease_slots(chosen)
-        wrapped = os.environ.pop("HARNESS_PLAN_LEASE_REQUESTED", None)
-        if held < slots and hasattr(args, "run_argv"):
-            if wrapped:
-                raise ValueError(f"build lease requires {slots} slots, got {held}")
-            lease = Path(os.environ.get("VITRINE_BUILD_LEASE_BIN") or "~/.local/bin/vitrine-build-lease").expanduser()
-            if lease.is_file() and os.access(lease, os.X_OK):
-                summary = chosen[0]["name"]
-                if len(chosen) > 1:
-                    summary += f" +{len(chosen) - 1}"
-                command = [str(lease), "run", "--slots", str(slots), "--name", f"harness-plan:{summary}"]
-                if held == 1:
-                    # An upgrade can wait on another upgrader or an exclusive waiter blocked by our parent.
-                    command.extend(["--timeout", str(LEASE_UPGRADE_TIMEOUT_SECONDS)])
-                os.execve(lease, [*command, "--", sys.executable, __file__, *args.run_argv],
-                          dict(os.environ, HARNESS_PLAN_LEASE_REQUESTED=str(slots)))
-    except (OSError, ValueError) as error:
-        print("error: %s" % error, file=sys.stderr)
-        return 2
-
-    if jobs is None:
-        jobs = 1 if held == 1 else DEFAULT_JOBS
-    label = args.shard or "local"
-    reports = Path.home() / "Library/Logs/DiagnosticReports"
+    phase_output = getattr(args, "phase_results", None)
     results_by_name = {}
-    host = [h for h in chosen if not is_simulator_harness(h)]
+    reused = set()
+    code = 0
     try:
-        sims = order_simulators([h for h in chosen if is_simulator_harness(h)])
-        if jobs > 1 and len(host) > 1:
-            results_by_name.update(_run_parallel_host_harnesses(host, reports, jobs, fail_fast=fail_fast))
-            if fail_fast and any(not passed for _, passed, _ in results_by_name.values()):
-                sims = []
-            sequential = sims
-        elif fail_fast:
-            sequential = host + sims
-        else:
-            ordered_sims = iter(sims)
-            sequential = [next(ordered_sims) if is_simulator_harness(h) else h for h in chosen]
-        mixed = [h for h in sims if h.get("mixed")]
-        phone_results = {}
-        with simulator_pool() if sims else nullcontext() as pool:
-            phases = [(h, "iphone" if h.get("mixed") else None) for h in sequential]
-            phases.extend((h, "ipad") for h in mixed)
-            for harness, phase in phases:
-                name = harness["name"]
-                if phase:
-                    harness = dict(harness, run=f"export HARNESS_DEVICE_PHASE={phase}; " + harness["run"])
-                _, passed, seconds = _run_sequential_harness(harness, reports, pool)
-                if phase == "iphone" and (passed or not fail_fast):
-                    phone_results[name] = passed, seconds
-                    print(f"=== {name}: iphone {'passed' if passed else 'failed'} ({seconds:.1f}s)", flush=True)
-                    continue
-                if phase == "ipad":
-                    phone_passed, phone_seconds = phone_results[name]
-                    passed = passed and phone_passed
-                    seconds += phone_seconds
-                results_by_name[name] = name, passed, seconds
-                print(f"=== {name}: {'PASS' if passed else 'FAIL'} ({seconds:.1f}s)", flush=True)
-                if fail_fast and not passed:
-                    break
+        held = int(os.environ.get("VITRINE_BUILD_LEASE_HELD") or 0)
+        local_jobs = jobs or (1 if held == 1 else DEFAULT_JOBS)
+        if phase_output:
+            slots = build_lease_slots(chosen)
+            if held < slots:
+                raise ValueError(f"build lease requires {slots} slots, got {held}")
+            run_phase(chosen, local_jobs, fail_fast, results_by_name, receipt_snapshots(chosen))
+            return int(any(not passed for _, passed, _ in results_by_name.values()))
+
+        check_preference_lock_coverage()
+        lease = Path(os.environ.get("VITRINE_BUILD_LEASE_BIN") or "~/.local/bin/vitrine-build-lease").expanduser()
+        for simulator in (False, True):
+            phase = [h for h in chosen if is_simulator_harness(h) == simulator]
+            if not phase:
+                continue
+            reuse = getattr(args, "reuse_receipts", False)
+            before = receipt_snapshots(phase) if reuse else {}
+            for name, snapshot in before.items():
+                if valid_receipt(snapshot):
+                    reused.add(name)
+                    print(f"=== {name}: REUSED (receipt)", flush=True)
+            pending = [h for h in phase if h["name"] not in reused]
+            if not pending:
+                continue
+            slots = build_lease_slots(pending)
+            if held < slots and lease.is_file() and os.access(lease, os.X_OK):
+                code = leased_phase(lease, slots, held, pending, jobs, fail_fast, results_by_name)
+            else:
+                run_phase(pending, local_jobs, fail_fast, results_by_name,
+                          before if reuse else receipt_snapshots(pending))
+            if any(h["name"] not in results_by_name or not results_by_name[h["name"]][1] for h in pending):
+                code = code or 1
+            if code:
+                break
     except HarnessInterrupted as error:
         print("error: interrupted by %s" % signal.Signals(error.signum).name, file=sys.stderr)
-        return 128 + error.signum
+        code = 128 + error.signum
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print("error: %s" % error, file=sys.stderr)
-        return 2
+        code = 2
+    finally:
+        if phase_output:
+            phase_output.write_text(json.dumps(results_by_name))
+    if phase_output:
+        return code
 
     lines = ["", "| Harness | Result | Seconds |", "| --- | --- | --- |"]
     for harness in chosen:
         name = harness["name"]
-        if fail_fast and name not in results_by_name:
-            lines.append("| %s | SKIPPED | - |" % name)
+        if name not in results_by_name:
+            lines.append("| %s | %s | - |" % (name, "REUSED (receipt)" if name in reused else "SKIPPED"))
             continue
         _, passed, seconds = results_by_name[name]
         lines.append("| %s | %s | %.1f |" % (name, "PASS" if passed else "FAIL", seconds))
@@ -2337,17 +3264,19 @@ def cmd_run(args):
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
         with open(summary, "a") as output:
-            output.write("\n## Harnesses %s\n%s\n" % (label, table))
-    return 0 if all(passed for _, passed, _ in results_by_name.values()) else 1
+            output.write("\n## Harnesses %s\n%s\n" % (args.shard or "local", table))
+    return code
 
 
 def cmd_explain(args):
     index = build_index()
     failed = False
-    for raw in args.paths:
-        path = posixpath.normpath(raw)
-        names = selected_for(path, index)
+    reasons = []
+    for path, names in selection_for_changes(index, args.paths, args.base, reasons):
         print(path)
+        for reason in reasons:
+            print("  " + reason)
+        reasons.clear()
         if names:
             print("  " + "\n  ".join(names))
         else:
@@ -2362,6 +3291,7 @@ def main(argv=None):
 
     plan_parser = sub.add_parser("plan", help="select harnesses and shard them")
     plan_parser.add_argument("--changed-from", metavar="FILE", help="changed paths, one per line; - for stdin")
+    plan_parser.add_argument("--base", metavar="SHA", help="full base commit SHA (default: HARNESS_PLAN_BASE)")
     plan_parser.add_argument("--all", action="store_true", help="select every harness in the requested tier")
     plan_parser.add_argument("--tier", choices=PLAN_TIERS,
                              help="fast excludes simulators; full excludes weekly-only checks; weekly includes all "
@@ -2377,10 +3307,21 @@ def main(argv=None):
     run_parser.add_argument("--names", nargs="+", metavar="NAME", help="harness names or directory ids")
     run_parser.add_argument("-j", "--jobs", type=int, metavar="N",
                             help="parallel host harnesses (default: %d; 1 under a single-slot lease)" % DEFAULT_JOBS)
-    run_parser.set_defaults(func=cmd_run, run_argv=sys.argv[1:] if argv is None else argv)
+    run_parser.add_argument("--reuse-receipts", action="store_true", help="reuse matching complete passes")
+    run_parser.add_argument("--phase-results", type=Path, help=argparse.SUPPRESS)
+    run_parser.set_defaults(func=cmd_run)
+
+    check = sub.add_parser("check-receipts", help="check affected harness passes for a clean checkout")
+    check.add_argument("--base", required=True)
+    check.add_argument("--head", required=True)
+    check.add_argument("--tier", choices=("weekly", "full"), default="weekly")
+    check.add_argument("--scope", choices=("host", "sim", "all"), default="all")
+    check.add_argument("--json", action="store_true")
+    check.set_defaults(func=cmd_check_receipts)
 
     explain_parser = sub.add_parser("explain", help="show which harnesses each path selects")
     explain_parser.add_argument("paths", nargs="+")
+    explain_parser.add_argument("--base", metavar="SHA", help="full base commit SHA (default: HARNESS_PLAN_BASE)")
     explain_parser.set_defaults(func=cmd_explain)
 
     args = parser.parse_args(argv)

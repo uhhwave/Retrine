@@ -193,6 +193,7 @@ static NSDictionary<NSString *, NSNumber *> *presetTypes(void) {
             SGKeyDSPReverbPreset: @(kPresetNumber), SGKeyDSPReverbAmount: @(kPresetNumber),
             SGKeyDSPStereoWideLevel: @(kPresetNumber), SGKeyDSPCrossfeedMode: @(kPresetNumber),
             SGKeyDSPTubeDrive: @(kPresetNumber),
+            SGKeyDSPAmbientSound: @(kPresetNumber), SGKeyDSPAmbientLevel: @(kPresetNumber),
             SGKeyDSPCompanderGains: @(kPresetString), SGKeyDSPEqualizerGains: @(kPresetString),
             SGKeyDSPGraphicEqNodes: @(kPresetString), SGKeyDSPGraphicEqHeadphone: @(kPresetString),
             SGKeyDSPConvolverFile: @(kPresetString), SGKeyDSPDDCFile: @(kPresetString),

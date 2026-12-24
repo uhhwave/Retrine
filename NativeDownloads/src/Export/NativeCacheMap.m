@@ -145,6 +145,16 @@ NSArray<NSDictionary *> *SAPNativeCacheCandidates(NSData *fileID) {
     for(NSDictionary *candidate in SAPExportCacheIndexCandidates(fileID))if(![result containsObject:candidate])[result addObject:candidate];
     return result;
 }
+NSString *SAPNativeCacheNamespace(NSData *fileID) {
+    if(![fileID isKindOfClass:NSData.class]||fileID.length!=20)return nil;
+    uint8_t space[20];BOOL found=NO;os_unfair_lock_lock(&mappingLock);
+    for(unsigned i=1;i<=mappingCount;i++) {
+        const SAPCacheMapping *entry=&mappings[(nextMapping+SAPCacheMapCapacity-i)%SAPCacheMapCapacity];
+        if(!memcmp(fileID.bytes,entry->fileID,20)){memcpy(space,entry->namespaceID,20);found=YES;break;}
+    }
+    os_unfair_lock_unlock(&mappingLock);
+    return found?hex20(space):nil;
+}
 NSDictionary *SAPNativeCacheMapReport(void) {
     os_unfair_lock_lock(&mappingLock);
     NSDictionary *report=@{@"status":observations?@"observing":@"awaiting_native_read",@"body_guard_verified":@(guardVerified),

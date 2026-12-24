@@ -19,6 +19,6 @@ xcrun clang -target $(uname -m)-apple-ios26.0-macabi -isysroot "$sdk" -iframewor
     "$src/Shared/AnimatedArtwork/SGMotionFollower.m" "$src/Shared/AnimatedArtwork/SGMotionTicket.m" "$src/Shared/ArtistBlock/ArtistBlock.m" \
     "$src/Core/SGOptionalWork.m" "$src/Core/SGLog.m" "$src/Core/SGFileHash.m" "$src/Core/SGDataRoot.m" \
     "$src/Shared/Player/SGLastTrack.m" "$src/Shared/LyricsBackground/LyricsBackground.m" "$src/Shared/Lyrics/KaraokeTiming.m" "$src/Shared/Lyrics/Romanise.m" \
-    "$src/Shared/AdBlock/Protobuf.m" -framework UIKit -framework MediaPlayer -framework CoreGraphics -framework Accelerate -framework Network \
+    "$src/Shared/AdBlock/Protobuf.m" -framework UIKit -framework MediaPlayer -framework AVFoundation -framework CoreGraphics -framework Accelerate -framework Network \
     -o "$out/clip-unavailable"
 __CFPREFERENCES_AVOID_DAEMON=1 CFFIXED_USER_HOME="$out/clip-home" TMPDIR="$out/clip-temp" LSL=1 "$out/clip-unavailable"

@@ -10,6 +10,7 @@ xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -fobjc-arc -g -fsanitize=
     -isysroot "$sdk" -iframework "$sdk/System/iOSSupport/System/Library/Frameworks" \
     -I"$out" -I"$src" -I"$src/Shared/Player" -Wno-deprecated-declarations \
     "$here/disposal.m" "$src/Shared/Player/SGMixerLimit.m" "$src/Shared/Player/SGTimePitch.m" \
+    "$src/Shared/Player/SGTrimSilence.m" -framework Accelerate \
     -framework UIKit -framework Foundation -framework AVFoundation -framework AudioToolbox \
     -o "$out/disposal"
 "$out/disposal"

@@ -5,6 +5,7 @@
 #import "Diagnostics.h"
 #if SG_DRIVER
 #import "SGDriverAuth.h"
+#import <stdatomic.h>
 #import <sys/socket.h>
 #import <ifaddrs.h>
 #import <arpa/inet.h>
@@ -116,11 +117,19 @@ BOOL SGRunOnMain(NSTimeInterval timeout, dispatch_block_t block) {
         return YES;
     }
     dispatch_semaphore_t done = dispatch_semaphore_create(0);
+    __block atomic_bool claimed = false;
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (atomic_exchange(&claimed, true)) return;
         block();
         dispatch_semaphore_signal(done);
     });
-    return dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC))) == 0;
+    dispatch_time_t deadline = dispatch_time(DISPATCH_TIME_NOW, (int64_t)(timeout * NSEC_PER_SEC));
+    if (dispatch_semaphore_wait(done, deadline) != 0) {
+        if (!atomic_exchange(&claimed, true)) return NO;
+        // Main already owns the caller's captures. Wait for its writes before returning them.
+        dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
+    }
+    return YES;
 }
 
 // The server: GET /tree (or any path that is not a driver command) answers with the current screen's

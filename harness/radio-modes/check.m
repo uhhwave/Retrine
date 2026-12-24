@@ -73,7 +73,7 @@ REQUEST(ESPSetRepeatingTrackRequest, repeatingTrack)
 - (id)setOptions:(SPTPlayerOptionOverrides *)options;
 - (id)setOptions:(SPTPlayerOptionOverrides *)options loggingParams:(id)loggingParams;
 @end
-#include "player-state-repeat.inc"
+#import "Shared/Player/PlayerRestrictions.h"
 static ESPCommandOptions *originalOptions;
 @interface ESPSetOptionsRequest : NSObject
 @property ESPCommandOptions *options;
@@ -96,6 +96,10 @@ static void (^nested)(void);
 - (id)setRepeatingTrack:(BOOL)on;
 - (id)setOptions:(id)changes loggingParams:(id)logging;
 @end
+static SPTEsperantoPlayer *player;
+static SPTPlayerState *SGPlayerState(void) { return player.state; }
+#include "player-state-repeat.inc"
+
 @implementation SPTEsperantoPlayer
 @synthesize state = _state;
 - (SPTPlayerState *)state {
@@ -159,7 +163,7 @@ int main(void) { @autoreleasepool {
     CHECK(!SGRadioModeReasonsOnly([NSSet set]));
     CHECK(!SGRadioModeReasonsOnly([NSSet setWithObject:@42]));
     SPTPlayerRestrictions *r = [SPTPlayerRestrictions new];
-    SPTEsperantoPlayer *player = [SPTEsperantoPlayer new];
+    player = [SPTEsperantoPlayer new];
     player.state = [SPTPlayerState new]; player.state.restrictions = r;
     player.state.playbackId = @"playback-123"; player.state.contextURI = @"context-A";
     originalOptions = [ESPCommandOptions new];
@@ -219,13 +223,15 @@ int main(void) { @autoreleasepool {
         CHECK(request.options.onlyForLocalDevice);
         CHECK(request.changes == changes);
     }
-    // Production SGPlayerAdvanceRepeat cycles off -> context -> track -> off through setOptions:loggingParams:.
+    // Autoplay blocks both modes unless RadioModes lifts the restrictions.
     SPTPlayerOptions *repeatState = [SPTPlayerOptions new];
-    for (NSArray *expected in @[@[@YES, @NO], @[@YES, @YES], @[@NO, @NO]]) {
+    if (!active) {
+        CHECK(SGPlayerAdvanceRepeat(player, repeatState) == nil);
+    } else for (NSArray *expected in @[@[@YES, @NO], @[@YES, @YES], @[@NO, @NO]]) {
         id result = SGPlayerAdvanceRepeat(player, repeatState);
         CHECK([result isKindOfClass:ESPSetOptionsRequest.class]);
         ESPSetOptionsRequest *request = result;
-        CHECK(request.options.overrideRestrictions == active);
+        CHECK(request.options.overrideRestrictions);
         CHECK(request.options.onlyForLocalDevice);
         CHECK([request.repeatingContext isEqual:expected[0]]);
         CHECK([request.repeatingTrack isEqual:expected[1]]);
@@ -250,7 +256,11 @@ int main(void) { @autoreleasepool {
     player.state.playbackId = @"playback-123"; player.state.contextURI = @"context-A";
     setReasons(r, [NSSet setWithObject:@"autoplay"]);
     r.disallowTogglingRepeatTrackReasons = [NSSet setWithObjects:@"autoplay", @"ad_disallow", nil];
-    CHECK(((ESPSetOptionsRequest *)SGPlayerAdvanceRepeat(player, repeatState)).options == originalOptions);
+    ESPSetOptionsRequest *mixed = SGPlayerAdvanceRepeat(player, repeatState);
+    if (active) {
+        CHECK(mixed.options == originalOptions);
+        CHECK([mixed.repeatingContext isEqual:@YES] && [mixed.repeatingTrack isEqual:@NO]);
+    } else CHECK(mixed == nil);
     setReasons(r, [NSSet setWithObject:@"autoplay"]);
     player.state.restrictions = r;
     (void)player.state; // Observe positive radio evidence before an optimistic empty update.

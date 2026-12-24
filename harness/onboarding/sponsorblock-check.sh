@@ -1,5 +1,6 @@
 #!/bin/sh
-# Both translations, production settings rows and the welcome switch, on an isolated simulator.
+# Production settings rows and the welcome switch in both translations, and the What's New sheet in every
+# language and right to left, on an isolated simulator.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d "${TMPDIR:-/tmp}/retrine-tour.XXXXXX")
@@ -31,3 +32,7 @@ launch 'PASS kept cleanup size, delete action and dark environment alerts' kept-
 for language in 1 2; do
     launch 'PASS SponsorBlock settings layout and tour opt-in' old sponsorblock-check -spotifyglass.language "$language"
 done
+for language in 1 2 3 4 5 6 7 8; do
+    launch "PASS What's New layout and community links" whatsnew-check -spotifyglass.language "$language"
+done
+launch "PASS What's New layout and community links" whatsnew-check rtl -spotifyglass.language 1 -AppleTextDirection YES -NSForceRightToLeftWritingDirection YES

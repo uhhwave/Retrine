@@ -1,8 +1,7 @@
 """Fail before a macOS CI runner can start a Homebrew source build."""
 import argparse
-import json
 import os
-import platform
+import re
 import subprocess
 
 
@@ -15,16 +14,14 @@ def main():
                       HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK="1")
     deps = subprocess.check_output(["brew", "deps", "--topological", args.formula], text=True).splitlines()
     formulae = deps + [args.formula]
-    metadata = subprocess.check_output(["brew", "info", "--json=v2", *formulae])
-    tag = ("arm64_" if platform.machine() == "arm64" else "") + "tahoe"
-    for item in json.loads(metadata)["formulae"]:
-        bottles = item.get("bottle", {}).get("stable", {}).get("files", {})
-        if not {tag, "all"}.intersection(bottles):
-            message = f"No {tag} bottle for {item['name']} (needed by {args.formula})"
-            if args.optional:
-                print(message + "; omitting optional tool")
-                return
-            raise SystemExit(message)
+    # Let Homebrew select compatible bottles. A missing bottle can yield a source path or no path.
+    paths = subprocess.check_output(["brew", "--cache", "--force-bottle", *formulae], text=True).splitlines()
+    if len(paths) != len(formulae) or not all(re.search(r"\.bottle(?:\.\d+)?\.tar\.gz$", p) for p in paths):
+        message = f"No compatible bottle for {args.formula} or one of its dependencies"
+        if args.optional:
+            print(message + "; omitting optional tool")
+            return
+        raise SystemExit(message)
     # --force-bottle applies only to named formulae, not implicit dependencies.
     subprocess.run(["brew", "install", "--force-bottle", *formulae], check=True)
 

@@ -27,6 +27,7 @@ static PlaybackPlayer *player;
 static SPTPlayerState *state;
 id SGPlayer(void) { playerReads++; return player; }
 SPTPlayerState *SGPlayerState(void) { return state; }
+double SGPlayerTrimmedSeconds(void) { return 0; }
 NSString *SGURIString(id uri) { return uri; }
 BOOL SGHidden(NSString *key) { return NO; }
 BOOL SGFlag(NSString *key, BOOL fallback) { return NO; }

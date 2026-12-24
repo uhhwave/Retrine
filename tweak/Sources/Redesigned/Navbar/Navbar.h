@@ -76,6 +76,9 @@ void SGRComposeTabBar(UIView *tabBar, SGRTabItemPass *pass);
 NSArray<UIView *> *SGRComposedTabItems(UIView *tabBar);
 // Lays the bar out again after the Navbar page changes something, so it does not wait for a touch.
 void SGRRefreshTabBar(void);
+// The tabs the bar shows, as the shared pages list them (Shared/Navigation/BarTabs.h). The Radio tab is not among them:
+// it opens over the page.
+NSArray<NSDictionary *> *SGRNavbarShownTabs(void);
 // Whether a tab of the composed row is one of the split tabs at its trailing end, for TabBar.x's second bar.
 BOOL SGRTabIsApart(UIView *item);
 // The light can precede the page while Spotify dispatches a link.

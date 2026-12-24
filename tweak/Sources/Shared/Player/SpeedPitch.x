@@ -70,6 +70,7 @@
 #import "SpeedPitchSongs.h"
 #import "SGMixerLimit.h"
 #import "SGTimePitch.h"
+#import "SGTrimSilence.h"
 #import "SGRenderGate.h"
 #import "SGOutputControl.h"
 #import "SGPCMRead.h"
@@ -138,6 +139,7 @@ typedef struct {
     SGAnchorRing anchor;
     #endif
     Float64 sourceTime;                      // its render thread only
+    double playedRemainderUS;
     bool stageGap;
     // Spotify's side (input scope, element 0), which the callback fills, and the hardware's (output scope),
     // which render notifies get.
@@ -145,6 +147,7 @@ typedef struct {
     AudioStreamBasicDescription settledClient;
     atomic_uint_fast64_t stageGeneration;
     _Atomic(FormatIngress) formatIngress;
+    _Atomic double pendingClientRate;
     atomic_uint_fast64_t formatVerified, nativeFrames;
     uint64_t nativeBase;                    // under sg_clockLock
     double nativeRate;
@@ -220,12 +223,14 @@ enum {
     kWorkHoldMute       = 1u << 8,
     kWorkDJMute         = 1u << 9,
     kWorkMetering       = 1u << 10,
+    kWorkTrim           = 1u << 11,
 };
 enum {
-    kWorkFeedGateMask = kWorkFeedPitch | kWorkStage | kWorkSourceSelector,
+    kWorkFeedGateMask = kWorkFeedPitch | kWorkStage | kWorkSourceSelector | kWorkTrim,
     kWorkFeedMask     = kWorkFeedGateMask | kWorkSourceObserve | kWorkClock,
     kWorkPostGateMask = kWorkPostPitch | kWorkEffects | kWorkReader,
-    kWorkPostMask     = kWorkPostGateMask | kWorkClock | kWorkHoldMute | kWorkDJMute | kWorkMetering,
+    kWorkTiming       = kWorkClock | kWorkTrim,
+    kWorkPostMask     = kWorkPostGateMask | kWorkTiming | kWorkHoldMute | kWorkDJMute | kWorkMetering,
 };
 static atomic_uint sg_workMask;
 static atomic_uint_fast64_t sg_controlGen = 1;
@@ -310,6 +315,22 @@ static BOOL sg_verifiedVarispeed;
 static uint64_t sg_revision;
 enum { kSourceInterestSelector = 1, kSourceInterestObserver = 2 };
 static _Atomic(SGPlayerStage) sg_stage;
+// Pointer changes under sg_outputsLock with shared admission closed. Only the admitted
+// render reads the FIFO; clock and settings readers use totals, never this pointer.
+static SGTrimSilence *sg_trim;
+static atomic_bool sg_trims;
+static atomic_uint_fast64_t sg_trimmedUS, sg_savedUS;
+// Discard must invalidate an in-flight publication even if its starting lead was zero.
+typedef struct { uint64_t playedUS; uint32_t heldUS, epoch; } TrimProgress;
+_Static_assert(__atomic_always_lock_free(sizeof(TrimProgress), 0), "trim progress must be lock-free");
+static _Atomic(TrimProgress) sg_trimProgress;
+static atomic_uint_fast64_t sg_trimReleasedNS;
+static atomic_bool sg_trimSuspended;
+static uint32_t sg_appliedTrimEpoch;
+static double sg_trimHeldSpeed, sg_trimRemainderUS;
+static BOOL sg_finishSpan;
+static _Atomic float sg_episodeSpeed = 1;
+static const float kMostPull = 2;
 #import "Shared/Player/SpeedPitchSource.inc"
 
 static double sg_secondsPerTick;
@@ -379,6 +400,15 @@ static void openProcessing(void) {
 static _Atomic uint64_t sg_playedMicros;
 static os_unfair_lock sg_clockLock = OS_UNFAIR_LOCK_INIT;
 
+// Control only. A format break skips the decoded tail; a seek establishes a new anchor.
+static void discardTrim(BOOL countHeld) {
+    TrimProgress old = atomic_load(&sg_trimProgress), next;
+    do {
+        next = (TrimProgress){old.playedUS + (countHeld ? old.heldUS : 0), 0, old.epoch + 1};
+    } while (!atomic_compare_exchange_weak(&sg_trimProgress, &old, next));
+    if (!countHeld) atomic_store(&sg_trimSuspended, false);
+}
+
 #import "Shared/Player/SpeedPitchNativeClock.inc"
 
 // Whether the music's output is fed through this file's callback.
@@ -394,9 +424,13 @@ static double rateOf(Format *format) {
     return rate;
 }
 
-static void countPlayed(UInt32 frames, Format *format) {
-    double rate = rateOf(format);
-    if (rate > 0) atomic_fetch_add_explicit(&sg_playedMicros, (uint64_t)(frames * 1e6 / rate), memory_order_release);
+static void countPlayed(UInt32 frames, Output *output) {
+    double rate = rateOf(&output->client);
+    if (rate > 0) {
+        double us = frames * 1e6 / rate + output->playedRemainderUS;
+        output->playedRemainderUS = us - (uint64_t)us;
+        atomic_fetch_add_explicit(&sg_playedMicros, (uint64_t)us, memory_order_release);
+    }
 }
 
 static float loadFloat(atomic_uint *slot) {
@@ -408,6 +442,11 @@ static float loadFloat(atomic_uint *slot) {
 
 static double seconds(uint64_t ticks) {
     return ticks * sg_secondsPerTick;
+}
+
+static void releaseTrim(void) {
+    atomic_store(&sg_trimReleasedNS, clock_gettime_nsec_np(CLOCK_UPTIME_RAW));
+    setWorkBit(kWorkTrim, NO);
 }
 
 #import "Shared/Player/SpeedPitchPull.inc"
@@ -538,6 +577,8 @@ static NSString *settle(Output *output, AudioStreamBasicDescription *client, Aud
     output->settledClient = *client;
     BOOL clientChanged = storeFormat(&output->client, client, clientKnown);
     BOOL hardwareChanged = storeFormat(&output->hardware, hardware, hardwareKnown);
+    if (output == music() && (clientChanged || hardwareChanged || !take) && (atomic_load(&sg_workMask) & kWorkTrim))
+        discardTrim(YES);
     publishOutput(output);
     bumpControlGen();
     BOOL wasTaken = atomic_load(&output->taken);
@@ -632,8 +673,65 @@ BOOL SGPlayerSpeedAllowed(void) {
 
 #import "Shared/Player/SpeedPitchClock.inc"
 
+double SGPlayerTrimmedSeconds(void) { return atomic_load(&sg_trimmedUS) / 1e6; }
+double SGPlayerTrimTimeSaved(void) { return atomic_load(&sg_savedUS) / 1e6; }
+
+static void updatePullLimit(void) {
+    SGMixerLimitSetSpeed(atomic_load(&sg_trims) ? kMostPull : loadFloat(&sg_speedBits));
+}
+
+BOOL SGPlayerSetTrimsSilence(BOOL on, BOOL itemChanged) {
+    if (!on && !sg_trim) return NO;
+    BOOL paused = SGPlayerState().isPaused;
+    pthread_mutex_lock(&sg_outputsLock);
+    PitchRoute route = currentRouteLocked();
+    on = on && !sg_remoteClock && route.pull && usableFormat(route) && verifiedFormat(route.output);
+    BOOL replace = sg_trim && (!route.pull || SGTrimSilenceRate(sg_trim) != route.rate ||
+                               SGTrimSilenceChannels(sg_trim) != route.channels);
+    if (!itemChanged && !replace && on == atomic_load(&sg_trims)) {
+        pthread_mutex_unlock(&sg_outputsLock);
+        return on || (atomic_load(&sg_workMask) & kWorkTrim);
+    }
+    SGTrimSilence *previous = sg_trim;
+    SGTrimSilence *prepared = on && (replace || !previous) ? SGTrimSilenceCreate(route.rate, route.channels) : NULL;
+    closeProcessing();
+    if (replace) discardTrim(YES);
+    BOOL held = atomic_load(&sg_trimProgress).heldUS != 0;
+    if (held && (itemChanged || !on)) sg_finishSpan = YES;
+    if (!held) {
+        if (replace || !previous || !on) sg_trim = prepared;
+        else if (itemChanged) SGTrimSilenceReset(sg_trim);
+        sg_finishSpan = NO;
+    }
+    on = on && sg_trim;
+    BOOL changed = atomic_exchange(&sg_trims, on) != on;
+    if (sg_trim) SGTrimSilenceSetOn(sg_trim, on);
+    BOOL needed = on || held;
+    if (changed || itemChanged) {
+        os_unfair_lock_lock(&sg_clockLock);
+        if (needed) resumeTrimClockLocked();
+        if (paused || itemChanged || (on && !held)) atomic_store(&sg_trimSuspended, paused);
+        if (itemChanged) {
+            clockDiscontinuityLocked();
+            sg_clock = (typeof(sg_clock)){.armed = needed || needsClock()};
+        }
+        if (needed && !sg_clock.on) sg_clock.armed = YES;
+        if (!needed && !sg_clock.on && loadFloat(&sg_speedBits) == 1) sg_clock.armed = NO;
+        syncClockWorkLocked();
+        os_unfair_lock_unlock(&sg_clockLock);
+    }
+    if (needed) setWorkBit(kWorkTrim, YES);
+    else if (atomic_load(&sg_workMask) & kWorkTrim) releaseTrim();
+    openProcessing();
+    pthread_mutex_unlock(&sg_outputsLock);
+    if (previous != sg_trim) SGTrimSilenceFree(previous);
+    if (changed) updatePullLimit();
+    if (needed && (changed || itemChanged)) [SGPlayerState() position];
+    return needed;
+}
+
 static void speedChanged(void) {
-    SGMixerLimitSetSpeed(loadFloat(&sg_speedBits));
+    updatePullLimit();
     [NSNotificationCenter.defaultCenter postNotificationName:SGPlayerSpeedDidChangeNotification object:nil];
 }
 
@@ -766,7 +864,10 @@ static PitchResult transact(PitchAction action, float value) {
     if (action == PitchEdit || action == PitchRestore) candidate.pitch = value;
     if (action == FollowsEdit) candidate.follows = value != 0;
     closeDSP();
-    if (action == Seek) rearmClock();
+    if (action == Seek) {
+        discardTrim(NO);
+        rearmClock();
+    }
     Output *output = music();
     FormatIngress formatGen = output ? atomic_load(&output->formatIngress) : 0;
     PitchResult result = realizeLocked(action, candidate);
@@ -850,6 +951,11 @@ BOOL SGSetPlayerPitchFollowsSpeed(BOOL follows) {
 
 BOOL SGPlayerPitchAvailable(void) {
     return sg_reachable || tapped();
+}
+
+BOOL SGPlayerFades(void) {
+    float asked = loadFloat(&sg_sleepLevelBits);
+    return asked > 0 && asked < 1;
 }
 
 void SGPlayerSetGain(float gain) {
@@ -968,12 +1074,19 @@ double SGPlayerNativePlaybackSpeed(SPTPlayerState *state) {
     if (sg_sampling) {
         sg_sampling->raw = position;
         sg_sampling->played = playedSeconds();
+        sg_sampling->trimPlayed = atomic_load(&sg_trimProgress).playedUS / 1e6;
         return position;
     }
     if (position < 0 || atomic_load(&sg_remoteClock)) return position;
     CFAbsoluteTime stamp = self.timestamp.timeIntervalSinceReferenceDate;
-    if (!(atomic_load(&sg_workMask) & kWorkClock)) {
+    if (!(atomic_load(&sg_workMask) & (kWorkClock | kWorkTrim))) {
         os_unfair_lock_lock(&sg_clockLock);
+        if (sg_clock.trimOnly && stamp > sg_lastReport.stamp && !(atomic_load(&sg_workMask) & (kWorkClock | kWorkTrim))) {
+            sg_clock = (typeof(sg_clock)){0};
+            atomic_store(&sg_trimReleasedNS, 0);
+            ++sg_clockGeneration;
+            generation = sg_clockGeneration;
+        }
         BOOL alreadySeen = !sg_clock.on && !sg_clock.armed && stamp <= sg_lastReport.stamp;
         os_unfair_lock_unlock(&sg_clockLock);
         if (alreadySeen) return position;
@@ -1002,28 +1115,57 @@ double SGPlayerNativePlaybackSpeed(SPTPlayerState *state) {
         }
         played = playedSecondsLocked();
     }
+    double trimmed = SGPlayerTrimmedSeconds();
     BOOL seeked = NO;
     if (stamp > sg_lastReport.stamp) {
-        if (sg_lastReport.stamp > sg_speedChangedAt) seeked = fabs(asOf - (sg_lastReport.asOf + (stamp - sg_lastReport.stamp) * sg_lastReport.speed)) > kSeekGap;
-        sg_lastReport = (typeof(sg_lastReport)){stamp, asOf, speed};
+        if (sg_lastReport.stamp > sg_speedChangedAt) {
+            double expected = sg_lastReport.asOf + (stamp - sg_lastReport.stamp) * sg_lastReport.speed;
+            seeked = fabs(asOf - expected - (trimmed - sg_lastReport.trimmed)) > kSeekGap;
+        }
+        sg_lastReport = (typeof(sg_lastReport)){stamp, asOf, speed, trimmed};
     }
+    double source = speed > 0 ? speed / loadFloat(&sg_speedBits) : sg_clock.on ? sg_clock.sourceSpeed : 1;
+    BOOL trimming = (atomic_load(&sg_workMask) & kWorkTrim) != 0;
+    if (trimming && stamp >= sg_lastReport.stamp) atomic_store(&sg_episodeSpeed, (float)source);
+    if (trimming && atomic_load(&sg_trimSuspended)) seeked = NO;
     BOOL seekedAway = sg_clock.on && seeked;
     if (seeked && !sg_clock.on) ++sg_clockGeneration;
     if (seekedAway || (sg_clock.on && ![track isEqualToString:sg_clockTrack])) {
         clockDiscontinuityLocked();
-        sg_clock = (typeof(sg_clock)){.armed = loadFloat(&sg_speedBits) != 1};
+        if (seekedAway && [track isEqualToString:sg_clockTrack]) discardTrim(NO);
+        sg_clock = (typeof(sg_clock)){.armed = trimming || needsClock()};
         syncClockWorkLocked();
+    } else if (sg_clock.on && source != sg_clock.sourceSpeed && stamp >= sg_lastReport.stamp) {
+        sg_clock.position += (played - sg_clock.played) * sg_clock.sourceSpeed;
+        sg_clock.played = played;
+        sg_clock.sourceSpeed = source;
     }
+    TrimProgress progress = atomic_load(&sg_trimProgress);
+    double trimPlayed = progress.playedUS / 1e6;
     if (!sg_clock.on && sg_clock.armed && stamp >= sg_clock.notBefore) {
-        sg_clock = (typeof(sg_clock)){.on = YES, .position = position - lead, .played = played, .lead = held};
+        double ahead = trimming ? progress.heldUS / 1e6 : 0;
+        sg_clock = (typeof(sg_clock)){.on = YES, .position = position - lead - ahead,
+            .played = played, .lead = held, .sourceSpeed = source, .trimPlayed = trimPlayed,
+            .trimOnly = trimming && loadFloat(&sg_speedBits) == 1};
         sg_clockTrack = track;
         syncClockWorkLocked();
     }
     // Paused too: the paused report is as far behind. Heard is what was pulled less what Sing holds ahead of it.
-    if (sg_clock.on) position = sg_clock.position + (played - sg_clock.played) - (held - sg_clock.lead) + lead;
+    if (sg_clock.on) {
+        position = sg_clock.position + (played - sg_clock.played) * sg_clock.sourceSpeed - (held - sg_clock.lead) + lead
+            + (trimPlayed - sg_clock.trimPlayed) + releasedProgressLocked();
+        if (trimming && position < 0) position = 0;
+    }
     os_unfair_lock_unlock(&sg_clockLock);
     if (seekedAway) SGLog(@"speed: Spotify moved to %.1f s without a seek here; its clock starts over", asOf);
     return position;
+}
+
+- (double)positionAsOfTimestamp {
+    if (!sg_correcting && !sg_sampling && ((atomic_load(&sg_workMask) & kWorkTrim) || atomic_load(&sg_trimReleasedNS))
+        && self.isPaused && !sg_remoteClock)
+        return self.position;
+    return %orig;
 }
 %end
 
@@ -1074,9 +1216,30 @@ double SGPlayerNativePlaybackSpeed(SPTPlayerState *state) {
     }
 }
 - (void)playerStateDidReport:(SPTPlayerState *)state {
-    if (loadFloat(&sg_speedBits) == 1 || !state.isPlaying || state.isPaused) return;
+    uint32_t work = atomic_load(&sg_workMask);
+    if (!(work & (kWorkClock | kWorkTrim))) return;
     BOOL buffering = [state respondsToSelector:NSSelectorFromString(@"isBuffering")] && [[state valueForKey:@"isBuffering"] boolValue];
-    if (buffering || state.playbackSpeed == 0) rearmClock();
+    if (work & kWorkTrim) {
+        BOOL stopped = !state.isPlaying || state.isPaused || buffering || state.playbackSpeed == 0;
+        BOOL wasStopped = atomic_exchange(&sg_trimSuspended, stopped);
+        if (state.isPaused || atomic_load(&sg_trimProgress).heldUS) {
+            if (!stopped && wasStopped) {
+                os_unfair_lock_lock(&sg_clockLock);
+                sg_speedChangedAt = state.timestamp.timeIntervalSinceReferenceDate;
+                os_unfair_lock_unlock(&sg_clockLock);
+            }
+            [state position];
+            return;
+        }
+    }
+    if (!state.isPlaying || state.isPaused) return;
+    if (buffering || state.playbackSpeed == 0) {
+        // The resume report can already be queued when a buffering report arrives.
+        CFAbsoluteTime stamp = state.timestamp.timeIntervalSinceReferenceDate;
+        os_unfair_lock_lock(&sg_clockLock);
+        if (stamp >= sg_lastReport.stamp) rearmClockLocked(nextafter(stamp, INFINITY));
+        os_unfair_lock_unlock(&sg_clockLock);
+    } else if (work & kWorkTrim) [state position];
 }
 @end
 
@@ -1092,10 +1255,13 @@ double SGPlayerNativePlaybackSpeed(SPTPlayerState *state) {
     BOOL (*isRemote)(void) = SGClockPublication(SGPlayerPlaybackIsRemote);
     if (location && isRemote) [NSNotificationCenter.defaultCenter addObserverForName:*location object:nil queue:nil usingBlock:^(NSNotification *note) {
         BOOL remote = isRemote();
+        // Connect can publish the resume snapshot before its location notification.
+        CFAbsoluteTime from = remote ? CFAbsoluteTimeGetCurrent() : SGPlayerState().timestamp.timeIntervalSinceReferenceDate;
         os_unfair_lock_lock(&sg_clockLock);
         if (remote != sg_remoteClock) {
             atomic_store(&sg_remoteClock, remote);
-            rearmClockLocked();
+            discardTrim(NO);
+            rearmClockLocked(from);
         }
         os_unfair_lock_unlock(&sg_clockLock);
     }];

@@ -27,6 +27,9 @@ BOOL SGRLibraryCompact(void);
 void SGRLibraryRefreshRowLayers(UIView *cell);
 void SGRLibraryRefreshHeaderLayers(UIView *header);
 void SGRLibraryThemeControl(UIView *view);
+static inline BOOL SGRLibraryHeaderAction(NSString *identifier) {
+    return [identifier isEqual:@"YourLibraryHeader.search"] || [identifier isEqual:@"YourLibraryHeader.plus"];
+}
 #define SGRLibraryListIdentifier @"YourLibraryContent.collectionView"
 void SGRLibraryThemeList(UIView *list);
 void SGRLibraryThemeFilters(UIView *filters);

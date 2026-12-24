@@ -1,4 +1,5 @@
 #import "StreamLabel.h"
+#import "Shared/TrackColors/TrackInk.h"
 #import "SongRow.h"
 #import "Core/SGViewTree.h"
 #import <objc/runtime.h>
@@ -37,7 +38,21 @@ static UILabel *searchCredit(UIView *content) {
     return credit;
 }
 
-static UILabel *creditLabel(UIView *row) {
+UILabel *SGSongTitleLabel(UIView *row) {
+    static char key;
+    return (id)SGFindRemembered(row, &key, ^BOOL(UIView *view) {
+        if (!isText(view, row)) return NO;
+        for (UIView *v = view; v && v != row; v = v.superview) {
+            NSString *identifier = v.accessibilityIdentifier;
+            if ([identifier isEqual:@"Track.Row.Content.Title"] || [identifier isEqual:@"TrackRowElement.Title"] ||
+                [identifier isEqual:@"EncoreConsumerMobile.View.Granular.Title"] ||
+                SGClassIs(v.class, @"_TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI9TitleView")) return YES;
+        }
+        return NO;
+    });
+}
+
+UILabel *SGSongArtistLabel(UIView *row) {
     UIView *subtitle = [SGSongRow subtitleIn:row];
     static char key;
     return (id)SGFindRemembered(subtitle ?: row, &key, ^BOOL(UIView *view) {
@@ -93,7 +108,7 @@ void SGShowStreams(UIView *row, NSString *number) {
     SGStreamLabel *label = objc_getAssociatedObject(row, &labelKey);
     BOOL search = [row.accessibilityIdentifier isEqual:SGSearchTrackRowIdentifier];
     UIView *host = search ? [SGSongRow searchContent:row] ?: row : row;
-    UILabel *source = !number ? nil : search ? searchCredit(host) : creditLabel(row);
+    UILabel *source = !number ? nil : search ? searchCredit(host) : SGSongArtistLabel(row);
     BOOL rtl = row.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
     CGRect frame = CGRectZero;
     NSString *prefix = nil;
@@ -105,6 +120,7 @@ void SGShowStreams(UIView *row, NSString *number) {
             source = nil;
     } else source = nil;
     if (label && (!source || label.source != source)) {
+        SGSetStreamArtistInk(label, nil, 0);
         if (label.source.alpha == 0) label.source.alpha = label.opacity;
         [label removeFromSuperview];
         objc_setAssociatedObject(row, &labelKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -128,5 +144,6 @@ void SGShowStreams(UIView *row, NSString *number) {
     label.textAlignment = rtl ? NSTextAlignmentRight : NSTextAlignmentLeft;
     NSString *text = [prefix stringByAppendingString:source.text ?: @""];
     if (![label.text isEqual:text]) label.text = text;
+    if (!search) SGSetStreamArtistInk(label, source, prefix.length);
     if (!CGRectEqualToRect(label.frame, frame)) label.frame = frame;
 }

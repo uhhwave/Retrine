@@ -46,3 +46,6 @@ __attribute__((unused)) static NSData *countArtworkPNG(UIImage *image) {
 
 // A marker behind both system requests lets the test hold main until the cache-hit job has returned.
 void harnessAfterClipRequests(dispatch_block_t marker) { enqueueClip(marker, NO); }
+void harnessEvictPreviews(void) {
+    dispatch_sync(sg_previewQueue, ^{ [sg_previews removeAllObjects]; });
+}

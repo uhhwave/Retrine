@@ -53,11 +53,37 @@ static UILabel *label(NSString *text, UIFontTextStyle style, UIFontWeight weight
 #pragma mark - the sheet
 
 // What this version brought, the way the system's apps say it after an update: a large title, the
-// changes under their kind with a symbol each, and Continue. A page sheet, so a swipe down closes it too.
+// changes under their kind with a symbol each, and Continue under the way to the community. A page sheet,
+// so a swipe down closes it too.
 @interface SGWhatsNewController : UIViewController
 @end
 
-@implementation SGWhatsNewController
+// What stays on screen under the scrolling changelog keeps this far from the sheet's sides.
+static const CGFloat kFooterMargin = 24;
+
+static UIButton *communityButton(NSString *title, NSString *symbol, NSString *url) {
+    UIButtonConfiguration *config;
+    if (@available(iOS 26.0, *)) config = [UIButtonConfiguration glassButtonConfiguration];
+    else config = [UIButtonConfiguration grayButtonConfiguration];
+    config.buttonSize = UIButtonConfigurationSizeSmall;
+    config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    config.baseForegroundColor = UIColor.whiteColor;
+    config.contentInsets = NSDirectionalEdgeInsetsMake(12, 12, 12, 12);
+    config.title = title;
+    config.titleLineBreakMode = NSLineBreakByTruncatingTail;
+    config.image = [UIImage systemImageNamed:symbol];
+    config.imagePadding = 6;
+    UIButton *button = [UIButton buttonWithConfiguration:config primaryAction:nil];
+    [button addAction:[UIAction actionWithHandler:^(UIAction *action) { SGOpenURL(url); }] forControlEvents:UIControlEventTouchUpInside];
+    button.accessibilityLabel = title;
+    button.accessibilityTraits = UIAccessibilityTraitButton;
+    [button.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+    return button;
+}
+
+@implementation SGWhatsNewController {
+    UIStackView *_links;
+}
 
 - (instancetype)init {
     if (!(self = [super initWithNibName:nil bundle:nil])) return nil;
@@ -125,6 +151,22 @@ static UILabel *label(NSString *text, UIFontTextStyle style, UIFontWeight weight
     }] forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:done];
 
+    UILabel *caption = label(SGL(@"settings.community.beta_help", @"Questions, setup help, and beta news"), UIFontTextStyleFootnote, UIFontWeightRegular, SGGrey());
+    caption.textAlignment = NSTextAlignmentCenter;
+    _links = [[UIStackView alloc] initWithArrangedSubviews:@[
+        communityButton(@"Discord", @"bubble.left.and.bubble.right", SGDiscordURL),
+        communityButton(@"Telegram", @"paperplane", SGTelegramURL),
+    ]];
+    _links.distribution = UIStackViewDistributionFillEqually;
+    _links.spacing = 12;
+    UIStackView *community = [[UIStackView alloc] initWithArrangedSubviews:@[caption, _links]];
+    community.axis = UILayoutConstraintAxisVertical;
+    community.spacing = 10;
+    // It takes its height from the changelog's, so its text grows only this far.
+    community.maximumContentSizeCategory = UIContentSizeCategoryAccessibilityMedium;
+    community.translatesAutoresizingMaskIntoConstraints = NO;
+    [self.view addSubview:community];
+
     const CGFloat margin = 32;
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
     UILayoutGuide *frame = scroll.frameLayoutGuide, *content = scroll.contentLayoutGuide;
@@ -132,16 +174,30 @@ static UILabel *label(NSString *text, UIFontTextStyle style, UIFontWeight weight
         [scroll.topAnchor constraintEqualToAnchor:self.view.topAnchor],
         [scroll.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [scroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [scroll.bottomAnchor constraintEqualToAnchor:done.topAnchor constant:-12],
+        [scroll.bottomAnchor constraintEqualToAnchor:community.topAnchor constant:-16],
         [column.topAnchor constraintEqualToAnchor:content.topAnchor constant:56],
         [column.bottomAnchor constraintEqualToAnchor:content.bottomAnchor constant:-16],
         [column.leadingAnchor constraintEqualToAnchor:content.leadingAnchor constant:margin],
         [column.trailingAnchor constraintEqualToAnchor:content.trailingAnchor constant:-margin],
         [column.widthAnchor constraintEqualToAnchor:frame.widthAnchor constant:-2 * margin],
-        [done.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:24],
-        [done.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-24],
+        [community.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:kFooterMargin],
+        [community.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-kFooterMargin],
+        [community.bottomAnchor constraintEqualToAnchor:done.topAnchor constant:-12],
+        [done.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor constant:kFooterMargin],
+        [done.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-kFooterMargin],
         [done.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-16],
     ]];
+}
+
+// Side by side while both names fit on their line, one over the other where large text leaves no room.
+- (void)viewWillLayoutSubviews {
+    [super viewWillLayoutSubviews];
+    UIEdgeInsets safe = self.view.safeAreaInsets;
+    CGFloat room = self.view.bounds.size.width - safe.left - safe.right - 2 * kFooterMargin;
+    CGFloat widest = 0;
+    for (UIView *link in _links.arrangedSubviews)
+        widest = MAX(widest, ceil([link sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)].width));
+    _links.axis = 2 * widest + _links.spacing <= room ? UILayoutConstraintAxisHorizontal : UILayoutConstraintAxisVertical;
 }
 
 // Continue and a swipe down both end here; the signing sheet waits for whatever held the screen.

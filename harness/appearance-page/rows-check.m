@@ -78,6 +78,9 @@ SGModRow *SGOptionRow(NSString *title, NSString *subtitle, NSString *key) {
 }
 SGModRow *SGWithSymbol(SGModRow *row, NSString *symbol) { row.symbol = symbol; return row; }
 UIColor *SGColorRGB(NSInteger rgb) { return UIColor.blackColor; }
+void SGPickColor(NSString *title, NSInteger initial, void (^picked)(NSInteger)) { picked(0x112233); }
+UIViewController *SGTopController(void) { return nil; }
+void SGPresentInformation(UIViewController *presenter, NSString *title, NSString *message) { HARNESS_FAIL(@"%@", message); }
 NSInteger SGAccentRGB(void) { return SGInt(SGKeyAccent, SGSpotifyGreen); }
 NSInteger SGRAccentRGB(void) { return 0x00FFFF; } // a temporary automatic color must never enter picked history
 NSInteger SGRPickedAccentRGB(void) { return SGInt(SGRKeyAccent, SGRDefaultAccent); }
@@ -126,8 +129,10 @@ static void checkGlassRows(void) {
     redesignRunning = YES;
     [NSUserDefaults.standardUserDefaults registerDefaults:@{@"harness.failMesh":@YES}];
     SGModRow *unavailable = named(SGRAppearanceSections()[1].rows, @"Legacy Liquid Glass");
+    expect(!named(SGRAppearanceSections().lastObject.rows, @"Open pages from their artwork"), @"no page zoom below iOS 26");
     expect(unavailable && !unavailable.key && unavailable.subtitle.length && legacyBackdrops == 1, @"unsupported device explains the blur instead of offering a switch");
     glassAvailable = YES;
+    expect(named(SGRAppearanceSections().lastObject.rows, @"Open pages from their artwork") != nil, @"page zoom on iOS 26");
     NSArray *rows = SGRAppearanceSections()[1].rows;
     SGModRow *material = named(rows, @"Glass material"), *tint = named(rows, @"Glass tint"), *touch = named(rows, @"Glass touch response");
     expect([material.menu isEqual:@[@"Regular", @"Clear"]] && [tint.menu isEqual:@[@"None", @"Light", @"Dark", @"Accent"]], @"system glass choices preserve stored tint order");
@@ -197,7 +202,7 @@ int main(void) {
         expect([SGAccentRecentAdding(@[], 0x37F200, 0x1ED760) isEqual:@[@0x37F200]], @"native history owns its colors");
         values = [@{SGRKeyAccent: @0x123456} mutableCopy];
         NSArray *nativeSections = SGNativeAppearanceSections(), *redesignSections = SGRAppearanceSections();
-        expect([[redesignSections valueForKey:@"title"] isEqual:@[@"Accent", @"Glass", @"Menus", @"Motion & haptics", @"Theme", @"Pages & badges"]], @"redesigned look groups");
+        expect([[redesignSections valueForKey:@"title"] isEqual:@[@"Accent", @"Glass", @"Menus", @"Motion & haptics", @"Theme", @"Song text colors", @"Pages & badges"]], @"redesigned look groups");
         SGModRow *timing = named([redesignSections[3] rows], @"Motion");
         SGModRow *feedback = named([redesignSections[3] rows], @"Haptic feedback");
         expect([timing.searchIdentifier isEqual:SGRKeyMotionMode] && [feedback.searchIdentifier isEqual:SGRKeyHapticPolicy],
@@ -216,6 +221,9 @@ int main(void) {
             redesignRunning = look.boolValue;
             SGModPage *page = (SGModPage *)SGAppearancePage();
             NSArray *rows = [page.sections valueForKeyPath:@"@unionOfArrays.rows"];
+            SGModRow *title = named(rows, @"Song title color"), *artist = named(rows, @"Artist name color");
+            expect([title.menu isEqual:@[@"Default", @"Custom"]] && [artist.menu isEqual:@[@"Default", @"Custom"]] &&
+                   [title.value() isEqual:@"Default"] && [artist.value() isEqual:@"Default"], @"both text colors inherit initially");
             for (SGModRow *editor in redesignRunning ? menus : sheets) {
                 if (!editor.page) continue;
                 NSString *keywords = named(rows, editor.title).searchKeywords;

@@ -110,6 +110,7 @@ typedef struct {
                      blurred:(BOOL)blurred sweepsEstimates:(BOOL)sweepsEstimates;
 - (void)showTime:(double)ms;
 - (double)nextMotionAt:(double)ms;
+- (void)setOutlineCompleted:(BOOL)completed;
 - (CGFloat)backingShiftForReveal:(BOOL)revealed room:(CGFloat)room;
 - (void)setBackingRevealed:(BOOL)revealed room:(CGFloat)room;
 - (void)transitionFromRow:(SGRKaraokeLineView *)old displacement:(CGFloat)dy baselineChange:(CGFloat)change;
@@ -168,8 +169,15 @@ static inline NSString *heldLineText(SGKaraokeLine *line) {
     return holdableText(SGKaraokeLineText(line));
 }
 
-// The rate the page's display link asks for, asked for here too: an animation that settles for less
-// could hold the player's own 120 Hz animations down, as a link asking for 60 once did.
+// Keep the active ceiling even when settled so the link cannot cap the player's animations.
 static inline CAFrameRateRange lyricsFrameRate(void) {
     return SGEnabled(SGRKeyLyricsFullRate) ? CAFrameRateRangeMake(80, 120, 120) : CAFrameRateRangeMake(30, 60, 60);
+}
+
+static inline CAFrameRateRange lyricsSteadyFrameRate(void) {
+    return CAFrameRateRangeMake(30, lyricsFrameRate().maximum, 60);
+}
+
+static inline CAFrameRateRange lyricsSingIdleFrameRate(void) {
+    return CAFrameRateRangeMake(30, lyricsFrameRate().maximum, 30);
 }

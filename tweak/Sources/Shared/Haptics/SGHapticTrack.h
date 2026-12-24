@@ -21,6 +21,7 @@ NSData *SGHapticTrackRequest(NSString *trackURI);
 // The ISRC in a reply to SGHapticTrackRequest(trackURI), or nil. `answered` says the reply did hold the track's
 // Track message, with a 200 status for it, so a nil ISRC is final; NO means it may be worth asking again.
 NSString *SGHapticISRCInReply(NSData *reply, NSString *trackURI, BOOL *answered);
+NSString *SGHapticISRCInTrack(NSArray *track);
 // The catalog id of the song among Apple's (the data array of /v1/catalog/{storefront}/songs) that is the
 // recording `isrc` names and is `ms` long, with a haptic track. Nil when none is.
 NSString *SGHapticSongIn(NSArray *songs, NSString *isrc, double ms);

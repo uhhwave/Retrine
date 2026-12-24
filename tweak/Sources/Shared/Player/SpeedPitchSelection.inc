@@ -58,6 +58,12 @@ static void reselect(BOOL always, NSString *why) {
         if (next) markEvent(next);
         if (next) atomic_store(&next->sleepStarting, true);
         atomic_store(&sg_music, next);
+        if (!previous || !next || atomic_load(&previous->source) != atomic_load(&next->source) ||
+            previous->sourceBus != next->sourceBus) discardTrim(NO);
+        else if ((atomic_load(&sg_workMask) & kWorkTrim) &&
+                 (!atomic_load(&next->taken) || !verifiedFormat(next) ||
+                  rateOf(&previous->client) != rateOf(&next->client) ||
+                  atomic_load(&previous->client.channels) != atomic_load(&next->client.channels))) discardTrim(YES);
         bumpControlGen();
         SGLog(@"audio: the processors move from %@ to %@%@", describe(previous), describe(next), why ? [@", " stringByAppendingString:why] : @"");
     }

@@ -200,6 +200,9 @@ alpha the same way at 1x. `pulled` (on) pulls the light sleeve's square hero, it
 the foot inside the field's fade to black (checked darker than at rest), then lets go: the page's rows just above and
 just below the foot at most 2 levels apart, the title's area at most 10% over L 0.58, and once let go every row within
 a level of the page before the pull.
+`edges` (`hero-edges.h`, also the playlist's hero in `../playlist/chip-check.sh`) draws the plain hero over flat covers
+and the page color read off each: nowhere darker than both, no abrupt change under the status bar or at the foot, and
+white text at 4.5:1 in the status bar and at the title, at rest and with the page scrolled up to 160pt under the bar.
 `rebuilt` hands the hero a replacement artwork view and requires the retired one's later pictures ignored, then rebuilds
 a header under the page's own header pass: the cover element gone for one pass, then back with the replacement still
 under the lookup's 80pt. A picture landing in the retired view after either pass is ignored, and the replacement's is

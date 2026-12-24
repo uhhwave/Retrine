@@ -128,6 +128,7 @@ NSNotificationName const SGSponsorBlockSegmentsDidChangeNotification = @"SGSpons
     NSDictionary<NSString *, NSNumber *> *_behaviors;
     BOOL _respectManual, _playing;
     double _minimum, _lastPosition, _stamp, _previousRate, _manualEntry, _acceptedTimestamp;
+    double _lastTrimmed;
     NSArray<SGSkipRange *> *_automatic, *_asks;
     SGSkipRange *_prompt;
     SGSponsorBlockFetch _fetch;
@@ -202,7 +203,8 @@ NSNotificationName const SGSponsorBlockSegmentsDidChangeNotification = @"SGSpons
     double now = _now();
     BOOL resume = !isfinite(_lastPosition) || (s.playing && !_playing);
     double expected = _lastPosition + (_playing ? (now - _stamp) * _previousRate : 0);
-    BOOL jump = fabs(s.position - expected) > kSeekDiscontinuitySeconds;
+    double trimmed = _trimmedSeconds ? _trimmedSeconds() : 0;
+    BOOL jump = fabs(s.position - expected - (trimmed - _lastTrimmed)) > kSeekDiscontinuitySeconds;
     if (isfinite(_seekTarget)) {
         double landing = _seekExpected + (_playing ? (now - _seekStamp) * _previousRate : 0);
         BOOL near = fabs(s.position - landing) <= kSeekDiscontinuitySeconds ||
@@ -216,6 +218,7 @@ NSNotificationName const SGSponsorBlockSegmentsDidChangeNotification = @"SGSpons
     }
     if (jump || resume) _manualEntry = jump ? s.position : nextafter(s.position, -INFINITY);
     _lastPosition = s.position; _acceptedTimestamp = s.timestamp; _stamp = now;
+    _lastTrimmed = trimmed;
     _playing = s.playing && _episodeDuration > 0;
     _previousRate = isfinite(s.rate) && s.rate > 0 ? s.rate : 0;
     return YES;

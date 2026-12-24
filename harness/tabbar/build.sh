@@ -20,7 +20,7 @@ if [ "${HARNESS_LEGACY:-0}" = 1 ]; then
     mode="$(dirname "$0")/legacy-mode.m"
     composed="$composed -DUIAccessibilityIsReduceTransparencyEnabled=SGHarnessReduceTransparency"
 fi
-for f in $navbar Shared/Navigation/Links.x Redesigned/Navbar/TabBar.x Redesigned/Navbar/TabBarLegacy.x Redesigned/Navbar/LegacyNowPlayingTouch.x Redesigned/Navbar/TabBarMinimize.x Redesigned/NowPlayingBar/NowPlayingBar.x Redesigned/NowPlayingBar/BarConnect.x; do
+for f in $navbar Shared/Navigation/StartPage.x Shared/Navigation/Links.x Redesigned/Navbar/TabBar.x Redesigned/Navbar/TabBarLegacy.x Redesigned/Navbar/LegacyNowPlayingTouch.x Redesigned/Navbar/TabBarMinimize.x Redesigned/NowPlayingBar/NowPlayingBar.x Redesigned/NowPlayingBar/BarConnect.x; do
     name=$(basename "$f" .x)
     "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/$f" > "$OUT/gen/$name.m"
 done
@@ -38,8 +38,11 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     "$SRC"/Core/SGBackdrop.m "$SRC"/Core/SGFlagForce.m "$mode" "$SRC"/Settings/SGPageStyle.m \
     "$SRC"/Redesigned/Kit/SGRTokens.m "$SRC"/Redesigned/Kit/SGRGlass.m "$SRC"/Redesigned/Kit/SGRPress.m "$SRC"/Redesigned/Kit/SGRHeroVeil.m "$SRC"/Settings/SGMarquee.m \
     "$SRC"/Redesigned/Navbar/NavbarLayout.m "$SRC"/Redesigned/Navbar/TabBarRoom.m "$SRC"/Redesigned/Navbar/TabBarLens.m "$SRC"/Shared/Navigation/TabIcons.m \
-    "$SRC"/Shared/Navigation/StockNavbar.m \
+    "$SRC"/Shared/Navigation/StockNavbar.m "$SRC"/Shared/Navigation/BarTabs.m "$SRC"/Shared/Navigation/TabRoute.m "$SRC"/Shared/Navigation/StartPageSettings.m \
+    "$SRC"/Shared/Gestures/TapActionStore.m "$SRC"/Shared/Gestures/TapActionsSettings.m "$SRC"/Shared/Gestures/GestureZones.m \
     "$SRC"/Redesigned/Kit/SGRMotionPolicy.m \
+    "$SRC"/Redesigned/Radio/RadioBrowser.m "$SRC"/Redesigned/Radio/RadioPlayer.m "$SRC"/Redesigned/Radio/RadioCatalog.m \
+    "$SRC"/Core/SGTopController.m \
     -framework UIKit -framework IOKit -framework QuartzCore -framework CoreGraphics -framework CoreImage -framework Foundation \
     -o "$OUT/TabBarHarness.app/TabBarHarness"
 

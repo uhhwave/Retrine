@@ -255,7 +255,7 @@ __attribute__((constructor)) static void sg_watchSpotifySleepTimer(void) {
     static SGSpotifySleepTimerWatch *watcher;   // the observers are held weakly
     watcher = [SGSpotifySleepTimerWatch new];
     SGAddPlayerStateObserver(watcher);
-    for (NSString *name in @[SGPlayerSpeedDidChangeNotification, NSUserDefaultsDidChangeNotification,
+    for (NSString *name in @[SGPlayerSpeedDidChangeNotification, SGPlayerSilenceTrimmedNotification, NSUserDefaultsDidChangeNotification,
                              NSSystemClockDidChangeNotification, UIApplicationDidBecomeActiveNotification,
                              UIApplicationSignificantTimeChangeNotification]) {
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {

@@ -3,13 +3,32 @@
 #import "Shared/AdBlock/Protobuf.h"
 #import <math.h>
 
+NSString *SGKaraokeOrdinaryKanji(NSString *text) {
+    NSMutableString *folded = nil;
+    for (NSUInteger i = 0; i < text.length; i++) {
+        unichar c = [text characterAtIndex:i];
+        if (!((c >= 0x2E80 && c <= 0x2FDF) || (c >= 0xF900 && c <= 0xFAFF))) continue;
+        NSString *kanji = [NSString stringWithCharacters:&c length:1].precomposedStringWithCompatibilityMapping;
+        // A few compatibility ideographs expand to surrogate pairs, changing timed UTF-16 ranges.
+        if (kanji.length != 1 || [kanji characterAtIndex:0] == c) continue;
+        if (!folded) folded = [text mutableCopy];
+        [folded replaceCharactersInRange:NSMakeRange(i, 1) withString:kanji];
+    }
+    return folded ?: text;
+}
+
 @implementation SGKaraokeWord
+- (void)setText:(NSString *)text {
+    _text = [SGKaraokeOrdinaryKanji(text) copy];
+}
 @end
 
 @implementation SGKaraokeLine
 - (id)copyWithZone:(NSZone *)zone {
     SGKaraokeLine *copy = [SGKaraokeLine new];
     copy.fileOwned = _fileOwned;
+    copy.sourceWords = _sourceWords;
+    copy.filledWords = _filledWords;
     copy.words = _words;
     copy.start = _start;
     copy.end = _end;
@@ -42,13 +61,32 @@ static const NSUInteger kSyllableLetters = 3;
 
 #pragma mark - the model
 
-NSString *SGKaraokeLineText(SGKaraokeLine *line) {
+static NSString *wordsText(NSArray<SGKaraokeWord *> *words) {
     NSMutableString *text = [NSMutableString string];
-    for (SGKaraokeWord *word in line.words) {
+    for (SGKaraokeWord *word in words) {
         if (text.length && !word.joined) [text appendString:@" "];
         [text appendString:word.text ?: @""];
     }
     return text;
+}
+
+NSString *SGKaraokeLineText(SGKaraokeLine *line) { return wordsText(line.words); }
+NSString *SGKaraokeSourceText(SGKaraokeLine *line) { return wordsText(line.sourceWords ?: line.words); }
+NSString *SGKaraokeFilledText(SGKaraokeLine *line) { return wordsText(line.filledWords ?: line.words); }
+
+// A filled word may coincide with another, unmasked line. Keep its own variant separate
+// and the original key readable by clients that know only the starred text.
+NSArray<NSString *> *SGKaraokeValueKeys(SGKaraokeLine *line) {
+    NSString *source = SGKaraokeSourceText(line);
+    if (!line.sourceWords) return @[source];
+    NSString *filled = SGKaraokeFilledText(line);
+    if ([source isEqual:filled]) return @[source];
+    return @[source, [NSString stringWithFormat:@"%@\n%@", source, filled]];
+}
+
+NSString *SGKaraokeLineValue(NSDictionary *values, SGKaraokeLine *line) {
+    NSArray *keys = SGKaraokeValueKeys(line);
+    return values[keys.lastObject] ?: values[keys.firstObject];
 }
 
 // The letters and digits alone, lowercased: a pronunciation or a translation that reads the same as its
@@ -56,7 +94,7 @@ NSString *SGKaraokeLineText(SGKaraokeLine *line) {
 NSString *SGLyricsBareText(NSString *text) {
     NSMutableString *bare = [NSMutableString string];
     NSCharacterSet *kept = NSCharacterSet.alphanumericCharacterSet;
-    NSString *lower = text.lowercaseString;
+    NSString *lower = SGKaraokeOrdinaryKanji(text).lowercaseString;
     for (NSUInteger i = 0; i < lower.length; i++) {
         unichar c = [lower characterAtIndex:i];
         if ([kept characterIsMember:c]) [bare appendFormat:@"%C", c];
@@ -67,6 +105,22 @@ NSString *SGLyricsBareText(NSString *text) {
 NSString *SGLyricsShownTranslationFor(NSString *translation, NSString *shownText) {
     if (!translation.length) return nil;
     return [SGLyricsBareText(translation) isEqualToString:SGLyricsBareText(shownText)] ? nil : translation;
+}
+
+static NSString *translationFamily(NSString *tag) {
+    NSArray<NSString *> *parts = [tag.lowercaseString componentsSeparatedByString:@"-"];
+    if (![parts.firstObject isEqual:@"zh"] || parts.count == 1) return parts.firstObject;
+    NSString *variant = parts[1];
+    if ([@[@"hans", @"cn", @"sg"] containsObject:variant]) return @"zh-hans";
+    if ([@[@"hant", @"tw", @"hk", @"mo"] containsObject:variant]) return @"zh-hant";
+    return tag.lowercaseString;
+}
+
+BOOL SGLyricsTranslationMatches(NSString *language, NSString *wanted) {
+    if (!language.length) return NO;
+    NSString *family = translationFamily(language);
+    if ([wanted.lowercaseString isEqual:@"zh"]) return [family hasPrefix:@"zh-"] || [family isEqual:@"zh"];
+    return [family isEqual:translationFamily(wanted)];
 }
 
 NSString *SGLyricsShownTranslation(SGKaraokeLine *line) {
@@ -119,6 +173,7 @@ static NSCharacterSet *unspacedScript(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         NSMutableCharacterSet *building = [NSMutableCharacterSet new];
+        [building addCharactersInRange:NSMakeRange(0x2E80, 0x160)];   // CJK radicals
         [building addCharactersInRange:NSMakeRange(0x3000, 0x40)];    // CJK punctuation
         [building addCharactersInRange:NSMakeRange(0x3040, 0xC0)];    // hiragana and katakana
         [building addCharactersInRange:NSMakeRange(0x3400, 0x9C0)];   // ideographs, extension A
@@ -630,7 +685,7 @@ static BOOL spotifySyllableLine(NSDictionary *row, NSInteger *lineStart, SGKarao
         SGKaraokeLine *line = SGKaraokePieceLine(pieces, *lineStart, lineEnd ?: lastEnd);
         // The model normalizes whitespace. If that would change the supplied text,
         // retain the existing line estimator rather than publish sliced word timing.
-        if ([SGKaraokeLineText(line) isEqualToString:text]) *timed = line;
+        if ([SGKaraokeLineText(line) isEqualToString:SGKaraokeOrdinaryKanji(text)]) *timed = line;
     }
     return YES;
 }

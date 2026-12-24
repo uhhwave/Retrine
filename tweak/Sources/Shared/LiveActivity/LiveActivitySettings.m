@@ -116,7 +116,7 @@ UIViewController *SGLiveActivitySettingsPage(void) {
     SGModRow *alignment = menuRow(SGL(@"settings.liveactivity.alignment.title", @"Alignment"), SGKeyLiveActivityAlignment, @[SGL(@"settings.liveactivity.alignment.choice.left", @"Left"), SGL(@"settings.liveactivity.alignment.choice.center", @"Center")], SGLiveActivityAlignCenter, preview);
     SGModRow *translation = SGOptionRow(SGL(@"settings.liveactivity.translations.title", @"Translations"), SGL(@"settings.liveactivity.translations.subtitle", @"Under the line, when the lyrics have one"), SGKeyLiveActivityTranslation);
     translation.changed = switched;
-    SGModRow *size = SGChoiceRow(SGL(@"settings.liveactivity.textsize.title", @"Text size"), nil, SGKeyLiveActivityTextSize, @[SGL(@"settings.liveactivity.textsize.choice.small", @"Small"), SGL(@"settings.liveactivity.textsize.choice.medium", @"Medium"), SGL(@"settings.liveactivity.textsize.choice.large", @"Large")], SGLiveActivityTextMedium);
+    SGModRow *size = SGChoiceRow(SGL(@"settings.liveactivity.textsize.title", @"Live Activity text size"), nil, SGKeyLiveActivityTextSize, @[SGL(@"settings.liveactivity.textsize.choice.small", @"Small"), SGL(@"settings.liveactivity.textsize.choice.medium", @"Medium"), SGL(@"settings.liveactivity.textsize.choice.large", @"Large")], SGLiveActivityTextMedium);
     for (SGModRow *row in @[without, alignment, translation, size]) row.visible = ^BOOL { return SGInt(SGKeyLiveActivityView, SGLiveActivityLyrics) == SGLiveActivityLyrics; };
     // Every view's.
     SGModRow *artwork = SGSwitchRow(SGL(@"settings.liveactivity.artwork.title", @"Artwork"), SGL(@"settings.liveactivity.artwork.subtitle", @"The cover beside the track's name and in the Dynamic Island"), SGKeyLiveActivityArtwork);

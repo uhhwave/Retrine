@@ -12,6 +12,23 @@ enum LCR_Structure {
 @objc(SGSongFixture)
 final class SGSongFixture: UIView {
     struct Configuration { let props: Any }
+    enum DisabledType { case active, dimmed }
+    struct AlbumState { let disabledType: DisabledType }
+    struct AlbumRow { let previousState: AlbumState? }
+    struct ElementView { var elementUI: AlbumRow? }
+    var elementView = ElementView()
+    @objc func setDimmed(_ value: Bool) {
+        elementView.elementUI = AlbumRow(previousState: AlbumState(disabledType: value ? .dimmed : .active))
+    }
+    struct Item {
+        let url = URL(string: "spotify:track:0123456789012345678901")!
+        let isEnabled: Bool
+        let isPlayStatePlayable: Bool?
+    }
+    struct Playlist { let item: Item }
+    @objc func setPlaylistEnabled(_ value: Bool) {
+        elementConfiguration = Configuration(props: Playlist(item: Item(isEnabled: value, isPlayStatePlayable: nil)))
+    }
     struct Search { let uri: URL }
     struct FirstStepRowElement {
         struct Props { let entity: Search }

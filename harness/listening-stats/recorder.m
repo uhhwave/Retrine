@@ -52,17 +52,19 @@ static void recording(BOOL enabled) {
     [NSNotificationCenter.defaultCenter postNotificationName:NSUserDefaultsDidChangeNotification object:nil];
 }
 
-static NSArray<SGPlay *> *recordedPlays(void) {
+static NSArray<SGPlay *> *recordedIn(SGPlayLog *log) {
     __block BOOL done = NO;
-    [SGListeningLog() finishPendingWritesWithCompletion:^(NSError *error) {
+    [log finishPendingWritesWithCompletion:^(NSError *error) {
         CHECK(!error); done = YES;
     }];
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:60];
     while (!done && deadline.timeIntervalSinceNow > 0)
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.001]];
     CHECK(done);
-    return SGListeningLog().plays;
+    return log.plays;
 }
+
+static NSArray<SGPlay *> *recordedPlays(void) { return recordedIn(SGListeningLog()); }
 
 static void drainMain(void) {
     __block BOOL applied = NO;
@@ -125,6 +127,9 @@ int main(void) { @autoreleasepool {
     puts("recorder: a qualifying play after enabling still records");
 
     // Enabling while already playing must not wait for another player callback.
+    SGListeningSetDJChoice(^BOOL(SPTPlayerTrack *track, NSString *uri) {
+        return [uri isEqual:@"spotify:track:in-progress"] || [uri isEqual:@"spotify:track:worker"];
+    });
     recording(NO);
     [observer playerStateDidChange:state(@"spotify:track:in-progress", @"In progress", @"Artist")];
     setElapsed(260);
@@ -169,6 +174,10 @@ int main(void) { @autoreleasepool {
     CHECK(plays.count == 5 && plays.lastObject.ms == 40000 &&
           [plays.lastObject.uri isEqual:@"spotify:track:worker"]);
     puts("recorder: worker-thread off/on notifications preserve the gap without blocking on main");
+    NSArray<SGPlay *> *choices = recordedIn(SGListeningChosenLog());
+    CHECK(choices.count == 2 && choices.firstObject.ms == 40000 && choices.lastObject.ms == 40000);
+    CHECK([choices.firstObject.uri isEqual:@"spotify:track:in-progress"] && choices.firstObject.end == plays[2].end);
+    CHECK([choices.lastObject.uri isEqual:@"spotify:track:worker"] && choices.lastObject.end == plays.lastObject.end);
 
     // A worker captures YES while main is busy. Main then switches recording
     // off synchronously, before draining that older YES from the main queue.
@@ -293,6 +302,7 @@ int main(void) { @autoreleasepool {
         }
     CHECK(restarted == 1 && reopened.plays.count == beforeRestart + 1);
     puts("recorder: a restart's pre-exit step writes the 40 s play in progress, once");
+    SGListeningSetDJChoice(^BOOL(SPTPlayerTrack *track, NSString *uri) { return [uri isEqual:repeated]; });
     setElapsed(1400);
     [observer playerStateDidChange:stateWithID(repeated, @"A")];
     setElapsed(1440);
@@ -308,6 +318,8 @@ int main(void) { @autoreleasepool {
     [observer playerStateDidReport:stateWithID(repeated, @"C")];
     plays = recordedPlays();
     CHECK(plays.count == 1 && plays.firstObject.ms == 35000 && [plays.firstObject.uri isEqual:repeated]);
+    choices = recordedIn(SGListeningChosenLog());
+    CHECK(choices.count == 1 && choices.firstObject.ms == 35000 && choices.firstObject.end == plays.firstObject.end);
     puts("recorder: erase discards 40 s, rejects 5 s, and saves only 35 s across same-URI replay and late reports");
     setElapsed(1560);
     RecorderState *waiting = (RecorderState *)stateWithID(repeated, @"C");

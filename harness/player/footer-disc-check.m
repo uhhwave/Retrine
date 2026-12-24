@@ -416,6 +416,44 @@ static BOOL holeShowsBackdrop(UIView *root, UIView *drawn, UIView *disc, CGPoint
     return ok;
 }
 
+@interface _TtC23Connect_EntryPointsImpl37ConnectButtonOutputSwitcherViewHolder : UIControl
+@end
+@implementation _TtC23Connect_EntryPointsImpl37ConnectButtonOutputSwitcherViewHolder
+@end
+
+@interface ConnectElement : UIView
+@end
+@implementation ConnectElement
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    self.subviews.firstObject.center = CGPointMake(80, 22);
+}
+@end
+
+static void checkConnectLayout(UIWindow *window) {
+    UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 400, 44)];
+    [window.rootViewController.view addSubview:footer];
+    UIView *element = [[ConnectElement alloc] initWithFrame:CGRectMake(0, 0, 160, 44)];
+    [footer addSubview:element];
+    UIView *connect = [_TtC23Connect_EntryPointsImpl37ConnectButtonOutputSwitcherViewHolder new];
+    [element addSubview:connect];
+    UIImageView *glyph = [[UIImageView alloc] initWithFrame:CGRectMake(0, 12, 20, 20)];
+    [connect addSubview:glyph];
+    [footer layoutIfNeeded];
+    for (NSNumber *width in @[@120, @60, @160]) {
+        connect.frame = CGRectMake(0, 0, width.doubleValue, 44);
+        [element setNeedsLayout];
+        UIView *measured = SGRPlayerConnectGlyphIn(footer, connect);
+        HARNESS_CHECK(measured == glyph && [measured convertPoint:CGPointMake(10, 10) toView:footer].x == 90 - width.doubleValue / 2);
+        HARNESS_CHECK(footer.layer.needsLayout);
+        [footer layoutIfNeeded];
+        [connect setNeedsLayout];
+        [connect layoutIfNeeded];
+        HARNESS_CHECK(!footer.layer.needsLayout);
+    }
+    [footer removeFromSuperview];
+}
+
 static void checkSharedBy(UIWindow *window) {
     _TtC20NowPlaying_ModesImpl18FooterElementsUnit *unit = [_TtC20NowPlaying_ModesImpl18FooterElementsUnit new];
     UIView *host = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 400, 44)];
@@ -454,6 +492,7 @@ static void checkSharedBy(UIWindow *window) {
 }
 
 static void runChecks(UIWindow *window) {
+    checkConnectLayout(window);
     checkSharedBy(window);
     UIColor *blue = [UIColor colorWithRed:0 green:44 / 255.0 blue:69 / 255.0 alpha:1];
     UIColor *gray = [UIColor colorWithRed:53 / 255.0 green:53 / 255.0 blue:53 / 255.0 alpha:1];

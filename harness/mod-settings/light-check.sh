@@ -9,6 +9,12 @@
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/mod-settings-light.XXXXXX")
+UDID=
+cleanup() {
+    rm -rf "$WORK"
+    if [ -n "$UDID" ]; then python3 "$HERE/../sim-pool.py" release "$UDID"; fi
+}
+trap cleanup EXIT
 SHOTS=${LIGHT_SHOTS:-$WORK/png}
 DARK_MAX=80
 mkdir -p "$SHOTS"
@@ -16,13 +22,7 @@ OUT="$WORK/build" "$HERE/build.sh" >/dev/null
 APP="$WORK/build/ModSettingsHarness.app"
 plutil -remove UIUserInterfaceStyle "$APP/Info.plist"
 
-TYPE=$(xcrun simctl list devicetypes | sed -n 's/.*(\(com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro\))$/\1/p' | head -1)
-RUNTIME=$(xcrun simctl list runtimes available | sed -n 's/.* - \(com.apple.CoreSimulator.SimRuntime.iOS-[0-9-]*\)$/\1/p' | tail -1)
-UDID=$(xcrun simctl create "ModSettingsLight-$$" "$TYPE" "$RUNTIME")
-# Each step runs whatever the one before it did, so a failed shutdown never leaves the simulator behind.
-trap 'xcrun simctl shutdown "$UDID" >/dev/null 2>&1 || true; xcrun simctl delete "$UDID" >/dev/null 2>&1 || true; rm -rf "$WORK"' EXIT
-xcrun simctl boot "$UDID"
-xcrun simctl bootstatus "$UDID" >/dev/null
+UDID=$(python3 "$HERE/../sim-pool.py" create "ModSettingsLight-$$")
 xcrun simctl install "$UDID" "$APP"
 
 # name, then the launch line's actions; the Redesigned UI switch is the main page's first row.
@@ -37,13 +37,30 @@ for MODE in light dark; do
     echo "$SCENARIOS" | while IFS=: read -r NAME ACTIONS; do
         START=$(date '+%Y-%m-%d %H:%M:%S')
         # shellcheck disable=SC2086
-        xcrun simctl launch --terminate-running-process "$UDID" com.retrine.modsettingsharness \
-            -AppleLanguages '(en)' -AppleLocale en_US system $ACTIONS look >/dev/null
-        # One action every 0.9 s from 1 s in (main.m), then the rows a switch moves and the alert's own animation.
-        sleep $(( $(echo $ACTIONS | wc -w) + 6 ))
+        LAUNCH=$(xcrun simctl launch --terminate-running-process "$UDID" com.retrine.modsettingsharness \
+            -AppleLanguages '(en)' -AppleLocale en_US system $ACTIONS look=alert)
+        LOOK=$(python3 - "$UDID" "$START" "${LAUNCH##*: }" "$MODE $NAME" <<'PY'
+import subprocess, sys, time
+device, start, pid, scenario = sys.argv[1:]
+ready = "[harness] look UIAlertController controller "
+failed = "[harness] FAIL"
+predicate = f'processIdentifier == {int(pid)} AND (eventMessage CONTAINS "{ready}" OR eventMessage CONTAINS "{failed}")'
+# Allow launch, scripted actions and log delivery outside HarnessWhen's 60-second deadline.
+deadline = time.monotonic() + 90
+while (remaining := deadline - time.monotonic()) > 0:
+    log = subprocess.check_output(["xcrun", "simctl", "spawn", device, "log", "show", "--start", start,
+                                   "--style", "compact", "--predicate", predicate], text=True, timeout=remaining)
+    for line in log.splitlines():
+        if failed in line:
+            sys.exit(f"{scenario}: {line}")
+        if ready in line:
+            print(line)
+            sys.exit(0)
+    time.sleep(0.25)
+sys.exit(f"{scenario}: FAIL timed out waiting for alert presentation")
+PY
+)
         xcrun simctl io "$UDID" screenshot "$SHOTS/$MODE-$NAME.png" >/dev/null 2>&1
-        LOOK=$(xcrun simctl spawn "$UDID" log show --start "$START" --style compact \
-            --predicate 'eventMessage CONTAINS "[harness] look"' | grep -o 'look .*' | tail -1)
         python3 - "$SHOTS/$MODE-$NAME.png" "$MODE $NAME" "$DARK_MAX" "$LOOK" <<'PY' || echo fail >> "$WORK/failed"
 import re, sys
 from PIL import Image

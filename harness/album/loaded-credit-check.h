@@ -381,6 +381,14 @@ static void checkTrackDensity(UIWindow *window) {
             HARNESS_CHECK(CGRectGetMaxY(text) < CGRectGetMinY(native));
             HARNESS_CHECK(CGRectGetMaxY([row convertRect:hairlineIn(row).frame toView:cell]) == cell.bounds.size.height);
             HARNESS_CHECK(CGRectGetMinY([list layoutAttributesForItemAtIndexPath:[NSIndexPath indexPathForItem:1 inSection:0]].frame) == cell.bounds.size.height);
+            // On the way back up, UIKit asks a reused cell before its first layout.
+            [cell prepareForReuse];
+            UICollectionViewLayoutAttributes *returning = [list layoutAttributesForItemAtIndexPath:path];
+            HARNESS_CHECK([cell preferredLayoutAttributesFittingAttributes:returning].size.height == wrappedHeight);
+            [cell setNeedsLayout];
+            [cell layoutIfNeeded];
+            HARNESS_CHECK(title.bounds.size.height == text.size.height && cell.contentView.bounds.size.height == 64);
+            HARNESS_CHECK([cell preferredLayoutAttributesFittingAttributes:returning].size.height == wrappedHeight);
             title.numberOfLines = 2;
             title.text = @"A title\non two lines";
             [cell setNeedsLayout];

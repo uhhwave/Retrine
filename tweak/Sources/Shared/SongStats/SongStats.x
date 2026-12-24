@@ -1,6 +1,9 @@
 #import "Core/SGCore.h"
 #import "Shared/AlbumQueue/AlbumQueue.h"
 #import "Shared/LikedSongs/LikedMarks.h"
+#import "Shared/TrackColors/TrackColors.h"
+#import "Shared/TrackColors/TrackInk.h"
+#import "Settings/SGModPage.h"
 #import "Popular.h"
 #import "SongPage.h"
 #import "StreamLabel.h"
@@ -9,6 +12,33 @@
 
 static BOOL albums, playlists, liked, artistLiked, search, hidePopular;
 static NSInteger popularLimit;
+static NSHashTable<UIView *> *visibleCells;
+
+static void resetCell(UIView *cell) {
+    unbind(cell);
+    SGClearTrackInk(cell);
+}
+
+static void moved(UIView *cell) {
+    if (cell.window) {
+        [visibleCells addObject:cell];
+        [cell setNeedsLayout];
+    } else {
+        [visibleCells removeObject:cell];
+        resetCell(cell);
+    }
+}
+
+static void paint(UIView *cell, UIView *row, NSString *track, NSString *album) {
+    if (!track || !SGTrackColors().count || ((cell.accessibilityTraits | row.accessibilityTraits) & UIAccessibilityTraitNotEnabled)) {
+        SGClearTrackInk(cell);
+        return;
+    }
+    NSNumber *title = SGTrackColorRGB(SGTrackColorTitle, track, album);
+    NSNumber *artist = SGTrackColorRGB(SGTrackColorArtist, track, album);
+    SGSetTrackInk(cell, title ? SGSongTitleLabel(row) : nil, title ? SGColorRGB(title.integerValue) : nil,
+                  artist ? SGSongArtistLabel(row) : nil, artist ? SGColorRGB(artist.integerValue) : nil);
+}
 
 static NSString *menuTrack(UIView *row) {
     static char key;
@@ -21,16 +51,18 @@ static SGPopularSong popularSong(UICollectionViewCell *cell) {
 
 static void layoutElement(UICollectionViewCell *cell) {
     if (popularLimit || hidePopular) SGPopularLayout(cell, popularSong(cell), popularLimit, hidePopular);
-    if (!cell.window || (!albums && !search)) return;
+    if (!cell.window) return;
     UIView *row = search ? SGSearchStreamRow(cell) : nil;
-    NSString *uri = nil;
+    NSString *uri = nil, *album = nil;
     if (row) {
         uri = SGLikedValidTrack([SGSongRow searchTrack:cell.contentView]);
-    } else if (albums) {
-        row = SGAlbumStreamRow(cell);
+    } else if (albums || SGTrackColors().count) {
+        row = SGAlbumStreamRow(cell, &album);
         if (row) uri = menuTrack(row);
     }
-    bindTrack(cell, row, uri, SGSpotifyTrackCounts.shared);
+    BOOL colorable = album && uri && SGTrackColors().count && ![SGSongRow albumTrackDisabled:cell.contentView];
+    paint(cell, row, colorable ? uri : nil, album);
+    if (albums || search) bindTrack(cell, row, album && !albums ? nil : uri, SGSpotifyTrackCounts.shared);
 }
 
 %group NativePopularSizing
@@ -52,12 +84,10 @@ static void layoutElement(UICollectionViewCell *cell) {
 }
 - (void)didMoveToWindow {
     %orig;
-    UIView *cell = (id)self;
-    if (cell.window) [cell setNeedsLayout];
-    else unbind(cell);
+    moved((id)self);
 }
 - (void)prepareForReuse {
-    unbind((id)self);
+    resetCell((id)self);
     SGPopularReset((id)self);
     %orig;
 }
@@ -76,8 +106,12 @@ static void layoutPlaylist(UIView *cell, BOOL artist);
         UIView *cell = row.superview;
         while (cell && ![cell isKindOfClass:UICollectionViewCell.class] && ![cell isKindOfClass:UITableViewCell.class])
             cell = cell.superview;
-        if ((playlists || liked) && [cell isKindOfClass:%c(_TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell)]) {
+        if ([cell isKindOfClass:%c(_TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell)]) {
             layoutPlaylist(cell, NO);
+            return;
+        }
+        if ([cell isKindOfClass:%c(SPTEncoreSwipeableTableViewCell)]) {
+            layoutPlaylist(cell, YES);
             return;
         }
         SGStreamBinding *binding = objc_getAssociatedObject(cell, &bindingKey);
@@ -95,19 +129,27 @@ static void layoutPlaylist(UIView *cell, BOOL artist);
 
 static void layoutPlaylist(UIView *cell, BOOL artist) {
     if (!cell.window) return;
+    BOOL streams = artist ? artistLiked : playlists || liked;
+    BOOL colors = SGTrackColors().count != 0;
+    if (!streams && !colors) { SGClearTrackInk(cell); return; }
     UIScrollView *list = (id)cell.superview;
     while (list && ![list isKindOfClass:UIScrollView.class]) list = (id)list.superview;
-    BOOL enabled = NO;
+    BOOL supported = NO;
     if (artist) {
-        enabled = [list isKindOfClass:UITableView.class] && [list.accessibilityIdentifier isEqual:@"CollectionArtistView.tableView"];
+        supported = [list isKindOfClass:UITableView.class] && [list.accessibilityIdentifier isEqual:@"CollectionArtistView.tableView"];
     } else if ([list isKindOfClass:UICollectionView.class] && [cell.accessibilityIdentifier isEqual:@"Playlist.ItemCell"]) {
         UIResponder *owner = list.nextResponder;
         while (owner && ![owner isKindOfClass:UIViewController.class]) owner = owner.nextResponder;
-        if (owner) enabled = SGLikedPlaylist((id)owner) ? liked : playlists;
+        supported = owner != nil;
+        if (owner && liked != playlists) streams = SGLikedPlaylist((id)owner) ? liked : playlists;
     }
     static char key;
-    UIView *row = enabled ? SGFindIdentifier(cell, artist ? @"Track.Row" : @"Encore.ListRow", &key) : nil;
-    bindTrack(cell, row, row ? SGLikedTrackURI(list, cell) : nil, SGSpotifyTrackCounts.shared);
+    UIView *row = supported && (streams || colors) ? SGFindIdentifier(cell, artist ? @"Track.Row" : @"Encore.ListRow", &key) : nil;
+    BOOL disabled = NO;
+    NSString *uri = row ? SGListRowURI(list, cell, colors ? &disabled : NULL) : nil;
+    paint(cell, row, colors && !disabled && SGSongMenuTrack(uri) ? SGTrackColorSubject(uri) : nil, nil);
+    if (streams) bindTrack(cell, row, uri, SGSpotifyTrackCounts.shared);
+    else unbind(cell);
 }
 
 %group SongPlaylist
@@ -118,12 +160,10 @@ static void layoutPlaylist(UIView *cell, BOOL artist) {
 }
 - (void)didMoveToWindow {
     %orig;
-    UIView *cell = (id)self;
-    if (cell.window) [cell setNeedsLayout];
-    else unbind(cell);
+    moved((id)self);
 }
 - (void)prepareForReuse {
-    unbind((id)self);
+    resetCell((id)self);
     %orig;
 }
 %end
@@ -137,12 +177,10 @@ static void layoutPlaylist(UIView *cell, BOOL artist) {
 }
 - (void)didMoveToWindow {
     %orig;
-    UIView *cell = (id)self;
-    if (cell.window) [cell setNeedsLayout];
-    else unbind(cell);
+    moved((id)self);
 }
 - (void)prepareForReuse {
-    unbind((id)self);
+    resetCell((id)self);
     %orig;
 }
 %end
@@ -160,16 +198,12 @@ static void layoutPlaylist(UIView *cell, BOOL artist) {
     if (native && popularLimit) {
         %init(NativePopularSizing);
     }
-    if (popularLimit || hidePopular || albums || search) {
-        %init(SongElements);
-    }
-    if (popularLimit || hidePopular || albums || search || playlists || liked || artistLiked) {
-        %init(SongRows);
-    }
-    if (playlists || liked) {
-        %init(SongPlaylist);
-    }
-    if (artistLiked) {
-        %init(SongArtistLiked);
-    }
+    visibleCells = [NSHashTable weakObjectsHashTable];
+    [NSNotificationCenter.defaultCenter addObserverForName:SGTrackColorsChanged object:nil queue:nil usingBlock:^(NSNotification *note) {
+        for (UIView *cell in visibleCells) [cell setNeedsLayout];
+    }];
+    %init(SongElements);
+    %init(SongRows);
+    %init(SongPlaylist);
+    %init(SongArtistLiked);
 }

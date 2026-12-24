@@ -53,7 +53,8 @@ static void updateSlider(UISlider *slider) {
     if (eligible(self)) SGGlassSwitchAttach(self); else SGGlassSwitchDetach(self);
 }
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
-    return %orig || SGGlassSwitchContains(self, point);
+    BOOL inside = %orig;
+    return inside || SGGlassSwitchContains(self, point);
 }
 %end
 

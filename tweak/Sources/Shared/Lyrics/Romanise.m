@@ -11,15 +11,15 @@
 
 NSNotificationName const SGLyricsRomanisedDidChangeNotification = @"spotifyglass.lyricsRomanisedDidChange";
 
-typedef NS_ENUM(NSUInteger, SGScript) { SGScriptKana, SGScriptNotLatin, SGScriptHan, SGScriptHiragana };
+typedef NS_ENUM(NSUInteger, SGScript) { SGScriptKana, SGScriptNotLatin, SGScriptHan };
 
 // Compiled once: every line on the page is looked at.
 static BOOL has(NSString *text, SGScript script) {
-    static NSRegularExpression *patterns[4];
+    static NSRegularExpression *patterns[SGScriptHan + 1];
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        NSArray<NSString *> *sources = @[@"[\\p{Hiragana}\\p{Katakana}]", @"[\\p{L}&&[^\\p{Latin}]]", @"\\p{Han}", @"\\p{Hiragana}"];
-        for (NSUInteger i = 0; i < 4; i++) patterns[i] = [NSRegularExpression regularExpressionWithPattern:sources[i] options:0 error:NULL];
+        NSArray<NSString *> *sources = @[@"[\\p{Hiragana}\\p{Katakana}]", @"[\\p{L}&&[^\\p{Latin}]]", @"\\p{Han}"];
+        for (NSUInteger i = 0; i < sources.count; i++) patterns[i] = [NSRegularExpression regularExpressionWithPattern:sources[i] options:0 error:NULL];
     });
     return [patterns[script] rangeOfFirstMatchInString:text options:0 range:NSMakeRange(0, text.length)].location != NSNotFound;
 }
@@ -323,7 +323,176 @@ NSString *SGLyricsRomanised(NSString *text, BOOL japanese) {
 @implementation SGLyricsRuby
 @end
 
-NSArray<SGLyricsRuby *> *SGLyricsFurigana(NSString *text) {
+// Limit the quadratic alignment table, not the line the tokenizer can read.
+static const NSUInteger kMostFitted = 300, kMostKanaPerKanji = 5;
+
+static NSString *hiraganaOf(NSString *text) {
+    NSString *spelt = [text.lowercaseString stringByReplacingOccurrencesOfString:@"nn" withString:@"n'n"];
+    NSString *kana = [spelt stringByApplyingTransform:NSStringTransformLatinToHiragana reverse:NO];
+    return [kana stringByApplyingTransform:NSStringTransformHiraganaToKatakana reverse:YES] ?: @"";
+}
+
+static BOOL allHiragana(NSString *text) {
+    for (NSUInteger i = 0; i < text.length; i++) {
+        unichar c = [text characterAtIndex:i];
+        if ((c < 0x3041 || c > 0x3096) && c != 0x30FC) return NO;
+    }
+    return text.length > 0;
+}
+
+@interface SGReadingPiece : NSObject
+@property (nonatomic) NSRange range;
+@property (nonatomic) BOOL open, kanji;
+@property (nonatomic, copy) NSArray<NSString *> *likely;
+@property (nonatomic, copy) NSString *reading;
+@end
+@implementation SGReadingPiece
+@end
+
+// One kana, a run of kanji or a run of other letters/digits. Only kana must sound like themselves.
+static NSArray<SGReadingPiece *> *readingPieces(NSString *text, NSIndexSet *starts) {
+    NSMutableArray<SGReadingPiece *> *pieces = [NSMutableArray array];
+    for (NSUInteger i = 0; i < text.length; i++) {
+        unichar c = [text characterAtIndex:i];
+        NSUInteger width = CFStringIsSurrogateHighCharacter(c) && i + 1 < text.length &&
+            CFStringIsSurrogateLowCharacter([text characterAtIndex:i + 1]) ? 2 : 1;
+        NSRange range = NSMakeRange(i, width);
+        SGReadingPiece *last = pieces.lastObject;
+        BOOL adjacent = last && NSMaxRange(last.range) == i;
+        BOOL kanji = has([text substringWithRange:range], SGScriptHan) || c == 0x3006 ||
+            ((c == 0x30F6 || c == 0x30F5) && adjacent && last.kanji);
+        i += width - 1;
+        BOOL kana = !kanji && ((c >= 0x3041 && c <= 0x3096) || (c >= 0x30A1 && c <= 0x30FA) || c == 0x30FC);
+        if (!kanji && !kana && ![NSCharacterSet.alphanumericCharacterSet characterIsMember:c]) continue;
+        if (!kana && adjacent && last.open && last.kanji == kanji && ![starts containsIndex:range.location]) {
+            last.range = NSUnionRange(last.range, range);
+            continue;
+        }
+        SGReadingPiece *piece = [SGReadingPiece new];
+        piece.range = range;
+        piece.open = !kana;
+        piece.kanji = kanji;
+        if (kana) piece.likely = @[hiraganaOf([text substringWithRange:range])];
+        [pieces addObject:piece];
+    }
+    return pieces;
+}
+
+typedef struct {
+    uint32_t cost;
+    uint16_t takes;
+    BOOL guesses;
+} SGReadingStep;
+
+// Minimize guessed runs first, then changed kana. Two guesses without an audible
+// boundary could be divided anywhere, so remember whether the last sound was guessed.
+static NSArray<SGLyricsRuby *> *fit(NSArray<SGReadingPiece *> *pieces, NSString *said, NSUInteger offset) {
+    NSUInteger count = pieces.count, length = said.length, wide = (length + 1) * 2;
+    if (count > kMostFitted || length > kMostFitted) return nil;
+    const uint32_t noFit = UINT32_MAX, guessCost = (uint32_t)count + 1;
+    SGReadingStep *steps = calloc((count + 1) * wide, sizeof(SGReadingStep));
+    for (NSUInteger k = 0; k < wide; k++) steps[count * wide + k].cost = k / 2 == length ? 0 : noFit;
+    for (NSUInteger i = count; i-- > 0;) {
+        SGReadingPiece *piece = pieces[i];
+        SGReadingStep *after = steps + (i + 1) * wide;
+        for (NSUInteger k = 0; k < wide; k++) {
+            NSUInteger at = k / 2;
+            BOOL guessed = k % 2;
+            __block SGReadingStep best = {noFit, 0, NO};
+            void (^offer)(NSUInteger, BOOL, uint32_t) = ^(NSUInteger takes, BOOL guesses, uint32_t cost) {
+                uint32_t rest = after[(at + takes) * 2 + (guesses || (guessed && !takes))].cost;
+                if (rest != noFit && rest + cost < best.cost) best = (SGReadingStep){rest + cost, (uint16_t)takes, guesses};
+            };
+            [piece.likely enumerateObjectsUsingBlock:^(NSString *likely, NSUInteger way, BOOL *stop) {
+                if (at + likely.length <= length && [said compare:likely options:NSLiteralSearch range:NSMakeRange(at, likely.length)] == NSOrderedSame)
+                    offer(likely.length, NO, !piece.open && way > 0);
+            }];
+            if (piece.open && !guessed) {
+                for (NSUInteger takes = 1; at + takes <= length; takes++) offer(takes, YES, guessCost);
+            }
+            steps[i * wide + k] = best;
+        }
+    }
+    NSMutableArray *runs = steps[0].cost == noFit ? nil : [NSMutableArray array];
+    for (NSUInteger i = 0, at = 0, guessed = 0; runs && i < count; i++) {
+        SGReadingStep step = steps[i * wide + at * 2 + guessed];
+        SGReadingPiece *piece = pieces[i];
+        if (piece.kanji) {
+            NSString *reading = step.guesses ? [said substringWithRange:NSMakeRange(at, step.takes)] : piece.reading;
+            if (!allHiragana(reading) || (piece.likely && step.guesses && reading.length > kMostKanaPerKanji * piece.range.length)) {
+                runs = nil;
+                break;
+            }
+            SGLyricsRuby *ruby = [SGLyricsRuby new];
+            ruby.range = NSMakeRange(offset + piece.range.location, piece.range.length);
+            ruby.reading = reading;
+            [runs addObject:ruby];
+        }
+        at += step.takes;
+        guessed = step.guesses || (guessed && !step.takes);
+    }
+    free(steps);
+    return [runs copy];
+}
+
+static NSString *corrected(NSString *word, NSString *reading, NSString *after) {
+    if ([word isEqual:@"私"]) return @"わたし";
+    if ([word isEqual:@"何"]) return after.length && [@"をがもかに" containsString:[after substringToIndex:1]] ? @"なに" : reading;
+    NSString *called = @{@"母": @"かあ", @"父": @"とう", @"兄": @"にい", @"姉": @"ねえ"}[word];
+    return called && ([after hasPrefix:@"さん"] || [after hasPrefix:@"ちゃん"] || [after hasPrefix:@"さま"] || [after hasPrefix:@"様"]) ? called : reading;
+}
+
+static NSArray<NSString *> *soundsOf(NSString *kana) {
+    static NSDictionary *others;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        others = @{@"は": @[@"わ"], @"へ": @[@"え"], @"を": @[@"お"], @"づ": @[@"ず"], @"ぢ": @[@"じ"], @"う": @[@"お", @""],
+                   @"お": @[@""], @"い": @[@""], @"え": @[@""], @"あ": @[@""], @"ー": @[@"あ", @"い", @"う", @"え", @"お", @""]};
+    });
+    return [@[kana] arrayByAddingObjectsFromArray:others[kana] ?: @[]];
+}
+
+// A source may write a long vowel as ō or o; keep the tokenizer's original kana for both.
+static NSArray<NSString *> *spellings(NSString *reading) {
+    NSMutableString *twice = [NSMutableString string], *once = [NSMutableString string];
+    for (NSUInteger i = 0; i < reading.length; i++) {
+        NSString *kana = [reading substringWithRange:NSMakeRange(i, 1)];
+        NSString *before = i ? [[reading substringWithRange:NSMakeRange(i - 1, 1)] stringByApplyingTransform:NSStringTransformLatinToHiragana reverse:YES] : @"";
+        BOOL o = [before hasSuffix:@"o"];
+        BOOL lengthens = (o && [@"うお" containsString:kana]) || ([before hasSuffix:@"u"] && [kana isEqual:@"う"])
+                      || ([before hasSuffix:@"a"] && [kana isEqual:@"あ"]) || ([before hasSuffix:@"i"] && [kana isEqual:@"い"])
+                      || ([before hasSuffix:@"e"] && [kana isEqual:@"え"]);
+        [twice appendString:lengthens && o ? @"お" : kana];
+        if (!lengthens) [once appendString:kana];
+    }
+    return @[reading, twice, once];
+}
+
+static NSArray<SGLyricsRuby *> *spelledOut(NSString *text, NSString *pronunciation, NSArray<SGLyricsRuby *> *runs, NSIndexSet *starts) {
+    NSString *kana = hiraganaOf(pronunciation);
+    NSMutableString *said = [NSMutableString string];
+    for (NSUInteger i = 0; i < kana.length; i++) {
+        unichar c = [kana characterAtIndex:i];
+        if ([NSCharacterSet.alphanumericCharacterSet characterIsMember:c] || c == 0x30FC) [said appendFormat:@"%C", c];
+    }
+    NSArray<SGReadingPiece *> *pieces = readingPieces(text, starts);
+    for (SGReadingPiece *piece in pieces) {
+        if (!piece.open) piece.likely = soundsOf(piece.likely.firstObject);
+        else if (!piece.kanji) piece.likely = @[hiraganaOf([text substringWithRange:piece.range])];
+        else {
+            piece.likely = @[];
+            for (SGLyricsRuby *run in runs) {
+                if (!NSEqualRanges(run.range, piece.range)) continue;
+                piece.reading = run.reading;
+                piece.likely = spellings(run.reading);
+                break;
+            }
+        }
+    }
+    return fit(pieces, said, 0);
+}
+
+static NSArray<SGLyricsRuby *> *furigana(NSString *text, NSString *pronunciation) {
     if (!text.length) return @[];
     if (text.length > SGReadingMaximumInputUTF16Units) {
         NSMutableArray *whole = [NSMutableArray array];
@@ -338,49 +507,43 @@ NSArray<SGLyricsRuby *> *SGLyricsFurigana(NSString *text) {
         });
         return [whole copy];
     }
-    static NSCache<NSString *, NSArray<SGLyricsRuby *> *> *kept;
+    static NSCache<NSArray *, NSArray<SGLyricsRuby *> *> *kept;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ kept = [NSCache new]; kept.countLimit = 1000; });
-    NSArray *cached = [kept objectForKey:text];
+    NSArray *key = @[[text copy], pronunciation];
+    NSArray *cached = [kept objectForKey:key];
     if (cached) return cached;
     NSMutableArray *runs = [NSMutableArray array];
+    NSMutableIndexSet *starts = pronunciation.length ? [NSMutableIndexSet indexSet] : nil;
+    BOOL unread = NO;
     CFLocaleRef japanese = CFLocaleCreate(NULL, CFSTR("ja"));
     CFStringTokenizerRef words = CFStringTokenizerCreate(NULL, (__bridge CFStringRef)text, CFRangeMake(0, text.length),
                                                          kCFStringTokenizerUnitWord, japanese);
     while (CFStringTokenizerAdvanceToNextToken(words) != kCFStringTokenizerTokenNone) {
         CFRange token = CFStringTokenizerGetCurrentTokenRange(words);
         NSRange range = NSMakeRange(token.location, token.length);
+        [starts addIndex:range.location];
         NSString *word = [text substringWithRange:range];
         if (!has(word, SGScriptHan)) continue;
         NSString *latin = CFBridgingRelease(CFStringTokenizerCopyCurrentTokenAttribute(words, kCFStringTokenizerAttributeLatinTranscription));
-        NSString *reading = [latin stringByApplyingTransform:@"Latin-Hiragana" reverse:NO];
-        if (!reading.length || !has(reading, SGScriptHiragana)) continue;
-        // Compare kana in hiragana so a katakana affix can be trimmed too. Han never shares a
-        // character with the reading, so these bounds cannot cut into the kanji's pronunciation.
-        NSString *kana = [word stringByApplyingTransform:@"Katakana-Hiragana" reverse:NO];
-        NSUInteger head = 0, tail = 0;
-        while (head < kana.length && head < reading.length &&
-               [kana characterAtIndex:head] == [reading characterAtIndex:head] &&
-               hasKana([kana substringWithRange:NSMakeRange(head, 1)])) head++;
-        while (tail < kana.length - head && tail < reading.length - head &&
-               [kana characterAtIndex:kana.length - tail - 1] == [reading characterAtIndex:reading.length - tail - 1] &&
-               hasKana([kana substringWithRange:NSMakeRange(kana.length - tail - 1, 1)])) tail++;
-        // Some compound readings cannot be divided this way. Keep the token whole in that case.
-        if (head + tail < reading.length && kana.length == word.length) {
-            range.location += head;
-            range.length -= head + tail;
-            reading = [reading substringWithRange:NSMakeRange(head, reading.length - head - tail)];
-        }
-        SGLyricsRuby *ruby = [SGLyricsRuby new];
-        ruby.range = range;
-        ruby.reading = reading;
-        [runs addObject:ruby];
+        NSString *reading = corrected(word, hiraganaOf(latin), [text substringFromIndex:NSMaxRange(range)]);
+        NSArray *parts = word.length <= kMostFitted && allHiragana(reading) ?
+            fit(readingPieces(word, nil), reading, range.location) : nil;
+        if (parts) [runs addObjectsFromArray:parts];
+        else unread = YES;
     }
     CFRelease(words);
     CFRelease(japanese);
-    NSArray *answer = [runs copy];
-    [kept setObject:answer forKey:text];
+    NSArray *answer = nil;
+    if (unread && !hasKana(text)) answer = @[];
+    else if (starts) answer = spelledOut(text, pronunciation, runs, starts);
+    if (!answer) answer = [runs copy];
+    [kept setObject:answer forKey:key];
     return answer;
+}
+
+NSArray<SGLyricsRuby *> *SGLyricsFurigana(NSString *text) {
+    return furigana(text, @"");
 }
 
 @implementation SGLyricsPreparedExtras
@@ -420,6 +583,9 @@ SGLyricsPreparedExtras *SGLyricsPrepareExtras(SGKaraokeLine *line, BOOL japanese
     static dispatch_once_t once;
     dispatch_once(&once, ^{ kept = [NSCache new]; kept.countLimit = 1000; });
     NSString *text = SGKaraokeLineText(line) ?: @"";
+    NSString *source = ruby && !line.pronunciationMade && line.pronunciation && text.length <= kMostFitted ?
+        SGKaraokeLineText(line.pronunciation) : @"";
+    if (source.length > kMostFitted) source = @"";
     NSMutableArray *clocks = [NSMutableArray array];
     NSMutableArray<NSValue *> *wordRanges = [NSMutableArray array];
     NSUInteger offset = 0;
@@ -430,7 +596,7 @@ SGLyricsPreparedExtras *SGLyricsPrepareExtras(SGKaraokeLine *line, BOOL japanese
         [clocks addObject:@[word.text ?: @"", @(word.start), @(word.end), @(word.joined)]];
     }
     NSArray *key = @[clocks, @(line.start), @(line.end), @(line.timing), @(line.align),
-                     @(japanese), @(hangul), @(hiragana), @(pronunciation), @(ruby)];
+                     @(japanese), @(hangul), @(hiragana), @(pronunciation), @(ruby), source];
     // Only workers enter this section. Coalesce cold requests from the player and full-screen view.
     @synchronized (kept) {
         SGLyricsPreparedExtras *cached = [kept objectForKey:key];
@@ -520,7 +686,7 @@ SGLyricsPreparedExtras *SGLyricsPrepareExtras(SGKaraokeLine *line, BOOL japanese
             reading.align = line.align;
         }
         SGLyricsPreparedExtras *result = [[SGLyricsPreparedExtras alloc] initWithPronunciation:reading
-            ranges:reading ? ranges : @[] wordRanges:wordRanges ruby:ruby ? SGLyricsFurigana(text) : @[]];
+            ranges:reading ? ranges : @[] wordRanges:wordRanges ruby:ruby ? furigana(text, source) : @[]];
         [kept setObject:result forKey:key];
         return result;
     }

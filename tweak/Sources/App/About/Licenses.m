@@ -41,6 +41,7 @@ UIViewController *SGLicensesPage(void) {
     SGModRow *eevee = SGLinkRow(@"EeveeSpotify", SGL(@"settings.mod.licenses.eevee.subtitle", @"Ads, upsells, Spoof Premium · GNU GPL v3.0"), @"https://www.gnu.org/licenses/gpl-3.0.html");
     // Not shipped: the Headphones page downloads its results when asked, but they are AutoEq's work all the same.
     SGModRow *autoEq = SGLinkRow(@"AutoEq", SGL(@"settings.mod.licenses.autoeq.subtitle", @"Headphone corrections · MIT License"), @"https://github.com/jaakkopasanen/AutoEq");
+    SGModRow *match = SGLinkRow(SGL(@"settings.mod.licenses.dj.title", @"Retrine DJ's match file"), SGL(@"settings.mod.licenses.dj.subtitle", @"Embeat Track2Vec · MIT License"), @"https://github.com/gdstudio-org/Embeat");
     // Sing's voice model is downloaded rather than built in, and its NOTICE travels with it here all the same.
     SGModRow *voice = SGLinkRow(SGL(@"settings.mod.licenses.voice_model.title", @"Karaoke's voice model"), SGL(@"settings.mod.licenses.voice_model.subtitle", @"Mel-Band RoFormer · MIT License"), @"https://huggingface.co/My-Name-Is-Jeff/vitrine-sing");
     SGModRow *lightVoice = SGLinkRow(SGL(@"settings.mod.licenses.light_voice_model.title", @"Karaoke's light voice model"), SGL(@"settings.mod.licenses.light_voice_model.subtitle", @"Mini-BS-RoFormer-18M · MIT License"),
@@ -56,6 +57,10 @@ UIViewController *SGLicensesPage(void) {
         SGNotedSection(nil, @[wdl], [@"Copyright (C) 2004-2013 Cockos Incorporated\nCopyright (C) 1999-2003 Nullsoft, Inc.\n\n"
                                      stringByAppendingString:kZlib]),
         SGNotedSection(nil, @[autoEq], [@"Copyright (c) 2018-2022 Jaakko Pasanen\n\n" stringByAppendingString:kMIT]),
+        SGNotedSection(nil, @[match], [SGL(@"settings.mod.licenses.dj.note", @"Track2Vec by GD Studio, https://huggingface.co/GD-Studio/embeat-track2vec, whose README puts the code and the "
+                                       @"weights under the MIT License.\n"
+                                       @"The two files Retrine DJ downloads: Vitrine, from its song vectors, rounded and packed.\n\n"
+                                       @"Copyright (c) GD Studio (the README gives no year)\n\n") stringByAppendingString:kMIT]),
         SGNotedSection(nil, @[voice], [@"Mel-Band RoFormer vocal separation, by Ju-Chiang Wang, Wei-Tsung Lu and Minz Won.\n"
                                        @"Checkpoint: KimberleyJensen, https://huggingface.co/KimberleyJSN/melbandroformer (MIT).\n"
                                        @"Core ML conversion: john-rocky / mlboydaisuke, https://huggingface.co/mlboydaisuke/MelBandRoformer-Vocal-CoreAI (MIT).\n"

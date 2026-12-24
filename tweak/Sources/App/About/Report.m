@@ -343,21 +343,25 @@ static void stopReportRecording(void) {
     }];
 }
 
-static void startReportRecording(NSString *identifier, SGReportPage *page) {
+static RPScreenRecorder *readyRecorder(SGReportPage *page) {
     RPScreenRecorder *recorder = RPScreenRecorder.sharedRecorder;
     if (sg_recordingState != SGReportRecordingIdle) {
         [page recordingFailed:SGL(@"settings.report.recording.busy.message", @"A recording is already running.")];
-        return;
+        return nil;
     }
     if (!recorder.isAvailable) {
         [page recordingFailed:SGL(@"settings.report.recording.unavailable.message",
                                   @"This iPhone does not offer ReplayKit's recording, or screen recording is turned off in Settings.")];
-        return;
+        return nil;
     }
     if (recorder.isRecording) {
         [page recordingFailed:SGL(@"settings.report.recording.busy.message", @"A recording is already running.")];
-        return;
+        return nil;
     }
+    return recorder;
+}
+
+static void startReportRecording(RPScreenRecorder *recorder, NSString *identifier, SGReportPage *page) {
     recorder.microphoneEnabled = NO;
     SGReportRecorder *session = [SGReportRecorder new];
     sg_session = session;
@@ -399,6 +403,7 @@ enum { SGReportSectionText, SGReportSectionActions, SGReportSectionList, SGRepor
     BOOL _deleted;                         // the folder is gone; nothing may write it back
     NSArray<NSDictionary *> *_reports;     // the snapshot represented by the table's row indices
     BOOL _sending;
+    BOOL _createdForRecording;
 }
 
 - (instancetype)initWithReport:(NSString *)identifier {
@@ -493,6 +498,7 @@ enum { SGReportSectionText, SGReportSectionActions, SGReportSectionList, SGRepor
 
 - (void)recordingSaved:(NSString *)name {
     if (_deleted) return;
+    _createdForRecording = NO;
     _recordingStatus = SGL(@"settings.report.recording.saved", @"Recording saved to this report.");
     [self updateMeta:nil];
     [self reloadList];
@@ -500,6 +506,16 @@ enum { SGReportSectionText, SGReportSectionActions, SGReportSectionList, SGRepor
 
 - (void)recordingFailed:(NSString *)message {
     if (_deleted) return;
+    if (_createdForRecording && !SGReportRecordingActive()) {
+        _createdForRecording = NO;
+        NSURL *folder = reportFolder(_identifier);
+        NSDictionary *meta = readMeta(folder);
+        if (meta && !firstLine(meta[@"text"]) && !recordingsIn(meta).count &&
+            [NSFileManager.defaultManager removeItemAtURL:folder error:nil]) {
+            _identifier = nil;
+            [_meta removeAllObjects];
+        }
+    }
     if (message.length) reportAlert(SGL(@"settings.report.recording.failed.title", @"Could not record the screen"), message);
     [self reloadList];
 }
@@ -516,10 +532,14 @@ enum { SGReportSectionText, SGReportSectionActions, SGReportSectionList, SGRepor
 
 - (void)record {
     if (_deleted) return;
-    [self saveText];
-    [self reloadList];
+    RPScreenRecorder *recorder = readyRecorder(self);
+    if (!recorder || ![self saveText]) return;
+    BOOL newReport = !_identifier;
     NSString *identifier = [self ensureReport];
-    if (identifier) startReportRecording(identifier, self);
+    if (!identifier) return;
+    _createdForRecording = newReport;
+    [self reloadList];
+    startReportRecording(recorder, identifier, self);
 }
 
 - (void)send {
@@ -582,10 +602,17 @@ enum { SGReportSectionText, SGReportSectionActions, SGReportSectionList, SGRepor
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
+- (void)closeReport {
+    UINavigationController *nav = self.navigationController;
+    if (nav.topViewController == self && [nav popViewControllerAnimated:YES]) return;
+    UIViewController *presenter = nav ? nav.presentingViewController : self.presentingViewController;
+    [presenter dismissViewControllerAnimated:YES completion:nil];
+}
+
 - (void)deleteReport {
     // A report not yet on disk has no folder of its own: reportFolder(nil) would name every report's.
     if (!_identifier.length) {
-        [self.navigationController popViewControllerAnimated:YES];
+        [self closeReport];
         return;
     }
     // The recorder writes into this report's folder when it stops: deleting it now would leave it writing
@@ -606,7 +633,7 @@ enum { SGReportSectionText, SGReportSectionActions, SGReportSectionList, SGRepor
         // Set before the folder goes: viewWillDisappear: saves the text, and that save would make it again.
         self->_deleted = YES;
         [NSFileManager.defaultManager removeItemAtURL:reportFolder(self->_identifier) error:nil];
-        [self.navigationController popViewControllerAnimated:YES];
+        [self closeReport];
     }]];
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.cancel", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
     SGPresentDark(alert);

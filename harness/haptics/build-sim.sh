@@ -36,7 +36,7 @@ if [ "$1" = ownership ]; then
     VENDOR=../../vendor/audio
     "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$FX/AudioEffects.x" > "$OUT/gen/AudioEffects.m"
     make -s -C "$VENDOR" PLATFORM=sim BUILD="$(cd "$OUT" && pwd)/vendor" -j8
-    set -- -I"$FX" -isystem "$VENDOR/libbs2b" -isystem "$VENDOR/wdl/eel2" -framework Accelerate \
+    set -- -I"$FX" -isystem "$VENDOR/libbs2b" -isystem "$VENDOR/wdl/eel2" "$FX/SGDSPAmbient.m" \
         ../audio-effects/maintenance-driver.m "$FX/AudioEffectsSettings.m" "$FX/AudioEffectsFiles.m" \
         "$FX/AudioEffectsPresets.m" "$FX/AutoEq.m" "$FX/SGDSPEngine.m" "$FX/SGDSPFilters.m" "$FX/SGDSPConvolver.m" \
         "$FX/SGDSPTone.m" "$FX/SGDSPDynamics.m" "$FX/SGDSPCrossfeed.m" "$FX/SGDSPReverb.m" "$FX/SGDSPLiveprog.m" \
@@ -47,6 +47,7 @@ fi
 xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O1 $MODE -isysroot "$SDK" -Wno-deprecated-declarations \
     $EXTRA -I"$SRC" -I"$SRC/Shared/Haptics" -I"$SRC/Shared/Player" -I"$OUT/gen" -Isim \
     sim/main.m sim/fakehaptics.m ../scene.m ../audio-effects/player-observer-stub.m output-driver.m "$PLAYER" "$SRC/Shared/Player/SGMixerLimit.m" "$SRC/Shared/Player/SGTimePitch.m" "$HAPTICS/SGMusicAnalyzer.m" $SETTINGS \
+    "$SRC/Shared/Player/SGTrimSilence.m" -framework Accelerate \
     "$SRC/Core/SGRebind.m" "$SRC/Core/SGLog.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGUIMode.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGFlagForce.m" "$SRC/Core/SGLocalize.m" "$SRC/Core/SGGlass.m" \
     "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework AudioToolbox -framework AVFoundation -framework Foundation \

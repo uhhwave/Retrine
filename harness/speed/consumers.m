@@ -31,6 +31,7 @@ void SGAutoEqOutputChanged(NSString *uid, NSString *name) {}
 NSString *SGDSPLibraryPath(NSString *effect, NSString *name) { return nil; }
 NSArray<NSString *> *SGDSPEffectSwitches(void) { return @[]; }
 NSArray<NSString *> *SGDSPReverbPresetNames(void) { return @[@"Small"]; }
+NSArray<NSString *> *SGDSPAmbientSoundNames(void) { return @[@"Rain"]; }
 NSArray<NSString *> *SGDSPConvolverModeNames(void) { return @[@"Mono"]; }
 NSArray<NSString *> *SGDSPCrossfeedModeNames(void) { return @[@"Light"]; }
 NSString *SGDSPFileKey(SGDSPFileKind kind) { return nil; }
@@ -71,6 +72,8 @@ void SGDSPEngineSetReverb(SGDSPEngine *e, bool on, int p, float a) {}
 void SGDSPEngineSetStereoWide(SGDSPEngine *e, bool on, double w) {}
 void SGDSPEngineSetCrossfeed(SGDSPEngine *e, bool on, int p) {}
 void SGDSPEngineSetTube(SGDSPEngine *e, bool on, double d) {}
+void SGDSPEngineSetAmbient(SGDSPEngine *e, bool on, int sound, double level) {}
+bool SGDSPEngineMusic(const SGDSPEngine *e, float *mono, uint32_t frames) { return false; }
 bool SGDSPEngineSetGraphicEq(SGDSPEngine *e, bool on, const char *n, char *err, size_t sz) { return true; }
 bool SGDSPEngineSetConvolver(SGDSPEngine *e, bool on, const char *p, int m, char *err, size_t sz) { return true; }
 bool SGDSPEngineSetDDC(SGDSPEngine *e, bool on, const char *t, char *err, size_t sz) { return true; }
@@ -133,7 +136,7 @@ int main(void) {
         HARNESS_CHECK(sg_testEffects == renderEffects && sg_testReader == readOutput);
 
         for (int i = 0; i < 64; ++i) l[i] = r[i] = 0.8f;
-        HARNESS_CHECK(sg_testEffects(l, r, 64, 44100));
+        HARNESS_CHECK(sg_testEffects(l, r, 64, 44100, 0));
         sg_testReader(&flags, 64, &buf.list);
         HARNESS_CHECK(readerCalls == 2 && fabsf(readerLastSample - 0.4f) < 1e-5f);
 

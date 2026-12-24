@@ -9,7 +9,7 @@ cleanup() {
 }
 trap cleanup EXIT
 HARNESS_BUILD_DIR="$work/build" sh "$here/build.sh"
-device=$(python3 "$here/../sim-pool.py" create "RetrineDropdown-$$" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro com.apple.CoreSimulator.SimRuntime.iOS-26-5)
+device=$(python3 "$here/../sim-pool.py" --minimum 17.4 create "RetrineDropdown-$$")
 xcrun simctl install "$device" "$work/build/SystemMenuHarness.app"
 python3 - "$device" "$here/../sim-launch.py" <<'PY'
 import subprocess, sys

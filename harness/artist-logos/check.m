@@ -1,6 +1,9 @@
 #import "../harness-wait.h"
+#import "../album-notes/catalog-boundary.h"
+#import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/AnimatedArtwork/SGArtistLogos.h"
 #import "Shared/AnimatedArtwork/SGArtistLogoMedia.h"
+#import "Shared/ArtworkManager/SGArtworkStudio.h"
 #import "Redesigned/Artist/ArtistLogoBinding.h"
 #import <ImageIO/ImageIO.h>
 #import <sys/stat.h>
@@ -217,23 +220,172 @@ void fixtureBindingRead(SGArtistLogoEdit *edit, void (^done)(UIImage *, NSError 
 }
 @end
 BOOL SGEnabled(NSString *key) { return appleOn; }
-UIColor *SGRAccent(void) { return UIColor.greenColor; }
+static UIColor *accent;
+UIColor *SGRAccent(void) { return accent ?: UIColor.greenColor; }
 typedef void (^LogoAnswer)(UIImage *, BOOL);
-void SGMotionArtistLogoLookup(NSString *name, CGFloat pixels, LogoAnswer done) { [lookups addObject:[done copy]]; }
+void fixtureBindingLookup(NSString *name, CGFloat pixels, LogoAnswer done) {
+    if (CatalogRoot) SGMotionArtistLogoLookup(name, pixels, done);
+    else [lookups addObject:[done copy]];
+}
+@implementation NSDictionary (LogoCatalogFixture)
++ (instancetype)fixtureCatalogDictionaryWithContentsOfURL:(NSURL *)url {
+    if ([url isEqual:SGMotionTestAlbumAnswersFile()]) HARNESS_CHECK(!NSThread.isMainThread);
+    return [self dictionaryWithContentsOfURL:url];
+}
+@end
 
 @interface LogoDisplay : NSObject
 @property (copy) dispatch_block_t chooseLogo;
 @property (strong) UIImage *image;
 @property SGArtistLogoAdjustments draft;
 @property NSUInteger completions;
+@property BOOL animated;
 @end
 @implementation LogoDisplay
-- (void)showTitleImage:(UIImage *)image { self.image = image; self.completions++; }
+- (void)showTitleImage:(UIImage *)image {
+    self.image = image; self.completions++;
+    self.animated = UIView.areAnimationsEnabled;
+}
 - (void)showTitleImage:(UIImage *)image trimRect:(CGRect)rect adjustments:(SGArtistLogoAdjustments)a {
     self.image = image; self.draft = a;
+    self.animated = UIView.areAnimationsEnabled;
 }
 @end
 
+static SGRArtistLogoBinding *openArtist(LogoDisplay *display, NSString *uri) {
+    SGRArtistLogoBinding *binding = [[SGRArtistLogoBinding alloc] initWithInfo:(id)display
+        current:^BOOL(NSString *artist, NSString *text) { return [uri isEqual:artist]; }
+        choose:^(NSString *artist, NSString *text, SGArtistLogoEdit *edit, BOOL (^current)(void)) {}];
+    [binding bindURI:uri name:@"Echo"];
+    return binding;
+}
+static void preload(void) {
+    __block BOOL ready = NO;
+    [SGRArtistLogoBinding preloadChoices:^{ ready = YES; }];
+    HARNESS_AWAIT(ready);
+}
+static void coldCatalog(void) {
+    appleOn = YES;
+    CatalogStart(file(@"catalog.json").path);
+    NSDictionary *stored = @{@"album\n9\nus\nfixture\necho":@{@"url":@"", @"at":NSDate.date}};
+    HARNESS_CHECK([stored writeToURL:SGMotionTestAlbumAnswersFile() atomically:YES]);
+    preload();
+    LogoDisplay *cold = [LogoDisplay new];
+    SGRArtistLogoBinding *binding = openArtist(cold, a);
+    HARNESS_CHECK(!cold.image && cold.completions);
+    HARNESS_AWAIT(cold.image);
+    HARNESS_CHECK(cold.animated);
+    [binding retire];
+    LogoDisplay *warm = [LogoDisplay new];
+    binding = openArtist(warm, a);
+    if (warm.image != cold.image || warm.animated || warm.completions != 1)
+        HARNESS_FAIL(@"warm logo %@, expected %@, animated=%d, presentations=%lu",warm.image,cold.image,warm.animated,(unsigned long)warm.completions);
+    [binding retire];
+    CatalogFinish();
+}
+static void checkAccent(UIImage *logo, BOOL red) {
+    uint8_t pixel[4] = {};
+    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGContextRef ctx = CGBitmapContextCreate(pixel, 1, 1, 8, 4, rgb, kCGBitmapByteOrder32Big | (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    CGContextDrawImage(ctx, CGRectMake(0,0,1,1), logo.CGImage);
+    CGContextRelease(ctx);
+    CGColorSpaceRelease(rgb);
+    HARNESS_CHECK(red ? pixel[0] > pixel[1] : pixel[1] > pixel[0]);
+}
+static void accentChange(void) {
+    __block BOOL red = NO;
+    accent = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        return red ? UIColor.redColor : UIColor.greenColor;
+    }];
+    HARNESS_CHECK(!saveFile(begin(a), @"blue.png") && [begin(a) saveAdjustments:custom error:nil]);
+    SGArtworkDesign design = SGArtworkDefault;
+    design.effect = SGArtworkShadow;
+    HARNESS_CHECK(SGArtworkSave(SGArtworkArtistLogo, a, @"Echo", @"Echo", design, nil, nil));
+    preload();
+    LogoDisplay *first = [LogoDisplay new];
+    SGRArtistLogoBinding *binding = openArtist(first, a);
+    HARNESS_CHECK(first.image);
+    checkAccent(first.image, NO);
+    [binding retire];
+    red = YES;
+    LogoDisplay *second = [LogoDisplay new];
+    binding = openArtist(second, a);
+    HARNESS_AWAIT(second.image);
+    checkAccent(second.image, YES);
+    [binding retire];
+}
+static void fullSizeChoices(void) {
+    NSMutableArray *artists = [NSMutableArray array];
+    for (int i = 1; i <= 12; i++) {
+        NSString *uri = [NSString stringWithFormat:@"spotify:artist:%022d", i];
+        [artists addObject:uri];
+        HARNESS_CHECK(!saveFile(begin(uri), @"full.png"));
+        SGArtworkDesign design = SGArtworkDefault;
+        design.effect = i % 2 ? SGArtworkShadow : SGArtworkGlow;
+        HARNESS_CHECK(SGArtworkSave(SGArtworkArtistLogo, uri, @"Echo", @"Echo", design, nil, nil));
+    }
+    preload();
+    for (NSString *uri in artists) {
+        LogoDisplay *display = [LogoDisplay new];
+        SGRArtistLogoBinding *binding = openArtist(display, uri);
+        HARNESS_CHECK(display.image.size.width > 1200 && !display.completions && !display.animated);
+        [binding retire];
+    }
+}
+static void initialLayout(void) {
+    appleOn = YES;
+    lookups = [NSMutableArray array];
+    extract = ^UIImage *(UIImage *image, CGRect *ink) {
+        HARNESS_CHECK(!NSThread.isMainThread);
+        *ink = CGRectMake(0,0,1,1);
+        return image;
+    };
+    preload();
+    LogoDisplay *first = [LogoDisplay new];
+    SGRArtistLogoBinding *binding = openArtist(first, a);
+    HARNESS_CHECK(first.image && !first.completions && !first.animated && first.draft.scale == 1.5 && !first.draft.trim);
+    [binding retire];
+    LogoDisplay *repeat = [LogoDisplay new];
+    binding = openArtist(repeat, a);
+    HARNESS_CHECK(repeat.image && !repeat.completions && !repeat.animated && !lookups.count);
+    SGArtworkDesign changed = SGArtworkDefault;
+    changed.scale = 0.75;
+    HARNESS_CHECK(SGArtworkSave(SGArtworkArtistLogo, a, @"Echo", @"Echo", changed, nil, nil));
+    LogoDisplay *updated = [LogoDisplay new];
+    SGRArtistLogoBinding *other = openArtist(updated, a);
+    HARNESS_CHECK(!updated.image || updated.draft.scale == 0.75);
+    HARNESS_AWAIT(updated.image && repeat.image && updated.draft.scale == 0.75 && repeat.draft.scale == 0.75);
+    [other retire]; [binding retire];
+    HARNESS_CHECK(SGArtworkForget(SGArtworkArtistLogo, @[a], nil));
+    HARNESS_CHECK([begin(a) saveAdjustments:custom error:nil]);
+    LogoDisplay *adjusted = [LogoDisplay new];
+    binding = openArtist(adjusted, a);
+    HARNESS_CHECK(!adjusted.image);
+    HARNESS_AWAIT(adjusted.image && adjusted.draft.trim && adjusted.draft.offsetY == -7);
+    [binding retire];
+    HARNESS_CHECK(!saveFile(begin(a), @"blue.png"));
+    LogoDisplay *replacement = [LogoDisplay new];
+    binding = openArtist(replacement, a);
+    HARNESS_CHECK(!replacement.image);
+    HARNESS_AWAIT(replacement.image.size.width == 3);
+    [binding retire];
+    HARNESS_CHECK([begin(a) remove:nil]);
+    LogoDisplay *automatic = [LogoDisplay new];
+    binding = openArtist(automatic, a);
+    HARNESS_CHECK(!automatic.image && automatic.completions);
+    HARNESS_AWAIT(lookups.count);
+    UIImage *keptApple = [UIImage imageWithContentsOfFile:file(@"mark.png").path];
+    ((LogoAnswer)lookups.lastObject)(keptApple, YES);
+    HARNESS_CHECK(automatic.image == keptApple && automatic.animated);
+    [binding retire];
+    [lookups removeAllObjects];
+    LogoDisplay *empty = [LogoDisplay new];
+    binding = openArtist(empty, b);
+    HARNESS_CHECK(!empty.image && empty.completions);
+    HARNESS_AWAIT(lookups.count);
+    ((LogoAnswer)lookups.lastObject)(nil, YES);
+    HARNESS_CHECK(!empty.image && empty.chooseLogo);
+}
 static void bindings(void) {
     appleOn = YES; lookups = [NSMutableArray array];
     LogoDisplay *display = [LogoDisplay new];
@@ -405,6 +557,7 @@ static void lifecycle(void) {
         HARNESS_CHECK(!save(begin(a))); HARNESS_AWAIT(display.image && display.image != apple);
         UIImage *customImage = display.image;
         HARNESS_CHECK(!save(begin(b)) && display.image == customImage);
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidReceiveMemoryWarningNotification object:nil];
         holdRead = YES; deliverRead = nil;
         [binding detach]; [binding bindURI:a name:@"Echo"]; HARNESS_AWAIT(deliverRead != nil);
         [binding bindURI:nil name:@"Echo"];
@@ -1014,6 +1167,20 @@ int main(int argc, const char **argv) {
         base = [NSURL fileURLWithPath:@(argv[1]) isDirectory:YES];
         NSString *mode = @(argv[2]);
         if ([mode isEqual:@"binding"]) bindings();
+        else if ([mode isEqual:@"cold-catalog"]) coldCatalog();
+        else if ([mode isEqual:@"accent"]) accentChange();
+        else if ([mode isEqual:@"full-size"]) fullSizeChoices();
+        else if ([mode isEqual:@"seed-layout"]) {
+            HARNESS_CHECK(!save(begin(a)));
+            SGArtistLogoAdjustments cut = custom;
+            cut.removeBackground = YES;
+            HARNESS_CHECK([begin(a) saveAdjustments:cut error:nil]);
+            SGArtworkDesign design = SGArtworkDefault;
+            design.effect = SGArtworkShadow;
+            design.scale = 1.5;
+            HARNESS_CHECK(SGArtworkSave(SGArtworkArtistLogo,a,@"Echo",@"Echo",design,nil,nil));
+        }
+        else if ([mode isEqual:@"layout"]) initialLayout();
         else if ([mode isEqual:@"freshness"]) freshness();
         else if ([mode isEqual:@"lifecycle"]) lifecycle();
         else if ([mode isEqual:@"menu-order"]) menuOrder();

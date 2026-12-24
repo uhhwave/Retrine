@@ -15,8 +15,12 @@ CC=(xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -isysroot "$SDK" -ifr
     -DCGImageSourceCreateImageAtIndex=fixtureMasterDecode -DcoordinateReadingItemAtURL=fixtureCoordinateReadingItemAtURL -Dcancel=fixtureCancel \
     -c "$SRC/Shared/AnimatedArtwork/SGArtistLogoMedia.m" -o "$OUT/media.o"
 "${CC[@]}" -Ddispatch_async=fixtureBindingAsync -DSGArtistLogoRead=fixtureBindingRead -DbeginForArtist=offMainBeginForArtist \
-    -c "${3:-$BINDING}" -o "$OUT/binding.o"
+    -DSGMotionArtistLogoLookup=fixtureBindingLookup -c "${3:-$BINDING}" -o "$OUT/binding.o"
+"${CC[@]}" -DSG_MOTION_TEST_STORE -DdictionaryWithContentsOfURL=fixtureCatalogDictionaryWithContentsOfURL \
+    -c "$SRC/Shared/AnimatedArtwork/SGMotionCatalog.m" -o "$OUT/catalog.o"
 "${CC[@]}" '-DSG_VERSION="fixture"' "$SRC/App/About/AboutSettings.m" "$HERE/storage-fixture.m" "$HERE/check.m" \
+    "$OUT/catalog.o" "$HERE/../album-notes/catalog-boundary.m" "$SRC/Shared/AnimatedArtwork/SGMotionTicket.m" \
+    "$SRC/Core/SGLog.m" "$SRC/Shared/Lyrics/LyricsLanguage.m" -framework NaturalLanguage \
     "$SRC/Shared/ArtworkManager/SGArtworkStudio.m" "$SRC/Shared/ArtworkManager/SGArtworkRender.m" \
     "$OUT/store.o" "$OUT/media.o" "$OUT/binding.o" -Wl,-dead_strip -framework UIKit -framework Foundation -framework CoreGraphics -framework ImageIO -lz \
     -framework Vision -framework CoreImage -framework CoreVideo \

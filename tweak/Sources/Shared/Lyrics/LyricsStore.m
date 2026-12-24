@@ -64,15 +64,22 @@ static NSArray<SGLyricsLink *> *decodeLinks(id records) {
     return links;
 }
 
-static NSDictionary *encodeLine(SGKaraokeLine *line, NSUInteger depth) {
-    if (![line isKindOfClass:SGKaraokeLine.class] || line.fileOwned || depth > kStoreDepth) return nil;
+static NSArray *encodeWords(NSArray *beats) {
     NSMutableArray *words = [NSMutableArray array];
-    for (SGKaraokeWord *word in line.words) {
+    for (SGKaraokeWord *word in beats) {
         if (![word isKindOfClass:SGKaraokeWord.class] || ![word.text isKindOfClass:NSString.class]) return nil;
         [words addObject:@{@"text": word.text, @"start": @(word.start), @"end": @(word.end), @"joined": @(word.joined)}];
     }
+    return words;
+}
+
+static NSDictionary *encodeLine(SGKaraokeLine *line, NSUInteger depth) {
+    if (![line isKindOfClass:SGKaraokeLine.class] || line.fileOwned || depth > kStoreDepth) return nil;
+    NSArray *words = encodeWords(line.sourceWords ?: line.words);
+    if (!words) return nil;
     NSMutableDictionary *record = [@{@"words": words, @"start": @(line.start), @"end": @(line.end),
         @"align": @(line.align), @"timing": @(line.timing), @"pronunciationMade": @(line.pronunciationMade)} mutableCopy];
+    if (line.filledWords) record[@"filledWords"] = encodeWords(line.filledWords);
     if (line.voice) record[@"voice"] = line.voice;
     if (line.voice.length) {
         record[@"voiceIndex"] = @(line.voiceIndex);
@@ -116,18 +123,10 @@ static BOOL integer(id value, NSInteger minimum, NSInteger maximum) {
         && [value compare:@(minimum)] != NSOrderedAscending && [value compare:@(maximum)] != NSOrderedDescending;
 }
 
-static SGKaraokeLine *decodeLine(id record, NSUInteger depth) {
-    if (![record isKindOfClass:NSDictionary.class] || depth > kStoreDepth) return nil;
-    if (![record[@"words"] isKindOfClass:NSArray.class]
-        || !integer(record[@"start"], NSIntegerMin, NSIntegerMax) || !integer(record[@"end"], NSIntegerMin, NSIntegerMax)
-        || !integer(record[@"align"], SGKaraokeAlignLeading, SGKaraokeAlignTrailing)
-        || !integer(record[@"timing"], SGKaraokeTimingWords, SGKaraokeTimingNone)
-        || !integer(record[@"pronunciationMade"], 0, 1)) return nil;
-    for (NSString *key in @[@"voice", @"note"]) {
-        if (record[key] && ![record[key] isKindOfClass:NSString.class]) return nil;
-    }
+static NSArray *decodeWords(id items) {
+    if (![items isKindOfClass:NSArray.class]) return nil;
     NSMutableArray *words = [NSMutableArray array];
-    for (id item in record[@"words"]) {
+    for (id item in items) {
         if (![item isKindOfClass:NSDictionary.class] || ![item[@"text"] isKindOfClass:NSString.class]
             || !integer(item[@"start"], NSIntegerMin, NSIntegerMax) || !integer(item[@"end"], NSIntegerMin, NSIntegerMax)
             || !integer(item[@"joined"], 0, 1)) return nil;
@@ -136,8 +135,27 @@ static SGKaraokeLine *decodeLine(id record, NSUInteger depth) {
         word.joined = [item[@"joined"] boolValue];
         [words addObject:word];
     }
+    return words;
+}
+
+static SGKaraokeLine *decodeLine(id record, NSUInteger depth) {
+    if (![record isKindOfClass:NSDictionary.class] || depth > kStoreDepth) return nil;
+    NSArray *words = decodeWords(record[@"words"]);
+    if (!words
+        || !integer(record[@"start"], NSIntegerMin, NSIntegerMax) || !integer(record[@"end"], NSIntegerMin, NSIntegerMax)
+        || !integer(record[@"align"], SGKaraokeAlignLeading, SGKaraokeAlignTrailing)
+        || !integer(record[@"timing"], SGKaraokeTimingWords, SGKaraokeTimingNone)
+        || !integer(record[@"pronunciationMade"], 0, 1)) return nil;
+    for (NSString *key in @[@"voice", @"note"]) {
+        if (record[key] && ![record[key] isKindOfClass:NSString.class]) return nil;
+    }
     SGKaraokeLine *line = [SGKaraokeLine new];
     line.words = words; line.start = [record[@"start"] integerValue]; line.end = [record[@"end"] integerValue];
+    NSArray *filled = decodeWords(record[@"filledWords"]);
+    if (filled.count) {
+        line.sourceWords = line.words;
+        line.filledWords = filled;
+    }
     line.align = [record[@"align"] unsignedIntegerValue]; line.timing = [record[@"timing"] unsignedIntegerValue];
     line.voice = record[@"voice"]; line.note = record[@"note"];
     id index = record[@"voiceIndex"], group = record[@"groupNumber"];
@@ -448,6 +466,8 @@ static void save(NSString *track, NSArray<SGKaraokeLine *> *lines, NSString *cre
         if (origin.cachePolicy) record[@"policy"] = origin.cachePolicy;
     }
     if (origin.sourceChoice) record[@"sourceChoice"] = origin.sourceChoice;
+    if (origin.starsAskAgain) record[@"starsAskAgain"] = origin.starsAskAgain;
+    if (origin.lineSource) record[@"lineSource"] = origin.lineSource;
     if (origin.recordID) record[@"recordID"] = origin.recordID;
     if (origin && !origin.destination) origin.destination = SGLyricsStoreNewDestination();
     SGLyricsDiskRecord *destination = origin.destination;
@@ -605,6 +625,15 @@ void SGLyricsStoreInventory(NSArray<NSString *> *tracks, void (^done)(NSSet<NSSt
     });
 }
 
+void SGLyricsStoreMayRefreshAutomatic(NSString *track, void (^done)(BOOL)) {
+    dispatch_async(storeQueue(), ^{
+        BOOL known = inventory();
+        NSMutableDictionary *entry = sg_files[fileFor(track).lastPathComponent];
+        BOOL automatic = known && (!entry || isAutomaticEntry(entry));
+        dispatch_async(dispatch_get_main_queue(), ^{ done(automatic); });
+    });
+}
+
 void SGLyricsStoreRemoveAutomatic(NSArray<NSString *> *tracks) {
     dispatch_async(storeQueue(), ^{
         BOOL removed = NO;
@@ -624,7 +653,7 @@ static SGKaraokeLine *filterTranslations(SGKaraokeLine *line, NSString *wanted) 
     SGKaraokeLine *backing = filterTranslations(line.backing, wanted);
     SGKaraokeLine *pronunciation = filterTranslations(line.pronunciation, wanted);
     BOOL drop = !line.translationMade && (line.translation || line.translationLanguage)
-        && (!line.translationLanguage.length || [line.translationLanguage caseInsensitiveCompare:wanted] != NSOrderedSame);
+        && !SGLyricsTranslationMatches(line.translationLanguage, wanted);
     if (!drop && backing == line.backing && pronunciation == line.pronunciation) return line;
     SGKaraokeLine *copy = [line copy];
     if (drop) {
@@ -665,6 +694,8 @@ void SGLyricsStoreLoad(NSString *track, void (^done)(NSArray<SGKaraokeLine *> *,
             metadata.creditLinks = decodeLinks(record[@"creditLinks"]);
             metadata.creditRequired = integer(record[@"creditRequired"], 0, 1) && [record[@"creditRequired"] boolValue];
             metadata.sourceChoice = optionalText(record[@"sourceChoice"]);
+            metadata.lineSource = optionalText(record[@"lineSource"]);
+            if ([record[@"starsAskAgain"] isKindOfClass:NSDate.class]) metadata.starsAskAgain = record[@"starsAskAgain"];
             metadata.recordID = [record[@"recordID"] isKindOfClass:NSNumber.class] ? record[@"recordID"] : nil;
             struct stat identity;
             metadata.destination = [SGLyricsDiskRecord new];

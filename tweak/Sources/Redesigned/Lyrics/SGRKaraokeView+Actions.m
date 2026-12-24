@@ -3,6 +3,7 @@
 #import "WordStudy.h"
 #import "MeaningSheet.h"
 #import "LyricCardPicker.h"
+#import "Shared/Lyrics/KaraokeTiming.h"
 #import "Shared/LyricsSources/LyricsSources.h"
 #import "Shared/Haptics/Haptics.h"
 #import "Settings/SGPageStyle.h"
@@ -380,7 +381,7 @@ static NSArray<NSString *> *correctionKeys(NSArray<SGKaraokeLine *> *lines) {
     NSCountedSet<NSString *> *seen = [NSCountedSet set];
     NSMutableArray<NSString *> *keys = [NSMutableArray arrayWithCapacity:lines.count];
     for (SGKaraokeLine *line in lines) {
-        NSString *said = [NSString stringWithFormat:@"%ld|%@", (long)line.start, SGKaraokeLineText(line) ?: @""];
+        NSString *said = [NSString stringWithFormat:@"%ld|%@", (long)line.start, SGKaraokeSourceText(line) ?: @""];
         [keys addObject:[NSString stringWithFormat:@"%@|%lu", said, (unsigned long)[seen countForObject:said]]];
         [seen addObject:said];
     }
@@ -430,7 +431,15 @@ static SGKaraokeLine *correctedRun(SGKaraokeLine *line, NSString *text) {
         _correctionKeys = nil;
         NSDictionary<NSString *, NSString *> *stored = storedCorrections(_track);
         NSMutableDictionary<NSNumber *, NSString *> *byLine = stored.count ? [NSMutableDictionary dictionary] : nil;
-        NSArray<NSString *> *keys = stored.count ? (_correctionKeys = correctionKeys(_lines)) : nil;
+        NSMutableArray<NSString *> *keys = stored.count ? [correctionKeys(_lines) mutableCopy] : nil;
+        // Keep editing and undoing a pre-fold correction under its original defaults key.
+        for (NSString *old in stored) {
+            NSString *folded = SGKaraokeOrdinaryKanji(old);
+            if (folded == old || stored[folded]) continue;
+            NSUInteger index = [keys indexOfObject:folded];
+            if (index != NSNotFound) keys[index] = old;
+        }
+        _correctionKeys = keys;
         for (NSUInteger i = 0; i < keys.count; i++) {
             NSString *text = stored[keys[i]];
             if ([text isKindOfClass:NSString.class] && correctionText(text)) byLine[@(i)] = text;

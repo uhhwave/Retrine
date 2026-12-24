@@ -6,13 +6,65 @@
 // `recheck` taps Check now five seconds in.
 #import <UIKit/UIKit.h>
 #import "App/About/About.h"
-#import "../harness-fail.h"
+#import "Core/SGLocalize.h"
+#import "Settings/SGPageStyle.h"
+#import "../harness-wait.h"
 #import "../timer-lifecycle.h"
 #import "cache-check.inc"
 
 // Spotify's welcome tour is not built here, and nothing holds the screen against the notice.
 BOOL SGOnboardingShowing(void) {
     return NO;
+}
+
+// The Community section as it is on screen, between the switches and the changelog; taps both rows.
+static void checkCommunity(UITableView *table) {
+    BOOL korean = [NSUserDefaults.standardUserDefaults integerForKey:SGKeyLanguage] == 2;
+    HARNESS_CHECK([table numberOfSections] == 4 && [table numberOfRowsInSection:2] == 2);
+    UILabel *header = [table.delegate tableView:table viewForHeaderInSection:2].subviews.firstObject;
+    HARNESS_CHECK([header.text isEqualToString:korean ? @"커뮤니티" : @"COMMUNITY"]);
+    NSArray<NSArray<NSString *> *> *rows = @[
+        @[@"Discord", korean ? @"질문, 설치 도움 및 베타 소식" : @"Questions, setup help, and beta news", @"bubble.left.and.bubble.right"],
+        @[@"Telegram", korean ? @"질문, 설치 도움 및 릴리스 소식" : @"Questions, setup help, and release news", @"paperplane"],
+    ];
+    for (NSUInteger i = 0; i < rows.count; i++) {
+        NSIndexPath *path = [NSIndexPath indexPathForRow:(NSInteger)i inSection:2];
+        [table scrollToRowAtIndexPath:path atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
+        [table layoutIfNeeded];
+        UITableViewCell *cell = [table cellForRowAtIndexPath:path];
+        HARNESS_CHECK(cell.accessibilityTraits & UIAccessibilityTraitButton);
+        UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
+        HARNESS_CHECK([content.text isEqualToString:rows[i][0]] && [content.secondaryText isEqualToString:rows[i][1]]);
+        HARNESS_CHECK([UIImage systemImageNamed:rows[i][2]] != nil);
+        HARNESS_CHECK([UIImagePNGRepresentation(content.image) isEqualToData:UIImagePNGRepresentation(SGTileImage(rows[i][2]))]);
+        [table.delegate tableView:table didSelectRowAtIndexPath:path];
+    }
+}
+
+static void checkCommunityOnScreen(UITableView *table) {
+    NSArray<NSString *> *links = @[@"https://discord.gg/mWHvvFhBrz", @"https://t.me/RetrineChat"];
+    NSMutableArray<NSString *> *opened = [NSMutableArray array];
+    method_setImplementation(class_getInstanceMethod(UIApplication.class, @selector(openURL:options:completionHandler:)),
+        imp_implementationWithBlock(^(UIApplication *app, NSURL *url, NSDictionary *options, void (^completion)(BOOL)) {
+            [opened addObject:url.absoluteString];
+        }));
+    HarnessWhen(@"the Updates page on screen", ^BOOL {
+        // A nil scene reads as foreground active, whose value is 0.
+        return table.window.windowScene && table.window.windowScene.activationState == UISceneActivationStateForegroundActive;
+    }, ^{
+        checkCommunity(table);
+        HarnessWhen(@"both community links", ^BOOL { return opened.count == 2; }, ^{
+            HARNESS_CHECK([opened isEqual:links]);
+            [opened removeAllObjects];
+            [NSNotificationCenter.defaultCenter postNotificationName:SGUpdateCheckedNotification object:nil];
+            checkCommunity(table);
+            HarnessWhen(@"both community links after a check landed", ^BOOL { return opened.count == 2; }, ^{
+                HARNESS_CHECK([opened isEqual:links]);
+                fputs("PASS Updates community section\n", stderr);
+                exit(0);
+            });
+        });
+    });
 }
 
 @interface Delegate : UIResponder <UIApplicationDelegate>
@@ -44,15 +96,18 @@ static UIViewController *plainScreen(void) {
         checkCache([arguments containsObject:@"legacy"]);
         exit(0);
     }
-    if ([arguments containsObject:@"footers"] || [arguments containsObject:@"background-check"]) {
-        // Fresh cached releases keep SGUpdatePage's normal check offline.
-        [NSUserDefaults.standardUserDefaults setVolatileDomain:@{
+    BOOL community = [arguments containsObject:@"community"];
+    if (community || [arguments containsObject:@"footers"] || [arguments containsObject:@"background-check"]) {
+        // Fresh cached releases keep SGUpdatePage's normal check offline, over what the launch arguments set.
+        NSMutableDictionary *domain = [[NSUserDefaults.standardUserDefaults volatileDomainForName:NSArgumentDomain] mutableCopy];
+        [domain addEntriesFromDictionary:@{
             @"spotifyglass.update.checkedBuild": @(SG_VERSION),
             @"spotifyglass.update.checked": @(NSDate.date.timeIntervalSince1970),
             @"spotifyglass.update.releases": @[
                 @{@"version": @"99.0.0", @"notes": @"### Fixes\n* A cached fix"}
             ],
-        } forName:NSArgumentDomain];
+        }];
+        [NSUserDefaults.standardUserDefaults setVolatileDomain:domain forName:NSArgumentDomain];
         UITableViewController *page = (UITableViewController *)SGUpdatePage();
         if ([arguments containsObject:@"background-check"]) {
             SGHarnessCheckPageBackground(page);
@@ -60,8 +115,15 @@ static UIViewController *plainScreen(void) {
             exit(0);
         }
         UITableView *table = page.tableView;
+        if (community) {
+            self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+            self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:page];
+            [self.window makeKeyAndVisible];
+            checkCommunityOnScreen(table);
+            return YES;
+        }
         NSInteger sections = [table.dataSource numberOfSectionsInTableView:table];
-        HARNESS_CHECK(sections == 3);
+        HARNESS_CHECK(sections == 4);
         for (NSInteger section = 0; section < sections; section++) {
             HARNESS_CHECK([table.delegate tableView:table viewForFooterInSection:section] == nil);
             HARNESS_CHECK([table.delegate tableView:table heightForFooterInSection:section] == CGFLOAT_MIN);

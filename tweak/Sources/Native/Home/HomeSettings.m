@@ -1,5 +1,6 @@
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
+#import "Shared/Flags/Flags.h"
 #import "Shared/LikedSongs/ArtistSettings.inc"
 #import "Home.h"
 
@@ -22,9 +23,12 @@ UIViewController *SGHomeGradientPage(void) {
 }
 
 SGModSection *SGNativeLibrarySection(void) {
+    NSString *key = @"ios-feature-yourlibaryx.denser_rows_enabled";
+    SGModRow *denser = SGFlagRow(SGL(@"settings.home.library.denser_rows.title", @"Denser rows"), key);
+    denser.visible = ^BOOL { return SGFlagCatalogContains(SGGetFlagCatalog(), key); };
     return SGSection(SGL(@"settings.home.library.header", @"Library"), @[
             SGArtistSearchPinnedRow(),
-            SGFlagRow(SGL(@"settings.home.library.denser_rows.title", @"Denser rows"), @"ios-feature-yourlibaryx.denser_rows_enabled"),
+            denser,
             SGFlagRow(SGL(@"settings.home.library.sort_playlists_recent.title", @"Sort playlists by recently updated"), @"ios-feature-yourlibaryx.recently_updated_playlists_sort_enabled"),
             SGFlagRow(SGL(@"settings.home.library.sort_artists_recent.title", @"Sort artists by recently updated"), @"ios-feature-yourlibaryx.recently_updated_artists_sort_enabled"),
             SGFlagRow(SGL(@"settings.home.library.recents.title", @"Recents"), @"ios-feature-yourlibaryx.recents_enabled"),

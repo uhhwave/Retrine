@@ -1,6 +1,8 @@
 // Player services outside the artwork and tap-routing regressions.
-#import "Shared/Gestures/Gestures.h"
+#import "Shared/Gestures/TapActions.h"
 #import "Shared/Haptics/Haptics.h"
+#import "Shared/HeadGestures/HeadGestures.h"
+#import "Shared/Navigation/StartPage.h"
 #import "Shared/Player/SpeedPitch.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/AppBackground/SGAppBackground.h"
@@ -29,6 +31,14 @@ id SGPlayerAdvanceRepeat(id<SPTPlayer> player, SPTPlayerOptions *options) { retu
 id harnessPlaybackController(void) {
     return [[SPTNowPlayingPlaybackControllerImplementation alloc] initWithPlayer:nil testManager:nil inStreamClient:nil];
 }
+BOOL SGLikePlayingTrack(void) { return NO; }
+// The tab bar's double taps and holds, none set, and its start page, none picked (checked in harness/tap-actions).
+void SGTapPerform(NSString *place, SGTapKind kind) {}
+void SGTapAttach(UIView *view, NSString *place) {}
+void SGTapSpeakIn(UIView *view, NSString *place) {}
+BOOL SGStartPagePending = NO;
+void SGStartPageTabsPlaced(void) {}
+void SGStartPageGiveUp(void) {}
 BOOL SGPlayerSpeedAllowed(void) { return NO; }
 NSNotificationName const SGPlayerSpeedDidChangeNotification = @"harness.speedChanged";
 double SGPlayerSpeed(void) { return 1; }

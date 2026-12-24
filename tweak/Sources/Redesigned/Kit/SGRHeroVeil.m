@@ -1,6 +1,7 @@
 // The scroll veil over a page's hero (SGRHeroVeil.h).
 #import "Core/SGCore.h"
 #import "SGRHeroVeil.h"
+#import "Shared/AppBackground/SGBackgroundContrast.h"
 
 @interface CAFilter : NSObject
 + (instancetype)filterWithType:(NSString *)type;
@@ -31,7 +32,9 @@ BOOL SGRHeroScrollVeilOn(void) {
 
 const CGFloat SGRStretchHeroDissolve = 0.46;
 static const NSUInteger kRampRuns = 32;
-static const CGFloat kScrimLead = 48;
+static const CGFloat kTopScrimHeight = 140;
+// The middle of the status bar's text on a phone with the Dynamic Island, and the contrast white text keeps there.
+static const CGFloat kStatusTextY = 30, kStatusContrast = 4.5;
 
 // A single gradient holds its end colors beyond the ramp, even at a fractional pixel on a pull.
 static void smoothRamp(CAGradientLayer *layer, UIColor *color, CGFloat from, CGFloat to, CGFloat start, CGFloat end) {
@@ -54,17 +57,51 @@ void SGRHeroDissolve(CAGradientLayer *mask, CGRect bounds, CGFloat fade) {
 }
 
 void SGRHeroTopScrim(CAGradientLayer *layer, CGRect bounds) {
-    static const CGFloat height = 140;
-    layer.frame = CGRectMake(0, 0, bounds.size.width, MIN(height, bounds.size.height));
+    layer.frame = CGRectMake(0, 0, bounds.size.width, MIN(kTopScrimHeight, bounds.size.height));
     if (!layer.colors) smoothRamp(layer, UIColor.blackColor, 0.56, 0, 0.45, 1);
 }
 
-void SGRHeroTitleScrim(CAGradientLayer *layer, CGRect bounds, CGFloat rise, UIColor *color, CGFloat alpha) {
-    CGFloat height = MIN(bounds.size.height, rise + kScrimLead);
+// The least of `color` over white that white text reads on at kStatusContrast, or 0 when the color itself is too light.
+static CGFloat shareOverWhite(UIColor *color) {
+    CGFloat r = 0, g = 0, b = 0;
+    [color getRed:&r green:&g blue:&b alpha:NULL];
+    NSInteger rgb = (lround(r * 255) << 16) | (lround(g * 255) << 8) | lround(b * 255);
+    for (int step = 1; step <= 255; step++) {
+        CGFloat share = step / 255.0;
+        if (1.05 / (SGLuminanceRGB(SGMixRGB(0xFFFFFF, rgb, share)) + 0.05) >= kStatusContrast) return share;
+    }
+    return 0;
+}
+
+void SGRHeroTopScrimColor(CAGradientLayer *layer, UIColor *color) {
+    CGFloat share = shareOverWhite(color);
+    if (share == 0) {
+        // A light theme's canvas stands in for the color until the artwork is read.
+        color = UIColor.blackColor;
+        share = shareOverWhite(color);
+    }
+    smoothRamp(layer, color, MIN(1, share / (1 - SGRHeroVeilRamp(kStatusTextY / kTopScrimHeight))), 0, 0, 1);
+}
+
+void SGRHeroPinTopScrim(CAGradientLayer *layer, UIView *hero) {
+    if (!hero.window) return;
+    CGRect frame = layer.frame;
+    CGFloat above = -[hero convertPoint:hero.bounds.origin toView:nil].y;
+    CGFloat y = MIN(MAX(0, above), MAX(0, hero.bounds.size.height - frame.size.height));
+    if (frame.origin.y == y) return;
+    frame.origin.y = y;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    layer.frame = frame;
+    [CATransaction commit];
+}
+
+void SGRHeroTitleScrim(CAGradientLayer *layer, CGRect bounds, CGFloat rise, CGFloat lead, UIColor *color, CGFloat alpha) {
+    CGFloat height = MIN(bounds.size.height, rise + lead);
     layer.frame = CGRectMake(bounds.origin.x, CGRectGetMaxY(bounds) - height, bounds.size.width, height);
     layer.hidden = alpha <= 0;
     if (layer.hidden) return;
-    CGFloat end = MIN(1, kScrimLead / MAX(1, height));
+    CGFloat end = MIN(1, lead / MAX(1, height));
     if (!layer.colors || layer.locations.lastObject.doubleValue != end ||
         !CGColorEqualToColor((__bridge CGColorRef)layer.colors.lastObject, [color colorWithAlphaComponent:alpha].CGColor))
         smoothRamp(layer, color, 0, alpha, 0, end);

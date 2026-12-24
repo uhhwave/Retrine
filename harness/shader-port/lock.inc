@@ -112,6 +112,17 @@ static void checkLockedLyrics(void) {
     NSLog(@"Uncached background card acquired timed lyrics and changed cues");
 }
 
+// Bare Catalyst tools share the now-playing defaults domain even with CFFIXED_USER_HOME.
+__attribute__((constructor)) static void clearCloverPreferences(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    for (NSString *key in defaults.dictionaryRepresentation) {
+        if ([key isEqual:SGKeyShaderPort] || [key hasPrefix:SGKeyShaderPort @"."]
+            || [key hasPrefix:@"spotifyglass.lockscreen."] || [key isEqual:SGRKeyLyricsAutoTranslation])
+            [defaults removeObjectForKey:key];
+    }
+    HARNESS_CHECK([defaults synchronize]);
+}
+
 void cloverChecks(void) {
     supported = @[MPNowPlayingInfoProperty3x4AnimatedArtwork];
     blue = image(UIColor.blueColor);
@@ -280,6 +291,7 @@ void cloverChecks(void) {
     SGShaderPortChanged();
     HARNESS_CHECK(!video(currentCard) && [NSData dataWithContentsOfURL:movie].length);
     HARNESS_CHECK(!SGShaderPortNeedsLockLyrics() && !artwork() && [harnessSystem()[MPMediaItemPropertyArtist] isEqual:@"First"]);
+    clearCloverPreferences();
     [NSFileManager.defaultManager removeItemAtURL:cacheRoot error:nil];
     NSLog(@"Delayed artwork during and after encoding, same-artist handoff and native lyric restoration passed");
 }

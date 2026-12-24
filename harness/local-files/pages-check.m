@@ -34,6 +34,7 @@ int main(void) {
         SGLocalMusicSong *other = song(@"Other.mp3", @{@"artist": @"Other", @"album": @"Night"}, @{});
         SGLocalMusicIndex *index = [[SGLocalMusicIndex alloc] initWithSongs:@[a, b, c, d, missing, other]];
         HARNESS_CHECK([index artistNamed:@"Ensemble"].songs.count == 4);
+        HARNESS_CHECK([a.performer isEqual:@"Guest"] && [a.artist isEqual:@"Ensemble"]);
         HARNESS_CHECK(index.albums.count == 3);
         SGLocalMusicGroup *album = [index albumsForArtist:[index artistNamed:@"Ensemble"]].firstObject;
         HARNESS_CHECK(([[album.songs valueForKey:@"title"] isEqual:@[@"C", @"B", @"D", @"A"]]));

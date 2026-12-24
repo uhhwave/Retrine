@@ -10,6 +10,9 @@
 //     PlaylistHeader.x  the header: the cover full bleed at the top dissolving into the field, the title,
 //                       the creator and the length centered under it, and one row of glass controls --
 //                       shuffle, a prominent Play capsule, add, and more where Spotify still has it
+//     PlaylistLiked.x   pictures and room for them on the three pages with no artwork of their own
+//     LikedCovers.x     the chosen Liked Songs cover elsewhere in Spotify
+//     PlaylistChipsGlass.x  the genre and action chips on Liquid Glass, from iOS 26
 //     PlaylistRows.x    the track rows on the field with no surface of their own, rounded artwork, a
 //                       hairline between them, and the curation pills collapsed
 //     PlaylistRecommendations.x and .swift   the extender sections below the tracks
@@ -24,12 +27,14 @@
 // Read at launch, each on until switched off (PlaylistSettings.m). PlaylistHeader.x: a tap on the header's
 // picture opens the cover full screen (Kit/SGRCoverViewer.h).
 #define SGRKeyPlaylistCoverViewer @"spotifyglass.redesign.playlist.coverViewer"
+#define SGRKeyGlassAddButtons @"spotifyglass.redesign.playlist.glassAddButtons"
 #define SGRKeyPlaylistMotion @"spotifyglass.redesign.playlist.motion"
 #define SGRKeyPlaylistCreatorLine @"spotifyglass.redesign.playlist.creatorLine"
 #define SGRKeyPlaylistCreatorPicture @"spotifyglass.redesign.playlist.creatorPicture"
 #define SGRKeyPlaylistDescription @"spotifyglass.redesign.playlist.description"
 // PlaylistRows.x: the curation pills over the first track closed up.
 #define SGRKeyPlaylistHideCuration @"spotifyglass.redesign.playlist.hide.curation"
+#define SGRKeyPlaylistGlassChips @"spotifyglass.redesign.playlist.glassChips"
 // PlaylistRecommendations.x: the recommendation component's heading, tracks and Refresh. Off by default;
 // reopening a playlist applies changes, without restarting Spotify.
 #define SGRKeyPlaylistHideRecommendations @"spotifyglass.redesign.playlist.hide.recommendations"
@@ -71,7 +76,22 @@ UIColor *SGRPlaylistFieldColor(UIView *view);
 UIColor *SGRPlaylistResolvedColor(UIView *view);
 // NO until the field is attached. The same image again is a no-op; nil withdraws the current artwork.
 BOOL SGRPlaylistSetArtwork(UIView *view, UIImage *image);
-// The page `view` is on has no cover to wait for (Liked Songs): shown now rather than after the field's limit.
+// The page `view` is on has no cover to wait for: shown now rather than after the field's limit.
 void SGRPlaylistShowPage(UIView *view);
 CGFloat SGRPlaylistRestingOffset(UIScrollView *list);
 void SGRPlaylistBindFind(UIScrollView *list, UIView *field);
+
+static inline CGFloat SGRPlaylistSquareSide(CGFloat width) { return MIN(width - 160, 287); }
+BOOL SGRPlaylistModelIsLiked(id model);
+BOOL SGRPlaylistModelHasDrawnCover(id model);
+BOOL SGRPlaylistLikedFit(id controller, UIView *layout, CGFloat bar);
+UIImage *SGRPlaylistDrawnCover(id model, UIView *layout);
+UIImage *SGRLikedSongsCover(NSInteger style);
+void SGRLikedCoversChanged(UIImage *before, UIImage *now);
+
+BOOL SGRPlaylistArtistFit(UIView *root, UIView *layout);
+void SGRPlaylistArtistSettle(UIScrollView *list, UIView *root);
+UIImage *SGRPlaylistArtistPhoto(UIView *root, UIView *layout);
+void SGRPlaylistArtistTighten(UITableView *list, UIView *layout);
+NSString *SGRPlaylistArtistCount(UITableView *list);
+void SGRPlaylistArtistListed(UITableView *list);

@@ -54,6 +54,10 @@ static BOOL accentPlay(void) {
 
 // The text kSide in from the edges; Play at least kPlayWidth wide, the Music app's; the gaps between.
 static const CGFloat kSide = 20, kPlayWidth = 148, kRowSpacing = 16, kRowAbove = 16, kAboutAbove = 14;
+// The songs under a header stand in a column this wide in the middle of an iPad's page, wider than any phone.
+static const CGFloat kSongColumn = 672;
+static CGFloat insetOf(CGFloat width) { return kSide + MAX(0, round((width - kSongColumn) / 2)); }
+CGFloat SGRHeaderTextWidth(CGFloat width) { return MAX(0, width - 2 * insetOf(width)); }
 // Round Play: the row as tall as the circle, the Music app's artist Play, and the round buttons either side this far off it.
 static const CGFloat kRoundRow = 72, kRoundSpacing = 20;
 // The pinned top bar under the top safe area, how far past its line the content goes before it is clipped, and how
@@ -211,7 +215,8 @@ static BOOL shownIn(UIView *v, UIView *root) {
     return NO;
 }
 
-NSArray<UIImageView *> *SGRCreatorFaces(UIView *root) {
+NSArray<UIImageView *> *SGRCreatorFaces(UIView *root, NSString **creator) {
+    *creator = nil;
     if (!root) return @[];
     BOOL rtl = root.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
     // Every avatar, its picture shown or not, so its initial is never the name; and each one with a shown image view,
@@ -233,12 +238,13 @@ NSArray<UIImageView *> *SGRCreatorFaces(UIView *root) {
     SGForEachView(root, ^(UIView *v) {
         if (name || ![v isKindOfClass:UILabel.class] || !shownIn(v, root)) return;
         for (UIView *up = v.superview; up && up != root; up = up.superview) {
-            if ([avatars containsObject:up]) return;
+            if ([avatars containsObject:up] || SGClassNamed(up.class, @"AvatarView")) return;
         }
         if ([((UILabel *)v).text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) name = (UILabel *)v;
     });
     // With no name shown there is nothing to tell a face from a badge after it by: none.
     if (!name) return @[];
+    *creator = [name.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     CGFloat nameEdge = leadingEdge(name, root, rtl);
     NSMutableArray<UIImageView *> *faces = [NSMutableArray array];
     NSMapTable<UIView *, NSNumber *> *edges = [NSMapTable strongToStrongObjectsMapTable];
@@ -440,6 +446,11 @@ static UIView *fullBleedBehind(UIView *info) {
 
 - (BOOL)sgr_coverBeside { return _beside; }
 
+BOOL SGRCoverBesideEligible(UIView *space) {
+    return space.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPad &&
+        space.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular && SGEnabled(SGRKeyCoverBeside);
+}
+
 - (void)dealloc {
     [_clipScroll removeObserver:self forKeyPath:@"contentOffset" context:kClipScrollContext];
     if (_besideDefaultsObserver) [NSNotificationCenter.defaultCenter removeObserver:_besideDefaultsObserver];
@@ -522,8 +533,7 @@ static UIView *fullBleedBehind(UIView *info) {
                 });
             }];
     }
-    BOOL eligible = space.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPad &&
-        space.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular && SGEnabled(SGRKeyCoverBeside);
+    BOOL eligible = SGRCoverBesideEligible(space);
     if (eligible || _besideFonts) [self sgr_besideTypography:eligible traits:space.traitCollection];
     // Fit the whole row, including the existing download/More capsule, before committing either column.
     const CGFloat gap = 28, maximumCover = 320, coverShare = 0.4;
@@ -684,7 +694,7 @@ static UIView *fullBleedBehind(UIView *info) {
     } else if (!_showingLogo) _logoPixels.image = nil;
     [self setNeedsLayout];
     if (_titleGeometryChanged) _titleGeometryChanged();
-    [self sgr_presentLogo:[self sgr_logoAt:self.bounds.size.width - (_beside ? 0 : 2*kSide)] animated:YES];
+    [self sgr_presentLogo:[self sgr_logoAt:[self sgr_textWidth:self.bounds.size.width]] animated:YES];
 }
 
 - (void)sgr_presentLogo:(BOOL)show animated:(BOOL)animated {
@@ -766,12 +776,18 @@ static UIView *fullBleedBehind(UIView *info) {
     changed |= setText(_title, title);
     changed |= setText(_creator, creator);
     changed |= setText(_length, length);
-    changed |= setText(_about, about);
     if (changed) {
         [_lines removeAllObjects];
         [self setNeedsLayout];
     }
-    return changed;
+    return [self showAbout:about] || changed;
+}
+
+- (BOOL)showAbout:(NSString *)about {
+    if (!setText(_about, about)) return NO;
+    [_lines removeAllObjects];
+    [self setNeedsLayout];
+    return YES;
 }
 
 // The creator line, tappable. The label is as wide as the view and centered, so the target is narrowed to
@@ -1163,10 +1179,12 @@ static UIView *fullBleedBehind(UIView *info) {
     return [self sgr_textAboveRow:text] + [self sgr_heightFromRow:text];
 }
 
-static CGFloat stackedTextWidth(CGFloat width) { return MAX(0, width - 2 * kSide); }
+- (CGFloat)sgr_textWidth:(CGFloat)width {
+    return _beside ? MAX(0, width) : SGRHeaderTextWidth(width);
+}
 
 - (SGRHeaderPlacement)stackedPlacementForSize:(CGSize)size pinnedTop:(CGFloat)pinnedTop {
-    CGFloat text = stackedTextWidth(size.width);
+    CGFloat text = SGRHeaderTextWidth(size.width);
     CGFloat above = [self sgr_textAboveRow:text], content = above + [self sgr_heightFromRow:text];
     CGFloat top = round(pinnedTop > 0 && pinnedTop + content <= size.height
                         ? pinnedTop : size.height - SGRHeaderInfoBottom - content);
@@ -1174,15 +1192,15 @@ static CGFloat stackedTextWidth(CGFloat width) { return MAX(0, width - 2 * kSide
 }
 
 - (CGFloat)contentHeightForWidth:(CGFloat)width {
-    return _beside ? [self sgr_contentHeightForTextWidth:MAX(0, width)] : [self stackedContentHeightForWidth:width];
+    return [self sgr_contentHeightForTextWidth:[self sgr_textWidth:width]];
 }
 
 - (CGFloat)stackedContentHeightForWidth:(CGFloat)width {
-    return [self sgr_contentHeightForTextWidth:stackedTextWidth(width)];
+    return [self sgr_contentHeightForTextWidth:SGRHeaderTextWidth(width)];
 }
 
 - (CGFloat)titleHeightForWidth:(CGFloat)width {
-    return ceil([self sgr_sizeOf:_title width:MAX(0, width - 2 * (_beside ? 0 : kSide))].height);
+    return ceil([self sgr_sizeOf:_title width:[self sgr_textWidth:width]].height);
 }
 
 // The first placement, from the zero frame the info is made with, and the first layout of what is in it join no
@@ -1225,7 +1243,7 @@ static CGFloat stackedTextWidth(CGFloat width) { return MAX(0, width - 2 * kSide
 }
 
 - (void)sgr_layout {
-    CGFloat width = self.bounds.size.width, inset = _beside ? 0 : kSide, text = MAX(0, width - 2 * inset);
+    CGFloat width = self.bounds.size.width, inset = _beside ? 0 : insetOf(width), text = [self sgr_textWidth:width];
     [self sgr_presentLogo:[self sgr_logoAt:text] animated:NO];
     BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
     NSTextAlignment leading = rtl ? NSTextAlignmentRight : NSTextAlignmentLeft;
@@ -1296,9 +1314,9 @@ static CGFloat stackedTextWidth(CGFloat width) { return MAX(0, width - 2 * kSide
     // the cover the row was fitted before the cover was given its column (-sgr_coverBesideIn:...).
     CGFloat playWidth = MAX(kPlayWidth, [_play sgr_width]);
     CGFloat flank = _shuffle.hidden && _trailing.hidden ? 0 : row + kRowSpacing;
-    BOOL narrow = !_roundPlay && !_beside && playWidth > width - 2 * (kSide + flank);
+    BOOL narrow = !_roundPlay && !_beside && playWidth > text - 2 * flank;
     if (_showActions && narrow) {
-        playWidth = MAX(row, width - 2 * (kSide + flank));
+        playWidth = MAX(row, text - 2 * flank);
         narrow = NO;
     }
     if (_play.round != (_roundPlay || narrow)) _play.round = _roundPlay || narrow;

@@ -7,6 +7,7 @@
 #import "Core/SGCore.h"
 #import "Gestures.h"
 #import "Headers/SPTNowPlayingPlaybackController.h"
+#import "Shared/HeadGestures/HeadGestures.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/WireGuard/SGWGABI.h"
 #import <UIKit/UIGestureRecognizerSubclass.h>
@@ -107,15 +108,34 @@ static dispatch_block_t commandFor(SGGestureAction action) {
         case SGGestureRepeat:
             if (!matches(player, @selector(toggleRepeatMode), "v", @[])) return nil;
             return ^{ [player toggleRepeatMode]; };
+        case SGGestureLike: return nil;   // SGGesturePerform's own
     }
     return nil;
+}
+
+static BOOL applies(SGGestureAction action) {
+    if (action == SGGestureLike) return [SGURIString(SGPlayerState().track.URI) hasPrefix:@"spotify:track:"];
+    return commandFor(action) != nil;
+}
+
+void SGGesturePerform(SGGestureAction action, BOOL tell) {
+    // Answered only when something was liked.
+    if (action == SGGestureLike) {
+        if (SGLikePlayingTrack() && tell && sg_observer) sg_observer(action);
+        return;
+    }
+    dispatch_block_t command = commandFor(action);
+    if (!command) return;
+    if (tell && sg_observer) sg_observer(action);
+    command();
 }
 
 #pragma mark - the recognizer
 
 static BOOL hasCommands(void) {
     if (!SGFlag(SGKeyGestures, NO)) return NO;
-    for (NSNumber *zone in SGGestureZones()) if (commandFor(zone.integerValue)) return YES;
+    // Whether Like applies changes with the song, which lays out no host: each touch asks.
+    for (NSNumber *zone in SGGestureZones()) if (zone.integerValue == SGGestureLike || commandFor(zone.integerValue)) return YES;
     return NO;
 }
 
@@ -157,9 +177,8 @@ static SGGestureAction actionIn(NSInteger cell) {
     return (SGGestureAction)zones[(NSUInteger)cell].integerValue;
 }
 
-static dispatch_block_t claimedCommand(SGZoneTap *tap) {
-    if (!tap.enabled || !tap.admitted || !SGFlag(SGKeyGestures, NO) || actionIn(tap.cell) != tap.admitted) return nil;
-    return commandFor(tap.admitted);
+static BOOL claims(SGZoneTap *tap) {
+    return tap.enabled && tap.admitted && SGFlag(SGKeyGestures, NO) && actionIn(tap.cell) == tap.admitted && applies(tap.admitted);
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
@@ -167,18 +186,16 @@ static dispatch_block_t claimedCommand(SGZoneTap *tap) {
     tap.cell = cellAt(tap.view, [touch locationInView:tap.view]);
     tap.admitted = actionIn(tap.cell);
     tap.touchedView = touch.view;
-    if (claimedCommand(tap)) return YES;
+    if (claims(tap)) return YES;
     tap.admitted = SGGestureNothing;
     return NO;
 }
 
 - (void)doubleTapped:(SGZoneTap *)tap {
     SGGestureAction action = tap.admitted;
-    dispatch_block_t command = claimedCommand(tap);
+    BOOL claimed = claims(tap);
     tap.admitted = SGGestureNothing;
-    if (!command) return;
-    if (sg_observer) sg_observer(action);
-    command();
+    if (claimed) SGGesturePerform(action, YES);
 }
 
 @end
@@ -207,7 +224,7 @@ static char kTapKey, kSeenKey;
 BOOL SGGestureHandlesTap(UIView *cover) {
     for (UIView *host = cover; host; host = host.superview) {
         SGZoneTap *tap = objc_getAssociatedObject(host, &kTapKey);
-        if (tap.view == host && [tap.touchedView isDescendantOfView:cover] && claimedCommand(tap)) return YES;
+        if (tap.view == host && [tap.touchedView isDescendantOfView:cover] && claims(tap)) return YES;
     }
     return NO;
 }

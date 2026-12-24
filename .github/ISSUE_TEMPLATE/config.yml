@@ -1,1 +1,8 @@
 blank_issues_enabled: false
+contact_links:
+  - name: Discord Community (Q&A · Support)
+    url: https://discord.gg/mWHvvFhBrz
+    about: Ask questions, get setup help, and follow beta updates on Discord.
+  - name: Telegram Community (Q&A · Updates)
+    url: https://t.me/RetrineChat
+    about: Ask questions, get setup help, and follow release updates on Telegram.

@@ -226,6 +226,26 @@ static void configurationCases(void) {
         check([values rangeOfData:SGPBSerialize(@[forced]) options:0 range:NSMakeRange(0, values.length)].location != NSNotFound,
               @"Remove overlapping Force is appended without removed metadata");
     }
+    // Free's offers go off, sent or missing; the download scan's mode is changed only where one is sent.
+    NSArray<NSArray<NSString *> *> *offers = @[@[@"ios-feature-nowplaying-modes", @"video_first_skip_limit_upsell"],
+        @[@"ios-multisongcontent-configuration", @"is_shuffle_upsell_enabled_for_multi_song_tracks"],
+        @[@"ios-multisongcontent-configuration", @"is_skip_limit_upsell_enabled_for_multi_song_tracks"]];
+    SGPBField *(^scan)(const char *) = ^(const char *mode) { return assignment(@"core-ad-detection", @"download_time_hashing_mode", hex(mode)); };
+    NSMutableArray<SGPBField *> *served = [NSMutableArray arrayWithObject:scan("2a120a1053747265616d696e675363616e6e6572")];
+    NSMutableArray<SGPBField *> *wanted = [NSMutableArray array];
+    for (NSArray<NSString *> *offer in offers) {
+        [served addObject:assignment(offer[0], offer[1], hex("1a020801"))];
+        [wanted addObject:assignment(offer[0], offer[1], hex("1a00"))];
+    }
+    for (NSArray<SGPBField *> *sent in @[served, @[wrongScope]]) {
+        NSData *patched = SGPBFirst(SGPBParse(SGPatchRemoteConfiguration(remote(sent))), 1).payload;
+        for (SGPBField *offer in wanted)
+            check(patched && [patched rangeOfData:SGPBSerialize(@[offer]) options:0 range:NSMakeRange(0, patched.length)].location != NSNotFound,
+                  @"skip and shuffle offers are off, sent or missing");
+        NSData *off = SGPBSerialize(@[scan("2a050a034f6666")]);
+        check(patched && ([patched rangeOfData:off options:0 range:NSMakeRange(0, patched.length)].location != NSNotFound) == (sent == served),
+              @"the download scan is off where one was sent");
+    }
     NSData *last = remote(@[assignment(@"playback-settings", @"use_playback_settings_crossfade", hex("1a020801")),
                             assignment(@"other", @"playback_timeout_action", hex("2a050a034f6c64"))]);
     NSData *output = SGPatchRemoteConfiguration(last);

@@ -2,7 +2,6 @@
 // lyrics-layout-check.sh includes the production measurement section unchanged.
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
-#import "Redesigned/Kit/SGRRestyle.h"
 #import "../harness-fail.h"
 
 static UIViewController *sg_info, *sg_duration, *sg_floating, *sg_header;
@@ -11,10 +10,10 @@ static char kColumnKey;
 static CGRect artworkArea, artworkCover;
 static const CGFloat SGRSideMargin = 24, SGRGrid = 8;
 static const CGFloat SGRRadiusArtwork = 12, SGRRadiusCover = 8;
-static CGFloat SGRPlayerCoverScale(void) { return 0.73; }
-static UIView *SGRowIn(UIView *view) { return view; }
+static CGFloat SGRPlayerCoverScale(void) { return 0.80; }
+UIStackView *SGRowIn(UIView *view) { return [view isKindOfClass:UIStackView.class] ? (UIStackView *)view : nil; }
 static void SGRShownTitleSlide(CGFloat slide) {}
-static CGRect SGFrameIn(UIView *view, UIView *host) { return [view convertRect:view.bounds toView:host]; }
+CGRect SGFrameIn(UIView *view, UIView *host) { return [view convertRect:view.bounds toView:host]; }
 static CGRect SGRPlayerArtworkAreaIn(UIView *host) { return artworkArea; }
 static CGRect SGRPlayerCoverFrameIn(UIView *host) { return artworkCover; }
 static BOOL wideIn(UIView *host) { return NO; }
@@ -301,6 +300,39 @@ static void checkHeaderUnderGrabber(void) {
     NSLog(@"PASS thumbnail 22 pt under the grabber on a phone over its put-away header, under an iPad's header at 56");
 }
 
+// An iPad's player in a column in the middle of its window: the lines, the queue page and the lines alone take the title
+// row's width. A phone's take the player's, whatever its row measures.
+static void checkColumn(void) {
+    CGRect placed = sg_info.view.frame;
+    sg_info.view.frame = CGRectMake(150, 550, 400, 64);
+    CGRect across[2][3];
+    UIView *players[] = {[[HarnessIPadPlayer alloc] initWithFrame:CGRectMake(0, 0, 700, 844)],
+                         [[HarnessShownPlayer alloc] initWithFrame:CGRectMake(0, 0, 700, 844)]};
+    artworkArea = CGRectMake(150, 106, 400, 444);
+    artworkCover = CGRectMake(174, 150, 352, 352);
+    for (NSUInteger i = 0; i < 2; i++) {
+        [players[i] addSubview:sg_info.view];
+        [players[i] addSubview:sg_duration.view];
+        sg_measuring = YES;
+        SGRLyricsLayout lines = layoutIn(players[i], NO);
+        sg_queuePage = YES;
+        SGRLyricsLayout queue = layoutIn(players[i], NO);
+        sg_queuePage = NO;
+        HARNESS_CHECK(lines.ok && queue.ok);
+        across[i][0] = lines.stage;
+        across[i][1] = queue.stage;
+        across[i][2] = aloneStage(players[i], lines);
+        sg_measuring = NO;
+    }
+    sg_info.view.frame = placed;
+    for (NSUInteger page = 0; page < 3; page++) {
+        CGRect pad = across[0][page], phone = across[1][page];
+        if (pad.origin.x != 150 || pad.size.width != 400) HARNESS_FAIL(@"iPad page %lu outside the column: %@", (unsigned long)page, NSStringFromCGRect(pad));
+        if (phone.origin.x != 0 || phone.size.width != 700) HARNESS_FAIL(@"phone page %lu not the player's width: %@", (unsigned long)page, NSStringFromCGRect(phone));
+    }
+    NSLog(@"PASS lines, queue and lines alone keep to an iPad's column and to a phone's whole width");
+}
+
 // Issue #95: the page turns from the lines (A) to the queue (B) and back as the Music app's does: the page going fades
 // out whole, where it stands as the stage is laid out for the other (the queue's stage starts 72 pt higher), before the
 // one coming fades in, never both drawn; the one coming enters the stage readied and sized for it, is drawn only laid
@@ -474,7 +506,7 @@ static void checkPausedPanels(UIView *host) {
     for (NSNumber *queue in @[@NO, @YES, @NO]) {
         turnRide(queue.boolValue, NO);
         SGRLyricsLayout layout = layoutIn(host, NO);
-        HARNESS_CHECK(layout.ok && fabs(thumbRadius(layout, NO) - 8.76) < 0.001);
+        HARNESS_CHECK(layout.ok && fabs(thumbRadius(layout, NO) - 9.6) < 0.001);
         thumb.transform = pageThumbTransform(layout);
         placeTitleRow(layout);
         HARNESS_CHECK(fabs(thumb.frame.origin.x - 24) < 0.001 && fabs(thumb.frame.origin.y - 114) < 0.001 &&
@@ -532,6 +564,7 @@ int main(void) {
         checkLiveHeader();
         checkQueueRide();
         checkHeaderUnderGrabber();
+        checkColumn();
         checkHeldRide();
         checkPageTurn();
         checkCarriedReversal();

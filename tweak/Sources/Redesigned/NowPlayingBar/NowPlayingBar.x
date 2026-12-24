@@ -31,6 +31,7 @@
 #import "Settings/SGMarquee.h"
 #import "NowPlayingBar.h"
 #import "BarSwipe.h"
+#import "Shared/Player/TrackArtists.h"
 #import "Redesigned/Kit/SGRAnimatedCovers.h"
 #import "Redesigned/Navbar/Navbar.h"
 #import "Redesigned/Navbar/BarVisualState.h"
@@ -40,11 +41,13 @@
 #import "Redesigned/Kit/SGRAccent.h"
 #import "Redesigned/Kit/SGRRestyle.h"
 #import "Redesigned/Player/Player.h"
+#import "Redesigned/Player/PlayerTheme.h"
 #import "Redesigned/Player/PlayerQueue.h"
 #import "Settings/SGModPage.h"
 #import "Shared/Navigation/Links.h"
 #import "Shared/Fonts/Fonts.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Player/SGBarProgress.h"
 #import "Shared/Player/PlayerEvents.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
@@ -69,6 +72,8 @@ static CGFloat sg_glassRadius;
 static void refreshMiniTint(void) {
     UIView *pane = sg_cardGlass;
     if (!pane) return;
+    UIUserInterfaceStyle style = SGRBarStyle();
+    if (pane.overrideUserInterfaceStyle != style) pane.overrideUserInterfaceStyle = style;
     NSInteger mode = SGInt(SGRKeyMiniTintMode, SGRMiniTintDefault);
     UIColor *color = mode == SGRMiniTintCustom ? SGColorRGB(SGRMiniTintRGB()) :
                      mode == SGRMiniTintArtwork ? SGRPalette.playingColour : nil;
@@ -80,6 +85,7 @@ static SGRBarSwipe *sg_swipe;
 static __weak UIView *sg_videoCover;
 static CGFloat sg_videoRadius;
 static __weak UIView *sg_progress;
+__weak UIView *sgr_hiddenBarProgress;
 static __weak UIViewController *sg_container;
 // The container's view while it stands in the minimized tab bar's row, below the page that holds it.
 static __weak UIView *sg_inline;
@@ -207,19 +213,14 @@ CGRect SGRNowPlayingArtworkFrameIn(UIView *host, CGFloat *radius) {
     return [host convertRect:video ? videoSquare(artwork) : artwork.bounds fromView:artwork];
 }
 
-// The Jam strip. The height keeps out a view of the same module that can hold the track card too.
-static BOOL isStrip(UIView *view) {
-    return view.bounds.size.height <= 60 && SGClassNamed(view.class, @"AttachmentsImpl") && SGClassNamed(view.class, @"Hat");
-}
-
 static BOOL inStrip(UIView *view, UIView *root) {
-    for (UIView *v = view; v && v != root; v = v.superview) if (isStrip(v)) return YES;
+    for (UIView *v = view; v && v != root; v = v.superview) if (SGBarJamStrip(v)) return YES;
     return NO;
 }
 
 static UIView *stripIn(UIView *root) {
     return SGFirstView(root, ^BOOL(UIView *v) {
-        if (!isStrip(v) || !v.window || v.bounds.size.height < 1) return NO;
+        if (!SGBarJamStrip(v) || !v.window || v.bounds.size.height < 1) return NO;
         for (UIView *up = v; up && up != root; up = up.superview)
             if (up.hidden || up.alpha < 0.01) return NO;
         return YES;
@@ -227,7 +228,7 @@ static UIView *stripIn(UIView *root) {
 }
 
 static BOOL eachOutsideStrip(UIView *view, UIView *root, BOOL (^visit)(UIView *)) {
-    if (view != root && (view == sg_swipe.preview || view == sg_swipe.metadataPreview || isStrip(view))) return NO;
+    if (view != root && (view == sg_swipe.preview || view == sg_swipe.metadataPreview || SGBarJamStrip(view))) return NO;
     if (visit(view)) return YES;
     for (UIView *child in view.subviews) if (eachOutsideStrip(child, root, visit)) return YES;
     return NO;
@@ -423,19 +424,22 @@ static CGRect progressFrame(CGRect frame, CGFloat stroke, CGFloat radius) {
                       CGRectGetWidth(frame) - 2 * inset, stroke);
 }
 
-static void placeUnnamedProgress(UIView *card, UIView *host, CGRect frame) {
+static UIView *unnamedProgress(UIView *card) {
     __block UIView *progress = sg_progress;
-    if (![progress isDescendantOfView:card]) {
+    if (![progress isDescendantOfView:card] || progress.frame.size.height > SGBarLineMaxHeight || inStrip(progress, card)) {
         progress = nil;
         eachOutsideStrip(card, card, ^BOOL(UIView *v) {
-            CGRect f = v.frame;
-            if (f.size.height <= 3 && f.size.width >= 200 && v.superview.bounds.size.height >= 40) progress = v;
+            if (SGBarProgressLine(v)) progress = v;
             return progress != nil;
         });
         sg_progress = progress;
     }
+    return progress;
+}
+
+static void placeUnnamedProgress(UIView *progress, UIView *host, CGRect frame) {
     CGRect target = [progress.superview convertRect:progressFrame(frame, 2, cardRadius(frame.size.height)) fromView:host];
-    if (progress && !CGRectEqualToRect(progress.frame, target)) {
+    if (!CGRectEqualToRect(progress.frame, target)) {
         progress.frame = target;
         [progress setNeedsLayout];
         [progress layoutIfNeeded];
@@ -622,7 +626,6 @@ static SGRBarNextButton *makeNextButton(void) {
     SGRBarNextButton *next = [SGRBarNextButton buttonWithType:UIButtonTypeSystem];
     UIImageSymbolConfiguration *glyph = [UIImageSymbolConfiguration configurationWithPointSize:kNextGlyphSize weight:UIImageSymbolWeightRegular];
     [next setImage:[UIImage systemImageNamed:@"forward.fill" withConfiguration:glyph] forState:UIControlStateNormal];
-    next.tintColor = SGRBarTextInk(NO);
     next.accessibilityIdentifier = kNextId;
     next.accessibilityLabel = SGL(@"settings.gestures.action.next", @"Next track");
     [next setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
@@ -668,6 +671,8 @@ static void placeNextButton(UIView *bar, SGRBarButtons layout) {
         objc_setAssociatedObject(bar, &kNextKey, next, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     sg_nextButton = next;
+    UIColor *ink = SGRBarTextInk(NO);
+    if (![next.tintColor isEqual:ink]) next.tintColor = ink;
     if (item.bounds.size.width >= 1) next.itemSize = item.bounds.size;
     NSArray<UIView *> *arranged = row.arrangedSubviews;
     NSUInteger at = [arranged indexOfObject:buttons] + 1;
@@ -871,7 +876,7 @@ static CGRect drawnLine(UIView *track, CGRect bounds) {
 }
 - (BOOL)place:(BOOL)presentation {
     UIView *slot = self.duration, *pane = self.glass, *track = self.track;
-    if (!slot.window || pane.window != slot.window || track.superview != slot || !barIsActiveForView(slot)) return NO;
+    if (slot.hidden || !slot.window || pane.window != slot.window || track.superview != slot || !barIsActiveForView(slot)) return NO;
     CALayer *d = slot.layer, *g = pane.layer, *t = track.layer;
     if (presentation && d.presentationLayer && g.presentationLayer && t.presentationLayer) {
         d = d.presentationLayer;
@@ -904,8 +909,9 @@ static CGRect drawnLine(UIView *track, CGRect bounds) {
         self.lastPane = CGRectNull;
         return;
     }
-    if (!track || !duration.window || duration.window != glass.window) {
+    if (duration.hidden || !track || !duration.window || duration.window != glass.window) {
         [self stop];
+        self.duration = nil;
         self.lastPane = CGRectNull;
         return;
     }
@@ -983,7 +989,6 @@ static void placeCapsuleButtons(UIView *bar, SGRBarButtons layout, BOOL capsule)
         for (UIView *button in buttons) [button removeFromSuperview];
         return;
     }
-    layout.play.tintColor = SGRBarTextInk(NO);
     if (!buttons) {
         buttons = makeCapsuleButtons();
         objc_setAssociatedObject(bar, &kCapsuleKey, buttons, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -994,6 +999,8 @@ static void placeCapsuleButtons(UIView *bar, SGRBarButtons layout, BOOL capsule)
     NSUInteger at = [arranged indexOfObject:before] + 1;
     BOOL placed = NO;
     for (SGRBarCapsuleButton *button in buttons) {
+        if (button != sg_shuffle && button != sg_repeat && ![button.tintColor isEqual:SGRBarTextInk(NO)])
+            button.tintColor = SGRBarTextInk(NO);
         if (at >= row.arrangedSubviews.count || row.arrangedSubviews[at] != button) {
             [UIView performWithoutAnimation:^{ [row insertArrangedSubview:button atIndex:at]; }];
             placed = YES;
@@ -1249,7 +1256,7 @@ static void reconcileNowPlayingBarForScene(id scene) {
         if (!scene || !host.window || barWindowScene(host.window) == scene) {
             if (barIsActiveForView(host)) {
                 sg_barNeedsStyle = NO;
-                if (host && !SGRBarInSheet(host)) styleNowPlayingBar(container);
+                if (host) styleNowPlayingBar(container);
             }
         }
     }
@@ -1625,8 +1632,13 @@ static NSString *barTrackTitle(SPTPlayerTrack *track, NSString *title, SGRBarArt
     NSString *trackID = [uri hasPrefix:@"spotify:track:"] ? [uri substringFromIndex:@"spotify:track:".length] : nil;
     if (!trackID && ![uri hasPrefix:@"spotify:local:"]) return title;
     NSString *artist = track.artistName, *translated = nil;
+    if (mode == SGRBarArtistsMain) {
+        NSDictionary *metadata = track.metadata;
+        NSString *lead = [metadata isKindOfClass:NSDictionary.class] ? metadata[@"artist_name"] : nil;
+        if ([lead isKindOfClass:NSString.class] && lead.length) artist = lead;
+    }
     if (sg_showTitles) title = SGRShownTitle(trackID, title, artist, &translated);
-    if (mode == SGRBarArtistsMain && track == sg_knownState.track && artist.length &&
+    if (mode == SGRBarArtistsMain && artist.length &&
         ([*artists isEqualToString:artist] || [*artists hasPrefix:[artist stringByAppendingString:@", "]]))
         *artists = translated.length ? translated : artist;
     else if (translated.length && ![translated isEqualToString:artist] && [*artists isEqualToString:artist])
@@ -1746,6 +1758,7 @@ static void placeText(UIView *page) {
         [text applyFonts];
     }
     BOOL inRow = sg_inline != nil;
+    BOOL moving = text.superview == unit && text.inRow != inRow;
     [UIView performWithoutAnimation:^{
         if (text.superview != unit) [unit addSubview:text];
         else if (unit.subviews.lastObject != text) [unit bringSubviewToFront:text];
@@ -1758,8 +1771,10 @@ static void placeText(UIView *page) {
             text.artistInRow = inlineArtist;
             [text setNeedsLayout];
         }
-        layoutBarText(text, frame);
+        if (!moving) layoutBarText(text, frame);
     }];
+    // Only a change of row inherits the card's spring, not a marquee or metadata refresh.
+    if (moving) layoutBarText(text, frame);
 }
 
 UIView *SGRBarPreviewText(SPTPlayerTrack *track, UIScrollView *pager, CGFloat pageX) {
@@ -1770,10 +1785,10 @@ UIView *SGRBarPreviewText(SPTPlayerTrack *track, UIScrollView *pager, CGFloat pa
     NSString *title = track.trackTitle;
     if (!title.length) return nil;
     SGRBarArtists mode = SGInt(SGRKeyBarArtists, SGRBarArtistsAll);
-    NSString *artist = track.artistName, *artists = artist;
+    NSString *artist = track.artistName, *artists = mode == SGRBarArtistsAll ? SGTrackArtists(track, track.metadata) : artist;
     title = barTrackTitle(track, title, mode, &artists);
     if (mode == SGRBarArtistsNone) artists = @"";
-    else if ([source.title.text isEqual:title] && artist.length &&
+    else if (mode == SGRBarArtistsAll && [source.title.text isEqual:title] && artist.length &&
              [source.artists.text hasPrefix:[artist stringByAppendingString:@", "]]) artists = source.artists.text;
     SGRBarText *text = [SGRBarText new];
     text.titleFamily = source.titleFamily;
@@ -1857,15 +1872,14 @@ void SGRNowPlayingBarFollowTabBar(void) {
 // the bar's full width on it reads as a frame round the track. It is left as Spotify draws it, its device button
 // too (BarConnect.x), and it must not become the bar this file tracks (sg_container, sg_cardGlass,
 // sgr_nowPlayingRoot): the player takes its card frame from those.
-BOOL SGRBarInSheet(UIView *view) {
-    for (UIView *v = view.superview; v; v = v.superview) {
-        if ([v.accessibilityIdentifier isEqualToString:@"sheet-view"] || [NSStringFromClass(v.class) containsString:@"SheetImpl"]) return YES;
-    }
-    return NO;
+static void restoreSheetProgress(UIView *bar) {
+    if ([sgr_hiddenBarProgress isDescendantOfView:bar] && SGHideBarLine(&sgr_hiddenBarProgress, nil))
+        SGRProgressVisibilityChanged();
 }
 
 static void styleNowPlayingBar(UIViewController *container) {
-    if (container.isViewLoaded && SGRBarInSheet(container.view)) {
+    if (container.isViewLoaded && SGBarInSheet(container.view)) {
+        restoreSheetProgress(container.view);
         UIView *pane = objc_getAssociatedObject(container.view, &kGlassKey);
         if (pane) [pane removeFromSuperview];
         return;
@@ -1890,6 +1904,17 @@ static void styleNowPlayingBar(UIViewController *container) {
     UIView *strip = stripIn(bar);
     UIView *card = sg_card;
     if (!card || !isGoodCard(card, bar, marker) || [strip isDescendantOfView:card]) card = sg_card = chooseCard(bar, marker, strip);
+    UIView *duration = SGBarDuration(bar);
+    BOOL hideProgress = SGHidden(SGRHideBarProgress);
+    if (!hideProgress && !duration.subviews.count) duration = nil;
+    UIView *line = duration ?: (card ? unnamedProgress(card) : nil);
+    if (duration) sg_progress = nil;
+    if (SGHideBarLine(&sgr_hiddenBarProgress, hideProgress ? line : nil))
+        SGRProgressVisibilityChanged();
+    if (duration.hidden || !duration.subviews.count) {
+        [sg_durationFollower follow:nil glass:nil];
+        duration = nil;
+    }
 
     container.view.layer.backgroundColor = NULL;
     SGStripBackgrounds(bar);
@@ -1911,6 +1936,9 @@ static void styleNowPlayingBar(UIViewController *container) {
         SGLog(@"now playing bar: %@", capsule ? @"the iPad capsule" : @"the card");
     }
     SGRBarButtons layout = buttonRow(bar);
+    if (SGRThemeStyle && SGRBarStyle() == UIUserInterfaceStyleLight)
+        SGRThemePlayerButton(layout.play, SGRBarTextInk(NO));
+    else if (capsule) layout.play.tintColor = SGRBarTextInk(NO);
     placeNextButton(bar, layout);
     placeCapsuleButtons(bar, layout, capsule);
     placeInline(container, layout);
@@ -1937,17 +1965,13 @@ static void styleNowPlayingBar(UIViewController *container) {
         frame.origin.y = CGRectGetMidY(frame) - kCardRadius;
         frame.size.height = 2*kCardRadius;
     }
-    static char durationKey;
-    UIView *duration = SGRFindByIdentifier(bar, @"now-playing-bar-duration", &durationKey);
-    if (!duration.subviews.count) duration = nil;
     BOOL roundCard = capsule || compact;
     CGFloat radius = cardRadius(frame.size.height);
     if (card) {
         roundView(card, radius);
         restyleCardContent(card);
         if (compact) card.layer.cornerCurve = kCACornerCurveCircular;
-        if (duration) sg_progress = nil;
-        else placeUnnamedProgress(card, container.view, frame);
+        if (!duration && line && !line.hidden) placeUnnamedProgress(line, container.view, frame);
     }
     Class pagerClass = NSClassFromString(@"_TtC18NowPlaying_BarImpl25InformationCollectionView");
     UIScrollView *pager = (id)SGFirstView(card, ^BOOL(UIView *v) { return [v isKindOfClass:pagerClass]; });
@@ -1956,15 +1980,12 @@ static void styleNowPlayingBar(UIViewController *container) {
     BOOL made = objc_getAssociatedObject(container.view, &kGlassKey) != nil;
     UIView *glass = SGGlassFor(container.view, &kGlassKey);
     if (!made && [glass isKindOfClass:UIVisualEffectView.class] && !SGBelowiOS26()) ((UIVisualEffectView *)glass).effect = SGRGlassEffect();
-    // Dark whatever the system is set to: the bar is outside the navigation stacks Spotify makes dark, and
-    // took the system's light glass on a phone in light mode (TabBar.x).
-    if (glass.overrideUserInterfaceStyle != UIUserInterfaceStyleDark) glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     sg_cardGlass = glass;
     glass.frame = frame;
     placeListeningBanner();
     SGShapeGlass(glass, radius, roundCard);
     if (duration && !sg_durationFollower) sg_durationFollower = [SGRDurationFollower new];
-    [sg_durationFollower follow:duration glass:glass];
+    if (duration) [sg_durationFollower follow:duration glass:glass];
     SGRDarkenLegacyBarGlass(glass);
     sg_glassRadius = radius;
     refreshMiniTint();
@@ -2007,7 +2028,8 @@ static void styleNowPlayingBar(UIViewController *container) {
 %group SGRBarTouchHooks
 %hook SGRBarTouchView
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
-    return %orig || CGRectContainsPoint(capsuleIn((UIView *)self), point);
+    BOOL inside = %orig;
+    return inside || CGRectContainsPoint(capsuleIn((UIView *)self), point);
 }
 
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
@@ -2063,7 +2085,11 @@ static void styleNowPlayingBar(UIViewController *container) {
     %orig;
     UIViewController *parent = ((UIViewController *)self).parentViewController;
     if ([NSStringFromClass(parent.class) containsString:@"NowPlayingBarContainer"]) styleNowPlayingBar(parent);
-    else SGRBarPlaceConnect(((UIViewController *)self).view);
+    else {
+        UIView *bar = ((UIViewController *)self).view;
+        if (SGBarInSheet(bar)) restoreSheetProgress(bar);
+        SGRBarPlaceConnect(bar);
+    }
 }
 %end
 
@@ -2091,6 +2117,7 @@ static SGRBarOptionsWatcher *sg_optionsWatcher;
         }
         showPlayerOptions();
         refreshMiniTint();
+        [sgr_nowPlayingRoot setNeedsLayout];
     }];
     for (NSString *name in @[SGRKeyMiniTintMode, SGRPlayingColourDidChangeNotification,
                              UIAccessibilityReduceTransparencyStatusDidChangeNotification]) {

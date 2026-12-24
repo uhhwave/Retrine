@@ -11,6 +11,17 @@ static inline void SGTranslationSend(SGTranslationTransport transport, NSURLRequ
     if (transport) transport(request, allowed, done);
     else SGLyricsTranslationSendRequest(request, retryServer, allowed, nil, done);
 }
+// A copy of a request with its provider-specific thinking field removed, for a model that rejects it; nil when
+// the request has none. Send through this helper to retry that refusal once without the optional setting.
+NSURLRequest *SGLyricsAIPlainRequest(NSURLRequest *request, SGLyricsAI service);
+void SGLyricsAISendPreferringThinking(NSURLRequest *request, SGLyricsAI service, SGTranslationTransport transport,
+                                      BOOL retryServer, BOOL (^allowed)(void), SGTranslationReply done);
+// Levels for the selected model, from its fetched model metadata when available; nil in *InModel means the
+// provider omitted capabilities, while an empty list means it explicitly allows no effort selection.
+NSArray<NSString *> *SGLyricsAIThinkingLevels(SGLyricsAI service);
+NSArray<NSString *> *SGLyricsAIThinkingLevelsInModel(SGLyricsAI service, NSDictionary *model);
+// Drop the service's fetched model lists and derived thinking choices after a successful credential change.
+void SGLyricsAIForgetRecentModels(SGLyricsAI service);
 NSUInteger SGDeepLCredentialGeneration(void);
 void SGGoogleTranslateLyrics(NSString *, NSArray *, NSString *, SGTranslationTransport, SGLyricsTranslated);
 void SGBingTranslateLyrics(NSString *, NSArray *, NSString *, SGTranslationTransport, SGLyricsTranslated);
@@ -34,7 +45,8 @@ NSArray<NSString *> *SGLyricsWebTexts(NSArray<SGKaraokeLine *> *lines, NSUIntege
 
 NSArray<NSString *> *SGLyricsAIArrayIn(id content, NSUInteger count);
 // Prose uses JSON with mandatory successful completion metadata; existing JSON lyric/title jobs retain their contract.
-typedef NS_ENUM(NSInteger, SGLyricsReplyFormat) { SGLyricsReplyJSON, SGLyricsReplyIndexed, SGLyricsReplyProse };
+typedef NS_ENUM(NSInteger, SGLyricsReplyFormat) { SGLyricsReplyJSON, SGLyricsReplyIndexed, SGLyricsReplyProse, SGLyricsReplyList };
+NSArray<NSString *> *SGLyricsAIListIn(id content, NSUInteger count, SGLyricsReplyFormat format);
 void SGGeminiTranslateLyrics(NSString *, NSArray *, NSString *, SGLyricsReplyFormat, SGTranslationTransport, SGLyricsTranslated);
 void SGClaudeTranslateLyrics(NSString *, NSArray *, NSString *, SGLyricsReplyFormat, SGTranslationTransport, SGLyricsTranslated);
 void SGOpenAITranslateLyrics(NSString *, NSArray *, NSString *, SGLyricsReplyFormat, SGTranslationTransport, SGLyricsTranslated);
@@ -67,6 +79,7 @@ void SGLyricsTranslateAIRows(NSArray<NSString *> *texts, SGLyricsReplyFormat for
     void (^done)(NSArray<NSString *> *, NSString *));
 NSArray<NSString *> *SGOpenAIReplyIn(id root, NSUInteger count, SGLyricsReplyFormat format);
 NSArray<NSString *> *SGClaudeReplyIn(id root, NSInteger status, NSError *error, NSUInteger count, SGLyricsReplyFormat format, NSString **problem);
+BOOL SGGeminiKeyRejected(id root, NSInteger status);
 NSArray<NSString *> *SGGeminiReplyIn(id root, NSInteger status, NSError *error, NSUInteger count, SGLyricsReplyFormat format, NSString **problem);
 void SGLyricsAIAskWithFormat(SGLyricsAI service, NSString *system, NSString *prompt, NSUInteger count, SGLyricsReplyFormat format,
                             void (^done)(NSArray<NSString *> *, NSString *));

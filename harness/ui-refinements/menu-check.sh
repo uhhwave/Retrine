@@ -58,3 +58,6 @@ check row 'Spotify row' \
 check row-ko 'Spotify row' \
     -spotifyglass.redesign.album.playCounts.source 1 -spotifyglass.redesign.album.playCounts.place 1 \
     -spotifyglass.redesign.album.trackNumbers NO -spotifyglass.language 2 -AppleLanguages '(ko)' -AppleLocale ko_KR
+check row-ko-numbered 'Spotify row' \
+    -spotifyglass.redesign.album.playCounts.source 1 -spotifyglass.redesign.album.playCounts.place 1 \
+    -spotifyglass.redesign.album.trackNumbers YES -spotifyglass.language 2 -AppleLanguages '(ko)' -AppleLocale ko_KR

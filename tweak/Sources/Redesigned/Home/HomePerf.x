@@ -15,6 +15,7 @@
 #import "Diagnostics/Diagnostics.h"
 #import "Diagnostics/SGHangSampler.h"
 #import "Home.h"
+#import "Shared/Home/SGHomeFeed.h"
 
 // Frames with nothing moving before a scroll counts as over.
 static const NSUInteger kSettledFrames = 10;
@@ -207,11 +208,8 @@ static BOOL isHomeTab(UIViewController *page) {
     return home;
 }
 
-%hook _TtC16Home_EvoPageImpl33EvoLoadableResourceViewController
-- (void)viewDidLayoutSubviews {
-    %orig;
+static void probeFeed(UIViewController *page) {
     if (!probing() || sg_list) return;
-    UIViewController *page = (UIViewController *)self;
     if (!isHomeTab(page)) return;
     for (UIView *sub in page.viewIfLoaded.subviews) {
         if ([sub isKindOfClass:UICollectionView.class]) sg_list = (UIScrollView *)sub;
@@ -223,6 +221,21 @@ static BOOL isHomeTab(UIViewController *page) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{ SGHangSamplerStart(@"after launch", 90); });
 }
+
+%hook _TtC16Home_EvoPageImpl33EvoLoadableResourceViewController
+- (void)viewDidLayoutSubviews {
+    %orig;
+    probeFeed((UIViewController *)self);
+}
+%end
+
+%group HomeIAPerf
+%hook HomeIAFeed
+- (void)viewDidLayoutSubviews {
+    %orig;
+    probeFeed((UIViewController *)self);
+}
+%end
 %end
 
 // The list lays out on every frame it moves, which is when a scroll is noticed.
@@ -240,6 +253,10 @@ static BOOL isHomeTab(UIViewController *page) {
     if (!SGRedesignedUI()) return;
     if (!probing()) return;
     %init;
+    Class homeIA = SGHomeIAFeedClass();
+    if (homeIA) {
+        %init(HomeIAPerf, HomeIAFeed = homeIA);
+    }
     SGRequireClasses(@[
         @"_TtC16Home_EvoPageImpl33EvoLoadableResourceViewController",
         @"_TtC16Home_CarouselKit29TouchCancellingCollectionView",

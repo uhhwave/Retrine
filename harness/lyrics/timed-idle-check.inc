@@ -4,6 +4,7 @@
 #import "Settings/SGModPage.h"
 @interface SGRKaraokeView (TimedIdleCheck)
 - (void)tick;
+- (void)followSong;
 - (void)playerStateDidReport:(id)state;
 @end
 @interface SGTimedIdleView : SGRKaraokeView
@@ -75,9 +76,13 @@ static void timedIdleChecks(UIWindow *window) {
     [view playerStateDidReport:SGPlayerState()];
     check(extrasWait(^BOOL { return SGKaraokePositionMs() >= 17200 && [[view valueForKey:@"openBreak"] integerValue] < 0; }),
           @"held audio leaves the line lit before the flush");
+    check(!link.paused && link.preferredFrameRateRange.preferred == 30 && link.preferredFrameRateRange.maximum == 120,
+          @"settled held lead keeps listening for a flush at 30 Hz with a 120 Hz ceiling");
     SGHarnessHeldLead = 0;
     check(extrasWait(^BOOL { return [[view valueForKey:@"openBreak"] integerValue] == 1; }) && SGKaraokePositionMs() < 26000,
           @"Sing flush shows the break without a report, before the held clock would reach it");
+    check(!link.paused && link.preferredFrameRateRange.preferred == 120,
+          @"opening the break restores full rate on the running link");
 
     // External scrub into the instrumental. No more reports: CA runs the dots, the page must
     // wake itself for their half-second collapse and then start the next line's word sweep.
@@ -94,8 +99,16 @@ static void timedIdleChecks(UIWindow *window) {
           @"word line selected at the end of the break");
     check(!row().layer.shouldRasterize, @"the same line renders live as it comes into focus for its sweep");
     ticks = view.ticks;
-    check(extrasWait(^BOOL { return view.ticks >= ticks + 4; }) && !link.paused && link.preferredFrameRateRange.maximum == 120,
-          @"word sweep receives successive frames at the full-rate preference");
+    check(extrasWait(^BOOL { return view.ticks >= ticks + 4; }) && !link.paused && link.preferredFrameRateRange.preferred == 120,
+          @"the incoming word line starts at full rate");
+    check(extrasWait(^BOOL { return link.preferredFrameRateRange.preferred == 60 || link.paused; }) &&
+          !link.paused && link.preferredFrameRateRange.maximum == 120,
+          @"settled word sweep prefers 60 Hz with a 120 Hz ceiling");
+    UIScrollView *scroll = [view valueForKey:@"scroll"];
+    [scroll.delegate scrollViewWillBeginDragging:scroll];
+    check(!link.paused && link.preferredFrameRateRange.preferred == 120,
+          @"dragging immediately restores full rate on the running link");
+    [view followSong];
     BOOL keepAwake = SGRLyricsKeepAwakeOn();
     SGModRow *awake = SGRLyricsKeepAwakeRow();
     awake.changed(YES);
@@ -126,7 +139,6 @@ static void timedIdleChecks(UIWindow *window) {
                 ([shown[@1] accessibilityTraits] & UIAccessibilityTraitSelected) && link.paused;
         }), @"paused seek preserves overlapping backing and lead selection on the replacement sheet");
     }
-    UIScrollView *scroll = [view valueForKey:@"scroll"];
     [scroll.delegate scrollViewWillBeginDragging:scroll];
     check(!link.paused, @"dragging wakes the lyrics link");
     SGHarnessPause(NO);

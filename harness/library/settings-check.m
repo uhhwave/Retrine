@@ -77,8 +77,21 @@ static void expectReadingOrder(SGRPagePreview *card) {
 }
 
 void SGRRunSettingsChecks(UIWindow *window) {
+    SGModSection *section = SGRLibrarySection();
+    SGModRow *artwork = nil;
+    for (SGModRow *row in section.rows) if ([row.title isEqual:@"Liked Songs artwork"]) artwork = row;
+    NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
+    NSString *key = @"spotifyglass.redesign.library.likedStyle";
+    id saved = [prefs objectForKey:key];
+    [prefs setInteger:3 forKey:key];
+    HARNESS_CHECK(artwork.value && [artwork.value() isEqual:@"Navy"]);
+    NSUInteger sunset = [artwork.menu indexOfObject:@"Sunset"];
+    HARNESS_CHECK(sunset != NSNotFound && artwork.chosen);
+    artwork.chosen(sunset);
+    HARNESS_CHECK([prefs integerForKey:key] == 4 && [artwork.value() isEqual:@"Sunset"]);
+    [prefs setObject:saved forKey:key];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:
-        SGRPagePreviewPage(@"Library", SGRLibraryPreview(), SGRestartNote, @[SGRLibrarySection()])];
+        SGRPagePreviewPage(@"Library", SGRLibraryPreview(), SGRestartNote, @[section])];
     window.rootViewController = nav;
     [nav.view layoutIfNeeded];
     settle(0.5);

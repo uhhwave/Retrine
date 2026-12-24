@@ -47,6 +47,12 @@ a_hook_start = artwork.index("@interface SGRPlaceholderStyle : NSObject")
 a_hook_end = artwork.index("%end", artwork.index("%hook _TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView")) + len("%end")
 report = artwork.index("- (void)playerStateDidReport:", artwork.index("@implementation SGRPlayerArtworkWatcher"))
 a_hook = "\n".join([
+    artwork[artwork.index("NSString *const SGRKeyPlayerShrinkOnPause"):artwork.index("static const CGFloat kPausedScale")],
+    controls[controls.index("static const NSTimeInterval kTapTrust"):controls.index("static char kPreviousKey")],
+    controls[controls.index("static NSString *sg_tappedTrack;"):controls.index("void SGRPlayerPlayGlyphIn(")],
+    "static void observeHold(void) {",
+    controls[controls.index("[NSNotificationCenter.defaultCenter addObserverForName:SGKeepPausedDidChangeNotification"):controls.index("SGAddPlayerStateObserver(sg_controlsWatcher);")],
+    "}",
     artwork[artwork.index("static const CGFloat kPausedScale"):artwork.index("// The bar's 40pt cover")],
     artwork[artwork.index("static void scaleCover("):artwork.index("#pragma mark - where the cover is")],
     artwork[artwork.index("CGFloat SGRPlayerCoverScale("):artwork.index("CGRect SGRPlayerArtworkAreaIn(")],
@@ -189,10 +195,33 @@ static inline SGRShadowPlate *SGRShadowPlateIn(UIView *host, const void *key) {
 }
 @interface SPTPlayerState : NSObject
 @property(nonatomic) BOOL isPaused;
+@property(nonatomic, readonly) SPTPlayerState *track;
+@property(nonatomic, copy) NSString *URI;
 @end
-@implementation SPTPlayerState @end
+@implementation SPTPlayerState
+- (SPTPlayerState *)track { return self; }
+@end
 static SPTPlayerState *vp_state;
 static SPTPlayerState *SGPlayerState(void) { return vp_state; }
+static NSString *SGURIString(NSString *uri) { return uri; }
+static NSNumber *vp_shrink;
+static BOOL SGEnabled(NSString *key) { return !vp_shrink || vp_shrink.boolValue; }
+static NSNotificationName const SGKeepPausedDidChangeNotification = @"harness.hold";
+static BOOL vp_held;
+static BOOL SGKeepPausedHolding(void) { return vp_held; }
+static BOOL controlsActive(void) { return YES; }
+static UIButton *sg_playButton;
+static BOOL spinnerShowing(UIButton *button) { return NO; }
+@interface SGRGlyphView : UIView
+@property(nonatomic, copy) NSString *symbol;
+@end
+@implementation SGRGlyphView
+- (void)setSymbol:(NSString *)symbol animated:(BOOL)animated { self.symbol = symbol; }
+@end
+static SGRGlyphView *sg_playGlyph;
+static dispatch_block_t vp_timeout;
+#define dispatch_after(time, queue, ...) vp_timeout = [__VA_ARGS__ copy]
+void SGRPlayerRefreshCoverScale(void);
 extern BOOL vp_reduceMotion;
 static BOOL SGRReduceMotion(void) { return vp_reduceMotion; }
 #define SGRAnimate(kind, apply, completion) apply()
@@ -214,13 +243,33 @@ HDR
 # Expose coverCellOf check for the regression test to verify coverCellOf was NOT broadened.
 cat >> "$OUT/vp-artwork.m" <<'EOF'
 BOOL vp_testCoverCellIsNil(UIView *tilt) { return coverCellOf(tilt) == nil; }
-void vp_reportPaused(BOOL paused) {
+void vp_shrinkEnabled(BOOL enabled) {
+    vp_shrink = @(enabled);
+    SGRPlayerRefreshCoverScale();
+}
+void vp_hold(BOOL held) {
+    vp_held = held;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGKeepPausedDidChangeNotification object:nil];
+}
+NSString *vp_glyph(void) { return sg_playGlyph.symbol; }
+dispatch_block_t vp_tap(void) {
+    playTapped();
+    return vp_timeout;
+}
+void vp_reportTrack(NSString *uri, BOOL paused) {
     static SGRPlayerArtworkWatcher *watcher;
-    if (!watcher) watcher = [SGRPlayerArtworkWatcher new];
+    if (!watcher) {
+        watcher = [SGRPlayerArtworkWatcher new];
+        observeHold();
+    }
     vp_state = [SPTPlayerState new];
+    vp_state.URI = uri;
     vp_state.isPaused = paused;
     [watcher playerStateDidReport:vp_state];
+    if (!sg_playGlyph) sg_playGlyph = [SGRGlyphView new];
+    refreshPlayGlyph(YES);
 }
+void vp_reportPaused(BOOL paused) { vp_reportTrack(@"A", paused); }
 EOF
 
 SDK=$(xcrun --sdk macosx --show-sdk-path)

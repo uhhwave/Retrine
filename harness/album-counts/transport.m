@@ -2,6 +2,8 @@
 #import <objc/runtime.h>
 #import <stdatomic.h>
 #import "Shared/SpotifyMetadata/SGSpotifyMetadata.h"
+#import "Shared/SpotifyMetadata/SGSpotifyCollection.h"
+#import "Shared/SpotifyMetadata/SGScopedHeaders.h"
 
 static void check(BOOL ok, NSString *reason) {
     if (!ok) { fprintf(stderr, "FAIL transport: %s\n", reason.UTF8String); exit(1); }
@@ -12,6 +14,17 @@ static NSUInteger headersRead;
 static _Atomic NSUInteger httpRequests;
 static BOOL allowConstrained = YES;
 static NSMutableArray<void (^)(NSDictionary *)> *heldHeaderCallbacks;
+static SGAccountScope *currentAccount, *headerAccount;
+@implementation SGAccountScope
++ (instancetype)current { return currentAccount; }
+@end
+NSNotificationName const SGAccountDidChange = @"fixture.account";
+NSNotificationName const SGScopedHeadersDidChange = @"fixture.headers";
+SGAccountScope *SGSpclientHeaderAccount(void) { return headerAccount; }
+NSDictionary *SGSpclientCurrentHeaders(void) {
+    return @{@"Authorization": @"fixture-only", @"X-Scope": headerAccount == currentAccount ? @"current" : @"old"};
+}
+NSString *const SGLyricsOwnRequestKey = @"own";
 void SGSpclientHeaders(void (^use)(NSDictionary *headers)) {
     headersRead++;
     if (heldHeaderCallbacks) [heldHeaderCallbacks addObject:[use copy]];
@@ -25,8 +38,14 @@ void SGSpclientHeaders(void (^use)(NSDictionary *headers)) {
 - (void)startLoading {
     atomic_fetch_add(&httpRequests, 1);
     NSURL *url = self.request.URL;
+    if (currentAccount) check([[self.request valueForHTTPHeaderField:@"X-Scope"] isEqual:@"current"], @"DJ sent a request with old headers");
     check(self.request.allowsConstrainedNetworkAccess == allowConstrained, @"respects caller's Low Data Mode policy");
     check([url.scheme isEqual:@"https"] && [url.host isEqual:@"spclient.wg.spotify.com"], @"request must have the fixed Spotify origin");
+    if ([url.path isEqual:@"/collection/v2/paging"]) {
+        check([self.request.HTTPMethod isEqual:@"POST"], @"collection reads use POST");
+        for (NSString *name in @[@"Accept", @"Content-Type"])
+            check([[self.request valueForHTTPHeaderField:name] isEqual:@"application/vnd.collection-v2.spotify.proto"], @"collection wire type");
+    }
     check([self.request valueForHTTPHeaderField:@"Authorization"] != nil, @"fixture headers delivered only to Spotify");
     if (mode == CrossRedirect || mode == SameRedirect) {
         NSURL *destination = [NSURL URLWithString:mode == CrossRedirect ? @"https://attacker.invalid/collect" : @"https://spclient.wg.spotify.com/other"];
@@ -135,7 +154,8 @@ static NSData *ask(NSString *path, NSData *body, NSInteger expectedError) {
             finished = YES;
         });
     };
-    if (allowConstrained) SGSpotifyMetadataRequest(path, body, reply);
+    if (!path) SGSpotifyReadArtistPage(body, reply);
+    else if (allowConstrained) SGSpotifyMetadataRequest(path, body, reply);
     else SGSpotifyMetadataRequestAllowConstrained(path, body, NO, reply);
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:45];
     while (!finished && deadline.timeIntervalSinceNow > 0)
@@ -156,8 +176,12 @@ int main(void) {
              @"/metadata/4/album/%2e%2e?market=from_token"]) ask(bad, nil, 1);
         ask(get, [NSData data], 1);
         ask(SGSpotifyExtendedMetadataPath, nil, 1);
+        ask(@"/collection/v2/write", [NSData data], 1);
+        ask(@"/collection/v2/paging", nil, 1);
+        ask(@"/collection/v2/paging", [NSData data], 1);
         check(headersRead == 0, @"rejected paths cannot request captured credentials");
         allowConstrained = NO;
+        check(ask(nil, [@"fixture" dataUsingEncoding:NSUTF8StringEncoding], 0).length == 2, @"allowed collection page returns body");
         check([ask(get, nil, 0) isEqual:[@"{}" dataUsingEncoding:NSUTF8StringEncoding]], @"allowed album endpoint returns body");
         allowConstrained = YES;
         check(ask(SGSpotifyExtendedMetadataPath, [NSData data], 0).length == 2, @"allowed extension endpoint returns body");
@@ -187,6 +211,15 @@ int main(void) {
         NSUInteger headersBefore = headersRead, httpBefore = atomic_load(&httpRequests);
         __block NSUInteger expiredCalls = 0, cancelledBeforeHeadersCalls = 0;
         CFTimeInterval waitStart = CFAbsoluteTimeGetCurrent();
+        currentAccount = [SGAccountScope new];
+        headerAccount = [SGAccountScope new];
+        __block BOOL djExpired = NO;
+        SGSpotifyDJMetadata(NSData.data, ^(NSData *data, NSInteger status, NSError *error) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                check(!data && !status && error.code == 5, @"a stale account expires through the header deadline");
+                djExpired = YES;
+            });
+        });
         SGSpotifyMetadataRequestAllowConstrained(get, nil, NO, ^(NSData *data, NSInteger status, NSError *error) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 check(data == nil && status == 0 && [error.domain isEqual:@"Retrine.SpotifyMetadata"] && error.code == 5,
@@ -201,12 +234,14 @@ int main(void) {
               @"concurrent metadata waiters share one SGSpclientHeaders subscription");
         cancelEarly();
         deadline = [NSDate dateWithTimeIntervalSinceNow:15];
-        while (expiredCalls == 0 && deadline.timeIntervalSinceNow > 0)
+        while ((!djExpired || expiredCalls == 0) && deadline.timeIntervalSinceNow > 0)
             [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
         CFTimeInterval elapsed = CFAbsoluteTimeGetCurrent() - waitStart;
         check(expiredCalls == 1 && elapsed >= 2.5 && elapsed < 10.0, @"header-only waiter expires near 3s deadline");
         check(atomic_load(&httpRequests) == httpBefore && cancelledBeforeHeadersCalls == 0,
               @"no HTTP request before headers; cancelled waiter never fires");
+        check(djExpired, @"DJ metadata must fail when headers never change");
+        currentAccount = nil;
 
         // Register one live waiter and one cancelled waiter before delivering late headers.
         __block NSUInteger liveCalls = 0;
@@ -237,7 +272,24 @@ int main(void) {
               atomic_load(&httpRequests) == httpBefore + 1,
               @"late headers start only the live waiter; expired and cancelled waiters never run or double-fire");
 
-        puts("metadata transport: endpoint, response origin, redirects, streaming bounds and 3s header deadline passed");
+        allowConstrained = YES;
+        currentAccount = [SGAccountScope new];
+        __block NSUInteger djReplies = 0;
+        SGSpotifySearch(@"track", @"fixture", ^(NSData *answer) {
+            check(answer.length > 0, @"DJ search resumes with current headers");
+            djReplies++;
+        });
+        SGSpotifyJSON(@"playlist/v2/section/fixture", ^(id json, NSInteger status) {
+            check(json && status == 200, @"DJ playlist resumes with current headers");
+            djReplies++;
+        });
+        headerAccount = currentAccount;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGScopedHeadersDidChange object:headerAccount];
+        deadline = [NSDate dateWithTimeIntervalSinceNow:10];
+        while (djReplies < 2 && deadline.timeIntervalSinceNow > 0)
+            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        check(djReplies == 2 && atomic_load(&httpRequests) == httpBefore + 3, @"only live DJ waiters resume");
+        puts("metadata transport: endpoint, response origin, redirects, streaming bounds, scoped headers and 3s header deadline passed");
     }
     return 0;
 }

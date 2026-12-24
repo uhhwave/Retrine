@@ -44,15 +44,14 @@ static const CGFloat kSkipPlatter = 59, kPlayPlatter = 86;
 // A spinner that is still up this long after a state change is buffering, not a track starting.
 static const NSTimeInterval kSpinnerCheck = 0.6;
 
-// After a tap the glyph shows what the tap asked for, and a state still saying the opposite is taken for
-// one sent before the player caught up, for this long; after it the player's word is final.
+extern void SGRPlayerRefreshCoverScale(void);
+
+// The glyph and sleeve trust a tap until Spotify catches up or this window ends.
 static const NSTimeInterval kTapTrust = 1.2;
 
 static char kPreviousKey, kNextKey, kPlayKey, kGlyphKey, kTakeKey, kRemainingKey, kRowKey, kShuffleKey, kRepeatKey;
 static __weak UIView *sg_playView;
 static __weak UIButton *sg_playButton;
-static CFTimeInterval sg_tappedUntil;
-static BOOL sg_tappedPaused;
 static __weak SGRGlyphView *sg_playGlyph;
 static __weak UIView *sg_controlsHost;
 static BOOL sg_controlsInactive;
@@ -91,7 +90,7 @@ void SGRPlayerPlaceGlyph(UIView *view, UIView *host, CGFloat dy) {
         [host bringSubviewToFront:view];
     }
     view.center = CGPointMake(CGRectGetMidX(host.bounds), CGRectGetMidY(host.bounds) + dy);
-    if (SGRThemeStyle) SGRThemeStyle(view, SGRThemeForPage(@"player").primary, nil);
+    SGRBindPlayerGlyph(view);
 }
 
 #pragma mark - previous and next
@@ -307,6 +306,26 @@ static BOOL spinnerShowing(UIButton *button) {
     return NO;
 }
 
+static NSString *sg_tappedTrack;
+static BOOL sg_tappedPaused, sg_waitForOpposite;
+static NSUInteger sg_tapGeneration;
+
+BOOL SGRPlayerTransportPaused(void) {
+    if (SGKeepPausedHolding()) {
+        sg_tappedTrack = nil;
+        return YES;
+    }
+    SPTPlayerState *state = SGPlayerState();
+    if (sg_tappedTrack) {
+        if (![sg_tappedTrack isEqualToString:SGURIString(state.track.URI) ?: @""]) sg_tappedTrack = nil;
+        else if (state.isPaused != sg_tappedPaused) {
+            sg_waitForOpposite = NO;
+            return sg_tappedPaused;
+        } else if (!sg_waitForOpposite) sg_tappedTrack = nil;
+    }
+    return state.isPaused;
+}
+
 static NSString *symbolFor(BOOL paused) {
     return paused ? @"play.fill" : @"pause.fill";
 }
@@ -316,19 +335,8 @@ static void refreshPlayGlyph(BOOL animated) {
     SGRGlyphView *glyph = sg_playGlyph;
     SPTPlayerState *state = SGPlayerState();
     if (!glyph || !state) return;
-    BOOL held = SGKeepPausedHolding();
-    glyph.alpha = !held && spinnerShowing(sg_playButton) ? 0 : 1;
-    if (held) {
-        sg_tappedUntil = 0;
-        [glyph setSymbol:symbolFor(YES) animated:animated];
-        return;
-    }
-    CFTimeInterval now = CACurrentMediaTime();
-    if (now < sg_tappedUntil) {
-        if (state.isPaused != sg_tappedPaused) return;
-        sg_tappedUntil = 0;
-    }
-    [glyph setSymbol:symbolFor(state.isPaused) animated:animated];
+    glyph.alpha = !SGKeepPausedHolding() && spinnerShowing(sg_playButton) ? 0 : 1;
+    [glyph setSymbol:symbolFor(SGRPlayerTransportPaused()) animated:animated];
 }
 
 // The player's state reaches the glyph a beat after the tap (the request goes through the player core
@@ -337,10 +345,20 @@ static void refreshPlayGlyph(BOOL animated) {
 static void playTapped(void) {
     SGRGlyphView *glyph = sg_playGlyph;
     if (!glyph || glyph.alpha == 0 || SGKeepPausedHolding()) return;
+    SPTPlayerState *state = SGPlayerState();
     sg_tappedPaused = ![glyph.symbol isEqualToString:@"play.fill"];
-    sg_tappedUntil = CACurrentMediaTime() + kTapTrust;
+    // A second tap can target the pre-tap state before the first report has even arrived.
+    sg_waitForOpposite = state.isPaused == sg_tappedPaused;
+    sg_tappedTrack = [SGURIString(state.track.URI) copy] ?: @"";
+    NSUInteger generation = ++sg_tapGeneration;
     [glyph setSymbol:symbolFor(sg_tappedPaused) animated:YES];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kTapTrust * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ refreshPlayGlyph(YES); });
+    SGRPlayerRefreshCoverScale();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kTapTrust * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (generation != sg_tapGeneration || !sg_tappedTrack) return;
+        sg_tappedTrack = nil;
+        refreshPlayGlyph(YES);
+        SGRPlayerRefreshCoverScale();
+    });
 }
 
 void SGRPlayerPlayGlyphIn(UIView *host) {
@@ -377,7 +395,7 @@ void SGRPlayerPlayGlyphIn(UIView *host) {
     }
 
     // Inside the button, over the disc it replaces, so it follows the button's own press.
-    SGRGlyphView *glyph = SGRPlayerGlyphFor(play, &kGlyphKey, symbolFor(SGKeepPausedHolding() || state.isPaused), kPlayGlyphSize);
+    SGRGlyphView *glyph = SGRPlayerGlyphFor(play, &kGlyphKey, symbolFor(SGRPlayerTransportPaused()), kPlayGlyphSize);
     SGRPlayerPlaceGlyph(glyph, button, 0);
     SGRPressGlyph(play, glyph, button, kPlayPlatter, SGRPressScale);
     sg_playView = play;
@@ -456,9 +474,9 @@ static UILabel *monospaced(UIView *host, NSString *identifier, const void *findK
 // its own use the same class.
 %hook _TtC28EncoreConsumerMobile_BaseKit14PlayButtonView
 - (void)uiButtonTapped {
+    if ((UIView *)self == sg_playView) playTapped();
     %orig;
     if ((UIView *)self != sg_playView) return;
-    playTapped();
     static dispatch_once_t once;
     dispatch_once(&once, ^{ SGLog(@"redesign player: play glyph turned at the tap"); });
 }
@@ -2000,7 +2018,11 @@ static Class sg_episodeSlider, sg_episodeAudio;
             [sg_controlsWatcher playerStateDidChange:state];
         }];
     [NSNotificationCenter.defaultCenter addObserverForName:SGKeepPausedDidChangeNotification object:nil queue:nil
-        usingBlock:^(NSNotification *note) { sg_tappedUntil = 0; refreshPlayGlyph(NO); }];
+        usingBlock:^(NSNotification *note) {
+            sg_tappedTrack = nil;
+            refreshPlayGlyph(NO);
+            SGRPlayerRefreshCoverScale();
+        }];
     SGAddPlayerStateObserver(sg_controlsWatcher);
     SGRequireClasses(@[
         @"_TtC20NowPlaying_ModesImpl28PlaybackControlsElementsUnit",

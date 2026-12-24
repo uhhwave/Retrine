@@ -133,6 +133,8 @@ static uint8_t alphaAt(UIView *view, CGFloat x, CGFloat y) {
 }
 
 @interface ProfileStats : NSObject
++ (NSArray<UICollectionViewCell *> *)topArtistCells:(CGRect)frame uri:(NSURL *)uri;
++ (void)configurePlaceholder:(UICollectionViewCell *)cell uri:(NSURL *)uri;
 + (void)configure:(UICollectionViewCell *)cell uri:(NSURL *)uri blurred:(BOOL)blurred;
 @end
 
@@ -155,6 +157,19 @@ static void checkTopArtists(UIView *page, NSString *artist) {
     [cell prepareForReuse];
     HARNESS_CHECK(cell.contentView.subviews.count == 1);
     [cell removeFromSuperview];
+    NSArray<UICollectionViewCell *> *artists = [ProfileStats topArtistCells:cell.frame uri:selected];
+    for (UICollectionViewCell *top in artists) {
+        [page addSubview:top];
+        [top layoutIfNeeded];
+        HARNESS_AWAIT([top.contentView.subviews.lastObject isKindOfClass:UIImageView.class]);
+        if (top == artists.lastObject) {
+            [ProfileStats configurePlaceholder:top uri:selected];
+            HARNESS_CHECK(top.contentView.subviews.count == 1);
+        }
+        [top prepareForReuse];
+        HARNESS_CHECK(top.contentView.subviews.count == 1);
+        [top removeFromSuperview];
+    }
     puts("PASS Top artists Element props without UIImageView, circular portrait, non-custom, blurred and reused rows");
 }
 

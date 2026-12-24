@@ -18,8 +18,7 @@ with tempfile.TemporaryDirectory(prefix="retrine-head-teaching-") as output:
     env = dict(os.environ, OUT=output)
     run("sh", str(HERE / "build.sh"), env=env)
     simulator = runpy.run_path(str(HERE.parents[1] / "sim-pool.py"))["simulator"]
-    with simulator("create", "Retrine teaching check", "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro",
-                   "com.apple.CoreSimulator.SimRuntime.iOS-26-5", timeout=120) as device:
+    with simulator("create", "Retrine teaching check", timeout=120) as device:
         run("xcrun", "simctl", "install", device, output + "/HeadGesturesSim.app")
         for arguments, expected in [((), 0), (("fail-exit",), 1)]:
             launch = run("xcrun", "simctl", "launch", "--wait-for-debugger", device,

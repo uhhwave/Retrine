@@ -5,3 +5,4 @@ typedef void *AudioUnit;
 typedef void (*SGPlayerOutputWatcher)(AudioUnit);
 BOOL SGPlayerWatchMusicOutput(SGPlayerOutputWatcher watcher);
 #define SGPlayerSpeedDidChangeNotification @"test.speedChanged"
+#define SGPlayerSilenceTrimmedNotification @"test.silenceTrimmed"

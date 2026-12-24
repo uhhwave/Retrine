@@ -181,7 +181,12 @@ UIViewController *SGArtistBlockSettingsPage(void) {
 - (instancetype)init {
     if (!(self = [super initWithStyle:UITableViewStyleInsetGrouped])) return nil;
     self.title = SGL(@"settings.songblock.title", @"Blocked songs");
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(creditChanged:) name:SGBlockedSongCreditChanged object:nil];
     return self;
+}
+
+- (void)creditChanged:(NSNotification *)note {
+    if (self.viewIfLoaded.window) [self reload];
 }
 
 - (void)viewWillAppear:(BOOL)animated {

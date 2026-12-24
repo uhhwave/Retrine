@@ -1,4 +1,4 @@
-// Top picks: cards take 60% of the page so the next one shows at the trailing edge.
+// Top picks: cards take 60% of the page, and no more than kWidestCard, so the next one shows at the trailing edge.
 //
 // A shelf is a Home_CarouselKit.TouchCancellingCollectionView in a cell of the page's list (HomeSections.x), a
 // compositional layout of its own with cards under a 40pt heading (9.1.78: cards 149 by 195, a square picture
@@ -22,7 +22,7 @@
 #import "Home.h"
 #import "Redesigned/Theme/SGRTheme.h"
 
-static const CGFloat kCardShare = 0.6, kFooter = 76, kSmallest = 80, kHeading = 40;
+static const CGFloat kCardShare = 0.6, kWidestCard = 320, kFooter = 76, kSmallest = 80, kHeading = 40;
 static const CGFloat kFooterGap = 2, kWideAspect = 4.0 / 3.0;
 // How far under the page's title the large shelf's cards sit, once its heading has gone.
 // The reference's cards start 2pt above the feed's top (110pt on a 393pt phone against the feed's 112).
@@ -56,7 +56,8 @@ static BOOL sg_showHeading;
 @end
 
 static CGFloat targetWidth(void) {
-    return round(sg_containerWidth * kCardShare);
+    // 60% of an iPad's page held sideways is a card taller than its screen.
+    return MIN(round(sg_containerWidth * kCardShare), kWidestCard);
 }
 
 // The large shelf's heading goes, and the band it took with it, unless Show Top picks heading keeps both. Its

@@ -12,6 +12,19 @@ def simctl(*args, timeout=None):
     return subprocess.check_output(["xcrun", "simctl", *args], text=True, timeout=timeout).strip()
 
 
+def iphone_profile(inventory, minimum="17.0"):
+    phones = {t["identifier"] for t in inventory["devicetypes"] if t["productFamily"] == "iPhone"}
+    candidates = [(tuple(map(int, r["version"].split("."))), r)
+                  for r in inventory["runtimes"] if r["isAvailable"] and r["platform"] == "iOS"]
+    for version, runtime in sorted(candidates, key=lambda pair: pair[0], reverse=True):
+        if version < tuple(map(int, minimum.split("."))):
+            break
+        for device in runtime["supportedDeviceTypes"]:
+            if device["identifier"] in phones:
+                return device["identifier"], runtime["identifier"]
+    raise RuntimeError(f"An available iOS {minimum} or newer runtime with a supported iPhone device type is required")
+
+
 def pooled_device(pool, action, device, runtime, timeout, install):
     if action == "clone":
         inventory = json.loads(simctl("list", "devices", "available", "-j"))
@@ -40,7 +53,12 @@ def pooled_device(pool, action, device, runtime, timeout, install):
 
 
 @contextmanager
-def simulator(action, name, device, *runtime, timeout=None, handoff=False, install=None):
+def simulator(action, name, device=None, *runtime, timeout=None, handoff=False, install=None, minimum="17.0"):
+    if device is None:
+        if action != "create":
+            raise ValueError("clone requires a source simulator")
+        device, version = iphone_profile(json.loads(simctl("list", "-j")), minimum)
+        runtime = (version,)
     pool = os.environ.get("HARNESS_SIM_POOL")
     if pool:
         yield pooled_device(pool, action, device, runtime, timeout, install)
@@ -82,6 +100,7 @@ def simulator(action, name, device, *runtime, timeout=None, handoff=False, insta
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--timeout", type=int)
+    parser.add_argument("--minimum", default="17.0")
     parser.add_argument("action", choices=("create", "clone", "release"))
     parser.add_argument("name")
     parser.add_argument("profile", nargs="*")
@@ -90,5 +109,5 @@ if __name__ == "__main__":
         if not os.environ.get("HARNESS_SIM_POOL"):
             simctl("delete", args.name)
     else:
-        with simulator(args.action, args.name, *args.profile, timeout=args.timeout, handoff=True) as udid:
+        with simulator(args.action, args.name, *args.profile, timeout=args.timeout, handoff=True, minimum=args.minimum) as udid:
             print(udid, flush=True)

@@ -4,6 +4,7 @@
     if (_liveTimer) return;
     __weak SGRPlayerMotionView *weakSelf = self;
     _liveTimer = [NSTimer timerWithTimeInterval:kLiveEvery repeats:YES block:^(NSTimer *timer) { [weakSelf liveTick]; }];
+    _liveTimer.tolerance = 0.04;
     [NSRunLoop.mainRunLoop addTimer:_liveTimer forMode:NSRunLoopCommonModes];
 }
 
@@ -67,20 +68,29 @@
 }
 
 - (void)playFile:(NSURL *)file poster:(UIImage *)poster {
+    [self stagePoster:poster];
+    [self startFile:file];
+}
+
+- (void)stagePoster:(UIImage *)poster {
     CGFloat aspect = poster.size.height / poster.size.width;
     if (!_inCover && aspect <= kSquareAspect) aspect = kStillLeastAspect;
     [self takePicture:poster aspect:aspect];
-    _file = file;
-    SGRPlayerMotionRecoveryBegin(&_recovery);
-    [self build];
-    [self updateMotion];
     if (_inCover) {
         // The cover's own picture: nothing over it to keep readable, and nothing under it to fade into.
         _still.mask = nil;
         _foot.hidden = _dim.hidden = _deepen.hidden = _seamBlur.hidden = _soft.hidden = _adjust.hidden = _adjustLift.hidden = YES;
         return;
     }
-    [self measure:file poster:poster];
+    [self measurePoster:poster];
+}
+
+- (void)startFile:(NSURL *)file {
+    _file = file;
+    SGRPlayerMotionRecoveryBegin(&_recovery);
+    [self build];
+    [self updateMotion];
+    if (!_inCover) [self measure:file];
 }
 
 // A player and a looper over the clip's own file. The looper hands the player its own copies of the item, so

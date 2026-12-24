@@ -65,6 +65,7 @@ BOOL SGRHomeShortcutGlassStored(void);
 // Podcasts and audiobooks hidden when set, on Home (the Podcasts and Audiobooks chips of the filter menu, HomeHeader.x). Off
 // until switched on; applied live.
 #define SGRKeyHomeHidePodcasts @"spotifyglass.redesign.home.hidePodcasts"
+#define SGRKeyHomeFollowingButton @"spotifyglass.redesign.home.followingButton"
 // A shelf hidden when set: this prefix and the shelf's identity (SGRHomeShelfHideKey).
 #define SGRKeyHomeShelfHidePrefix @"spotifyglass.redesign.home.hide.shelf."
 // The shelves seen lately: identity -> the date it was last on Home (HomeShelves.m).

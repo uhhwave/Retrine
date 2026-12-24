@@ -2,6 +2,7 @@
 #import "Settings/SGModPage.h"
 #import "Settings/SGPageStyle.h"
 #import "Settings/SGLikedColorRow.inc"
+#import "Shared/TrackColors/TrackColorSettings.h"
 #import "Appearance.h"
 #import "Shared/ContextMenu/MenuSettings.h"
 
@@ -55,6 +56,7 @@ NSArray<SGModSection *> *SGNativeAppearanceSections(void) {
             SGWithSymbol(SGSearchIdentified(colour, SGKeyAccent), @"eyedropper"),
             SGLikedColorRow(SGAccentRGB(), SGPickAccent)]),
         SGMenuSection(NO),
+        SGTrackColorSection(),
         SGSection(SGL(@"settings.appearance.pages.header", @"Pages & badges"), @[SGWithSymbol(explicit, @"e.square")]),
     ];
 }

@@ -301,7 +301,7 @@ static void facesExpectRing(NSString *what, UIView *info, NSArray<UIImage *> *pa
     NSLog(@"[harness] %@: a clear ring between each pair of faces", what);
 }
 
-static void facesRun(UIView *root, UIControl *row) {
+static void facesRun(UIView *root, UIControl *row, UIView *credit) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     [defaults removeObjectForKey:kFacesKey];
     NSArray<UIColor *> *colours = @[UIColor.redColor, [UIColor colorWithRed:0 green:0.8 blue:0 alpha:1], UIColor.blueColor, UIColor.yellowColor];
@@ -394,6 +394,16 @@ static void facesRun(UIView *root, UIControl *row) {
             facesPass(row, root);
         }, ^{
             facesExpect(@"the phone's 21 row, one artist", info, palette, first(1), @"Adele");
+            UILabel *artist = (id)checkFind(credit, ^BOOL(UIView *v) { return [v isKindOfClass:UILabel.class]; });
+            HARNESS_CHECK(artist && credit.alpha > 0);
+            artist.text = @"林";
+            sources = facesDeviceRow(row, @[@"A"], @"林");
+            row.accessibilityLabel = @"Open artist";
+            fill(1);
+            facesPass(row, root);
+        }, ^{
+            facesExpect(@"single-character artist", info, palette, first(1), @"林");
+            HARNESS_CHECK(credit.alpha == 0);
             sources = facesRow(row, 4, @"Ada, Ben, Cy, Dee", NO, NO, decoy, YES);
             fill(4);
             facesPass(row, root);

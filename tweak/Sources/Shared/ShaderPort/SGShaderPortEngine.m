@@ -335,7 +335,13 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
         _tap.delaysTouchesEnded = NO;
         [self.window addGestureRecognizer:_tap];
     }
-    if (_tilt.deviceMotionAvailable && !UIAccessibilityIsReduceMotionEnabled()) [_tilt startDeviceMotionUpdates];
+}
+
+- (void)updateTilt {
+    BOOL enabled = _tilt.deviceMotionAvailable && !UIAccessibilityIsReduceMotionEnabled();
+    if (enabled == _tilt.deviceMotionActive) return;
+    if (enabled) [_tilt startDeviceMotionUpdates];
+    else [_tilt stopDeviceMotionUpdates];
 }
 
 - (void)freeze {
@@ -484,7 +490,10 @@ static void configureOutput(CAMetalLayer *layer, BOOL extended) {
         return;
     }
     float rate = MIN(self.window.screen.maximumFramesPerSecond, MIN(_limits.fps, _shader.fps ?: 60));
-    if (_link && _frameRate == rate) return;
+    if (_link && _frameRate == rate) {
+        [self updateTilt];
+        return;
+    }
     BOOL fresh = !_link;
     if (fresh) {
         _lastFrame = CACurrentMediaTime();
@@ -500,6 +509,7 @@ static void configureOutput(CAMetalLayer *layer, BOOL extended) {
         [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
         [self startInputs];
     }
+    [self updateTilt];
 }
 
 - (void)didMoveToWindow {
@@ -850,21 +860,23 @@ static void configureOutput(CAMetalLayer *layer, BOOL extended) {
     BOOL reveal = player && !_replacesCover;
     CVMetalTextureRef held = _video ? (CVMetalTextureRef)CFRetain(_video) : NULL;
     NSUInteger attempt = _attempt;
+    __weak SGPortRenderer *renderer = _renderer;
     [command addCompletedHandler:^(id<MTLCommandBuffer> result) {
         if (held) CFRelease(held);
         BOOL completed = result.status == MTLCommandBufferStatusCompleted;
         NSError *error = result.error;
-        if (!completed) SGLog(@"shader port: GPU error: %@", error);
         dispatch_async(dispatch_get_main_queue(), ^{
             SGShaderPortView *view = self;
-            if (view.shader.problem || view->_attempt != attempt) return;
+            if (!view->_renderer || view->_renderer != renderer || view.shader.problem) return;
+            if (view->_waitingForPermit) [view requestFrame];
+            if (view->_attempt != attempt) return;
+            if (!completed) SGLog(@"shader port: GPU error: %@", error);
             // A buffer submitted just before suspension can be refused even after we resume.
             SGPortFailure failure = completed ? SGPortFailureNone : SGPortCommandFailure(error);
             if (!completed && failure != SGPortFailureSuspended) {
                 [view fail:failure message:error.localizedDescription];
                 return;
             }
-            if (view->_waitingForPermit) [view requestFrame];
             if (completed && (first || reveal || takeField || coverPlayer)) {
                 BOOL visible = !view.hidden && [view eligible];
                 BOOL takeLyrics = coverPlayer && visible && ![activeLyrics containsObject:view];

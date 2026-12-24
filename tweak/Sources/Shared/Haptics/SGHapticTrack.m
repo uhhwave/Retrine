@@ -24,6 +24,10 @@ NSData *SGHapticTrackRequest(NSString *trackURI) {
 NSString *SGHapticISRCInReply(NSData *reply, NSString *trackURI, BOOL *answered) {
     NSArray *track = SGSpotifyTrackInReply(reply, trackURI);
     *answered = track != nil;
+    return SGHapticISRCInTrack(track);
+}
+
+NSString *SGHapticISRCInTrack(NSArray *track) {
     for (SGPBField *externalField in SGTrackFields(track, kTrackExternalID, 2)) {
         NSArray<SGPBField *> *external = SGPBParse(externalField.payload);
         if ([SGPBText(SGTrackFields(external, kExternalType, 2).firstObject).lowercaseString isEqualToString:@"isrc"]) {

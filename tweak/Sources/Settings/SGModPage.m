@@ -233,25 +233,42 @@ SGModRow *SGMenuRow(NSString *title, NSArray<NSString *> *choices, NSString *(^v
 
 #pragma mark - the color sheet
 
-// Holds the picker's callback for as long as the sheet is up: the checkmark is the one way a color is stored.
-@interface SGColorSheet : NSObject
+static char colorSheetKey;
+
+@interface SGColorSheet : UINavigationController <UIAdaptivePresentationControllerDelegate>
+@property (nonatomic, weak) UIViewController *owner;
 @property (nonatomic, weak) UIColorPickerViewController *picker;
 @property (nonatomic, copy) void (^picked)(NSInteger rgb);
 @end
 
 @implementation SGColorSheet
 
+- (void)detach {
+    UIViewController *owner = self.owner;
+    if (objc_getAssociatedObject(owner, &colorSheetKey) == self)
+        objc_setAssociatedObject(owner, &colorSheetKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
+    [self detach];
+}
+
+- (void)cancel {
+    [self dismissViewControllerAnimated:YES completion:nil];
+    [self detach];
+}
+
+- (void)choose:(NSInteger)rgb {
+    void (^picked)(NSInteger rgb) = self.picked;
+    [self cancel];
+    if (picked) picked(rgb);
+}
+
 - (void)confirm {
     CGFloat r = 0, g = 0, b = 0, a = 0;
     [self.picker.selectedColor getRed:&r green:&g blue:&b alpha:&a];
     NSInteger rgb = (lround(MIN(1, MAX(0, r)) * 255) << 16) | (lround(MIN(1, MAX(0, g)) * 255) << 8) | lround(MIN(1, MAX(0, b)) * 255);
-    void (^picked)(NSInteger rgb) = self.picked;
-    [self.picker.navigationController dismissViewControllerAnimated:YES completion:nil];
-    if (picked) picked(rgb);
-}
-
-- (void)cancel {
-    [self.picker.navigationController dismissViewControllerAnimated:YES completion:nil];
+    [self choose:rgb];
 }
 
 @end
@@ -270,19 +287,31 @@ void SGPickColor(NSString *title, NSInteger initial, void (^picked)(NSInteger rg
     picker.navigationItem.title = title;
     picker.supportsAlpha = NO;
     picker.selectedColor = SGColorRGB(initial);
-    SGColorSheet *sheet = [SGColorSheet new];
+    SGPresentColorSheet(picker, picker, picked);
+}
+
+void SGChooseSheetColor(UIViewController *content, NSInteger rgb) {
+    [(SGColorSheet *)content.navigationController choose:rgb];
+}
+
+void SGPresentColorSheet(UIViewController *content, UIColorPickerViewController *picker, void (^picked)(NSInteger rgb)) {
+    SGColorSheet *sheet = [[SGColorSheet alloc] initWithRootViewController:content];
     sheet.picker = picker;
     sheet.picked = picked;
     UIBarButtonItem *done = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"checkmark"] style:UIBarButtonItemStyleDone target:sheet action:@selector(confirm)];
     done.accessibilityLabel = SGL(@"common.done", @"Done");
-    picker.navigationItem.rightBarButtonItem = done;
+    content.navigationItem.rightBarButtonItem = done;
     // Inside a navigation controller the picker drops its own close button, so the bar carries one.
-    picker.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:sheet action:@selector(cancel)];
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:picker];
-    nav.modalPresentationStyle = UIModalPresentationPageSheet;
-    SGPresentDark(nav);
-    objc_setAssociatedObject(nav, @selector(confirm), sheet, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [SGTopController() presentViewController:nav animated:YES completion:nil];
+    content.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:sheet action:@selector(cancel)];
+    sheet.modalPresentationStyle = UIModalPresentationPageSheet;
+    SGPresentDark(sheet);
+    sheet.presentationController.delegate = sheet;
+    UIViewController *owner = SGTopController();
+    sheet.owner = owner;
+    // UIKit dismisses the whole sheet while sampling, but keeps only the picker alive for re-presentation.
+    [owner presentViewController:sheet animated:YES completion:^{
+        objc_setAssociatedObject(owner, &colorSheetKey, sheet, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }];
 }
 
 SGModRow *SGLinkRow(NSString *title, NSString *subtitle, NSString *url) {
@@ -751,7 +780,7 @@ static void light(UITableViewCell *cell, NSTimeInterval hold, NSTimeInterval fad
 // they come back with its first row, so the whole section is faded rather than its rows. Answers whether
 // anything moved; `done` runs once it has, and only then. Scrolling happens only when `scroll`: rows that
 // come by themselves do not move the page under the eye.
-- (BOOL)showRows:(BOOL)scroll then:(void (^)(void))done {
+- (BOOL)showRows:(BOOL)scroll waiting:(NSArray<NSIndexPath *> *)waiting then:(void (^)(void))done {
     NSArray<NSArray<SGModRow *> *> *next = [self rowsToShow];
     if ([next isEqualToArray:_shown]) return NO;
     NSMutableArray<NSIndexPath *> *gone = [NSMutableArray array], *coming = [NSMutableArray array];
@@ -778,6 +807,10 @@ static void light(UITableViewCell *cell, NSTimeInterval hold, NSTimeInterval fad
         self->_shown = next;
         // A section is reloaded whole, or its rows moved, never both in one batch.
         [table reloadSections:flipped withRowAnimation:UITableViewRowAnimationFade];
+        // Reload surviving dependents in the same pre-update coordinates as the deletions.
+        NSMutableArray *survivors = [waiting mutableCopy];
+        [survivors removeObjectsInArray:gone];
+        if (survivors.count) [table reloadRowsAtIndexPaths:[survivors filteredArrayUsingPredicate:notFlipped] withRowAnimation:UITableViewRowAnimationFade];
         [table deleteRowsAtIndexPaths:[gone filteredArrayUsingPredicate:notFlipped] withRowAnimation:UITableViewRowAnimationFade];
         [table insertRowsAtIndexPaths:[coming filteredArrayUsingPredicate:notFlipped] withRowAnimation:UITableViewRowAnimationFade];
     } completion:^(BOOL finished) {
@@ -806,7 +839,7 @@ static void light(UITableViewCell *cell, NSTimeInterval hold, NSTimeInterval fad
 }
 
 - (void)refreshVisibility {
-    [self showRows:YES then:nil];
+    [self showRows:YES waiting:nil then:nil];
 }
 
 // The switch row a row waits on, among this page's rows.
@@ -1009,7 +1042,7 @@ static void light(UITableViewCell *cell, NSTimeInterval hold, NSTimeInterval fad
 
 // Each second: the rows that come and go by themselves, then every value, slider and menu in view.
 - (void)tick {
-    [self showRows:NO then:nil];
+    [self showRows:NO waiting:nil then:nil];
     [self readValues];
     for (UITableViewCell *cell in self.tableView.visibleCells) {
         NSIndexPath *path = [self.tableView indexPathForCell:cell];
@@ -1111,6 +1144,7 @@ static BOOL sameText(NSString *a, NSString *b) {
 
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     SGModRow *row = [self rowAt:path];
+    if (row.cell) return row.cell(table);
     if (row.number) {
         SGModSliderCell *cell = [table dequeueReusableCellWithIdentifier:@"slider"] ?: [[SGModSliderCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"slider"];
         cell.backgroundColor = SGCardBackground();
@@ -1283,14 +1317,14 @@ static BOOL sameText(NSString *a, NSString *b) {
     void (^reload)(void) = ^{
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [self.tableView reloadData]; });
     };
-    BOOL moved = [self showRows:YES then:row.changed ? reload : nil];
-    // The rows waiting on this switch, directly or through another, stay where they are and fade to their new state.
     NSMutableArray<NSIndexPath *> *waiting = [NSMutableArray array];
     for (NSIndexPath *visible in self.tableView.indexPathsForVisibleRows) {
         if ([self row:[self rowAt:visible] waitsOnKey:row.key]) [waiting addObject:visible];
     }
-    if (waiting.count) [self.tableView reloadRowsAtIndexPaths:waiting withRowAnimation:UITableViewRowAnimationFade];
-    if (row.changed && !moved) reload();
+    if (![self showRows:YES waiting:waiting then:row.changed ? reload : nil]) {
+        if (waiting.count) [self.tableView reloadRowsAtIndexPaths:waiting withRowAnimation:UITableViewRowAnimationFade];
+        if (row.changed) reload();
+    }
     if (on && row.warning) [self warn:row];
 }
 

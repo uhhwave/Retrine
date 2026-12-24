@@ -3,10 +3,16 @@
 // reads off Spotify's bar, which are drawn here the way the stand-in Encore views draw them (main.m).
 #import <UIKit/UIKit.h>
 #import "Redesigned/Navbar/Navbar.h"
+#import "Shared/Gestures/TapActions.h"
+#import "Shared/Navigation/StartPage.h"
 #import "Shared/Navigation/TabIcons.h"
 
 void SGOpenModSettings(UIView *source) {}
 void SGRRefreshTabBar(void) {}
+// The Double tap and hold page's now playing bar, and the launch Links.x takes a link over from: neither is here.
+void SGTapActionsChanged(void) {}
+void SGTapPerform(NSString *place, SGTapKind kind) {}
+void SGStartPageGiveUp(void) {}
 void SGRShrinkTabTitles(UIView *bar) {
     for (UIView *sub in bar.subviews) {
         SGRShrinkTabTitles(sub);

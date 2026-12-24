@@ -24,6 +24,7 @@ extern NSNotificationName const SGRLyricsTextDidChangeNotification;
 
 // The order, SGRLyricsText values largest first; unset is Apple Music's: lyrics, pronunciation, translation.
 NSArray<NSNumber *> *SGRLyricsTextOrder(void);
+CGFloat SGRLyricsTextPoints(CGFloat size, NSUInteger rank, NSInteger scale, BOOL soloTranslation);
 void SGRSetLyricsTextOrder(NSArray<NSNumber *> *order);
 NSString *SGRLyricsTextName(SGRLyricsText text);
 void SGRSetLyricsTextShown(SGRLyricsText text, BOOL shown);

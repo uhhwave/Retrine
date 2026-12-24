@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--udid", help="use this booted simulator instead of creating one")
 parser.add_argument("--device", help="simulator device type suffix when creating a simulator (default: iPhone-17-Pro, or iPad-Pro-13-inch-M5 for iPad scenarios)")
-parser.add_argument("scenarios", nargs="+", choices=["lyrics-wake", "lyrics-wake-title", "lyrics-wake-plain", "settings", "automix", "artwork", "artwork-unowned", "still", "cd", "share", "share-system", "timerow", "rail-tail", "sponsorblock", "seek", "volumebar", "preview", "preview-tap", "preview-pending", "lyrics-open", "lyrics-open-offline", "lyrics-placeholder", "lyrics-placeholder-line", "lyrics-wide-offline", "lyric-line-chip-live", "cover-empty-strip", "cover-strip-preview", "autoviz", "shuffle", "heat", "landscape-owner", "landscape-motion", "motion", "renderer", "cold-still", "cold-colors", "background-sheet", "sheet-photo", "sheet-photo-sound"])
+parser.add_argument("scenarios", nargs="+", choices=["lyrics-wake", "lyrics-wake-title", "lyrics-wake-plain", "settings", "automix", "artwork", "artwork-unowned", "still", "cd", "share", "share-system", "timerow", "rail-tail", "sponsorblock", "seek", "volumebar", "preview", "preview-tap", "preview-pending", "lyrics-open", "lyrics-open-offline", "offline-lyrics-toggle", "lyrics-placeholder", "lyrics-placeholder-line", "lyrics-wide-offline", "lyric-line-chip-live", "cover-empty-strip", "cover-strip-preview", "autoviz", "shuffle", "heat", "landscape-owner", "landscape-motion", "motion", "renderer", "cold-still", "cold-colors", "background-sheet", "sheet-photo", "sheet-photo-sound"])
 args = parser.parse_args()
 
 def terminate(signum, frame):
@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(prefix="player-ui-") as work:
                    env=dict(os.environ, OUT=str(work / "build")), check=True)
     app = work / "build/PlayerHarness.app"
     clips = Path(os.environ.get("HARNESS_APP_CACHE") or work) / "settings-clips"
-    if not clips.exists() and set(args.scenarios) & {"landscape-motion", "motion", "settings", "still", "autoviz", "preview", "cold-still", "cold-colors", "background-sheet", "sheet-photo-sound"}:
+    if not clips.exists() and set(args.scenarios) & {"automix", "landscape-motion", "motion", "settings", "still", "autoviz", "preview", "cold-still", "cold-colors", "background-sheet", "sheet-photo-sound"}:
         subprocess.run(["xcrun", "--sdk", "macosx", "clang", "-fobjc-arc",
                         str(HERE / "settings-clip.m"), "-framework", "Foundation",
                         "-framework", "AVFoundation", "-framework", "CoreMedia",

@@ -16,7 +16,7 @@ spec = importlib.util.spec_from_file_location("notes", SCRIPTS / "release-notes-
 notes = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(notes)
 BRANCH = "release-please--branches--main--components--retrine"
-VERSION = "1.0.1-beta.14"
+VERSION = "1.0.5-beta.2"
 TAG = "v" + VERSION
 TITLE = f"## [{VERSION}](https://example.org/compare/{TAG}) (2026-12-08)"
 LINKS = " ([#106](https://example.org/issues/106)) ([#110](https://example.org/issues/110)) ([abcdef1](https://example.org/commit/abcdef123))"
@@ -28,7 +28,12 @@ KO_NOTICE = ("> **안내:** 이 베타(프리릴리스) 버전은 아직 실기�
              "안정적인 사용을 원하시면 정식 버전 사용을 권장합니다.")
 EN_NOTICE = ("> **Note:** This pre-release (beta) build has not undergone physical-device thermal or "
              "performance testing yet. For daily stability, we recommend using the latest stable release.")
-BETA_BODY = f"{TITLE}\n\n{KO_NOTICE}{KO}\n\n{EN_TITLE}\n\n{EN_NOTICE}{EN_ITEMS}"
+KO_COMMUNITY = ("> 💬 **커뮤니티:** 사용법 질문·설치 도움·업데이트 소식은 [Discord](https://discord.gg/mWHvvFhBrz)와 "
+                "[Telegram](https://t.me/RetrineChat)에서 확인하세요.")
+EN_COMMUNITY = ("> 💬 **Community:** Join [Discord](https://discord.gg/mWHvvFhBrz) or "
+                "[Telegram](https://t.me/RetrineChat) for Q&A, setup help, and updates.")
+BETA_BODY = (f"{TITLE}\n\n{KO_NOTICE}\n\n{KO_COMMUNITY}{KO}\n\n"
+             f"{EN_TITLE}\n\n{EN_NOTICE}\n\n{EN_COMMUNITY}{EN_ITEMS}")
 OLDER = "\n\n## [1.0.0](https://example.org)\n\n### Fixes\n\n* 이전 변경\n"
 DOC = "# Changelog\n\n" + TITLE + KO
 FULL = DOC + "\n\n" + EN + OLDER
@@ -276,11 +281,18 @@ class ReleaseNotes(unittest.TestCase):
         self.assertEqual(self.remote_git("show", "main:CHANGELOG.md") + "\n", FULL)
         self.assertEqual(self.remote_git("log", "-1", "--format=%s", "main"), f"docs: {VERSION} 영문 릴리스 노트 추가")
 
-    def test_stable_release_has_no_beta_notices(self):
-        self.seed(FULL.replace(VERSION, "1.0.3"))
-        self.tag("v1.0.3")
-        notes.release("v1.0.3", {})
-        self.assertEqual(self.patches, [TITLE.replace(VERSION, "1.0.3") + KO + "\n\n" + EN])
+    def test_stable_release_adds_only_community_notices_once(self):
+        version = "1.0.5"
+        title = TITLE.replace(VERSION, version)
+        changelog = FULL.replace(VERSION, version)
+        self.seed(changelog)
+        self.tag("v" + version)
+        notes.release(self.release_tag, {})
+        notes.release(self.release_tag, {})
+        Path("version.txt").write_text(version + "\n", encoding="utf-8")
+        notes.release(None, {})
+        self.assertEqual(self.patches, [f"{title}\n\n{KO_COMMUNITY}{KO}\n\n{EN_TITLE}\n\n{EN_COMMUNITY}{EN_ITEMS}"])
+        self.assertEqual(self.remote_git("show", "main:CHANGELOG.md") + "\n", changelog)
 
     def test_beta_pr_and_changelog_stay_parseable_without_release_notices(self):
         notes.update(BRANCH, {}, {"number": PR_NUMBER, "body": self.pr_body})
@@ -384,7 +396,8 @@ class ReleaseNotes(unittest.TestCase):
         tagged = TITLE + korean + "\n* 재생 수정"
         english = "\n\n### Fixes\n\n* Fixed playback"
         completed = TITLE + korean + "\n\n" + EN_TITLE + english
-        expected = f"{TITLE}\n\n{KO_NOTICE}{korean}\n\n{EN_TITLE}\n\n{EN_NOTICE}{english}"
+        expected = (f"{TITLE}\n\n{KO_NOTICE}\n\n{KO_COMMUNITY}{korean}\n\n"
+                    f"{EN_TITLE}\n\n{EN_NOTICE}\n\n{EN_COMMUNITY}{english}")
         self.seed("# Changelog\n\n" + tagged + OLDER)
         self.tag()
         self.seed("# Changelog\n\n" + completed + OLDER)

@@ -11,6 +11,8 @@ mkdir -p "$APP/Contents/MacOS"
 printf '#import "landscape-lifecycle.h"\n#define UIDevice LandscapeDevice\n' > "$OUT/PlayerLandscape.m"
 "$LOGOS" -c generator=internal "$SRC/Redesigned/Player/PlayerLandscape.x" >> "$OUT/PlayerLandscape.m"
 "$LOGOS" -c generator=internal "$SRC/Redesigned/Player/PlayerTitle.x" > "$OUT/PlayerTitle.m"
+sed -n '/^id SGPlayerAdvanceRepeat(/,/^}/p' "$SRC/Shared/Player/PlayerState.x" > "$OUT/repeat.inc"
+sed -n '/^BOOL SGRPlayerCanRepeat(/,/^}/p' "$SRC/Redesigned/Player/PlayerQueuePage.inc" >> "$OUT/repeat.inc"
 sed -n '/^static NSHashTable \*sgr_holders;/,/^static BOOL sgr_wasOff;/p; /^void SGRLyricsHoldAwake(/,/^}/p' \
     "$SRC/Redesigned/Lyrics/LyricsTools.m" > "$OUT/awake.inc"
 SDK=$(xcrun --sdk macosx --show-sdk-path)

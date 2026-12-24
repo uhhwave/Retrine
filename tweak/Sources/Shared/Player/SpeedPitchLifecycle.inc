@@ -132,7 +132,10 @@ static OSStatus setProperty(AudioUnit unit, AudioUnitPropertyID property, AudioU
     // A new mixer: the old one's render, if any, ends first, and the new one's time starts at 0.
     BOOL newSource = atomic_load(&output->source) != connection->sourceAudioUnit || output->sourceBus != connection->sourceOutputNumber;
     if (newSource) {
-        if (output == music()) invalidateDSPLocked();
+        if (output == music()) {
+            discardTrim(NO);
+            invalidateDSPLocked();
+        }
         atomic_store(&output->stageGeneration, UINT64_MAX);
         atomic_store(&output->taken, false);
         atomic_store(&output->source, NULL);
@@ -408,13 +411,16 @@ static OSStatus disposeReserved(AudioUnit unit, unsigned slots) {
     return status;
 }
 
-static void drainDisposals(void) {
+static void processDisposals(BOOL newWork) {
     // Only sg_outputsQueue touches retry state. Keep the request published
     // during backoff so another wakeup cannot dispose the same unit early.
     enum { maxAttempts = 3, firstRetryMS = 10 };
     static unsigned failures[kDisposalCapacity];
     static BOOL backingOff[kDisposalCapacity];
-    BOOL blocked = NO;
+    enum { maxContentionMS = 32 };
+    static dispatch_source_t retry;
+    static unsigned contentionMS;
+    BOOL blocked = NO, progress = NO;
     pthread_mutex_lock(&sg_outputsLock);
     for (int i = 0; i < kDisposalCapacity; ++i) {
         AudioUnit unit = atomic_load(&sg_disposals[i]);
@@ -424,12 +430,13 @@ static void drainDisposals(void) {
             blocked = YES;
             continue;
         }
+        progress = YES;
         if (disposeReserved(unit, slots) != noErr && ++failures[i] < maxAttempts) {
             backingOff[i] = YES;
             int64_t delay = (firstRetryMS * NSEC_PER_MSEC) << (failures[i] - 1);
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, delay), sg_outputsQueue, ^{
                 backingOff[i] = NO;
-                drainDisposals();
+                processDisposals(NO);
             });
             continue;
         }
@@ -438,9 +445,22 @@ static void drainDisposals(void) {
         atomic_fetch_sub(&sg_disposalCount, 1);
     }
     pthread_mutex_unlock(&sg_outputsLock);
-    if (blocked) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_MSEC), sg_outputsQueue, ^{
-        dispatch_source_merge_data((__bridge dispatch_source_t)sg_disposalSignal, 1);
-    });
+    if (!blocked) {
+        if (contentionMS) dispatch_source_set_timer(retry, DISPATCH_TIME_FOREVER, DISPATCH_TIME_FOREVER, 0);
+        contentionMS = 0;
+        return;
+    }
+    if (!retry) {
+        retry = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, sg_outputsQueue);
+        dispatch_source_set_event_handler(retry, ^{ processDisposals(NO); });
+        dispatch_activate(retry);
+    }
+    contentionMS = newWork || progress || !contentionMS ? 1 : MIN(2 * contentionMS, maxContentionMS);
+    dispatch_source_set_timer(retry, dispatch_time(DISPATCH_TIME_NOW, contentionMS * NSEC_PER_MSEC), DISPATCH_TIME_FOREVER, 0);
+}
+
+static void drainDisposals(void) {
+    processDisposals(YES);
 }
 
 static OSStatus disposeUnit(AudioComponentInstance unit) {

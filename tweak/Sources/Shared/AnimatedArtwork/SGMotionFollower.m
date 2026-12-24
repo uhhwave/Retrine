@@ -5,6 +5,7 @@
 #import "Core/SGCore.h"
 #import "Core/SGOptionalWork.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Player/TrackArtists.h"
 #import "AnimatedArtwork.h"
 #import "SGMotionClip.h"
 #import "SGAlbumCovers.h"
@@ -12,19 +13,6 @@
 
 @interface SGMotionFollower () <SGPlayerStateObserver>
 @end
-
-// artistName can be only the lead. Use the structured credits when Spotify supplied them.
-static NSString *songArtists(SPTPlayerTrack *track, NSDictionary *metadata) {
-    NSString *lead = metadata[@"artist_name"];
-    if (![lead isKindOfClass:NSString.class] || !lead.length || !metadata[@"artist_name:1"]) return track.artistName;
-    NSMutableArray *names = [NSMutableArray arrayWithObject:lead];
-    for (NSUInteger i = 1; ; i++) {
-        NSString *name = metadata[[NSString stringWithFormat:@"artist_name:%lu", (unsigned long)i]];
-        if (![name isKindOfClass:NSString.class] || !name.length) break;
-        [names addObject:name];
-    }
-    return [names componentsJoinedByString:@", "];
-}
 
 @implementation SGMotionFollower {
     BOOL (^_begin)(NSString *, SPTPlayerState *);
@@ -36,6 +24,8 @@ static NSString *songArtists(SPTPlayerTrack *track, NSDictionary *metadata) {
     NSString *_source;   // where the clip found came from, nil for none or not found yet
     NSUInteger _walk;    // counts the walks, so an overtaken one is told from the newest
     NSString *_ahead;    // the next track whose clip was fetched ahead
+    NSString *_trackUID, *_aheadUID;
+    NSUInteger _aheadGeneration;
     SGMotionTicket *_currentTicket, *_aheadTicket;
     atomic_bool _loadAhead, _defaultsPending;
 }
@@ -81,7 +71,7 @@ static BOOL loadAheadStored(void) {
     if (!SGAlbumCoverMotionChanged(note)) return;
     SPTPlayerState *state = SGPlayerState();
     if (!note.object || [note.object isEqual:SGTrackAlbumURI(state.track)]) { [self restart]; return; }
-    if ([note.object isEqual:SGTrackAlbumURI(SGPlayerUpNextIn(state))]) {
+    if ([note.object isEqual:SGTrackAlbumURI([self nextIn:state])]) {
         _ahead = nil;
         [self fetchAhead];
     }
@@ -110,11 +100,17 @@ static BOOL loadAheadStored(void) {
         [self fetchAhead];
         return;
     }
-    BOOL sameTrack = [uri isEqualToString:_track];
+    NSString *uid = _foundAhead ? SGTrackUID(state.track) : nil;
+    BOOL sameTrack = [uri isEqualToString:_track] && (!uid || !_trackUID || [uid isEqual:_trackUID]);
+    if (!sameTrack || uid) _trackUID = uid;
     if (sameTrack && !_walked) return;
     NSURL *canvas = SGMotionCanvasIn(state.track.metadata);
     NSString *albumURI = SGTrackAlbumURI(state.track);
     if (sameTrack) {
+        if (_foundAhead) {
+            NSString *nextUID = SGTrackUID([self nextIn:state]);
+            if (nextUID && ![nextUID isEqual:_aheadUID]) [self fetchAhead];
+        }
         if (albumURI != _album && ![albumURI isEqual:_album] &&
             (SGAlbumCoverChoice(albumURI, nil) || SGAlbumCoverChoice(_album, nil))) {
             [self walk:state uri:uri canvas:canvas];
@@ -139,7 +135,7 @@ static BOOL loadAheadStored(void) {
     NSDictionary *metadata = [state.track.metadata isKindOfClass:NSDictionary.class] ? state.track.metadata : nil;
     _album = metadata[@"album_uri"];
     __weak SGMotionFollower *weakSelf = self;
-    _currentTicket = SGMotionRequestAlbumSongClip(uri, canvas, songArtists(state.track, metadata), metadata[@"album_title"], state.track.trackTitle, metadata[@"album_uri"], SGMotionPixels(), ^(NSURL *file, NSString *source) {
+    _currentTicket = SGMotionRequestAlbumSongClip(uri, canvas, SGTrackArtists(state.track, metadata), metadata[@"album_title"], state.track.trackTitle, metadata[@"album_uri"], SGMotionPixels(), ^(NSURL *file, NSString *source) {
         SGMotionFollower *follower = weakSelf;
         if (!follower || walk != follower->_walk) return;
         follower->_source = source;
@@ -152,35 +148,58 @@ static BOOL loadAheadStored(void) {
     [self fetchAhead];
 }
 
+- (SPTPlayerTrack *)nextIn:(SPTPlayerState *)state {
+    SPTPlayerTrack *next = SGPlayerUpNextIn(state);
+    if (next || !_foundAhead) return next;
+    // UpNext excludes repeats by URI; two distinct queue entries can still be a blend.
+    id future = [state respondsToSelector:@selector(future)] ? state.future : nil;
+    id first = [future isKindOfClass:NSArray.class] ? [future firstObject] : nil;
+    if (![first isKindOfClass:objc_getClass("SPTPlayerTrack")]) return nil;
+    NSString *a = SGTrackUID(state.track), *b = SGTrackUID(first);
+    return a && b && ![a isEqual:b] && [SGURIString([first URI]) isEqual:SGURIString(state.track.URI)] ? first : nil;
+}
+
 // The next track's clip, fetched into the store once, so a skip finds it there. Paused, none is started (one under
 // way for the same track finishes); playing again looks once more (playerStateDidChange).
 - (void)fetchAhead {
     SPTPlayerState *state = SGPlayerState();
-    SPTPlayerTrack *track = SGPlayerUpNextIn(state);
+    SPTPlayerTrack *track = [self nextIn:state];
     NSString *uri = SGURIString(track.URI);
+    NSString *uid = _foundAhead ? SGTrackUID(track) : nil;
     BOOL allowed = _walked && uri.length && SGOptionalWorkMayRun(NO) && (!_allowFetchAhead || _allowFetchAhead());
-    if (allowed && [uri isEqualToString:_ahead]) return;
+    if (allowed && [uri isEqualToString:_ahead] && (!uid || [uid isEqual:_aheadUID])) return;
+    NSUInteger generation = ++_aheadGeneration;
     [_aheadTicket cancel];
     _aheadTicket = nil;
     _ahead = nil;
     if (_prepareAhead) _prepareAhead(allowed && !state.isPaused ? track : nil);
     if (!allowed || state.isPaused) return;
     _ahead = uri;
+    _aheadUID = uid;
+    __weak SGMotionFollower *weakSelf = self;
     NSDictionary *metadata = [track.metadata isKindOfClass:NSDictionary.class] ? track.metadata : nil;
-    _aheadTicket = SGMotionRequestAlbumSongClip(uri, SGMotionCanvasIn(metadata), songArtists(track, metadata), metadata[@"album_title"], track.trackTitle, metadata[@"album_uri"], SGMotionPixels(),
+    _aheadTicket = SGMotionRequestAlbumSongClip(uri, SGMotionCanvasIn(metadata), SGTrackArtists(track, metadata), metadata[@"album_title"], track.trackTitle, metadata[@"album_uri"], SGMotionPixels(),
                     ^(NSURL *file, NSString *source) {
+        SGMotionFollower *follower = weakSelf;
+        if (!follower || generation != follower->_aheadGeneration) return;
+        if (follower->_foundAhead) follower->_foundAhead(track, file);
         SGLog(@"motion: the next track's clip fetched ahead: %@", file ? source : @"none");
     });
 }
 
-- (void)restart {
+- (void)suspend {
+    _aheadGeneration++;
+    _walk++;
     [_currentTicket cancel];
     [_aheadTicket cancel];
     _currentTicket = _aheadTicket = nil;
     _ahead = nil;
-    _track = nil;
     _walked = NO;
-    _walk++;
+}
+
+- (void)restart {
+    [self suspend];
+    _track = nil;
     SPTPlayerState *state = SGPlayerState();
     if (state) [self playerStateDidChange:state];
 }

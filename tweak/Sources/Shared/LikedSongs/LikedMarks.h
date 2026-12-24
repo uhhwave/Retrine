@@ -10,6 +10,7 @@ typedef NSDictionary<NSIndexPath *, NSString *> SGLikedRows;
 
 NSString *SGLikedValidTrack(NSString *uri);
 BOOL SGLikedPlaylist(UIViewController *controller);
+NSString *SGListRowURI(UIScrollView *list, UIView *cell, BOOL *disabled);
 NSString *SGLikedTrackURI(UIScrollView *list, UIView *cell);
 NSArray<NSString *> *SGLikedPlaylistURIs(UICollectionView *list, id controller, NSArray<NSString *> *visible);
 

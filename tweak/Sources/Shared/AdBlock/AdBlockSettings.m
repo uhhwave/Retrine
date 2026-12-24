@@ -3,6 +3,7 @@
 #import "AdBlock.h"
 #import "Shared/Privacy/Privacy.h"
 #import "Shared/SponsorBlock/SponsorBlock.h"
+#import "Shared/Player/PlayerSettings.h"
 #import "Shared/Flags/Flags.h"
 
 NSString *SGFakePremiumWarningText(void) {
@@ -101,7 +102,8 @@ UIViewController *SGAdsSettingsPage(void) {
         SGNotedSection(SGL(@"settings.privacy.premium.header", @"Premium"), @[
             SGWithSymbol(fakePremium, @"crown"),
         ], SGL(@"settings.privacy.premium.footer", @"Free accounts only.")),
-        SGSponsorBlockSettingsSection(),
+        SGSection(SGL(@"settings.trim_silence.section", @"Podcasts"),
+                  [SGSponsorBlockSettingsSection().rows arrayByAddingObjectsFromArray:@[SGTrimSilenceRow(), SGTrimSavedRow()]]),
         SGPrivacySection(),
         SGSection(nil, @[statistics]),
     ] footer:nil];

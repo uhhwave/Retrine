@@ -1,4 +1,5 @@
 #import "SGAccountScope.h"
+#import "Shared/SpotifyMetadata/SGSpotifyCollection.h"
 #import "Core/SGLog.h"
 #import "Shared/WireGuard/SGWGABI.h"
 #import <CommonCrypto/CommonDigest.h>
@@ -97,6 +98,21 @@ static NSString *accountKey(NSString *name) {
     dispatch_block_t notify = ^{ [NSNotificationCenter.defaultCenter postNotificationName:SGAccountDidChange object:nil]; };
     if (NSThread.isMainThread) notify();
     else dispatch_async(dispatch_get_main_queue(), notify);
+}
+@end
+
+@implementation SGAccountScope (Collection)
+- (NSData *)artistPageRequestAfter:(NSString *)cursor limit:(NSUInteger)limit {
+    id session;
+    @synchronized (SGAccountScope.class) {
+        if (active != self) return nil;
+        session = sessionOwner;
+    }
+    NSString *name = ((id (*)(id, SEL))objc_msgSend)(session, NSSelectorFromString(@"canonicalUsername"));
+    if (self != SGAccountScope.current || ![accountKey(name) isEqual:self.key]) return nil;
+    NSMutableArray *fields = [NSMutableArray arrayWithObjects:SGPBString(1, name), SGPBString(2, @"artist"), SGPBVarint(4, limit), nil];
+    if (cursor.length) [fields addObject:SGPBString(3, cursor)];
+    return SGPBSerialize(fields);
 }
 @end
 

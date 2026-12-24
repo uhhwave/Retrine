@@ -12,6 +12,8 @@
 #import "Shared/LocalFiles/LocalLyrics.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Player/SpeedPitch.h"
+
+BOOL SGAlbumDownloadMoves(UIView *more, UIView *download) { return NO; }
 #import "Shared/LyricsPiP/LyricsPiP.h"
 
 BOOL SGArtistFollowing(UIView *page, NSString *identity, BOOL *following, dispatch_block_t changed) { return NO; }

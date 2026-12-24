@@ -5,7 +5,7 @@ typedef void (^Completion)(NSError *);
 
 @interface Recorder : NSObject
 @property(nonatomic, weak) id<RPScreenRecorderDelegate> delegate;
-@property(nonatomic) BOOL isRecording, microphoneEnabled;
+@property(nonatomic) BOOL isRecording, microphoneEnabled, unavailable;
 @property(nonatomic, copy) Completion start, stop;
 @property(nonatomic, strong) NSURL *output;
 @property(nonatomic) NSUInteger stops;
@@ -13,7 +13,7 @@ typedef void (^Completion)(NSError *);
 
 static Recorder *fake;
 @implementation Recorder
-- (BOOL)isAvailable { return YES; }
+- (BOOL)isAvailable { return !self.unavailable; }
 - (void)startRecordingWithHandler:(Completion)handler { self.start = handler; }
 - (void)stopRecordingWithOutputURL:(NSURL *)url completionHandler:(Completion)handler {
     self.stops++;
@@ -85,6 +85,34 @@ void SGExportDiagnosticsToURL(NSURL *url, Completion completion) { exported = co
     return [self valueForKey:@"text"];
 }
 @end
+
+@interface Presenter : UIViewController
+@property(nonatomic) BOOL dismissed;
+@end
+@implementation Presenter
+- (void)dismissViewControllerAnimated:(BOOL)animated completion:(dispatch_block_t)completion {
+    self.dismissed = YES;
+}
+@end
+
+@interface ReportNav : UINavigationController
+@property(nonatomic, strong) Presenter *presenter;
+@end
+@implementation ReportNav
+- (UIViewController *)presentingViewController { return self.presenter; }
+@end
+
+static void deleteNavigation(void) {
+    Page *root = [[Page alloc] initWithReport:nil];
+    ReportNav *nav = [[ReportNav alloc] initWithRootViewController:root];
+    nav.presenter = [Presenter new];
+    Page *child = [[Page alloc] initWithReport:nil];
+    [nav pushViewController:child animated:NO];
+    [child deleteReport];
+    HARNESS_CHECK(nav.topViewController == root && !nav.presenter.dismissed);
+    [root deleteReport];
+    HARNESS_CHECK(nav.presenter.dismissed);
+}
 
 static void failedDraftWrite(void) {
     Page *page = [[Page alloc] initWithReport:nil];
@@ -192,7 +220,18 @@ static void earlyRecording(void) {
 static void interrupted(void) {
     fake = [Recorder new];
     Page *page = [[Page alloc] initWithReport:nil];
+    NSUInteger count = allReports().count;
+    fake.unavailable = YES;
     [page record];
+    HARNESS_CHECK(!fake.start && allReports().count == count);
+    fake.unavailable = NO;
+    fake.isRecording = YES;
+    [page record];
+    HARNESS_CHECK(!fake.start && allReports().count == count);
+    fake.isRecording = NO;
+    [page record];
+    [[[Page alloc] initWithReport:nil] record];
+    HARNESS_CHECK(allReports().count == count + 1);
     stopReportRecording();
     Completion old = fake.start;
     id<RPScreenRecorderDelegate> delegate = fake.delegate;
@@ -208,6 +247,8 @@ static void interrupted(void) {
             fake.start([NSError errorWithDomain:@"test" code:1 userInfo:nil]);
             dispatch_async(dispatch_get_main_queue(), ^{
                 HARNESS_CHECK(!SGReportRecordingActive() && !fake.stops);
+                [page send];
+                HARNESS_CHECK(!exported && allReports().count == count);
                 earlyRecording();
             });
         });
@@ -241,7 +282,10 @@ static void pending(void) {
 @end
 @implementation ReportScene
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
-    dispatch_async(dispatch_get_main_queue(), ^{ pending(); });
+    dispatch_async(dispatch_get_main_queue(), ^{
+        deleteNavigation();
+        pending();
+    });
 }
 @end
 

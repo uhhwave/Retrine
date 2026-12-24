@@ -285,6 +285,7 @@ static const CGFloat kMotionShapes[SGRBarCount][SGRMotionLevels] = {
             motion.beginTime = running ? running.beginTime : [bar convertTime:CACurrentMediaTime() fromLayer:nil];
             motion.timeOffset = kPhaseSeconds[i];
             motion.repeatCount = HUGE_VALF;
+            if (@available(iOS 15.0, *)) motion.preferredFrameRateRange = CAFrameRateRangeMake(20, 120, 30);
             [bar addAnimation:motion forKey:kMotionKey];
         }
         i++;

@@ -2,6 +2,200 @@
 // on a row that stops being the top, covers rounded but an artist's circle kept, and the live suggestions inked by
 // what is typed under a hairline.
 #import "result-mocks.h"
+#import "Redesigned/Kit/SGRGlass.h"
+#import "Core/SGGlassTouch.h"
+#import "Core/SGLegacyGlass.h"
+#import <UIKit/UIGestureRecognizerSubclass.h>
+
+BOOL SGRedesignAvailable(void) { return !getenv("SEARCH_LEGACY_GLASS"); }
+BOOL SGGlassTouchEnabled(UIView *pane) { return YES; }
+static BOOL attached;
+UIVisualEffect *SGRGlassEffect(void) { return [UIBlurEffect effectWithStyle:UIBlurEffectStyleDark]; }
+void SGShapeGlass(UIView *pane, CGFloat radius, BOOL capsule) {
+    HARNESS_CHECK(capsule);
+    pane.layer.cornerRadius = radius;
+}
+@interface _TtCO22Reprise_LiquidGlassKit11LiquidGlass15FrostedChipView : UIVisualEffectView @end
+@implementation _TtCO22Reprise_LiquidGlassKit11LiquidGlass15FrostedChipView {
+    UIVisualEffect *_installed;
+}
+// The command-line process has no UIWindow for UIKit's backdrop renderer.
+- (UIVisualEffect *)effect { return _installed; }
+- (void)setEffect:(UIVisualEffect *)effect { _installed = effect; }
+- (UIWindow *)window { return attached ? (UIWindow *)(id)self : nil; }
+- (void)layoutSubviews {}
+@end
+@implementation SGLegacyGlassView
+- (UIWindow *)window { return attached ? (UIWindow *)(id)self : super.window; }
+- (void)setSolidFill:(UIColor *)fill {}
+@end
+
+UIView *SGRGlassCapsuleInside(UIView *control, const void *key, CGSize size, BOOL prominent) {
+    if ([control isKindOfClass:UIButton.class]) {
+        UIView *glass = objc_getAssociatedObject(control, key);
+        if (!glass) {
+            glass = [[UIVisualEffectView alloc] initWithEffect:SGRGlassEffect()];
+            objc_setAssociatedObject(control, key, glass, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [control insertSubview:glass atIndex:0];
+        }
+        glass.frame = (CGRect){CGPointZero, size};
+        return glass;
+    }
+    HARNESS_CHECK(!SGRedesignAvailable());
+    UIView *pane = control.subviews.firstObject;
+    HARNESS_CHECK([pane isKindOfClass:SGLegacyGlassView.class]);
+    SGGlassInteractive(control, pane);
+    return pane;
+}
+
+__attribute__((objc_runtime_name("EncoreConsumerMobile_BaseKit.FilterChipView")))
+@interface SearchFilterChip : UIView @end
+@implementation SearchFilterChip
+- (UIWindow *)window { return attached ? (UIWindow *)(id)self : super.window; }
+@end
+
+@interface ChipFinger : NSObject
+@property(nonatomic, weak) UIView *view;
+@end
+@implementation ChipFinger
+- (CGPoint)locationInView:(UIView *)view { return CGPointMake(47.5, 13.5); }
+@end
+
+@interface ChipPan : UIPanGestureRecognizer @end
+@implementation ChipPan
+- (UIGestureRecognizerState)state { return UIGestureRecognizerStateChanged; }
+@end
+
+@interface ChipStrip : UICollectionView
+@property(nonatomic, strong) ChipPan *drag;
+@end
+@implementation ChipStrip
+- (UIPanGestureRecognizer *)panGestureRecognizer { return self.drag ?: super.panGestureRecognizer; }
+@end
+
+static SearchFilterChip *filterChip(UICollectionView *strip, CGFloat x, CGFloat height, NSString *text) {
+    UICollectionViewCell *cell = [[UICollectionViewCell alloc] initWithFrame:CGRectMake(x, 0, 95, height)];
+    cell.clipsToBounds = YES;
+    [strip addSubview:cell];
+    SearchFilterChip *chip = [[SearchFilterChip alloc] initWithFrame:cell.bounds];
+    [cell.contentView addSubview:chip];
+    UIView *pill = [[UIView alloc] initWithFrame:chip.bounds];
+    pill.layer.cornerRadius = height / 2;
+    pill.clipsToBounds = YES;
+    [chip addSubview:pill];
+    UIView *frosted = [[UIView alloc] initWithFrame:pill.bounds];
+    frosted.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    frosted.backgroundColor = UIColor.whiteColor;
+    [pill addSubview:frosted];
+    UILabel *label = [[UILabel alloc] initWithFrame:CGRectInset(pill.bounds, 16, 7)];
+    label.font = [UIFont systemFontOfSize:13];
+    label.text = text;
+    [frosted addSubview:label];
+    [chip layoutSubviews];
+    return chip;
+}
+
+static void renderPillLayer(CALayer *layer, uint8_t alpha[90][285], CGPoint origin) {
+    CGContextRef context = CGBitmapContextCreate(alpha, 285, 90, 8, 285, NULL, (CGBitmapInfo)kCGImageAlphaOnly);
+    HARNESS_CHECK(context);
+    CGContextTranslateCTM(context, 0, 90);
+    CGContextScaleCTM(context, 3, -3);
+    CGContextTranslateCTM(context, origin.x, origin.y);
+    [layer renderInContext:context];
+    CGContextRelease(context);
+}
+
+static void checkPill(SearchFilterChip *chip, CGFloat expectedLabelHeight) {
+    UIView *label = chip.subviews.lastObject.subviews.firstObject.subviews.firstObject;
+    CGRect text = [label convertRect:label.bounds toView:chip.superview];
+    HARNESS_CHECK(fabs(CGRectGetMidY(text) - 13.5) < 0.01);
+    HARNESS_CHECK(fabs(CGRectGetHeight(text) - expectedLabelHeight) < 0.01);
+    uint8_t alpha[90][285] = {};
+    CGPoint origin = [chip convertPoint:CGPointZero toView:chip.superview];
+    renderPillLayer(chip.layer, alpha, origin);
+    // Catalyst's renderInContext: does not composite layer masks.
+    if (chip.layer.mask) {
+        uint8_t mask[90][285] = {};
+        renderPillLayer(chip.layer.mask, mask, [chip convertPoint:chip.layer.mask.frame.origin toView:chip.superview]);
+        for (int y = 0; y < 90; ++y)
+            for (int x = 0; x < 285; ++x) alpha[y][x] = alpha[y][x] * mask[y][x] / 255;
+    }
+    HARNESS_CHECK(alpha[0][142] == 255 && alpha[80][142] == 255 && alpha[81][142] == 0);
+    HARNESS_CHECK(alpha[0][28] == 0 && alpha[80][28] == 0 && alpha[40][28] == 255);
+}
+
+static void pressFilter(ChipStrip *strip, SearchFilterChip *chip) {
+    UIView *pane = [[SGLegacyGlassView alloc] initWithFrame:chip.bounds];
+    [chip insertSubview:pane atIndex:0];
+    attached = YES;
+    [chip layoutSubviews];
+    UIGestureRecognizer *touch = chip.gestureRecognizers.firstObject;
+    HARNESS_CHECK(touch);
+    ChipFinger *finger = [ChipFinger new];
+    finger.view = chip;
+    NSSet *touches = [NSSet setWithObject:finger];
+    UIView *label = chip.subviews.lastObject.subviews.firstObject.subviews.firstObject;
+    UIEvent *event = [UIEvent new];
+    for (int scroll = 0; scroll <= 1; ++scroll) {
+        [touch touchesBegan:touches withEvent:event];
+        if (scroll) [chip layoutSubviews];
+        CGRect text = [label convertRect:label.bounds toView:chip.superview];
+        HARNESS_CHECK(CGRectGetHeight(text) > 47.0 / 3 && fabs(CGRectGetMidY(text) - 13.5) < 0.01);
+        if (scroll) {
+            strip.drag = [ChipPan new];
+            [touch touchesMoved:touches withEvent:event];
+            strip.drag = nil;
+        } else [touch touchesEnded:touches withEvent:event];
+        HARNESS_CHECK(CATransform3DIsIdentity(chip.layer.sublayerTransform));
+        checkPill(chip, 47.0 / 3);
+    }
+    attached = NO;
+    NSLog(@"PASS Search filter legacy press and scroll cancellation");
+}
+
+static void searchFilters(void) {
+    SearchPage page = searchPage();
+    UIView *filters = [[UIView alloc] initWithFrame:CGRectMake(0, 85, 300, 35)];
+    filters.accessibilityIdentifier = @"Components.UI.FiltersView";
+    [page.header addSubview:filters];
+    ChipStrip *strip = [[ChipStrip alloc] initWithFrame:CGRectMake(0, 8, 300, 27)
+                                               collectionViewLayout:[UICollectionViewFlowLayout new]];
+    strip.accessibilityIdentifier = @"Layout.CollectionView";
+    [filters addSubview:strip];
+    checkPill(filterChip(strip, 0, 27, @"곡"), 13);
+    strip.contentSize = CGSizeMake(600, 27);
+    strip.contentOffset = CGPointMake(300, 0);
+    SearchFilterChip *genre = filterChip(strip, 470, 89.0 / 3, @"장르 및 무드");
+    checkPill(genre, 47.0 / 3);
+    UIVisualEffectView *frost = [_TtCO22Reprise_LiquidGlassKit11LiquidGlass15FrostedChipView new];
+    frost.frame = genre.bounds;
+    [genre insertSubview:frost atIndex:0];
+    attached = YES;
+    mockReduceTransparency = YES;
+    [frost layoutSubviews];
+    HARNESS_CHECK(!frost.effect);
+    mockReduceTransparency = NO;
+    [frost layoutSubviews];
+    attached = NO;
+    if (SGRedesignAvailable()) {
+        HARNESS_CHECK(frost.effect && fabs(frost.layer.cornerRadius - 89.0 / 6) < 0.01);
+        checkPill(genre, 47.0 / 3);
+    } else HARNESS_CHECK(!frost.effect);
+    [frost removeFromSuperview];
+    strip.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
+    [genre layoutSubviews];
+    checkPill(genre, 47.0 / 3);
+    if (!SGRedesignAvailable()) pressFilter(strip, genre);
+    genre.bounds = CGRectMake(0, 0, 95, 27);
+    genre.center = CGPointMake(47.5, 13.5);
+    UIView *pill = genre.subviews.lastObject;
+    pill.frame = genre.bounds;
+    pill.layer.cornerRadius = 13.5;
+    pill.subviews.firstObject.subviews.firstObject.frame = CGRectInset(pill.bounds, 16, 7);
+    [genre layoutSubviews];
+    checkPill(genre, 13);
+    NSLog(@"PASS Search filter chips");
+}
 
 static const CGRect kRow = {{0, 0}, {300, 64}};
 
@@ -128,10 +322,17 @@ static void measureRow(void) {
 }
 @end
 
+@interface SuggestionRow : UIView
+@property(nonatomic) BOOL opened;
+@end
+@implementation SuggestionRow
+- (BOOL)accessibilityActivate { self.opened = YES; return YES; }
+@end
+
 static UICollectionViewCell *suggestionCell(UICollectionView *list, NSString *text, UILabel **label) {
     UICollectionViewCell *cell = [[_TtC12Element_List18CollectionViewCell alloc] initWithFrame:CGRectMake(0, 0, 300, 52)];
     [list addSubview:cell];
-    UIView *row = [[UIView alloc] initWithFrame:cell.bounds];
+    UIView *row = [[SuggestionRow alloc] initWithFrame:cell.bounds];
     row.accessibilityIdentifier = @"Components.UI.AutocompleteRowSearch";
     UIImageView *glyph = [[UIImageView alloc] initWithFrame:CGRectMake(16, 16, 20, 20)];
     UILabel *query = [[SuggestionLabel alloc] initWithFrame:CGRectMake(52, 16, 200, 20)];
@@ -246,6 +447,118 @@ static void tap(UIButton *button) {
             void (*send)(id, SEL) = (void *)[target methodForSelector:action];
             send(target, action);
         }
+    }
+}
+
+static CGFloat placeRow(UICollectionViewCell *cell, NSInteger item) {
+    NSIndexPath *path = [NSIndexPath indexPathForItem:item inSection:0];
+    UICollectionViewLayoutAttributes *attributes = [UICollectionViewLayoutAttributes layoutAttributesForCellWithIndexPath:path];
+    attributes.frame = cell.frame;
+    attributes = [cell preferredLayoutAttributesFittingAttributes:attributes];
+    [cell applyLayoutAttributes:attributes];
+    cell.frame = attributes.frame;
+    [cell layoutSubviews];
+    return cell.bounds.size.height;
+}
+
+static void measuredResults(BOOL typing) {
+    SearchPage page = searchPage();
+    // The mock window cannot supply UIKit's inherited tint to the pill's button configuration.
+    page.list.tintColor = UIColor.whiteColor;
+    if (typing) page.page.accessibilityIdentifier = @"AutocompleteSERPViewController";
+    else page.list.accessibilityIdentifier = @"search.results";
+    BOOL plain = getenv("SEARCH_PLAIN") != NULL;
+    QueryField *field = [[QueryField alloc] initWithFrame:CGRectMake(0, 0, 270, 44)];
+    if (typing) {
+        [page.field removeFromSuperview];
+        field.accessibilityIdentifier = @"SearchBarSearch.TextField";
+        [page.header addSubview:field];
+        field.editing = YES;
+        field.text = @"Bl";
+        field.selectedRange = NSMakeRange(2, 0);
+        field.font = [UIFont systemFontOfSize:17];
+        UILabel *first, *second;
+        page.list.banner = suggestionCell(page.list, @"Bladee", &first);
+        page.list.suggestion = suggestionCell(page.list, @"Blue", &second);
+        page.list.visiblePaths = @[[NSIndexPath indexPathForItem:0 inSection:0], [NSIndexPath indexPathForItem:1 inSection:0]];
+        HARNESS_CHECK(placeRow(page.list.banner, 0) == (plain ? 52 : 50));
+        HARNESS_CHECK(placeRow(page.list.suggestion, 1) == (plain ? 52 : 0));
+        [page.list layoutSubviews];
+        UIButton *hint = actionIn(page.header, @"Complete search");
+        if (plain) HARNESS_CHECK(!hint && !page.list.banner.contentView.hidden);
+        else {
+            HARNESS_CHECK([hint.currentTitle isEqual:@"adee"] && [hint.currentTitleColor isEqual:SGRTertiary()]);
+            HARNESS_CHECK([field.accessibilityCustomActions.firstObject.name isEqual:@"Complete to Bladee"]);
+            [hint layoutSubviews];
+            HARNESS_CHECK(SGFirstView(hint, ^BOOL(UIView *view) {
+                return [view isKindOfClass:UIImageView.class] && ((UIImageView *)view).image && view.bounds.size.width == 24;
+            }));
+            HARNESS_CHECK(page.list.banner.contentView.hidden && page.list.suggestion.contentView.hidden);
+            UIScrollView *pills = (id)page.list.banner.subviews.lastObject;
+            HARNESS_CHECK([pills isKindOfClass:UIScrollView.class]);
+            [pills layoutSubviews];
+            UIButton *blue = (id)SGFirstView(pills, ^BOOL(UIView *view) { return [view isKindOfClass:UIButton.class]; });
+            HARNESS_CHECK([blue.configuration.attributedTitle.string isEqual:@"Blue"]);
+            HARNESS_CHECK(SGFirstView(blue, ^BOOL(UIView *view) { return [view isKindOfClass:UIVisualEffectView.class] && view.bounds.size.height == 34; }));
+            tap(blue);
+            HARNESS_CHECK(((SuggestionRow *)second.superview).opened && !((SuggestionRow *)first.superview).opened);
+            tap(hint);
+            HARNESS_CHECK([field.text isEqual:@"Bladee"]);
+        }
+        page.list.visiblePaths = nil;
+    }
+    ResultRow *row = resultRow(page.list, 0);
+    page.list.first = row.cell;
+    UIView *track = [[UIView alloc] initWithFrame:row.cell.bounds];
+    track.accessibilityIdentifier = @"Components.UI.TrackRowSearch";
+    [row.cell.contentView addSubview:track];
+    CGRect original = row.cover.frame;
+    UIView *holder = nil;
+    if (typing) {
+        holder = [[UIView alloc] initWithFrame:original];
+        holder.clipsToBounds = YES;
+        [track addSubview:holder];
+        row.cover.frame = holder.bounds;
+    }
+    [holder ?: track addSubview:row.cover];
+    UIView *column = [[UIView alloc] initWithFrame:CGRectMake(76, 0, 160, 64)];
+    [track addSubview:column];
+    for (UILabel *label in @[row.title, row.subtitle]) {
+        UIView *line = [[UIView alloc] initWithFrame:label.frame];
+        line.accessibilityIdentifier = @"Encore.Label";
+        [column addSubview:line];
+        [line addSubview:label];
+    }
+    HARNESS_CHECK(placeRow(row.cell, typing ? 2 : 0) == (plain ? 64 : 104));
+    row.cover.image = expected = picture();
+    [page.list layoutSubviews];
+    take()(UIColor.blueColor);
+    HARNESS_CHECK((page.list.backgroundView == nil) == (getenv("SEARCH_NO_WASH") != NULL));
+    if (plain) HARNESS_CHECK(!cardOf(row));
+    else {
+        HARNESS_CHECK(CGRectEqualToRect(cardOf(row).frame, CGRectMake(16, 4, 268, 96)));
+        CGRect visible = SGFrameIn(row.cover, track);
+        if (holder) {
+            HARNESS_CHECK(holder.clipsToBounds && holder.layer.cornerRadius == 6);
+            visible = CGRectIntersection(visible, SGFrameIn(holder, track));
+        }
+        HARNESS_CHECK(CGRectEqualToRect(visible, CGRectMake(16, 0, 64, 64)) && column.alpha == 0);
+        HARNESS_CHECK(row.cover.clipsToBounds && row.cover.layer.cornerRadius == 6);
+        HARNESS_CHECK(SGFirstView(track, ^BOOL(UIView *view) {
+            return view.superview == track && [view isKindOfClass:UILabel.class] &&
+                   [((UILabel *)view).text isEqual:@"Title"] && ((UILabel *)view).font.pointSize > 15;
+        }));
+    }
+    if (getenv("SEARCH_NO_WASH")) {
+        page.list.first = resultRow(page.list, 0).cell;
+        [page.list layoutSubviews];
+    } else [row.cell prepareForReuse];
+    HARNESS_CHECK(!cardOf(row) && column.alpha == 1);
+    HARNESS_CHECK(CGAffineTransformIsIdentity(row.cover.transform) && CGRectEqualToRect(SGFrameIn(row.cover, track), original));
+    if (holder) HARNESS_CHECK(CGAffineTransformIsIdentity(holder.transform) && CGRectEqualToRect(holder.frame, original));
+    if (typing) {
+        [page.list.banner prepareForReuse];
+        HARNESS_CHECK(!page.list.banner.contentView.hidden);
     }
 }
 
@@ -493,6 +806,41 @@ static UIView *saveIn(UIView *host) {
     });
 }
 
+static void checkSavePosition(UIButton *stock, CGFloat x) {
+    UIView *slot = stock.superview, *plate = slot.subviews.firstObject;
+    CGPoint center = CGPointMake(x, 24);
+    HARNESS_CHECK(plate != stock && CGPointEqualToPoint(plate.center, center));
+    HARNESS_CHECK(CGPointEqualToPoint([stock convertPoint:CGPointMake(9, 24) toView:slot], center));
+}
+
+static void layoutSave(SearchPage page, ResultRow *row, UIButton *stock, CGFloat x) {
+    UIView *slot = stock.superview;
+    [row.cell setNeedsLayout];
+    [row.cell layoutIfNeeded];
+    checkSavePosition(stock, x);
+    [slot setNeedsLayout];
+    [slot layoutIfNeeded];
+    checkSavePosition(stock, x);
+    [page.list reconfigureItemsAtIndexPaths:@[[NSIndexPath indexPathForItem:0 inSection:0]]];
+    HARNESS_CHECK(CGRectGetMidX(stock.frame) == 25);
+    layOut(page.list, @[row]);
+    [row.cell layoutIfNeeded];
+    checkSavePosition(stock, x);
+    [row.cell prepareForReuse];
+    HARNESS_CHECK(CGRectGetMidX(stock.frame) == 25);
+    layOut(page.list, @[row]);
+    [row.cell layoutIfNeeded];
+    checkSavePosition(stock, x);
+    ResultRow *other = resultRow(page.list, 0);
+    page.list.first = other.cell;
+    [page.list layoutSubviews];
+    HARNESS_CHECK(!cardOf(row));
+    checkSavePosition(stock, 25);
+    page.list.first = row.cell;
+    layOut(page.list, @[row]);
+    checkSavePosition(stock, x);
+}
+
 static void saveTrack(void) {
     SearchPage page = searchPage();
     page.list.accessibilityIdentifier = @"search.results";
@@ -509,15 +857,26 @@ static void saveTrack(void) {
     UIView *slot = [[UIView alloc] initWithFrame:CGRectMake(250, 8, 50, 48)];
     slot.accessibilityIdentifier = @"Components.TrackRowSearch.SaveButton";
     [track addSubview:slot];
-    UIButton *stock = [[StockSave alloc] initWithFrame:CGRectMake(16, 0, 18, 48)];
+    UIButton *stock = [StockSave new];
+    stock.translatesAutoresizingMaskIntoConstraints = NO;
     stock.accessibilityIdentifier = @"Components.UI.AddToButton";
     [slot addSubview:stock];
+    [NSLayoutConstraint activateConstraints:@[
+        [stock.centerXAnchor constraintEqualToAnchor:slot.centerXAnchor],
+        [stock.centerYAnchor constraintEqualToAnchor:slot.centerYAnchor],
+        [stock.widthAnchor constraintEqualToConstant:18],
+        [stock.heightAnchor constraintEqualToAnchor:slot.heightAnchor]
+    ]];
     UIView *forwarder = [[UIView alloc] initWithFrame:slot.bounds];
     [slot addSubview:forwarder];
     layOut(page.list, @[row]);
+    layoutSave(page, row, stock, 18);
     UIView *button = saveIn(host);
     HARNESS_CHECK(button.isAccessibilityElement && (button.accessibilityTraits & UIAccessibilityTraitButton));
     HARNESS_CHECK(CGRectEqualToRect(button.frame, CGRectMake(250, 8, 50, 48)));
+    UIView *plate = slot.subviews.firstObject;
+    HARNESS_CHECK(CGRectGetMaxX(cardOf(row).frame) - CGRectGetMaxX(SGFrameIn(plate, row.cell)) == 6);
+    HARNESS_CHECK(CGRectContainsRect(slot.bounds, plate.frame));
     HARNESS_CHECK(textContrastOn(UIColor.whiteColor, slot.subviews.firstObject.backgroundColor) >= 4.5);
     [row.cell layoutIfNeeded];
     backgroundMode = SGBackgroundPhoto;
@@ -554,13 +913,18 @@ static void saveTrack(void) {
     HARNESS_CHECK(!(button.accessibilityTraits & UIAccessibilityTraitSelected) && ![button accessibilityActivate]);
     [page.list reconfigureItemsAtIndexPaths:@[[NSIndexPath indexPathForItem:0 inSection:0]]];
     HARNESS_CHECK(!button.superview && slot.subviews.firstObject == stock);
+    HARNESS_CHECK(CGRectGetMidX(stock.frame) == 25);
     row.cell.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
     slot.frame = CGRectMake(0, 8, 50, 48);
     menu.frame = CGRectMake(42, 8, 48, 48);
     stock.enabled = YES;
     [row.cell layoutSubviews];
+    layoutSave(page, row, stock, 32);
     UIView *next = saveIn(host);
     HARNESS_CHECK(CGRectEqualToRect(next.frame, CGRectMake(0, 8, 50, 48)) && ![button accessibilityActivate]);
+    plate = slot.subviews.firstObject;
+    HARNESS_CHECK(CGRectGetMinX(SGFrameIn(plate, row.cell)) - CGRectGetMinX(cardOf(row).frame) == 6);
+    HARNESS_CHECK([host hitTest:next.center withEvent:nil] == forwarder);
     UIView *query = [UIView new];
     UILabel *label = [UILabel new];
     label.text = @"Blue";
@@ -595,9 +959,16 @@ static void saveTrack(void) {
 }
 
 int main(void) { @autoreleasepool {
+    [[UITraitCollection traitCollectionWithDisplayScale:3] performAsCurrentTraitCollection:^{ searchFilters(); }];
+    if (!SGRedesignAvailable()) return 0;
     pending = [NSMutableArray new];
     spotifyFont = [UIFont systemFontOfSize:15];
     spotifyGray = [UIColor colorWithWhite:0.7 alpha:1];
+    [[UITraitCollection traitCollectionWithDisplayScale:2] performAsCurrentTraitCollection:^{
+        measuredResults(YES);
+        measuredResults(NO);
+    }];
+    if (getenv("SEARCH_PLAIN") || getenv("SEARCH_NO_WASH")) return 0;
     [[UITraitCollection traitCollectionWithDisplayScale:2] performAsCurrentTraitCollection:^{
         measureRow();
         completion();

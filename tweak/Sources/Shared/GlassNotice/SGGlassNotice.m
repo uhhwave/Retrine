@@ -3,20 +3,24 @@
 #import "Core/SGLocalize.h"
 #import "Shared/Player/QueueToast.h"
 
+NSString *const SGNoticeWorking = @"waveform";
+static __weak SGGlassNotice *sg_progress;
+
 @implementation SGGlassNotice {
     UIVisualEffectView *_glass;
     UIStackView *_content;
     NSString *_symbol;
+    NSString *_title;
     BOOL _leaving;
     BOOL _compact;
 }
 
 + (void)showIn:(UIWindow *)window title:(NSString *)title detail:(NSString *)detail symbol:(NSString *)symbol {
-    [self showIn:window title:title detail:detail symbol:symbol compact:NO swipe:NO seconds:0];
+    [self showIn:window title:title detail:detail symbol:symbol compact:NO swipe:NO seconds:0 persistent:NO];
 }
 
 + (void)showIn:(UIWindow *)window title:(NSString *)title detail:(NSString *)detail symbol:(NSString *)symbol
-       compact:(BOOL)compact swipe:(BOOL)swipe seconds:(NSInteger)seconds {
+       compact:(BOOL)compact swipe:(BOOL)swipe seconds:(NSInteger)seconds persistent:(BOOL)persistent {
     if (!window) return;
     NSString *message = detail.length ? [NSString stringWithFormat:@"%@, %@", title, detail] : title;
     SGGlassNotice *notice;
@@ -42,6 +46,10 @@
         [notice presentIn:window title:title detail:detail symbol:symbol];
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, message);
     }
+    if (persistent) {
+        sg_progress = notice;
+        return;
+    }
     NSTimeInterval readingTime = seconds ?: (detail.length ? 2.5 : 4);
     [notice performSelector:@selector(dismiss) withObject:nil afterDelay:readingTime inModes:@[NSRunLoopCommonModes]];
 }
@@ -57,10 +65,15 @@
     _glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [self addSubview:_glass];
     _symbol = [symbol copy];
+    _title = [title copy];
     UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:symbol]];
     icon.preferredSymbolConfiguration = [UIImageSymbolConfiguration configurationWithPointSize:20 weight:UIImageSymbolWeightSemibold];
     icon.tintColor = UIColor.whiteColor;
     icon.contentMode = UIViewContentModeScaleAspectFit;
+    if (@available(iOS 17.0, *)) {
+        if (symbol == SGNoticeWorking && !UIAccessibilityIsReduceMotionEnabled())
+            [icon addSymbolEffect:[NSSymbolVariableColorEffect effect].effectWithIterative options:[NSSymbolEffectOptions optionsWithRepeating] animated:YES];
+    }
 
     BOOL contrast = self.traitCollection.accessibilityContrast == UIAccessibilityContrastHigh;
     UIStackView *words = [UIStackView new];
@@ -157,10 +170,21 @@
 }
 @end
 
+@implementation SGGlassNotice (Progress)
++ (void)showIn:(UIWindow *)window title:(NSString *)title detail:(NSString *)detail symbol:(NSString *)symbol persistent:(BOOL)persistent {
+    [self showIn:window title:title detail:detail symbol:symbol compact:NO swipe:NO
+          seconds:[symbol hasPrefix:@"exclamationmark"] ? 4 : 0 persistent:persistent];
+}
++ (void)hideTitled:(NSString *)title {
+    SGGlassNotice *notice = sg_progress;
+    if (notice && [notice->_title isEqualToString:title]) [notice dismiss];
+}
+@end
+
 void SGShowQueueConfirmation(UIWindow *window, NSString *detail) {
     SGQueueToastStyle style = SGInt(SGKeyQueueToastStyle, SGQueueToastDefault);
     if (style == SGQueueToastHidden) return;
     [SGGlassNotice showIn:window title:SGL(@"settings.album.queue.added", @"Added to Queue")
                    detail:detail symbol:@"text.line.last.and.arrowtriangle.forward"
-                  compact:style == SGQueueToastCompact swipe:SGFlag(SGKeyQueueToastSwipe, NO) seconds:SGQueueToastSeconds()];
+                  compact:style == SGQueueToastCompact swipe:SGFlag(SGKeyQueueToastSwipe, NO) seconds:SGQueueToastSeconds() persistent:NO];
 }

@@ -406,6 +406,19 @@ int main(void) {
         NSString *newActions=[NSString stringWithContentsOfFile:actionPath encoding:NSUTF8StringEncoding error:nil];
         assert([newActions containsString:@"after_manual_reset"]&&![newActions containsString:@"before_manual_reset"]);
         puts("PASS: action audit stays silent while OFF; manual reset removes old files and memory and permits fresh recording");
+        NSMutableArray *urls = NSMutableArray.array;
+        for (unsigned i = 0; i < 10000; i++)
+            [urls addObject:[NSURL URLWithString:[NSString stringWithFormat:@"spotify:track:%022u", i]]];
+        uint64_t start = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID);
+        SAPJournalNoteEntityRequest(@"spotify:collection:tracks", urls);
+        uint64_t elapsed = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - start;
+        [urls removeAllObjects];
+        SAPJournalDrainForTesting();
+        printf("10000 tracks: journal main CPU %.3f ms\n", elapsed / 1e6);
+        if (elapsed >= NSEC_PER_SEC / 60 || [SAPJournalReport()[@"tracked_tracks"] unsignedIntegerValue] != 10000) {
+            fputs("Journal must retain the requested collection without blocking the caller\n", stderr);
+            return 1;
+        }
         printf("PASS: track journal records per-track state, progress, errors and core snapshots\n");
     }
     return 0;

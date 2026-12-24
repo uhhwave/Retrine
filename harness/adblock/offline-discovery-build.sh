@@ -156,6 +156,7 @@ xcrun clang -fobjc-arc -fblocks -O0 -Wall -Werror \
 "$OUT/check-shim" startup-preloaded "$OUT/status/SpotifyAudioProbe.dylib"
 "$OUT/check-real" real-preloaded "$OUT/status/SpotifyAudioProbe.dylib"
 "$OUT/check-shim" arrival-during-miss "$OUT/status/SpotifyAudioProbe.dylib"
+"$OUT/check-shim" arrival-before-openable "$OUT/status/SpotifyAudioProbe.dylib"
 "$OUT/check-shim" removal-during-scan "$OUT/dummy/Unrelated.dylib" "$OUT/status/SpotifyAudioProbe.dylib"
 "$OUT/check-real" identity-and-lifetime "$OUT/decoy/SpotifyAudioProbe.dylib" "$OUT/status/SpotifyAudioProbe.dylib"
 "$OUT/check-shim" loader-lock-concurrent "$OUT/dummy/Unrelated.dylib"

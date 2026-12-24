@@ -18,6 +18,7 @@ SGRArtworkField *SGRPageFieldIn(UIView *page, const void *key, NSString *name) {
 SGRArtworkField *SGRPageFieldOn(UIView *view, const void *key) { return nil; }
 UIColor *SGRNeutralField(void) { return nil; }
 BOOL SGRPageFullCover(NSString *key) { return NO; }
+void SGRFollowOffset(UIScrollView *scroll, const void *key, void (^follow)(UIScrollView *scroll)) { CHECK(NO); }
 void SGRClearCellPaint(UIView *view) {}
 UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cacheKey) { return nil; }
 

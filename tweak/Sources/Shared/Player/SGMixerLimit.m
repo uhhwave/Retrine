@@ -17,7 +17,7 @@
 // from a warped one, and the first warped elapsed read at most refills a little early.
 //
 // Threading: now() runs on any thread and takes no lock and allocates nothing. The timeline changes on the
-// main thread only, under a sequence count.
+// main thread only; only the writer retries if a bucket read crosses its rebase.
 #import "SGMixerLimit.h"
 #import <dlfcn.h>
 #import <stdatomic.h>
@@ -36,30 +36,54 @@ static SteadyNow sg_realNow;
 static BOOL sg_inline;   // hooked in place: every caller in the process comes through
 static SGInlineHook sg_inlineHook;
 
-// warped = warpedBase + (real - base) * rate. Odd sequence: being written.
-static atomic_uint sg_seq;
-static _Atomic int64_t sg_base, sg_warpedBase;
-static _Atomic float sg_rate = 1;
+typedef struct {
+    int64_t base, warpedBase;
+    float rate;
+} Timeline;
+
+static struct {
+    _Atomic int64_t base, warpedBase;
+    _Atomic float rate;
+} sg_timelines[2];
+// The low byte flags reads crossing a rebase. Only the main thread changes
+// the generation, with a word CAS conditional on that byte still being clear.
+static uint64_t sg_publication;
+static _Atomic int64_t sg_committedBase;
+enum { kGeneration = 1 << 8 };
 
 enum { kElapsedRead = 1, kLastRead = 2, kBothReads = kElapsedRead | kLastRead };
-static atomic_uint sg_readsSeen;
+static atomic_bool sg_elapsedSeen, sg_lastSeen;
 // Even at 1x the timeline keeps the offset accumulated since the first speedup.
 static atomic_bool sg_warping;
 
-static int64_t warped(SteadyNow clock, int64_t *sample) {
-    for (;;) {
-        unsigned seq = atomic_load_explicit(&sg_seq, memory_order_acquire);
-        if (seq & 1) continue;
-        int64_t base = atomic_load_explicit(&sg_base, memory_order_relaxed);
-        int64_t warpedBase = atomic_load_explicit(&sg_warpedBase, memory_order_relaxed);
-        float rate = atomic_load_explicit(&sg_rate, memory_order_relaxed);
+static int64_t project(Timeline timeline, int64_t real) {
+    return timeline.warpedBase + (int64_t)((double)(real - timeline.base) * timeline.rate);
+}
+
+static uint64_t generation(void) {
+    return __atomic_load_n(&sg_publication, __ATOMIC_SEQ_CST) / kGeneration;
+}
+
+static Timeline snapshot(uint64_t version) {
+    unsigned index = version & 1;
+    return (Timeline){sg_timelines[index].base, sg_timelines[index].warpedBase, sg_timelines[index].rate};
+}
+
+static int64_t warped(SteadyNow clock) {
+    uint64_t version = generation();
+    for (int attempt = 0; attempt < 2; attempt++) {
+        Timeline timeline = snapshot(version);
         int64_t real = clock();
-        atomic_thread_fence(memory_order_acquire);
-        if (atomic_load_explicit(&sg_seq, memory_order_relaxed) == seq) {
-            if (sample) *sample = real;
-            return warpedBase + (int64_t)((double)(real - base) * rate);
-        }
+        // On little-endian Darwin an aligned atomic byte store invalidates
+        // the writer's word CAS without a load-exclusive loop on the reader.
+        __atomic_store_n((unsigned char *)&sg_publication, 1, __ATOMIC_SEQ_CST);
+        uint64_t next = generation();
+        if (next == version) return project(timeline, real);
+        version = next;
     }
+    // Two publications crossed this call. The writer recorded at least the
+    // first one's exact rebase point before it could publish the second.
+    return atomic_load(&sg_committedBase);
 }
 
 // Which of the bucket's reads returns to `ret`, 0 for neither. Mask out the registers, keep the opcode and
@@ -93,8 +117,9 @@ static int64_t now(void) {
         (sg_inline && !SGCalledFromMainExecutable(returnAddress))) return realNow();
     unsigned read = bucketRead(returnAddress);
     if (!read) return realNow();
-    unsigned seen = atomic_fetch_or_explicit(&sg_readsSeen, read, memory_order_relaxed) | read;
-    return seen == kBothReads ? warped(realNow, NULL) : realNow();
+    atomic_bool *seen = read == kElapsedRead ? &sg_elapsedSeen : &sg_lastSeen;
+    if (!atomic_load(seen)) atomic_store(seen, true);
+    return atomic_load(read == kElapsedRead ? &sg_lastSeen : &sg_elapsedSeen) ? warped(realNow) : realNow();
 }
 
 BOOL SGMixerLimitInstall(void) {
@@ -119,26 +144,36 @@ BOOL SGMixerLimitInstall(void) {
         return NO;
     }
     int64_t start = sg_realNow();
-    atomic_store(&sg_base, start);
-    atomic_store(&sg_warpedBase, start);
+    sg_timelines[0].base = sg_timelines[0].warpedBase = start;
+    sg_timelines[0].rate = 1;
     return YES;
 }
 
 void SGMixerLimitSetSpeed(float speed) {
     if (!sg_realNow) return;
     float rate = fmaxf(1, speed);
-    if (rate == atomic_load(&sg_rate)) return;
-    // Rebased where the old rate has it, so the timeline never jumps.
-    int64_t real;
-    int64_t at = warped(sg_realNow, &real);
-    atomic_fetch_add_explicit(&sg_seq, 1, memory_order_relaxed);
-    atomic_thread_fence(memory_order_release);
-    atomic_store_explicit(&sg_base, real, memory_order_relaxed);
-    atomic_store_explicit(&sg_warpedBase, at, memory_order_relaxed);
-    atomic_store_explicit(&sg_rate, rate, memory_order_relaxed);
-    atomic_fetch_add_explicit(&sg_seq, 1, memory_order_release);
+    uint64_t version = generation();
+    Timeline current = snapshot(version);
+    if (rate == current.rate) return;
+    // A reader at the old, faster rate after the sample could otherwise see
+    // time run backwards on its next call. Re-sample on the writer instead.
+    for (;;) {
+        uint64_t state = version * kGeneration;
+        __atomic_store_n(&sg_publication, state, __ATOMIC_SEQ_CST);
+        atomic_thread_fence(memory_order_seq_cst);
+        int64_t real = sg_realNow();
+        int64_t at = project(current, real);
+        unsigned index = (version + 1) & 1;
+        sg_timelines[index].base = real;
+        sg_timelines[index].warpedBase = at;
+        sg_timelines[index].rate = rate;
+        if (__atomic_compare_exchange_n(&sg_publication, &state, state + kGeneration, false, __ATOMIC_SEQ_CST, __ATOMIC_SEQ_CST)) {
+            atomic_store(&sg_committedBase, at);
+            break;
+        }
+    }
     atomic_store_explicit(&sg_warping, true, memory_order_release);
-    unsigned seen = atomic_load(&sg_readsSeen);
+    unsigned seen = (atomic_load(&sg_elapsedSeen) ? kElapsedRead : 0) | (atomic_load(&sg_lastSeen) ? kLastRead : 0);
     SGLog(@"mixer limit: follows %.2fx (Spotify's bucket %@)", rate,
           seen == kBothReads ? @"seen" : seen ? @"half seen, so it stays at 1.2x" : @"not seen yet");
 }

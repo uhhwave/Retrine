@@ -32,6 +32,56 @@ static SGKaraokeLine *timedFixture(NSInteger shift) {
     return line;
 }
 
+static void furiganaChecks(void) {
+    NSArray *cases = @[
+        @[@"取り扱い説明書", @"", @"[取:と]り[扱:あつか]い[説明:せつめい][書:しょ]"],
+        @[@"思い出す道", @"", @"[思:おも]い[出:だ]す[道:みち]"],
+        @[@"人々の声", @"", @"[人々:ひとびと]の[声:こえ]"],
+        @[@"私とお母さん", @"", @"[私:わたし]とお[母:かあ]さん"],
+        @[@"母と何を", @"", @"[母:はは]と[何:なに]を"],
+        @[@"3人で20歳", @"", @"3[人:にん]で20[歳:さい]"],
+        @[@"1人で歩く", @"", @"1人で[歩:ある]く"],
+        @[@"我们一起唱歌吧", @"", @"我们一起唱歌吧"],
+        @[@"明日は雨", @"ashita wa ame", @"[明日:あした]は[雨:あめ]"],
+        @[@"宇宙を見た", @"sora o mita", @"[宇宙:そら]を[見:み]た"],
+        @[@"宇宙を見た", @"hoshi wo mita", @"[宇宙:ほし]を[見:み]た"],
+        @[@"宇宙を見た", @"something else entirely", @"[宇宙:うちゅう]を[見:み]た"],
+        @[@"宇宙を見た", @"", @"[宇宙:うちゅう]を[見:み]た"],
+        @[@"🌙宇宙を見た", @"ソラをみた", @"🌙[宇宙:そら]を[見:み]た"],
+        @[@"今宵 Loveを君に", @"koyoi Love wo kimi ni", @"[今宵:こよい] Loveを[君:きみ]に"],
+        @[@"東京の学校", @"tōkyō no gakkō", @"[東京:とうきょう]の[学校:がっこう]"],
+        @[@"東京の学校", @"tokyo no gakko", @"[東京:とうきょう]の[学校:がっこう]"],
+        @[@"触れる、無い言葉うるさい", @"fureru kokoro kokoro nai kotoba urusai",
+          @"[触:ふ]れる、[無:な]い[言葉:ことば]うるさい"],
+        @[@"\u2F3Cと\u2F3F", @"", @"[心:こころ]と[手:て]"],
+        @[@"一\u2F94", @"hitokoto", @"[一言:ひとこと]"]
+    ];
+    for (NSArray<NSString *> *test in cases) {
+        SGKaraokeLine *line = SGKaraokeStaticLines(@[test[0]]).firstObject;
+        if (test[1].length) line.pronunciation = SGKaraokeStaticLines(@[test[1]]).firstObject;
+        SGLyricsPreparedExtras *extras = SGLyricsPrepareExtras(line, YES, NO, NO, NO, YES);
+        NSMutableString *marked = [SGKaraokeLineText(line) mutableCopy];
+        for (SGLyricsRuby *run in extras.ruby.reverseObjectEnumerator) {
+            NSString *kanji = [marked substringWithRange:run.range];
+            [marked replaceCharactersInRange:run.range withString:[NSString stringWithFormat:@"[%@:%@]", kanji, run.reading]];
+        }
+        expect([NSString stringWithFormat:@"%@ / %@", test[0], test[1]], marked, test[2]);
+    }
+    SGKaraokeLine *twins = SGKaraokeStaticLines(@[@"\u2E97\uFA6C\uFA19"]).firstObject;
+    expect(@"fold only one-to-one mappings", SGKaraokeLineText(twins), @"\u2E97\uFA6C神");
+    NSDictionary *json = @{@"lyrics": @{@"syncType": @"SYLLABLE_SYNCED", @"lines": @[
+        @{@"words": @"\u2F3Cと", @"startTimeMs": @100, @"endTimeMs": @900, @"syllables": @[
+            @{@"numChars": @1, @"startTimeMs": @100, @"endTimeMs": @173},
+            @{@"numChars": @1, @"startTimeMs": @200, @"endTimeMs": @900}]}]}};
+    SGKaraokeLine *timed = SGKaraokeLinesFromBody([NSJSONSerialization dataWithJSONObject:json options:0 error:nil]).firstObject;
+    require(timed.words.count == 2 && timed.words.firstObject.end == 173 && timed.words.lastObject.start == 200,
+            @"radicals retain provider clocks");
+    SGLyricsPreparedExtras *extras = SGLyricsPrepareExtras(timed, YES, NO, NO, YES, YES);
+    require(extras.wordRanges.count == 2 && NSEqualRanges(extras.wordRanges.lastObject.rangeValue, NSMakeRange(1, 1)),
+            @"folded UTF-16 word boundaries");
+    expect(@"radical romanization", SGKaraokeLineText(extras.pronunciation), @"kokoro to");
+}
+
 static void preparedChecks(void) {
     SGKaraokeLine *line = timedFixture(0);
     SGLyricsPreparedExtras *latin = SGLyricsPrepareExtras(line, YES, NO, NO, YES, YES);
@@ -211,7 +261,10 @@ int main(void) {
         mode(YES, NO);
         expect(@"Hangul segment boundary preserves surrogate pairs", SGLyricsRomanised(surrogateLimit, YES),
             [[@"😀" stringByPaddingToLength:4000 withString:@"😀" startingAtIndex:0] stringByAppendingString:@"카"]);
-        dispatch_sync(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ preparedChecks(); });
+        dispatch_sync(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            preparedChecks();
+            furiganaChecks();
+        });
         printf("%s: %lu pronunciation checks, %lu failures\n", failures ? "FAIL" : "PASS",
             (unsigned long)checks, (unsigned long)failures);
         return failures ? 1 : 0;

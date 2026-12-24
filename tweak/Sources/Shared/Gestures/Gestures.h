@@ -17,6 +17,7 @@ typedef NS_ENUM(NSInteger, SGGestureAction) {
     SGGesturePreviousTrack,
     SGGestureShuffle,
     SGGestureRepeat,
+    SGGestureLike,   // into Liked Songs, never out; nothing for an episode or an ad
 };
 
 NSArray<NSString *> *SGGestureActionNames(void);
@@ -39,7 +40,10 @@ NSInteger SGGestureCellAt(CGPoint point, CGSize size);
 
 UIViewController *SGGesturesSettingsPage(void);
 
-// Told of each action a double tap is about to perform, before the player has acted on it; one observer,
+// Does `action` to whatever plays; `tell` for the observer below to answer it. Main thread.
+void SGGesturePerform(SGGestureAction action, BOOL tell);
+
+// Told of each action a double tap is about to perform, before the player has acted on it (Like: after it was sent); one observer,
 // for a look that answers the gesture (the redesign's haptics). Main thread.
 void SGGestureSetObserver(void (^observer)(SGGestureAction action));
 

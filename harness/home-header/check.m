@@ -14,7 +14,10 @@
 #import "Redesigned/Theme/SGRTheme.h"
 #import "Home.h"
 #define SGUseLegacyGlass() SGBelowiOS26()
+static CFTimeInterval clockAdvance;
+#define CACurrentMediaTime() (CACurrentMediaTime() + clockAdvance)
 #include "HomeHeader.gen.m"
+#undef CACurrentMediaTime
 #undef SGUseLegacyGlass
 
 static NSUInteger sg_checks;
@@ -63,6 +66,8 @@ extern BOOL harnessTopPicksColour;
 // its view is the page view, which counts the passes of any feed's controller (its view's, which they come in).
 @interface _TtC16Home_EvoPageImpl33EvoLoadableResourceViewController : UIViewController
 @end
+@interface _TtC16Home_EvoPageImpl39HomeIAEvoLoadableResourceViewController : UIViewController
+@end
 static NSUInteger sg_feedPasses;
 @interface HarnessFeedPageView : UIView
 @end
@@ -72,11 +77,16 @@ static NSUInteger sg_feedPasses;
     sg_feedPasses++;
 }
 @end
-@implementation _TtC16Home_EvoPageImpl33EvoLoadableResourceViewController
-- (void)loadView {
-    self.view = [HarnessFeedPageView new];
-    self.view.accessibilityIdentifier = [@"HomePageView-" stringByAppendingString:NSUUID.UUID.UUIDString];
+static UIView *feedPageView(void) {
+    UIView *view = [HarnessFeedPageView new];
+    view.accessibilityIdentifier = [@"HomePageView-" stringByAppendingString:NSUUID.UUID.UUIDString];
+    return view;
 }
+@implementation _TtC16Home_EvoPageImpl33EvoLoadableResourceViewController
+- (void)loadView { self.view = feedPageView(); }
+@end
+@implementation _TtC16Home_EvoPageImpl39HomeIAEvoLoadableResourceViewController
+- (void)loadView { self.view = feedPageView(); }
 @end
 
 // Spotify's full-bleed banner, under its class's name (notes/spotify-9.2.0/data/classes-9.2.0.txt:6035).
@@ -202,7 +212,10 @@ typedef void (^HarnessCellContent)(UIView *content);
     [self.content layoutIfNeeded];
 }
 - (void)addFeedWithItems:(NSArray<HarnessCellContent> *)items {
-    self.feed = [_TtC16Home_EvoPageImpl33EvoLoadableResourceViewController new];
+    Class controller = [self.feed isKindOfClass:_TtC16Home_EvoPageImpl33EvoLoadableResourceViewController.class]
+        ? _TtC16Home_EvoPageImpl39HomeIAEvoLoadableResourceViewController.class
+        : _TtC16Home_EvoPageImpl33EvoLoadableResourceViewController.class;
+    self.feed = [controller new];
     self.feedSource = nil;
     self.feedList = nil;
     if (items) [self.feed.view addSubview:[self listWithItems:items]];
@@ -1014,6 +1027,134 @@ static void checkFeedIndicator(void) {
 static HarnessPillTheme *pillTheme;
 static SGRThemePalette *themeForPill(UIView *view) {
     return [view isKindOfClass:SGRHomeGlassHolder.class] ? (id)pillTheme : nil;
+}
+
+static UIControl *filterChip(NSString *identifier, NSString *title, NSMutableArray *actions) {
+    UIControl *chip = [UIControl new];
+    chip.accessibilityIdentifier = identifier;
+    chip.accessibilityLabel = title;
+    [chip addAction:[UIAction actionWithHandler:^(UIAction *action) {
+        [actions addObject:title];
+    }] forControlEvents:UIControlEventPrimaryActionTriggered];
+    return chip;
+}
+
+static UIAction *filterAction(NSString *title) {
+    UIMenu *filters = (id)menuElements().firstObject;
+    HARNESS_CHECK(filters.children.count == 3);
+    for (UIAction *action in filters.children) if ([action.title isEqual:title]) return action;
+    HARNESS_FAIL(@"Missing Home filter %@", title);
+}
+
+static void checkRadioShelf(void) {
+    HarnessHomePage *page = openPage(kPortrait, NO);
+    page.view.traitOverrides.displayScale = 3;
+    [page arriveFeedWithItems:@[]];
+    [page.view layoutIfNeeded];
+    UICollectionView *list = page.feedList;
+    CGFloat initial = list.contentInset.top;
+    SGSetInt(SGRKeyRadioPlacement, SGRRadioHome);
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRRadioPlacementChanged object:nil];
+    UIView *shelf = SGFirstView(list, ^BOOL(UIView *view) { return [view.accessibilityIdentifier isEqual:@"radio.shelf"]; });
+    HARNESS_CHECK(shelf.window && CGRectGetMaxY(shelf.frame) == 0 && shelf.bounds.size.width == list.bounds.size.width);
+    HARNESS_CHECK(list.contentInset.top == initial + 180);
+    SGSetInt(SGRKeyRadioPlacement, SGRRadioTab);
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRRadioPlacementChanged object:nil];
+    HARNESS_CHECK(!shelf.superview && list.contentInset.top == initial);
+    for (Class controller in @[_TtC16Home_EvoPageImpl39HomeIAEvoLoadableResourceViewController.class,
+                               _TtC16Home_EvoPageImpl33EvoLoadableResourceViewController.class]) {
+        arrive(page, @[]);
+        HARNESS_CHECK(page.feed.class == controller && page.feedList.contentInset.top == initial);
+    }
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyRadioPlacement];
+    closePage(page);
+}
+
+static void checkQuickFollowing(void) {
+    HarnessHomePage *page = openPage(kPortrait, YES);
+    HarnessHomeHeaderView *header = page.element.header;
+    UIStackView *stack = header.stack;
+    SGRHomePillButtons *buttons = buttonsIn(header);
+    NSMutableArray *actions = [NSMutableArray array];
+    UIControl *all = filterChip(@"home-feed-default", @"All", actions);
+    UIControl *music = filterChip(@"home-feed-music-chip", @"Music", actions);
+    UIControl *following = filterChip(@"home-feed-music-following-chip", @"Abonnements", actions);
+    [stack addSubview:all];
+    [stack addSubview:music];
+    all.selected = YES;
+    HARNESS_CHECK(!buttons.following && buttons.bounds.size.width == 94);
+    [filterAction(SGL(@"settings.home.following", @"Following")) performWithSender:buttons.filter target:nil];
+    HARNESS_CHECK([actions isEqual:@[@"Music"]]);
+    all.selected = NO;
+    music.selected = YES;
+    [stack addSubview:following];
+    [stack setNeedsLayout];
+    [stack layoutIfNeeded];
+    drainMainQueue();
+    HARNESS_CHECK([actions isEqual:(@[@"Music", @"Abonnements"])]);
+    HARNESS_CHECK(filterAction(@"Abonnements").state == UIMenuElementStateOff);
+    following.selected = YES;
+    HARNESS_CHECK(filterAction(@"Abonnements").state == UIMenuElementStateOn);
+
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults setBool:YES forKey:SGRKeyHomeFollowingButton];
+    waitFor(@"live Following button", ^BOOL { return buttons.following.selected; });
+    HARNESS_CHECK([buttons.following.accessibilityLabel isEqual:@"Abonnements"]);
+    HARNESS_CHECK(buttons.bounds.size.width == 138 && CGRectGetMaxX(buttons.filter.frame) == CGRectGetMinX(buttons.following.frame));
+    HARNESS_CHECK([buttons hitTest:buttons.following.center withEvent:nil] == buttons.following);
+    header.exclusions = UIEdgeInsetsMake(0, 59, 0, 0);
+    header.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
+    [header setNeedsLayout];
+    [header layoutIfNeeded];
+    HARNESS_CHECK(CGRectGetMaxX(buttons.following.frame) == CGRectGetMinX(buttons.filter.frame));
+    [buttons.following sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
+    [buttons.following sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
+    HARNESS_CHECK([actions isEqual:(@[@"Music", @"Abonnements", @"All"])]);
+    all.selected = YES;
+    [header setNeedsLayout];
+    [header layoutIfNeeded];
+    HARNESS_CHECK(!buttons.following.selected);
+    following.selected = music.selected = NO;
+    [actions removeAllObjects];
+    [buttons.following sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
+    [buttons.following sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
+    [stack setNeedsLayout];
+    [stack layoutIfNeeded];
+    drainMainQueue();
+    HARNESS_CHECK([actions isEqual:@[@"Music"]]);
+    all.selected = NO;
+    music.selected = YES;
+    [stack setNeedsLayout];
+    [stack layoutIfNeeded];
+    drainMainQueue();
+    [buttons.following sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
+    HARNESS_CHECK([actions isEqual:(@[@"Music", @"Abonnements"])]);
+    [filterAction(@"All") performWithSender:buttons.filter target:nil];
+    music.selected = NO;
+    all.selected = YES;
+    [following removeFromSuperview];
+    [header setNeedsLayout];
+    [header layoutIfNeeded];
+    HARNESS_CHECK(!buttons.following.selected);
+
+    for (NSNumber *timeout in @[@NO, @YES]) {
+        [actions removeAllObjects];
+        [buttons.following sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
+        HARNESS_CHECK([actions isEqual:@[@"Music"]]);
+        if (timeout.boolValue) clockAdvance = 10;
+        else [filterAction(@"All") performWithSender:buttons.filter target:nil];
+        [stack addSubview:following];
+        [header setNeedsLayout];
+        [header layoutIfNeeded];
+        drainMainQueue();
+        HARNESS_CHECK([actions isEqual:(timeout.boolValue ? @[@"Music"] : @[@"Music", @"All"])]);
+        [following removeFromSuperview];
+        clockAdvance = 0;
+    }
+    [defaults removeObjectForKey:SGRKeyHomeFollowingButton];
+    waitFor(@"original pill restored", ^BOOL { return !buttons.following && buttons.bounds.size.width == 94; });
+    closePage(page);
+    puts("[harness] PASS quick Following, cancellation, timeout and live LTR/RTL pill");
 }
 
 static void checkScrollPill(BOOL pinned) {
@@ -1934,8 +2075,10 @@ static void run(void) {
     checkCardReuse();
     withPage(^{ checkCompactTitleEdge(); });
     withPage(^{ checkFeedIndicator(); });
+    withPage(^{ checkRadioShelf(); });
     withPage(^{ checkFieldSwitch(); });
     withPage(^{ checkHorizontalInsets(); });
+    withPage(^{ checkQuickFollowing(); });
     withPage(^{ checkFriday(); });
     withPage(^{ checkFridayHomes(); });
     withPage(^{ checkCoveredShortcut(); });
@@ -1967,6 +2110,8 @@ static void run(void) {
 @end
 @implementation HomeHeaderApp
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyHomeFollowingButton];
+    SGPrefsChanged();
     self.window = [[HarnessHomeWindow alloc] initWithFrame:CGRectMake(0, 0, 390, 844)];
     self.window.rootViewController = [UIViewController new];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sceneActivated:) name:UISceneDidActivateNotification object:nil];

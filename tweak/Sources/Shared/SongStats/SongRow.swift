@@ -7,6 +7,20 @@ final class SGSongRow: NSObject {
         return SGStoredField.child(configuration, "props")
     }
 
+    @objc(albumTrackDisabled:)
+    static func albumTrackDisabled(_ content: UIView) -> Bool {
+        guard let element = SGStoredField.child(content, "elementView"),
+              let ui = SGStoredField.child(element, "elementUI"),
+              let row = Mirror(reflecting: ui).children.first?.value,
+              let previous = SGStoredField.child(row, "previousState"),
+              let state = Mirror(reflecting: previous).children.first?.value,
+              let disabled = SGStoredField.child(state, "disabledType") else { return false }
+        switch String(describing: disabled) {
+        case "dimmed", "blocked", "inactive", "disabled": return true
+        default: return false
+        }
+    }
+
     @objc(searchTrack:)
     static func searchTrack(_ content: UIView) -> String? {
         guard let model = props(content) else { return nil }

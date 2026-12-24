@@ -1250,7 +1250,7 @@ static void productChecks(UIWindow *window, UIView *footer, FixtureService *serv
     port = AVAudioSessionPortBuiltInSpeaker;
     outputUID = @"phone";
     changed(AVAudioSessionRouteChangeNotification);
-    HARNESS_CHECK([button.symbol isEqual:UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? @"ipad" : @"iphone"]);
+    HARNESS_CHECK([button.symbol isEqual:@"airplayaudio"]);
     HARNESS_CHECK(!SGRPlayerLocalProductSymbol());
     [footer removeFromSuperview];
     service.remote = NO;
@@ -1315,7 +1315,7 @@ static void productChecks(UIWindow *window, UIView *footer, FixtureService *serv
     port = AVAudioSessionPortAirPlay;
     changed(AVAudioSessionRouteChangeNotification);
     answer(replies.count - 1, nil);
-    checkProduct(button, @"iphone");
+    HARNESS_CHECK([button.symbol isEqual:@"airplayaudio"] && !SGRPlayerLocalProductSymbol());
     systemOutput = nil;
     contextOutput = [FixtureRoute new];
     for (NSString *model in @[@"Macmini9,1", @"iMac21,1"]) {
@@ -1393,6 +1393,9 @@ static void runChecks(UIWindow *window) {
         service.remote = YES;
         changed(SGPlayerPlaybackLocationDidChangeNotification);
         HARNESS_CHECK([glyph.symbol isEqual:@"laptopcomputer"] && glyph.image.renderingMode == UIImageRenderingModeAlwaysOriginal);
+        service.deviceType = 3;
+        [events aggregator:service didUpdateActiveConnectEntity:service];
+        HARNESS_CHECK([glyph.symbol isEqual:@"iphone"]);
         service.deviceType = 6;
         [events aggregator:service didUpdateActiveConnectEntity:service];
         HARNESS_CHECK([glyph.symbol isEqual:@"tv.and.hifispeaker.fill"]);
@@ -1458,20 +1461,22 @@ static void runChecks(UIWindow *window) {
         port = AVAudioSessionPortBuiltInSpeaker;
         [window addSubview:routeHost];
         drain();
-        NSString *localGlyph = UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad ? @"ipad" : @"iphone";
-        HARNESS_CHECK([glyph.symbol isEqual:localGlyph] && glyph.image);
-        sg_deviceSymbols = NO;
-        SGRPlayerRefreshConnect();
         HARNESS_CHECK([glyph.symbol isEqual:@"airplayaudio"] && glyph.image);
-        sg_deviceSymbols = YES;
-        SGRPlayerRefreshConnect();
-        HARNESS_CHECK([glyph.symbol isEqual:localGlyph] && !SGRPlayerLocalProductSymbol());
+        port = AVAudioSessionPortBuiltInReceiver;
+        changed(AVAudioSessionRouteChangeNotification);
+        HARNESS_CHECK([glyph.symbol isEqual:@"airplayaudio"] && !SGRPlayerLocalProductSymbol());
         checkGeometry();
         port = AVAudioSessionPortHeadphones;
         changed(UIApplicationDidBecomeActiveNotification);
         HARNESS_CHECK(replies.count == pending + 1);
         answer(replies.count - 1, @"airplay.audio");
         HARNESS_CHECK([glyph.symbol isEqual:@"headphones"] && glyph.image);
+        sg_deviceSymbols = NO;
+        SGRPlayerRefreshConnect();
+        HARNESS_CHECK([glyph.symbol isEqual:@"airplayaudio"] && glyph.image);
+        sg_deviceSymbols = YES;
+        SGRPlayerRefreshConnect();
+        HARNESS_CHECK([glyph.symbol isEqual:@"headphones"] && !SGRPlayerLocalProductSymbol());
         changed(AVAudioSessionRouteChangeNotification);
         answer(replies.count - 1, @"no.such.route.symbol");
         HARNESS_CHECK([glyph.symbol isEqual:@"headphones"] && glyph.image);

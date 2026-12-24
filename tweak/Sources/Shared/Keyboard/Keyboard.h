@@ -53,6 +53,9 @@ NSString *SGKeyboardCommandTitle(SGKeyboardCommandID command);
 // it, 6.25 percentage points a step, clamped to 0–100%.
 double SGKeyboardVolumeAfterStep(double volume, BOOL up);
 
+// ⌘F's: opens Search and puts the keyboard up in its field (Keyboard.x).
+void SGKeyboardOpenSearch(void);
+
 #pragma mark - what covers the app's window
 
 // A described window, for whether something covers the app's window. The screen a command acts on is Core's

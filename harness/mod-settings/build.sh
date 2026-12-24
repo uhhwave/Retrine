@@ -15,6 +15,7 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     "${APP_ICON_SOURCE:-$SRC/Shared/AppIcon/AppIcon.m}" "$SRC"/Shared/ArtistBlock/ArtistBlockSettings.m \
     "$SRC"/Shared/LocalFiles/LocalAudioImport.m \
     "$SRC"/Shared/Gestures/GesturesSettings.m "$SRC"/Shared/Gestures/GestureZones.m "$SRC"/Shared/Gestures/GestureHold.m \
+    "$SRC"/Shared/Gestures/TapActionsSettings.m "$SRC"/Shared/Gestures/TapActionStore.m "$SRC"/Shared/Navigation/BarTabs.m "$SRC"/Shared/Navigation/StockNavbar.m \
     "$SRC"/Settings/SGPage.m "${PAGE_STYLE_SOURCE:-$SRC/Settings/SGPageStyle.m}" "$SRC"/Settings/SGModPage.m "$SRC"/Settings/SGSettingsSearch.m "$SRC"/Settings/SGSettingsIndex.m \
     "$SRC"/Settings/SGGlowSwitch.m \
     "$SRC"/Redesigned/Playlist/PlaylistSettings.m "$SRC"/Redesigned/Search/SearchSettings.m "$SRC"/Redesigned/Library/LibrarySettings.m \

@@ -1,5 +1,6 @@
 #import "../harness-fail.h"
 #import "SGRGlass.h"
+#import "Playlist.h"
 #import "SGRSheetPopups.m"
 #import "ProfilePlaylists.m"
 
@@ -89,6 +90,7 @@ static void checkTileGlass(UIView *tile) {
     HARNESS_CHECK(CGSizeEqualToSize(tile.bounds.size, CGSizeMake(48, 48)) && !SGIsVisibleColor(tile.layer.backgroundColor));
     HARNESS_CHECK(tile.subviews.count == 2 && SGRIsGlassShape(tile.subviews.firstObject) &&
                   [tile.subviews.lastObject isKindOfClass:UIImageView.class]);
+    if (!SGBelowiOS26()) HARNESS_CHECK(tile.layer.cornerRadius == 6);
 }
 
 // Liked Songs' first display: the row is found while it and its tile still have no frames, and only the layouts under
@@ -113,6 +115,11 @@ static void HarnessAddSongsFirstLoad(UIView *host) {
     [host addSubview:add];
     [add layoutIfNeeded];
     HARNESS_CHECK(CGSizeEqualToSize(row.bounds.size, add.bounds.size));
+    if (!SGBelowiOS26() && !SGHidden(SGRKeyGlassAddButtons)) {
+        HARNESS_CHECK(SGIsVisibleColor(tile.layer.backgroundColor) && tile.subviews.count == 1);
+        [add removeFromSuperview];
+        return;
+    }
     HARNESS_CHECK(!row.layer.backgroundColor || CGColorGetAlpha(row.layer.backgroundColor) == 0);
     checkTileGlass(tile);
 
@@ -128,6 +135,7 @@ static void HarnessAddSongsFirstLoad(UIView *host) {
 
 void HarnessAddSongs(UIView *host, BOOL solid) {
     HarnessAddSongsFirstLoad(host);
+    if (!SGBelowiOS26() && !SGHidden(SGRKeyGlassAddButtons)) return;
     UICollectionViewCell *add = [[_TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell alloc]
         initWithFrame:CGRectMake(0, 0, 390, 64)];
     add.traitOverrides.displayScale = 3;

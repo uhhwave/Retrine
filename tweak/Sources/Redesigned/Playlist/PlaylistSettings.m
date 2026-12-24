@@ -76,6 +76,10 @@ UIViewController *SGRPlaylistSettingsPage(void) {
     NSString *coverName = SGL(@"settings.playlist.open_cover_on_tap.title", @"Open cover on tap");
     NSString *pillsName = SGL(@"settings.playlist.hide.pills.title", @"Curation pills");
     NSString *sortMixName = SGL(@"settings.playlist.sort_mix.title", @"Sort and Mix");
+    SGModRow *chips = SGOptionRow(SGL(@"settings.playlist.glass_chips.title", @"Glass playlist chips"),
+        SGL(@"settings.playlist.glass_chips.subtitle", @"Liked Songs' genres and a playlist's Add, Mix and Edit on Liquid Glass"),
+        SGRKeyPlaylistGlassChips);
+    chips.visible = ^BOOL { return SGRedesignAvailable(); };
     return SGRPagePreviewPage(SGL(@"settings.playlist.title", @"Playlists"), playlistPreview(coverName, pillsName, sortMixName), SGRestartNote, @[
         SGSection(SGL(@"settings.playlist.cover.header", @"Cover"), @[
             SGChoiceRow(SGL(@"settings.playlist.cover_layout", @"Cover layout"), nil, SGRKeyPlaylistFullCover,
@@ -94,6 +98,7 @@ UIViewController *SGRPlaylistSettingsPage(void) {
         ]),
         SGSection(SGL(@"settings.album.tracks.header", @"Tracks"), @[
             SGOptionRow(SGL(@"settings.streams.show", @"Show Spotify stream counts"), nil, SGKeyPlaylistStreams),
+            chips,
         ]),
         SGSection(SGL(@"settings.playlist.hide_on_page.header", @"Hide on a playlist's page"), @[
             SGSwitchRow(pillsName, SGL(@"settings.playlist.hide.pills.subtitle", @"Add, Mix, Sort and the rest, over the first track"),

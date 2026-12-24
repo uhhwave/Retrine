@@ -56,6 +56,15 @@ The checks cover:
   exhaustion and HTTP/network errors, including 400's error message and 529. The request uses
   `claude-sonnet-5` by default, the Messages API headers, 8192 output tokens and the translation instruction
   shared with the OpenAI-compatible service.
+- AI thinking is stored separately per provider and uses each API's native values: Gemini's `thinkingLevel`
+  (`minimal`–`xhigh` fallback), Claude's `output_config.effort` (`low`–`max`), and an OpenAI-compatible
+  service's `reasoning_effort` (`none`–`max`). Automatic uses each service's usual default (Gemini keeps Low).
+  Loaded model metadata narrows those choices: Claude's `capabilities.effort` per-level `supported`, OpenRouter's
+  `reasoning.supported_efforts`, `reasoning:null` (all gateway efforts), or an omitted reasoning block
+  (no effort selector). Gemini's model resource only advertises `thinking: false`, which leaves no level;
+  its level list and missing OpenAI-style metadata use the provider fallback. A provider that refuses the
+  optional field still completes the job with a copy of the request without it.
+  Reply timeouts include 30 s through 1 hour and Unlimited (stored as 0), with a 120 s default on every AI request.
 - Every OpenAI-compatible preset's endpoint and model, menu selection, Custom leaving stored values alone,
   trailing-slash matching, and service names. All five preset base URLs pass `SGOpenAICompletionURL`.
 - OpenAI-compatible keys belong to the base URL's lowercased host, independent of its path or port.
@@ -126,8 +135,10 @@ they do not exercise UI or a network service.
 The production `SGLyricsTranslationSendOnce` is separately linked as `SGLyricsTranslationRealSendOnce`.
 A scoped ephemeral-configuration method replacement injects only an `NSURLProtocol` fixture into the
 real session; production still sets its policies and handles responses. This verifies a 20-second
-request timeout, disabled request cookies, single 200/429/503 attempts, main-thread completion,
-transport cancellation, and unknown-length payloads at exactly 512 KiB and one byte above it.
+request timeout on both the request and session configuration, disabled request cookies, single 200/429/503
+attempts, main-thread completion, transport cancellation, and unknown-length payloads at exactly 512 KiB
+and one byte above it. It also checks that 30/60/120/300-second and Unlimited AI job timeouts reach both
+session timers.
 Redirect refusal is a direct call to the production delegate, not an end-to-end HTTP redirect test.
 No socket server, paid API, real key or simulator is used. Resource timeout expiration, announced
 Content-Length rejection, and actual wire redirects are not exercised by this focused check.
@@ -139,11 +150,11 @@ DeepL / Google / OpenAI: mapping, malformed replies, line counts, bounds, form e
 Bing: language, configuration, bounds, padded lines, token retry, fallback, opt-in, memo and main completion checks passed
 OpenAI keys: host derivation, migration decisions, failure retry, preset isolation and lyrics/AI/title request guards passed
 Claude / presets: multipart and fenced replies, errors, bounds, all five endpoints and stored selection passed
-AI jobs: prompt JSON, notation, note limits, all three requests, strict replies, main completion, coalescing and memo passed
+AI jobs: prompt JSON, notation, note limits, all three requests, per-provider thinking and timeout, strict replies, main completion, coalescing and memo passed
 Saved AI: isolated round trip, empty values, tuple isolation, malformed data, combined count/delete and newest 200 passed
 Titles: language/script detection, Latin artists, two-line request, local fallback, notification, once per track and 200-result cache passed
 Connection checks: configuration/no-key without a send, free GET /models with separate reachability/auth/model facts, paid sample only when asked, error categories, hostile reply redaction, single completion, cancellation and stale configuration passed
-Connection transport: real SendOnce, 20s request, 429/503 no retry, cancel, 512 KiB boundary; direct redirect delegate passed
+Connection transport: real SendOnce, 20s request, 429/503 no retry, cancel, 512 KiB boundary, AI job timeouts including Unlimited; direct redirect delegate passed
 lyrics translation: all checks passed
 ```
 

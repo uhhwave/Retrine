@@ -1,7 +1,12 @@
 #import "SGSpotifyMetadata.h"
+#import "SGSpotifyCollection.h"
+#import "SGScopedHeaders.h"
 #import "Shared/Lyrics/Lyrics.h"
+#import "Core/SGLog.h"
+#import "Shared/LyricsSources/LyricsSources.h"
 
 static NSString *const kMetadataHost = @"spclient.wg.spotify.com";
+static NSString *const kCollectionPage = @"/collection/v2/paging";
 
 static NSError *metadataError(NSInteger code, NSString *reason) {
     return [NSError errorWithDomain:@"Retrine.SpotifyMetadata" code:code userInfo:@{NSLocalizedDescriptionKey: reason}];
@@ -83,6 +88,9 @@ static const NSTimeInterval kMetadataHeaderWaitSeconds = 3.0;
 @interface SGSpotifyMetadataWaiter : NSObject
 @property (nonatomic, strong) NSURL *url;
 @property (nonatomic, strong) NSData *body;
+@property (nonatomic, copy) NSDictionary<NSString *, NSString *> *stamps;
+@property (nonatomic) BOOL scoped;
+@property (nonatomic, strong) SGAccountScope *account;
 @property (nonatomic) BOOL allowConstrained;
 @property (nonatomic, copy) SGSpotifyMetadataReply done;
 @property (nonatomic, strong) dispatch_source_t headerTimer;
@@ -103,12 +111,16 @@ static const NSTimeInterval kMetadataHeaderWaitSeconds = 3.0;
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:self.url];
     request.allowsConstrainedNetworkAccess = self.allowConstrained;
     request.allHTTPHeaderFields = headers;
+    NSString *format = [self.url.path isEqual:kCollectionPage] ?
+        @"application/vnd.collection-v2.spotify.proto" : @"application/x-protobuf";
     if (self.body) {
         request.HTTPMethod = @"POST";
         request.HTTPBody = self.body;
-        [request setValue:@"application/x-protobuf" forHTTPHeaderField:@"Content-Type"];
+        [request setValue:format forHTTPHeaderField:@"Content-Type"];
     }
-    [request setValue:self.body ? @"application/x-protobuf" : @"application/json" forHTTPHeaderField:@"Accept"];
+    [request setValue:(self.body || self.stamps) ? format : @"application/json" forHTTPHeaderField:@"Accept"];
+    for (NSString *name in self.stamps) [request setValue:self.stamps[name] forHTTPHeaderField:name];
+    if ([self.url.path hasPrefix:@"/color-lyrics/"]) [NSURLProtocol setProperty:@YES forKey:SGLyricsOwnRequestKey inRequest:request];
     NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     configuration.URLCache = nil;
     configuration.HTTPCookieStorage = nil;
@@ -130,16 +142,30 @@ dispatch_block_t SGSpotifyMetadataRequest(NSString *path, NSData *body, SGSpotif
     return SGSpotifyMetadataRequestAllowConstrained(path, body, YES, done);
 }
 
-dispatch_block_t SGSpotifyMetadataRequestAllowConstrained(NSString *path, NSData *body, BOOL allowConstrained,
-                                                          SGSpotifyMetadataReply done) {
+static void startScopedRequests(void) {
+    for (NSUUID *key in sg_headerWaiters.allKeys) {
+        SGSpotifyMetadataWaiter *waiter = sg_headerWaiters[key];
+        if (!waiter.scoped) continue;
+        SGAccountScope *account = SGAccountScope.current;
+        if (!account) continue;
+        if (!waiter.account) waiter.account = account;
+        if (waiter.account != account || SGSpclientHeaderAccount() != account) continue;
+        [sg_headerWaiters removeObjectForKey:key];
+        [waiter startWithHeaders:SGSpclientCurrentHeaders()];
+    }
+}
+
+static dispatch_block_t request(NSURL *url, NSData *body, BOOL allowConstrained, NSDictionary *stamps, BOOL scoped, SGSpotifyMetadataReply done) {
     NSUUID *key = NSUUID.UUID;
     SGSpotifyMetadataWaiter *waiter = [SGSpotifyMetadataWaiter new];
     waiter.body = body;
+    waiter.stamps = stamps;
+    waiter.scoped = scoped;
+    if (scoped) waiter.account = SGAccountScope.current;
     waiter.allowConstrained = allowConstrained;
     waiter.done = done;
     void (^start)(void) = ^{
         if (waiter.cancelled) return;
-        NSURL *url = metadataURL(path, body != nil);
         if (!url) {
             SGSpotifyMetadataReply reply = waiter.done;
             waiter.done = nil;
@@ -171,13 +197,26 @@ dispatch_block_t SGSpotifyMetadataRequestAllowConstrained(NSString *path, NSData
         });
         waiter.headerTimer = timer;
         dispatch_resume(timer);
+        if (scoped) {
+            static dispatch_once_t once;
+            dispatch_once(&once, ^{
+                for (NSString *event in @[SGAccountDidChange, SGScopedHeadersDidChange])
+                    [NSNotificationCenter.defaultCenter addObserverForName:event object:nil queue:nil
+                        usingBlock:^(NSNotification *note) { startScopedRequests(); }];
+            });
+            startScopedRequests();
+            return;
+        }
         if (sg_waitingForHeaders) return;
         sg_waitingForHeaders = YES;
         SGSpclientHeaders(^(NSDictionary<NSString *, NSString *> *headers) {
             sg_waitingForHeaders = NO;
-            NSArray<SGSpotifyMetadataWaiter *> *pending = sg_headerWaiters.allValues;
-            [sg_headerWaiters removeAllObjects];
-            for (SGSpotifyMetadataWaiter *entry in pending) [entry startWithHeaders:headers];
+            for (NSUUID *pending in sg_headerWaiters.allKeys) {
+                SGSpotifyMetadataWaiter *entry = sg_headerWaiters[pending];
+                if (entry.scoped) continue;
+                [sg_headerWaiters removeObjectForKey:pending];
+                [entry startWithHeaders:headers];
+            }
         });
     };
     if (NSThread.isMainThread) start();
@@ -197,4 +236,43 @@ dispatch_block_t SGSpotifyMetadataRequestAllowConstrained(NSString *path, NSData
         if (NSThread.isMainThread) cancel();
         else dispatch_async(dispatch_get_main_queue(), cancel);
     };
+}
+
+dispatch_block_t SGSpotifyMetadataRequestAllowConstrained(NSString *path, NSData *body, BOOL allowConstrained,
+                                                          SGSpotifyMetadataReply done) {
+    return request(metadataURL(path, body != nil), body, allowConstrained, nil, NO, done);
+}
+
+dispatch_block_t SGSpotifyReadArtistPage(NSData *body, SGSpotifyMetadataReply done) {
+    NSURLComponents *url = [NSURLComponents new];
+    url.scheme = @"https";
+    url.host = kMetadataHost;
+    url.path = kCollectionPage;
+    return request(body.length ? url.URL : nil, body, NO, nil, NO, done);
+}
+
+void SGSpotifyDJMetadata(NSData *body, SGSpotifyMetadataReply done) {
+    request(metadataURL(SGSpotifyExtendedMetadataPath, body != nil), body, YES, nil, YES, done);
+}
+
+void SGSpotifyJSON(NSString *path, void (^done)(id json, NSInteger status)) {
+    request([NSURL URLWithString:[@"https://spclient.wg.spotify.com/" stringByAppendingString:path]], nil, YES, nil, YES, ^(NSData *data, NSInteger status, NSError *error) {
+        id json = status == 200 && data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        // Without the path's end, which can hold a search the user typed. The error's description holds the whole address.
+        if (!json) SGLog(@"spotify metadata: %@ status %ld, %@ %ld", path.stringByDeletingLastPathComponent, (long)status, error.domain, (long)error.code);
+        dispatch_async(dispatch_get_main_queue(), ^{ done(json, status); });
+    });
+}
+
+void SGSpotifySearch(NSString *types, NSString *words, void (^done)(NSData *answer)) {
+    NSString *query = [words stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.alphanumericCharacterSet];
+    NSString *address = [NSString stringWithFormat:@"https://spclient.wg.spotify.com/searchview/v3/search?entity_types=%@&limit=20&locale=en&query=%@", types, query];
+    // Without these two the server answers 400.
+    NSDictionary *stamps = @{@"x-search-request-id": NSUUID.UUID.UUIDString.lowercaseString,
+                             @"x-search-timestamp": [NSString stringWithFormat:@"%lld", (long long)(NSDate.date.timeIntervalSince1970 * 1000)]};
+    request([NSURL URLWithString:address], nil, YES, stamps, YES, ^(NSData *data, NSInteger status, NSError *error) {
+        NSData *answer = status == 200 && data.length ? data : nil;
+        if (!answer) SGLog(@"spotify metadata: a search, status %ld, %@ %ld", (long)status, error.domain, (long)error.code);
+        dispatch_async(dispatch_get_main_queue(), ^{ done(answer); });
+    });
 }

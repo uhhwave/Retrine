@@ -215,6 +215,9 @@ static void colorGlyphs(UIView *view, UIColor *color, BOOL outline) {
         NSRange range = NSMakeRange(0, text.length);
         if (outline) {
             [text addAttributes:@{NSStrokeWidthAttributeName: @3, NSStrokeColorAttributeName: label.textColor} range:range];
+        } else if (!color) {
+            [text removeAttribute:NSStrokeWidthAttributeName range:range];
+            [text removeAttribute:NSStrokeColorAttributeName range:range];
         } else {
             // The accent over each run keeps the run's own alpha, so a word waiting at half brightness
             // stays half lit when the style is applied. The runs are read from a copy: the string is
@@ -603,7 +606,7 @@ static double secant(SGSweepKnot *knots, NSUInteger i) {
     double _backingStart, _backingEnd;
     NSArray<UIView *> *_afterBacking;
     NSString *_withoutBacking, *_withBacking;
-    BOOL _backingCollapsed;
+    BOOL _backingCollapsed, _backingFinished, _outlineCompleted;
     BOOL _contrast;
     NSArray<UIAccessibilityCustomAction *> *_meaningActions;   // VoiceOver's Meaning, while the line has one
     // How bright the texts set apart are, waiting and sung, from the style.
@@ -1097,11 +1100,21 @@ static void restyleSpring(UIView *view, NSString *key, CGFloat from, CGFloat to)
     [CATransaction commit];
 }
 
+- (void)setOutlineCompleted:(BOOL)completed {
+    if (_outlineCompleted == completed) return;
+    _outlineCompleted = completed;
+    for (SGRKaraokeWordView *word in _words) colorGlyphs(word.dim, nil, !completed);
+    [_backing setOutlineCompleted:completed];
+}
+
 - (void)setActive:(BOOL)active {
     if (active == _active) return;
     _active = active;
     self.accessibilityTraits = (self.accessibilityTraits & ~UIAccessibilityTraitSelected) | (active ? UIAccessibilityTraitSelected : 0);
-    if (!active) _backing.active = NO;
+    if (!active) {
+        _backing.active = NO;
+        _backingFinished = NO;
+    }
     NSUInteger generation = ++_generation;
     if (_playerPalette) {
         UIColor *ink = active ? _playerPalette.primary : _playerPalette.secondary;
@@ -1157,11 +1170,20 @@ static void restyleSpring(UIView *view, NSString *key, CGFloat from, CGFloat to)
 - (void)showTime:(double)ms {
     for (SGRKaraokeSweep *sweep in _sweeps) [sweep showTime:ms];
     if (!_backing) return;
-    BOOL singing = _active && !_backingCollapsed && ms >= _backingStart && ms < _backingEnd;
-    if (_backing.active != singing) {
-        [UIView performWithoutAnimation:^{ self->_backing.active = singing; }];
+    // Collapse fades the container; its completed ink must stay intact beneath that fade.
+    BOOL lit = _active && ms >= _backingStart && (!_backingCollapsed || ms >= _backingEnd);
+    if (_backing.active != lit) {
+        [UIView performWithoutAnimation:^{ self->_backing.active = lit; }];
     }
-    if (singing) [_backing showTime:ms];
+    BOOL finished = lit && ms >= _backingEnd;
+    if (finished && !_backingFinished) {
+        for (SGRKaraokeWordView *word in _backing->_words) {
+            [word settle];
+            [word showWhole];
+        }
+    }
+    _backingFinished = finished;
+    if (lit && !finished) [_backing showTime:ms];
 }
 
 - (double)nextMotionAt:(double)ms {

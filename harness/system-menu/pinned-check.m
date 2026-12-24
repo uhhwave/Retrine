@@ -69,21 +69,26 @@ static NSArray<NSString *> *sheetRows(UIViewController *sheet, BOOL rtl) {
     [sheet.view setNeedsLayout];
     [sheet.view layoutIfNeeded];
     UIView *header = ((UITableView *)sheet.view).tableHeaderView;
+    BOOL large = [sheet.view.traitCollection.preferredContentSizeCategory isEqual:UIContentSizeCategoryAccessibilityExtraExtraExtraLarge];
+    CGFloat height = header.bounds.size.height / 2;
+    HARNESS_CHECK(large ? height > 56 : height == 56);
     NSMutableArray<NSString *> *words = [NSMutableArray array];
     for (UIView *row in header.subviews) {
         if (row.hidden || !row.accessibilityLabel) continue;
-        row.semanticContentAttribute = rtl ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
-        [row setNeedsLayout];
+        UISemanticContentAttribute direction = rtl ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
+        if (row.semanticContentAttribute != direction) row.semanticContentAttribute = direction;
         [row layoutIfNeeded];
         CGFloat width = header.bounds.size.width;
-        HARNESS_CHECK(width > 72 && CGRectEqualToRect(row.frame, CGRectMake(0, words.count * 56, width, 56)));
+        HARNESS_CHECK(width > 72 && CGRectEqualToRect(row.frame, CGRectMake(0, words.count * height, width, height)));
         UIImageView *glyph = nil;
         UILabel *word = nil;
         for (UIView *child in row.subviews) {
             if ([child isKindOfClass:UIImageView.class]) glyph = (id)child;
             if ([child isKindOfClass:UILabel.class]) word = (id)child;
         }
-        HARNESS_CHECK(CGRectEqualToRect(glyph.frame, CGRectMake(rtl ? width - 40 : 16, 16, 24, 24)));
+        HARNESS_CHECK(CGRectEqualToRect(glyph.frame, CGRectMake(rtl ? width - 40 : 16, round(height / 2 - 12), 24, 24)));
+        HARNESS_CHECK(CGRectContainsRect(row.bounds, word.frame) && word.bounds.size.height >= floor(word.font.lineHeight));
+        HARNESS_CHECK(word.font.pointSize == [UIFont preferredFontForTextStyle:UIFontTextStyleBody compatibleWithTraitCollection:sheet.view.traitCollection].pointSize);
         HARNESS_CHECK(CGRectGetMinX(word.frame) == (rtl ? 16 : 56) && CGRectGetMaxX(word.frame) == width - (rtl ? 56 : 16));
         HARNESS_CHECK(word.textAlignment == (rtl ? NSTextAlignmentRight : NSTextAlignmentLeft));
         HARNESS_CHECK([word.text isEqual:row.accessibilityLabel]);
@@ -92,8 +97,53 @@ static NSArray<NSString *> *sheetRows(UIViewController *sheet, BOOL rtl) {
     return words;
 }
 
+@interface PinnedFooterTable : UITableView
+@property (nonatomic) NSUInteger footerAssignments;
+@property (nonatomic) NSUInteger invalidations;
+@end
+
+@implementation PinnedFooterTable {
+    UIView *_footer;
+}
+// Keep the simulated row offset instead of letting an empty table reposition the footer.
+- (UIView *)tableFooterView { return _footer; }
+- (void)setTableFooterView:(UIView *)footer {
+    _footer = footer;
+    self.footerAssignments++;
+}
+- (void)invalidateIntrinsicContentSize {
+    self.invalidations++;
+    [super invalidateIntrinsicContentSize];
+}
+@end
+
+static void checkFooterLayout(void) {
+    UIViewController *sheet = [_TtC24ContextMenu_InternalImpl25ContextMenuViewController new];
+    PinnedFooterTable *table = [[PinnedFooterTable alloc] initWithFrame:CGRectMake(0, 0, 390, 600) style:UITableViewStylePlain];
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 390, 44)];
+    table.tableHeaderView = header;
+    sheet.view = table;
+    [sheet viewDidLayoutSubviews];
+    UIView *footer = table.tableFooterView;
+    HARNESS_CHECK(table.tableHeaderView == header && CGSizeEqualToSize(footer.bounds.size, CGSizeMake(390, 112)));
+    CGRect positioned = CGRectMake(0, 220, 390, 112);
+    footer.frame = positioned;
+    table.footerAssignments = table.invalidations = 0;
+    [sheet viewDidLayoutSubviews];
+    [sheet viewDidLayoutSubviews];
+    HARNESS_CHECK(table.footerAssignments == 0 && table.invalidations == 0);
+    HARNESS_CHECK(CGRectEqualToRect(footer.frame, positioned));
+
+    table.frame = CGRectMake(0, 0, 430, 600);
+    table.invalidations = 0;
+    [sheet viewDidLayoutSubviews];
+    HARNESS_CHECK(table.footerAssignments == 1 && table.invalidations == 1);
+    HARNESS_CHECK(table.tableFooterView == footer && CGRectEqualToRect(footer.frame, CGRectMake(0, 220, 430, 112)));
+}
+
 static void runCheck(UIWindow *window) {
     window.traitOverrides.displayScale = 3;
+    window.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryLarge;
     sg_root = window.rootViewController;
     UIView *page = [[UIView alloc] initWithFrame:window.bounds];
     [window.rootViewController.view addSubview:page];
@@ -186,12 +236,17 @@ static void runCheck(UIWindow *window) {
         HARNESS_FAIL(@"a tap on the ⋯ in the header info: Spotify's ⋯ ran %lu times, sheet %@", (unsigned long)sg_spotifyTaps, sg_sheet);
     }
     if (SGRPinnedMoreRecentButton()) HARNESS_FAIL(@"the sheet taken over, the pinned ⋯ still claims the next one");
-    for (NSNumber *rtl in @[@NO, @YES, @NO]) {
-        NSArray<NSString *> *rows = sheetRows(sg_sheet, rtl.boolValue);
+    for (UIContentSizeCategory category in @[UIContentSizeCategoryLarge, UIContentSizeCategoryAccessibilityMedium,
+                                             UIContentSizeCategoryAccessibilityExtraExtraExtraLarge, UIContentSizeCategoryLarge]) {
+        sg_sheet.view.traitOverrides.preferredContentSizeCategory = category;
+        NSArray<NSString *> *rows = sheetRows(sg_sheet, [category isEqual:UIContentSizeCategoryAccessibilityExtraExtraExtraLarge]);
         if (![rows isEqualToArray:(@[@"Sort", @"Mix"])]) {
             HARNESS_FAIL(@"the ⋯ in the header info: the taken sheet has rows %@, wanted the playlist's Sort and Mix", rows);
         }
     }
+    sg_presents = NO;
+    [more sendActionsForControlEvents:UIControlEventTouchUpInside];
+    checkFooterLayout();
     NSLog(@"[harness] PASS the ⋯ in the header info claims the playlist's page, whose Sort and Mix rows are on the taken sheet");
     printf("[harness] PASS pinned ⋯ claim\n");
     fflush(stdout);

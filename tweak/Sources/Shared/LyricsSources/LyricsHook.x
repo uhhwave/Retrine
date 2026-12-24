@@ -3,6 +3,7 @@
 // list gets a lyrics section, without which the player never asks for lyrics at all.
 #import "Core/SGCore.h"
 #import "LyricsSources.h"
+#import "LyricsWords.h"
 #import "Shared/AdBlock/Protobuf.h"
 #import "Shared/LiveActivity/LiveActivity.h"
 #import "Shared/LyricsPiP/LyricsPiP.h"
@@ -48,6 +49,7 @@ typedef NS_ENUM(NSInteger, SGLyricsTaskKind) {
 @property (nonatomic) SGLyricsTaskKind kind;
 @property (nonatomic, copy) NSString *track;
 @property (nonatomic) NSInteger status;
+@property (nonatomic) NSTimeInterval receivedAt;
 @property (nonatomic, strong) SGLyricsPinStamp *pinGeneration;
 @property (nonatomic) BOOL donor, artwork;
 @property (nonatomic, strong) NSMutableData *body;     // collected, none of it forwarded
@@ -227,6 +229,27 @@ static BOOL currentChoice(SGLyricsTaskState *state) {
     return [state.pinGeneration isEqual:SGLyricsPinGeneration(state.track)];
 }
 
+// Spotify reads its page only once. Spend at most two seconds from the server response,
+// never holding the keeper or a saved sheet for a provider.
+static void whenWordsAreIn(SGLyricsTaskState *state, SGLyricsResult *chain, void (^done)(SGLyricsResult *)) {
+    static const NSTimeInterval kWordsWaitSeconds = 2;
+    if (!chain || chain.offlineCopy || !SGLyricsMaskedWords(chain.texts) || !currentChoice(state)) {
+        done(chain);
+        return;
+    }
+    dispatch_block_t wait = ^{
+        id current = SGLyricsKeptAnswer(state.track);
+        SGLyricsResult *answer = [current isKindOfClass:SGLyricsResult.class] && SGLyricsSameSheet(current, chain) ? current : chain;
+        NSTimeInterval left = kWordsWaitSeconds - (NSProcessInfo.processInfo.systemUptime - state.receivedAt);
+        SGLyricsWaitForWords(state.track, answer, left, ^{
+            done(SGLyricsKeptAnswer(state.track) == current ? answer : nil);
+        });
+    };
+    // A concurrent winner is delivered just before the walk settles its final snapshot.
+    if (chain.provisional) dispatch_async(dispatch_get_main_queue(), wait);
+    else wait();
+}
+
 static NSError *staleChoiceError(void) {
     return [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil];
 }
@@ -273,9 +296,8 @@ static NSData *pageBody(SGLyricsResult *chain, NSData *colours) {
     return SGPBSerialize(@[SGPBBytes(1, SGPBSerialize(lyrics)), SGPBBytes(2, colours ?: defaultColours())]);
 }
 
-// Which lines Spotify's page and the lyrics view get, the view's kept and credited. The body returned
-// is the page's when the sources' lines replace Spotify's, nil when they do not.
-static NSData *decide(NSString *track, SGLyricsResult *chain, NSData *spotifyBody, BOOL donor, NSData *colours) {
+// The keeper gets its answer before Spotify waits for the page's words.
+static BOOL selectPage(NSString *track, SGLyricsResult *chain, NSData *spotifyBody) {
     NSArray<SGKaraokeLine *> *spotifyLines = spotifyBody ? SGKaraokeLinesFromBody(spotifyBody) : nil;
     if (!spotifyLines.count) spotifyLines = nil;
     SGKaraokeTiming spotifyTiming = SGKaraokeLinesTiming(spotifyLines);
@@ -283,18 +305,20 @@ static NSData *decide(NSString *track, SGLyricsResult *chain, NSData *spotifyBod
     BOOL replace = (pinned && chain.instrumental) ||
         (chain.texts.count && (pinned || !spotifyLines ||
             (!chain.doubtful && (chain.synced || spotifyTiming == SGKaraokeTimingNone))));
-    NSData *page = replace ? pageBody(chain, colours) : nil;
-
     id live = SGLyricsResolveAnswer(track, NULL, NULL);
-    if (chain && (![live isKindOfClass:SGLyricsResult.class] || !SGLyricsSameSheet(live, chain))) return nil;
+    if (chain && (![live isKindOfClass:SGLyricsResult.class] || !SGLyricsSameSheet(live, chain))) return NO;
     if (spotifyLines) SGKaraokeKeepSpotifyLines(track, spotifyLines);
     else if (!live && !chain) SGLyricsSetCredit(track, nil);
     SGKaraokeReconcile(track, SGKaraokeAssignedInterest(track));
 
     NSString *provider = chain.provider.length ? chain.provider : kUnnamedProvider;
-    NSString *pageGets = page ? [NSString stringWithFormat:@"%@'s lines", provider] : spotifyBody ? @"Spotify's own" : @"none";
+    NSString *pageGets = replace ? [NSString stringWithFormat:@"%@'s lines", provider] : spotifyBody ? @"Spotify's own" : @"none";
     SGLog(@"lyrics: page of %@ gets %@", track, pageGets);
-    return page;
+    return replace;
+}
+
+static NSData *decide(NSString *track, SGLyricsResult *chain, NSData *spotifyBody, BOOL donor, NSData *colours) {
+    return selectPage(track, chain, spotifyBody) ? pageBody(chain, colours) : nil;
 }
 
 #pragma mark - the card list
@@ -403,6 +427,7 @@ static SGLyricsTaskState *classify(NSURLSessionTask *task, NSURLResponse *respon
     if (!lyrics && !cards) return nil;
 
     SGLyricsTaskState *state = [SGLyricsTaskState new];
+    state.receivedAt = NSProcessInfo.processInfo.systemUptime;
     state.status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
     NSString *cardTrack = cards ? cardListTrack(urlOf(task)) : nil;
     if (cardTrack) {
@@ -556,7 +581,7 @@ static void receivedResponse(id delegate, NSURLSession *session, NSURLSessionDat
                 live.state != NSURLSessionTaskStateCanceling && live.state != NSURLSessionTaskStateCompleted;
         }
     });
-    SGLyricsRequestOwned(interest, YES, ^(SGLyricsResult *chain, BOOL retired) {
+    void (^deliver)(SGLyricsResult *, BOOL) = ^(SGLyricsResult *chain, BOOL retired) {
         SGDisposition release;
         @synchronized (state) {
             release = state.realHandler;
@@ -568,6 +593,10 @@ static void receivedResponse(id delegate, NSURLSession *session, NSURLSessionDat
         if (!release) return;
         if (retired) release(NSURLSessionResponseCancel);
         else answerHeld(delegate, session, task, state, chain, response, release, forward);
+    };
+    SGLyricsRequestOwned(interest, YES, ^(SGLyricsResult *chain, BOOL retired) {
+        if (retired || state.kind == SGLyricsTaskDonor) deliver(chain, retired);
+        else whenWordsAreIn(state, chain, ^(SGLyricsResult *ready) { deliver(ready, NO); });
     });
 }
 
@@ -606,14 +635,16 @@ static void finishSpotify(id delegate, NSURLSession *session, NSURLSessionDataTa
     SGLyricsRequestOwned(interest, YES, ^(SGLyricsResult *chain, BOOL retired) {
         pendingEnd = NO;
         if (!currentChoice(state)) { forward(staleChoiceError()); return; }
-        NSData *page = nil;
-        if (!retired) page = decide(state.track, chain, body, NO, coloursIn(body));
-        else {
+        if (retired) {
             NSArray *lines = SGKaraokeLinesFromBody(body);
             if (SGKaraokeLinesTiming(lines) != SGKaraokeTimingNone) SGKaraokeKeepSpotifyLines(state.track, lines);
         }
-        give(delegate, session, task, state, page ?: body);
-        forward(nil);
+        BOOL replace = !retired && selectPage(state.track, chain, body);
+        whenWordsAreIn(state, replace ? chain : nil, ^(SGLyricsResult *ready) {
+            if (!currentChoice(state)) { forward(staleChoiceError()); return; }
+            give(delegate, session, task, state, ready ? pageBody(ready, coloursIn(body)) : body);
+            forward(nil);
+        });
     });
 }
 
@@ -627,16 +658,19 @@ static void finishDonor(id delegate, NSURLSession *session, NSURLSessionDataTask
         forward(error ?: (stale ? staleChoiceError() : nil));
         return;
     }
-    // The donor's colors are the track's own only when they were worked out from its artwork.
-    NSData *page = decide(state.track, chain, nil, YES, state.artwork ? coloursIn(body) : nil);
-    if (!page) {
-        SGLog(@"lyrics: no source has lyrics for %@ any more, its request fails", state.track);
-        NSString *reason = [NSString stringWithFormat:@"No lyrics source has lyrics for %@", state.track];
-        forward([NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorResourceUnavailable userInfo:@{NSLocalizedDescriptionKey: reason}]);
-        return;
-    }
-    give(delegate, session, task, state, page);
-    forward(nil);
+    whenWordsAreIn(state, chain, ^(SGLyricsResult *ready) {
+        if (!currentChoice(state)) { forward(staleChoiceError()); return; }
+        // The donor's colors are the track's own only when they were worked out from its artwork.
+        NSData *page = decide(state.track, ready, nil, YES, state.artwork ? coloursIn(body) : nil);
+        if (!page) {
+            SGLog(@"lyrics: no source has lyrics for %@ any more, its request fails", state.track);
+            NSString *reason = [NSString stringWithFormat:@"No lyrics source has lyrics for %@", state.track];
+            forward([NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorResourceUnavailable userInfo:@{NSLocalizedDescriptionKey: reason}]);
+            return;
+        }
+        give(delegate, session, task, state, page);
+        forward(nil);
+    });
 }
 
 static void completed(id delegate, NSURLSession *session, NSURLSessionTask *task, NSError *error, SGForwardEnd forward) {

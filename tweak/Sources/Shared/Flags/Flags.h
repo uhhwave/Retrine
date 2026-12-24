@@ -16,6 +16,14 @@ typedef struct {
 } SGFlagCatalog;
 SGFlagCatalog SGGetFlagCatalog(void);
 
+static inline int SGCompareFlagKey(const void *key, const void *def) {
+    return strcmp(key, ((const SGFlagDef *)def)->key);
+}
+
+static inline BOOL SGFlagCatalogContains(SGFlagCatalog catalog, NSString *key) {
+    return catalog.count && bsearch(key.UTF8String, catalog.entries, catalog.count, sizeof *catalog.entries, SGCompareFlagKey);
+}
+
 UIViewController *SGAllFlagsPage(void);
 UIViewController *SGLabsPage(void);
 @class SGModSection;

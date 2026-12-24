@@ -581,6 +581,15 @@ static void checkAddButtons(UIWindow *window) {
     CHECK(glyphIn(rowButton).accessibilityIdentifier == nil, @"unsaved row retained glyph identifier %@", glyphIn(rowButton).accessibilityIdentifier);
     // A song saved again after it was unsaved gets the mark back.
     expectShown(rowButton, rowAnimation, YES, mark, @"a row's button, saved again");
+    [[UITraitCollection traitCollectionWithDisplayScale:3] performAsCurrentTraitCollection:^{
+        row.accessibilityIdentifier = @"Components.TrackRowSearch.SaveButton";
+        expectShown(rowButton, rowAnimation, YES, mark, @"search save plate");
+        if (![mark isEqual:@"spotify"])
+            CHECK(glyphIn(rowButton).center.y == (savedHeart ? 25 : 24), @"search mark optical center");
+        row.accessibilityIdentifier = nil;
+        expectShown(rowButton, rowAnimation, YES, mark, @"reused outside search");
+        if (savedHeart) CHECK(glyphIn(rowButton).center.y == 24, @"search heart offset escaped the plate");
+    }];
     // Reuse can replace the whole state view while the old animation still has a superview.
     UIView *oldState = rowAnimation.superview;
     [oldState removeFromSuperview];

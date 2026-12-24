@@ -95,6 +95,12 @@ static void checkShortcuts(_TtC19Home_FunkisPageImpl20FunkisViewController *home
                         subitems:@[[NSCollectionLayoutItem itemWithLayoutSize:size]]]];
                 }] : [UICollectionViewFlowLayout new];
             UICollectionView *shelf = [[cls alloc] initWithFrame:element.bounds collectionViewLayout:inner];
+            shelf.backgroundColor = UIColor.blackColor;
+            if (!path.section && feed.firstObject == NSNull.null) {
+                UIView *tile = [[UIView alloc] initWithFrame:shelf.bounds];
+                tile.accessibilityIdentifier = @"Shortcut.Card.Home";
+                [shelf addSubview:tile];
+            }
             if (carousel) {
                 [shelf registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"card"];
                 shelf.dataSource = cards;
@@ -165,6 +171,87 @@ static void checkShortcuts(_TtC19Home_FunkisPageImpl20FunkisViewController *home
         HARNESS_CHECK(!menuAt(button, titlePoint) && !choice(button, use) && !choice(button, reset));
         return;
     }
+    [prefs setBool:YES forKey:SGRKeyHomeFollowingButton];
+    [prefs setBool:YES forKey:SGRKeyFeaturedReleases];
+    SGPrefsChanged();
+    following.accessibilityLabel = @"Following";
+    selectChip(music, YES);
+    [home viewDidLayoutSubviews];
+    UIButton *toggle = (id)SGFirstView(home.view, ^BOOL(UIView *view) {
+        return [view isKindOfClass:UIButton.class] && [view.accessibilityLabel isEqual:@"Following"];
+    });
+    HARNESS_CHECK(toggle && !toggle.selected);
+    __weak UIControl *target = following;
+    UIAction *choose = [UIAction actionWithHandler:^(UIAction *action) { selectChip(target, YES); }];
+    [following addAction:choose forControlEvents:UIControlEventPrimaryActionTriggered];
+    [toggle sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
+    [toggle sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
+    [home viewDidLayoutSubviews];
+    BOOL (^mounted)(void) = ^BOOL {
+        return SGFirstView(list, ^BOOL(UIView *v) {
+            return [v isKindOfClass:NSClassFromString(@"SGRFollowingShelf")];
+        }) != nil;
+    };
+    HARNESS_CHECK(!toggle.selected && !mounted());
+    HARNESS_CHECK(SGRHomeShelfList(button.superview.superview) == list);
+    NSArray *mainFeed = feed;
+    NSArray *followingFeed = @[@[@"recents", @[]], feed[1], feed[2]];
+    NSArray *partial = @[NSNull.null, feed[1], feed[2], @[@"shelf", @[@"", @"Third"]], @[@"shelf", @[@"", @"Fourth"]],
+                         @[@"shelf", @[@"", @"Fifth"]], @[@"shelf", @[@"", @"Sixth"]], @[@"shelf", @[@"", @"Seventh"]]];
+    for (NSArray *homeFeed in SGHidden(SGRKeyHomeHideShortcuts) ? @[mainFeed] : @[mainFeed, partial]) {
+        feed = followingFeed;
+        apply(30);
+        waitFor(@"Following replaces shortcuts in the same feed", ^BOOL {
+            [list layoutIfNeeded];
+            return toggle.selected && mounted() && !SGRHomeShelfList(headingButton(list, 2).superview.superview);
+        });
+        feed = homeFeed;
+        apply(40);
+        waitFor(@"late shortcuts restore transparent Home without the Following shelf", ^BOOL {
+            [list layoutIfNeeded];
+            if (toggle.selected || mounted() || SGRHomeShelfList(headingButton(list, 2).superview.superview) != list) return NO;
+            for (NSInteger i = SGHidden(SGRKeyHomeHideShortcuts) ? 1 : 0; i <= 2; i++) {
+                UIView *section = [list cellForItemAtIndexPath:slot(i)].contentView.subviews.firstObject.subviews.firstObject;
+                if (![section.backgroundColor isEqual:UIColor.clearColor]) return NO;
+            }
+            return YES;
+        });
+    }
+    if (feed == partial) {
+        NSIndexPath *last = slot(partial.count - 1);
+        [list scrollToItemAtIndexPath:last atScrollPosition:UICollectionViewScrollPositionBottom animated:NO];
+        waitFor(@"partial shortcuts grid scrolled away", ^BOOL {
+            [list layoutIfNeeded];
+            return ![list.indexPathsForVisibleItems containsObject:slot(0)] && [list.indexPathsForVisibleItems containsObject:last];
+        });
+        __block BOOL resolved = NO;
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        id observer = [center addObserverForName:SGRHomeFilterResolved object:home.view queue:nil usingBlock:^(NSNotification *note) {
+            resolved = YES;
+        }];
+        UICollectionViewCell *cell = [list cellForItemAtIndexPath:last];
+        [cell setNeedsLayout];
+        [cell layoutIfNeeded];
+        waitFor(@"filter resolved with shortcuts offscreen", ^BOOL { return resolved; });
+        [center removeObserver:observer];
+        UIView *section = cell.contentView.subviews.firstObject.subviews.firstObject;
+        HARNESS_CHECK(!toggle.selected && !mounted() && SGRHomeShelfList(section) == list);
+        HARNESS_CHECK([section.backgroundColor isEqual:UIColor.clearColor]);
+        feed = followingFeed;
+        apply(50);
+        waitFor(@"Following replaces the scrolled partial snapshot", ^BOOL { return toggle.selected && mounted(); });
+        list.contentOffset = CGPointMake(0, -list.adjustedContentInset.top);
+    }
+    [following removeAction:choose forControlEvents:UIControlEventPrimaryActionTriggered];
+    [prefs removeObjectForKey:SGRKeyHomeFollowingButton];
+    [prefs removeObjectForKey:SGRKeyFeaturedReleases];
+    SGPrefsChanged();
+    selectChip(following, NO);
+    feed = followingFeed;
+    apply(3);
+    [home viewDidLayoutSubviews];
+    expectTop(top ? 1 : 0);
+    button = headingButton(list, 2);
     UIView *info = SGFirstView(button.superview, ^BOOL(UIView *v) { return [v.accessibilityIdentifier isEqual:@"Encore.Button.Tertiary"]; });
     HARNESS_CHECK(info && !menuAt(button, [info convertPoint:CGPointMake(22, 22) toView:button]));
     UIContextMenuConfiguration *config = menuAt(button, titlePoint);
@@ -202,7 +289,11 @@ static void checkShortcuts(_TtC19Home_FunkisPageImpl20FunkisViewController *home
     [home viewDidLayoutSubviews];
     HARNESS_CHECK(!menuAt(button, titlePoint) && !stale.actionHandler(stale));
     selectChip(following, NO);
+    feed = mainFeed;
+    apply(6);
     [home viewDidLayoutSubviews];
+    expectTop(top ? 1 : 0);
+    button = headingButton(list, 2);
     if (top) {
         perform(button, use);
         expectTop(2);
@@ -277,9 +368,13 @@ static void checkShortcuts(_TtC19Home_FunkisPageImpl20FunkisViewController *home
             HARNESS_CHECK(list.contentSize.height == 2200);
             HARNESS_CHECK([layout layoutAttributesForItemAtIndexPath:slot(1)].size.height == 268);
         }
+        // At zero the inset feed is already scrolled, so UIKit anchors a shelf through the swap.
+        CGFloat rest = -list.adjustedContentInset.top;
+        list.contentOffset = CGPointMake(0, rest);
         expectTop(1);
         perform(headingButton(list, 2), use);
         expectTop(2);
+        HARNESS_CHECK(list.contentOffset.y == rest);
         [list scrollToItemAtIndexPath:slot(13) atScrollPosition:UICollectionViewScrollPositionCenteredVertically animated:NO];
         waitFor(@"offscreen first shelf", ^BOOL{
             [list layoutIfNeeded];

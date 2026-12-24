@@ -462,3 +462,7 @@ int main(void) { @autoreleasepool {
     NSLog(@"PASS Search wash");
     return 0;
 } }
+#import "Redesigned/Kit/SGRGlass.h"
+UIView *SGRGlassCapsuleInside(UIView *control, const void *key, CGSize size, BOOL prominent) {
+    HARNESS_FAIL(@"unexpected suggestion glass in the wash harness");
+}

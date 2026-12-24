@@ -19,6 +19,7 @@ static const float restingOpacity = 0.42;
 @implementation SGRPageAmbient {
     SGRFlowLayer *_field;
     __weak UIImage *_sample;
+    NSString *_sampleTrack;
     NSTimer *_timer;
     BOOL _reading, _appHeld, _sceneHeld;
     uint64_t _nextReading;
@@ -130,33 +131,46 @@ static const float restingOpacity = 0.42;
 }
 
 - (void)refresh {
+    [self refreshWithPalette:nil];
+}
+
+- (void)refreshWithPalette:(SGRPalette *)palette {
     UIWindow *window = self.window;
     SPTPlayerState *state = SGPlayerState();
-    if (self.hidden || !window || CGRectIsEmpty(self.bounds) || _appHeld || _sceneHeld ||
+    NSString *track = nil;
+    UIImage *image = SGRNowPlayingArtwork(&track, NULL);
+    if (![track isEqual:SGURIString(state.track.URI)]) image = nil;
+    if (!image || image != _sample || ![track isEqual:_sampleTrack]) {
+        [self setRunning:NO];
+        _field.hidden = YES;
+        _sample = nil;
+        _sampleTrack = nil;
+    }
+    if (!image || self.hidden || !window || CGRectIsEmpty(self.bounds) || _appHeld || _sceneHeld ||
         UIApplication.sharedApplication.applicationState != UIApplicationStateActive ||
         window.windowScene.activationState != UISceneActivationStateForegroundActive ||
         !state.isPlaying || state.isPaused || SGRPlayerIsVisible() || SGRPlayerLandscapeCovers(window)) {
         [self setRunning:NO];
+        if (_field.hidden) _sample = nil;
         return;
     }
     _period = secondsPerTurn[SGRPageAmbientSpeed()];
-    NSString *track = nil;
-    UIImage *image = SGRNowPlayingArtwork(&track, NULL);
-    if (![track isEqual:SGURIString(state.track.URI)]) image = nil;
-    if (!image || image != _sample) {
-        [self setRunning:NO];
-        _field.hidden = YES;
+    if (!_sample) {
         _sample = image;
-        if (!image) return;
+        _sampleTrack = [track copy];
         __weak typeof(self) weakSelf = self;
         [SGRPalette paletteForImage:image request:(SGRPaletteRequest){.flow = YES} completion:^(SGRPalette *palette) {
             typeof(self) view = weakSelf;
-            if (!view || view->_sample != image || !palette.flowColors) return;
-            [view->_field setColors:palette.flowColors animated:NO];
-            view->_field.hidden = NO;
-            [view refresh];
+            if (view && view->_sample == image && [track isEqual:view->_sampleTrack])
+                [view refreshWithPalette:palette];
         }];
-    } else [self setRunning:!_field.hidden && !UIAccessibilityIsReduceMotionEnabled() && !SGRMotionHeldForPowerOrHeat()];
+        return;
+    }
+    if (palette.flowColors) {
+        [_field setColors:palette.flowColors animated:NO];
+        _field.hidden = NO;
+    }
+    [self setRunning:!_field.hidden && !UIAccessibilityIsReduceMotionEnabled() && !SGRMotionHeldForPowerOrHeat()];
 }
 
 - (void)didMoveToWindow {

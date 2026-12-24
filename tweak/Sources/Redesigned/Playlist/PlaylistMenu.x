@@ -41,7 +41,7 @@ static NSString *const kMixIdentifier = @"ListPlatform.ToolbarActions.MixButton"
 
 // The sheet's own measures and type: this draws on Spotify's sheet, not on a page of the redesign's, so it
 // takes the sheet's side margin and row height rather than the Kit's tokens, as Speed and pitch does.
-static const CGFloat kRowHeight = 56, kSideMargin = 16, kGlyphSide = 24, kGlyphGap = 16;
+static const CGFloat kMinRowHeight = 56, kVerticalInset = 8, kSideMargin = 16, kGlyphSide = 24, kGlyphGap = 16;
 
 static char kToolbarKey, kSortKey, kBlockKey, kDecidedKey;
 
@@ -165,8 +165,6 @@ void SGRPlaylistTakeCuration(UIView *cell) {
 
     _word = [UILabel new];
     _word.textColor = UIColor.whiteColor;
-    _word.font = [UIFont systemFontOfSize:[UIFont preferredFontForTextStyle:UIFontTextStyleBody].pointSize
-                                   weight:UIFontWeightRegular];
     _word.userInteractionEnabled = NO;
     [self addSubview:_word];
 
@@ -178,10 +176,12 @@ void SGRPlaylistTakeCuration(UIView *cell) {
     return self;
 }
 
-- (void)showWord:(NSString *)word symbol:(NSString *)symbol {
-    if (![_word.text isEqualToString:word]) {
+- (void)showWord:(NSString *)word symbol:(NSString *)symbol font:(UIFont *)font {
+    if (![_word.font isEqual:font] || ![_word.text isEqualToString:word]) {
+        _word.font = font;
         _word.text = word;
         self.accessibilityLabel = word;
+        [self setNeedsLayout];
     }
     if (!_glyph.image) _glyph.image = [UIImage systemImageNamed:symbol];
 }
@@ -212,12 +212,13 @@ void SGRPlaylistTakeCuration(UIView *cell) {
 
 @interface SGRMenuBlock : UIView
 @property (nonatomic, weak) UIViewController *menu;
-- (void)showSort:(UIView *)sort mix:(UIView *)mix;
+- (void)showSort:(UIView *)sort mix:(UIView *)mix traits:(UITraitCollection *)traits;
 - (CGFloat)wantedHeight;
 @end
 
 @implementation SGRMenuBlock {
     SGRMenuRow *_sort, *_mix;
+    CGFloat _rowHeight;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -237,11 +238,13 @@ void SGRPlaylistTakeCuration(UIView *cell) {
 // The glyphs are the system's rather than Spotify's: Encore draws its own into a view of its own, and a
 // copy of one is a snapshot to keep right, where these two say the same thing on every build. The words
 // stay Spotify's, so the rows are in the app's language.
-- (void)showSort:(UIView *)sort mix:(UIView *)mix {
+- (void)showSort:(UIView *)sort mix:(UIView *)mix traits:(UITraitCollection *)traits {
+    UIFont *font = [UIFont preferredFontForTextStyle:UIFontTextStyleBody compatibleWithTraitCollection:traits];
+    _rowHeight = MAX(kMinRowHeight, ceil(font.lineHeight) + 2 * kVerticalInset);
     _sort.pill = sort;
     _mix.pill = mix;
-    if (sort) [_sort showWord:pillWord(sort) symbol:@"arrow.up.arrow.down"];
-    if (mix) [_mix showWord:pillWord(mix) symbol:@"slider.horizontal.3"];
+    if (sort) [_sort showWord:pillWord(sort) symbol:@"arrow.up.arrow.down" font:font];
+    if (mix) [_mix showWord:pillWord(mix) symbol:@"slider.horizontal.3" font:font];
     _sort.hidden = sort == nil;
     _mix.hidden = mix == nil;
     [self setNeedsLayout];
@@ -249,8 +252,14 @@ void SGRPlaylistTakeCuration(UIView *cell) {
 
 - (CGFloat)wantedHeight {
     CGFloat height = 0;
-    for (SGRMenuRow *row in @[_sort, _mix]) height += row.hidden ? 0 : kRowHeight;
+    for (SGRMenuRow *row in @[_sort, _mix]) height += row.hidden ? 0 : _rowHeight;
     return height;
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (![previous.preferredContentSizeCategory isEqual:self.traitCollection.preferredContentSizeCategory])
+        [self.menu.viewIfLoaded setNeedsLayout];
 }
 
 - (void)layoutSubviews {
@@ -258,8 +267,8 @@ void SGRPlaylistTakeCuration(UIView *cell) {
     CGFloat y = 0;
     for (SGRMenuRow *row in @[_sort, _mix]) {
         if (row.hidden) continue;
-        row.frame = CGRectMake(0, y, self.bounds.size.width, kRowHeight);
-        y += kRowHeight;
+        row.frame = CGRectMake(0, y, self.bounds.size.width, _rowHeight);
+        y += _rowHeight;
     }
 }
 
@@ -354,16 +363,16 @@ static void install(UIViewController *menu) {
     UIView *sort = nil, *mix = nil;
     pillsIn(curationIn(page), &sort, &mix);
     sort = objc_getAssociatedObject(page, &kSortKey) ?: sort;
-    [block showSort:sort mix:mix];
+    [block showSort:sort mix:mix traits:table.traitCollection];
     // Nothing to show yet is not an answer: the page fills in as it lays out, and the next pass is asked
     // again rather than the sheet being written off.
     CGFloat height = [block wantedHeight];
     if (height < 1) return;
 
-    CGRect frame = CGRectMake(0, 0, width, height);
+    CGSize size = CGSizeMake(width, height);
     UIView *placed = inFooter ? table.tableFooterView : table.tableHeaderView;
-    if (placed == block && CGRectEqualToRect(block.frame, frame)) return;
-    block.frame = frame;
+    if (placed == block && CGSizeEqualToSize(block.bounds.size, size)) return;
+    block.frame = (CGRect){block.frame.origin, size};
     if (inFooter) table.tableFooterView = block;
     else table.tableHeaderView = block;
     [table invalidateIntrinsicContentSize];

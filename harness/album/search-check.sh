@@ -8,11 +8,13 @@ SDK=$(xcrun --sdk macosx --show-sdk-path)
 APP="$OUT/AlbumSearch.app"
 mkdir -p "$APP/Contents/MacOS"
 "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Shared/AlbumSearch/AlbumSearch.x" > "$OUT/AlbumSearch.inc"
+sed '/^%hook/,$d' "$SRC/Shared/LikedSongs/LikedSelection.x" > "$OUT/LikedSelection.m"
 xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -fobjc-arc -Werror -Wno-deprecated-declarations \
     -isysroot "$SDK" -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" \
-    -I"$SRC" -I"$SRC/Shared/AlbumSearch" -I"$OUT" -Wl,-dead_strip \
+    -I"$SRC" -I"$SRC/Shared/AlbumSearch" -I"$SRC/Shared/LikedSongs" -I"$OUT" -Wl,-dead_strip \
     "$HERE/../catalyst-start.c" "$HERE/search-check.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGViewTree.m" \
     "$SRC/Shared/LikedSongs/LikedSearch.m" "$SRC/Shared/LikedSongs/ArtistList.m" "$SRC/Shared/AdBlock/Protobuf.m" \
+    "$OUT/LikedSelection.m" "$SRC/Shared/LikedSongs/LikedMarks.m" "$SRC/Shared/SpotifyMetadata/SGSpotifyCounts.m" "$SRC/Core/SGDataRoot.m" \
     -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics -o "$APP/Contents/MacOS/AlbumSearch"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

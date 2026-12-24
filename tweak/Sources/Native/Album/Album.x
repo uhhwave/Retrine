@@ -16,6 +16,7 @@
 #import "Native/Appearance/NativePreferences.h"
 #import "Native/Appearance/HeaderBackdrop.h"
 #import "Shared/AppBackground/SGAppBackground.h"
+#import "Shared/AlbumQueue/AlbumQueue.h"
 
 static UIView *albumPageOf(UIView *view) {
     for (UIView *v = view.superview; v; v = v.superview) {
@@ -34,6 +35,9 @@ static const SGNativeMarkerRule buttons[] = {
 };
 
 static unsigned buttonMask, sectionMask;
+static BOOL downloadMenu;
+static char kMovedDownload;
+static NSHashTable<UIView *> *albumPages;
 
 static BOOL buttonHidden(UIView *action) {
     NSString *ident = action.subviews.firstObject.accessibilityIdentifier;
@@ -43,21 +47,45 @@ static BOOL buttonHidden(UIView *action) {
     return NO;
 }
 
+static void applyButtons(UIStackView *row) {
+    UIView *download = nil, *more = nil;
+    BOOL any = NO;
+    for (UIView *action in row.subviews) {
+        if (buttonHidden(action)) any = YES;
+        NSString *identifier = action.subviews.firstObject.accessibilityIdentifier;
+        if ([identifier hasPrefix:@"DownloadButton.Granular"]) download = action;
+        if ([identifier hasPrefix:SGAlbumQueueButtonPrefix]) more = action;
+    }
+    if ((!any && !download) || !albumPageOf(row)) return;
+    BOOL moved = downloadMenu && more && !buttonHidden(more) && !more.hidden &&
+        SGAlbumDownloadMoves(more.subviews.firstObject, download.subviews.firstObject);
+    BOOL wasMoved = objc_getAssociatedObject(row, &kMovedDownload) != nil;
+    if (moved != wasMoved) objc_setAssociatedObject(row, &kMovedDownload, moved ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for (UIView *action in row.subviews) {
+        if (action == download && (moved || wasMoved || (downloadMenu && buttonHidden(action)))) {
+            BOOL hidden = downloadMenu ? moved : buttonHidden(action);
+            if (action.hidden != hidden) action.hidden = hidden;
+        } else if (buttonHidden(action)) action.hidden = YES;
+    }
+}
+
 // The buttons arrive after the page has laid out, and a row that keeps its size lays nothing else out.
 %hook UIStackView
 - (void)layoutSubviews {
     %orig;
-    if (!buttonMask) return;
-    BOOL any = NO;
-    for (UIView *action in self.subviews) {
-        if ((any = buttonHidden(action))) break;
-    }
-    if (!any || !albumPageOf(self)) return;
-    for (UIView *action in self.subviews) {
-        if (buttonHidden(action)) action.hidden = YES;
-    }
+    if (buttonMask || downloadMenu || objc_getAssociatedObject(self, &kMovedDownload)) applyButtons(self);
 }
 %end
+
+static void refreshDownload(UIView *page) {
+    UIView *button = SGFirstView(page, ^BOOL(UIView *v) {
+        return [v.accessibilityIdentifier hasPrefix:@"DownloadButton.Granular"];
+    });
+    UIView *row = button.superview.superview;
+    if (![row isKindOfClass:UIStackView.class]) return;
+    applyButtons((UIStackView *)row);
+    [row layoutIfNeeded];
+}
 
 #pragma mark - the cover behind the header
 
@@ -81,6 +109,7 @@ static void applyBackdrop(UIView *page) {
 %hook _TtC28CreativeWorkPlatform_PageKit24CreativeWorkTemplateView
 - (void)layoutSubviews {
     %orig;
+    [albumPages addObject:(UIView *)self];
     applyBackdrop((UIView *)self);
 }
 %end
@@ -145,9 +174,15 @@ static BOOL collapsed(UICollectionViewCell *cell, NSIndexPath *path) {
 
 %ctor {
     if (!SGNativeUI()) return;
+    albumPages = [NSHashTable weakObjectsHashTable];
     SGObserveNativePreferences(^{
         sectionMask = SGNativeSectionMask(sections, kSections);
         buttonMask = SGNativeMarkerMask(buttons, sizeof(buttons) / sizeof(*buttons));
+        BOOL move = SGFlag(SGKeyAlbumDownloadMenu, NO);
+        if (move != downloadMenu) {
+            downloadMenu = move;
+            for (UIView *page in albumPages.allObjects) refreshDownload(page);
+        }
     });
     %init;
     SGRequireClasses(@[

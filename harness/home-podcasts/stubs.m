@@ -15,6 +15,11 @@ BOOL SGRedesignedUI(void) { return YES; }
 BOOL SGRedesignAvailable(void) { return YES; }
 SGPaneKind SGGlassPaneKind(void) { return SGPaneSystem; }
 BOOL SGRHomeLook(void) { return NO; }
+#ifndef SGRHomeLook
+id SGRHomeFeedReceipt(UICollectionView *list) { return nil; }
+NSArray *SGRHomeFeedModel(UICollectionView *list) { return nil; }
+#endif
+UIView *SGRRadioHomeShelf(void) { return nil; }
 id SGRHomeArtworkSlots(UICollectionView *list, NSIndexPath **banner, NSIndexPath **shelf, NSIndexPath **playlist) { return nil; }
 UIFont *SGCategoryCappedFont(UIFontTextStyle style, UIFontWeight weight, UIContentSizeCategory largest) { return [UIFont systemFontOfSize:17 weight:weight]; }
 UIView *SGRGlassCapsuleInside(UIView *control, const void *key, CGSize size, BOOL prominent) { return nil; }

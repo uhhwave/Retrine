@@ -8,11 +8,16 @@ static inline CGFloat SGSearchScrollDistance(UIScrollView *scroll) {
     return scroll ? scroll.contentOffset.y + scroll.adjustedContentInset.top : 0;
 }
 
-typedef BOOL (^SGAlbumTrackPlayback)(NSArray<NSString *> *uris, NSURL *selected);
+@class SGLikedSelection;
+typedef BOOL (^SGAlbumTrackPlayback)(NSArray<NSString *> *uris, NSUInteger index);
 
 @interface SGTrackSearchResults : UIView
 @property (nonatomic, copy) dispatch_block_t cancelRequest;
 @property (nonatomic, copy) NSArray<UIAction *> *(^albumMenu)(NSString *uri);
+@property (nonatomic, weak) SGLikedSelection *selection;
+@property (nonatomic, readonly) UITableView *results;
+@property (nonatomic, readonly) NSArray<NSString *> *matches;
+- (void)showSelectionMenu:(UIMenu *)menu;
 - (void)followAlbumOverlay:(UIScrollView *)overlay list:(UIScrollView *)list;
 - (void)showOn:(UIView *)root playAlbumTrack:(SGAlbumTrackPlayback)play;
 - (void)setTracks:(NSArray<NSString *> *)uris metadata:(NSDictionary<NSString *, NSArray<NSString *> *> *)metadata;

@@ -1,14 +1,18 @@
+import errno
 import importlib.util
 import io
 import json
 import os
 import plistlib
+import select
+import shutil
 import signal
+import sqlite3
 import subprocess
 import sys
 import threading
 import time
-from contextlib import nullcontext, redirect_stderr, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stderr, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import MappingProxyType, SimpleNamespace
@@ -22,10 +26,25 @@ planner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(planner)
 
 
+receipt_snapshots = planner.receipt_snapshots
+REGISTRY = {h["name"]: h for h in planner.HARNESSES}
+LOCALES = ("en", "ko", "es", "vi", "ru", "zh-Hans", "cs", "uk")
+
+
+def locale_table(locale):
+    return f"tweak/layout/Library/Application Support/Retrine.bundle/{locale}.lproj/Localizable.strings"
+
+
 def setUpModule():
-    env = patch.dict(os.environ, VITRINE_BUILD_LEASE_BIN=os.devnull, VITRINE_BUILD_LEASE_HELD="0")
+    tmp = TemporaryDirectory()
+    unittest.addModuleCleanup(tmp.cleanup)
+    env = patch.dict(os.environ, VITRINE_BUILD_LEASE_BIN=os.devnull, VITRINE_BUILD_LEASE_HELD="0",
+                     VITRINE_RECEIPT_DIR=tmp.name, GITHUB_STEP_SUMMARY="")
     env.start()
     unittest.addModuleCleanup(env.stop)
+    snapshots = patch.object(planner, "receipt_snapshots", return_value={})
+    snapshots.start()
+    unittest.addModuleCleanup(snapshots.stop)
 
 
 class BuildLease(unittest.TestCase):
@@ -37,36 +56,86 @@ class BuildLease(unittest.TestCase):
             ]:
                 with self.subTest(entry=entry):
                     self.assertEqual(planner.build_lease_slots([{}, entry]), slots)
-        self.assertEqual(planner.build_lease_slots([{}, {}, {}]), 2)
+        self.assertEqual(planner.build_lease_slots([{}, {"kind": "host"}, {"kind": "catalyst"}]), 1)
 
-    def test_wraps_entire_selection_with_original_cli(self):
-        with TemporaryDirectory() as home:
-            lease = Path(home) / ".local/bin/vitrine-build-lease"
-            lease.parent.mkdir(parents=True)
-            lease.touch(mode=0o700)
-            for held, names, slots, summary in [
-                ("0", "DJ queue,dj-queue,Flag catalog", "1", "DJ queue +1"),
-                ("0", "Tab organizer backup", "2", "Tab organizer backup"),
-                ("1", "DJ queue,Flag catalog,Fluid clips", "2", "DJ queue +2"),
-            ]:
-                argv = ["run", "--shard", "1/2", "--fail-fast", "-j3", "--names", names]
-                with self.subTest(names=names), patch.dict(os.environ, HOME=home,
-                                                           VITRINE_BUILD_LEASE_BIN=str(lease) if held == "1" else "",
-                                                           VITRINE_BUILD_LEASE_HELD=held), \
-                        patch.object(planner, "run_harness", side_effect=AssertionError("unleased harness")), \
-                        patch.object(os, "execve", side_effect=SystemExit) as execute, self.assertRaises(SystemExit):
-                    planner.main(argv)
-                command = execute.call_args.args[1]
-                self.assertEqual(command[:4], [str(lease), "run", "--slots", slots])
-                self.assertEqual(command[command.index("--name") + 1], "harness-plan:" + summary)
-                if held == "1":
-                    self.assertGreater(float(command[command.index("--timeout") + 1]), 0)
-                else:
-                    self.assertNotIn("--timeout", command)
-                self.assertEqual(command[command.index("--") + 1:], [sys.executable, planner.__file__, *argv])
+    def mixed_run(self, held="0", *, jobs=1, failure=None, lease=True, fast=False):
+        events = []
+        entries = [dict(name="Sim", dir="sim", simulator=True, run="sim"),
+                   dict(name="Host", dir="host", run="host"), dict(name="Other", dir="other", run="other")]
+
+        def launch(command, **kwargs):
+            slots = command[command.index("--slots") + 1]
+            self.assertEqual("--timeout" in command, held == "1")
+            events.append("acquire " + slots)
+
+            def wait():
+                with patch.dict(os.environ, VITRINE_BUILD_LEASE_HELD=slots):
+                    if failure == ("lease", slots):
+                        return 124
+                    code = planner.main(command[command.index(planner.__file__) + 1:])
+                events.append("release " + slots)
+                return code
+
+            return SimpleNamespace(wait=wait)
+
+        def run(command, **kwargs):
+            events.append(command)
+            if failure == ("signal", command):
+                raise planner.HarnessInterrupted(signal.SIGTERM)
+            return int(command == failure)
+
+        def pool():
+            events.append("pool")
+            return nullcontext()
+
+        out = io.StringIO()
+        with TemporaryDirectory() as root:
+            summary = Path(root) / "summary"
+            with patch.dict(os.environ, VITRINE_BUILD_LEASE_BIN=sys.executable if lease else os.devnull,
+                            VITRINE_BUILD_LEASE_HELD=held, HOME=root, GITHUB_STEP_SUMMARY=str(summary)), \
+                    patch.multiple(planner, HARNESSES=entries, run_harness=run, simulator_pool=pool), \
+                    patch.object(subprocess, "Popen", launch), redirect_stdout(out), redirect_stderr(io.StringIO()):
+                flags = ["--fail-fast"] if fast else []
+                code = planner.main(["run", "--shard", "1/2", "-j", str(jobs), *flags,
+                                     "--names", "Sim,Host,host,Other"])
+            table = summary.read_text()
+            self.assertIn("## Harnesses 1/2", table)
+            for text in (table, out.getvalue()):
+                self.assertEqual([row.split(" | ")[0][2:] for row in text.splitlines()
+                                  if row.startswith("| ")][2:], ["Sim", "Host", "Other"])
+        return code, events, table
+
+    def test_mixed_releases_before_upgrade_and_respects_parent(self):
+        for held, expected in [
+            ("0", ["acquire 1", "host", "other", "release 1", "acquire 2", "pool", "sim", "release 2"]),
+            ("1", ["host", "other", "acquire 2", "pool", "sim", "release 2"]),
+            ("2", ["host", "other", "pool", "sim"]),
+        ]:
+            with self.subTest(held=held):
+                code, events, table = self.mixed_run(held)
+                self.assertEqual((code, events), (0, expected))
+                self.assertEqual(table.count("| PASS |"), 3)
+
+    def test_host_failure_never_starts_simulator(self):
+        for jobs in (1, 2):
+            for lease in (True, False):
+                for fast in (True, False):
+                    with self.subTest(jobs=jobs, lease=lease, fast=fast):
+                        code, events, table = self.mixed_run(jobs=jobs, lease=lease, fast=fast, failure="host")
+                        self.assertEqual(code, 1)
+                        self.assertNotIn("acquire 2", events)
+                        self.assertNotIn("pool", events)
+                        self.assertIn("| Sim | SKIPPED |", table)
+                        if not fast:
+                            self.assertIn("| Other | PASS |", table)
+
+    def test_phase_interrupt_and_lease_errors_propagate(self):
+        for phase, slot in (("host", "1"), ("sim", "2")):
+            self.assertEqual(self.mixed_run(failure=("signal", phase))[0], 143)
+            self.assertEqual(self.mixed_run(failure=("lease", slot))[0], 124)
 
     def test_held_slots_and_missing_binary_respect_jobs(self):
-        entries = [dict(name=n, dir=n, run=n, weight=1) for n in ("A", "B")]
+        entries = [dict(name=n, dir=n, run=n, weight=1) for n in ("A", "B", "C")]
         with TemporaryDirectory() as home:
             for held, flags, parallel in [("0", [], True), ("1", [], False), ("1", ["--jobs", "2"], True),
                                           ("2", [], True)]:
@@ -80,10 +149,287 @@ class BuildLease(unittest.TestCase):
                 with self.subTest(held=held, flags=flags), patch.object(planner, "HARNESSES", entries), \
                         patch.dict(os.environ, HOME=home, GITHUB_STEP_SUMMARY="", VITRINE_BUILD_LEASE_BIN=lease,
                                    VITRINE_BUILD_LEASE_HELD=held), patch.object(planner, "DEFAULT_JOBS", 2), \
-                        patch.object(os, "execve", side_effect=AssertionError("unexpected lease")), \
+                        patch.object(subprocess, "Popen", side_effect=AssertionError("unexpected lease")), \
                         patch.object(planner, "run_harness", run), redirect_stdout(io.StringIO()):
-                    self.assertEqual(planner.main(["run", *flags, "--names", "A,B"]), 0)
+                    self.assertEqual(planner.main(["run", *flags, "--names", "A,B,C"]), 0)
                     self.assertEqual(modes, {parallel})
+
+
+class Receipts(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name) / "repo"
+        self.store = Path(tmp.name) / "receipts"
+        self.host = dict(name="Demo", dir="demo", run="host", inputs=["tweak/Sources/Demo.h"])
+        self.sim = dict(name="Tablet", dir="demo", run="tablet", simulator=True, mixed=True,
+                        inputs=["tweak/Sources/Demo.h"])
+        self.entries = [self.host, self.sim]
+        self.files = ["harness/demo/fixture", "harness/sim-pool.py", "tweak/Makefile",
+                      "tweak/Sources/Demo.h", planner.PLANNER_PATH]
+        for file in self.files:
+            path = self.root / file
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        (self.root / ".gitignore").write_text("*.ignored\n")
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        self.runtime = "A"
+        for mock in (patch.dict(os.environ, HOME=tmp.name, VITRINE_RECEIPT_DIR=str(self.store)),
+                     patch.multiple(planner, REPO=self.root, HARNESSES=self.entries,
+                                    receipt_snapshots=receipt_snapshots,
+                                    receipt_runtime=lambda sim: ["sim" if sim else "host", self.runtime]),
+                     patch.object(planner, "print_new_crashes"), patch.object(planner, "simulator_pool")):
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def run_names(self, names="Demo", reuse=False, result=0, jobs=1):
+        flags = ["--reuse-receipts"] if reuse else []
+        self.out, self.err = io.StringIO(), io.StringIO()
+        with redirect_stdout(self.out), redirect_stderr(self.err), \
+                patch.object(planner, "run_harness", side_effect=result if not isinstance(result, int) else None,
+                             return_value=result) as run:
+            code = planner.main(["run", "-j", str(jobs), "--names", names, *flags])
+        self.executed = [call.args[0] for call in run.call_args_list]
+        return code
+
+    def test_reuse_without_lease_survives_worktree_and_generated_files(self):
+        self.assertEqual(self.run_names(), 0)
+        for file in ("__pycache__/code", "build/output", ".build/output", "data.ignored"):
+            path = self.root / "harness/demo" / file
+            path.parent.mkdir(exist_ok=True)
+            path.touch()
+        (self.root / planner.PLANNER_PATH).write_text("changed")
+        copy = shutil.copytree(self.root, self.root.parent / "copy")
+        with patch.object(planner, "REPO", copy), patch.dict(os.environ, VITRINE_BUILD_LEASE_BIN=sys.executable), \
+                patch.object(planner, "leased_phase", side_effect=AssertionError("unexpected lease")):
+            self.assertEqual(self.run_names(reuse=True), 0)
+        self.assertEqual(self.executed, [])
+        self.assertIn("=== Demo: REUSED (receipt)", self.out.getvalue())
+        self.assertIn("| Demo | REUSED (receipt) |", self.out.getvalue())
+
+    def test_file_registry_mode_and_runtime_changes_invalidate(self):
+        self.host["simulator"] = "DEMO_SIM"
+        self.assertEqual(self.run_names(), 0)
+        for file in self.files[:-1]:
+            with self.subTest(file=file):
+                (self.root / file).write_text("changed")
+                self.assertEqual(self.run_names(reuse=True), 0)
+                self.assertEqual(self.executed, ["host"])
+        self.host["run"] = "updated"
+        self.assertEqual(self.run_names(reuse=True), 0)
+        self.assertEqual(self.executed, ["updated"])
+        self.runtime = "B"
+        self.assertEqual(self.run_names(reuse=True), 0)
+        self.assertEqual(self.executed, ["updated"])
+        with patch.dict(os.environ, DEMO_SIM="1"):
+            self.assertEqual(self.run_names(reuse=True), 0)
+            self.assertEqual(self.executed, ["updated"])
+
+    def test_locale_edit_invalidates_the_receipts_of_its_readers(self):
+        for locale in LOCALES:
+            table = self.root / locale_table(locale)
+            table.parent.mkdir(parents=True)
+            table.touch()
+        for name, script, read in (("SponsorBlock screens", "harness/onboarding/sponsorblock-check.sh", LOCALES),
+                                   ("Update page", "harness/update/page-check.sh", ("en", "ko"))):
+            self.entries.append(REGISTRY[name])
+            (self.root / script).parent.mkdir()
+            (self.root / script).touch()
+            self.assertEqual(self.run_names(name), 0)
+            for locale in LOCALES:
+                with self.subTest(name=name, locale=locale):
+                    (self.root / locale_table(locale)).write_text(f"edited for {name}")
+                    self.assertEqual(self.run_names(name, reuse=True), 0)
+                    self.assertEqual(self.executed, ["sh " + script] if locale in read else [])
+
+    def test_imported_header_edit_invalidates_selected_receipt(self):
+        self.host.pop("inputs")
+        self.host["run"] = "bash harness/demo/build.sh"
+        (self.root / "harness/demo/build.sh").write_text("clang harness/demo/use.m\n")
+        header = self.root / "tweak/Sources/Demo.h"
+        header.write_text("#define SGProbe 1\n")
+        (self.root / "harness/demo/use.m").write_text('#import "Demo.h"\nint n = SGProbe;\n')
+        self.assertEqual(self.run_names(), 0)
+        header.write_text("#define SGProbe 2\n")
+        with patch.object(subprocess, "check_output", return_value=b"#define SGProbe 1\n"):
+            selected, _, _ = planner.plan(planner.build_index(), ["tweak/Sources/Demo.h"], False, base="a"*40)
+        self.assertIn("Demo", [h["name"] for h in selected])
+        self.assertEqual(self.run_names(reuse=True), 0)
+        self.assertEqual(self.executed, ["bash harness/demo/build.sh"])
+
+    def test_reduced_runs_do_not_cover_normal_run(self):
+        for flag in ("HARNESS_DEVICE_PHASE", "SG_LYRICS_CLOCK_ONLY", "ONLY_GUARD", "OFFLINE_PREMIUM_CASES",
+                     "MEANING_UI_ONLY", "REVIEW_REGRESSIONS", "PLAYER_MAIN", "ARTIST_SKIP_SOURCE", "ARTIST_SKIP"):
+            with self.subTest(flag=flag), patch.dict(os.environ, {flag: "1"}):
+                self.assertEqual(self.run_names(reuse=True), 0)
+                self.assertEqual(self.executed, ["host"])
+        self.assertEqual(self.run_names(reuse=True), 0)
+        self.assertEqual(self.executed, ["host"])
+
+    def test_rerun_failure_invalidates_previous_pass(self):
+        self.assertEqual(self.run_names(), 0)
+        self.assertEqual(self.run_names(result=1), 1)
+        self.assertEqual(self.run_names(reuse=True), 0)
+        self.assertEqual(self.executed, ["host"])
+
+    def test_newer_failure_after_unlock_cannot_be_overwritten_by_ongoing_phase(self):
+        self.entries.append(dict(name="Later", dir="demo", run="later"))
+        original = planner.harness_locks
+        for name, selection, jobs in (("Demo", "Demo,Later", 1), ("Demo", "Demo,Later", 2),
+                                      ("Tablet", "Tablet", 1)):
+            failures = []
+
+            @contextmanager
+            def interleave(harness, **kwargs):
+                with original(harness, **kwargs):
+                    yield
+                if harness["name"] == name and not failures:
+                    if name == "Tablet" and not list(self.store.glob("tablet/*.json")):
+                        return
+                    with patch.object(planner, "harness_locks", original), \
+                            patch.object(planner, "run_harness", return_value=1):
+                        failures.append(planner.main(["run", "-j1", "--names", name]))
+
+            with self.subTest(name=name, jobs=jobs), patch.object(planner, "harness_locks", interleave):
+                self.assertEqual(self.run_names(selection, jobs=jobs), 0)
+                self.assertEqual(failures, [1])
+            self.assertEqual(self.run_names(name, reuse=True), 0)
+            self.assertTrue(self.executed)
+
+    def test_digest_error_does_not_prevent_other_invalidation_or_publication(self):
+        self.entries.append(dict(name="Other", dir="other", run="other", inputs=["tweak/Sources/Demo.h"]))
+        self.assertEqual(self.run_names(), 0)
+        original = planner.git_paths
+
+        def deleted_file(*args):
+            paths = original(*args)
+            if args[0] == "ls-files":
+                paths.add("harness/other/deleted")
+            return paths
+
+        with patch.object(planner, "git_paths", deleted_file):
+            self.assertEqual(self.run_names("Other,Demo", result=[0, 1]), 1)
+            self.assertIn("deleted", self.err.getvalue())
+            self.assertEqual(self.run_names("Other,Demo", reuse=True), 0)
+            self.assertEqual(self.executed, ["other", "host"])
+            self.assertEqual(self.run_names("Other,Demo", reuse=True), 0)
+            self.assertEqual(self.executed, ["other"])
+            self.assertEqual(self.check("--scope", "host")[0], 2)
+
+    def test_simctl_child_override_does_not_cover_normal_app(self):
+        with patch.dict(os.environ, SIMCTL_CHILD_HARNESS_VOLUME="0"):
+            self.assertEqual(self.run_names("Tablet"), 0)
+        self.assertEqual(self.run_names("Tablet", reuse=True), 0)
+        self.assertEqual(self.executed, ["export HARNESS_DEVICE_PHASE=iphone; tablet",
+                                         "export HARNESS_DEVICE_PHASE=ipad; tablet"])
+
+    def test_invalid_python_runner_warns_and_runs_but_cannot_certify(self):
+        self.host["run"] = "python3 harness/demo/broken.py"
+        (self.root / "harness/demo/broken.py").write_text("if :\n")
+        self.entries.append(dict(name="Other", dir="other", run="other"))
+        self.assertEqual(self.run_names("Demo,Other", reuse=True, jobs=2), 0)
+        self.assertCountEqual(self.executed, ["python3 harness/demo/broken.py", "other"])
+        self.assertIn("invalid syntax", self.err.getvalue())
+        self.assertEqual(self.check()[0], 2)
+        self.assertIn("broken.py", self.err.getvalue())
+        self.assertNotIn("Traceback", self.err.getvalue())
+
+    def test_mixed_requires_both_passes(self):
+        for results in ([1, 0], [0, 1]):
+            self.assertEqual(self.run_names("Tablet", result=results), 1)
+            self.assertEqual(list(self.store.rglob("*.json")), [])
+        self.assertEqual(self.run_names("Tablet", result=[0, 0]), 0)
+        self.assertEqual(self.run_names("Tablet", reuse=True), 0)
+        self.assertEqual(self.executed, [])
+
+    def test_inputs_changing_during_run_record_neither_digest(self):
+        def change(command):
+            (self.root / "harness/demo/fixture").write_text("changed")
+            return 0
+
+        self.assertEqual(self.run_names(result=change), 0)
+        self.assertEqual(list(self.store.rglob("*.json")), [])
+
+    def test_unreadable_malformed_and_mismatched_receipts_rerun(self):
+        self.assertEqual(self.run_names(), 0)
+        path, = self.store.rglob("*.json")
+        good = json.loads(path.read_text())
+        for bad in ("{", "[]", json.dumps(dict(good, name="other")), json.dumps(dict(good, digest="x")),
+                    json.dumps(dict(good, runtime=["other"])), json.dumps(dict(good, timestamp=None))):
+            path.write_text(bad)
+            self.assertEqual(self.run_names(reuse=True), 0)
+            self.assertEqual(self.executed, ["host"])
+        path.unlink()
+        path.mkdir()
+        self.assertEqual(self.run_names(reuse=True), 0)
+        self.assertEqual(self.executed, ["host"])
+        self.assertIn("warning:", self.err.getvalue())
+
+    def test_digest_and_atomic_write_failures_do_not_change_result(self):
+        self.assertEqual(self.run_names(), 0)
+        with patch.object(planner, "receipt_runtime", side_effect=OSError("no toolchain")):
+            self.assertEqual(self.run_names(reuse=True), 0)
+            self.assertEqual(self.executed, ["host"])
+            self.assertIn("no toolchain", self.err.getvalue())
+        with patch.object(Path, "replace", side_effect=OSError("disk full")):
+            self.assertEqual(self.run_names(), 0)
+            self.assertIn("disk full", self.err.getvalue())
+        self.assertFalse(any(path.is_file() for path in self.store.rglob("*")))
+
+    def check(self, *flags, changed="tweak/Sources/Demo.h", actual="b", dirty=False, drift=None):
+        original = subprocess.check_output
+        evaluated = False
+
+        def git(command, **kwargs):
+            nonlocal evaluated
+            if command[1] == "rev-parse":
+                if evaluated and drift == "head":
+                    return "c" * 40
+                return (actual if command[-1].startswith("HEAD") else command[-1][0]) * 40
+            if command[1] == "status" and not dirty:
+                return b" M harness/demo/fixture" if evaluated and drift == "tree" else b""
+            if command[1] == "diff":
+                evaluated = True
+                self.assertIn("--no-renames", command)
+                return changed.encode()
+            if command[1] == "show":
+                if command[2].endswith(":tweak/Sources/Demo.h"):
+                    return b""
+                self.assertEqual(command[2], "a" * 40 + ":" + planner.PLANNER_PATH)
+                return b"HARNESSES = []\n"
+            return original(command, **kwargs)
+
+        out, self.err = io.StringIO(), io.StringIO()
+        with patch.object(subprocess, "check_output", git), redirect_stdout(out), redirect_stderr(self.err):
+            code = planner.main(["check-receipts", "--base", "a" * 40, "--head", "b" * 40, *flags])
+        return code, out.getvalue()
+
+    def test_check_rejects_head_or_worktree_drift_during_evaluation(self):
+        self.assertEqual(self.run_names(), 0)
+        for drift in ("head", "tree"):
+            with self.subTest(drift=drift):
+                self.assertEqual(self.check("--scope", "host", drift=drift)[0], 2)
+                self.assertIn("working tree", self.err.getvalue())
+
+    def test_check_reports_covered_missing_scopes_and_tiers(self):
+        self.assertEqual(self.run_names(), 0)
+        code, report = self.check("--json")
+        self.assertEqual((code, json.loads(report)), (1, {"covered": ["Demo"], "missing": ["Tablet"]}))
+        self.assertEqual(self.check("--scope", "host")[0], 0)
+        self.assertIn("Tablet", self.check("--scope", "sim")[1])
+        with patch.object(planner, "WEEKLY_ONLY", {"Tablet"}):
+            self.assertEqual(self.check("--tier", "full")[0], 0)
+        self.assertEqual(self.check(changed="")[0], 0)
+
+    def test_check_uses_explicit_base_and_rejects_wrong_or_dirty_head(self):
+        with patch.dict(os.environ, HARNESS_PLAN_BASE="c" * 40):
+            self.assertEqual(self.check(changed=planner.PLANNER_PATH)[0], 1)
+        self.assertEqual(self.check(actual="c")[0], 2)
+        self.assertEqual(self.check(dirty=True)[0], 2)
+        with patch.object(planner, "receipt_runtime", side_effect=OSError("no toolchain")):
+            self.assertEqual(self.check()[0], 2)
+        with redirect_stderr(io.StringIO()):
+            self.assertEqual(planner.main(["check-receipts", "--base", "invalid", "--head", "HEAD"]), 2)
 
 
 class CrashDiagnostics(unittest.TestCase):
@@ -195,6 +541,31 @@ class IndexSnapshots(unittest.TestCase):
         (root / "tweak/Sources/New.h").touch()
         self.assertEqual(self.deps(root, ["New.h"]), ["tweak/Sources/New.h"])
 
+    def test_shell_comments_are_not_source_or_continuations(self):
+        root = self.repository()
+        for name in ("Comment", "Doc", "Single", "Double", "Import", "Include", "Live"):
+            (root / f"tweak/Sources/{name}.h").touch()
+        (root / "harness/demo/build.sh").write_text(
+            "  # ../../tweak/Sources/Comment.h \\\n"
+            "cat ../../tweak/Sources/Live.h\n"
+            "cat <<'EOF'\n# ../../tweak/Sources/Doc.h\nEOF\n"
+            "echo 'a\n# ../../tweak/Sources/Single.h\nb'\n"
+            'echo "a\n# ../../tweak/Sources/Double.h\nb"\n'
+            '#import "Import.h"\n#include "Include.h"\n')
+        with patch.object(planner, "REPO", root):
+            files, _, _ = planner.script_refs("harness/demo/build.sh", "harness/demo")
+        self.assertEqual(files, {f"tweak/Sources/{name}.h" for name in
+                                 ("Doc", "Single", "Double", "Import", "Include", "Live")})
+
+    def test_relative_source_tree_assignment_covers_unlisted_sources(self):
+        root = self.repository()
+        source = root / "tweak/Sources/Engine"
+        source.mkdir()
+        (source / "Extra.m").touch()
+        (root / "harness/demo/build.sh").write_text("ENGINE=../../tweak/Sources/Engine\n")
+        with patch.multiple(planner, REPO=root, HARNESSES=[dict(dir="demo", run="sh harness/demo/build.sh")]):
+            self.assertEqual(planner.build_index()[0]["deps"], ["tweak/Sources/Engine/Extra.m"])
+
     def test_imports_follow_repository_root(self):
         for header in ("First.h", "Second.h"):
             root = self.repository()
@@ -209,12 +580,211 @@ class IndexSnapshots(unittest.TestCase):
                          ["tweak/Sources/Link/Header.h"])
 
 
+class HeaderSelection(unittest.TestCase):
+    path = "tweak/Sources/Shared.h"
+    prefix = "#import <Foundation/Foundation.h>\n"
+    base = "a" * 40
+
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.header = self.root / self.path
+        self.header.parent.mkdir(parents=True)
+        self.old = self.prefix
+        entries = []
+        for name in ("Used", "Unused"):
+            directory = self.root / "harness" / name
+            directory.mkdir(parents=True)
+            (directory / "run.sh").write_text("clang main.m\n")
+            (directory / "main.m").write_text('#include "Bridge.h"\n')
+            entries.append(dict(name=name, dir=name, run=f"bash harness/{name}/run.sh"))
+        self.bridge = self.header.with_name("Bridge.h")
+        self.bridge.write_text('#import "Shared.h"\n')
+        self.used = self.root / "harness/Used"
+        self.use = self.used / "use.m"
+        self.use.write_text("int a = SGProbe;\n")
+
+        def show(cmd, **kwargs):
+            if cmd != ["git", "show", self.base + ":" + self.path]:
+                raise subprocess.CalledProcessError(128, cmd)
+            return self.old.encode()
+
+        for mock in (patch.multiple(planner, REPO=self.root, HARNESSES=entries),
+                     patch.object(subprocess, "check_output", show),
+                     patch.dict(os.environ, HARNESS_PLAN_BASE=self.base)):
+            mock.start()
+            self.addCleanup(mock.stop)
+
+    def select(self, addition, *other, base=None):
+        self.header.write_text(self.prefix + addition)
+        selected, _, _ = planner.plan(planner.build_index(), [self.path, *other], False, base=base)
+        return [h["name"] for h in selected]
+
+    def test_declarations_and_member_only_uses(self):
+        for code, use in [
+            ('#define SGProbe @"test"', "SGProbe"), ("#define SGProbe(x) ((x) + 1)", "SGProbe"),
+            ("extern NSString * const SGProbe;", "SGProbe"), ("static const int SGProbe = 1;", "SGProbe"),
+            ('static NSString * const SGProbe = @"v";', "SGProbe"),
+            ("BOOL SGProbe(NSString *key);", "SGProbe"), ("@class SGProbe;", "SGProbe"),
+            ("typedef NS_ENUM(NSInteger, SGType) { SGFirst, SGProbe };", "SGProbe"),
+            ("enum SGType { SGProbe };", "SGProbe"), ("typedef struct { int probe; } SGType;", "probe"),
+            ("@interface SGType : NSObject\n@property (nonatomic) int sgProbe;\n@end", "setSgProbe"),
+            ("@protocol SGType\n- (void)sgProbe;\n@end", "sgProbe"),
+        ]:
+            with self.subTest(code=code):
+                self.use.write_text(f'@"{use}"')
+                self.assertEqual(self.select(code + "\n"), ["Used"])
+
+    def test_removal_change_union_and_overrides(self):
+        self.old += "int SGProbe(void);\n"
+        self.assertEqual(self.select(""), ["Used"])
+        self.assertEqual(self.select("void SGProbe(int a);\n"), ["Used"])
+        for other in ("harness/Unused/main.m", "deleted.h", "tweak/Makefile"):
+            (self.root / "tweak/Makefile").touch()
+            self.assertEqual(self.select("", other), ["Used", "Unused"])
+        for base in ("", "bad", "b"*40):
+            self.assertEqual(self.select("", base=base), ["Used", "Unused"])
+
+    def test_plan_and_explain_use_explicit_base(self):
+        self.header.write_text(self.prefix + "#define SGProbe 1\n")
+        for argv in (["plan", "--changed-from", "-"], ["explain", self.path]):
+            with patch.dict(os.environ, HARNESS_PLAN_BASE=""), patch.object(sys, "stdin", io.StringIO(self.path)), \
+                    redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(planner.main([*argv, "--base", self.base]), 0)
+                self.assertIn("narrowed 2 to 1", out.getvalue())
+                self.assertIn("Used", out.getvalue())
+                self.assertNotIn("Unused", out.getvalue())
+
+    def test_unsafe_edits_keep_all_dependents(self):
+        for code in (
+            "void SGExtra();", "void SGExtra(Missing *x);", "Missing SGExtra(void);",
+            "void SGExtra(int x, int x);", "void SGExtra(void); broken;", "int SGExtra;",
+            "static inline int SGExtra(void) { return 0; }", "#include <math.h>", "#pragma once",
+            "#if DEBUG\n#endif", "#if DEBUG", "/* unfinished", '@"oops', "#define SGExtra(x) (x",
+            "void SGExtra(int x;", "struct SGExtra { Missing field; };", "@protocol SGExtra",
+            "#define EOF 1", "void abort(void);", "extern int errno;", "#define SGExtra __LINE__",
+            "#define SGExtra __COUNTER__", "#define SGExtra(x) SG##x", "#define SGExtra 1\\\n+2",
+            "#define SGExtra 1\n#define SGExtra 2",
+        ):
+            with self.subTest(code=code):
+                self.assertEqual(self.select(code + "\n"), ["Used", "Unused"])
+        for context in ("#if FLAG\n{}\n#endif", "#ifdef FLAG\n#else\n{}\n#endif",
+                        "#define SGOther SGExtra\n{}",
+                        'static inline int f(void) {{return SGExtra;}}\n{}', "#define SGL __LINE__\n{}"):
+            with self.subTest(context=context):
+                self.old = self.prefix + context.format("// before") + "\n"
+                self.assertEqual(self.select(context.format("#define SGExtra 1") + "\n"), ["Used", "Unused"])
+        self.old = ""
+        self.prefix = ""
+        self.assertEqual(self.select("BOOL SGExtra(void);\n"), ["Used", "Unused"])
+
+    def test_indirect_uses_and_token_pasting(self):
+        self.use.write_text("")
+        (self.used / "run.sh").write_text("clang -Dparam=42 main.m")
+        self.assertEqual(self.select("int SGProbe(int param);\n"), ["Used"])
+        for flag in ("-DSGProbe=1", "-USGProbe"):
+            (self.used / "run.sh").write_text(f"clang {flag} main.m")
+            self.assertEqual(self.select("#define SGProbe 2\n"), ["Used"])
+        (self.used / "run.sh").write_text("clang main.m")
+        for use in ("#define CALL(x) SG##x", 'id s = @"SGProbe";', "int x = SG\\\nProbe;"):
+            self.bridge.write_text('#import "Shared.h"\n' + use)
+            self.assertEqual(self.select("#define SGProbe 2\n"), ["Used", "Unused"])
+
+    def test_only_preprocessor_pasting_blocks(self):
+        (self.used / "README.md").write_text("## Title")
+        (self.used / "asset.ttf").write_bytes(b"\0##\xff")
+        self.use.write_text('id title = @"## Title";')
+        script = self.used / "run.sh"
+        script.write_text('echo "${file##*/}"\n')
+        self.assertEqual(self.select("#define SGProbe 1\n"), [])
+        for source in ("printf '#define JOIN(x) SG##x\\n'", "cat <<'EOF'\n#define JOIN(x) SG##x\nEOF"):
+            script.write_text(source)
+            self.assertEqual(self.select("#define SGProbe 1\n"), ["Used"])
+        script.write_text("python3 harness/Used/generate.py")
+        (self.used / "generate.py").write_text("print('#define JOIN(x) SG##x')")
+        self.assertEqual(self.select("#define SGProbe 1\n"), ["Used"])
+
+    def test_app_and_harness_walkers(self):
+        walk = "void walkRoot(void) { opendir(root); }"
+        self.bridge.write_text('#import "Shared.h"\n' + walk)
+        self.assertEqual(self.select("// note\n"), [])
+        self.use.write_text(walk)
+        self.assertEqual(self.select("// note\n"), ["Used"])
+
+    def test_shared_directory_sibling_reader_and_uses(self):
+        self.use.write_text("")
+        (self.used / "run.sh").write_text("clang harness/Used/main.m")
+        (self.used / "sibling.sh").write_text("clang harness/Used/main.m\ncat tweak/Sources/Shared.h")
+        sibling = dict(name="Sibling", dir="Used", run="bash harness/Used/sibling.sh")
+        with patch.object(planner, "HARNESSES", [*planner.HARNESSES, sibling]):
+            self.assertEqual(self.select("#define SGProbe 1\n"), ["Sibling"])
+            self.use.write_text("int value = SGProbe;")
+            self.assertEqual(self.select("#define SGProbe 1\n"), ["Used", "Sibling"])
+
+    def test_same_header_comments_not_strings(self):
+        for context, expected in (("// SGProbe", ["Used"]), ("/* SGProbe */", ["Used"]),
+                                  ('#define SGOther @"SGProbe"', ["Used", "Unused"])):
+            self.old = self.prefix + context + "\n"
+            self.assertEqual(self.select(context + "\n#define SGProbe 1\n"), expected)
+
+    def test_out_pointer_and_block_type_witnesses(self):
+        signature = "void SGProbe(Custom **out, void (^picked)(Score score));\n"
+        proto = "Custom *SGRead(Score score);\n"
+        for prefix, expected in ((proto, ["Used"]), ("// " + proto, ["Used", "Unused"]),
+                                 ("#define DECLARE " + proto, ["Used", "Unused"]),
+                                 ("#if DEBUG\n" + proto + "#endif\n", ["Used", "Unused"])):
+            self.old = self.prefix + prefix
+            self.assertEqual(self.select(prefix + signature), expected)
+        self.old = self.prefix
+        self.assertEqual(self.select(proto + signature), ["Used", "Unused"])
+        self.old += proto
+        self.assertEqual(self.select(signature + proto), ["Used", "Unused"])
+        self.assertEqual(self.select(proto + signature.replace("Score", "Unknown")), ["Used", "Unused"])
+
+    def test_arc_double_pointers_require_parameter_position(self):
+        for code in ("NSString **SGProbe(void);", "extern NSString **const SGProbe;",
+                     "void SGProbe(NSString **(^done)(int n));"):
+            with self.subTest(code=code):
+                self.assertEqual(self.select(code + "\n"), ["Used", "Unused"])
+        self.assertEqual(self.select("void SGProbe(void (^done)(NSString **out));\n"), ["Used"])
+
+    def test_nullability_only_blocks_pointers(self):
+        context = "NSString * _Nullable SGRead(void);\n"
+        self.old = self.prefix + context
+        for code in ("#define SGProbe(x) ((x) * 2)", "enum { SGProbe };", "int SGProbe(void);"):
+            self.assertEqual(self.select(context + code + "\n"), ["Used"])
+        for code in ("void SGProbe(NSString *key);", "void SGProbe(void (^done)(int n));"):
+            self.assertEqual(self.select(context + code + "\n"), ["Used", "Unused"])
+
+    def test_comments_keep_text_consumers(self):
+        self.bridge.write_text('// Shared.h declares the keys.\n#import "Shared.h"\n')
+        self.assertEqual(self.select("// comment\n \n"), [])
+        for script in ("cat tweak/Sources/Shared.h", "cat tweak/Sources/*.h", "find tweak/Sources -type f",
+                       "python3 harness/Used/read.py"):
+            with self.subTest(script=script):
+                if "python" in script:
+                    (self.used / "read.py").write_text('from pathlib import Path\nlist(Path(".").rglob("*.h"))')
+                (self.used / "run.sh").write_text(script)
+                self.assertEqual(self.select("// comment\n"), ["Used"])
+        (self.used / "read.py").unlink()
+        (self.used / "run.sh").write_text("clang main.m")
+        self.use.write_text('fopen("tweak/Sources/Shared.h", "r");')
+        self.assertEqual(self.select("// comment\n"), ["Used"])
+
+
 class BuildInputSelection(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.index = tuple(MappingProxyType({key: tuple(value) if isinstance(value, list) else value
                                             for key, value in entry.items()})
                           for entry in planner.build_index())
+
+    def test_rtl_comment_does_not_depend_on_planner(self):
+        self.assertEqual(planner.selected_for("scripts/harness-plan.py", self.index), [])
+
+    def test_receipt_slugs_unique(self):
+        self.assertEqual(len({planner.receipt_slug(h["name"]) for h in self.index}), len(self.index))
 
     def test_fast_shared_header_selection_keeps_host_and_catalyst(self):
         with patch.dict(os.environ, HEAD_GESTURES_SIM="1"):
@@ -245,8 +815,8 @@ class BuildInputSelection(unittest.TestCase):
         ])
 
     def test_tier_manifest_matches_selected_matrix(self):
-        registered = 149
-        for tier, count in (("full", 141), ("weekly", registered)):
+        registered = 158
+        for tier, count in (("full", 150), ("weekly", registered)):
             with self.subTest(tier=tier), TemporaryDirectory() as tmp, \
                     patch.object(planner, "build_index", return_value=self.index), redirect_stdout(io.StringIO()) as out:
                 path = Path(tmp) / "output"
@@ -269,6 +839,41 @@ class BuildInputSelection(unittest.TestCase):
                      "NowPlayingBar/NowPlayingBar.x", "Player/PlayerQueue.m", "Player/PlayerMorph.x"):
             selected, _, _ = planner.plan(self.index, ["tweak/Sources/Redesigned/" + name], False)
             self.assertIn("Local cover election", {entry["name"] for entry in selected}, name)
+
+    def test_logos_runners_require_theos(self):
+        for entry in self.index:
+            pending = planner.entry_scripts(entry).union(entry.get("builders", ()))
+            seen = set()
+            while pending:
+                script = pending.pop()
+                seen.add(script)
+                _, invoked, _ = planner.script_calls(script)
+                pending.update(invoked - seen)
+                if "logos.pl" in (ROOT / script).read_text():
+                    self.assertTrue(entry.get("theos"), f"{entry['name']}: {script}")
+
+    def test_head_gestures_simulator_shard_requires_theos(self):
+        with patch.dict(os.environ, HEAD_GESTURES_SIM="1"):
+            head = planner.find_harness("Head gestures", self.index)
+            self.assertEqual(planner.shard_matrix([head]), [
+                {"shard": "1/1", "harnesses": "Head gestures", "simulator": True, "theos": True}
+            ])
+
+    def test_locale_inputs(self):
+        readers = {
+            "en": ["SponsorBlock screens", "Update page"],
+            "ko": ["Artist hidden releases", "SponsorBlock screens", "Update page"],
+            "uk": ["Artist hidden releases", "SponsorBlock screens"],
+        }
+        for locale in LOCALES:
+            path = locale_table(locale)
+            with TemporaryDirectory() as tmp, patch.object(planner, "REPO", Path(tmp)):
+                file = Path(tmp) / path
+                file.parent.mkdir(parents=True)
+                for content in ('"new.unrelated" = "value";', '"settings.artist.hidden_releases.title" = "edited";', '"broken'):
+                    file.write_text(content)
+                    selected, _, _ = planner.plan(self.index, [path], False, base="a" * 40)
+                    self.assertCountEqual([entry["name"] for entry in selected], readers.get(locale, ["SponsorBlock screens"]), locale)
 
     def test_artist_logo_choices_inputs_independently_select_host_check(self):
         groups = {
@@ -451,7 +1056,7 @@ fi
             executable.write_text("#!/bin/sh\nset -eu\n" + body)
             executable.chmod(0o700)
         env = patch.dict(os.environ, HOME=tmp.name, PATH=tmp.name + os.pathsep + os.environ["PATH"],
-                         GITHUB_STEP_SUMMARY="", HARNESS_SIM_POOL="")
+                         GITHUB_STEP_SUMMARY="", HARNESS_SIM_POOL="", RETRINE_SIM_CLONE_TEMPLATE="")
         env.start()
         self.addCleanup(env.stop)
 
@@ -493,6 +1098,12 @@ fi
         self.assertEqual(list(self.home.glob("tablet-*")), [])
 
     def test_simulator_profiles_group_execution_not_summary(self):
+        device = "com.apple.CoreSimulator.SimDeviceType.iPhone-16"
+        (self.home / "inventory").write_text(json.dumps({
+            "runtimes": [{"identifier": "com.apple.CoreSimulator.SimRuntime.iOS-18-1", "version": "18.1",
+                          "isAvailable": True, "platform": "iOS", "supportedDeviceTypes": [{"identifier": device}]}],
+            "devicetypes": [{"identifier": device, "productFamily": "iPhone"}],
+        }))
         names = ["Player settings", "Legacy tab bar", "Player CD cover", "Legacy sheet menus",
                  "Tab organizer editor", "Player lyrics layout"]
         out = io.StringIO()
@@ -515,25 +1126,27 @@ fi
         self.assertEqual(out.getvalue().count("| Tab organizer editor | FAIL |"), 1)
 
     def test_resolved_profiles_share_boot_across_runtime_selectors(self):
-        phone = "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"
-        older = "com.apple.CoreSimulator.SimRuntime.iOS-26-4"
-        newer = "com.apple.CoreSimulator.SimRuntime.iOS-26-5"
+        phone = "com.apple.CoreSimulator.SimDeviceType.iPhone-16"
+        newer = "com.apple.CoreSimulator.SimRuntime.iOS-26-10"
         (self.home / "inventory").write_text(json.dumps({
-            "runtimes": [{"identifier": identifier, "version": version, "isAvailable": True,
-                          "platform": "iOS", "supportedDeviceTypes": [{"identifier": phone}]}
-                         for identifier, version in [(older, "26.4"), (newer, "26.5")]],
+            "runtimes": [{"identifier": "com.apple.CoreSimulator.SimRuntime.iOS-" + version.replace(".", "-"),
+                          "version": version, "isAvailable": available, "platform": "iOS",
+                          "supportedDeviceTypes": [{"identifier": device}]}
+                         for version, available, device in [("26.1", True, phone), ("26.10", True, phone),
+                                                            ("28.0", False, phone), ("27.0", True, "tablet"),
+                                                            ("26.9", True, phone)]],
             "devicetypes": [{"identifier": phone, "productFamily": "iPhone"}],
         }))
-        profiles = [("Legacy tab bar", newer), ("Artist logo editor", older),
-                    ("Player settings", newer), ("Page playing bars", newer)]
+        profiles = [("Legacy tab bar", ""), ("Artist logo editor", ""),
+                    ("Player settings", f"{phone} {newer}"), ("Page playing bars", "")]
         entries = [dict(planner.find_harness(name, planner.HARNESSES),
-                        run=f'set -e; id=$(python3 harness/sim-pool.py create Test {phone} {runtime}); '
-                            'mkdir "$HOME/devices/$id/fixture"') for name, runtime in profiles]
+                        run=f'set -e; id=$(python3 harness/sim-pool.py create Test {profile}); '
+                            'mkdir "$HOME/devices/$id/fixture"') for name, profile in profiles]
         out = io.StringIO()
         with patch.object(planner, "HARNESSES", entries), \
                 patch.object(planner, "harness_locks", return_value=nullcontext()), redirect_stdout(out):
             self.assertEqual(planner.main(["run", "--names", *(name for name, _ in profiles)]), 0)
-        self.assertEqual((self.home / "events").read_text().splitlines(), ["create", "delete"] * 2)
+        self.assertEqual((self.home / "events").read_text().splitlines(), ["create", "delete"])
         self.assertEqual([line.split(" | ")[0][2:] for line in out.getvalue().splitlines()
                           if "| PASS |" in line], [name for name, _ in profiles])
 
@@ -585,6 +1198,301 @@ fi
             ["harness/page-zoom/check.py"],
             ["harness/player/ipad-check.py", "--screenshots", str(self.home / "frames")],
         ])
+
+
+class SimulatorTemplates(unittest.TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.registry = self.root / "templates"
+        self.inventory = {}
+        self.runtime_build = "23A1"
+        self.xcode_build = "17A1"
+        self.failure = self.interrupt = None
+        self.fail_deletes = False
+        self.sequence = 0
+        self.log = io.StringIO()
+        for mock in (patch.dict(os.environ, HOME=tmp.name, RETRINE_SIM_TEMPLATE_DIR=str(self.registry),
+                                RETRINE_SIM_CLONE_TEMPLATE="1", GITHUB_ACTIONS=""),
+                     patch.object(subprocess, "run", self.command),
+                     patch.multiple(planner, TEMPLATE_MIN_SECONDS=0, TEMPLATE_IDLE_SECONDS=0)):
+            mock.start()
+            self.addCleanup(mock.stop)
+        self.pool = planner.SimulatorPool(None)
+        self.addCleanup(self.pool.clear)
+
+    def command(self, args, **kwargs):
+        result = ""
+        if args == ["xcodebuild", "-version"]:
+            result = f"Xcode 26.0\nBuild version {self.xcode_build}\n"
+        elif args == ["ps", "-A", "-o", "pid=,ppid=,%cpu="]:
+            result = "12 11 4.0\n13 12 2.0\n14 1 99.0"
+        else:
+            self.assertEqual(args[:2], ["xcrun", "simctl"])
+            op, *params = args[2:]
+            if op == "list":
+                if params == ["runtimes", "-j"]:
+                    result = json.dumps({"runtimes": [{"identifier": "ios", "buildversion": self.runtime_build}]})
+                else:
+                    self.assertEqual(params, ["devices", "-j"])
+                    result = json.dumps({"devices": {"ios": list(self.inventory.values())}})
+            elif op in ("create", "clone"):
+                self.sequence += 1
+                if op == "create":
+                    name, model, runtime = params
+                    self.assertEqual(runtime, "ios")
+                else:
+                    source, name = params
+                    device = self.inventory[source]
+                    self.assertEqual(device["state"], "Shutdown")
+                    model = device["deviceTypeIdentifier"]
+                result = f"ABCDEFAB-1234-5678-90AB-{self.sequence:012d}"
+                data = self.root / "devices" / result / "data"
+                data.mkdir(parents=True)
+                self.inventory[result] = dict(name=name, deviceTypeIdentifier=model, state="Shutdown",
+                                              dataPath=str(data), udid=result)
+                if op == "clone":
+                    self.assertFalse((Path(device["dataPath"]) / "Library/Caches/locationd/locScoreInfo").exists())
+                    (data / "sub").mkdir()
+                    (data / "sub/file").write_bytes(self.payload(source))
+                    (data / "upper").symlink_to("/external/" + source)
+                    (data / "lower").symlink_to("../" + source.lower())
+                    if self.failure == "rewrite":
+                        self.inventory[result]["dataPath"] = str(data / "missing")
+            elif op == "bootstatus":
+                udid, flag = params
+                self.assertEqual(flag, "-b")
+                device = self.inventory[udid]
+                self.assertTrue(device["name"].startswith("HarnessTemplate-"))
+                device["state"] = "Booted"
+                database = Path(device["dataPath"]) / "test.sqlite"
+                cache = database.parent / "Library/Caches/locationd/locScoreInfo"
+                cache.mkdir(parents=True)
+                (cache / "secondary-a").touch()
+                connection = sqlite3.connect(database)
+                self.addCleanup(connection.close)
+                connection.execute("PRAGMA journal_mode=WAL")
+                connection.execute("CREATE TABLE fixture (value)")
+                self.assertGreater(Path(str(database) + "-wal").stat().st_size, 0)
+            elif op == "spawn":
+                self.assertEqual(self.inventory[params[0]]["state"], "Booted")
+                result = "PID Status Label\n12 0 service"
+            elif op == "shutdown":
+                self.inventory[params[0]]["state"] = "Shutdown"
+            elif op == "delete":
+                if self.fail_deletes:
+                    raise subprocess.CalledProcessError(1, args)
+                del self.inventory[params[0]]
+            else:
+                self.fail(f"unexpected command {args}")
+            if self.interrupt == op:
+                os.kill(os.getpid(), signal.SIGTERM if op == "clone" else signal.SIGINT)
+            if self.failure == op:
+                if kwargs.get("check"):
+                    raise subprocess.CalledProcessError(1, args)
+                return subprocess.CompletedProcess(args, 1, stdout=result)
+        return subprocess.CompletedProcess(args, 0, stdout=result)
+
+    @staticmethod
+    def payload(udid):
+        return (b"\xff" + udid.encode() + udid.lower().encode() + b"\x00\xff" +
+                udid.encode("utf-16le") + udid.lower().encode("utf-16le") + b"\x00")
+
+    def acquire(self, model="phone"):
+        with redirect_stdout(io.StringIO()), redirect_stderr(self.log):
+            udid, fresh, retained = self.pool.acquire(model, "ios")
+        self.assertEqual((fresh, retained), (True, False))
+        return udid
+
+    def test_disabled_and_github_actions_create_without_template_access(self):
+        for flag, actions in [(None, ""), ("true", ""), ("1", "true")]:
+            with self.subTest(flag=flag, actions=actions), patch.dict(os.environ, GITHUB_ACTIONS=actions):
+                if flag is None:
+                    del os.environ["RETRINE_SIM_CLONE_TEMPLATE"]
+                else:
+                    os.environ["RETRINE_SIM_CLONE_TEMPLATE"] = flag
+                udid = self.acquire()
+                self.assertEqual(self.inventory[udid]["name"], f"Harness-{os.getpid()}")
+                self.assertFalse(self.registry.exists())
+                self.pool.clear()
+                self.assertFalse(self.inventory)
+
+    def test_clone_rewrites_every_encoding_and_only_template_survives_clear(self):
+        clone = self.acquire()
+        data = Path(self.inventory[clone]["dataPath"])
+        self.assertEqual((data / "sub/file").read_bytes(), self.payload(clone))
+        self.assertEqual(os.readlink(data / "upper"), "/external/" + clone)
+        self.assertEqual(os.readlink(data / "lower"), "../" + clone.lower())
+        self.pool.clear()
+        template, = self.inventory.values()
+        self.assertEqual(template["state"], "Shutdown")
+        self.assertEqual((Path(template["dataPath"]) / "test.sqlite-wal").stat().st_size, 0)
+        (Path(template["dataPath"]) / "Library/Caches/locationd/locScoreInfo").mkdir()
+        self.assertNotEqual(self.acquire(), clone)
+        self.pool.clear()
+        self.assertEqual(list(self.inventory.values()), [template])
+
+    def test_fallback_discards_failed_partial_devices(self):
+        for failure in ("bootstatus", "clone", "rewrite"):
+            with self.subTest(failure=failure):
+                self.failure = failure
+                self.log.truncate(0)
+                self.log.seek(0)
+                stock = self.acquire()
+                self.assertIn("falling back to simctl create", self.log.getvalue())
+                self.assertFalse((Path(self.inventory[stock]["dataPath"]) / "sub").exists())
+                self.pool.clear()
+                self.assertEqual(len(self.inventory), int(failure != "bootstatus"))
+
+    def test_location_cleanup_does_not_follow_links(self):
+        data = self.root / "data"
+        data.mkdir()
+        external = self.root / "outside/Caches/locationd/locScoreInfo"
+        external.mkdir(parents=True)
+        (data / "Library").symlink_to(self.root / "outside")
+        planner.checkpoint_template(data)
+        self.assertTrue(external.exists())
+
+    def test_clone_failure_logs_operation_path_and_errno(self):
+        error = PermissionError(errno.EPERM, "Operation not permitted", "/data/sub/file")
+        with patch.object(Path, "read_bytes", side_effect=error):
+            self.acquire()
+        for detail in ("rewrite_clone", "/data/sub/file", "Errno 1", "falling back to simctl create"):
+            self.assertIn(detail, self.log.getvalue())
+
+    def test_checkpoint_oserror_keeps_settled_template_for_reuse(self):
+        def fail_checkpoint(data):
+            planner.remove_location_cache(data)
+            raise PermissionError(errno.EPERM, "Operation not permitted", "/data/database-wal")
+
+        with patch.object(planner, "checkpoint_template", fail_checkpoint):
+            self.acquire()
+        self.pool.clear()
+        template, = self.inventory
+        self.acquire()
+        self.pool.clear()
+        self.assertEqual(list(self.inventory), [template])
+        for detail in ("Template checkpoint", "/data/database-wal", "Errno 1"):
+            self.assertIn(detail, self.log.getvalue())
+
+    def test_verification_rejects_silently_lost_writes(self):
+        original = Path.open
+
+        def lose_write(path, mode="r", *args, **kwargs):
+            if mode == "r+b":
+                return io.BytesIO()
+            return original(path, mode, *args, **kwargs)
+
+        with patch.object(Path, "open", lose_write):
+            self.acquire()
+        self.assertIn("remaining template UDID", self.log.getvalue())
+        self.assertIn("falling back to simctl create", self.log.getvalue())
+        self.pool.clear()
+        template, = self.inventory.values()
+        self.assertTrue(template["name"].startswith("HarnessTemplate-"))
+
+    def test_build_changes_replace_only_matching_profile(self):
+        self.acquire("tablet")
+        self.pool.clear()
+        tablet, = self.inventory
+        self.acquire()
+        self.pool.clear()
+        for field, updated in (("runtime_build", "23A2"), ("xcode_build", "17B1")):
+            old, = self.inventory.keys() - {tablet}
+            setattr(self, field, updated)
+            self.acquire()
+            self.pool.clear()
+            self.assertNotIn(old, self.inventory)
+            self.assertIn(tablet, self.inventory)
+            self.assertEqual(len(self.inventory), 2)
+
+    def test_invalid_cached_template_falls_back_then_allows_fresh_template(self):
+        for fault in ("missing", "unavailable", "booted", "missing data"):
+            with self.subTest(fault=fault):
+                self.acquire()
+                self.pool.clear()
+                template, = self.inventory.values()
+                if fault == "missing":
+                    del self.inventory[template["udid"]]
+                elif fault == "unavailable":
+                    template["isAvailable"] = False
+                elif fault == "booted":
+                    template["state"] = "Booted"
+                else:
+                    template["dataPath"] = str(self.root / "missing")
+                self.log = io.StringIO()
+                stock = self.acquire()
+                self.assertIn(template["udid"], self.log.getvalue())
+                self.assertIn("falling back to simctl create", self.log.getvalue())
+                self.assertEqual(list(self.inventory), [stock])
+                self.assertFalse((Path(self.inventory[stock]["dataPath"]) / "sub").exists())
+                self.pool.clear()
+        clone = self.acquire()
+        self.assertTrue((Path(self.inventory[clone]["dataPath"]) / "sub/file").is_file())
+
+    def test_stale_delete_failure_keeps_registry_for_next_replacement(self):
+        self.acquire()
+        self.pool.clear()
+        stale, = self.inventory
+        self.runtime_build = "23A2"
+        self.fail_deletes = True
+        stock = self.acquire()
+        self.fail_deletes = False
+        self.assertIn(stale, self.log.getvalue())
+        self.assertIn("falling back to simctl create", self.log.getvalue())
+        self.assertEqual(set(self.inventory), {stale, stock})
+        self.pool.clear()
+        self.acquire()
+        self.pool.clear()
+        replacement, = self.inventory
+        self.assertNotEqual(replacement, stale)
+
+    def test_partial_delete_failure_is_reported_and_retained_until_clear_succeeds(self):
+        for failure in ("bootstatus", "rewrite"):
+            with self.subTest(failure=failure):
+                self.failure = failure
+                self.fail_deletes = True
+                stock = self.acquire()
+                partial, = (udid for udid, device in self.inventory.items()
+                            if udid != stock and (failure == "bootstatus" or device["name"].startswith("Harness-")))
+                self.assertIn(f"Cannot delete simulator {partial}", self.log.getvalue())
+                with self.assertRaises(subprocess.CalledProcessError) as caught:
+                    self.pool.clear()
+                self.assertIn(partial, caught.exception.cmd)
+                self.fail_deletes = False
+                self.pool.clear()
+                self.assertNotIn(partial, self.inventory)
+                self.assertNotIn(stock, self.inventory)
+
+    def test_interrupt_during_creation_or_clone_cleans_partial_device_without_fallback(self):
+        for op in ("create", "bootstatus", "shutdown", "clone"):
+            with self.subTest(op=op):
+                self.interrupt = op
+                with self.assertRaises(planner.HarnessInterrupted) as caught:
+                    self.acquire()
+                self.assertEqual(caught.exception.signum, signal.SIGTERM if op == "clone" else signal.SIGINT)
+                self.assertEqual(len(self.inventory), int(op == "clone"))
+                self.assertNotIn("falling back", self.log.getvalue())
+
+    def test_settle_waits_for_minimum_and_restarts_idle_interval_at_threshold(self):
+        self.inventory["test"] = {"state": "Booted"}
+        clock = SimpleNamespace(seconds=0)
+
+        def advance(seconds):
+            clock.seconds += seconds
+
+        def command(args, **kwargs):
+            result = self.command(args, **kwargs)
+            if args[0] == "ps" and clock.seconds == 55:
+                result.stdout = "12 11 4.0\n13 12 16.0"
+            return result
+
+        with patch.multiple(planner, TEMPLATE_MIN_SECONDS=60, TEMPLATE_IDLE_SECONDS=15), \
+                patch.object(subprocess, "run", command), \
+                patch.object(planner, "time", SimpleNamespace(monotonic=lambda: clock.seconds, sleep=advance)):
+            planner.settle_template("test")
+        self.assertEqual(clock.seconds, 71)
 
 
 class ShardMatrix(unittest.TestCase):
@@ -738,6 +1646,40 @@ class AppBuildCache(unittest.TestCase):
 
 
 class ParallelExecution(unittest.TestCase):
+    def test_termination_handles_eperm_after_leader_exits(self):
+        killpg = os.killpg
+        denied = {signal.SIGTERM, signal.SIGKILL}
+
+        def transient_denial(group, signum):
+            if signum == 0 or signum in denied:
+                denied.discard(signum)
+                raise PermissionError(errno.EPERM, "group exiting")
+            killpg(group, signum)
+
+        with subprocess.Popen(["/bin/bash", "-c", 'trap "" TERM; sleep 30 & echo ready'],
+                              start_new_session=True, stdout=subprocess.PIPE, text=True) as leader:
+            try:
+                self.assertEqual(leader.stdout.readline(), "ready\n")
+                leader.wait(timeout=5)
+                with patch.object(os, "killpg", transient_denial):
+                    planner.terminate_harness(leader)
+                # The grandchild holds the pipe until exit, even after the leader is gone.
+                self.assertTrue(select.select([leader.stdout], [], [], 0)[0])
+                self.assertEqual(leader.stdout.read(), "")
+            finally:
+                if not select.select([leader.stdout], [], [], 0)[0]:
+                    planner.terminate_harness(leader)
+
+    def test_inaccessible_live_group_fails_at_cleanup_deadline(self):
+        with subprocess.Popen(["sleep", "30"], start_new_session=True) as leader:
+            try:
+                with patch.object(os, "killpg", side_effect=PermissionError(errno.EPERM, "inaccessible")), \
+                        patch.object(planner, "HARNESS_TERMINATION_GRACE_SECONDS", 0), \
+                        self.assertRaisesRegex(OSError, "still active"):
+                    planner.terminate_harness(leader)
+            finally:
+                leader.kill()
+
     def test_fail_fast_stops_hosts_and_simulators_and_summarizes_in_input_order(self):
         for jobs in (1, 2):
             with self.subTest(jobs=jobs), TemporaryDirectory() as home:
@@ -907,6 +1849,7 @@ class ParallelExecution(unittest.TestCase):
                 "  {'name': 'SleepB', 'dir': 'sig-b', 'run': cmd},\n"
                 "]\n"
                 "hp.check_preference_lock_coverage = lambda: None\n"
+                "hp.receipt_snapshots = lambda harnesses: {}\n"
                 "sys.exit(hp.cmd_run(SimpleNamespace(names=['SleepA,SleepB'], shard='sig', jobs=2)))\n"
             )
             env = dict(os.environ, HOME=tmp, GITHUB_STEP_SUMMARY="")
@@ -1204,6 +2147,12 @@ class PreferenceLockCoverage(unittest.TestCase):
 
     def test_repository_scripts_satisfy_preference_lock_audit(self):
         planner.check_preference_lock_coverage()
+
+
+class RegistryLiteral(unittest.TestCase):
+    def test_registry_change_can_be_isolated(self):
+        source = (ROOT / planner.PLANNER_PATH).read_bytes()
+        self.assertEqual(planner.changed_registry_entries(source, source), [])
 
 
 if __name__ == "__main__":

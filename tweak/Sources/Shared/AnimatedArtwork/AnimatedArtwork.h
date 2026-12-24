@@ -152,10 +152,14 @@ SGMotionTicket *SGMotionRequestAlbumSongClip(NSString *uri, NSURL *canvas, NSStr
 // Optional gate for speculative next-track prefetch; nil preserves the default policy.
 @property (nonatomic, copy) BOOL (^allowFetchAhead)(void);
 @property (nonatomic, copy) void (^prepareAhead)(SPTPlayerTrack *track);
+// Queue-aware consumers get only the current generation's answer (nil file means a confirmed miss).
+@property (nonatomic, copy) void (^foundAhead)(SPTPlayerTrack *track, NSURL *file);
 - (instancetype)initWithBegin:(BOOL (^)(NSString *uri, SPTPlayerState *state))begin
                         found:(void (^)(NSString *uri, NSURL *file))found;
 // The track is walked again from the player's last state: a setting it depends on changed.
 - (void)restart;
+// Relinquish pending work until a new track or an explicit restart.
+- (void)suspend;
 // Re-evaluates speculative next-track fetching when owner demand changes.
 - (void)refreshAhead;
 @end

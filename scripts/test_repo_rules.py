@@ -1,6 +1,7 @@
 import importlib.util
 from pathlib import Path
 import re
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -23,11 +24,16 @@ PIXIE_IPA = IPA + f"IPA := $(or $(wildcard $(shell python3 -B {PIXIE_TOOL} --pri
 
 class RepoRulesTests(unittest.TestCase):
     def setUp(self):
+        # check() reports paths with the host separator; expectations use '/'.
+        real_check = rules.check
+        self.addCleanup(setattr, rules, "check", real_check)
+        rules.check = lambda root, **kw: [s.replace("\\", "/") for s in real_check(root, **kw)]
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
         for file, text in {ONBOARDING: VERSIONS, "Makefile": IPA, "version.txt": "1.2.3-beta.1\n",
-                           TABLE.format("en.lproj"): "", "README.md": "", "README.en.md": "", "AGENTS.md": "",
+                           TABLE.format("en.lproj"): "", "README.md": "", "README.en.md": "", "README.cs.md": "",
+                           "AGENTS.md": "",
                            ".release-please-manifest.json": '{".": "1.2.3-beta.1"}'}.items():
             self.write(file, text)
 
@@ -42,8 +48,65 @@ class RepoRulesTests(unittest.TestCase):
         for line, text in invalid:
             with self.subTest(file=file, mutation=text):
                 self.write(file, text)
-                self.assertRegex("\n".join(rules.check(self.root)), rf"(?m)^{re.escape(file)}:{line}: ")
+                self.assertRegex("\n".join(rules.check(self.root)).replace("\\", "/"), rf"(?m)^{re.escape(file)}:{line}: ")
         self.write(file, valid)
+
+    def test_file_symlink(self):
+        self.assertEqual(rules.check(self.root), [])
+        (self.root / "alias").symlink_to("README.md")
+        self.assertRegex("\n".join(rules.check(self.root)), r"^alias:1: .*symlink")
+        self.assertEqual(rules.check(self.root, tweak_only=True), [])
+
+    def test_doc_symlink_loop_preserves_other_link_errors(self):
+        readme = self.root / "README.md"
+        readme.unlink()
+        readme.symlink_to("README.md")
+        self.write("README.en.md", "[loop](README.md)\n[missing](missing.md)\n")
+        self.assertCountEqual([e.split(": ")[0] for e in rules.check(self.root)],
+                              ["README.md:1", "README.en.md:2"])
+
+    def test_linked_tweak_directory_skips_fixed_inputs(self):
+        (self.root / "tweak").rename(self.root / "original")
+        (self.root / "tweak").symlink_to("tweak")
+        self.write(".release-please-manifest.json", "{}")
+        self.assertCountEqual([e.split(":")[0] for e in rules.check(self.root)],
+                              ["tweak", ".release-please-manifest.json"])
+
+    def test_directory_symlink_does_not_scan_target(self):
+        with tempfile.TemporaryDirectory() as target:
+            (Path(target) / "loop").symlink_to(self.root)
+            (Path(target) / "bad.m").write_text("void run(void) { abort(); }\n")
+            (self.root / "harness").symlink_to(target)
+            self.assertEqual([e.split(":")[0] for e in rules.check(self.root)], ["harness"])
+
+    def test_symlinked_sources_are_not_read(self):
+        self.write("bad.txt", "void run(void) { abort(); }\n")
+        self.write("harness/check.m", '#import "linked.h"\n')
+        for name in ("linked.m", "linked.h"):
+            (self.root / "harness" / name).symlink_to("../bad.txt")
+        self.assertCountEqual([e.split(":")[0] for e in rules.check(self.root)],
+                              ["harness/linked.m", "harness/linked.h"])
+
+    def test_index_symlink_removed_only_from_disk(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        link = self.root / "removed"
+        link.symlink_to("README.md")
+        subprocess.run(["git", "add", "--", "removed"], cwd=self.root, check=True)
+        link.unlink()
+        self.assertRegex("\n".join(rules.check(self.root)), r"^removed:1: .*symlink")
+
+    def test_git_symlinks_exclude_only_ignored_untracked_paths(self):
+        subprocess.run(["git", "init", "-q"], cwd=self.root, check=True)
+        (self.root / "tracked").symlink_to("README.md")
+        subprocess.run(["git", "add", "--", "tracked"], cwd=self.root, check=True)
+        self.write(".gitignore", "tracked\ntweak/.theos/\n")
+        cache = self.root / "tweak/.theos"
+        cache.mkdir()
+        (cache / "ignored").symlink_to("missing")
+        (self.root / "broken").symlink_to("missing")
+        (self.root / "directory").symlink_to("tweak")
+        self.assertCountEqual([e.split(":")[0] for e in rules.check(self.root)],
+                              ["tracked", "broken", "directory"])
 
     def test_header_strings(self):
         self.write(SRC + "Shared/Page.h", 'SGL(@"page.title", @"Page");')
@@ -54,6 +117,34 @@ class RepoRulesTests(unittest.TestCase):
             used, ui = scan()
         self.assertEqual(used, {"page.title": ("Page", "Shared/Page.h")})
         self.assertEqual(ui, [("NativeDownloads/src/UI/Cell.h", 1, "Raw title")])
+
+    def test_bare_orig_must_end_the_joined_line(self):
+        self.mutations(SRC + "Shared/Touch.x", """
+%orig;
+return %orig;
+BOOL hit = %orig; // trailing comment
+return cond ? x : %orig; /* ok */
+return %orig
+    ;
+void *imp = &%orig; use(imp);
+invoke(& %orig);
+return wrap(%orig(x), color);
+consume(^{ %orig(session, task); });
+return %orig(
+    nested(x));
+// return %orig || cond;
+/* %orig; other(); */
+NSString *text = @"if (%orig)";
+""", (1, "return %orig || cond;"), (1, "return %orig && cond;"),
+                       (1, "return %orig ? a : b;"), (1, "return %orig + 1;"),
+                       (2, "// comment\nreturn %orig\n    || cond;"),
+                       (1, "return %orig /* comment */\n; other();"),
+                       (1, "if (%orig) work();"), (1, "{ %orig; }"),
+                       (1, "%orig; /* comment */ other();"), (1, "return cond && %orig || other;"))
+
+    def test_bare_orig_in_objcpp_and_includes(self):
+        for suffix in (".xm", ".inc"):
+            self.mutations(SRC + "Shared/Touch" + suffix, "%orig;", (1, "%orig; other();"))
 
     def test_pragma_apostrophes_do_not_hide_ungated_hook(self):
         source = " \t#pragma mark - Player's layout\n%s\n#pragma mark - Player's artwork\n"
@@ -116,7 +207,7 @@ class RepoRulesTests(unittest.TestCase):
         valid = ('[guide](docs/a%20guide.md#build) [web](https://example.org/guide) [here](#build)\n'
                  '<a href="docs/a%20guide.md">guide</a> [email](mailto:guide@example.org)\n'
                  '`[example](missing.md)`')
-        for file in ("README.md", "README.en.md", "AGENTS.md"):
+        for file in ("README.md", "README.en.md", "README.cs.md", "AGENTS.md"):
             self.mutations(file, valid, (1, valid.replace("docs/a%20guide.md#build", "docs/removed.md")),
                            (2, valid.replace('href="docs/a%20guide.md"', 'href="docs/"')))
 
@@ -141,7 +232,7 @@ class RepoRulesTests(unittest.TestCase):
         self.mutations(SRC + "Settings/Other.m", '#import "SGPage.h"', (1, f'#import "{header}"'))
 
     def test_native_hook_needs_explicit_ctor_and_dominating_gate(self):
-        hook = "%hook PlayerView\n- (void)layoutSubviews { %orig; }\n%end\n"
+        hook = "%hook PlayerView\n- (void)layoutSubviews {}\n%end\n"
         good = hook + "%ctor { if (SGNativeUI() && enabled()) { %init(Artwork); } }"
         self.mutations(SRC + "Native/Player/Artwork.x", good, (1, hook + "// %ctor {}"),
                        (4, good.replace("&&", "||")), (4, good.replace("SGNativeUI", "SGRedesignedUI")),
@@ -228,9 +319,18 @@ class RepoRulesTests(unittest.TestCase):
     def test_gui_failures_do_not_crash_but_cli_probes_can_assert(self):
         self.write("harness/audio/probe.c", "#include <assert.h>\nint main(void) { assert(measure()); }")
         for ext, calls in (("m", ["NSAssert(ok, msg)", "NSCAssert(ok, msg)", "abort()"]),
-                           ("mm", ["assert(ok)", "__builtin_trap()"]), ("swift", ['fatalError("lost")'])):
+                           ("mm", ["assert(ok)", "__builtin_trap()"]),
+                           ("swift", ['fatalError("lost")', 'precondition(ok)', 'preconditionFailure("lost")'])):
             good = '// abort();\n' + ('let msg = "fatalError()"' if ext == "swift" else 'NSString *msg = @"assert(ok)";')
             self.mutations("harness/ui/check." + ext, good, *((3, good + "\n" + c) for c in calls))
+
+    def test_native_downloads_gui_failures_do_not_crash(self):
+        self.write("NativeDownloads/tests14/probe.m", "int main(void) { assert(ok); }")
+        for filename, entry, call in [
+            ("ArtistDownloadsUIFixture.m", "int main(void) { UIApplicationMain(0,0,nil,nil); }", "assert(ok);"),
+            ("SettingsFixture.swift", "@main class AppDelegate:UIResponder,UIApplicationDelegate {}", "precondition(ok)"),
+        ]:
+            self.mutations("NativeDownloads/tests14/" + filename, entry, (2, entry + "\n" + call))
 
     def test_gui_included_header_reports_failures_without_crashing(self):
         self.write("harness/album/main.m", '#import "checks.h"')
@@ -470,12 +570,14 @@ class RepoRulesTests(unittest.TestCase):
         (self.root / PIXIE_TOOL).unlink()
         self.assertRegex("\n".join(rules.check(self.root)), r"Makefile:2: .*missing .*pixie_target\.py")
 
-    def test_tweak_only_checks_tweak_rules_and_skips_harness_and_docs(self):
+    def test_tweak_only_checks_tweak_rules_and_skips_harness_docs_and_symlinks(self):
+        (self.root / "alias").symlink_to("README.md")
         self.write("README.md", "[broken](docs/missing.md)\n")
         self.write("harness/ui/check.m", "void run(void) { abort(); }\n")
         self.write("harness/ui/check.sh", 'clang ../scene.m -o "$APP/Contents/MacOS/UI"\n')
         self.assertEqual(rules.check(self.root, tweak_only=True), [])
         full = "\n".join(rules.check(self.root))
+        self.assertRegex(full, r"(?m)^alias:1: .*symlink")
         self.assertRegex(full, r"(?m)^README\.md:1: ")
         self.assertRegex(full, r"(?m)^harness/ui/check\.m:1: ")
         self.assertRegex(full, r"(?m)^harness/ui/check\.sh:1: ")

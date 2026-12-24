@@ -243,6 +243,7 @@ static void checkMeanings(void) {
     __block NSInteger failedPage = 1;
     __block BOOL twoPages = NO;
     __block NSString *body = @"Recovered";
+    __block NSString *fragment = @"Filler line";
     sg_meaningReply = ^id(NSURLRequest *request, NSInteger *status) {
         if ([request.URL.path containsString:@"search"]) return reply(@[@[@1, @"Song", @[@"Singer"]]]);
         NSInteger page = 1;
@@ -250,7 +251,7 @@ static void checkMeanings(void) {
             if ([item.name isEqual:@"page"]) page = item.value.integerValue;
         if (page == failedPage) { *status = 503; return nil; }
         NSString *text = page == 2 ? @"Second page" : body;
-        return @{@"referents": @[@{@"fragment": @"Filler line", @"is_description": NSNull.null,
+        return @{@"referents": @[@{@"fragment": fragment, @"is_description": NSNull.null,
             @"annotations": @[@{@"body": @{@"plain": text}, @"verified": @[], @"deleted": NSNull.null}]}],
             @"next_page": twoPages && page == 1 ? @2 : NSNull.null};
     };
@@ -292,6 +293,21 @@ static void checkMeanings(void) {
     while (!barrier && deadline.timeIntervalSinceNow > 0)
         [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.001]];
     CHECK(barrier && !stale);
+    fragment = @"\u2F3C I keep a green lamp here";
+    NSArray<SGKaraokeLine *> *variants = SGKaraokeStaticLines(@[@"心 I keep a green lamp here", @"心 I keep a brown lamp here"]);
+    for (SGKaraokeLine *line in variants) {
+        line.sourceWords = SGKaraokeStaticLines(@[@"心 I keep a **** lamp here"]).firstObject.words;
+        line.filledWords = line.words;
+    }
+    for (NSUInteger pass = 0; pass < 2; pass++) {
+        __block NSDictionary *matchedLines;
+        SGLyricsMeaningsFor(@"variants", variants, ^(NSDictionary *value) { matchedLines = value; });
+        deadline = [NSDate dateWithTimeIntervalSinceNow:60];
+        while (!matchedLines && deadline.timeIntervalSinceNow > 0)
+            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.001]];
+        CHECK(matchedLines[@0] && !matchedLines[@1]);
+        for (SGKaraokeLine *line in variants) line.words = line.sourceWords;
+    }
     CHECK(!atomic_load(&meaningMatchedOnMain));
     puts("meanings: malformed flags, retry after failed pages and bounded cache passed");
 }

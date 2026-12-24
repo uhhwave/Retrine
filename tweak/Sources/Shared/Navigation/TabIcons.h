@@ -17,6 +17,19 @@ UIView *SGTabIconView(NSString *name, BOOL symbol, UIColor *color);
 // every app's tab symbols and can show its filled variant on the selected tab.
 NSString *SGTabIconSymbolName(UIView *icon);
 
+static inline BOOL SGTabIconHasInk(UIImage *image) {
+    CGImageRef cg = image.CGImage;
+    size_t width = CGImageGetWidth(cg), height = CGImageGetHeight(cg);
+    if (!width || !height) return NO;
+    NSMutableData *pixels = [NSMutableData dataWithLength:width * height];
+    CGContextRef context = CGBitmapContextCreate(pixels.mutableBytes, width, height, 8, width, NULL, (CGBitmapInfo)kCGImageAlphaOnly);
+    CGContextDrawImage(context, CGRectMake(0, 0, width, height), cg);
+    CGContextRelease(context);
+    const uint8_t *alpha = pixels.bytes;
+    for (size_t i = 0; i < pixels.length; i++) if (alpha[i] > 16) return YES;
+    return NO;
+}
+
 // Every glyph SPTEncoreIcon has, sorted case-insensitively, asked of the class once; empty if it is gone.
 NSArray<NSString *> *SGEncoreGlyphNames(void);
 // A few glyphs and symbols a tab is likely to want, in that order, kept to the ones that draw here.

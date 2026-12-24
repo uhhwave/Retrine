@@ -5,6 +5,8 @@
 - the word splitting in `Shared/Lyrics/KaraokeTiming.m`: long Thai, Lao, Khmer and Burmese lines with no
   spaces come apart at the dictionary's words, the pieces make up the line exactly, and Latin, Chinese and
   Japanese lines split as before. The pieces are printed, so a script the system does not split shows;
+- AMLL (`AMLL.m`): a marked request containing only the Spotify id, inline TTML translations,
+  pronunciation, backing and voice alignment, recording length, cached misses and temporary failures.
 - KuGou's KRC (`KuGou.m`, read by `SGLyricsPieceLines` in `NetEase.m`): packed here the way KuGou packs
   it, then unpacked and read, with the word times, the joining and the line ends checked;
 - NetEase's yrc and Musixmatch's richsync (`Musixmatch.m`), whose pieces `SGKaraokePieceLine` in
@@ -93,6 +95,9 @@ A title made only of extras, or with no recognized extra, stays exactly as it ca
 
 The state check uses an isolated defaults suite for language rules, optional output pointers,
 malformed records, per-track overrides, removal, main-queue notifications and the 500-track bound.
+`../lyrics-reply/check.inc` exercises the keeper and page replies during a word fill: all three
+request modes, selection changes, late replies, the deadline, toggling and disk round trips.
+
 Made-up providers check source type filtering, default early stopping, type-first upgrades, ties in
 source order even when a later source learns the track name and imported LRC bypass. Reload checks the cleared state at notification time, pin
 preservation and refetch, and the rejection of a reply that arrives after another reload.

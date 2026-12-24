@@ -23,6 +23,22 @@
 - (NSURL *)spt_pageURI { return [NSURL URLWithString:@"spotify:show:1234567890"]; }
 @end
 
+@interface FixtureLocalController : UIViewController @end
+@implementation FixtureLocalController
+- (NSURL *)spt_pageURI { return [NSURL URLWithString:@"spotify:local-files"]; }
+@end
+
+@interface FixtureTabButton : UIView @end
+@implementation FixtureTabButton @end
+@interface FixtureContentSizeCategoryDynamicLayout : UIView @end
+@implementation FixtureContentSizeCategoryDynamicLayout @end
+@interface FixturePageScroll : UIScrollView
+@property (nonatomic) BOOL local;
+@end
+@implementation FixturePageScroll
+- (UIEdgeInsets)safeAreaInsets { return self.local ? UIEdgeInsetsMake(116, 0, 0, 0) : super.safeAreaInsets; }
+@end
+
 @interface FixtureAlbumController : UIViewController
 @end
 @implementation FixtureAlbumController
@@ -90,7 +106,7 @@ typedef struct {
 static AlbumPageFixture makeAlbumPageFixture(UIImage *coverImage) {
     UIView *page = [[_TtC28CreativeWorkPlatform_PageKit24CreativeWorkTemplateView alloc] initWithFrame:CGRectMake(0, 0, 390, 844)];
     page.accessibilityIdentifier = @"CreativeWorkPlatform.CreativeWorkTemplateView";
-    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:page.bounds];
+    UIScrollView *scroll = [[FixturePageScroll alloc] initWithFrame:page.bounds];
     scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     scroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     scroll.accessibilityIdentifier = @"PCFFTabLayoutViewController.overlayScrollView";
@@ -275,6 +291,7 @@ static void findHeaderOverlays(UIView *header, SGRHeaderInfo **outInfo, SGRStret
     for (UIView *v in header.subviews) {
         if ([v isKindOfClass:SGRHeaderInfo.class]) *outInfo = (id)v;
         if ([v isKindOfClass:SGRStretchHero.class]) *outHero = (id)v;
+        if ([v.subviews.firstObject isKindOfClass:SGRStretchHero.class]) *outHero = (id)v.subviews.firstObject;
     }
     HARNESS_CHECK(*outInfo && *outHero);
 }
@@ -743,11 +760,14 @@ static void checkTallPage(UIWindow *window, BOOL unused) {
         AlbumPageFixture show = makeAlbumPageFixture(bottomBandedStaticCover());
         __attribute__((objc_precise_lifetime)) FixtureShowController *showOwner = [FixtureShowController new];
         showOwner.view = show.page;
+        show.scroll.contentInset = UIEdgeInsetsMake(112, 0, 0, 0);
+        show.scroll.contentOffset = CGPointMake(0, -64);
         layoutAlbumFixture(show); layoutAlbumFixture(show);
         SGRHeaderInfo *showInfo = nil;
         SGRStretchHero *showHero = nil;
         findHeaderOverlays(show.header, &showInfo, &showHero);
         HARNESS_CHECK(showInfo.showActions && !showInfo.compactTitle);
+        HARNESS_CHECK(!showHero.dissolves && ((UIImageView *)showHero.content.subviews.firstObject).image == show.cover.image);
         HARNESS_CHECK(fabs(show.header.bounds.size.height - 474) <= 0.5 && fabs(show.firstRow.frame.origin.y - 504) <= 0.5);
     }
 
@@ -1148,6 +1168,10 @@ static void checkTallPage(UIWindow *window, BOOL unused) {
     window.rootViewController = [UIViewController new];
     self.window = window;
     [window makeKeyAndVisible];
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"template-pages"]) {
+        checkTemplatePages(window);
+        exit(0);
+    }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"countdown"]) {
         HarnessWhen(@"foreground album", ^BOOL {
             return scene.activationState == UISceneActivationStateForegroundActive &&
@@ -1156,6 +1180,14 @@ static void checkTallPage(UIWindow *window, BOOL unused) {
             checkCountdown(window);
             exit(0);
         });
+        return;
+    }
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"edges"]) {
+        // Not on the main queue, which the palettes it waits for come back on.
+        [NSRunLoop.mainRunLoop performBlock:^{
+            checkEdges(window);
+            exit(0);
+        }];
         return;
     }
     dispatch_async(dispatch_get_main_queue(), ^{

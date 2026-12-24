@@ -99,9 +99,9 @@ UIColor *SGRAlbumResolvedColor(UIView *view) {
     return SGRPageFieldOn(view, &kFieldKey).resolvedColor;
 }
 
-void SGRAlbumSetArtwork(UIView *view, UIImage *image) {
+void SGRAlbumSetArtwork(UIView *view, UIImage *image, BOOL fullCover) {
     SGRArtworkField *field = SGRPageFieldOn(view, &kFieldKey);
-    field.mainColor = !SGRPageFullCover(SGRKeyAlbumFullCover);
+    field.mainColor = !fullCover;
     if (image) [field setArtwork:image identity:nil animated:YES];
     else [field clearArtwork];
 }
@@ -161,8 +161,8 @@ void SGRClearPageNavigationBar(UIView *view) {
     %orig;
     UIView *list = (UIView *)self;
     if (!SGRAlbumPageOf(list)) return;
-    if (list.backgroundColor && SGIsBaseSurface(list.backgroundColor.CGColor)) list.backgroundColor = UIColor.clearColor;
-    for (UIView *sub in list.subviews) {
+    // A show tab loaded late has painted its container before it was on the page.
+    for (UIView *sub in [@[list.superview, list] arrayByAddingObjectsFromArray:list.subviews]) {
         if (sub.backgroundColor && SGIsBaseSurface(sub.backgroundColor.CGColor)) sub.backgroundColor = UIColor.clearColor;
     }
 }
@@ -217,6 +217,20 @@ static void paintFilter(UIView *header, UIView *heading) {
         paint.frame = heading.bounds;
         [heading insertSubview:paint atIndex:0];
     }
+    UIScrollView *list = (UIScrollView *)header.superview;
+    if ([list isKindOfClass:UIScrollView.class]) {
+        static char kFilterListKey;
+        __block BOOL over = list.contentOffset.y > 0.5;
+        paint.hidden = !over;
+        SGRFollowOffset(list, &kFilterListKey, ^(UIScrollView *scroll) {
+            if (over == (scroll.contentOffset.y > 0.5)) return;
+            over = !over;
+            for (UIView *other in filterHeaders.allObjects) {
+                if (other.superview == scroll) ((UIView *)objc_getAssociatedObject(other, &key)).hidden = !over;
+            }
+        });
+    }
+    if (heading.layer.backgroundColor && CGColorGetAlpha(heading.layer.backgroundColor) > 0) heading.backgroundColor = UIColor.clearColor;
     UIColor *color = SGRAlbumFieldColor(heading);
     if (![paint.backgroundColor isEqual:color]) paint.backgroundColor = color;
 }

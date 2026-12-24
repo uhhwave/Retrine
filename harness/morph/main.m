@@ -70,6 +70,9 @@ static CGFloat sg_coverScale = 1;
 CGFloat SGRPlayerCoverScale(void) { return sg_coverScale; }
 BOOL SGRPlayerMotionShowing(void) { return NO; }
 BOOL SGRPlayerCoverHidden(void) { return sg_stage; }
+UIView *SGRPlayerOpeningStill(UIImage *image, CGRect bounds) { return nil; }
+BOOL SGRPlayerWantsStill(void) { return sg_stage; }
+void SGRPlayerOpeningCoverChanged(UIView *overlay, BOOL opening) {}
 id SGRPlayerField(void) { return liveField; }
 static NSMutableSet<NSValue *> *activeMorphs;
 void SGRPlayerFieldMorphChanged(id morph, BOOL active) {

@@ -28,9 +28,9 @@ static void checkPage(NSArray *entries, NSString *intro, NSArray *notes) {
     UITableView *table = page.tableView;
     UILabel *label = table.tableHeaderView.subviews.firstObject;
     HARNESS_CHECK([label.text isEqualToString:intro]);
-    HARNESS_CHECK([table.dataSource numberOfSectionsInTableView:table] == 2 + (NSInteger)notes.count);
+    HARNESS_CHECK([table.dataSource numberOfSectionsInTableView:table] == 3 + (NSInteger)notes.count);
     for (NSUInteger i = 0; i < notes.count; ++i) {
-        UITableViewCell *cell = [table.dataSource tableView:table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:i + 2]];
+        UITableViewCell *cell = [table.dataSource tableView:table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:i + 3]];
         HARNESS_CHECK([((UIListContentConfiguration *)cell.contentConfiguration).text isEqualToString:notes[i]]);
     }
 }

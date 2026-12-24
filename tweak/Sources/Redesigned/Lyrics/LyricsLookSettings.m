@@ -15,8 +15,7 @@ static const CGFloat kChipHeight = 36, kChipGap = 8, kStripGap = 12, kStripPad =
 #pragma mark - the sliders
 
 static SGModRow *sizeRow(NSString *title, SGRLyricsPlace place) {
-    NSArray *names = SGRLyricsSizeNames();
-    return SGMenuRow(title, names, ^NSString * { return names[(NSUInteger)SGRLyricsSizeChoice(place)]; },
+    return SGMenuRow(title, SGRLyricsSizeNames(), ^NSString * { return SGRLyricsSizeNames()[(NSUInteger)SGRLyricsSizeChoice(place)]; },
                      ^(NSInteger index) { SGRSetLyricsSizeChoice(place, index); });
 }
 
@@ -58,7 +57,13 @@ static SGModRow *sizeRow(NSString *title, SGRLyricsPlace place) {
 }
 
 - (void)lookChanged:(NSNotification *)note {
+    SGModSection *places = self.sections.lastObject;
+    NSArray *names = SGRLyricsSizeNames();
+    BOOL resized = ![places.rows.firstObject.menu isEqualToArray:names];
+    if (resized) for (SGModRow *row in places.rows) row.menu = names;
     if (note.object != self) [self.tableView reloadData];
+    else if (resized) [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:[self.sections indexOfObject:places]]
+                                   withRowAnimation:UITableViewRowAnimationNone];
 }
 
 - (void)close {
@@ -73,10 +78,6 @@ static NSString *share(double value) {
     return value <= 0 ? SGL(@"common.off", @"Off") : [NSString stringWithFormat:SGL(@"settings.lyricslook.format.percent", @"%.0f%%"), value * 100];
 }
 
-static NSString *points(double value) {
-    return [NSString stringWithFormat:SGL(@"settings.lyricslook.format.pt", @"%.0f pt"), value];
-}
-
 static SGModRow *lookSlider(NSString *title, double least, double most, double step, CGFloat (^read)(SGRLyricsLook look),
                             SGRLookChange change, NSString *(^format)(double value), id __weak *changer) {
     return SGSliderRow(title, nil, least, most, step, ^double { return read(SGRLyricsLookNow()); }, ^(double value) {
@@ -89,10 +90,10 @@ static SGModRow *lookSlider(NSString *title, double least, double most, double s
 static void presentStyleSheet(UIViewController *owner) {
     static __weak id sheetPage;
     NSArray<SGModRow *> *rows = @[
-        lookSlider(SGL(@"settings.lyricslook.size.title", @"Text size"), 22, 40, 1, ^CGFloat(SGRLyricsLook l) { return l.size; },
-                   ^(SGRLyricsLook *l, double v) { l->size = v; }, ^NSString *(double v) { return points(v); }, &sheetPage),
+        lookSlider(SGL(@"settings.lyricslook.size.title", @"Base lyrics size"), 22, 40, 1, ^CGFloat(SGRLyricsLook l) { return l.size; },
+                   ^(SGRLyricsLook *l, double v) { l->size = v; }, ^NSString *(double v) { return SGRLyricsPoints(v); }, &sheetPage),
         lookSlider(SGL(@"settings.lyricslook.spacing.title", @"Line spacing"), 12, 40, 2, ^CGFloat(SGRLyricsLook l) { return l.spacing; },
-                   ^(SGRLyricsLook *l, double v) { l->spacing = v; }, ^NSString *(double v) { return points(v); }, &sheetPage),
+                   ^(SGRLyricsLook *l, double v) { l->spacing = v; }, ^NSString *(double v) { return SGRLyricsPoints(v); }, &sheetPage),
         lookSlider(SGL(@"settings.lyricslook.blur.title", @"Blur"), 0, 2, 0.1, ^CGFloat(SGRLyricsLook l) { return l.blur; },
                    ^(SGRLyricsLook *l, double v) { l->blur = v; }, ^NSString *(double v) { return share(v); }, &sheetPage),
         lookSlider(SGL(@"settings.lyricslook.glow.title", @"Glow"), 0, 2, 0.1, ^CGFloat(SGRLyricsLook l) { return l.glow; },
@@ -106,7 +107,7 @@ static void presentStyleSheet(UIViewController *owner) {
         sizeRow(SGL(@"settings.lyricslook.place.player", @"In the player"), SGRLyricsPlacePlayer),
         sizeRow(SGL(@"settings.lyricslook.place.full_screen", @"Landscape and full screen"), SGRLyricsPlaceFullScreen),
     ];
-    NSString *placesFooter = SGL(@"settings.lyricslook.place.footer", @"Default uses Text size. A percentage changes only that place.");
+    NSString *placesFooter = SGL(@"settings.lyricslook.place.footer", @"Default uses the base size. Other sizes in pt scale with it only in the selected view.");
     NSArray *anchors = @[SGL(@"settings.lyricslook.place.default", @"Default"),
                          SGL(@"settings.lyricslook.anchor.top", @"Top"),
                          SGL(@"settings.lyricslook.anchor.upper", @"Upper middle"),

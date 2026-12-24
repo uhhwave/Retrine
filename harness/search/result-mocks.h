@@ -5,6 +5,7 @@
 #import "../harness-fail.h"
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRPalette.h"
+#import "Redesigned/Search/Search.h"
 #import "Redesigned/Kit/SGRRestyle.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Theme/SGRTheme.h"
@@ -20,7 +21,27 @@ SGRThemePalette *(*SGRThemeForView)(UIView *);
 void (*SGRThemeStyle)(UIView *, UIColor *, UIColor *);
 
 BOOL SGRedesignedUI(void) { return YES; }
-BOOL SGEnabled(NSString *key) { return YES; }
+BOOL SGEnabled(NSString *key) {
+    if ([key isEqual:SGRKeySearchResultColor]) return !getenv("SEARCH_NO_WASH");
+    return !getenv("SEARCH_PLAIN");
+}
+BOOL SGLogFirst(NSMutableSet<NSString *> *__strong *logged, NSString *key) { return NO; }
+void SGRHoldContent(UICollectionViewCell *cell, CGRect frame) {
+    cell.contentView.autoresizingMask &= ~UIViewAutoresizingFlexibleHeight;
+    cell.contentView.frame = frame;
+}
+void SGRReleaseContent(UICollectionViewCell *cell, UIViewAutoresizing resizing) {
+    cell.contentView.autoresizingMask = resizing;
+    cell.contentView.frame = cell.bounds;
+}
+void SGRRestoreCell(UICollectionViewCell *cell, const void *key) {
+    objc_setAssociatedObject(cell, key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    SGRReleaseContent(cell, UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight);
+    cell.contentView.hidden = cell.clipsToBounds = NO;
+}
+const CGFloat SGRSideMargin = 16;
+UIColor *SGRTertiary(void) { return [UIColor colorWithWhite:1 alpha:0.4]; }
+UIColor *SGRSolidGlassFill(void) { return UIColor.darkGrayColor; }
 NSString *SGL(NSString *key, NSString *english) { return english; }
 const CGFloat SGRGlassCircleSize = 44;
 const CGFloat SGRGrid = 8;
@@ -101,7 +122,11 @@ static UIImage *picture(void) {
 }
 
 @interface _TtC12Element_List18CollectionViewCell : UICollectionViewCell @end
-@implementation _TtC12Element_List18CollectionViewCell @end
+@implementation _TtC12Element_List18CollectionViewCell
+- (UICollectionViewLayoutAttributes *)preferredLayoutAttributesFittingAttributes:(UICollectionViewLayoutAttributes *)attributes {
+    return [attributes copy];
+}
+@end
 @interface _TtC18Search_FeatureImpl20HeaderViewController : UIViewController @end
 @implementation _TtC18Search_FeatureImpl20HeaderViewController @end
 @interface _TtCO22Reprise_LiquidGlassKit11LiquidGlass12GradientView : UIView @end

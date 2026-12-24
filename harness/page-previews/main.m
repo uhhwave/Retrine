@@ -19,6 +19,8 @@
 #import <UIKit/UIKit.h>
 #import "../reduce-motion-fixture.h"
 #import "../harness-fail.h"
+#import "../harness-wait.h"
+#import "Redesigned/Kit/SGRDiscView.h"
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Redesigned/Kit/SGRAccent.h"
@@ -35,6 +37,7 @@ static NSString *outDir;
 static UIWindow *window;
 static UINavigationController *nav;
 static BOOL rtlRun;   // the `rtl` launch
+static const CGFloat kDrawScale = 3;
 
 static BOOL readsRightToLeft(UIView *view) {
     return view.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
@@ -103,7 +106,9 @@ static BOOL animating(UIView *view) {
 
 static void writePNG(UIView *view, NSString *name) {
     if (rtlRun) name = [name stringByAppendingString:@"-rtl"];
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:view.bounds];
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+    format.scale = kDrawScale;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:view.bounds format:format];
     UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
         [view drawViewHierarchyInRect:view.bounds afterScreenUpdates:YES];
     }];
@@ -270,6 +275,18 @@ static void runCoverChoices(void) {
     }
     reset();
     SGRPagePreview *card = show(^UIViewController *{ return SGRAlbumSettingsPage(); });
+    UIView *sleeve = identified(card, @"retrine.preview.header.artwork");
+    CGRect beforeDisc = sleeve.frame;
+    SGSetEnabled(SGRKeyAlbumDisc, YES);
+    HARNESS_AWAIT(!CGRectEqualToRect(beforeDisc, sleeve.frame) && !animating(sleeve));
+    SGRDiscView *disc = (id)SGFirstView(sleeve.superview, ^BOOL(UIView *v) { return [v isKindOfClass:SGRDiscView.class]; });
+    HARNESS_CHECK(disc && !disc.hidden && CGRectIntersectsRect(disc.frame, sleeve.frame));
+    printf("CD %s: sleeve %s, disc %s\n", rtlRun ? "RTL" : "LTR", NSStringFromCGRect(sleeve.frame).UTF8String, NSStringFromCGRect(disc.frame).UTF8String);
+    HARNESS_CHECK(rtlRun ? CGRectGetMinX(disc.frame) < CGRectGetMinX(sleeve.frame)
+                         : CGRectGetMaxX(disc.frame) > CGRectGetMaxX(sleeve.frame));
+    writePNG(card, @"album-disc");
+    SGSetEnabled(SGRKeyAlbumDisc, NO);
+    HARNESS_AWAIT(disc.hidden && CGRectEqualToRect(beforeDisc, sleeve.frame) && !animating(sleeve));
     if (!visibleText(card, @"Your plays: 12")) HARNESS_FAIL(@"personal counts remain the default");
     SGSetInt(SGRKeyAlbumPlayCountsSource, 1);
     spin(0.4);
@@ -289,8 +306,6 @@ static void runCoverChoices(void) {
 #pragma mark - the mirror check
 
 static NSString *const kControlsID = @"retrine.preview.header.controls", *const kBackID = @"retrine.preview.back";
-// Drawn at this scale for the ink and the chevron's pixels.
-static const CGFloat kDrawScale = 3;
 // A label's text drawn right to left sits within this of the left to right one's mirror: the glyphs themselves are
 // not mirrored, so their side bearings swap ends.
 static const CGFloat kInkTolerance = 1.5;
@@ -458,6 +473,7 @@ static void runMirrors(void) {
     runMirror(@"home", ^UIViewController *{ return SGRHomeSettingsPage(); }, nil);
     runMirror(@"home-plain", ^UIViewController *{ return SGRHomeSettingsPage(); }, ^{ SGSetEnabled(SGRKeyHomeLook, NO); });
     runMirror(@"album", ^UIViewController *{ return SGRAlbumSettingsPage(); }, nil);
+    runMirror(@"album-disc", ^UIViewController *{ return SGRAlbumSettingsPage(); }, ^{ SGSetEnabled(SGRKeyAlbumDisc, YES); });
     runMirror(@"album-menu", ^UIViewController *{ return SGRAlbumSettingsPage(); }, ^{ SGSetInt(SGRKeyAlbumPlayCountsPlace, SGRAlbumPlayCountsInMenu); });
     runMirror(@"artist", ^UIViewController *{ return SGRArtistSettingsPage(); }, nil);
     if (!rtlRun) {
@@ -600,6 +616,7 @@ static void runChecks(void) {
     harnessMotion = allowMotion;
     UIWindowScene *windowScene = (UIWindowScene *)scene;
     window = [[UIWindow alloc] initWithWindowScene:windowScene];
+    window.traitOverrides.displayScale = kDrawScale;
     window.frame = windowScene.coordinateSpace.bounds;
     window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     nav = [UINavigationController new];

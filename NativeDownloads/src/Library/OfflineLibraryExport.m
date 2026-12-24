@@ -103,7 +103,10 @@ static NSMapTable<NSProgress *,SAPOfflineLibraryExportJob *> *activeJobs;
     self.conversions[track[@"uri"]]=conversion;
 }
 - (void)package {
-    if(!self.prepared.count){[self finish:nil error:SAPL(@"settings.pixie.export.none_selected_exported",@"No selected tracks could be exported.")];return;}
+    if(!self.prepared.count){
+        NSString *failure=self.failures.count==1?self.failures.firstObject[@"error"]:nil;
+        [self finish:nil error:failure.length?failure:SAPL(@"settings.pixie.export.none_selected_exported",@"No selected tracks could be exported.")];return;
+    }
     BOOL archive=self.zip && self.prepared.count>1;
     NSUInteger generation=++self.packageGeneration;
     self.packaging=YES;[self report:archive?SAPL(@"settings.pixie.export.creating_zip",@"Creating ZIP…"):self.prepared.count==1?SAPL(@"settings.pixie.export.preparing_file",@"Preparing audio file…"):SAPL(@"settings.pixie.export.preparing_folder",@"Preparing folder…") uri:nil phase:@"packaging"];

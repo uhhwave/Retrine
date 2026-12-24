@@ -41,8 +41,13 @@ SGMotionTicket *SGMotionRequestSongClip(NSString *uri, NSURL *canvas, NSString *
     return ticket;
 }
 
+void (^SGRHarnessMixLookup)(NSString *, void (^)(NSURL *, NSString *));
 SGMotionTicket *SGMotionRequestAlbumSongClip(NSString *uri, NSURL *canvas, NSString *artist, NSString *album, NSString *song,
                                            NSString *albumURI, CGFloat pixels, void (^done)(NSURL *, NSString *)) {
+    if (SGRHarnessMixLookup) {
+        SGRHarnessMixLookup(uri, done);
+        return [SGMotionTicket new];
+    }
     SGMotionTicket *choice = SGAlbumCoverResolve(albumURI, pixels, ^(NSURL *file) { done(file, SGAlbumCoverSource); });
     if (choice) { choice.selectedCover = YES; return choice; }
     return SGMotionRequestSongClip(uri, canvas, artist, album, song, pixels, done);

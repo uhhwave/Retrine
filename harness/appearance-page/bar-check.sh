@@ -11,6 +11,7 @@ device=$(python3 "$here/../sim-pool.py" create "RetrinePageBar-$$" com.apple.Cor
 xcrun simctl install "$device" "$out/app/AppearancePageHarness.app"
 python3 -B "$here/../sim-launch.py" "$device" com.vojta.appearancepageharness redesign menu-editor
 python3 -B "$here/../sim-launch.py" "$device" com.vojta.appearancepageharness add-songs -spotifyglass.redesign YES -spotifyglass.redesign.untested YES
+python3 -B "$here/../sim-launch.py" "$device" com.vojta.appearancepageharness add-songs -spotifyglass.redesign YES -spotifyglass.redesign.untested YES -spotifyglass.redesign.playlist.glassAddButtons YES
 python3 -B "$here/../sim-launch.py" "$device" com.vojta.appearancepageharness floating-bar -harness.below26 YES -spotifyglass.redesign YES -spotifyglass.redesign.untested YES
 python3 -B "$here/../sim-launch.py" "$device" com.vojta.appearancepageharness floating-bar -harness.below26 YES -spotifyglass.redesign YES -spotifyglass.redesign.untested YES -spotifyglass.redesign.legacyglass YES
 python3 -B "$here/../sim-launch.py" "$device" com.vojta.appearancepageharness header-back -harness.below26 YES -spotifyglass.redesign YES -spotifyglass.redesign.untested YES -spotifyglass.redesign.legacyglass YES

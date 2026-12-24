@@ -86,6 +86,13 @@ static BOOL isContextTrack(id track) {
     return ![providerOf(track) isEqualToString:@"queue"] && !metadataSays(track, @"is_queued") && !isAutoplay(track);
 }
 
+static BOOL sameContextItem(SPTPlayerTrack *a, SPTPlayerTrack *b) {
+    NSString *first = [a respondsToSelector:@selector(UID)] ? a.UID : nil;
+    NSString *second = [b respondsToSelector:@selector(UID)] ? b.UID : nil;
+    if (first.length && second.length) return [first isEqualToString:second];
+    return [SGURIString(a.URI) isEqualToString:SGURIString(b.URI)];
+}
+
 BOOL SGSleepTimerOnLastOfContext(SPTPlayerState *state) {
     id future = [state respondsToSelector:@selector(future)] ? state.future : nil;
     SPTPlayerTrack *next = nil;
@@ -95,11 +102,10 @@ BOOL SGSleepTimerOnLastOfContext(SPTPlayerState *state) {
     if (!next) return YES;
     // Repeating, the album comes round again: the next track is this one or one already played.
     if (!state.options.repeatingContext) return NO;
-    NSString *uri = SGURIString(next.URI);
-    if ([uri isEqualToString:SGURIString(state.track.URI)]) return YES;
+    if (sameContextItem(next, state.track)) return YES;
     id reverse = [state respondsToSelector:@selector(reverse)] ? state.reverse : nil;
     for (id track in [reverse isKindOfClass:NSArray.class] ? reverse : @[]) {
-        if ([track isKindOfClass:NSClassFromString(@"SPTPlayerTrack")] && [SGURIString([(SPTPlayerTrack *)track URI]) isEqualToString:uri]) return YES;
+        if ([track isKindOfClass:NSClassFromString(@"SPTPlayerTrack")] && sameContextItem(next, track)) return YES;
     }
     return NO;
 }
@@ -194,10 +200,15 @@ static void scheduleTrack(SPTPlayerState *state) {
         return;
     }
     double rate = state.playbackSpeed;
-    double wait = !sg_fading && state.isPlaying && !state.isPaused && isfinite(rate) && rate > 0
+    BOOL moving = isfinite(rate) && rate > 0;
+    double wait = !sg_fading && moving
         ? SGSleepTimerPutOff(left, MAX(fade, kBeforeEnd), rate) : 0;
     // A relative timer may have slept while the reported clock kept advancing.
     sg_trackDue = SGSleepTimerNextSample(&sg_trackGrid, wait);
+    if (moving && left >= 0) {
+        NSDate *pause = [NSDate dateWithTimeIntervalSinceNow:SGSleepTimerPutOff(left, kBeforeEnd, rate)];
+        sg_trackDue = [sg_trackDue earlierDate:pause];
+    }
     arm(MAX(0, sg_trackDue.timeIntervalSinceNow), NO);
 }
 
@@ -244,7 +255,7 @@ static void check(void) {
 static void sample(SPTPlayerState *state, NSTimeInterval left) {
     sg_trackDue = nil;
     if (sg_mode == SGSleepTimerOff) return;
-    BOOL up = left >= 0 && (sg_mode == SGSleepTimerAtTime ? left <= 0 : left < kBeforeEnd);
+    BOOL up = left >= 0 && (sg_mode == SGSleepTimerAtTime ? left <= 0 : left <= kBeforeEnd);
     if (!up) {
         NSTimeInterval fade = SGSleepTimerFade();
         // At the end of a track shorter than the fade, the fade starts with the track.
@@ -325,12 +336,12 @@ void SGSetSleepTimer(SGSleepTimerMode mode, NSTimeInterval seconds) {
             SGAddPlayerStateObserver(observer);
             for (NSString *name in @[NSUserDefaultsDidChangeNotification, NSSystemClockDidChangeNotification,
                                      UIApplicationDidBecomeActiveNotification, UIApplicationSignificantTimeChangeNotification,
-                                     SGPlayerSpeedDidChangeNotification]) {
+                                     SGPlayerSpeedDidChangeNotification, SGPlayerSilenceTrimmedNotification]) {
                 [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
                     dispatch_async(dispatch_get_main_queue(), ^{
                         if (sg_mode == SGSleepTimerEndOfTrack || sg_mode == SGSleepTimerEndOfAlbum)
                             scheduleTrack([(id<SPTPlayer>)SGKaraokePlayer() state]);
-                        else if ([note.name isEqual:SGPlayerSpeedDidChangeNotification]) return;
+                        else if ([note.name isEqual:SGPlayerSpeedDidChangeNotification] || [note.name isEqual:SGPlayerSilenceTrimmedNotification]) return;
                         else if ([note.name isEqual:UIApplicationDidBecomeActiveNotification]) reconcileWall();
                         else if (sg_mode == SGSleepTimerAtTime &&
                             (![note.name isEqual:NSUserDefaultsDidChangeNotification] || sg_wallFade != SGSleepTimerFade())) check();

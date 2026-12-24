@@ -124,6 +124,11 @@ static void publishExtras(NSDictionary *extras) {
     if (extras.count && sg_title.length) SGNowPlayingSetExtras(@"motion", extras, sg_title);
 }
 
+// Album tracks share the disk clip, but not the lifetime of its MediaPlayer request handlers.
+static NSString *motionArtworkID(NSURL *clip) {
+    return [NSString stringWithFormat:@"%@/%@", sg_trackURI, clip.lastPathComponent];
+}
+
 API_AVAILABLE(ios(26.0))
 static void retryPresentation(void);
 API_AVAILABLE(ios(26.0))
@@ -332,7 +337,7 @@ static void offerVideo(void) {
     NSProgress *encodeToken = [NSProgress progressWithTotalUnitCount:1];
     sg_offered = offered;
     sg_encodeToken = encodeToken;
-    MPMediaItemAnimatedArtwork *artwork = [[MPMediaItemAnimatedArtwork alloc] initWithArtworkID:shaped.lastPathComponent
+    MPMediaItemAnimatedArtwork *artwork = [[MPMediaItemAnimatedArtwork alloc] initWithArtworkID:motionArtworkID(shaped)
         previewImageRequestHandler:^(CGSize wanted, void (^completion)(UIImage *)) {
             if (offered.cancelled) { completion(nil); return; }
             if (!encodeToken.cancelled) SGLockMotionNoteDemand();
@@ -565,7 +570,7 @@ static void offerCover(void) {
             };
             // The store serializes the warm write and subsequent requests, including cache hits.
             if (cover && mayPrimeVideo()) SGMotionMakeFile(file, YES, write, ^(BOOL ok) {});
-            MPMediaItemAnimatedArtwork *artwork = [[MPMediaItemAnimatedArtwork alloc] initWithArtworkID:file.lastPathComponent
+            MPMediaItemAnimatedArtwork *artwork = [[MPMediaItemAnimatedArtwork alloc] initWithArtworkID:motionArtworkID(file)
                 previewImageRequestHandler:^(CGSize wanted, void (^completion)(UIImage *)) {
                     if (offered.cancelled) { completion(nil); return; }
                     if (!encodeToken.cancelled) SGLockMotionNoteDemand();

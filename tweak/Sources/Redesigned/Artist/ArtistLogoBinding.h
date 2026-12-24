@@ -2,6 +2,7 @@
 
 typedef void (^SGRLogoChoose)(NSString *uri, NSString *name, SGArtistLogoEdit *edit, BOOL (^current)(void));
 @interface SGRArtistLogoBinding : NSObject
++ (void)preloadChoices:(dispatch_block_t)completion;
 - (instancetype)initWithInfo:(SGRHeaderInfo *)info current:(BOOL (^)(NSString *uri, NSString *name))current
                       choose:(SGRLogoChoose)choose;
 - (BOOL)ownsInfo:(SGRHeaderInfo *)info;

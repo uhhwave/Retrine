@@ -156,8 +156,11 @@ static NSString *cellLabel(SGGestureAction action) {
         }]];
     }];
     [sheet addAction:[UIAlertAction actionWithTitle:SGL(@"common.cancel", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
-    sheet.popoverPresentationController.sourceView = _grid;
-    sheet.popoverPresentationController.sourceRect = _grid.bounds;
+    // Over the middle of the page: hung from the grid, the list has no room for its last rows and does not say so.
+    UIView *window = self.view.window;
+    sheet.popoverPresentationController.sourceView = window;
+    sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(window.bounds), CGRectGetMidY(window.bounds), 0, 0);
+    sheet.popoverPresentationController.permittedArrowDirections = 0;
     SGPresentDark(sheet);
     [self presentViewController:sheet animated:YES completion:nil];
 }

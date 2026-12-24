@@ -348,6 +348,26 @@ static void gapsBetween(SGRKaraokeView *karaoke, CGFloat *least, CGFloat *most) 
     }
 }
 
+// A tap as the view's recognizer reports it, at a point in the window.
+@interface SGHarnessTap : UITapGestureRecognizer
+@property (nonatomic) CGPoint point;
+@end
+
+@implementation SGHarnessTap
+- (CGPoint)locationInView:(UIView *)view {
+    return [view convertPoint:self.point fromView:nil];
+}
+@end
+
+static void tapWithSeekHeld(SGRKaraokeView *karaoke, UIView *view) {
+    SGHarnessTap *tap = [SGHarnessTap new];
+    // Hit the displayed row even while the preceding glide is still settling.
+    CALayer *layer = view.layer.presentationLayer ?: view.layer;
+    tap.point = [layer convertPoint:CGPointMake(CGRectGetMidX(layer.bounds), CGRectGetMidY(layer.bounds)) toLayer:nil];
+    SGHarnessHoldSeek();
+    ((void (*)(id, SEL, id))objc_msgSend)(karaoke, NSSelectorFromString(@"tapped:"), tap);
+}
+
 // A tap on a line three ahead, more than the song moving on: the stack is arranged around it (or around a
 // line still sung over it) from the first frame, gliding there, and stays so while the player is slow to
 // report the seek and after it has.
@@ -360,14 +380,7 @@ static void checkGlide(SGRKaraokeView *karaoke, dispatch_block_t then) {
         then();
         return;
     }
-    // HEAD's sources (build.sh old) seek and follow the song, as their tap did.
-    SGHarnessHoldSeek();
-    if ([karaoke respondsToSelector:NSSelectorFromString(@"glideTo:")]) {
-        ((void (*)(id, SEL, NSInteger))objc_msgSend)(karaoke, NSSelectorFromString(@"glideTo:"), lines[(NSUInteger)target].start);
-    } else {
-        SGKaraokeSeek(lines[(NSUInteger)target].start);
-        ((void (*)(id, SEL))objc_msgSend)(karaoke, NSSelectorFromString(@"followSong"));
-    }
+    tapWithSeekHeld(karaoke, view);
     NSInteger goal = [[karaoke valueForKey:@"focus"] integerValue];
     expect(goal > focus && goal <= target && view.layer.animationKeys.count > 0,
            [NSString stringWithFormat:@"a tapped line is arranged around at once, and glides there (line %ld to %ld for %ld)", (long)focus, (long)goal, (long)target]);
@@ -382,17 +395,6 @@ static void checkGlide(SGRKaraokeView *karaoke, dispatch_block_t then) {
         then();
     });
 }
-
-// A tap as the view's recognizer reports it, at a point in the window.
-@interface SGHarnessTap : UITapGestureRecognizer
-@property (nonatomic) CGPoint point;
-@end
-
-@implementation SGHarnessTap
-- (CGPoint)locationInView:(UIView *)view {
-    return [view convertPoint:self.point fromView:nil];
-}
-@end
 
 // The Lyrics page's Delay of 500 ms: the view times its lines against the song's position less it, and a
 // tap on a line three ahead seeks to that line's start plus it, so once the seek lands the line tapped is
@@ -418,10 +420,7 @@ static void checkDelay(SGRKaraokeView *karaoke, dispatch_block_t then) {
         then();
         return;
     }
-    SGHarnessTap *tap = [SGHarnessTap new];
-    SGHarnessHoldSeek();
-    tap.point = [view convertPoint:CGPointMake(CGRectGetMidX(view.bounds), CGRectGetMidY(view.bounds)) toView:nil];
-    ((void (*)(id, SEL, id))objc_msgSend)(karaoke, NSSelectorFromString(@"tapped:"), tap);
+    tapWithSeekHeld(karaoke, view);
     NSInteger start = lines[(NSUInteger)target].start;
     NSInteger requested = SGHarnessReleaseSeek();
     expect(requested == start + delay,

@@ -1,4 +1,4 @@
-#import "SGArtistLogos.h"
+#import "SGArtistLogoPresentation.h"
 #import "SGArtistLogoMedia.h"
 #import "Core/SGDataRoot.h"
 #import "Shared/SpotifyMetadata/SGSpotifyAlbumIdentity.h"
@@ -21,6 +21,8 @@ static NSDictionary *records;
 static NSMutableDictionary *artistRevisions;
 static os_unfair_lock stampLock = OS_UNFAIR_LOCK_INIT;
 static uint64_t bulkEpoch, choiceGeneration;
+static NSDictionary *publishedRows;
+static struct stat publishedManifest;
 static const SGArtistLogoAdjustments defaults = {NO, 1, 0, SGArtistLogoTintOriginal};
 
 static dispatch_queue_t store(void) {
@@ -111,6 +113,13 @@ static BOOL unchanged(NSString *name, struct stat verified, NSError **error) {
     return (sameFile(now, verified) && now.st_ctimespec.tv_sec == verified.st_ctimespec.tv_sec &&
         now.st_ctimespec.tv_nsec == verified.st_ctimespec.tv_nsec) || fail(error, problem(NSFileReadCorruptFileError));
 }
+static BOOL sameChoiceStore(struct stat identity) {
+    if (!anchored(nil)) return NO;
+    if (!S_ISDIR(identity.st_mode)) return unchanged(manifest, identity, nil);
+    // Without a manifest, track directory contents, not ctime-only backup attribute updates.
+    struct stat now;
+    return !fstat(rootFD, &now) && sameFile(now, identity);
+}
 static NSData *readManifest(int fd, NSError **error) {
     NSFileHandle *file = [[NSFileHandle alloc] initWithFileDescriptor:fd closeOnDealloc:YES];
     return [file readDataToEndOfFileAndReturnError:error];
@@ -154,6 +163,9 @@ static BOOL authority(NSError **error) {
         if (!reason) return YES;
     }
     unavailable = reason;
+    os_unfair_lock_lock(&stampLock);
+    publishedRows = nil;
+    os_unfair_lock_unlock(&stampLock);
     return fail(error, reason);
 }
 static BOOL discard(NSString *name, const struct stat *owner, NSError **error) {
@@ -282,10 +294,13 @@ static BOOL load(NSError **error) {
         [live addObject:row[@"revision"]];
     }
     manifestID = identity;
+    if (fd < 0 && fstat(rootFD, &identity)) return fail(error, systemError());
     if (!authority(error)) return NO;
     records = rows; choiceGeneration = generation.unsignedLongLongValue;
     os_unfair_lock_lock(&stampLock);
     artistRevisions = [NSMutableDictionary dictionary];
+    publishedRows = records;
+    publishedManifest = identity;
     os_unfair_lock_unlock(&stampLock);
     return YES;
 }
@@ -305,7 +320,13 @@ static BOOL publish(NSDictionary *next, uint64_t generation, Check ready, NSErro
     struct stat installed;
     if (fstatat(rootFD, manifest.fileSystemRepresentation, &installed, AT_SYMLINK_NOFOLLOW)) unavailable = systemError();
     else if (!sameFile(nextID, installed)) unavailable = problem(NSFileReadCorruptFileError);
-    manifestDigest = sha256(data); manifestID = nextID; records = next; choiceGeneration = generation;
+    if (next == records) {
+        os_unfair_lock_lock(&stampLock);
+        if (unavailable) publishedRows = nil;
+        else publishedManifest = installed;
+        os_unfair_lock_unlock(&stampLock);
+    }
+    manifestDigest = sha256(data); manifestID = unavailable ? nextID : installed; records = next; choiceGeneration = generation;
     return YES;
 }
 static BOOL commit(NSString *uri, NSDictionary *row, Check ready, NSError **error) {
@@ -321,6 +342,9 @@ static BOOL commit(NSString *uri, NSDictionary *row, Check ready, NSError **erro
     // Release the old table outside the freshness lock, including on a large bulk clear.
     __attribute__((objc_precise_lifetime)) NSMutableDictionary *retired = nil;
     os_unfair_lock_lock(&stampLock);
+    __attribute__((objc_precise_lifetime)) NSDictionary *oldRows = publishedRows;
+    publishedRows = unavailable ? nil : records;
+    publishedManifest = manifestID;
     if (!uri) {
         bulkEpoch++;
         retired = artistRevisions;
@@ -330,6 +354,7 @@ static BOOL commit(NSString *uri, NSDictionary *row, Check ready, NSError **erro
     }
     os_unfair_lock_unlock(&stampLock);
     (void)retired;
+    (void)oldRows;
     dispatch_async(dispatch_get_main_queue(), ^{
         [NSNotificationCenter.defaultCenter postNotificationName:SGArtistLogosDidChangeNotification object:uri];
     });
@@ -346,19 +371,23 @@ static BOOL transaction(NSError **error, BOOL (^action)(NSError **)) {
 @interface SGArtistLogoEdit ()
 @property (nonatomic, readonly) CGRect originalInk;
 @property (nonatomic, readwrite) CGRect trimRect;
+@property (nonatomic) struct stat readIdentity;
 - (BOOL)current:(NSError **)error;
 @end
 @implementation SGArtistLogoEdit {
     uint64_t _epoch, _artistRevision;
 }
-- (instancetype)initWithArtist:(NSString *)uri {
+- (instancetype)initWithArtist:(NSString *)uri automaticOnly:(BOOL)automaticOnly {
     if ((self = [super init])) {
         _artistURI = [uri copy];
         _replacementRevisionID = NSUUID.UUID.UUIDString;
         os_unfair_lock_lock(&stampLock);
         _epoch = bulkEpoch; _artistRevision = [artistRevisions[uri] unsignedLongLongValue];
+        NSDictionary *rows = publishedRows;
+        struct stat identity = publishedManifest;
         os_unfair_lock_unlock(&stampLock);
-        NSDictionary *row = records[uri];
+        NSDictionary *row = (automaticOnly ? rows : records)[uri];
+        if (automaticOnly && (!rows || row || !sameChoiceStore(identity))) return nil;
         _revisionID = row[@"revision"];
         _adjustments = row ? adjustments(row) : defaults;
         if (row) _originalInk = _trimRect = rectangle(row[@"rect"]);
@@ -368,8 +397,19 @@ static BOOL transaction(NSError **error, BOOL (^action)(NSError **)) {
 + (instancetype)beginForArtist:(NSString *)uri error:(NSError **)error {
     if (!artist(uri)) { fail(error, problem(NSFileReadInvalidFileNameError)); return nil; }
     __block SGArtistLogoEdit *edit;
-    transaction(error, ^BOOL(NSError **reason) { edit = [[self alloc] initWithArtist:uri]; return YES; });
+    transaction(error, ^BOOL(NSError **reason) { edit = [[self alloc] initWithArtist:uri automaticOnly:NO]; return YES; });
     return edit;
+}
++ (instancetype)knownAutomaticForArtist:(NSString *)uri {
+    return artist(uri) ? [[self alloc] initWithArtist:uri automaticOnly:YES] : nil;
+}
+- (BOOL)canPresentReadImage {
+    os_unfair_lock_lock(&stampLock);
+    struct stat identity = publishedManifest;
+    BOOL available = publishedRows != nil;
+    os_unfair_lock_unlock(&stampLock);
+    return available && sameChoiceStore(identity) &&
+        unchanged(master(_revisionID), _readIdentity, nil) && !self.superseded;
 }
 - (BOOL)isSuperseded {
     os_unfair_lock_lock(&stampLock);
@@ -445,9 +485,9 @@ static void readLogo(SGArtistLogoEdit *edit, BOOL foreground, void (^done)(UIIma
     SGArtistLogoPerformMedia(^{
         NSError *error = nil;
         __block int fd = -1;
+        __block struct stat st;
         BOOL admitted = transaction(&error, ^BOOL(NSError **why) {
             if (!edit) return fail(why, problem(NSFileReadInvalidFileNameError));
-            struct stat st;
             return [edit current:why] && (!edit.revisionID || openRegular(master(edit.revisionID), O_RDONLY, NO, &fd, &st, why));
         });
         UIImage *image = admitted && fd >= 0 ? SGArtistLogoReadMaster(fd, nil, &error) : nil;
@@ -455,7 +495,10 @@ static void readLogo(SGArtistLogoEdit *edit, BOOL foreground, void (^done)(UIIma
         if (foreground && image && !edit.superseded) image = SGArtistLogoForeground(image, &ink);
         dispatch_async(dispatch_get_main_queue(), ^{
             if ((foreground || !admitted) && edit.superseded) done(nil, CGRectZero, problem(NSUserCancelledError));
-            else done(image, ink, error);
+            else {
+                if (image) edit.readIdentity = st;
+                done(image, ink, error);
+            }
         });
     });
 }

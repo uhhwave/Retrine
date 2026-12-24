@@ -5,10 +5,11 @@ OUT=$HARNESS_BUILD_DIR
 mkdir -p "$OUT/PageZoomHarness.app"
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 perl "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Redesigned/Navigation/PageZoom.x" > "$OUT/PageZoom.x.m"
+perl "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Shared/Navigation/PageTransition.x" > "$OUT/PageTransition.x.m"
 xcrun --sdk iphonesimulator clang -target $(uname -m)-apple-ios26.0-simulator -fobjc-arc -isysroot "$SDK" \
     -I"$SRC" -I"$SRC/Redesigned/Navigation" \
     "$(dirname "$0")/main.m" "$(dirname "$0")/../scene.m" \
-    "$SRC/Redesigned/Navigation/PageZoom.m" "$OUT/PageZoom.x.m" \
+    "$SRC/Redesigned/Navigation/PageZoom.m" "$OUT/PageZoom.x.m" "$OUT/PageTransition.x.m" "$SRC/Core/SGViewTree.m" \
     -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -o "$OUT/PageZoomHarness.app/PageZoomHarness"
 cat > "$OUT/PageZoomHarness.app/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

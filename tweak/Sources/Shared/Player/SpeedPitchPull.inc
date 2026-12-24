@@ -165,8 +165,8 @@ static OSStatus pullSource(Output *output, AudioUnit source, const AudioTimeStam
         } else {
             silent = NO;
             if (pullWork & kWorkStage) output->stageGap = true;
-            if ((atomic_load_explicit(&sg_workMask, memory_order_acquire) & kWorkClock) && output == music())
-                countPlayed(count, &output->client);
+            if (!(pullWork & kWorkTrim) && (atomic_load_explicit(&sg_workMask, memory_order_acquire) & kWorkTiming) && output == music())
+                countPlayed(count, output);
         }
         if (selector) {
             // Keep output ownership based on Spotify's original samples, not the replacement's sound.

@@ -19,6 +19,7 @@ xcrun --sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -f
   "$SRC/Shared/Lossless/SGPreparedPCM.m" "$SRC/Shared/Lossless/SGPCMReplacement.m" \
   "$SRC/Shared/Lossless/SGLosslessEngine.m" \
   "$SRC/Shared/Player/SGMixerLimit.m" "$SRC/Shared/Player/SGTimePitch.m" "$SRC/Core/SGRebind.m" "$SRC/Core/SGLog.m" \
+  "$SRC/Shared/Player/SGTrimSilence.m" \
   "$SRC/Core/SGPrefs.m" "$SRC/Core/SGUIMode.m" "$SRC/Core/SGFlagForce.m" \
   -framework UIKit -framework Foundation -framework AVFoundation -framework AudioToolbox -framework QuartzCore -framework Accelerate \
   -o "$APP/LosslessHandoff"

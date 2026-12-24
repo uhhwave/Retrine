@@ -2,6 +2,7 @@
 #import "LyricsText.h"
 #import "TranslationStatusView.h"
 #import "Shared/LyricsSources/LyricsSources.h"
+#import "Shared/Lyrics/KaraokeTiming.h"
 #import "Settings/SGPageStyle.h"
 
 // The lines with what was made here taken off, as copies: a translator skips a line with a translation, and the
@@ -292,7 +293,7 @@ static NSArray<SGKaraokeLine *> *withoutMade(NSArray<SGKaraokeLine *> *lines) {
         if (!text.length) continue;
         // A source's own pronunciation stays; one an AI service wrote follows what is saved now, in the notation set
         // now, and goes with it when the saved answers are deleted.
-        NSString *sound = spoken[text];
+        NSString *sound = SGKaraokeLineValue(spoken, line);
         if (line.pronunciation && !line.pronunciationMade) {
         } else if (sound.length) {
             SGKaraokeLine *made = SGLyricsPronunciation(nil, sound, line);
@@ -306,7 +307,7 @@ static NSArray<SGKaraokeLine *> *withoutMade(NSArray<SGKaraokeLine *> *lines) {
             line.pronunciation = nil;
             line.pronunciationMade = NO;
         }
-        NSString *note = notes[text];
+        NSString *note = SGKaraokeLineValue(notes, line);
         if (note.length && ![line.note isEqualToString:note]) {
             line.note = note;
         }

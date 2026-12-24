@@ -111,6 +111,7 @@ static NSArray *nextRequest(SPTPlayerState *state) {
             [strongSelf scheduleReconcile:NO];
         }
     }];
+    _epochCheck.tolerance = 0.3;
 }
 
 - (void)cancelWait {

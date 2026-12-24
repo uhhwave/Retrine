@@ -17,12 +17,15 @@ static void motion(void) {
     SGRMotionTiming press = SGRMotionToken(SGRMotionPress, normal);
     HARNESS_CHECK(press.duration == .32 && press.damping == .62);
     HARNESS_CHECK(SGRMotionToken(SGRMotionLayout, normal).duration == .45);
-    HARNESS_CHECK(SGRMotionToken(SGRMotionBar, normal).duration == .26);
+    SGRMotionTiming bar = SGRMotionToken(SGRMotionBar, normal);
+    HARNESS_CHECK(bar.duration >= .30 && bar.duration <= .40 && bar.damping == 1);
     HARNESS_CHECK(SGRMotionToken(SGRMotionFade, normal).duration == .35);
     prefs[SGRKeyMotionMode] = @(SGRMotionSnappy);
     SGRMotionMode quick = SGRResolveMotion(SGRMotionPreference(), NO, NO);
     press = SGRMotionToken(SGRMotionPress, quick);
     HARNESS_CHECK(press.duration == .24 && press.damping == 1);
+    SGRMotionTiming quickBar = SGRMotionToken(SGRMotionBar, quick);
+    HARNESS_CHECK(quickBar.duration > 0 && quickBar.duration < bar.duration && quickBar.damping == 1);
     HARNESS_CHECK(SGRMotionToken(SGRMotionFade, quick).duration < .35);
     HARNESS_CHECK(SGRResolveMotion(quick, YES, NO) == SGRMotionReduced);
     HARNESS_CHECK(SGRResolveMotion(quick, NO, YES) == SGRMotionReduced);

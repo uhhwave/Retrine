@@ -12,6 +12,7 @@ static CFTimeInterval sg_transitionEnds;
 static BOOL sg_interactiveClose;
 static NSUInteger sg_transitionGeneration;
 static BOOL sg_playerOpen;
+BOOL SGPlayerIsOpen(void) { return sg_playerOpen; }
 static __weak id<UIViewControllerTransitionCoordinator> sg_coordinator;
 
 static void postTransition(NSString *name) {

@@ -4,9 +4,21 @@
 #define SGRKeyLikedStyle @"spotifyglass.redesign.library.likedStyle"
 #define SGRLikedStyleChanged @"SGRLikedStyleChanged"
 
+typedef NS_ENUM(NSInteger, SGRLikedCoverStyle) {
+    SGRLikedDefault, SGRLikedLightBlue, SGRLikedCobalt, SGRLikedNavy,
+    SGRLikedSunset, SGRLikedOcean, SGRLikedForest, SGRLikedBerry, SGRLikedGraphite, SGRLikedAccent
+};
+
 static inline NSInteger SGRLikedStyle(void) {
     NSInteger style = [NSUserDefaults.standardUserDefaults integerForKey:SGRKeyLikedStyle];
-    return style >= 0 && style <= 3 ? style : 0;
+    return style >= 0 && style <= SGRLikedAccent ? style : SGRLikedDefault;
+}
+
+static inline void SGRChooseLikedStyle(NSInteger index) {
+    NSInteger before = SGRLikedStyle();
+    if (index == before) return;
+    [NSUserDefaults.standardUserDefaults setInteger:index forKey:SGRKeyLikedStyle];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRLikedStyleChanged object:@(before)];
 }
 
 static const CGFloat SGRLikedStops[][12] = {
@@ -16,9 +28,12 @@ static const CGFloat SGRLikedStops[][12] = {
     {0.19, 0.45, 0.71, 1,  0.04, 0.15, 0.35, 1,  0.01, 0.04, 0.15, 1},
 };
 
-static inline UIImage *SGRLikedArtwork(void) {
-    static UIImage *images[4];
-    NSInteger style = SGRLikedStyle();
+UIImage *SGRLikedGradient(NSInteger style);
+NSArray<UIColor *> *SGRLikedGradientColors(NSInteger style);
+
+static inline UIImage *SGRLikedArtworkForStyle(NSInteger style) {
+    static UIImage *images[SGRLikedSunset];
+    if (style >= SGRLikedSunset) return SGRLikedGradient(style);
     if (!images[style]) {
         UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
         format.scale = 4;
@@ -60,6 +75,10 @@ static inline UIImage *SGRLikedArtwork(void) {
     return images[style];
 }
 
+static inline UIImage *SGRLikedArtwork(void) {
+    return SGRLikedArtworkForStyle(SGRLikedStyle());
+}
+
 static inline void SGRPaintLikedTarget(id target) {
     NSInteger style = SGRLikedStyle();
     if ([target isKindOfClass:CAGradientLayer.class]) {
@@ -72,6 +91,11 @@ static inline void SGRPaintLikedTarget(id target) {
         }
         if (!style) {
             wash.colors = original;
+            return;
+        }
+        if (style >= SGRLikedSunset) {
+            NSArray<UIColor *> *colors = SGRLikedGradientColors(style);
+            wash.colors = @[(id)colors.firstObject.CGColor, (id)colors.lastObject.CGColor, (id)UIColor.blackColor.CGColor];
             return;
         }
         const CGFloat *c = SGRLikedStops[style];

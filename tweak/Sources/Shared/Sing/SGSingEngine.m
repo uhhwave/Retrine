@@ -282,6 +282,7 @@ OSStatus SGSingEngineRender(SGSingEngine *engine, UInt32 frames, float *left, fl
     // (off, held, given up, no model), what plays: the lead held plays on as it is, nothing skipped, until a flush
     // (Spotify seeks, skips, stops, or Sing.x seeks it back to what is heard at a pause), and none is built. Either way
     // never more than the cap, which it drains down to at half speed, every frame still played.
+    // The acquire of requested above also observes the cap set before a command's flush.
     double seconds = atomic_load_explicit(&engine->leadCap, memory_order_relaxed);
     int64_t cap = seconds * cfg->rate < kRing ? (int64_t)(seconds * cfg->rate) : kRing;
     int64_t target = atomic_load_explicit(&engine->targetLead, memory_order_relaxed);

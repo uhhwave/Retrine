@@ -10,6 +10,8 @@
 // Shared with Diagnostics so screen dumps omit the user's server URL.
 #define SGKeySponsorBlockServer @"spotifyglass.sponsorblock.serverURL"
 #define SGKeyLyricsOpenAIBaseURL @"spotifyglass.lyrics.openai.baseURL"
+#define SGKeyVitrineDJMemory @"spotifyglass.vitrineDJ.memory"
+#define SGKeyVitrineDJQueues @"spotifyglass.vitrineDJ.queues"
 // Install-local authentication for the debug driver, never part of settings backups or reports.
 #define SGKeyDriverToken @"spotifyglass.driver.token"
 // Install-local rotation receipt, not branding: renaming it would rotate an existing token again.

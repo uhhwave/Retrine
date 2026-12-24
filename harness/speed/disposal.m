@@ -22,12 +22,20 @@ static OSStatus fixtureProperty(AudioUnit unit, AudioUnitPropertyID property, Au
     };
     return noErr;
 }
+static char retryObserver;
+static dispatch_time_t observeDeadline(dispatch_time_t when, int64_t delay) {
+    void (^observe)(int64_t) = (__bridge id)dispatch_get_specific(&retryObserver);
+    if (observe) observe(delay);
+    return dispatch_time(when, delay);
+}
+#define dispatch_time observeDeadline
 #define AudioComponentInstanceGetComponent(unit) ((AudioComponent)(unit))
 #define AudioComponentGetDescription fixtureDescription
 #define AudioUnitGetProperty fixtureProperty
 #define AudioUnitRender fixtureRender
 #define usleep writerSleep
 #import "SpeedPitch.m"
+#undef dispatch_time
 #undef usleep
 
 BOOL SGPlayerPlaybackIsRemote(void) { return NO; }
@@ -224,6 +232,32 @@ static float renderOne(Output *output) {
     return sample;
 }
 
+static void contentionBackoff(void) {
+    disposed = 0;
+    HARNESS_CHECK(connectSource(mixer, 5) == noErr);
+    slot = outputOf(device);
+    disposedSignal = dispatch_semaphore_create(0);
+    dispatch_semaphore_t capped = dispatch_semaphore_create(0);
+    __block unsigned index = 0;
+    __attribute__((objc_precise_lifetime)) void (^observe)(int64_t) = ^(int64_t delay) {
+        static const int milliseconds[] = {1, 2, 4, 8, 16, 32, 32};
+        HARNESS_CHECK(delay == milliseconds[MIN(index, 6)] * NSEC_PER_MSEC);
+        if (++index == 7) dispatch_semaphore_signal(capped);
+    };
+    HARNESS_CHECK(SGRenderGateEnter(&sg_processing));
+    dispatch_queue_set_specific(sg_outputsQueue, &retryObserver, (__bridge void *)observe, NULL);
+    HARNESS_CHECK(deferDisposal(device) == noErr);
+    waitSignal(capped);
+    dispatch_queue_set_specific(sg_outputsQueue, &retryObserver, NULL, NULL);
+    HARNESS_CHECK(!disposed && disposalPending(device));
+    SGRenderGateLeave(&sg_processing);
+    waitSignal(disposedSignal);
+    dispatch_sync(sg_outputsQueue, ^{});
+    HARNESS_CHECK(disposed == 1 && !disposalPending(device));
+    disposedSignal = nil;
+    puts("PASS render contention backs off to 32 ms and releases the device once");
+}
+
 static void deferredFailure(BOOL permanent) {
     alarm(10);
     disposed = 0;
@@ -339,6 +373,7 @@ int main(void) {
     @autoreleasepool {
         sg_setProperty = fixtureSet;
         sg_dispose = fixtureDispose;
+        contentionBackoff();
         for (mode = Independent; mode <= Dependent; ++mode) {
             for (operation = DisposeMixer; operation <= Replace; ++operation) exercise(NO);
             operation = DisposeDevice;

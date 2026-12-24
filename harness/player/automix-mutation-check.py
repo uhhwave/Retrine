@@ -92,7 +92,7 @@ MUTATIONS = [
      "artwork mid-page morph keeps each leased sleeve and shadow concealed"),
     ("Redesigned/Player/PlayerArtwork.x", "equal setter keeps the prior render generation",
      [("    clearReceipt(self);\n    SGRCoverConfiguration *config", """    SGRCoverConfiguration *prior = objc_getAssociatedObject(self, &kConfiguration);
-    if (matchesTrack(prior, SGURIString(track.URI), SGRPlayerTrackUID(track)) && [prior.coverURLs isEqual:SGRPlayerNativeCoverURLs(track)]) {
+    if (matchesTrack(prior, SGURIString(track.URI), SGTrackUID(track)) && [prior.coverURLs isEqual:SGRPlayerNativeCoverURLs(track)]) {
         %orig;
         return;
     }
@@ -160,7 +160,8 @@ MUTATIONS = [
     (MIX, "a missed stage replays outgoing artwork after B lands",
      [("    UIImage *_toImage;", "    UIImage *_toImage, *_fromImage;"),
       ("\n    _toImage = nil;", "\n    _toImage = _fromImage = nil;"),
-      ("    [self readTracks:sg_acceptedState];",
+      ("    [self resumeIfReported];\n    [self readTracks:sg_acceptedState];",
+       "    [self resumeIfReported];\n"
        "    SPTPlayerTrack *track = sg_acceptedState.track;\n"
        "    if (SGRMixTrackIs(track, facts.fromURI, facts.fromUID)) SGRLoadTrackCover(SGRPlayerTrackCoverURL(track, SGTrackAlbumURI(track), NO), ^(UIImage *image) {\n"
        "        if (sameTransitionFacts(self->_plan, facts)) self->_fromImage = image;\n    });\n"
@@ -169,8 +170,8 @@ MUTATIONS = [
        "    if (to && _anchor && _phase == MixReleased && sameTransitionFacts(_plan, sg_arrived) && _fromImage && _toImage && "
        "positionOf(state) < _plan.inEnd && !stateHolds(state)) { [self acquire]; return; }\n"
        "    if (!sameTransitionFacts(_plan, sg_facts) || (from && _watchOccurrence != _occurrence)) [self adopt:sg_facts];"),
-      ("    return sameTransitionFacts(_plan, sg_facts) &&", "    if (_plan && sameTransitionFacts(_plan, sg_arrived) && SGRMixTrackIs(state.track, _plan.toURI, _plan.toUID)) "
-       "return !heldBack(page.cover) && SGRPlayerPageMatches(page, sg_playURI, sg_playUID);\n    return sameTransitionFacts(_plan, sg_facts) &&"),
+      ("    return [self eligibleState:state] &&", "    if (_plan && sameTransitionFacts(_plan, sg_arrived) && SGRMixTrackIs(state.track, _plan.toURI, _plan.toUID)) "
+       "return !heldBack(page.cover) && SGRPlayerPageMatches(page, sg_playURI, sg_playUID);\n    return [self eligibleState:state] &&"),
       ("eligible ? [page.cover snapshotViewAfterScreenUpdates:NO] : nil",
        "eligible ? (_plan == sg_arrived ? [[UIImageView alloc] initWithImage:_fromImage] : [page.cover snapshotViewAfterScreenUpdates:NO]) : nil"),
       ("if (eligible && (page != _renderCandidate || !page.cover.layer.presentationLayer))",
@@ -215,7 +216,7 @@ MUTATIONS = [
      [("rect.origin.x += CGRectGetMidX([pager convertRect:pager.bounds toView:host]) - CGRectGetMidX([cell convertRect:cell.bounds toView:host]);", "")],
      "artwork B geometry stays stationary before settlement"),
     (MIX, "mapping invalidation immediately releases the blend",
-     [("if (manual || heldBack(_view)", "if (!SGRPlayerObservePage(pager) || manual || heldBack(_view)")],
+     [("if (manual || held ||", "if (!SGRPlayerObservePage(pager) || manual || held ||")],
      "artwork reloadData during the blend never uncovers A"),
     ("Redesigned/Player/PlayerArtwork.x", "a tail append revokes the lease",
      [("- (void)insertItemsAtIndexPaths:(NSArray *)paths {\n    duringEdit", "- (void)insertItemsAtIndexPaths:(NSArray *)paths {\n    SGRPlayerMixStageLostCover();\n    duringEdit")],

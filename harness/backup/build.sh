@@ -35,6 +35,7 @@ xcrun clang -target "$(uname -m)-apple-ios17.0-$target" "$@" -fobjc-arc -Os -Wl,
     "$SRC/Redesigned/Navbar/NavbarLayout.m" \
     "$SRC/Shared/Navigation/StockNavbar.m" \
     "$SRC/Redesigned/Theme/SGRThemeStore.m" \
+    "$SRC/Shared/TrackColors/TrackColors.m" \
     "$SRC/Shared/ContextMenu/MenuLayout.m" \
     "$SRC/Shared/AudioEffects/AudioEffectsPresets.m" "$SRC/Shared/AudioEffects/AudioEffectsSettings.m" \
     -framework UIKit -framework Foundation -framework OSLog -framework UniformTypeIdentifiers -o "$binary"

@@ -53,6 +53,10 @@ int main(void) {
     HARNESS_CHECK(SGRMinimizeStepEx(&track,120,0,800,false));
     HARNESS_CHECK(SGRMinimizeStepEx(&track,50,0,800,false));
     HARNESS_CHECK(!SGRMinimizeStepEx(&track,0,0,800,false));
+    HARNESS_CHECK(SGRMinimizeStep(&track,800,0,800));
+    HARNESS_CHECK(SGRMinimizeStep(&track,814,0,752));
+    HARNESS_CHECK(SGRMinimizeStep(&track,752,0,752));
+    HARNESS_CHECK(!SGRMinimizeStep(&track,728,0,752));
     puts("PASS roll geometry, capsule radii, slot edges, keyframe reduction and expand at top");
     return 0;
 }

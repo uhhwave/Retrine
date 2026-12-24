@@ -19,8 +19,10 @@ static NSString *text(id value) {
     }
     _title = text(values[@"title"]);
     if (!_title.length) _title = name.lastPathComponent.stringByDeletingPathExtension;
+    _performer = text(values[@"artist"]);
     _artist = text(values[@"albumArtist"]);
-    if (!_artist.length) _artist = text(values[@"artist"]);
+    if (!_artist.length) _artist = _performer;
+    if (!_performer.length) _performer = _artist;
     _album = text(values[@"album"]);
     _folder = [name stringByDeletingLastPathComponent];
     if ([_folder isEqual:@"."]) _folder = @"";

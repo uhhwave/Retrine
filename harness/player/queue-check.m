@@ -1841,6 +1841,11 @@ static void run(void) {
     CALayer *bar = mark.layer.sublayers.firstObject;
     [CATransaction flush];
     until(@"foreground playback starts", ^BOOL { return bar.animationKeys.count > 0; });
+    for (CALayer *column in mark.layer.sublayers) {
+        CAAnimation *motion = [column animationForKey:barMotion];
+        check(CAFrameRateRangeIsEqualToRange(motion.preferredFrameRateRange, CAFrameRateRangeMake(20, 120, 30)),
+              @"playing bars prefer 30 Hz without limiting ProMotion scrolling");
+    }
     CGFloat sample = bar.presentationLayer.bounds.size.height;
     until(@"bar height changes with the clock", ^BOOL { return fabs(bar.presentationLayer.bounds.size.height - sample) > 1; });
     currentCell.transform = CGAffineTransformMakeTranslation(0, -CGRectGetHeight(window.bounds) * 2);

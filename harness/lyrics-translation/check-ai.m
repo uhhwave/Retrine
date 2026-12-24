@@ -18,6 +18,9 @@ static void waitFor(BOOL (^ready)(void)) {
     while (!ready() && deadline.timeIntervalSinceNow > 0) [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.001]];
     CHECK(ready());
 }
+static NSDictionary *requestJSON(NSURLRequest *request) {
+    return request.HTTPBody ? [NSJSONSerialization JSONObjectWithData:request.HTTPBody options:0 error:nil] : nil;
+}
 static NSArray *askAI(SGLyricsAI service, NSString *track, NSArray *texts, BOOL notes, NSString **problem) {
     __block NSUInteger calls = 0;
     __block NSArray *out;
@@ -204,6 +207,34 @@ static void checkModelLists(void) {
     NSArray *thinking = SGLyricsAIModelsIn(SGLyricsAIClaude, @{@"data": @[
         @{@"id": @"alpha", @"capabilities": @{@"thinking": @{@"supported": @YES}}}]});
     CHECK(SGLyricsModelFit(thinking.firstObject) == SGModelReasoning);
+    NSArray *effortModels = SGLyricsAIModelsIn(SGLyricsAIClaude, @{@"data": @[
+        @{@"id": @"effort-model", @"capabilities": @{@"effort": @{
+            @"low": @{@"supported": @YES}, @"medium": @{@"supported": @YES}, @"high": @{@"supported": @YES},
+            @"xhigh": @{@"supported": @NO}, @"max": @{@"supported": @YES}}}},
+        @{@"id": @"no-effort", @"capabilities": @{@"thinking": @{@"supported": @NO}}}]});
+    CHECK(([SGLyricsAIThinkingLevelsInModel(SGLyricsAIClaude, effortModels[0]) isEqual:@[@"low", @"medium", @"high", @"max"]]));
+    NSArray *noClaudeEffort = SGLyricsAIThinkingLevelsInModel(SGLyricsAIClaude, effortModels[1]);
+    CHECK([noClaudeEffort isEqual:@[]]);
+    NSArray *reasoningLevels = SGLyricsAIModelsIn(SGLyricsAIOpenAI, @{@"data": @[
+        @{@"id": @"r1", @"reasoning": @{@"supported_efforts": @[@"high", @"medium", @"low", @"minimal"]}},
+        @{@"id": @"r2", @"reasoning": @{@"mandatory": @YES}},
+        @{@"id": @"r3", @"reasoning": NSNull.null},
+        @{@"id": @"r4", @"supported_parameters": @[@"reasoning"]},
+        @{@"id": @"r5", @"supported_parameters": @[@"temperature"]}]});
+    CHECK(([SGLyricsAIThinkingLevelsInModel(SGLyricsAIOpenAI, reasoningLevels[0]) isEqual:@[@"minimal", @"low", @"medium", @"high"]]));
+    NSArray *noOpenAIEffort = SGLyricsAIThinkingLevelsInModel(SGLyricsAIOpenAI, reasoningLevels[1]);
+    CHECK([noOpenAIEffort isEqual:@[]]);
+    CHECK(([SGLyricsAIThinkingLevelsInModel(SGLyricsAIOpenAI, reasoningLevels[2]) isEqual:@[@"none", @"minimal", @"low", @"medium", @"high", @"xhigh", @"max"]]));
+    CHECK(!SGLyricsAIThinkingLevelsInModel(SGLyricsAIOpenAI, reasoningLevels[3]));
+    NSArray *plainOpenAI = SGLyricsAIThinkingLevelsInModel(SGLyricsAIOpenAI, reasoningLevels[4]);
+    CHECK([plainOpenAI isEqual:@[]]);
+    CHECK([reasoningLevels[2][@"reasoning"] isEqual:NSNull.null]);
+    NSArray *geminiThinking = SGLyricsAIModelsIn(SGLyricsAIGemini, @{@"models": @[
+        @{@"name": @"models/g-think", @"supportedGenerationMethods": @[@"generateContent"], @"thinking": @YES},
+        @{@"name": @"models/g-no-think", @"supportedGenerationMethods": @[@"generateContent"], @"thinking": @NO}]});
+    CHECK(!SGLyricsAIThinkingLevelsInModel(SGLyricsAIGemini, geminiThinking[0]));
+    NSArray *noGeminiThinking = SGLyricsAIThinkingLevelsInModel(SGLyricsAIGemini, geminiThinking[1]);
+    CHECK([noGeminiThinking isEqual:@[]]);
     NSArray *catalog = SGLyricsAIModelsIn(SGLyricsAIOpenAI, @{@"data": @[
         @{@"id": @"a-vision", @"architecture": @{@"input_modalities": @[@"text", @"image"], @"output_modalities": @[@"text"]},
           @"context_length": @8192, @"description": @"Multilingual chat"},
@@ -416,6 +447,8 @@ static void checkModelPagination(void) {
     NSSet *keptKeys = testKeys;
     NSMutableDictionary *keptOpenAIKeys = openAIKeys;
     id keptBase = [defaults objectForKey:SGKeyLyricsOpenAIBaseURL];
+    id keptClaudeModel = [defaults objectForKey:SGKeyLyricsClaudeModel];
+    id keptOpenAIModel = [defaults objectForKey:SGKeyLyricsOpenAIModel];
     [defaults removeObjectForKey:SGKeyLyricsClaudeModel];
     testKeys = [NSSet setWithArray:@[@"Vitrine.Gemini", @"Vitrine.Claude"]];
     openAIKeys = nil;
@@ -433,7 +466,17 @@ static void checkModelPagination(void) {
     CHECK([modelPageRequests[0].URL.absoluteString isEqual:@"https://api.anthropic.com/v1/models?limit=1000"]);
     CHECK([[modelPageRequests[0] valueForHTTPHeaderField:@"x-api-key"] isEqual:@"offline-test-key"]);
     CHECK([[modelPageRequests[0] valueForHTTPHeaderField:@"anthropic-version"] isEqual:@"2023-06-01"]);
-    modelPageDeliver(0, @{@"data": @[@{@"id": @"a"}, @{@"id": @"b"}], @"has_more": @YES, @"last_id": @"a b/+"}, 200, nil);
+    [defaults setObject:@"b" forKey:SGKeyLyricsClaudeModel];
+    modelPageDeliver(0, @{
+        @"data": @[
+            @{@"id": @"a"},
+            @{@"id": @"b", @"capabilities": @{@"effort": @{
+                @"low": @{@"supported": @YES}, @"high": @{@"supported": @YES}, @"max": @{@"supported": @YES},
+                @"xhigh": @{@"supported": @NO}}}}
+        ],
+        @"has_more": @YES,
+        @"last_id": @"a b/+"
+    }, 200, nil);
     waitFor(^BOOL { return modelPageRequests.count == 2; });
     CHECK(modelPageRequests.count == 2 && !calls);
     CHECK([modelPageQuery(modelPageRequests[1], @"limit") isEqual:@"1000"]);
@@ -443,6 +486,8 @@ static void checkModelPagination(void) {
     modelPageDeliver(1, @{@"data": @[@{@"id": @"c"}, @{@"id": @"b"}], @"has_more": @NO, @"last_id": @"c"}, 200, nil);
     waitFor(^BOOL { return calls > 0; });
     CHECK(([[models valueForKey:@"id"] isEqual:@[@"a", @"b", @"c"]]));
+    CHECK(([SGLyricsAIThinkingLevels(SGLyricsAIClaude) isEqual:@[@"low", @"high", @"max"]]));
+    [defaults removeObjectForKey:SGKeyLyricsClaudeModel];
     modelPagesDone();
 
     // A malformed cursor on a later page is unreadable, and the failed list is not kept. Kept for before
@@ -468,6 +513,25 @@ static void checkModelPagination(void) {
     [load cancel];
     modelPageDeliver(2, nil, 0, nil);
     modelPagesDone();
+
+    for (NSDictionary *fixture in @[
+        @{@"reason": @"INVALID_PAGE_TOKEN", @"code": @400, @"expected": @"400"},
+        @{@"reason": @"API_KEY_INVALID", @"code": @400, @"expected": @"key"},
+        @{@"reason": @"API_KEY_IP_ADDRESS_BLOCKED", @"code": @403, @"expected": @"403"}
+    ]) {
+        modelPagesReset();
+        calls = 0; models = nil; failure = nil;
+        load = SGLyricsAIFetchModels(SGLyricsAIGemini, YES, ^(NSArray *list, NSString *problem) {
+            CHECK(NSThread.isMainThread && ++calls == 1);
+            models = list; failure = problem;
+        });
+        NSInteger code = [fixture[@"code"] integerValue];
+        modelPageDeliver(0, @{@"error": @{@"status": code == 403 ? @"PERMISSION_DENIED" : @"INVALID_ARGUMENT",
+                                          @"details": @[@{@"reason": fixture[@"reason"]}]}}, code, nil);
+        waitFor(^BOOL { return calls > 0; });
+        CHECK(!models && [failure containsString:fixture[@"expected"]]);
+        modelPagesDone();
+    }
 
     // Gemini: a pageToken needing percent-encoding survives the query intact.
     NSString *token = @"tok en/+=&?";
@@ -696,6 +760,7 @@ static void checkModelPagination(void) {
 
     // OpenAI-compatible lists stay one request, whatever pagination fields the reply carries.
     [defaults setObject:@"https://openrouter.ai/api/v1" forKey:SGKeyLyricsOpenAIBaseURL];
+    [defaults setObject:@"z" forKey:SGKeyLyricsOpenAIModel];
     testKeys = [NSSet setWithObject:@"Vitrine.OpenAI"];
     openAIKeys = [@{@"https://openrouter.ai:443": [@"router-key" dataUsingEncoding:NSUTF8StringEncoding]} mutableCopy];
     modelPagesReset();
@@ -706,15 +771,27 @@ static void checkModelPagination(void) {
     });
     CHECK(load && modelPageRequests.count == 1);
     CHECK([modelPageRequests[0].URL.absoluteString isEqual:@"https://openrouter.ai/api/v1/models"]);
-    modelPageDeliver(0, @{@"data": @[@{@"id": @"z"}, @{@"id": @"a"}], @"has_more": @YES, @"last_id": @"a", @"nextPageToken": @"t"}, 200, nil);
+    modelPageDeliver(0, @{@"data": @[
+        @{@"id": @"z", @"reasoning": @{@"supported_efforts": @[@"high", @"medium", @"low"]}},
+        @{@"id": @"a"}], @"has_more": @YES, @"last_id": @"a", @"nextPageToken": @"t"}, 200, nil);
     waitFor(^BOOL { return calls > 0; });
     CHECK(!failure && modelPageRequests.count == 1 && ([[models valueForKey:@"id"] isEqual:@[@"a", @"z"]]));
+    CHECK(([SGLyricsAIThinkingLevels(SGLyricsAIOpenAI) isEqual:@[@"low", @"medium", @"high"]]));
+    [defaults setObject:@"a" forKey:SGKeyLyricsOpenAIModel];
+    CHECK(([SGLyricsAIThinkingLevels(SGLyricsAIOpenAI) isEqual:@[]]));
     modelPagesDone();
 
     openAIKeys = keptOpenAIKeys;
     testKeys = keptKeys;
     if (keptBase) [defaults setObject:keptBase forKey:SGKeyLyricsOpenAIBaseURL];
     else [defaults removeObjectForKey:SGKeyLyricsOpenAIBaseURL];
+    if (keptClaudeModel) [defaults setObject:keptClaudeModel forKey:SGKeyLyricsClaudeModel];
+    else [defaults removeObjectForKey:SGKeyLyricsClaudeModel];
+    if (keptOpenAIModel) [defaults setObject:keptOpenAIModel forKey:SGKeyLyricsOpenAIModel];
+    else [defaults removeObjectForKey:SGKeyLyricsOpenAIModel];
+    SGLyricsAIForgetRecentModels(SGLyricsAIGemini);
+    SGLyricsAIForgetRecentModels(SGLyricsAIClaude);
+    SGLyricsAIForgetRecentModels(SGLyricsAIOpenAI);
 
     NSString *tone = @"Use natural, idiomatic phrasing while preserving each line's meaning, tone, imagery, and level of formality. Do not add, omit, or move meaning between lines.";
     CHECK([SGLyricsTranslationInstruction() containsString:tone]);
@@ -901,6 +978,36 @@ static void checkIndexedLyrics(void) {
     geminiTitleReplies = nil; geminiTitleRequests = 0;
     puts("Indexed lyrics: strict IDs, normalized source rows, Unicode/bounds, envelope failures, all three real entrypoints, atomic saved/memo preservation and explicit JSON titles passed");
 }
+static void checkFilledAI(void) {
+    NSArray<SGKaraokeLine *> *lines = aiLines(@[@"心 a green lamp", @"心 a brown lamp"]);
+    SGKaraokeLine *starred = aiLines(@[@"\u2F3C a **** lamp"]).firstObject;
+    for (SGKaraokeLine *line in lines) {
+        line.sourceWords = starred.words;
+        line.filledWords = line.words;
+    }
+    for (NSString *kind in @[@"pronunciation", @"notes"]) {
+        BOOL notes = [kind isEqual:@"notes"];
+        NSString *variant = notes ? @"ko" : @"1";
+        aiReplies = [NSMutableArray arrayWithObject:claudeReply(@"[\"one\",\"two\"]")];
+        for (NSUInteger pass = 0; pass < 2; pass++) {
+            __block BOOL finished = NO;
+            void (^done)(NSArray *, NSString *) = ^(NSArray *answer, NSString *error) {
+                CHECK((!error && [answer isEqual:@[@"one", @"two"]]));
+                finished = YES;
+            };
+            if (notes) SGLyricsAINotes(SGLyricsAIClaude, @"filled-ai", lines, @"ko", done);
+            else SGLyricsAIPronounce(SGLyricsAIClaude, @"filled-ai", lines, done);
+            waitFor(^BOOL { return finished; });
+            NSDictionary *live = SGLyricsAIValues(kind, @"filled-ai", variant);
+            CHECK([SGKaraokeLineValue(live, lines[0]) isEqual:@"one"] && [SGKaraokeLineValue(live, lines[1]) isEqual:@"two"]);
+            NSDictionary *saved = SGLyricsSavedAI(kind, @"filled-ai", variant);
+            CHECK([saved[@"心 a **** lamp"] length]);
+            SGLyricsAIForgotten();
+            for (SGKaraokeLine *line in lines) line.words = pass ? line.filledWords : line.sourceWords;
+        }
+    }
+}
+
 static void checkAIJobs(void) {
     NSArray *texts = @[@"Blue robot", @"", @"♪"];
     for (NSInteger notation = 0; notation < 3; notation++) {
@@ -938,6 +1045,7 @@ static void checkAIJobs(void) {
     SGLyricsAIForgotten();
     CHECK(askAI(SGLyricsAIClaude, @"claude-job", texts, NO, &problem) && aiRequests == before);
 
+    checkFilledAI();
     aiReplies = [NSMutableArray arrayWithObject:chatReply(@"[\"A reference.\",\"\",\"\"]")];
     CHECK(askAI(SGLyricsAIOpenAI, @"openai-job", texts, YES, &problem) && !problem);
     CHECK([[lastAIRequest valueForHTTPHeaderField:@"Authorization"] isEqual:@"Bearer offline-test-key"]);
@@ -949,27 +1057,133 @@ static void checkAIJobs(void) {
     CHECK([body[@"generationConfig"][@"responseSchema"][@"items"][@"type"] isEqual:@"STRING"]);
     CHECK([body[@"safetySettings"] count] == 4);
     for (NSDictionary *entry in body[@"safetySettings"]) CHECK([entry[@"threshold"] isEqual:@"BLOCK_NONE"]);
-    // The stored thinking level reaches AI jobs too, in both wire formats, and the chosen timeout stays on the request.
+    // Thinking is per-provider: each service has its own key and sends only its own API's effort field.
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    id keptThinking = [defaults objectForKey:SGKeyAIThinking];
+    id keptGeminiThinking = [defaults objectForKey:SGKeyAIThinking];
+    id keptClaudeThinking = [defaults objectForKey:SGKeyAIClaudeThinking];
+    id keptOpenAIThinking = [defaults objectForKey:SGKeyAIOpenAIThinking];
     id keptTimeout = [defaults objectForKey:SGKeyAITimeout];
-    for (NSString *level in @[@"low", @"medium", @"high"]) {
-        if ([level isEqual:@"low"]) [defaults removeObjectForKey:SGKeyAIThinking];
-        else [defaults setObject:level forKey:SGKeyAIThinking];
+    [defaults removeObjectForKey:SGKeyAIThinking];
+    [defaults removeObjectForKey:SGKeyAIClaudeThinking];
+    [defaults removeObjectForKey:SGKeyAIOpenAIThinking];
+    CHECK(!SGLyricsAIThinkingLevel(SGLyricsAIGemini) && !SGLyricsAIThinkingLevel(SGLyricsAIClaude) &&
+          !SGLyricsAIThinkingLevel(SGLyricsAIOpenAI));
+    NSURLRequest *automaticClaude = SGClaudeRequest(@"system", @"prompt", &problem);
+    NSURLRequest *automaticOpenAI = SGOpenAIRequest(@"system", @"prompt", SGLyricsReplyJSON, &problem);
+    NSURLRequest *automaticGemini = SGGeminiAIRequest(@"system", @"prompt", &problem);
+    CHECK(automaticClaude && automaticOpenAI && automaticGemini);
+    CHECK(!requestJSON(automaticClaude)[@"output_config"] && !requestJSON(automaticOpenAI)[@"reasoning_effort"]);
+    CHECK([requestJSON(automaticGemini)[@"generationConfig"][@"thinkingConfig"][@"thinkingLevel"] isEqual:@"low"]);
+    CHECK(!SGLyricsAIPlainRequest(automaticClaude, SGLyricsAIClaude) && !SGLyricsAIPlainRequest(automaticOpenAI, SGLyricsAIOpenAI));
+    NSURLRequest *automaticGeminiPlain = SGLyricsAIPlainRequest(automaticGemini, SGLyricsAIGemini);
+    CHECK(automaticGeminiPlain && !requestJSON(automaticGeminiPlain)[@"generationConfig"][@"thinkingConfig"]);
+    CHECK([requestJSON(automaticGeminiPlain)[@"generationConfig"][@"responseMimeType"] isEqual:@"application/json"]);
+
+    // Gemini's levels include minimal/xhigh; Claude and OpenAI have their own, different native lists.
+    for (NSString *level in @[@"minimal", @"low", @"medium", @"high", @"xhigh"]) {
+        [defaults setObject:level forKey:SGKeyAIThinking];
+        CHECK([SGLyricsAIThinkingLevel(SGLyricsAIGemini) isEqual:level]);
+        CHECK(!SGLyricsAIThinkingLevel(SGLyricsAIClaude) && !SGLyricsAIThinkingLevel(SGLyricsAIOpenAI));
         aiReplies = [NSMutableArray arrayWithObject:@{@"candidates": @[@{@"content": @{@"parts": @[@{@"text": @"[\"A reference.\",\"\",\"\"]"}]}, @"finishReason": @"STOP"}]}];
         CHECK(askAI(SGLyricsAIGemini, [@"thinking-" stringByAppendingString:level], texts, YES, &problem) && !problem);
-        NSDictionary *jsonBody = [NSJSONSerialization JSONObjectWithData:lastAIRequest.HTTPBody options:0 error:nil];
-        CHECK([jsonBody[@"generationConfig"][@"thinkingConfig"][@"thinkingLevel"] isEqual:level]);
-        CHECK([jsonBody[@"generationConfig"][@"responseMimeType"] isEqual:@"application/json"]);
+        NSDictionary *geminiBody = requestJSON(lastAIRequest);
+        CHECK([geminiBody[@"generationConfig"][@"thinkingConfig"][@"thinkingLevel"] isEqual:level]);
+        CHECK([geminiBody[@"generationConfig"][@"responseMimeType"] isEqual:@"application/json"]);
         NSURLRequest *plainRequest = SGGeminiAIRequestWithFormat(@"system", @"prompt", SGLyricsReplyIndexed, &problem);
-        NSDictionary *plainBody = [NSJSONSerialization JSONObjectWithData:plainRequest.HTTPBody options:0 error:nil];
+        NSDictionary *plainBody = requestJSON(plainRequest);
         CHECK([plainBody[@"generationConfig"][@"thinkingConfig"][@"thinkingLevel"] isEqual:level] && !plainBody[@"generationConfig"][@"responseMimeType"]);
     }
+    [defaults removeObjectForKey:SGKeyAIThinking];
+    for (NSString *level in @[@"low", @"medium", @"high", @"xhigh", @"max"]) {
+        [defaults setObject:level forKey:SGKeyAIClaudeThinking];
+        CHECK([SGLyricsAIThinkingLevel(SGLyricsAIClaude) isEqual:level]);
+        CHECK(!SGLyricsAIThinkingLevel(SGLyricsAIGemini) && !SGLyricsAIThinkingLevel(SGLyricsAIOpenAI));
+        NSURLRequest *request = SGClaudeRequest(@"system", @"prompt", &problem);
+        CHECK([requestJSON(request)[@"output_config"][@"effort"] isEqual:level]);
+        CHECK(!requestJSON(SGOpenAIRequest(@"system", @"prompt", SGLyricsReplyJSON, &problem))[@"reasoning_effort"]);
+        NSURLRequest *plain = SGLyricsAIPlainRequest(request, SGLyricsAIClaude);
+        CHECK(plain && !requestJSON(plain)[@"output_config"] && [requestJSON(plain)[@"model"] isEqual:requestJSON(request)[@"model"]]);
+    }
+    [defaults removeObjectForKey:SGKeyAIClaudeThinking];
+    for (NSString *level in @[@"none", @"minimal", @"low", @"medium", @"high", @"xhigh", @"max"]) {
+        [defaults setObject:level forKey:SGKeyAIOpenAIThinking];
+        CHECK([SGLyricsAIThinkingLevel(SGLyricsAIOpenAI) isEqual:level]);
+        NSURLRequest *request = SGOpenAIRequest(@"system", @"prompt", SGLyricsReplyJSON, &problem);
+        CHECK([requestJSON(request)[@"reasoning_effort"] isEqual:level]);
+        CHECK(!requestJSON(SGClaudeRequest(@"system", @"prompt", &problem))[@"output_config"]);
+        NSURLRequest *plain = SGLyricsAIPlainRequest(request, SGLyricsAIOpenAI);
+        CHECK(plain && !requestJSON(plain)[@"reasoning_effort"] && [requestJSON(plain)[@"model"] isEqual:requestJSON(request)[@"model"]]);
+    }
+
+    // A provider that refuses its thinking field still completes the job with the field removed.
+    [defaults setObject:@"high" forKey:SGKeyAIThinking];
+    [defaults setObject:@"high" forKey:SGKeyAIClaudeThinking];
+    [defaults setObject:@"high" forKey:SGKeyAIOpenAIThinking];
+    for (NSNumber *provider in @[@(SGLyricsAIGemini), @(SGLyricsAIClaude), @(SGLyricsAIOpenAI)]) {
+        SGLyricsAI service = provider.integerValue;
+        NSMutableArray<NSURLRequest *> *seen = [NSMutableArray array];
+        __block NSArray *answer = nil;
+        __block NSString *failure = nil;
+        __block BOOL finished = NO;
+        SGTranslationTransport transport = ^(NSURLRequest *request, BOOL (^allowed)(void), SGTranslationReply reply) {
+            [seen addObject:request];
+            CHECK(allowed());
+            if (seen.count == 1) { reply(nil, 400, nil); return; }
+            id response = service == SGLyricsAIGemini
+                ? @{@"candidates": @[@{@"content": @{@"parts": @[@{@"text": @"[\"한\"]"}]}, @"finishReason": @"STOP"}]}
+                : service == SGLyricsAIClaude ? claudeReply(@"[\"한\"]") : chatReply(@"[\"한\"]");
+            reply([NSJSONSerialization dataWithJSONObject:response options:0 error:nil], 200, nil);
+        };
+        SGLyricsAIAskUsing(service, @"system", @"prompt", 1, SGLyricsReplyJSON, transport, ^(NSArray *rows, NSString *problemText) {
+            CHECK(NSThread.isMainThread && !finished);
+            answer = rows; failure = problemText; finished = YES;
+        });
+        waitFor(^BOOL { return finished; });
+        CHECK(!failure && [answer isEqual:@[@"한"]] && seen.count == 2);
+        if (service == SGLyricsAIGemini) {
+            CHECK(requestJSON(seen.firstObject)[@"generationConfig"][@"thinkingConfig"]
+                  && !requestJSON(seen.lastObject)[@"generationConfig"][@"thinkingConfig"]);
+        } else if (service == SGLyricsAIClaude) {
+            CHECK(requestJSON(seen.firstObject)[@"output_config"] && !requestJSON(seen.lastObject)[@"output_config"]);
+        } else {
+            CHECK(requestJSON(seen.firstObject)[@"reasoning_effort"] && !requestJSON(seen.lastObject)[@"reasoning_effort"]);
+        }
+    }
+
     [defaults setInteger:300 forKey:SGKeyAITimeout];
+    CHECK(SGLyricsAIRequestTimeout() == 300);
     CHECK(SGGeminiAIRequest(@"system", @"prompt", &problem).timeoutInterval == 300);
+    CHECK(SGClaudeRequest(@"system", @"prompt", &problem).timeoutInterval == 300);
+    CHECK(SGOpenAIRequest(@"system", @"prompt", SGLyricsReplyJSON, &problem).timeoutInterval == 300);
+    [defaults setInteger:0 forKey:SGKeyAITimeout];
+    CHECK([defaults objectForKey:SGKeyAITimeout] && SGLyricsAIRequestTimeout() == SGLyricsAIUnlimitedTimeout);
+    CHECK(SGLyricsAIUnlimitedTimeout >= 10 * 365 * 24 * 60 * 60);
+    CHECK(SGGeminiAIRequest(@"system", @"prompt", &problem).timeoutInterval == SGLyricsAIUnlimitedTimeout);
+    CHECK(SGClaudeRequest(@"system", @"prompt", &problem).timeoutInterval == SGLyricsAIUnlimitedTimeout);
+    CHECK(SGOpenAIRequest(@"system", @"prompt", SGLyricsReplyJSON, &problem).timeoutInterval == SGLyricsAIUnlimitedTimeout);
     [defaults removeObjectForKey:SGKeyAITimeout];
+    CHECK(SGLyricsAIRequestTimeout() == 120);
     CHECK(SGGeminiAIRequest(@"system", @"prompt", &problem).timeoutInterval == 120);
-    if (keptThinking) [defaults setObject:keptThinking forKey:SGKeyAIThinking]; else [defaults removeObjectForKey:SGKeyAIThinking];
+    CHECK(SGClaudeRequest(@"system", @"prompt", &problem).timeoutInterval == 120);
+    CHECK(SGOpenAIRequest(@"system", @"prompt", SGLyricsReplyJSON, &problem).timeoutInterval == 120);
+    [defaults setObject:@"not a number" forKey:SGKeyAITimeout];
+    CHECK(SGLyricsAIRequestTimeout() == 120);
+    [defaults setInteger:-1 forKey:SGKeyAITimeout];
+    CHECK(SGLyricsAIRequestTimeout() == 120);
+
+    [defaults removeObjectForKey:SGKeyAITimeout];
+    SGModRow *timeoutRow = SGLyricsAITimeoutRow();
+    CHECK([timeoutRow.value() isEqual:@"2 min"] && timeoutRow.menu.count == 13);
+    CHECK([timeoutRow.menu.lastObject isEqual:@"Unlimited"]);
+    timeoutRow.chosen(timeoutRow.menu.count - 1);
+    CHECK([defaults objectForKey:SGKeyAITimeout] && [defaults integerForKey:SGKeyAITimeout] == 0);
+    CHECK([timeoutRow.value() isEqual:@"Unlimited"] && SGLyricsAIRequestTimeout() == SGLyricsAIUnlimitedTimeout);
+    timeoutRow.chosen(3);
+    CHECK(![defaults objectForKey:SGKeyAITimeout] && [timeoutRow.value() isEqual:@"2 min"]);
+
+    if (keptGeminiThinking) [defaults setObject:keptGeminiThinking forKey:SGKeyAIThinking]; else [defaults removeObjectForKey:SGKeyAIThinking];
+    if (keptClaudeThinking) [defaults setObject:keptClaudeThinking forKey:SGKeyAIClaudeThinking]; else [defaults removeObjectForKey:SGKeyAIClaudeThinking];
+    if (keptOpenAIThinking) [defaults setObject:keptOpenAIThinking forKey:SGKeyAIOpenAIThinking]; else [defaults removeObjectForKey:SGKeyAIOpenAIThinking];
     if (keptTimeout) [defaults setObject:keptTimeout forKey:SGKeyAITimeout]; else [defaults removeObjectForKey:SGKeyAITimeout];
     aiReplies = [NSMutableArray arrayWithObject:@{@"candidates": @[@{@"content": @{@"parts": @[@{@"text": @"[42,\"\",\"\"]"}]}}]}];
     CHECK(!askAI(SGLyricsAIGemini, @"gemini-invalid", texts, YES, &problem) && problem.length);
@@ -1016,7 +1230,7 @@ static void checkAIJobs(void) {
     testKeys = [NSSet set];
     CHECK(!askAI(SGLyricsAIClaude, @"missing-key", texts, NO, &problem) && [problem containsString:@"key"]);
     CHECK(SGLyricsAIAvailable().count == 0);
-    puts("AI jobs: prompt JSON, notation, note limits, all three requests, thinking level, timeout, strict replies, main completion, coalescing and memo passed");
+    puts("AI jobs: prompt JSON, notation, note limits, all three requests, per-provider thinking and timeout, strict replies, main completion, coalescing and memo passed");
 }
 static void checkAsyncTranslationMutation(void) {
     for (NSString *action in @[@"other-track", @"other-language", @"notes", @"pronunciation"]) {
@@ -1128,6 +1342,8 @@ static void checkAIStore(void) {
     dispatch_async(dispatch_get_main_queue(), ^{ heartbeat = YES; dispatch_semaphore_signal(storeRelease); });
     waitFor(^BOOL { return translated && noted && rejected; });
     CHECK(!((SGKaraokeLine *)retired[0]).translation);
+    SGLyricsSaveAI(@"pronunciation", @"legacy-reading", @"1", @{@"\u2F3C": @"kokoro"});
+    CHECK([SGLyricsSavedAI(@"pronunciation", @"legacy-reading", @"1")[@"心"] isEqual:@"kokoro"]);
     SGLyricsDeleteSavedTranslations();
     NSDictionary *values = @{@"original": @"value", @"": @"", @"한글 😀": @"기록"};
     SGLyricsSaveAI(@"notes", @"../unsafe/track", @"ko-KR", values);
@@ -1800,7 +2016,8 @@ static void checkStudy(void) {
 }
 
 static void checkNewAI(void) {
-    NSArray *keys = @[SGKeyLyricsOpenAIBaseURL, SGKeyLyricsOpenAIModel, SGKeyLyricsClaudeModel, SGKeyLyricsGeminiModel, SGKeyLyricsPronunciationNotation];
+    NSArray *keys = @[SGKeyLyricsOpenAIBaseURL, SGKeyLyricsOpenAIModel, SGKeyLyricsClaudeModel, SGKeyLyricsGeminiModel,
+                      SGKeyLyricsPronunciationNotation, SGKeyAIThinking, SGKeyAIClaudeThinking, SGKeyAIOpenAIThinking, SGKeyAITimeout];
     NSMutableDictionary *before = [NSMutableDictionary dictionary];
     for (NSString *key in keys) before[key] = [NSUserDefaults.standardUserDefaults objectForKey:key] ?: NSNull.null;
     checkCredentialAvailability();

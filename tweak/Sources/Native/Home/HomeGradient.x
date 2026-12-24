@@ -18,6 +18,7 @@
 #import "Native/Appearance/Repaint.h"
 #import "Native/Appearance/NativePreferences.h"
 #import "Home.h"
+#import "Shared/Home/SGHomeFeed.h"
 
 // Color level behind the header before it starts to go, and color above the content as well, for
 // the rubber band of an overscroll to pull down into.
@@ -150,12 +151,25 @@ static UIScrollView *pageList(UIView *view) {
     return nil;
 }
 
+static void layoutFeedGradient(UIView *page) {
+    UIScrollView *list = pageList(page);
+    if (list) layoutGradient(list);
+}
+
 %hook _TtC16Home_EvoPageImpl33EvoLoadableResourceViewController
 - (void)viewDidLayoutSubviews {
     %orig;
-    UIScrollView *list = pageList(((UIViewController *)self).viewIfLoaded);
-    if (list) layoutGradient(list);
+    layoutFeedGradient(((UIViewController *)self).viewIfLoaded);
 }
+%end
+
+%group HomeIAGradient
+%hook HomeIAFeed
+- (void)viewDidLayoutSubviews {
+    %orig;
+    layoutFeedGradient(((UIViewController *)self).viewIfLoaded);
+}
+%end
 %end
 
 // The list lays out on every scroll too, which is when the bars change its inset. Album, artist
@@ -198,6 +212,10 @@ static UIScrollView *pageList(UIView *view) {
                                      kStrengths[clamp(SGHomeChoiceValue(SGHomeChoiceStrength), SGCount(kStrengths))]);
     });
     %init;
+    Class homeIA = SGHomeIAFeedClass();
+    if (homeIA) {
+        %init(HomeIAGradient, HomeIAFeed = homeIA);
+    }
     SGRequireClasses(@[
         @"_TtC16Home_EvoPageImpl33EvoLoadableResourceViewController",
         @"_TtC16Home_CarouselKit29TouchCancellingCollectionView",

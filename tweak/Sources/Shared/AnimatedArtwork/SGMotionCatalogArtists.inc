@@ -1,7 +1,8 @@
 #pragma mark - artist logos
 
 static void artistRecords(NSString *artist, void (^done)(NSArray *records)) {
-    lookUp([@"artist-records\n" stringByAppendingString:artistNameKey(artist)], done, ^(void (^answer)(id, BOOL)) {
+    lookUpWithStatus([@"artist-records\n" stringByAppendingString:artistNameKey(artist)],
+        ^(NSArray *records, BOOL definitive) { done(records); }, ^(void (^answer)(id, BOOL)) {
         NSString *url = [NSString stringWithFormat:@"%@?term=%@&types=artists&limit=10&extend=editorialArtwork,editorialVideo"
             "&include=albums&fields%%5Balbums%%5D=name", searchURLForStorefront(@"us"), escaped(artist)];
         askCatalog(url, @"results/artists/data", YES, ^(NSArray *found, BOOL answered) { answer(found, answered); });

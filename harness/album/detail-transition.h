@@ -2,6 +2,7 @@
 #import "Redesigned/Kit/SGRActionRow.h"
 #import "Redesigned/Kit/SGRHeaderInfo.h"
 #import "dissolve-profile.h"
+#import "hero-edges.h"
 #import "../harness-fail.h"
 
 static void checkDetailTransition(UIView *page, SGRHeaderInfo *info, UILabel *artistTitle, void (^scroll)(CGFloat)) {
@@ -92,10 +93,11 @@ static void checkPhotoDissolve(UIView *hero) {
             NSString *defect = dissolveDefect(alpha, rows, scale, &profile);
             if (defect) HARNESS_FAIL(@"%@ pull %@: %@", hero.class, pull, defect);
             HARNESS_CHECK(alpha[0] == 255 && alpha[rows-1] < 2);
-            for (NSNumber *row in @[@(40 * scale), @(rows - 56 * scale)]) {
-                size_t i = row.unsignedIntegerValue;
-                HARNESS_CHECK(alpha[i] > 0 && bytes[4*i] / alpha[i] < 0.58);
-            }
+            NSData *shown = edgeRows(hero, [hero valueForKey:@"fieldColor"], scale);
+            // A pull here moves the hero above the window, and a scrim that stays behind the status bar down it.
+            CGFloat top = CGRectGetMinY([[hero valueForKey:@"scrim"] frame]);
+            for (NSNumber *row in @[@((size_t)((top + 40) * scale)), @(rows - 56 * scale)])
+                HARNESS_CHECK(edgeWhiteContrast((const double *)shown.bytes + row.unsignedIntegerValue * 3) >= 3);
             if (original && !pull.doubleValue) HARNESS_CHECK([pixels isEqual:original]);
             if (!original) original = pixels;
         }

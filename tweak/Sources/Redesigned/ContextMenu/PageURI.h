@@ -11,7 +11,7 @@ static inline NSString *SGRCreativeWorkURI(UIView *page) {
     for (UIResponder *r = page.nextResponder; r; r = r.nextResponder) {
         if (![r isKindOfClass:UIViewController.class]) continue;
         NSString *uri = SGRPageURI(r, @"spt_pageURI") ?: SGRPageURI(r, @"URI");
-        if ([uri hasPrefix:@"spotify:show:"] || SGSpotifyValidURI(uri, @"album")) return uri;
+        if ([uri hasPrefix:@"spotify:show:"] || [uri isEqual:@"spotify:local-files"] || SGSpotifyValidURI(uri, @"album")) return uri;
     }
     return nil;
 }

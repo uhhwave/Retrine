@@ -6,6 +6,7 @@
 #import "Redesigned/Kit/SGRPalette.h"
 #import "Redesigned/Kit/SGRPagePreview.h"
 #import "Home.h"
+#import "Redesigned/Radio/RadioPlacement.h"
 #import "SGRPageAmbientSettings.inc"
 
 #define kFirstShelf SGL(@"settings.home.shelf.first", @"First shelf")
@@ -247,9 +248,13 @@ UIViewController *SGRHomeSettingsPage(void) {
     [rows insertObject:restore atIndex:0];
 
     NSArray<SGModRow *> *onHome = @[
+        SGChoiceRow(SGL(@"radio.title", @"Radio"), SGL(@"radio.placement", @"Choose where to browse live stations by genre and mood."),
+                    SGRKeyRadioPlacement, @[SGL(@"common.off", @"Off"), SGL(@"radio.tab", @"Dedicated tab"),
+                                            SGL(@"radio.shelf", @"Home shelf")], SGRRadioDisabled),
         playing,
         SGShownRow(SGL(@"settings.home.shortcuts.title", @"Shortcuts"), nil, SGRKeyHomeHideShortcuts),
         SGShownRow(SGL(@"settings.home.podcasts.title", @"Podcasts and audiobooks"), SGL(@"settings.home.podcasts.subtitle", @"The Podcasts and Audiobooks chips in Home's filter menu"), SGRKeyHomeHidePodcasts),
+        SGOptionRow(SGL(@"settings.home.following_button.title", @"Following button"), SGL(@"settings.home.following_button.subtitle", @"Switch between Following and All next to the Home filter"), SGRKeyHomeFollowingButton),
         SGOptionRow(SGL(@"settings.home.keep_title.title", @"Title stays on scroll"), SGL(@"settings.home.keep_title.subtitle", @"The title, the avatar and the pill stay at the top as Home scrolls under them"), SGRKeyHomeKeepTitle),
         SGOptionRow(SGL(@"settings.home.song_suggestions.title", @"Song suggestions"), SGL(@"settings.home.song_suggestions.subtitle", @"Spotify's carousel of songs to try, when Home offers one"), SGRKeyHomeSongSuggestions),
         SGOptionRow(SGL(@"settings.home.previews.title", @"Video and playlist previews"), SGL(@"settings.home.previews.subtitle", @"The cards that play as Home scrolls"), SGRKeyHomePreviews),
@@ -257,7 +262,8 @@ UIViewController *SGRHomeSettingsPage(void) {
     // The card names what it shows by the rows' own titles, by their keys.
     NSMutableDictionary<NSString *, NSString *> *names = [NSMutableDictionary dictionary];
     names[SGRKeyHomeHideDJ] = SGL(@"settings.home.dj.title", @"DJ");
-    for (SGModRow *row in [@[look, topPicks] arrayByAddingObjectsFromArray:onHome]) names[row.key] = row.title;
+    for (SGModRow *row in [@[look, topPicks] arrayByAddingObjectsFromArray:onHome])
+        if (row.key) names[row.key] = row.title;
 
     UIViewController *page = SGRPagePreviewPage(SGL(@"settings.home.title", @"Home"), homePreview(shelves, names), SGRestartNote, @[
         SGNotedSection(nil, @[look, glass, topPicks, from, colour, heading],

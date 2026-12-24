@@ -18,7 +18,7 @@
 // 26), tap=<section>.<row> (that row selected, and the alert it brings up logged), rows (the row the mod adds to
 // Spotify's settings list and drawer, after each list is emptied of its subviews, counted to the log), alerts (a
 // page of SGModPage's alerts) with info, lock and toggle=0.1 bringing each up, information (SGPresentInformation
-// over the page), look (the controller on top, its appearance and its presentation's, and its frame, to the log).
+// over the page), look (log the top controller, appearance and frame; look=alert waits for a settled alert).
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "Core/SGCore.h"
@@ -28,6 +28,15 @@
 #import <CoreText/SFNTLayoutTypes.h>
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/Flags/Flags.h"
+
+static BOOL hasDenserRows;
+SGFlagCatalog SGGetFlagCatalog(void) {
+    static const SGFlagDef flags[] = {
+        {"ios-feature-yourlibaryx.denser_rows_enabled", SGFlagBool},
+        {"ios-feature-yourlibaryx.recents_enabled", SGFlagBool},
+    };
+    return hasDenserRows ? (SGFlagCatalog){flags, 2} : (SGFlagCatalog){flags + 1, 1};
+}
 #import "Shared/Gestures/Gestures.h"
 #import "App/About/About.h"
 #import "App/Pages.h"
@@ -217,6 +226,14 @@ static NSUInteger searchPlacesChecks(void) {
         NSString *libraryQuery = look.boolValue ? SGL(@"settings.library.compact.title", @"Compact library")
                                                 : SGL(@"settings.privacy.hide_search_carousel.title", @"Hide the video carousel in Search");
         check([[index hitsForQuery:libraryQuery].firstObject.place isEqual:libraryPlace], @"Search & Library indexes the selected look's settings");
+        if (!look.boolValue) {
+            NSString *denser = SGL(@"settings.home.library.denser_rows.title", @"Denser rows");
+            check(![index hitsForQuery:denser].count, @"an unavailable Library flag is not searchable");
+            hasDenserRows = YES;
+            [index startWithRoot:page];
+            while (index.running) [index step];
+            check([[index hitsForQuery:denser].firstObject.title isEqual:denser], @"the catalog enables Denser rows in Library search");
+        }
         SGSearchForgetRecents();
         // Seed as the previous release wrote them, without the current root's redirects.
         SGSettingsIndex *legacy = [SGSettingsIndex new];
@@ -349,7 +366,7 @@ BOOL SGHarnessWarning;
 static void lockScreenSizeChoiceChecks(void) {
     SGModRow *size = nil;
     for (SGModRow *row in SGLockScreenMotionRows()) {
-        if ([row.title isEqual:SGL(@"settings.lockscreen.lyrics_size.title", @"Text size")]) size = row;
+        if ([row.title isEqual:SGL(@"settings.lockscreen.lyrics_size.title", @"Lock Screen lyrics size")]) size = row;
     }
     HARNESS_CHECK(size.value && size.page);
     UITableViewController *page = (id)size.page();
@@ -389,7 +406,9 @@ static void refactorChecks(void) {
     // The Mod page keeps its action's symbol when row decoration is shared with Settings.
     SGModPage *about = (SGModPage *)SGAboutPage();
     SGModRow *reset = nil, *storageLink = nil;
+    NSArray<SGModRow *> *links = nil;
     for (SGModSection *section in about.sections) {
+        if ([section.rows.firstObject.title isEqual:@"GitHub"]) links = section.rows;
         for (SGModRow *row in section.rows) {
             if ([row.title isEqualToString:SGL(@"settings.mod.reset.title", @"Reset all settings")]) reset = row;
             if ([row.searchIdentifier isEqualToString:@"page.mod.storage"]) storageLink = row;
@@ -444,7 +463,30 @@ static void refactorChecks(void) {
     [later didMoveToParentViewController:container];
     SGOpenModSettings(container.view);
     HARNESS_CHECK([first.topViewController.title isEqualToString:@"Retrine"]);
-    NSLog(@"[harness] refactor checks PASS");
+    HARNESS_CHECK(links.count >= 5);
+    HARNESS_CHECK([links[1].title isEqual:@"Discord"]);
+    HARNESS_CHECK([links[2].title isEqual:@"Telegram"]);
+    HARNESS_CHECK([links[3].title isEqual:SGL(@"settings.mod.licenses.title", @"Licenses")]);
+    HARNESS_CHECK([links.lastObject.title isEqual:SGL(@"settings.mod.tour.title", @"Welcome tour")]);
+
+    NSMutableArray<NSString *> *opened = [NSMutableArray array];
+    Method openURL = class_getInstanceMethod(UIApplication.class, @selector(openURL:options:completionHandler:));
+    IMP original = method_setImplementation(openURL, imp_implementationWithBlock(
+        ^(UIApplication *app, NSURL *url, NSDictionary *options, void (^completion)(BOOL)) {
+            [opened addObject:url.absoluteString];
+        }));
+    for (SGModRow *row in @[links[1], links[2]]) {
+        HARNESS_CHECK(row.symbol.length && [UIImage systemImageNamed:row.symbol]);
+        HARNESS_CHECK(row.action);
+        row.action();
+    }
+    // SGOpenURL enqueues both opens on the main queue.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        imp_removeBlock(method_setImplementation(openURL, original));
+        HARNESS_CHECK(([opened isEqual:@[@"https://discord.gg/mWHvvFhBrz", @"https://t.me/RetrineChat"]]));
+        NSLog(@"[harness] refactor checks PASS");
+        exit(0);
+    });
 }
 
 static void findViews(UIView *root, Class kind, NSMutableArray *found) {
@@ -596,7 +638,7 @@ static void pageStyleChecks(void) {
     }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"refactor-check"]) {
         refactorChecks();
-        exit(0);
+        return YES;
     }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"search-controller"]) {
         NSUInteger failures = searchControllerChecks();
@@ -708,11 +750,36 @@ static void pageStyleChecks(void) {
     } else if ([verb isEqualToString:@"information"]) {
         SGPresentInformation(self.nav.topViewController, @"Information", @"An alert the mod presents through SGPresentDark.");
     } else if ([verb isEqualToString:@"look"]) {
-        UIViewController *shown = self.window.rootViewController;
-        while (shown.presentedViewController) shown = shown.presentedViewController;
-        NSLog(@"[harness] look %@ controller %@ presentation %@ frame %@ window %.0f", NSStringFromClass(shown.class),
-              styleName(shown.traitCollection.userInterfaceStyle), styleName(shown.presentationController.traitCollection.userInterfaceStyle),
-              NSStringFromCGRect([shown.view convertRect:shown.view.bounds toView:nil]), self.window.bounds.size.width);
+        UIViewController *(^top)(void) = ^{
+            UIViewController *shown = self.window.rootViewController;
+            while (shown.presentedViewController) shown = shown.presentedViewController;
+            return shown;
+        };
+        void (^logFrame)(void) = ^{
+            UIViewController *shown = top();
+            NSLog(@"[harness] look %@ controller %@ presentation %@ frame %@ window %.0f", NSStringFromClass(shown.class),
+                  styleName(shown.traitCollection.userInterfaceStyle), styleName(shown.presentationController.traitCollection.userInterfaceStyle),
+                  NSStringFromCGRect([shown.view convertRect:shown.view.bounds toView:nil]), self.window.bounds.size.width);
+        };
+        if (![value isEqualToString:@"alert"]) {
+            logFrame();
+            return;
+        }
+        __block UIViewController *previous = nil;
+        __block CGRect last = CGRectNull;
+        HarnessWhen(@"a settled alert presentation", ^BOOL {
+            UIViewController *shown = top();
+            if (![shown isKindOfClass:UIAlertController.class] || shown.viewIfLoaded.window != self.window ||
+                shown.isBeingPresented || shown.isBeingDismissed || shown.transitionCoordinator) {
+                previous = nil;
+                return NO;
+            }
+            CGRect frame = [shown.view convertRect:shown.view.bounds toView:nil];
+            BOOL settled = shown == previous && !CGRectIsEmpty(frame) && CGRectEqualToRect(frame, last);
+            previous = shown;
+            last = frame;
+            return settled;
+        }, logFrame);
     } else if ([verb isEqualToString:@"rows"]) {
         // The row ModSettings.x adds to Spotify's settings list and to the side drawer's list, each emptied of its
         // subviews afterward as Spotify can do, then laid out again.

@@ -55,6 +55,7 @@ typedef dispatch_block_t (^SGSponsorBlockSchedule)(double delay, dispatch_block_
                               seek:(void (^)(double seconds))seek
                             record:(SGSponsorBlockRecord)record notice:(SGSponsorBlockNotice)notice;
 @property (nonatomic) double playbackRate;
+@property (nonatomic, copy) double (^trimmedSeconds)(void);
 // NSDate reference-date seconds, same domain as now(). Receipt time is not the player's timestamp.
 @property (nonatomic) double reportTimestamp;
 @property (nonatomic, copy) SGSponsorBlockReadLive readLive;

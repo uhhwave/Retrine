@@ -24,8 +24,7 @@ mkdir -p "$FRAMES/all"
 xcrun simctl io "$UDID" recordVideo --codec h264 --force "$OUT/capture.mov" >/dev/null 2>&1 &
 RECORDER=$!
 xcrun simctl launch --terminate-running-process "$UDID" com.vojta.tabbarharness search capture "$@" >/dev/null
-# The scenario expands some 3 s after its launch (search.m) and settles 0.26 s later; the app stays up until the
-# recording has stopped, so its end is not in it.
+# The app stays up until the recording has stopped, so its end is not in it.
 sleep 6
 kill -INT "$RECORDER"
 wait "$RECORDER"

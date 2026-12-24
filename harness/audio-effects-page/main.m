@@ -27,6 +27,7 @@
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "Shared/AudioEffects/AudioEffects.h"
 #import "Shared/AudioEffects/AudioEffectsPage.h"
+#import "Shared/AudioEffects/AudioEffectsApply.h"
 #import "Shared/AudioEffects/AudioEffectsPresets.h"
 #import "Shared/AudioEffects/SGDSPCurveView.h"
 #import "Settings/SGModPage.h"
@@ -47,11 +48,6 @@ void SGHarnessRunSheet(UIWindow *window, NSString *scenario);
 - (CGFloat)xFor:(double)hz;
 - (CGFloat)yFor:(double)value;
 @end
-
-static NSArray<NSString *> *effectKeys(void) {
-    return @[SGKeyDSPCompander, SGKeyDSPBass, SGKeyDSPEqualizer, SGKeyDSPGraphicEq, SGKeyDSPConvolver, SGKeyDSPDDC,
-             SGKeyDSPLiveprog, SGKeyDSPReverb, SGKeyDSPStereoWide, SGKeyDSPCrossfeed, SGKeyDSPTube];
-}
 
 static void findViews(UIView *root, Class kind, NSMutableArray *found) {
     if ([root isKindOfClass:kind]) [found addObject:root];
@@ -82,7 +78,7 @@ static void findViews(UIView *root, Class kind, NSMutableArray *found) {
         [store removeObjectForKey:SGKeyDSPUserPresets];
     }
     if ([args containsObject:@"master"]) SGDSPSetSwitch(SGKeyDSP, YES);
-    if ([args containsObject:@"allon"]) for (NSString *key in effectKeys()) SGDSPSetSwitch(key, YES);
+    if ([args containsObject:@"allon"]) for (NSString *key in SGDSPEffectSwitches()) SGDSPSetSwitch(key, YES);
     if ([args containsObject:@"broken"]) SGDSPSetString(SGKeyDSPLiveprogFile, @"Tape saturation broken.eel");
     for (SGDSPFileKind kind = SGDSPFileImpulseResponse; kind <= SGDSPFileLiveprog; ++kind) SGHarnessSeedLibrary(kind);
 

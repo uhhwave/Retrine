@@ -29,11 +29,13 @@
 #endif
 #import "cover-seams.h"
 #import "Redesigned/Kit/SGRField.h"
+#import "Redesigned/Kit/SGRPalette.h"
 #import "Redesigned/Kit/SGRHeaderInfo.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "../harness-fail.h"
 #import "cover-fixtures.h"
 #import "dissolve-profile.h"
+#import "hero-edges.h"
 
 // All catalog answers and downloaded files belong to this run, not the Mac's Retrine cache.
 NSURL *SGDataRoot(NSSearchPathDirectory directory) {
@@ -277,6 +279,8 @@ static void (^pageStillResult)(UIImage *, UIColor *);
 static NSString *const fixtureURI = @"spotify:album:0000000000000000000021";
 
 @interface SGAlbumQueuePage : NSObject @end
+void SGAlbumQueueMarkSource(UIView *view) {}
+BOOL SGAlbumDownloadMoves(UIView *more, UIView *download) { return NO; }
 @implementation SGAlbumQueuePage
 + (NSString *)albumURI:(UIViewController *)controller { return controller.restorationIdentifier; }
 @end
@@ -454,6 +458,8 @@ static UICollectionViewCell *mountTrack(Page p, id<UICollectionViewDataSource> r
 #if !SGR_COVER_BASELINE
 #import "Redesigned/Album/Album.h"
 #import "Redesigned/Album/AlbumNotes.h"
+#import "Redesigned/Kit/SGRDiscView.h"
+#import "Redesigned/Kit/SGRDrawnCover.h"
 
 // A navigation item that counts what is written to its four appearances.
 @interface CountingItem : UINavigationItem
@@ -1022,10 +1028,14 @@ static void checkRenderCacheReuse(void) {
     NSLog(@"[harness] PASS render cache reuse: expired source address and identical draw inputs cannot return its transition to a different cover");
 }
 
+static BOOL matchesReading(UIColor *field, UIColor *read) {
+    return [field isEqual:read] || [field isEqual:SGRFieldColorFor(read)];
+}
+
 // The hero's picture drawn for the cover's final reading, the page's field in the read colour.
 static void awaitDrawn(NSString *name, Page p, UIImage *cover) {
     UIColor *page = readingOf(cover).pageColor;
-    if (!HarnessRunUntil(^BOOL { return renderOf(p.hero).contents && [fieldOf(p).overrideColor isEqual:page]; }))
+    if (!HarnessRunUntil(^BOOL { return renderOf(p.hero).contents && matchesReading(fieldOf(p).overrideColor, page); }))
         HARNESS_FAIL(@"%@: no picture drawn (%@) or the field not given the read colour (%@, read %@)", name,
                      renderOf(p.hero).contents ? @"drawn" : @"none", fieldOf(p).overrideColor, page);
     // The last of the pixel reading's and the final reading's pictures.
@@ -1092,6 +1102,14 @@ static void checkCover(NSString *name, UIImage *cover, CGFloat sharpFrom, CGFloa
     size_t under = (size_t)lround(kUnderHero * scale);
     NSData *onPage = pixels(wide, high + under, scale, ^(CGContextRef c) { [fieldOf(p).layer renderInContext:c]; });
     const uint8_t *field = (const uint8_t *)onPage.bytes + (high + under - 1) * wide * 4;
+    const uint8_t *bar = (const uint8_t *)onPage.bytes + (size_t)(44 * scale) * wide * 4;
+    CGFloat alpha = CGColorGetAlpha(SGRSecondary().CGColor);
+    uint8_t secondary[3];
+    for (int i = 0; i < 3; i++) secondary[i] = lround(field[i] + alpha * (255 - field[i]));
+    double navContrast = 1.05 / (luminance(bar) + .05);
+    double trackContrast = (luminance(secondary) + .05) / (luminance(field) + .05);
+    if (bar[3] != 255 || field[3] != 255 || navContrast < 8 || trackContrast < 4.5)
+        HARNESS_FAIL(@"%@: field contrast under navigation %.2f, secondary track ink %.2f", name, navContrast, trackContrast);
     const uint8_t *bottom = (const uint8_t *)shown.bytes + (high - 1) * wide * 4;
     for (size_t x = 0; x < wide; x += 7) {
         for (int c = 0; c < 3; c++) {
@@ -1197,6 +1215,27 @@ static BOOL checkSmoothDissolve(NSString *name, UIImage *cover, CGFloat from, UI
         HARNESS_FAIL(@"%@ (off): the title's area shows %.0f%% of the cover (limit %.0f%%)", name, 100 * titleCover, 100 * kTitleCover);
     NSLog(@"[harness] dissolve %@ (%@):%@ title's top %.0f%% cover", name, adaptive ? @"on" : @"off", measured, 100 * titleCover);
     return creased;
+}
+
+// The plain full-bleed hero on the page color its field reads off each cover, scrolled in the page's own list.
+static void checkEdges(UIWindow *window) {
+    [edgeCovers() enumerateKeysAndObjectsUsingBlock:^(NSString *name, UIColor *color, BOOL *stop) {
+        Page p = makePage(edgeCover(color));
+        p.page.traitOverrides.displayScale = kEdgeScale;
+        HARNESS_AWAIT(fieldOf(p).paletteColor);
+        UIScrollView *list = [[UIScrollView alloc] initWithFrame:p.page.bounds];
+        list.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+        list.contentSize = CGSizeMake(kWidth, 2 * p.page.bounds.size.height);
+        [p.page addSubview:list];
+        [list addSubview:p.hero];
+        [window addSubview:p.page];
+        [p.hero layoutIfNeeded];
+        for (size_t i = 0; i < sizeof kEdgeScrolls / sizeof *kEdgeScrolls; i++) {
+            list.contentOffset = CGPointMake(0, kEdgeScrolls[i]);
+            checkHeroEdges([@"album " stringByAppendingString:name], p.hero, color, fieldColorOf(p), kEdgeScrolls[i]);
+        }
+        [p.page removeFromSuperview];
+    }];
 }
 
 // The light sleeve drawn picture-aware, its title scrim on, its square hero pulled down until the foot is well inside
@@ -1587,9 +1626,111 @@ static void finishCheck(int status) {
 
 #if !SGR_COVER_BASELINE
 static void checkOpeningPlayback(UIWindow *window, NSURL *file, dispatch_block_t done);
+static void checkEdges(UIWindow *window);
+static void checkTemplatePages(UIWindow *window);
 #define exit(status) finishCheck(status)
 #import "tall-page-check.h"
 #undef exit
+
+static UIView *fixturePart(UIView *parent, Class cls, CGRect frame, NSString *identifier) {
+    UIView *part = [[cls alloc] initWithFrame:frame];
+    part.accessibilityIdentifier = identifier;
+    [parent addSubview:part];
+    return part;
+}
+
+static void checkTemplatePages(UIWindow *window) {
+    setAlbumLaunchFlag(SGRKeyAlbumDisc, YES, NO);
+    pinHeroDisplayScale(NSClassFromString(@"SGRAlbumHero"));
+    AlbumPageFixture f = makeAlbumPageFixture(solidRedCover());
+    __attribute__((objc_precise_lifetime)) FixtureAlbumController *owner = [FixtureAlbumController new];
+    owner.view = f.page;
+    f.page.traitOverrides.displayScale = 2;
+    [window addSubview:f.page];
+    layoutAlbumFixture(f); layoutAlbumFixture(f);
+    SGRHeaderInfo *info = nil;
+    SGRStretchHero *hero = nil;
+    findHeaderOverlays(f.header, &info, &hero);
+    SGRDiscView *disc = (id)hero.content.subviews.firstObject;
+    HARNESS_CHECK([disc isKindOfClass:SGRDiscView.class] && !disc.hidden && disc.artwork == f.cover.image);
+    HARNESS_CHECK(!hero.dissolves && !renderOf(hero) && CGRectGetMaxX(disc.frame) > 330 && CGRectGetMaxX(disc.frame) <= 374);
+    f.cover.image = solidLightCover();
+    HARNESS_CHECK(disc.artwork == f.cover.image);
+    setAlbumLaunchFlag(SGRKeyAlbumDisc, NO, YES);
+    layoutAlbumFixture(f); layoutAlbumFixture(f);
+    HARNESS_CHECK(!disc.superview && hero.dissolves);
+    [f.page removeFromSuperview];
+
+    AlbumPageFixture local = makeAlbumPageFixture(nil);
+    __attribute__((objc_precise_lifetime)) FixtureLocalController *localOwner = [FixtureLocalController new];
+    localOwner.view = local.page;
+    local.page.traitOverrides.displayScale = 2;
+    [local.cover removeFromSuperview];
+    local.artHeight.constant = 0;
+    ((FixturePageScroll *)local.scroll).local = YES;
+    local.scroll.contentOffset = CGPointMake(0, -64);
+    [window addSubview:local.page];
+    layoutAlbumFixture(local); layoutAlbumFixture(local);
+    SGRStretchHero *folder = nil;
+    findHeaderOverlays(local.header, &info, &folder);
+    HARNESS_CHECK(SGRLocalFilesCover() && ((UIImageView *)folder.content.subviews.firstObject).image == SGRLocalFilesCover());
+
+    UIView *row = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 390, 64)];
+    row.traitOverrides.displayScale = 2;
+    UIView *title = fixturePart(row, UIView.class, CGRectMake(76, 8, 160, 22), nil);
+    UIView *line = fixturePart(row, UIView.class, CGRectMake(76, 36, 200, 18), nil);
+    UIView *device = fixturePart(line, UIView.class, CGRectMake(0, 0, 80, 18), nil);
+    UIView *stack = fixturePart(line, UIView.class, CGRectMake(80, 0, 120, 18), nil);
+    UIView *badge = fixturePart(stack, UIView.class, CGRectMake(0, 0, 14, 18), nil);
+    UIView *artist = fixturePart(stack, UILabel.class, CGRectMake(18, 0, 102, 18), nil);
+    fixturePart(row, UIImageView.class, CGRectMake(16, 8, 48, 48), @"Encore.ImageView");
+    HARNESS_CHECK(SGRAlbumPlaceLocalRow(row, title, artist) == 60);
+    HARNESS_CHECK(title.frame.origin.y == 12 && line.frame.origin.y == 34);
+    HARNESS_CHECK([badge convertRect:badge.bounds toView:line].origin.x == 0 && device.frame.origin.x == 18);
+
+    UIView *heading = fixturePart(local.scroll, UIView.class, CGRectMake(0, 0, 390, 44), @"Components.UI.TabsSectionHeading");
+    __block BOOL fired = NO;
+    for (NSString *name in @[@"Episodes", @"About"]) {
+        UIView *tab = fixturePart(heading, FixtureTabButton.class, heading.bounds, nil);
+        UIButton *button = (id)fixturePart(tab, UIButton.class, tab.bounds, nil);
+        button.accessibilityLabel = name;
+        if ([name isEqual:@"About"]) [button addAction:[UIAction actionWithHandler:^(UIAction *action) { fired = YES; }]
+                                       forControlEvents:UIControlEventTouchUpInside];
+        fixturePart(tab, UIView.class, CGRectMake(0, 42, 80, 2), nil).alpha = [name isEqual:@"Episodes"];
+    }
+    SGRShowDressPage(local.page);
+    [heading setNeedsLayout]; [heading layoutIfNeeded];
+    UISegmentedControl *tabs = (id)heading.subviews.lastObject;
+    HARNESS_CHECK([tabs isKindOfClass:UISegmentedControl.class] && tabs.selectedSegmentIndex == 0);
+    tabs.selectedSegmentIndex = 1;
+    [tabs sendActionsForControlEvents:UIControlEventValueChanged];
+    HARNESS_CHECK(fired);
+
+    UICollectionViewCell *cell = [[UICollectionViewCell alloc] initWithFrame:CGRectMake(0, 0, 390, 206)];
+    [window addSubview:cell];
+    cell.traitOverrides.displayScale = 2;
+    UIView *episode = cell.contentView;
+    fixturePart(episode, UIView.class, CGRectMake(16, 8, 114, 64), @"Encore.ImageView");
+    UIView *box = fixturePart(episode, UIView.class, CGRectMake(144, 8, 230, 24), nil);
+    fixturePart(box, UILabel.class, box.bounds, @"EncoreConsumerMobile.View.Granular.Title");
+    UIView *meta = fixturePart(episode, FixtureContentSizeCategoryDynamicLayout.class, CGRectMake(16, 100, 358, 18), nil);
+    UILabel *label = (id)fixturePart(meta, UILabel.class, meta.bounds, @"EncoreConsumerMobile.View.Granular.Metadata-internal");
+    label.text = @"12K • Mon • 38 min";
+    UIView *strip = fixturePart(episode, UIView.class, CGRectMake(16, 158, 358, 48), nil);
+    UIView *buttons = fixturePart(strip, UIStackView.class, strip.bounds, nil);
+    fixturePart(buttons, UIButton.class, CGRectMake(262, 0, 48, 48), @"Components.UI.ContextMenuButton-abc");
+    UIButton *play = (id)fixturePart(buttons, UIButton.class, CGRectMake(310, 0, 48, 48), @"header-play-button");
+    __block BOOL played = NO;
+    [play addAction:[UIAction actionWithHandler:^(UIAction *action) { played = YES; }] forControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK(SGRShowDressRow(cell, episode));
+    UIButton *pill = (id)strip.subviews.lastObject;
+    HARNESS_CHECK([pill isKindOfClass:UIButton.class] && [pill.configuration.title isEqual:@"38 min"]);
+    HARNESS_CHECK([label.text isEqual:@"12K • Mon"] && CGRectGetMinY(meta.frame) < CGRectGetMinY(box.frame));
+    [pill sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK(played);
+    SGRShowRestoreRow(cell);
+    HARNESS_CHECK(!pill.superview && play.alpha == 1 && [label.text isEqual:@"12K • Mon • 38 min"]);
+}
 
 static void checkOpeningPlayback(UIWindow *window, NSURL *file, dispatch_block_t done) {
     controlledOpening = YES;
@@ -1720,8 +1861,9 @@ static int runCheck(int argc, char *argv[]) {
         if ([mode isEqualToString:@"motion-row"]) { checkMotionRow(); return 0; }
 #if !SGR_COVER_BASELINE
         if ([mode isEqual:@"motion-align"]) { checkMotionAlign(); return 0; }
+        if ([mode isEqual:@"template-pages"]) return UIApplicationMain(argc, argv, nil, nil);
         if ([mode isEqual:@"tall-page"]) { checkTallPage(nil, NO); return 0; }
-        if ([mode isEqual:@"tall-window"] || [mode isEqual:@"countdown"]) return UIApplicationMain(argc, argv, nil, nil);
+        if ([mode isEqual:@"tall-window"] || [mode isEqual:@"countdown"] || [mode isEqual:@"edges"]) return UIApplicationMain(argc, argv, nil, nil);
         if ([mode isEqual:@"motion-verified"]) { checkVerifiedEdition(); return 0; }
         if ([mode isEqual:@"nav-appearance"]) { checkNavigationAppearance(); return 0; }
         if ([mode isEqual:@"row-settle"]) { checkRowSettle(); checkConcertPaint(); return 0; }
@@ -1745,6 +1887,7 @@ static int runCheck(int argc, char *argv[]) {
             // solid one from its art's bottom (80%) to 86%, and a solid dark one, mixed into its own colour, over the
             // last 120pt at most.
             checkCover(@"colourful", colourfulCover(), 0.60, 0.90, 1);
+            checkCover(@"neon magenta", flatSleeve(1, 0, 1, 0.6), 0.80, 0.86, 1);
             checkCover(@"dark accent", darkAccentCover(), 0.60, 0.90, 1);
             // A hard pale edge 6% above the cover's bottom, under the sharp end where the blur has hardly begun.
             checkCover(@"scanned sleeve", scannedSleeveCover(), 0.60, 0.90, 0.94);
@@ -1796,11 +1939,11 @@ static int runCheck(int argc, char *argv[]) {
             // Replaced before its read is back: the album changed.
             p.source.image = second;
             UIColor *secondColor = readingOf(second).pageColor;
-            HARNESS_AWAIT(renderOf(p.hero).contents && [fieldOf(p).overrideColor isEqual:secondColor]);
+            HARNESS_AWAIT(renderOf(p.hero).contents && matchesReading(fieldOf(p).overrideColor, secondColor));
             // Every read of the first cover back by now, pixel and final.
             UIColor *firstColor = readingOf(first).pageColor;
             for (UIColor *color in shown) {
-                if ([color isEqual:firstColor]) HARNESS_FAIL(@"the replaced cover's colour %@ reached the page", firstColor);
+                if (matchesReading(color, firstColor)) HARNESS_FAIL(@"the replaced cover's colour %@ reached the page", firstColor);
             }
             // The picture drawn is the second cover's: its red border at the top left.
             NSMutableData *drawn = pixelsOfImage((__bridge CGImageRef)renderOf(p.hero).contents);

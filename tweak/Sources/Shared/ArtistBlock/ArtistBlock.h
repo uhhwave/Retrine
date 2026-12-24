@@ -26,5 +26,7 @@ UIViewController *SGArtistBlockSettingsPage(void);
 NSDictionary<NSString *, NSArray<NSString *> *> *SGBlockedSongs(void);
 BOOL SGSongBlocked(NSString *uri);
 void SGSetSongBlocked(NSString *uri, NSString *title, NSString *artist, BOOL blocked);
+void SGUpdateBlockedSongCredit(NSString *uri, NSArray<NSString *> *previous, NSString *title, NSString *artist);
+#define SGBlockedSongCreditChanged @"SGBlockedSongCreditChanged"
 extern NSString *const SGBlockedSongsDidChangeNotification;
 UIViewController *SGSongBlockSettingsPage(void);

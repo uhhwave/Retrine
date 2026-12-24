@@ -63,6 +63,8 @@ run "PASS launch with four visible glyphs" launch replace-search
 run "PASS launch with four visible glyphs" launch unlabeled
 run "PASS Search replaced during glyph drawing" launch reentrant
 run "PASS detached and replaced stock bars" launch replace-bar
+run "PASS start page" start-page -spotifyglass.startPage tab:search
+run "PASS start page" start-page -spotifyglass.startPage custom
 run "PASS composed organizer" organizer
 run "PASS custom Search" organizer preset
 run "PASS custom Search" organizer preset split

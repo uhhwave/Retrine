@@ -3,6 +3,7 @@
 #import "Core/SGCore.h"
 #import "AudioEffects.h"
 #import "AudioEffectsApply.h"
+#import "SGDSPEffects.h"
 #import "Shared/Player/SpeedPitchEvents.h"
 
 const double SGDSPEqualizerFrequencies[15] = {25, 40, 63, 100, 160, 250, 400, 630, 1000, 1600, 2500, 4000, 6300, 10000, 16000};
@@ -29,6 +30,8 @@ static const SGDSPNumberKey kNumbers[] = {
     {SGKeyDSPStereoWideLevel,   {0, 100, 60, 1}},
     {SGKeyDSPCrossfeedMode,     {0, 2, 2, 1}},     // libbs2b's own default
     {SGKeyDSPTubeDrive,         {0, 18, 4, 0.5}},
+    {SGKeyDSPAmbientSound,      {0, SGDSPAmbientSoundCount - 1, 0, 1}},
+    {SGKeyDSPAmbientLevel,      {0, 100, 50, 1}},
 };
 
 static NSDictionary<NSString *, NSString *> *stringDefaults(void) {
@@ -51,7 +54,7 @@ static NSDictionary<NSString *, NSString *> *stringDefaults(void) {
 // The switches of the effects, each the prefix of its own keys' names.
 NSArray<NSString *> *SGDSPEffectSwitches(void) {
     return @[SGKeyDSPCompander, SGKeyDSPBass, SGKeyDSPEqualizer, SGKeyDSPGraphicEq, SGKeyDSPConvolver, SGKeyDSPDDC,
-             SGKeyDSPLiveprog, SGKeyDSPReverb, SGKeyDSPStereoWide, SGKeyDSPCrossfeed, SGKeyDSPTube];
+             SGKeyDSPLiveprog, SGKeyDSPReverb, SGKeyDSPStereoWide, SGKeyDSPCrossfeed, SGKeyDSPTube, SGKeyDSPAmbient];
 }
 
 NSString *SGDSPEffectOf(NSString *key) {
@@ -230,6 +233,12 @@ NSArray<NSString *> *SGDSPCrossfeedModeNames(void) {
 
 NSArray<NSString *> *SGDSPReverbPresetNames(void) {
     return @[SGL(@"settings.audioeffects.reverb.choice.ambience", @"Ambience"), SGL(@"settings.audioeffects.reverb.choice.smallroom", @"Small room"), SGL(@"settings.audioeffects.reverb.choice.mediumroom", @"Medium room"), SGL(@"settings.audioeffects.reverb.choice.largeroom", @"Large room"), SGL(@"settings.audioeffects.reverb.choice.chamber", @"Chamber"), SGL(@"settings.audioeffects.reverb.choice.plate", @"Plate"), SGL(@"settings.audioeffects.reverb.choice.smallhall", @"Small hall"), SGL(@"settings.audioeffects.reverb.choice.largehall", @"Large hall"), SGL(@"settings.audioeffects.reverb.choice.cathedral", @"Cathedral")];
+}
+
+NSArray<NSString *> *SGDSPAmbientSoundNames(void) {
+    return @[SGL(@"settings.audioeffects.ambient.rain", @"Rain"), SGL(@"settings.audioeffects.ambient.waves", @"Waves"),
+             SGL(@"settings.audioeffects.ambient.wind", @"Wind"), SGL(@"settings.audioeffects.ambient.white", @"White noise"),
+             SGL(@"settings.audioeffects.ambient.pink", @"Pink noise"), SGL(@"settings.audioeffects.ambient.brown", @"Brown noise")];
 }
 
 NSArray<NSString *> *SGDSPEqualizerPresetNames(void) {

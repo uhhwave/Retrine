@@ -1,5 +1,6 @@
 #import "JournalPrivate.h"
 #import "Localization.h"
+#import "OfflineTrackURLs.h"
 
 SAPJournalState SAPJournalStateStorage={.lock=OS_UNFAIR_LOCK_INIT,.journalKey=&SAPJournalStateStorage.journalKey};
 
@@ -287,14 +288,15 @@ void SAPJournalNoteEntityRequest(NSString *entity, NSArray *trackURLs) {
     if(!SAPDiagnosticsEnabled())return;
     if (![entity isKindOfClass:NSString.class] || !entity.length) return;
     NSString *copiedEntity = [entity copy];
-    NSMutableArray *uris = [NSMutableArray array];
-    if ([trackURLs isKindOfClass:NSArray.class]) for (id value in trackURLs) {
-        NSString *text = [value isKindOfClass:NSURL.class] ? [value absoluteString] : [value isKindOfClass:NSString.class] ? value : nil;
-        if (text.length && text.length <= 256) [uris addObject:text];
-        if (uris.count >= maximumTracks) break;
-    }
+    NSArray *snapshot = SAPOfflineTrackURLsSnapshot(trackURLs);
     SAPJournalOnQueue(^{
         if(!SAPDiagnosticsEnabled())return;
+        NSMutableArray *uris = [NSMutableArray array];
+        for (id value in snapshot) {
+            NSString *text = [value isKindOfClass:NSURL.class] ? [value absoluteString] : [value isKindOfClass:NSString.class] ? value : nil;
+            if (text.length && text.length <= 256) [uris addObject:text];
+            if (uris.count >= maximumTracks) break;
+        }
         double moment = rightNow();
         os_unfair_lock_lock(&SAPJournalStateStorage.lock);
         for (NSString *uri in uris) {

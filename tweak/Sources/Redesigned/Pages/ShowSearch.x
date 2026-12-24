@@ -5,8 +5,10 @@
 %ctor {
     if (!SGRedesignedUI()) return;
     if (!SGBelowiOS26()) return;
-    SGRPassController(NSClassFromString(@"ShowPage_ShowSearchPageImpl.ShowSearchViewController"), ^(UIViewController *c) {
-        SGRGlassIdentifiedControls(c.viewIfLoaded, @[@"Components.SearchHeader.Private.SearchField",
-                                                     @"Components.SearchHeader.Private.CancelButton"]);
-    });
+    for (NSString *name in @[@"ShowPage_ShowSearchPageImpl.ShowSearchViewController",
+                              @"ShowPage_ShowSearchPageKit.ShowSearchViewController"])
+        SGRPassController(NSClassFromString(name), ^(UIViewController *c) {
+            SGRGlassIdentifiedControls(c.viewIfLoaded, @[@"Components.SearchHeader.Private.SearchField",
+                                                         @"Components.SearchHeader.Private.CancelButton"]);
+        });
 }

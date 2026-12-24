@@ -107,6 +107,8 @@ static UIMenu *modelMenu(void) {
 }
 
 @interface SGRModelMenu : NSObject <UIContextMenuInteractionDelegate>
+@property (nonatomic, weak) UIView *footer;
+@property (nonatomic) CGRect glyphLayout;
 @end
 
 @implementation SGRModelMenu
@@ -119,17 +121,26 @@ static UIMenu *modelMenu(void) {
 }
 @end
 
-static void attachModelMenu(UIView *connect) {
-    if (!connect || objc_getAssociatedObject(connect, &kModelMenuKey)) return;
-    SGRModelMenu *menu = [SGRModelMenu new];
+static void attachModelMenu(UIView *connect, UIView *host) {
+    if (!connect) return;
+    SGRModelMenu *menu = objc_getAssociatedObject(connect, &kModelMenuKey);
+    if (menu) {
+        menu.footer = host;
+        return;
+    }
+    menu = [SGRModelMenu new];
+    menu.footer = host;
     // The interaction holds its delegate weakly.
     objc_setAssociatedObject(connect, &kModelMenuKey, menu, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [connect addInteraction:[[UIContextMenuInteraction alloc] initWithDelegate:menu]];
 }
 
 UIView *SGRPlayerConnectGlyphIn(UIView *host, UIView *connect) {
-    attachModelMenu(connect);
-    [connect layoutIfNeeded];
+    attachModelMenu(connect, host);
+    // The enclosing element centers Connect only when it lays out.
+    UIView *child = connect;
+    while (child != host && child.superview && child.superview != host) child = child.superview;
+    [child layoutIfNeeded];
     UIView *glyph = connectGlyphIn(connect);
     static NSUInteger lookedAgain;   // a Connect with no glyph at all is left alone after this many
     if (glyph) lookedAgain = 0;

@@ -1074,6 +1074,38 @@ static void checkTitleScopeRelaunch(BOOL seed) {
     spotifyReleaseType = nil;
 }
 
+static void checkPlayerStillRelaunch(BOOL seed) {
+    NSString *uri = @"spotify:album:0000000000000000000815", *track = @"spotify:track:0000000000000000000002";
+    NSString *other = @"spotify:track:0000000000000000000003";
+    NSString *artist = @"Band", *title = @"No Motion";
+    spotifyUPC = nil; spotifyArtists = @[artist]; spotifyTrackCount = 12; spotifyReleaseYear = @2016;
+    songsReply = recordingReply(@[]);
+    coverResults = @[ratedEdition(title, artist, @12, nil, @"2016", nil, nil)];
+    NSUInteger metadata = metadataGets, reads = recordingReads, searches = coverSearches.count;
+    CHECK(!playerCover(artist, title, @"One", uri, track));
+    if (seed) {
+        waitFor(^BOOL {
+            for (NSString *key in [NSDictionary dictionaryWithContentsOfURL:store])
+                if ([key containsString:uri] && [key containsString:track]) return YES;
+            return NO;
+        });
+        return;
+    }
+    CHECK(metadataGets == metadata && recordingReads == reads && coverSearches.count == searches);
+    songsReply = recordingReply(@[ratedEdition(title, artist, @12, nil, @"2016", @"other-track", nil)]);
+    CHECK([playerCover(artist, title, @"One", uri, other).path isEqual:@"/other-track/clip.mp4"]);
+    CHECK([playerCover(artist, title, @"One", uri, track).path isEqual:@"/other-track/clip.mp4"]);
+    waitFor(^BOOL {
+        NSDictionary *answers = [NSDictionary dictionaryWithContentsOfURL:store];
+        for (NSString *key in answers)
+            if ([answers[key][@"url"] hasSuffix:@"/other-track/clip.mp4"]) return YES;
+        return NO;
+    });
+    for (NSString *key in [NSDictionary dictionaryWithContentsOfURL:store])
+        CHECK(![key containsString:uri] || ![key containsString:track]);
+    puts("PASS player still survives relaunch, isolates recordings and yields to verified clip");
+}
+
 static void checkPageRelaunch(BOOL seed) {
     NSString *uri = @"spotify:album:0000000000000000000811";
     NSString *artist = @"Artist", *title = @"Portrait";
@@ -2342,6 +2374,7 @@ int main(int argc, char **argv) {
             checkPageRelaunch(first);
             checkArtistReleases(first);
             checkTitleScopeRelaunch(first);
+            checkPlayerStillRelaunch(first);
             if (!first) {
                 NSString *albumURI = @"spotify:album:0000000000000000000310", *title = @"I’m The Problem", *artist = @"Morgan Wallen";
                 spotifyUPC = nil; spotifyArtists = @[artist]; spotifyTrackCount = 37; spotifyReleaseYear = @2025;

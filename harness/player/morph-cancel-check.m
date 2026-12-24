@@ -13,9 +13,18 @@
 static UIImageView *sleeve;
 static const CGFloat SGRRadiusArtwork = 12;
 static NSString *const SGCurrentArtworkDidChange = @"harness.art";
-static CGFloat SGRPlayerCoverScale(void) { return 0.73; }
+static CGFloat SGRPlayerCoverScale(void) { return 0.80; }
 static CGRect SGRPlayerCoverFrameIn(UIView *host) { return [host convertRect:sleeve.bounds fromView:sleeve]; }
 static CGRect SGRPlayerOpeningCoverIn(UIView *host) { return CGRectNull; }
+static BOOL fullBleed, fieldOwnsPicture;
+static void SGRPlayerOpeningCoverChanged(UIView *overlay, BOOL opening) {}
+static BOOL SGRPlayerWantsStill(void) { return fullBleed; }
+static UIView *SGRPlayerOpeningStill(UIImage *image, CGRect bounds) {
+    if (!fullBleed || !image || fieldOwnsPicture) return nil;
+    UIImageView *still = [[UIImageView alloc] initWithImage:image];
+    still.frame = bounds;
+    return still;
+}
 static CGRect SGRNowPlayingCardFrameIn(UIView *host, CGFloat *radius) {
     *radius = 25;
     return CGRectMake(12, 720, 369, 58);
@@ -25,7 +34,15 @@ static CGRect SGRNowPlayingArtworkFrameIn(UIView *host, CGFloat *radius) {
     return CGRectMake(24, 728, 42, 42);
 }
 void SGAlbumCoverMarkOwnedImageView(UIImageView *view) {}
-#define SGRPlayerCoverCDFrameIn(host, phase) CGRectNull
+static BOOL withCD;
+static CGRect SGRPlayerCoverCDFrameIn(UIView *host, CFTimeInterval *phase) {
+    return withCD ? CGRectMake(96, 160, 250, 250) : CGRectNull;
+}
+static UIView *flyingDisc(UIView *container) {
+    for (UIView *view in container.subviews)
+        if ([view isKindOfClass:SGRPlayerCoverCDView.class]) return view;
+    return nil;
+}
 #define SGRPlayerCoverHidden() NO
 #define SGRPlayerSetCoverHidden(hiddenValue) sleeve.hidden = (hiddenValue)
 static UIImage *currentArtwork;
@@ -66,6 +83,8 @@ void SGRPlayerFieldMorphChanged(id morph, BOOL active) {
 #include "dismiss.inc"
 
 @protocol DismissActions
+@property(nonatomic, readonly) UIViewPropertyAnimator *active, *released;
+- (void)handlePresentPan:(UIPanGestureRecognizer *)pan;
 @property(nonatomic) BOOL atTop;
 @property(nonatomic, readonly) UIGestureRecognizerState received;
 - (void)handleDismissPan:(UIPanGestureRecognizer *)pan;
@@ -90,6 +109,40 @@ void SGRPlayerFieldMorphChanged(id morph, BOOL active) {
 - (CGPoint)velocityInView:(UIView *)view { return CGPointMake(0, self.speed); }
 @end
 
+static void checkPull(id<DismissActions> coordinator, UIView *bar, BOOL cancel) {
+    DismissFixture *owner = [DismissFixture new], *other = [DismissFixture new];
+    [bar addGestureRecognizer:owner];
+    owner.phase = UIGestureRecognizerStateBegan;
+    [coordinator handlePresentPan:owner];
+    UIViewPropertyAnimator *opening = coordinator.active;
+    HARNESS_CHECK(opening);
+    HARNESS_CHECK(opening.state == UIViewAnimatingStateActive);
+    owner.phase = UIGestureRecognizerStateChanged;
+    [coordinator handlePresentPan:owner];
+    other.phase = UIGestureRecognizerStateBegan;
+    [coordinator handlePresentPan:other];
+    other.phase = UIGestureRecognizerStateChanged;
+    [coordinator handleDismissPan:other];
+    other.phase = UIGestureRecognizerStateCancelled;
+    [coordinator scrollPanAction:other];
+    [coordinator handlePresentPan:other];
+    HARNESS_CHECK(coordinator.active == opening);
+    HARNESS_CHECK(opening.fractionComplete == .6);
+    owner.phase = cancel ? UIGestureRecognizerStateCancelled : UIGestureRecognizerStateEnded;
+    [coordinator handlePresentPan:owner];
+    HARNESS_CHECK(coordinator.released == opening && !coordinator.active);
+    owner.phase = UIGestureRecognizerStateBegan;
+    [coordinator handlePresentPan:owner];
+    HARNESS_CHECK(!coordinator.active);
+    [opening stopAnimation:YES];
+    owner.phase = UIGestureRecognizerStateChanged;
+    [coordinator handlePresentPan:owner];
+    owner.phase = UIGestureRecognizerStateEnded;
+    [coordinator handlePresentPan:owner];
+    HARNESS_CHECK(coordinator.released == opening);
+    [bar removeGestureRecognizer:owner];
+}
+
 int main(void) { @autoreleasepool { @try {
     UIView *container = [[MorphContainer alloc] initWithFrame:CGRectMake(0, 0, 393, 852)];
     UIView *overlay = [[UIView alloc] initWithFrame:container.bounds];
@@ -99,6 +152,10 @@ int main(void) { @autoreleasepool { @try {
     [overlay addGestureRecognizer:pan];
     installCompactDismiss();
     id<DismissActions> coordinator = [NSClassFromString(@"MainUI_TabBarUIImpl.CompactGestureCoordinator") new];
+    UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(12, 720, 369, 58)];
+    checkPull(coordinator, bar, NO);
+    bar.frame = CGRectMake(72, 780, 249, 58);
+    checkPull(coordinator, bar, YES);
     pan.phase = UIGestureRecognizerStateEnded;
     pan.distance = 45;
     [coordinator handleDismissPan:pan];
@@ -143,7 +200,7 @@ int main(void) { @autoreleasepool { @try {
     sleeve.image = [UIImage systemImageNamed:@"music.note"];
     currentArtwork = sleeve.image;
     sleeve.layer.cornerRadius = 12;
-    sleeve.transform = CGAffineTransformMakeScale(0.73, 0.73);
+    sleeve.transform = CGAffineTransformMakeScale(SGRPlayerCoverScale(), SGRPlayerCoverScale());
     [overlay addSubview:sleeve];
     UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(24, 550, 260, 24)];
     title.text = @"A long track title that is wider than its available space";
@@ -164,7 +221,7 @@ int main(void) { @autoreleasepool { @try {
     HARNESS_CHECK(sleeve.hidden && ((UIImageView *)flyer).image == currentArtwork);
     CGRect frame = flyer.frame;
     CGPoint leading = [title convertPoint:CGPointZero toView:container];
-    HARNESS_CHECK(fabs(flyer.layer.cornerRadius - 8.76) < 0.001 && flyer.alpha == 1 && !flyer.hidden);
+    HARNESS_CHECK(fabs(flyer.layer.cornerRadius - 9.6) < 0.001 && flyer.alpha == 1 && !flyer.hidden);
     [morph finish];
     [morph finish];
     HARNESS_CHECK(retiredMorph == morph && retirements == 1);
@@ -172,7 +229,7 @@ int main(void) { @autoreleasepool { @try {
     CGRect restored = SGRPlayerCoverFrameIn(container);
     CGFloat pixels = container.traitCollection.displayScale;
     CGAffineTransform raster = CGAffineTransformMakeScale(pixels, pixels);
-    CGRect expected = CGRectMake(211, 589, 757, 757);
+    CGRect expected = CGRectMake(175, 553, 829, 829);
     HARNESS_CHECK(CGRectEqualToRect(CGRectIntegral(CGRectApplyAffineTransform(frame, raster)), expected));
     HARNESS_CHECK(CGRectEqualToRect(CGRectIntegral(CGRectApplyAffineTransform(restored, raster)), expected));
     HARNESS_CHECK(CGPointEqualToPoint(leading, CGPointMake(24, 550)) &&
@@ -231,5 +288,63 @@ int main(void) { @autoreleasepool { @try {
     open(YES, YES);
     open(YES, NO);
     puts("PASS opening without art: delayed sleeve lands once, cancellation and withdrawal restore native art");
+    withCD = YES;
+    fullBleed = YES;
+    for (NSNumber *cancel in @[@YES, @NO]) {
+        currentArtwork = nil;
+        SGRMorphRoute *pending = [SGRMorphRoute new];
+        pending.opening = YES;
+        SGRPlayerMorph *transition = [[SGRPlayerMorph alloc] initWithContainer:container overlay:overlay bar:nil route:pending];
+        [transition apply:0];
+        HARNESS_CHECK(sleeve.hidden);
+        [NSNotificationCenter.defaultCenter postNotificationName:SGCurrentArtworkDidChange object:nil];
+        [transition apply:.6];
+        HARNESS_CHECK(sleeve.hidden && !flyingDisc(container));
+        CGFloat end = cancel.boolValue ? 0 : 1;
+        [transition apply:end];
+        [transition landOpeningCoverAtProgress:end cancelled:cancel.boolValue];
+        HARNESS_CHECK(sleeve.hidden && !landed.superview);
+        [transition finish];
+        HARNESS_CHECK(!sleeve.hidden && !overlay.layer.mask && [overlay.subviews isEqual:native]);
+    }
+    puts("PASS withheld full-screen art: no placeholder during opening, morph hold released on cancel or finish");
+    currentArtwork = replacement;
+    SGRMorphRoute *cold = [SGRMorphRoute new];
+    cold.opening = YES;
+    SGRPlayerMorph *flight = [[SGRPlayerMorph alloc] initWithContainer:container overlay:overlay bar:nil route:cold];
+    [flight apply:0];
+    UIImageView *backdrop = (id)overlay.subviews.firstObject;
+    UIImageView *art = (id)container.subviews.lastObject;
+    HARNESS_CHECK(backdrop.image == replacement && CGRectEqualToRect(backdrop.frame, overlay.bounds));
+    HARNESS_CHECK(sleeve.hidden && (art.hidden || art.alpha == 0));
+    [flight apply:.6];
+    HARNESS_CHECK(sleeve.hidden && (art.hidden || art.alpha == 0) && backdrop.alpha == 1 && !flyingDisc(container));
+    [flight apply:1];
+    [flight landOpeningCoverAtProgress:1 cancelled:NO];
+    [flight finish];
+    HARNESS_CHECK([overlay.subviews isEqual:native] && !landed.superview);
+    puts("PASS cold full-screen opening: masked overlay carries the artwork without a square flight or landing");
+    fieldOwnsPicture = YES;
+    SGRMorphRoute *reopen = [SGRMorphRoute new];
+    reopen.opening = YES;
+    SGRPlayerMorph *returnFlight = [[SGRPlayerMorph alloc] initWithContainer:container overlay:overlay bar:nil route:reopen];
+    [returnFlight apply:0];
+    UIImageView *flyerOnReturn = (id)container.subviews.lastObject;
+    HARNESS_CHECK(sleeve.hidden && flyerOnReturn.image == replacement && (flyerOnReturn.hidden || flyerOnReturn.alpha == 0));
+    [returnFlight apply:.6];
+    HARNESS_CHECK(!flyingDisc(container) && (flyerOnReturn.hidden || flyerOnReturn.alpha == 0));
+    [returnFlight finish];
+    fieldOwnsPicture = NO;
+    puts("PASS reopening without a bridge never flies a sleeve or CD during field visibility changes");
+    fullBleed = NO;
+    SGRMorphRoute *ordinary = [SGRMorphRoute new];
+    ordinary.opening = YES;
+    SGRPlayerMorph *cdFlight = [[SGRPlayerMorph alloc] initWithContainer:container overlay:overlay bar:nil route:ordinary];
+    [cdFlight apply:.6];
+    UIImageView *cdSleeve = (id)container.subviews.lastObject;
+    HARNESS_CHECK(flyingDisc(container).alpha == 1 && cdSleeve.alpha == 1 && cdSleeve.image == replacement);
+    [cdFlight finish];
+    HARNESS_CHECK(!flyingDisc(container) && !sleeve.hidden && [container.subviews isEqual:resting]);
+    puts("PASS CD disc and sleeve fly only after full-screen cover is switched off");
     return 0;
 } @catch (NSException *e) { HARNESS_FAIL(@"%@", e); } } }

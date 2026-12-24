@@ -719,6 +719,7 @@ static UIColor *componentInk(UIView *view, SGRThemePalette *palette) {
         NSString *identifier = host.accessibilityIdentifier;
         if (label && [identifier isEqual:SGRPlayerTitleID]) return SGRThemeForPage(@"player").primary;
         if (icon && SGRPlayerIsTransport(identifier) && inPlayer(host)) return SGRThemeForPage(@"player").primary;
+        if (icon && SGRLibraryHeaderAction(identifier)) return SGRThemeForPage(@"library").primary;
         if ([identifier hasPrefix:@"SearchBarSearch"]) return label ? nil : palette.primary;
         if (icon && ([identifier isEqual:@"Components.UI.AutocompleteRowSearch"] ||
                      [identifier isEqual:@"Components.UI.RecentItemRowSearch"])) return palette.primary;
@@ -736,6 +737,11 @@ static void attach(UIView *view) {
         return;
     }
     if (old || [view isKindOfClass:UIVisualEffectView.class]) return;
+    if (([view isKindOfClass:glyphClass()] || [view isKindOfClass:UIButton.class]) &&
+        objc_getAssociatedObject(view, SGRPlayerGlyphKey())) {
+        styleView(view, SGRThemeForPage(@"player").primary, nil);
+        return;
+    }
     if ([view isKindOfClass:karaokeClass()]) {
         // The lyrics and both tools leave the shared stage together when the Queue replaces them.
         SGRThemePalette *player = SGRThemeForPage(@"player");
@@ -950,6 +956,16 @@ static void attach(UIView *view) {
 }
 %end
 %hook UIImageView
+- (void)didMoveToWindow {
+    %orig;
+    if (!SGRThemeEnabled() || painting || !NSThread.isMainThread) return;
+    // UIImageView can bypass UIView's window callback, including on a retained transport glyph.
+    if (self.window && !objc_getAssociatedObject(self, SGRPlayerGlyphKey()) &&
+        !SGRLibraryHeaderAction(self.superview.accessibilityIdentifier)) return;
+    painting = YES;
+    attach(self);
+    painting = NO;
+}
 - (void)setImage:(UIImage *)image {
     if (SGRThemeEnabled() && NSThread.isMainThread && !painting) {
         SGRThemePaint *paint = [bindings objectForKey:self];

@@ -60,6 +60,7 @@ BOOL SGRIsGlassShape(UIView *view);
 // leads (the playlist header's Play). `prominent` lays a white film inside the shape, so that control
 // reads a step brighter than the circles beside it without leaving the same material.
 UIView *SGRGlassCapsuleInside(UIView *control, const void *key, CGSize size, BOOL prominent);
+void SGRGlassAddBox(UIView *box, const void *key, CGFloat radius);
 // Charcoal glass beside the artist's white Play.
 UIView *SGRGlassMutedInside(UIView *control, const void *key, CGSize size);
 

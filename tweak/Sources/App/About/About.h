@@ -9,6 +9,10 @@
 extern NSString *const SGUpdateURL;   // nil turns the check off; the repo is in Settings/SGPageStyle.h
 extern NSString *const SGUpdateCheckedNotification;   // on the main thread, after a check ends either way
 
+// Where the mod's users talk: the Mod page, the Updates page and the What's New sheet all link to them.
+#define SGDiscordURL @"https://discord.gg/mWHvvFhBrz"
+#define SGTelegramURL @"https://t.me/RetrineChat"
+
 // One line of a release's changelog: what changed, under the heading Release Please put it under,
 // and the commit it came from.
 @interface SGUpdateChange : NSObject

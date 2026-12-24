@@ -14,13 +14,20 @@ static void invalidateFormat(Output *output, AudioUnit notifyingUnit, double rat
         uint64_t boundary = (old >> 64) ?: event.startFrame + 1;
         next = ((FormatIngress)boundary << 64) | event.generation;
     } while (!atomic_compare_exchange_weak(&output->formatIngress, &old, next));
+    // The next callback can already bypass the FIFO, before async settlement.
+    BOOL trimming = output == music() && (atomic_load(&sg_workMask) & kWorkTrim);
+    if (trimming) discardTrim(YES);
+    AudioStreamBasicDescription client = {0};
     if (notifyingUnit) {
         AudioStreamBasicDescription hardware;
+        if (trimming) readScope(notifyingUnit, kAudioUnitScope_Input, &client);
         readScope(notifyingUnit, kAudioUnitScope_Output, &hardware);
         rate = (uint64_t)atomic_load(&output->formatIngress) == event.generation ? hardware.mSampleRate : 0;
     }
     event.rate = rate;
     os_unfair_lock_lock(&sg_clockLock);
+    if ((uint64_t)atomic_load(&output->formatIngress) == event.generation)
+        atomic_store(&output->pendingClientRate, client.mSampleRate);
     ++output->recordedFormats;
     if (event.generation > output->discardedGeneration && (!notifyingUnit || notifyingUnit == atomic_load(&output->unit))) {
         if (!output->nativeIntervals) output->nativeIntervals = [NSMutableData data];

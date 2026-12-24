@@ -1029,7 +1029,11 @@ static void dropLead(NSString *why, SPTPlayerState *state) {
     // Hooked: what is heard, held while paused and run on while playing.
     double heard = state.isPaused ? state.positionAsOfTimestamp : state.position;
     if (heard < 0) return;
-    flush([NSString stringWithFormat:@"%@, Spotify seeked back to %.2f s", why, heard]);
+    if (![SGKaraokePlayer() respondsToSelector:@selector(seekTo:)]) {
+        flush(why);
+        return;
+    }
+    SGLog(@"sing: %@, seeking Spotify back to %.2f s", why, heard);
     SGKaraokeSeek((NSInteger)llround(heard * 1000));
 }
 
@@ -1051,15 +1055,22 @@ static NSString *nextTrack(SPTPlayerState *state) {
 }
 
 static void commanded(NSString *why, double target) {
-    flush(why);
     SGSingEngine *engine = atomic_load(&sg_engine);
-    if (!engine || !SGSingEngineOn(engine)) return;
+    if (!engine) return;
     NSString *track = SGURIString(SGPlayerState().track.URI);
+    double lead = SGSingEngineLead(engine);
     os_unfair_lock_lock(&sg_commandAdmission);
     BOOL protect = SGSingEngineOn(engine);
-    if (protect) SGSingCommandBegin(engine, track, target, CFAbsoluteTimeGetCurrent());
+    if (protect || lead > 0) {
+        CFAbsoluteTime at = CFAbsoluteTimeGetCurrent();
+        sg_lastFlush = at;
+        if (protect) SGSingCommandBegin(engine, track, target, at);
+        else SGSingEngineFlush(engine);
+    }
     os_unfair_lock_unlock(&sg_commandAdmission);
-    if (protect) dispatch_async(dispatch_get_main_queue(), ^{ reconcileWatch(); });
+    if (!protect && lead <= 0) return;
+    if (lead > 0) SGLog(@"sing: %@, the %.1f s held ahead are dropped", why, lead);
+    dispatch_async(dispatch_get_main_queue(), ^{ reconcileWatch(); });
 }
 
 static void updateCap(void) {
@@ -1377,6 +1388,10 @@ static void readHeat(void) {
 // is nearer Spotify's own count than the heard one: one already taken through the hook above is left as it is.
 %hook MPNowPlayingInfoCenter
 - (void)setNowPlayingInfo:(NSDictionary *)info {
+    if (self != MPNowPlayingInfoCenter.defaultCenter) {
+        %orig;
+        return;
+    }
     SPTPlayerState *state = SGPlayerState();
     double lead = state ? SGSingLeadOf(state) : 0;
     NSNumber *elapsed = info[MPNowPlayingInfoPropertyElapsedPlaybackTime];
@@ -1396,23 +1411,7 @@ static void readHeat(void) {
 %hook SPTEsperantoPlayer
 // Each seek runs on into the last one with the creator's timestamp (seekTo: 0x1096db0c0 into seekTo:options:, that
 // and seekTo:relative: into seekTo:relative:options:, that into the last, which sends the position times 1000 as
-// milliseconds), so the anchor is taken there, for an absolute seek (relative 0).
-- (id)seekTo:(double)position {
-    flush(@"Spotify seeks");
-    return %orig;
-}
-- (id)seekTo:(double)position relative:(long long)relative {
-    flush(@"Spotify seeks");
-    return %orig;
-}
-- (id)seekTo:(double)position options:(id)options {
-    flush(@"Spotify seeks");
-    return %orig;
-}
-- (id)seekTo:(double)position relative:(long long)relative options:(id)options {
-    flush(@"Spotify seeks");
-    return %orig;
-}
+// milliseconds). Flush only there, with read-ahead already held, and anchor absolute seeks (relative 0).
 - (id)seekTo:(double)position relative:(long long)relative options:(id)options creatorTimestampPositionMs:(double)creator {
     commanded(@"Spotify seeks", relative == 0 ? position : -1);
     if (relative == 0) {

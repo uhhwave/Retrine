@@ -1,5 +1,6 @@
 #import "LikedSearch.h"
 #import "LikedMarks.h"
+#import "LikedSelection.h"
 #import "ArtistList.h"
 #import "Core/SGCore.h"
 #import "Shared/Navigation/Links.h"
@@ -41,13 +42,18 @@ static BOOL focusNative(UIViewController *page) {
     return YES;
 }
 
+typedef NS_ENUM(NSInteger, SGAlbumOrder) { SGDiscOrder, SGTitleOrder, SGArtistOrderByName };
+
 @interface SGTrackSearchResults () <UITableViewDataSource, UITableViewDelegate, UITextFieldDelegate>
 @property (nonatomic, strong) UISearchTextField *field;
-@property (nonatomic, strong) UIButton *close;
+@property (nonatomic, strong) UIButton *close, *sort, *select;
+@property (nonatomic) SGAlbumOrder order;
 @property (nonatomic, weak) UIScrollView *overlay, *list;
+@property (nonatomic) CGFloat overlayOrigin, listOrigin;
 @property (nonatomic, strong) UITableView *results;
 @property (nonatomic, strong) NSLayoutConstraint *collapsed, *expanded, *fieldTop;
-@property (nonatomic, copy) NSArray<NSString *> *uris, *matches;
+@property (nonatomic, copy) NSArray<NSString *> *uris, *ordered, *matches;
+@property (nonatomic, copy) NSArray<NSNumber *> *matchPositions;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSArray<NSString *> *> *metadata;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *index;
 @property (nonatomic, copy) NSArray<NSString *> *missing;
@@ -61,9 +67,15 @@ static const CGFloat fieldPadding = 8;
 static const CGFloat minimumFieldHeight = 36;
 
 @implementation SGTrackSearchResults
+- (void)rememberOffsets {
+    self.overlayOrigin = MAX(0, SGSearchScrollDistance(self.overlay));
+    self.listOrigin = MAX(0, SGSearchScrollDistance(self.list));
+}
+
 - (void)followAlbumOverlay:(UIScrollView *)overlay list:(UIScrollView *)list {
     self.overlay = overlay;
     self.list = list;
+    [self rememberOffsets];
     [overlay addObserver:self forKeyPath:@"contentOffset" options:0 context:&albumOffsetContext];
     [list addObserver:self forKeyPath:@"contentOffset" options:0 context:&albumOffsetContext];
 }
@@ -86,7 +98,11 @@ static const CGFloat minimumFieldHeight = 36;
     }
     if (!self.collapsed.active) return;
     // PCFF can mirror the list offset in the overlay. Never count the same scroll twice.
-    CGFloat distance = MAX(0, MAX(SGSearchScrollDistance(self.overlay), SGSearchScrollDistance(self.list)));
+    CGFloat overlay = MAX(0, SGSearchScrollDistance(self.overlay));
+    CGFloat list = MAX(0, SGSearchScrollDistance(self.list));
+    self.overlayOrigin = MIN(self.overlayOrigin, overlay);
+    self.listOrigin = MIN(self.listOrigin, list);
+    CGFloat distance = MAX(overlay - self.overlayOrigin, list - self.listOrigin);
     if (distance >= MAX(minimumFieldHeight, self.field.bounds.size.height) + 2 * fieldPadding) {
         self.hidden = YES;
         [self dismiss];
@@ -103,6 +119,8 @@ static const CGFloat minimumFieldHeight = 36;
 
 - (void)dismiss {
     if (!self.userInteractionEnabled) return;
+    if (self.selection.selecting) [self.selection cancel];
+    self.selection.panel = nil;
     [self stopFollowingAlbum];
     if (self.cancelRequest) self.cancelRequest();
     self.cancelRequest = nil;
@@ -110,6 +128,57 @@ static const CGFloat minimumFieldHeight = 36;
     [self.field resignFirstResponder];
     [UIView animateWithDuration:0.18 animations:^{ self.alpha = 0; }
                      completion:^(BOOL finished) { [self removeFromSuperview]; }];
+}
+
+- (void)installAlbumButtons {
+    UIButton *sort = self.sort = [UIButton buttonWithType:UIButtonTypeSystem];
+    sort.accessibilityIdentifier = @"Retrine.Album.Search.Sort";
+    sort.accessibilityLabel = SGL(@"liked.sort", @"Sort by");
+    [sort setImage:[UIImage systemImageNamed:@"arrow.up.arrow.down"] forState:UIControlStateNormal];
+    NSArray *titles = @[SGL(@"album.search.order", @"Track order"), SGL(@"settings.edit_info.field.title", @"Title"),
+                        SGL(@"settings.edit_info.field.artist", @"Artist")];
+    sort.accessibilityValue = titles.firstObject;
+    NSMutableArray *actions = [NSMutableArray array];
+    __weak typeof(self) weak = self;
+    for (NSInteger i = 0; i < (NSInteger)titles.count; i++) {
+        UIAction *action = [UIAction actionWithTitle:titles[i] image:nil identifier:nil handler:^(UIAction *sender) {
+            SGTrackSearchResults *panel = weak;
+            panel.order = i;
+            panel.sort.accessibilityValue = sender.title;
+            [panel displayResults:panel.query.length || i != SGDiscOrder];
+        }];
+        action.state = i == SGDiscOrder ? UIMenuElementStateOn : UIMenuElementStateOff;
+        [actions addObject:action];
+    }
+    sort.menu = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsSingleSelection children:actions];
+    sort.showsMenuAsPrimaryAction = YES;
+    UIButton *select = self.select = [UIButton buttonWithType:UIButtonTypeSystem];
+    select.accessibilityIdentifier = @"Retrine.Album.Search.Select";
+    select.accessibilityLabel = SGL(@"settings.pixie.library.select", @"Select");
+    [select setImage:[UIImage systemImageNamed:@"checkmark.circle"] forState:UIControlStateNormal];
+    [select addTarget:self.selection action:@selector(begin) forControlEvents:UIControlEventTouchUpInside];
+    select.enabled = NO;
+    UIView *next = self.close;
+    for (UIButton *button in @[select, sort]) {
+        button.tintColor = UIColor.labelColor;
+        button.translatesAutoresizingMaskIntoConstraints = NO;
+        [self addSubview:button];
+        [NSLayoutConstraint activateConstraints:@[
+            [button.centerYAnchor constraintEqualToAnchor:self.field.centerYAnchor],
+            [button.trailingAnchor constraintEqualToAnchor:next.leadingAnchor],
+            [button.widthAnchor constraintEqualToConstant:44],
+            [button.heightAnchor constraintEqualToConstant:44],
+        ]];
+        next = button;
+    }
+}
+
+- (void)showSelectionMenu:(UIMenu *)menu {
+    self.select.menu = menu;
+    self.select.showsMenuAsPrimaryAction = menu != nil;
+    [self.select setImage:[UIImage systemImageNamed:menu ? @"checkmark.circle.fill" : @"checkmark.circle"]
+                 forState:UIControlStateNormal];
+    [self.results reloadData];
 }
 
 - (void)showOn:(UIView *)root playAlbumTrack:(SGAlbumTrackPlayback)play {
@@ -153,6 +222,7 @@ static const CGFloat minimumFieldHeight = 36;
         child.translatesAutoresizingMaskIntoConstraints = NO;
         [self addSubview:child];
     }
+    if (play) [self installAlbumButtons];
     self.translatesAutoresizingMaskIntoConstraints = NO;
     // Spotify raises floating controls inside the album template. Keep the panel outside that ordering.
     UIView *host = play ? root.superview : root;
@@ -164,7 +234,7 @@ static const CGFloat minimumFieldHeight = 36;
         [self.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor constant:-8],
         [self.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
         [self.field.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:12],
-        [self.field.trailingAnchor constraintEqualToAnchor:close.leadingAnchor],
+        [self.field.trailingAnchor constraintEqualToAnchor:(self.sort ?: close).leadingAnchor],
         self.fieldTop,
         [self.field.heightAnchor constraintGreaterThanOrEqualToConstant:minimumFieldHeight],
         [close.centerYAnchor constraintEqualToAnchor:self.field.centerYAnchor],
@@ -203,7 +273,8 @@ static const CGFloat minimumFieldHeight = 36;
 
 - (void)scrollViewDidScroll:(UIScrollView *)scroll {
     if (!self.results.tableHeaderView) return;
-    self.field.transform = self.close.transform = CGAffineTransformMakeTranslation(0, -SGSearchScrollDistance(scroll));
+    self.field.transform = self.close.transform = self.sort.transform = self.select.transform =
+        CGAffineTransformMakeTranslation(0, -SGSearchScrollDistance(scroll));
 }
 
 - (void)setTracks:(NSArray<NSString *> *)uris metadata:(NSDictionary<NSString *, NSArray<NSString *> *> *)metadata {
@@ -217,7 +288,7 @@ static const CGFloat minimumFieldHeight = 36;
         if (!parts || [parts containsObject:@""]) [missing addObject:uri];
     }
     self.missing = missing.array;
-    if (self.query.length) [self search];
+    if (self.expanded.active) [self search];
 }
 
 - (BOOL)textFieldShouldReturn:(UITextField *)field {
@@ -228,16 +299,23 @@ static const CGFloat minimumFieldHeight = 36;
 - (void)edit {
     if (self.field.markedTextRange || !self.userInteractionEnabled) return;
     self.query = SGLikedNormalized(self.field.text);
-    if (!self.query.length) {
+    [self displayResults:self.query.length != 0];
+}
+
+- (void)displayResults:(BOOL)show {
+    self.fieldTop.constant = fieldPadding;
+    if (!show) {
         if (!self.playAlbumTrack) { [self dismiss]; return; }
+        if (self.selection.selecting) [self.selection cancel];
+        self.select.enabled = NO;
         self.results.hidden = YES;
         self.matches = nil;
         [self.results reloadData];
+        [self rememberOffsets];
         self.expanded.active = NO;
         self.collapsed.active = YES;
         [self.field becomeFirstResponder];
     } else {
-        self.fieldTop.constant = fieldPadding;
         self.collapsed.active = NO;
         self.expanded.active = YES;
         self.results.hidden = NO;
@@ -255,11 +333,30 @@ static const CGFloat minimumFieldHeight = 36;
 }
 
 - (void)filter {
+    if (!self.expanded.active) return;
+    NSArray *ordered = self.uris;
+    if (self.order != SGDiscOrder) {
+        NSUInteger column = self.order == SGTitleOrder ? 0 : 1;
+        NSMutableDictionary *keys = [NSMutableDictionary dictionary];
+        for (NSString *uri in self.uris) keys[uri] = SGLikedNormalized(self.metadata[uri][column]);
+        ordered = [self.uris sortedArrayWithOptions:NSSortStable usingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+            return SGCompareSongNames(keys[a], keys[b]);
+        }];
+    }
+    self.ordered = ordered;
     NSMutableArray *matches = [NSMutableArray array];
-    for (NSString *uri in self.uris)
-        if ([self.index[uri] containsString:self.query]) [matches addObject:uri];
+    NSMutableArray *positions = self.playAlbumTrack ? [NSMutableArray array] : nil;
+    for (NSUInteger i = 0; i < ordered.count; i++) {
+        NSString *uri = ordered[i];
+        if (self.query.length && ![self.index[uri] containsString:self.query]) continue;
+        [matches addObject:uri];
+        if (positions) [positions addObject:@(i)];
+    }
+    self.matchPositions = positions;
     self.matches = matches;
+    self.select.enabled = matches.count > 0;
     [self.results reloadData];
+    [self.selection matchesChanged];
 }
 
 - (NSString *)tableView:(UITableView *)table titleForFooterInSection:(NSInteger)section {
@@ -303,7 +400,8 @@ static const CGFloat minimumFieldHeight = 36;
                 if (!includesAlbum && ![loaded[uri][1] length]) live.partial = YES;
                 live.index[uri] = SGLikedNormalized([loaded[uri] componentsJoinedByString:@"\n"]);
             }
-            if (!error && status == 200 && NSMaxRange(range) < live.missing.count) [live loadFrom:NSMaxRange(range)];
+            if ((!includesAlbum || (!error && status == 200)) && NSMaxRange(range) < live.missing.count)
+                [live loadFrom:NSMaxRange(range)];
             else live.missing = nil;
             [live filter];
         });
@@ -316,7 +414,9 @@ static const CGFloat minimumFieldHeight = 36;
         [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"song"];
     NSString *uri = self.matches[path.row];
     NSArray *parts = self.metadata[uri];
-    if (self.albumMenu) {
+    if (self.selection.selecting) {
+        cell.accessoryView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 44, 44)];
+    } else if (self.albumMenu) {
         __weak typeof(self) weak = self;
         UIButton *more = [UIButton buttonWithType:UIButtonTypeSystem];
         [more setImage:[UIImage systemImageNamed:@"ellipsis"] forState:UIControlStateNormal];
@@ -334,14 +434,22 @@ static const CGFloat minimumFieldHeight = 36;
     cell.backgroundColor = UIColor.clearColor;
     cell.textLabel.adjustsFontForContentSizeCategory = cell.detailTextLabel.adjustsFontForContentSizeCategory = YES;
     cell.textLabel.numberOfLines = cell.detailTextLabel.numberOfLines = 0;
-    cell.textLabel.text = parts[0];
+    cell.textLabel.text = parts[0] ?: uri;
     cell.detailTextLabel.text = !self.playAlbumTrack && [parts[2] length] ? [NSString stringWithFormat:@"%@ · %@", parts[1], parts[2]] : parts[1];
     return cell;
 }
+- (void)tableView:(UITableView *)table willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)path {
+    if (self.selection.selecting) [self.selection markCell:cell uri:self.matches[path.row]];
+}
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
     [table deselectRowAtIndexPath:path animated:YES];
-    NSURL *selected = [NSURL URLWithString:self.matches[path.row]];
-    if (self.playAlbumTrack ? self.playAlbumTrack(self.uris, selected) : SGOpenSpotifyURI(selected)) [self dismiss];
+    if (self.selection.selecting) return;
+    if (!self.playAlbumTrack) {
+        if (SGOpenSpotifyURI([NSURL URLWithString:self.matches[path.row]])) [self dismiss];
+        return;
+    }
+    NSUInteger index = self.matchPositions[path.row].unsignedIntegerValue;
+    if (self.playAlbumTrack(self.ordered, index)) [self dismiss];
 }
 @end
 

@@ -156,6 +156,13 @@ void CheckPageAmbient(UIView *root, void (*waitFor)(NSString *, BOOL (^)(void)))
            rest, transient, sustained, field.opacity);
     void (^held)(void) = ^{ HARNESS_CHECK(!readers && !ticker.valid); };
     void (^active)(void) = ^{ HARNESS_CHECK(readers == 1 && ticker.valid); };
+    void (^awaitPalettes)(void) = ^{
+        __block BOOL done = NO;
+        [SGRPalette paletteForImage:picture request:(SGRPaletteRequest){.flow = YES} completion:^(SGRPalette *palette) {
+            done = YES;
+        }];
+        waitFor(@"serial palette queue to deliver pending artwork", ^BOOL{ return done; });
+    };
     post(UIApplicationWillResignActiveNotification); held();
     published = expectedIndex = 6;
     post(UIApplicationDidBecomeActiveNotification); active();
@@ -177,9 +184,32 @@ void CheckPageAmbient(UIView *root, void (*waitFor)(NSString *, BOOL (^)(void)))
     thermal = NSProcessInfoThermalStateNominal; post(NSProcessInfoThermalStateDidChangeNotification); active();
     [SGPlayerState() setValue:@YES forKey:@"isPaused"];
     post(SGRNowPlayingArtworkDidChangeNotification); held();
-    SGRFixturePlayingTrack(@"b"); active();
+    HARNESS_CHECK(!field.hidden && blueAtEdge(page) < -10);
+    [SGPlayerState().track setValue:@"c" forKey:@"URI"];
+    post(SGRNowPlayingArtworkDidChangeNotification);
+    HARNESS_CHECK(field.hidden && blueAtEdge(page) == 0);
+    pictureTrack = @"c";
+    SGRFixturePlayingTrack(@"c");
+    waitFor(@"resumed track", ^BOOL{ return ticker.valid && !field.hidden; });
+    [SGPlayerState() setValue:@YES forKey:@"isPaused"];
+    picture = cover(UIColor.blueColor);
+    post(SGRNowPlayingArtworkDidChangeNotification); held();
+    HARNESS_CHECK(field.hidden && blueAtEdge(page) == 0);
+    SGRFixturePlayingTrack(@"c");
+    [SGPlayerState() setValue:@YES forKey:@"isPaused"];
+    awaitPalettes(); held();
+    HARNESS_CHECK(field.hidden);
+    SGRFixturePlayingTrack(@"c");
+    post(UIApplicationWillResignActiveNotification);
+    awaitPalettes(); held();
+    HARNESS_CHECK(field.hidden);
+    post(UIApplicationDidBecomeActiveNotification);
+    waitFor(@"current cover after activation", ^BOOL{ return ticker.valid && blueAtEdge(page) > 10; });
     SGRFixturePlayingTrack(nil); held();
-    SGRFixturePlayingTrack(@"b"); active();
+    HARNESS_CHECK(field.hidden);
+    SGRFixturePlayingTrack(@"c");
+    waitFor(@"restarted playback", ^BOOL{ return ticker.valid; });
+    active();
     [page removeFromSuperview]; held();
     [root addSubview:page]; active();
     [prefs setBool:NO forKey:SGRKeyPageAmbientBeat];

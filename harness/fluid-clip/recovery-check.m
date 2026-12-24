@@ -29,9 +29,11 @@ static SGRPlayerMotionRecoveryStep answer(SGRPlayerMotionRecovery *recovery, BOO
     SGRPlayerMotionRecovery recovery;
 }
 - (void)handover;
+- (void)retireDecoder;
 @end
 
 @implementation SGRPlayerMotionView
+- (void)retireDecoder {}
 - (void)handover {
     SGRPlayerMotionRecoveryTrack(&recovery, NO);
 }
@@ -44,15 +46,17 @@ static SGRPlayerBackgroundKind SGRPlayerBackground(void) { return background; }
 static BOOL videoShowing(void) { return NO; }
 static BOOL motionOk = YES, stillOn = NO;
 static BOOL motionAllowed(void) { return motionOk; }
-static BOOL consumerOnScreen = YES;
+static BOOL consumerOnScreen = YES, sg_coverClaimSuspended;
 static BOOL consumerVisible(void) { return consumerOnScreen; }
 static BOOL seen(SGRPlayerMotionView *view) { return YES; }
 static BOOL brieflyUnseen(void) { return NO; }
 static int clears, stillCalls, stillRebuilds;
 static BOOL stillSucceeds;
-static NSString *sg_track, *sg_shown, *sg_noClip, *sg_handoverTimedOut, *sg_stillOf;
+static NSString *sg_track, *sg_shown, *sg_shownUID, *sg_noClip, *sg_stillOf;
+static id sg_motionPoster;
 static NSURL *sg_motionFile;
 static NSUInteger sg_begun;
+static BOOL reserveMix(NSString *track) { return NO; }
 static SGRPlayerMotionView *sg_motion, *sg_coverClip;
 static void clear(BOOL animated) {
     clears++;
@@ -66,15 +70,18 @@ static void clear(BOOL animated) {
 static BOOL clipWanted(void) {
     return SGRPlayerBackground() == SGRPlayerBackgroundAnimated && !videoShowing() && motionAllowed();
 }
-static BOOL stillWanted(void) {
+static BOOL SGRPlayerWantsStill(void) {
     return SGRPlayerBackground() == SGRPlayerBackgroundAnimated && !videoShowing() && stillOn;
 }
 static void SGRPlayerVisualiserUpdate(void) {}
 static void SGRPlayerHoldField(void) {}
+static BOOL coverWanted(void) { return !sg_motion && !SGRPlayerWantsStill(); }
+typedef NS_ENUM(NSInteger, SGRCoverMaskUpdate) { SGRCoverLayout };
+static void setCoverShown(BOOL shown, SGRCoverMaskUpdate update) {}
 
 static BOOL showStill(void) {
     stillCalls++;
-    if (!stillSucceeds || !stillWanted()) return NO;
+    if (!stillSucceeds || !SGRPlayerWantsStill()) return NO;
     if (sg_stillOf && [sg_shown isEqualToString:sg_track]) return YES;
     stillRebuilds++;
     sg_motion = [SGRPlayerMotionView new];
@@ -193,7 +200,6 @@ int main(void) {
         motionOk = YES;
         stillOn = NO;
         stillSucceeds = NO;
-        sg_handoverTimedOut = nil;
         clear(NO);
 
         // A file that keeps failing: three rebuilds, then given up, so the poster or Fluid takes over.

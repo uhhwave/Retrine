@@ -283,7 +283,9 @@ static UIViewController *modSettingsPage(void) {
     sing.value = ^NSString *{ return SGSingSummary(); };
     SGModRow *audioEffects = foundBy(pageRow(SGL(@"settings.main.audio_effects.title", @"Audio effects"), @"slider.vertical.3", UIColor.systemRedColor, ^UIViewController *{ return SGDSPSettingsPage(); }),
                                      namedFor(@"audioeffects"),
-                                     SGL(@"settings.search.audio_effects.keywords", @"equalizer eq bass treble crossfeed reverb compressor limiter"));
+                                     [@[SGL(@"settings.search.audio_effects.keywords", @"equalizer eq bass treble crossfeed reverb compressor limiter"),
+                                        SGL(@"settings.audioeffects.ambient.title", @"Ambient sound"), [SGDSPAmbientSoundNames() componentsJoinedByString:@" "]]
+                                         componentsJoinedByString:@" "]);
     audioEffects.value = ^NSString *{ return SGDSPSummary(); };
     // AutoMix sets Spotify's own Automix and Crossfade, which its player does under either look.
     SGModRow *autoMix = foundBy(pageRow(SGL(@"settings.main.automix.title", @"AutoMix"), @"arrow.triangle.merge", SGColorRGB(0xF05D6C), ^UIViewController *{ return SGAutoMixSettingsPage(); }),
@@ -384,7 +386,7 @@ static UIViewController *modSettingsPage(void) {
             foundBy(pageRow(SGL(@"settings.main.labs.title", @"Labs"), @"testtube.2", UIColor.systemGreenColor, ^UIViewController *{ return SGLabsPage(); }),
                     namedFor(@"labs"),
                     SGL(@"settings.search.labs.keywords", @"experimental experiments flags")),
-            foundByLook(looked, pageRow(SGL(@"settings.dj.section", @"DJ"), @"music.mic", SGColorRGB(0x4857D9), ^UIViewController *{ return SGDJSettingsPage(); }),
+            foundByLook(looked, pageRow(SGL(@"settings.dj.retrine.title", @"Retrine DJ"), @"music.mic", SGColorRGB(0x4857D9), ^UIViewController *{ return SGDJSettingsPage(); }),
                         @"dj", SGL(@"settings.search.dj.keywords", @"AI DJ queue next set home card button beta badge auto mix")),
             flags,
             mod,

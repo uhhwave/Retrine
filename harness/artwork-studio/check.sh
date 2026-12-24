@@ -12,6 +12,7 @@ cc() {
 cc -Drenameat=fixtureRenameat -c "$SRC/Shared/AnimatedArtwork/SGArtistLogos.m" -o "$OUT/artist.o"
 cc -Wl,-dead_strip -DSG_VERSION=\"fixture\" "$HERE/check.m" "$OUT/artist.o" \
     "$SRC/Redesigned/Theme/SGRThemeStore.m" \
+    "$SRC/Shared/TrackColors/TrackColors.m" \
     "$SRC/Shared/ArtworkManager/SGArtworkStudio.m" "$SRC/Shared/ArtworkManager/SGArtworkRender.m" \
     "$SRC/Redesigned/ArtworkStudio/SGRArtworkManager.m" \
     "$SRC/Shared/ArtworkManager/SGArtworkItems.m" "$SRC/Shared/ArtworkManager/SGFolderCovers.m" \

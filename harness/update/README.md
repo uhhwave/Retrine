@@ -29,9 +29,16 @@ release only with the switch on, never a version below the build's.
 1.0.1-beta.1, 1.0.1 and that no step back counts as newer.
 
 `footers` uses cached releases without a network request and exits after checking that the Updates
-page's action, notice and changelog sections all have no footer view and minimal footer height.
+page's action, notice, community and changelog sections all have no footer view and minimal footer height.
+
+`community` uses the same cached releases on screen: the Community section sits over the changelog with its
+Discord and Telegram rows, icons and subtitles, each row opens its link, and a check that lands keeps them.
+It reads the English or Korean page, by `-spotifyglass.language 1` or `2`.
 
 `cache-check` (build as `1.0.0-beta.35`) opens the real page over a recent beta.34 cache and answers
 the build-change check with a local GitHub fixture that still lists only beta.34. It checks the intro
 and notes for older, semantically equal and newer releases, and that a second check stays cached.
 Run again with `cache-check legacy` for a cache with no recorded build.
+
+`sh harness/update/page-check.sh` builds into a temporary directory and runs `footers`, `community` in both
+languages and both `cache-check`s on its own simulator.

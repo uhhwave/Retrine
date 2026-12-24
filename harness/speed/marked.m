@@ -90,7 +90,7 @@ static OSStatus drained(UInt32 frames, AudioBufferList *data, SGPlayerPull pull,
     struct { AudioBufferList list; AudioBuffer second; } lanes = {{2, {data->mBuffers[0]}}, data->mBuffers[1]};
     return pull(context, frames, &lanes.list, NULL);
 }
-static BOOL effectTail(float *left, float *right, UInt32 frames, double rate) {
+static BOOL effectTail(float *left, float *right, UInt32 frames, double rate, uint64_t hostTime) {
     for (unsigned i = 0; i < frames; ++i) left[i] = right[i] = 0.25f;
     return YES;
 }
@@ -141,7 +141,7 @@ void HarnessMarked(void) {
         unsigned before = nextFrame;
         for (int i = 0; i < 48; ++i) HARNESS_CHECK(!deliver());
         HARNESS_CHECK(nextFrame > before);
-        // The played clock truncates each slice to whole microseconds.
+        // The played clock carries sub-microsecond remainders between slices.
         double activeContent = (audibleFrames - audibleBeforeSpeed) / 44100.;
         double content = audibleFrames / 44100.;
         HARNESS_CHECK(fabs(playedSeconds() - activeContent) <= pulls * 1e-6);

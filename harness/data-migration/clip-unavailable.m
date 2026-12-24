@@ -15,6 +15,7 @@ atomic_uint harnessMotionBackdropRenders;
 BOOL harnessHoldMotionBackdrop;
 dispatch_semaphore_t harnessMotionBackdropEntered, harnessMotionBackdropRelease;
 void harnessAfterClipRequests(dispatch_block_t marker) {}
+void harnessEvictPreviews(void) {}
 BOOL harnessCoverRevisions(UIImage *a, UIImage *b) { return NO; }
 
 // Fail normally rather than feeding nil to a real encoder and raising a crash dialog.

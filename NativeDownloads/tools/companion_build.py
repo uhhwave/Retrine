@@ -1,7 +1,10 @@
-"""Build the source-only 1.4 companion using one invocation's target headers."""
+"""Build source-only 1.4 companions using isolated target headers."""
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
+import os
 from pathlib import Path
+import shlex
 import shutil
 import subprocess
 import sys
@@ -26,24 +29,57 @@ def include_directories(folder):
 
 
 def build_companion(library, workdir, target):
-    library, workdir = Path(library), Path(workdir)
+    build_companions([(Path(library), Path(workdir), target)])
+
+
+def uses_generated_headers(dependencies, include):
+    paths = shlex.split(dependencies.replace("\\\n", " ").replace("$$", "$"))
+    if len(paths) < 2 or paths[0] != "unit:":
+        raise ValueError("Missing clang translation unit dependencies")
+    return any(Path(path).is_relative_to(include) for path in paths[1:])
+
+
+def build_companions(jobs):
     sdk = subprocess.check_output(["xcrun", "--sdk", "iphoneos", "--show-sdk-path"], text=True).strip()
-    include = workdir/"include"
-    generate_headers(include, target)
-    validate_headers(include, target)
-    swift = build_native_share(workdir/"NativeShareBridge.o", sdk)
-    command = ["xcrun", "clang", "-dynamiclib", "-arch", "arm64", "-target", "arm64-apple-ios15.0",
-               "-isysroot", sdk, "-fobjc-arc", "-std=gnu11", "-O2", "-fvisibility=hidden",
-               "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-nullability-completeness",
-               "-Werror=implicit-function-declaration", "-DSAP_ENABLE_WAV_CAPTURE=0"]
-    command += ["-I"+str(p) for p in include_directories(include)]
-    command += [str(p) for p in sources()]
-    command += ["-lm", "-lsqlite3", "-lz", *swift["link_args"]]
+    units = sources()
+    flags = ["xcrun", "clang", "-arch", "arm64", "-target", "arm64-apple-ios15.0", "-isysroot", sdk,
+             "-fobjc-arc", "-std=gnu11", "-O2", "-fvisibility=hidden",
+             "-Wall", "-Wextra", "-Wno-unused-parameter", "-Wno-nullability-completeness",
+             "-Werror=implicit-function-declaration", "-DSAP_ENABLE_WAV_CAPTURE=0"]
+    includes = []
+    for _, workdir, target in jobs:
+        include = workdir/"include"
+        generate_headers(include, target)
+        validate_headers(include, target)
+        includes.append(["-I"+str(p) for p in include_directories(include)])
+    swift = build_native_share(jobs[0][1]/"NativeShareBridge.o", sdk)
+
+    def compile_unit(profile, index):
+        obj = jobs[profile][1]/f"{index}.o"
+        deps = ["-MMD", "-MF", "-", "-MT", "unit"] if profile == 0 else []
+        result = subprocess.run([*flags, *includes[profile], *deps, "-c", str(units[index]), "-o", str(obj)],
+                                check=True, stdout=subprocess.PIPE, text=True)
+        return str(obj), result.stdout
+
+    with ThreadPoolExecutor(max_workers=os.cpu_count()) as pool:
+        first = [pool.submit(compile_unit, 0, i) for i in range(len(units))]
+        dependent = [i for i, task in enumerate(first)
+                     if uses_generated_headers(task.result()[1], jobs[0][1]/"include")]
+        objects = [first]
+        for profile in range(1, len(jobs)):
+            row = first.copy()
+            for i in dependent:
+                row[i] = pool.submit(compile_unit, profile, i)
+            objects.append(row)
+
+    link = ["-lm", "-lsqlite3", "-lz", *swift["link_args"]]
     for framework in FRAMEWORKS:
-        command += ["-framework", framework]
-    command += ["-Wl,-install_name,@rpath/SpotifyAudioProbe.dylib", "-o", str(library)]
-    subprocess.run(command, check=True)
-    sign_companion(library)
+        link += ["-framework", framework]
+    for (library, _, _), row in zip(jobs, objects):
+        command = [*flags, "-dynamiclib", *(task.result()[0] for task in row), *link,
+                   "-Wl,-install_name,@rpath/SpotifyAudioProbe.dylib", "-o", str(library)]
+        subprocess.run(command, check=True)
+        sign_companion(library)
 
 
 def sign_companion(library):

@@ -9,6 +9,8 @@
 #import "AlbumSpotifyCounts.h"
 #import "../shared/bars-player.h"
 #import "../harness-fail.h"
+#import "../harness-wait.h"
+#import "track-only.h"
 
 static NSString *const firstURI = @"spotify:track:0000000000000000000001";
 @interface SGAlbumQueuePage : NSObject @end
@@ -118,11 +120,15 @@ static __weak CALayer *watchRow, *watchCell;
 @interface FixtureStatefulAnimationView : UIView @end
 @implementation FixtureStatefulAnimationView @end
 
-@interface AlbumSource : NSObject <UICollectionViewDataSource> @end
+@interface AlbumSource : NSObject <UICollectionViewDataSource>
+@property (nonatomic, copy) void (^configure)(UICollectionViewCell *);
+@end
 @implementation AlbumSource
 - (NSInteger)collectionView:(UICollectionView *)list numberOfItemsInSection:(NSInteger)section { return 1; }
 - (UICollectionViewCell *)collectionView:(UICollectionView *)list cellForItemAtIndexPath:(NSIndexPath *)path {
-    return [list dequeueReusableCellWithReuseIdentifier:@"track" forIndexPath:path];
+    UICollectionViewCell *cell = [list dequeueReusableCellWithReuseIdentifier:@"track" forIndexPath:path];
+    if (self.configure) self.configure(cell);
+    return cell;
 }
 @end
 
@@ -142,6 +148,73 @@ static void layout(UICollectionViewCell *cell) {
     [cell layoutIfNeeded];
     if (cell.layer.needsLayout) [cell layoutIfNeeded];
     HARNESS_CHECK(!cell.layer.needsLayout);
+}
+
+static void checkOpening(UIView *page, dispatch_block_t finished) {
+    NSCollectionLayoutSize *size = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1]
+                                                                heightDimension:[NSCollectionLayoutDimension estimatedDimension:64]];
+    NSCollectionLayoutGroup *group = [NSCollectionLayoutGroup verticalGroupWithLayoutSize:size subitems:@[[NSCollectionLayoutItem itemWithLayoutSize:size]]];
+    UICollectionViewLayout *spec = [[UICollectionViewCompositionalLayout alloc] initWithSection:[NSCollectionLayoutSection sectionWithGroup:group]];
+    UICollectionView *list = [[UICollectionView alloc] initWithFrame:page.bounds collectionViewLayout:spec];
+    [list registerClass:_TtC12Element_List18CollectionViewCell.class forCellWithReuseIdentifier:@"track"];
+    AlbumSource *source = [AlbumSource new];
+    BOOL counted = !SGFlag(SGRKeyAlbumTrackNumbers, NO);
+    __block UILabel *artist, *title;
+    source.configure = ^(UICollectionViewCell *cell) {
+        UIView *track = child(cell.contentView, RetrievalListStructuredData.class, cell.bounds, nil);
+        UIView *slot = child(track, CreativeWorkRowSlotElementUI.class, track.bounds, nil);
+        UIView *pad = child(slot, HorizontallyPaddedElementUI.class, slot.bounds, nil);
+        UIView *row = child(pad, _TtCE16Encore_LayoutKitO16EncoreFoundation6Encore7ListRow.class, pad.bounds, @"Components.UI.RetrievalRowElementUI_Loaded");
+        UIView *box = child(row, _TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI9TitleView.class, CGRectMake(16, 8, 310, 22), nil);
+        title = child(box, UILabel.class, box.bounds, nil);
+        title.text = counted ? @"First" : @"Second";
+        UIView *line = child(row, _TtCC36CreativeWorkPlatform_RetrievalRowKit21RetrievalRowElementUI12SubtitleView.class, CGRectMake(16, 34, 310, 20), nil);
+        line.clipsToBounds = YES;
+        artist = child(line, UILabel.class, CGRectMake(counted ? 16 : 0, 0, counted ? 294 : 160, 20), @"RetrievalRowElementUI.Subtitle.Label");
+        artist.text = @"fakemink, Ecco2k, Mechatok";
+        if (counted) child(line, UIView.class, CGRectMake(0, 4, 12, 12), @"Components.UI.ExplicitIcon");
+        child(row, UIControl.class, CGRectMake(280, 8, 48, 48), @"Components.UI.ContextMenuButton-0000000000000000000001");
+    };
+    list.dataSource = source;
+    [page addSubview:list];
+    [list layoutIfNeeded];
+    NSIndexPath *path = [NSIndexPath indexPathForItem:0 inSection:0];
+    UICollectionViewCell *cell = [list cellForItemAtIndexPath:path];
+    CGRect credit = [artist convertRect:artist.bounds toView:cell];
+    CGFloat height = cell.bounds.size.height;
+    HARNESS_CHECK(height > 64 && CGRectContainsRect(cell.bounds, credit) && !artist.superview.clipsToBounds);
+    HARNESS_CHECK(credit.size.height >= 2 * artist.font.lineHeight && credit.size.height < 3 * artist.font.lineHeight);
+    HARNESS_CHECK(CGRectGetMaxY([title convertRect:title.bounds toView:cell]) < CGRectGetMinY(credit));
+    if (!counted) {
+        [list removeFromSuperview];
+        finished();
+        return;
+    }
+    UIViewController *host = page.window.rootViewController;
+    UIViewController *sheet = [UIViewController new];
+    sheet.modalPresentationStyle = UIModalPresentationPageSheet;
+    UIButton *share = child(sheet.view, UIButton.class, CGRectMake(16, 60, 56, 56), nil);
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    id observer = [center addObserverForName:UIApplicationUserDidTakeScreenshotNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        [host presentViewController:sheet animated:NO completion:^{
+            for (NSString *name in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification,
+                                     UIApplicationWillEnterForegroundNotification, UIApplicationDidBecomeActiveNotification])
+                [NSNotificationCenter.defaultCenter postNotificationName:name object:UIApplication.sharedApplication];
+            HarnessWhen(@"share button accepts input after foreground", ^BOOL{
+                CGPoint point = [share.superview convertPoint:share.center toView:share.window];
+                return [share.window hitTest:point withEvent:nil] == share;
+            }, ^{
+                [sheet dismissViewControllerAnimated:NO completion:^{
+                    HARNESS_CHECK(!host.presentedViewController && cell.window && source == list.dataSource);
+                    HARNESS_CHECK(cell.bounds.size.height == height && CGRectEqualToRect(credit, [artist convertRect:artist.bounds toView:cell]));
+                    [list removeFromSuperview];
+                    finished();
+                }];
+            });
+        }];
+    }];
+    [center postNotificationName:UIApplicationUserDidTakeScreenshotNotification object:UIApplication.sharedApplication];
+    [center removeObserver:observer];
 }
 
 static void check(UIView *page) {
@@ -203,6 +276,9 @@ static void check(UIView *page) {
     layout(cell);
     CGFloat expanded = [cell preferredLayoutAttributesFittingAttributes:natural].size.height;
     HARNESS_CHECK(expanded > taller && artist.numberOfLines == 0 && artist.bounds.size.height >= 5 * artist.font.lineHeight);
+    printf("Your plays: 12 numbered=%d widths=%.1f/%.1f lines=%.0f/%.0f height=%.1f\n", numbers,
+           title.bounds.size.width, artist.bounds.size.width, round(title.bounds.size.height / title.font.lineHeight),
+           round(artist.bounds.size.height / artist.font.lineHeight), expanded);
     cell.bounds = CGRectMake(0, 0, 390, expanded);
     layout(cell);
     [box setNeedsLayout];
@@ -386,10 +462,12 @@ static void check(UIView *page) {
     host.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryLarge;
     UIView *page = child(host.view, _TtC32CreativeWorkPlatform_TemplateKit28CreativeWorkTemplateListView.class, CGRectMake(0, 0, 390, 300), nil);
     SGRAlbumSetTitle(page, @"Album");
-    if (!SGFlag(SGRKeyAlbumTrackNumbers, NO)) dispatch_async(dispatch_get_main_queue(), ^{ check(page); });
+    if (!SGFlag(SGRKeyAlbumTrackNumbers, NO)) dispatch_async(dispatch_get_main_queue(), ^{
+        checkOpening(page, ^{ check(page); });
+    });
     else [SGRAlbumSpotifyCountsStore() loadTrackIndex:[SGAlbumQueuePage albumURI:host] completion:^(SGRAlbumTrackIndex *index) {
         HARNESS_CHECK(index.trackCount == 2);
-        check(page);
+        checkOpening(page, ^{ check(page); });
     }];
 }
 @end

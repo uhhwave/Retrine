@@ -15,7 +15,10 @@
 #import "Core/SGPrefs.h"
 #import "Redesigned/Navbar/Navbar.h"
 #import "Redesigned/Navbar/TabBarLegacy.h"
+#import "Redesigned/Radio/RadioBrowser.h"
+#import "Redesigned/Radio/RadioPlayer.h"
 #import "Shared/Navigation/TabIcons.h"
+#import "Shared/Navigation/StartPage.h"
 
 #pragma mark - Spotify's classes, by the names the hooks look for
 
@@ -142,6 +145,20 @@ static __weak UIView *sgJamStrip;
 @end
 
 #ifdef HARNESS_COMPOSED
+__attribute__((objc_runtime_name("_TtC24MusicApp_ContainerWiring20SpotifySceneDelegate")))
+@interface StockSceneDelegate : NSObject @end
+@implementation StockSceneDelegate
+- (void)scene:(id)scene willConnectToSession:(id)session options:(id)options {}
+- (void)scene:(id)scene openURLContexts:(id)contexts {}
+- (void)scene:(id)scene continueUserActivity:(id)activity {}
+- (void)windowScene:(id)scene performActionForShortcutItem:(id)item completionHandler:(id)done {}
+@end
+__attribute__((objc_runtime_name("_TtC24MusicApp_ContainerWiring18SpotifyAppDelegate")))
+@interface StockAppDelegate : NSObject @end
+@implementation StockAppDelegate
+- (void)userNotificationCenter:(id)center didReceiveNotificationResponse:(id)response withCompletionHandler:(id)done {}
+@end
+
 @interface UITableViewController (HarnessReordering)
 - (void)tableView:(UITableView *)table willBeginReorderingRowAtIndexPath:(NSIndexPath *)path;
 - (void)tableView:(UITableView *)table didCancelReorderingRowAtIndexPath:(NSIndexPath *)path;
@@ -382,9 +399,11 @@ static NSUInteger navigationTaps, unrelatedTaps;
 
 // A tap on a mock item does what Spotify's does to the bar: its label goes white and the others gray.
 + (void)tapped:(UITapGestureRecognizer *)tap {
+    // During launch the page can change while the hidden row still paints Home.
+    BOOL painted = ![NSProcessInfo.processInfo.arguments containsObject:@"start-page"];
     for (UIView *item in tap.view.superview.subviews) {
         for (UIView *sub in item.subviews) {
-            if ([sub isKindOfClass:UILabel.class]) ((UILabel *)sub).textColor = item == tap.view ? UIColor.whiteColor : [UIColor colorWithWhite:0xB3 / 255.0 alpha:1];
+            if (painted && [sub isKindOfClass:UILabel.class]) ((UILabel *)sub).textColor = item == tap.view ? UIColor.whiteColor : [UIColor colorWithWhite:0xB3 / 255.0 alpha:1];
             if (![sub isKindOfClass:SGHarnessGlyphView.class]) continue;
             SGHarnessGlyphView *glyph = (SGHarnessGlyphView *)sub;
             if (!sgSwiftIcons) [glyph show:item == tap.view ? glyph.outline.active : glyph.outline];
@@ -1596,8 +1615,7 @@ static void checkPlayerRestore(SGHarnessChrome *chrome) {
     puts("PASS inline cancel, reverse, reduced motion, tab change, committed open and strip change");
 }
 
-static void deliverOffset(UIScrollView *feed, CGFloat y) {
-    feed.contentOffset = CGPointMake(0, y);
+static void drainOffsets(void) {
     __block BOOL delivered = NO;
     dispatch_async(dispatch_get_main_queue(), ^{ delivered = YES; });
     HARNESS_AWAIT(delivered);
@@ -1611,7 +1629,8 @@ static void checkHomeScroll(SGHarnessChrome *chrome) {
     feed.contentOffset = CGPointMake(0, -30);
     feed.contentOffset = CGPointZero;
     feed.contentOffset = CGPointMake(0, 30);
-    deliverOffset(feed, 4);
+    feed.contentOffset = CGPointMake(0, 4);
+    drainOffsets();
     UITabBar *bar = systemBarIn(chrome.tabs.bar);
     NSArray *expected = @[@"Home", @"Search", @"Your Library"];
     HARNESS_CHECK(!SGRTabBarMinimized() && [SGHarnessVisibleTabs(bar) isEqual:expected]);
@@ -1622,18 +1641,32 @@ static void checkHomeScroll(SGHarnessChrome *chrome) {
     [attachment addSubview:[[_TtGC7SwiftUI14_UIHostingViewV19Jam_AttachmentsImpl13JamHatElement_ alloc]
         initWithFrame:CGRectMake(0, 0, card.bounds.size.width, 44)]];
     [card.superview addSubview:attachment];
-    deliverOffset(feed, 40);
+    feed.contentOffset = CGPointMake(0, 40);
+    drainOffsets();
     HARNESS_CHECK(!SGRTabBarMinimized() && [SGHarnessVisibleTabs(bar) isEqual:expected]);
     attachment.hidden = YES;
     feed.flinging = YES;
+    HarnessFeedScroll *shelf = [[HarnessFeedScroll alloc] initWithFrame:CGRectMake(0, 80, 300, 80)];
+    shelf.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    shelf.contentSize = CGSizeMake(900, 80);
+    [feed addSubview:shelf];
     for (NSInteger y = 80; y <= 400; y += 40) {
-        deliverOffset(feed, y);
+        feed.contentOffset = CGPointMake(0, y);
+        shelf.contentOffset = CGPointMake(y, 0);
+        drainOffsets();
         HARNESS_CHECK(SGRTabBarMinimized());
     }
     HARNESS_AWAIT(!hasSpring(chrome.tabs.bar.layer));
     expectEdges(chrome, @"Home fling with hidden attachment");
     [attachment removeFromSuperview];
+    shelf.flinging = YES;
+    feed.contentOffset = CGPointMake(0, 360);
+    shelf.contentOffset = CGPointMake(440, 0);
+    HARNESS_AWAIT(!SGRTabBarMinimized() && !hasSpring(chrome.tabs.bar.layer));
     feed.flinging = NO;
+    feed.contentOffset = CGPointMake(0, 400);
+    drainOffsets();
+    HARNESS_CHECK(SGRTabBarMinimized());
     feed.contentOffset = CGPointZero;
     HARNESS_AWAIT(!SGRTabBarMinimized() && !hasSpring(chrome.tabs.bar.layer));
     HARNESS_CHECK([SGHarnessVisibleTabs(bar) isEqual:expected]);
@@ -1748,6 +1781,7 @@ static void samplePanel(SGHarnessChrome *chrome, UIViewPropertyAnimator *animati
 
 #ifdef HARNESS_COMPOSED
 #include "launch-check.inc"
+#include "radio-check.inc"
 #include "legacy-check.inc"
 #endif
 
@@ -1756,7 +1790,9 @@ static void samplePanel(SGHarnessChrome *chrome, UIViewPropertyAnimator *animati
     self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     self.window.traitOverrides.displayScale = 3;
 #ifdef HARNESS_COMPOSED
-    if ([NSProcessInfo.processInfo.arguments containsObject:@"legacy"]) runLegacy(self.window);
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"start-page"]) runStartPage(self.window);
+    else if ([NSProcessInfo.processInfo.arguments containsObject:@"radio"]) runRadio(self.window);
+    else if ([NSProcessInfo.processInfo.arguments containsObject:@"legacy"]) runLegacy(self.window);
     else if ([NSProcessInfo.processInfo.arguments containsObject:@"observation"]) runStockObservation(self.window);
     else if ([NSProcessInfo.processInfo.arguments containsObject:@"organizer"]) runOrganizer(self.window);
     else runLaunch(self.window);

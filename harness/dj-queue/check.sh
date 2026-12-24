@@ -6,7 +6,8 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 export CFFIXED_USER_HOME="$out" __CFPREFERENCES_AVOID_DAEMON=1
 sdk=$(xcrun --sdk macosx --show-sdk-path)
-xcrun swiftc -target arm64-apple-ios17.0-macabi -sdk "$sdk" -Fsystem "$sdk/System/iOSSupport/System/Library/Frameworks" \
+target="$(uname -m)-apple-ios17.0-macabi"
+xcrun swiftc -target "$target" -sdk "$sdk" -Fsystem "$sdk/System/iOSSupport/System/Library/Frameworks" \
     -warnings-as-errors -emit-library "$src/Shared/Player/DJQueueRowBridge.swift" "$here/QueueFixture.swift" \
     -Xlinker -install_name -Xlinker @rpath/libDJFixture.dylib -o "$out/libDJFixture.dylib"
 for f in Shared/Player/DJQueue.x Shared/Player/PlayerState.x Native/Home/DJArtwork.x Redesigned/Home/DJArtwork.x; do
@@ -16,7 +17,7 @@ for f in Shared/Player/DJQueue.x Shared/Player/PlayerState.x Native/Home/DJArtwo
     if [ "$name" = DJQueue ]; then input=${DJ_QUEUE_SOURCE:-$input}; fi
     "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$input" > "$out/$name.gen.m"
 done
-xcrun clang -target arm64-apple-ios17.0-macabi -isysroot "$sdk" -iframework "$sdk/System/iOSSupport/System/Library/Frameworks" \
+xcrun clang -target "$target" -isysroot "$sdk" -iframework "$sdk/System/iOSSupport/System/Library/Frameworks" \
     -fobjc-arc -Werror -Wno-deprecated-declarations -I"$src" -I"$src/Shared/Player" -I"$out" \
     -I"$src/Redesigned/Home" "$out/NativeDJArtwork.gen.m" "$out/RedesignedDJArtwork.gen.m" \
     "$here/check.m" "$out/PlayerState.gen.m" "$src/Shared/Player/DJArtworkIdentity.m" \

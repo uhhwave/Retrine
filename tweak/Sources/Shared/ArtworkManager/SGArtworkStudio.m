@@ -40,7 +40,7 @@ BOOL SGArtworkValidDesigns(id designs) {
             ![row[@"title"] isKindOfClass:NSString.class] || ![row[@"artist"] isKindOfClass:NSString.class] ||
             !validNumber(row[@"x"], 0, 1) || !validNumber(row[@"y"], 0, 1) ||
             !validNumber(row[@"scale"], SGArtworkMinScale, SGArtworkMaxScale) ||
-            !validNumber(row[@"effect"], SGArtworkOriginal, SGArtworkMonochrome) ||
+            !validNumber(row[@"effect"], SGArtworkOriginal, kind == SGArtworkAlbumLogo ? SGArtworkWhiteLogo : SGArtworkMonochrome) ||
             [row[@"effect"] doubleValue] != [row[@"effect"] integerValue]) return NO;
     }
     return YES;

@@ -4,7 +4,6 @@ to left, with round Play and the capsule, on an iPhone 17 Pro simulator of the r
 it. --screenshots <dir> keeps each case's screenshot there as artist-title-<case>.png. Exits nonzero when a case fails."""
 import argparse
 from contextlib import ExitStack
-import json
 import os
 from pathlib import Path
 import runpy
@@ -65,12 +64,8 @@ def main():
         env = dict(os.environ, HARNESS_BUILD_DIR=str(workspace / "build"))
         if not args.app and not args.mutation:
             run("sh", str(ROOT / "harness/artist/build.sh"), env=env, cwd=ROOT)
-        runtimes = json.loads(subprocess.check_output(
-            ["xcrun", "simctl", "list", "runtimes", "available", "-j"], text=True))
-        runtime = next(r["identifier"] for r in runtimes["runtimes"] if r["platform"] == "iOS")
         simulator = runpy.run_path(str(ROOT / "harness/sim-pool.py"))["simulator"]
-        device = stack.enter_context(simulator("create", "Artist title check",
-                                              "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro", runtime))
+        device = stack.enter_context(simulator("create", "Artist title check"))
         app = str(args.app or workspace / "build/ArtistHarness.app")
         if not args.mutation:
             run("xcrun", "simctl", "install", device, app)

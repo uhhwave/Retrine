@@ -14,6 +14,8 @@ void SGRLayoutFeedIndicator(UIScrollView *feed);
 @property (nonatomic, weak) SGRHeaderInfo *statusInfo;
 @property (nonatomic, readonly) UIView *content;
 @property (nonatomic, readonly) CAGradientLayer *scrim;
+// The page's color for the scrim. The artist's hero gives none: its photo and scrim stay free of the page's color.
+@property (nonatomic, copy) UIColor *scrimColor;
 @property (nonatomic) CGFloat restHeight;
 // How far above its host's top the hero starts at rest; part of restHeight, not of the dissolve.
 @property (nonatomic) CGFloat topOverhang;

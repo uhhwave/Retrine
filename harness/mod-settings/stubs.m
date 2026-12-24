@@ -3,6 +3,7 @@
 #import <UIKit/UIKit.h>
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
+#import "Shared/TrackColors/TrackColorSettings.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
 #import "Shared/Fonts/Fonts.h"
 #import "Shared/Player/PlayerState.h"
@@ -11,6 +12,9 @@
 #import "Redesigned/Kit/SGRHeaderInfo.h"
 #import "App/About/About.h"
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
+#import "Shared/Gestures/TapActions.h"
+#import "Shared/Navigation/BarTabs.h"
+#import "Shared/Navigation/StartPage.h"
 #import "Shared/AnimatedArtwork/SGArtistLogos.h"
 #import "../shared/no-profile-storage.h"
 UIViewController *SGRArtworkManager(void) { return nil; }
@@ -57,6 +61,17 @@ PAGE(SGHeadGesturesSettingsPage) PAGE(SGLabsPage)
 PAGE(SGListeningStatsPage) PAGE(SGLiveActivitySettingsPage) PAGE(SGLockScreenWidgetPage) PAGE(SGNavbarSettingsPage)
 PAGE(SGNowPlayingBarSettingsPage) PAGE(SGQueueSettingsPage) PAGE(SGRAlbumSettingsPage) PAGE(SGRArtistSettingsPage)
 PAGE(SGRNavbarSettingsPage)
+// The bar's tabs, for the Double tap and hold page.
+static NSArray<NSDictionary *> *shownTabs(void) {
+    return @[@{SGBarTabKeyID: @"tab:home", SGBarTabKeyTitle: @"Home"}, @{SGBarTabKeyID: @"tab:search", SGBarTabKeyTitle: @"Search"}];
+}
+NSArray<NSDictionary *> *SGNavbarShownTabs(void) { return shownTabs(); }
+NSArray<NSDictionary *> *SGRNavbarShownTabs(void) { return shownTabs(); }
+void SGRefreshTabBar(void) {}
+void SGRRefreshTabBar(void) {}
+void SGTapActionsChanged(void) {}
+void SGTapPerform(NSString *place, SGTapKind kind) {}
+void SGStartPageGiveUp(void) {}
 PAGE(SGLocalFilesSettingsPage)
 PAGE(SGAlbumSettingsPage) PAGE(SGArtistSettingsPage) PAGE(SGPlaylistSettingsPage)
 PAGE(SGRHomeSettingsPage)
@@ -107,6 +122,9 @@ ROW(SGRLyricsKeepAwakeRow) ROW(SGRLyricsFullRateRow) ROW(SGSavedTranslationsRow)
 ROW(SGRLyricsHideRow) ROW(SGRLyricsKeepMicRow) ROW(SGRLyricsBehindMicRow)
 ROW(SGTranslateTitlesRow) ROW(SGPlanLabelRow)
 ROW(SGAppBackgroundRow)
+// Shared/LyricsTranslation/AIServices.m: Translation & AI adds the shared timeout at its top level.
+SGModRow *SGLyricsAIThinkingRow(SGLyricsAI service) { return [SGModRow new]; }
+SGModRow *SGLyricsAITimeoutRow(void) { return [SGModRow new]; }
 NSString *SGLyricsAIName(SGLyricsAI service) { return @[@"Gemini", @"Claude", @"OpenAI"][service]; }
 SGModRow *SGLyricsAIServiceRow(SGLyricsAI service) { return SGPageRow(SGLyricsAIName(service), ^UIViewController *{ return nil; }); }
 // Shared/LyricsTranslation/LyricsTranslation.m: its two switches, as a fresh install has them.
@@ -120,6 +138,8 @@ NSArray<SGModRow *> *SGOnDeviceTranslatorRows(void) {
 }
 SGModSection *SGPlaybackRulesSection(SGModRow *artists, SGModRow *songs) { return SGSection(nil, @[artists, songs]); }
 SGModSection *SGDJSettingsSection(void) { return SGSection(nil, @[]); }
+SGModSection *SGVitrineDJSettingsSection(void) { return SGSection(nil, @[]); }
+NSArray *SGDJMatchSettingsSections(void) { return @[]; }
 SGModSection *SGDJLabsSection(void) { return nil; }
 SGModSection *SGSponsorBlockSettingsSection(void) { return SGSection(nil, @[]); }
 SGModSection *SGRPlayerButtonsSection(void) { return SGSection(nil, @[]); }
@@ -127,6 +147,7 @@ void SGMotionCacheBytes(void (^done)(uint64_t bytes)) { done(0); }
 void SGMotionCacheClear(void (^done)(BOOL complete)) { done(YES); }
 SGAppFont SGAppFontChosen(void) { return SGAppFontSpotify; }
 NSArray<SGModRow *> *SGAppFontRows(void) { return @[]; }
+@implementation SGTrackColorPage @end
 NSArray<SGModSection *> *SGNativeAppearanceSections(void) { return @[]; }
 NSArray<SGModSection *> *SGRAppearanceSections(void) { return @[]; }
 NSArray<SGModSection *> *SGLyricsSourcesSections(BOOL namingSource) { return @[]; }
@@ -141,6 +162,7 @@ NSDictionary<NSString *, NSArray<NSString *> *> *SGBlockedSongs(void) { return @
 void SGSetSongBlocked(NSString *uri, NSString *title, NSString *artist, BOOL blocked) {}
 
 NSString *SGDSPSummary(void) { return @"Off"; }
+NSArray<NSString *> *SGDSPAmbientSoundNames(void) { return @[@"Rain"]; }
 NSString *SGLiveActivitySummary(void) { return @"Off"; }
 NSString *SGListeningStatsSummary(void) { return @"On"; }
 BOOL SGMusicHapticsOn(void) { return NO; }

@@ -1,4 +1,4 @@
-<p align="right"><a href="README.md">한국어</a> · <b>English</b></p>
+<p align="right"><a href="README.md">한국어</a> · <b>English</b> · <a href="README.cs.md">Čeština</a></p>
 
 <p align="center">
   <img src="docs/icon.png" width="128" alt="Retrine app icon">
@@ -16,9 +16,11 @@
   <img src="https://img.shields.io/badge/Spotify-9.1.90%20%7C%209.2.0%20%7C%209.2.2%20%7C%209.2.4%20%7C%209.2.6%20%7C%209.2.10-16834B" alt="Spotify 9.1.90 | 9.2.0 | 9.2.2 | 9.2.4 | 9.2.6 | 9.2.10">
   <img src="https://img.shields.io/badge/Redesign-iOS%2026%2B-4B5363" alt="Redesign · iOS 26+">
   <img src="https://img.shields.io/badge/Native-iOS%2016.1%2B-4B5363" alt="Native · iOS 16.1+">
-  <a href="#supported-languages"><img src="https://img.shields.io/badge/Languages-7-526A86" alt="7 Languages"></a>
+  <a href="#supported-languages"><img src="https://img.shields.io/badge/Languages-8-526A86" alt="8 Languages"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-526A86" alt="GPL-3.0"></a>
   <a href="https://github.com/oneulddu/Retrine/issues"><img src="https://img.shields.io/github/issues/oneulddu/Retrine?label=Issues&amp;color=6E7781" alt="GitHub Issues"></a>
+  <a href="https://discord.gg/mWHvvFhBrz"><img src="https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&amp;logoColor=white" alt="Discord"></a>
+  <a href="https://t.me/RetrineChat"><img src="https://img.shields.io/badge/Telegram-Join-26A5E4?logo=telegram&amp;logoColor=white" alt="Telegram"></a>
 </p>
 
 <p align="center">
@@ -28,8 +30,12 @@
   <a href="#player-and-lyrics">Player &amp; lyrics</a> ·
   <a href="#build-it-yourself">Build</a> ·
   <a href="#signing-and-bundle-id">Signing</a> ·
+  <a href="docs/user-guide.en.md">User guide</a> ·
+  <a href="docs/faq.en.md">FAQ</a> ·
   <a href="#updates-and-troubleshooting">Troubleshooting</a> ·
   <a href="AGENTS.md">Developer guide</a> ·
+  <a href="https://discord.gg/mWHvvFhBrz">Discord</a> ·
+  <a href="https://t.me/RetrineChat">Telegram</a> ·
   <a href="https://github.com/oneulddu/Retrine/issues/new/choose">Report a bug</a>
 </p>
 
@@ -62,7 +68,7 @@
 | **Custom Covers, Local Library & FLAC** | Pick alternate Apple Music animated editions or photos/videos from Photos as custom album covers, import and browse local audio files, replace Spotify streams with local FLAC/ALAC files, customize `⋯` menus, and use the **Open in Retrine** Safari extension. |
 | **Audio Engine, Gestures & Haptics** | Graphic EQ, AutoEq, Convolver, reverb, crossfeed, Liveprog (EEL2), speed & pitch, unified Automix/Crossfade controls, double-tap zones, AirPods head gestures, and background-capable iOS Music Haptics. |
 | **Privacy & Transparent Builds** | Listening stats stay on device and API keys stay in the iOS Keychain. Includes telemetry blocking, tracking-parameter stripping on shared links, ad/upsell hiding, optional app-local WireGuard/proxy, and experimental Pixie native downloads. |
-| **7 Built-in Languages** | Full localization in English, 한국어, Español, Tiếng Việt, Русский, 简体中文, and Čeština across the UI, settings, and Safari extension. |
+| **8 Built-in Languages** | Full localization in English, 한국어, Español, Tiếng Việt, Русский, 简体中文, Čeština, and Українська across the UI, settings, and Safari extension. |
 
 ## Two looks
 
@@ -126,7 +132,7 @@ The redesigned player keeps artwork, lyrics, and the queue in the same view. Its
 <details>
 <summary>Supported lyrics sources (17)</summary>
 
-Imported lyrics (LRC, TTML, XML, TXT), BiniLyrics, Open Lyrics, LyricsPlus, Musixmatch, Unison, NetEase, LRCLIB, Bugs, Genie, ALSong, PetitLyrics, Spicy Lyrics, QQ Music, KuGou, Deezer, and Genius.
+Imported lyrics (LRC, TTML, XML, TXT), BiniLyrics, [AMLL](https://github.com/amll-dev/amll-ttml-db), Open Lyrics, LyricsPlus, Musixmatch, Unison, NetEase, LRCLIB, Bugs, Genie, ALSong, PetitLyrics, Spicy Lyrics, QQ Music, KuGou, Deezer, and Genius.
 
 </details>
 
@@ -145,14 +151,14 @@ Imported lyrics (LRC, TTML, XML, TXT), BiniLyrics, Open Lyrics, LyricsPlus, Musi
 | **Audio effects & playback** | Adjust the graphic EQ and shareable presets, AutoEq headphone corrections, Convolver (IR), reverb, crossfeed, Liveprog (EEL2 scripts), speed, and pitch. Configure Spotify’s Automix and Crossfade on one page. |
 | **Gestures & vibrations** | Use player double-tap zones, AirPods head gestures, control haptics, and background-capable iOS Music Haptics. |
 | **Blocking & privacy** | Skip blocked artists and songs. SponsorBlock for podcasts is off by default. Listening stats stay on device, with controls to block telemetry and strip tracking parameters from shared links. |
-| **Ads & Premium state** | The **No ads** switch in the first-launch tour enables Hide ads, Hide upsells, and Spoof Premium together. Hide upsells filters in-app Premium offers; Spoof Premium enables DJ, SongDNA cards, music video options, and **Add to Queue** on album pages. |
+| **Ads & Premium state** | The **No ads** switch in the first-launch tour enables Hide ads, Hide upsells, and Spoof Premium together. Hide upsells filters in-app Premium offers; Spoof Premium enables SongDNA cards, music video options, and **Add to Queue** on album pages (DJ is server-enforced and requires a real Premium account). |
 | **Network** | Route Spotify through app-local WireGuard or a proxy after configuring and enabling it. [Coverage and limitations](#wireguard-and-proxy) |
 
 ## Supported languages
 
-Retrine’s interface, Retrine Settings, and the **Open in Retrine** Safari extension ship with full localization in 7 languages: upstream/main
+Retrine’s interface, Retrine Settings, and the **Open in Retrine** Safari extension ship with full localization in 8 languages:
 
-`English` · `한국어` · `Español` · `Tiếng Việt` · `Русский` · `简体中文` · `Čeština`
+`English` · `한국어` · `Español` · `Tiếng Việt` · `Русский` · `简体中文` · `Čeština` · `Українська`
 
 ## Requirements
 
@@ -296,6 +302,8 @@ Releases do not attach an IPA. To update, sync your fork (**Sync fork**) and re-
 
 ### Quick troubleshooting
 
+See the [User Guide](docs/user-guide.en.md) for the complete menu hierarchy and defaults, and the [FAQ & Troubleshooting Guide](docs/faq.en.md) for additional answers.
+
 | Symptom | What to check |
 |---|---|
 | Tapping the lock screen player does not open Spotify | Verify that the IPA’s **Bundle ID** matches your signing certificate’s App ID. In Feather, keep **PPQ protection** off. |
@@ -304,7 +312,9 @@ Releases do not attach an IPA. To update, sync your fork (**Sync fork**) and re-
 | iOS Music Haptics stops in the background | Build the full Retrine IPA instead of manually injecting a `.deb` so the required background capability is embedded. |
 | Traffic is blocked after enabling WireGuard/proxy | Choose **Turn off in-app VPN** in the recovery notice and restart Spotify. |
 
-### Bug reports and feature requests
+### Community, bug reports, and feature requests
+
+For Q&A, setup help, and release updates, join the [Discord](https://discord.gg/mWHvvFhBrz) or [Telegram](https://t.me/RetrineChat) community.
 
 Open an issue on [Issues](https://github.com/oneulddu/Retrine/issues/new/choose) using the **Bug report** or **Feature request** template. Your mod and Spotify versions appear under **Retrine Settings → Mod**, and attaching a file from **Export settings** on the same page makes setting-specific bugs much easier to diagnose.
 

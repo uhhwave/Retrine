@@ -24,6 +24,8 @@
 @implementation SPTPlayerOptions
 @end
 
+#import "../../tweak/Sources/Shared/Player/PlayerRestrictions.h"
+static id SGPlayerState(void) { return nil; }
 #include "player-state-repeat.inc"
 
 // Records the commands in the order they arrive and answers each with its own token, so the caller's

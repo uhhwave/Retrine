@@ -71,6 +71,8 @@ NSArray<SGModRow *> *SGRNowPlayingBarRows(void) {
     SGModRow *device = SGShownRow(SGL(@"settings.nowplayingbar.hide_device_button.title", @"Device button"),
         SGL(@"settings.nowplayingbar.hide_device_button.subtitle", @"On the full mini player"), SGRHideBarConnect);
     device.defaultOn = YES;
+    SGModRow *progress = SGHideRow(SGL(@"settings.nowplayingbar.hide_progress.title", @"Hide the progress bar"), nil, SGRHideBarProgress);
+    progress.changed = ^(BOOL on) { SGRNowPlayingBarFollowTabBar(); };
     NSMutableArray *rows = [NSMutableArray arrayWithObject:minimize];
     if (SGBelowiOS26()) {
         SGModRow *expand = SGSwitchRow(SGL(@"settings.nowplayingbar.expand.title", @"Expand on scroll up"),
@@ -86,6 +88,7 @@ NSArray<SGModRow *> *SGRNowPlayingBarRows(void) {
         shape,
         tint, color,
         device,
+        progress,
         SGShownRow(SGL(@"settings.nowplayingbar.listening_banner.title", @"“Listening on” banner"), nil, SGHideListeningBanner),
         like,
     ]];

@@ -1,7 +1,6 @@
 """Exercise the three native row owners on one disposable device."""
 import argparse
 from contextlib import nullcontext
-import json
 import os
 from pathlib import Path
 import runpy
@@ -15,19 +14,6 @@ def run(*args, **kwargs):
     return subprocess.run(args, cwd=ROOT, check=True, text=True, **kwargs)
 
 
-def simulator_profile(runtimes, device_types):
-    phones = {t["identifier"] for t in device_types if t["productFamily"] == "iPhone"}
-    candidates = [(tuple(map(int, r["version"].split("."))), r)
-                  for r in runtimes if r["isAvailable"] and r["platform"] == "iOS"]
-    for version, runtime in sorted(candidates, key=lambda pair: pair[0], reverse=True):
-        if version < (17,):
-            break
-        for device in runtime["supportedDeviceTypes"]:
-            if device["identifier"] in phones:
-                return runtime["identifier"], device["identifier"]
-    raise RuntimeError("An available iOS 17 or newer runtime with a supported iPhone device type is required")
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--udid", help="use this freshly created, booted disposable simulator")
@@ -39,10 +25,8 @@ def main():
         if supplied:
             lease = nullcontext(supplied)
         else:
-            inventory = json.loads(run("xcrun", "simctl", "list", "-j", capture_output=True).stdout)
-            runtime, phone = simulator_profile(inventory["runtimes"], inventory["devicetypes"])
             simulator = runpy.run_path(str(ROOT / "harness/sim-pool.py"))["simulator"]
-            lease = simulator("create", "Playing bars", phone, runtime)
+            lease = simulator("create", "Playing bars")
         with lease as device:
             for page in ("playlist", "artist", "album"):
                 run("xcrun", "simctl", "install", device, Path(workspace) / page / f"{page.title()}Harness.app")

@@ -35,6 +35,8 @@ PLIST
 sed -n -e '/^void SGRPlayerPlaceGlyph(/,/^}/p' \
     -e '/^static const CGFloat kBarFillAlpha =/,/^static char kBarKey,/{ /^static char kBarKey,/!p; }' \
     "$SRC/Redesigned/Player/PlayerControls.x" > "$OUT/bar-colors.inc"
+sed -n '/^static const CGFloat kMoreGlyphSize =/,/^}/p' "$SRC/Redesigned/Player/PlayerMenu.m" >> "$OUT/bar-colors.inc"
+sed -n '/^static __weak UIView \*sg_cardGlass;/,/^}/p' "$SRC/Redesigned/NowPlayingBar/NowPlayingBar.x" >> "$OUT/bar-colors.inc"
 "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Redesigned/Library/LibraryRows.x" > "$OUT/LibraryRows.gen.m"
 sed -n -e '/^static NSString \*const kSortID =/p' -e '/^static NSString \*const kViewID =/p' -e '/^static NSString \*const kChipsID =/p' \
     -e '/^static NSString \*const kClearChipMarker =/p' \
@@ -52,7 +54,10 @@ sed -n -e '/^#import /p' -e '/^static const CGFloat kCardShare =/p' -e '/^static
     -e '/^static __weak UICollectionView \*sg_largeShelf;/p' \
     -e '/^static char kPartsKey,/,/^BOOL SGRHomeInTopPicks(/{ /^BOOL SGRHomeInTopPicks(/!p; }' \
     "$SRC/Redesigned/Home/HomeTopPicks.x" > "$OUT/LargeCard.m"
-sed -n '/^static char kTrackTitleInk;/,/^SGRArtworkField \*SGRPageFieldOn(/{ /^SGRArtworkField \*SGRPageFieldOn(/!p; }' \
+sed -n -e '/^@interface SGRTrackInk :/,/^SGRArtworkField \*SGRPageFieldOn(/{ /^SGRArtworkField \*SGRPageFieldOn(/!p; }' \
+    -e '/^static NSDictionary \*noActions(/,/^}/p' \
+    -e '/^static void runOnMainSyncOrAsync(/,/^}/p' \
+    -e '/^@interface SGRFieldVeil :/,/^@end/p' -e '/^@implementation SGRFieldVeil /,/^@end/p' \
     "$SRC/Redesigned/Kit/SGRField.m" > "$OUT/track-ink.inc"
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -isysroot "$SDK" -Wl,-dead_strip \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$SRC" -I"$SRC/Redesigned/Kit" -I"$SRC/Redesigned/Theme" \
@@ -60,6 +65,8 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -isysroot "$
     -I"$OUT" -I"$SRC/Redesigned/Library" -I"$SRC/Redesigned/Home" "$HERE/check.m" "$OUT/SGRTheme.m" "$OUT/SearchField.m" \
     -I"$SRC/Redesigned/Search" "$OUT/SearchPage.m" "$OUT/SearchResultColor.m" "$OUT/HomeHeadings.m" "$OUT/LargeCard.m" "$OUT/SGRAmoled.m" "$OUT/SGRAccent.m" \
     "$SRC/Shared/LikedSongs/LikedMarks.m" "$SRC/Redesigned/Kit/SGRRestyle.m" "$SRC/Redesigned/Kit/SGRRollingDigits.m" \
+    "$SRC/Shared/TrackColors/TrackInk.m" "$SRC/Shared/TrackColors/TrackColors.m" \
+    "$SRC/Shared/TrackColors/TrackColorSettings.m" \
     "$HERE/../catalyst-start.c" "$SRC/Redesigned/Kit/SGRRefinements.m" "$SRC/Redesigned/Kit/SGRPress.m" \
     "$OUT/SGRRepaint.m" "$OUT/SGAppBackground.m" -I"$SRC/Shared/AppBackground" \
     "$SRC/Shared/AppBackground/SGAppBackgroundView.m" "$SRC/Shared/AppBackground/SGAppBackgroundStore.m" \
@@ -69,6 +76,8 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -isysroot "$
     "$SRC/Redesigned/Kit/SGRStretchHero.m" "$SRC/Redesigned/Kit/SGRHeroVeil.m" \
     "$SRC/Redesigned/Theme/SGRThemeStore.m" "$SRC/Redesigned/Theme/SGRThemePalette.m" "$SRC/Redesigned/Theme/SGRThemeSettings.m" \
     "$SRC/Redesigned/Kit/SGRPalette.m" "$SRC/Redesigned/Kit/SGRAccentContext.m" \
+    "$SRC/Redesigned/Library/SGRLikedArtwork.m" "$SRC/Redesigned/Kit/SGRDrawnCover.m" "$SRC/Shared/Navigation/TabIcons.m" \
+    "$SRC/Redesigned/Kit/SGRAccentSheet.m" "$SRC/Native/Appearance/AccentSheet.m" \
     "$SRC/Redesigned/Kit/SGRSurface.m" "$SRC/Redesigned/Kit/SGRGlass.m" "$SRC/Redesigned/Kit/SGRGlyph.m" \
     "$SRC/Settings/SGPageStyle.m" "$SRC/Settings/SGPage.m" "$SRC/Settings/SGModPage.m" "$SRC/Settings/SGGlowSwitch.m" \
     "$SRC/Settings/SGSettingsSearch.m" "$SRC/Settings/SGSettingsIndex.m" \

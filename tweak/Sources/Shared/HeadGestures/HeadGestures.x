@@ -34,6 +34,7 @@
 
 @protocol SGCollectionPlatform <NSObject>
 - (void)addURL:(NSURL *)url showUIConfirmation:(BOOL)show completion:(id)completion;
+- (void)addURLs:(NSArray<NSURL *> *)urls showUIConfirmation:(BOOL)show completion:(void (^)(BOOL))completion;
 - (void)removeURLs:(NSArray<NSURL *> *)urls showUIConfirmation:(BOOL)show completion:(void (^)(BOOL))completion;
 @end
 
@@ -184,6 +185,13 @@ SGHeadAction SGHeadGestureAction(SGHeadGesture gesture) {
 void SGSetHeadGestureAction(SGHeadGesture gesture, SGHeadAction action) {
     SGSetInt(gesture == SGHeadGestureDoubleNod ? SGKeyHeadNodAction : SGKeyHeadShakeAction, action);
     SGHeadGesturesSettingsChanged();
+}
+
+BOOL SGAddLikedTracks(NSArray<NSURL *> *tracks, void (^done)(BOOL)) {
+    id<SGCollectionPlatform> platform = sg_platform;
+    if (![platform respondsToSelector:@selector(addURLs:showUIConfirmation:completion:)]) return NO;
+    [platform addURLs:tracks showUIConfirmation:NO completion:done];
+    return YES;
 }
 
 BOOL SGRemoveLikedTracks(NSArray<NSURL *> *tracks, void (^done)(BOOL)) {

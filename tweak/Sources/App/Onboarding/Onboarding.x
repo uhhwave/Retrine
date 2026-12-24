@@ -26,6 +26,7 @@ static BOOL newVersion(void) {
 
 %ctor {
     SGCheckEnvironmentOnce();
+    if (SGHidden(SGKeyStock)) return;
     if (SGFlag(SGKeyOnboardingSeen, NO) && !newVersion()) return;
     %init;
     SGRequireClasses(@[@"_TtC19Home_FunkisPageImpl20FunkisViewController"]);

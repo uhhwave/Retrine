@@ -1,22 +1,23 @@
 #import "Core/SGViewTree.h"
 #import "SongMenu.h"
 
-static inline UILabel *SGSongMenuArtistLabel(UIView *sheet, UIView **root) {
+static inline UILabel *SGSongMenuArtistLabel(UIView *sheet, UIView **root, UILabel **title) {
     *root = SGFirstView(sheet, ^BOOL(UIView *view) {
         return [view.accessibilityIdentifier isEqual:@"Components.UI.ContextMenuHeader"];
     });
-    __block BOOL seenTitle = NO;
-    return (UILabel *)SGFirstView(*root, ^BOOL(UIView *child) {
+    __block UILabel *name = nil;
+    UILabel *artist = (UILabel *)SGFirstView(*root, ^BOOL(UIView *child) {
         if (![child isKindOfClass:UILabel.class] || ![child.accessibilityIdentifier isEqual:@"Encore.Label-internal"]) return NO;
-        if (seenTitle) return YES;
-        seenTitle = YES;
+        if (name) return YES;
+        name = (UILabel *)child;
         return NO;
     });
+    if (title) *title = name;
+    return artist;
 }
 
-static inline void SGSongMenuShowAlbum(UIView *root, UILabel *label, NSString *album) {
+static inline void SGSongMenuSetSubtitle(UIView *root, UILabel *label, NSString *text) {
     NSString *artist = label.text;
-    NSString *text = SGSongMenuSubtitle(artist, album);
     if (!text || [text isEqual:artist]) return;
     NSMutableAttributedString *styled = label.attributedText.mutableCopy;
     if (styled.length) {

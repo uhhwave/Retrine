@@ -22,8 +22,10 @@ __weak UIView *sgr_nowPlayingRoot;
 UIColor *SGColorRGB(NSInteger rgb) { return UIColor.blackColor; }
 UIColor *SGRAccentColor(void) { return nil; }
 NSInteger SGRAccentRGB(void) { return 0; }
+NSInteger SGRPickedAccentRGB(void) { return SGRAccentRGB(); }
 BOOL SGHidden(NSString *key) { return SGFlag(key, NO); }
 void SGRBarPlaceConnect(UIView *bar) {}
+void SGRProgressVisibilityChanged(void) {}
 void SGRPressAnimateLayer(CALayer *layer, NSString *key, id value, BOOL animated) {}
 BOOL SGRPlayerLandscapeCovers(UIWindow *window) { return NO; }
 CGRect SGRTabBarGlassRow(UIView *host) { return CGRectNull; }

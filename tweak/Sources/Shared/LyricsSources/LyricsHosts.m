@@ -44,6 +44,7 @@ static NSDictionary<NSString *, NSArray<NSString *> *> *providerHosts(void) {
     dispatch_once(&once, ^{
         catalog = @{
             @"binilyrics": @[kBiniFileHost, @"lyrics-api.binimum.org"],
+            @"amll": @[@"api.amll.dev"],
             @"lyricsplus": SGLyricsPlusHosts(),
             @"bugs": @[@"music.bugs.co.kr", @"m.bugs.co.kr"],
             @"alsong": @[kAlsongHost, @"itunes.apple.com"],

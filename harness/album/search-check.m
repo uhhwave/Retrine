@@ -1,5 +1,7 @@
 #import "Core/SGCore.h"
 #import "../harness-fail.h"
+#import "Shared/LikedSongs/LikedMarks.h"
+#import "Shared/LikedSongs/ArtistControls.h"
 
 @interface _TtC28CreativeWorkPlatform_PageKit24CreativeWorkTemplateView : UIView @end
 @implementation _TtC28CreativeWorkPlatform_PageKit24CreativeWorkTemplateView @end
@@ -11,6 +13,7 @@
 @end
 @implementation Touch @end
 
+#define AlbumList _TtC32CreativeWorkPlatform_TemplateKitP33_5F894CA2C02A3F3767683E90D6AA015014CollectionView
 @interface AlbumList : UICollectionView
 @property (nonatomic, strong) NSArray<UICollectionViewCell *> *rows;
 @end
@@ -42,7 +45,13 @@
 @end
 @interface SGLikedTracks : NSObject @end
 @implementation SGLikedTracks @end
-NSArray *SGLikedPlaylistURIs(UICollectionView *list, id page, NSArray *visible) { HARNESS_FAIL(@"requested playlist"); }
+SGArtistControls *SGArtistSearch(UITableView *list, SGArtistControls *controls) { HARNESS_FAIL(@"artist search"); }
+BOOL SGArtistSearchBound(UITableView *list, SGArtistControls *controls) { HARNESS_FAIL(@"artist table"); }
+BOOL SGAddLikedTracks(NSArray *urls, void (^done)(BOOL)) { HARNESS_FAIL(@"unexpected bulk like"); }
+BOOL SGRemoveLikedTracks(NSArray *urls, void (^done)(BOOL)) { HARNESS_FAIL(@"unexpected removal"); }
+void SGPresentDark(UIViewController *page) { HARNESS_FAIL(@"unexpected sheet"); }
+UIColor *SGGreen(void) { return UIColor.greenColor; }
+UIColor *SGColorRGB(NSInteger rgb) { HARNESS_FAIL(@"unexpected custom color"); }
 NSString *SGURIString(id value) { HARNESS_FAIL(@"read player queue"); }
 NSString *SGL(NSString *key, NSString *english) { return english; }
 static BOOL available, confirmed;
@@ -84,10 +93,15 @@ void SGShowQueueConfirmation(UIWindow *window, NSString *detail) {
 @end
 @interface SPTSkipToTrack ()
 @property (nonatomic, strong) NSURL *target;
+@property (nonatomic, strong) NSNumber *index;
 @end
 @implementation SPTSkipToTrack
 - (instancetype)initWithTrackURI:(NSURL *)uri {
     if ((self = [super init])) _target = uri;
+    return self;
+}
+- (instancetype)initWithTrackIndex:(NSNumber *)index {
+    if ((self = [super init])) _index = index;
     return self;
 }
 - (id)copyWithZone:(NSZone *)zone { return self; }
@@ -99,6 +113,7 @@ void SGShowQueueConfirmation(UIWindow *window, NSString *detail) {
 
 static SPTPlayerContext *played;
 static NSURL *selected;
+static NSNumber *selectedIndex;
 static NSString *notice;
 @implementation SGGlassNotice
 + (void)showIn:(UIWindow *)window title:(NSString *)title detail:(NSString *)detail symbol:(NSString *)symbol {
@@ -110,6 +125,7 @@ static NSString *notice;
 - (id)playContext:(SPTPlayerContext *)context options:(SPTPlayOptions *)options {
     played = context;
     selected = options.skipTo.target;
+    selectedIndex = options.skipTo.index;
     return [NSObject new];
 }
 @end
@@ -117,6 +133,7 @@ static Player *player;
 id SGPlayer(void) { return player; }
 
 static SGSpotifyMetadataReply albumReply;
+static BOOL failBatch;
 static NSString *const guestTrack = @"spotify:track:0000000000000000000001";
 
 dispatch_block_t SGSpotifyMetadataRequest(NSString *path, NSData *body, SGSpotifyMetadataReply reply) {
@@ -126,6 +143,11 @@ dispatch_block_t SGSpotifyMetadataRequest(NSString *path, NSData *body, SGSpotif
         return ^{ albumReply = nil; };
     }
     HARNESS_CHECK([path isEqual:@"/extended-metadata/v0/extended-metadata"]);
+    if (failBatch) {
+        failBatch = NO;
+        reply(nil, 500, nil);
+        return ^{};
+    }
     NSMutableArray *entries = [NSMutableArray arrayWithObject:SGPBVarint(2, 10)];
     for (SGPBField *entity in SGPBParse(body)) {
         NSArray *fields = SGPBParse(entity.payload);
@@ -218,9 +240,9 @@ static UIButton *trackOptions(UITableView *table) {
     return button;
 }
 
-static NSDictionary<NSString *, UIAction *> *menuItems(UIButton *button) {
-    HARNESS_CHECK(button.showsMenuAsPrimaryAction && button.menu.children.count == 1);
-    UIDeferredMenuElement *deferred = (id)button.menu.children.firstObject;
+static NSDictionary<NSString *, UIAction *> *actionsIn(UIMenu *menu) {
+    HARNESS_CHECK(menu.children.count == 1);
+    UIDeferredMenuElement *deferred = (id)menu.children.firstObject;
     HARNESS_CHECK([deferred isKindOfClass:UIDeferredMenuElement.class]);
     Ivar holder = class_getInstanceVariable(UIDeferredMenuElement.class, "_elementProvider");
     HARNESS_CHECK(holder);
@@ -237,6 +259,31 @@ static NSDictionary<NSString *, UIAction *> *menuItems(UIButton *button) {
         for (UIAction *item in children) items[item.title] = item;
     });
     return items;
+}
+
+static NSDictionary<NSString *, UIAction *> *menuItems(UIButton *button) {
+    HARNESS_CHECK(button.showsMenuAsPrimaryAction);
+    return actionsIn(button.menu);
+}
+
+static UIBarButtonItem *barItem(UIViewController *page, NSString *identifier) {
+    for (UIBarButtonItem *item in page.navigationItem.leftBarButtonItems)
+        if ([item.accessibilityIdentifier isEqual:identifier]) return item;
+    return nil;
+}
+
+static void tapItem(UIViewController *page, NSString *identifier) {
+    UIBarButtonItem *item = barItem(page, identifier);
+    HARNESS_CHECK(item && [UIApplication.sharedApplication sendAction:item.action to:item.target from:item forEvent:nil]);
+}
+
+static void sortBy(UIButton *sort, NSString *title) {
+    for (UIAction *action in sort.menu.children) {
+        if (![action.title isEqual:title]) continue;
+        [sort sendAction:action];
+        return;
+    }
+    HARNESS_FAIL(@"missing order %@", title);
 }
 
 static void exerciseActions(UITableView *table, BOOL visible) {
@@ -275,6 +322,152 @@ static BOOL greenAt(UIWindow *window, CGPoint point) {
     return pixel[0] == 0 && pixel[1] == 255 && pixel[2] == 0 && pixel[3] == 255;
 }
 
+static void reverseScroll(UIScrollView *scroll, UISearchTextField *field, BOOL pinned) {
+    UIWindow *window = field.window;
+    [window layoutIfNeeded];
+    CGFloat start = top(field);
+    scroll.contentOffset = CGPointZero;
+    scroll.contentOffset = CGPointMake(0, -100);
+    scroll.contentOffset = CGPointZero;
+    [window layoutIfNeeded];
+    HARNESS_CHECK(field.superview.userInteractionEnabled && top(field) == start);
+    scroll.contentOffset = CGPointMake(0, 26);
+    [window layoutIfNeeded];
+    HARNESS_CHECK(top(field) == start - (pinned ? 0 : 26));
+    scroll.contentOffset = CGPointMake(0, 120);
+    if (pinned) HARNESS_CHECK(field.window && field.superview.userInteractionEnabled && top(field) == start);
+    else await(^BOOL{ return !field.window; }, @"forward scroll from reversal dismisses collapsed panel");
+}
+
+static void checkAlbumControls(UIViewController *controller, AlbumList *list, UIScrollView *overlay,
+                               NSDictionary *single, NSArray *firstDisc) {
+    UIView *page = controller.view;
+    NSString *search = @"Retrine.Album.Search", *select = @"Retrine.Tracks.Select";
+    NSString *cancel = @"Retrine.Tracks.Cancel", *actions = @"Retrine.Tracks.Actions";
+    HARNESS_CHECK(!barItem(controller, search) && barItem(controller, select));
+    SGSetEnabled(SGKeyAlbumPullSearch, NO);
+    SGSetEnabled(SGKeyAlbumSearchButton, YES);
+    await(^BOOL{ return !trigger(page) && barItem(controller, search); }, @"button without pull");
+    HARNESS_CHECK(controller.navigationItem.leftItemsSupplementBackButton);
+    for (NSNumber *pin in @[@YES, @NO]) {
+        SGSetEnabled(SGKeyArtistSearchPinned, pin.boolValue);
+        overlay.contentOffset = CGPointMake(0, 180);
+        tapItem(controller, search);
+        UISearchTextField *opened = (id)SGFirstView(page.window, ^BOOL(UIView *v) { return [v isKindOfClass:UISearchTextField.class]; });
+        HARNESS_CHECK(opened.isFirstResponder);
+        reverseScroll(overlay, opened, pin.boolValue);
+        if (pin.boolValue) {
+            type(opened, @"guest");
+            overlay.contentOffset = CGPointMake(0, 180);
+            type(opened, @"");
+            reverseScroll(overlay, opened, YES);
+            [(SGTrackSearchResults *)opened.superview dismiss];
+            await(^BOOL{ return !opened.window; }, @"close pinned panel");
+        }
+    }
+    overlay.contentOffset = CGPointMake(0, 180);
+    tapItem(controller, search);
+    UISearchTextField *field = (id)SGFirstView(page.window, ^BOOL(UIView *v) { return [v isKindOfClass:UISearchTextField.class]; });
+    HARNESS_CHECK(field.isFirstResponder);
+    overlay.contentOffset = CGPointMake(0, 181);
+    HARNESS_CHECK(field.superview.userInteractionEnabled);
+    UITableView *table = SGTableIn(field.superview, 4);
+    UIButton *sort = (id)SGFirstView(field.superview, ^BOOL(UIView *v) {
+        return [v.accessibilityIdentifier isEqual:@"Retrine.Album.Search.Sort"];
+    });
+    UIButton *pick = (id)SGFirstView(field.superview, ^BOOL(UIView *v) {
+        return [v.accessibilityIdentifier isEqual:@"Retrine.Album.Search.Select"];
+    });
+    HARNESS_CHECK([sort.accessibilityValue isEqual:@"Track order"] && pick && neutralTint(sort));
+    sortBy(sort, @"Artist");
+    failBatch = YES;
+    respond(@[@{@"track":[firstDisc subarrayWithRange:NSMakeRange(0, 100)]}, single]);
+    NSIndexPath *first = [NSIndexPath indexPathForRow:0 inSection:0];
+    await(^BOOL{
+        return [table numberOfRowsInSection:0] == 101 &&
+            [[[table.dataSource tableView:table cellForRowAtIndexPath:first] detailTextLabel].text isEqual:@"Lead, Zoë 하늘"];
+    }, @"artist sort continues after a failed batch and puts unknown credits last");
+    HARNESS_CHECK([[table.dataSource tableView:table titleForFooterInSection:0] isEqual:@"Some songs couldn’t be searched."]);
+    type(field, @"Zoë");
+    [pick sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK(!barItem(controller, search) && barItem(controller, cancel));
+    [pick sendAction:menuItems(pick)[@"Select All"]];
+    HARNESS_CHECK([barItem(controller, actions).accessibilityLabel isEqual:@"Selected: 1"]);
+    list.contentOffset = CGPointMake(0, 180);
+    type(field, @"");
+    HARNESS_CHECK(field.isFirstResponder && table.hidden && barItem(controller, search));
+    reverseScroll(list, field, NO);
+    list.contentOffset = CGPointZero;
+    overlay.contentOffset = CGPointZero;
+    SGSetEnabled(SGKeyAlbumPullSearch, YES);
+    await(^BOOL{ return trigger(page) && barItem(controller, search); }, @"both triggers enabled");
+    tapItem(controller, search);
+    UISearchTextField *second = (id)SGFirstView(page.window, ^BOOL(UIView *v) { return [v isKindOfClass:UISearchTextField.class]; });
+    UITableView *results = SGTableIn(second.superview, 4);
+    UIButton *order = (id)SGFirstView(second.superview, ^BOOL(UIView *v) {
+        return [v.accessibilityIdentifier isEqual:@"Retrine.Album.Search.Sort"];
+    });
+    HARNESS_CHECK([order.accessibilityValue isEqual:@"Track order"]);
+    sortBy(order, @"Title");
+    NSDictionary *other = @{@"track":@[firstDisc.firstObject]};
+    respond(@[single, other, single]);
+    await(^BOOL{ return [results numberOfRowsInSection:0] == 3 &&
+        ![results.dataSource tableView:results titleForFooterInSection:0]; }, @"all tracks sorted without a query");
+    HARNESS_CHECK([[[results.dataSource tableView:results cellForRowAtIndexPath:first] textLabel].text isEqual:@"Été 서울"]);
+    tapItem(controller, select);
+    [page.window layoutIfNeeded];
+    [results layoutIfNeeded];
+    SGLikedMark *mark = (id)SGFirstView([results cellForRowAtIndexPath:first], ^BOOL(UIView *v) {
+        return [v isKindOfClass:SGLikedMark.class];
+    });
+    HARNESS_CHECK(mark && [mark.uri isEqual:guestTrack]);
+    [mark sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK(mark.selected && [barItem(controller, actions).accessibilityLabel isEqual:@"Selected: 1"]);
+    sortBy(order, @"Artist");
+    HARNESS_CHECK([[[results.dataSource tableView:results cellForRowAtIndexPath:first] textLabel].text isEqual:@"Prelude"]);
+    type(second, @"Prelude");
+    HARNESS_CHECK([barItem(controller, actions).accessibilityLabel isEqual:@"Selected: 0"]);
+    type(second, @"Zoë");
+    tapItem(controller, cancel);
+    [results.delegate tableView:results didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:0]];
+    HARNESS_CHECK([selectedIndex isEqual:@2] && played.tracks.count == 3 &&
+        [[played.tracks[0].URI absoluteString] isEqual:@"spotify:track:0000000000000000000002"] &&
+        [[played.tracks[1].URI absoluteString] isEqual:guestTrack] && [[played.tracks[2].URI absoluteString] isEqual:guestTrack]);
+    await(^BOOL{ return !results.window; }, @"sorted filtered duplicate playback");
+    SGSetEnabled(SGKeyAlbumPullSearch, NO);
+    await(^BOOL{ return !trigger(page); }, @"pull disabled before selecting");
+    UICollectionViewCell *cell = [[UICollectionViewCell alloc] initWithFrame:CGRectMake(0, 0, 320, 60)];
+    UIView *row = [UIView new], *more = [UIView new];
+    row.accessibilityIdentifier = @"Components.UI.RetrievalRowElementUI";
+    more.accessibilityIdentifier = @"Components.UI.ContextMenuButton-0000000000000000000001";
+    [row addSubview:more];
+    [cell.contentView addSubview:row];
+    [list addSubview:cell];
+    list.rows = @[cell];
+    tapItem(controller, select);
+    HARNESS_CHECK(!barItem(controller, search));
+    SGLikedMark *albumMark = (id)SGFirstView(cell, ^BOOL(UIView *v) { return [v isKindOfClass:SGLikedMark.class]; });
+    HARNESS_CHECK([albumMark.uri isEqual:guestTrack]);
+    [albumMark sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK(albumMark.selected);
+    [albumMark sendAction:actionsIn(barItem(controller, actions).menu)[@"Select All"]];
+    respond(@[other, single]);
+    await(^BOOL{ return [barItem(controller, actions).accessibilityLabel isEqual:@"Selected: 2"]; }, @"select unloaded album tracks");
+    UIViewController *sheet = [UIViewController new];
+    sheet.modalPresentationStyle = UIModalPresentationFullScreen;
+    [controller presentViewController:sheet animated:NO completion:nil];
+    await(^BOOL{ return sheet.view.window && !page.window; }, @"sheet covers album selection");
+    [sheet dismissViewControllerAnimated:NO completion:nil];
+    await(^BOOL{ return page.window && albumMark.selected; }, @"sheet preserves album selection");
+    [albumMark sendAction:actionsIn(barItem(controller, actions).menu)[@"Add to Queue"]];
+    HARNESS_CHECK(queued.count == 2 && confirmed && !albumMark.superview && barItem(controller, search));
+    [cell removeFromSuperview];
+    list.rows = nil;
+    SGSetEnabled(SGKeyAlbumSearchButton, NO);
+    SGSetEnabled(SGKeyAlbumPullSearch, YES);
+    await(^BOOL{ return trigger(page) && !barItem(controller, search); }, @"disable only the search button");
+}
+
 static void checks(UIWindowScene *scene) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSString *domain = NSBundle.mainBundle.bundleIdentifier;
@@ -287,6 +480,7 @@ static void checks(UIWindowScene *scene) {
     [UISearchTextField appearance].tintColor = UIColor.greenColor;
     UIViewController *controller = [UIViewController new];
     UIView *page = [[_TtC28CreativeWorkPlatform_PageKit24CreativeWorkTemplateView alloc] initWithFrame:window.bounds];
+    page.accessibilityIdentifier = @"CreativeWorkPlatform.CreativeWorkTemplateView";
     controller.view = page;
     UIScrollView *overlay = [[UIScrollView alloc] initWithFrame:page.bounds];
     overlay.accessibilityIdentifier = @"PCFFTabLayoutViewController.overlayScrollView";
@@ -314,6 +508,7 @@ static void checks(UIWindowScene *scene) {
     [window layoutIfNeeded];
     Pull *pull = trigger(page);
     HARNESS_CHECK(pull && ![pull.delegate gestureRecognizerShouldBegin:pull]);
+    HARNESS_CHECK(!barItem(controller, @"Retrine.Tracks.Select"));
     controller.restorationIdentifier = @"spotify:album:0000000000000000000002";
     HARNESS_CHECK(!drag(page, cover, 38));
     HARNESS_CHECK(!drag(page, shelf, 175));
@@ -532,6 +727,7 @@ static void checks(UIWindowScene *scene) {
                   [[played.tracks.lastObject.URI absoluteString] isEqual:guestTrack]);
     HARNESS_CHECK([selected.absoluteString isEqual:guestTrack]);
     await(^BOOL{ return !filtered.window; }, @"album playback dismissed search");
+    checkAlbumControls(controller, list, overlay, single, firstDisc);
     field = activate(page, list);
     window.rootViewController = nil;
     HARNESS_CHECK(!trigger(page) && !albumReply && !field.superview.superview);

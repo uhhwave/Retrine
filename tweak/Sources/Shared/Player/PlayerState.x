@@ -72,9 +72,12 @@ SPTPlayerTrack *SGPlayerUpNextIn(SPTPlayerState *state) {
 // apply in one command, including on radio/autoplay contexts overridden by RadioModes.
 id SGPlayerAdvanceRepeat(id<SPTPlayer> player, SPTPlayerOptions *options) {
     if (!player) return nil;
-    // Off -> context (YES, NO) -> track (YES, YES) -> off (NO, NO), matching Spotify's setRepeatMode:.
-    BOOL context = !options.repeatingTrack;
-    BOOL track = !options.repeatingTrack && options.repeatingContext;
+    id state = SGPlayerState();
+    BOOL allowContext = !SGPlayerRestricted(state, @"disallowTogglingRepeatContext");
+    BOOL allowTrack = !SGPlayerRestricted(state, @"disallowTogglingRepeatTrack");
+    if (!allowContext && !allowTrack) return nil;
+    BOOL track = allowTrack && !options.repeatingTrack && (options.repeatingContext || !allowContext);
+    BOOL context = allowContext && !options.repeatingTrack && (!options.repeatingContext || track);
     Class overridesClass = NSClassFromString(@"SPTPlayerOptionOverrides");
     if (overridesClass && [overridesClass instancesRespondToSelector:@selector(setRepeatingContext:)] &&
         [overridesClass instancesRespondToSelector:@selector(setRepeatingTrack:)]) {
@@ -86,12 +89,10 @@ id SGPlayerAdvanceRepeat(id<SPTPlayer> player, SPTPlayerOptions *options) {
             return hasLogging ? [player setOptions:overrides loggingParams:nil] : [player setOptions:overrides];
         }
     }
-    if (options.repeatingTrack) {
-        [player setRepeatingTrack:NO];
-        return [player setRepeatingContext:NO];
-    }
-    if (options.repeatingContext) return [player setRepeatingTrack:YES];
-    return [player setRepeatingContext:YES];
+    if (track) return [player setRepeatingTrack:YES];
+    if (context) return [player setRepeatingContext:YES];
+    id result = options.repeatingTrack && allowTrack ? [player setRepeatingTrack:NO] : nil;
+    return allowContext ? [player setRepeatingContext:NO] : result;
 }
 
 static NSHashTable<id<SGPlayerStateObserver>> *sg_reportObservers, *sg_upNextObservers, *sg_changeObservers;

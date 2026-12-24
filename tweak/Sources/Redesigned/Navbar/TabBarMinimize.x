@@ -79,11 +79,12 @@ static void scrolled(UIScrollView *scrollView) {
     // The bar changed some other way (a tab, the player): the scroll counts from here.
     BOOL minimized = SGRTabBarMinimized();
     if (scrollView != sg_page || sg_track.minimized != minimized) {
+        CGFloat range;
+        CGFloat offset = scrollPosition(scrollView, &range);
+        if (scrollView != sg_page && range < kSGRMinimizeRange) return;
         if (scrollView == sg_page) sg_waitForTouch = YES;
         sg_page = scrollView;
         sg_dragging = NO;
-        CGFloat range;
-        CGFloat offset = scrollPosition(scrollView, &range);
         sg_track = (SGRMinimizeTrack){fmax(0, fmin(offset, range)), minimized};
     }
     if (scrollView.isTracking) sg_waitForTouch = NO;

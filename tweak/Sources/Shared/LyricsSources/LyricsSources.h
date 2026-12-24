@@ -3,8 +3,8 @@
 // keeping the best answer rather than the first: a source with only plain text does not shut out a
 // later one that times every word.
 //
-// SGTTML.m reads the TTML that Apple Music's own lyrics are written in, which is what BiniLyrics and
-// Unison serve. It carries a second voice and the (oh, aye) sung under a line, as LyricsPlus can too.
+// SGTTML.m reads the TTML that Apple Music's own lyrics are written in, which is what BiniLyrics,
+// AMLL and Unison serve. It carries a second voice and the (oh, aye) sung under a line, as LyricsPlus can too.
 #import <Foundation/Foundation.h>
 #import <math.h>
 #import "Shared/Lyrics/Lyrics.h"
@@ -21,6 +21,8 @@
 #define SGKeyLyricsPreferWordTiming @"spotifyglass.lyricsPreferWordTiming"
 // Names the source the shown lines came from, on the full screen page.
 #define SGKeyLyricsCredit @"spotifyglass.lyricsCredit"
+#define SGKeyLyricsFillWords @"spotifyglass.lyricsFillWords"
+void SGLyricsFillWordsChanged(void);
 // The language a line's translation is asked for in, as an index into SGLyricsTranslationLanguages;
 // unset or 0 takes whatever translation the source has.
 #define SGKeyLyricsTranslationLanguage @"spotifyglass.lyricsTranslationLanguage"
@@ -157,6 +159,9 @@ void SGLrcLibGetIDIn(SGLyricsRequestContext *context, NSNumber *recordID, void (
 @property (nonatomic, copy) NSArray<NSNumber *> *starts;
 @property (nonatomic, copy) NSArray<NSString *> *texts;
 @property (nonatomic, copy) NSArray<SGKaraokeLine *> *karaokeLines;
+@property (nonatomic, copy) NSArray<NSString *> *sourceTexts, *filledTexts;
+@property (nonatomic, copy) NSDate *starsAskAgain;
+@property (nonatomic, copy) NSString *lineSource, *pageSource;
 // What the source learned about the track on the way, for the sources asked after it: one that
 // matched the track by Spotify's id knows the title and artist the ones searching by name need.
 @property (nonatomic, copy) NSString *title, *artist, *album;
@@ -379,6 +384,8 @@ NSString *SGLyricsTranslationLanguage(void);
 
 // The sources themselves, each in its own file.
 extern SGLyricsAsk SGBiniLyricsAsk;
+extern SGLyricsAsk SGAMLLAsk;
+void SGAMLLForget(NSString *trackID);
 // Main queue. Returns NO without a callback for duplicate submissions or cooldown.
 BOOL SGBiniRequestSync(NSString *track, NSString *isrc, void (^done)(SGLyricsResult *));
 extern SGLyricsAsk SGMusixmatchAsk;

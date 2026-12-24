@@ -3,6 +3,7 @@
 #import "Headers/SPTPlayer.h"
 #import "Meanings.h"
 #import "Shared/LyricsSources/LyricsSources.h"
+#import "Shared/Lyrics/KaraokeTiming.h"
 
 static NSString *const kReferents = @"https://genius.com/api/referents";
 static const NSUInteger kMostPages = 5, kPerPage = 50;
@@ -51,7 +52,7 @@ static NSArray<NSString *> *fragmentLines(NSString *fragment) {
     for (NSString *row in [fragment componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
         NSString *trimmed = [row stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
         if ([trimmed hasPrefix:@"["] && [trimmed hasSuffix:@"]"]) continue;
-        NSString *text = SGLyricsFoldedText(trimmed);
+        NSString *text = SGLyricsFoldedText(SGKaraokeOrdinaryKanji(trimmed));
         if (text.length) [lines addObject:text];
     }
     return lines;
@@ -193,10 +194,18 @@ static void meaningsOf(NSString *trackID, void (^done)(NSArray<SGLyricsMeaning *
 // Each meaning goes to every line its fragment's first matchable line matches, so a chorus explained
 // once is explained wherever it is sung.
 static NSDictionary<NSNumber *, NSArray<SGLyricsMeaning *> *> *matched(NSArray<SGLyricsMeaning *> *meanings,
-                                                                        NSArray<NSString *> *lines,
+                                                                        NSArray<NSArray<NSString *> *> *lines,
                                                                         SGLyricsMeaningsLevel level) {
     NSMutableArray<NSString *> *texts = [NSMutableArray arrayWithCapacity:lines.count];
-    for (NSString *line in lines) [texts addObject:SGLyricsFoldedText(line)];
+    NSMutableDictionary<NSString *, NSMutableSet *> *variants = [NSMutableDictionary dictionary];
+    for (NSArray *line in lines) {
+        NSString *text = SGLyricsFoldedText(line.firstObject);
+        [texts addObject:text];
+        if (line.count > 1) {
+            if (!variants[line.lastObject]) variants[line.lastObject] = [NSMutableSet set];
+            [variants[line.lastObject] addObject:text];
+        }
+    }
     SGLyricsMeaningAuthor furthest = level == SGLyricsMeaningsArtist ? SGLyricsMeaningByArtist
                                    : level == SGLyricsMeaningsEditors ? SGLyricsMeaningByEditors : SGLyricsMeaningByCommunity;
     NSMutableDictionary<NSNumber *, NSMutableArray<SGLyricsMeaning *> *> *byLine = [NSMutableDictionary dictionary];
@@ -205,6 +214,9 @@ static NSDictionary<NSNumber *, NSArray<SGLyricsMeaning *> *> *matched(NSArray<S
         for (NSString *wanted in fragmentLines(meaning.fragment)) {
             BOOL found = NO;
             for (NSUInteger i = 0; i < texts.count; i++) {
+                // A loose chorus match must not borrow another fill's exact annotation.
+                NSArray *line = lines[i];
+                if (line.count > 1 && ![wanted isEqual:texts[i]] && [variants[line.lastObject] containsObject:wanted]) continue;
                 if (!sameLine(wanted, texts[i])) continue;
                 found = YES;
                 NSMutableArray<SGLyricsMeaning *> *list = byLine[@(i)] ?: (byLine[@(i)] = [NSMutableArray array]);
@@ -224,12 +236,17 @@ static NSDictionary<NSNumber *, NSArray<SGLyricsMeaning *> *> *matched(NSArray<S
     return [answer copy];
 }
 
+static NSArray *meaningLine(SGKaraokeLine *line) {
+    NSString *text = SGKaraokeFilledText(line);
+    return line.sourceWords ? @[text, SGKaraokeSourceText(line)] : @[text];
+}
+
 void SGLyricsMeaningsFor(NSString *trackID, NSArray<SGKaraokeLine *> *lines,
                          void (^done)(NSDictionary<NSNumber *, NSArray<SGLyricsMeaning *> *> *byLine)) {
     SGLyricsMeaningsLevel level = SGLyricsMeaningsShown();
     if (level == SGLyricsMeaningsOff || !trackID.length || !lines.count) return;
     NSMutableArray *texts = [NSMutableArray arrayWithCapacity:lines.count];
-    for (SGKaraokeLine *line in lines) [texts addObject:SGKaraokeLineText(line) ?: @""];
+    for (SGKaraokeLine *line in lines) [texts addObject:meaningLine(line)];
     NSArray *snapshot = [texts copy];
     meaningsOf(trackID, ^(NSArray<SGLyricsMeaning *> *meanings) {
         static dispatch_queue_t worker;
@@ -251,7 +268,7 @@ void SGLyricsMeaningsFor(NSString *trackID, NSArray<SGKaraokeLine *> *lines,
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (level != SGLyricsMeaningsShown() || lines.count != snapshot.count) return;
                 for (NSUInteger i = 0; i < lines.count; i++)
-                    if (![(SGKaraokeLineText(lines[i]) ?: @"") isEqual:snapshot[i]]) return;
+                    if (![meaningLine(lines[i]) isEqual:snapshot[i]]) return;
                 done(byLine);
             });
         });

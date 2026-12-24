@@ -20,6 +20,7 @@
 // Steps wait for a frame or an explicit precondition. The log ends with automix checks n of m right -- PASS or
 // FAIL, and the app exits with it.
 #import <UIKit/UIKit.h>
+#import <AVFoundation/AVFoundation.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
 #import "Shared/AutoMix/AutoMix.h"
@@ -31,7 +32,9 @@
 #import "Redesigned/Player/PlayerMix.h"
 #import "Redesigned/Player/PlayerQueue.h"
 #import "Redesigned/Kit/SGRBridges.h"
+#import "Redesigned/Kit/SGRField.h"
 #import "Core/SGPrefs.h"
+#import "Core/SGOptionalWork.h"
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "../harness-fail.h"
 #import "../harness-wait.h"
@@ -671,6 +674,219 @@ static void countLayoutsAndMoves(Class sliderClass) {
         [sg_moves setObject:@(countOf(sg_moves, me) + 1) forKey:me];
         moved(me, @selector(didMoveToSuperview));
     }), "v@:");
+}
+
+#pragma mark - motion on the same scripted clock
+
+extern void (^SGRHarnessMixLookup)(NSString *, void (^)(NSURL *, NSString *));
+@protocol MixVideoSurface
+- (void)videoSurfaceDidAttachVideo:(id)surface;
+- (void)videoSurfaceDidDetachVideo:(id)surface;
+@end
+
+static void movingArtwork(SPTPlayerTrack *a, SPTPlayerTrack *b, SPTPlayerTrack *c,
+                          dispatch_block_t freshPager, void (^movePager)(CGFloat), UIView *(^stage)(void)) {
+    NSURL *tall = [NSURL fileURLWithPath:@(getenv("HARNESS_CANVAS_FILE"))];
+    NSURL *square = [NSURL fileURLWithPath:@(getenv("HARNESS_SQUARE_FILE"))];
+    NSURL *bad = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"not-a-clip.mp4"]];
+    NSArray<UIView *> *(^fieldViews)(void) = ^{ return viewsOf((UIView *)SGRPlayerField(), @"SGRPlayerMotionView"); };
+    UIView *(^pictureOf)(UIView *) = ^UIView *(UIView *view) { return [view valueForKey:@"_picture"]; };
+    AVQueuePlayer *(^playerOf)(UIView *) = ^AVQueuePlayer *(UIView *view) { return [view valueForKey:@"_player"]; };
+    BOOL (^covered)(void) = ^BOOL {
+        CALayer *mask = SGRPlayerCoverList().layer.mask;
+        return mask && !mask.opacity && SGRPlayerField().covered;
+    };
+    void (^expect)(NSString *, BOOL) = ^(NSString *label, BOOL ok) {
+        check(@"motion", label, ok, [NSString stringWithFormat:@"%lu field views, mask %@, stage %@ at %.2f",
+              (unsigned long)fieldViews().count, SGRPlayerCoverList().layer.mask, stage(), playing()]);
+    };
+    __block __weak CADisplayLink *mixLink;
+    Method factory = class_getClassMethod(CADisplayLink.class, @selector(displayLinkWithTarget:selector:));
+    IMP original = method_getImplementation(factory);
+    stepUntil(@"speculative work allowed", ^BOOL { return SGOptionalWorkMayRun(NO); }, ^{
+        method_setImplementation(factory, imp_implementationWithBlock(^CADisplayLink *(id cls, id target, SEL selector) {
+            CADisplayLink *link = ((id (*)(id,SEL,id,SEL))original)(cls, @selector(displayLinkWithTarget:selector:), target, selector);
+            if ([target isKindOfClass:NSClassFromString(@"SGRMixStage")]) mixLink = link;
+            return link;
+        }));
+    });
+
+    __block UIView *first, *second;
+    __block CALayer *mask;
+    __block void (^late)(NSURL *, NSString *);
+    __block BOOL answerReady;
+    __block NSUInteger lookups;
+    void (^begin)(NSURL *, NSURL *, BOOL) = ^(NSURL *from, NSURL *to, BOOL still) {
+        SGRHarnessSetTransition(nil);
+        SGRSelectPlayerBackground(SGRPlayerBackgroundFluid, nil, nil);
+        report(c, 0, 16, @[], NO, kPlaylist);
+        [NSUserDefaults.standardUserDefaults setBool:still forKey:SGRKeyPlayerAnimatedStill];
+        report(a, 8, 16, @[b], NO, kPlaylist);
+        freshPager();
+        lookups = 0;
+        answerReady = NO;
+        SGRHarnessMixLookup = ^(NSString *uri, void (^done)(NSURL *, NSString *)) {
+            BOOL next = [uri isEqual:b.URI];
+            NSURL *file = next ? to : from;
+            if (next) ++lookups;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                done(file, file ? @"canvas" : nil);
+                if (!next || lookups > 1) return;
+                if (!file) answerReady = YES;
+                else SGMotionPoster(file, ^(UIImage *poster) {
+                    if (file == bad) expect(@"the invalid clip has no poster", !poster);
+                    else if (!poster) HARNESS_FAIL(@"missing fixture poster: %@", file);
+                    answerReady = YES;
+                });
+            });
+        };
+        SGRSelectPlayerBackground(SGRPlayerBackgroundAnimated, nil, nil);
+    };
+    void (^enter)(void) = ^{
+        first = fieldViews().firstObject;
+        mask = SGRPlayerCoverList().layer.mask;
+        SGRHarnessSetTransition(facts(a.URI, b.URI, SGTransitionKindCrossfade, YES, 14, 16, 0, 2));
+        report(a, 13.5, 16, @[b], NO, kPlaylist);
+    };
+    void (^readyField)(void) = ^{
+        stepUntil(@"A opaque and ahead answer received", ^BOOL {
+            return answerReady && covered() && fieldViews().count == 1 && !pictureOf(fieldViews().firstObject).layer.animationKeys.count;
+        }, enter);
+        stepUntil(@"poster attached directly over A", ^BOOL { return fieldViews().count == 2; }, ^{
+            second = fieldViews().lastObject;
+            expect(@"one ahead request and no second decoder", lookups == 1 && !playerOf(second) &&
+                   ![second valueForKey:@"_looper"] && !pictureOf(second).alpha && !stage() && mixLink);
+        });
+    };
+    stepOnFrame(^{ begin(tall, square, YES); });
+    readyField();
+    stepOnFrame(^{
+        expect(@"precut field shares the final geometry", CGRectEqualToRect(first.frame, second.frame) &&
+               playerOf(first) && pictureOf(first).alpha == 1 && [[second valueForKey:@"_scrim"] isHidden]);
+        report(a, 14, 14, @[b], NO, kPlaylist);
+        report(b, 0.5, 16, @[], NO, kPlaylist);
+        SGRHarnessSetTransition(nil);
+    });
+    stepOnFrame(^{
+        expect(@"early switch eases on B while A stays opaque", pictureOf(second).alpha == 0.15625 &&
+               pictureOf(first).alpha == 1 && !playerOf(second) && playerOf(first) && covered() && SGRPlayerCoverList().layer.mask == mask);
+        report(b, 2, 16, @[], NO, kPlaylist);
+    });
+    stepUntil(@"promoted B starts playing", ^BOOL { return playerOf(second).rate > 0; }, ^{
+        expect(@"same poster promoted without another fade", fieldViews().count == 1 && fieldViews().firstObject == second &&
+               !first.superview && !playerOf(first) && pictureOf(second).alpha == 1 && !pictureOf(second).layer.animationKeys.count &&
+               !mixLink && covered() && SGRPlayerCoverList().layer.mask == mask);
+        begin(nil, tall, YES);
+    });
+    readyField();
+    stepOnFrame(^{
+        report(a, 15, 16, @[b], NO, kPlaylist);
+        expect(@"outgoing still dissolves into clip poster", !playerOf(first) && ![[first valueForKey:@"_scrim"] isHidden] &&
+               pictureOf(second).alpha == 0.5 && !playerOf(second));
+        report(a, 16, 16, @[b], NO, kPlaylist);
+        expect(@"late switch waits at opaque B without a player", pictureOf(second).alpha == 1 && !playerOf(second) && covered());
+        report(b, 2, 16, @[], NO, kPlaylist);
+        SGRHarnessSetTransition(nil);
+    });
+    stepOnFrame(^{
+        expect(@"late switch starts the same B in place", fieldViews().firstObject == second && playerOf(second) && !mixLink);
+        begin(tall, nil, YES);
+    });
+    readyField();
+    stepOnFrame(^{
+        report(a, 15, 16, @[b], NO, kPlaylist);
+        report(b, 1, 16, @[], NO, kPlaylist);
+        setOption(SGKeyAutoMixArtwork, NO);
+    });
+    stepOnFrame(^{
+        expect(@"confirmed miss and cancellation after switch finish to the still", fieldViews().firstObject == second &&
+               !first.superview && !playerOf(second) && ![[second valueForKey:@"_scrim"] isHidden] &&
+               pictureOf(second).alpha == 1 && covered() && SGRPlayerCoverList().layer.mask == mask && !mixLink);
+        setOption(SGKeyAutoMixArtwork, YES);
+        begin(tall, square, YES);
+    });
+    readyField();
+    stepOnFrame(^{
+        report(a, 15, 16, @[b], NO, kPlaylist);
+        SGRHarnessSetCoverDragging(YES);
+    });
+    stepOnFrame(^{
+        expect(@"swiping before switch leaves A intact", fieldViews().firstObject == first && playerOf(first) &&
+               !second.superview && !mixLink && covered() && SGRPlayerCoverList().layer.mask == mask);
+        SGRHarnessSetCoverDragging(NO);
+        begin(tall, square, YES);
+    });
+    readyField();
+    stepOnFrame(^{
+        SPTPlayerTrack *other = song(b.URI, b.trackTitle, picture(@"b2b2"));
+        [other setValue:@"another-b" forKey:@"UID"];
+        report(other, 1, 16, @[], NO, kPlaylist);
+        expect(@"wrong UID never inherits B's poster", !second.superview && !playerOf(second));
+        begin(tall, square, YES);
+    });
+    readyField();
+    stepOnFrame(^{ [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidReceiveMemoryWarningNotification object:nil]; });
+    stepOnFrame(^{
+        expect(@"memory pressure releases the field, mask and clock", !fieldViews().count && !SGRPlayerCoverList().layer.mask && !mixLink && !covered());
+        begin(tall, square, YES);
+    });
+    readyField();
+    id<MixVideoSurface> video = [NSClassFromString(@"_TtC22NowPlaying_ElementsKit14VideoElementUI") new];
+    stepOnFrame(^{ [video videoSurfaceDidAttachVideo:nil]; });
+    stepUntil(@"native video unmasked the pager", ^BOOL { return !fieldViews().count && !SGRPlayerCoverList().layer.mask; }, ^{
+        expect(@"video takeover releases both views and clock", !first.superview && !second.superview && !mixLink);
+        [video videoSurfaceDidDetachVideo:nil];
+        SGRSelectPlayerBackground(SGRPlayerBackgroundFluid, nil, nil);
+    });
+    stepOnFrame(^{ begin(tall, bad, YES); });
+    stepUntil(@"failed poster with A opaque", ^BOOL { return answerReady && covered() && fieldViews().count == 1; }, enter);
+    stepOnFrame(^{
+        expect(@"failed poster cannot masquerade as a miss", !stage() && fieldViews().count == 1 && fieldViews().firstObject == first);
+        SGRHarnessSetTransition(nil);
+        SGRHarnessMixLookup = ^(NSString *uri, void (^done)(NSURL *, NSString *)) {
+            if ([uri isEqual:b.URI] && !late) late = done;
+        };
+        report(a, 8, 16, @[c], NO, kPlaylist);
+        report(a, 8, 16, @[b], NO, kPlaylist);
+    });
+    stepUntil(@"pending B request", ^BOOL { return late != nil; }, ^{
+        report(a, 8, 16, @[c], NO, kPlaylist);
+        report(a, 8, 16, @[b], NO, kPlaylist);
+        late(nil, nil);
+        late = nil;
+        enter();
+    });
+    stepOnFrame(^{
+        expect(@"stale miss cannot stage a still for pending B", !stage() && fieldViews().count == 1);
+        begin(square, square, NO);
+    });
+    __block NSUInteger snapshots;
+    stepUntil(@"square A and B posters", ^BOOL { return answerReady && viewsOf(SGRPlayerCoverList(), @"SGRPlayerMotionView").count == 1; }, ^{
+        snapshots = SGRHarnessSnapshots();
+        enter();
+    });
+    stepUntil(@"square stage ready", ^BOOL { return stage() != nil; }, ^{
+        first = stage().subviews.firstObject;
+        second = stage().subviews.lastObject;
+        expect(@"square A uses its poster instead of snapshotting video", SGRHarnessSnapshots() == snapshots &&
+               [first isKindOfClass:UIImageView.class] && ((UIImageView *)first).image.CGImage);
+        if (![second isKindOfClass:NSClassFromString(@"SGRPlayerMotionView")]) HARNESS_FAIL(@"square B is not the staged clip");
+        report(a, 15, 16, @[b], NO, kPlaylist);
+        report(b, 1, 16, @[], NO, kPlaylist);
+        SGRHarnessSetTransition(nil);
+        expect(@"square B blends its own poster", second.alpha == 0.5 && !playerOf(second) &&
+               [(CALayer *)[second valueForKey:@"_still"] contents]);
+        movePager(1);
+        report(b, 2, 16, @[], NO, kPlaylist);
+    });
+    stepUntil(@"settled square B", ^BOOL { return !stage() && playerOf(second).rate > 0; }, ^{
+        expect(@"same square view plays on the released sleeve", second.superview == SGRPlayerShowingCover() &&
+               !mixLink && !SGRPlayerCoverList().layer.mask && !pictureOf(second).layer.animationKeys.count);
+        SGRSelectPlayerBackground(SGRPlayerBackgroundFluid, nil, nil);
+        SGRHarnessMixLookup = nil;
+        movePager(0);
+        method_setImplementation(factory, original);
+    });
 }
 
 #pragma mark - the scenario
@@ -1394,7 +1610,7 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
         [cellAt(item) setValue:track forKey:@"currentTrack"];
     };
     BOOL (^proven)(SPTPlayerTrack *) = ^BOOL(SPTPlayerTrack *track) {
-        return SGRPlayerPageMatches(SGRPlayerObservePage(pager), SGURIString(track.URI), SGRPlayerTrackUID(track));
+        return SGRPlayerPageMatches(SGRPlayerObservePage(pager), SGURIString(track.URI), SGTrackUID(track));
     };
     NSDictionary *metadataA = a.metadata, *metadataB = b.metadata;
     stepOnFrame(^{
@@ -3214,6 +3430,9 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
         check(A, @"reactivation resolves live transition on first reveal", stage() != nil && cover.hidden, coverState());
         playA(9, 16);
     });
+    stepOnFrame(^{ [b setValue:@"expected-b" forKey:@"UID"]; });
+    movingArtwork(a, b, c, freshPager, movePager, stage);
+    stepOnFrame(^{ [b setValue:nil forKey:@"UID"]; });
     // Up again with nothing holding it, then the player taken out of the window.
     stepOnFrame(^{
         // Artwork readiness is asynchronous; keep the fixture inside the outgoing window while waiting.

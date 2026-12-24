@@ -8,7 +8,11 @@ static const double kLandedNear = 0.3;
 void SGSingCommandBegin(SGSingEngine *engine, NSString *track, double target, CFAbsoluteTime at) {
     os_unfair_lock_lock(&sg_lock);
     sg_command = (SGSingCommand){sg_command.generation + 1, at, target, track};
-    if (engine) SGSingEngineSetLeadCap(engine, 0);
+    if (engine) {
+        // Publish even with no visible lead: a render can still be filling it.
+        SGSingEngineSetLeadCap(engine, 0);
+        SGSingEngineFlush(engine);
+    }
     os_unfair_lock_unlock(&sg_lock);
 }
 

@@ -29,6 +29,7 @@
 
 // Apple Music's animated cover at the top of an album; on until switched off (AlbumSettings.m).
 #define SGRKeyAlbumMotion @"spotifyglass.redesign.album.motion"
+#define SGRKeyAlbumDisc @"spotifyglass.redesign.album.disc"
 #define SGRKeyAlbumCountdown @"spotifyglass.redesign.album.countdown"
 #define SGRKeyAlbumCompactMetadata @"spotifyglass.redesign.album.compactMetadata"
 #define SGRKeyAlbumGenre @"spotifyglass.redesign.album.genre"
@@ -113,6 +114,15 @@ extern NSNotificationName const SGRAlbumPlayCountsDidChangeNotification;
 // The album page `view` is on, or nil: the CreativeWorkTemplateView that carries the header, the list and
 // the two floating controls (trees/clean/album/01.txt:22).
 UIView *SGRAlbumPageOf(UIView *view);
+void SGRAlbumMove(UIView *view, CGFloat x, CGFloat y);
+CGFloat SGRAlbumPlaceLocalRow(UIView *row, UIView *title, UIView *artists);
+BOOL SGRAlbumGlassImport(UICollectionViewCell *cell);
+BOOL SGRAlbumLocalLineChanged(UIView *artists);
+void SGRShowDressPage(UIView *page);
+void SGRFollowOffset(UIScrollView *scroll, const void *key, void (^follow)(UIScrollView *scroll));
+BOOL SGRShowDressRow(UICollectionViewCell *cell, UIView *row);
+UICollectionViewLayoutAttributes *SGRShowFitRow(UICollectionViewCell *cell, UICollectionViewLayoutAttributes *result);
+void SGRShowRestoreRow(UICollectionViewCell *cell);
 
 static inline BOOL SGRAlbumFooterContent(UIView *content) {
     return SGClassNamed(object_getClass(content), @"Album_PageImpl20FooterStructuredData");
@@ -126,7 +136,7 @@ static inline BOOL SGRAlbumFooterContent(UIView *content) {
 UIColor *SGRAlbumFieldColor(UIView *view);
 UIColor *SGRAlbumResolvedColor(UIView *view);
 // The cover of the page `view` is on, for its field to take its color from. The same image again is a no-op.
-void SGRAlbumSetArtwork(UIView *view, UIImage *image);
+void SGRAlbumSetArtwork(UIView *view, UIImage *image, BOOL fullCover);
 // The color Spotify picked for the album, read off the wash it paints behind the header: the field shows it
 // until the cover's own main color has been read, and not after.
 void SGRAlbumSetSpotifyColor(UIView *view, UIColor *color);

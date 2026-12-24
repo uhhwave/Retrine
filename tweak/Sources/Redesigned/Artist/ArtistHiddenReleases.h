@@ -29,10 +29,12 @@ NSDictionary<NSString *, NSDictionary<NSString *, NSArray<NSString *> *> *> *SGR
 BOOL SGRArtistReleaseHidden(NSString *artistURI, NSString *albumURI);
 // Hidden keeps the two names to list it by; shown again forgets them. Invalid URIs change nothing.
 void SGRArtistSetReleaseHidden(NSString *artistURI, NSString *albumURI, NSString *title, NSString *artistName, BOOL hidden);
+void SGRArtistSetReleasesHidden(NSString *artistURI, NSDictionary<NSString *, NSString *> *titles, NSString *artistName, BOOL hidden);
 
 // The album a row shows, nil for a row that is no release, with the artist whose page lists it and, where asked
 // (each out pointer may be NULL), the row's title and the artist's name. Read as the row is held.
 typedef NSString *(^SGRHeldRelease)(UICollectionViewCell *cell, NSString **artistURI, NSString **title, NSString **artistName);
 // A hold on `cell` that offers to hide the release `held` reads off it, and only on a release: other holds inside the
 // cell wait for it there, and anywhere else it takes no touch.
-void SGRArtistAddReleaseHold(UICollectionViewCell *cell, SGRHeldRelease held);
+void SGRArtistAddReleaseHold(UICollectionViewCell *cell, SGRHeldRelease held, void (^selectRelease)(NSString *album),
+                             void (^editRelease)(NSString *artist, NSString *album));

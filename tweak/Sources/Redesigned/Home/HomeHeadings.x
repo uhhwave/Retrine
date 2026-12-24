@@ -362,10 +362,10 @@ static void restyle(UIView *button) {
     while (shelf && ![shelf isKindOfClass:UICollectionView.class]) shelf = shelf.superview;
     NSString *identity = SGRHomeShelfList(shelf) ? SGRHomeShelfIdentity(shelf) : nil;
     if (identity && ![objc_getAssociatedObject(shelf, &kAskedKey) isEqualToString:identity]) {
-        objc_setAssociatedObject(shelf, &kAskedKey, identity, OBJC_ASSOCIATION_COPY_NONATOMIC);
         SGRHomeNoteShelf(identity);
         BOOL wanted = !SGRHomeInTopPicks(heading) && SGRHomeTopPicksActive() && [identity isEqualToString:SGRHomeTopPicksFrom()];
         if (SGRHomeShelfHidden(identity) || wanted) SGRHomeMeasureAgain(heading);
+        objc_setAssociatedObject(shelf, &kAskedKey, identity, OBJC_ASSOCIATION_COPY_NONATOMIC);
     }
     UILabel *mine = objc_getAssociatedObject(button, &kTitleKey);
     UILabel *secondary = objc_getAssociatedObject(button, &kSubtitleKey);

@@ -191,9 +191,9 @@ static void install(UIViewController *sheet) {
         return;
     }
     [info showText:text];
-    CGRect frame = CGRectMake(0, 0, width, [info heightForWidth:width]);
-    if (slot == info && CGRectEqualToRect(info.frame, frame)) return;
-    info.frame = frame;
+    CGSize size = CGSizeMake(width, [info heightForWidth:width]);
+    if (slot == info && CGSizeEqualToSize(info.bounds.size, size)) return;
+    info.frame = (CGRect){slot == info && info.inFooter ? info.frame.origin : CGPointZero, size};
     setSlot(table, info.inFooter, info);
     static BOOL logged;
     if (!logged) {

@@ -21,7 +21,7 @@ static void progressiveBackingChecks(UIWindow *window) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSArray *keys = @[SGRKeyLyricsProgressiveBacking, SGRKeyLyricsTextOrder, SGRKeyLyricsTranslation,
         SGRKeyLyricsPronunciation, SGKeyLyricsRomanised, SGKeyLyricsCulturalNotes, SGKeyLyricsCredit,
-        SGKeyLyricsDelay, SGRKeyLyricsAutoTranslation, SGRKeyLyricsLook];
+        SGKeyLyricsDelay, SGRKeyLyricsAutoTranslation, SGRKeyLyricsLook, SGRKeyLyricsStyle, SGRKeyLyricsColors];
     NSDictionary *saved = [defaults dictionaryWithValuesForKeys:keys];
     for (NSString *key in keys) [defaults removeObjectForKey:key];
     for (NSString *key in @[SGRKeyLyricsTranslation, SGRKeyLyricsPronunciation, SGKeyLyricsCulturalNotes, SGKeyLyricsCredit])
@@ -38,11 +38,13 @@ static void progressiveBackingChecks(UIWindow *window) {
     SGKaraokeLine *next = sungLine(7500, @"Response");
     next.end = 11000;
     next.backing = sungLine(0, @"Untimed");
+    next.backing.timing = SGKaraokeTimingNone;
     next.backing.end = 0;
     NSMutableArray *lines = [NSMutableArray arrayWithObjects:lead, next, nil];
     for (NSInteger i = 2; i <= 40; ++i) [lines addObject:sungLine(10000 + i * 1000, @"Verse")];
     SGKaraokeLine *together = lines[2];
     together.backing = sungLine(together.start, @"Together");
+    together.backing.timing = SGKaraokeTimingLine;
     together.pronunciation = sungLine(together.start, @"Unison");
     together.translation = @"In unison";
     SGKaraokeLine *last = lines.lastObject;
@@ -54,10 +56,14 @@ static void progressiveBackingChecks(UIWindow *window) {
     window.rootViewController = root;
     [window makeKeyAndVisible];
     SGRKaraokeView *view = [[SGRKaraokeView alloc] initWithFrame:CGRectMake(0, 0, 420, 320)];
+    view.traitOverrides.displayScale = 2;
     [root.view addSubview:view];
     autoTick(view);
     UIView *(^row)(NSUInteger) = ^UIView *(NSUInteger i) { return [view valueForKey:@"shown"][@(i)]; };
     UIView *(^child)(NSUInteger) = ^UIView *(NSUInteger i) { return [row(i) valueForKey:@"backing"]; };
+    UIView *(^ink)(NSUInteger) = ^UIView *(NSUInteger i) {
+        return [[[child(i) valueForKey:@"words"] firstObject] valueForKey:@"lit"];
+    };
     HARNESS_AWAIT(row(1) && extrasLabel(row(0), @"Note") && extrasLabel(row(0), @"Reading"));
     [view arrangeAt:1000 glide:NO];
     CGFloat full = row(0).bounds.size.height, room = child(0).bounds.size.height + 4;
@@ -83,11 +89,48 @@ static void progressiveBackingChecks(UIWindow *window) {
     HARNESS_AWAIT([view valueForKey:@"link"] != nil);
     [view scheduleLink];
     scrub(7850);
+    check(!ink(0).hidden && ink(0).alpha == 1 && !ink(0).layer.mask &&
+          isinf([(SGRKaraokeLineView *)row(0) nextMotionAt:7850]),
+          @"an early last syllable holds full ink without keeping the display clock running");
+    check(ink(1) && !ink(1).hidden && !ink(1).layer.mask, @"untimed backing lights whole with its parent");
     check((row(0).accessibilityTraits & UIAccessibilityTraitSelected) && (row(1).accessibilityTraits & UIAccessibilityTraitSelected),
           @"a paused scrub selects both overlapping rows before the new display link's first callback");
     scrub(8050);
+    check(ink(0).hidden || !ink(0).alpha, @"the completed echo fades with its parent");
     check(row(0) && !(row(0).accessibilityTraits & UIAccessibilityTraitSelected) && (row(1).accessibilityTraits & UIAccessibilityTraitSelected),
           @"a paused scrub past the backing's end selects only the response on the first tick");
+    UILabel *(^dim)(UIView *) = ^UILabel *(UIView *line) {
+        return [[[line valueForKey:@"words"] firstObject] valueForKey:@"dim"];
+    };
+    BOOL (^outlined)(UIView *) = ^BOOL(UIView *line) {
+        return [[dim(line).attributedText attribute:NSStrokeWidthAttributeName atIndex:0 effectiveRange:NULL] doubleValue] > 0;
+    };
+    UIView *previous = row(0);
+    SGRSetLyricsStyle(@"outline");
+    HARNESS_AWAIT(row(0) && row(0) != previous && row(1));
+    check(!outlined(row(0)) && !outlined(child(0)) && outlined(row(1)), @"restyling fills past lead and echo, not the current sweep base");
+    scrub(1000);
+    check(outlined(row(0)) && outlined(child(0)) && outlined(row(1)) && ink(0).hidden,
+          @"rewinding resets the sweep base, the pre-cue echo and the upcoming line");
+    scrub(8050);
+    check(!outlined(row(0)) && !outlined(child(0)) && outlined(row(2)), @"jumping over a cue fills only past lines");
+    previous = row(0);
+    SGRSetLyricsVoiceRGB(SGRLyricsBacking, 0x00FFFF);
+    SGRSetLyricsColorMode(SGRLyricsColorCustom);
+    HARNESS_AWAIT(row(0) && row(0) != previous);
+    CGFloat red, green, blue, alpha;
+    check(!outlined(child(0)) && [dim(child(0)).textColor getRed:&red green:&green blue:&blue alpha:&alpha] &&
+          red == 0 && green == 1 && blue == 1 && alpha > 0 && alpha < 1,
+          @"completed Outline uses the custom backing hue at inactive brightness");
+    previous = row(0);
+    SGRSetLyricsColorMode(SGRLyricsColorWhite);
+    HARNESS_AWAIT(row(0) && row(0) != previous);
+    check(!outlined(child(0)) && [dim(child(0)).textColor getRed:&red green:&green blue:&blue alpha:&alpha] &&
+          red == 1 && green == 1 && blue == 1, @"white restyle keeps completed backing filled");
+    previous = row(0);
+    SGRSetLyricsColorMode(SGRLyricsColorDefault);
+    SGRSetLyricsStyle(@"neon");
+    HARNESS_AWAIT(row(0) && row(0) != previous);
     scrub(1000);
     void (^toggle)(BOOL) = ^(BOOL on) {
         UIView *old = row(0);
@@ -173,6 +216,9 @@ static void progressiveBackingChecks(UIWindow *window) {
           @"activating a co-starting lead preserves the pronunciation's in-flight reveal position");
     duet.layer.speed = 1;
     duet.layer.timeOffset = 0;
+    scrub(together.backing.end + 100);
+    check(backingVisible(child(2)) && ink(2) && !ink(2).hidden && !ink(2).layer.mask,
+          @"line-timed backing stays filled between its end and progressive collapse");
     SGHarnessPlayingTrack = @"backing-plain";
     SGKaraokeLine *plain = sungLine(0, @"Plain");
     plain.timing = SGKaraokeTimingNone;
@@ -194,8 +240,7 @@ static void progressiveBackingChecks(UIWindow *window) {
     scrub(63340);
     HARNESS_AWAIT(row(cue) && child(cue));
     BOOL (^echoLit)(void) = ^BOOL {
-        UIView *ink = [[[child(cue) valueForKey:@"words"] firstObject] valueForKey:@"lit"];
-        return ink && !ink.hidden && ink.alpha > 0 && child(cue).alpha > 0;
+        return ink(cue) && !ink(cue).hidden && ink(cue).alpha > 0 && child(cue).alpha > 0;
     };
     for (NSNumber *progressive in @[@NO, @YES]) {
         UIView *old = row(cue);
@@ -206,14 +251,14 @@ static void progressiveBackingChecks(UIWindow *window) {
         check(echoLit(), @"duet L24: paused seek into the backing lights its ink");
         [view arrangeAt:63380 glide:NO];
         [view syncSungRowsAt:63380];
-        check(backingVisible(child(cue)) && !echoLit() && (row(cue).accessibilityTraits & UIAccessibilityTraitSelected),
-              @"duet L24: backing dims at its exclusive end while the lead keeps singing");
+        check(backingVisible(child(cue)) && echoLit() && !ink(cue).layer.mask && (row(cue).accessibilityTraits & UIAccessibilityTraitSelected),
+              @"duet L24: backing holds its full fill at its exclusive end while the lead keeps singing");
         scrub(63340);
-        check(echoLit(), @"duet L24: a backward seek relights the echo");
+        check(echoLit() && ink(cue).layer.mask, @"duet L24: a backward seek resumes the echo sweep");
         scrub(64000);
-        check(!echoLit() && (row(cue).accessibilityTraits & UIAccessibilityTraitSelected) &&
+        check(echoLit() == !progressive.boolValue && (row(cue).accessibilityTraits & UIAccessibilityTraitSelected) &&
               (progressive.boolValue ? child(cue).alpha == 0 : backingVisible(child(cue))),
-              @"duet L24: paused forward seek leaves only the lead lit in either display mode");
+              @"duet L24: a paused forward seek retains the echo unless progressively collapsed");
     }
 
     SGHarnessPlayingTrack = @"backing-deadlines";
@@ -222,6 +267,40 @@ static void progressiveBackingChecks(UIWindow *window) {
     lead.backing = sungLine(20000, @"Harmony");
     lead.backing.end = 35000;
     SGKaraokeKeepLines(SGHarnessPlayingTrack, @[lead]);
+    scrub(35000);
+    HARNESS_AWAIT([row(0).accessibilityLabel isEqual:@"Long lead"]);
+    for (NSString *style in @[@"neon", @"outline"]) {
+        if (![SGRLyricsStyleNow() isEqual:style]) {
+            previous = row(0);
+            SGRSetLyricsStyle(style);
+            HARNESS_AWAIT(row(0) && row(0) != previous);
+        }
+        [UIView performWithoutAnimation:^{ scrub(35000); }];
+        CALayer *parent = row(0).layer;
+        CFTimeInterval start = [parent convertTime:CACurrentMediaTime() fromLayer:nil];
+        parent.speed = 0;
+        parent.timeOffset = start;
+        [CATransaction flush];
+        scrub(35500);
+        [CATransaction flush];
+        parent.timeOffset = start + 0.1;
+        [CATransaction flush];
+        CALayer *fading = child(0).layer.presentationLayer;
+        check(fading.opacity > 0 && fading.opacity < 0.8 && !ink(0).hidden && ink(0).alpha == 1 && !ink(0).layer.mask,
+              [NSString stringWithFormat:@"%@ completed ink stays filled during the progressive fade", style]);
+        parent.timeOffset = start + 1;
+        [CATransaction flush];
+        check(child(0).layer.presentationLayer.opacity == 0 && isinf([(SGRKaraokeLineView *)row(0) nextMotionAt:35500]),
+              @"settled collapse is hidden and does not keep the clock moving");
+        parent.speed = 1;
+        parent.timeOffset = 0;
+        scrub(19000);
+        check(child(0).alpha == 0 && (ink(0).hidden || !ink(0).alpha), @"rewinding while collapsed clears completed ink");
+        scrub(19700);
+        check(backingVisible(child(0)) && (ink(0).hidden || !ink(0).alpha), @"a pre-cue reveal never shows stale fill");
+        scrub(20200);
+        check(!ink(0).hidden && ink(0).layer.mask, @"the revealed backing sweeps again");
+    }
     SGHarnessPause(NO);
     for (NSNumber *boundary in @[@19700, @35500]) {
         SGHarnessStartClock(boundary.integerValue - 5000, 1, -1, 0);

@@ -6,6 +6,7 @@ UIViewController *SGNowPlayingBarSettingsPage(void) {
     return [[SGModPage alloc] initWithTitle:SGL(@"settings.player.mini_player.header", @"Mini player") intro:SGRestartNote sections:@[
         SGSection(nil, @[
             SGHideRow(SGL(@"settings.nowplayingbar.hide_connect.title", @"Hide the device button"), nil, SGHideBarConnect),
+            SGHideRow(SGL(@"settings.nowplayingbar.hide_progress.title", @"Hide the progress bar"), nil, SGHideBarProgress),
             SGShownRow(SGL(@"settings.nowplayingbar.listening_banner.title", @"“Listening on” banner"), nil, SGHideListeningBanner),
         ]),
         SGSection(SGL(@"settings.nowplayingbar.spotify_flags.header", @"Spotify's flags"), @[

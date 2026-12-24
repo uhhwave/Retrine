@@ -2,6 +2,7 @@
 #import "Localization.h"
 #import "ArtistDownloadsUI.h"
 #import "ArtistCatalogAppend.h"
+#import "ArtistReleaseState.h"
 #import "ArtistMetadata.h"
 #import "ArtistDownloadSession.h"
 #import "PlaylistDownloads.h"
@@ -102,11 +103,8 @@ static void SAPAfterDialogDismissal(UIAlertController *dialog,dispatch_block_t c
     NSDictionary *items=self.playlistItemSnapshot[@"album_states"][uri];
     BOOL registered=[native[@"state"]isEqual:@"downloaded"];
     if(registered){NSMutableDictionary *live=[(items?:native)mutableCopy];live[@"state"]=@"downloaded";live[@"phase"]=@"downloaded";live[@"progress"]=@1;live[@"active"]=@NO;return live;}
-    if([native[@"active"]boolValue]){
-        if(!items)return native;NSMutableDictionary *live=[native mutableCopy];
-        for(NSString *key in @[@"progress",@"downloaded_tracks",@"total_tracks",@"known_tracks",@"playlist_download",@"playlist_uri",@"playlist_name"])if(items[key])live[key]=items[key];return live;
-    }
-    for(NSDictionary *job in [self.playlistSnapshot[@"jobs"]reverseObjectEnumerator])if([job[@"active"]boolValue] && ([job[@"queued"]boolValue] || ![job[@"submitted"]boolValue]) && [job[@"release_uris"]containsObject:uri])return @{@"state":@"partial",@"phase":[job[@"queued"]boolValue]?@"queued":@"preparing",@"active":@YES,@"progress":@0,@"playlist_name":job[@"playlist_name"]?:SAPCategoryTitle(@"Playlist"),@"playlist_download":@YES,@"download_source":@"playlist"};
+    NSDictionary *active=SAPArtistActiveReleaseState(uri,native,items,self.playlistSnapshot[@"jobs"]);
+    if(active)return active;
     NSMutableDictionary *live=[(items?:native)mutableCopy];
     if([items[@"state"]isEqual:@"downloaded"]){
         // File availability is not the album's native offline registration.
@@ -317,26 +315,23 @@ static void SAPAfterDialogDismissal(UIAlertController *dialog,dispatch_block_t c
     UIView *indicator=self.selecting?SAPArtistStateIcon(selected?@"checkmark.circle.fill":@"circle",selected?UIColor.systemGreenColor:UIColor.secondaryLabelColor,selected?SAPL(@"settings.pixie.selection.selected",@"Selected"):SAPL(@"settings.pixie.selection.not_selected",@"Not selected")):[(SAPArtistReleaseCell *)cell indicatorForState:state];
     cell.accessibilityTraits=UIAccessibilityTraitButton|(self.selecting&&selected?UIAccessibilityTraitSelected:0);
     NSString *phase=state[@"phase"];
-    if([kind isEqual:@"downloaded"]) {subtitle=[subtitle stringByAppendingString:@" · Downloaded"];}
-    else if([state[@"can_continue"]boolValue])subtitle=[subtitle stringByAppendingString:@" · Stopped"];
+    NSString *status=SAPArtistReleaseStatus(state);
+    if(status){
+        NSUInteger total=[state[@"total_tracks"]unsignedIntegerValue];
+        if(total && [kind isEqual:@"partial"] && SAPArtistReleaseDownloading(state) && ![state[@"can_continue"]boolValue] && ![state[@"stopping"]boolValue])
+            subtitle=[subtitle stringByAppendingFormat:@" · %@",SAPArtistTrackCounter([state[@"downloaded_tracks"]unsignedIntegerValue],total)];
+        subtitle=[subtitle stringByAppendingFormat:@" · %@",status];
+    }
     else if([phase isEqual:@"failed"]){}
     else if([phase isEqual:@"unverified"])subtitle=[subtitle stringByAppendingString:SAPL(@"settings.pixie.album.checking_suffix",@" · Checking album offline status…")];
     else if([phase isEqual:@"unregistered"])subtitle=[subtitle stringByAppendingString:SAPL(@"settings.pixie.album.unregistered_suffix",@" · Tracks available; album not downloaded")];
     else if([phase isEqual:@"registering"])subtitle=[subtitle stringByAppendingString:SAPL(@"settings.pixie.album.registering_suffix",@" · Registering album for offline…")];
-    else if([phase isEqual:@"stopping"] || [state[@"stopping"]boolValue])subtitle=[subtitle stringByAppendingString:@" · Stopping…"];
-    else if([phase isEqual:@"queued"])subtitle=[subtitle stringByAppendingString:@" · Queued"];
-    else if([phase isEqual:@"preparing"])subtitle=[subtitle stringByAppendingString:@" · Preparing…"];
     else if([phase isEqual:@"waiting"])subtitle=[subtitle stringByAppendingString:SAPL(@"settings.pixie.playlist.waiting_suffix",@" · Waiting for Spotify…")];
     else if([kind isEqual:@"partial"]) {
         NSUInteger done=[state[@"downloaded_tracks"]unsignedIntegerValue],total=[state[@"total_tracks"]unsignedIntegerValue];
-        if([phase isEqual:@"downloading"] || (!phase.length && [state[@"active"]boolValue])) {
-            NSString *progress=total?[SAPArtistTrackCounter(done,total) stringByAppendingString:@" · Downloading…"]:@"Downloading…";
-            subtitle=[subtitle stringByAppendingFormat:@" · %@",progress];
-        } else {
-            NSString *progress=total?[SAPArtistTrackCounter(done,total) stringByAppendingString:SAPL(@"settings.pixie.progress.partial_suffix",@" · Partially downloaded")]:SAPL(@"settings.pixie.progress.partial",@"Partially downloaded");
-            subtitle=[subtitle stringByAppendingFormat:@" · %@",progress];
-        }
-    } else if([phase isEqual:@"downloading"] || (!phase.length && [state[@"active"]boolValue]))subtitle=[subtitle stringByAppendingString:@" · Downloading…"];
+        NSString *progress=total?[SAPArtistTrackCounter(done,total) stringByAppendingString:SAPL(@"settings.pixie.progress.partial_suffix",@" · Partially downloaded")]:SAPL(@"settings.pixie.progress.partial",@"Partially downloaded");
+        subtitle=[subtitle stringByAppendingFormat:@" · %@",progress];
+    }
     if([state[@"playlist_download"]boolValue])subtitle=[subtitle stringByAppendingFormat:SAPL(@"settings.pixie.playlist.in_suffix",@" · In %@"),state[@"playlist_name"]?:SAPL(@"settings.pixie.playlist.fallback",@"playlist")];
     if([state[@"error"]length])subtitle=[subtitle stringByAppendingFormat:@" · %@",state[@"error"]];
     if(!reuseContent || ![old.secondaryText isEqual:subtitle]){content.secondaryText=subtitle;cell.contentConfiguration=content;}

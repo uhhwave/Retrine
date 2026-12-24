@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Build the prebuilt kit a Linux IPA assembly uses, and check one against its digests, manifest and sources."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor
 import gzip
 import hashlib
 import importlib.util
@@ -326,7 +325,7 @@ def build(out, driver=False):
     import patch_export
     import patch_key_request_mode
     import patch_native_trace
-    from companion_build import build_companion, companion_identity
+    from companion_build import build_companions, companion_identity
     from pixie_target import PROFILES
 
     inputs = compiled_inputs_sha256()
@@ -370,9 +369,7 @@ def build(out, driver=False):
             path = f"pixie/companions/spotify-{profile.version}-{profile.build}.dylib"
             companions.append({"path": path, **companion_identity(profile)})
             jobs.append((stage / path, Path(directory) / "companion-work" / Path(path).stem, profile))
-        with ThreadPoolExecutor(max_workers=min(len(jobs), os.cpu_count() or 4)) as pool:
-            for future in [pool.submit(build_companion, *job) for job in jobs]:
-                future.result()
+        build_companions(jobs)
 
         if compiled_inputs_sha256() != inputs:
             raise ValueError("compiled inputs changed during the kit build")

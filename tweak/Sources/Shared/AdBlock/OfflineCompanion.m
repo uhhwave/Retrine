@@ -53,13 +53,18 @@ static SGOfflineAPI offlineAPI(void) {
     }
 
     SGOfflineAPI found = {0};
+    bool scanComplete = true;
     uint32_t count = _dyld_image_count();
     for (uint32_t i = 0; i < count; i++) {
         const char *path = _dyld_get_image_name(i);
         if (!path || strcmp(strrchr(path, '/') ? strrchr(path, '/') + 1 : path, SGOfflineCompanionImageName)) continue;
         const void *image = _dyld_get_image_header(i);
         void *handle = dlopen(path, RTLD_LAZY | RTLD_NOLOAD);
-        if (!handle) continue;
+        if (!handle) {
+            // An add-image callback can precede NOLOAD visibility without another generation change.
+            scanComplete = false;
+            continue;
+        }
         void *admitted = dlsym(handle, "SAPRuntimeProfileAdmitted");
         void *legacy = dlsym(handle, "SAPRewriteOfflineAccountAttributes");
         void *status = dlsym(handle, "SAPRewriteOfflineAccountAttributesWithStatus");
@@ -82,7 +87,7 @@ static SGOfflineAPI offlineAPI(void) {
     if (found.admitted) {
         publishedAPI = found;
         atomic_store_explicit(&apiReady, true, memory_order_release);
-    } else {
+    } else if (scanComplete) {
         atomic_store_explicit(&inspectedGeneration, scanGeneration, memory_order_release);
     }
     pthread_mutex_unlock(&lock);

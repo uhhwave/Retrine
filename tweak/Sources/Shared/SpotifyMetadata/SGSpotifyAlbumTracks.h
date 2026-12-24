@@ -20,3 +20,16 @@ static inline NSDictionary *SGSpotifyVisitAlbum(NSData *json, BOOL (^visit)(NSSt
     }
     return album;
 }
+
+static inline dispatch_block_t SGSpotifyLoadAlbumTracks(NSString *path, void (^done)(NSArray *, NSDictionary *)) {
+    return SGSpotifyMetadataRequest(path, nil, ^(NSData *data, NSInteger status, NSError *error) {
+        NSMutableArray *tracks = [NSMutableArray array];
+        NSMutableDictionary *metadata = [NSMutableDictionary dictionary];
+        BOOL valid = !error && status == 200 && SGSpotifyVisitAlbum(data, ^BOOL(NSString *uri, NSString *title, NSUInteger number) {
+            [tracks addObject:uri];
+            if (title.length) metadata[uri] = @[title, @""];
+            return YES;
+        });
+        dispatch_async(dispatch_get_main_queue(), ^{ done(valid ? tracks : nil, metadata); });
+    });
+}

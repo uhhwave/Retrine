@@ -22,3 +22,7 @@ With the normal IPA plist, the check expects no rows for the supported versions 
 9.2.6, 9.2.10). For 9.1.78, 9.1.88 and 1.0, the only warning lists the six supported versions.
 It renders the settings and category rows, checks the welcome switch layout and default,
 and finishes the tour to verify the opt-in is persisted separately from Premium.
+
+The same script runs `whatsnew-check` in all eight languages and once right to left: the What's New sheet
+375 pt wide from the smallest text size to the largest, then presented. The changelog, the community caption,
+the Discord and Telegram buttons and Continue must not overlap or be cut, and both buttons must open their link.

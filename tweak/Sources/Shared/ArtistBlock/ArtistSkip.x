@@ -3,6 +3,7 @@
 #import "Core/SGCore.h"
 #import "ArtistBlock.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Player/SongMenuURI.h"
 #import "Headers/SPTNowPlayingPlaybackController.h"
 #import "Shared/WireGuard/SGWGABI.h"
 #import <os/lock.h>
@@ -30,7 +31,7 @@ static NSSet<NSString *> *eligibleCredits(SPTPlayerTrack *track) {
 static BOOL blocked(SPTPlayerTrack *track, NSString *songEdit, NSString *artistEdit) {
     NSString *uri = SGURIString(track.URI);
     if (!uri.length) return NO;
-    if (songEdit) return [songEdit isEqual:uri] && SGSongBlocked(uri);
+    if (songEdit) return [songEdit isEqual:SGSongMenuCanonicalURI(uri)] && SGSongBlocked(uri);
     if (!artistEdit && SGSongBlocked(uri)) return YES;
     for (NSString *credit in eligibleCredits(track)) {
         if ((!artistEdit || [artistEdit isEqual:credit]) && SGArtistBlocked(credit)) return YES;

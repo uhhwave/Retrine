@@ -150,7 +150,8 @@ static NSArray<NSString *> *textsOf(NSArray<SGKaraokeLine *> *lines) {
             SGLyricsTranslateWithClaude(track, lines, to, done);
         });
         if (openai) offer(SGL(@"settings.lyricstools.menu.openai", @"Translate with your AI service"), @"cpu",
-                          SGL(@"settings.lyricstools.menu.openai.subtitle", @"Sends the lyrics to the service you set"),
+                          [NSString stringWithFormat:@"%@ · %@", SGL(@"settings.translation.ai.openai.title", @"OpenAI-compatible"),
+                           SGL(@"settings.lyricstools.menu.openai.subtitle", @"Sends the lyrics to the service you set")],
                           ^(NSArray<SGKaraokeLine *> *lines, NSString *track, NSString *to, SGRTranslated progress, SGRTranslated done) {
             SGLyricsTranslateWithOpenAI(track, lines, to, done);
         });

@@ -5,7 +5,7 @@
 //                       come, its incoming window at its start until playback passes it (PlayerControls.x hands
 //                       over the slider)
 //     the queue         the kind of the next blend over Playing Next's first row (PlayerQueue.m)
-//     the cover         both songs on one stage during the overlap, then the cover back (PlayerArtwork.x lends it)
+//     the artwork       one dissolve on the cover (PlayerArtwork.x) or the animated field (PlayerMotion.x)
 //
 // The band and the stage need the windows' times (`timesKnown`); the queue shows the kind whenever facts exist.
 // Only the playing -> next pair has facts, so only the first row is annotated.
@@ -17,7 +17,6 @@
 
 // Whether `track` is the facts' song `uri`: the same URI and, where both carry one, the same queue UID.
 BOOL SGRMixTrackIs(SPTPlayerTrack *track, NSString *uri, NSString *uid);
-NSString *SGRPlayerTrackUID(SPTPlayerTrack *track);
 // Transitions in the queue, as the AutoMix page last stored it.
 BOOL SGRMixShowsQueue(void);
 // A progress bar's slider laid out (PlayerControls.x): its own bands, put into it once, follow the facts and its
@@ -54,3 +53,15 @@ SGRArtworkLease *SGRPlayerAcquireArtwork(SGRMixPage *page, UIView *stage);
 void SGRPlayerUpdateArtwork(SGRArtworkLease *lease, NSString *uri, NSString *uid, UIImage *discPrint);
 void SGRPlayerReleaseArtwork(SGRArtworkLease *lease);
 BOOL SGRPlayerMorphHoldsCover(void);
+
+// PlayerMotion owns the two pictures and promotes the incoming poster only at handback.
+@interface SGRMixMotion : NSObject
+@property(nonatomic, readonly) UIView *field;
+@property(nonatomic, readonly) UIView *incoming;
+@property(nonatomic, readonly) UIImage *poster;
+- (BOOL)validForIncoming:(BOOL)incoming;
+- (void)show:(CGFloat)opacity;
+- (void)finish:(BOOL)incoming;
+@end
+SGRMixMotion *SGRPlayerAcquireMixMotion(SGTransitionFacts *plan, UIImage *cover);
+UIImage *SGRPlayerMixCoverPoster(UIView *cover);

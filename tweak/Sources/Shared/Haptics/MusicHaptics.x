@@ -39,6 +39,7 @@
 #import <stdatomic.h>
 #import "Core/SGCore.h"
 #import "Shared/Player/SpeedPitch.h"
+#import "Shared/AudioEffects/AudioEffects.h"
 #import "Shared/Player/SGPCMRead.h"
 #import "Shared/Player/SGAudioFormat.h"
 #import "Haptics.h"
@@ -178,9 +179,10 @@ static OSStatus rendered(void *refCon, AudioUnitRenderActionFlags *flags, const 
 
     uint64_t hostTime = (timestamp->mFlags & kAudioTimeStampHostTimeValid) ? timestamp->mHostTime : mach_absolute_time();
     unsigned headBefore = atomic_load_explicit(&sg_ring.head, memory_order_relaxed);
+    BOOL alone = frames <= kMonoFrames && SGAudioMusicAlone(timestamp->mHostTime, sg_mono, frames);
     for (UInt32 done = 0; done < frames;) {
         UInt32 count = MIN(frames - done, (UInt32)kMonoFrames);
-        for (UInt32 i = 0; i < count; i++) {
+        for (UInt32 i = 0; !alone && i < count; i++) {
             UInt32 at = (done + i) * stride;
             sg_mono[i] = 0.5f * (SGPCMReadSample(left, at, bytes, isFloat, fraction) + SGPCMReadSample(right, at + rightOffset, bytes, isFloat, fraction));
         }

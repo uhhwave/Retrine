@@ -71,6 +71,7 @@ static CFAbsoluteTime sg_armedAt;
 // Lyrics are picked and the player is not paused: only then does the timer run.
 static BOOL sg_running;
 static void tick(void);
+static void tickPrepared(NSString *preparedID, UIImage *preview);
 
 // Looks again on main, while the timer runs, for something other than the clock that changes the artwork.
 static void tickSoon(void) {
@@ -118,11 +119,14 @@ static NSString *sg_shownID;   // the artwork handed over last, nil for none; re
 // Under sg_lock: the next line and its scheduled work. After cancellation only the need to rebuild survives.
 static NSString *sg_aheadID;
 static SGLockLine *sg_aheadLine;
+static UIImage *sg_aheadPreview;
+static NSString *sg_pendingID; // the ID instance identifies one handoff, even after a seek away and back
 static BOOL sg_previewScheduled, sg_clipScheduled, sg_rebuildAhead;
 static BOOL sg_aheadCostly;    // its clip has many frames
 static MPMediaItemArtwork *sg_stillArtwork; // main thread: one ordinary artwork for sg_shownID, including ready-frame resends
 static UIImage *sg_stillPreview; // last ready lyric frame in this generation, under sg_lock
 static NSString *sg_stillPreviewID; // artworkID corresponding to sg_stillPreview, under sg_lock
+static NSCache<NSString *, UIImage *> *sg_previews;
 static NSMutableSet<NSString *> *sg_stillPendingIDs; // pending cold ordinary renders in sg_renderGeneration, under sg_lock
 static NSObject *sg_lock;
 static dispatch_queue_t sg_queue;   // writes the clips, one at a time
@@ -163,6 +167,7 @@ static void clearAheadLocked(BOOL rebuildOnDemand) {
     sg_rebuildAhead = rebuildOnDemand && (sg_aheadLine || sg_rebuildAhead);
     sg_aheadID = nil;
     sg_aheadLine = nil;
+    sg_aheadPreview = nil;
     sg_aheadCostly = NO;
     sg_prefetch = nil;
     sg_previewScheduled = sg_clipScheduled = NO;
@@ -171,6 +176,7 @@ static void clearAheadLocked(BOOL rebuildOnDemand) {
 static void invalidateRenders(void) {
     @synchronized (sg_lock) {
         sg_renderGeneration++;
+        sg_pendingID = nil;
         clearAheadLocked(NO);
         sg_stillPreview = nil;
         sg_stillPreviewID = nil;
@@ -184,10 +190,23 @@ static BOOL stillShown(NSString *artworkID) {
     }
 }
 
-static void setShown(NSString *artworkID) {
+static UIImage *readyLocked(NSString *artworkID) {
+    if ([sg_stillPreviewID isEqual:artworkID]) return sg_stillPreview;
+    if (sg_aheadPreview && [sg_aheadID isEqual:artworkID]) return sg_aheadPreview;
+    return [sg_previews objectForKey:artworkID];
+}
+
+static void setShown(NSString *artworkID, UIImage *ready) {
     @synchronized (sg_lock) {
         if (![artworkID isEqual:sg_shownID]) sg_stillArtwork = nil;
         sg_shownID = artworkID;
+        // A prefetched preview can go straight to MediaPlayer without an ordinary artwork request.
+        if (artworkID && !ready) ready = readyLocked(artworkID);
+        sg_pendingID = nil;
+        if (ready) {
+            sg_stillPreview = ready;
+            sg_stillPreviewID = artworkID;
+        }
         clearAheadLocked(NO);
     }
 }
@@ -220,11 +239,19 @@ static void enqueueClip(void (^job)(void), BOOL prefetch) {
     }
 }
 
+// The outgoing picture stays visible during a handoff, but its playback interval has ended.
+static BOOL currentClipLocked(NSString *artworkID, SGLockLine *line) {
+    return !sg_pendingID && [artworkID isEqual:sg_shownID] && currentLineLocked(line);
+}
+
+static BOOL currentClip(NSString *artworkID, SGLockLine *line) {
+    @synchronized (sg_lock) { return currentClipLocked(artworkID, line); }
+}
+
 static BOOL stillWanted(NSString *artworkID, SGLockLine *line) {
     @synchronized (sg_lock) {
+        if (line != sg_aheadLine) return currentClipLocked(artworkID, line);
         if (!currentLineLocked(line)) return NO;
-        if ([artworkID isEqualToString:sg_shownID]) return YES;
-        if (line != sg_aheadLine) return NO;
         if (sg_clipRequests.count || CFAbsoluteTimeGetCurrent() - sg_askedAt > kDemandWindow) {
             sg_clipScheduled = NO;
             return NO;
@@ -232,8 +259,6 @@ static BOOL stillWanted(NSString *artworkID, SGLockLine *line) {
         return YES;
     }
 }
-// Previews drawn ahead, by artwork ID.
-static NSCache<NSString *, UIImage *> *sg_previews;
 // Keep the composed still with its animated offer. MediaPlayer falls back to the ordinary artwork
 // while changing clips; leaving Spotify's cover there makes every lyric change flash that cover.
 static char sg_stillKey, sg_nativeKey;
@@ -262,14 +287,12 @@ static CGImageRef newBackdrop(SGLockLine *line, CGSize size) CF_RETURNS_RETAINED
 
 // Only on sg_previewQueue, including misses from the synchronous ordinary-artwork handler.
 // Moving artwork that will not read uses the selected fallback background.
-static UIImage *previewFor(NSString *artworkID, SGLockLine *line, CGSize size) {
-    if (!currentLine(line)) return nil;
-    UIImage *preview = [sg_previews objectForKey:artworkID];
-    if (!preview) {
-        @synchronized (sg_lock) {
-            if (currentLineLocked(line) && sg_stillPreview && [sg_stillPreviewID isEqualToString:artworkID])
-                preview = sg_stillPreview;
-        }
+static UIImage *previewFor(NSString *artworkID, SGLockLine *line, BOOL preparing) {
+    CGSize size = line.size;
+    UIImage *preview;
+    @synchronized (sg_lock) {
+        if (!currentLineLocked(line) || (preparing && sg_pendingID != artworkID)) return nil;
+        preview = readyLocked(artworkID);
     }
     BOOL miss = !preview;
     if (!preview) {
@@ -288,18 +311,43 @@ static UIImage *previewFor(NSString *artworkID, SGLockLine *line, CGSize size) {
         CGImageRelease(frame);
     }
     @synchronized (sg_lock) {
-        if (!currentLineLocked(line)) return nil;
+        if (!currentLineLocked(line) || (preparing && sg_pendingID != artworkID)) return nil;
         if (miss && preview) {
             CGImageRef image = preview.CGImage;
             [sg_previews setObject:preview forKey:artworkID cost:CGImageGetBytesPerRow(image) * CGImageGetHeight(image)];
         }
-        // Even a late outgoing frame is a usable synchronous fallback when this generation has none yet.
-        if (preview && (!sg_stillPreview || [artworkID isEqual:sg_shownID])) {
+        if ([artworkID isEqual:sg_aheadID]) sg_aheadPreview = preview;
+        else if (!preparing && preview && (!sg_stillPreview || [artworkID isEqual:sg_shownID])) {
             sg_stillPreview = preview;
             sg_stillPreviewID = artworkID;
         }
     }
     return preview;
+}
+
+// Hold a live offer only while the screen is following previews. Recheck the clock after drawing:
+// another seek or a short line can overtake the render, and a failed draw must not stall playback.
+static BOOL preparePreview(NSString *artworkID, SGLockLine *line, UIImage **ready) {
+    @synchronized (sg_lock) {
+        if (!sg_previewAskedAt || CFAbsoluteTimeGetCurrent() - sg_previewAskedAt > kDemandWindow) return NO;
+        *ready = readyLocked(artworkID);
+        if (*ready) return NO;
+        if ([sg_pendingID isEqual:artworkID]) return YES;
+        sg_pendingID = artworkID;
+    }
+    dispatch_async(sg_previewQueue, ^{
+        UIImage *image = previewFor(artworkID, line, YES);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            @synchronized (sg_lock) {
+                if (sg_pendingID != artworkID) return;
+            }
+            tickPrepared(artworkID, image);
+            @synchronized (sg_lock) {
+                if (sg_pendingID == artworkID) sg_pendingID = nil;
+            }
+        });
+    });
+    return YES;
 }
 
 // On sg_queue. A clip drawn ahead is found on disk and handed over at once. Over moving artwork that will not
@@ -376,9 +424,9 @@ static void scheduleAhead(void) {
             return;
         }
         NSString *artworkID = sg_aheadID;
-        if (!sg_previewScheduled && time - sg_previewAskedAt <= kDemandWindow) {
+        if (!sg_previewScheduled && sg_previewAskedAt && time - sg_previewAskedAt <= kDemandWindow) {
             sg_previewScheduled = YES;
-            dispatch_async(sg_previewQueue, ^{ previewFor(artworkID, line, line.size); });
+            dispatch_async(sg_previewQueue, ^{ previewFor(artworkID, line, NO); });
         }
         if (!sg_clipScheduled && time - sg_askedAt <= kDemandWindow && !(sg_aheadCostly && warm)) {
             sg_clipScheduled = YES;
@@ -427,14 +475,15 @@ static MPMediaItemAnimatedArtwork *artworkFor(NSString *artworkID, SGLockLine *l
                 SGLockMotionNoteDemand();
             }
             // One drawn ahead is handed over at once, as Apple asks of a preview; only a miss waits for drawing.
-            UIImage *ready = [sg_previews objectForKey:artworkID];
+            UIImage *ready;
+            @synchronized (sg_lock) { ready = readyLocked(artworkID); }
             if (ready) {
                 completion(ready);
                 scheduleAhead();
                 return;
             }
             dispatch_async(sg_previewQueue, ^{
-                completion(previewFor(artworkID, line, size));
+                completion(previewFor(artworkID, line, NO));
                 scheduleAhead();
                 static NSUInteger told;
                 if (told++ < 10) SGLog(@"lock lyrics: preview of %@ was not drawn ahead", artworkID);
@@ -442,7 +491,7 @@ static MPMediaItemAnimatedArtwork *artworkFor(NSString *artworkID, SGLockLine *l
         }
         videoAssetFileURLRequestHandler:^(CGSize wanted, void (^completion)(NSURL *)) {
             // A late ask for a line already gone by must not keep the next lines drawn ahead.
-            if (!currentLine(line) || !stillShown(artworkID)) { completion(nil); return; }
+            if (!currentClip(artworkID, line)) { completion(nil); return; }
             sg_askedAt = CFAbsoluteTimeGetCurrent();
             SGLockMotionNoteDemand();
             void (^deliver)(NSURL *) = ^(NSURL *url) {
@@ -451,11 +500,11 @@ static MPMediaItemAnimatedArtwork *artworkFor(NSString *artworkID, SGLockLine *l
                     // Check the playback clock at delivery for every moving-artwork request.
                     dispatch_async(dispatch_get_main_queue(), ^{
                         if (stillShown(artworkID)) tick();
-                        completion(currentLine(line) && stillShown(artworkID) ? url : nil);
+                        completion(currentClip(artworkID, line) ? url : nil);
                         scheduleAhead();
                     });
                 } else {
-                    completion(currentLine(line) && stillShown(artworkID) ? url : nil);
+                    completion(currentClip(artworkID, line) ? url : nil);
                     scheduleAhead();
                 }
             };
@@ -463,7 +512,7 @@ static MPMediaItemAnimatedArtwork *artworkFor(NSString *artworkID, SGLockLine *l
             NSURL *file = clipFile(artworkID);
             BOOL hit;
             @synchronized (sg_lock) {
-                hit = currentLineLocked(line) && [artworkID isEqual:sg_shownID] &&
+                hit = currentClipLocked(artworkID, line) &&
                     [line.trackID isEqualToString:sg_diskTrack] && [NSFileManager.defaultManager fileExistsAtPath:file.path];
                 if (hit && !line.motion) sg_cachedHandoffs++;
             }
@@ -489,8 +538,7 @@ static MPMediaItemAnimatedArtwork *artworkFor(NSString *artworkID, SGLockLine *l
         BOOL start = NO;
         @synchronized (sg_lock) {
             if (!currentLineLocked(line)) return nil;
-            UIImage *ready = [sg_previews objectForKey:artworkID];
-            if (!ready && sg_stillPreview && [sg_stillPreviewID isEqualToString:artworkID]) ready = sg_stillPreview;
+            UIImage *ready = readyLocked(artworkID);
             if (ready) {
                 if ([artworkID isEqual:sg_shownID]) {
                     sg_stillPreview = ready;
@@ -508,7 +556,7 @@ static MPMediaItemAnimatedArtwork *artworkFor(NSString *artworkID, SGLockLine *l
         // Callers include main-thread cover readers. A miss never renders or waits on this thread;
         // keep the last lyric frame (or nothing on first demand), never Spotify's plain cover.
         if (start) dispatch_async(sg_previewQueue, ^{
-            UIImage *image = previewFor(artworkID, line, size);
+            UIImage *image = previewFor(artworkID, line, NO);
             @synchronized (sg_lock) {
                 if (line.generation == sg_renderGeneration) [sg_stillPendingIDs removeObject:artworkID];
             }
@@ -532,6 +580,7 @@ static MPMediaItemAnimatedArtwork *artworkFor(NSString *artworkID, SGLockLine *l
 %hook MPNowPlayingInfoCenter
 - (NSDictionary *)nowPlayingInfo {
     NSDictionary *info = %orig;
+    if (self != MPNowPlayingInfoCenter.defaultCenter) return info;
     id shown = info[MPMediaItemPropertyArtwork];
     id native = nativeArtwork(shown);
     if (native == shown) return info;
@@ -541,6 +590,10 @@ static MPMediaItemAnimatedArtwork *artworkFor(NSString *artworkID, SGLockLine *l
     return source;
 }
 - (void)setNowPlayingInfo:(NSDictionary *)info {
+    if (self != MPNowPlayingInfoCenter.defaultCenter) {
+        %orig;
+        return;
+    }
     if (@available(iOS 26.0, *)) {
     id supplied = info[MPMediaItemPropertyArtwork], native = nativeArtwork(supplied);
     id animated = info[MPNowPlayingInfoProperty3x4AnimatedArtwork];
@@ -571,6 +624,7 @@ static MPMediaItemAnimatedArtwork *artworkFor(NSString *artworkID, SGLockLine *l
 %end
 
 static NSString *sg_shownURI;
+static NSString *sg_shownTrack;
 static BOOL sg_deferredClear;
 
 static void clearDeferredOrShown(BOOL trackChange, BOOL unconditional, NSString *title) {
@@ -578,6 +632,7 @@ static void clearDeferredOrShown(BOOL trackChange, BOOL unconditional, NSString 
     sg_armedValid = NO;
     invalidateRenders();
     sg_shownURI = nil;
+    sg_shownTrack = nil;
     if (!sg_shownID) {
         if (unconditional && sg_deferredClear) {
             sg_deferredClear = NO;
@@ -585,7 +640,7 @@ static void clearDeferredOrShown(BOOL trackChange, BOOL unconditional, NSString 
         }
         return;
     }
-    setShown(nil);
+    setShown(nil, nil);
     if (trackChange) {
         sg_deferredClear = YES;
         SGNowPlayingClearExtrasForTrack(@"lyrics", title);
@@ -737,7 +792,7 @@ static SGLockLine *lineAt(NSArray<SGKaraokeLine *> *lines, NSInteger index, BOOL
 // negative for not until something else changes. Past a line's sung
 // end by SGKaraokeBreakMs, with the next line at least that far off, the line rests: it is let go and only the
 // next one shows, dimmed (as the artist row does in LockScreenLyrics.x).
-static NSTimeInterval update(void) {
+static NSTimeInterval update(NSString *preparedID, UIImage *preview) {
     if (@available(iOS 26.0, *)) {
         if (sg_settingsPending || !SGLockArtworkShowsLyrics(SGLockScreenArtwork())) return -1;
         SPTPlayerState *state = SGPlayerState();
@@ -817,8 +872,10 @@ static NSTimeInterval update(void) {
         }
         // A ms on, past the truncation of the position.
         NSTimeInterval wait = ms > 0 ? (ms + 1) / 1000.0 : -1;
-        BOOL nextFarOff = index + 1 == (NSInteger)lines.count || lines[index + 1].start - position > SGKaraokeBreakMs;
-        BOOL resting = index < 0 || (position > SGKaraokeSungEnd(lines[index]) + SGKaraokeBreakMs && nextFarOff);
+        BOOL last = index + 1 == (NSInteger)lines.count;
+        NSInteger restStart = index < 0 ? 0 : SGKaraokeSungEnd(lines[index]) + SGKaraokeBreakMs + 1;
+        NSInteger restEnd = last ? NSIntegerMax : lines[index + 1].start - SGKaraokeBreakMs;
+        BOOL resting = index < 0 || (position >= restStart && position < restEnd);
         SGLyricsClipStyle style = (SGLyricsClipStyle)SGInt(SGKeyLockScreenLyricsStyle, SGLyricsClipStill);
         SGLyricsClipLayout layout = (SGLyricsClipLayout)SGInt(SGKeyLockScreenLyricsLayout, SGLyricsClipLeft);
         BOOL dimmed = layout == SGLyricsClipOverArtwork && SGFlag(SGKeyLockScreenDimArtwork, NO);
@@ -897,29 +954,40 @@ static NSTimeInterval update(void) {
             subtitleSource = raw; subtitleIndex = index; subtitleRest = resting; subtitleEnabled = translationOn;
             subtitleTag = translationTag(translationAt(lines, index, resting));
         }
-        NSString *artworkID = [NSString stringWithFormat:@"%@-%ld%@%@%@-%@-%@-%@-%@", trackID, (long)index, resting ? @"r" : @"",
-                               subtitleTag, reading, sg_lyricsKey, coverToken, backgroundID, look];
+        NSString *(^identity)(NSInteger, BOOL, NSString *) = ^(NSInteger i, BOOL rest, NSString *subtitle) {
+            return [NSString stringWithFormat:@"%@-%ld%@%@%@-%@-%@-%@-%@", trackID, (long)i, rest ? @"r" : @"",
+                    subtitle, reading, sg_lyricsKey, coverToken, backgroundID, look];
+        };
+        NSString *artworkID = identity(index, resting, subtitleTag);
         recordArtArmed(state, trackID, lines, YES, rawPosition, delayMs, sampledAt);
         if ([artworkID isEqualToString:sg_shownID] && !sg_widgetCoverChanged) {
             @synchronized (sg_lock) {
+                sg_pendingID = nil;
                 if (!sg_rebuildAhead || !(sg_askedAt || sg_previewAskedAt)) return wait;
             }
         } else {
+            NSString *uri = SGURIString(state.track.URI);
+            SGLockLine *line = lineAt(lines, index, resting, motion, sg_cover, style, layout, textSize, face, dimmed, background, size);
+            BOOL prepared = [preparedID isEqual:artworkID];
+            UIImage *ready = prepared ? preview : nil;
+            if (!prepared && !state.isPaused && !sg_widgetCoverChanged && [sg_shownTrack isEqual:trackID] &&
+                [sg_shownURI isEqual:uri] && preparePreview(artworkID, line, &ready)) return wait;
             sg_widgetCoverChanged = NO;
             if (![sg_shownID hasPrefix:trackID]) SGLog(@"lock lyrics: lines offered for %@", trackID);
             if (motion && ![sg_shownID hasSuffix:[@"-" stringByAppendingString:look]]) SGLog(@"lock lyrics: the lines of %@ over %@", trackID, motion.lastPathComponent);
-            sg_shownURI = SGURIString(state.track.URI);
+            sg_shownURI = uri;
+            sg_shownTrack = trackID;
             sg_deferredClear = NO;
-            setShown(artworkID);
+            setShown(artworkID, ready);
             SGLockMotionShowPlain(NO);
-            SGNowPlayingSetExtras(@"lyrics", @{MPNowPlayingInfoProperty3x4AnimatedArtwork:
-                                                   artworkFor(artworkID, lineAt(lines, index, resting, motion, sg_cover, style, layout, textSize, face, dimmed, background, size))},
-                                  state.track.trackTitle);
+            SGNowPlayingSetExtras(@"lyrics", @{MPNowPlayingInfoProperty3x4AnimatedArtwork: artworkFor(artworkID, line)}, state.track.trackTitle);
         }
-        if (index + 1 < (NSInteger)lines.count) {
-            NSString *ahead = [NSString stringWithFormat:@"%@-%ld%@%@-%@-%@-%@-%@", trackID, (long)index + 1,
-                               translationTag(translationAt(lines, index + 1, NO)), reading, sg_lyricsKey, coverToken, backgroundID, look];
-            drawAhead(ahead, lineAt(lines, index + 1, NO, motion, sg_cover, style, layout, textSize, face, dimmed, background, size));
+        BOOL restAhead = !resting && position < restStart && restStart < restEnd;
+        BOOL resumeAhead = resting && index >= 0 && !last;
+        NSInteger upcoming = restAhead || resumeAhead ? index : index + 1;
+        if (upcoming < (NSInteger)lines.count) {
+            NSString *ahead = identity(upcoming, restAhead, translationTag(translationAt(lines, upcoming, restAhead)));
+            drawAhead(ahead, lineAt(lines, upcoming, restAhead, motion, sg_cover, style, layout, textSize, face, dimmed, background, size));
         }
         return wait;
     }
@@ -934,7 +1002,11 @@ static void stopTicking(void) {
 // Main thread, as everything the timer touches is. Offers the artwork for now and, while sg_running, arms the
 // timer for the next look; else stops it.
 static void tick(void) {
-    NSTimeInterval wait = update();
+    tickPrepared(nil, nil);
+}
+
+static void tickPrepared(NSString *preparedID, UIImage *preview) {
+    NSTimeInterval wait = update(preparedID, preview);
     if (!sg_running || wait < 0) {
         stopTicking();
         return;
@@ -1038,9 +1110,11 @@ static void startLyricsArtwork(BOOL replay) {
         static SGLyricsArtwork *observer;
         observer = [SGLyricsArtwork new];
         SGAddPlayerStateObserver(observer);
-        [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerSpeedDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-            [observer playerStateDidReport:SGPlayerState()];
-        }];
+        for (NSString *name in @[SGPlayerSpeedDidChangeNotification, SGPlayerSilenceTrimmedNotification]) {
+            [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+                [observer playerStateDidReport:SGPlayerState()];
+            }];
+        }
         [NSNotificationCenter.defaultCenter addObserverForName:SGNowPlayingInfoDidChangeNotification object:nil queue:nil
                                                     usingBlock:^(NSNotification *note) {
             if (SGLockArtworkShowsLyrics(SGLockScreenArtwork())) tick();

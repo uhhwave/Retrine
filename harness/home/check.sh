@@ -26,6 +26,8 @@ cc() {
 cc -DSGRHomeTopPicksShowAll=unusedShowAll -DSGRHomeArtworkSlots=unusedSlots -DSGRHomeLook=unusedLook -DSGRedesignAvailable=unusedAvailability -DSGGlassPaneKind=unusedPane \
     -c "$HERE/../home-podcasts/stubs.m" -o "$OUT/glass.o"
 cc "$HERE/check.m" "$HERE/../scene.m" "$OUT/glass.o" "$OUT/HomeHeader.m" "$OUT/HomeSections.m" "$SRC/Redesigned/Home/HomeShelves.m" \
+    "$SRC/Redesigned/Home/HomeFollowing.m" "$SRC/Redesigned/Artist/ReleaseCard.m" \
+    "$SRC/Shared/SpotifyMetadata/SGSpotifyReleases.m" "$SRC/Shared/AdBlock/Protobuf.m" \
     -I"$OUT" "$OUT/HomeHeadings.m" "$OUT/HomeTopPicks.m" \
     "$HERE/playing-colour.m" "$HERE/../shared/bars-player.m" "$SRC/Redesigned/Kit/SGRPlayingColour.m" \
     "$SRC/Redesigned/Kit/SGRStretchHero.m" "$SRC/Redesigned/Kit/SGRHeroVeil.m" \

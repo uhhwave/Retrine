@@ -17,6 +17,7 @@ import sys
 
 field = pathlib.Path(sys.argv[1]).read_text()
 motion = pathlib.Path(sys.argv[2]).read_text()
+artwork = pathlib.Path(sys.argv[2]).with_name("PlayerArtwork.x").read_text()
 lyrics = pathlib.Path(sys.argv[2]).with_name("PlayerLyrics.x").read_text()
 events = pathlib.Path(sys.argv[3]).read_text()
 out = pathlib.Path(sys.argv[4])
@@ -66,12 +67,19 @@ hold = one(r"^void SGRPlayerHoldField\(void\) \{\n.*?^\}\n", field, "SGRPlayerHo
 (out / "field.inc").write_text((region + "\n" + "\n".join(hooks) + "\n" + configure + hold).replace(STATE, "harnessAppState"))
 
 parts = []
+parts.append(one(r"^static UIScrollView \*coverPagerOf\(UIView \*view\) \{\n.*?^\}\n", artwork, "cover pager"))
+parts.append(one(r"^UIView \*SGRPlayerOpeningCoverList\(UIView \*overlay\) \{\n.*?^\}\n", artwork, "opening pager"))
+parts.append(one(r"^static inline BOOL SGRPlayerBackgroundFromArtwork\(.*?^\}\n", header, "artwork background"))
+parts.append(one(r"^static __weak CALayer \*sg_maskedCovers, \*sg_coverMask;$", motion, "cover mask ownership"))
+parts.append(one(r"^static void fadeCoverMask\(.*?^static void setCoverShown\(.*?^\}\n", motion, "cover mask"))
 parts.append(one(r"^static BOOL sg_overlayOwnsCover;.*?^void SGRPlayerMotionCoverReplaced\(BOOL replaced\) \{\n.*?^\}\n",
                  motion, "motion sleeve handoff"))
 parts.append(one(r"^static void replaceCoverList\(BOOL replaced\) \{\n.*?^\}\n", lyrics, "overlay sleeve handoff"))
-parts.append(one(r"^static BOOL sg_stageTakesCover;.*?^BOOL SGRPlayerCoverHidden\(void\) \{\n.*?^\}\n",
+parts.append(one(r"^BOOL SGRPlayerWantsStill\(void\);.*?^BOOL SGRPlayerMotionOwnsSlot\(UIView \*slot\) \{\n.*?^\}\n",
                  motion, "cover visibility policy"))
 for pattern, what in (
+        (r"^void SGRPlayerMotionFieldLaidOut\(void\) \{\n.*?^\}\n", "field layout"),
+        (r"^void SGRPlayerMotionCoverLaidOut\(void\) \{\n.*?^\}\n", "cover layout"),
         (r"^static void updateFieldCoverage\(void\) \{\n.*?^\}\n", "updateFieldCoverage"),
         (r"^static void cover\(BOOL covering\) \{\n.*?^\}\n", "cover"),
         (r"^void SGRPlayerMotionLyricsChanged\(void\) \{\n.*?^\}\n", "SGRPlayerMotionLyricsChanged"),
@@ -79,14 +87,21 @@ for pattern, what in (
         (r"^static BOOL consumerVisible\(void\) \{\n.*?^\}\n", "consumerVisible"),
         (r"^static BOOL brieflyUnseen\(void\) \{\n.*?^\}\n", "brieflyUnseen"),
         (r"^static BOOL alreadyShowing\(NSString \*track, NSURL \*file\) \{\n.*?^\}\n", "alreadyShowing"),
+        (r"^BOOL SGRPlayerWantsStill\(void\) \{\n.*?^\}\n", "full-screen policy"),
+        (r"^UIView \*SGRPlayerOpeningStill\(UIImage \*image, CGRect bounds\) \{\n.*?^\}\n", "opening still"),
+        (r"^static void ownMotion\(SGRPlayerMotionView \*view, NSString \*track, NSString \*name\) \{\n.*?^\}\n", "ownMotion"),
+        (r"^static void showBehind\(NSString \*track, NSString \*name, .*?^\}\n", "showBehind"),
         (r"^static BOOL showStill\(void\) \{\n.*?^\}\n", "showStill"),
         (r"^static void clipFailed\(NSString \*track\) \{\n.*?^\}\n", "clipFailed"),
         (r"^static void showInCover\(NSString \*track, NSURL \*file, UIImage \*poster\) \{\n.*?^\}\n", "showInCover"),
         (r"^static void show\(NSString \*track, NSURL \*file\) \{\n.*?^\}\n", "show"),
+        (r"^void SGRPlayerStillChanged\(void\) \{\n.*?^\}\n", "still mode switch"),
         (r"^static void lifecycleChanged\(NSNotificationName name\) \{\n.*?^\}\n", "lifecycleChanged"),
         (r"^BOOL SGRPlayerTrackHasNoClip\(void\) \{\n.*?^\}\n", "SGRPlayerTrackHasNoClip"),
         (r"^static BOOL beginTrack\(NSString \*track\) \{\n.*?^\}\n", "beginTrack")):
     parts.append(one(pattern, motion, what))
+parts.append(one(r"^static void clear\(BOOL animated\) \{\n.*?^\}\n", motion, "clear presentation")
+             .replace("static void clear(", "static void clearPresentation("))
 # The follower's answer for a walk, as a function.
 found = one(r"^    \} found:\^\(NSString \*uri, NSURL \*file\) \{\n(.*?)^    \}\];\n", motion, "the follower's found block")
 parts.append("static void motion_found(NSString *uri, NSURL *file) {\n" + found + "}\n")

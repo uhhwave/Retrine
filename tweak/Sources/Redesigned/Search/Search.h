@@ -9,7 +9,9 @@
 //                       only when asked for, no scrim; and the page's layout pass, which measures that spacing
 //     SearchCards.x     a featured opening row over compact category cards, giving under a press
 //     SearchResultColor.x  the top result's cover colors the results list and the header behind it, the top result
-//                       stands on a card, and the live suggestions are inked by what is typed
+//                       stands on a card (SearchTopCard.inc), and SearchActions.inc completes the field and folds
+//                       the other suggestions into one row of pills
+//     SearchFilterGlass.x  filter chips on Liquid Glass from iOS 26
 //     SearchSettings.m  the redesign's Search settings page
 //
 // Every hook installs only while Redesigned UI is on (SGRedesignedUI).
@@ -23,6 +25,8 @@
 // SearchCards.x: the category cards on tinted glass; off, they are Spotify's own.
 #define SGRKeySearchGlassCards @"spotifyglass.redesign.search.glassCards"
 #define SGRKeySearchResultColor @"spotifyglass.redesign.search.resultColor"
+#define SGRKeySearchTopCard @"spotifyglass.redesign.search.topCard"
+#define SGRKeySearchCompletion @"spotifyglass.redesign.search.completion"
 // Off until switched on, read on every layout of the page (SearchPage.x): Spotify's camera, which scans a Spotify Code,
 // beside the avatar on one glass capsule with it, its action Spotify's.
 #define SGRKeySearchSpotifyCodes @"spotifyglass.redesign.search.spotifyCodes"

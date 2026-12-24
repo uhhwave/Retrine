@@ -143,6 +143,8 @@ static inline BOOL timedVerse(SGKaraokeLine *line) {
     NSString *_extrasGlyph;   // the glyph _extras shows: translate while it has languages to offer, else ellipsis
     NSArray<SGKaraokeLine *> *_asking;        // the lines an AI service is writing pronunciations or notes for
     SGRSingButton *_sing;   // across from _extras
+    UIView *_rotateBox;
+    UIButton *_rotate;
     UIView *_statusBox;     // between the two: automatic translation's note, faded with the extras
     SGRTranslationStatusView *_status;
     UIButton *_loadFailure;

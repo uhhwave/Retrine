@@ -8,6 +8,7 @@
 #if __has_include("ArtistLogoBinding.h")
 #import "ArtistLogoBinding.h"
 @implementation SGRArtistLogoBinding
++ (void)preloadChoices:(dispatch_block_t)completion { if (completion) completion(); }
 - (instancetype)initWithInfo:(SGRHeaderInfo *)info current:(BOOL (^)(NSString *, NSString *))current
                       choose:(SGRLogoChoose)choose { return [super init]; }
 - (BOOL)ownsInfo:(SGRHeaderInfo *)info { return NO; }
@@ -70,8 +71,14 @@ const CGFloat SGRHeaderInfoTitleRise = 56;
 @implementation SGRPlayCapsule
 @end
 void SGPlayFeedback(SGFeedback feedback) {}
-BOOL SGRActivate(UIView *source) { return NO; }
-BOOL SGRSourceEnabled(UIView *source) { return NO; }
+UIView *SGFirstView(UIView *source, BOOL (^match)(UIView *)) {
+    if (match(source)) return source;
+    for (UIView *child in source.subviews) {
+        UIView *found = SGFirstView(child, match);
+        if (found) return found;
+    }
+    return nil;
+}
 BOOL SGRPlayButtonPlaying(UIView *button, BOOL *playing) { return NO; }
 NSDictionary<NSString *, NSSet<NSString *> *> *SGRSpotifyControlWords(void) { return @{}; }
 

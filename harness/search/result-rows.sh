@@ -9,8 +9,14 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$src/Redesigned/Search/SearchResultColor.x" > "$out/hooks.m"
+"${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$src/Redesigned/Pages/ReleasesGlass.x" > "$out/chips.m"
+"${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$src/Redesigned/Search/SearchFilterGlass.x" > "$out/filters.m"
 xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -isysroot "$sdk" \
     -iframework "$sdk/System/iOSSupport/System/Library/Frameworks" -fobjc-arc \
     -I"$src" -I"$src/Redesigned/Search" "$out/hooks.m" result-rows.m "$src/Core/SGViewTree.m" \
+    "$out/chips.m" "$out/filters.m" "$src/Redesigned/Kit/SGRPass.m" "$src/Core/SGGlassTouch.m" \
     -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -Wl,-dead_strip -o "$out/check"
 "$out/check"
+SEARCH_LEGACY_GLASS=1 "$out/check"
+SEARCH_PLAIN=1 "$out/check"
+SEARCH_NO_WASH=1 "$out/check"

@@ -2,6 +2,8 @@
 #import "Artist.h"
 #import "Core/SGCore.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
+#import "Shared/AnimatedArtwork/SGArtistLogoPresentation.h"
+#import "Shared/AnimatedArtwork/SGArtistLogoMedia.h"
 #import "Shared/ArtworkManager/SGArtworkStudio.h"
 #import "Redesigned/Kit/SGRTokens.h"
 
@@ -18,16 +20,100 @@ static void SGRFetchLogoSnapshot(NSString *uri, void (^done)(SGArtistLogoEdit *)
 typedef NS_ENUM(NSUInteger, LogoState) { LogoDirty, LogoLoading, LogoSettled };
 typedef NS_ENUM(NSUInteger, LogoSource) { LogoName, LogoApple, LogoCustom };
 
+@interface SGRPreparedLogo : NSObject
+@property (nonatomic) SGArtistLogoEdit *edit;
+@property (nonatomic) UIImage *image;
+@property (nonatomic) CGRect ink;
+@property (nonatomic) SGArtistLogoAdjustments adjustments;
+@property (nonatomic) NSDictionary *record;
+@property (nonatomic) UIColor *accent;
+@end
+@implementation SGRPreparedLogo @end
+
+static NSCache<NSString *, SGRPreparedLogo *> *preparedLogos(void) {
+    static NSCache *cache;
+    if (!cache) {
+        cache = [NSCache new];
+        // A centered 1200×400 master with a Studio halo occupies nearly 4 MiB.
+        cache.totalCostLimit = 64 * 1024 * 1024;
+        cache.countLimit = 64;
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidReceiveMemoryWarningNotification
+            object:nil queue:nil usingBlock:^(NSNotification *note) { [cache removeAllObjects]; }];
+    }
+    return cache;
+}
+
+static UIColor *logoAccent(void) {
+    return [SGRAccent() resolvedColorWithTraitCollection:UITraitCollection.currentTraitCollection];
+}
+
+static SGRPreparedLogo *preparedLogo(NSString *uri) {
+    SGRPreparedLogo *logo = [preparedLogos() objectForKey:uri];
+    if (!logo) return nil;
+    if (logo.edit.canPresentReadImage && logo.record == SGArtworkRecord(SGArtworkArtistLogo, uri) &&
+        (!logo.accent || [logo.accent isEqual:logoAccent()])) return logo;
+    [preparedLogos() removeObjectForKey:uri];
+    return nil;
+}
+
+static void prepareLogo(SGArtistLogoEdit *edit, void (^done)(SGRPreparedLogo *)) {
+    SGArtistLogoRead(edit, ^(UIImage *image, NSError *why) {
+        if (!image || edit.superseded) { done(nil); return; }
+        SGRPreparedLogo *logo = [SGRPreparedLogo new];
+        logo.edit = edit;
+        logo.image = image;
+        logo.ink = edit.trimRect;
+        logo.adjustments = edit.adjustments;
+        logo.record = SGArtworkRecord(SGArtworkArtistLogo, edit.artistURI);
+        void (^finish)(void) = ^{
+            if (logo.image && !edit.superseded) {
+                CGImageRef pixels = logo.image.CGImage;
+                [preparedLogos() setObject:logo forKey:edit.artistURI cost:CGImageGetBytesPerRow(pixels) * CGImageGetHeight(pixels)];
+            }
+            done(logo);
+        };
+        if (!logo.record) { finish(); return; }
+        if (edit.adjustments.tint == SGArtistLogoTintAccent) logo.accent = logoAccent();
+        SGArtistLogoPerformMedia(^{
+            SGArtworkDesign design = SGArtworkReadDesign(logo.record);
+            SGArtistLogoAdjustments adjustments = edit.adjustments;
+            adjustments.scale = design.scale;
+            CGRect ink = edit.trimRect;
+            logo.image = SGArtworkRenderLogo(image, design, &ink, &adjustments, logo.accent, 0);
+            logo.ink = ink;
+            logo.adjustments = adjustments;
+            dispatch_async(dispatch_get_main_queue(), finish);
+        });
+    });
+}
+
+static void preloadNext(NSEnumerator *artists, dispatch_block_t completion) {
+    NSString *uri = artists.nextObject;
+    if (!uri) { if (completion) completion(); return; }
+    SGRFetchLogoSnapshot(uri, ^(SGArtistLogoEdit *edit) {
+        if (!edit.revisionID || edit.superseded || preparedLogo(uri)) preloadNext(artists, completion);
+        else prepareLogo(edit, ^(SGRPreparedLogo *logo) { preloadNext(artists, completion); });
+    });
+}
+
 @implementation SGRArtistLogoBinding {
     __weak SGRHeaderInfo *_info;
     NSString *_uri, *_name;
     BOOL (^_current)(NSString *, NSString *);
     SGRLogoChoose _choose;
-    id _observer;
+    id _observer, _studioObserver;
     NSUInteger _ticket, _choice;
     BOOL _confirmed;
     LogoSource _source;
     LogoState _state;
+}
++ (void)preloadChoices:(dispatch_block_t)completion {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSArray *uris = SGArtistLogoURIs(nil);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            preloadNext([uris objectEnumerator], completion);
+        });
+    });
 }
 - (instancetype)initWithInfo:(SGRHeaderInfo *)info current:(BOOL (^)(NSString *, NSString *))current
                       choose:(SGRLogoChoose)choose {
@@ -38,20 +124,23 @@ typedef NS_ENUM(NSUInteger, LogoSource) { LogoName, LogoApple, LogoCustom };
     SGRArtistLogoBinding *previous = objc_getAssociatedObject(info, &ownerKey);
     [previous retire];
     objc_setAssociatedObject(info, &ownerKey, self, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    [UIView performWithoutAnimation:^{ [info showTitleImage:nil]; }];
     __weak typeof(self) weak = self;
-    _observer = [NSNotificationCenter.defaultCenter addObserverForName:SGArtistLogosDidChangeNotification object:nil queue:nil
-        usingBlock:^(NSNotification *note) {
+    void (^observe)(NSNotification *) = ^(NSNotification *note) {
             dispatch_block_t changed = ^{
                 SGRArtistLogoBinding *me = weak;
                 if (me && [me ownsInfo:me->_info] && (!note.object || [me->_uri isEqual:note.object])) [me changed];
             };
             if (NSThread.isMainThread) changed();
             else dispatch_async(dispatch_get_main_queue(), changed);
-        }];
+    };
+    _observer = [NSNotificationCenter.defaultCenter addObserverForName:SGArtistLogosDidChangeNotification object:nil queue:nil usingBlock:observe];
+    _studioObserver = [NSNotificationCenter.defaultCenter addObserverForName:SGArtworkStudioChanged object:nil queue:nil usingBlock:observe];
     return self;
 }
-- (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:_observer]; }
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:_observer];
+    [NSNotificationCenter.defaultCenter removeObserver:_studioObserver];
+}
 
 - (BOOL)ownsInfo:(SGRHeaderInfo *)info {
     return info && info == _info && objc_getAssociatedObject(info, &ownerKey) == self;
@@ -70,6 +159,7 @@ typedef NS_ENUM(NSUInteger, LogoSource) { LogoName, LogoApple, LogoCustom };
     [self detach];
     if ([self ownsInfo:_info]) objc_setAssociatedObject(_info, &ownerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [NSNotificationCenter.defaultCenter removeObserver:_observer];
+    [NSNotificationCenter.defaultCenter removeObserver:_studioObserver];
 }
 - (BOOL)currentTicket:(NSUInteger)ticket uri:(NSString *)uri name:(NSString *)name {
     return ticket == _ticket && _confirmed && [self ownsInfo:_info] && [_uri isEqual:uri] &&
@@ -81,9 +171,10 @@ typedef NS_ENUM(NSUInteger, LogoSource) { LogoName, LogoApple, LogoCustom };
     if ((uri && ![uri isEqual:_uri]) || (name.length && ![name isEqual:_name])) {
         [self detach];
         _uri = [uri copy]; _name = [name copy];
-        [self showName];
+        _source = LogoName;
     }
     if (!uri || !name.length) {
+        if (_source == LogoName) [self showName];
         if (_confirmed) {
             _confirmed = NO; _ticket++;
             _info.chooseLogo = nil;
@@ -108,7 +199,8 @@ typedef NS_ENUM(NSUInteger, LogoSource) { LogoName, LogoApple, LogoCustom };
             });
         };
     }
-    [self loadIfNeeded];
+    [UIView performWithoutAnimation:^{ [self loadIfNeeded]; }];
+    if (_source == LogoName && _state != LogoSettled) [self showName];
 }
 
 - (void)changed {
@@ -139,38 +231,42 @@ typedef NS_ENUM(NSUInteger, LogoSource) { LogoName, LogoApple, LogoCustom };
         if (edit.superseded) { [me changed]; return NO; }
         return YES;
     };
-    SGRFetchLogoSnapshot(uri, ^(SGArtistLogoEdit *edit) {
+    SGRPreparedLogo *cached = preparedLogo(uri);
+    void (^load)(SGArtistLogoEdit *) = ^(SGArtistLogoEdit *edit) {
         if (!accept(edit)) return;
         SGRArtistLogoBinding *me = weak;
         if (!edit) { [me storeUnavailable]; return; }
+        if (edit.revisionID) {
+            void (^present)(SGRPreparedLogo *) = ^(SGRPreparedLogo *logo) {
+                if (!accept(edit)) return;
+                SGRArtistLogoBinding *bound = weak;
+                bound->_state = LogoSettled;
+                if (!logo.image) { [bound showName]; return; }
+                bound->_source = LogoCustom;
+                [bound->_info showTitleImage:logo.image trimRect:logo.ink adjustments:logo.adjustments];
+            };
+            if (cached) present(cached);
+            else prepareLogo(edit, present);
+            return;
+        }
         void (^apply)(UIImage *, BOOL) = ^(UIImage *logo, BOOL definitive) {
             if (!accept(edit)) return;
             SGRArtistLogoBinding *bound = weak;
             bound->_state = LogoSettled;
             if (!logo) {
                 if (definitive || bound->_source != LogoApple) [bound showName];
-            }
-            else if (edit.revisionID) {
-                bound->_source = LogoCustom;
-                SGArtistLogoAdjustments adjustments = edit.adjustments;
-                CGRect ink = edit.trimRect;
-                NSDictionary *record = SGArtworkRecord(SGArtworkArtistLogo, uri);
-                if (record) {
-                    SGArtworkDesign design = SGArtworkReadDesign(record);
-                    adjustments.scale = design.scale;
-                    logo = SGArtworkRenderLogo(logo, design, &ink, &adjustments, SGRAccent(), 0);
-                }
-                [bound->_info showTitleImage:logo trimRect:ink adjustments:adjustments];
             } else {
                 bound->_source = LogoApple;
                 [bound->_info showTitleImage:logo];
             }
         };
-        if (edit.revisionID) SGArtistLogoRead(edit, ^(UIImage *image, NSError *why) { apply(image, YES); });
-        else if (SGEnabled(SGRKeyArtistLogo)) {
+        if (SGEnabled(SGRKeyArtistLogo)) {
             if (me->_source == LogoCustom) [me showName];
             SGMotionArtistLogoLookup(name, UIScreen.mainScreen.bounds.size.width * UIScreen.mainScreen.scale, apply);
         } else apply(nil, YES);
-    });
+    };
+    SGArtistLogoEdit *known = cached.edit ?: [SGArtistLogoEdit knownAutomaticForArtist:uri];
+    if (known) load(known);
+    else SGRFetchLogoSnapshot(uri, load);
 }
 @end

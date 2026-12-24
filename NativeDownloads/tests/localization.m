@@ -1,7 +1,30 @@
 #import "Localization.h"
+#import "../src/UI/ArtistReleaseState.h"
 #include <assert.h>
 #include <dlfcn.h>
 #include <string.h>
+
+static void checkArtistReleaseStatuses(void) {
+    NSDictionary *reservation=@{@"state":@"partial",@"phase":@"queued",@"active":@YES};
+    NSMutableDictionary *job=[@{@"active":@YES,@"queued":@YES,@"submitted":@NO,@"release_uris":@[@"album"],@"playlist_name":@"Mix"}mutableCopy];
+    NSDictionary *queued=SAPArtistActiveReleaseState(@"album",reservation,nil,@[job]);
+    assert([queued[@"active"]boolValue] && [queued[@"playlist_download"]boolValue] && [queued[@"playlist_name"]isEqual:@"Mix"]);
+    assert([SAPArtistReleaseStatus(queued)isEqual:@"대기 중"]);
+    job[@"queued"]=@NO;
+    NSDictionary *items=@{@"playlist_download":@NO,@"progress":@0.5};
+    NSDictionary *preparing=SAPArtistActiveReleaseState(@"album",reservation,items,@[job]);
+    assert([preparing[@"playlist_download"]boolValue] && [SAPArtistReleaseStatus(preparing)isEqual:@"준비 중…"]);
+    job[@"submitted"]=@YES;
+    NSDictionary *native=@{@"state":@"partial",@"active":@YES,@"phase":@"downloading"};
+    NSDictionary *submitted=SAPArtistActiveReleaseState(@"album",native,items,@[job]);
+    assert([submitted[@"playlist_download"]boolValue] && [submitted[@"progress"]isEqual:@0.5]);
+    assert([SAPArtistReleaseStatus(submitted)isEqual:@"다운로드 중…"]);
+    NSDictionary *separate=SAPArtistActiveReleaseState(@"other",native,nil,@[job]);
+    assert(![separate[@"playlist_download"]boolValue]);
+    assert([SAPArtistReleaseStatus(@{@"state":@"downloaded"})isEqual:@"다운로드됨"]);
+    assert([SAPArtistReleaseStatus(@{@"can_continue":@YES})isEqual:@"중지됨"]);
+    assert([SAPArtistReleaseStatus(@{@"phase":@"stopping"})isEqual:@"중지 중…"]);
+}
 
 int main(int argc,char **argv) { @autoreleasepool {
     assert(argc>=3);
@@ -31,6 +54,7 @@ int main(int argc,char **argv) { @autoreleasepool {
     assert([SAPL(@"common.cancel",@"Invalid format %ld") isEqual:@"Invalid format %ld"]);
     NSString *(*selectedLanguage)(void)=dlsym(RTLD_DEFAULT,"SGLanguage");
     if(selectedLanguage)assert([selectedLanguage() isEqual:language]);
+    if([language isEqual:@"ko"])checkArtistReleaseStatuses();
 
     // Expected values come directly from the shipped source resources, not SAPL.
     NSUInteger checked=0;

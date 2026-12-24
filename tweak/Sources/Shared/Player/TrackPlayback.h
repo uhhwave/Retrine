@@ -9,6 +9,7 @@
 @end
 @interface SPTSkipToTrack : NSObject
 - (instancetype)initWithTrackURI:(NSURL *)uri;
+- (instancetype)initWithTrackIndex:(NSNumber *)index;
 @end
 @interface SPTPlayOptions : NSObject
 @property (nonatomic, copy) SPTPlayerOptionOverrides *playerOptionsOverride;
@@ -29,16 +30,16 @@ static inline SPTPlayerContext *SGTrackContext(NSArray<SPTPlayerTrack *> *tracks
     return context;
 }
 
-static inline SPTPlayOptions *SGTrackPlayOptions(NSURL *selected, BOOL shuffle) {
+static inline SPTPlayOptions *SGTrackPlayOptions(NSURL *selected, NSNumber *index, BOOL shuffle) {
     Class skip = NSClassFromString(@"SPTSkipToTrack");
     SPTPlayerOptionOverrides *overrides = [NSClassFromString(@"SPTPlayerOptionOverrides") new];
     SPTPlayOptions *options = [NSClassFromString(@"SPTPlayOptions") new];
-    if (![skip instancesRespondToSelector:@selector(initWithTrackURI:)] ||
+    if (![skip instancesRespondToSelector:index ? @selector(initWithTrackIndex:) : @selector(initWithTrackURI:)] ||
         ![overrides respondsToSelector:@selector(setShufflingContext:)] ||
         ![options respondsToSelector:@selector(setPlayerOptionsOverride:)] ||
         ![options respondsToSelector:@selector(setSkipTo:)] || ![options respondsToSelector:@selector(skipTo)]) return nil;
     overrides.shufflingContext = @(shuffle);
     options.playerOptionsOverride = overrides;
-    options.skipTo = [[skip alloc] initWithTrackURI:selected];
+    options.skipTo = index ? [[skip alloc] initWithTrackIndex:index] : [[skip alloc] initWithTrackURI:selected];
     return options.skipTo ? options : nil;
 }

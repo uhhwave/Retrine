@@ -3,6 +3,7 @@
 #import "Settings/SGModPage.h"
 #import "Settings/SGPageStyle.h"
 #import "Shared/Lyrics/Lyrics.h"
+#import "Shared/Lyrics/KaraokeTiming.h"
 #import "AIServicesInternal.h"
 #import "Core/SGFileHash.h"
 #import "Core/SGDataRoot.h"
@@ -269,16 +270,29 @@ static BOOL expiredMap(NSURL *file) {
     return [NSDate.date timeIntervalSinceDate:stamp[@"generated"]] >= SGTranslationSavedSeconds;
 }
 
+// Match pre-fold translation and pronunciation keys without rewriting saved records.
+static NSDictionary *lineValues(NSDictionary *saved) {
+    NSMutableDictionary *normalized = nil;
+    for (NSString *key in saved) {
+        NSString *ordinary = SGKaraokeOrdinaryKanji(key);
+        if (ordinary == key) continue;
+        if (!normalized) normalized = [saved mutableCopy];
+        if (!saved[ordinary]) normalized[ordinary] = saved[key];
+        [normalized removeObjectForKey:key];
+    }
+    return normalized ?: saved;
+}
+
 static NSDictionary *readTranslation(NSURL *file) {
     sg_readFailed = NO;
     if (!file) return nil;
     NSDictionary *saved = sg_unsavedTranslations[file];
-    if (saved) return saved;
+    if (saved) return lineValues(saved);
     NSError *error = prepareColdRead(file);
     NSDictionary *value = error ? nil : [store() read:@"Translations" key:file.lastPathComponent error:&error];
     sg_storageError = error;
     sg_readFailed = error != nil;
-    return value && expiredMap(file) && !SGOptionalWorkPathKnownUnsatisfied() ? nil : value;
+    return value && expiredMap(file) && !SGOptionalWorkPathKnownUnsatisfied() ? nil : lineValues(value);
 }
 static void inventory(NSArray *tracks, NSString *language, NSProgress *progress, NSMutableSet *saved, void (^done)(NSSet *)) {
     dispatch_async(storeQueue(), ^{
@@ -307,7 +321,7 @@ NSProgress *SGLyricsSavedTracks(NSArray *tracks, NSString *language, void (^done
 
 static void applyTranslation(NSDictionary *saved, NSArray<SGKaraokeLine *> *lines) {
     for (SGKaraokeLine *line in lines) {
-        id translation = saved[SGKaraokeLineText(line) ?: @""];
+        id translation = SGKaraokeLineValue(saved, line);
         BOOL has = [translation isKindOfClass:NSString.class] &&
             [translation stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length;
         if (line.translationMade) {
@@ -428,9 +442,9 @@ void SGLyricsSaveTranslationWithCompletion(NSString *track, NSString *language, 
     NSURL *file = fileFor(track, language);
     NSMutableDictionary<NSString *, NSString *> *saved = [NSMutableDictionary dictionary];
     for (SGKaraokeLine *line in lines) {
-        NSString *text = SGKaraokeLineText(line);
-        if (text.length && line.translationMade &&
-            [line.translation stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) saved[text] = line.translation;
+        if (!line.translationMade ||
+            ![line.translation stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) continue;
+        for (NSString *key in SGKaraokeValueKeys(line)) if (key.length) saved[key] = line.translation;
     }
     if (!saved.count) { if (done) done(NO, SGTranslationStorageError(@"No generated translations to save.")); return; }
     saveMap(file, saved, done);
@@ -507,13 +521,13 @@ static NSURL *aiFile(NSString *kind, NSString *track, NSString *variant) {
 }
 static NSDictionary *readAI(NSURL *file, NSError **problem) {
     if (!file) { if (problem) *problem = SGTranslationStorageError(@"Invalid AI record identity."); return nil; }
-    if (sg_unsavedTranslations[file]) return sg_unsavedTranslations[file];
+    if (sg_unsavedTranslations[file]) return lineValues(sg_unsavedTranslations[file]);
     NSError *error = prepareColdRead(file);
     if (error) { if (problem) *problem = error; return nil; }
     NSDictionary *saved = [store() read:@"AI" key:file.lastPathComponent error:&error];
     sg_storageError = error;
     if (error && problem) *problem = error;
-    return saved && expiredMap(file) && !SGOptionalWorkPathKnownUnsatisfied() ? nil : saved;
+    return saved && expiredMap(file) && !SGOptionalWorkPathKnownUnsatisfied() ? nil : lineValues(saved);
 }
 NSDictionary<NSString *, NSString *> *SGLyricsSavedAI(NSString *kind, NSString *track, NSString *variant) {
     NSURL *file = aiFile(kind, track, variant);

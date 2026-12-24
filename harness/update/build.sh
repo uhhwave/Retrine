@@ -43,4 +43,5 @@ cat > "$OUT/UpdateHarness.app/Info.plist" <<'PLIST'
 </dict>
 </dict></plist>
 PLIST
+cp -R "$SRC/../layout/Library/Application Support/Retrine.bundle" "$OUT/UpdateHarness.app/"
 echo "built $OUT/UpdateHarness.app"

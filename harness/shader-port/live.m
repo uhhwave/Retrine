@@ -59,8 +59,10 @@ static SGPortLineRecord renderedLine;
 static void (^beforeDelivery)(SGPortRenderer *);
 static __weak SGPortRenderer *drawnRenderer;
 @interface OffscreenRenderer : SGPortRenderer
+@property BOOL permitsHeld;
 @end
 @implementation OffscreenRenderer
+- (BOOL)beginFrame { return !self.permitsHeld && [super beginFrame]; }
 - (instancetype)initWithShader:(SGPortShader *)shader job:(NSProgress *)job {
     if (!(self = [super initWithShader:shader job:job])) return nil;
     // Enqueue ahead of the engine's delivery on the same main queue.
@@ -81,6 +83,17 @@ static __weak SGPortRenderer *drawnRenderer;
     if (self.lines.count) renderedLine = self.lines.firstObject.record;
     return (id)command;
 }
+@end
+@interface TiltSensor : NSObject
+@property BOOL deviceMotionActive;
+@property NSTimeInterval deviceMotionUpdateInterval;
+@end
+@implementation TiltSensor
+- (BOOL)isDeviceMotionAvailable { return YES; }
+- (void)startDeviceMotionUpdates { _deviceMotionActive = YES; }
+- (void)stopDeviceMotionUpdates { _deviceMotionActive = NO; }
+- (BOOL)isDeviceMotionActive { return _deviceMotionActive; }
+- (id)deviceMotion { return nil; }
 @end
 @interface Power : NSObject
 @property BOOL lowPowerModeEnabled;
@@ -212,7 +225,7 @@ static UIView *SGRPlayerField(void) { return nil; }
     CGFloat _fontSize, _margin;
     BOOL _browsing, _sweepsEstimates, _plain;
     CAGradientLayer *_fade;
-    UIView *_sing, *_extrasBox, *_statusBox, *_study;
+    UIView *_sing, *_extrasBox, *_rotateBox, *_statusBox, *_study;
     BOOL _extrasHidden, _behindMic;
     CGFloat _micScrollClearance;
     CGFloat _anchorTop;
@@ -658,9 +671,18 @@ static void checkProfiles(void) {
     HARNESS_AWAIT(layer.texture || shader.problem);
     HARNESS_CHECK(!shader.problem);
     id<MTLTexture> lastFrame = layer.texture;
+    TiltSensor *sensor = [TiltSensor new];
+    [view setValue:sensor forKey:@"tilt"];
     harnessPlaying = YES;
     [view playerStateDidChange:SGPlayerState()];
     HARNESS_CHECK(links == 1 && readers == 1);
+    HARNESS_CHECK(sensor.deviceMotionActive);
+    reducedMotion = YES;
+    [center postNotificationName:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
+    HARNESS_CHECK(links == 1 && !sensor.deviceMotionActive);
+    reducedMotion = NO;
+    [center postNotificationName:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
+    HARNESS_CHECK(links == 1 && sensor.deviceMotionActive);
     harnessPlaying = NO;
     [view playerStateDidReport:SGPlayerState()];
     [view playerStateDidChange:SGPlayerState()];
@@ -840,6 +862,19 @@ static void checkRecovery(SGPortShader *shader) {
     objc_setAssociatedObject(other, &kViewKey, peer, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     peer.display = [Screen new];
     HARNESS_AWAIT(SGShaderPortFieldCoverage(other) != SGShaderPortUncovered);
+    dispatch_block_t held = heldGPUError(view, MTLCommandBufferErrorInvalidResource);
+    OffscreenRenderer *busy = (id)drawnRenderer;
+    busy.permitsHeld = YES;
+    NSUInteger paused = submissions;
+    [view invalidateAttempt];
+    [view requestFrame];
+    drainMain();
+    HARNESS_CHECK(submissions == paused);
+    busy.permitsHeld = NO;
+    busy = nil;
+    held();
+    HARNESS_AWAIT(submissions > paused || shader.problem);
+    HARNESS_CHECK(!shader.problem && !view.hidden);
     dispatch_block_t stale = heldGPUError(view, MTLCommandBufferErrorInvalidResource);
     __weak SGPortRenderer *failed = drawnRenderer;
     heldGPUError(view, MTLCommandBufferErrorTimeout)();

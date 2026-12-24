@@ -53,6 +53,7 @@ id<SGPageTheme> SGPageColors;
 BOOL SGNativeUI(void) { return YES; }
 BOOL SGFlag(NSString *key, BOOL fallback) { return [key isEqual:SGKeyAmoled] || [key isEqual:SGKeyAlbumBackdrop] || fallback; }
 BOOL SGHidden(NSString *key) { return NO; }
+BOOL SGAlbumDownloadMoves(UIView *more, UIView *download) { return NO; }
 void SGObserveNativePreferences(dispatch_block_t refresh) { refresh(); }
 void SGSetInt(NSString *key, NSInteger value) { [NSUserDefaults.standardUserDefaults setInteger:value forKey:key]; }
 NSURL *SGDataRoot(NSSearchPathDirectory directory) {

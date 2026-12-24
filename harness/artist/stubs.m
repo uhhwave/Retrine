@@ -4,6 +4,10 @@
 
 #import "../album/motion-player-double.h"
 #import "Shared/Haptics/Haptics.h"
+#import "Shared/AlbumQueue/AlbumQueue.h"
+#import "Shared/GlassNotice/SGGlassNotice.h"
+#import "Shared/LocalFiles/LocalMusicPages.h"
+#import "Shared/LocalFiles/LocalMusicStore.h"
 #import "Redesigned/Home/Home.h"
 NSNumber *SGAlbumCoverGeneration(NSString *uri) { return nil; }
 NSURL *SGAlbumCoverPassiveStillURL(NSString *uri) { return nil; }
@@ -33,6 +37,46 @@ BOOL SGRAccentIsToken(UIColor *color) { return color && color == SGRAccentColor(
 void SGPlayFeedback(SGFeedback feedback) {}
 NSURL *artistHarnessRoute;
 BOOL SGOpenSpotifyURI(NSURL *uri) { artistHarnessRoute = uri; return YES; }
+NSArray *artistHarnessQueue;
+void SGQueueTrackURIs(NSArray *uris, void (^done)(BOOL)) {
+    artistHarnessQueue = uris;
+    done(YES);
+}
+void SGShowQueueConfirmation(UIWindow *window, NSString *detail) {}
+@implementation SGGlassNotice
++ (void)showIn:(UIWindow *)window title:(NSString *)title detail:(NSString *)detail symbol:(NSString *)symbol {
+    [NSException raise:@"Unexpected artist notice" format:@"%@", title];
+}
+@end
+
+NSDictionary *SGLocalFileTags(NSString *uri) { return nil; }
+NSNotificationName const SGLocalMusicIndexDidChangeNotification = @"ArtistHarnessIndex";
+SGLocalMusicIndex *artistHarnessIndex;
+NSArray *artistHarnessAlbum;
+@implementation SGLocalMusicStore
++ (instancetype)sharedStore {
+    static SGLocalMusicStore *store;
+    if (!store) store = [SGLocalMusicStore new];
+    return store;
+}
+- (SGLocalMusicIndex *)index { return artistHarnessIndex; }
+- (void)reload {}
+@end
+@implementation SGPage
+@end
+@interface SGLocalMusicPage ()
+@property (nonatomic, copy) NSArray *fixtureAlbum;
+@end
+@implementation SGLocalMusicPage
+- (instancetype)initWithIndex:(SGLocalMusicIndex *)index kind:(NSString *)kind key:(NSArray *)key {
+    if (!(self = [super init])) return nil;
+    if (!index && [kind isEqual:@"album"]) self.fixtureAlbum = key;
+    return self;
+}
+@end
+void SGShowPage(UIViewController *owner, UIViewController *page) {
+    if (owner && [page isKindOfClass:SGLocalMusicPage.class]) artistHarnessAlbum = ((SGLocalMusicPage *)page).fixtureAlbum;
+}
 
 // Shared/AlbumQueue/AlbumQueueMenu.x: a tapped album header ⋯ records its album for the menu; no menu here.
 void SGAlbumQueueMarkSource(UIView *view) {}

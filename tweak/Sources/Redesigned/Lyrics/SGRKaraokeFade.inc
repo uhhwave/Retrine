@@ -25,6 +25,7 @@ static BOOL cornerControlShown(UIView *view) {
     _micScrollClearance = clearance;
     if (mic && !behindMic) floor = MIN(floor, CGRectGetMinY(_sing.frame));
     if (extras) floor = MIN(floor, CGRectGetMinY(_extrasBox.frame));
+    if (cornerControlShown(_rotateBox)) floor = MIN(floor, CGRectGetMinY(_rotateBox.frame));
     // Study fits the sung word and paged gloss right up to the controls; don't fade the gloss.
     BOOL study = _sizePlace == SGRLyricsPlacePlayer && _style.study && floor < height;
     if (floor < height && !study) floor -= kControlClearance;

@@ -94,21 +94,35 @@ static inline void SGRCopyBarFilm(UIView *pane, UIView *copy) {
 }
 
 static inline UIColor *SGRBarFilmColor(UIColor *color) {
-    BOOL themed = SGRThemeEnabled();
-    if (!color && themed) color = SGRThemeForPage(nil).glass;
-    if (!color) return nil;
+    SGRThemePalette *theme = SGRThemeForPage(nil);
+    if (!color && !theme) return nil;
     BOOL solid = UIAccessibilityIsReduceTransparencyEnabled();
-    if (!solid && !themed) return [color colorWithAlphaComponent:0.22];
+    if (!solid && !theme) return [color colorWithAlphaComponent:0.22];
+    CGFloat alpha = solid ? 1 : SGRThemeGlassOpacity;
+    if (theme.style == UIUserInterfaceStyleLight) {
+        if (!color) return [theme.glass colorWithAlphaComponent:alpha];
+        // Keep a user tint at least as bright as the surface the palette's ink was constrained against.
+        CGFloat r, g, b, white;
+        [theme.glass getRed:&r green:&g blue:&b alpha:NULL];
+        white = MAX(r, MAX(g, b));
+        [color getRed:&r green:&g blue:&b alpha:NULL];
+        return [UIColor colorWithRed:white+(1-white)*r green:white+(1-white)*g blue:white+(1-white)*b alpha:alpha];
+    }
+    if (!color) color = theme.glass;
     CGFloat r, g, b;
     [color getRed:&r green:&g blue:&b alpha:NULL];
     const CGFloat shade = 0.32;
-    return [UIColor colorWithRed:r*shade green:g*shade blue:b*shade alpha:solid ? 1 : SGRThemeGlassOpacity];
+    return [UIColor colorWithRed:r*shade green:g*shade blue:b*shade alpha:alpha];
 }
 
-// Both platters stay dark. Even over white the film tops out at sRGB .3472;
+static inline UIUserInterfaceStyle SGRBarStyle(void) {
+    return SGRThemeForPage(nil).style ?: UIUserInterfaceStyleDark;
+}
+
+// On dark themed platters even over white the film tops out at sRGB .3472;
 // .86 or brighter keeps selected glyphs above 4.5:1, regardless of the accent.
 static inline UIColor *SGRBarSelectedInk(void) {
-    if (!SGRThemeEnabled()) return SGRAccent();
+    if (!SGRThemeEnabled() || SGRBarStyle() == UIUserInterfaceStyleLight) return SGRAccent();
     CGFloat r, g, b;
     [SGRAccent() getRed:&r green:&g blue:&b alpha:NULL];
     const CGFloat floor = 0.86;
@@ -116,8 +130,14 @@ static inline UIColor *SGRBarSelectedInk(void) {
 }
 
 static inline UIColor *SGRBarTextInk(BOOL secondary) {
-    if (!SGRThemeEnabled()) return secondary ? SGRSecondary() : SGRPrimary();
+    if (!SGRThemeEnabled() || SGRBarStyle() == UIUserInterfaceStyleLight) return secondary ? SGRSecondary() : SGRPrimary();
     return secondary ? [UIColor colorWithWhite:0.90 alpha:1] : UIColor.whiteColor;
+}
+
+static inline void SGRStyleTabBar(UITabBar *bar) {
+    bar.overrideUserInterfaceStyle = SGRBarStyle();
+    bar.tintColor = SGRBarSelectedInk();
+    bar.unselectedItemTintColor = SGRThemeEnabled() ? SGRBarTextInk(NO) : nil;
 }
 
 static inline void SGRTintTabPane(UIView *pane, BOOL platter) {

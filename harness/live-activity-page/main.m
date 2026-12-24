@@ -71,6 +71,7 @@ static SGModRow *row(SGModPage *page, NSString *title) {
         // standalone harness has no bundled widget and exercises the warning path.
         HARNESS_CHECK(row(page, @"Missing from this install").visible());
         HARNESS_CHECK(!row(page, @"Live Activity").visible());
+        HARNESS_CHECK(row(page, @"Live Activity text size").page != nil);
         HARNESS_CHECK([page.tableView numberOfRowsInSection:0] == 6);
         row(page, @"Live Activity").changed(YES);
         HARNESS_CHECK(HarnessActivityEnabled);

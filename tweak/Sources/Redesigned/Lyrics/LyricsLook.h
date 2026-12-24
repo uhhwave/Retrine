@@ -103,6 +103,7 @@ NSInteger SGRLyricsSizeChoice(SGRLyricsPlace place);
 void SGRSetLyricsSizeChoice(SGRLyricsPlace place, NSInteger choice);
 // The choices by index, the place's own size first.
 NSArray<NSString *> *SGRLyricsSizeNames(void);
+NSString *SGRLyricsPoints(CGFloat points);
 
 // The presets, by name, Apple Music's first.
 NSArray<NSString *> *SGRLyricsLookPresetNames(void);

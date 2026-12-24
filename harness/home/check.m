@@ -1,4 +1,5 @@
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
 #import "Core/SGCore.h"
 #import "Home.h"
 #import "harness-fail.h"
@@ -28,6 +29,28 @@ void SGRedesignForceFlags(NSString *owner, NSDictionary *flags) {}
 @interface _TtC16Home_EvoPageImpl33EvoLoadableResourceViewController : UIViewController <UICollectionViewDelegate>
 @end
 @implementation _TtC16Home_EvoPageImpl33EvoLoadableResourceViewController
++ (void)load {
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"-harness.legacy"]) return;
+    Class sibling = objc_allocateClassPair(UIViewController.class, "_TtC16Home_EvoPageImpl39HomeIAEvoLoadableResourceViewController", 0);
+    HARNESS_CHECK(sibling);
+    class_addProtocol(sibling, @protocol(UICollectionViewDelegate));
+    objc_registerClassPair(sibling);
+}
+@end
+@interface FollowingList : UICollectionView
+@property NSUInteger reloads;
+@property BOOL holdUpdates, deferred;
+@end
+@implementation FollowingList
+- (BOOL)hasUncommittedUpdates {
+    if (!self.holdUpdates) return super.hasUncommittedUpdates;
+    self.deferred = YES;
+    return YES;
+}
+- (void)reloadData {
+    self.reloads++;
+    [super reloadData];
+}
 @end
 @interface _TtC19Home_FunkisPageImpl20FunkisViewController : UIViewController {
 @public UIViewController *contentViewController;
@@ -81,19 +104,24 @@ static void selectChip(UIControl *control, BOOL selected) {
     else paint.backgroundColor = selected ? UIColor.greenColor : UIColor.darkGrayColor;
 }
 
-static UICollectionView *addFeed(_TtC19Home_FunkisPageImpl20FunkisViewController *home, UICollectionViewLayout *layout) {
-    _TtC16Home_EvoPageImpl33EvoLoadableResourceViewController *page = [_TtC16Home_EvoPageImpl33EvoLoadableResourceViewController new];
+static FollowingList *addFeed(_TtC19Home_FunkisPageImpl20FunkisViewController *home, UICollectionViewLayout *layout) {
+    Class original = _TtC16Home_EvoPageImpl33EvoLoadableResourceViewController.class;
+    Class sibling = NSClassFromString(@"_TtC16Home_EvoPageImpl39HomeIAEvoLoadableResourceViewController");
+    HARNESS_CHECK(SGRedesignAvailable() ? class_getSuperclass(sibling) == UIViewController.class : !sibling);
+    Class controller = sibling && [home->contentViewController isKindOfClass:original] ? sibling : original;
+    UIViewController<UICollectionViewDelegate> *page = [controller new];
     [home addChildViewController:page];
     page.view.frame = CGRectMake(0, 64, 320, 400);
     [home.view addSubview:page.view];
     [page didMoveToParentViewController:home];
-    UICollectionView *list = [[UICollectionView alloc] initWithFrame:page.view.bounds collectionViewLayout:layout];
+    FollowingList *list = [[FollowingList alloc] initWithFrame:page.view.bounds collectionViewLayout:layout];
     list.delegate = page;
     [page.view addSubview:list];
     home->contentViewController = page;
     return list;
 }
 
+#include "featured.inc"
 #include "shortcuts.inc"
 
 static void checkHeader(UIView *header, UICollectionView *list, BOOL look) {
@@ -126,6 +154,7 @@ static void check(UIWindow *window) {
     [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyHomeShelvesSeen];
     BOOL look = ![NSUserDefaults.standardUserDefaults boolForKey:@"harness.lookOff"];
     _TtC19Home_FunkisPageImpl20FunkisViewController *home = [_TtC19Home_FunkisPageImpl20FunkisViewController new];
+    home.traitOverrides.displayScale = 2;
     window.rootViewController = home;
     UIView *tab = [UIView new];
     tab.accessibilityIdentifier = @"TabBar.Item.Home";
@@ -150,7 +179,7 @@ static void check(UIWindow *window) {
             return [NSCollectionLayoutSection sectionWithGroup:[NSCollectionLayoutGroup verticalGroupWithLayoutSize:size
                 subitems:@[[NSCollectionLayoutItem itemWithLayoutSize:size]]]];
         }];
-    UICollectionView *list = addFeed(home, layout);
+    FollowingList *list = addFeed(home, layout);
     Class cellClass = _TtC12Element_List18CollectionViewCell.class;
     [list registerClass:cellClass forCellWithReuseIdentifier:@"release"];
     UICollectionViewDiffableDataSource *source = [[UICollectionViewDiffableDataSource alloc] initWithCollectionView:list
@@ -163,24 +192,33 @@ static void check(UIWindow *window) {
     __block BOOL applied = NO;
     [source applySnapshot:snapshot animatingDifferences:YES completion:^{ applied = YES; }];
     waitFor(@"initial snapshot", ^{ return applied; });
-    NSIndexPath *path = [NSIndexPath indexPathForItem:0 inSection:0];
-    void (^expectRelease)(BOOL) = ^(BOOL visible) {
-        waitFor(visible ? @"Following release not rendered" : @"release not decluttered", ^BOOL{
+    __block NSIndexPath *path = [NSIndexPath indexPathForItem:0 inSection:0];
+    void (^expectRelease)(BOOL, NSString *) = ^(BOOL visible, NSString *transition) {
+        NSMutableString *event = [NSMutableString string];
+        waitFor(event, ^BOOL{
             [list layoutIfNeeded];
             UICollectionViewLayoutAttributes *attrs = [layout layoutAttributesForItemAtIndexPath:path];
             UICollectionViewCell *release = [list cellForItemAtIndexPath:path];
-            if (!visible) return attrs && attrs.size.height == 0;
-            return attrs.size.height == 84 && release && !release.contentView.hidden && !release.accessibilityElementsHidden;
+            BOOL displayed = release && [list.visibleCells containsObject:release];
+            BOOL ready = visible ? attrs.size.height == 84 && displayed && !release.hidden && !release.contentView.hidden && !release.accessibilityElementsHidden
+                                 : attrs && attrs.size.height == 0 && !displayed;
+            if (!ready) [event setString:[NSString stringWithFormat:@"%@ after %@: frame=%@ offset=%.1f cell=%d displayed=%d cellHidden=%d contentHidden=%d accessibilityHidden=%d updating=%d app=%ld",
+                visible ? @"Following release not rendered" : @"release not decluttered", transition,
+                attrs ? NSStringFromCGRect(attrs.frame) : @"nil", list.contentOffset.y, release != nil, displayed, release.hidden, release.contentView.hidden,
+                release.accessibilityElementsHidden, list.hasUncommittedUpdates, (long)UIApplication.sharedApplication.applicationState]];
+            return ready;
         });
     };
-    expectRelease(NO);
+    expectRelease(NO, @"initial snapshot");
     selectChip(following, YES);
     [home viewDidLayoutSubviews];
-    expectRelease(NO);
+    expectRelease(NO, @"Following alone");
     selectChip(music, YES);
     [home viewDidLayoutSubviews];
-    expectRelease(look);
+    expectRelease(look, @"selecting Music");
     checkHeader(header, list, look);
+    if (look && SGRedesignAvailable() && ![NSUserDefaults.standardUserDefaults boolForKey:SGRKeyHomeKeepTitle])
+        checkFeatured(home, list);
 
     UICollectionViewCell *reuse = [[cellClass alloc] initWithFrame:CGRectMake(0, 0, 320, 84)];
     UIView *element = [UIView new];
@@ -197,24 +235,64 @@ static void check(UIWindow *window) {
         [reuse prepareForReuse];
         [inactive addSubview:reuse];
         HARNESS_CHECK([reuse preferredLayoutAttributesFittingAttributes:fit].size.height == 0);
+        [list addSubview:reuse];
+        [reuse setNeedsLayout];
+        [reuse layoutIfNeeded];
+        HARNESS_CHECK(!reuse.contentView.hidden && !reuse.accessibilityElementsHidden && !reuse.clipsToBounds);
+        [reuse removeFromSuperview];
     }
     selectChip(following, NO);
     [home viewDidLayoutSubviews];
-    expectRelease(NO);
+    expectRelease(NO, @"leaving Following");
     selectChip(following, YES);
     [home viewDidLayoutSubviews];
-    expectRelease(look);
+    expectRelease(look, @"reselecting Following");
     UIViewController *originalPage = home->contentViewController;
     home->contentViewController = (UIViewController *)inactive.delegate;
     [home viewDidLayoutSubviews];
-    expectRelease(NO);
+    expectRelease(NO, @"switching pages");
+    // Commit the dropped layout before UIKit brings back the retained cell.
+    [CATransaction flush];
     home->contentViewController = originalPage;
     [home viewDidLayoutSubviews];
-    expectRelease(look);
+    expectRelease(look, @"returning to original page");
     selectChip(music, NO);
     [home viewDidLayoutSubviews];
-    expectRelease(NO);
+    expectRelease(NO, @"leaving Music");
     HARNESS_CHECK(source.snapshot.numberOfItems == 1);
+    if (look) {
+        feed = @[NSNull.null, NSNull.null, @[@"musicPreview"], NSNull.null, NSNull.null,
+                 NSNull.null, NSNull.null, NSNull.null, NSNull.null];
+        snapshot = [NSDiffableDataSourceSnapshot new];
+        for (NSUInteger section = 0; section < feed.count; section++) {
+            [snapshot appendSectionsWithIdentifiers:@[@(section)]];
+            [snapshot appendItemsWithIdentifiers:@[@(section)]];
+        }
+        applied = NO;
+        [source applySnapshot:snapshot animatingDifferences:NO completion:^{ applied = YES; }];
+        waitFor(@"scrollable snapshot", ^{ return applied; });
+        path = [NSIndexPath indexPathForItem:0 inSection:2];
+        expectRelease(NO, @"scrollable feed");
+        list.contentOffset = CGPointMake(0, 84);
+        list.holdUpdates = YES;
+        selectChip(music, YES);
+        [home viewDidLayoutSubviews];
+        waitFor(@"deferred Following restoration", ^BOOL{ return list.deferred; });
+        list.holdUpdates = NO;
+        expectRelease(YES, @"scrolled Following");
+        HARNESS_CHECK(list.contentOffset.y == 84);
+        NSUInteger reloads = list.reloads;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRHomeShelvesChanged object:nil];
+        __block BOOL drained = NO;
+        dispatch_async(dispatch_get_main_queue(), ^{ drained = YES; });
+        waitFor(@"Following shelf refit", ^BOOL{ return drained && !list.hasUncommittedUpdates; });
+        expectRelease(YES, @"shelf refit while Following");
+        HARNESS_CHECK(list.reloads == reloads && list.contentOffset.y == 84);
+        selectChip(music, NO);
+        [home viewDidLayoutSubviews];
+        expectRelease(NO, @"scrolled return");
+        HARNESS_CHECK(list.contentOffset.y == 84);
+    }
     if ([NSUserDefaults.standardUserDefaults boolForKey:SGRKeyHomePlayingColour]) {
         UIView *page = originalPage.view;
         page.accessibilityIdentifier = @"HomePageView-playing";

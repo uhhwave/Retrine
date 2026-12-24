@@ -39,7 +39,7 @@ static float sg_kernel[kPhases + 1][2 * kTaps];
 static double sg_kernelRate;
 static os_unfair_lock sg_kernelLock = OS_UNFAIR_LOCK_INIT;
 static dispatch_queue_t sg_kernelQueue;
-static float sg_held[kHeld];                    // the latest input samples, a ring
+static float sg_held[2 * kHeld];                // mirrored so every tap window is contiguous
 static uint64_t sg_heard;                       // input samples heard since the frame began
 static double sg_next;                          // where the next 48 kHz sample falls, in input samples
 
@@ -133,20 +133,20 @@ static void take(float sample, double rate) {
         return;
     }
     if (sg_heard == 0) sg_next = kTaps - 1;
-    sg_held[sg_heard % kHeld] = sample;
+    unsigned slot = sg_heard % kHeld;
+    sg_held[slot] = sg_held[slot + kHeld] = sample;
     sg_heard++;
     double step = rate / kTapRate;
     while (sg_next + kTaps < (double)sg_heard) {
         uint64_t whole = (uint64_t)sg_next;
         double fraction = (sg_next - whole) * kPhases;
         int phase = (int)fraction;
-        float mix = (float)(fraction - phase), out = 0;
+        float mix = (float)(fraction - phase), dotA, dotB;
         const float *a = sg_kernel[phase], *b = sg_kernel[phase + 1];
-        for (int k = 0; k < 2 * kTaps; k++) {
-            float x = sg_held[(whole - (kTaps - 1) + k) % kHeld];
-            out += x * (a[k] + mix * (b[k] - a[k]));
-        }
-        hear(out);
+        const float *window = sg_held + (whole - (kTaps - 1)) % kHeld;
+        vDSP_dotpr(window, 1, a, 1, &dotA, 2 * kTaps);
+        vDSP_dotpr(window, 1, b, 1, &dotB, 2 * kTaps);
+        hear(dotA + mix * (dotB - dotA));
         sg_next += step;
     }
 }

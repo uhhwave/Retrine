@@ -1,6 +1,8 @@
 #import "BulkSession.h"
 #import "Shared/SpotifyMetadata/SGSpotifyAlbumIdentity.h"
 #import "Shared/LyricsSources/LyricsSources.h"
+#import "Shared/LyricsSources/LyricsWordMatch.h"
+#import "Core/SGPrefs.h"
 #import "Shared/Lyrics/LyricsStore.h"
 
 NSURLRequest *SGRBulkSpotifyRequest(NSURL *url) {
@@ -28,7 +30,11 @@ static void spotifyLyrics(SGRBulkSession *session, SGRBulkLines done) {
     }];
 }
 
-static void ask(SGRBulkSession *session, SGLyricsQuery *query, NSArray<NSString *> *order, NSUInteger index, SGRBulkLines done) {
+static void ask(SGRBulkSession *session, SGLyricsQuery *query, NSArray<NSString *> *order, NSUInteger index, NSArray *winner, SGRBulkLines done) {
+    if (winner && (!SGEnabled(SGKeyLyricsFillWords) || !SGLyricsStarred(winner, nil) || SGLyricsStandAsideForEevee())) {
+        done(winner, NO);
+        return;
+    }
     NSTimeInterval now = NSDate.date.timeIntervalSince1970;
     while (index < order.count) {
         NSString *source = order[index];
@@ -36,23 +42,36 @@ static void ask(SGRBulkSession *session, SGLyricsQuery *query, NSArray<NSString 
             (!SGLyricsProviderFor(source).needsName || (query.title.length && query.artist.length))) break;
         index++;
     }
-    if (index == order.count) { spotifyLyrics(session, done); return; }
+    if (index == order.count) {
+        if (winner) done(winner, NO);
+        else spotifyLyrics(session, done);
+        return;
+    }
     NSUInteger position = index;
     NSString *key = order[position];
     [session wait:0.25 then:^{
+        if (winner && (!SGEnabled(SGKeyLyricsFillWords) || ![SGLyricsOrder() containsObject:key])) {
+            done(winner, NO);
+            return;
+        }
         SGLyricsRequestContext *request = SGLyricsAskBatch(SGLyricsBatchTranslation, key, query, ^(SGBulkReply reply, SGLyricsResult *result, NSTimeInterval retryAt) {
             // A source can answer synchronously before its cancellation handle is installed.
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (!session.active) return;
                 session.cancelWork = nil;
                 if (retryAt > 0) session.sourceRetryAt[key] = @(retryAt);
-                if (result.instrumental && !result.doubtful) { done(nil, NO); return; }
-                if (reply == SGBulkFound) { done(result.karaokeLines, NO); return; }
+                if (!winner && result.instrumental && !result.doubtful) { done(nil, NO); return; }
+                if (reply == SGBulkFound && winner) {
+                    SGLyricsMatchWords(winner, result.karaokeLines, nil, nil, ^(NSArray *filled, NSArray *page) {
+                        if (session.active) ask(session, query, order, position + 1, filled, done);
+                    });
+                    return;
+                }
                 if (!query.title.length) query.title = result.title;
                 if (!query.artist.length) query.artist = result.artist;
                 if (!query.album.length) query.album = result.album;
                 if (!query.seconds) query.seconds = result.seconds;
-                ask(session, query, order, position + 1, done);
+                ask(session, query, order, position + 1, reply == SGBulkFound ? result.karaokeLines : winner, done);
             });
         });
         session.cancelWork = ^{ [request cancelRequests]; };
@@ -72,13 +91,14 @@ static void sources(SGRBulkSession *session, SGRBulkLines done) {
         [order removeObject:chosen];
         [order insertObject:chosen atIndex:0];
     }
-    ask(session, query, order, 0, done);
+    ask(session, query, order, 0, nil, done);
 }
 
 void SGRBulkLyrics(SGRBulkSession *session, SGRBulkLines receive) {
     SGRBulkLines done = ^(NSArray *lines, BOOL failed) {
         NSMutableArray *missing = [NSMutableArray array];
-        for (SGKaraokeLine *line in SGLyricsProviderTranslationsForLanguage(lines, session.language)) {
+        NSArray *shown = SGLyricsSelectWords(lines, SGEnabled(SGKeyLyricsFillWords));
+        for (SGKaraokeLine *line in SGLyricsProviderTranslationsForLanguage(shown, session.language)) {
             if (line.translation.length && !line.translationMade) continue;
             SGKaraokeLine *copy = [line copy];
             copy.translation = nil;

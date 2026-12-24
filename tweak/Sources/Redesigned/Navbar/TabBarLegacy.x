@@ -88,7 +88,6 @@
 }
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
-    self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     _lens = [SGRLegacyLens new];
     _white = [UIView new]; [self addSubview:_white];
     [self addGestureRecognizer:[[SGRLegacyTabDrag alloc] initWithTarget:self action:@selector(drag:)]];
@@ -153,10 +152,14 @@
     switch (drag.state) {
         case UIGestureRecognizerStateBegan:
         case UIGestureRecognizerStateChanged:
-        case UIGestureRecognizerStateEnded:
-            [self track:[self convertPoint:drag.finger fromView:drag.view]];
-            if (drag.state == UIGestureRecognizerStateEnded) [self releaseTracking:YES];
+        case UIGestureRecognizerStateEnded: {
+            const CGFloat dragOutTolerance = 44;
+            CGPoint point = [self convertPoint:drag.finger fromView:drag.view];
+            [self track:point];
+            if (drag.state == UIGestureRecognizerStateEnded)
+                [self releaseTracking:CGRectContainsPoint(CGRectInset(self.bounds, -dragOutTolerance, -dragOutTolerance), point)];
             break;
+        }
         default: [self releaseTracking:NO]; break;
     }
 }
@@ -207,11 +210,11 @@
     SGRRollInk *ink = [SGRRollInk new];
     ink.glyph = [[UIImageView alloc] initWithImage:button.configuration.image];
     ink.glyph.contentMode = UIViewContentModeScaleAspectFit;
-    ink.glyph.tintColor = UIColor.whiteColor;
+    ink.glyph.tintColor = SGRBarTextInk(NO);
     ink.glyph.frame = [button.imageView convertRect:button.imageView.bounds toView:_roll];
     ink.name = [UILabel new];
     ink.name.attributedText = button.configuration.attributedTitle;
-    ink.name.textColor = UIColor.whiteColor;
+    ink.name.textColor = SGRBarTextInk(NO);
     ink.name.textAlignment = NSTextAlignmentCenter;
     ink.name.frame = [button.titleLabel convertRect:button.titleLabel.bounds toView:_roll];
     [_roll addSubview:ink.glyph];
@@ -300,7 +303,7 @@
     SGRTintTabPane(pane, NO);
     _accent.superview.frame = self.bounds;
     for (UIView *group in @[_white,_accent]) {
-        UIColor *color = group == _accent && SGHidden(SGRKeyNavbarLensAccent) ? bar.tintColor : UIColor.whiteColor;
+        UIColor *color = group == _accent && SGHidden(SGRKeyNavbarLensAccent) ? bar.tintColor : SGRBarTextInk(NO);
         group.frame = self.bounds;
         while (group.subviews.count > count) [group.subviews.lastObject removeFromSuperview];
         for (NSUInteger i=0; i<count; i++) {

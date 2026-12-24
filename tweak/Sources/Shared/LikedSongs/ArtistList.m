@@ -53,6 +53,11 @@ NSString *SGLikedNormalized(NSString *text) {
         NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch locale:nil];
 }
 
+NSComparisonResult SGCompareSongNames(NSString *left, NSString *right) {
+    if (!left.length || !right.length) return [@(!left.length) compare:@(!right.length)];
+    return [left localizedStandardCompare:right];
+}
+
 static NSString *nameOf(id<SGArtistTrack> item) {
     NSString *name = [item respondsToSelector:@selector(name)] ? SGLikedNormalized(item.name) : @"";
     if (!name.length && [item respondsToSelector:@selector(title)]) return SGLikedNormalized(item.title);
@@ -105,9 +110,7 @@ static NSString *nameOf(id<SGArtistTrack> item) {
     if (order == SGArtistRecent) return tracks;
     // Keep the feed order for equal keys, including unavailable fields.
     [rows sortWithOptions:NSSortStable usingComparator:^NSComparisonResult(NSArray *a, NSArray *b) {
-        NSString *left = a[0], *right = b[0];
-        if (!left.length || !right.length) return [@(!left.length) compare:@(!right.length)];
-        return [left localizedStandardCompare:right];
+        return SGCompareSongNames(a[0], b[0]);
     }];
     for (NSArray *row in rows) [tracks addObject:row[1]];
     return tracks;

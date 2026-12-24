@@ -11,6 +11,9 @@
 // shows instead; `why` says which, for the log.
 @property (nonatomic, copy) void (^gaveUp)(NSString *why);
 - (void)playFile:(NSURL *)file poster:(UIImage *)poster;
+- (void)stagePoster:(UIImage *)poster;
+- (void)startFile:(NSURL *)file;
+- (void)setMixOpacity:(CGFloat)opacity;
 // The cover alone, with no video: drawn and dimmed as a poster is, at least kStillLeastAspect tall. Called again, it
 // draws the new picture in place.
 - (void)showStill:(UIImage *)cover;
@@ -19,6 +22,7 @@
 // The clip is leaving the player (another track's replaces it, or the background changed): it plays nothing
 // more, and no failure of it is played again.
 - (void)stop;
+- (void)retireDecoder;
 // Another track began while this clip stood for the last one: it stays kHandOver for the next clip to cross
 // over it, but its recovery stops now, so a failure during the handover is not played again behind the next.
 - (void)handover;
@@ -260,6 +264,14 @@ static CAReplicatorLayer *softCopy(void) {
     [self updateInkMotion];
 }
 
+- (void)retireDecoder {
+    [self stop];
+    _clip.player = _softClip.player = nil;
+    [_player removeAllItems];
+    _looper = nil;
+    _player = nil;
+}
+
 - (void)handover {
     SGRPlayerMotionRecoveryTrack(&_recovery, NO);
 }
@@ -278,9 +290,8 @@ static CAReplicatorLayer *softCopy(void) {
     [CATransaction commit];
 }
 
-// The poster now, and two later frames as they are read.
-- (void)measure:(NSURL *)file poster:(UIImage *)poster {
-    [self measurePoster:poster];
+// Add two later frames to the poster's measurement once playback starts.
+- (void)measure:(NSURL *)file {
     AVAssetImageGenerator *generator = [AVAssetImageGenerator assetImageGeneratorWithAsset:[AVURLAsset assetWithURL:file]];
     generator.appliesPreferredTrackTransform = YES;
     generator.maximumSize = CGSizeMake(64, 64);
@@ -342,7 +353,7 @@ static CAReplicatorLayer *softCopy(void) {
 
 // Release the previous picture even if another replacement cuts this fade short.
 - (void)appear:(BOOL)animated then:(void (^)(void))done {
-    _picture.alpha = 0;
+    if (animated) _picture.alpha = 0;
     void (^apply)(void) = ^{
         self->_picture.alpha = 1;
         if (!self->_inCover && kSeamBlur) self->_seamBlur.effect = blurEffect();
@@ -355,6 +366,10 @@ static CAReplicatorLayer *softCopy(void) {
         apply();
         done();
     }
+}
+
+- (void)setMixOpacity:(CGFloat)opacity {
+    _picture.alpha = opacity;
 }
 
 // The clip and the seam's blur fade out; `done` runs once they have.

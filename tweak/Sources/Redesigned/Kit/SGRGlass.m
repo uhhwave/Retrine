@@ -205,7 +205,7 @@ static void keepFilm(UIView *shape, SGRGlassFilm level, SGRGlassMode mode) {
     }
 }
 
-static UIView *glassInsideAt(UIView *control, const void *key, CGSize size, SGRGlassFilm film, CGPoint center) {
+static UIView *glassInsideAt(UIView *control, const void *key, CGSize size, SGRGlassFilm film, CGPoint center, CGFloat radius) {
     if (!control || !key) return nil;
     SGRThemePalette *theme = SGRThemeForView ? SGRThemeForView(control) : nil;
     SGRGlassMode mode = theme ? SGRGlassModeTheme : glassMode();
@@ -235,13 +235,14 @@ static UIView *glassInsideAt(UIView *control, const void *key, CGSize size, SGRG
     CGRect bounds = CGRectMake(0, 0, size.width, size.height);
     if (!CGRectEqualToRect(shape.bounds, bounds)) {
         shape.bounds = bounds;
-        CGFloat radius = MIN(size.width, size.height) / 2;
+        BOOL capsule = radius < 0;
+        if (capsule) radius = MIN(size.width, size.height) / 2;
         if (theme) {
             // A blur's tinted content does not follow the native glass corner configuration.
             shape.layer.cornerRadius = radius;
             shape.layer.cornerCurve = kCACornerCurveContinuous;
             shape.clipsToBounds = YES;
-        } else SGShapeGlass(shape, radius, YES);
+        } else SGShapeGlass(shape, radius, capsule);
     }
     if (theme) {
         SGRGlassShape *glass = (id)shape;
@@ -260,15 +261,24 @@ static CGPoint middleOf(UIView *control) {
 }
 
 UIView *SGRGlassCapsuleInside(UIView *control, const void *key, CGSize size, BOOL prominent) {
-    return glassInsideAt(control, key, size, prominent ? SGRGlassFilmProminent : SGRGlassFilmNone, middleOf(control));
+    return glassInsideAt(control, key, size, prominent ? SGRGlassFilmProminent : SGRGlassFilmNone, middleOf(control), -1);
+}
+
+void SGRGlassAddBox(UIView *box, const void *key, CGFloat radius) {
+    if (box.backgroundColor) box.backgroundColor = nil;
+    if (box.layer.cornerRadius != radius) {
+        box.layer.cornerRadius = radius;
+        box.layer.cornerCurve = kCACornerCurveContinuous;
+    }
+    glassInsideAt(box, key, box.bounds.size, SGRGlassFilmNone, middleOf(box), radius);
 }
 
 UIView *SGRGlassMutedInside(UIView *control, const void *key, CGSize size) {
-    return glassInsideAt(control, key, size, SGRGlassFilmMuted, middleOf(control));
+    return glassInsideAt(control, key, size, SGRGlassFilmMuted, middleOf(control), -1);
 }
 
 UIView *SGRGlassInsideAt(UIView *control, const void *key, CGFloat side, CGPoint center) {
-    return glassInsideAt(control, key, CGSizeMake(side, side), SGRGlassFilmNone, center);
+    return glassInsideAt(control, key, CGSizeMake(side, side), SGRGlassFilmNone, center, -1);
 }
 
 UIView *SGRGlassInside(UIView *control, const void *key, CGFloat side) {

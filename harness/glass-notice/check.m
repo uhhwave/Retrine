@@ -2,6 +2,9 @@
 #import "Shared/Player/QueueToast.h"
 #import <UIKit/UIGestureRecognizerSubclass.h>
 #import "../harness-wait.h"
+#import "Shared/AlbumQueue/AlbumQueue.h"
+#import "Shared/AdBlock/AdBlock.h"
+#import "Native/Album/Album.h"
 
 static BOOL still, solid;
 static NSDictionary *prefs;
@@ -18,10 +21,16 @@ BOOL SGFlag(NSString *key, BOOL fallback) { return prefs[key] ? [prefs[key] bool
 BOOL HarnessReduceMotion(void) { return still; }
 BOOL HarnessReduceTransparency(void) { return solid; }
 BOOL SGRedesignAvailable(void) { return NSClassFromString(@"UIGlassEffect") != Nil; }
-BOOL SGRedesignedUI(void) { return YES; }
-BOOL SGHidden(NSString *key) { return NO; }
+static NSString *albumURI;
+BOOL SGRedesignedUI(void) { return !albumURI; }
+BOOL SGHidden(NSString *key) { return SGFlag(key, NO); }
+BOOL SGNativeUI(void) { return YES; }
+static dispatch_block_t updatePreferences;
+void SGObserveNativePreferences(dispatch_block_t refresh) {
+    updatePreferences = refresh;
+    refresh();
+}
 void SGArtistProfileMarkSource(UIView *view) {}
-void SGRequireClasses(NSArray *classes) { HARNESS_FAIL(@"unexpected Spotify hook installation"); }
 id SGPlayer(void) { return nil; }
 void SGSpclientHeaders(void (^use)(NSDictionary *)) { HARNESS_FAIL(@"unexpected headers request"); }
 NSURLSessionDataTask *SGBoundedRequestTask(NSURLRequest *request, NSTimeInterval timeout,
@@ -30,8 +39,180 @@ NSURLSessionDataTask *SGBoundedRequestTask(NSURLRequest *request, NSTimeInterval
 @interface SGAlbumQueuePage : NSObject
 @end
 @implementation SGAlbumQueuePage
-+ (NSString *)albumURI:(id)controller { HARNESS_FAIL(@"unexpected Spotify page lookup"); }
++ (NSString *)albumURI:(id)controller { return albumURI; }
 @end
+
+@interface _TtC28CreativeWorkPlatform_PageKit24CreativeWorkTemplateView : UIView @end
+@implementation _TtC28CreativeWorkPlatform_PageKit24CreativeWorkTemplateView @end
+
+static BOOL disabledDownload;
+@interface _TtC24ContextMenu_InternalImpl25ContextMenuViewController : UITableViewController
+@property (nonatomic, copy) NSString *nativeTitle;
+@property (nonatomic, copy) dispatch_block_t dismissed;
+@end
+@implementation _TtC24ContextMenu_InternalImpl25ContextMenuViewController
+- (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; }
+- (void)viewDidAppear:(BOOL)animated { [super viewDidAppear:animated]; }
+- (void)viewDidLayoutSubviews { [super viewDidLayoutSubviews]; }
+- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section { return 1; }
+- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
+    UITableViewCell *cell = [UITableViewCell new];
+    cell.textLabel.text = self.nativeTitle;
+    if ([self.nativeTitle isEqual:@"다운로드"]) {
+        UIControl *action = [[UIControl alloc] initWithFrame:cell.contentView.bounds];
+        action.accessibilityIdentifier = @"0";
+        action.accessibilityLabel = @"다운로드, Premium";
+        action.enabled = !disabledDownload;
+        cell.textLabel.textColor = [UIColor colorWithWhite:1 alpha:disabledDownload ? 1 : 0.5];
+        [cell.contentView addSubview:action];
+    }
+    return cell;
+}
+- (void)dismissViewControllerAnimated:(BOOL)animated completion:(dispatch_block_t)completion {
+    HARNESS_CHECK(!self.dismissed);
+    self.dismissed = completion;
+}
+@end
+
+static _TtC24ContextMenu_InternalImpl25ContextMenuViewController *openSheet(UIView *button, NSString *nativeTitle, UIView *footer) {
+    SGAlbumQueueMarkSource(button);
+    _TtC24ContextMenu_InternalImpl25ContextMenuViewController *sheet = [_TtC24ContextMenu_InternalImpl25ContextMenuViewController new];
+    sheet.nativeTitle = nativeTitle;
+    sheet.tableView.frame = CGRectMake(0, 0, 320, 400);
+    sheet.tableView.tableFooterView = footer;
+    [sheet.tableView reloadData];
+    [sheet viewWillAppear:NO];
+    [sheet viewDidLayoutSubviews];
+    return sheet;
+}
+
+static UIControl *headerButton(UIStackView *stack, NSString *identifier) {
+    UIView *wrapper = [UIView new];
+    UIControl *button = [UIControl new];
+    button.accessibilityIdentifier = identifier;
+    [wrapper addSubview:button];
+    [stack addArrangedSubview:wrapper];
+    return button;
+}
+
+static void checkAlbumMenu(UIWindow *window) {
+    albumURI = @"spotify:album:4eLPsYPBmXABThSJ821sqY";
+    UIView *page = [_TtC28CreativeWorkPlatform_PageKit24CreativeWorkTemplateView new];
+    page.frame = window.bounds;
+    page.accessibilityIdentifier = @"CreativeWorkPlatform.CreativeWorkTemplateView";
+    [window.rootViewController.view addSubview:page];
+    UIStackView *stack = [[UIStackView alloc] initWithFrame:CGRectMake(0, 0, 100, 48)];
+    stack.distribution = UIStackViewDistributionFillEqually;
+    stack.accessibilityIdentifier = @"CreativeWorkPlatform.Header";
+    [page addSubview:stack];
+    UIControl *source = headerButton(stack, @"DownloadButton.Granular.None");
+    UIControl *more = headerButton(stack, @"Components.UI.ContextMenuButton-4eLPsYPBmXABThSJ821sqY");
+    void (^layout)(void) = ^{
+        updatePreferences();
+        [stack setNeedsLayout];
+        [stack layoutIfNeeded];
+        [stack.superview layoutIfNeeded];
+    };
+    [page layoutIfNeeded];
+    HARNESS_CHECK(!source.superview.hidden && more.superview.frame.size.width == 50);
+    prefs = @{SGKeyAlbumDownloadMenu: @YES};
+    updatePreferences();
+    HARNESS_CHECK(source.superview.hidden && !more.superview.hidden && more.superview.frame.size.width == 100);
+    prefs = @{SGKeyAlbumDownloadMenu: @NO};
+    updatePreferences();
+    HARNESS_CHECK(!source.superview.hidden && more.superview.frame.size.width == 50);
+    HARNESS_CHECK(!openSheet(more, @"Share", nil).tableView.tableFooterView);
+    prefs = @{SGKeyAlbumDownloadMenu: @YES};
+    updatePreferences();
+    HARNESS_CHECK(source.superview.hidden);
+    HARNESS_CHECK(!openSheet(more, @"다운로드", nil).tableView.tableFooterView);
+    [page layoutIfNeeded];
+    HARNESS_CHECK(source.superview.hidden);
+    disabledDownload = YES;
+    HARNESS_CHECK(!openSheet(more, @"다운로드", nil).tableView.tableFooterView);
+    [page layoutIfNeeded];
+    HARNESS_CHECK(!source.superview.hidden);
+    disabledDownload = NO;
+    HARNESS_CHECK(!openSheet(more, @"다운로드", nil).tableView.tableFooterView);
+    [page layoutIfNeeded];
+    HARNESS_CHECK(source.superview.hidden);
+    UIControl *track = [UIControl new];
+    track.accessibilityIdentifier = @"Components.UI.ContextMenuButton-5673WA8EEUSPx1ir26lhGW";
+    [page addSubview:track];
+    HARNESS_CHECK(!openSheet(track, @"Share", nil).tableView.tableFooterView);
+    __block NSUInteger fired = 0;
+    __weak UIControl *weakSource = source;
+    [source addAction:[UIAction actionWithHandler:^(UIAction *action) {
+        HARNESS_CHECK(weakSource.superview.hidden);
+        fired++;
+    }] forControlEvents:UIControlEventTouchUpInside];
+    _TtC24ContextMenu_InternalImpl25ContextMenuViewController *states = openSheet(more, @"Share", nil);
+    NSArray *controls = states.tableView.tableFooterView.subviews;
+    HARNESS_CHECK(controls.count == 1);
+    UIControl *download = controls.firstObject;
+    HARNESS_CHECK([download.accessibilityIdentifier isEqual:@"spotifyglass.albumDownload"]);
+    HARNESS_CHECK([download.accessibilityLabel isEqual:@"다운로드"]);
+    // Mount only the footer, so no layout callback on the sheet can supply the new state.
+    UIView *liveFooter = states.tableView.tableFooterView;
+    states.tableView.tableFooterView = nil;
+    [page addSubview:liveFooter];
+    for (NSArray *pair in @[@[@"Waiting", @"다운로드 취소"], @[@"Error", @"다운로드 다시 시도"],
+                            @[@"Downloading", @"다운로드 취소"]]) {
+        source.accessibilityIdentifier = [@"DownloadButton.Granular." stringByAppendingString:pair.firstObject];
+        HARNESS_AWAIT([download.accessibilityLabel isEqual:pair.lastObject]);
+    }
+    source.accessibilityIdentifier = @"DownloadButton.Granular.Downloaded";
+    [download sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK(!states.dismissed && !fired);
+    HARNESS_AWAIT([download.accessibilityLabel isEqual:@"다운로드 삭제"]);
+    [liveFooter removeFromSuperview];
+
+    source.accessibilityIdentifier = @"DownloadButton.Granular.Downloading";
+    _TtC24ContextMenu_InternalImpl25ContextMenuViewController *finishing = openSheet(more, @"Share", nil);
+    download = (id)finishing.tableView.tableFooterView.subviews.firstObject;
+    HARNESS_CHECK([download.accessibilityLabel isEqual:@"다운로드 취소"]);
+    [download sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK(finishing.dismissed && !fired);
+    source.accessibilityIdentifier = @"DownloadButton.Granular.Downloaded";
+    finishing.dismissed();
+    HARNESS_CHECK(!fired);
+    prefs = @{SGKeyAlbumDownloadMenu: @YES, SGKeyFakePremium: @YES};
+    _TtC24ContextMenu_InternalImpl25ContextMenuViewController *both = openSheet(more, @"Share", nil);
+    controls = both.tableView.tableFooterView.subviews;
+    HARNESS_CHECK(controls.count == 2 && [[controls.lastObject accessibilityIdentifier] isEqual:@"spotifyglass.albumQueue"]);
+    download = controls.firstObject;
+    [download sendActionsForControlEvents:UIControlEventTouchUpInside];
+    [download sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK(!fired && both.dismissed);
+    both.dismissed();
+    HARNESS_CHECK(fired == 1);
+    controls = openSheet(more, @"다운로드", nil).tableView.tableFooterView.subviews;
+    HARNESS_CHECK(controls.count == 1 && [[controls.firstObject accessibilityIdentifier] isEqual:@"spotifyglass.albumQueue"]);
+    _TtC24ContextMenu_InternalImpl25ContextMenuViewController *changed = openSheet(more, @"Add to Queue", nil);
+    controls = changed.tableView.tableFooterView.subviews;
+    HARNESS_CHECK(controls.count == 1 && [[controls.firstObject accessibilityIdentifier] isEqual:@"spotifyglass.albumDownload"]);
+    [controls.firstObject sendActionsForControlEvents:UIControlEventTouchUpInside];
+    albumURI = @"spotify:album:3OxfaVgvTxUTy7276t7SPU";
+    HARNESS_CHECK(changed.dismissed);
+    changed.dismissed();
+    HARNESS_CHECK(fired == 1);
+    albumURI = @"spotify:album:4eLPsYPBmXABThSJ821sqY";
+    UIView *footer = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 42)];
+    HARNESS_CHECK(openSheet(more, @"Share", footer).tableView.tableFooterView == footer);
+    layout();
+    HARNESS_CHECK(!source.superview.hidden);
+    openSheet(more, @"Share", nil);
+    layout();
+    HARNESS_CHECK(source.superview.hidden);
+    prefs = @{SGKeyAlbumDownloadMenu: @YES, SGHideAlbumMore: @YES, SGHideAlbumDownload: @YES};
+    layout();
+    HARNESS_CHECK(!source.superview.hidden && more.superview.hidden);
+    [page removeFromSuperview];
+    albumURI = nil;
+    prefs = nil;
+    updatePreferences();
+    puts("Album menu: live Native toggle and spacing, Premium row enabled/disabled, live states, stale tap and dismissal guards, queue, duplicates, track, footer, conflicts and single deferred activation passed");
+}
 
 @interface SGAlbumQueueRow : UIControl
 @property (nonatomic, copy) NSString *uri;
@@ -190,7 +371,7 @@ static void checkNotice(PhoneWindow *window) {
         [safe.topAnchor constraintEqualToAnchor:window.topAnchor constant:59],
         [safe.bottomAnchor constraintEqualToAnchor:window.bottomAnchor constant:-34],
     ]];
-    dispatch_async(dispatch_get_main_queue(), ^{ checkNotice(window); });
+    dispatch_async(dispatch_get_main_queue(), ^{ checkAlbumMenu(window); checkNotice(window); });
 }
 @end
 

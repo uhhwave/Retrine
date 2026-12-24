@@ -17,19 +17,14 @@
 // A pair is placed again only when the facts, the options, the song's length, its slider's bounds or its track
 // (thicker while scrubbed) changed, and placing it sets frames only, which lays out nothing again.
 //
-// A stationary lease blends the rendered outgoing cover into the prefetched next cover using the playing song's
-// clock. Opaque incoming artwork stays until the expected page settles or the handback deadline expires.
+// The playing song's clock blends a stationary sleeve or the animated field. Only the sleeve waits for a page
+// to settle before handback; the field promotes its poster in place.
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Shared/AutoMix/AutoMixPreview.h"
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "Player.h"
 #import "PlayerMix.h"
-
-// UID is an NSString on SPTPlayerTrack (Spotify 9.1.90); older builds without it keep nil (SGTransitionFacts.m).
-@interface SPTPlayerTrack (SGRMixIdentity)
-@property (nonatomic, readonly) NSString *UID;
-@end
 
 static BOOL sg_progressOn, sg_queueOn, sg_artworkOn;
 static atomic_bool sg_mixEnabled;
@@ -47,11 +42,6 @@ BOOL SGRMixShowsQueue(void) {
     return sg_queueOn;
 }
 
-NSString *SGRPlayerTrackUID(SPTPlayerTrack *track) {
-    id value = [track respondsToSelector:@selector(UID)] ? track.UID : nil;
-    return [value isKindOfClass:NSString.class] && [value length] ? value : nil;
-}
-
 static BOOL compatibleUID(NSString *a, NSString *b) {
     return !a.length || !b.length || [a isEqual:b];
 }
@@ -60,7 +50,7 @@ BOOL SGRMixTrackIs(SPTPlayerTrack *track, NSString *uri, NSString *uid) {
     static Class trackClass;
     if (!trackClass) trackClass = NSClassFromString(@"SPTPlayerTrack");
     if (!uri || ![track isKindOfClass:trackClass] || ![SGURIString(track.URI) isEqualToString:uri]) return NO;
-    return compatibleUID(SGRPlayerTrackUID(track), uid);
+    return compatibleUID(SGTrackUID(track), uid);
 }
 
 // Where playback is in the song now, read as the lyrics read it (Shared/Lyrics/KaraokeSource.x).
@@ -127,7 +117,7 @@ static void bandsChanged(void) {
 
 static void reconcile(BOOL report) {
     SPTPlayerState *state = SGPlayerState();
-    NSString *uri = SGURIString(state.track.URI), *uid = SGRPlayerTrackUID(state.track);
+    NSString *uri = SGURIString(state.track.URI), *uid = SGTrackUID(state.track);
     BOOL differentURI = !(uri == sg_playURI || [uri isEqual:sg_playURI]);
     BOOL changedOccurrence = differentURI || !compatibleUID(uid, sg_playUID);
     sg_acceptedState = state;
@@ -310,12 +300,20 @@ void SGRPlayerMixSliderLaidOut(UISlider *slider, BOOL fullPlayer) {
 - (void)setIncomingImage:(UIImage *)image;
 @end
 
-@implementation SGRMixStageView {
-    UIView *_outgoing;
-    UIImageView *_incoming;
+static UIImageView *stageImage(UIImage *image) {
+    UIImageView *view = [[UIImageView alloc] initWithImage:image];
+    SGAlbumCoverMarkOwnedImageView(view);
+    view.contentMode = UIViewContentModeScaleAspectFill;
+    view.clipsToBounds = YES;
+    return view;
 }
 
-- (instancetype)initWithOutgoing:(UIView *)outgoing incoming:(UIImage *)incoming {
+@implementation SGRMixStageView {
+    UIView *_outgoing;
+    UIView *_incoming;
+}
+
+- (instancetype)initWithOutgoing:(UIView *)outgoing incoming:(UIView *)incoming {
     if (!(self = [super initWithFrame:CGRectZero])) return nil;
     self.userInteractionEnabled = NO;
     self.accessibilityElementsHidden = YES;
@@ -323,10 +321,7 @@ void SGRPlayerMixSliderLaidOut(UISlider *slider, BOOL fullPlayer) {
     self.layer.cornerRadius = SGRRadiusArtwork;
     self.layer.cornerCurve = kCACornerCurveContinuous;
     _outgoing = outgoing;
-    _incoming = [[UIImageView alloc] initWithImage:incoming];
-    SGAlbumCoverMarkOwnedImageView(_incoming);
-    _incoming.contentMode = UIViewContentModeScaleAspectFill;
-    _incoming.clipsToBounds = YES;
+    _incoming = incoming;
     [self addSubview:_outgoing];
     [self addSubview:_incoming];
     return self;
@@ -341,22 +336,16 @@ void SGRPlayerMixSliderLaidOut(UISlider *slider, BOOL fullPlayer) {
 // `progress` 0 is the outgoing cover alone, 1 the incoming one.
 - (void)setOutgoingImage:(UIImage *)image {
     if ([_outgoing isKindOfClass:UIImageView.class]) { ((UIImageView *)_outgoing).image = image; return; }
-    UIImageView *replacement = [[UIImageView alloc] initWithImage:image];
-    SGAlbumCoverMarkOwnedImageView(replacement);
-    replacement.contentMode = UIViewContentModeScaleAspectFill;
-    replacement.clipsToBounds = YES;
+    UIImageView *replacement = stageImage(image);
     replacement.frame = _outgoing.frame;
     replacement.alpha = _outgoing.alpha;
     [self insertSubview:replacement belowSubview:_incoming];
     [_outgoing removeFromSuperview];
     _outgoing = replacement;
 }
-- (void)setIncomingImage:(UIImage *)image { _incoming.image = image; }
+- (void)setIncomingImage:(UIImage *)image { ((UIImageView *)_incoming).image = image; }
 
-- (void)show:(CGFloat)progress {
-    CGFloat eased = progress * progress * (3 - 2 * progress);
-    _incoming.alpha = eased;
-}
+- (void)show:(CGFloat)opacity { _incoming.alpha = opacity; }
 
 @end
 
@@ -472,10 +461,13 @@ static BOOL seen(UIView *view) {
     return !drawn || !screen || CGRectIntersectsRect(screen.bounds, [drawn convertRect:drawn.bounds toLayer:screen]);
 }
 
-// What holds the stage back, cheap enough to ask on every frame: `view` is the stage or the cover.
-static BOOL heldBack(UIView *view) {
+static BOOL surfaceHeld(UIView *view) {
     return !sg_artworkOn || !seen(view) || SGRReduceMotion() || SGRPlayerIsTransitioning() || SGRPlayerPageOpen()
-        || SGRPlayerCoverHidden() || SGRPlayerMorphHoldsCover() || mixIsInactive() || wideLayout(view.traitCollection);
+        || SGRPlayerMorphHoldsCover() || mixIsInactive() || wideLayout(view.traitCollection);
+}
+
+static BOOL heldBack(UIView *view) {
+    return SGRPlayerCoverHidden() || surfaceHeld(view);
 }
 
 // What the player state holds it back by: a pause or a stop, or the AI DJ.
@@ -519,6 +511,7 @@ static BOOL mixIsInactive(void) {
     __weak SGRMixPage *_handbackPage;
     NSUInteger _handbackGeneration;
     SGRArtworkLease *_lease;
+    SGRMixMotion *_motion;
     SGRMixStageView *_view;
     CADisplayLink *_link;
     NSTimer *_arm;
@@ -606,6 +599,7 @@ static BOOL mixIsInactive(void) {
 }
 
 - (void)endInto:(SGRMixPhase)phase {
+    BOOL incoming = (_phase == MixBlendingB || _phase == MixHoldingB) && _occurrence == _blendOccurrence;
     if (phase == MixReleased) _interrupted = nil;
     if (_phase == MixAcquiring) ++_session;
     _phase = phase;
@@ -614,6 +608,8 @@ static BOOL mixIsInactive(void) {
     [_link invalidate];
     _link = nil;
     SGRArtworkLease *lease = _lease;
+    SGRMixMotion *motion = _motion;
+    _motion = nil;
     _lease = nil;
     _handbackPage = nil;
     _view = nil;
@@ -621,6 +617,7 @@ static BOOL mixIsInactive(void) {
         _renderBoundaries = 2;
         SGRPlayerReleaseArtwork(lease);
     }
+    [motion finish:incoming];
 }
 
 - (void)restart {
@@ -630,7 +627,7 @@ static BOOL mixIsInactive(void) {
 }
 
 - (void)lostCover {
-    if (_lease || _phase == MixAcquiring) [self endInto:MixReleased];
+    if (_lease || _motion || _phase == MixAcquiring) [self endInto:MixReleased];
 }
 
 - (void)interruptArtwork {
@@ -720,8 +717,9 @@ static BOOL mixIsInactive(void) {
             }
             self->_toLoad = nil;
             self->_toLoaded = YES;
-            if (!image && self->_lease) { [self endInto:MixReleased]; return; }
             self->_toImage = image;
+            if (self->_motion.poster) return;
+            if (!image && self->_lease) { [self endInto:MixReleased]; return; }
             [self->_view setIncomingImage:image];
             if (self->_lease && self->_phase != MixOwningA) SGRPlayerUpdateArtwork(self->_lease, sg_playURI, sg_playUID ?: plan.toUID, image);
             [self wake];
@@ -768,12 +766,15 @@ static BOOL mixIsInactive(void) {
     [self evaluate];
 }
 
-- (BOOL)eligible:(SGRMixPage *)page state:(SPTPlayerState *)state {
+- (BOOL)eligibleState:(SPTPlayerState *)state {
     return sameTransitionFacts(_plan, sg_facts) && _occurrence == _watchOccurrence && playing(_plan.fromURI, _plan.fromUID) &&
         SGRMixTrackIs(SGPlayerUpcomingTracks(state, 1).firstObject, _plan.toURI, _plan.toUID) &&
-        SGRPlayerPageMatches(page, sg_playURI, sg_playUID ?: _plan.fromUID) &&
         ![self isInactive] && SGRPlayerIsVisible() && !stateHolds(state) && state.playbackSpeed > 0 &&
-        !heldBack(page.cover) && positionOf(state) >= acquisitionStart(_plan) && positionOf(state) < _plan.outEnd;
+        positionOf(state) >= acquisitionStart(_plan) && positionOf(state) < _plan.outEnd;
+}
+
+- (BOOL)eligible:(SGRMixPage *)page state:(SPTPlayerState *)state {
+    return [self eligibleState:state] && SGRPlayerPageMatches(page, sg_playURI, sg_playUID ?: _plan.fromUID) && !heldBack(page.cover);
 }
 
 - (void)acquire {
@@ -785,9 +786,26 @@ static BOOL mixIsInactive(void) {
 }
 
 - (void)install:(uint64_t)token {
-    SGRMixPage *page = SGRPlayerObservePage((id)SGRPlayerCoverList());
     SPTPlayerState *state = sg_acceptedState;
-    BOOL eligible = _toImage && [self eligible:page state:state];
+    if (SGRPlayerMotionShowing() && surfaceHeld(SGRPlayerField())) {
+        [self endInto:MixWatching];
+        [self waitSeconds:kHeldRetry];
+        return;
+    }
+    SGRMixMotion *motion = [self eligibleState:state] ? SGRPlayerAcquireMixMotion(_plan, _toImage) : nil;
+    if (_phase != MixAcquiring || token != _session) { [motion finish:NO]; return; }
+    _motion = motion;
+    if (SGRPlayerMotionShowing()) {
+        if (!motion.field || surfaceHeld(motion.field) || ![motion validForIncoming:NO] || ![self eligibleState:sg_acceptedState]) {
+            [self endInto:MixWatching];
+            [self waitSeconds:kHeldRetry];
+            return;
+        }
+        [self startStage:state];
+        return;
+    }
+    SGRMixPage *page = SGRPlayerObservePage((id)SGRPlayerCoverList());
+    BOOL eligible = (_toImage || motion.poster) && [self eligible:page state:state];
     if (_phase != MixAcquiring || token != _session) return;
     if (eligible && (page != _renderCandidate || !page.cover.layer.presentationLayer)) {
         _renderCandidate = page;
@@ -797,7 +815,8 @@ static BOOL mixIsInactive(void) {
         return;
     }
     eligible = eligible && page == SGRPlayerObservePage((id)SGRPlayerCoverList());
-    UIView *outgoing = eligible ? [page.cover snapshotViewAfterScreenUpdates:NO] : nil;
+    UIImage *poster = eligible ? SGRPlayerMixCoverPoster(page.cover) : nil;
+    UIView *outgoing = poster ? stageImage(poster) : eligible ? [page.cover snapshotViewAfterScreenUpdates:NO] : nil;
     if (_phase != MixAcquiring || token != _session) return;
     SGRMixPage *current = SGRPlayerObservePage((id)SGRPlayerCoverList());
     if (!outgoing || current != page || ![self eligible:current state:sg_acceptedState]) {
@@ -807,7 +826,7 @@ static BOOL mixIsInactive(void) {
         if (!missed) [self waitSeconds:kHeldRetry];
         return;
     }
-    SGRMixStageView *view = [[SGRMixStageView alloc] initWithOutgoing:outgoing incoming:_toImage];
+    SGRMixStageView *view = [[SGRMixStageView alloc] initWithOutgoing:outgoing incoming:motion.incoming ?: stageImage(_toImage)];
     [view show:0];
     if (_phase != MixAcquiring || token != _session) return;
     SGRArtworkLease *lease = SGRPlayerAcquireArtwork(current, view);
@@ -820,9 +839,13 @@ static BOOL mixIsInactive(void) {
     }
     _lease = lease;
     _anchor = current;
+    _view = view;
+    [self startStage:state];
+}
+
+- (void)startStage:(SPTPlayerState *)state {
     _interrupted = nil;
     _phase = MixOwningA;
-    _view = view;
     _settleDeadline = 0;
     _progress = 0;
     double position = positionOf(state);
@@ -831,7 +854,8 @@ static BOOL mixIsInactive(void) {
     _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(frame:)];
     [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     static NSUInteger logged;
-    if (logged++ < 3) SGLog(@"redesign player: AutoMix's stage over the cover, %@ into %@ at %.2f s", _plan.fromURI, _plan.toURI, position);
+    if (logged++ < 6) SGLog(@"redesign player: AutoMix %@, %@ into %@ at %.2f s",
+        _motion.field ? @"field" : _motion ? @"animated sleeve" : @"cover", _plan.fromURI, _plan.toURI, position);
     [self advance:state];
 }
 
@@ -855,9 +879,11 @@ static BOOL mixIsInactive(void) {
 }
 
 - (void)advance:(SPTPlayerState *)state {
-    UICollectionView *pager = _anchor.pager;
+    UIView *field = _motion.field;
+    UICollectionView *pager = field ? (id)SGRPlayerCoverList() : _anchor.pager;
     BOOL manual = pager.dragging || pager.decelerating;
-    if (manual || heldBack(_view) || !seen(pager) || stateHolds(state) || !SGRPlayerIsVisible()) {
+    BOOL held = field ? surfaceHeld(field) : heldBack(_view) || !seen(pager);
+    if (manual || held || (_motion && ![_motion validForIncoming:_phase != MixOwningA]) || stateHolds(state) || !SGRPlayerIsVisible()) {
         if (manual) _missed = YES;
         [self endInto:!manual && _phase == MixOwningA ? MixWatching : MixReleased];
         [self wake];
@@ -888,6 +914,11 @@ static BOOL mixIsInactive(void) {
     if (progress >= 1) {
         if (_phase != MixOwningA) {
             _phase = MixHoldingB;
+            if (field) {
+                [self endInto:MixReleased];
+                [self wake];
+                return;
+            }
             SGRMixPage *settled = SGRPlayerObservePage(pager);
             CFTimeInterval now = SG_MEDIA_CLOCK();
             if (!_settleDeadline) _settleDeadline = now + kArrivalWait;
@@ -902,7 +933,9 @@ static BOOL mixIsInactive(void) {
         progress = 1;
     }
     _progress = progress;
-    [_view show:progress];
+    CGFloat opacity = progress * progress * (3 - 2 * progress);
+    [_view show:opacity];
+    [_motion show:opacity];
 }
 
 - (void)evaluate {
@@ -921,18 +954,19 @@ static BOOL mixIsInactive(void) {
     }
     BOOL from = playing(_plan.fromURI, _plan.fromUID);
     BOOL to = playing(_plan.toURI, _plan.toUID);
-    if (_lease || _phase == MixAcquiring) {
+    if (_lease || _motion || _phase == MixAcquiring) {
         from = from && _occurrence == _watchOccurrence;
         to = to && _occurrence != _watchOccurrence && (_phase == MixOwningA || _occurrence == _blendOccurrence);
     }
     if (_phase == MixAcquiring) {
-        if (!from || !sameTransitionFacts(_plan, sg_facts) || [self isInactive] || stateHolds(state) || !SGRPlayerIsVisible() || SGRPlayerMorphHoldsCover() || SGRPlayerCoverHidden()) {
+        if (!from || !sameTransitionFacts(_plan, sg_facts) || [self isInactive] || stateHolds(state) || !SGRPlayerIsVisible() || SGRPlayerMorphHoldsCover() ||
+            (SGRPlayerCoverHidden() && !SGRPlayerMotionShowing())) {
             [self endInto:MixReleased];
             [self wake];
         }
         return;
     }
-    if (_lease) {
+    if (_lease || _motion) {
         if ([self isInactive]) {
             [self endInto:_phase == MixOwningA ? MixWatching : MixReleased];
             return;
@@ -945,7 +979,7 @@ static BOOL mixIsInactive(void) {
             if (_phase == MixOwningA) {
                 _blendOccurrence = _occurrence;
                 _phase = MixBlendingB;
-                SGRPlayerUpdateArtwork(_lease, sg_playURI, sg_playUID ?: _plan.toUID, _toImage);
+                if (_lease) SGRPlayerUpdateArtwork(_lease, sg_playURI, sg_playUID ?: _plan.toUID, _motion.poster ?: _toImage);
             }
             [self advance:state];
             return;
@@ -966,6 +1000,16 @@ static BOOL mixIsInactive(void) {
     if ([self isInactive]) {
         [_link invalidate];
         _link = nil;
+        return;
+    }
+    if (SGRPlayerMotionShowing()) {
+        [_link invalidate];
+        _link = nil;
+        _renderBoundaries = 0;
+        _anchor = _renderCandidate = nil;
+        if (stateHolds(state) || !SGRPlayerIsVisible() || state.playbackSpeed <= 0) return;
+        if (position < start) [self waitSeconds:(start - position) / state.playbackSpeed];
+        else [self acquire];
         return;
     }
     UICollectionView *pager = (id)SGRPlayerCoverList();
@@ -1001,7 +1045,7 @@ static BOOL mixIsInactive(void) {
     } else if (position < start) {
         double wait = (start - position) / state.playbackSpeed;
         [self waitSeconds:_anchor ? wait : MIN(wait, kHeldRetry)];
-    } else if (_toImage) [self acquire];
+    } else if (_toImage || SGRPlayerBackground() == SGRPlayerBackgroundAnimated) [self acquire];
 }
 
 - (void)resumeIfReported {

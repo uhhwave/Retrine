@@ -4,6 +4,9 @@ BOOL SGAlbumQueueIsAlbumURI(NSString *uri);
 
 // Spotify's ⋯ buttons. An album header's identifier ends in the album's id.
 #define SGAlbumQueueButtonPrefix @"Components.UI.ContextMenuButton-"
+#define SGKeyAlbumDownloadMenu @"spotifyglass.album.downloadMenu"
+
+BOOL SGAlbumDownloadMoves(UIView *more, UIView *download);
 
 // Records the album of a tapped header ⋯, checked against Spotify's Creative Work page.
 void SGAlbumQueueMarkSource(UIView *view);

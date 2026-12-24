@@ -99,6 +99,12 @@ int main(void){@autoreleasepool {
     uint8_t cacheOwner[0x244]={0},cacheDescriptor[24]={0};memcpy(cacheDescriptor,file,20);cacheDescriptor[20]=7;cacheDescriptor[22]=0x34;cacheDescriptor[23]=0x12;
     uint8_t *image=calloc(1,0x1daf100);const uint8_t mapGuard[]={0x00,0x8c,0xc0,0x3d,0xe0,0x03,0x80,0x3d,0x08,0x40,0x42,0xb9,0xe8,0x13,0x00,0xb9,0x20,0x00,0xc0,0x3d};memcpy(image+0x1daf0e0,mapGuard,sizeof(mapGuard));
     uint64_t cacheFrame[2]={(uintptr_t)cacheOwner,(uintptr_t)cacheDescriptor};SAPNativeCacheObserve(cacheFrame,(uintptr_t)image);free(image);
+    // The vault has dropped this file's namespace; a key unsealed now is still saved under it.
+    NSString *space=SAPNativeCacheNamespace(identifier),*savedName=[NSString stringWithFormat:@"media/%@/%@",space,hex(identifier)];
+    NSCAssert([space isEqual:SAPNativeCacheCandidates(identifier)[0][@"namespace_id_hex"]]&&!SAPNativeCacheNamespace([NSMutableData dataWithLength:20]),@"memory namespace lookup");
+    SAPVaultResetMemoryForTesting();storeKeyWithOrigin(file,protectedCandidate,YES);SAPVaultDrainForTesting();
+    NSCAssert([protectedDisk[savedName]isEqual:[NSData dataWithBytes:protectedCandidate length:16]],@"unsealed key lost with its dropped namespace");
+    storeKeyWithOrigin(file,key,YES);SAPVaultDrainForTesting();
     NSString *digest=SAPNativeCacheCandidates(identifier)[0][@"cache_id_hex"];
     NSString *path=[[SAPExportTestHome stringByAppendingPathComponent:@"Library/Caches/VolatileCache"]stringByAppendingPathComponent:[NSString stringWithFormat:@"%@/%@.file",[digest substringToIndex:2],digest]];NSString *source=[SAPExportTestHome stringByAppendingPathComponent:@"plain"],*encrypted=[SAPExportTestHome stringByAppendingPathComponent:@"cipher"];store(source,plain);
     FILE *in=fopen(source.fileSystemRepresentation,"rb"),*out=fopen(encrypted.fileSystemRepresentation,"wb");NSCAssert(transform(in,out,key),@"encrypt");fclose(in);fclose(out);NSData *cipher=[NSData dataWithContentsOfFile:encrypted];store(path,cipher);

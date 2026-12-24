@@ -238,6 +238,7 @@ static void allOff(SGDSPEngine *engine) {
     SGDSPEngineSetStereoWide(engine, false, 60);
     SGDSPEngineSetCrossfeed(engine, false, 2);
     SGDSPEngineSetTube(engine, false, 2);
+    SGDSPEngineSetAmbient(engine, false, 0, 50);
 }
 
 #pragma mark - measuring
@@ -1083,15 +1084,88 @@ static void checkCompander(void) {
     }
 }
 
+// ITU-R BS.1770 at 48 kHz, without the gate.
+static double loudness(Audio audio) {
+    static const SGBiquad shelf = {1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585};
+    static const SGBiquad pass = {1, -2, 1, -1.99004745483398, 0.99007225036621};
+    double sum = 0;
+    for (int c = 0; c < 2; c++) {
+        const float *samples = c ? audio.right : audio.left;
+        SGBiquadState a = {0}, b = {0};
+        for (size_t i = 0; i < audio.frames; i++) {
+            double z = SGBiquadTick(&pass, &b, SGBiquadTick(&shelf, &a, samples[i]));
+            sum += z * z;
+        }
+    }
+    return -0.691 + 10 * log10(sum / audio.frames);
+}
+
+static Audio settled(Audio audio) {
+    size_t skip = kSGDSPEngineBlock * 4;
+    return (Audio){audio.left + skip, audio.right + skip, audio.frames - skip};
+}
+
+static void checkAmbient(void) {
+    static const char *names[SGDSPAmbientSoundCount] = {"rain", "waves", "wind", "white", "pink", "brown"};
+    for (int s = 0; s < SGDSPAmbientSoundCount; s++) {
+        SGDSPEngine *engine = SGDSPEngineCreate(kRate);
+        allOff(engine);
+        SGDSPEngineSetAmbient(engine, true, s, 100);
+        Audio silence = makeAudio((size_t)kRate * 60);
+        run(engine, silence, kPattern1024);
+        float peak;
+        double level = loudness(silence);
+        bool finite = finiteAndBounded(silence, 0.98f, &peak);
+        CHECK(finite && level > -19 && level < -17, "%s %.1f LUFS (peak %.2f)", names[s], level, peak);
+        freeAudio(silence);
+        SGDSPEngineFree(engine);
+    }
+    SGDSPEngine *engine = SGDSPEngineCreate(kRate);
+    allOff(engine);
+    SGDSPEngineSetAmbient(engine, true, SGDSPAmbientWhite, 100);
+    Audio a = makeAudio((size_t)kRate), b = makeAudio((size_t)kRate), c = makeAudio((size_t)kRate);
+    run(engine, a, kPattern1024);
+    SGDSPEngineSetAmbient(engine, true, SGDSPAmbientWhite, 50);
+    run(engine, b, kPattern1024);
+    double less = loudness(settled(b)) - loudness(settled(a));
+    CHECK(fabs(less + 12) < 0.5, "50%% is %.1f dB under 100%%", -less);
+    static float tone[4096], lanes[2][4096], alone[4096];
+    double off = 0;
+    bool given = true;
+    for (int n = 0; n < 40; n++) {
+        for (int i = 0; i < 4096; i++) tone[i] = lanes[0][i] = lanes[1][i] = 0.3f * sinf(2 * (float)M_PI * (i % 64) / 64);
+        SGDSPEngineProcess(engine, lanes[0], lanes[1], 4096);
+        given = SGDSPEngineMusic(engine, alone, 4096) && given;
+        for (int i = 0; i < 4096 && n > 1; i++) off = fmax(off, fabs(alone[i] - tone[i]));
+    }
+    CHECK(given && off < 1e-6, "Music Haptics hears a tone without noise to within %.1g", off);
+    SGDSPEngineSetAmbient(engine, true, SGDSPAmbientBrown, 100);
+    SGDSPEngineSetOutput(engine, 12, -12, 60);
+    Audio loud = makeAudio((size_t)kRate);
+    run(engine, loud, kPatternMixed);
+    float peak;
+    bool limited = finiteAndBounded(settled(loud), pow(10, -12.0 / 20) * 1.000001, &peak);
+    CHECK(limited && peak > 0.25, "ambient noise hits but does not exceed the -12 dB limiter (peak %.6f)", peak);
+    freeAudio(loud);
+    SGDSPEngineSetAmbient(engine, false, SGDSPAmbientBrown, 50);
+    run(engine, c, kPattern1024);
+    bool silent = finiteAndBounded(settled(c), 0, &peak);
+    CHECK(!SGDSPEngineMusic(engine, alone, 1024) && silent, "off restores the input (peak %g)", peak);
+    freeAudio(a);
+    freeAudio(b);
+    freeAudio(c);
+    SGDSPEngineFree(engine);
+}
+
 #pragma mark - crossfades, everything on, rates
 
 typedef enum {
-    kCompander, kBass, kEqualizer, kGraphicEq, kConvolver, kDDC, kLiveprog, kReverb, kWide, kCrossfeed, kTube, kEffectCount
+    kCompander, kBass, kEqualizer, kGraphicEq, kConvolver, kDDC, kLiveprog, kReverb, kWide, kCrossfeed, kTube, kAmbient, kEffectCount
 } Effect;
 
 static const char *kEffectNames[] = {
     "compander", "bass boost 5 dB", "equalizer", "Graphic EQ", "convolver 2.5 s room", "DDC", "Liveprog stereo script", "reverb plate",
-    "stereo wide 60%", "crossfeed", "tube 2 dB",
+    "stereo wide 60%", "crossfeed", "tube 2 dB", "ambient waves",
 };
 
 static bool setEffect(SGDSPEngine *engine, Effect effect, bool on) {
@@ -1116,6 +1190,7 @@ static bool setEffect(SGDSPEngine *engine, Effect effect, bool on) {
     case kWide: SGDSPEngineSetStereoWide(engine, on, 60); break;
     case kCrossfeed: SGDSPEngineSetCrossfeed(engine, on, 2); break;
     case kTube: SGDSPEngineSetTube(engine, on, 2); break;
+    case kAmbient: SGDSPEngineSetAmbient(engine, on, SGDSPAmbientWaves, 50); break;
     default: break;
     }
     if (!ok) printf("         %s: %s\n", kEffectNames[effect], error);
@@ -1399,6 +1474,10 @@ static void checkStress(Audio song, bool quick) {
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         setvbuf(stdout, NULL, _IOLBF, 0);
+        if (argc == 2 && !strcmp(argv[1], "ambient")) {
+            checkAmbient();
+            return sg_failures ? 1 : 0;
+        }
         if (argc < 3) {
             printf("usage: %s <song> <out dir> [stress]\n", argv[0]);
             return 2;
@@ -1444,6 +1523,7 @@ int main(int argc, const char *argv[]) {
             checkCrossfeed();
             checkTube();
             checkCompander();
+            checkAmbient();
             checkCrossfades();
             checkAllOn(song);
             checkRateAndReset(song);
