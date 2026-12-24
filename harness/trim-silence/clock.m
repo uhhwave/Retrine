@@ -2,6 +2,7 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import "Headers/SPTPlayer.h"
 #import "SGTrimSilence.h"
+#import "Shared/Sing/SGSingStage.h"
 #import "../harness-fail.h"
 
 static double sg_now = 1000;
@@ -68,7 +69,7 @@ static OSStatus render(AudioUnit unit, AudioUnitRenderActionFlags *flags, const 
 static BOOL remote;
 static BOOL trimEnabled, sing, lossless;
 BOOL SGHidden(NSString *key) { return trimEnabled; }
-BOOL SGSingOn(void) { return sing; }
+BOOL SGSingRuns(void) { return sing; }
 BOOL SGLosslessPlaying(void) { return lossless; }
 NSString *SGURIString(id value) { return [value description]; }
 NSString *SGL(NSString *key, NSString *english) { return english; }
@@ -356,6 +357,48 @@ static void testVoice(void) {
     puts("PASS DJ survives trim drain and standalone render with exact pull, held frames and progress");
 }
 
+static void testStageFade(const AudioStreamBasicDescription *format) {
+    // A fresh output starts at the requested sleep gain, without a previous stream's ramp or DJ ducking.
+    Output *output = &sg_outputs[1];
+    storeFormat(&output->hardware, format, YES);
+    atomic_store(&output->unit, (AudioUnit)1);
+    atomic_store(&sg_music, output);
+    MixerPull context = {.output = output};
+    SGSingStage *stage = SGSingStageCreate();
+    HARNESS_CHECK(stage);
+    float left[kSGStageFrames] = {0}, right[kSGStageFrames] = {0}, amount[kSGStageFrames];
+    struct { AudioBufferList list; AudioBuffer more; } data = {{2, {{1, sizeof left, left}}}, {1, sizeof right, right}};
+    for (int i = 0; i < kSGStageFrames; i++) amount[i] = 1;
+    for (int p = 0; p < SGStageParts; p++) {
+        SGSingStageSetPlace(stage, p, (SGStageSpot){90, 1});
+        for (int c = 0; c < 2; c++) {
+            float *lane = SGSingStageInput(stage, p, c);
+            for (int i = 0; i < kSGStageFrames; i++) lane[i] = 0.3f;
+        }
+    }
+    SGPlayerSetGain(0.95f);
+    for (int dsp = 0; dsp <= 1; dsp++) {
+        SGPlayerSetOutputControl(dsp, 0, 0, 100);
+        AudioUnitRenderActionFlags flags = kAudioUnitRenderAction_PreRender;
+        AudioTimeStamp stamp = {0};
+        renderNotification(output, &flags, kSGStageFrames, &data.list, &stamp);
+        SGSingStageSetDownstreamLimiter(stage, SGPlayerStageHasOutputLimiter(&context));
+        SGSingStageRun(stage, sampleRate, left, right, amount, kSGStageFrames);
+        float before = right[kSGStageFrames - 1];
+        if (dsp) HARNESS_CHECK(before > 1.1f);
+        flags = kAudioUnitRenderAction_PostRender;
+        renderNotification(output, &flags, kSGStageFrames, &data.list, &stamp);
+        for (int i = 0; i < kSGStageFrames; i++) HARNESS_CHECK(fabsf(left[i]) <= 1 && fabsf(right[i]) <= 1);
+        HARNESS_CHECK(fabsf(right[kSGStageFrames - 1] - fminf(1, before) * 0.95f) < 1e-5f);
+        printf("PASS Stage with DSP %s, 0.95 sleep fade: %.3f to %.3f\n", dsp ? "on" : "off", before, right[kSGStageFrames - 1]);
+    }
+    SGSingStageFree(stage);
+    SGPlayerSetOutputControl(NO, 0, 0, 100);
+    SGPlayerSetGain(1);
+    atomic_store(&sg_music, NULL);
+    atomic_store(&output->unit, NULL);
+}
+
 static void checkMarkers(float *pcm, AudioUnit source, size_t at, UInt32 count) {
     for (UInt32 i = 0; i < count; i++) if (pcm[i] != marker(source, at + i))
         HARNESS_FAIL(@"PCM discontinuity at %zu: %.9g vs %.9g", at + i, pcm[i], marker(source, at + i));
@@ -570,6 +613,7 @@ int main(void) {
         Output *output = &sg_outputs[0];
         AudioStreamBasicDescription format = {sampleRate, kAudioFormatLinearPCM,
             kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved, 4, 1, 4, 2, 32};
+        testStageFade(&format);
         storeFormat(&output->client, &format, YES);
         storeFormat(&output->hardware, &format, YES);
         atomic_store(&output->unit, (AudioUnit)1);

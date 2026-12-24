@@ -98,7 +98,8 @@ BOOL SGHidden(NSString *key) {
     if (getenv("LOSSLESS_OFF")) return NO;
     return [key isEqual:SGKeyLossless];
 }
-BOOL SGSingOn(void) { return sing; }
+BOOL SGSingChangesSound(void) { return sing; }
+BOOL SGSingRuns(void) { return sing; }
 double SGSingSourcePosition(SPTPlayerState *s) { return s.position; }
 NSNotificationName const SGSingChangedNotification = @"sing";
 NSString *SGURIString(id uri) { return uri; }

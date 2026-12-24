@@ -11,9 +11,6 @@ void SGModelAsk(NSString *title, NSString *message, NSString *action, BOOL destr
     [SGTopController() presentViewController:alert animated:YES completion:nil];
 }
 
-static UIColor *hairline(void) { return [UIColor colorWithWhite:1 alpha:0.12]; }
-static UIColor *emptyTrack(void) { return [UIColor colorWithWhite:1 alpha:0.16]; }
-
 static UILabel *label(UIColor *color) {
     UILabel *label = [UILabel new];
     label.textColor = color;
@@ -30,7 +27,7 @@ static UIStackView *stack(UILayoutConstraintAxis axis, CGFloat spacing, NSArray<
 
 static UIView *separator(void) {
     UIView *line = [UIView new];
-    line.backgroundColor = hairline();
+    line.backgroundColor = [SGPagePrimary() colorWithAlphaComponent:0.12];
     [line.heightAnchor constraintEqualToConstant:1 / UIScreen.mainScreen.scale].active = YES;
     return line;
 }
@@ -63,8 +60,8 @@ static UIView *separator(void) {
     [_models addTarget:self action:@selector(chose) forControlEvents:UIControlEventValueChanged];
     [_models.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
 
-    _summary = label(UIColor.whiteColor);
-    _quality = label(UIColor.whiteColor);
+    _summary = label(SGPagePrimary());
+    _quality = label(SGPagePrimary());
     _quality.text = self.meterTitle;
     _word = label(SGGrey());
     _qualityTitle = stack(UILayoutConstraintAxisHorizontal, 8, @[_quality, _word]);
@@ -83,7 +80,7 @@ static UIView *separator(void) {
     _meter.hidden = !self.meterTitle;
 
     _progress = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
-    _progress.trackTintColor = emptyTrack();
+    _progress.trackTintColor = SGPageTrack();
     _progress.accessibilityLabel = _name;
 
     _status = label(SGGrey());
@@ -224,7 +221,7 @@ static UIView *separator(void) {
     _word.text = [self wordOf:model];
     _meter.accessibilityValue = _word.text;
     [_pips enumerateObjectsUsingBlock:^(UIView *pip, NSUInteger i, BOOL *stop) {
-        pip.backgroundColor = (NSInteger)i < steps ? SGGreen() : emptyTrack();
+        pip.backgroundColor = (NSInteger)i < steps ? SGGreen() : SGPageTrack();
     }];
 
     for (UILabel *each in @[_summary, _quality, _word]) each.font = font;

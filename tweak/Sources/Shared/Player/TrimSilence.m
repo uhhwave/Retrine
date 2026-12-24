@@ -27,7 +27,7 @@ static void update(void) {
     BOOL buffering = playing && [state respondsToSelector:@selector(isBuffering)] && state.isBuffering;
     if (buffering && !state.isLoading) sg_restUntil = CFAbsoluteTimeGetCurrent() + kRestAfterStall;
     BOOL run = playing && !buffering && !state.isLoading && state.playbackSpeed > 0 &&
-               CFAbsoluteTimeGetCurrent() >= sg_restUntil && !SGSingOn() && !SGLosslessPlaying();
+               CFAbsoluteTimeGetCurrent() >= sg_restUntil && !SGSingRuns() && !SGLosslessPlaying();
     BOOL draining = NO;
     if (!wanted || !state.isPaused || changed)
         draining = SGPlayerSetTrimsSilence(run, changed);

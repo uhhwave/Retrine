@@ -136,6 +136,7 @@ static const NSInteger SGKaraokeMaxTimeMs = 86400000;
 @property (nonatomic, copy) NSArray<SGKaraokeWord *> *words;
 @property (nonatomic) NSInteger start, end;
 // The voice singing the line, named as the source names it ("v1", "v2"), nil when it names none.
+// SGKaraokeAlignVoices turns these into alignments, and Karaoke tells a duet's singers by them (SingParts.m).
 @property (nonatomic, copy) NSString *voice;
 // First appearance, independent of the side. Group numbers start at one; zero means a soloist.
 @property (nonatomic) NSUInteger voiceIndex, groupNumber;
@@ -251,6 +252,8 @@ NSDictionary<NSString *, NSString *> *SGSpclientCurrentHeaders(void);
 // Asks spclient for a track's lyrics once, with the headers of Spotify's own requests, for when no
 // page of Spotify's has asked for them, e.g. with the app in the background.
 void SGKaraokeRequestLyrics(NSString *trackID);
+// Whether lyrics are caught and kept in this launch: something read them when Spotify started.
+BOOL SGKaraokeRuns(void);
 // Asks Spotify's JSON lyrics for the track once, and keeps its lines only if they are more finely
 // timed than the ones kept: the lyrics view was left with plain text, and Spotify may have it timed.
 void SGKaraokeAskSpotifyForTiming(NSString *trackID);

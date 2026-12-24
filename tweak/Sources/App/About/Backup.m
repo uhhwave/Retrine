@@ -54,6 +54,7 @@ static BOOL isSetting(NSString *key) {
     if (![key hasPrefix:@"spotifyglass."]) return NO;
     if ([key isEqual:SGKeyTrimSilenceSaved]) return NO;
     if ([key hasPrefix:SGKeyVitrineDJMatch @"."] && [key hasSuffix:@".downloadPaused"]) return NO;
+    if ([key hasPrefix:@"spotifyglass.sing."] && [key hasSuffix:@".downloadPaused"]) return NO;
     if ([key isEqual:SGKeyDJQueueSession] || [key isEqual:SGKeySearchRecents] || [key isEqual:SGKeySeenNew] ||
         [key isEqual:SGRKeyPlayerBluetoothProducts] || [key isEqual:SGKeyLyricsRouteOffsets] ||
         [key isEqual:SGRKeyFullBleedCovers] || [key isEqual:SGRKeyFullCoverMigrated]) return NO;
@@ -338,6 +339,8 @@ static Class settingClass(NSString *key, NSDictionary *registered) {
             "dsp dsp.bass dsp.bass.gain dsp.compander dsp.compander.time dsp.convolver dsp.convolver.mode dsp.crossfeed dsp.crossfeed.mode dsp.ddc dsp.eq dsp.geq dsp.limiterRelease "
             "dsp.limiterThreshold dsp.liveprog dsp.postGain dsp.reverb dsp.reverb.amount dsp.reverb.preset dsp.tube dsp.tube.drive dsp.wide dsp.wide.level "
             "headgestures.nodaction headgestures.shakeaction sing.model sing.level sing.spatial.distance sing.spatial.room sing.spatial.front sing.spatial.width lyrics.ai.timeout "
+            "sing.drums sing.bass sing.other sing.part sing.keepBacking sing.restInBreaks sing.stage.head sing.stage.venue sing.stage.voice.angle "
+            "sing.stage.drums.angle sing.stage.drums.distance sing.stage.bass.angle sing.stage.bass.distance sing.stage.other.angle sing.stage.other.distance sing.stage.band.angle sing.stage.band.distance "
             "localfiles.suggest lyrics.pixie.enabled lyrics.pixie.paused player.keepPausedOnSkip redesign.animatedCoversEverywhere redesign.explicitBadgeStyle "
             "redesign.home.playingColor redesign.library.playingColor redesign.lyrics.keepMic redesign.lyrics.behindMic redesign.lyrics.progressiveBacking redesign.lyrics.tapHighlight "
             "redesign.lyricsSize.fullScreen redesign.lyricsSize.player redesign.menuIcons redesign.navbar.minimize.expandOnScrollUp redesign.nowPlayingBar.artists "

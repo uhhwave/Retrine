@@ -8,6 +8,17 @@ typedef struct {
     uint32_t pullWork;
 } MixerPull;
 
+// A pitch unit can pull several slices. Use one snapshot through post-render,
+// even if output effects are switched off during the pull.
+bool SGPlayerStageHasOutputLimiter(void *context) {
+    Output *output = ((MixerPull *)context)->output;
+    if (!output->stageControlGen) {
+        output->stageControlGen = atomic_load_explicit(&sg_controlGen, memory_order_acquire);
+        output->stageControlComplete = SGOutputRead(&output->outputPublication, &output->outputSettings);
+    }
+    return isfinite(output->outputSettings.threshold);
+}
+
 static OSStatus pullMixer(void *context, UInt32 frames, AudioBufferList *data, UInt32 *sounding) {
     MixerPull *mixer = context;
     // A drained Sing engine wraps the destination lanes in a fresh list; read-ahead pulls into private lanes.
@@ -298,7 +309,7 @@ static void scaleSample(void *data, UInt32 at, UInt32 bytes, BOOL isFloat, float
 // their float headroom survives mandatory control and is quantized at the end.
 static void applyOutputControl(Output *output, AudioUnitRenderActionFlags *flags, UInt32 frames, AudioBufferList *data,
                                BOOL musicBuffer, SGPlayerOutputEffects effects, const AudioTimeStamp *timestamp) {
-    uint64_t genBefore = atomic_load_explicit(&sg_controlGen, memory_order_acquire);
+    uint64_t genBefore = output->stageControlGen ?: atomic_load_explicit(&sg_controlGen, memory_order_acquire);
     Format *hardware = &output->hardware;
     UInt32 bytes = atomic_load_explicit(&hardware->bytes, memory_order_relaxed);
     double rate = rateOf(hardware);
@@ -312,7 +323,7 @@ static void applyOutputControl(Output *output, AudioUnitRenderActionFlags *flags
     for (UInt32 b = 0; b < data->mNumberBuffers; b++) {
         if (!data->mBuffers[b].mData || data->mBuffers[b].mDataByteSize / bytes / (split ? 1 : channels) < frames) { output->settledControlGen = 0; return; }
     }
-    BOOL complete = SGOutputRead(&output->outputPublication, &output->outputSettings);
+    BOOL complete = output->stageControlGen ? output->stageControlComplete : SGOutputRead(&output->outputPublication, &output->outputSettings);
     SGOutputSettings settings = musicBuffer ? output->outputSettings : (SGOutputSettings){1, INFINITY, 0};
     // A newly selected output starts at the configured gain, not at its former
     // nonmusic unity level. Setting changes within one stream still ramp.
@@ -528,6 +539,7 @@ double SGPlayerSaid(void) {
 // when it is not fed by the callback.
 static void renderNotification(Output *output, AudioUnitRenderActionFlags *flags, UInt32 frames, AudioBufferList *data, const AudioTimeStamp *timestamp) {
     if (*flags & kAudioUnitRenderAction_PreRender) {
+        output->stageControlGen = 0;
         output->bufferBalance = atomic_load_explicit(&sg_balanceTarget, memory_order_relaxed);
         output->musicBuffer = output == atomic_load_explicit(&sg_music, memory_order_relaxed);
         output->filledMusic = NO;

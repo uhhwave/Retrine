@@ -21,6 +21,7 @@
 #import <objc/runtime.h>
 #import <stdatomic.h>
 #import "../../harness-wait.h"
+#import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Sing/Sing.h"
 #import "Shared/Sing/SGSingLoader.h"
 
@@ -47,6 +48,8 @@ NSString *SGURIString(id uri) {
 
 static id sg_watcher, sg_reported, sg_player;
 void SGSpeedPitchSongValuesChanged(NSString *control) {}
+BOOL SGPlayerPlaybackIsRemote(void) { return NO; }
+NSNotificationName const SGPlayerPlaybackLocationDidChangeNotification = @"fixture.location";
 
 // Which clock the mock player keeps (launch argument -clock): Spotify's last report run on by the time, read as it is
 // (report); that report stamped again at every read of the player's state, the same line of the clock (restamp); or
@@ -54,11 +57,11 @@ void SGSpeedPitchSongValuesChanged(NSString *control) {}
 typedef NS_ENUM(NSInteger, SGHarnessClock) { SGHarnessClockReport, SGHarnessClockRestamp, SGHarnessClockDecoded };
 static SGHarnessClock sg_clock;
 
-void SGAddPlayerStateObserver(id observer) {
+__attribute__((weak)) void SGAddPlayerStateObserver(id observer) {
     sg_watcher = observer;
 }
 
-id SGPlayerState(void) {
+__attribute__((weak)) id SGPlayerState(void) {
     return sg_reported;
 }
 
@@ -73,19 +76,28 @@ id SGKaraokePlayer(void) {
     return sg_player;
 }
 
+// The song has no lyrics, so Karaoke follows none.
+NSString *SGKaraokePlayingTrack(void) { return nil; }
+NSArray<SGKaraokeLine *> *SGKaraokeLinesForTrack(NSString *trackID) { return nil; }
+void SGKaraokeRequestLyrics(NSString *trackID) {}
+BOOL SGKaraokeRuns(void) { return NO; }
+NSInteger SGKaraokePositionMs(void) { return -1; }
+NSInteger SGLyricsTrackOffsetMs(NSString *trackID) { return 0; }
+SGKaraokeTiming SGKaraokeLinesTiming(NSArray<SGKaraokeLine *> *lines) { return SGKaraokeTimingNone; }
+
 void SGKaraokeSeek(NSInteger ms) {
     [sg_player seekTo:ms / 1000.0];
 }
 
-// Shared/HeadGestures' head motion, for spatial voice: none in the simulator, so the voice stays ahead.
+// Shared/HeadGestures' head motion; page.m supplies motion on Catalyst.
 static NSMutableSet *motionListeners;
-void SGHeadMotionListen(NSString *name, void (^handler)(id motion)) {
+__attribute__((weak)) void SGHeadMotionListen(NSString *name, void (^handler)(id motion)) {
     if (!motionListeners) motionListeners = [NSMutableSet new];
     if (handler) [motionListeners addObject:name];
     else [motionListeners removeObject:name];
 }
 void SGHeadMotionAskPermission(void) {}
-BOOL SGHeadGesturesAvailable(void) {
+__attribute__((weak)) BOOL SGHeadGesturesAvailable(void) {
     return NO;
 }
 
@@ -437,7 +449,7 @@ static void check(OSStatus status, const char *what) {
     [self after:27 do:^{
         CHECK(SGSingHeldLead() > 2, @"after the seek the lead is built again (%.2f s)", SGSingHeldLead());
         [self checkPosition:@"seven seconds after the seek, with no report since,"];
-        // At As sung with Spatial voice off and no page reading the lines, Sing rests.
+        // At As sung with nothing on the stage and no page reading the lines, Sing rests.
         SGSetSingLevel(1);
     }];
     [self after:29 do:^{

@@ -858,7 +858,7 @@ static void pageStyleChecks(void) {
                 UITableViewCell *cell = [table.dataSource tableView:table cellForRowAtIndexPath:path];
                 NSMutableArray<UILabel *> *labels = [NSMutableArray array];
                 findViews(cell.accessoryView, UILabel.class, labels);
-                NSString *text = [(UIListContentConfiguration *)cell.contentConfiguration text];
+                NSString *text = [(UIListContentConfiguration *)cell.contentConfiguration text] ?: @"(own cell)";
                 [rows addObject:labels.count ? [NSString stringWithFormat:@"%@ [%@]", text, labels.firstObject.text] : text];
             }
             NSLog(@"[harness] section %ld: %@", (long)section, [rows componentsJoinedByString:@", "]);

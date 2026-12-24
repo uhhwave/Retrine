@@ -60,7 +60,7 @@ static BOOL downloading;
 @protocol HarnessSkip
 - (id)skipToNextTrackWithOptions:(id)options track:(id)track loggingParams:(id)params;
 @end
-static BOOL prepare(NSURL *url, void (^completion)(BOOL)) {
+static BOOL prepare(NSArray<NSURL *> *url, void (^completion)(BOOL)) {
     return SGSingLoaderPrepareNeural(url, ^(BOOL ok) { ++prepareCompletions; completion(ok); });
 }
 #define SGSingLoaderPrepareNeural prepare
@@ -88,6 +88,7 @@ static void submit(dispatch_queue_t queue, dispatch_block_t block) {
 #define SGPlayerSpeedAllowed() YES
 #define dispatch_async submit
 #define SGSingModelURL() (SGSingChosenModel() == SGSingModelLight ? [NSURL fileURLWithPath:@"/mock/separator-light.mlmodelc"] : nil)
+#define SGSingModelURLs() (SGSingModelURL() ? @[SGSingModelURL()] : nil)
 #define SGSingModelCurrentState() (SGSingModelURL() ? SGSingModelReady : downloading ? SGSingModelDownloading : SGSingModelMissing)
 #define SGSingLoaderSeparator() harnessSeparator()
 #define scheduledTimerWithTimeInterval batteryTimerWithTimeInterval
@@ -278,7 +279,7 @@ static void checkBackgroundTick(int windows) {
         @autoreleasepool { return [SGSingLoaderSeparator() separateLeft:silence right:silence vocalsLeft:out vocalsRight:out error:nil]; }
     };
     SGSingLoaderSetForeground(YES);
-    SGSingLoaderWant(url, YES);
+    SGSingLoaderWant(@[url], YES);
     waitUntil(CFAbsoluteTimeGetCurrent() + 60, ^BOOL { return SGSingLoaderFastState() == SGSingFastReady; }, ^{
         [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
         HARNESS_CHECK(!sg_active && SGPlayerState().isPlaying && !SGPlayerState().isPaused);
@@ -370,7 +371,7 @@ static void checkPrepareBeforeEngine(void) {
         prepareAhead();
         HARNESS_CHECK(!dispatch_semaphore_wait(loading, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC)));
         if (adopted) {
-            SGSingLoaderWant(SGSingModelURL(), YES);
+            SGSingLoaderWant(SGSingModelURLs(), YES);
             until(^BOOL { return SGSingLoaderFastState() == SGSingFastLoading; }, 2, @"fast-load adoption");
         }
         [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
@@ -495,7 +496,7 @@ static void checkModelReselection(void) {
     player = SGPlayerState();
     report(NO, 0);
     SGSetSingLevel(0);
-    SGSetSingSpatial(NO);
+    SGSetStageOn(NO);
     SGSetSingOn(YES);
     engine = atomic_load(&sg_engine);
     until(^BOOL { return sg_refused == kElsewhere && !SGSingEngineOn(engine); }, 5, @"remote before model selection");
@@ -518,13 +519,16 @@ static void checkModelReselection(void) {
     puts("PASS reselecting the installed model after local return enables separation without another player report or mic toggle");
 }
 
+BOOL SGHeadGesturesAvailable(void) { return YES; }
+
 static void checkWatch(NSSet *listeners) {
     loaded = [[HalfVocal alloc] initWithModel:nil];
     watcher = [SGSingTrackWatcher new];
     player = SGPlayerState();
     report(NO, 0);
-    SGSetSingSpatialSound(1, 0, 5, 100);
-    SGSetSingSpatial(YES);
+    SGStageResetSpots();
+    SGSetStageHead(YES);
+    SGSetStageOn(YES);
     SGSetSingLevel(0);
     SGSetSingOn(YES);
     engine = atomic_load(&sg_engine);
@@ -572,7 +576,7 @@ static void checkWatch(NSSet *listeners) {
     SGSetSingOn(YES);
     HARNESS_CHECK(announced == SGSingStateWaiting && !SGSingHeldLead());
     noTicks();
-    SGSetSingSpatial(NO);
+    SGSetStageOn(NO);
     SGSetSingLevel(1);
     HARNESS_CHECK([publishedText isEqualToString:SGL(@"settings.karaoke.status.as_sung", @"As sung")]);
     noTicks();
@@ -636,16 +640,17 @@ static void checkWatch(NSSet *listeners) {
 
 static void checkHandback(void) {
     float l[1024], r[1024];
+    SGSetStageSpot(SGStageVoice, (SGStageSpot){0, 2});
     for (int mode = 0; mode < 3; ++mode) {
         SGSetSingOn(YES);
-        SGSetSingSpatial(YES);
+        SGSetStageOn(YES);
         SGKaraokeSeek(20000);
         report(NO, 20);
         SGSingEngineRender(engine, 441, l, r, HarnessPositionPull, NULL);
         double small = SGSingHeldLead();
         HARNESS_CHECK(small > 0 && small < 0.05);
         if (!mode) SGSetSingOn(NO);
-        if (mode == 1) SGSetSingSpatial(NO);
+        if (mode != 2) SGSetStageOn(NO);
         if (mode == 2) {
             HarnessThermal(NSProcessInfoThermalStateSerious);
             until(^BOOL { return sg_hot; }, 2, @"heat with lead");
@@ -660,12 +665,13 @@ static void checkHandback(void) {
     }
     for (int route = 0; route <= 1; ++route) {
         SGSetSingOn(YES);
-        SGSetSingSpatial(YES);
+        SGSetStageOn(YES);
         SGKaraokeSeek(20000);
         report(NO, 20);
         for (int i = 0; i < 10; ++i) SGSingEngineRender(engine, 441, l, r, HarnessPositionPull, NULL);
         HARNESS_CHECK(fabs(SGSingHeldLead() - 0.1) < 1e-9);
         SGSetSingOn(NO);
+        SGSetStageOn(NO);
         if (route) {
             report(NO, 20.2);
             routeChanged(AVAudioSessionRouteChangeReasonOldDeviceUnavailable);
@@ -717,7 +723,7 @@ static void checkSeekDiagnostics(void) {
 
 static void checkLandings(void) {
     SGSetSingOn(YES);
-    SGSetSingSpatial(YES);
+    SGSetStageOn(YES);
     report(YES, 0);
     noTicks();
     float left[441], right[441];
@@ -729,6 +735,7 @@ static void checkLandings(void) {
             HARNESS_CHECK(SGSingCommandRead().at);
         }
         SGSetSingOn(NO);
+        SGSetStageOn(NO);
         if (!pending) {
             HARNESS_CHECK(SGSingHeldLead() > 0);
             [SGKaraokePlayer() skipToNextTrackWithOptions:nil track:nil loggingParams:nil];
@@ -740,6 +747,7 @@ static void checkLandings(void) {
         report(YES, 0);
         noTicks();
         SGSetSingOn(YES);
+        SGSetStageOn(YES);
         SGSingEngineRender(engine, 441, left, right, tone, NULL);
         HARNESS_CHECK(SGSingHeldLead() > 0);
         SGKaraokeSeek(0);

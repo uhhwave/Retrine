@@ -166,7 +166,6 @@ static NSArray *canonicalPlace(NSArray *place) {
     else if ([root isEqual:@"page.mod"] && [child isEqual:SGKeyUpdateBetas]) prefix = @[@"page.mod", @"page.mod.updates"];
     else if ([root isEqual:@"page.mod"] && ([child isEqual:SGKeyShowCacheLimit] || [child isEqual:@"action.spotifyStorage"]))
         prefix = @[@"page.mod", @"page.mod.storage"];
-    else if ([root isEqual:@"page.spatialvoice"]) prefix = @[@"page.sing", @"page.spatialvoice"];
     else if ([root isEqual:@"page.ads"] && [child isEqual:SGKeyHideSearchVideos]) prefix = @[@"page.search.native"];
     else if (player && child &&
              [@[@"page.player.blockedartists", @"page.player.blockedsongs", @"page.player.localfiles", SGKeyLoadAhead, SGKeyLossless] containsObject:child])
@@ -281,6 +280,10 @@ static UIViewController *modSettingsPage(void) {
                              namedFor(@"sing"),
                              SGL(@"settings.search.sing.keywords", @"sing karaoke vocals voice remove spatial headphones"));
     sing.value = ^NSString *{ return SGSingSummary(); };
+    SGModRow *stage = foundBy(pageRow(SGL(@"settings.stage.title", @"Stage"), @"person.wave.2.fill", SGColorRGB(0x5856D6), ^UIViewController *{ return SGStageSettingsPage(YES); }),
+                              namedFor(@"stage"), SGL(@"settings.search.spatial_voice.keywords", @"spatial audio surround head tracking headphone motion"));
+    stage.value = ^NSString *{ return SGStageOn() ? SGL(@"common.on", @"On") : SGL(@"common.off", @"Off"); };
+    stage.visible = ^BOOL { return SGSingOSSupported(); };
     SGModRow *audioEffects = foundBy(pageRow(SGL(@"settings.main.audio_effects.title", @"Audio effects"), @"slider.vertical.3", UIColor.systemRedColor, ^UIViewController *{ return SGDSPSettingsPage(); }),
                                      namedFor(@"audioeffects"),
                                      [@[SGL(@"settings.search.audio_effects.keywords", @"equalizer eq bass treble crossfeed reverb compressor limiter"),
@@ -304,7 +307,7 @@ static UIViewController *modSettingsPage(void) {
     SGModRow *stats = foundBy(pageRow(SGL(@"settings.main.listening_stats.title", @"Listening stats"), @"chart.bar.fill", UIColor.systemBlueColor, ^UIViewController *{ return SGListeningStatsPage(); }),
         namedFor(@"listeningstats"), SGL(@"settings.search.listening_stats.keywords", @"statistics history top songs streaks charts"));
     stats.value = ^NSString *{ return SGListeningStatsSummary(); };
-    [sections addObject:SGSection(SGL(@"settings.main.audio.header", @"Audio & playback"), @[audioEffects, sing, autoMix, playback, stats])];
+    [sections addObject:SGSection(SGL(@"settings.main.audio.header", @"Audio & playback"), @[audioEffects, sing, stage, autoMix, playback, stats])];
 
     SGModRow *lock = foundBy(pageRow(SGL(@"settings.main.lock_screen.title", @"Lock screen"), @"lock.iphone", SGColorRGB(0x32ADE6), ^UIViewController *{ return SGLockScreenWidgetPage(); }),
         namedFor(@"lockscreen"), SGL(@"settings.search.lock_screen.keywords", @"lock screen wallpaper moving artwork lyrics widget"));

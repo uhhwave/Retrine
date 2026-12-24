@@ -83,6 +83,7 @@ static NSString *sha256Of(NSURL *url) {
 - (NSURL *)resumeFile:(int)index of:(const SGModelFiles *)model;
 - (NSUInteger)removalsOf:(NSInteger)model;
 - (void)ended:(SGModelDownload *)download error:(NSString *)error;
+- (void)keepPausedBytes;
 - (void)announce;
 @end
 
@@ -133,7 +134,7 @@ static NSString *sha256Of(NSURL *url) {
         [session invalidateAndCancel];
         return;
     }
-    NSURL *resume = [self.store resumeFile:self.file of:self.model];
+    NSURL *resume = [self.store resumeFile:task.taskDescription.intValue of:self.model];
     SGModelStore *store = self.store;
     NSInteger index = [store indexOf:self.model];
     NSUInteger removals = [store removalsOf:index];
@@ -150,10 +151,14 @@ static NSString *sha256Of(NSURL *url) {
 }
 
 - (void)download:(NSURL *)url resumeData:(NSData *)resume {
-    _resumed = resume != nil;
-    NSURLSessionDownloadTask *task = resume ? [_session downloadTaskWithResumeData:resume] : [_session downloadTaskWithURL:url];
-    self.task = task;
-    [task resume];
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        if (self.store.running != self) return;
+        self->_resumed = resume != nil;
+        NSURLSessionDownloadTask *task = resume ? [self->_session downloadTaskWithResumeData:resume] : [self->_session downloadTaskWithURL:url];
+        task.taskDescription = [NSString stringWithFormat:@"%d", self.file];
+        self.task = task;
+        [task resume];
+    });
 }
 
 - (NSURL *)fileURL {
@@ -171,28 +176,47 @@ static NSString *sha256Of(NSURL *url) {
         [self finish];
         return;
     }
-    // A stop's resume data is used once: if it fails, the file starts over.
-    NSData *resume = [NSData dataWithContentsOfURL:[self.store resumeFile:self.file of:self.model]];
-    [NSFileManager.defaultManager removeItemAtURL:[self.store resumeFile:self.file of:self.model] error:nil];
+    // The resume data of a stop or a failure is used once: if it fails, the file starts over.
+    __block NSData *resume;
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        if (self.store.running != self) return;
+        NSURL *file = [self.store resumeFile:self.file of:self.model];
+        resume = [NSData dataWithContentsOfURL:file];
+        [NSFileManager.defaultManager removeItemAtURL:file error:nil];
+    });
     [self download:[self fileURL] resumeData:resume];
     SGLog(@"%@: downloading %@/%@%@", self.store.tag, self.model->folder, self.model->files[self.file].path, resume ? @", carrying on from the last download" : @"");
 }
 
 - (void)finish {
-    NSFileManager *files = NSFileManager.defaultManager;
-    // Resume data a stop wrote after the next download had already looked for it.
-    for (int i = 0; i < self.model->count; i++) [files removeItemAtURL:[self.store resumeFile:i of:self.model] error:nil];
-    [files removeItemAtURL:[self.store modelFolder:self.model] error:nil];
-    NSError *error;
-    BOOL moved = [files moveItemAtURL:[self.store stagingFolder:self.model] toURL:[self.store modelFolder:self.model] error:&error];
-    [self endWithError:moved ? nil : [NSString stringWithFormat:SGL(@"settings.dj.model.move_error", @"The download could not be put in place (%@)"), error.localizedDescription]];
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        if (self.store.running != self) return;
+        NSFileManager *files = NSFileManager.defaultManager;
+        // Resume data a stop wrote after the next download had already looked for it.
+        for (int i = 0; i < self.model->count; i++) [files removeItemAtURL:[self.store resumeFile:i of:self.model] error:nil];
+        [files removeItemAtURL:[self.store modelFolder:self.model] error:nil];
+        NSError *error;
+        BOOL moved = [files moveItemAtURL:[self.store stagingFolder:self.model] toURL:[self.store modelFolder:self.model] error:&error];
+        [self endWithError:moved ? nil : [NSString stringWithFormat:SGL(@"settings.dj.model.move_error", @"The download could not be put in place (%@)"), error.localizedDescription]];
+    });
 }
 
 - (void)endWithError:(NSString *)error {
+    [self endWithError:error resumeData:nil];
+}
+
+// `resume` is what came in of a file given up on, kept for the next download as a stop keeps it.
+- (void)endWithError:(NSString *)error resumeData:(NSData *)resume {
+    NSURL *resumeFile = [self.store resumeFile:self.file of:self.model];
     [_session finishTasksAndInvalidate];
     if (error) SGLog(@"%@: the download of %@ failed: %@", self.store.tag, self.model->folder, error);
     else SGLog(@"%@: %@ is downloaded and checked", self.store.tag, self.model->folder);
     dispatch_async(dispatch_get_main_queue(), ^{
+        // Not once stopped meanwhile: the model may be removed since.
+        if (resume && self.store.running == self) {
+            [resume writeToURL:resumeFile atomically:YES];
+            [self.store keepPausedBytes];
+        }
         [self.store ended:self error:error];
     });
 }
@@ -206,6 +230,7 @@ static NSString *sha256Of(NSURL *url) {
     if (now - _reported < 0.25 && progress < 1) return;
     _reported = now;
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.store.running != self) return;
         self.store.progressNow = progress;
         self.store.waitingNow = NO;
         [self.store announce];
@@ -243,22 +268,34 @@ static NSString *sha256Of(NSURL *url) {
     }
     long long size = sizeOf(location);
     BOOL big = file.size > 1000 * 1000;
-    if (big) dispatch_async(dispatch_get_main_queue(), ^{ self.store.checkingNow = YES; [self.store announce]; });
+    if (big) dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.store.running != self) return;
+        self.store.checkingNow = YES;
+        [self.store announce];
+    });
     NSString *hash = size == file.size ? sha256Of(location) : nil;
-    if (big) dispatch_async(dispatch_get_main_queue(), ^{ self.store.checkingNow = NO; [self.store announce]; });
+    if (big) dispatch_async(dispatch_get_main_queue(), ^{
+        if (self.store.running != self) return;
+        self.store.checkingNow = NO;
+        [self.store announce];
+    });
     SGLog(@"%@: %@ came in, %ld, %lld bytes", self.store.tag, file.path, (long)status, size);
     if (!answered || size != file.size || ![hash isEqualToString:@(file.sha256)]) {
         self.error = !answered ? [NSString stringWithFormat:SGL(@"settings.dj.model.status", @"The server answered %ld for %@"), (long)status, file.path]
                                  : [NSString stringWithFormat:SGL(@"settings.dj.model.wrong_file", @"%@ is not the file %@ expects (%lld bytes%@)"), file.path, self.store.owner, size, hash ? SGL(@"settings.dj.model.checksum", @", another checksum") : @""];
         return;
     }
-    NSURL *target = [[self.store stagingFolder:self.model] URLByAppendingPathComponent:file.path];
-    [NSFileManager.defaultManager createDirectoryAtURL:target.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
-    [NSFileManager.defaultManager removeItemAtURL:target error:nil];
-    NSError *error;
-    if (![NSFileManager.defaultManager moveItemAtURL:location toURL:target error:&error]) {
-        self.error = [NSString stringWithFormat:SGL(@"settings.dj.model.keep_error", @"%@ could not be kept (%@)"), file.path, error.localizedDescription];
-    }
+    // Commit under the same owner as removal, before the session deletes its temporary file.
+    dispatch_sync(dispatch_get_main_queue(), ^{
+        if (self.store.running != self) return;
+        NSURL *target = [[self.store stagingFolder:self.model] URLByAppendingPathComponent:file.path];
+        [NSFileManager.defaultManager createDirectoryAtURL:target.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+        [NSFileManager.defaultManager removeItemAtURL:target error:nil];
+        NSError *error;
+        if (![NSFileManager.defaultManager moveItemAtURL:location toURL:target error:&error]) {
+            self.error = [NSString stringWithFormat:SGL(@"settings.dj.model.keep_error", @"%@ could not be kept (%@)"), file.path, error.localizedDescription];
+        }
+    });
 }
 
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
@@ -285,7 +322,7 @@ static NSString *sha256Of(NSURL *url) {
         [self download:[self fileURL] resumeData:resume];
         return;
     }
-    [self endWithError:error.localizedDescription];
+    [self endWithError:error.localizedDescription resumeData:resume];
 }
 
 @end
@@ -534,11 +571,17 @@ static NSString *sha256Of(NSURL *url) {
     });
 }
 
+// How much of the running download is in, for when it carries on.
+- (void)keepPausedBytes {
+    [NSUserDefaults.standardUserDefaults setInteger:(NSInteger)(_progressNow * totalBytes(_running.model)) forKey:_running.model->pausedKey];
+}
+
 - (void)cancel {
     SGModelDownload *download = _running;
-    if (download) [NSUserDefaults.standardUserDefaults setInteger:(NSInteger)(_progressNow * totalBytes(download.model)) forKey:download.model->pausedKey];
+    if (download) [self keepPausedBytes];
     [download cancel];
     _running = nil;
+    _checkingNow = NO;
     _generation++;
     [self announce];
 }

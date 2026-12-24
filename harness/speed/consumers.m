@@ -198,20 +198,16 @@ int main(void) {
 @end
 @implementation SGSingSeparator
 - (instancetype)initWithModel:(MLModel *)model { return [super init]; }
-- (BOOL)setFastModel:(MLModel *)model named:(NSString *)name { return NO; }
+- (instancetype)initWithModels:(NSArray<MLModel *> *)models { return [self initWithModel:models.firstObject]; }
+- (BOOL)setFastModels:(NSArray<MLModel *> *)models named:(NSString *)name { return NO; }
+- (int)stems { return 1; }
+- (void)readStem:(int)stem left:(float *)left right:(float *)right {}
 - (SGSingSeparatorStats)stats { return (SGSingSeparatorStats){0}; }
 + (double)warmUp:(MLModel *)model error:(NSError **)error { return 0; }
 - (void)analyzeLeft:(const float *)left right:(const float *)right into:(float *)spectrum {}
 - (void)synthesize:(const float *)spectrum left:(float *)left right:(float *)right {}
 - (BOOL)separateLeft:(const float *)l right:(const float *)r vocalsLeft:(float *)vl vocalsRight:(float *)vr error:(NSError **)e { return NO; }
 @end
-
-typedef struct SGDSPReverb SGDSPReverb;
-SGDSPReverb *SGDSPReverbCreate(double rate, int preset, float amount) { return NULL; }
-void SGDSPReverbRun(void *reverb, float *left, float *right, uint32_t frames) {}
-void SGDSPReverbFree(void *reverb) {}
-void SGDSPReverbSetSend(SGDSPReverb *reverb, int preset) {}
-void SGDSPReverbReset(SGDSPReverb *reverb) {}
 
 static SGPlayerOutputWatcher sg_singWatcher;
 static SGPlayerStage sg_installedStage;
@@ -236,6 +232,7 @@ void SGRequireClasses(NSArray<NSString *> *c) {}
 BOOL SGPlayerWatchMusicOutput(SGPlayerOutputWatcher w) { sg_singWatcher = w; return YES; }
 void SGPlayerSetLeadReaders(SGPlayerHeldLead h, SGPlayerLeadOf o) {}
 void SGPlayerSetStage(SGPlayerStage s) { sg_installedStage = s; ++sg_setStageCalls; }
+bool SGPlayerStageHasOutputLimiter(void *context) { return false; }
 BOOL SGPlayerStageFormat(AudioStreamBasicDescription *f) {
     if (!sg_formatReady || !sg_speedAllowed) return NO;
     *f = (AudioStreamBasicDescription){sg_formatRate, kAudioFormatLinearPCM,
@@ -249,6 +246,15 @@ NSNotificationName const SGLosslessSourceDidChange = @"lossless.source";
 NSString *const SGSingChangedNotification = @"SGSingChangedNotification";
 BOOL SGLyricsPageVisible(void) { return NO; }
 void SGKaraokeSeek(NSInteger ms) {}
+BOOL SGKaraokeRuns(void) { return NO; }
+NSString *SGKaraokePlayingTrack(void) { return nil; }
+NSArray<SGKaraokeLine *> *SGKaraokeLinesForTrack(NSString *trackID) { return nil; }
+void SGKaraokeRequestLyrics(NSString *trackID) {}
+NSInteger SGKaraokePositionMs(void) { return -1; }
+NSInteger SGLyricsTrackOffsetMs(NSString *trackID) { return 0; }
+SGKaraokeTiming SGKaraokeLinesTiming(NSArray<SGKaraokeLine *> *lines) { return SGKaraokeTimingNone; }
+void SGSetInt(NSString *key, NSInteger value) {}
+SGSingModelKind SGSingChosenModel(void) { return SGSingModelFull; }
 id SGKaraokePlayer(void) { return nil; }
 void SGHeadMotionListen(NSString *name, void (^handler)(CMDeviceMotion *motion)) {}
 void SGHeadMotionAskPermission(void) {}
@@ -271,7 +277,8 @@ double SGSingLoaderCPUDeadline = 30, SGSingLoaderNeuralDeadline = 60, SGSingLoad
 static SGSingLoaderState sg_loaderState = SGSingLoaderReady;
 SGSingLoaderState SGSingLoaderCurrentState(void) { return sg_loaderState; }
 BOOL SGSingLoaderHasRoom(void) { return YES; }
-NSURL *SGSingLoaderURL(void) { return SGSingModelURL(); }
+NSArray<NSURL *> *SGSingModelURLs(void) { return @[SGSingModelURL()]; }
+NSArray<NSURL *> *SGSingLoaderURLs(void) { return SGSingModelURLs(); }
 SGSingSeparator *SGSingLoaderSeparator(void) { return sg_testSep; }
 NSString *SGSingLoaderError(void) { return nil; }
 NSTimeInterval SGSingLoaderSeconds(void) { return 0; }
@@ -280,8 +287,8 @@ NSTimeInterval SGSingLoaderFastSeconds(void) { return 0; }
 NSTimeInterval SGSingLoaderPreparingSeconds(void) { return -1; }
 void SGSingLoaderSetChanged(void (^cb)(void)) {}
 void SGSingLoaderSetForeground(BOOL fg) {}
-void SGSingLoaderWant(NSURL *url, BOOL neural) {}
-BOOL SGSingLoaderPrepareNeural(NSURL *url, void (^done)(BOOL loaded)) { return NO; }
+void SGSingLoaderWant(NSArray<NSURL *> *urls, BOOL neural) {}
+BOOL SGSingLoaderPrepareNeural(NSArray<NSURL *> *urls, void (^done)(BOOL loaded)) { return NO; }
 void SGSingLoaderRelease(void) {}
 void SGSingLoaderPurge(NSString *why) {}
 void SGSingLoaderDropFast(NSString *why) {}

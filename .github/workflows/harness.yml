@@ -130,8 +130,8 @@ jobs:
           logos-only: 'true'
       - uses: ./.github/actions/setup-clover
         if: contains(matrix.harnesses, 'Clover shaders')
-      - name: Install ffmpeg for cover media checks
-        if: contains(matrix.harnesses, 'Album cover choices') || contains(matrix.harnesses, 'Header decoder suspension') || contains(matrix.harnesses, 'Local cover election')
+      - name: Install ffmpeg for cover media and lossless checks
+        if: contains(matrix.harnesses, 'Album cover choices') || contains(matrix.harnesses, 'Header decoder suspension') || contains(matrix.harnesses, 'Local cover election') || contains(matrix.harnesses, 'Lossless coordinator')
         run: bash scripts/install-ffmpeg.sh
       - name: Install Pillow for pixel checks
         if: contains(matrix.harnesses, 'Header decoder suspension') || contains(matrix.harnesses, 'Local cover election')

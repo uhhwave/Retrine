@@ -56,6 +56,13 @@ UIFont *SGTitleFont(void) {
     return cachedScaledFont(UIFontTextStyleBody, 13, &cached, &category, &custom);
 }
 
+UIFont *SGHintFont(void) {
+    static UIFont *cached;
+    static UIContentSizeCategory category;
+    static BOOL custom;
+    return cachedScaledFont(UIFontTextStyleSubheadline, 15, &cached, &category, &custom);
+}
+
 UIFont *SGSubtitleFont(void) {
     static UIFont *cached;
     static UIContentSizeCategory category;

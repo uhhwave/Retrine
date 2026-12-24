@@ -75,7 +75,8 @@ void SGStartPageGiveUp(void) {}
 PAGE(SGLocalFilesSettingsPage)
 PAGE(SGAlbumSettingsPage) PAGE(SGArtistSettingsPage) PAGE(SGPlaylistSettingsPage)
 PAGE(SGRHomeSettingsPage)
-PAGE(SGSingSettingsPage) PAGE(SGSpatialVoiceSettingsPage) PAGE(SGVibrationsSettingsPage)
+PAGE(SGSingSettingsPage) PAGE(SGVibrationsSettingsPage)
+UIViewController *SGStageSettingsPage(BOOL linksToKaraoke) { return [UIViewController new]; }
 UIViewController *SGRPlayerSettingsPage(NSArray *more) { return blank(@"SGRPlayerSettingsPage"); }
 UIViewController *SGRLyricsSettingsPage(NSString *title, NSString *intro, NSArray<SGModSection *> *sections) {
     return [[SGModPage alloc] initWithTitle:title intro:intro sections:sections footer:nil];
@@ -170,8 +171,8 @@ BOOL SGMusicHapticsInBackground(void) { return NO; }
 NSString *SGAutoMixSummary(void) { return @"Off"; }
 NSString *SGSingSummary(void) { return @"Off"; }
 // An iPhone that reads headphone motion, with Spatial voice off.
-BOOL SGSingSpatialAvailable(void) { return YES; }
-BOOL SGSingSpatial(void) { return NO; }
+BOOL SGSingOSSupported(void) { return YES; }
+BOOL SGStageOn(void) { return NO; }
 
 BOOL SGCheckForUpdate(BOOL force) { return NO; }
 void SGWatchForUpdates(void) {}

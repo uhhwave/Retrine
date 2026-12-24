@@ -102,7 +102,7 @@ Features that work identically under both Native and Redesigned UI (plus top-lev
 | `Player/` | Shared player state observer (`PlayerState`), playback speed/pitch engine (`SpeedPitch`), audio quality badge, DJ queue controls, sleep timer, and track metadata hooks. Premium, ads & privacy → Podcasts → Trim silence (off by default) shortens long pauses in local podcast and audiobook playback. `SGTrimSilence` reads ahead only in quiet passages, backs off on short pulls, and reports delivered plus cut frames to the playback clock, not buffered frames. Listening time saved stays on the device. |
 | `Privacy/` | Telemetry endpoint blocking (`Privacy.x`) and share-link tracking parameter stripping. |
 | `ShaderPort/` | Metal/WGSL shader runtime (`SGShaderPortEngine`), WGSL draft compiler bridge (`Draft.m`), store/import, native Core Graphics/Core Text Lock Screen lyric cards (480×640, bundled designs and basic CSS hints for imports), 6-second shader clips, and thermal/low-power throttling. |
-| `Sing/` | On-device karaoke vocal reduction (`SGSingEngine`, CoreML Mel-Band RoFormer separator, model loader, playback command queue). |
+| `Sing/` | Karaoke and Stage share the on-device model loader and `SGSingEngine`. `SGSingSeparator` runs Best quality (Mel-Band RoFormer), Light, Instruments (SCNet) or Combined (Best quality, then SCNet on the residual). `SingParts` follows timed lyrics for duets, backing vocals and long breaks. `SGSingStage` places and reverberates each part and limits peaks unless the player's output limiter is active. |
 | `SongDNA/` | Shared SongDNA feature enablement hook. |
 | `SponsorBlock/` | Podcast SponsorBlock hash-prefix API lookup, skip/Ask/Undo state machine, and progress-slider marker renderer. |
 | `SpotifyMetadata/` | Account-scoped Spotify metadata/album/track fetch helpers (`SGScopedHeaders`). |
@@ -176,6 +176,14 @@ Mod Settings › Retrine DJ › API keys opens the same provider settings as Lyr
 A provider has one key and one model, shared by the translator and the DJ's song requests.
 Keys stay in the Keychain and out of the settings backup. `SGAIAskForList` in `Shared/LyricsTranslation/AIServices.m`
 uses the existing providers and their request timeout; a song list may be shorter than requested, unlike a translation.
+
+## Karaoke and Stage
+
+Mod Settings › Audio & playback has independent Karaoke and Stage switches. The Voice model card uses `Shared/ModelDownload/` like Retrine DJ.
+Combined reuses both downloads in `Application Support/Retrine/Sing` and asks only for missing files. Instruments and Combined give drums, bass and other their own levels and positions; with either of the other models Stage places voice and band.
+The worker converts client audio (44.1, 48, 88.2 or 96 kHz) to the model's 44.1 kHz for two-second windows every 1.75 s. `Sing.x` reads the timed lyrics on main; the audio thread receives only gains. Stage uses the client's rate for head shadow, distance, width and venue echoes.
+
+Stage reuses `spotifyglass.sing.spatial` and its distance, room, front and width keys. On first launch with Spatial voice enabled and no `sing.stage.venue`, it keeps the sound (defaults 1.5 m, 25% voice echo, 5 s recenter and 110% width), enables head tracking and leaves Stage on only if Karaoke was on. A saved venue, even Off, prevents a second migration. Restoring a pre-Stage backup removes the venue, so the same migration runs at restart.
 
 ## Retrine DJ
 
@@ -461,7 +469,7 @@ First up, {song} by {artist}." The other songs are not introduced. DJ voice is a
 - **Starting the speech engine:** a sentence takes 0.2 s when Apple's speech engine runs, and 0.6 to 1.9 s when it has to start first, once over 3 s (2026-12-23). So the mod starts the engine once a launch, by recording the greeting, when Your Library is opened (the DJ's row is there) or when the DJ is started, whichever comes first.
 - **What ends it:** a pause stops the voice, and the song starts from 0 when it is played again. A skip, another start or a jump in the song stops the voice and gives the
   music its sound. In the first 0.5 s of a sentence a change of song does not stop it, because Spotify sometimes reports another song for a moment at a start (about once in 40). If none of these ends the sentence, the code that mixes the voice into the music (`SpeedPitchRender.inc`) brings the music back 2 s after the last word.
-- **When it is silent:** with VoiceOver, in the sleep timer's fade, and while the mod's Karaoke or Spatial audio is on or its Lossless is switched on, since the voice was
+- **When it is silent:** with VoiceOver, in the sleep timer's fade, and while the mod's Karaoke or Stage is on or its Lossless is switched on, since the voice was
   not tested with those three. Also when the sentence could not be made, or the song plays on another device. The log then has the line
   "a set is not announced" with the reason, or "the sentence ends" when the voice was stopped.
 - **How much it says:** "Now and then" introduces requests, and of the other sets one after two without a word. "Only on requests" leaves out the greeting and the introduction of all others. More sets of the same request are not requests in this sense.

@@ -190,7 +190,8 @@ their check executable in the workflow.
 | `settings-bars/build.sh` | Catalyst `SGInsetForBars` over a 6,000-view mock window: walks counted across repeated layouts, inset follows a bar resized, hidden, removed, added, or a table moved to another window. |
 | `settings-search/build.sh` | Mod Settings search: page-at-a-time index on a real run loop, keywords below titles, recent places by setting name across looks and languages. |
 | `sing/render-regressions-build.sh` | Mac build of `SGSingEngine.m` with audio doubles: placed vocals keep float headroom through downstream attenuation, and the room reverb goes idle once Sing stops feeding it. |
-| `sing/build.sh` | `spatial`: model-free lead, spatial and decoder assertions. |
+| `sing/build.sh`, `sing/check.sh` | Model-free lead, Stage rendering, decoder, Instruments and Combined checks. |
+| `sing/parts/run.sh`, `sing/settings.sh`, `sing/download/build.sh` | Catalyst: timed lyric parts, Stage migration and page lifecycle, and local model downloads. |
 | `sleep-timer/build.sh` | Fake player and clock: no pre-fade polling, quarter-second fade phase, expiry on resume after the clock jumps, gain restoration and track/album cases. |
 | `song-audio/build.sh` | Per-song speed, pitch, pitch-follow and reverb records in two processes, with the player and the audio setters as doubles. |
 | `spicy-lyrics/build.sh` | Offline parser, cache and retry fixtures. |
@@ -249,7 +250,7 @@ by merely compiling them.
 | `sing/build-sim.sh` | iOS simulator audio chain and external model/voice. |
 | `sing/button/build.sh` | iOS simulator mic-button UI; `-cardCheck 1` checks visible graph glide, no offscreen or inactive level reads, and visible and VoiceOver text after metadata-only reports. |
 | `sing/download/build.sh` | Downloads the model over the network. |
-| `spatial-page/build.sh` | iOS simulator UI. |
+| `stage-page/build.sh` | iOS simulator UI: Stage placement and Karaoke's model picker. |
 | `speed/build.sh` | iOS simulator audio chain; the normal-speed position check requires zero track reads with the speed clock idle. |
 | `system-menu/build.sh` | iOS simulator UI. |
 | `system-menu/pinned-check.sh` | Catalyst: the pinned ⋯'s claim through the real `SGRPinnedMore`, none from a press let go off it, the button and page from a tap before Spotify's ⋯ runs; drawn in the header info, its tap still gets the real `PlaylistMenu.x` Sort and Mix onto the taken sheet. |

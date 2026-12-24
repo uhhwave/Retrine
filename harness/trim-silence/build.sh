@@ -14,5 +14,6 @@ xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -fobjc-arc -O1 -isysroot 
     -iframework "$sdk/System/iOSSupport/System/Library/Frameworks" -I"$out" -I"$src" -I"$src/Shared/Player" \
     -Wno-deprecated-declarations -Wno-objc-property-implementation "$here/clock.m" \
     "$src/Shared/Player/SGTimePitch.m" "$src/Shared/Player/SGTrimSilence.m" "$src/Shared/Player/SGMixerLimit.m" \
+    "$src/Shared/Sing/SGSingStage.m" \
     -framework UIKit -framework Foundation -framework AudioToolbox -framework Accelerate -o "$out/clock"
 "$out/clock"

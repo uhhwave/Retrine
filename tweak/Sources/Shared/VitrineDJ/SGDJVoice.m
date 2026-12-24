@@ -75,7 +75,7 @@ NSString *SGDJVoiceSilence(void) {
     // Karaoke, Stage and Lossless put sound of their own in the output, which the voice was not tested with.
     if (!SGFlag(SGKeyVitrineDJVoice, NO)) return @"DJ voice is off";
     if (UIAccessibilityIsVoiceOverRunning()) return @"VoiceOver is on";
-    if ((SGSingOn() || SGSingSpatial())) return @"Karaoke or Stage is on";
+    if (SGSingRuns()) return @"Karaoke or Stage is on";
     if (SGFlag(SGKeyLossless, NO)) return @"Lossless is on";
     return SGPlayerFades() ? @"the sleep timer fades the sound" : nil;
 }

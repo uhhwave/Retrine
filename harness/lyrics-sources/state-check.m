@@ -407,6 +407,7 @@ void SGPlaybackLyricsFetch(NSString *track, NSString *path, void (^done)(SGLyric
 }
 double SGSingHeldLead(void) { return 0; }
 double SGSingLeadOf(SPTPlayerState *state) { return 0; }
+BOOL SGSingOn(void) { return SGHidden(SGKeySing); }
 
 @interface HarnessPlayer : NSObject
 @property (nonatomic) double sought;
@@ -4899,6 +4900,13 @@ static void checkInactiveInOrderDelivery(void) {
     pumpUntil(^BOOL { return fixture.held.count == 1; });
     sg_testApplication.applicationState = UIApplicationStateInactive;
     CHECK(!SGLyricsBackgroundNeeded());
+    SGSetInt(SGKeySingPart, 1);
+    CHECK(!SGLyricsBackgroundNeeded());
+    SGSetEnabled(SGKeySing, YES);
+    CHECK(SGLyricsBackgroundNeeded());
+    SGSetInt(SGKeySingPart, 0);
+    CHECK(!SGLyricsBackgroundNeeded());
+    SGSetEnabled(SGKeySing, NO);
     [fixture reply:@"musixmatch" track:track result:madeUpLyrics(@"First line", SGKaraokeTimingLine) failed:NO];
     CHECK(deliveries == 1 && !fixture.held.count && sg_virtualSeconds == 0);
     advanceTimers(SGLyricsWalkBudgetSeconds);

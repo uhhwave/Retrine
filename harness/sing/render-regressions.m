@@ -1,9 +1,10 @@
-// Deterministic render-contract checks with a stand-in for AUReverb2 (unavailable on macOS).
+// Deterministic render-contract checks on the engine and its stage.
 #ifndef SG_SING_ENGINE_SOURCE
 #define SG_SING_ENGINE_SOURCE "../../tweak/Sources/Shared/Sing/SGSingEngine.m"
 #endif
 #import <pthread.h>
 #import <Foundation/Foundation.h>
+#import "SGSingStage.m"
 static int handoffLock(pthread_mutex_t *lock);
 static int handoffUnlock(pthread_mutex_t *lock);
 #define pthread_mutex_lock handoffLock
@@ -12,20 +13,6 @@ static int handoffUnlock(pthread_mutex_t *lock);
 #undef pthread_mutex_unlock
 #undef pthread_mutex_lock
 #include <stdio.h>
-
-struct SGDSPReverb { uint64_t rendered; double rate; };
-SGDSPReverb *SGDSPReverbCreate(double rate, int preset, float amount) {
-    SGDSPReverb *room = calloc(1, sizeof *room);
-    room->rate = rate;
-    return room;
-}
-void SGDSPReverbSetSend(SGDSPReverb *room, int preset) {}
-void SGDSPReverbReset(SGDSPReverb *room) { room->rendered = 0; }
-void SGDSPReverbFree(void *room) { free(room); }
-// A unity wet return makes the sum independently predictable and records actual DSP activity.
-void SGDSPReverbRun(void *state, float *left, float *right, uint32_t frames) {
-    ((SGDSPReverb *)state)->rendered += frames;
-}
 
 static int failures;
 #define CHECK(condition, message) do { \
@@ -51,7 +38,7 @@ static SGSingEngine *fixture(float amplitude, float angle, float room) {
     engine->worker = NULL;
     // A centered vocal is all of the original mix; three seconds are buffered and separated.
     for (unsigned i = 0; i < kRing; i++)
-        engine->left[i] = engine->right[i] = engine->vocalsLeft[i] = engine->vocalsRight[i] = amplitude;
+        engine->left[i] = engine->right[i] = engine->stemRings[0][0][i] = engine->stemRings[0][1][i] = amplitude;
     atomic_store(&engine->written, 3 * kSGSingRate);
     atomic_store(&engine->ready, 3 * kSGSingRate);
     atomic_store(&engine->hasSeparator, true);
@@ -60,26 +47,20 @@ static SGSingEngine *fixture(float amplitude, float angle, float room) {
     atomic_store(&engine->targetLead, 3 * kSGSingRate);
     engine->running = engine->wasWorking = engine->established = true;
     engine->amount = 1;
-    engine->voiceAngle = angle;
-    engine->sendGain = room / 2;
-    SGSingEngineSetVoiceAngle(engine, angle);
-    SGSingEngineSetSpatial(engine, true, 1, room, 1);
+    engine->stage->head = angle;
+    SGSingStageSetHead(engine->stage, angle);
+    SGSingStageSetVenue(engine->stage, SGStageVenueHall, room);
     return engine;
 }
 
 static void headroom(void) {
     float left[1024], right[1024], amplitude = 0.9f;
     SGSingEngine *engine = fixture(amplitude, M_PI_2, 0);
+    SGSingStageSetDownstreamLimiter(SGSingEngineStage(engine), true);
     SGSingEngineRender(engine, 1024, left, right, pullVocal, &amplitude);
     // Equal-power right pan: 0.9 * sqrt(2) * sin(3*pi/8), followed by output gain 0.5.
     CHECK(fabsf(right[1023] * 0.5f - 0.587953334f) < 1e-6f,
           "spatial near-ear peak survives downstream attenuation");
-    SGSingEngineDestroy(engine);
-    engine = fixture(amplitude, 0, 1);
-    SGSingEngineRender(engine, 1024, left, right, pullVocal, &amplitude);
-    CHECK(fabsf(left[1023] * 0.5f - 0.675f) < 1e-6f &&
-          fabsf(right[1023] * 0.5f - 0.675f) < 1e-6f,
-          "dry plus wet return survives downstream attenuation");
     SGSingEngineDestroy(engine);
 }
 
@@ -107,30 +88,31 @@ static void tail(void) {
     float left[1024], right[1024], amplitude = 0.9f;
     SGSingEngine *engine = fixture(amplitude, 0, 1);
     SGSingEngineRender(engine, 1024, left, right, pullVocal, &amplitude);
-    CHECK(engine->room->rendered > 0, "Room processes a feeding voice");
+    CHECK(engine->stage->rings > 0, "Room processes a feeding voice");
     SGSingEngineSetOn(engine, false);
     bool continuous = true;
     bool ringing = false;
-    // More than the 100 ms vocal fade plus the four-second tail, retaining the buffered lead.
+    // More than the 100 ms vocal fade plus the hall's tail, retaining the buffered lead.
     for (unsigned frame = 0; frame < 5 * kSGSingRate; frame += 1024) {
-        uint64_t before = engine->room->rendered;
+        uint64_t before = engine->stage->lineAt;
         SGSingEngineRender(engine, 1024, left, right, pullVocal, &amplitude);
         if (frame >= 3 * kSGSingRate && frame < 3 * kSGSingRate + 1024)
-            ringing = engine->room->rendered > before;
-        if (frame > kSGSingRate)
+            ringing = engine->stage->lineAt > before;
+        if (frame > 4 * kSGSingRate)
             for (unsigned i = 0; i < 1024; i++)
                 continuous &= fabsf(left[i] - 0.9f) < 1e-6f && fabsf(right[i] - 0.9f) < 1e-6f;
     }
     CHECK(continuous && SGSingEngineLead(engine) > 2, "Sing off keeps buffered dry output continuous");
-    CHECK(ringing, "Room continues ringing during its four-second tail");
-    uint64_t rendered = engine->room->rendered;
+    CHECK(ringing, "Room continues ringing during its tail");
+    uint64_t rendered = engine->stage->lineAt;
     SGSingEngineRender(engine, 1024, left, right, pullVocal, &amplitude);
-    CHECK(engine->room->rendered == rendered, "Room is inactive after voice stops and tail expires");
+    CHECK(engine->stage->lineAt == rendered, "Room is inactive after voice stops and tail expires");
     SGSingEngineDestroy(engine);
 }
 
 static void clientSpatial(void) {
     SGSingEngine *engine = fixture(0, 0, 1);
+    SGSingStageSetDownstreamLimiter(SGSingEngineStage(engine), true);
     float left[4800], right[4800], silence = 0;
     for (NSNumber *rate in @[@44100, @48000, @88200, @96000]) {
         unsigned hz = rate.unsignedIntValue;
@@ -141,44 +123,44 @@ static void clientSpatial(void) {
         atomic_store(&engine->targetLead, 3 * hz);
         engine->running = true;
         engine->amount = 1;
-        engine->voiceAngle = M_PI_2;
-        SGSingEngineSetVoiceAngle(engine, M_PI_2);
-        SGSingEngineSetSpatial(engine, true, 1, 0, 1);
-        engine->sendGain = 0;
+        engine->stage->head = M_PI_2;
+        SGSingStageSetHead(engine->stage, M_PI_2);
+        SGSingStageSetVenue(engine->stage, SGStageVenueOff, 0);
         unsigned index = (first + 100) % kRing;
-        engine->vocalsLeft[index] = engine->vocalsRight[index] = 1;
+        engine->left[index] = engine->right[index] = 1;
+        engine->stemRings[0][0][index] = engine->stemRings[0][1][index] = 1;
         SGSingEngineRender(engine, 256, left, right, pullVocal, &silence);
         unsigned arrival = 100 + floor(0.00065 * hz);
         CHECK(left[arrival-1] == 0 && left[arrival] > 0 &&
               fabs(left[arrival+2] / left[arrival+1] - pow(0.65, 44100.0 / hz)) < 1e-5,
               "far ear delay and head shadow follow client time");
-        engine->voiceAngle = M_PI / 6;
-        SGSingEngineSetVoiceAngle(engine, M_PI / 6);
+        engine->stage->head = M_PI / 6;
+        SGSingStageSetHead(engine->stage, M_PI / 6);
         index = (first + 256 + 100) % kRing;
-        engine->vocalsLeft[index] = engine->vocalsRight[index] = 1;
+        engine->left[index] = engine->right[index] = 1;
+        engine->stemRings[0][0][index] = engine->stemRings[0][1][index] = 1;
         SGSingEngineRender(engine, 256, left, right, pullVocal, &silence);
         arrival = 100 + floor(0.000325 * hz);
         CHECK(fabs(left[arrival+2] / left[arrival+1] - pow(0.325, 44100.0 / hz)) < 1e-5,
               "30 degree shadow preserves the angle-dependent pole");
-        engine->voiceAngle = M_PI_2;
-        SGSingEngineSetVoiceAngle(engine, 0);
+        engine->stage->head = M_PI_2;
+        SGSingStageSetHead(engine->stage, 0);
         unsigned glide = hz / 20;
         index = (first + 512 + glide - 1) % kRing;
         engine->left[index] = engine->right[index] = 1;
-        engine->vocalsLeft[index] = engine->vocalsRight[index] = 1;
+        engine->stemRings[0][0][index] = engine->stemRings[0][1][index] = 1;
         SGSingEngineRender(engine, glide, left, right, pullVocal, &silence);
         CHECK(fabs(right[glide-1] - M_SQRT2 * sin((1 + 0.5 * sin(M_PI_2 / M_E)) * M_PI_4)) < 1e-5,
               "voice glides one time constant in 50 ms");
-        SGSingEngineSetSpatial(engine, true, 1, 1, 1);
+        SGSingStageSetVenue(engine->stage, SGStageVenueHall, 1);
         index = (index + 1) % kRing;
-        engine->vocalsLeft[index] = engine->vocalsRight[index] = 1;
+        engine->stemRings[0][0][index] = engine->stemRings[0][1][index] = 1;
         SGSingEngineRender(engine, 256, left, right, pullVocal, &silence);
-        SGDSPReverb *room = engine->room;
-        CHECK(room->rate == hz && room->rendered, "wet send uses client-rate room");
+        CHECK(engine->stage->rate == hz && engine->stage->rings, "wet send uses client-rate room");
         SGSingEngineChangeOutput(engine, 32000);
         float dry = 0.75;
         SGSingEngineRender(engine, 256, left, right, pullVocal, &dry);
-        CHECK(!room->rendered && left[0] == dry && right[255] == dry, "disconnect clears room and passes dry samples");
+        CHECK(!engine->stage->rings && left[0] == dry && right[255] == dry, "disconnect clears room and passes dry samples");
     }
     SGSingEngineDestroy(engine);
 }

@@ -1,5 +1,5 @@
 // Anchors the playing track's lossless file again whenever the anchor stops holding: a new track, a seek, a resume.
-// Only at normal speed with Karaoke off; anything else leaves Spotify's own sound.
+// Only at normal speed with Karaoke off and Stage changing nothing.
 #import "Core/SGCore.h"
 #import <objc/runtime.h>
 #import "Shared/Player/PlayerState.h"
@@ -30,7 +30,7 @@ static void validateMatches(NSString *path, NSArray *generation, NSString *nextP
 }
 
 static BOOL supportsReplacement(SPTPlayerState *state) {
-    return fabs(state.playbackSpeed - 1) <= 0.001 && !SGSingOn();
+    return fabs(state.playbackSpeed - 1) <= 0.001 && !SGSingChangesSound();
 }
 
 static NSArray *currentRequest(SPTPlayerState *state) {
@@ -77,7 +77,7 @@ static NSArray *nextRequest(SPTPlayerState *state) {
 }
 
 - (void)updateQuality:(SPTPlayerState *)state {
-    BOOL lower = _nextPath && supportsReplacement(state) && ![_nextGeneration isEqual:_mismatches[_next.firstObject]];
+    BOOL lower = _nextPath && supportsReplacement(state) && !SGSingRuns() && ![_nextGeneration isEqual:_mismatches[_next.firstObject]];
     if (lower && _nextPending) return;
     if ([_lower isEqual:@(lower)]) return;
     _lower = @(lower);

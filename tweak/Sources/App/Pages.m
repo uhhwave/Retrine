@@ -337,8 +337,8 @@ UIViewController *SGPlaybackSettingsPage(void) {
             local,
         ], SGL(@"settings.lossless.footer", @"Put FLAC or ALAC files in Files › Spotify › Lossless. A file plays when its title and length match the song "
            @"and its sound matches what Spotify plays, from about 4 s after the song starts or you seek. Spotify still "
-           @"streams its own copy, at its lowest quality while the next song has a file. Karaoke and speeds other than "
-           @"1x keep Spotify's sound. Applies after you restart Spotify.")),
+           @"streams its own copy, at its lowest quality while the next song has a file. Karaoke, Stage once it changes "
+           @"the song, and speeds other than 1x keep Spotify's sound. Applies after you restart Spotify.")),
         SGSection(SGL(@"settings.playback.data", @"Data & prefetch"), @[SGLoadAheadRow(),
             SGOptionRow(SGL(@"settings.player.motion_low_data.title", @"Download in Low Data Mode"),
                 SGL(@"settings.player.motion_low_data.subtitle", @"Up to about 7 MB a song. Applies to animated artwork throughout Retrine."), SGKeyMotionLowData),

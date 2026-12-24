@@ -409,6 +409,16 @@ static void checkPresetBackups(NSUserDefaults *store, NSString *suite) {
     [store setPersistentDomain:counter forName:suite];
     importSettings(audio, store, counter);
     HARNESS_CHECK([[store persistentDomainForName:suite] isEqual:localAudio]);
+    NSDictionary *mix = @{@"spotifyglass.sing.model": @3, @"spotifyglass.sing.part": @2,
+                          @"spotifyglass.sing.drums": @0.25, @"spotifyglass.sing.stage.venue": @0,
+                          @"spotifyglass.sing.stage.head": @NO, @"spotifyglass.sing.stage.bass.angle": @42};
+    [store removePersistentDomainForName:suite];
+    importSettings(exportSettings(mix), store, @{});
+    HARNESS_CHECK([[store persistentDomainForName:suite] isEqual:mix]);
+    NSDictionary *spatial = @{@"spotifyglass.sing": @YES, @"spotifyglass.sing.spatial": @YES,
+                              @"spotifyglass.sing.spatial.distance": @3.5, @"spotifyglass.sing.spatial.room": @20};
+    importSettings(spatial, store, mix);
+    HARNESS_CHECK([[store persistentDomainForName:suite] isEqual:spatial]);
     NSDictionary *exported = exportSettings(@{key: catalog, SGKeyDSPOutputs: foreign});
     HARNESS_CHECK(([exported isEqual:@{key: catalog}]));
     NSDictionary *bindings = @{@"local1": @{@"preset": @{@"factory": @"bass_boost"}, @"path": @"local/hp", @"nodes": @"GraphicEQ: 70 4"},

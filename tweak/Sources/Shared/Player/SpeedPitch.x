@@ -157,6 +157,8 @@ typedef struct {
     _Atomic(void *) renderOwner;
     SGOutputPublication outputPublication;
     SGOutputSettings outputSettings;         // last complete snapshot, render-owned
+    uint64_t stageControlGen;
+    bool stageControlComplete;
     SGOutputEnvelope outputEnvelope;         // render-owned, never shared between units
     float sleepGain;                        // render-owned slew toward the global sleep level
     float balanceLeft, balanceRight;        // gains last heard from this unit

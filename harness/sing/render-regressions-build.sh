@@ -9,7 +9,7 @@ ENGINE=${ENGINE_SOURCE:-"$SRC/Shared/Sing/SGSingEngine.m"}
 xcrun --sdk macosx clang -fobjc-arc -O2 -Wall -Werror -target $(uname -m)-apple-macos15.0 \
     -I "$SRC" -I "$SRC/Shared/Sing" -I "$HERE/shim" \
     "-DSG_SING_ENGINE_SOURCE=\"$ENGINE\"" \
-    "$HERE/render-regressions.m" "$SRC/Shared/Sing/SGSingSeparator.m" \
+    "$HERE/render-regressions.m" "$SRC/Shared/Sing/SGSingSeparator.m" "$SRC/Core/SGLocalize.m" \
     -framework Foundation -framework AudioToolbox -framework Accelerate -framework CoreML \
     -o "$OUT/render-regressions"
 "$OUT/render-regressions"
