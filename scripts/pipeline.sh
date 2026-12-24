@@ -65,6 +65,7 @@ if [ -n "$PREBUILT" ]; then
   [ -d "$PREBUILT" ] || { echo "no such kit: $PREBUILT" >&2; exit 1; }
   PREBUILT="$(cd "$PREBUILT" && pwd)"
   KIT_ARG=(--kit "$PREBUILT")
+  [ "${PREBUILT_ALLOW_SOURCE_MISMATCH:-0}" = "1" ] && KIT_ARG+=(--allow-kit-source-mismatch)
   [ -z "$KEEP_WATCH" ] || { echo "--keep-watch needs macOS's lipo; build without --prebuilt on a Mac" >&2; exit 1; }
   KIT_VARIANT=standard
   [ "$WIREGUARD" = 1 ] && KIT_VARIANT=wireguard

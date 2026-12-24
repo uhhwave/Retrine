@@ -266,11 +266,13 @@ def main():
     parser.add_argument("--package-only", action="store_true", help="Archive a finished staged .app without patching")
     parser.add_argument("--check-packaged-host", action="store_true", help="Validate transport before publishing")
     parser.add_argument("--kit", type=Path, help="Extracted prebuilt kit: its templates and companions replace Xcode")
+    parser.add_argument("--allow-kit-source-mismatch", action="store_true",
+                        help="Use a kit whose compiled sources differ from this checkout (kit digests and manifest are still verified)")
     args = parser.parse_args()
     if args.kit:
         sys.path.insert(0, str(ROOT.parent / "scripts"))
         from prebuilt_kit import verify_kit
-        if verify_kit(args.kit, check_inputs=True)[1] != "ready":
+        if verify_kit(args.kit, check_inputs=not args.allow_kit_source_mismatch)[1] != "ready":
             raise SystemExit("The prebuilt kit was compiled from other sources; build on a Mac without --kit")
         assembled_template.use_kit(args.kit)
     source = args.ipa.resolve()
