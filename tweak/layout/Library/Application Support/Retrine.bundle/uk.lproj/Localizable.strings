@@ -2451,7 +2451,7 @@
 "settings.main.audio.header" = "Аудіо та відтворення";
 "settings.main.audio_effects.title" = "Аудіоефекти";
 "settings.main.automix.title" = "AutoMix";
-"settings.main.entry.title" = "Налаштування Retrine";
+"settings.main.entry.title" = "Налаштування мода";
 "settings.main.home.title" = "Головна";
 "settings.main.labs.title" = "Лабораторія";
 "settings.main.listening_stats.title" = "Статистика прослуховування";
@@ -2459,7 +2459,7 @@
 "settings.main.lock_screen.title" = "Екран блокування";
 "settings.main.look.header" = "Вигляд і навігація";
 "settings.main.lyrics.title" = "Тексти пісень";
-"settings.main.mod.title" = "Retrine";
+"settings.main.mod.title" = "Мод";
 "settings.main.outside.header" = "Поза Spotify і пристрої";
 "settings.main.pip.title" = "Картинка в картинці";
 "settings.main.player.title" = "Плеєр";

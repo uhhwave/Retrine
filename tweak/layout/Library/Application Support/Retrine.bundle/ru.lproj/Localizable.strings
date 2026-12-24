@@ -2486,7 +2486,7 @@
 "settings.main.lock_screen.title" = "Экран блокировки";
 "settings.main.look.header" = "Вид и навигация";
 "settings.main.lyrics.title" = "Текст песни";
-"settings.main.mod.title" = "Retrine";
+"settings.main.mod.title" = "Мод";
 "settings.main.outside.header" = "Вне Spotify и устройства";
 "settings.main.pip.title" = "Картинка в картинке";
 "settings.main.player.title" = "Плеер";
@@ -2538,7 +2538,7 @@
 "settings.mod.licenses.dj.title" = "Файл сочетаний для Retrine DJ";
 "settings.mod.licenses.eevee.note" = "Автор — whoeevee (whoeevee/EeveeSpotify), под лицензией GNU General Public License v3.0, как и Retrine.\n\nПеренесено в раздел «Premium, реклама и конфиденциальность»: «Скрывать рекламу» (блокировка запуска рекламных сервисов, удаление рекламных блоков с Главной и из Поиска, удаление рекламных разделов из лент, пустые ответы на рекламные запросы), «Скрывать предложения Premium» (всплывающие окна Premium и отключение флагов рекламы и промо) и «Подмена Premium» (перезапись атрибутов аккаунта и правил флагов, а также кроссфейд).";
 "settings.mod.licenses.eevee.subtitle" = "Реклама, промо, Подмена Premium · GNU GPL v3.0";
-"settings.mod.licenses.intro" = "Собственная лицензия Retrine и сторонний код, входящий в его состав.";
+"settings.mod.licenses.intro" = "Собственная лицензия мода и сторонний код, входящий в его состав.";
 "settings.mod.licenses.light_voice_model.subtitle" = "Mini-BS-RoFormer-18M · лицензия MIT";
 "settings.mod.licenses.light_voice_model.title" = "Лёгкая голосовая модель Караоке";
 "settings.mod.licenses.title" = "Лицензии";
