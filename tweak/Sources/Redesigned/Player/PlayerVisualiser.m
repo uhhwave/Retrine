@@ -58,6 +58,7 @@
 #import "Shared/Player/PlayerEvents.h"
 #import "Shared/Player/PlayerState.h"
 #import "Player.h"
+#import "Redesigned/Theme/PlayerSkin.h"
 #import "PlayerLyricLine.h"
 #import "PlayerLyricStages.h"
 #import "SGRSpectrum.h"
@@ -869,7 +870,7 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
         SGRSceneBackgrounded(self.window) || SGRPlayerLandscapeCovers(self.window)) return NO;
     UIView *field = SGRPlayerField();
     for (UIView *view = self; view; view = view.superview) {
-        if (view == field) return SGRPlayerIsVisible();
+        if (view == field) return SGRPlayerIsVisible() && !SGRPlayerSkinShowing();
         if (view.hidden || view.alpha <= 0.01) return NO;
     }
     return YES;

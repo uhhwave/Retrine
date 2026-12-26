@@ -10,6 +10,8 @@
 #import "Core/SGViewTree.h"
 #import "Core/SGLocalize.h"
 #import "Settings/SGPage.h"
+#import "Settings/SGModPage.h"
+#import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 #import "../harness-wait.h"
 #import "../tabbar/touch.h"
 
@@ -477,6 +479,9 @@ static void runNavbar(UIViewController *root, NSString *mode) {
                              SGRNavbarURI: @"spotify:collection:podcasts", SGRNavbarIcon: @"podcasts"}]);
     }
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:SGRNavbarSettingsPage()];
+    SGModPage *editor = (SGModPage *)nav.topViewController;
+    NSArray *keys = [[editor.sections valueForKeyPath:@"@unionOfArrays.rows"] valueForKey:@"key"];
+    HARNESS_CHECK([keys containsObject:SGRKeyBarMotion] && [keys containsObject:SGRKeyNavbarMinimize]);
     nav.modalPresentationStyle = UIModalPresentationFullScreen;
     nav.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     UITableViewController *page = (UITableViewController *)nav.topViewController;

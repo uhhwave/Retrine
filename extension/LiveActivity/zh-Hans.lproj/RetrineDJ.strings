@@ -1,0 +1,9 @@
+"Retrine DJ" = "播放 Retrine DJ";
+"Start the DJ" = "启动 DJ";
+"Start Retrine DJ" = "启动 Retrine DJ";
+"Ask Retrine DJ" = "向 Retrine DJ 点歌";
+"Starts a Retrine DJ set in Spotify, or plays another set if one is playing." = "在 Spotify 中播放一组 Retrine DJ 选曲。如果正在播放，则切换到另一组。";
+"Ask Retrine DJ to play an artist, song, mood, genre or decade in Spotify." = "告诉 Retrine DJ 你想听的艺人、歌曲、心情、流派或年代，让它在 Spotify 中播放相应的音乐。";
+"Request" = "点歌内容";
+"What do you want to hear?" = "你想听什么？";
+"Ask Retrine DJ for ${request}" = "请 Retrine DJ 播放${request}";

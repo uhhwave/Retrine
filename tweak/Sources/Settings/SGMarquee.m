@@ -1,9 +1,22 @@
 #import "SGMarquee.h"
 
-// Points a second the text moves at, the rest at each end, and the fade over the edge it runs past.
-static const CGFloat kSpeed = 30, kFade = 16;
-static const CFTimeInterval kRest = 2;
+static const CGFloat kSpeed = 30, kFade = 16, kGap = 40;
+static const CFTimeInterval kRest = 3, kStartFade = 0.25;
 static NSString *const kScroll = @"sg.marquee";
+
+// A neutral mark takes the paragraph's direction even before a number, which itself reads left to right.
+static BOOL readsRightToLeft(NSString *text) {
+    __attribute__((objc_precise_lifetime)) NSTextStorage *storage = [[NSTextStorage alloc] initWithString:[@"!" stringByAppendingString:text]];
+    NSLayoutManager *layout = [NSLayoutManager new];
+    [storage addLayoutManager:layout];
+    NSTextContainer *container = [NSTextContainer new];
+    [layout addTextContainer:container];
+    // TextKit resolves bidi levels during line layout, not glyph generation.
+    [layout ensureLayoutForTextContainer:container];
+    unsigned char level = 0;
+    [layout getGlyphsInRange:NSMakeRange(0, 1) glyphs:NULL properties:NULL characterIndexes:NULL bidiLevels:&level];
+    return level & 1;
+}
 
 static BOOL sg_marqueeInactive;
 static NSHashTable<SGMarqueeLabel *> *sg_marqueeLabels;
@@ -67,8 +80,11 @@ static void ensureMarqueeActivityObserver(void) {
 }
 
 @implementation SGMarqueeLabel {
-    UILabel *_label;
+    UIView *_strip;
+    UILabel *_label, *_copy;
     CAGradientLayer *_fade;
+    CGFloat _measuredWidth;
+    BOOL _rightToLeft;
     CGFloat _scrolled;   // how far, and which way, the running animation travels; 0 while still, NAN to start over
     BOOL _layerPaused;
 }
@@ -80,9 +96,15 @@ static void ensureMarqueeActivityObserver(void) {
     self.clipsToBounds = YES;
     self.isAccessibilityElement = YES;
     self.accessibilityTraits = UIAccessibilityTraitStaticText;
+    _strip = [UIView new];
     _label = [UILabel new];
-    [self addSubview:_label];
+    _copy = [UILabel new];
+    [_strip addSubview:_label];
+    [_strip addSubview:_copy];
+    [self addSubview:_strip];
     _fade = [CAGradientLayer layer];
+    id opaque = (id)UIColor.blackColor.CGColor, clear = (id)UIColor.clearColor.CGColor;
+    _fade.colors = @[clear, opaque, opaque, clear];
     _fade.startPoint = CGPointMake(0, 0.5);
     _fade.endPoint = CGPointMake(1, 0.5);
     [self applyPauseState];
@@ -107,16 +129,17 @@ static void ensureMarqueeActivityObserver(void) {
     BOOL paused = [self effectivelyPaused];
     if (_layerPaused == paused) return;
     _layerPaused = paused;
-    CALayer *layer = _label.layer;
-    BOOL hasAnimation = [layer animationForKey:kScroll] != nil && !isnan(_scrolled);
+    CALayer *layer = _strip.layer;
+    BOOL hasAnimation = [layer animationForKey:kScroll] && [_fade animationForKey:kScroll] && !isnan(_scrolled);
+    if (!hasAnimation && _scrolled != 0) _scrolled = NAN;
     CFTimeInterval offset = [layer convertTime:CACurrentMediaTime() fromLayer:nil];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    layer.speed = paused ? 0 : 1;
-    layer.timeOffset = paused ? offset : 0;
+    layer.speed = _fade.speed = paused ? 0 : 1;
+    layer.timeOffset = _fade.timeOffset = paused ? offset : 0;
     if (!paused) {
-        layer.beginTime = 0;
-        if (hasAnimation) layer.beginTime = [layer convertTime:CACurrentMediaTime() fromLayer:nil] - offset;
+        layer.beginTime = _fade.beginTime = 0;
+        if (hasAnimation) layer.beginTime = _fade.beginTime = [layer convertTime:CACurrentMediaTime() fromLayer:nil] - offset;
     }
     [CATransaction commit];
 }
@@ -129,24 +152,45 @@ static void ensureMarqueeActivityObserver(void) {
     }
 }
 
-- (void)setText:(NSString *)text {
-    if ([text isEqualToString:_label.text]) return;
-    _label.text = text;
-    self.accessibilityLabel = text;
-    _scrolled = NAN;   // starts over from its start
-    if ([self effectivelyPaused]) [_label.layer removeAnimationForKey:kScroll];
+- (void)startOver {
+    _scrolled = NAN;
+    [_strip.layer removeAnimationForKey:kScroll];
+    [_fade removeAnimationForKey:kScroll];
     [self setNeedsLayout];
+}
+
+- (void)setText:(NSString *)text {
+    if (!_attributedText && [text isEqualToString:_label.text]) return;
+    _attributedText = nil;
+    _label.text = _copy.text = text;
+    self.accessibilityLabel = text;
+    _measuredWidth = 0;
+    [self startOver];
+}
+
+- (void)setAttributedText:(NSAttributedString *)text {
+    if ([text isEqualToAttributedString:_attributedText]) return;
+    BOOL sameTitle = [text.string isEqualToString:_label.text];
+    _attributedText = [text copy];
+    _label.attributedText = _copy.attributedText = _attributedText;
+    self.accessibilityLabel = text.string;
+    _measuredWidth = 0;
+    // A color change alone should not interrupt a turn.
+    if (sameTitle) [self setNeedsLayout];
+    else [self startOver];
 }
 
 - (void)setFont:(UIFont *)font {
-    _label.font = font;
-    _scrolled = NAN;
-    if ([self effectivelyPaused]) [_label.layer removeAnimationForKey:kScroll];
-    [self setNeedsLayout];
+    if ([font isEqual:_label.font] && !_attributedText) return;
+    _label.font = _copy.font = font;
+    if (_attributedText) _attributedText = _label.attributedText;
+    _measuredWidth = 0;
+    [self startOver];
 }
 
 - (void)setTextColor:(UIColor *)textColor {
-    _label.textColor = textColor;
+    _label.textColor = _copy.textColor = textColor;
+    if (_attributedText) _attributedText = _label.attributedText;
 }
 
 - (void)setScrollingPaused:(BOOL)paused {
@@ -158,74 +202,80 @@ static void ensureMarqueeActivityObserver(void) {
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     // A view out of its window loses its animations; back in one, it scrolls again.
-    _scrolled = NAN;
+    [self startOver];
     [self applyPauseState];
-    [self setNeedsLayout];
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
     [self applyPauseState];
     CGSize size = self.bounds.size;
-    CGFloat textWidth = ceil([_label sizeThatFits:CGSizeMake(CGFLOAT_MAX, size.height)].width);
-    CGFloat overflow = textWidth - size.width;
-    BOOL scrolls = overflow > 0.5 && !UIAccessibilityIsReduceMotionEnabled() && self.window;
-    // Right to left the text starts at the right edge and runs on, and moves, toward the left.
-    BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
-    _label.lineBreakMode = scrolls ? NSLineBreakByClipping : NSLineBreakByTruncatingTail;
-    CGRect frame = CGRectMake(scrolls && rtl ? size.width - textWidth : 0, 0, scrolls ? textWidth : size.width, size.height);
-    if (!CGRectEqualToRect(_label.frame, frame)) _label.frame = frame;
-
-    self.layer.mask = scrolls ? _fade : nil;
-    if (scrolls) {
-        _fade.frame = self.bounds;
-        CGFloat edge = MIN(kFade / size.width, 0.2);
-        // The trailing edge fades, where the text runs on; its start stays crisp at rest.
-        _fade.colors = @[(id)UIColor.blackColor.CGColor, (id)UIColor.blackColor.CGColor, (id)UIColor.clearColor.CGColor];
-        _fade.locations = @[@0, @(1 - edge), @1];
-        _fade.startPoint = CGPointMake(rtl ? 1 : 0, 0.5);
-        _fade.endPoint = CGPointMake(rtl ? 0 : 1, 0.5);
+    if (!_measuredWidth && _label.text.length) {
+        _measuredWidth = ceil([_label sizeThatFits:CGSizeMake(CGFLOAT_MAX, CGFLOAT_MAX)].width);
+        _rightToLeft = readsRightToLeft(_label.text);
     }
+    BOOL scrolls = size.width > 0 && _measuredWidth - size.width > 0.5 && !UIAccessibilityIsReduceMotionEnabled() && self.window;
+    NSLineBreakMode breaks = scrolls ? NSLineBreakByClipping : NSLineBreakByTruncatingTail;
+    if (_label.lineBreakMode != breaks) _label.lineBreakMode = _copy.lineBreakMode = breaks;
+    CGFloat width = scrolls ? _measuredWidth : size.width;
+    CGFloat travel = scrolls ? (_rightToLeft ? 1 : -1) * (width + kGap) : 0;
+    CGRect frame = CGRectMake(scrolls && _rightToLeft ? size.width - width : 0, 0, width, size.height);
+    if (!CGRectEqualToRect(_strip.frame, self.bounds)) _strip.frame = self.bounds;
+    if (!CGRectEqualToRect(_label.frame, frame)) _label.frame = frame;
+    CGRect after = CGRectOffset(frame, -travel, 0);
+    if (!CGRectEqualToRect(_copy.frame, after)) _copy.frame = after;
+    _copy.hidden = !scrolls;
 
-    // The distance the text moves, toward its trailing side: leftward (negative) left to right.
-    CGFloat travel = scrolls ? (rtl ? 1 : -1) * (overflow + kFade) : 0;
-    if (travel == _scrolled && [_label.layer animationForKey:kScroll]) return;
-    if ([self effectivelyPaused] || !scrolls) {
-        [_label.layer removeAnimationForKey:kScroll];
-        if (![self effectivelyPaused] && (_label.layer.beginTime != 0 || _label.layer.timeOffset != 0)) {
-            [CATransaction begin];
-            [CATransaction setDisableActions:YES];
-            _label.layer.beginTime = 0;
-            _label.layer.timeOffset = 0;
-            [CATransaction commit];
-        }
-        _scrolled = scrolls ? NAN : 0;
+    CALayer *mask = scrolls ? _fade : nil;
+    if (self.layer.mask != mask) self.layer.mask = mask;
+    CALayer *layer = _strip.layer;
+    if (travel == _scrolled && (!scrolls || (CGRectEqualToRect(_fade.frame, self.bounds) &&
+        [layer animationForKey:kScroll] && [_fade animationForKey:kScroll]))) return;
+
+    [layer removeAnimationForKey:kScroll];
+    [_fade removeAnimationForKey:kScroll];
+    _scrolled = scrolls && _layerPaused ? NAN : travel;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    if (!_layerPaused) {
+        layer.beginTime = _fade.beginTime = 0;
+        layer.timeOffset = _fade.timeOffset = 0;
+    }
+    if (!scrolls) {
+        [CATransaction commit];
         return;
     }
-    _scrolled = travel;
-    [_label.layer removeAnimationForKey:kScroll];
-    if (_label.layer.beginTime != 0 || _label.layer.timeOffset != 0) {
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        _label.layer.beginTime = 0;
-        _label.layer.timeOffset = 0;
-        [CATransaction commit];
+    _fade.frame = self.bounds;
+    CGFloat edge = MIN(kFade / size.width, 0.2);
+    NSArray *atStart = _rightToLeft ? @[@0, @(edge), @1, @1] : @[@0, @0, @(1 - edge), @1];
+    NSArray *away = @[@0, @(edge), @(1 - edge), @1];
+    _fade.locations = atStart;
+    [CATransaction commit];
+    if (_layerPaused) return;
+
+    CFTimeInterval glide = fabs(travel) / kSpeed;
+    CABasicAnimation *scroll = [CABasicAnimation animationWithKeyPath:@"transform.translation.x"];
+    scroll.fromValue = @0;
+    scroll.toValue = @(travel);
+    CAKeyframeAnimation *start = [CAKeyframeAnimation animationWithKeyPath:@"locations"];
+    start.values = @[atStart, away, away, atStart];
+    start.keyTimes = @[@0, @(kStartFade / glide), @(1 - kStartFade / glide), @1];
+    // Separate turns leave the compositor idle during the rest.
+    __weak SGMarqueeLabel *weakSelf = self;
+    [CATransaction begin];
+    [CATransaction setCompletionBlock:^{
+        SGMarqueeLabel *title = weakSelf;
+        if (title.window && ![title effectivelyPaused]) [title setNeedsLayout];
+    }];
+    CFTimeInterval begin = [layer convertTime:CACurrentMediaTime() fromLayer:nil] + kRest;
+    for (CAAnimation *animation in @[scroll, start]) {
+        animation.beginTime = begin;
+        animation.duration = glide;
+        animation.preferredFrameRateRange = CAFrameRateRangeMake(30, 60, 60);
     }
-    CFTimeInterval glide = fabs(travel) / kSpeed, total = 2 * (kRest + glide);
-    CAKeyframeAnimation *scroll = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.x"];
-    scroll.values = @[@0, @0, @(travel), @(travel), @0];
-    scroll.keyTimes = @[@0, @(kRest / total), @((kRest + glide) / total), @((2 * kRest + glide) / total), @1];
-    scroll.timingFunctions = @[
-        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear],
-        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
-        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear],
-        [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut],
-    ];
-    scroll.duration = total;
-    scroll.repeatCount = HUGE_VALF;
-    // A text's glide needs no more than the display's base rate.
-    scroll.preferredFrameRateRange = CAFrameRateRangeMake(30, 60, 60);
-    [_label.layer addAnimation:scroll forKey:kScroll];
+    [layer addAnimation:scroll forKey:kScroll];
+    [_fade addAnimation:start forKey:kScroll];
+    [CATransaction commit];
 }
 
 @end

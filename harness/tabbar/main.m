@@ -18,6 +18,7 @@
 #import "Redesigned/Radio/RadioBrowser.h"
 #import "Redesigned/Radio/RadioPlayer.h"
 #import "Shared/Navigation/TabIcons.h"
+#import "Shared/ShaderPort/SGPortInput.h"
 #import "Shared/Navigation/StartPage.h"
 
 #pragma mark - Spotify's classes, by the names the hooks look for
@@ -187,10 +188,25 @@ __attribute__((objc_runtime_name("_TtC24MusicApp_ContainerWiring18SpotifyAppDele
 }
 @end
 
-@interface SPTEncoreIcon : NSObject
+@interface SPTEncoreIcon : NSObject {
+    @public SGHarnessEncoreIcon *icon;
+}
 @end
 @implementation SPTEncoreIcon
 + (id)house { return [SGHarnessEncoreIcon outlineNamed:@"house" square:YES]; }
++ (instancetype)collection {
+    static SPTEncoreIcon *wrapper;
+    if (!wrapper) {
+        wrapper = [self new];
+        wrapper->icon = [SGHarnessEncoreIcon outlineNamed:@"Bibliothek" square:NO];
+    }
+    return wrapper;
+}
++ (instancetype)collectionActive {
+    SPTEncoreIcon *wrapper = [self new];
+    wrapper->icon = [self collection]->icon.active;
+    return wrapper;
+}
 @end
 #endif
 
@@ -396,9 +412,17 @@ static NSUInteger navigationTaps, unrelatedTaps;
 - (UILayoutGuide *)compactTabBarHeightLayoutGuide { return self.compactGuide; }
 - (UIView *)tabBarView { return self.bar; }
 - (void)setSelectedViewController:(UIViewController *)controller {}
+- (UIViewController *)selectedViewController { return self.childViewControllers.firstObject; }
 
 // A tap on a mock item does what Spotify's does to the bar: its label goes white and the others gray.
 + (void)tapped:(UITapGestureRecognizer *)tap {
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"actions"] && tap.view == tap.view.superview.subviews.firstObject) {
+        for (UIResponder *r = tap.view; r; r = r.nextResponder) if ([r isKindOfClass:self]) {
+            UITableView *list = (id)((_TtC23NavigationUI_TabBarImpl19TabBarContainerImpl *)r).selectedViewController.view;
+            [list setContentOffset:CGPointMake(0, -list.adjustedContentInset.top) animated:YES];
+            break;
+        }
+    }
     // During launch the page can change while the hidden row still paints Home.
     BOOL painted = ![NSProcessInfo.processInfo.arguments containsObject:@"start-page"];
     for (UIView *item in tap.view.superview.subviews) {
@@ -1311,8 +1335,17 @@ static void runTabActions(SGHarnessChrome *chrome) {
                 settled(chrome, ^{
                     checkHomeHold(chrome, home, search, @"Search");
                     checkHomeHold(chrome, home, search, @"Your Library");
-                    printf("PASS tab actions\n");
-                    exit(0);
+                    UITableView *list = (id)chrome.tabs.selectedViewController.view;
+                    NSUInteger before = sgHarnessSelections;
+                    [list setContentOffset:CGPointMake(0, 320) animated:NO];
+                    tap(home);
+                    HarnessWhen(@"return to top", ^BOOL {
+                        return list.contentOffset.y + list.adjustedContentInset.top <= 1 && sgHarnessSelections > before;
+                    }, ^{
+                        HARNESS_CHECK(sgHarnessSelections == before + 1);
+                        printf("PASS tab actions\n");
+                        exit(0);
+                    });
                 });
             });
         });
@@ -1531,6 +1564,55 @@ NSArray<NSString *> *SGHarnessVisibleTabs(UITabBar *bar);
 @end
 @implementation SGHarnessApp
 @end
+
+#ifdef HARNESS_COMPOSED
+API_AVAILABLE(ios(18.0))
+@interface _TtC23NavigationUI_TabBarImpl21NativeTabBarContainer : UITabBarController <UITabBarControllerDelegate>
+@end
+@implementation _TtC23NavigationUI_TabBarImpl21NativeTabBarContainer
+- (BOOL)tabBarController:(UITabBarController *)controller shouldSelectTab:(UITab *)tab { return YES; }
+- (void)tabBarController:(UITabBarController *)controller didSelectTab:(UITab *)tab previousTab:(UITab *)previous {}
+@end
+
+static void runSystemTabs(UIWindow *window) {
+    if (@available(iOS 18.0, *)) {
+        SGSetEnabled(SGRKeyNavbar, YES);
+        SGSetEnabled(SGRKeyNavbarSymbols, YES);
+        SGSetEnabled(SGRKeyNavbarHideLabels, NO);
+        SGRSetNavbarLayout(@[@{@"id":@"Home"}, @{@"id":@"Create", @"hidden":@YES},
+                             @{@"id":@"custom", @"title":@"Q", @"uri":@"spotify:queue", @"icon":@"star", @"iconSet":@"symbols"}]);
+        SGRSetNavbarSplit(@[@{@"id":@"Search", @"title":@"Find"}]);
+        UITab *(^tab)(NSString *, NSString *) = ^UITab *(NSString *title, NSString *uri) {
+            return [[UITab alloc] initWithTitle:title image:[UIImage systemImageNamed:@"circle"] identifier:uri
+                         viewControllerProvider:^UIViewController *(UITab *item) { return [UIViewController new]; }];
+        };
+        UITab *home = tab(@"Home", @"spotify:home"), *search = tab(@"Search", @"spotify:find");
+        UITab *create = tab(@"Create", @"spotify:internal:playlist-creation-container");
+        _TtC23NavigationUI_TabBarImpl21NativeTabBarContainer *controller = [_TtC23NavigationUI_TabBarImpl21NativeTabBarContainer new];
+        controller.delegate = controller;
+        controller.tabs = @[home, search, create];
+        window.rootViewController = controller;
+        [window makeKeyAndVisible];
+        SPTLinkDispatcherImplementation *dispatcher = [SPTLinkDispatcherImplementation new];
+        [dispatcher setMainUILoaded:YES];
+        HarnessWhen(@"Duo start page", ^BOOL { return !SGStartPagePending && controller.selectedTab == search; }, ^{
+            HARNESS_CHECK(([[controller.tabs valueForKey:@"identifier"] isEqual:@[@"spotify:home", @"custom", @"spotify:find"]]));
+            HARNESS_CHECK([search.title isEqual:@"Find"] && search.image && !sgHarnessSelections);
+            HARNESS_CHECK([controller.tabs[1].title isEqual:@"Q"] && controller.tabs[1].image);
+            SGSetEnabled(SGRKeyNavbarHideLabels, YES);
+            SGRRefreshTabBar();
+            HARNESS_CHECK(!search.title.length && [search.accessibilityLabel isEqual:@"Find"]);
+            SGSetEnabled(SGRKeyNavbarHideLabels, NO);
+            SGSetEnabled(SGRKeyNavbar, NO);
+            SGRRefreshTabBar();
+            HARNESS_CHECK(([controller.tabs isEqual:@[home, search, create]] && [search.title isEqual:@"Search"]));
+            HARNESS_CHECK([controller tabBarController:controller shouldSelectTab:home] && sgHarnessSelections == 1);
+            puts("[harness] PASS system tabs");
+            exit(0);
+        });
+    } else HARNESS_FAIL(@"UITab requires iOS 18");
+}
+#endif
 
 @interface SGHarnessScene : UIResponder <UIWindowSceneDelegate>
 @property (nonatomic, strong) UIWindow *window;
@@ -1785,12 +1867,29 @@ static void samplePanel(SGHarnessChrome *chrome, UIViewPropertyAnimator *animati
 #include "legacy-check.inc"
 #endif
 
+// A normal minimize takes about ten passes. A layout cycle never reaches a main-queue timeout.
+static void watchLayoutPasses(void) {
+    __block NSUInteger passes = 0;
+    Method layout = class_getInstanceMethod(NSClassFromString(@"SGRSystemTabBar"), @selector(layoutSubviews));
+    void (*original)(id, SEL) = (void (*)(id, SEL))method_getImplementation(layout);
+    method_setImplementation(layout, imp_implementationWithBlock(^(UIView *bar) {
+        if (++passes > 40) HARNESS_FAIL(@"more than 40 tab bar layouts in one run loop turn");
+        original(bar, @selector(layoutSubviews));
+    }));
+    CFRunLoopObserverRef turn = CFRunLoopObserverCreateWithHandler(NULL, kCFRunLoopBeforeWaiting, true, LONG_MAX,
+        ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) { passes = 0; });
+    CFRunLoopAddObserver(CFRunLoopGetMain(), turn, kCFRunLoopCommonModes);
+    CFRelease(turn);
+}
+
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
     self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     self.window.traitOverrides.displayScale = 3;
+    if (sgSearch) watchLayoutPasses();
 #ifdef HARNESS_COMPOSED
-    if ([NSProcessInfo.processInfo.arguments containsObject:@"start-page"]) runStartPage(self.window);
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"system-tabs"]) runSystemTabs(self.window);
+    else if ([NSProcessInfo.processInfo.arguments containsObject:@"start-page"]) runStartPage(self.window);
     else if ([NSProcessInfo.processInfo.arguments containsObject:@"radio"]) runRadio(self.window);
     else if ([NSProcessInfo.processInfo.arguments containsObject:@"legacy"]) runLegacy(self.window);
     else if ([NSProcessInfo.processInfo.arguments containsObject:@"observation"]) runStockObservation(self.window);
@@ -2282,7 +2381,7 @@ int main(int argc, char *argv[]) {
     sgColorful = argc > 1 && (strcmp(argv[1], "fade") == 0 || strcmp(argv[1], "navsettings") == 0 ||
                               strcmp(argv[1], "glass") == 0 || strcmp(argv[1], "unsupported-tap") == 0);
     sgGlyphs = argc > 1 && (strcmp(argv[1], "glyphs") == 0 || strcmp(argv[1], "symbols") == 0);
-    sgSwiftIcons = argc > 2 && ((sgGlyphs && strcmp(argv[2], "swift") == 0) || strcmp(argv[2], "reentrant") == 0);
+    sgSwiftIcons = argc > 2 && (strcmp(argv[2], "swift") == 0 || strcmp(argv[2], "reentrant") == 0);
     sgSearch = argc > 1 && strcmp(argv[1], "search") == 0;
     Class glyphView = objc_allocateClassPair(SGHarnessGlyphView.class, "SPTEncoreIconView", 0);
     class_addIvar(glyphView, "icon", sizeof(void *), __builtin_ctz(sizeof(void *)), sgSwiftIcons ? "" : "@");

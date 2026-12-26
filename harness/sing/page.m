@@ -91,6 +91,17 @@ void SGPlacePageBar(UIViewController *page) {}
 - (UIWindow *)window { return self.open ? (UIWindow *)self : nil; }
 @end
 
+@interface SGStageView (Harness)
+- (void)dragged:(UILongPressGestureRecognizer *)drag;
+@end
+@interface Finger : NSObject
+@property (nonatomic, strong) UIView *view;
+@property (nonatomic) UIGestureRecognizerState state;
+@end
+@implementation Finger
+- (CGPoint)locationInView:(UIView *)view { return self.view.center; }
+@end
+
 @interface LightTheme : NSObject <SGPageTheme>
 @end
 @implementation LightTheme
@@ -148,6 +159,7 @@ static OSStatus song(void *context, UInt32 frames, AudioBufferList *data, UInt32
 
 // `seconds` go by: the main thread's work done, the head moved 25 times a second, and the song rendered eight times as fast
 // as it plays, unless it is paused.
+static const double kMotionInterval = 0.04;
 static void pass(double seconds) {
     enum { kFrames = 1024 };
     static float left[kFrames], right[kFrames];
@@ -155,8 +167,18 @@ static void pass(double seconds) {
     for (CFAbsoluteTime end = CFAbsoluteTimeGetCurrent() + seconds; CFAbsoluteTimeGetCurrent() < end;) {
         moveHead();
         for (int k = 0; !sg_song.isPaused && k < 14; k++) stage(kFrames, (AudioBufferList *)&list, song, NULL, false);
-        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.04, false);
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, kMotionInterval, false);
     }
+}
+
+// Separation can still be running when the accelerated song outruns the worker and the lights stop.
+static BOOL waitForStage(OpenStage *page) {
+    CFAbsoluteTime end = CFAbsoluteTimeGetCurrent() + 3;
+    do {
+        pass(kMotionInterval);
+        if (sg_headTurns && sg_listening[@"sing.stage.view"] && [page valueForKey:@"readings"]) return YES;
+    } while (CFAbsoluteTimeGetCurrent() < end);
+    return NO;
 }
 
 static BOOL separates(void) {
@@ -195,6 +217,17 @@ int main(void) {
         play(YES);
         pass(1.2);
         SAY(!separates() && SGStageCurrentState() == SGSingStateWaiting, @"Stage on, everything home and no page: the model rests (%@)", SGStageStatusText());
+        [page layoutIfNeeded];
+        UIView *band = [[page valueForKey:@"marks"] lastObject];
+        CGPoint place = band.center;
+        band.center = CGPointMake(place.x + 30, place.y - 20);
+        Finger *finger = [Finger new];
+        finger.view = band;
+        for (NSNumber *state in @[@(UIGestureRecognizerStateBegan), @(UIGestureRecognizerStateEnded)]) {
+            finger.state = state.integerValue;
+            [page dragged:(id)finger];
+        }
+        SAY(place.x > 0 && hypot(band.center.x - place.x, band.center.y - place.y) < 0.5, @"a part tapped on its way back arrives home");
         show(page, YES);
         pass(3);
         SAY(separates() && SGStageCurrentState() == SGSingStateSinging, @"the page opened: the parts are told apart before one is dragged (%@)", SGStageStatusText());
@@ -227,8 +260,7 @@ int main(void) {
         sg_airPods = YES;
         SGSetStageHead(YES);
         show(page, YES);
-        pass(3);
-        SAY(sg_listening[@"sing.stage.view"] && [page valueForKey:@"readings"], @"in front: the drawing hears the head and reads the lights");
+        SAY(waitForStage(page), @"in front: the drawing hears the head and reads the lights");
         // A lock is both, and at the first the app still says it is active.
         post(UIApplicationWillResignActiveNotification, NO);
         post(UIApplicationDidEnterBackgroundNotification, YES);
@@ -236,8 +268,7 @@ int main(void) {
         SAY(![page valueForKey:@"readings"], @"and the lights' timer");
         SAY(sg_listening[@"sing"] && separates(), @"the song's own stays, and the stage goes on turning with the head");
         post(UIApplicationDidBecomeActiveNotification, NO);
-        pass(0.5);
-        SAY(sg_listening[@"sing.stage.view"] && [page valueForKey:@"readings"], @"back in front: both again");
+        SAY(waitForStage(page), @"back in front: both again");
         show(page, NO);
 
         puts("Head tracking alone, everything home");
@@ -258,6 +289,24 @@ int main(void) {
         SGSetStageHead(NO);
         pass(0.5);
         SAY(!separates() && !sg_listening.count, @"Head tracking off: it rests, nothing listens");
+
+        sg_song.timestamp = [NSDate dateWithTimeIntervalSinceNow:-1];
+        sg_song.positionAsOfTimestamp = 0.1;
+        commanded(@"a seek", 0);
+        checkLanding((id)sg_song);
+        SAY(SGSingCommandRead().at != 0, @"a report near the start from before the seek is not its landing");
+        sg_song.timestamp = [NSDate date];
+        sg_song.positionAsOfTimestamp = 0;
+        checkLanding((id)sg_song);
+        SAY(!SGSingCommandRead().at, @"the next one is");
+        SGSetSingOn(YES);
+        SAY(!SGSingCanRetry(), @"nothing failed: no retry");
+        sg_refused = kOverAirPlay;
+        SAY(SGSingCurrentState() == SGSingStateFailed && !SGSingCanRetry(), @"over AirPlay: no retry");
+        sg_refused = nil;
+        sg_stopKind = SGSingStopBehind;
+        SAY(SGSingCanRetry(), @"stopped by itself: retry offered");
+        SGSetSingOn(NO);
 
         puts("VoiceOver with Stage off");
         SGSetStageOn(NO);

@@ -2,6 +2,7 @@
 #import <UIKit/UIKit.h>
 #import "../harness-fail.h"
 #import "Core/SGCore.h"
+#import "Core/SGViewTree.h"
 #import "Settings/SGModPage.h"
 #import "Shared/LiveActivity/LiveActivity.h"
 #import "Shared/LiveActivity/SGLiveActivityPreview.h"
@@ -41,6 +42,33 @@ static SGModRow *row(SGModPage *page, NSString *title) {
     HARNESS_FAIL(@"Missing row %@", title);
 }
 
+static void pick(SGModPage *page, NSString *title, NSString *choice) {
+    SGModRow *item = row(page, title);
+    HARNESS_CHECK(item.chosen && item.value && [item.menu containsObject:choice]);
+    UITableView *table = page.tableView;
+    for (NSInteger section = 0; section < table.numberOfSections; section++) {
+        for (NSInteger index = 0; index < [table numberOfRowsInSection:section]; index++) {
+            NSIndexPath *path = [NSIndexPath indexPathForRow:index inSection:section];
+            UITableViewCell *cell = [table.dataSource tableView:table cellForRowAtIndexPath:path];
+            UIButton *button = (id)SGFirstView(cell.accessoryView, ^BOOL(UIView *view) {
+                return [view isKindOfClass:UIButton.class] && ((UIButton *)view).menu &&
+                    [view.accessibilityLabel isEqualToString:title];
+            });
+            if (!button) continue;
+            HARNESS_CHECK(cell.userInteractionEnabled && button.userInteractionEnabled && button.enabled);
+            for (UIMenuElement *option in button.menu.children) {
+                if (![option.title isEqualToString:choice]) continue;
+                HARNESS_CHECK([option isKindOfClass:UIAction.class]);
+                [button sendAction:(UIAction *)option];
+                HARNESS_CHECK([item.value() isEqualToString:choice]);
+                return;
+            }
+            HARNESS_FAIL(@"Missing %@ option %@", title, choice);
+        }
+    }
+    HARNESS_FAIL(@"Missing menu %@", title);
+}
+
 @interface AppDelegate : UIResponder <UIApplicationDelegate>
 @property (nonatomic, strong) UIWindow *window;
 @end
@@ -49,6 +77,7 @@ static SGModRow *row(SGModPage *page, NSString *title) {
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     if ([NSProcessInfo.processInfo.arguments containsObject:@"background-check"]) {
         self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+        self.window.traitOverrides.displayScale = 2;
         self.window.rootViewController = [UIViewController new];
         [self.window makeKeyAndVisible];
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -61,6 +90,7 @@ static SGModRow *row(SGModPage *page, NSString *title) {
     for (NSString *key in store.dictionaryRepresentation)
         if ([key hasPrefix:@"spotifyglass.liveActivity"]) [store removeObjectForKey:key];
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+    self.window.traitOverrides.displayScale = 2;
     SGModPage *page = (SGModPage *)SGLiveActivitySettingsPage();
     self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:page];
     [self.window makeKeyAndVisible];
@@ -70,36 +100,30 @@ static SGModRow *row(SGModPage *page, NSString *title) {
         // The install warning and enable switch are mutually exclusive. This
         // standalone harness has no bundled widget and exercises the warning path.
         HARNESS_CHECK(row(page, @"Missing from this install").visible());
+        HARNESS_CHECK(!row(page, @"Turned off in iOS Settings").visible());
         HARNESS_CHECK(!row(page, @"Live Activity").visible());
-        HARNESS_CHECK(row(page, @"Live Activity text size").page != nil);
         HARNESS_CHECK([page.tableView numberOfRowsInSection:0] == 6);
+        SGSetEnabled(SGKeyLiveActivity, YES);
         row(page, @"Live Activity").changed(YES);
         HARNESS_CHECK(HarnessActivityEnabled);
-        row(page, @"Live Activity").changed(NO);
-        HARNESS_CHECK(!HarnessActivityEnabled);
-        row(page, @"Without lyrics").chosen(1);
-        HARNESS_CHECK([row(page, @"Without lyrics").value() isEqualToString:@"Track"]);
-        row(page, @"Alignment").chosen(0);
-        HARNESS_CHECK([row(page, @"Alignment").value() isEqualToString:@"Left"]);
-        row(page, @"Colors").chosen(2);
-        HARNESS_CHECK([row(page, @"Colors").value() isEqualToString:@"Plain"]);
+        pick(page, @"Live Activity text size", @"Large");
+        pick(page, @"Without lyrics", @"Track");
+        pick(page, @"Alignment", @"Left");
+        pick(page, @"Colors", @"Plain");
 
-        UITableViewController *choices = (UITableViewController *)row(page, @"Shows").page();
-        [choices loadViewIfNeeded];
-        [choices tableView:choices.tableView didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:0]];
-        [page viewWillAppear:NO];
-        HARNESS_CHECK([row(page, @"Shows").value() isEqualToString:@"Queue"]);
+        pick(page, @"Shows", @"Queue");
         HARNESS_CHECK([page.tableView numberOfRowsInSection:0] == 2);
         HARNESS_CHECK([page.tableView numberOfRowsInSection:1] == 4);
         HARNESS_CHECK([row(page, @"Explicit badge").key isEqualToString:SGKeyLiveActivityExplicitBadge]);
-        [choices tableView:choices.tableView didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:2 inSection:0]];
-        [page viewWillAppear:NO];
-        HARNESS_CHECK([row(page, @"Shows").value() isEqualToString:@"Control menu"]);
+        pick(page, @"Shows", @"Control menu");
         HARNESS_CHECK([page.tableView numberOfRowsInSection:0] == 2);
-        [choices tableView:choices.tableView didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
-        [page viewWillAppear:NO];
+        pick(page, @"Shows", @"Lyrics");
         HARNESS_CHECK([page.tableView numberOfRowsInSection:0] == 6);
         HARNESS_CHECK([row(page, @"Without lyrics").value() isEqualToString:@"Track"]);
+        HARNESS_CHECK([row(page, @"Live Activity text size").value() isEqualToString:@"Large"]);
+        SGSetEnabled(SGKeyLiveActivity, NO);
+        row(page, @"Live Activity").changed(NO);
+        HARNESS_CHECK(!HarnessActivityEnabled);
         puts("PASS Live Activity callbacks and conditional rows");
         fflush(stdout);
         exit(0);

@@ -65,6 +65,87 @@ static void ageAll(NSURL *dir, NSTimeInterval time) {
         ofItemAtPath:url.path error:nil]);
 }
 
+static SGLyricsResult *storedMetadata(NSString *track) {
+    __block SGLyricsResult *result;
+    __block BOOL done = NO;
+    SGLyricsStoreLoad(track, ^(NSArray *lines, NSString *name, SGLyricsResult *metadata) {
+        result = metadata;
+        done = YES;
+    });
+    pump(^BOOL { return done; });
+    return result;
+}
+
+static NSDictionary *community(NSString *track, NSString *language, BOOL stale) {
+    __block NSDictionary *saved;
+    __block BOOL done = NO;
+    SGLyricsCacheReadTranslations(track, language, ^(NSDictionary *lines, NSDate *fetchedAt, BOOL expired) {
+        CHECK(NSThread.isMainThread && stale == expired);
+        saved = lines;
+        done = YES;
+    });
+    pump(^BOOL { return done; });
+    return saved;
+}
+
+static void checkSavedResponses(void) {
+    NSURL *dir = temp();
+    SGLyricsStoreConfigureForTests(dir, 1000, 30 * 1024 * 1024);
+    NSString *song = @"0123456789012345678901";
+    NSArray *selection = @[@[@"musixmatch"], @YES, @NO, @NO];
+    NSArray *names = @[@"Song", @"Singer", @200];
+    SGLyricsStoreSaveMiss(song, selection, names, NO);
+    SGLyricsCacheSaveTranslations(song, @"es", @{@"hello":@"Hola"}, NSDate.date);
+    CHECK([community(song, @"es", NO)[@"hello"] isEqual:@"Hola"] && !community(song, @"en", NO));
+    SGLyricsResult *miss = storedMetadata(song);
+    CHECK(miss.catalogMiss && !miss.instrumental && [miss.selection isEqual:selection] && [miss.askedAs isEqual:names]);
+    NSURL *response = files([dir URLByAppendingPathComponent:@"Responses"]).firstObject;
+    NSMutableDictionary *old = [[NSDictionary dictionaryWithContentsOfURL:response error:nil] mutableCopy];
+    NSMutableDictionary *stale = [old[@"translations"] mutableCopy];
+    stale[@"at"] = [NSDate dateWithTimeIntervalSinceNow:-31 * 86400];
+    old[@"translations"] = stale;
+    NSMutableDictionary *obsolete = [old[@"miss"] mutableCopy];
+    obsolete[@"version"] = @"earlier";
+    old[@"miss"] = obsolete;
+    CHECK([old writeToURL:response error:nil]);
+    CHECK([community(song, @"es", YES)[@"hello"] isEqual:@"Hola"] && !storedMetadata(song));
+    SGLyricsCacheSaveTranslations(song, @"fr", @{}, NSDate.date);
+    CHECK([community(song, @"fr", NO) isEqual:@{}] && !community(song, @"es", NO));
+    SGLyricsStoreSaveMiss(song, selection, names, YES);
+    CHECK(storedMetadata(song).instrumental);
+    SGLyricsStoreDropMiss(song);
+    CHECK(!storedMetadata(song) && [community(song, @"fr", NO) isEqual:@{}]);
+    SGLyricsStoreDelete(song);
+    CHECK(!storedMetadata(song) && !community(song, @"fr", NO));
+    for (NSString *choice in @[@"", @"lrclib"]) {
+        SGLyricsResult *sheet = SGLyricsResult.new;
+        sheet.sourceChoice = choice.length ? choice : nil;
+        sheet.askedAs = names;
+        sheet.starsAskAgain = [NSDate dateWithTimeIntervalSinceNow:86400];
+        SGLyricsStoreSaveAnswer(song, @[line(@"I –ed the lamp", 0)], @"LRCLIB", sheet, SGLyricsLease.new, nil, nil);
+        SGLyricsResult *fresh = storedMetadata(song);
+        CHECK(fresh.starsAskAgain && [fresh.askedAs isEqual:names]);
+        NSURL *file = nil;
+        for (NSURL *url in files(dir)) if ([url.pathExtension isEqual:@"plist"]) file = url;
+        NSMutableDictionary *legacy = [[NSDictionary dictionaryWithContentsOfURL:file error:nil] mutableCopy];
+        [legacy removeObjectForKey:@"starsMatcher"];
+        CHECK([legacy writeToURL:file error:nil]);
+        SGLyricsResult *prior = storedMetadata(song);
+        CHECK(prior && !prior.starsAskAgain && [(prior.sourceChoice ?: @"") isEqual:choice]);
+    }
+    SGLyricsStorePickMissed(song, @"lrclib");
+    CHECK(storedMetadata(song).pickMissedAt);
+    SGLyricsStoreSave(song, @[line(@"Fallback", 0)], @"Fallback");
+    CHECK([storedMetadata(song).sourceChoice isEqual:@"lrclib"]);
+    SGLyricsStoreDropPick(song);
+    CHECK(!storedMetadata(song));
+    SGLyricsCacheSaveTranslations(song, @"es", @{@"hello":@"Hola"}, NSDate.date);
+    __block BOOL deleted = NO;
+    SGLyricsStoreDeleteAll(^(unsigned long long remaining) { CHECK(!remaining); deleted = YES; });
+    pump(^BOOL { return deleted; });
+    CHECK(!community(song, @"es", NO));
+}
+
 static void checkTranslationLanguage(void) {
     NSURL *dir = temp();
     SGLyricsStoreConfigureForTests(dir, 1000, 30 * 1024 * 1024);
@@ -350,6 +431,7 @@ int main(void) {
         checkInventoryBatch();
         checkDeletionDuringPublication();
         checkBulkOwnership();
+        checkSavedResponses();
         checkTranslationLanguage();
         SGKaraokeLine *lead = line(@"Hello", 1000);
         lead.backing = line(@"Oh", 1100); lead.pronunciation = line(@"Hel-lo", 1000);

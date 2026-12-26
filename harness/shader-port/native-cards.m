@@ -96,7 +96,7 @@ static void cacheTests(SGPortCardDrawing *drawing, SGPortCardCueText *text) {
     check(render(drawing,@"shared",text,nil) != first,@"two-image bound evicts old cues");
     __block BOOL current = YES;
     SGPortCardDrawing *interrupted = [[SGPortCardDrawing alloc] initWithStyle:@{} dimArtwork:NO
-        cover:^CGImageRef { current = NO; return NULL; } title:@"Stopped" artist:nil album:nil fontsURL:nil];
+        cover:^CGImageRef { current = NO; return NULL; } title:@"Stopped" artist:nil album:nil fontFolders:nil];
     check(!render(interrupted,@"interrupted",text,^BOOL { return current; }),
           @"a cue invalidated before completion returns no image");
     check(render(interrupted,@"interrupted",text,nil) != nil,@"stale work does not poison retry");
@@ -141,7 +141,7 @@ static void direction(NSString *name, SGPortCardDrawing *drawing) {
 static SGPortCardDrawing *custom(NSDictionary *style, id cover, BOOL dim) {
     return [[SGPortCardDrawing alloc] initWithStyle:style dimArtwork:dim
         cover:^CGImageRef { return cover ? CGImageRetain((__bridge CGImageRef)cover) : NULL; }
-        title:@"Song" artist:@"Artist" album:nil fontsURL:nil];
+        title:@"Song" artist:@"Artist" album:nil fontFolders:nil];
 }
 
 static void customTests(NSURL *root, id cover, NSMutableSet *distinct) {
@@ -247,7 +247,7 @@ int main(int argc, char **argv) {
             __block NSUInteger coverLoads = 0;
             SGPortCardDrawing *drawing = [[SGPortCardDrawing alloc] initWithStyle:style dimArtwork:NO
                 cover:^CGImageRef{ coverLoads++; return CGImageRetain((__bridge CGImageRef)cover); }
-                title:@"After Hours" artist:@"Test & Co." album:@"Volume One" fontsURL:fonts];
+                title:@"After Hours" artist:@"Test & Co." album:@"Volume One" fontFolders:@[fonts]];
             check(drawing.hasNativeStyle, [@"mapped fixture: " stringByAppendingString:name]);
             check(coverLoads == 0,@"no artwork decode before the first request");
             double start = NSProcessInfo.processInfo.systemUptime;
@@ -286,7 +286,7 @@ int main(int argc, char **argv) {
 
             direction(name,drawing);
             SGPortCardDrawing *noCover = [[SGPortCardDrawing alloc] initWithStyle:style dimArtwork:NO cover:nil
-                title:@"After Hours" artist:@"Test & Co." album:@"Volume One" fontsURL:fonts];
+                title:@"After Hours" artist:@"Test & Co." album:@"Volume One" fontFolders:@[fonts]];
             [distinctNoCover addObject:pixels(render(noCover,@"no-cover",standard,nil))];
             // Fixtures with recognizable chrome must preserve it independently
             // of text. Coordinates are well inside the flat portions.
@@ -312,7 +312,7 @@ int main(int argc, char **argv) {
         check(count == 27 && distinct.count == count && distinctNoCover.count == count && coverOnly == 1,
               @"27 distinct native fixtures, with and without artwork");
         SGPortCardDrawing *fallback = [[SGPortCardDrawing alloc] initWithStyle:@{} dimArtwork:NO cover:nil
-            title:@"Unknown import" artist:nil album:nil fontsURL:nil];
+            title:@"Unknown import" artist:nil album:nil fontFolders:nil];
         check(!fallback.hasNativeStyle && !fallback.coverOnly,@"unknown fixture uses the plain fallback");
         check(![pixels(render(fallback,@"with-text",standard,nil)) isEqual:pixels(render(fallback,@"without-text",empty,nil))],@"fallback draws lyrics");
         cacheTests(fallback,standard);

@@ -1,0 +1,5 @@
+{
+  "open": { "message": "Otwórz w Retrine" },
+  "dismiss": { "message": "Ukryj dla tego elementu" },
+  "description": { "message": "Zezwól na dostęp do witryny, aby strony Spotify z muzyką raz spróbowały otworzyć się bezpośrednio w Retrine. Jeśli zostaniesz w Safari, stuknij Otwórz w Retrine." }
+}

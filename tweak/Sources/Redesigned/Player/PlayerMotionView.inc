@@ -440,7 +440,7 @@ static CAReplicatorLayer *softCopy(void) {
 }
 
 - (BOOL)clipVisible {
-    if (!seen(self)) return NO;
+    if (!seen(self) || SGRPlayerSkinShowing()) return NO;
     if (_inCover) {
         for (UIView *view = self.superview; view; view = view.superview)
             if (view.hidden || view.alpha <= 0.01) return NO;

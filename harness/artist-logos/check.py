@@ -108,6 +108,13 @@ def main(tmp, mutation):
                 raise RuntimeError(f"unexpected mutation outcome: {result.returncode}: {result.stderr}")
             print(f"Mutation caught: {expected}")
         return
+    for case, status in (("album-before", 77), ("album-after", 78), ("album-fail", 0), ("album-stale", 0)):
+        private = sandbox(case)
+        run(exe, private, "album-seed")
+        result = subprocess.run([exe, private, case], timeout=60)
+        if result.returncode != status:
+            raise RuntimeError(f"{case}: expected exit {status}, got {result.returncode}")
+        run(exe, private, "album-new" if case == "album-after" else "album-old")
     layout = sandbox("layout")
     run(exe, layout, "seed-layout")
     run(exe, layout, "layout")

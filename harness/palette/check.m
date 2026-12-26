@@ -2,12 +2,16 @@
 // pale scanner border along its foot, which read by the edge turned the album page gray (device, 2026-09-18).
 #import <UIKit/UIKit.h>
 #import "Redesigned/Kit/SGRPalette.h"
+#import "Redesigned/Kit/SGRTokens.h"
+#import "../harness-fail.h"
 
 // SGRTokens.m's accent comes from SGRAccent.x, which this does not compile.
 UIColor *SGRAccentColor(void) { return UIColor.greenColor; }
 
 static UIImage *cover(void) {
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(300, 300)];
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = 1;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(300, 300) format:format];
     return [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
         [[UIColor colorWithRed:0.1 green:0.3 blue:0.9 alpha:1] setFill];
         UIRectFill(CGRectMake(0, 0, 300, 300));
@@ -75,17 +79,73 @@ static BOOL backdropMatches(UIImage *image) {
     return YES;
 }
 
+static CGFloat linear(CGFloat c) { return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4); }
+static CGFloat luminance(CGFloat r, CGFloat g, CGFloat b) { return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b); }
+
+static CGFloat contrast(UIColor *text, UIColor *field) {
+    CGFloat r, g, b, a, fr, fg, fb, fa;
+    [text getRed:&r green:&g blue:&b alpha:&a];
+    [field getRed:&fr green:&fg blue:&fb alpha:&fa];
+    CGFloat on = luminance(r * a + fr * (1 - a), g * a + fg * (1 - a), b * a + fb * (1 - a));
+    return (on + 0.05) / (luminance(fr, fg, fb) + 0.05);
+}
+
+static CGFloat luminanceOf(UIColor *color) {
+    CGFloat r, g, b, a;
+    [color getRed:&r green:&g blue:&b alpha:&a];
+    return luminance(r, g, b);
+}
+
+static void checkPage(void) {
+    CGFloat worst = 99, dark = 1, light = 0, player = 0;
+    for (int i = 0; i < 24 * 3 * 4; i++) {
+        UIColor *cover = [UIColor colorWithHue:(i % 24) / 24.0 saturation:(i / 24 % 3) / 2.0 brightness:(i / 72) / 3.0 alpha:1];
+        UIColor *page = SGRPageColorFor(cover);
+        worst = MIN(worst, contrast(SGRPageSecondary(), page));
+        dark = MIN(dark, luminanceOf(page)), light = MAX(light, luminanceOf(page));
+        player = MAX(player, luminanceOf(SGRFieldColorFor(cover)));
+    }
+    HARNESS_CHECK(worst >= 4.5 && dark >= 0.0199 && light <= 0.0801 && player <= 0.0701);
+    HARNESS_CHECK(luminanceOf(SGRFieldColorFor(UIColor.blackColor)) == 0);
+    UIView *row = [UIView new];
+    UILabel *gray = [UILabel new], *white = [UILabel new];
+    gray.textColor = [UIColor colorWithWhite:0xB3 / 255.0 alpha:1];
+    white.textColor = UIColor.whiteColor;
+    [row addSubview:gray];
+    [row addSubview:white];
+    SGRLiftGrays(row);
+    HARNESS_CHECK(contrast(gray.textColor, SGRPageColorFor(UIColor.magentaColor)) >= 4.5 && [white.textColor isEqual:UIColor.whiteColor]);
+    CGFloat r, g, b, a;
+    [SGRPageColorFor([UIColor colorWithRed:0 green:0 blue:0.03 alpha:1]) getRed:&r green:&g blue:&b alpha:&a];
+    HARNESS_CHECK(b - r <= 0.02);
+    UIColor *blue = SGRPageColorFor([UIColor colorWithRed:0.1 green:0.2 blue:0.9 alpha:1]);
+    UIColor *ink = SGRPagePlayingColor(blue, UIColor.redColor);
+    [ink getRed:&r green:&g blue:&b alpha:&a];
+    HARNESS_CHECK(b > r + 0.05 && contrast(ink, blue) > 4.49);
+    UIColor *mutedBlue = SGRPageColorFor([UIColor colorWithRed:0.36 green:0.38 blue:0.40 alpha:1]);
+    ink = SGRPagePlayingColor(mutedBlue, UIColor.magentaColor);
+    [ink getRed:&r green:&g blue:&b alpha:&a];
+    HARNESS_CHECK(a > 0.8 && b > 0.8 && b > r + 0.15 && contrast(ink, mutedBlue) > 4.49);
+    UIColor *neutral = SGRPageColorFor(UIColor.whiteColor);
+    HARNESS_CHECK(contrast(SGRPagePlayingColor(neutral, UIColor.redColor), neutral) > 4.49);
+    HARNESS_CHECK([SGRPagePlayingColor(UIColor.blackColor, UIColor.redColor) isEqual:UIColor.redColor]);
+    printf("page: luminance %.3f to %.3f, contrast %.2f:1, player ceiling %.3f\n", dark, light, worst, player);
+}
+
 int main(void) {
     @autoreleasepool {
+        checkPage();
         __block int done = 0, fails = 0;
         for (int main = 0; main < 2; main++) {
-            SGRPaletteRequest request = {.mainColor = main};
+            SGRPaletteRequest request = {.mainColor = main, .page = main};
             [SGRPalette paletteForImage:cover() request:request completion:^(SGRPalette *palette) {
                 CGFloat r, g, b, a;
                 [palette.fieldColor getRed:&r green:&g blue:&b alpha:&a];
                 BOOL blue = b > r + 0.05 && b > g;
                 printf("%s: field %.3f %.3f %.3f, %s\n", main ? "main color" : "bottom edge", r, g, b, blue ? "blue" : "gray");
                 if (blue != (BOOL)main) fails++;
+                CGFloat limit = SGRIncreaseContrast() ? 0.04 : main ? 0.08 : 0.07;
+                if (fabs(luminanceOf(palette.fieldColor) - limit) > 0.001) fails++;
                 done++;
             }];
         }

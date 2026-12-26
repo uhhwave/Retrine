@@ -33,6 +33,11 @@ BOOL sg_harnessLyricsOpened, sg_harnessQueueOpened;
 NSString *const SGRPlayerVisibilityDidChangeNotification = @"harness.visibility";
 CGRect SGRSettledPlayerRect(UIWindow *window) { return CGRectNull; }
 BOOL SGRPlayerLandscapeCovers(UIWindow *window) { return NO; }
+@class SGRLook;
+SGRLook *SGRLookNow(void) { return nil; }
+void SGRLookDressCard(UIView *glass, UIView *bar, CGFloat radius) {}
+void SGRBarMotionStop(void) {}
+UIFont *SGRLookFont(UIFont *font) { return font; }
 void SGRObserveVisibility(UIView *view, dispatch_block_t changed) {}
 void SGRPlayerShowLyricsOnOpen(void) { sg_harnessLyricsOpened = YES; }
 void SGRPlayerShowQueue(UIView *from, BOOL fromBar) { sg_harnessQueueOpened = fromBar; }

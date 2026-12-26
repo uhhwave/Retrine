@@ -20,7 +20,7 @@ static void checkWeights(SGAppFont choice, NSString *name, NSArray<NSString *> *
     NSArray<UIFont *> *actual = @[[UIFont systemFontOfSize:17], [UIFont systemFontOfSize:17 weight:UIFontWeightMedium],
                                  [UIFont systemFontOfSize:17 weight:UIFontWeightBold], [UIFont boldSystemFontOfSize:17]];
     for (NSUInteger i = 0; i < actual.count; i++) {
-        UIFont *font = designed(choice, name, actual[i], weights[i]);
+        UIFont *font = designed(choice, name, choice == SGAppFontCustom ? SGCustomFontFaces() : nil, actual[i], weights[i]);
         UIFont *named = [UIFont fontWithName:names[i] size:17];
         HARNESS_CHECK([font.fontName isEqual:names[i]] && font.pointSize == 17);
         NSDictionary *traits = CFBridgingRelease(CTFontCopyTraits((__bridge CTFontRef)font));

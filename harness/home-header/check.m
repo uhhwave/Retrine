@@ -1070,6 +1070,67 @@ static void checkRadioShelf(void) {
     closePage(page);
 }
 
+@interface _TtC14Home_PillUIKit14PillScrollView : UIScrollView
+@end
+@implementation _TtC14Home_PillUIKit14PillScrollView
+@end
+
+@interface _TtC11RiveRuntime13RiveViewModel : NSObject
+@property (nonatomic) BOOL playing;
+@end
+@implementation _TtC11RiveRuntime13RiveViewModel
+- (void)pause { self.playing = NO; }
+- (void)playerWithPlayedWithModel:(id)model { self.playing = YES; }
+@end
+
+__attribute__((objc_runtime_name("RiveRuntime.RiveView")))
+@interface HarnessChipPicture : UIView
+@property (nonatomic, strong) _TtC11RiveRuntime13RiveViewModel *playerDelegate;
+@property (nonatomic) BOOL paused;
+@end
+@implementation HarnessChipPicture
+@end
+
+static HarnessChipPicture *playingPicture(UIView *parent) {
+    HarnessChipPicture *picture = [HarnessChipPicture new];
+    picture.playerDelegate = [_TtC11RiveRuntime13RiveViewModel new];
+    picture.playerDelegate.playing = YES;
+    [parent addSubview:picture];
+    return picture;
+}
+
+static void checkHiddenPills(void) {
+    HarnessHomePage *page = openPage(kPortrait, YES);
+    UIStackView *stack = page.element.header.stack;
+    UIView *host = [UIView new];
+    UIView *row = [_TtC14Home_PillUIKit14PillScrollView new];
+    [host addSubview:row];
+    HarnessChipPicture *chip = playingPicture(row);
+    HarnessChipPicture *avatar = playingPicture(page.avatar);
+    HarnessChipPicture *other = playingPicture(host);
+    [stack addArrangedSubview:host];
+    layoutHeader(page);
+    HARNESS_CHECK(host.window && host.alpha == 0 && chip.paused && !chip.playerDelegate.playing);
+
+    chip.paused = NO;
+    [chip.playerDelegate playerWithPlayedWithModel:nil];
+    HARNESS_CHECK(chip.playerDelegate.playing);
+    drainMainQueue();
+    HARNESS_CHECK(chip.paused && !chip.playerDelegate.playing);
+    HARNESS_CHECK(avatar.playerDelegate.playing && !avatar.paused && other.playerDelegate.playing && !other.paused);
+
+    chip.paused = NO;
+    [chip.playerDelegate playerWithPlayedWithModel:nil];
+    [page.view addSubview:row];
+    drainMainQueue();
+    HARNESS_CHECK(row.window && chip.playerDelegate.playing && !chip.paused);
+    [host addSubview:row];
+    [chip.playerDelegate playerWithPlayedWithModel:nil];
+    closePage(page);
+    drainMainQueue();
+    HARNESS_CHECK(!row.window && chip.playerDelegate.playing && !chip.paused);
+}
+
 static void checkQuickFollowing(void) {
     HarnessHomePage *page = openPage(kPortrait, YES);
     HarnessHomeHeaderView *header = page.element.header;
@@ -1500,7 +1561,9 @@ static void checkCardReuse(void) {
     HARNESS_CHECK(CGRectGetHeight(copy.frame) == 192);
     source.image = nil;
     HARNESS_CHECK(!copy.image && CGColorGetAlpha(card.subviews.firstObject.backgroundColor.CGColor) == 1);
+    HARNESS_CHECK(source.superview.alpha == 1);
     source.image = artwork(UIColor.whiteColor, CGSizeMake(320, 180));
+    HARNESS_CHECK(source.superview.alpha == 0);
     native[1].accessibilityIdentifier = nil;
     show(@[@"Radio", @"Podcast • Dawn"], nil);
     HARNESS_CHECK(CGRectGetHeight(copy.frame) == 192);
@@ -1579,12 +1642,13 @@ static void checkFridayCoverShared(BOOL colours) {
     expectRing(page, pinkHue(), [setting stringByAppendingString:@": a large Friday card in Top picks before its cover lands"]);
     UIView *card = cover.superview.superview;
     UIImageView *copy = harnessTopPicksCopy(card);
-    if (!copy || cover.superview.alpha != 0) HARNESS_FAIL(@"%@: Top picks drew no copy over the large card's cover", setting);
+    if (!copy || copy.image || cover.superview.hidden || cover.superview.alpha != 1)
+        HARNESS_FAIL(@"%@: the empty Friday card must show Spotify's placeholder until the copy has artwork", setting);
 
     cover.image = picture(UIColor.greenColor);
     expectRing(page, kGreenHue, [setting stringByAppendingString:@": the large Friday card's cover landing after the last pass"]);
     UIColor *surface = card.subviews.firstObject.backgroundColor;
-    if (copy.image != cover.image || (fabs(hueOf(surface) - kGreenHue) < kHueTolerance) != colours)
+    if (!copy.image || copy.image != cover.image || cover.superview.alpha != 0 || (fabs(hueOf(surface) - kGreenHue) < kHueTolerance) != colours)
         HARNESS_FAIL(@"%@: Top picks' watcher left the copy %@ and the card tinted with %@ for the cover's %@", setting, copy.image, surface, cover.image);
     sg_checks++;
 
@@ -2078,6 +2142,7 @@ static void run(void) {
     withPage(^{ checkRadioShelf(); });
     withPage(^{ checkFieldSwitch(); });
     withPage(^{ checkHorizontalInsets(); });
+    withPage(^{ checkHiddenPills(); });
     withPage(^{ checkQuickFollowing(); });
     withPage(^{ checkFriday(); });
     withPage(^{ checkFridayHomes(); });

@@ -10,26 +10,23 @@ mutant with the action row displaced from the leading edge. No Spotify controlle
 The existing Album faces and row more lane runs these cases too, without the
 one-time mutation build.
 
-The iPhone frame literals in `beside-check.h` were captured on an iPhone 17 Pro
+The original iPhone frames in `beside-check.h` were captured on an iPhone 17 Pro
 clone (iOS 26.5, default text size, motion off) with the same fixtures at
 430/390/320 pt against committed header sources from
 `fdd69a3ada5cc04638aac73a9882484a8bf37355`: `SGRHeaderInfo.m`, `SGRActionRow.m`,
 `AlbumHeader.x` and `PlaylistHeader.x`. Those files came from Git objects into
 a scratch source tree selected by `HARNESS_SRC`, never by reverting the working
-tree. Both setting states must match these independent captures, including the
-info/hero frames and visible title, details, description and action frames.
-The creator and details literals (and what they move: the info's height, the playlist title, the album's
-row) were captured again the same way after the header took the Music app's sizes (creator Title 3 regular,
-24 pt high and 111 pt wide for the fixture's name, against Body's 21 and 96; details Caption 1 semibold, 15 pt
-against Footnote's 16); every other literal is unchanged.
+tree. Both setting states must match the same frames. The current expectations
+include Footnote metadata and a centered four-button row with 12pt gaps;
+Play narrows to fit on the 320pt phone.
 The iPad playlist also checks Card cover restoration after switching beside off,
 compact width and replacing the source cover, with both nil and existing masks.
 
 `python3 harness/album/layout-check.py --screenshots <directory> [case ...]` (`layout-check.h`, `layout <case>` on the
 launch line) runs the album header through the changes an open page lives through, on an iPhone 17 Pro and an iPad Pro
 13-inch (M5) of its own: `text-size` opens the page at Extra Small, changes the simulator's text size to Extra Extra
-Extra Large once the page says READY, and requires the title, artist and details at Title 2, Title 3 and Caption 1 at
-Extra Large (the cap), an artist header's Large Title the same, and that header's content measured again onto its
+Extra Large once the page says READY, and requires the title, artist and details at Title 2, Title 3 and Footnote at
+the new size, an artist header's Large Title the same, and that header's content measured again onto its
 bottom edge; `resize-card` narrows the iPad page to 68% with Spotify's square re-centred and requires the hero's square
 on it, then held while Spotify's square shrinks at that width, then widens it to 84% with Spotify centring its square a
 pass after the header's width and requires the hero's square there; `beside-scrim` turns Cover beside off over a Full
@@ -38,11 +35,9 @@ face, names that fit the column on one line but not after the face, and requires
 under them. Each of those writes `album-<case>.png` before its checks. `measure` (iPhone) counts `sizeThatFits:` on the
 header info's labels and requires none over ten header and info passes with nothing changed, some once the artist's
 name changes (the line then as wide as the new name), and none over ten passes after. `chrome-card` (iPhone, Card,
-`-coverTop 76` putting Spotify's square at {77, 76, 248, 248} as a 402pt phone measured it) requires the pinned download
-and ⋯ at {298, 62} and {342, 62}, the square and its shadow at {96, 114, 210, 210}, the same moved up 120pt with the
-page scrolled that far, Spotify's square again with download gone (⋯'s circle alone) and the smaller one with it back;
-`chrome-card-rtl` the same with the pair mirrored onto the left; `chrome-full` the Full screen cover the hero's top
-{0, 0, 402, 402} square under the pair.
+`-coverTop 76` putting Spotify's square at {77, 76, 248, 248} as a 402pt phone measured it) requires ⋯ at {342, 62}
+and checks that the enlarged {68, 114, 266, 266} square and its shadow move up 120pt on scroll without resizing as Download leaves and returns.
+`chrome-card-rtl` mirrors ⋯ onto the left; `chrome-full` checks the full screen cover's top square at {0, 0, 402, 402}.
 
 The side-column checks require a 28pt cover gap, leading text/actions (mirrored in
 RTL), a description wrapped below the row, and action sizes identical to the
@@ -150,13 +145,11 @@ page's hue, chroma at most min(page's, 0.08) and at least half that; white and u
 reads unchanged. `SHOTS=<dir>` keeps
 `album-faces-two-on.png`, `album-faces-two-off.png`, `album-faces-trio.png` and `album-more.png` (and the variants, suffixed).
 
-The pinned download and ⋯ are watched from the first frame the page draws: after every Core Animation commit while the
-field's veil is up and a second past it, ⋯ must have glass behind it, its own or download's capsule with download
-right under ⋯ in the page, nothing (the veil) between the two. "PASS pinned hold: N frames, M under the veil" or
+The pinned ⋯ is watched from the first frame the page draws: after every Core Animation commit while the
+field's veil is up and a second past it, ⋯ must have glass behind it. "PASS pinned hold: N frames, M under the veil" or
 "FAIL pinned hold" with the page's top subviews at the first bare frame; `verify-actions` checks it and logs then exits nonzero on failure. `rtl` lays the page
 out right to left (its `semanticContentAttribute`), and `verify-actions` then expects ⋯ 16pt in from the left edge,
-download on its right, the 88x44 capsule the left-to-right one mirrored ("pinned frames rtl" against "pinned frames
-ltr"). `freeze` pauses the veil's fade and holds the main thread 4 s on the first frame under the veil, for a
+with the centered action row mirrored. `freeze` pauses the veil's fade and holds the main thread 4 s on the first frame under the veil, for a
 screenshot of what a page opening shows.
 
 `veil` on the launch line, with `-spotifyglass.redesign.hero.scrollVeil YES`, checks the page headers' scroll veil

@@ -85,6 +85,11 @@ NSNotificationName const SGLocalMusicFilesDidChangeNotification = @"imports-chan
 - (void)updateIntro:(NSString *)intro sections:(NSArray *)sections {}
 - (void)refreshVisibility {}
 - (void)revealRowTitled:(NSString *)title {}
+- (void)revealRowTitled:(NSString *)title identifier:(NSString *)identifier {}
+- (void)leadWithPreview:(UIView *)preview below:(NSArray<UIView *> *)below {}
+- (BOOL)previewStays { return NO; }
+- (void)ringInPreview:(UIView *(^)(void))part {}
+- (CGFloat)layOutHeaderForWidth:(CGFloat)width { return 0; }
 @end
 SGModRow *SGActionRow(NSString *title, NSString *subtitle, dispatch_block_t action) { return [SGModRow new]; }
 SGModRow *SGPageRow(NSString *title, UIViewController *(^page)(void)) {

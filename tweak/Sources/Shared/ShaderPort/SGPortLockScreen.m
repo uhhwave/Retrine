@@ -168,7 +168,7 @@ static void offer(NSURL *file, SGPortCardImageRequest request, NSString *identif
     SGNowPlayingSetExtras(owner, @{MPNowPlayingInfoProperty3x4AnimatedArtwork: art}, title);
     published = identifier;
 #if SG_DRIVER
-    SGLog(@"shader port: offered 3:4 artwork for %@", selected.identifier);
+    SGLog(@"shader port: offered 3:4 artwork for %@", SGShaderPortLogName(selected));
 #endif
     selected.clipStatus = selected.lockStyle ? SGL(@"clover.lock.card", @"Card ready") : SGL(@"clover.lock.clip", @"Clip ready");
 }
@@ -414,6 +414,7 @@ API_AVAILABLE(ios(26.0))
 
 
 __attribute__((constructor)) static void installLockScreen(void) {
+    if (SGShaderPortOn()) dispatch_async(dispatch_get_main_queue(), ^{ SGShaderPortLibrary(); });
     if (@available(iOS 26.0, *)) {
         previewQueue = dispatch_queue_create("spotifyglass.clover.preview",
             dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
@@ -463,7 +464,7 @@ __attribute__((constructor)) static void installLockScreen(void) {
         }
         for (NSString *name in @[SGShaderPortDidChangeNotification, SGShaderPortPaletteReadyNotification,
                                  SGKaraokeLinesKeptNotification, SGPlayerSpeedDidChangeNotification, UIApplicationDidBecomeActiveNotification,
-                                 SGLyricsOffsetsDidChangeNotification, NSProcessInfoThermalStateDidChangeNotification,
+                                 SGLyricsOffsetsDidChangeNotification, NSProcessInfoThermalStateDidChangeNotification, SGPerformanceChanged,
                                  NSProcessInfoPowerStateDidChangeNotification]) {
             [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
                 if (NSThread.isMainThread && ![name isEqual:UIApplicationDidBecomeActiveNotification] && !SGShaderPortOn()) {

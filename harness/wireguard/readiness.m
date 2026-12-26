@@ -1192,6 +1192,10 @@ int main(int argc, char **argv) {
             CHECK(importOK && [concurrentRead isEqualToString:@"profile-b"]);
             CHECK([[[NSString alloc] initWithData:mockStore[kKeychainAccount] encoding:NSUTF8StringEncoding] isEqualToString:@"profile-b"]);
             CHECK(mockStore[kKeychainProfileBackupAccount] == nil);
+            NSData *profileIdentity = SGWGConnectionIdentity();
+            CHECK(SGWGImportProfile(@"working", &reason));
+            CHECK(![profileIdentity isEqual:SGWGConnectionIdentity()]);
+            CHECK(SGWGImportProfile(@"profile-b", &reason) && [profileIdentity isEqual:SGWGConnectionIdentity()]);
             CHECK(SGWGImportProfile(@"working", &reason));
 
             // 3. Preflight reports exact Keychain and admission failure reasons.
@@ -1218,7 +1222,16 @@ int main(int argc, char **argv) {
                   [reason isEqualToString:@"enter a password for this proxy user name"]);
             CHECK(!SGWGSaveConnection(SGWGKindSOCKS5, @"proxy.example", @"1080", @"alice", nil, &reason) &&
                   [reason isEqualToString:@"enter a password for this proxy user name"]);
-            CHECK(SGWGSaveConnection(SGWGKindSOCKS5, @"proxy.example", @"1080", @"alice", @"secret1", &reason));
+            NSString *initialPassword = NSUUID.UUID.UUIDString;
+            CHECK(SGWGSaveConnection(SGWGKindSOCKS5, @"proxy.example", @"1080", @"alice", initialPassword, &reason));
+            NSData *proxyIdentity = SGWGConnectionIdentity();
+            CHECK(SGWGSaveConnection(SGWGKindSOCKS5, @"PROXY.example", @"1080", @"alice", nil, &reason));
+            CHECK([proxyIdentity isEqual:SGWGConnectionIdentity()]);
+            NSString *replacement = NSUUID.UUID.UUIDString;
+            CHECK(SGWGSaveConnection(SGWGKindSOCKS5, @"proxy.example", @"1080", @"alice", replacement, &reason));
+            CHECK(![proxyIdentity isEqual:SGWGConnectionIdentity()]);
+            CHECK(SGWGSaveConnection(SGWGKindSOCKS5, @"proxy.example", @"1080", @"alice", initialPassword, &reason));
+            CHECK([proxyIdentity isEqual:SGWGConnectionIdentity()]);
             CHECK(SGWGPreflightFailureReason(SGWGKindSOCKS5, &credStatus) == SGWGFailureNone);
             CHECK(SGWGReadSettingsSnapshot(SGWGKindSOCKS5, &credStatus, &stored, &summary) == SGWGFailureNone);
             CHECK(stored && !summary);

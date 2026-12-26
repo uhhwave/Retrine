@@ -8,7 +8,7 @@
 //   the mic's pill filled from the bottom whichever the direction (Redesigned/Lyrics/SGRSingButton.m)
 //   a recap story bar filling from its leading end, and a tap going back only in the story's leading third
 //   (Shared/ListeningStats/RecapStory.m)
-//   a title too long for its line starting at the leading edge and gliding toward the trailing side
+//   a title too long for its line looping from its own reading start, independent of the UI direction
 //   (Settings/SGMarquee.m)
 #import <UIKit/UIKit.h>
 #import "../reduce-motion-fixture.h"
@@ -237,27 +237,66 @@ static void checkRecapTaps(UIView *host) {
     [story.view removeFromSuperview];
 }
 
+static void checkTurn(SGMarqueeLabel *title, BOOL readsRTL) {
+    [title layoutIfNeeded];
+    NSMutableArray<UILabel *> *lines = [NSMutableArray array];
+    findViews(title, UILabel.class, lines);
+    HARNESS_CHECK(lines.count == 2);
+    UILabel *first = lines[0], *next = lines[1];
+    HARNESS_CHECK(!next.hidden && [next.text isEqualToString:first.text]);
+    HARNESS_CHECK(first.bounds.size.width > 100);
+    HARNESS_CHECK(readsRTL ? CGRectGetMaxX(first.frame) == 100 : CGRectGetMinX(first.frame) == 0);
+    HARNESS_CHECK(readsRTL ? CGRectGetMaxX(next.frame) < CGRectGetMinX(first.frame)
+                           : CGRectGetMinX(next.frame) > CGRectGetMaxX(first.frame));
+    CABasicAnimation *turn = (id)[first.superview.layer animationForKey:@"sg.marquee"];
+    HARNESS_CHECK([turn isKindOfClass:CABasicAnimation.class] && !turn.autoreverses);
+    HARNESS_CHECK(CGRectEqualToRect(CGRectOffset(next.frame, [turn.toValue doubleValue], 0), first.frame));
+    CAGradientLayer *mask = (id)title.layer.mask;
+    HARNESS_CHECK(mask.locations.count == 4);
+    HARNESS_CHECK(readsRTL ? mask.locations[1].doubleValue > 0 && mask.locations[2].doubleValue == 1
+                           : mask.locations[1].doubleValue == 0 && mask.locations[2].doubleValue < 1);
+    CAKeyframeAnimation *fade = (id)[mask animationForKey:@"sg.marquee"];
+    HARNESS_CHECK(fade && fade.beginTime == turn.beginTime && fade.duration == turn.duration);
+    NSArray<NSNumber *> *moving = fade.values[1];
+    HARNESS_CHECK(moving[1].doubleValue > 0 && moving[2].doubleValue < 1);
+}
+
 static void checkMarquee(UIView *host) {
     harnessMotion = allowMotion;
     SGMarqueeLabel *title = [[SGMarqueeLabel alloc] initWithFrame:CGRectMake(20, 600, 100, 24)];
+    title.traitOverrides.displayScale = 2;
+    title.contentScaleFactor = 2;
     title.text = @"And the voice should come out clean, every word of it";
     [host addSubview:title];
+    checkTurn(title, NO);
+    title.text = @"2026 — שיר ארוך מאוד עם מילים רבות";
+    checkTurn(title, YES);
+    title.scrollingPaused = YES;
+    HARNESS_CHECK(title.layer.mask.speed == 0);
+    NSAttributedString *arabic = [[NSAttributedString alloc] initWithString:@"أغنية طويلة جدا مع الكثير من الكلمات"
+        attributes:@{NSForegroundColorAttributeName:UIColor.redColor, NSFontAttributeName:[UIFont boldSystemFontOfSize:18]}];
+    title.attributedText = arabic;
     [title layoutIfNeeded];
-    UIView *text = title.subviews.firstObject;
-    HARNESS_CHECK(text.bounds.size.width > 100);
-    // At rest the text's start shows: its leading end against the line's leading edge.
-    BOOL starts = rtl ? CGRectGetMaxX(text.frame) == 100 : CGRectGetMinX(text.frame) == 0;
-    CAKeyframeAnimation *glide = nil;
-    for (NSString *key in text.layer.animationKeys) {
-        CAAnimation *animation = [text.layer animationForKey:key];
-        if ([animation isKindOfClass:CAKeyframeAnimation.class]) glide = (CAKeyframeAnimation *)animation;
+    HARNESS_CHECK(![title.layer.mask animationForKey:@"sg.marquee"]);
+    title.scrollingPaused = NO;
+    checkTurn(title, YES);
+    HARNESS_CHECK(title.layer.mask.speed == 1 && [title.accessibilityLabel isEqual:arabic.string]);
+    UIView *strip = title.subviews.firstObject;
+    for (UILabel *line in strip.subviews) {
+        HARNESS_CHECK([[line.attributedText attribute:NSForegroundColorAttributeName atIndex:0 effectiveRange:NULL] isEqual:UIColor.redColor]);
     }
-    HARNESS_CHECK(glide != nil);
-    CGFloat furthest = 0;
-    for (NSNumber *value in glide.values) if (fabs(value.doubleValue) > fabs(furthest)) furthest = value.doubleValue;
-    // It moves so its trailing part comes into view: rightward right to left.
-    BOOL toward = rtl ? furthest > 0 : furthest < 0;
-    if (!starts || !toward) HARNESS_FAIL(@"marquee: text at %@, glides %.0f", NSStringFromCGRect(text.frame), furthest);
+    harnessMotion = reduceMotion;
+    [NSNotificationCenter.defaultCenter postNotificationName:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
+    [title layoutIfNeeded];
+    UILabel *first = (id)strip.subviews.firstObject;
+    HARNESS_CHECK(!title.layer.mask && ![strip.layer animationForKey:@"sg.marquee"] && strip.subviews.lastObject.hidden);
+    HARNESS_CHECK(first.lineBreakMode == NSLineBreakByTruncatingTail && first.bounds.size.width == 100);
+    harnessMotion = allowMotion;
+    [NSNotificationCenter.defaultCenter postNotificationName:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
+    checkTurn(title, YES);
+    title.text = @"Short";
+    [title layoutIfNeeded];
+    HARNESS_CHECK([first.text isEqual:@"Short"] && !title.layer.mask && ![strip.layer animationForKey:@"sg.marquee"]);
     [title removeFromSuperview];
     harnessMotion = useHostMotion;
 }

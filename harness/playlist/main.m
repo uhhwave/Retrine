@@ -6,6 +6,7 @@
 #import "Core/SGPrefs.h"
 #import "Redesigned/Kit/SGRHeaderInfo.h"
 #import "Redesigned/Kit/SGRActionRow.h"
+#import "Redesigned/Kit/SGRRestyle.h"
 #import "../harness-wait.h"
 #import "Redesigned/Kit/SGRField.h"
 #import "../album/hero-veil-check.h"
@@ -31,12 +32,12 @@ static void pinnedOn(UIView *page, SGRMirrorButton **download, SGRMirrorButton *
     }
 }
 
-static void checkCornerPair(UIView *page) {
+static void checkCorner(UIView *page) {
     SGRMirrorButton *download, *more;
     pinnedOn(page, &download, &more);
-    HARNESS_CHECK(more && download && !more.hidden && !download.hidden);
+    HARNESS_CHECK(more && !more.hidden && !download);
     HARNESS_CHECK(CGRectGetMaxX(more.frame) == page.bounds.size.width - 16 && more.frame.origin.y == page.window.safeAreaInsets.top);
-    HARNESS_CHECK(CGRectGetMaxX(download.frame) == CGRectGetMinX(more.frame) && download.frame.origin.y == more.frame.origin.y);
+    HARNESS_CHECK(glassOf(more) && !glassOf(more).hidden);
 }
 
 // The page's first frames, while the field holds it under its veil (SGRFieldHoldLimit) and a beat past: on every
@@ -143,15 +144,13 @@ static UIView *barPlayContent(CGRect bounds) {
     return [[_TtC35NavigationUI_PlayButtonAnchoringKitP33_40EB37F091A87E4BD2B6ABB8A1ED66A520BarButtonContentView alloc] initWithFrame:bounds];
 }
 
-static void verifyBarPlay(UIViewController *page, SGRMirrorButton *more, SGRMirrorButton *download,
+static void verifyBarPlay(UIViewController *page, SGRMirrorButton *more,
                           SGRPlayCapsule *play, UIView *headerPlay, void (^setState)(NSString *)) {
     UIWindow *window = page.view.window;
     void (^checkButtons)(void) = ^{
         HARNESS_CHECK(play.source == headerPlay && headerPlay.layer.mask);
-        for (UIView *button in @[more, download]) {
-            CGPoint center = [page.view convertPoint:button.center toView:window];
-            HARNESS_CHECK(!button.hidden && [window hitTest:center withEvent:nil] == button);
-        }
+        CGPoint center = [page.view convertPoint:more.center toView:window];
+        HARNESS_CHECK(!more.hidden && [window hitTest:center withEvent:nil] == more);
     };
     checkButtons();
     setState(@"collapsed");
@@ -225,16 +224,13 @@ static void verifyMixActions(UIViewController *controller, BOOL independent, UIV
     HARNESS_CHECK(info);
     SGRPlayCapsule *play = [info valueForKey:@"play"];
     SGRMirrorButton *trailing = [info valueForKey:@"trailing"];
-    // Shuffle, Play and save or download, Play on the middle of the page, whichever row it is.
-    HARNESS_CHECK(play.superview == info && fabs(CGRectGetMidX(play.frame) - info.bounds.size.width / 2) < 1);
-    // The pinned download, shown only beside a save in the row, and the pinned ⋯: a button outside the header
-    // that is its page's top subview.
+    HARNESS_CHECK(play.superview == info);
     SGRMirrorButton *download = nil, *more = nil;
     [pending setArray:@[root]];
     while (pending.count) {
         UIView *view = pending.lastObject;
         [pending removeLastObject];
-        if ([view.accessibilityIdentifier isEqualToString:@"Retrine.Album.Download"]) download = (id)view;
+        if ([view.accessibilityIdentifier isEqualToString:@"Retrine.Header.Download"]) download = (id)view;
         else if ([view isKindOfClass:SGRMirrorButton.class] && view.superview.subviews.lastObject == view
                  && ![view isDescendantOfView:info]) more = (id)view;
         [pending addObjectsFromArray:view.subviews];
@@ -245,34 +241,23 @@ static void verifyMixActions(UIViewController *controller, BOOL independent, UIV
     BOOL rtl = [NSProcessInfo.processInfo.arguments containsObject:@"rtl"];
     UIView *page = more.superview;
     CGFloat W = page.bounds.size.width;
-    NSLog(@"[harness] pinned frames %@: download %@, more %@, capsule %@, more's glass %@", rtl ? @"rtl" : @"ltr",
-          download && !download.hidden ? NSStringFromCGRect(download.frame) : @"none", NSStringFromCGRect(more.frame),
-          download && !download.hidden && glassOf(download) && !glassOf(download).hidden ? NSStringFromCGRect([download convertRect:glassOf(download).frame toView:page]) : @"none",
-          glassOf(more) && !glassOf(more).hidden ? NSStringFromCGRect([more convertRect:glassOf(more).frame toView:page]) : @"none");
     HARNESS_CHECK((page.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft) == rtl);
     HARNESS_CHECK(sg_holdChecked && sg_holdPassed);
     // ⋯ 16pt in from the page's right edge, or from its left one right to left.
     HARNESS_CHECK(rtl ? fabs(CGRectGetMinX(more.frame) - 16) < 0.5 : fabs(CGRectGetMaxX(more.frame) - (W - 16)) < 0.5);
+    UIView *circle = glassOf(more);
+    HARNESS_CHECK(circle && !circle.hidden && CGSizeEqualToSize(circle.bounds.size, CGSizeMake(44, 44)));
+    HARNESS_CHECK(CGPointEqualToPoint(circle.center, CGPointMake(CGRectGetMidX(more.bounds), CGRectGetMidY(more.bounds))));
+    SGRMirrorButton *shuffle = [info valueForKey:@"shuffle"];
+    UIView *end = download ?: trailing;
+    HARNESS_CHECK(fabs(CGRectGetMidX(CGRectUnion(shuffle.frame, end.frame)) - info.bounds.size.width / 2) < 1);
     if (independent) {
         HARNESS_CHECK(trailing.source && !trailing.hidden && download.source && !download.hidden && download.source != trailing.source);
-        // Download and ⋯ one glass capsule: adjacent, level, one 88x44 shape under both carried by download,
-        // ⋯ drawing none, ⋯ outermost; right to left the left-to-right capsule reflected across the page.
-        HARNESS_CHECK(download.superview == page && [page.subviews indexOfObject:download] < page.subviews.count - 1);
-        HARNESS_CHECK(fabs(rtl ? CGRectGetMinX(download.frame) - CGRectGetMaxX(more.frame) : CGRectGetMinX(more.frame) - CGRectGetMaxX(download.frame)) < 0.5);
-        HARNESS_CHECK(fabs(CGRectGetMinY(more.frame) - CGRectGetMinY(download.frame)) < 0.5);
-        HARNESS_CHECK(fabs(more.frame.size.height - download.frame.size.height) < 0.5);
-        UIView *capsule = glassOf(download);
-        HARNESS_CHECK(capsule && !capsule.hidden && (!glassOf(more) || glassOf(more).hidden));
-        CGRect shape = [download convertRect:capsule.frame toView:page];
-        HARNESS_CHECK(fabs(shape.size.width - 88) < 0.5 && fabs(shape.size.height - 44) < 0.5);
-        HARNESS_CHECK(fabs(CGRectGetMinX(shape) - CGRectGetMinX(rtl ? more.frame : download.frame)) < 0.5);
-        HARNESS_CHECK(fabs(CGRectGetMaxX(shape) - CGRectGetMaxX(rtl ? download.frame : more.frame)) < 0.5 && fabs(CGRectGetMinY(shape) - CGRectGetMinY(more.frame)) < 0.5);
-        CGRect ltr = CGRectMake(W - 16 - 88, CGRectGetMinY(more.frame), 88, 44);
-        CGFloat expected = rtl ? W - CGRectGetMaxX(ltr) : ltr.origin.x;
-        HARNESS_CHECK(fabs(shape.origin.x - expected) < 0.5);
-        HARNESS_CHECK(capsule.layer.cornerRadius == 0 || fabs(capsule.layer.cornerRadius - 22) < 0.5);
-        NSLog(@"[harness] PASS pinned capsule %@: 88x44 at %@, 16pt in from the %@ edge%@", rtl ? @"rtl" : @"ltr",
-              NSStringFromCGRect(shape), rtl ? @"left" : @"right", rtl ? @", the left-to-right frame mirrored" : @"");
+        HARNESS_CHECK(download.superview == info && download.center.y == play.center.y);
+        HARNESS_CHECK((rtl ? CGRectGetMinX(trailing.frame)-CGRectGetMaxX(download.frame) :
+            CGRectGetMinX(download.frame)-CGRectGetMaxX(trailing.frame)) == 12);
+        CGPoint hit = [info convertPoint:download.center toView:page.window];
+        HARNESS_CHECK([page.window hitTest:hit withEvent:nil] == download);
         UIControl *source = (id)download.source;
         __block NSUInteger fired = 0;
         [source addAction:[UIAction actionWithHandler:^(UIAction *action) { fired++; }]
@@ -280,13 +265,10 @@ static void verifyMixActions(UIViewController *controller, BOOL independent, UIV
         [download sendActionsForControlEvents:UIControlEventTouchUpInside];
         HARNESS_CHECK(fired == 1);
         verifyDisabledDownload(download, source, &fired);
-        verifyBarPlay(controller, more, download, play, headerPlay, setState);
+        verifyBarPlay(controller, more, play, headerPlay, setState);
     } else {
-        // No download pinned: ⋯ alone, its own 44pt circle.
-        HARNESS_CHECK(!download || download.hidden);
-        UIView *circle = glassOf(more);
-        HARNESS_CHECK(circle && !circle.hidden && fabs(circle.bounds.size.width - 44) < 0.5 && fabs(circle.bounds.size.height - 44) < 0.5);
-        HARNESS_CHECK(CGPointEqualToPoint(circle.center, CGPointMake(CGRectGetMidX(more.bounds), CGRectGetMidY(more.bounds))));
+        HARNESS_CHECK(!download || (download.superview == info && !download.hidden && trailing.hidden));
+        HARNESS_CHECK(fabs(CGRectGetMidX(play.frame) - info.bounds.size.width / 2) < 1);
     }
     verifyDisabledPlay(play);
     NSDictionary *result = @{@"passed": @YES, @"independent_actions": @(independent), @"native_action_and_layout_verified": @YES};
@@ -597,17 +579,13 @@ static UIView *actionButton(UIView *row, CGRect frame, NSString *identifier, NSS
     return action;
 }
 
-// What the redesign's row shows on Play's right: the label of the Kit's last round button, the trailing one.
 static NSString *trailingLabel(UIView *root) {
     NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:root];
     while (stack.count) {
         UIView *v = stack.lastObject;
         [stack removeLastObject];
         if ([v isKindOfClass:SGRHeaderInfo.class]) {
-            UIView *trailing = nil;
-            for (UIView *sub in v.subviews) {
-                if ([NSStringFromClass(sub.class) isEqualToString:@"SGRMirrorButton"]) trailing = sub;
-            }
+            UIView *trailing = [v valueForKey:@"trailing"];
             return trailing && !trailing.hidden ? trailing.accessibilityLabel : @"nothing";
         }
         [stack addObjectsFromArray:v.subviews];
@@ -643,7 +621,7 @@ static NSString *creatorPictureState(UIView *root) {
 // scrim Spotify fades in as the page scrolls. `liked` on the launch line builds it; at 3 s it is scrolled.
 static void checkLikedActions(SGRHeaderInfo *info) {
     UIWindow *window = info.window;
-    for (NSString *key in @[@"shuffle", @"play", @"trailing"]) {
+    for (NSString *key in @[@"shuffle", @"play", @"download"]) {
         UIView *button = [info valueForKey:key];
         CGRect bounds = [button convertRect:button.bounds toView:window];
         HARNESS_CHECK(!CGRectIsEmpty(bounds) && CGRectContainsRect(SGRVisibleRectInWindow(button), bounds));
@@ -654,24 +632,27 @@ static void checkLikedActions(SGRHeaderInfo *info) {
 
 static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat W) {
     BOOL artistPage = [page isKindOfClass:_TtC27CollectionArtist_ArtistImpl30CollectionArtistViewController.class];
+    BOOL checkClip = [NSProcessInfo.processInfo.arguments containsObject:@"check-clip"];
+    // With Footnote metadata the native 238pt layout leaves 9pt of travel. Half of that is 13½ pixels at 3x.
+    CGFloat contentHeight = checkClip ? 239 : 238, findHeight = 72;
     UIViewController *headerVC = artistPage ? [MockCollectionArtistHeaderViewController new] : [SPTFreeTierPlaylistEncoreHeaderViewController new];
     [page addChildViewController:headerVC];
     UIView *header = headerVC.view;
-    header.frame = CGRectMake(0, -72, W, 310);
+    header.frame = CGRectMake(0, -findHeight, W, contentHeight + findHeight);
     header.accessibilityIdentifier = @"PL.Header";
     header.backgroundColor = UIColor.clearColor;
     [page.view addSubview:header];
     [headerVC didMoveToParentViewController:page];
 
-    UIView *headerLayout = box(header, UIView.class, CGRectMake(0, 72, W, 238), nil);
+    UIView *headerLayout = box(header, UIView.class, CGRectMake(0, findHeight, W, contentHeight), nil);
     UIView *clipping = box(headerLayout, UIView.class, headerLayout.bounds, @"_clippingView");
     UIView *background = box(clipping, UIView.class, clipping.bounds, @"_backgroundViewContainer");
     UIView *wash = box(background, UIView.class, background.bounds, nil);
     UIView *gradient = box(wash, _TtC19LegacyUI_ECMCoreKit13GradientView.class, wash.bounds, nil);
     gradient.backgroundColor = [UIColor colorWithRed:0.25 green:0.2 blue:0.7 alpha:1];
     UIView *safeArea = box(clipping, UIView.class, clipping.bounds, @"_safeAreaView");
-    UIView *contentContainer = box(safeArea, UIView.class, CGRectMake(0, -72, W, 310), @"_headerContentContainer");
-    UIView *contentView = box(contentContainer, UIView.class, CGRectMake(0, 72, W, 238), @"_contentViewContainer");
+    UIView *contentContainer = box(safeArea, UIView.class, header.frame, @"_headerContentContainer");
+    UIView *contentView = box(contentContainer, UIView.class, headerLayout.frame, @"_contentViewContainer");
     UIView *layout = box(contentView, _TtC28EncoreConsumerMobile_BaseKit19HeaderContentLayout.class, contentView.bounds, nil);
 
     UIView *slot = box(layout, _TtC19LegacyUI_ECMCoreKit19AutoLayoutStackView.class, CGRectMake(178.33, 68, 45.33, 45.33), nil);
@@ -680,7 +661,8 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
     // Loading, the block sits above the icon's slot (so the slot is the lowest child) and moves down after.
     UIView *block = box(layout, UIView.class, CGRectMake(0, 20, 386, 108.67), nil);
     if (!artistPage) block.clipsToBounds = YES;
-    BOOL checkClip = [NSProcessInfo.processInfo.arguments containsObject:@"check-clip"];
+    CGFloat loadedTop = contentHeight - block.bounds.size.height;
+    if (checkClip) loadedTop = floor(loadedTop);
     dispatch_block_t finishLoading = ^{
         CGFloat restingOffset = 0;
         CGRect openingBadge = CGRectZero;
@@ -695,9 +677,9 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
             }
             if (!artistPage) {
                 list.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
-                list.contentInset = UIEdgeInsetsMake(310, 0, 0, 0);
+                list.contentInset = UIEdgeInsetsMake(header.bounds.size.height, 0, 0, 0);
             }
-            restingOffset = artistPage ? -list.adjustedContentInset.top : -238;
+            restingOffset = artistPage ? -list.adjustedContentInset.top : -contentHeight;
             list.contentOffset = CGPointMake(0, restingOffset);
             [layout layoutIfNeeded];
             if (!artistPage) {
@@ -711,8 +693,7 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
                 checkLikedActions(opening);
             }
         }
-        // UIScrollView snaps offsets to pixels. Give the midpoint sample an exact 5pt travel.
-        block.frame = CGRectMake(0, checkClip ? 129 : 129.33, 386, 108.67);
+        block.frame = (CGRect){CGPointMake(0, loadedTop), block.bounds.size};
         [layout setNeedsLayout];
         [layout layoutIfNeeded];
         __block NSUInteger infos = 0;
@@ -772,6 +753,7 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
             for (int i = 1; i <= 10; i++) {
                 place(travel * i / 10);
                 checkHandoff();
+                if (i == 5) HARNESS_CHECK(list.contentOffset.y - restingOffset == travel / 2);
                 HARNESS_CHECK(fabs(title.alpha + compact.alpha - 1) < 0.001);
                 HARNESS_CHECK(compact.alpha >= previous && compact.alpha - previous < 0.25);
                 if (i == 5 && fabs(compact.alpha - 0.5) >= 0.01)
@@ -834,13 +816,13 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
                 accessory.alpha = 1;
                 for (NSNumber *distance in @[@16, @40, @16, @72, @136, @72, @0, @(-40), @0]) {
                     CGFloat pull = distance.doubleValue;
-                    CGFloat stretch = MAX(0, pull - 72);
+                    CGFloat stretch = MAX(0, pull - findHeight);
                     place(stretch - pull);
                     list.contentOffset = CGPointMake(0, restingOffset - pull);
                     accessory.hidden = pull <= 0;
-                    wash.frame = CGRectMake(0, 0, W, 238 + stretch);
-                    layout.frame = CGRectMake(0, 0, W, 238 + stretch);
-                    block.frame = CGRectMake(0, 129 + stretch, 386, 108.67);
+                    wash.frame = CGRectMake(0, 0, W, contentHeight + stretch);
+                    layout.frame = wash.frame;
+                    block.frame = (CGRect){CGPointMake(0, loadedTop + stretch), block.bounds.size};
                     toolbar.frame = CGRectMake(16, openingTitle - 54, W - 32, 36);
                     [layout setNeedsLayout];
                     [layout layoutIfNeeded];
@@ -1585,7 +1567,7 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
                     HARNESS_CHECK(fabs([play convertPoint:CGPointZero toView:layout].y - resizedPlayY) < 0.5);
                     resize(390, 240);
                     HARNESS_CHECK(!info.sgr_coverBeside);
-                    checkCornerPair(page.view);
+                    checkCorner(page.view);
                     resize(width, 0);
                     page.view.bounds = restPage;
                     HARNESS_CHECK(info.sgr_coverBeside);
@@ -1597,7 +1579,7 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
                     SGSetEnabled(SGRKeyCoverBeside, NO);
                     [layout setNeedsLayout];
                     [layout layoutIfNeeded];
-                    checkCornerPair(page.view);
+                    checkCorner(page.view);
                     [hero layoutIfNeeded];
                     HARNESS_CHECK(!info.sgr_coverBeside && hero.layer.mask);
                     if ([NSUserDefaults.standardUserDefaults boolForKey:SGRKeyPlaylistFullCover]) {
@@ -1750,13 +1732,15 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
         downloadScript();
         return YES;
     }
-    // `other saved`: save becomes download once the playlist is saved, and save again once it is removed, each
+    // `other saved`: save becomes a checkmark when the playlist is saved, and save again once it is removed, each
     // change heard through the header controller's -update as on the phone (nothing is laid out).
     if ([NSProcessInfo.processInfo.arguments containsObject:@"saved"]) {
         at(2, ^{ NSLog(@"[harness] saved: before, Play's right shows \"%@\"", trailingLabel(page.view)); });
         at(2.5, ^{
             setAddTo(1);
             [(id)headerVC update];
+            UIView *download = SGRFindByIdentifier(page.view, @"Retrine.Header.Download", NULL);
+            HARNESS_CHECK(download && !download.hidden && [trailingLabel(page.view) isEqual:@"Remove from Your Library"]);
         });
         at(3.2, ^{ NSLog(@"[harness] saved: saved, Play's right shows \"%@\"", trailingLabel(page.view)); });
         at(4.5, ^{
@@ -1768,6 +1752,8 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
             ((UIButton *)sgh_downloadButton).enabled = NO;
             setAddTo(1);
             [(id)headerVC update];
+            UIView *download = SGRFindByIdentifier(page.view, @"Retrine.Header.Download", NULL);
+            HARNESS_CHECK(download.hidden && [trailingLabel(page.view) isEqual:@"Remove from Your Library"]);
         });
         at(6.7, ^{ NSLog(@"[harness] saved: saved, download disabled, Play's right shows \"%@\"", trailingLabel(page.view)); });
         return YES;
@@ -1798,7 +1784,7 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
                               compact.layer.zPosition > list.layer.zPosition);
                 SGRMirrorButton *download, *more;
                 pinnedOn(root, &download, &more);
-                HARNESS_CHECK(more && download && !more.hidden && !download.hidden);
+                HARNESS_CHECK(more && !more.hidden && !download);
                 UINavigationBar *bar = page.navigationController.navigationBar;
                 UILabel *name = [info valueForKey:@"title"];
                 CGFloat distance = [name convertPoint:CGPointZero toView:root].y - CGRectGetMaxY(compact.frame);
@@ -1815,8 +1801,8 @@ static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat 
                 UIView *back = veilFind(bar, @"_UIButtonBarButton");
                 HARNESS_CHECK(native.window && native.layer.mask && native.accessibilityElementsHidden && back.window);
                 CGRect leading = [back convertRect:back.bounds toView:root];
-                HARNESS_CHECK(rtl ? CGRectGetMaxX(compact.frame) < CGRectGetMinX(leading) && CGRectGetMinX(compact.frame) > CGRectGetMaxX(download.frame)
-                                  : CGRectGetMinX(compact.frame) > CGRectGetMaxX(leading) && CGRectGetMaxX(compact.frame) < CGRectGetMinX(download.frame));
+                HARNESS_CHECK(rtl ? CGRectGetMaxX(compact.frame) < CGRectGetMinX(leading) && CGRectGetMinX(compact.frame) > CGRectGetMaxX(more.frame)
+                                  : CGRectGetMinX(compact.frame) > CGRectGetMaxX(leading) && CGRectGetMaxX(compact.frame) < CGRectGetMinX(more.frame));
                 checkDetailTransition(root, info, nil, ^(CGFloat d) {
                     place(d);
                     HARNESS_CHECK(native.layer.mask && compact == info.compactTitle);

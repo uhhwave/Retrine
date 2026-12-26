@@ -3,6 +3,8 @@
 #import "motion-player-double.h"
 @interface _TtC19LegacyUI_ECMCoreKit12HeaderLayout : UIView @end
 @implementation _TtC19LegacyUI_ECMCoreKit12HeaderLayout @end
+@interface _TtC28CreativeWorkPlatform_TabsKit27PCFFTabLayoutViewController : UIViewController @end
+@implementation _TtC28CreativeWorkPlatform_TabsKit27PCFFTabLayoutViewController @end
 #if __has_include("Shared/AnimatedArtwork/SGAlbumCovers.h")
 #import "../album-covers/automatic-stills.h"
 #import "Redesigned/ArtworkStudio/SGRArtworkStudio.h"
@@ -34,6 +36,7 @@ BOOL SGAlbumCoverRemove(NSString *albumURI, NSError **error) { return NO; }
 
 // Shared/Fonts/FontImport.m: no font of the user's own in the harness.
 NSString *SGRegisterCustomFont(void) { return nil; }
+NSArray<UIFontDescriptor *> *SGCustomFontFaces(void) { return nil; }
 
 // MotionSources.m: Apple Music is on, as it is by default.
 BOOL SGMotionAppleMusicOn(void) { return YES; }

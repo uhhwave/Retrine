@@ -124,7 +124,10 @@ static BOOL quotaExhausted(NSInteger status, NSData *data) {
                 if (!self.active) return;
                 self.cancelWork = nil;
                 if (translating && ![self settingsCurrent]) return;
-                if (quota) self->_message = SGL(@"bulk.quota", @"Your translation quota or credit is used up. Check your provider account.");
+                if (translating && [error.domain isEqual:NSURLErrorDomain] &&
+                    (error.code == NSURLErrorNotConnectedToInternet || error.code == NSURLErrorNetworkConnectionLost))
+                    self->_message = SGL(@"settings.translation.models.error.offline", @"This iPhone has no connection to that service right now.");
+                else if (quota) self->_message = SGL(@"bulk.quota", @"Your translation quota or credit is used up. Check your provider account.");
                 else if (status == 401 || status == 403) {
                     if (optional) { done(nil, status, error); return; }
                     if (!translating) { [self spotifyUnavailable]; return; }

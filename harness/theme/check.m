@@ -2,11 +2,16 @@
 #import "Shared/AppBackground/SGAppBackgroundSettings.h"
 #import "Shared/AppBackground/SGAppBackgroundView.h"
 #import "Redesigned/Theme/SGRTheme.h"
+#import "Redesigned/Theme/AppLook.h"
+#import "Redesigned/Theme/PlayerSkin.h"
+#import "Redesigned/Player/Player.h"
+#import "Settings/SGPictureCell.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Kit/SGRGlass.h"
 #import "Redesigned/Kit/SGRGlyph.h"
 #import "Redesigned/Kit/SGRSurface.h"
 #import "Redesigned/Kit/SGRAccent.h"
+#import "../shared/plain-check-stubs.h"
 #import "Native/Appearance/Appearance.h"
 #import "Redesigned/Kit/SGRBridges.h"
 #import "Settings/SGModPage.h"
@@ -207,9 +212,14 @@ static __weak id<SGPlayerStateObserver> follower;
 @implementation ThemeState @end
 
 static BOOL themedLaunch(void) { return [NSProcessInfo.processInfo.arguments containsObject:@"themed-launch"]; }
+static BOOL lookLaunch(void) { return [NSProcessInfo.processInfo.arguments containsObject:@"look"]; }
 @interface ThemeLaunchDefaults : NSObject @end
 @implementation ThemeLaunchDefaults
 + (void)load {
+    if (lookLaunch()) {
+        [NSUserDefaults.standardUserDefaults setVolatileDomain:@{SGRKeyLook:@(SGRLookGlossyDay)} forName:NSArgumentDomain];
+        SGPrefsChanged();
+    }
     if (themedLaunch()) {
         [NSUserDefaults.standardUserDefaults setVolatileDomain:@{SGRKeyAccent:@(-1), SGRKeyAccentAuto:@NO,
             SGRKeyTheme:@{@"active":@"light", @"custom":@[]}} forName:NSArgumentDomain];
@@ -237,6 +247,7 @@ void SGRHomeContentChanged(UIView *view) {}
 NSString *SGRHomeShelfIdentity(UIView *shelf) { return nil; }
 void SGRHomeNoteShelf(NSString *identity) {}
 void SGRInstallHomeThemeAppearance(void) {}
+CGFloat SGRHomeTileRadius;
 static __weak UIView *featuredCard;
 BOOL SGRHomeInTopPicks(UIView *view) { return view == featuredCard; }
 SGRHomePageTint *SGRHomeTintForList(UICollectionView *list) { return nil; }
@@ -939,8 +950,9 @@ static UICollectionView *darkSearchResults(UIWindow *window) {
 
 static NSArray *washStops(UICollectionView *list) {
     [list layoutIfNeeded];
-    HARNESS_CHECK([list.backgroundView.layer isKindOfClass:CAGradientLayer.class]);
-    return ((CAGradientLayer *)list.backgroundView.layer).colors;
+    CAGradientLayer *wash = (id)list.backgroundView.layer.sublayers.firstObject;
+    HARNESS_CHECK([wash isKindOfClass:CAGradientLayer.class]);
+    return wash.colors;
 }
 
 static void checkDarkFirstLists(UIWindow *window, UICollectionView *search) {
@@ -1443,6 +1455,29 @@ static void checkLiveAccent(void) {
     [defaults setObject:saved forKey:SGRKeyAccent];
     SGRAccentPreferencesChanged();
     puts("theme: shared live accent, derived provenance, three feeds/fills without color notifications or capsule invalidations passed");
+}
+
+SGRPlayerBackgroundKind SGRPlayerBackground(void) { return SGRPlayerBackgroundStill; }
+void SGRPlayerBackgroundDraw(SGRPlayerBackgroundKind kind, CGSize size) {}
+
+void SGRPlayerSkinFollowStyle(void) {}
+
+static void checkStyleRestart(UIUserInterfaceIdiom idiom) {
+    Method method = class_getInstanceMethod(UIDevice.class, @selector(userInterfaceIdiom));
+    IMP device = imp_implementationWithBlock(^UIUserInterfaceIdiom(id self) { return idiom; });
+    IMP original = method_setImplementation(method, device);
+    SGModRow *row = SGRPlayerStyleRow();
+    method_setImplementation(method, original);
+    imp_removeBlock(device);
+
+    SGPictureCell *cell = [[SGPictureCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    [cell showRow:row waiting:NO];
+    NSArray<UIControl *> *cards = [cell valueForKey:@"_cards"];
+    HARNESS_CHECK(cards.count > 1 && row.segmentIndex() == 0 && SGRestartCount() == 0);
+    [cards[1] sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK(row.segmentIndex() == 1 && SGRestartCount() == 0);
+    [cards[0] sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK(row.segmentIndex() == 0 && SGRestartCount() == 0);
 }
 
 static void checkPlayerControls(UIWindow *window) {
@@ -2104,13 +2139,19 @@ static void checkHeaders(UIWindow *window) {
     HARNESS_CHECK(SGRThemeSelect(@"light"));
     HARNESS_CHECK(rgb(shuffle.glyphColor) == 0x15171A && rgb(shuffle.onGlyphColor) == SGRAccentRGB());
     [detail removeFromSuperview];
+    SGRHeaderInfo *waiting = [[SGRHeaderInfo alloc] initWithFrame:detail.bounds];
+    [waiting showTitle:@"Next" creator:@"New owner" length:nil about:nil];
     HARNESS_CHECK(!info.window && SGRThemeSelect(@"dark"));
     [window addSubview:detail];
+    [window addSubview:waiting];
+    UIColor *pageInk = [UIColor colorWithWhite:1 alpha:0.70];
+    HARNESS_CHECK([headingText(waiting, @"New owner").textColor isEqual:pageInk]);
+    [waiting removeFromSuperview];
     HARNESS_CHECK(info.window == window && [shuffle.glyphColor isEqual:UIColor.whiteColor]);
     HARNESS_CHECK(rgb(shuffle.onGlyphColor) == stockAccent && SGRAccentIsToken(shuffle.onGlyphColor) == stockToken);
     HARNESS_CHECK([name.textColor isEqual:UIColor.whiteColor]);
     for (UILabel *line in @[creator, headingText(info, @"42 min"), headingText(info, @"Description")])
-        HARNESS_CHECK([line.textColor isEqual:[UIColor colorWithWhite:1 alpha:0.65]]);
+        HARNESS_CHECK([line.textColor isEqual:pageInk]);
     puts("theme: detached Detail restores stock shuffle off/on and all labels on reattachment after Dark reset");
     for (UIView *view in @[first, late, header, search, detail]) [view removeFromSuperview];
     HARNESS_CHECK(SGRThemeDelete(key));
@@ -2884,6 +2925,8 @@ static void artwork(NSArray<UIColor *> *samples, NSUInteger index, NSInteger emp
     }];
 }
 
+#import "navigation.inc"
+
 @interface ThemeScene : UIResponder <UIWindowSceneDelegate>
 @property (nonatomic, strong) UIWindow *window;
 @end
@@ -2896,12 +2939,22 @@ static void artwork(NSArray<UIColor *> *samples, NSUInteger index, NSInteger emp
     home.backgroundColor = UIColor.blackColor;
     [self.window makeKeyAndVisible];
     dispatch_async(dispatch_get_main_queue(), ^{
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"navigation"]) {
+            startNavigation(self.window);
+            return;
+        }
         if (themedLaunch()) {
             HARNESS_CHECK(SGRAccentSubstitutionEnabled() && SGRAccentRGB() != SGSpotifyGreen);
             HARNESS_CHECK(rgb(SGRAccentColor()) == rgb(SGRThemeForPage(nil).accent));
             puts("theme: Spotify pick plus Light launch uses the clamped accent");
             exit(0);
         }
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyPlayerStyle];
+        SGPrefsChanged();
+        checkStyleRestart(UIUserInterfaceIdiomPad);
+        checkStyleRestart(UIUserInterfaceIdiomPhone);
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyPlayerStyle];
+        puts("PASS live player style without restart on iPad and iPhone");
         NSString *suite = [@"retrine.theme.check." stringByAppendingString:NSUUID.UUID.UUIDString];
         checkThemeBackup([[NSUserDefaults alloc] initWithSuiteName:suite], suite);
         UICollectionView *search = darkSearchResults(home.window);

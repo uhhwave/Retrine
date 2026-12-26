@@ -6,6 +6,7 @@
 // it is watched afterward, because Spotify swaps play for pause without laying the header out again.
 #import "Core/SGCore.h"
 #import "SGRActionRow.h"
+#import "SGRSideways.h"
 #import "SGRField.h"
 #import "SGRGlass.h"
 #import "SGRRestyle.h"
@@ -14,6 +15,7 @@
 #import "SGRDownload.h"
 #import "SGRHeaderInfo.h"
 #import "SGRHeaderLayout.h"
+#import "SGRBarTitle.h"
 #import "Redesigned/Player/Player.h"
 #import "Shared/AlbumQueue/AlbumQueue.h"
 
@@ -109,7 +111,7 @@ static UIFont *capsuleFont(void) {
     static UIContentSizeCategory madeFor;
     UIContentSizeCategory category = UIApplication.sharedApplication.preferredContentSizeCategory;
     if (!font || ![category isEqualToString:madeFor]) {
-        font = SGCategoryCappedFont(UIFontTextStyleSubheadline, UIFontWeightSemibold, UIContentSizeCategoryLarge);
+        font = SGCategoryCappedFont(UIFontTextStyleSubheadline, UIFontWeightSemibold, UIContentSizeCategoryExtraExtraExtraLarge);
         madeFor = category;
     }
     return font;
@@ -171,6 +173,8 @@ static void takeEnabled(UIControl *mirror, UIView *source, NSArray<UIView *> *dr
 
     _title = [UILabel new];
     _title.userInteractionEnabled = NO;
+    _title.adjustsFontSizeToFitWidth = YES;
+    _title.minimumScaleFactor = 0.75;
     [self addSubview:_title];
 
     self.isAccessibilityElement = YES;
@@ -238,6 +242,16 @@ static void takeEnabled(UIControl *mirror, UIView *source, NSArray<UIView *> *dr
         _title.frame = CGRectMake(CGRectGetMaxX(_glyph.frame), round((bounds.size.height - text.height) / 2),
                                   MAX(0, bounds.size.width - kCapsuleTrail - CGRectGetMaxX(_glyph.frame)), text.height);
         if (self.wordOnly) _title.frame = CGRectMake(0, _title.frame.origin.y, bounds.size.width, text.height);
+        else if (_glyph.image && _title.frame.size.width < floor(text.width * _title.minimumScaleFactor)) {
+            _title.hidden = YES;
+            _glyph.center = CGPointMake(CGRectGetMidX(bounds), _glyph.center.y);
+        } else if (SGRRightToLeft(self)) {
+            for (UIView *part in @[_glyph, _title]) {
+                CGRect frame = part.frame;
+                frame.origin.x = bounds.size.width - CGRectGetMaxX(frame);
+                part.frame = frame;
+            }
+        }
     }
     [self sgr_cut];
 }
@@ -528,11 +542,11 @@ static SGRDetailTitle *detailTitle(UIView *page) {
 
 void SGRSetPinnedTitleProgress(UIView *page, CGFloat progress) {
     SGRDetailTitle *state = detailTitle(page);
+    if (state.compact) SGRBarShade(page).opacity = progress;
     state.progress = progress;
     [state update];
 }
 
-static void claimPinnedMore(SGRMirrorButton *button);
 static NSHashTable *sg_mirrorBackgroundedScenes;
 
 static id mirrorWindowScene(UIWindow *window) {
@@ -782,7 +796,7 @@ static BOOL mirrorSceneBackgrounded(UIView *view) {
 }
 
 // The source may replace its artwork without changing state.
-- (void)sgr_showOn:(BOOL)on image:(UIImage *)image tint:(UIColor *)tint source:(UIView *)source {
+- (void)sgr_showOn:(BOOL)on image:(UIImage *)image tint:(UIColor *)tint source:(UIView *)source plain:(BOOL)plain {
     if (_stateShown == on && ![_glyph.image isEqual:image]) _glyph.image = image;
     if (_stateShown != on) {
         BOOL animated = !_downloadSnapNext && _stateShown >= 0 && self.window && !SGRReduceMotion();
@@ -790,8 +804,9 @@ static BOOL mirrorSceneBackgrounded(UIView *view) {
         _stateShown = on;
         _takenGlyph = nil;
         _glyph.hidden = NO;
-        if (!animated) {
+        if (!animated || plain) {
             _glyph.image = image;
+            if (animated && on) SGRBounceCheck(_glyph);
         } else {
             BOOL replaced = NO;
             if (@available(iOS 17.0, *)) {
@@ -830,9 +845,10 @@ static BOOL mirrorSceneBackgrounded(UIView *view) {
         _stateShown = -1;
         return NO;
     }
-    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithWeight:UIImageSymbolWeightSemibold];
+    BOOL plain = SGRPlainCheckOn();
+    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithWeight:plain ? UIImageSymbolWeightBold : UIImageSymbolWeightSemibold];
     [self sgr_showOn:added image:[UIImage systemImageNamed:added ? @"checkmark" : @"plus" withConfiguration:config]
-                tint:nil source:source];
+                tint:nil source:source plain:plain];
     return YES;
 }
 
@@ -958,7 +974,7 @@ static BOOL mirrorSceneBackgrounded(UIView *view) {
         UIImageView *glyph = image ? nil : glyphIn(source, 0, button.imageView);
         image = image ?: (glyph.highlighted ? glyph.highlightedImage : nil) ?: glyph.image;
         [self sgr_showOn:selected image:image ?: [UIImage systemImageNamed:selected ? @"bell.fill" : @"bell"]
-                    tint:image ? (glyph ?: source).tintColor : nil source:source];
+                    tint:image ? (glyph ?: source).tintColor : nil source:source plain:NO];
         self.accessibilityValue = source.accessibilityValue;
         if (selected) self.accessibilityTraits |= UIAccessibilityTraitSelected;
         else self.accessibilityTraits &= ~UIAccessibilityTraitSelected;
@@ -967,7 +983,7 @@ static BOOL mirrorSceneBackgrounded(UIView *view) {
     if (self.readState) {
         BOOL on = NO;
         if (self.readState(&on)) [self sgr_showOn:on image:[UIImage systemImageNamed:on ? self.stateOnSymbol : self.stateOffSymbol]
-                                             tint:nil source:source];
+                                             tint:nil source:source plain:NO];
         else [self sgr_followDownload:2];
         BOOL known = _stateShown >= 0;
         if (_stateShown == 1) self.accessibilityTraits |= UIAccessibilityTraitSelected;
@@ -1089,7 +1105,7 @@ static BOOL mirrorSceneBackgrounded(UIView *view) {
     [self feedFrom:self.source];
     if (!SGRSourceEnabled(self.source)) return;
     if ([self.source.accessibilityIdentifier hasPrefix:SGAlbumQueueButtonPrefix]) SGAlbumQueueMarkSource(self.source);
-    if (self.sgr_pinnedPage) claimPinnedMore(self);
+    if (self.sgr_pinnedPage) SGRPinnedMoreNoteTap(self);
     SGRActivate(self.source);
     if ([self.source.accessibilityIdentifier isEqual:@"Components.UI.ShuffleButton"]) [self feedFrom:self.source];
     // The word is watched where Spotify writes it, but a button that rebuilds its content on the state it
@@ -1123,7 +1139,8 @@ static __weak UIView *sg_morePage;
 static __weak SGRMirrorButton *sg_moreButton;
 static NSTimeInterval sg_moreTappedAt;
 
-static void claimPinnedMore(SGRMirrorButton *button) {
+void SGRPinnedMoreNoteTap(UIView *view) {
+    SGRMirrorButton *button = [view isKindOfClass:SGRMirrorButton.class] ? (SGRMirrorButton *)view : nil;
     sg_morePage = button.sgr_pinnedPage;
     sg_moreButton = button;
     sg_moreTappedAt = CACurrentMediaTime();
@@ -1160,10 +1177,6 @@ static void keepOnTop(UIView *page, UIView *button) {
 // Right to left (Arabic, Hebrew) the page mirrors, the back button to the right with it, so ⋯ takes the left corner,
 // kCornerSide in from the page's left edge, and download sits on its right. Read from the page's own direction,
 // which follows the app's language and any semantic content attribute put on the page or above it.
-static BOOL laidOutRightToLeft(UIView *page) {
-    return page.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
-}
-
 // The navigation bar shown over `page` in its window, or nil.
 static UINavigationBar *shownBarOver(UIView *page) {
     for (UIResponder *r = page.nextResponder; r; r = r.nextResponder) {
@@ -1187,10 +1200,17 @@ static UINavigationBar *shownBarOver(UIView *page) {
 }
 
 static CGFloat pinnedTop(UIView *page, UINavigationBar *bar) {
-    if (bar) return [page convertPoint:CGPointZero fromView:bar].y;
+    if (SGRSideways(page)) return SGRSidewaysCornerTop;
     UIWindow *window = page.window;
     if (!window) return page.safeAreaInsets.top;
-    return MAX(0, [page convertPoint:CGPointMake(0, window.safeAreaInsets.top) fromView:nil].y);
+    UIEdgeInsets sides = SGRSideInsets(page);
+    BOOL sideBar = fabs(sides.left - sides.right) >= 1;
+    CGFloat top = bar ? [page convertPoint:CGPointZero fromView:bar].y :
+        MAX(0, [page convertPoint:CGPointMake(0, window.safeAreaInsets.top) fromView:nil].y);
+    if (sideBar) return MAX(top, kCornerSide);
+    if (bar && UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone && SGRWideBothWays(window.bounds.size))
+        top += (SGRActionHeight - SGRGlassCircleSize) / 2;
+    return top;
 }
 
 static void fitPinnedTitle(UIView *page, UIView *title, UILabel *text) {
@@ -1205,7 +1225,7 @@ static void fitPinnedTitle(UIView *page, UIView *title, UILabel *text) {
     if (owned) original = CGRectMake(CGRectGetMinX(page.bounds), pinnedTop(page, navigationBar),
                                      page.bounds.size.width, SGRGlassCircleSize);
     CGRect frame = original;
-    BOOL rtl = laidOutRightToLeft(page);
+    BOOL rtl = SGRRightToLeft(page);
     __block CGFloat start = CGRectGetMinX(frame), end = CGRectGetMaxX(frame);
     if (page) {
         CGRect safe = SGRHeaderBounds(page);
@@ -1277,6 +1297,7 @@ void SGRLayoutPinnedTitle(UIView *page, UIView *title, UILabel *text) {
 void SGRDetachCompactTitle(UIView *page, SGRHeaderInfo *info) {
     SGRDetailTitle *state = objc_getAssociatedObject(page, &kDetailKey);
     if (state.info != info) return;
+    [SGRBarShade(page) removeFromSuperlayer];
     [state.compact removeFromSuperview];
     state.compact = nil;
     state.info = nil;
@@ -1286,7 +1307,7 @@ void SGRDetachCompactTitle(UIView *page, SGRHeaderInfo *info) {
 
 void SGRLayoutCompactTitle(UIView *page, SGRHeaderInfo *info, NSString *name, UIView *bar) {
     SGRDetailTitle *state = detailTitle(page);
-    BOOL owns = !SGBelowiOS26() && name.length && !info.showActions && [info isDescendantOfView:page];
+    BOOL owns = !SGBelowiOS26() && name.length && [info isDescendantOfView:page];
     if (state.compact && (!owns || state.info != info)) SGRDetachCompactTitle(page, state.info);
     if (owns) {
         UILabel *label = state.compact;
@@ -1294,7 +1315,6 @@ void SGRLayoutCompactTitle(UIView *page, SGRHeaderInfo *info, NSString *name, UI
             label = [UILabel new];
             label.textAlignment = NSTextAlignmentCenter;
             label.lineBreakMode = NSLineBreakByTruncatingTail;
-            label.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
             label.textColor = SGRPrimary();
             label.userInteractionEnabled = NO;
             label.accessibilityTraits = UIAccessibilityTraitHeader;
@@ -1305,14 +1325,17 @@ void SGRLayoutCompactTitle(UIView *page, SGRHeaderInfo *info, NSString *name, UI
             // Leave the page backgrounds at the back and the pinned buttons together at the front.
             UIView *header = info;
             while (header.superview != page) header = header.superview;
-            [page insertSubview:label belowSubview:header];
+            [page insertSubview:label aboveSubview:header];
             state.compact = label;
             state.info = info;
             info.compactTitle = label;
             invalidatePinnedTitle(page);
         }
         if (![label.text isEqual:name]) label.text = name;
+        UIFont *font = SGCategoryCappedFont(UIFontTextStyleHeadline, UIFontWeightSemibold, UIContentSizeCategoryExtraLarge);
+        if (![label.font isEqual:font]) label.font = font;
         fitPinnedTitle(page, label, label);
+        SGRLayoutBarShade(label, bar != nil || info.showActions);
     }
     if (!bar) return;
     UILabel *text = (id)state.local;
@@ -1397,7 +1420,9 @@ static void placePinned(UIView *page, SGRMirrorButton *button, CGFloat along, BO
     if (changed) button.hidden = !visible;
     if (button.superview != page) return;
     CGFloat side = SGRGlassCircleSize;
-    CGFloat x = SGRHeaderX(SGRHeaderBounds(page), !laidOutRightToLeft(page), kCornerSide + along, side);
+    BOOL sideways = SGRSideways(page);
+    CGFloat edge = sideways ? SGRSidewaysCornerSide(page) : kCornerSide;
+    CGFloat x = SGRHeaderX(sideways ? page.bounds : SGRHeaderBounds(page), !SGRRightToLeft(page), edge + along, side);
     UINavigationBar *bar = shownBarOver(page);
     CGFloat y = pinnedTop(page, bar);
     CGRect frame = CGRectMake(x, y, side, side);
@@ -1455,7 +1480,7 @@ static void placeBesideMore(UIView *page, SGRMirrorButton *button, BOOL visible)
     }
     BOOL paired = more && !more.hidden && !button.hidden;
     button.sgr_glassReach = paired ? SGRGlassCircleSize : 0;
-    button.sgr_glassReachesLeft = laidOutRightToLeft(page);
+    button.sgr_glassReachesLeft = SGRRightToLeft(page);
     more.sgr_glassReach = paired ? -1 : 0;
 }
 

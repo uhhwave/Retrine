@@ -1,0 +1,5 @@
+"Start the DJ in ${applicationName}" = "${applicationName}에서 DJ 시작해 줘";
+"Play the DJ in ${applicationName}" = "${applicationName}에서 DJ 틀어 줘";
+"Start Retrine DJ in ${applicationName}" = "${applicationName}에서 Retrine DJ 시작해 줘";
+"Ask the DJ in ${applicationName}" = "${applicationName}에서 DJ에게 노래 신청해 줘";
+"Ask Retrine DJ in ${applicationName}" = "${applicationName}에서 Retrine DJ에게 노래 신청해 줘";

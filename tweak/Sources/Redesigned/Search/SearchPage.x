@@ -128,8 +128,7 @@ static void layoutHeader(UIStackView *row) {
         else SGRVanish(part);
     }
     UIView *parent = row.superview;
-    BOOL rtl = parent.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft &&
-        !CGRectEqualToRect(SGRHeaderBoundsWithMargin(parent, SGRSideMargin), parent.bounds);
+    BOOL rtl = parent.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
     UISemanticContentAttribute direction = rtl ? UISemanticContentAttributeForceLeftToRight : UISemanticContentAttributeForceRightToLeft;
     if (row.semanticContentAttribute != direction) {
         row.semanticContentAttribute = direction;

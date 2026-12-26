@@ -17,7 +17,6 @@ void SGStartPageTabsPlaced(void);
 // opens, and by TapActionStore.m for a tap on the bar, which VoiceOver sends with no touch.
 void SGStartPageGiveUp(void);
 
-// The name of the tab picked among those the bar shows, Spotify's default when none is or that tab is not there any
-// more, and the page to pick it on.
-NSString *SGStartPageName(NSArray<NSDictionary *> *shown);
-UIViewController *SGStartPageSettingsPage(NSArray<NSDictionary *> *shown);
+@class SGModRow;
+SGModRow *SGStartPageRow(NSArray<NSDictionary *> *shown);
+void SGFillStartPageCell(UITableViewCell *cell, NSArray<NSDictionary *> *(*shown)(void));

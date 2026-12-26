@@ -7,13 +7,22 @@
 #import "Shared/Haptics/Haptics.h"
 #import "Shared/Player/SGLastTrack.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Player/PlayerEvents.h"
 
 static const CGFloat kPageMidpoint = 0.5;
-// A rejected skip or a local file may never supply a tagged image.
-static const NSTimeInterval kSwipeHandoffSeconds = 3;
 
-static NSString *queueID(SPTPlayerTrack *track) {
-    return track.UID.length ? track.UID : [track.URI description];
+typedef struct {
+    UIImage *hostImage, *picture;
+    NSString *albumURI;
+} SGRBarPicture;
+
+typedef struct {
+    SGRBarPicture cover;
+    SGRBarLabels labels;
+} SGRBarPresentation;
+
+static BOOL barDepth(void) {
+    return SGEnabled(SGRKeyBarTrackDepth) && !SGRReduceMotion() && !SGPlayerTransitionEnds();
 }
 
 static BOOL singleNativeCover(UIView *view, UIImageView **host) {
@@ -32,10 +41,16 @@ static BOOL singleNativeCover(UIView *view, UIImageView **host) {
     CADisplayLink *_link;
     CGFloat _startX, _pageWidth, _lastOffsetX, _lastDrag;
     NSInteger _armed;
-    BOOL _released, _blocked, _coasting;
+    BOOL _released, _blocked, _coasting, _replaced;
     CFTimeInterval _settlingSince, _settleDuration, _handoffDeadline;
     CGFloat _progress, _target, _rendered;
+    CGFloat _velocity;
+    SGRMotionTiming _spring;
+    SGRTrackChange *_change;
     NSString *_playing;
+    SPTPlayerTrack *_shownTrack;
+    SGRBarPresentation _accepted;
+    SGRTrackContent _waiting;
     NSMutableArray<NSString *> *_expected;
     SPTPlayerTrack *_destination, *_current, *_next, *_previous;
     UIView *_clip, *_outgoing;
@@ -45,13 +60,81 @@ static BOOL singleNativeCover(UIView *view, UIImageView **host) {
     NSUInteger _generation;
 }
 
-- (UIView *)preview { return _clip; }
-- (UIView *)metadataPreview { return _textClip; }
+- (UIView *)preview { return _clip ?: _change.oldCover; }
+- (UIView *)metadataPreview { return _textClip ?: _change.oldText; }
+
+- (UIImageView *)nativeCover {
+    UIImageView *host = nil;
+    return singleNativeCover(_artwork, &host) ? host : nil;
+}
+
+- (UIImage *)ownedPicture:(SPTPlayerTrack *)track {
+    UIImageView *host = [self nativeCover];
+    if (!track || !host || [self ownershipOf:host forTrack:track] != SGRBarCoverOwned) return nil;
+    return SGRTrackVisiblePicture(host, track);
+}
+
+- (SGRTrackContent)samplePresentationFrom:(SGRBarPresentation)old preview:(UIView *)preview {
+    SPTPlayerTrack *track = _shownTrack;
+    UIImageView *host = [self nativeCover];
+    UIImage *picture = host ? SGRTrackVisiblePicture(host, track) : nil;
+    BOOL cover = NO;
+    if (picture) {
+        SGRBarCoverOwnership ownership = [self ownershipOf:host forTrack:track];
+        NSString *album = SGTrackAlbumURI(track);
+        BOOL sameImage = host.image == old.cover.hostImage;
+        BOOL verified = ownership == SGRBarCoverOwned ||
+            (sameImage && old.cover.albumURI.length && [old.cover.albumURI isEqual:album]);
+        cover = verified || (!sameImage && (ownership == SGRBarCoverUntagged || ownership == SGRBarCoverAwaitingKeys));
+        if (verified || (cover && _waiting.cover)) {
+            _accepted.cover = (SGRBarPicture){host.image, picture, verified ? [album copy] : nil};
+            _waiting.cover = NO;
+        }
+    }
+    SGRBarLabels live = SGRBarRenderedLabels(_pager);
+    BOOL changed = old.labels.title && (![live.title isEqual:old.labels.title] ||
+                                        ![live.artists isEqual:old.labels.artists]);
+    BOOL text = live.title.length && (changed || (!preview && !old.labels.title) ||
+                                      (preview && SGRBarShowsPreview(_pager, preview)));
+    if (text && _waiting.text) {
+        _accepted.labels = (SGRBarLabels){[live.title copy], [live.artists copy]};
+        _waiting.text = NO;
+    } else [self acceptCredits:live];
+    return (SGRTrackContent){cover, text};
+}
+
+- (void)refreshCredits {
+    [self acceptCredits:SGRBarRenderedLabels(_pager)];
+}
+
+- (void)acceptCredits:(SGRBarLabels)live {
+    if (_waiting.text || !_accepted.labels.title || _expected || _pager.dragging || _pager.decelerating) return;
+    if (![live.title isEqual:_accepted.labels.title] || [live.artists isEqual:_accepted.labels.artists]) return;
+    // The pager may already show a different artist on a same-title successor.
+    SGRBarLabels expected = SGRBarTrackLabels(_shownTrack);
+    NSString *primary = _shownTrack.artistName;
+    BOOL extended = primary.length && ([live.artists hasPrefix:[primary stringByAppendingString:@", "]] ||
+                                       [live.artists hasPrefix:[primary stringByAppendingString:@" & "]]);
+    if ([live.artists isEqual:expected.artists] || extended)
+        _accepted.labels.artists = [live.artists copy];
+}
+
+- (void)remember:(SPTPlayerTrack *)track {
+    if (![_playing isEqual:SGRTrackQueueID(track)]) return;
+    if (![_playing isEqual:SGRTrackQueueID(_shownTrack)]) _waiting = (SGRTrackContent){YES, YES};
+    _shownTrack = track;
+    if (_change.oldCover || _pager.dragging || _pager.decelerating || (_expected && !_handoffDeadline)) return;
+    UIView *preview = _waiting.text && _accepted.labels.title ?
+        SGRBarPreviewText(track, _pager, _pager.contentOffset.x) : nil;
+    [self samplePresentationFrom:_accepted preview:preview];
+}
 
 - (void)clearGesture {
     _handoffDeadline = 0;
-    _released = _blocked = _coasting = NO;
+    _released = _blocked = _coasting = _replaced = NO;
     _settlingSince = 0;
+    _velocity = 0;
+    _spring = (SGRMotionTiming){0};
     _progress = _target = _rendered = 0;
     _armed = 0;
 }
@@ -72,6 +155,8 @@ static BOOL singleNativeCover(UIView *view, UIImageView **host) {
 - (void)reset {
     ++_generation;
     [self clearGesture];
+    [_change cancel];
+    _change = nil;
     SGRTrackMotion(nil, nil, NO);
     [self stopFollowing];
     [self releaseMetadata];
@@ -89,11 +174,17 @@ static BOOL singleNativeCover(UIView *view, UIImageView **host) {
         [self reset];
         [_pager.panGestureRecognizer removeTarget:self action:@selector(panned:)];
         _pager = pager;
-        _playing = queueID(SGPlayerState().track);
+        _playing = SGRTrackQueueID(SGPlayerState().track);
+        _shownTrack = nil;
+        _accepted = (SGRBarPresentation){0};
         [pager.panGestureRecognizer addTarget:self action:@selector(panned:)];
     }
     if (_artwork != artwork || (_clip && _clip.superview != artwork.superview)) {
         [self reset];
+        if (_artwork != artwork) {
+            _accepted.cover = (SGRBarPicture){0};
+            _waiting.cover = YES;
+        }
         _artwork = artwork;
     }
     if (_clip) [self placePreview];
@@ -102,7 +193,7 @@ static BOOL singleNativeCover(UIView *view, UIImageView **host) {
 
 - (void)placePreview {
     _clip.frame = _artwork.frame;
-    _clip.layer.cornerRadius = _artwork.layer.cornerRadius;
+    _clip.layer.cornerRadius = SGRBarDisplayedRadius(_artwork);
     _clip.layer.cornerCurve = _artwork.layer.cornerCurve;
     if (_handoffDeadline) {
         _outgoing.frame = _clip.bounds;
@@ -111,27 +202,66 @@ static BOOL singleNativeCover(UIView *view, UIImageView **host) {
 }
 
 - (void)trackChanged:(SPTPlayerTrack *)track visible:(BOOL)visible {
-    NSString *identity = queueID(track);
+    NSString *identity = SGRTrackQueueID(track);
+    if (!visible) [_change cancel];
     if (_expected) {
         if (visible) [self reconcile:track];
         else {
             _playing = identity;
             [self reset];
         }
+        [self remember:track];
         return;
     }
-    if ([_playing isEqual:identity]) return;
+    if ([_playing isEqual:identity]) {
+        [self remember:track];
+        return;
+    }
     BOOL changed = _playing && identity;
+    NSString *origin = _playing;
+    SPTPlayerTrack *old = _shownTrack;
+    SGRBarPresentation frozen = _accepted;
     _playing = identity;
     [self reset];
-    if (!changed || !visible || !_pager.window || _pager.dragging || _pager.decelerating) return;
+    _shownTrack = track;
+    _waiting = (SGRTrackContent){YES, YES};
+    if (changed && visible && _pager.window && !_pager.dragging && !_pager.decelerating)
+        [self animateFrom:origin track:old presentation:frozen];
+    if (!_change) [self remember:track];
+}
+
+- (void)animateFrom:(NSString *)origin track:(SPTPlayerTrack *)old presentation:(SGRBarPresentation)frozen {
     if (@available(iOS 17.4, *)) if (_pager.scrollAnimating) return;
-    SGRTrackMotion(_artwork, _pager, NO);
+    if (!SGEnabled(SGRKeyBarTrackDepth)) {
+        SGRTrackMotion(_artwork, _pager, NO);
+        return;
+    }
+    if (!barDepth() || _artwork.layer.mask || _pager.layer.mask) return;
+    UIImageView *leaving = [[UIImageView alloc] initWithImage:frozen.cover.picture];
+    leaving.contentMode = UIViewContentModeScaleAspectFill;
+    leaving.clipsToBounds = YES;
+    leaving.layer.cornerRadius = SGRBarDisplayedRadius(_artwork);
+    leaving.layer.cornerCurve = _artwork.layer.cornerCurve;
+    UIView *newText = SGRBarPreviewText(_shownTrack, _pager, _pager.contentOffset.x);
+    if (!newText) return;
+    UIView *oldText = frozen.labels.title ? SGRBarLeavingText(_pager, frozen.labels) :
+        SGRBarPreviewText(old, _pager, _pager.contentOffset.x);
+    __weak UIScrollView *pager = _pager;
+    __weak SGRBarSwipe *owner = self;
+    CGFloat width = pager.bounds.size.width;
+    _change = [[SGRTrackChange alloc] initWithCover:_artwork metadata:pager width:width
+        backwards:SGRTrackWentBack(origin, SGPlayerState()) leavingCover:leaving text:oldText whileValid:^BOOL {
+        return barDepth() && pager.bounds.size.width == width && !pager.dragging && !pager.decelerating;
+    } arriving:^SGRTrackContent {
+        SGRBarSwipe *bar = owner;
+        if (!bar) return (SGRTrackContent){YES, YES};
+        return [bar samplePresentationFrom:frozen preview:newText];
+    }];
 }
 
 - (void)showPendingCover {
     if (!_pending.image) return;
-    [_outgoing removeFromSuperview];
+    if (_outgoing != _pending) [_outgoing removeFromSuperview];
     _outgoing = _pending;
     _pending = nil;
 }
@@ -163,7 +293,9 @@ static BOOL singleNativeCover(UIView *view, UIImageView **host) {
 }
 
 - (void)refreshArtwork {
-    if (_expected) [self reconcile:SGPlayerState().track];
+    SPTPlayerTrack *track = SGPlayerState().track;
+    if (_expected) [self reconcile:track];
+    [self remember:track];
 }
 
 - (void)reconcile:(SPTPlayerTrack *)track {
@@ -171,7 +303,7 @@ static BOOL singleNativeCover(UIView *view, UIImageView **host) {
         [self reset];
         return;
     }
-    NSString *identity = queueID(track);
+    NSString *identity = SGRTrackQueueID(track);
     if (identity && ![_playing isEqual:identity]) {
         NSUInteger index = [_expected indexOfObject:identity];
         if (index != NSNotFound) {
@@ -185,20 +317,35 @@ static BOOL singleNativeCover(UIView *view, UIImageView **host) {
                 [self reset];
                 return;
             }
-            if (!_handoffDeadline && page && [queueID(candidate) isEqual:identity]) {
+            if (!_handoffDeadline && page && [SGRTrackQueueID(candidate) isEqual:identity]) {
+                // A native commit can arrive before deceleration ends. Finish the depth handoff first.
+                if (barDepth()) return;
                 [self keepPage:page];
             } else {
                 ++_generation;
-                [self keepPage:0];
-                [self releaseMetadata];
+                _replaced = barDepth();
+                if (!_replaced) {
+                    [self keepPage:0];
+                    [self releaseMetadata];
+                }
                 [_pending removeFromSuperview];
                 _destination = track;
                 _pending = [self preview:track];
+                if (_replaced) {
+                    // An external skip owns neither side of the swipe, even before the pager settles.
+                    _outgoing = _pending;
+                    _outgoingText = _textClip ? SGRBarPreviewText(track, _pager, _pager.contentOffset.x) : nil;
+                    if (_outgoingText) {
+                        _outgoingText.frame = _textClip.bounds;
+                        [_textClip addSubview:_outgoingText];
+                    } else [self releaseMetadata];
+                    [self discardOtherPages];
+                }
                 [self showPendingCover];
             }
             [_expected removeAllObjects];
             _settlingSince = 0;
-            _handoffDeadline = SG_MEDIA_CLOCK() + kSwipeHandoffSeconds;
+            _handoffDeadline = SG_MEDIA_CLOCK() + SGRTrackHandoffSeconds;
             [self followFrames];
         }
         _playing = identity;
@@ -207,39 +354,53 @@ static BOOL singleNativeCover(UIView *view, UIImageView **host) {
     BOOL expired = SG_MEDIA_CLOCK() >= _handoffDeadline;
     if (!identity || _expected.count) {
         if (!expired) return;
-        if (![identity isEqual:queueID(_destination)]) {
+        if (![identity isEqual:SGRTrackQueueID(_destination)]) {
             _playing = identity;
             [self reset];
             return;
         }
         [_expected removeAllObjects];
     }
-    [self releaseMetadata];
+    BOOL awaitingText = !expired && _outgoingText && barDepth() && !SGRBarShowsPreview(_pager, _outgoingText);
+    if (!awaitingText) [self releaseMetadata];
     UIImageView *host = nil;
     BOOL unique = singleNativeCover(_artwork, &host);
     SGRBarCoverOwnership ownership = !unique ? SGRBarCoverMismatch :
         host ? [self ownershipOf:host forTrack:track] : SGRBarCoverUntagged;
-    if (_pending && ownership != SGRBarCoverOwned && [identity isEqual:queueID(_destination)]) {
+    if (_pending && ownership != SGRBarCoverOwned && [identity isEqual:SGRTrackQueueID(_destination)]) {
         UIImage *current = SGRCurrentTrackArtwork(NULL);
         if (current) {
             _pending.image = current;
             [self showPendingCover];
         }
     }
-    if (ownership == SGRBarCoverOwned || (expired && _pending)) [self reset];
+    if (ownership == SGRBarCoverOwned && awaitingText) {
+        _pending.image = [self ownedPicture:track];
+        [self showPendingCover];
+    } else if (ownership == SGRBarCoverOwned || (expired && (_pending || _replaced))) [self reset];
     else if (expired) [self stopFollowing];
 }
 
-static void drawPair(UIView *clip, UIView *outgoing, UIView *incoming, CGFloat progress, BOOL fade, BOOL transitionOutgoing) {
-    CGFloat amount = MIN(1, fabs(progress));
-    CGFloat distance = fade ? 0 : clip.bounds.size.width * (progress > 0 ? 1 : -1);
-    outgoing.frame = transitionOutgoing ? CGRectOffset(clip.bounds, -distance * amount, 0) : clip.bounds;
-    incoming.frame = CGRectOffset(clip.bounds, distance * (1 - amount), 0);
-    outgoing.alpha = fade && transitionOutgoing ? 1 - amount : 1;
-    incoming.alpha = fade ? amount : 1;
+static void placeFace(UIView *view, CGRect frame, SGRTrackDepth depth) {
+    if (!view) return;
+    view.bounds = (CGRect){CGPointZero, frame.size};
+    view.center = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
+    view.transform = CGAffineTransformMakeScale(depth.scale, depth.scale);
+    view.alpha = depth.alpha;
+    SGRTrackBlur(view.layer, depth.blur);
 }
 
-- (void)drawProgress:(CGFloat)progress {
+static void drawPair(UIView *clip, UIView *outgoing, UIView *incoming, CGFloat progress, BOOL fade, BOOL transitionOutgoing,
+                     SGRTrackDepth currentDepth, SGRTrackDepth nextDepth) {
+    CGFloat amount = MIN(1, fabs(progress));
+    CGFloat distance = fade ? 0 : clip.bounds.size.width * (progress > 0 ? 1 : -1);
+    if (fade && transitionOutgoing) currentDepth.alpha = 1 - amount;
+    if (fade) nextDepth.alpha = amount;
+    placeFace(outgoing, transitionOutgoing ? CGRectOffset(clip.bounds, -distance * amount, 0) : clip.bounds, currentDepth);
+    placeFace(incoming, CGRectOffset(clip.bounds, distance * (1 - amount), 0), nextDepth);
+}
+
+- (void)drawProgress:(CGFloat)progress restoring:(CGFloat)phase {
     _rendered = progress;
     UIView *art = _artwork;
     if (!art.window || CGRectIsEmpty(art.bounds)) return;
@@ -292,22 +453,42 @@ static void drawPair(UIView *clip, UIView *outgoing, UIView *incoming, CGFloat p
     _forwardText.hidden = _forward.hidden = progress <= 0;
     _backText.hidden = _back.hidden = progress >= 0;
     BOOL fade = SGRReduceMotion();
+    BOOL depth = !fade && barDepth();
+    SGRTrackDepth currentDepth = {1,1,0}, nextDepth = currentDepth;
+    if (depth && phase != 1) {
+        CGFloat pull = _settlingSince ? _progress : progress;
+        currentDepth = SGRTrackDrag(pull, NO);
+        nextDepth = SGRTrackDrag(pull, YES);
+        if (_target) nextDepth = SGRTrackRestore(nextDepth, phase);
+        else currentDepth = SGRTrackRestore(currentDepth, phase);
+    }
     UIImageView *incoming = progress > 0 ? _forward : _back;
-    drawPair(_clip, _outgoing, incoming, progress, fade, !fade && incoming.image);
+    SPTPlayerTrack *candidate = progress > 0 ? _next : _previous;
+    if (depth && incoming && !incoming.image)
+        incoming.image = [self ownedPicture:candidate] ?: ([SGRTrackQueueID(candidate) isEqual:SGRTrackQueueID(SGPlayerState().track)] ? SGRCurrentTrackArtwork(NULL) : nil);
+    drawPair(_clip, _outgoing, incoming, progress, fade, !fade && (incoming.image || (depth && incoming)), currentDepth, nextDepth);
     UIView *text = progress > 0 ? _forwardText : _backText;
-    drawPair(_textClip, _outgoingText, text, progress, fade, text || [self atEdgeForDrag:progress]);
+    drawPair(_textClip, _outgoingText, text, progress, fade, text || [self atEdgeForDrag:progress], currentDepth, nextDepth);
 }
 
 - (void)keepPage:(NSInteger)page {
-    [self drawProgress:page];
+    [self drawProgress:page restoring:1];
     if (page != 0) {
         _destination = page > 0 ? _next : _previous;
-        [_expected addObject:queueID(_destination)];
+        [_expected addObject:SGRTrackQueueID(_destination)];
         _pending = page > 0 ? _forward : _back;
+        if (barDepth() && !_pending.image) {
+            [_outgoing removeFromSuperview];
+            _outgoing = _pending;
+        }
         [self showPendingCover];
         _outgoingText = page > 0 ? _forwardText : _backText;
         if (!_outgoingText) [self releaseMetadata];
     }
+    [self discardOtherPages];
+}
+
+- (void)discardOtherPages {
     for (UIView *view in _textClip.subviews) if (view != _outgoingText) [view removeFromSuperview];
     _forwardText = _backText = nil;
     for (UIView *view in _clip.subviews) if (view != _outgoing && view != _pending) [view removeFromSuperview];
@@ -321,18 +502,21 @@ static void drawPair(UIView *clip, UIView *outgoing, UIView *incoming, CGFloat p
         return;
     }
     [self keepPage:_target];
-    _handoffDeadline = SG_MEDIA_CLOCK() + kSwipeHandoffSeconds;
+    _handoffDeadline = SG_MEDIA_CLOCK() + SGRTrackHandoffSeconds;
     [self refreshArtwork];
 }
 
 - (void)settle:(CGFloat)target feedback:(SGFeedback)feedback {
     SGPlayFeedback(feedback);
     _target = target;
-    if (!_clip || _progress == target || SGRReduceMotion()) {
+    _spring = barDepth() ? SGRTrackSettle() : (SGRMotionTiming){0};
+    if (!_clip || (_progress == target && (!target || !_spring.duration)) || SGRReduceMotion()) {
         [self finishSettle];
         return;
     }
-    _settleDuration = SGRMotionToken(SGRMotionFade, SGRCurrentMotion()).duration * fabs(_target - _progress);
+    CGFloat distance = _target - _progress;
+    _velocity /= distance ?: target;
+    _settleDuration = _spring.duration ?: SGRMotionToken(SGRMotionFade, SGRCurrentMotion()).duration * fabs(distance);
     _settlingSince = SG_MEDIA_CLOCK();
 }
 
@@ -354,9 +538,17 @@ static void drawPair(UIView *clip, UIView *outgoing, UIView *incoming, CGFloat p
         return;
     }
     if (_settlingSince) {
-        CGFloat remaining = 1 - (SG_MEDIA_CLOCK() - _settlingSince) / _settleDuration;
-        if (remaining <= 0) [self finishSettle];
-        else [self drawProgress:_target + (_progress - _target) * remaining * remaining * remaining];
+        NSTimeInterval elapsed = SG_MEDIA_CLOCK() - _settlingSince;
+        if (elapsed >= _settleDuration || (_spring.duration && !barDepth())) [self finishSettle];
+        else if (_spring.duration) {
+            CGFloat phase = SGRTrackSpring(_spring, elapsed, _velocity);
+            CGFloat progress = _progress + (_target - _progress) * phase;
+            if (progress * _progress < 0) progress = 0;
+            [self drawProgress:progress restoring:phase];
+        } else {
+            CGFloat remaining = 1 - elapsed / _settleDuration;
+            [self drawProgress:_target + (_progress - _target) * remaining * remaining * remaining restoring:1];
+        }
         return;
     }
     CGFloat drag = -[pager.panGestureRecognizer translationInView:pager].x / _pageWidth;
@@ -378,13 +570,13 @@ static void drawPair(UIView *clip, UIView *outgoing, UIView *incoming, CGFloat p
         SGPrepareFeedback(armed ? SGFeedbackSkip : SGFeedbackRelease);
     }
     if (_released && !pager.isDragging && !pager.isDecelerating) {
-        BOOL committed = armed && !_blocked && queueID(armed > 0 ? _next : _previous);
+        BOOL committed = armed && !_blocked && SGRTrackQueueID(armed > 0 ? _next : _previous);
         CGFloat target = committed ? armed : 0;
         [self settle:target feedback:committed ? SGFeedbackSkip : _blocked ? SGFeedbackEdge : SGFeedbackRelease];
         return;
     }
     _progress = MAX(-1, MIN(1, progress));
-    [self drawProgress:_progress];
+    [self drawProgress:_progress restoring:0];
 }
 
 - (void)panned:(UIPanGestureRecognizer *)pan {
@@ -393,17 +585,18 @@ static void drawPair(UIView *clip, UIView *outgoing, UIView *incoming, CGFloat p
     if (pan.state == UIGestureRecognizerStateBegan) {
         CGPoint velocity = [pan velocityInView:pager];
         if (fabs(velocity.x) <= fabs(velocity.y) || pager.bounds.size.width <= 0) return;
+        SGRBarMotionStop();
         SPTPlayerState *state = SGPlayerState();
         if (_handoffDeadline) [self refreshArtwork];
         if (_clip) {
             if (!_handoffDeadline) {
                 NSInteger page = round(_rendered);
-                [self keepPage:queueID(page > 0 ? _next : _previous) ? page : 0];
+                [self keepPage:SGRTrackQueueID(page > 0 ? _next : _previous) ? page : 0];
             }
             [self clearGesture];
         } else {
             [self reset];
-            _playing = queueID(state.track);
+            _playing = SGRTrackQueueID(state.track);
             _expected = [NSMutableArray array];
         }
         _pageWidth = pager.bounds.size.width;
@@ -412,14 +605,14 @@ static void drawPair(UIView *clip, UIView *outgoing, UIView *incoming, CGFloat p
         _startX = round(_lastOffsetX / _pageWidth) * _pageWidth;
         _current = _destination ?: state.track;
         Class track = NSClassFromString(@"SPTPlayerTrack");
-        NSString *origin = queueID(_current);
+        NSString *origin = SGRTrackQueueID(_current);
         id before = state.reverse.lastObject, after = state.future.firstObject;
-        if (![origin isEqual:queueID(state.track)]) {
+        if (![origin isEqual:SGRTrackQueueID(state.track)]) {
             NSMutableArray *queue = [NSMutableArray arrayWithArray:state.reverse];
             if (state.track) [queue addObject:state.track];
             [queue addObjectsFromArray:state.future];
             NSUInteger index = [queue indexOfObjectPassingTest:^BOOL(id item, NSUInteger i, BOOL *stop) {
-                return [item isKindOfClass:track] && [queueID(item) isEqual:origin];
+                return [item isKindOfClass:track] && [SGRTrackQueueID(item) isEqual:origin];
             }];
             before = index != NSNotFound && index ? queue[index - 1] : nil;
             after = index != NSNotFound && index + 1 < queue.count ? queue[index + 1] : nil;
@@ -435,6 +628,7 @@ static void drawPair(UIView *clip, UIView *outgoing, UIView *incoming, CGFloat p
         [self followFrames];
     }
     if (!_link || _handoffDeadline) return;
+    _velocity = -[pan velocityInView:pager].x / _pageWidth;
     if (pan.state == UIGestureRecognizerStateEnded) {
         CGFloat drag = -[pan translationInView:pager].x;
         _blocked = fabs(drag) >= _pageWidth * kPageMidpoint && [self atEdgeForDrag:drag];

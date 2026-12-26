@@ -242,6 +242,17 @@ static void observeCatalog(id (^work)(void), void (^done)(id)) {
 #undef dispatch_after
 #undef dispatch_time
 NSString *SGLyricsTranslationLanguage(void) { return nil; }
+BOOL SGFlag(NSString *key, BOOL fallback) { return fallback; }
+static NSDictionary *storedTranslations;
+static NSDate *storedTranslationDate;
+static BOOL translationsExpired;
+void SGLyricsCacheReadTranslations(NSString *track, NSString *language, void (^done)(NSDictionary *, NSDate *, BOOL)) {
+    done(storedTranslations[track][language], storedTranslationDate, translationsExpired);
+}
+void SGLyricsCacheSaveTranslations(NSString *track, NSString *language, NSDictionary *lines, NSDate *fetchedAt) {
+    storedTranslations = @{track:@{language:lines}};
+    storedTranslationDate = fetchedAt;
+}
 static void waitFor(BOOL *finished) {
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:60];
     while (!*finished && deadline.timeIntervalSinceNow > 0)
@@ -1583,7 +1594,7 @@ static void checkRound1TransportRegressions(void) {
             @{@"translation": @{@"snippet": @"Hello", @"description": @"Hola"}}]}}});
     };
     SGLyricsRequestContext *tCtx1 = [SGLyricsRequestContext new];
-    SGMusixmatchTranslationsIn(tCtx1, trCancelMatcher, @"es", ^(NSDictionary *byLine) { trDeliveries++; });
+    SGMusixmatchTranslationsIn(tCtx1, trCancelMatcher, @"es", ^(NSDictionary *byLine, NSDate *at) { trDeliveries++; });
     CHECK(heldTokenTasks.count == 1 && [((TransportTask *)heldTokenTasks.firstObject).originalRequest.URL.path hasSuffix:@"matcher.track.get"]);
     TransportTask *matcherTask = heldTokenTasks.firstObject;
     [tCtx1 cancelRequests];
@@ -1593,7 +1604,7 @@ static void checkRound1TransportRegressions(void) {
     // Cache was not populated by cancelled matcher: a fresh request still starts matcher.track.get.
     [heldTokenTasks removeAllObjects];
     SGLyricsRequestContext *tCtx2 = [SGLyricsRequestContext new];
-    SGMusixmatchTranslationsIn(tCtx2, trCancelMatcher, @"es", ^(NSDictionary *byLine) { trDeliveries++; });
+    SGMusixmatchTranslationsIn(tCtx2, trCancelMatcher, @"es", ^(NSDictionary *byLine, NSDate *at) { trDeliveries++; });
     CHECK(heldTokenTasks.count == 1);
     [tCtx2 cancelRequests];
     completeHeldTaskAndDrain(heldTokenTasks.firstObject);
@@ -1611,7 +1622,7 @@ static void checkRound1TransportRegressions(void) {
         return json(@{@"message": @{@"header": @{@"status_code": @200}, @"body": @{@"translations_list": twenty}}});
     };
     SGLyricsRequestContext *pCtx = [SGLyricsRequestContext new];
-    SGMusixmatchTranslationsIn(pCtx, trCancelPage, @"es", ^(NSDictionary *byLine) { trDeliveries++; });
+    SGMusixmatchTranslationsIn(pCtx, trCancelPage, @"es", ^(NSDictionary *byLine, NSDate *at) { trDeliveries++; });
     CHECK(heldTokenTasks.count == 1 && [((TransportTask *)heldTokenTasks.firstObject).originalRequest.URL.path hasSuffix:@"crowd.track.translations.get"]);
     TransportTask *page1Task = heldTokenTasks.firstObject;
     [pCtx cancelRequests];
@@ -1629,14 +1640,26 @@ static void checkRound1TransportRegressions(void) {
     };
     __block NSDictionary *survivorReply = nil;
     SGLyricsRequestContext *subDrop = [SGLyricsRequestContext new], *subKeep = [SGLyricsRequestContext new];
-    SGMusixmatchTranslationsIn(subDrop, trShared, @"es", ^(NSDictionary *byLine) { CHECK(NO); });
-    SGMusixmatchTranslationsIn(subKeep, trShared, @"es", ^(NSDictionary *byLine) { survivorReply = byLine; });
+    SGMusixmatchTranslationsIn(subDrop, trShared, @"es", ^(NSDictionary *byLine, NSDate *at) { CHECK(NO); });
+    SGMusixmatchTranslationsIn(subKeep, trShared, @"es", ^(NSDictionary *byLine, NSDate *at) { survivorReply = byLine; });
     CHECK(heldTokenTasks.count == 1);
     TransportTask *sharedTask = heldTokenTasks.firstObject;
     [subDrop cancelRequests];
     CHECK(!sharedTask.cancelled);
     completeHeldTaskAndDrain(sharedTask);
     CHECK([survivorReply[@"hello"] isEqual:@"Hola"]);
+    SGMusixmatchForget(trShared);
+    survivorReply = nil;
+    NSDate *originalTranslation = storedTranslationDate = [NSDate dateWithTimeIntervalSinceNow:-3600];
+    SGMusixmatchTranslationsIn(nil, trShared, @"es", ^(NSDictionary *found, NSDate *at) {
+        CHECK([at isEqual:originalTranslation]);
+        survivorReply = found;
+    });
+    CHECK([survivorReply[@"hello"] isEqual:@"Hola"] && heldTokenTasks.count == 1);
+    storedTranslationDate = nil;
+    __block NSDate *memoDate;
+    SGMusixmatchTranslationsIn(nil, trShared, @"es", ^(NSDictionary *found, NSDate *at) { memoDate = at; });
+    CHECK([memoDate isEqual:originalTranslation]);
     holdAllTasks = NO;
     heldTokenTasks = nil;
 
@@ -1648,10 +1671,22 @@ static void checkRound1TransportRegressions(void) {
     reply = ^NSData *(NSURLRequest *request) { return nil; };
     __block BOOL tr429Done = NO;
     SGLyricsRequestContext *c429 = [SGLyricsRequestContext new];
-    SGMusixmatchTranslationsIn(c429, tr429, @"es", ^(NSDictionary *byLine) { CHECK(!byLine); tr429Done = YES; });
+    SGMusixmatchTranslationsIn(c429, tr429, @"es", ^(NSDictionary *byLine, NSDate *at) { CHECK(!byLine); tr429Done = YES; });
     waitFor(&tr429Done);
     CHECK(SGLyricsHostRateLimitUntil(@"apic-appmobile.musixmatch.com") > 0 && c429.rateLimitUntil > 0);
     CHECK(!sg_translations[[tr429 stringByAppendingString:@"|es"]]);
+    SGLyricsResetHostRateLimits();
+    translationsExpired = YES;
+    NSDate *oldTranslation = storedTranslationDate = [NSDate dateWithTimeIntervalSinceNow:-31 * 86400];
+    SGMusixmatchForget(trShared);
+    __block BOOL staleDone = NO;
+    SGMusixmatchTranslationsIn(nil, trShared, @"es", ^(NSDictionary *found, NSDate *at) {
+        CHECK([found[@"hello"] isEqual:@"Hola"] && [at isEqual:oldTranslation]);
+        staleDone = YES;
+    });
+    waitFor(&staleDone);
+    translationsExpired = NO;
+    storedTranslations = nil;
 
     // An HTTP cooldown is not a credential refusal.
     SGLyricsResetHostRateLimits();

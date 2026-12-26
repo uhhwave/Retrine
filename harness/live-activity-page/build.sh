@@ -11,7 +11,7 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     -I"$SRC" -isysroot "$SDK" -Wall -Werror -Wno-deprecated-declarations \
     "$(dirname "$0")/main.m" "$(dirname "$0")/stubs.m" "$(dirname "$0")/../scene.m" \
     "$SRC"/Shared/LiveActivity/LiveActivitySettings.m "$SRC"/Shared/LiveActivity/SGLiveActivityPreview.m \
-    "$SRC"/Settings/SGPage.m "$SRC"/Settings/SGPageStyle.m "$SRC"/Settings/SGModPage.m "$SRC"/Settings/SGSettingsSearch.m "$SRC"/Settings/SGSettingsIndex.m "$SRC"/Settings/SGGlowSwitch.m \
+    "$SRC"/Settings/SGPage.m "$SRC/Settings/SGRestartBar.m" "$SRC"/Settings/SGPageStyle.m "$SRC"/Settings/SGModPage.m "$SRC/Settings/SGPictureCell.m" "$SRC"/Settings/SGSettingsSearch.m "$SRC"/Settings/SGSettingsIndex.m "$SRC"/Settings/SGGlowSwitch.m \
     "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGLocalize.m "$SRC"/Core/SGGlass.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m \
     "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation \
@@ -45,6 +45,6 @@ SDK=$(xcrun --sdk macosx --show-sdk-path)
 sed 's/^%ctor {/static void launchProducer(void) {/' "$SRC/Shared/LiveActivity/LiveActivity.x" > "$OUT/producer.inc"
 xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -fobjc-arc -Wall -Werror \
-    -I"$SRC" -I"$SRC/Shared/LiveActivity" -I"$OUT" "$(dirname "$0")/producer.m" \
+    -I"$SRC" -I"$SRC/Shared/LiveActivity" -I"$OUT" "$(dirname "$0")/producer.m" "$SRC/Shared/Player/PlayerVoice.m" \
     -framework UIKit -framework MediaPlayer -framework CoreGraphics -o "$OUT/producer"
 "$OUT/producer"

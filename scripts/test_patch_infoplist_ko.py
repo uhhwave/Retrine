@@ -70,6 +70,36 @@ class PermissionStringsTests(unittest.TestCase):
                     self.assertIn("динаміків", data["NSLocalNetworkUsageDescription"])
             self.assertFalse((app / "ukr.lproj/InfoPlist.strings").exists())
 
+    def test_polish_prompts_match_only_pl_language_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp)
+            (app / "Info.plist").write_bytes(plistlib.dumps({}))
+            locales = ("pl", "pl-PL", "pl_PL")
+            for locale in (*locales, "pls"):
+                (app / f"{locale}.lproj").mkdir()
+            localize.patch(app, "Payload/Test.app/", app)
+            for locale in locales:
+                with self.subTest(locale=locale):
+                    data = localize.load_strings((app / f"{locale}.lproj/InfoPlist.strings").read_bytes())
+                    self.assertIn("ruchy głowy", data["NSMotionUsageDescription"])
+                    self.assertIn("głośników", data["NSLocalNetworkUsageDescription"])
+            self.assertFalse((app / "pls.lproj/InfoPlist.strings").exists())
+
+    def test_italian_prompts_match_only_it_language_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp)
+            (app / "Info.plist").write_bytes(plistlib.dumps({}))
+            locales = ("it", "it-IT", "it_IT")
+            for locale in (*locales, "ita"):
+                (app / f"{locale}.lproj").mkdir()
+            localize.patch(app, "Payload/Test.app/", app)
+            for locale in locales:
+                with self.subTest(locale=locale):
+                    data = localize.load_strings((app / f"{locale}.lproj/InfoPlist.strings").read_bytes())
+                    self.assertIn("movimenti della testa", data["NSMotionUsageDescription"])
+                    self.assertIn("altoparlanti", data["NSLocalNetworkUsageDescription"])
+            self.assertFalse((app / "ita.lproj/InfoPlist.strings").exists())
+
     def test_no_partial_table_for_malformed_tail(self):
         for tail in ('"open', "/* unfinished", 'x="y"', 'x="\\U00gg";', 'x=;', '}'):
             with self.subTest(tail=tail), self.assertRaises(ValueError):

@@ -199,21 +199,54 @@ static void recordContinue(id object, SEL selector, id<UITimingCurveProvider> ti
 
 @interface CompactPan : UIPanGestureRecognizer
 @property (nonatomic) CGFloat progress, velocity;
+@property (nonatomic) BOOL presenting;
 @property (nonatomic) UIGestureRecognizerState testState;
 @end
 @implementation CompactPan
-- (CGPoint)translationInView:(UIView *)view { return CGPointMake(0, self.progress * 697 + 41); }
+- (CGPoint)translationInView:(UIView *)view {
+    return CGPointMake(0, self.presenting ? -self.progress * self.view.window.bounds.size.height : self.progress * 697 + 41);
+}
 - (CGPoint)velocityInView:(UIView *)view { return CGPointMake(0, self.velocity * 697); }
 - (UIGestureRecognizerState)state { return self.testState; }
 @end
 
-@interface _TtC19MainUI_TabBarUIImpl25CompactGestureCoordinator : NSObject
+@interface CompactDelegate : NSObject {
+@public
+    _TtC19MainUI_TabBarUIImpl24CompactOverlayTransition *activeTransition;
+}
+@end
+@implementation CompactDelegate
+@end
+
+@interface _TtC19MainUI_TabBarUIImpl25CompactGestureCoordinator : NSObject {
+@public
+    CompactDelegate *transitioningDelegate;
+}
 @property (nonatomic, strong) _TtC19MainUI_TabBarUIImpl24CompactOverlayTransition *transition;
 @property (nonatomic) BOOL cancel;
+@property (nonatomic, strong) CompactContext *presentation;
+- (void)handlePresentPan:(CompactPan *)pan;
 - (void)handleDismissPan:(CompactPan *)pan;
 - (void)scrollPanAction:(CompactPan *)pan;
 @end
 @implementation _TtC19MainUI_TabBarUIImpl25CompactGestureCoordinator
+- (void)handlePresentPan:(CompactPan *)pan {
+    CGFloat height = pan.view.window.bounds.size.height;
+    CGFloat y = [pan translationInView:pan.view].y;
+    if (pan.state == UIGestureRecognizerStateBegan) {
+        transitioningDelegate = [CompactDelegate new];
+        transitioningDelegate->activeTransition = self.transition;
+        [self.transition startInteractiveTransition:self.presentation];
+    } else if (transitioningDelegate && transitioningDelegate->activeTransition) {
+        if (pan.state == UIGestureRecognizerStateChanged) {
+            self.transition->animator.fractionComplete = MIN(1, MAX(0, -y / height));
+        } else {
+            CGFloat vy = [pan velocityInView:pan.view].y;
+            [self.transition releaseCancelling:pan.state != UIGestureRecognizerStateEnded || vy > 0 || -(y + vy) / height <= .1];
+            transitioningDelegate->activeTransition = nil;
+        }
+    } else HARNESS_FAIL(@"orphaned presentation callback");
+}
 - (void)handleDismissPan:(CompactPan *)pan {
     if (pan.state == UIGestureRecognizerStateChanged) {
         self.transition->animator.fractionComplete = [pan translationInView:pan.view].y / 697;
@@ -254,6 +287,7 @@ static void afterFrames(void (^block)(void)) {
 @property (nonatomic, strong) id observedTarget;
 @property (nonatomic) SEL observedTick;
 @property (nonatomic) BOOL regular;
+@property (nonatomic) BOOL pullFromBar;
 @property (nonatomic) NSInteger variant;
 @property (nonatomic) NSInteger moveIndex;
 @property (nonatomic) CGFloat lastTop;
@@ -427,11 +461,26 @@ static void afterFrames(void (^block)(void)) {
     self.coordinator = [_TtC19MainUI_TabBarUIImpl25CompactGestureCoordinator new];
     self.coordinator.transition = self.transition;
     self.pan = [CompactPan new];
-    [context.from.view addGestureRecognizer:self.pan];
+    self.pan.presenting = self.pullFromBar;
+    [(self.pullFromBar ? card : context.from.view) addGestureRecognizer:self.pan];
     self.observedLink = nil;
     self.observedTarget = nil;
     [self observeLinksDuring:^{
-        if (interactive) [self.transition startInteractiveTransition:context];
+        if (self.pullFromBar) {
+            self.coordinator.presentation = context;
+            sg_pullUp = NO;
+            self.pan.testState = UIGestureRecognizerStateBegan;
+            [self.coordinator handlePresentPan:self.pan];
+            sg_pullUp = YES;
+            self.pan.testState = UIGestureRecognizerStateChanged;
+            [self.coordinator handlePresentPan:self.pan];
+            self.pan.testState = UIGestureRecognizerStateEnded;
+            [self.coordinator handlePresentPan:self.pan];
+            HARNESS_CHECK(!self.coordinator->transitioningDelegate && !self.transition->animator);
+            self.pan.testState = UIGestureRecognizerStateBegan;
+            [self.coordinator handlePresentPan:self.pan];
+            sg_pullUp = NO;
+        } else if (interactive) [self.transition startInteractiveTransition:context];
         else [self.transition animateTransition:context];
     }];
     HARNESS_CHECK(context.captureClaim);
@@ -453,12 +502,25 @@ static void afterFrames(void (^block)(void)) {
     self.pan.progress = p;
     self.pan.velocity = velocity;
     self.pan.testState = UIGestureRecognizerStateChanged;
-    [self.coordinator scrollPanAction:self.pan];
+    if (self.pullFromBar) [self.coordinator handlePresentPan:self.pan];
+    else [self.coordinator scrollPanAction:self.pan];
     if (self.native) self.native->animator.fractionComplete = p;
 }
 - (CGRect)drawn:(UIView *)view {
     CALayer *shown = view.layer.presentationLayer;
     return shown ? [shown convertRect:shown.bounds toLayer:self.window.layer.presentationLayer] : CGRectNull;
+}
+- (CALayer *)cardShadow {
+    for (CALayer *field in self.context.containerView.layer.sublayers) {
+        if ([field.mask isKindOfClass:CAShapeLayer.class] && field.sublayers.firstObject.shadowPath)
+            return field.sublayers.firstObject;
+    }
+    return nil;
+}
+- (UIView *)landingControls {
+    for (UIView *view in self.context.containerView.subviews)
+        if (SGIsGlassSurface(view.subviews.firstObject) && view.subviews.count > 1) return view.subviews[1];
+    return nil;
 }
 - (UIView *)face {
     for (UIView *v in self.context.containerView.subviews.reverseObjectEnumerator) {
@@ -549,7 +611,7 @@ static void afterFrames(void (^block)(void)) {
             [self drag:.53 velocity:2];
             [self release:YES then:^{
                 checkCoverPixels(self.context.containerView.layer, CGRectMake(24,115,342,342), @"rest after cancellation");
-                [self nearEnd:.99];
+                [self landingFocus];
             }];
         }
     });
@@ -578,6 +640,26 @@ static void afterFrames(void (^block)(void)) {
         next();
     });
 }
+- (void)landingFocus {
+    [self fixtureInteractive:YES opening:NO];
+    [self drag:.94 velocity:1];
+    HarnessWhen(@"landing content emerges under the fading sheet", ^BOOL {
+        return fabs(self.face.layer.bounds.size.height - 66.666368) < .15;
+    }, ^{
+        UIView *controls = self.landingControls;
+        nearValue([[controls.layer valueForKeyPath:@"filters.sgrMorphArrival.inputRadius"] doubleValue], 3.3721, @"mini blur");
+        HARNESS_CHECK(fabs(controls.transform.a - .971899) < .001);
+        [self drag:1 velocity:1];
+        HarnessWhen(@"landing fully focused", ^BOOL {
+            return self.face.layer.bounds.size.height == 56 && controls.layer.filters.count == 0;
+        }, ^{
+            HARNESS_CHECK(CGAffineTransformIsIdentity(controls.transform));
+            [self.transition->animator stopAnimation:YES];
+            HARNESS_CHECK(!self.cardShadow && !self.landingControls);
+            [self nearEnd:.99];
+        });
+    });
+}
 - (void)nearEnd:(CGFloat)p {
     [self fixtureInteractive:YES opening:NO];
     self.context.reenterOnRelease = YES;
@@ -593,7 +675,8 @@ static void afterFrames(void (^block)(void)) {
             nearValue(art.origin.x, 16, @"mini thumbnail left");
             nearValue(art.origin.y, 705, @"mini thumbnail top");
             nearValue(art.size.width, 40, @"mini thumbnail size");
-            nearValue(self.flyer.layer.presentationLayer.cornerRadius, 20, @"mini thumbnail radius");
+            CALayer *sleeve = self.flyer.layer.presentationLayer;
+            nearValue(sleeve.cornerRadius * sleeve.transform.m11, 20, @"mini thumbnail radius");
             HARNESS_CHECK(self.flyingDisc.layer.presentationLayer.opacity == 0);
         }
         [self release:NO then:^{
@@ -734,7 +817,7 @@ static void afterFrames(void (^block)(void)) {
         if (variant == 4) HARNESS_CHECK(!self.flyingDisc && self.flyer.layer.presentationLayer.opacity == 0);
         if (running) [self.transition releaseCancelling:NO];
         [self.transition->animator stopAnimation:YES];
-        HARNESS_CHECK(!activeMorphs.count);
+        HARNESS_CHECK(!activeMorphs.count && !self.cardShadow);
         HARNESS_CHECK(!self.context.from.view.layer.mask && !self.transition->npbSnapshotView.layer.mask &&
             !self.face && !self.flyer && !self.flyingDisc && !sg_coverHeld && !transitionLinks.count && !sg_claims.count);
         afterFrames(^{
@@ -830,7 +913,7 @@ static void afterFrames(void (^block)(void)) {
             self.coordinator.transition = self.transition;
             [self.transition startInteractiveTransition:close];
             UIImageView *closeArt = self.flyer;
-            HARNESS_CHECK(!oldArt.superview && closeArt && overlay.layer.mask && sg_coverHeld);
+            HARNESS_CHECK(!oldArt.superview && closeArt && overlay.layer.mask && !overlay.layer.filters.count && sg_coverHeld);
             SEL tick = self.observedTick, finish = NSSelectorFromString(@"finish");
             ((void (*)(id,SEL,id))[self.observedTarget methodForSelector:tick])(self.observedTarget,tick,self.observedLink);
             ((void (*)(id,SEL))[self.observedTarget methodForSelector:finish])(self.observedTarget,finish);
@@ -1151,6 +1234,11 @@ static void afterFrames(void (^block)(void)) {
     }, ^{
         CGRect drawn = [self drawn:overlay];
         CGFloat t = 1 - drawn.origin.y / 697;
+        CALayer *shade = self.cardShadow.presentationLayer;
+        HARNESS_CHECK(shade.shadowPath && CGPathGetBoundingBox(shade.shadowPath).size.height > 650);
+        HARNESS_CHECK(shade.shadowOpacity < .05);
+        HARNESS_CHECK([[overlay.layer.presentationLayer valueForKeyPath:@"filters.sgrMorphArrival.inputRadius"] doubleValue] < 2);
+        HARNESS_CHECK([self drawn:self.flyingDisc].size.width > 85);
         CGFloat expectedW = 40 + (342 - 40) * t;
         CGFloat expectedY = 705 + (115 - 705) * t;
         CGRect art = [self drawn:self.flyer];
@@ -1253,7 +1341,8 @@ static void afterFrames(void (^block)(void)) {
     self.regular = regular;
     sg_reduced = !regular;
     [self fixtureInteractive:NO opening:NO];
-    HARNESS_CHECK(!self.context.from.view.layer.mask && !self.observedLink && !sg_claims.count);
+    HARNESS_CHECK(!self.context.from.view.layer.mask && !self.observedLink && !sg_claims.count &&
+                  !self.context.from.view.layer.filters.count && !self.cardShadow);
     HarnessWhen(@"unmodified Spotify tap", ^BOOL { return self.context.completed; }, ^{
         HARNESS_CHECK(self.context.completions == 1 && self.context.result);
         if (!regular) [self fallback:YES];
@@ -1276,6 +1365,67 @@ static void afterFrames(void (^block)(void)) {
         exit(0);
     });
 }
+- (void)pullUp:(BOOL)cancel {
+    self.pullFromBar = YES;
+    [self fixtureInteractive:YES opening:YES];
+    UIView *player = self.context.to.view;
+    HARNESS_CHECK(self.coordinator->transitioningDelegate && self.coordinator->transitioningDelegate->activeTransition == self.transition);
+    [self drag:.5 velocity:-1];
+    HarnessWhen(@"native up-pan drives half-open player", ^BOOL {
+        return fabs([self drawn:liveField].size.width - 382) < .15;
+    }, ^{
+        nearValue([[player.layer valueForKeyPath:@"filters.sgrMorphArrival.inputRadius"] doubleValue], 4, @"half-open player blur");
+        CALayer *shade = self.cardShadow;
+        HARNESS_CHECK(shade.shadowPath && fabs(shade.shadowOpacity * shade.superlayer.opacity - .05) < .001);
+        nearValue(CGPathGetBoundingBox(shade.shadowPath).size.height, 450, @"card shadow follows height");
+        nearValue(shade.shadowRadius, 6, @"shadow softening");
+        nearValue(shade.shadowOffset.height, 2, @"shadow offset");
+        if (SGRedesignAvailable()) {
+            nearValue([self drawn:self.flyer].size.width, 183.5611, @"independent sleeve growth");
+            nearValue([self drawn:self.flyingDisc].size.width, 70, @"independent disc growth");
+            HARNESS_CHECK(fabs(self.landingControls.transform.a - .975) < .001);
+        }
+        [self drag:1 + 100 / self.window.bounds.size.height velocity:-1];
+        HarnessWhen(@"upward pull past paused endpoint", ^BOOL {
+            return fabs(CGRectGetMinY([self drawn:liveField]) + 30.463766) < .15;
+        }, ^{
+            nearValue(CGRectGetMaxY([self drawn:liveField]), 844, @"no exposed bottom edge");
+            HARNESS_CHECK(!player.layer.filters.count && shade.shadowOpacity == 0);
+            [self drag:.75 velocity:1];
+            HarnessWhen(@"reversal brings blur back", ^BOOL {
+                return fabs([self drawn:liveField].size.width - 386) < .15;
+            }, ^{
+                nearValue([[player.layer valueForKeyPath:@"filters.sgrMorphArrival.inputRadius"] doubleValue], 2, @"reversed player blur");
+                HARNESS_CHECK(fabs(shade.shadowOpacity * shade.superlayer.opacity - .0125) < .001);
+                [self drag:1 + 1000 / self.window.bounds.size.height velocity:-1];
+                HarnessWhen(@"saturated pull", ^BOOL {
+                    return fabs(CGRectGetMinY([self drawn:liveField]) + 40) < .15;
+                }, ^{
+                    HARNESS_CHECK(!player.layer.filters.count && shade.shadowOpacity == 0);
+                    CATransform3D held = player.layer.sublayerTransform;
+                    self.pan.velocity = cancel ? 1 : -1;
+                    self.pan.testState = UIGestureRecognizerStateEnded;
+                    [self.coordinator handlePresentPan:self.pan];
+                    HARNESS_CHECK(!self.coordinator->transitioningDelegate->activeTransition);
+                    SEL tick = self.observedTick;
+                    ((void (*)(id,SEL,id))[self.observedTarget methodForSelector:tick])(self.observedTarget,tick,self.observedLink);
+                    HARNESS_CHECK(CATransform3DEqualToTransform(player.layer.sublayerTransform, held));
+                    HarnessWhen(@"native open resolves after release", ^BOOL {
+                        return self.context.completed && !player.layer.mask;
+                    }, ^{
+                        HARNESS_CHECK(self.context.result != cancel && !player.layer.filters.count &&
+                                      !self.cardShadow && !transitionLinks.count && CATransform3DIsIdentity(player.layer.sublayerTransform));
+                        sg_pullUp = YES;
+                        self.pullFromBar = NO;
+                        if (cancel) [self pullUp:NO];
+                        else if (SGRedesignAvailable()) [self startCloseChecks];
+                        else [self legacyTerminal:0];
+                    });
+                });
+            });
+        });
+    });
+}
 - (void)run {
     class_replaceMethod(UIScreen.class, NSSelectorFromString(@"_displayCornerRadius"),
                         imp_implementationWithBlock(^CGFloat(id screen) { return 55; }), "d@:");
@@ -1287,10 +1437,9 @@ static void afterFrames(void (^block)(void)) {
     transitionLinks = [NSMutableSet set];
     Method invalidate = class_getInstanceMethod(CADisplayLink.class,@selector(invalidate));
     invalidateUIKit = (void *)method_setImplementation(invalidate,(IMP)recordInvalidate);
-    if (!SGRedesignAvailable()) {
-        [self legacyTerminal:0];
-        return;
-    }
+    [self pullUp:YES];
+}
+- (void)startCloseChecks {
     [self fixtureInteractive:YES opening:NO];
     HARNESS_CHECK(self.declaredDuration == .30 && self.transition->animator.duration == self.declaredDuration);
     CADisplayLink *motion = [CADisplayLink displayLinkWithTarget:self selector:@selector(movingFrame:)];
@@ -1337,6 +1486,7 @@ static void afterFrames(void (^block)(void)) {
             HARNESS_CHECK(!activeMorphs.count);
             HARNESS_CHECK(!transitionLinks.count && !overlay.layer.mask && !sg_claims.count && !sg_coverHeld && !disc.window && !glass.window);
             HARNESS_CHECK(self.context.result == !cancel);
+            HARNESS_CHECK(!self.cardShadow && !overlay.layer.filters.count);
             if (path < 4) [self legacyTerminal:path+1];
             else [self legacyDrag:NO];
         });

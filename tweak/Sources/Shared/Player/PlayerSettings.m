@@ -4,6 +4,7 @@
 #import "PlayerSettings.h"
 #import "DJQueue.h"
 #import "SleepTimer.h"
+#import "EpisodeStep.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/LockScreenLyrics/LockScreenLyrics.h"
 #import "Shared/Lyrics/Lyrics.h"
@@ -14,18 +15,26 @@ SGModSection *SGDJSettingsSection(void) {
     SGModRow *button = SGSwitchRow(SGL(@"settings.dj.button", @"Next DJ Set button"),
         SGL(@"settings.dj.button_detail", @"Show Next DJ Set beside Edit in the DJ queue"), SGKeyDJQueuePickButton);
     button.waitsOn = SGKeyDJQueue;
+    button.appliesAtOnce = YES;
     button.visible = ^BOOL { return SGEnabled(SGKeyDJQueue); };
     NSArray *modes = @[SGL(@"settings.dj.skip", @"Skip to next DJ segment"), SGL(@"settings.dj.request", @"Let DJ pick (request)")];
-    SGModRow *action = SGChoiceRow(SGL(@"settings.dj.action", @"Next DJ Set action"),
+    SGModRow *action = SGPickRow(SGL(@"settings.dj.action", @"Next DJ Set action"),
         SGL(@"settings.dj.action_detail", @"Choose what the queue button does"), SGKeyDJQueueSetMode,
         modes, SGDJQueueSetModeSkip);
     SGSearchKeywords(action, [modes componentsJoinedByString:@" "]);
+    action.appliesAtOnce = YES;
     action.visible = ^BOOL { return SGEnabled(SGKeyDJQueue) && SGEnabled(SGKeyDJQueuePickButton); };
     action.choiceNotes = @[SGL(@"settings.dj.skip_note", @"Start the next segment without sending a request."),
         SGL(@"settings.dj.request_note", @"Ask DJ for a new mix based on your taste. The request is sent in English.")];
     SGSearchKeywords(queue, SGL(@"settings.dj.keywords", @"AI DJ reorder remove upcoming tracks"));
     return SGNotedSection(SGL(@"settings.dj.section", @"DJ"), @[queue, button, action],
         SGL(@"settings.dj.footer", @"Reorder or remove tracks on Spotify's DJ queue page. Restart after changing DJ queue. The button and its action update immediately."));
+}
+
+SGModRow *SGEpisodeStepRow(void) {
+    SGModRow *row = SGSwitchRow(SGL(@"settings.episode_step.title", @"Rewind after a pause"),
+        SGL(@"settings.episode_step.subtitle", @"Podcasts and audiobooks rewind 5 seconds after 5 minutes, 10 after an hour and 15 after six hours. If a sleep timer stops an episode, Retrine offers to return to where you set it even with this off."), SGKeyEpisodeStep);
+    return SGWithSymbol(SGAppliesAtOnce(row), @"gobackward");
 }
 
 // The sleep timer's fade, under either look and on every iOS: the Live Activity's Timer tab, the Sleep Timer
@@ -35,7 +44,7 @@ SGModSection *SGPlaybackRulesSection(SGModRow *blockedArtists, SGModRow *blocked
     SGModRow *fade = SGMenuRow(SGL(@"settings.playback.timer_fade", @"Sleep timer fade-out"), fades,
                               ^NSString *{ return fades[(NSUInteger)SGSleepTimerFadeChoice()]; },
                               ^(NSInteger index) { SGSetInt(SGKeySleepTimerFade, index); });
-    fade.subtitle = SGL(@"settings.player.sleep_fade.subtitle", @"While Labs' Fade out is forced on, Spotify's own timer fades its own way.");
+    fade.subtitle = SGL(@"settings.player.sleep_fade.note", @"When Spotify’s own fade out is on in Labs, Spotify controls its own timer.");
     SGSearchIdentified(fade, SGKeySleepTimerFade);
     SGModRow *keepPaused = SGOptionRow(SGL(@"settings.player.keep_paused.title", @"Stay paused on skip"),
                                        SGL(@"settings.player.keep_paused.subtitle", @"Keep playback paused when skipping on this device"),
@@ -51,10 +60,11 @@ SGModSection *SGPlaybackRulesSection(SGModRow *blockedArtists, SGModRow *blocked
 // own lock screen artwork stay on the All flags page: the Artwork section is the mod's.
 UIViewController *SGLockScreenWidgetPage(void) {
     SGModRow *likes = SGFlagRow(SGL(@"settings.player.like_dislike.title", @"Like and dislike buttons"), @"ios-feature-lockscreen.like_dislike_enabled");
-    likes.subtitle = SGL(@"settings.player.like_dislike.subtitle", @"Off and locked while Switch with the star is on: the star takes their place");
+    likes.subtitle = SGL(@"settings.player.like_dislike.note", @"Off and locked while the star button switches artwork and lyrics");
     SGModRow *line = SGChoiceRow(SGL(@"settings.player.lyrics_line.title", @"Lyrics line"), SGL(@"settings.player.lyrics_line.subtitle", @"A line without a translation shows the original"),
                                  SGKeyLockScreenLyricsLine, @[SGL(@"settings.player.lyrics_line.choice.original", @"Original"), SGL(@"settings.player.lyrics_line.choice.translation", @"Translation")], SGLockScreenLyricsLineOriginal);
     line.visible = ^BOOL { return SGFlag(SGKeyLockScreenLyrics, NO); };
+    line.appliesAtOnce = YES;
     return [[SGModPage alloc] initWithTitle:SGL(@"settings.player.lockscreen.title", @"Lock screen") intro:SGRestartNote sections:@[
         SGSection(SGL(@"settings.player.widget.header", @"Widget"), @[SGLockScreenLyricsRow(), line, likes]),
         SGSection(SGL(@"settings.player.artwork.header", @"Artwork"), SGLockScreenMotionRows()),

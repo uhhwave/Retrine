@@ -15,6 +15,7 @@
 #import "SGPlayLog.h"
 #import "SGTopCharts.h"
 #import "SGRecap.h"
+#import "OtherDevices.h"
 
 static BOOL sg_importing;
 
@@ -83,11 +84,13 @@ static void showAlert(NSString *title, NSString *message) {
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.ok", @"OK") style:UIAlertActionStyleCancel handler:nil]];
     present(alert);
 }
-static SGModSection *topSection(NSString *title, NSArray<SGStatEntry *> *entries) {
+static SGModSection *topSection(NSString *title, NSArray<SGStatEntry *> *entries, SGChartKind kind) {
     NSMutableArray<SGModRow *> *rows = [NSMutableArray array];
     [entries enumerateObjectsUsingBlock:^(SGStatEntry *entry, NSUInteger i, BOOL *stop) {
         NSString *plays = SGStatsPlays(entry.plays);
-        SGModRow *row = SGStatRow([NSString stringWithFormat:SGL(@"settings.stats.rank_format", @"%lu. %@"), (unsigned long)i + 1, entry.name], ^NSString *{ return plays; });
+        SGModRow *row = SGPageRow([NSString stringWithFormat:SGL(@"settings.stats.rank_format", @"%lu. %@"), (unsigned long)i + 1, entry.name],
+            ^UIViewController *{ return SGStatsOnePage(kind, nil, entry.name, entry.detail); });
+        row.value = ^NSString *{ return plays; };
         row.subtitle = entry.detail;
         [rows addObject:row];
     }];
@@ -113,45 +116,6 @@ static UIViewController *hoursPage(NSArray<SGStatEntry *> *hours) {
         intro:SGL(@"settings.stats.hours.intro", @"Each play and its listening time count in the local hour when it ended. Repeated daylight-saving hours are combined.")
         sections:@[SGSection(nil, rows)] footer:nil];
 }
-static UIViewController *periodPage(NSString *title, int64_t since) {
-    SGModSection *summary = SGSection(nil, @[SGStatRow(SGL(@"settings.stats.status.loading", @"Loading…"), nil)]);
-    SGModSection *tracks = SGSection(SGL(@"settings.stats.section.top_tracks", @"Top tracks"), @[]), *artists = SGSection(SGL(@"settings.stats.section.top_artists", @"Top artists"), @[]), *albums = SGSection(SGL(@"settings.stats.section.top_albums", @"Top albums"), @[]);
-    SGModPage *page = [[SGModPage alloc] initWithTitle:title intro:nil sections:@[summary, tracks, artists, albums] footer:nil];
-    __weak SGModPage *weakPage = page;
-    [SGListeningLog() loadWithCompletion:^{
-        if (SGListeningLog().loadError) {
-            SGModRow *error = SGStatRow(SGL(@"settings.stats.error.load", @"Could not load history"), nil);
-            error.subtitle = SGListeningLog().loadError.localizedDescription;
-            summary.rows = @[error];
-            [weakPage refreshVisibility];
-            UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, error.title);
-            return;
-        }
-        NSArray *snapshot = [SGListeningLog().plays copy];
-        NSCalendar *calendar = [NSCalendar.currentCalendar copy];
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            SGStats *stats = SGStatsSince(snapshot, since, 25);
-            NSArray *hours = SGHourlyStats(snapshot, since, calendar);
-            dispatch_async(dispatch_get_main_queue(), ^{
-                SGModPage *page = weakPage;
-                if (!page) return;
-                NSString *time = SGStatsDuration(stats.ms), *plays = SGStatsPlays(stats.plays);
-                summary.rows = @[
-                    SGStatRow(SGL(@"settings.stats.row.listening_time", @"Listening time"), ^NSString *{ return time; }),
-                    SGStatRow(SGL(@"settings.stats.row.plays", @"Plays"), ^NSString *{ return plays; }),
-                    SGPageRow(SGL(@"settings.stats.row.by_hour", @"By hour of day"), ^UIViewController *{ return hoursPage(hours); })];
-                tracks.rows = topSection(SGL(@"settings.stats.section.top_tracks", @"Top tracks"), stats.tracks).rows;
-                artists.rows = topSection(SGL(@"settings.stats.section.top_artists", @"Top artists"), stats.artists).rows;
-                albums.rows = topSection(SGL(@"settings.stats.section.top_albums", @"Top albums"), stats.albums).rows;
-                [page refreshVisibility];
-                [page.tableView reloadData];
-                UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, stats.plays ? SGL(@"settings.stats.a11y.loaded", @"History loaded") : SGL(@"settings.stats.a11y.no_plays", @"No plays in this period"));
-            });
-        });
-    }];
-    return page;
-}
-
 #pragma mark - dates
 
 NSDateFormatter *SGStatsDateFormatter(NSCalendar *calendar, NSString *template) {
@@ -164,7 +128,7 @@ NSDateFormatter *SGStatsDateFormatter(NSCalendar *calendar, NSString *template) 
 }
 
 NSString *SGStatsCacheKey(NSDateInterval *interval, NSCalendar *calendar, NSUInteger playsGeneration, NSUInteger plays) {
-    return [NSString stringWithFormat:@"%.0f %.0f %@ %@ %lu %lu %lu", interval.startDate.timeIntervalSince1970, interval.endDate.timeIntervalSince1970,
+    return [NSString stringWithFormat:@"%lu %.0f %.0f %@ %@ %lu %lu %lu", (unsigned long)SGOtherRevision(), interval.startDate.timeIntervalSince1970, interval.endDate.timeIntervalSince1970,
             calendar.calendarIdentifier, calendar.timeZone.name, (unsigned long)calendar.firstWeekday, (unsigned long)playsGeneration, (unsigned long)plays];
 }
 
@@ -457,6 +421,7 @@ static UIButton *stepButton(NSString *symbol) {
 // A top list's first five, each read as one element; the See all row under it opens the rest.
 @interface SGTopListCell : UITableViewCell
 @property (nonatomic, copy) NSArray<SGStatEntry *> *entries;   // nil while loading
+@property (nonatomic, copy) void (^open)(SGStatEntry *);
 - (void)render;
 @end
 @implementation SGTopListCell {
@@ -520,7 +485,22 @@ static UIButton *stepButton(NSString *symbol) {
             [_stack addArrangedSubview:hairline];
         }
         NSString *title = [NSString stringWithFormat:SGL(@"settings.stats.rank_format", @"%lu. %@"), (unsigned long)i + 1, entry.name];
-        [_stack addArrangedSubview:[self lineWithTitle:title detail:entry.detail trailing:SGStatsPlays(entry.plays)]];
+        UIView *line = [self lineWithTitle:title detail:entry.detail trailing:SGStatsPlays(entry.plays)];
+        UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
+        button.accessibilityLabel = line.accessibilityLabel;
+        button.accessibilityValue = line.accessibilityValue;
+        line.isAccessibilityElement = NO;
+        line.userInteractionEnabled = NO;
+        line.translatesAutoresizingMaskIntoConstraints = NO;
+        [button addSubview:line];
+        [NSLayoutConstraint activateConstraints:@[
+            [line.leadingAnchor constraintEqualToAnchor:button.leadingAnchor],
+            [line.trailingAnchor constraintEqualToAnchor:button.trailingAnchor],
+            [line.topAnchor constraintEqualToAnchor:button.topAnchor],
+            [line.bottomAnchor constraintEqualToAnchor:button.bottomAnchor]]];
+        void (^open)(SGStatEntry *) = self.open;
+        [button addAction:[UIAction actionWithHandler:^(UIAction *action) { open(entry); }] forControlEvents:UIControlEventTouchUpInside];
+        [_stack addArrangedSubview:button];
     }
 }
 @end
@@ -539,6 +519,12 @@ static UIButton *stepButton(NSString *symbol) {
     self.tracksCell = [SGTopListCell new];
     self.artistsCell = [SGTopListCell new];
     self.albumsCell = [SGTopListCell new];
+    __weak SGListeningPage *weakSelf = self;
+    [@[self.tracksCell, self.artistsCell, self.albumsCell] enumerateObjectsUsingBlock:^(SGTopListCell *cell, NSUInteger kind, BOOL *stop) {
+        cell.open = ^(SGStatEntry *entry) {
+            [weakSelf.navigationController pushViewController:SGStatsOnePage((SGChartKind)kind, nil, entry.name, entry.detail) animated:YES];
+        };
+    }];
     SGPeriodCell *period = self.periodCell;
     [period.kinds addTarget:self action:@selector(kindPicked) forControlEvents:UIControlEventValueChanged];
     [period.previous addTarget:self action:@selector(stepBack) forControlEvents:UIControlEventTouchUpInside];
@@ -553,7 +539,9 @@ static UIButton *stepButton(NSString *symbol) {
         self.observing = YES;
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(historyChanged)
             name:SGPlayLogDidChangeNotification object:SGListeningLog()];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(historyChanged) name:SGOtherPlaysChanged object:nil];
     }
+    SGListeningAskOthers();
     if (self.refreshHistory) self.refreshHistory();
 }
 
@@ -561,6 +549,7 @@ static UIButton *stepButton(NSString *symbol) {
     [super viewDidDisappear:animated];
     if (self.observing) {
         [NSNotificationCenter.defaultCenter removeObserver:self name:SGPlayLogDidChangeNotification object:SGListeningLog()];
+        [NSNotificationCenter.defaultCenter removeObserver:self name:SGOtherPlaysChanged object:nil];
         self.observing = NO;
     }
 }
@@ -605,13 +594,14 @@ static UIButton *stepButton(NSString *symbol) {
     if (kind == NSNotFound || !self.stats.plays) return [super tableView:table viewForHeaderInSection:section];
     NSString *title = self.topSections[kind].title;
     UIButtonConfiguration *look = [UIButtonConfiguration plainButtonConfiguration];
-    look.attributedTitle = [[NSAttributedString alloc] initWithString:title.uppercaseString attributes:@{NSFontAttributeName: SGSubtitleFont()}];
-    look.image = [UIImage systemImageNamed:@"chevron.right" withConfiguration:[UIImageSymbolConfiguration configurationWithFont:SGSubtitleFont() scale:UIImageSymbolScaleSmall]];
+    look.attributedTitle = [[NSAttributedString alloc] initWithString:title attributes:@{NSFontAttributeName: SGSubtitleFont()}];
+    look.titleLineBreakMode = NSLineBreakByWordWrapping;
+    look.image = [UIImage systemImageNamed:@"chevron.forward" withConfiguration:[UIImageSymbolConfiguration configurationWithFont:SGSubtitleFont() scale:UIImageSymbolScaleSmall]];
     look.imagePlacement = NSDirectionalRectEdgeTrailing;
     look.imagePadding = 4;
     look.baseForegroundColor = SGGrey();
     // Where SGSectionHeader puts its words: 16 pt in, 7 pt over the card.
-    look.contentInsets = NSDirectionalEdgeInsetsMake(0, 16, 7, 16);
+    look.contentInsets = NSDirectionalEdgeInsetsMake(7, 16, 7, 16);
     __weak SGListeningPage *weakSelf = self;
     UIButton *heading = [UIButton buttonWithConfiguration:look primaryAction:[UIAction actionWithHandler:^(UIAction *action) {
         SGListeningPage *page = weakSelf;
@@ -620,8 +610,8 @@ static UIButton *stepButton(NSString *symbol) {
     }]];
     heading.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
     heading.contentVerticalAlignment = UIControlContentVerticalAlignmentBottom;
-    heading.frame = CGRectMake(0, 0, table.bounds.size.width, SGSectionHeaderHeight());
-    heading.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+    heading.titleLabel.numberOfLines = 0;
+    [heading.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
     heading.accessibilityLabel = title;
     heading.accessibilityHint = SGL(@"settings.stats.a11y.open_chart", @"Opens the chart for this period");
     heading.accessibilityTraits = UIAccessibilityTraitButton | UIAccessibilityTraitHeader;
@@ -995,7 +985,7 @@ UIViewController *SGListeningStatsPage(void) {
         };
         SGModRow *list = [SGModRow new];
         SGModRow *all = SGPageRow(SGL(@"settings.stats.see_all", @"See all"), ^UIViewController *{
-            return [[SGModPage alloc] initWithTitle:title intro:nil sections:@[topSection(weakPage.statsTitle, entries() ?: @[])] footer:nil];
+            return [[SGModPage alloc] initWithTitle:title intro:nil sections:@[topSection(weakPage.statsTitle, entries() ?: @[], (SGChartKind)i)] footer:nil];
         });
         all.visible = ^BOOL { return entries().count > 5; };
         [lists addObject:list];
@@ -1013,8 +1003,22 @@ UIViewController *SGListeningStatsPage(void) {
     recap.subtitle = recapSubtitle;
 
     NSString *allTimeTitle = SGL(@"settings.stats.period.all_time", @"All time");
-    SGModRow *allTime = SGPageRow(allTimeTitle, ^UIViewController *{ return periodPage(allTimeTitle, 0); });
+    SGModRow *(^range)(NSString *, NSInteger) = ^SGModRow *(NSString *title, NSInteger days) {
+        SGModRow *row = SGPageRow(title, ^UIViewController *{ return SGStatsPeriodPage(title, days); });
+        row.searchLinkOnly = YES;
+        return row;
+    };
+    SGModRow *allTime = range(allTimeTitle, 0);
     allTime.value = ^NSString *{ return read(@"allTime"); };
+    SGModRow *others = SGOptionRow(SGL(@"settings.stats.others", @"Plays from other devices"),
+        SGL(@"settings.stats.others.note", @"Checks Spotify’s recent plays up to once an hour when you open Listening stats. Repeats may be missing. Listening time counts only for songs that appear to have played in full. These plays aren’t exported."), SGKeyOtherPlays);
+    others.changed = ^(BOOL on) {
+        if (on) SGListeningAskOthers();
+        SGListeningPage *owner = weakPage;
+        if (owner.refreshHistory) owner.refreshHistory();
+    };
+    SGModRow *menus = SGOptionRow(SGL(@"settings.stats.menu", @"Your plays in menus"),
+        SGL(@"settings.stats.menu.note", @"Show Your plays in song, artist and album menus."), SGKeyStatsMenu);
     SGModRow *import = SGWithSymbol(SGStatActionRow(SGL(@"settings.stats.action.import", @"Import history"), SGL(@"settings.stats.action.import.subtitle", @"Retrine JSON or Spotify JSON/ZIP"),
         ^NSString *{ return sg_importing ? SGL(@"settings.stats.status.importing", @"Importing…") : nil; }, nil), @"square.and.arrow.down");
     SGModRow *folder = SGActionRow(SGL(@"settings.stats.action.import_folder", @"Import a folder"), SGL(@"settings.stats.action.import_folder.subtitle", @"JSON files in the selected folder and its subfolders"), nil);
@@ -1028,11 +1032,16 @@ UIViewController *SGListeningStatsPage(void) {
         tops[0], tops[1], tops[2],
         SGSection(nil, @[recap]),
         SGNotedSection(nil, @[
+            range(SGL(@"settings.stats.period.today", @"Today"), 1),
+            range(SGL(@"settings.stats.period.seven", @"Last 7 days"), 7),
+            range(SGL(@"settings.stats.period.thirty", @"Last 30 days"), 30),
+            range(SGL(@"settings.stats.period.year", @"Last 365 days"), 365),
+            range(SGL(@"settings.stats.period.dates", @"Choose dates"), -1),
             allTime,
             SGStatRow(SGL(@"settings.stats.row.plays", @"Plays"), ^NSString *{ return read(@"plays"); }),
             SGStatRow(SGL(@"settings.stats.row.history", @"History"), ^NSString *{ return read(@"status"); }),
         ], SGL(@"settings.stats.section.history.footer", @"Streaks use local calendar days when plays ended. A current streak can end yesterday until you listen today. Import Spotify's account or extended streaming history, or Retrine's own versioned history export. Duplicate plays are skipped. Large selections may need to be imported in smaller batches.")),
-        SGNotedSection(nil, @[SGSwitchRow(SGL(@"settings.stats.record.title", @"Record plays"), nil, SGKeyListeningStats)],
+        SGNotedSection(nil, @[SGSwitchRow(SGL(@"settings.stats.record.title", @"Record plays"), nil, SGKeyListeningStats), others, menus],
             SGL(@"settings.stats.record.footer", @"A play counts once it has run 30 seconds, or half of a shorter track. History stays on this phone unless you export it.")),
         SGSection(nil, @[import, folder, export]),
         SGSection(nil, @[erase]),
@@ -1067,7 +1076,7 @@ UIViewController *SGListeningStatsPage(void) {
             [page.tableView reloadData];
             return;
         }
-        [SGListeningLog() loadWithCompletion:^{
+        SGListeningRead(^(NSArray<SGPlay *> *snapshot) {
             SGListeningPage *page = weakPage;
             if (!page || page.generation != generation) return;
             if (SGListeningLog().loadError) {
@@ -1078,7 +1087,6 @@ UIViewController *SGListeningStatsPage(void) {
                 UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, values[@"status"]);
                 return;
             }
-            NSArray *snapshot = [SGListeningLog().plays copy];
             NSDate *now = NSDate.date;
             NSCalendar *calendar = [NSCalendar.currentCalendar copy];
             // The time zone or first weekday may have changed since the period was picked: the same period
@@ -1120,7 +1128,7 @@ UIViewController *SGListeningStatsPage(void) {
                     [page showSummary];
                 });
             });
-        }];
+        });
     };
     import.action = ^{ pickExport(weakPage, weakPage, NO); };
     folder.action = ^{ pickExport(weakPage, weakPage, YES); };

@@ -34,6 +34,7 @@
 UIView *SGRPlaylistPageOf(UIView *view) { return nil; }
 
 // The accent hook (SGRAccent.x): Spotify's green.
+#import "../shared/plain-check-stubs.h"
 UIColor *SGRAccentColor(void) { return nil; }
 BOOL SGMotionAppleMusicOn(void) { return YES; }
 // Shared/AlbumQueue: the album's ⋯ records its album; no album here.

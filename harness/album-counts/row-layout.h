@@ -83,6 +83,119 @@ static void checkRowLayout(UIView *page, BOOL rtl) {
         [row layoutIfNeeded];
         [cell layoutIfNeeded];
     };
+    UIView *host = [_TtC32CreativeWorkPlatform_TemplateKit28CreativeWorkTemplateListView new];
+    [page addSubview:host];
+    NSCollectionLayoutSize *size = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1]
+                                                                heightDimension:[NSCollectionLayoutDimension estimatedDimension:56]];
+    NSCollectionLayoutGroup *group = [NSCollectionLayoutGroup verticalGroupWithLayoutSize:size subitems:@[[NSCollectionLayoutItem itemWithLayoutSize:size]]];
+    UICollectionViewLayout *layout = [[UICollectionViewCompositionalLayout alloc] initWithSection:[NSCollectionLayoutSection sectionWithGroup:group]];
+    UICollectionView *list = [[UICollectionView alloc] initWithFrame:page.bounds collectionViewLayout:layout];
+    [host addSubview:list];
+    [list addSubview:cell];
+    UICollectionViewLayoutAttributes *natural = [UICollectionViewLayoutAttributes layoutAttributesForCellWithIndexPath:[NSIndexPath indexPathForItem:0 inSection:0]];
+    natural.size = cell.bounds.size;
+    NSString *longTitle = title.text, *longArtist = artist.text;
+    if (SGInt(@"spotifyglass.language", 0) == 3) {
+        title.text = @"Talk";
+        artist.text = @"Charli xcx, Addison Rae, A. G. Cook";
+        stack.hidden = YES;
+        SGRAlbumSetTitle(page, @"After Hours");
+        __block UILabel *count = nil, *number = nil;
+        waitFor(^BOOL{
+            [cell layoutIfNeeded];
+            for (UILabel *label in row.subviews)
+                if ([label isKindOfClass:UILabel.class] && [label.text isEqual:@"14"]) number = label;
+            return number.superview && sg_pendingMetadataReply;
+        });
+        CGFloat height = [cell preferredLayoutAttributesFittingAttributes:natural].size.height;
+        cell.bounds = CGRectMake(0, 0, 390, height);
+        [cell setNeedsLayout];
+        [cell layoutIfNeeded];
+        CGRect credits = [artist convertRect:artist.bounds toView:cell];
+        NSInteger lines = artist.numberOfLines;
+        BOOL (^stable)(void) = ^BOOL{
+            return artist.numberOfLines == lines && CGRectEqualToRect(credits, [artist convertRect:artist.bounds toView:cell]) &&
+                   [cell preferredLayoutAttributesFittingAttributes:natural].size.height == height;
+        };
+        expect(!showsSpotifyCount(row) && credits.size.width >= 220 && CGRectContainsRect(cell.bounds, credits),
+               @"Spanish pending row keeps full-width credits with hidden controls");
+        stack.hidden = NO;
+        settleRow();
+        expect(!showsSpotifyCount(row) && stable(), @"menu reveal preserves pending Spanish credit geometry and height");
+        deliverSpotifyCount();
+        waitFor(^BOOL{
+            [cell layoutIfNeeded];
+            for (UILabel *label in row.subviews)
+                if ([label isKindOfClass:UILabel.class] && [label.text isEqual:spotifyLine()]) count = label;
+            return count.superview != nil;
+        });
+        UILabel *full = [UILabel new];
+        full.font = count.font;
+        full.numberOfLines = 0;
+        full.text = @"Reproducciones de Spotify: 5,729,067,795";
+        CGSize needed = [full sizeThatFits:CGSizeMake(count.bounds.size.width, CGFLOAT_MAX)];
+        CGRect plays = [count convertRect:count.bounds toView:cell];
+        expect(stable() && CGRectGetMinY(plays) >= CGRectGetMaxY(credits) && CGRectContainsRect(cell.bounds, plays) &&
+               !CGRectIntersectsRect(stack.frame, count.frame) && needed.height <= plays.size.height && needed.width <= plays.size.width,
+               @"complete Spanish count fits below long credits without moving or rewrapping them");
+        artist.text = @"Rae";
+        [cell setNeedsLayout];
+        [cell layoutIfNeeded];
+        needed = [full sizeThatFits:CGSizeMake(count.bounds.size.width, CGFLOAT_MAX)];
+        expect(count.superview == row && needed.height <= count.bounds.size.height && needed.width <= count.bounds.size.width &&
+               CGRectContainsRect(row.bounds, count.frame) && !CGRectIntersectsRect(count.frame, stack.frame),
+               @"Spanish count fits in full before the saved and menu controls");
+        for (UILabel *label in @[title, artist]) {
+            CGRect text = [label convertRect:label.bounds toView:row];
+            expect(text.size.width >= label.intrinsicContentSize.width && CGRectContainsRect(row.bounds, text) &&
+                   !CGRectIntersectsRect(text, number.frame) && !CGRectIntersectsRect(text, count.frame),
+                   @"two-digit ordinal and Spanish count leave readable metadata in either direction");
+        }
+        [cell prepareForReuse];
+        [host removeFromSuperview];
+        return;
+    }
+    title.text = @"30th Floor";
+    artist.text = @"Thaiboy Digital, Bladee";
+    saved.hidden = YES;
+    stack.hidden = !rtl;
+    CGRect placed = more.frame;
+    if (rtl) more.frame = CGRectZero;
+    [cell setNeedsLayout];
+    CGFloat first = [cell preferredLayoutAttributesFittingAttributes:natural].size.height;
+    CGSize creditSize = artist.bounds.size;
+    expect(first > 56 && artist.numberOfLines == 0 && creditSize.height >= 2 * artist.font.lineHeight,
+           @"first fit expands the artist before saved state arrives");
+    expect(!showsSpotifyCount(row), @"hidden or unplaced menu reserves space without painting a count");
+    stack.hidden = NO;
+    CGRect stackFrame = stack.frame;
+    stack.frame = CGRectZero;
+    more.frame = placed;
+    settleRow();
+    expect(!showsSpotifyCount(row) && CGSizeEqualToSize(creditSize, artist.bounds.size),
+           @"button bounds alone do not place the trailing stack");
+    stack.frame = stackFrame;
+    settleRow();
+    expect(CGSizeEqualToSize(creditSize, artist.bounds.size) &&
+           [cell preferredLayoutAttributesFittingAttributes:natural].size.height == first,
+           @"late menu preserves first-fit multiline credits before and after count delivery");
+    if (!rtl) {
+        expect(!showsSpotifyCount(row), @"pending count reserves space without painting a value");
+        deliverSpotifyCount();
+        waitFor(^BOOL{ [cell layoutIfNeeded]; return showsSpotifyCount(row); });
+    }
+    UIView *initial = nil;
+    for (UIView *v in row.subviews) if (showsSpotifyCount(v)) initial = v;
+    CGRect playsFrame = initial.frame;
+    saved.hidden = NO;
+    settleRow();
+    expect(showsSpotifyCount(row) && CGRectEqualToRect(playsFrame, initial.frame) && !CGRectIntersectsRect(playsFrame, stack.frame)
+           && CGSizeEqualToSize(creditSize, artist.bounds.size) && [cell preferredLayoutAttributesFittingAttributes:natural].size.height == first,
+           @"count and saved state leave the first artist wrap and menu slot intact");
+    [cell prepareForReuse];
+    [page addSubview:cell];
+    title.text = longTitle;
+    artist.text = longArtist;
     stack.hidden = YES;
     [cell setNeedsLayout];
     [cell layoutIfNeeded];
@@ -159,17 +272,7 @@ static void checkRowLayout(UIView *page, BOOL rtl) {
     settleRow();
     expect(showsSpotifyCount(row) && fitsCount() && title.bounds.size.width >= 180 && artist.bounds.size.width >= 180,
            @"unsaved long credits keep a readable column beside the count");
-    UIView *host = [_TtC32CreativeWorkPlatform_TemplateKit28CreativeWorkTemplateListView new];
-    [page addSubview:host];
-    NSCollectionLayoutSize *size = [NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1]
-                                                                heightDimension:[NSCollectionLayoutDimension estimatedDimension:56]];
-    NSCollectionLayoutGroup *group = [NSCollectionLayoutGroup verticalGroupWithLayoutSize:size subitems:@[[NSCollectionLayoutItem itemWithLayoutSize:size]]];
-    UICollectionViewLayout *layout = [[UICollectionViewCompositionalLayout alloc] initWithSection:[NSCollectionLayoutSection sectionWithGroup:group]];
-    UICollectionView *list = [[UICollectionView alloc] initWithFrame:page.bounds collectionViewLayout:layout];
-    [host addSubview:list];
     [list addSubview:cell];
-    UICollectionViewLayoutAttributes *natural = [UICollectionViewLayoutAttributes layoutAttributesForCellWithIndexPath:[NSIndexPath indexPathForItem:0 inSection:0]];
-    natural.size = cell.bounds.size;
     for (int liked = 0; liked <= 1; liked++) {
         saved.hidden = !liked;
         [cell setNeedsLayout];
@@ -265,7 +368,8 @@ static void checkRowLayout(UIView *page, BOOL rtl) {
     expect(showsSpotifyCount(row) && count.numberOfLines == (wraps ? 2 : 1) && fitsCount() &&
            expanded.size.width >= 3 * title.font.lineHeight &&
            (rtl ? CGRectGetMinX(expanded) >= CGRectGetMaxX(count.frame) + 8 : CGRectGetMaxX(expanded) <= CGRectGetMinX(count.frame) - 8),
-           @"independent title expansion resolves the saved row without overlap or lost digits");
+           [NSString stringWithFormat:@"independent title expansion resolves the saved row without overlap or lost digits (rtl=%d, title %@, count %@, lines %ld, fits %d)", rtl,
+            NSStringFromCGRect(expanded), NSStringFromCGRect(count.frame), (long)count.numberOfLines, fitsCount()]);
     [cell prepareForReuse];
     void (^checkLoaded)(UIView *) = ^(UIView *icon) {
         badges.hidden = !icon;

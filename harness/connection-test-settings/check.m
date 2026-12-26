@@ -1,7 +1,7 @@
 // Real ConnectionTestSettings.m, SGPage, UIKit and UIAlertController; fake backend/presentation boundary.
 #import <UIKit/UIKit.h>
 #import "Settings/SGModPage.h"
-#import "Settings/SGPageStyle.h"
+#import "../shared/standalone-page-style.inc"
 #import "Shared/LyricsTranslation/ConnectionTest.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
 
@@ -29,8 +29,6 @@ SGModRow *SGStatActionRow(NSString *title, NSString *subtitle, NSString *(^value
 BOOL SGOpenAIKeySet(void) { return hasKey; }
 NSString *SGLyricsGeminiLanguage(void) { return target; }
 UIViewController *SGTopController(void) { return topController; }
-UIColor *SGPageBackground(void) { return UIColor.blackColor; }
-id<SGPageTheme> SGPageColors;
 void SGPresentDark(UIViewController *controller) { controller.overrideUserInterfaceStyle = UIUserInterfaceStyleDark; }
 NSNotificationName const SGLyricsTranslationsDidChangeNotification = @"FixtureTranslationsChanged";
 NSNotificationName const SGLyricsTranslationServiceSettingsDidChangeNotification = @"FixtureServiceSettingsChanged";

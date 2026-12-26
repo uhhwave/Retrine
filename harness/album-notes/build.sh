@@ -10,6 +10,7 @@ xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$SDK
     -fobjc-arc -DSG_MOTION_TEST_STORE -DSG_ALBUM_NOTES_TEST_PROBE -I ../../tweak/Sources -I ../../tweak/Sources/Redesigned/Album \
     -framework UIKit -framework Foundation -framework CoreGraphics -framework AVFoundation -framework CoreMedia -framework CoreVideo \
     main.m catalog-boundary.m "$OUT/AlbumSections.m" ../../tweak/Sources/Core/SGLog.m ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionCatalog.m \
+    ../../tweak/Sources/Core/SGFolderLimit.m ../../tweak/Sources/Shared/AnimatedArtwork/SGCatalogStore.m \
     ../../tweak/Sources/Shared/Lyrics/LyricsLanguage.m -framework NaturalLanguage -Wl,-dead_strip \
     ../../tweak/Sources/Redesigned/Album/AlbumSpotifyCounts.m ../../tweak/Sources/Shared/AdBlock/Protobuf.m \
     ../../tweak/Sources/Shared/SpotifyMetadata/SGSpotifyCounts.m \

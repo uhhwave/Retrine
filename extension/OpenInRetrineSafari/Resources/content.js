@@ -45,9 +45,11 @@
   }
   const storageKey = "retrine.autoOpen.v1";
   const maxAttemptsStored = 64;
+  const navigationType = globalThis.performance?.getEntriesByType("navigation")[0]?.type;
+  const manualEntry = navigationType && navigationType !== "navigate" ? retrineDestination(location.href) : null;
   let storageDisabled = false;
   function attemptAutoOpen(match) {
-    if (!match?.autoOpen || storageDisabled || window.top !== window || document.visibilityState === "hidden") return;
+    if (!match?.autoOpen || match.destination === manualEntry || storageDisabled || window.top !== window || document.visibilityState === "hidden") return;
     try {
       const attempts = JSON.parse(sessionStorage.getItem(storageKey) ?? "[]");
       if (!Array.isArray(attempts) || attempts.length >= maxAttemptsStored || attempts.includes(match.destination)) return;

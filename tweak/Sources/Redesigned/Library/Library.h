@@ -22,6 +22,10 @@
 // Compact library: the root's filter chips hidden and the header's menu in their place. Off unless set; read at
 // launch.
 #define SGRKeyLibraryHideChips @"spotifyglass.redesign.library.hideChips"
+#define SGRKeyLibraryPinnedRow @"spotifyglass.redesign.library.pinnedRow"
+BOOL SGRLibraryPinnedRowAvailable(void);
+void SGRLibraryRestorePinLayout(void);
+BOOL SGRPictureIsRound(UIImage *image);
 #define SGRKeyLibraryPlayingColour @"spotifyglass.redesign.library.playingColor"
 BOOL SGRLibraryCompact(void);
 void SGRLibraryRefreshRowLayers(UIView *cell);

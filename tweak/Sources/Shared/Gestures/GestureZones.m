@@ -20,7 +20,8 @@ NSArray<NSNumber *> *SGGestureStepChoices(void) {
 }
 
 NSInteger SGGestureSplit(void) {
-    return SGInt(SGKeyGestureSplit, 1);   // three columns
+    NSInteger split = SGInt(SGKeyGestureSplit, 1);
+    return split >= 0 && split < (NSInteger)SGGestureSplitNames().count ? split : 1;
 }
 
 NSInteger SGGestureStepChoice(void) {

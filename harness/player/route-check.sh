@@ -12,6 +12,7 @@ sdk=$(xcrun --sdk macosx --show-sdk-path)
 "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "${CONNECT_SOURCE:-$src/Redesigned/Player/PlayerConnectVolume.x}" > "$out/Connect.m"
 xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -isysroot "$sdk" -iframework "$sdk/System/iOSSupport/System/Library/Frameworks" \
     -fobjc-arc -Wno-deprecated-declarations -I"$src" -I"$src/Redesigned/Player" -I"$out" \
+    "$src/Diagnostics/SGPlayerLayout.m" "$src/Core/SGDataRoot.m" \
     "$here/route-check.m" "$here/route-bluetooth-fixture.m" -framework CoreBluetooth "$out/Sheet.m" "$out/Connect.m" "$src/Shared/Navigation/TabIcons.m" "$src/Redesigned/Kit/SGRGlyph.m" "$src/Redesigned/Kit/SGRTokens.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation -framework Symbols -framework AVFoundation \
     "$here/../catalyst-start.c" "$here/../scene.m" -o "$APP/Contents/MacOS/route"

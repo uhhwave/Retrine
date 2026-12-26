@@ -60,6 +60,10 @@ UIButton *SGRSystemMenuButtonIn(UIView *host, UIView *spotify, SGRMenuItems lead
 // control does nothing.
 void SGRSystemMenuWatchCreate(UIView *button);
 void SGRWatchLegacyLibraryCreateDropdown(UIView *button);
+BOOL SGRSystemMenuHolds(UIViewController *sheet);
+BOOL SGRSystemMenuShowsSheet(void);
+#define SGRMenuExitFullScreen @"retrine.player.exitFullScreen"
+#define SGRMenuStyleDevice @"retrine.player.styleDevice"
 
 // A target of the mod's on a control of Spotify's that only watches its touches (PlayerHeader.x's press on the header
 // buttons, which listens for a touch up inside), so is no action of the control's.

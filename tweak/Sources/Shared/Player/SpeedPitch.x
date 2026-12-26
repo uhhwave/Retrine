@@ -66,6 +66,7 @@
 #import "Core/SGAudioInline.h"
 #import "Headers/SPTPlayer.h"
 #import "PlayerState.h"
+#import "PlayerVoice.h"
 #import "SpeedPitch.h"
 #import "SpeedPitchSongs.h"
 #import "SGMixerLimit.h"
@@ -1069,6 +1070,7 @@ double SGPlayerNativePlaybackSpeed(SPTPlayerState *state) {
 
 - (double)position {
     if (sg_correcting) return %orig;
+    if (SGPlayerVoiceMade(self)) return 0;
     uint64_t generation = atomic_load(&sg_clockGeneration);
     sg_correcting = YES;
     double position = %orig;
@@ -1116,6 +1118,11 @@ double SGPlayerNativePlaybackSpeed(SPTPlayerState *state) {
             return position;
         }
         played = playedSecondsLocked();
+    }
+    // A late read of the previous song is not a new track transition.
+    if (sg_clock.on && stamp < sg_lastReport.stamp && ![track isEqualToString:sg_clockTrack]) {
+        os_unfair_lock_unlock(&sg_clockLock);
+        return position;
     }
     double trimmed = SGPlayerTrimmedSeconds();
     BOOL seeked = NO;

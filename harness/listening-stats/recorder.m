@@ -2,12 +2,33 @@
 #import "Shared/ListeningStats/ListeningStats.h"
 #import "Shared/ListeningStats/SGPlayLog.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Account/SGAccountScope.h"
+#import "Shared/SpotifyMetadata/SGSpotifyMetadata.h"
+#import "Shared/ListeningStats/OtherDevices.h"
+#import "../harness-fail.h"
 #import "Core/SGPrefs.h"
 #import <mach/mach_time.h>
 
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAILED recorder line %d: %s\n", __LINE__, #c); exit(1); } } while (0)
 
 static id<SGPlayerStateObserver> observer;
+static BOOL remote;
+BOOL SGPlayerPlaybackIsRemote(void) { return remote; }
+NSNotificationName const SGPlayerPlaybackLocationDidChangeNotification = @"SGPlayerPlaybackLocationDidChangeNotification";
+NSNotificationName const SGAccountDidChange = @"Harness.account";
+@implementation SGAccountScope
++ (instancetype)current {
+    static SGAccountScope *account;
+    if (!account) account = [SGAccountScope new];
+    return account;
+}
+- (NSString *)key { return @"test"; }
+@end
+static SGSpotifyMetadataReply reply;
+void SGSpotifyRecentPlays(SGSpotifyMetadataReply done) { CHECK(!reply); reply = [done copy]; }
+void SGSpotifyDJMetadata(NSData *body, SGSpotifyMetadataReply done) {
+    HARNESS_FAIL(@"unexpected track metadata request for empty recents");
+}
 static uint64_t ticks;
 uint64_t mach_continuous_time(void) { return ticks; }
 void SGAddPlayerStateObserver(id<SGPlayerStateObserver> value) { observer = value; }
@@ -21,8 +42,8 @@ NSString *SGURIString(id uri) { return [uri isKindOfClass:NSString.class] ? uri 
 @interface RecorderState : NSObject
 @property(nonatomic, strong) RecorderTrack *track;
 @property(nonatomic, copy) NSString *playbackId;
-@property(nonatomic) BOOL isPlaying, isPaused, isLoading;
-@property(nonatomic) double duration;
+@property(nonatomic) BOOL isPlaying, isPaused, isLoading, isBuffering;
+@property(nonatomic) double duration, playbackSpeed;
 @end
 @implementation RecorderState @end
 
@@ -346,5 +367,64 @@ int main(void) { @autoreleasepool {
     SGRestartPrepareExit();
     CHECK(!reopen().plays.count);
     puts("recorder: erase before restart leaves no saved interval on disk");
+    setElapsed(1800);
+    RecorderState *stall = (RecorderState *)stateWithID(@"spotify:track:buffering", @"unavailable");
+    stall.isBuffering = YES;
+    [observer playerStateDidChange:(SPTPlayerState *)stall];
+    setElapsed(1880);
+    RecorderState *resumed = (RecorderState *)stateWithID(@"spotify:track:partial", @"partial");
+    [observer playerStateDidChange:(SPTPlayerState *)resumed];
+    setElapsed(1900);
+    resumed.isBuffering = YES;
+    [observer playerStateDidReport:(SPTPlayerState *)resumed];
+    setElapsed(1960);
+    resumed.isBuffering = NO;
+    [observer playerStateDidReport:(SPTPlayerState *)resumed];
+    setElapsed(1975);
+    [observer playerStateDidChange:nil];
+    plays = recordedPlays();
+    CHECK(plays.count == 1 && plays.firstObject.ms == 35000 && [plays.firstObject.uri isEqual:@"spotify:track:partial"]);
+    remote = YES;
+    [observer playerStateDidChange:stateWithID(@"spotify:track:remote", @"elsewhere")];
+    setElapsed(2040);
+    [observer playerStateDidChange:nil];
+    remote = NO;
+    CHECK(recordedPlays().count == 1);
+    [observer playerStateDidChange:stateWithID(@"spotify:track:outgoing", @"outgoing")];
+    setElapsed(2080);
+    remote = YES;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGPlayerPlaybackLocationDidChangeNotification object:nil];
+    setElapsed(2145);
+    [observer playerStateDidChange:stateWithID(@"spotify:track:incoming", @"incoming")];
+    plays = recordedPlays();
+    CHECK(plays.count == 2 && plays.lastObject.ms == 40000 && [plays.lastObject.uri isEqual:@"spotify:track:outgoing"]);
+    setElapsed(2210);
+    remote = NO;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGPlayerPlaybackLocationDidChangeNotification object:nil];
+    setElapsed(2245);
+    [observer playerStateDidChange:stateWithID(@"spotify:track:next", @"next")];
+    plays = recordedPlays();
+    CHECK(plays.count == 3 && plays.lastObject.ms == 35000 && [plays.lastObject.uri isEqual:@"spotify:track:incoming"]);
+    puts("recorder: same-song Connect handoffs stop and resume local time without another state report");
+    RecorderState *slow = (RecorderState *)stateWithID(@"spotify:track:slow", @"slow");
+    slow.playbackSpeed = 0.5;
+    [observer playerStateDidChange:(SPTPlayerState *)slow];
+    setElapsed(2285);
+    [observer playerStateDidReport:(SPTPlayerState *)slow];
+    setElapsed(9485);
+    [observer playerStateDidChange:nil];
+    CHECK(recordedPlays().lastObject.ms == 440000);
+    SGListeningAskOthers();
+    CHECK(!reply);
+    SGSetEnabled(SGKeyOtherPlays, YES);
+    SGListeningAskOthers();
+    CHECK(reply);
+    SGListeningAskOthers();
+    reply(nil, 200, nil);
+    reply = nil;
+    drainMain();
+    SGListeningAskOthers();
+    CHECK(!reply);
+    puts("recorder: report-only buffering excluded; recents opt-in and hourly limit");
     return 0;
 } }

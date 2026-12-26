@@ -67,6 +67,9 @@ hold = one(r"^void SGRPlayerHoldField\(void\) \{\n.*?^\}\n", field, "SGRPlayerHo
 (out / "field.inc").write_text((region + "\n" + "\n".join(hooks) + "\n" + configure + hold).replace(STATE, "harnessAppState"))
 
 parts = []
+parts.append(one(r"^static NSMapTable \*sg_videos;.*?^BOOL SGRPlayerNativeVideoShowing\(void\) \{\n.*?^\}\n",
+                 motion, "native video visibility"))
+parts.append(one(r"^static void videoSurface\(.*?^\}\n", motion, "native video callbacks"))
 parts.append(one(r"^static UIScrollView \*coverPagerOf\(UIView \*view\) \{\n.*?^\}\n", artwork, "cover pager"))
 parts.append(one(r"^UIView \*SGRPlayerOpeningCoverList\(UIView \*overlay\) \{\n.*?^\}\n", artwork, "opening pager"))
 parts.append(one(r"^static inline BOOL SGRPlayerBackgroundFromArtwork\(.*?^\}\n", header, "artwork background"))
@@ -78,6 +81,7 @@ parts.append(one(r"^static void replaceCoverList\(BOOL replaced\) \{\n.*?^\}\n",
 parts.append(one(r"^BOOL SGRPlayerWantsStill\(void\);.*?^BOOL SGRPlayerMotionOwnsSlot\(UIView \*slot\) \{\n.*?^\}\n",
                  motion, "cover visibility policy"))
 for pattern, what in (
+        (r"^NSNotificationName const SGRPlayerMotionDidChangeNotification.*?^static void setClip\(.*?^\}\n", "motion file and poster"),
         (r"^void SGRPlayerMotionFieldLaidOut\(void\) \{\n.*?^\}\n", "field layout"),
         (r"^void SGRPlayerMotionCoverLaidOut\(void\) \{\n.*?^\}\n", "cover layout"),
         (r"^static void updateFieldCoverage\(void\) \{\n.*?^\}\n", "updateFieldCoverage"),

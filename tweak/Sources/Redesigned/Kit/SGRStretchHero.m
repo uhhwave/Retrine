@@ -1,6 +1,8 @@
 // Adapted from upstream Vitrine's SGRStretchHero (21d46863), GPL-3.0.
 #import "SGRStretchHero.h"
+#import "SGRTokens.h"
 #import "SGRHeaderInfo.h"
+#import "SGRSideways.h"
 #import <objc/runtime.h>
 
 static void *kListContext = &kListContext;
@@ -139,6 +141,7 @@ static void detach(SGRStretchHero *hero, UIScrollView *list, SGRPageIndicator *i
 }
 
 - (CGRect)restBounds {
+    if (self.sideways) return (CGRect){CGPointZero, _sidewaysFrame.size};
     return CGRectMake(0, 0, self.bounds.size.width, _restHeight);
 }
 
@@ -149,14 +152,37 @@ static void detach(SGRStretchHero *hero, UIScrollView *list, SGRPageIndicator *i
 }
 
 - (CGFloat)stretch {
-    return MAX(0, self.bounds.size.height - _restHeight);
+    return self.sideways ? 0 : MAX(0, self.bounds.size.height - _restHeight);
 }
 
 - (void)setDissolves:(BOOL)dissolves {
     if (_dissolves == dissolves) return;
     _dissolves = dissolves;
-    _content.layer.mask = dissolves ? _mask : nil;
+    [self sgr_applyMask];
     [_statusInfo sgr_updateHeroStatus];
+}
+
+- (BOOL)sideways {
+    return !CGRectIsEmpty(_sidewaysFrame);
+}
+
+- (void)sgr_applyMask {
+    _content.layer.mask = _dissolves && !self.sideways ? _mask : nil;
+}
+
+- (void)setSidewaysFrame:(CGRect)frame {
+    if (CGRectEqualToRect(_sidewaysFrame, frame)) return;
+    _sidewaysFrame = frame;
+    BOOL sideways = self.sideways;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.layer.cornerRadius = sideways ? SGRRadiusCover : 0;
+    self.layer.cornerCurve = kCACornerCurveContinuous;
+    _scrim.opacity = sideways ? 0 : 1;
+    [self sgr_applyMask];
+    [CATransaction commit];
+    [self setNeedsLayout];
+    [self sgr_place];
 }
 
 - (void)setStretchesContent:(BOOL)stretchesContent {
@@ -182,6 +208,11 @@ static void detach(SGRStretchHero *hero, UIScrollView *list, SGRPageIndicator *i
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    if (self.sideways) {
+        _content.transform = CGAffineTransformIdentity;
+        _content.frame = self.bounds;
+        return;
+    }
     if (_restHeight <= 0) return;
     CGFloat scale = _stretchesContent ? self.bounds.size.height / _restHeight : 1;
     CGRect rest = self.restBounds;
@@ -199,10 +230,17 @@ static void detach(SGRStretchHero *hero, UIScrollView *list, SGRPageIndicator *i
 }
 
 - (void)sgr_place {
+    if (self.sideways) {
+        if (!CGRectEqualToRect(self.frame, _sidewaysFrame)) self.frame = _sidewaysFrame;
+        SGRFadeUnderPlayer(self, nil);
+        return;
+    }
     if (!self.superview || _restHeight <= 0) return;
     CGFloat pull = self.pull;
-    CGRect frame = CGRectMake(0, -pull - _topOverhang, self.superview.bounds.size.width, _restHeight + pull);
+    CGRect across = _dissolves ? SGRCoverAcross(self.superview) : self.superview.bounds;
+    CGRect frame = CGRectMake(CGRectGetMinX(across), -pull - _topOverhang, across.size.width, _restHeight + pull);
     if (!CGRectEqualToRect(self.frame, frame)) self.frame = frame;
+    SGRFadeUnderPlayer(self, _dissolves ? self.superview : nil);
 }
 
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {

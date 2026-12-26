@@ -33,7 +33,6 @@ collection's index path are supplied by the harness. Live scrolling, navigation 
 
 ## Results
 
-    THEOS=$HOME/theos bash result-color.sh
     THEOS=$HOME/theos bash result-rows.sh
 
 `Redesigned/Search/SearchResultColor.x` built for Mac Catalyst and run as command-line checks, no simulator, against

@@ -14,6 +14,13 @@ void SGMusicHapticsSettingsChanged(void) {
     NSLog(@"[harness] Music Haptics reads strength %.0f%%, follows %ld", SGHapticsStrength(SGKeyMusicStrength) * 100, (long)SGMusicHapticsFollows());
 }
 
+static BOOL covered;
+BOOL SGMusicHapticsSystemCovers(void) { return covered; }
+void SGMusicHapticsSetSystemCovers(BOOL covers) {
+    covered = covers;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGSystemMusicHapticsChangedNotification object:nil];
+}
+
 void SGMusicHapticsPreview(void) {
     NSLog(@"[harness] Music Haptics plays the preview's kick at %.0f%%%@", SGHapticsStrength(SGKeyMusicStrength) * 100,
           SGMusicHapticsFollows() == SGMusicFollowsBeat ? @"" : @" with the rumble");

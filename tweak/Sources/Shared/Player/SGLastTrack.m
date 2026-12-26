@@ -1,5 +1,6 @@
 // SGLastTrack.h says what this is for.
 #import "Core/SGCore.h"
+#import "Shared/Account/SGAccountScope.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Shared/LocalFiles/LocalFiles.h"
@@ -54,6 +55,7 @@ static NSDictionary<NSString *, NSString *> *describe(SPTPlayerTrack *track) {
 
 static NSDictionary *stored(void) {
     NSDictionary *value = [NSUserDefaults.standardUserDefaults dictionaryForKey:SGKeyLastTrack];
+    if (value[@"account"] && ![value[@"account"] isEqual:SGAccountScope.current.key]) return nil;
     return [value[@"uri"] isKindOfClass:NSString.class] && [value[@"title"] isKindOfClass:NSString.class] ? value : nil;
 }
 
@@ -92,7 +94,10 @@ SGShownTrack *SGShownTrackUpcoming(SPTPlayerTrack *track) {
 // Written only when it changes: a new track, or its metadata filled in (a Canvas that came late). A track with no
 // title yet (still loading) is not kept.
 - (void)playerStateDidChange:(SPTPlayerState *)state {
-    NSDictionary *track = describe(state.track);
+    NSString *account = SGAccountScope.current.key;
+    if (!account) return;
+    NSMutableDictionary *track = [describe(state.track) mutableCopy];
+    track[@"account"] = account;
     if (!track[@"title"] || [track isEqualToDictionary:_last]) return;
     BOOL alreadyStored = !_last && [track isEqualToDictionary:stored()];
     _last = track;

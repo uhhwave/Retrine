@@ -580,7 +580,7 @@ static Step waitFor(double seconds) {
     [steps addObject:^BOOL { sg_state.options.repeatingContext = YES; return YES; }];
     [steps addObjectsFromArray:[self action:SGHeadActionRepeat makes:@[@"repeat track 1"] named:@"Repeat, the context"]];
     [steps addObject:^BOOL { sg_state.options.repeatingTrack = YES; return YES; }];
-    [steps addObjectsFromArray:[self action:SGHeadActionRepeat makes:@[@"repeat track 0", @"repeat context 0"] named:@"Repeat, the track"]];
+    [steps addObjectsFromArray:[self action:SGHeadActionRepeat makes:@[@"repeat context 0", @"repeat track 0"] named:@"Repeat, the track"]];
     [steps addObjectsFromArray:@[
         ^BOOL {
             // Play or pause listens with the song paused, so the nod can resume it.

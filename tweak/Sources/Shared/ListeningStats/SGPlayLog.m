@@ -53,6 +53,13 @@ static BOOL historyInteger(id value, int64_t *out) {
     return YES;
 }
 
+static NSString *lineOf(SGPlay *play, BOOL persistSource);
+
+static void markOccurrence(SGPlay *play, NSCountedSet *rows, NSString *identity) {
+    play.occurrence = [rows countForObject:identity];
+    [rows addObject:identity];
+}
+
 static NSArray<SGPlay *> *localHistory(NSDictionary *root) {
     int64_t version;
     // Backups already exported under the old name keep exact-row import semantics.
@@ -60,7 +67,8 @@ static NSArray<SGPlay *> *localHistory(NSDictionary *root) {
         !historyInteger(root[@"version"], &version) || version != 1 ||
         ![root[@"plays"] isKindOfClass:NSArray.class] || [root[@"plays"] count] > SGHistoryPlayLimit) return nil;
     NSMutableArray *plays = [NSMutableArray array];
-    for (id row in root[@"plays"]) {
+    NSCountedSet *rows = [NSCountedSet new];
+    for (id row in root[@"plays"]) @autoreleasepool {
         int64_t end, ms;
         if (![row isKindOfClass:NSDictionary.class] || !historyInteger(row[@"end"], &end) ||
             !historyInteger(row[@"ms"], &ms) || ms < 0 || ms > SGHistoryMaxMs ||
@@ -70,6 +78,7 @@ static NSArray<SGPlay *> *localHistory(NSDictionary *root) {
         SGPlay *p = [SGPlay new];
         p.end = end; p.ms = ms; p.uri = row[@"uri"]; p.title = row[@"title"];
         p.artist = row[@"artist"]; p.album = row[@"album"]; p.exactImport = YES;
+        markOccurrence(p, rows, lineOf(p, NO));
         [plays addObject:p];
     }
     return plays;
@@ -104,8 +113,11 @@ BOOL SGPlayCounts(double listened, double duration) {
 }
 - (void)setPlaying:(BOOL)playing elapsed:(NSTimeInterval)elapsedSeconds at:(NSTimeInterval)unixSeconds {
     if (_playing) {
-        _listenedSeconds += elapsedSeconds - _since;
-        _endedAt = unixSeconds;
+        NSTimeInterval elapsed = elapsedSeconds - _since;
+        // A suspended player can go hours without another report.
+        NSTimeInterval heard = _secondsPerPlay > 0 ? MIN(elapsed, _secondsPerPlay) : elapsed;
+        _listenedSeconds += heard;
+        _endedAt = unixSeconds - (elapsed - heard);
     }
     _playing = playing;
     _since = elapsedSeconds;
@@ -159,6 +171,7 @@ static SGPlay *playFrom(NSDictionary *row) {
         album.length > SGHistoryFieldLimit || uri.length > SGHistoryFieldLimit) return nil;
     SGPlay *play = [SGPlay new];
     play.extendedImport = row[@"ts"] != nil;
+    play.fromSpotify = YES;
     play.end = end;
     play.ms = ms;
     play.uri = uri;
@@ -176,6 +189,7 @@ NSArray<SGPlay *> *SGPlaysFromExport(NSData *json) {
     if ([rows count] > SGHistoryPlayLimit) return nil;
     NSMutableArray<SGPlay *> *plays = [NSMutableArray array];
     BOOL known = NO;
+    NSCountedSet *minutes = [NSCountedSet new];
     for (NSDictionary *row in rows) {
         if (![row isKindOfClass:NSDictionary.class]) continue;
         // Podcast files of either shape have their own keys, and the extended one's music rows have
@@ -183,6 +197,10 @@ NSArray<SGPlay *> *SGPlaysFromExport(NSData *json) {
         if (!(row[@"ts"] && row[@"ms_played"]) && !(row[@"endTime"] && row[@"msPlayed"])) continue;
         known = YES;
         SGPlay *play = playFrom(row);
+        if (play && !play.extendedImport) {
+            NSString *stamp = [NSString stringWithFormat:@"%lld\t%lld\t%@", play.end, play.ms, SGTrackKey(play)];
+            markOccurrence(play, minutes, stamp);
+        }
         if (play) [plays addObject:play];
     }
     return known || [rows count] == 0 ? plays : nil;
@@ -362,9 +380,9 @@ static NSString *field(NSString *text) {
     return [parts componentsJoinedByString:@" "];
 }
 
-static NSString *lineOf(SGPlay *play) {
-    return [NSString stringWithFormat:@"%lld\t%lld\t%@\t%@\t%@\t%@\n", play.end, play.ms, field(play.uri), field(play.title),
-            field(play.artist), field(play.album)];
+static NSString *lineOf(SGPlay *play, BOOL persistSource) {
+    return [NSString stringWithFormat:@"%lld\t%lld\t%@\t%@\t%@\t%@%@\n", play.end, play.ms, field(play.uri), field(play.title),
+            field(play.artist), field(play.album), persistSource && play.fromSpotify ? @"\tspotify" : @""];
 }
 
 NSString *SGTrackKey(SGPlay *play) {
@@ -373,6 +391,10 @@ NSString *SGTrackKey(SGPlay *play) {
 
 
 #import "SGMappedHistory.inc"
+
+NSArray<SGPlay *> *SGStatsSnapshot(NSArray<SGPlay *> *local, NSArray<SGPlay *> *other) {
+    return other.count ? [[SGJournalSnapshot alloc] initWithBase:local tail:other] : local;
+}
 
 // The canonical, stage and segment names belong to the writer. Never map any of
 // their inodes: rename is harmless, but ftruncate on an open inode is not.
@@ -676,7 +698,7 @@ static BOOL sameHistory(struct stat a, struct stat b) {
     for (SGPlay *play in plays) {
         if (!written) break;
         @autoreleasepool {
-            written = [handle writeData:[lineOf(play) dataUsingEncoding:NSUTF8StringEncoding] error:&writeError];
+            written = [handle writeData:[lineOf(play, YES) dataUsingEncoding:NSUTF8StringEncoding] error:&writeError];
         }
     }
     if (written) written = [handle synchronizeAndReturnError:&writeError];
@@ -857,7 +879,7 @@ static BOOL sameHistory(struct stat a, struct stat b) {
 
 - (void)record:(SGPlay *)play {
     NSString *identifier = NSUUID.UUID.UUIDString;
-    NSString *line = lineOf(play);
+    NSString *line = lineOf(play, NO);
     NSData *row = [[[line substringToIndex:line.length - 1] stringByAppendingFormat:@"\t%@\n", identifier] dataUsingEncoding:NSUTF8StringEncoding];
     NSUInteger generation = _generation;
     dispatch_block_t finishTask = beginHistoryWriteTask();
@@ -880,30 +902,82 @@ static BOOL sameHistory(struct stat a, struct stat b) {
     });
 }
 
-// A bucket spans the inclusive tolerance plus one second. Same-bucket timestamps always match;
-// only the closest timestamp in either adjacent bucket can match across its boundary.
-enum { SGHistoryMatchSeconds = 90, SGHistoryBucketSeconds = SGHistoryMatchSeconds + 1 };
-static int64_t timeBucket(int64_t end) {
-    int64_t bucket = end / SGHistoryBucketSeconds;
-    return end < 0 && end % SGHistoryBucketSeconds ? bucket - 1 : bucket;
-}
-static void indexEnd(NSMutableDictionary *ends, NSString *key, int64_t end) {
-    NSMutableDictionary *buckets = ends[key];
-    if (!buckets) ends[key] = buckets = [NSMutableDictionary dictionary];
-    NSNumber *bucket = @(timeBucket(end));
-    NSArray *bounds = buckets[bucket];
-    buckets[bucket] = bounds ? @[@(MIN(end, [bounds[0] longLongValue])), @(MAX(end, [bounds[1] longLongValue]))] : @[@(end), @(end)];
-}
-static BOOL hasNearbyEnd(NSDictionary *buckets, int64_t end) {
-    int64_t bucket = timeBucket(end);
-    if (buckets[@(bucket)]) return YES;
-    NSArray *before = buckets[@(bucket - 1)], *after = buckets[@(bucket + 1)];
-    return (before && end - [before[1] longLongValue] <= SGHistoryMatchSeconds) ||
-           (after && [after[0] longLongValue] - end <= SGHistoryMatchSeconds);
+enum { SGHistoryMatchSeconds = 90, SGHistoryListenSlackMs = 10000 };
+
+static NSString *importTrackKey(SGPlay *play, NSDictionary *aliases) {
+    NSString *title = field(play.title).lowercaseString;
+    NSString *artist = field(play.artist).lowercaseString;
+    NSString *key = [NSString stringWithFormat:@"%@\x1f%@", title, artist];
+    if (play.uri.length && aliases[play.uri]) return aliases[play.uri];
+    NSRange guest = [artist rangeOfString:@", " options:NSBackwardsSearch];
+    while (guest.location != NSNotFound) {
+        artist = [artist substringToIndex:guest.location];
+        NSString *primary = [NSString stringWithFormat:@"%@\x1f%@", title, artist];
+        if (aliases[primary]) return primary;
+        guest = [artist rangeOfString:@", " options:NSBackwardsSearch];
+    }
+    return key;
 }
 
-static NSString *importTrackKey(SGPlay *play) {
-    return [NSString stringWithFormat:@"%@\x1f%@", field(play.title).lowercaseString, field(play.artist).lowercaseString];
+static void remember(NSMutableDictionary *groups, SGPlay *play, NSDictionary *aliases) {
+    NSString *key = importTrackKey(play, aliases);
+    if (!groups[key]) groups[key] = [NSMutableArray array];
+    [groups[key] addObject:play];
+}
+
+static NSComparisonResult (^const byEnd)(SGPlay *, SGPlay *) = ^NSComparisonResult(SGPlay *a, SGPlay *b) {
+    if (a.end != b.end) return a.end < b.end ? NSOrderedAscending : NSOrderedDescending;
+    return NSOrderedSame;
+};
+
+// Match equal rows before spending a recorder timestamp on a neighbouring play.
+// On each pass the earliest remaining end is the one with the earliest deadline.
+static void pairImports(NSArray<SGPlay *> *existing, NSArray<SGPlay *> *incoming, BOOL extended, NSMutableSet *matched, NSMutableSet *used) {
+    if (!existing.count) return;
+    NSCountedSet *stamps = [NSCountedSet new];
+    NSMutableArray<SGPlay *> *candidates = [NSMutableArray array];
+    for (SGPlay *play in existing) {
+        BOOL precise = play.uri.length || play.end % 60 != 0;
+        if (play.fromSpotify && precise == extended) {
+            NSString *stamp = [NSString stringWithFormat:@"%lld:%lld", play.end, play.ms];
+            [stamps addObject:stamp];
+        } else [candidates addObject:play];
+    }
+    [candidates sortUsingComparator:byEnd];
+    NSUInteger next = 0;
+    for (SGPlay *play in incoming) {
+        NSString *stamp = [NSString stringWithFormat:@"%lld:%lld", play.end, play.ms];
+        if ([stamps countForObject:stamp]) {
+            [stamps removeObject:stamp];
+            [matched addObject:play];
+            continue;
+        }
+        while (next < candidates.count && candidates[next].end < play.end - SGHistoryMatchSeconds) next++;
+        if (next < candidates.count && candidates[next].end <= play.end + SGHistoryMatchSeconds) {
+            [matched addObject:play];
+            [used addObject:candidates[next]];
+            if (play.fromSpotify) next++;
+        }
+    }
+}
+
+// A basic export can credit the compilation rather than the performer. Only use rows not already paired
+// by artist, and require the listening times to agree as well as the title and end time.
+static void pairCompilationRows(NSArray<SGPlay *> *incoming, NSDictionary *byTitle, NSMutableSet *matched, NSMutableSet *used) {
+    for (NSMutableArray *rows in byTitle.allValues) [rows sortUsingComparator:byEnd];
+    for (SGPlay *play in incoming.reverseObjectEnumerator) {
+        if (!play.fromSpotify || [matched containsObject:play]) continue;
+        NSMutableArray<SGPlay *> *rows = byTitle[field(play.title).lowercaseString];
+        while (rows.count && rows.lastObject.end > play.end + SGHistoryMatchSeconds) [rows removeLastObject];
+        for (NSUInteger i = rows.count; i > 0; i--) {
+            SGPlay *other = rows[i - 1];
+            if (other.end < play.end - SGHistoryMatchSeconds) break;
+            if ([used containsObject:other] || llabs(other.ms - play.ms) > SGHistoryListenSlackMs) continue;
+            [rows removeObjectAtIndex:i - 1];
+            [matched addObject:play];
+            break;
+        }
+    }
 }
 
 - (NSUInteger)mergeOnQueue:(NSArray<SGPlay *> *)incoming error:(NSError **)error {
@@ -915,47 +989,73 @@ static NSString *importTrackKey(SGPlay *play) {
     BOOL needsExact = [incoming indexOfObjectPassingTest:^BOOL(SGPlay *play, NSUInteger index, BOOL *stop) {
         return play.exactImport;
     }] != NSNotFound;
-    NSMutableDictionary *ends = [NSMutableDictionary dictionary];
-    NSMutableSet<NSString *> *exact = needsExact ? [NSMutableSet set] : nil;
-    // An exact import matches on the persisted line itself, field normalization included; NSString's
+    NSMutableDictionary *aliases = [NSMutableDictionary dictionary];
+    for (SGPlay *play in incoming) if (play.fromSpotify) @autoreleasepool {
+        NSString *key = importTrackKey(play, nil);
+        aliases[key] = key;
+        if (play.uri.length) aliases[play.uri] = key;
+    }
+    NSMutableDictionary *groups = [NSMutableDictionary dictionary];
+    NSMutableDictionary *byTitle = [NSMutableDictionary dictionary];
+    for (SGPlay *play in incoming) if (!play.exactImport) @autoreleasepool {
+        NSString *key = importTrackKey(play, aliases);
+        if (!groups[key]) groups[key] = [NSMutableArray array];
+        if (play.fromSpotify && !play.extendedImport) {
+            NSString *title = field(play.title).lowercaseString;
+            if (!byTitle[title]) byTitle[title] = [NSMutableArray array];
+        }
+    }
+    NSCountedSet *exact = needsExact ? [NSCountedSet new] : nil;
+    // An exact import matches on the six original fields, normalization included; NSString's
     // content hash keeps million-row imports linear instead of making equal-length tuple arrays collide.
     for (SGPlay *play in _plays) @autoreleasepool {
-        indexEnd(ends, SGTrackKey(play), play.end);
-        if (needsExact) [exact addObject:lineOf(play)];
+        [groups[importTrackKey(play, aliases)] addObject:play];
+        if (byTitle.count && (!play.fromSpotify || play.uri.length || play.end % 60))
+            [byTitle[field(play.title).lowercaseString] addObject:play];
+        if (needsExact) [exact addObject:lineOf(play, NO)];
     }
     NSMutableArray<SGPlay *> *added = [NSMutableArray array];
     NSMutableArray<SGPlay *> *spotify = [NSMutableArray array];
     for (SGPlay *play in incoming) {
         if (!play.exactImport) { [spotify addObject:play]; continue; }
-        NSString *line = lineOf(play);
-        if ([exact containsObject:line]) continue;
+        NSString *line = lineOf(play, NO);
+        // Use the largest multiplicity in any one backup, not the sum across selected files.
+        if ([exact countForObject:line] > play.occurrence) continue;
         [exact addObject:line];
-        indexEnd(ends, importTrackKey(play), play.end);
+        [groups[importTrackKey(play, aliases)] addObject:play];
+        if (byTitle.count) [byTitle[field(play.title).lowercaseString] addObject:play];
         [added addObject:play];
     }
-    // A basic minute can match both neighbours even when they don't match each other.
-    // Prefer the earliest candidate, breaking equal timestamps by persisted content.
     [spotify sortUsingComparator:^NSComparisonResult(SGPlay *a, SGPlay *b) {
         if (a.end != b.end) return a.end < b.end ? NSOrderedAscending : NSOrderedDescending;
-        @autoreleasepool { return [lineOf(a) compare:lineOf(b) options:NSLiteralSearch]; }
+        @autoreleasepool { return [lineOf(a, NO) compare:lineOf(b, NO) options:NSLiteralSearch]; }
     }];
-    // Do not let the first short repeat mask its neighbours. Index precise timestamps
-    // separately until all extended exports (including overlapping files) have been read.
-    NSMutableSet *precise = [NSMutableSet set];
-    for (SGPlay *play in spotify) if (play.extendedImport) {
-        NSString *key = importTrackKey(play);
-        if (hasNearbyEnd(ends[key], play.end)) continue;
-        NSString *stamp = [NSString stringWithFormat:@"%lld\t%@", play.end, key];
-        if ([precise containsObject:stamp]) continue;
-        [precise addObject:stamp];
-        [added addObject:play];
-    }
-    for (SGPlay *play in added) if (play.extendedImport) indexEnd(ends, importTrackKey(play), play.end);
-    for (SGPlay *play in spotify) if (!play.extendedImport) {
-        NSString *key = importTrackKey(play);
-        if (hasNearbyEnd(ends[key], play.end)) continue;
-        indexEnd(ends, key, play.end);
-        [added addObject:play];
+    for (NSNumber *shape in @[@YES, @NO]) {
+        NSMutableDictionary *batch = [NSMutableDictionary dictionary];
+        NSMutableSet *seen = [NSMutableSet set], *matched = [NSMutableSet set];
+        NSMutableArray *unique = [NSMutableArray array];
+        for (SGPlay *play in spotify) @autoreleasepool {
+            if (play.extendedImport != shape.boolValue) continue;
+            NSString *key = importTrackKey(play, aliases);
+            NSString *stamp = [NSString stringWithFormat:@"%lld:%lld:%lu:%@", play.end, play.ms, (unsigned long)play.occurrence, key];
+            if ([seen containsObject:stamp]) continue;
+            [seen addObject:stamp];
+            [unique addObject:play];
+            remember(batch, play, aliases);
+        }
+        NSMutableSet *used = !shape.boolValue && byTitle.count ? [NSMutableSet set] : nil;
+        for (NSString *key in batch) @autoreleasepool {
+            pairImports(groups[key], batch[key], shape.boolValue, matched, used);
+        }
+        if (used) pairCompilationRows(unique, byTitle, matched, used);
+        for (SGPlay *play in unique) {
+            if ([matched containsObject:play]) continue;
+            [added addObject:play];
+            if (shape.boolValue) {
+                remember(groups, play, aliases);
+                if (byTitle.count) [byTitle[field(play.title).lowercaseString] addObject:play];
+            }
+        }
     }
     if (![self append:added journalRows:nil error:error]) return 0;
     return added.count;
@@ -1014,14 +1114,20 @@ NSComparisonResult SGTopOrder(SGStatEntry *a, SGStatEntry *b) {
     return [a.name localizedCaseInsensitiveCompare:b.name];
 }
 
-static NSArray<SGStatEntry *> *topOf(NSDictionary<NSString *, SGStatEntry *> *entries, NSUInteger top) {
+static NSComparisonResult rankedOrder(SGStatEntry *a, SGStatEntry *b, BOOL byTime) {
+    if (byTime && a.ms != b.ms) return a.ms > b.ms ? NSOrderedAscending : NSOrderedDescending;
+    NSComparisonResult order = SGTopOrder(a, b);
+    return order != NSOrderedSame ? order : [a.detail ?: @"" localizedCaseInsensitiveCompare:b.detail ?: @""];
+}
+
+static NSArray<SGStatEntry *> *topOf(NSDictionary<NSString *, SGStatEntry *> *entries, NSUInteger top, BOOL byTime) {
     NSArray<SGStatEntry *> *sorted = [entries.allValues sortedArrayUsingComparator:^NSComparisonResult(SGStatEntry *a, SGStatEntry *b) {
-        return SGTopOrder(a, b);
+        return rankedOrder(a, b, byTime);
     }];
     return [sorted subarrayWithRange:NSMakeRange(0, MIN(top, sorted.count))];
 }
 
-static void count(NSMutableDictionary<NSString *, SGStatEntry *> *entries, NSString *key, NSString *name, NSString *detail, SGPlay *play) {
+static SGStatEntry *count(NSMutableDictionary<NSString *, SGStatEntry *> *entries, NSString *key, NSString *name, NSString *detail, SGPlay *play) {
     SGStatEntry *entry = entries[key];
     if (!entry) {
         entry = [SGStatEntry new];
@@ -1031,6 +1137,7 @@ static void count(NSMutableDictionary<NSString *, SGStatEntry *> *entries, NSStr
     }
     entry.plays++;
     entry.ms += play.ms;
+    return entry;
 }
 
 // Tracks go by title and artist rather than URI: the basic export has no URIs, and a track's URI can
@@ -1040,21 +1147,101 @@ SGStats *SGStatsSince(NSArray<SGPlay *> *plays, int64_t since, NSUInteger top) {
 }
 
 SGStats *SGStatsBetween(NSArray<SGPlay *> *plays, int64_t start, int64_t end, NSUInteger top) {
+    return SGStatsOver(plays, -1, (SGSpan){start, end}, end, top, NO);
+}
+
+static const int64_t kRankDay = 86400;
+
+static NSArray<NSNumber *> *rankDates(NSInteger length, int64_t now, int64_t first, int64_t reached, SGStats *stats) {
+    if (first == INT64_MAX || reached == INT64_MAX || first > now) return nil;
+    int steps = length == 7 ? 7 : length == 30 ? 6 : 12;
+    int64_t warm = (length == 365 ? 30 : length ? 7 : 14) * kRankDay;
+    int64_t start = MAX(first + warm, reached);
+    if (!length && now < start + warm) {
+        stats.daysFrom = start + warm;
+        return nil;
+    }
+    int64_t step = length ? length * kRankDay / steps : (now - start) / steps;
+    stats.daysFrom = start + 2 * step;
+    NSMutableArray *days = [NSMutableArray array];
+    for (int i = steps; i >= 0; i--) if (now - i * step >= start) [days addObject:@(now - i * step)];
+    return days.count >= 3 ? days : nil;
+}
+
+typedef struct {
+    int64_t end, ms;
+    __unsafe_unretained SGStatEntry *entries[3];
+} SGMovement;
+
+static void updateRanks(SGMovement *row, int sign) {
+    for (int i = 0; i < 3; i++) {
+        SGStatEntry *entry = row->entries[i];
+        entry.plays += sign;
+        entry.ms += sign * row->ms;
+    }
+}
+
+SGStats *SGStatsOver(NSArray<SGPlay *> *plays, NSInteger days, SGSpan span, int64_t now, NSUInteger top, BOOL byTime) {
     NSMutableDictionary<NSString *, SGStatEntry *> *tracks = [NSMutableDictionary dictionary], *artists = [NSMutableDictionary dictionary],
                                                    *albums = [NSMutableDictionary dictionary];
     SGStats *stats = [SGStats new];
-    for (SGPlay *play in plays) {
-        if (play.end < start || (end != INT64_MAX && play.end >= end)) continue;
+    BOOL movement = days == 0 || days == 7 || days == 30 || days == 365;
+    __attribute__((objc_precise_lifetime)) NSMutableData *storage = movement ? [NSMutableData dataWithLength:plays.count * sizeof(SGMovement)] : nil;
+    SGMovement *rows = storage.mutableBytes;
+    int64_t first = INT64_MAX, reached = INT64_MAX, reach = days > 0 && movement ? span.from - days * kRankDay : span.from;
+    NSUInteger n = 0;
+    for (SGPlay *play in plays) @autoreleasepool {
+        if (span.to != INT64_MAX && play.end >= span.to) continue;
+        first = MIN(first, play.end);
+        if (play.end < reach) continue;
+        reached = MIN(reached, play.end);
+        NSString *artist = play.artist.lowercaseString;
+        SGMovement row = {play.end, play.ms, {
+            count(tracks, SGTrackKey(play), play.title, play.artist, play),
+            count(artists, artist, play.artist, nil, play),
+            play.album.length ? count(albums, [NSString stringWithFormat:@"%@\x1f%@", play.album.lowercaseString, artist], play.album, play.artist, play) : nil
+        }};
+        if (movement) rows[n++] = row;
+        if (play.end < span.from) { updateRanks(&row, -1); continue; }
         stats.plays++;
         stats.ms += play.ms;
-        NSString *artist = play.artist.lowercaseString;
-        count(tracks, SGTrackKey(play), play.title, play.artist, play);
-        count(artists, artist, play.artist, nil, play);
-        if (play.album.length) count(albums, [NSString stringWithFormat:@"%@\x1f%@", play.album.lowercaseString, artist], play.album, play.artist, play);
     }
-    stats.tracks = topOf(tracks, top);
-    stats.artists = topOf(artists, top);
-    stats.albums = topOf(albums, top);
+    NSArray *lists = @[tracks, artists, albums];
+    if (movement) stats.days = rankDates(days, now, first, reached, stats);
+    NSMutableArray *tops = [NSMutableArray array];
+    for (NSDictionary *list in lists) {
+        NSArray *best = topOf(list, top, byTime);
+        NSMutableArray *current = [NSMutableArray array];
+        for (SGStatEntry *entry in best) if (entry.plays) [current addObject:entry];
+        [tops addObject:current];
+    }
+    stats.tracks = tops[0];
+    stats.artists = tops[1];
+    stats.albums = tops[2];
+    if (!stats.days.count) return stats;
+    qsort_b(rows, n, sizeof(*rows), ^int(const void *a, const void *b) {
+        int64_t x = ((const SGMovement *)a)->end, y = ((const SGMovement *)b)->end;
+        return x < y ? -1 : x > y;
+    });
+    for (NSDictionary *list in lists) for (SGStatEntry *entry in list.objectEnumerator) {
+        entry.plays = entry.ms = 0;
+    }
+    NSUInteger in = 0, out = 0;
+    for (NSNumber *day in stats.days) {
+        int64_t end = day == stats.days.lastObject ? INT64_MAX : day.longLongValue;
+        while (in < n && rows[in].end <= end) updateRanks(&rows[in++], 1);
+        while (days && out < in && rows[out].end < day.longLongValue - (now - span.from)) updateRanks(&rows[out++], -1);
+        for (NSUInteger i = 0; i < lists.count; i++) {
+            for (SGStatEntry *entry in tops[i]) {
+                NSUInteger place = entry.plays ? 1 : 0;
+                if (place) for (SGStatEntry *other in [lists[i] objectEnumerator]) {
+                    if (other != entry && rankedOrder(other, entry, byTime) == NSOrderedAscending) place++;
+                }
+                entry.places = [(entry.places ?: @[]) arrayByAddingObject:@(place)];
+                entry.valuesThen = [(entry.valuesThen ?: @[]) arrayByAddingObject:byTime ? @(entry.ms) : @(entry.plays)];
+            }
+        }
+    }
     return stats;
 }
 

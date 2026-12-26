@@ -55,7 +55,8 @@ a_hook = "\n".join([
     "}",
     artwork[artwork.index("static const CGFloat kPausedScale"):artwork.index("// The bar's 40pt cover")],
     artwork[artwork.index("static void scaleCover("):artwork.index("#pragma mark - where the cover is")],
-    artwork[artwork.index("CGFloat SGRPlayerCoverScale("):artwork.index("CGRect SGRPlayerArtworkAreaIn(")],
+    header[header.index("#define SGRKeyPlayerCoverShape"):header.index("NSInteger SGRPlayerCoverSize(")],
+    artwork[artwork.index("NSInteger SGRPlayerCoverSize("):artwork.index("CGRect SGRPlayerArtworkAreaIn(")],
     artwork[artwork.index("static void setNativeAlpha("):artwork.index("static void concealMorphTilt(")],
     artwork[artwork.index("static CGFloat restingAlpha("):artwork.index("void SGRPlayerSetCoverHidden(")],
     artwork[artwork.index("#pragma mark - the paused shrink"):artwork.index("#pragma mark - hold to play faster")],
@@ -84,6 +85,7 @@ cat > "$OUT/vp-controls-preamble.h" <<'HDR'
 #import "vp-margins.inc"
 @interface SGRBarRail : UIView
 @property (nonatomic, weak) UIView *host;
+- (void)markChoruses;
 @end
 extern NSUInteger vp_barRailCreatedCount;
 extern NSUInteger vp_silenceTrackCount;
@@ -147,7 +149,9 @@ static BOOL sg_coverKeptHidden = NO;
 static __weak UIView *sg_morphPager;
 static NSMapTable<UIView *, NSNumber *> *sg_morphAlphas;
 static __weak UIImageView *settledHost;
-@interface SGRShadowPlate : UIView @end
+@interface SGRShadowPlate : UIView
+@property (nonatomic) CGFloat cornerRadius;
+@end
 @interface SGRPlayerCoverCDView : UIView
 @property(nonatomic, readonly) CGPoint groupCenter;
 - (void)placeBehindSleeve:(UIView *)sleeve inSlot:(CGRect)slot;
@@ -206,6 +210,7 @@ static SPTPlayerState *SGPlayerState(void) { return vp_state; }
 static NSString *SGURIString(NSString *uri) { return uri; }
 static NSNumber *vp_shrink;
 static BOOL SGEnabled(NSString *key) { return !vp_shrink || vp_shrink.boolValue; }
+static NSInteger SGInt(NSString *key, NSInteger fallback) { return fallback; }
 static NSNotificationName const SGKeepPausedDidChangeNotification = @"harness.hold";
 static BOOL vp_held;
 static BOOL SGKeepPausedHolding(void) { return vp_held; }
@@ -276,5 +281,6 @@ SDK=$(xcrun --sdk macosx --show-sdk-path)
 xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -fobjc-arc -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$OUT" -I"$SRC" \
     "$HERE/video-podcast-check.m" "$OUT/vp-controls.m" "$OUT/vp-artwork.m" "$SRC/Core/SGViewTree.m" \
+    -include Diagnostics/SGPlayerLayout.h "$SRC/Diagnostics/SGPlayerLayout.m" "$SRC/Core/SGDataRoot.m" \
     -framework UIKit -framework Foundation -framework QuartzCore -framework CoreGraphics -o "$OUT/check"
 "$OUT/check"

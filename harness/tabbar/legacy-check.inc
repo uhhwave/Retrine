@@ -34,6 +34,20 @@ static void checkRoll(UIView *host, BOOL minimize) {
         CALayer *clip=ink.maskView.layer.presentationLayer;
         return fading && flying && clip.bounds.size.width>62 && fabs(clip.bounds.size.width-ink.maskView.bounds.size.width)>.1;
     })());
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"rail"]) {
+        UIView *platter = viewsNamed(host,@"SGRLegacyPlatterView").firstObject;
+        CALayer *pane = platter.subviews.firstObject.layer.presentationLayer;
+        HARNESS_CHECK(pane && fabs(pane.bounds.size.width-platter.bounds.size.width)>.1);
+        NSUInteger count = 0;
+        for (UIView *plate in platter.subviews) if ([plate conformsToProtocol:@protocol(SGPortRailHost)]) {
+            CALayer *drawn = plate.layer.presentationLayer;
+            HARNESS_CHECK(plate.clipsToBounds && drawn && fabs(drawn.frame.origin.x-pane.frame.origin.x)<.5 &&
+                          fabs(drawn.bounds.size.width-pane.bounds.size.width)<.5 &&
+                          fabs(plate.subviews.firstObject.layer.presentationLayer.bounds.size.width-pane.bounds.size.width)<.5);
+            count++;
+        }
+        HARNESS_CHECK(count == 2);
+    }
     HARNESS_AWAIT(!ink.superview);
 }
 
@@ -74,11 +88,32 @@ static void checkLegacyScrub(SGHarnessChrome *chrome, UIView *platter, BOOL canc
     HARNESS_CHECK(stockLit(chrome, cancel ? @"Home" : @"Search"));
 }
 
+extern void SGHarnessCheckRail(UIView *root, BOOL minimized);
+static void checkQuietRail(UIView *host) {
+    NSString *source = @"#include <metal_stdlib>\nusing namespace metal;\n"
+        "struct Frame {float4 railPress, railRect;};"
+        "vertex float4 port_vertex(uint i [[vertex_id]]) {return float4(float2((i<<1)&2u,i&2u)*2-1,0,1);}"
+        "fragment float4 port_fragment(constant Frame& f [[buffer(0)]]) {return float4(f.railRect.z>0?1.f:0.f);}";
+    NSData *data = [NSJSONSerialization dataWithJSONObject:@{@"shader":@{@"id":@"quiet",@"msl":source,
+        @"manifest":@{@"kind":@"tabbar",@"layers":@[@"behind"]}}} options:0 error:nil];
+    NSString *file = [SGShaderPortImportDir() stringByAppendingPathComponent:@"quiet.json"];
+    HARNESS_CHECK([data writeToFile:file atomically:YES]);
+    SGShaderPortReloadLibrary();
+    HARNESS_AWAIT(!SGShaderPortLibraryLoading());
+    SGShaderPortSetPick(SGShaderPortSpotTabBar,@"workshop:quiet");
+    [host.window layoutIfNeeded];
+    HARNESS_AWAIT(!viewsNamed(host,@"SGRRailPlate").count);
+    for (UIGestureRecognizer *observer in host.gestureRecognizers) HARNESS_CHECK(![observer isKindOfClass:SGPortObserver.class]);
+    HARNESS_CHECK([NSFileManager.defaultManager removeItemAtPath:file error:nil]);
+}
+
 static void runLegacy(UIWindow *window) {
     checkUnsizedPlatter();
     NSArray *args = NSProcessInfo.processInfo.arguments;
     BOOL one = [args containsObject:@"single"], three = [args containsObject:@"trio"];
     BOOL regular = [args containsObject:@"regular"];
+    BOOL rail = [args containsObject:@"rail"];
+    SGShaderPortSetPick(SGShaderPortSpotTabBar, rail ? @"builtin:rail.tide" : nil);
     NSArray *split = one ? @[] : @[@{@"id":@"Search"},@{@"id":@"Create"}];
     SGSetEnabled(SGRKeyNavbar,YES);
     SGSetEnabled(SGRKeyNavbarSymbols,YES);
@@ -97,6 +132,12 @@ static void runLegacy(UIWindow *window) {
     UITabBar *main = (UITabBar *)[platters.firstObject superview], *apart = (UITabBar *)[platters.lastObject superview];
     HARNESS_CHECK(main.items.count == (one ? 1 : three ? 2 : 4));
     HARNESS_CHECK([SGRNavbarSplit() isEqual:split]);
+    if (rail) for (UIView *platter in platters) SGHarnessCheckRail(platter,NO);
+    if (rail) {
+        checkRoll(main.superview,YES);
+        checkRoll(main.superview,NO);
+        checkQuietRail(main.superview);
+    }
     for (UIView *platter in platters) {
         HARNESS_CHECK(platter.window == window && platter.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
         HARNESS_CHECK(CGRectGetHeight(platter.bounds) == 62);
@@ -134,6 +175,22 @@ static void runLegacy(UIWindow *window) {
         SGHarnessTouchUp(edgeTouch,p);
         HARNESS_AWAIT(navigationTaps || unrelatedTaps);
         HARNESS_CHECK(navigationTaps == 1 && unrelatedTaps == 0);
+        if (rail) {
+            NSArray *plates = viewsNamed(chrome.tabs.bar,@"SGRRailPlate");
+            HARNESS_CHECK(plates.count == 2);
+            HARNESS_AWAIT((^BOOL{
+                for (UIView<SGPortRailHost> *plate in plates) {
+                    SGPortRail state = [plate railAt:CACurrentMediaTime()];
+                    CGRect rect = [plate convertRect:circle.bounds fromView:circle];
+                    if (plate.plate == SGPlateBehind && state.selection.w == .5 &&
+                        fabs(state.rect.x-rect.origin.x)<.5 && fabs(state.rect.z-rect.size.width)<.5 &&
+                        SGShaderPortFieldCoverage(plate)) return YES;
+                }
+                return NO;
+            })());
+            SGShaderPortSetPick(SGShaderPortSpotTabBar,@"builtin:rail.tide");
+            [chrome.view layoutIfNeeded];
+        }
         UIView *mainLens = viewsNamed(main, @"SGRLegacyLens").firstObject;
         UIView *apartLens = viewsNamed(apart, @"SGRLegacyLens").firstObject;
         HARNESS_CHECK(mainLens && apartLens);
@@ -192,6 +249,7 @@ static void runLegacy(UIWindow *window) {
     SGRSetTabBarMinimized(YES,NO);
     BOOL minimized = !regular && !one;
     HARNESS_CHECK(SGRTabBarMinimized() == minimized);
+    if (rail) SGHarnessCheckRail(main,YES);
     if (minimized) {
         CGRect slot = SGRTabBarInlineSlot(window,56);
         HARNESS_CHECK(!CGRectIsNull(slot));

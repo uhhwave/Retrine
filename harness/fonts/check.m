@@ -25,7 +25,7 @@ static NSUInteger failAt;
 static BOOL rejectDuplicate;
 static NSString *restoredLeaf;
 static NSMutableArray<NSString *> *releasedFonts;
-static CFArrayRef harnessDescriptors(CFURLRef url) {
+CFArrayRef harnessDescriptors(CFURLRef url) CF_RETURNS_RETAINED {
     atomic_fetch_add(NSThread.isMainThread ? &sg_mainCalls : &sg_workerCalls, 1);
     CTFontDescriptorRef face = CTFontDescriptorCreateWithNameAndSize(CFSTR("Helvetica"), 12);
     CFArrayRef faces = CFArrayCreate(NULL, (const void **)&face, 1, &kCFTypeArrayCallBacks);
@@ -201,6 +201,8 @@ static void checkInboxCopies(NSURL *font, NSURL *picks, NSURL *installedFolder) 
     BOOL isDirectory = NO;
     HARNESS_CHECK([fm fileExistsAtPath:directory.path isDirectory:&isDirectory] && isDirectory);
     HARNESS_CHECK(([harnessStoredFontNames() isEqual:@[leaf]]));
+    UIFontDescriptor *face = SGCustomFontFaces().firstObject;
+    HARNESS_CHECK(face && [face.postscriptName isEqual:@"Chalkduster"]);
     HARNESS_CHECK([fm removeItemAtURL:inbox error:nil]);
     puts("PASS owned picker copies removed, installed font and non-owned picks preserved");
 }

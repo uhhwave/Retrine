@@ -67,6 +67,7 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Kit/SGRHeaderLayout.h"
+#import "Redesigned/Theme/AppLook.h"
 #import "Redesigned/ContextMenu/ContextMenu.h"
 #import "Library.h"
 #import "Redesigned/Home/SGRPageAmbient.h"
@@ -74,14 +75,11 @@
 #import "Redesigned/Theme/SGRTheme.h"
 #import "Shared/AppBackground/SGAppBackgroundView.h"
 
-// Spotify's own inset for the header's controls: a 48pt button flush against the header's trailing edge has its
-// 24pt glyph 20pt from the screen, and the 32pt avatar inside its own 48pt box 16pt from it, which is the
-// margin Home gives the avatar.
-static const CGFloat kRowInset = 8;
 // The trailing controls side by side on one glass capsule, as iOS 26 groups a bar's buttons and as Home's pill holds
 // its own: as tall as Home's pill, reaching this far past the first and last control (the 48pt buttons hold their
 // glyphs well inside).
 static const CGFloat kGroupHeight = 44, kGroupPad = -2;
+static CGFloat rowInset(void) { return SGRSideMargin + kGroupPad; }
 static char kTitleKey, kRowWatchedKey, kListKey, kInsetKey, kHeightKey, kFoldedKey, kFoldPendingKey, kHoldKey, kChainKey;
 static char kSlotKey, kHeaderTitleKey, kGroupKey;
 static char kBackKey, kFolderTitleKey, kFolderGroupKey;
@@ -125,7 +123,7 @@ static void moveTo(UIView *control, UIView *header, CGFloat midX) {
 }
 
 static CGFloat placeTrailing(UIView *header, CGRect safe, NSArray<UIView *> *controls) {
-    CGFloat end = safe.size.width - kRowInset;
+    CGFloat end = safe.size.width - rowInset();
     for (UIView *control in controls.reverseObjectEnumerator) {
         CGFloat width = [control convertRect:control.bounds toView:header].size.width;
         end -= width;
@@ -280,6 +278,7 @@ static NSArray<UIView *> *placeRoot(UIView *header) {
         leading -= side;
     }
     layoutTitle(header, safe, spotifyTitle, SGRSideMargin, leading, CGRectGetMidY(row));
+    SGRLookDressHeader(header);
     return trailing;
 }
 
@@ -306,7 +305,7 @@ static NSArray<UIView *> *placeFolder(UIView *header) {
         watchRow(back.superview, header, placeFolder);
         CGFloat width = [back convertRect:back.bounds toView:header].size.width;
         CGFloat natural = [back.superview convertPoint:back.center toView:header].x;
-        CGFloat edge = SGRHeaderX(safe, rtl, kRowInset, width) + width / 2;
+        CGFloat edge = SGRHeaderX(safe, rtl, rowInset(), width) + width / 2;
         CGFloat midX = rtl ? MIN(natural, edge) : MAX(natural, edge);
         if (back.superview.effectiveUserInterfaceLayoutDirection != header.effectiveUserInterfaceLayoutDirection) midX = edge;
         moveTo(back, header, midX);
@@ -713,6 +712,12 @@ static void layoutRoot(UIView *page) {
     if (!trailing.count) return;
 
     UIView *filters = filterRow(header);
+    if (SGRAppTurns() && !stacked(header)) {
+        // Only 9.1.x puts the first chip under the notch.
+        static char kChipRowKey;
+        UIScrollView *row = (UIScrollView *)SGRFindByIdentifier(header, @"Layout.CollectionView", &kChipRowKey);
+        row.contentInsetAdjustmentBehavior = SGRSideways(header) ? UIScrollViewContentInsetAdjustmentAlways : UIScrollViewContentInsetAdjustmentNever;
+    }
     if (SGRLibraryCompact() && filters) {
         UIScrollView *list = SGRLibraryListIn(page);
         if (SGRLibraryMenuStandsIn(page, filters)) foldChips(header, controlRow(header, trailing), filters, list);

@@ -25,6 +25,7 @@ launch() {
     fi
 }
 launch 'update footers PASS' footers -spotifyglass.language 1
+launch 'PASS installer controls and lifecycle' installer -spotifyglass.language 1
 for language in 1 2; do
     launch 'PASS Updates community section' community -spotifyglass.language "$language"
 done

@@ -752,12 +752,16 @@ static NSString *storeLyrics(SGImportedLyrics *lyrics, NSString *given, NSString
     }
     if (staging && available()) [files removeItemAtURL:staging error:nil];
     if (!committed) {
-        SGLog(@"lyrics: %@ not written: %@ (%d)", name, writeError, moveError);
+        SGLog(@"lyrics: imported file not written: %@ (%d)", SGErrorCode(writeError), moveError);
         if (error) *error = refusal(SGLyricsImportErrorStorage);
         return nil;
     }
+    if (bare && [bare hasPrefix:@"spotify:track:"]) {
+        NSString *track = [bare substringFromIndex:@"spotify:track:".length];
+        dispatch_async(dispatch_get_main_queue(), ^{ SGLyricsChooseAutomatic(track); });
+    }
     if (first || bare) moveToTop();
-    SGLog(@"lyrics: imported %@%@", name, bare ? [@" for " stringByAppendingString:bare] : @"");
+    SGLog(@"lyrics: imported a file%@", bare ? @" for a song" : @"");
     changed(bare ? @[bare] : @[]);
     return name;
 }
@@ -839,7 +843,7 @@ BOOL SGDeleteImportedLRC(NSString *name, void (^completion)(BOOL deleted)) {
                 unretire(name);
                 changed(uris);
             } else {
-                SGLog(@"lyrics: %@ not deleted (%d)", name, failure);
+                SGLog(@"lyrics: imported file not deleted (%d)", failure);
             }
             if (completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(deleted); });
         }
@@ -900,7 +904,7 @@ static NSArray<NSString *> *retireNow(void) {
         }, &deleted)) [kept addObject:record];
         if (deleted) {
             [removed addObject:name];
-            SGLog(@"lyrics: retired %@ removed", name);
+            SGLog(@"lyrics: retired file removed");
         }
     }
     if (generation == SGLocalProtectedDataGeneration()) storeRetired(kept);

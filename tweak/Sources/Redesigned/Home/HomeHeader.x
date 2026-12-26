@@ -17,7 +17,7 @@
 // the header in a right to left language. The pills stay in the stack with no alpha rather than hidden,
 // the way the redesign takes any view out of a stack Spotify arranges (Kit/SGRRestyle.h).
 //
-// The title is Spotify's own name for the tab, read off its tab bar item (id=TabBar.Item.Home, 10.txt:3100),
+// The title is Spotify's own name for the tab, read off its tab bar item by page identity,
 // so it follows the app's language.
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
@@ -29,16 +29,14 @@
 #import "Redesigned/Theme/SGRTheme.h"
 #import "Redesigned/Player/Player.h"
 #import "Home.h"
+#import "Shared/Navigation/BarTabs.h"
 #import "HomeFollowing.h"
 #import "Shared/Home/SGHomeFeed.h"
 #import "Redesigned/Radio/RadioBrowser.h"
 #import "SGRPageAmbient.h"
 #import "Redesigned/ContextMenu/SGRDropdownController.h"
 
-// Tries at finding the tab's name before settling for the English one: a miss walks the window.
-static const NSUInteger kTitleTries = 8;
-
-static char kTitleKey, kCompactTitleKey, kTabKey, kPillGlassKey, kGlassKey, kButtonsKey, kConnectKey, kTintKey, kWatchKey;
+static char kTitleKey, kCompactTitleKey, kPillGlassKey, kGlassKey, kButtonsKey, kConnectKey, kTintKey, kWatchKey;
 // The title row's pill: a glass capsule around the filter button and the avatar, 44pt tall, as the reference has
 // it; the menu drives Spotify's own filter chips, hidden in the stack, and offers the device picker when Spotify
 // has one (a now playing bar) and the large shelf's Show all while its heading is gone (HomeTopPicks.x).
@@ -94,22 +92,15 @@ static const CGFloat kTintHeight = 480;
 @end
 static NSString *sg_tabName;
 
-static NSString *tabName(UIWindow *window) {
-    NSString *fallback = SGL(@"settings.tabbar.tab.home", @"Home");
-    if (sg_tabName || !window) return sg_tabName ?: fallback;
-    static NSUInteger tries;
-    if (tries >= kTitleTries) return fallback;
-    tries++;
-    UIView *item = SGRFindByIdentifier(window, @"TabBar.Item.Home", &kTabKey);
+static NSString *tabName(void) {
+    if (sg_tabName) return sg_tabName;
+    UIView *item = SGBarTab(@"tab:home");
     __block NSString *name = nil;
     if (item) SGFirstView(item, ^BOOL(UIView *v) {
         if ([v isKindOfClass:UILabel.class] && ((UILabel *)v).text.length) name = ((UILabel *)v).text;
         return name != nil;
     });
-    if (!name) {
-        if (tries == kTitleTries) SGLog(@"redesign home: the Home tab's name not found, the title stays English");
-        return fallback;
-    }
+    if (!name) return SGL(@"settings.tabbar.tab.home", @"Home");
     sg_tabName = [name copy];
     SGLog(@"redesign home: title \"%@\" from the tab bar", sg_tabName);
     return sg_tabName;
@@ -1800,7 +1791,7 @@ static void layoutHeader(UIViewController *page) {
         face.accessibilityElementsHidden = NO;
     }
     UILabel *title = SGRLargeTitleIn(header, &kTitleKey);
-    NSString *text = tabName(header.window);
+    NSString *text = tabName();
     if (SGBelowiOS26()) {
         UIControl *chip = selectedChip(stack, chips(stack), NULL);
         if (![chip.accessibilityIdentifier isEqualToString:kDefaultChip] && chip.accessibilityLabel.length)

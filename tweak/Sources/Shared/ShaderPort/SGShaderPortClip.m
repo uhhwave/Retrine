@@ -64,7 +64,7 @@ static BOOL writeMovie(NSURL *url, NSProgress *job, SGPortRenderer *renderer, SG
                 [command commit];
                 [command waitUntilCompleted];
                 ok = command.status == MTLCommandBufferStatusCompleted;
-                if (!ok) SGLog(@"shader port: movie GPU error: %@", command.error);
+                if (!ok) SGLog(@"shader port: movie GPU error: %@", SGErrorCode(command.error));
             }
             CFRelease(surface);
             if (ok && !job.cancelled) ok = [adaptor appendPixelBuffer:pixels withPresentationTime:CMTimeMake(i, kFPS)];
@@ -110,8 +110,8 @@ void SGShaderPortLockClip(SGPortShader *shader, SGShaderPortFeed *feed, BOOL all
             sg_current = nil;
             if (problem) shader.problem = problem;
             shader.clipStatus = file ? SGL(@"clover.lock.clip", @"Clip ready") : active ? SGL(@"clover.lock.clip_failed", @"Clip failed") : SGL(@"clover.lock.foreground", @"Waiting for foreground");
-            SGLog(@"shader port: lock %@: %@", shader.identifier,
-                  file ? @"clip ready" : problem ?: (active ? @"movie failed" : @"waiting for foreground"));
+            SGLog(@"shader port: lock %@: %@", SGShaderPortLogName(shader),
+                  file ? @"clip ready" : problem ? @"shader failed" : active ? @"movie failed" : @"waiting for foreground");
             done(file);
         });
     };

@@ -1,8 +1,11 @@
 #import "Core/SGCore.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Player/SleepTimer.h"
 #import "Shared/Player/SpeedPitch.h"
 #import "Shared/Haptics/Haptics.h"
 #import "SponsorBlock.h"
+#import "SGSponsorBlockContribute.h"
+#import "SGSponsorBlockEditor.h"
 
 // Spotify 9.1.90 Objective-C metadata: v48@0:8@16@24@?32@?40. This is Spotify's
 // existing timed, accessible action snackbar.
@@ -12,6 +15,9 @@
 @end
 static __weak id<SGSponsorBlockSnackbar> sg_presenter;
 static SGSponsorBlockSession *sg_session;
+double SGSponsorBlockStepBack(double from, double to) {
+    return sg_session ? [sg_session stepBackFrom:from to:to] : to;
+}
 BOOL SGSponsorBlockMarkersEnabled(void) {
     // Overlay ctors can run before this file's ctor.
     static dispatch_once_t once; static BOOL enabled;
@@ -20,12 +26,25 @@ BOOL SGSponsorBlockMarkersEnabled(void) {
 }
 NSArray<SGSponsorBlockSegment *> *SGSponsorBlockVisibleSegments(void) { return sg_session.visibleSegments ?: @[]; }
 double SGSponsorBlockEpisodeDuration(void) { return sg_session.episodeDuration; }
+NSArray<SGSponsorBlockDraft *> *SGSponsorBlockVisibleDrafts(void) {
+    if (!sg_session.episodeDuration || !SGHidden(SGKeySponsorBlockContribute)) return @[];
+    NSMutableArray *marks = [NSMutableArray array];
+    for (SGSponsorBlockDraft *draft in SGSponsorBlockDrafts(sg_session.episode)) {
+        if (draft.start >= 0 && ![draft.action isEqual:@"full"]) [marks addObject:draft];
+    }
+    return marks;
+}
 
 @interface SGSponsorBlockObserver : NSObject <SGPlayerStateObserver>
 @end
 static BOOL canSeek(void) {
     return sg_presenter != nil && [SGPlayer() respondsToSelector:@selector(seekTo:)];
 }
+
+static void (^const seekPlayer)(double) = ^(double seconds) {
+    if (seconds > SGPlayerState().position) SGSleepTimerNoteSkip();
+    [(id<SPTPlayer>)SGPlayer() seekTo:seconds];
+};
 
 static SGSponsorBlockReading reading(SPTPlayerState *state) {
     NSDate *stamp = state.timestamp;
@@ -49,6 +68,7 @@ static BOOL readLive(NSString *episode, SGSponsorBlockReading *sample) {
 - (void)playerStateDidChange:(SPTPlayerState *)state {}
 - (void)playerStateDidReport:(SPTPlayerState *)state {
     NSString *uri = SGURIString(state.track.URI);
+    if (sg_session.episode && ![sg_session.episode isEqual:SGSponsorBlockEpisodeID(uri)]) SGSponsorBlockDismissToast();
     if (!SGSponsorBlockEpisodeID(uri)) {
         [sg_session observeURI:nil position:0 duration:0 playing:NO enabled:NO];
         return;
@@ -62,6 +82,11 @@ static BOOL readLive(NSString *episode, SGSponsorBlockReading *sample) {
 }
 @end
 static SGSponsorBlockObserver *sg_observer;
+
+void SGSponsorBlockReload(NSString *episode) {
+    [sg_session invalidateEpisode:episode];
+    if ([sg_session.episode isEqual:episode]) [sg_observer playerStateDidReport:SGPlayerState()];
+}
 
 static dispatch_block_t scheduleBoundary(double delay, dispatch_block_t fire) {
     dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
@@ -118,19 +143,25 @@ static BOOL methodMatches(Class cls, SEL selector, const char *result, NSArray<N
         sg_session = [[SGSponsorBlockSession alloc] initWithBehaviors:behaviors minimum:SGSponsorBlockMinimum()
             respectManual:SGEnabled(SGKeySponsorBlockRespectManual)
             fetch:^(NSString *episode, NSSet *selected, SGSponsorBlockReply reply) {
-                SGSponsorBlockFetchSegments(episode, selected, ^(NSArray *segments) {
+                __block BOOL answered = NO;
+                SGSponsorBlockSavedSegments(episode, selected, ^(NSArray *segments) {
+                    if (answered || !segments.count) return;
                     if (!canSeek()) [sg_observer playerStateDidReport:SGPlayerState()];
                     reply(segments);
                 });
-            } seek:^(double seconds) {
-                [(id<SPTPlayer>)SGPlayer() seekTo:seconds];
-            } record:^dispatch_block_t(double seconds) {
+                SGSponsorBlockFetchSegments(episode, selected, NO, ^(NSArray *segments) {
+                    answered = segments != nil;
+                    if (!canSeek()) [sg_observer playerStateDidReport:SGPlayerState()];
+                    reply(segments);
+                });
+            } seek:seekPlayer record:^dispatch_block_t(double seconds) {
                 if (haptics) SGPlayFeedback(SGFeedbackSkip);
                 return SGSponsorBlockRecordSkip(store, seconds);
-            } notice:^(BOOL ask, SGSponsorBlockAction action) {
+            } notice:^(BOOL ask, SGSponsorBlockSegment *segment, SGSponsorBlockAction action) {
                 NSString *text = ask ? SGL(@"settings.sponsorblock.prompt", @"Skip this podcast segment?")
                                      : SGL(@"settings.sponsorblock.skipped", @"Skipped a podcast segment");
                 NSString *button = ask ? SGL(@"settings.sponsorblock.skip", @"Skip") : SGL(@"settings.sponsorblock.undo", @"Undo");
+                if (SGSponsorBlockContributeAvailable() && SGSponsorBlockShowToast(segment, text, button, action)) return;
                 [sg_presenter presentSnackbarWithText:text buttonTitle:button actionBlock:^{
                         dispatch_async(dispatch_get_main_queue(), action);
                     } presentationEndedBlock:nil];
@@ -139,6 +170,11 @@ static BOOL methodMatches(Class cls, SEL selector, const char *result, NSArray<N
         sg_session.readLive = ^BOOL(NSString *episode, SGSponsorBlockReading *sample) { return readLive(episode, sample); };
         sg_observer = [SGSponsorBlockObserver new];
         sg_session.trimmedSeconds = ^{ return SGPlayerTrimmedSeconds(); };
+        [NSNotificationCenter.defaultCenter addObserverForName:SGSponsorBlockServerDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            SGSponsorBlockDismissToast();
+            [sg_session serverChanged];
+            [sg_observer playerStateDidReport:SGPlayerState()];
+        }];
         [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerSilenceTrimmedNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
             [sg_observer playerStateDidReport:SGPlayerState()];
         }];

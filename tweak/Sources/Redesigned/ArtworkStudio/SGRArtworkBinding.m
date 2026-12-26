@@ -1,5 +1,6 @@
 #import "SGRArtworkStudio.h"
 #import "Redesigned/Kit/SGRHeaderInfo.h"
+#import "Redesigned/Kit/SGRLogoMotion.h"
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Shared/AnimatedArtwork/SGArtistLogoMedia.h"
 #import <objc/runtime.h>
@@ -22,20 +23,25 @@
     }
     if ([note.name isEqual:SGAlbumCoverChanged]) return;
     NSUInteger generation = ++self.generation;
+    SGRStopLogo(self.info);
     [UIView performWithoutAnimation:^{ [self.info showTitleImage:nil]; }];
     [self.info.superview setNeedsLayout];
-    if (!uri || !SGAlbumLogoRevisions(nil)[uri]) return;
+    NSString *master = uri ? SGAlbumLogoRevisions(nil)[uri] : nil;
+    if (!master) return;
+    NSString *lookID = SGRAlbumLogoLookID(uri, master);
     SGArtworkDesign design = SGArtworkReadDesign(SGArtworkRecord(SGArtworkAlbumLogo, uri));
     __weak typeof(self) weak = self;
     SGAlbumLogoRead(uri, ^(UIImage *image) {
         if (!image || weak.generation != generation) return;
         SGArtistLogoPerformMedia(^{
+            SGRLogoLook *look = [SGRLogoLook readAt:SGRLogoFolder(lookID)];
             CGRect ink = CGRectMake(0,0,1,1);
             SGArtistLogoAdjustments adjustments = {NO, design.scale, 0, SGArtistLogoTintOriginal};
-            UIImage *logo = SGArtworkRenderLogo(image, design, &ink, &adjustments, nil, 0);
+            UIImage *logo = SGRLogoRender(image, look, design, &ink, &adjustments, nil);
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (weak.generation != generation) return;
                 [weak.info showTitleImage:logo trimRect:ink adjustments:adjustments];
+                if (logo) SGRPlayLogo(weak.info, look, design, adjustments, nil);
                 [weak.info.superview setNeedsLayout];
             });
         });
@@ -48,6 +54,7 @@ void SGRBindAlbumLogo(SGRHeaderInfo *info, NSString *uri, NSString *title, NSStr
     SGRAlbumLogoBinding *binding = objc_getAssociatedObject(info, &key);
     if (!binding && !uri) return;
     if (!binding) {
+        SGRWatchLogoRemovals();
         binding = [SGRAlbumLogoBinding new];
         binding.info = info;
         objc_setAssociatedObject(info, &key, binding, OBJC_ASSOCIATION_RETAIN_NONATOMIC);

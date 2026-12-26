@@ -7,3 +7,5 @@
 
 // `image` full screen, dark; `accessibilityName` is what VoiceOver calls the picture ("Album cover"). nil is a no-op.
 void SGRShowCover(UIImage *image, NSString *accessibilityName);
+#define SGRCoverViewerChanged @"SGRCoverViewerChanged"
+BOOL SGRCoverViewerCovers(UIView *view);

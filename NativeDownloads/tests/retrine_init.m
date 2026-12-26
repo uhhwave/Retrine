@@ -45,9 +45,14 @@ static NSUInteger mode;
 @end
 
 // Keep the actual navigation factory in the row, as the host does.
-@interface FixtureRow : NSObject
-@property(nonatomic,copy) NSString *title, *searchIdentifier, *searchKeywords;
+@interface FixtureLegacyRow : NSObject
+@property(nonatomic,copy) NSString *symbol;
+@property(nonatomic,copy) NSString *(^value)(void);
 @property(nonatomic,copy) UIViewController *(^page)(void);
+@end
+@implementation FixtureLegacyRow @end
+@interface FixtureRow : FixtureLegacyRow
+@property(nonatomic,copy) NSString *title, *searchIdentifier, *searchKeywords;
 @end
 @implementation FixtureRow @end
 @interface FixtureGroup : NSObject
@@ -63,7 +68,7 @@ id SGSearchIdentified(FixtureRow *row,NSString *identifier) {row.searchIdentifie
 __attribute__((visibility("default")))
 id SGSearchKeywords(FixtureRow *row,NSString *keywords) {row.searchKeywords=keywords;return row;}
 __attribute__((visibility("default")))
-id SGWithTile(id row,NSString *symbol,UIColor *color) {return row;}
+id SGWithTile(FixtureRow *row,NSString *symbol,UIColor *color) {row.symbol=symbol;return row;}
 __attribute__((visibility("default")))
 FixtureGroup *SGSection(NSString *title,NSArray *rows) {FixtureGroup *group=[FixtureGroup new];group.rows=rows;return group;}
 
@@ -77,15 +82,22 @@ int main(void) {
                 SGModPage *page=[SGModPage alloc];
                 allocatedReceiver=page;
                 FixtureRow *ads=SGSearchIdentified(SGPageRow(@"Ads",nil),@"page.ads");
-                FixtureGroup *privacy=SGSection(nil,@[ads]), *advanced=SGSection(nil,@[]);
-                page=[page initWithTitle:title intro:nil sections:@[privacy,advanced] footer:nil];
+                FixtureLegacyRow *mod;
+                if([title isEqual:@"Vitrine"]) {
+                    mod=[FixtureLegacyRow new];mod.symbol=@"info.circle";
+                    mod.page=^UIViewController *{return nil;};mod.value=^NSString *{return @"1.0";};
+                }else mod=SGSearchIdentified(SGPageRow(@"About",nil),@"page.mod");
+                FixtureGroup *privacy=SGSection(nil,@[ads]), *more=SGSection(nil,@[mod]);
+                page=[page initWithTitle:title intro:nil sections:@[privacy,more] footer:nil];
                 result=page;
                 HARNESS_CHECK(receivedSections.count==2);
-                HARNESS_CHECK(receivedSections.firstObject==privacy && receivedSections.lastObject==advanced);
-                HARNESS_CHECK(privacy.rows.count==2 && privacy.rows.firstObject==ads);
+                HARNESS_CHECK(receivedSections.firstObject==privacy && receivedSections.lastObject==more);
+                HARNESS_CHECK(privacy.rows.count==1 && privacy.rows.firstObject==ads);
+                HARNESS_CHECK(more.rows.count==2 && more.rows.firstObject==mod);
                 if(mode==0) {
                     HARNESS_CHECK(page==allocatedReceiver && destroyed==before);
-                    FixtureRow *row=privacy.rows.lastObject;
+                    FixtureRow *row=more.rows.lastObject;
+                    HARNESS_CHECK([row.value() isEqual:@"1.5"]);
                     HARNESS_CHECK([row.title isEqual:@"Pixie downloads"] && [row.searchIdentifier isEqual:@"page.pixie"] && row.searchKeywords.length);
                     UINavigationController *nav=[[UINavigationController alloc] initWithRootViewController:UIViewController.new];
                     [nav pushViewController:row.page() animated:NO];

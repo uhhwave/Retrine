@@ -20,6 +20,8 @@ It checks, a line each with `ok` or `WRONG`:
 - the cover's room (issue #77): with Lyrics preview shown nothing moves; with it hidden the preview takes
   no room and the cover is the centered square of the view it sits in, again after a later pass of
   Spotify's; a small cover and a tilt view outside the player's cover cell are left alone.
+- the footer (#562): Connect, Share and Queue individually hidden and untappable in the first pass, before the row
+  has sized its arranged buttons.
 
 The `sponsorblock` launch argument runs `../sponsorblock/markers-check.m` over `PlayerScrub.x`'s marks hooks and
 `Shared/SponsorBlock/SponsorBlockMarkers.m` on a mock of Spotify's 17 pt bar (see harness/player/README.md's
@@ -27,8 +29,9 @@ The `sponsorblock` launch argument runs `../sponsorblock/markers-check.m` over `
 nothing is drawn with the switch off. `SIMCTL_CHILD_HARNESS_SHOTS=<dir>` receives `native-ltr.png` and `native-rtl.png`.
 On the sources before the marks hooks it read 9 of 15.
 
-Run both launches: the default checks scrubbing and the shown preview (`6 of 6 right -- PASS`);
-`preview-hidden` checks the hidden preview and cover sizing (`5 of 5 right -- PASS`).
+`python3 scripts/harness-plan.py run --names "Native player footer"` runs both launches.
+The default checks scrubbing and the shown preview (`9 of 9 right -- PASS`);
+`preview-hidden` checks the hidden preview and cover sizing (`8 of 8 right -- PASS`).
 Each logs its result and exits 0 on success or 1 on failure, without crashing.
 The preview preference is set before the product's constructors, which snapshot it for the launch.
 Changing it between checks in one process cannot test both settings: switches require a restart.

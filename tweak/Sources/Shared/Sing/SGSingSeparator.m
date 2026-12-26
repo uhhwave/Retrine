@@ -409,11 +409,11 @@ static NSString *timesText(double *times, int count) {
         os_unfair_lock_unlock(&_lock);
         if (!cpu) {
             if (error) *error = fastError;
-            SGLog(@"sing: the proven %@ copy failed a window (%@); dry until CPU reload", fastName, fastError.localizedDescription);
+            SGLog(@"sing: the proven %@ copy failed a window (%@ %ld); dry until CPU reload", fastName, fastError.domain, (long)fastError.code);
             return NO;
         }
-        SGLog(@"sing: the %@ copy failed a window (%@), so it is done on the CPU's, and the %@ copy is not used again",
-              fastName, fastError.localizedDescription, fastName);
+        SGLog(@"sing: the %@ copy failed a window (%@ %ld), so it is done on the CPU's, and the %@ copy is not used again",
+              fastName, fastError.domain, (long)fastError.code, fastName);
     }
     CFAbsoluteTime began = CFAbsoluteTimeGetCurrent();
     if (!predict(cpu, _format, features, _answer, error)) return NO;

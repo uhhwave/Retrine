@@ -4,6 +4,7 @@
 #import "Redesigned/Kit/SGRHeaderClip.h"
 #import "Redesigned/Kit/SGRHeroVeil.h"
 #import "Redesigned/Kit/SGRMotionPolicy.h"
+#import "Redesigned/Kit/SGRPalette.h"
 #import "Redesigned/Kit/SGRRestyle.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Player/Player.h"
@@ -208,15 +209,16 @@ static void checkFraming(SGRPlaylistHero *hero) {
 static void checkOfflineReset(SGRPlaylistHero *offline, UIImage *original, dispatch_block_t finish) {
     HARNESS_CHECK(!offline.picture.image && offline.window && green(SGRPlaylistResolvedColor(offline)));
     HARNESS_CHECK(SGRPlaylistRemoveCover(motionURI, NULL) && ![offline valueForKey:@"clip"]);
-    HARNESS_CHECK(!SGRPlaylistResolvedColor(offline) && [SGRPlaylistFieldColor(offline) isEqual:SGRNeutralField()]);
-    HARNESS_CHECK([offline.veil.color isEqual:SGRNeutralField()]);
+    UIColor *neutral = SGRFieldShownColor(SGRPageColorFor(nil));
+    HARNESS_CHECK(!SGRPlaylistResolvedColor(offline) && [SGRPlaylistFieldColor(offline) isEqual:neutral]);
+    HARNESS_CHECK([offline.veil.color isEqual:neutral]);
     UIImageView *native = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 182, 182)];
     [offline followCover:native];
     native.image = original;
     HarnessWhen(@"native palette replaces neutral", ^BOOL {
-        return offline.picture.image == original && SGRPlaylistResolvedColor(offline) &&
-            !green(SGRPlaylistResolvedColor(offline)) && ![offline.veil.color isEqual:SGRNeutralField()] &&
-            [offline.veil.color isEqual:SGRPlaylistFieldColor(offline)];
+        UIColor *resolved = SGRPlaylistResolvedColor(offline), *shown = SGRPlaylistFieldColor(offline);
+        return offline.picture.image == original && resolved && !green(resolved) &&
+            ![shown isEqual:neutral] && [offline.veil.color isEqual:shown];
     }, ^{
         NSLog(@"[harness] PASS mounted offline reset: neutral field and veil, then native palette");
         finish();

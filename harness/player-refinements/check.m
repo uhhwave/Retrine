@@ -400,16 +400,16 @@ static void checkAddMapping(void) {
         {YES, NO, YES, native, plain, SGRAddGlyphSpotify, @"player, saved, Spotify and plain check, disabled"},
         {YES, YES, NO, star, plain, SGRAddGlyphPlainCheck, @"row, saved, star and plain check: plain check keeps the rows"},
         {YES, YES, NO, star, dot, SGRAddGlyphDot, @"row, saved, star and dot: the dot keeps the rows"},
-        {NO, YES, NO, star, plain, SGRAddGlyphSpotify, @"row, unsaved, star and plain check"},
+        {NO, YES, NO, star, plain, SGRAddGlyphPlainPlus, @"row, unsaved, star and plain check"},
         {YES, YES, NO, star, spotify, SGRAddGlyphSpotify, @"row, saved, star only"},
         {YES, YES, NO, heart, plain, SGRAddGlyphPlainCheck, @"row, saved, heart and plain check: plain check keeps the rows"},
         {YES, YES, NO, heart, dot, SGRAddGlyphDot, @"row, saved, heart and dot: the dot keeps the rows"},
         {NO, YES, NO, heart, dot, SGRAddGlyphSpotify, @"row, unsaved, heart and dot"},
         {YES, YES, NO, native, plain, SGRAddGlyphPlainCheck, @"row, saved, Spotify and plain check: plain check keeps the rows"},
         {YES, YES, NO, native, dot, SGRAddGlyphDot, @"row, saved, Spotify and dot: the dot keeps the rows"},
-        {NO, YES, NO, native, plain, SGRAddGlyphSpotify, @"row, unsaved, Spotify and plain check"},
+        {NO, YES, NO, native, plain, SGRAddGlyphPlainPlus, @"row, unsaved, Spotify and plain check"},
         {YES, YES, YES, off, plain, SGRAddGlyphPlainCheck, @"player, saved, plain check only"},
-        {NO, YES, YES, off, plain, SGRAddGlyphSpotify, @"player, unsaved, plain check only"},
+        {NO, YES, YES, off, plain, SGRAddGlyphPlainPlus, @"player, unsaved, plain check only"},
         {YES, YES, YES, off, dot, SGRAddGlyphDot, @"player, saved, dot only"},
         {YES, NO, YES, off, dot, SGRAddGlyphDot, @"player, saved, dot only, disabled"},
         {NO, YES, NO, off, dot, SGRAddGlyphSpotify, @"row, unsaved, dot: Spotify's plus"},
@@ -474,6 +474,7 @@ static NSString *shownNow(UIButton *button, UIView *animation) {
                    : [description containsString:@"star"] ? @"star"
                    : [description containsString:@"heart.fill"] ? @"heart.fill"
                    : [description containsString:@"heart"] ? @"heart"
+                   : [description containsString:@"plus"] && ![description containsString:@"circle"] ? @"plus"
                    : [description containsString:@"checkmark"] ? @"checkmark"
                    : [description containsString:@"circle.fill"] ? @"dot" : description;
     if ([name hasPrefix:@"star"] || [name hasPrefix:@"heart"]) {
@@ -489,7 +490,8 @@ static NSString *shownNow(UIButton *button, UIView *animation) {
     BOOL unmarked = glyph.accessibilityIdentifier == reference.accessibilityIdentifier
         || [glyph.accessibilityIdentifier isEqualToString:reference.accessibilityIdentifier];
     BOOL primary = [glyph.tintColor isEqual:SGRPrimary()] && unmarked;
-    return [name stringByAppendingString:accent ? @" accent" : primary ? @" primary" : @" ?"];
+    BOOL secondary = [glyph.tintColor isEqual:SGRSecondary()] && unmarked;
+    return [name stringByAppendingString:accent ? @" accent" : primary ? @" primary" : secondary ? @" secondary" : @" ?"];
 }
 
 // What the button shows after its next layout pass.
@@ -532,7 +534,8 @@ static void checkAddButtons(UIWindow *window) {
     NSString *mark = [@[@"dot", @"heart"] containsObject:sg_mode] ? @"dot accent" : @"checkmark accent";
     if (savedHeart) mark = @"heart.fill accent";
     if ([sg_mode isEqual:@"native-rows"]) mark = @"spotify";
-    NSString *unsaved = outline ?: @"spotify", *saved = filled ?: native ? @"spotify" : mark;
+    NSString *rowPlus = [mark isEqual:@"checkmark accent"] ? @"plus secondary" : @"spotify";
+    NSString *unsaved = outline ?: native ? @"spotify" : rowPlus, *saved = filled ?: native ? @"spotify" : mark;
     expectShown(player, playerAnimation, NO, unsaved, @"the player's button, unsaved");
     expectShown(player, playerAnimation, YES, saved, @"the player's button, saved");
     expectShown(player, playerAnimation, NO, unsaved, @"the player's button, unsaved again");
@@ -540,7 +543,7 @@ static void checkAddButtons(UIWindow *window) {
     // pass); the glyph again once enabled.
     player.enabled = NO;
     NSString *got = shownNow(player, playerAnimation);
-    CHECK([got isEqualToString:@"spotify"], @"the player's button, disabled: shows %@", got);
+    CHECK([got isEqualToString:outline ? @"spotify" : unsaved], @"the player's button, disabled: shows %@", got);
     player.selected = YES;
     NSString *want = outline ? @"spotify" : saved;
     got = shownNow(player, playerAnimation);
@@ -565,7 +568,7 @@ static void checkAddButtons(UIWindow *window) {
     expectShown(djPlayer, djAnimation, NO, unsaved, @"the DJ player's button, unsaved again");
     djPlayer.enabled = NO;
     got = shownNow(djPlayer, djAnimation);
-    CHECK([got isEqualToString:@"spotify"], @"the DJ player's button, disabled: shows %@", got);
+    CHECK([got isEqualToString:outline ? @"spotify" : unsaved], @"the DJ player's button, disabled: shows %@", got);
     djPlayer.selected = YES;
     got = shownNow(djPlayer, djAnimation);
     CHECK([got isEqualToString:want], @"the DJ player's button, saved and disabled: shows %@, want %@", got, want);
@@ -577,8 +580,8 @@ static void checkAddButtons(UIWindow *window) {
     [djUnit.view removeFromSuperview];
 
     expectShown(rowButton, rowAnimation, YES, mark, @"a row's button, saved");
-    expectShown(rowButton, rowAnimation, NO, @"spotify", @"a row's button, unsaved");
-    CHECK(glyphIn(rowButton).accessibilityIdentifier == nil, @"unsaved row retained glyph identifier %@", glyphIn(rowButton).accessibilityIdentifier);
+    expectShown(rowButton, rowAnimation, NO, rowPlus, @"a row's button, unsaved");
+    if ([rowPlus isEqual:@"spotify"]) CHECK(glyphIn(rowButton).accessibilityIdentifier == nil, @"unsaved row retained glyph identifier %@", glyphIn(rowButton).accessibilityIdentifier);
     // A song saved again after it was unsaved gets the mark back.
     expectShown(rowButton, rowAnimation, YES, mark, @"a row's button, saved again");
     [[UITraitCollection traitCollectionWithDisplayScale:3] performAsCurrentTraitCollection:^{
@@ -635,7 +638,7 @@ static void checkCurationButton(UIWindow *window) {
         CHECK(!icon.layer.contents && glyph && glyph.alpha == 1, @"Attached saved playlist icon still shows Spotify's mark");
         BOOL dot = [@[@"dot", @"heart"] containsObject:sg_mode], heart = [sg_mode isEqual:@"saved-heart"];
         NSString *symbol = dot ? @"circle.fill" : heart ? @"heart.fill" : @"checkmark";
-        UIImageSymbolConfiguration *config = [[UIImageSymbolConfiguration configurationWithPointSize:dot ? 10 : heart ? 18 : 19
+        UIImageSymbolConfiguration *config = [[UIImageSymbolConfiguration configurationWithPointSize:dot ? 10 : heart ? 18 : 24
             weight:dot || heart ? UIImageSymbolWeightMedium : UIImageSymbolWeightBold] configurationWithTraitCollection:glyph.image.symbolConfiguration.traitCollection];
         CHECK([glyph.image.description containsString:symbol] && [glyph.image.symbolConfiguration isEqualToConfiguration:config]
               && [glyph.tintColor isEqual:SGRAccent()] && [glyph.accessibilityIdentifier isEqual:SGRPlainCheckIdentifier],
@@ -651,7 +654,9 @@ static void checkCurationButton(UIWindow *window) {
         [stack addSubview:icon];
         id plus = [icon renderIcon:&plusIcon];
         CHECK(plus != nil, @"Missing native plus fixture");
-        expectNativeIcon(icon, plus);
+        if (dot || heart) expectNativeIcon(icon, plus);
+        else CHECK(!icon.layer.contents && [glyph.image.description containsString:@"plus"] && ![glyph.image.description containsString:@"circle"]
+                   && [glyph.tintColor isEqual:SGRPrimary()], @"Playlist did not show a plain plus");
         [icon renderIcon:mockCheckAltFill];
         CHECK(!icon.layer.contents && glyph.alpha == 1, @"Saving a playlist track did not replace the plus");
         [icon renderIcon:NULL];

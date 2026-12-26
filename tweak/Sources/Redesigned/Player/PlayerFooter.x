@@ -41,6 +41,10 @@
 #import "Redesigned/Kit/SGRPress.h"
 #import "Headers/SPTEncoreIconView.h"
 #import "Player.h"
+#import "Diagnostics/SGPlayerLayout.h"
+#import "Redesigned/Theme/PlayerSkin.h"
+#import "Shared/Navigation/TabItems.h"
+#import "Shared/SpotifyControls/SGControlActivation.h"
 #import "PlayerQueue.h"
 #import "PlayerConnectVolume.h"
 #import "PlayerRouteModel.h"
@@ -100,6 +104,9 @@ typedef NS_ENUM(NSUInteger, ProductSource) {
 };
 static NSHashTable<SGRGlyphButton *> *sg_routeButtons;
 static NSHashTable<UIImageView *> *sg_connectViews;
+static __weak UIView *sg_connect;
+static NSString *sg_connectName;
+NSNotificationName const SGRPlayerRouteDidChangeNotification = @"SGRPlayerRouteDidChange";
 static __weak UIView *sg_routeOwner;
 static __weak UIViewController *sg_sheet;
 static NSString *sg_portID;
@@ -136,7 +143,6 @@ static void footerWeight(SGRGlyphButton *button) {
     button.glyph.preferredSymbolConfiguration = [UIImageSymbolConfiguration configurationWithPointSize:kLyricsGlyphSize
                                                                                                 weight:kFooterGlyphWeight];
     [button.glyph sizeToFit];
-    button.largeContentImage = button.glyph.image;
     [button invalidateIntrinsicContentSize];
     [button setNeedsLayout];
 }
@@ -384,6 +390,54 @@ static void routeWindowChanged(SGRGlyphButton *button) {
 
 #import "Redesigned/Player/PlayerFooterConnect.inc"
 
+void SGRPlayerShowRoute(SGRGlyphView *glyph) {
+    BOOL remote = SGRConnectIsPlayingRemotely();
+    BOOL lit = remote || (sg_portType && ![sg_portType isEqual:AVAudioSessionPortBuiltInSpeaker]);
+    NSString *symbol = SGEnabled(SGRKeyPlayerDeviceSymbols) ?
+        ((remote ? sg_remoteSymbol : nil) ?: sg_portSymbol ?: restingSymbol()) : kConnectSymbol;
+    [glyph setSymbol:symbol animated:NO];
+    glyph.tintColor = lit && SGEnabled(SGRKeyPlayerLitDevice) ? SGRPlayerLitColor() : SGRSecondary();
+}
+
+NSString *SGRPlayerRouteName(void) {
+    if (SGRConnectIsPlayingRemotely()) return sg_connectName ?: sg_connect.accessibilityLabel;
+    AVAudioSessionPortDescription *output = AVAudioSession.sharedInstance.currentRoute.outputs.firstObject;
+    return [output.portType isEqual:AVAudioSessionPortBuiltInSpeaker] ? nil : output.portName;
+}
+
+// Spotify's Connect holder listens to a tap recognizer; its nested control ignores activation.
+static BOOL fireTapRecognizers(UIView *view) {
+    Ivar targetsIvar = class_getInstanceVariable(UIGestureRecognizer.class, "_targets");
+    if (!targetsIvar || *ivar_getTypeEncoding(targetsIvar) != '@') return NO;
+    for (UITapGestureRecognizer *recognizer in view.gestureRecognizers) {
+        if (![recognizer isKindOfClass:UITapGestureRecognizer.class] || !recognizer.enabled ||
+            recognizer.numberOfTapsRequired != 1 || recognizer.numberOfTouchesRequired != 1) continue;
+        id pairs = object_getIvar(recognizer, targetsIvar);
+        if (![pairs isKindOfClass:NSArray.class]) continue;
+        for (id pair in pairs) {
+            Ivar targetIvar = class_getInstanceVariable([pair class], "_target");
+            Ivar actionIvar = class_getInstanceVariable([pair class], "_action");
+            if (!targetIvar || !actionIvar || *ivar_getTypeEncoding(targetIvar) != '@' ||
+                strcmp(ivar_getTypeEncoding(actionIvar), @encode(SEL)) || !SGIvarFitsWord(pair, actionIvar)) continue;
+            id target = object_getIvar(pair, targetIvar);
+            SEL action;
+            memcpy(&action, (char *)(__bridge void *)pair + ivar_getOffset(actionIvar), sizeof(action));
+            if (!target || !action || ![target respondsToSelector:action]) continue;
+            NSMethodSignature *signature = [target methodSignatureForSelector:action];
+            if (signature.numberOfArguments == 2) ((void (*)(id, SEL))objc_msgSend)(target, action);
+            else if (signature.numberOfArguments == 3 && *[signature getArgumentTypeAtIndex:2] == '@')
+                ((void (*)(id, SEL, id))objc_msgSend)(target, action, recognizer);
+            else continue;
+            return YES;
+        }
+    }
+    return NO;
+}
+
+void SGRPlayerOpenConnect(void) {
+    if (!fireTapRecognizers(sg_connect)) SGRActivate(sg_connect);
+}
+
 // The queue's state as Spotify sets it, for the stand-in; Spotify's own glyph is drawn in clear.
 static void tintQueueStandIn(SPTEncoreIconView *icon) {
     SGRGlyphView *glyph = shownStandIn(icon);
@@ -577,14 +631,23 @@ void SGRPlayerHoldMargin(UIView *view, CGFloat contentX) {
         originals = [NSMapTable weakToStrongObjectsMapTable];
         objc_setAssociatedObject(view, &kMarginOriginalsKey, originals, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    BOOL changed = NO;
     for (NSLayoutConstraint *constraint in unit.constraints) {
         CGFloat sign = insetSign(constraint, view);
         if (!sign || !constraint.active) continue;
         NSNumber *original = [originals objectForKey:constraint];
         if (!original) [originals setObject:(original = @(constraint.constant)) forKey:constraint];
         CGFloat constant = original.doubleValue + sign * inset.doubleValue;
-        if (constraint.constant != constant) constraint.constant = constant;
+        CGFloat before = constraint.constant;
+        if (before != constant) {
+            constraint.constant = constant;
+            changed = YES;
+        }
+        SGLayoutRecord(SGLayoutPin, (SGLayoutDetail){.row = view, .container = unit, .before = before,
+            .after = constant, .inset = sign * inset.doubleValue, .changed = before != constant});
     }
+    SGLayoutRecord(SGLayoutMargin, (SGLayoutDetail){.row = view, .container = unit,
+        .before = lastInset.doubleValue, .after = inset.doubleValue, .inset = contentX, .changed = changed});
 }
 
 // The Music app's rhythm in Spotify's bottom stack, by the stack's own spacing after the title row, the progress bar
@@ -658,6 +721,7 @@ static void refreshVideoRhythmForSurface(UIView *surface);
     [_layer addObserver:self forKeyPath:@"position" options:0 context:NULL];
 }
 - (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    SGLayoutScope(SGLayoutPositionKVO, _container);
     refreshVideoRhythmForSurface(_container);
 }
 - (void)dealloc {
@@ -759,8 +823,11 @@ static CGFloat untransformedY(UIStackView *stack, UIView *arranged, UIView *view
 
 // YES when the spacing changed.
 static BOOL spaceAfter(UIStackView *stack, UIView *view, CGFloat spacing) {
-    if (fabs([stack customSpacingAfterView:view] - spacing) < 0.5) return NO;
+    CGFloat before = [stack customSpacingAfterView:view];
+    if (fabs(before - spacing) < 0.5) return NO;
     [stack setCustomSpacing:spacing afterView:view];
+    SGLayoutRecord(SGLayoutSpacing, (SGLayoutDetail){.row = stack, .container = view,
+        .before = before, .after = spacing, .changed = YES});
     NSHashTable<UIView *> *spaced = objc_getAssociatedObject(stack, &kRhythmKey);
     if (!spaced) {
         spaced = [NSHashTable weakObjectsHashTable];
@@ -1220,6 +1287,7 @@ static void placeQueueGlyph(UIView *host, UIView *spotifyQueue, CGPoint center) 
 
 %hook _TtC20NowPlaying_ModesImpl18FooterElementsUnit
 - (void)viewDidLayoutSubviews {
+    SGLayoutScope(SGLayoutFooter, ((UIViewController *)self).viewIfLoaded);
     %orig;
     UIView *host = ((UIViewController *)self).viewIfLoaded;
     if (!host) return;
@@ -1260,8 +1328,12 @@ static void placeQueueGlyph(UIView *host, UIView *spotifyQueue, CGPoint center) 
     UIView *queueIcon = SGRFindByIdentifier(queue, @"Encore.IconView", &kQueueIconKey);
     standInForQueue((SPTEncoreIconView *)queueIcon);
     CGFloat queueX = round(width * (rtl ? kLeading : kTrailing));
-    CGFloat queueFrom = moveTo(arrangedAround(queue, host), queue, queueMiddle, host, queueX);
-    placeQueueGlyph(host, arrangedAround(queue, host), CGPointMake(queueX, rowY));
+    UIView *queueHolder = arrangedAround(queue, host);
+    CGFloat queueFrom = moveTo(queueHolder, queue, queueMiddle, host, queueX);
+    placeQueueGlyph(host, queueHolder, CGPointMake(queueX, rowY));
+    UIView *queueGlyph = queueIcon ?: connectGlyphIn(queue);
+    if (CGRectIsEmpty(queueGlyph.bounds)) queueGlyph = nil;
+    coverQueue(queue, queueGlyph, queueHolder);
 
     SGRPlayerLowerRow(host);
     SGRPlayerCoverConnect(arrangedAround(connect, host), glyph);
@@ -1271,7 +1343,6 @@ static void placeQueueGlyph(UIView *host, UIView *spotifyQueue, CGPoint center) 
     if (connect && glyph) SGRPressGlyph(connect, glyph, host, kFooterPlatter, SGRPressScale);
     // Under Spotify's glyph, not the middle of its control: the control is wider and taller than the glyph, which it does
     // not center, so a platter at its middle stood off the glyph, down and toward the leading side.
-    UIView *queueGlyph = queueIcon ?: connectGlyphIn(queue);
     if (queue) SGRPressGlyph(queue, queueGlyph ?: queue, host, kFooterPlatter, queueGlyph ? SGRPressScale : 0);
 
     static dispatch_once_t once;

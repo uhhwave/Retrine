@@ -29,7 +29,7 @@ xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$SDK
     -fobjc-arc -g -Wall -Werror -I"$SRC" -I"$SRC/Redesigned/Kit" \
     "$HERE/bridge.m" "$OUT/SGRBridges.m" "$SRC/Redesigned/Kit/SGRField.m" \
     "$SRC/Shared/TrackColors/TrackInk.m" \
-    "$SRC/Shared/Player/SGPlayingArtwork.m" \
+    "$SRC/Shared/Player/SGPlayingArtwork.m" "$SRC/Shared/Player/PlayerVoice.m" \
     "$SRC/Shared/LocalFiles/LocalCover.m" "$SRC/Shared/LocalFiles/LocalFiles.m" \
     -framework UIKit -framework MediaPlayer -framework QuartzCore -framework CoreGraphics -framework Foundation -framework ImageIO "$SRC/Core/SGDataRoot.m" -o "$OUT/bridge"
 CFFIXED_USER_HOME="$OUT/home" "$OUT/bridge"

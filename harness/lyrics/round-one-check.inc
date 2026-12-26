@@ -213,7 +213,7 @@ static void providerRevisionChecks(UIWindow *window) {
     NSMutableArray<SGKaraokeLine *> *english = [NSMutableArray array];
     for (NSUInteger i = 0; i < 12; i++) {
         SGKaraokeLine *line = sungLine(i * 3000, i ? @"Encore une chanson" : @"Bonjour le monde");
-        line.timing = SGKaraokeTimingWords;
+        line.timing = SGKaraokeTimingLine;
         [english addObject:line];
     }
     english.firstObject.translation = @"English provider text";
@@ -340,6 +340,20 @@ static void providerRevisionChecks(UIWindow *window) {
           @"different authoritative words replace same-timing rows even with unchanged translations");
     check(!refreshedReconciledCredit && [firstRow().accessibilityLabel isEqual:@"Nouvelle source prioritaire"],
           @"settled equivalent snapshots do no repeated credit work while a later different snapshot is adopted");
+    [scroll.delegate scrollViewWillBeginDragging:scroll];
+    scroll.contentOffset = CGPointMake(0, 24);
+    anchor = anchorY();
+    NSMutableArray *late = [NSMutableArray array];
+    for (SGKaraokeLine *source in authoritative) [late addObject:sungLine(source.start, SGKaraokeLineText(source))];
+    oldRow = firstRow();
+    SGKaraokeKeepLines(SGHarnessPlayingTrack, SGLyricsMergeTiming(authoritative, late));
+    [NSNotificationCenter.defaultCenter postNotificationName:SGKaraokeLinesKeptNotification object:SGHarnessPlayingTrack];
+    autoTick(view);
+    check(firstRow() == oldRow && extrasWait(^BOOL {
+        SGRKaraokeLineView *fresh = (id)firstRow();
+        return fresh && fresh != oldRow && fresh.line.timing == SGKaraokeTimingWords;
+    }) && [firstRow().accessibilityValue isEqual:@"다른 번역"] && fabs(anchorY() - anchor) < 1,
+          @"a late word clock retains the translation and browsed verse without clearing the page");
     [view removeFromSuperview];
     [defaults removeObjectForKey:@"translateTo"];
 }

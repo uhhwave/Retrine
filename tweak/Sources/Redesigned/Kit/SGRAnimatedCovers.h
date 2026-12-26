@@ -3,6 +3,7 @@
 
 #define SGRKeyAnimatedCoversEverywhere @"spotifyglass.redesign.animatedCoversEverywhere"
 #define SGRExtraCoverPreferencesChanged @"app.retrine.extraCover.preferences"
+#define SGRExtraCoverClaimed @"app.retrine.extraCover.claimed"
 
 @interface SGRAnimatedCovers : NSObject
 + (instancetype)shared;
@@ -11,6 +12,7 @@
        album:(NSString *)album occurrence:(id)occurrence bar:(BOOL)bar valid:(BOOL (^)(void))valid;
 - (void)forget:(UIView *)owner;
 - (void)claim:(id)owner active:(BOOL)active;
+- (BOOL)mayPlayOnceIn:(UIView *)view replacing:(id)owner;
 - (void)playerWillChange:(UIViewController *)unit opening:(BOOL)opening;
 - (void)playerDidChange:(UIViewController *)unit visible:(BOOL)visible;
 - (void)changed;

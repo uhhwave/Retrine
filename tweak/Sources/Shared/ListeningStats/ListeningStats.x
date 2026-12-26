@@ -11,6 +11,7 @@
 #import "Shared/Player/PlayerState.h"
 #import "ListeningStats.h"
 #import "SGPlayLog.h"
+#import "OtherDevices.h"
 #import <mach/mach_time.h>
 #import <stdatomic.h>
 
@@ -76,6 +77,7 @@ static NSString *playbackIDOf(SPTPlayerState *state) {
     SPTPlayerState *_state;
     BOOL _recordingEnabled;
     BOOL _chosen;
+    BOOL _here;
 }
 
 - (instancetype)init {
@@ -98,8 +100,11 @@ static BOOL isMusic(NSString *uri) {
     if (_duration <= 0) _duration = state.duration;
 }
 
-- (void)finish {
-    if (_play && _play.title.length && _play.artist.length && SGPlayCounts(_clock.listenedSeconds, _duration)) {
+- (void)finishAt:(NSTimeInterval)now {
+    BOOL counts = _play.title.length && _play.artist.length && SGPlayCounts(_clock.listenedSeconds, _duration);
+    if (_here && _play && (!counts || now > _clock.endedAt + 1) && SGHidden(SGKeyOtherPlays))
+        SGOtherDeviceLeft((int64_t)now);
+    if (counts) {
         _play.end = (int64_t)_clock.endedAt;
         _play.ms = (int64_t)(_clock.listenedSeconds * 1000);
         [SGListeningLog() record:_play];
@@ -130,12 +135,8 @@ static BOOL isMusic(NSString *uri) {
     if (_playbackID && [playbackIDOf(state) isEqualToString:_finishedPlaybackID]) return;
     _state = state;
     if (![SGURIString(state.track.URI) isEqualToString:_play.uri]) return;
-    if ([self replayedIn:state]) {
-        [self updateState:state elapsed:continuousSeconds() at:NSDate.date.timeIntervalSince1970];
-        return;
-    }
-    if (!_playbackID) _playbackID = playbackIDOf(state);
-    [self fill:state];
+    // Buffering changes are reports, not playerStateDidChange: events.
+    [self updateState:state elapsed:continuousSeconds() at:NSDate.date.timeIntervalSince1970];
 }
 
 - (void)updateState:(SPTPlayerState *)state elapsed:(NSTimeInterval)elapsed at:(NSTimeInterval)now {
@@ -144,12 +145,13 @@ static BOOL isMusic(NSString *uri) {
     [_clock setPlaying:NO elapsed:elapsed at:now];
     NSString *uri = SGURIString(state.track.URI);
     if (![uri isEqualToString:_play.uri] || [self replayedIn:state]) {
-        if (_play) [self finish];
+        if (_play) [self finishAt:now];
         if (isMusic(uri)) {
             _play = [SGPlay new];
             _play.uri = uri;
             _chosen = sg_djChoice && sg_djChoice(state.track, uri);
             _duration = 0;
+            _here = NO;
             _clock = [SGPlayClock new];
         }
     }
@@ -157,11 +159,23 @@ static BOOL isMusic(NSString *uri) {
     if (!_playbackID) _playbackID = playbackIDOf(state);
     [self fill:state];
     BOOL loading = [state respondsToSelector:@selector(isLoading)] && state.isLoading;
-    [_clock setPlaying:state.isPlaying && !state.isPaused && !loading elapsed:elapsed at:now];
+    BOOL buffering = [state respondsToSelector:@selector(isBuffering)] && state.isBuffering;
+    BOOL audible = state.isPlaying && !state.isPaused && !loading && !buffering && !SGPlayerPlaybackIsRemote();
+    if (audible) {
+        _here = YES;
+        double speed = [state respondsToSelector:@selector(playbackSpeed)] ? state.playbackSpeed : 1;
+        _clock.secondsPerPlay = speed > 0 ? _duration / speed : _duration;
+    }
+    [_clock setPlaying:audible elapsed:elapsed at:now];
 }
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
     [self updateState:state elapsed:continuousSeconds() at:NSDate.date.timeIntervalSince1970];
+}
+
+- (void)playbackLocationChanged:(NSNotification *)note {
+    // Connect can finish a handoff after the last playing-state report.
+    if (_play) [self playerStateDidChange:_state];
 }
 
 - (void)historyErased {
@@ -177,14 +191,16 @@ static BOOL isMusic(NSString *uri) {
 - (void)recordingChanged:(BOOL)enabled elapsed:(NSTimeInterval)elapsed at:(NSTimeInterval)now {
     if (enabled == _recordingEnabled) return;
     [_clock setPlaying:NO elapsed:elapsed at:now];
-    [self finish];
+    [self finishAt:now];
+    SGOtherDeviceRecording(enabled, (int64_t)now);
     _recordingEnabled = enabled;
     if (enabled) [self updateState:_state elapsed:elapsed at:now];
 }
 
 - (void)terminate {
-    [_clock setPlaying:NO elapsed:continuousSeconds() at:NSDate.date.timeIntervalSince1970];
-    [self finish];
+    NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+    [_clock setPlaying:NO elapsed:continuousSeconds() at:now];
+    [self finishAt:now];
     if (![SGListeningLog() drainForTermination])
         NSLog(@"[spotifyglass] history: final recorder write not confirmed before termination");
     if (sg_djChoice && ![SGListeningChosenLog() drainForTermination])
@@ -199,10 +215,14 @@ static BOOL isMusic(NSString *uri) {
     // Accessed only on main, including when the enabled value did not change.
     static uint_fast64_t appliedRevision;
     recorder = [SGPlayRecorder new];
+    if (!SGEnabled(SGKeyListeningStats)) SGOtherDeviceRecording(NO, (int64_t)NSDate.date.timeIntervalSince1970);
     SGAddPlayerStateObserver(recorder);
+    [NSNotificationCenter.defaultCenter addObserver:recorder selector:@selector(playbackLocationChanged:)
+        name:SGPlayerPlaybackLocationDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserverForName:SGPlayLogDidEraseNotification object:nil queue:nil
         usingBlock:^(NSNotification *note) {
             if (note.object != sg_log) return;
+            SGOtherDeviceErase((int64_t)NSDate.date.timeIntervalSince1970);
             [SGListeningChosenLog() erase];
             // A queued consent transition from before erase cannot restart the clock in the past.
             appliedRevision = atomic_fetch_add_explicit(&notificationRevision, 1, memory_order_relaxed) + 1;

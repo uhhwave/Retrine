@@ -3,7 +3,7 @@
 // up next (a tap on one skipping ahead to it), or the control menu, tabs of Controls (previous, play and
 // pause, next, shuffle, repeat), Queue and a sleep Timer of the mod's own (Shared/Player/SleepTimer.h)
 // that fades the sound out (over the page's Fade out choice) and pauses Spotify, at a time or at the end of
-// the track, album or playlist.
+// the track, album, playlist or current podcast chapter.
 //
 //     LiveActivity.x              polls the player, sends the activity a new state when what it shows changes
 //     LiveActivityBridge.swift    ActivityKit, which is Swift only
@@ -96,3 +96,4 @@ UIViewController *SGLiveActivitySettingsPage(void);
 NSString *SGLiveActivitySummary(void);
 // Requires both NSSupportsLiveActivities and Retrine's bundled Live Activity extension.
 BOOL SGLiveActivityAllowedByInstall(void);
+BOOL SGLiveActivityOffInSettings(void);

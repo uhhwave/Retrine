@@ -92,7 +92,7 @@ static void fetchText(NSURL *url, void (^done)(NSString *text, NSString *error))
         NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
         NSString *text = status == 200 && data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
         NSString *why = text ? nil : error ? error.localizedDescription : [NSString stringWithFormat:SGL(@"settings.audioeffects.autoeq.error.github_status", @"GitHub answered %ld"), (long)status];
-        if (why) SGLog(@"autoeq: %@ failed (%@)", url.path, why);
+        if (why) SGLog(@"autoeq: %@ failed (HTTP %ld, %@)", [url.pathExtension isEqualToString:@"md"] ? @"list" : @"correction", (long)status, SGErrorCode(error));
         done(text, why);
     }] resume];
 }
@@ -130,11 +130,31 @@ void SGAutoEqLoadIndex(BOOL refresh, void (^done)(NSArray<SGAutoEqHeadphone *> *
 #pragma mark - a correction per output
 
 static NSString *sg_outputUID, *sg_outputName;
-static NSUInteger sg_pickGeneration;
+static NSUInteger sg_pickGeneration, sg_pickRevision;
 
 static NSDictionary<NSString *, NSDictionary *> *outputs(void) {
     id value = [NSUserDefaults.standardUserDefaults objectForKey:SGKeyDSPOutputs];
-    return [value isKindOfClass:NSDictionary.class] ? value : @{};
+    if (![value isKindOfClass:NSDictionary.class]) return @{};
+    NSMutableDictionary *valid;
+    for (NSString *uid in value) {
+        NSDictionary *entry = value[uid];
+        if (![entry isKindOfClass:NSDictionary.class]) {
+            if (!valid) valid = [value mutableCopy];
+            [valid removeObjectForKey:uid];
+            continue;
+        }
+        NSMutableDictionary *filtered;
+        for (NSString *field in @[@"name", @"path", @"nodes"]) {
+            if (!entry[field] || [entry[field] isKindOfClass:NSString.class]) continue;
+            if (!filtered) filtered = [entry mutableCopy];
+            [filtered removeObjectForKey:field];
+        }
+        if (filtered) {
+            if (!valid) valid = [value mutableCopy];
+            valid[uid] = filtered;
+        }
+    }
+    return valid ?: value;
 }
 
 static void setOutput(NSString *uid, NSDictionary *entry) {
@@ -166,6 +186,45 @@ static void takeOff(void) {
     SGDSPSetSwitch(SGKeyDSPGraphicEq, NO);
 }
 
+static NSDictionary *graphicEq(void) {
+    return @{@"nodes": SGDSPString(SGKeyDSPGraphicEqNodes), @"headphone": SGDSPString(SGKeyDSPGraphicEqHeadphone),
+             @"on": @(SGDSPSwitch(SGKeyDSPGraphicEq))};
+}
+
+static void setGraphicEq(NSDictionary *curve) {
+    SGDSPSetString(SGKeyDSPGraphicEqNodes, curve[@"nodes"]);
+    SGDSPSetString(SGKeyDSPGraphicEqHeadphone, curve[@"headphone"]);
+    SGDSPSetSwitch(SGKeyDSPGraphicEq, [curve[@"on"] boolValue]);
+}
+
+static void keepOwn(NSDictionary *curve) {
+    NSMutableDictionary *saved = [curve mutableCopy];
+    saved[@"left"] = graphicEq();
+    [NSUserDefaults.standardUserDefaults setObject:saved forKey:SGKeyDSPOutputOwn];
+}
+
+static NSDictionary *keptOwn(void) {
+    NSMutableDictionary *saved = [[NSUserDefaults.standardUserDefaults dictionaryForKey:SGKeyDSPOutputOwn] mutableCopy];
+    NSDictionary *left = saved[@"left"];
+    if (![left isKindOfClass:NSDictionary.class] || ![saved[@"nodes"] isKindOfClass:NSString.class] ||
+        ![saved[@"headphone"] isKindOfClass:NSString.class] || ![saved[@"on"] isKindOfClass:NSNumber.class] ||
+        ![SGDSPString(SGKeyDSPGraphicEqNodes) isEqual:left[@"nodes"]] ||
+        ![SGDSPString(SGKeyDSPGraphicEqHeadphone) isEqual:left[@"headphone"]]) return nil;
+    [saved removeObjectForKey:@"left"];
+    return saved;
+}
+
+static NSDictionary *ownCurve(BOOL forOutput) {
+    NSDictionary *kept = keptOwn();
+    if (followed().length || !forOutput) {
+        if (kept) return kept;
+        if (SGAutoEqCorrectionInUse()) return @{@"nodes": SGDSPString(SGKeyDSPGraphicEqNodes), @"headphone": @"", @"on": @NO};
+    }
+    NSMutableDictionary *curve = [graphicEq() mutableCopy];
+    curve[@"under"] = kept;
+    return curve;
+}
+
 static NSMutableDictionary *rememberCurrentCorrection(void) {
     BOOL on = SGAutoEqCorrectionInUse();
     NSMutableDictionary *entry = [outputs()[sg_outputUID] mutableCopy] ?: [NSMutableDictionary dictionary];
@@ -173,7 +232,7 @@ static NSMutableDictionary *rememberCurrentCorrection(void) {
     entry[@"path"] = on ? SGDSPString(SGKeyDSPGraphicEqHeadphone) : @"";
     entry[@"nodes"] = on ? SGDSPString(SGKeyDSPGraphicEqNodes) : @"";
     setOutput(sg_outputUID, entry);
-    setFollowed(on ? sg_outputUID : @"");
+    setFollowed(on || keptOwn() ? sg_outputUID : @"");
     return entry;
 }
 
@@ -187,9 +246,11 @@ BOOL SGAutoEqApplyText(NSString *path, NSString *text) {
     NSString *line = SGDSPGraphicEqLine(text);
     if (!line || !path.length) return NO;
     ++sg_pickGeneration;
+    NSDictionary *own = ownCurve(SGAutoEqOutputRemembered(sg_outputUID));
     SGDSPSetString(SGKeyDSPGraphicEqNodes, line);
     SGDSPSetString(SGKeyDSPGraphicEqHeadphone, path);
     SGDSPSetSwitch(SGKeyDSPGraphicEq, YES);
+    keepOwn(own);
     // The correction is meant to be heard: the master switch, off until asked for, comes on with it.
     if (!SGDSPSwitch(SGKeyDSP)) SGDSPSetSwitch(SGKeyDSP, YES);
     rememberPick();
@@ -198,7 +259,11 @@ BOOL SGAutoEqApplyText(NSString *path, NSString *text) {
 
 void SGAutoEqTakeOff(void) {
     ++sg_pickGeneration;
+    NSDictionary *own = keptOwn();
+    if (own && SGDSPString(SGKeyDSPGraphicEqHeadphone).length) setGraphicEq(own);
+    BOOL keepPlain = SGAutoEqOutputRemembered(sg_outputUID) && [own[@"headphone"] length];
     takeOff();
+    keepOwn(keepPlain ? own : nil);
     rememberPick();
 }
 
@@ -224,8 +289,12 @@ BOOL SGAutoEqSamePreset(id left, id right) {
 
 static NSDictionary *baselineValues(void) {
     NSMutableDictionary *before = [SGDSPCurrentValues() mutableCopy];
-    if (followed().length && SGAutoEqCorrectionInUse())
-        [before removeObjectsForKeys:@[SGKeyDSPGraphicEq, SGKeyDSPGraphicEqNodes, SGKeyDSPGraphicEqHeadphone]];
+    if (followed().length && SGAutoEqCorrectionInUse()) {
+        NSDictionary *own = keptOwn();
+        before[SGKeyDSPGraphicEq] = own[@"on"];
+        before[SGKeyDSPGraphicEqNodes] = own[@"nodes"];
+        before[SGKeyDSPGraphicEqHeadphone] = own[@"headphone"];
+    }
     return before;
 }
 
@@ -293,7 +362,6 @@ static void leavePreset(NSDictionary *saved) {
 
 // `launch`: the first output this process hears of, which may be the one the last launch was killed on.
 static void arriveAtOutput(BOOL launch) {
-    ++sg_pickGeneration;
     NSString *uid = sg_outputUID;
     NSDictionary *entry = outputs()[uid];
     if (entry && ![entry[@"name"] isEqual:sg_outputName]) {
@@ -309,26 +377,37 @@ static void arriveAtOutput(BOOL launch) {
         // the baseline with its digest, which they will differ from when this output is left.
         if (launch && [saved[@"output"] isEqual:uid] && ![saved[@"pending"] boolValue]
             && (saved[@"preset"] ? SGAutoEqSamePreset(saved[@"preset"], preset) : [preset isKindOfClass:NSString.class])) {
-            SGLog(@"autoeq: %@ is where the last launch ended, its preset %@ stays as it is", sg_outputName, entry[@"preset"]);
+            SGLog(@"autoeq: same output at launch, preset stays as it is");
             changed();
             return;
         }
         applyPreset(preset, entry, saved);
-        SGLog(@"autoeq: %@ connected, its preset %@ applied", sg_outputName, entry[@"preset"]);
+        SGLog(@"autoeq: remembered output connected, preset applied");
         changed();
         return;
     }
     if (saved) leavePreset(saved);
+    else if (launch && [followed() isEqual:uid] && rememberedCorrection(entry)) {
+        changed();
+        return;
+    }
     if (rememberedCorrection(entry)) {
+        NSDictionary *own = ownCurve(YES);
         NSString *path = entry[@"path"];
         SGDSPSetString(SGKeyDSPGraphicEqNodes, entry[@"nodes"]);
         SGDSPSetString(SGKeyDSPGraphicEqHeadphone, path);
         SGDSPSetSwitch(SGKeyDSPGraphicEq, YES);
+        keepOwn(own);
         setFollowed(uid);
-        SGLog(@"autoeq: %@ connected, its correction %@ on%@", sg_outputName, SGAutoEqNameOf(path), SGDSPSwitch(SGKeyDSP) ? @"" : @" (Audio effects are off)");
+        SGLog(@"autoeq: remembered output connected, correction on%@", SGDSPSwitch(SGKeyDSP) ? @"" : @" (Audio effects are off)");
     } else if (followed().length) {
         // The correction came on for another output; this one has none.
-        if (playsCorrectionFrom(followed())) takeOff();
+        NSDictionary *own = keptOwn();
+        if (own || playsCorrectionFrom(followed())) {
+            if (own) setGraphicEq(own);
+            else takeOff();
+            keepOwn(own[@"under"]);
+        }
         setFollowed(@"");
     }
     changed();
@@ -340,15 +419,18 @@ void SGAutoEqOutputChanged(NSString *uid, NSString *name) {
     sg_outputUID = [uid copy];
     sg_outputName = name.length ? [name copy] : sg_outputUID;
     SGDSPUseOutputBalance(sg_outputUID);
+    BOOL unchanged = sg_pickRevision == SGDSPGraphicEqRevision();
+    NSUInteger pick = sg_pickGeneration;
     arriveAtOutput(launch);
+    if (unchanged && pick == sg_pickGeneration) sg_pickRevision = SGDSPGraphicEqRevision();
 }
 
 void SGAutoEqDetachUserPreset(NSString *name) {
     NSMutableDictionary<NSString *, NSDictionary *> *all = [outputs() mutableCopy];
     BOOL playing = NO, any = NO;
-    for (NSString *uid in outputs()) {
-        if (![outputs()[uid][@"preset"] isEqual:name]) continue;
-        NSMutableDictionary *entry = [outputs()[uid] mutableCopy];
+    for (NSString *uid in all.allKeys) {
+        if (![all[uid][@"preset"] isEqual:name]) continue;
+        NSMutableDictionary *entry = [all[uid] mutableCopy];
         [entry removeObjectForKey:@"preset"];
         all[uid] = entry;
         any = YES;
@@ -356,7 +438,10 @@ void SGAutoEqDetachUserPreset(NSString *name) {
     }
     if (!any) return;
     [NSUserDefaults.standardUserDefaults setObject:all forKey:SGKeyDSPOutputs];
-    if (playing) arriveAtOutput(NO);
+    if (playing) {
+        ++sg_pickGeneration;
+        arriveAtOutput(NO);
+    }
     else changed();
 }
 
@@ -366,6 +451,7 @@ void SGAutoEqSetOutputPreset(id selection) {
     NSMutableDictionary *entry = [outputs()[sg_outputUID] mutableCopy] ?: rememberCurrentCorrection();
     entry[@"preset"] = selection;
     setOutput(sg_outputUID, entry);
+    ++sg_pickGeneration;
     arriveAtOutput(NO);
 }
 
@@ -408,13 +494,43 @@ void SGAutoEqForgetOutput(NSString *uid) {
 NSArray<NSDictionary<NSString *, id> *> *SGAutoEqRememberedOutputs(void) {
     NSMutableArray *list = [NSMutableArray array];
     [outputs() enumerateKeysAndObjectsUsingBlock:^(NSString *uid, NSDictionary *entry, BOOL *stop) {
-        if (![entry isKindOfClass:NSDictionary.class]) return;
         NSMutableDictionary *item = [@{@"uid": uid, @"name": entry[@"name"] ?: uid, @"path": entry[@"path"] ?: @""} mutableCopy];
         item[@"preset"] = resolvedPreset(entry[@"preset"]);
         [list addObject:item];
     }];
     [list sortUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES selector:@selector(localizedCaseInsensitiveCompare:)]]];
     return list;
+}
+
+static BOOL applyPick(NSString *path, NSString *text, NSString *uid) {
+    if (!uid || [uid isEqual:sg_outputUID]) return SGAutoEqApplyText(path, text);
+    NSMutableDictionary *picked = [outputs()[uid] mutableCopy];
+    if (!picked && !SGAutoEqOutputRemembered(sg_outputUID)) return SGAutoEqApplyText(path, text);
+    NSString *line = SGDSPGraphicEqLine(text);
+    if (!line || !path.length) return NO;
+    if (picked) {
+        picked[@"path"] = path;
+        picked[@"nodes"] = line;
+        setOutput(uid, picked);
+    } else {
+        // A plain pick belongs under the destination's correction or preset, not over it.
+        NSMutableDictionary *baseline = [storedBaseline() mutableCopy];
+        if (baseline) {
+            NSMutableDictionary *values = [baseline[@"values"] mutableCopy];
+            values[SGKeyDSPGraphicEq] = @YES;
+            values[SGKeyDSPGraphicEqNodes] = line;
+            values[SGKeyDSPGraphicEqHeadphone] = path;
+            baseline[@"values"] = values;
+            [NSUserDefaults.standardUserDefaults setObject:baseline forKey:SGKeyDSPOutputBaseline];
+        } else {
+            NSDictionary *own = ownCurve(YES);
+            keepOwn(@{@"nodes": line, @"headphone": path, @"on": @YES, @"under": own[@"under"] ?: own});
+            setFollowed(sg_outputUID);
+        }
+    }
+    if (!SGDSPSwitch(SGKeyDSP)) SGDSPSetSwitch(SGKeyDSP, YES);
+    changed();
+    return YES;
 }
 
 void SGAutoEqApply(SGAutoEqHeadphone *headphone, void (^done)(NSString *)) {
@@ -424,19 +540,18 @@ void SGAutoEqApply(SGAutoEqHeadphone *headphone, void (^done)(NSString *)) {
         return;
     }
     NSString *outputUID = [sg_outputUID copy];
+    BOOL remembered = SGAutoEqOutputRemembered(outputUID);
     NSUInteger generation = ++sg_pickGeneration;
-    NSUInteger revision = SGDSPGraphicEqRevision();
+    sg_pickRevision = SGDSPGraphicEqRevision();
     fetchText(url, ^(NSString *text, NSString *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            // A pick, an output change, or any write to the curve or headphone since the request makes it stale.
-            if (generation != sg_pickGeneration || revision != SGDSPGraphicEqRevision()
-                || !(outputUID == sg_outputUID || [outputUID isEqualToString:sg_outputUID])) {
-                // Complete the UI request without applying or remembering stale audio.
+            if (generation != sg_pickGeneration || sg_pickRevision != SGDSPGraphicEqRevision() ||
+                (remembered && !SGAutoEqOutputRemembered(outputUID))) {
                 done(nil);
                 return;
             }
             if (error) done(error);
-            else done(SGAutoEqApplyText(headphone.path, text) ? nil : SGL(@"settings.audioeffects.autoeq.error.invalid_format", @"The file is not a GraphicEQ line"));
+            else done(applyPick(headphone.path, text, outputUID) ? nil : SGL(@"settings.audioeffects.autoeq.error.invalid_format", @"The file is not a GraphicEQ line"));
         });
     });
 }

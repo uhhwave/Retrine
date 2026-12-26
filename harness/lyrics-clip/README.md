@@ -1,5 +1,9 @@
 # Lyrics clip harness
 
+The Poster, Record and Chat styles run through the same lines plus Arabic, an unbroken word and a missing cover.
+The checks cover the safe area, Poster's hue, the end of a long line, translations in place of the next line
+and the artwork IDs. The Poster style is separate from the Poster layout below.
+
 `SGLyricsClip.m`, the clips the lock screen shows a line of lyrics in, run on the Mac. It renders a
 short line, a long one, a CJK one, two with a translation under the line, a break (the next line only, a
 translation without its line left out), the last line, an empty clip, and two blocks too tall for the

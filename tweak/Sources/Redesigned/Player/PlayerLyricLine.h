@@ -71,7 +71,11 @@ static inline NSArray<UIView *> *SGRPlayerPreviewsToGiveBack(NSHashTable<UIView 
 // Off until switched on, read at launch, as the Music app keeps the room under its cover empty (SGRPlayerHidesPreview); the Player page's
 // Controls section has its row (PlayerSettings.m).
 #define SGRKeyPlayerLyricLine @"spotifyglass.redesign.player.lyricLine"
+#define SGRKeyPlayerLyricLineProgress SGRKeyPlayerLyricLine @".progress"
+#define SGRPlayerLyricLineDidChangeNotification @"SGRPlayerLyricLineDidChange"
 BOOL SGRPlayerLyricLineOn(void);
+BOOL SGRPlayerLyricsSwitchedOff(void);
+BOOL SGRPlayerLyricLineWanted(void);
 BOOL SGRPlayerLineSmall(void);
 void SGRSetPlayerLineSmall(BOOL small);
 // The line's place over the title in `view`'s coordinates while it has room there (it then shows whatever synced

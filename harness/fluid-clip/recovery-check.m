@@ -55,6 +55,10 @@ static BOOL stillSucceeds;
 static NSString *sg_track, *sg_shown, *sg_shownUID, *sg_noClip, *sg_stillOf;
 static id sg_motionPoster;
 static NSURL *sg_motionFile;
+static void setClip(NSURL *file, id poster) {
+    sg_motionFile = file;
+    sg_motionPoster = poster;
+}
 static NSUInteger sg_begun;
 static BOOL reserveMix(NSString *track) { return NO; }
 static SGRPlayerMotionView *sg_motion, *sg_coverClip;

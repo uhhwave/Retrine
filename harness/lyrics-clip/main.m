@@ -1,4 +1,4 @@
-// Renders lines of lyrics through the tweak's own SGLyricsClip.m, both styles and every layout, and reads every file back
+// Renders lines of lyrics through the tweak's own SGLyricsClip.m, every style and layout, and reads every file back
 // with AVFoundation: its length, its size, its frames, and that the words came out where they should.
 // Each clip's first frame is kept beside it as a PNG to look at. Exits 1 on any failure.
 #import <AVFoundation/AVFoundation.h>
@@ -84,6 +84,20 @@ static CGRect litBounds(CGImageRef image, CGImageRef backdrop) {
     return minX > maxX ? CGRectNull : CGRectMake(minX, minY, maxX - minX + 1, maxY - minY + 1);
 }
 
+static double outside(CGImageRef image, CGImageRef backdrop) {
+    size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+    CGRect left = CGRectMake(0, 0, round(width * 0.2), height), right = CGRectMake(round(width * 0.8), 0, width - round(width * 0.8), height);
+    double most = MAX(wordsIn(image, backdrop, 0, 0.17), wordsIn(image, backdrop, 0.8, 1));
+    for (int i = 0; i < 2; i++) {
+        CGRect side = i ? right : left;
+        CGImageRef a = CGImageCreateWithImageInRect(image, side), b = CGImageCreateWithImageInRect(backdrop, side);
+        most = MAX(most, wordsIn(a, b, 0, 1));
+        CGImageRelease(a);
+        CGImageRelease(b);
+    }
+    return most;
+}
+
 static void verify(NSURL *url, CGImageRef backdrop, CGSize size, SGLyricsClipStyle style, BOOL hasWords) {
     AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:@{AVURLAssetPreferPreciseDurationAndTimingKey: @YES}];
     AVAssetTrack *track = [asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
@@ -122,6 +136,10 @@ static void verify(NSURL *url, CGImageRef backdrop, CGSize size, SGLyricsClipSty
         savePNG(first, [url URLByAppendingPathExtension:@"png"]);
         // Against the backdrop, so the dimmed lines count too.
         double middle = wordsIn(first, backdrop, kWordsFrom, kWordsTo);
+        if (SGLyricsClipHasDesign(style)) {
+            double out = outside(first, backdrop);
+            check(out < 0.0005, [NSString stringWithFormat:@"nothing drawn outside the screen's safe box (%.3f%%)", out * 100]);
+        }
         double top = wordsIn(first, backdrop, 0, kWordsFrom), bottom = wordsIn(first, backdrop, kWordsTo, 1);
         // Keep the same minimum ink count as 0.2% of the old half-frame band, independent of
         // the now larger safe region's area. A wider safe region must not dilute a valid small line.
@@ -169,6 +187,88 @@ static CGImageRef newDrawnCover(void (^draw)(CGContextRef context)) {
     CGContextRelease(context);
     CGColorSpaceRelease(space);
     return cover;
+}
+
+static double hueOf(double r, double g, double b, double *spread) {
+    double most = MAX(r, MAX(g, b)), c = most - MIN(r, MIN(g, b));
+    *spread = c;
+    if (c <= 0) return 0;
+    double sixth = most == r ? fmod((g - b) / c + 6, 6) : most == g ? (b - r) / c + 2 : (r - g) / c + 4;
+    return sixth * 60;
+}
+
+static CGImageRef designFrame(CGImageRef cover, CGSize size, SGLyricsClipStyle style, NSString *line, NSString *translation, NSString *next) {
+    return SGLyricsClipFrameWithFont(NULL, cover, nil, line, translation, next, size, style,
+                                     SGLyricsClipLeft, SGLyricsClipTextMedium, (SGLyricsClipFont){0});
+}
+
+static void checkPosterColor(CGSize size) {
+    const CGFloat colors[][3] = {{0.9, 0.2, 0.15}, {0.15, 0.3, 0.9}, {0.1, 0.7, 0.3}, {0.7, 0.2, 0.8}, {0.8, 0.8, 0.8}, {0.2, 0.2, 0.2}, {0.05, 0.05, 0.14}};
+    NSArray *covers = @[@[@"red and blue", @0, @1, @0.6], @[@"green and purple", @2, @3, @0.45], @[@"dark navy and gray", @6, @5, @0.5],
+                        @[@"gray", @4, @5, @0.5]];
+    for (NSArray *c in covers) {
+        const CGFloat *one = colors[[c[1] intValue]], *two = colors[[c[2] intValue]];
+        CGFloat share = [c[3] doubleValue];
+        CGImageRef cover = newDrawnCover(^(CGContextRef context) {
+            CGContextSetRGBFillColor(context, one[0], one[1], one[2], 1);
+            CGContextFillRect(context, CGRectMake(0, 0, 640, 640 * share));
+            CGContextSetRGBFillColor(context, two[0], two[1], two[2], 1);
+            CGContextFillRect(context, CGRectMake(0, 640 * share, 640, 640 * (1 - share)));
+        });
+        CGImageRef field = designFrame(cover, size, SGLyricsClipStylePoster, nil, nil, nil);
+        NSData *bytes = rgbaOf(field);
+        const uint8_t *pixel = bytes.bytes;
+        double spread, first, second, got = hueOf(pixel[0] / 255.0, pixel[1] / 255.0, pixel[2] / 255.0, &spread);
+        double a = hueOf(one[0], one[1], one[2], &first), b = hueOf(two[0], two[1], two[2], &second);
+        double from = 360;
+        if (first > 0) from = MIN(from, fabs(remainder(got - a, 360)));
+        if (second > 0) from = MIN(from, fabs(remainder(got - b, 360)));
+        NSString *color = [NSString stringWithFormat:@"%@ cover: the field is #%02X%02X%02X", c[0], pixel[0], pixel[1], pixel[2]];
+        if (first > 0 || second > 0) check(spread > 0.1 && from <= 30, [color stringByAppendingFormat:@", %.0f degrees from one of its hues", from]);
+        else check(spread < 0.02, [color stringByAppendingString:@", a gray"]);
+        CGImageRelease(field);
+        CGImageRelease(cover);
+    }
+}
+
+static void checkDesigns(NSURL *out, CGImageRef cover, CGSize size, NSArray *cases) {
+    checkPosterColor(size);
+    NSArray<NSString *> *styles = @[@"still", @"animated", @"poster", @"record", @"chat"];
+    NSMutableSet *looks = [NSMutableSet set];
+    for (SGLyricsClipStyle style = SGLyricsClipStill; style <= SGLyricsClipChat; style++)
+        [looks addObject:SGLyricsClipLook(nil, style, SGLyricsClipLeft, NO)];
+    check(looks.count == 5, @"each style has its own artwork ID ending");
+    NSArray *lines = [cases arrayByAddingObjectsFromArray:@[
+        @[@"arabic", @"أحبك أكثر من كل الكلمات التي قلتها", @"", @"حتى يأتي الصباح"],
+        @[@"word", @"Unforgettable supercalifragilisticexpialidocious", @"", @"Extraordinarily"],
+        @[@"nocover", @"Hold on", @"", @"we're almost there"],
+    ]];
+    for (SGLyricsClipStyle style = SGLyricsClipStylePoster; style <= SGLyricsClipChat; style++) @autoreleasepool {
+        for (NSArray *c in lines) @autoreleasepool {
+            CGImageRef art = [c[0] isEqual:@"nocover"] || [c[0] isEqual:@"empty"] ? NULL : cover;
+            NSString *name = [NSString stringWithFormat:@"%@-%@.mp4", c[0], styles[style]];
+            NSURL *url = [out URLByAppendingPathComponent:name];
+            BOOL written = SGLyricsClipWriteWithLayout(url, NULL, art, nil, c[1], c[2], c[3], size, style, SGLyricsClipLeft, nil);
+            check(written, name);
+            CGImageRef bare = designFrame(art, size, style, nil, nil, nil);
+            if (written && bare) verify(url, bare, size, style, [c[1] length] || [c[3] length]);
+            check(bare != NULL, @"preview drawn at rest");
+            CGImageRelease(bare);
+        }
+        CGImageRef whole = designFrame(cover, size, style, cases[1][1], nil, cases[1][3]);
+        CGImageRef other = designFrame(cover, size, style, [cases[1][1] stringByReplacingOccurrencesOfString:@"night" withString:@"sight"], nil, cases[1][3]);
+        check(![rgbaOf(whole) isEqual:rgbaOf(other)], [NSString stringWithFormat:@"%@ draws the long line's last word", styles[style]]);
+        CGImageRelease(whole);
+        CGImageRelease(other);
+        CGImageRef translated = designFrame(cover, size, style, @"Hold on", @"조금만 버텨", @"Next");
+        CGImageRef expected = designFrame(cover, size, style, @"Hold on", nil, @"조금만 버텨");
+        CGImageRef plain = designFrame(cover, size, style, @"Hold on", nil, @"Next");
+        NSData *pixels = rgbaOf(translated);
+        check([pixels isEqual:rgbaOf(expected)] && ![pixels isEqual:rgbaOf(plain)], @"translation replaces the next line");
+        CGImageRelease(translated);
+        CGImageRelease(expected);
+        CGImageRelease(plain);
+    }
 }
 
 // WCAG's relative luminance of sRGB values, 0 to 1.
@@ -386,6 +486,7 @@ int main(int argc, char **argv) {
         printf("the default backdrop, %.0fx%.0f: %.0f ms\n", size.width, size.height, (CFAbsoluteTimeGetCurrent() - made) * 1000);
         CGImageRef plain = SGLyricsClipBackdrop(NULL, size);
         NSArray *cases = clipCases();
+        checkDesigns(out, cover, size, cases);
         // Every case in each layout, Left (the files' plain names) in both styles, the others Still.
         NSArray *layoutNames = @[@"", @"-centered", @"-poster"];
         for (SGLyricsClipLayout layout = SGLyricsClipLeft; layout <= SGLyricsClipPoster; layout++) {

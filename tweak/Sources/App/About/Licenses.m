@@ -38,7 +38,7 @@ UIViewController *SGLicensesPage(void) {
     SGModRow *bs2b = SGLinkRow(@"libbs2b", SGL(@"settings.mod.licenses.bs2b.subtitle", @"Crossfeed · MIT License"), @"https://github.com/alexmarsev/libbs2b");
     SGModRow *wdl = SGLinkRow(@"WDL", SGL(@"settings.mod.licenses.wdl.subtitle", @"Liveprog's EEL2 · zlib License"), @"https://github.com/justinfrankel/WDL");
     // EeveeSpotify's repo was taken down, so the row opens the license both projects are under.
-    SGModRow *eevee = SGLinkRow(@"EeveeSpotify", SGL(@"settings.mod.licenses.eevee.subtitle", @"Ads, upsells, Spoof Premium · GNU GPL v3.0"), @"https://www.gnu.org/licenses/gpl-3.0.html");
+    SGModRow *eevee = SGLinkRow(@"EeveeSpotify", SGL(@"settings.mod.licenses.eevee.subtitle", @"Ads, offers, Spoof Premium · GNU GPL v3.0"), @"https://www.gnu.org/licenses/gpl-3.0.html");
     // Not shipped: the Headphones page downloads its results when asked, but they are AutoEq's work all the same.
     SGModRow *autoEq = SGLinkRow(@"AutoEq", SGL(@"settings.mod.licenses.autoeq.subtitle", @"Headphone corrections · MIT License"), @"https://github.com/jaakkopasanen/AutoEq");
     SGModRow *match = SGLinkRow(SGL(@"settings.mod.licenses.dj.title", @"Retrine DJ's match file"), SGL(@"settings.mod.licenses.dj.subtitle", @"Embeat Track2Vec · MIT License"), @"https://github.com/gdstudio-org/Embeat");
@@ -52,7 +52,7 @@ UIViewController *SGLicensesPage(void) {
         SGNotedSection(nil, @[eevee], SGL(@"settings.mod.licenses.eevee.note", @"By whoeevee (whoeevee/EeveeSpotify), under the GNU General Public License v3.0, as Retrine is.\n\n"
                                       @"Ported from it, on the Premium, ads & privacy page: Hide ads (the ad services kept from starting, "
                                       @"ad components taken out of Home and Search, ad sections out of the feeds, ad requests answered empty), "
-                                      @"Hide upsells (the Premium pop-ups, and the ad and upsell flags it turns off) and Spoof Premium "
+                                      @"Hide Premium offers (the Premium pop-ups, and the ad and offer flags it turns off) and Spoof Premium "
                                       @"(the account attributes and flag rules it rewrites, and crossfade under it).")),
         SGNotedSection(nil, @[bs2b], [@"Copyright (c) 2005 Boris Mikhaylov\n\n" stringByAppendingString:kMIT]),
         SGNotedSection(nil, @[wdl], [@"Copyright (C) 2004-2013 Cockos Incorporated\nCopyright (C) 1999-2003 Nullsoft, Inc.\n\n"

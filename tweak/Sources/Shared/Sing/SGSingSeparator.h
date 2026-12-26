@@ -71,6 +71,7 @@ typedef struct {
 } SGSingSeparatorStats;
 
 @interface SGSingSeparator : NSObject
+@property (nonatomic, copy) NSString *identity;
 // Nil `model` makes one that only does the STFT, for the harness.
 - (instancetype)initWithModel:(MLModel *)model;
 // One model, or a voice model and then Instruments.

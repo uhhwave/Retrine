@@ -54,9 +54,13 @@ BOOL SGOfflineCompanionLoaded(void);
 BOOL SGOfflineBackupPatched(void);
 NSData *SGPatchOfflineAccountAttributes(NSData *body, BOOL *recognized);
 
-// Feeds.m: a browsita, casita or scrollsita feed with its ad sections taken out; nil when there
-// were none, or the bytes were not the shape expected.
-NSData *SGStripFeed(NSData *body);
+NSData *SGStripFeed(NSURL *url, NSData *body, BOOL ads);
+BOOL SGHomeHidesFeedSections(NSURL *url);
+BOOL SGHomeHidesFeedSection(NSData *section);
+BOOL SGHomeHidesPreviews(void);
+BOOL SGRHomeHidesPreviews(void);
+BOOL SGHomeCheckSavedFeeds(void);
 
 // The Premium, ads & privacy page: these switches, the ad flags they lock, telemetry, the counters.
 UIViewController *SGAdsSettingsPage(void);
+UIViewController *SGPodcastsSettingsPage(void);

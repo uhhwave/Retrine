@@ -1,0 +1,9 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+mkdir -p build
+src=../../tweak/Sources
+xcrun clang -fobjc-arc -O1 -g -fsanitize=address,undefined -Wall -Wextra -Wno-unused-parameter -I stub -I "$src" \
+    -framework Foundation main.m "$src/Shared/AdBlock/Feeds.m" "$src/Shared/AdBlock/Protobuf.m" \
+    "$src/Shared/AdBlock/HomePreviews.m" "$src/Native/Home/HomePreviews.m" "$src/Redesigned/Home/HomePreviews.m" -o build/home-feed
+build/home-feed

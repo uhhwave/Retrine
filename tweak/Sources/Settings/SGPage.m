@@ -1,7 +1,9 @@
 #import "SGPage.h"
 #import "SGPageStyle.h"
 #import "SGPageTheme.h"
+#import "SGRestartBar.h"
 #import "Core/SGCore.h"
+#import <objc/runtime.h>
 #import "../../../NativeDownloads/src/UI/PixiePageNavigation.h"
 
 
@@ -45,6 +47,30 @@ static void styleFallback(UINavigationController *nav) {
     else nav.presentationController.overrideTraitCollection = [UITraitCollection traitCollectionWithUserInterfaceStyle:style];
 }
 
+static char kPageKey;
+
+BOOL SGIsPage(id object) {
+    return [object isKindOfClass:SGPage.class] || objc_getAssociatedObject(object, &kPageKey) != nil;
+}
+
+void SGPageLoads(UITableViewController *page) {
+    if (![page isKindOfClass:SGPage.class]) objc_setAssociatedObject(page, &kPageKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    page.overrideUserInterfaceStyle = SGPageColors.style ?: UIUserInterfaceStyleDark;
+    SGDressTable(page.tableView);
+    if (SGOnGlassSheet(page)) page.tableView.backgroundColor = UIColor.clearColor;
+}
+
+void SGPageAppears(UITableViewController *page) {
+    if (SGOnGlassSheet(page)) page.tableView.backgroundColor = UIColor.clearColor;
+    UINavigationController *nav = page.navigationController;
+    if (nav && (nav.presentingViewController.presentedViewController != nav || SAPIsFallbackPageStack(nav))) SGShowRestartBar(page, YES);
+}
+
+void SGPageGoes(UITableViewController *page) {
+    UIViewController *next = page.navigationController.topViewController;
+    if (next == page || !SGIsPage(next)) SGShowRestartBar(page, NO);
+}
+
 @implementation SGPage {
     NSTimer *_refreshTimer;
     BOOL _refreshVisible, _refreshActive;
@@ -60,7 +86,6 @@ static void styleFallback(UINavigationController *nav) {
     [center addObserver:self selector:@selector(refreshBecameActive) name:UIApplicationDidBecomeActiveNotification object:nil];
     [center addObserver:self selector:@selector(pageThemeChanged:) name:SGPageThemeDidChange object:nil];
     [self pageThemeChanged:nil];
-    self.tableView.sectionHeaderTopPadding = 0;
 }
 
 - (void)updatePageBar {
@@ -93,10 +118,8 @@ static void styleFallback(UINavigationController *nav) {
 }
 
 - (void)pageThemeChanged:(NSNotification *)note {
-    self.overrideUserInterfaceStyle = SGPageColors.style ?: UIUserInterfaceStyleDark;
+    SGPageLoads(self);
     [self updatePageBar];
-    self.tableView.backgroundColor = SGPageBackground();
-    self.tableView.separatorColor = SGPageColors.hairline ?: [UIColor colorWithWhite:1 alpha:0.1];
     if (note) [self.tableView reloadData];
 }
 
@@ -128,12 +151,27 @@ static void styleFallback(UINavigationController *nav) {
     if (SGSettingsBarLayout) SGSettingsBarLayout(self);
     [self updatePageBar];
     _refreshVisible = YES;
+    SGPageAppears(self);
     [self updateRefreshTimer];
+}
+
+- (void)viewWillLayoutSubviews {
+    [super viewWillLayoutSubviews];
+    SGFitPageColumn(self);
+}
+
+- (void)tableView:(UITableView *)table willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)path {
+    if (SGOnGlassSheet(self)) cell.backgroundColor = [SGPagePrimary() colorWithAlphaComponent:0.08];
 }
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     if (SGSettingsBarLayout) SGSettingsBarLayout(self);
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    SGPageGoes(self);
 }
 
 - (void)viewDidDisappear:(BOOL)animated {

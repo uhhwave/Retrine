@@ -110,6 +110,98 @@ static void checkMicFade(SGRKaraokeView *lyrics) {
     SGPrefsChanged();
 }
 
+static void checkPadPanelBitmap(UIImageView *bitmap) {
+    UIView *holder = bitmap.superview, *proxy = holder.superview, *slot = proxy.superview;
+    CGRect full = CGRectMake(0, 0, 275, 275), small = CGRectMake(0, 0, 183, 183);
+    [slot.superview setNeedsLayout];
+    [slot.superview layoutIfNeeded];
+    HARNESS_CHECK(bitmap.window && bitmap.image && SGShownUnder(bitmap, nil) && CGRectEqualToRect(slot.bounds, full));
+    HARNESS_CHECK(CGRectEqualToRect([bitmap convertRect:bitmap.bounds toView:slot], full));
+    UIImage *original = bitmap.image;
+    bitmap.image = solid(UIColor.redColor);
+    holder.translatesAutoresizingMaskIntoConstraints = NO;
+    NSArray<NSLayoutConstraint *> *pins = @[
+        [holder.leftAnchor constraintEqualToAnchor:proxy.leftAnchor],
+        [holder.topAnchor constraintEqualToAnchor:proxy.topAnchor],
+        [holder.widthAnchor constraintEqualToConstant:183],
+        [holder.heightAnchor constraintEqualToConstant:183],
+    ];
+    [NSLayoutConstraint activateConstraints:pins];
+    [proxy layoutIfNeeded];
+    HARNESS_CHECK(CGRectEqualToRect(holder.frame, full) && CGRectEqualToRect(bitmap.frame, full));
+    for (UIView *part in @[holder, bitmap]) {
+        part.bounds = small;
+        part.center = CGPointMake(91.5, 91.5);
+        HARNESS_CHECK(CGRectEqualToRect(part.frame, full));
+        part.frame = small;
+        HARNESS_CHECK(CGRectEqualToRect([bitmap convertRect:bitmap.bounds toView:slot], full));
+    }
+    checkCoverPixel(slot.layer, CGPointMake(259, 137), 255, 0, 0, @"iPad right edge after Encore resets");
+    checkCoverPixel(slot.layer, CGPointMake(137, 259), 255, 0, 0, @"iPad bottom edge after Encore resets");
+    for (NSLayoutConstraint *pin in pins) HARNESS_CHECK(pin.active);
+    [NSLayoutConstraint deactivateConstraints:pins];
+    holder.translatesAutoresizingMaskIntoConstraints = YES;
+    bitmap.image = original;
+
+    UIView *otherProxy = [[proxy.class alloc] initWithFrame:full];
+    UIView *otherHolder = box(otherProxy, holder.class, full, @"Encore.ImageView");
+    UIView *otherBitmap = box(otherHolder, UIImageView.class, full, nil);
+    otherHolder.frame = small;
+    otherBitmap.frame = small;
+    HARNESS_CHECK(CGRectEqualToRect(otherHolder.frame, small) && CGRectEqualToRect(otherBitmap.frame, small));
+}
+
+static void checkQueueColumnCover(UIView *overlay, UIView *host) {
+    extern void SGRHarnessReport(SPTPlayerState *state);
+    UIImageView *image = [overlay valueForKey:@"cover"];
+    UIView *sleeve = image.superview;
+    HARNESS_CHECK(image.window && image.image && SGShownUnder(image, nil));
+    CGRect full = [image convertRect:image.bounds toView:host];
+    HARNESS_CHECK(full.size.width == sleeve.bounds.size.width && image.layer.cornerRadius == 12);
+    SGModRow *size = nil, *shape = nil;
+    for (SGModSection *section in SGRPlayerSheetSections(^SGModPage *{ return nil; })) {
+        for (SGModRow *row in section.rows) {
+            if ([row.searchIdentifier isEqual:SGRKeyPlayerCoverSize]) size = row;
+            if ([row.searchIdentifier isEqual:SGRKeyPlayerCoverShape]) shape = row;
+        }
+    }
+    HARNESS_CHECK(size && shape && size.visible() && shape.visible());
+    void (^checkSleeve)(CGFloat, CGFloat, CGFloat) = ^(CGFloat share, CGFloat alpha, CGFloat radius) {
+        [CATransaction flush];
+        HARNESS_AWAIT(!sleeve.layer.animationKeys.count && !image.layer.animationKeys.count &&
+                      image.layer.presentationLayer && image.layer.presentationLayer.cornerRadius == radius &&
+                      fabs(sleeve.layer.presentationLayer.frame.size.width - full.size.width * share) < 0.1 &&
+                      fabs(sleeve.layer.presentationLayer.opacity - alpha) < 0.01);
+        CALayer *drawn = image.layer.presentationLayer;
+        HARNESS_CHECK(image.layer.cornerRadius == radius && drawn && drawn.cornerRadius == radius);
+        CGRect frame = [drawn convertRect:drawn.bounds toLayer:host.layer.presentationLayer];
+        HARNESS_CHECK(SGRPlayerQueueSideShown() && image.image && SGShownUnder(image, nil));
+        HARNESS_CHECK(fabs(frame.size.width - full.size.width * share) < 0.1 && fabs(frame.size.height - full.size.height * share) < 0.1);
+        HARNESS_CHECK(fabs(CGRectGetMidX(frame) - CGRectGetMidX(full)) < 0.1 &&
+                      fabs(CGRectGetMidY(frame) - CGRectGetMidY(full)) < 0.1);
+    };
+    void (^pause)(BOOL) = ^(BOOL paused) {
+        SPTPlayerState *state = SGPlayerState();
+        [state setValue:@(paused) forKey:@"isPaused"];
+        [state setValue:@(!paused) forKey:@"isPlaying"];
+        SGRHarnessReport(state);
+    };
+    size.setNumber(80);
+    shape.setSegmentIndex(1);
+    checkSleeve(0.8, 1, 0);
+    pause(YES);
+    checkSleeve(0.584, 1, 0);
+    SGRHarnessSetReduceMotion(YES);
+    checkSleeve(0.8, 0.75, 0);
+    SGRHarnessSetReduceMotion(NO);
+    checkSleeve(0.584, 1, 0);
+    pause(NO);
+    checkSleeve(0.8, 1, 0);
+    size.setNumber(100);
+    shape.setSegmentIndex(0);
+    checkSleeve(1, 1, 12);
+}
+
 - (void)runAdaptiveChecks {
     extern BOOL HarnessLyricsMoving(void);
     BOOL checkCompactHeader = !getenv("HARNESS_NO_LYRICS");
@@ -131,6 +223,8 @@ static void checkMicFade(SGRKaraokeView *lyrics) {
                 HARNESS_CHECK(!SGRPlayerTwoColumns());
                 HARNESS_CHECK(fabs(bottom.frame.size.width - self->_host.bounds.size.width) < 1);
                 HARNESS_CHECK(!SGRPlayerLyricsOpen());
+                if (getenv("HARNESS_COMPACT") && UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad)
+                    checkPadPanelBitmap(self->_cover);
             } else {
                 HARNESS_CHECK(SGRPlayerTwoColumns());
                 HARNESS_CHECK(getenv("HARNESS_NO_LYRICS") ? SGRPlayerQueueSideShown() : SGRPlayerLyricsOpen());
@@ -156,6 +250,7 @@ static void checkMicFade(SGRKaraokeView *lyrics) {
                 UITableView *list = (id)SGRFindByIdentifier(stage, @"retrine.queue", NULL);
                 HARNESS_CHECK(list && list.window && list.bounds.size.height > 100);
                 HARNESS_CHECK([list numberOfSections] > 0);
+                if (getenv("HARNESS_NO_LYRICS")) checkQueueColumnCover(overlay, self->_host);
                 SGRPlayerToggleLyrics();
                 HARNESS_CHECK(getenv("HARNESS_NO_LYRICS") ? SGRPlayerQueueSideShown() : SGRPlayerLyricsOpen());
                 if (!getenv("HARNESS_NO_LYRICS")) {

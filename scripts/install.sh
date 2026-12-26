@@ -75,12 +75,13 @@ command -v zsign >/dev/null || { echo "missing zsign -> brew install zsign" >&2;
 # The bundle id has to equal the App ID of the profile. iOS may well install a mismatched pair, but
 # MediaRemote launches the now playing app by its application-identifier entitlement rather than by
 # CFBundleIdentifier, so tapping the lock screen card then asks for a bundle that does not exist and
-# nothing opens. A wildcard App ID needs no rewrite: the entitlement takes the IPA's own bundle id.
+# nothing opens. A bare wildcard allows the IPA's bundle id, but a prefixed wildcard only allows children.
 PROFILE_PLIST="$(mktemp)"
 trap 'rm -f "$PROFILE_PLIST"' EXIT
 security cms -D -i "$SIGN_PROFILE" > "$PROFILE_PLIST" 2>/dev/null
 APP_ID="$(plutil -extract Entitlements.application-identifier raw -o - "$PROFILE_PLIST" 2>/dev/null || true)"
 APP_ID="${APP_ID#*.}"
+if [[ "$APP_ID" == *.\* ]]; then APP_ID="${APP_ID%\*}client"; fi
 
 sign() {  # sign [bundle id]
   echo "==> signing${1:+ as $1}"

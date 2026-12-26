@@ -4,6 +4,7 @@
 // scripts/build-extension.sh makes for Spotify, and a widget extension may not carry one.
 // Every phrase names the app; the system's own media commands already own "next song" and "pause".
 import AppIntents
+import Foundation
 
 @available(iOS 17.0, *)
 struct SGAppShortcuts: AppShortcutsProvider {
@@ -22,6 +23,15 @@ struct SGAppShortcuts: AppShortcutsProvider {
         AppShortcut(intent: SGPreviousTrackIntent(), phrases: [
             "Previous track in \(.applicationName)",
         ], shortTitle: "Previous Track", systemImageName: "backward")
+        AppShortcut(intent: SGDJIntent(), phrases: [
+            "Start the DJ in \(.applicationName)",
+            "Play the DJ in \(.applicationName)",
+            "Start Retrine DJ in \(.applicationName)",
+        ], shortTitle: LocalizedStringResource("Start Retrine DJ", table: "RetrineDJ"), systemImageName: "waveform")
+        AppShortcut(intent: SGDJRequestIntent(), phrases: [
+            "Ask the DJ in \(.applicationName)",
+            "Ask Retrine DJ in \(.applicationName)",
+        ], shortTitle: LocalizedStringResource("Ask Retrine DJ", table: "RetrineDJ"), systemImageName: "waveform.badge.magnifyingglass")
         AppShortcut(intent: SGSingIntent(), phrases: [
             "\(\.$mode) Karaoke in \(.applicationName)",
             "Sing along in \(.applicationName)",

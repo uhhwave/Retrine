@@ -27,7 +27,7 @@ ROOT = Path(__file__).resolve().parents[1]
 INPUTS = (
     "tweak/Sources/", "tweak/Makefile", "tweak/layout/", "extension/", "WireGuard/",
     "NativeDownloads/src/", "NativeDownloads/targets/", "NativeDownloads/tools/",
-    "vendor/audio/", "vendor/clover-wgsl/", "icons/*.png", "scripts/build-extension.sh", "scripts/whats-new.sh",
+    "vendor/audio/", "vendor/clover-wgsl/", "vendor/zsign/", "icons/*.png", "scripts/build-extension.sh", "scripts/whats-new.sh",
     "scripts/build-appgroups.sh", "scripts/add-icons.sh", "scripts/prebuilt_kit.py",
     "version.txt", "CHANGELOG.md",
 )

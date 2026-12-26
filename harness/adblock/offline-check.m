@@ -11,7 +11,9 @@ BOOL SGHidden(NSString *key) { return [key isEqual:SGKeyFakePremium] && atoi(get
 void SGRequireClasses(NSArray<NSString *> *names) {}
 void SGAdBlockCountOne(NSString *label) {}
 void SGAdBlockSawOne(NSString *label) {}
-NSData *SGStripFeed(NSData *data) { return data; }
+NSData *SGStripFeed(NSURL *url, NSData *data, BOOL ads) { return data; }
+BOOL SGHomeHidesFeedSections(NSURL *url) { return NO; }
+BOOL SGHomeCheckSavedFeeds(void) { return NO; }
 
 @interface AttributeTask : NSURLSessionTask
 @property NSURLRequest *request;

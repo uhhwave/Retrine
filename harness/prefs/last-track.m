@@ -9,6 +9,7 @@
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Player/SGLastTrack.h"
+#import "last-track-account.h"
 #import "../harness-fail.h"
 
 @interface HarnessTrack : NSObject
@@ -187,6 +188,13 @@ int main(int argc, char **argv) {
             HARNESS_CHECK([sameProc.uri isEqualToString:@"spotify:track:new2"]);
             HARNESS_CHECK([sameProc.title isEqualToString:@"Track Two"]);
             HARNESS_CHECK([sameProc.albumURI isEqualToString:@"spotify:album:two"]);
+            lastTrackAccountKey = @"another-account";
+            HARNESS_CHECK(!SGShownTrackNow());
+            lastTrackAccountKey = nil;
+            HARNESS_CHECK(!SGShownTrackNow());
+            [gRecorder playerStateDidChange:track1];
+            lastTrackAccountKey = @"fixture-account";
+            HARNESS_CHECK([SGShownTrackNow().uri isEqual:@"spotify:track:new2"]);
 
             // Write a distinct final track and terminate immediately with no run loop spin.
             SPTPlayerState *track3 = makeState(@"spotify:track:final3", @"Final Track Three", @"Final Artist", @{

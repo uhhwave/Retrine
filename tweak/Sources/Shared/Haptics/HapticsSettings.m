@@ -101,13 +101,15 @@ SGMusicFollows SGMusicHapticsFollows(void) {
 static SGModRow *strengthRow(NSString *key, void (^changed)(void)) {
     NSInteger minimum, maximum;
     strengthRange(key, &minimum, &maximum);
-    return SGSliderRow(SGL(@"settings.vibrations.strength.title", @"Strength"), nil, minimum, maximum, SGStrengthStep,
+    SGModRow *row = SGSliderRow(SGL(@"settings.vibrations.strength.title", @"Strength"), nil, minimum, maximum, SGStrengthStep,
         ^double { return SGHapticsStrength(key) * 100; },
         ^(double value) {
             SGSetInt(key, lround(value));
             if (changed) changed();
         },
         ^NSString *(double value) { return [NSString stringWithFormat:SGL(@"settings.vibrations.strength.format", @"%ld%%"), lround(value)]; });
+    if (maximum > 100) row.neutral = @100;
+    return row;
 }
 
 // The cards, `preview` told when something it reads out changes and shown the slider's taps, `explain` run by a
@@ -115,7 +117,8 @@ static SGModRow *strengthRow(NSString *key, void (^changed)(void)) {
 static NSArray<SGModSection *> *sections(SGVibrationsPreview *preview, void (^explain)(void)) {
     SGMigrateMusicHaptics();
     __weak SGVibrationsPreview *weakPreview = preview;
-    SGModRow *controls = SGSwitchRow(SGL(@"settings.vibrations.controls.title", @"Controls"), nil, SGKeyControlHaptics);
+    SGModRow *controls = SGSearchKeywords(SGSwitchRow(SGL(@"settings.vibrations.buttons", @"Buttons and controls"), nil, SGKeyControlHaptics),
+        SGL(@"settings.vibrations.controls.title", @"Controls"));
     controls.changed = ^(BOOL on) { [weakPreview reload]; };
     SGModRow *controlStrength = strengthRow(SGKeyControlStrength, ^{
         // Felt as it is set, and seen: a tap at the new strength with each step, and its ripple.
@@ -138,7 +141,7 @@ static NSArray<SGModSection *> *sections(SGVibrationsPreview *preview, void (^ex
         [weakPreview rippleAt:SGHapticsStrength(SGKeyMusicStrength) / 2];
     });
     musicStrength.waitsOn = SGKeyMusicHaptics;
-    SGModRow *follows = SGChoiceRow(SGL(@"settings.vibrations.follows.title", @"Follows"), nil, SGKeyMusicFollows, followsNames(), SGMusicFollowsEverything);
+    SGModRow *follows = SGPickRow(SGL(@"settings.vibrations.follows.title", @"Follows"), nil, SGKeyMusicFollows, followsNames(), SGMusicFollowsEverything);
     follows.choiceNotes = followsNotes();
     follows.chosen = ^(NSInteger index) { SGMusicHapticsSettingsChanged(); };
     follows.waitsOn = SGKeyMusicHaptics;
@@ -163,10 +166,11 @@ static NSArray<SGModSection *> *sections(SGVibrationsPreview *preview, void (^ex
     SGModRow *systemOff = SGActionRow(SGL(@"settings.vibrations.system_off.title", @"Music Haptics is off in iOS"), SGL(@"settings.vibrations.system_off.subtitle", @"Tap to turn it on in Settings"), explain);
     systemOff.visible = ^BOOL { return SGMusicHapticsInBackground() && !SGSystemMusicHapticsOn(); };
 
-    return @[
-        SGSection(nil, @[SGWithSymbol(controls, @"hand.tap"), controlStrength]),
-        SGSection(nil, @[SGWithSymbol(music, @"waveform"), musicStrength, follows, background, unlisted, status, systemOff]),
-    ];
+    SGModSection *buttons = SGSection(nil, @[SGWithSymbol(controls, @"hand.tap"), controlStrength]);
+    buttons.searchTitle = controls.title;
+    SGModSection *vibrations = SGSection(nil, @[SGWithSymbol(music, @"waveform"), musicStrength, follows, background, unlisted, status, systemOff]);
+    vibrations.searchTitle = music.title;
+    return @[buttons, vibrations];
 }
 
 #pragma mark - the page
@@ -179,26 +183,14 @@ static NSArray<SGModSection *> *sections(SGVibrationsPreview *preview, void (^ex
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.tableView.tableHeaderView = self.preview;
+    [self leadWithPreview:self.preview below:nil];
     // Music Haptics turned on or off in Accessibility while the page is open, or before coming back to it.
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(systemMusicHapticsChanged:) name:SGSystemMusicHapticsChangedNotification object:nil];
 }
 
 - (void)systemMusicHapticsChanged:(NSNotification *)note {
+    [self.preview reload];
     [self refreshVisibility];
-}
-
-// The header keeps the height it is given, so it is sized here and handed back to the table only when that
-// changes (a table header set on every pass lays the table out again forever).
-- (void)viewWillLayoutSubviews {
-    [super viewWillLayoutSubviews];
-    UITableView *table = self.tableView;
-    CGFloat width = table.bounds.size.width;
-    self.preview.layoutMargins = UIEdgeInsetsMake(0, table.layoutMargins.left, 0, table.layoutMargins.right);
-    CGSize size = CGSizeMake(width, [self.preview heightForWidth:width]);
-    if (CGSizeEqualToSize(self.preview.bounds.size, size)) return;
-    self.preview.frame = (CGRect){CGPointZero, size};
-    table.tableHeaderView = self.preview;
 }
 
 - (void)viewWillAppear:(BOOL)animated {

@@ -5,7 +5,7 @@
 #import <netinet/in.h>
 #import <unistd.h>
 
-static NSUInteger searches, stops;
+static NSUInteger searches, stops, resolves;
 BOOL SGRebindImport(const char *name, void *replacement, void **original) { return NO; }
 #import "Connect.m"
 
@@ -68,7 +68,7 @@ int main(void) {
         Method resolve = class_getInstanceMethod(NSNetService.class, @selector(resolveWithTimeout:));
         IMP oldSearch = method_setImplementation(search, imp_implementationWithBlock(^(id object, NSString *type, NSString *domain) { searches++; }));
         IMP oldStop = method_setImplementation(stop, imp_implementationWithBlock(^(id object) { stops++; }));
-        IMP oldResolve = method_setImplementation(resolve, imp_implementationWithBlock(^(id object, NSTimeInterval timeout) {}));
+        IMP oldResolve = method_setImplementation(resolve, imp_implementationWithBlock(^(id object, NSTimeInterval timeout) { resolves++; }));
         SGConnectBrowser *browser = [SGConnectBrowser new];
         [browser start];
         HARNESS_CHECK(searches == 1);
@@ -145,7 +145,7 @@ int main(void) {
             HARNESS_CHECK(retry.valid);
             return [retry.fireDate timeIntervalSinceDate:start];
         };
-        const NSTimeInterval expectedDelays[] = {3, 6, 12, 24, 48, 60, 60};
+        const NSTimeInterval expectedDelays[] = {3, 6, 12, 24, 48};
         for (size_t i = 0; i < sizeof(expectedDelays) / sizeof(expectedDelays[0]); i++) {
             NSTimeInterval delay = triggerFail();
             HARNESS_CHECK(fabs(delay - expectedDelays[i]) < 0.5);
@@ -153,6 +153,14 @@ int main(void) {
             [sg_testTimers.lastObject fire];
             HARNESS_CHECK(SGHarnessLiveTimers() == 0 && searches == before + 1);
         }
+        NSUInteger beforeCap = searches;
+        [browser netServiceBrowser:[browser valueForKey:@"browser"] didNotSearch:transient];
+        [browser update];
+        HARNESS_CHECK(SGHarnessLiveTimers() == 0 && searches == beforeCap);
+        [browser foreground];
+        HARNESS_CHECK(searches == beforeCap + 1);
+        HARNESS_CHECK(fabs(triggerFail() - 3) < 0.5);
+        [sg_testTimers.lastObject fire];
         // Finding a service resets the backoff to kBrowseRetry.
         NSNetService *found = [[NSNetService alloc] initWithDomain:@"local." type:@"_spotify-connect._tcp." name:@"speaker"];
         [browser netServiceBrowser:[browser valueForKey:@"browser"] didFindService:found moreComing:NO];
@@ -172,13 +180,24 @@ int main(void) {
         HARNESS_CHECK(SGHarnessLiveTimers() == 0 && searches == beforePicker + 1);
         pickerVisible(first, NO);
         HARNESS_CHECK(fabs(triggerFail() - 3) < 0.5);
-        // Background remote playback backs off too, and returning to local playback cancels and resets it.
+        // Remote playback keeps discovery but defers retries while in the background.
         manager.local = NO;
         [manager report];
         drainLocation();
         [browser background];
-        [sg_testTimers.lastObject fire];
-        HARNESS_CHECK(fabs(triggerFail() - 6) < 0.5);
+        NSUInteger behind = searches;
+        [browser update];
+        HARNESS_CHECK(SGHarnessLiveTimers() == 0 && searches == behind);
+        [browser foreground];
+        HARNESS_CHECK(searches == behind + 1);
+        [browser netServiceBrowser:[browser valueForKey:@"browser"] didFindService:found moreComing:NO];
+        [browser background];
+        NSUInteger attempts = resolves;
+        [browser netService:found didNotResolve:transient];
+        HARNESS_CHECK(SGHarnessLiveTimers() == 0 && resolves == attempts);
+        [browser foreground];
+        HARNESS_CHECK(resolves == attempts + 1);
+        [browser background];
         manager.local = YES;
         [manager report];
         drainLocation();

@@ -35,14 +35,21 @@ hero() {
     cover=""
     clip=""
     if [ -f "$src/Redesigned/Kit/SGRHeaderClip.m" ]; then clip="$src/Redesigned/Kit/SGRHeaderClip.m"; fi
+    sideways=""
+    if [ -f "$src/Redesigned/Kit/SGRSideways.m" ]; then sideways="$src/Redesigned/Kit/SGRSideways.m"; fi
     if [ -f "$src/Redesigned/Kit/SGRCoverRead.m" ]; then cover="$src/Redesigned/Kit/SGRCoverRead.m"; fi
-    $CC -DSGR_COVER_READ_TEST -I"$src" -I"$src/Redesigned/Artist" "$HERE/photo-hero-check.m" "$HERE/photo-stubs.m" "$dir"/gen/*.m $cover \
+    look=""
+    for f in ArtistPhotoShape ArtistLogoEffect ArtistLogoEffectHost; do
+        if [ -f "$src/Redesigned/Artist/$f.m" ]; then look="$look $src/Redesigned/Artist/$f.m"; fi
+    done
+    $CC -DSGR_COVER_READ_TEST -I"$src" -I"$src/Redesigned/Artist" "$HERE/photo-hero-check.m" "$HERE/photo-stubs.m" "$dir"/gen/*.m $cover $look \
         "$src"/Redesigned/Artist/ArtistArtwork.m $clip "$src"/Core/SGLog.m "$src"/Core/SGPrefs.m \
         "$src"/Redesigned/Kit/SGRTokens.m "$src"/Redesigned/Kit/SGRPalette.m "$src"/Redesigned/Kit/SGRField.m "$src"/Redesigned/Kit/SGRFlow.m \
         "$src/Shared/TrackColors/TrackInk.m" \
         "$src"/Redesigned/Kit/SGRFluid.m "$src"/Redesigned/Kit/SGRFluidGPU.m "$src"/Redesigned/Kit/SGRHeroVeil.m "$src"/Redesigned/Kit/SGRStretchHero.m \
+        $sideways \
         "$src"/Shared/AnimatedArtwork/SGMotionClip.m "$src"/Shared/AdBlock/Protobuf.m \
-        $FRAMEWORKS -framework Metal -framework AVFoundation -framework CoreMedia -framework CoreVideo -o "$dir/photo-hero-check"
+        $FRAMEWORKS -framework Metal -framework CoreMotion -framework AVFoundation -framework CoreMedia -framework CoreVideo -o "$dir/photo-hero-check"
 }
 
 ON="-spotifyglass.redesign.artist.adaptivePhoto YES"
@@ -66,6 +73,8 @@ done
 "$OUT/hero/photo-hero-check" source $ON -spotifyglass.redesign.artist.applePhoto YES
 "$OUT/hero/photo-hero-check" motion -spotifyglass.redesign.artist.applePhoto NO -spotifyglass.redesign.artist.adaptivePhoto NO
 "$OUT/hero/photo-hero-check" layout
+"$OUT/hero/photo-hero-check" styles "$OUT/shots"
+if [ -n "${SHOTS:-}" ]; then cp "$OUT"/shots/style-*.png "$SHOTS/"; fi
 
 if [ -n "${BASELINE:-}" ]; then
     git -C "$HERE/../.." archive --prefix=baseline/ "$BASELINE" tweak/Sources | tar -x -C "$OUT"

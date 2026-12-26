@@ -76,6 +76,8 @@ static void updateLyricsButton(SGRGlyphButton *glyph) {
 }
 
 void SGRPlayerLyricsChanged(void) {
+    SGRPlayerSkinUpdate();
+    SGRPlayerLandscapeLinesChanged();
 #if SG_CLOVER
     [SGRPlayerField() setNeedsLayout];
 #endif
@@ -104,6 +106,12 @@ static void routeWindowChanged(SGRGlyphButton *button);
         actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggested) { return menu; }];
 }
 @end
+
+SGRGlyphButton *SGRPlayerLyricsGlyphInWindow(UIWindow *window) {
+    for (SGRGlyphButton *button in sg_routeButtons)
+        if (button.window == window && !button.hidden && button.alpha > 0) return button;
+    return nil;
+}
 
 SGRGlyphButton *SGRPlayerLyricsGlyphIn(UIView *host) {
     SGRGlyphButton *glyph = objc_getAssociatedObject(host, &kLyricsGlyphKey);

@@ -39,8 +39,8 @@ SGRAddGlyph SGRAddGlyphFor(BOOL saved, BOOL enabled, BOOL inPlayer, SGRPlayerAdd
         if (style == SGRPlayerAddStyleHeart) return saved ? SGRAddGlyphHeartFilled : SGRAddGlyphHeartOutline;
         return saved ? SGRAddGlyphStarFilled : SGRAddGlyphStarOutline;
     }
+    if (savedMark == SGRSavedMarkPlainCheck) return saved ? SGRAddGlyphPlainCheck : SGRAddGlyphPlainPlus;
     if (!saved) return SGRAddGlyphSpotify;
-    if (savedMark == SGRSavedMarkPlainCheck) return SGRAddGlyphPlainCheck;
     if (savedMark == SGRSavedMarkDot) return SGRAddGlyphDot;
     if (savedMark == SGRSavedMarkHeart) return SGRAddGlyphSavedHeart;
     return SGRAddGlyphSpotify;

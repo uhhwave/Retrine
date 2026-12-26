@@ -30,6 +30,8 @@ BOOL SGAcceptManualPlayerPitch(float pitch) { return SGTrySetPlayerPitch(pitch);
 BOOL SGPlayerPitchFollowsSpeed(void) { return YES; }
 BOOL SGSetPlayerPitchFollowsSpeed(BOOL follows) { return YES; }
 BOOL SGPlayerMenuOffersAnimatedArtwork(void) { return YES; }
+BOOL SGSponsorBlockContributeAvailable(void) { return NO; }
+void SGSponsorBlockShowContribute(void) { SGTestAssert(NO, @"unexpected SponsorBlock editor"); }
 BOOL SGPlayerMenuAnimatedArtwork(void) { return NO; }
 void SGPlayerMenuSetAnimatedArtwork(BOOL on) {}
 BOOL SGPlayerMenuReplaced(UIViewController *menu) { return NO; }

@@ -14,6 +14,7 @@ SGAppFont SGAppFontDrawn(void) { return SGAppFontSystem; }
 UIColor *SGRAccentColor(void) { return nil; }
 NSNotificationName const SGRNowPlayingArtworkDidChangeNotification = @"harness.artwork";
 UIImage *SGRNowPlayingArtwork(NSString **uri, NSString **identity) { return nil; }
+BOOL SGAlbumCoverShowsSelection(UIImageView *host, NSString *owner, NSString *album) { return NO; }
 __weak UIView *sgr_nowPlayingRoot = nil;
 NSHashTable<UIView *> *sgr_nowPlayingPainted = nil;
 __weak UIView *sgr_lyricsPageRoot = nil;
@@ -26,6 +27,9 @@ NSUInteger sgHarnessTabBarRefreshes = 0;
 BOOL sgHarnessTabBarRefreshedOffMain = NO;
 
 #ifndef HARNESS_COMPOSED
+BOOL SGRSystemTabBarOn(void) { return NO; }
+NSArray *SGRSystemTabGroups(NSArray *visible) { return visible; }
+UIImage *SGRSystemTabGlyph(NSString *title, BOOL active) { return nil; }
 NSDictionary *SGRTabPresentation(UIView *source) { return nil; }
 NSString *SGRLastStockID(UIView *source) { return nil; }
 void SGRComposeTabBar(UIView *tabBar, NSMapTable *pass) {}
@@ -69,7 +73,11 @@ void SGOpenModSettings(UIView *source) { sgHarnessModSettingsOpens++; }
 
 // The double taps and holds (TapActions.x): only that they were performed.
 void SGTapPerform(NSString *place, SGTapKind kind) { SGLog(@"taps: %@ on %@", kind == SGTapDouble ? @"double tap" : @"hold", place); }
-void SGTapHeld(NSString *place) { SGTapPerform(place, SGTapHold); }
+NSString *sgHarnessHeldPlace;
+void SGTapHeld(NSString *place) {
+    sgHarnessHeldPlace = [place copy];
+    SGTapPerform(place, SGTapHold);
+}
 void SGTapSpeak(UIView *view, NSString *place) {}
 void SGTapActionsChanged(void) {}
 
@@ -77,6 +85,11 @@ void SGTapActionsChanged(void) {}
 NSNotificationName const SGRPlayerVisibilityDidChangeNotification = @"SGRPlayerVisibilityDidChange";
 CGRect SGRSettledPlayerRect(UIWindow *window) { return CGRectNull; }
 BOOL SGRPlayerLandscapeCovers(UIWindow *window) { return NO; }
+@class SGRLook;
+SGRLook *SGRLookNow(void) { return nil; }
+void SGRLookDressTabBar(UITabBar *bar, UIView *platter, UITabBarItem *chosen) {}
+void SGRLookDressCard(UIView *glass, UIView *bar, CGFloat radius) {}
+UIFont *SGRLookFont(UIFont *font) { return font; }
 void SGRObserveVisibility(UIView *view, dispatch_block_t changed) {}
 
 #import "../shared/placeholder-artwork.m"
@@ -89,6 +102,8 @@ NSString *SGRShownTitle(NSString *trackID, NSString *title, NSString *artist, NS
 // card's text is split by its line alone.
 @class SPTPlayerState;
 SPTPlayerState *SGPlayerState(void) { return nil; }
+void SGRBarMotionStop(void) {}
+BOOL SGRPageFullCover(NSString *key) { return NO; }
 id SGPublishedPlayer(void) { return nil; }
 id SGPlayerInstance(void) { return nil; }
 @implementation SGRRadioStream
@@ -112,7 +127,10 @@ id SGPlayerAdvanceRepeat(id player, id options) { return nil; }
 // Redesigned/Kit's accent (SGRAccent.x), Spotify's green with no change of it, and the player's lyrics and queue
 // (Redesigned/Player), which the card's buttons open: nothing opened.
 NSNotificationName const SGRAccentDidChangeNotification = @"spotifyglass.redesign.accentDidChange";
-NSInteger SGRAccentRGB(void) { return 0x1ED760; }
+NSInteger sgHarnessAccentRGB = 0x1ED760;
+NSInteger SGRAccentRGB(void) { return sgHarnessAccentRGB; }
+NSInteger SGRPickedAccentRGB(void) { return 0x1ED760; }
+void SGRAccentPreferencesChanged(void) {}
 // SGRRestyle.m's lookup, which NowPlayingBar.x finds the glass tab bar with: the first view with the identifier, depth
 // first, uncached (the harness's ids are exact).
 UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cacheKey) {
@@ -127,10 +145,12 @@ void SGRPlayerShowLyricsOnOpen(void) {}
 void SGRPlayerShowQueue(UIView *from, BOOL fromBar) {}
 // Shared/Player/PlayerEvents.x
 NSString *const SGPlayerTransitionNotification = @"spotifyglass.playerTransition";
+CFTimeInterval SGPlayerTransitionEnds(void) { return 0; }
+BOOL SGRSideways(UIView *view) { return NO; }
 NSString *const SGPlayerTransitionEndedNotification = @"spotifyglass.playerTransitionEnded";
 NSUInteger sgHarnessSelections;
 void SGPlayFeedback(SGFeedback feedback) {
-    if (feedback == SGFeedbackToggle) sgHarnessSelections++;
+    if (feedback == SGFeedbackGrab) sgHarnessSelections++;
 }
 void SGPrepareFeedback(SGFeedback feedback) {}
 SGShownTrack *SGShownTrackUpcoming(SPTPlayerTrack *track) { return nil; }

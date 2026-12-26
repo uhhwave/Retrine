@@ -1,8 +1,8 @@
 // Spotify's responses on their way in, through the URLSession delegates it reads them by:
 // SPTDataLoaderService and HttpClientURLSession for the app's own requests, and
 // SPTCoreURLSessionDataDelegate for the C++ core's, which fetch the ad config (ads/v2/config and
-// ad-logic/state/config, device 2026-10-10). A request for an ad is answered
-// empty. With Spoof Premium on, the bootstrap and customize bodies are rewritten by Premium.m
+// ad-logic/state/config, device 2026-10-10). Ad replies are empty except for the slotless
+// ad-logic/v3/config. With Spoof Premium on, the bootstrap and customize bodies are rewritten by Premium.m
 // before the client sees them (on 9.2, which has no customize, its account attributes and remote
 // config, which come on their own), the endpoints the server would use to log the account out are
 // answered as if they succeeded, and past the first thirty seconds the re-fetches that could bring
@@ -15,6 +15,7 @@
 #import "../Account/SGAccountScope.h"
 #import <mach-o/dyld.h>
 #import <mach-o/loader.h>
+#import <unistd.h>
 
 static BOOL ads, premium, upsells;
 // Spoof Premium on Spotify 9.2 or later. 9.1.x still gets both parts inside customize, and keeps the
@@ -218,7 +219,7 @@ static unsigned kindOf(NSURL *url) {
          | (premium && isLogout(path) ? kBlocked : 0)
          | (premium && isRefetch(path) ? kRefetch : 0)
          | ((premium && (isBootstrap(path) || isCustomize(path))) || (premiumSplit && isSplitConfig(path))
-            || (ads && isFeed(path)) || isMessage(url) ? kPatched : 0);
+            || (ads && isFeed(path)) || SGHomeHidesFeedSections(url) || isMessage(url) ? kPatched : 0);
 }
 
 // The thirty seconds are read at each call, as the task's data and its end arrive.
@@ -357,7 +358,7 @@ static NSData *patched(NSURLSessionTask *task, NSURL *url, NSData *body) {
         SGAdBlockCountOne(@"Requests");
         return NSData.data;
     }
-    if (isFeed(path)) return SGStripFeed(body);
+    if (isFeed(path)) return SGStripFeed(url, body, ads);
     SGAdBlockSawOne(@"Config rewrites");
     NSData *result = isAttributes(path) ? SGPatchAccountAttributes(body)
         : isRemoteConfig(path) ? SGPatchRemoteConfiguration(body)
@@ -391,10 +392,18 @@ static BOOL blockedAdTask(NSURLSessionTask *task) {
     return ads && (taskKind(task, url) & kAd);
 }
 
-static NSHTTPURLResponse *emptyAdResponse(NSURLSessionTask *task) {
-    return [[NSHTTPURLResponse alloc] initWithURL:task.currentRequest.URL ?: task.originalRequest.URL
+static NSData *adReply(NSURL *url) {
+    if (![url.path.lowercaseString hasSuffix:@"/ad-logic/v3/config"]) return [NSData data];
+    // The core retries an empty UnifiedConfigResponse. Give it one inert request trigger and no active slots.
+    static const uint8_t config[] = {0x0A, 4, 'n', 'o', 'n', 'e'};
+    return [NSData dataWithBytes:config length:sizeof config];
+}
+
+static NSHTTPURLResponse *adResponse(NSURLSessionTask *task) {
+    NSURL *url = task.currentRequest.URL ?: task.originalRequest.URL;
+    return [[NSHTTPURLResponse alloc] initWithURL:url
                                      statusCode:200 HTTPVersion:@"HTTP/2.0"
-                                   headerFields:@{@"Content-Length": @"0"}];
+                                   headerFields:@{@"Content-Length": @(adReply(url).length).stringValue}];
 }
 
 // All three Spotify delegates consume response -> data -> completion, even when resume canceled
@@ -408,7 +417,7 @@ static BOOL receiveAdResponse(NSURLSessionTask *task, SGResponseHandler handler,
         return YES;
     }
     objc_setAssociatedObject(task, &kAdResponseKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    receive(emptyAdResponse(task), ^(NSURLSessionResponseDisposition disposition) {
+    receive(adResponse(task), ^(NSURLSessionResponseDisposition disposition) {
         objc_setAssociatedObject(task, &kAdDispositionKey, @(disposition), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         handler(disposition);
     });
@@ -437,7 +446,7 @@ static BOOL completeAd(id<NSURLSessionDataDelegate> delegate, NSURLSession *sess
                 return;
             }
             countRequest(task, YES);
-            deliver(delegate, session, task, [NSData data]);
+            deliver(delegate, session, task, adReply(task.currentRequest.URL ?: task.originalRequest.URL));
             finish(nil);
         };
         // A delegate may answer the response handler asynchronously on another queue.
@@ -448,7 +457,7 @@ static BOOL completeAd(id<NSURLSessionDataDelegate> delegate, NSURLSession *sess
     if (objc_getAssociatedObject(task, &kAdResponseKey))
         accepted([objc_getAssociatedObject(task, &kAdDispositionKey) integerValue]);
     else [delegate URLSession:session dataTask:(NSURLSessionDataTask *)task
-           didReceiveResponse:emptyAdResponse(task) completionHandler:accepted];
+           didReceiveResponse:adResponse(task) completionHandler:accepted];
     return YES;
 }
 
@@ -674,7 +683,7 @@ static NSURLResponse *messageResponse(NSURLSessionTask *task, NSURLResponse *res
 %end
 
 // The C++ core's requests: most of Spotify's traffic, the access point lookup among it. Only its ad
-// requests are touched. Each gets an empty 200 of the mod's own in place of the server's headers and
+// requests are touched. Each gets a 200 of the mod's own in place of the server's headers and
 // body, including pre-send cancellation. Spoof Premium's rules stay off this path;
 // non-ad failures keep their errors.
 %hook SPTCoreURLSessionDataDelegate
@@ -957,8 +966,25 @@ static void offlineImageAdded(const struct mach_header *image, intptr_t slide) {
     }
 }
 
+// The core resends each account's pending ad tracking at launch.
+static void dropSavedAdTracking(void) {
+    NSFileManager *files = NSFileManager.defaultManager;
+    NSString *support = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject;
+    NSString *users = [support stringByAppendingPathComponent:@"Users"];
+    if (![[files attributesOfItemAtPath:users error:NULL].fileType isEqual:NSFileTypeDirectory]) return;
+    for (NSString *user in [files contentsOfDirectoryAtPath:users error:NULL]) {
+        NSString *account = [users stringByAppendingPathComponent:user];
+        if (![[files attributesOfItemAtPath:account error:NULL].fileType isEqual:NSFileTypeDirectory]) continue;
+        NSString *path = [account stringByAppendingPathComponent:@"pending-tracking.pb"];
+        if ([[files attributesOfItemAtPath:path error:NULL].fileType isEqual:NSFileTypeRegular] &&
+            unlink(path.fileSystemRepresentation) != 0) SGLog(@"could not remove pending ad tracking");
+    }
+}
+
 %ctor {
+    BOOL hidePreviews = SGHomeCheckSavedFeeds();
     ads = SGHidden(SGKeyHideAds);
+    if (ads) dropSavedAdTracking();
     upsells = SGHidden(SGKeyHideUpsells);
     premium = SGHidden(SGKeyFakePremium);
     NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"];
@@ -970,7 +996,7 @@ static void offlineImageAdded(const struct mach_header *image, intptr_t slide) {
             @synchronized (cacheLock) { refreshScopeLocked(); }
         }];
     }
-    if (ads || premium || upsells) installDelegates();
+    if (ads || premium || upsells || hidePreviews) installDelegates();
     if (ads || premium) {
         %init(TaskRequests);
         if (premium) installRequestFactories();

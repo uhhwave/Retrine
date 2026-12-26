@@ -25,7 +25,8 @@ static NSString *hexColor(CGColorRef color) {
 }
 
 static void appendTree(UIView *view, NSUInteger depth, NSMutableString *out, BOOL redacted) {
-    BOOL redact = redacted || SGViewRedactsDiagnosticText(view);
+    BOOL redact = redacted || SGViewRedactsDiagnosticText(view) ||
+        ([view isKindOfClass:UITextField.class] && [(UITextField *)view isSecureTextEntry]);
     NSMutableString *line = [NSMutableString stringWithFormat:@"%*s%@ %@", (int)depth * 2, "", NSStringFromClass(view.class), NSStringFromCGRect(view.frame)];
     CGColorRef bg = view.layer.backgroundColor;
     if (bg && CGColorGetAlpha(bg) > 0) [line appendFormat:@" bg=%@", hexColor(bg)];

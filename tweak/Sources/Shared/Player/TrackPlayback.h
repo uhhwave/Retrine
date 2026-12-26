@@ -1,6 +1,7 @@
 #import "Headers/SPTPlayer.h"
 
 @interface SPTPlayerContext : NSObject
++ (instancetype)contextForURI:(NSURL *)uri;
 + (instancetype)contextWithTracks:(NSArray *)tracks;
 @property (nonatomic, strong) NSURL *URI;
 @end
@@ -10,10 +11,12 @@
 @interface SPTSkipToTrack : NSObject
 - (instancetype)initWithTrackURI:(NSURL *)uri;
 - (instancetype)initWithTrackIndex:(NSNumber *)index;
+@property (nonatomic, copy) NSString *trackUid;
 @end
 @interface SPTPlayOptions : NSObject
 @property (nonatomic, copy) SPTPlayerOptionOverrides *playerOptionsOverride;
 @property (nonatomic, copy) SPTSkipToTrack *skipTo;
+@property (nonatomic, copy) NSNumber *seekTo;
 @end
 @protocol SGPlaybackCommand <NSObject>
 - (id)addErrorCallback:(void (^)(NSError *))callback on:(dispatch_queue_t)queue;

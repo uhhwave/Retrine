@@ -109,6 +109,7 @@ SGSingState SGSingCurrentState(void);
 // more to say (what is missing, why it failed), nil otherwise.
 NSString *SGSingStatusText(void);
 NSString *SGSingStatusDetail(void);
+BOOL SGSingCanRetry(void);
 // Which of the OS, the voice model or the iPhone Sing was built for is missing; nil when none is.
 NSString *SGSingMissing(void);
 
@@ -241,6 +242,8 @@ void SGSingDeleteModel(void);
 NSURL *SGSingModelURL(void);
 // The folders of all the models the choice runs, in the order they run: the one above, and Combined's second.
 NSArray<NSURL *> *SGSingModelURLs(void);
+NSString *SGSingModelIdentity(NSArray<NSURL *> *urls);
+void SGSingForgetSongs(void);
 // The model is the old one: it runs on the CPU alone, and the download is its update.
 BOOL SGSingModelUpdateAvailable(void);
 // That update downloading (SGSingModelProgress and the rest say how far).

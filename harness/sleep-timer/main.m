@@ -7,6 +7,8 @@
 #import <Foundation/Foundation.h>
 #import "Headers/SPTPlayer.h"
 #import "Shared/Player/SleepTimer.h"
+#import "Shared/Player/PodcastChapters.h"
+#import "Shared/Player/EpisodeStep.h"
 #import "Shared/Player/PlayerState.h"
 #import "Core/SGPrefs.h"
 #import "clock.h"
@@ -27,6 +29,7 @@ BOOL SGPlayerWatchMusicOutput(SGPlayerOutputWatcher watcher) { outputWatcher = w
 
 @interface SPTPlayerOptions ()
 @property (nonatomic, readwrite) BOOL repeatingContext;
+@property (nonatomic, readwrite) BOOL repeatingTrack;
 @end
 @implementation SPTPlayerOptions
 @end
@@ -50,7 +53,10 @@ BOOL SGPlayerWatchMusicOutput(SGPlayerOutputWatcher watcher) { outputWatcher = w
 @property (nonatomic, readwrite) NSArray *future;
 @property (nonatomic, readwrite) NSArray *reverse;
 @end
+static NSInteger sg_positionMs = -1;
 @implementation SPTPlayerState
+- (double)position { return sg_positionMs / 1000.0; }
+- (double)positionAsOfTimestamp { return self.position; }
 @end
 
 // The player: its state, and the pauses asked of it.
@@ -59,6 +65,10 @@ BOOL SGPlayerWatchMusicOutput(SGPlayerOutputWatcher watcher) { outputWatcher = w
 @property (nonatomic) NSInteger pauses;
 @end
 @implementation MockPlayer
+- (id)setRepeatingContext:(BOOL)on {
+    self.state.options.repeatingContext = on;
+    return nil;
+}
 - (id)pause:(id)options {
     self.pauses++;
     self.state.isPaused = YES;
@@ -81,7 +91,26 @@ id SGForcedFlagValue(NSString *key) {
 }
 
 static MockPlayer *sg_player;
-static NSInteger sg_positionMs = -1;
+NSString *const SGDJMark = @"spotify:internal:vitrine-dj:";
+static NSInteger sg_playerAsks;
+id SGPlayer(void) { sg_playerAsks++; return sg_player; }
+SPTPlayerState *SGPlayerState(void) { return sg_player.state; }
+static NSInteger timerStart, timerEndCount;
+void SGEpisodeTimerSet(SPTPlayerState *state) { timerStart = sg_positionMs; }
+void SGEpisodeTimerEnded(void) { timerEndCount++; }
+NSNotificationName const SGPodcastChaptersDidLoadNotification = @"harness.chapters";
+@implementation SGPodcastChapter @end
+static NSArray<SGPodcastChapter *> *chapters;
+static BOOL unavailable;
+static NSString *requested;
+NSArray *SGPodcastChaptersForURI(NSString *uri) { return chapters; }
+BOOL SGPodcastChaptersFailedForURI(NSString *uri) { return unavailable; }
+void SGPodcastChaptersPrefetch(NSString *uri) { requested = uri; }
+SGPodcastChapter *SGPodcastChapterAt(SPTPlayerState *state, NSInteger position) {
+    for (SGPodcastChapter *chapter in chapters)
+        if (position >= chapter.startMs && position < chapter.endMs) return chapter;
+    return nil;
+}
 static float sg_gain = 1;
 // The Fade out choice as stored, nil for none picked.
 static NSNumber *sg_fadeChoice;
@@ -96,7 +125,6 @@ static float SGSleepTimerGainAt(NSTimeInterval left) {
 
 NSInteger SGKaraokePositionMs(void) { return sg_positionMs; }
 // How often the player's state was asked for: SpotifySleepTimer.m's check asks it four times a second.
-static NSInteger sg_playerAsks;
 id SGKaraokePlayer(void) { sg_playerAsks++; return sg_player; }
 static NSUInteger gainWrites;
 void SGPlayerSetGain(float gain) { gainWrites++; sg_gain = gain; }
@@ -156,6 +184,85 @@ static BOOL near(float a, float b) {
     return fabsf(a - b) < 0.0005f;
 }
 
+static void checkChapters(void) {
+    SPTPlayerTrack *episode = track(@"ep", @"context", nil);
+    episode.URI = @"spotify:episode:test";
+    sg_player.state = state(episode, @[], @[], NO);
+    sg_positionMs = 15000;
+    sg_fadeChoice = @3;
+    SGSetSleepTimer(SGSleepTimerEndOfChapter, 0);
+    CHECK([requested isEqual:episode.URI] && SGSleepTimerCurrentMode() == SGSleepTimerEndOfChapter, "chapters requested while arming");
+    SGPodcastChapter *first = [SGPodcastChapter new], *second = [SGPodcastChapter new];
+    first.endMs = second.startMs = 30000;
+    second.endMs = 80000;
+    chapters = @[first, second];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGPodcastChaptersDidLoadNotification object:[requested mutableCopy]];
+    CHECK(near(sg_gain, .031623), "delayed chapters use the chapter length, not the full episode");
+    sg_positionMs = 50000;
+    runFor(.25);
+    CHECK(!sg_player.state.isPaused && near(sg_gain, SGSleepTimerGain(30, 50)), "forward seek follows the new chapter");
+    sg_positionMs = 15000;
+    runFor(.25);
+    CHECK(near(sg_gain, .031623), "backward seek follows the previous chapter");
+    SGSleepTimerNoteSkip();
+    NSInteger ended = timerEndCount;
+    sg_positionMs = 40000;
+    runFor(.25);
+    CHECK(sg_player.state.isPaused && timerStart == 15000 && timerEndCount == ended + 1, "SponsorBlock crossing pauses and preserves the timer place");
+    sg_player.state = state(episode, @[], @[], NO);
+    sg_positionMs = 29900;
+    SGSetSleepTimer(SGSleepTimerEndOfChapter, 0);
+    CHECK(!sg_player.state.isPaused, "rearming at an end targets the next chapter");
+    SGSleepTimerNoteStepBack(20);
+    sg_positionMs = 20000;
+    runFor(.25);
+    CHECK(!sg_player.state.isPaused && sg_gain == 1, "automatic rewind retains the target");
+    sg_positionMs = 79700;
+    HarnessClockSleep(60);
+    runFor(0);
+    CHECK(sg_player.state.isPaused, "natural chapter end pauses after screen sleep");
+    sg_player.state = state(episode, @[], @[], NO);
+    chapters = @[];
+    SGSetSleepTimer(SGSleepTimerEndOfChapter, 0);
+    CHECK(SGSleepTimerCurrentMode() == SGSleepTimerEndOfTrack, "chapterless episode uses its end");
+    chapters = nil;
+    SGSetSleepTimer(SGSleepTimerEndOfChapter, 0);
+    unavailable = YES;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGPodcastChaptersDidLoadNotification object:requested userInfo:@{@"failed": @YES}];
+    CHECK(SGSleepTimerCurrentMode() == SGSleepTimerEndOfTrack, "offline chapter fetch falls back to episode end");
+    SGSetSleepTimer(SGSleepTimerOff, 0);
+    unavailable = NO;
+}
+
+static void checkRepeat(SPTPlayerTrack *a, SPTPlayerTrack *b) {
+    sg_player.state = state(a, @[b], @[b], YES);
+    sg_positionMs = 99000;
+    SGSetSleepTimer(SGSleepTimerEndOfAlbum, 0);
+    CHECK(!sg_player.state.options.repeatingContext && !sg_player.state.isPaused, "hold repeat while the real end is unknown");
+    SGSetSleepTimer(SGSleepTimerOff, 0);
+    CHECK(sg_player.state.options.repeatingContext, "cancel restores repeat");
+    SGSetSleepTimer(SGSleepTimerEndOfAlbum, 0);
+    CHECK(!sg_player.state.options.repeatingContext, "arming again holds repeat");
+    sg_player.state = state(b, @[a], @[a], YES);
+    runFor(0);
+    CHECK(!sg_player.state.options.repeatingContext && !sg_player.state.isPaused && SGSleepTimerCurrentMode() == SGSleepTimerEndOfAlbum,
+          "turning repeat back on is held again while the next round is visible");
+    sg_player.state.future = @[];
+    sg_positionMs = 99800;
+    runFor(.25);
+    CHECK(sg_player.state.options.repeatingContext && sg_player.state.isPaused, "real end restores repeat and pauses");
+    sg_player.state = state(a, @[b], @[], YES);
+    sg_player.state.options.repeatingTrack = YES;
+    SGSetSleepTimer(SGSleepTimerEndOfAlbum, 0);
+    CHECK(sg_player.state.isPaused && sg_player.state.options.repeatingTrack, "repeat one ends on this track");
+    sg_player.state = state(a, @[b], @[], YES);
+    SGSetSleepTimer(SGSleepTimerEndOfAlbum, 0);
+    sg_player.state.contextURI = @"spotify:internal:vitrine-dj:one";
+    runFor(.25);
+    CHECK(!sg_player.state.options.repeatingContext, "never restore repeat into a DJ set");
+    runFor(1.25);
+}
+
 int main(void) {
     @autoreleasepool {
         // The fade.
@@ -198,8 +305,10 @@ int main(void) {
         CHECK(SGSleepTimerOnLastOfContext(state(c, @[autoplay, autoplayByKey], @[a, b], NO)), "only autoplay's to come: the last");
         CHECK(!SGSleepTimerOnLastOfContext(state(b, @[queued, c, autoplay], @[a], NO)), "a queued track, then the album's: not the last");
         CHECK(!SGSleepTimerOnLastOfContext(state(b, @[unknown], @[a], NO)), "a track that names no provider counts as the album's");
-        CHECK(SGSleepTimerOnLastOfContext(state(c, @[a, b], @[b, a], YES)), "repeating, the album starting over: the last");
-        CHECK(SGSleepTimerOnLastOfContext(state(a, @[a], @[], YES)), "repeating a one track album: the last");
+        CHECK(!SGSleepTimerOnLastOfContext(state(c, @[a, b], @[b, a], YES)), "repeat history does not establish the last track");
+        SPTPlayerTrack *delimiter = track(@"stop", @"context", nil);
+        delimiter.URI = @"spotify:delimiter";
+        CHECK(SGSleepTimerOnLastOfContext(state(a, @[delimiter, a], @[], YES)), "the delimiter ends this round");
         CHECK(!SGSleepTimerOnLastOfContext(state(b, @[c, a], @[a], YES)), "repeating, mid album: not the last");
         CHECK(!SGSleepTimerOnLastOfContext(state(c, @[a, b], @[b, a], NO)), "not repeating, a track played before to come: not the last");
         CHECK(!SGSleepTimerOnLastOfContext(state(b, @[@"not a track", c], @[a], NO)), "what is not a track is skipped");
@@ -210,7 +319,7 @@ int main(void) {
         CHECK(!SGSleepTimerOnLastOfContext(state(b, @[duplicate], @[first], YES)), "a duplicate of a previous item is not a wrap");
         SPTPlayerTrack *wrapped = track(@"a", @"context", nil);
         wrapped.UID = @"item-1";
-        CHECK(SGSleepTimerOnLastOfContext(state(duplicate, @[wrapped], @[first], YES)), "repeating reaches the first playlist item again");
+        CHECK(!SGSleepTimerOnLastOfContext(state(duplicate, @[wrapped], @[first], YES)), "even the same UID in history does not establish wrap");
 
         // The timer, in real time.
         sg_player = [MockPlayer new];
@@ -347,7 +456,7 @@ int main(void) {
             sg_fadeChoice = fade;
             sg_player.state = state(a, @[b], @[], NO);
             sg_player.state.playbackSpeed = 3;
-            sg_positionMs = 96350;
+            sg_positionMs = 95350;
             SGSetSleepTimer(SGSleepTimerEndOfTrack, 0);
             NSInteger asks = sg_playerAsks;
             for (int tick = 1; tick <= 4; tick++) {
@@ -355,7 +464,7 @@ int main(void) {
                 HarnessClockAdvance(.25);
             }
             CHECK(!sg_player.state.isPaused && (fade.integerValue || asks == sg_playerAsks), "3x playback keeps unity samples asleep until the boundary");
-            sg_positionMs = 99500;
+            sg_positionMs = 98500;
             HarnessClockAdvance(.05);
             CHECK(sg_player.state.isPaused, "3x playback pauses at the half-second boundary before the next fade tick");
             HarnessClockAdvance(1.2);
@@ -456,6 +565,8 @@ int main(void) {
         CHECK(sg_player.state.isPaused && SGSleepTimerCurrentMode() == SGSleepTimerOff, "contextless last track pauses at its end");
         runFor(1.25);
 
+        checkChapters();
+        checkRepeat(a, b);
         // Spotify's own timer (SpotifySleepTimer.m), read off the state; the core pauses, never the mod.
         CHECK(sg_observer != nil, "Spotify's timer: an observer of the player's state is added at load");
         sg_fadeChoice = @2;   // 30 s
@@ -569,13 +680,19 @@ int main(void) {
         SGSetSleepTimer(SGSleepTimerAtTime, 300);
         sg_player.state.sleepTimer = spotifyTimer(1, 10);
         runFor(0.4);
-        CHECK(sg_gain == 1, "the mod's own timer running (300 s): it has the gain, Spotify's is not faded");
+        CHECK(SGSleepTimerCurrentMode() == SGSleepTimerOff && sg_gain < .1f, "starting Spotify's own timer supersedes Retrine's fade");
+        SGSleepTimerNoteNativeCleared();
+        sg_player.state.sleepTimer = nil;
+        SGSetSleepTimer(SGSleepTimerAtTime, 300);
+        sg_player.state.sleepTimer = spotifyTimer(1, 10);
+        runFor(.4);
+        CHECK(SGSleepTimerCurrentMode() == SGSleepTimerAtTime && sg_gain == 1, "in-flight native clear cannot cancel the new timer");
         asks = sg_playerAsks;
         HarnessClockAdvance(1);
         CHECK(asks == sg_playerAsks, "Spotify's fade does not poll while the mod owns gain");
         SGSetSleepTimer(SGSleepTimerOff, 0);
-        runFor(0.4);
-        CHECK(sg_gain < 0.1f, "the mod's own canceled: Spotify's, 10 s on, is faded");
+        runFor(.4);
+        CHECK(sg_gain < .1f, "cancel hands gain back to Spotify");
         sg_player.state.sleepTimer = nil;
         runFor(0.4);
         CHECK(sg_gain == 1 && sg_player.pauses == pauses, "and canceled: full volume; the mod sent no pause for Spotify's");

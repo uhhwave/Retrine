@@ -19,7 +19,7 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -is
     "$HERE/sim/pages-main.m" "$SRC/Shared/LocalFiles/LocalMusicIndex.m" "$SRC/Shared/LocalFiles/LocalMusicStore.m" \
     "$SRC/Shared/LocalFiles/LocalMusicPages.m" "$SRC/Shared/LocalFiles/LocalFiles.m" "$SRC/Shared/LocalFiles/LocalAudioImport.m" \
     "$SRC/Shared/LocalFiles/LocalMusicCache.m" "$SRC/Shared/LocalFiles/LocalMusicShelf.m" "$SRC/Shared/LocalFiles/LocalMusicPlaybackRules.m" \
-    "$SRC/Settings/SGPage.m" "$SRC/Settings/SGPageStyle.m" "$SRC/Core/SGGlass.m" "$SRC/Core/SGViewTree.m" \
+    "$SRC/Settings/SGPage.m" "$SRC/Settings/SGRestartBar.m" "$SRC/Settings/SGPageStyle.m" "$SRC/Core/SGGlass.m" "$SRC/Core/SGViewTree.m" \
     "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" \
     "$SRC/Core/SGPrefs.m" "$SRC/Core/SGUIMode.m" "$SRC/Core/SGLocalize.m" "$SRC/Core/SGLog.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework ImageIO -framework AVFoundation -framework CoreMedia \

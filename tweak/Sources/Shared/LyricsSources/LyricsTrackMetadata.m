@@ -43,15 +43,13 @@ void SGLyricsNoteSpotifyHas(NSString *trackID, BOOL has) {
 // query nameless. A track the player has not reported starts with nothing, and the first source
 // that matches by id fills the rest in.
 // Main queue. Small: a name is only needed until the track's walk has started.
-static NSCache<NSString *, NSArray<NSString *> *> *sg_names;
+static NSMutableDictionary<NSString *, NSArray<NSString *> *> *sg_names;
+static SGLyricsRecency sg_nameOrder = {.limit = 64};
 
 void SGLyricsNoteTrackNames(NSString *trackID, NSString *title, NSString *artist) {
     if (!trackID.length || !title.length || !artist.length) return;
-    if (!sg_names) {
-        sg_names = [NSCache new];
-        sg_names.countLimit = 64;
-    }
-    [sg_names setObject:@[title, artist] forKey:trackID];
+    if (!sg_names) sg_names = NSMutableDictionary.dictionary;
+    SGLyricsCachePut(sg_names, &sg_nameOrder, trackID, @[title, artist]);
 }
 
 SGLyricsQuery *SGLyricsQueryFor(NSString *trackID) {
@@ -68,7 +66,7 @@ SGLyricsQuery *SGLyricsQueryFor(NSString *trackID) {
     }
     SPTPlayerTrack *track = SGKaraokeTrackFor(trackID);
     if (!track) {
-        NSArray<NSString *> *names = [sg_names objectForKey:trackID];
+        NSArray<NSString *> *names = SGLyricsCacheGet(sg_names, &sg_nameOrder, trackID);
         query.title = names.firstObject;
         query.artist = names.lastObject;
         return query;
@@ -76,6 +74,7 @@ SGLyricsQuery *SGLyricsQueryFor(NSString *trackID) {
     query.title = track.trackTitle;
     query.artist = track.artistName;
     NSDictionary<NSString *, NSString *> *metadata = track.metadata;
+    query.video = [metadata[@"media.type"] isEqual:@"video"];
     // With "every track" on, the metadata hook has just noted Spotify's own verdict and forced has_lyrics on;
     // off, nothing notes it and has_lyrics is Spotify's own.
     id has = metadata[@"has_lyrics"];
@@ -87,9 +86,13 @@ SGLyricsQuery *SGLyricsQueryFor(NSString *trackID) {
     return query;
 }
 
-NSString *SGLyricsCreditFor(NSString *trackID) {
+NSString *SGLyricsRawCreditFor(NSString *trackID) {
     SGLyricsSourcesSetUp();
     @synchronized (sg_credits) { return trackID ? SGLyricsCacheGet(sg_credits, &sg_creditOrder, trackID) : nil; }
+}
+
+NSString *SGLyricsCreditFor(NSString *trackID) {
+    return SGLyricsRawCreditFor(NSThread.isMainThread ? SGKaraokeLinesTrack(trackID) : trackID);
 }
 
 void SGLyricsSetCredit(NSString *trackID, NSString *name) {

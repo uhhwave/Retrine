@@ -37,7 +37,7 @@ xcrun clang "${COMMON_CFLAGS[@]}" -include "$OUT/assoc-probe.h" \
 
 xcrun clang "${COMMON_CFLAGS[@]}" \
     "$HERE/check.m" "$OUT/PlanLabel.o" "$SRC/Shared/PlanLabel/PlanLabelSettings.m" \
-    "$SRC/Settings/SGModPage.m" "$SRC/Settings/SGPage.m" "$SRC/Settings/SGPageStyle.m" \
+    "$SRC/Settings/SGModPage.m" "$SRC/Settings/SGPictureCell.m" "$SRC/Settings/SGPage.m" "$SRC/Settings/SGRestartBar.m" "$SRC/Settings/SGPageStyle.m" \
     "$SRC/Settings/SGGlowSwitch.m" \
     "$SRC/Core/SGPrefs.m" "$SRC/Core/SGLocalize.m" "$SRC/Core/SGLog.m" \
     "$SRC/Core/SGFlagForce.m" "$SRC/Core/SGUIMode.m" "$SRC/Core/SGViewTree.m" \

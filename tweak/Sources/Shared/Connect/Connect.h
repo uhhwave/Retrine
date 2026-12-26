@@ -37,11 +37,10 @@ void SGConnectSetReceiver(NSString *name, NSArray<NSData *> *addresses);
 NSArray<NSData *> *SGConnectReceiverAddresses(void);
 // Stops outstanding rounds as well as admitting no new ones. Browser owns this lifecycle.
 void SGConnectSetDiscoveryActive(BOOL active);
-// The address's IP as text, for the log.
-NSString *SGConnectAddressText(const struct sockaddr *address);
+void SGConnectSetBehind(BOOL behind);
 
 // Starts a relay round for this query sent on `socket` (Spotify's), unless one for the same socket and
-// bytes is running or four are. Returns NO when the socket is not one a round can answer: not UDP,
+// bytes is running, four are, or no receiver is known. Returns NO when the socket is not one a round can answer: not UDP,
 // connected, or with no local port.
 BOOL SGConnectRelayQuery(int socket, const void *query, size_t length);
 

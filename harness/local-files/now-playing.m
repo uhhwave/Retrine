@@ -63,7 +63,7 @@ int main(void) { @autoreleasepool {
         imageWithActions:^(UIGraphicsImageRendererContext *context) {
             [UIColor.redColor setFill]; UIRectFill(CGRectMake(0, 0, 8, 8));
         }];
-    SGLocalFileSaveEdit(uri, @{@"title": @"Edited"}, image, YES);
+    SGLocalFileSaveEdit(uri, @{@"title": @"Edited"}, SGLocalFileCoverData(image), YES);
     readEntered = dispatch_semaphore_create(0);
     releaseRead = dispatch_semaphore_create(0);
     atomic_store(&stallNextRead, true);

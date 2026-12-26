@@ -146,7 +146,7 @@ UIViewController *SGRLyricsTextLookPage(SGRLyricsText text) {
 
 - (void)viewWillLayoutSubviews {
     [super viewWillLayoutSubviews];
-    SGFitNote(self.tableView, _footer, 16, 24);
+    SGFitNote(self.tableView, _footer, 8, 24);
 }
 
 - (void)viewDidLayoutSubviews {
@@ -222,5 +222,9 @@ UIViewController *SGRLyricsTextLookPage(SGRLyricsText text) {
 @end
 
 SGModRow *SGRLyricsTextSizesRow(void) {
-    return SGPageRow(SGL(@"settings.lyricstext.row.title", @"Sizes by lyric type"), ^UIViewController *{ return [SGRLyricsTextPage new]; });
+    SGModRow *row = SGPageRow(SGL(@"settings.lyricstext.title", @"Lyrics order and style"), ^UIViewController *{ return [SGRLyricsTextPage new]; });
+    row.subtitle = SGL(@"settings.lyricstext.order.hint", @"Choose which is largest: lyrics, pronunciation or translation");
+    row.searchIdentifier = @"page.lyrics.textSizes";
+    row.searchKeywords = SGL(@"settings.lyricstext.row.title", @"Sizes by lyric type");
+    return row;
 }

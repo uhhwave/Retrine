@@ -11,10 +11,10 @@ LOGOS="${THEOS:-$HOME/theos}/bin/logos.pl"
 "$LOGOS" -c generator=internal "$SRC/Redesigned/Home/HomeSections.x" > "$OUT/HomeSections.m"
 "$LOGOS" -c generator=internal "$SRC/Redesigned/Home/HomeHeadings.x" > "$OUT/HomeHeadings.m"
 "$LOGOS" -c generator=internal "$SRC/Redesigned/Home/HomeTopPicks.x" > "$OUT/HomeTopPicks.m"
-sed -n -e '/^@implementation SGModRow$/,/^@end/p' \
+sed -n -e '/^@implementation SGModRow {$/,/^@end/p' \
     -e '/^SGModRow \*SGSwitchRow(/,/^}/p' -e '/^SGModRow \*SGHideRow(/,/^}/p' -e '/^SGModRow \*SGShownRow(/,/^}/p' \
     -e '/^SGModRow \*SGWithSymbol(/,/^}/p' -e '/^SGModRow \*SGStatRow(/,/^}/p' -e '/^SGModRow \*SGMenuRow(/,/^}/p' \
-    -e '/^SGModRow \*SGActionRow(/,/^}/p' \
+    -e '/^SGModRow \*SGActionRow(/,/^}/p' -e '/^SGModRow \*SGAppliesAtOnce(/,/^}/p' \
     "$SRC/Settings/SGModPage.m" > "$OUT/rows.inc"
 sed -n -e '/^#define kFirstShelf /p' -e '/^    NSArray<NSString \*> \*shelves = /,/^    });/p' \
     -e '/^    NSMutableArray<SGModRow \*> \*rows = /,/^    \[rows insertObject:restore /p' "$SRC/Redesigned/Home/HomeSettings.m" > "$OUT/shelves.inc"

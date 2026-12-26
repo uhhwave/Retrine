@@ -3,6 +3,7 @@
 #import <UIKit/UIKit.h>
 
 #define SGKeyHomeGradient @"spotifyglass.homeGradient"
+#define SGKeyHomeGradientCustom @"spotifyglass.homeGradientCustom"
 
 // Parts of Home to hide, one switch each (HomeDeclutter.x). An unset switch is off.
 #define SGHideHomeShortcuts @"spotifyglass.hide.homeShortcuts"
@@ -26,8 +27,9 @@ NSInteger SGHomeChoiceDefault(SGHomeChoice choice);
 // The index set for `choice`: its own default while nothing is set, or while what is set is a name
 // this build no longer offers.
 NSInteger SGHomeChoiceValue(SGHomeChoice choice);
+NSInteger SGHomeCustomTintIndex(void);
+uint32_t SGHomeTint(NSInteger index, BOOL swatch);
 
 UIViewController *SGHomeSettingsPage(void);
 @class SGModSection;
 SGModSection *SGNativeLibrarySection(void);
-UIViewController *SGHomeGradientPage(void);

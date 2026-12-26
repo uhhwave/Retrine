@@ -11,6 +11,7 @@
 #import "Shared/Player/PlayerState.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Player/Player.h"
+#import "Diagnostics/SGPlayerLayout.h"
 #import "../harness-fail.h"
 
 @implementation SPTPlayerTrack
@@ -24,6 +25,8 @@ static int checked, failed;
 
 SGAppFont SGAppFontDrawn(void) { return drawn; }
 BOOL SGRStarAddOn(void) { return starAdd; }
+SGRPlayerBackgroundKind SGRPlayerBackground(void) { return SGRPlayerBackgroundStill; }
+BOOL SGRPlayerLyricLineOn(void) { return NO; }
 BOOL SGRedesignedUI(void) { return YES; }
 static BOOL simplify;
 BOOL SGFlag(NSString *key, BOOL fallback) { return [key isEqual:SGKeyLyricsSimplifyTitles] ? simplify : fallback; }
@@ -394,6 +397,8 @@ static void runRow(UIWindow *window) {
           CGRectEqualToRect(markFrame, inRow(cold, drawnMark(cold))), @"collapsing the header after a drag does not move the mark or title");
     cold.thumb.hidden = NO;
     tilt.hidden = NO;
+    // Unhiding an arranged view changes observed bounds before the opacity-only measurements.
+    [cold.row layoutIfNeeded];
     settle();
     checkQuietFade(cold.thumb, @[@0.003, @0.009]);
     cold.thumb.alpha = 0.011;
@@ -401,6 +406,8 @@ static void runRow(UIWindow *window) {
     check(CGRectGetMinX(inRow(cold, cold.title)) == 60, @"visible episode cover takes its width and gap again");
     cold.thumb.alpha = 0.009;
     settle();
+    NSString *trace = SGPlayerLayoutDiagnostics();
+    HARNESS_CHECK([trace containsString:@"titleKVO"] && [trace containsString:@"widenRow"]);
     check(CGRectGetMinX(inRow(cold, cold.title)) == 0, @"transparent episode cover releases its gap");
     [cold.unit removeFromSuperview];
     // A plain song with a short title: the title's view reaches the ⋯, over Spotify's X and the add button's gap.
@@ -412,6 +419,8 @@ static void runRow(UIWindow *window) {
           [NSString stringWithFormat:@"the title's view ends at the ⋯ (%.1f, ⋯ at %.1f; Spotify's ended at 242)",
            CGRectGetMaxX(inRow(r, r.element)), CGRectGetMinX(r.more.frame)]);
     check(marksSeen(r) == 0, @"a song that is not explicit shows no mark");
+    trace = SGPlayerLayoutDiagnostics();
+    HARNESS_CHECK([trace containsString:@"titleSwap"] && ![trace containsString:@"Whiplash"] && ![trace containsString:@"Metallica"]);
     checkQuietSlide(0);
     CGFloat width = r.element.bounds.size.width;
     SGRShownTitleSlide(kLyricsSlide);

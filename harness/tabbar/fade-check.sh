@@ -30,4 +30,6 @@ run() {
 run "PASS fade batch" fade toggle batch
 run "PASS tab actions" actions split
 run "PASS all navsettings" navsettings
+xcrun simctl ui "$UDID" content_size accessibility-extra-large
+run "PASS navbar search, recent and accessible fade" navsettings search-rows -spotifyglass.language 1
 echo "PASS tab bar fade checks"

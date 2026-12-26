@@ -1,10 +1,12 @@
 #import "../harness-wait.h"
 #import "../album-notes/catalog-boundary.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
+#import "Shared/AnimatedArtwork/SGCatalogStore.h"
 #import "Shared/AnimatedArtwork/SGArtistLogos.h"
 #import "Shared/AnimatedArtwork/SGArtistLogoMedia.h"
 #import "Shared/ArtworkManager/SGArtworkStudio.h"
 #import "Redesigned/Artist/ArtistLogoBinding.h"
+#import "Redesigned/Kit/SGRLogoMotion.h"
 #import <ImageIO/ImageIO.h>
 #import <sys/stat.h>
 #import <sys/time.h>
@@ -38,6 +40,14 @@ static NSURL *masterURL(SGArtistLogoEdit *edit) {
 NSURL *SGDataRoot(NSSearchPathDirectory directory) {
     HARNESS_CHECK(directory == NSApplicationSupportDirectory);
     return file(@"home");
+}
+int fixtureStudioRenameat(int fromFD, const char *from, int toFD, const char *to) {
+    BOOL publish = !strcmp(to, "choices.plist");
+    if (publish && [interruption isEqual:@"album-before"]) _exit(77);
+    if (publish && [interruption isEqual:@"album-fail"]) { errno = ENOSPC; return -1; }
+    int result = renameat(fromFD, from, toFD, to);
+    if (!result && publish && [interruption isEqual:@"album-after"]) _exit(78);
+    return result;
 }
 int fixtureRenameat(int fromFD, const char *from, int toFD, const char *to) {
     if (publishing) { dispatch_semaphore_signal(publishing); awaitSignal(allowPublish); }
@@ -241,6 +251,9 @@ void fixtureBindingLookup(NSString *name, CGFloat pixels, LogoAnswer done) {
 @property NSUInteger completions;
 @property BOOL animated;
 @end
+void SGRArtistLogoEffectApply(SGRHeaderInfo *info) {}
+void SGRStopLogo(SGRHeaderInfo *info) {}
+void SGRPlayLogo(SGRHeaderInfo *info, SGRLogoLook *look, SGArtworkDesign design, SGArtistLogoAdjustments adjustments, UIColor *accent) {}
 @implementation LogoDisplay
 - (void)showTitleImage:(UIImage *)image {
     self.image = image; self.completions++;
@@ -281,6 +294,9 @@ static void coldCatalog(void) {
     if (warm.image != cold.image || warm.animated || warm.completions != 1)
         HARNESS_FAIL(@"warm logo %@, expected %@, animated=%d, presentations=%lu",warm.image,cold.image,warm.animated,(unsigned long)warm.completions);
     [binding retire];
+    __block BOOL logoStored = NO;
+    SGCatalogArtworkFiles(NO, ^(uint64_t bytes, BOOL ok) { logoStored = ok && bytes > 0; });
+    HARNESS_AWAIT(logoStored);
     CatalogFinish();
 }
 static void checkAccent(UIImage *logo, BOOL red) {
@@ -1101,12 +1117,76 @@ static void writeFrames(NSString *name, CFStringRef type, BOOL sequence) {
     for (int i = 0; i < (sequence ? 2 : 1); i++) {
         CGImageRef frame = CGImageSourceCreateImageAtIndex(src, i, NULL);
         HARNESS_CHECK(frame);
-        NSDictionary *props = sequence ? @{} : @{(id)kCGImagePropertyOrientation:@6};
+        NSDictionary *props = !sequence ? @{(id)kCGImagePropertyOrientation:@6} :
+            CFEqual(type, CFSTR("com.compuserve.gif")) ?
+            @{(id)kCGImagePropertyGIFDictionary:@{(id)kCGImagePropertyGIFUnclampedDelayTime:@0.1}} :
+            @{(id)kCGImagePropertyHEICSDictionary:@{(id)kCGImagePropertyHEICSUnclampedDelayTime:@0.1}};
         CGImageDestinationAddImage(dst, frame, (__bridge CFDictionaryRef)props);
         CGImageRelease(frame);
     }
     HARNESS_CHECK(CGImageDestinationFinalize(dst));
     CFRelease(src); CFRelease(dst);
+}
+static void albumPair(NSString *mode) {
+    NSString *uri = @"spotify:album:0000000000000000000001";
+    NSString *master = SGAlbumLogoRevisions(nil)[uri];
+    if ([mode isEqual:@"album-old"] || [mode isEqual:@"album-new"]) {
+        BOOL old = [mode isEqual:@"album-old"];
+        NSString *lookID = SGRAlbumLogoLookID(uri, master);
+        SGRLogoLook *look = [SGRLogoLook readAt:SGRLogoFolder(lookID)];
+        HARNESS_CHECK(look && look.place == (old ? -1 : 1));
+        __block UIImage *image;
+        SGAlbumLogoRead(uri, ^(UIImage *poster) { image = poster; });
+        HARNESS_AWAIT(image);
+        HARNESS_CHECK(CGImageGetWidth(image.CGImage) == (old ? 8 : 3));
+        SGRWatchLogoRemovals();
+        HARNESS_CHECK(SGArtworkForget(SGArtworkAlbumLogo, @[uri], nil));
+        NSURL *folder = SGRLogoFolder(lookID).URLByDeletingLastPathComponent;
+        HARNESS_AWAIT(([NSFileManager.defaultManager contentsOfDirectoryAtPath:folder.path error:nil].count == 1 &&
+                       ![NSFileManager.defaultManager fileExistsAtPath:SGRLogoFolder(lookID).path]));
+        return;
+    }
+    BOOL seed = [mode isEqual:@"album-seed"];
+    SGRLogoLook *look = [SGRLogoLook new];
+    look.place = seed ? -1 : 1;
+    NSString *lookID = NSUUID.UUID.UUIDString;
+    HARNESS_CHECK([look writeTo:SGRLogoFolder(lookID) error:nil]);
+    NSData *png = [NSData dataWithContentsOfURL:file(seed ? @"mark.png" : @"blue.png")];
+    NSError *error = nil;
+    interruption = mode;
+    BOOL saved = SGRSaveAlbumLogo(uri, [mode isEqual:@"album-stale"] ? nil : master,
+                                  @"Title", @"Artist", SGArtworkDefault, png, lookID, &error);
+    SGRFinishLogoRevision(lookID, saved);
+    if (seed) HARNESS_CHECK(saved && !error);
+    else if ([mode isEqual:@"album-fail"]) HARNESS_CHECK(!saved && error.code == ENOSPC);
+    else if ([mode isEqual:@"album-stale"]) HARNESS_CHECK(!saved && error.code == NSUserCancelledError);
+    else HARNESS_FAIL(@"missed album publication interruption: %@", mode);
+}
+static void movingLogos(void) {
+    writeFrames(@"motion.gif", CFSTR("com.compuserve.gif"), YES);
+    for (NSString *name in @[@"motion.gif", @"animation.png", @"animation.webp", @"sequence"]) {
+        NSError *error = nil;
+        SGRLogoFrames *frames = [SGRLogoFrames readPick:file(name) progress:nil error:&error];
+        HARNESS_CHECK(frames.delays.count == 2 && !error);
+        double delay = [name isEqual:@"animation.png"] ? 0.2 : 0.1;
+        HARNESS_CHECK(fabs(frames.delays.firstObject.doubleValue - delay) < 0.01);
+        uint8_t color[4] = {};
+        CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef ctx = CGBitmapContextCreate(color, 1, 1, 8, 4, rgb, kCGBitmapByteOrder32Big | (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+        UIImage *second = [frames frameAt:1];
+        HARNESS_CHECK(second && ctx);
+        CGContextDrawImage(ctx, CGRectMake(0,0,1,1), second.CGImage);
+        HARNESS_CHECK(color[0] < 30 && color[2] > 220);
+        CGContextRelease(ctx);
+        CGColorSpaceRelease(rgb);
+    }
+    NSProgress *cancel = [NSProgress progressWithTotalUnitCount:1];
+    [cancel cancel];
+    NSError *error = nil;
+    @autoreleasepool {
+        HARNESS_CHECK(![SGRLogoFrames readPick:file(@"motion.gif") progress:cancel error:&error]);
+    }
+    HARNESS_CHECK([error.domain isEqual:NSCocoaErrorDomain] && error.code == NSUserCancelledError);
 }
 static void media(void) {
     NSError *error;
@@ -1127,6 +1207,17 @@ static void media(void) {
     CGContextRelease(ctx);
     writeFrames(@"rotated", CFSTR("public.jpeg"), NO);
     writeFrames(@"sequence", CFSTR("public.heics"), YES);
+    movingLogos();
+    HARNESS_CHECK(SGRLogoHasTransparency(mark));
+    UIImage *cut = SGRLogoCrop(mark, CGRectMake(0.5,0.25,0.25,0.25), UIColor.greenColor);
+    HARNESS_CHECK(CGImageGetWidth(cut.CGImage) == 2 && CGImageGetHeight(cut.CGImage) == 1);
+    uint8_t crop[8] = {};
+    ctx = CGBitmapContextCreate(crop, 2, 1, 8, sizeof(crop), rgb, kCGBitmapByteOrder32Big | (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+    HARNESS_CHECK(ctx);
+    CGContextDrawImage(ctx, CGRectMake(0,0,2,1), cut.CGImage);
+    CGContextRelease(ctx);
+    if (crop[3] || crop[4] || crop[5] != 255 || crop[6] || crop[7] != 255)
+        HARNESS_FAIL(@"expected transparent then green, got alpha %u and RGBA %u %u %u %u", crop[3], crop[4], crop[5], crop[6], crop[7]);
     for (NSString *name in @[@"animation.png", @"animation.webp", @"sequence", @"rotated", @"large"]) {
         UIImage *image = [UIImage imageWithData:normalize(file(name), nil, NULL, &error)];
         HARNESS_CHECK(image.CGImage && !error);
@@ -1166,7 +1257,8 @@ int main(int argc, const char **argv) {
         HARNESS_CHECK(argc == 3);
         base = [NSURL fileURLWithPath:@(argv[1]) isDirectory:YES];
         NSString *mode = @(argv[2]);
-        if ([mode isEqual:@"binding"]) bindings();
+        if ([mode hasPrefix:@"album-"]) albumPair(mode);
+        else if ([mode isEqual:@"binding"]) bindings();
         else if ([mode isEqual:@"cold-catalog"]) coldCatalog();
         else if ([mode isEqual:@"accent"]) accentChange();
         else if ([mode isEqual:@"full-size"]) fullSizeChoices();

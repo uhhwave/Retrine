@@ -188,9 +188,15 @@ static NSString *releaseType(NSArray<NSString *> *parts) {
     return type;
 }
 
+NSString *SGRAlbumJoinedMetadata(NSArray<NSString *> *parts, UIView *page) {
+    if (!parts.count) return nil;
+    if (!SGRRightToLeft(page)) return [parts componentsJoinedByString:@" "];
+    return [NSString stringWithFormat:@"\u200f\u2068%@\u2069", [parts componentsJoinedByString:@"\u2069 \u2068"]];
+}
+
 NSString *SGRAlbumMetadataLine(NSArray<NSString *> *parts, UIView *page, UIFont *font, CGFloat width) {
     if (!parts.count) return nil;
-    NSString *line = [parts componentsJoinedByString:@" "];
+    NSString *line = SGRAlbumJoinedMetadata(parts, page);
     SGRAlbumNotesState *state = objc_getAssociatedObject(page, &kNotesKey);
     BOOL compact = SGFlag(SGRKeyAlbumCompactMetadata, NO);
     NSString *genre = SGFlag(SGRKeyAlbumGenre, NO) ? state.genre : nil;
@@ -199,9 +205,9 @@ NSString *SGRAlbumMetadataLine(NSArray<NSString *> *parts, UIView *page, UIFont 
     NSNumber *year = metadataYear(parts, &conflict);
     if (conflict) return line;
     NSString *type = compact && year.integerValue > 0 ? releaseType(parts) : nil;
-    if (type) line = [NSString stringWithFormat:@"%@ · %@", type, year];
+    if (type) line = SGRAlbumJoinedMetadata(@[type, @"·", year.stringValue], page);
     if (!genre || !font) return line;
-    NSString *candidate = [NSString stringWithFormat:@"%@ · %@", genre, line];
+    NSString *candidate = [NSString stringWithFormat:SGRRightToLeft(page) ? @"\u200f\u2068%@\u2069 · %@" : @"%@ · %@", genre, line];
     if ([candidate rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location != NSNotFound) return line;
     NSDictionary *attributes = @{NSFontAttributeName:font};
     CGSize size = [candidate sizeWithAttributes:attributes];

@@ -28,7 +28,7 @@ static NSString *const kCompactDetent = @"spotifyglass.addTab.compact";
 static SGLinkRoute routeOf(NSURL *url, NSString *what) {
     NSString *via = nil;
     SGLinkRoute route = SGSpotifyURIRoute(url, &via);
-    SGLog(@"add tab: %@ %@ -> %@", what, url.absoluteString,
+    SGLog(@"add tab: %@ -> %@", what,
           route == SGLinkRouteOpens ? via : route == SGLinkRouteNone ? @"no handler" : @"unknown");
     return route;
 }
@@ -51,15 +51,27 @@ static UIView *previewOf(NSString *name, BOOL symbols, CGFloat size) {
     return box;
 }
 
-static UIView *withChevron(UIView *view) {
-    UIImageView *chevron = SGSymbolView(@"chevron.right", 13, UIImageSymbolWeightSemibold, 16);
+static UIView *withMark(UIView *view, UIImageView *chevron) {
     CGFloat height = MAX(view.bounds.size.height, chevron.bounds.size.height);
     UIView *box = [[UIView alloc] initWithFrame:CGRectMake(0, 0, view.bounds.size.width + 8 + chevron.bounds.size.width, height)];
-    view.center = CGPointMake(view.bounds.size.width / 2, height / 2);
-    chevron.center = CGPointMake(box.bounds.size.width - chevron.bounds.size.width / 2, height / 2);
+    BOOL rtl = UIApplication.sharedApplication.userInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    view.center = CGPointMake(rtl ? box.bounds.size.width - view.bounds.size.width / 2 : view.bounds.size.width / 2, height / 2);
+    chevron.center = CGPointMake(rtl ? chevron.bounds.size.width / 2 : box.bounds.size.width - chevron.bounds.size.width / 2, height / 2);
     [box addSubview:view];
     [box addSubview:chevron];
     return box;
+}
+
+static void showPreview(UITableViewCell *cell, UIView *preview, BOOL chosen) {
+    if (chosen) {
+        UIImageView *check = SGSymbolView(@"checkmark", 15, UIImageSymbolWeightSemibold, 24);
+        check.tintColor = SGAccentMark();
+        cell.accessoryView = withMark(preview, check);
+        cell.accessibilityTraits |= UIAccessibilityTraitSelected;
+    } else {
+        cell.accessoryView = preview;
+        cell.accessibilityTraits &= ~UIAccessibilityTraitSelected;
+    }
 }
 
 #pragma mark - Choose a Link
@@ -111,9 +123,9 @@ static UIView *withChevron(UIView *view) {
         NSDictionary *tab = _presets[(NSUInteger)path.row];
         BOOL current = [tab[SGTabURI] isEqualToString:_draft.uri];
         SGFillCell(cell, tab[SGTabTitle], tab[SGTabURI], nil, nil);
-        cell.accessoryView = current ? SGSymbolView(@"checkmark", 15, UIImageSymbolWeightSemibold, 24) : previewOf(tab[SGTabIcon], NO, 24);
+        showPreview(cell, previewOf(tab[SGTabIcon], NO, 24), current);
     } else {
-        SGFillCell(cell, SGL(@"settings.addtab.enter_custom_link.title", @"Enter a custom link…"), nil, nil, @"link");
+        SGFillActionCell(cell, SGL(@"settings.addtab.enter_custom_link.title", @"Enter a custom link…"), nil, NO);
     }
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     return cell;
@@ -197,6 +209,7 @@ static UIView *withChevron(UIView *view) {
     [super viewDidLoad];
     _sets = [[UISegmentedControl alloc] initWithItems:@[@"Spotify Encore", @"SF Symbols"]];
     _sets.selectedSegmentIndex = _draft.symbols ? 1 : 0;
+    SGFitSegments(_sets, 240);
     [_sets addTarget:self action:@selector(filterNow) forControlEvents:UIControlEventValueChanged];
     self.navigationItem.titleView = _sets;
 
@@ -205,6 +218,7 @@ static UIView *withChevron(UIView *view) {
     _search.delegate = self;
     _search.obscuresBackgroundDuringPresentation = NO;
     _search.searchBar.placeholder = SGL(@"settings.addtab.search_icons.placeholder", @"Search icons");
+    SGDressSearchBar(_search.searchBar);
     _search.searchBar.autocapitalizationType = UITextAutocapitalizationTypeNone;
     _search.searchBar.autocorrectionType = UITextAutocorrectionTypeNo;
     self.navigationItem.searchController = _search;
@@ -340,7 +354,7 @@ static UIView *withChevron(UIView *view) {
     BOOL current = symbols == _draft.symbols && [name isEqualToString:_draft.icon];
     SGFillCell(cell, name, current ? SGL(@"settings.addtab.current_icon.subtitle", @"Current icon") : nil, nil, nil);
     // A preview is one of Spotify's views; setting a new accessory takes the old one off the reused cell.
-    cell.accessoryView = previewOf(name, symbols, 28);
+    showPreview(cell, previewOf(name, symbols, 28), current);
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     return cell;
 }
@@ -481,7 +495,6 @@ typedef NS_ENUM(NSInteger, SGAddTabSection) {
     tab[SGTabURI] = _draft.uri;
     tab[SGTabIcon] = _draft.icon;
     if (_draft.symbols && _draft.icon) tab[SGTabIconSet] = SGTabIconSetSymbols;
-    SGLog(@"add tab: %@", tab);
     void (^add)(NSDictionary *) = _add;
     [self.presentingViewController dismissViewControllerAnimated:YES completion:nil];
     if (_organized) _commit(tab, _visible, _apart);
@@ -537,6 +550,7 @@ typedef NS_ENUM(NSInteger, SGAddTabSection) {
         SGFillCell(cell, SGL(@"settings.addtab.visible", @"Show on bar"), nil, nil, nil);
         UISwitch *toggle = [UISwitch new];
         toggle.on = _visible;
+        toggle.onTintColor = SGAccentFill();
         [toggle addTarget:self action:@selector(visibilityChanged:) forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = toggle;
         return cell;
@@ -557,13 +571,14 @@ typedef NS_ENUM(NSInteger, SGAddTabSection) {
     }
     UITableViewCell *cell = SGDequeueCell(table, @"customize");
     if (_stock && path.row == 1) {
-        SGFillCell(cell, SGL(@"settings.addtab.automatic_icon", @"Use automatic icon"), nil, nil, nil);
+        SGFillActionCell(cell, SGL(@"settings.addtab.automatic_icon", @"Use automatic icon"), nil, NO);
     } else if (!_stock && path.row == 0) {
-        SGFillCell(cell, SGL(@"settings.addtab.link.title", @"Link"), _draft.uri ?: SGL(@"settings.addtab.link.placeholder", @"Choose a page or paste a link"), nil, @"link");
-        cell.accessoryView = SGSymbolView(@"chevron.right", 13, UIImageSymbolWeightSemibold, 16);
+        SGFillCell(cell, SGL(@"settings.addtab.link.title", @"Link"), _draft.uri ? nil : SGL(@"settings.addtab.link.placeholder", @"Choose a page or paste a link"), nil, @"link");
+        if (_draft.uri) SGEndWithValue(cell, _draft.uri);
+        else cell.accessoryView = SGChevronView();
     } else {
         SGFillCell(cell, SGL(@"settings.addtab.icon.title", @"Icon"), _draft.icon ? iconSummary(_draft) : SGL(@"settings.addtab.automatic", @"Automatic"), nil, @"square.grid.2x2");
-        cell.accessoryView = _draft.icon ? withChevron(previewOf(_draft.icon, _draft.symbols, 24)) : SGSymbolView(@"chevron.right", 13, UIImageSymbolWeightSemibold, 16);
+        cell.accessoryView = _draft.icon ? withMark(previewOf(_draft.icon, _draft.symbols, 24), SGChevronView()) : SGChevronView();
     }
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     return cell;
@@ -623,6 +638,7 @@ static void presentSheet(UIViewController *owner, SGAddTabPage *page) {
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:page];
     // Outside Spotify's own stacks the sheet would take the system's appearance, light in light mode.
     SGPresentDark(nav);
+    SGGlassSheet(nav);
     UISheetPresentationController *sheet = nav.sheetPresentationController;
     // Tall enough for the name and the two rows under the navigation bar, and Remove Tab while editing; the
     // keyboard lifts it.

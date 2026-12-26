@@ -14,8 +14,8 @@ parser.add_argument("udid", help="booted simulator")
 parser.add_argument("clip", type=Path, help="portrait fixture from settings-clip.m")
 args = parser.parse_args()
 mutations = [
-    ("cold-still", "PlayerMotion.x", "    sg_videos = [NSHashTable weakObjectsHashTable];",
-     "    if (SGRPlayerArtworkBackground() < SGRPlayerBackgroundFluid) return;\n    sg_videos = [NSHashTable weakObjectsHashTable];",
+    ("cold-still", "PlayerMotion.x", "    sg_videos = [NSMapTable weakToWeakObjectsMapTable];",
+     "    if (SGRPlayerArtworkBackground() < SGRPlayerBackgroundFluid) return;\n    sg_videos = [NSMapTable weakToWeakObjectsMapTable];",
      "SGRHarnessMotionTickets().count > 0"),
     ("cold-still", "PlayerField.x", "    SGRPlayerConfigureField(sg_field, withoutClip);",
      "    if (SGRPlayerBackground() >= SGRPlayerBackgroundFluid) SGRPlayerConfigureField(sg_field, withoutClip);",

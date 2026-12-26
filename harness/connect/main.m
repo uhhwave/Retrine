@@ -267,7 +267,6 @@ static void checkGate(void) {
     sent = SGConnectSendmsg(bound, &message, 0);
     CHECK(sent == -1, "sendmsg: no destination stays refused");
     close(bound); close(bound6); close(unbound); close(connected); close(stream);
-    usleep(1300000); // the rounds started above end
 }
 
 #pragma mark - the relay over loopback
@@ -282,8 +281,6 @@ static void checkRelay(int family) {
     SGConnectSetReceiver(@"Kitchen", @[[NSData dataWithBytes:&receiverAddress length:sizeof receiverAddress]]);
 
     sg_fakeErrno = EHOSTUNREACH;
-    // The gate checks have already asked for the base service; their repeat throttle must not
-    // suppress this independent receiver fixture (transaction IDs do not distinguish questions).
     Packet q;
     header(&q, 0x1234, 0, 1, 0, 0, 0);
     question(&q, "_relay._sub|_spotify-connect|_tcp|local");

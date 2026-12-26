@@ -32,18 +32,23 @@
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Player/PlayerVoice.h"
 #import "Shared/Player/PlayerSettings.h"
 #import "Redesigned/Lyrics/AutoTranslation.h"
 #import "Redesigned/Lyrics/LyricsText.h"
 #import <math.h>
 #import <stdatomic.h>
 #import "Player.h"
+#import "Diagnostics/SGPlayerLayout.h"
 #import "PlayerLyricLine.h"
+#import "SGRLyricLine.h"
 #import "PlayerLyricLineReading.h"
 #import "PlayerLyricFit.h"
 #import "PlayerQueue.h"
 
 static const CGFloat kPreviewInset = 24, kPreviewPoints = 19.098;
+static NSString *const kSpotifySwitch = @"lyricsButtonNPVEnabled";
+static char kProgressLineKey, kArtistKey, kSliderKey;
 static NSString *const kSmall = @"spotifyglass.redesign.player.lyricLine.small";
 static NSNotificationName const sizeChanged = @"SGRPlayerLineSizeChanged";
 BOOL SGRPlayerLineSmall(void) { return [NSUserDefaults.standardUserDefaults boolForKey:kSmall]; }
@@ -82,6 +87,18 @@ BOOL SGRPlayerLyricLineOn(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{ on = SGHidden(SGRKeyPlayerLyricLine); });
     return on;
+}
+
+BOOL SGRPlayerLyricsSwitchedOff(void) {
+    id value = [NSUserDefaults.standardUserDefaults objectForKey:kSpotifySwitch];
+    return [value isKindOfClass:NSNumber.class] && ![value boolValue];
+}
+
+static BOOL useProgressLine(void) {
+    static BOOL progress;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ progress = SGHidden(SGRKeyPlayerLyricLineProgress); });
+    return progress;
 }
 
 #import "Redesigned/Player/PlayerLyricLineView.inc"
@@ -166,6 +183,10 @@ static BOOL playingTrackSynced(void) {
     return lines.count && SGKaraokeLinesTiming(lines) != SGKaraokeTimingNone;
 }
 
+BOOL SGRPlayerLyricLineWanted(void) {
+    return SGRPlayerLyricLineOn() && !SGRPlayerLyricsSwitchedOff() && playingTrackSynced();
+}
+
 // Whether the line has the place under the cover to itself: it takes Spotify's preview's place, which hides every
 // preview in the covers (the next cover's too, so a skip or a swipe never shows one), or the preview does not show.
 // Every preview it hid, under the covers or not, is given back once it no longer takes their place. Asked again on
@@ -229,6 +250,28 @@ static void coverLaidOut(UIView *view) {
     else keepRoomUnderCover(host);
 }
 
+static BOOL placeProgressLine(UIView *host) {
+    SGRProgressLyricLine *line = objc_getAssociatedObject(host, &kProgressLineKey);
+    UIView *stack = SGRFindByIdentifier(host, @"npv.bottomStackView", &kStackKey);
+    UIView *artist = SGRFindByIdentifier(stack, @"now-playing-subtitle-label", &kArtistKey);
+    UIView *slider = SGRFindByIdentifier(stack, @"SPTNowPlayingSliderV2", &kSliderKey);
+    if (!artist || !slider || CGRectIsEmpty(slider.bounds) || CGRectIsEmpty(artist.bounds) || SGRPlayerTwoColumns()) return NO;
+    CGRect bar = [host convertRect:slider.bounds fromView:slider];
+    CGFloat top = CGRectGetMaxY([host convertRect:artist.bounds fromView:artist]);
+    CGFloat height = [SGRProgressLyricLine rowHeight];
+    if (CGRectGetMidY(bar) - top < height + SGRGrid) return NO;
+    if (!line) {
+        line = [SGRProgressLyricLine new];
+        objc_setAssociatedObject(host, &kProgressLineKey, line, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    line.frame = CGRectMake(bar.origin.x, round((top + CGRectGetMidY(bar) - height) / 2), bar.size.width, height);
+    if (line.superview != host) [host addSubview:line];
+    line.held = playerHostCovered(host);
+    return YES;
+}
+
+static void placeCoverLine(UIView *host, SGRLyricLineView *line);
+
 static void placeLine(void) {
     UIView *host = sg_host;
     if (!host || !SGRPlayerLyricLineOn() || sg_placingLine) return;
@@ -239,6 +282,23 @@ static void placeLine(void) {
     SGViewClearPendingRefresh(host, &kHostPlaceRefreshKey);
     sg_placingLine = YES; // Reserving or releasing a tilt synchronously lays it out again.
     SGRLyricLineView *line = objc_getAssociatedObject(host, &kLineKey);
+    BOOL off = SGRPlayerLyricsSwitchedOff();
+    BOOL page = useProgressLine() && SGRPlayerPageOpen();
+    BOOL progress = !off && !page && useProgressLine() && playingTrackSynced() && placeProgressLine(host);
+    if (!progress) [objc_getAssociatedObject(host, &kProgressLineKey) removeFromSuperview];
+    if (off || progress || page) {
+        [line removeFromSuperview];
+        refreshEmptyStrip(host);
+        keepRoomUnderCover(host);
+    } else placeCoverLine(host, line);
+    sg_placingLine = NO;
+    if (sg_floatingRefreshFollowUp && !sg_reconcilingFloating) {
+        sg_floatingRefreshFollowUp = NO;
+        scheduleFloatingHostRefresh();
+    }
+}
+
+static void placeCoverLine(UIView *host, SGRLyricLineView *line) {
     if (!line) {
         line = [[SGRLyricLineView alloc] initWithFrame:CGRectZero];
         objc_setAssociatedObject(host, &kLineKey, line, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -320,11 +380,6 @@ static void placeLine(void) {
         line.fits = fits;
         [line tick];
     }
-    sg_placingLine = NO;
-    if (sg_floatingRefreshFollowUp && !sg_reconcilingFloating) {
-        sg_floatingRefreshFollowUp = NO;
-        scheduleFloatingHostRefresh();
-    }
 }
 
 void SGRPlayerLyricClipChanged(void) {
@@ -342,6 +397,8 @@ CGRect SGRPlayerVisibleClipLineIn(UIView *view) {
 
 CGRect SGRPlayerLyricLineIn(UIView *view) {
     UIView *host = sg_host;
+    SGRProgressLyricLine *progress = objc_getAssociatedObject(host, &kProgressLineKey);
+    if (view && progress.window && !progress.held) return [view convertRect:progress.bounds fromView:progress];
     SGRLyricLineView *line = host ? objc_getAssociatedObject(host, &kLineKey) : nil;
     if (!view || !line.fits || !line.window) return CGRectNull;
     return [view convertRect:line.bounds fromView:line];
@@ -483,6 +540,7 @@ static void watchPreviewTaps(UIView *preview) {
         sg_detachedHost = host.window ? nil : host;
         if (SGRPlayerLyricLineOn()) {
             [objc_getAssociatedObject(sg_host, &kLineKey) setPlayerCovered:YES];
+            [objc_getAssociatedObject(sg_host, &kProgressLineKey) setHeld:YES];
             watchLineChip(nil);
             watchVideoSurfaces(nil, NO);
             flushChip(YES);
@@ -750,6 +808,12 @@ static void watchFloatingUnitWindow(UIViewController *unit) {
 @implementation SGRFloatingTrackObserver {
     NSString *_lastURI;
 }
+- (void)lineChanged {
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerLyricLineDidChangeNotification object:nil];
+}
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    dispatch_async(dispatch_get_main_queue(), ^{ [self lineChanged]; });
+}
 - (void)playerStateDidChange:(SPTPlayerState *)state {
     NSString *uri = SGURIString(state.track.URI);
     if (uri == _lastURI || [uri isEqualToString:_lastURI]) return;
@@ -953,6 +1017,7 @@ static void installPrimarySwitchHooks(void) {
     }];
     SGRPlayerMenuSetChaptersProvider(^UIControl *{ return liveChaptersControl(); }, ^BOOL { return fireLiveChapters(); });
     [NSNotificationCenter.defaultCenter addObserverForName:SGRPlayerTitleMenuDidUpdateNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        SGLayoutScope(SGLayoutLineObserver, sg_host);
         refreshFloatingHost();
     }];
     [NSNotificationCenter.defaultCenter addObserverForName:SGSceneActivityDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
@@ -968,6 +1033,12 @@ static void installPrimarySwitchHooks(void) {
     }];
     %init(SGRLyricPreviewLayout);
     if (SGRPlayerLyricLineOn()) {
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        [center addObserverForName:SGRPlayerLyricLineDidChangeNotification object:nil queue:NSOperationQueue.mainQueue
+            usingBlock:^(NSNotification *note) { refreshFloatingHost(); }];
+        [center addObserver:sg_floatingTrackObserver selector:@selector(lineChanged) name:SGKaraokeLinesKeptNotification object:nil];
+        [center addObserver:sg_floatingTrackObserver selector:@selector(lineChanged) name:sizeChanged object:nil];
+        [NSUserDefaults.standardUserDefaults addObserver:sg_floatingTrackObserver forKeyPath:kSpotifySwitch options:0 context:NULL];
 #if SG_DRIVER
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil
             usingBlock:^(NSNotification *note) { flushChip(YES); }];

@@ -54,23 +54,61 @@ static void readerCornerGestures(SGRKaraokeView *view) {
 #import "translation-activity.h"
 static UIApplicationState readerInactive(id app, SEL cmd) { return UIApplicationStateInactive; }
 
+@interface LyricsGestureController : UIViewController
+@property (nonatomic, copy) void (^finish)(id<UIViewControllerTransitionCoordinatorContext>);
+@property (nonatomic, getter=isCancelled) BOOL cancelled;
+@end
+@implementation LyricsGestureController
+- (id<UIViewControllerTransitionCoordinator>)transitionCoordinator { return (id)self; }
+- (NSTimeInterval)transitionDuration { return 0.3; }
+- (BOOL)initiallyInteractive { return YES; }
+- (BOOL)animateAlongsideTransition:(void (^)(id<UIViewControllerTransitionCoordinatorContext>))animation
+                       completion:(void (^)(id<UIViewControllerTransitionCoordinatorContext>))completion {
+    self.finish = completion;
+    return YES;
+}
+@end
+
+static void readerCancelledDrag(SGRKaraokeView *view) {
+    autoTick(view);
+    LyricsGestureController *controller = [LyricsGestureController new];
+    announceTransition(controller, NO, YES, @"opens");
+    announceTransition(controller, YES, NO, @"closes");
+    announceTransition(controller, YES, YES, @"opens");
+    controller.cancelled = YES;
+    controller.finish((id)controller);
+    SGHarnessStartClock(2100, 0, -1, 0);
+    check(SGPlayerIsOpen() && extrasWait(^BOOL {
+        UIView *next = [view valueForKey:@"shown"][@1];
+        return (next.accessibilityTraits & UIAccessibilityTraitSelected) != 0;
+    }), @"the open player follows the next verse after both callbacks of a cancelled pull-down");
+    announceTransition(controller, NO, NO, @"closes");
+}
+
 static void readerInterruptedError(SGRKaraokeView *view) {
     googleHolds();
     sg_held = nil;
     BOOL started = tap(item(view, @"Translate with Google")) && sg_held;
     check(started, @"manual translation starts before interruption");
     if (!started) return;
+    readerCancelledDrag(view);
     UIApplication *app = UIApplication.sharedApplication;
     Method state = class_getInstanceMethod(app.class, @selector(LyricsApplicationState));
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center postNotificationName:LyricsWillResignActive object:app];
     IMP realState = method_setImplementation(state, (IMP)readerInactive);
+    [center postNotificationName:LyricsDidEnterBackground object:app];
+    check(![view valueForKey:@"link"] && ![view valueForKey:@"boundaryWake"] && ![view valueForKey:@"plainRelease"],
+          @"an attached background page drops the display link and playback deadlines");
     sg_alert = nil;
     view.superview.alpha = 0;
     sg_held(nil, @"interrupted request");
     BOOL waited = !sg_alert;
     method_setImplementation(state, realState);
+    SGHarnessStartClock(4100, 0, -1, 0);
     [center postNotificationName:LyricsDidBecomeActive object:app];
+    check([view valueForKey:@"link"] && [[view valueForKey:@"focus"] integerValue] == 2,
+          @"a foreground page resumes on the current verse");
     BOOL stillCovered = !sg_alert;
     view.superview.alpha = 1;
     check(waited && stillCovered && [sg_alert.message containsString:@"interrupted request"],
@@ -99,6 +137,7 @@ static void readerChecks(UIWindow *window) {
     window.rootViewController = root;
     [window makeKeyAndVisible];
     SGRKaraokeView *view = [[SGRKaraokeView alloc] initWithFrame:CGRectMake(0, 0, 560, 320)];
+    view.traitOverrides.displayScale = 2;
     [root.view addSubview:view];
     autoTick(view);
     UIScrollView *scroll = [view valueForKey:@"scroll"];

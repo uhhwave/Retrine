@@ -255,6 +255,14 @@ void SGSpotifyDJMetadata(NSData *body, SGSpotifyMetadataReply done) {
     request(metadataURL(SGSpotifyExtendedMetadataPath, body != nil), body, YES, nil, YES, done);
 }
 
+void SGSpotifyRecentPlays(SGSpotifyMetadataReply done) {
+    NSURLComponents *url = [NSURLComponents new];
+    url.scheme = @"https";
+    url.host = kMetadataHost;
+    url.path = @"/playlist/v2/list/recents/page";
+    request(url.URL, nil, YES, @{}, YES, done);
+}
+
 void SGSpotifyJSON(NSString *path, void (^done)(id json, NSInteger status)) {
     request([NSURL URLWithString:[@"https://spclient.wg.spotify.com/" stringByAppendingString:path]], nil, YES, nil, YES, ^(NSData *data, NSInteger status, NSError *error) {
         id json = status == 200 && data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;

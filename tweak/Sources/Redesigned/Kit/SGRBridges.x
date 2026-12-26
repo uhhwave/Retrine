@@ -2,6 +2,7 @@
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Shared/Player/PlayerEvents.h"
 #import "Shared/Player/SGPlayingArtwork.h"
+#import "Shared/Player/PlayerVoice.h"
 #import "SGRBridges.h"
 #import "SGRField.h"
 #import "SGRedesign.h"
@@ -52,7 +53,7 @@ static void syncBarStill(void) {
     UIView *holder = sg_barCover.superview;
     UIImage *current = SGCurrentArtwork();
     NSString *native = SGAlbumCoverDigest(sg_barCover.image);
-    if (!holder || !current || !barKeys.count || (native && [barKeys containsObject:native]) ||
+    if (SGPlayerVoice() || !holder || !current || !barKeys.count || (native && [barKeys containsObject:native]) ||
         SGAlbumCoverStillToken(SGTrackAlbumURI(SGPlayerState().track))) {
         [barStill removeFromSuperview];
         barStill = nil;
@@ -91,7 +92,7 @@ static void locateBarCover(void) {
 }
 
 static void publishBarArtwork(void) {
-    if (!SGPlayingArtworkActive()) return;
+    if (!SGPlayingArtworkActive() || SGPlayerVoice()) return;
     locateBarCover();
     SGRefreshPlayingArtwork();
     SGRSetNowPlayingArtwork(sg_barCover.image, nil, SGRArtworkQualityLow);
@@ -106,7 +107,7 @@ static void publishBarArtwork(void) {
         if (NSThread.isMainThread) [SGRExtraCovers() imageChanged:self];
         else dispatch_async(dispatch_get_main_queue(), ^{ [SGRExtraCovers() imageChanged:self]; });
     }
-    if (NSThread.isMainThread && self == sg_barCover) {
+    if (NSThread.isMainThread && self == sg_barCover && !SGPlayerVoice()) {
         SGRSetNowPlayingArtwork(self.image, nil, SGRArtworkQualityLow);
         syncBarStill();
     }

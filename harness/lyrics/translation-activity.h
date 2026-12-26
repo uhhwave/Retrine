@@ -9,10 +9,12 @@
 @end
 #define LyricsApplicationState lyricsApplicationState
 #define LyricsWillResignActive @"lyrics.willResignActive"
+#define LyricsDidEnterBackground @"lyrics.didEnterBackground"
 #define LyricsDidBecomeActive @"lyrics.didBecomeActive"
 #else
 #define LyricsApplicationState applicationState
 #define LyricsWillResignActive UIApplicationWillResignActiveNotification
+#define LyricsDidEnterBackground UIApplicationDidEnterBackgroundNotification
 #define LyricsDidBecomeActive UIApplicationDidBecomeActiveNotification
 #endif
 
@@ -20,7 +22,7 @@
 #define applicationState LyricsApplicationState
 #define activationState lyricsActivationState
 #define UIApplicationWillResignActiveNotification LyricsWillResignActive
-#define UIApplicationDidEnterBackgroundNotification @"lyrics.didEnterBackground"
+#define UIApplicationDidEnterBackgroundNotification LyricsDidEnterBackground
 #define UIApplicationDidBecomeActiveNotification LyricsDidBecomeActive
 #define UISceneWillDeactivateNotification @"lyrics.sceneWillDeactivate"
 #define UISceneDidEnterBackgroundNotification @"lyrics.sceneDidEnterBackground"

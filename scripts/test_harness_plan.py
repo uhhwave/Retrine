@@ -28,7 +28,7 @@ spec.loader.exec_module(planner)
 
 receipt_snapshots = planner.receipt_snapshots
 REGISTRY = {h["name"]: h for h in planner.HARNESSES}
-LOCALES = ("en", "ko", "es", "vi", "ru", "zh-Hans", "cs", "uk")
+LOCALES = ("en", "ko", "es", "vi", "ru", "zh-Hans", "cs", "uk", "pl", "it")
 
 
 def locale_table(locale):
@@ -155,6 +155,17 @@ class BuildLease(unittest.TestCase):
                     self.assertEqual(modes, {parallel})
 
 
+class ReceiptRuntime(unittest.TestCase):
+    def test_kernel_release_only_identifies_host_runs(self):
+        with patch.object(sys, "platform", "darwin"), \
+                patch.object(planner.platform, "machine", return_value="arm64"), \
+                patch.object(planner.platform, "release", return_value="25.1.0"), \
+                patch.object(subprocess, "check_output", side_effect=["Build version 17A", "Build version 17A", "clang"]), \
+                patch.object(planner, "simctl_output", return_value='{"runtimes": []}'):
+            self.assertEqual(planner.receipt_runtime(True), ["sim", "arm64", "17A", []])
+            self.assertEqual(planner.receipt_runtime(False), ["host", "arm64", "25.1.0", "17A", "clang"])
+
+
 class Receipts(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
@@ -165,7 +176,7 @@ class Receipts(unittest.TestCase):
         self.sim = dict(name="Tablet", dir="demo", run="tablet", simulator=True, mixed=True,
                         inputs=["tweak/Sources/Demo.h"])
         self.entries = [self.host, self.sim]
-        self.files = ["harness/demo/fixture", "harness/sim-pool.py", "tweak/Makefile",
+        self.files = ["harness/demo/fixture", "harness/sim-pool.py",
                       "tweak/Sources/Demo.h", planner.PLANNER_PATH]
         for file in self.files:
             path = self.root / file
@@ -206,6 +217,14 @@ class Receipts(unittest.TestCase):
         self.assertEqual(self.executed, [])
         self.assertIn("=== Demo: REUSED (receipt)", self.out.getvalue())
         self.assertIn("| Demo | REUSED (receipt) |", self.out.getvalue())
+
+    def test_unrelated_tweak_makefile_edit_preserves_receipt(self):
+        makefile = self.root / "tweak/Makefile"
+        makefile.touch()
+        self.assertEqual(self.run_names("Tablet"), 0)
+        makefile.write_text("changed")
+        self.assertEqual(self.run_names("Tablet", reuse=True), 0)
+        self.assertEqual(self.executed, [])
 
     def test_file_registry_mode_and_runtime_changes_invalidate(self):
         self.host["simulator"] = "DEMO_SIM"
@@ -815,8 +834,8 @@ class BuildInputSelection(unittest.TestCase):
         ])
 
     def test_tier_manifest_matches_selected_matrix(self):
-        registered = 164
-        for tier, count in (("full", 156), ("weekly", registered)):
+        registered = 190
+        for tier, count in (("full", 182), ("weekly", registered)):
             with self.subTest(tier=tier), TemporaryDirectory() as tmp, \
                     patch.object(planner, "build_index", return_value=self.index), redirect_stdout(io.StringIO()) as out:
                 path = Path(tmp) / "output"

@@ -43,7 +43,7 @@ static UIViewController *martiniPage(void) {
 UIViewController *SGLabsPage(void) {
     SGModRow *likely = SGOptionRow(SGL(@"settings.labs.likely_ai_badges.title", @"Likely AI badges"), nil, SGKeyLikelyAIBadges);
     likely.waitsOn = SGKeyAIBadges;
-    return [[SGModPage alloc] initWithTitle:SGL(@"settings.labs.title", @"Labs") intro:SGL(@"settings.labs.intro", @"Unreleased features; some do nothing on your version. A switch that is on forces the feature on; off leaves it to Spotify, which may still turn it on. Changes apply after you restart Spotify.") sections:known(@[
+    return [[SGModPage alloc] initWithTitle:SGL(@"settings.labs.title", @"Labs") intro:SGL(@"settings.labs.intro", @"Unreleased features; some do nothing on your version. A switch that is on forces the feature on; off leaves it to Spotify, which may still turn it on.") sections:known(@[
         SGSection(SGL(@"settings.labs.retrine.header", @"Retrine experiments"), @[
             SGOptionRow(SGL(@"settings.labs.ai_badges.title", @"AI badges"), nil, SGKeyAIBadges),
             likely,
@@ -58,7 +58,8 @@ UIViewController *SGLabsPage(void) {
             SGFlagRow(SGL(@"settings.labs.progress_bar.title", @"Progress bar"), @"ios-widgets-widgetremoteconfig-impl.progress_bar_enabled"),
         ]),
         SGNotedSection(SGL(@"settings.labs.sleep_timer.header", @"Sleep timer"), @[
-            SGFlagRow(SGL(@"settings.labs.sleep_fade_out.title", @"Fade out"), @"ios-feature-sleeptimer.enable_fade_out"),
+            SGSearchKeywords(SGFlagRow(SGL(@"settings.labs.sleep_fade", @"Spotify’s own fade out"), @"ios-feature-sleeptimer.enable_fade_out"),
+                             SGL(@"settings.labs.sleep_fade_out.title", @"Fade out")),
             SGFlagRow(SGL(@"settings.labs.sleep_one_minute.title", @"One minute option"), @"ios-feature-sleeptimer.enable_one_minute_option"),
             SGFlagRow(SGL(@"settings.labs.sleep_options_sheet.title", @"Options sheet"), @"ios-feature-sleeptimer.use_options_sheet"),
         ], SGL(@"settings.labs.sleep_options_sheet.footer", @"Options sheet is always on in Redesigned UI.")),
@@ -74,8 +75,8 @@ UIViewController *SGLabsPage(void) {
 }
 
 SGModSection *SGDJLabsSection(void) {
-    return known(@[SGSection(SGL(@"settings.labs.title", @"Labs"), @[
-        SGFlagRow(SGL(@"settings.labs.dj_auto_mix.title", @"Auto mix"), @"ios-playlistcuration-mats.auto_mix_enabled_for_dj"),
-        SGFlagRow(SGL(@"settings.labs.dj_auto_mix_menu.title", @"Auto mix in the context menu"), @"ios-playlistcuration-mats.dj_auto_mix_context_menu_enabled"),
-    ])]).firstObject;
+    return known(@[SGNotedSection(SGL(@"settings.artist.spotify_own.header", @"Spotify's own"), @[
+        SGFlagRow(SGL(@"settings.labs.spotify_mix", @"Spotify’s auto mix in DJ"), @"ios-playlistcuration-mats.auto_mix_enabled_for_dj"),
+        SGFlagRow(SGL(@"settings.labs.spotify_mix_menu", @"Spotify’s auto mix in the ⋯ menu"), @"ios-playlistcuration-mats.dj_auto_mix_context_menu_enabled"),
+    ], SGL(@"settings.flags.force_note", @"On forces this feature on. Off lets Spotify decide."))]).firstObject;
 }

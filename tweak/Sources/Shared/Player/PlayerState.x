@@ -1,6 +1,7 @@
 // PlayerState.h names the hooks and why they are the ones.
 #import "Core/SGCore.h"
 #import "PlayerState.h"
+#import "PlayerVoice.h"
 #import <os/lock.h>
 #import <stdatomic.h>
 #import <math.h>
@@ -91,8 +92,9 @@ id SGPlayerAdvanceRepeat(id<SPTPlayer> player, SPTPlayerOptions *options) {
     }
     if (track) return [player setRepeatingTrack:YES];
     if (context) return [player setRepeatingContext:YES];
-    id result = options.repeatingTrack && allowTrack ? [player setRepeatingTrack:NO] : nil;
-    return allowContext ? [player setRepeatingContext:NO] : result;
+    id contextResult = allowContext ? [player setRepeatingContext:NO] : nil;
+    id trackResult = options.repeatingTrack && allowTrack ? [player setRepeatingTrack:NO] : nil;
+    return allowContext ? contextResult : trackResult;
 }
 
 static NSHashTable<id<SGPlayerStateObserver>> *sg_reportObservers, *sg_upNextObservers, *sg_changeObservers;
@@ -398,7 +400,7 @@ id SGPlayer(void) {
 - (void)player:(id)player stateDidChange:(id)state {
     void (*imp)(id, SEL, id, id) = &%orig;
     platformCallback(self, player, state, ^(id platform, id source, id shown) {
-        imp(platform, @selector(player:stateDidChange:), source, shown);
+        imp(platform, @selector(player:stateDidChange:), source, SGPlayerVoiceShown(shown));
     });
     static dispatch_once_t once;
     dispatch_once(&once, ^{

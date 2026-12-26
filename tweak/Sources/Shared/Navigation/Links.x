@@ -91,14 +91,14 @@ SGLinkRoute SGSpotifyURIRoute(NSURL *uri, NSString **via) {
             NSURL *remapped = sg_send1(linkHandler, @"remapURI:", clean);
             if ([remapped isKindOfClass:NSURL.class] && ![remapped isEqual:clean]) {
                 taker = takerFor(handlers, remapped, &asked);
-                if (taker) taker = [NSString stringWithFormat:@"remap %@ %@", remapped.absoluteString, taker];
+                if (taker) taker = [@"remap " stringByAppendingString:taker];
             }
         }
         if (!asked) return SGLinkRouteUnknown;
         if (via) *via = taker;
         return taker ? SGLinkRouteOpens : SGLinkRouteNone;
     } @catch (NSException *e) {
-        SGLog(@"links: asking about %@ threw %@", uri, e.reason);
+        SGLog(@"links: asking for handler threw %@", e.name);
         return SGLinkRouteUnknown;
     }
 }

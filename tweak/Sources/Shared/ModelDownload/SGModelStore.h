@@ -1,11 +1,10 @@
 // Files that a feature runs on and the listener downloads by choice: Karaoke's voice models (Shared/Sing/SGSingModel.m)
-// and Vitrine DJ's song matches (Shared/VitrineDJ/SGDJMatches.m). A store has one or more models, of which one is
+// and Retrine DJ's song matches (Shared/VitrineDJ/SGDJMatches.m). A store has one or more models, of which one is
 // chosen, and downloads, keeps and removes each on its own. A choice can also be made of other models of the store, its
-// parts: it has no files of its own, is there when they all are, and downloads only the ones missing, one after the
-// other. SGModelPicker.h is the card that shows it.
+// parts: it has no files of its own, is there when they all are, and downloads only the ones missing.
 //
 // A model comes in file by file from its folder in the store's repo, each file kept only once its size and SHA-256
-// are the ones pinned in the code, and is then moved as a whole into Application Support/Vitrine/<store>/<folder>, which
+// are the ones pinned in the code, and is then moved as a whole into Application Support/Retrine/<store>/<folder>, which
 // backups leave out. Each model has its own staging folder, resume data and paused bytes. A dropped connection carries on
 // from where it stopped, three times per file, and a stopped download, or one that failed after that, keeps the file it was in the middle of
 // (NSURLSession's resume data, kept beside the staging folder) for the next one to carry on from. A resumed request is
@@ -41,7 +40,7 @@ typedef NS_ENUM(NSInteger, SGModelState) {
 
 @interface SGModelStore : NSObject
 // `models` stays the caller's. `repo` is an address that ends in a slash; `folder` the store's in Application
-// Support/Vitrine; `key` the setting that holds the chosen model's index, the first until one is chosen.
+// Support/Retrine; `key` the setting that holds the chosen model's index, the first until one is chosen.
 - (instancetype)initWithModels:(const SGModelFiles *)models count:(NSInteger)count repo:(NSString *)repo folder:(NSString *)folder key:(NSString *)key;
 @property (nonatomic, copy) NSString *notification;   // posted on the main thread whenever anything below changes
 @property (nonatomic, copy) NSString *tag;            // the log lines' prefix
@@ -92,9 +91,15 @@ typedef NS_ENUM(NSInteger, SGModelState) {
 // Over cellular and Low Data Mode networks too, which it otherwise waits out; for this model this launch.
 - (void)downloadOverCellular;
 - (void)cancel;
+- (void)carryOn;
 // The model with all its parts, or what came in of the ones missing while any is.
 - (void)remove;
 @end
+
+extern BOOL SGModelInBackground;
+void SGModelRegister(NSString *folder, SGModelStore *(*store)(void));
+void SGModelCarryOn(void);
+BOOL SGModelBackgroundEvents(NSString *identifier, void (^done)(void));
 
 // Deletes what of `urls` is there, adding the bytes freed to `freed`; whether there was any. Any thread.
 BOOL SGModelRemoveFiles(NSArray<NSURL *> *urls, long long *freed);

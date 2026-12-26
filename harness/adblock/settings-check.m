@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import "Shared/Flags/Flags.h"
+#import "Shared/Player/EpisodeStep.h"
 #define SGL(key, fallback) (fallback)
 #define SGRestartNote nil
 @class UIViewController;
@@ -24,8 +25,10 @@
 @interface SGModPage : UIViewController
 @property NSArray<SGModSection *> *sections;
 - (instancetype)initWithTitle:(NSString *)title intro:(NSString *)intro sections:(NSArray *)sections footer:(NSString *)footer;
+- (void)tick;
 @end
 @implementation SGModPage
+- (void)tick {}
 - (instancetype)initWithTitle:(NSString *)title intro:(NSString *)intro sections:(NSArray *)sections footer:(NSString *)footer {
     if ((self = [super init])) _sections = sections;
     return self;
@@ -45,10 +48,13 @@ static SGModRow *SGPageRow(NSString *title, UIViewController *(^page)(void)) {
 static SGModRow *SGStatRow(NSString *title, NSString *(^value)(void)) {
     SGModRow *row = [SGModRow new]; row.title = title; row.value = value; return row;
 }
-static SGModRow *SGActionRow(NSString *title, NSString *detail, void (^action)(void)) {
+static void (^confirmation)(void);
+static void SGAskToErase(NSString *title, NSString *message, NSString *button, void (^then)(void)) { confirmation = then; }
+static SGModRow *SGEraseRow(NSString *title, NSString *detail, void (^action)(void)) {
     SGModRow *row = [SGModRow new]; row.title = title; row.action = action; return row;
 }
 #define SGSearchIdentified(row, identifier) (row)
+static SGModRow *SGSearchKeywords(SGModRow *row, NSString *terms) { return row; }
 #define SGWithSymbol(row, symbol) (row)
 #define SGOptionRow(title, subtitle, key) SGFlagRow(title, key)
 #define SGKeyFakePremium @"premium"
@@ -58,8 +64,9 @@ static SGModRow *SGActionRow(NSString *title, NSString *detail, void (^action)(v
 static SGModSection *SGSponsorBlockSettingsSection(void) { return SGSection(nil, @[]); }
 static SGModRow *SGTrimSilenceRow(void) { return SGFlagRow(@"Trim silence", @"trim"); }
 static SGModRow *SGTrimSavedRow(void) { return SGStatRow(@"Time saved by trimming", ^{ return @"0 s"; }); }
+static SGModRow *SGEpisodeStepRow(void) { return SGFlagRow(@"Rewind after a pause", SGKeyEpisodeStep); }
 static SGModSection *SGPrivacySection(void) { return SGSection(nil, @[]); }
-static SGModSection *SGPrivacyCountersSection(void) { return SGSection(nil, @[SGStatRow(@"Telemetry fixture", ^{ return @"4"; })]); }
+static SGModSection *SGPrivacyCountersSection(void (^reset)(void)) { return SGSection(nil, @[SGStatRow(@"Telemetry fixture", ^{ return @"4"; })]); }
 static NSArray *SGAdBlockLabels(void) { return @[@"Requests"]; }
 static NSUInteger ads = 7;
 static NSUInteger SGAdBlockCount(NSString *label) { return ads; }
@@ -84,8 +91,15 @@ int main(void) {
             : @[@"ios-feature-shuffletoggleupsell.is_enabled_pt2", @"ios-feature-nowplaying-modes.video_first_shuffle_upsell_enabled"];
         if (![keys isEqualToArray:expected]) { NSLog(@"FAIL unavailable upsell row: %@", keys); return 1; }
         SGModPage *settings = (id)SGAdsSettingsPage();
+        BOOL hasRewind = NO;
+        SGModPage *podcasts = (id)SGPodcastsSettingsPage();
+        for (SGModSection *section in podcasts.sections) {
+            NSArray *rowKeys = [section.rows valueForKey:@"key"];
+            if ([rowKeys containsObject:@"trim"] && [rowKeys containsObject:@"spotifyglass.episodeStep"]) hasRewind = YES;
+        }
+        if (!hasRewind) { NSLog(@"FAIL rewind missing from podcast settings"); return 1; }
         SGModRow *link = settings.sections.lastObject.rows.firstObject;
-        if (![link.title isEqual:@"Blocked statistics"] || ![link.value() isEqual:@"Ads 7 · Telemetry 4"]) {
+        if (![link.title isEqual:@"Blocked so far"] || ![link.value() isEqual:@"Ads 7 · Telemetry 4"]) {
             NSLog(@"FAIL statistics link or counter summary"); return 1;
         }
         SGModPage *statistics = (id)link.page();
@@ -94,6 +108,8 @@ int main(void) {
             NSLog(@"FAIL grouped ad and telemetry statistics"); return 1;
         }
         adRows.lastObject.action();
+        if (!confirmation || ads != 7) { NSLog(@"FAIL reset before confirmation"); return 1; }
+        confirmation();
         if (![link.value() isEqual:@"Ads 0 · Telemetry 4"]) { NSLog(@"FAIL independent ad reset"); return 1; }
         printf("PASS upsell settings %s\n", getenv("SPOTIFY_920") ? "9.2.0" : "9.1.90");
     }

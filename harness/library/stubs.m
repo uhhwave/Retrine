@@ -1,4 +1,6 @@
 #import "../shared/redesigned-page-stubs.m"
+BOOL SGRLibraryPinnedRowAvailable(void) { return NO; }
+void SGRLookDressHeader(UIView *header) {}
 #import "../album/motion-player-double.h"
 #import "../shared/placeholder-artwork.m"
 #import "../shared/no-music-spectrum.h"

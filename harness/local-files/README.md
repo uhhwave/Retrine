@@ -34,8 +34,8 @@ It does not cover Spotify's image-loader hook or metadata consumers, the lyrics 
 (`Shared/Lyrics/KaraokeSource.x`) or the Imported lyrics files page.
 
 Cover Save writes a fresh UUID JPEG synchronously on main, publishes its reference, then removes the
-previous file in the same turn. Picker work already limits the image to 1200 pixels off main.
-The check verifies bounded main-thread encoding, legacy UUID loading, reference-before-removal,
+previous file in the same turn. Picker work limits the image to 1200 pixels and encodes it off main.
+The check verifies bounded background encoding, legacy UUID loading, reference-before-removal,
 and a changed cover URL on every replacement. There is no sweep or deterministic naming.
 Unavailable/invalid/protected initial cache reads still recover later.
 Cover loading remains asynchronous. `now-playing.m` runs the real Logos observer with a

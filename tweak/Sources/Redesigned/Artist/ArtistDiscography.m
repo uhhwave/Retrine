@@ -349,10 +349,9 @@ static void presentEditor(UIAlertController *sheet, UIView *anchor) {
     SGOpenSpotifyURI([NSURL URLWithString:[_artist stringByAppendingString:@":releases"]]);
 }
 - (void)overridesChanged:(NSNotification *)note {
-    if (![note.object isEqual:_artist]) return;
-    [self localChanged];
-}
-- (void)localChanged {
+    if ([note.name isEqual:SGLocalMusicIndexDidChangeNotification]) {
+        if (!SGRArtistReleaseOverrides(_artist)[@"local"]) return;
+    } else if (![note.object isEqual:_artist]) return;
     [self projectReleases];
     [self refresh];
 }
@@ -390,6 +389,8 @@ static void presentEditor(UIAlertController *sheet, UIView *anchor) {
         }
     }
     for (SGSpotifyRelease *source in sources) {
+        // Guest appearances outside the shelves are unbounded and only used by search.
+        if (!_pending && source.featured && ![_albums containsObject:source.uri]) continue;
         if (!source.title.length) continue;
         NSDictionary *edit = page[@"releases"][source.uri];
         NSString *type = edit[@"type"];
@@ -458,7 +459,7 @@ static void presentEditor(UIAlertController *sheet, UIView *anchor) {
     [self projectReleases];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(overridesChanged:)
         name:SGRArtistReleaseOverridesDidChange object:nil];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(localChanged)
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(overridesChanged:)
         name:SGLocalMusicIndexDidChangeNotification object:SGLocalMusicStore.sharedStore];
     if (SGRArtistReleaseOverrides(_artist)[@"local"]) [SGLocalMusicStore.sharedStore reload];
     for (ReleaseKind kind = _includesFeatured ? Latest : Albums; kind <= Mixtapes; kind++) {
@@ -573,6 +574,7 @@ static void presentEditor(UIAlertController *sheet, UIView *anchor) {
             [missing addObject:item.uri];
         }
         _pending = SGSpotifyReleaseBatches(missing, SGSpotifyAlbumBatchSize);
+        if (_pending.count) [self projectReleases];
     }
     if (!_pending.count && !_tracks) [self queueTracks];
     NSArray *batch = _pending.firstObject;

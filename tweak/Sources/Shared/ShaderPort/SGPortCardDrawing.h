@@ -25,7 +25,7 @@ typedef CGImageRef (^SGPortCardCoverProvider)(void);
 @property(nonatomic, readonly) BOOL coverOnly;
 - (instancetype)initWithStyle:(NSDictionary *)style dimArtwork:(BOOL)dimArtwork cover:(SGPortCardCoverProvider)cover
                           title:(NSString *)title artist:(NSString *)artist album:(NSString *)album
-                       fontsURL:(NSURL *)fontsURL;
+                    fontFolders:(NSArray<NSURL *> *)fontFolders;
 - (void)requestCue:(SGPortCardCueText *)cue identifier:(NSString *)identifier
            current:(BOOL (^)(void))current reply:(void (^)(CGImageRef image))reply;
 @end

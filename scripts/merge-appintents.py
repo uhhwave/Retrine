@@ -11,6 +11,9 @@ supported IPAs have metadata: each list and table gets ours added, and the rest
 import json
 from contextlib import nullcontext
 import os
+from pathlib import Path
+import plistlib
+import runpy
 import shutil
 import subprocess
 import sys
@@ -47,11 +50,32 @@ def merge(key):
 
 merged = added if theirs is None else {**theirs, **{key: merge(key) for key in added}}
 
+load_strings = runpy.run_path(str(Path(__file__).with_name("patch-infoplist-ko.py")))["load_strings"]
+resources = Path(ours).parent
+tables = {}
+with nullcontext(None) if folder else zipfile.ZipFile(ipa) as archive:
+    host = Path(ipa) if folder else zipfile.Path(archive)
+    for locale in resources.glob("*.lproj"):
+        for name in ("AppShortcuts.strings", "RetrineDJ.strings"):
+            entry = f"{app_dir}{locale.name}/{name}"
+            existing = host / entry
+            raw = (locale / name).read_bytes()
+            if existing.exists():
+                # Spotify's own shortcuts and translations take precedence on any shared key.
+                original = load_strings(existing.read_bytes())
+                raw = plistlib.dumps({**load_strings(raw), **original}, fmt=plistlib.FMT_BINARY)
+            tables[entry] = raw
+
 with (nullcontext(ipa) if folder else tempfile.TemporaryDirectory()) as tmp:
     os.makedirs(os.path.join(tmp, os.path.dirname(member)), exist_ok=True)
     with open(os.path.join(tmp, member), "w") as f:
         json.dump(merged, f)
     entries = [member]
+    for entry, raw in tables.items():
+        target = Path(tmp, entry)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(raw)
+        entries.append(entry)
     if theirs is None:
         shutil.copy(os.path.join(ours, "version.json"), os.path.join(tmp, version))
         entries.append(version)

@@ -16,6 +16,27 @@ static void stored(NSArray *releases, BOOL betas) {
     SGPrefsChanged();
 }
 
+static void checkReleaseAssets(void) {
+    NSString *kit = @"023f1766c82a2ed42dfc5e9377072b392525a95f402699a5ded1a2d5dae76291";
+    NSString *checksum = @"b0b2ee478bc385bc6999604e38c796d35b5431795a5074ca97a793647da665c1";
+    NSDictionary *archive = @{@"name":@"retrine-prebuilt-kit.tar.gz", @"digest":[@"sha256:" stringByAppendingString:kit]};
+    NSDictionary *sidecar = @{@"name":@"retrine-prebuilt-kit.tar.gz.sha256", @"digest":[@"sha256:" stringByAppendingString:checksum]};
+    NSDictionary *invalid = @{@"name":@"retrine-prebuilt-kit.tar.gz", @"digest":@"sha256:no"};
+    NSArray *reply = @[
+        @{@"tag_name":@"v1.0.5-beta.3", @"assets":@[sidecar, archive]},
+        @{@"tag_name":@"v1.0.4", @"assets":@[archive]},
+        @{@"tag_name":@"v1.0.3", @"assets":@[sidecar, invalid]},
+        @{@"tag_name":@"v1.0.2", @"assets":@[archive, sidecar, archive]},
+    ];
+    stored(@[], YES);
+    stored(SGUpdateReleasesFrom([NSJSONSerialization dataWithJSONObject:reply options:0 error:NULL]), YES);
+    NSArray<SGUpdateRelease *> *releases = SGUpdateReleases();
+    HARNESS_CHECK(releases.count == 4);
+    HARNESS_CHECK([releases.firstObject.kitDigests[@"retrine-prebuilt-kit.tar.gz"] isEqual:kit]);
+    HARNESS_CHECK([releases.firstObject.kitDigests[@"retrine-prebuilt-kit.tar.gz.sha256"] isEqual:checksum]);
+    HARNESS_CHECK(!releases[1].kitDigests && !releases[2].kitDigests && !releases[3].kitDigests);
+}
+
 int main(void) {
     @autoreleasepool {
         HARNESS_CHECK(!SGBuildIsBeta());
@@ -43,11 +64,13 @@ int main(void) {
         stored(@[@{@"version":@"2", @"url":@"https://github.com.example/test",
                    @"notes":@"* Bad ([abcdef](tel:123))\n* Good ([123abc](https://github.com/owner/repo/commit/123abc))"}], NO);
         SGUpdateRelease *release = SGUpdateNewestRelease();
+        HARNESS_CHECK(!release.kitDigests);
         HARNESS_CHECK(!release.url && !release.changes.firstObject.url);
         HARNESS_CHECK([release.changes.lastObject.url isEqual:@"https://github.com/owner/repo/commit/123abc"]);
         NSData *tags = [@"[{\"tag_name\":\"v1.0\"},{\"tag_name\":\"v2\"},{\"tag_name\":\"v1.0.0\"}]" dataUsingEncoding:NSUTF8StringEncoding];
         NSArray *versions = [SGUpdateReleasesFrom(tags) valueForKey:@"version"];
         HARNESS_CHECK(([versions isEqual:@[@"2", @"1.0", @"1.0.0"]]));
+        checkReleaseAssets();
 
         // Korean screens read the notes above the English marker, every other language the English below it.
         BOOL korean = [NSProcessInfo.processInfo.arguments containsObject:@"ko"];

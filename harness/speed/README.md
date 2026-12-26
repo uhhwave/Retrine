@@ -34,6 +34,11 @@ the 48 kHz mixer drained 1.92x with both chains started (both outputs pulled it)
 
     xcrun simctl launch --console-pty <udid> com.vojta.speedharness two
 
+`change` renders marked blocks at 1.5x. It checks that reading a late state from the previous song does not reset the
+new song's position and that displaying the DJ at zero seconds does not interrupt the underlying song clock.
+
+    xcrun simctl launch --console-pty <udid> com.vojta.speedharness change
+
 Last it sets the sleep timer's gain (`SGPlayerSetGain`) to 0.25 and back to 1, and each line reads the loudest
 sample the speaker unit played over the step's last second, through a notify the harness adds after the mod's:
 0.05 at 1, 0.0125 at 0.25.

@@ -3,3 +3,4 @@
 #define SGTopController SGPageStyleTopController
 #define SGPresentPopover SGPageStylePresentPopover
 #import "../tweak/Sources/Settings/SGPageStyle.m"
+#import "shared/settings-bars.m"

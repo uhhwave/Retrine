@@ -4,18 +4,20 @@
 #import "Settings/SGPageStyle.h"
 #import "Core/SGCore.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
-#import <CommonCrypto/CommonDigest.h>
+#import "Pack.h"
 
 @interface SGCloverImporter : NSObject <UIDocumentPickerDelegate>
 @property (nonatomic) BOOL busy;
+@property (nonatomic) BOOL forBar;
+@property (nonatomic, copy) dispatch_block_t refreshed;
 @end
 
 // Only commit after the same parser and GPU pipeline used by the player accept it.
-static SGPortShader *installFile(NSURL *url, NSString **problem) {
+static SGPortShader *installFile(NSURL *url, BOOL forBar, NSString **problem) {
     NSString *ext = url.pathExtension.lowercaseString;
     NSNumber *size = nil;
     if (![url getResourceValue:&size forKey:NSURLFileSizeKey error:nil] || !size.unsignedLongLongValue ||
-        size.unsignedLongLongValue > 8*1024*1024) {
+        size.unsignedLongLongValue > CloverShaderBytes) {
         *problem = SGL(@"clover.import.size", @"Choose a readable, non-empty file up to 8 MB."); return nil;
     }
     NSError *error = nil;
@@ -40,38 +42,34 @@ static SGPortShader *installFile(NSURL *url, NSString **problem) {
     }
     @try {
         if (![data writeToURL:file options:NSDataWritingAtomic error:&error]) { *problem = error.localizedDescription; return nil; }
-        SGPortShader *shader = SGShaderPortRead(file, SGShaderPortSpotPlayer);
+        SGPortShader *shader = SGShaderPortRead(file, forBar ? SGShaderPortSpotTabBar : SGShaderPortSpotPlayer);
         if (!shader || shader.problem) {
             *problem = shader.problem ?: SGL(@"clover.import.manifest", @"A manifest alone cannot run. Select a WGSL draft ZIP or a Workshop JSON containing generated Metal.");
             return nil;
         }
-        if (shader.spot == SGShaderPortSpotTabBar) { *problem = SGL(@"clover.import.tabbar", @"The tab bar only supports its built-in shader."); return nil; }
+        if (forBar && shader.spot != SGShaderPortSpotTabBar) {
+            *problem = SGL(@"clover.library.kind", @"Unknown shader kind.");
+            return nil;
+        }
         if (!shader.lockStyle) {
             SGPortRenderer *renderer = [[SGPortRenderer alloc] initWithShader:shader];
             if (!renderer || renderer.problem) { *problem = renderer.problem ?: SGL(@"clover.import.metal", @"Metal is unavailable."); return nil; }
         }
         // Keep imported sources separate so a JSON package can never become a
         // sidecar for a same-named .metal file or overwrite a manual import.
-        NSURL *dir = [[NSURL fileURLWithPath:SGShaderPortImportDir() isDirectory:YES]
-            URLByAppendingPathComponent:[ext isEqual:@"json"] ? @"CloverPackages" : @"CloverMetal" isDirectory:YES];
-        // Workshop downloads often share a filename (e.g. shader.json).
-        if ([shader.identifier hasPrefix:@"workshop:"] || shader.lockStyle) {
-            NSData *key = [shader.identifier dataUsingEncoding:NSUTF8StringEncoding];
-            unsigned char hash[CC_SHA256_DIGEST_LENGTH];
-            CC_SHA256(key.bytes,(CC_LONG)key.length,hash);
-            NSMutableString *base = [NSMutableString stringWithFormat:@"%ld-",(long)shader.spot];
-            for (int i=0;i<16;i++) [base appendFormat:@"%02x",hash[i]];
-            name = [base stringByAppendingPathExtension:ext];
-            if (shader.imageFiles.count) {
-                NSMutableDictionary *package = [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:&error];
-                if (![package isKindOfClass:NSDictionary.class]) {
-                    *problem = error.localizedDescription ?: SGL(@"clover.library.package", @"Invalid package or missing generated Metal source.");
-                    return nil;
-                }
-                package[@"cloverAssetStem"] = stem;
-                data = [NSJSONSerialization dataWithJSONObject:package options:0 error:&error];
-                if (!data) { *problem = error.localizedDescription; return nil; }
+        NSString *folder = [ext isEqual:@"json"] ? (forBar ? SGPortBarPackages : @"CloverPackages")
+                                                  : (forBar ? SGPortBarMetal : @"CloverMetal");
+        NSURL *dir = [[NSURL fileURLWithPath:SGShaderPortImportDir() isDirectory:YES] URLByAppendingPathComponent:folder isDirectory:YES];
+        name = SGShaderPortFileName(shader, name);
+        if (shader.imageFiles.count && [shader.identifier hasPrefix:@"workshop:"]) {
+            NSMutableDictionary *package = [NSJSONSerialization JSONObjectWithData:data options:NSJSONReadingMutableContainers error:&error];
+            if (![package isKindOfClass:NSDictionary.class]) {
+                *problem = error.localizedDescription ?: SGL(@"clover.library.package", @"Invalid package or missing generated Metal source.");
+                return nil;
             }
+            package[@"cloverAssetStem"] = stem;
+            data = [NSJSONSerialization dataWithJSONObject:package options:0 error:&error];
+            if (!data) { *problem = error.localizedDescription; return nil; }
         }
         if (![manager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:&error] ||
             ![data writeToURL:[dir URLByAppendingPathComponent:name] options:NSDataWritingAtomic error:&error]) {
@@ -83,24 +81,49 @@ static SGPortShader *installFile(NSURL *url, NSString **problem) {
     }
 }
 
+static NSString *packSummary(CloverPack *pack) {
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    if (pack.player) [lines addObject:[NSString stringWithFormat:@"%@: %lu", SGL(@"clover.settings.player", @"Player shader"), (unsigned long)pack.player]];
+    if (pack.lyrics) [lines addObject:[NSString stringWithFormat:@"%@: %lu", SGL(@"clover.settings.lyrics", @"Lyrics shader"), (unsigned long)pack.lyrics]];
+    if (pack.lockScreen) [lines addObject:[NSString stringWithFormat:@"%@: %lu", SGL(@"clover.settings.lock", @"Lock Screen shader"), (unsigned long)pack.lockScreen]];
+    if (pack.tabBar) [lines addObject:[NSString stringWithFormat:@"%@: %lu", SGL(@"settings.tabbar.shader.title", @"Tab bar shader"), (unsigned long)pack.tabBar]];
+    if (pack.failed) [lines addObject:[NSString stringWithFormat:SGL(@"clover.pack.failed", @"Not imported: %lu"), (unsigned long)pack.failed]];
+    if (pack.problem) [lines addObject:pack.problem];
+    if ((pack.player || pack.lyrics || pack.lockScreen) && !SGShaderPortOn()) [lines addObject:SGL(@"clover.pack.enable", @"Enable Clover to use these shaders.")];
+    return [lines componentsJoinedByString:@"\n"];
+}
+
 @implementation SGCloverImporter
 - (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
     NSURL *url = urls.firstObject;
     if (!url || self.busy) return;
     self.busy = YES;
+    BOOL forBar = self.forBar;
+    dispatch_block_t refreshed = self.refreshed;
+    self.refreshed = nil;
     NSThread *worker = [[NSThread alloc] initWithBlock:^{ @autoreleasepool {
         NSString *problem = nil;
-        SGPortShader *shader = installFile(url, &problem);
+        CloverPack *pack = nil;
+        if (!forBar && [url.pathExtension.lowercaseString isEqual:@"zip"]) {
+            NSData *zip = [NSData dataWithContentsOfURL:url options:NSDataReadingMappedAlways error:nil];
+            pack = CloverInstallPack(zip, &problem);
+        }
+        SGPortShader *shader = pack || problem ? nil : installFile(url, forBar, &problem);
+        [NSFileManager.defaultManager removeItemAtURL:url error:nil];
         dispatch_block_t showResult = ^{
             self.busy = NO;
-            NSString *spot = shader.spot == SGShaderPortSpotLyrics ? SGL(@"clover.settings.lyrics", @"Lyrics shader") :
+            if (shader && refreshed) refreshed();
+            BOOL enabled = shader.spot == SGShaderPortSpotTabBar || SGShaderPortOn();
+            NSString *spot = shader.spot == SGShaderPortSpotTabBar ? SGL(@"settings.tabbar.shader.title", @"Tab bar shader") :
+                shader.spot == SGShaderPortSpotLyrics ? SGL(@"clover.settings.lyrics", @"Lyrics shader") :
                 shader.spot == SGShaderPortSpotLockScreen ? SGL(@"clover.settings.lock", @"Lock Screen shader") : SGL(@"clover.settings.player", @"Player shader");
-            NSString *message = shader ? [NSString stringWithFormat:SGShaderPortOn()
+            NSString *message = pack ? packSummary(pack) : shader ? [NSString stringWithFormat:enabled
                 ? SGL(@"clover.import.added", @"Added %@ to %@.")
                 : SGL(@"clover.import.disabled", @"Added %@ to %@. Enable Clover to use it."), shader.name, spot] : problem;
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:shader ? SGL(@"clover.import.success", @"Imported") : SGL(@"clover.import.failure", @"Import failed")
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:pack ? SGL(@"clover.pack.success", @"Shader pack imported") :
+                shader ? SGL(@"clover.import.success", @"Imported") : SGL(@"clover.import.failure", @"Import failed")
                 message:message preferredStyle:UIAlertControllerStyleAlert];
-            if (shader && SGShaderPortOn()) {
+            if (shader && enabled) {
                 [alert addAction:[UIAlertAction actionWithTitle:SGL(@"clover.import.use", @"Use now") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
                     SGShaderPortSetPick(shader.spot,shader.identifier);
                 }]];
@@ -117,7 +140,7 @@ static SGPortShader *installFile(NSURL *url, NSString **problem) {
             present();
         };
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (!shader) return showResult();
+            if (!shader && !pack) return showResult();
             SGShaderPortReloadLibrary();
             SGShaderPortWhenReady(showResult);
         });
@@ -129,10 +152,12 @@ static SGPortShader *installFile(NSURL *url, NSString **problem) {
 }
 @end
 
-void SGShaderPortImport(void) {
+void SGShaderPortImport(BOOL forBar, dispatch_block_t refreshed) {
     static SGCloverImporter *delegate;
     if (!delegate) delegate = [SGCloverImporter new];
     if (delegate.busy) return;
+    delegate.forBar = forBar;
+    delegate.refreshed = refreshed;
     UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc]
         initForOpeningContentTypes:@[UTTypeData] asCopy:YES];
     picker.delegate = delegate;

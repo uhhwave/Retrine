@@ -10,6 +10,7 @@ static void moveVolumeFinger(UITouch *finger, CGPoint to, dispatch_block_t arriv
     SGRDeferredPhoto *photo = [SGRDeferredPhoto new];
     __block BOOL imported = NO;
     id video = [NSClassFromString(@"_TtC22NowPlaying_ElementsKit14VideoElementUI") new];
+    UIView *surface = SGRHarnessVideoSurface();
     void (^pick)(SGRPlayerBackgroundKind) = ^(SGRPlayerBackgroundKind kind) { SGRSelectPlayerBackground(kind, nil, nil); };
     seedWallpaper();
     __block BOOL photoReady = NO;
@@ -23,12 +24,12 @@ static void moveVolumeFinger(UITouch *finger, CGPoint to, dispatch_block_t arriv
             HARNESS_CHECK(field.flows == colors && !field.fluid && !sg_canvasServed);
             pick(SGRPlayerBackgroundBlack);
             HARNESS_CHECK(SGRPlayerArtworkBackground() == initial);
-            [video videoSurfaceDidAttachVideo:nil];
+            [video videoSurfaceDidAttachVideo:surface];
             pick(SGRPlayerBackgroundAnimated);
             HARNESS_CHECK(SGRHarnessMotionTickets().count == 0);
         }],
         @[@0, ^{
-            [video videoSurfaceDidDetachVideo:nil];
+            [video videoSurfaceDidDetachVideo:surface];
             HARNESS_CHECK(SGRHarnessMotionTickets().count == 0);
         }],
         @[@0, ^{
@@ -348,9 +349,36 @@ static SGModRow *shownRow(SGModPage *page, NSString *title) {
         @[PLAYER_GATE(root.presentedViewController && !root.presentedViewController.transitionCoordinator), ^{
             UINavigationController *nav = (id)root.presentedViewController;
             page = (id)nav.topViewController;
-            HARNESS_CHECK([page.title isEqual:@"Background & Visualizer"] && page.view.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
-            HARNESS_CHECK(nav.sheetPresentationController.prefersGrabberVisible && !nav.sheetPresentationController.largestUndimmedDetentIdentifier);
-            HARNESS_CHECK([nav.sheetPresentationController.selectedDetentIdentifier isEqual:UISheetPresentationControllerDetentIdentifierMedium]);
+            HARNESS_CHECK([page.title isEqual:@"Customize Player"] && page.view.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+            HARNESS_CHECK(nav.sheetPresentationController.prefersGrabberVisible && [nav.sheetPresentationController.largestUndimmedDetentIdentifier isEqual:@"underCover"]);
+            HARNESS_CHECK([nav.sheetPresentationController.selectedDetentIdentifier isEqual:@"underCover"]);
+            SGModRow *shape = shownRow(page, @"Cover shape"), *size = shownRow(page, @"Cover size");
+            UIView *cover = SGRPlayerShowingCover();
+            HARNESS_CHECK(cover && shape && size);
+            CGFloat full = cover.transform.a;
+            shape.setSegmentIndex(1);
+            size.setNumber(80);
+            HARNESS_CHECK(cover.layer.cornerRadius == 0 && fabs(cover.transform.a - full * 0.8) < 0.001);
+            size.setNumber(100);
+            shape.setSegmentIndex(0);
+            HARNESS_CHECK(cover.layer.cornerRadius == 12 && fabs(cover.transform.a - full) < 0.001);
+            SGModRow *style = shownRow(page, @"Player style");
+            HARNESS_CHECK(style);
+            style.setSegmentIndex(1);
+            [page refreshVisibility];
+            HARNESS_CHECK(firstOfClass(self.window, @"SGRSkinPrint").window &&
+                          !shownRow(page, @"Background") && !shownRow(page, @"Cover shape"));
+            style.setSegmentIndex(2);
+            HARNESS_CHECK(firstOfClass(self.window, @"SGRSkinRecord").window);
+            style.setSegmentIndex(4);
+            UIView *water = firstOfClass(self.window, @"SGRSkinWater");
+            [water layoutIfNeeded];
+            HARNESS_CHECK(water.window && water.userInteractionEnabled);
+            style.setSegmentIndex(3);
+            HARNESS_CHECK(firstOfClass(self.window, @"SGRSkinHandheld").window && !water.userInteractionEnabled);
+            style.setSegmentIndex(0);
+            [page refreshVisibility];
+            HARNESS_CHECK(!SGRPlayerSkinShowing());
             HARNESS_CHECK(shownRow(page, @"Background").menu.count == 7 && !shownRow(page, @"Speed"));
             pick(@"Background", @"Animated");
             pick(@"Song without a clip", @"Fluid");

@@ -27,6 +27,7 @@ animated-artwork object's request blocks, and redirects caches to a unique tempo
 The added checks exercise:
 
 - delayed posters after lyrics take ownership, after switching off, and after a same-title track change
+- lock motion clips cut ahead, promoted in both skip orders, and retained across fresh outgoing rewrites
 - plain → lyrics → plain generation changes
 - late animated-artwork capabilities without source re-downloads, polling or resend recursion
 - pending presentation cancellation when lyrics take ownership or artwork is switched off

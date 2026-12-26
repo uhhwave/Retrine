@@ -1,6 +1,11 @@
 #import <Foundation/Foundation.h>
 #import <Security/Security.h>
 
+NSString *SGKeychainRead(NSString *service, NSString *account);
+OSStatus SGKeychainStore(NSString *service, NSString *account, NSString *value);
+NSArray<NSString *> *SGKeychainAccounts(NSString *service);
+BOOL SGKeychainForget(NSString *service);
+
 // Replace in place: failure to save a new key must not destroy the old one.
 static inline OSStatus SGStoreDeviceKey(NSDictionary *identity, NSString *key) {
     NSMutableDictionary *query = [identity mutableCopy];

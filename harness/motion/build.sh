@@ -38,6 +38,7 @@ xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi \
     -I ../../tweak/Sources/Shared/Haptics "$OUT/spotify-isrc.m" ../../tweak/Sources/Shared/Haptics/SGHapticTrack.m \
     ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionFollower.m ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionTicket.m ../../tweak/Sources/Core/SGLog.m \
     ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionCatalog.m "$OUT/language.o" -framework NaturalLanguage -Wl,-dead_strip \
+    ../../tweak/Sources/Shared/AnimatedArtwork/SGCatalogStore.m ../../tweak/Sources/Core/SGFolderLimit.m \
     ../../tweak/Sources/Shared/AnimatedArtwork/SGMotionClip.m ../../tweak/Sources/Shared/AdBlock/Protobuf.m \
     ../../tweak/Sources/Shared/AnimatedArtwork/SGAlbumCovers.m ../../tweak/Sources/Shared/AnimatedArtwork/SGCoverMedia.m \
     -framework ImageIO -framework UniformTypeIdentifiers -o "$OUT/state-check"

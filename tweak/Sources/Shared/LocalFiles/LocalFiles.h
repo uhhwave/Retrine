@@ -40,8 +40,9 @@ NSDictionary<NSString *, id> *SGLocalFileTags(NSString *uri);
 NSDictionary<NSString *, id> *SGLocalFileEditFor(NSString *uri);
 // Stores the names (an empty or missing one, or one the file already has, falls back to the file's
 // own) and a new cover when `cover` is set; `keepCover` NO drops the stored one. The file's own names
-// with no cover remove the edit. Main thread; picker images are already bounded thumbnails.
-BOOL SGLocalFileSaveEdit(NSString *uri, NSDictionary<NSString *, NSString *> *names, UIImage *cover, BOOL keepCover);
+// with no cover remove the edit. Main thread; cover is encoded by SGLocalFileCoverData off main.
+BOOL SGLocalFileSaveEdit(NSString *uri, NSDictionary<NSString *, NSString *> *names, NSData *cover, BOOL keepCover);
+NSData *SGLocalFileCoverData(UIImage *thumbnail);
 // Call on main. Loads/decodes the current edited cover off main; completes on main with nil if
 // absent, unreadable, or replaced during the read. Consumers must also reject stale track/editor requests.
 void SGLocalFileLoadCover(NSString *uri, void (^completion)(UIImage *image));

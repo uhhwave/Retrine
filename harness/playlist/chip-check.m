@@ -394,7 +394,7 @@ __attribute__((objc_runtime_name("_TtC24ListUXPlatform_LayoutKit10ListLayout")))
 + (NSObject *)populate:(UICollectionView *)list tracks:(NSInteger)tracks prompts:(BOOL)prompts;
 @end
 
-static void checkRecommendations(UIView *host, NSInteger tracks, BOOL prompts, CGFloat end, CGFloat withEstimates) {
+static void checkRecommendations(UIView *host, UIContentSizeCategory category, NSInteger tracks, BOOL prompts, CGFloat end, CGFloat withEstimates) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     id saved = [defaults objectForKey:SGRKeyPlaylistHideRecommendations];
     SGSetEnabled(SGRKeyPlaylistHideRecommendations, YES);
@@ -411,6 +411,7 @@ static void checkRecommendations(UIView *host, NSInteger tracks, BOOL prompts, C
         }];
     UICollectionView *list = [[UICollectionView alloc] initWithFrame:CGRectMake(0, 0, 390, 844) collectionViewLayout:layout];
     list.traitOverrides.displayScale = 3;
+    list.traitOverrides.preferredContentSizeCategory = category;
     list.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     list.contentInset = UIEdgeInsetsMake(583, 0, 205, 0);
     list.accessibilityIdentifier = SGRPlaylistListIdentifier;
@@ -423,7 +424,8 @@ static void checkRecommendations(UIView *host, NSInteger tracks, BOOL prompts, C
         for (NSNumber *offset in @[@(-list.contentInset.top), @(-307), @(bottom - 107), @(bottom)]) {
             list.contentOffset = CGPointMake(0, offset.doubleValue);
             [list layoutIfNeeded];
-            HARNESS_CHECK(list.contentSize.height == end && list.contentOffset.y == offset.doubleValue);
+            if (list.contentSize.height != end || list.contentOffset.y != offset.doubleValue)
+                HARNESS_FAIL(@"%@ hidden: height %.1f expected %.1f, offset %.1f expected %@", category, list.contentSize.height, end, list.contentOffset.y, offset);
             for (NSIndexPath *path in list.indexPathsForVisibleItems) HARNESS_CHECK(path.section <= 1);
         }
         HARNESS_CHECK([list.indexPathsForVisibleItems containsObject:[NSIndexPath indexPathForItem:tracks-1 inSection:1]]);
@@ -433,7 +435,8 @@ static void checkRecommendations(UIView *host, NSInteger tracks, BOOL prompts, C
     [controller viewWillAppear:NO];
     list.contentOffset = CGPointMake(0, -list.contentInset.top);
     [list layoutIfNeeded];
-    HARNESS_CHECK(list.contentSize.height == withEstimates);
+    if (list.contentSize.height != withEstimates)
+        HARNESS_FAIL(@"%@ visible: height %.1f expected %.1f", category, list.contentSize.height, withEstimates);
     list.contentOffset = CGPointMake(0, withEstimates + list.contentInset.bottom - list.bounds.size.height);
     [list layoutIfNeeded];
     for (NSInteger section = 2; section < list.numberOfSections; section++)
@@ -588,12 +591,34 @@ static void checkDrawnCovers(UIView *host) {
     HARNESS_CHECK(blueCover(loader.delivered));
     [tile removeFromSuperview];
     UIImage *ocean = hero.picture.image;
+    NSDictionary *arguments = [prefs volatileDomainForName:NSArgumentDomain];
+    void (^style)(NSInteger) = ^(NSInteger value) {
+        NSMutableDictionary *domain = [arguments mutableCopy];
+        domain[SGRKeyPlaylistHeaderStyle] = @(value);
+        [prefs setVolatileDomain:domain forName:NSArgumentDomain];
+        SGPrefsChanged();
+        [layout setNeedsLayout];
+        [layout layoutIfNeeded];
+        [hero layoutIfNeeded];
+    };
     page.headerController = makeHeader(LocalFiles_LocalFilesHeaderImplFixture.class);
     page.headerController.formatListType = @"local-list";
     HARNESS_CHECK(page.headerController.headerHeight > 238 && makeHeader(SPTFreeTierPlaylistEncoreBaseHeaderControllerImplementation.class).headerHeight == 238);
-    [layout setNeedsLayout];
-    [layout layoutIfNeeded];
+    style(0);
     HARNESS_CHECK(!hero.hidden && hero.picture.image && hero.picture.image != ocean);
+    UIView *info = block.subviews.lastObject;
+    HARNESS_CHECK([info isKindOfClass:SGRHeaderInfo.class]);
+    CGRect art = hero.frame, text = info.frame;
+    CALayer *mask = hero.layer.mask;
+    CGFloat radius = hero.picture.superview.layer.cornerRadius;
+    for (NSInteger choice = 1; choice <= 2; choice++) {
+        style(choice);
+        HARNESS_CHECK(info.superview == block && CGRectEqualToRect(info.frame, text));
+        HARNESS_CHECK(!hero.hidden && CGRectEqualToRect(hero.frame, art) && hero.layer.mask == mask &&
+                      hero.picture.superview.layer.cornerRadius == radius);
+    }
+    [prefs setVolatileDomain:arguments forName:NSArgumentDomain];
+    SGPrefsChanged();
     HARNESS_CHECK([SGRPlaylistArtistCount([ArtistList new]) isEqual:@"7 songs • 1 release"]);
     [page.view removeFromSuperview];
     [prefs setObject:saved forKey:SGRKeyLikedStyle];
@@ -677,8 +702,10 @@ static void checkGlass(UIView *host) {
         exit(0);
     }
     checkEdges(self.view);
-    checkRecommendations(self.view, 11, NO, 764, 1276);
-    checkRecommendations(self.view, 1000, YES, 64060, 64636);
+    checkRecommendations(self.view, UIContentSizeCategoryLarge, 11, NO, 676, 1188);
+    checkRecommendations(self.view, UIContentSizeCategoryLarge, 1000, YES, 56060, 56636);
+    checkRecommendations(self.view, UIContentSizeCategoryAccessibilityMedium, 11, NO, 764, 1276);
+    checkRecommendations(self.view, UIContentSizeCategoryAccessibilityMedium, 1000, YES, 64060, 64636);
     checkMix(LegacyList.class, MixPage.class, YES);
     checkFreeToolbar(LegacyList.class);
     check(LegacyList.class, MockDefaultToolbarElement.class);

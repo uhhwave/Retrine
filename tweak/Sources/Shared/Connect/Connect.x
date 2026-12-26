@@ -12,8 +12,8 @@
 #import "Connect.h"
 
 // A resolve that fails or finds nothing to send to is tried again kFirstRetry later, doubling up to
-// kLastRetry; a browse that fails starts again after kBrowseRetry, doubling up to kLastBrowseRetry.
-static const NSTimeInterval kResolveTimeout = 5, kFirstRetry = 2, kLastRetry = 30, kBrowseRetry = 3, kLastBrowseRetry = 60;
+// kLastRetry; a browse that fails backs off to kLastBrowseRetry, then waits for new demand.
+static const NSTimeInterval kResolveTimeout = 5, kFirstRetry = 2, kLastRetry = 30, kBrowseRetry = 3, kLastBrowseRetry = 48;
 static NSHashTable *sg_pickers;
 static NSNotificationName const SGConnectPickerDemandChanged = @"SGConnectPickerDemandChanged";
 
@@ -101,8 +101,21 @@ static NSData *queryAddress(NSData *data) {
     [self update];
 }
 
-- (void)background { _foreground = NO; [self update]; }
-- (void)foreground { _foreground = YES; [self pathChanged]; }
+- (void)background {
+    _foreground = NO;
+    [_browseRetry invalidate];
+    _browseRetry = nil;
+    for (NSTimer *timer in _retries.allValues) [timer invalidate];
+    [_retries removeAllObjects];
+    [self update];
+}
+- (void)foreground {
+    _foreground = YES;
+    [self pathChanged];
+    for (NSString *name in _resolveDelays.allKeys) {
+        if (!_retries[name]) [self resolveAgain:_services[name]];
+    }
+}
 - (void)pathChanged {
     _denied = NO;
     _browseDelay = 0;
@@ -113,7 +126,7 @@ static NSData *queryAddress(NSData *data) {
     [self update];
 }
 - (void)pickerChanged {
-    if (_foreground && _browseRetry && sg_pickers.allObjects.count != 0) {
+    if (_foreground && _browseDelay && sg_pickers.allObjects.count != 0) {
         _browseDelay = 0;
         [_browseRetry invalidate];
         _browseRetry = nil;
@@ -132,9 +145,10 @@ static NSData *queryAddress(NSData *data) {
 }
 - (void)update {
     BOOL active = [self needed] && !_denied;
+    SGConnectSetBehind(!_foreground);
     SGConnectSetDiscoveryActive(active);
     if (!active) { _browseDelay = 0; [self stop]; return; }
-    if (!_browser && !_browseRetry) [self browse];
+    if (!_browser && !_browseRetry && !_browseDelay) [self browse];
 }
 - (void)browse {
     _services = [NSMutableDictionary dictionary];
@@ -180,16 +194,17 @@ static NSData *queryAddress(NSData *data) {
     _denied = code == kDNSServiceErr_PolicyDenied || code == NSNetServicesMissingRequiredConfigurationError;
     [self stop];
     if (_denied || ![self needed]) { [self update]; return; }
-    BOOL capped = _browseDelay >= kLastBrowseRetry;
+    if (_browseDelay >= kLastBrowseRetry) return;
     NSTimeInterval delay = _browseDelay > 0 ? MIN(_browseDelay * 2, kLastBrowseRetry) : kBrowseRetry;
     _browseDelay = delay;
-    if (!capped) SGLog(@"connect: Bonjour browse failed (%@), again in %.0f s", error[NSNetServicesErrorCode], delay);
+    if (!_foreground) return;
+    SGLog(@"connect: Bonjour browse failed (%@), again in %.0f s", error[NSNetServicesErrorCode], delay);
     __weak SGConnectBrowser *weakSelf = self;
     _browseRetry = [NSTimer scheduledTimerWithTimeInterval:delay repeats:NO block:^(NSTimer *timer) {
         SGConnectBrowser *browser = weakSelf;
         if (!browser) return;
         browser->_browseRetry = nil;
-        [browser update];
+        [browser browse];
     }];
 }
 
@@ -197,12 +212,10 @@ static NSData *queryAddress(NSData *data) {
 - (void)netServiceDidResolveAddress:(NSNetService *)service {
     if (_services[service.name] != service) return;
     NSMutableArray<NSData *> *addresses = [NSMutableArray array];
-    NSMutableArray<NSString *> *texts = [NSMutableArray array];
     for (NSData *data in service.addresses) {
         NSData *address = queryAddress(data);
         if (!address || [addresses containsObject:address]) continue;
         [addresses addObject:address];
-        [texts addObject:SGConnectAddressText(address.bytes)];
     }
     if (!addresses.count) {
         [self retry:service];
@@ -210,7 +223,7 @@ static NSData *queryAddress(NSData *data) {
     }
     [self cancelRetry:service.name];
     SGConnectSetReceiver(service.name, addresses);
-    SGLog(@"connect: %@ at %@", service.name, [texts componentsJoinedByString:@", "]);
+    SGLog(@"connect: a receiver resolved, %lu addresses, %lu receivers known", (unsigned long)addresses.count, (unsigned long)_services.count);
 }
 
 - (void)netService:(NSNetService *)service didNotResolve:(NSDictionary<NSString *, NSNumber *> *)error {
@@ -223,15 +236,21 @@ static NSData *queryAddress(NSData *data) {
     if (_services[service.name] == service) [self retry:service];
 }
 
+- (void)resolveAgain:(NSNetService *)service {
+    [service stop];
+    [service resolveWithTimeout:kResolveTimeout];
+}
+
 - (void)retry:(NSNetService *)service {
     NSString *name = service.name;
     NSNumber *last = _resolveDelays[name];
     NSTimeInterval delay = last ? MIN(last.doubleValue * 2, kLastRetry) : kFirstRetry;
     _resolveDelays[name] = @(delay);
     [_retries[name] invalidate];
+    if (!_foreground) return;
+    __weak SGConnectBrowser *weakSelf = self;
     _retries[name] = [NSTimer scheduledTimerWithTimeInterval:delay repeats:NO block:^(NSTimer *timer) {
-        [service stop];
-        [service resolveWithTimeout:kResolveTimeout];
+        [weakSelf resolveAgain:service];
     }];
 }
 

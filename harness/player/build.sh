@@ -18,6 +18,7 @@ fi
 mkdir -p "$OUT/gen" "$OUT/PlayerHarness.app"
 
 for f in Redesigned/Player/PlayerLyrics.x Redesigned/Player/PlayerLyricLine.x Redesigned/Player/PlayerArtwork.x Redesigned/Player/PlayerCoverSlot.x Redesigned/Player/PlayerMorph.x Redesigned/Player/PlayerFooter.x \
+         Redesigned/Theme/PlayerSkin.x \
          Redesigned/Player/PlayerScroll.x Redesigned/Player/PlayerField.x Redesigned/Player/PlayerMotion.x Redesigned/Player/PlayerLandscape.x Redesigned/Player/PlayerControls.x Redesigned/Player/PlayerHeader.x Redesigned/Player/PlayerCoverAccent.x Redesigned/Player/DJPlayer.x Redesigned/Player/PlayerMix.x Redesigned/Kit/SGRBridges.x \
          Redesigned/Kit/SGRAmoled.x Redesigned/NowPlayingBar/BarTransition.x Redesigned/NowPlaying/MoreSheetsGlass.x Shared/Player/AudioQuality.x Shared/Player/VideoSwitch.x Shared/AnimatedArtwork/SGListCoverHook.x Shared/AutoMix/SGTransitionCommands.x; do
     name=$(basename "$f" .x)
@@ -102,7 +103,7 @@ PY
 }
 # The chip-record and owner scenarios inspect the driver's floating-unit snapshots.
 compile -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O0 -DSG_DRIVER="${SG_DRIVER:-1}" -DSGR_FLUID_FRAME_PROBE -DSG_MEDIA_CLOCK=SGHarnessMediaTime \
-    -I"$SRC" -I"$SRC/Redesigned/Player" -I"$SRC/Redesigned/Kit" -I"$SRC/Shared/Player" -I"$SRC/Shared/AutoMix" -I"$OUT/gen" -I"$(dirname "$0")" -isysroot "$SDK" \
+    -I"$SRC" -I"$SRC/Redesigned/Player" -I"$SRC/Redesigned/Theme" -I"$SRC/Redesigned/Kit" -I"$SRC/Shared/Player" -I"$SRC/Shared/AutoMix" -I"$OUT/gen" -I"$(dirname "$0")" -isysroot "$SDK" \
     -include "$SRC/Core/SGLocalize.h" -DSG_FIXTURE_REAL_OVERLAY -I"$SRC/Shared/AnimatedArtwork" -I"$SRC/Redesigned/NowPlayingBar" -framework ImageIO \
     -Wno-deprecated-declarations \
     "${PLAYER_MAIN:-$(dirname "$0")/main.m}" "$(dirname "$0")/preview-tap-check.m" "$(dirname "$0")/../scene.m" "$(dirname "$0")/stubs.m" "$(dirname "$0")/../tabbar/touch.m" \
@@ -120,8 +121,15 @@ compile -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O0 -DSG_DRIVE
     "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SG*Glass*.m "$SRC"/Core/SGLocalize.m \
     "$SRC"/Core/SGBackdrop.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m "$SRC"/Core/SGFileHash.m "$SRC"/Core/SGOptionalWork.m \
     "$SRC"/Shared/Gestures/GestureHold.m \
+    "$SRC"/Redesigned/Player/PlayerLandscapeCover.m "$SRC"/Redesigned/Player/PlayerScrubber.m \
     "$SRC"/Shared/Player/SGPlayingArtwork.m \
+    "$SRC"/Redesigned/Player/PlayerTrackMotion.m \
+    "$SRC"/Redesigned/Player/PlayerChorus.m "$SRC"/Redesigned/Theme/SkinPictures.m \
+    "$SRC"/Redesigned/Theme/SkinView.m "$SRC"/Redesigned/Theme/SkinControls.m "$SRC"/Redesigned/Theme/SkinTextures.m \
+    "$SRC"/Redesigned/Theme/SkinPrint.m "$SRC"/Redesigned/Theme/SkinRecord.m "$SRC"/Redesigned/Theme/SkinHandheld.m "$SRC"/Redesigned/Theme/SkinWater.m \
+    "$SRC"/Redesigned/Player/SGRLyricLine.m "$SRC"/Redesigned/Player/LyricLineTiming.m \
     "$SRC"/Redesigned/Kit/SGRRollingDigits.m "$SRC"/Redesigned/Kit/SGRRefinements.m \
+    "$SRC"/Redesigned/Kit/SGROrientation.m \
     "$SRC"/Redesigned/Kit/SGRTokens.m "$SRC"/Redesigned/Kit/SGRPalette.m "$SRC"/Redesigned/Kit/SGRField.m "$SRC"/Redesigned/Kit/SGRFlow.m "$SRC"/Redesigned/Kit/SGRFluid.m "$SRC"/Redesigned/Kit/SGRFluidGPU.m "$SRC"/Shared/AnimatedArtwork/SGMotionCatalog.m "$SRC"/Shared/AnimatedArtwork/SGMotionStore.m \
     "$SRC/Shared/TrackColors/TrackInk.m" \
     "$SRC"/Shared/AnimatedArtwork/SGMotionFollower.m "$SRC"/Shared/AnimatedArtwork/SGMotionClip.m "$SRC"/Shared/Player/SGLastTrack.m \
@@ -131,7 +139,7 @@ compile -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O0 -DSG_DRIVE
     "$SRC"/Shared/LyricsSources/SGBoundedRequest.m \
     "$SRC"/Redesigned/Player/PlayerSettings.m "$SRC"/Redesigned/Player/PlayerBackgroundSheet.m "$SRC"/Redesigned/Player/PlayerVisualiser.m "$SRC"/Redesigned/Player/PlayerLyricStages.m "$SRC"/Redesigned/Player/SGRSpectrum.m "$SRC"/Redesigned/Player/PlayerVolume.m "$SRC"/Redesigned/Player/PlayerSpeedLabel.m "$SRC"/Redesigned/NowPlayingBar/NowPlayingBarSettings.m \
     $( [ -f "$SRC"/Redesigned/Player/PlayerBackdrop.m ] && echo "$SRC"/Redesigned/Player/PlayerBackdrop.m ) \
-    "$SRC"/Settings/SGPage.m "$SRC"/Settings/SGPageStyle.m "$SRC"/Settings/SGModPage.m "$SRC"/Settings/SGGlowSwitch.m \
+    "$SRC"/Settings/SGPage.m "$SRC/Settings/SGRestartBar.m" "$SRC"/Settings/SGPageStyle.m "$SRC"/Settings/SGModPage.m "$SRC/Settings/SGPictureCell.m" "$SRC/Redesigned/Kit/SGRMiniatures.m" "$SRC/Redesigned/Player/BackgroundPictures.m" "$SRC"/Settings/SGGlowSwitch.m \
     $( [ -f "$SRC"/Settings/SGSettingsSearch.m ] && echo "$SRC"/Settings/SGSettingsSearch.m ) \
     $( [ -f "$SRC"/Settings/SGSettingsIndex.m ] && echo "$SRC"/Settings/SGSettingsIndex.m ) \
     $( [ -f "$SRC"/Shared/AnimatedArtwork/SGMotionTicket.m ] && echo "$SRC"/Shared/AnimatedArtwork/SGMotionTicket.m "$(dirname "$0")"/stubs-tickets.m ) \
@@ -144,7 +152,8 @@ compile -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O0 -DSG_DRIVE
     "$SRC"/Core/TranslationStore/SGTranslationFiles.m "$SRC"/Core/TranslationStore/SGTranslationTransfer.m \
     "$SRC"/Redesigned/Lyrics/AutoTranslatorName.m "$SRC"/Shared/LyricsTranslation/CredentialSettings.m "$SRC"/Shared/LyricsSources/SGTTML.m \
     -framework OSLog -framework UIKit -framework IOKit -framework QuartzCore -framework Metal -framework CoreGraphics -framework CoreImage -framework Foundation -framework NaturalLanguage -framework Symbols -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework Accelerate -framework PhotosUI -framework Security -framework MediaPlayer -framework Network -framework CoreText \
-    -lz "$SRC/Core/SGDataRoot.m" -o "$OUT/PlayerHarness.app/PlayerHarness"
+    "$SRC/Core/SGFolderLimit.m" "$SRC/Shared/AnimatedArtwork/SGCatalogStore.m" \
+    -lz "$SRC/Core/SGDataRoot.m" "$SRC/Diagnostics/SGPlayerLayout.m" -o "$OUT/PlayerHarness.app/PlayerHarness"
 
 cat > "$OUT/PlayerHarness.app/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

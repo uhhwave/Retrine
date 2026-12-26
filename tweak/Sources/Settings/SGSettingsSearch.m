@@ -1,13 +1,9 @@
-// The field over Mod Settings and the results under it: a field with words typed shows the rows the pages read so
-// far hold (SGSettingsIndex), and one left empty shows the settings the results led to before. A row picked opens the
-// page it sits on, scrolled to it and lit for a moment, or the page it opens. The pages are built by their rows'
-// blocks as they are opened, so nothing lists every row ahead of time: opening the field reads the searched page
-// itself, and the pages under it follow one per pass of the main run loop.
 #import "SGSettingsSearch.h"
 #import "SGSettingsIndex.h"
 #import "SGPageStyle.h"
 #import "Core/SGCore.h"
 #import <stdatomic.h>
+#import "SGRestartBar.h"
 
 static char kSearchKey;
 
@@ -26,31 +22,113 @@ static NSDictionary<NSString *, id> *retrinePrefsSnapshot(void) {
     return prefs;
 }
 
-@interface SGSettingsResults : SGPage <UISearchResultsUpdating, UISearchControllerDelegate>
-@property (nonatomic, weak) SGModPage *owner;
-@property (nonatomic, weak) UISearchBar *bar;
-// The field this table is the results of: its `showsSearchResultsController` is held on, off the field's own rule,
-// so the table (and the recents on it) shows for an empty field too, which that rule hides.
-@property (nonatomic, weak) UISearchController *search;
+static const CGFloat kBarHeight = 48, kBarGap = 8, kCloseGap = 10, kBarWidest = 480;
+static char kCapsulePane, kClosePane;
+
+// The field in a glass capsule. While a search is on, a round close button stands beside it.
+@interface SGModSearchBar : UIView
+@property (nonatomic, strong, readonly) UITextField *field;
+@property (nonatomic, strong, readonly) UIButton *close;
+@property (nonatomic) BOOL active;
 @end
 
-// UISearchController reuses the bar's local origin inside its presentation container.
-// Keep the bar full width and inset its contents instead.
-@interface SGSettingsSearchHeader : UIView
-@property (nonatomic, weak) UITableView *table;
-@property (nonatomic, weak) UISearchBar *bar;
-@end
+@implementation SGModSearchBar {
+    UIView *_capsule;
+    UIImageView *_icon;
+}
 
-@implementation SGSettingsSearchHeader
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    self.overrideUserInterfaceStyle = SGPageColors.style ?: UIUserInterfaceStyleDark;
+    _capsule = [UIView new];
+    [self addSubview:_capsule];
+    _field = [UITextField new];
+    _field.font = SGCappedFont(SGSearchFont(), 24);
+    _field.adjustsFontForContentSizeCategory = YES;
+    _field.textColor = SGPagePrimary();
+    _field.tintColor = SGGreen();
+    _field.attributedPlaceholder = [[NSAttributedString alloc] initWithString:SGL(@"settings.search.placeholder", @"Search")
+        attributes:@{NSForegroundColorAttributeName: SGGrey()}];
+    _field.autocorrectionType = UITextAutocorrectionTypeNo;
+    _field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    _field.clearButtonMode = UITextFieldViewModeWhileEditing;
+    _field.returnKeyType = UIReturnKeySearch;
+    _field.accessibilityLabel = SGL(@"settings.search.accessibility", @"Search Retrine settings");
+    _field.accessibilityIdentifier = @"retrine.settings.search.field";
+    // Beside the field rather than its leftView, which stays on the left in a right-to-left layout.
+    _icon = SGSymbolView(@"magnifyingglass", 17, UIImageSymbolWeightMedium, 20);
+    _icon.tintColor = SGPagePrimary();
+    [_capsule addSubview:_icon];
+    [_capsule addSubview:_field];
+    _close = [UIButton buttonWithType:UIButtonTypeSystem];
+    [_close setImage:[UIImage systemImageNamed:@"xmark" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightSemibold]] forState:UIControlStateNormal];
+    _close.tintColor = SGPagePrimary();
+    _close.accessibilityLabel = SGL(@"settings.search.close", @"Close settings search");
+    _close.accessibilityIdentifier = @"retrine.settings.search.close";
+    _close.alpha = 0;
+    [self addSubview:_close];
+    return self;
+}
+
+- (void)setActive:(BOOL)active {
+    if (_active == active) return;
+    _active = active;
+    void (^change)(void) = ^{
+        self->_close.alpha = active;
+        [self setNeedsLayout];
+        [self layoutIfNeeded];
+    };
+    BOOL still = UIAccessibilityIsReduceMotionEnabled();
+    if (active && !still && _close.alpha == 0) _close.transform = CGAffineTransformMakeScale(0.6, 0.6);
+    [UIView animateWithDuration:still ? 0.2 : 0.35 delay:0 usingSpringWithDamping:1 initialSpringVelocity:0
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+        self->_close.transform = active || still ? CGAffineTransformIdentity : CGAffineTransformMakeScale(0.6, 0.6);
+        if (still) self->_close.alpha = active;
+        else change();
+    } completion:nil];
+    if (still) [UIView performWithoutAnimation:^{ [self setNeedsLayout]; [self layoutIfNeeded]; }];
+}
+
+static void dress(UIView *host, const void *pane) {
+    CGFloat radius = kBarHeight / 2;
+    UIView *glass = SGGlassFor(host, pane);
+    glass.overrideUserInterfaceStyle = SGPageColors.style ?: UIUserInterfaceStyleDark;
+    glass.frame = host.bounds;
+    SGShapeGlass(glass, radius, YES);
+    BOOL solid = UIAccessibilityIsReduceTransparencyEnabled();
+    glass.hidden = solid;
+    host.backgroundColor = solid ? UIColor.systemGray5Color : nil;
+    host.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.2].CGColor;   // or it is one with the cards under it
+    host.layer.borderWidth = solid ? 1 : 0;
+    host.layer.cornerRadius = radius;
+}
+
 - (void)layoutSubviews {
     [super layoutSubviews];
-    UIEdgeInsets margins = self.table.layoutMargins;
-    self.bar.layoutMargins = UIEdgeInsetsMake(0, margins.left, 0, margins.right);
-    self.bar.frame = self.bounds;
+    CGFloat width = self.bounds.size.width, close = kBarHeight + kCloseGap;
+    BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    _capsule.frame = CGRectMake(rtl && _active ? close : 0, 0, MAX(1, width - (_active ? close : 0)), kBarHeight);
+    CGFloat inside = _capsule.bounds.size.width, icon = 24, text = 44, end = 12;
+    _field.textAlignment = rtl ? NSTextAlignmentRight : NSTextAlignmentNatural;
+    _icon.center = CGPointMake(rtl ? inside - icon : icon, kBarHeight / 2);
+    _field.frame = CGRectMake(rtl ? end : text, 0, MAX(1, inside - text - end), kBarHeight);
+    _close.bounds = CGRectMake(0, 0, kBarHeight, kBarHeight);   // its transform is the animation's
+    _close.center = CGPointMake(rtl ? kBarHeight / 2 : width - kBarHeight / 2, kBarHeight / 2);
+    dress(_capsule, &kCapsulePane);
+    dress(_close, &kClosePane);
+    SGGlassFor(_capsule, &kCapsulePane).accessibilityIdentifier = @"retrine.settings.search.glass";
 }
+
+@end
+
+@interface SGSettingsResults () <UITextFieldDelegate>
+@property (nonatomic, weak) SGModPage *owner;
 @end
 
 @implementation SGSettingsResults {
+    SGModSearchBar *_bar;
+    BOOL _barShown;
+    CGFloat _keyboardTop, _barsRoom, _floatingRoom, _playerWidth, _playerHost;
     SGSettingsIndex *_index;
     NSString *_query;                   // the field's text, folded; nil until the field is first asked
     NSString *_shownQuery;              // the query the table was last scrolled to the top for
@@ -59,7 +137,6 @@ static NSDictionary<NSString *, id> *retrinePrefsSnapshot(void) {
     UILabel *_none;
     __weak UIButton *_clear;
     id _defaultsObserver;
-    SGSettingsHit *_selection;
     NSDictionary<NSString *, id> *_prefsSnapshot;
     BOOL _prefsDirty;
     BOOL _reloadScheduled;
@@ -67,7 +144,7 @@ static NSDictionary<NSString *, id> *retrinePrefsSnapshot(void) {
     atomic_bool _defaultsCheckPending;
 }
 
-- (instancetype)init {
+- (instancetype)initWithOwner:(SGModPage *)page {
     if (!(self = [super initWithStyle:UITableViewStyleInsetGrouped])) return nil;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(styleSearch:) name:SGPageThemeDidChange object:nil];
     __weak typeof(self) weakSelf = self;
@@ -80,27 +157,47 @@ static NSDictionary<NSString *, id> *retrinePrefsSnapshot(void) {
                 [weakSelf handleDefaultsChanged];
             });
         }];
+    _owner = page;
+    page.tableView.accessibilityIdentifier = @"retrine.settings.root";
+    page.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    _bar = [SGModSearchBar new];
+    _bar.field.delegate = self;
+    [_bar.field addTarget:self action:@selector(queryChanged) forControlEvents:UIControlEventEditingChanged];
+    [_bar.close addTarget:self action:@selector(closeSearch) forControlEvents:UIControlEventTouchUpInside];
+    page.tableView.accessibilityCustomActions = @[[[UIAccessibilityCustomAction alloc] initWithName:SGL(@"settings.search.action", @"Search settings") actionHandler:^BOOL(UIAccessibilityCustomAction *action) {
+        return [weakSelf.field becomeFirstResponder];
+    }]];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboardChanged:) name:UIKeyboardWillChangeFrameNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(keyboardChanged:) name:UIKeyboardWillHideNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(playerBarMoved) name:SGPlayerBarMovedNotification object:nil];
+    [self styleSearch:nil];
     return self;
 }
 
 - (void)dealloc {
+    [_bar removeFromSuperview];
     [_index stop];
     [NSNotificationCenter.defaultCenter removeObserver:_defaultsObserver];
 }
 
 - (void)styleSearch:(NSNotification *)note {
-    UISearchBar *bar = self.bar;
-    bar.overrideUserInterfaceStyle = SGPageColors.style ?: UIUserInterfaceStyleDark;
     UIColor *accent = SGGreen();
-    bar.tintColor = accent;
-    bar.searchTextField.tintColor = accent;
+    _bar.overrideUserInterfaceStyle = SGPageColors.style ?: UIUserInterfaceStyleDark;
+    _bar.field.overrideUserInterfaceStyle = _bar.overrideUserInterfaceStyle;
+    _bar.field.textColor = _bar.close.tintColor = SGPagePrimary();
+    _bar.field.tintColor = accent;
+    _bar.field.keyboardAppearance = SGPageKeyboard();
+    [_bar setNeedsLayout];
+    SGDressTable(self.tableView);
+    self.overrideUserInterfaceStyle = _bar.overrideUserInterfaceStyle;
+    [self.tableView reloadData];
     _clear.tintColor = accent;
     _none.textColor = SGGrey();
 }
 
 - (void)handleDefaultsChanged {
     atomic_store_explicit(&_defaultsCheckPending, false, memory_order_release);
-    if (![self.bar.tintColor isEqual:SGGreen()]) [self styleSearch:nil];
+    if (![_bar.field.tintColor isEqual:SGGreen()]) [self styleSearch:nil];
     if (!_index) return;
     NSDictionary<NSString *, id> *current = retrinePrefsSnapshot();
     if ([current isEqualToDictionary:_prefsSnapshot]) return;
@@ -125,21 +222,16 @@ static NSDictionary<NSString *, id> *retrinePrefsSnapshot(void) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
-    // The results show over the page from its top, the field still on it: they start under the field, not under
-    // the safe area the page's own rows start under.
-    self.tableView.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
     _none = [UILabel new];
     _none.text = SGL(@"settings.search.none", @"No Results");
     _none.textColor = SGGrey();
     _none.textAlignment = NSTextAlignmentCenter;
 }
 
-// The field shows its table for as long as it is up, and UIKit takes the table down with the field, so nothing here
-// has to put it back: this only keeps the table up when the field's own rule would take it away, which is when the
-// text is empty or is cleared (SGSettingsSearchAttach sets it once, off that rule for good).
-- (void)updateSearchResultsForSearchController:(UISearchController *)search {
-    search.showsSearchResultsController = YES;
-    NSString *query = [SGSearchFold(search.searchBar.text) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+- (UITextField *)field { return _bar.field; }
+
+- (void)queryChanged {
+    NSString *query = [SGSearchFold(_bar.field.text) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
     _query = [query copy];
     // A field nobody typed in reads the pages only when it has stored places to find among them; a typed query
     // matches the pages read before it as they are, and the pages still to be read join them.
@@ -153,24 +245,168 @@ static NSDictionary<NSString *, id> *retrinePrefsSnapshot(void) {
 
 #pragma mark - the table
 
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];
-    // Measured in the results' container, which does not scroll: in the table's own space the field would move
-    // with every offset the table is given, and each pass would ask for another.
-    UISearchBar *bar = self.bar;
-    UIView *container = self.view.superview;
-    CGFloat top = bar.window && container ? round(MAX(0, CGRectGetMaxY([container convertRect:bar.bounds fromView:bar]) - CGRectGetMinY(self.view.frame)))
-                                          : self.view.safeAreaInsets.top;
-    UITableView *table = self.tableView;
-    if (fabs(table.contentInset.top - top) > 0.5) {
-        UIEdgeInsets inset = table.contentInset;
-        inset.top = top;
-        table.contentInset = inset;
-        table.verticalScrollIndicatorInsets = inset;
-        table.contentOffset = CGPointMake(0, -top);
+// From the foot of the page to the bottom of the field: the tab bar, the player bar and the restart bar, or the keyboard.
+- (CGFloat)liftOver:(CGFloat)room {
+    UITableView *table = self.owner.tableView;
+    CGFloat bars = room + table.safeAreaInsets.bottom + MAX(kBarGap, SGRestartBarRoom(table));
+    return MAX(bars, _keyboardTop > 0 ? _keyboardTop + kBarGap : 0);
+}
+
+// Inside the player's animation, on its way into the minimized tab bar's row or back.
+- (void)playerBarMoved {
+    if (!_bar.window || !self.owner.tableView.window) return;
+    SGBarBottomInsetForView(self.owner.tableView, &_floatingRoom);
+    [self placeSearch];
+    [_bar layoutIfNeeded];
+}
+
+// As wide as the player above the tab bar, also while that is in the minimized bar's row, or as the cards where there is
+// no such player: the native look, an iPad's width, a phone on its side.
+- (CGFloat)searchWidthIn:(UIView *)host {
+    CGFloat width = host.bounds.size.width;
+    if (host.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassCompact
+        && host.traitCollection.verticalSizeClass != UIUserInterfaceSizeClassCompact) {
+        CGRect row = SGPlayerBarRow ? SGPlayerBarRow(host) : CGRectNull;
+        if (!CGRectIsNull(row)) {
+            _playerWidth = CGRectGetWidth(row);
+            _playerHost = width;
+        }
+        if (_playerWidth > 0 && _playerHost == width) return _playerWidth;
     }
-    SGInsetForBars(table);
+    UIEdgeInsets margins = self.owner.tableView.layoutMargins;
+    return MIN(width - 2 * MAX(16, MAX(margins.left, margins.right)), kBarWidest);
+}
+
+- (void)placeSearch {
+    UIView *host = _bar.superview;
+    if (!host) return;
+    CGSize room = host.bounds.size;
+    CGFloat x, width;
+    if (!SGPageBarSpan(host, self.owner.tableView, kBarWidest, &x, &width)) {
+        width = [self searchWidthIn:host];
+        x = (room.width - width) / 2;
+    }
+    if (width <= 0) return;
+    CGRect frame = CGRectMake(x, room.height - [self liftOver:_floatingRoom] - kBarHeight, width, kBarHeight);
+    if (!CGRectEqualToRect(_bar.frame, frame)) _bar.frame = frame;
+}
+
+// Over the page rather than in it, as the restart bar is: a table scrolls a focused field in it above the keyboard, and
+// would take its rows along. It fades with the page's push or pop.
+- (void)showBar:(BOOL)shown {
+    UIView *host = self.owner.navigationController.view ?: self.owner.tableView.superview;
+    if (shown && _bar.superview != host) {
+        _bar.alpha = 0;
+        _barsRoom = SGBarBottomInsetForView(self.owner.tableView, &_floatingRoom);
+        [host addSubview:_bar];
+        [UIView performWithoutAnimation:^{ [self placeSearch]; }];
+    }
+    SGModSearchBar *bar = _bar;
+    void (^settled)(void) = ^{
+        bar.alpha = self->_barShown;
+        if (!self->_barShown) [bar removeFromSuperview];
+    };
+    _barShown = shown;
+    if (![self.owner.transitionCoordinator animateAlongsideTransition:^(id context) { bar.alpha = shown; }
+                                                    completion:^(id context) { settled(); }]) settled();
+}
+- (void)keyboardChanged:(NSNotification *)note {
+    if (!self.owner.isViewLoaded || !self.owner.view.window) return;
+    BOOL hiding = [note.name isEqualToString:UIKeyboardWillHideNotification];
+    if (!hiding && !_bar.field.isFirstResponder) return;
+    UIWindow *window = self.owner.view.window;
+    CGRect screenFrame = [note.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+    CGRect frame = [self.owner.tableView convertRect:[window convertRect:screenFrame fromWindow:nil] fromView:window];
+    CGRect visible = self.owner.tableView.bounds;
+    // Floating keyboards do not cover the bottom edge; do not throw away the rest of the table.
+    CGFloat covered = !hiding && CGRectGetMaxY(frame) >= CGRectGetMaxY(visible) - 1 ? MAX(0, CGRectGetMaxY(visible) - CGRectGetMinY(frame)) : 0;
+    if (covered == _keyboardTop) return;
+    _keyboardTop = covered;
+    UIViewAnimationOptions curve = [note.userInfo[UIKeyboardAnimationCurveUserInfoKey] unsignedIntegerValue] << 16;
+    [UIView animateWithDuration:[note.userInfo[UIKeyboardAnimationDurationUserInfoKey] doubleValue] delay:0
+                        options:curve | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{ [self placeSearch]; } completion:nil];
+    [self updateSettingsInsets];
+}
+
+- (void)updateSettingsInsets {
+    UITableView *table = self.owner.tableView;
+    // A detached page cannot measure the bars. Dropping their room here scrolls the last rows up.
+    if (!table.window) return;
+    SGHideRestartBar(self.owner, self.active);   // the search field and the keyboard take its place
+    _barsRoom = SGBarBottomInsetForView(table, &_floatingRoom);
+    UITableView *results = self.tableView;
+    if (self.active) {
+        // The results are a sibling, not the navigation controller's scroll view, so UIKit can give them no top inset.
+        results.frame = UIEdgeInsetsInsetRect(table.frame, UIEdgeInsetsMake(table.adjustedContentInset.top, 0, 0, 0));
+        SGFitPageColumn(self);
+        results.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentAlways;
+        table = results;
+    }
+    SGPlaceRestartBar(table, _floatingRoom);
+    UIEdgeInsets inset = table.contentInset;
+    // Less what the system adds: the safe area, and the keyboard while it is up.
+    CGFloat bottom = MAX(0, [self liftOver:_barsRoom] + kBarHeight + kBarGap - (table.adjustedContentInset.bottom - inset.bottom));
+    if (inset.bottom == bottom) return;
+    inset.bottom = bottom;
+    table.contentInset = inset;
+    table.verticalScrollIndicatorInsets = inset;
+}
+
+- (BOOL)textFieldShouldReturn:(UITextField *)field {
+    [field resignFirstResponder];
+    return YES;
+}
+
+- (void)layoutSearch {
+    [self updateSettingsInsets];
+    [self placeSearch];
     _none.font = SGTitleFont();
+}
+
+- (BOOL)textFieldShouldBeginEditing:(UITextField *)field {
+    self.active = YES;
+    return YES;
+}
+
+- (void)closeSearch {
+    self.active = NO;
+}
+
+- (void)setActive:(BOOL)active {
+    if (_active == active) return;
+    _active = active;
+    _bar.active = active;
+    UITableView *table = self.owner.tableView;
+    if (active) {
+        [table.superview insertSubview:self.tableView aboveSubview:table];
+        table.accessibilityElementsHidden = YES;
+    } else {
+        [_bar.field resignFirstResponder];
+        _bar.field.text = @"";
+        _keyboardTop = 0;
+        [self.tableView removeFromSuperview];
+        table.accessibilityElementsHidden = NO;
+        [_index stop];
+        _index = nil;
+        _shownQuery = nil;
+        _prefsSnapshot = nil;
+        _prefsDirty = NO;
+        _reloadScheduled = NO;
+        _reloadToken++;
+        _hits = _recents = nil;
+    }
+    [self layoutSearch];
+    if (active) [self queryChanged];
+    if (!UIAccessibilityIsReduceMotionEnabled()) {
+        UITableView *list = active ? self.tableView : table;
+        [list layoutIfNeeded];
+        NSArray *rows = list.visibleCells;
+        for (UIView *row in rows) row.alpha = 0;
+        [UIView animateWithDuration:0.23 delay:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+            for (UIView *row in rows) row.alpha = 1;
+        } completion:nil];
+    }
 }
 
 #pragma mark - reading the pages
@@ -239,7 +475,7 @@ static NSDictionary<NSString *, id> *retrinePrefsSnapshot(void) {
     self.tableView.backgroundView = nextBackground;
     [self.tableView reloadData];
     // A new query reads from its best match down; a pass that adds to the same one leaves the page where it is.
-    if (newQuery && _hits.count) self.tableView.contentOffset = CGPointMake(0, -self.tableView.contentInset.top);
+    if (newQuery) self.tableView.contentOffset = CGPointMake(0, -self.tableView.adjustedContentInset.top);
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table {
@@ -269,13 +505,18 @@ static NSDictionary<NSString *, id> *retrinePrefsSnapshot(void) {
     _clear = clear;
     [clear setTitle:SGL(@"settings.search.recent.clear", @"Clear") forState:UIControlStateNormal];
     clear.titleLabel.font = SGSubtitleFont();
-    clear.tintColor = SGGreen();
-    [clear sizeToFit];
-    clear.frame = CGRectMake(header.bounds.size.width - 16 - clear.bounds.size.width, header.bounds.size.height - 7 - clear.bounds.size.height,
-                             clear.bounds.size.width, clear.bounds.size.height);
-    clear.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleTopMargin;
+    clear.tintColor = SGAccentMark();
+    clear.translatesAutoresizingMaskIntoConstraints = NO;
     [clear addTarget:self action:@selector(clearRecents) forControlEvents:UIControlEventTouchUpInside];
     [header addSubview:clear];
+    [NSLayoutConstraint activateConstraints:@[
+        [clear.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-16],
+        [clear.centerYAnchor constraintEqualToAnchor:header.centerYAnchor],
+        [clear.widthAnchor constraintGreaterThanOrEqualToConstant:44],
+        [clear.heightAnchor constraintGreaterThanOrEqualToConstant:44],
+        [header.heightAnchor constraintGreaterThanOrEqualToAnchor:clear.heightAnchor],
+        [header.subviews.firstObject.trailingAnchor constraintLessThanOrEqualToAnchor:clear.leadingAnchor constant:-8],
+    ]];
     return header;
 }
 
@@ -289,13 +530,13 @@ static NSDictionary<NSString *, id> *retrinePrefsSnapshot(void) {
     NSArray<SGSettingsHit *> *hits = path.section == 0 ? _recents : _hits;
     SGSettingsHit *hit = hits[(NSUInteger)path.row];
     UITableViewCell *cell = SGDequeueCell(table, @"hit");
-    NSString *where = hit.trail.count ? [hit.trail componentsJoinedByString:@" › "] : hit.subtitle;
+    NSString *where = hit.trail.count ? [hit.trail componentsJoinedByString:@" › "] : self.owner.title;
     SGFillCell(cell, hit.title, where, nil, nil);
     UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
     content.image = hit.symbol ? (hit.tint ? SGTileImageTinted(hit.symbol, hit.tint) : SGTileImage(hit.symbol)) : nil;
     cell.contentConfiguration = content;
-    cell.separatorInset = UIEdgeInsetsMake(0, hit.symbol ? SGTileRowInset : 16, 0, 0);
-    cell.accessoryView = nil;
+    SGSeparatorFrom(cell, hit.symbol ? SGTileRowInset : 16);
+    cell.accessoryView = SGChevronView();
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     return cell;
 }
@@ -306,73 +547,27 @@ static NSDictionary<NSString *, id> *retrinePrefsSnapshot(void) {
     SGSettingsHit *hit = (path.section == 0 ? _recents : _hits)[(NSUInteger)path.row];
     // A row whose place says nothing (its page or the row has no name) opens all the same, it is just not remembered.
     [_index rememberPlace:hit.place];
-    _selection = hit;
-    UISearchController *search = self.search;
-    [UIView performWithoutAnimation:^{ search.active = NO; }];
-}
-
-- (void)willPresentSearchController:(UISearchController *)search {
-    [self styleSearch:nil];
-    _selection = nil;
-}
-
-- (void)didDismissSearchController:(UISearchController *)search {
-    SGSettingsHit *hit = _selection;
-    _selection = nil;
-    if (!search.active) {
-        [_index stop];
-        _index = nil;
-        _shownQuery = nil;
-        _prefsSnapshot = nil;
-        _prefsDirty = NO;
-        _reloadScheduled = NO;
-        _reloadToken++;
-    }
+    self.active = NO;
     SGModPage *owner = self.owner;
     UINavigationController *nav = owner.navigationController;
-    if (!hit || search.active || (nav ? nav.topViewController != owner : !owner.viewIfLoaded.window)) return;
+    if (nav ? nav.topViewController != owner : !owner.viewIfLoaded.window) return;
     UIViewController *page = hit.open ? hit.open() : nil;
     if (!page) {
-        [owner revealRowTitled:hit.title];
+        [owner revealRowTitled:hit.title identifier:hit.place.lastObject];
         return;
     }
-    if (!hit.opens && [page isKindOfClass:SGModPage.class]) [(SGModPage *)page revealRowTitled:hit.title];
+    if (!hit.opens && [page isKindOfClass:SGModPage.class]) [(SGModPage *)page revealRowTitled:hit.title identifier:hit.place.lastObject];
     SGMarkVisitedPageSeen(page);
     SGShowPage(owner, page);
 }
 
 @end
 
-UISearchController *SGSettingsSearchField(SGModPage *page) {
+SGSettingsResults *SGSettingsSearchField(SGModPage *page) {
     return objc_getAssociatedObject(page, &kSearchKey);
 }
 
 void SGSettingsSearchAttach(SGModPage *page) {
-    SGSettingsResults *results = [SGSettingsResults new];
-    results.owner = page;
-    UISearchController *search = [[UISearchController alloc] initWithSearchResultsController:results];
-    results.bar = search.searchBar;
-    results.search = search;
-    search.delegate = results;
-    search.searchResultsUpdater = results;
-    // The field is not left to its own rule, which shows the table only while something is typed and takes it away
-    // again the moment the text is cleared: the table is where the recently opened settings are, on an empty field
-    // too. So the table is what the field shows from the start, and UIKit still takes it down with the field when the
-    // field closes.
-    search.showsSearchResultsController = YES;
-    search.hidesNavigationBarDuringPresentation = NO;
-    search.obscuresBackgroundDuringPresentation = NO;
-    search.searchBar.placeholder = SGL(@"settings.search.placeholder", @"Search");
-    search.searchBar.searchBarStyle = UISearchBarStyleMinimal;
-    [results styleSearch:nil];
-    [search.searchBar sizeToFit];
-    // In the table's header rather than the navigation item: the page sits on Spotify's own stack, whose bar
-    // is not the system's. The results show over this page only.
-    SGSettingsSearchHeader *header = [[SGSettingsSearchHeader alloc] initWithFrame:CGRectMake(0, 0, page.tableView.bounds.size.width, search.searchBar.bounds.size.height)];
-    header.table = page.tableView;
-    header.bar = search.searchBar;
-    [header addSubview:search.searchBar];
-    page.tableView.tableHeaderView = header;
-    page.definesPresentationContext = YES;
-    objc_setAssociatedObject(page, &kSearchKey, search, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    SGSettingsResults *results = [[SGSettingsResults alloc] initWithOwner:page];
+    objc_setAssociatedObject(page, &kSearchKey, results, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }

@@ -3,7 +3,7 @@
 #import "Settings/SGModPage.h"
 
 static SGModRow *SGArtistSearchPinnedRow(void) {
-    return SGOptionRow(SGL(@"settings.library.liked.pin", @"Pin search and sort"),
+    return SGAppliesAtOnce(SGOptionRow(SGL(@"settings.library.liked.pin", @"Pin search and sort"),
                        SGL(@"settings.library.liked.pin_hint", @"Keep the search bar at the top when scrolling through albums, EPs or an artist’s Liked Songs."),
-                       SGKeyArtistSearchPinned);
+                       SGKeyArtistSearchPinned));
 }

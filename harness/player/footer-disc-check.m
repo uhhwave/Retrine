@@ -67,6 +67,11 @@ NSNotificationName const SGRBackdropInkDidChangeNotification = @"spotifyglass.re
 UIColor *SGRInkPlainColor(UIView *view, CGFloat floorAlpha, CGFloat add) { return [UIColor colorWithWhite:1 alpha:floorAlpha]; }
 
 void SGRPlayerMotionLyricsChanged(void) {}
+void SGRPlayerSkinUpdate(void) {}
+void SGRPlayerLandscapeLinesChanged(void) {}
+#ifndef SGR_PLAYER_ACCENT_CHECK
+UIColor *SGRPlayerLitColor(void) { return SGRAccent(); }
+#endif
 void SGRPlayerVisualiserUpdate(void) {}
 void SGRShownTitleRestyle(void) {}
 BOOL SGRPlayerLyricsAvailable(void) { return sg_lyricsAvailable; }
@@ -491,9 +496,60 @@ static void checkSharedBy(UIWindow *window) {
     [host removeFromSuperview];
 }
 
+@interface QueueElement : UIView @end
+@implementation QueueElement @end
+
+static void checkQueueTouches(UIWindow *window) {
+    _TtC20NowPlaying_ModesImpl18FooterElementsUnit *unit = [_TtC20NowPlaying_ModesImpl18FooterElementsUnit new];
+    UIView *host = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 400, 44)];
+    unit.view = host;
+    [window.rootViewController.view addSubview:host];
+    UIStackView *row = [[UIStackView alloc] initWithFrame:host.bounds];
+    [host addSubview:row];
+    UIView *holder = [[QueueElement alloc] initWithFrame:CGRectMake(353, 6, 47, 32)];
+    [row addSubview:holder];
+    UIControl *queue = [[UIControl alloc] initWithFrame:holder.bounds];
+    queue.accessibilityIdentifier = @"QueueButtonNowPlaying";
+    [holder addSubview:queue];
+    UIView *content = queue;
+    for (int depth = 0; depth < 5; depth++) {
+        UIView *wrapper = [[UIView alloc] initWithFrame:content.bounds];
+        wrapper.userInteractionEnabled = NO;
+        [content addSubview:wrapper];
+        content = wrapper;
+    }
+    SPTEncoreIconView *icon = [[SPTEncoreIconView alloc] initWithIcon:@"queue"];
+    icon.accessibilityIdentifier = @"Encore.IconView";
+    icon.frame = CGRectMake(20.5, 7, 18, 18);
+    icon.userInteractionEnabled = NO;
+    [content addSubview:icon];
+    for (NSNumber *style in @[@(SGRPlayerQueueStyleSpotify), @(SGRPlayerQueueStyleMusic), @(SGRPlayerQueueStyleSpotify)]) {
+        queueStyle = style.integerValue;
+        [unit viewDidLayoutSubviews];
+        UIControl *button = queueStyle == SGRPlayerQueueStyleMusic
+            ? (UIControl *)SGRFindByIdentifier(host, @"retrine.player.queue", NULL) : queue;
+        CGPoint center = button == queue ? [icon convertPoint:CGPointMake(9, 9) toView:host] : button.center;
+        const CGPoint offsets[] = {{0, 0}, {0, -21}, {0, 21}, {-21, 0}, {21, 0}};
+        for (size_t i = 0; i < sizeof(offsets) / sizeof(*offsets); i++) {
+            CGPoint point = CGPointMake(center.x + offsets[i].x, center.y + offsets[i].y);
+            HARNESS_CHECK(button && [host hitTest:point withEvent:nil] == button);
+            HARNESS_CHECK([button pointInside:[host convertPoint:point toView:button] withEvent:nil]);
+        }
+        if (button == queue) {
+            for (NSNumber *dx in @[@-25, @25]) {
+                CGPoint outside = CGPointMake(center.x + dx.doubleValue, center.y + 20);
+                HARNESS_CHECK([host hitTest:outside withEvent:nil] != queue);
+                HARNESS_CHECK(![queue pointInside:[host convertPoint:outside toView:queue] withEvent:nil]);
+            }
+        }
+    }
+    [host removeFromSuperview];
+}
+
 static void runChecks(UIWindow *window) {
     checkConnectLayout(window);
     checkSharedBy(window);
+    checkQueueTouches(window);
     UIColor *blue = [UIColor colorWithRed:0 green:44 / 255.0 blue:69 / 255.0 alpha:1];
     UIColor *gray = [UIColor colorWithRed:53 / 255.0 green:53 / 255.0 blue:53 / 255.0 alpha:1];
     UIView *root = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 200, 100)];
@@ -571,6 +627,7 @@ static void runChecks(UIWindow *window) {
     BOOL grouped = [lyrics.layer respondsToSelector:group] && !((BOOL (*)(id, SEL))objc_msgSend)(lyrics.layer, group);
     check(!grouped, @"on: the button's layer keeps group blending");
     check([lyrics.glyph.tintColor isEqual:UIColor.clearColor], @"on: the glyph is clear over the disc");
+    check([lyrics.largeContentImage isEqual:lyrics.glyph.image], @"large content viewer follows the open lyrics glyph");
 
     // 2. Over the blue and the gray backdrop.
     CGPoint middle = [root convertPoint:CGPointMake(CGRectGetMidX(lyrics.glyph.bounds), CGRectGetMidY(lyrics.glyph.bounds)) fromView:lyrics.glyph];

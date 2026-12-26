@@ -7,6 +7,7 @@ if [ "${CLOVER:-1}" = 1 ]; then
   SOURCES+=("$ROOT/tweak/CloverShaders")
 fi
 rsync -a --delete --exclude=flags.plist "${SOURCES[@]}" "$BUNDLE/"
+cp "$ROOT/vendor/zsign/LICENSE" "$BUNDLE/Zsign-LICENSE.txt"
 if [ "${CLOVER:-1}" = 1 ]; then
   cp "$ROOT/vendor/clover-wgsl/THIRD_PARTY_LICENSES.txt" "$BUNDLE/Clover-THIRD_PARTY_LICENSES.txt"
 fi

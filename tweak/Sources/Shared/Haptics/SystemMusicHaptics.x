@@ -76,7 +76,7 @@ static dispatch_block_t askSpotify(NSString *uri, NSUInteger triesLeft, BOOL fai
                     return;
                 }
                 SGLog(@"isrc: Spotify's metadata for %@ not answered (%ld, %@), %lu tries left", uri, (long)status,
-                      error.localizedDescription, (unsigned long)triesLeft - 1);
+                      SGErrorCode(error), (unsigned long)triesLeft - 1);
                 if (triesLeft <= 1) {
                     done(nil, NO, failed || error != nil || status == 429 || status >= 500);
                     return;

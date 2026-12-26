@@ -329,6 +329,7 @@ static NSArray<NSArray *> *musicList(void) {
         [element addSubview:carousel];
         UICollectionViewCell *card = [[_TtC12Element_List18CollectionViewCell alloc] initWithFrame:carousel.bounds];
         [carousel addSubview:card];
+        if (item.count > 2) card.accessibilityIdentifier = item[2];
         element = box(card.contentView, UIView.class, card.bounds, @"Components.UI.RetrievalRowElementUI_Loaded");
     }
     if (nested || [kind isEqual:@"Components.UI.RetrievalRowElementUI_Loaded"]) {

@@ -1,4 +1,4 @@
-// The AI services' pages under Lyrics › Translation (LyricsTranslation.h): each holds the service's key and model,
+// The AI services' pages under API keys (LyricsTranslation.h): each holds the service's model and thinking,
 // and the OpenAI-compatible one its preset, address and connection test. The model is picked from the list the
 // service gives for the saved key, filtered as it is typed, or typed in by hand when there is no list.
 #import "Core/SGCore.h"
@@ -277,6 +277,7 @@ static SGModRow *modelRow(SGLyricsAI service) {
         return [[SGAIModelPage alloc] initWithService:service];
     });
     row.value = ^NSString *{ return SGLyricsAIModel(service); };
+    row.searchIdentifier = @[SGKeyLyricsGeminiModel, SGKeyLyricsClaudeModel, SGKeyLyricsOpenAIModel][service];
     return row;
 }
 
@@ -347,15 +348,15 @@ static UIViewController *servicePage(SGLyricsAI service) {
     NSArray<SGModSection *> *sections = nil;
     switch (service) {
         case SGLyricsAIGemini:
-            sections = @[SGNotedSection(nil, @[SGGeminiKeyRow(), modelRow(service), SGLyricsAIThinkingRow(service)],
+            sections = @[SGNotedSection(nil, @[modelRow(service), SGLyricsAIThinkingRow(service)],
                 SGL(@"settings.translation.ai.gemini.footer", @"Translations, pronunciations and notes send the song's lyrics to Google, on your own key from Google AI Studio. The key stays on this iPhone."))];
             break;
         case SGLyricsAIClaude:
-            sections = @[SGNotedSection(nil, @[SGClaudeKeyRow(), modelRow(service), SGLyricsAIThinkingRow(service)],
+            sections = @[SGNotedSection(nil, @[modelRow(service), SGLyricsAIThinkingRow(service)],
                 SGL(@"settings.translation.ai.claude.footer", @"Translations, pronunciations and notes send the song's lyrics to Anthropic, on your own key from the Claude Console. The key stays on this iPhone."))];
             break;
         case SGLyricsAIOpenAI:
-            sections = @[SGNotedSection(nil, @[SGOpenAIPresetRow(), SGOpenAIBaseURLRow(), SGOpenAIKeyRow(), modelRow(service), SGLyricsAIThinkingRow(service)],
+            sections = @[SGNotedSection(nil, @[SGOpenAIPresetRow(), SGOpenAIBaseURLRow(), modelRow(service), SGLyricsAIThinkingRow(service)],
                              SGL(@"settings.translation.ai.openai.footer", @"Translations, pronunciations and notes send the song's lyrics to the service at this address, on your own key. A service sets the address and a model; each host keeps its own key on this iPhone.")),
                          SGSection(nil, @[SGOpenAIConnectionTestRow(), SGOpenAITranslationTestRow()])];
             break;

@@ -6,3 +6,4 @@ cd "$(dirname "$0")"
 build/sing spatial
 build/sing regressions
 build/stage
+bash download/background/check.sh

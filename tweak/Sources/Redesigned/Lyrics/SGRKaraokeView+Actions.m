@@ -52,7 +52,7 @@ static const NSTimeInterval kTapPlateHold = 0.12, kTapPlateFade = 0.45;
     CGPoint point = [self displayedScrollPoint:tap];
     for (SGRKaraokeLineView *view in _shown.allValues) {
         CGRect target = view.bubbleTarget;
-        if (CGRectIsNull(target)) continue;
+        if (!view.alpha || CGRectIsNull(target)) continue;
         CALayer *layer = view.layer.presentationLayer ?: view.layer;
         if (!CGRectContainsPoint(target, [layer convertPoint:point fromLayer:layer.superlayer])) continue;
         if (perform) [self explainLine:view];
@@ -133,7 +133,8 @@ static const NSTimeInterval kTapPlateHold = 0.12, kTapPlateFade = 0.45;
 - (void)seekToLine:(SGKaraokeLine *)line {
     // The line shows Delay later than the song, so its sound is that much past its start.
     NSInteger delay = SGKaraokeDelayMs();
-    SGLog(@"lyrics: tapped the line at %ld-%ld ms, the clock at %.0f ms, %ld ms of delay", (long)line.start, (long)line.end, _clock, (long)delay);
+    SGLog(@"lyrics: tapped the line at %ld-%ld ms, the clock at %.0f ms, read %.1f s ago with the link %@, %ld ms of delay",
+          (long)line.start, (long)line.end, _clock, MAX(0, CACurrentMediaTime() - _clockTime), _link ? @"up" : @"down", (long)delay);
     SGKaraokeSeek(line.start + delay);
     SGPlayFeedback(SGFeedbackSkip);
     [self glideTo:line.start];
@@ -200,6 +201,7 @@ static const NSTimeInterval kTapPlateHold = 0.12, kTapPlateFade = 0.45;
     SGRKaraokeLineView *nearest = nil;
     CGFloat distance = CGFLOAT_MAX;
     for (SGRKaraokeLineView *view in _shown.allValues) {
+        if (!view.alpha) continue;
         CALayer *layer = view.layer.presentationLayer ?: view.layer;
         CGRect frame = layer.frame;
         if (!CGRectContainsPoint(CGRectInset(frame, -_margin, -_topsGap / 2), point)) continue;

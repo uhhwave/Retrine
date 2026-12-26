@@ -13,6 +13,10 @@
 //   source             (on, with Apple Music's photo) Apple Music's photo arriving and the page's identity changing while
 //                      it is read, so that the hero goes back to Spotify's: Apple's colour never reaches the page
 //
+//   styles             the Portrait and Circle header styles through the whole header pass: the shape's place, size and
+//                      collapse on phones, an iPad and on its side, the photo and its motion in it, no photo, and Classic
+//                      drawn as before once it is picked again
+//
 // <photo> is faceAtBottom, largeFace, noFace or dark. Logs PASS or FAIL lines and exits 1 on the first failure
 // (../harness-fail.h).
 #import <UIKit/UIKit.h>
@@ -34,6 +38,8 @@ NSNotificationName const SGAppBackgroundChanged = @"SGAppBackgroundChanged";
 #import "Redesigned/Kit/SGRCoverRead.h"
 #define PHOTO_READ 1
 #endif
+#import "Redesigned/Artist/Artist.h"
+#import "ArtistPhotoShape.h"
 #import "../harness-fail.h"
 #import "photo-fixtures.h"
 
@@ -808,11 +814,196 @@ static void checkLayout(void) {
     NSLog(@"[harness] PASS artist layout: portrait & landscape square still/motion lower detail, 9.2.2 stack collapse/restore, hit-test, resize & replacement-safe teardown");
 }
 
+#pragma mark - the header styles
+
+typedef struct {
+    UIView *page, *stack, *container, *element, *header, *tabs;
+    UIScrollView *scroll;
+    CGFloat native;
+} Styled;
+
+static void scrollStyled(Styled s, CGFloat y) {
+    s.scroll.contentOffset = CGPointMake(0, y);
+    s.element.frame = CGRectMake(0, y, s.container.bounds.size.width, s.native - y);
+    [s.element layoutIfNeeded];
+    [s.header setNeedsLayout];
+    [s.page layoutIfNeeded];
+    [findClassIn(s.stack, @"SGRArtistHero") layoutIfNeeded];
+    [findClassIn(s.stack, @"SGRHeaderInfo") layoutIfNeeded];
+}
+
+static Styled styledPage(CGSize size, CGFloat native, UIImage *photo) {
+    Styled s = {.native = native};
+    s.page = [[_TtC32CreativeWorkPlatform_TemplateKit12TemplateView alloc] initWithFrame:(CGRect){CGPointZero, size}];
+    s.page.traitOverrides.displayScale = kShotScale;
+    s.page.accessibilityIdentifier = @"creator-page";
+    s.scroll = [[UIScrollView alloc] initWithFrame:s.page.bounds];
+    s.scroll.contentSize = CGSizeMake(size.width, native + size.height * 2);
+    [s.page addSubview:s.scroll];
+    s.stack = [[UIView alloc] initWithFrame:CGRectMake(0, 0, size.width, native + size.height)];
+    [s.scroll addSubview:s.stack];
+    s.container = [[MockTemplateKitHeaderContainer alloc] initWithFrame:CGRectMake(0, 0, size.width, native)];
+    [s.stack addSubview:s.container];
+    s.tabs = [[UIView alloc] initWithFrame:CGRectMake(0, native, size.width, size.height)];
+    s.tabs.accessibilityIdentifier = @"PCFFTabLayoutViewController.tabsViewAccessibilityID";
+    [s.stack addSubview:s.tabs];
+    s.element = [[UIView alloc] initWithFrame:s.container.bounds];
+    [s.container addSubview:s.element];
+    s.header = makeArtistImageHeader(size.width, native, @"Wolfgang Amadeus Mozart", photo);
+    pinHeaderInElement(s.header, s.element);
+    scrollStyled(s, 0);
+    return s;
+}
+
+// For this run alone: a failed one leaves no style behind for the other modes.
+static void storeStyle(NSInteger index) {
+    [NSUserDefaults.standardUserDefaults removeVolatileDomainForName:NSArgumentDomain];
+    [NSUserDefaults.standardUserDefaults setVolatileDomain:@{SGRKeyArtistPhotoStyle: @(index)} forName:NSArgumentDomain];
+    SGPrefsChanged();
+}
+
+static void pickStyle(Styled s, SGRArtistPhotoStyle style) {
+    storeStyle(style);
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRArtistLookDidChange object:nil];
+    // The hero asked the header for the pass, which the page then makes.
+    HARNESS_CHECK(s.header.layer.needsLayout);
+    scrollStyled(s, s.scroll.contentOffset.y);
+}
+
+static CGRect onPage(UIView *view, Styled s) {
+    return [view convertRect:view.bounds toView:s.page];
+}
+
+static void checkShape(Styled s, SGRArtistPhotoStyle style, NSString *name) {
+    static const CGFloat bar = 100;   // Spotify's, and the header's with no window to measure one in
+    UIView *hero = findClassIn(s.stack, @"SGRArtistHero"), *shape = findClassIn(hero, @"SGRArtistPhotoShape"), *title = nil;
+    for (UIView *view in findClassIn(s.stack, @"SGRHeaderInfo").subviews)
+        if ([view.accessibilityIdentifier isEqual:@"stub-title-mark"]) title = view;
+    scrollStyled(s, 0);
+    CGRect rest = onPage(shape, s);
+    CGFloat width = s.page.bounds.size.width, aspect = style == SGRArtistPhotoCircle ? 1 : 0.8;
+    if (fabs(CGRectGetMidX(rest) - width / 2) > 0.51 || fabs(rest.size.width / rest.size.height - aspect) > 0.01 || rest.size.height < 96 ||
+        rest.size.height > 320 || CGRectGetMinY(rest) < bar || CGRectGetMaxY(rest) > CGRectGetMinY(onPage(title, s)) - 8 || shape.alpha != 1)
+        HARNESS_FAIL(@"%@: the shape rests at %@ over a title at %@", name, NSStringFromCGRect(rest), NSStringFromCGRect(onPage(title, s)));
+    HARNESS_CHECK(CGRectGetMaxY(onPage(title, s)) < CGRectGetMinY(onPage(s.tabs, s)));
+    UIView *picture = [hero valueForKey:@"picture"], *motion = [hero valueForKey:@"motion"];
+    HARNESS_CHECK(picture.superview == motion.superview && [picture isDescendantOfView:shape]);
+    HARNESS_CHECK(CGRectEqualToRect(picture.frame, shape.bounds) && CGRectEqualToRect(motion.frame, shape.bounds));
+    CGFloat radius = picture.superview.layer.cornerRadius;
+    HARNESS_CHECK(picture.superview.clipsToBounds && (style == SGRArtistPhotoCircle ? radius == rest.size.width / 2 : radius > 8 && radius < rest.size.width / 4));
+    // Scrolled a little at a time: never under the bar while it shows, never over the title, smaller and fainter each
+    // step, gone by the end.
+    CGFloat height = rest.size.height, alpha = 1;
+    for (CGFloat y = 0; y <= s.native - bar; y += 4) {
+        scrollStyled(s, y);
+        CGRect now = onPage(shape, s);
+        if ((shape.alpha > 0 && now.size.height > height + 0.01) || shape.alpha > alpha + 0.001) HARNESS_FAIL(@"%@: grew back at %.0f", name, y);
+        height = now.size.height;
+        alpha = shape.alpha;
+        if (alpha > 0 && (CGRectGetMinY(now) < bar - 0.51 || CGRectGetMaxY(now) > CGRectGetMinY(onPage(title, s)) - 7))
+            HARNESS_FAIL(@"%@: at %.0f the shape is at %@, the title at %@", name, y, NSStringFromCGRect(now), NSStringFromCGRect(onPage(title, s)));
+    }
+    if (alpha > 0) HARNESS_FAIL(@"%@: the shape still shows collapsed", name);
+    scrollStyled(s, 0);
+    if (!CGRectEqualToRect(onPage(shape, s), rest) || shape.alpha != 1) HARNESS_FAIL(@"%@: back at rest it is at %@, not %@", name, NSStringFromCGRect(onPage(shape, s)), NSStringFromCGRect(rest));
+}
+
+static NSData *drawnHero(Styled s) {
+    UIView *hero = findClassIn(s.stack, @"SGRArtistHero");
+    [hero layoutIfNeeded];
+    return pixels((size_t)hero.bounds.size.width, (size_t)hero.bounds.size.height, 1, ^(CGContextRef c) { [hero.layer renderInContext:c]; });
+}
+
+static void checkStyles(const char *shots) {
+    HARNESS_CHECK(SGRArtistPhotoStyleNow() == SGRArtistPhotoClassic);
+    for (NSNumber *unknown in @[@-1, @(SGRArtistPhotoStyleCount)]) {
+        storeStyle(unknown.integerValue);
+        HARNESS_CHECK(SGRArtistPhotoStyleNow() == SGRArtistPhotoClassic);
+    }
+    storeStyle(SGRArtistPhotoClassic);
+    static const struct { const char *name; CGFloat width, height, native; } pages[] = {
+        {"phone", 402, 874, 432}, {"small phone", 320, 568, 432}, {"a tall header", 402, 874, 620},
+        {"on its side", 844, 390, 260}, {"iPad", 1024, 1366, 620},
+    };
+    for (size_t p = 0; p < sizeof(pages) / sizeof(pages[0]); p++) {
+        Styled s = styledPage(CGSizeMake(pages[p].width, pages[p].height), pages[p].native, faceAtBottomPhoto());
+        UIView *hero = findClassIn(s.stack, @"SGRArtistHero"), *picture = [hero valueForKey:@"picture"], *motion = [hero valueForKey:@"motion"];
+        UIView *info = findClassIn(s.stack, @"SGRHeaderInfo"), *stage = picture.superview;
+        HARNESS_CHECK(!findClassIn(hero, @"SGRArtistPhotoShape") && stage.subviews.count == 2);
+        NSData *classic = drawnHero(s);
+        CGRect heroRest = hero.frame, infoRest = info.frame;
+        CGAffineTransform tabs = s.tabs.transform;
+        for (SGRArtistPhotoStyle style = SGRArtistPhotoPortrait; style < SGRArtistPhotoStyleCount; style++) for (NSNumber *content in @[@118, @196]) {
+            info.tag = content.integerValue;   // a short name, then two lines of a large one
+            for (NSNumber *rtl in @[@NO, @YES]) {
+                s.page.semanticContentAttribute = rtl.boolValue ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeUnspecified;
+                pickStyle(s, style);
+                NSString *name = [NSString stringWithFormat:@"%s, style %ld, %@pt of text%@", pages[p].name, (long)style, content, rtl.boolValue ? @", right to left" : @""];
+                checkShape(s, style, name);
+            }
+            HARNESS_CHECK([hero valueForKey:@"picture"] == picture && [hero valueForKey:@"motion"] == motion);
+        }
+        if (shots && p == 0) {
+            info.tag = 0;
+            // Spotify's own photo, which the app conceals, is not the redesign's.
+            s.element.hidden = YES;
+            for (SGRArtistPhotoStyle style = SGRArtistPhotoPortrait; style < SGRArtistPhotoStyleCount; style++) {
+                pickStyle(s, style);
+                HARNESS_AWAIT(((UIImageView *)[hero valueForKey:@"backdrop"]).image && fieldOf((Page){.page = s.page}).paletteColor);
+                for (NSNumber *y in @[@0, @90]) {
+                    scrollStyled(s, y.doubleValue);
+                    writeLayer(s.page.layer, s.page.bounds.size, [@(shots) stringByAppendingPathComponent:[NSString stringWithFormat:@"style-%ld-%@.png", (long)style, y]]);
+                }
+                scrollStyled(s, 0);
+            }
+            s.element.hidden = NO;
+        }
+        // Classic again: the same views in the same places, drawn the same.
+        info.tag = 0;
+        s.page.semanticContentAttribute = UISemanticContentAttributeUnspecified;
+        pickStyle(s, SGRArtistPhotoClassic);
+        HARNESS_CHECK(picture.superview == stage && motion.superview == stage && [stage.subviews indexOfObject:picture] < [stage.subviews indexOfObject:motion]);
+        HARNESS_CHECK(CGRectEqualToRect(hero.frame, heroRest) && CGRectEqualToRect(info.frame, infoRest) && CGAffineTransformEqualToTransform(s.tabs.transform, tabs));
+        if (![drawnHero(s) isEqual:classic]) HARNESS_FAIL(@"%s: Classic is drawn differently after another style", pages[p].name);
+    }
+
+    // No photo: the placeholder in the shape, no backdrop; one that lands late fills both, and another replaces them.
+    Styled s = styledPage(CGSizeMake(402, 874), 432, nil);
+    pickStyle(s, SGRArtistPhotoCircle);
+    checkShape(s, SGRArtistPhotoCircle, @"no photo");
+    UIView *hero = findClassIn(s.stack, @"SGRArtistHero");
+    UIImageView *backdrop = [hero valueForKey:@"backdrop"], *picture = [hero valueForKey:@"picture"];
+    HARNESS_CHECK(!picture.image && !backdrop.image && CGColorGetAlpha(picture.superview.backgroundColor.CGColor) > 0);
+    UIImage *first = largeFacePhoto(), *second = noFacePhoto();
+    UIImageView *source = [findClassIn(s.header, @"UIImageView") isKindOfClass:UIImageView.class] ? (UIImageView *)findClassIn(s.header, @"UIImageView") : nil;
+    source.image = first;
+    observed(source);
+    HARNESS_AWAIT(backdrop.image != nil);
+    HARNESS_CHECK(picture.image == first);
+    UIImage *soft = backdrop.image;
+    source.image = second;
+    observed(source);
+    HARNESS_AWAIT(backdrop.image != soft);
+    HARNESS_CHECK(picture.image == second);
+
+    // With no tabs under it the header keeps its height, and the shape gives way to the text.
+    [s.tabs removeFromSuperview];
+    scrollStyled(s, 0);
+    UIView *info = findClassIn(s.container, @"SGRHeaderInfo"), *shape = findClassIn(hero, @"SGRArtistPhotoShape");
+    HARNESS_CHECK(info && CGRectGetMaxY(onPage(info, s)) <= s.native + 0.5);
+    HARNESS_CHECK(CGRectGetMaxY(onPage(shape, s)) < s.native - 132 && shape.bounds.size.height >= 96);
+    NSLog(@"[harness] PASS header styles: placed, collapsed and mirrored on every page, one photo and one player, Classic drawn as before");
+}
+
 int main(int argc, char *argv[]) {
     @autoreleasepool {
         NSString *mode = argc > 1 ? @(argv[1]) : @"";
         if ([mode isEqualToString:@"layout"]) {
             checkLayout();
+            return 0;
+        }
+        if ([mode isEqualToString:@"styles"]) {
+            checkStyles(argc > 2 ? argv[2] : NULL);
             return 0;
         }
         if ([mode isEqualToString:@"off"]) {

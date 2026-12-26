@@ -7,6 +7,7 @@
 #import "Shared/Fonts/Fonts.h"
 #import "Shared/Player/PlayerEvents.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Player/PlayerVoice.h"
 #import "Shared/Player/PlayerSettings.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsPiP/LyricsPiP.h"
@@ -17,6 +18,7 @@
 #import "Redesigned/Player/Player.h"
 #import "Redesigned/Player/PlayerCoverSlot.h"
 #import "Redesigned/Player/PlayerLyricLine.h"
+#import "progress-line-stub.inc"
 #import "Redesigned/Lyrics/SGRKaraokeView.h"
 #import "Redesigned/Lyrics/AutoTranslation.h"
 #import "Redesigned/Lyrics/LyricsLook.h"
@@ -173,6 +175,8 @@ void sg_gate_recordSetAlone(BOOL alone, BOOL animated) { g_setAloneCalls++; }
 void sg_gate_recordRefreshSide(BOOL animated) { g_refreshSideCalls++; }
 BOOL sg_gate_isWideIn(UIView *host) { return g_wideHost && host.bounds.size.width >= 600; }
 BOOL sg_gate_lyricsAvailable(void) { return g_trackURI.length && g_linesByTrack[g_trackURI].count > 0; }
+static BOOL djPlaying;
+BOOL SGVitrineDJPlays(void) { return djPlaying; }
 
 #pragma mark - PlayerState & Lyrics stubs
 
@@ -263,8 +267,8 @@ void SGPlayFeedback(NSInteger feedback) {}
 void SGRPlayFeedback(NSInteger feedback) {}
 void SGRPlayerMotionLineMoved(void) {}
 void SGRPlayerOpenPreviewLyrics(UIView *preview) {}
-SGModRow *SGHideRow(NSString *title, NSString *subtitle, NSString *key) { return nil; }
-id SGChoiceRow(NSString *title, NSString *subtitle, NSString *key, NSArray *choices, NSInteger fallback) { return nil; }
+SGModRow *SGShownRow(NSString *title, NSString *subtitle, NSString *key) { return nil; }
+SGModRow *SGPickRow(NSString *title, NSString *subtitle, NSString *key, NSArray *choices, NSInteger fallback) { return nil; }
 void SGPresentDark(UIViewController *controller) {}
 UIColor *SGRAccentColor(void) { return nil; }
 SPTPlayerState *SGPlayerState(void) { return g_trackURI.length ? [SPTPlayerState new] : nil; }
@@ -1206,6 +1210,32 @@ static void runSceneGateChecks(UIWindowScene *scene) {
         sourceActive = NO;
         [NSNotificationCenter.defaultCenter postNotificationName:SGLyricsPlaybackRequestsDidIdleNotification object:nil];
         HARNESS_CHECK(sg_gate_isLyricsOpen() && SGRPlayerLyricsAvailable());
+        SGPlayerSetVoice(YES);
+        HARNESS_CHECK(!sg_gate_isLyricsOpen() && SGRPlayerLyricsNone());
+        SGPlayerSetVoice(NO);
+        HARNESS_CHECK(sg_gate_isLyricsOpen());
+        SGPlayerSetVoice(YES);
+        djPlaying = YES;
+        publishTrack(@"spotify:track:first-dj", @"First DJ song", nil, art1);
+        HARNESS_CHECK(!sg_gate_isLyricsOpen());
+        SGPlayerSetVoice(NO);
+        HARNESS_CHECK(sg_gate_isLyricsOpen());
+        SGPlayerSetVoice(YES);
+        SGRPlayerLyricsStayAway();
+        publishTrack(@"spotify:track:next-dj", @"After navigation", nil, art1);
+        SGPlayerSetVoice(NO);
+        HARNESS_CHECK(!sg_gate_isLyricsOpen());
+        SGPlayerSetVoice(YES);
+        SGPlayerSetVoice(NO);
+        HARNESS_CHECK(!sg_gate_isLyricsOpen());
+        sg_gate_setLyricsState(YES, NO, hostB, &thumbViewB);
+        SGPlayerSetVoice(YES);
+        djPlaying = NO;
+        publishTrack(@"spotify:track:other", @"Other music", nil, art1);
+        SGPlayerSetVoice(NO);
+        HARNESS_CHECK(!sg_gate_isLyricsOpen());
+        puts("DJ: open lyrics follow an uninterrupted greeting, not navigation or other music");
+        sg_gate_setLyricsState(YES, NO, hostB, &thumbViewB);
         sourceActive = YES;
         publishTrackWithoutLyrics(@"spotify:track:slow-miss");
         HarnessAdvanceClock(5 * NSEC_PER_SEC);

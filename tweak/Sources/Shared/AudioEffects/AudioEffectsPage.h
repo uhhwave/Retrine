@@ -26,6 +26,7 @@ UIViewController *SGDSPLibraryPage(SGDSPFileKind kind);
 UIViewController *SGDSPGraphicEqPage(void);
 // The choice of a file effect's library, "None" when there is none.
 NSString *SGDSPChosenFile(SGDSPFileKind kind);
+void SGDSPAfterImportDialog(UIViewController *page, UIViewController *dialog, dispatch_block_t deliver);
 
 // The pages the Presets and Headphones rows under the effects' switch push (AudioEffectsPresetsPage.m), and
 // the headphone in use, "None" while the Graphic EQ holds none.

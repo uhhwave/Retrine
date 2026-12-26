@@ -9,6 +9,8 @@ OUT="$out/app" sh "$here/build.sh"
 runtime=$(xcrun simctl list runtimes available -j | python3 -c 'import json,sys; print(max((r for r in json.load(sys.stdin)["runtimes"] if r["platform"] == "iOS"), key=lambda r: tuple(map(int,r["version"].split("."))))["identifier"])')
 device=$(python3 "$here/../sim-pool.py" create "RetrinePageBar-$$" com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro "$runtime")
 xcrun simctl install "$device" "$out/app/AppearancePageHarness.app"
+python3 -B "$here/../sim-launch.py" "$device" com.vojta.appearancepageharness font-preview
+python3 -B "$here/../sim-launch.py" "$device" com.vojta.appearancepageharness redesign font-preview
 python3 -B "$here/../sim-launch.py" "$device" com.vojta.appearancepageharness redesign menu-editor
 python3 -B "$here/../sim-launch.py" "$device" com.vojta.appearancepageharness add-songs -spotifyglass.redesign YES -spotifyglass.redesign.untested YES
 python3 -B "$here/../sim-launch.py" "$device" com.vojta.appearancepageharness add-songs -spotifyglass.redesign YES -spotifyglass.redesign.untested YES -spotifyglass.redesign.playlist.glassAddButtons YES

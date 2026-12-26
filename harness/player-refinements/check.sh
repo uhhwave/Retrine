@@ -22,7 +22,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     "$HERE/../catalyst-start.c" "$OUT/SGRPlainCheck.m" "$HERE/check.m" "$HERE/../scene.m" \
     "$SRC/Redesigned/Kit/SGRRefinements.m" "$HERE/rolling-under-check.m" "$SRC/Redesigned/Kit/SGRRestyle.m" \
     "$SRC/Core/SGLog.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGPrefs.m" \
-    -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreText -framework Foundation \
+    -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreText -framework Foundation -framework Symbols \
     -Wl,-export_dynamic -o "$APP/Contents/MacOS/player-refinements-check"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

@@ -15,10 +15,14 @@ if [ "${SG_LYRICS_CLOCK_ONLY:-0}" = 1 ]; then ACTIVITY=; fi
 sed -n '/^#pragma mark - Keep screen on/,$p' "$SRC/Redesigned/Lyrics/LyricsTools.m" > "$OUT/awake-row-under-check.inc"
 sed '/^#pragma mark - Keep screen on/,$d' "$SRC/Redesigned/Lyrics/LyricsTools.m" > "$OUT/tools.m"
 sed -n '/^BOOL SGRPlayerLyricsAvailable(void) {/,/^}/p' "$SRC/Redesigned/Player/PlayerLyrics.x" > "$OUT/lyrics-available.inc"
+sed '/^%hook /,$d' "$SRC/Shared/Player/PlayerEvents.x" > "$OUT/lyrics-player-events.inc"
+sed -n '/^SGModRow \*SGSliderRow(/,/^}/p' "$SRC/Settings/SGModPage.m" > "$OUT/lyrics-style.inc"
+sed -n '/^typedef void (\^SGRLookChange)/,/^static void presentStyleSheet(/{ /^static void presentStyleSheet(/!p; }' "$SRC/Redesigned/Lyrics/LyricsLookSettings.m" >> "$OUT/lyrics-style.inc"
+sed -n '/^static BOOL appleMusicMarks(/,/^}/p' "$HERE/../lyrics-page/main.m" >> "$OUT/lyrics-style.inc"
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot "$SDK" \
-    -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$OUT" -I"$SRC" -I"$SRC/Redesigned/Lyrics" -Wall -Wno-deprecated-declarations \
+    -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$OUT" -I"$SRC" -I"$SRC/Redesigned/Lyrics" -I"$SRC/Shared/Player" -Wall -Wno-deprecated-declarations \
     "$HERE/main.m" "$HERE/../scene.m" "$HERE/stubs.m" "$HERE/translation-check.m" "$HERE/../sing/button/sing-stubs.m" \
-    "$HERE/../catalyst-start.c" $ACTIVITY -DSG_HARNESS_LYRICS_TOOLS "$OUT/tools.m" "$HERE/tools-stubs.m" \
+    "$HERE/../catalyst-start.c" $ACTIVITY -DSG_HARNESS_LYRICS_TOOLS "$OUT/tools.m" "$HERE/tools-stubs.m" "$SRC/Shared/Player/PlayerVoice.m" \
     "$SRC"/Shared/LyricsSources/LyricsRequest.m "$SRC"/Shared/LyricsSources/LyricsHosts.m \
     "$SRC"/Redesigned/Lyrics/LyricsSourceControl.m -framework UniformTypeIdentifiers \
     "$SRC"/Redesigned/Lyrics/AutoTranslatorName.m \

@@ -124,6 +124,10 @@ int main(int argc, const char **argv) {
         [defaults removePersistentDomainForName:suite];
         owner = [[SGSpeedPitchSongs alloc] initWithDefaults:defaults];
         values(0.75, -2, YES, 5);
+        play(@"spotify:episode:spoken");
+        check(!owner.hasSong, @"an episode cannot keep a song preset");
+        play(@"spotify:ad:break");
+        check(!owner.hasSong, @"an ad cannot keep a song preset");
         play(@"spotify:track:a");
         check(!owner.kept, @"a new song is opt-in");
         [owner setKept:YES];

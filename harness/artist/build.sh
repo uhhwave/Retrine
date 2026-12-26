@@ -53,21 +53,26 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     "$SRC/Redesigned/Kit/SGRPlayingBarsView.m" "$(dirname "$0")/../shared/bars-player.m" \
     "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGGlass.m \
     "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" \
-    "$SRC"/Core/SGBackdrop.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m "$SRC"/Core/SGLocalize.m "$SRC"/Settings/SGPageStyle.m \
+    "$SRC"/Core/SGBackdrop.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m "$SRC"/Core/SGLocalize.m "$SRC"/Settings/SGPageStyle.m "$SRC/../../harness/shared/settings-bars.m" \
     "$SRC"/Redesigned/Kit/SGRPalette.m "$SRC"/Redesigned/Kit/SGRField.m "$SRC"/Redesigned/Kit/SGRFlow.m "$SRC"/Redesigned/Kit/SGRFluid.m "$SRC"/Redesigned/Kit/SGRFluidGPU.m "$SRC"/Shared/AnimatedArtwork/SGMotionCatalog.m "$SRC"/Shared/AnimatedArtwork/SGMotionStore.m "$SRC"/Shared/AnimatedArtwork/SGMotionTicket.m \
     "$SRC/Shared/TrackColors/TrackInk.m" \
     "$SRC"/Shared/Lyrics/LyricsLanguage.m -framework NaturalLanguage -Wl,-dead_strip \
     "$SRC"/Redesigned/Kit/SGRGlass.m "$SRC"/Redesigned/Kit/SGRGlyph.m "$SRC"/Redesigned/Kit/SGRRestyle.m \
     "$SRC"/Redesigned/Kit/SGRActionRow.m "$SRC"/Redesigned/Kit/SGRDownload.m "$HEADER_INFO" "$SRC"/Redesigned/Kit/SGRHeroVeil.m "$SRC"/Redesigned/Kit/SGRStretchHero.m \
+    "$SRC"/Redesigned/Kit/SGRSideways.m \
     "$SRC"/Redesigned/Kit/SGRedesign.m "$SRC"/Redesigned/Kit/SGRHeaderClip.m -I"$SRC/Redesigned/Kit" \
+    "$SRC"/Redesigned/Artist/ArtistPhotoShape.m "$SRC"/Redesigned/Artist/ArtistLogoEffect.m "$SRC"/Redesigned/Artist/ArtistLogoEffectHost.m \
     "$SRC"/Redesigned/Artist/ArtistArtwork.m "$SRC"/Shared/AnimatedArtwork/SGMotionClip.m "$SRC"/Shared/AdBlock/Protobuf.m \
     "$SRC"/Redesigned/Artist/ArtistLogoBinding.m "$(dirname "$0")/logo-editor-fixture.m" \
+    "$SRC"/Redesigned/Kit/SGRLogoPicture.m "$SRC"/Redesigned/Kit/SGRLogoMotion.m "$SRC"/Redesigned/Kit/SGRLogoTrim.m \
+    "$SRC"/Redesigned/ArtworkStudio/SGRArtworkBinding.m \
     "$SRC"/Shared/AnimatedArtwork/SGArtistLogos.m "$SRC"/Shared/AnimatedArtwork/SGArtistLogoMedia.m \
     "$SRC"/Shared/ArtworkManager/SGArtworkStudio.m "$SRC"/Shared/ArtworkManager/SGArtworkRender.m \
     "$SRC"/Shared/ArtworkManager/SGArtworkItems.m "$SRC"/Shared/ArtworkManager/SGFolderCovers.m "$SRC"/Shared/AnimatedArtwork/SGCoverMedia.m \
     -framework PhotosUI -framework UniformTypeIdentifiers -framework ImageIO -lz \
     "$SRC"/Redesigned/Kit/SGRRollingDigits.m "$SRC"/Redesigned/Kit/SGRRefinements.m "$SRC"/Redesigned/Kit/SGRCoverRead.m \
-    -framework UIKit -framework QuartzCore -framework Metal -framework CoreGraphics -framework CoreImage -framework Foundation -framework Symbols -framework CoreText -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework Vision \
+    -framework UIKit -framework QuartzCore -framework Metal -framework CoreMotion -framework CoreGraphics -framework CoreImage -framework Foundation -framework Symbols -framework CoreText -framework AVFoundation -framework CoreMedia -framework CoreVideo -framework Vision \
+    "$SRC/Core/SGFolderLimit.m" "$SRC/Shared/AnimatedArtwork/SGCatalogStore.m" \
     "$SRC/Core/SGDataRoot.m" -o "$OUT/ArtistHarness.app/ArtistHarness"
 
 cat > "$OUT/ArtistHarness.app/Info.plist" <<'PLIST'

@@ -38,7 +38,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -g -isysroot
     "${RESTYLE_SOURCE:-$SRC/Redesigned/Kit/SGRRestyle.m}" "$SRC/Redesigned/Kit/SGRRollingDigits.m" "$SRC/Redesigned/Kit/SGRRefinements.m" \
     "$SRC/Redesigned/Kit/SGRGlass.m" "$SRC/Redesigned/Kit/SGRTokens.m" "$SRC/Redesigned/Kit/SGRPalette.m" \
     "$SRC/Core/SGLog.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGLocalize.m" "$SRC"/Core/SG*Glass*.m "$SRC/Core/SGViewTree.m" \
-    "$SRC/Core/SGFlagForce.m" "$SRC/Settings/SGPageStyle.m" "$SRC/Settings/SGPage.m" \
+    "$SRC/Core/SGFlagForce.m" "$SRC/Settings/SGPageStyle.m" "$SRC/Settings/SGPage.m" "$SRC/Settings/SGRestartBar.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreImage -framework Foundation -framework CoreText \
     -o "$APP/Contents/MacOS/group-check"
 codesign -f -s - "$APP" > /dev/null 2>&1

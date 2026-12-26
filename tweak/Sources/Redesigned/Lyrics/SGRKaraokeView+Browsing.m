@@ -97,9 +97,11 @@ static const NSTimeInterval kBrowseHold = 3;   // after scrolling by hand, how l
         [view finishRestyle];
         [view.layer removeAnimationForKey:@"position"];
         [view.layer removeAnimationForKey:@"transform"];
-        view.alpha = 1;
         view.blur = 0;
     }
+    [UIView animateWithDuration:SGRReduceMotion() ? 0 : 0.2 delay:0
+                        options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{ for (SGRKaraokeLineView *view in self->_shown.allValues) view.alpha = 1; } completion:nil];
     [self updateBrowseTime];
 }
 
@@ -139,13 +141,16 @@ static const NSTimeInterval kBrowseHold = 3;   // after scrolling by hand, how l
 - (void)keepRowsThroughTransaction:(NSArray<SGRKaraokeLineView *> *)rows {
     NSSet *moving = [NSSet setWithArray:rows];
     _movingRows = moving;
+    BOOL returning = [_scroll.layer animationForKey:kReturnMotion] != nil;
     __weak SGRKaraokeView *weakPage = self;
     [CATransaction setCompletionBlock:^{
         SGRKaraokeView *page = weakPage;
         if (!page || page->_movingRows != moving) return;
         page->_movingRows = nil;
         page->_sightOffset = -CGFLOAT_MAX;
-        [page stir];
+        if (returning && !page->_browsing && !page->_renderingSuspended && SGViewForegroundActive(page))
+            [page placeLinesWithBudget:INFINITY];
+        else [page stir];
     }];
 }
 
@@ -175,14 +180,14 @@ static const NSTimeInterval kBrowseHold = 3;   // after scrolling by hand, how l
     _rebasedOffset = @(animate ? offset : 0);
     if (animate) {
         [CATransaction begin];
-        [self keepRowsThroughTransaction:_shown.allValues];
         CASpringAnimation *motion = [CASpringAnimation animationWithKeyPath:@"bounds.origin.y"];
         motion.fromValue = @(offset);
         motion.toValue = @0;
-        motion.stiffness = 170;
-        motion.damping = 24;
+        motion.stiffness = 100;
+        motion.damping = 18;
         motion.duration = motion.settlingDuration;
         [_scroll.layer addAnimation:motion forKey:kReturnMotion];
+        [self keepRowsThroughTransaction:_shown.allValues];
         motion.keyPath = @"position.y";
         motion.additive = YES;
         [_fade addAnimation:motion forKey:kReturnMotion];
@@ -240,13 +245,15 @@ static const NSTimeInterval kBrowseHold = 3;   // after scrolling by hand, how l
             return _pinnedVerse;
         }
         CGRect viewport = _scroll.bounds;
+        CGFloat scale = _scroll.traitCollection.displayScale;
         CGFloat first = CGFLOAT_MAX;
         for (NSNumber *key in _shown) {
             SGRKaraokeLineView *row = _shown[key];
             CGRect frame;
             CGFloat baseline = [row displayedBaseline:_style.lyricBaselines[key.unsignedIntegerValue].doubleValue
                                            projecting:row.lyricBounds frame:&frame];
-            if (CGRectIntersectsRect(frame, viewport) && CGRectGetMinY(frame) < first) {
+            // A scaled row's fractional bottom can cross the pixel-aligned scroll edge without a visible pixel.
+            if (CGRectGetHeight(CGRectIntersection(frame, viewport)) * scale >= 1 && CGRectGetMinY(frame) < first) {
                 first = CGRectGetMinY(frame);
                 anchor = key;
                 *viewportY = baseline - CGRectGetMinY(viewport);

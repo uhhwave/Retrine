@@ -142,6 +142,8 @@ void SGLrcLibGetIDIn(SGLyricsRequestContext *context, NSNumber *recordID, void (
 @property (nonatomic, copy) NSNumber *recordID;
 @property (nonatomic, strong) SGLyricsDiskRecord *destination;
 @property (nonatomic) BOOL offlineCopy;
+@property (nonatomic, copy) NSDate *communityAt;
+@property (nonatomic) BOOL legacyAutomatic;
 @property (nonatomic, strong) SGLyricsLease *walkLease;
 // What the credit names: the source's name, unless it gave a fuller credit of its own.
 @property (nonatomic, copy) NSString *provider;
@@ -161,6 +163,9 @@ void SGLrcLibGetIDIn(SGLyricsRequestContext *context, NSNumber *recordID, void (
 @property (nonatomic, copy) NSArray<SGKaraokeLine *> *karaokeLines;
 @property (nonatomic, copy) NSArray<NSString *> *sourceTexts, *filledTexts;
 @property (nonatomic, copy) NSDate *starsAskAgain;
+@property (nonatomic, copy) NSArray *askedAs;
+@property (nonatomic, copy) NSDate *pickMissedAt;
+@property (nonatomic) BOOL catalogMiss;
 @property (nonatomic, copy) NSString *lineSource, *pageSource;
 // What the source learned about the track on the way, for the sources asked after it: one that
 // matched the track by Spotify's id knows the title and artist the ones searching by name need.
@@ -184,6 +189,7 @@ SGLyricsResult *SGLyricsSnapshot(SGLyricsResult *result);
 @property (nonatomic) BOOL userInitiated;
 // Relax the search filter only. Local recording checks still use seconds.
 @property (nonatomic) BOOL omitDuration;
+@property (nonatomic) BOOL video;
 @property (nonatomic, copy) NSString *trackID;   // Spotify's base62 id
 @property (nonatomic, copy) NSString *title, *artist, *album;
 @property (nonatomic) NSInteger seconds;
@@ -263,7 +269,7 @@ SGLyricsProvider *SGLyricsProviderFor(NSString *key);
 // The keys in the user's order, the ones switched off left out. An empty list means the mod leaves
 // Spotify's own lyrics alone.
 NSArray<NSString *> *SGLyricsOrder(void);
-void SGLyricsSetOrder(NSArray<NSString *> *keys);
+void SGLyricsSetOrder(NSArray<NSString *> *keys);   // main thread
 BOOL SGLyricsEnabled(void);   // any source at all is on
 
 // Asks the sources in order and merges what they give, on the main queue. nil when none had lyrics.
@@ -276,6 +282,18 @@ NSArray *SGLyricsSelection(void);
 BOOL SGKaraokeReadBeforeWalk(NSString *track, dispatch_block_t miss);
 BOOL SGKaraokeReadingOffline(NSString *track);
 void SGLyricsRevokeChangedRefreshes(void);
+void SGLyricsDeleteSavedState(void);
+void SGLyricsCheckPlayingNames(NSString *track);
+BOOL SGLyricsRestoreMiss(NSString *track, SGLyricsResult *metadata);
+BOOL SGKaraokeVideoSong(NSString *track, NSString *playing);
+void SGKaraokeResetSources(BOOL deleting);
+void SGLyricsForgetOffers(NSString *track);
+NSArray<NSString *> *SGLyricsClearChoices(void);
+NSArray *SGLyricsAskedNames(SGLyricsQuery *query);
+extern NSNotificationName const SGLyricsRenamedNotification;
+void SGMusixmatchForget(NSString *track);
+void SGLyricsCacheReadTranslations(NSString *track, NSString *language, void (^done)(NSDictionary<NSString *, NSString *> *, NSDate *fetchedAt, BOOL expired));
+void SGLyricsCacheSaveTranslations(NSString *track, NSString *language, NSDictionary<NSString *, NSString *> *byLine, NSDate *fetchedAt);
 #define SGLyricsCredentialDidChange @"spotifyglass.lyrics.credentialDidChange"
 BOOL SGKaraokeCancelOfflineRead(NSString *track, BOOL advanceOnly);
 void SGLyricsUseOfflineAnswer(NSString *track, SGLyricsResult *answer);
@@ -305,7 +323,7 @@ void SGLyricsNoteSpotifyHas(NSString *trackID, BOOL has);
 id SGLyricsForcedFlag(NSString *key);
 // Set on the requests the mod sends to spclient itself, so the request hook leaves them alone.
 extern NSString *const SGLyricsOwnRequestKey;
-// The name of the source the lines shown for the track came from, nil until they arrive.
+// On main, credits the song supplying a video's lines. Off main, only the track's own credit is available.
 NSString *SGLyricsCreditFor(NSString *trackID);
 void SGLyricsSetCredit(NSString *trackID, NSString *name);
 // What the walk learned of a credit, by its text: whether it must show, and the links it carries.
@@ -390,10 +408,10 @@ void SGAMLLForget(NSString *trackID);
 BOOL SGBiniRequestSync(NSString *track, NSString *isrc, void (^done)(SGLyricsResult *));
 extern SGLyricsAsk SGMusixmatchAsk;
 // Musixmatch's community translations of a track into `language`, by SGMusixmatchLineKey of each original
-// line, or nil when there are none. Main queue, and at once when the answer is in. Asked once per
-// track and language a launch, again only after an answer cut short.
+// line, or nil when there are none. A cached answer keeps its original date even on a failed refresh.
 void SGMusixmatchTranslations(NSString *trackID, NSString *language, void (^done)(NSDictionary<NSString *, NSString *> *byLine));
-SGLyricsRequestContext *SGMusixmatchTranslationsIn(SGLyricsRequestContext *context, NSString *trackID, NSString *language, void (^done)(NSDictionary<NSString *, NSString *> *byLine));
+typedef void (^SGCommunityReply)(NSDictionary<NSString *, NSString *> *byLine, NSDate *fetchedAt);
+SGLyricsRequestContext *SGMusixmatchTranslationsIn(SGLyricsRequestContext *context, NSString *trackID, NSString *language, SGCommunityReply done);
 NSString *SGMusixmatchLineKey(NSString *text);
 // Copies of the lines with the translations matched in, in a new array; nil when none matched.
 NSArray<SGKaraokeLine *> *SGMusixmatchTranslatedLines(NSArray<SGKaraokeLine *> *lines, NSDictionary<NSString *, NSString *> *byLine);
@@ -402,6 +420,7 @@ SGLyricsResult *SGMusixmatchRichsyncResult(id body);
 extern SGLyricsAsk SGUnisonAsk;
 extern SGLyricsAsk SGNetEaseAsk;
 extern SGLyricsAsk SGLrcLibAsk;
+extern SGLyricsAsk SGLrcLibCopiesAsk;
 extern SGLyricsAsk SGSpicyLyricsAsk;
 extern SGLyricsAsk SGQQMusicAsk;
 extern SGLyricsAsk SGKuGouAsk;
@@ -620,6 +639,8 @@ NSNumber *SGGeniusSongIn(NSDictionary *response, NSString *title, NSString *arti
 extern NSString *const SGSpicyLyricsKey;
 BOOL SGSpicyLyricsKeySet(void);
 void SGSpicyLyricsResetCooldown(void);
+void SGSpicyLyricsForget(NSString *trackID);
+BOOL SGSpicyLyricsRefused(void);
 // Removes the key from the Keychain and forgets a refusal (Mod > Clear Keychain); the order stays.
 // NO when the Keychain refused the delete, so the key is still stored.
 BOOL SGSpicyLyricsForgetKey(void);
@@ -631,8 +652,8 @@ SGLyricsResult *SGSpicyLyricsResult(id root);
 UIViewController *SGLyricsSourcesPage(void);   // the ordered list on the Lyrics page
 
 // LyricsPick.m. The source picked for a track from the redesigned player's ⋯, which may be lower in the order
-// than the one that answered (issue #67). The pick is a track's id against a source's key, kept until Spotify
-// quits; a track's walk asks its picked source first, the rest of the order after it. Main queue.
+// than the one that answered (issue #67). Saved sheets restore the choice on subsequent launches;
+// local files keep it only in memory. A walk asks the picked source first. Main queue.
 NSString *SGLyricsChosenSource(NSString *trackID);
 void SGLyricsRestoreSourceChoice(NSString *trackID, NSString *key);
 // Every source in the order is asked for the track at once, with no answer awaited, and the answers are

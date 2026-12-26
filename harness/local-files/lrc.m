@@ -56,6 +56,8 @@ static atomic_bool sg_requireWorker;
 static atomic_uint cacheParses;
 NSArray<NSString *> *SGLyricsOrder(void) { return sg_order ?: @[]; }
 void SGLyricsSetOrder(NSArray<NSString *> *keys) { sg_order = keys; }
+static NSString *automaticTrack;
+void SGLyricsChooseAutomatic(NSString *track) { automaticTrack = track; }
 SGLyricsProvider *SGLyricsProviderFor(NSString *key) {
     SGLyricsProvider *provider = [SGLyricsProvider new];
     provider.key = key;
@@ -450,6 +452,7 @@ static void reuseRaceCheck(void) {
     CHECK(retired && imported);
     CHECK(!deleted);   // the order held: the retire step had already removed the file
     CHECK([SGImportedLRCLinkedTo(uri) isEqual:name]);
+    if ([uri hasPrefix:@"spotify:track:"]) CHECK([automaticTrack isEqual:[uri substringFromIndex:14]]);
     CHECK([[NSString stringWithContentsOfFile:lyricsPath(name) encoding:NSUTF8StringEncoding error:nil] isEqual:@"[00:02]New words"]);
     CHECK(![retiredNames() containsObject:name]);
     // And a launch over that state leaves the file the import now owns.

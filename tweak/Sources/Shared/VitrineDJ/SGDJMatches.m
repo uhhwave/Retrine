@@ -67,9 +67,11 @@ void SGDJMatch(NSArray<NSString *> *songs, BOOL waits, void (^done)(NSArray<NSSt
 NSArray<SGModSection *> *SGDJMatchSettingsSections(void) {
     SGModRow *match = SGOptionRow(SGL(@"settings.dj.match.title", @"Song match"), SGL(@"settings.dj.match.subtitle", @"The DJ picks songs that go together better. Needs a download"), SGKeyVitrineDJMatch);
     match.waitsOn = SGKeyVitrineDJ;
+    match.appliesAtOnce = YES;
     // A download goes on only while its card shows how far it is.
     match.changed = ^(BOOL on) { if (!on) [files() cancel]; };
     SGModRow *file = SGStatRow(SGL(@"settings.dj.match.file", @"Match file"), nil);
+    file.searchIdentifier = SGKeyVitrineDJMatchFile;
     file.visible = ^BOOL { return SGHidden(SGKeyVitrineDJMatch); };
     file.searchKeywords = [@[SGL(@"settings.dj.match.small", @"500,000 songs"), SGL(@"settings.dj.match.large", @"1 million songs"), SGL(@"settings.dj.match.remove", @"Remove match file"), SGL(@"settings.dj.match.remove_other", @"Remove the other match file")] componentsJoinedByString:@"\n"];
     __block SGDJMatchPicker *picker = nil;

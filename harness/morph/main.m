@@ -68,7 +68,9 @@ CGRect SGRPlayerCoverCDFrameIn(UIView *host, CFTimeInterval *phase) {
 }
 static CGFloat sg_coverScale = 1;
 CGFloat SGRPlayerCoverScale(void) { return sg_coverScale; }
+CGFloat SGRPlayerCoverRadius(void) { return 12; }
 BOOL SGRPlayerMotionShowing(void) { return NO; }
+BOOL SGRPlayerSkinShowing(void) { return NO; }
 BOOL SGRPlayerCoverHidden(void) { return sg_stage; }
 UIView *SGRPlayerOpeningStill(UIImage *image, CGRect bounds) { return nil; }
 BOOL SGRPlayerWantsStill(void) { return sg_stage; }
@@ -109,6 +111,11 @@ UIView *SGRInlineGlassSource(CGFloat *shift) {
 }
 void SGRRestoreInlineGlass(void) { sg_pane.hidden = NO; }
 BOOL SGHidden(NSString *key) { return getenv("MORPH_MUSIC") && strcmp(getenv("MORPH_MUSIC"), "1") == 0; }
+static BOOL sg_pullUp = YES;
+BOOL SGEnabled(NSString *key) {
+    HARNESS_CHECK([key isEqualToString:@"spotifyglass.redesign.player.pullUp"]);
+    return sg_pullUp;
+}
 
 #import "compact.inc"
 

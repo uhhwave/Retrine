@@ -8,12 +8,13 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "SponsorBlock.h"
+#import "SGSponsorBlockContribute.h"
 
 // Wide enough to read: a one-second segment of an hour's episode is a tenth of a point.
 static const CGFloat kMinimumMarkWidthPoints = 2;
 
 // SponsorBlock's standard category colors, upstream Vitrine's defaults (SGSponsorBlockSettings.m kCategories).
-static UIColor *categoryColor(NSString *category) {
+UIColor *SGSponsorBlockCategoryColor(NSString *category) {
     static NSDictionary<NSString *, NSNumber *> *rgb;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -44,6 +45,7 @@ static Class sg_barClass;
 // Every slider shown since launch, weakly, with its look's opacity for the marks.
 static NSMapTable<UISlider *, NSNumber *> *sg_sliders;
 static NSArray<SGSponsorBlockSegment *> *sg_segments;
+static NSArray<SGSponsorBlockDraft *> *sg_drafts;
 static double sg_duration;
 static NSUInteger sg_revision;
 
@@ -61,7 +63,8 @@ static void removeMarks(UISlider *slider) {
 }
 
 static void placeMarks(UISlider *slider, double opacity) {
-    if (!sg_segments.count) {
+    NSUInteger count = sg_segments.count + sg_drafts.count;
+    if (!count) {
         removeMarks(slider);
         return;
     }
@@ -104,21 +107,26 @@ static void placeMarks(UISlider *slider, double opacity) {
     [CATransaction setDisableActions:YES];
     NSArray<CALayer *> *layers = marks.layer.sublayers ?: @[];
     CGFloat width = track.size.width, height = track.size.height;
-    for (NSUInteger i = 0; i < sg_segments.count; i++) {
-        SGSponsorBlockSegment *segment = sg_segments[i];
+    for (NSUInteger i = 0; i < count; i++) {
+        SGSponsorBlockDraft *draft = i >= sg_segments.count ? sg_drafts[i - sg_segments.count] : nil;
+        SGSponsorBlockSegment *segment = draft ? nil : sg_segments[i];
         CALayer *layer = i < layers.count ? layers[i] : [CALayer layer];
         if (!layer.superlayer) [marks.layer addSublayer:layer];
-        CGFloat markWidth = MIN(width, MAX(kMinimumMarkWidthPoints, (segment.end - segment.start) / sg_duration * width));
-        CGFloat x = MIN(width - markWidth, segment.start / sg_duration * width);
+        double start = draft ? draft.start : segment.start, end = draft ? draft.end : segment.end;
+        CGFloat markWidth = MIN(width, MAX(kMinimumMarkWidthPoints, (end - start) / sg_duration * width));
+        CGFloat x = MIN(width - markWidth, start / sg_duration * width);
         layer.frame = CGRectMake(rtl ? width - x - markWidth : x, 0, markWidth, height);
-        layer.backgroundColor = categoryColor(segment.category).CGColor;
+        layer.backgroundColor = SGSponsorBlockCategoryColor(draft ? draft.category : segment.category).CGColor;
+        layer.borderWidth = draft ? 1 : 0;
+        layer.borderColor = UIColor.whiteColor.CGColor;
     }
-    for (NSUInteger i = sg_segments.count; i < layers.count; i++) [layers[i] removeFromSuperlayer];
+    for (NSUInteger i = count; i < layers.count; i++) [layers[i] removeFromSuperlayer];
     [CATransaction commit];
 }
 
 static void segmentsChanged(void) {
     sg_segments = SGSponsorBlockVisibleSegments();
+    sg_drafts = SGSponsorBlockVisibleDrafts();
     sg_duration = SGSponsorBlockEpisodeDuration();
     sg_revision++;
     for (UISlider *slider in sg_sliders.keyEnumerator.allObjects) placeMarks(slider, [sg_sliders objectForKey:slider].doubleValue);
@@ -137,7 +145,7 @@ void SGSponsorBlockMarksShown(UISlider *slider, double opacity) {
 }
 
 void SGSponsorBlockMarksLaidOut(UISlider *slider) {
-    if (!sg_segments.count) return;
+    if (!sg_segments.count && !sg_drafts.count) return;
     NSNumber *opacity = [sg_sliders objectForKey:slider];
     if (opacity) placeMarks(slider, opacity.doubleValue);
 }

@@ -14,6 +14,11 @@
 // How far down a drag has to take the cover, or how fast, for it to go; and as far as it zooms.
 static const CGFloat kDismissDistance = 120, kDismissVelocity = 900, kMaxZoom = 4, kDoubleTapZoom = 2.5;
 static const CGFloat kButton = 44;
+static __weak UIView *shownCover;
+
+BOOL SGRCoverViewerCovers(UIView *view) {
+    return view.window && view.window == shownCover.window;
+}
 
 @interface SGRCoverViewer : UIViewController <UIScrollViewDelegate, UIGestureRecognizerDelegate>
 - (instancetype)initWithImage:(UIImage *)image name:(NSString *)name;
@@ -102,6 +107,19 @@ static const CGFloat kButton = 44;
     _share = [self buttonWithSymbol:@"square.and.arrow.up" label:SGL(@"settings.cover_viewer.share", @"Share")
                              action:@selector(sgr_share)];
     self.view.accessibilityElements = @[_close, _picture, _share];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    shownCover = self.view;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRCoverViewerChanged object:self];
+}
+
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    if (shownCover != self.view) return;
+    shownCover = nil;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRCoverViewerChanged object:self];
 }
 
 - (void)viewDidLayoutSubviews {

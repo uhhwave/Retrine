@@ -20,6 +20,7 @@
 //     ./build.sh thread && build/audio-effects-thread <song> <out dir> stress     (and address)
 #import <Foundation/Foundation.h>
 #import <Accelerate/Accelerate.h>
+#import <malloc/malloc.h>
 #import <AudioToolbox/AudioToolbox.h>
 #import <mach/mach_time.h>
 #import <pthread.h>
@@ -324,13 +325,14 @@ static void checkBypass(Audio song) {
     char error[300];
     SGDSPEngineSetEqualizer(engine, true, kEqFrequencies, (double[15]){3, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -3});
     SGDSPEngineSetLiveprog(engine, true, "@sample\nspl0 = spl1;\n", error, sizeof error);
-    Audio warm = copyAudio(song);
-    warm.frames = (size_t)kRate * 2;
-    run(engine, warm, kPatternMixed);
-    allOff(engine);
+    // A limiter release from the boosted warmup would outlast the effects' fades.
     Audio quiet = copyAudio(song);
     quiet.frames = (size_t)kRate * 4;
     scaleAudio(quiet, 0.5f);
+    Audio warm = copyAudio(quiet);
+    warm.frames = (size_t)kRate * 2;
+    run(engine, warm, kPatternMixed);
+    allOff(engine);
     Audio out = copyAudio(quiet);
     run(engine, out, kPatternMixed);
     size_t exact = 0;
@@ -762,6 +764,10 @@ static void checkLiveprog(void) {
     CHECK(ok && l < -120 && fabs(r - 20 * log10(0.5)) < 0.01, "a script swapping the channels: left %.0f dB, right %.2f dB", l, r);
     freeAudio(left);
 
+    ok = SGDSPEngineSetLiveprog(engine, true, "\xEF\xBB\xBF@sample\nspl0 *= 0.4;\n", error, sizeof error);
+    double marked = stepGain(engine, 1000, 0.5, kRate, NULL);
+    CHECK(ok && fabs(marked - 20 * log10(0.4)) < 0.01, "UTF-8 BOM before first @sample: %+.3f dB", marked);
+
     const char *gain = "desc: gain\n// a comment\nslider1:-6<-24,24,0.1>Gain (dB)\n\n@init\ng = 10^(slider1/20);\n@sample\nspl0 *= g;\nspl1 *= g;\n";
     ok = SGDSPEngineSetLiveprog(engine, true, gain, error, sizeof error);
     double measured = stepGain(engine, 1000, 0.5, kRate, NULL);
@@ -902,13 +908,25 @@ static void checkFaults(void) {
     SGDSPEngineFree(engine);
     engine = SGDSPEngineCreate(kRate);
     ok = SGDSPEngineSetDDC(engine, true, "SR_44100:0.25,0,0,0.5,0\nSR_48000:0.25,0,0,0.5,0", error, sizeof error);
-    audio = constantAudio(5);
+    audio = constantAudio(6);
     audio.left[0] = NAN;
     audio.right[2 * kSGDSPEngineBlock - 1] = INFINITY;
+    audio.left[2 * kSGDSPEngineBlock] = -1e30f;
     run(engine, audio, kPatternMixed);
     SGDSPEngineStats stats = SGDSPEngineReadStats(engine, false);
-    CHECK(ok && stats.faults == 2 && !stats.numericalFaults && blockIs(audio, 1, 0) && blockIs(audio, 2, 0) &&
-          blockIs(audio, 4, 0.125f), "invalid input never contaminates or quarantines the first stateful filter");
+    CHECK(ok && stats.faults == 3 && !stats.numericalFaults && blockIs(audio, 1, 0) && blockIs(audio, 2, 0) && blockIs(audio, 3, 0) &&
+          blockIs(audio, 5, 0.125f), "invalid input never contaminates or quarantines the first stateful filter");
+    freeAudio(audio);
+    SGDSPEngineFree(engine);
+
+    engine = SGDSPEngineCreate(kRate);
+    ok = SGDSPEngineSetDDC(engine, true, "SR_44100:1e25,0,0,0,0\nSR_48000:1e25,0,0,0,0", error, sizeof error) &&
+         SGDSPEngineSetLiveprog(engine, true, half, error, sizeof error);
+    audio = constantAudio(4);
+    run(engine, audio, kPatternMixed);
+    stats = SGDSPEngineReadStats(engine, false);
+    CHECK(ok && stats.faults == 1 && stats.numericalFaults == (1u << SlotDDC) && blockIs(audio, 1, 0) && blockIs(audio, 3, 0.125f),
+          "finite runaway is isolated before reaching the next effect");
     freeAudio(audio);
     SGDSPEngineFree(engine);
 }
@@ -1197,13 +1215,19 @@ static bool setEffect(SGDSPEngine *engine, Effect effect, bool on) {
     return ok;
 }
 
+// Ambient waves generate their own signal even during the restart test's silence.
+static void inputEffectsOn(SGDSPEngine *engine) {
+    for (Effect e = 0; e < kEffectCount; e++) if (e != kAmbient) setEffect(engine, e, true);
+}
+
 static void allOn(SGDSPEngine *engine) {
-    for (Effect e = 0; e < kEffectCount; e++) setEffect(engine, e, true);
+    inputEffectsOn(engine);
+    setEffect(engine, kAmbient, true);
 }
 
 static void checkRestartTails(void) {
     SGDSPEngine *engine = SGDSPEngineCreate(kRate), *fresh = SGDSPEngineCreate(kRate);
-    allOn(engine);
+    inputEffectsOn(engine);
     Audio pulse = makeAudio(5 * kSGDSPEngineBlock + 77);
     pulse.left[kSGDSPEngineBlock] = 0.5;
     run(engine, pulse, kPatternOdd);
@@ -1211,9 +1235,9 @@ static void checkRestartTails(void) {
     CHECK(finiteAndBounded(pulse, 1, &peak) && peak > 0 && !blockIs(pulse, 4, 0), "impulse leaves a stateful tail before restart");
     freeAudio(pulse);
     SGDSPEngineReset(engine);
-    allOn(engine);
+    inputEffectsOn(engine);
     SGDSPEngineRestart(engine);
-    allOn(fresh);
+    inputEffectsOn(fresh);
     Audio restarted = makeAudio(16 * kSGDSPEngineBlock);
     restarted.left[8 * kSGDSPEngineBlock] = 0.5;
     Audio reference = copyAudio(restarted);
@@ -1331,8 +1355,23 @@ static void checkRateAndReset(Audio song) {
         freeAudio(b);
     }
     SGDSPEngineSetSampleRate(engine, kRate);
+#if SG_COUNTS_ALLOCATIONS
+    malloc_statistics_t before, held, after;
+    malloc_zone_statistics(NULL, &before);
+#endif
     allOn(engine);
+    run(engine, a, kPattern1024);
+    SGDSPEngineSetReverb(engine, false, 0, 0);
+#if SG_COUNTS_ALLOCATIONS
+    malloc_zone_statistics(NULL, &held);
+#endif
     SGDSPEngineReset(engine);
+#if SG_COUNTS_ALLOCATIONS
+    malloc_zone_statistics(NULL, &after);
+    CHECK(held.size_in_use > before.size_in_use + 100000 && after.size_in_use < before.size_in_use + 20000,
+          "reset frees active and fading effects without another render (bytes before %zu, held %zu, after %zu)",
+          before.size_in_use, held.size_in_use, after.size_in_use);
+#endif
     SGDSPEngineSetOutput(engine, 0, -0.1, 60);
     SGDSPEngineRestart(engine);
     Audio quiet = copyAudio(song);
@@ -1475,6 +1514,9 @@ int main(int argc, const char *argv[]) {
     @autoreleasepool {
         setvbuf(stdout, NULL, _IOLBF, 0);
         if (argc == 2 && !strcmp(argv[1], "ambient")) {
+            checkFaults();
+            checkBass();
+            checkLiveprog();
             checkAmbient();
             return sg_failures ? 1 : 0;
         }

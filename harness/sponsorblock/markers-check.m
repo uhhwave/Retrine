@@ -33,6 +33,7 @@ BOOL SBMarksOffRun(void) {
 BOOL SGSponsorBlockMarkersEnabled(void) { return !SBMarksOffRun(); }
 NSArray<SGSponsorBlockSegment *> *SGSponsorBlockVisibleSegments(void) { return sg_session.visibleSegments ?: @[]; }
 double SGSponsorBlockEpisodeDuration(void) { return sg_session.episodeDuration; }
+NSArray<SGSponsorBlockDraft *> *SGSponsorBlockVisibleDrafts(void) { return @[]; }
 
 static void play(NSString *uri, double duration) {
     if (!sg_session) {
@@ -46,11 +47,11 @@ static void play(NSString *uri, double duration) {
                     [rows addObject:@{@"segment": @[row[0], row[1]], @"category": row[2], @"actionType": @"skip",
                                       @"UUID": [NSString stringWithFormat:@"%@-%lu", episode, (unsigned long)rows.count]}];
                 NSData *body = [NSJSONSerialization dataWithJSONObject:@[@{@"videoID": episode, @"segments": rows}] options:0 error:nil];
-                reply(SGSponsorBlockParse(body, 200, episode));
+                reply(SGSponsorBlockParse(body, 200, episode, nil, NO));
             }
             seek:^(double seconds) {}
             record:^dispatch_block_t(double seconds) { return ^{}; }
-            notice:^(BOOL ask, SGSponsorBlockAction action) {}];
+            notice:^(BOOL ask, SGSponsorBlockSegment *segment, SGSponsorBlockAction action) {}];
     }
     [sg_session observeURI:uri position:0 duration:duration playing:NO enabled:YES];
 }

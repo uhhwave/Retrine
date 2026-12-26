@@ -73,12 +73,12 @@ def main():
             mutants = [
                 ("Kit/SGRHeaderInfo.m", "HARNESS_HEADER_INFO_SOURCE", "BOOL ink = visibleInk(", "BOOL ink = _titleImage != nil || visibleInk(", "clipped artwork replaced visible artist name"),
                 ("Kit/SGRHeaderInfo.m", "HARNESS_HEADER_INFO_SOURCE", "BOOL ink = visibleInk(",
-                 "LogoLayout l = logoLayout(_titleImage.size, _ink, _adjustments, text); "
+                 "LogoLayout l = [self sgr_logoLayoutAt:text]; "
                  "CGRect marked = CGRectApplyAffineTransform(_ink, CGAffineTransformMake(l.pixels.size.width,0,0,l.pixels.size.height,l.pixels.origin.x,l.pixels.origin.y)); "
                  "BOOL ink = CGRectContainsRect((CGRect){CGPointZero,l.slot}, marked) || visibleInk(",
                  "subpixel alpha replaced the visible artist name"),
                 ("Artist/ArtistHeader.x", "HARNESS_HEADER_SOURCE",
-                 "CGFloat extra = tabs ? MAX(0, round(targetArt + belowArt - nativeH)) : 0;",
+                 "CGFloat extra = tabs && !sideways ? MAX(0, round(targetArt + belowArt - nativeH)) : 0;",
                  "CGFloat extra = 0;", "tabs shift missed"),
                 ("Artist/ArtistLogoEditor.m", "HARNESS_EDITOR_SOURCE", "if (!_edit.revisionID) { [self close]; return; }", "", "current Automatic wrote a new choice"),
                 ("Artist/ArtistLogoEditor.m", "HARNESS_EDITOR_SOURCE", "- (void)automatic {", "- (void)automatic { if (_edit && !_edit.revisionID) { [self close]; return; }", "stale Automatic silently closed"),

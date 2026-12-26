@@ -328,7 +328,7 @@ static void askRecordingInStorefront(NSString *storefront, NSString *track, NSSt
 
 static void recordingCover(NSString *storefront, NSString *track, NSString *album, NSString *uri, NSUInteger generation, CoverAnswer answer) {
     if (!SGSpotifyValidURI(track, @"track")) {
-        SGLog(@"motion: ISRC not read for %@: no track URI", album);
+        SGLog(@"motion: ISRC not read for %@: no track URI", SGLogName(track, album));
         answer(@(SGMotionIdentifierMetadataUnavailable), NO);
         return;
     }

@@ -23,7 +23,7 @@ typedef NS_ENUM(NSInteger, SGArtistSection) {
 
 - (instancetype)init {
     if (!(self = [super initWithStyle:UITableViewStyleInsetGrouped])) return nil;
-    self.title = SGL(@"settings.artistblock.title", @"Blocked Artists");
+    self.title = SGL(@"settings.player.blocked_artists.title", @"Blocked artists");
     _blocked = SGBlockedArtists();
     return self;
 }
@@ -43,19 +43,17 @@ typedef NS_ENUM(NSInteger, SGArtistSection) {
 }
 
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-    if (section == SGArtistSectionMode) return 2;
     if (section == SGArtistSectionList) return MAX((NSInteger)_blocked.count, 1);
     return 1;
 }
 
 - (UIView *)tableView:(UITableView *)table viewForHeaderInSection:(NSInteger)section {
-    if (section == SGArtistSectionMode) return SGSectionHeader(table, SGL(@"settings.artistblock.mode.header", @"Skip when the artist is"));
     if (section == SGArtistSectionList) return SGSectionHeader(table, SGL(@"settings.artistblock.list.header", @"Blocked"));
     return nil;
 }
 
 - (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section {
-    return section == SGArtistSectionMode || section == SGArtistSectionList ? SGSectionHeaderHeight() : SGSectionGap;
+    return section == SGArtistSectionList ? SGSectionHeaderHeight() : SGSectionGap;
 }
 
 - (CGFloat)tableView:(UITableView *)table heightForFooterInSection:(NSInteger)section {
@@ -68,27 +66,33 @@ typedef NS_ENUM(NSInteger, SGArtistSection) {
         case SGArtistSectionSwitch: {
             SGFillCell(cell, SGL(@"settings.artistblock.enable.title", @"Skip blocked artists"), nil, nil, nil);
             UISwitch *toggle = [UISwitch new];
-            toggle.onTintColor = SGGreen();
+            toggle.onTintColor = SGAccentFill();
             toggle.on = SGFlag(SGKeyArtistBlock, NO);
             [toggle addTarget:self action:@selector(toggled:) forControlEvents:UIControlEventValueChanged];
             cell.accessoryView = toggle;
             break;
         }
         case SGArtistSectionMode: {
-            BOOL featured = path.row == 1;
-            SGFillCell(cell, featured ? SGL(@"settings.artistblock.mode.featured.title", @"Main or featured") : SGL(@"settings.artistblock.mode.main.title", @"The main artist"),
-                       featured ? SGL(@"settings.artistblock.mode.featured.subtitle", @"Any credit on the track") : SGL(@"settings.artistblock.mode.main.subtitle", @"The first name on the track"), nil, nil);
-            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-            if (featured == SGFlag(SGKeyArtistBlockFeatured, NO)) {
-                UIImageView *tick = SGSymbolView(@"checkmark", 13, UIImageSymbolWeightSemibold, 16);
-                tick.tintColor = SGGreen();
-                cell.accessoryView = tick;
-            }
+            NSString *title = SGL(@"settings.artistblock.mode.header", @"Skip when the artist is");
+            SGFillCell(cell, title, nil, nil, nil);
+            BOOL featured = SGFlag(SGKeyArtistBlockFeatured, NO);
+            __weak typeof(self) weak = self;
+            NSArray *names = @[SGL(@"settings.artistblock.mode.main.title", @"The main artist"), SGL(@"settings.artistblock.mode.featured.title", @"Main or featured")];
+            NSMutableArray *items = [NSMutableArray array];
+            [names enumerateObjectsUsingBlock:^(NSString *name, NSUInteger index, BOOL *stop) {
+                UIAction *item = [UIAction actionWithTitle:name image:nil identifier:nil handler:^(UIAction *action) {
+                    SGSetEnabled(SGKeyArtistBlockFeatured, index == 1);
+                    [weak reload];
+                }];
+                item.subtitle = index ? SGL(@"settings.artistblock.mode.featured.subtitle", @"Any credit on the track") : SGL(@"settings.artistblock.mode.main.subtitle", @"The first name on the track");
+                if (index == featured) item.state = UIMenuElementStateOn;
+                [items addObject:item];
+            }];
+            SGEndWithMenu(cell, SGMenuButton(title, names[featured], items), names[featured]);
             break;
         }
         case SGArtistSectionAdd:
-            SGFillCell(cell, SGL(@"settings.artistblock.add_playing.title", @"Block from what's playing…"), nil, nil, @"person.crop.circle.badge.xmark");
-            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            SGFillActionCell(cell, SGL(@"settings.artistblock.add_playing.title", @"Block from what's playing…"), nil, NO);
             break;
         default:
             if (!_blocked.count) {
@@ -96,12 +100,12 @@ typedef NS_ENUM(NSInteger, SGArtistSection) {
                 break;
             }
             NSDictionary *artist = _blocked[(NSUInteger)path.row];
-            SGFillCell(cell, artist[SGArtistName], artist[SGArtistURI], nil, nil);
+            SGFillCell(cell, artist[SGArtistName], nil, nil, nil);
             break;
     }
     BOOL enabled = path.section == SGArtistSectionSwitch || SGFlag(SGKeyArtistBlock, NO);
     cell.userInteractionEnabled = enabled;
-    cell.contentView.alpha = cell.accessoryView.alpha = enabled ? 1 : 0.45;
+    cell.contentView.alpha = cell.accessoryView.alpha = enabled ? 1 : SGWaitingAlpha;
     if (enabled) cell.accessibilityTraits &= ~UIAccessibilityTraitNotEnabled;
     else cell.accessibilityTraits |= UIAccessibilityTraitNotEnabled;
     return cell;
@@ -124,10 +128,7 @@ typedef NS_ENUM(NSInteger, SGArtistSection) {
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
     [table deselectRowAtIndexPath:path animated:YES];
     if (!SGFlag(SGKeyArtistBlock, NO)) return;
-    if (path.section == SGArtistSectionMode) {
-        SGSetEnabled(SGKeyArtistBlockFeatured, path.row == 1);
-        [self reload];
-    } else if (path.section == SGArtistSectionAdd) {
+    if (path.section == SGArtistSectionAdd) {
         [self pickFromPlaying:[table cellForRowAtIndexPath:path]];
     }
 }

@@ -26,10 +26,23 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "Core/SGViewTree.h"
+#import "Redesigned/Kit/SGRDiscView.h"
 
 // Apple Music's animated cover at the top of an album; on until switched off (AlbumSettings.m).
 #define SGRKeyAlbumMotion @"spotifyglass.redesign.album.motion"
 #define SGRKeyAlbumDisc @"spotifyglass.redesign.album.disc"
+#define SGRKeyAlbumHeaderStyle @"spotifyglass.redesign.album.headerStyle"
+#define SGRKeyAlbumDiscEntrance @"spotifyglass.redesign.album.discEntrance"
+#define SGRKeyAlbumDiscShine @"spotifyglass.redesign.album.discShine"
+#define SGRKeyAlbumDiscVideo @"spotifyglass.redesign.album.discVideo"
+#define SGRKeyAlbumDiscPrint @"spotifyglass.redesign.album.discPrint"
+#define SGRKeyDiscVinyl @"spotifyglass.redesign.album.disc.vinyl"
+
+// The backed-up CD print stays in 0...3, even when the sleeve shows a record.
+static inline SGRDiscPrint SGRAlbumDiscStyle(void) {
+    return SGHidden(SGRKeyDiscVinyl) ? SGRDiscVinyl : SGRDiscPrintFor(SGRKeyAlbumDiscPrint);
+}
+
 #define SGRKeyAlbumCountdown @"spotifyglass.redesign.album.countdown"
 #define SGRKeyAlbumCompactMetadata @"spotifyglass.redesign.album.compactMetadata"
 #define SGRKeyAlbumGenre @"spotifyglass.redesign.album.genre"
@@ -116,6 +129,8 @@ extern NSNotificationName const SGRAlbumPlayCountsDidChangeNotification;
 UIView *SGRAlbumPageOf(UIView *view);
 void SGRAlbumMove(UIView *view, CGFloat x, CGFloat y);
 CGFloat SGRAlbumPlaceLocalRow(UIView *row, UIView *title, UIView *artists);
+void SGRRowPlaceMore(UIView *row, UIView *title);
+static const CGFloat SGRTrackArtPadding = 4;
 BOOL SGRAlbumGlassImport(UICollectionViewCell *cell);
 BOOL SGRAlbumLocalLineChanged(UIView *artists);
 void SGRShowDressPage(UIView *page);

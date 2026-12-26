@@ -53,6 +53,19 @@ static void extrasSetPrepared(id self, SEL selector, id value) {
 }
 
 static void extrasChecks(UIWindow *window) {
+    SGKaraokeLine *russian = sungLine(1000, @"снова поёт река");
+    russian.words.lastObject.start = 5000;
+    russian.words.lastObject.end = russian.end = 9000;
+    SGKaraokeLine *whole = [russian copy];
+    whole.timing = SGKaraokeTimingLine;
+    __block NSArray<SGLyricsPreparedExtras *> *prepared;
+    SGLyricsPrepareReadingsAsync(@[russian, whole], NO, NO, NO, ^(NSArray *result) { prepared = result; });
+    HARNESS_AWAIT(prepared);
+    SGKaraokeLine *latin = prepared.firstObject.pronunciation;
+    check(latin.timing == SGKaraokeTimingWords && latin.words.count == 3 && latin.words.firstObject.start == 1000 &&
+          latin.words[1].end == 1950 && latin.words[2].start == 5000 && latin.words[2].end == 9000 &&
+          prepared.lastObject.pronunciation.timing == SGKaraokeTimingLine,
+          @"romanisation keeps the source word clocks, including a pause, without upgrading a whole-line clock");
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSArray *keys = @[SGKeyLyricsRomanised, SGKeyLyricsPronunciationHangul, SGKeyLyricsJapaneseKana,
         SGKeyLyricsFurigana, SGKeyLyricsSimulateWords, SGRKeyLyricsPronunciation, SGRKeyLyricsTranslation,

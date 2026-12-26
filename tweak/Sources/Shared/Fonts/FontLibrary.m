@@ -269,7 +269,7 @@ static NSString *registerOnQueue(SGLibraryFont *font) {
             NSError *failure = CFBridgingRelease(error);
             // Already registered by this process is as good as registered.
             if (failure.code == kCTFontManagerErrorAlreadyRegistered) [registered() addObject:url.path];
-            else SGLog(@"fonts: %@ not registered: %@", url.lastPathComponent, failure.localizedDescription);
+            else SGLog(@"fonts: library font not registered: %@", SGErrorCode(failure));
         }
     }
     if (!family.length || ![UIFont fontNamesForFamilyName:family].count) return nil;
@@ -472,7 +472,7 @@ static double sg_progress;            // main thread
     if (sg_download != self) return;
     sg_download = nil;
     sg_progress = 0;
-    SGLog(@"fonts: %@ %@", self->_font.identifier, error ? (error.length ? [@"failed: " stringByAppendingString:error] : @"cancelled") : @"downloaded");
+    SGLog(@"fonts: %@ %@", self->_font.identifier, error ? (error.length ? @"failed" : @"cancelled") : @"downloaded");
     if (self->_completion) self->_completion(error);
     self->_completion = nil;
     changed(self->_font.identifier);

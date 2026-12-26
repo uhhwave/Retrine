@@ -17,8 +17,11 @@
 // behind the next result. Leaving the page or a layout with no results releases both stretches and the card.
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRPalette.h"
+#import "Redesigned/Kit/SGRHeaderInfo.h"
+#import "Redesigned/Kit/SGRRestingCovers.h"
 #import "Redesigned/Kit/SGRGlass.h"
 #import "Redesigned/Kit/SGRRestyle.h"
+#import "Redesigned/Kit/SGRSideways.h"
 #import "Redesigned/Kit/SGRSurface.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Theme/SGRTheme.h"
@@ -29,6 +32,8 @@ static const CGFloat kWashHeight = 480;
 static const NSUInteger kWashStops = 12;
 // The cover is 48pt; the other images in a result row are small glyphs.
 static const CGFloat kMinimumArtwork = 40;
+// Keep the previous wash through transient placeholders while typing, not for a permanently empty cover.
+static const NSTimeInterval kCoverGraceSeconds = 4.5;
 // A cell taller than this is not a row (a carousel, a card) and takes no top result card and no cover radius.
 static const CGFloat kRowHeight = 96;
 // What the card leaves around the cover at its leading edge, and at its trailing edge.
@@ -51,13 +56,40 @@ static char kCardNatural, kPillNatural;
 
 // A stretch of the wash, painted for where it is on screen.
 @interface SGRSearchWashStretch : UIView
+@property(nonatomic, readonly) CAGradientLayer *gradient;
 @property(nonatomic) CGRect paintedSpan;
 @property(nonatomic) CGFloat paintedEnd;
 @property(nonatomic, strong) UIColor *paintedColor;
 @end
 
 @implementation SGRSearchWashStretch
-+ (Class)layerClass { return CAGradientLayer.class; }
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        _gradient = [CAGradientLayer layer];
+        [self.layer addSublayer:_gradient];
+    }
+    return self;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGRect frame = self.bounds;
+    // The results start beside the notch, but the wash goes on to the edge of the screen.
+    if (SGRAppTurns()) {
+        BOOL sideways = SGRSideways(self.window);
+        CGRect screen = [self convertRect:self.window.bounds fromView:nil];
+        if (sideways) frame = CGRectMake(CGRectGetMinX(screen), 0, screen.size.width, frame.size.height);
+        if ([self.superview isKindOfClass:UICollectionView.class]) self.superview.clipsToBounds = !sideways;
+    }
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _gradient.frame = frame;
+    [CATransaction commit];
+}
+- (void)willMoveToSuperview:(UIView *)newSuperview {
+    if (SGRAppTurns() && [self.superview isKindOfClass:UICollectionView.class])
+        self.superview.clipsToBounds = YES;
+    [super willMoveToSuperview:newSuperview];
+}
 @end
 
 // The stretch above the list, one per holder: the list that drew it last owns it, with the scrims it hid.
@@ -80,6 +112,7 @@ static char kCardNatural, kPillNatural;
 @property(nonatomic, strong) SGRSearchCard *card;
 @property(nonatomic) BOOL refreshing;
 @property(nonatomic) BOOL replacing;
+@property(nonatomic) BOOL waitingForCover;
 @property(nonatomic) NSUInteger generation;
 @property(nonatomic, strong) SGRSearchWashStretch *lower;
 @property(nonatomic, weak) UIView *header;
@@ -258,7 +291,7 @@ static void paint(SGRSearchWashStretch *stretch, UIColor *color, CGFloat end, BO
         [colors addObject:(id)[color colorWithAlphaComponent:alpha * washAlpha(y, end)].CGColor];
         [locations addObject:@(location)];
     }
-    CAGradientLayer *layer = (CAGradientLayer *)stretch.layer;
+    CAGradientLayer *layer = stretch.gradient;
     if (fade && recolored) {
         NSArray *from = ((CAGradientLayer *)layer.presentationLayer).colors ?: layer.colors;
         if (!stretch.paintedColor) {
@@ -301,7 +334,7 @@ static void collectScrims(UIView *view, NSHashTable<UIView *> *scrims) {
 }
 
 static void releaseHeader(SGRSearchHeaderWash *upper) {
-    [upper.layer removeAnimationForKey:@"colors"];
+    [upper.gradient removeAnimationForKey:@"colors"];
     [upper removeFromSuperview];
     upper.owner = nil;
     upper.paintedColor = nil;
@@ -312,7 +345,7 @@ static void releaseHeader(SGRSearchHeaderWash *upper) {
 
 static void hide(SGRSearchWash *wash) {
     UICollectionView *list = wash.list;
-    [wash.lower.layer removeAnimationForKey:@"colors"];
+    [wash.lower.gradient removeAnimationForKey:@"colors"];
     if (wash.lower && list.backgroundView == wash.lower) list.backgroundView = nil;
     wash.lower.paintedColor = nil;
     SGRSearchHeaderWash *upper = objc_getAssociatedObject(wash.host, &kHeaderWash);
@@ -468,7 +501,7 @@ static void fitCard(SGRSearchCard *card) {
     CGRect art = SGFrameIn(cover, row);
     CGRect bounds = row.bounds;
     CGFloat inset = MIN(CGRectGetMinX(art) - CGRectGetMinX(bounds), CGRectGetMaxX(bounds) - CGRectGetMaxX(art)) - kCardPadding;
-    CGRect frame = card.holding ? CGRectInset(bounds, SGRSideMargin, kCardGap) : CGRectInset(bounds, inset, 0);
+    CGRect frame = card.holding ? CGRectInset(cardColumn(bounds), SGRSideMargin, kCardGap) : CGRectInset(bounds, inset, 0);
     if (!CGRectEqualToRect(card.frame, frame)) card.frame = frame;
     alignSave(row, card);
 }
@@ -627,6 +660,7 @@ static void emboldenTitle(SGRSearchCard *card, UILabel *title) {
 static void unstyleCard(SGRSearchWash *wash) {
     SGRSearchCard *card = wash.card;
     if (!card) return;
+    if (card.superview) SGRRestingCoversMoved();
     releaseCard(card);
     restoreTitle(card);
     restoreInks(card);
@@ -676,6 +710,12 @@ static void styleCard(SGRSearchWash *wash, BOOL result) {
     emboldenTitle(card, enlarged ? nil : lines.firstObject);
     if (SGRThemeStyle) themeResultRow(row, nil, card, lines);
     else inkLines(card, lines);
+    SGRRestingCoverNote(row, NO, ^UIImageView *(UIView *view) {
+        SGRSearchWash *owner = objc_getAssociatedObject(view, &kRow);
+        return owner.card.superview == view && [owner.card.cover isDescendantOfView:view] ? (UIImageView *)owner.card.cover : nil;
+    }, ^SGRRestingCover *(UIView *view) {
+        return albumOf((UICollectionViewCell *)view);
+    });
 }
 
 #pragma mark - suggestions
@@ -818,10 +858,11 @@ static void cancelRead(SGRSearchWash *wash) {
     ++wash.generation;
     wash.image = wash.displayedImage;
     wash.replacing = NO;
+    wash.waitingForCover = NO;
 }
 
 static void abandonReplacement(SGRSearchWash *wash) {
-    if (wash.replacing) {
+    if (wash.replacing || wash.waitingForCover) {
         wash.color = nil;
         wash.displayedImage = nil;
         hide(wash);
@@ -847,6 +888,7 @@ static void sample(SGRSearchWash *wash, UIImage *image) {
         abandonReplacement(wash);
         return;
     }
+    wash.waitingForCover = NO;
     if (image == wash.displayedImage) wash.replacing = NO;
     if (wash.image == image) return;
     wash.image = image;
@@ -893,8 +935,17 @@ static void inspect(SGRSearchWash *wash, UICollectionViewCell *row, UIImageView 
         BOOL incoming = wash.refreshing ? image != wash.displayedImage : image == wash.image;
         if (!cover || art == preferred || (cover != preferred && incoming)) cover = art;
     });
-    // Empty placeholders can notify repeatedly before any replacement read starts.
-    if (!cover && waitingForImage && wash.image == wash.displayedImage) return;
+    // A reused row can lose its image without a layout pass. Repeated nil notifications share one deadline.
+    if (!cover && waitingForImage && wash.image == wash.displayedImage) {
+        if (!wash.color || wash.waitingForCover) return;
+        wash.waitingForCover = YES;
+        NSUInteger generation = ++wash.generation;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kCoverGraceSeconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            SGRSearchWash *current = weak;
+            if (current.waitingForCover && current.generation == generation) abandonReplacement(current);
+        });
+        return;
+    }
     sample(wash, cover.image);
 }
 

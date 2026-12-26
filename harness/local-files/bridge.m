@@ -8,6 +8,7 @@
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "Shared/Player/PlayerEvents.h"
 #import "Shared/Player/SGPlayingArtwork.h"
+#import "Shared/Player/PlayerVoice.h"
 #import "Redesigned/Kit/SGRAccent.h"
 #import "Redesigned/Kit/SGRBridges.h"
 #import "Redesigned/Kit/SGRField.h"
@@ -89,7 +90,7 @@ void SGRAnimate(SGRMotion motion, void (^animations)(void), void (^completion)(B
     animations();
     if (completion) completion(YES);
 }
-UIColor *SGRFieldColorFor(UIColor *color) { return color; }
+#import "../palette/field-colors.h"
 @implementation SGRFlowLayer
 - (BOOL)sgr_readInkInRect:(CGRect)rect completion:(void (^)(const uint8_t *))completion { return NO; }
 - (void)setColors:(NSArray<UIColor *> *)colors animated:(BOOL)animated {}
@@ -288,6 +289,16 @@ static void checkBarArtworkResume(void) {
     UIImageView *shown = (id)holder.subviews.lastObject;
     CHECK(SGCurrentArtwork() == previous && [shown isKindOfClass:UIImageView.class] && shown.image == previous &&
           !shown.hidden && shown.alpha == 1 && CGRectEqualToRect(shown.frame, holder.bounds));
+    NSString *owner = nil, *beforeVoice = nil, *afterVoice = nil;
+    CHECK(SGRNowPlayingArtwork(&owner, &beforeVoice) == previous && [owner isEqual:a.URI.absoluteString]);
+    SGPlayerSetVoice(YES);
+    [bar viewDidLayoutSubviews];
+    CHECK(!shown.superview && SGCurrentArtwork() != previous && SGRNowPlayingArtwork(&owner, NULL) == SGCurrentArtwork() && !owner);
+    SGRSetNowPlayingArtwork(SGPlayerVoiceArtwork(), a.URI.absoluteString, SGRArtworkQualityHigh);
+    SGPlayerSetVoice(NO);
+    CHECK(SGRNowPlayingArtwork(&owner, &afterVoice) == previous && [owner isEqual:a.URI.absoluteString] &&
+          [beforeVoice isEqual:afterVoice] && ((UIImageView *)holder.subviews.lastObject).image == previous);
+    shown = (UIImageView *)holder.subviews.lastObject;
     [holder removeFromSuperview];
     UIView *firstHolder = holder;
     holder = [[UIView alloc] initWithFrame:firstHolder.frame];

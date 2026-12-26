@@ -173,6 +173,8 @@ void SGPlayFeedback(SGFeedback feedback) {}
 NSString *SGL(NSString *key, NSString *english) { return english; }
 NSString *SGLyricsPiPMenuTitle(void) { return @"PiP"; }
 BOOL SGPlayerMenuOffersAnimatedArtwork(void) { return NO; }
+BOOL SGSponsorBlockContributeAvailable(void) { return NO; }
+void SGSponsorBlockShowContribute(void) {}
 BOOL SGPlayerMenuAnimatedArtwork(void) { return NO; }
 void SGPlayerMenuSetAnimatedArtwork(BOOL on) {}
 BOOL SGPlayerMenuReplaced(UIViewController *menu) { return NO; }
@@ -204,7 +206,7 @@ static void mixer(BOOL ready) {
     drainMain();
 }
 static void play(NSString *track) {
-    uri = track;
+    uri = [@"spotify:track:" stringByAppendingString:track];
     state = [SPTPlayerState new];
     [sg_songs playerStateDidReport:state];
 }
@@ -291,7 +293,7 @@ static void manualCases(NSUserDefaults *d) {
     HARNESS_CHECK(SGTrySetPlayerPitch(0));
     mixer(NO);
     [d setObject:@{@"pitch":@4} forKey:SGKeySpeedPitchBaseline];
-    [d setObject:@{@"kept":@{@"speed":@1,@"pitch":@4,@"reverb":@0,@"follows":@YES,@"timestamp":@1}}
+    [d setObject:@{@"spotify:track:kept":@{@"speed":@1,@"pitch":@4,@"reverb":@0,@"follows":@YES,@"timestamp":@1}}
           forKey:SGKeySpeedPitchSongs];
     sg_songs = [[SGSpeedPitchSongs alloc] initWithDefaults:d];
     play(@"kept");
@@ -788,7 +790,7 @@ static void dormantCase(void) {
 static void followsCases(NSUserDefaults *d) {
     NSDictionary *baseline = @{@"speed":@2, @"pitch":@3, @"follows":@YES, @"reverb":@0};
     [d setObject:baseline forKey:SGKeySpeedPitchBaseline];
-    [d setObject:@{@"kept":@{@"speed":@1.5,@"pitch":@(-2),@"follows":@NO,@"reverb":@0,@"timestamp":@1}}
+    [d setObject:@{@"spotify:track:kept":@{@"speed":@1.5,@"pitch":@(-2),@"follows":@NO,@"reverb":@0,@"timestamp":@1}}
           forKey:SGKeySpeedPitchSongs];
     sg_songs = [[SGSpeedPitchSongs alloc] initWithDefaults:d];
     failedCreate = kAudioUnitSubType_Varispeed;
@@ -1000,7 +1002,7 @@ int main(int argc, char **argv) {
         [d setObject:@3 forKey:pitch];
         [d setObject:@{@"speed":@0.75, @"pitch":@(-2), @"reverb":@25, @"follows":@YES} forKey:SGKeySpeedPitchBaseline];
         NSDictionary *record = @{@"speed":@1.5, @"pitch":@5, @"reverb":@60, @"follows":@NO, @"timestamp":@1};
-        [d setObject:@{@"kept":record} forKey:SGKeySpeedPitchSongs];
+        [d setObject:@{@"spotify:track:kept":record} forKey:SGKeySpeedPitchSongs];
         sg_songs = [[SGSpeedPitchSongs alloc] initWithDefaults:d];
         prepareSource();
         rejectCreate = YES;
@@ -1065,7 +1067,7 @@ int main(int argc, char **argv) {
         expect(1.5, 5);
         HARNESS_CHECK(![d objectForKey:rate] && ![d objectForKey:pitch] && reverb == 60 && !follows);
         HARNESS_CHECK([[d dictionaryForKey:SGKeySpeedPitchBaseline] isEqual:before] &&
-                      [[d dictionaryForKey:SGKeySpeedPitchSongs][@"kept"] isEqual:record]);
+                      [[d dictionaryForKey:SGKeySpeedPitchSongs][@"spotify:track:kept"] isEqual:record]);
         play(@"ordinary");
         expect(1.25, 3);
         remember(d, NO);
@@ -1111,6 +1113,16 @@ int main(int argc, char **argv) {
         play(@"ordinary");
         expect(3, -1);
         SGPlayerEndSpeedHold();
+        expect(1.75, -1);
+        SGPlayerEditSpeed(1.25);
+        SGPlayerEditPitch(4);
+        SGPlayerSongSetKept(YES);
+        play(@"next");
+        expect(1.75, -1);
+        HARNESS_CHECK([[d objectForKey:rate] isEqual:@1.75] && [[d objectForKey:pitch] isEqual:@(-1)]);
+        play(@"ordinary");
+        expect(1.25, 4);
+        SGPlayerSongSetKept(NO);
         expect(1.75, -1);
         atomic_store(&sg_outputs[0].source, NULL);
         HARNESS_CHECK(!SGTrySetPlayerSpeed(1.25));

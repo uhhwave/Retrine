@@ -11,6 +11,7 @@
 #import "Settings/SGModPage.h"
 #import "Settings/SGPageStyle.h"
 #import "ListeningStats.h"
+#import "OtherDevices.h"
 #import "ListeningStatsStyle.h"
 #import "SGRecap.h"
 
@@ -69,10 +70,10 @@ static NSCache<NSString *, SGRecap *> *recapCache(void) {
 static void buildRecap(NSDateInterval *year, NSCalendar *calendar, void (^done)(SGRecap *recap, NSError *error)) {
     SGPlayLog *log = SGListeningLog();
     if (!log) { done(nil, nil); return; }
-    [log loadWithCompletion:^{
+    SGListeningRead(^(NSArray<SGPlay *> *snapshot) {
         if (log.loadError) { done(nil, log.loadError); return; }
-        NSArray<SGPlay *> *snapshot = log.plays;
         NSUInteger generation = log.playsGeneration;
+        NSUInteger revision = SGOtherRevision(), localCount = log.plays.count;
         NSDate *now = NSDate.date;
         NSString *key = [year.endDate compare:now] == NSOrderedDescending ? nil :
             SGStatsCacheKey(year, calendar, generation, snapshot.count);
@@ -82,11 +83,11 @@ static void buildRecap(NSDateInterval *year, NSCalendar *calendar, void (^done)(
             SGRecap *recap = SGRecapBuild(snapshot, year.startDate, now, calendar);
             if (recap && key) [recapCache() setObject:recap forKey:key];
             dispatch_async(dispatch_get_main_queue(), ^{
-                BOOL current = generation == log.playsGeneration && snapshot.count == log.plays.count && !log.loadError;
+                BOOL current = generation == log.playsGeneration && revision == SGOtherRevision() && localCount == log.plays.count && !log.loadError;
                 done(current ? recap : nil, log.loadError);
             });
         });
-    }];
+    });
 }
 
 #pragma mark - a card
@@ -821,6 +822,7 @@ static NSString *notEnoughMessage(SGRecapYear *year, NSCalendar *calendar) {
     if (!self.observing) {
         self.observing = YES;
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reload) name:SGPlayLogDidChangeNotification object:SGListeningLog()];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reload) name:SGOtherPlaysChanged object:nil];
     }
     [self reload];
 }
@@ -829,6 +831,7 @@ static NSString *notEnoughMessage(SGRecapYear *year, NSCalendar *calendar) {
     [super viewDidDisappear:animated];
     if (self.observing) {
         [NSNotificationCenter.defaultCenter removeObserver:self name:SGPlayLogDidChangeNotification object:SGListeningLog()];
+        [NSNotificationCenter.defaultCenter removeObserver:self name:SGOtherPlaysChanged object:nil];
         self.observing = NO;
     }
 }
@@ -843,7 +846,7 @@ static NSString *notEnoughMessage(SGRecapYear *year, NSCalendar *calendar) {
     NSUInteger generation = ++self.generation;
     __weak SGRecapYearsController *weakSelf = self;
     SGPlayLog *log = SGListeningLog();
-    [log loadWithCompletion:^{
+    SGListeningRead(^(NSArray<SGPlay *> *snapshot) {
         SGRecapYearsController *page = weakSelf;
         if (!page || page.generation != generation) return;
         if (log.loadError) {
@@ -852,7 +855,6 @@ static NSString *notEnoughMessage(SGRecapYear *year, NSCalendar *calendar) {
             [page showRows:@[row]];
             return;
         }
-        NSArray<SGPlay *> *snapshot = log.plays;
         NSCalendar *calendar = [NSCalendar.currentCalendar copy];
         NSDate *now = NSDate.date;
         dispatch_async(recapQueue(), ^{
@@ -862,7 +864,7 @@ static NSString *notEnoughMessage(SGRecapYear *year, NSCalendar *calendar) {
                 if (page && page.generation == generation) [page showYears:years calendar:calendar];
             });
         });
-    }];
+    });
 }
 
 - (void)showYears:(NSArray<SGRecapYear *> *)years calendar:(NSCalendar *)calendar {

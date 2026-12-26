@@ -218,10 +218,14 @@ SGMotionTicket *SGMotionRequestAlbumSongClip(NSString *uri, NSURL *canvas, NSStr
             else ask(index + 1);
         };
         if ([source isEqualToString:SGArtworkCanvas]) {
-            if (canvas) ticket.child = SGMotionRequestFile(canvas, next);
+            void (^gotCanvas)(NSURL *) = ^(NSURL *file) {
+                if (ticket.ahead) finish(file, source);
+                else next(file);
+            };
+            if (canvas) ticket.child = SGMotionRequestFile(canvas, gotCanvas);
             else canvasFromService(uri, ticket, ^(NSURL *found) {
                 if (ticket.cancelled) return;
-                if (found) ticket.child = SGMotionRequestFile(found, next);
+                if (found) ticket.child = SGMotionRequestFile(found, gotCanvas);
                 else next(nil);
             });
         } else {

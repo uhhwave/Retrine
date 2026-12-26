@@ -85,6 +85,11 @@ void SGShowQueueConfirmation(UIWindow *window, NSString *detail) {
 @property (nonatomic, copy) NSArray<SPTPlayerTrack *> *tracks;
 @end
 @implementation SPTPlayerContext
++ (instancetype)contextForURI:(NSURL *)uri {
+    SPTPlayerContext *context = [self new];
+    context.URI = uri;
+    return context;
+}
 + (instancetype)contextWithTracks:(NSArray *)tracks {
     SPTPlayerContext *context = [self new];
     context.tracks = tracks;

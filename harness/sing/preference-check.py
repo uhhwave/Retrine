@@ -53,6 +53,7 @@ NSNotificationName const SGSingButtonDidChangeNotification = @"mic-changed";
 @interface SGModRow : NSObject
 @property BOOL defaultOn;
 @property(copy) NSString *key;
+@property(copy) NSString *searchKeywords;
 @property(copy) void (^changed)(BOOL);
 @property(copy) BOOL (^visible)(void);
 @end
@@ -60,6 +61,10 @@ NSNotificationName const SGSingButtonDidChangeNotification = @"mic-changed";
 @end
 SGModRow *SGSwitchRow(NSString *title, NSString *subtitle, NSString *key) {
     SGModRow *r = [SGModRow new]; r.key = key; r.defaultOn = YES; return r;
+}
+SGModRow *SGSearchKeywords(SGModRow *row, NSString *keywords) {
+    row.searchKeywords = keywords;
+    return row;
 }
 @interface Mic : NSObject
 @property BOOL hidden;

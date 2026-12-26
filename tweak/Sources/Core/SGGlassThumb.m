@@ -54,6 +54,16 @@ static char kFace, kPane, kNativeMask;
         self.extendedTap = toggle && !CGRectContainsPoint(toggle.bounds, self.contact);
         self.beganOn = toggle.on;
     }
+    if (self.extendedTap) {
+        for (UIView *parent = toggle.superview; parent; parent = parent.superview) {
+            if (![parent isKindOfClass:UIScrollView.class]) continue;
+            UIGestureRecognizerState pan = ((UIScrollView *)parent).panGestureRecognizer.state;
+            if (pan == UIGestureRecognizerStateBegan || pan == UIGestureRecognizerStateChanged || pan == UIGestureRecognizerStateEnded) {
+                self.extendedTap = NO;
+                break;
+            }
+        }
+    }
     if (self.extendedTap && press.state == UIGestureRecognizerStateEnded && CGRectContainsPoint(self.frame, self.contact)) {
         BOOL beganOn = self.beganOn;
         dispatch_async(dispatch_get_main_queue(), ^{

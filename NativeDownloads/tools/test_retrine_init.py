@@ -18,7 +18,8 @@ subprocess.run([
     "xcrun", "clang", "-target", "arm64-apple-ios16.1-simulator", "-isysroot", sdk,
     "-fobjc-arc", "-std=gnu11", *fixture_includes(out), "-Wl,-export_dynamic",
     *SOURCES, root / "tests/retrine_init.m",
-    "-framework", "UIKit", "-framework", "Foundation", "-framework", "CoreGraphics", "-o", str(binary),
+    "-framework", "UIKit", "-framework", "Foundation", "-framework", "CoreGraphics",
+    "-framework", "QuartzCore", "-o", str(binary),
 ], check=True)
 subprocess.run(["codesign", "--force", "--sign", "-", "--timestamp=none", str(binary)], check=True)
 if not args.build_only:

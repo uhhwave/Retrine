@@ -3,6 +3,7 @@
 
 static NSUInteger timingReads, playerReads;
 static double seconds, clockTime;
+static NSMutableArray *seeks, *skipStarts;
 @implementation SPTPlayerTrack
 @end
 @implementation SPTPlayerState
@@ -16,7 +17,7 @@ static double seconds, clockTime;
 - (void)seekTo:(double)target;
 @end
 @implementation PlaybackPlayer
-- (void)seekTo:(double)target { seconds = target; }
+- (void)seekTo:(double)target { [seeks addObject:@(target)]; seconds = target; }
 @end
 @interface LockedApplication : NSObject
 @end
@@ -35,7 +36,13 @@ BOOL SGEnabled(NSString *key) { return NO; }
 NSString *SGL(NSString *key, NSString *english) { return english; }
 void SGPlayFeedback(SGFeedback feedback) {}
 void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) {}
-void SGSponsorBlockFetchSegments(NSString *episode, NSSet *selected, SGSponsorBlockReply reply) { HARNESS_FAIL(@"unexpected network"); }
+void SGSleepTimerNoteSkip(void) { [skipStarts addObject:@(seconds)]; }
+void SGSponsorBlockFetchSegments(NSString *episode, NSSet *selected, BOOL editor, SGSponsorBlockReply reply) { HARNESS_FAIL(@"unexpected network"); }
+void SGSponsorBlockSavedSegments(NSString *episode, NSSet *selected, SGSponsorBlockReply reply) { reply(@[]); }
+BOOL SGSponsorBlockContributeAvailable(void) { return NO; }
+void SGSponsorBlockDismissToast(void) {}
+BOOL SGSponsorBlockShowToast(SGSponsorBlockSegment *segment, NSString *message, NSString *title, dispatch_block_t action) { return NO; }
+NSArray<SGSponsorBlockDraft *> *SGSponsorBlockDrafts(NSString *episode) { return @[]; }
 
 static void report(NSString *uri) {
     [state.track setValue:uri forKey:@"URI"];
@@ -46,10 +53,11 @@ static void report(NSString *uri) {
 int main(int argc, char **argv) { @autoreleasepool {
     NSData *data = [NSData dataWithContentsOfFile:@(argv[1])];
     NSString *episode = @"spotify:episode:0123456789ABCDEFGHIJKL", *music = @"spotify:track:music";
-    NSArray *segments = SGSponsorBlockParse(data, 200, @"0123456789ABCDEFGHIJKL");
+    NSArray *segments = SGSponsorBlockParse(data, 200, @"0123456789ABCDEFGHIJKL", nil, NO);
     __block dispatch_block_t undo, wake;
     __block SGSponsorBlockReply fetch;
-    NSMutableArray *seeks = [NSMutableArray array];
+    seeks = [NSMutableArray array];
+    skipStarts = [NSMutableArray array];
     player = [PlaybackPlayer new];
     sg_presenter = (id)player;
     sg_observer = [SGSponsorBlockObserver new];
@@ -57,9 +65,9 @@ int main(int argc, char **argv) { @autoreleasepool {
     [state setValue:[SPTPlayerTrack new] forKey:@"track"];
     sg_session = [[SGSponsorBlockSession alloc] initWithBehaviors:@{@"sponsor":@(SGBlockAuto), @"intro":@(SGBlockAuto)}
         minimum:1 respectManual:NO fetch:^(NSString *key, NSSet *selected, SGSponsorBlockReply reply) { fetch = reply; }
-        seek:^(double target) { [seeks addObject:@(target)]; [player seekTo:target]; }
+        seek:seekPlayer
         record:^dispatch_block_t(double saved) { return ^{}; }
-        notice:^(BOOL ask, dispatch_block_t action) { undo = action; }];
+        notice:^(BOOL ask, SGSponsorBlockSegment *segment, dispatch_block_t action) { undo = action; }];
     sg_session.now = ^{ return clockTime; };
     sg_session.readLive = ^BOOL(NSString *key, SGSponsorBlockReading *sample) { return readLive(key, sample); };
     sg_session.schedule = ^dispatch_block_t(double delay, dispatch_block_t fire) { wake = fire; return ^{ wake = nil; }; };
@@ -96,6 +104,10 @@ int main(int argc, char **argv) { @autoreleasepool {
     seconds = 30;
     wake();
     HARNESS_CHECK(([seeks isEqual:@[@20.05, @40.05]]));
+    clockTime += 0.1;
+    undo();
+    HARNESS_CHECK(([seeks isEqual:@[@20.05, @40.05, @29.75]]));
+    HARNESS_CHECK(([skipStarts isEqual:@[@10, @30]]));
     method_setImplementation(shared, original);
     imp_removeBlock(replacement);
     puts("PASS: playback observer leaves music untouched, retires episode actions and resumes skipping without activation");

@@ -269,6 +269,7 @@ SGModRow *SGLyricsPiPRow(void) {
         SGModRow *enabled = SGOptionRow(SGL(@"settings.lyrics.pip.title", @"Picture in Picture lyrics"),
             SGL(@"settings.lyrics.pip.subtitle", @"Show lyrics over other apps from the lyrics screen. Restart Spotify after changing this."),
             SGKeyLyricsPiP);
+        enabled.needsRestart = YES;
         SGModRow *aspect = SGChoiceRow(SGL(@"settings.lyrics.pip.aspect", @"Aspect ratio"), nil, SGKeyPiPLayout,
             @[SGL(@"settings.lyrics.pip.square", @"Square"), SGL(@"settings.lyrics.pip.landscape", @"Landscape"),
               SGL(@"settings.lyrics.pip.portrait", @"Portrait")], 0);

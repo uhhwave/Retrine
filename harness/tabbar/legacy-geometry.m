@@ -8,6 +8,9 @@ int main(void) {
         HARNESS_CHECK(SGRTabNativeSlotCenter(width,count,count-1)==0);
     HARNESS_CHECK(SGRTabRoundedRadius(77.019478,79.744039,79.744039/2) == 77.019478/2);
     HARNESS_CHECK(SGRTabRoundedRadius(NAN,80,40) == 0);
+    HARNESS_CHECK(SGRTabPinnedCardWidth(333, 360) == 333);
+    HARNESS_CHECK(fabs(SGRTabPinnedCardWidth(388, 262) - 360) < 1e-7);
+    HARNESS_CHECK(SGRTabPinnedCardWidth(430, 400) == 400);
     for (int w=1; w<=160; w++) for (int h=1; h<=120; h++) {
         double r = SGRTabRoundedRadius(w,h,h/2.);
         HARNESS_CHECK(r >= 0 && 2*r <= w && 2*r <= h);

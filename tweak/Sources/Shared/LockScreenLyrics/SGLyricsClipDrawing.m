@@ -554,10 +554,222 @@ static CGImageRef newScene(CGImageRef cover, NSString *previous, NSString *line,
     return image;
 }
 
+static const CGFloat kDiscWidth = 0.4, kDiscTop = 0.21, kRecordWordsTop = 0.545;
+
+// Averaging all hues can give a color nowhere on the cover. Average the heaviest hue bucket and its neighbors.
+static void tintOf(CGImageRef cover, CGFloat out[3]) {
+    if (!cover) {
+        out[0] = 0.25, out[1] = 0.22, out[2] = 0.36;
+        return;
+    }
+    CGContextRef context = SGLyricsClipNewContext(CGSizeMake(16, 16), NULL, 0);
+    if (!context) return tintOf(NULL, out);
+    CGContextDrawImage(context, CGRectMake(0, 0, 16, 16), cover);
+    const uint8_t *data = CGBitmapContextGetData(context);
+    double sums[12][3] = {{0}}, weights[12] = {0};
+    size_t colorful = 0;
+    for (size_t y = 0; y < 16; y++) {
+        const uint8_t *p = data + y * CGBitmapContextGetBytesPerRow(context);
+        for (size_t x = 0; x < 16; x++, p += 4) {
+            double r = p[2] / 255.0, g = p[1] / 255.0, b = p[0] / 255.0;
+            double most = MAX(r, MAX(g, b)), spread = most - MIN(r, MIN(g, b));
+            if (spread < 0.06 || spread < 0.25 * most) continue;
+            double sixth = most == r ? fmod((g - b) / spread + 6, 6) : most == g ? (b - r) / spread + 2 : (r - g) / spread + 4;
+            int bucket = (int)(sixth * 2) % 12;
+            sums[bucket][0] += pow(r, 2.2) * spread;
+            sums[bucket][1] += pow(g, 2.2) * spread;
+            sums[bucket][2] += pow(b, 2.2) * spread;
+            weights[bucket] += spread;
+            colorful++;
+        }
+    }
+    CGContextRelease(context);
+    double sum[3] = {1, 1, 1}, weight = 1;
+    // Fewer than 8 of the 256 is a speck, not the cover's color.
+    if (colorful >= 8) {
+        int heaviest = 0;
+        for (int i = 1; i < 12; i++) if (weights[i] > weights[heaviest]) heaviest = i;
+        sum[0] = sum[1] = sum[2] = weight = 0;
+        for (int near = 11; near <= 13; near++) {
+            int bucket = (heaviest + near) % 12;
+            for (int i = 0; i < 3; i++) sum[i] += sums[bucket][i];
+            weight += weights[bucket];
+        }
+    }
+    for (int i = 0; i < 3; i++) sum[i] = sum[i] / weight + 0.002;
+    double scale = 0.13 / (0.2126 * sum[0] + 0.7152 * sum[1] + 0.0722 * sum[2]);
+    for (int i = 0; i < 3; i++) out[i] = pow(MIN(sum[i] * scale, 1), 1 / 2.2);
+}
+
+static CGRect circle(CGPoint centre, CGFloat radius) {
+    return CGRectMake(centre.x - radius, centre.y - radius, 2 * radius, 2 * radius);
+}
+
+static void drawRecord(CGContextRef context, CGImageRef cover, CGSize size) {
+    CGFloat radius = size.width * kDiscWidth / 2;
+    CGPoint centre = CGPointMake(size.width / 2, size.height * (1 - kDiscTop) - radius);
+    CGContextSetRGBFillColor(context, 0.09, 0.09, 0.1, 1);
+    CGContextFillEllipseInRect(context, circle(centre, radius));
+    CGContextSetLineWidth(context, MAX(radius * 0.008, 1));
+    CGContextSetRGBStrokeColor(context, 1, 1, 1, 0.16);
+    CGContextStrokeEllipseInRect(context, circle(centre, radius));
+    CGContextSetRGBStrokeColor(context, 1, 1, 1, 0.06);
+    for (CGFloat groove = 0.95; groove > 0.68; groove -= 0.045) CGContextStrokeEllipseInRect(context, circle(centre, radius * groove));
+    CGRect label = circle(centre, radius * 0.62);
+    CGContextSaveGState(context);
+    CGContextAddEllipseInRect(context, label);
+    CGContextClip(context);
+    if (cover) {
+        CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
+        CGFloat scale = MAX(label.size.width / CGImageGetWidth(cover), label.size.height / CGImageGetHeight(cover));
+        CGSize drawn = CGSizeMake(CGImageGetWidth(cover) * scale, CGImageGetHeight(cover) * scale);
+        CGContextDrawImage(context, CGRectMake(centre.x - drawn.width / 2, centre.y - drawn.height / 2, drawn.width, drawn.height), cover);
+    } else {
+        CGFloat tint[3];
+        tintOf(NULL, tint);
+        CGContextSetRGBFillColor(context, tint[0], tint[1], tint[2], 1);
+        CGContextFillRect(context, label);
+    }
+    CGContextRestoreGState(context);
+    CGContextSetRGBFillColor(context, 0.045, 0.045, 0.055, 1);
+    CGContextFillEllipseInRect(context, circle(centre, radius * 0.05));
+}
+
+static NSDictionary *attributesFor(SGLyricsClipStyle style, SGLyricsClipFont face, BOOL lit, CGFloat size, CGFloat alpha) {
+    CTFontRef font = style == SGLyricsClipRecord && face.kind == SGLyricsClipFontSystem
+        ? CTFontCreateWithName(lit ? CFSTR("Georgia-Bold") : CFSTR("Georgia"), size, NULL)
+        : newClipFont(face, size, style == SGLyricsClipStylePoster ? kPosterWeight : 0.4, NO);
+    CGFloat spacing = size * 0.6;
+    CTTextAlignment alignment = style == SGLyricsClipRecord ? kCTTextAlignmentCenter : kCTTextAlignmentNatural;
+    CTParagraphStyleSetting settings[] = {
+        {kCTParagraphStyleSpecifierParagraphSpacingBefore, sizeof(spacing), &spacing},
+        {kCTParagraphStyleSpecifierAlignment, sizeof(alignment), &alignment},
+    };
+    CTParagraphStyleRef paragraph = CTParagraphStyleCreate(settings, 2);
+    CGColorRef color = CGColorCreateSRGB(1, 1, 1, alpha);
+    NSDictionary *attributes = @{(id)kCTFontAttributeName: (__bridge id)font, (id)kCTParagraphStyleAttributeName: (__bridge id)paragraph,
+                                 (id)kCTForegroundColorAttributeName: (__bridge id)color};
+    CFRelease(font);
+    CFRelease(paragraph);
+    CGColorRelease(color);
+    return attributes;
+}
+
+static BOOL breaksAWord(NSString *text, NSDictionary *attributes, CGFloat width) {
+    __block BOOL breaks = NO;
+    [text enumerateSubstringsInRange:NSMakeRange(0, text.length) options:NSStringEnumerationByWords
+                          usingBlock:^(NSString *word, NSRange range, NSRange enclosing, BOOL *stop) {
+        CTLineRef line = CTLineCreateWithAttributedString((__bridge CFAttributedStringRef)
+            [[NSAttributedString alloc] initWithString:word attributes:attributes]);
+        breaks = *stop = CTLineGetTypographicBounds(line, NULL, NULL, NULL) > width;
+        CFRelease(line);
+    }];
+    return breaks;
+}
+
+static void fillBubble(CGContextRef context, CGRect box, CGFloat radius, BOOL sent) {
+    CGFloat tail = radius * 0.25, left = sent ? radius : tail, right = sent ? tail : radius;
+    CGFloat minX = CGRectGetMinX(box), maxX = CGRectGetMaxX(box), minY = CGRectGetMinY(box), maxY = CGRectGetMaxY(box);
+    CGContextMoveToPoint(context, CGRectGetMidX(box), minY);
+    CGContextAddArcToPoint(context, maxX, minY, maxX, maxY, right);
+    CGContextAddArcToPoint(context, maxX, maxY, minX, maxY, radius);
+    CGContextAddArcToPoint(context, minX, maxY, minX, minY, radius);
+    CGContextAddArcToPoint(context, minX, minY, maxX, minY, left);
+    CGContextFillPath(context);
+}
+
+static void drawChat(CGContextRef context, NSString *line, NSString *next, CGSize size, SGLyricsClipFont face, CGFloat fontScale) {
+    CGFloat fontSize = size.width * 0.048 * fontScale, column = round(size.width * 0.54);
+    CGFloat padX = size.width * 0.032, padY = size.width * 0.022, gap = size.width * 0.03;
+    NSString *texts[] = {line, next};
+    NSAttributedString *words[2] = {nil, nil};
+    CGSize fits[2];
+    CGFloat total = 0;
+    for (CGFloat scale = 1; scale >= 0.45; scale -= 0.1) {
+        total = 0;
+        for (int i = 0; i < 2; i++) {
+            if (!texts[i].length) continue;
+            NSDictionary *attributes = attributesFor(SGLyricsClipChat, face, i == 0, fontSize * scale, i == 0 ? 1 : 0.6);
+            words[i] = [[NSAttributedString alloc] initWithString:texts[i] attributes:attributes];
+            CGSize text = sizeOf(words[i], column * 0.9 - 2 * padX);
+            fits[i] = CGSizeMake(text.width + 1, text.height + 1);
+            total += fits[i].height + 2 * padY + (total ? gap : 0);
+        }
+        if (total <= size.height * kTallest) break;
+    }
+    if (total > size.height * kTallest) {
+        for (int i = 0; i < 2; i++) if (words[i]) fits[i].height = MIN(fits[i].height, size.height * (i ? 0.08 : 0.24));
+        total = size.height * kTallest;
+    }
+    CGFloat left = (size.width - column) / 2, right = left + column, top = round((size.height + total) / 2);
+    if (!words[0] && !words[1]) {
+        CGFloat dot = fontSize * 0.2;
+        CGRect box = CGRectMake(left, size.height / 2 - fontSize, fontSize * 4, fontSize * 2);
+        CGContextSetRGBFillColor(context, 0.15, 0.15, 0.17, 1);
+        fillBubble(context, box, fontSize, NO);
+        CGContextSetRGBFillColor(context, 1, 1, 1, 0.4);
+        for (int i = -1; i <= 1; i++) CGContextFillEllipseInRect(context, circle(CGPointMake(CGRectGetMidX(box) + i * fontSize * 0.75, CGRectGetMidY(box)), dot));
+    }
+    for (int i = 0; i < 2; i++) {
+        if (!words[i]) continue;
+        CGFloat width = fits[i].width + 2 * padX, height = fits[i].height + 2 * padY;
+        CGRect box = CGRectMake(i == 0 ? right - width : left, top - height, width, height);
+        if (i == 0) CGContextSetRGBFillColor(context, 0.33, 0.32, 0.78, 1);
+        else CGContextSetRGBFillColor(context, 0.15, 0.15, 0.17, 1);
+        fillBubble(context, box, MIN(height / 2, fontSize * 1.1), i == 0);
+        drawIn(context, words[i], CGRectInset(box, padX, padY), rightToLeft(texts[i]) ? 1 : 0);
+        top -= height + gap;
+    }
+}
+
+static void drawDesign(CGContextRef context, CGImageRef cover, NSString *line, NSString *next, CGSize size,
+                       SGLyricsClipStyle style, SGLyricsClipFont face, CGFloat fontScale) {
+    BOOL poster = style == SGLyricsClipStylePoster;
+    CGFloat tint[] = {0.045, 0.045, 0.055};
+    if (poster) tintOf(cover, tint);
+    CGContextSetRGBFillColor(context, tint[0], tint[1], tint[2], 1);
+    CGContextFillRect(context, (CGRect){CGPointZero, size});
+    if (style == SGLyricsClipChat) {
+        drawChat(context, line, next, size, face, fontScale);
+        return;
+    }
+    if (style == SGLyricsClipRecord) drawRecord(context, cover, size);
+    if (!line.length && !next.length) return;
+    typedef struct { CGFloat font, column, tallest, smallest, nextSize, nextAlpha; } Layout;
+    Layout layout = poster ? (Layout){0.085, 0.52, 0.42, 0.35, 0.5, 0.7} : (Layout){0.052, 0.52, 0.2, 0.45, 0.8, 0.5};
+    CGFloat width = round(size.width * layout.column), fontSize = size.width * layout.font * fontScale;
+    CGSize fits = CGSizeZero;
+    NSMutableAttributedString *words = nil;
+    for (CGFloat scale = 1; scale >= layout.smallest - 0.01; scale -= 0.1) {
+        words = [NSMutableAttributedString new];
+        NSDictionary *lit = attributesFor(style, face, YES, fontSize * scale, 1);
+        if (line.length) [words appendAttributedString:[[NSAttributedString alloc] initWithString:line attributes:lit]];
+        if (next.length) {
+            NSDictionary *attributes = attributesFor(style, face, NO, fontSize * scale * layout.nextSize, layout.nextAlpha);
+            NSString *text = words.length ? [@"\n" stringByAppendingString:next] : next;
+            [words appendAttributedString:[[NSAttributedString alloc] initWithString:text attributes:attributes]];
+        }
+        fits = sizeOf(words, width);
+        if (fits.height <= size.height * layout.tallest && !(poster && scale > 0.65 && breaksAWord(line, lit, width))) break;
+    }
+    CGFloat height = ceil(MIN(fits.height, size.height * layout.tallest)) + 1;
+    CGFloat bottom = poster ? (size.height - height) / 2 : size.height * (1 - kRecordWordsTop) - height;
+    CGRect box = CGRectMake(round((size.width - width) / 2), round(bottom), width, height);
+    drawIn(context, words, box, poster ? (rightToLeft(line ?: next) ? 1 : 0) : 0.5);
+}
+
 // What goes over the backdrop: a scene's picture, or the words; Over the artwork's under their scrim when it has no
 // backdrop, as the cover then shows sharp.
 BOOL SGLyricsClipNewPicture(CGImageRef backdrop, CGImageRef cover, NSString *previous, NSString *line, NSString *translation,
-                            NSString *next, CGSize size, SGLyricsClipLayout layout, SGLyricsClipFont face, CGFloat fontScale, CGImageRef *picture) {
+                            NSString *next, CGSize size, SGLyricsClipStyle style, SGLyricsClipLayout layout, SGLyricsClipFont face, CGFloat fontScale, CGImageRef *picture) {
+    if (SGLyricsClipHasDesign(style)) {
+        CGContextRef context = SGLyricsClipNewContext(size, NULL, 0);
+        if (!context) return NO;
+        drawDesign(context, cover, line, line.length && translation.length ? translation : next, size, style, face, fontScale);
+        *picture = CGBitmapContextCreateImage(context);
+        CGContextRelease(context);
+        return *picture != NULL;
+    }
     if (SGLyricsClipIsScene(layout)) {
         *picture = newScene(cover, previous, line, next, size, layout, face, fontScale);
         return *picture != NULL;

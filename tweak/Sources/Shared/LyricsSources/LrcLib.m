@@ -9,6 +9,7 @@
 // clients say who they are, and the mod does.
 #import "Core/SGCore.h"
 #import "LyricsSources.h"
+#import "LyricsWordMatch.h"
 
 static NSString *const kGet = @"https://lrclib.net/api/get";
 static NSString *const kSearch = @"https://lrclib.net/api/search";
@@ -331,6 +332,24 @@ static SGLyricsResult *resultFor(NSArray<NSDictionary *> *records, NSInteger sec
         }
     return resultFrom(top, worded);
 }
+
+SGLyricsAsk SGLrcLibCopiesAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *result)) {
+    NSString *title = query.title, *artist = query.artist;
+    NSInteger seconds = query.seconds;
+    if (!title.length || !artist.length) { done(nil); return; }
+    NSURL *url = SGLyricsURL(kSearch, @{@"track_name":title, @"artist_name":artist});
+    getJSON(query.requestContext, url, NO, ^id(id found) {
+        if (![found isKindOfClass:NSArray.class]) [query.requestContext noteFailure:YES];
+        NSMutableArray *whole = [NSMutableArray array];
+        for (NSDictionary *record in matching(found, title, artist, seconds)) {
+            NSString *plain = record[@"plainLyrics"];
+            if (![plain isKindOfClass:NSString.class] || !plain.length ||
+                SGLyricsMaskedWords([plain componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet])) continue;
+            [whole addObject:record];
+        }
+        return resultFor(whole, seconds);
+    }, done);
+};
 
 SGLyricsAsk SGLrcLibAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *result)) {
     if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(), ^{ SGLrcLibAsk(query, done); }); return; }

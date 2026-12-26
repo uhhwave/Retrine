@@ -19,7 +19,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     "$HERE/backdrop-ink-check.m" "$SRC/Redesigned/Kit/SGRRestyle.m" "$SRC/Redesigned/Kit/SGRRollingDigits.m" "$SRC/Redesigned/Kit/SGRTokens.m" \
     "$SRC/Shared/TrackColors/TrackInk.m" \
     "$HERE/../catalyst-start.c" "$SRC/Redesigned/Kit/SGRFlow.m" \
-    "$SRC/Core/SGViewTree.m" "$SRC/Core/SGLog.m" "$SRC/Settings/SGPageStyle.m" "$SRC/Core/SGLocalize.m" "$SRC/Redesigned/Kit/SGRRefinements.m" \
+    "$SRC/Core/SGViewTree.m" "$SRC/Core/SGLog.m" "$SRC/Settings/SGPageStyle.m" "$SRC/../../harness/shared/settings-bars.m" "$SRC/Core/SGLocalize.m" "$SRC/Redesigned/Kit/SGRRefinements.m" \
     "$HERE/../no-restart.m" -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreText -framework Foundation \
     -framework AVFoundation -framework MediaPlayer -o "$APP/Contents/MacOS/Check"
 cat > "$APP/Contents/Info.plist" <<'PLIST'

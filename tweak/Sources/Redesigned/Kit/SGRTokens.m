@@ -32,10 +32,16 @@ const CGFloat SGRGrid = 8;
 const CGFloat SGRRadiusArtwork = 12;
 const CGFloat SGRRadiusCard = 16;
 const CGFloat SGRRadiusCover = 8;
+const CGFloat SGRRadiusHeaderCover = 10;
 const CGFloat SGRRadiusThumb = 6;
 const CGFloat SGRGlassCircleSize = 44;
 const CGFloat SGRActionHeight = 48;
+const CGFloat SGRActionSpacing = 12;
 const NSTimeInterval SGRCrossfade = 0.35;
+
+CGFloat SGRSquareCoverSide(CGFloat width) { return MIN(width - 136, 304); }
+CGFloat SGRSquareCoverTop(CGFloat width) { return (width - SGRSquareCoverSide(width)) / 2 > 112 ? 68 : 114; }
+CGFloat SGRSpotifyCoverSide(CGFloat width) { return MIN(width - 160, 287); }
 
 // A layout spring settles in about this long without overshooting; a press gives a little back.
 static const NSTimeInterval kLayoutDuration = 0.45, kPressDuration = 0.32;
@@ -57,6 +63,14 @@ UIColor *SGRSecondary(void) {
 
 UIColor *SGRStockSecondary(void) {
     return [UIColor colorWithWhite:1 alpha:SGRIncreaseContrast() ? 0.80 : 0.65];
+}
+
+UIColor *SGRPageSecondary(void) {
+    return useTheme() ? theme.secondary : SGRStockPageSecondary();
+}
+
+UIColor *SGRStockPageSecondary(void) {
+    return [UIColor colorWithWhite:1 alpha:SGRIncreaseContrast() ? 0.80 : 0.70];
 }
 
 UIColor *SGRTertiary(void) {
@@ -174,5 +188,5 @@ void SGRAnimateLayout(UIView *host, void (^animations)(void), void (^completion)
     // Snapshot the host, so the layout changes in place while the old picture dissolves.
     [UIView transitionWithView:host duration:kRespondDuration
         options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
-        animations:animations completion:completion];
+        animations:^{ [UIView performWithoutAnimation:animations]; } completion:completion];
 }

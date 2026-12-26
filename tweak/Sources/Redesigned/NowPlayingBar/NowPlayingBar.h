@@ -4,6 +4,7 @@
 // the player opens and closes (BarTransition.x), and the bar's rows in Mod Settings
 // (NowPlayingBarSettings.m). The redesign keeps separate hide switches from Native/NowPlayingBar/.
 #import <UIKit/UIKit.h>
+#import "Core/SGPrefs.h"
 #import "Shared/Connect/ListeningBanner.h"
 
 @class SGModRow;
@@ -40,19 +41,33 @@ typedef NS_ENUM(NSInteger, SGRBarArtists) {
 // A Next button after play on the full card, as the Music app's mini player has, on until switched off
 // (NowPlayingBar.x SGRBarNextButton). The minimized row keeps play alone. A change lays the bar out again at once.
 #define SGRKeyBarNextButton @"spotifyglass.redesign.nowPlayingBar.nextButton"
-// The cover's shape on the card, Circle unless set; the player's open and close morph from it. A change lays the
+// The cover's shape on the card; the player's open and close morph from it. A change lays the
 // bar out again at once.
 typedef NS_ENUM(NSInteger, SGRBarArtworkShape) {
     SGRBarArtworkShapeRoundedSquare = 0,
     SGRBarArtworkShapeCircle = 1,
 };
 #define SGRKeyBarArtworkShape @"spotifyglass.redesign.nowPlayingBar.artworkShape"
+#define SGRKeyBarMotion @"spotifyglass.redesign.nowPlayingBar.motion"
+UIView *SGRNowPlayingArtworkView(void);
+#define SGRKeyBarCompact @"spotifyglass.redesign.nowPlayingBar.compact"
 
-// The bar's rows, the Mini player section of the Player page (Redesigned/Player/PlayerSettings.m): Apple
-// Music style (the tab bar's Minimize on scroll, Redesigned/Navbar/Navbar.h), the device button in that
-// row, the artists under the title in that row, the Next button, the artwork's shape, and the device button
-// hidden on the full card.
-NSArray<SGModRow *> *SGRNowPlayingBarRows(void);
+static const CGFloat SGRBarWideSidePt = 500;
+static inline BOOL SGRBarSlim(UIWindow *window) {
+    CGSize size = window ? window.bounds.size : UIScreen.mainScreen.bounds.size;
+    return UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone &&
+        MIN(size.width, size.height) < SGRBarWideSidePt && !SGFlag(SGKeyStock, NO);
+}
+
+static inline BOOL SGRBarCompactByDefault(UIWindow *window) {
+    return SGRBarSlim(window) && !UIContentSizeCategoryIsAccessibilityCategory(UIApplication.sharedApplication.preferredContentSizeCategory);
+}
+
+static inline SGRBarArtworkShape SGRBarDefaultArtworkShape(UIWindow *window) {
+    return SGRBarSlim(window) ? SGRBarArtworkShapeRoundedSquare : SGRBarArtworkShapeCircle;
+}
+
+NSArray<SGModRow *> *SGRNowPlayingBarRows(UIWindow *window);
 
 // The bar's glass card in `host`'s coordinates, with its corner radius; CGRectNull before the bar has
 // been styled or while it is out of a window (NowPlayingBar.x). The bar keeps its geometry while

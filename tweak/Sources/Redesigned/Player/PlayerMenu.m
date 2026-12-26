@@ -14,7 +14,7 @@
 //                             what the effects are doing under its name, as Mod Settings' row reads it
 //     Share Song Card         a song's cover, title and artist as a picture, through the share sheet (ShareCards.h)
 //     Search Lyrics           LRCLIB searched by hand for the song, its pick pinned to it (Redesigned/Lyrics/LyricsTools.h)
-//     Background              the background and visualizer controls, without leaving the player
+//     Customize Player        live player styles, backgrounds, cover and lyrics presets
 //     Lyrics Source           a song's lyrics from another source than the one the order chose (issue #67), in a
 //                             popover from the ⋯ that asks every source and lists each as it answers
 //
@@ -23,6 +23,7 @@
 #import "Redesigned/ContextMenu/ContextMenu.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Player/SongMenu.h"
+#import "Shared/SponsorBlock/SGSponsorBlockEditor.h"
 #import "Shared/Player/TrackReleasesSheet.h"
 #import "Shared/ContextMenu/MenuLayout.h"
 #import "Shared/Player/SpeedPitch.h"
@@ -30,6 +31,8 @@
 #import "Shared/LyricsSources/LyricsSources.h"
 #import "Settings/SGPageStyle.h"
 #import "Player.h"
+#import "Diagnostics/SGPlayerLayout.h"
+#import "Redesigned/Theme/PlayerSkin.h"
 #import "PlayerTheme.h"
 #import "Redesigned/Lyrics/LyricsTools.h"
 #import "Redesigned/Lyrics/LyricsLook.h"
@@ -41,6 +44,7 @@
 #import "Shared/ArtistBlock/ArtistBlock.h"
 #import "Shared/AudioEffects/AudioEffectsPage.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/Kit/SGROrientation.h"
 #import "Redesigned/Kit/SGRRefinements.h"
 #import "PlayerBackgroundSheet.h"
 
@@ -141,7 +145,9 @@ static NSString *timingText(NSArray<SGKaraokeLine *> *lines) {
 // The Lyrics Source panel, a popover from the ⋯ like Speed, Pitch & Reverb's: a menu's submenu ran its rows
 // under its own title when scrolled, and could not take a source that answered after it opened. Here the title
 // scrolls with the rows, and each answer fills its row in while the panel is open.
-@interface SGRLyricsSourcePanel : UITableViewController
+static NSString *lyricsMenuTrack(void);
+
+@interface SGRLyricsSourcePanel : UITableViewController <SGPlayerStateObserver>
 @property (nonatomic, copy) NSString *track;
 @end
 
@@ -168,6 +174,19 @@ static const CGFloat kSourcePanelWidth = 300, kSourcePanelMaxHeight = 440;
     [header addSubview:title];
     self.tableView.tableHeaderView = header;
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(offersChanged:) name:SGLyricsOffersDidChangeNotification object:nil];
+    SGAddPlayerStateObserver(self);
+    SGLyricsAskOffers(_track);
+    [self rebuild];
+}
+
+- (void)playerStateDidChange:(SPTPlayerState *)state {
+    NSString *track = lyricsMenuTrack();
+    if (!track) {
+        [self dismissViewControllerAnimated:YES completion:nil];
+        return;
+    }
+    if ([_track isEqual:track]) return;
+    self.track = track;
     SGLyricsAskOffers(_track);
     [self rebuild];
 }
@@ -284,6 +303,8 @@ UIMenu *SGRPlayerLyricsHoldMenu(UIView *glyph) {
 
 static NSArray<UIMenuElement *> *playerItems(__weak UIButton *button) {
     NSMutableArray<UIMenuElement *> *items = [NSMutableArray arrayWithObjects:soundMenu(button), audioEffectsItem(button), nil];
+    UIAction *device = SGRPlayerSkinDeviceItem();
+    if (device) [items addObject:device];
     SPTPlayerTrack *track = SGPlayerState().track;
     NSArray *identity = SGRPlayerMenuIdentity();
     NSString *uri = identity.firstObject;
@@ -332,17 +353,25 @@ static NSArray<UIMenuElement *> *playerItems(__weak UIButton *button) {
         [items addObject:SGRLyricsStyleMenu(SGL(@"settings.lyricsstyle.menu", @"Lyrics Style"))];
     __weak UIView *row = button.superview;
     dispatch_block_t present = SGRPlayerBackgroundPresentation(button, ^BOOL(UIView *source) { return row && source.superview == row; });
-    UIAction *background = [UIAction actionWithTitle:SGL(@"settings.player.background.a11y", @"Background") image:symbol(@"photo")
+    UIAction *background = [UIAction actionWithTitle:SGL(@"settings.player.customize", @"Customize Player") image:symbol(@"paintbrush")
         identifier:@"background" handler:^(UIAction *action) { present(); }];
     SGRPlayerBackgroundKind kind = SGRPlayerBackground();
     NSString *name = SGRPlayerPrimaryBackgroundNames()[kind];
     background.subtitle = kind == SGRPlayerBackgroundVisualiser ? [NSString stringWithFormat:@"%@ · %@", name,
         SGRVisualiserStyleNames()[[SGRVisualiserStyleIDs() indexOfObject:SGRVisualiserStyle()]]] : name;
-    UIMenu *video = [SGCustomVideos() menuFrom:button sheet:nil];
+    // The full-screen viewer turns its canvas inside a portrait window, never inside the landscape-only overlay.
+    UIView *videoAnchor = SGRIsLandscapePlayer(button.window) ? SGRPlayerSpotifyView() : button;
+    UIMenu *video = [SGCustomVideos() menuFrom:videoAnchor sheet:nil];
     if (video) [items addObject:video];
     [items addObject:background];
     NSString *lyricsTrack = lyricsMenuTrack();
     if (lyricsTrack) [items addObject:lyricsSourceItem(lyricsTrack, button)];
+    if (SGSponsorBlockContributeAvailable()) {
+        [items addObject:[UIAction actionWithTitle:SGL(@"settings.sponsorblock.title", @"SponsorBlock")
+            image:symbol(@"shield.lefthalf.filled") identifier:@"sponsorblock" handler:^(UIAction *action) {
+                if ([identity isEqual:SGRPlayerMenuIdentity()]) SGSponsorBlockShowContribute();
+            }]];
+    }
     return items;
 }
 
@@ -422,11 +451,15 @@ static NSArray<UIMenuElement *> *titleRowItems(UIButton *button) {
 static SGRMenuItems sg_leadItems = ^NSArray<UIMenuElement *> *(UIButton *button) { return titleRowItems(button); };
 static SGRMenuItems sg_playerItems = ^NSArray<UIMenuElement *> *(UIButton *button) { return playerItems(button); };
 static SGRMenuKind sg_kind = ^NSString *{ return sheetKind(); };
+static NSMapTable<UIView *, SGRMenuItems> *sg_overlays;
 
 void SGRPlayerMenuWatch(UIView *button) {
     sg_spotifyMore = button;
     UIView *host = sg_moreButton.superview;
     if (host) SGRSystemMenuButtonIn(host, button, sg_leadItems, sg_playerItems, sg_kind);
+    // A rotated or styled player can already be on screen when Spotify mounts or replaces the header.
+    for (UIView *overlay in sg_overlays.keyEnumerator)
+        SGRSystemMenuButtonIn(overlay, button, [sg_overlays objectForKey:overlay], sg_playerItems, sg_kind);
 }
 
 // The Music app's ⋯ glyph beside the title, in the title's color.
@@ -437,6 +470,22 @@ static void configureMoreGlyph(UIButton *more) {
     [more setImage:[UIImage systemImageNamed:@"ellipsis" withConfiguration:size] forState:UIControlStateNormal];
     more.tintColor = UIColor.whiteColor;
     SGRBindPlayerGlyph(more);
+}
+
+UIButton *SGRPlayerMenuIn(UIView *host, dispatch_block_t turnBack) {
+    SGRMenuItems lead = ^NSArray<UIMenuElement *> *(UIButton *button) {
+        NSArray *items = titleRowItems((UIButton *)sg_moreButton);
+        if (!turnBack) return items;
+        UIAction *exit = [UIAction actionWithTitle:SGL(@"player.landscape.exit", @"Exit Full Screen")
+            image:symbol(@"arrow.down.right.and.arrow.up.left") identifier:SGRMenuExitFullScreen
+            handler:^(__unused UIAction *action) { turnBack(); }];
+        return [@[exit] arrayByAddingObjectsFromArray:items];
+    };
+    if (!sg_overlays) sg_overlays = [NSMapTable weakToStrongObjectsMapTable];
+    [sg_overlays setObject:lead forKey:host];
+    UIButton *more = SGRSystemMenuButtonIn(host, sg_spotifyMore, lead, sg_playerItems, sg_kind);
+    if (turnBack) configureMoreGlyph(more);
+    return more;
 }
 
 // The slot the ⋯ takes in the row's end, where the row has no add button or keeps it for the star: Spotify's add
@@ -493,6 +542,8 @@ void SGRPlayerMenuInTitleRow(UIView *title) {
     more.imageView.transform = CGAffineTransformMakeTranslation(rtl ? kMoreTowardTitle : -kMoreTowardTitle, 0);
     BOOL moved = !CGRectEqualToRect(more.frame, frame);
     if (moved) more.frame = frame;
+    SGLayoutRecord(SGLayoutMenu, (SGLayoutDetail){.row = row, .container = title, .more = more,
+        .add = add, .ban = ban, .created = created, .moved = moved, .posted = created || moved});
     if (created || moved) {
         [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerTitleMenuDidUpdateNotification object:row];
     }

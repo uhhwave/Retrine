@@ -339,7 +339,7 @@ static void finish(NSError *error) {
         sWaiting = nil;
         if (!sCopy || !sFade || !sBlur || !sShow) {
             sFailed = YES;
-            SGLog(@"redesign kit: the Fluid shader failed, Light stays: %@", error.localizedDescription ?: @"no reason");
+            SGLog(@"redesign kit: the Fluid shader failed, Light stays: %@", SGErrorCode(error) ?: @"no reason");
             return;
         }
         for (void (^ready)(void) in waiting) ready();

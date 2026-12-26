@@ -15,7 +15,8 @@ xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$SDK
     "$SRC/Shared/LyricsPiP/LyricsPiPStyle.m" "$HERE/typography.m" \
     "$SRC/Shared/LyricsPiP/LyricsPiPBackground.m" "$HERE/background.m" \
     "$HERE/lifecycle.m" "$HERE/native-menu.m" "$HERE/redesign-menu.m" "$HERE/../no-restart.m" \
-    "$SRC/Shared/Player/SpeedPitchSongs.m" "$HERE/../shared/player-panel-disabled.m" \
+    "$SRC/Diagnostics/SGPlayerLayout.m" "$SRC/Core/SGDataRoot.m" \
+    "$SRC/Shared/Player/SpeedPitchSongs.m" "$SRC/Shared/Player/PlayerVoice.m" "$HERE/../shared/player-panel-disabled.m" \
     "$SRC/Shared/AudioEffects/AudioEffectsSettings.m" \
     "$HERE/settings.m" "$SRC/Shared/LyricsPiP/LyricsPiPSettings.m" \
     "$SRC/Shared/LyricsBackground/LyricsBackgroundSettings.m" \

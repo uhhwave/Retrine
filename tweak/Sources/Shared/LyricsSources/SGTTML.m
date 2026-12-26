@@ -50,6 +50,7 @@ static NSInteger msOfClock(NSString *clock) {
 @property (nonatomic, strong) NSMutableString *untimed;
 @property (nonatomic, copy) NSString *translation, *language, *roman;
 @property (nonatomic) BOOL spaced;   // whitespace has gone by, so the next word is not joined
+@property (nonatomic) NSInteger begins, ends;
 @end
 
 @implementation SGTTMLContainer
@@ -67,18 +68,32 @@ static NSInteger msOfClock(NSString *clock) {
     _words = [NSMutableArray array];
     _untimed = [NSMutableString string];
     _spaced = YES;
+    _begins = _ends = -1;
     return self;
 }
 
-// Untimed text shares the preceding beat, or the first beat for a prefix.
-- (void)flushUntimed {
+- (void)flushUntil:(NSInteger)end {
     if (!_untimed.length || !_words.count) return;
     NSCharacterSet *space = NSCharacterSet.whitespaceAndNewlineCharacterSet;
-    NSString *text = [_untimed stringByTrimmingCharactersInSet:space];
-    if (text.length) {
-        BOOL separate = _spaced || [space characterIsMember:[_untimed characterAtIndex:0]];
-        SGKaraokeWord *last = _words.lastObject;
-        last.text = [last.text stringByAppendingFormat:@"%@%@", separate ? @" " : @"", text];
+    BOOL attached = !_spaced && ![space characterIsMember:[_untimed characterAtIndex:0]];
+    NSMutableArray *pieces = [[_untimed componentsSeparatedByCharactersInSet:space] mutableCopy];
+    [pieces removeObject:@""];
+    SGKaraokeWord *last = _words.lastObject;
+    if (attached && pieces.count) {
+        last.text = [last.text stringByAppendingString:pieces.firstObject];
+        [pieces removeObjectAtIndex:0];
+    }
+    NSInteger room = end - last.end, count = pieces.count;
+    for (NSInteger i = 0; i < count; i++) {
+        if (room < count) {
+            last.text = [last.text stringByAppendingFormat:@" %@", pieces[i]];
+            continue;
+        }
+        SGKaraokeWord *word = [SGKaraokeWord new];
+        word.text = pieces[i];
+        word.start = last.end + room * i / count;
+        word.end = last.end + room * (i + 1) / count;
+        [_words addObject:word];
     }
     _spaced = [space characterIsMember:[_untimed characterAtIndex:_untimed.length - 1]];
     [_untimed setString:@""];
@@ -89,6 +104,7 @@ static NSInteger msOfClock(NSString *clock) {
 @interface SGTTMLText : NSObject
 @property (nonatomic, copy) NSArray<SGKaraokeWord *> *words, *backingWords;   // the timed spans
 @property (nonatomic, copy) NSString *plain;                                  // every character
+@property (nonatomic) BOOL backingOnly;
 @end
 
 @implementation SGTTMLText
@@ -208,6 +224,8 @@ typedef NS_ENUM(NSInteger, SGTTMLPart) {
     _spanDepth++;
     if ([role isEqualToString:@"x-bg"] && !_backing) {
         _backing = [SGTTMLContainer new];
+        _backing.begins = msOfClock(attributes[@"begin"]);
+        _backing.ends = msOfClock(attributes[@"end"]);
         [_stack addObject:_backing];
         _bgDepth = _spanDepth;
         return;
@@ -238,7 +256,7 @@ typedef NS_ENUM(NSInteger, SGTTMLPart) {
         [_word appendString:characters];
         return;
     }
-    [self.top.untimed appendString:characters];
+    if (_spanDepth == _bgDepth || !self.top.words.count) [self.top.untimed appendString:characters];
 }
 
 - (void)parser:(NSXMLParser *)parser didEndElement:(NSString *)element namespaceURI:(NSString *)uri
@@ -278,7 +296,7 @@ typedef NS_ENUM(NSInteger, SGTTMLPart) {
     if (_word && _spanDepth == _wordDepth) {
         NSCharacterSet *space = NSCharacterSet.whitespaceAndNewlineCharacterSet;
         SGTTMLContainer *into = self.top;
-        [into flushUntimed];
+        [into flushUntil:_wordStart];
         if (into.untimed.length && [_word stringByTrimmingCharactersInSet:space].length) {
             [_word insertString:into.untimed atIndex:0];
             [into.untimed setString:@""];
@@ -318,9 +336,9 @@ typedef NS_ENUM(NSInteger, SGTTMLPart) {
 
 - (void)finishLine {
     SGTTMLContainer *main = _stack.firstObject;
-    [main flushUntimed];
-    [_backing flushUntimed];
-    if (_backing && !main.words.count && ![main.untimed stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length) {
+    [main flushUntil:_lineEnd];
+    [_backing flushUntil:_backing.ends >= 0 ? _backing.ends : _lineEnd];
+    if (_backing && !main.words.count && [main.untimed rangeOfCharacterFromSet:NSCharacterSet.alphanumericCharacterSet].location == NSNotFound) {
         main = _backing;
         _backing = nil;
     }
@@ -343,8 +361,11 @@ typedef NS_ENUM(NSInteger, SGTTMLPart) {
     line.voice = _voice;
     line.backing = [self lineFrom:_backing.words];
     NSString *backingText = [_backing.untimed stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (backingText.length)
-        line.backing = SGKaraokeEstimatedLines(@[@(line.start), @(line.end)], @[backingText, @""]).firstObject;
+    if (backingText.length) {
+        NSInteger start = _backing.begins >= 0 ? _backing.begins : line.start;
+        NSInteger end = _backing.ends >= 0 ? _backing.ends : line.end;
+        line.backing = SGKaraokeEstimatedLines(@[@(start), @(MAX(start, end))], @[backingText, @""]).firstObject;
+    }
     if (_byModel && !_backing) {
         NSMutableIndexSet *backingIndexes = [NSMutableIndexSet indexSet];
         NSUInteger opened = NSNotFound;
@@ -376,8 +397,8 @@ typedef NS_ENUM(NSInteger, SGTTMLPart) {
 }
 
 - (void)finishText {
-    [_stack.firstObject flushUntimed];
-    [_backing flushUntimed];
+    [_stack.firstObject flushUntil:-1];
+    [_backing flushUntil:_backing.ends];
     BOOL translation = _reading == SGTTMLPartTranslation;
     NSMutableArray<NSString *> *languages = translation ? _translationLanguages : _pronunciationLanguages;
     NSMutableDictionary<NSString *, NSMutableDictionary<NSString *, SGTTMLText *> *> *byLanguage = translation ? _translations : _pronunciations;
@@ -388,6 +409,8 @@ typedef NS_ENUM(NSInteger, SGTTMLPart) {
     SGTTMLText *text = [SGTTMLText new];
     text.words = _stack.firstObject.words;
     text.backingWords = _backing.words;
+    text.backingOnly = text.backingWords.count && !text.words.count &&
+        [_stack.firstObject.untimed rangeOfCharacterFromSet:NSCharacterSet.alphanumericCharacterSet].location == NSNotFound;
     // Whitespace as it would read: the head's text is set out over lines like any XML.
     NSArray<NSString *> *pieces = [_plain componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     text.plain = [[pieces filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]] componentsJoinedByString:@" "];
@@ -596,7 +619,8 @@ static void addHead(SGTTMLReader *reader) {
         }
         SGTTMLText *pronunciation = pronunciations[key];
         if (!pronunciation) return;
-        line.pronunciation = SGLyricsPronunciation(pronunciation.words, pronunciation.plain, line);
+        if (!pronunciation.backingOnly) line.pronunciation = SGLyricsPronunciation(pronunciation.words, pronunciation.plain, line);
+        else if (!line.backing) line.pronunciation = SGLyricsPronunciation(pronunciation.backingWords, nil, line);
         if (line.backing && pronunciation.backingWords.count) line.backing.pronunciation = SGLyricsPronunciation(pronunciation.backingWords, nil, line.backing);
     }];
 }

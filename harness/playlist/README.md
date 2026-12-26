@@ -50,7 +50,7 @@ hero already stretches with its plane on a pull, so the veil adds no zoom there.
 `-spotifyglass.redesign.playlist.fullCover NO`, checks the blur and the dim on the picture in Spotify's own square,
 which the veil does not move.
 
-`other` on the launch line makes it someone else's playlist (save on Play's right instead of download, and a
+`other` on the launch line makes it someone else's playlist (save and download on Play's right, and a
 description with an HTML entity); the header controller's view model is mocked from the device's values (2026-09-18).
 
 `other late` opens it with no save in the row, the way a first open has it, and adds save at 2.5 s as an arranged
@@ -59,9 +59,9 @@ right: "Like" once `PlaylistHeader.x` watches the row, "Download" before it did 
 from 4 s on lay the header out and would hide the difference, so read it before then.
 
 `other saved` gives save the Encore object behind it (`../download-mock.h`), so the redesign can read whether the
-playlist is saved, and plays save turning into download. Each change is heard through the header controller's
+playlist is saved, and plays save turning into a checkmark. Each change is heard through the header controller's
 `-update`, with nothing laid out, as on the phone. The log reads, on Play's right: "Save to Your Library" at 2 s,
-"Download" once saved, "Save to Your Library" once removed, and "Remove from Your Library" (save's checkmark) when
+"Remove from Your Library" once saved, "Save to Your Library" once removed, and "Remove from Your Library" when
 it is saved again with Spotify's download button disabled, as for an account that cannot download.
 
 `mix` on the launch line builds a playlist Spotify makes (Indie Rock Mix), from `trees/continuous/4.txt`
@@ -94,10 +94,9 @@ laid out. At 2.2 s the log line "owner picture" says where the redesign drew it:
 the name, the two centered together. "none" means the late image was missed.
 
 "pinned hold" lines, in every mode with a ⋯: after every Core Animation commit from the first frame until a second past
-the veil, ⋯ has glass behind it, its own or download's capsule with download right under ⋯ in the page and the veil
-under both; `verify-actions` checks it and logs then exits nonzero on failure. `rtl` lays the page out right to left, and `verify-actions` then expects ⋯
-16pt in from the left edge and, with download pinned (`other`, `mix`), the 88x44 capsule the left-to-right one
-mirrored. `freeze` pauses the veil's fade and holds the first frame under it 4 s, for a screenshot.
+the veil, ⋯ has glass behind it above the veil; `verify-actions` checks it and exits nonzero on failure.
+`rtl` lays the page out right to left, with ⋯ 16pt in from the left edge and the action row mirrored.
+`freeze` pauses the veil's fade and holds the first frame under it 4 s, for a screenshot.
 
 "whole page" lines, in every mode: just after launch the page is under the field's veil, below the pinned ⋯, and at
 3 s there is "no veil". The redesign's own line says why it lifted (`log stream`, "page shown whole"): "its artwork

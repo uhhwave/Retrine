@@ -10,13 +10,15 @@
 @property (nonatomic) BOOL budgetReached;
 @property (nonatomic) BOOL deferred;
 @property (nonatomic, strong) NSMutableSet<NSString *> *started, *inFlight;
-@property (nonatomic, strong) dispatch_source_t hedgeTimer, budgetTimer;
+@property (nonatomic, strong) dispatch_source_t hedgeTimer, budgetTimer, pickTimer;
 @property (nonatomic, strong) NSMutableSet<SGLyricsRequestContext *> *invocations;
 @property (nonatomic) BOOL answered;
 @property (nonatomic, copy) NSArray<NSString *> *originalOrder;
 @property (nonatomic) NSUInteger lineRank, pageRank;
 @property (nonatomic) SGKaraokeTiming pageTiming;
 @property (nonatomic, strong) SGLyricsQuery *query;
+@property (nonatomic, copy) NSArray *askedAs;
+@property (nonatomic) BOOL renamed, publishing;
 @property (nonatomic, strong) SGLyricsResult *merged;
 // Released once; sg_walks and the delivery generation remain the identity after they are drained.
 @property (nonatomic, strong) NSMutableArray *waiting;

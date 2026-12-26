@@ -7,6 +7,7 @@
 #import "Shared/AnimatedArtwork/SGCoverMedia.h"
 #import "Core/SGDataRoot.h"
 #import "Shared/AnimatedArtwork/SGMotionCatalog.h"
+#import "Shared/AnimatedArtwork/SGCatalogStore.h"
 #import "Shared/SpotifyMetadata/SGSpotifyMetadata.h"
 #import "Shared/Haptics/Haptics.h"
 #import <objc/runtime.h>
@@ -350,7 +351,7 @@ static NSDictionary<NSString *, NSDictionary *> *storefrontSongs;
 static NSDictionary<NSString *, NSArray *> *storefrontSearches;
 static NSDictionary<NSString *, NSNumber *> *storefrontStatuses;
 static NSMutableArray<NSString *> *catalogRequests;
-static BOOL failMaster;
+static BOOL failMaster, htmlMaster;
 static NSArray *coverResults;
 static NSDictionary<NSString *, NSArray *> *searchResultsByTerm;
 static NSMutableArray *coverSearches;
@@ -547,6 +548,7 @@ static void waitFor(BOOL (^ready)(void)) {
         } else if ([url.path hasSuffix:@"master.m3u8"]) {
             masterHits++;
             if (failMaster) statusCode = 500;
+            else if (htmlMaster) data = [@"<html>Unavailable</html>" dataUsingEncoding:NSUTF8StringEncoding];
             else data = [@"#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=720x960\nmedia.m3u8" dataUsingEncoding:NSUTF8StringEncoding];
         } else if ([url.path hasSuffix:@"media.m3u8"]) {
             mediaHits++;
@@ -1775,6 +1777,10 @@ static void checkReliability(void) {
     CHECK(!playerCover(@"Artist", @"Master Fail", @"Track", masterFailURI, track));
     CHECK(!pageCover(@"Artist", @"Master Fail", masterFailURI, &outcome) && outcome == SGMotionIdentifierUnavailable);
     failMaster = NO;
+    htmlMaster = YES;
+    CHECK(!pageCover(@"Artist", @"Master Fail", masterFailURI, &outcome) && outcome == SGMotionIdentifierUnavailable);
+    htmlMaster = NO;
+    CHECK([playerCover(@"Artist", @"Master Fail", @"Track", masterFailURI, track).path isEqual:@"/broken/clip.mp4"]);
 
     // 4. Still edition with albumYear == nil -> NO unrestricted title fallback, NO title-wide @NO persisted.
     clearCatalog();
@@ -2503,7 +2509,15 @@ int main(int argc, char **argv) {
             CHECK(!isBlue(logo([NSString stringWithFormat:@"Singer %lu", (unsigned long)i])));
         blue = YES;
         CHECK(!isBlue(logo(@"Singer 4")));
-        CHECK(isBlue(logo(@"Singer 0"))); // five 4 MiB rasters cannot all remain inside 16 MiB
+        CHECK(!isBlue(logo(@"Singer 0"))); // evicted from memory, still red on disk
+        __block BOOL removedLogos = NO;
+        SGCatalogArtworkFiles(YES, ^(uint64_t bytes, BOOL complete) {
+            CHECK(complete && bytes > 0);
+            removedLogos = YES;
+        });
+        waitFor(^BOOL { return removedLogos; });
+        CHECK(!isBlue(logo(@"Singer 0")));
+        CHECK(isBlue(logo(@"Singer 1"))); // five 4 MiB rasters cannot all remain inside 16 MiB
         waitFor(^BOOL {
             return [[NSDictionary dictionaryWithContentsOfURL:store][@"album\n9\nus\nartist\nalbum 0"][@"url"]
                 isEqual:@"https://fixture.invalid/second/Album-0/clip.mp4"];

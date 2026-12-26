@@ -2,6 +2,7 @@
 // One renderer per live surface or movie job. Snapshot UIKit/player state on main; the movie
 // writer can then render the same pipeline on a serial queue without touching a view or player.
 #import "SGShaderPort.h"
+#import "SGPortInput.h"
 #import "SGPortLine.h"
 #import <Metal/Metal.h>
 
@@ -18,6 +19,9 @@ typedef struct {
     float trackSeed, sinceTrackChange, focusX, focusY, focusRadius;
     float margin, anchor, em, timing, inBreak;
     simd_float4 safeArea, gyro;
+    SGPortRail rail;
+    SGPortContactFrame contacts;
+    simd_float4 rects[SGPortElements], states[SGPortElements];
 } SGPortFrame;
 
 SGPortFrame SGPortSnapshot(CGSize size, CGFloat scale);
@@ -65,6 +69,7 @@ SGPortFailure SGPortCommandFailure(NSError *error);
 - (instancetype)initWithShader:(SGPortShader *)shader job:(NSProgress *)job;
 // Mutable feeds are used on main only. A clip receives its own immutable snapshot.
 - (void)takeFeed:(SGShaderPortFeed *)feed;
+- (void)takeDisc:(UIImage *)disc logo:(UIImage *)logo;
 - (void)takeLyrics:(NSString *)line;
 // Previous, current, next and following. Player word times are absolute seconds.
 - (void)takeLyricRows:(NSArray<NSArray<SGPortWord *> *> *)rows timing:(float)timing;

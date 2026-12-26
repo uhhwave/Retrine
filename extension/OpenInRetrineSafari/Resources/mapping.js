@@ -23,10 +23,17 @@ function retrineMatch(href) {
     if (/^intl-[A-Za-z]{2}(?:-[A-Za-z]{2})?$/.test(segments[0])) segments.shift();
     const embed = segments[0] === "embed";
     if (embed) segments.shift();
+    const query = new URLSearchParams(parts[3]);
+    // A playlist invitation needs the web page; the app opens public items only.
+    if (query.has("pt")) return null;
+    if (segments.length === 4 && segments[0] === "user" && segments[2] === "playlist" && !embed) {
+      if (!retrineUserID(segments[1])) return null;
+      segments.splice(0, 2);
+    }
     if (segments.length !== 2) return null;
     const [root, id] = segments;
     if (root === "user") {
-      if (!/^[A-Za-z0-9._~-]{1,255}$/.test(id) || id === "." || id === "..") return null;
+      if (!retrineUserID(id)) return null;
     } else {
       if (!/^[A-Za-z0-9]{22}$/.test(id)) return null;
       if (root === "socialsession") {
@@ -37,12 +44,18 @@ function retrineMatch(href) {
       }
     }
     path = `/${root}/${id}`;
+    const seconds = query.get("t");
+    if (root === "episode" && /^[0-9]+$/.test(seconds)) path += `?t=${seconds}`;
   } else {
     if (!/^\/[A-Za-z0-9_-]+$/.test(path)) return null;
     path += parts[3] || "";
   }
   const destination = `retrine://${host}${path}`;
   return retrineEncoder.encode(destination).length <= retrineMaxURLBytes ? { destination, autoOpen } : null;
+}
+
+function retrineUserID(id) {
+  return /^[A-Za-z0-9._~-]{1,255}$/.test(id) && id !== "." && id !== "..";
 }
 
 function retrineDestination(href) {

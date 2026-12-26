@@ -424,6 +424,7 @@ static NSUInteger sg_teachingRegistration;
     [self showGesture];
     _line.text = SGL(@"settings.headgestures.teach.intro.checked", @"After each tone, nod twice the way you would say yes. Five nods, five shakes, then 20 seconds of ordinary movement.");
     _redoButton.hidden = YES;
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(interrupted) name:UIApplicationDidEnterBackgroundNotification object:nil];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
@@ -515,6 +516,7 @@ static NSUInteger sg_teachingRegistration;
         [self dismissViewControllerAnimated:YES completion:nil];
         return;
     }
+    if (!_sessionActive || UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return;
     _running = YES;
     [self setPrimaryTitle:nil];
     [self record];

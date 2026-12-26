@@ -109,20 +109,28 @@ static void nextSource(SGWordFill *fill) {
     while (fill.index < fill.order.count) {
         NSString *key = fill.order[fill.index++];
         SGLyricsProvider *provider = SGLyricsProviderFor(key);
-        if ([key isEqual:fill.result.lineSource] || [key isEqual:fill.result.sourceChoice] ||
-            [provider.name isEqual:fill.result.provider] || [key isEqual:SGImportedLRCKey]) continue;
+        if ([key isEqual:SGImportedLRCKey]) continue;
+        BOOL own = [key isEqual:fill.result.lineSource] || [key isEqual:fill.result.sourceChoice] ||
+            [provider.name isEqual:fill.result.provider];
+        if (own) {
+            if (![key isEqual:@"lrclib"]) continue;
+            provider = SGLyricsProvider.new;
+            provider.key = key;
+            provider.needsName = YES;
+            provider.ask = SGLrcLibCopiesAsk;
+        }
         BOOL pending = NO;
-        id known = walk.answers[key] ?: SGLyricsWordOffer(fill.track, key, &pending);
+        id known = own ? nil : walk.answers[key] ?: SGLyricsWordOffer(fill.track, key, &pending);
         if (known) {
             if (known == NSNull.null) continue;
             takeReply(fill, known, NO);
             return;
         }
-        if (pending || [walk.inFlight containsObject:key]) {
+        if (!own && (pending || [walk.inFlight containsObject:key])) {
             fill.pending = key;
             return;
         }
-        if ([walk.confirmedMisses containsObject:key] || walk.doubtfulReplies[key]) continue;
+        if (!own && ([walk.confirmedMisses containsObject:key] || walk.doubtfulReplies[key])) continue;
         if ([walk.failures containsObject:key] || (provider.needsName && !(fill.query.title.length && fill.query.artist.length))) {
             fill.unsure = YES;
             continue;

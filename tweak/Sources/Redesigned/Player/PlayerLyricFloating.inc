@@ -289,9 +289,12 @@ static NSArray<NSString *> *stripKeys(CALayer *layer) {
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     if (sg_writingFloatingMask > 0) return;
     if (atomic_exchange(&_pending, true)) return;
+    SGLayoutSource source = [key isEqual:@"position"] ? SGLayoutPositionKVO :
+        [key isEqual:@"bounds"] ? SGLayoutBoundsKVO : SGLayoutFloatingKVO;
     dispatch_async(dispatch_get_main_queue(), ^{
         atomic_store(&self->_pending, false);
         if (!self->_root) return;
+        SGLayoutScope(source, sg_floating.viewIfLoaded);
         self->_rescan = YES;
         refreshFloatingHost();
     });

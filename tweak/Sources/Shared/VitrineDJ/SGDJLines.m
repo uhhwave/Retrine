@@ -1,4 +1,5 @@
 #import "SGDJLines.h"
+#import "SGDJSeason.h"
 #import "Core/SGLocalize.h"
 #import <NaturalLanguage/NaturalLanguage.h>
 #import "Shared/ListeningStats/SGPlayLog.h"
@@ -28,6 +29,16 @@ static const Line kSet[] = {
     {SGDJFactMostPlayed, ^{ return SGL(@"settings.dj.voice.most_played_2", @"These are the ones you keep coming back to."); }},
     {SGDJFactMostPlayed, ^{ return SGL(@"settings.dj.voice.most_played_3", @"You've had these on a lot lately."); }},
     {SGDJFactMostPlayed, ^{ return SGL(@"settings.dj.voice.most_played_4", @"Let's hear the songs you play the most."); }},
+    {SGDJFactBefore, ^{ return SGL(@"settings.dj.retrine.here_are_some_songs_you_used_to_play_a_lot", @"Here are some songs you used to play a lot."); }},
+    {SGDJFactBefore, ^{ return SGL(@"settings.dj.retrine.let_s_go_back_to_songs_you_played_a_lot_before", @"Let's go back to songs you played a lot before."); }},
+    {SGDJFactBefore, ^{ return SGL(@"settings.dj.retrine.do_you_remember_these", @"Do you remember these?"); }},
+    {SGDJFactSaved, ^{ return SGL(@"settings.dj.retrine.here_are_some_of_your_liked_songs", @"Here are some of your Liked Songs."); }},
+    {SGDJFactSaved, ^{ return SGL(@"settings.dj.retrine.you_liked_all_of_these", @"You liked all of these."); }},
+    {SGDJFactSaved, ^{ return SGL(@"settings.dj.retrine.let_s_play_some_songs_you_liked", @"Let's play some songs you liked."); }},
+    {SGDJFactFind, ^{ return SGL(@"settings.dj.retrine.let_s_start_with_one_i_played_you_before", @"Let's start with one I played you before."); }},
+    {SGDJFactFind, ^{ return SGL(@"settings.dj.retrine.i_played_you_this_first_one_before_after_it_songs_you_know", @"I played you this first one before. After it, songs you know."); }},
+    {SGDJFactFind, ^{ return SGL(@"settings.dj.retrine.one_from_an_earlier_set_first_then_songs_you_know", @"One from an earlier set first, then songs you know."); }},
+    {SGDJFactFind, ^{ return SGL(@"settings.dj.retrine.you_heard_this_first_one_from_me_before_the_rest_you_know", @"You heard this first one from me before. The rest you know."); }},
     {SGDJFactNew, ^{ return SGL(@"settings.dj.voice.new_1", @"Time for something new."); }},
     {SGDJFactNew, ^{ return SGL(@"settings.dj.voice.new_2", @"Here are some you may not have heard yet."); }},
     {SGDJFactNew, ^{ return SGL(@"settings.dj.voice.new_3", @"Let's find you something new."); }},
@@ -54,6 +65,8 @@ static const Line kSet[] = {
     {SGDJFactMood, ^{ return SGL(@"settings.dj.voice.mood_2", @"Let's put on some {mood} music."); }},
     {SGDJFactMood, ^{ return SGL(@"settings.dj.voice.mood_3", @"I've got a theme for this one: {mood}."); }},
     {SGDJFactMood, ^{ return SGL(@"settings.dj.voice.mood_4", @"The theme this time: {mood}."); }},
+    {SGDJFactMoment, ^{ return SGL(@"settings.dj.retrine.this_one_fits_the_moment", @"This one fits the moment."); }},
+    {SGDJFactMoment, ^{ return SGL(@"settings.dj.retrine.here_s_something_for_right_now", @"Here's something for right now."); }},
     {SGDJFactUsual, ^{ return SGL(@"settings.dj.voice.usual_1", @"Here's something close to what you usually play."); }},
     {SGDJFactUsual, ^{ return SGL(@"settings.dj.voice.usual_2", @"This one should sound like you."); }},
     {SGDJFactUsual, ^{ return SGL(@"settings.dj.voice.usual_3", @"Let's go with your kind of music."); }},
@@ -66,6 +79,27 @@ static const Line kSet[] = {
     {SGDJFactListening, ^{ return SGL(@"settings.dj.voice.listening_1", @"I see you've been listening to {seed}. Here's more like that."); }},
     {SGDJFactListening, ^{ return SGL(@"settings.dj.voice.listening_2", @"You've had {seed} on lately, so here's more like it."); }},
     {SGDJFactListening, ^{ return SGL(@"settings.dj.voice.listening_3", @"Been listening to {seed}, I see. Here's more of that sound."); }},
+    {SGDJFactQueued, ^{ return SGL(@"settings.dj.retrine.you_put_on_seed_so_here_s_more_like_it", @"You put on {seed}, so here's more like it."); }},
+    {SGDJFactQueued, ^{ return SGL(@"settings.dj.retrine.good_pick_seed_let_s_stay_with_that", @"Good pick, {seed}. Let's stay with that."); }},
+    {SGDJFactQueued, ^{ return SGL(@"settings.dj.retrine.you_chose_seed_and_these_go_well_with_it", @"You chose {seed}, and these go well with it."); }},
+    {SGDJFactLiked, ^{ return SGL(@"settings.dj.retrine.you_liked_seed_so_here_s_more_like_it", @"You liked {seed}, so here's more like it."); }},
+    {SGDJFactLiked, ^{ return SGL(@"settings.dj.retrine.since_you_liked_seed_try_these", @"Since you liked {seed}, try these."); }},
+    {SGDJFactLiked, ^{ return SGL(@"settings.dj.retrine.i_saw_you_liked_seed_here_s_more_of_that", @"I saw you liked {seed}. Here's more of that."); }},
+    {SGDJFactEnded, ^{ return SGL(@"settings.dj.retrine.that_was_seed_here_s_more_like_it", @"That was {seed}. Here's more like it."); }},
+    {SGDJFactEnded, ^{ return SGL(@"settings.dj.retrine.that_was_seed_and_these_go_well_with_it", @"That was {seed}, and these go well with it."); }},
+    {SGDJFactEnded, ^{ return SGL(@"settings.dj.retrine.you_just_heard_seed_let_s_stay_with_that_sound", @"You just heard {seed}. Let's stay with that sound."); }},
+    {SGDJFactBest, ^{ return SGL(@"settings.dj.retrine.here_are_some_of_the_best_genre_songs_of_year", @"Here are some of the best {genre} songs of {year}."); }},
+    {SGDJFactBest, ^{ return SGL(@"settings.dj.retrine.let_s_look_back_at_the_genre_songs_of_year", @"Let's look back at the {genre} songs of {year}."); }},
+    {SGDJFactBest, ^{ return SGL(@"settings.dj.retrine.these_genre_songs_stood_out_in_year", @"These {genre} songs stood out in {year}."); }},
+    {SGDJFactBest, ^{ return SGL(@"settings.dj.retrine.did_you_hear_these_genre_songs_in_year", @"Did you hear these {genre} songs in {year}?"); }},
+    {SGDJFactChristmas, ^{ return SGL(@"settings.dj.retrine.it_s_december_so_here_s_some_christmas_music", @"It's December, so here's some Christmas music."); }},
+    {SGDJFactChristmas, ^{ return SGL(@"settings.dj.retrine.how_about_some_christmas_songs", @"How about some Christmas songs?"); }},
+    {SGDJFactChristmas, ^{ return SGL(@"settings.dj.retrine.let_s_put_on_some_christmas_music", @"Let's put on some Christmas music."); }},
+    {SGDJFactChristmas, ^{ return SGL(@"settings.dj.retrine.time_for_a_few_christmas_songs", @"Time for a few Christmas songs."); }},
+    {SGDJFactHalloween, ^{ return SGL(@"settings.dj.retrine.halloween_is_close_so_here_are_some_songs_for_it", @"Halloween is close, so here are some songs for it."); }},
+    {SGDJFactHalloween, ^{ return SGL(@"settings.dj.retrine.how_about_some_halloween_music", @"How about some Halloween music?"); }},
+    {SGDJFactHalloween, ^{ return SGL(@"settings.dj.retrine.let_s_put_on_some_halloween_music", @"Let's put on some Halloween music."); }},
+    {SGDJFactHalloween, ^{ return SGL(@"settings.dj.retrine.time_for_a_few_halloween_songs", @"Time for a few Halloween songs."); }},
     {SGDJFactAround, ^{ return SGL(@"settings.dj.voice.around_1", @"Let's build a set around one song."); }},
     {SGDJFactAround, ^{ return SGL(@"settings.dj.voice.around_2", @"Here's one song, and then more like it."); }},
     {SGDJFactAround, ^{ return SGL(@"settings.dj.voice.around_3", @"This one starts with a song and goes from there."); }},
@@ -77,6 +111,10 @@ static const Line kSet[] = {
     {SGDJFactGoesOn, ^{ return SGL(@"settings.dj.voice.goes_on_5", @"And on we go with a few more."); }},
     {SGDJFactGoesOn | SGDJFactAsked, ^{ return SGL(@"settings.dj.voice.goes_on_asked_1", @"Still going with {request}."); }},
     {SGDJFactGoesOn | SGDJFactAsked, ^{ return SGL(@"settings.dj.voice.goes_on_asked_2", @"Sticking with {request}."); }},
+    {SGDJFactGoesOn | SGDJFactNear, ^{ return SGL(@"settings.dj.retrine.more_songs_close_to_what_you_asked_for", @"More songs close to what you asked for."); }},
+    {SGDJFactGoesOn | SGDJFactNear, ^{ return SGL(@"settings.dj.retrine.these_go_well_with_what_you_asked_for", @"These go well with what you asked for."); }},
+    {SGDJFactGoesOn | SGDJFactNear | SGDJFactAsked, ^{ return SGL(@"settings.dj.retrine.staying_close_to_request", @"Staying close to {request}."); }},
+    {SGDJFactGoesOn | SGDJFactNear | SGDJFactAsked, ^{ return SGL(@"settings.dj.retrine.here_s_more_that_goes_with_request", @"Here's more that goes with {request}."); }},
     {SGDJFactGoesOn | SGDJFactNew, ^{ return SGL(@"settings.dj.voice.goes_on_new_1", @"A few more new ones."); }},
     {SGDJFactGoesOn | SGDJFactNew, ^{ return SGL(@"settings.dj.voice.goes_on_new_2", @"Here are some more you may not know."); }},
     {SGDJFactGoesOn | SGDJFactKnown, ^{ return SGL(@"settings.dj.voice.goes_on_known_1", @"A few more you know."); }},
@@ -128,7 +166,7 @@ NSArray<NSString *> *SGDJIntroduction(SGDJFacts facts, NSArray<NSString *> *said
     for (NSUInteger i = 0; i < kSetCount; i++) {
         SGDJFacts needs = kSet[i].needs;
         if (!needs) [any addObject:kSet[i].text()];
-        if ((facts ^ needs) & SGDJFactGoesOn) continue;
+        if ((facts ^ needs) & (SGDJFactGoesOn | SGDJFactNear)) continue;
         if (facts & SGDJFactGoesOn ? (needs & facts) == needs : facts & SGDJFactAsked ? needs == SGDJFactAsked : needs ? (needs & facts) != 0 : !facts) [able addObject:kSet[i].text()];
     }
     NSString *set = lineAfter(nil, able, said, random);
@@ -167,13 +205,38 @@ NSArray<SGPlay *> *SGDJOwnPlays(NSArray<SGPlay *> *plays, NSArray<SGPlay *> *cho
     }]];
 }
 
+static NSArray<NSString *> *mostOf(NSCountedSet<NSString *> *counted, NSUInteger least) {
+    NSSet *enough = [counted objectsPassingTest:^BOOL(NSString *uri, BOOL *stop) { return [counted countForObject:uri] >= least; }];
+    return [enough.allObjects sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        return [@([counted countForObject:b]) compare:@([counted countForObject:a])];
+    }];
+}
+
 NSArray<NSString *> *SGDJTopSongs(NSArray<SGPlay *> *plays, int64_t now, NSUInteger most) {
     NSCountedSet<NSString *> *counted = [NSCountedSet set];
     for (SGPlay *play in plays) if (play.end >= now - 30 * 86400 && [play.uri hasPrefix:@"spotify:track:"]) [counted addObject:play.uri];
-    NSArray *uris = [counted.allObjects sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
-        return [@([counted countForObject:b]) compare:@([counted countForObject:a])];
-    }];
+    NSArray<NSString *> *uris = mostOf(counted, 1);
     return [uris subarrayWithRange:NSMakeRange(0, MIN(uris.count, most))];
+}
+
+NSArray<NSString *> *SGDJThrowbacks(NSArray<SGPlay *> *own, NSArray<SGPlay *> *all, int64_t now, NSUInteger most) {
+    enum { kPlays = 5, kDays = 180 };
+    NSCountedSet<NSString *> *counted = [NSCountedSet set];
+    NSMutableDictionary<NSString *, SGPlay *> *any = [NSMutableDictionary dictionary];
+    for (SGPlay *play in own) if ([play.uri hasPrefix:@"spotify:track:"]) {
+        [counted addObject:play.uri];
+        any[play.uri] = play;
+    }
+    // A play from the short history has no address, and a single and its album are two addresses.
+    NSString *(^name)(SGPlay *) = ^(SGPlay *play) { return [NSString stringWithFormat:@"%@\n%@", play.title, play.artist].lowercaseString; };
+    NSMutableSet<NSString *> *lately = [NSMutableSet set];
+    for (SGPlay *play in all) if (play.end >= now - kDays * 86400) [lately addObjectsFromArray:@[play.uri, name(play)]];
+    NSMutableArray<NSString *> *songs = [NSMutableArray array];
+    for (NSString *song in mostOf(counted, kPlays)) {
+        if (songs.count == most) break;
+        if (![lately containsObject:song] && ![lately containsObject:name(any[song])]) [songs addObject:song];
+    }
+    return songs;
 }
 
 NSSet<NSString *> *SGDJListened(NSArray<SGPlay *> *plays, int64_t now) {
@@ -190,6 +253,10 @@ SGDJFacts SGDJFactsOf(SGDJSource *source, BOOL asked, NSString *song, NSSet<NSSt
         names[@"request"] = source.name;
         return SGDJFactAsked;
     }
+    if (source.cause && source.seedName) {
+        names[@"seed"] = source.seedName;
+        return source.cause == SGDJCauseLiked ? SGDJFactLiked : source.cause == SGDJCauseEnded ? SGDJFactEnded : SGDJFactQueued;
+    }
     NSString *topic = SGDJTopic(source.about, source.name), *seed = source.seedName;
     SGDJFacts facts = 0;
     if (source.kind == SGDJKindMix) switch (topic ? source.about : SGDJAboutNothing) {
@@ -202,8 +269,18 @@ SGDJFacts SGDJFactsOf(SGDJSource *source, BOOL asked, NSString *song, NSSet<NSSt
         case SGDJAboutArtist: seed = topic; break;
         default: facts = SGDJFactUsual;
     }
+    if (source.kind == SGDJKindMix && source.fits) facts = (facts & ~SGDJFactUsual) | SGDJFactMoment;
+    if (source.kind == SGDJKindYear) {
+        NSArray<NSString *> *best = SGDJBestOf(source.name);
+        names[@"genre"] = best.firstObject;
+        names[@"year"] = best.lastObject;
+        return best ? SGDJFactBest : 0;
+    }
+    if (source.kind == SGDJKindHoliday) return source.about == SGDJAboutHalloween ? SGDJFactHalloween : SGDJFactChristmas;
     if (source.kind == SGDJKindFamiliar) facts |= SGDJFactKnown;
     if ([source.uri isEqualToString:SGDJMostPlayed]) facts |= SGDJFactMostPlayed;
+    if ([source.uri isEqualToString:SGDJThrowback]) facts |= SGDJFactBefore;
+    if ([source.uri isEqualToString:SGDJLiked]) facts |= SGDJFactSaved;
     if (source.kind == SGDJKindNew) facts |= SGDJFactNew;
     if (source.kind == SGDJKindPopular) facts |= SGDJFactPopular;
     if (source.kind != SGDJKindMix && [source.uri hasPrefix:@"spotify:playlist:"] && source.name && !matches(source.name, @"\\bmix\\b")) {
@@ -221,7 +298,7 @@ SGDJFacts SGDJFactsOf(SGDJSource *source, BOOL asked, NSString *song, NSSet<NSSt
 SGDJFacts SGDJFactsOfMore(SGDJSource *source, BOOL request, NSMutableDictionary<NSString *, NSString *> *names) {
     if (request) {
         names[@"request"] = source.name;
-        return SGDJFactGoesOn | (source.name ? SGDJFactAsked : 0);
+        return SGDJFactGoesOn | (source.near ? SGDJFactNear : 0) | (source.name ? SGDJFactAsked : 0);
     }
     return SGDJFactGoesOn | (source.kind == SGDJKindNew ? SGDJFactNew : source.kind == SGDJKindFamiliar ? SGDJFactKnown : source.kind == SGDJKindPopular ? SGDJFactPopular : 0);
 }
@@ -230,12 +307,17 @@ NSString *SGDJReason(SGDJSource *source, BOOL asked, NSMutableDictionary<NSStrin
     names[@"seed"] = source.seedName;
     if ([source.uri isEqualToString:SGDJRequested]) {
         names[@"request"] = source.name;
+        if (source.near) return source.name ? @"Close to {request}" : @"Close to what you asked for";
         return source.seedName ? @"You asked for more like {seed}" : source.name ? @"You asked for {request}" : @"What you asked for";
     }
     if (asked && source.kind == SGDJKindNew) return @"You asked for something new";
     if (asked && source.kind == SGDJKindFamiliar) return @"You asked for songs you know";
     if (asked && source.kind == SGDJKindPopular) return @"You asked for what is popular";
+    if (source.cause && source.cause != SGDJCauseEnded && source.seedName) return source.cause == SGDJCauseLiked ? @"Because you liked {seed}" : @"Because you queued {seed}";
+    if ([source.uri isEqualToString:SGDJTasters]) return @"Finding out what you're in the mood for";
     if ([source.uri isEqualToString:SGDJMostPlayed]) return @"Songs you played the most lately";
+    if ([source.uri isEqualToString:SGDJThrowback]) return @"Songs you used to play a lot";
+    if ([source.uri isEqualToString:SGDJLiked]) return @"From your Liked Songs";
     if (source.name && !matches(source.name, @"\\bmix\\b")) names[@"playlist"] = source.name;
     BOOL listed = names[@"playlist"] != nil;
     NSString *topic = SGDJTopic(source.about, source.name);
@@ -245,8 +327,16 @@ NSString *SGDJReason(SGDJSource *source, BOOL asked, NSMutableDictionary<NSStrin
         case SGDJKindNew: return listed ? @"New picks for you, from {playlist}" : @"New picks for you";
         case SGDJKindPopular: return listed ? @"Popular songs, from {playlist}" : @"Popular songs";
         case SGDJKindRadio: return source.seedName ? @"More like {seed}" : @"More like a song you know";
+        case SGDJKindHoliday: return source.about == SGDJAboutHalloween ? @"Halloween music" : @"Christmas music";
+        case SGDJKindYear: {
+            NSArray<NSString *> *best = SGDJBestOf(source.name);
+            names[@"genre"] = best.firstObject;
+            names[@"year"] = best.lastObject;
+            return best ? @"The best {genre} songs of {year}" : @"Popular songs";
+        }
         case SGDJKindMix: break;
     }
+    if (!topic && source.fits) return @"Picked for right now";
     if (!topic) return @"Close to what you usually play";
     switch (source.about) {
         case SGDJAboutDecade: names[@"decade"] = topic; return @"The {decade}s, made for you";
@@ -258,6 +348,18 @@ NSString *SGDJReason(SGDJSource *source, BOOL asked, NSMutableDictionary<NSStrin
 
 // Reasons are saved in English so a language change also applies to a restored set.
 NSString *SGDJLocalizedReason(NSString *reason) {
+    if ([reason isEqualToString:@"Close to {request}"]) return SGL(@"settings.dj.retrine.close_to_request", @"Close to {request}");
+    if ([reason isEqualToString:@"Close to what you asked for"]) return SGL(@"settings.dj.retrine.close_to_what_you_asked_for", @"Close to what you asked for");
+    if ([reason isEqualToString:@"Because you liked {seed}"]) return SGL(@"settings.dj.retrine.because_you_liked_seed", @"Because you liked {seed}");
+    if ([reason isEqualToString:@"Because you queued {seed}"]) return SGL(@"settings.dj.retrine.because_you_queued_seed", @"Because you queued {seed}");
+    if ([reason isEqualToString:@"Finding out what you're in the mood for"]) return SGL(@"settings.dj.retrine.finding_out_what_you_re_in_the_mood_for", @"Finding out what you're in the mood for");
+    if ([reason isEqualToString:@"Songs you used to play a lot"]) return SGL(@"settings.dj.retrine.songs_you_used_to_play_a_lot", @"Songs you used to play a lot");
+    if ([reason isEqualToString:@"From your Liked Songs"]) return SGL(@"settings.dj.retrine.from_your_liked_songs", @"From your Liked Songs");
+    if ([reason isEqualToString:@"Halloween music"]) return SGL(@"settings.dj.retrine.halloween_music", @"Halloween music");
+    if ([reason isEqualToString:@"Christmas music"]) return SGL(@"settings.dj.retrine.christmas_music", @"Christmas music");
+    if ([reason isEqualToString:@"The best {genre} songs of {year}"]) return SGL(@"settings.dj.retrine.the_best_genre_songs_of_year", @"The best {genre} songs of {year}");
+    if ([reason isEqualToString:@"Picked for right now"]) return SGL(@"settings.dj.retrine.picked_for_right_now", @"Picked for right now");
+    if ([reason isEqualToString:@"Songs you've heard before"]) return SGL(@"settings.dj.retrine.songs_you_ve_heard_before", @"Songs you've heard before");
     if ([reason isEqualToString:@"You asked for more like {seed}"]) return SGL(@"settings.dj.reason.asked_like", @"You asked for more like {seed}");
     if ([reason isEqualToString:@"You asked for {request}"]) return SGL(@"settings.dj.reason.asked", @"You asked for {request}");
     if ([reason isEqualToString:@"What you asked for"]) return SGL(@"settings.dj.reason.asked_any", @"What you asked for");
@@ -307,7 +409,74 @@ NSArray<NSString *> *SGDJLeadLines(SGDJLead lead) {
     ]][lead];
 }
 
-NSString *SGDJLeadLine(SGDJLead lead, NSArray<NSString *> *said, double (^random)(void)) { return lineAfter(nil, SGDJLeadLines(lead), said, random); }
+NSArray<NSString *> *SGDJNamedLines(void) {
+    return @[
+        SGL(@"settings.dj.retrine.hey_name_it_s_retrine_your_dj_good_to_have_you_here", @"Hey {name}, it's Retrine, your DJ. Good to have you here."),
+        SGL(@"settings.dj.retrine.hi_name_i_m_retrine_your_dj_glad_you_re_here", @"Hi {name}, I'm Retrine, your DJ. Glad you're here."),
+        SGL(@"settings.dj.retrine.hello_name_this_is_retrine_your_dj_nice_of_you_to_stop_by", @"Hello {name}, this is Retrine, your DJ. Nice of you to stop by."),
+        SGL(@"settings.dj.retrine.retrine_here_your_dj_great_to_have_you_along_name", @"Retrine here, your DJ. Great to have you along, {name}."),
+    ];
+}
+
+NSString *SGDJLeadLine(SGDJLead lead, BOOL named, NSArray<NSString *> *said, double (^random)(void)) {
+    NSString *line = named && lead == SGDJLeadGreeting && random() < 0.5 ? lineAfter(nil, SGDJNamedLines(), said, random) : nil;
+    return line ?: lineAfter(nil, SGDJLeadLines(lead), said, random);
+}
+
+NSString *SGDJNameOf(id stored) {
+    if (![stored isKindOfClass:NSString.class]) return nil;
+    NSArray<NSString *> *words = [stored componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSString *name = [[words filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"length > 0"]] componentsJoinedByString:@" "];
+    enum { kLongest = 40 };
+    if (name.length > kLongest) name = [name substringToIndex:[name rangeOfComposedCharacterSequenceAtIndex:kLongest].location];
+    return name.length ? name : nil;
+}
+
+NSString *SGDJWritingAsked(NSString *text, NSString *language) {
+    return [NSString stringWithFormat:@"You are a warm radio DJ who speaks to one listener. Say this introduction in your own fresh words, in %@, as natural spoken text. "
+        @"Keep its meaning, and every name of a song, artist, genre or playlist exactly as written. Add no facts, no opinions about the music and no other names. "
+        @"Never call it a mix. One or two short sentences, at most 30 words. Answer with the introduction only.\n\nThe introduction: %@", language, text];
+}
+
+NSString *SGDJWritten(NSString *answer, NSString *line, NSDictionary<NSString *, NSString *> *names, NSString *language) {
+    NSString *plain = [answer stringByReplacingOccurrencesOfString:@"*" withString:@""];
+    plain = [plain stringByReplacingOccurrencesOfString:@"\\s+" withString:@" " options:NSRegularExpressionSearch range:NSMakeRange(0, plain.length)];
+    NSMutableString *text = [[plain stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" \"“”„«»"]] mutableCopy];
+    if (!text.length || [text containsString:@"{"]) return nil;
+    NSMutableArray<NSString *> *places = [NSMutableArray array];
+    for (NSString *key in names) if (names[key].length && [line containsString:[NSString stringWithFormat:@"{%@}", key]]) [places addObject:key];
+    // The longest first: a title can hold the artist's name.
+    [places sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) { return [@(names[b].length) compare:@(names[a].length)]; }];
+    BOOL unspaced = [@[@"ja", @"zh", @"ko"] containsObject:SGDJBaseOf(language)];
+    unichar mark = 0xE000;
+    for (NSString *key in places) {
+        NSString *pattern = [NSRegularExpression escapedPatternForString:names[key]];
+        if (!unspaced) {
+            pattern = [NSString stringWithFormat:@"(?<![\\p{L}\\p{N}])%@(?!%@)", pattern, [key isEqualToString:@"decade"] ? @"\\p{N}" : @"[\\p{L}\\p{N}]"];
+            pattern = [NSString stringWithFormat:@"(?<![\\p{L}\\p{N}])['‘’]%@['’](?!\\p{L})|(?:«\\s|[\"“”„«»])?%@(?:\\s»|[\"“”«»])?", pattern, pattern];
+        }
+        NSRange found = [text rangeOfString:pattern options:NSRegularExpressionSearch | NSCaseInsensitiveSearch];
+        if (found.location == NSNotFound) return nil;
+        [text replaceCharactersInRange:found withString:[NSString stringWithCharacters:&mark length:1]];
+        mark++;
+    }
+    NSString *left = [[NSRegularExpression regularExpressionWithPattern:@"\\{\\w+\\}" options:0 error:NULL] stringByReplacingMatchesInString:line options:0 range:NSMakeRange(0, line.length) withTemplate:@""];
+    if (text.length > 60 + 2 * left.length || matches(text, @"\\bmix(es)?\\b|\\d|[\"“”„«»]|https?:")) return nil;
+    if (![language hasPrefix:@"de"]) {
+        NSRegularExpression *capital = [NSRegularExpression regularExpressionWithPattern:@"(?<![.!?…:—–-])(?<=\\s)\\p{Lu}\\p{L}+" options:0 error:NULL];
+        for (NSTextCheckingResult *one in [capital matchesInString:text options:0 range:NSMakeRange(0, text.length)]) {
+            NSString *before = [[text substringToIndex:one.range.location] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+            if (matches(before, @"[.!?…:—–-]$")) continue;
+            if (![left containsString:[text substringWithRange:one.range]]) return nil;
+        }
+    }
+    mark = 0xE000;
+    for (NSString *key in places) {
+        [text replaceOccurrencesOfString:[NSString stringWithCharacters:&mark length:1] withString:[NSString stringWithFormat:@"{%@}", key] options:0 range:NSMakeRange(0, text.length)];
+        mark++;
+    }
+    return text;
+}
 
 #pragma mark - How it is said
 
@@ -381,7 +550,8 @@ double SGDJSingingStart(id json) {
     if (![lyrics isKindOfClass:NSDictionary.class] || ![lyrics[@"lines"] isKindOfClass:NSArray.class] || [lyrics[@"syncType"] isEqual:@"UNSYNCED"]) return -1;
     for (NSDictionary *line in lyrics[@"lines"]) {
         if (![line isKindOfClass:NSDictionary.class] || ![line[@"words"] isKindOfClass:NSString.class]) return -1;
-        if ([line[@"words"] rangeOfCharacterFromSet:NSCharacterSet.letterCharacterSet].location != NSNotFound) return [line[@"startTimeMs"] doubleValue] / 1000;   // not "♪"
+        if ([line[@"words"] rangeOfCharacterFromSet:NSCharacterSet.letterCharacterSet].location != NSNotFound)
+            return [line[@"startTimeMs"] respondsToSelector:@selector(doubleValue)] ? [line[@"startTimeMs"] doubleValue] / 1000 : -1;
     }
     return -1;
 }

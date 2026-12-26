@@ -78,7 +78,7 @@ typedef NS_ENUM(NSInteger, SGSourcesSection) {
 
 - (void)viewWillLayoutSubviews {
     [super viewWillLayoutSubviews];
-    SGFitNote(self.tableView, _footer, 16, 24);
+    SGFitNote(self.tableView, _footer, 8, 24);
 }
 
 - (void)viewDidLayoutSubviews {
@@ -131,6 +131,11 @@ typedef NS_ENUM(NSInteger, SGSourcesSection) {
     NSString *status = _statuses[provider.key];
     NSString *detail = status.length ? [NSString stringWithFormat:@"%@\n%@", status, provider.detail] : provider.detail;
     SGFillCell(cell, title, detail, on ? nil : SGGrey(), on ? @"checkmark.circle.fill" : @"circle");
+    if (on) {
+        UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
+        content.imageProperties.tintColor = SGAccentMark();
+        cell.contentConfiguration = content;
+    }
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     return cell;
 }

@@ -8,6 +8,12 @@ OUT=${OUT:-build}
 SRC=../../tweak/Sources
 ART=$SRC/Shared/AnimatedArtwork
 mkdir -p "$OUT"
+CATALOG_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/retrine-catalog.XXXXXX")
+trap 'rm -rf "$CATALOG_ROOT"' EXIT
+xcrun -sdk macosx clang -fobjc-arc -Wall -Werror -I "$SRC" ../catalog/check.m \
+    "$ART/SGCatalogStore.m" "$SRC/Core/SGFolderLimit.m" -framework Foundation -o "$CATALOG_ROOT/retrine-catalog-check"
+"$CATALOG_ROOT/retrine-catalog-check" "$CATALOG_ROOT" save
+"$CATALOG_ROOT/retrine-catalog-check" "$CATALOG_ROOT" read
 SDK=$(xcrun --sdk macosx --show-sdk-path)
 xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi \
     -isysroot "$SDK" -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" \
@@ -18,5 +24,6 @@ xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi \
     "$SRC"/Shared/Lyrics/LyricsLanguage.m -framework NaturalLanguage -Wl,-dead_strip \
     $ART/SGMotionTicket.m $ART/SGMotionClip.m $SRC/Shared/AdBlock/Protobuf.m $SRC/Core/SGLog.m $SRC/Core/SGGlass.m \
     "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" ../native-glass-mode.m -framework QuartzCore \
+    "$SRC/Core/SGFolderLimit.m" "$ART/SGCatalogStore.m" \
     "$SRC/Core/SGDataRoot.m" -o "$OUT/artwork-clear-check"
 "$OUT/artwork-clear-check"

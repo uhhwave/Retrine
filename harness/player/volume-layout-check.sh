@@ -27,6 +27,7 @@ PY
 SDK=$(xcrun --sdk macosx --show-sdk-path)
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$OUT" \
+    -I"$SRC" -include Diagnostics/SGPlayerLayout.h "$SRC/Diagnostics/SGPlayerLayout.m" "$SRC/Core/SGDataRoot.m" \
     "$HERE/volume-layout-check.m" -framework UIKit -framework Foundation -framework CoreGraphics -o "$OUT/volume-layout-check"
 "$OUT/volume-layout-check"
 # Issue #71: the Volume switch is read once per launch, so the cover is measured with it on, then with it off.

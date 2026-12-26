@@ -197,13 +197,14 @@ CGImageRef SGLyricsClipFrameWithLayout(CGImageRef backdrop, CGImageRef cover, NS
 
 CGImageRef SGLyricsClipFrameWithTextSize(CGImageRef backdrop, CGImageRef cover, NSString *previous, NSString *line,
                                        NSString *translation, NSString *next, CGSize size, SGLyricsClipLayout layout, SGLyricsClipTextSize textSize) {
-    return SGLyricsClipFrameWithFont(backdrop, cover, previous, line, translation, next, size, layout, textSize, (SGLyricsClipFont){0});
+    return SGLyricsClipFrameWithFont(backdrop, cover, previous, line, translation, next, size, SGLyricsClipStill, layout, textSize, (SGLyricsClipFont){0});
 }
 
 CGImageRef SGLyricsClipFrameWithFont(CGImageRef backdrop, CGImageRef cover, NSString *previous, NSString *line,
-                                       NSString *translation, NSString *next, CGSize size, SGLyricsClipLayout layout, SGLyricsClipTextSize textSize, SGLyricsClipFont face) {
+                                       NSString *translation, NSString *next, CGSize size, SGLyricsClipStyle style, SGLyricsClipLayout layout, SGLyricsClipTextSize textSize, SGLyricsClipFont face) {
     CGImageRef words;
-    if (!SGLyricsClipNewPicture(backdrop, cover, previous, line, translation, next, size, layout, face, textScale(textSize), &words)) return NULL;
+    if (!SGLyricsClipNewPicture(backdrop, cover, previous, line, translation, next, size, style, layout, face, textScale(textSize), &words)) return NULL;
+    if (SGLyricsClipHasDesign(style)) return words;
     CGImageRef background = newBackdrop(backdrop, cover, size, layout);
     CGContextRef context = SGLyricsClipNewContext(size, NULL, 0);
     CGImageRef frame = NULL;
@@ -297,11 +298,11 @@ static BOOL writeLayoutPartial(NSURL *partial, CGImageRef backdrop, CGImageRef c
     if (![writer startWriting]) return NO;
     [writer startSessionAtSourceTime:kCMTimeZero];
     CGImageRef words;
-    if (!SGLyricsClipNewPicture(backdrop, cover, previous, line, translation, next, size, layout, face, textScale(textSize), &words)) {
+    if (!SGLyricsClipNewPicture(backdrop, cover, previous, line, translation, next, size, style, layout, face, textScale(textSize), &words)) {
         [writer cancelWriting];
         return NO;
     }
-    CGImageRef background = newBackdrop(backdrop, cover, size, layout);
+    CGImageRef background = SGLyricsClipHasDesign(style) ? NULL : newBackdrop(backdrop, cover, size, layout);
     __block int32_t i = 0;
     BOOL ok = writeReady(writer, input, length, current, ^NSInteger {
         if (i == frames) return 0;

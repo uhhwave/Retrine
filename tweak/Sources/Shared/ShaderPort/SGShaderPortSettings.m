@@ -37,7 +37,7 @@ UIImage *SGCloverTile(void) {
 static NSString *spotTitle(SGShaderPortSpot spot) {
     switch (spot) {
         case SGShaderPortSpotPlayer: return SGL(@"clover.settings.player", @"Player shader");
-        case SGShaderPortSpotTabBar: return nil;
+        case SGShaderPortSpotTabBar: return SGL(@"settings.tabbar.shader.title", @"Tab bar shader");
         case SGShaderPortSpotLyrics: return SGL(@"clover.settings.lyrics", @"Lyrics shader");
         case SGShaderPortSpotLockScreen: return SGL(@"clover.settings.lock", @"Lock Screen shader");
     }
@@ -46,11 +46,17 @@ static NSString *spotTitle(SGShaderPortSpot spot) {
 static NSString *spotSubtitle(SGShaderPortSpot spot) {
     switch (spot) {
         case SGShaderPortSpotPlayer: return SGL(@"clover.settings.player_note", @"Draws over the player background");
-        case SGShaderPortSpotTabBar: return nil;
+        case SGShaderPortSpotTabBar: return SGL(@"settings.tabbar.shader.subtitle", @"Choose an effect behind, inside or above the glass, even when the fade is off.");
         case SGShaderPortSpotLyrics: return SGL(@"clover.settings.lyrics_note", @"Styles lyrics or their background in the player, full screen and landscape");
         case SGShaderPortSpotLockScreen: return SGL(@"clover.settings.lock_note", @"Replaces Lock Screen artwork and lyrics until turned off");
     }
     return nil;
+}
+
+static void setParameter(SGShaderPortSpot spot, SGPortShaderParam *p, float value) {
+    p.value = value;
+    for (SGPortShaderParam *live in SGShaderPortPick(spot).params)
+        if ([live.preference isEqual:p.preference]) live.value = value;
 }
 
 static void fillParameters(SGShaderPortSpot spot, SGModPage *page) {
@@ -59,7 +65,7 @@ static void fillParameters(SGShaderPortSpot spot, SGModPage *page) {
     for (SGPortShaderParam *p in shader.params) {
         void (^change)(double) = ^(double value) {
             if (p.value == (float)value) return;
-            p.value = value;
+            setParameter(spot, p, value);
             [NSUserDefaults.standardUserDefaults setDouble:value forKey:p.preference];
             [NSNotificationCenter.defaultCenter postNotificationName:SGShaderPortDidChangeNotification object:@(spot)];
         };
@@ -84,7 +90,7 @@ static void fillParameters(SGShaderPortSpot spot, SGModPage *page) {
         [rows addObject:SGActionRow(SGL(@"clover.settings.reset", @"Reset to defaults"),nil,^{
             for (SGPortShaderParam *p in shader.params) {
                 [NSUserDefaults.standardUserDefaults removeObjectForKey:p.preference];
-                p.value = p.initial;
+                setParameter(spot, p, p.initial);
             }
             [NSNotificationCenter.defaultCenter postNotificationName:SGShaderPortDidChangeNotification object:@(spot)];
         })];
@@ -139,6 +145,26 @@ static void fillPicker(SGShaderPortSpot spot, SGModPage *page, SGModSection *cho
     choices.rows = rows;
 }
 
+static SGModRow *importRow(BOOL forBar, dispatch_block_t refreshed) {
+    SGModRow *row = SGActionRow(SGL(@"clover.settings.import", @"Import shader from Files"),
+        forBar ? SGL(@"clover.settings.formats", @"WGSL draft ZIP, Workshop JSON or Metal source") :
+            SGL(@"clover.pack.formats", @"A whole pack as a ZIP, or one shader"),
+        ^{ SGShaderPortImport(forBar, refreshed); });
+    row.symbol = @"square.and.arrow.down";
+    row.tint = UIColor.systemGreenColor;
+    return row;
+}
+
+@interface SGCloverPicker : SGModPage
+@property (nonatomic, copy) dispatch_block_t reloadShaders;
+@end
+
+@implementation SGCloverPicker
+- (void)libraryChanged:(NSNotification *)note {
+    if (!note.object && !SGShaderPortLibraryLoading()) self.reloadShaders();
+}
+@end
+
 static UIViewController *pickPage(SGShaderPortSpot spot) {
     NSMutableArray<SGModSection *> *sections = [NSMutableArray array];
     if (spot != SGShaderPortSpotLockScreen)
@@ -151,13 +177,23 @@ static UIViewController *pickPage(SGShaderPortSpot spot) {
     }
     SGModSection *choices = SGSection(nil, @[]);
     [sections addObject:choices];
-    SGModPage *page = [[SGModPage alloc] initWithTitle:spotTitle(spot) intro:nil sections:sections footer:nil];
-    __weak SGModPage *picker = page;
-    SGShaderPortWhenReady(^{
+    NSString *intro = spot == SGShaderPortSpotTabBar ? spotSubtitle(spot) : nil;
+    SGCloverPicker *page = [[SGCloverPicker alloc] initWithTitle:spotTitle(spot) intro:intro sections:sections footer:nil];
+    __weak SGCloverPicker *picker = page;
+    dispatch_block_t refresh = ^{
         SGModPage *current = picker;
         if (!current) return;
         fillPicker(spot, current, choices);
         if (current.isViewLoaded) [current tick];
+    };
+    if (spot == SGShaderPortSpotTabBar)
+        sections.firstObject.rows = [sections.firstObject.rows arrayByAddingObject:importRow(YES,refresh)];
+    SGShaderPortWhenReady(^{
+        refresh();
+        SGCloverPicker *current = picker;
+        if (!current) return;
+        current.reloadShaders = refresh;
+        [NSNotificationCenter.defaultCenter addObserver:current selector:@selector(libraryChanged:) name:SGShaderPortDidChangeNotification object:nil];
     });
     return page;
 }
@@ -175,8 +211,12 @@ static SGModRow *pickRow(SGShaderPortSpot spot, NSString *symbol, UIColor *tint)
         }
         return SGShaderPortPickName(spot);
     };
-    row.waitsOn = SGKeyShaderPort;
+    if (spot != SGShaderPortSpotTabBar) row.waitsOn = SGKeyShaderPort;
     return row;
+}
+
+SGModRow *SGShaderPortBarRow(void) {
+    return SGSearchIdentified(pickRow(SGShaderPortSpotTabBar, @"rectangle.3.group.fill", UIColor.systemIndigoColor), SGKeyShaderPortTabBar);
 }
 
 static SGModRow *performanceRow(void) {
@@ -201,7 +241,14 @@ static SGModRow *performanceRow(void) {
             row.checked = ^BOOL{ return SGSelectedMode() == mode; };
             [rows addObject:row];
         }
-        NSArray *sections = @[SGNotedSection(nil, rows, SGL(@"clover.performance.note", @"Player and lyrics effects slow down when the device gets warm. Individual shaders may run at lower frame rates."))];
+        SGModRow *heat = SGOptionRow(SGL(@"clover.performance.heat", @"Ignore heat"), nil, SGKeyShaderPortHeatOverride);
+        heat.symbol = @"thermometer.sun.fill";
+        heat.tint = UIColor.systemOrangeColor;
+        heat.changed = ^(BOOL on) {
+            [NSNotificationCenter.defaultCenter postNotificationName:SGPerformanceChanged object:nil];
+        };
+        NSArray *sections = @[SGSection(nil, rows), SGNotedSection(nil, @[heat],
+            SGL(@"clover.performance.note", @"By default, effects slow down or pause as the device heats up. Even with this on, critical heat or Low Power Mode pauses effects. Demanding shaders may run more slowly."))];
         SGModPage *page = [[SGModPage alloc] initWithTitle:title intro:nil sections:sections footer:nil];
         picker = page;
         return page;
@@ -220,7 +267,7 @@ NSArray<SGModSection *> *SGShaderPortSections(void) {
     toggle.symbol = SGCloverSymbol;
     toggle.tint = UIColor.systemGreenColor;
     toggle.tileImage = SGCloverTile();
-    toggle.info = SGL(@"clover.settings.info", @"Import a WGSL draft ZIP, Workshop JSON package or Metal file from Files. Clover compiles shaders on your device. They can react to the music, playback position and cover colors. Lock Screen videos are prepared while Spotify is active.");
+    toggle.info = SGL(@"clover.settings.info", @"Import a shader pack or WGSL draft ZIP, Workshop JSON package or Metal file from Files. Clover compiles shaders on your device. They can react to the music, playback position and cover colors. Lock Screen videos are prepared while Spotify is active.");
 
     SGModRow *hdr = SGOptionRow(SGL(@"clover.settings.hdr", @"HDR highlights"),
         SGL(@"clover.settings.hdr.subtitle", @"Make bright areas of live shaders shine more on supported displays"), SGKeyShaderPortHDR);
@@ -229,7 +276,7 @@ NSArray<SGModSection *> *SGShaderPortSections(void) {
     hdr.changed = ^(BOOL on) { SGShaderPortChanged(); };
 
     SGModRow *rescan = SGActionRow(SGL(@"clover.settings.rescan", @"Rescan library"), nil, ^{
-        SGShaderPortReloadLibrary();
+        if (!SGShaderPortLibraryLoading()) SGShaderPortReloadLibrary();
     });
     rescan.value = ^NSString *{
         NSUInteger imported = 0, broken = 0;
@@ -249,17 +296,12 @@ NSArray<SGModSection *> *SGShaderPortSections(void) {
     ] mutableCopy];
     if (@available(iOS 26.0, *))
         [rows addObject:pickRow(SGShaderPortSpotLockScreen, @"lock.fill", UIColor.systemBlueColor)];
-    SGModRow *import = SGActionRow(SGL(@"clover.settings.import", @"Import shader from Files"),
-        SGL(@"clover.settings.formats", @"WGSL draft ZIP, Workshop JSON or Metal source"),
-        ^{ SGShaderPortImport(); });
-    import.symbol = @"square.and.arrow.down";
-    import.tint = UIColor.systemGreenColor;
     rescan.symbol = @"arrow.clockwise";
     rescan.tint = UIColor.systemOrangeColor;
     return @[
         SGSection(nil, @[toggle, performanceRow(), hdr]),
         SGSection(nil, rows),
-        SGNotedSection(nil, @[import, rescan], SGL(@"clover.settings.power", @"Effects pause in Low Power Mode or when the device gets too hot.")),
+        SGNotedSection(nil, @[importRow(NO,nil), rescan], SGL(@"clover.settings.power", @"Effects pause in Low Power Mode or when the device gets too hot.")),
         SGSection(nil, @[
             SGWithSymbol(SGLinkRow(SGL(@"clover.settings.github", @"GitHub"), nil, @"https://github.com/SpyGdev/Clover"), @"chevron.left.forwardslash.chevron.right"),
             SGWithSymbol(SGLinkRow(SGL(@"clover.settings.telegram", @"Telegram"), nil, @"https://t.me/spyg_vault"), @"paperplane"),

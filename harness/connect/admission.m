@@ -1,6 +1,7 @@
 #import "Shared/Connect/Connect.h"
 #import <netinet/in.h>
 #import <stdatomic.h>
+#import <time.h>
 #import <unistd.h>
 
 static dispatch_queue_t destination;
@@ -34,6 +35,8 @@ static int observedClose(int fd) {
     if (!result) dispatch_semaphore_signal(closed);
     return result;
 }
+static uint64_t clockSeconds = 1;
+#define clock_gettime_nsec_np(clock) (clockSeconds * NSEC_PER_SEC)
 #define dispatch_async hold
 #define socket(...) observedSocket(__VA_ARGS__)
 #define close observedClose
@@ -43,6 +46,7 @@ static int observedClose(int fd) {
 #undef close
 #undef socket
 #undef dispatch_async
+#undef clock_gettime_nsec_np
 
 #define REQUIRE(test) do { if (!(test)) { fprintf(stderr, "FAIL: %s\n", #test); return 1; } } while (0)
 int main(void) {
@@ -52,6 +56,26 @@ int main(void) {
         struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
         REQUIRE(bind(fd, (struct sockaddr *)&address, sizeof address) == 0);
         const uint8_t query[] = {0, 1, 0, 0};
+        REQUIRE(SGConnectRelayQuery(fd, query, sizeof query) && !pending);
+        socklen_t size = sizeof address;
+        REQUIRE(getsockname(fd, (struct sockaddr *)&address, &size) == 0);
+        SGConnectSetReceiver(@"Kitchen", @[[NSData dataWithBytes:&address length:size]]);
+        REQUIRE(SGConnectRelayQuery(fd, query, sizeof query) && pending);
+        pending = nil;
+        SGConnectSetBehind(YES);
+        uint8_t repeat[] = {0, 2, 0, 0};
+        clockSeconds += 59;
+        REQUIRE(SGConnectRelayQuery(fd, repeat, sizeof repeat) && !pending);
+        clockSeconds++;
+        REQUIRE(SGConnectRelayQuery(fd, repeat, sizeof repeat) && pending);
+        pending = nil;
+        SGConnectSetBehind(NO);
+        clockSeconds += 3;
+        repeat[1]++;
+        REQUIRE(SGConnectRelayQuery(fd, repeat, sizeof repeat) && pending);
+        pending = nil;
+        SGConnectSetDiscoveryActive(NO);
+        SGConnectSetDiscoveryActive(YES);
         for (int resume = 0; resume <= 1; resume++) {
             REQUIRE(SGConnectRelayQuery(fd, query, sizeof query) && pending);
             dispatch_block_t old = pending;
@@ -65,9 +89,8 @@ int main(void) {
         REQUIRE(SGConnectRelayQuery(fd, query, sizeof query) && pending);
         dispatch_sync(destination, pending);
         REQUIRE(socketsOpened == 1);
-        REQUIRE(bind(relayFD, (struct sockaddr *)&address, sizeof address) == 0);
-        socklen_t size = sizeof address;
         REQUIRE(getsockname(relayFD, (struct sockaddr *)&address, &size) == 0);
+        address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
         firstDiscard = dispatch_semaphore_create(0);
         atomic_store(&flooding, YES);
         // One loopback datagram makes the real read source ready. Its receive boundary then supplies only discards.

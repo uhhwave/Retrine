@@ -6,7 +6,7 @@
 void SGRNeedSpectrumReader(BOOL need);
 enum { SGPortBands = 24 };
 uint64_t SGRShaderSound(uint64_t previous, float bands[SGPortBands], float spectrum[128], float wave[256]);
-CGRect SGRShaderCover(UIView *host);
+void SGRShaderElements(UIView *host, SGPortFrame *frame, SGPortRenderer *renderer);
 BOOL SGRShaderHostVisible(UIView *host, SGShaderPortSpot spot);
 FOUNDATION_EXPORT NSNotificationName const SGRPlayerVisibilityDidChangeNotification;
 AVPlayerItem *SGRShaderMotionItem(void);

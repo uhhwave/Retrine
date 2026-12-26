@@ -35,6 +35,17 @@ int main(int argc, char **argv) {
         }
         NSData *unsupported = [NSData dataWithContentsOfFile:[@(argv[1]) stringByAppendingString:@".unsupported"]];
         HARNESS_CHECK(!CloverDraftPackage(unsupported, &problem) && [problem containsString:@"cloverKey"]);
+        NSData *bar = CloverDraftPackage([NSData dataWithContentsOfFile:[@(argv[1]) stringByAppendingString:@".bar"]], &problem);
+        if (!bar) HARNESS_FAIL(@"Bar draft: %@",problem);
+        HARNESS_CHECK([bar writeToURL:package atomically:YES]);
+        SGPortShader *rail = SGShaderPortRead(package, SGShaderPortSpotPlayer);
+        HARNESS_CHECK(rail.spot == SGShaderPortSpotTabBar && rail.plates == (SGPlateGlass | SGPlateFront) && rail.usesPress && !rail.problem);
+        SGPortRenderer *barRenderer = [[SGPortRenderer alloc] initWithShader:rail];
+        if (barRenderer.problem) HARNESS_FAIL(@"Bar draft pipeline: %@",barRenderer.problem);
+        NSData *quiet = CloverDraftPackage([NSData dataWithContentsOfFile:[@(argv[1]) stringByAppendingString:@".quiet"]], &problem);
+        HARNESS_CHECK([quiet writeToURL:package atomically:YES]);
+        SGPortShader *passive = SGShaderPortRead(package, SGShaderPortSpotPlayer);
+        HARNESS_CHECK(passive && !passive.problem && !passive.usesPress);
     }
     return 0;
 }

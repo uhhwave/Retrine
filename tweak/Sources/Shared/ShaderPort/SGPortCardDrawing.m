@@ -298,7 +298,7 @@ static dispatch_queue_t cardQueue(void) {
     NSString *_family;
     BOOL _dimArtwork;
     NSString *_title, *_artist, *_album, *_meta;
-    NSURL *_fontsURL;
+    NSArray<NSURL *> *_fontFolders;
     CGImageRef _cover, _soft, _staticArt;
     SGPortCardCoverProvider _coverProvider;
     unsigned _base, _accent;
@@ -310,7 +310,7 @@ static dispatch_queue_t cardQueue(void) {
 
 - (instancetype)initWithStyle:(NSDictionary *)package dimArtwork:(BOOL)dimArtwork cover:(SGPortCardCoverProvider)cover
                           title:(NSString *)title artist:(NSString *)artist album:(NSString *)album
-                       fontsURL:(NSURL *)fontsURL {
+                    fontFolders:(NSArray<NSURL *> *)fontFolders {
     if ((self = [super init])) {
         for (CardStyle style = Receipt; style < StyleCount; style++) {
             if ([looks[style].id isEqual:package[@"id"]]) { _style = style; break; }
@@ -323,7 +323,7 @@ static dispatch_queue_t cardQueue(void) {
         _artist = bounded(artist);
         _album = bounded(album);
         _meta = _artist.length ? [_title stringByAppendingFormat:@"  ·  %@", _artist] : _title;
-        _fontsURL = fontsURL;
+        _fontFolders = [fontFolders copy];
     }
     return self;
 }
@@ -410,8 +410,9 @@ static dispatch_queue_t cardQueue(void) {
     if (!master) {
         CTFontRef font = NULL;
         if (_family && face == _look.face) font = CTFontCreateWithName((__bridge CFStringRef)_family, 32, NULL);
-        if (!font && _fontsURL && file[face]) {
-            NSURL *url = [_fontsURL URLByAppendingPathComponent:file[face]];
+        for (NSURL *folder in _fontFolders) {
+            if (font || !file[face]) break;
+            NSURL *url = [folder URLByAppendingPathComponent:file[face]];
             CFArrayRef descriptors = CTFontManagerCreateFontDescriptorsFromURL((__bridge CFURLRef)url);
             if (descriptors && CFArrayGetCount(descriptors)) {
                 CTFontDescriptorRef descriptor = CFArrayGetValueAtIndex(descriptors, 0);

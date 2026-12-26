@@ -135,8 +135,7 @@ static BOOL atEdge(float position) {
     return position <= kScrubEdge || position >= 1 - kScrubEdge;
 }
 
-static void scrubBegan(UISlider *slider) {
-    float position = positionOf(slider);
+void SGScrubBegan(float position) {
     sg_scrubTenth = (int)floor(MIN(position, 0.9999f) * 10);
     sg_scrubAtEdge = atEdge(position);
     sg_scrubTicks = 0;
@@ -144,8 +143,7 @@ static void scrubBegan(UISlider *slider) {
     SGPrepareFeedback(SGFeedbackDetent);
 }
 
-static void scrubMoved(UISlider *slider) {
-    float position = positionOf(slider);
+void SGScrubMoved(float position) {
     BOOL edge = atEdge(position);
     if (edge) {
         if (!sg_scrubAtEdge) SGPlayFeedback(SGFeedbackEdge);
@@ -166,13 +164,13 @@ static void scrubMoved(UISlider *slider) {
 %hook _TtCO17NowPlaying_ECMKit11ProgressBar6Slider
 - (BOOL)beginTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
     BOOL tracking = %orig;
-    if (tracking) scrubBegan((UISlider *)self);
+    if (tracking) SGScrubBegan(positionOf((UISlider *)self));
     return tracking;
 }
 
 - (BOOL)continueTrackingWithTouch:(UITouch *)touch withEvent:(UIEvent *)event {
     BOOL tracking = %orig;
-    scrubMoved((UISlider *)self);
+    SGScrubMoved(positionOf((UISlider *)self));
     return tracking;
 }
 

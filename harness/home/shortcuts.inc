@@ -375,10 +375,28 @@ static void checkShortcuts(_TtC19Home_FunkisPageImpl20FunkisViewController *home
         perform(headingButton(list, 2), use);
         expectTop(2);
         HARNESS_CHECK(list.contentOffset.y == rest);
-        [list scrollToItemAtIndexPath:slot(13) atScrollPosition:UICollectionViewScrollPositionCenteredVertically animated:NO];
+        BOOL (^offscreen)(NSInteger) = ^BOOL(NSInteger section) {
+            NSIndexPath *path = slot(section);
+            if ([list.indexPathsForVisibleItems containsObject:path]) return NO;
+            for (UICollectionViewCell *cell in list.visibleCells)
+                if ([[list indexPathForCell:cell] isEqual:path]) return NO;
+            return YES;
+        };
+        __block BOOL scrolled = NO;
         waitFor(@"offscreen first shelf", ^BOOL{
             [list layoutIfNeeded];
-            return ![list.indexPathsForVisibleItems containsObject:slot(1)] && choice(headingButton(list, 13), reset) != nil;
+            if (!scrolled) {
+                // The swap publishes new attributes before UIKit moves the old top cell.
+                // Scrolling mid-placement can leave that cell in visibleCells far outside the viewport.
+                UICollectionViewCell *first = [list cellForItemAtIndexPath:slot(1)];
+                UICollectionViewLayoutAttributes *position = [layout layoutAttributesForItemAtIndexPath:slot(1)];
+                if (!first || !position || !CGRectEqualToRect(first.frame, position.frame)) return NO;
+                HARNESS_CHECK(list.contentOffset.y == rest);
+                scrolled = YES;
+                [list scrollToItemAtIndexPath:slot(13) atScrollPosition:UICollectionViewScrollPositionCenteredVertically animated:NO];
+                [list layoutIfNeeded];
+            }
+            return offscreen(1) && choice(headingButton(list, 13), reset) != nil;
         });
         void (^expectOffscreen)(NSInteger, BOOL, NSString *) = ^(NSInteger first, BOOL hidden, NSString *event) {
             waitFor(event, ^BOOL{
@@ -388,7 +406,7 @@ static void checkShortcuts(_TtC19Home_FunkisPageImpl20FunkisViewController *home
                 CGRect unrelated = [layout layoutAttributesForItemAtIndexPath:slot(14)].frame;
                 if (topFrame.size.height <= 0 || CGRectGetMaxY(topFrame) > CGRectGetMinY(grid) ||
                     (unrelated.size.height == 0) != hidden) return NO;
-                if (![list.indexPathsForVisibleItems containsObject:slot(13)] || [list.indexPathsForVisibleItems containsObject:slot(first)]) return NO;
+                if (![list.indexPathsForVisibleItems containsObject:slot(13)] || !offscreen(first)) return NO;
                 for (NSIndexPath *path in list.indexPathsForVisibleItems) {
                     UIView *visible = headingButton(list, path.section);
                     if (!visible || SGRHomeInTopPicks(visible) || visible.superview.alpha != 1 ||

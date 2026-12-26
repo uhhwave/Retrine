@@ -55,12 +55,18 @@ static void checkCache(BOOL legacy) {
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:60];
     while (!landed && deadline.timeIntervalSinceNow > 0)
         [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
-    HARNESS_CHECK(landed == 1 && [SGUpdateStatus() isEqualToString:@"up to date"]);
+    HARNESS_CHECK(landed == 1 && [SGUpdateStatus() isEqualToString:@"Up to date"]);
     SGCheckForUpdate(NO);
-    HARNESS_CHECK([SGUpdateStatus() isEqualToString:@"up to date"]);
+    HARNESS_CHECK([SGUpdateStatus() isEqualToString:@"Up to date"]);
     NSDictionary *equal = entry(@"1.0-beta.35", @"Build fix");
     checkPage(@[equal, old], @"This build, 1.0.0-beta.35, is GitHub's newest release; it came out on 18 September 2026. What went into it is below.", @[@"Build fix"]);
-    checkPage(@[entry(@"1.0.0-beta.36", @"New fix"), equal, old],
+    checkPage(@[entry(@"1.0.0-beta.36", @"album: new fix (#450)"), equal, old],
               @"1.0.0-beta.36 came out on 18 September 2026, and this build is 1.0.0-beta.35. Everything in between is below.", @[@"New fix"]);
-    puts("PASS cached page and one build-change request");
+    [store setDouble:NSDate.distantFuture.timeIntervalSince1970 forKey:@"spotifyglass.update.checked"];
+    HARNESS_CHECK(SGCheckForUpdate(NO));
+    deadline = [NSDate dateWithTimeIntervalSinceNow:60];
+    while (landed == 1 && deadline.timeIntervalSinceNow > 0)
+        [NSRunLoop.currentRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
+    HARNESS_CHECK(landed == 2 && [SGUpdateStatus() isEqualToString:@"Up to date"]);
+    puts("PASS cached page and one build-change request; clock rollback refreshes the cache");
 }

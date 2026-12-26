@@ -189,7 +189,7 @@ void SGRBulkTranslate(SGRBulkSession *s, NSArray *lines, void (^done)(BOOL)) {
             if ([body[@"partial"] boolValue]) {
                 [s send:[NSURLRequest requestWithURL:[NSURL URLWithString:@"https://translator.invalid/remainder"]]
                     translating:YES done:^(NSData *tail, NSInteger status, NSError *error) {
-                        check(status >= 400, @"failed remainder reaches the provider");
+                        check(error || status >= 400, @"failed remainder reaches the provider");
                         late = ^{ [saved addObject:key]; done(NO); };
                     }];
                 return;
@@ -218,6 +218,10 @@ NSURLSessionDataTask *SGBoundedRequestTask(NSURLRequest *request, NSTimeInterval
     FakeTask *task = [FakeTask new];
     task.hold = [reply[1] isEqual:@{@"hold":@YES}];
     task.start = ^{
+        if ([reply[0] integerValue] < 0) {
+            done(nil, nil, [NSError errorWithDomain:NSURLErrorDomain code:[reply[0] integerValue] userInfo:nil]);
+            return;
+        }
         NSHTTPURLResponse *http = [[NSHTTPURLResponse alloc] initWithURL:request.URL statusCode:[reply[0] integerValue]
             HTTPVersion:nil headerFields:reply.count > 2 ? reply[2] : nil];
         done([NSJSONSerialization dataWithJSONObject:reply[1] options:0 error:nil], http, nil);
@@ -318,7 +322,7 @@ static void sessions(void) {
     NSArray *metadata = @[@200, context(@[named, song(8)], nil)];
     NSArray *lyrics = @[@200, context(@[song(2), song(8)], nil)];
     NSArray *success = @[@200, @{}];
-    for (NSNumber *status in @[@401, @403, @0]) {
+    for (NSNumber *status in @[@401, @403, @0, @(NSURLErrorNetworkConnectionLost)]) {
         NSArray *failure = status.integerValue ? @[@[status, @{}]] : @[];
         for (NSNumber *page in @[@0, @1]) {
             missingHeadersAfter = failure.count ? nil : page;
@@ -345,21 +349,21 @@ static void sessions(void) {
     cancelWithLateReply(s);
     check(cancelled && s.stage == SGRBulkCancelled && !saved.count && !started.count && !s.failed && s.current == 1,
           @"cancelled Spotify fallback cannot save or advance");
-    for (NSArray *failure in @[@[@401, @{}], @[@403, @{}], @[@456, @{}], @[@429, @{@"error":@{@"code":@"insufficient_quota"}}]]) {
+    for (NSArray *failure in @[@[@(NSURLErrorNotConnectedToInternet), @{}], @[@401, @{}], @[@403, @{}], @[@456, @{}], @[@429, @{@"error":@{@"code":@"insufficient_quota"}}]]) {
         s = start(@[two, failure], @[], YES);
         [s confirm];
         until(^BOOL { return !s.active; });
-        check(s.failed == 1 && s.message.length && !saved.count && !pauses.count, @"fatal authentication or quota stops before next song");
+        check(s.failed == 1 && s.message.length && !saved.count && !pauses.count, @"offline, authentication or quota stops before next song");
     }
     NSArray *busy = @[@429, @{}];
     NSArray *partial = @[@200, @{@"partial":@YES}];
-    for (NSArray *failures in @[@[@[@401, @{}]], @[@[@456, @{}]],
+    for (NSArray *failures in @[@[@[@(NSURLErrorNetworkConnectionLost), @{}]], @[@[@401, @{}]], @[@[@456, @{}]],
         @[@[@429, @{}, @{@"Retry-After":@"121"}]], @[busy, busy, busy, busy]]) {
         s = start([@[two, partial] arrayByAddingObjectsFromArray:failures], @[], YES);
         [s confirm];
         until(^BOOL { return late != nil || !s.active; });
         check(late && s.active && active && !saved.count && !s.failed && !responses.count,
-              @"terminal HTTP status waits for the provider's partial save with the job still current");
+              @"terminal failure waits for the provider's partial save with the job still current");
         late();
         check(!s.active && !active && s.message.length && !s.translated && s.failed == 1 &&
               [started isEqual:@[identifier(7)]] && [saved containsObject:identifier(7)],

@@ -99,10 +99,10 @@ def _find_ipa_in_dir(ipa_dir: Path, preferred_name: str | None) -> Path | None:
             return preferred
     if not ipa_dir.is_dir():
         return None
-    for candidate in sorted(ipa_dir.glob("*.ipa")):
-        if candidate.is_file():
-            return candidate
-    return None
+    candidates = sorted(p for p in ipa_dir.glob("*.ipa") if p.is_file())
+    if preferred_name and len(candidates) > 1:
+        raise ValueError(f"Several IPAs in {ipa_dir}, none named {preferred_name}; select one with IPA=\"path.ipa\"")
+    return candidates[0] if candidates else None
 
 
 def resolve_default_ipa(root: Path | str, preferred_name: str | None = None) -> Path | None:
@@ -135,7 +135,10 @@ def main() -> int:
     parser.add_argument("--default-ipa", nargs="?", const="", default=None, metavar="PREFERRED")
     args = parser.parse_args()
     if args.default_ipa is not None:
-        found = resolve_default_ipa(args.root, args.default_ipa or None)
+        try:
+            found = resolve_default_ipa(args.root, args.default_ipa or None)
+        except ValueError as error:
+            parser.error(str(error))
         if found is not None:
             print(found)
     return 0

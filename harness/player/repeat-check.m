@@ -126,11 +126,11 @@ int main(void) {
 
         [legacy.calls removeAllObjects];
         check([SGPlayerAdvanceRepeat(legacy, options(YES, YES)) isEqualToString:@"context"], @"legacy fallback track: the context command's answer");
-        check(order(legacy, @[@"track 0", @"context 0"]), @"legacy fallback track: the track off first, then the context");
+        check(order(legacy, @[@"context 0", @"track 0"]), @"legacy fallback track: turn context off before track");
 
         [legacy.calls removeAllObjects];
         check([SGPlayerAdvanceRepeat(legacy, options(NO, YES)) isEqualToString:@"context"], @"legacy fallback track without context: the context command's answer");
-        check(order(legacy, @[@"track 0", @"context 0"]), @"legacy fallback track wins over context flag alone");
+        check(order(legacy, @[@"context 0", @"track 0"]), @"legacy fallback track wins over context flag alone");
 
         NSLog(@"repeat transition: %@", failures ? @"FAIL" : @"PASS");
         return failures ? 1 : 0;

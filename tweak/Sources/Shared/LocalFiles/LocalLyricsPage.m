@@ -70,7 +70,7 @@ static NSString *refusalText(NSError *error) {
 
 - (void)viewWillLayoutSubviews {
     [super viewWillLayoutSubviews];
-    SGFitNote(self.tableView, _footer, 16, 24);
+    SGFitNote(self.tableView, _footer, 8, 24);
 }
 
 - (void)viewDidLayoutSubviews {
@@ -111,7 +111,7 @@ static NSString *refusalText(NSError *error) {
     if (path.section == 1) {
         UITableViewCell *cell = SGDequeueCell(table, @"import");
         if (path.row == SGLRCImportByName) {
-            SGFillCell(cell, SGL(@"settings.locallyrics.importbyname.title", @"Import lyrics…"), SGL(@"settings.locallyrics.importbyname.subtitle", @"Matched by title and artist"), nil, @"square.and.arrow.down");
+            SGFillActionCell(cell, SGL(@"settings.locallyrics.importbyname.title", @"Import lyrics…"), SGL(@"settings.locallyrics.importbyname.subtitle", @"Matched by title and artist"), NO);
         } else {
             NSString *uri = playingSong();
             BOOL paste = path.row == SGLRCImportPasted, remove = path.row == SGLRCRemoveForTrack;
@@ -119,7 +119,7 @@ static NSString *refusalText(NSError *error) {
                 : paste ? SGL(@"settings.locallyrics.paste.title", @"Paste") : SGL(@"settings.locallyrics.importfortrack.title", @"Import for current track…");
             NSString *subtitle = !uri ? SGL(@"settings.locallyrics.song.notplaying", @"Play a song first")
                 : remove ? SGImportedLRCLinkedTo(uri) : SGPlayerState().track.trackTitle ?: uri;
-            SGFillCell(cell, action, subtitle, (!uri || (remove && !subtitle)) ? SGGrey() : nil,
+            SGFillCell(cell, action, subtitle, (!uri || (remove && !subtitle)) ? SGGrey() : remove ? SGRed() : SGAccentMark(),
                        remove ? @"trash" : paste ? @"doc.on.clipboard" : @"music.note");
         }
         BOOL enabled = [self tableView:table shouldHighlightRowAtIndexPath:path];

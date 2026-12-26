@@ -20,6 +20,11 @@ void SGInsetForBars(UITableView *table) {}
 void SGFillCell(UITableViewCell *cell, NSString *title, NSString *subtitle, UIColor *color, NSString *symbol) {}
 UITableViewCell *SGDequeueCell(UITableView *table, NSString *identifier) { return [UITableViewCell new]; }
 void SGOpenURL(NSString *url) {}
+void SGPresentDark(UIViewController *controller) { controller.overrideUserInterfaceStyle = UIUserInterfaceStyleDark; }
+void SGPresentInformation(UIViewController *presenter, NSString *title, NSString *message) {
+    NSLog(@"unexpected import notice: %@ %@", title, message);
+    exit(1);
+}
 NSString *SGDSPError(NSString *key) { return nil; }
 NSString *SGDSPGraphicEqLine(NSString *text) { return text; }
 // This paused-copy fixture models only the Liveprog library.

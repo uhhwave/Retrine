@@ -75,6 +75,7 @@ DRIVER=0
 # The linked dylib is taken from Theos's objects, with no .deb packed around it.
 echo "==> building tweak"
 env -u MAKELEVEL gmake -C "$ROOT/tweak" SG_DRIVER="$DRIVER" >/dev/null
+[ "$cached_pixie" = 0 ] || python3 -B "$ROOT/scripts/check-pixie.py" "$ROOT/tweak/.theos/obj/spotifyglass.dylib"
 
 # The dylib as cyan puts it in the app: Substrate found through the app's Frameworks.
 DYLIB="$APP/Frameworks/spotifyglass.dylib"

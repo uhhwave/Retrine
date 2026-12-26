@@ -1,6 +1,6 @@
 # Entry points; the real work is in scripts/. IPA defaults to the release base, Spotify 9.2.6, when it is in
-# ipa/, and otherwise to the first file there.
-IPA ?= $(firstword $(wildcard ipa/Spotify-9.2.6.ipa) $(wildcard ipa/*.ipa))
+# ipa/, and otherwise to a single unambiguous fallback.
+IPA ?= $(firstword $(wildcard ipa/Spotify-9.2.6.ipa))
 
 # What goes on the phone is the mod alone. FLEX is the inspector `make trees` reads the screens
 # through, so it rides along only when it is asked for: make install FLEX=1. (A make target cannot
@@ -34,7 +34,7 @@ NO_PLUGINS_ARG := $(if $(filter 1,$(NO_PLUGINS)),--no-plugins,)
 DEV_NAME ?= spoti.dev
 DEV_ICON ?= docs/icon.png
 
-.PHONY: build release install quick trees session log flags
+.PHONY: build release install quick trees session log flags check check-harnesses
 build:    ## FLEX + glass IPA into out/
 	./scripts/pipeline.sh $${IPA:+"$$IPA"} $(PIXIE_ARG) $(NO_PLUGINS_ARG)
 release:  ## Pixie IPA by default (PIXIE=0 to exclude), no FLEX; PREBUILT=<kit dir> assembles from a prebuilt kit (Linux too)
@@ -43,6 +43,14 @@ install:  ## build, sign with your certificate, push to the phone on USB (FLEX=1
 	./scripts/pipeline.sh $${IPA:+"$$IPA"} --install $(FLEX_ARG) $(PIXIE_ARG) $(NO_PLUGINS_ARG) --name "$(DEV_NAME)" --icon "$(DEV_ICON)" -o out/spoti.dev.ipa
 quick:    ## a tweak-only change into the app the last build made: rebuild, sign, install in seconds
 	./scripts/quick.sh
+check:    ## source checks and SDK compatibility
+	./scripts/check-layers.sh
+	./scripts/check-strings.py
+	./scripts/check-repo-rules.py
+	python3 -B scripts/check-platform.py
+	bash scripts/check-sdk.sh
+check-harnesses: ## run registered host harnesses without starting simulators
+	python3 -B -c 'import runpy; p=runpy.run_path("scripts/harness-plan.py"); raise SystemExit(p["main"](["run", "--names", *[h["name"] for h in p["HARNESSES"] if not p["is_simulator_harness"](h)]]))'
 trees:    ## record per-screen view trees into trees/ (needs a FLEX build on the phone)
 	./scripts/record-trees.py
 session:  ## record clean trees screen by screen into trees/clean/, Enter per snapshot, n for the next screen (SCREENS="playlist artist" for some)

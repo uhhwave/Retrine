@@ -338,7 +338,8 @@ SGPortFailure SGPortCommandFailure(NSError *error) {
     NSDictionary<NSNumber *, NSString *> *_textures;
     NSIndexSet *_samplers;
     id<MTLSamplerState> _sampler;
-    id<MTLTexture> _blank, _artwork, _lyrics;
+    id<MTLTexture> _blank, _artwork, _lyrics, _disc, _logo;
+    UIImage *_discImage, *_logoImage;
     id<MTLTexture> _sound[frameCapacity], _previous, _text, _map, _background;
     dispatch_semaphore_t _permits[frameCapacity];
     NSUInteger _slot;
@@ -368,7 +369,7 @@ SGPortFailure SGPortCommandFailure(NSError *error) {
 #if SG_DRIVER
     SGPortCompileMetrics m = SGPortCompilation();
     SGLog(@"shader port: %@ totals prepare=%lu/%.2fms library=%lu/%.2fms pipeline=%lu/%.2fms main=%lu hit=%lu skipped=%lu cancelled=%lu",
-        shader.identifier, (unsigned long)m.preparations, m.prepareNS/1e6, (unsigned long)m.libraries, m.libraryNS/1e6,
+        SGShaderPortLogName(shader), (unsigned long)m.preparations, m.prepareNS/1e6, (unsigned long)m.libraries, m.libraryNS/1e6,
         (unsigned long)m.pipelines, m.pipelineNS/1e6, (unsigned long)m.mainCompiles, (unsigned long)m.hits,
         (unsigned long)m.skipped, (unsigned long)m.cancelled);
 #endif
@@ -498,6 +499,17 @@ SGPortFailure SGPortCommandFailure(NSError *error) {
         [command commit];
     }
     return texture;
+}
+
+- (void)takeDisc:(UIImage *)disc logo:(UIImage *)logo {
+    if (_discImage != disc) {
+        _discImage = disc;
+        _disc = disc.CGImage ? [self texture:disc.CGImage width:512 height:512] : nil;
+    }
+    if (_logoImage != logo) {
+        _logoImage = logo;
+        _logo = logo.CGImage ? [self texture:logo.CGImage width:CGImageGetWidth(logo.CGImage) height:CGImageGetHeight(logo.CGImage)] : nil;
+    }
 }
 
 - (void)takeFeed:(SGShaderPortFeed *)feed {
@@ -658,6 +670,17 @@ SGPortFailure SGPortCommandFailure(NSError *error) {
     }
 }
 
+static int elementAt(const simd_float4 *rects, float x, float y) {
+    int hit = -1;
+    float smallest = INFINITY;
+    for (int i=0; i<SGPortElements; i++) {
+        simd_float4 r = rects[i];
+        if (r.z <= 0 || r.w <= 0 || x < r.x || y < r.y || x > r.x+r.z || y > r.y+r.w) continue;
+        if (r.z*r.w < smallest) { hit = i; smallest = r.z*r.w; }
+    }
+    return hit;
+}
+
 - (void)fill:(SGPortFrame)f {
     memset(_uniforms.mutableBytes, 0, _uniforms.length);
     float width = f.size.width, height = f.size.height;
@@ -682,30 +705,46 @@ SGPortFailure SGPortCommandFailure(NSError *error) {
     PUT("tiltSmooth",f.tiltX,f.tiltY);
     PUT("levelSmooth",level);
     PUT("bassSmooth",f.bass);
-    PUT("pinch",1);
-    PUT("sinceTouch",f.tapCount ? f.tapAge : 10000);
+    PUT("railPlane", f.rail.plane);
+    PUT("railFold", f.rail.fold);
+    PUT("railOrigin", f.rail.origin);
+    [self write:@"railRect" values:(const float *)&f.rail.rect];
+    [self write:@"railCorners" values:(const float *)&f.rail.corners];
+    [self write:@"railSelection" values:(const float *)&f.rail.selection];
+    [self write:@"railPress" values:(const float *)&f.rail.press];
+    PUT("discReady", _disc != nil);
+    PUT("logoReady", _logo != nil);
+    PUT("logoReal", _logo != nil);
+    PUT("logoAspect", _logo ? (float)_logo.width/_logo.height : 1);
+    PUT("pinch", f.contacts.count >= 2 ? f.contacts.pinch : 1);
+    PUT("touchCount",f.contacts.count);
+    PUT("downCount",f.contacts.downCount);
+    PUT("newDowns",f.contacts.newDowns);
+    PUT("touchDown",f.contacts.count > 0);
+    PUT("sinceTouch",f.contacts.count ? 0 : (f.contacts.since ?: (f.tapCount ? f.tapAge : 10000)));
+    [self array:@"touches" values:(const float *)f.contacts.touches count:SGPortFingers*4];
+    [self array:@"touchTimes" values:(const float *)f.contacts.times count:SGPortFingers*4];
     PUT("tap",f.tapX,f.tapY,f.tapCount ? f.tapAge : 10000,f.tapStreak);
-    PUT("tapElement",-1);
-    if ([_structure memberByName:@"elementRects"] && width > 0 && height > 0) {
-        simd_float4 rects[32] = {}, states[32] = {};
-        float radius = (f.focusRadius ?: .4f)*MIN(width,height)*.5f;
-        float x = radius/width, y = radius/height, bottom = (f.focusY ?: .5f)-y;
-        rects[0] = (simd_float4){(f.focusX ?: .5f)-x,bottom,2*x,2*y};
-        // Approximate portrait text and transport bands relative to the live cover.
-        if (height > width && bottom > .08f) {
-            rects[1] = (simd_float4){.06,bottom*.78,.78,bottom*.13};
-            rects[2] = (simd_float4){.06,bottom*.68,.78,bottom*.09};
-            rects[6] = (simd_float4){.06,bottom*.59,.88,bottom*.025};
-            rects[20] = (simd_float4){.05,bottom*.20,.90,bottom*.28};
-            float centers[] = {.5,.30,.70,.11,.89};
-            for (int i=0;i<5;i++) rects[10+i] = (simd_float4){centers[i]-.07,bottom*.23,.14,bottom*.22};
+    int tap = f.tapCount ? elementAt(f.rects, f.tapX, f.tapY) : -1;
+    PUT("tapElement",tap);
+    if (tap >= 0) f.states[tap].w = f.tapAge;
+    simd_int4 hits = {-1,-1,-1,-1};
+    int down = -1;
+    for (int i=0; i<SGPortFingers; i++) {
+        simd_float4 t = f.contacts.touches[i];
+        if (t.z != 1 && t.z != 2) continue;
+        int hit = hits[i] = elementAt(f.rects,t.x,t.y);
+        if (hit >= 0) {
+            f.states[hit].y = 1;
+            if (down < 0) down = hit;
         }
-        for (int i=0;i<32;i++) states[i] = (simd_float4){rects[i].z>0,0,0,10000};
-        states[0].z = states[10].z = f.playing;
-        states[6].z = f.duration > 0 ? f.position/f.duration : 0;
-        [self array:@"elementRects" values:(const float *)rects count:128];
-        [self array:@"elementStates" values:(const float *)states count:128];
     }
+    PUT("downElement",down);
+    MTLStructMember *elements = [_structure memberByName:@"touchElements"];
+    if (elements.dataType == MTLDataTypeInt4 && elements.offset+sizeof(hits) <= _uniforms.length)
+        memcpy((char *)_uniforms.mutableBytes+elements.offset,&hits,sizeof(hits));
+    [self array:@"elementRects" values:(const float *)f.rects count:SGPortElements*4];
+    [self array:@"elementStates" values:(const float *)f.states count:SGPortElements*4];
     PUT("tapCount",f.tapCount);
     PUT("newTaps",f.newTaps);
     [self write:@"imageReady" values:_imageReady];
@@ -899,6 +938,8 @@ SGPortFailure SGPortCommandFailure(NSError *error) {
         if ([name isEqual:@"clovercliptexture"]) texture = _clip ?: _artwork;
         if ([name isEqual:@"cloversoundtexture"]) texture = _sound[_slot];
         if ([name isEqual:@"clovertexttexture"]) texture = _text;
+        if ([name isEqual:@"cloverdisctexture"] || [name isEqual:@"cloverdiscmaterialtexture"]) texture = _disc;
+        if ([name isEqual:@"cloverlogotexture"]) texture = _logo;
         if ([name isEqual:@"cloverprevioustexture"]) texture = _previous;
         if ([name isEqual:@"cloverstatetexture"]) texture = _state;
         if ([name hasPrefix:@"cloverimage"] && slot.unsignedIntegerValue >= 12 && slot.unsignedIntegerValue < 16)
@@ -940,7 +981,7 @@ SGPortFailure SGPortCommandFailure(NSError *error) {
         descriptor.colorAttachments[0].pixelFormat = MTLPixelFormatRGBA16Float;
         pipeline = compilePipeline(device, descriptor, NULL, &error, job);
     }
-    if (!pipeline && !job.cancelled) SGLog(@"shader port: EDR unavailable: %@", error);
+    if (!pipeline && !job.cancelled) SGLog(@"shader port: EDR unavailable: %@ %ld", error.domain, (long)error.code);
     return pipeline;
 }
 
@@ -953,6 +994,7 @@ SGPortFailure SGPortCommandFailure(NSError *error) {
 - (void)purgeLiveTextures {
     // Feed and lyric keys can outlive a failed upload. Keep their textures paired with them.
     _scene = _sceneBackdrop = _previous = _background = _map = nil;
+    [self takeDisc:nil logo:nil];
 }
 
 - (BOOL)expand:(id<MTLCommandBuffer>)command scene:(id<MTLTexture>)scene into:(id<MTLTexture>)drawable {

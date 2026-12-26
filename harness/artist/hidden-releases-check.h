@@ -163,6 +163,7 @@ static void verifyFullDiscography(UICollectionView *list, NSArray *albums, NSMut
 
 static void verifyDiscographyScroll(UINavigationController *navigation) {
     UIViewController *releases = [SGRReleasesPageFixture controller];
+    releases.traitOverrides.displayScale = 3;
     UICollectionView *list = scrollList(releases.view, 120);
     list.accessibilityIdentifier = @"Releases.Page.CollectionView";
     SGRListSource *source = [SGRListSource new];
@@ -175,13 +176,30 @@ static void verifyDiscographyScroll(UINavigationController *navigation) {
         [heights addObject:i >= 16 && i <= 20 ? @0 : @72];
     }
     NSRange filtered = NSMakeRange(0, 18);
-    [SGRReleasesPageFixture setAlbums:[albums subarrayWithRange:filtered] on:releases];
-    source.items = [rows subarrayWithRange:filtered];
+    [SGRReleasesPageFixture setAlbums:@[@"Albums", kAlbumShawn, kAlbumWonder] on:releases];
+    source.items = @[@[@"Fixture.Title", @48, @"Albums"], @[@"Fixture.ShowAll", @72, @"Shawn", kAlbumShawn],
+                     @[@"Fixture.ShowAllV4", @96, @"Wonder", kAlbumWonder]];
     static char sourceKey;
     objc_setAssociatedObject(list, &sourceKey, source, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     list.dataSource = source;
     [navigation pushViewController:releases animated:NO];
-    HarnessWhen(@"first discography rows", ^BOOL { return list.visibleCells.count > 0; }, ^{
+    HarnessWhen(@"unfiltered Releases opened", ^BOOL { return list.visibleCells.count == 3; }, ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+            scrollExpect(list, 0, @[@48, @72, @96], YES);
+            SGRArtistSetReleaseHidden(kHiddenArtist, kAlbumWonder, @"Wonder", @"Shawn Mendes", YES);
+            HarnessWhen(@"tall release hidden", ^BOOL { return wonderHeight(list, source.items, 0); }, ^{
+                scrollExpect(list, 0, @[@48, @72, @0], YES);
+                SGRArtistSetReleaseHidden(kHiddenArtist, kAlbumWonder, nil, nil, NO);
+                HarnessWhen(@"last hidden release restored", ^BOOL { return wonderHeight(list, source.items, 96); }, ^{
+                    scrollExpect(list, 0, @[@48, @72, @96], YES);
+                    [SGRReleasesPageFixture setAlbums:[albums subarrayWithRange:filtered] on:releases];
+                    source.items = [rows subarrayWithRange:filtered];
+                    [list reloadData];
+                });
+            });
+        });
+    });
+    HarnessWhen(@"first discography rows", ^BOOL { return source.items.count == filtered.length && list.visibleCells.count > 0; }, ^{
         for (NSInteger i = 16; i <= 20; i++)
             SGRArtistSetReleaseHidden(kHiddenArtist, albums[i], @"Release", @"Shawn Mendes", YES);
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -311,6 +329,8 @@ static void verifyMusicScroll(UINavigationController *navigation, UICollectionVi
     NSMutableArray *items = [NSMutableArray array], *heights = [NSMutableArray array];
     for (NSInteger i = 0; i < 24; i++) {
         if (i == 8) {
+            [items addObject:@[@"Fixture.Carousel", @64, @"WatchFeedCarouselEntryPointElement"]];
+            [heights addObject:@64];
             [items addObjectsFromArray:@[@[@"", @16], @[@"Components.UI.SectionHeadingHome", @36, @"Videos"],
                                          @[@"Components.UI.MusicVideoShelfHeader", @224]]];
             [heights addObjectsFromArray:@[@0, @0, @0]];

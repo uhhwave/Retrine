@@ -29,7 +29,11 @@ NSString *SGSponsorBlockValidServer(id value) {
         [value rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location != NSNotFound ||
         [value containsString:@"\\"]) return nil;
     NSURLComponents *url = [NSURLComponents componentsWithString:value];
-    if (![url.scheme.lowercaseString isEqual:@"https"] || !url.host.length ||
+    BOOL secure = [url.scheme.lowercaseString isEqual:@"https"];
+#if SG_SPONSORBLOCK_MOCK
+    secure = [url.host isEqual:@"127.0.0.1"] && [url.scheme isEqual:@"http"];
+#endif
+    if (!secure || !url.host.length ||
         url.user || url.password || url.query || url.fragment || !url.URL ||
         (url.port && (url.port.integerValue < 1 || url.port.integerValue > 65535))) return nil;
     NSString *base = url.URL.absoluteString;
@@ -38,8 +42,12 @@ NSString *SGSponsorBlockValidServer(id value) {
 }
 
 NSString *SGSponsorBlockServer(void) {
-    return SGSponsorBlockValidServer([NSUserDefaults.standardUserDefaults objectForKey:SGKeySponsorBlockServer])
-        ?: @"https://sponsor.ajay.app";
+    NSString *server = SGSponsorBlockValidServer([NSUserDefaults.standardUserDefaults objectForKey:SGKeySponsorBlockServer]);
+#if SG_SPONSORBLOCK_MOCK
+    return server;
+#else
+    return server ?: @"https://sponsor.ajay.app";
+#endif
 }
 
 // Main only. An Undo may survive a reset, but cannot subtract from a later run of counters.

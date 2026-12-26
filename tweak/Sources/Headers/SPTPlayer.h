@@ -19,12 +19,14 @@
 @property (nonatomic, readonly) BOOL shufflingContext;
 @property (nonatomic, readonly) BOOL repeatingContext;
 @property (nonatomic, readonly) BOOL repeatingTrack;
+@property (nonatomic, readonly, copy) NSDictionary<NSString *, NSString *> *modes;
 @end
 
 @interface SPTPlayerOptionOverrides : NSObject
 @property (nonatomic, strong) NSNumber *shufflingContext;
 @property (nonatomic, strong) NSNumber *repeatingContext;
 @property (nonatomic, strong) NSNumber *repeatingTrack;
+@property (nonatomic, copy) NSDictionary *modes;
 @end
 
 // Spotify's own sleep timer as the player core reports it: es_sleep_timer.proto's oneof, which the state
@@ -35,11 +37,17 @@
 @property (nonatomic, readonly) NSDate *timestamp;
 @end
 
+@interface SPTPlayOrigin : NSObject
+@property (nonatomic, readonly, copy) NSString *featureIdentifier;
+@end
+
 @interface SPTPlayerState : NSObject
+@property (nonatomic, readonly) SPTPlayOrigin *playOrigin;
 @property (nonatomic, readonly) SPTPlayerTrack *track;
 // Nil while the core reports none.
 @property (nonatomic, readonly) SPTSleepTimer *sleepTimer;
 @property (nonatomic, readonly) id contextURI;
+@property (nonatomic, readonly, copy) NSDictionary *contextMetadata;
 @property (nonatomic, readonly) SPTPlayerOptions *options;
 @property (nonatomic, readonly) BOOL isPaused;
 @property (nonatomic, readonly) BOOL isPlaying;
@@ -77,4 +85,8 @@
 @optional
 - (id)setOptions:(SPTPlayerOptionOverrides *)options;
 - (id)setOptions:(SPTPlayerOptionOverrides *)options loggingParams:(id)loggingParams;
+@end
+
+@protocol SGPlayerSleepTimerControl
+- (void)setSleepTimer:(NSUInteger)type durationSeconds:(id)seconds options:(id)options loggingParams:(id)logging;
 @end

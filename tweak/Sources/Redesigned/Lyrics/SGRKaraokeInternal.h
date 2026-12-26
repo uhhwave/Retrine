@@ -4,7 +4,7 @@
 
 @class SGLyricsMeaning;
 
-static const CGFloat kDimAlpha = 0.3, kLift = 2.5;
+static const CGFloat kDimAlpha = 0.35, kLift = 2.5;
 static const CGFloat kBackingGap = 4;
 // The translation and the romanized line of a line being sung, brighter than a line waiting but never
 // as bright as the words.
@@ -20,6 +20,7 @@ static const double kBreakCollapse = 0.5;
 // under the lyrics gets more room than one under a pronunciation.
 @class SGRThemePalette;
 @interface SGRKaraokeStyle : NSObject
+@property (nonatomic, readonly) SGRLyricsLook look;
 @property (nonatomic, strong) SGRThemePalette *playerPalette;
 @property (nonatomic) SGRLyricsDrawingStyle drawingStyle;
 @property (nonatomic, readonly) NSArray<NSNumber *> *order;   // SGRLyricsText, largest first, shown ones only
@@ -69,6 +70,7 @@ typedef struct {
 @property (nonatomic, copy) NSArray<SGKaraokeWord *> *lyricWords, *spokenWords;
 @property (nonatomic, copy) NSArray<NSValue *> *lyricSpans, *spokenSpans;
 @property (nonatomic) CGRect translation;   // CGRectNull without one
+@property (nonatomic, copy) NSString *translationRows;
 @property (nonatomic) CGFloat backingTop;   // 0 without a backing row
 @property (nonatomic) CGFloat backingRoom;
 @property (nonatomic) CGRect note;           // CGRectNull without one
@@ -143,6 +145,7 @@ typedef struct {
 
 #pragma GCC visibility push(hidden)
 BOOL SGRKaraokeReadsRightToLeft(NSString *text);
+int SGRKaraokeTextDirection(NSString *text);
 NSString *SGRKaraokeReadingFragment(NSString *reading, NSString *source, NSRange part);
 SGRKaraokeLayout *SGRKaraokeLayoutForLine(SGKaraokeLine *line, CGFloat width, SGRKaraokeStyle *style, NSInteger right);
 NSArray<SGKaraokeLine *> *SGRKaraokeLayoutSnapshots(NSArray<SGKaraokeLine *> *lines);
@@ -151,7 +154,6 @@ BOOL SGRKaraokeSamePresentedLines(NSArray<SGKaraokeLine *> *a, NSArray<SGKaraoke
 BOOL SGRKaraokeSameSourceLines(NSArray<SGKaraokeLine *> *a, NSArray<SGKaraokeLine *> *b);
 NSArray<NSNumber *> *SGRKaraokeLineTops(NSArray<SGKaraokeLine *> *lines, CGFloat width, SGRKaraokeStyle *style, CGFloat gap,
                                        BOOL progressive, NSArray<NSNumber *> **backingRooms);
-void SGRKaraokeSetWordScales(CGFloat glow, CGFloat wave);
 #pragma GCC visibility pop
 
 // Laid against the right edge: a line written right to left, or a second voice's written left to right.

@@ -4,9 +4,9 @@
 #import <stdatomic.h>
 #import <pthread.h>
 #import "../../harness-fail.h"
-enum { indefinite = 1, timed };
+enum { indefinite = 1, audioWait };
 static _Atomic(pthread_cond_t *) observed;
-static atomic_uint awaitedEntry, timedReturns, timedSignals, indefiniteReturns;
+static atomic_uint awaitedEntry, audioReturns, indefiniteReturns;
 static dispatch_semaphore_t entered;
 static void entering(pthread_cond_t *cond, unsigned kind) {
     if (cond == atomic_load(&observed) && atomic_compare_exchange_strong(&awaitedEntry, &kind, 0))
@@ -18,20 +18,16 @@ static int workerWait(pthread_cond_t *cond, pthread_mutex_t *lock) {
     if (cond == atomic_load(&observed)) atomic_fetch_add(&indefiniteReturns, 1);
     return result;
 }
-static int workerTimedWait(pthread_cond_t *cond, pthread_mutex_t *lock, const struct timespec *delay) {
-    entering(cond, timed);
-    int result = pthread_cond_timedwait_relative_np(cond, lock, delay);
-    if (cond == atomic_load(&observed)) {
-        atomic_fetch_add(&timedReturns, 1);
-        if (!result) atomic_fetch_add(&timedSignals, 1);
-    }
-    return result;
+static void workerAudioWait(pthread_cond_t *cond, dispatch_semaphore_t audio) {
+    entering(cond, audioWait);
+    dispatch_semaphore_wait(audio, DISPATCH_TIME_FOREVER);
+    if (cond == atomic_load(&observed)) atomic_fetch_add(&audioReturns, 1);
 }
-#define pthread_cond_timedwait_relative_np workerTimedWait
+#define dispatch_semaphore_wait(audio, timeout) workerAudioWait(&engine->wake, audio)
 #define pthread_cond_wait workerWait
 #import "SGSingEngine.m"
 #undef pthread_cond_wait
-#undef pthread_cond_timedwait_relative_np
+#undef dispatch_semaphore_wait
 
 static unsigned ticks;
 @interface NSTimer (BatteryDelivery)
@@ -148,11 +144,10 @@ static void atWait(unsigned kind, void (^change)(void)) {
 }
 
 static double stallRate(void) {
-    atWait(timed, ^{});
-    unsigned before = atomic_load(&timedReturns);
+    unsigned before = atomic_load(&audioReturns);
     CFTimeInterval start = CACurrentMediaTime();
     advance(1.25);
-    return (atomic_load(&timedReturns) - before) / (CACurrentMediaTime() - start);
+    return (atomic_load(&audioReturns) - before) / (CACurrentMediaTime() - start);
 }
 
 static void checkWorker(void) {
@@ -161,12 +156,12 @@ static void checkWorker(void) {
     observed = &e->wake;
     HalfVocal *half = [[HalfVocal alloc] initWithModel:nil];
     atWait(indefinite, ^{ SGSingEngineSetSeparator(e, half); });
-    atWait(timed, ^{ SGSingEngineSetOn(e, true); });
+    atWait(audioWait, ^{ SGSingEngineSetOn(e, true); });
     double far = stallRate();
-    HARNESS_CHECK(far > 6 && far < 10);
-    unsigned signals = timedSignals;
+    HARNESS_CHECK(far == 0);
+    unsigned signals = audioReturns;
     atWait(indefinite, ^{ SGSingEngineSetPlaybackPaused(e, true); });
-    HARNESS_CHECK(timedSignals == signals + 1);
+    HARNESS_CHECK(audioReturns == signals + 1);
     unsigned returns = indefiniteReturns;
     SGSingEngineSetPlaybackPaused(e, true);
     SGSingEngineSetPaused(e, false);
@@ -174,17 +169,17 @@ static void checkWorker(void) {
     SGSingEngineSetSeparator(e, half);
     advance(0.25);
     HARNESS_CHECK(indefiniteReturns == returns);
-    atWait(timed, ^{ SGSingEngineSetPlaybackPaused(e, false); });
+    atWait(audioWait, ^{ SGSingEngineSetPlaybackPaused(e, false); });
     HalfVocal *gate = [[HalfVocal alloc] initWithModel:nil];
     gate.started = dispatch_semaphore_create(0);
     gate.releasePrediction = dispatch_semaphore_create(0);
-    signals = timedSignals;
-    atWait(timed, ^{ SGSingEngineSetSeparator(e, gate); });
-    HARNESS_CHECK(timedSignals == signals + 1);
+    signals = audioReturns;
+    atWait(audioWait, ^{ SGSingEngineSetSeparator(e, gate); });
+    HARNESS_CHECK(audioReturns == signals + 1);
     atWait(indefinite, ^{ SGSingEngineSetSeparator(e, nil); });
-    atWait(timed, ^{ SGSingEngineSetSeparator(e, gate); });
+    atWait(audioWait, ^{ SGSingEngineSetSeparator(e, gate); });
     atWait(indefinite, ^{ SGSingEngineSetOn(e, false); });
-    atWait(timed, ^{ SGSingEngineSetOn(e, true); });
+    atWait(audioWait, ^{ SGSingEngineSetOn(e, true); });
     atWait(indefinite, ^{ SGSingEngineSetPaused(e, true); });
     float l[1024], r[1024];
     SGSingEngineSetLevel(e, 0);
@@ -195,9 +190,9 @@ static void checkWorker(void) {
         SGSingEngineRender(e, MIN(n, 1024), l, r, tone, NULL);
     SGSingEngineStats stats = SGSingEngineReadStats(e);
     HARNESS_CHECK(stats.played > 0 && stats.written - stats.played == kSGSingWindowFrames - 1 && !stats.windows);
-    atWait(timed, ^{ SGSingEngineSetPlaybackPaused(e, false); });
+    atWait(audioWait, ^{ SGSingEngineSetPlaybackPaused(e, false); });
     double near = stallRate();
-    HARNESS_CHECK(near > 13 && near <= 17);
+    HARNESS_CHECK(near == 0);
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:6];
     do {
         SGSingEngineRender(e, 1024, l, r, tone, NULL);
@@ -213,15 +208,15 @@ static void checkWorker(void) {
     SGSingEngineFlush(e);
     float silence = 0;
     SGSingEngineRender(e, 1024, l, r, tone, &silence);
-    atWait(timed, ^{ dispatch_semaphore_signal(gate.releasePrediction); });
+    atWait(audioWait, ^{ dispatch_semaphore_signal(gate.releasePrediction); });
     for (int n = 0; n < 12; ++n) {
         SGSingEngineRender(e, 1024, l, r, tone, &silence);
         for (int i = 0; i < 1024; ++i) HARNESS_CHECK(l[i] == 0 && r[i] == 0);
     }
-    atWait(timed, ^{});
-    signals = timedSignals;
+    HARNESS_CHECK(atomic_load(&e->sleeping));
+    signals = audioReturns;
     SGSingEngineDestroy(e);
-    HARNESS_CHECK(timedSignals == signals + 1);
+    HARNESS_CHECK(audioReturns == signals + 1);
     e = SGSingEngineCreate();
     observed = &e->wake;
     SGSingEngine *parked = e;
@@ -548,12 +543,12 @@ static void checkWatch(NSSet *listeners) {
     double lead = SGSingHeldLead();
     HARNESS_CHECK(lead > 0.05);
     observed = &engine->wake;
-    atWait(timed, ^{});
+    until(^BOOL { return atomic_load(&engine->sleeping); }, 2, @"waiting for the next window");
     atWait(indefinite, ^{ report(YES, 10); });
     noTicks();
     HARNESS_CHECK(SGSingHeldLead() == lead);
     HARNESS_CHECK([listeners isEqual:gestures]);
-    atWait(timed, ^{ report(NO, 10); });
+    atWait(audioWait, ^{ report(NO, 10); });
     nextTick();
     HARNESS_CHECK(SGSingHeldLead() == lead);
     SGSingEngineRender(engine, 1024, l, r, tone, NULL);
@@ -678,6 +673,8 @@ static void checkHandback(void) {
         } else report(YES, 20.2);
         HARNESS_CHECK(!SGSingCommandRead().at && !SGSingHeldLead());
         SGSingEngineRender(engine, 441, l, r, HarnessPositionPull, NULL);
+        fprintf(stderr, "handback %s: seek %.6f, first frame %.6f / %.6f s\n", route ? "route" : "pause",
+                seekAnchor().target, l[0] * 0x1p23 / kSGSingRate, r[0] * 0x1p23 / kSGSingRate);
         HARNESS_CHECK(fabs(l[0] * 0x1p23 / kSGSingRate - 20.1) < (route ? 0.005 : 0.0001) && r[0] == l[0]);
     }
     puts("PASS retained sub-threshold lead off/rest/hot; pause and route seek and resume at the heard frame");

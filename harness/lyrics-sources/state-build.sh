@@ -18,7 +18,8 @@ xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$SDK
     "$SRC/Shared/LyricsSources/LyricsModels.m" "$SRC/Shared/LyricsSources/LyricsCreditRegistry.m" \
     "$SRC/Shared/LyricsSources/AMLL.m" "$SRC/Shared/LyricsSources/LyricsWordMatch.m" "$SRC/Shared/LyricsSources/LyricsWords.m" \
     "$SRC/Shared/LyricsSources/SGBoundedRequest.m" "$SRC/Shared/LyricsSources/LyricsCatalog.m" "$SRC/Shared/LyricsSources/Musixmatch.m" "$HERE/pixie-boundaries.m" \
-    -framework CoreGraphics \
+    "$SRC/Core/SGFolderLimit.m" -framework CoreGraphics "$SRC/Shared/Player/PlayerVoice.m" \
+    "$SRC/Diagnostics/SGPlayerLayout.m" \
     "$HERE/state-check.m" "$HERE/netease-check.m" "$SRC/Shared/LyricsSources/LyricsRequest.m" "$SRC/Shared/LyricsSources/LyricsHosts.m" "$SRC/Shared/LyricsSources/TTMLResult.m" "$SRC/Shared/LyricsSources/LrcLib.m" "$SRC/Shared/LyricsSources/Lyricsfile.m" "$SRC/Shared/LyricsSources/SongMatch.m" "$SRC/Shared/LyricsSources/LyricsPick.m" "$SRC/Shared/Lyrics/KaraokeTiming.m" \
     "$SRC/Shared/Lyrics/LyricsLanguage.m" "$SRC/Shared/Lyrics/Romanise.m" "$SRC/Shared/Lyrics/LyricsStore.m" "$SRC/Shared/AdBlock/Protobuf.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGFileHash.m" "$SRC/Core/SGOptionalWork.m" "$SRC/Core/SGLog.m" "$SRC"/Core/SG*Glass*.m "$SRC/Shared/LyricsSources/SGTTML.m" \
     -framework UIKit -framework QuartzCore -framework Foundation -framework NaturalLanguage -framework AVFoundation -framework Security -framework Network "$SRC/Core/SGDataRoot.m" -o "$OUT/state-check"

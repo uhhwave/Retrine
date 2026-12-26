@@ -15,6 +15,7 @@
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Player/PlayerState.h"
+#import "../prefs/last-track-account.h"
 #import "Redesigned/Kit/SGRRestyle.h"
 #import "Redesigned/Home/Home.h"
 #import "Redesigned/Album/Album.h"

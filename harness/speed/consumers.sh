@@ -18,7 +18,8 @@ xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -fobjc-arc -g -fsanitize=
     -DTEST_SING -isysroot "$sdk" -iframework "$sdk/System/iOSSupport/System/Library/Frameworks" \
     -I"$out" -I"$src" -I"$src/Shared/Sing" -Wno-deprecated-declarations -Wno-objc-property-implementation \
     "$here/consumers.m" "$src/Shared/Sing/SGSingEngine.m" "$src/Shared/Sing/SGSingCommands.m" \
+    "$src/Shared/Sing/SGSingCache.m" "$src/Shared/Sing/SGSingMasks.m" "$src/Core/SGDataRoot.m" -lz \
     "$src/Shared/Sing/SGSingStage.m" "$src/Shared/Sing/SingParts.m" \
     -framework UIKit -framework Foundation -framework AVFoundation -framework AudioToolbox -framework Accelerate -framework CoreML -framework MediaPlayer \
     -o "$out/check-sing"
-"$out/check-sing"
+CFFIXED_USER_HOME="$out" "$out/check-sing"

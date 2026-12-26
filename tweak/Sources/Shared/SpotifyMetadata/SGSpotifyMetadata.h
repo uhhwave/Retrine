@@ -29,6 +29,7 @@ static inline NSData *SGSpotifyExtensionRequest(NSArray<NSString *> *uris, NSArr
 
 // DJ requests wait for the current account's headers, including catalog lookups for a set.
 void SGSpotifyDJMetadata(NSData *body, SGSpotifyMetadataReply done);
+void SGSpotifyRecentPlays(SGSpotifyMetadataReply done);
 
 // What Spotify's server answers to `path` as JSON, nil when it could not be read, and the status, 0 for no answer.
 // `done` runs on the main queue.

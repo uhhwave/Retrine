@@ -48,10 +48,10 @@ whose delegate selects and clears a filter, a clear chip whose class name holds 
 The sort button cycles the order where Spotify opens its sheet; the toggle switches the view.
 
 `check` launches (main.m) assert: off, the header has no menu, its scrim and Spotify's title are gone, the large
-title leads and the avatar ends 8pt from the trailing edge, both as the page's child and in 9.2.0's stack (`wrapped`); on, the chips fold once the sort row
+title leads and the avatar ends 14pt from the trailing edge, both as the page's child and in 9.2.0's stack (`wrapped`); on, the chips fold once the sort row
 has been seen (`late`: the list loads after the page, on its own pass), the header shrinks to its row, the list's inset
 drops by the chips' band and holds through Spotify's next pass; the row reads title, menu button, controls, avatar
-from the leading edge, each starting where the one before ends and the avatar 8pt from the trailing edge, mirrored
+from the leading edge, each starting where the one before ends and the avatar 14pt from the trailing edge, mirrored
 right to left, the menu with its VoiceOver label, hint and large content; with the +'s Create menu up (the real Kit's
 group told from an anchor inside the +), a page pass under it and its end leave the menu button where it stood; the menu reads `Sort (Recents) | List,
 Grid*`. Sorted on the mock's own row and the row then scrolled away, the menu names no order rather than the old one;

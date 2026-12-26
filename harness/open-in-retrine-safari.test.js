@@ -17,7 +17,7 @@ function storage() {
   return { getItem: key => data.get(key) ?? null, setItem: (key, value) => data.set(key, value) };
 }
 
-function page({ href = track, sessionStorage = storage(), hidden = false, framed = false,
+function page({ href = track, sessionStorage = storage(), hidden = false, framed = false, navigationType = "navigate",
                 legacy = false, idle = false, assign } = {}) {
   const document = new EventTarget();
   const window = new EventTarget();
@@ -35,6 +35,7 @@ function page({ href = track, sessionStorage = storage(), hidden = false, framed
   const body = { append(element) { host = element; host.isConnected = true; } };
   if (idle) document.body = body;
   vm.runInNewContext(content, { document, window, location, sessionStorage,
+    performance: { getEntriesByType: () => [{ type: navigationType }] },
     setInterval: callback => { assert.equal(tick, undefined); return tick = callback; },
     clearInterval: handle => { if (handle === tick) tick = undefined; },
     retrineDestination: map, retrineMatch: map.retrineMatch,
@@ -56,6 +57,29 @@ test("idle injection displays the button and attempts handoff without a lifecycl
   const p = page({ idle: true });
   assert.ok(p.visible());
   assert.deepEqual(p.assignments, [first]);
+});
+
+test("reload and history restoration leave the item on the web even without attempt history", () => {
+  for (const navigationType of ["reload", "back_forward"]) {
+    const p = page({ navigationType });
+    assert.deepEqual(p.assignments, []);
+    p.click("open");
+    assert.deepEqual(p.assignments, [first]);
+  }
+});
+
+test("legacy playlists open by ID, but collaboration invitations stay on the web", () => {
+  const url = `${origin}/user/old.name/playlist/${id}`;
+  assert.deepEqual(page({ href: url }).assignments, [`retrine://open.spotify.com/playlist/${id}`]);
+  assert.equal(map(`${url}?si=x&pt=invite`), null);
+  assert.equal(map(`${origin}/playlist/${id}?%70t=invite`), null);
+  assert.equal(map(`${origin}/user/%2F/playlist/${id}`), null);
+});
+
+test("episodes keep only a numeric start time", () => {
+  const episode = `${origin}/episode/${id}`;
+  assert.equal(map(`${episode}?si=s&t=90&action=play`), `retrine://open.spotify.com/episode/${id}?t=90`);
+  assert.equal(map(`${episode}?t=90%26action%3Dplay`), `retrine://open.spotify.com/episode/${id}`);
 });
 
 test("dismissal survives navigation until a different supported item appears", () => {

@@ -135,13 +135,16 @@ static BOOL loadAheadStored(void) {
     NSDictionary *metadata = [state.track.metadata isKindOfClass:NSDictionary.class] ? state.track.metadata : nil;
     _album = metadata[@"album_uri"];
     __weak SGMotionFollower *weakSelf = self;
+    __block BOOL ended = NO;
     _currentTicket = SGMotionRequestAlbumSongClip(uri, canvas, SGTrackArtists(state.track, metadata), metadata[@"album_title"], state.track.trackTitle, metadata[@"album_uri"], SGMotionPixels(), ^(NSURL *file, NSString *source) {
         SGMotionFollower *follower = weakSelf;
         if (!follower || walk != follower->_walk) return;
+        ended = YES;
         follower->_source = source;
         follower->_found(uri, file);
         [follower fetchAhead];
     });
+    if (!ended && walk == _walk && _waiting) _waiting(uri);
 }
 
 - (void)refreshAhead {
@@ -183,8 +186,10 @@ static BOOL loadAheadStored(void) {
         SGMotionFollower *follower = weakSelf;
         if (!follower || generation != follower->_aheadGeneration) return;
         if (follower->_foundAhead) follower->_foundAhead(track, file);
+        if (follower->_fetchedAhead) follower->_fetchedAhead(uri, file);
         SGLog(@"motion: the next track's clip fetched ahead: %@", file ? source : @"none");
     });
+    _aheadTicket.ahead = YES;
 }
 
 - (void)suspend {

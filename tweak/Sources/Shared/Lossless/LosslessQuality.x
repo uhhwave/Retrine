@@ -67,15 +67,17 @@ void SGLosslessLowerQuality(BOOL lower) {
     }
 }
 
-// The preferences owner reads playbackSpeed on main to detect the first loaded settings.
-// Run after its getter returns so SGSpotifyPreferences() already exposes the loaded object.
+void SGLosslessPreferencesReady(void) {
+    if (sg_pending) SGLosslessLowerQuality(sg_lower);
+}
+
+// A caller may discover readiness on main before the preferences owner's asynchronous check.
 %group LosslessPreferencesReady
 %hook _TtC31Preferences_CorePreferencesImpl28SPTPreferencesImplementation
 - (NSInteger)playbackSpeed {
     NSInteger speed = %orig;
     if (speed > 0 && NSThread.isMainThread && sg_pending) {
-        sg_pending = NO;
-        dispatch_async(dispatch_get_main_queue(), ^{ SGLosslessLowerQuality(sg_lower); });
+        dispatch_async(dispatch_get_main_queue(), ^{ SGLosslessPreferencesReady(); });
     }
     return speed;
 }

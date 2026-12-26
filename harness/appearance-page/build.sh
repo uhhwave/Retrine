@@ -15,14 +15,14 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     -I"$SRC" -I"$SRC/Redesigned/Pages" -I"$SRC/Redesigned/Kit" -I"$SRC/Redesigned/Playlist" -I"$OUT" -isysroot "$SDK" -Wall -Werror -Wno-deprecated-declarations -Wl,-dead_strip \
     "$OUT/SGRPlainBar.m" "$OUT/ModPageBar.m" "$OUT/PageAppearance.m" "$OUT/BrowseViewport.m" "$OUT/ChatComposerGlass.m" "$SRC/Redesigned/Pages/PageBar.m" "$SRC/Redesigned/Kit/SGRPass.m" "$SRC/Redesigned/Kit/SGRSurface.m" \
     "$(dirname "$0")/main.m" "$(dirname "$0")/secondary.m" "$(dirname "$0")/../scene.m" "$(dirname "$0")/../fonts/import-io.m" "$(dirname "$0")/stubs.m" \
-    "$SRC"/Native/Appearance/AppearanceSettings.m "$SRC"/Redesigned/Kit/SGRAppearanceSettings.m "$SRC"/Shared/Fonts/FontImport.m \
-    "$SRC/Shared/TrackColors/TrackColors.m" "$SRC/Shared/TrackColors/TrackColorSettings.m" \
+    "$SRC"/Native/Appearance/AppearanceSettings.m "$SRC"/Redesigned/Kit/SGRAppearanceSettings.m "$SRC/Redesigned/Kit/SGRAccentSwatches.m" "$SRC"/Shared/Fonts/FontImport.m \
+    "$SRC/App/SGFontPreview.m" "$SRC/Shared/TrackColors/TrackColors.m" "$SRC/Shared/TrackColors/TrackColorSettings.m" \
     "$SRC"/Native/Appearance/AccentHistory.m "$SRC"/Native/Appearance/AccentSheet.m \
     "$SRC"/Redesigned/Kit/SGRAccentHistory.m "$SRC"/Redesigned/Kit/SGRAccentSheet.m \
     "$SRC"/Shared/ContextMenu/MenuLayout.m "$SRC"/Shared/ContextMenu/MenuSettings.m "$SRC"/Shared/ContextMenu/MenuSection.m \
     "$SRC"/Redesigned/Kit/SGRGlass.m "$SRC"/Redesigned/Kit/SGRChips.m "$OUT/PlaylistAddSongs.m" "$OUT/PlaylistBar.m" "$SRC"/Redesigned/Kit/SGRRestyle.m "$SRC"/Redesigned/Kit/SGRRefinements.m \
     "$SRC"/Shared/Fonts/FontLibrary.m "$SRC"/Shared/Fonts/FontLibraryPage.m "$SRC"/Shared/Fonts/FontSelection.m "$SRC"/Core/SGFileHash.m \
-    "$SRC"/Settings/SGPage.m "$SRC"/Settings/SGPageStyle.m "$SRC"/Settings/SGModPage.m "$SRC"/Settings/SGSettingsSearch.m "$SRC"/Settings/SGSettingsIndex.m "$SRC"/Settings/SGGlowSwitch.m \
+    "$SRC"/Settings/SGPage.m "$SRC/Settings/SGRestartBar.m" "$SRC"/Settings/SGPageStyle.m "$SRC"/Settings/SGModPage.m "$SRC/Settings/SGPictureCell.m" "$SRC/Redesigned/Kit/SGRMiniatures.m" "$SRC"/Settings/SGSettingsSearch.m "$SRC"/Settings/SGSettingsIndex.m "$SRC"/Settings/SGGlowSwitch.m \
     "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGLocalize.m "$SRC"/Core/SGGlass.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGFlagForce.m -iquote "$SRC/Core" "$OUT/SGUIMode.m" \
     "$(dirname "$0")/../glass-choices/legacy-renderer.m" "$SRC/Core/SGGlassTouch.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation -framework CoreText -framework UniformTypeIdentifiers \

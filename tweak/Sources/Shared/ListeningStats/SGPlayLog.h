@@ -15,9 +15,12 @@
 @property (nonatomic) int64_t end;   // Unix seconds, when the play stopped
 @property (nonatomic) int64_t ms;    // how long it was listened to
 @property (nonatomic, copy) NSString *uri, *title, *artist, *album;   // uri and album may be empty, never nil
-// Parser-only provenance; neither flag is persisted. Basic Spotify rows set neither.
+// The first two flags and per-file occurrence are parser-only. A seventh "spotify"
+// field distinguishes an imported timestamp from a recorder journal identifier.
 @property (nonatomic) BOOL exactImport;
 @property (nonatomic) BOOL extendedImport;
+@property (nonatomic) NSUInteger occurrence;
+@property (nonatomic) BOOL fromSpotify;
 @end
 
 FOUNDATION_EXPORT NSNotificationName const SGPlayLogDidChangeNotification;
@@ -32,6 +35,7 @@ BOOL SGPlayCounts(double listenedSeconds, double durationSeconds);
 // A pause preserves the last listened instant. Elapsed time must include device sleep.
 @interface SGPlayClock : NSObject
 @property (nonatomic, readonly) NSTimeInterval listenedSeconds, endedAt;
+@property (nonatomic) NSTimeInterval secondsPerPlay;
 - (void)setPlaying:(BOOL)playing elapsed:(NSTimeInterval)elapsedSeconds at:(NSTimeInterval)unixSeconds;
 @end
 
@@ -74,19 +78,21 @@ SGHistoryImport *SGReadHistoryURLs(NSArray<NSURL *> *urls);
 - (void)finishPendingWritesWithCompletion:(void (^)(NSError *error))completion;
 // UIApplicationWillTerminate and the mod's own restart (SGWillRestartNotification) only: waits at most one second for the recorder, never bulk work/main callbacks.
 - (BOOL)drainForTermination;
-// Retrine rows match all six persisted fields exactly and take precedence over Spotify. Spotify matches
-// the same track and artist within 90 s of existing history or a Retrine row. Among new extended rows
-// distinct end seconds retain repeats; basic minute stamps match all sources within 90 s.
+// Retrine rows match all six fields. Spotify exports pair one-to-one across sources
+// within 90 s. Same-source timestamps keep repeats; overlapping files count once.
 - (void)merge:(NSArray<SGPlay *> *)plays completion:(void (^)(NSUInteger added, NSError *error))completion;
 // Clears the snapshot immediately; disk deletion follows earlier recorder writes on their queue.
 - (void)erase;
 @end
+
+NSArray<SGPlay *> *SGStatsSnapshot(NSArray<SGPlay *> *local, NSArray<SGPlay *> *other);
 
 // One line of a top list: a track (detail is its artist), an artist (no detail) or an album (its artist).
 @interface SGStatEntry : NSObject
 @property (nonatomic, copy) NSString *name, *detail;
 @property (nonatomic) NSUInteger plays;
 @property (nonatomic) int64_t ms;
+@property (nonatomic, copy) NSArray<NSNumber *> *places, *valuesThen;
 @end
 
 @interface SGStats : NSObject
@@ -94,6 +100,8 @@ SGHistoryImport *SGReadHistoryURLs(NSArray<NSURL *> *urls);
 @property (nonatomic) int64_t ms;
 // Most played first, then most listened to; at most `top` of each.
 @property (nonatomic, copy) NSArray<SGStatEntry *> *tracks, *artists, *albums;
+@property (nonatomic, copy) NSArray<NSNumber *> *days;
+@property (nonatomic) int64_t daysFrom;
 @end
 
 // A track's identity in every top list and in import deduplication: its title and artist, case-insensitively.
@@ -105,6 +113,8 @@ NSComparisonResult SGTopOrder(SGStatEntry *a, SGStatEntry *b);
 SGStats *SGStatsSince(NSArray<SGPlay *> *plays, int64_t since, NSUInteger top);
 // The plays that ended in [start, end) (Unix seconds; INT64_MAX for no end), added up the same way.
 SGStats *SGStatsBetween(NSArray<SGPlay *> *plays, int64_t start, int64_t end, NSUInteger top);
+typedef struct { int64_t from, to; } SGSpan;
+SGStats *SGStatsOver(NSArray<SGPlay *> *plays, NSInteger days, SGSpan span, int64_t now, NSUInteger top, BOOL byTime);
 
 @interface SGListeningStreaks : NSObject
 @property (nonatomic) NSUInteger current, best;

@@ -8,3 +8,4 @@ BOOL SGSetStreamQuality(NSInteger metered, NSInteger nonMetered);
 // the user's own otherwise. The user's quality is kept across launches and put back at the next launch, even with
 // lossless off. A quality the user picks while it is lowered stands.
 void SGLosslessLowerQuality(BOOL lower);
+void SGLosslessPreferencesReady(void);

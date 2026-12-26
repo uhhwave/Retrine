@@ -20,7 +20,7 @@ done
 xcrun clang -target "$target" -isysroot "$sdk" -iframework "$sdk/System/iOSSupport/System/Library/Frameworks" \
     -fobjc-arc -Werror -Wno-deprecated-declarations -I"$src" -I"$src/Shared/Player" -I"$out" \
     -I"$src/Redesigned/Home" "$out/NativeDJArtwork.gen.m" "$out/RedesignedDJArtwork.gen.m" \
-    "$here/check.m" "$out/PlayerState.gen.m" "$src/Shared/Player/DJArtworkIdentity.m" \
+    "$here/check.m" "$out/PlayerState.gen.m" "$src/Shared/Player/PlayerVoice.m" "$src/Shared/Player/DJArtworkIdentity.m" \
     "$src/Shared/AdBlock/Protobuf.m" "$src/Core/SGViewTree.m" \
     "$src/Native/NowPlaying/DJQueueButton.m" "$src/Redesigned/NowPlaying/DJQueueButton.m" \
     -L"$out" -lDJFixture -Wl,-rpath,"$out" -framework Foundation -framework UIKit -framework QuartzCore -framework CoreGraphics -o "$out/dj-check"

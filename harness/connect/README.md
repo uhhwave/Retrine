@@ -16,6 +16,8 @@
   with a wrong ID and the right one while a stranger answers too, and the stand-in for Spotify's socket reads
   only the right one, from the receiver's address (`::ffff:127.0.0.1` for the IPv6 socket), through a
   `MSG_PEEK` and again after it. Other loopback traffic keeps its source.
+- Relay admission with no receivers, the first receiver, and the one-minute background repeat interval.
+- Browser retry suspension in the background, capped transient retries and recovery on foreground demand.
 
 The receivers here listen on ephemeral ports rather than 5353, which the Mac's mDNSResponder holds; the
 round answers to whatever port it sent to, which on the phone is always 5353.

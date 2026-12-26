@@ -34,6 +34,7 @@ typedef struct {
     BOOL mainColor;
     // Portraits dissolve through the subject, not the more saturated scenery behind it.
     BOOL artistPhoto;
+    BOOL page;
 } SGRPaletteRequest;
 
 @interface SGRPalette : NSObject
@@ -60,3 +61,6 @@ typedef struct {
 // Any color made fit to be a field, the same way the edge color is: for a color Spotify hands over
 // before the artwork is read. Main thread.
 UIColor *SGRFieldColorFor(UIColor *color);
+UIColor *SGRPageColorFor(UIColor *color);
+UIColor *SGRPagePlayingColor(UIColor *field, UIColor *accent);
+void SGRLiftGrays(UIView *view);

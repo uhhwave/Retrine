@@ -983,8 +983,13 @@ __attribute__((objc_runtime_name("_TtC25Collection_DataLoaderImpl28CollectionDat
 
 @interface LibraryTrack : Track
 @end
-static NSUInteger libraryURLsOnMain;
+static NSUInteger libraryURLsOnMain, libraryCreditReads;
 @implementation LibraryTrack
+- (NSArray *)artists {
+    if (NSThread.isMainThread) HARNESS_FAIL(@"library credits read on main");
+    libraryCreditReads++;
+    return super.artists;
+}
 - (NSURL *)URL {
     if (NSThread.isMainThread) libraryURLsOnMain++;
     return super.URL;
@@ -1074,6 +1079,11 @@ static BOOL nativeRow, nativeHeader;
 @property (nonatomic, copy) NSArray *tracks;
 @end
 @implementation SPTPlayerContext
++ (instancetype)contextForURI:(NSURL *)uri {
+    SPTPlayerContext *context = [self new];
+    context.URI = uri;
+    return context;
+}
 + (instancetype)contextWithTracks:(NSArray *)tracks {
     SPTPlayerContext *context = [self new];
     context.tracks = tracks;
@@ -1322,6 +1332,31 @@ static void checkLibraryChanges(void) {
     printf("10000 tracks: artist profile main CPU %.3f ms\n", elapsed / 1e6);
     expect(elapsed < NSEC_PER_SEC / 60 && !libraryURLsOnMain && published.count == 10000,
            @"artist profile publishes matching tracks within a frame");
+    Track *first = [Track new], *second = [Track new], *duplicate = [Track new];
+    first.URL = artist.URL;
+    second.URL = [NSURL URLWithString:@"spotify:artist:second"];
+    duplicate.URL = [NSURL URLWithString:@"spotify:artist:second?context=profile"];
+    for (NSUInteger i = 0; i < 322; i++) {
+        Track *track = profileTracks[i];
+        track.artists = i < 93 ? @[first, second, duplicate] : @[first];
+    }
+    for (NSUInteger i = 322; i < profileTracks.count; i++) [(Track *)profileTracks[i] setArtists:@[]];
+    FeedResponse *changed = [FeedResponse new];
+    changed.items = profileTracks;
+    libraryCreditReads = 0;
+    loader.update(changed);
+    waitFor(^BOOL { return published.count == 322; }, @"artist profile reflects the replacement snapshot");
+    SGArtistScope *related = [SGArtistScope new];
+    related.artist = second.URL.absoluteString;
+    __block NSArray *other;
+    related.update = ^(id<SGArtistResponse> result) { other = result.items; };
+    SGArtistToken *otherToken = [SGArtistFeed subscribe:related loader:loader policy:@[] options:loader];
+    waitFor(^BOOL { return other != nil; }, @"related artist uses the live feed");
+    printf("10000 tracks: %lu/%lu liked, %lu credit reads\n", (unsigned long)published.count,
+           (unsigned long)other.count, (unsigned long)libraryCreditReads);
+    expect([other isEqual:[profileTracks subarrayWithRange:NSMakeRange(0, 93)]] && libraryCreditReads == 10000,
+           @"related profiles share one credit pass and count each collaboration once");
+    [otherToken cancel];
     [profileToken cancel];
 }
 

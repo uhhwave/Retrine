@@ -171,7 +171,7 @@ static void verifyLoadedCredit(UICollectionViewCell *cell) {
     HARNESS_CHECK(fabs(CGRectGetMidY(drawn.frame) - CGRectGetMidY([title convertRect:title.bounds toView:row])) < 1);
     HARNESS_CHECK(fabs(CGRectGetMinX([artist convertRect:artist.bounds toView:row]) - CGRectGetMinX([title convertRect:title.bounds toView:row])) < 1);
     HARNESS_CHECK(CGAffineTransformIsIdentity(indicator.transform) && onTitle(indicator));
-    HARNESS_CHECK([artist.textColor isEqual:[UIColor colorWithWhite:1 alpha:.65]]);
+    HARNESS_CHECK([artist.textColor isEqual:[UIColor colorWithWhite:1 alpha:.70]]);
     [cell prepareForReuse];
     [badges removeFromSuperview];
     UIView *group = box(sub, UIView.class, CGRectMake(0, 0, 13, 13), nil);

@@ -90,6 +90,7 @@ typedef NS_ENUM(NSInteger, SGRAddGlyph) {
     SGRAddGlyphHeartOutline,  // a heart outline in the primary color
     SGRAddGlyphHeartFilled,   // a filled heart in the accent
     SGRAddGlyphSavedHeart,    // Saved mark's smaller filled heart
+    SGRAddGlyphPlainPlus,
 };
 // The glyph of an add button: `saved` is the button's own selected state, `enabled` its enabled state, `inPlayer`
 // whether it is the player's, `style` the player's add style. A disabled button the star or the heart would take is

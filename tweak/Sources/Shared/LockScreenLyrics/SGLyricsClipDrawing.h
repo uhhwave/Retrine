@@ -18,4 +18,4 @@ BOOL SGLyricsClipNewWords(NSString *previous, NSString *line, NSString *translat
                           SGLyricsClipLayout layout, SGLyricsClipFont face, CGFloat fontScale, BOOL scrim, CGRect *drawn, CGImageRef *result);
 __attribute__((visibility("hidden")))
 BOOL SGLyricsClipNewPicture(CGImageRef backdrop, CGImageRef cover, NSString *previous, NSString *line, NSString *translation,
-                            NSString *next, CGSize size, SGLyricsClipLayout layout, SGLyricsClipFont face, CGFloat fontScale, CGImageRef *picture);
+                            NSString *next, CGSize size, SGLyricsClipStyle style, SGLyricsClipLayout layout, SGLyricsClipFont face, CGFloat fontScale, CGImageRef *picture);

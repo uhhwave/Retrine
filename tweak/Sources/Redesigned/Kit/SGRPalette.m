@@ -7,6 +7,8 @@ static const size_t kSample = 64;      // the artwork shrunk to this square befo
 static const size_t kEdgeRows = 10;    // the bottom rows of it averaged into the edge color
 static const CGFloat kMaxSaturation = 0.55;
 static const CGFloat kMaxLuminance = 0.07, kMaxLuminanceContrast = 0.04;
+static const CGFloat kPageLuminance = 0.08, kPageLuminanceFloor = 0.02;
+static const CGFloat kReadableContrast = 4.5;
 static const CGFloat kBackdropWidth = 160, kBackdropMaxHeight = 400, kBackdropSigma = 12;
 static const CGFloat kFadeFrom = 0.55;
 // A tint: the artwork's dominant color, its saturation lifted by kTintSaturationLift up to kTintSaturationMax,
@@ -76,7 +78,11 @@ static CGFloat toEncoded(CGFloat c) {
     return c <= 0.0031308 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055;
 }
 
-static UIColor *fieldColorFor(UIColor *color, CGFloat ceiling) {
+static CGFloat luminanceOf(CGFloat lr, CGFloat lg, CGFloat lb) {
+    return 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
+}
+
+static UIColor *fieldColorFor(UIColor *color, CGFloat ceiling, CGFloat floor) {
     CGFloat r = 0, g = 0, b = 0, a = 1, h = 0, s = 0, v = 0;
     if (![color getRed:&r green:&g blue:&b alpha:&a]) {
         CGFloat white = 0;
@@ -87,16 +93,53 @@ static UIColor *fieldColorFor(UIColor *color, CGFloat ceiling) {
     [clamped getHue:&h saturation:&s brightness:&v alpha:&a];
     [[UIColor colorWithHue:h saturation:MIN(s, kMaxSaturation) brightness:v alpha:1] getRed:&r green:&g blue:&b alpha:&a];
     CGFloat lr = toLinear(r), lg = toLinear(g), lb = toLinear(b);
-    CGFloat luminance = 0.2126 * lr + 0.7152 * lg + 0.0722 * lb;
+    CGFloat luminance = luminanceOf(lr, lg, lb);
     if (luminance > ceiling) {
         CGFloat k = ceiling / luminance;
         lr *= k, lg *= k, lb *= k;
+    } else if (luminance < floor) {
+        // Multiplying would amplify the last trace of hue in a near-black cover.
+        CGFloat lift = floor - luminance;
+        lr += lift, lg += lift, lb += lift;
     }
     return [UIColor colorWithRed:toEncoded(lr) green:toEncoded(lg) blue:toEncoded(lb) alpha:1];
 }
 
+static CGFloat fieldCeiling(BOOL page) {
+    return SGRIncreaseContrast() ? kMaxLuminanceContrast : page ? kPageLuminance : kMaxLuminance;
+}
+
 UIColor *SGRFieldColorFor(UIColor *color) {
-    return color ? fieldColorFor(color, SGRIncreaseContrast() ? kMaxLuminanceContrast : kMaxLuminance) : SGRNeutralField();
+    return color ? fieldColorFor(color, fieldCeiling(NO), 0) : SGRNeutralField();
+}
+
+UIColor *SGRPageColorFor(UIColor *color) {
+    return fieldColorFor(color ?: SGRNeutralField(), fieldCeiling(YES), kPageLuminanceFloor);
+}
+
+UIColor *SGRPagePlayingColor(UIColor *field, UIColor *accent) {
+    CGFloat h, s, v, a;
+    if (![field getHue:&h saturation:&s brightness:&v alpha:&a]) return nil;
+    UIColor *ink = s == 0 ? accent :
+        [UIColor colorWithHue:h saturation:MIN(0.85, MAX(0.45, s)) brightness:MAX(0.9, v) alpha:1];
+    CGFloat r, g, b, fr, fg, fb;
+    if (![field getRed:&fr green:&fg blue:&fb alpha:&a] || ![ink getRed:&r green:&g blue:&b alpha:&a]) return ink;
+    CGFloat need = kReadableContrast * (luminanceOf(toLinear(fr), toLinear(fg), toLinear(fb)) + 0.05) - 0.05;
+    CGFloat have = luminanceOf(toLinear(r), toLinear(g), toLinear(b));
+    if (have >= need || need >= 1) return ink;
+    CGFloat share = (need - have) / (1 - have);
+    CGFloat (^mixed)(CGFloat) = ^CGFloat(CGFloat c) { return toEncoded(toLinear(c) * (1 - share) + share); };
+    return SGRNonTokenRGB(mixed(r), mixed(g), mixed(b));
+}
+
+void SGRLiftGrays(UIView *view) {
+    SGForEachView(view, ^(UIView *v) {
+        if (![v isKindOfClass:UILabel.class]) return;
+        CGFloat r, g, b, a;
+        UILabel *label = (UILabel *)v;
+        if (![label.textColor getRed:&r green:&g blue:&b alpha:&a] || a < 0.99) return;
+        if (fabs(r - 0.702) < 0.01 && fabs(g - r) < 0.01 && fabs(b - r) < 0.01) label.textColor = SGRPageSecondary();
+    });
 }
 
 // The artwork squeezed into a small square, whatever its aspect, and the bottom rows of that averaged
@@ -297,7 +340,8 @@ static UIColor *tintOf(CGImageRef image, UIColor *surface, BOOL strong) {
 
 + (void)paletteForImage:(UIImage *)image request:(SGRPaletteRequest)request completion:(void (^)(SGRPalette *palette))completion {
     if (!completion) return;
-    CGFloat ceiling = SGRIncreaseContrast() ? kMaxLuminanceContrast : kMaxLuminance;
+    CGFloat ceiling = fieldCeiling(request.page);
+    CGFloat floor = request.page ? kPageLuminanceFloor : 0;
     CGFloat flowCeiling = SGRIncreaseContrast() ? kMaxLuminance : kFlowLuminanceMax;
     dispatch_async(paletteQueue(), ^{
         SGRPalette *palette = nil;
@@ -309,7 +353,7 @@ static UIColor *tintOf(CGImageRef image, UIColor *surface, BOOL strong) {
             CGFloat main[3];
             UIColor *base = request.mainColor && dominantColorOf(cg, main)
                 ? [UIColor colorWithRed:toEncoded(main[0]) green:toEncoded(main[1]) blue:toEncoded(main[2]) alpha:1] : edge;
-            palette.fieldColor = fieldColorFor(base, ceiling);
+            palette.fieldColor = fieldColorFor(base, ceiling, floor);
             CGSize area = request.backdropSize;
             if (area.width > 0 && area.height > 0) {
                 size_t width = (size_t)kBackdropWidth, height = (size_t)MIN(kBackdropMaxHeight, round(kBackdropWidth * area.height / area.width));

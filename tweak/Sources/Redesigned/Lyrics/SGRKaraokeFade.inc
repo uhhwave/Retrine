@@ -1,4 +1,5 @@
 static const CGFloat kEdgeFade = 0.1;
+static const CGFloat kTopFadePoints = 36;
 static const CGFloat kHeaderClearance = 12, kControlClearance = 8;
 
 static CAGradientLayer *karaokeFade(void) {
@@ -34,7 +35,8 @@ static BOOL cornerControlShown(UIView *view) {
     // Only the one-column player anchors below a header. Keep that space inside the mask, not the sung offset.
     CGFloat top = _sizePlace == SGRLyricsPlacePlayer ? MIN(kHeaderClearance, _anchorTop) / height : 0;
     CGFloat fade = study ? 0 : edge;
-    NSArray *locations = @[@(MIN(top, edge)), @(edge), @(bottom - fade), @(bottom), @1];
+    CGFloat upper = MIN(edge, kTopFadePoints / height);
+    NSArray *locations = @[@(MIN(top, upper)), @(upper), @(bottom - fade), @(bottom), @1];
     if ([_fade.locations isEqualToArray:locations]) {
         if (clearanceChanged) [self updateScrollExtent];
         return;

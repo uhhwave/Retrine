@@ -660,8 +660,14 @@ static UIAlertController *RestartAlert(void) {
     return alert;
 }
 
-- (void)offerRestart {
-    [self presentViewController:RestartAlert() animated:YES completion:nil];
+// The restart bar is read on every settings page. Only revisit Keychain after a committed change.
+static NSData *connectionIdentity;
+static void connectionWillChange(void) {
+    SGRestartWillChange(@"wireguard.connection", ^id {
+        if (!SGWGSettingEnabled()) return nil;
+        if (!connectionIdentity) connectionIdentity = SGWGConnectionIdentity();
+        return connectionIdentity;
+    });
 }
 
 - (void)saveConnection {
@@ -692,6 +698,7 @@ static UIAlertController *RestartAlert(void) {
     NSString *password = self.passField.text.length ? self.passField.text : (self.userField.text.length ? nil : @"");
     NSString *reason = nil;
     BOOL recovering = SGWGExternalRoutePending(self.selectedKind) && SGWGSettingEnabled();
+    if (!recovering) connectionWillChange();
     if (!SGWGSaveConnection(self.selectedKind, self.hostField.text, self.portField.text, self.userField.text, password, &reason)) {
         NSString *localized = SGWGLocalizedCoreError(reason, !self.selectedWireGuard, NULL);
         [self refreshSnapshot];
@@ -702,8 +709,9 @@ static UIAlertController *RestartAlert(void) {
     [self reloadState];
     // Recovery owns the restart prompt only if a session retained the blocked route.
     if (recovering) return;
-    if (SGWGSettingEnabled() || SGWGActiveThisLaunch()) [self offerRestart];
-    else [self alert:SGL(@"settings.wireguard.saved", @"Saved") message:SGL(@"settings.wireguard.saved_enable", @"Turn on \"Use this connection in the app\", then restart the app.")];
+    connectionIdentity = nil;
+    if (!SGWGSettingEnabled() && !SGWGActiveThisLaunch())
+        [self alert:SGL(@"settings.wireguard.saved", @"Saved") message:SGL(@"settings.wireguard.saved_enable", @"Turn on \"Use this connection in the app\", then restart the app.")];
 }
 
 - (void)toggleEnabled:(UISwitch *)sender {
@@ -737,9 +745,9 @@ static UIAlertController *RestartAlert(void) {
             return;
         }
     }
+    connectionWillChange();
     SGWGSetSettingEnabled(sender.on);
     [self reloadStateKeepingSelectedKind:YES];
-    [self offerRestart];
 }
 
 
@@ -809,6 +817,7 @@ static UIAlertController *RestartAlert(void) {
         return;
     }
     NSString *reason = nil;
+    connectionWillChange();
     if (!SGWGImportProfile(text, &reason)) {
         BOOL systemError = NO;
         NSString *localized = SGWGLocalizedCoreError(reason, NO, &systemError);
@@ -819,14 +828,13 @@ static UIAlertController *RestartAlert(void) {
         [self alert:SGL(@"settings.wireguard.import_failed", @"Could not import") message:message];
         return;
     }
+    connectionIdentity = nil;
     BOOL savedAsWireGuard = [SGWGSettingKind() isEqualToString:SGWGKindWireGuard];
     [self reloadStateKeepingSelectedKind:YES];
     if (!savedAsWireGuard) {
         [self alert:SGL(@"settings.wireguard.saved", @"Saved")
             message:SGL(@"settings.wireguard.saved_switch_wireguard", @"The WireGuard profile was saved. Tap \"Save this connection type\" to switch to WireGuard, then enable and restart the app.")];
-    } else if (SGWGSettingEnabled()) {
-        [self offerRestart];
-    } else {
+    } else if (!SGWGSettingEnabled()) {
         [self alert:SGL(@"settings.wireguard.saved", @"Saved")
             message:SGL(@"settings.wireguard.saved_enable", @"Turn on \"Use this connection in the app\", then restart the app.")];
     }
@@ -837,15 +845,15 @@ static UIAlertController *RestartAlert(void) {
         message:SGL(@"settings.wireguard.delete_message", @"The profile is removed from the Keychain and the tunnel is turned off after restart.") preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.wireguard.cancel", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.wireguard.delete", @"Delete") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-        BOOL wasActive = SGWGActiveThisLaunch() || SGWGSettingEnabled();
+        connectionWillChange();
         NSString *reason = nil;
         if (!SGWGDeleteProfile(&reason)) {
             [self alert:SGL(@"settings.wireguard.delete_failed", @"Could not delete")
                 message:SGWGLocalizedCoreError(reason, NO, NULL) ?: @""];
             return;
         }
+        connectionIdentity = nil;
         [self reloadStateKeepingSelectedKind:YES];
-        if (wasActive) [self offerRestart];
     }]];
     SGPresentDark(alert);
     [self presentViewController:alert animated:YES completion:nil];

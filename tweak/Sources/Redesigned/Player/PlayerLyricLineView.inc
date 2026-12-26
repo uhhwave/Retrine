@@ -77,6 +77,7 @@
     [center addObserver:self selector:@selector(sceneActivityChanged:) name:SGSceneActivityDidChangeNotification object:nil];
     // Lyrics kept for the track, or the Lyrics page's Delay changed: the line and its portions are read again.
     [center addObserver:self selector:@selector(linesChanged) name:SGKaraokeLinesKeptNotification object:nil];
+    [center addObserver:self selector:@selector(linesChanged) name:SGPlayerVoiceDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(linesChanged) name:SGLyricsOffsetsDidChangeNotification object:nil];
     // A translation saved, removed or deleted, or a job of the lyrics page's starting or ending (all posted on main):
     // the saved ones are read onto the lines again and the line looks again.
@@ -471,7 +472,7 @@
 - (void)tick {
     if (!_running || !SGViewForegroundActive(self)) return;
     [self watchCovers:SGRPlayerCoverList()];
-    _obscured = SGRPlayerPageOpen() || (_covers && _covers.alpha <= 0.01);
+    _obscured = SGPlayerVoice() || SGRPlayerPageOpen() || (_covers && _covers.alpha <= 0.01);
     if (_obscured) {
         [_timer invalidate];
         _timer = nil;

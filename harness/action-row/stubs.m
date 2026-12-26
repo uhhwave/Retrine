@@ -7,6 +7,7 @@ void SGPlayFeedback(SGFeedback feedback) {}
 // Redesigned/Kit/SGRAccentContext.m: the accent in effect, which main.m changes while the add button stays saved; nil is
 // Spotify's green (SGRTokens.m).
 UIColor *harnessAccent;
+#import "../shared/plain-check-stubs.h"
 UIColor *SGRAccentColor(void) { return harnessAccent; }
 
 // The rest of the page harnesses' stubs (../shared/redesigned-page-stubs.m, ../playlist/stubs.m), without their fixed

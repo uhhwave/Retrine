@@ -19,14 +19,7 @@ static void SGDJDraw(UIView *holder);
 static NSDate *SGDJAsked;
 // The DJ's own 9.1.90 card supplies this public cover URL (DJQueue's recorded image_url).
 // It fills a fresh cache without visiting Library or borrowing artwork from reused cells.
-static void SGDJLoad(void) {
-    static NSUInteger requestSession;
-    NSUInteger session = SGDJSessionGeneration();
-    if (!SGDJAsked || requestSession != session) {
-        SGDJCover = [UIImage imageWithContentsOfFile:SGDJCoverPath()];
-        if (SGDJCover) return;
-    } else if (-SGDJAsked.timeIntervalSinceNow < 60) return;
-    requestSession = session;
+static void SGDJFetch(NSUInteger session) {
     SGDJAsked = [NSDate date];
     NSURL *url = [NSURL URLWithString:@"https://lexicon-assets.spotifycdn.com/Your-DJ-Cover-Art-300.png"];
     [[NSURLSession.sharedSession dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
@@ -45,6 +38,33 @@ static void SGDJLoad(void) {
         });
     }] resume];
 }
+static void SGDJLoad(void) {
+    static NSUInteger requestSession;
+    static BOOL reading;
+    NSUInteger session = SGDJSessionGeneration();
+    if (session == requestSession) {
+        if (reading) return;
+        if (SGDJAsked) {
+            if (-SGDJAsked.timeIntervalSinceNow >= 60) SGDJFetch(session);
+            return;
+        }
+    }
+    requestSession = session;
+    reading = YES;
+    NSString *path = SGDJCoverPath();
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        UIImage *disk = [[UIImage imageWithContentsOfFile:path] imageByPreparingForDisplay];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (session != requestSession) return;
+            reading = NO;
+            if (session != SGDJSessionGeneration() || SGDJCover) return;
+            if (!disk) { SGDJFetch(session); return; }
+            SGDJCover = disk;
+            for (UIView *holder in SGDJHolders.allObjects) SGDJDraw(holder);
+        });
+    });
+}
+
 static void SGDJDraw(UIView *holder) {
     UIView *row = SGDJArtworkEnclosingCard(holder);
     UIImageView *overlay = objc_getAssociatedObject(holder, &SGDJOverlayKey);

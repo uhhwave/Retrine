@@ -11,7 +11,7 @@ SDK=$(xcrun --sdk macosx --show-sdk-path)
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" \
     -I"$SRC" -Wall -Wextra -Wno-unused-parameter -Wno-deprecated-declarations \
-    "$SRC/Shared/LyricsTranslation/ConnectionTestSettings.m" "$SRC/Settings/SGPage.m" \
+    "$SRC/Shared/LyricsTranslation/ConnectionTestSettings.m" "$SRC/Settings/SGPage.m" "$SRC/../../harness/shared/settings-bars.m" \
     "$SRC/Core/SGLocalize.m" "$HERE/check.m" "$HERE/../catalyst-start.c" \
     -framework UIKit -framework QuartzCore -framework Foundation \
     -o "$APP/Contents/MacOS/Check"

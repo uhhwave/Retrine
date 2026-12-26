@@ -11,6 +11,8 @@
 #import "Shared/Player/NowPlayingExtras.h"
 #import "Headers/SPTPlayer.h"
 #import "Shared/Player/PlayerState.h"
+#import "../prefs/last-track-account.h"
+#import "Shared/Player/PlayerVoice.h"
 #import "Shared/LockScreenLyrics/LockScreenLyrics.h"
 #import "artwork.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
@@ -86,7 +88,15 @@ BOOL SGEnabled(NSString *key) { return SGFlag(key, YES); }
     NSString *_uid;
     NSDictionary *_metadata;
 }
-- (NSString *)trackTitle { return _title; }
+- (id)copyWithZone:(NSZone *)zone {
+    SPTPlayerTrack *copy = [SPTPlayerTrack new];
+    copy->_uri = _uri;
+    copy->_uid = _uid;
+    copy->_title = _title;
+    copy->_metadata = _metadata;
+    return copy;
+}
+- (NSString *)trackTitle { return _metadata[@"title"] ?: _title; }
 - (id)URI { return _uri; }
 - (id)artistURI { return _metadata[@"artist_uri"]; }
 - (id)UID { return _uid; }
@@ -116,10 +126,26 @@ SPTPlayerTrack *harnessTrack(NSString *uri, NSString *title) {
 NSMutableArray<NSDictionary *> *harnessCombinedRepeatCalls;
 NSMutableArray<NSString *> *harnessLegacyRepeatCalls;
 static SPTPlayerOptions *harnessOptions;
+@interface HarnessDisplayState : SPTPlayerState
+@property (nonatomic, readwrite) double playbackSpeed, duration, positionAsOfTimestamp;
+@end
+@implementation HarnessDisplayState
+@synthesize playbackSpeed, duration, positionAsOfTimestamp;
+- (double)position { return self.positionAsOfTimestamp; }
+@end
 @implementation SPTPlayerState {
 @public
     SPTPlayerTrack *_track;
     NSString *_playback;
+}
+- (id)copyWithZone:(NSZone *)zone {
+    HarnessDisplayState *copy = [HarnessDisplayState new];
+    copy->_track = _track;
+    copy->_playback = _playback;
+    copy.playbackSpeed = self.playbackSpeed;
+    copy.duration = self.duration;
+    copy.positionAsOfTimestamp = self.positionAsOfTimestamp;
+    return copy;
 }
 - (id)playbackId { return _playback; }
 - (SPTPlayerTrack *)track { return _track; }
@@ -385,6 +411,13 @@ static void songBlockOccurrence(void) {
     NSString *a = @"spotify:track:A", *b = @"spotify:track:B";
     ModernPlayer *p = [ModernPlayer new];
     commands = [NSMutableArray new];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults setObject:@{a: @[@1, @"bad"], b: @[@"Song", @"Artist"]} forKey:@"spotifyglass.blockedSongs"];
+    check(!SGSongBlocked(a) && SGSongBlocked(b), @"a malformed song credit does not invalidate the rest of the block list");
+    [defaults removeObjectForKey:@"spotifyglass.blockedSongs"];
+    [defaults setObject:@[@1, @{SGArtistURI: @"bad", SGArtistName: @2}, @{SGArtistURI: @"good"}] forKey:SGKeyArtistBlockList];
+    check(!SGArtistBlocked(@"bad") && SGArtistBlocked(@"good"), @"only readable artist records can block playback");
+    [defaults removeObjectForKey:SGKeyArtistBlockList];
     SGSetSongBlocked(b, nil, nil, YES);
     publishLive(p, occurrence(a, nil, nil));
     expectCommands(@[], @"allowed A");
@@ -624,6 +657,10 @@ static void progressBar(void) {
     id noticeToken = [NSNotificationCenter.defaultCenter addObserverForName:SGNowPlayingInfoDidChangeNotification object:nil queue:nil
         usingBlock:^(NSNotification *note) { infoNotices++; }];
     check([sg_system[MPMediaItemPropertyArtist] isEqual:@"Hello"], @"the line sung shows in place of the artist");
+    SGPlayerSetVoice(YES);
+    check([sg_system[MPMediaItemPropertyArtist] isEqual:@"Artist"], @"the DJ intro removes a lock-screen line before the title changes");
+    SGPlayerSetVoice(NO);
+    check([sg_system[MPMediaItemPropertyArtist] isEqual:@"Hello"], @"the lock-screen line returns for the same song");
     check(harnessRowDelay > 0 && harnessRowDelay < 1.6 * NSEC_PER_SEC, @"row armed for the line break");
     harnessExtrasNow += 1.6;
     check(HarnessFireRow(), @"armed row timer delivers the break");
@@ -856,6 +893,18 @@ static void sameTitle(void) {
     SGNowPlayingSetExtras(@"lyrics", nil, nil);
     check(!sg_system[key] && [sg_system[@"other"] isEqual:@"kept"], @"another owner's extra stays on");
     SGNowPlayingSetExtras(@"haptics", nil, nil);
+
+    for (NSDictionary *next in @[@{}, @{key: @"sixth"}]) {
+        SGNowPlayingSetExtras(@"lyrics", @{key: @"fifth"}, @"Intro");
+        SGNowPlayingClearExtrasForTrack(@"lyrics", @"Outro");
+        SGNowPlayingSetExtras(@"lyrics", next, @"Outro");
+        center.nowPlayingInfo = spotifyInfo(@"Intro", 0, 0);
+        check([sg_system[key] isEqual:@"fifth"], @"a fresh outgoing write keeps its extra with or without a next offer");
+        SGNowPlayingSetExtras(@"lyrics", nil, nil);
+        check(!sg_system[key], @"an unconditional clear removes the outgoing extra immediately");
+        center.nowPlayingInfo = spotifyInfo(@"Intro", 0, 0);
+        check(!sg_system[key], @"a later rewrite cannot revive the cleared extra");
+    }
 }
 
 static void explicitBadgeChecks(void) {

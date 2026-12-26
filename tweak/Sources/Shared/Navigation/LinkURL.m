@@ -45,7 +45,7 @@ BOOL SGSpotifyURLNeedsResolution(NSURL *url) {
     return SGIsSpotifyHTTPSURL(url) && ![url.host.lowercaseString isEqualToString:@"open.spotify.com"];
 }
 
-static NSURL *publicPage(NSArray<NSString *> *pieces) {
+static NSURL *publicPage(NSArray<NSString *> *pieces, NSArray<NSURLQueryItem *> *query) {
     if (pieces.count != 2) return nil;
     NSString *root = pieces[0], *identifier = pieces[1];
     if ([root isEqualToString:@"user"]) {
@@ -56,7 +56,15 @@ static NSURL *publicPage(NSArray<NSString *> *pieces) {
         if (![@[@"track", @"album", @"artist", @"playlist", @"show", @"episode"] containsObject:root] ||
             !matches(identifier, @"\\A[A-Za-z0-9]{22}\\z")) return nil;
     }
-    return [NSURL URLWithString:[NSString stringWithFormat:@"spotify:%@:%@", root, identifier]];
+    NSString *uri = [NSString stringWithFormat:@"spotify:%@:%@", root, identifier];
+    if ([root isEqualToString:@"episode"]) {
+        for (NSURLQueryItem *item in query) {
+            if (![item.name isEqualToString:@"t"]) continue;
+            if (matches(item.value, @"\\A[0-9]+\\z")) uri = [uri stringByAppendingFormat:@"?t=%@", item.value];
+            break;
+        }
+    }
+    return [NSURL URLWithString:uri];
 }
 
 static NSURL *publicWebURL(NSString *text) {
@@ -83,8 +91,8 @@ static NSURL *publicWebURL(NSString *text) {
         return [NSURL URLWithString:[@"https://open.spotify.com/socialsession/" stringByAppendingString:pieces[1]]];
     }
     if ([pieces.firstObject isEqualToString:@"embed"]) [pieces removeObjectAtIndex:0];
-    // Share queries are not navigation options. In particular, never forward action/context parameters.
-    return publicPage(pieces);
+    // Only an episode timestamp can travel, never action/context parameters.
+    return publicPage(pieces, parts.queryItems);
 }
 
 NSURL *SGPublicSpotifyURLFromText(NSString *text) {
@@ -100,7 +108,11 @@ NSURL *SGPublicSpotifyURLFromText(NSString *text) {
     BOOL handoff = [scheme isEqualToString:@"retrine"] || [scheme isEqualToString:@"vitrine"];
     if (!handoff && ![scheme isEqualToString:@"spotify"]) return nil;
     NSString *rest = [text substringFromIndex:parts.scheme.length + 1];
-    if (![rest hasPrefix:@"//"]) return publicPage([rest componentsSeparatedByString:@":"]);
+    if (![rest hasPrefix:@"//"]) {
+        if (matches(rest, @"\\Aepisode:[A-Za-z0-9]{22}\\?t=[0-9]+\\z"))
+            rest = [rest componentsSeparatedByString:@"?"].firstObject;
+        return publicPage([rest componentsSeparatedByString:@":"], parts.queryItems);
+    }
     rest = [rest substringFromIndex:2];
     // LaunchServices drops the empty-port colon in retrine://https://… during handoff.
     if (handoff && [rest.lowercaseString hasPrefix:@"https//"])
@@ -115,7 +127,7 @@ NSURL *SGPublicSpotifyURLFromText(NSString *text) {
     NSString *host = [rest componentsSeparatedByString:@"/"].firstObject;
     if (spotifyHost(host)) return publicWebURL([@"https://" stringByAppendingString:rest]);
     if (eevee) return nil;
-    return publicPage([rest componentsSeparatedByString:@"/"]);
+    return publicPage([rest componentsSeparatedByString:@"/"], nil);
 }
 
 NSURL *SGSpotifyLinkInSharedText(NSString *text) {

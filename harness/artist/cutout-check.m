@@ -12,17 +12,24 @@
 // stripe, and where the fill was it must show the fill. `baseline` only writes the PNGs of the drawings the cut-out
 // must leave alone, for a comparison against another build. With CUTOUT_PNG set, every drawing checked is written
 // there. Exits nonzero on the first failure (../harness-fail.h).
+#import <Metal/Metal.h>
 #import <UIKit/UIKit.h>
+#import <dlfcn.h>
+#import <objc/runtime.h>
 #import "../album/motion-player-double.h"
 #import "../harness-fail.h"
+#import "../harness-wait.h"
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Redesigned/Kit/SGRActionRow.h"
+#import "../shared/plain-check-stubs.h"
 #import "Redesigned/Kit/SGRHeaderInfo.h"
 #import "Redesigned/Kit/SGRPagePreview.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Artist/Artist.h"
 #import "Redesigned/Artist/ArtistHiddenReleases.h"
+#import "Redesigned/Artist/ArtistLogoEffect.h"
+#import "Redesigned/Artist/ArtistPhotoShape.h"
 
 #pragma mark - what the check does not compile
 
@@ -39,6 +46,14 @@ UIImage *SGPlaceholderArtwork(UIColor *tint) {
         UIRectFill(CGRectMake(0, 0, 64, 64));
     }];
 }
+
+// The Metal device the card's effect asks for, and the frames it draws (cutout-check.sh).
+static NSUInteger devicesMade, framesDrawn;
+id<MTLDevice> FixtureSystemDevice(void) {
+    devicesMade++;
+    return ((id<MTLDevice> (*)(void))dlsym(RTLD_DEFAULT, "MTLCreateSystemDefaultDevice"))();
+}
+void SGRProbeLogoFrame(SGRLogoEffectView *view, id<MTLTexture> texture, id<MTLCommandBuffer> buffer) { framesDrawn++; }
 
 #pragma mark - pixels
 
@@ -640,6 +655,159 @@ static void checkSettings(UINavigationController *nav) {
     NSLog(@"[harness] PASS the Artists card cuts its Play out of %@: %lu glyph pixels show the field", fill, (unsigned long)glyphPixels);
 }
 
+#pragma mark - the header's style and the logo's effect
+
+static NSUInteger effectsIn(UIView *view) {
+    NSUInteger count = [view isKindOfClass:SGRLogoEffectView.class];
+    for (UIView *sub in view.subviews) count += effectsIn(sub);
+    return count;
+}
+
+// The Header style, Logo effect and tilt rows, stored nowhere until picked, and the card's photo and logo as they say.
+static void checkLooks(UINavigationController *nav) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    for (NSString *key in @[SGRKeyArtistPhotoStyle, SGRKeyArtistLogoEffect, SGRKeyArtistLogoTilt]) HARNESS_CHECK(![defaults objectForKey:key]);
+    static const struct { SGRArtistPhotoStyle style; SGRLogoEffect effect; CGFloat aspect; __unsafe_unretained NSString *styleName, *effectName; } looks[] = {
+        {SGRArtistPhotoClassic, SGRLogoEffectOff, 0, @"Classic", @"Off"},
+        {SGRArtistPhotoPortrait, SGRLogoEffectChrome, 0.8, @"Portrait", @"Chrome"},
+        {SGRArtistPhotoCircle, SGRLogoEffectPearl, 1, @"Circle", @"Mother-of-pearl"},
+    };
+    for (size_t i = 0; i < sizeof(looks) / sizeof(looks[0]); i++) {
+        if (i) {
+            SGSetInt(SGRKeyArtistPhotoStyle, looks[i].style);
+            SGSetInt(SGRKeyArtistLogoEffect, looks[i].effect);
+        }
+        SGModPage *page = (SGModPage *)SGRArtistSettingsPage();
+        nav.viewControllers = @[page];
+        [nav.view layoutIfNeeded];
+        [page.view layoutIfNeeded];
+        SGModRow *style = nil, *effect = nil;
+        for (SGModSection *section in page.sections) for (SGModRow *row in section.rows) {
+            if ([row.title isEqual:@"Header style"]) style = row;
+            if ([row.title isEqual:@"Logo effect"]) effect = row;
+        }
+        SGModRow *tilt = rowWithKey(page, SGRKeyArtistLogoTilt);
+        if (![style.value() isEqual:looks[i].styleName] || ![effect.value() isEqual:looks[i].effectName])
+            HARNESS_FAIL(@"the rows read %@ and %@, not %@ and %@", style.value(), effect.value(), looks[i].styleName, looks[i].effectName);
+        HARNESS_CHECK([tilt.title isEqual:@"Reacts to tilt"] && tilt.defaultOn);
+        BOOL listed = NO;
+        UITableView *table = page.tableView;
+        for (NSInteger s = 0; s < table.numberOfSections; s++) for (NSInteger r = 0; r < [table numberOfRowsInSection:s]; r++) {
+            UITableViewCell *cell = [table.dataSource tableView:table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:r inSection:s]];
+            NSString *title = ((UIListContentConfiguration *)cell.contentConfiguration).text;
+            if ([cell.accessibilityHint containsString:@"(null)"]) HARNESS_FAIL(@"\"%@\" reads the hint \"%@\"", title, cell.accessibilityHint);
+            if (![title isEqual:tilt.title]) continue;
+            listed = YES;
+            HARNESS_CHECK(!cell.accessibilityHint && ((UISwitch *)cell.accessoryView).enabled);
+        }
+        if (listed != (looks[i].effect != SGRLogoEffectOff)) HARNESS_FAIL(@"%@: the tilt row is listed %d", looks[i].effectName, listed);
+
+        SGRPagePreview *card = cardIn(page.view);
+        UIView *artwork = withIdentifier(card, @"retrine.preview.header.artwork");
+        CGRect art = artwork.frame;
+        CGFloat width = artwork.superview.bounds.size.width;
+        HARNESS_CHECK(effectsIn(card) == (looks[i].effect != SGRLogoEffectOff));
+        if (looks[i].aspect ? fabs(art.size.width / art.size.height - looks[i].aspect) > 0.02 || fabs(CGRectGetMidX(art) - width / 2) > 1 || art.size.width > width / 2
+                            : CGRectGetMinX(art) != 0 || art.size.width != width)
+            HARNESS_FAIL(@"%@: the card's photo is at %@ in %.0f points", looks[i].styleName, NSStringFromCGRect(art), width);
+        shoot(card, [@"settings-look-" stringByAppendingString:looks[i].styleName]);
+    }
+    for (NSString *key in @[SGRKeyArtistPhotoStyle, SGRKeyArtistLogoEffect]) [defaults removeObjectForKey:key];
+    NSLog(@"[harness] PASS the header's style and the logo's effect: rows, defaults and the card");
+}
+
+static SGRLogoEffectView *effectIn(UIView *view) {
+    if ([view isKindOfClass:SGRLogoEffectView.class]) return (SGRLogoEffectView *)view;
+    for (UIView *sub in view.subviews) {
+        SGRLogoEffectView *found = effectIn(sub);
+        if (found) return found;
+    }
+    return nil;
+}
+
+// The app put away and back, which draws again whatever may draw, then the time of a dozen frames.
+static void expectNoFrames(NSString *when) {
+    NSUInteger before = framesDrawn;
+    for (NSNotificationName name in @[UIApplicationWillResignActiveNotification, UIApplicationDidBecomeActiveNotification])
+        [NSNotificationCenter.defaultCenter postNotificationName:name object:nil];
+    __block NSUInteger beats = 0;
+    NSTimer *beat = [NSTimer scheduledTimerWithTimeInterval:1.0 / 30 repeats:YES block:^(NSTimer *timer) { beats++; }];
+    HARNESS_AWAIT(beats >= 12);
+    [beat invalidate];
+    if (framesDrawn != before) HARNESS_FAIL(@"%@: the card drew %lu frames", when, (unsigned long)(framesDrawn - before));
+}
+
+static BOOL previewScrolls(id self, SEL _cmd) { return NO; }
+
+// The card's effect is one still frame, and Metal is asked for nothing while no logo of the card's is in sight.
+static void checkPreviewWork(UINavigationController *nav) {
+    // A preview kept at the page's top never leaves sight; with VoiceOver it scrolls away with the rows.
+    Method stays = class_getInstanceMethod(SGModPage.class, NSSelectorFromString(@"previewStays"));
+    HARNESS_CHECK(stays);
+    IMP keeps = method_setImplementation(stays, (IMP)previewScrolls);
+    SGSetEnabled(SGRKeyArtistLogo, NO);
+    SGSetInt(SGRKeyArtistLogoEffect, SGRLogoEffectChrome);
+    SGModPage *page = (SGModPage *)SGRArtistSettingsPage();
+    nav.viewControllers = @[page];
+    [nav.view layoutIfNeeded];
+    [page.view layoutIfNeeded];
+    SGRPagePreview *card = cardIn(page.view);
+    UITableView *table = page.tableView;
+    table.tableFooterView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 1, sgh_window.bounds.size.height)];
+    [sgh_window layoutIfNeeded];
+    void (^scroll)(BOOL) = ^(BOOL away) {
+        [table setContentOffset:CGPointMake(0, away ? CGRectGetMaxY(table.tableHeaderView.frame) : -table.adjustedContentInset.top) animated:NO];
+        [sgh_window layoutIfNeeded];
+        HARNESS_CHECK(CGRectIntersectsRect([card convertRect:card.bounds toView:nil], sgh_window.bounds) == !away);
+    };
+    expectNoFrames(@"logos off");
+    HARNESS_CHECK(!effectIn(card));
+    scroll(YES);
+    SGSetEnabled(SGRKeyArtistLogo, YES);
+    expectNoFrames(@"logos on, the card scrolled away");
+    if (devicesMade) HARNESS_FAIL(@"Metal was asked for with no logo in sight");
+
+    // In sight: its still frame, in the wordmark's place.
+    scroll(NO);
+    HARNESS_AWAIT(framesDrawn && effectIn(card) && [((UIImageView *)effectIn(card).superview).tintColor isEqual:UIColor.clearColor]);
+    HARNESS_CHECK(devicesMade == 1 && ![effectIn(card) valueForKey:@"link"]);
+    scroll(YES);
+    expectNoFrames(@"the card scrolled away with its frame drawn");
+    NSUInteger before = framesDrawn;
+    scroll(NO);
+    HARNESS_AWAIT(framesDrawn > before);
+    HARNESS_CHECK([((UIImageView *)effectIn(card).superview).tintColor isEqual:UIColor.clearColor]);
+
+    SGSetEnabled(SGRKeyArtistLogo, NO);
+    HARNESS_AWAIT(!effectIn(card));
+    expectNoFrames(@"logos off again");
+    before = framesDrawn;
+    SGSetEnabled(SGRKeyArtistLogo, YES);
+    HARNESS_AWAIT(framesDrawn > before && effectIn(card));
+
+    method_setImplementation(stays, keeps);
+    SGSetEnabled(SGRKeyArtistLogo, NO);
+    HARNESS_AWAIT(!effectIn(card));
+    [page.view setNeedsLayout];
+    [sgh_window layoutIfNeeded];
+    [table setContentOffset:CGPointMake(0, CGRectGetMaxY(table.tableHeaderView.frame)) animated:NO];
+    [page.view setNeedsLayout];
+    [sgh_window layoutIfNeeded];
+    HARNESS_CHECK(CGRectIntersectsRect([card convertRect:card.bounds toView:nil], sgh_window.bounds));
+    before = framesDrawn;
+    SGSetEnabled(SGRKeyArtistLogo, YES);
+    HARNESS_AWAIT(framesDrawn > before && effectIn(card));
+    // Off its place for the moment a jump of the page takes to lay out, and drawn again once back.
+    [table setContentOffset:CGPointMake(0, -table.adjustedContentInset.top) animated:NO];
+    [page.view setNeedsLayout];
+    [sgh_window layoutIfNeeded];
+    before = framesDrawn;
+    SGSetInt(SGRKeyArtistLogoEffect, SGRLogoEffectGold);
+    HARNESS_AWAIT(framesDrawn > before && [((UIImageView *)effectIn(card).superview).tintColor isEqual:UIColor.clearColor]);
+    for (NSString *key in @[SGRKeyArtistLogo, SGRKeyArtistLogoEffect]) [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
+    NSLog(@"[harness] PASS the card asks Metal for a still frame while its logo is in sight, and for nothing otherwise");
+}
+
 #pragma mark - hidden releases
 
 // The row's texts as the manager's table shows them.
@@ -702,18 +870,23 @@ static void checkHiddenReleases(UINavigationController *nav) {
     sgh_window.rootViewController = nav;
     [sgh_window makeKeyAndVisible];
     self.window = sgh_window;
-    dispatch_async(dispatch_get_main_queue(), ^{
+    // From a timer, not from the main queue, so waiting inside it lets that queue run.
+    [NSTimer scheduledTimerWithTimeInterval:0 repeats:NO block:^(NSTimer *timer) {
         BOOL baseline = [sgh_mode isEqualToString:@"baseline"];
         checkHeader(baseline);
         if (!baseline) {
             if ([sgh_mode isEqualToString:@"on"]) checkCapsule();
             checkSettings(nav);
-            if ([sgh_mode isEqualToString:@"off"]) checkHiddenReleases(nav);
+            if ([sgh_mode isEqualToString:@"off"]) {
+                checkPreviewWork(nav);
+                checkLooks(nav);
+                checkHiddenReleases(nav);
+            }
         }
         printf("PASS cut-out Play, %s\n", sgh_mode.UTF8String);
         fflush(NULL);
         exit(0);
-    });
+    }];
 }
 @end
 
@@ -725,6 +898,11 @@ static void checkHiddenReleases(UINavigationController *nav) {
 int main(int argc, char **argv) {
     @autoreleasepool {
         sgh_mode = argc > 1 ? @(argv[1]) : @"off";
+        // A run that failed part way leaves its settings behind.
+        [NSUserDefaults.standardUserDefaults removePersistentDomainForName:NSBundle.mainBundle.bundleIdentifier];
+        // Launched behind other windows the app is not active, and an inactive one draws no effect.
+        method_setImplementation(class_getInstanceMethod(UIApplication.class, @selector(applicationState)),
+                                 imp_implementationWithBlock(^NSInteger(id app) { return UIApplicationStateActive; }));
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ HARNESS_FAIL(@"timed out"); });
         return UIApplicationMain(argc, argv, nil, NSStringFromClass(CutOutApp.class));
     }

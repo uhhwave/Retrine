@@ -27,10 +27,11 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     "$SRC/Redesigned/Album/AlbumPlaysText.m" \
     "$SRC/Redesigned/Kit/SGRDiscView.m" \
     "$SRC/Redesigned/Album/AlbumPlaysPlace.m" "$SRC/Redesigned/Artist/ArtistSettings.m" "$SRC/Redesigned/Artist/ArtistHiddenReleases.m" \
+    "$SRC/Redesigned/Artist/ArtistLogoEffect.m" "$SRC/Redesigned/Artist/ArtistPhotoShape.m" -framework Metal -framework CoreMotion \
     "$SRC/Shared/Player/SGLastTrack.m" "$SRC/Shared/AnimatedArtwork/MotionSources.m" \
     "$SRC/Shared/LyricsSources/SGBoundedRequest.m" \
     "$SRC/Shared/AnimatedArtwork/SGMotionTicket.m" \
-    "$SRC/Settings/SGPage.m" "$SRC/Settings/SGPageStyle.m" "$SRC/Settings/SGModPage.m" "$SRC/Settings/SGSettingsSearch.m" "$SRC/Settings/SGSettingsIndex.m" "$SRC/Settings/SGGlowSwitch.m" \
+    "$SRC/Settings/SGPage.m" "$SRC/Settings/SGRestartBar.m" "$SRC/Settings/SGPageStyle.m" "$SRC/Settings/SGModPage.m" "$SRC/Settings/SGPictureCell.m" "$SRC/Redesigned/Kit/SGRMiniatures.m" "$SRC/Settings/SGSettingsSearch.m" "$SRC/Settings/SGSettingsIndex.m" "$SRC/Settings/SGGlowSwitch.m" \
     "$SRC/Settings/SGSourcesPage.m" \
     "$SRC/Core/SGLog.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGLocalize.m" "$SRC/Core/SGGlass.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGFlagForce.m" "$SRC/Core/SGUIMode.m" \
     "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" \

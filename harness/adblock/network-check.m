@@ -22,7 +22,9 @@ BOOL SGOfflineCompanionLoaded(void) { return NO; }
 BOOL SGOfflineBackupPatched(void) { return NO; }
 NSData *SGForceRemoteBool(NSData *data, NSString *scope, NSString *name) { return data; }
 NSData *SGPatchOfflineAccountAttributes(NSData *data, BOOL *recognized) { if (recognized) *recognized = NO; return data; }
-NSData *SGStripFeed(NSData *data) { return data; }
+NSData *SGStripFeed(NSURL *url, NSData *data, BOOL ads) { return data; }
+BOOL SGHomeHidesFeedSections(NSURL *url) { return NO; }
+BOOL SGHomeCheckSavedFeeds(void) { return NO; }
 
 @interface ProbeTask : NSURLSessionTask
 @property NSURLRequest *current;
@@ -179,7 +181,7 @@ static int chunkCosts(void) {
 - (void)stopLoading {}
 @end
 
-static int delegateSessions(void) {
+static int delegateSessions(NSString *path, NSData *hiddenBody) {
     int failed = 0;
     for (Class cls in @[SPTDataLoaderService.class, _TtC26Connectivity_HttpClientKit20HttpClientURLSession.class,
                         SPTCoreURLSessionDataDelegate.class]) {
@@ -190,24 +192,26 @@ static int delegateSessions(void) {
         NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
         configuration.protocolClasses = @[LocalProtocol.class];
         NSURLSession *session = [NSURLSession sessionWithConfiguration:configuration delegate:delegate delegateQueue:delegate.queue];
-        NSURLSessionDataTask *task = [session dataTaskWithURL:[NSURL URLWithString:@"https://spclient.wg.spotify.com/ads"]];
+        NSURL *url = [NSURL URLWithString:[@"https://spclient.wg.spotify.com" stringByAppendingString:path]];
+        NSURLSessionDataTask *task = [session dataTaskWithURL:url];
         NSUInteger blocked = blockedRequests, seen = seenRequests;
         [task resume];
         BOOL completed = dispatch_semaphore_wait(delegate.completed, dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC)) == 0;
         [session finishTasksAndInvalidate];
         BOOL invalidated = dispatch_semaphore_wait(delegate.invalidated, dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC)) == 0;
-        NSData *expected = SGHidden(SGKeyHideAds) ? [NSData data] : [@"ok" dataUsingEncoding:NSUTF8StringEncoding];
+        NSData *expected = SGHidden(SGKeyHideAds) ? hiddenBody : [@"ok" dataUsingEncoding:NSUTF8StringEncoding];
         BOOL passed = completed && invalidated && delegate.correctQueue && delegate.status == 200 && !delegate.error &&
             [delegate.body isEqual:expected] && [delegate.events isEqual:@[@"response", @"data", @"complete"]];
         if (SGHidden(SGKeyHideAds))
-            passed &= blockedRequests - blocked == 1 && seenRequests - seen == 1;
+            passed &= blockedRequests - blocked == 1 && seenRequests - seen == 1 &&
+                [[delegate.response valueForHTTPHeaderField:@"Content-Length"] isEqual:@(expected.length).stringValue];
         if (!passed) {
             NSLog(@"FAIL delegate %@: status=%ld events=%@ data=%@ error=%@ queue=%d completed=%d invalidated=%d",
                   cls, (long)delegate.status, delegate.events, delegate.body, delegate.error,
                   delegate.correctQueue, completed, invalidated);
             failed++;
         }
-        printf("delegate %s Hide ads=%d: %s\n", class_getName(cls), SGHidden(SGKeyHideAds), passed ? "PASS" : "FAIL");
+        printf("delegate %s %s Hide ads=%d: %s\n", class_getName(cls), path.UTF8String, SGHidden(SGKeyHideAds), passed ? "PASS" : "FAIL");
     }
     return failed ? EXIT_FAILURE : EXIT_SUCCESS;
 }
@@ -514,7 +518,8 @@ int main(void) {
         }
         if (getenv("REAL_SESSION")) {
             int result = realSession();
-            int delegates = delegateSessions();
+            int delegates = delegateSessions(@"/ads", [NSData data]);
+            delegates |= delegateSessions(@"/ad-logic/v3/config?test=1", [NSData dataWithBytes:"\x0a\x04none" length:6]);
             int fallbacks = delegateFallbacks();
             return result || delegates || fallbacks;
         }

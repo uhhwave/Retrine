@@ -87,6 +87,7 @@ static SGDJQueueNow *nowOf(SPTPlayerQueueImplementation *queue) {
     now.next = queue.nextTracks ?: @[];
     if (!state.track) return now;
     now.context = SGURIString(state.contextURI);
+    now.current = state.track;
     NSMutableDictionary<NSString *, SPTPlayerTrack *> *before = [NSMutableDictionary dictionaryWithObject:state.track forKey:state.track.UID];
     for (NSArray<SPTPlayerTrack *> *tracks in @[queue.prevTracks ?: @[], state.reverse ?: @[]])
         for (SPTPlayerTrack *track in tracks) if (track.UID) before[track.UID] = track;
@@ -98,11 +99,27 @@ static void answer(SPTask *task, void (^done)(NSError *)) {
     [task addCallback:^(id value) { dispatch_async(dispatch_get_main_queue(), ^{ done(nil); }); }];
     [task addErrorCallback:^(NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            SGLog(@"vitrine dj: Spotify refused a change of the queue: %@", error.localizedDescription);
+            SGLog(@"vitrine dj: Spotify refused a change of the queue: %@", SGErrorCode(error));
             done(error ?: [NSError errorWithDomain:@"VitrineDJ" code:0 userInfo:nil]);
         });
     }];
 }
+
+static void queueFrom(NSArray<NSString *> *songs, NSUInteger at, SGAccountScope *account, void (^done)(NSUInteger)) {
+    id<SGDJQueuePlayer> player = SGPlayer();
+    if (at == songs.count || !player || !account || account != SGAccountScope.current) { done(at); return; }
+    __block BOOL over = NO;
+    void (^once)(BOOL) = ^(BOOL added) {
+        if (over) return;
+        over = YES;
+        if (added) queueFrom(songs, at + 1, account, done);
+        else done(at);
+    };
+    answer([player addToQueue:[NSClassFromString(@"SPTPlayerTrack") trackWithURI:[NSURL URLWithString:songs[at]] andUID:nil]], ^(NSError *error) { once(!error); });
+    // Spotify can leave a command without an answer, as SGDJKeeper knows it.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 15 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ once(NO); });
+}
+void SGDJQueueSongs(NSArray<NSString *> *songs, void (^done)(NSUInteger)) { queueFrom(songs, 0, SGAccountScope.current, done); }
 
 @implementation SGDJPlayerQueue {
     __weak id _observed;

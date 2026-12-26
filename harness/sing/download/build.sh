@@ -11,5 +11,5 @@ xcrun clang -fobjc-arc -O1 -g -Wall -Werror -target $(uname -m)-apple-ios18.0-ma
     -isysroot "$(xcrun --sdk macosx --show-sdk-path)" \
     -iframework "$(xcrun --sdk macosx --show-sdk-path)/System/iOSSupport/System/Library/Frameworks" \
     -I shim -I "$SRC" main.m "$SRC/Shared/Sing/SGSingModel.m" "$SRC/Shared/ModelDownload/SGModelStore.m" "$SRC/Core/SGLocalize.m" \
-    -framework Foundation "$SRC/Core/SGDataRoot.m" -o "$OUT/download"
+    -framework Foundation -framework Network "$SRC/Core/SGDataRoot.m" -o "$OUT/download"
 echo "built $OUT/download"

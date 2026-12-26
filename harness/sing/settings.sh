@@ -18,6 +18,7 @@ program() {
     build "$OUT/sim.o" "$OUT/SpeedPitch.m" "$SRC/Shared/Player/SGTimePitch.m" "$SRC/Shared/Player/SGMixerLimit.m" "$SRC/Shared/Player/SGTrimSilence.m" \
         "$SING/SGSingModel.m" "$SRC/Shared/ModelDownload/SGModelStore.m" "$SING/SGSingLoader.m" "$SING/SGSingSeparator.m" "$SING/SGSingEngine.m" "$SING/SGSingStage.m" "$SING/SingParts.m" \
         "$SING/SGSingCommands.m" "$SRC/Core/SGDataRoot.m" "$SRC/Core/SGLocalize.m" \
+        "$SING/SGSingCache.m" "$SING/SGSingMasks.m" -lz -framework Network \
         "$SRC/Core/SGRebind.m" "$SRC/Core/SGLog.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGUIMode.m" "$SRC/Core/SGFlagForce.m" "$@" \
         -framework UIKit -framework QuartzCore -framework MediaPlayer -framework AudioToolbox -framework AVFoundation -framework Accelerate -framework CoreML -framework CoreMotion -framework Foundation
 }
@@ -26,5 +27,9 @@ program settings.m -o "$OUT/sing-settings"
 CFFIXED_USER_HOME="$(mktemp -d)" "$OUT/sing-settings"
 # SG_DRIVER has the stand-in for the voice model, which page.m sets.
 program page.m -o "$OUT/sing-page" -DSG_DRIVER=1 "$SING/SGStageView.m" "$SING/SGStageArt.m" "$SRC/Settings/SGPageStyle.m" "$SRC/Settings/SGPage.m" \
-    "$SRC/Core/SGViewTree.m" "$SRC/Core/SGGlass.m" "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" -framework CoreGraphics
+    "$SRC/../../harness/shared/settings-bars.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGGlass.m" "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" -framework CoreGraphics
 CFFIXED_USER_HOME="$(mktemp -d)" "$OUT/sing-page"
+program songs.m -o "$OUT/sing-songs"
+SONG_HOME=$(mktemp -d)
+trap 'rm -rf "$SONG_HOME"' EXIT
+CFFIXED_USER_HOME="$SONG_HOME" "$OUT/sing-songs"

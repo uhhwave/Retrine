@@ -1,4 +1,5 @@
 #import "Localization.h"
+#import "RetrineLook.h"
 #import "TrackExport.h"
 #import "ExportArtwork.h"
 #import "SupportLogExporter.h"
@@ -58,7 +59,8 @@ static void SAPPresent(UIViewController *modal) {
         }];
         if (registered) return;
     }
-    [host presentViewController:modal animated:YES completion:nil];
+    if ([modal isKindOfClass:UIAlertController.class]) SAPPresentAlert(host, (UIAlertController *)modal);
+    else [host presentViewController:modal animated:YES completion:nil];
 }
 
 static void SAPMessage(NSString *message) {

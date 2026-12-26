@@ -2,61 +2,27 @@
 #import "Draft.h"
 #import "SGPortContract.h"
 #import "Core/SGCore.h"
-#import <zlib.h>
 #import "clover_wgsl.h"
 #import <CommonCrypto/CommonDigest.h>
 
 
-static unsigned u16(const uint8_t *b) { return b[0] | (b[1] << 8); }
-static unsigned u32(const uint8_t *b) { return u16(b) | (u16(b+2) << 16); }
-
 // Read just the two draft files (optionally in one enclosing directory).
-// Central-directory sizes also work for archives using data descriptors.
 static NSDictionary *draftFiles(NSData *zip) {
-    const uint8_t *b = zip.bytes;
-    NSUInteger n = zip.length;
-    if (n < 22 || n > 8*1024*1024) return nil;
-    NSUInteger end = n-22;
-    while (u32(b+end) != 0x06054b50 || end+22+u16(b+end+20) != n) {
-        if (!end || n-end > 65557) return nil;
-        end--;
-    }
-    NSUInteger count = u16(b+end+10), offset = u32(b+end+16);
-    if (count > 128 || offset + u32(b+end+12) != end || u32(b+end+4)) return nil;
+    if (zip.length > CloverShaderBytes) return nil;
     NSMutableDictionary *files = [NSMutableDictionary dictionary];
-    NSString *parent = nil;
-    for (NSUInteger i=0; i<count; i++) {
-        if (offset+46 > end || u32(b+offset) != 0x02014b50) return nil;
-        const uint8_t *h = b+offset;
-        NSUInteger len = u16(h+28);
-        offset += 46 + len + u16(h+30) + u16(h+32);
-        if (offset > end) return nil;
-        NSString *name = [[NSString alloc] initWithBytes:h+46 length:len encoding:NSUTF8StringEncoding];
+    __block NSString *parent = nil;
+    __block BOOL valid = YES;
+    BOOL whole = CloverZipEntries(zip, ^(NSString *name, NSUInteger size, CloverZipRead read) {
         NSString *file = name.lastPathComponent;
-        if (![file isEqual:@"manifest.json"] && ![file isEqual:@"shader.wgsl"]) continue;
-        if ([name hasPrefix:@"__MACOSX/"]) continue;
-        if (files[file] || [name hasPrefix:@"/"] || [name.pathComponents containsObject:@".."] ||
-            (parent && ![parent isEqual:name.stringByDeletingLastPathComponent])) return nil;
-        parent = name.stringByDeletingLastPathComponent;
-        NSUInteger pos = u32(h+42), size = u32(h+24), packed = u32(h+20);
-        if (!size || size > ([file isEqual:@"manifest.json"] ? 16384 : 131072) ||
-            (u16(h+8)&1) || pos+30 > end || u32(b+pos) != 0x04034b50) return nil;
-        pos += 30 + u16(b+pos+26) + u16(b+pos+28);
-        if (pos+packed > end) return nil;
-        NSMutableData *out = [NSMutableData dataWithLength:size];
-        if (u16(h+10) == 0 && size == packed) memcpy(out.mutableBytes,b+pos,size);
-        else if (u16(h+10) == 8) {
-            z_stream stream = {.next_in=(Bytef *)(b+pos), .avail_in=(uInt)packed,
-                               .next_out=out.mutableBytes, .avail_out=(uInt)size};
-            if (inflateInit2(&stream,-MAX_WBITS) != Z_OK) return nil;
-            int status = inflate(&stream,Z_FINISH);
-            inflateEnd(&stream);
-            if (status != Z_STREAM_END || stream.total_out != size || stream.total_in != packed) return nil;
-        } else return nil;
-        if (crc32(0,out.bytes,(uInt)size) != u32(h+16)) return nil;
-        files[file] = out;
-    }
-    return files.count == 2 ? files : nil;
+        if (!valid || (![file isEqual:@"manifest.json"] && ![file isEqual:@"shader.wgsl"])) return;
+        NSString *folder = name.stringByDeletingLastPathComponent;
+        NSData *data = files[file] || (parent && ![parent isEqual:folder]) ||
+            size > ([file isEqual:@"manifest.json"] ? 16384 : 131072) ? nil : read();
+        parent = folder;
+        if (data) files[file] = data;
+        else valid = NO;
+    });
+    return whole && valid && files.count == 2 ? files : nil;
 }
 
 static NSString *const contract =
@@ -69,6 +35,8 @@ static NSString *const contract =
 " paramSlots:array<vec4f,4>, paramSlotsMore:array<vec4f,4>, safeArea:vec4f, isTablet:f32,\n"
 " aspectRatio:f32, pixelsPerPoint:f32, landscape:f32, tiltSmooth:vec2f, levelSmooth:f32, bassSmooth:f32,\n"
 " beatPhase:f32, beatConfidence:f32, tap:vec4f, tapElement:i32, sinceTouch:f32, tapCount:f32, newTaps:f32,\n"
+" touches:array<vec4f,4>, touchTimes:array<vec4f,4>, touchCount:f32, touchDown:f32, pinch:f32, downCount:f32, newDowns:f32,\n"
+" railRect:vec4f, railCorners:vec4f, railSelection:vec4f, railPress:vec4f, railPlane:f32, railFold:f32, railOrigin:f32,\n"
 "}\n"
 "@group(0) @binding(0) var<uniform> frame:CloverFrame;\n"
 "@group(0) @binding(1) var cloverSampler:sampler;\n"
@@ -158,8 +126,6 @@ static NSString *layoutCode(void) {
     NSMutableString *code = [NSMutableString string];
     for (NSUInteger i=0;i<names.count;i++)
         [code appendFormat:@"const CLOVER_ELEMENT_%@=%lui;\n",names[i],(unsigned long)i];
-    // The host exposes the actual cover but no stable title or transport views.
-    // Estimate their bands beneath it in portrait; absent elements have zero area.
     [code appendString:
     @"fn cloverRectSdf(uv:vec2f,r:vec4f,radius:f32)->f32 {"
     "if(any(r.zw<=vec2f(0))){return 10000.;}"
@@ -207,8 +173,8 @@ NSData *CloverDraftPackage(NSData *zip, NSString **problem) {
     NSString *source = [[NSString alloc] initWithData:files[@"shader.wgsl"] encoding:NSUTF8StringEncoding];
     if (![meta isKindOfClass:NSDictionary.class] || ![meta[@"contract"] isEqual:@1] ||
         ![meta[@"name"] isKindOfClass:NSString.class] || ![meta[@"name"] length] || [meta[@"name"] length]>40 ||
-        !source.length || [source containsString:@"\0"] || (meta[@"kind"] && ![meta[@"kind"] isEqual:@"player"])) {
-        *problem = SGL(@"clover.draft.source", @"Expected a Contract 1 player manifest and UTF-8 WGSL source."); return nil;
+        !source.length || [source containsString:@"\0"] || (meta[@"kind"] && ![@[@"player",@"tabbar",@"tab_bar",@"bar"] containsObject:meta[@"kind"]])) {
+        *problem = SGL(@"clover.draft.source", @"Expected a Contract 1 player or tab bar manifest and UTF-8 WGSL source."); return nil;
     }
     NSArray *uses = meta[@"uses"] ?: @[], *params = meta[@"params"] ?: @[];
     NSString *libraries = libraryCode(meta[@"libs"] ?: @[]);
@@ -246,7 +212,7 @@ NSData *CloverDraftPackage(NSData *zip, NSString **problem) {
         *problem = SGL(@"clover.draft.compile", @"WGSL compilation failed.");
         if ([source rangeOfString:@"\\b(cloverKey|frame\\s*\\.\\s*key)\\b" options:NSRegularExpressionSearch].length)
             *problem = [NSString stringWithFormat:SGL(@"clover.draft.feature", @"Unsupported draft feature: %@. Import a generated Workshop JSON instead."), @"cloverKey"];
-        if (error) SGLog(@"Clover: %s", error);
+        SGLog(@"Clover: WGSL compilation failed");
         if (error) clover_free(error);
         return nil;
     }

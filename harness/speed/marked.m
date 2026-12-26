@@ -122,6 +122,19 @@ static void checkStraight(void) {
     for (unsigned i = 0; i < block; ++i) HARNESS_CHECK(!left[i] && !right[i]);
 }
 
+void HarnessStartChange(void) {
+    HARNESS_CHECK(SGPlayerSpeedAllowed());
+    fixture = atomic_load(&music()->source);
+    SGPlayerSetStage(straight);
+    mode = Audible;
+    HARNESS_CHECK(SGTrySetPlayerSpeed(1.5));
+}
+
+void HarnessPlaySeconds(unsigned seconds) {
+    unsigned frames = seconds * rateOf(&music()->hardware);
+    for (unsigned i = 0; i < frames; i += block) HARNESS_CHECK(!deliver());
+}
+
 void HarnessMarked(void) {
     if (!SGPlayerSpeedAllowed()) {
         Output *o = music();

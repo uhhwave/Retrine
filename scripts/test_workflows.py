@@ -207,7 +207,7 @@ git() { [[ "$*" == 'rev-parse HEAD:vendor/clover-wgsl' ]] && echo "$TREE"; }
 
     def test_release_watchdog_only_watches_eligible_kits_before_last_hop(self):
         watchdog = self.jobs["runner-watchdog"]
-        self.assertEqual(self.wait, 480)
+        self.assertEqual(self.wait, 30)
         self.assertGreater(watchdog["timeout-minutes"] * 60, self.wait)
         self.assertEqual(watchdog["needs"], "release-please")
         self.assertEqual(watchdog["runs-on"], "ubuntu-latest")
@@ -257,8 +257,8 @@ git() { [[ "$*" == 'rev-parse HEAD:vendor/clover-wgsl' ]] && echo "$TREE"; }
 
     def test_release_watchdog_leaves_a_build_started_before_deadline_alone(self):
         elapsed, dispatches, cancellations = self.run_watchdog(
-            "macos-latest", "0", lambda seconds, dispatched: "in_progress" if seconds >= 400 else "queued")
-        self.assertGreaterEqual(elapsed, 400)
+            "macos-latest", "0", lambda seconds, dispatched: "in_progress" if seconds >= 20 else "queued")
+        self.assertGreaterEqual(elapsed, 20)
         self.assertLess(elapsed, self.wait)
         self.assertEqual(dispatches, [])
         self.assertEqual(cancellations, [])

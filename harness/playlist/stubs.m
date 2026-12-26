@@ -14,6 +14,9 @@ void SGMotionPoster(NSURL *file, void (^done)(UIImage *)) {
 // Shared/AlbumQueue/AlbumQueueMenu.x: the ⋯ menu's album queue is a part of a native menu, not of the page.
 void SGAlbumQueueMarkSource(UIView *view) {}
 UIView *SGRArtistPageOf(UIView *view) { return nil; }
+CGRect SGRNowPlayingCardFrameIn(UIView *host, CGFloat *radius) { return CGRectNull; }
+UIView *SGRInlineGlassSource(CGFloat *shift) { return nil; }
+void SGRRowPlaceMore(UIView *row, UIView *title) {}
 
 // SGPageStyle.m: the cover viewer is presented over whatever is on top of the harness's window.
 UIViewController *SGTopController(void) {

@@ -86,7 +86,7 @@ typedef enum {
 typedef struct {
     uint64_t blocks;        // processed
     uint64_t dry;           // passed through because a setting was being changed
-    uint64_t faults;        // came out not finite and were silenced
+    uint64_t faults;        // silenced for non-finite or runaway samples
     double averageMS;       // processing time of a block, a running average
     double peakMS;          // the longest since the peak was last taken
     double load;            // averageMS over the block's duration

@@ -99,6 +99,7 @@ UIViewController *SGHeadGesturesSettingsPage(void) {
         ^NSString *(double value) { return [NSString stringWithFormat:SGL(@"settings.headgestures.sensitivity.format", @"%ld%%"), lround(value)]; });
 
     // What the last try picked up, read out on its row until the next; a new page starts blank.
+    sensitivity.neutral = @100;
     SGModRow *tryRow = SGStatActionRow(SGL(@"settings.headgestures.try.title", @"Try it"), SGL(@"settings.headgestures.try.subtitle", @"Listens after the tone and says what it picked up"), ^NSString *{ return tried; }, ^{
         if (!page || page.trying || UIApplication.sharedApplication.applicationState == UIApplicationStateBackground || !headTracking()) return;
         tried = SGL(@"settings.headgestures.try.listening", @"Listening…");
@@ -124,18 +125,17 @@ UIViewController *SGHeadGesturesSettingsPage(void) {
         SGHeadGesturesTry(kTrySeconds, page.trying);
     });
 
-    SGModRow *forgetRow = SGActionRow(SGL(@"settings.headgestures.forget.title", @"Forget what it learned"), nil, ^{ forget(^{ [page refreshVisibility]; }); });
-    forgetRow.color = SGRed();
+    SGWithStyle(teach, SGActionStyleEdit);
+    SGModRow *forgetRow = SGEraseRow(SGL(@"settings.headgestures.forget.title", @"Forget what it learned"), nil, ^{ forget(^{ [page refreshVisibility]; }); });
     forgetRow.visible = ^BOOL { return anythingLearned(); };
     for (SGModRow *row in @[nodAction, shakeAction, chime, teach, sensitivity, tryRow, forgetRow]) row.waitsOn = SGKeyHeadGestures;
 
+    toggle.info = SGL(@"settings.headgestures.help", @"Play or pause also listens when a song is paused. The chime plays even in silent mode.");
+    chime.subtitle = SGL(@"settings.headgestures.chime.result", @"A rising pair of tones confirms a gesture. A low tone means it didn’t work.");
     SGHeadGesturesPage *shown = [[SGHeadGesturesPage alloc] initWithTitle:SGL(@"settings.headgestures.page.title", @"AirPods gestures") intro:nil sections:@[
         SGSection(nil, @[SGWithSymbol(toggle, @"airpods.pro")]),
         SGNotedSection(SGL(@"settings.headgestures.section.gestures", @"Gestures"), @[nodAction, shakeAction, chime],
-            SGL(@"settings.headgestures.section.gestures.footer", @"They work while Spotify plays through headphones that track head motion: AirPods Pro, AirPods (3rd "
-            "generation and later), AirPods Max and some Beats. Set to Play or pause, they listen with a song paused too. With the chime on, a "
-            "tone in the music confirms each, a rising pair when it worked and a low one when it did not, with the "
-            "iPhone on silent too. iOS asks once for Motion & Fitness access, which is how Spotify reads the movement.")),
+            SGL(@"settings.headgestures.requirements", @"Needs AirPods Pro, AirPods Max, AirPods 3 or later, or some Beats. iOS asks once for Motion & Fitness access.")),
         SGNotedSection(SGL(@"settings.headgestures.section.fit.header", @"Fit to you"), @[teach, sensitivity, tryRow, forgetRow],
             SGL(@"settings.headgestures.section.fit.footer", @"Teaching sets how big a move counts from five of your own, checked against 20 seconds of ordinary movement. Sensitivity scales that for both. Try it does "
             "nothing to the music, so you can tune it while a song plays.")),

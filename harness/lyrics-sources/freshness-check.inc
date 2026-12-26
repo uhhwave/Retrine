@@ -63,6 +63,102 @@ static NSDictionary *publishedRecord(NSString *track) {
     return [NSDictionary dictionaryWithContentsOfURL:offlineURL(track) error:nil];
 }
 
+static void checkCommunitySettlement(NSDate *now, NSMutableArray *replies, void (^reply)(NSUInteger, SGLyricsResult *, BOOL)) {
+    SGSetInt(SGKeyLyricsAskMode, 2);
+    SGSetInt(SGKeyLyricsTranslationLanguage, 18);
+    sg_testTranslations = YES;
+    NSDate *providerDate = [now dateByAddingTimeInterval:-600];
+    NSDictionary *translation = @{@"Words":@"번역"};
+    for (NSString *scenario in @[@"inline", @"held", @"retired", @"provider", @"refresh"]) {
+        BOOL immediate = [scenario isEqual:@"inline"];
+        BOOL provider = [scenario isEqual:@"provider"], refresh = [scenario isEqual:@"refresh"];
+        BOOL retired = [scenario isEqual:@"retired"];
+        sg_testTranslations = !refresh;
+        fetchClock = now;
+        SGLyricsSetOrder(provider || refresh ? @[@"musixmatch", @"netease"] : @[@"musixmatch"]);
+        [replies removeAllObjects];
+        NSString *song = sg_countTranslationTrack = fixtureTrackID();
+        SGLyricsResult *raw = madeUpLyrics(@"Words", provider || refresh ? SGKaraokeTimingLine : SGKaraokeTimingWords);
+        raw.fetchedAt = providerDate;
+        SGKaraokeLine *translated = [raw.karaokeLines.firstObject copy];
+        translated.translation = @"번역";
+        sg_translatedLines = @[translated];
+        sg_translationReply = nil;
+        sg_cachedTranslationReply = immediate || provider ? translation : nil;
+        NSUInteger starts = sg_translationStarts;
+        SGKaraokeRequestLyrics(song);
+        pumpUntil(^BOOL { return replies.count == (provider || refresh ? 2 : 1); });
+        reply(0, raw, NO);
+        drainReplies();
+        if (refresh) {
+            sg_testTranslations = YES;
+            setFixturePathStatus(nw_path_status_unsatisfied);
+            SGLyricsCacheSaveTranslations(song, @"ko", translation, [now dateByAddingTimeInterval:-29 * 86400]);
+            SGKaraokeReconcile(song, SGLyricsPlaybackInterest(song));
+            pumpUntil(^BOOL { return SGKaraokeLinesForTrack(song).firstObject.translation != nil; });
+            setFixturePathStatus(nw_path_status_satisfied);
+        } else HARNESS_CHECK(sg_translationStarts == starts + 1 && sg_translationReply);
+        sg_cachedTranslationReply = nil;
+        if (provider || refresh) {
+            HARNESS_CHECK([SGLyricsKeptAnswer(song) provisional] &&
+                [SGKaraokeLinesForTrack(song).firstObject.translation isEqual:@"번역"]);
+            if (provider) {
+                SGKaraokeLine *native = [raw.karaokeLines.firstObject copy];
+                native.timing = SGKaraokeTimingWords;
+                native.translation = @"원본";
+                native.translationLanguage = @"ko";
+                reply(1, SGLyricsResultWithLines(@[native], @"Provider"), NO);
+            } else {
+                fetchClock = [now dateByAddingTimeInterval:2 * 86400];
+                SGKaraokeReconcile(song, SGLyricsPlaybackInterest(song));
+                HARNESS_CHECK(sg_translationStarts == starts + 1 && sg_translationReply);
+                reply(1, nil, NO);
+            }
+            drainReplies();
+        }
+        HARNESS_CHECK(![SGLyricsKeptAnswer(song) provisional]);
+        HARNESS_CHECK(sg_translationStarts == starts + 1);
+        if (retired) SGLyricsPlaybackChanged(nil);
+        if (refresh) {
+            translated = [raw.karaokeLines.firstObject copy];
+            translated.translation = @"새 번역";
+            sg_translatedLines = @[translated];
+            sg_translationReply(@{@"Words":@"새 번역"});
+        } else if (!immediate && !provider) {
+            fetchClock = [now dateByAddingTimeInterval:60];
+            sg_translationReply(translation);
+        }
+        NSDictionary *saved = publishedRecord(song);
+        SGKaraokeLine *shown = SGKaraokeLinesForTrack(song).firstObject;
+        if (provider || retired) {
+            HARNESS_CHECK(shown.timing == SGKaraokeTimingWords && !saved[@"communityAt"]);
+            if (provider) HARNESS_CHECK([shown.translation isEqual:@"원본"] && [saved[@"lines"][0][@"translation"] isEqual:@"원본"]);
+            else HARNESS_CHECK(!shown.translation && !saved[@"lines"][0][@"translation"]);
+        } else {
+            NSString *expected = refresh ? @"새 번역" : @"번역";
+            HARNESS_CHECK([shown.translation isEqual:expected] && [saved[@"lines"][0][@"translation"] isEqual:expected]);
+            HARNESS_CHECK([saved[@"communityAt"] isEqual:fetchClock] && [saved[@"fetchedAt"] isEqual:providerDate]);
+            HARNESS_CHECK(!raw.communityAt && !raw.karaokeLines.firstObject.translation);
+            if (!refresh) {
+                forgetKeeper(song); SGLyricsForgetAnswer(song);
+                sg_translationReply = nil;
+                SGKaraokeRequestLyrics(song);
+                pumpUntil(^BOOL { return SGKaraokeLinesForTrack(song) != nil; });
+                HARNESS_CHECK([SGKaraokeLinesForTrack(song).firstObject.translation isEqual:@"번역"] && !sg_translationReply);
+                fetchClock = [fetchClock dateByAddingTimeInterval:31 * 86400];
+                SGKaraokeReconcile(song, SGLyricsPlaybackInterest(song));
+                HARNESS_CHECK(sg_translationReply && replies.count == 1);
+            }
+        }
+        SGKaraokeForgetLyrics(song);
+    }
+    sg_testTranslations = NO; sg_translationReply = nil; sg_translatedLines = nil; sg_countTranslationTrack = nil;
+    SGSetInt(SGKeyLyricsTranslationLanguage, 0);
+    SGSetInt(SGKeyLyricsAskMode, 0);
+    SGLyricsSetOrder(@[@"musixmatch"]);
+    puts("community settlement: inline and held replies, exact ages after reload, renewal, provider and retirement");
+}
+
 static void checkOfflineFreshness(void) {
     SGSetEnabled(SGKeyLyricsOffline, YES);
     SGSetInt(SGKeyLyricsAskMode, 0);
@@ -105,6 +201,96 @@ static void checkOfflineFreshness(void) {
         SGKaraokeForgetLyrics(track);
     }
     puts("freshness 1: independent fetch clock, touched eviction mtime, 30-day boundary, legacy bytes");
+    for (NSNumber *automatic in @[@NO, @YES]) {
+        NSString *disabled = fixtureTrackID();
+        SGLyricsResult *oldSource = linkedReply(@"NetEase");
+        oldSource.lineSource = @"netease";
+        oldSource.selection = @[@[@"netease"], @NO, @NO, @NO];
+        oldSource.fetchedAt = now;
+        if (automatic.boolValue) {
+            __block BOOL saved = NO;
+            SGLyricsStoreSaveAutomatic(disabled, oldSource, SGLyricsLease.new, NO, ^(SGBulkWrite result) {
+                HARNESS_CHECK(result == SGBulkWritten);
+                saved = YES;
+            });
+            pumpUntil(^BOOL { return saved; });
+        } else {
+            SGLyricsStoreSaveAnswer(disabled, oldSource.karaokeLines, oldSource.provider, oldSource, SGLyricsLease.new, nil, nil);
+        }
+        [replies removeAllObjects];
+        SGKaraokeRequestLyrics(disabled);
+        pumpUntil(^BOOL { return SGKaraokeLinesForTrack(disabled) != nil; });
+        HARNESS_CHECK([firstText(disabled) isEqual:@"NetEase"]);
+        reply(0, madeUpLyrics(@"Enabled lines", SGKaraokeTimingLine), NO);
+        HARNESS_CHECK([publishedRecord(disabled)[@"lineSource"] isEqual:@"musixmatch"] &&
+            [firstText(disabled) isEqual:@"Enabled lines"]);
+        forgetKeeper(disabled); SGLyricsForgetAnswer(disabled);
+        SGKaraokeRequestLyrics(disabled);
+        pumpUntil(^BOOL { return SGKaraokeLinesForTrack(disabled) != nil; });
+        HARNESS_CHECK([firstText(disabled) isEqual:@"Enabled lines"] && replies.count == 1);
+        SGKaraokeForgetLyrics(disabled);
+    }
+
+    NSString *renamed = needsPlayerMetadata = fixtureTrackID();
+    HarnessLyricsState *current = HarnessLyricsState.new;
+    current.track = listTrack(renamed, @"Playing");
+    sg_fixtureState = (id)current;
+    SGKaraokeRememberTrack((id)current.track, renamed);
+    seedOffline(renamed, SGKaraokeTimingWords, standard, now);
+    NSMutableDictionary *oldNames = [[NSDictionary dictionaryWithContentsOfURL:offlineURL(renamed) error:nil] mutableCopy];
+    oldNames[@"askedAs"] = @[@"Listed", @"Singer", @200];
+    HARNESS_CHECK([oldNames writeToURL:offlineURL(renamed) error:nil]);
+    [replies removeAllObjects];
+    __block NSUInteger pages = 0;
+    NSMutableArray *delegates = NSMutableArray.array;
+    dispatch_block_t page = ^{
+        HarnessDelegate *delegate = HarnessDelegate.new;
+        [delegates addObject:delegate];
+        SGLyricsTaskState *request = SGLyricsTaskState.new;
+        request.track = renamed;
+        request.pinGeneration = SGLyricsPinGeneration(renamed);
+        request.receivedAt = NSProcessInfo.processInfo.systemUptime;
+        finishSpotify(delegate, nil, nil, request, pageBody(madeUpLyrics(@"Native", SGKaraokeTimingLine), nil), nil, ^(NSError *error) {
+            HARNESS_CHECK(!error && [SGKaraokeLineText(SGKaraokeLinesFromBody(delegate.lastBody).firstObject) isEqual:@"Corrected"]);
+            pages++;
+        });
+    };
+    page();
+    pumpUntil(^BOOL { return replies.count || pages; });
+    HARNESS_CHECK(!pages && [firstText(renamed) isEqual:@"Offline words"]);
+    page();
+    drainReplies();
+    HARNESS_CHECK(!pages);
+    beforeFreshRename = page;
+    reply(0, madeUpLyrics(@"Corrected", SGKaraokeTimingLine), NO);
+    HARNESS_CHECK(!pages);
+    pumpUntil(^BOOL { return pages >= 3; });
+    HARNESS_CHECK([publishedRecord(renamed)[@"askedAs"][0] isEqual:@"Playing"] && pages == 3 &&
+        [firstText(renamed) isEqual:@"Corrected"]);
+    for (HarnessDelegate *delegate in delegates) HARNESS_CHECK(delegate.deliveries == 1);
+    SGKaraokeForgetLyrics(renamed);
+    sg_fixtureState = nil;
+    needsPlayerMetadata = nil;
+
+    for (NSNumber *duration in @[@210000, @201000]) {
+        NSString *song = fixtureTrackID();
+        NSString *clip = needsPlayerMetadata = fixtureTrackID();
+        HarnessLyricsTrack *audio = listTrack(song, @"Song"), *video = listTrack(clip, @"Clip");
+        audio.metadata = @{@"duration":@200000};
+        video.metadata = @{@"media.type":@"video", @"duration":duration, @"audio_association":audio.URI};
+        SGKaraokeRememberTrack((id)audio, song);
+        SGKaraokeRememberTrack((id)video, clip);
+        seedOffline(clip, SGKaraokeTimingWords, standard, now);
+        NSMutableDictionary *legacy = [[NSDictionary dictionaryWithContentsOfURL:offlineURL(clip) error:nil] mutableCopy];
+        legacy[@"credit"] = @"Musixmatch";
+        HARNESS_CHECK([legacy writeToURL:offlineURL(clip) error:nil]);
+        SGKaraokeRequestLyrics(clip);
+        pumpUntil(^BOOL { return SGKaraokeLinesForTrack(clip) != nil; });
+        HARNESS_CHECK([firstText(clip) isEqual:@"Offline words"] && SGKaraokeLinesTiming(SGKaraokeLinesForTrack(clip)) ==
+            (duration.integerValue == 210000 ? SGKaraokeTimingNone : SGKaraokeTimingWords));
+        SGKaraokeForgetLyrics(clip);
+        needsPlayerMetadata = nil;
+    }
     for (NSString *policy in @[@"superseded", SGLyricsCachePolicy]) {
         NSString *track = fixtureTrackID();
         seedOffline(track, SGKaraokeTimingWords, standard, [policy isEqual:@"superseded"] ? now :
@@ -321,9 +507,75 @@ static void checkOfflineFreshness(void) {
     HARNESS_CHECK(!replies.count && [SGKaraokeLinesForTrack(track).firstObject.translation isEqual:@"한국어"]);
     HARNESS_CHECK([translatedDisk[@"lines"][0][@"translation"] isEqual:@"한국어"] &&
                   [translatedDisk[@"selection"] isEqual:standard] && [translatedDisk[@"fetchedAt"] isEqual:now]);
+    NSDate *originalTranslation = fetchClock;
+    SGLyricsCacheSaveTranslations(track, @"ko", @{SGMusixmatchLineKey(@"Offline words"):@"한국어"}, originalTranslation);
+    forgetKeeper(track); SGLyricsForgetAnswer(track);
+    sg_translationReply = nil;
+    sg_translationContext = nil;
+    fetchClock = [now dateByAddingTimeInterval:31 * 24 * 60 * 60];
+    NSURL *host = [NSURL URLWithString:@"https://apic-appmobile.musixmatch.com/"];
+    NSHTTPURLResponse *down = [[NSHTTPURLResponse alloc] initWithURL:host statusCode:530 HTTPVersion:nil headerFields:nil];
+    for (NSUInteger i = 0; i < 3; i++) [SGLyricsRequestContext.new noteResponse:down error:nil];
+    HARNESS_CHECK(SGLyricsHostHealth(host.host) == SGLyricsHostDisabled);
+    sg_realCommunity = YES;
+    SGKaraokeRequestLyrics(track);
+    pumpUntil(^BOOL { return sg_translationContext.failed; });
+    HARNESS_CHECK(!replies.count && [SGKaraokeLinesForTrack(track).firstObject.translation isEqual:@"한국어"] &&
+        [publishedRecord(track)[@"communityAt"] isEqual:originalTranslation]);
+    sg_realCommunity = NO;
+    setFixturePathStatus(nw_path_status_unsatisfied);
+    SGLyricsResetHostRateLimits();
+    forgetKeeper(track); SGLyricsForgetAnswer(track);
+    SGKaraokeRequestLyrics(track);
+    pumpUntil(^BOOL { return SGKaraokeLinesForTrack(track) != nil; });
+    SGLyricsStoreDrainForTests();
+    drainReplies();
+    HARNESS_CHECK(!sg_translationReply && [SGKaraokeLinesForTrack(track).firstObject.translation isEqual:@"한국어"]);
+    setFixturePathStatus(nw_path_status_satisfied);
+    SGKaraokeReconcile(track, SGLyricsPlaybackInterest(track));
+    HARNESS_CHECK(sg_translationReply && !replies.count);
+    translated = [SGKaraokeLinesForTrack(track).firstObject copy];
+    translated.translation = @"새 번역";
+    sg_translatedLines = @[translated];
+    sg_translationReply(@{@"Offline words":@"새 번역"});
+    HARNESS_CHECK([SGKaraokeLinesForTrack(track).firstObject.translation isEqual:@"새 번역"] &&
+        [publishedRecord(track)[@"communityAt"] isEqual:fetchClock]);
+    SGKaraokeForgetLyrics(track);
+
+    sg_translationReply = nil;
+    SGSetInt(SGKeyLyricsTranslationLanguage, 7);
+    track = fixtureTrackID();
+    seedOffline(track, SGKaraokeTimingWords, standard, now);
+    SGKaraokeRequestLyrics(track);
+    pumpUntil(^BOOL { return SGKaraokeLinesForTrack(track) != nil; });
+    HARNESS_CHECK(!sg_translationReply && [SGKaraokeLinesForTrack(track).firstObject.translation isEqual:@"Saved English"]);
+    SGKaraokeForgetLyrics(track);
+
+    track = fixtureTrackID();
+    SGSetInt(SGKeyLyricsTranslationLanguage, 18);
+    fetchClock = now;
+    seedOffline(track, SGKaraokeTimingWords, standard, fetchClock);
+    setFixturePathStatus(nw_path_status_unsatisfied);
+    SGKaraokeRequestLyrics(track);
+    pumpUntil(^BOOL { return SGKaraokeLinesForTrack(track) != nil; });
+    SGLyricsStoreDrainForTests();
+    drainReplies();
+    SGKaraokeLine *offline = SGKaraokeLinesForTrack(track).firstObject;
+    HARNESS_CHECK(!offline.translation && !sg_translationReply);
+    NSDate *cachedAt = [fetchClock dateByAddingTimeInterval:-29 * 86400];
+    SGLyricsCacheSaveTranslations(track, @"ko", @{@"Offline words":@"저장됨"}, cachedAt);
+    translated = [offline copy]; translated.translation = @"저장됨";
+    sg_translatedLines = @[translated];
+    SGKaraokeReconcile(track, SGLyricsNewInterest(track, nil, nil));
+    pumpUntil(^BOOL { return SGKaraokeLinesForTrack(track).firstObject.translation != nil; });
+    HARNESS_CHECK(!sg_translationReply && !replies.count && [SGKaraokeLinesForTrack(track).firstObject.translation isEqual:@"저장됨"]);
+    HARNESS_CHECK([publishedRecord(track)[@"communityAt"] isEqual:cachedAt]);
+    setFixturePathStatus(nw_path_status_satisfied);
     sg_testTranslations = NO; sg_translationReply = nil; sg_translatedLines = nil;
     SGSetInt(SGKeyLyricsTranslationLanguage, 0);
     SGKaraokeForgetLyrics(track);
+    checkCommunitySettlement(now, replies, reply);
+    fetchClock = [now dateByAddingTimeInterval:60];
     puts("freshness 4: delivery-time language filter, translation write with original provenance");
 
     for (NSUInteger retirement = 0; retirement < 3; retirement++) {

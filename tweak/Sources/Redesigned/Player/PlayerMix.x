@@ -318,7 +318,7 @@ static UIImageView *stageImage(UIImage *image) {
     self.userInteractionEnabled = NO;
     self.accessibilityElementsHidden = YES;
     self.clipsToBounds = YES;
-    self.layer.cornerRadius = SGRRadiusArtwork;
+    self.layer.cornerRadius = SGRPlayerCoverRadius() * SGRPlayerCoverScale();
     self.layer.cornerCurve = kCACornerCurveContinuous;
     _outgoing = outgoing;
     _incoming = incoming;
@@ -329,6 +329,7 @@ static UIImageView *stageImage(UIImage *image) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    self.layer.cornerRadius = SGRPlayerCoverRadius() * SGRPlayerCoverScale();
     _outgoing.frame = self.bounds;
     _incoming.frame = self.bounds;
 }

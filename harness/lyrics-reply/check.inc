@@ -80,7 +80,47 @@ static void checkReplyKind(SGLyricsTaskKind kind, BOOL expired) {
     [f restore];
 }
 
+static void checkSlowPage(BOOL synced) {
+    RefinementFixture *f = RefinementFixture.new;
+    f.track = fixtureTrackID();
+    [f launch:0 keys:@[@"amll"] retireOnDelivery:NO];
+    HarnessDelegate *delegate = HarnessDelegate.new;
+    HarnessTask *task = HarnessTask.new;
+    NSURL *url = [NSURL URLWithString:[@"https://spclient.wg.spotify.com/color-lyrics/v2/track/" stringByAppendingString:f.track]];
+    task.currentRequest = task.originalRequest = [NSURLRequest requestWithURL:url];
+    SGLyricsTaskState *state = classify((id)task, [[NSHTTPURLResponse alloc] initWithURL:url statusCode:200 HTTPVersion:@"HTTP/2" headerFields:nil]);
+    state.receivedAt -= 4;
+    NSData *body = pageBody(madeUpLyrics(@"Native", synced ? SGKaraokeTimingLine : SGKaraokeTimingNone), nil);
+    __block NSUInteger ends = 0;
+    finishSpotify(delegate, nil, (id)task, state, body, nil, ^(NSError *error) { CHECK(!error); ends++; });
+    if (synced) pumpUntil(^BOOL { return ends != 0; });
+    else drainReplies();
+    CHECK(ends == synced);
+    [f reply:@"amll" track:f.track result:wordSheet(@"Finer") failed:NO];
+    pumpUntil(^BOOL { return ends && [firstText(f.track) isEqual:@"Finer"]; });
+    CHECK(ends == 1 && delegate.deliveries == 1);
+    CHECK([SGKaraokeLineText(SGKaraokeLinesFromBody(delegate.lastBody).firstObject) isEqual:synced ? @"Native" : @"Finer"]);
+    [f restore];
+}
+
+static void checkAlternateCopy(void) {
+    RefinementFixture *f = RefinementFixture.new;
+    SGLyricsAsk saved = SGLrcLibCopiesAsk;
+    SGLrcLibCopiesAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *)) {
+        done(wordSheet(@"I painted the lamp"));
+    };
+    [f launch:0 keys:@[@"lrclib"] retireOnDelivery:NO];
+    [f reply:@"lrclib" track:f.track result:wordSheet(@"I –ed the lamp") failed:NO];
+    pumpUntil(^BOOL { return [firstText(f.track) isEqual:@"I painted the lamp"]; });
+    CHECK([SGLyricsCreditFor(f.track) isEqual:@"LRCLIB"] && f.deliveries == 1);
+    SGLrcLibCopiesAsk = saved;
+    [f restore];
+}
+
 static void checkWordReplies(void) {
+    checkAlternateCopy();
+    checkSlowPage(YES);
+    checkSlowPage(NO);
     RefinementFixture *typed = RefinementFixture.new;
     typed.unnamed = YES;
     SGLyricsSetSourceTypes(@"amll", SGLyricsTypesWords);

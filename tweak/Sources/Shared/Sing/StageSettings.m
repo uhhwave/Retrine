@@ -17,7 +17,7 @@
 - (void)viewDidLoad {
     [super viewDidLoad];
     _stage = [[SGStageView alloc] initWithFrame:CGRectMake(0, 0, self.tableView.bounds.size.width, 0)];
-    self.tableView.tableHeaderView = _stage;
+    [self leadWithPreview:_stage below:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(stageStatusChanged) name:SGSingChangedNotification object:nil];
 }
 
@@ -26,86 +26,7 @@
     [self tick];
 }
 
-- (void)viewWillLayoutSubviews {
-    [super viewWillLayoutSubviews];
-    UITableView *table = self.tableView;
-    CGSize size = [_stage sizeThatFits:CGSizeMake(table.bounds.size.width, 0)];
-    if (CGSizeEqualToSize(_stage.bounds.size, size)) return;
-    _stage.frame = (CGRect){_stage.frame.origin, size};
-    table.tableHeaderView = _stage;
-}
-
 @end
-
-// The venue pictures fit in one horizontal strip; the widest word sets a lower bound for each column.
-static UITableViewCell *venueCell(NSString *title, NSArray<NSString *> *choices, void (^choose)(NSInteger)) {
-    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-    cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    cell.backgroundColor = SGCardBackground();
-    UILabel *heading = [UILabel new];
-    heading.text = title;
-    heading.font = SGTitleFont();
-    heading.textColor = SGPagePrimary();
-    heading.numberOfLines = 0;
-    UIScrollView *strip = [UIScrollView new];
-    strip.showsHorizontalScrollIndicator = NO;
-    UIStackView *cards = [UIStackView new];
-    cards.spacing = 8;
-    cards.alignment = UIStackViewAlignmentTop;
-    [strip addSubview:cards];
-    __weak UIStackView *weakCards = cards;
-    void (^select)(NSInteger) = ^(NSInteger index) {
-        for (UIButton *card in weakCards.arrangedSubviews) {
-            card.selected = card.tag == index;
-            card.imageView.layer.borderColor = SGAccentMark().CGColor;
-            card.imageView.layer.borderWidth = card.selected ? 2.5 : 0;
-        }
-    };
-    CGSize picture = CGSizeMake(72, 96);
-    [choices enumerateObjectsUsingBlock:^(NSString *choice, NSUInteger index, BOOL *stop) {
-        UIButtonConfiguration *configuration = UIButtonConfiguration.plainButtonConfiguration;
-        configuration.image = SGStageVenuePicture(index, picture);
-        configuration.imagePlacement = NSDirectionalRectEdgeTop;
-        configuration.imagePadding = 4;
-        configuration.titleLineBreakMode = NSLineBreakByWordWrapping;
-        configuration.titleAlignment = UIButtonConfigurationTitleAlignmentCenter;
-        UIFont *font = SGTitleFont();
-        configuration.attributedTitle = [[NSAttributedString alloc] initWithString:choice attributes:@{NSFontAttributeName:font}];
-        configuration.contentInsets = NSDirectionalEdgeInsetsMake(5, 5, 5, 5);
-        // The default corners grow with the text size and cut the title.
-        configuration.cornerStyle = UIButtonConfigurationCornerStyleFixed;
-        configuration.background.cornerRadius = 0;
-        UIButton *card = [UIButton buttonWithConfiguration:configuration primaryAction:[UIAction actionWithHandler:^(UIAction *action) {
-            choose(index);
-            select(index);
-        }]];
-        card.tag = index;
-        card.enabled = SGStageOn();
-        card.tintColor = SGPagePrimary();
-        card.imageView.layer.cornerRadius = picture.width * 0.12;
-        card.imageView.clipsToBounds = YES;
-        card.accessibilityLabel = [NSString stringWithFormat:@"%@, %@", title, choice];
-        CGFloat width = picture.width;
-        for (NSString *word in [choice componentsSeparatedByString:@" "]) width = MAX(width, ceil([word sizeWithAttributes:@{NSFontAttributeName:font}].width) + 2);
-        [card.widthAnchor constraintEqualToConstant:width + 10].active = YES;
-        [cards addArrangedSubview:card];
-    }];
-    select(SGStageVenueNow());
-    UIStackView *stack = [[UIStackView alloc] initWithArrangedSubviews:@[heading, strip]];
-    stack.axis = UILayoutConstraintAxisVertical;
-    stack.spacing = 10;
-    stack.translatesAutoresizingMaskIntoConstraints = cards.translatesAutoresizingMaskIntoConstraints = NO;
-    [cell.contentView addSubview:stack];
-    UILayoutGuide *content = strip.contentLayoutGuide, *bounds = cell.contentView.layoutMarginsGuide;
-    [NSLayoutConstraint activateConstraints:@[
-        [stack.topAnchor constraintEqualToAnchor:bounds.topAnchor], [stack.bottomAnchor constraintEqualToAnchor:bounds.bottomAnchor],
-        [stack.leadingAnchor constraintEqualToAnchor:bounds.leadingAnchor], [stack.trailingAnchor constraintEqualToAnchor:bounds.trailingAnchor],
-        [cards.topAnchor constraintEqualToAnchor:content.topAnchor], [cards.bottomAnchor constraintEqualToAnchor:content.bottomAnchor],
-        [cards.leadingAnchor constraintEqualToAnchor:content.leadingAnchor], [cards.trailingAnchor constraintEqualToAnchor:content.trailingAnchor],
-        [cards.heightAnchor constraintEqualToAnchor:strip.frameLayoutGuide.heightAnchor],
-    ]];
-    return cell;
-}
 
 static NSString *percent(double value) {
     return [NSString stringWithFormat:SGL(@"settings.karaoke.status.download_percent", @"%.0f%%"), value];
@@ -117,6 +38,7 @@ static SGModRow *numberRow(NSString *title, NSString *key, double low, double hi
         SGStageChanged();
     }, format);
     row.waitsOn = SGKeyStage;
+    row.searchIdentifier = key;
     return row;
 }
 
@@ -131,6 +53,7 @@ UIViewController *SGStageSettingsPage(BOOL linksToKaraoke) {
     SGModRow *status = SGStatActionRow(SGL(@"settings.stage.status", @"Status"), nil, ^NSString *{ return SGStageStatusText(); }, ^{
         SGPresentInformation(page, SGL(@"settings.stage.title", @"Stage"), SGStageStatusDetail() ?: SGStageStatusText());
     });
+    SGWithStyle(status, SGActionStylePlain);
     status.visible = ^BOOL {
         SGSingState state = SGStageCurrentState();
         return state != SGSingStateOff && state != SGSingStateSinging;
@@ -138,14 +61,12 @@ UIViewController *SGStageSettingsPage(BOOL linksToKaraoke) {
     // By SGStageVenue's numbers.
     NSString *title = SGL(@"settings.stage.venue", @"Venue");
     NSArray *choices = @[SGL(@"common.off", @"Off"), SGL(@"settings.stage.voice_only", @"Voice only"), SGL(@"settings.stage.studio", @"Studio"), SGL(@"settings.stage.club", @"Club"), SGL(@"settings.stage.hall", @"Concert hall"), SGL(@"settings.stage.open_air", @"Open air")];
-    SGModRow *venue = SGStatRow(title, nil);
-    venue.cell = ^UITableViewCell *(UITableView *table) {
-        return venueCell(title, choices, ^(NSInteger index) {
-            SGSetInt(SGKeyStageVenue, index);
-            SGStageChanged();
-            [page.stage refresh];
-        });
-    };
+    SGModRow *venue = SGPictureRow(title, choices, ^NSInteger { return SGStageVenueNow(); }, ^(NSInteger index) {
+        SGSetInt(SGKeyStageVenue, index);
+        SGStageChanged();
+        [page.stage refresh];
+    }, ^UIImage *(NSInteger index, CGSize size) { return SGStageVenuePicture((SGStageVenue)index, size); });
+    venue.searchIdentifier = SGKeyStageVenue;
     venue.waitsOn = SGKeyStage;
     SGModRow *head = SGOptionRow(SGL(@"settings.stage.tracking", @"Head tracking"), SGL(@"settings.stage.tracking_note", @"With AirPods, the stage stays in place as you turn your head"), SGKeyStageHead);
     head.changed = ^(BOOL value) {
@@ -156,31 +77,25 @@ UIViewController *SGStageSettingsPage(BOOL linksToKaraoke) {
     SGModRow *front = numberRow(SGL(@"settings.stage.recenter", @"Recenter"), SGKeyStageFront, 5, 60, 1, ^NSString *(double value) { return [NSString stringWithFormat:SGL(@"settings.spatial.front.format", @"After %.0f s"), value]; });
     front.waitsOn = SGKeyStageHead;
     head.visible = front.visible = ^BOOL { return SGStageHeadAvailable(); };
-    SGModRow *model = SGStatRow(SGL(@"settings.karaoke.model.row.title", @"Voice model"), nil);
-    __block SGSingModelPicker *picker = nil;
-    model.cell = ^UITableViewCell *(UITableView *table) {
-        if (!picker) picker = [[SGSingModelPicker alloc] initWithChange:^{
-            // Stage's switch goes off with a removed model, and the parts drawn follow the chosen one.
-            [page.tableView reloadData];
-            [page.stage refresh];
-        }];
-        picker.instrumentsLine = SGL(@"settings.stage.instruments", @"Separates voice, drums, bass and other");
-        [picker refresh];
-        return picker;
-    };
+    SGModRow *model = SGSingModelRow(SGL(@"settings.stage.instruments", @"Separates voice, drums, bass and other"), ^{
+        [page.tableView reloadData];
+        [page.stage refresh];
+    });
+    model.searchExcluded = YES;
     SGModRow *width = numberRow(SGL(@"settings.stage.width", @"Stereo width"), SGKeyStageWidth, 0, 200, 5, ^NSString *(double value) { return percent(value); });
+    width.neutral = @100;
+    SGModRow *echo = numberRow(SGL(@"settings.stage.echo", @"Echo"), SGKeyStageRoom, 0, 100, 5, ^NSString *(double value) { return percent(value); });
+    echo.neutral = @50;
     NSMutableArray<SGModSection *> *sections = [NSMutableArray arrayWithObjects:
-        SGNotedSection(nil, @[on, status, venue,
-            numberRow(SGL(@"settings.stage.echo", @"Echo"), SGKeyStageRoom, 0, 100, 5, ^NSString *(double value) { return percent(value); }),
-            width,
-        ], SGL(@"settings.stage.battery", @"Best with headphones. Uses more battery and can warm the iPhone.")),
+        SGNotedSection(nil, @[on, status, venue, echo, width], SGL(@"settings.stage.battery", @"Best with headphones. Uses more battery and can warm the iPhone.")),
         SGNotedSection(nil, @[head, front],
                        SGL(@"settings.stage.headphones", @"Needs AirPods Pro, AirPods Max, or AirPods 3 or later. If you stay turned away this long, the stage moves in front of you again.")),
-        SGNotedSection(SGL(@"settings.karaoke.model.row.title", @"Voice model"), @[model], SGL(@"settings.stage.shared", @"Karaoke uses this model too.")),
+        SGNotedSection(model.title, @[model], SGL(@"settings.stage.shared", @"Karaoke uses this model too.")),
         nil];
     if (linksToKaraoke) {
         SGModRow *karaoke = SGPageRow(SGL(@"settings.karaoke.title", @"Karaoke"), ^UIViewController *{ return SGSingSettingsPage(); });
         SGSearchIdentified(karaoke, @"page.sing");
+        karaoke.searchLinkOnly = YES;
         karaoke.subtitle = SGL(@"settings.stage.karaoke", @"The levels of the vocals and the instruments");
         karaoke.value = ^NSString *{ return SGSingSummary(); };
         [sections addObject:SGSection(nil, @[karaoke])];

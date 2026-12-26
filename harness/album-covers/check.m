@@ -5,6 +5,7 @@
 #import "Shared/SpotifyMetadata/SGSpotifyMetadata.h"
 #import <ImageIO/ImageIO.h>
 #import "Shared/Player/SGLastTrack.h"
+#import "../prefs/last-track-account.h"
 #import "Shared/Player/PlayerState.h"
 #import "Redesigned/Kit/SGRPlayingBarsView.h"
 #import <objc/runtime.h>

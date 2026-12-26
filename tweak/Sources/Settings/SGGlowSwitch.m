@@ -196,7 +196,7 @@ static CAShapeLayer *newStroke(CGFloat width) {
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     [NSNotificationCenter.defaultCenter removeObserver:self name:UIApplicationWillEnterForegroundNotification object:nil];
-    if (self.window) [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(updateMotion) name:UIApplicationWillEnterForegroundNotification object:nil];
+    if (self.window) [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(paint) name:UIApplicationWillEnterForegroundNotification object:nil];
     [self updateMotion];
 }
 

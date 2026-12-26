@@ -1,0 +1,134 @@
+#import "App/About/Updater/SGUpdaterKit.h"
+#import "App/About/About.h"
+#import "../harness-fail.h"
+#import <objc/runtime.h>
+
+static NSURL *root, *fixture;
+static NSBundle *reinstalled;
+static NSDictionary *pins;
+static NSString *const version = @"1.2.3-beta.2";
+
+@implementation SGUpdateRelease
+@end
+
+NSArray<SGUpdateRelease *> *SGUpdateReleases(void) {
+    SGUpdateRelease *release = [SGUpdateRelease new];
+    release.version = version;
+    release.url = @"https://github.com/oneulddu/Retrine/releases/tag/v1.2.3-beta.2";
+    release.kitDigests = pins;
+    return @[release];
+}
+
+@interface Fixture : NSURLProtocol
+@end
+
+@implementation Fixture
++ (NSBundle *)installedBundle { return reinstalled; }
++ (BOOL)canInitWithRequest:(NSURLRequest *)request { return YES; }
++ (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)request { return request; }
+- (void)startLoading {
+    NSURL *url = self.request.URL;
+    NSString *expected = @"https://github.com/oneulddu/Retrine/releases/download/v1.2.3-beta.2/retrine-prebuilt-kit.tar.gz";
+    HARNESS_CHECK([url.absoluteString isEqual:expected] || [url.absoluteString isEqual:[expected stringByAppendingString:@".sha256"]]);
+    NSData *bytes = [NSData dataWithContentsOfURL:[fixture URLByAppendingPathComponent:url.lastPathComponent]];
+    HARNESS_CHECK(bytes);
+    NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:url statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:nil];
+    [self.client URLProtocol:self didReceiveResponse:response cacheStoragePolicy:NSURLCacheStorageNotAllowed];
+    [self.client URLProtocol:self didLoadData:bytes];
+    [self.client URLProtocolDidFinishLoading:self];
+}
+- (void)stopLoading {}
++ (NSURLSessionConfiguration *)fixtureConfiguration {
+    NSURLSessionConfiguration *config = NSURLSessionConfiguration.defaultSessionConfiguration;
+    config.protocolClasses = @[Fixture.class];
+    return config;
+}
+@end
+
+static NSURL *path(NSString *name) { return [root URLByAppendingPathComponent:name]; }
+
+static NSDictionary *metadata(NSURL *folder) {
+    NSDictionary *values = [NSDictionary dictionaryWithContentsOfURL:[folder URLByAppendingPathComponent:@"digests.plist"] error:NULL];
+    HARNESS_CHECK(values.count == 2);
+    return values;
+}
+
+static NSURL *work(NSString *name) {
+    NSURL *dir = path(name);
+    HARNESS_CHECK([NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:NULL]);
+    return dir;
+}
+
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        root = [NSURL fileURLWithPath:@(argv[1]) isDirectory:YES];
+        HARNESS_CHECK([NSBundle.mainBundle.bundleURL.path isEqual:path(@"installed").path]);
+        Method config = class_getClassMethod(NSURLSessionConfiguration.class, @selector(ephemeralSessionConfiguration));
+        Method mock = class_getClassMethod(Fixture.class, @selector(fixtureConfiguration));
+        method_exchangeImplementations(config, mock);
+        HARNESS_CHECK([SGUpdaterIPAVersion(path(@"local.ipa")) isEqual:@"9.1.90"]);
+        for (NSString *name in @[@"encrypted", @"shared-encrypted", @"other", @"link", @"escape", @"collision", @"crc"]) {
+            if (SGUpdaterIPAVersion(path([name stringByAppendingString:@".ipa"]))) HARNESS_FAIL(@"accepted %@", name);
+        }
+        NSProgress *progress = [NSProgress progressWithTotalUnitCount:0];
+        NSString *bundle = @"com.spotify.client";
+        fixture = path(@"valid");
+        NSDictionary *valid = metadata(fixture);
+        pins = valid;
+        NSURL *clone = work(@"clone");
+        NSURL *app = SGUpdaterStage(version, nil, bundle, YES, YES, clone, progress);
+        if (!app) HARNESS_FAIL(@"clone: %@", progress.localizedAdditionalDescription);
+        HARNESS_CHECK([progress.userInfo[SGUpdaterSpotifyWidgetKey] boolValue]);
+        HARNESS_CHECK([progress.userInfo[SGUpdaterOmittedPluginsKey] containsObject:@"Unsupported.appex"]);
+        NSURL *signature = [app URLByAppendingPathComponent:@"_CodeSignature"];
+        HARNESS_CHECK([NSFileManager.defaultManager createDirectoryAtURL:signature withIntermediateDirectories:NO attributes:nil error:NULL]);
+        HARNESS_CHECK([@"signed" writeToURL:[signature URLByAppendingPathComponent:@"CodeResources"]
+                                 atomically:YES encoding:NSUTF8StringEncoding error:NULL]);
+        HARNESS_CHECK(SGUpdaterPackage(app, clone, progress));
+        HARNESS_CHECK(SGUpdaterStage(version, nil, @"app.example.player", YES, YES, work(@"changed"), progress));
+        HARNESS_CHECK(SGUpdaterStage(version, nil, bundle, YES, NO, work(@"wildcard"), progress));
+        HARNESS_CHECK([progress.userInfo[SGUpdaterSpotifyWidgetKey] isEqual:@NO]);
+        HARNESS_CHECK([progress.userInfo[SGUpdaterOmittedPluginsKey] containsObject:@"WidgetExtension.appex"]);
+        NSURL *without = SGUpdaterStage(version, nil, bundle, NO, NO, work(@"free"), progress);
+        HARNESS_CHECK(without && ![NSFileManager.defaultManager fileExistsAtPath:[without URLByAppendingPathComponent:@"PlugIns"].path]);
+        HARNESS_CHECK([progress.userInfo[SGUpdaterSpotifyWidgetKey] isEqual:@NO]);
+        NSURL *base = work(@"base");
+        NSURL *local = SGUpdaterStage(version, path(@"local.ipa"), @"app.example.player", NO, NO, base, progress);
+        if (!local) HARNESS_FAIL(@"local: %@", progress.localizedAdditionalDescription);
+        reinstalled = [NSBundle bundleWithURL:local];
+        HARNESS_CHECK([reinstalled.bundleURL.path isEqual:local.path]);
+        Method host = class_getClassMethod(NSBundle.class, @selector(mainBundle));
+        Method staged = class_getClassMethod(Fixture.class, @selector(installedBundle));
+        method_exchangeImplementations(host, staged);
+        NSURL *upgraded = SGUpdaterStage(version, nil, @"app.example.player", YES, NO, work(@"upgrade"), progress);
+        method_exchangeImplementations(host, staged);
+        if (!upgraded) HARNESS_FAIL(@"upgrade: %@", progress.localizedAdditionalDescription);
+        HARNESS_CHECK(SGUpdaterStage(version, path(@"local.ipa"), bundle, YES, NO, work(@"local-ext"), progress));
+        HARNESS_CHECK(!SGUpdaterStage(@"2.0.0", nil, bundle, NO, NO, work(@"unknown"), progress));
+        fixture = path(@"replacement");
+        HARNESS_CHECK(!SGUpdaterStage(version, nil, bundle, NO, NO, work(@"reject-replaced"), progress));
+        fixture = path(@"valid");
+        NSDictionary *alternate = metadata(path(@"replacement"));
+        for (NSString *key in valid) {
+            NSMutableDictionary *mismatched = [valid mutableCopy];
+            mismatched[key] = alternate[key];
+            pins = mismatched;
+            HARNESS_CHECK(!SGUpdaterStage(version, nil, bundle, NO, NO, work([@"reject-" stringByAppendingString:key]), progress));
+        }
+        pins = nil;
+        HARNESS_CHECK(!SGUpdaterStage(version, nil, bundle, NO, NO, work(@"legacy"), progress));
+        for (NSString *name in @[@"checksum", @"digest", @"version", @"traversal", @"symlink"]) {
+            fixture = path(name);
+            pins = metadata(fixture);
+            if (SGUpdaterStage(version, nil, bundle, NO, NO, work([@"reject-" stringByAppendingString:name]), progress))
+                HARNESS_FAIL(@"accepted %@", name);
+        }
+        fixture = path(@"valid");
+        pins = valid;
+        [progress cancel];
+        HARNESS_CHECK(!SGUpdaterStage(version, nil, bundle, NO, NO, work(@"cancel"), progress));
+        HARNESS_CHECK(!SGUpdaterPackage(local, base, progress));
+        method_exchangeImplementations(config, mock);
+        puts("Updater kit: official release URL, pinned asset pair, manifest, checksums, archive paths, encrypted and malformed IPAs, cancellation passed");
+    }
+}

@@ -5,6 +5,10 @@ extern void finishLogoDismissal(UINavigationController *, BOOL);
 extern NSProgress *importLogoDraft(UIViewController *, NSURL *);
 #import <UIKit/UIGestureRecognizerSubclass.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <ImageIO/ImageIO.h>
+#import "Redesigned/Kit/SGRLogoTrim.h"
+#import "Redesigned/Kit/SGRLogoPicture.h"
+#import "Redesigned/ArtworkStudio/SGRArtworkStudio.h"
 
 static UIButton *logoButton(UIView *parent, NSString *title) {
     if ([parent isKindOfClass:UIButton.class] && [[(UIButton *)parent configuration].title isEqual:title]) return (UIButton *)parent;
@@ -240,6 +244,85 @@ static void verifyInvisibleDraft(UIViewController *root, SGRHeaderInfo *info, NS
     HARNESS_CHECK(stored.revisionID && stored.adjustments.scale == 2 && [stored remove:nil]);
     HARNESS_AWAIT(![info valueForKey:@"titleImage"]);
 }
+static void verifyMovingChoice(UIViewController *root, SGRHeaderInfo *info, NSString *uri) {
+    NSURL *pick = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    CGImageDestinationRef gif = CGImageDestinationCreateWithURL((__bridge CFURLRef)pick, CFSTR("com.compuserve.gif"), 3, NULL);
+    HARNESS_CHECK(gif);
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = 1;
+    format.opaque = NO;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(100, 50) format:format];
+    for (NSInteger frame = 0; frame < 3; frame++) {
+        UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+            if (!frame) return;
+            [UIColor.redColor setFill];
+            UIRectFill(CGRectMake(frame == 1 ? 10 : 60, 10, 30, 30));
+        }];
+        NSDictionary *props = @{(id)kCGImagePropertyGIFDictionary:@{(id)kCGImagePropertyGIFUnclampedDelayTime:@0.1}};
+        CGImageDestinationAddImage(gif, image.CGImage, (__bridge CFDictionaryRef)props);
+    }
+    HARNESS_CHECK(CGImageDestinationFinalize(gif));
+    CFRelease(gif);
+    info.chooseLogo();
+    HARNESS_AWAIT(root.presentedViewController.viewIfLoaded.window && !root.presentedViewController.isBeingPresented);
+    UIViewController *sheet = [(UINavigationController *)root.presentedViewController topViewController];
+    importLogoDraft(sheet, pick);
+    HARNESS_AWAIT(sheet.navigationItem.rightBarButtonItem.enabled);
+    SGRLogoTrimView *crop = (id)veilFind(sheet.view, @"SGRLogoTrimView");
+    HARNESS_CHECK(fabs(crop.trim.size.width - 0.8) < 0.001 && fabs(crop.trim.size.height - 0.6) < 0.001);
+    UIAccessibilityElement *left = crop.accessibilityElements.firstObject;
+    [left accessibilityDecrement];
+    HARNESS_CHECK(fabs(CGRectGetMinX(crop.trim) - 0.12) < 0.001);
+    UIColorWell *well = (id)veilFind(sheet.view, @"UIColorWell");
+    HARNESS_CHECK(well.enabled);
+    well.selectedColor = UIColor.greenColor;
+    [well sendActionsForControlEvents:UIControlEventValueChanged];
+    UISlider *size = [sheet valueForKey:@"size"], *place = [sheet valueForKey:@"place"];
+    size.value = 0.75;
+    place.value = -1;
+    [size sendActionsForControlEvents:UIControlEventValueChanged];
+    UIBarButtonItem *save = sheet.navigationItem.rightBarButtonItem;
+    [UIApplication.sharedApplication sendAction:save.action to:save.target from:save forEvent:nil];
+    HARNESS_AWAIT(!root.presentedViewController && info.titleImageView.image);
+    BOOL album = [uri hasPrefix:@"spotify:album:"];
+    NSString *lookID = album ? SGRAlbumLogoLookID(uri, SGAlbumLogoRevisions(nil)[uri]) :
+        [SGArtistLogoEdit beginForArtist:uri error:nil].revisionID;
+    NSURL *saved = SGRLogoFolder(lookID);
+    HARNESS_CHECK(saved && [NSFileManager.defaultManager fileExistsAtPath:saved.path]);
+    [info layoutIfNeeded];
+    UIView *slot = info.titleImageView.superview;
+    HARNESS_CHECK(CGRectGetMidX(slot.frame) < CGRectGetMidX(info.bounds) && slot.bounds.size.height <= 75);
+    NSData *first = logoDrawing(slot);
+    __block BOOL greenLeft = NO, greenRight = NO;
+    HARNESS_AWAIT((^BOOL{
+        NSData *paint = logoDrawing(slot);
+        NSUInteger width = ceil(slot.bounds.size.width), height = ceil(slot.bounds.size.height);
+        const uint8_t *pixels = paint.bytes;
+        for (NSUInteger x = 0; x < width; x++) {
+            const uint8_t *pixel = pixels + 4 * (height / 2 * width + x);
+            if (pixel[1] > 220 && pixel[0] < 30) {
+                greenLeft |= x < width / 3;
+                greenRight |= x > width * 2 / 3;
+            }
+        }
+        return greenLeft && greenRight && ![paint isEqual:first];
+    })());
+    info.chooseLogo();
+    HARNESS_AWAIT(root.presentedViewController.viewIfLoaded.window);
+    sheet = [(UINavigationController *)root.presentedViewController topViewController];
+    [logoButton(sheet.view, @"Edit Logo") sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_AWAIT(sheet.navigationItem.rightBarButtonItem.enabled);
+    crop = (id)veilFind(sheet.view, @"SGRLogoTrimView");
+    HARNESS_CHECK(fabs(CGRectGetMinX(crop.trim) - 0.12) < 0.001 && crop.picture.size.width == 100);
+    [root dismissViewControllerAnimated:NO completion:nil];
+    HARNESS_AWAIT(!root.presentedViewController);
+    info.chooseLogo();
+    HARNESS_AWAIT(root.presentedViewController.viewIfLoaded.window);
+    sheet = [(UINavigationController *)root.presentedViewController topViewController];
+    [logoButton(sheet.view, @"Use Automatic") sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_AWAIT(!root.presentedViewController && !info.titleImageView.image);
+    HARNESS_AWAIT(![NSFileManager.defaultManager fileExistsAtPath:saved.path]);
+}
 static void verifyLogos(MockArtistPageController *root, UIView *header, UIScrollView *scroll) {
     SGRHeaderInfo *info = (id)veilFind(root.view, @"SGRHeaderInfo");
     UILabel *title = [info valueForKey:@"title"];
@@ -296,6 +379,16 @@ static void verifyLogos(MockArtistPageController *root, UIView *header, UIScroll
     verifyInvisibleDraft(root,info,uri,TopStrip);
     verifyInvisibleDraft(root,info,uri,SparseStrips);
     verifyInvisibleDraft(root,info,uri,FaintPixel);
+    verifyMovingChoice(root, info, uri);
+    SGRHeaderInfo *albumInfo = [[SGRHeaderInfo alloc] initWithFrame:CGRectMake(0, 60, root.view.bounds.size.width, 260)];
+    [root.view addSubview:albumInfo];
+    NSString *albumURI = @"spotify:album:0000000000000000000001";
+    [albumInfo showTitle:@"Record" creator:@"Echo" length:nil about:nil];
+    SGRBindAlbumLogo(albumInfo, albumURI, @"Record", @"Echo");
+    [albumInfo layoutIfNeeded];
+    verifyMovingChoice(root, albumInfo, albumURI);
+    SGRBindAlbumLogo(albumInfo, nil, nil, nil);
+    [albumInfo removeFromSuperview];
     UIImage *red = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(200,100)] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         [UIColor.redColor setFill]; UIRectFill(CGRectMake(50,25,100,50));
     }];

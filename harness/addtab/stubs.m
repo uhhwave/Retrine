@@ -2,6 +2,7 @@
 // the glass bar's refresh, the titles' shrink as TabBar.x has it, and the glyphs TabBar.x
 // reads off Spotify's bar, which are drawn here the way the stand-in Encore views draw them (main.m).
 #import <UIKit/UIKit.h>
+void SGRLookDressTabBar(UITabBar *bar, UIView *platter, UITabBarItem *chosen) {}
 #import "Redesigned/Navbar/Navbar.h"
 #import "Shared/Gestures/TapActions.h"
 #import "Shared/Navigation/StartPage.h"
@@ -9,6 +10,17 @@
 
 void SGOpenModSettings(UIView *source) {}
 void SGRRefreshTabBar(void) {}
+void SGRNowPlayingBarFollowTabBar(void) {}
+void SGRSetTabBarMinimized(BOOL minimized, BOOL animated) {}
+BOOL SGRPageFullCover(NSString *key) { return NO; }
+BOOL SGRSystemTabBarOn(void) { return NO; }
+NSArray *SGRSystemTabGroups(NSArray *visible) { return visible; }
+@class SGRLook;
+SGRLook *SGRLookNow(void) { return nil; }
+NSNotificationName const SGRAccentDidChangeNotification = @"harness.accent";
+NSInteger SGRAccentRGB(void) { return 0x1ED760; }
+NSInteger SGRPickedAccentRGB(void) { return SGRAccentRGB(); }
+void SGRAccentPreferencesChanged(void) {}
 // The Double tap and hold page's now playing bar, and the launch Links.x takes a link over from: neither is here.
 void SGTapActionsChanged(void) {}
 void SGTapPerform(NSString *place, SGTapKind kind) {}

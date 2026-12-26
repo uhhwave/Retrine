@@ -215,6 +215,38 @@ static SGArtistScope *takePage(id loader, NSString *uri) {
 @end
 
 @implementation SGArtistFeed
+{
+    NSDictionary<NSString *, NSArray *> *_byArtist;
+}
+- (void)setLatest:(id<SGArtistResponse>)snapshot {
+    _latest = snapshot;
+    _byArtist = nil;
+}
+
+- (NSArray *)tracksForArtist:(NSString *)artist {
+    if (!_byArtist) {
+        NSMutableDictionary<NSString *, NSMutableArray *> *index = [NSMutableDictionary dictionary];
+        NSMutableSet *seen = [NSMutableSet set];
+        for (id<SGArtistTrack> track in self.latest.items) {
+            NSArray *credits = track.artists;
+            if (credits.count > 1) [seen removeAllObjects];
+            for (id<SGArtistTrack> credit in credits) {
+                NSString *uri = SGSongMenuCanonicalURI(credit.URL.absoluteString);
+                if (!uri) continue;
+                if (credits.count > 1) {
+                    if ([seen containsObject:uri]) continue;
+                    [seen addObject:uri];
+                }
+                NSMutableArray *tracks = index[uri];
+                if (!tracks) index[uri] = tracks = [NSMutableArray array];
+                [tracks addObject:track];
+            }
+        }
+        _byArtist = index;
+    }
+    return [_byArtist[artist] copy] ?: @[];
+}
+
 - (void)filterGeneration:(NSUInteger)generation for:(SGArtistScope *)scope {
     NSString *artist = scope.artist;
     if (scope.context && !scope.list) scope.list = [SGArtistList new];
@@ -227,17 +259,8 @@ static SGArtistScope *takePage(id loader, NSString *uri) {
         if (generation != self.generation || !scope.tracksToken.cleanup) return;
         id<SGArtistResponse> snapshot = self.latest;
         if (!snapshot) return;
-        NSMutableArray *matches = [NSMutableArray array];
-        for (id<SGArtistTrack> track in snapshot.items) {
-            for (id<SGArtistTrack> credit in track.artists) {
-                if ([artist isEqualToString:SGSongMenuCanonicalURI(credit.URL.absoluteString)]) {
-                    [matches addObject:track];
-                    break;
-                }
-            }
-        }
+        NSArray *source = [self tracksForArtist:artist];
         NSUInteger status = snapshot.availableOfflineStatus;
-        NSArray *source = matches.copy;
         NSArray *displayed = page ? [[SGArtistList displayedFrom:source query:query order:order] copy] : nil;
         NSSet *available = selecting ? availableTracks(displayed, previous) : nil;
         dispatch_async(dispatch_get_main_queue(), ^{

@@ -25,4 +25,4 @@ void SGResetBlocked(void);
 // The telemetry and shared links switches and what the telemetry blocking has stopped, on the
 // Premium, ads & privacy page.
 SGModSection *SGPrivacySection(void);
-SGModSection *SGPrivacyCountersSection(void);
+SGModSection *SGPrivacyCountersSection(dispatch_block_t reset);

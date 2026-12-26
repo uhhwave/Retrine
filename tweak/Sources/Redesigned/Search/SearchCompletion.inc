@@ -23,6 +23,7 @@ static char kPillGlassKey, kPillsKey;
     NSArray<NSString *> *_titles;
     NSString *_typed;
     CGSize _placedIn;
+    BOOL _placedRTL;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -87,19 +88,27 @@ static void glassPill(UIButton *pill) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
-    if (CGSizeEqualToSize(_placedIn, self.bounds.size)) return;
+    BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    if (CGSizeEqualToSize(_placedIn, self.bounds.size) && rtl == _placedRTL) return;
+    BOOL reset = CGSizeEqualToSize(_placedIn, CGSizeZero) || rtl != _placedRTL;
+    _placedRTL = rtl;
     _placedIn = self.bounds.size;
     CGFloat x = 0, y = round((self.bounds.size.height - kPillHeight) / 2);
-    BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    CGFloat room = self.bounds.size.width - 2 * SGRSideMargin;
     for (UIButton *pill in rtl ? _pills.reverseObjectEnumerator.allObjects : _pills) {
-        CGFloat wide = MIN(ceil([pill sizeThatFits:CGSizeMake(CGFLOAT_MAX, kPillHeight)].width), self.bounds.size.width - 2 * SGRSideMargin);
+        CGFloat wide = MIN(ceil([pill sizeThatFits:CGSizeMake(CGFLOAT_MAX, kPillHeight)].width), room);
         CGRect frame = CGRectMake(x, y, wide, kPillHeight);
         if (!CGRectEqualToRect(pill.frame, frame)) pill.frame = frame;
         glassPill(pill);
         x += wide + SGRGrid;
     }
     CGSize size = CGSizeMake(MAX(0, x - SGRGrid), self.bounds.size.height);
+    if (rtl && room > size.width) {
+        for (UIButton *pill in _pills) pill.frame = CGRectOffset(pill.frame, room - size.width, 0);
+        size.width = room;
+    }
     if (!CGSizeEqualToSize(self.contentSize, size)) self.contentSize = size;
+    if (reset) self.contentOffset = CGPointMake((rtl ? size.width - room : 0) - self.contentInset.left, 0);
 }
 @end
 

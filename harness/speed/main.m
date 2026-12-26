@@ -23,6 +23,7 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <AVFoundation/AVFoundation.h>
 #import <stdatomic.h>
+#import "PlayerVoice.h"
 #import "../harness-fail.h"
 
 // No songs are kept here: exercise the real speed path without the per-song persistence owner.
@@ -69,24 +70,56 @@ typedef struct {
     uint64_t lastDecoded, lastPlayed;
 } Chain;
 
+@interface SPTPlayerTrack () <NSCopying>
+@property (nonatomic, readwrite) id URI;
+@property (nonatomic, readwrite) NSDictionary<NSString *, NSString *> *metadata;
+@end
+@implementation SPTPlayerTrack
+- (id)copyWithZone:(NSZone *)zone {
+    SPTPlayerTrack *copy = [SPTPlayerTrack new];
+    copy.URI = self.URI;
+    copy.metadata = self.metadata;
+    return copy;
+}
+@end
+
 // Spotify's player state as far as -position goes (disassembly of -[SPTPlayerState position]).
-@interface SPTPlayerState : NSObject
+@interface SPTPlayerState () <NSCopying>
 @property (nonatomic) double positionAsOfTimestamp;
 @property (nonatomic, strong) NSDate *timestamp;
-@property (nonatomic, copy) NSString *URI;
+@property (nonatomic) double playbackSpeed, duration;
+@property (nonatomic, strong) SPTPlayerTrack *track;
 @end
 
 @implementation SPTPlayerState
 static NSUInteger trackReads;
-- (id)track {
-    trackReads++;
+@synthesize track = _track;
+- (instancetype)init {
+    if ((self = [super init])) {
+        _track = [SPTPlayerTrack new];
+        _playbackSpeed = 1;
+        _duration = 200;
+    }
     return self;
+}
+- (id)copyWithZone:(NSZone *)zone {
+    SPTPlayerState *copy = [SPTPlayerState new];
+    copy.positionAsOfTimestamp = _positionAsOfTimestamp;
+    copy.timestamp = _timestamp;
+    copy.track = _track;
+    copy.playbackSpeed = _playbackSpeed;
+    copy.duration = _duration;
+    return copy;
+}
+- (SPTPlayerTrack *)track {
+    trackReads++;
+    return _track;
 }
 - (BOOL)isPaused {
     return NO;
 }
-- (double)playbackSpeed {
-    return 1;
+- (BOOL)isPlaying {
+    return YES;
 }
 - (double)position {
     if (marked) return self.positionAsOfTimestamp;
@@ -266,7 +299,7 @@ static void expect(NSString *what, double wantA, double wantB) {
 // The player reporting: a state whose position is what the decoder has handed over, as of now.
 - (void)playerReports {
     _state = [SPTPlayerState new];
-    _state.URI = @"spotify:track:test";
+    _state.track.URI = @"spotify:track:test";
     _state.positionAsOfTimestamp = atomic_load(&sg_decoded) / kRate;
     _state.timestamp = [NSDate date];
     sg_reportedState = _state;
@@ -284,9 +317,15 @@ static void expect(NSString *what, double wantA, double wantB) {
         [self runTwo];
         return YES;
     }
-    marked = [NSProcessInfo.processInfo.arguments containsObject:@"marked"]
+    BOOL change = [NSProcessInfo.processInfo.arguments containsObject:@"change"];
+    marked = change || [NSProcessInfo.processInfo.arguments containsObject:@"marked"]
         || [NSProcessInfo.processInfo.arguments containsObject:@"a1a2"];
     [self startChain];
+    if (change) {
+        [self playerReports];
+        [self after:0 do:^{ [self runChange]; }];
+        return YES;
+    }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"a1a2"]) {
         [self playerReports];
         extern void HarnessA1A2(void);
@@ -330,7 +369,7 @@ static void expect(NSString *what, double wantA, double wantB) {
         (void)self->_state.position;
         SPTPlayerState *other = [SPTPlayerState new];
         other.timestamp = self->_state.timestamp;
-        other.URI = @"spotify:track:other";
+        other.track.URI = @"spotify:track:other";
         other.positionAsOfTimestamp = 45;
         double raw = 45 - other.timestamp.timeIntervalSinceNow * other.playbackSpeed;
         if (fabs(other.position - raw) > .1) HARNESS_FAIL(@"new track did not reset position");
@@ -365,6 +404,38 @@ static void expect(NSString *what, double wantA, double wantB) {
         exit(0);
     }];
     return YES;
+}
+
+- (void)runChange {
+    extern void HarnessStartChange(void);
+    extern void HarnessPlaySeconds(unsigned seconds);
+    SPTPlayerState *old = _state;
+    old.positionAsOfTimestamp = 60;
+    old.timestamp = [NSDate dateWithTimeIntervalSinceNow:-1];
+    HarnessStartChange();
+    [self playerReports];
+    _state.track.URI = @"spotify:track:new";
+    _state.track.metadata = @{@"title": @"Next song"};
+    (void)_state.position;
+    HarnessPlaySeconds(3);
+    double before = _state.position;
+    (void)old.position;
+    double after = _state.position;
+    HARNESS_CHECK(before > 3.7 && fabs(after - before) < 0.05);
+    printf("PASS late previous state leaves the new song at %.2f s (was %.2f s)\n", after, before);
+
+    SGPlayerSetVoice(YES);
+    SPTPlayerState *shown = SGPlayerVoiceShown(_state);
+    HARNESS_CHECK([shown.track.URI isEqual:@"spotify:track:new"] &&
+                  [shown.track.metadata[@"title"] isEqual:@"DJ"] && [shown.track.metadata[@"is_narration"] isEqual:@"true"]);
+    HARNESS_CHECK(shown.duration == 0 && shown.position == 0);
+    SGPlayerSetVoice(NO);
+    HARNESS_CHECK([SGPlayerVoiceShown(_state).track.metadata[@"title"] isEqual:@"Next song"]);
+    HarnessPlaySeconds(1);
+    double later = _state.position;
+    HARNESS_CHECK(fabs(later - before - 1.5) < 0.2);
+    printf("PASS DJ presentation leaves the 1.5x song clock advancing to %.2f s\n", later);
+    exit(0);
 }
 
 // Two chains at once. Every step is measured over 2 s, from half a second after the change it makes; a silent

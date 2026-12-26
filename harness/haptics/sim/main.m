@@ -270,9 +270,9 @@ extern void *HarnessOutputSlot(AudioUnit);
     HARNESS_CHECK(HarnessHapticsAttachedOutput == _output);
     HARNESS_AWAIT(FakeHapticsTake().kicks > 0);
     SGMusicHapticsSetSystemCovers(YES);
-    HARNESS_CHECK(!HarnessHapticsAttachedOutput);
+    HARNESS_CHECK(SGMusicHapticsSystemCovers() && !HarnessHapticsAttachedOutput);
     SGMusicHapticsSetSystemCovers(NO);
-    HARNESS_CHECK(HarnessHapticsAttachedOutput == _output);
+    HARNESS_CHECK(!SGMusicHapticsSystemCovers() && HarnessHapticsAttachedOutput == _output);
     HARNESS_CHECK(AudioOutputUnitStart(b->_output) == noErr && HarnessHapticsAttachedOutput == b->_output);
     HarnessBeforeStopReturns(^{
         HarnessFailStart(nil);

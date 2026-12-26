@@ -241,12 +241,18 @@ static void observeScrollEnd(void) {
     }
 }
 - (void)revoke { [self cancelRead]; [self dispose]; }
+- (BOOL)mayPlayOnceIn:(UIView *)view replacing:(id)owner {
+    if (_slot || _candidate || _retiring) return NO;
+    for (id claim in _claims) if (claim != owner) return NO;
+    return front(view, view.bounds, NO);
+}
 - (void)claim:(id)owner active:(BOOL)active {
     if (!owner || [_claims containsObject:owner] == active) return;
     if (active) {
         [_claims addObject:owner];
         if (_slot || _candidate) [self revoke];
         [self signalRelease:owner key:&kClaim];
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRExtraCoverClaimed object:owner];
     } else {
         [_claims removeObject:owner];
         ((SGRReleaseSignal *)objc_getAssociatedObject(owner, &kClaim)).released = nil;

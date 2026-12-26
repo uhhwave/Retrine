@@ -24,6 +24,9 @@ static inline double SGRTabPlatterWidth(double hostWidth, double apartRoom, size
     double margin = count == 4 && apartRoom == 0 ? 15 : 16;
     return fmax(0, fmin(SGRTabPreferredPlatterWidth(count), hostWidth - 2*margin - apartRoom));
 }
+static inline double SGRTabPinnedCardWidth(double availableWidth, double rowWidth) {
+    return fmin(availableWidth, fmax(SGRTabPreferredPlatterWidth(4), rowWidth));
+}
 static inline double SGRTabNativeSlotWidth(double width, size_t count) {
     if (!count || count > 4 || !isfinite(width) || width <= 8) return 0;
     return SGRTabReferenceSlotWidth*fmin(1,(width-8)/(SGRTabPreferredPlatterWidth(count)-8));

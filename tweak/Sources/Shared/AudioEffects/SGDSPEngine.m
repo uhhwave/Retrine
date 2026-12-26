@@ -250,11 +250,17 @@ void SGDSPEngineCollect(SGDSPEngine *engine) {
 
 #pragma mark - the render thread
 
-static bool allFinite(const float *left, const float *right) {
-    // Anything times zero is zero, but for NaN and infinity: the sum is NaN when one of them is.
-    float sum = 0;
-    for (uint32_t i = 0; i < kSGDSPEngineBlock; i++) sum += left[i] * 0.0f + right[i] * 0.0f;
-    return sum == sum;
+static bool isSound(const float *left, const float *right) {
+    // Catch a runaway before a downstream filter overflows. Unsigned IEEE magnitudes put NaNs above infinity.
+    const uint32_t maxMagnitude = 0x501502f9; // 1e10f
+    uint32_t bad = 0;
+    for (uint32_t i = 0; i < kSGDSPEngineBlock; i++) {
+        uint32_t l, r;
+        memcpy(&l, &left[i], sizeof l);
+        memcpy(&r, &right[i], sizeof r);
+        bad |= ((l & 0x7fffffff) > maxMagnitude) | ((r & 0x7fffffff) > maxMagnitude);
+    }
+    return !bad;
 }
 
 static bool crossfade(SGDSPEngine *engine, SGDSPSlot slot, float *left, float *right, bool heldTail) {
@@ -278,7 +284,7 @@ static bool crossfade(SGDSPEngine *engine, SGDSPSlot slot, float *left, float *r
         effect->fade = false;
         if (effect->leaving) {
             atomic_store_explicit(&engine->collectPending, true, memory_order_release);
-            if (!allFinite(engine->fromLeft, engine->fromRight)) return false;
+            if (!isSound(engine->fromLeft, engine->fromRight)) return false;
         }
     }
     for (uint32_t i = 0; i < kSGDSPEngineBlock; i++) {
@@ -319,7 +325,7 @@ static bool process(SGDSPEngine *engine, float *left, float *right) {
         if (fading) leavingOK = crossfade(engine, s, left, right, false);
         else if (effect->state) kKinds[s].run(effect->state, left, right, kSGDSPEngineBlock);
         else continue;
-        bool finite = allFinite(left, right);
+        bool finite = isSound(left, right);
         if (s == SlotLiveprog) {
             double nanos = (mach_absolute_time() - start) * sg_nanosPerTick;
             double durationNanos = kSGDSPEngineBlock / engine->rate * 1e9;
@@ -354,7 +360,7 @@ static void runBlock(SGDSPEngine *engine, bool outputControl) {
     engine->ringAmbient[at / kSGDSPEngineBlock] = false;
     memcpy(left, engine->blockLeft, sizeof engine->blockLeft);
     memcpy(right, engine->blockRight, sizeof engine->blockRight);
-    bool finite = allFinite(left, right);
+    bool finite = isSound(left, right);
     if (!SGRenderGateEnter(&engine->effectsGate)) {
         atomic_fetch_add_explicit(&engine->dry, 1, memory_order_relaxed);
     } else {

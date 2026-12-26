@@ -25,6 +25,7 @@ static const NSUInteger kKeptTracks = 40;
 @interface SGMusixmatchLookup : NSObject
 @property (nonatomic, strong) SGLyricsRequestContext *transport;
 @property (nonatomic, strong) NSMutableArray *subscribers;
+@property (nonatomic) BOOL forgotten;
 @end
 @implementation SGMusixmatchLookup
 @end
@@ -124,7 +125,7 @@ static void call(SGLyricsRequestContext *context, NSString *method, NSDictionary
         [context noteFailure:!message || (status != 200 && status != 404)];
         if (error || !message) SGLog(@"musixmatch: %@ failed: status %ld, error %@ (%ld)", method, (long)[(NSHTTPURLResponse *)response statusCode], error.domain, (long)error.code);
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (!context.cancelled) done([message isKindOfClass:NSDictionary.class] ? message : nil);
+            if (!context.cancelled) done(error ? nil : [message isKindOfClass:NSDictionary.class] ? message : @{});
         });
     });
     if (!context || [context trackTask:task]) [task resume];
@@ -176,7 +177,7 @@ static void withToken(SGLyricsRequestContext *context, void (^use)(NSString *tok
         [request noteFailure:!usable];
         SGLog(@"musixmatch: token %@ (status %@, hint %@)", usable ? @"received" : @"refused", dig(message, @"header/status_code"), dig(message, @"header/hint"));
         if (usable) [NSUserDefaults.standardUserDefaults setObject:fresh forKey:kTokenKey];
-        else if (!SGLyricsRemotePathBlocked() &&
+        else if (message && !SGLyricsRemotePathBlocked() &&
                  (request.rateLimitUntil <= 0 || !SGLyricsHostCooldownActive(@"apic-appmobile.musixmatch.com", request.batch == SGLyricsBatchPixie))) {
             sg_tokenRefused = NSDate.date;
             sg_tokenFailed = request.failed;
@@ -305,7 +306,7 @@ static void noteCommontrack(NSString *trackID, id commontrack) {
 static void finish(SGLyricsRequestContext *context, NSString *trackID, SGLyricsResult *lyrics, BOOL answered) {
     SGMusixmatchLookup *lookup = sg_waiting[trackID];
     if (lookup.transport != context || context.cancelled) return;
-    if (answered && !context.failed && (lyrics || context.definiteMiss || context.emptyNameSearch)) {
+    if (!lookup.forgotten && answered && !context.failed && (lyrics || context.definiteMiss || context.emptyNameSearch)) {
         SGLyricsCachePut(sg_kept, &sg_keptOrder, trackID, lyrics ?: NSNull.null);
     }
     NSArray *waiting = [lookup.subscribers copy];
@@ -459,6 +460,25 @@ SGLyricsAsk SGMusixmatchAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResul
 
 #pragma mark - translations
 
+void SGMusixmatchForget(NSString *track) {
+    if (!track) {
+        SGLyricsCacheClear(sg_kept, &sg_keptOrder);
+        SGLyricsCacheClear(sg_commontracks, &sg_commontrackOrder);
+        SGLyricsCacheClear(sg_translations, &sg_translationOrder);
+        for (SGMusixmatchLookup *lookup in sg_waiting.allValues) lookup.forgotten = YES;
+        for (SGMusixmatchLookup *lookup in sg_translationsWaiting.allValues) lookup.forgotten = YES;
+        return;
+    }
+    sg_waiting[track].forgotten = YES;
+    SGLyricsCacheRemove(sg_kept, &sg_keptOrder, track);
+    SGLyricsCacheRemove(sg_commontracks, &sg_commontrackOrder, track);
+    NSString *prefix = [track stringByAppendingString:@"|"];
+    for (NSString *key in sg_translations.allKeys)
+        if ([key hasPrefix:prefix]) SGLyricsCacheRemove(sg_translations, &sg_translationOrder, key);
+    for (NSString *key in sg_translationsWaiting)
+        if ([key hasPrefix:prefix]) sg_translationsWaiting[key].forgotten = YES;
+}
+
 // The community's translations of a track's lines, by the line's text as SGMusixmatchLineKey makes it.
 // Musixmatch pages them; a page that brings no line not seen yet ends the paging, whatever the API
 // does with the page number.
@@ -470,11 +490,6 @@ static const NSInteger kTranslationPage = 100, kTranslationPages = 5;
 static NSArray<NSString *> *codesFor(NSString *language) {
     NSDictionary<NSString *, NSArray<NSString *> *> *codes = @{@"zh-Hans": @[@"zh"], @"zh-Hant": @[@"z1"], @"nb": @[@"nb", @"no"]};
     return codes[language] ?: @[language];
-}
-
-// What a page's status says about the answer: lost on the way or to a busy server is asked again later.
-static BOOL lostStatus(NSInteger status) {
-    return status == 0 || status == 429 || status >= 500;
 }
 
 NSString *SGMusixmatchLineKey(NSString *text) {
@@ -504,8 +519,9 @@ static void translationPage(SGLyricsRequestContext *context, NSString *token, NS
             return;
         }
         id list = dig(message, @"body/translations_list");
+        if (![list isKindOfClass:NSArray.class]) { done(0); return; }
         NSUInteger before = found.count;
-        for (id entry in [list isKindOfClass:NSArray.class] ? list : @[]) {
+        for (id entry in list) {
             id snippet = dig(entry, @"translation/snippet"), text = dig(entry, @"translation/description");
             if (![snippet isKindOfClass:NSString.class] || ![text isKindOfClass:NSString.class] || ![text length]) continue;
             NSString *key = SGMusixmatchLineKey(snippet);
@@ -558,7 +574,7 @@ static void askTranslations(SGLyricsRequestContext *context, NSString *trackID, 
                 askTranslations(context, trackID, language, NO, done);
                 return;
             }
-            done(found, !lostStatus(status) && status != 401);
+            done(found, status == 200 || status == 404);
         };
         void (^translate)(NSString *) = ^(NSString *commontrack) {
             NSMutableDictionary<NSString *, NSString *> *found = [NSMutableDictionary dictionary];
@@ -578,24 +594,24 @@ static void askTranslations(SGLyricsRequestContext *context, NSString *trackID, 
             noteCommontrack(trackID, dig(message, @"body/track/commontrack_id"));
             NSString *commontrack = status == 200 ? SGLyricsCacheGet(sg_commontracks, &sg_commontrackOrder, trackID) : nil;
             if (commontrack) translate(commontrack);
-            else ended(status, nil);
+            else ended(status == 200 ? 0 : status, nil);
         });
     });
 }
 
 SGLyricsRequestContext *SGMusixmatchTranslationsIn(SGLyricsRequestContext *context, NSString *trackID, NSString *language,
-                                                   void (^done)(NSDictionary<NSString *, NSString *> *byLine)) {
+                                                   SGCommunityReply done) {
     setUp();
     if (!context) context = [SGLyricsRequestContext new];
     if (context.cancelled) return context;
     if (!trackID.length || !language.length) {
-        done(nil);
+        done(nil, nil);
         return context;
     }
     NSString *memo = [NSString stringWithFormat:@"%@|%@", trackID, language];
     NSDictionary *known = SGLyricsCacheGet(sg_translations, &sg_translationOrder, memo);
     if (known) {
-        done(known.count ? known : nil);
+        done(known.count ? known : nil, sg_translationOrder.saved[memo]);
         return context;
     }
     SGMusixmatchLookup *lookup = sg_translationsWaiting[memo];
@@ -606,10 +622,11 @@ SGLyricsRequestContext *SGMusixmatchTranslationsIn(SGLyricsRequestContext *conte
         lookup.subscribers = [NSMutableArray array];
         sg_translationsWaiting[memo] = lookup;
     }
-    void (^completed)(NSDictionary *, SGLyricsRequestContext *) = ^(NSDictionary *found, SGLyricsRequestContext *transport) {
+    SGLyricsRequestContext *transport = lookup.transport;
+    SGCommunityReply completed = ^(NSDictionary *found, NSDate *fetchedAt) {
         if (context.cancelled) return;
         inheritOutcome(context, transport);
-        done(found.count ? found : nil);
+        done(found.count ? found : nil, fetchedAt);
     };
     [lookup.subscribers addObject:completed];
     __weak SGMusixmatchLookup *weakLookup = lookup;
@@ -628,27 +645,42 @@ SGLyricsRequestContext *SGMusixmatchTranslationsIn(SGLyricsRequestContext *conte
         else dispatch_async(dispatch_get_main_queue(), retire);
     }];
     if (start) {
-        SGLyricsRequestContext *transport = lookup.transport;
-        askTranslations(transport, trackID, language, YES, ^(NSDictionary<NSString *, NSString *> *found, BOOL answered) {
+        void (^answer)(NSDictionary *, NSDate *, BOOL) = ^(NSDictionary *found, NSDate *fetchedAt, BOOL keep) {
             if (sg_translationsWaiting[memo] != lookup || transport.cancelled) return;
-            // Only a whole answer is kept: a page lost on the way leaves the track to be asked again.
-            if (answered && transport.rateLimitUntil <= 0) {
+            if (keep && !lookup.forgotten) {
                 SGLyricsCachePut(sg_translations, &sg_translationOrder, memo, [found copy] ?: @{});
+                sg_translationOrder.saved[memo] = fetchedAt;
             }
-            SGLog(@"musixmatch: %lu translated lines in %@ for %@%@", (unsigned long)found.count, language, trackID,
-                  answered ? @"" : @", cut short; not kept, so the next lines ask again");
             NSArray *waiters = [lookup.subscribers copy];
             [lookup.subscribers removeAllObjects];
             [sg_translationsWaiting removeObjectForKey:memo];
             [transport finishRequests];
-            for (void (^waiter)(NSDictionary *, SGLyricsRequestContext *) in waiters) waiter(found, transport);
-        });
+            for (SGCommunityReply waiter in waiters) waiter(found, fetchedAt);
+        };
+        void (^read)(NSDictionary *, NSDate *, BOOL) = ^(NSDictionary *saved, NSDate *savedAt, BOOL expired) {
+            if (sg_translationsWaiting[memo] != lookup || transport.cancelled) return;
+            if (saved && !expired) { answer(saved, savedAt, YES); return; }
+            if (SGLyricsRemotePathBlocked()) { answer(nil, nil, NO); return; }
+            askTranslations(transport, trackID, language, YES, ^(NSDictionary *found, BOOL answered) {
+                if (sg_translationsWaiting[memo] != lookup || transport.cancelled) return;
+                if (!answered || transport.failed || transport.rateLimitUntil > 0) {
+                    answer(saved.count ? saved : found, saved.count ? savedAt : nil, NO);
+                    return;
+                }
+                NSDate *fetchedAt = NSDate.date;
+                if (!lookup.forgotten && SGFlag(SGKeyLyricsOffline, YES))
+                    SGLyricsCacheSaveTranslations(trackID, language, found ?: @{}, fetchedAt);
+                answer(found, fetchedAt, YES);
+            });
+        };
+        if (SGFlag(SGKeyLyricsOffline, YES)) SGLyricsCacheReadTranslations(trackID, language, read);
+        else read(nil, nil, NO);
     }
     return context;
 }
 
 void SGMusixmatchTranslations(NSString *trackID, NSString *language, void (^done)(NSDictionary<NSString *, NSString *> *byLine)) {
-    SGMusixmatchTranslationsIn(nil, trackID, language, done);
+    SGMusixmatchTranslationsIn(nil, trackID, language, ^(NSDictionary *byLine, NSDate *fetchedAt) { done(byLine); });
 }
 
 NSArray<SGKaraokeLine *> *SGMusixmatchTranslatedLines(NSArray<SGKaraokeLine *> *lines, NSDictionary<NSString *, NSString *> *byLine) {

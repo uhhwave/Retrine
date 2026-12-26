@@ -7,6 +7,8 @@ NSString *SGStatsDuration(int64_t ms);       // "<1 min", "42 min", "3 h 5 min"
 NSString *SGStatsPlays(NSUInteger plays);    // "1 play", "12 plays"
 NSString *SGStatsDays(NSUInteger days);      // "1 day", "30 days"
 NSString *SGStatsCount(NSUInteger count);    // grouped digits
+UIViewController *SGStatsOnePage(SGChartKind kind, NSString *uri, NSString *name, NSString *artist);
+UIViewController *SGStatsPeriodPage(NSString *title, NSInteger days);
 NSDateFormatter *SGStatsDateFormatter(NSCalendar *calendar, NSString *localizedTemplate);
 // What is added up for `interval` from a log's snapshot is cached under this: the interval, the calendar's identity,
 // time zone and first weekday, and the log's playsGeneration and play count.

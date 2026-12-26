@@ -97,6 +97,8 @@ NSArray *SGLyricsOrder(void) { return @[]; }
 void SGLyricsSetOrder(NSArray *keys) {}
 static NSString *translationTarget;
 NSString *SGLyricsTranslationLanguage(void) { return translationTarget; }
+void SGLyricsCacheReadTranslations(NSString *track, NSString *language, void (^done)(NSDictionary *, NSDate *, BOOL)) { done(nil, nil, NO); }
+void SGLyricsCacheSaveTranslations(NSString *track, NSString *language, NSDictionary *lines, NSDate *fetchedAt) {}
 void SGDeezerAskWith(NSString *arl, SGLyricsQuery *query, void (^done)(SGLyricsResult *));
 static id (^sg_sourceAnswer)(NSURL *, NSDictionary *, NSData *, NSInteger *);
 static NSUInteger sg_sourceRequests;
@@ -961,6 +963,21 @@ static void checkTTMLRoles(void) {
 }
 
 static void checkTTMLVariants(void) {
+    SGKaraokeLine *spread = SGTTMLLines(@"<tt><p begin='1' end='5'><span begin='1' end='2'>red</span>, one two "
+        "<span begin='4' end='4.5'>boat</span> three<span>x</span></p></tt>").firstObject;
+    CHECK([SGKaraokeLineText(spread) isEqual:@"red, one two boat three"]);
+    CHECK(spread.words.count == 5 && spread.words[1].start == 2000 && spread.words[1].end == 3000 &&
+        spread.words[2].end == 4000 && spread.words[4].start == 4500 && spread.words[4].end == 5000);
+    SGKaraokeLine *backing = SGTTMLLines(@"<tt><p begin='1' end='5'>red<span role='x-bg' begin='3' end='4'>(ooh)</span></p></tt>").firstObject;
+    CHECK([SGKaraokeLineText(backing.backing) isEqual:@"(ooh)"] && backing.backing.start == 3000);
+    for (NSString *before in @[@"", @"<span begin='1' end='2'>red</span>"]) {
+        NSString *said = [NSString stringWithFormat:@"<tt><head><transliteration xml:lang='ja-Latn'><text for='L1'>"
+            "<span role='x-bg'><span begin='2' end='3'>zenbu</span></span></text></transliteration></head>"
+            "<p begin='1' end='5' key='L1'>%@(<span role='x-bg'><span begin='2' end='3'>全部</span></span>)</p></tt>", before];
+        SGKaraokeLine *sung = SGTTMLLines(said).firstObject;
+        if (before.length) CHECK(!sung.pronunciation && [SGKaraokeLineText(sung.backing.pronunciation) isEqual:@"zenbu"]);
+        else CHECK(!sung.backing && [SGKaraokeLineText(sung) isEqual:@"全部"] && [SGKaraokeLineText(sung.pronunciation) isEqual:@"zenbu"]);
+    }
     NSString *xml = @"<tt><head><translation xml:lang='zh-HK'><text for='a'>繁體</text></translation>"
         "<translation xml:lang='zh-CN'><text for='a'>简体</text></translation>"
         "<translation xml:lang='en-US'><text for='a'>Hi</text></translation></head>"
@@ -1838,6 +1855,19 @@ int main(int argc, char **argv) {
         NSString *twoLines = @"[00:01.00]a\n[00:02.00]b\n";
         __block NSDictionary *record = @{@"id": @1, @"duration": @200, @"hasWordSync": @YES, @"syncedLyrics": twoLines, @"lyricsfile": wordFile};
         __block NSArray *found = nil;
+        SGLyricsQuery *copies = SGLyricsQuery.new;
+        copies.title = @"Lamp"; copies.artist = @"Singer"; copies.album = @"One release"; copies.seconds = 200;
+        copies.requestContext = SGLyricsRequestContext.new;
+        sg_answer = ^id(NSURL *url, id body) {
+            CHECK([url.path isEqual:@"/api/search"] && ![url.query containsString:@"album_name"]);
+            return @[
+                @{@"trackName":@"Lamp", @"artistName":@"Singer", @"duration":@200, @"plainLyrics":@"I –ed the lamp"},
+                @{@"trackName":@"Lamp", @"artistName":@"Singer", @"duration":@210, @"plainLyrics":@"Other cut"},
+                @{@"trackName":@"Lamp", @"artistName":@"Other", @"duration":@200, @"plainLyrics":@"Other recording"},
+                @{@"trackName":@"Lamp", @"artistName":@"Singer", @"duration":@201, @"plainLyrics":@"I painted the lamp"}];
+        };
+        SGLyricsResult *copy = awaitReply(^(void (^done)(id)) { SGLrcLibCopiesAsk(copies, done); }, nil);
+        CHECK([copy.texts.firstObject isEqual:@"I painted the lamp"]);
         sg_answer = ^id(NSURL *url, id body) { return [url.path hasSuffix:@"/get"] ? record : found; };
         query.title = @"a";
         query.artist = @"b";

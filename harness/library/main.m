@@ -18,7 +18,7 @@
 #import <UIKit/UIKit.h>
 #import <os/log.h>
 #import <objc/runtime.h>
-#import "../harness-fail.h"
+#import "../harness-wait.h"
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRGlass.h"
 #import "Redesigned/Kit/SGRRestyle.h"
@@ -911,7 +911,7 @@ void SGRRunSettingsChecks(UIWindow *window);
 }
 
 // The header's row in reading order from its leading edge -- the title, the menu button, the controls shown, the
-// avatar flush with the trailing edge's 8pt inset -- each starting where the one before it ends, mirrored right to
+// avatar flush with the trailing edge's 14pt inset -- each starting where the one before it ends, mirrored right to
 // left (`rtl`); the menu as tall as the row; read out by VoiceOver.
 - (void)expectMenuButton:(NSString *)moment {
     UIView *header = self.page.header;
@@ -936,7 +936,7 @@ void SGRRunSettingsChecks(UIWindow *window);
     }
     CGRect last = row.lastObject.CGRectValue;
     CGFloat inset = rtl ? CGRectGetMinX(last) : header.bounds.size.width - CGRectGetMaxX(last);
-    if (!near(inset, 8)) HARNESS_FAIL(@"%@: the avatar %.1fpt from the trailing edge:%@", moment, inset, read);
+    if (!near(inset, 14)) HARNESS_FAIL(@"%@: the avatar %.1fpt from the trailing edge:%@", moment, inset, read);
     UIView *controlRow = [header valueForKey:@"row"];
     if (!near(menu.frame.size.height, controlRow.frame.size.height) || !near(CGRectGetMidY(menu.frame), CGRectGetMidY(controlRow.frame))) {
         HARNESS_FAIL(@"%@: menu %@, row %@", moment, NSStringFromCGRect(menu.frame), NSStringFromCGRect(controlRow.frame));
@@ -956,7 +956,7 @@ void SGRRunSettingsChecks(UIWindow *window);
 }
 
 // The header restyled: Spotify's own small title gone, the large title with Spotify's text at the
-// leading edge, and the controls after it with the avatar last, 8pt from the trailing edge.
+// leading edge, and the controls after it with the avatar last, 14pt from the trailing edge.
 - (void)expectRedesignedHeader:(NSString *)moment {
     UIView *header = self.page.header;
     UIView *scrim = [header valueForKey:@"gradient"], *spotify = self.controls[@"title"];
@@ -968,7 +968,7 @@ void SGRRunSettingsChecks(UIWindow *window);
     }
     CGRect face = SGFrameIn(self.controls[@"face"], header);
     CGFloat inset = header.bounds.size.width - CGRectGetMaxX(face);
-    if (!near(inset, 8)) HARNESS_FAIL(@"%@: the avatar %.1fpt from the trailing edge", moment, inset);
+    if (!near(inset, 14)) HARNESS_FAIL(@"%@: the avatar %.1fpt from the trailing edge", moment, inset);
     for (NSString *name in @[@"recents", @"download", @"search", @"plus"]) {
         UIView *control = self.controls[name];
         if (control.hidden) continue;
@@ -978,7 +978,7 @@ void SGRRunSettingsChecks(UIWindow *window);
                          NSStringFromCGRect(title.frame), NSStringFromCGRect(face));
         }
     }
-    printf("PASS %s: the large title at %.0f, the avatar 8pt from the trailing edge\n", moment.UTF8String, CGRectGetMinX(title.frame));
+    printf("PASS %s: the large title at %.0f, the avatar 14pt from the trailing edge\n", moment.UTF8String, CGRectGetMinX(title.frame));
 }
 
 - (void)checkHeaderPass {
@@ -1229,8 +1229,10 @@ void SGRRunSettingsChecks(UIWindow *window);
     // control fires once it is on screen -- not at the pick, while the list is on its way.
     pick(page, @"Sort");
     HARNESS_CHECK(self.items.sortTaps == 1);
-    spin(1.0);
-    if (self.items.sortTaps != 2 || !near(list.contentOffset.y, top)) {
+    BOOL settled = HarnessRunUntil(^BOOL {
+        return self.items.sortTaps != 1 && near(list.contentOffset.y, top);
+    });
+    if (!settled || self.items.sortTaps != 2) {
         HARNESS_FAIL(@"sorted from the menu with the row away: %lu sorts, the list at %.1f (expected 2 at %.1f)",
                      (unsigned long)self.items.sortTaps, list.contentOffset.y, top);
     }

@@ -3,7 +3,7 @@
 // artwork itself at the top, blurred and dimmed and dissolving into the color (showsBackdrop).
 //
 // Nothing is blurred live and nothing is masked: the view draws a solid color layer, a black gradient
-// layer (the redesign is AMOLED throughout, fading the color to black down the page) and at most one
+// layer (to black in the player, to a darker shade of the cover on a page) and at most one
 // bitmap layer rendered off the main thread, so it costs a few composited layers while the page moves. A new color or bitmap crossfades over
 // SGRCrossfade; the same image again is a no-op.
 //
@@ -29,8 +29,8 @@ static inline BOOL SGRArtworkAppCanPrepare(BOOL resigned, BOOL enteringForegroun
 BOOL SGRArtworkSceneCanPrepare(UIWindow *window);
 extern NSNotificationName const SGRArtworkSceneDidChangeNotification;
 
-// Posted on the main thread by a field whose color changed, with the field as the object and the
-// new color under "color".
+// A field changing color posts on the main thread with the resolved color under "color". A reset to
+// neutral or a theme-driven change of the neutral paint omits that key. Initial setup posts nothing.
 extern NSNotificationName const SGRFieldColorDidChangeNotification;
 // Posted on the main thread by a field that has read its artwork's palette (-paletteColor), with the field as the object.
 extern NSNotificationName const SGRFieldPaletteDidChangeNotification;
@@ -67,7 +67,7 @@ extern NSNotificationName const SGRFieldPaletteDidChangeNotification;
 @property (nonatomic) BOOL offscreen;
 // The backdrop's height in points from the top of the bounds; 0 is the window's height.
 @property (nonatomic) CGFloat backdropHeight;
-// The color the field paints: the one asked for (SGRNeutralField until a color arrives) as the redesign shows it
+// The color the field paints: the one asked for (a neutral placeholder until a color arrives) as the redesign shows it
 // (SGRFieldShownColor), so what is drawn to meet the page ends in the page's own color.
 // SGRFieldColorDidChangeNotification's "color" is the one asked for.
 @property (nonatomic, readonly) UIColor *fieldColor;

@@ -72,6 +72,7 @@ esac
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -g -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$SRC" -I"$SRC/Redesigned/Kit" -I"$SRC/Redesigned/Player" \
     -I"$OUT" -DSGR_PLAYER_ACCENT_CHECK "$HERE/../player/footer-disc-check.m" "$SRC/Redesigned/Kit/SGRGlyph.m" \
+    "$SRC/Diagnostics/SGPlayerLayout.m" "$SRC/Core/SGDataRoot.m" \
     "$HERE/../catalyst-start.c" \
     "$HERE/player-check.m" "$SRC/Shared/Navigation/TabIcons.m" "$SRC/Redesigned/Kit/SGRAccentContext.m" "$OUT/SGRAccent.m" "$OUT/PlayerCoverAccent.m" \
     "$SRC/Redesigned/Kit/SGRTokens.m" "$SRC/Redesigned/Theme/SGRThemeStore.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGLog.m" \

@@ -7,6 +7,8 @@
 #import "Core/SGCore.h"
 #import "Core/SGLegacyGlass.h"
 #import "Redesigned/Home/Home.h"
+@class SGRLook;
+SGRLook *SGRLookNow(void) { return nil; }
 #import "Redesigned/Kit/SGRGlass.h"
 #import "Redesigned/Kit/SGRPalette.h"
 #import "Redesigned/Theme/SGRTheme.h"

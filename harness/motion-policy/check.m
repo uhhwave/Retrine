@@ -58,12 +58,13 @@ static void haptics(void) {
     SGRPlayTabSelection();
     SGPlayFeedback(SGFeedbackAdd);
     SGRPlayHaptic(SGRHapticImpact);
-    HARNESS_CHECK(([taps isEqual:@[@"selection", @0.8, @"impact"]]));
+    HARNESS_CHECK(([taps isEqual:@[@0.7, @0.8, @"impact"]]));
     [taps removeAllObjects];
     prefs[SGRKeyHapticPolicy] = @(SGRHapticLight);
+    SGRPlayTabSelection();
     SGPlayFeedback(SGFeedbackRelease);
     SGRPlayHaptic(SGRHapticImpact);
-    HARNESS_CHECK(([taps isEqual:@[@"selection", @"selection"]]));
+    HARNESS_CHECK(([taps isEqual:@[@"selection", @"selection", @"selection"]]));
     [taps removeAllObjects];
     prefs[SGRKeyNavbarHaptics] = @NO;
     SGRPlayTabSelection();

@@ -14,10 +14,13 @@ static float number(NSDictionary *d, NSString *key, float fallback) {
 static CTFontRef lineFont(NSDictionary *font, CGFloat em) CF_RETURNS_RETAINED {
     NSString *family = [font[@"family"] isKindOfClass:NSString.class] ? font[@"family"] : nil;
     // Match by family rather than assuming a PostScript name. Register only the
-    // requested family, once per process.
+    // requested family, until the next import.
     static NSMutableSet *registered;
+    static NSUInteger imports;
     if (family.length) @synchronized (SGPortLine.class) {
-        if (!registered) registered = [NSMutableSet set];
+        NSUInteger current = SGShaderPortImports();
+        if (!registered || current != imports) registered = [NSMutableSet set];
+        imports = current;
         NSString *stem = [family.lowercaseString stringByReplacingOccurrencesOfString:@" " withString:@""];
         if (![registered containsObject:stem]) {
             [registered addObject:stem];

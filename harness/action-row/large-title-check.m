@@ -20,6 +20,8 @@ UIColor *SGRNeutralField(void) { return nil; }
 BOOL SGRPageFullCover(NSString *key) { return NO; }
 void SGRFollowOffset(UIScrollView *scroll, const void *key, void (^follow)(UIScrollView *scroll)) { CHECK(NO); }
 void SGRClearCellPaint(UIView *view) {}
+BOOL SGRIsTrackContent(UIView *content) { CHECK(NO); return NO; }
+void SGRLiftGrays(UIView *view) { CHECK(NO); }
 UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cacheKey) { return nil; }
 
 @implementation SGAlbumQueuePage

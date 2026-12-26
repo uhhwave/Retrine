@@ -92,12 +92,19 @@ NSArray<NSString *> *SGLyricsAIListIn(id content, NSUInteger count, SGLyricsRepl
     }
     if ([parsed count] != count) return nil;
     NSUInteger size = 0;
-    for (id line in parsed) {
+    NSMutableArray *normalized = nil;
+    for (NSUInteger i = 0; i < count; i++) {
+        id line = parsed[i];
+        if (line == NSNull.null && format == SGLyricsReplyJSON) {
+            if (!normalized) normalized = [parsed mutableCopy];
+            normalized[i] = @"";
+            continue;
+        }
         if (![line isKindOfClass:NSString.class] || [line length] > 64000) return nil;
         size += [line length];
         if (size > 128000) return nil;
     }
-    return parsed;
+    return normalized && !size ? nil : normalized ?: parsed;
 }
 
 #pragma mark - the key and settings
@@ -271,8 +278,8 @@ void SGOpenAITranslateLyrics(NSString *trackID, NSArray *lines, NSString *langua
         NSString *base = setting(SGKeyLyricsOpenAIBaseURL, kBase);
         NSString *key = storedKey(base), *model = SGOpenAIModel();
         NSURL *endpoint = SGOpenAICompletionURL(base);
-        if (!key) { done(nil, SGL(@"settings.translation.openai.error.nokey", @"Add an OpenAI-compatible API key in Lyrics › Translation & AI first.")); return; }
-        if (!endpoint) { done(nil, SGL(@"settings.translation.openai.error.settings", @"Check the translation service's base URL and model in Lyrics › Translation & AI.")); return; }
+        if (!key) { done(nil, SGL(@"settings.translation.openai.error.nokey", @"Add an OpenAI-compatible API key in Mod Settings › API keys first.")); return; }
+        if (!endpoint) { done(nil, SGL(@"settings.translation.openai.error.settings", @"Check the translation service's base URL and model in Mod Settings › API keys.")); return; }
         if (![languageTag isKindOfClass:NSString.class] || !languageTag.length || languageTag.length > 64 || ![lines isKindOfClass:NSArray.class] || lines.count > 2000) { done(nil, unreadable()); return; }
         NSMutableArray *texts = [NSMutableArray array];
         NSUInteger size = 0;
@@ -306,7 +313,7 @@ void SGOpenAITranslateLyrics(NSString *trackID, NSArray *lines, NSString *langua
             NSString *problem = nil;
             NSArray *translated = nil;
             if (error) problem = SGL(@"settings.translation.openai.error.unreachable", @"The translation service could not be reached.");
-            else if (status == 401 || status == 403) problem = SGL(@"settings.translation.openai.error.keyinvalid", @"The translation service turned the key down. Check it in Lyrics › Translation & AI.");
+            else if (status == 401 || status == 403) problem = SGL(@"settings.translation.openai.error.keyinvalid", @"The translation service turned the key down. Check it in Mod Settings › API keys.");
             else if (status == 429 || (status >= 500 && status <= 599)) problem = SGL(@"settings.translation.openai.error.busy", @"The translation service is busy right now. Try again in a minute.");
             else if (status != 200) problem = [NSString stringWithFormat:SGL(@"settings.translation.openai.error.status", @"The service did not translate the song (%ld)."), (long)status];
             else {
@@ -429,7 +436,7 @@ SGModRow *SGOpenAIPresetRow(void) {
 NSURLRequest *SGOpenAIModelsRequest(NSString **problem) {
     NSString *base = setting(SGKeyLyricsOpenAIBaseURL, kBase), *key = storedKey(base);
     NSURL *endpoint = SGOpenAIModelsURL(base);
-    if (!endpoint) { *problem = SGL(@"settings.translation.openai.error.settings", @"Check the translation service's base URL and model in Lyrics › Translation & AI."); return nil; }
+    if (!endpoint) { *problem = SGL(@"settings.translation.openai.error.settings", @"Check the translation service's base URL and model in Mod Settings › API keys."); return nil; }
     if (!key) { *problem = SGL(@"settings.translation.models.error.nokey", @"Save an API key first, and its models are listed here."); return nil; }
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:endpoint];
     [request setValue:[@"Bearer " stringByAppendingString:key] forHTTPHeaderField:@"Authorization"];
@@ -440,8 +447,8 @@ NSURLRequest *SGOpenAIRequest(NSString *system, NSString *prompt, SGLyricsReplyF
     NSString *base = setting(SGKeyLyricsOpenAIBaseURL, kBase);
     NSString *key = storedKey(base), *model = SGOpenAIModel();
     NSURL *endpoint = SGOpenAICompletionURL(base);
-    if (!key) { *problem = SGL(@"settings.translation.openai.error.nokey", @"Add an OpenAI-compatible API key in Lyrics › Translation & AI first."); return nil; }
-    if (!endpoint) { *problem = SGL(@"settings.translation.openai.error.settings", @"Check the translation service's base URL and model in Lyrics › Translation & AI."); return nil; }
+    if (!key) { *problem = SGL(@"settings.translation.openai.error.nokey", @"Add an OpenAI-compatible API key in Mod Settings › API keys first."); return nil; }
+    if (!endpoint) { *problem = SGL(@"settings.translation.openai.error.settings", @"Check the translation service's base URL and model in Mod Settings › API keys."); return nil; }
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:endpoint];
     request.HTTPMethod = @"POST";
     request.timeoutInterval = SGLyricsAIRequestTimeout();

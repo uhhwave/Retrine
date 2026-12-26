@@ -183,6 +183,7 @@ static BOOL claims(SGZoneTap *tap) {
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
     SGZoneTap *tap = (SGZoneTap *)recognizer;
+    if (![tap.view isKindOfClass:UICollectionView.class] && [touch.view isKindOfClass:UIControl.class]) return NO;
     tap.cell = cellAt(tap.view, [touch locationInView:tap.view]);
     tap.admitted = actionIn(tap.cell);
     tap.touchedView = touch.view;

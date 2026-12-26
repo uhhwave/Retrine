@@ -1,6 +1,7 @@
 // Host inputs are doubles; error presentation, applyEffect/applyAll/tend and
 // pending explicit-action delivery below are copied verbatim from AudioEffects.x.
 #import "AudioEffectsApply.h"
+#import "Core/SGFileName.h"
 
 static BOOL hostOn = YES;
 static NSString *hostDirectory;

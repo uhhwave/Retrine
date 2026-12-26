@@ -104,7 +104,7 @@ NSString *SGLocalMusicVerifiedURI(NSString *name, NSArray *identity) {
             @"version": [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"]};
         [NSUserDefaults.standardUserDefaults setObject:entries forKey:kIdentitiesKey];
         dispatch_async(dispatch_get_main_queue(), ^{
-            SGLog(@"local music: Spotify assigned %@ to %@", uri, name);
+            SGLog(@"local music: Spotify assigned a playback URI to an imported song");
             [NSNotificationCenter.defaultCenter postNotificationName:SGLocalMusicPlaybackDidChangeNotification object:nil];
         });
     });
@@ -133,7 +133,7 @@ static SGLocalMusicCommand *sg_command;
     void (^done)(NSError *) = self.done;
     self.done = nil; self.task = nil; self.wrapper = nil;
     sg_command = nil;
-    if (error) SGLog(@"local music: command refused %@", error);
+    if (error) SGLog(@"local music: command refused %@", SGErrorCode(error));
     else SGLog(@"local music: command confirmed");
     done(error);
 }
@@ -197,7 +197,7 @@ void SGLocalMusicPlay(NSArray<SGLocalMusicSong *> *songs, BOOL shuffle, void (^d
 void SGLocalMusicQueue(SGLocalMusicSong *song, BOOL next, void (^done)(NSError *)) {
     prepare(song ? @[song] : @[], done, ^(SGLocalMusicCommand *request, NSArray<SPTPlayerTrack *> *tracks) {
         request.wrapper = [[NSClassFromString(@"SPTPlayerQueueWrapperImpl") alloc] initWithPlayer:SGPlayer()];
-        SGLog(@"local music: %@ %@", next ? @"play next" : @"add to queue", song.playbackURI);
+        SGLog(@"local music: %@", next ? @"play next" : @"add to queue");
         [request observe:next ? [request.wrapper queueTrackPlayNext:tracks.firstObject]
             : [request.wrapper queueMultipleTracks:tracks loggingParams:nil]];
     });

@@ -53,6 +53,7 @@ SPTPlayerState *SGPlayerState(void) { return sg_state; }
 // The player the Next button asks, a double that counts the skips it is asked for.
 @interface SGHarnessPlayer : NSObject
 @property (nonatomic) NSUInteger skips;
+@property (nonatomic) NSUInteger previous;
 @end
 @implementation SGHarnessPlayer
 - (id)setShufflingContext:(BOOL)value { sg_state.options.shufflingContext = value; return nil; }
@@ -60,6 +61,10 @@ SPTPlayerState *SGPlayerState(void) { return sg_state; }
 - (id)setRepeatingTrack:(BOOL)value { sg_state.options.repeatingTrack = value; return nil; }
 - (id)skipToNextTrackWithOptions:(id)options {
     self.skips++;
+    return nil;
+}
+- (id)skipToPreviousTrackWithOptions:(id)options {
+    self.previous++;
     return nil;
 }
 @end
@@ -97,6 +102,9 @@ void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) {
     [stateObservers addObject:observer];
 }
 NSNotificationName const SGRNowPlayingArtworkDidChangeNotification = @"harness.artwork";
+CGFloat (^SGPlayerBarDrop)(void);
+CGRect (^SGPlayerBarRow)(UIView *host);
+void SGPlayerBarMoved(void) {}
 UIImage *SGRNowPlayingArtwork(NSString **uri, NSString **identity) {
     if (uri) *uri = coverOwner;
     if (identity) *identity = playingCover ? coverOwner : nil;
@@ -1000,6 +1008,7 @@ static __weak UIView *suppressedLine;
 void SGRProgressVisibilityChanged(void) { suppressedLine = sgr_hiddenBarProgress; }
 
 static void checkDurationTracking(UIWindow *window) {
+    SGSetEnabled(SGRKeyBarCompact, NO);
     unset(SGRHideBarProgress);
     UIView *host = window.rootViewController.view;
     UIViewController *container = [_TtC18NowPlaying_BarImpl36NowPlayingBarContainerViewController new];
@@ -1108,6 +1117,7 @@ static void checkDurationTracking(UIWindow *window) {
     HARNESS_CHECK(!stripe.hidden && !suppressedLine);
     HARNESS_CHECK(fabs(CGRectGetMinX(stripe.frame) - 17.144) < 0.001 &&
                   fabs(CGRectGetMaxX(stripe.frame) - 334.856) < 0.001 && CGRectGetMaxY(stripe.frame) == 47);
+    unset(SGRKeyBarCompact);
     [container willMoveToParentViewController:nil];
     [container.view removeFromSuperview];
     [container removeFromParentViewController];
@@ -1141,8 +1151,55 @@ static void checkDurationTracking(UIWindow *window) {
     [pane removeFromSuperview];
 }
 
+static void checkCompactCard(UIWindow *window) {
+    UIViewController *container = [UIViewController new];
+    container.view.frame = CGRectMake(0, 100, 360, 56);
+    container.view.traitOverrides.displayScale = 2;
+    [window.rootViewController.view addSubview:container.view];
+    UIView *card = [[UIView alloc] initWithFrame:container.view.bounds];
+    card.backgroundColor = UIColor.darkGrayColor;
+    [container.view addSubview:card];
+    UIImageView *cover = [[UIImageView alloc] initWithFrame:CGRectMake(8, 8, 40, 40)];
+    cover.layer.cornerRadius = 4;
+    [card addSubview:cover];
+    SGSetEnabled(SGRKeyBarCompact, YES);
+    SGSetInt(SGRKeyBarArtworkShape, SGRBarArtworkShapeRoundedSquare);
+    styleNowPlayingBar(container);
+    CGFloat radius;
+    CGRect glass = SGRNowPlayingCardFrameIn(container.view, &radius);
+    HARNESS_CHECK(CGRectEqualToRect(glass, CGRectMake(0, 4, 360, 48)) && radius == 24);
+    SGRBarText *labels = placeAt(plainPage(), 48, NO);
+    CGFloat white, alpha;
+    HARNESS_CHECK([labels.artists.textColor getWhite:&white alpha:&alpha] && white == 1 && alpha >= .82);
+    if ([sg_cardGlass isKindOfClass:UIVisualEffectView.class] && ![sg_cardGlass conformsToProtocol:@protocol(SGAdaptiveGlass)]) {
+        [sg_cardGlass layoutIfNeeded];
+        UIView *content = ((UIVisualEffectView *)sg_cardGlass).contentView;
+        HARNESS_CHECK([content.backgroundColor getWhite:&white alpha:&alpha] && white == 0 && fabs(alpha - .45) < .001);
+        BarPixel pixels[48][360] = {0};
+        CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef context = CGBitmapContextCreate(pixels, 360, 48, 8, sizeof(pixels[0]), space,
+                                                    kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+        [content.layer renderInContext:context];
+        CGContextRelease(context);
+        CGColorSpaceRelease(space);
+        HARNESS_CHECK(pixels[24][180].a);
+        HARNESS_CHECK(!pixels[2][2].a && !pixels[2][357].a && !pixels[45][2].a && !pixels[45][357].a);
+    }
+    CGRect art = SGRNowPlayingArtworkFrameIn(container.view, &radius);
+    HARNESS_CHECK(CGRectEqualToRect(art, CGRectMake(12, 12, 32, 32)) && radius == 8);
+    SGSetInt(SGRKeyBarArtworkShape, SGRBarArtworkShapeCircle);
+    styleNowPlayingBar(container);
+    HARNESS_CHECK(CGRectEqualToRect(art, SGRNowPlayingArtworkFrameIn(container.view, &radius)) && radius == 16);
+    SGSetEnabled(SGRKeyBarCompact, NO);
+    styleNowPlayingBar(container);
+    HARNESS_CHECK(CGRectEqualToRect(SGRNowPlayingArtworkFrameIn(container.view, &radius), CGRectMake(8, 8, 40, 40)) && radius == 20);
+    unset(SGRKeyBarCompact);
+    unset(SGRKeyBarArtworkShape);
+    [container.view removeFromSuperview];
+}
+
 // The cover's two views of Spotify's, the outer one plain and the image's own with Spotify's 4pt corners, as rounded
-// for each shape: a circle unless set, 8pt corners for Rounded square, and back, on the same card as the choice changes.
+// for each shape and back on the same card as the choice changes.
 static void checkArtworkShape(void) {
     UIView *card = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 360, 56)];
     UIView *outer = [[UIView alloc] initWithFrame:CGRectMake(8, 8, 40, 40)];
@@ -1152,7 +1209,8 @@ static void checkArtworkShape(void) {
     [card addSubview:outer];
     sg_cardArtwork = nil;
     struct { NSInteger shape; BOOL stored; CGFloat radius; } steps[] = {
-        {0, NO, 20}, {SGRBarArtworkShapeRoundedSquare, YES, 8}, {SGRBarArtworkShapeCircle, YES, 20},
+        {0, NO, UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPhone ? 8 : 20},
+        {SGRBarArtworkShapeRoundedSquare, YES, 8}, {SGRBarArtworkShapeCircle, YES, 20},
     };
     for (size_t i = 0; i < sizeof steps / sizeof *steps; i++) {
         if (steps[i].stored) SGSetInt(SGRKeyBarArtworkShape, steps[i].shape);
@@ -1189,12 +1247,11 @@ static void checkVideoCover(UIWindow *window) {
     [card addSubview:text];
     [window addSubview:card];
     sg_cardArtwork = nil;
-    struct { NSInteger shape; BOOL stored; CGFloat radius; NSString *shot; } steps[] = {
-        {0, NO, 20, @"video-cover-circle"}, {SGRBarArtworkShapeRoundedSquare, YES, 8, @"video-cover-rounded-square"},
+    struct { NSInteger shape; CGFloat radius; NSString *shot; } steps[] = {
+        {SGRBarArtworkShapeCircle, 20, @"video-cover-circle"}, {SGRBarArtworkShapeRoundedSquare, 8, @"video-cover-rounded-square"},
     };
     for (size_t i = 0; i < sizeof steps / sizeof *steps; i++) {
-        if (steps[i].stored) SGSetInt(SGRKeyBarArtworkShape, steps[i].shape);
-        else unset(SGRKeyBarArtworkShape);
+        SGSetInt(SGRKeyBarArtworkShape, steps[i].shape);
         restyleCardContent(card);
         CAShapeLayer *mask = [video.layer.mask isKindOfClass:CAShapeLayer.class] ? (CAShapeLayer *)video.layer.mask : nil;
         CGRect square = CGRectMake(15.5, 0, 40, 40);
@@ -1248,7 +1305,7 @@ static BOOL videoMasked(UIView *video) {
 // What is not the video around it: a button nearer the leading edge whose 36x28 image is no video; a hidden rounded
 // cover, which is not the cover shown; and the masked view itself made square again, which is no video any more.
 static void checkVideoCoverNeighbours(UIWindow *window) {
-    unset(SGRKeyBarArtworkShape);
+    SGSetInt(SGRKeyBarArtworkShape, SGRBarArtworkShapeCircle);
     UIView *video;
     UIView *card = videoCard(window, 52, &video);
     UIButton *button = [[UIButton alloc] initWithFrame:CGRectMake(4, 10, 44, 36)];
@@ -1300,6 +1357,7 @@ static void checkVideoCoverNeighbours(UIWindow *window) {
     if (video.layer.mask || sg_cardArtwork == video) {
         HARNESS_FAIL(@"video view reused as a 40pt square with square corners kept mask %@, artwork %@", video.layer.mask, sg_cardArtwork);
     }
+    unset(SGRKeyBarArtworkShape);
     sg_checks++;
     [card removeFromSuperview];
 }
@@ -1478,6 +1536,7 @@ static void runSplits(void) {
     expect(@"dotted, device line, hidden artists empty", makePage(@"Rock • Roll • The Band", @"", YES, nil), @"Rock • Roll", @"The Band");
     expect(@"dotted, device line, hidden artists", makePage(@"Rock • Roll • The Band", @"The Band", YES, nil), @"Rock • Roll", @"The Band");
     expect(@"dotted, no device line", makePage(@"Rock • Roll", nil, NO, @"The Band"), @"Rock • Roll", @"The Band");
+    expect(@"unknown track, dotted title over artists", makePage(@"Side • B", nil, NO, @"Guest"), @"Side • B", @"Guest");
 
     // The page of a neighbor in the pager, not the current track: a track to come and one played.
     expect(@"played neighbor", makePage(@"Back • Again • Looper", @"", YES, nil), @"Back • Again", @"Looper");
@@ -1604,12 +1663,16 @@ static void runDisabled(void) {
     checkCapsuleTouches(UIApplication.sharedApplication.delegate.window);
     checkListeningBanner(NO);
     checkListeningBanner(YES);
+    checkCompactCard(UIApplication.sharedApplication.delegate.window);
     checkArtworkShape();
     checkDurationTracking(UIApplication.sharedApplication.delegate.window);
     checkVideoCover(UIApplication.sharedApplication.delegate.window);
     checkVideoCoverNeighbours(UIApplication.sharedApplication.delegate.window);
+    checkWideCard();
+    SGSetEnabled(SGRKeyBarNextButton, NO);
     checkStaleCapsuleRow();
     checkCapsuleBesideSplitTab();
+    unset(SGRKeyBarNextButton);
 
     checkPlatterInvalidation(^{
         checkArtworkTint(^{

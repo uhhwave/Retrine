@@ -2,6 +2,7 @@
 #import <objc/runtime.h>
 #import "Core/SGCore.h"
 #import "Home.h"
+BOOL SGRSidewaysWidth(CGFloat width) { return NO; }
 #import "harness-fail.h"
 #import "Settings/SGModPage.h"
 #include "rows.inc"
@@ -150,6 +151,9 @@ static void checkHeader(UIView *header, UICollectionView *list, BOOL look) {
     HARNESS_CHECK(large.alpha == 1 && large.isAccessibilityElement && !compact.alpha && !compact.isAccessibilityElement);
 }
 
+static __weak UIView *homeItem;
+UIView *SGBarTab(NSString *ident) { return [ident isEqual:@"tab:home"] ? homeItem : nil; }
+
 static void check(UIWindow *window) {
     [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyHomeShelvesSeen];
     BOOL look = ![NSUserDefaults.standardUserDefaults boolForKey:@"harness.lookOff"];
@@ -157,7 +161,8 @@ static void check(UIWindow *window) {
     home.traitOverrides.displayScale = 2;
     window.rootViewController = home;
     UIView *tab = [UIView new];
-    tab.accessibilityIdentifier = @"TabBar.Item.Home";
+    tab.accessibilityIdentifier = @"TabBar.Item.홈";
+    homeItem = tab;
     UILabel *name = [UILabel new];
     name.text = @"홈";
     [tab addSubview:name];

@@ -231,7 +231,7 @@ static void removeProjection(NSArray *ids, void (^done)(NSString *)) {
     if (!SGPixieLyricsPatched()) { if (done) done(nil); return; }
     [SGOfflineLyricsStore remove:ids done:^(NSString *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (error) SGLog(@"offline lyrics: removal failed: %@",error);
+            if (error) SGLog(@"offline lyrics: removal failed");
             statistics();
             if (done) done(error);
         });
@@ -375,7 +375,7 @@ static void project(NSString *t, NSUInteger epoch, SGLyricsResult *sheet) {
             void (^undo)(SGBulkWrite) = ^(SGBulkWrite outcome) {
                 rollback(^(NSString *failure) {
                     dispatch_async(dispatch_get_main_queue(), ^{
-                        if (failure) SGLog(@"offline lyrics: restoring prior projection failed: %@",failure);
+                        if (failure) SGLog(@"offline lyrics: restoring prior projection failed");
                         statistics();
                         if (epoch == jobEpoch) writeFailed(t,outcome);
                     });
@@ -387,7 +387,7 @@ static void project(NSString *t, NSUInteger epoch, SGLyricsResult *sheet) {
                 return;
             }
             if (error) {
-                SGLog(@"offline lyrics: save failed: %@",error);
+                SGLog(@"offline lyrics: save failed");
                 writeFailed(t,SGBulkFailed);
                 return;
             }
@@ -423,6 +423,7 @@ static void askNext(NSString *t, NSUInteger epoch, SGLyricsQuery *query, BOOL na
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (epoch != jobEpoch) return;
                 if (!enabled()) { SGPixieLyricsSettingsChanged(); return; }
+                if (reply == SGBulkTemporary && SGLyricsRemotePathBlocked()) { retireJob(); schedule(0); return; }
                 NSTimeInterval at = NSDate.date.timeIntervalSince1970;
                 NSString *retryKey = [@"429:" stringByAppendingString:key];
                 SGLyricsResult *winner = best;
@@ -459,7 +460,19 @@ static void askNext(NSString *t, NSUInteger epoch, SGLyricsQuery *query, BOOL na
         });
         return;
     }
-    if (!best) { notFound++; finishJob(); return; }
+    if (!best) {
+        BOOL definitive = YES;
+        for (NSString *key in order) {
+            if (![key isEqual:SGImportedLRCKey] && [marks[t][key] doubleValue] >= 0) { definitive = NO; break; }
+        }
+        if (definitive) notFound++;
+        else failed++;
+        finishJob();
+        return;
+    }
+    best.askedAs = SGLyricsAskedNames(query);
+    best.selection = SGLyricsSelection();
+    best.fetchedAt = NSDate.date;
     if ([refresh containsObject:t] && SGPixieLyricsPatched()) { project(t,epoch,best); return; }
     SGLyricsStoreSaveAutomatic(t,best,lease,NO,^(SGBulkWrite outcome) {
         if (epoch != jobEpoch) return;
@@ -528,6 +541,7 @@ static void pump(void) {
             cancelMetadata = metadata(uri,^(NSDictionary *row) {
                 if (epoch != jobEpoch) return;
                 cancelMetadata = nil;
+                if (!row && SGLyricsRemotePathBlocked()) { retireJob(); schedule(0); return; }
                 if (!row) { mark(t,@"write",@(NSDate.date.timeIntervalSince1970+day)); finishJob(); return; }
                 if ([row[@"removed"] boolValue]) { removeTracks([NSSet setWithObject:t],NO); persist(); schedule(0); return; }
                 if ([files containsObject:t] && ![refresh containsObject:t]) {
@@ -601,6 +615,7 @@ static void deleteSaved(void (^done)(unsigned long long,NSString *)) {
         dispatch_group_t group = dispatch_group_create();
         __block unsigned long long remaining;
         __block NSString *failure;
+        SGLyricsDeleteSavedState();
         dispatch_group_enter(group);
         SGLyricsStoreDeleteAll(^(unsigned long long bytes){ remaining = bytes; dispatch_group_leave(group); });
         dispatch_group_enter(group);
@@ -688,6 +703,17 @@ __attribute__((constructor)) static void install(void) {
             if (waitReason == WaitingForPlayback) schedule(0);
         }];
         [nc addObserverForName:SGLyricsStoreChanged object:nil queue:nil usingBlock:^(NSNotification *n) { refreshStore(n.object); }];
+        [nc addObserverForName:SGLyricsRenamedNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
+            NSString *track = n.object;
+            if (!active || ![projected containsObject:track] || ![verified containsObject:track]) return;
+            if ([working isEqual:track]) retireJob();
+            [marks removeObjectForKey:track];
+            [refresh removeObject:track];
+            [projected removeObject:track];
+            [pending addObject:track];
+            persist();
+            schedule(0);
+        }];
         for (NSString *name in @[SGOptionalWorkPathChanged, NSProcessInfoPowerStateDidChangeNotification,
             NSProcessInfoThermalStateDidChangeNotification, UIApplicationDidBecomeActiveNotification, UIApplicationDidEnterBackgroundNotification]) {
             [nc addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) {

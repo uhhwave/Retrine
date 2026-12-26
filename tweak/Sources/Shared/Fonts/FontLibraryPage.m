@@ -23,6 +23,7 @@ static BOOL chosen(SGLibraryFont *font) {
 }
 
 static void choose(SGLibraryFont *font) {
+    SGFontWillChange();
     [NSUserDefaults.standardUserDefaults setObject:font.identifier forKey:SGKeyAppFontLibrary];
     SGSetInt(SGKeyAppFont, SGAppFontLibrary);
 }
@@ -186,7 +187,6 @@ static void choose(SGLibraryFont *font) {
         if (chosen(font)) return;
         choose(font);
         [table reloadData];
-        [self offerRestart:font];
     } else {
         [self download:font];
     }
@@ -213,7 +213,6 @@ static void choose(SGLibraryFont *font) {
             BOOL select = SGFontSelectionUnchanged(selection);
             if (select) choose(font);
             [strong.tableView reloadData];
-            if (select) [strong offerRestart:font];
         });
     });
 }
@@ -229,16 +228,6 @@ static void choose(SGLibraryFont *font) {
     [self presentViewController:alert animated:YES completion:nil];
 }
 
-- (void)offerRestart:(SGLibraryFont *)font {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.font.library.ready.alert.title", @"Font ready")
-        message:[NSString stringWithFormat:SGL(@"settings.font.imported.alert.message", @"%@ becomes the app's font when Spotify starts again."), font.name]
-        preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.later", @"Later") style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.font.action.restart_now", @"Restart now") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { SGRestartSpotify(); }]];
-    SGPresentDark(alert);
-    [self presentViewController:alert animated:YES completion:nil];
-}
-
 - (void)tell:(NSString *)title message:(NSString *)message {
     if (!self.viewIfLoaded.window) return;
     SGPresentInformation(self, title, message);
@@ -250,6 +239,7 @@ static void choose(SGLibraryFont *font) {
     if (SGFontLibraryInstalled(font.identifier) && ![SGFontLibraryDownloading() isEqualToString:font.identifier]) {
         UIContextualAction *delete = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:SGL(@"common.delete", @"Delete")
             handler:^(UIContextualAction *action, UIView *view, void (^done)(BOOL)) {
+                SGFontWillChange();
                 SGFontLibraryRemove(font.identifier);
                 done(YES);
             }];

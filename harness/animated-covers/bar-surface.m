@@ -28,7 +28,14 @@ void SGRBarPlaceConnect(UIView *bar) {}
 void SGRProgressVisibilityChanged(void) {}
 void SGRPressAnimateLayer(CALayer *layer, NSString *key, id value, BOOL animated) {}
 BOOL SGRPlayerLandscapeCovers(UIWindow *window) { return NO; }
+BOOL SGRPlayerSkinShowing(void) { return NO; }
+SGRLook *SGRLookNow(void) { return nil; }
+void SGRLookDressCard(UIView *glass, UIView *bar, CGFloat radius) {}
+UIFont *SGRLookFont(UIFont *font) { return font; }
 CGRect SGRTabBarGlassRow(UIView *host) { return CGRectNull; }
+CGFloat (^SGPlayerBarDrop)(void);
+CGRect (^SGPlayerBarRow)(UIView *host);
+void SGPlayerBarMoved(void) {}
 CGRect SGRTabBarInlineSlot(UIView *host, CGFloat height) { return CGRectNull; }
 // The bar styling these serve never runs here: SGRedesignedUI() is NO.
 NSHashTable<UIView *> *sgr_nowPlayingPainted;
@@ -49,4 +56,8 @@ void CoverFixtureBarLayout(UIView *card, BOOL regular) {
     sg_capsule = regular;
     sg_cardGlass = (id)card;
     restyleCardContent(card);
+}
+void CoverFixtureMini(UIView *card) {
+    sg_card = card;
+    CoverFixtureBarLayout(card, NO);
 }

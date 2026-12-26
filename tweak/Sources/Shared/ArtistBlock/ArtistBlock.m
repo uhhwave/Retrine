@@ -13,6 +13,13 @@ NSDictionary<NSString *, NSArray<NSString *> *> *SGBlockedSongs(void) {
     NSDictionary *songs = [NSUserDefaults.standardUserDefaults dictionaryForKey:kSongListKey] ?: @{};
     NSMutableDictionary *normalized = nil;
     for (NSString *key in songs) {
+        NSArray *credit = songs[key];
+        if (![credit isKindOfClass:NSArray.class] || credit.count != 2 ||
+            ![credit.firstObject isKindOfClass:NSString.class] || ![credit.lastObject isKindOfClass:NSString.class]) {
+            if (!normalized) normalized = [songs mutableCopy];
+            [normalized removeObjectForKey:key];
+            continue;
+        }
         NSString *uri = SGSongMenuCanonicalURI(key);
         if ([uri isEqual:key]) continue;
         if (!normalized) normalized = [songs mutableCopy];
@@ -51,7 +58,11 @@ static const NSInteger kMaxCredits = 32;
 
 NSArray<NSDictionary *> *SGBlockedArtists(void) {
     NSArray *list = [NSUserDefaults.standardUserDefaults arrayForKey:SGKeyArtistBlockList];
-    return list ?: @[];
+    NSIndexSet *valid = [list indexesOfObjectsPassingTest:^BOOL(id item, NSUInteger index, BOOL *stop) {
+        return [item isKindOfClass:NSDictionary.class] && [item[SGArtistURI] isKindOfClass:NSString.class] &&
+               [item[SGArtistURI] length] && (!item[SGArtistName] || [item[SGArtistName] isKindOfClass:NSString.class]);
+    }];
+    return valid.count == list.count ? list ?: @[] : [list objectsAtIndexes:valid];
 }
 
 static void save(NSArray<NSDictionary *> *list) {

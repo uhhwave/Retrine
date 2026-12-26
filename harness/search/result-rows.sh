@@ -3,6 +3,7 @@
 # command-line check: no simulator. Exits nonzero on a failed check.
 #     THEOS=$HOME/theos bash result-rows.sh
 set -eu
+bash "$(dirname "$0")/result-color.sh"
 cd "$(dirname "$0")"
 src=../../tweak/Sources
 out=$(mktemp -d)
@@ -13,7 +14,7 @@ sdk=$(xcrun --sdk macosx --show-sdk-path)
 "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$src/Redesigned/Search/SearchFilterGlass.x" > "$out/filters.m"
 xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -isysroot "$sdk" \
     -iframework "$sdk/System/iOSSupport/System/Library/Frameworks" -fobjc-arc \
-    -I"$src" -I"$src/Redesigned/Search" "$out/hooks.m" result-rows.m "$src/Core/SGViewTree.m" \
+    -I"$src" -I"$src/Redesigned/Search" "$out/hooks.m" result-rows.m result-motion.m "$src/Core/SGViewTree.m" \
     "$out/chips.m" "$out/filters.m" "$src/Redesigned/Kit/SGRPass.m" "$src/Core/SGGlassTouch.m" \
     -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -Wl,-dead_strip -o "$out/check"
 "$out/check"

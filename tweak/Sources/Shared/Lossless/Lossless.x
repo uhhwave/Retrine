@@ -406,7 +406,7 @@ static NSArray *nextRequest(SPTPlayerState *state) {
                     NSString *resolved = resolve(request, &resolvedGeneration);
                     if (![resolved isEqualToString:path] || ![generation isEqual:resolvedGeneration]) return;
                     if (SGLosslessCurrent(token, epoch) && SGLosslessStoreRemember(track, path))
-                        SGLog(@"lossless: playing %@ from %.2f s", path.lastPathComponent, fileSeconds);
+                        SGLog(@"lossless: playing the file from %.2f s", fileSeconds);
                 });
             } else {
                 [self failed:token reason:reason];

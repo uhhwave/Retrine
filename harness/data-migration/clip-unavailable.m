@@ -7,7 +7,7 @@
 #include <stdatomic.h>
 // The now-playing drivers define these around their own copies of the generated sources; this binary links
 // the plain generated files and never runs the artwork checks that read them.
-NSUInteger harnessArtworkHashes;
+atomic_uint harnessReadingHashes;
 NSUInteger harnessArtArms;
 atomic_uint harnessArtworkPNGEncodes;
 CFAbsoluteTime harnessMotionNow;

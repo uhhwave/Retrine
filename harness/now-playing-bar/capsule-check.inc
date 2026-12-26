@@ -47,6 +47,50 @@ static BOOL whiteTint(UIColor *color) {
     return [color getRed:&r green:&g blue:&b alpha:&a] && r == 1 && g == 1 && b == 1 && a == 1;
 }
 
+static void checkWideCard(void) {
+    CGSize pad = CGSizeMake(1133, 744);
+    HARNESS_CHECK(wideCardWidth(374, 554, pad) == 530);
+    HARNESS_CHECK(wideCardWidth(374, 521, pad) == 521);
+    HARNESS_CHECK(wideCardWidth(374, 400, pad) == 0);
+    HARNESS_CHECK(wideCardWidth(374, -40, pad) == 0);
+    HARNESS_CHECK(wideCardWidth(374, 554, CGSizeMake(744, 1133)) == 0);
+    HARNESS_CHECK(wideCardWidth(600, 700, CGSizeMake(1366, 1024)) == 600);
+    HARNESS_CHECK(wideCardWidth(375, 775, CGSizeMake(951, 669)) == 530);
+    HARNESS_CHECK(wideCardWidth(400, 669, CGSizeMake(669, 951)) == 0);
+    HARNESS_CHECK(wideCardWidth(375, 740, CGSizeMake(844, 390)) == 0);
+
+    sg_player = [SGHarnessPlayer new];
+    for (NSNumber *mirror in @[@NO, @YES]) {
+        UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 530, 76)];
+        bar.traitOverrides.displayScale = 2;
+        UIButton *play = [UIButton new];
+        play.accessibilityIdentifier = kPlayId;
+        [play.widthAnchor constraintEqualToConstant:44].active = YES;
+        UIStackView *buttons = [[UIStackView alloc] initWithArrangedSubviews:@[play]];
+        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[[UIView new], buttons]];
+        row.semanticContentAttribute = mirror.boolValue ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
+        row.frame = CGRectMake(68, 16, 450, 44);
+        [bar addSubview:row];
+        sg_wide = YES;
+        SGRBarButtons layout = buttonRow(bar);
+        placeNextButton(bar, layout);
+        placeCapsuleButtons(bar, layout, NO);
+        [row layoutIfNeeded];
+        UIButton *previous = (id)SGRFindByIdentifier(bar, @"retrine.nowplayingbar.previous", &kPreviousKey);
+        UIButton *next = (id)sg_nextButton;
+        HARNESS_CHECK(previous && next && [row.arrangedSubviews.lastObject.accessibilityIdentifier isEqual:@"retrine.nowplayingbar.queue"]);
+        HARNESS_CHECK(CGRectGetMaxX(previous.frame) <= CGRectGetMinX(buttons.frame) && CGRectGetMaxX(buttons.frame) <= CGRectGetMinX(next.frame));
+        [previous sendActionsForControlEvents:UIControlEventTouchUpInside];
+        [next sendActionsForControlEvents:UIControlEventTouchUpInside];
+        sg_wide = NO;
+        placeNextButton(bar, layout);
+        placeCapsuleButtons(bar, layout, NO);
+        HARNESS_CHECK(!previous.superview && row.arrangedSubviews.lastObject == next);
+    }
+    HARNESS_CHECK(sg_player.previous == 2 && sg_player.skips == 2);
+    sg_player = nil;
+}
+
 static void checkCapsule(void) {
     UIWindow *window = [(id)UIApplication.sharedApplication.delegate window];
     UIViewController *root = window.rootViewController;

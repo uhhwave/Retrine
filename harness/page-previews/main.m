@@ -12,8 +12,8 @@
 //
 // The `rtl` launch (build.sh's second, the app right to left) runs the same checks, its PNGs named <...>-rtl.png, then
 // the mirror check against the layouts the left to right launch noted (png/mirror-ltr.plist): every view of each card,
-// in the card's coordinates, on the other side of the card, but for the header's controls, which keep their order as
-// the real header does (SGRHeaderInfo.m); each label's text, as drawn, on the other side too; and the back button's
+// in the card's coordinates, on the other side of the card, including the header's controls;
+// each label's text, as drawn, on the other side too; and the back button's
 // chevron the left to right one turned around.
 // Exits nonzero on the first failure (harness-fail.h).
 #import <UIKit/UIKit.h>
@@ -23,6 +23,7 @@
 #import "Redesigned/Kit/SGRDiscView.h"
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
+#import "Settings/SGPictureCell.h"
 #import "Redesigned/Kit/SGRAccent.h"
 #import "Redesigned/Kit/SGRPagePreview.h"
 #import "Redesigned/Kit/SGRHeaderInfo.h"
@@ -32,6 +33,8 @@
 #import "Redesigned/Album/Album.h"
 #import "Redesigned/Album/AlbumNotes.h"
 #import "Redesigned/Artist/Artist.h"
+#import "Redesigned/Artist/ArtistLogoEffect.h"
+#import "Redesigned/Artist/ArtistPhotoShape.h"
 
 static NSString *outDir;
 static UIWindow *window;
@@ -43,8 +46,11 @@ static BOOL readsRightToLeft(UIView *view) {
     return view.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
 }
 
-static void spin(NSTimeInterval seconds) {
-    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
+// The card reads defaults asynchronously on the main queue.
+static void deliverChanges(void) {
+    __block BOOL delivered = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{ delivered = YES; });
+    HARNESS_AWAIT(delivered);
 }
 
 // Every setting of the mod's gone, as on a fresh install, then the shelves Home has seen lately.
@@ -80,7 +86,9 @@ static BOOL showsRow(UITableView *table, NSString *title) {
     for (NSInteger s = 0; s < table.numberOfSections; s++)
         for (NSInteger r = 0; r < [table numberOfRowsInSection:s]; r++) {
             UITableViewCell *cell = [table.dataSource tableView:table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:r inSection:s]];
-            if ([((UIListContentConfiguration *)cell.contentConfiguration).text isEqual:title]) return YES;
+            if ([cell isKindOfClass:SGPictureCell.class]) {
+                if (SGFirstView(cell.contentView, ^BOOL(UIView *v) { return [v isKindOfClass:UILabel.class] && [((UILabel *)v).text isEqual:title]; })) return YES;
+            } else if ([((UIListContentConfiguration *)cell.contentConfiguration).text isEqual:title]) return YES;
         }
     return NO;
 }
@@ -90,9 +98,13 @@ static SGRPagePreview *show(UIViewController *(^builder)(void)) {
     nav.viewControllers = @[page];
     [nav.view layoutIfNeeded];
     [page.view layoutIfNeeded];
-    spin(0.4);
+    HARNESS_AWAIT(page.view.window && !nav.transitionCoordinator);
+    deliverChanges();
     SGRPagePreview *card = cardIn(tableOf(page).tableHeaderView);
     if (!card) HARNESS_FAIL(@"no preview card on %@", page.title);
+    // The text size reaches the card with the page's window, a layout after its first height.
+    HARNESS_AWAIT([card.traitCollection.preferredContentSizeCategory isEqualToString:window.traitCollection.preferredContentSizeCategory] &&
+                  fabs(card.bounds.size.height - card.preferredHeight) < 0.5);
     if (card.bounds.size.height < 1) HARNESS_FAIL(@"the card on %@ has no height", page.title);
     if (readsRightToLeft(card) != rtlRun) HARNESS_FAIL(@"the card on %@ reads %@", page.title, rtlRun ? @"left to right" : @"right to left");
     return card;
@@ -104,9 +116,14 @@ static BOOL animating(UIView *view) {
     return NO;
 }
 
+static void settleCard(UIView *card) {
+    deliverChanges();
+    HARNESS_AWAIT(!animating(card));
+}
+
 static void writePNG(UIView *view, NSString *name) {
     if (rtlRun) name = [name stringByAppendingString:@"-rtl"];
-    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
     format.scale = kDrawScale;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:view.bounds format:format];
     UIImage *image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
@@ -134,17 +151,23 @@ static void runPage(NSString *name, UIViewController *(^builder)(void), NSString
 
     // Changed on screen: the card moves to it, over the layout motion.
     change();
-    spin(0.05);
+    HARNESS_AWAIT(animating(card));
     if (!animating(card)) HARNESS_FAIL(@"%@: a change in sight drew at once", name);
     printf("PASS %s change in sight animates\n", name.UTF8String);
-    spin(1.0);
+    settleCard(card);
     expectValue(card, changed, [name stringByAppendingString:@" changed"]);
     writePNG(card, [name stringByAppendingString:@"-changed"]);
 
-    // The defaults again, with the card scrolled out of sight: left undrawn until it is back in sight, then drawn at
-    // once. Room under the rows (the page's insets are its own), so a short page scrolls its header away too.
+    // On a tall page the rows scroll underneath; on a short page they need the space the card takes.
     UITableView *table = tableOf(nav.topViewController);
     table.tableFooterView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 1, window.bounds.size.height)];
+    [window layoutIfNeeded];
+    CGRect pinned = [card convertRect:card.bounds toView:window];
+    [table setContentOffset:CGPointMake(0, CGRectGetMaxY(table.tableHeaderView.frame)) animated:NO];
+    [window layoutIfNeeded];
+    HARNESS_CHECK(table.contentOffset.y > 0 && CGRectEqualToRect(pinned, [card convertRect:card.bounds toView:window]));
+    CGRect full = window.frame;
+    window.frame = CGRectMake(0, 0, full.size.width, card.bounds.size.height);
     [window layoutIfNeeded];
     [table setContentOffset:CGPointMake(0, CGRectGetMaxY(table.tableHeaderView.frame)) animated:NO];
     [window layoutIfNeeded];
@@ -152,14 +175,16 @@ static void runPage(NSString *name, UIViewController *(^builder)(void), NSString
         HARNESS_FAIL(@"%@: the card did not scroll away (%@ at offset %.0f)", name, NSStringFromCGRect([card convertRect:card.bounds toView:nil]), table.contentOffset.y);
     }
     reset();
-    spin(0.05);
+    deliverChanges();
     if (animating(card)) HARNESS_FAIL(@"%@: a change out of sight animated", name);
     expectValue(card, changed, [name stringByAppendingString:@" undrawn out of sight"]);
     [table setContentOffset:CGPointMake(0, -table.adjustedContentInset.top) animated:NO];
     [window layoutIfNeeded];
-    spin(0.05);
+    deliverChanges();
     if (animating(card)) HARNESS_FAIL(@"%@: a change made out of sight animated as the card came back", name);
     expectValue(card, defaults, [name stringByAppendingString:@" back in sight"]);
+    window.frame = full;
+    [window layoutIfNeeded];
 }
 
 // Home's page color goes with the Top picks cards' colors (HomeTopPicks.x clears both).
@@ -168,7 +193,7 @@ static void runHomeTint(void) {
     SGRPagePreview *card = show(^UIViewController *{ return SGRHomeSettingsPage(); });
     if (!card.topTint) HARNESS_FAIL(@"home: no page color with the cards' colors on");
     SGSetEnabled(SGRKeyHomeTopPicksColour, NO);
-    spin(1.0);
+    settleCard(card);
     if (card.topTint) HARNESS_FAIL(@"home: the page color stayed with the cards' colors off");
     printf("PASS home page color goes with the cards' colors\n");
     writePNG(card, @"home-no-colour");
@@ -180,7 +205,7 @@ static void runArtistField(void) {
     SGRPagePreview *card = show(^UIViewController *{ return SGRArtistSettingsPage(); });
     UIColor *spotify = card.fieldColor;
     SGSetEnabled(SGRKeyArtistApplePhoto, YES);
-    spin(1.0);
+    settleCard(card);
     if ([card.fieldColor isEqual:spotify]) HARNESS_FAIL(@"artist: the field kept Spotify's photo's color under Apple Music's");
     printf("PASS artist field follows the photo\n");
     SGSetEnabled(SGRKeyArtistCutOutPlay, YES);
@@ -204,7 +229,7 @@ static void runReveal(NSString *name, UIViewController *(^builder)(void), void (
     reset();
     SGRPagePreview *card = show(builder);
     change();
-    spin(1.0);
+    settleCard(card);
     UIView *view = partNamed(card, part);
     if (!view) HARNESS_FAIL(@"%@: no part named %@ shows", name, part);
     CGFloat top = CGRectGetMinY([view convertRect:view.bounds toView:card]);
@@ -268,7 +293,7 @@ static void runCoverChoices(void) {
             // Change the other page while this card stays visible: no effect on its cover.
             CGRect before = art.frame;
             SGSetInt(isAlbum.boolValue ? SGRKeyPlaylistFullCover : SGRKeyAlbumFullCover, !full);
-            spin(0.4);
+            settleCard(card);
             if (!CGRectEqualToRect(before, art.frame)) HARNESS_FAIL(@"other page's cover setting leaked");
             SGSetInt(SGRKeyAlbumFullCover, album); SGSetInt(SGRKeyPlaylistFullCover, playlist);
         }
@@ -277,6 +302,12 @@ static void runCoverChoices(void) {
     SGRPagePreview *card = show(^UIViewController *{ return SGRAlbumSettingsPage(); });
     UIView *sleeve = identified(card, @"retrine.preview.header.artwork");
     CGRect beforeDisc = sleeve.frame;
+    HARNESS_CHECK(SGRPageStyleFor(SGRKeyAlbumHeaderStyle) == SGRPageClassic &&
+                  SGRPageStyleFor(SGRKeyPlaylistHeaderStyle) == SGRPageClassic);
+    HARNESS_CHECK(!SGHidden(SGRKeyAlbumDisc) && !SGHidden(SGRKeyAlbumDiscVideo) &&
+                  SGEnabled(SGRKeyAlbumDiscShine) && SGEnabled(SGRKeyAlbumDiscEntrance));
+    HARNESS_CHECK(!showsRow(tableOf(SGRAlbumSettingsPage()), @"Disc style"));
+    HARNESS_CHECK(showsRow(tableOf(SGRAlbumSettingsPage()), @"Cover layout") && showsRow(tableOf(SGRPlaylistSettingsPage()), @"Cover layout"));
     SGSetEnabled(SGRKeyAlbumDisc, YES);
     HARNESS_AWAIT(!CGRectEqualToRect(beforeDisc, sleeve.frame) && !animating(sleeve));
     SGRDiscView *disc = (id)SGFirstView(sleeve.superview, ^BOOL(UIView *v) { return [v isKindOfClass:SGRDiscView.class]; });
@@ -285,27 +316,66 @@ static void runCoverChoices(void) {
     HARNESS_CHECK(rtlRun ? CGRectGetMinX(disc.frame) < CGRectGetMinX(sleeve.frame)
                          : CGRectGetMaxX(disc.frame) > CGRectGetMaxX(sleeve.frame));
     writePNG(card, @"album-disc");
+    UIViewController *settings = SGRAlbumSettingsPage();
+    HARNESS_CHECK(showsRow(tableOf(settings), @"Disc style") && showsRow(tableOf(settings), @"Slide out on open") &&
+                  showsRow(tableOf(settings), @"Shine with tilt") && showsRow(tableOf(settings), @"Animated cover on disc"));
+    HARNESS_CHECK(disc.print == SGRDiscArtwork);
+    SGSetInt(SGRKeyAlbumDiscPrint, 1);
+    HARNESS_AWAIT(disc.print == SGRDiscColour && !disc.hidden);
+    SGSetInt(SGRKeyAlbumDiscPrint, 2);
+    HARNESS_AWAIT(disc.print == SGRDiscSilver && !disc.hidden);
+    SGSetEnabled(SGRKeyDiscVinyl, YES);
+    HARNESS_AWAIT(disc.print == SGRDiscVinyl && !disc.hidden && !animating(sleeve));
+    writePNG(card, @"album-vinyl");
+    SGSetEnabled(SGRKeyDiscVinyl, NO);
+    HARNESS_AWAIT(disc.print == SGRDiscSilver && !disc.hidden);
+    SGSetInt(SGRKeyAlbumDiscPrint, 3);
+    HARNESS_AWAIT(disc.hidden && CGRectEqualToRect(beforeDisc, sleeve.frame) && !animating(sleeve));
+    SGSetInt(SGRKeyAlbumHeaderStyle, 1);
+    HARNESS_AWAIT(sleeve.layer.cornerRadius == sleeve.frame.size.width / 2 && !animating(sleeve));
+    settings = SGRAlbumSettingsPage();
+    HARNESS_CHECK(!showsRow(tableOf(settings), @"CD cover") && !showsRow(tableOf(settings), @"Cover layout") &&
+                  !showsRow(tableOf(settings), @"Disc style") && !showsRow(tableOf(settings), @"Picture-aware cover"));
+    SGSetInt(SGRKeyPlaylistHeaderStyle, 2);
+    HARNESS_CHECK(!showsRow(tableOf(SGRPlaylistSettingsPage()), @"Cover layout"));
+    SGSetInt(SGRKeyAlbumHeaderStyle, 2);
+    HARNESS_AWAIT((rtlRun ? CGRectGetMidX(sleeve.frame) > CGRectGetMidX(beforeDisc)
+                          : CGRectGetMidX(sleeve.frame) < CGRectGetMidX(beforeDisc)) && !animating(sleeve));
+    SGSetInt(SGRKeyAlbumHeaderStyle, 0);
+    SGSetInt(SGRKeyPlaylistHeaderStyle, 0);
+    SGSetInt(SGRKeyAlbumDiscPrint, 0);
     SGSetEnabled(SGRKeyAlbumDisc, NO);
     HARNESS_AWAIT(disc.hidden && CGRectEqualToRect(beforeDisc, sleeve.frame) && !animating(sleeve));
     if (!visibleText(card, @"Your plays: 12")) HARNESS_FAIL(@"personal counts remain the default");
     SGSetInt(SGRKeyAlbumPlayCountsSource, 1);
-    spin(0.4);
+    settleCard(card);
     if (!visibleText(card, @"Spotify plays: 12")) HARNESS_FAIL(@"row preview must name Spotify source");
     SGSetInt(SGRKeyAlbumPlayCountsPlace, SGRAlbumPlayCountsInMenu);
-    spin(0.4);
+    settleCard(card);
     if (!visibleText(card, @"Spotify plays: 12")) HARNESS_FAIL(@"menu preview must name Spotify source");
     SGSetInt(SGRKeyAlbumPlayCountsSource, 0);
-    spin(0.4);
+    settleCard(card);
     if (!visibleText(card, @"Your plays: 12")) HARNESS_FAIL(@"menu preview must restore personal source");
     HARNESS_CHECK(showsRow(tableOf(SGRAlbumSettingsPage()), @"Count source"));
     SGSetInt(SGRKeyAlbumPlayCountsPlace, SGRAlbumPlayCountsOff);
     HARNESS_CHECK(!showsRow(tableOf(SGRAlbumSettingsPage()), @"Count source"));
+    card = show(^UIViewController *{ return SGRPlaylistSettingsPage(); });
+    sleeve = identified(card, @"retrine.preview.header.artwork");
+    SGSetInt(SGRKeyPlaylistDisc, 1);
+    settleCard(card);
+    disc = (id)SGFirstView(sleeve.superview, ^BOOL(UIView *v) { return [v isKindOfClass:SGRDiscView.class]; });
+    HARNESS_CHECK(disc && disc.print == SGRDiscSilver && !disc.hidden && CGRectIntersectsRect(disc.frame, sleeve.frame));
+    SGSetInt(SGRKeyPlaylistDisc, 2);
+    HARNESS_AWAIT(disc.print == SGRDiscVinyl && !disc.hidden && !animating(sleeve));
+    writePNG(card, @"playlist-vinyl");
+    SGSetInt(SGRKeyPlaylistDisc, 0);
+    HARNESS_AWAIT(disc.hidden && !animating(sleeve));
     printf("PASS four cover combinations and both count sources in row/menu previews\n");
 }
 
 #pragma mark - the mirror check
 
-static NSString *const kControlsID = @"retrine.preview.header.controls", *const kBackID = @"retrine.preview.back";
+static NSString *const kBackID = @"retrine.preview.back";
 // A label's text drawn right to left sits within this of the left to right one's mirror: the glyphs themselves are
 // not mirrored, so their side bearings swap ends.
 static const CGFloat kInkTolerance = 1.5;
@@ -353,14 +423,13 @@ static CGRect inkOf(UILabel *label, UIView *card) {
 }
 
 // The views under `view` top down, as the card lays them out, in the card's coordinates; not into a label's or an
-// image view's insides. Each: its class (kind), frame, whether it is in the header's controls (fixed), a label's
+// image view's insides. Each: its class (kind), frame, a label's
 // text as drawn (ink), and the back button's brightness (pixels, `columns` wide).
-static void collect(UIView *view, UIView *card, BOOL fixed, NSMutableArray<NSDictionary *> *into) {
+static void collect(UIView *view, UIView *card, NSMutableArray<NSDictionary *> *into) {
     for (UIView *sub in view.subviews) {
         NSMutableDictionary *placed = [NSMutableDictionary dictionary];
         placed[@"kind"] = NSStringFromClass(sub.class);
         placed[@"frame"] = NSStringFromCGRect([sub convertRect:sub.bounds toView:card]);
-        placed[@"fixed"] = @(fixed);
         CGRect ink = [sub isKindOfClass:UILabel.class] ? inkOf((UILabel *)sub, card) : CGRectNull;
         if (!CGRectIsNull(ink)) placed[@"ink"] = NSStringFromCGRect(ink);
         if ([sub.accessibilityIdentifier isEqual:kBackID]) {
@@ -373,7 +442,7 @@ static void collect(UIView *view, UIView *card, BOOL fixed, NSMutableArray<NSDic
         }
         [into addObject:placed];
         if ([sub isKindOfClass:UILabel.class] || [sub isKindOfClass:UIImageView.class]) continue;
-        collect(sub, card, fixed || [sub.accessibilityIdentifier isEqual:kControlsID], into);
+        collect(sub, card, into);
     }
 }
 
@@ -413,12 +482,11 @@ static void compareMirrored(NSString *name, NSArray<NSDictionary *> *ltr, NSArra
         NSString *kind = a[@"kind"];
         if (![kind isEqual:b[@"kind"]]) HARNESS_FAIL(@"%@: view %lu is a %@ left to right, a %@ right to left", name, (unsigned long)i, kind, b[@"kind"]);
         CGRect from = CGRectFromString(a[@"frame"]), to = CGRectFromString(b[@"frame"]);
-        BOOL fixed = [a[@"fixed"] boolValue];
-        CGFloat x = fixed ? from.origin.x : width - CGRectGetMaxX(from);
+        CGFloat x = width - CGRectGetMaxX(from);
         if (!near(to.origin.x, x, kFrameTolerance) || !near(to.origin.y, from.origin.y, kFrameTolerance) ||
             !near(to.size.width, from.size.width, kFrameTolerance) || !near(to.size.height, from.size.height, kFrameTolerance)) {
-            HARNESS_FAIL(@"%@: %@ %lu at %@ right to left, expected x %.2f (%@ left to right%@)", name, kind, (unsigned long)i,
-                         NSStringFromCGRect(to), x, NSStringFromCGRect(from), fixed ? @", kept in place" : @", mirrored");
+            HARNESS_FAIL(@"%@: %@ %lu at %@ right to left, expected x %.2f (%@ left to right)", name, kind, (unsigned long)i,
+                         NSStringFromCGRect(to), x, NSStringFromCGRect(from));
         }
         if ((a[@"ink"] != nil) != (b[@"ink"] != nil)) HARNESS_FAIL(@"%@: label %lu draws text in one direction only", name, (unsigned long)i);
         if (a[@"ink"]) {
@@ -449,7 +517,7 @@ static void runMirror(NSString *name, UIViewController *(^builder)(void), void (
     if (setup) setup();
     SGRPagePreview *card = show(builder);
     NSMutableArray<NSDictionary *> *views = [NSMutableArray array];
-    collect(card, card, NO, views);
+    collect(card, card, views);
     CGFloat width = card.bounds.size.width;
     if (!rtlRun) {
         layouts[name] = @{@"width": @(width), @"views": views};
@@ -476,6 +544,10 @@ static void runMirrors(void) {
     runMirror(@"album-disc", ^UIViewController *{ return SGRAlbumSettingsPage(); }, ^{ SGSetEnabled(SGRKeyAlbumDisc, YES); });
     runMirror(@"album-menu", ^UIViewController *{ return SGRAlbumSettingsPage(); }, ^{ SGSetInt(SGRKeyAlbumPlayCountsPlace, SGRAlbumPlayCountsInMenu); });
     runMirror(@"artist", ^UIViewController *{ return SGRArtistSettingsPage(); }, nil);
+    runMirror(@"artist-circle", ^UIViewController *{ return SGRArtistSettingsPage(); }, ^{
+        SGSetInt(SGRKeyArtistPhotoStyle, SGRArtistPhotoCircle);
+        SGSetInt(SGRKeyArtistLogoEffect, SGRLogoEffectChrome);
+    });
     if (!rtlRun) {
         if (![layouts writeToFile:layoutsPath() atomically:YES]) HARNESS_FAIL(@"could not write %@", layoutsPath());
         printf("noted the left to right layouts for the mirror check\n");
@@ -484,7 +556,30 @@ static void runMirrors(void) {
     }
 }
 
+static SGModRow *setting(UIViewController *page, NSString *key) {
+    for (SGModSection *section in ((SGModPage *)page).sections)
+        for (SGModRow *row in section.rows) if ([row.key isEqual:key]) return row;
+    HARNESS_FAIL(@"missing %@", key);
+    return nil;
+}
+
 static void runChecks(void) {
+    reset();
+    UIViewController *home = SGRHomeSettingsPage();
+    SGModRow *look = setting(home, SGRKeyHomeLook), *glass = setting(home, SGRKeyHomeShortcutGlass);
+    HARNESS_CHECK(look.needsRestart && glass.needsRestart && glass.readSwitch() && look.willChange);
+    look.willChange();
+    SGSetEnabled(look.key, NO);
+    HARNESS_CHECK(!glass.readSwitch());
+    SGRestartWillChange(glass.key, ^id { return @(glass.readSwitch()); });
+    SGSetEnabled(glass.key, YES);
+    SGSetEnabled(look.key, YES);
+    HARNESS_CHECK(SGRestartCount() == 0);
+    SGModRow *disc = setting(SGRAlbumSettingsPage(), SGRKeyAlbumDisc);
+    HARNESS_CHECK(!disc.needsRestart && disc.thumbnail);
+    HARNESS_CHECK(setting(SGRPlaylistSettingsPage(), SGRKeyPlaylistGlassChips).needsRestart);
+    UIViewController *search = SGRPagePreviewPage(@"Search", SGRSearchPreview(), SGRestartNote, SGRSearchSections());
+    HARNESS_CHECK(setting(search, SGRKeySearchCompletion).needsRestart && setting(search, SGRKeySearchTopCard).needsRestart);
     reset();
     SGRPagePreview *details = show(^UIViewController *{ return SGRPlaylistSettingsPage(); });
     UIView *controls = identified(details, @"retrine.preview.header.controls");
@@ -494,26 +589,26 @@ static void runChecks(void) {
     UIView *name = identified(details, @"retrine.preview.header.detail");
     if (!face || face.hidden || !name || name.hidden) HARNESS_FAIL(@"missing preview creator or picture");
     SGSetEnabled(SGRKeyPlaylistCreatorPicture, NO);
-    spin(0.5);
+    settleCard(details);
     CGFloat noPicture = CGRectGetMinY(controls.frame);
     if (!face.hidden || name.hidden || noPicture != full)
         HARNESS_FAIL(@"hiding the picture must preserve the name and controls position");
     writePNG(details, @"playlist-picture-off");
     SGSetEnabled(SGRKeyPlaylistCreatorLine, NO);
     SGSetEnabled(SGRKeyPlaylistCreatorPicture, YES);
-    spin(0.5);
+    settleCard(details);
     CGFloat noLine = CGRectGetMinY(controls.frame);
     if (noLine >= noPicture) HARNESS_FAIL(@"hiding creator and length left the controls in place");
     writePNG(details, @"playlist-line-off");
     SGSetEnabled(SGRKeyPlaylistCreatorLine, YES);
     SGSetEnabled(SGRKeyPlaylistDescription, NO);
-    spin(0.5);
+    settleCard(details);
     if (CGRectGetMinY(controls.frame) != full || controls.superview.bounds.size.height >= headerHeight)
         HARNESS_FAIL(@"description must close below controls independently");
     writePNG(details, @"playlist-description-off");
     SGSetEnabled(SGRKeyPlaylistCreatorLine, NO);
     SGSetEnabled(SGRKeyPlaylistCreatorPicture, NO);
-    spin(0.5);
+    settleCard(details);
     if (CGRectGetMinY(controls.frame) != noLine || CGRectGetMaxY(controls.frame) != controls.superview.bounds.size.height)
         HARNESS_FAIL(@"all off must leave no metadata space");
     writePNG(details, @"playlist-all-off");
@@ -535,7 +630,7 @@ static void runChecks(void) {
             }, @"Everything else, Video carousels, and Category cards");
 
     runPage(@"home", ^UIViewController *{ return SGRHomeSettingsPage(); },
-            @"Home look, Top picks, Shortcuts, DJ, Made For You, and Jump back in",
+            @"Styled Home, Top picks, Shortcuts, DJ, Made For You, and Jump back in",
             ^{
                 SGSetEnabled(SGRKeyHomeTopPicksHeading, YES);
                 SGSetEnabled(SGRKeyHomeKeepTitle, YES);
@@ -544,10 +639,10 @@ static void runChecks(void) {
                 SGSetEnabled(SGRKeyHomePreviews, YES);
                 SGSetEnabled(SGRHomeShelfHideKey(@"Made For You"), YES);
                 [NSUserDefaults.standardUserDefaults setObject:@"Jump back in" forKey:SGRKeyHomeTopPicksFrom];
-            }, @"Home look and Title stays on scroll, Top picks, Shortcuts, Song suggestions, Video and playlist previews, and Recents");
+            }, @"Styled Home and Title stays on scroll, Top picks, Shortcuts, Song suggestions, Video and playlist previews, and Recents");
     // Without the Home look: no Top picks, Spotify's tiles and title, the first shelf back in its place.
     runPage(@"home-plain", ^UIViewController *{ return SGRHomeSettingsPage(); },
-            @"Home look, Top picks, Shortcuts, DJ, Made For You, and Jump back in",
+            @"Styled Home, Top picks, Shortcuts, DJ, Made For You, and Jump back in",
             ^{ SGSetEnabled(SGRKeyHomeLook, NO); },
             @"Shortcuts, DJ, Recents, Made For You, and Jump back in");
 

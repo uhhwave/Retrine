@@ -61,7 +61,8 @@ static UIColor *itemColor(void) { return [UIColor colorWithWhite:0xB3 / 255.0 al
 
 // A page pushed this soon after a tap on a tab of the mod's own is the page the tab opened.
 static const CFTimeInterval kTabPush = 1;
-static __weak UIView *sg_tappedTab, *sg_pageTab;
+static __weak UIView *sg_tappedTab;
+static __weak UIView *sg_pageTab;
 static CFTimeInterval sg_tappedAt;
 static __weak UIViewController *sg_tabPage;
 
@@ -172,16 +173,19 @@ static UIView *iconView(NSDictionary *entry) {
     NSURL *url = SGRNavbarTabURL(self.uri);
     NSString *via = nil;
     SGLinkRoute route = SGSpotifyURIRoute(url, &via);
-    SGLog(@"navbar: open %@ -> %@", url.absoluteString ?: self.uri,
-          route == SGLinkRouteOpens ? via : route == SGLinkRouteNone ? @"no handler" : @"unknown");
+    SGLog(@"navbar: tab route: %@", route == SGLinkRouteOpens ? via : route == SGLinkRouteNone ? @"no handler" : @"unknown");
     if (!SGOpenSpotifyURI(url)) {
         sg_tappedTab = nil;
         SGRRefreshTabBar();
-        SGLog(@"navbar: cannot open %@, dispatcher %@", self.uri, SGLinkDispatcher());
+        SGLog(@"navbar: tab open refused, dispatcher %@", SGLinkDispatcher() ? @"present" : @"missing");
     }
 }
 
 @end
+
+UIControl *SGRNavbarLinkControl(NSDictionary *entry) {
+    return [[SGRTabItemView alloc] initWithEntry:entry];
+}
 
 #pragma mark - composition
 
@@ -437,6 +441,7 @@ BOOL SGRTabIsApart(UIView *item) {
 
 void SGRRefreshTabBar(void) {
     [sg_navbarRoot setNeedsLayout];
+    SGRRefreshSystemTabBar();
 }
 
 // Whether Spotify reads its own item list through this ObjC bridge decides whether the bar can be

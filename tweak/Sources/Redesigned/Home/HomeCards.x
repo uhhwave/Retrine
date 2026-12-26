@@ -93,6 +93,7 @@ static void style(UIView *button) {
             roundCover(button);
             if (SGRThemeEnabled()) themeShelfLabels(button);
         }
+        SGRHomeNoteMovingCard(button, NO);
         return;
     }
     static Class dj;
@@ -111,6 +112,11 @@ static void style(UIView *button) {
     CFTimeInterval began = SGRHomeProbeBegin();
     style((UIView *)self);
     SGRHomeProbeEnd(SGRHomeProbeCards, began);
+}
+- (void)didMoveToWindow {
+    %orig;
+    UIView *card = (UIView *)self;
+    if (card.window && [card.accessibilityIdentifier isEqual:@"Components.UI.HomeCard"]) SGRHomeNoteMovingCard(card, YES);
 }
 %end
 

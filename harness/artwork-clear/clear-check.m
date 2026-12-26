@@ -455,8 +455,11 @@ int main(void) {
         SGModRow *row = SGArtworkCacheRow();
         CHECK([row.title isEqual:@"Clear Downloaded Covers and Artist Photos"]);
         CHECK([detail(row) isEqual:@"Calculating…"]);
-        unsigned long long expected = 6000 + 2 * 100 + sizeOf(answers);
         waitFor(^BOOL { return ![detail(row) isEqual:@"Calculating…"]; });
+        NSURL *catalog = [caches URLByAppendingPathComponent:@"Retrine/Catalog" isDirectory:YES];
+        NSArray *logos = [files() contentsOfDirectoryAtURL:catalog includingPropertiesForKeys:nil options:0 error:nil];
+        CHECK(logos.count == 1);
+        unsigned long long expected = 6000 + 2 * 100 + sizeOf(answers) + sizeOf(logos.firstObject);
         CHECK([detail(row) isEqual:shown(expected)]);
 
         // Cancel changes nothing.

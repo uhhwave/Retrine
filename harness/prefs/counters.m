@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import "Core/SGCounterStore.h"
 #import "Core/SGFileHash.h"
+#import "Core/SGFileName.h"
 #import "../harness-fail.h"
 #import "../sha256-fixture.h"
 #import "../harness-wait.h"
@@ -51,6 +52,11 @@ static void checkDataHash(void) {
     HARNESS_CHECK([SGDataSHA256(inputs[0]) isEqualToString:@"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"]);
     HARNESS_CHECK([SGDataSHA256(inputs[1]) isEqualToString:@"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"]);
     HARNESS_CHECK([SGDataSHA256(nil) isEqualToString:HarnessLegacySHA256(nil)]);
+    NSString *stem = [@"" stringByPaddingToLength:125 withString:@"é" startingAtIndex:0];
+    HARNESS_CHECK([SGFileNameFor(stem, @".json", SGFileNameBytes) isEqual:[stem stringByAppendingString:@".json"]]);
+    NSString *longer = [stem stringByAppendingString:@"a"];
+    NSString *hash = HarnessLegacySHA256([longer dataUsingEncoding:NSUTF8StringEncoding]);
+    HARNESS_CHECK([SGFileNameFor(longer, @".json", SGFileNameBytes) isEqual:[hash stringByAppendingString:@".json"]]);
 }
 
 int main(void) {

@@ -68,7 +68,7 @@ NSInteger SGInt(NSString *key, NSInteger fallback) { return [key isEqual:SGKeyLy
 NSString *SGL(NSString *key, NSString *english) { return english; }
 void SGLyricsSourceRequest(NSURL *url, NSDictionary *headers, NSData *body, void (^done)(NSData *, NSInteger)) { done(nil, 404); }
 void SGLyricsSourceRequestIn(SGLyricsRequestContext *context, NSURL *url, NSDictionary *headers, NSData *body, void (^done)(NSData *, NSInteger)) { done(nil, 404); }
-SGModRow *SGChoiceRow(NSString *title, NSString *subtitle, NSString *key, NSArray<NSString *> *choices, NSInteger fallback) { return nil; }
+SGModRow *SGPickRow(NSString *title, NSString *subtitle, NSString *key, NSArray<NSString *> *choices, NSInteger fallback) { return nil; }
 SPTPlayerTrack *SGKaraokeTrackFor(NSString *trackID) {
     HarnessMeaningTrack *track = [HarnessMeaningTrack new];
     track.trackTitle = @"Song"; track.artistName = @"Singer";

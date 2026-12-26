@@ -1,7 +1,6 @@
 // A font family of the user's own for Fonts.x: the .ttf, .otf, .ttc or .otc files of one family picked together in
-// Files are copied into Application Support, registered with Core Text for this process and named by the
-// family name read from them. Like every other font choice it takes over when Spotify starts again, and
-// Fonts.x registers the files again on each launch.
+// Files are copied into Application Support. File-backed descriptors keep their faces distinct even
+// when Spotify or iOS already owns their names.
 #import <CoreText/CoreText.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <fcntl.h>
@@ -14,6 +13,7 @@
 #import "Settings/SGModPage.h"
 #import "Settings/SGSettingsIndex.h"
 #import "Settings/SGPageStyle.h"
+#import "Shared/Fonts/FontFace.h"
 #import "Shared/Fonts/FontLibrary.h"
 #import "Shared/Fonts/Fonts.h"
 
@@ -37,14 +37,15 @@ static NSURL *storedFontURL(NSString *name) {
     return url;
 }
 
-// The family name of every face in the file, "" for a face without one; empty when Core Text finds no font. A
-// collection gives one per face.
-static NSArray<NSString *> *familiesIn(NSURL *url) {
-    NSArray *faces = CFBridgingRelease(CTFontManagerCreateFontDescriptorsFromURL((__bridge CFURLRef)url));
+static NSArray<UIFontDescriptor *> *facesIn(NSURL *url) {
+    return CFBridgingRelease(CTFontManagerCreateFontDescriptorsFromURL((__bridge CFURLRef)url)) ?: @[];
+}
+
+static NSArray<NSString *> *familiesIn(NSURL *url, NSString *original) {
     NSMutableArray<NSString *> *names = [NSMutableArray array];
-    for (id face in faces) {
-        NSString *name = CFBridgingRelease(CTFontDescriptorCopyAttribute((__bridge CTFontDescriptorRef)face, kCTFontFamilyNameAttribute));
-        [names addObject:name ?: @""];
+    for (UIFontDescriptor *face in facesIn(url)) {
+        NSString *name = [face objectForKey:UIFontDescriptorFamilyAttribute];
+        [names addObject:name.length ? name : original.stringByDeletingPathExtension];
     }
     return names;
 }
@@ -62,7 +63,7 @@ static void migrate(void) {
     NSString *file = [store objectForKey:SGKeyAppFontFile];
     NSURL *url = storedFontURL(file);
     if (!url) return;
-    NSString *family = familiesIn(url).firstObject;
+    NSString *family = familiesIn(url, file).firstObject;
     if (family.length) {
         [store setObject:@[file] forKey:SGKeyAppFontFiles];
         [store setObject:family forKey:SGKeyAppFontName];
@@ -97,25 +98,12 @@ static NSDictionary *importIdentity(void) {
 static NSMutableSet<NSURL *> *registeredURLs;
 
 static NSSet<NSString *> *faceNames(NSURL *url) {
-    NSArray *faces = CFBridgingRelease(CTFontManagerCreateFontDescriptorsFromURL((__bridge CFURLRef)url));
     NSMutableSet *names = [NSMutableSet set];
-    for (id face in faces) {
-        NSString *name = CFBridgingRelease(CTFontDescriptorCopyAttribute((__bridge CTFontDescriptorRef)face, kCTFontNameAttribute));
-        if (!name.length) return nil;
-        [names addObject:name];
+    for (UIFontDescriptor *face in facesIn(url)) {
+        NSString *name = [face objectForKey:UIFontDescriptorNameAttribute];
+        if (name.length) [names addObject:name];
     }
     return names;
-}
-
-static BOOL systemDuplicate(NSURL *url, NSSet<NSString *> *names) {
-    for (NSString *name in names) {
-        UIFont *font = [UIFont fontWithName:name size:17];
-        if (![font.fontName isEqual:name]) return NO;
-        NSURL *source = CFBridgingRelease(CTFontCopyAttribute((__bridge CTFontRef)font, kCTFontURLAttribute));
-        if (![source.path hasPrefix:@"/System/Library/Fonts/"] ||
-            ![NSFileManager.defaultManager contentsEqualAtPath:source.path andPath:url.path]) return NO;
-    }
-    return names.count > 0;
 }
 
 static NSError *registerFile(NSURL *url) {
@@ -138,19 +126,17 @@ static NSString *registerFiles(NSArray<NSURL *> *urls, NSString *family, NSArray
     NSMutableArray *added = [NSMutableArray array];
     NSMutableArray *displaced = [NSMutableArray array];
     for (NSURL *url in urls) {
+        NSSet *names = faceNames(url);
+        BOOL reserved = SGSpotifyFontName(family);
+        for (NSString *name in names) if (SGSpotifyFontName(name)) reserved = YES;
+        if (reserved) continue;
         NSError *failure = registerFile(url);
         if (failure.code == kCTFontManagerErrorAlreadyRegistered || failure.code == kCTFontManagerErrorDuplicatedName) {
             if ([registeredURLs containsObject:url]) continue;
-            NSSet *names = faceNames(url);
-            if (!names.count) {
-                family = nil;
-                break;
-            }
-            if (systemDuplicate(url, names)) continue;
             NSMutableSet *pinned = [NSMutableSet set];
             NSMutableArray *conflicts = [NSMutableArray array];
             for (NSURL *owner in registeredURLs) {
-                if (SGFontLaunchFile(owner.lastPathComponent) && [SGFontSingleFamily(familiesIn(owner)) isEqual:family]) {
+                if (SGFontLaunchFile(owner.lastPathComponent) && [SGFontSingleFamily(familiesIn(owner, owner.lastPathComponent)) isEqual:family]) {
                     NSSet *active = faceNames(owner);
                     if (active) [pinned unionSet:active];
                 } else if (!SGFontLaunchFile(owner.lastPathComponent) && [previous containsObject:owner] && [faceNames(owner) intersectsSet:names]) {
@@ -168,19 +154,20 @@ static NSString *registerFiles(NSArray<NSURL *> *urls, NSString *family, NSArray
             }
             if (!family) break;
             if (conflicts.count) failure = registerFile(url);
+            if (failure.code == kCTFontManagerErrorAlreadyRegistered || failure.code == kCTFontManagerErrorDuplicatedName) continue;
         }
         if (failure) {
-            SGLog(@"fonts: %@ not registered: %@", url.lastPathComponent, failure.localizedDescription);
+            SGLog(@"fonts: font not registered: %@", SGErrorCode(failure));
             family = nil;
             break;
         }
         [added addObject:url];
     }
-    if (urls.count && family && [UIFont fontNamesForFamilyName:family].count) return family;
+    if (urls.count && family.length) return family;
     for (NSURL *url in added) unregisterFile(url);
     for (NSURL *url in displaced) {
         NSError *failure = registerFile(url);
-        if (failure) SGLog(@"fonts: could not restore %@: %@", url.lastPathComponent, failure.localizedDescription);
+        if (failure) SGLog(@"fonts: could not restore font: %@", SGErrorCode(failure));
     }
     return nil;
 }
@@ -210,12 +197,20 @@ static dispatch_queue_t registrationQueue(void) {
 // Only the serial worker inspects the files. A superseded completion can compare with the
 // last finished operation without waiting on a copy or Core Text registration.
 static NSDictionary *sg_workerIdentity;
+static BOOL sameIdentity(NSDictionary *a, NSDictionary *b) {
+    return a == b || ([a[@"family"] isEqual:b[@"family"]] && [a[@"files"] isEqual:b[@"files"]]);
+}
+
 static NSDictionary *snapshotImport(void) {
-    NSDictionary *identity = importIdentity();
+    NSMutableDictionary *identity = [importIdentity() mutableCopy];
+    if (identity) {
+        NSMutableArray *faces = [NSMutableArray array];
+        for (NSURL *url in storedFiles()) [faces addObjectsFromArray:facesIn(url)];
+        identity[@"faces"] = [faces copy];
+    }
     @synchronized (registrationQueue()) { sg_workerIdentity = identity; }
     return identity;
 }
-static BOOL sameIdentity(NSDictionary *a, NSDictionary *b) { return a == b || [a isEqual:b]; }
 static BOOL currentIdentity(NSDictionary *identity) {
     @synchronized (registrationQueue()) { return sameIdentity(identity, sg_workerIdentity); }
 }
@@ -223,21 +218,21 @@ static BOOL currentIdentity(NSDictionary *identity) {
 static void publishCustom(NSString *family, NSDictionary *identity);
 
 NSString *SGRegisterCustomFont(void) {
-    NSUInteger generation = ++sg_importGeneration;
+    ++sg_importGeneration;
     sg_registrationPending = NO;
     __block NSString *family = SGRegisteredCustomFont();
     NSDictionary *published = sg_displayIdentity;
+    __block NSDictionary *identity;
     dispatch_sync(registrationQueue(), ^{
-        if (!family || ![published isEqual:importIdentity()]) family = registerCustom();
+        identity = snapshotImport();
+        if (!family || !sameIdentity(published, identity)) family = registerCustom();
     });
-    sg_registeredCustom = family;
-    dispatch_async(registrationQueue(), ^{
-        NSDictionary *identity = snapshotImport();
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (generation == sg_importGeneration) publishCustom(family, identity);
-        });
-    });
+    publishCustom(family, identity);
     return family;
+}
+
+NSArray<UIFontDescriptor *> *SGCustomFontFaces(void) {
+    return SGRegisteredCustomFont() ? sg_displayIdentity[@"faces"] : nil;
 }
 
 NSString *SGRegisteredCustomFont(void) {
@@ -303,7 +298,7 @@ static void removeImported(NSDictionary *target, dispatch_block_t done) {
     NSUInteger generation = ++sg_importGeneration;
     sg_registrationPending = YES;
     dispatch_async(registrationQueue(), ^{
-        BOOL removed = [target isEqual:importIdentity()];
+        BOOL removed = target && sameIdentity(target, importIdentity());
         if (removed) {
             for (NSString *key in @[SGKeyAppFontFiles, SGKeyAppFontName, SGKeyAppFontFilesRevision])
                 [NSUserDefaults.standardUserDefaults removeObjectForKey:key];
@@ -322,14 +317,9 @@ static void removeImported(NSDictionary *target, dispatch_block_t done) {
     });
 }
 
-static UIAlertController *importAlert(NSString *title, NSString *message, BOOL restart) {
+static UIAlertController *importAlert(NSString *title, NSString *message) {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
-    if (restart) {
-        [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.later", @"Later") style:UIAlertActionStyleCancel handler:nil]];
-        [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.font.action.restart_now", @"Restart now") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { SGRestartSpotify(); }]];
-    } else {
-        [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.ok", @"OK") style:UIAlertActionStyleCancel handler:nil]];
-    }
+    [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.ok", @"OK") style:UIAlertActionStyleCancel handler:nil]];
     SGPresentDark(alert);
     return alert;
 }
@@ -425,6 +415,7 @@ static void removePickerCopies(NSArray<NSURL *> *picked) {
 }
 
 static void import(NSArray<NSURL *> *picked, void (^done)(UIAlertController *)) {
+    SGFontWillChange();
     NSArray *selection = SGFontSelectionSnapshot();
     NSUInteger generation = ++sg_importGeneration;
     sg_registrationPending = YES;
@@ -452,7 +443,7 @@ static void import(NSArray<NSURL *> *picked, void (^done)(UIAlertController *)) 
         NSURL *copy = [incoming URLByAppendingPathComponent:name];
         if (!data.length || ![data writeToURL:copy options:NSDataWritingWithoutOverwriting error:nil]) { fonts = NO; break; }
         remaining -= data.length;
-        NSArray *names = familiesIn(copy);
+        NSArray *names = familiesIn(copy, url.lastPathComponent);
         if (!names.count) { fonts = NO; break; }
         [families addObjectsFromArray:names];
         [copied addObject:name];
@@ -482,25 +473,26 @@ static void import(NSArray<NSURL *> *picked, void (^done)(UIAlertController *)) 
         }
     }
     if (staged) [files removeItemAtURL:incoming error:nil];
-    NSDictionary *identity = snapshotImport();
+    NSDictionary *identity = registered ? snapshotImport() : nil;
     dispatch_async(dispatch_get_main_queue(), ^{
         if (generation == sg_importGeneration) sg_registrationPending = NO;
-        BOOL current = generation == sg_importGeneration || currentIdentity(identity);
+        BOOL current = generation == sg_importGeneration || (registered && currentIdentity(identity));
         if (current && registered) publishCustom(registered, identity);
         // Keep the imported family available even during a pending restart, but never change its
         // selection: a reset/restore may have left the same (including unset) preference values.
         if (registered) {
-            UIAlertController *alert = nil;
             if (current && SGFontSelectionUnchanged(selection)) {
                 SGSetInt(SGKeyAppFont, SGAppFontCustom);
-                alert = importAlert(SGL(@"settings.font.imported.alert.title", @"Font imported"), [NSString stringWithFormat:SGL(@"settings.font.imported.alert.message", @"%@ becomes the app's font when Spotify starts again."), family], YES);
             }
-            done(alert);
+            SGFontWillChange();
+            done(nil);
             return;
         }
         if (current) SGRegisterCustomFontAsync();
-        done(importAlert(SGL(@"settings.font.failed.alert.title", @"Font not imported"), fonts && !family ? SGL(@"settings.font.failed.multiple_families.alert.message", @"These files are more than one family. Pick the files of one family together.")
-                                               : SGL(@"settings.font.failed.invalid_files.alert.message", @"Choose valid .ttf, .otf, .ttc or .otc font files."), NO));
+        NSString *message = !fonts ? SGL(@"settings.font.failed.invalid_files.alert.message", @"iOS cannot read this file as a font. It may be damaged, or not a font at all. Choose another .ttf, .otf, .ttc or .otc file.")
+            : !family ? SGL(@"settings.font.failed.multiple_families.alert.message", @"These files are more than one family. Pick the files of one family together.")
+            : SGL(@"settings.font.failed.save.alert.message", @"The font could not be saved. Free some space on this device and add it again.");
+        done(importAlert(SGL(@"settings.font.failed.alert.title", @"Font not imported"), message));
     });
     });
 }
@@ -636,9 +628,10 @@ static UIFont *previewFont(NSString *nameOrFamily, BOOL family, CGFloat size) {
     return font ? (__bridge_transfer UIFont *)font : nil;
 }
 
-static UIFont *builtInFont(SGAppFont choice, CGFloat size) {
-    if (choice == SGAppFontSpotify) return previewFont(@"SpotifyMixUI-Regular", NO, size);
-    UIFontDescriptor *system = ((__bridge_transfer UIFont *)CTFontCreateUIFontForLanguage(kCTFontUIFontSystem, size, NULL)).fontDescriptor;
+static UIFont *builtInFont(SGAppFont choice, CGFloat size, BOOL bold) {
+    if (choice == SGAppFontSpotify) return previewFont(SGSpotifyMixFaceName(bold), NO, size);
+    CTFontUIFontType type = bold ? kCTFontUIFontEmphasizedSystem : kCTFontUIFontSystem;
+    UIFontDescriptor *system = ((__bridge_transfer UIFont *)CTFontCreateUIFontForLanguage(type, size, NULL)).fontDescriptor;
     UIFontDescriptorSystemDesign design = choice == SGAppFontRounded ? UIFontDescriptorSystemDesignRounded
         : choice == SGAppFontSerif ? UIFontDescriptorSystemDesignSerif
         : choice == SGAppFontMono ? UIFontDescriptorSystemDesignMonospaced : UIFontDescriptorSystemDesignDefault;
@@ -656,6 +649,33 @@ static NSString *chosenLabel(void) {
 }
 
 typedef NS_ENUM(NSInteger, SGFontSection) { SGFontBuiltIn, SGFontMore, SGFontFree, SGFontYours };
+
+void SGFontWillChange(void) {
+    SGRestartWillChange(SGKeyAppFont, ^id {
+        SGAppFont font = SGAppFontChosen();
+        NSString *key = font == SGAppFontCustom ? SGKeyAppFontFilesRevision :
+                        font == SGAppFontFamily ? SGKeyAppFontFamily :
+                        font == SGAppFontLibrary ? SGKeyAppFontLibrary : nil;
+        if (key) return @[@(font), [NSUserDefaults.standardUserDefaults stringForKey:key] ?: @""];
+        return @(font);
+    });
+}
+
+static void chooseFont(SGAppFont choice, NSString *name) {
+    SGFontWillChange();
+    if (choice == SGAppFontFamily || choice == SGAppFontLibrary) {
+        [NSUserDefaults.standardUserDefaults setObject:name forKey:choice == SGAppFontFamily ? SGKeyAppFontFamily : SGKeyAppFontLibrary];
+    }
+    SGSetInt(SGKeyAppFont, choice);
+}
+
+static void deleteFamily(NSDictionary *target, dispatch_block_t done) {
+    SGFontWillChange();
+    removeImported(target, ^{
+        SGFontWillChange();
+        done();
+    });
+}
 
 @interface SGFontPage : SGPage <SGSettingsSearchPages>
 @end
@@ -699,7 +719,6 @@ typedef NS_ENUM(NSInteger, SGFontSection) { SGFontBuiltIn, SGFontMore, SGFontFre
     _observer = [NSNotificationCenter.defaultCenter addObserverForName:SGFontLibraryChangedNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         SGFontPage *strong = page;
         if (!strong || !strong->_visible) return;   // viewWillAppear: refreshes it when it comes back
-        [strong refreshFooter];   // the imported family's style count
         [strong reloadFree];
     }];
 }
@@ -707,6 +726,11 @@ typedef NS_ENUM(NSInteger, SGFontSection) { SGFontBuiltIn, SGFontMore, SGFontFre
 - (void)viewWillLayoutSubviews {
     [super viewWillLayoutSubviews];
     SGFitNote(self.tableView, _footer, 8, 24);
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    SGInsetForBars(self.tableView);
 }
 
 - (void)viewWillAppear:(BOOL)animated {
@@ -726,27 +750,20 @@ typedef NS_ENUM(NSInteger, SGFontSection) { SGFontBuiltIn, SGFontMore, SGFontFre
 - (void)refresh {
     SGFontLibraryRegisterInstalled();
     SGRegisterCustomFontAsync();
-    [self refreshFooter];
     [self reloadFree];
 }
 
 - (void)reloadFree {
     _displayedImport = sg_displayIdentity;
+    [self refreshFooter];
     _free = [SGFontLibrary() filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(SGLibraryFont *font, NSDictionary *bindings) {
         return SGFontLibraryInstalled(font.identifier);
     }]];
     [self.tableView reloadData];
 }
 
-// The imported family once its files are registered; nil before that and when they are gone.
-- (NSString *)customFamily {
-    return [sg_registeredCustom isEqualToString:_displayedImport[@"family"]] ? sg_registeredCustom : nil;
-}
-
-// How many faces the imported family has on this iPhone.
 - (NSUInteger)styleCount {
-    NSString *name = self.customFamily;
-    return name ? [UIFont fontNamesForFamilyName:name].count : 0;
+    return [_displayedImport[@"faces"] count];
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table {
@@ -780,7 +797,7 @@ typedef NS_ENUM(NSInteger, SGFontSection) { SGFontBuiltIn, SGFontMore, SGFontFre
     BOOL selected;
     if (path.section == SGFontBuiltIn) {
         title = SGAppFontNames()[(NSUInteger)path.row];
-        font = builtInFont(path.row, size);
+        font = builtInFont(path.row, size, NO);
         selected = chosen == path.row;
     } else if (path.section == SGFontMore) {
         title = _families[(NSUInteger)path.row];
@@ -800,14 +817,13 @@ typedef NS_ENUM(NSInteger, SGFontSection) { SGFontBuiltIn, SGFontMore, SGFontFre
         return cell;
     } else if (path.row == 0 && _displayedImport) {
         title = _displayedImport[@"family"];
-        font = previewFont(self.customFamily, YES, size);
+        font = sameIdentity(_displayedImport, sg_displayIdentity)
+            ? SGFontFromFace(SGFontFaceNearest(SGCustomFontFaces(), UIFontWeightRegular), size) : nil;
         selected = chosen == SGAppFontCustom;
         if (self.styleCount) subtitle = [NSString stringWithFormat:self.styleCount == 1 ? SGL(@"settings.font.library.styles.singular", @"%lu style")
                                                                                  : SGL(@"settings.font.library.styles.plural", @"%lu styles"), (unsigned long)self.styleCount];
     } else {
-        SGFillCell(cell, SGL(@"settings.font.add_file.title", @"Add a font file"), nil, SGGreen(), nil);
-        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-        cell.accessibilityTraits = UIAccessibilityTraitButton;
+        SGFillActionCell(cell, SGL(@"settings.font.add_file.title", @"Add a font file"), nil, NO);
         return cell;
     }
     SGFillCell(cell, title, subtitle, nil, nil);
@@ -817,7 +833,7 @@ typedef NS_ENUM(NSInteger, SGFontSection) { SGFontBuiltIn, SGFontMore, SGFontFre
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     if (selected) {
         UIImageView *tick = SGSymbolView(@"checkmark", 13, UIImageSymbolWeightSemibold, 16);
-        tick.tintColor = SGGreen();
+        tick.tintColor = SGAccentMark();
         cell.accessoryView = tick;
     }
     cell.accessibilityTraits = selected ? UIAccessibilityTraitButton | UIAccessibilityTraitSelected : UIAccessibilityTraitButton;
@@ -827,18 +843,16 @@ typedef NS_ENUM(NSInteger, SGFontSection) { SGFontBuiltIn, SGFontMore, SGFontFre
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
     [table deselectRowAtIndexPath:path animated:YES];
     if (path.section == SGFontBuiltIn) {
-        SGSetInt(SGKeyAppFont, path.row);
+        chooseFont(path.row, nil);
     } else if (path.section == SGFontMore) {
-        [NSUserDefaults.standardUserDefaults setObject:_families[(NSUInteger)path.row] forKey:SGKeyAppFontFamily];
-        SGSetInt(SGKeyAppFont, SGAppFontFamily);
+        chooseFont(SGAppFontFamily, _families[(NSUInteger)path.row]);
     } else if (path.section == SGFontFree && path.row < (NSInteger)_free.count) {
-        [NSUserDefaults.standardUserDefaults setObject:_free[(NSUInteger)path.row].identifier forKey:SGKeyAppFontLibrary];
-        SGSetInt(SGKeyAppFont, SGAppFontLibrary);
+        chooseFont(SGAppFontLibrary, _free[(NSUInteger)path.row].identifier);
     } else if (path.section == SGFontFree) {
         SGShowPage(self, self.sg_searchPageRows.firstObject.page());
         return;
     } else if (path.row == 0 && _displayedImport) {
-        SGSetInt(SGKeyAppFont, SGAppFontCustom);
+        chooseFont(SGAppFontCustom, nil);
     } else {
         __weak SGFontPage *page = self;
         [SGFontPicker pick:^{ [page refresh]; }];
@@ -854,7 +868,7 @@ typedef NS_ENUM(NSInteger, SGFontSection) { SGFontBuiltIn, SGFontMore, SGFontFre
     __weak typeof(self) weak = self;
     UIContextualAction *delete = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:SGL(@"common.delete", @"Delete")
         handler:^(UIContextualAction *action, UIView *view, void (^done)(BOOL)) {
-            removeImported(target, ^{
+            deleteFamily(target, ^{
                 [weak refresh];
                 done(YES);
             });
@@ -870,7 +884,147 @@ typedef NS_ENUM(NSInteger, SGFontSection) { SGFontBuiltIn, SGFontMore, SGFontFre
 @end
 
 NSArray<SGModRow *> *SGAppFontRows(void) {
-    SGModRow *font = SGPageRow(SGL(@"settings.font.row.title", @"Font"), ^UIViewController *{ return [SGFontPage new]; });
-    font.value = ^NSString *{ return chosenLabel(); };
+    SGModRow *font = SGPageRow(SGL(@"settings.font.more.header", @"More fonts"), ^UIViewController *{ return [SGFontPage new]; });
+    font.subtitle = SGL(@"settings.font.manage", @"Browse free fonts or manage your imports");
     return @[SGSearchIdentified(font, @"page.font")];
+}
+
+@interface SGFontTiles : NSObject
+@property (nonatomic, weak) SGModRow *row;
+@property (nonatomic, copy) NSArray<NSString *> *families;
+@property (nonatomic, copy) NSArray<SGLibraryFont *> *library;
+@property (nonatomic, copy) NSDictionary *imported;
+@end
+
+@implementation SGFontTiles
+
+- (SGAppFont)choice {
+    if (![NSUserDefaults.standardUserDefaults objectForKey:SGKeyAppFont])
+        return SGRedesignedUIStored() ? SGAppFontSystem : SGAppFontSpotify;
+    return SGAppFontChosen();
+}
+
+- (NSInteger)importIndex {
+    return self.imported ? SGAppFontNames().count + self.families.count + self.library.count : NSNotFound;
+}
+
+- (NSInteger)selected {
+    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    SGAppFont font = self.choice;
+    if (font == SGAppFontCustom) return self.importIndex;
+    if (font == SGAppFontFamily) {
+        NSUInteger index = [self.families indexOfObject:[store stringForKey:SGKeyAppFontFamily] ?: @""];
+        return index == NSNotFound ? NSNotFound : SGAppFontNames().count + index;
+    }
+    if (font == SGAppFontLibrary) {
+        NSString *identifier = [store stringForKey:SGKeyAppFontLibrary];
+        NSUInteger index = [[self.library valueForKey:@"identifier"] indexOfObject:identifier ?: @""];
+        return index == NSNotFound ? NSNotFound : SGAppFontNames().count + self.families.count + index;
+    }
+    return font;
+}
+
+- (UIFont *)fontAt:(NSInteger)index size:(CGFloat)size bold:(BOOL)bold {
+    if (index == NSNotFound) return builtInFont(SGAppFontSystem, size, bold);
+    NSInteger builtIn = (NSInteger)SGAppFontNames().count;
+    if (index < builtIn) return builtInFont(index, size, bold);
+    if (index == self.importIndex) {
+        UIFontDescriptor *face = SGFontFaceNearest(self.imported[@"faces"], bold ? UIFontWeightBold : UIFontWeightRegular);
+        return SGFontFromFace(face, size) ?: builtInFont(SGAppFontSystem, size, bold);
+    }
+    NSString *family;
+    NSUInteger offset = (NSUInteger)(index - builtIn);
+    if (offset < self.families.count) family = self.families[offset];
+    else family = SGFontLibraryRegisteredFamily(self.library[offset - self.families.count].identifier);
+    UIFont *font = previewFont(family, YES, size);
+    if (!font) return builtInFont(SGAppFontSystem, size, bold);
+    if (bold) {
+        CTFontRef heavier = CTFontCreateCopyWithSymbolicTraits((__bridge CTFontRef)font, size, NULL, kCTFontTraitBold, kCTFontTraitBold);
+        if (heavier) return CFBridgingRelease(heavier);
+    }
+    return font;
+}
+
+- (void)show {
+    NSInteger selected = self.selected;
+    [(UIView<SGFontPreview> *)self.row.preview showFont:^UIFont *(CGFloat size, BOOL bold) {
+        return [self fontAt:selected size:size bold:bold];
+    }];
+}
+
+- (void)refresh {
+    SGModRow *row = self.row;
+    if (!row) return;
+    NSArray *library = [(SGFontLibrary() ?: @[]) filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(SGLibraryFont *font, NSDictionary *bindings) {
+        return SGFontLibraryRegisteredFamily(font.identifier) != nil;
+    }]];
+    BOOL changed = !row.segments.count || ![library isEqual:self.library] || !sameIdentity(sg_displayIdentity, self.imported);
+    if (changed) {
+        self.library = library;
+        self.imported = sg_displayIdentity;
+        NSMutableArray *names = [SGAppFontNames() mutableCopy];
+        names[SGAppFontSpotify] = SGRedesignedUIStored() ? @"Spotify Mix" : SGL(@"settings.font.choice.default", @"Default");
+        [names addObjectsFromArray:self.families];
+        for (SGLibraryFont *font in library) [names addObject:font.name];
+        if (self.imported) [names addObject:self.imported[@"family"]];
+        [names addObject:SGL(@"settings.font.add_file.title", @"Add a font file")];
+        row.segments = names;
+        [row.drawn removeAllObjects];
+        UIView *parent = row.preview.superview;
+        while (parent && ![parent isKindOfClass:UITableView.class]) parent = parent.superview;
+        [(UITableView *)parent reloadData];
+    }
+    [self show];
+}
+
+- (void)select:(NSInteger)index {
+    if (index == (NSInteger)self.row.segments.count - 1) {
+        [SGFontPicker pick:^{ [self refresh]; }];
+        return;
+    }
+    NSInteger builtIn = (NSInteger)SGAppFontNames().count;
+    if (index == self.importIndex) chooseFont(SGAppFontCustom, nil);
+    else if (index < builtIn) chooseFont(index, nil);
+    else {
+        NSUInteger offset = (NSUInteger)(index - builtIn);
+        if (offset < self.families.count) chooseFont(SGAppFontFamily, self.families[offset]);
+        else chooseFont(SGAppFontLibrary, self.library[offset - self.families.count].identifier);
+    }
+    [self show];
+}
+
+- (UIImage *)tile:(NSInteger)index size:(CGSize)size {
+    return [[[UIGraphicsImageRenderer alloc] initWithSize:size] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        BOOL add = index == (NSInteger)self.row.segments.count - 1;
+        NSString *sample = add ? @"+" : @"Aa";
+        UIFont *font = add ? [UIFont systemFontOfSize:28] : [self fontAt:index size:28 bold:NO];
+        NSDictionary *attributes = @{NSFontAttributeName:font, NSForegroundColorAttributeName:SGPagePrimary()};
+        CGSize text = [sample sizeWithAttributes:attributes];
+        [sample drawAtPoint:CGPointMake((size.width - text.width) / 2, (size.height - text.height) / 2) withAttributes:attributes];
+    }];
+}
+@end
+
+SGModSection *SGAppFontSection(UIView<SGFontPreview> *preview) {
+    SGFontTiles *tiles = [SGFontTiles new];
+    tiles.families = SGAppFontFamilies();
+    SGModRow *row = SGPictureRow(SGL(@"settings.font.row.title", @"Font"), @[], ^NSInteger { return tiles.selected; },
+        ^(NSInteger index) { [tiles select:index]; }, ^UIImage *(NSInteger index, CGSize size) { return [tiles tile:index size:size]; });
+    tiles.row = row;
+    row.preview = preview;
+    row.iconPictures = YES;
+    row.value = ^NSString *{
+        NSInteger selected = tiles.selected;
+        return selected == NSNotFound ? chosenLabel() : tiles.row.segments[(NSUInteger)selected];
+    };
+    row.canDelete = ^BOOL(NSInteger index) { return index == tiles.importIndex; };
+    row.deleteChoice = ^(NSInteger index) {
+        if (index == tiles.importIndex) deleteFamily(tiles.imported, ^{ [tiles refresh]; });
+    };
+    preview.refreshFonts = ^{ [tiles refresh]; };
+    [tiles refresh];
+    SGSearchIdentified(SGAppliesAtOnce(row), SGKeyAppFont);
+    SGSearchKeywords(row, [row.segments componentsJoinedByString:@" "]);
+    return SGNotedSection(nil, [@[row] arrayByAddingObjectsFromArray:SGAppFontRows()],
+        SGL(@"settings.font.preview.note", @"Tap to preview. Restart Spotify to apply. Touch and hold an imported font to delete it."));
 }

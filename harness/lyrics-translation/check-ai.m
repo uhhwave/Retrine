@@ -147,6 +147,7 @@ static void checkClaudeAndPresets(void) {
     NSString *problem = @"old";
     CHECK(([SGClaudeTranslationsIn(@{@"content": @[@{@"type": @"thinking", @"thinking": @"ignore"}, @{@"type": @"text", @"text": @"[\"A\","}, @{@"type": @"text", @"text": @"\"B\"]"}]}, 200, nil, 2, &problem) isEqual:@[@"A", @"B"]] && !problem));
     CHECK(([SGClaudeTranslationsIn(claudeReply(@"```json\n[\"A\",\"\"]\n```"), 200, nil, 2, &problem) isEqual:@[@"A", @""]]));
+    CHECK(([SGClaudeTranslationsIn(claudeReply(@"[\"A\",null,\"C\"]"), 200, nil, 3, &problem) isEqual:@[@"A", @"", @"C"]]));
     CHECK(!SGClaudeTranslationsIn(claudeReply(@"[\"A\"]"), 200, nil, 2, &problem) && problem.length);
     for (id bad in @[NSNull.null, @{}, @{@"content": @[@42]}, @{@"content": @[@{@"type": @"text", @"text": @42}]}, claudeReply(@"[1]"), claudeReply(@"```xml\n[\"A\"]\n```")]) {
         CHECK(!SGClaudeTranslationsIn(bad, 200, nil, 1, &problem) && problem.length);
@@ -1398,6 +1399,8 @@ static void checkTranslationReplacement(void) {
     first[1].translation = @"Source translation";
     SGLyricsSaveTranslation(@"switch-service", @"ko", first);
     NSArray<SGKaraokeLine *> *reopened = aiLines(@[@"blue robot", @"source-only"]);
+    reopened[0].translation = @"previous language";
+    reopened[0].translationMade = YES;
     reopened[1].translation = @"Source translation";
     SGLyricsSyncSavedTranslation(@"switch-service", @"ko", reopened);
     CHECK([reopened[0].translation isEqual:@"구글 번역"] && reopened[0].translationMade);

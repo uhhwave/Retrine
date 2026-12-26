@@ -280,7 +280,7 @@ static NSURL *clipFile(NSString *artworkID) {
 // What a line's words go over when not over moving artwork: the selected background, none for a scene, which paints
 // the whole picture, and Over the artwork's cover dimmed whole, or none for it kept sharp.
 static CGImageRef newBackdrop(SGLockLine *line, CGSize size) CF_RETURNS_RETAINED {
-    if (SGLyricsClipIsScene(line.layout)) return NULL;
+    if (SGLyricsClipHasDesign(line.style) || SGLyricsClipIsScene(line.layout)) return NULL;
     if (line.layout == SGLyricsClipOverArtwork) return line.dimmed ? SGLyricsClipDimmedArtwork(line.cover.CGImage, size) : NULL;
     return SGLyricsBackgroundCreate(line.cover.CGImage, size, line.background);
 }
@@ -304,7 +304,7 @@ static UIImage *previewFor(NSString *artworkID, SGLockLine *line, BOOL preparing
             if (tryMotion) markMotionFailed(line.motion, artworkID);
             CGImageRef backdrop = newBackdrop(line, size);
             frame = SGLyricsClipFrameWithFont(backdrop, line.cover.CGImage, line.previous, line.line, line.translation, line.next,
-                                                  size, line.layout, line.textSize, line.face);
+                                                  size, line.style, line.layout, line.textSize, line.face);
             CGImageRelease(backdrop);
         }
         if (frame) preview = [UIImage imageWithCGImage:frame];
@@ -877,7 +877,7 @@ static NSTimeInterval update(NSString *preparedID, UIImage *preview) {
         NSInteger restEnd = last ? NSIntegerMax : lines[index + 1].start - SGKaraokeBreakMs;
         BOOL resting = index < 0 || (position >= restStart && position < restEnd);
         SGLyricsClipStyle style = (SGLyricsClipStyle)SGInt(SGKeyLockScreenLyricsStyle, SGLyricsClipStill);
-        SGLyricsClipLayout layout = (SGLyricsClipLayout)SGInt(SGKeyLockScreenLyricsLayout, SGLyricsClipLeft);
+        SGLyricsClipLayout layout = SGLyricsClipHasDesign(style) ? SGLyricsClipLeft : (SGLyricsClipLayout)SGInt(SGKeyLockScreenLyricsLayout, SGLyricsClipLeft);
         BOOL dimmed = layout == SGLyricsClipOverArtwork && SGFlag(SGKeyLockScreenDimArtwork, NO);
         SGLyricsBackgroundStyle background = SGLyricsBackgroundRead(@"spotifyglass.lockscreen.background");
         CGSize size = SGLyricsClipSize(UIScreen.mainScreen.nativeBounds.size.width);
@@ -889,13 +889,13 @@ static NSTimeInterval update(NSString *preparedID, UIImage *preview) {
         // A line over moving artwork decodes and encodes up to 240 frames, a breathing one 60, a still one a single
         // frame: a phone already hot, or saving power, gets the still over the cover, as Sing.x keeps its model below
         // Serious, and the chosen look back once it cools or Low Power Mode is off.
-        if ((motion || style != SGLyricsClipStill) && (NSProcessInfo.processInfo.thermalState >= NSProcessInfoThermalStateSerious
+        if ((motion || style == SGLyricsClipAnimated) && (NSProcessInfo.processInfo.thermalState >= NSProcessInfoThermalStateSerious
                                                        || NSProcessInfo.processInfo.lowPowerModeEnabled)) {
             static CFAbsoluteTime told;
             if (CFAbsoluteTimeGetCurrent() - told > 60) SGLog(@"lock lyrics: the phone is hot or saving power, the lines go still over the cover");
             told = CFAbsoluteTimeGetCurrent();
             motion = nil;
-            style = SGLyricsClipStill;
+            if (style == SGLyricsClipAnimated) style = SGLyricsClipStill;
         }
         SGLyricsClipTextSize textSize = lyricsTextSize();
         sg_showingMotion = motion != nil;
@@ -906,7 +906,7 @@ static NSTimeInterval update(NSString *preparedID, UIImage *preview) {
         // metadata through the shared loader instead. Until then the renderer gets nil.
         SGShownTrack *shown = SGShownTrackNow();
         NSURL *url = shown.current && [shown.uri isEqual:SGURIString(state.track.URI)] ? SGAlbumCoverStillURL(shown.albumURI) ?: shown.artworkURL : nil;
-        if ((url || sg_coverURL) && ![url isEqual:sg_coverURL]) {
+        if (style != SGLyricsClipChat && (url || sg_coverURL) && ![url isEqual:sg_coverURL]) {
             sg_coverURL = url;
             // A pending URL does not change a coverless frame. Keep its request blocks
             // valid until pixels change; otherwise the unchanged ID keeps a cancelled offer.
@@ -928,7 +928,7 @@ static NSTimeInterval update(NSString *preparedID, UIImage *preview) {
                             if (!currentCoverRequest(generation, trackID, shown)) return;
                             sg_cover = cover;
                             sg_coverKey = key;
-                            if (!sg_showingMotion) { invalidateRenders(); tick(); }
+                            if (!sg_showingMotion && SGInt(SGKeyLockScreenLyricsStyle, SGLyricsClipStill) != SGLyricsClipChat) { invalidateRenders(); tick(); }
                         });
                     });
                 });
@@ -948,7 +948,7 @@ static NSTimeInterval update(NSString *preparedID, UIImage *preview) {
             sg_readingKey = key;
         }
         NSString *reading = sg_readingKey;
-        NSString *coverToken = motion ? @"motion" : sg_coverKey;
+        NSString *coverToken = motion ? @"motion" : style == SGLyricsClipChat ? @"chat" : sg_coverKey;
         NSString *raw = index >= 0 ? lines[index].translation : nil;
         if (!subtitleTag || subtitleSource != raw || subtitleIndex != index || subtitleRest != resting || subtitleEnabled != translationOn) {
             subtitleSource = raw; subtitleIndex = index; subtitleRest = resting; subtitleEnabled = translationOn;

@@ -30,6 +30,7 @@ dispatch_block_t SGSpotifyMetadataRequest(NSString *path, NSData *body, SGSpotif
     } else {
         NSMutableArray *tracks = [NSMutableArray array];
         for (int i = 1; i <= 14; i++) [tracks addObject:@{@"uri": [NSString stringWithFormat:@"spotify:track:%022d", i]}];
+        if (SGInt(@"spotifyglass.language", 0) == 3) [tracks exchangeObjectAtIndex:0 withObjectAtIndex:13];
         NSData *json = [NSJSONSerialization dataWithJSONObject:@{@"disc": @[@{@"track": tracks}]} options:0 error:nil];
         done(json, 200, nil);
     }
@@ -209,6 +210,7 @@ static void waitFor(BOOL (^ready)(void)) {
 }
 static NSString *spotifyLine(void) {
     if (SGRAlbumPlayCountsWhere() != SGRAlbumPlayCountsInRow) return @"Spotify plays: 12,345";
+    if (SGInt(@"spotifyglass.language", 0) == 3) return @"Reproducciones de Spotify: 5,729,067,795";
     return SGInt(@"spotifyglass.language", 0) == 2 ? @"Spotify 재생 횟수: 5,729,067,795" : @"Spotify plays: 5,729,067,795";
 }
 static BOOL showsSpotifyCount(UIView *view) {
@@ -241,16 +243,16 @@ static void runSpotifyChecks(UIWindow *window, UIViewController *host, UIView *p
         layOut(sheet);
         expect(header(sheet) == nil, @"loading Spotify count is unavailable in menu");
     }
-    deliverSpotifyCount();
+    if (inRow) checkRowLayout(page, NO);
+    else deliverSpotifyCount();
     waitFor(^BOOL{
         if (inRow) { [cell layoutIfNeeded]; return showsSpotifyCount(cell); }
         return [header(sheet).accessibilityLabel isEqual:@"Spotify plays: 12,345"];
     });
     expect(inRow || !showsSpotifyCount(cell), @"menu placement does not also put counts on the row");
-    if (inRow) {
-        checkRowLayout(page, NO);
-        checkRowLayout(page, YES);
-    }
+    if (inRow && SGInt(@"spotifyglass.language", 0) == 3)
+        host.view.accessibilityValue = @"spotify:album:0000000000000000000002";
+    if (inRow) checkRowLayout(page, YES);
     window.rootViewController = host;
     title.text = @"No title matching is possible";
     layoutCell();

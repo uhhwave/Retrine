@@ -1,6 +1,7 @@
 // The results page's wash (Redesigned/Search/SearchResultColor.x): the top result's color in the list and above it,
 // one gradient across both, and every way it goes stale dropped.
 #import "result-mocks.h"
+#import "../harness-wait.h"
 
 static SearchPage page;
 
@@ -9,13 +10,19 @@ static UIView *upperWash(void) {
     return first == page.header || first == page.page ? nil : first;
 }
 
+static CAGradientLayer *gradient(UIView *wash) {
+    CAGradientLayer *layer = (id)wash.layer.sublayers.firstObject;
+    HARNESS_CHECK([layer isKindOfClass:CAGradientLayer.class]);
+    return layer;
+}
+
 static CGFloat stopAlpha(UIView *wash, NSUInteger index) {
-    NSArray *colors = ((CAGradientLayer *)wash.layer).colors;
+    NSArray *colors = gradient(wash).colors;
     return CGColorGetAlpha((__bridge CGColorRef)(index == NSNotFound ? colors.lastObject : colors[index]));
 }
 
 static void expectStops(UIView *wash, UIColor *color) {
-    NSArray *colors = ((CAGradientLayer *)wash.layer).colors;
+    NSArray *colors = gradient(wash).colors;
     HARNESS_CHECK(colors.count > 2);
     CGFloat previous = 1;
     for (id stop in colors) {
@@ -102,9 +109,9 @@ static void typing(NSArray<void (^)(void)> *updates) {
     cover.image = expected;
     take()(UIColor.redColor);
     HARNESS_CHECK(upperWash() == stretches.firstObject && list.backgroundView == stretches.lastObject);
-    for (UIView *stretch in stretches) HARNESS_CHECK(![stretch.layer animationForKey:@"colors"]);
+    for (UIView *stretch in stretches) HARNESS_CHECK(![gradient(stretch) animationForKey:@"colors"]);
 
-    NSArray *old = @[((CAGradientLayer *)upperWash().layer).colors, ((CAGradientLayer *)list.backgroundView.layer).colors];
+    NSArray *old = @[gradient(upperWash()).colors, gradient(list.backgroundView).colors];
     [list reloadSections:[NSIndexSet indexSetWithIndex:0]];
     expected = cover.image = picture();
     [list layoutSubviews];
@@ -112,7 +119,7 @@ static void typing(NSArray<void (^)(void)> *updates) {
     take()(UIColor.blueColor);
     expectColor(UIColor.blueColor);
     for (NSUInteger i = 0; i < stretches.count; i++) {
-        CABasicAnimation *fade = (id)[stretches[i].layer animationForKey:@"colors"];
+        CABasicAnimation *fade = (id)[gradient(stretches[i]) animationForKey:@"colors"];
         HARNESS_CHECK([fade.fromValue isEqual:old[i]] && fade.duration == SGRCrossfade && fade.timingFunction);
     }
     expected = picture();
@@ -120,7 +127,7 @@ static void typing(NSArray<void (^)(void)> *updates) {
     take()(UIColor.greenColor);
     expectColor(UIColor.greenColor);
     for (UIView *stretch in stretches) {
-        CABasicAnimation *fade = (id)[stretch.layer animationForKey:@"colors"];
+        CABasicAnimation *fade = (id)[gradient(stretch) animationForKey:@"colors"];
         HARNESS_CHECK(fade && CGColorGetAlpha((__bridge CGColorRef)[fade.fromValue firstObject]) > 0);
     }
     mockReduceMotion = YES;
@@ -128,9 +135,46 @@ static void typing(NSArray<void (^)(void)> *updates) {
     cover.image = expected;
     take()(UIColor.redColor);
     expectColor(UIColor.redColor);
-    for (UIView *stretch in stretches) HARNESS_CHECK(![stretch.layer animationForKey:@"colors"]);
+    for (UIView *stretch in stretches) HARNESS_CHECK(![gradient(stretch) animationForKey:@"colors"]);
     mockReduceMotion = NO;
     list.visiblePaths = nil;
+
+    // Two concurrent searches: one placeholder gets its picture while the other stays empty.
+    SearchPage filled = page;
+    cover.image = nil;
+    expectColor(UIColor.redColor);
+    expected = picture();
+    cover.image = expected;
+    take()(UIColor.greenColor);
+    expectColor(UIColor.greenColor);
+
+    page = searchPage();
+    page.page.accessibilityIdentifier = @"AutocompleteSERPViewController";
+    UICollectionViewCell *first = [_TtC12Element_List18CollectionViewCell new];
+    Cover *prior = [Cover new];
+    [first.contentView addSubview:prior];
+    page.list.first = first;
+    expected = prior.image = picture();
+    [page.list layoutSubviews];
+    take()(UIColor.blueColor);
+    expectColor(UIColor.blueColor);
+    [page.list reloadData];
+    UICollectionViewCell *bare = [_TtC12Element_List18CollectionViewCell new];
+    Cover *missing = [Cover new];
+    [bare.contentView addSubview:missing];
+    page.list.first = bare;
+    [page.list layoutSubviews];
+    expectColor(UIColor.blueColor);
+    missing.image = nil;
+    expectColor(UIColor.blueColor);
+    HARNESS_CHECK(HarnessRunUntil(^BOOL {
+        missing.image = nil;
+        return !page.list.backgroundView;
+    }));
+    expectNone();
+    page = filled;
+    expectColor(UIColor.greenColor);
+
     [list reloadData];
     list.empty = YES;
     [list layoutSubviews];
@@ -452,7 +496,7 @@ int main(void) { @autoreleasepool {
         [list layoutSubviews];
         take()(field);
         expectColor(field);
-        UIColor *brightest = [UIColor colorWithCGColor:(__bridge CGColorRef)((CAGradientLayer *)upperWash().layer).colors.firstObject];
+        UIColor *brightest = [UIColor colorWithCGColor:(__bridge CGColorRef)gradient(upperWash()).colors.firstObject];
         CGFloat r = 0, g = 0, bl = 0, al = 0;
         [brightest getRed:&r green:&g blue:&bl alpha:&al];
         UIColor *drawn = [UIColor colorWithRed:r * al green:g * al blue:bl * al alpha:1];

@@ -35,7 +35,7 @@ final class SGSongMenuModel: NSObject {
         var action = data
         if NSStringFromClass(type(of: data)) == "SPTContextMenuTaskAction" {
             if let model = objc_getAssociatedObject(data, &key) as? SGSongMenuModel { return model }
-            guard let resolved = object(data, "resolvedAction") else { return nil }
+            guard let resolved = object(data, "resolvedAction") ?? object(data, "action") else { return nil }
             action = resolved
         }
         // Only a row's subject identifies the sheet. In particular GoToAlbumAction.albumURL,
@@ -45,6 +45,9 @@ final class SGSongMenuModel: NSObject {
         case "TrackCreditsContextMenuAction": field = "trackUri"
         case "ACUAddToPlaylistAction", "ACUQuickAddToPlaylistAction": field = "entityURL"
         case "LegacyStartRadioAction": field = "seedURI"
+        case "ACUAlbumCollectionAction": field = "albumURL"
+        case "ATPAddToPlaylistAction": field = "url"
+        case "CollectionFollowAction": field = "entityUri"
         case "PlayNextAction":
             guard let track = SGStoredField.child(action, "track") as? NSObject,
                   let value = object(track, "URI"),

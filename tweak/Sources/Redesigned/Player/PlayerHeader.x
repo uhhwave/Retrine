@@ -212,11 +212,12 @@ static void putButtonsAway(UIView *header, UIView *close, UIControl *route) {
 // area's top), centered in a touch area of at least 44pt.
 static const CGSize kGrabberSize = {60, 4};
 static const CGFloat kGrabberTop = 7, kGrabberTouch = 44;
+static const CGFloat kHeadingDrop = 14;
 // Its pill is light ADDED to what is behind it (measured beside the Music app over Coldplay's blue sky: +83/+83/+63 of
 // 255, sky blue, where plain white of 0.3 stood gray), drawn as the plain color that lands there (SGRInkPlainColor):
 // white of 0.3 over a dark backdrop as before, more opaque under Increase Contrast.
 static const CGFloat kGrabberInk = 0.3, kGrabberContrastInk = 0.5;
-static char kRowLookContext, kGrabberInkKey;
+static char kRowLookContext, kGrabberInkKey, kHeadingKey;
 
 static void inkGrabber(UIView *pill) {
     if (!pill) return;
@@ -257,6 +258,7 @@ static void inkGrabber(UIView *pill) {
     NSHashTable<UIView *> *_watched;   // the row and each view between it and the player
     NSLayoutConstraint *_pin, *_middle, *_edge, *_tie;
     SGRGrabberInsetObserver *_insets;
+    __weak UIButton *_heading;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -301,6 +303,7 @@ static void inkGrabber(UIView *pill) {
 - (void)detach {
     [self unwatch];
     _close = nil;
+    _heading = nil;
     _row = nil;
     _pin.active = NO;
     _edge.active = NO;
@@ -308,6 +311,21 @@ static void inkGrabber(UIView *pill) {
     _tie.active = NO;
     [_insets removeFromSuperview];
     [self removeFromSuperview];
+}
+
+- (void)positionHeading {
+    if (!_close) return;
+    UIButton *heading = (UIButton *)SGRFindByIdentifier(_row, @"vitrine-dj-heading", &kHeadingKey);
+    _heading = heading;
+    if (!heading || heading.transform.ty == kHeadingDrop) return;
+    // Keep DJLabels' text below the pill while moving the button's touch area clear of it.
+    UIButtonConfiguration *look = heading.configuration;
+    NSDirectionalEdgeInsets insets = look.contentInsets;
+    insets.bottom += 2 * kHeadingDrop - insets.top;
+    insets.top = 0;
+    look.contentInsets = insets;
+    heading.configuration = look;
+    heading.transform = CGAffineTransformMakeTranslation(0, kHeadingDrop);
 }
 
 // The row, or a view it is in, has left the player, staying in the window (a move with no window change, which
@@ -318,6 +336,7 @@ static void inkGrabber(UIView *pill) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     if (_pill.bounds.size.width > 0) inkGrabber(_pill);
+    [self positionHeading];
     UIView *player = self.superview, *row = _row;
     if (!player || _tie.active) return;
     if ([row isDescendantOfView:player]) {
@@ -389,6 +408,7 @@ static void inkGrabber(UIView *pill) {
         }
     }
     [self takeRowsLook];
+    [self positionHeading];
 }
 
 // The row's alpha and hidden as the player draws it. A fade sets them inside its animation, where the observer is
@@ -416,7 +436,20 @@ static void inkGrabber(UIView *pill) {
     [self takeRowsLook];
 }
 
-// YES once the arrow's action has been sent: the arrow still has one to send.
+// The DJ button reaches below the 48 pt row, where the stack otherwise loses its touches.
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIButton *heading = _heading;
+    if (heading && self.userInteractionEnabled && !self.hidden && self.alpha > 0.01 &&
+        self.superview && [_row isDescendantOfView:self.superview] && [heading isDescendantOfView:_row]) {
+        CGPoint p = [heading convertPoint:point fromView:self];
+        if (p.y >= heading.bounds.size.height - kGrabberTouch) {
+            UIView *hit = [heading hitTest:p withEvent:event];
+            if (hit) return hit;
+        }
+    }
+    return [super hitTest:point withEvent:event];
+}
+
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
     return _row && self.superview && [_row isDescendantOfView:self.superview] && [super pointInside:point withEvent:event];
 }

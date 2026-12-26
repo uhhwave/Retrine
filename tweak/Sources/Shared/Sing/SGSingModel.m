@@ -96,6 +96,8 @@ SGModelStore *SGSingModels(void) {
     return store;
 }
 
+__attribute__((constructor)) static void registerStore(void) { SGModelRegister(@"Sing", SGSingModels); }
+
 SGSingModelKind SGSingChosenModel(void) { return SGSingModels().chosen; }
 // Sing.x loads it in place of the one before, or lets that one go if this one is not here.
 void SGSetSingChosenModel(SGSingModelKind kind) { SGSingModels().chosen = kind; }
@@ -121,6 +123,33 @@ NSArray<NSURL *> *SGSingModelURLs(void) {
 }
 
 NSURL *SGSingModelURL(void) { return SGSingModelURLs().firstObject; }
+
+NSString *SGSingModelIdentity(NSArray<NSURL *> *urls) {
+    static NSArray<NSURL *> *last;
+    static NSString *identity;
+    static NSUInteger generation;
+    if (!urls.count) return nil;
+    SGModelStore *store = SGSingModels();
+    if (generation == store.generation && [urls isEqual:last]) return identity;
+    NSMutableArray *names = [NSMutableArray array];
+    for (NSURL *url in urls) {
+        NSString *name = nil;
+        for (size_t i = 0; i < sizeof kModels / sizeof kModels[0]; i++) {
+            if (kModels[i].partCount || ![url.path isEqualToString:[store.folder URLByAppendingPathComponent:kModels[i].folder].path]) continue;
+            NSMutableString *sums = [NSMutableString string];
+            for (int f = 0; f < kModels[i].count; f++) [sums appendString:[@(kModels[i].files[f].sha256) substringToIndex:16]];
+            name = sums;
+        }
+        if (!name) {
+            NSDictionary *weights = [NSFileManager.defaultManager attributesOfItemAtPath:[url URLByAppendingPathComponent:@"weights/weight.bin"].path error:nil];
+            name = [NSString stringWithFormat:@"%@ %llu %.0f", url.lastPathComponent, weights.fileSize, weights.fileModificationDate.timeIntervalSince1970];
+        }
+        [names addObject:name];
+    }
+    last = [urls copy];
+    generation = store.generation;
+    return identity = [names componentsJoinedByString:@"+"];
+}
 
 double SGSingModelProgress(void) { return SGSingModels().progress; }
 BOOL SGSingModelWaitingForNetwork(void) { return SGSingModels().waiting; }

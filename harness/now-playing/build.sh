@@ -27,7 +27,7 @@ if [ "$mode" = --clover ]; then
         -framework CoreText -framework ImageIO "$(dirname "$0")/../shader-port/lock-driver.m" \
         "$(dirname "$0")/../shader-port/live.m" "$SRC/Shared/ShaderPort/SGShaderPortStore.m" \
         "$SRC/Shared/ShaderPort/SGPortCardDrawing.m" "$SRC/Shared/ShaderPort/SGPortNativeCard.m" \
-        "$SRC/Shared/ShaderPort/SGPortRenderer.m" "$SRC/Shared/ShaderPort/SGPortLine.m" \
+        "$SRC/Shared/ShaderPort/SGPortRenderer.m" "$SRC/Shared/ShaderPort/SGPortLine.m" "$SRC/Shared/ShaderPort/SGPortInput.m" \
         "$SRC/Redesigned/ShaderPort/SGRShaderSound.m" "$SRC/Redesigned/Player/SGRSpectrum.m"
 fi
 xcrun clang -target $(uname -m)-apple-ios26.0-macabi -isysroot "$SDK" -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" \
@@ -35,7 +35,7 @@ xcrun clang -target $(uname -m)-apple-ios26.0-macabi -isysroot "$SDK" -iframewor
     "$(dirname "$0")/main.m" "$(dirname "$0")/artwork.m" "$(dirname "$0")/publication-driver.m" "$(dirname "$0")/activity.m" "$(dirname "$0")/motion-dispatch-driver.m" \
     "$(dirname "$0")/skip-clock-driver.m" "$(dirname "$0")/row-clock-driver.m" "$(dirname "$0")/art-clock-driver.m" "$(dirname "$0")/extras-clock-driver.m" "$(dirname "$0")/activity-clock-driver.m" \
     "$SRC/Shared/AnimatedArtwork/SGMotionFollower.m" "$SRC/Shared/AnimatedArtwork/SGMotionTicket.m" "$SRC/Core/SGLog.m" \
-    "$SRC/Shared/Player/SGLastTrack.m" "$SRC/Core/SGFileHash.m" "$SRC/Shared/ArtistBlock/ArtistBlock.m" \
+    "$SRC/Shared/Player/SGLastTrack.m" "$SRC/Shared/Player/PlayerVoice.m" "$SRC/Core/SGFileHash.m" "$SRC/Shared/ArtistBlock/ArtistBlock.m" \
     "$SRC/Shared/LyricsBackground/LyricsBackground.m" \
     "$SRC/Shared/Lyrics/KaraokeTiming.m" "$SRC/Shared/Lyrics/Romanise.m" "$SRC/Shared/AdBlock/Protobuf.m" \
     -framework UIKit -framework MediaPlayer -framework AVFoundation -framework CoreGraphics -framework Accelerate -framework Network "$SRC/Core/SGDataRoot.m" "$@" -o "$OUT/now-playing"

@@ -87,8 +87,11 @@ extern NSNotificationName const SGMusicHapticsSwitchesChangedNotification;
 // From SystemMusicHaptics.x: YES while iOS reports the named song playing, and for a short while as it asks
 // and names one, so the mod's own stays quiet and the two never play at once. Main thread.
 void SGMusicHapticsSetSystemCovers(BOOL covers);
+BOOL SGMusicHapticsSystemCovers(void);
 // From its strength and its choice of what to follow: reads them again, for the next tap.
 void SGMusicHapticsSettingsChanged(void);
+void SGScrubBegan(float position);
+void SGScrubMoved(float position);
 // One kick of the mod's own at its strength, with the rumble under it unless it follows the beat alone, played
 // at once: the Vibrations preview's tap. Nothing while the mod's own is not listening.
 void SGMusicHapticsPreview(void);

@@ -15,6 +15,7 @@
 #import "../UI/ArtistListAppearance.h"
 #import "PixiePageController.h"
 #import "PixiePageNavigation.h"
+#import "RetrineLook.h"
 #import <QuartzCore/QuartzCore.h>
 
 static NSString * const SAPOfflineUnknownArtist = @"Unknown artist";
@@ -213,7 +214,7 @@ static NSString *SAPOfflineReleaseKey(NSDictionary *row) {
     if(self.dismissed || !self.navigation.topViewController.viewIfLoaded.window)return;
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:detail preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:SAPL(@"common.ok",@"OK") style:UIAlertActionStyleDefault handler:nil]];
-    [self.navigation.topViewController presentViewController:alert animated:YES completion:nil];
+    SAPPresentAlert(self.navigation.topViewController,alert);
 }
 // After a deletion Spotify keeps the files of removed downloads in its cache. The button runs Spotify's
 // own "Clear cache" (Storage.DeleteUnlockedItems); downloads that are still active are never touched.
@@ -225,7 +226,7 @@ static NSString *SAPOfflineReleaseKey(NSDictionary *row) {
     [alert addAction:[UIAlertAction actionWithTitle:SAPL(@"settings.mod.update.notice.action.not_now",@"Not now") style:UIAlertActionStyleCancel handler:nil]];
     [alert addAction:[UIAlertAction actionWithTitle:SAPL(@"settings.pixie.cache.clear",@"Clear Spotify cache") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){[weakSelf clearSpotifyCache];}]];
     alert.preferredAction=alert.actions.lastObject;
-    [self.navigation.topViewController presentViewController:alert animated:YES completion:nil];
+    SAPPresentAlert(self.navigation.topViewController,alert);
 }
 - (void)clearSpotifyCache {
     __weak typeof(self) weakSelf=self;
@@ -260,7 +261,7 @@ static NSString *SAPOfflineReleaseKey(NSDictionary *row) {
     }
     [choice addAction:[UIAlertAction actionWithTitle:SAPL(@"common.cancel",@"Cancel") style:UIAlertActionStyleCancel handler:nil]];
     choice.popoverPresentationController.barButtonItem = ((SAPOfflineLibraryController *)self.navigation.topViewController).exportButton;
-    [self.navigation.topViewController presentViewController:choice animated:YES completion:nil];
+    SAPPresentAlert(self.navigation.topViewController,choice);
 }
 - (void)appendExportRows:(NSArray<NSDictionary *> *)rows {
     if(self.dismissed || self.exportCancelled || !self.exportProgress || self.deleteProgress || self.pendingPackage)return;
@@ -308,7 +309,7 @@ static NSString *SAPOfflineReleaseKey(NSDictionary *row) {
             if(weakSummary.presentingViewController)[weakSummary dismissViewControllerAnimated:YES completion:deliver];else deliver();
         }]];
         [summary addAction:[UIAlertAction actionWithTitle:SAPL(@"common.cancel",@"Cancel") style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *a){[self releasePendingPackage];}]];
-        [self.navigation.topViewController presentViewController:summary animated:YES completion:nil];
+        SAPPresentAlert(self.navigation.topViewController,summary);
     }else[self deliverPackage:package save:self.pendingSave];
 }
 - (void)deliverPackage:(NSURL *)package save:(BOOL)save {
@@ -416,20 +417,23 @@ static NSString *SAPOfflineReleaseKey(NSDictionary *row) {
 - (instancetype)init {return [super initWithStyle:UITableViewStyleInsetGrouped];}
 - (void)viewDidLoad {
     [super viewDidLoad];self.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
-    self.tableView.backgroundColor=UIColor.blackColor;self.tableView.rowHeight=UITableViewAutomaticDimension;self.tableView.estimatedRowHeight=76;
+    self.tableView.rowHeight=UITableViewAutomaticDimension;self.tableView.estimatedRowHeight=76;
+    const SAPRetrine *look=SAPRetrineLook();
+    if(look)look->SGDressTable(self.tableView);
+    else self.tableView.backgroundColor=UIColor.blackColor;
     self.tableView.sectionHeaderHeight=UITableViewAutomaticDimension;self.tableView.estimatedSectionHeaderHeight=52;
     if(@available(iOS 16.0,*))self.tableView.selfSizingInvalidation=UITableViewSelfSizingInvalidationEnabled;
-    self.loadingBackground=[UIView new];self.loadingBackground.backgroundColor=UIColor.blackColor;self.tableView.backgroundView=self.loadingBackground;
+    self.loadingBackground=[UIView new];self.loadingBackground.backgroundColor=self.tableView.backgroundColor;self.tableView.backgroundView=self.loadingBackground;
     self.bottomChrome=SAPOfflineLibraryChrome.new;__weak typeof(self) weakSelf=self;
     self.bottomChrome.changed=^{[weakSelf updateBottomControls];};
     self.baseBottomInset=self.appliedBottomInset=self.tableView.contentInset.bottom;
     self.exportToolbar=UIToolbar.new;self.exportToolbar.translatesAutoresizingMaskIntoConstraints=NO;
-    self.exportToolbar.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
+    self.exportToolbar.overrideUserInterfaceStyle=self.overrideUserInterfaceStyle;
     UIToolbarAppearance *appearance=UIToolbarAppearance.new;[appearance configureWithTransparentBackground];
     self.exportToolbar.standardAppearance=appearance;self.exportToolbar.compactAppearance=appearance;
     if(@available(iOS 15.0,*))self.exportToolbar.scrollEdgeAppearance=appearance;
     self.loadingLabel=[UILabel new];self.loadingLabel.numberOfLines=0;self.loadingLabel.textAlignment=NSTextAlignmentCenter;
-    self.loadingLabel.textColor=UIColor.secondaryLabelColor;self.loadingLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];self.loadingLabel.adjustsFontForContentSizeCategory=YES;
+    self.loadingLabel.textColor=SAPSubtitleColor();self.loadingLabel.font=SAPTitleFont(UIFontTextStyleBody);self.loadingLabel.adjustsFontForContentSizeCategory=YES;
     self.loadingSpinner=[[UIActivityIndicatorView alloc]initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];self.loadingSpinner.hidesWhenStopped=YES;
     UIStackView *loading=[[UIStackView alloc]initWithArrangedSubviews:@[self.loadingLabel,self.loadingSpinner]];
     loading.axis=UILayoutConstraintAxisVertical;loading.alignment=UIStackViewAlignmentCenter;loading.spacing=12;loading.translatesAutoresizingMaskIntoConstraints=NO;
@@ -620,21 +624,21 @@ static NSString *SAPOfflineReleaseKey(NSDictionary *row) {
     }
     if(!self.progressHeader) {
         self.progressHeader=UIView.new;self.progressHeader.autoresizingMask=UIViewAutoresizingFlexibleWidth;
-        self.progressPanel=UIView.new;self.progressPanel.backgroundColor=[UIColor colorWithWhite:1 alpha:0.1008];self.progressPanel.translatesAutoresizingMaskIntoConstraints=NO;
-        self.progressPanel.layer.cornerRadius=24;self.progressPanel.layer.cornerCurve=kCACornerCurveContinuous;
-        self.progressTitle=UILabel.new;self.progressTitle.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];self.progressTitle.textColor=UIColor.labelColor;self.progressTitle.adjustsFontForContentSizeCategory=YES;
+        self.progressPanel=UIView.new;self.progressPanel.translatesAutoresizingMaskIntoConstraints=NO;
+        self.progressTitle=UILabel.new;self.progressTitle.adjustsFontForContentSizeCategory=YES;
         self.progressTitle.numberOfLines=1;self.progressTitle.lineBreakMode=NSLineBreakByTruncatingTail;
-        self.progressDetail=UILabel.new;self.progressDetail.font=[UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];self.progressDetail.textColor=UIColor.secondaryLabelColor;self.progressDetail.adjustsFontForContentSizeCategory=YES;
+        self.progressDetail=UILabel.new;self.progressDetail.adjustsFontForContentSizeCategory=YES;
         self.progressDetail.numberOfLines=1;self.progressDetail.lineBreakMode=NSLineBreakByTruncatingMiddle;
         for(UILabel *label in @[self.progressTitle,self.progressDetail]) {
             label.translatesAutoresizingMaskIntoConstraints=NO;[label setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
         }
-        self.progressBar=[[UIProgressView alloc]initWithProgressViewStyle:UIProgressViewStyleDefault];self.progressBar.progressTintColor=UIColor.systemGreenColor;self.progressBar.translatesAutoresizingMaskIntoConstraints=NO;
+        self.progressBar=[[UIProgressView alloc]initWithProgressViewStyle:UIProgressViewStyleDefault];self.progressBar.translatesAutoresizingMaskIntoConstraints=NO;
+        SAPStyleProgressPanel(self.progressPanel,self.progressTitle,self.progressDetail,self.progressBar);
         self.progressAction=[UIButton buttonWithType:UIButtonTypeSystem];self.progressAction.translatesAutoresizingMaskIntoConstraints=NO;
         UIButtonConfiguration *button=[UIButtonConfiguration filledButtonConfiguration];button.buttonSize=UIButtonConfigurationSizeSmall;button.baseForegroundColor=UIColor.whiteColor;button.baseBackgroundColor=UIColor.systemGray4Color;button.cornerStyle=UIButtonConfigurationCornerStyleCapsule;
         button.contentInsets=NSDirectionalEdgeInsetsMake(5,10,5,10);
         button.titleLineBreakMode=NSLineBreakByTruncatingTail;
-        button.titleTextAttributesTransformer=^NSDictionary *(NSDictionary *attributes){NSMutableDictionary *result=[attributes mutableCopy];result[NSFontAttributeName]=[UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];return result;};
+        button.titleTextAttributesTransformer=^NSDictionary *(NSDictionary *attributes){NSMutableDictionary *result=[attributes mutableCopy];result[NSFontAttributeName]=SAPSubtitleFont(UIFontTextStyleCaption1);return result;};
         self.progressAction.configuration=button;[self.progressAction addTarget:self action:@selector(progressActionTapped) forControlEvents:UIControlEventTouchUpInside];
         self.progressAction.titleLabel.numberOfLines=1;self.progressAction.titleLabel.adjustsFontSizeToFitWidth=YES;self.progressAction.titleLabel.minimumScaleFactor=0.6;
         self.progressShareAction=[UIButton buttonWithType:UIButtonTypeSystem];self.progressShareAction.translatesAutoresizingMaskIntoConstraints=NO;self.progressShareAction.configuration=[button copy];
@@ -701,7 +705,7 @@ static NSString *SAPOfflineReleaseKey(NSDictionary *row) {
     UIEdgeInsets headerMargins=UIEdgeInsetsMake(0,MAX(16,margins.left),0,MAX(16,margins.right));
     if(!UIEdgeInsetsEqualToEdgeInsets(headerMargins,self.progressHeader.layoutMargins))self.progressHeader.layoutMargins=headerMargins;
     // Fixed one-line rows: progress messages never participate in header sizing.
-    CGFloat actionHeight=ceil(MAX(30,MAX(self.progressTitle.font.lineHeight,[UIFont preferredFontForTextStyle:UIFontTextStyleCaption1].lineHeight+10)));
+    CGFloat actionHeight=ceil(MAX(30,MAX(self.progressTitle.font.lineHeight,SAPSubtitleFont(UIFontTextStyleCaption1).lineHeight+10)));
     if(fabs(self.progressActionHeight.constant-actionHeight)>.5)self.progressActionHeight.constant=actionHeight;
     CGFloat height=16+10+actionHeight+8+ceil(self.progressDetail.font.lineHeight)+10+4+14;
     CGSize size=CGSizeMake(width,height);BOOL resized=!CGSizeEqualToSize(self.progressHeader.bounds.size,size);
@@ -726,7 +730,7 @@ static NSString *SAPOfflineReleaseKey(NSDictionary *row) {
         }]];
     }
     [choice addAction:[UIAlertAction actionWithTitle:SAPL(@"common.cancel",@"Cancel") style:UIAlertActionStyleCancel handler:nil]];
-    choice.popoverPresentationController.barButtonItem=self.exportButton;[self presentViewController:choice animated:YES completion:nil];
+    choice.popoverPresentationController.barButtonItem=self.exportButton;SAPPresentAlert(self,choice);
 }
 - (void)deleteSelection {
     NSArray *rows=[self selectedRows];if(!rows.count||self.state.exportProgress||self.state.deleteProgress)return;
@@ -735,7 +739,7 @@ static NSString *SAPOfflineReleaseKey(NSDictionary *row) {
     __weak typeof(self) weakSelf=self;__weak UIAlertController *weakConfirm=confirm;
     [confirm addAction:[UIAlertAction actionWithTitle:SAPL(@"common.delete",@"Delete") style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action){[weakSelf afterDialog:weakConfirm perform:^{[weakSelf.state deleteRows:rows];}];}]];
     [confirm addAction:[UIAlertAction actionWithTitle:SAPL(@"common.cancel",@"Cancel") style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:confirm animated:YES completion:nil];
+    SAPPresentAlert(self,confirm);
 }
 - (void)afterDialog:(UIAlertController *)dialog perform:(dispatch_block_t)action {
     if(dialog.presentingViewController)[dialog dismissViewControllerAnimated:YES completion:action];else if(action)action();
@@ -769,7 +773,13 @@ static NSString *SAPOfflineReleaseKey(NSDictionary *row) {
 }
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
     SAPArtistCategoryHeader *header=(id)[tableView dequeueReusableHeaderFooterViewWithIdentifier:@"OfflineCategory"];
-    if(!header)header=[[SAPArtistCategoryHeader alloc]initWithReuseIdentifier:@"OfflineCategory"];
+    if(!header) {
+        header=[[SAPArtistCategoryHeader alloc]initWithReuseIdentifier:@"OfflineCategory"];
+        if(SAPRetrineLook()){
+            header.categoryTitle.font=SAPTitleFont(UIFontTextStyleHeadline);header.categoryTitle.textColor=SAPSubtitleColor();
+            header.selectionButton.tintColor=SAPAccentColor();
+        }
+    }
     [self configureHeader:header section:section];return header;
 }
 - (void)toggleSection:(UIButton *)button {
@@ -802,7 +812,11 @@ static NSString *SAPOfflineReleaseKey(NSDictionary *row) {
         content.imageProperties.maximumSize=CGSizeMake(52,52);content.imageProperties.reservedLayoutSize=CGSizeMake(52,52);content.imageProperties.cornerRadius=artist?26:8;
         content.textProperties.numberOfLines=0;content.secondaryTextProperties.numberOfLines=0;
     }
-    content.text=title;content.secondaryText=subtitle;cell.contentConfiguration=content;SAPApplyArtistListRowBackground(cell);
+    content.text=title;content.secondaryText=subtitle;
+    const SAPRetrine *look=SAPRetrineLook();
+    if(look){content.textProperties.font=look->SGTitleFont();content.secondaryTextProperties.font=look->SGSubtitleFont();content.secondaryTextProperties.color=look->SGGrey();}
+    cell.contentConfiguration=content;SAPApplyArtistListRowBackground(cell);
+    if(look){UIBackgroundConfiguration *card=cell.backgroundConfiguration;card.backgroundColor=look->SGCardBackground();cell.backgroundConfiguration=card;}
     [self configureIndicator:cell rows:rows];
     if(!same && url.length) {
         __weak SAPOfflineArtworkCell *weakCell=cell;
@@ -816,23 +830,26 @@ static NSString *SAPOfflineReleaseKey(NSDictionary *row) {
 - (void)configureIndicator:(SAPOfflineArtworkCell *)cell rows:(NSArray<NSDictionary *> *)rows {
     if(![cell isKindOfClass:SAPOfflineArtworkCell.class])return;
     BOOL selected=rows.count>0 && SAPOfflineLibrarySelection(rows,self.state.selectedURIs,YES).count==rows.count;
-    NSString *symbol=nil,*label=nil;UIColor *color=UIColor.secondaryLabelColor;
-    if(self.state.selecting){symbol=selected?@"checkmark.circle.fill":@"circle";label=selected?SAPL(@"settings.pixie.selection.selected",@"Selected"):SAPL(@"settings.pixie.selection.not_selected",@"Not selected");if(selected)color=UIColor.systemGreenColor;}
+    const SAPRetrine *look=SAPRetrineLook();
+    NSString *symbol=nil,*label=nil;UIColor *color=SAPSubtitleColor();
+    if(self.state.selecting){symbol=selected?@"checkmark.circle.fill":@"circle";label=selected?SAPL(@"settings.pixie.selection.selected",@"Selected"):SAPL(@"settings.pixie.selection.not_selected",@"Not selected");if(selected)color=SAPAccentColor();}
     else if(self.level<2){symbol=@"chevron.right";label=SAPL(@"settings.pixie.ui.open",@"Open");}
     else {
         NSString *status=[self.state.progressModel stateForTrackURI:rows.firstObject[@"uri"]];
         if([status isEqual:@"queued"]){symbol=@"clock";label=SAPL(@"settings.pixie.export.queued",@"Queued for export");}
-        else if([status isEqual:@"preparing"]){symbol=@"arrow.up.circle";label=SAPL(@"settings.pixie.export.preparing_short",@"Preparing export");color=UIColor.systemGreenColor;}
-        else if([status isEqual:@"converting"]){symbol=@"arrow.triangle.2.circlepath";label=SAPL(@"settings.pixie.export.converting",@"Converting to M4A");color=UIColor.systemGreenColor;}
-        else if([status isEqual:@"prepared"]){symbol=@"checkmark.circle";label=SAPL(@"settings.pixie.export.prepared",@"Prepared");color=UIColor.systemGreenColor;}
-        else if([status isEqual:@"failed"]){symbol=@"exclamationmark.circle";label=SAPL(@"settings.pixie.export.failed",@"Export failed");color=UIColor.systemRedColor;}
+        else if([status isEqual:@"preparing"]){symbol=@"arrow.up.circle";label=SAPL(@"settings.pixie.export.preparing_short",@"Preparing export");color=SAPAccentColor();}
+        else if([status isEqual:@"converting"]){symbol=@"arrow.triangle.2.circlepath";label=SAPL(@"settings.pixie.export.converting",@"Converting to M4A");color=SAPAccentColor();}
+        else if([status isEqual:@"prepared"]){symbol=@"checkmark.circle";label=SAPL(@"settings.pixie.export.prepared",@"Prepared");color=SAPAccentColor();}
+        else if([status isEqual:@"failed"]){symbol=@"exclamationmark.circle";label=SAPL(@"settings.pixie.export.failed",@"Export failed");color=look?look->SGRed():UIColor.systemRedColor;}
         else if([status isEqual:@"cancelled"]){symbol=@"stop.circle";label=SAPL(@"settings.pixie.export.cancelled",@"Export cancelled");color=UIColor.systemOrangeColor;}
         else if([status isEqual:@"not_exported"]){symbol=@"minus.circle";label=SAPL(@"settings.pixie.export.not_exported",@"Not exported");}
     }
     BOOL created=!cell.staticIndicator;
     if(created)cell.staticIndicator=SAPArtistStateIcon(@"circle",UIColor.secondaryLabelColor,SAPL(@"settings.pixie.selection.not_selected",@"Not selected"));
     if(created||![(label?:@"")isEqual:cell.staticIndicator.accessibilityLabel?:@""]) {
-        cell.staticIndicator.image=symbol?[UIImage systemImageNamed:symbol]:nil;cell.staticIndicator.tintColor=color;cell.staticIndicator.accessibilityLabel=label;
+        UIImageView *chevron=look && !self.state.selecting && self.level<2?look->SGChevronView():nil;
+        cell.staticIndicator.image=chevron?chevron.image:symbol?[UIImage systemImageNamed:symbol]:nil;cell.staticIndicator.tintColor=chevron?chevron.tintColor:color;
+        cell.staticIndicator.contentMode=chevron?UIViewContentModeCenter:UIViewContentModeScaleAspectFit;cell.staticIndicator.accessibilityLabel=label;
         cell.staticIndicator.hidden=symbol==nil;[cell setDownloadIndicator:cell.staticIndicator];cell.accessoryType=UITableViewCellAccessoryNone;
         cell.accessibilityTraits=UIAccessibilityTraitButton|(self.state.selecting&&selected?UIAccessibilityTraitSelected:0);
     }

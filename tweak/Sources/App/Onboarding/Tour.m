@@ -37,10 +37,10 @@ UIButton *SGOnboardingButton(NSString *title) {
     if (@available(iOS 26.0, *)) config = [UIButtonConfiguration prominentGlassButtonConfiguration];
     else config = [UIButtonConfiguration filledButtonConfiguration];
     config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-    config.baseBackgroundColor = SGGreen();
+    config.baseBackgroundColor = SGAccentFill();
     config.baseForegroundColor = SGOnAccent();
     config.contentInsets = NSDirectionalEdgeInsetsMake(15, 20, 15, 20);
-    config.attributedTitle = [[NSAttributedString alloc] initWithString:title attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold]}];
+    config.attributedTitle = [[NSAttributedString alloc] initWithString:title attributes:@{NSFontAttributeName: tourFont(UIFontTextStyleBody, 17, UIFontWeightSemibold)}];
     UIButton *button = [UIButton buttonWithConfiguration:config primaryAction:nil];
     button.translatesAutoresizingMaskIntoConstraints = NO;
     return button;
@@ -159,7 +159,7 @@ static UIView *tipsCard(NSArray<UIView *> *rows) {
     self.clipsToBounds = YES;
     self.layer.cornerRadius = kCardRadius;
     self.layer.cornerCurve = kCACornerCurveContinuous;
-    self.layer.borderColor = SGGreen().CGColor;
+    self.layer.borderColor = SGAccentMark().CGColor;
     [self addSubview:_glass];
     [self addSubview:row];
     [NSLayoutConstraint activateConstraints:@[
@@ -179,7 +179,7 @@ static UIView *tipsCard(NSArray<UIView *> *rows) {
     [super setSelected:selected];
     _check.image = [UIImage systemImageNamed:selected ? @"checkmark.circle.fill" : @"circle"
                            withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:22 weight:UIImageSymbolWeightRegular]];
-    _check.tintColor = selected ? SGGreen() : SGGrey();
+    _check.tintColor = selected ? SGAccentMark() : SGGrey();
     self.layer.borderWidth = selected ? 2 : 0;
 }
 
@@ -406,7 +406,7 @@ static BOOL adFree(void) {
 
     UIButtonConfiguration *config = [UIButtonConfiguration plainButtonConfiguration];
     config.contentInsets = NSDirectionalEdgeInsetsMake(4, 32, 4, 0);
-    config.baseForegroundColor = SGGreen();
+    config.baseForegroundColor = SGAccentMark();
     config.attributedTitle = [[NSAttributedString alloc] initWithString:SGL(@"settings.onboarding.report_bug", @"Report a bug") attributes:@{NSFontAttributeName: tourFont(UIFontTextStyleFootnote, 13, UIFontWeightSemibold)}];
     _report =[UIButton buttonWithConfiguration:config primaryAction:[UIAction actionWithHandler:^(UIAction *action) {
         SGOpenURL([SGRepoURL stringByAppendingString:@"/issues"]);
@@ -449,7 +449,7 @@ static BOOL adFree(void) {
 // What people miss in Mod Settings, as pointers only: the tour has no way into a page but holding Home.
 - (UIView *)tipsView {
     UIStackView *split = cardRow(@"rectangle.split.2x1", SGL(@"settings.onboarding.split_tabs.title", @"Organize your tabs"),
-                                 SGL(@"settings.onboarding.split_tabs.subtitle", @"Move a tab to “Apart, on the right” to give it a separate bar.\nLook & navigation › Tab bar"), nil);
+                                 SGL(@"settings.onboarding.tabbar.note", @"Move a tab to “Apart, on the right” to give it a separate bar.\nLook & navigation › Tab bar & mini player"), nil);
     _splitTip = split;
     UIStackView *lyrics = cardRow(@"quote.bubble", SGL(@"settings.main.lyrics.title", @"Lyrics"), @"", nil);
     // The row's text stack is its last arranged view, the gray line that stack's; updateNote writes the look's.
@@ -499,14 +499,14 @@ static BOOL adFree(void) {
     // Spotify without its ads: one switch for Hide ads, Hide upsells and Spoof Premium. Off leaves each as it
     // is; the tour again shows on only while all three are. They are read at launch, so on ends in a restart.
     _ads = [UISwitch new];
-    _ads.onTintColor = SGGreen();
+    _ads.onTintColor = SGAccentFill();
     _ads.on = adFree();
     _adsCard = [[SGLookCard alloc] initWithSymbol:@"speaker.slash" title:SGL(@"settings.onboarding.ads.title", @"No ads")
-                                         subtitle:SGL(@"settings.onboarding.ads.subtitle", @"Hide ads, hide upsells, and optionally spoof Premium.") accessory:_ads];
+                                         subtitle:SGL(@"settings.onboarding.ads.offers", @"Hide ads, hide upsells, and optionally spoof Premium.") accessory:_ads];
     [_adsCard addTarget:self action:@selector(toggleAds) forControlEvents:UIControlEventTouchUpInside];
     _adsCard.isAccessibilityElement = YES;
     _adsCard.accessibilityLabel = SGL(@"settings.onboarding.ads.title", @"No ads");
-    _adsCard.accessibilityHint = SGL(@"settings.onboarding.ads.subtitle", @"Hide ads, hide upsells, and optionally spoof Premium.");
+    _adsCard.accessibilityHint = SGL(@"settings.onboarding.ads.offers", @"Hide ads, hide upsells, and optionally spoof Premium.");
     _adsCard.accessibilityValue = _ads.on ? SGL(@"common.on", @"On") : SGL(@"common.off", @"Off");
     if (@available(iOS 17.0, *)) _adsCard.accessibilityTraits = UIAccessibilityTraitToggleButton;
     else _adsCard.accessibilityTraits = UIAccessibilityTraitButton;
@@ -520,7 +520,7 @@ static BOOL adFree(void) {
     adsNote.layoutMarginsRelativeArrangement = YES;
 
     _sponsor = [UISwitch new];
-    _sponsor.onTintColor = SGGreen();
+    _sponsor.onTintColor = SGAccentFill();
     _sponsor.on = SGHidden(SGKeySponsorBlock);
     NSString *sponsorTitle = SGL(@"settings.sponsorblock.title", @"SponsorBlock");
     NSString *sponsorHint = SGL(@"settings.onboarding.sponsorblock.subtitle", @"Skip listener-marked podcast segments. Undo plays the segment instead.");
@@ -532,7 +532,7 @@ static BOOL adFree(void) {
     _sponsorCard.accessibilityValue = _sponsor.on ? SGL(@"common.on", @"On") : SGL(@"common.off", @"Off");
     _sponsorCard.accessibilityTraits = _adsCard.accessibilityTraits;
     UILabel *sponsorText = [UILabel new];
-    sponsorText.text = [NSString stringWithFormat:SGL(@"settings.onboarding.sponsorblock.note", @"Sends a five-digit episode hash prefix and selected categories to %@. Change the server and categories under Privacy, network & downloads › Premium, ads & privacy › SponsorBlock."), SGSponsorBlockServer()];
+    sponsorText.text = [NSString stringWithFormat:SGL(@"settings.onboarding.sponsorblock.podcasts", @"Sends a five-digit episode hash prefix and selected categories to %@. Change the server and categories under Screens › Podcasts › SponsorBlock."), SGSponsorBlockServer()];
     UIStackView *sponsorNote = noteLine(SGSymbolView(@"info.circle.fill", 15, UIImageSymbolWeightSemibold, 22), sponsorText);
     sponsorNote.arrangedSubviews.firstObject.tintColor = SGGrey();
 

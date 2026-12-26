@@ -580,6 +580,15 @@ int main(int argc, char **argv) {
     RouteDefaults *defaults = [[RouteDefaults alloc] initWithSuiteName:suite];
     method_setImplementation(class_getClassMethod(NSUserDefaults.class, @selector(standardUserDefaults)),
                              imp_implementationWithBlock(^NSUserDefaults *(id cls) { return defaults; }));
+    if (argc > 1 && !strcmp(argv[1], "correction-relaunch")) {
+        SGAutoEqOutputChanged(kAirPods, @"AirPods");
+        check(!SGDSPSwitch(SGKeyDSPGraphicEq) && [SGDSPString(SGKeyDSPGraphicEqNodes) isEqual:kLine],
+              @"a launch on the same output preserves the disabled correction");
+        SGAutoEqTakeOff();
+        check([playing() isEqual:@""] && [SGDSPString(SGKeyDSPGraphicEqNodes) isEqual:@"GraphicEQ: 100 6.0"],
+              @"None restores the curve under a disabled correction");
+        return failures;
+    }
     if (argc > 1 && !strcmp(argv[1], "upgraded-on-B")) {
         arriveAtRememberedNoneAfterEdit(YES);
         return failures;
@@ -722,6 +731,20 @@ int main(int argc, char **argv) {
         SGDSPSetSwitch(SGKeyDSP, YES);
         check([appliedBalance isEqual:@-75], @"re-enabling uses the current output's edit from while off");
         [NSNotificationCenter.defaultCenter removeObserver:observer];
+        clearDefaults();
+        [defaults setObject:@{kSony: @"wrong", kAirPods: @{@"name": @1, @"path": @[], @"nodes": @2}} forKey:SGKeyDSPOutputs];
+        route(kSony, @"Sony");
+        route(kAirPods, @"AirPods");
+        check(!SGAutoEqOutputRemembered(kSony) && SGAutoEqRememberedOutputs().count == 1 && [playing() isEqual:@"off"],
+              @"bad output entries cannot supply a correction");
+        SGAutoEqApplyText(@"test/AirPods", kLine);
+        route(kSpeaker, @"Speaker");
+        SGDSPSetString(SGKeyDSPGraphicEqNodes, @"GraphicEQ: 100 6.0");
+        SGDSPSetSwitch(SGKeyDSPGraphicEq, YES);
+        route(kAirPods, @"AirPods");
+        SGDSPSetSwitch(SGKeyDSPGraphicEq, NO);
+        [defaults synchronize];
+        relaunchPhase(@"correction-relaunch");
         clearDefaults();
         [defaults removePersistentDomainForName:suite];
         printf("%d failed\n", failures);

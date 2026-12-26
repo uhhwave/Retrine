@@ -384,6 +384,7 @@ int main(void) {
               @"one GET and one POST retain all available songs on an album with a 404");
         check([load(store, album)[one] isEqual:@12345] && requests == 2, @"cache avoids another request");
         for (NSUInteger i = 2; i <= 65; i++) load(store, [NSString stringWithFormat:@"spotify:album:%022lu", (unsigned long)i]);
+        waitFor(^BOOL{ return [NSDictionary dictionaryWithContentsOfURL:cache][@"spotify:album:0000000000000000000065"] != nil; });
         NSDictionary *disk = [NSDictionary dictionaryWithContentsOfURL:cache];
         check(disk.count == 64 && !disk[album], @"disk cache evicts oldest album at 64 entries");
         check([NSData dataWithContentsOfURL:cache].length <= 2 * 1024 * 1024, @"disk cache bounded to 2 MiB");
@@ -410,6 +411,7 @@ int main(void) {
             SGRAlbumCountsStore *unavailable = [[SGRAlbumCountsStore alloc] initWithCacheURL:failureCache
                 transport:^(NSString *path, NSData *body, SGSpotifyMetadataReply done) { done(body ? failureReply : metadata(), 200, nil); }];
             check(!load(unavailable, album), @"HTTP 200 with failed extension status is a failure");
+            waitFor(^BOOL{ return [NSDictionary dictionaryWithContentsOfURL:failureCache][album] != nil; });
             NSDictionary *record = [NSDictionary dictionaryWithContentsOfURL:failureCache][album];
             check([record[@"expires"] timeIntervalSinceDate:record[@"saved"]] == 300, @"failed extension uses five-minute cooldown");
         }

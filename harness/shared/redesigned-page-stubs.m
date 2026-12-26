@@ -1,5 +1,6 @@
 // Page harnesses have no accent/repaint hooks or player transitions.
 #import <UIKit/UIKit.h>
+#import "plain-check-stubs.h"
 UIColor *harnessPageAccent;
 UIColor *SGRAccentColor(void) { return harnessPageAccent; }
 __weak UIView *sgr_nowPlayingRoot = nil;

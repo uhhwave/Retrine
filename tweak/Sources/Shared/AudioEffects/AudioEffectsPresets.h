@@ -102,7 +102,8 @@ NSString *SGAutoEqNameOf(NSString *path);
 // cached copy still answering when GitHub does not). `done` runs once on the main queue, with the
 // headphones, and why GitHub did not answer when it did not.
 void SGAutoEqLoadIndex(BOOL refresh, void (^done)(NSArray<SGAutoEqHeadphone *> *headphones, NSString *error));
-// Downloads the headphone's GraphicEQ and applies it; `done` on the main queue with nil or why not.
+// Downloads the headphone's GraphicEQ for the output of the pick; a newer pick or edit wins.
+// `done` is called on the main queue with nil or why not.
 void SGAutoEqApply(SGAutoEqHeadphone *headphone, void (^done)(NSString *error));
 // The second half of that: the file's text into the Graphic EQ, its switch and the master switch on. NO when
 // it is not GraphicEQ. When the output playing now is remembered (below), the pick becomes its correction.
@@ -120,6 +121,8 @@ void SGAutoEqTakeOff(void);
 // EQ plays because its output connected, empty when none does.
 #define SGKeyDSPOutputs          @"spotifyglass.audioOutputs"
 #define SGKeyDSPOutputFollowed   @"spotifyglass.audioOutputs.followed"
+// The curve under a correction, including a plain pick's own curve while a remembered output overrides it.
+#define SGKeyDSPOutputOwn        @"spotifyglass.audioOutputs.own"
 // An output's entry may also hold "preset": an exact user name or {"factory": stable ID}. While audio plays through
 // it the preset's values are applied (the entry's remembered correction over its Graphic EQ). The user's own
 // values are kept here first: {values: SGDSPCurrentValues() from before, applied: the digest of what was applied,

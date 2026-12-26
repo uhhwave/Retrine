@@ -373,6 +373,8 @@ NSString *SGSpicyLyricsStatus(void) {
     return sg_refused ? refusalReason(sg_refused) : nil;
 }
 
+BOOL SGSpicyLyricsRefused(void) { return sg_refused != nil; }
+
 static NSString *errorCodeIn(id root) {
     NSDictionary *body = [root isKindOfClass:NSDictionary.class] ? root[@"Body"] : nil;
     return stringIn(body, @"error") ?: stringIn(root, @"error");
@@ -381,6 +383,11 @@ static NSString *errorCodeIn(id root) {
 static void keepAnswer(NSString *trackID, id answer) {
     if (!sg_answers) sg_answers = [NSMutableDictionary dictionary];
     SGLyricsCachePut(sg_answers, &sg_answerOrder, trackID, answer);
+}
+
+void SGSpicyLyricsForget(NSString *trackID) {
+    if (trackID) SGLyricsCacheRemove(sg_answers, &sg_answerOrder, trackID);
+    else SGLyricsCacheClear(sg_answers, &sg_answerOrder);
 }
 
 // The ask with the key passed in, which harness/spicy-lyrics/ drives without a Keychain.
@@ -478,7 +485,7 @@ NSString *SGSpicyLyricsKeyProblem(NSString *key) {
 // What was learned under the old key goes before the Keychain is asked, so it is gone even when the Keychain refuses.
 static void dropKeyState(void) {
     sg_keyGeneration++;
-    SGLyricsCacheClear(sg_answers, &sg_answerOrder);
+    SGSpicyLyricsForget(nil);
     SGSpicyLyricsResetCooldown();
     sg_refused = nil;
     sg_refusedUntil = 0;
@@ -540,6 +547,6 @@ static void askForKey(NSString *problem) {
 }
 
 SGModRow *SGSpicyLyricsKeyRow(void) {
-    return SGStatActionRow(SGL(@"settings.lyricssources.spicy.row.title", @"Spicy Lyrics key"), SGL(@"settings.lyricssources.spicy.row.subtitle", @"Community word syncs, with your own key"),
-                           ^NSString *{ return !SGSpicyLyricsKeySet() ? SGL(@"common.off", @"Off") : sg_refused ? SGL(@"settings.lyricssources.spicy.status.rejected", @"Rejected") : SGL(@"settings.lyricssources.spicy.status.set", @"Set"); }, ^{ askForKey(nil); });
+    return SGWithStyle(SGStatActionRow(SGL(@"settings.lyricssources.spicy.row.title", @"Spicy Lyrics key"), SGL(@"settings.lyricssources.spicy.row.subtitle", @"Community word syncs, with your own key"),
+                           ^NSString *{ return !SGSpicyLyricsKeySet() ? SGL(@"settings.api_keys.add", @"Add key") : sg_refused ? SGL(@"settings.lyricssources.spicy.status.rejected", @"Rejected") : SGL(@"settings.api_keys.saved", @"Key saved"); }, ^{ askForKey(nil); }), SGActionStyleEdit);
 }

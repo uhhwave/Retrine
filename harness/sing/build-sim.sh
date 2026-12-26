@@ -30,6 +30,7 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios18.0-simulator -fo
     -I"$SRC" -I"$SING" -I"$SRC/Shared/Player" \
     $EXTRA sim/main.m ../scene.m "$OUT/gen/SpeedPitch.m" "$CONTROL" "$SRC/Shared/Player/SGMixerLimit.m" "$SRC/Shared/Player/SGTimePitch.m" \
     "$SRC/Shared/Player/SGTrimSilence.m" \
+    "$SING/SGSingCache.m" "$SING/SGSingMasks.m" -lz -framework Network \
     "$SING/SGSingModel.m" "$LOADER" "$SING/SGSingSeparator.m" $ENGINE "$SING/SGSingCommands.m" "$SING/SGSingStage.m" "$SING/SingParts.m" "$SRC/Shared/ModelDownload/SGModelStore.m" \
     "$SRC/Core/SGRebind.m" "$SRC/Core/SGLog.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGUIMode.m" "$SRC/Core/SGFlagForce.m" "$SRC/Core/SGLocalize.m" \
     -framework UIKit -framework QuartzCore -framework MediaPlayer -framework AudioToolbox -framework AVFoundation -framework Accelerate -framework CoreML -framework Foundation \

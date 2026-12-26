@@ -123,7 +123,7 @@ static void checkTextColumn(NSArray<UICollectionViewCell *> *cells, UICollection
         }
         CGRect line = hairlineIn(row).frame, bounds = row.bounds;
         HARNESS_CHECK(fabs((rtl ? CGRectGetMaxX(line) : CGRectGetMinX(line)) - column) < .01);
-        HARNESS_CHECK(fabs(rtl ? CGRectGetMinX(line) - kRowMargin : CGRectGetMaxX(bounds) - kRowMargin - CGRectGetMaxX(line)) < .01);
+        HARNESS_CHECK(fabs(rtl ? CGRectGetMinX(line) - 20 : CGRectGetMaxX(bounds) - 20 - CGRectGetMaxX(line)) < .01);
         UILabel *number = ordinalIn(row);
         HARNESS_CHECK(number && number.textAlignment == NSTextAlignmentCenter);
         if (fabs(CGRectGetMinX(number.frame) - CGRectGetMinX(gutter)) > .01 || fabs(CGRectGetWidth(number.frame) - width) > .01)
@@ -141,32 +141,10 @@ static void checkTextColumn(NSArray<UICollectionViewCell *> *cells, UICollection
     NSLog(@"[harness] %@: %lu rows at the column %.2f, numbers %.0fpt wide", state, (unsigned long)cells.count, column, width);
 }
 
-// Download and ⋯ as one glass capsule: adjacent, level, one 88x44 shape (radius 22) under both, carried by
-// download, ⋯ drawing none, its trailing edge 16pt in from the page's.
 // The button's glass, first in its subviews; nil when it has never made one (its glyph is first then).
 static UIView *glassOf(UIView *button) {
     UIView *glass=button.subviews.firstObject;
     return [glass isKindOfClass:UIImageView.class] ? nil : glass;
-}
-// `rtl`: the page laid out right to left, where the pair is mirrored: ⋯ 16pt in from the left edge, download on its
-// right, the capsule the left-to-right one reflected across the page.
-static void assertPinnedPair(UIView *page,SGRMirrorButton *download,SGRMirrorButton *more,BOOL rtl) {
-    HARNESS_CHECK(!download.hidden && !more.hidden);
-    CGFloat W=page.bounds.size.width;
-    HARNESS_CHECK(fabs(rtl ? CGRectGetMinX(download.frame)-CGRectGetMaxX(more.frame) : CGRectGetMinX(more.frame)-CGRectGetMaxX(download.frame))<0.5);
-    HARNESS_CHECK(fabs(CGRectGetMinY(more.frame)-CGRectGetMinY(download.frame))<0.5 && fabs(more.frame.size.height-download.frame.size.height)<0.5);
-    HARNESS_CHECK(rtl ? fabs(CGRectGetMinX(more.frame)-16)<0.5 : fabs(CGRectGetMaxX(more.frame)-(W-16))<0.5);
-    UIView *capsule=glassOf(download);
-    HARNESS_CHECK(capsule && !capsule.hidden && (!glassOf(more) || glassOf(more).hidden));
-    CGRect shape=[download convertRect:capsule.frame toView:page];
-    HARNESS_CHECK(fabs(shape.size.width-88)<0.5 && fabs(shape.size.height-44)<0.5);
-    HARNESS_CHECK(fabs(CGRectGetMinX(shape)-CGRectGetMinX(rtl ? more.frame : download.frame))<0.5);
-    HARNESS_CHECK(fabs(CGRectGetMaxX(shape)-CGRectGetMaxX(rtl ? download.frame : more.frame))<0.5);
-    HARNESS_CHECK(fabs(CGRectGetMinY(shape)-CGRectGetMinY(more.frame))<0.5);
-    CGRect ltr=CGRectMake(W-16-88,CGRectGetMinY(more.frame),88,44);
-    CGRect expected=rtl ? CGRectMake(W-CGRectGetMaxX(ltr),ltr.origin.y,88,44) : ltr;
-    HARNESS_CHECK(fabs(shape.origin.x-expected.origin.x)<0.5 && fabs(shape.origin.y-expected.origin.y)<0.5);
-    HARNESS_CHECK(capsule.layer.cornerRadius==0 || fabs(capsule.layer.cornerRadius-22)<0.5);
 }
 
 // The pinned pair on `page`: download by its identifier, ⋯ the other mirror button the page holds.
@@ -300,27 +278,17 @@ static void verifyAlbumActions(UIView *root) {
     SGRPlayCapsule *play=[info valueForKey:@"play"];
     HARNESS_CHECK(add.source && !add.hidden && play.superview==info);
     for(UIView *v in info.subviews)HARNESS_CHECK(![v isKindOfClass:UIScrollView.class]);
-    // The pinned download: on the page, just under the pinned ⋯ (the page's top subview), the two one capsule.
-    SGRMirrorButton *download=nil;[pending setArray:@[root]];
-    while(pending.count){UIView *v=pending.lastObject;[pending removeLastObject];
-        if([v.accessibilityIdentifier isEqualToString:@"Retrine.Album.Download"]){download=(id)v;break;}[pending addObjectsFromArray:v.subviews];}
+    SGRMirrorButton *download=(id)byIdentifier(info, @"Retrine.Header.Download");
     HARNESS_CHECK([download isKindOfClass:SGRMirrorButton.class] && !download.hidden && download.source);
-    UIView *page=download.superview;
+    UIView *page=SGRAlbumPageOf(info);
     SGRMirrorButton *more=page.subviews.lastObject;
     HARNESS_CHECK([more isKindOfClass:SGRMirrorButton.class] && more!=download && !more.hidden);
     [page layoutIfNeeded];
     BOOL rtl=[NSProcessInfo.processInfo.arguments containsObject:@"rtl"];
-    UIView *shapeView=glassOf(download);
-    NSLog(@"[harness] pinned frames %@: download %@, more %@, capsule %@",rtl?@"rtl":@"ltr",NSStringFromCGRect(download.frame),
-          NSStringFromCGRect(more.frame),shapeView?NSStringFromCGRect([download convertRect:shapeView.frame toView:page]):@"none");
     HARNESS_CHECK((page.effectiveUserInterfaceLayoutDirection==UIUserInterfaceLayoutDirectionRightToLeft)==rtl);
     HARNESS_CHECK(sg_holdChecked && sg_holdPassed);
-    assertPinnedPair(page,download,more,rtl);
-    NSLog(@"[harness] PASS pinned capsule %@: 88x44 at %@, 16pt in from the %@ edge%@",rtl?@"rtl":@"ltr",
-          NSStringFromCGRect([download convertRect:shapeView.frame toView:page]),rtl?@"left":@"right",rtl?@", the left-to-right frame mirrored":@"");
-    // Download gone: ⋯ alone, its own circle, nothing left of the capsule; back again, the capsule again.
+    HARNESS_CHECK(download.superview == info && fabs((rtl ? CGRectGetMinX(more.frame) : page.bounds.size.width-CGRectGetMaxX(more.frame))-16)<0.5);
     UIView *nativeDownload=download.source,*row=nativeDownload.superview;NSUInteger slot=[row.subviews indexOfObject:nativeDownload];
-    // The header's pass and the page's are what draw the pinned pair, so everything from the row up lays out.
     void (^relayout)(void)=^{for(UIView *v=row;v;v=v.superview)[v setNeedsLayout];[root layoutIfNeeded];[page layoutIfNeeded];};
     [nativeDownload removeFromSuperview];
     relayout();
@@ -328,36 +296,39 @@ static void verifyAlbumActions(UIView *root) {
     if([row isKindOfClass:UIStackView.class])[(UIStackView *)row insertArrangedSubview:nativeDownload atIndex:slot];
     else [row insertSubview:nativeDownload atIndex:slot];
     relayout();
-    assertPinnedPair(page,download,more,rtl);
+    HARNESS_CHECK(!download.hidden && download.source == nativeDownload && !more.hidden);
     CGRect original=info.frame;
+    NSArray<UIView *> *across = rtl ? @[download, add, play, shuffle] : @[shuffle, play, add, download];
     for(NSNumber *width in @[@430,@390,@320]){
         CGRect frame=original;frame.size.width=width.doubleValue;info.frame=frame;
         [info setNeedsLayout];[info layoutIfNeeded];
-        // Shuffle, Play, add: Play on the middle of the page, the other two 16pt off its sides.
-        HARNESS_CHECK(fabs(CGRectGetMidX(play.frame)-width.doubleValue/2)<1);
-        HARNESS_CHECK(fabs(CGRectGetMinX(play.frame)-CGRectGetMaxX(shuffle.frame)-16)<1);
-        HARNESS_CHECK(fabs(CGRectGetMinX(add.frame)-CGRectGetMaxX(play.frame)-16)<1);
-        HARNESS_CHECK(CGRectGetMinX(shuffle.frame)>=0 && CGRectGetMaxX(add.frame)<=width.doubleValue);
+        CGFloat left = CGRectGetMinX(across.firstObject.frame), right = width.doubleValue - CGRectGetMaxX(across.lastObject.frame);
+        HARNESS_CHECK(left >= 20 && fabs(left - right) <= 1);
+        for (NSUInteger i = 1; i < across.count; i++) {
+            HARNESS_CHECK(fabs(CGRectGetMinX(across[i].frame)-CGRectGetMaxX(across[i-1].frame)-12)<1);
+            HARNESS_CHECK(across[i].center.y == across[0].center.y);
+        }
     }
     info.frame=original;[info setNeedsLayout];[info layoutIfNeeded];
-    // Play's word changing ("Play" to "Shuffle Play") lays the header out again: a wider capsule, still centered.
+    // A longer Play label widens the capsule; switching back keeps its measured width.
     CGFloat playBefore=play.bounds.size.width;NSString *word=play.source.accessibilityLabel;
-    play.source.accessibilityLabel=@"Shuffle Play";[play feedFrom:play.source];
+    play.source.accessibilityLabel=@"Shuffle Play Everything";[play feedFrom:play.source];
     [info layoutIfNeeded];
-    HARNESS_CHECK(play.bounds.size.width>playBefore+1 && fabs(CGRectGetMidX(play.frame)-info.bounds.size.width/2)<1);
-    HARNESS_CHECK(fabs(CGRectGetMinX(add.frame)-CGRectGetMaxX(play.frame)-16)<1);
+    HARNESS_CHECK(play.bounds.size.width>playBefore+1 && fabs(CGRectGetMidX(CGRectUnion(shuffle.frame,download.frame))-info.bounds.size.width/2)<1);
+    HARNESS_CHECK(!CGRectIntersectsRect(play.frame, add.frame));
+    CGFloat expanded = play.bounds.size.width;
     play.source.accessibilityLabel=word;[play feedFrom:play.source];[info layoutIfNeeded];
-    HARNESS_CHECK(fabs(play.bounds.size.width-playBefore)<1);
+    HARNESS_CHECK(fabs(play.bounds.size.width-expanded)<1);
     UIControl *source=(UIControl *)download.source;__block NSUInteger fired=0;
     UIAction *action=[UIAction actionWithTitle:@"verify" image:nil identifier:@"verify-album-download" handler:^(UIAction *a){fired++;}];
     [source addAction:action forControlEvents:UIControlEventTouchUpInside];
     [download sendActionsForControlEvents:UIControlEventTouchUpInside];
     [source removeActionForIdentifier:@"verify-album-download" forControlEvents:UIControlEventTouchUpInside];
     HARNESS_CHECK(fired==1);
-    NSDictionary *result=@{@"passed":@YES,@"album_add_and_pinned_download_visible":@YES,@"native_download_action_calls":@(fired),@"checked_widths":@[@430,@390,@320],@"play_word_relayout":@YES};
+    NSDictionary *result=@{@"passed":@YES,@"album_add_and_download_visible":@YES,@"native_download_action_calls":@(fired),@"checked_widths":@[@430,@390,@320],@"play_word_relayout":@YES};
     NSString *path=[NSSearchPathForDirectoriesInDomains(NSDocumentDirectory,NSUserDomainMask,YES).firstObject stringByAppendingPathComponent:@"album-actions-verification.json"];
     [[NSJSONSerialization dataWithJSONObject:result options:NSJSONWritingPrettyPrinted error:nil]writeToFile:path atomically:YES];
-    NSLog(@"[harness] PASS album controls: shuffle | Play | add with Play centered at 430/390/320, download and ⋯ one 88x44 glass capsule 16pt in, ⋯ its own circle without download, native action once, Play's word relays out the header");
+    NSLog(@"[harness] PASS album controls: shuffle | Play | add | download centered at 430/390/320, ⋯ pinned alone, native action once, Play's word relays out the header");
 }
 
 #pragma mark - Spotify's classes, by name
@@ -614,18 +585,13 @@ static UIView *actionButton(UIView *row, CGRect frame, NSString *identifier, NSS
 
 @end
 
-// What the redesign's row shows on Play's right: the label of the Kit's last round button, the trailing one.
 static UIControl *trailingButton(UIView *root) {
     NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:root];
     while (stack.count) {
         UIView *v = stack.lastObject;
         [stack removeLastObject];
         if ([NSStringFromClass(v.class) isEqualToString:@"SGRHeaderInfo"]) {
-            UIControl *trailing = nil;
-            for (UIView *sub in v.subviews) {
-                if ([NSStringFromClass(sub.class) isEqualToString:@"SGRMirrorButton"]) trailing = (UIControl *)sub;
-            }
-            return trailing;
+            return [v valueForKey:@"trailing"];
         }
         [stack addObjectsFromArray:v.subviews];
     }
@@ -643,20 +609,8 @@ static NSString *trailingState(UIView *root) {
 }
 
 static NSString *trailingLabel(UIView *root) {
-    NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:root];
-    while (stack.count) {
-        UIView *v = stack.lastObject;
-        [stack removeLastObject];
-        if ([NSStringFromClass(v.class) isEqualToString:@"SGRHeaderInfo"]) {
-            UIView *trailing = nil;
-            for (UIView *sub in v.subviews) {
-                if ([NSStringFromClass(sub.class) isEqualToString:@"SGRMirrorButton"]) trailing = sub;
-            }
-            return trailing && !trailing.hidden ? trailing.accessibilityLabel : @"nothing";
-        }
-        [stack addObjectsFromArray:v.subviews];
-    }
-    return @"no header";
+    UIControl *trailing = trailingButton(root);
+    return trailing && !trailing.hidden ? trailing.accessibilityLabel : @"nothing";
 }
 
 #pragma mark - the page
@@ -831,7 +785,9 @@ static void albumVeilEdges(UIWindow *window, BOOL square) {
         fixture = [fixture arrayByAddingObjectsFromArray:[barsVariants[barsVariant] componentsSeparatedByString:@" "]];
         barsFixtureArguments = fixture;
     }
-    if ([fixture containsObject:@"playing-bars"] || [fixture containsObject:@"verify-show"]) self.window.traitOverrides.displayScale = 3;
+    if ([fixture containsObject:@"playing-bars"] || [fixture containsObject:@"verify-show"] || layoutCase() ||
+        [fixture containsObject:@"-header-width"])
+        self.window.traitOverrides.displayScale = 3;
     CGFloat W = self.window.bounds.size.width, H = self.window.bounds.size.height;
     CGFloat fixtureWidth = [NSUserDefaults.standardUserDefaults doubleForKey:@"header-width"];
     if (fixtureWidth > 0) W = fixtureWidth;
@@ -972,6 +928,16 @@ static void albumVeilEdges(UIWindow *window, BOOL square) {
     // the track list under the header
     _listView = box(stack, _TtC32CreativeWorkPlatform_TemplateKit28CreativeWorkTemplateListView.class,
                     CGRectMake(0, 486.67, W, 700), nil);
+    if (phoneFrames) {
+        // PCFF's arranged item can grow beyond the native height when the square needs room.
+        stack.axis = UILayoutConstraintAxisVertical;
+        [stack addArrangedSubview:headerElement];
+        [stack addArrangedSubview:_listView];
+        header.autoresizingMask = UIViewAutoresizingFlexibleHeight;
+        NSLayoutConstraint *nativeHeight = [headerElement.heightAnchor constraintEqualToConstant:headerElement.bounds.size.height];
+        nativeHeight.priority = UILayoutPriorityDefaultHigh;
+        nativeHeight.active = YES;
+    }
     _listView.backgroundColor = [UIColor colorWithWhite:0.07 alpha:1];
     UIView *collection = box(_listView, UIView.class, _listView.bounds, nil);
     collection.backgroundColor = [UIColor colorWithWhite:0.07 alpha:1];
@@ -1098,7 +1064,8 @@ static void albumVeilEdges(UIWindow *window, BOOL square) {
             } else for (UICollectionViewCell *other in trackCells) {
                 UIView *otherRow = other.contentView.subviews.firstObject.subviews.firstObject;
                 CGRect line = hairlineIn(otherRow).frame;
-                HARNESS_CHECK(CGRectGetMinX(line) == kRowMargin && CGRectGetMaxX(line) == CGRectGetWidth(otherRow.bounds) - kRowMargin);
+                BOOL rtl = otherRow.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+                HARNESS_CHECK(CGRectGetMinX(line) == (rtl ? 20 : kRowMargin) && CGRectGetMaxX(line) == CGRectGetWidth(otherRow.bounds) - (rtl ? kRowMargin : 20));
             }
             if (numbers) {
                 indicate(NO);
@@ -1107,7 +1074,7 @@ static void albumVeilEdges(UIWindow *window, BOOL square) {
             }
             if (resolved) {
                 UILabel *number = ordinalIn(row);
-                HARNESS_CHECK(number.text.length && [number.textColor isEqual:SGRSecondary()] && number.alpha == .5625);
+                HARNESS_CHECK(number.text.length && [number.textColor isEqual:SGRPageSecondary()] && number.alpha == .5625);
                 if ([fixture containsObject:@"two-digits"]) HARNESS_CHECK([number.text isEqual:@"10"]);
                 CGFloat gap = row.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft ?
                     CGRectGetMinX(number.frame) - textLeadIn(title, row) : textLeadIn(title, row) - CGRectGetMaxX(number.frame);
@@ -1359,11 +1326,11 @@ static void albumVeilEdges(UIWindow *window, BOOL square) {
         return trailingButton(page).window != nil;
     }, ^{
         UIStackView *row = (id)self->_actionRow;
-        UIView *pinned = byIdentifier(page, @"Retrine.Album.Download");
-        HARNESS_CHECK(pinned.window && !pinned.hidden);
+        UIView *download = byIdentifier(page, @"Retrine.Header.Download");
+        HARNESS_CHECK(download.window && !download.hidden);
         SGSetEnabled(SGKeyAlbumDownloadMenu, YES);
         [row setNeedsLayout]; [row layoutIfNeeded];
-        HARNESS_CHECK(pinned.hidden);
+        HARNESS_CHECK(download.hidden);
         HARNESS_CHECK(checkFind(page, ^BOOL(UIView *v) {
             return [v isKindOfClass:SGRMirrorButton.class] && !v.hidden && [v.accessibilityLabel isEqual:@"More options"];
         }));
@@ -1402,7 +1369,8 @@ static void albumVeilEdges(UIWindow *window, BOOL square) {
         HARNESS_CHECK(title && !CGRectIntersectsRect(thumbnail.frame, [title convertRect:title.bounds toView:episode]));
         HARNESS_CHECK(!episodePlay.layer.hidden && !episodePlay.layer.mask);
         [row setNeedsLayout]; [row layoutIfNeeded];
-        HARNESS_CHECK(pinned.window && !pinned.hidden);
+        UIView *pinned = byIdentifier(page, @"Retrine.Album.Download");
+        HARNESS_CHECK(pinned.window && !pinned.hidden && download.hidden);
         HARNESS_CHECK([leading.accessibilityLabel isEqual:@"설정"] && capsule.hidden && !trailing.hidden);
         [leading sendActionsForControlEvents:UIControlEventTouchUpInside];
         HARNESS_CHECK(opened && [trailing.accessibilityValue isEqual:@"꺼짐"]);
@@ -1435,7 +1403,7 @@ static void albumVeilEdges(UIWindow *window, BOOL square) {
         HARNESS_CHECK(pinned.hidden);
         SGSetEnabled(SGKeyAlbumDownloadMenu, NO);
         [row setNeedsLayout]; [row layoutIfNeeded];
-        HARNESS_CHECK(!pinned.hidden);
+        HARNESS_CHECK(pinned.hidden && !download.hidden);
         HARNESS_CHECK(!capsule.hidden && ![capsule.accessibilityLabel isEqual:@"팔로잉"]);
         HARNESS_CHECK(![leading.accessibilityLabel isEqual:@"설정"] && ![trailing.accessibilityLabel isEqual:@"새 에피소드"]);
         HARNESS_CHECK(!trailing.accessibilityValue && !(trailing.accessibilityTraits & UIAccessibilityTraitSelected));

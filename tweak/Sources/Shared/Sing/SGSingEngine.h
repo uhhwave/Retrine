@@ -10,7 +10,7 @@
 // than the reserve are (when the model falls behind), with a budget for falling behind. At switch-on or a flush,
 // the dry side starts at -20 dB after a 20 ms ramp, then crossfades into the separated mix over 100 ms. After six
 // seconds without a mix it returns to dry over 100 ms; Off, held, given up and As sung never ask for attenuation. Not
-// separating (switched off, held, given up, without a model), it plays the lead it holds on as it is, dry, and lets it
+// separating (switched off, held, given up, without a model or saved results), it plays the lead it holds on as it is, dry, and lets it
 // go only with a flush, where nothing heard is lost; once off and let go, it is a straight pull again.
 //
 // The stage (SGSingStage.h) puts what was separated at places around the listener and in a venue, turned as the head
@@ -30,6 +30,7 @@
 #import <Foundation/Foundation.h>
 #import <math.h>
 #import "SGSingStage.h"
+#import "SGSingMasks.h"
 
 @class SGSingSeparator;
 
@@ -51,11 +52,13 @@ bool SGSingEngineSupportsRate(double rate);
 void SGSingEngineChangeOutput(SGSingEngine *engine, double rate);
 // Stops the worker and frees the engine; nothing may be rendering through it.
 void SGSingEngineDestroy(SGSingEngine *engine);
-// The separator the worker runs, nil for none (what plays is then dry).
+// A cached stretch can play without a separator.
 void SGSingEngineSetSeparator(SGSingEngine *engine, SGSingSeparator *separator);
+void SGSingEngineSetSongs(SGSingEngine *engine, const SGSingPlace *songs, int count);
+bool SGSingEngineWantsModel(SGSingEngine *engine);
 void SGSingEngineSetOn(SGSingEngine *engine, bool on);
 bool SGSingEngineOn(SGSingEngine *engine);
-// On, not held, with a separator and not given up: the lead is kept up for the vocals.
+// On, not held, with a separator or a saved song and not given up: the lead is kept up for the vocals.
 bool SGSingEngineSeparating(SGSingEngine *engine);
 // The vocals' level from 0 (gone) through 1 (as the song has them) to 2 (the vocals alone, the rest gone).
 void SGSingEngineSetLevel(SGSingEngine *engine, float level);
@@ -122,7 +125,9 @@ typedef struct {
     double ready;              // seconds of the held sound separated, ahead of what plays (negative when behind)
     double averageMS;          // a window's separation, a running average
     unsigned long long windows, failures, dryFrames;   // dry: frames played unseparated while separating
-    unsigned long long rested;   // windows in a break, passed without the model
+    unsigned long long rested;   // breaks or silence
+    double fromCache, fromModel;
+    bool kept;
     double dropped;            // seconds of held sound never played (flushes), since the engine was made
     unsigned long long aheadStops;   // renders whose reading ahead stopped where Spotify's mixer had no sound yet
     unsigned long long written, played;   // frames pulled from Spotify's mixer and played, since the engine was made

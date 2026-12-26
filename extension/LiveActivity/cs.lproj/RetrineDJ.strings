@@ -1,0 +1,9 @@
+"Retrine DJ" = "Přehrát Retrine DJ";
+"Start the DJ" = "Spustit DJe";
+"Start Retrine DJ" = "Spustit Retrine DJ";
+"Ask Retrine DJ" = "Požádat Retrine DJ";
+"Starts a Retrine DJ set in Spotify, or plays another set if one is playing." = "Spustí ve Spotify set od Retrine DJ. Pokud už nějaký hraje, pustí další.";
+"Ask Retrine DJ to play an artist, song, mood, genre or decade in Spotify." = "Požádej Retrine DJ o hudbu ve Spotify podle interpreta, skladby, nálady, žánru nebo desetiletí.";
+"Request" = "Přání";
+"What do you want to hear?" = "Co si chceš poslechnout?";
+"Ask Retrine DJ for ${request}" = "Požádat Retrine DJ o ${request}";

@@ -6,6 +6,6 @@
 void SGSettingsSearchAttach(SGModPage *page) {
 }
 
-UISearchController *SGSettingsSearchField(SGModPage *page) {
+SGSettingsResults *SGSettingsSearchField(SGModPage *page) {
     return nil;
 }

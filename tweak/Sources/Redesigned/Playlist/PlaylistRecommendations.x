@@ -6,6 +6,16 @@
 @end
 
 static Class listLayout;
+static BOOL estimatingTracks;
+
+// ListLayout also asks its section provider for estimates outside prepareLayout on a reload.
+%hook NSCollectionLayoutDimension
++ (instancetype)estimatedDimension:(CGFloat)dimension {
+    static const CGFloat kSpotifyRowEstimate = 64;
+    if (NSThread.isMainThread && estimatingTracks && dimension == kSpotifyRowEstimate) return %orig(SGRPlaylistTrackHeight);
+    return %orig;
+}
+%end
 
 static BOOL hiddenSection(UICollectionView *list, NSInteger section) {
     return list && SGHidden(SGRKeyPlaylistHideRecommendations) &&
@@ -20,7 +30,16 @@ static BOOL hiddenSection(UICollectionView *list, NSInteger section) {
     __block __weak UICollectionViewCompositionalLayout *layout;
     UICollectionViewCompositionalLayoutSectionProvider wrapped =
     ^NSCollectionLayoutSection *(NSInteger section, id<NSCollectionLayoutEnvironment> environment) {
-        if (!hiddenSection(layout.collectionView, section)) return provider(section, environment);
+        UICollectionView *list = layout.collectionView;
+        BOOL extender = list && [SGRPlaylistRecommendations isExtender:section inList:list];
+        if (!extender || !SGHidden(SGRKeyPlaylistHideRecommendations)) {
+            BOOL previous = estimatingTracks;
+            estimatingTracks = !extender && SGRPlaylistHeaderOf(list) &&
+                !UIContentSizeCategoryIsAccessibilityCategory(list.traitCollection.preferredContentSizeCategory);
+            NSCollectionLayoutSection *result = provider(section, environment);
+            estimatingTracks = previous;
+            return result;
+        }
         NSCollectionLayoutSize *size = [NSCollectionLayoutSize
             sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1]
             heightDimension:[NSCollectionLayoutDimension absoluteDimension:0]];

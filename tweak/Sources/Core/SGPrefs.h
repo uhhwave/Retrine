@@ -9,6 +9,8 @@
 #define SGKeyStock @"spotifyglass.stock"
 // Shared with Diagnostics so screen dumps omit the user's server URL.
 #define SGKeySponsorBlockServer @"spotifyglass.sponsorblock.serverURL"
+#define SGKeySponsorBlockUserIDServer @"spotifyglass.sponsorblock.userIDServer"
+#define SGKeySponsorBlockDrafts @"spotifyglass.sponsorblock.drafts"
 #define SGKeyLyricsOpenAIBaseURL @"spotifyglass.lyrics.openai.baseURL"
 #define SGKeyVitrineDJMemory @"spotifyglass.vitrineDJ.memory"
 #define SGKeyVitrineDJQueues @"spotifyglass.vitrineDJ.queues"
@@ -17,9 +19,14 @@
 // Install-local rotation receipt, not branding: renaming it would rotate an existing token again.
 #define SGKeyDriverTokenRotated @"vitrine.private.driver.token.rotated"
 #define SGKeyDriverTokenLegacyRotation @"spotifyglass.driver.token.rotated"
-// Credentials and their migration state stay on this install, out of backups and screen trees.
+// Device-local state stays out of backups and screen trees.
+#define SGKeyLyricsOutputDelays @"spotifyglass.lyricsOutputDelays"
 NSSet<NSString *> *SGPrivatePreferenceKeys(void);
 BOOL SGPrivatePreferenceKey(NSString *key);
+
+NSDictionary *SGKeptFor(NSString *key, NSString *identifier);
+// Main-thread writes. Updating moves an entry to newest; nil removes it.
+void SGKeepFor(NSString *key, NSString *identifier, NSDictionary *entry, NSUInteger limit);
 
 BOOL SGFlag(NSString *key, BOOL fallback);
 BOOL SGEnabled(NSString *key);   // an unset switch is on
@@ -40,6 +47,11 @@ void SGPrefsChanged(void);
 extern NSString *const SGFlagOverridePrefix;
 id SGFlagOverride(NSString *key);
 void SGSetFlagOverride(NSString *key, id value);
+void SGRegisterFlagRestartValue(NSString *key, id (^read)(void));
+
+void SGRestartWillChange(NSString *setting, id (^value)(void));
+NSUInteger SGRestartCount(void);
+extern void (^SGRestartMayHaveChanged)(void);
 
 // Moves a stored setting to another key, once: nothing happens unless `from` is set and `to` is not.
 // A feature that leaves Redesigned/ for Shared/ loses the ".redesign." from its keys this way, so the
@@ -49,11 +61,13 @@ void SGMigrateKey(NSString *from, NSString *to);
 // Posted on main by SGRestartSpotify just before it exits, which skips UIApplicationWillTerminateNotification.
 // Whatever a feature holds in memory that termination would save goes to disk synchronously in its observer.
 extern NSNotificationName const SGWillRestartNotification;
-// SGRestartSpotify's last step before exit(0): posts SGWillRestartNotification on the calling thread.
+// Posts SGWillRestartNotification on the calling thread.
 // Declared so a harness can run it without the process exiting.
 void SGRestartPrepareExit(void);
 // Quits Spotify so the hooks read the switches afresh on the next launch; the writes reach cfprefsd first.
 void SGRestartSpotify(void);
+// Run a reset after observers save, so their pending writes cannot undo it.
+void SGRestartSpotifyAfter(void (^last)(void));
 // Set immediately when a restart is requested, until process exit. Safe to read on any thread.
 BOOL SGRestartPending(void);
 

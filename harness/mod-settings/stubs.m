@@ -6,10 +6,14 @@
 #import "Shared/TrackColors/TrackColorSettings.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
 #import "Shared/Fonts/Fonts.h"
+#import "App/SGFontPreview.h"
+#import "App/RedesignHelp.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Sing/Sing.h"
 #import "Redesigned/Kit/SGRBridges.h"
 #import "Redesigned/Kit/SGRField.h"
 #import "Redesigned/Kit/SGRHeaderInfo.h"
+#import "Redesigned/Player/Player.h"
 #import "App/About/About.h"
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Shared/Gestures/TapActions.h"
@@ -74,12 +78,20 @@ void SGTapPerform(NSString *place, SGTapKind kind) {}
 void SGStartPageGiveUp(void) {}
 PAGE(SGLocalFilesSettingsPage)
 PAGE(SGAlbumSettingsPage) PAGE(SGArtistSettingsPage) PAGE(SGPlaylistSettingsPage)
+PAGE(SGPodcastsSettingsPage)
 PAGE(SGRHomeSettingsPage)
-PAGE(SGSingSettingsPage) PAGE(SGVibrationsSettingsPage)
-UIViewController *SGStageSettingsPage(BOOL linksToKaraoke) { return [UIViewController new]; }
+PAGE(SGVibrationsSettingsPage)
+UIViewController *SGSingSettingsPage(void) {
+    SGModRow *part = SGSearchIdentified(SGStatRow(SGL(@"settings.karaoke.part.title", @"Your part"), nil), SGKeySingPart);
+    return [[SGModPage alloc] initWithTitle:SGL(@"settings.karaoke.title", @"Karaoke") intro:nil sections:@[SGSection(nil, @[part])] footer:nil];
+}
+UIViewController *SGStageSettingsPage(BOOL linksToKaraoke) {
+    SGModRow *venue = SGSearchIdentified(SGStatRow(SGL(@"settings.stage.venue", @"Venue"), nil), SGKeyStageVenue);
+    return [[SGModPage alloc] initWithTitle:SGL(@"settings.stage.title", @"Stage") intro:nil sections:@[SGSection(nil, @[venue])] footer:nil];
+}
 UIViewController *SGRPlayerSettingsPage(NSArray *more) { return blank(@"SGRPlayerSettingsPage"); }
-UIViewController *SGRLyricsSettingsPage(NSString *title, NSString *intro, NSArray<SGModSection *> *sections) {
-    return [[SGModPage alloc] initWithTitle:title intro:intro sections:sections footer:nil];
+UIViewController *SGRLyricsSettingsPage(NSString *title, NSArray<SGModSection *> *sections) {
+    return [[SGModPage alloc] initWithTitle:title intro:nil sections:sections footer:nil];
 }
 // Redesigned/Lyrics/LyricsStylesSettings.m, whose cards play the real karaoke view: a blank page here.
 PAGE(SGRLyricsStylesSettingsPage)
@@ -88,10 +100,12 @@ PAGE(SGLicensesPage) PAGE(SGUpdatePage) PAGE(SGReportListPage)
 // AboutSettings.m builds the real Mod rows; their external actions stay offline here.
 NSString *SGSpotifyVersion(void) { return @"9.1.90"; }
 NSString *SGUpdateStatus(void) { return @"up to date"; }
+NSString *SGUpdateVersion(void) { return nil; }
 BOOL SGBuildIsBeta(void) { return NO; }
 NSArray<SGUpdateChange *> *SGWhatsNewChanges(void) { return @[]; }
 void SGShowOnboarding(void) {}
 void SGShowWhatsNew(void) {}
+void SGShowRedesignHelp(void) {}
 void SGExportSettings(void) {}
 void SGImportSettings(UIViewController *presenter) {}
 void SGShareDiagnostics(UIViewController *presenter) {}
@@ -107,13 +121,19 @@ BOOL SGOpenAIForgetKeys(void) { return YES; }
 BOOL SGDeepLForgetKey(void) { return YES; }
 BOOL SGSpicyLyricsForgetKey(void) { return YES; }
 BOOL SGDeezerForgetKey(void) { return YES; }
+BOOL SGSponsorBlockForgetUserIDs(void) { return YES; }
 void SGLyricsTranslationServiceSettingsChanged(void) {}
 NSString *SGKaraokePlayingTrack(void) { return nil; }
 NSNotificationName const SGLyricsDidReloadNotification = @"harness.lyrics.reload";
 
 #define ROW(name) SGModRow *name(void) { return SGPageRow(@#name, ^UIViewController *{ return nil; }); }
 ROW(SGGeminiKeyRow) ROW(SGGlassLyricsRow) ROW(SGLockScreenLyricsRow) ROW(SGLyricsMeaningsRow)
-ROW(SGLyricsTranslationLanguageRow) ROW(SGLyricsWordTimingRow) ROW(SGRLyricsTextSizesRow) ROW(SGLyricsDelayRow)
+ROW(SGSpicyLyricsKeyRow) ROW(SGDeezerARLRow)
+ROW(SGClaudeKeyRow) ROW(SGOpenAIKeyRow)
+void SGLockScreenStarWillChange(void) {}
+void SGKaraokeReaderWillChange(void) {}
+ROW(SGLyricsTranslationLanguageRow) ROW(SGLyricsWordTimingRow) ROW(SGRLyricsTextSizesRow)
+NSArray<SGModRow *> *SGLyricsDelayRows(void) { return @[SGStatRow(@"General delay", ^NSString *{ return @"0 ms"; })]; }
 ROW(SGBingTranslateRow) ROW(SGDeepLKeyRow) ROW(SGGoogleTranslateRow) ROW(SGLyricsCulturalNotesRow)
 ROW(SGLyricsFuriganaRow) ROW(SGLyricsJapaneseReadingRow) ROW(SGLyricsLanguageRulesRow) ROW(SGLyricsPiPRow)
 ROW(SGLyricsAlphabetRow)
@@ -123,11 +143,14 @@ ROW(SGRLyricsKeepAwakeRow) ROW(SGRLyricsFullRateRow) ROW(SGSavedTranslationsRow)
 ROW(SGRLyricsHideRow) ROW(SGRLyricsKeepMicRow) ROW(SGRLyricsBehindMicRow)
 ROW(SGTranslateTitlesRow) ROW(SGPlanLabelRow)
 ROW(SGAppBackgroundRow)
-// Shared/LyricsTranslation/AIServices.m: Translation & AI adds the shared timeout at its top level.
+// Shared/LyricsTranslation/AIServices.m: API keys adds the shared timeout at its top level.
 SGModRow *SGLyricsAIThinkingRow(SGLyricsAI service) { return [SGModRow new]; }
 SGModRow *SGLyricsAITimeoutRow(void) { return [SGModRow new]; }
 NSString *SGLyricsAIName(SGLyricsAI service) { return @[@"Gemini", @"Claude", @"OpenAI"][service]; }
-SGModRow *SGLyricsAIServiceRow(SGLyricsAI service) { return SGPageRow(SGLyricsAIName(service), ^UIViewController *{ return nil; }); }
+SGModRow *SGLyricsAIServiceRow(SGLyricsAI service) {
+    return SGSearchIdentified(SGPageRow(SGLyricsAIName(service), ^UIViewController *{ return nil; }),
+                              @[@"page.lyrics.gemini", @"page.lyrics.claude", @"page.lyrics.openai"][service]);
+}
 // Shared/LyricsTranslation/LyricsTranslation.m: its two switches, as a fresh install has them.
 NSArray<SGModRow *> *SGOnDeviceTranslatorRows(void) {
     NSArray *rows = @[SGSwitchRow(@"Translate on iPhone", @"Apple's Translate in the lyrics' translate menu and automatic translation",
@@ -144,10 +167,16 @@ NSArray *SGDJMatchSettingsSections(void) { return @[]; }
 SGModSection *SGDJLabsSection(void) { return nil; }
 SGModSection *SGSponsorBlockSettingsSection(void) { return SGSection(nil, @[]); }
 SGModSection *SGRPlayerButtonsSection(void) { return SGSection(nil, @[]); }
+BOOL SGRLibraryPinnedRowAvailable(void) { return NO; }
+void SGRLibraryRestorePinLayout(void) {}
 void SGMotionCacheBytes(void (^done)(uint64_t bytes)) { done(0); }
 void SGMotionCacheClear(void (^done)(BOOL complete)) { done(YES); }
 SGAppFont SGAppFontChosen(void) { return SGAppFontSpotify; }
-NSArray<SGModRow *> *SGAppFontRows(void) { return @[]; }
+SGModSection *SGAppFontSection(UIView<SGFontPreview> *preview) { return SGSection(nil, @[]); }
+@implementation SGFontPreview
+@synthesize refreshFonts;
+- (void)showFont:(UIFont *(^)(CGFloat size, BOOL bold))make {}
+@end
 @implementation SGTrackColorPage @end
 NSArray<SGModSection *> *SGNativeAppearanceSections(void) { return @[]; }
 NSArray<SGModSection *> *SGRAppearanceSections(void) { return @[]; }
@@ -162,17 +191,20 @@ void SGUnblockArtist(NSString *uri) {}
 NSDictionary<NSString *, NSArray<NSString *> *> *SGBlockedSongs(void) { return @{}; }
 void SGSetSongBlocked(NSString *uri, NSString *title, NSString *artist, BOOL blocked) {}
 
-NSString *SGDSPSummary(void) { return @"Off"; }
 NSArray<NSString *> *SGDSPAmbientSoundNames(void) { return @[@"Rain"]; }
+NSUInteger SGHarnessReads;
+NSString *SGDSPSummary(void) { SGHarnessReads++; return @"Off"; }
 NSString *SGLiveActivitySummary(void) { return @"Off"; }
 NSString *SGListeningStatsSummary(void) { return @"On"; }
 BOOL SGMusicHapticsOn(void) { return NO; }
 BOOL SGMusicHapticsInBackground(void) { return NO; }
 NSString *SGAutoMixSummary(void) { return @"Off"; }
 NSString *SGSingSummary(void) { return @"Off"; }
-// An iPhone that reads headphone motion, with Spatial voice off.
 BOOL SGSingOSSupported(void) { return YES; }
 BOOL SGStageOn(void) { return NO; }
+SGRPlayerBackgroundKind SGRPlayerBackground(void) { return SGRPlayerBackgroundStill; }
+NSArray<NSString *> *SGRPlayerPrimaryBackgroundNames(void) { return @[@"Still"]; }
+NSString *SGRLyricsLookSummary(void) { SGHarnessReads++; return @"Apple Music"; }
 
 BOOL SGCheckForUpdate(BOOL force) { return NO; }
 void SGWatchForUpdates(void) {}

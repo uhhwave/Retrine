@@ -12,8 +12,32 @@ rows open (an empty page of that name), feature values beside the chevrons (Off)
     xcrun simctl io <udid> screenshot shot.png
 
 Make a simulator of your own (`xcrun simctl create`) and address it by UDID. `main.m` lists the setup words
-(`redesign`, `warning`, `keep`) and the actions: `toggle=<section>.<row>` flips a switch the way a tap does,
+(`redesign`, `warning`, `keep`, `bars`, `rtl`) and the actions: `toggle=<section>.<row>` flips a switch the way a tap does,
 `cancel` closes the alert it brings up, `bottom` scrolls to the end, and `dump` logs the rows of every section.
+
+`sampler` pushes a page with one of every kind of row under a pinned preview, `scroll=<points>` scrolls it, `search`
+opens the settings search (`Settings/SGSettingsSearch.m`) and `type=<text>` types into it. `bars` adds stand-ins for the
+tab bar and the now playing bar:
+
+    xcrun simctl launch <udid> com.retrine.modsettingsharness redesign bars sampler scroll=560 toggle=3.0
+    xcrun simctl launch <udid> com.retrine.modsettingsharness redesign bars search type=player
+
+`minimize` and `expand` take the stand-in player into the minimized tab bar's row and back, as Apple Music style does,
+and log where the search field is on the way (`field` logs it once). It is as wide as the player and moves with it; the
+list's inset stays:
+
+    xcrun simctl launch --console-pty <udid> com.retrine.modsettingsharness redesign bars field minimize scroll=300 field expand
+
+`scroll-return` checks the root's position through pushes, pops and cancelled and completed swipes, with and without
+the restart bar. It also changes the player and the vertical size class while another page is on screen.
+
+    xcrun simctl launch --console-pty <udid> com.retrine.modsettingsharness redesign bars scroll-return
+    xcrun simctl launch --console-pty <udid> com.retrine.modsettingsharness bars scroll-return
+
+`ticks` waits for the values on screen to refresh. They have to be read again after a search is closed, also
+when a result was opened in between:
+
+    xcrun simctl launch --console-pty <udid> com.retrine.modsettingsharness redesign search type=player close ticks
 
 `gated` pushes a page of `SGModPage` itself: a switch over ten rows, then a section with a heading and a note
 whose twelve rows show only while the switch is on, then a row that `later` lets come by itself. `layout` logs
@@ -34,10 +58,11 @@ settings list between root and subpage, checking owned and replaced insets and t
 The pure initials and matching cases live with the index, keywords and recents in
 `harness/settings-search/check.m`, which runs offline through `harness/settings-search/build.sh`.
 
-`search-controller` drives the real `UISearchController` of a searchable page and its real results table: an empty
+`search-controller` drives the floating field and its real results table: an empty
 field up shows the table with the two stored places on it, a typed query shows its row, and clearing the text brings
-the recents back — the field is off UIKit's automatic rule, which would take the table away on an empty field. A
-closed field shows no results, and up again the recents are there. It logs `search controller passed` and exits 0,
+the recents back. A closed field shows no results, and up again the recents are there.
+Opening a page through search and returning clears its visible and spoken New badge without moving the root.
+It logs `search controller passed` and exits 0,
 or logs the failures and exits 1.
 
 `search-destinations` runs after the scene connects (use `redesign search-destinations`), presents the real
@@ -47,26 +72,28 @@ the destination and closed search field; a missing push fails after a bounded de
 (`-AppleLanguages '(en)' -spotifyglass.language 1`) and Korean (`(ko)` and `2`).
 
 `search-pull` checks where the search field starts on the root (`search-pull-check.m`, run in both looks and
-languages by `search-pull-check.sh <udid>` after `build.sh`). With `redesign`, the fresh root opens with the field
-above the unobscured viewport and the first row whole at its top, and stays there through a relayout and two look
-flips put off with Later. A drag down from the first row, made of real touches (`harness/tabbar/touch.m`) through the
+languages by `search-pull-check.sh <udid>` after `build.sh`). The field floats at the foot of the page in both looks
+through a relayout and two look flips without an alert. A drag down from the first row, made of real touches (`harness/tabbar/touch.m`) through the
 table's own pan, leaves the field in view and under a tap without opening the keyboard; the field keeps that place
 through a push and pop and a relayout, and a scrolled root keeps its offset. A tap opens it, typing finds All flags,
-narrowing the window while typing keeps the keyboard and the results under the field, clearing brings the recents
-back, and the result opens All flags. Fixtures cover a warning row flush with the viewport, an offset set before
+narrowing the window while typing keeps the keyboard and the results above the field, clearing brings the recents
+back, and the result opens All flags. Fixtures cover a visible warning row, an offset set before
 appearance, search already editing, and a reveal requested before or during appearance.
 
 The accessibility check is component-level, not a VoiceOver navigation test. It checks an exposed, localized
-Search field geometrically before the first row, calls UIKit's accessibility scroll-to-visible, and reports whether
+Search field below the first row and reports whether
 `accessibilityActivate` opens it. If UIKit declines activation, only the field's accessibility activation point
 is checked; there is no simulated double tap. Discovery from row 0, double-tap editing and actual spoken focus
 remain device acceptance checks. Separately, selecting an offscreen fixture setting appended to the real root
-must scroll its cell into view and post the layout-change notification for it after UIKit reports dismissal.
+must scroll its cell into view and post the layout-change notification for it after the results close.
 Result selections wait until the index has read all pages.
 
 Without `redesign` the root shows the field at once and keeps it through the look
 flips and a push and pop. It logs `search pull PASS` or fails at the first check. It writes `search-hidden.png`,
 `search-pulled.png` and `search-editing.png` into the app's Documents.
+
+`styles` on iOS 26 or later chooses Lyrics and displays the Lyrics style row. It logs the time to lay out
+the page and `styles PASS` when all five preview cards have their images.
 
 `needs` pushes the Lock screen page's artwork section as iOS 18 to 25 get it (the real
 `AnimatedArtworkSettings.m`'s `SGLockScreenArtworkNeedsRow`), and `tap=<section>.<row>` selects a row and logs the
@@ -75,7 +102,7 @@ alert it brings up: "Full-screen artwork", "Needs iOS 26", and an alert naming t
 2026-10-06, iPhone 17 Pro on iOS 27.0: the warning row leads; then Redesigned UI (glowing, with its ⓘ), Appearance
 and Tab bar; Player, Lyrics, Albums and Artists (Home & Library in the native look); Karaoke, Stage, Audio
 effects, Vibrations, Live Activity, AirPods gestures and Listening stats; Lock screen and Premium, ads & privacy; Labs and
-All flags; Mod with the version. Flipping Redesigned UI on in the native look offers the restart and swaps Home &
+All flags; Mod with the version. Flipping Redesigned UI on in the native look brings up the restart bar and swaps Home &
 Library for Albums and Artists in place.
 
 `App/About/Signing.m` is the real one. A free Apple ID's "Signed until" row joins the top section once the
@@ -101,7 +128,7 @@ value-plus-chevron check without crashing the app.
 `light-check.sh` brings the mod's alerts up as Spotify shows them: its Info.plist sets no appearance, so the
 harness's key is removed and `system` leaves the window in the system's appearance under a dark navigation stack.
 In a simulator of its own, in Light Mode and then Dark Mode, `alerts` with `info`, `lock` and `toggle=0.1` brings up
-SGModPage's three alerts, `toggle=0.0` Pages.m's restart alert, and `information` SGPresentInformation's; `look`
+SGModPage's three alerts, `restart` the restart bar's confirmation, and `information` SGPresentInformation's; `look`
 logs the alert's frame, and its screenshot there must be dark (mean luminance under 80; a light alert's glass reads
 about 165, a dark one's about 30). `LIGHT_SHOTS=<dir>` keeps the screenshots.
 

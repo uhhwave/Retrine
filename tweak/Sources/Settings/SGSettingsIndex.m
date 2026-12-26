@@ -205,8 +205,11 @@ static SGSettingsHit *hitFor(SGModRow *row, SGModRow *lead, NSArray<NSString *> 
     NSString *initialsTitle = initialsForFolded(row.title, foldedTitle);
     hit.foldedTitle = foldedTitle;
     hit.initialsTitle = initialsTitle;
-    if (row.subtitle.length || trail.count || row.searchKeywords.length) {
-        NSString *rest = [@[row.subtitle ?: @"", [trail componentsJoinedByString:@" "], row.searchKeywords ?: @""] componentsJoinedByString:@"\n"];
+    if (row.subtitle.length || trail.count || row.searchKeywords.length || row.info.length || row.menu.count || row.picture) {
+        NSString *rest = [@[row.subtitle ?: @"", [trail componentsJoinedByString:@" "], row.searchKeywords ?: @"", row.info ?: @"",
+                            row == lead ? @"" : lead.searchDescendantKeywords ?: @"",
+                            [row.menu componentsJoinedByString:@" "] ?: @"", [row.segments componentsJoinedByString:@" "] ?: @"",
+                            [row.choiceNotes componentsJoinedByString:@" "] ?: @""] componentsJoinedByString:@"\n"];
         NSString *foldedRest = SGSearchFold(rest);
         NSString *initialsRest = initialsForFolded(rest, foldedRest);
         hit.folded = [NSString stringWithFormat:@"%@\n%@", foldedTitle, foldedRest];
@@ -320,11 +323,14 @@ void SGSettingsIndexMovesWith(SGModPage *page, NSArray *(^resolve)(NSArray *)) {
     for (SGModSection *section in sections) {
         for (SGModRow *row in section.rows) {
             // A row that shows only under some other setting is left out while it would not show.
-            if (!row.title.length || (row.visible && !row.visible())) continue;
+            if (row.searchExcluded || !row.title.length || (row.visible && !row.visible())) continue;
             SGModRow *lead = top ?: row;
             NSString *name = nameOf(row);
-            [_all addObject:hitFor(row, lead, trail, names, opener)];
-            if (row.page && !row.choice && depth < kDepth) {
+            NSString *heading = section.searchTitle ?: section.title;
+            NSArray *where = depth && heading.length && ![heading isEqualToString:trail.lastObject]
+                ? [trail arrayByAddingObject:heading] : trail;
+            [_all addObject:hitFor(row, lead, where, names, opener)];
+            if (row.page && !row.choice && !row.searchLinkOnly && depth < kDepth) {
                 SGSettingsPending *pending = [SGSettingsPending new];
                 pending.factory = row.page;
                 pending.trail = [trail arrayByAddingObject:row.title];

@@ -21,6 +21,9 @@ SGLyricsResult *SGLyricsSnapshot(SGLyricsResult *result) {
     copy.starts = result.starts; copy.texts = result.texts; copy.karaokeLines = result.karaokeLines;
     copy.sourceTexts = result.sourceTexts; copy.filledTexts = result.filledTexts;
     copy.starsAskAgain = result.starsAskAgain;
+    copy.askedAs = result.askedAs;
+    copy.pickMissedAt = result.pickMissedAt;
+    copy.catalogMiss = result.catalogMiss;
     copy.lineSource = result.lineSource; copy.pageSource = result.pageSource;
     copy.title = result.title; copy.artist = result.artist; copy.album = result.album; copy.seconds = result.seconds;
     copy.instrumental = result.instrumental; copy.picked = result.picked; copy.provisional = result.provisional;
@@ -29,6 +32,8 @@ SGLyricsResult *SGLyricsSnapshot(SGLyricsResult *result) {
     copy.cachePolicy = result.cachePolicy;
     copy.walkLease = result.walkLease;
     copy.offlineCopy = result.offlineCopy;
+    copy.communityAt = result.communityAt;
+    copy.legacyAutomatic = result.legacyAutomatic;
     copy.sourceChoice = result.sourceChoice; copy.recordID = result.recordID;
     return copy;
 }

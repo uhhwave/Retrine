@@ -349,7 +349,7 @@ static NSArray<UILabel *> *studyContinuations(UILabel *chip, CGFloat width, CGFl
         if (!sheet || sheet.navigationController.isBeingDismissed || sheet.dismissed) return;
         sheet.retry = canRetry;
         sheet.status = rows ? nil : canRetry ? SGL(@"settings.lyrics.retry", @"Retry")
-            : SGL(@"settings.lyrics.study.setup", @"Set up a service in Lyrics › Translation & AI for meanings and usage notes.");
+            : SGL(@"settings.lyrics.study.setup", @"Set up a service in Mod Settings › API keys for meanings and usage notes.");
         [sheet.tableView reloadData];
     });
 }

@@ -10,6 +10,12 @@
 #import "Shared/Lyrics/Lyrics.h"
 #import "LyricsLook.h"
 
+static const CGFloat SGRKaraokeAnchor = 0.28;
+static inline CGFloat SGRKaraokeAnchorIn(CGFloat height) {
+    const CGFloat maximumPoints = 90;
+    return MIN(maximumPoints, height * SGRKaraokeAnchor);
+}
+
 // Lines corrected by hand on a song's lyrics here (a held line's Edit), by track: the words each corrected line shows
 // in place of its own. Only this view shows them; the lyrics kept, their files and whatever is sent anywhere keep the
 // source's words.

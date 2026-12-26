@@ -6,6 +6,7 @@
 
 BOOL HarnessActivityEnabled;
 void SGSetLiveActivityEnabled(BOOL on) { HarnessActivityEnabled = on; }
+BOOL SGLiveActivityOffInSettings(void) { return YES; }
 
 NSArray<NSString *> *SGSleepTimerFadeNames(void) {
     return @[@"Off", @"10 s", @"30 s", @"1 minute", @"2 minutes"];

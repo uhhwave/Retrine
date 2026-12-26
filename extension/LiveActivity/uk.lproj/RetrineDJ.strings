@@ -1,0 +1,9 @@
+"Retrine DJ" = "Увімкнути Retrine DJ";
+"Start the DJ" = "Запустити діджея";
+"Start Retrine DJ" = "Запустити Retrine DJ";
+"Ask Retrine DJ" = "Замовити в Retrine DJ";
+"Starts a Retrine DJ set in Spotify, or plays another set if one is playing." = "Вмикає сет Retrine DJ у Spotify. Якщо сет уже грає, вмикає наступний.";
+"Ask Retrine DJ to play an artist, song, mood, genre or decade in Spotify." = "Попросіть Retrine DJ увімкнути музику в Spotify. Назвіть виконавця, пісню, настрій, жанр або десятиліття.";
+"Request" = "Запит";
+"What do you want to hear?" = "Що хочете послухати?";
+"Ask Retrine DJ for ${request}" = "Замовити в Retrine DJ: ${request}";

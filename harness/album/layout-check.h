@@ -2,9 +2,9 @@
 // runs them on simulators of its own):
 //
 //   text-size     (iPhone) the text size changed with the page open, from the size the page opened at to the largest
-//                 non-accessibility one: the header's title, artist and details take Title 2 bold, Title 3 and Caption 1
-//                 at that size capped at Extra Large, the artist page's name (a second header with largeTitle, below the
-//                 screen) Large Title bold capped the same, and that header's content ends SGRHeaderInfoBottom above its
+//                 non-accessibility one: the header's title, artist and details take Title 2 bold, Title 3 and Footnote
+//                 at that size, the artist page's name (a second header with largeTitle, below the
+//                 screen) Large Title bold, and that header's content ends SGRHeaderInfoBottom above its
 //                 bottom at the new size. The run prints "[harness] READY text-size" for the driver to change the size.
 //   resize-card   (iPad, Card cover) the window narrowed with the page open, Spotify's square re-centred in it: the
 //                 hero's square lands on Spotify's square again; Spotify's square then shrinking at the new width (the
@@ -16,12 +16,9 @@
 //                 once the faces stand before it: the name wraps instead of being cut, and the details start under it.
 //   measure       (iPhone, Artist picture, the artist's face shown) the header's passes over and over with nothing changed: the info's labels
 //                 measured no more after the first; the artist's name changed, measured again once, the line reading it.
-//   chrome-card   (iPhone 402pt, Card cover, Spotify's square at {77, 76, 248, 248} as a phone measured it) the pinned
-//                 download and ⋯ on one capsule at {298, 62, 88, 44} cover the square's top trailing corner: the square and
-//                 its shadow are drawn at {96, 114, 210, 210}, there scrolled 120pt too (moved up with the page); download
-//                 gone, ⋯'s circle alone clears it and it is Spotify's square again; download back, the smaller one again.
-//   chrome-card-rtl the same laid out right to left, the capsule mirrored onto the left corner.
-//   chrome-full   (iPhone 402pt, Full screen cover) the same pair over the cover: the picture is the hero's top square,
+//   chrome-card   (iPhone 402pt) Spotify's square and shadow stay clear of ⋯ with and without Download in the action row.
+//   chrome-card-rtl the same laid out right to left, ⋯ mirrored onto the left corner.
+//   chrome-full   (iPhone 402pt, Full screen cover) ⋯ over the cover: the picture is the hero's top square,
 //                 {0, 0, 402, 402}, untouched by it.
 //
 // Each holds a "[harness] SHOT <file>" (the window drawn to Documents) before its checks, then logs PASS and exits 0, or
@@ -118,17 +115,14 @@ static void layoutTextSize(UIWindow *window, UIView *page) {
             }, ^{
                 UIContentSizeCategory now = UIApplication.sharedApplication.preferredContentSizeCategory;
                 HARNESS_CHECK(![now isEqualToString:opened]);
-                // The header's sizes stop growing at Extra Large.
-                UIContentSizeCategory capped = UIContentSizeCategoryCompareToCategory(now, UIContentSizeCategoryExtraLarge) == NSOrderedDescending
-                    ? UIContentSizeCategoryExtraLarge : now;
-                HARNESS_CHECK(![capped isEqualToString:opened]);
+                HARNESS_CHECK([now isEqualToString:UIContentSizeCategoryExtraExtraExtraLarge]);
                 layoutShot(window, @"text-size");
                 UIView *info = besideFind(page, @"SGRHeaderInfo");
-                layoutExpectFont(layoutLabel(info, @"Hurry Up Tomorrow"), UIFontTextStyleTitle2, capped);
-                layoutExpectFont(layoutLabel(info, @"The Weeknd"), UIFontTextStyleTitle3, capped);
-                layoutExpectFont(layoutLabel(info, @"Album • 31. 1. 2025"), UIFontTextStyleCaption1, capped);
-                layoutExpectFont(layoutLabel(artist, @"Artist Name"), UIFontTextStyleLargeTitle, capped);
-                layoutExpectFont(layoutLabel(artist, @"1,234,567 monthly listeners"), UIFontTextStyleCaption1, capped);
+                layoutExpectFont(layoutLabel(info, @"Hurry Up Tomorrow"), UIFontTextStyleTitle2, now);
+                layoutExpectFont(layoutLabel(info, @"The Weeknd"), UIFontTextStyleTitle3, now);
+                layoutExpectFont(layoutLabel(info, @"Album • 31. 1. 2025"), UIFontTextStyleFootnote, now);
+                layoutExpectFont(layoutLabel(artist, @"Artist Name"), UIFontTextStyleLargeTitle, now);
+                layoutExpectFont(layoutLabel(artist, @"1,234,567 monthly listeners"), UIFontTextStyleFootnote, now);
                 // Measured again at the new size: the content still ends on the header's bottom edge, Play its last line.
                 [artist layoutIfNeeded];
                 UIView *play = besideFind(artist, @"SGRPlayCapsule");
@@ -140,7 +134,7 @@ static void layoutTextSize(UIWindow *window, UIView *page) {
                     CGFloat needed = ceil([label sizeThatFits:CGSizeMake(label.bounds.size.width, CGFLOAT_MAX)].height);
                     if (label.bounds.size.height < needed - 0.5) HARNESS_FAIL(@"\"%@\" is %.1fpt high, its text %.1fpt", label.text, label.bounds.size.height, needed);
                 }
-                NSLog(@"[harness] PASS album text size: %@ to %@, the headers' fonts at %@ and measured again", opened, now, capped);
+                NSLog(@"[harness] PASS album text size: %@ to %@, the headers' fonts measured again", opened, now);
                 exit(0);
             });
         });
@@ -165,7 +159,10 @@ static void layoutResizeCard(UIWindow *window, UIView *page, UIView *cover, disp
         hero = besideFind(page, @"SGRAlbumHero");
         return hero && layoutRevealed(page) && layoutSquare(hero, page).size.width > 0;
     }, ^{
-        layoutExpectRect(@"the square as the page opened", layoutSquare(hero, page), [cover convertRect:cover.bounds toView:page]);
+        CGRect (^cardAt)(CGFloat) = ^CGRect(CGFloat width) {
+            return CGRectMake((width - 304) / 2, 68, 304, 304);
+        };
+        layoutExpectRect(@"the square as the page opened", layoutSquare(hero, page), cardAt(page.bounds.size.width));
         // A narrower window (Split View): the full-width views follow it and Spotify centres its square in it again.
         CGFloat from = page.bounds.size.width, to = round(from * 0.68);
         besideResizable(page, from);
@@ -182,7 +179,7 @@ static void layoutResizeCard(UIWindow *window, UIView *page, UIView *cover, disp
             CGRect spotify = [cover convertRect:cover.bounds toView:page];
             HARNESS_CHECK(fabs(CGRectGetMidX(spotify) - to / 2) < 0.5);
             layoutExpectRect([NSString stringWithFormat:@"the square after the window went from %.0f to %.0fpt", from, to],
-                             layoutSquare(hero, page), spotify);
+                             layoutSquare(hero, page), cardAt(to));
             // Spotify's square shrinking at that width, as the header collapses on a scroll: the hero's stays put.
             CGRect rest = layoutSquare(hero, page);
             CGRect full = cover.frame;
@@ -207,7 +204,7 @@ static void layoutResizeCard(UIWindow *window, UIView *page, UIView *cover, disp
             CGRect centred = [cover convertRect:cover.bounds toView:page];
             HARNESS_CHECK(fabs(CGRectGetMidX(centred) - again / 2) < 0.5);
             layoutExpectRect([NSString stringWithFormat:@"the square centred a pass after the window went to %.0fpt", again],
-                             layoutSquare(hero, page), centred);
+                             layoutSquare(hero, page), cardAt(again));
             NSLog(@"[harness] PASS album card resize: the square re-centred at %.0fpt, held while Spotify's shrank, and followed to "
                   "the centre Spotify gave it a pass late at %.0fpt", to, again);
             exit(0);
@@ -350,17 +347,6 @@ static void layoutMeasure(UIWindow *window, UIView *page, UILabel *artistName, d
     });
 }
 
-// The pinned pair on `page`: download by its identifier, ⋯ the other mirror button pinned there.
-static void layoutPinned(UIView *page, SGRMirrorButton **download, SGRMirrorButton **more) {
-    *download = nil;
-    *more = nil;
-    for (UIView *view in page.subviews) {
-        if (![view isKindOfClass:SGRMirrorButton.class]) continue;
-        if ([view.accessibilityIdentifier isEqualToString:@"Retrine.Album.Download"]) *download = (SGRMirrorButton *)view;
-        else *more = (SGRMirrorButton *)view;
-    }
-}
-
 // The square as the hero draws it, and its shadow, both at `expected` in the page.
 static void layoutExpectCard(NSString *what, UIView *hero, UIView *page, CGRect expected) {
     [hero layoutIfNeeded];
@@ -371,9 +357,9 @@ static void layoutExpectCard(NSString *what, UIView *hero, UIView *page, CGRect 
     layoutExpectRect([what stringByAppendingString:@", its shadow's path"], path, (CGRect){CGPointZero, expected.size});
 }
 
-// The phone's geometry (iOS 26, 402pt across, Spotify's square 76pt down the header) and the pair's frames there.
+// The phone's geometry (iOS 26, 402pt across, Spotify's square 76pt down the header).
 static const CGFloat kLayoutPhoneWidth = 402;
-static const CGRect kLayoutDownload = {{298, 62}, {44, 44}}, kLayoutMore = {{342, 62}, {44, 44}};
+static const CGRect kLayoutMore = {{342, 62}, {44, 44}};
 
 static CGRect layoutMirrored(CGRect frame, BOOL rtl) {
     if (rtl) frame.origin.x = kLayoutPhoneWidth - CGRectGetMaxX(frame);
@@ -385,32 +371,35 @@ static void layoutChrome(UIWindow *window, UIView *page, UIView *cover, UIScroll
     BOOL rtl = [name hasSuffix:@"-rtl"], card = [name hasPrefix:@"chrome-card"];
     __block UIView *hero = nil;
     __block SGRMirrorButton *download = nil, *more = nil;
-    layoutWhen(@"the cover under the pinned pair", ^BOOL {
+    layoutWhen(@"the cover and action row", ^BOOL {
         hero = besideFind(page, @"SGRAlbumHero");
-        layoutPinned(page, &download, &more);
+        download = [besideFind(page, @"SGRHeaderInfo") valueForKey:@"download"];
+        more = (id)page.subviews.lastObject;
         // No veil at all: main.m's pinned hold puts one over the page again once the first has gone.
-        return hero && !besideFind(page, @"SGRFieldVeil") && download && !download.hidden && more && !more.hidden;
+        return hero && !besideFind(page, @"SGRFieldVeil") && download && !download.hidden &&
+            [more isKindOfClass:SGRMirrorButton.class] && !more.hidden;
     }, ^{
         relayout();
         HARNESS_CHECK(fabs(page.bounds.size.width - kLayoutPhoneWidth) < 0.5);
         HARNESS_CHECK((page.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft) == rtl);
-        layoutExpectRect(@"the pinned download", download.frame, layoutMirrored(kLayoutDownload, rtl));
+        HARNESS_CHECK([download.superview isKindOfClass:SGRHeaderInfo.class]);
         layoutExpectRect(@"the pinned ⋯", more.frame, layoutMirrored(kLayoutMore, rtl));
         CGRect spotify = CGRectMake(77, 76, 248, 248);
         layoutExpectRect(@"Spotify's square", [cover convertRect:cover.bounds toView:page], spotify);
         layoutShot(window, name);
         if (!card) {
             UIView *picture = [hero valueForKey:@"picture"];
-            layoutExpectRect(@"the full screen cover under the pair", [picture convertRect:picture.bounds toView:page],
+            layoutExpectRect(@"the full screen cover under ⋯", [picture convertRect:picture.bounds toView:page],
                              CGRectMake(0, 0, kLayoutPhoneWidth, kLayoutPhoneWidth));
-            NSLog(@"[harness] PASS album chrome full: the full screen cover is the hero's top square under the pinned pair");
+            NSLog(@"[harness] PASS album chrome full: the full screen cover is the hero's top square under ⋯");
             exit(0);
         }
-        CGRect smaller = CGRectMake(96, 114, 210, 210);
-        layoutExpectCard(@"under the two-button capsule", hero, page, smaller);
+        CGRect expected = CGRectMake(68, 114, 266, 266);
+        layoutExpectCard(@"with download in the row", hero, page, expected);
+        HARNESS_CHECK(CGRectGetMinY(expected) == CGRectGetMaxY(more.frame) + 8);
         scroll.contentOffset = CGPointMake(0, 120);
         relayout();
-        layoutExpectCard(@"scrolled 120pt", hero, page, CGRectOffset(smaller, 0, -120));
+        layoutExpectCard(@"scrolled 120pt", hero, page, CGRectOffset(expected, 0, -120));
         scroll.contentOffset = CGPointZero;
         relayout();
         UIView *source = download.source, *row = source.superview;
@@ -418,14 +407,13 @@ static void layoutChrome(UIWindow *window, UIView *page, UIView *cover, UIScroll
         [source removeFromSuperview];
         relayout();
         HARNESS_CHECK(download.hidden && !more.hidden);
-        layoutExpectCard(@"under ⋯ alone", hero, page, spotify);
+        layoutExpectCard(@"under ⋯ alone", hero, page, expected);
         if ([row isKindOfClass:UIStackView.class]) [(UIStackView *)row insertArrangedSubview:source atIndex:slot];
         else [row insertSubview:source atIndex:slot];
         relayout();
         HARNESS_CHECK(!download.hidden);
-        layoutExpectCard(@"with download back", hero, page, smaller);
-        NSLog(@"[harness] PASS album chrome card%@: %@ under the capsule, scrolled with the page, %@ under ⋯ alone",
-              rtl ? @" rtl" : @"", NSStringFromCGRect(smaller), NSStringFromCGRect(spotify));
+        layoutExpectCard(@"with download back", hero, page, expected);
+        NSLog(@"[harness] PASS album chrome card%@: %@ scrolled with the page, clear of ⋯", rtl ? @" rtl" : @"", NSStringFromCGRect(expected));
         exit(0);
     });
 }

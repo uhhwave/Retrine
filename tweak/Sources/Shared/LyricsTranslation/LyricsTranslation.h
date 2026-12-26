@@ -39,7 +39,7 @@ void SGLyricsAlertKeyNotRemoved(void);
 void SGLyricsAlertKeyNotSaved(void);
 // Per-provider AI thinking values come from each provider's API and, once its model list has loaded, from
 // that model's advertised levels. Unset uses the provider's usual default (Gemini keeps low). The timeout is
-// shared by all AI requests, in seconds; 0 means no practical client-imposed deadline. The rows live in Translation & AI.
+// shared by all AI requests, in seconds; 0 means no practical client-imposed deadline. The rows live in API keys.
 #define SGKeyAIThinking @"spotifyglass.lyrics.gemini.thinking"
 #define SGKeyAIClaudeThinking @"spotifyglass.lyrics.claude.thinking"
 #define SGKeyAIOpenAIThinking @"spotifyglass.lyrics.openai.thinking"
@@ -213,7 +213,7 @@ BOOL SGLyricsAISetModel(SGLyricsAI service, NSString *model);
 // kept for the launch by address and key unless `fresh`.
 SGLyricsAIModelLoad *SGLyricsAIFetchModels(SGLyricsAI service, BOOL fresh,
                                            void (^done)(NSArray<NSDictionary<NSString *, id> *> *models, NSString *error));
-// The Translation section's row for each AI service (AIModelsPage.m). Its page holds the key and the model, and
+// The API keys section's row for each AI service (AIModelsPage.m). Its page holds the model and thinking, and
 // for the OpenAI-compatible service the preset, the address and the connection test.
 SGModRow *SGLyricsAIServiceRow(SGLyricsAI service);
 // The OpenAI-compatible service's address, changed on its own; the key stays with the host it was saved for.

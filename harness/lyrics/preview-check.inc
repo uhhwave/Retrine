@@ -166,11 +166,11 @@ static void vocalChecks(UIWindow *window) {
         check(matches(render(part), rgb.integerValue, 0.49), @"groups cycle independently of solo slots");
     }
     part.voiceIndex = 0; part.groupNumber = 1;
-    check(matches(render(part), 0xFFFFFF, 0.3), @"a group singing first retains lead ink");
+    check(matches(render(part), 0xFFFFFF, 0.35), @"a group singing first retains lead ink");
     for (NSInteger mode = 0; mode < 3; mode++) {
         SGHarnessContrast = @(mode == 1);
         SGHarnessTransparency = @(mode == 2);
-        checkPalette(0xFFFFFF, 0xFFFFFF, 0xA8CCFF, 0xFFFFFF, mode ? 0.7 : 0.3, mode ? 0.7 : 0.49);
+        checkPalette(0xFFFFFF, 0xFFFFFF, 0xA8CCFF, 0xFFFFFF, mode ? 0.7 : 0.35, mode ? 0.7 : 0.49);
         check(matches(render(third), 0xFFB8C7, mode ? 0.7 : 0.49) && matches(render(chorus), 0xE4D8FF, mode ? 0.7 : 0.49),
               @"third and group ink stay readable with both accessibility options");
         SGRKaraokeLineView *a = render(lead), *echo = [a valueForKey:@"backing"];
@@ -199,8 +199,24 @@ static void vocalChecks(UIWindow *window) {
     }
     style.drawingStyle = SGRLyricsDrawingAppleMusic;
     SGRSetLyricsColorMode(SGRLyricsColorWhite);
-    checkPalette(0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0.3, 0.49);
-    check(matches(render(third), 0xFFFFFF, 0.3) && matches(render(chorus), 0xFFFFFF, 0.3), @"white overrides all singers");
+    checkPalette(0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0xFFFFFF, 0.35, 0.49);
+    id savedLook = [defaults objectForKey:SGRKeyLyricsLook];
+    [defaults setObject:@{@"waitingInk":@1.8, @"harmonyInk":@0.6} forKey:SGRKeyLyricsLook];
+    SGRKaraokeStyle *bright = measure(lines);
+    [defaults setObject:savedLook forKey:SGRKeyLyricsLook];
+    SGHarnessContrast = @YES;
+    bright.drawingStyle = SGRLyricsDrawingShimmer;
+    SGRKaraokeLineView *shimmer = [[SGRKaraokeLineView alloc] initWithLine:lead width:360 style:bright under:nil blurred:NO sweepsEstimates:YES];
+    for (SGRKaraokeLineView *row in @[shimmer, [shimmer valueForKey:@"backing"]]) {
+        UIView *lit = [firstMotionWord(row) valueForKey:@"lit"];
+        CAGradientLayer *gradient = (id)lit.layer.sublayers.firstObject;
+        CGFloat edge = 0, dim = CGColorGetAlpha(ink(row, @"dim").CGColor);
+        BOOL white = [[UIColor colorWithCGColor:(__bridge CGColorRef)gradient.colors.firstObject] getWhite:&edge alpha:NULL];
+        check(white && dim > 0.7 && dim < edge && fabs(edge - 0.9) < 0.001,
+              @"maximum waiting ink stays below the white shimmer outside the highlight");
+    }
+    SGHarnessContrast = @NO;
+    check(matches(render(third), 0xFFFFFF, 0.35) && matches(render(chorus), 0xFFFFFF, 0.35), @"white overrides all singers");
     for (NSString *identifier in SGRLyricsStyleIDs()) {
         style.drawingStyle = SGRLyricsDrawingStyleForID(identifier);
         UIView *lit = [firstMotionWord(render(other)) valueForKey:@"lit"];
@@ -219,7 +235,7 @@ static void vocalChecks(UIWindow *window) {
     style.drawingStyle = SGRLyricsDrawingAppleMusic;
     SGRSetLyricsColorMode(SGRLyricsColorCover);
     SGRSetLyricsCoverColor([UIColor colorWithRed:0 green:0 blue:0.2 alpha:1]);
-    checkPalette(0xCECEFF, 0xCECEFF, 0xCECEFF, 0xCECEFF, 0.3, 0.78);
+    checkPalette(0xCECEFF, 0xCECEFF, 0xCECEFF, 0xCECEFF, 0.35, 0.78);
     check(matches(render(chorus), 0xCECEFF, 0.78), @"cover overrides group ink");
     SGHarnessContrast = @YES;
     check(matches(render(lead), 0xE1E1FF, 0.88), @"Increase Contrast brightens sung and waiting blue");
@@ -232,16 +248,16 @@ static void vocalChecks(UIWindow *window) {
     SGRSetLyricsCoverColor(UIColor.redColor);
     check(matches(render(lead), 0xFFC5C5, 0.78), @"saturated red stays bright and distinct from white");
     SGRSetLyricsCoverColor([UIColor colorWithRed:0.5 green:0.45 blue:0.45 alpha:1]);
-    check(matches(render(lead), 0xFFFFFF, 0.3), @"muted artwork falls back to white");
+    check(matches(render(lead), 0xFFFFFF, 0.35), @"muted artwork falls back to white");
     SGRSetLyricsCoverColor(UIColor.blueColor);
     SGRSetLyricsCoverColor(nil);
-    check(matches(render(other), 0xFFFFFF, 0.3), @"missing artwork clears the previous hue");
+    check(matches(render(other), 0xFFFFFF, 0.35), @"missing artwork clears the previous hue");
     SGRSetLyricsColorMode(SGRLyricsColorCustom);
     SGRSetLyricsVoiceRGB(SGRLyricsSolo, 0x00FF00);
     SGRSetLyricsVoiceRGB(SGRLyricsLead, 0xFFFF00);
     SGRSetLyricsVoiceRGB(SGRLyricsSecond, 0x00FFFF);
     SGRSetLyricsVoiceRGB(SGRLyricsBacking, 0xFF99FF);
-    checkPalette(0x00FF00, 0xFFFF00, 0x00FFFF, 0xFF99FF, 0.3, 0.49);
+    checkPalette(0x00FF00, 0xFFFF00, 0x00FFFF, 0xFF99FF, 0.35, 0.49);
     check(matches(render(third), 0xFFB8C7, 0.49) && matches(render(chorus), 0xE4D8FF, 0.49),
           @"custom duet picks leave extra singers and groups distinct");
     // The Catalyst harness doesn't install the global accent hook.
@@ -258,6 +274,17 @@ static void vocalChecks(UIWindow *window) {
     UIColor *greenCover = [UIColor colorWithRed:30./255 green:215./255 blue:96./255 alpha:1];
     method_setImplementation(method, substitute);
     @try {
+        SGRSetLyricsColorMode(SGRLyricsColorDefault);
+        SGHarnessContrast = @YES;
+        bright.drawingStyle = SGRLyricsDrawingNeon;
+        SGRKaraokeLineView *neon = [[SGRKaraokeLineView alloc] initWithLine:lead width:360 style:bright under:nil blurred:NO sweepsEstimates:YES];
+        for (SGRKaraokeLineView *row in @[neon, [neon valueForKey:@"backing"]]) {
+            CGFloat r, g, b, dim = CGColorGetAlpha(ink(row, @"dim").CGColor);
+            BOOL rgb = [ink(row, @"lit") getRed:&r green:&g blue:&b alpha:NULL];
+            check(rgb && r > g && b > g && dim > 0.2 && dim < 0.2126 * r + 0.7152 * g + 0.0722 * b,
+                  @"maximum waiting white stays legible below a dark purple Neon accent");
+        }
+        SGHarnessContrast = @NO;
         SGRSetLyricsColorMode(SGRLyricsColorCover);
         SGRSetLyricsCoverColor(greenCover);
         check(matches(render(other), 0x4EFF8D, 0.78), @"bright green cover ink survives the global accent factory hook");
@@ -296,7 +323,7 @@ static void vocalChecks(UIWindow *window) {
     check(SGRLyricsColorModeNow() == SGRLyricsColorCustom && defaultSwatches(),
           @"reset restores the palette without leaving Custom");
     style.drawingStyle = SGRLyricsDrawingAppleMusic;
-    checkPalette(0xFFFFFF, 0xFFFFFF, 0xA8CCFF, 0xFFFFFF, 0.3, 0.49);
+    checkPalette(0xFFFFFF, 0xFFFFFF, 0xA8CCFF, 0xFFFFFF, 0.35, 0.49);
     SGHarnessContrast = SGHarnessTransparency = nil;
     for (id bad in @[@42, @{@"mode":@YES}, @{@"mode":@4}, @{@"mode":@2, @"second":@(-1)}]) {
         [defaults setObject:bad forKey:SGRKeyLyricsColors];

@@ -2,6 +2,8 @@
 #import <Foundation/Foundation.h>
 #import "Headers/SPTPlayer.h"
 NSString *SGURIString(id uri);
+id SGPlayer(void);
+SPTPlayerState *SGPlayerState(void);
 @protocol SGPlayerStateObserver <NSObject>
 - (void)playerStateDidChange:(SPTPlayerState *)state;
 @optional

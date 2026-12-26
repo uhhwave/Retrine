@@ -6,6 +6,8 @@
 #import "Shared/AnimatedArtwork/SGArtistLogoMedia.h"
 #import "Shared/ArtworkManager/SGArtworkStudio.h"
 #import "Redesigned/Kit/SGRTokens.h"
+#import "Redesigned/Kit/SGRLogoMotion.h"
+#import "ArtistLogoEffect.h"
 
 #import <objc/runtime.h>
 
@@ -27,6 +29,7 @@ typedef NS_ENUM(NSUInteger, LogoSource) { LogoName, LogoApple, LogoCustom };
 @property (nonatomic) SGArtistLogoAdjustments adjustments;
 @property (nonatomic) NSDictionary *record;
 @property (nonatomic) UIColor *accent;
+@property (nonatomic) SGRLogoLook *look;
 @end
 @implementation SGRPreparedLogo @end
 
@@ -72,14 +75,14 @@ static void prepareLogo(SGArtistLogoEdit *edit, void (^done)(SGRPreparedLogo *))
             }
             done(logo);
         };
-        if (!logo.record) { finish(); return; }
         if (edit.adjustments.tint == SGArtistLogoTintAccent) logo.accent = logoAccent();
         SGArtistLogoPerformMedia(^{
+            logo.look = [SGRLogoLook readAt:SGRLogoFolder(edit.revisionID)];
             SGArtworkDesign design = SGArtworkReadDesign(logo.record);
             SGArtistLogoAdjustments adjustments = edit.adjustments;
-            adjustments.scale = design.scale;
+            if (logo.record) adjustments.scale = design.scale;
             CGRect ink = edit.trimRect;
-            logo.image = SGArtworkRenderLogo(image, design, &ink, &adjustments, logo.accent, 0);
+            logo.image = SGRLogoRender(image, logo.look, design, &ink, &adjustments, logo.accent);
             logo.ink = ink;
             logo.adjustments = adjustments;
             dispatch_async(dispatch_get_main_queue(), finish);
@@ -108,6 +111,7 @@ static void preloadNext(NSEnumerator *artists, dispatch_block_t completion) {
     LogoState _state;
 }
 + (void)preloadChoices:(dispatch_block_t)completion {
+    SGRWatchLogoRemovals();
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         NSArray *uris = SGArtistLogoURIs(nil);
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -149,10 +153,14 @@ static void preloadNext(NSEnumerator *artists, dispatch_block_t completion) {
     _ticket++;
     _confirmed = NO;
     _state = LogoDirty;
-    if ([self ownsInfo:_info]) _info.chooseLogo = nil;
+    if ([self ownsInfo:_info]) {
+        _info.chooseLogo = nil;
+        if (SGRLogoMoves(_info)) SGRStopLogo(_info);
+    }
 }
 - (void)showName {
     _source = LogoName;
+    SGRStopLogo(_info);
     [UIView performWithoutAnimation:^{ [self->_info showTitleImage:nil]; }];
 }
 - (void)retire {
@@ -243,7 +251,10 @@ static void preloadNext(NSEnumerator *artists, dispatch_block_t completion) {
                 bound->_state = LogoSettled;
                 if (!logo.image) { [bound showName]; return; }
                 bound->_source = LogoCustom;
+                SGRStopLogo(bound->_info);
                 [bound->_info showTitleImage:logo.image trimRect:logo.ink adjustments:logo.adjustments];
+                SGRPlayLogo(bound->_info, logo.look, SGArtworkReadDesign(logo.record), logo.edit.adjustments, logo.accent);
+                SGRArtistLogoEffectApply(bound->_info);
             };
             if (cached) present(cached);
             else prepareLogo(edit, present);

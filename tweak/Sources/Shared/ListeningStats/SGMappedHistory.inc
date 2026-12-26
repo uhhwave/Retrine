@@ -76,6 +76,7 @@ static NSArray<NSString *> *rowFields(NSData *data, NSRange range) {
                 SGPlay *p = [SGPlay new];
                 p.end = [f[0] longLongValue]; p.ms = [f[1] longLongValue];
                 p.uri = f[2]; p.title = f[3]; p.artist = f[4]; p.album = f[5];
+                p.fromSpotify = f.count == 7 && [f[6] isEqual:@"spotify"];
                 [rows addObject:p];
             }
             decoded = rows;

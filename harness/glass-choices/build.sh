@@ -18,7 +18,7 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios26.0-simulator -fo
     "$SRC/Redesigned/Kit/SGRGlass.m" "$SRC/Redesigned/Kit/SGRRefinements.m" \
     "$SRC/Core/SGGlass.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGLog.m" "$SRC/Core/SGViewTree.m" \
     "$SRC/Core/SGGlassTouch.m" "$HERE/legacy-renderer.m" \
-    -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation -framework IOKit \
+    -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation -framework IOKit -framework Symbols \
     -o "$APP/GlassChoicesHarness"
 cat > "$APP/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

@@ -70,11 +70,17 @@ def build(out, host=False):
         subprocess.run([Path(os.environ.get("THEOS", Path.home() / "theos")) / "bin/logos.pl", "-c", "generator=internal",
             src / "Redesigned/Player/PlayerMorph.x"], stdout=f, check=True)
     target = platform.machine() + ("-apple-ios17.0-macabi" if host else "-apple-ios17.0-simulator")
-    subprocess.run(["xcrun", "swiftc", "-target", target, "-sdk", sdk, "-parse-as-library", "-emit-object",
-        src / "Shared/AlbumQueue/AlbumPage.swift", "-o", out / "fields.o"], check=True)
+    swift_search = ["-F", sdk + "/System/iOSSupport/System/Library/Frameworks"] if host else []
+    subprocess.run(["xcrun", "swiftc", "-target", target, "-sdk", sdk, *swift_search, "-parse-as-library", "-emit-object", "-wmo",
+        src / "Shared/AlbumQueue/AlbumPage.swift", src / "Redesigned/Home/HomeCardAlbum.swift",
+        root / "harness/animated-covers/HomeCard.swift", "-o", out / "fields.o"], check=True)
     swift = Path(run("xcrun", "--find", "swiftc", capture_output=True, text=True).stdout.strip()).parent.parent
     run("xcrun", "clang", "-target", target, "-isysroot", sdk, *search, "-I", src, "-fobjc-arc",
         "-DdataTaskWithRequest=fixtureCoverTask", "-c", art / "SGMotionStore.m", "-o", out / "store.o")
+    run("xcrun", "clang", "-target", target, "-isysroot", sdk, *search, "-I", src, "-fobjc-arc",
+        "-include", root / "harness/animated-covers/wifi.h", "-c", kit / "SGRRestingCovers.m", "-o", out / "resting.o")
+    run("xcrun", "clang", "-target", target, "-isysroot", sdk, *search, "-I", src, "-fobjc-arc",
+        "-DUIAccessibilityIsVideoAutoplayEnabled=CoverFixtureAutoplay", "-c", kit / "SGRMovingCover.m", "-o", out / "moving.o")
     subprocess.run(["xcrun", "clang", "-target", target, "-isysroot", sdk, *search,
         "-I", src, "-fobjc-arc", "-DCOVER_EXTRA_GRAPH", "-include", root / "harness/animated-covers/graph-meter.h",
         "-DUIAccessibilityIsReduceMotionEnabled=CoverFixtureReduced", "-DUIAccessibilityIsVideoAutoplayEnabled=CoverFixtureAutoplay",
@@ -87,6 +93,8 @@ def build(out, host=False):
         "-I", src, "-I", src / "Redesigned/Library", "-I", src / "Redesigned/NowPlayingBar", "-I", out,
         "-fobjc-arc", "-Wno-deprecated-declarations", root / "harness/animated-covers/bar-surface.m",
         root / "harness/animated-covers/transition.m", out / "Morph.m", out / "fields.o", "-I", src / "Redesigned/Player",
+        out / "resting.o", out / "moving.o", src / "Redesigned/Home/HomeMovingCovers.m",
+        src / "Redesigned/NowPlayingBar/BarMotion.m", "-framework", "Network",
         src / "Redesigned/Player/PlayerCoverCD.m",
         src / "Redesigned/Library/SGRLikedArtwork.m", kit / "SGRDrawnCover.m", src / "Shared/Navigation/TabIcons.m",
         out / "appearance.m", out / "poster.m", "-I", art, "-I", src / "Redesigned/Artist",

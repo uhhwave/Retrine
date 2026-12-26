@@ -65,7 +65,7 @@ static CGFloat backingSpaceBefore(NSUInteger index, NSIndexSet *active, NSArray<
     _revealedBackings = _browseRevealed = nil;
     _build++;
     [self forgetSung];
-    _scroll.contentOffset = CGPointZero;
+    [_scroll setContentOffset:CGPointZero animated:NO];
     if (ended && self.browsingEnded) self.browsingEnded();
 }
 

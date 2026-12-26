@@ -8,6 +8,6 @@ mkdir -p "$OUT"
 SDK=$(xcrun --sdk macosx --show-sdk-path)
 xcrun clang -target $(uname -m)-apple-ios26.0-macabi -isysroot "$SDK" -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" \
     -fobjc-arc -g -O0 -Wall -I"$OUT" -I"$SRC" -I"$SRC/Shared/Connect" -I"$SRC/Shared/Player" \
-    "$(dirname "$0")/browser.m" "$OUT/PlayerState.m" "$SRC/Shared/Connect/SGConnectRelay.m" "$SRC/Shared/Connect/SGMDNS.m" "$SRC/Core/SGLog.m" \
-    -framework UIKit -framework Network -o "$OUT/browser"
+    "$(dirname "$0")/browser.m" "$OUT/PlayerState.m" "$SRC/Shared/Player/PlayerVoice.m" "$SRC/Shared/Connect/SGConnectRelay.m" "$SRC/Shared/Connect/SGMDNS.m" "$SRC/Core/SGLog.m" \
+    -framework UIKit -framework CoreGraphics -framework Network -o "$OUT/browser"
 "$OUT/browser"

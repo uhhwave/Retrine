@@ -8,6 +8,14 @@ dispatch_queue_t SGMotionStoreQueue(void) {
 }
 
 @implementation SGMotionTicket
+- (void)setAhead:(BOOL)ahead {
+    _ahead = ahead;
+    _child.ahead = ahead;
+}
+- (void)setChild:(SGMotionTicket *)child {
+    _child = child;
+    child.ahead = _ahead;
+}
 - (void)cancel {
     if (_cancelled) return;
     _cancelled = YES;

@@ -13,11 +13,28 @@
     for (NSURLQueryItem *item in url.queryItems) query[item.name] = item.value;
     CHECK([query[@"views"] isEqual:@"top-songs"]);
     NSArray *ids = [query[@"ids"] componentsSeparatedByString:@","];
-    CHECK(([[NSSet setWithArray:ids] isEqual:[NSSet setWithArray:@[@"0", @"1", @"2", @"3", @"4", @"lead"]]]));
+    BOOL drake = [ids containsObject:@"271256"];
+    NSArray *expected = drake ? @[@"1603482457", @"271256"] : @[@"0", @"1", @"2", @"3", @"4", @"lead"];
+    CHECK([[NSSet setWithArray:ids] isEqual:[NSSet setWithArray:expected]]);
     NSMutableArray *artists = [NSMutableArray array];
     for (NSString *identifier in ids) {
         NSArray *titles = [identifier isEqual:@"lead"] ? @[@"Signal (feat. Guest)", @"Quiet"] :
                           [identifier isEqual:@"0"] ? @[@"Signal", @"Noise"] : @[];
+        // Only the two namesakes with hits, at their US chart positions.
+        if (drake) {
+            NSUInteger limit = [query[@"limit[top-songs]"] integerValue];
+            NSDictionary *chart;
+            if ([identifier isEqual:@"271256"]) {
+                chart = limit == 25 ? @{@4: @"God's Plan", @11: @"Janice STFU"}
+                    : @{@10: @"Janice STFU", @28: @"God's Plan", @36: @"Passionfruit", @47: @"Headlines"};
+            } else {
+                chart = @{@1: @"God's Plan", @2: @"Headlines", @3: @"From the Morning", @56: @"Passionfruit", @57: @"One Dance"};
+            }
+            NSMutableArray *ranked = [NSMutableArray array];
+            for (NSUInteger rank = 1; rank <= limit; rank++)
+                [ranked addObject:chart[@(rank)] ?: [NSString stringWithFormat:@"Other %lu", (unsigned long)rank]];
+            titles = ranked;
+        }
         NSMutableArray *songs = [NSMutableArray array];
         for (NSString *title in titles) [songs addObject:@{@"attributes": @{@"name": title}}];
         [artists addObject:@{@"id": identifier, @"views": @{@"top-songs": @{@"data": songs}}}];
@@ -194,6 +211,30 @@ int main(int argc, const char **argv) {
         CatalogWait(^BOOL { return verified; });
         CHECK([CatalogAssetPaths containsObject:@"/shared/master.m3u8"]);
         puts("artist artwork: two distinct top songs select one of six; duplicate, single, tied and album-only matches refused");
+        NSDictionary *drake = @{@"id": @"271256", @"attributes": @{@"name": @"Drake",
+            @"editorialVideo": @{@"motionArtistSquare1x1": @{@"video": @"https://fixture.invalid/drake/master.m3u8"}}}};
+        NSDictionary *other = @{@"id": @"1603482457", @"attributes": @{@"name": @"Drake"}};
+        CatalogFixture = @{@"results": @{@"artists": @{@"data": @[other, drake]}}};
+        NSArray *popular = @[@"One Dance", @"Janice STFU", @"Passionfruit", @"God's Plan", @"Headlines"];
+        for (NSArray *tracks in @[@[@"God's Plan", @"Headlines", @"Passionfruit"],
+                                  [popular arrayByAddingObject:@"From the Morning"]]) {
+            __block BOOL rejected = NO;
+            SGMotionArtistArtwork(nil, @"Drake", tracks, YES, 720, NO, YES,
+                ^(UIImage *image, NSURL *file, SGMotionArtistArtworkOutcome outcome) {
+                    CHECK(outcome == SGMotionArtistArtworkNeedsEvidence && !file);
+                    rejected = YES;
+                });
+            CatalogWait(^BOOL { return rejected; });
+        }
+        __block BOOL playable = NO;
+        SGMotionArtistArtwork(nil, @"Drake", popular, YES, 720, NO, YES,
+            ^(UIImage *image, NSURL *file, SGMotionArtistArtworkOutcome outcome) {
+                CHECK(outcome == SGMotionArtistArtworkFinished && [file.path isEqual:@"/fixture/clip.mp4"]);
+                playable = YES;
+            });
+        CatalogWait(^BOOL { return playable; });
+        CHECK([CatalogAssetPaths containsObject:@"/drake/master.m3u8"]);
+        puts("artist artwork: Drake chart overlap requires two exclusive tracks and no conflicting hits");
         SGMotionArtistArtwork(nil, @"Shared", @[@"First", @"Second"], NO, 720, NO, YES,
             ^(UIImage *image, NSURL *file, SGMotionArtistArtworkOutcome outcome) {
                 CHECK(outcome == SGMotionArtistArtworkFinished && !image && file); done++;
@@ -256,6 +297,10 @@ int main(int argc, const char **argv) {
         });
         CHECK(answers == 4);
         [NSURLProtocol unregisterClass:TopSongsCatalog.class];
+        // The size read follows the outstanding artist-album writes on the catalog's serial queue.
+        __block BOOL persisted = NO;
+        SGMotionCacheBytes(^(uint64_t bytes) { CHECK(bytes > 0); persisted = YES; });
+        CatalogWait(^BOOL { return persisted; });
         CatalogFinish();
         puts("artist artwork: namesakes, insufficient/tied evidence, motion/still independence, shared logo query, Low Data requests and playback gates passed");
     }

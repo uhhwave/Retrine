@@ -54,6 +54,8 @@
 #import <Foundation/Foundation.h>
 #import <Accelerate/Accelerate.h>
 #import <AudioToolbox/AudioToolbox.h>
+#import <libproc.h>
+#import <sys/resource.h>
 #import <CoreML/CoreML.h>
 #import <objc/runtime.h>
 #import <pthread.h>
@@ -77,22 +79,30 @@ static CFAbsoluteTime playbackTime(void) {
     return sg_clock.enabled ? sg_clock.time : CFAbsoluteTimeGetCurrent();
 }
 
-static void workerWait(SGSingEngine *engine, const struct timespec *delay);
+static void workerWait(SGSingEngine *engine);
+static void workerAudio(SGSingEngine *engine);
 static void workerSignal(SGSingEngine *engine);
 
 #define CFAbsoluteTimeGetCurrent playbackTime
 #define kInstruments kInstrumentsFormat
 #import "Shared/Sing/SGSingSeparator.m"
 #undef kInstruments
-#define pthread_cond_wait(cond, lock) workerWait(engine, NULL)
-#define pthread_cond_timedwait_relative_np(cond, lock, delay) workerWait(engine, delay)
+static int refuseBuffer = -1;
+static void *buffer(size_t count, size_t size) {
+    if (refuseBuffer >= 0 && !refuseBuffer--) return NULL;
+    return calloc(count, size);
+}
+#define calloc buffer
+#define pthread_cond_wait(cond, lock) workerWait(engine)
+#define dispatch_semaphore_wait(semaphore, timeout) workerAudio(engine)
 #define pthread_cond_signal(cond) workerSignal(engine)
 #define SGSingEngineFlush publishFlush
 #import "Shared/Sing/SGSingEngine.m"
 #undef SGSingEngineFlush
 #undef pthread_cond_signal
-#undef pthread_cond_timedwait_relative_np
+#undef dispatch_semaphore_wait
 #undef pthread_cond_wait
+#undef calloc
 #undef CFAbsoluteTimeGetCurrent
 
 // Under engine->lock, due == 0 means the worker owns the turn. A control
@@ -105,13 +115,18 @@ static void yieldUntil(SGSingEngine *engine, double due) {
     sg_clock.due = 0;
 }
 
-static void workerWait(SGSingEngine *engine, const struct timespec *delay) {
-    if (sg_clock.enabled)
-        yieldUntil(engine, delay ? sg_clock.time + delay->tv_sec + delay->tv_nsec / 1e9 : INFINITY);
-    else if (delay)
-        pthread_cond_timedwait_relative_np(&engine->wake, &engine->lock, delay);
-    else
-        pthread_cond_wait(&engine->wake, &engine->lock);
+static void workerWait(SGSingEngine *engine) {
+    if (sg_clock.enabled) yieldUntil(engine, INFINITY);
+    else pthread_cond_wait(&engine->wake, &engine->lock);
+}
+
+static void workerAudio(SGSingEngine *engine) {
+    if (sg_clock.enabled) {
+        pthread_mutex_lock(&engine->lock);
+        if (atomic_load(&engine->sleeping)) yieldUntil(engine, INFINITY);
+        pthread_mutex_unlock(&engine->lock);
+    }
+    dispatch_semaphore_wait(engine->audio, DISPATCH_TIME_FOREVER);
 }
 
 static void workerSignal(SGSingEngine *engine) {
@@ -141,6 +156,8 @@ static void advanceTo(SGSingEngine *engine, double until) {
             struct timespec timeout = {.tv_sec = 60};
             HARNESS_CHECK(!pthread_cond_timedwait_relative_np(&sg_clock.yielded, &engine->lock, &timeout));
         }
+        if (sg_clock.due == INFINITY && !atomic_load(&engine->sleeping) && SGSingEngineSeparating(engine) && !engine->playbackPaused)
+            sg_clock.due = sg_clock.time;
         if (sg_clock.due > until) break;
         sg_clock.time = sg_clock.due;
         sg_clock.due = 0;
@@ -1747,6 +1764,92 @@ static void checkCommands(void) {
     SGSingCommandFinish(SGSingCommandRead());
 }
 
+static void checkLoadsInTurn(void) {
+    extern void HarnessCaptureLoaderDelay(int64_t), HarnessFireLoaderDelay(void);
+    Method reader = class_getClassMethod(MLModel.class, @selector(modelWithContentsOfURL:configuration:error:));
+    dispatch_semaphore_t started = dispatch_semaphore_create(0), release = dispatch_semaphore_create(0);
+    __block atomic_uint begun = 0;
+    IMP stub = imp_implementationWithBlock(^MLModel *(id cls, NSURL *url, MLModelConfiguration *config, NSError **error) {
+        if (!atomic_fetch_add(&begun, 1)) {
+            dispatch_semaphore_signal(started);
+            dispatch_semaphore_wait(release, DISPATCH_TIME_FOREVER);
+        }
+        if ([url.lastPathComponent isEqualToString:@"last"]) {
+            *error = [NSError errorWithDomain:@"harness" code:1 userInfo:@{NSLocalizedDescriptionKey: @"refused"}];
+            return nil;
+        }
+        return mockCopy(config.computeUnits, 0);
+    });
+    IMP original = method_setImplementation(reader, stub);
+    SGSingLoaderSetForeground(YES);
+    HarnessCaptureLoaderDelay((int64_t)(SGSingLoaderCPUDeadline * NSEC_PER_SEC));
+    SGSingLoaderWant(@[[NSURL fileURLWithPath:@"/first"]], NO);
+    HARNESS_CHECK(!dispatch_semaphore_wait(started, dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC)));
+    for (NSString *path in @[@"/second", @"/third", @"/last"]) SGSingLoaderWant(@[[NSURL fileURLWithPath:path]], NO);
+    CHECK(atomic_load(&begun) == 1 && SGSingLoaderOutstanding() == 2, "only the running and last waiting load survive");
+    SGSingLoaderSetForeground(NO);
+    HarnessFireLoaderDelay();
+    CHECK(atomic_load(&begun) == 1, "deadline in background does not launch another load");
+    SGSingLoaderSetForeground(YES);
+    CHECK(waitFor(10, ^bool { return SGSingLoaderCurrentState() == SGSingLoaderFailed; }) && [SGSingLoaderError() containsString:@"refused"],
+          "the final requested model runs with its own deadline");
+    dispatch_semaphore_signal(release);
+    CHECK(waitFor(10, ^bool { return !SGSingLoaderOutstanding(); }) && atomic_load(&begun) == 2 && !SGSingLoaderSeparator(),
+          "a late return cannot install or restart an abandoned model");
+    SGSingLoaderRelease();
+    NSArray *urls = @[[NSURL fileURLWithPath:@"/memory"]];
+    SGSingLoaderMemoryLeft = 100000000;
+    SGSingLoaderWant(urls, YES);
+    CHECK(SGSingLoaderCurrentState() == SGSingLoaderFailed, "insufficient memory prevents CPU load");
+    SGSingLoaderRelease();
+    SGSingLoaderMemoryLeft = 0;
+    SGSingLoaderWant(urls, YES);
+    SGSingLoaderMemoryLeft = 100000000;
+    CHECK(waitFor(10, ^bool { return SGSingLoaderFastState() == SGSingFastSkipped; }), "memory pressure after CPU load skips the second copy");
+    SGSingLoaderWant(urls, YES);
+    SGSingLoaderSetForeground(NO);
+    SGSingLoaderSetForeground(YES);
+    CHECK(SGSingLoaderFastState() == SGSingFastSkipped && !SGSingLoaderOutstanding(), "still short of memory after returning");
+    SGSingLoaderMemoryLeft = 0;
+    SGSingLoaderSetForeground(NO);
+    SGSingLoaderSetForeground(YES);
+    CHECK(waitFor(10, ^bool { return SGSingLoaderFastState() == SGSingFastReady; }), "foreground return retries a skipped copy after pressure clears");
+    SGSingLoaderPurge(nil);
+    method_setImplementation(reader, original);
+    imp_removeBlock(stub);
+}
+
+static void checkNoBuffers(void) {
+    for (int i = 0;; i++) {
+        refuseBuffer = i;
+        SGSingEngine *engine = SGSingEngineCreate();
+        bool refused = refuseBuffer < 0;
+        refuseBuffer = -1;
+        HARNESS_CHECK(refused == !engine);
+        SGSingEngineDestroy(engine);
+        if (!refused) break;
+    }
+    puts("PASS engine reports an allocation failure for each unavailable PCM buffer");
+}
+
+static void checkFailing(void) {
+    SGPacedSeparator *separator = [[SGPacedSeparator alloc] initWithModel:nil];
+    separator.fails = YES;
+    SGSingEngine *engine = SGSingEngineCreate();
+    SGSingEngineSetSeparator(engine, separator);
+    SGSingEngineSetOn(engine, true);
+    Source source = {0};
+    Audio out = play(engine, source.source, &source, 1024, 8, ^(double at) {});
+    free(out.left); free(out.right);
+    unsigned long long playing = SGSingEngineReadStats(engine).failures;
+    advanceTo(engine, playbackTime() + 3.5);
+    CHECK(playing >= 3 && playing <= 9 && playing == SGSingEngineReadStats(engine).failures, "no retries when audio stops");
+    out = play(engine, source.source, &source, 1024, 2.5, ^(double at) {});
+    free(out.left); free(out.right);
+    CHECK(SGSingEngineReadStats(engine).failures > playing, "a failed window retries after playback resumes");
+    SGSingEngineDestroy(engine);
+}
+
 static void checkWorkerWake(void) {
     Audio input = makeAudio(24 * kSGSingRate);
     for (size_t i = 0; i < input.frames; i++) input.left[i] = input.right[i] = 0.25f;
@@ -2255,7 +2358,12 @@ static int runCombined(NSString *voicePath, NSString *stemsPath, NSString *stems
     return sg_failures ? 1 : 0;
 }
 
+#include "replay.inc"
+
 static const struct { const char *name; void (*run)(void); } sg_modelless[] = {
+    {"store", checkStore}, {"kept", checkKept}, {"kept-seek", checkKeptSeek}, {"kept-next", checkKeptNext},
+    {"kept-48", checkKept48}, {"kept-quiet", checkKeptQuiet}, {"kept-races", checkKeptRaces},
+    {"silence", checkSilence}, {"failing", checkFailing}, {"buffers", checkNoBuffers},
     {"stft", checkSTFT}, {"quiet", checkQuietStart}, {"warm", checkWarmUpErrors},
     {"hold", checkHold}, {"cap", checkCap}, {"rate", checkRate}, {"starved", checkStarved}, {"boundary", checkBoundary},
     {"placing", checkSpatial}, {"front", checkFront}, {"instruments", checkInstruments}, {"stage", checkStage}, {"start", checkStarts}, {"break", checkBreak},
@@ -2267,16 +2375,26 @@ int main(int argc, char **argv) {
     setvbuf(stdout, NULL, _IOLBF, 0);
     @autoreleasepool {
         // The checks without the model: all of them, or the one named. `names` lists them, for check.sh.
+        if (argc == 2 && !strcmp(argv[1], "turns")) {
+            checkLoadsInTurn();
+            return sg_failures ? 1 : 0;
+        }
         if (argc == 2 && (!strcmp(argv[1], "commands") || !strcmp(argv[1], "regressions"))) {
             checkCommands();
             if (!strcmp(argv[1], "regressions")) {
                 checkWarmUpErrors();
                 checkProvenFallback();
+                checkLoadsInTurn();
                 checkWorkerWake();
                 checkQuietStart();
             }
             return sg_failures ? 1 : 0;
         }
+        if (argc == 2 && (!strcmp(argv[1], "wakes") || !strcmp(argv[1], "cost"))) return checkWakes();
+        if (argc > 2 && !strcmp(argv[1], "memory")) return runMemory(argc - 2, argv + 2);
+        if (argc == 3 && !strcmp(argv[1], "skipped")) return runSkipped(@(argv[2]));
+        if (argc == 5 && !strcmp(argv[1], "save")) return runReplay(@(argv[2]), @(argv[3]), @(argv[4]));
+        if (argc == 4 && !strcmp(argv[1], "again")) return runReplay(nil, @(argv[2]), @(argv[3]));
         sg_clock.enabled = argc == 2;
         bool all = argc == 2 && !strcmp(argv[1], "spatial"), names = argc == 2 && !strcmp(argv[1], "names");
         int ran = 0;

@@ -4,23 +4,11 @@
 #import "Shared/Fonts/FontLibrary.h"
 #import "../harness-fail.h"
 
-NSInteger SGInt(NSString *key, NSInteger fallback) { return [key isEqual:SGKeyAppFont] ? SGAppFontCustom : fallback; }
-BOOL SGRedesignedUI(void) { return NO; }
-NSString *SGL(NSString *key, NSString *english) { return english; }
-NSString *SGFontLibraryRegister(NSString *identifier) { return nil; }
-void SGFontPinLaunchFiles(NSArray *files, NSString *identifier) {}
-
-NSString *SGRegisterCustomFont(void) { return @(getenv("IMPORT_FAMILY")); }
-
-// Stand in for the commercial faces only at UIKit's final descriptor lookup.
 static UIFont *(*originalName)(id, SEL, NSString *, CGFloat);
 static UIFont *(*lookup)(id, SEL, UIFontDescriptor *, CGFloat);
-static UIFont *fixture(id cls, SEL cmd, UIFontDescriptor *descriptor, CGFloat size) {
-    if ([descriptor.fontAttributes[UIFontDescriptorFamilyAttribute] isEqual:@"Circular Std"]) {
-        descriptor = [descriptor fontDescriptorWithFamily:@"Georgia"];
-    }
-    return lookup(cls, cmd, descriptor, size);
-}
+static UIFont *(*weighted)(id, SEL, CGFloat, UIFontWeight);
+static UIFont *(*regular)(id, SEL, CGFloat);
+static UIFont *(*originalBold)(id, SEL, CGFloat);
 
 static void installHooks(void);
 #include "Fonts.inc"
@@ -30,21 +18,49 @@ static void installHooks(void) {
     Method descriptor = class_getClassMethod(UIFont.class, @selector(fontWithDescriptor:size:));
     originalName = (void *)method_setImplementation(name, (IMP)byName);
     lookup = (void *)method_setImplementation(descriptor, (IMP)byDescriptor);
+    weighted = (void *)method_setImplementation(class_getClassMethod(UIFont.class, @selector(systemFontOfSize:weight:)), (IMP)byWeight);
+    regular = (void *)method_setImplementation(class_getClassMethod(UIFont.class, @selector(systemFontOfSize:)), (IMP)bySize);
+    originalBold = (void *)method_setImplementation(class_getClassMethod(UIFont.class, @selector(boldSystemFontOfSize:)), (IMP)byBold);
+}
+
+static NSURL *expect(UIFont *font, NSString *leaf) {
+    HARNESS_CHECK(font);
+    NSURL *url = CFBridgingRelease(CTFontCopyAttribute((__bridge CTFontRef)font, kCTFontURLAttribute));
+    HARNESS_CHECK([url.path hasSuffix:[@"Retrine/Font/" stringByAppendingString:leaf]]);
+    return url;
 }
 
 int main(void) {
     @autoreleasepool {
-        launch();
         NSString *family = @(getenv("IMPORT_FAMILY"));
-        if ([family isEqual:@"Circular Std"]) {
-            HARNESS_CHECK(SGAppFontDrawn() == SGAppFontCustom);
-            HARNESS_CHECK([SGAppFontFamilyDrawn() isEqual:@"Circular Std"]);
-            HARNESS_CHECK([[UIFont fontWithName:@"CircularSpotifyTxT-Bold" size:18].fontName isEqual:@"Georgia-Bold"]);
-            UIFontDescriptor *book = [UIFontDescriptor fontDescriptorWithName:@"CircularSpotifyTxT-Book" size:18];
-            HARNESS_CHECK([[UIFont fontWithDescriptor:book size:0].fontName isEqual:@"Georgia"]);
-        } else {
-            HARNESS_CHECK(SGAppFontDrawn() == SGAppFontSpotify);
-        }
+        BOOL pair = family.length && ![family isEqual:@"My Arial"];
+        NSString *heavy = pair ? @"Bold.ttf" : @"Regular.ttf";
+        NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+        [store setInteger:SGAppFontCustom forKey:SGKeyAppFont];
+        [store setObject:family.length ? family : @"Regular" forKey:SGKeyAppFontName];
+        [store setObject:pair ? @[@"Regular.ttf", @"Bold.ttf"] : @[@"Regular.ttf"] forKey:SGKeyAppFontFiles];
+        launch();
+        HARNESS_CHECK(SGAppFontDrawn() == SGAppFontCustom);
+        HARNESS_CHECK([SGAppFontFamilyDrawn() isEqual:family.length ? family : @"Regular"]);
+        expect([UIFont fontWithName:@"CircularSpotifyTxT-Bold" size:18], heavy);
+        expect([UIFont fontWithDescriptor:[UIFontDescriptor fontDescriptorWithName:@"CircularSpotifyTxT-Book" size:18] size:0], @"Regular.ttf");
+        expect([UIFont fontWithName:@"SpotifyMixUI-Regular" size:17], @"Regular.ttf");
+        expect([UIFont fontWithName:@"SpotifyMixUI-Bold" size:17], heavy);
+        UIFontDescriptor *asked = [UIFontDescriptor fontDescriptorWithFontAttributes:@{
+            UIFontDescriptorFamilyAttribute: @"Spotify Mix UI", UIFontDescriptorTraitsAttribute: @{UIFontWeightTrait: @(UIFontWeightBold)}}];
+        expect([UIFont fontWithDescriptor:asked size:17], heavy);
+        UIFont *system = [UIFont systemFontOfSize:20];
+        NSURL *file = expect(system, @"Regular.ttf");
+        expect([UIFont boldSystemFontOfSize:20], heavy);
+        expect([UIFont systemFontOfSize:20 weight:UIFontWeightBold], heavy);
+        if ([family isEqual:@"Spotify Mix UI"])
+            HARNESS_CHECK(CTFontManagerRegisterFontsForURL((__bridge CFURLRef)file, kCTFontManagerScopeProcess, NULL));
+        expect([system fontWithSize:30], @"Regular.ttf");
+        HARNESS_CHECK([system fontWithSize:30].pointSize == 30);
+        UIFontDescriptor *digits = [system.fontDescriptor fontDescriptorByAddingAttributes:@{UIFontDescriptorFeatureSettingsAttribute:
+            @[@{UIFontFeatureTypeIdentifierKey: @(kNumberSpacingType), UIFontFeatureSelectorIdentifierKey: @(kMonospacedNumbersSelector)}]}];
+        expect([UIFont fontWithDescriptor:digits size:20], @"Regular.ttf");
+        expect([[UIFontMetrics defaultMetrics] scaledFontForFont:system], @"Regular.ttf");
         printf("FontsHooks: %s passed\n", family.UTF8String);
     }
 }

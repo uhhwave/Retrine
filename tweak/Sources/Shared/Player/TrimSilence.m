@@ -59,6 +59,7 @@ SGModRow *SGTrimSilenceRow(void) {
     SGModRow *row = SGOptionRow(SGL(@"settings.trim_silence.title", @"Trim silence"),
         SGL(@"settings.trim_silence.subtitle", @"Shorten long pauses in podcasts and audiobooks. Music is unchanged."), SGKeyTrimSilence);
     row.changed = ^(BOOL on) { update(); };
+    row.appliesAtOnce = YES;
     return row;
 }
 

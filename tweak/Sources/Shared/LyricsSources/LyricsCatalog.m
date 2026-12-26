@@ -109,6 +109,7 @@ NSArray<NSString *> *SGLyricsOrder(void) {
 }
 
 void SGLyricsSetOrder(NSArray<NSString *> *keys) {
+    if (NSThread.isMainThread) SGRestartWillChange(SGKeyLyricsProviders, ^id { return @(SGLyricsOrder().count > 0); });
     [NSUserDefaults.standardUserDefaults setObject:keys ?: @[] forKey:SGKeyLyricsProviders];
     rememberCatalog(NSUserDefaults.standardUserDefaults);
     if (NSThread.isMainThread) SGLyricsRevokeChangedRefreshes();

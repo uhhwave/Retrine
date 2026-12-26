@@ -13,15 +13,18 @@ static NSUInteger labels;
 static BOOL minimized;
 BOOL SGRedesignedUI(void) { return YES; }
 BOOL SGRHomeLook(void) { return YES; }
+BOOL SGRSideways(UIView *view) { return NO; }
 BOOL SGRHomeShortcutGlass(void) { return YES; }
 void SGRequireClasses(NSArray *names) {}
 CFTimeInterval SGRHomeProbeBegin(void) { return 0; }
 void SGRHomeProbeEnd(SGRHomeProbe probe, CFTimeInterval began) { if (probe == SGRHomeProbeLabels) labels++; }
-const CGFloat SGRRadiusCover = 8, SGRRadiusCard = 16, SGRHomeTileRadius = 8;
+const CGFloat SGRRadiusCover = 8, SGRRadiusCard = 16;
+CGFloat SGRHomeTileRadius = 8;
 UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *key) { return nil; }
 void SGRSuppress(UIView *view) {}
 void SGRObserveVisibilityForKey(UIView *view, const void *key, dispatch_block_t changed) {}
 BOOL SGRHomeStyleLargeCard(UIView *card) { return NO; }
+void SGRHomeNoteMovingCard(UIView *card, BOOL entered) {}
 void SGRHomeStyleTile(UIView *tile) {}
 void SGRHomeUnstyleTile(UIView *tile) {}
 void SGRHomeContentChanged(UIView *view) {}

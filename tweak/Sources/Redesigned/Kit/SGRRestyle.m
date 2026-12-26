@@ -317,6 +317,34 @@ void SGRBlankView(UIView *view) {
     view.accessibilityElementsHidden = YES;
 }
 
+Class SGRPrivateSwiftClass(NSString *module, NSString *suffix) {
+    // objc_copyClassList realizes every class of the process, which a launch pays for.
+    const char *prefix = [NSString stringWithFormat:@"_TtC%lu%@", (unsigned long)module.length, module].UTF8String;
+    const char *end = suffix.UTF8String;
+    const char *bundle = NSBundle.mainBundle.bundlePath.fileSystemRepresentation;
+    if (!prefix || !end || !bundle) return nil;
+    size_t prefixLength = strlen(prefix), endLength = strlen(end), bundleLength = strlen(bundle);
+    Class found = nil;
+    unsigned int imageCount = 0;
+    const char **images = objc_copyImageNames(&imageCount);
+    for (unsigned int i = 0; i < imageCount && !found; i++) {
+        if (strncmp(images[i], bundle, bundleLength) != 0) continue;
+        unsigned int count = 0;
+        const char **classes = objc_copyClassNamesForImage(images[i], &count);
+        for (unsigned int j = 0; j < count; j++) {
+            const char *name = classes[j];
+            size_t length = strlen(name);
+            if (length < prefixLength + endLength || strncmp(name, prefix, prefixLength) != 0) continue;
+            if (strcmp(name + length - endLength, end) != 0) continue;
+            found = objc_getClass(name);
+            break;
+        }
+        free(classes);
+    }
+    free(images);
+    return found;
+}
+
 void SGRConcealView(UIView *view) {
     if (!view) return;
     if (!view.layer.hidden) view.layer.hidden = YES;
@@ -348,6 +376,41 @@ static NSArray<NSValue *> *contentPlacement(UICollectionViewCell *cell) {
     });
 }
 @end
+
+UIView *SGRListRowIn(UIView *cell) {
+    static char kListRowKey;
+    return SGFindRemembered(cell, &kListRowKey, ^BOOL(UIView *v) { return SGClassEndsWith(v.class, @"Encore7ListRow"); });
+}
+
+static char kEdgesKey;
+static const CGFloat kSpotifyRowPadding = 8;
+
+BOOL SGRRowPadded(UIView *row) {
+    return objc_getAssociatedObject(row, &kEdgesKey) != nil;
+}
+
+BOOL SGRSetRowPadding(UIView *row, CGFloat padding) {
+    if (UIContentSizeCategoryIsAccessibilityCategory(row.traitCollection.preferredContentSizeCategory)) padding = kSpotifyRowPadding;
+    NSArray<NSLayoutConstraint *> *edges = objc_getAssociatedObject(row, &kEdgesKey);
+    BOOL changed = NO;
+    if (edges.count != 2 || !edges[0].active || !edges[1].active) {
+        edges = [row.constraints filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSLayoutConstraint *c, NSDictionary *bindings) {
+            return c.firstAttribute == c.secondAttribute && c.relation == NSLayoutRelationEqual && c.constant != 0 && (c.firstItem == row || c.secondItem == row)
+                && (c.firstAttribute == NSLayoutAttributeTop || c.firstAttribute == NSLayoutAttributeBottom);
+        }]];
+        if (edges.count != 2) return NO;
+        objc_setAssociatedObject(row, &kEdgesKey, edges, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        changed = YES;
+    }
+    for (NSLayoutConstraint *edge in edges) {
+        CGFloat constant = copysign(padding, edge.constant);
+        if (edge.constant == constant) continue;
+        edge.constant = constant;
+        changed = YES;
+    }
+    if (changed) [row invalidateIntrinsicContentSize];
+    return changed;
+}
 
 void SGRHoldContent(UICollectionViewCell *cell, CGRect frame) {
     UIView *content = cell.contentView;
@@ -382,11 +445,71 @@ void SGRRestoreCell(UICollectionViewCell *cell, const void *key) {
     cell.accessibilityElementsHidden = NO;
 }
 
+@protocol SGRChipPlayer <NSObject>
+- (void)pause;
+@end
+
+@protocol SGRChipPicture <NSObject>
+- (id<SGRChipPlayer>)playerDelegate;
+- (void)setPaused:(BOOL)paused;
+@end
+
+static NSHashTable<UIView *> *sg_hiddenPillHosts;
+
+static BOOL hiddenPillHost(UIView *view) {
+    UIStackView *stack = (id)view.superview;
+    return view.window && view.alpha == 0 && !view.userInteractionEnabled && view.accessibilityElementsHidden &&
+        [stack isKindOfClass:UIStackView.class] && SGClassEndsWith(stack.superview.class, @"HomeHeaderView") &&
+        [stack.arrangedSubviews containsObject:view] && !SGRIsAvatar(view);
+}
+
+static void restHiddenPills(UIView *host) {
+    Class rowClass = objc_lookUpClass("_TtC14Home_PillUIKit14PillScrollView");
+    UIView *row = SGFirstView(host, ^BOOL(UIView *v) { return [v isKindOfClass:rowClass]; });
+    if (!row) return;
+    Class picture = NSClassFromString(@"RiveRuntime.RiveView");
+    SGForEachView(row, ^(UIView *v) {
+        if (![v isKindOfClass:picture]) return;
+        id<SGRChipPicture> chip = (id)v;
+        if (![chip respondsToSelector:@selector(playerDelegate)] || ![chip respondsToSelector:@selector(setPaused:)]) return;
+        id<SGRChipPlayer> player = chip.playerDelegate;
+        if ([player respondsToSelector:@selector(pause)]) [player pause];
+        [chip setPaused:YES];
+    });
+}
+
+// Home vanishes the mask around the permanent pill row, not the row itself. Rive can start
+// again inside that mask without another layout, and reports the start before it has finished.
+static void watchHiddenPills(UIView *host) {
+    if ([sg_hiddenPillHosts containsObject:host] || !hiddenPillHost(host)) return;
+    Class model = objc_lookUpClass("_TtC11RiveRuntime13RiveViewModel");
+    if (!model) return;
+    if (!sg_hiddenPillHosts) {
+        sg_hiddenPillHosts = [NSHashTable weakObjectsHashTable];
+        SEL played = NSSelectorFromString(@"playerWithPlayedWithModel:");
+        BOOL installed = overrideOnClass(model, played, ^id(IMP original) {
+            return ^(id receiver, id value) {
+                ((void (*)(id, SEL, id))original)(receiver, played, value);
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    for (UIView *view in sg_hiddenPillHosts.allObjects) {
+                        if (hiddenPillHost(view)) restHiddenPills(view);
+                        else [sg_hiddenPillHosts removeObject:view];
+                    }
+                });
+            };
+        });
+        if (!installed) SGLog(@"redesign kit: cannot observe Rive pill restarts");
+    }
+    [sg_hiddenPillHosts addObject:host];
+    restHiddenPills(host);
+}
+
 void SGRVanish(UIView *view) {
     if (!view) return;
     if (view.alpha != 0) view.alpha = 0;
     view.userInteractionEnabled = NO;
     view.accessibilityElementsHidden = YES;
+    watchHiddenPills(view);
 }
 
 void SGRSuppress(UIView *view) {

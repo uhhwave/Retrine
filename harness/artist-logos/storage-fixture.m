@@ -44,7 +44,7 @@ SGModRow *SGSwitchRow(NSString *title, NSString *subtitle, NSString *key) { retu
 SGModRow *SGDeleteSavedLyricsRow(dispatch_block_t open) { return [SGModRow new]; }
 SGModRow *SGSavedTranslationsRow(void) { return [SGModRow new]; }
 SGModRow *SGArtworkCacheRow(void) { return [SGModRow new]; }
-NSString *SGRestartNoteText(void) { return nil; }
+SGModRow *SGNeedsRestart(SGModRow *row) { row.needsRestart = YES; return row; }
 NSString *SGL(NSString *key, NSString *english) { return english; }
 void SGAlbumCoverUsage(void (^done)(NSUInteger,uint64_t,NSError *)) { HARNESS_FAIL(@"measured album covers instead of artist logos"); }
 BOOL SGAlbumCoverRemoveAll(NSError **error) { HARNESS_FAIL(@"cleared album covers instead of artist logos"); }

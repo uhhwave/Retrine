@@ -87,38 +87,38 @@ static void rememberRelease(NSString *uri, NSDate *date) {
 }
 - (void)finishAlbum:(NSString *)uri counts:(NSDictionary *)counts {
     [_cache storeCounts:counts forURI:uri];
-    [_cache save];
     NSArray *waiters = [_pending[uri] copy];
     [_pending removeObjectForKey:uri];
     dispatch_async(dispatch_get_main_queue(), ^{
         for (SGSpotifyCountsReply done in waiters) done(counts);
     });
+    [_cache save];
 }
 - (void)loadTrackIndex:(NSString *)uri completion:(void (^)(SGRAlbumTrackIndex *))done {
     NSString *path = SGSpotifyAlbumMetadataPath(uri);
     if (!path) { done(nil); return; }
     dispatch_async(_queue, ^{
-        NSMutableArray *waiters = self->_pendingIndexes[uri];
-        if (waiters) {
-            if (waiters.count < kMaxAlbumWaiters) [waiters addObject:[done copy]];
-            else dispatch_async(dispatch_get_main_queue(), ^{ done(nil); });
-            return;
-        }
-        if (self->_pendingIndexes.count >= kMaxPendingAlbums) {
-            dispatch_async(dispatch_get_main_queue(), ^{ done(nil); });
-            return;
-        }
-        self->_pendingIndexes[uri] = [NSMutableArray arrayWithObject:[done copy]];
-        self->_transport(path, nil, ^(NSData *json, NSInteger status, NSError *error) {
-            dispatch_async(self->_queue, ^{
-                SGRAlbumTrackIndex *index = status == 200 && !error ? [SGRAlbumTrackIndex fromMetadata:json] : nil;
-                NSArray *callbacks = self->_pendingIndexes[uri];
-                [self->_pendingIndexes removeObjectForKey:uri];
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    rememberRelease(uri, index.releaseDate);
-                    for (void (^callback)(SGRAlbumTrackIndex *) in callbacks) callback(index);
-                });
-            });
+        [self requestIndex:uri path:path onStoreQueue:^(SGRAlbumTrackIndex *index) {
+            dispatch_async(dispatch_get_main_queue(), ^{ done(index); });
+        }];
+    });
+}
+- (void)requestIndex:(NSString *)uri path:(NSString *)path onStoreQueue:(void (^)(SGRAlbumTrackIndex *))done {
+    NSMutableArray *waiters = _pendingIndexes[uri];
+    if (waiters) {
+        if (waiters.count < kMaxAlbumWaiters) [waiters addObject:[done copy]];
+        else done(nil);
+        return;
+    }
+    if (_pendingIndexes.count >= kMaxPendingAlbums) { done(nil); return; }
+    _pendingIndexes[uri] = [NSMutableArray arrayWithObject:[done copy]];
+    _transport(path, nil, ^(NSData *json, NSInteger status, NSError *error) {
+        dispatch_async(self->_queue, ^{
+            SGRAlbumTrackIndex *index = status == 200 && !error ? [SGRAlbumTrackIndex fromMetadata:json] : nil;
+            NSArray *callbacks = self->_pendingIndexes[uri];
+            [self->_pendingIndexes removeObjectForKey:uri];
+            dispatch_async(dispatch_get_main_queue(), ^{ rememberRelease(uri, index.releaseDate); });
+            for (void (^callback)(SGRAlbumTrackIndex *) in callbacks) callback(index);
         });
     });
 }
@@ -186,11 +186,9 @@ static void rememberRelease(NSString *uri, NSDate *date) {
             return;
         }
         self->_pending[uri] = [NSMutableArray arrayWithObject:[done copy]];
-        [self loadTrackIndex:uri completion:^(SGRAlbumTrackIndex *index) {
-            dispatch_async(self->_queue, ^{
-                SGSpotifyFetchCounts(index.tracks, self->_transport, self->_queue, ^(NSDictionary *counts) {
-                    [self finishAlbum:uri counts:counts];
-                });
+        [self requestIndex:uri path:path onStoreQueue:^(SGRAlbumTrackIndex *index) {
+            SGSpotifyFetchCounts(index.tracks, self->_transport, self->_queue, ^(NSDictionary *counts) {
+                [self finishAlbum:uri counts:counts];
             });
         }];
     });
@@ -222,13 +220,13 @@ SGRAlbumCountsStore *SGRAlbumSpotifyCountsStore(void) {
     _albumURI = [uri copy];
     _counts = nil;
     NSUInteger generation = ++_generation;
-    changed();
+    if (generation > 1) changed();
     if (!SGSpotifyAlbumMetadataPath(uri)) return;
     __weak SGRAlbumCountPage *weakSelf = self;
     [_store loadAlbum:uri completion:^(NSDictionary *counts) {
         SGRAlbumCountPage *page = weakSelf;
         if (!page || page->_generation != generation) return;
-        page->_counts = [counts copy];
+        page->_counts = [counts copy] ?: @{};
         changed();
     }];
 }

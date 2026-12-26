@@ -216,10 +216,14 @@ UIViewController *SGRHomeSettingsPage(void) {
     SGModRow *from = SGMenuRow(SGL(@"settings.home.cards_from.title", @"Cards from"), sources, ^NSString *{ return SGRHomeTopPicksFrom() ?: kFirstShelf; }, ^(NSInteger index) {
         SGRHomeSelectShelf(index ? sources[(NSUInteger)index] : nil);
     });
-    SGModRow *look = SGSwitchRow(SGL(@"settings.home.look.title", @"Home look"), SGL(@"settings.home.look.subtitle", @"Top picks and its color, and the title's glass pill; off, Home as the redesign had it"), SGRKeyHomeLook);
+    SGModRow *look = SGSwitchRow(SGL(@"settings.home.styled", @"Styled Home"), SGL(@"settings.home.styled.note", @"Top picks, tinted shortcuts and a glass title"), SGRKeyHomeLook);
+    SGSearchKeywords(look, SGL(@"settings.home.look.title", @"Home look"));
     SGModRow *glass = SGSwitchRow(SGL(@"settings.home.shortcut_glass.title", @"Glass shortcuts"), SGL(@"settings.home.shortcut_glass.subtitle", @"The shortcuts as tinted glass pills with bold names"), SGRKeyHomeShortcutGlass);
     // Unset, the switch is what the Home look is.
     glass.readSwitch = ^BOOL { return SGRHomeShortcutGlassStored(); };
+    look.willChange = ^{
+        SGRestartWillChange(SGRKeyHomeShortcutGlass, ^id { return @(SGRHomeShortcutGlassStored()); });
+    };
     SGModRow *topPicks = SGRHomeTopPicksRow();
     topPicks.waitsOn = SGRKeyHomeLook;
     from.waitsOn = SGRKeyHomeTopPicks;
@@ -235,7 +239,7 @@ UIViewController *SGRHomeSettingsPage(void) {
     for (NSString *identity in shelves) {
         SGModRow *row = SGShownRow(identity, nil, SGRHomeShelfHideKey(identity));
         row.storeSwitch = ^(BOOL on) { SGRHomeSetShelfShown(identity, on); };
-        [rows addObject:row];
+        [rows addObject:SGAppliesAtOnce(row)];
     }
     if (!rows.count) [rows addObject:SGStatRow(SGL(@"settings.home.shelves.none", @"None seen yet"), ^NSString *{ return @""; })];
     __block __weak SGModPage *owner;
@@ -248,13 +252,13 @@ UIViewController *SGRHomeSettingsPage(void) {
     [rows insertObject:restore atIndex:0];
 
     NSArray<SGModRow *> *onHome = @[
-        SGChoiceRow(SGL(@"radio.title", @"Radio"), SGL(@"radio.placement", @"Choose where to browse live stations by genre and mood."),
+        SGAppliesAtOnce(SGChoiceRow(SGL(@"radio.title", @"Radio"), SGL(@"radio.placement", @"Choose where to browse live stations by genre and mood."),
                     SGRKeyRadioPlacement, @[SGL(@"common.off", @"Off"), SGL(@"radio.tab", @"Dedicated tab"),
-                                            SGL(@"radio.shelf", @"Home shelf")], SGRRadioDisabled),
+                                            SGL(@"radio.shelf", @"Home shelf")], SGRRadioDisabled)),
         playing,
         SGShownRow(SGL(@"settings.home.shortcuts.title", @"Shortcuts"), nil, SGRKeyHomeHideShortcuts),
-        SGShownRow(SGL(@"settings.home.podcasts.title", @"Podcasts and audiobooks"), SGL(@"settings.home.podcasts.subtitle", @"The Podcasts and Audiobooks chips in Home's filter menu"), SGRKeyHomeHidePodcasts),
-        SGOptionRow(SGL(@"settings.home.following_button.title", @"Following button"), SGL(@"settings.home.following_button.subtitle", @"Switch between Following and All next to the Home filter"), SGRKeyHomeFollowingButton),
+        SGAppliesAtOnce(SGShownRow(SGL(@"settings.home.podcasts.title", @"Podcasts and audiobooks"), SGL(@"settings.home.podcasts.subtitle", @"The Podcasts and Audiobooks chips in Home's filter menu"), SGRKeyHomeHidePodcasts)),
+        SGAppliesAtOnce(SGOptionRow(SGL(@"settings.home.following_button.title", @"Following button"), SGL(@"settings.home.following_button.subtitle", @"Switch between Following and All next to the Home filter"), SGRKeyHomeFollowingButton)),
         SGOptionRow(SGL(@"settings.home.keep_title.title", @"Title stays on scroll"), SGL(@"settings.home.keep_title.subtitle", @"The title, the avatar and the pill stay at the top as Home scrolls under them"), SGRKeyHomeKeepTitle),
         SGOptionRow(SGL(@"settings.home.song_suggestions.title", @"Song suggestions"), SGL(@"settings.home.song_suggestions.subtitle", @"Spotify's carousel of songs to try, when Home offers one"), SGRKeyHomeSongSuggestions),
         SGOptionRow(SGL(@"settings.home.previews.title", @"Video and playlist previews"), SGL(@"settings.home.previews.subtitle", @"The cards that play as Home scrolls"), SGRKeyHomePreviews),
@@ -266,7 +270,7 @@ UIViewController *SGRHomeSettingsPage(void) {
         if (row.key) names[row.key] = row.title;
 
     UIViewController *page = SGRPagePreviewPage(SGL(@"settings.home.title", @"Home"), homePreview(shelves, names), SGRestartNote, @[
-        SGNotedSection(nil, @[look, glass, topPicks, from, colour, heading],
+        SGNotedSection(nil, @[look, glass, topPicks, SGAppliesAtOnce(from), SGAppliesAtOnce(colour), heading],
                        SGL(@"settings.home.top_picks_missing.note", @"A shelf Home does not show today leaves Top picks off until it is back.")),
         SGSection(SGL(@"settings.home.on_home.header", @"On Home"), [onHome arrayByAddingObjectsFromArray:SGRPageAmbientRows()]),
         SGNotedSection(SGL(@"settings.home.shelves.header", @"Shelves"), rows, SGL(@"settings.home.shelves.note", @"The shelves Home has shown in the last 30 days. A shelf is known by its heading, so one "

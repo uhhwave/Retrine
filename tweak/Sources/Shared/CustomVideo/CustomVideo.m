@@ -276,11 +276,13 @@ static const NSTimeInterval kStopResponseSeconds = 1;
         _pip.player = nil;
         [_pip removeFromSuperview];
         _pip = nil;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGCustomVideoPiPChangedNotification object:@NO];
     } else if (!_pip) {
         _pip = [[SGCustomVideoPiP alloc] initWithControllerClass:_pipClass];
         _pip.controller.delegate = self;
         __weak typeof(self) weak = self;
         _pip.availabilityChanged = ^{ [weak updatePiPButton]; };
+        [NSNotificationCenter.defaultCenter postNotificationName:SGCustomVideoPiPChangedNotification object:@YES];
     }
     _pip.player = player;
     player.audiovisualBackgroundPlaybackPolicy = _playback.floating

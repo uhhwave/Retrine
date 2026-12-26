@@ -42,6 +42,9 @@
 #import "Shared/Player/PlayerState.h"
 #import "Headers/SPTPlayer.h"
 #import "Player.h"
+#import "Diagnostics/SGPlayerLayout.h"
+#import "PlayerLyricLine.h"
+#import "Redesigned/Theme/PlayerSkin.h"
 #import "PlayerTheme.h"
 
 static char kOriginalKey, kRoleKey, kWantsHiddenKey, kMarkKey, kSpacingKey, kMarginsKey, kTitleHoldKey, kAddKey;
@@ -172,6 +175,7 @@ static SGRTitleAuxButton *sg_videoButton;
 static BOOL sg_titleIsDJ;
 static CGRect sg_auxFrame = {{0, 0}, {0, 0}};
 static SGRTitleDJBridge *sg_djBridge;
+static UIControl *sg_refuse;
 static __weak UIView *sg_djFooter, *sg_djHolder;
 static void (^sg_djPlace)(void);
 static BOOL sg_videoActive;
@@ -184,7 +188,7 @@ static CGRect sg_lastDJWindowRect = {{0, 0}, {0, 0}};
 static __weak UIStackView *sg_lastObservedRow;
 
 static BOOL isAuxView(UIView *view) {
-    return [view isKindOfClass:SGRTitleAuxButton.class] || [view isKindOfClass:SGRTitleDJBridge.class];
+    return view == sg_refuse || [view isKindOfClass:SGRTitleAuxButton.class] || [view isKindOfClass:SGRTitleDJBridge.class];
 }
 
 static BOOL isDJUnit(UIView *unit) {
@@ -240,6 +244,21 @@ static void clearAuxViews(void) {
 
 static void placeRow(void);
 
+UIFont *SGRPlayerTitleFont(UIContentSizeCategory largest) {
+    return SGCategoryCappedFont(UIFontTextStyleTitle3, UIFontWeightSemibold, largest);
+}
+
+UIFont *SGRPlayerArtistFont(UIContentSizeCategory largest) {
+    return SGCategoryCappedFont(UIFontTextStyleTitle3, UIFontWeightRegular, largest);
+}
+
+UIColor *SGRPlayerArtistColor(SGRArtworkField *field) {
+    CGFloat r, g, b;
+    if (UIAccessibilityDarkerSystemColorsEnabled() || ![field.fieldColor getRed:&r green:&g blue:&b alpha:NULL]) return SGRSecondary();
+    CGFloat white = 0.93 - (r + g + b) / 3;
+    return [UIColor colorWithRed:MIN(1, white + r) green:MIN(1, white + g) blue:MIN(1, white + b) alpha:0.7];
+}
+
 // The Music app's sizes: Title 3 in the player, Headline and Subheadline beside the lyrics' thumbnail (PlayerLyrics.x;
 // capped at Extra Extra Extra Large), the
 // two column player keeping the player's. Capped where the player's row still holds two lines of it. In the family the
@@ -247,9 +266,10 @@ static void placeRow(void);
 // SGAppFontDrawn); then the family of `given`, the font Spotify set, at the Music app's size and weight.
 static UIFont *shownFont(BOOL title, UIFont *given) {
     BOOL lyrics = SGRPlayerPageOpen() && !SGRPlayerTwoColumns();
-    UIFontTextStyle style = lyrics ? (title ? UIFontTextStyleHeadline : UIFontTextStyleSubheadline) : UIFontTextStyleTitle3;
     UIFontWeight weight = title ? UIFontWeightSemibold : UIFontWeightRegular;
-    UIFont *system = SGCategoryCappedFont(style, weight, UIContentSizeCategoryExtraExtraExtraLarge);
+    UIContentSizeCategory largest = UIContentSizeCategoryExtraExtraExtraLarge;
+    UIFont *system = lyrics ? SGCategoryCappedFont(title ? UIFontTextStyleHeadline : UIFontTextStyleSubheadline, weight, largest)
+                            : title ? SGRPlayerTitleFont(largest) : SGRPlayerArtistFont(largest);
     NSString *family = given.familyName;
     if (SGAppFontDrawn() != SGAppFontSpotify || !family.length) return system;
     UIFontDescriptor *descriptor = [UIFontDescriptor fontDescriptorWithFontAttributes:@{
@@ -331,10 +351,10 @@ static void setShownAttributedText(UILabel *self, SEL _cmd, NSAttributedString *
     NSDictionary *attributes = text.length ? [text attributesAtIndex:0 effectiveRange:NULL] : @{};
     NSAttributedString *drawn = shown ? [[NSAttributedString alloc] initWithString:shown attributes:attributes] : text;
     ((void (*)(id, SEL, NSAttributedString *))spotifys(self, _cmd))(self, _cmd, drawn);
-    SEL font = @selector(setFont:), color = @selector(setTextColor:);
+    SEL font = @selector(setFont:);
     UIFont *given = [attributes[NSFontAttributeName] isKindOfClass:UIFont.class] ? attributes[NSFontAttributeName] : self.font;
     ((void (*)(id, SEL, UIFont *))spotifys(self, font))(self, font, shownFont(title, given));
-    if (!title) ((void (*)(id, SEL, UIColor *))spotifys(self, color))(self, color, SGRSecondary());
+    if (!title) self.textColor = SGRSecondary();
     if (title) placeSoon();
 }
 
@@ -390,6 +410,7 @@ static void setHeldHidden(UIView *self, SEL _cmd, BOOL hidden) {
 // The title's container laid out again, its width changed by Spotify (an episode's own thumbnail coming into the row)
 // or the lyrics' slide: the row is placed again in the same pass, before it is drawn.
 static void layoutTitleContainer(UIView *self, SEL _cmd) {
+    SGLayoutScope(SGLayoutContainer, self);
     ((void (*)(id, SEL))spotifys(self, _cmd))(self, _cmd);
     placeRow();
 }
@@ -529,6 +550,7 @@ static UIView *arrangedHolder(UIView *view, UIView *root) {
 }
 - (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     if (context != &_child) { [super observeValueForKeyPath:path ofObject:object change:change context:context]; return; }
+    SGLayoutScope(SGLayoutTitleKVO, _child);
     if ([path isEqual:@"hidden"]) {
         if (!objc_getAssociatedObject(_child, &kWantsHiddenKey)) return;
         objc_setAssociatedObject(_child, &kWantsHiddenKey, @(_child.hidden), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -568,6 +590,7 @@ static void observeTitleChild(UIView *container, const void *slot, UIView *child
         CGRect before = [change[NSKeyValueChangeOldKey] CGRectValue], after = [change[NSKeyValueChangeNewKey] CGRectValue];
         if (_tracksLayout ? CGRectEqualToRect(before, after) : CGRectIsEmpty(before) == CGRectIsEmpty(after)) return;
     }
+    SGLayoutScope([path isEqual:@"bounds"] ? SGLayoutBoundsKVO : SGLayoutTitleKVO, sg_titleView);
     if (NSThread.isMainThread) placeSoon();
     else dispatch_async(dispatch_get_main_queue(), ^{ placeSoon(); });
 }
@@ -639,12 +662,15 @@ static CGFloat baselineOffset(UILabel *label) {
 // trailing layout margin; 0 puts Spotify's margin arrangement back. YES when the row's margins changed.
 static BOOL holdTrailing(UIStackView *row, CGFloat hold) {
     NSArray *spotifys = objc_getAssociatedObject(row, &kMarginsKey);
+    CGFloat before = row.directionalLayoutMargins.trailing;
     if (hold < 0.25) {
         if (!spotifys) return NO;
         row.layoutMarginsRelativeArrangement = [spotifys[0] boolValue];
         row.directionalLayoutMargins = [spotifys[1] directionalEdgeInsetsValue];
         row.insetsLayoutMarginsFromSafeArea = [spotifys[2] boolValue];
         objc_setAssociatedObject(row, &kMarginsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        SGLayoutRecord(SGLayoutTrailing, (SGLayoutDetail){.row = row, .before = before,
+            .after = row.directionalLayoutMargins.trailing, .inset = hold, .changed = YES});
         return YES;
     }
     if (!spotifys) {
@@ -655,12 +681,14 @@ static BOOL holdTrailing(UIStackView *row, CGFloat hold) {
     BOOL relative = [spotifys[0] boolValue];
     NSDirectionalEdgeInsets margins = relative ? [spotifys[1] directionalEdgeInsetsValue] : NSDirectionalEdgeInsetsZero;
     margins.trailing += hold;
-    if (fabs(row.directionalLayoutMargins.trailing - margins.trailing) < 0.25 && row.layoutMarginsRelativeArrangement) return NO;
+    if (fabs(before - margins.trailing) < 0.25 && row.layoutMarginsRelativeArrangement) return NO;
     if (!relative) {
         row.insetsLayoutMarginsFromSafeArea = NO;
         row.layoutMarginsRelativeArrangement = YES;
     }
     row.directionalLayoutMargins = margins;
+    SGLayoutRecord(SGLayoutTrailing, (SGLayoutDetail){.row = row, .before = before,
+        .after = margins.trailing, .inset = hold, .changed = YES});
     return YES;
 }
 
@@ -760,12 +788,14 @@ static void widenRow(UIView *titleView, UILabel *title, CGFloat markRoom) {
     UIView *element = arrangedHolder(titleView, nil);
     UIStackView *row = (UIStackView *)element.superview;
     if (!row || row.axis != UILayoutConstraintAxisHorizontal) {
+        [sg_refuse removeFromSuperview];
         clearAuxViews();
         return;
     }
     BOOL rtl = row.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
     NSArray<UIView *> *arranged = row.arrangedSubviews;
     NSUInteger titleIndex = [arranged indexOfObject:element];
+    BOOL slotChanged = NO;
     if (titleIndex) {
         UIView *slot = arranged[titleIndex - 1];
         UIView *tilt = SGFirstView(slot, ^BOOL(UIView *view) { return SGClassEndsWith(view.class, @"CoverArtTiltView"); });
@@ -782,8 +812,12 @@ static void widenRow(UIView *titleView, UILabel *title, CGFloat markRoom) {
             if (empty && !slot.hidden) {
                 if (!saved) objc_setAssociatedObject(slot, &kSpacingKey, @([row customSpacingAfterView:slot]), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
                 CGFloat spacing = -slot.bounds.size.width;
-                if ([row customSpacingAfterView:slot] != spacing) [row setCustomSpacing:spacing afterView:slot];
+                if ([row customSpacingAfterView:slot] != spacing) {
+                    [row setCustomSpacing:spacing afterView:slot];
+                    slotChanged = YES;
+                }
             } else if (saved) {
+                slotChanged = [row customSpacingAfterView:slot] != saved.doubleValue;
                 [row setCustomSpacing:saved.doubleValue afterView:slot];
                 objc_setAssociatedObject(slot, &kSpacingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             }
@@ -800,7 +834,8 @@ static void widenRow(UIView *titleView, UILabel *title, CGFloat markRoom) {
     CGFloat moreRoom = more && (!addSlot || SGRStarAddOn()) ? more.bounds.size.width : 0;
     // What stands after the title placed first: the title's own hold kept only while nothing is arranged after it.
     CGFloat titleHold = next ? 0 : [objc_getAssociatedObject(row, &kTitleHoldKey) doubleValue];
-    if (holdTrailing(row, moreRoom + titleHold)) [row layoutIfNeeded];
+    BOOL marginChanged = holdTrailing(row, moreRoom + titleHold);
+    if (marginChanged) [row layoutIfNeeded];
 
     CGRect own = untransformed(element);
     UIView *edgeView = nil;
@@ -839,6 +874,19 @@ static void widenRow(UIView *titleView, UILabel *title, CGFloat markRoom) {
     SGRTitleAuxKind wantAux = djEligible ? SGRTitleAuxDJ : videoEligible ? SGRTitleAuxVideo : SGRTitleAuxNone;
     CGFloat auxWidth = 0;
     CGFloat avail = rtl ? CGRectGetMaxX(own) - edge : edge - CGRectGetMinX(own);
+    // The X precedes Add. On narrow rows the waveform can return to its footer slot.
+    CGFloat refuseWidth = 0;
+    if (sg_refuse && sg_titleIsDJ && !pageOpen && rowVisible && title.text.length &&
+        avail >= kAuxSlotWidth + kMinTitleWidth + sg_slide) {
+        refuseWidth = kAuxSlotWidth;
+        if (sg_refuse.superview != row) [row addSubview:sg_refuse];
+        sg_refuse.frame = CGRectMake(rtl ? edge : edge - refuseWidth, round(CGRectGetMidY(row.bounds) - refuseWidth / 2), refuseWidth, refuseWidth);
+        avail -= refuseWidth;
+        edge += rtl ? refuseWidth : -refuseWidth;
+        if (avail < kAuxSlotWidth + kMinTitleWidth + sg_slide) wantAux = SGRTitleAuxNone;
+    } else {
+        [sg_refuse removeFromSuperview];
+    }
     sg_videoSlotReady = videoSlotEligible && avail >= kAuxSlotWidth + kMinTitleWidth;
     if (wantAux != SGRTitleAuxNone && avail >= kAuxSlotWidth + kMinTitleWidth) {
         auxWidth = kAuxSlotWidth;
@@ -854,6 +902,7 @@ static void widenRow(UIView *titleView, UILabel *title, CGFloat markRoom) {
         sg_auxValid = NO;
     }
 
+    auxWidth += refuseWidth;
     NSNumber *spotifys = objc_getAssociatedObject(element, &kSpacingKey);
     if (!spotifys) {
         spotifys = @([row customSpacingAfterView:element]);
@@ -883,6 +932,10 @@ static void widenRow(UIView *titleView, UILabel *title, CGFloat markRoom) {
     objc_setAssociatedObject(row, &kTitleHoldKey, hold ? @(hold) : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (changed) [row layoutIfNeeded];
     syncAuxViewsIn(row);
+    SGLayoutRecord(SGLayoutWiden, (SGLayoutDetail){.row = row, .container = titleView.superview,
+        .more = more, .add = addSlot, .next = next, .video = sg_videoButton, .dj = sg_djBridge,
+        .before = current, .after = [row customSpacingAfterView:element], .inset = moreRoom + hold,
+        .changed = slotChanged || marginChanged || changed});
 }
 
 // The mark `title` ends with, in its container: after its last letter, or after the marquee's end when the title is
@@ -936,6 +989,7 @@ static void placeRowNow(void) {
     UILabel *title = sg_titleLabel;
     UIView *container = titleView.superview;
     if (!title || !container) {
+        [sg_refuse removeFromSuperview];
         clearAuxViews();
         return;
     }
@@ -1070,6 +1124,7 @@ static void schedulePendingFloatingNotify(void) {
 
 // Once at a time: placing the row lays the container out, which would place it again.
 static void placeRow(void) {
+    SGLayoutScope(SGLayoutPlaceRow, sg_titleView);
     if (sg_placing) return;
     sg_placing = YES;
     placeRowNow();
@@ -1134,6 +1189,13 @@ void SGRPlayerTitleSetFloatingObserver(void (^observer)(void)) {
     sg_floatingObserver = [observer copy];
 }
 
+void SGRPlayerTitleSetDJRefuse(UIControl *button) {
+    if (sg_refuse == button) return;
+    [sg_refuse removeFromSuperview];
+    sg_refuse = button;
+    placeRow();
+}
+
 void SGRPlayerTitleBindDJ(UIView *footerHost, UIView *djHolder, void (^place)(void)) {
     sg_djFooter = footerHost;
     sg_djHolder = djHolder;
@@ -1171,6 +1233,7 @@ void SGRShownTitleWatch(UIView *unit) {
     SGRPlayerNoteRhythmLeaf(unit, SGRRhythmArtist, sg_artistView);
     UILabel *title = drawingLabel(sg_titleView);
     UILabel *artist = drawingLabel(sg_artistView);
+    SGLayoutWatch(arrangedHolder(sg_titleView, unit).superview, title, artist);
     if ([title isKindOfClass:UILabel.class] && sg_titleLabel != title) {
         sg_titleLabel = title;
         adopt(title, YES);
@@ -1188,13 +1251,23 @@ static void readTitleSettings(void) {
     sg_on = sg_simplify || SGFlag(SGKeyLyricsTranslateTitles, NO);
 }
 
+static SGLayoutLook currentLayoutLook(void) {
+    return (SGLayoutLook){
+        .redesign = SGRedesignedUI(), .style = (int)SGInt(SGRKeyPlayerStyle, SGRPlayerStyleStandard),
+        .background = SGRPlayerBackground(), .contrast = UIAccessibilityDarkerSystemColorsEnabled(), .simplified = sg_simplify,
+        .theme = SGRThemeEnabled(), .font = (int)SGAppFontDrawn(), .line = SGRPlayerLyricLineOn(),
+        .star = SGRStarAddOn(), .columns = SGRPlayerTwoColumns(), .page = SGRPlayerPageOpen()};
+}
+
 %ctor {
     if (!SGRedesignedUI()) return;
     readTitleSettings();
+    SGLayoutSetLookProvider(currentLayoutLook);
     [NSNotificationCenter.defaultCenter addObserverForName:SGRExplicitBadgeDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         placeRow();
     }];
     [NSNotificationCenter.defaultCenter addObserverForName:SGRPlayerTitleMenuDidUpdateNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        SGLayoutScope(SGLayoutMenuNotification, sg_titleUnit);
         placeRow();
     }];
     for (NSString *name in @[SGSimplifyTitlesDidChangeNotification, SGTranslatedTitleDidChangeNotification,

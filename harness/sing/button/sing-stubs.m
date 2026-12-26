@@ -26,6 +26,7 @@ NSString *SGSingStatusText(void) {
 }
 
 NSString *SGSingStatusDetail(void) { return SGSingStatusText(); }
+BOOL SGSingCanRetry(void) { return SGSingCurrentState() == SGSingStateFailed; }
 NSString *SGSingMissing(void) { return @"Karaoke needs iOS 18, the first its voice model runs on."; }
 BOOL SGSingOn(void) { return SGSingCurrentState() >= SGSingStatePreparing; }
 

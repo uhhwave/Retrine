@@ -97,7 +97,7 @@ static BOOL loadChoices(NSError **error) {
 NSURL *SGRPlaylistCoverFile(NSString *uri) {
     if (!SGSpotifyValidURI(uri, @"playlist")) return nil;
     NSError *error = nil;
-    if (!loadChoices(&error)) { SGLog(@"playlist covers: %@", error); return nil; }
+    if (!loadChoices(&error)) { SGLog(@"playlist covers: %@", SGErrorCode(error)); return nil; }
     NSString *revision = choices[uri];
     if (!revision) return nil;
     return regularFile(movie(revision));

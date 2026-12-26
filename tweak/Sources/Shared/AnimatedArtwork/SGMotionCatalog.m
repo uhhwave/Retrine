@@ -1,11 +1,12 @@
 // Animated album covers, artist logos and songs by ISRC from Apple Music's catalog. The catalog takes the developer
 // token Apple Music's web player carries, so the token is read out of the web player's script and
-// kept until it is about to expire. Answers are kept for the launch, and an album's for a week on disk.
+// kept until it is about to expire. Album records last a week on disk, artist logos a month.
 #import "Core/SGCore.h"
 #import "Core/SGDataRoot.h"
 #import "AnimatedArtwork.h"
 #import "SGMotionTicket.h"
 #import "SGMotionCatalog.h"
+#import "SGCatalogStore.h"
 #import "SGAlbumCovers.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/SpotifyMetadata/SGSpotifyAlbumIdentity.h"
@@ -276,6 +277,9 @@ static NSString *tokenIn(NSData *script) {
     return nil;
 }
 
+static const NSTimeInterval kCatalogPause = 600;
+static NSDate *sg_catalogPausedUntil;
+
 // The script's name carries a hash that changes with every web player release, so the page names it.
 static void readToken(void (^done)(NSString *token)) {
     NSURL *browse = [NSURL URLWithString:kBrowse];
@@ -291,11 +295,13 @@ static void readToken(void (^done)(NSString *token)) {
         return path.location == NSNotFound ? nil : [NSURL URLWithString:[html substringWithRange:path] relativeToURL:browse].absoluteURL;
     }, ^(NSURL *script, NSInteger status) {
         if (!script) {
+            if (status == 200) sg_catalogPausedUntil = [NSDate dateWithTimeIntervalSinceNow:kCatalogPause];
             SGLog(@"motion: no web player script on the browse page (%ld)", (long)status);
             done(nil);
             return;
         }
         fetch(requestFor(script), ^id(NSData *data) { return tokenIn(data); }, ^(NSString *token, NSInteger scriptStatus) {
+            if (!token && scriptStatus == 200) sg_catalogPausedUntil = [NSDate dateWithTimeIntervalSinceNow:kCatalogPause];
             SGLog(@"motion: token %@ in %@", token ? @"found" : @"not found", script.lastPathComponent);
             done(token);
         });
@@ -325,12 +331,6 @@ static void forgetToken(NSString *token) {
 }
 
 #pragma mark - catalog
-
-// After a 403 or a 429 the catalog is left alone this long: each lookup meanwhile finds nothing at once and is
-// not kept, so it is asked again once the pause is over. Without it every skip sent a search to a catalog that
-// had said to stop.
-static const NSTimeInterval kCatalogPause = 600;
-static NSDate *sg_catalogPausedUntil;
 
 static NSString *escaped(NSString *value) {
     NSCharacterSet *unreserved = [NSCharacterSet characterSetWithCharactersInString:
@@ -375,8 +375,10 @@ static void askCatalogJSON(NSString *address, BOOL renew, void (^done)(NSDiction
 
 static void askCatalog(NSString *address, NSString *path, BOOL renew, void (^done)(NSArray *, BOOL)) {
     askCatalogJSON(address, renew, ^(NSDictionary *json, NSInteger status) {
-        BOOL answered = status == 200 && json != nil;
         id found = dig(json, path);
+        BOOL answered = status == 200 && ([found isKindOfClass:NSArray.class] ||
+            (!found && [path hasPrefix:@"results/"] && [json[@"results"] isKindOfClass:NSDictionary.class] &&
+             !json[@"results"][[path componentsSeparatedByString:@"/"][1]]));
         done(answered ? ([found isKindOfClass:NSArray.class] ? found : @[]) : nil, answered);
     });
 }
@@ -489,6 +491,39 @@ static void songCoverRecordsInStorefront(NSString *storefront, NSString *term, v
 static void masterFile(NSString *video, CGFloat pixels, void (^done)(NSURL *)) {
     lookUp([NSString stringWithFormat:@"master\n%@\n%g", video, pixels], done,
            ^(void (^resolve)(id, BOOL)) { wholeFileOf([NSURL URLWithString:video], pixels, resolve); });
+}
+
+SGMotionTicket *SGMotionSmallCover(NSString *artist, NSString *album, void (^completion)(NSURL *, BOOL)) {
+    SGMotionTicket *ticket = [SGMotionTicket new];
+    NSUInteger generation = sg_generation;
+    void (^done)(NSURL *, BOOL) = ^(NSURL *file, BOOL answered) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!ticket.cancelled) completion(generation == sg_generation ? file : nil, generation == sg_generation && answered);
+        });
+    };
+    NSString *creator = coverKey(artist), *title = coverKey(album);
+    if (!creator.length || !title.length) { done(nil, YES); return ticket; }
+    albumRecordsInStorefront(deviceStorefront(), artist, album, ^(NSArray *records) {
+        if (ticket.cancelled) return;
+        if (!records || generation != sg_generation) { done(nil, NO); return; }
+        // Keep the album page's edition matching, but never publish a thumbnail as its full-size movie.
+        NSUInteger matches;
+        NSString *video = coverVideo(records, title, creator, nil, YES, nil, nil, &matches, NULL, NULL);
+        NSString *square = nil;
+        if (video) for (id record in records) {
+            NSDictionary *clips = dig(record, @"attributes/editorialVideo");
+            if (![videoOf(clips) isEqual:video]) continue;
+            square = dig(clips, @"motionSquareVideo1x1/video") ?: dig(clips, @"motionDetailSquare/video");
+            break;
+        }
+        if (![square isKindOfClass:NSString.class] || !square.length) { done(nil, YES); return; }
+        masterFile(square, 1, ^(NSURL *remote) {
+            if (ticket.cancelled) return;
+            if (!remote || generation != sg_generation) { done(nil, NO); return; }
+            ticket.child = SGMotionRequestFile(remote, ^(NSURL *file) { done(file, file != nil); });
+        });
+    });
+    return ticket;
 }
 
 // The player and the album page have separately composed tall movies. A title
@@ -1127,6 +1162,8 @@ void SGMotionCacheBytes(void (^done)(uint64_t bytes)) {
     dispatch_group_enter(group);
     SGMotionStoreBytes(^(uint64_t bytes) { total += bytes; dispatch_group_leave(group); });
     dispatch_group_enter(group);
+    SGCatalogArtworkFiles(NO, ^(uint64_t bytes, BOOL ok) { total += bytes; dispatch_group_leave(group); });
+    dispatch_group_enter(group);
     NSURL *answers = albumAnswersFile();
     dispatch_async(albumQueue(), ^{
         NSNumber *size = [NSFileManager.defaultManager attributesOfItemAtPath:answers.path error:nil][NSFileSize];
@@ -1154,12 +1191,14 @@ void SGMotionCacheClear(void (^done)(BOOL complete)) {
     dispatch_group_enter(group);
     SGMotionStoreClear(^(BOOL clipsGone) { if (!clipsGone) complete = NO; dispatch_group_leave(group); });
     dispatch_group_enter(group);
+    SGCatalogArtworkFiles(YES, ^(uint64_t bytes, BOOL ok) { if (!ok) complete = NO; dispatch_group_leave(group); });
+    dispatch_group_enter(group);
     NSURL *answers = albumAnswersFile();
     // Behind any write already queued, so an older write cannot bring the file back.
     dispatch_async(albumQueue(), ^{
         NSError *error = nil;
         BOOL gone = [NSFileManager.defaultManager removeItemAtURL:answers error:&error] || ![NSFileManager.defaultManager fileExistsAtPath:answers.path];
-        if (!gone) SGLog(@"motion: cannot remove album answers: %@", error.localizedDescription);
+        if (!gone) SGLog(@"motion: cannot remove album answers: %@", SGErrorCode(error));
         dispatch_async(dispatch_get_main_queue(), ^{ if (!gone) complete = NO; dispatch_group_leave(group); });
     });
     dispatch_group_notify(group, dispatch_get_main_queue(), ^{ done(complete); });

@@ -10,6 +10,8 @@
 //                       gone (the Music list is the page), the flags the screen forces
 //     ArtistHeader.x    the header: the photo full bleed dissolving into the field, and the Kit's
 //                       SGRHeaderInfo over it -- the name, the listeners, Info, Play and Follow
+//     ArtistPhotoShape  the photo as a tall card or a circle over a blur of itself, in the full bleed photo's place
+//     ArtistLogoEffect  the Metal effects on the artist's logo; ArtistLogoEffectHost.m puts one on the header's
 //     ArtistSections.x  the sections the Music list carries that are not the artist's music: its videos, and
 //                       the Artist pick, the Release Countdown and About when asked
 //     ArtistSettings.m  the Artists page of Mod Settings: the switches below, and round Play's cut-out and its
@@ -61,6 +63,15 @@ static inline void SGRThemeArtistPopularRow(UIView *row) {
 // Off by default. Spotify's About shows the count; keep it under the name if the user hides About.
 #define SGRKeyArtistListenersInAbout @"spotifyglass.redesign.artist.listenersInAbout"
 BOOL SGRArtistListenersInAbout(void);
+// The logo's effect, an SGRLogoEffect (ArtistLogoEffect.h), off until picked, and whether the device's tilt moves its
+// light, on until switched off. Read as the header lays out, so both apply to the pages open.
+#define SGRKeyArtistLogoEffect @"spotifyglass.redesign.artist.logoEffect"
+#define SGRKeyArtistLogoTilt @"spotifyglass.redesign.artist.logoTilt"
+// How the header sets the photo, an SGRArtistPhotoStyle (ArtistPhotoShape.h): full bleed until picked. Read as the
+// header lays out too.
+#define SGRKeyArtistPhotoStyle @"spotifyglass.redesign.artist.photoStyle"
+// Posted by the Artists page when one of the three changed, for the headers of the pages open.
+#define SGRArtistLookDidChange @"SGRArtistLookDidChange"
 // Off until switched on: the picture-aware photo, the page's colour picked from the photo's foot with its faces left
 // out; the photo itself drawn as it is without it (ArtistHeader.x, Kit/SGRCoverRead.h).
 #define SGRKeyArtistAdaptivePhoto @"spotifyglass.redesign.artist.adaptivePhoto"

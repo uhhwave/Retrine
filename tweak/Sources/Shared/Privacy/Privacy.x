@@ -146,7 +146,7 @@ static NSURLSessionConfiguration *carryingProtocol(NSURLSessionConfiguration *co
 %end
 
 %ctor {
-    for (NSNotificationName name in @[UIApplicationWillResignActiveNotification, UIApplicationWillTerminateNotification])
+    for (NSNotificationName name in @[UIApplicationWillResignActiveNotification, UIApplicationWillTerminateNotification, SGWillRestartNotification])
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
             [counter() flush];
         }];

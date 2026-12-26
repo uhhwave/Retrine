@@ -1,12 +1,17 @@
 // Real capture and quality guards. Register each Spotify-shaped owner before Logos runs.
-#import "../harness-fail.h"
+#import "../harness-wait.h"
+#import "Shared/AutoMix/AutoMix.h"
 #import "Shared/SpotifyPrefs/SpotifyPrefs.h"
 #import "Shared/Lossless/LosslessQuality.h"
+#import "Shared/VitrineDJ/VitrineDJ.h"
 #import <objc/runtime.h>
 
 static NSInteger cellular = 3, wifi = 4;
 static BOOL mode(const char *name) { return !strcmp(getenv("PREFS_CASE"), name); }
-BOOL SGHidden(NSString *key) { return NO; }
+BOOL SGHidden(NSString *key) { return [key isEqualToString:SGKeyVitrineDJ] && mode("supported"); }
+NSNotificationName const SGTransitionSettingsDidChangeNotification = @"fixture.transitions";
+static SGTransitionSettings settings = {YES, NO, 5000};
+BOOL SGTransitionSettingsRead(SGTransitionSettings *out) { *out = settings; return YES; }
 void SGAutoMixReconcile(void) {}
 void SGRequireClasses(NSArray *names) {}
 
@@ -53,6 +58,15 @@ int main(void) {
             id __attribute__((objc_precise_lifetime)) replacement = [[later alloc] initWithScheduler:nil];
             HARNESS_CHECK(SGSpotifyPreferences() == replacement);
             HARNESS_CHECK(!SGSetStreamQuality(7, 8) && cellular == 1 && wifi == 2);
+
+            HARNESS_AWAIT(SGSpotifyKeptBlends().known);
+            SGSpotifyBlends blends = SGSpotifyKeptBlends();
+            HARNESS_CHECK(blends.automix && !blends.crossfade && blends.milliseconds == 5000);
+            settings = (SGTransitionSettings){NO, YES, 3000};
+            [NSNotificationCenter.defaultCenter postNotificationName:SGTransitionSettingsDidChangeNotification object:nil];
+            HARNESS_AWAIT(SGSpotifyKeptBlends().crossfade);
+            blends = SGSpotifyKeptBlends();
+            HARNESS_CHECK(blends.known && !blends.automix && blends.milliseconds == 3000);
         }
         printf("[harness] PASS %s\n", getenv("PREFS_CASE"));
     }

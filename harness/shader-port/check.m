@@ -105,7 +105,7 @@ static void checkBindings(void) {
         "return float4(last+p.x,p.y+cloverSoundTexture.read(uint2(127,0)).x,"
         "p.z+p.w+cloverSoundTexture.read(uint2(255,1)).x,1);}";
     s.params = paramsFromArray(@[@{@"id":@"tint",@"type":@"color",@"default":@"#204010",@"slot":@12},
-                                 @{@"id":@"gain",@"default":@.25,@"slot":@15}]);
+                                 @{@"id":@"gain",@"default":@.25,@"slot":@15}],s);
     withoutCommandQueue(^{
         SGPortRenderer *failed = [[SGPortRenderer alloc] initWithShader:s];
         CHECK(failed.problem && failed.failure == SGPortFailureRetryable);
@@ -181,7 +181,7 @@ static void checkState(NSString *path) {
     shader.identifier = @"smoke.wgsl";
     shader.source = @(source);
     clover_free(source);
-    shader.params = paramsFromArray(@[@{@"id":@"increment", @"slot":@4, @"default":@0.6}]);
+    shader.params = paramsFromArray(@[@{@"id":@"increment", @"slot":@4, @"default":@0.6}],shader);
     SGPortRenderer *renderer = [[SGPortRenderer alloc] initWithShader:shader];
     if (renderer.problem) HARNESS_FAIL(@"state pipeline: %@", renderer.problem);
     NSData *first = render(renderer, 0, NO), *second = render(renderer, 0, NO);

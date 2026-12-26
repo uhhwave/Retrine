@@ -8,9 +8,14 @@
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Player/PlayerVoice.h"
 #import "Shared/Player/SleepTimer.h"
+#import "Shared/Player/PodcastChapters.h"
+#import "Shared/VitrineDJ/VitrineDJ.h"
 #define HARNESS_ACTIVITY_CLOCK_IMPLEMENTATION
 #import "activity-clock.h"
+
+void SGVitrineDJShortcut(NSString *ask, NSMutableDictionary *reply) { reply[@"failed"] = @"DJ unavailable in fixture"; }
 
 int64_t harnessActivityDelay;
 uint64_t harnessActivityRepeat;
@@ -58,8 +63,11 @@ void HarnessActivitySetTimer(dispatch_source_t timer, dispatch_time_t start, uin
     dispatch_source_set_timer(timer, start, interval, leeway);
 }
 
-static NSString *sentTranslation, *sentLine, *sentArtist, *sentTint, *sentAccent;
+static NSString *sentTranslation, *sentLine, *sentTitle, *sentArtist, *sentTint, *sentAccent;
 static NSData *sentCover;
+static NSNumber *sentChapter;
+static BOOL hasChapter;
+static SGSleepTimerMode selectedMode;
 static NSArray *sentTitles, *sentArtists, *upcoming;
 static NSInteger sentTab, sentRepeatMode;
 static BOOL sentExplicitBadge;
@@ -94,6 +102,7 @@ NSData *HarnessActivityJPEGRepresentation(UIImage *image, CGFloat quality) {
               titles:(NSArray *)titles artists:(NSArray *)artists uris:(NSArray *)uris
                  tab:(NSInteger)tab title:(NSString *)title artist:(NSString *)artist shuffle:(BOOL)shuffle repeatMode:(NSInteger)repeatMode
             timerEnd:(NSDate *)timerEnd timerEndOfTrack:(BOOL)timerEndOfTrack timerEndOfAlbum:(BOOL)timerEndOfAlbum
+   timerEndOfChapter:(NSNumber *)timerEndOfChapter
                 tint:(NSString *)tint trackStart:(NSDate *)trackStart trackEnd:(NSDate *)trackEnd pausedAt:(NSNumber *)pausedAt
          translation:(NSString *)translation cover:(NSData *)cover textSize:(NSInteger)textSize
            alignment:(NSInteger)alignment noLyrics:(BOOL)noLyrics withoutLyrics:(NSInteger)withoutLyrics
@@ -102,11 +111,13 @@ NSData *HarnessActivityJPEGRepresentation(UIImage *image, CGFloat quality) {
     sentExplicitBadge = explicitBadge;
     sentStaleAfter = staleAfter;
     sentLine = line;
+    sentTitle = title;
     sentArtist = artist;
     sentTranslation = translation;
     sentTint = tint;
     sentAccent = accent;
     sentCover = cover;
+    sentChapter = timerEndOfChapter;
     sentTitles = titles;
     sentArtists = artists;
     sentTab = tab;
@@ -134,9 +145,12 @@ id SGKaraokeObserveLinesKept(void (^changed)(NSNotification *)) {
 static NSUInteger queueLimit;
 NSArray *SGPlayerUpcomingTracks(SPTPlayerState *state, NSUInteger limit) { queueLimit = limit; return upcoming ?: @[]; }
 #include "player-state-repeat.inc"
-SGSleepTimerMode SGSleepTimerCurrentMode(void) { return sleepEnd ? SGSleepTimerAtTime : SGSleepTimerOff; }
+SGSleepTimerMode SGSleepTimerCurrentMode(void) { return sleepEnd ? SGSleepTimerAtTime : selectedMode; }
+NSNotificationName const SGPodcastChaptersDidLoadNotification = @"harness.chapters";
+void SGPodcastChaptersPrefetch(NSString *uri) {}
+SGPodcastChapter *SGPodcastChapterAt(SPTPlayerState *state, NSInteger position) { return hasChapter ? (id)state : nil; }
 NSDate *SGSleepTimerEnd(void) { return sleepEnd; }
-void SGSetSleepTimer(SGSleepTimerMode mode, NSTimeInterval seconds) {}
+void SGSetSleepTimer(SGSleepTimerMode mode, NSTimeInterval seconds) { selectedMode = mode; }
 void SGSleepTimerAdd(NSTimeInterval seconds) {}
 BOOL SGSingOn(void) { return NO; }
 double SGSingLeadOf(SPTPlayerState *state) { return singLead; }
@@ -199,6 +213,12 @@ static void lyricDeadlines(void) {
     refresh();
     check([sentLine isEqual:@"First"] && harnessActivityDelay > NSEC_PER_SEC,
           @"an unchanged playing lyric card sleeps until a lyric deadline");
+    SGPlayerSetVoice(YES);
+    check([sentTitle isEqual:@"DJ"] && !sentLine.length && !sentTranslation.length && !sentStart,
+          @"pre-song speech hides the song's lyric and progress on the Live Activity");
+    SGPlayerSetVoice(NO);
+    check([sentTitle isEqual:@"Deadline song"] && [sentLine isEqual:@"First"],
+          @"the Live Activity restores the same song without another report");
     NSUInteger timingReads = harnessTimingReads;
     for (NSInteger ms=1; ms<=10; ms++) {
         harnessPosition(ms);
@@ -441,6 +461,18 @@ static void cardDeadlines(void) {
     // Move past kStartSlack from the buffering checks' re-anchored start before resetting to position 0.
     now += 2;
     harnessPosition(0);
+    [center postNotificationName:@"SGLiveActivityAction" object:@"tab:2"];
+    HARNESS_AWAIT(sentTab == 2);
+    check(!sentChapter, @"no chapter: timer offers album");
+    hasChapter = YES;
+    [center postNotificationName:SGPodcastChaptersDidLoadNotification object:nil];
+    HARNESS_AWAIT([sentChapter isEqual:@NO]);
+    [center postNotificationName:@"SGLiveActivityAction" object:@"timer:chapter"];
+    HARNESS_AWAIT([sentChapter isEqual:@YES]);
+    check(selectedMode == SGSleepTimerEndOfChapter, @"chapter timer action");
+    hasChapter = NO;
+    [center postNotificationName:@"SGLiveActivityAction" object:@"timer:cancel"];
+    HARNESS_AWAIT(sentChapter == nil);
     [center postNotificationName:@"SGLiveActivityAction" object:@"tab:1"]; HARNESS_AWAIT(sentTab == 1);
     check(sentTab == 1, @"card intent changes tab without a timer");
     singLead = 5;
@@ -681,7 +713,9 @@ static void panelRepeatAction(void) {
         if (i == 1) app.applicationState = UIApplicationStateBackground;
         NSUInteger beforeCombined = harnessCombinedRepeatCalls.count;
         NSUInteger beforeLegacy = harnessLegacyRepeatCalls.count;
-        [center postNotificationName:@"SGLiveActivityAction" object:@"repeat"];
+        NSMutableDictionary *reply = [NSMutableDictionary dictionary];
+        [center postNotificationName:@"SGLiveActivityAction" object:@"repeat" userInfo:@{@"reply": reply}];
+        check([reply[@"said"] isEqual:@""], @"the repeat intent is acknowledged inside the post");
         HARNESS_AWAIT(harnessCombinedRepeatCalls.count > beforeCombined || harnessLegacyRepeatCalls.count > beforeLegacy);
         NSDictionary *sent = harnessCombinedRepeatCalls.count == beforeCombined + 1 ? harnessCombinedRepeatCalls.lastObject : nil;
         check(harnessCombinedRepeatCalls.count == beforeCombined + 1 &&

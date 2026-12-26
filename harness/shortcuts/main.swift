@@ -44,6 +44,41 @@ struct Harness {
         _ = try? await SGSleepTimerIntent(.endOfAlbum).perform()
         check(SGHarnessLastAction == "timer:album", "end of album posts \(String(describing: SGHarnessLastAction))")
 
+        do {
+            _ = try await SGPlayQueuedTrackIntent("spotify:track:a").perform()
+            _ = try await SGLiveActivityActionIntent("toggle").perform()
+            check(SGHarnessCardDone.isEqual(to: ["spotify:track:a", "toggle"]), "queue and control taps survive a cold launch")
+            SGHarnessCardDone.removeAllObjects()
+            let (pending, signal) = AsyncStream<Void>.makeStream()
+            SGHarnessCardPending = { signal.yield(()) }
+            let first = Task {
+                defer { signal.finish() }
+                _ = try await SGLiveActivityActionIntent("next").perform()
+            }
+            for await _ in pending {
+                _ = try await SGLiveActivityActionIntent("toggle").perform()
+                break
+            }
+            try await first.value
+            check(SGHarnessCardDone.isEqual(to: ["toggle"]), "the second tap replaces a waiting first tap")
+        } catch {
+            check(false, "card tap threw \(error)")
+        }
+
+        SGHarnessPosts = 0
+        do {
+            _ = try await SGDJIntent().perform()
+            let first = SGHarnessLastAction
+            check(SGHarnessPosts == 40 && first.hasPrefix("dj:") && UUID(uuidString: String(first.dropFirst(3))) != nil,
+                  "the DJ is waited for (\(SGHarnessPosts) posts)")
+            _ = try await SGDJRequestIntent("잔잔한 피아노").perform()
+            let second = SGHarnessLastAction.split(separator: " ", maxSplits: 1)
+            check(second.count == 2 && second[1] == "잔잔한 피아노" && second[0].hasPrefix("dj:") && second[0] != first,
+                  "a request goes along, with an id of its own")
+        } catch {
+            check(false, "the DJ threw \(error)")
+        }
+
         SGHarnessPosts = 0
         let start = Date()
         do {

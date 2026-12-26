@@ -1,6 +1,7 @@
 #!/bin/sh
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
+sh "$here/../pin-order/check.sh"
 src=$(cd "$here/../../tweak/Sources" && pwd)
 out=$(mktemp -d "${TMPDIR:-/tmp}/retrine-library.XXXXXX")
 trap 'rm -rf "$out"' EXIT

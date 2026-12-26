@@ -18,5 +18,5 @@ static inline NSArray<SGModRow *> *SGRPageAmbientRows(void) {
         changed(YES);
     });
     beat.waitsOn = speed.waitsOn = SGRKeyPageAmbient;
-    return @[ambient, speed, beat];
+    return @[SGAppliesAtOnce(ambient), SGAppliesAtOnce(speed), SGAppliesAtOnce(beat)];
 }

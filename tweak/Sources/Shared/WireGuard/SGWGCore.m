@@ -7,6 +7,8 @@
 #import "Shared/LyricsSources/LyricsHosts.h"
 #import <Network/Network.h>
 #import <Security/Security.h>
+#import <CommonCrypto/CommonDigest.h>
+#import <CommonCrypto/CommonHMAC.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
@@ -1065,6 +1067,30 @@ static NSString *ReadProfile(OSStatus *outStatus) {
 
 BOOL SGWGCheckProfile(OSStatus *outStatus) { return ReadProfile(outStatus).length > 0; }
 BOOL SGWGHasProfile(void) { return SGWGCheckProfile(NULL); }
+
+NSData *SGWGConnectionIdentity(void) {
+    // Only a process-local comparison token leaves the credential store.
+    static unsigned char salt[CC_SHA256_DIGEST_LENGTH];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ arc4random_buf(salt, sizeof(salt)); });
+    @autoreleasepool {
+        NSString *kind = SGWGSettingKind();
+        NSArray *parts;
+        if ([kind isEqualToString:SGWGKindWireGuard]) {
+            parts = @[kind, ReadProfile(NULL) ?: @""];
+        } else {
+            NSDictionary *proxy = SGWGSettingExternalProxy();
+            NSString *user = proxy[@"username"];
+            NSArray *identity = ProxyIdentity(kind, proxy[@"host"], proxy[@"port"], user);
+            NSString *password = user.length ? ReadProxyPasswordForKind(kind, proxy, NULL) : nil;
+            parts = [identity arrayByAddingObject:password ?: @""];
+        }
+        NSData *data = [NSJSONSerialization dataWithJSONObject:parts options:0 error:NULL];
+        unsigned char token[CC_SHA256_DIGEST_LENGTH];
+        CCHmac(kCCHmacAlgSHA256, salt, sizeof(salt), data.bytes, data.length, token);
+        return [NSData dataWithBytes:token length:sizeof(token)];
+    }
+}
 
 static BOOL ValidEngineAPI(const struct SGWGAPI *api) {
     return api && api->version == SGWGEngineABIVersion && api->size >= sizeof(*api)

@@ -308,7 +308,7 @@ static char kPickerDelegate;
                         publishPhoto(image, brightness);
                         SGLog(@"redesign player: a photo of %lu KB stored for behind the player", (unsigned long)(data.length / 1024));
                     } else if (!stored) {
-                        SGLog(@"redesign player: the picked photo could not be stored: %@", failure);
+                        SGLog(@"redesign player: the picked photo could not be stored: %@", SGErrorCode(failure));
                     }
                     if (done) done(current);
                 });

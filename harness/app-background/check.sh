@@ -27,7 +27,7 @@ xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -isysroot "$SDK" -fobjc-a
     "$HERE/../catalyst-start.c" "$HERE/check.m" "$OUT/SGAppBackground.m" "$OUT/Repaint.m" "$OUT/Amoled.m" \
     -I"$SRC/Native/Album" "$OUT/Album.m" "$SRC/Native/Declutter/Declutter.m" "$SRC/Core/SGBackdrop.m" \
     "$SRC/Shared/AppBackground/SGAppBackgroundView.m" "$SRC/Shared/AppBackground/SGAppBackgroundStore.m" \
-    "$SRC/Shared/AppBackground/SGAppBackgroundPhoto.m" "$SRC/Shared/Player/SGPlayingArtwork.m" \
+    "$SRC/Shared/AppBackground/SGAppBackgroundPhoto.m" "$SRC/Shared/Player/SGPlayingArtwork.m" "$SRC/Shared/Player/PlayerVoice.m" \
     "$SRC/Core/SGViewTree.m" "$SRC/Core/SGLog.m" "$SRC/Core/SGTopController.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework ImageIO \
     -framework Foundation -framework UniformTypeIdentifiers -o "$APP/Contents/MacOS/Background"

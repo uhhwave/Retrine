@@ -2,6 +2,7 @@
 #import "Core/SGPrefs.h"
 #import "Core/SGLocalize.h"
 #import "Settings/SGModPage.h"
+#import "Settings/SGSettingsIndex.h"
 #import "Shared/AdBlock/AdBlock.h"
 #import "Shared/SponsorBlock/SponsorBlock.h"
 #import "../harness-fail.h"
@@ -60,6 +61,18 @@ void CheckSponsorBlockScreens(UIWindow *window) {
     SGModRow *entry = SGSponsorBlockSettingsSection().rows.firstObject;
     HARNESS_CHECK(entry.page && entry.searchIdentifier);
     SGModPage *settings = (SGModPage *)entry.page();
+    SGSettingsIndex *index = [SGSettingsIndex new];
+    [index startWithRoot:settings];
+    for (NSString *title in @[SGL(@"sponsorblock.enable", @"Submit and vote"), SGL(@"sponsorblock.identity", @"Private user ID"),
+                              SGL(@"sponsorblock.paste", @"Use an existing ID"), SGL(@"sponsorblock.reset", @"Reset ID")]) {
+        SGSettingsHit *hit = [index hitsForQuery:title].firstObject;
+        HARNESS_CHECK([hit.title isEqual:title] && hit.place.count);
+    }
+    SGSettingsHit *minimum = [index hitsForQuery:SGL(@"settings.sponsorblock.minimum", @"Minimum segment duration")].firstObject;
+    SGSettingsHit *manual = [index hitsForQuery:SGL(@"settings.sponsorblock.respect", @"Respect manual seeks")].firstObject;
+    HARNESS_CHECK([minimum.place.lastObject isEqual:SGKeySponsorBlockMinimum]);
+    HARNESS_CHECK([manual.place.lastObject isEqual:SGKeySponsorBlockRespectManual]);
+    [index stop];
     renderPage(window.rootViewController, settings);
     SGModRow *categoryLink = nil;
     for (SGModSection *section in settings.sections) for (SGModRow *row in section.rows)

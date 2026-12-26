@@ -13,8 +13,8 @@ void SGNowPlayingSetExtras(NSString *owner, NSDictionary *extras, NSString *titl
 // Recompose the current info with its clock advanced. Main thread.
 void SGNowPlayingResend(NSArray *stale, NSDictionary *overrides);
 
-// Clears the owner's stored extras for a transition to `nextTitle` without resending while the live
-// info still belongs to the outgoing track. Main thread.
+// Retains the outgoing title's extras on fresh writes until the title changes or an unconditional clear.
+// The next title's extras can be set before its first write. Main thread.
 void SGNowPlayingClearExtrasForTrack(NSString *owner, NSString *nextTitle);
 void SGNowPlayingClearExtrasForTrackWithRetire(NSString *owner, NSString *nextTitle, void (^retire)(void));
 

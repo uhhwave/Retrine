@@ -239,20 +239,26 @@ static NSString *textOf(UIView *view) {
     if ([view isKindOfClass:UIButton.class]) return ((UIButton *)view).currentTitle;
     if (![view respondsToSelector:@selector(text)] || [view methodSignatureForSelector:@selector(text)].methodReturnType[0] != '@') return nil;
     id text = ((id (*)(id, SEL))objc_msgSend)(view, @selector(text));
-    return [text isKindOfClass:NSString.class] ? text : nil;
-}
-
-static BOOL isShown(UIView *view) {
-    if (!view.window) return NO;
-    for (UIView *v = view; v; v = v.superview) {
-        if (v.hidden || v.alpha < 0.01) return NO;
-    }
-    CGRect frame = [view convertRect:view.bounds toView:nil];
-    return frame.size.width > 0 && frame.size.height > 0 && CGRectIntersectsRect(frame, view.window.bounds);
+    // A Mod Settings title wearing "New" ends in the capsule's attachment character.
+    return [text isKindOfClass:NSString.class] ? [text stringByReplacingOccurrencesOfString:@"\uFFFC" withString:@""] : nil;
 }
 
 static CGRect screenFrame(UIView *view) {
+    if ([view isKindOfClass:UIWindow.class]) return [(UIWindow *)view convertRect:view.bounds toWindow:nil];
     return [view.window convertRect:[view convertRect:view.bounds toView:nil] toWindow:nil];
+}
+
+static BOOL isShown(UIView *view) {
+    for (UIView *v = view; v; v = v.superview) {
+        if (v.hidden || v.alpha < 0.01) return NO;
+    }
+    if ([view isKindOfClass:UIWindow.class]) {
+        UIWindowScene *scene = ((UIWindow *)view).windowScene;
+        return scene && !CGRectIsEmpty(view.bounds) && CGRectIntersectsRect(screenFrame(view), scene.screen.bounds);
+    }
+    if (!view.window) return NO;
+    CGRect frame = [view convertRect:view.bounds toView:nil];
+    return frame.size.width > 0 && frame.size.height > 0 && CGRectIntersectsRect(frame, view.window.bounds);
 }
 
 static CGPoint screenCenter(UIView *view) {

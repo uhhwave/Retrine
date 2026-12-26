@@ -103,6 +103,8 @@ class LocalPathsTests(unittest.TestCase):
         self.assertEqual(local_paths.resolve_local_file(self.worktree, ".signing.env"), self.main / ".signing.env")
         self.assertEqual(local_paths.resolve_default_ipa(self.worktree, "Spotify-9.2.2.ipa"), ipa_922)
         self.assertEqual(local_paths.resolve_default_ipa(self.worktree), ipa_920)
+        with self.assertRaisesRegex(ValueError, "select one with IPA="):
+            local_paths.resolve_default_ipa(self.worktree, "Spotify-9.2.6.ipa")
         self.assertEqual(local_paths.resolve_ipa_dir(self.worktree), self.main / "ipa")
 
         cli = subprocess.run(
@@ -596,6 +598,12 @@ if "install" in sys.argv:
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertFalse(target.exists())
         self.assertTrue((sibling / "delta").is_file())
+
+    def test_install_prefixed_wildcard_uses_a_child_bundle(self):
+        env, *_ = self.install_fixture()
+        proc = self.run_install(env, STUB_APP_ID="com.example.*")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("signing as com.example.client", proc.stdout)
 
     def test_install_wildcard_uses_app_and_ipa_info(self):
         env, *_ = self.install_fixture()

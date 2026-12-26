@@ -2,6 +2,7 @@
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Player/PlayerVoice.h"
 #import "Redesigned/Lyrics/LyricsSourceControl.h"
 
 NSString *SGURIString(id uri) { return uri; }

@@ -3,6 +3,7 @@
 #import "Shared/LyricsSources/LyricsSources.h"
 #import "Core/SGLog.h"
 #import "Core/SGFileHash.h"
+#import "Core/SGFolderLimit.h"
 #import "Core/SGDataRoot.h"
 #import <math.h>
 #import <sys/stat.h>
@@ -16,6 +17,7 @@ static const NSUInteger kStoreDepth = 32;
 // Optional provider metadata is independently bounded: damage must not hide the lyrics.
 static const NSUInteger kOptionalTextBytes = 64 * 1024;
 static const NSUInteger kCreditLinkCount = 32;
+static const NSUInteger kMatcherForms = 2;
 
 static NSString *optionalText(id value) {
     if (![value isKindOfClass:NSString.class] || ![value length]
@@ -237,6 +239,78 @@ static NSURL *fileFor(NSString *track) {
     return [directory() URLByAppendingPathComponent:[key stringByAppendingPathExtension:@"plist"]];
 }
 
+static NSURL *responseFolder(void) {
+    return [directory() URLByAppendingPathComponent:@"Responses" isDirectory:YES];
+}
+
+static NSURL *responseFile(NSString *track) {
+    return [responseFolder() URLByAppendingPathComponent:fileFor(track).lastPathComponent];
+}
+
+static NSDictionary *readResponse(NSString *track) {
+    NSURL *file = responseFile(track);
+    NSNumber *size;
+    [file getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+    if (!size || size.unsignedLongLongValue > sg_byteCap) return nil;
+    NSDictionary *saved = [NSDictionary dictionaryWithContentsOfURL:file error:nil];
+    if (![SGLyricsField(saved, @"track") isEqual:track]) return nil;
+    SGFileUsed(file);
+    return saved;
+}
+
+static void saveResponse(NSString *track, NSString *key, NSDictionary *value) {
+    NSMutableDictionary *record = [readResponse(track) mutableCopy];
+    if (!value && !record[key]) return;
+    if (!record) record = [@{@"track":track} mutableCopy];
+    record[key] = value;
+    NSURL *file = responseFile(track);
+    if (record.count == 1) {
+        [NSFileManager.defaultManager removeItemAtURL:file error:nil];
+        return;
+    }
+    NSURL *folder = file.URLByDeletingLastPathComponent;
+    NSError *error = nil;
+    if (![NSFileManager.defaultManager createDirectoryAtURL:folder withIntermediateDirectories:YES attributes:nil error:&error] ||
+        ![folder setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:&error] ||
+        ![record writeToURL:file error:&error]) {
+        SGLog(@"lyrics store: response write failed: %@", SGErrorCode(error));
+        return;
+    }
+    SGFolderTrim(folder, sg_byteCap, nil);
+}
+
+void SGLyricsStoreSaveMiss(NSString *track, NSArray *selection, NSArray *askedAs, BOOL instrumental) {
+    if (!SGLyricsIsSpotifyTrackID(track) || !askedAs) return;
+    NSDictionary *miss = @{@"selection":selection, @"askedAs":askedAs, @"at":NSDate.date,
+        @"version":@SG_VERSION, @"instrumental":@(instrumental)};
+    dispatch_async(storeQueue(), ^{ saveResponse(track, @"miss", miss); });
+}
+
+void SGLyricsStoreDropMiss(NSString *track) {
+    if (!SGLyricsIsSpotifyTrackID(track)) return;
+    dispatch_async(storeQueue(), ^{ saveResponse(track, @"miss", nil); });
+}
+
+void SGLyricsCacheSaveTranslations(NSString *track, NSString *language, NSDictionary *byLine, NSDate *fetchedAt) {
+    if (!SGLyricsIsSpotifyTrackID(track) || !language.length || !byLine || !fetchedAt) return;
+    NSDictionary *translations = @{@"language":language, @"byLine":[byLine copy], @"at":fetchedAt};
+    dispatch_async(storeQueue(), ^{ saveResponse(track, @"translations", translations); });
+}
+
+void SGLyricsCacheReadTranslations(NSString *track, NSString *language, void (^done)(NSDictionary *, NSDate *, BOOL)) {
+    if (!SGLyricsIsSpotifyTrackID(track)) { done(nil, nil, NO); return; }
+    dispatch_async(storeQueue(), ^{
+        NSDictionary *saved = SGLyricsField(readResponse(track), @"translations");
+        NSDictionary *lines = SGLyricsField(saved, @"byLine");
+        NSDate *date = SGLyricsField(saved, @"at");
+        if (![lines isKindOfClass:NSDictionary.class] || ![language isEqual:saved[@"language"]] ||
+            ![date isKindOfClass:NSDate.class]) lines = nil;
+        for (id key in lines) if (![lines[key] isKindOfClass:NSString.class]) { lines = nil; break; }
+        BOOL expired = lines && fabs([NSDate.date timeIntervalSinceDate:date]) >= (lines.count ? SGLyricsRefreshSeconds : SGLyricsMissSeconds);
+        dispatch_async(dispatch_get_main_queue(), ^{ done(lines, lines ? date : nil, expired); });
+    });
+}
+
 static NSMutableDictionary<NSString *, NSMutableDictionary *> *sg_files;
 static unsigned long long sg_bytes;
 static NSUInteger sg_entries;
@@ -367,6 +441,7 @@ static BOOL isAutomaticEntry(NSMutableDictionary *entry) {
     struct stat after;
     if (stat(url.fileSystemRepresentation, &after) != 0 || ![fileIdentity(after) isEqual:identity]) return NO;
     BOOL automatic = [plist[@"automatic"] boolValue];
+    entry[@"sourceChoice"] = optionalText(plist[@"sourceChoice"]);
     entry[@"automatic"] = @(automatic);
     entry[@"identity"] = identity;
     return automatic;
@@ -465,13 +540,23 @@ static void save(NSString *track, NSArray<SGKaraokeLine *> *lines, NSString *cre
         record[@"fetchedAt"] = origin.fetchedAt;
         if (origin.cachePolicy) record[@"policy"] = origin.cachePolicy;
     }
-    if (origin.sourceChoice) record[@"sourceChoice"] = origin.sourceChoice;
-    if (origin.starsAskAgain) record[@"starsAskAgain"] = origin.starsAskAgain;
+    if (origin.sourceChoice) {
+        record[@"sourceChoice"] = origin.sourceChoice;
+        record[@"fetchedAt"] = origin.fetchedAt ?: NSDate.date;
+    }
+    if (origin.askedAs) record[@"askedAs"] = origin.askedAs;
+    if (origin.communityAt) record[@"communityAt"] = origin.communityAt;
+    if (origin.starsAskAgain) {
+        record[@"starsAskAgain"] = origin.starsAskAgain;
+        record[@"starsMatcher"] = @(kMatcherForms);
+    }
     if (origin.lineSource) record[@"lineSource"] = origin.lineSource;
+    if (origin.seconds > 0 && origin.seconds <= SGKaraokeMaxTimeMs / 1000)
+        record[@"recordingSeconds"] = @(origin.seconds);
     if (origin.recordID) record[@"recordID"] = origin.recordID;
-    if (origin && !origin.destination) origin.destination = SGLyricsStoreNewDestination();
-    SGLyricsDiskRecord *destination = origin.destination;
-    SGLyricsLease *parent = origin.walkLease == lease ? nil : origin.walkLease;
+    if (!pixie && origin && !origin.destination) origin.destination = SGLyricsStoreNewDestination();
+    SGLyricsDiskRecord *destination = pixie ? nil : origin.destination;
+    SGLyricsLease *parent = pixie || origin.walkLease == lease ? nil : origin.walkLease;
     NSArray *links = encodeLinks(creditLinks);
     if (links) record[@"creditLinks"] = links;
     if (required) record[@"creditRequired"] = @YES;
@@ -481,7 +566,7 @@ static void save(NSString *track, NSArray<SGKaraokeLine *> *lines, NSString *cre
         if (!lease.isCurrent) return;
         NSError *error = nil;
         NSData *data = record ? dataForRecord(record, &error) : nil;
-        if (!data) { SGLog(@"lyrics store: write failed (encode): %@", error); return; }
+        if (!data) { SGLog(@"lyrics store: write failed (encode): %@", SGErrorCode(error)); return; }
         // A single oversized track cannot be kept, even in an empty store.
         if (data.length > sg_byteCap || !sg_countCap) { outcome = SGBulkCapacity; return; }
         NSURL *url = fileFor(track);
@@ -493,6 +578,10 @@ static void save(NSString *track, NSArray<SGKaraokeLine *> *lines, NSString *cre
             if (!inventory()) return NO;
             NSMutableDictionary *old = sg_files[url.lastPathComponent];
             replacing = old != nil;
+            if (replacing && !pixie && !origin.sourceChoice && !origin.recordID) {
+                isAutomaticEntry(old);
+                if (old[@"sourceChoice"]) return NO;
+            }
             if (replacing && pixie && (mode != SGAutomaticRefresh || !isAutomaticEntry(old))) {
                 outcome = SGBulkAlreadyPresent;
                 return NO;
@@ -513,12 +602,12 @@ static void save(NSString *track, NSArray<SGKaraokeLine *> *lines, NSString *cre
         NSURL *staged = [directory() URLByAppendingPathComponent:@".pending"];
         if (![NSFileManager.defaultManager createDirectoryAtURL:directory() withIntermediateDirectories:YES attributes:nil error:&error]
             || ![directory() setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:&error]) {
-            SGLog(@"lyrics store: directory unavailable: %@", error);
+            SGLog(@"lyrics store: directory unavailable: %@", SGErrorCode(error));
             return;
         }
         if (sg_stamp.st_ino) checkMutationStart();
         if (![data writeToURL:staged options:0 error:&error]) {
-            SGLog(@"lyrics store: write failed: %@", error);
+            SGLog(@"lyrics store: write failed: %@", SGErrorCode(error));
             [NSFileManager.defaultManager removeItemAtURL:staged error:nil];
             return;
         }
@@ -561,11 +650,13 @@ static void save(NSString *track, NSArray<SGKaraokeLine *> *lines, NSString *cre
         if (stagedStatOK && stat(url.fileSystemRepresentation, &published) == 0
             && [fileIdentity(published) isEqual:fileIdentity(next)]) {
             entry[@"automatic"] = @(pixie);
+            entry[@"sourceChoice"] = record[@"sourceChoice"];
             entry[@"identity"] = fileIdentity(published);
         }
         sg_bytes = bytes;
         sg_files[url.lastPathComponent] = entry;
         publishedMutation(replacing ? -1 : 0);
+        if (SGLyricsIsSpotifyTrackID(track)) saveResponse(track, @"miss", nil);
         if (victims) {
             NSUInteger removed = 0;
             NSUInteger countLimit = prunePlayback ? sg_countCap * 9 / 10 : sg_countCap;
@@ -598,7 +689,7 @@ void SGLyricsStoreSaveAnswer(NSString *track, NSArray<SGKaraokeLine *> *lines, N
 }
 
 void SGLyricsStoreSaveAutomatic(NSString *track, SGLyricsResult *result, SGLyricsLease *lease, BOOL refresh, void (^done)(SGBulkWrite)) {
-    save(track, result.karaokeLines, result.provider, result.creditLinks, result.creditRequired, nil, lease,
+    save(track, result.karaokeLines, result.provider, result.creditLinks, result.creditRequired, result, lease,
          refresh ? SGAutomaticRefresh : SGAutomaticFill, nil, done);
 }
 
@@ -677,6 +768,38 @@ NSArray<SGKaraokeLine *> *SGLyricsProviderTranslationsForLanguage(NSArray<SGKara
     return filtered ? [filtered copy] : lines;
 }
 
+static NSArray *validNames(id names) {
+    return [names isKindOfClass:NSArray.class] && [names count] == 3 &&
+        optionalText(names[0]) && optionalText(names[1]) && integer(names[2], 0, SGKaraokeMaxTimeMs / 1000) ? names : nil;
+}
+
+static void updatePick(NSString *track, NSString *source) {
+    dispatch_async(storeQueue(), ^{
+        NSURL *url = fileFor(track);
+        if (!inventory()) return;
+        NSMutableDictionary *entry = sg_files[url.lastPathComponent];
+        if (!entry) return;
+        isAutomaticEntry(entry);
+        if (!entry[@"sourceChoice"] || (source && ![source isEqual:entry[@"sourceChoice"]])) return;
+        if (!source) {
+            if (removeFile(url)) changed(track);
+            return;
+        }
+        NSMutableDictionary *record = [[NSDictionary dictionaryWithContentsOfURL:url error:nil] mutableCopy];
+        NSDate *missed = record[@"pickMissedAt"];
+        if ([missed isKindOfClass:NSDate.class]) {
+            if (-missed.timeIntervalSinceNow >= SGLyricsMissSeconds && removeFile(url)) changed(track);
+        } else {
+            record[@"pickMissedAt"] = NSDate.date;
+            NSData *data = [NSPropertyListSerialization dataWithPropertyList:record format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+            if (data.length && data.length <= sg_byteCap && [data writeToURL:url atomically:YES]) unknownMutation();
+        }
+    });
+}
+
+void SGLyricsStoreDropPick(NSString *track) { updatePick(track, nil); }
+void SGLyricsStorePickMissed(NSString *track, NSString *key) { updatePick(track, key); }
+
 void SGLyricsStoreLoad(NSString *track, void (^done)(NSArray<SGKaraokeLine *> *, NSString *, SGLyricsResult *)) {
     dispatch_async(storeQueue(), ^{
         NSURL *url = track.length ? fileFor(track) : nil;
@@ -694,8 +817,16 @@ void SGLyricsStoreLoad(NSString *track, void (^done)(NSArray<SGKaraokeLine *> *,
             metadata.creditLinks = decodeLinks(record[@"creditLinks"]);
             metadata.creditRequired = integer(record[@"creditRequired"], 0, 1) && [record[@"creditRequired"] boolValue];
             metadata.sourceChoice = optionalText(record[@"sourceChoice"]);
+            metadata.askedAs = validNames(record[@"askedAs"]);
+            if (metadata.sourceChoice) {
+                if ([record[@"fetchedAt"] isKindOfClass:NSDate.class]) metadata.fetchedAt = record[@"fetchedAt"];
+                if ([record[@"pickMissedAt"] isKindOfClass:NSDate.class]) metadata.pickMissedAt = record[@"pickMissedAt"];
+            }
             metadata.lineSource = optionalText(record[@"lineSource"]);
-            if ([record[@"starsAskAgain"] isKindOfClass:NSDate.class]) metadata.starsAskAgain = record[@"starsAskAgain"];
+            if (integer(record[@"recordingSeconds"], 1, SGKaraokeMaxTimeMs / 1000))
+                metadata.seconds = [record[@"recordingSeconds"] integerValue];
+            if ([record[@"starsMatcher"] isEqual:@(kMatcherForms)] && [record[@"starsAskAgain"] isKindOfClass:NSDate.class])
+                metadata.starsAskAgain = record[@"starsAskAgain"];
             metadata.recordID = [record[@"recordID"] isKindOfClass:NSNumber.class] ? record[@"recordID"] : nil;
             struct stat identity;
             metadata.destination = [SGLyricsDiskRecord new];
@@ -704,7 +835,7 @@ void SGLyricsStoreLoad(NSString *track, void (^done)(NSArray<SGKaraokeLine *> *,
             BOOL identified = stat(url.fileSystemRepresentation, &identity) == 0;
             if (identified) metadata.destination.identity = identity;
             NSArray *tuple = record[@"selection"];
-            if (identified && !record[@"automatic"] && !metadata.sourceChoice && !metadata.recordID &&
+            if (identified && !metadata.sourceChoice && !metadata.recordID &&
                 [tuple isKindOfClass:NSArray.class] && tuple.count == 4 && [tuple[0] isKindOfClass:NSArray.class] &&
                 [record[@"fetchedAt"] isKindOfClass:NSDate.class]) {
                 BOOL valid = YES;
@@ -716,6 +847,22 @@ void SGLyricsStoreLoad(NSString *track, void (^done)(NSArray<SGKaraokeLine *> *,
                     metadata.fetchedAt = record[@"fetchedAt"];
                     if (record[@"policy"]) metadata.cachePolicy = optionalText(record[@"policy"]) ?: @"";
                 }
+            }
+            metadata.legacyAutomatic = [record[@"automatic"] isEqual:@YES] && !metadata.selection;
+            if ([record[@"communityAt"] isKindOfClass:NSDate.class]) metadata.communityAt = record[@"communityAt"];
+        }
+        if (!lines && SGLyricsIsSpotifyTrackID(track)) {
+            NSDictionary *miss = readResponse(track)[@"miss"];
+            NSDate *at = SGLyricsField(miss, @"at");
+            if ([at isKindOfClass:NSDate.class] && fabs(at.timeIntervalSinceNow) < SGLyricsMissSeconds &&
+                [miss[@"version"] isEqual:@SG_VERSION] && validNames(miss[@"askedAs"]) &&
+                [miss[@"selection"] isKindOfClass:NSArray.class] && integer(miss[@"instrumental"], 0, 1)) {
+                metadata = SGLyricsResult.new;
+                metadata.catalogMiss = YES;
+                metadata.selection = miss[@"selection"];
+                metadata.askedAs = miss[@"askedAs"];
+                metadata.fetchedAt = at;
+                metadata.instrumental = [miss[@"instrumental"] boolValue];
             }
         }
         NSDate *now = NSDate.date;
@@ -733,14 +880,27 @@ void SGLyricsStoreLoad(NSString *track, void (^done)(NSArray<SGKaraokeLine *> *,
 void SGLyricsStoreDelete(NSString *track) {
     if (!track.length) return;
     dispatch_async(storeQueue(), ^{
+        [NSFileManager.defaultManager removeItemAtURL:responseFile(track) error:nil];
         inventory();
         if (removeFile(fileFor(track))) { changed(track); SGLog(@"lyrics store: deleted track"); }
     });
 }
 
+static unsigned long long storedBytes(void) {
+    unsigned long long bytes = inventory() ? sg_bytes : 0;
+    NSArray *files = [NSFileManager.defaultManager contentsOfDirectoryAtURL:responseFolder()
+        includingPropertiesForKeys:@[NSURLFileSizeKey] options:NSDirectoryEnumerationSkipsHiddenFiles error:nil];
+    for (NSURL *url in files) {
+        NSNumber *size;
+        [url getResourceValue:&size forKey:NSURLFileSizeKey error:nil];
+        bytes += size.unsignedLongLongValue;
+    }
+    return bytes;
+}
+
 void SGLyricsStoreSize(void (^done)(unsigned long long)) {
     dispatch_async(storeQueue(), ^{
-        unsigned long long bytes = inventory() ? sg_bytes : 0;
+        unsigned long long bytes = storedBytes();
         dispatch_async(dispatch_get_main_queue(), ^{ done(bytes); });
     });
 }
@@ -749,11 +909,11 @@ void SGLyricsStoreDeleteAll(void (^done)(unsigned long long)) {
     dispatch_async(storeQueue(), ^{
         NSError *error;
         BOOL deleted = [NSFileManager.defaultManager removeItemAtURL:directory() error:&error];
-        SGLog(@"lyrics store: delete saved lyrics: %@", deleted ? @"done" : error.localizedDescription);
+        SGLog(@"lyrics store: delete saved lyrics: %@", deleted ? @"done" : SGErrorCode(error));
         sg_lastPrune = 0;
         changed(nil);
         sg_files = nil;
-        unsigned long long bytes = inventory() ? sg_bytes : 0;
+        unsigned long long bytes = storedBytes();
         dispatch_async(dispatch_get_main_queue(), ^{ if (done) done(bytes); });
     });
 }

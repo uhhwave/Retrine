@@ -7,6 +7,10 @@
 @end
 
 extern void (^SGSettingsBarLayout)(SGPage *page);
+void SGPageLoads(UITableViewController *page);
+void SGPageAppears(UITableViewController *page);
+void SGPageGoes(UITableViewController *page);
+BOOL SGIsPage(id object);
 
 // Registers SGPage as one of Spotify's pages; called once, from the settings hook's %ctor.
 void SGRegisterPages(void);

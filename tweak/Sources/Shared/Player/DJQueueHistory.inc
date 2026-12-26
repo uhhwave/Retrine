@@ -187,7 +187,7 @@ static void leaveDJ(void) {
     cancelDJTransition(); clearSetRows(); clearSavedSession();
     hideNextDJSet(sQueuePageView);
     for (UIView *view in sAvatarViews.allObjects) [view removeFromSuperview];
-    [sAvatarViews removeAllObjects]; sCardAvatar = nil; sCardTitle = sCardAvatarURL = nil;
+    [sAvatarViews removeAllObjects]; sCardAvatar = nil; sCardTitle = sCardAvatarURL = sAvatarFailedFor = nil;
     [sNamed removeAllObjects]; [sArtists removeAllObjects]; [sNameAsked removeAllObjects]; [sNameFailed removeAllObjects];
     sWrapper = nil; sSetDeterminate = NO; sessionPlayer = nil; sessionContext = nil;
     sAcceptedRevision = nil; sAcceptedTrack = nil;

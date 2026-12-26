@@ -13,6 +13,7 @@
 #import "Native/Player/NowPlaying.h"
 #import "Native/Appearance/Appearance.h"
 #import "Core/SGBackdrop.h"
+#import "Core/SGPrefs.h"
 #import "Shared/Gestures/Gestures.h"
 #import "../harness-fail.h"
 #import "../sponsorblock/markers-check.h"
@@ -377,6 +378,48 @@ static void runSponsorBlockChecks(UIWindow *window) {
     exit(SBMarksRun(slider, @"native", nil, shots) ? 1 : 0);
 }
 
+@interface HarnessConnectButton : UIView @end
+@implementation HarnessConnectButton @end
+@interface HarnessEncoreButton : UIView @end
+@implementation HarnessEncoreButton @end
+@interface HarnessQueueButton : UIView @end
+@implementation HarnessQueueButton @end
+
+static void runFooterChecks(UIWindow *window) {
+    NSArray *keys = @[SGHideConnect, SGHideShare, SGHideQueue];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSDictionary *saved = defaults.dictionaryRepresentation;
+    for (NSString *key in keys) {
+        for (NSString *choice in keys) SGSetEnabled(choice, [choice isEqual:key]);
+        UIViewController *unit = [_TtC20NowPlaying_ModesImpl18FooterElementsUnit new];
+        unit.view.frame = CGRectMake(0, 600, 402, 44);
+        NSArray<UIView *> *buttons = @[[HarnessConnectButton new], [HarnessEncoreButton new], [HarnessQueueButton new]];
+        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[buttons[0], [UIView new], buttons[1], buttons[2]]];
+        row.translatesAutoresizingMaskIntoConstraints = NO;
+        [unit.view addSubview:row];
+        [NSLayoutConstraint activateConstraints:@[
+            [row.leadingAnchor constraintEqualToAnchor:unit.view.leadingAnchor constant:10],
+            [row.trailingAnchor constraintEqualToAnchor:unit.view.trailingAnchor constant:-10],
+            [row.topAnchor constraintEqualToAnchor:unit.view.topAnchor], [row.heightAnchor constraintEqualToConstant:44],
+            [buttons[0].widthAnchor constraintEqualToConstant:153], [buttons[1].widthAnchor constraintEqualToConstant:44],
+            [buttons[2].widthAnchor constraintEqualToConstant:47]]];
+        [window addSubview:unit.view];
+        [unit.view layoutIfNeeded];
+        BOOL correct = YES;
+        for (NSUInteger i = 0; i < buttons.count; i++) {
+            BOOL visible = ![keys[i] isEqual:key];
+            correct &= buttons[i].alpha == visible && buttons[i].userInteractionEnabled == visible;
+        }
+        check([@"first footer layout: " stringByAppendingString:key], correct, buttons.description);
+        [unit.view removeFromSuperview];
+    }
+    for (NSString *key in keys) {
+        if (saved[key]) [defaults setObject:saved[key] forKey:key];
+        else [defaults removeObjectForKey:key];
+    }
+    SGPrefsChanged();
+}
+
 @interface Delegate : UIResponder <UIApplicationDelegate>
 @property (nonatomic, strong) UIWindow *window;
 @end
@@ -409,6 +452,7 @@ static void runSponsorBlockChecks(UIWindow *window) {
             checkCardRange(self.window);
         }
         runCoverChecks(self.window);
+        runFooterChecks(self.window);
         NSLog(@"[harness] native player checks: %lu of %lu right -- %@", (unsigned long)sg_right, (unsigned long)sg_checks,
               sg_right == sg_checks ? @"PASS" : @"FAIL");
         exit(sg_right == sg_checks ? 0 : 1);

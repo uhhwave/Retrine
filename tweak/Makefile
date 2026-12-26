@@ -56,7 +56,7 @@ spotifyglass_CFLAGS += -DSG_DRIVER=$(SG_DRIVER)
 spotifyglass_FRAMEWORKS := UIKit CoreBluetooth QuartzCore UniformTypeIdentifiers PhotosUI MediaPlayer CoreImage AudioToolbox AVFoundation AVKit CoreMedia CoreVideo CoreHaptics Accelerate CoreMotion CoreML CoreText OSLog Metal ReplayKit
 # zlib unpacks KuGou's KRC lyrics (Shared/LyricsSources/KuGou.m).
 spotifyglass_LIBRARIES := z sqlite3
-spotifyglass_FRAMEWORKS += Vision ImageIO NaturalLanguage
+spotifyglass_FRAMEWORKS += Vision ImageIO NaturalLanguage Network Security
 # Runtime swizzling instead of Substrate so the dylib has no extra dependency inside the IPA.
 spotifyglass_LOGOS_DEFAULT_GENERATOR := internal
 
@@ -68,6 +68,9 @@ SG_AUDIO := ../vendor/audio
 spotifyglass_OBJ_FILES := $(SG_AUDIO)/build/ios/libsgaudio.a
 Sources/Shared/AudioEffects/SGDSPCrossfeed.m_CFLAGS := -isystem $(SG_AUDIO)/libbs2b
 Sources/Shared/AudioEffects/SGDSPLiveprog.m_CFLAGS := -isystem $(SG_AUDIO)/wdl/eel2
+
+after-stage::
+	@cp ../vendor/zsign/LICENSE "$(THEOS_STAGING_DIR)$(THEOS_PACKAGE_INSTALL_PREFIX)/Library/Application Support/Retrine.bundle/Zsign-LICENSE.txt"
 
 CLOVER ?= 1
 ifeq ($(CLOVER),1)
@@ -88,7 +91,7 @@ spotifyglass_FILES := $(filter-out Sources/Shared/ShaderPort/% Sources/Redesigne
 endif
 
 ifeq ($(WIREGUARD),1)
-spotifyglass_FRAMEWORKS += Network Security CoreFoundation
+spotifyglass_FRAMEWORKS += CoreFoundation
 SG_WIREGUARD_DYLIB := ../WireGuard/build/libsgwg.dylib
 SG_WIREGUARD_DEPS := Sources/Shared/WireGuard/SGWGBridge.h $(shell find ../WireGuard -path ../WireGuard/build -prune -o -type f \( -name '*.go' -o -name '*.c' -o -name '*.h' -o -name 'go.mod' -o -name 'go.sum' -o -name 'build-ios.sh' \) -print | sort)
 spotifyglass.all.tweak.variables: $(SG_WIREGUARD_DYLIB)

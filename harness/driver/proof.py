@@ -126,6 +126,11 @@ phone("settings.open")
 check(phone("state")["top"] == "HarnessSettings", "settings.open: Retrine Settings is pushed")
 check(phone("settings.page", "Row 33")["ok"] and phone("wait", "--log", "harness: settings row Row 33")["ok"],
       "settings.page: a row below the fold is scrolled to and tapped")
+window = phone("find", "--class", "HarnessWindow")["views"][0]
+x, y, width, height = window["frame"]
+check(window["shown"] is True and width > 0 and height > 0
+      and "HarnessWindow {{%d, %d}, {%d, %d}}" % (x, y, width, height) in phone("tree"),
+      f"find: HarnessWindow is shown with the tree's frame ({window['frame']}, shown={window['shown']})")
 
 check(phone("tap", "--id", "nope")["error"] == "no view matches id=nope", "tap: a missing view is an error, not a crash")
 
@@ -141,7 +146,7 @@ try:
     end = time.monotonic() + 60
     while not (gate / "entered").exists():
         if time.monotonic() >= end:
-            raise RuntimeError("driver did not inspect the window while waiting")
+            raise RuntimeError("driver did not inspect the settings table while waiting")
         time.sleep(0.02)
     check("== window" in phone("tree") and waiting.is_alive(), "the tree is served while a wait runs")
 finally:
@@ -150,7 +155,8 @@ finally:
     (gate / "release").unlink()
     (gate / "entered").unlink(missing_ok=True)
     gate.rmdir()
-check(reply and reply[0]["ok"], "releasing the window identifier completed the pending wait")
+check(reply and reply[0]["ok"] and reply[0]["view"]["shown"] and reply[0]["view"]["id"] == "overlap-finished",
+      "releasing the settings table identifier completed the pending wait with a shown view")
 
 print("done," , "all passed" if not failures else f"{failures} failed")
 sys.exit(1 if failures else 0)

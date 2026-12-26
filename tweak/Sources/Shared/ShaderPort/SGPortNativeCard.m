@@ -1,6 +1,6 @@
 // Portions adapted from SpyGdev/Clover, commit c259ed9d9b3ccd7a41011f5e074bc5ec5693838c (GPL-3.0).
 #import "SGPortNativeCard.h"
-#import "Core/SGCore.h"
+#import "SGShaderPort.h"
 
 @implementation SGPortNativeCard {
     SGPortCardDrawing *_drawing;
@@ -11,7 +11,6 @@
     if ((self = [super init])) {
         _cover = cover;
         _dimArtwork = dimArtwork;
-        NSURL *fonts = [SGResourceBundle().resourceURL URLByAppendingPathComponent:@"CloverShaders/Fonts" isDirectory:YES];
         _drawing = [[SGPortCardDrawing alloc] initWithStyle:style dimArtwork:dimArtwork cover:^CGImageRef{
             // Most covers already have upright CGImage backing. Normalize
             // other orientations once on the worker, only when requested.
@@ -29,7 +28,7 @@
                 }];
             }
             return upright.CGImage ? CGImageRetain(upright.CGImage) : NULL;
-        } title:title artist:artist album:album fontsURL:fonts];
+        } title:title artist:artist album:album fontFolders:SGShaderPortFontFolders()];
     }
     return self;
 }

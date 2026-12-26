@@ -17,6 +17,8 @@
 // Connect shows Spotify's own glyph again, Lyrics and Queue draw Spotify's Encore glyphs (SGRPlayerFooterGlyph; the
 // DJ's footer has no queue control of Spotify's to give back), and the mask and the waveform come out for the disc.
 #import "Core/SGCore.h"
+#import "Shared/Player/PlayerState.h"
+#import "Shared/VitrineDJ/VitrineDJ.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Player.h"
 
@@ -248,6 +250,24 @@ static void styleFooter(UIViewController *unit) {
 
 #pragma mark - hooks
 
+@interface SGRDJRefusal : NSObject <SGPlayerStateObserver>
+@end
+
+@implementation SGRDJRefusal {
+    SGRGlyphButton *_button;
+}
+- (void)playerStateDidChange:(SPTPlayerState *)state {
+    if (!SGVitrineDJCanRefuse()) {
+        _button = nil;
+    } else if (!_button) {
+        _button = [SGRGlyphButton buttonWithSymbol:@"xmark" pointSize:kFooterGlyphSize title:SGL(@"settings.dj.retrine.refuse", @"Not this song")];
+        _button.accessibilityIdentifier = @"retrine.player.refuse";
+        _button.onTap = ^{ SGVitrineDJRefuse(); };
+    }
+    SGRPlayerTitleSetDJRefuse(_button);
+}
+@end
+
 // Groups only, installed when the build has the DJ's classes.
 %group SGRDJHeadHooks
 %hook SGRDJHeadUnit
@@ -269,6 +289,11 @@ static void styleFooter(UIViewController *unit) {
 
 %ctor {
     if (!SGRedesignedUI()) return;
+    if (SGVitrineDJOn()) {
+        static SGRDJRefusal *watch;
+        watch = [SGRDJRefusal new];
+        SGAddPlayerStateObserver(watch);
+    }
     Class head = SGRDJClass(@"DJMHeadUnitViewController");
     if (head) {
         %init(SGRDJHeadHooks, SGRDJHeadUnit = head);

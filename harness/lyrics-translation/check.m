@@ -161,6 +161,12 @@ SGModRow *SGPageRow(NSString *t, UIViewController *(^page)(void)) { SGModRow *r 
 @implementation SGLyricsResult
 @end
 void SGLyricsNoteReply(NSURLResponse *response, NSError *error) {}
+static NSDictionary *communityTranslation;
+BOOL SGOptionalWorkPathKnownUnsatisfied(void) { return communityTranslation != nil; }
+void SGLyricsCacheReadTranslations(NSString *track, NSString *language, void (^done)(NSDictionary *, NSDate *, BOOL)) {
+    done([language isEqual:@"en"] ? communityTranslation : nil, NSDate.date, NO);
+}
+void SGLyricsCacheSaveTranslations(NSString *track, NSString *language, NSDictionary *lines, NSDate *fetchedAt) {}
 SGLyricsResult *SGLyricsPlainResult(NSArray<NSString *> *rows) { return nil; }
 static NSString *testLanguage;
 NSString *SGLyricsTranslationLanguage(void) { return testLanguage; }
@@ -753,7 +759,11 @@ int main(int argc, const char **argv) {
                                                                   @[@"Où est l'amour ?", @"Yeah", @"Rien", @""]);
         CHECK(lines.count >= 3);
         lines[2].translation = @"Nothing";
-        NSDictionary *byLine = @{SGMusixmatchLineKey(@"ou est L'AMOUR"): @"Where is love?", SGMusixmatchLineKey(@"rien"): @"None"};
+        communityTranslation = @{SGMusixmatchLineKey(@"ou est L'AMOUR"): @"Where is love?", SGMusixmatchLineKey(@"rien"): @"None"};
+        __block NSDictionary *byLine;
+        SGMusixmatchTranslations(@"0123456789ABCDEFGHIJKL", @"en", ^(NSDictionary *answer) { byLine = answer; });
+        waitFor(^BOOL { return byLine != nil; });
+        communityTranslation = nil;
         NSArray<SGKaraokeLine *> *translated = SGMusixmatchTranslatedLines(lines, byLine);
         CHECK(translated && translated != lines && translated.count == lines.count);
         CHECK([translated[0].translation isEqualToString:@"Where is love?"] && translated[0] != lines[0]);

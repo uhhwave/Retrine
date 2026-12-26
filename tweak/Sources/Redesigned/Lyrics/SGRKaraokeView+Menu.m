@@ -221,7 +221,7 @@ static NSArray<NSString *> *textsOf(NSArray<SGKaraokeLine *> *lines) {
     [groups addObject:songLanguage];
     [groups addObject:tools];
     _extras.menu = [UIMenu menuWithChildren:groups];
-    _extrasBox.hidden = NO;
+    _extrasBox.hidden = _lines && !_languageReady && translatable && !SGHidden(SGKeyLyricsTranslateEverySong);
     [self refreshTranslationStatus];
     [self setNeedsLayout];
 }

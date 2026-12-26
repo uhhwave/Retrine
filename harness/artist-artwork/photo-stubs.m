@@ -5,6 +5,7 @@
 #import "../shared/no-artist-profile.h"
 #import "../shared/no-music-spectrum.h"
 #import "Redesigned/Kit/SGRHeaderInfo.h"
+void SGRObserveVisibilityForKey(UIView *view, const void *key, dispatch_block_t changed) {}
 #if __has_include("ArtistLogoBinding.h")
 #import "ArtistLogoBinding.h"
 @implementation SGRArtistLogoBinding
@@ -25,6 +26,8 @@ UIViewController *SGTopController(void) { return nil; }
 void SGPresentDark(UIViewController *controller) {}
 
 const CGFloat SGRHeaderInfoBottom = 14;
+const CGFloat SGRHeaderColumn = 672;
+Class SGRPrivateSwiftClass(NSString *module, NSString *suffix) { return Nil; }
 const CGFloat SGRHeaderInfoTitleRise = 56;
 @implementation SGRHeaderInfo {
     UIView *_playHit;

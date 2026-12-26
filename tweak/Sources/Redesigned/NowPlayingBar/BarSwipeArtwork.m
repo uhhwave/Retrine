@@ -5,8 +5,10 @@
 @implementation SGRBarSwipe (NativeArtwork)
 - (SGRBarCoverOwnership)ownershipOf:(UIImageView *)host forTrack:(SPTPlayerTrack *)track {
     NSString *digest = SGAlbumCoverDigest(host.image);
-    if ((digest && [SGAlbumCoverMetadataKeys(track.metadata) containsObject:digest]) ||
+    NSArray *keys = digest ? SGAlbumCoverMetadataKeys(track.metadata) : nil;
+    if ([keys containsObject:digest] ||
         SGAlbumCoverShowsSelection(host, [track.URI description], SGTrackAlbumURI(track))) return SGRBarCoverOwned;
-    return digest ? SGRBarCoverMismatch : SGRBarCoverUntagged;
+    if (!digest) return SGRBarCoverUntagged;
+    return keys.count ? SGRBarCoverMismatch : SGRBarCoverAwaitingKeys;
 }
 @end

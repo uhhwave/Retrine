@@ -131,7 +131,7 @@ static NSDictionary *withEdit(NSDictionary *metadata, NSString *uri) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (data) [self dispatchSuccess:data];
             else {
-                SGLog(@"local files: the cover %@ is gone, the track shows none", path.lastPathComponent);
+                SGLog(@"local files: a custom cover is gone, the track shows none");
                 %orig;
             }
         });

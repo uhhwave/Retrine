@@ -165,6 +165,23 @@ static void timingChecks(UIWindow *window) {
     [CATransaction flush];
     CAAnimation *tap = motionFor(row(1).layer, @"position");
     check(tap && tap.duration / tap.speed > 0.3, @"an explicit tap keeps its glide across several fast lines");
+    id savedLook = [defaults objectForKey:SGRKeyLyricsLook];
+    SGRLyricsLook look = SGRLyricsLookNow();
+    look.lineTrail = 2;
+    UIView *old = row(3);
+    SGHarnessReducedMotion = @YES;
+    SGRSetLyricsLook(look, nil);
+    HARNESS_AWAIT(row(3) && row(3) != old && row(4));
+    [view glideTo:2200];
+    [CATransaction flush];
+    check(!motionFor(row(4).layer, @"position"), @"Reduce Motion disables even the longest cascade");
+    SGHarnessReducedMotion = @NO;
+    [view glideTo:1000];
+    [CATransaction flush];
+    CAAnimation *lead = motionFor(row(1).layer, @"position"), *following = motionFor(row(3).layer, @"position");
+    check(lead && following && fabs(following.beginTime - lead.beginTime - 0.20) < 0.01,
+          @"double cascade delays the second following line by 200 ms");
+    [defaults setObject:savedLook forKey:SGRKeyLyricsLook];
     [view removeFromSuperview];
     SGHarnessReducedMotion = nil;
     SGHarnessStartClock(0, 1, -1, 0);

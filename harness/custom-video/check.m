@@ -2,6 +2,7 @@
 #import "Shared/CustomVideo/CustomVideo.h"
 #import "Shared/CustomVideo/CustomVideoPiP.h"
 #import "Shared/LyricsPiP/LyricsPiP.h"
+#import "Shared/Player/PlayerSettings.h"
 #import <AVKit/AVKit.h>
 #import "Shared/AnimatedArtwork/SGCoverMedia.h"
 #import "Core/SGDataRoot.h"
@@ -49,6 +50,37 @@ static BOOL lyricsActive, lyricsStarting, supported;
 NSNotificationName const SGLyricsPiPDidChangeNotification = @"lyricsPiPChanged";
 BOOL SGLyricsPiPActive(void) { return lyricsActive; }
 BOOL SGLyricsPiPStarting(void) { return lyricsStarting; }
+
+@interface SPTVideoSurfaceImpl : UIView
+@property (nonatomic, copy) NSString *identifier;
+@property (nonatomic) BOOL allowsPictureInPicture;
+@end
+@implementation SPTVideoSurfaceImpl @end
+
+static SPTVideoSurfaceImpl *surface;
+static void checkSpotifyPiP(void) {
+    surface = [SPTVideoSurfaceImpl new];
+    surface.identifier = @"now-playing-view";
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    [defaults removeObjectForKey:SGKeyPictureInPicture];
+    SGSetEnabled(SGKeyStock, YES);
+    surface.allowsPictureInPicture = NO;
+    check(!surface.allowsPictureInPicture, @"reset retains Spotify's no");
+    surface.allowsPictureInPicture = YES;
+    check(surface.allowsPictureInPicture, @"reset retains Spotify's yes");
+    SGSetEnabled(SGKeyPictureInPicture, NO);
+    surface.allowsPictureInPicture = YES;
+    check(!surface.allowsPictureInPicture, @"off disables Spotify PiP");
+    [defaults removeObjectForKey:SGKeyPictureInPicture];
+    [defaults removeObjectForKey:SGKeyStock];
+    SGPrefsChanged();
+    surface.identifier = @"now-playing-bar";
+    surface.allowsPictureInPicture = NO;
+    check(!surface.allowsPictureInPicture, @"bar not armed");
+    surface.identifier = @"now-playing-view";
+    surface.allowsPictureInPicture = NO;
+    check(surface.allowsPictureInPicture, @"player armed by default");
+}
 
 @interface SGCustomVideo (Driver)
 - (void)driverPiP:(NSDictionary *)params completion:(void (^)(NSDictionary *))completion;
@@ -368,6 +400,9 @@ static void checkPiPControls(UIViewController *viewer, AVPlayer *first, NSString
     AVSampleBufferDisplayLayer *layer = window.contentSource.sampleBufferDisplayLayer;
     waitFor(^BOOL { return layer.sampleBufferRenderer.status == AVQueuedSampleBufferRenderingStatusRendering; }, @"real decoder supplied PiP samples");
     check(window.canStartPictureInPictureAutomaticallyFromInline, @"automatic PiP armed in fullscreen");
+    check(!surface.allowsPictureInPicture, @"custom automatic entry disarms the existing Spotify surface");
+    surface.allowsPictureInPicture = YES;
+    check(!surface.allowsPictureInPicture, @"Spotify cannot rearm during custom playback");
     UIButton *button = (id)find(viewer.view, UIButton.class, @"Picture in Picture");
     window.pictureInPicturePossible = NO;
     __block BOOL observed = NO;
@@ -536,10 +571,12 @@ static void checkFloating(UIViewController *host, NSString *track, NSString *loc
     lyricsStarting = YES;
     [center postNotificationName:SGLyricsPiPDidChangeNotification object:nil];
     check(!window.active && !song.isPaused && movie(viewer.view).player == second, @"lyrics PiP takes precedence without stopping audio");
+    check(!surface.allowsPictureInPicture, @"Spotify waits while lyrics PiP starts");
     lyricsStarting = NO;
     lyricsActive = YES;
     [center postNotificationName:SGLyricsPiPDidChangeNotification object:nil];
     check(find(viewer.view, UIButton.class, @"Picture in Picture").hidden, @"movie PiP unavailable under lyrics PiP");
+    check(!surface.allowsPictureInPicture, @"Spotify waits while lyrics PiP is active");
     lyricsActive = NO;
     [center postNotificationName:SGLyricsPiPDidChangeNotification object:nil];
     enterPiP(viewer);
@@ -555,6 +592,7 @@ static void checkFloating(UIViewController *host, NSString *track, NSString *loc
     selectSong(@"spotify:track:unbound");
     waitFor(^BOOL { return !videos.fullscreen && !window.active && !host.presentedViewController; }, @"non-MV ends PiP and viewer");
     check(!song.isPaused && !movie(viewer.view), @"unbound song keeps playing without orphan layer");
+    check(surface.allowsPictureInPicture, @"Spotify PiP available again after custom viewer closes");
     selectSong(track);
     viewer = watch(host, cover);
     enterPiP(viewer);
@@ -1039,6 +1077,7 @@ static void checkStationary(MovieClock *clock, double position, NSString *messag
 - (void)run {
     @autoreleasepool {
         observers = [NSHashTable weakObjectsHashTable];
+        checkSpotifyPiP();
         [NSUserDefaults.standardUserDefaults removeObjectForKey:SGKeyHiddenVideos];
         makeMovie();
         NSString *track = @"spotify:track:abc123", *local = @"spotify:local:Artist::One%23Two:180";

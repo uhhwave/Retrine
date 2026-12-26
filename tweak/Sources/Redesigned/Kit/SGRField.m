@@ -12,6 +12,7 @@
 #import "Shared/Player/PlayerEvents.h"
 #import "Shared/TrackColors/TrackInk.h"
 #import "SGRPalette.h"
+#import "SGRBarTitle.h"
 #import "SGRAccent.h"
 #import "SGRTokens.h"
 #import "Redesigned/Theme/SGRTheme.h"
@@ -76,12 +77,11 @@ static char kTrackInk;
         if (accent && source == accent) playing = YES;
     }
     playing |= _bars != nil;
-    CGFloat h, s, v, a;
-    if (!playing || (!accent && ![_color getHue:&h saturation:&s brightness:&v alpha:&a])) {
+    UIColor *bright = playing ? (accent ?: SGRPagePlayingColor(_color, SGRAccent())) : nil;
+    if (!bright) {
         [self clear];
         return;
     }
-    UIColor *bright = accent ?: [UIColor colorWithHue:h saturation:s > 0 ? MIN(.85, MAX(.45, s)) : 0 brightness:MAX(.9, v) alpha:1];
     SGSetPlayingInk(_title, bright);
     NSMutableArray *layers = [NSMutableArray array];
     if (_signal.firstObject) [layers addObject:_signal.firstObject];
@@ -89,7 +89,7 @@ static char kTrackInk;
     if ([_applied isEqual:bright] && [_painted isEqual:layers]) return;
     [self clearLayers];
     if (!layers.count) return;
-    CGFloat r, g, b;
+    CGFloat r, g, b, a;
     [bright getRed:&r green:&g blue:&b alpha:&a];
     const float matrix[] = {0,0,0,r,0, 0,0,0,g,0, 0,0,0,b,0, 0,0,0,1,0};
     Class cls = NSClassFromString(@"CAFilter");
@@ -171,8 +171,8 @@ SGRArtworkField *SGRPageFieldIn(UIView *page, const void *key, NSString *pageNam
     if (!field) {
         field = [[SGRArtworkField alloc] initWithFrame:page.bounds];
         field.bleed = kPageBleed;
-        field.mainColor = YES;
         field.accentPage = page;
+        field.mainColor = YES;
         objc_setAssociatedObject(page, key, field, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         SGLog(@"redesign %@: field on the page %.0fx%.0f", pageName, page.bounds.size.width, page.bounds.size.height);
     }
@@ -187,6 +187,7 @@ static const CGFloat kFallbackHeight = 874;   // a window-less field sizes for a
 // Where the color starts fading to black and where it is black, as shares of the window's height:
 // the redesign is AMOLED throughout (SGRAmoled.x).
 static const CGFloat kBlackFrom = 0.55, kBlackTo = 1;
+static const CGFloat kPageShadeFrom = 0.5, kPageShade = 0.21;
 
 static CGFloat windowHeight(UIView *view) {
     CGFloat height = view.window.bounds.size.height;
@@ -367,7 +368,7 @@ BOOL SGRArtworkSceneCanPrepare(UIWindow *window) {
     self.accessibilityElementsHidden = YES;
     _solid = [CALayer layer];
     _solid.actions = noActions();
-    _shownColor = paint(_solid, SGRNeutralField());
+    [self paintFieldAnimated:NO];
     [self.layer addSublayer:_solid];
 
     _black = [CAGradientLayer layer];
@@ -414,7 +415,7 @@ BOOL SGRArtworkSceneCanPrepare(UIWindow *window) {
     [CATransaction setDisableActions:YES];
     _solid.frame = painted;
     CGFloat height = windowHeight(self), total = MAX(1, painted.size.height);
-    CGFloat from = height * kBlackFrom + bleed.top;
+    CGFloat from = height * (_accentPage ? kPageShadeFrom : kBlackFrom) + bleed.top;
     CGFloat to = MAX(from + 1, height * kBlackTo + bleed.top);
     _black.frame = painted;
     _black.locations = @[@(MIN(1, from / total)), @(MIN(1, to / total))];
@@ -622,6 +623,11 @@ BOOL SGRArtworkSceneCanPrepare(UIWindow *window) {
     };
 }
 
+- (void)paintFieldAnimated:(BOOL)animated {
+    _shownColor = paint(_solid, _color ?: (_accentPage && !SGRThemeEnabled() ? SGRPageColorFor(nil) : SGRNeutralField()));
+    if (_accentPage) SGRColorBarShade(_accentPage, _shownColor, animated ? SGRCrossfade : 0);
+}
+
 - (void)applyColor:(UIColor *)color animated:(BOOL)animated {
     if (color && (color == _color || [color isEqual:_color])) return;
     UIColor *previous = _shownColor;
@@ -634,7 +640,7 @@ BOOL SGRArtworkSceneCanPrepare(UIWindow *window) {
     _color = color;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _shownColor = paint(_solid, color ?: SGRNeutralField());
+    [self paintFieldAnimated:animated];
     if (animated && from) {
         [CATransaction setCompletionBlock:[self backdropCompletion]];
         CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"backgroundColor"];
@@ -653,7 +659,16 @@ BOOL SGRArtworkSceneCanPrepare(UIWindow *window) {
 
 - (void)setProvisionalColor:(UIColor *)color {
     if (_read || !color) return;
-    [self applyColor:SGRFieldColorFor(color) animated:_color && self.window != nil];
+    [self applyColor:_accentPage ? SGRPageColorFor(color) : SGRFieldColorFor(color) animated:_color && self.window != nil];
+}
+
+- (void)setAccentPage:(UIView *)page {
+    if (_accentPage == page) return;
+    _accentPage = page;
+    _black.colors = @[(id)[UIColor colorWithWhite:0 alpha:0].CGColor,
+                      (id)[UIColor colorWithWhite:0 alpha:page ? kPageShade : 1].CGColor];
+    [self paintFieldAnimated:NO];
+    [self setNeedsLayout];
 }
 
 - (void)setMainColor:(BOOL)mainColor {
@@ -705,7 +720,9 @@ BOOL SGRArtworkSceneCanPrepare(UIWindow *window) {
     if (!_image) return;
     _deferredPalette = ![self canPrepareArtwork];
     if (_deferredPalette) return;
-    SGRPaletteRequest request = {.flow = _flows, .mainColor = _mainColor && !_artistPhoto, .artistPhoto = _artistPhoto};
+    // A portrait's shadow can be darker than the page floor; the photo reader needs that original foot color.
+    SGRPaletteRequest request = {.flow = _flows, .mainColor = _mainColor && !_artistPhoto,
+                                 .artistPhoto = _artistPhoto, .page = _accentPage && !_artistPhoto};
     if (_showsBackdrop && !_flows && !_fluid) request.backdropSize = CGSizeMake(self.bounds.size.width > 0 ? self.bounds.size.width : 402, [self backdropHeightNow]);
     __weak SGRArtworkField *weakSelf = self;
     [SGRPalette paletteForImage:_image request:request completion:^(SGRPalette *palette) {

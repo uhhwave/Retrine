@@ -7,6 +7,7 @@
 #import "Settings/SGModPage.h"
 #import "Settings/SGPageStyle.h"
 #import "ListeningStats.h"
+#import "OtherDevices.h"
 #import "ListeningStatsStyle.h"
 
 // A label drawn inside padding, for the New capsule.
@@ -40,7 +41,7 @@ static NSString *periodsText(SGStatsPeriod period, NSUInteger count) {
 
 // One entry: its rank, its name over its artist, its plays and time and its run, and its move at the trailing
 // edge. Read as one element.
-@interface SGChartEntryView : UIView
+@interface SGChartEntryView : UIControl
 - (void)showEntry:(SGChartEntry *)entry period:(SGStatsPeriod)period;
 @end
 @implementation SGChartEntryView {
@@ -77,6 +78,7 @@ static NSString *periodsText(SGStatsPeriod period, NSUInteger count) {
         [view setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     }
     _line = [[UIStackView alloc] initWithArrangedSubviews:@[_rank, _texts, _trailing]];
+    _line.userInteractionEnabled = NO;
     _line.spacing = 12;
     _line.layoutMarginsRelativeArrangement = YES;
     _line.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(11, 0, 11, 0);
@@ -156,6 +158,7 @@ static NSString *periodsText(SGStatsPeriod period, NSUInteger count) {
 // The chart's entries on one card, a hairline between them, or what stands for them: loading, an empty period or a
 // load error. One row whatever it shows, so the page's rows never change under the reader.
 @interface SGChartListCell : UITableViewCell
+@property (nonatomic, copy) void (^open)(SGChartEntry *);
 - (void)showEntries:(NSArray<SGChartEntry *> *)entries period:(SGStatsPeriod)period;
 - (void)showMessage:(NSString *)title detail:(NSString *)detail;
 @end
@@ -190,6 +193,11 @@ static NSString *periodsText(SGStatsPeriod period, NSUInteger count) {
         }
         SGChartEntryView *view = self->_views[i];
         [view showEntry:entry period:period];
+        view.accessibilityTraits = UIAccessibilityTraitButton;
+        void (^open)(SGChartEntry *) = self.open;
+        [view addAction:[UIAction actionWithTitle:@"" image:nil identifier:@"stats.open" handler:^(UIAction *action) {
+            open(entry);
+        }] forControlEvents:UIControlEventTouchUpInside];
         [self->_stack addArrangedSubview:view];
     }];
 }
@@ -253,6 +261,10 @@ static dispatch_queue_t chartQueue(void) {
                                                        second:[[SGStatsColumn alloc] initWithSymbol:@"sparkles" caption:SGL(@"settings.stats.chart.discovered", @"Discovered")]];
     self.summaryState = SGL(@"settings.stats.status.loading", @"Loading…");
     self.listCell = [SGChartListCell new];
+    __weak SGTopChartController *weakSelf = self;
+    self.listCell.open = ^(SGChartEntry *entry) {
+        [weakSelf.navigationController pushViewController:SGStatsOnePage(weakSelf.kind, nil, entry.name, entry.detail) animated:YES];
+    };
     self.messageTitle = self.summaryState;
     [self showSummary];
 }
@@ -262,6 +274,7 @@ static dispatch_queue_t chartQueue(void) {
     if (!self.observing) {
         self.observing = YES;
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reload) name:SGPlayLogDidChangeNotification object:SGListeningLog()];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reload) name:SGOtherPlaysChanged object:nil];
     }
     [self reload];
 }
@@ -270,6 +283,7 @@ static dispatch_queue_t chartQueue(void) {
     [super viewDidDisappear:animated];
     if (self.observing) {
         [NSNotificationCenter.defaultCenter removeObserver:self name:SGPlayLogDidChangeNotification object:SGListeningLog()];
+        [NSNotificationCenter.defaultCenter removeObserver:self name:SGOtherPlaysChanged object:nil];
         self.observing = NO;
     }
 }
@@ -303,7 +317,7 @@ static dispatch_queue_t chartQueue(void) {
     NSUInteger generation = ++self.generation;
     __weak SGTopChartController *weakSelf = self;
     SGPlayLog *log = SGListeningLog();
-    [log loadWithCompletion:^{
+    SGListeningRead(^(NSArray<SGPlay *> *snapshot) {
         SGTopChartController *page = weakSelf;
         if (!page || page.generation != generation) return;
         if (log.loadError) {
@@ -313,7 +327,6 @@ static dispatch_queue_t chartQueue(void) {
             [page showMessage:SGL(@"settings.stats.error.load", @"Could not load history") detail:log.loadError.localizedDescription];
             return;
         }
-        NSArray<SGPlay *> *snapshot = log.plays;
         NSCalendar *calendar = [NSCalendar.currentCalendar copy];
         SGChartKind kind = page.kind;
         SGStatsPeriod period = page.period;
@@ -330,7 +343,7 @@ static dispatch_queue_t chartQueue(void) {
                 if (page && page.generation == generation) [page showChart:chart];
             });
         });
-    }];
+    });
 }
 
 - (void)showChart:(SGChart *)chart {

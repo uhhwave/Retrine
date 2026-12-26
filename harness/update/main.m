@@ -11,6 +11,7 @@
 #import "../harness-wait.h"
 #import "../timer-lifecycle.h"
 #import "cache-check.inc"
+#import "installer-check.inc"
 
 // Spotify's welcome tour is not built here, and nothing holds the screen against the notice.
 BOOL SGOnboardingShowing(void) {
@@ -22,7 +23,7 @@ static void checkCommunity(UITableView *table) {
     BOOL korean = [NSUserDefaults.standardUserDefaults integerForKey:SGKeyLanguage] == 2;
     HARNESS_CHECK([table numberOfSections] == 4 && [table numberOfRowsInSection:2] == 2);
     UILabel *header = [table.delegate tableView:table viewForHeaderInSection:2].subviews.firstObject;
-    HARNESS_CHECK([header.text isEqualToString:korean ? @"커뮤니티" : @"COMMUNITY"]);
+    HARNESS_CHECK([header.text isEqualToString:korean ? @"커뮤니티" : @"Community"]);
     NSArray<NSArray<NSString *> *> *rows = @[
         @[@"Discord", korean ? @"질문, 설치 도움 및 베타 소식" : @"Questions, setup help, and beta news", @"bubble.left.and.bubble.right"],
         @[@"Telegram", korean ? @"질문, 설치 도움 및 릴리스 소식" : @"Questions, setup help, and release news", @"paperplane"],
@@ -97,7 +98,8 @@ static UIViewController *plainScreen(void) {
         exit(0);
     }
     BOOL community = [arguments containsObject:@"community"];
-    if (community || [arguments containsObject:@"footers"] || [arguments containsObject:@"background-check"]) {
+    BOOL installer = [arguments containsObject:@"installer"];
+    if (community || installer || [arguments containsObject:@"footers"] || [arguments containsObject:@"background-check"]) {
         // Fresh cached releases keep SGUpdatePage's normal check offline, over what the launch arguments set.
         NSMutableDictionary *domain = [[NSUserDefaults.standardUserDefaults volatileDomainForName:NSArgumentDomain] mutableCopy];
         [domain addEntriesFromDictionary:@{
@@ -107,6 +109,10 @@ static UIViewController *plainScreen(void) {
                 @{@"version": @"99.0.0", @"notes": @"### Fixes\n* A cached fix"}
             ],
         }];
+        if (installer) {
+            domain[@"spotifyglass.update.releases"] = @[entry(@"99.0.0", @"Stable fix"), entry(@(SG_VERSION), @"Beta fix")];
+            [NSUserDefaults.standardUserDefaults setBool:YES forKey:SGKeyUpdateBetas];
+        }
         [NSUserDefaults.standardUserDefaults setVolatileDomain:domain forName:NSArgumentDomain];
         UITableViewController *page = (UITableViewController *)SGUpdatePage();
         if ([arguments containsObject:@"background-check"]) {
@@ -115,11 +121,13 @@ static UIViewController *plainScreen(void) {
             exit(0);
         }
         UITableView *table = page.tableView;
-        if (community) {
+        if (community || installer) {
             self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+            self.window.traitOverrides.displayScale = 2;
             self.window.rootViewController = [[UINavigationController alloc] initWithRootViewController:page];
             [self.window makeKeyAndVisible];
-            checkCommunityOnScreen(table);
+            if (installer) checkInstaller(table);
+            else checkCommunityOnScreen(table);
             return YES;
         }
         NSInteger sections = [table.dataSource numberOfSectionsInTableView:table];
@@ -188,11 +196,11 @@ static UIViewController *plainScreen(void) {
                   forKey:@"spotifyglass.update.releases"];
         [store setDouble:NSDate.date.timeIntervalSince1970 forKey:@"spotifyglass.update.checked"];
         NSString *newer = SGUpdateVersion(), *status = SGUpdateStatus();
-        if (beta ? ![newer isEqualToString:@"1.1.0-beta.2"] : (newer != nil || ![status isEqualToString:@"up to date"])) {
+        if (beta ? ![newer isEqualToString:@"1.1.0-beta.2"] : (newer != nil || ![status isEqualToString:@"Up to date"])) {
             wrong++; NSLog(@"[harness] releases: WRONG the stored list reads %@ (%@)", newer, status);
         }
         [store setObject:@[] forKey:@"spotifyglass.update.releases"];
-        if (![SGUpdateStatus() isEqualToString:@"up to date"]) { wrong++; NSLog(@"[harness] releases: WRONG an empty check reads %@", SGUpdateStatus()); }
+        if (![SGUpdateStatus() isEqualToString:@"Up to date"]) { wrong++; NSLog(@"[harness] releases: WRONG an empty check reads %@", SGUpdateStatus()); }
         if (SGUpdateIncludesBetas() != beta) { wrong++; NSLog(@"[harness] releases: WRONG Include betas starts %d", SGUpdateIncludesBetas()); }
 
         // Include betas switched the other way from the build's default: the reply keeps what the other

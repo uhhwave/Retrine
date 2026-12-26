@@ -61,6 +61,7 @@ static NSString *trimmed(NSString *text) {
     UITableViewCell *_coverCell, *_restoreCell;
     UIButton *_coverButton;
     UIImage *_cover;            // the cover the row shows: the stored one, or the one just picked
+    NSData *_coverData;
     SGCoverChange _coverChange;
     BOOL _hasStoredCover;
     BOOL _coverLoading;
@@ -263,7 +264,7 @@ static NSString *trimmed(NSString *text) {
     ]];
     if (_cover) {
         UIAction *remove = [UIAction actionWithTitle:SGL(@"settings.edit_info.cover.remove", @"Remove cover") image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(UIAction *action) {
-            [weakSelf useCover:nil];
+            [weakSelf useCover:nil data:nil];
         }];
         remove.attributes = UIMenuElementAttributesDestructive;
         [items addObject:remove];
@@ -273,10 +274,11 @@ static NSString *trimmed(NSString *text) {
 }
 
 // nil removes the cover: the stored one goes on Save, a picked one goes at once.
-- (void)useCover:(UIImage *)image {
+- (void)useCover:(UIImage *)image data:(NSData *)data {
     _coverRequest++;
     _coverLoading = NO;
     _cover = image;
+    _coverData = data;
     _coverChange = image ? SGCoverPicked : _hasStoredCover ? SGCoverRemoved : SGCoverKept;
     [self showCover];
     [self changed];
@@ -287,7 +289,7 @@ static NSString *trimmed(NSString *text) {
 - (void)acceptInfo:(NSDictionary<NSString *, NSString *> *)names cover:(UIImage *)cover {
     for (NSUInteger i = 0; i < _fields.count; i++)
         if (names[fieldKeys()[i]]) _fields[i].text = names[fieldKeys()[i]];
-    if (cover) [self useCover:cover];
+    if (cover) [self loadCoverFromURL:nil image:cover];
     else [self changed];
 }
 
@@ -340,7 +342,7 @@ static NSString *trimmed(NSString *text) {
 - (void)restore {
     for (NSUInteger i = 0; i < _fields.count; i++) _fields[i].text = _tags[fieldKeys()[i]];
     [self.view endEditing:YES];
-    [self useCover:nil];
+    [self useCover:nil data:nil];
 }
 
 - (void)save {
@@ -349,7 +351,7 @@ static NSString *trimmed(NSString *text) {
     [_infoLookup cancel];
     _coverRequest++;
     [self.view endEditing:YES];
-    if (!SGLocalFileSaveEdit(_uri, self.names, _coverChange == SGCoverPicked ? _cover : nil, _coverChange != SGCoverRemoved)) return;
+    if (!SGLocalFileSaveEdit(_uri, self.names, _coverData, _coverChange != SGCoverRemoved)) return;
     [self dismissViewControllerAnimated:YES completion:nil];
 }
 
@@ -425,21 +427,28 @@ static NSString *trimmed(NSString *text) {
     __weak SGLocalFileEditor *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         UIImage *image = url ? SGLocalFileReadCover(url) : SGLocalFileThumbnail(original);
+        NSData *data = SGLocalFileCoverData(image);
         dispatch_async(dispatch_get_main_queue(), ^{
             SGLocalFileEditor *editor = weakSelf;
             if (!editor || request != editor->_coverRequest) return;
             editor->_coverLoading = NO;
-            if (image) {
-                [editor useCover:image];
+            if (data) {
+                [editor useCover:image data:data];
                 return;
             }
             [editor changed];
-            SGLog(@"local files: %@ is not an image", url.lastPathComponent);
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.edit_info.not_an_image.title", @"Not an image") message:SGL(@"settings.edit_info.not_an_image.message", @"Pick a JPEG, PNG or HEIC file.")
-                                                                    preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.ok", @"OK") style:UIAlertActionStyleDefault handler:nil]];
-            SGPresentDark(alert);
-            [editor presentViewController:alert animated:YES completion:nil];
+            SGLog(@"local files: the picked file is not an image");
+            void (^notice)(void) = ^{
+                if (request != editor->_coverRequest || !editor.view.window || editor.presentedViewController) return;
+                SGPresentInformation(editor, SGL(@"settings.edit_info.not_an_image.title", @"Not an image"),
+                    SGL(@"settings.edit_info.not_an_image.message", @"Pick a JPEG, PNG or HEIC file."));
+            };
+            UIViewController *picker = editor.presentedViewController;
+            if ([picker isKindOfClass:UIDocumentPickerViewController.class] && !picker.isBeingDismissed) {
+                [picker dismissViewControllerAnimated:YES completion:notice];
+            } else if (![editor.transitionCoordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+                notice();
+            }]) notice();
         });
     });
 }
@@ -552,9 +561,10 @@ void SGLocalFilePresentEditor(UIViewController *presenter, NSString *uri) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat width = self.bounds.size.width;
-    _icon.frame = CGRectMake(kSideMargin, (kRowHeight - kIconSide) / 2, kIconSide, kIconSide);
+    BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    _icon.frame = CGRectMake(rtl ? width - kSideMargin - kIconSide : kSideMargin, (kRowHeight - kIconSide) / 2, kIconSide, kIconSide);
     CGFloat titleX = kSideMargin + kIconSide + kSideMargin;
-    _title.frame = CGRectMake(titleX, 0, MAX(0, width - titleX - kSideMargin), kRowHeight);
+    _title.frame = CGRectMake(rtl ? kSideMargin : titleX, 0, MAX(0, width - titleX - kSideMargin), kRowHeight);
 }
 
 - (void)highlight {
@@ -617,7 +627,7 @@ static void install(UIViewController *menu) {
         objc_setAssociatedObject(menu, &kRowKey, row, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         table.tableFooterView = row;
         [table invalidateIntrinsicContentSize];
-        SGLog(@"local files: Edit info offered for %@", uri);
+        SGLog(@"local files: Edit info offered");
         return;
     }
     // Spotify replaced the footer, or the table changed width: put it back at the table's width.

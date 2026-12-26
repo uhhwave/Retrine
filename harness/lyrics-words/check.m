@@ -66,6 +66,39 @@ static void checkWords(void) {
     CHECK([SGKaraokeLineText(filledLines(near, broken).firstObject) isEqual:@"raise the purple lantern high"]);
 }
 
+static void checkDashes(void) {
+    CHECK(SGLyricsMaskedWords(@[@"the –s, the -s", @"we were –in' and the –'s lamp"]) == 4);
+    NSArray *pauses = @[@"I keep a lamp – by the door", @"I– I keep it", @"uh-huh, a well-lit door",
+        @"- who is there?", @"wait -", @"the lamp —, the door", @"a lamp --, a door",
+        @"now –and then", @"–in the end", @"a lamp-, a door", @"so (I said –)", @"5 - 4"];
+    CHECK(!SGLyricsMaskedWords(pauses));
+    fills(@"I keep a lamp – by the door", @"I keep a lamp right by the door", nil);
+    fills(@"I –ed the lamp", @"I painted the lamp", @"I painted the lamp");
+    fills(@"the –'s lamp", @"the captain’s lamp", @"the captain's lamp");
+    fills(@"–, keep the lamp", @"captain, keep the lamp", @"Captain, keep the lamp");
+    fills(@"keep the lamp -, by the door", @"keep the lamp captain by the door", @"keep the lamp captain, by the door");
+    fills(@"KEEP THE –S BY THE DOOR", @"keep the lanterns by the door", @"KEEP THE LANTERNS BY THE DOOR");
+    fills(@"I –ed the lamp", @"I paint the lamp", nil);
+    fills(@"I –ed the lamp", @"I painted a candle", nil);
+    fills(@"I –ed the lamp", @"I ****ed the lamp", nil);
+    NSArray *masked = @[@"I keep a - lamp", @"(– yes)", @"we –ed along"];
+    NSArray *whole = @[@"I keep a purple lamp", @"(Captain yes)", @"we walked along"];
+    CHECK(SGLyricsMaskedWords(masked) == 3);
+    CHECK([match(SGKaraokeStaticLines(masked), SGKaraokeStaticLines(whole), masked, nil) isEqual:whole]);
+    SGKaraokeLine *pieces = SGKaraokeLine.new;
+    NSMutableArray *words = [NSMutableArray array];
+    for (NSString *part in @[@"we", @"–", @"ed,", @"here"]) {
+        SGKaraokeWord *word = SGKaraokeWord.new;
+        word.text = part; word.joined = words.count == 2;
+        word.start = words.count * 100; word.end = word.start + 100;
+        [words addObject:word];
+    }
+    pieces.words = words; pieces.end = 400;
+    SGKaraokeLine *line = filledLines(@[pieces], sheet(@"we painted here")).firstObject;
+    CHECK(line.words.count == 4 && [line.words[1].text isEqual:@"paint"] && [line.words[2].text isEqual:@"ed,"] && line.words[2].start == 200);
+    CHECK([SGKaraokeSourceText(line) isEqual:@"we –ed, here"]);
+}
+
 static void checkBeats(void) {
     SGKaraokeLine *line = SGKaraokeLine.new;
     NSMutableArray *words = [NSMutableArray array];
@@ -138,6 +171,7 @@ static void checkCorrections(void) {
 int main(void) {
     @autoreleasepool {
         checkWords();
+        checkDashes();
         checkBeats();
         checkLiveAnnotations();
         checkCorrections();

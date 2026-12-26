@@ -18,10 +18,12 @@ for flags, cases in (
     # Quick actions before a header arrives must not inherit live player rows.
     ([], ["beside"]),
     ([], ["star"]),
+    ([], ["lyrics-switch", "lyrics-missing"]),
     # Close releases the request without ever supplying rows.
     ([], ["player-late-header-close", "player-late-header-pick", "player-late-header"]),
     ([], ["delayed-menu-pick", "delayed-menu-close", "player-presenter"]),
     ([], ["create", "layout-open"]),
+    ([], ["songs", "songcredits", "songreuse", "songnever"]),
     (legacy, ["legacy-create", "legacy-create-deferred", "legacy-create-replace", "legacy-create-naming"]),
     (legacy, ["legacy-create-direct-interrupt", "legacy-create-direct-hold", "legacy-create-direct-naming",
               "legacy-create-direct-wrapped-naming"]),
@@ -29,6 +31,7 @@ for flags, cases in (
     (legacy, ["legacy-replace"]),
     (legacy, ["legacy-reopen-album", "legacy-reopen-late", "legacy-reopen-player", "cover-repeat"]),
     ([], ["pinned-icons"]),
+    ([], ["chapters", "nochapters"]),
 ):
     result = subprocess.run([sys.executable, sys.argv[2], "--timeout", str(45 * len(cases)), sys.argv[1],
                              "com.retrine.systemmenuharness", *flags, ",".join(cases)], stdout=subprocess.PIPE,

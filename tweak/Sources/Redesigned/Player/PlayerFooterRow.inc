@@ -12,35 +12,47 @@ static UIView *connectGlyphIn(UIView *holder) {
 // hardly before it. So the row's view that holds it takes touches only in a square over the glyph, the size
 // of the row's other two; Spotify's own views inside still handle them. The square is kept on that view, and
 // its class answers from it, as it does for every other view of the class.
-static char kConnectHitKey;
-static NSMutableDictionary<NSString *, NSValue *> *sg_origPointInside;   // class name -> original IMP
+static char kConnectHitKey, kQueueHitKey, kFooterHitHook;
 
-static BOOL connectPointInside(UIView *self, SEL _cmd, CGPoint point, UIEvent *event) {
-    NSValue *square = objc_getAssociatedObject(self, &kConnectHitKey);
-    if (square) return CGRectContainsPoint(square.CGRectValue, point);
-    // The nearest hooked class up the chain holds the original this view would have run.
-    for (Class cls = self.class; cls; cls = class_getSuperclass(cls)) {
-        NSValue *orig = sg_origPointInside[NSStringFromClass(cls)];
-        // A subclass hooked after its parent got the parent's hook as its original; that one is skipped.
-        if (orig && orig.pointerValue != (void *)connectPointInside)
-            return ((BOOL (*)(UIView *, SEL, CGPoint, UIEvent *))orig.pointerValue)(self, _cmd, point, event);
+static void footerHitArea(UIView *view, const void *key, CGRect area) {
+    Class cls = view.class;
+    if (!objc_getAssociatedObject(cls, &kFooterHitHook)) {
+        SEL selector = @selector(pointInside:withEvent:);
+        __block IMP original = NULL;
+        IMP hit = imp_implementationWithBlock(^BOOL(UIView *target, CGPoint point, UIEvent *event) {
+            NSValue *connect = objc_getAssociatedObject(target, &kConnectHitKey);
+            if (connect) return CGRectContainsPoint(connect.CGRectValue, point);
+            NSValue *queue = objc_getAssociatedObject(target, &kQueueHitKey);
+            if (queue && CGRectContainsPoint(queue.CGRectValue, point)) return YES;
+            return ((BOOL (*)(UIView *, SEL, CGPoint, UIEvent *))original)(target, selector, point, event);
+        });
+        _logos_register_hook(cls, selector, hit, &original);
+        objc_setAssociatedObject(cls, &kFooterHitHook, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    return NO;
+    objc_setAssociatedObject(view, key, [NSValue valueWithCGRect:area], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static CGRect footerPlatterIn(UIView *view, UIView *glyph) {
+    CGRect drawn = [glyph convertRect:glyph.bounds toView:view];
+    return CGRectMake(CGRectGetMidX(drawn) - kFooterPlatter / 2, CGRectGetMidY(drawn) - kFooterPlatter / 2,
+                      kFooterPlatter, kFooterPlatter);
 }
 
 void SGRPlayerCoverConnect(UIView *arranged, UIView *glyph) {
     if (!arranged || !glyph) return;
-    // The ordinary footer and the DJ's can hand over views of different classes; each class is hooked once.
-    if (!sg_origPointInside) sg_origPointInside = [NSMutableDictionary new];
-    NSString *name = NSStringFromClass(arranged.class);
-    if (!sg_origPointInside[name]) {
-        IMP orig = NULL;
-        _logos_register_hook(arranged.class, @selector(pointInside:withEvent:), (IMP)connectPointInside, &orig);
-        sg_origPointInside[name] = [NSValue valueWithPointer:(void *)orig];
+    footerHitArea(arranged, &kConnectHitKey, footerPlatterIn(arranged, glyph));
+}
+
+static void coverQueue(UIView *queue, UIView *glyph, UIView *arranged) {
+    if (!arranged || ![queue isKindOfClass:UIControl.class]) return;
+    // The native button is only 32pt high. Its ElementView must admit the same touches as the button.
+    CGRect area = footerPlatterIn(queue, glyph ?: queue);
+    for (UIView *view = queue; view; view = view.superview) {
+        CGRect local = [queue convertRect:area toView:view];
+        if (arranged.userInteractionEnabled && !CGRectContainsRect(view.bounds, local)) footerHitArea(view, &kQueueHitKey, local);
+        else objc_setAssociatedObject(view, &kQueueHitKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (view == arranged) break;
     }
-    CGRect drawn = [glyph convertRect:glyph.bounds toView:arranged];
-    CGRect square = CGRectMake(CGRectGetMidX(drawn) - 22, CGRectGetMidY(drawn) - 22, 44, 44);
-    objc_setAssociatedObject(arranged, &kConnectHitKey, [NSValue valueWithCGRect:square], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 // Connect's glyph, ready to be moved: Connect laid out first, since the glyph is unsized until it is (the first time the
@@ -136,6 +148,7 @@ static void attachModelMenu(UIView *connect, UIView *host) {
 }
 
 UIView *SGRPlayerConnectGlyphIn(UIView *host, UIView *connect) {
+    if (connect) sg_connect = connect;
     attachModelMenu(connect, host);
     // The enclosing element centers Connect only when it lays out.
     UIView *child = connect;
@@ -153,6 +166,8 @@ UIView *SGRPlayerConnectGlyphIn(UIView *host, UIView *connect) {
             if ([view respondsToSelector:@selector(text)]) {
                 NSString *text = ((UILabel *)view).text, *last = objc_getAssociatedObject(view, &kConnectNameKey);
                 if (text != last && ![text isEqual:last]) {
+                    sg_connectName = [text copy];
+                    [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerRouteDidChangeNotification object:nil];
                     objc_setAssociatedObject(view, &kConnectNameKey, text, OBJC_ASSOCIATION_COPY_NONATOMIC);
                     dispatch_async(dispatch_get_main_queue(), ^{ updateRemote(); });
                 }

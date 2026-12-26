@@ -1,13 +1,18 @@
 #import "Core/SGPrefs.h"
 #import "Core/SGGlass.h"
+#import "Core/SGUIMode.h"
 #import "Core/SGLocalize.h"
 #import "Settings/SGModPage.h"
 #import "Redesigned/Kit/SGRAccent.h"
+#import "Redesigned/Kit/SGRAccentSwatches.h"
+#import "TabBarInk.h"
 #import "Redesigned/Theme/SGRTheme.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import <objc/runtime.h>
 
 #define SGRKeyTabTint @"spotifyglass.redesign.navbar.tintRGB"
+#define SGRKeyTabTintAccent @"spotifyglass.redesign.navbar.tintAccent"
+#define SGRKeyTabTintCustom @"spotifyglass.redesign.navbar.tintCustomRGB"
 #define SGRKeyMiniTint @"spotifyglass.redesign.nowPlayingBar.tintRGB"
 #define SGRKeyMiniTintMode @"spotifyglass.redesign.nowPlayingBar.tintMode"
 
@@ -134,13 +139,26 @@ static inline UIColor *SGRBarTextInk(BOOL secondary) {
     return secondary ? [UIColor colorWithWhite:0.90 alpha:1] : UIColor.whiteColor;
 }
 
+static inline NSInteger SGRTabTintRGB(void) {
+    return SGHidden(SGRKeyTabTintAccent) ? SGRAccentRGB() : SGInt(SGRKeyTabTint, SGRGlassColorNone);
+}
+
+static inline UIColor *SGRTabTintInk(void) {
+    NSInteger rgb = SGRTabTintRGB();
+    if (rgb < 0 || SGRThemeEnabled() || SGBelowiOS26() || UIAccessibilityIsReduceTransparencyEnabled()) return nil;
+    return SGRBlackReadsBetter(rgb) ? UIColor.blackColor : UIColor.whiteColor;
+}
+
 static inline void SGRStyleTabBar(UITabBar *bar) {
-    bar.overrideUserInterfaceStyle = SGRBarStyle();
-    bar.tintColor = SGRBarSelectedInk();
-    bar.unselectedItemTintColor = SGRThemeEnabled() ? SGRBarTextInk(NO) : nil;
+    UIColor *ink = SGRTabTintInk();
+    bar.overrideUserInterfaceStyle = ink == UIColor.blackColor ? UIUserInterfaceStyleLight : ink ? UIUserInterfaceStyleDark : SGRBarStyle();
+    bar.tintColor = ink ?: SGRBarSelectedInk();
+    bar.unselectedItemTintColor = ink ?: (SGRThemeEnabled() ? SGRBarTextInk(NO) : nil);
 }
 
 static inline void SGRTintTabPane(UIView *pane, BOOL platter) {
-    NSInteger rgb = SGInt(SGRKeyTabTint, -1);
+    NSInteger rgb = SGRTabTintRGB();
     SGRPlaceBarFilm(pane, SGRBarFilmColor(rgb < 0 ? nil : SGColorRGB(rgb)), pane.bounds.size.height / 2, platter);
 }
+
+void SGRStyleTabPlatter(UIView *pane);

@@ -3,14 +3,14 @@
 // stores the key, and the card grows with the text.
 #import <UIKit/UIKit.h>
 #import "../harness-fail.h"
+#import "../harness-wait.h"
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Redesigned/Kit/SGRPagePreview.h"
+#import "Redesigned/Kit/SGRAccent.h"
 #import "Library.h"
 
-static void settle(NSTimeInterval seconds) {
-    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
-}
+NSInteger SGRPickedAccentRGB(void) { return SGRDefaultAccent; }
 
 static SGRPagePreview *cardIn(UIView *view) {
     if ([view isKindOfClass:SGRPagePreview.class]) return (SGRPagePreview *)view;
@@ -77,25 +77,33 @@ static void expectReadingOrder(SGRPagePreview *card) {
 }
 
 void SGRRunSettingsChecks(UIWindow *window) {
+    window.traitOverrides.displayScale = 2;
     SGModSection *section = SGRLibrarySection();
-    SGModRow *artwork = nil;
-    for (SGModRow *row in section.rows) if ([row.title isEqual:@"Liked Songs artwork"]) artwork = row;
+    SGModRow *artwork = nil, *add = nil;
+    for (SGModRow *row in section.rows) {
+        if ([row.title isEqual:@"Liked Songs artwork"]) artwork = row;
+        if ([row.title isEqual:@"Glass add buttons"]) add = row;
+    }
     NSUserDefaults *prefs = NSUserDefaults.standardUserDefaults;
     NSString *key = @"spotifyglass.redesign.library.likedStyle";
     id saved = [prefs objectForKey:key];
     [prefs setInteger:3 forKey:key];
-    HARNESS_CHECK(artwork.value && [artwork.value() isEqual:@"Navy"]);
-    NSUInteger sunset = [artwork.menu indexOfObject:@"Sunset"];
-    HARNESS_CHECK(sunset != NSNotFound && artwork.chosen);
-    artwork.chosen(sunset);
-    HARNESS_CHECK([prefs integerForKey:key] == 4 && [artwork.value() isEqual:@"Sunset"]);
+    HARNESS_CHECK(artwork.appliesAtOnce && [artwork.searchIdentifier isEqual:key]);
+    HARNESS_CHECK(artwork.segmentIndex && [artwork.segments[artwork.segmentIndex()] isEqual:@"Navy"]);
+    HARNESS_CHECK(artwork.picture && artwork.segments.count == 10);
+    for (NSInteger style = 0; style < 10; style++) HARNESS_CHECK(artwork.picture(style, CGSizeMake(72, 72)) != nil);
+    NSUInteger sunset = [artwork.segments indexOfObject:@"Sunset"];
+    HARNESS_CHECK(sunset != NSNotFound && artwork.setSegmentIndex);
+    artwork.setSegmentIndex(sunset);
+    HARNESS_CHECK([prefs integerForKey:key] == 4 && [artwork.segments[artwork.segmentIndex()] isEqual:@"Sunset"]);
     [prefs setObject:saved forKey:key];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:
         SGRPagePreviewPage(@"Library", SGRLibraryPreview(), SGRestartNote, @[section])];
     window.rootViewController = nav;
     [nav.view layoutIfNeeded];
-    settle(0.5);
+    HARNESS_CHECK(add.needsRestart && !artwork.needsRestart);
     UITableView *table = ((UITableViewController *)nav.topViewController).tableView;
+    HARNESS_AWAIT(cardIn(table.tableHeaderView).bounds.size.height > 0 && switchBeside(table, @"Compact library"));
     SGRPagePreview *card = cardIn(table.tableHeaderView);
     if (!card || card.bounds.size.height < 1) HARNESS_FAIL(@"no preview card on the Library page");
     expectReads(card, NO, @"off");
@@ -104,16 +112,15 @@ void SGRRunSettingsChecks(UIWindow *window) {
     if (!toggle || toggle.on) HARNESS_FAIL(@"the Compact library switch %@", toggle ? @"is on by default" : @"is missing");
     toggle.on = YES;
     [toggle sendActionsForControlEvents:UIControlEventValueChanged];
-    settle(1.0);
+    HARNESS_AWAIT([card.accessibilityValue containsString:@"Sort and view menu"]);
     if (![NSUserDefaults.standardUserDefaults boolForKey:SGRKeyLibraryHideChips]) HARNESS_FAIL(@"the switch did not store %@", SGRKeyLibraryHideChips);
     expectReads(card, YES, @"on");
     expectReadingOrder(card);
 
     CGFloat height = card.bounds.size.height;
     window.traitOverrides.preferredContentSizeCategory = UIContentSizeCategoryAccessibilityExtraLarge;
-    settle(0.5);
     [nav.view layoutIfNeeded];
-    settle(0.3);
+    HARNESS_AWAIT(card.bounds.size.height > height);
     if (card.bounds.size.height <= height) HARNESS_FAIL(@"the card did not grow with the text (%.0f to %.0f)", height, card.bounds.size.height);
     printf("PASS the card grows with the text (%.0f to %.0f pt)\n", height, card.bounds.size.height);
     printf("PASS all settings\n");

@@ -8,6 +8,7 @@
 #import <stdatomic.h>
 #import "Core/SGCore.h"
 #import "AnimatedArtwork.h"
+#import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Player/PlayerState.h"
 
 static NSString *const kLikeDislikeFlag = @"ios-feature-lockscreen.like_dislike_enabled";
@@ -20,6 +21,10 @@ static BOOL starOn(void) {
     return SGHidden(SGKeyLockScreenStar) && SGLockScreenArtwork() != SGLockArtworkOff;
 }
 
+void SGLockScreenStarWillChange(void) {
+    SGRestartWillChange(SGKeyLockScreenStar, ^id { return @([SGFlagOverride(kLikeDislikeFlag) boolValue] && starOn()); });
+}
+
 static MPRemoteCommandHandlerStatus tapped(void) {
     SGLockArtwork choice = SGLockScreenArtwork();
     if (choice == SGLockArtworkOff) return MPRemoteCommandHandlerStatusCommandFailed;
@@ -30,6 +35,7 @@ static MPRemoteCommandHandlerStatus tapped(void) {
         SGLockArtwork back = (SGLockArtwork)SGInt(SGKeyLockScreenStarBack, SGLockArtworkOff);
         BOOL valid = back > SGLockArtworkOff && back <= SGLockArtworkMotionLyrics && SGLockArtworkShowsLyrics(back) != lyrics;
         SGSetInt(SGKeyLockScreenStarBack, choice);
+        SGKaraokeReaderWillChange();
         SGSetInt(SGKeyLockScreenArtwork, valid ? back : lyrics ? SGLockArtworkMotion : SGLockArtworkLyrics);
         SGLog(@"lock star: tapped, the lock screen takes %ld", (long)SGLockScreenArtwork());
     });

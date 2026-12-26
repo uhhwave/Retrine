@@ -2,6 +2,7 @@
 // (harness/tabbar/touch.m). The redesign's root opens with the field scrolled up out of sight and the first row at
 // the top; a drag down brings the field out without opening the keyboard, and a tap on it then opens the search.
 // The native root shows the field at once. Launch with `search-pull`, with `redesign` for the redesign's root.
+// The floating field stays within reach in both looks, also while the page moves.
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
 #import <objc/message.h>
@@ -9,18 +10,20 @@
 #import "Settings/SGModPage.h"
 #import "Settings/SGSettingsSearch.h"
 #import "Settings/SGSettingsIndex.h"
+#import "Settings/SGRestartBar.h"
 #import "../tabbar/touch.h"
 #import "../harness-wait.h"
 
 // The element the last layout change told VoiceOver to move to. Defined here, the binary's own calls come here first.
 static id sgLayoutFocus;
-static BOOL sgDidDismiss, sgDismissedAtFocus;
+static BOOL sgDismissedAtFocus;
+static __weak SGSettingsResults *sgSearch;
 void UIAccessibilityPostNotification(UIAccessibilityNotifications notification, id argument) {
     static void (*post)(UIAccessibilityNotifications, id);
     if (!post) post = (void (*)(UIAccessibilityNotifications, id))dlsym(RTLD_NEXT, "UIAccessibilityPostNotification");
     if (notification == UIAccessibilityLayoutChangedNotification) {
         sgLayoutFocus = argument;
-        sgDismissedAtFocus = sgDidDismiss;
+        sgDismissedAtFocus = !sgSearch.active && !sgSearch.tableView.window;
     }
     post(notification, argument);
 }
@@ -44,9 +47,9 @@ __attribute__((constructor)) static void enableAccessibility(void) {
 static UINavigationController *sgNav;
 static UIWindow *sgWindow;
 
-static UISearchController *searchOf(SGModPage *page) { return SGSettingsSearchField(page); }
-static UISearchTextField *fieldOf(SGModPage *page) { return searchOf(page).searchBar.searchTextField; }
-static UITableView *resultsOf(SGModPage *page) { return ((UITableViewController *)searchOf(page).searchResultsController).tableView; }
+static SGSettingsResults *searchOf(SGModPage *page) { return SGSettingsSearchField(page); }
+static UITextField *fieldOf(SGModPage *page) { return searchOf(page).field; }
+static UITableView *resultsOf(SGModPage *page) { return ((UITableViewController *)searchOf(page)).tableView; }
 
 // The part of the table no bar covers, in the table's content coordinates.
 static CGRect viewport(UITableView *table) { return UIEdgeInsetsInsetRect(table.bounds, table.adjustedContentInset); }
@@ -63,7 +66,9 @@ static void logPlace(NSString *what, SGModPage *page) {
 
 // The window as drawn, into the app's Documents; the keyboard's window is not in it.
 static void shot(NSString *name) {
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:sgWindow.bounds];
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.scale = 2;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithBounds:sgWindow.bounds format:format];
     NSData *data = [renderer PNGDataWithActions:^(UIGraphicsImageRendererContext *context) {
         [sgWindow drawViewHierarchyInRect:sgWindow.bounds afterScreenUpdates:YES];
     }];
@@ -89,27 +94,11 @@ static void whenStill(NSString *what, SGModPage *page, dispatch_block_t then) {
     }, then);
 }
 
-// A named heading stays above its rows; an untitled first row sits flush with the viewport.
-static void checkHidden(NSString *what, SGModPage *page) {
-    logPlace(what, page);
-    UITableView *table = page.tableView;
-    CGRect shown = viewport(table), header = table.tableHeaderView.frame;
-    HARNESS_CHECK(CGRectGetHeight(header) > 0);
-    HARNESS_CHECK(CGRectGetMaxY(fieldInTable(page)) <= CGRectGetMinY(shown) + 0.5);
-    BOOL hasRows = table.numberOfSections && [table numberOfRowsInSection:0] > 0;
-    CGRect first = hasRows ? [table rectForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]] : CGRectNull;
-    if (hasRows && !page.sections.firstObject.title) {
-        NSLog(@"[harness] untitled section: row 0 top %.1f, viewport top %.1f", CGRectGetMinY(first), CGRectGetMinY(shown));
-        HARNESS_CHECK(fabs(CGRectGetMinY(shown) - CGRectGetMinY(first)) <= 0.5);
-    } else {
-        HARNESS_CHECK(fabs(CGRectGetMinY(shown) - CGRectGetMaxY(header)) <= 0.5);
-    }
-    if (hasRows) HARNESS_CHECK(inside(shown, first));
-}
 
 static void checkShown(NSString *what, SGModPage *page) {
     logPlace(what, page);
-    HARNESS_CHECK(inside(viewport(page.tableView), fieldInTable(page)));
+    HARNESS_CHECK(inside(sgWindow.bounds, inWindow(fieldOf(page))));
+    HARNESS_CHECK(CGRectGetMinY(fieldInTable(page)) >= CGRectGetMaxY(viewport(page.tableView)) - 0.5);
 }
 
 static NSIndexPath *pathTitled(UITableView *table, NSString *title) {
@@ -132,14 +121,7 @@ static UIControl *switchIn(UIView *view) {
     return nil;
 }
 
-static UIViewController *topPresented(void) {
-    UIViewController *shown = sgWindow.rootViewController;
-    while (shown.presentedViewController) shown = shown.presentedViewController;
-    return shown;
-}
-
-// The Redesigned UI switch flipped the way a tap does and the restart put off with Later: the page stays where it was.
-static void flipLook(SGModPage *page, BOOL hidden, dispatch_block_t then) {
+static void flipLook(SGModPage *page, dispatch_block_t then) {
     NSString *title = SGL(@"settings.redesign.title", @"Redesigned UI");
     NSIndexPath *path = pathTitled(page.tableView, title);
     HARNESS_CHECK(path);
@@ -150,16 +132,14 @@ static void flipLook(SGModPage *page, BOOL hidden, dispatch_block_t then) {
     [(id)toggle setOn:![(id)toggle isOn] animated:YES];
     [toggle sendActionsForControlEvents:UIControlEventValueChanged];
     HARNESS_CHECK(SGRedesignedUIStored() != stored);
-    HarnessWhen(@"the restart alert", ^BOOL { return [topPresented() isKindOfClass:UIAlertController.class]; }, ^{
-        [topPresented() dismissViewControllerAnimated:YES completion:nil];
-        whenStill(@"the page after Later", page, ^{
+    whenStill(@"the page after flipping", page, ^{
+            HARNESS_CHECK(!sgNav.presentedViewController);
+            HARNESS_CHECK(SGRestartCount() == (SGRedesignedUI() != SGRedesignedUIStored()));
             NSLog(@"[harness] look flipped to %@: offset %.1f, was %.1f", SGRedesignedUIStored() ? @"redesigned" : @"native",
                   page.tableView.contentOffset.y, before);
             HARNESS_CHECK(fabs(page.tableView.contentOffset.y - before) <= 0.5);
-            if (hidden) checkHidden(@"after the flip", page);
-            else checkShown(@"after the flip", page);
+            checkShown(@"after the flip", page);
             then();
-        });
     });
 }
 
@@ -194,7 +174,7 @@ static void pushAndPop(SGModPage *page, dispatch_block_t then) {
     });
 }
 
-static void typeText(UISearchTextField *field, NSString *text) {
+static void typeText(UITextField *field, NSString *text) {
     [text enumerateSubstringsInRange:NSMakeRange(0, text.length) options:NSStringEnumerationByComposedCharacterSequences
                           usingBlock:^(NSString *character, NSRange range, NSRange enclosing, BOOL *stop) { [field insertText:character]; }];
 }
@@ -209,7 +189,7 @@ static BOOL resultsShow(SGModPage *page, NSString *title) {
 // Each indexing pass reloads the table, even when it added no match for this query.
 static void whenResults(SGModPage *page, NSString *title, dispatch_block_t then) {
     HarnessWhen([@"results for " stringByAppendingString:title], ^BOOL {
-        SGSettingsIndex *index = [searchOf(page).searchResultsController valueForKey:@"index"];
+        SGSettingsIndex *index = [searchOf(page) valueForKey:@"index"];
         return index && !index.running && resultsShow(page, title);
     }, then);
 }
@@ -218,24 +198,26 @@ static void whenResults(SGModPage *page, NSString *title, dispatch_block_t then)
 static void tapFirstResult(SGModPage *page) {
     UITableView *results = resultsOf(page);
     NSIndexPath *first = [NSIndexPath indexPathForRow:0 inSection:1];
-    [results scrollToRowAtIndexPath:first atScrollPosition:UITableViewScrollPositionNone animated:NO];
     [results layoutIfNeeded];
     UITableViewCell *cell = [results cellForRowAtIndexPath:first];
     HARNESS_CHECK(cell);
     CGRect frame = inWindow(cell);
-    SGHarnessTap(sgWindow, CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame)));
+    CGPoint tap = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
+    UIView *target = [sgWindow hitTest:tap withEvent:nil];
+    if (![target isDescendantOfView:cell]) HARNESS_FAIL(@"first result %@ hit %@ at %@", NSStringFromCGRect(frame), target.class, NSStringFromCGPoint(tap));
+    SGHarnessTap(sgWindow, tap);
 }
 
-// While the field is being typed in, the results start under it and the field keeps the keyboard.
 static void checkEditing(NSString *what, SGModPage *page) {
-    UISearchTextField *field = fieldOf(page);
+    UITextField *field = fieldOf(page);
     UITableView *results = resultsOf(page);
     [results layoutIfNeeded];
     UITableViewCell *cell = [results cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:1]];
     NSLog(@"[harness] %@: window %@ field %@ first result %@", what, NSStringFromCGRect(sgWindow.frame),
           NSStringFromCGRect(inWindow(field)), cell ? NSStringFromCGRect(inWindow(cell)) : @"none");
     HARNESS_CHECK(searchOf(page).active && field.isFirstResponder);
-    HARNESS_CHECK(cell && CGRectGetMinY(inWindow(cell)) >= CGRectGetMaxY(inWindow(field)) - 0.5);
+    HARNESS_CHECK(cell && CGRectGetMaxY(inWindow(cell)) <= CGRectGetMinY(inWindow(field)) + 0.5);
+    HARNESS_CHECK(CGRectGetMinY(inWindow(cell)) >= CGRectGetMaxY(inWindow(sgNav.navigationBar)) - 0.5);
 }
 
 static void resize(CGRect frame, SGModPage *page, NSString *what, dispatch_block_t then) {
@@ -255,24 +237,6 @@ static void resize(CGRect frame, SGModPage *page, NSString *what, dispatch_block
     });
 }
 
-#pragma mark - Accessibility components
-
-@interface SGDismissObserver : NSObject <UISearchControllerDelegate>
-@property (nonatomic, strong) id<UISearchControllerDelegate> downstream;
-@end
-@implementation SGDismissObserver
-- (BOOL)respondsToSelector:(SEL)selector {
-    return [super respondsToSelector:selector] || [self.downstream respondsToSelector:selector];
-}
-- (id)forwardingTargetForSelector:(SEL)selector {
-    return self.downstream;
-}
-- (void)didDismissSearchController:(UISearchController *)search {
-    sgDidDismiss = YES;
-    [self.downstream didDismissSearchController:search];
-}
-@end
-
 #pragma mark - the run
 
 static void finish(void) {
@@ -291,23 +255,16 @@ static void accessibilityAndSelection(void) {
         return page != nil;
     }, ^{
         whenStill(@"the fresh root", page, ^{
-            checkHidden(@"root for accessibility component check", page);
-            UISearchTextField *field = fieldOf(page);
+            checkShown(@"root for accessibility component check", page);
+            UITextField *field = fieldOf(page);
             UITableViewCell *first = [page.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
-            NSString *search = SGL(@"settings.search.placeholder", @"Search");
+            NSString *search = SGL(@"settings.search.accessibility", @"Search Retrine settings");
             HARNESS_CHECK(field.isAccessibilityElement && first);
             for (UIView *view = field; view; view = view.superview)
                 HARNESS_CHECK(!view.hidden && view.alpha > 0 && !view.accessibilityElementsHidden);
-            HARNESS_CHECK(CGRectGetMaxY(field.accessibilityFrame) <= CGRectGetMinY(first.accessibilityFrame));
+            HARNESS_CHECK(CGRectGetMinY(field.accessibilityFrame) >= CGRectGetMaxY(first.accessibilityFrame));
             HARNESS_CHECK([field.accessibilityLabel isEqualToString:search]);
-            SEL scrollToVisible = NSSelectorFromString(@"_accessibilityScrollToVisible");
-            HARNESS_CHECK([field respondsToSelector:scrollToVisible]);
-            ((void (*)(id, SEL))objc_msgSend)(field, scrollToVisible);
-            [page.tableView layoutIfNeeded];
-            checkShown(@"field after accessibility scroll-to-visible", page);
-            SGDismissObserver *observer = [SGDismissObserver new];
-            observer.downstream = searchOf(page).delegate;
-            searchOf(page).delegate = observer;
+            sgSearch = searchOf(page);
             BOOL activated = [field accessibilityActivate];
             NSLog(@"[harness] accessibility component: accessibilityActivate returned %@; VoiceOver navigation not driven",
                   activated ? @"YES" : @"NO");
@@ -324,17 +281,15 @@ static void accessibilityAndSelection(void) {
             HarnessWhen(@"editing for same-page selection", ^BOOL { return searchOf(page).active && field.isFirstResponder; }, ^{
                 typeText(field, title);
                 whenResults(page, title, ^{
-                    sgDidDismiss = NO;
                     sgDismissedAtFocus = NO;
                     sgLayoutFocus = nil;
                     UITableView *results = resultsOf(page);
                     [results.delegate tableView:results didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:1]];
-                    HarnessWhen(@"same-page dismissal", ^BOOL { return sgDidDismiss && !searchOf(page).active; }, ^{
+                    HarnessWhen(@"same-page dismissal", ^BOOL { return !results.window && !searchOf(page).active; }, ^{
                         whenStill(@"the root after the result", page, ^{
                             HARNESS_CHECK(sgDismissedAtFocus);
                             HARNESS_CHECK(sgLayoutFocus && sgLayoutFocus == [page.tableView cellForRowAtIndexPath:path]);
                             HARNESS_CHECK(inside(viewport(page.tableView), [page.tableView rectForRowAtIndexPath:path]));
-                            searchOf(page).delegate = observer.downstream;
                             finish();
                         });
                     });
@@ -366,7 +321,6 @@ static SGAppearanceFixture *fixturePage(void) {
     for (int i = 1; i <= 40; i++) [rows addObject:SGStatRow([NSString stringWithFormat:@"Row %d", i], ^NSString *{ return @"-"; })];
     SGAppearanceFixture *page = [[SGAppearanceFixture alloc] initWithTitle:@"Fixture" intro:nil sections:@[SGSection(@"Rows", rows)] footer:nil];
     page.searchable = YES;
-    page.searchStartsHidden = YES;
     return page;
 }
 
@@ -383,6 +337,7 @@ static void firstAppearanceFixtures(void) {
         editing.holdAppearance = YES;
         [sgNav pushViewController:editing animated:NO];
         whenStill(@"the editing fixture", editing, ^{
+            [searchOf(editing) showBar:YES];
             searchOf(editing).active = YES;
             HarnessWhen(@"the editing fixture presented", ^BOOL { return resultsOf(editing).window && !searchOf(editing).transitionCoordinator; }, ^{
                 HARNESS_CHECK([fieldOf(editing) becomeFirstResponder]);
@@ -399,7 +354,6 @@ static void firstAppearanceFixtures(void) {
     });
 }
 
-// A page that hides its field hides it only when it opens at its top and no row is being revealed.
 static void fixtures(SGModPage *root, dispatch_block_t then) {
     SGModPage *fresh = fixturePage();
     SGModSection *warnings = fresh.sections.firstObject;
@@ -410,7 +364,7 @@ static void fixtures(SGModPage *root, dispatch_block_t then) {
         logPlace(@"warning-first fixture", fresh);
         CGRect warning = [fresh.tableView rectForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
         NSLog(@"[harness] first warning row starts at %.1f", CGRectGetMinY(warning));
-        HARNESS_CHECK(fabs(CGRectGetMinY(warning) - CGRectGetMinY(viewport(fresh.tableView))) <= 0.5);
+        HARNESS_CHECK(inside(viewport(fresh.tableView), warning));
         SGModPage *scrolled = fixturePage();
         [scrolled loadViewIfNeeded];
         scrolled.tableView.contentOffset = CGPointMake(0, 300);
@@ -434,7 +388,7 @@ static void fixtures(SGModPage *root, dispatch_block_t then) {
 
 static void redesignedRoot(SGModPage *page) {
     UITableView *table = page.tableView;
-    checkHidden(@"fresh root", page);
+    checkShown(@"fresh root", page);
     shot(@"search-hidden.png");
     CGFloat tucked = table.contentOffset.y;
     [table setNeedsLayout];
@@ -443,7 +397,7 @@ static void redesignedRoot(SGModPage *page) {
     [table reloadData];
     [table layoutIfNeeded];
     HARNESS_CHECK(fabs(table.contentOffset.y - tucked) <= 0.5);
-    flipLook(page, YES, ^{ flipLook(page, YES, ^{
+    flipLook(page, ^{ flipLook(page, ^{
         // A drag down from the first row, released, as a finger would.
         CGRect row = inWindow([table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]]);
         CGPoint from = CGPointMake(CGRectGetMidX(row), CGRectGetMidY(row));
@@ -455,7 +409,7 @@ static void redesignedRoot(SGModPage *page) {
             NSLog(@"[harness] the table's pan moved %lu times", (unsigned long)pan.moves);
             HARNESS_CHECK(pan.moves > 0);
             whenStill(@"the root after the drag", page, ^{
-                UISearchTextField *field = fieldOf(page);
+                UITextField *field = fieldOf(page);
                 checkShown(@"after the drag", page);
                 shot(@"search-pulled.png");
                 HARNESS_CHECK(!searchOf(page).active && !field.isFirstResponder);
@@ -518,12 +472,117 @@ static void nativeRoot(SGModPage *page) {
     checkShown(@"native root", page);
     HARNESS_CHECK(fabs(page.tableView.contentOffset.y + page.tableView.adjustedContentInset.top) <= 0.5);
     // Flipped to the redesign and left so: the page shows again over a pushed page with the field where it was.
-    flipLook(page, NO, ^{
+    flipLook(page, ^{
         pushAndPop(page, ^{
             checkShown(@"native root after push and pop", page);
-            flipLook(page, NO, ^{ finish(); });
+            flipLook(page, ^{ finish(); });
         });
     });
+}
+
+static CGFloat bottomOffset(UITableView *table) {
+    return table.contentSize.height - table.bounds.size.height + table.adjustedContentInset.bottom;
+}
+
+static void checkOffset(SGModPage *page, NSString *what, CGFloat expected) {
+    UITableView *table = page.tableView;
+    HARNESS_AWAIT(settled(page) && !table.hasUncommittedUpdates);
+    [table layoutIfNeeded];
+    NSLog(@"[harness] %@, restart %lu: %.1f -> %.1f, end %.1f inset %.1f", what, (unsigned long)SGRestartCount(),
+          expected, table.contentOffset.y, bottomOffset(table), table.adjustedContentInset.bottom);
+    HARNESS_CHECK(fabs(table.contentOffset.y - expected) <= 0.5);
+    checkShown(what, page);
+}
+
+static void openFlags(SGModPage *page) {
+    UITableView *table = page.tableView;
+    NSIndexPath *path = pathTitled(table, SGL(@"settings.main.all_flags.title", @"All flags"));
+    UITableViewCell *cell = [table cellForRowAtIndexPath:path];
+    HARNESS_CHECK(cell);
+    CGRect frame = inWindow(cell);
+    CGPoint tap = CGPointMake(CGRectGetMidX(frame), CGRectGetMidY(frame));
+    HARNESS_CHECK([[sgWindow hitTest:tap withEvent:nil] isDescendantOfView:cell]);
+    SGHarnessTap(sgWindow, tap);
+    HARNESS_AWAIT([sgNav.topViewController.title isEqual:@"All flags"] && !sgNav.transitionCoordinator);
+    HARNESS_CHECK(!table.window);
+    [table setNeedsLayout];
+    [table layoutIfNeeded];
+}
+
+static void swipeBack(BOOL cancel) {
+    CGRect bounds = sgWindow.bounds;
+    CGPoint from = CGPointMake(2, CGRectGetMidY(bounds));
+    CGPoint to = CGPointMake(CGRectGetWidth(bounds) * (cancel ? 0.2 : 0.85), from.y);
+    SGHarnessDrag(sgWindow, from, to, 0.4);
+    HARNESS_AWAIT(sgNav.transitionCoordinator.isInteractive);
+    HARNESS_AWAIT(!sgNav.transitionCoordinator);
+}
+
+void SGCheckScrollReturn(UINavigationController *nav, UIView *player) {
+    sgNav = nav;
+    sgWindow = nav.view.window;
+    SGModPage *page = (SGModPage *)nav.topViewController;
+    UITableView *table = page.tableView;
+    HARNESS_CHECK(page.searchable && player.window);
+    __block BOOL pending = NO;
+    for (NSNumber *bar in @[@NO, @YES]) {
+        if (bar.boolValue) {
+            SGRestartWillChange(@"harness.return", ^id { return @(pending); });
+            pending = YES;
+        }
+        HARNESS_AWAIT(settled(page) && (SGRestartBarRoom(table) > 0) == pending);
+        [table layoutIfNeeded];
+        for (NSNumber *fraction in @[@0, @0.5]) {
+            CGFloat top = -table.adjustedContentInset.top;
+            table.contentOffset = CGPointMake(0, top + fraction.doubleValue * (bottomOffset(table) - top));
+            [table layoutIfNeeded];
+            CGFloat before = table.contentOffset.y;
+            SGModPage *child = childPage();
+            [nav pushViewController:child animated:YES];
+            HARNESS_AWAIT(settled(child));
+            [nav popViewControllerAnimated:YES];
+            checkOffset(page, fraction.boolValue ? @"middle" : @"top", before);
+        }
+        // Passing through the list measures the self-sizing rows above the last screen.
+        NSInteger last = table.numberOfSections - 1;
+        NSIndexPath *end = [NSIndexPath indexPathForRow:[table numberOfRowsInSection:last] - 1 inSection:last];
+        [table scrollToRowAtIndexPath:end atScrollPosition:UITableViewScrollPositionBottom animated:NO];
+        [table layoutIfNeeded];
+        table.contentOffset = CGPointMake(0, bottomOffset(table));
+        HARNESS_AWAIT(fabs(table.contentOffset.y - bottomOffset(table)) <= 0.5 && !table.hasUncommittedUpdates);
+        CGFloat bottom = table.contentOffset.y, inset = table.adjustedContentInset.bottom;
+        openFlags(page);
+        [nav popViewControllerAnimated:YES];
+        checkOffset(page, @"bottom", bottom);
+        openFlags(page);
+        swipeBack(YES);
+        HARNESS_CHECK([nav.topViewController.title isEqual:@"All flags"] && !fieldOf(page).window);
+        swipeBack(NO);
+        checkOffset(page, @"bottom after cancelled and completed swipes", bottom);
+        openFlags(page);
+        player.hidden = YES;
+        [nav popViewControllerAnimated:YES];
+        CGFloat smaller = inset - player.bounds.size.height;
+        checkOffset(page, @"player removed", bottom - player.bounds.size.height);
+        HARNESS_CHECK(fabs(table.adjustedContentInset.bottom - smaller) <= 0.5);
+        openFlags(page);
+        player.hidden = NO;
+        [nav popViewControllerAnimated:YES];
+        checkOffset(page, @"player returned", bottom - player.bounds.size.height);
+        HARNESS_CHECK(fabs(table.adjustedContentInset.bottom - inset) <= 0.5);
+        openFlags(page);
+        sgWindow.traitOverrides.verticalSizeClass = UIUserInterfaceSizeClassCompact;
+        [nav popViewControllerAnimated:YES];
+        checkOffset(page, @"compact player row", bottom - player.bounds.size.height);
+        HARNESS_CHECK(fabs(table.adjustedContentInset.bottom - smaller) <= 0.5);
+        openFlags(page);
+        [sgWindow.traitOverrides removeTrait:UITraitVerticalSizeClass.class];
+        [nav popViewControllerAnimated:YES];
+        checkOffset(page, @"portrait player row", bottom - player.bounds.size.height);
+        HARNESS_CHECK(fabs(table.adjustedContentInset.bottom - inset) <= 0.5);
+    }
+    NSLog(@"[harness] scroll return PASS");
+    exit(0);
 }
 
 void SGCheckSearchPull(UINavigationController *nav) {

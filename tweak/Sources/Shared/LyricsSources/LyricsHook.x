@@ -233,6 +233,9 @@ static BOOL currentChoice(SGLyricsTaskState *state) {
 // never holding the keeper or a saved sheet for a provider.
 static void whenWordsAreIn(SGLyricsTaskState *state, SGLyricsResult *chain, void (^done)(SGLyricsResult *)) {
     static const NSTimeInterval kWordsWaitSeconds = 2;
+    id kept = SGLyricsKeptAnswer(state.track);
+    if (chain.askedAs && [kept isKindOfClass:SGLyricsResult.class] && [kept askedAs] &&
+        ![chain.askedAs isEqual:[kept askedAs]] && currentChoice(state)) chain = kept;
     if (!chain || chain.offlineCopy || !SGLyricsMaskedWords(chain.texts) || !currentChoice(state)) {
         done(chain);
         return;
@@ -633,6 +636,7 @@ static void finishSpotify(id delegate, NSURLSession *session, NSURLSessionDataTa
         return pendingEnd && SGLyricsMayStartRequest() && currentChoice(state);
     });
     SGLyricsRequestOwned(interest, YES, ^(SGLyricsResult *chain, BOOL retired) {
+        if (!pendingEnd) return;
         pendingEnd = NO;
         if (!currentChoice(state)) { forward(staleChoiceError()); return; }
         if (retired) {
@@ -645,6 +649,17 @@ static void finishSpotify(id delegate, NSURLSession *session, NSURLSessionDataTa
             give(delegate, session, task, state, ready ? pageBody(ready, coloursIn(body)) : body);
             forward(nil);
         });
+    });
+    static const NSTimeInterval timedPageWaitSeconds = 3;
+    NSArray *lines = SGKaraokeLinesFromBody(body);
+    if (SGKaraokeLinesTiming(lines) == SGKaraokeTimingNone) return;
+    NSTimeInterval left = timedPageWaitSeconds - (NSProcessInfo.processInfo.systemUptime - state.receivedAt);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MAX(0, left) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!pendingEnd || !currentChoice(state) || SGLyricsPinnedID(state.track) || SGLyricsChosenSource(state.track)) return;
+        pendingEnd = NO;
+        SGKaraokeKeepSpotifyLines(state.track, lines);
+        give(delegate, session, task, state, body);
+        forward(nil);
     });
 }
 
@@ -720,7 +735,8 @@ static void completed(id delegate, NSURLSession *session, NSURLSessionTask *task
 // Spotify's own verdict is noted before it is overridden, for the donor to go by. The getter runs for
 // every track in every list many times a second, so it skips all work when inactive with no background reader.
 static NSDictionary *forcedTrackMetadata(SPTPlayerTrack *trackObject, NSDictionary *metadata) {
-    if (!offersNativeCard()) return metadata;
+    // A DJ projection keeps the song URI but says nothing about its lyrics or title.
+    if (!offersNativeCard() || [@"true" isEqual:metadata[@"is_narration"]]) return metadata;
     NSString *track = trackOf(trackObject);
     if (!track) return metadata;
     BOOL has = [@"true" isEqual:metadata[@"has_lyrics"]];

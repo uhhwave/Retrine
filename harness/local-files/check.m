@@ -4,6 +4,7 @@
 // non-zero on the first wrong answer.
 #import <UIKit/UIKit.h>
 #import <ImageIO/ImageIO.h>
+#import "Core/SGLog.h"
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "load.h"
 #import "../harness-wait.h"
@@ -15,12 +16,23 @@
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAILED line %d: %s\n", __LINE__, #cond); exit(1); } } while (0)
 
 NSData *UIImageJPEGRepresentation(UIImage *image, CGFloat quality) {
-    CHECK(NSThread.isMainThread);
+    CHECK(!NSThread.isMainThread);
     CHECK(CGImageGetWidth(image.CGImage) <= 1200 && CGImageGetHeight(image.CGImage) <= 1200);
     static NSData *(*encode)(UIImage *, CGFloat);
     static dispatch_once_t once;
     dispatch_once(&once, ^{ encode = dlsym(RTLD_NEXT, "UIImageJPEGRepresentation"); CHECK(encode); });
     return encode(image, quality);
+}
+
+static NSData *encoded(UIImage *image) {
+    __block NSData *data;
+    dispatch_group_t group = dispatch_group_create();
+    dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        data = SGLocalFileCoverData(SGLocalFileThumbnail(image));
+    });
+    CHECK(!dispatch_group_wait(group, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * NSEC_PER_SEC)));
+    CHECK(data);
+    return data;
 }
 
 static UIImage *square(void) {
@@ -95,7 +107,7 @@ static void legacyCoverChecks(void) {
     Method method = class_getInstanceMethod(NSFileManager.class, @selector(removeItemAtPath:error:));
     observedLegacy = legacy;
     removeItem = (void *)method_setImplementation(method, (IMP)observeRemoval);
-    SGLocalFileSaveEdit(recoveryURI, @{@"title": @"Resaved"}, square(), YES);
+    SGLocalFileSaveEdit(recoveryURI, @{@"title": @"Resaved"}, encoded(square()), YES);
     method_setImplementation(method, (IMP)removeItem);
     CHECK(publishedBeforeRemoval && ![NSFileManager.defaultManager fileExistsAtPath:legacy]);
     NSString *first = SGLocalFileCoverPath(SGLocalFileEditFor(recoveryURI));
@@ -105,7 +117,7 @@ static void legacyCoverChecks(void) {
         imageWithActions:^(UIGraphicsImageRendererContext *context) {
             [UIColor.blueColor setFill]; UIRectFill(CGRectMake(0, 0, 4, 4));
         }];
-    SGLocalFileSaveEdit(recoveryURI, @{@"title": @"Resaved again"}, blue, YES);
+    SGLocalFileSaveEdit(recoveryURI, @{@"title": @"Resaved again"}, encoded(blue), YES);
     NSString *second = SGLocalFileCoverPath(SGLocalFileEditFor(recoveryURI));
     CHECK(![SGLocalFileCoverURL(first) isEqual:SGLocalFileCoverURL(second)]);
     CHECK(![NSFileManager.defaultManager fileExistsAtPath:first] && [NSFileManager.defaultManager fileExistsAtPath:second]);
@@ -132,7 +144,7 @@ static void unavailableCache(NSString *mode) {
         CHECK(!SGLocalFileEditFor(@"spotify:local:broken"));
         for (NSUInteger i = 0; i < bad.count; i++) CHECK(!SGLocalFileEditFor([legacy stringByAppendingFormat:@"%lu", (unsigned long)i]));
         CHECK([[store objectForKey:SGKeyLocalFileEdits] isEqual:mixed]);
-        CHECK(SGLocalFileSaveEdit(legacy, @{@"title": @"Legacy"}, square(), YES));
+        CHECK(SGLocalFileSaveEdit(legacy, @{@"title": @"Legacy"}, encoded(square()), YES));
         CHECK([SGLocalFileLyricsKey(legacy) isEqual:legacy]);
         CHECK([store dictionaryForKey:SGKeyLocalFileEdits][recoveryURI][@"cover"]);
         CHECK(SGLocalFileSaveEdit(legacy, @{}, nil, NO));
@@ -164,7 +176,7 @@ static void unavailableCache(NSString *mode) {
         __block BOOL notified = NO;
         id observer = [NSNotificationCenter.defaultCenter addObserverForName:SGLocalFileEditsDidChangeNotification
             object:nil queue:nil usingBlock:^(NSNotification *notification) { notified = YES; }];
-        CHECK(!SGLocalFileSaveEdit(recoveryURI, @{@"title": @"Refused"}, square(), NO));
+        CHECK(!SGLocalFileSaveEdit(recoveryURI, @{@"title": @"Refused"}, encoded(square()), NO));
         [NSNotificationCenter.defaultCenter removeObserver:observer];
         CHECK(!notified && !SGLocalFileEditFor(recoveryURI));
         CHECK([[store objectForKey:SGKeyLocalFileEdits] isEqual:invalid ?: stored]);
@@ -271,7 +283,7 @@ int main(int argc, const char **argv) {
         CHECK(!SGLocalFileLyricsKey(@"spotify:track:4uLU6hMCjMI75M1A2tKUQC"));
 
         // A cover alone keeps the key: no rename, so the lyrics stay where they are.
-        SGLocalFileSaveEdit(uri, @{@"title": @"One More Time: Remix", @"artist": @"", @"album": @"Discovery"}, square(), YES);
+        SGLocalFileSaveEdit(uri, @{@"title": @"One More Time: Remix", @"artist": @"", @"album": @"Discovery"}, encoded(square()), YES);
         NSDictionary *edit = SGLocalFileEditFor(uri);
         CHECK(edit[@"cover"] && !edit[@"number"] && !edit[@"title"]);
         CHECK([SGLocalFileLyricsKey(uri) isEqualToString:uri]);
@@ -280,6 +292,13 @@ int main(int argc, const char **argv) {
         CHECK([SGLocalFileCoverInURL(SGLocalFileCoverURL(cover)) isEqualToString:cover]);
         CHECK(![SGLocalFileCoverURL(cover) containsString:@"/"]);
         CHECK(!SGLocalFileCoverInURL(@"spotify:localfileimage:%2Fetc%2Fpasswd"));
+        for (NSString *invalid in @[@".", @"..", @"../other.jpg", @"name\0.jpg"]) {
+            CHECK(!SGLocalFileCoverPath(@{@"cover":invalid}));
+            NSString *path = [NSString stringWithFormat:@"%@/%@", SGLocalFileCoversDirectory(), invalid];
+            CHECK(!SGLocalFileCoverInURL(SGLocalFileCoverURL(path)));
+        }
+        CHECK([SGLogLine([NSString stringWithFormat:@"play %@#2", uri]) isEqual:@"play spotify:local:(file)"]);
+        CHECK([SGLogLine(@"play spotify:track:4uLU6hMCjMI75M1A2tKUQC") isEqual:@"play spotify:track:4uLU6hMCjMI75M1A2tKUQC"]);
 
         // A rename gives a new key, and the names reach the sources through it.
         SGLocalFileSaveEdit(uri, @{@"title": @"One More Time", @"artist": @"Daft Punk"}, nil, YES);
@@ -293,7 +312,7 @@ int main(int argc, const char **argv) {
         [NSThread sleepForTimeInterval:0.01];
         SGLocalFileSaveEdit(uri, @{@"title": @"One More Time ", @"artist": @"Daft Punk"}, nil, YES);
         CHECK([SGLocalFileLyricsKey(uri) isEqualToString:renamed]);
-        SGLocalFileSaveEdit(uri, @{@"title": @"One More Time"}, square(), YES);
+        SGLocalFileSaveEdit(uri, @{@"title": @"One More Time"}, encoded(square()), YES);
         CHECK([SGLocalFileLyricsKey(uri) isEqualToString:renamed]);
         CHECK(![NSFileManager.defaultManager fileExistsAtPath:cover]);
         CHECK(![SGLocalFileCoverPath(SGLocalFileEditFor(uri)) isEqual:cover]);

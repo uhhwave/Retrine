@@ -2,6 +2,7 @@
 
 #define SGKeyHiddenVideos @"spotifyglass.customVideo.hidden"
 #define SGCustomVideoClosedNotification @"spotifyglass.customVideo.closed"
+#define SGCustomVideoPiPChangedNotification @"spotifyglass.customVideo.pipChanged"
 
 @interface SGCustomVideo : NSObject
 + (instancetype)shared;

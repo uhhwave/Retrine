@@ -7,6 +7,7 @@
 #import <ImageIO/ImageIO.h>
 #import "Core/SGCore.h"
 #import "Core/SGDataRoot.h"
+#import "Core/SGFileName.h"
 #import "LocalFiles.h"
 
 static NSString *const kLocalPrefix = @"spotify:local:";
@@ -80,9 +81,7 @@ static BOOL validEdit(NSString *uri, NSDictionary *edit) {
     }
     if (edit[@"number"] && ![edit[@"number"] isKindOfClass:NSNumber.class]) return NO;
     NSString *cover = edit[@"cover"];
-    return !cover || ([cover isKindOfClass:NSString.class] && cover.length &&
-        ![cover isEqual:@"."] && ![cover isEqual:@".."] && ![cover containsString:@"/"] &&
-        [cover rangeOfString:@"\0" options:NSLiteralSearch].location == NSNotFound && [cover isEqual:cover.lastPathComponent]);
+    return !cover || SGIsFileName(cover);
 }
 
 static NSDictionary *readStoredEdits(NSUInteger generation) {
@@ -174,7 +173,7 @@ NSString *SGLocalFileCoversDirectory(void) {
 
 NSString *SGLocalFileCoverPath(NSDictionary<NSString *, id> *edit) {
     NSString *name = edit[@"cover"];
-    return [name isKindOfClass:NSString.class] && name.length ? [SGLocalFileCoversDirectory() stringByAppendingPathComponent:name] : nil;
+    return SGIsFileName(name) ? [SGLocalFileCoversDirectory() stringByAppendingPathComponent:name] : nil;
 }
 
 static NSString *const kImagePrefix = @"spotify:localfileimage:";
@@ -197,7 +196,7 @@ NSString *SGLocalFileCoverInURL(NSString *url) {
     NSString *path = [url substringFromIndex:kImagePrefix.length].stringByRemovingPercentEncoding;
     NSString *directory = [SGLocalFileCoversDirectory() stringByAppendingString:@"/"];
     // Only a file of the covers' own, by its name alone, so no address reaches anything else.
-    if (!directory || ![path hasPrefix:directory] || [path substringFromIndex:directory.length].pathComponents.count != 1) return nil;
+    if (!directory || ![path hasPrefix:directory] || !SGIsFileName([path substringFromIndex:directory.length])) return nil;
     return path;
 }
 
@@ -265,13 +264,16 @@ void SGLocalFileLoadCover(NSString *uri, void (^completion)(UIImage *)) {
     });
 }
 
-static NSString *writeCover(UIImage *image) {
-    NSData *data = UIImageJPEGRepresentation(SGLocalFileThumbnail(image), 0.9);
+NSData *SGLocalFileCoverData(UIImage *thumbnail) {
+    return thumbnail ? UIImageJPEGRepresentation(thumbnail, 0.9) : nil;
+}
+
+static NSString *writeCover(NSData *data) {
     NSString *name = [NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"jpg"];
     NSError *error = nil;
     [NSFileManager.defaultManager createDirectoryAtPath:SGLocalFileCoversDirectory() withIntermediateDirectories:YES attributes:nil error:&error];
-    if (!data || ![data writeToFile:[SGLocalFileCoversDirectory() stringByAppendingPathComponent:name] options:NSDataWritingAtomic error:&error]) {
-        SGLog(@"local files: the cover was not written: %@", error);
+    if (![data writeToFile:[SGLocalFileCoversDirectory() stringByAppendingPathComponent:name] options:NSDataWritingAtomic error:&error]) {
+        SGLog(@"local files: the cover was not written: %@", SGErrorCode(error));
         return nil;
     }
     return name;
@@ -281,7 +283,7 @@ static void changed(NSString *uri) {
     [NSNotificationCenter.defaultCenter postNotificationName:SGLocalFileEditsDidChangeNotification object:uri];
 }
 
-BOOL SGLocalFileSaveEdit(NSString *uri, NSDictionary<NSString *, NSString *> *names, UIImage *cover, BOOL keepCover) {
+BOOL SGLocalFileSaveEdit(NSString *uri, NSDictionary<NSString *, NSString *> *names, NSData *cover, BOOL keepCover) {
     NSDictionary *tags = SGLocalFileTags(uri);
     NSDictionary *snapshot = readStoredEdits(SGLocalProtectedDataGeneration());
     if (!tags || !snapshot || !SGLocalFileCoversDirectory()) return NO;
@@ -315,7 +317,7 @@ BOOL SGLocalFileSaveEdit(NSString *uri, NSDictionary<NSString *, NSString *> *na
     }
     storeEdits(edits);
     if (oldCover && ![edit[@"cover"] isEqual:old[@"cover"]]) [NSFileManager.defaultManager removeItemAtPath:oldCover error:nil];
-    SGLog(@"local files: %@ %@", uri, edit.count ? [NSString stringWithFormat:@"edited: %@", edit] : @"back to its own tags");
+    SGLog(@"local files: a track %@", edit.count ? named ? @"has custom tags" : @"has a custom cover" : @"back to its own tags");
     changed(uri);
     return YES;
 }

@@ -62,7 +62,7 @@ static BOOL paused = YES, loading;
 static double testSpeed = 1;
 static BOOL loadFailed;
 static NSString *retriedTrack;
-BOOL SGLyricsLoadFailed(NSString *track) { return loadFailed; }
+BOOL SGLyricsLoadFailed(NSString *track) { return loadFailed && ![track isEqual:@"video-song"]; }
 void SGLyricsRetry(NSString *track) { retriedTrack = track; }
 static NSInteger requestedSeek;
 static NSArray<SGKaraokeLine *> *testLines;
@@ -109,6 +109,8 @@ NSInteger SGKaraokePositionMs(void) { clockReads++; return position; }
 NSInteger SGKaraokeDelayMs(void) { return 0; }
 void SGKaraokeSeek(NSInteger ms) { requestedSeek = ms; loading = YES; }
 NSArray *SGKaraokeLinesForTrack(NSString *track) { return testLines; }
+static NSString *pairedSong, *translatedSong, *pronouncedSong;
+NSString *SGKaraokeLinesTrack(NSString *track) { return pairedSong ?: track; }
 static NSUInteger lyricsRequests;
 static NSString *lastRequestedTrack;
 void SGKaraokeRequestLyrics(NSString *track) { lyricsRequests++; lastRequestedTrack = track; }
@@ -116,6 +118,7 @@ static NSString *translationLanguage = @"en";
 NSString *SGLyricsGeminiLanguage(void) { return translationLanguage; }
 void SGLyricsSyncSavedTranslation(NSString *track, NSString *language, NSArray<SGKaraokeLine *> *lines) {
     translationReads++;
+    translatedSong = track;
     for (SGKaraokeLine *line in lines) if (!line.translation.length) line.translation = @"Saved translation";
 }
 void SGLyricsLoadTranslation(NSString *track, NSString *language, NSArray<SGKaraokeLine *> *lines,
@@ -130,6 +133,7 @@ void SGLyricsLoadTranslation(NSString *track, NSString *language, NSArray<SGKara
 }
 NSDictionary *SGLyricsAIValues(NSString *kind, NSString *track, NSString *notation) {
     pronunciationReads++;
+    pronouncedSong = track;
     return @{@"Original": @"Saved pronunciation"};
 }
 NSString *SGLyricsSongLanguage(NSString *track, NSArray *lines) { return @"ko"; }
@@ -141,9 +145,19 @@ NSNotificationName const SGLyricsTranslationSavedNotification = @"test.translati
 NSNotificationName const SGLyricsTranslationsDidChangeNotification = @"test.translation.changed";
 NSNotificationName const SGLyricsAIResultDidChangeNotification = @"test.ai.saved";
 NSNotificationName const SGLyricsLanguageDidChangeNotification = @"test.language";
-NSString *SGLyricsCreditFor(NSString *track) { return credit; }
-NSArray *SGLyricsCreditLinks(NSString *text) { return @[]; }
-void SGLyricsOpenCreditLinks(NSArray *links, UIView *from) {}
+static NSString *supplierCredit = @"Song supplier";
+NSString *SGLyricsCreditFor(NSString *track) { return [SGKaraokeLinesTrack(track) isEqual:@"video-song"] ? supplierCredit : credit; }
+@implementation SGLyricsLink
+@end
+static __weak UIView *creditSource;
+static NSString *openedCredit;
+NSArray *SGLyricsCreditLinks(NSString *text) {
+    if (!text.length) return @[];
+    SGLyricsLink *link = SGLyricsLink.new;
+    link.title = text;
+    return @[link];
+}
+void SGLyricsOpenCreditLinks(NSArray *links, UIView *from) { creditSource = from; openedCredit = [links.firstObject title]; }
 NSNotificationName const SGKaraokeLinesKeptNotification = @"test.lines";
 NSNotificationName const SGKaraokeLookupReadyNotification = @"test.lookupReady";
 NSNotificationName const SGLyricsOffsetsDidChangeNotification = @"test.offset";
@@ -162,11 +176,15 @@ static NSUInteger alerts;
 static UIAlertAction *lyricsRetry;
 static UIAlertController *retryAlert;
 @interface TestPresenter : UIViewController
+@property (nonatomic, strong) UIAlertController *lastAlert;
 @end
 @implementation TestPresenter
 - (void)presentViewController:(UIViewController *)controller animated:(BOOL)animated completion:(void (^)(void))completion {
     if ([controller isKindOfClass:UIAlertController.class]) {
         UIAlertController *alert = (id)controller;
+        self.lastAlert = alert;
+        if ([alert.title isEqual:SGLyricsCreditFor(SGKaraokePlayingTrack())] ||
+            [alert.message hasPrefix:@"Picture in Picture could not start."]) return;
         if ([alert.title isEqual:@"Couldn't load lyrics · Retry"]) {
             retryAlert = alert;
             lyricsRetry = alert.actions.firstObject;
@@ -189,10 +207,17 @@ UIViewController *SGTopController(void) { return presenter; }
 - (UIViewController *)rootViewController { return presenter; }
 @end
 static TestWindow *window;
+@interface TestOverlay : NSObject <SGLyricsPiPOverlay>
+@property (nonatomic, strong) TestPresenter *rootViewController;
+@end
+@implementation TestOverlay
+- (UIWindow *)lyricsPiPWindow { return (id)window; }
+@end
 @interface TestSource : UIView
+@property (nonatomic, strong) TestOverlay *overlay;
 @end
 @implementation TestSource
-- (UIWindow *)window { return (id)window; }
+- (UIWindow *)window { return self.overlay ? (id)self.overlay : (id)window; }
 @end
 UIView *SGTestSourceView(void) { return [TestSource new]; }
 NSUInteger SGTestDisabledAlerts(void) { return alerts; }
@@ -234,6 +259,7 @@ NSUInteger SGTestDisabledAlerts(void) { return alerts; }
 
 @interface TestEngine : SGLyricsPiPEngine
 @property (nonatomic, strong) TestLayer *testLayer;
+@property (nonatomic, weak) UIWindow *layerWindow;
 @property (nonatomic, readonly) CMTimebaseRef clock;
 @end
 @implementation TestEngine
@@ -246,6 +272,7 @@ NSUInteger SGTestDisabledAlerts(void) { return alerts; }
 }
 - (AVSampleBufferDisplayLayer *)displayLayer { return self.testLayer; }
 - (BOOL)prepareIn:(UIWindow *)source {
+    self.layerWindow = source;
     self.testLayer = [TestLayer new];
     if (!_timebase) CMTimebaseCreateWithSourceClock(kCFAllocatorDefault, CMClockGetHostTimeClock(), &_timebase);
     [self preparePool:SGLyricsPiPReadStyle().raster];
@@ -273,6 +300,37 @@ static void prepareLifecycle(void) {
     // Report supported without constructing or starting a real system PiP controller.
     Method supported = class_getClassMethod(AVPictureInPictureController.class, @selector(isPictureInPictureSupported));
     method_setImplementation(supported, imp_implementationWithBlock(^BOOL(id object) { return YES; }));
+}
+
+static void checkOverlay(void) {
+    TestSource *source = [TestSource new];
+    source.overlay = [TestOverlay new];
+    source.overlay.rootViewController = [TestPresenter new];
+    SGTestPiPState(NO, NO, NO);
+    presenter.lastAlert = nil;
+    SGLyricsPiPToggle(source);
+    SGTestAssert(presenter.lastAlert && !source.overlay.rootViewController.lastAlert, @"disabled notice reaches Spotify, not the closing overlay");
+    SGTestPiPState(YES, NO, NO);
+    TestEngine *engine = (id)sg_engine;
+    SGLyricsPiPToggle(source);
+    AVPictureInPictureController *controller = engine.pip;
+    [engine pictureInPictureControllerDidStartPictureInPicture:controller];
+    source.overlay = nil;
+    SGTestAssert(engine.active && engine.layerWindow == (id)window, @"PiP layer remains in the player window after landscape closes");
+    __block BOOL restored = NO;
+    [engine pictureInPictureController:controller restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:^(BOOL ok) { restored = ok; }];
+    [engine pictureInPictureControllerDidStopPictureInPicture:controller];
+    SGTestAssert(restored && [presenter.lastAlert.title isEqual:credit], @"restore offers credits in Spotify after landscape exits");
+    UIAlertAction *action = presenter.lastAlert.actions.firstObject;
+    void (^open)(UIAlertAction *) = [action valueForKey:@"handler"];
+    if (open) open(action);
+    SGTestAssert(creditSource == (id)window, @"credit links use the surviving player window");
+
+    source.overlay = [TestOverlay new];
+    SGLyricsPiPToggle(source);
+    source.overlay = nil;
+    [engine pictureInPictureController:engine.pip failedToStartPictureInPictureWithError:[NSError errorWithDomain:@"test" code:1 userInfo:nil]];
+    SGTestAssert([presenter.lastAlert.message hasPrefix:@"Picture in Picture could not start."], @"late start failure still appears after exit");
 }
 
 void SGTestLifecycle(void) {
@@ -383,12 +441,35 @@ void SGTestLifecycle(void) {
     CountedSourceWord *word = [CountedSourceWord new]; word.text = @"Original";
     SGKaraokeLine *line = [SGKaraokeLine new]; line.words = @[word]; line.start = 1000; line.end = 4000;
     line.timing = SGKaraokeTimingLine; testLines = @[line];
+    pairedSong = @"video-song";
     SGTestSetting(@"spotifyglass.redesign.lyricsTranslation", @YES);
     SGTestSetting(@"spotifyglass.redesign.lyricsPronunciation", @YES);
     [engine refresh];
     SGTestAssert(SGTestPump(^BOOL { return [engine.shown[4] isEqual:@"Saved translation"]; }) &&
         [engine.shown[3] isEqual:@"Saved pronunciation"] &&
         !line.translation && !line.pronunciation, @"saved supplements appear without modifying shared source lines");
+    SGTestAssert([translatedSong isEqual:pairedSong] && [pronouncedSong isEqual:pairedSong],
+        @"a music video reads the supplements of the song supplying its lines");
+    SGTestAssert([engine.shown[2] isEqual:supplierCredit], @"video credits its song supplier");
+    loadFailed = YES;
+    engine.window = (id)window;
+    engine.restoreCredit = YES;
+    [engine showRestoredCredit];
+    SGTestAssert([presenter.lastAlert.title isEqual:supplierCredit], @"missing video lyrics do not hide song credit links");
+    UIAlertAction *viewLinks = presenter.lastAlert.actions.firstObject;
+    void (^showLinks)(UIAlertAction *) = [viewLinks valueForKey:@"handler"];
+    if (showLinks) showLinks(viewLinks);
+    SGTestAssert([openedCredit isEqual:supplierCredit], @"restoration opens the supplier's credit links");
+    loadFailed = NO;
+    pairedSong = nil;
+    clockReads = 0;
+    SGPlayerSetVoice(YES);
+    SGTestAssert(SGTestPump(^BOOL { return [engine.shown[0] isEqual:@"DJ"]; }) &&
+        ![engine.shown[1] length] && ![engine.shown[3] length] && ![engine.shown[4] length] &&
+        !clockReads && CMTimebaseGetRate(engine.clock) == 0, @"DJ intro hides song lines, supplements and clock");
+    SGPlayerSetVoice(NO);
+    SGTestAssert(SGTestPump(^BOOL { return [engine.shown[0] isEqual:@"Original"] && [engine.shown[4] isEqual:@"Saved translation"]; }),
+        @"PiP resumes the same song without another report");
     word.textReads = 0;
     [engine refresh];
     SGTestAssert(word.textReads == 1 && [engine.shown[4] isEqual:@"Saved translation"],
@@ -684,6 +765,7 @@ void SGTestLifecycle(void) {
     [engine pictureInPictureControllerDidStopPictureInPicture:(id)cancelled];
     SGTestAssert(engine.pip == (id)newAttempt && engine.starting && !engine.active, @"stale delegate cannot start or tear down next attempt");
     [engine finish];
+    checkOverlay();
     SGTestPiPState(NO, NO, NO);
     SGTestSetTrack(@"spotify:track:menus", nil);
 }

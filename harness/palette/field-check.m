@@ -19,7 +19,7 @@ static CFTimeInterval renderHold;
 static void (^transitionChanged)(id);
 CFTimeInterval SGPlayerRenderHoldEnds(void) { return renderHold; }
 void SGRObservePlayerTransition(id owner, void (^changed)(id)) { transitionChanged = changed; }
-UIColor *SGRFieldColorFor(UIColor *color) { return color; }
+#import "field-colors.h"
 
 static dispatch_block_t preparation;
 void SGRProbeScheduleFluid(UIImage *image, dispatch_block_t prepare) { preparation = prepare; }

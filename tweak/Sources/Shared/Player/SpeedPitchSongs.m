@@ -23,7 +23,7 @@ static BOOL sliderValue(NSString *control, id value) {
 
 NSString *SGSpeedPitchSongIdentifier(NSString *uri) {
     if (![uri isKindOfClass:NSString.class] || !uri.length) return nil;
-    if (![uri hasPrefix:@"spotify:local:"]) return uri;
+    if (![uri hasPrefix:@"spotify:local:"]) return [uri hasPrefix:@"spotify:track:"] ? uri : nil;
     // Spotify's local URI carries form-encoded artist, album, title and duration, not a sandbox path.
     // Decode each field separately so encoded colons cannot change field boundaries.
     NSArray *parts = [uri componentsSeparatedByString:@":"];
@@ -70,6 +70,7 @@ static BOOL validRecord(id record) {
     NSMutableDictionary<NSString *, NSDictionary *> *_records;
     NSString *_rawURI, *_song;
     NSDictionary *_before;
+    NSMutableDictionary<NSString *, NSNumber *> *_beforeEdits;
     NSNumber *_pendingSpeed, *_pendingPitch, *_pendingFollows, *_globalSpeed, *_globalPitch;
     NSNumber *_holdBase;
     BOOL _holding;
@@ -125,7 +126,12 @@ static BOOL validRecord(id record) {
 - (void)edit:(NSString *)control value:(NSNumber *)value {
     if (!sliderValue(control, value)) return;
     BOOL speed = [control isEqualToString:@"speed"];
+    NSNumber *previous = self.hasSong && !self.kept && !_beforeEdits[control] ? [self values][control] : nil;
     if (!(speed ? SGTrySetPlayerSpeed(value.doubleValue) : SGAcceptManualPlayerPitch(value.floatValue))) return;
+    if (previous) {
+        if (!_beforeEdits) _beforeEdits = [NSMutableDictionary dictionary];
+        _beforeEdits[control] = previous;
+    }
     if (speed) _holdBase = _holding ? value : nil;
     [self valuesChanged:control];
     NSString *key = speed ? kRateKey : kPitchKey;
@@ -155,6 +161,7 @@ static BOOL validRecord(id record) {
     // A partial restore may be interrupted by another kept song. Preserve the still-outstanding
     // controls and capture the current values of the others before the new record overwrites them.
     NSMutableDictionary *baseline = [[self values] mutableCopy];
+    if (_beforeEdits) [baseline addEntriesFromDictionary:_beforeEdits];
     if (_before) [baseline addEntriesFromDictionary:_before];
     [self storeBaseline:baseline];
 }
@@ -229,6 +236,7 @@ static BOOL validRecord(id record) {
     if (!_reported || (![_song isEqualToString:song] && (_song || song))) {
         _reported = YES;
         [self flush]; // Do not lose the last slider movement on a skip.
+        _beforeEdits = nil;
         _song = song;
         NSDictionary *record = song ? _records[song] : nil;
         if (record) {
@@ -278,7 +286,13 @@ static BOOL validRecord(id record) {
     if (!self.hasSong || kept == self.kept) return;
     if (kept) {
         _restoring = NO;
+        // Sliders edited before enabling Keep now belong only to this song.
         [self saveBaseline];
+        if (_beforeEdits && [self remembers]) {
+            for (NSString *control in _beforeEdits)
+                [_defaults setObject:_beforeEdits[control] forKey:[control isEqual:@"speed"] ? kRateKey : kPitchKey];
+        }
+        _beforeEdits = nil;
         [self recordValues];
     } else {
         [_records removeObjectForKey:_song];

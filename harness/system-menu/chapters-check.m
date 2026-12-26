@@ -28,6 +28,7 @@
 #import "Shared/ContextMenu/SGRContextMenuRows.h"
 #import "Redesigned/Player/Player.h"
 #import "Redesigned/Player/PlayerLyricLine.h"
+#import "../player/progress-line-stub.inc"
 #import "Redesigned/Lyrics/AutoTranslation.h"
 #import "Redesigned/Lyrics/LyricsText.h"
 #import "Redesigned/Album/Album.h"
@@ -61,6 +62,11 @@ BOOL SGRPlayerPageOpen(void) { return NO; }
 BOOL SGRPlayerOverlayFaded(UIView *view) { return NO; }
 BOOL SGRPlayerTwoColumns(void) { return NO; }
 BOOL SGRPlayerMotionShowing(void) { return NO; }
+UIAction *SGRPlayerSkinDeviceItem(void) { return nil; }
+static __weak UIWindow *landscapeWindow;
+static __weak UIView *playerView, *videoAnchor;
+BOOL SGRIsLandscapePlayer(UIWindow *window) { return window && window == landscapeWindow; }
+UIView *SGRPlayerSpotifyView(void) { return playerView; }
 UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cacheKey) {
     if ([root.accessibilityIdentifier isEqualToString:identifier]) return root;
     for (UIView *c in root.subviews) {
@@ -116,6 +122,7 @@ static MockTrack *gTrack;
 @implementation SGCustomVideo
 + (instancetype)shared { return [self new]; }
 - (UIMenu *)menuFrom:(UIView *)anchor sheet:(UIViewController *)sheet {
+    videoAnchor = anchor;
     if (![gTrack.mockURI hasPrefix:@"spotify:track:"]) return nil;
     return [UIMenu menuWithTitle:@"Music Video" image:nil identifier:@"customVideo" options:0
         children:@[[UIAction actionWithTitle:@"Watch" image:nil identifier:nil handler:^(UIAction *action) {}]]];
@@ -137,6 +144,8 @@ BOOL SGSetPlayerPitchFollowsSpeed(BOOL follows) { return YES; }
 float SGPlayerReverb(void) { return 0; }
 void SGPlayerSetReverb(float amount) {}
 BOOL SGPlayerMenuOffersAnimatedArtwork(void) { return NO; }
+BOOL SGSponsorBlockContributeAvailable(void) { return NO; }
+void SGSponsorBlockShowContribute(void) {}
 BOOL SGPlayerMenuAnimatedArtwork(void) { return NO; }
 void SGPlayerMenuSetAnimatedArtwork(BOOL on) {}
 void SGPlayerMenuMarkPlayers(void) {}
@@ -203,6 +212,7 @@ void SGRPlayerShowQueue(UIView *from, BOOL fromBar) {}
 void SGAlbumQueueInstall(UIViewController *menu) {}
 void SGArtistProfileInstall(UIViewController *menu) {}
 void SGFolderMenuInstall(UIViewController *menu) {}
+void SGStatsMenuInstall(UIViewController *menu) {}
 UIView *SGFolderMenuSource(UIViewController *menu) { return nil; }
 SGRMirrorButton *SGRPinnedMoreRecentButton(void) { return nil; }
 void SGRPresentBulkTranslation(UIViewController *presenter, NSString *uri) {}
@@ -1776,6 +1786,15 @@ static void runChecks(UIWindowScene *scene) {
     check(!buildMenuForMoreButton(moreBtn).title.length, @"track inside playlist query is not a song menu");
     gTrack.mockURI = @"spotify:track:0VjIjW4GlUZAMYd2vXMi3b?context=spotify:playlist:37i9dQZF1F5p3rmiWPIYgZ&rowId=abc";
     check([buildMenuForMoreButton(moreBtn).title isEqual:@"Artist • Record"], @"song menu shows artist and album");
+    UIWindow *wide = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 852, 393)];
+    landscapeWindow = wide;
+    playerView = npv.view;
+    videoAnchor = nil;
+    UIButton *wideMenu = SGRPlayerMenuIn(wide, ^{});
+    buildMenuForMoreButton(wideMenu);
+    check(wideMenu.window == wide && videoAnchor.window == window, @"landscape video opens in the portrait player window");
+    landscapeWindow = nil;
+    playerView = nil;
     invokeAction(findAction(buildMenuForMoreButton(moreBtn).children, @"blockSong"));
     check([SGBlockedSongs()[@"spotify:track:0VjIjW4GlUZAMYd2vXMi3b"] isEqual:@[@"Player title", @"Artist"]],
           @"player blocks the track, not its decorated menu title");

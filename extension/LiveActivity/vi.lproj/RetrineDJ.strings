@@ -1,0 +1,9 @@
+"Retrine DJ" = "Bật Retrine DJ";
+"Start the DJ" = "Khởi động DJ";
+"Start Retrine DJ" = "Khởi động Retrine DJ";
+"Ask Retrine DJ" = "Yêu cầu Retrine DJ";
+"Starts a Retrine DJ set in Spotify, or plays another set if one is playing." = "Phát một set nhạc của Retrine DJ trong Spotify. Nếu đang phát một set, ứng dụng sẽ chuyển sang set khác.";
+"Ask Retrine DJ to play an artist, song, mood, genre or decade in Spotify." = "Yêu cầu Retrine DJ phát nhạc trong Spotify theo nghệ sĩ, bài hát, tâm trạng, thể loại hoặc thập niên.";
+"Request" = "Yêu cầu";
+"What do you want to hear?" = "Bạn muốn nghe gì?";
+"Ask Retrine DJ for ${request}" = "Yêu cầu Retrine DJ phát ${request}";

@@ -101,6 +101,7 @@ void SGRPlayerRefreshConnect(void) {
         if (objc_getAssociatedObject(drawn, &kConnectImageDeferredKey)) takeConnectImage(drawn);
         else drawConnect(drawn);
     }
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerRouteDidChangeNotification object:nil];
 }
 
 static void setConnectInk(UIImageView *drawn, UIColor *ink) {

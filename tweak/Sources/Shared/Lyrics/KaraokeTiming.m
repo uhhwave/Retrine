@@ -176,7 +176,7 @@ static NSCharacterSet *unspacedScript(void) {
         [building addCharactersInRange:NSMakeRange(0x2E80, 0x160)];   // CJK radicals
         [building addCharactersInRange:NSMakeRange(0x3000, 0x40)];    // CJK punctuation
         [building addCharactersInRange:NSMakeRange(0x3040, 0xC0)];    // hiragana and katakana
-        [building addCharactersInRange:NSMakeRange(0x3400, 0x9C0)];   // ideographs, extension A
+        [building addCharactersInRange:NSMakeRange(0x3400, 0x19C0)];  // ideographs, extension A
         [building addCharactersInRange:NSMakeRange(0x4E00, 0x5200)];  // ideographs
         [building addCharactersInRange:NSMakeRange(0xAC00, 0x2BA4)];  // hangul syllables
         [building addCharactersInRange:NSMakeRange(0xF900, 0x200)];   // compatibility ideographs
@@ -188,6 +188,20 @@ static NSCharacterSet *unspacedScript(void) {
 
 BOOL SGKaraokeUnspacedScript(NSString *text) {
     return text.length && [text rangeOfCharacterFromSet:unspacedScript()].location != NSNotFound;
+}
+
+BOOL SGKaraokeWrapsBetweenPieces(NSString *text) {
+    static NSCharacterSet *set;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableCharacterSet *scripts = [unspacedScript() mutableCopy];
+        [scripts removeCharactersInRange:NSMakeRange(0xAC00, 0x2BA4)];   // Korean spaces its words
+        [scripts addCharactersInRange:NSMakeRange(0x0E00, 0x100)];   // Thai and Lao
+        [scripts addCharactersInRange:NSMakeRange(0x1000, 0xA0)];    // Myanmar
+        [scripts addCharactersInRange:NSMakeRange(0x1780, 0x80)];    // Khmer
+        set = [scripts copy];
+    });
+    return text.length && [text rangeOfCharacterFromSet:set].location != NSNotFound;
 }
 
 @implementation SGKaraokePiece
@@ -516,6 +530,39 @@ NSArray<SGKaraokeLine *> *SGKaraokeStaticLines(NSArray<NSString *> *texts) {
         [lines addObject:line];
     }
     return lines.count ? lines : nil;
+}
+
+static NSArray<SGKaraokeWord *> *untimedWords(NSArray<SGKaraokeWord *> *words) {
+    if (!words) return nil;
+    NSMutableArray *plain = [NSMutableArray arrayWithCapacity:words.count];
+    for (SGKaraokeWord *word in words) {
+        SGKaraokeWord *copy = [SGKaraokeWord new];
+        copy.text = word.text;
+        copy.joined = word.joined;
+        [plain addObject:copy];
+    }
+    return plain;
+}
+
+static SGKaraokeLine *untimedLine(SGKaraokeLine *line) {
+    if (!line) return nil;
+    SGKaraokeLine *plain = [line copy];
+    plain.start = plain.end = 0;
+    plain.timing = SGKaraokeTimingNone;
+    plain.words = untimedWords(line.words);
+    plain.sourceWords = line.sourceWords == line.words ? plain.words : untimedWords(line.sourceWords);
+    plain.filledWords = line.filledWords == line.words ? plain.words : untimedWords(line.filledWords);
+    plain.backing = untimedLine(line.backing);
+    plain.pronunciation = untimedLine(line.pronunciation);
+    return plain;
+}
+
+NSArray<SGKaraokeLine *> *SGKaraokeLinesUntimed(NSArray<SGKaraokeLine *> *lines) {
+    NSMutableArray *plain = [NSMutableArray arrayWithCapacity:lines.count];
+    for (SGKaraokeLine *line in lines) {
+        if (!SGKaraokeIsBreak(SGKaraokeLineText(line))) [plain addObject:untimedLine(line)];
+    }
+    return plain.count ? [plain copy] : nil;
 }
 
 SGKaraokeTiming SGKaraokeLinesTiming(NSArray<SGKaraokeLine *> *lines) {

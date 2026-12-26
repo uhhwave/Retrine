@@ -9,6 +9,18 @@ It also times parsing, merging, loading and adding up 100k extended rows.
 
     ./build.sh && build/listening-stats
 
+The host also checks rolling ranks and time ordering, calendar comparisons and weekday averages,
+individual track, artist and album histories, and recents decoded from synthetic protobufs.
+The historical oracle compares each sampled rank and count with a fresh list cut at that instant
+in two years of unordered plays. Four fixed-seed, 90-day two-device scenarios measure recents.
+Few pauses and ordinary listening require 80–100% of actual plays, at most 2% false positives,
+95% of reported durations within five seconds and no inflated total. The pre-switch and
+heavy-interruption cases report metrics only.
+The Catalyst recorder uses a fake clock for buffering-only reports. `../artist-block/sheet.swift`
+checks the album and artist subjects via the same Swift model as the song sheet.
+The simulator action `detailpages` (English) exercises the rolling chart, VoiceOver stepping,
+Your plays and both ends of the date range.
+
 ## Local history parity (0.51.0)
 
 The production model now also provides pure `SGStreaks` and `SGHourlyStats` functions. Each already-counted
@@ -27,8 +39,10 @@ Retrine's own export is a JSON object, distinct from Spotify's array exports:
 All six `SGPlay` fields are included, with Unix seconds and integer milliseconds. It contains no account,
 credentials or settings. Unknown versions, malformed rows, invalid types and unsupported timestamps
 (outside years 1–9999) reject the local file as a whole. Spotify's original filtering remains unchanged.
-Spotify formats use the existing title/artist + 90-second deduplication for their minute precision and clock
-drift. Retrine backups compare all six persisted fields exactly, so legitimate nearby repeats survive while
+Spotify formats match across sources within 90 seconds, one play at a time. The optional `spotify`
+TSV marker distinguishes those rows from recorder journal IDs. The same minute can have multiple
+plays in one basic file; overlapping files do not add their shared occurrences again.
+Retrine backups compare all six persisted fields exactly, so legitimate nearby repeats survive while
 selecting the same backup twice still adds nothing. Import never rewrites old TSV bytes.
 The TSV's existing tab/newline-to-space normalization on disk is unchanged.
 

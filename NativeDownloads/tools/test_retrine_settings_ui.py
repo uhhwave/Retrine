@@ -30,9 +30,9 @@ includes=fixture_includes(out)
 for src in [*SOURCES, root.parent/'tweak/Sources/Core/SGLocalize.m']:
  obj=out/(Path(src).stem+'.o');objects.append(obj)
  run('xcrun','clang','-c','-target','arm64-apple-ios26.0-simulator','-isysroot',sdk,'-fobjc-arc','-std=gnu11',*includes,'-DSAP_UI_FIXTURE',src,'-o',obj)
-run('xcrun','swiftc','-swift-version','5','-parse-as-library','-target','arm64-apple-ios26.0-simulator','-sdk',sdk,'-import-objc-header','tests/SettingsFixtureBridge.h','tests/SettingsFixture.swift',*objects,'-Xlinker','-export_dynamic','-framework','UIKit','-framework','SwiftUI','-o',app/'SpotifySettingsPreview')
+run('xcrun','swiftc','-swift-version','5','-parse-as-library','-target','arm64-apple-ios26.0-simulator','-sdk',sdk,'-import-objc-header','tests/SettingsFixtureBridge.h','tests/SettingsFixture.swift',*objects,'-Xlinker','-export_dynamic','-framework','UIKit','-framework','SwiftUI','-framework','QuartzCore','-o',app/'SpotifySettingsPreview')
 bundle='local.spotify.settingspreview.v4'
-languages=['ko','en','ru','es','vi','zh-Hans','cs','uk','fr']
+languages=['ko','en','ru','es','vi','zh-Hans','cs','uk','pl','it','fr']
 info={'CFBundleIdentifier':bundle,'CFBundleExecutable':'SpotifySettingsPreview','CFBundleName':'Settings Preview','CFBundleVersion':'24','CFBundleShortVersionString':'24','CFBundlePackageType':'APPL','CFBundleLocalizations':languages,'CFBundleDevelopmentRegion':'en','LSRequiresIPhoneOS':True,'UIDeviceFamily':[1],'UILaunchScreen':{},'UIApplicationSceneManifest':{'UIApplicationSupportsMultipleScenes':False,'UISceneConfigurations':{'UIWindowSceneSessionRoleApplication':[{'UISceneConfigurationName':'Default','UISceneDelegateClassName':'SAPFixtureSceneDelegate'}]}},'UISupportedInterfaceOrientations':['UIInterfaceOrientationPortrait']}
 (app/'Info.plist').write_bytes(plistlib.dumps(info))
 shutil.copytree(root.parent/'tweak/layout/Library/Application Support/Retrine.bundle',app/'Retrine.bundle',dirs_exist_ok=True)
@@ -56,4 +56,4 @@ for language in languages:
  for file in (container/'Documents').iterdir():
   if file.suffix in ['.log','.png']:shutil.copy2(file,target/file.name)
  print(language+': '+text,flush=True)
-print('PASS: KO/EN/RU/ES/VI/ZH-Hans/CS/UK and FR fallback settings UI; real Retrine localization; protocols; no WAV; switch; navigation; mini-player clearance')
+print('PASS: KO/EN/RU/ES/VI/ZH-Hans/CS/UK/PL/IT and FR fallback settings UI; real Retrine localization; protocols; no WAV; switch; navigation; mini-player clearance')

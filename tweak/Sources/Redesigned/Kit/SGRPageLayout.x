@@ -5,6 +5,9 @@
 
 // Element_List can rebuild all estimates as a lazy section arrives. Re-submit the measurements
 // before UIKit chooses its scroll anchor, not after PCFF has propagated the new offset to its overlay.
+@interface SGRPageRowSizes ()
+@property (nonatomic, strong) NSMutableDictionary<NSIndexPath *, NSNumber *> *fittedChanges;
+@end
 @implementation SGRPageRowSizes @end
 
 static BOOL pageList(UICollectionView *list, UICollectionViewCell *cell) {
@@ -29,6 +32,7 @@ static BOOL pageList(UICollectionView *list, UICollectionViewCell *cell) {
 
 %hook _TtC12Element_List18CollectionViewCell
 - (UICollectionViewLayoutAttributes *)preferredLayoutAttributesFittingAttributes:(UICollectionViewLayoutAttributes *)attrs {
+    CGFloat originalHeight = attrs.size.height;
     UICollectionViewLayoutAttributes *next = %orig;
     UIView *parent = ((UIView *)self).superview;
     while (parent && ![parent isKindOfClass:UICollectionView.class]) parent = parent.superview;
@@ -39,17 +43,40 @@ static BOOL pageList(UICollectionView *list, UICollectionViewCell *cell) {
         if (!rows) {
             rows = [SGRPageRowSizes new];
             rows.sgr_pageRowHeights = [NSMutableDictionary dictionary];
+            rows.fittedChanges = [NSMutableDictionary dictionary];
             rows.width = list.bounds.size.width;
             rows.category = list.traitCollection.preferredContentSizeCategory;
             objc_setAssociatedObject(layout, @selector(sgr_pageRowHeights), rows, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
-        if (!rows.preparing) rows.sgr_pageRowHeights[next.indexPath] = @(next.size.height);
+        if (!rows.preparing) {
+            // UIKit can fit the same row twice against the same estimate before one invalidation.
+            rows.fittedChanges[next.indexPath] = @(next.size.height - originalHeight);
+            rows.sgr_pageRowHeights[next.indexPath] = @(next.size.height);
+        }
     }
     return next;
 }
 %end
 
 %hook UICollectionViewCompositionalLayout
+- (void)invalidateLayoutWithContext:(UICollectionViewLayoutInvalidationContext *)context {
+    UICollectionViewLayout *layout = (id)self;
+    SGRPageRowSizes *rows = SGRPageMeasurements(layout);
+    if (rows && !rows.preparing) {
+        // UIKit applies fitted sizes before invalidating. A rebuild can later move the end by
+        // exactly the same amount, so only acknowledge changes already applied at this boundary.
+        CGFloat fitted = 0;
+        for (NSIndexPath *path in rows.fittedChanges) fitted += rows.fittedChanges[path].doubleValue;
+        [rows.fittedChanges removeAllObjects];
+        if (fitted && !context.invalidateEverything && !context.invalidateDataSourceCounts) {
+            CGFloat height = layout.collectionViewContentSize.height;
+            CGFloat scale = layout.collectionView.traitCollection.displayScale;
+            if (scale > 0 && round(height * scale) == round((rows.contentHeight + fitted) * scale))
+                rows.contentHeight = height;
+        }
+    }
+    %orig;
+}
 - (void)prepareLayout {
     %orig;
     UICollectionViewLayout *layout = (id)self;
@@ -60,6 +87,7 @@ static BOOL pageList(UICollectionView *list, UICollectionViewCell *cell) {
         objc_setAssociatedObject(layout, @selector(sgr_pageRowHeights), nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
     }
+    [rows.fittedChanges removeAllObjects];
     if (rows.contentHeight == layout.collectionViewContentSize.height) return;
     rows.preparing = YES;
     for (NSIndexPath *path in rows.sgr_pageRowHeights) {
@@ -70,8 +98,10 @@ static BOOL pageList(UICollectionView *list, UICollectionViewCell *cell) {
     rows.preparing = NO;
 }
 - (void)prepareForCollectionViewUpdates:(NSArray<UICollectionViewUpdateItem *> *)updates {
-    NSMutableDictionary *heights = SGRPageMeasurements((id)self).sgr_pageRowHeights;
+    SGRPageRowSizes *rows = SGRPageMeasurements((id)self);
+    NSMutableDictionary *heights = rows.sgr_pageRowHeights;
     if (heights && updates.count) {
+        [rows.fittedChanges removeAllObjects];
         NSIndexPath *first = SGRFirstChangedItem(updates);
         for (NSIndexPath *path in heights.allKeys)
             if (!first || [path compare:first] != NSOrderedAscending) [heights removeObjectForKey:path];

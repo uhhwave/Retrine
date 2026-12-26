@@ -26,6 +26,7 @@ void SGRRefreshLargeTitles(void);
 // the layer; blank keeps collection views laying out and creating their cells.
 void SGRBlankView(UIView *view);
 void SGRConcealView(UIView *view);
+Class SGRPrivateSwiftClass(NSString *module, NSString *suffix);
 
 // Alpha 0, no touches, hidden from accessibility, and kept so: the instance becomes a runtime subclass
 // of its own class (the way KVO does it, `class` still answers the original) whose setAlpha: and
@@ -156,6 +157,12 @@ SGRShadowPlate *SGRShadowPlateIn(UIView *host, const void *key);
 
 // Element_List's retrieval content, identified once per runtime class (nil is not track content).
 BOOL SGRIsTrackContent(UIView *content);
+static inline BOOL SGRRightToLeft(UIView *view) {
+    return view.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+}
+UIView *SGRListRowIn(UIView *cell);
+BOOL SGRSetRowPadding(UIView *row, CGFloat padding);
+BOOL SGRRowPadded(UIView *row);
 // Puts the cell's content at `frame` and keeps UIKit's own layout pass of the cell out for as long as the content stands
 // there and the cell keeps its size: that pass fills the cell with its content again, putting it back starts another
 // one, and inside an animation (an iPad's player opening beside the page) the two never ended. Every hook on the cell's

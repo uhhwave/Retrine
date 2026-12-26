@@ -232,6 +232,10 @@ static BOOL sameDownloadAction(UIView *download, SGRDownloadState shown) {
     CGFloat h = self.bounds.size.height, w = self.bounds.size.width;
     _icon.frame = CGRectMake(16, (h - 24) / 2, 24, 24);
     _title.frame = CGRectMake(56, 0, MAX(0, w - 72), h);
+    if (self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft) {
+        for (UIView *view in @[_icon, _title])
+            view.frame = CGRectOffset(view.frame, w - CGRectGetMinX(view.frame) - CGRectGetMaxX(view.frame), 0);
+    }
 }
 - (void)setHighlighted:(BOOL)highlighted {
     [super setHighlighted:highlighted];

@@ -81,7 +81,7 @@ BOOL SGRPlayerLyricsFadeView(UIView *view, BOOL fits) { return NO; }
 BOOL SGEnabled(NSString *key) { return YES; }
 CFTimeInterval SGPlayerRenderHoldEnds(void) { return 0; }
 void SGRObservePlayerTransition(id owner, void (^changed)(id owner)) {}
-UIColor *SGRFieldColorFor(UIColor *color) { return color; }
+#import "../palette/field-colors.h"
 static void (^pendingInk)(const uint8_t *);
 static CGRect inkCrop;
 @interface SGRFluidLayer () <SGRInkSurface>
@@ -428,7 +428,11 @@ static void scriptedFrames(UIWindow *window) {
     UIView *page = window.rootViewController.view;
     [page addSubview:sg_source];
     __block int reports = 0;
-    SGRBackdropInkObserve(sg_source, ^{ reports++; });
+    SGRBackdropInkObserve(sg_source, ^{
+        reports++;
+        // A delayed run-loop turn can service both due timers before CFRunLoopStop returns.
+        if (reports == 1) SGRBackdropInkSetSource(sg_source, NO);
+    });
     UIView *observer = [UIView new];
     [page addSubview:observer];
     __block NSUInteger inkChanges = 0, visibilityChanges = 0;
@@ -445,6 +449,9 @@ static void scriptedFrames(UIWindow *window) {
         return updates ? pending : UIColor.blackColor;
     };
 
+    // Commit the launch layout before arming both the immediate read and the repeating motion timer.
+    [window layoutIfNeeded];
+    [CATransaction flush];
     SGRBackdropInkSetSource(sg_source, YES);
     nextDraw(sg_source, YES, @"moving source draws a committed frame");
     check(CGSizeEqualToSize(sg_source.snapshotSize, CGSizeMake(kInkColumns, kInkRows)),
@@ -466,7 +473,6 @@ static void scriptedFrames(UIWindow *window) {
                                                      object:UIApplication.sharedApplication];
     check(!sg_source.lastUpdates, @"moving capture does not wait for presentation");
     int before = reports;
-    SGRBackdropInkSetSource(sg_source, NO);
     pending = [UIColor colorWithWhite:184 / 255.0 alpha:1];
     SGRBackdropInkFollow(0);
     nextDraw(sg_source, YES, @"static handoff draws");
@@ -574,6 +580,8 @@ static void runField(UIWindow *window) {
     check(whiteBefore && rgb[0] == 1 && rgb[1] == 1 && rgb[2] == 1 && fabs(a - 0.6) < 1e-6 && SGRBackdropLightnessBehind(bar) == -1,
           @"no reading: SGRInkFor white of 0.265 (plusL=NO), SGRInkPlainColor white of its floor, no lightness (-1)");
 
+    // Moving reads sample the last presented frame, not the newly attached hierarchy.
+    HARNESS_CHECK([sg_source snapshotViewAfterScreenUpdates:YES] != nil);
     __weak UIView *weakBar = bar;
     SGRBackdropInkObserve(bar, ^{
         if (!weakBar) return;

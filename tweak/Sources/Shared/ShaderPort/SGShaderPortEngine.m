@@ -39,6 +39,12 @@ static dispatch_queue_t preparationQueue(void) {
     return queue;
 }
 
+@interface SGPortTap : UITapGestureRecognizer
+@end
+@implementation SGPortTap
+- (BOOL)canPreventGestureRecognizer:(UIGestureRecognizer *)other { return NO; }
+@end
+
 @interface SGShaderPortView : UIView <UIGestureRecognizerDelegate, SGPlayerStateObserver>
 @property (nonatomic) BOOL replacesCover;
 @property (nonatomic, readonly) SGPortShader *shader;
@@ -46,6 +52,7 @@ static dispatch_queue_t preparationQueue(void) {
 - (void)stop;
 - (void)updateMotion;
 - (void)requestFrame;
+- (void)wakeRail;
 @end
 
 @interface SGPortLyricsMask : UIView
@@ -64,6 +71,8 @@ static dispatch_queue_t preparationQueue(void) {
 
 static char kViewKey, kSpotKey, kTopKey, kControlsStageKey;
 static NSHashTable<UIView *> *hosts;
+static const CFTimeInterval railActivitySeconds = 1.2;
+static const float railIdleFPS = 5;
 NSNotificationName const SGShaderPortMotionChanged = @"SGShaderPortMotionChanged";
 
 // Main-thread only. A selection does not take over until its lyrics view can render.
@@ -100,6 +109,9 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
     CFTimeInterval _started, _lastFrame, _frozenAt;
     float _stillPosition;
     SGPerformanceLimits _limits;
+    SGPortLoad _load;
+    CFTimeInterval _activeUntil;
+    BOOL _idle;
     float _frameRate;
     uint32_t _index;
     uint64_t _analysis;
@@ -108,6 +120,8 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
     NSUInteger _beats;
     CFTimeInterval _beatAt, _trackAt, _sampleAt;
     UITapGestureRecognizer *_tap;
+    SGPortObserver *_observer;
+    SGPortContacts *_contacts;
     CGPoint _tapUV;
     CFTimeInterval _tapAt;
     NSUInteger _tapCount, _tapStreak, _newTaps;
@@ -177,7 +191,7 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
 
 - (void)fail:(SGPortFailure)failure message:(NSString *)message {
     message = message ?: SGL(@"clover.metal.render", @"Metal failed to render this shader.");
-    SGLog(@"shader port: %@ failed: %@", _shader.identifier, message);
+    SGLog(@"shader port: %@ failed (%ld)", SGShaderPortLogName(_shader), (long)failure);
     if (failure == SGPortFailureRetryable) {
         _suppressed = YES;
         [self stop];
@@ -224,7 +238,8 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
 - (void)applyProfile {
     if (!_renderer) return;
     SGPerformanceMode mode = SGSelectedMode();
-    _limits = SGLimits(mode == SGAutomatic ? SGDeviceMode(_renderer.device) : mode, NSProcessInfo.processInfo.thermalState);
+    _limits = SGLimits(mode == SGAutomatic ? SGDeviceMode(_renderer.device) : mode, SGShaderHeat());
+    _load.expensive = _load.cheap = 0;
     _renderer.backgroundScale = MIN(_shader.backgroundScale ?: 1, _limits.scale);
     _needsStill = YES;
     [self setNeedsLayout];
@@ -263,6 +278,12 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
 - (void)requestFrame {
     _needsStill = YES;
     [self updateMotion];
+}
+
+- (void)wakeRail {
+    _activeUntil = CACurrentMediaTime()+railActivitySeconds;
+    _idle = NO;
+    [self requestFrame];
 }
 
 - (void)stateChanged:(NSNotification *)note {
@@ -320,6 +341,9 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
     _reading = NO;
     [_tap.view removeGestureRecognizer:_tap];
     _tap = nil;
+    [_observer.view removeGestureRecognizer:_observer];
+    _observer = nil;
+    _contacts = nil;
     [_tilt stopDeviceMotionUpdates];
     [self detachVideo];
 }
@@ -327,13 +351,25 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
 - (void)startInputs {
     _reading = YES;
     if (_renderer.wantsAudio) SGRNeedSpectrumReader(YES);
-    if (_shader.spot == SGShaderPortSpotPlayer &&
-        [_shader.manifest[@"uses"] isKindOfClass:NSArray.class] && [_shader.manifest[@"uses"] containsObject:@"touch"]) {
-        _tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(recordTap:)];
+    if ([_shader.manifest[@"uses"] isKindOfClass:NSArray.class] && [_shader.manifest[@"uses"] containsObject:@"touch"]) {
+        _tap = [[SGPortTap alloc] initWithTarget:self action:@selector(recordTap:)];
         _tap.delegate = self;
         _tap.cancelsTouchesInView = NO;
+        _tap.delaysTouchesBegan = NO;
         _tap.delaysTouchesEnded = NO;
         [self.window addGestureRecognizer:_tap];
+        _contacts = [SGPortContacts new];
+        _observer = [SGPortObserver new];
+        __weak SGShaderPortView *weak = self;
+        _observer.sample = ^(UITouch *touch, UITouchPhase phase) {
+            SGShaderPortView *view = weak;
+            if (!view) return;
+            CGPoint p = [touch locationInView:view];
+            if (phase == UITouchPhaseBegan && !CGRectContainsPoint(view.bounds,p)) return;
+            [view->_contacts update:touch phase:phase point:p at:CACurrentMediaTime()];
+            if (view.shader.spot == SGShaderPortSpotTabBar) [view wakeRail];
+        };
+        [self.window addGestureRecognizer:_observer];
     }
 }
 
@@ -349,7 +385,7 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
     if (_reading) [self stopInputs];
     [_link invalidate];
 #if SG_DRIVER
-    if (_link) SGLog(@"shader port: %@ display link invalidated at frame %u", _shader.identifier, _index);
+    if (_link) SGLog(@"shader port: %@ display link invalidated at frame %u", SGShaderPortLogName(_shader), _index);
 #endif
     _link = nil;
 }
@@ -452,7 +488,7 @@ static void configureOutput(CAMetalLayer *layer, BOOL extended) {
 - (void)updateHeadroom {
     UIScreen *screen = self.window.screen;
     BOOL safe = _hdr && !_edrUnavailable && !UIAccessibilityIsReduceTransparencyEnabled() &&
-        NSProcessInfo.processInfo.thermalState < NSProcessInfoThermalStateSerious;
+        SGShaderHeat() < NSProcessInfoThermalStateSerious;
     // Current headroom can stay at one until the first EDR layer opts in.
     CGFloat capacity = safe ? screen.potentialEDRHeadroom : 1;
     [self setExtended:capacity > 1];
@@ -490,6 +526,12 @@ static void configureOutput(CAMetalLayer *layer, BOOL extended) {
         return;
     }
     float rate = MIN(self.window.screen.maximumFramesPerSecond, MIN(_limits.fps, _shader.fps ?: 60));
+    rate = SGPortBudgetRate(_load, rate);
+    if (_shader.spot == SGShaderPortSpotTabBar) {
+        if (!_link) _activeUntil = CACurrentMediaTime()+railActivitySeconds;
+        _idle = CACurrentMediaTime() >= _activeUntil;
+        if (_idle) rate = MIN(rate, railIdleFPS);
+    }
     if (_link && _frameRate == rate) {
         [self updateTilt];
         return;
@@ -524,7 +566,8 @@ static void configureOutput(CAMetalLayer *layer, BOOL extended) {
     [super layoutSubviews];
     CAMetalLayer *metal = (CAMetalLayer *)self.layer;
     CGFloat factor = _shader.scale ?: 1;
-    if (_shader.spot == SGShaderPortSpotPlayer && _renderer) factor = MIN(factor, _limits.scale);
+    if ((_shader.spot == SGShaderPortSpotPlayer || _shader.spot == SGShaderPortSpotTabBar) && _renderer)
+        factor = MIN(factor, _limits.scale);
     CGFloat scale = (self.window.screen.scale ?: self.contentScaleFactor) * factor;
     if (metal.contentsScale != scale) {
         metal.contentsScale = scale;
@@ -700,7 +743,7 @@ static void configureOutput(CAMetalLayer *layer, BOOL extended) {
 - (void)playerLyrics:(SGPortFrame *)frame at:(CFTimeInterval)now {
     NSString *track = SGKaraokePlayingTrack();
     NSArray<SGKaraokeLine *> *lines = track ? SGKaraokeLinesForTrack(track) : nil;
-    if (_renderer.wantsLyrics && track && !lines && now >= _askLyricsAt) {
+    if (_shader.spot != SGShaderPortSpotTabBar && _renderer.wantsLyrics && track && !lines && now >= _askLyricsAt) {
         _askLyricsAt = now+5;
         if (!SGKaraokeLooking(track)) SGKaraokeRequestLyrics(track);
         lines = SGKaraokeLinesForTrack(track);
@@ -759,6 +802,7 @@ static void configureOutput(CAMetalLayer *layer, BOOL extended) {
     SPTPlayerState *state = SGPlayerState();
     if ((link != nil) != (_shader.spot == SGShaderPortSpotTabBar || (state.isPlaying && !state.isPaused))) { [self updateMotion]; return; }
     CFTimeInterval now = CACurrentMediaTime();
+    if (_shader.spot == SGShaderPortSpotTabBar && !_idle && now >= _activeUntil) [self updateMotion];
     if (link && now - _lastFrame < .92 / _frameRate) return;
     if (![_renderer beginFrame]) { _waitingForPermit = !link; return; }
     if (_hdr) [self updateHeadroom];
@@ -793,18 +837,15 @@ static void configureOutput(CAMetalLayer *layer, BOOL extended) {
     frame.tapStreak = _tapStreak;
     frame.tapCount = _tapCount;
     frame.newTaps = _newTaps;
+    if (_contacts) frame.contacts = [_contacts frameAt:now size:frame.size];
+    if (_shader.spot == SGShaderPortSpotTabBar && [self.superview conformsToProtocol:@protocol(SGPortRailHost)])
+        frame.rail = [(id<SGPortRailHost>)self.superview railAt:now];
     if (frame.playing) _motion += frame.delta*(1+_pulse*.5f);
     frame.motion = _motion;
     UIEdgeInsets safe = self.safeAreaInsets;
     frame.safeArea = (simd_float4){safe.top,safe.right,safe.bottom,safe.left};
-    if (!_shader.builtInPrism && _shader.spot == SGShaderPortSpotPlayer) {
-        CGRect cover = SGRShaderCover(self);
-        if (!CGRectIsNull(cover) && !CGRectIsEmpty(cover)) {
-            frame.focusX = CGRectGetMidX(cover)/frame.size.width;
-            frame.focusY = 1-CGRectGetMidY(cover)/frame.size.height;
-            frame.focusRadius = cover.size.width/MIN(frame.size.width,frame.size.height);
-        }
-    }
+    if (!_shader.builtInPrism && _shader.spot == SGShaderPortSpotPlayer)
+        SGRShaderElements(self, &frame, _renderer);
     CMDeviceMotion *motion = _tilt.deviceMotion;
     if (motion && !frame.reduceMotion) {
         frame.tiltX = motion.gravity.x;
@@ -815,10 +856,16 @@ static void configureOutput(CAMetalLayer *layer, BOOL extended) {
     if (!_shader.builtInPrism) [_renderer takeFeed:feed];
     if (link && _renderer.wantsClip) [self videoAt:link.targetTimestamp];
     if (!_shader.builtInPrism && (_renderer.wantsLyrics || _shader.spot == SGShaderPortSpotLyrics)) [self playerLyrics:&frame at:now];
-    if (_renderer.wantsAudio) [self audio:&frame at:now];
+    if (_renderer.wantsAudio) {
+        [self audio:&frame at:now];
+        if (_shader.spot == SGShaderPortSpotTabBar && _sampleAt == now && (frame.bass || frame.mid || frame.treble)) {
+            _activeUntil = now+railActivitySeconds;
+            if (_idle) [self updateMotion];
+        }
+    }
     id<CAMetalDrawable> drawable = [metal nextDrawable];
     if (!drawable) {
-        if (!_noDrawable) SGLog(@"shader port: %@ has no drawable", _shader.identifier);
+        if (!_noDrawable) SGLog(@"shader port: %@ has no drawable", SGShaderPortLogName(_shader));
         _noDrawable = YES;
         [_renderer cancelFrame];
         return;
@@ -849,7 +896,7 @@ static void configureOutput(CAMetalLayer *layer, BOOL extended) {
         else {
             [_page sg_restoreWords];
             _page = nil;
-            SGLog(@"shader port: %@: %@", _shader.identifier, SGL(@"clover.metal.frame", @"Could not encode the Metal frame."));
+            SGLog(@"shader port: %@: %@", SGShaderPortLogName(_shader), SGL(@"clover.metal.frame", @"Could not encode the Metal frame."));
         }
         return;
     }
@@ -860,20 +907,37 @@ static void configureOutput(CAMetalLayer *layer, BOOL extended) {
     BOOL reveal = player && !_replacesCover;
     CVMetalTextureRef held = _video ? (CVMetalTextureRef)CFRetain(_video) : NULL;
     NSUInteger attempt = _attempt;
+    float measuredRate = link && !_idle ? _frameRate : 0;
     __weak SGPortRenderer *renderer = _renderer;
     [command addCompletedHandler:^(id<MTLCommandBuffer> result) {
         if (held) CFRelease(held);
         BOOL completed = result.status == MTLCommandBufferStatusCompleted;
+        double gpuSeconds = completed && measuredRate ? result.GPUEndTime-result.GPUStartTime : 0;
         NSError *error = result.error;
         dispatch_async(dispatch_get_main_queue(), ^{
             SGShaderPortView *view = self;
             if (!view->_renderer || view->_renderer != renderer || view.shader.problem) return;
             if (view->_waitingForPermit) [view requestFrame];
             if (view->_attempt != attempt) return;
-            if (!completed) SGLog(@"shader port: GPU error: %@", error);
+            if (view->_link && measuredRate == view->_frameRate && SGPortMeasure(&view->_load,gpuSeconds,measuredRate))
+                [view updateMotion];
+            if (!completed) SGLog(@"shader port: GPU error: %@", SGErrorCode(error));
             // A buffer submitted just before suspension can be refused even after we resume.
             SGPortFailure failure = completed ? SGPortFailureNone : SGPortCommandFailure(error);
             if (!completed && failure != SGPortFailureSuspended) {
+                // A single device fault need not be a bad shader. Give this pick one fresh renderer.
+                static NSMutableSet<NSString *> *failed;
+                if (failure == SGPortFailurePermanent) {
+                    NSString *key = [NSString stringWithFormat:@"%ld:%@", (long)view.shader.spot, view.shader.identifier];
+                    if (!failed) failed = [NSMutableSet set];
+                    if (![failed containsObject:key]) {
+                        [failed addObject:key];
+                        [view fail:SGPortFailureRetryable message:error.localizedDescription];
+                        view->_suppressed = NO;
+                        [view requestFrame];
+                        return;
+                    }
+                }
                 [view fail:failure message:error.localizedDescription];
                 return;
             }
@@ -887,12 +951,13 @@ static void configureOutput(CAMetalLayer *layer, BOOL extended) {
                 if (reveal && visible) view.replacesCover = YES;
                 if (takeField && visible) [view setOwnedField:view.shader.backgroundPass ? view->_canvas : view.superview];
                 if (takeLyrics) refreshPlayers();
-                if (first) SGLog(@"shader port: first frame %@ on %@", view.shader.identifier, NSStringFromClass(view.superview.class));
+                if (first) SGLog(@"shader port: first frame %@ on %@", SGShaderPortLogName(view.shader), NSStringFromClass(view.superview.class));
             }
         });
     }];
     if (background) [command presentDrawable:background];
     [command presentDrawable:drawable];
+    [_contacts submitted];
     _newTaps = 0;
     [command commit];
 }
@@ -944,6 +1009,11 @@ void SGPortLyricsChanged(UIView *host) {
     [view requestFrame];
 }
 
+void SGPortWakeRail(UIView *host) {
+    SGShaderPortView *view = objc_getAssociatedObject(host, &kViewKey);
+    [view wakeRail];
+}
+
 void SGShaderPortAttach(UIView *host, SGShaderPortSpot spot, BOOL onTop) {
     if (!host) return;
     if (!hosts) {
@@ -981,9 +1051,9 @@ void SGShaderPortAttach(UIView *host, SGShaderPortSpot spot, BOOL onTop) {
         objc_setAssociatedObject(host, &kSpotKey, @(spot), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(host, &kTopKey, @(onTop), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    SGPortShader *pick = spot == SGShaderPortSpotTabBar
-        ? ([NSUserDefaults.standardUserDefaults boolForKey:SGKeyShaderPortAmbience] && host.window ? SGShaderPortTabAmbience() : nil)
-        : (SGShaderPortOn() ? SGShaderPortPick(spot) : nil);
+    SGPortShader *pick = (spot == SGShaderPortSpotTabBar ? host.window != nil : SGShaderPortOn()) ? SGShaderPortPick(spot) : nil;
+    if (spot == SGShaderPortSpotTabBar && [host conformsToProtocol:@protocol(SGPortRailHost)] &&
+        !(pick.plates & [(id<SGPortRailHost>)host plate])) pick = nil;
     if (pick.linePass != [host conformsToProtocol:@protocol(SGPortLyricsHost)]) pick = nil;
     SGShaderPortView *view = objc_getAssociatedObject(host, &kViewKey);
     if (view.shader != pick) {
@@ -992,7 +1062,7 @@ void SGShaderPortAttach(UIView *host, SGShaderPortSpot spot, BOOL onTop) {
         view = pick ? [[SGShaderPortView alloc] initWithShader:pick] : nil;
         objc_setAssociatedObject(host, &kViewKey, view, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (view) {
-            SGLog(@"shader port: attaching %@ to %@", pick.identifier, NSStringFromClass(host.class));
+            SGLog(@"shader port: attaching %@ to %@", SGShaderPortLogName(pick), NSStringFromClass(host.class));
             // The visualizer can bring itself to the front every layout. Avoid a reorder loop.
             if (onTop) view.layer.zPosition = 1;
             if (onTop) [host addSubview:view];

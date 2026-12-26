@@ -4,22 +4,28 @@
 #import "Shared/LikedSongs/ArtistSettings.inc"
 #import "Home.h"
 
-static SGModRow *choiceRow(NSString *title, NSString *subtitle, SGHomeChoice choice) {
-    return SGChoiceRow(title, subtitle, SGHomeChoiceKey(choice), SGHomeChoiceNames(choice),
-                       SGHomeChoiceDefault(choice));
+static SGModRow *choiceRow(NSString *title, SGHomeChoice choice) {
+    SGModRow *row = SGPickRow(title, nil, SGHomeChoiceKey(choice), SGHomeChoiceNames(choice), SGHomeChoiceDefault(choice));
+    row.dimsWithout = SGKeyHomeGradient;
+    return SGAppliesAtOnce(row);
 }
 
-UIViewController *SGHomeGradientPage(void) {
-    return [[SGModPage alloc] initWithTitle:SGL(@"settings.home.gradient.title", @"Gradient")
-                                      intro:SGL(@"settings.home.gradient.intro", @"Turning it on or off applies after you restart Spotify.")
-                                   sections:@[
-        SGSection(SGL(@"settings.home.gradient.header", @"Gradient"), @[
-            SGOptionRow(SGL(@"settings.home.gradient.show.title", @"Show"), nil, SGKeyHomeGradient),
-            choiceRow(SGL(@"settings.home.gradient.color.title", @"Color"), nil, SGHomeChoiceTint),
-            choiceRow(SGL(@"settings.home.gradient.strength.title", @"Strength"), nil, SGHomeChoiceStrength),
-            choiceRow(SGL(@"settings.home.gradient.height.title", @"Height"), nil, SGHomeChoiceHeight),
-        ]),
-    ] footer:nil];
+static SGModRow *colorRow(void) {
+    NSString *title = SGL(@"settings.home.gradient.color.title", @"Color");
+    NSString *key = SGHomeChoiceKey(SGHomeChoiceTint);
+    NSArray *names = SGHomeChoiceNames(SGHomeChoiceTint);
+    NSInteger custom = SGHomeCustomTintIndex();
+    SGModRow *row = SGPictureRow(title, names, ^NSInteger { return SGHomeChoiceValue(SGHomeChoiceTint); },
+        ^(NSInteger index) { SGSetInt(key, index); }, ^UIImage *(NSInteger index, CGSize size) {
+            return [[[UIGraphicsImageRenderer alloc] initWithSize:size] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+                [SGColorRGB(SGHomeTint(index, YES)) setFill];
+                UIRectFill((CGRect){CGPointZero, size});
+            }];
+        });
+    row.pictureSize = CGSizeMake(32, 32);
+    row.pictureState = ^NSString *{ return @(SGHomeTint(custom, YES)).stringValue; };
+    row.dimsWithout = SGKeyHomeGradient;
+    return SGSearchIdentified(SGAppliesAtOnce(row), key);
 }
 
 SGModSection *SGNativeLibrarySection(void) {
@@ -39,24 +45,34 @@ SGModSection *SGNativeLibrarySection(void) {
 }
 
 UIViewController *SGHomeSettingsPage(void) {
-    // The row reads its own state out, so the section says which color is set without being opened.
-    SGModRow *gradient = SGPageRow(SGL(@"settings.home.gradient.row.title", @"Gradient"), ^UIViewController *{ return SGHomeGradientPage(); });
-    gradient.value = ^NSString *{
-        if (!SGFlag(SGKeyHomeGradient, NO)) return SGL(@"common.off", @"Off");
-        return SGHomeChoiceNames(SGHomeChoiceTint)[(NSUInteger)SGHomeChoiceValue(SGHomeChoiceTint)];
-    };
+    SGModRow *gradient = SGNeedsRestart(SGOptionRow(SGL(@"settings.home.gradient.title", @"Gradient"), nil, SGKeyHomeGradient));
+    SGSearchKeywords(gradient, SGL(@"settings.home.gradient.show.title", @"Show"));
+    NSString *custom = SGL(@"menu.custom", @"Custom");
+    SGModRow *edit = SGActionRow(custom, nil, ^{
+        SGPickColor(custom, SGHomeTint(SGHomeCustomTintIndex(), YES), ^(NSInteger rgb) {
+            SGSetInt(SGKeyHomeGradientCustom, rgb);
+        });
+    });
+    edit.visible = ^BOOL { return SGHomeChoiceValue(SGHomeChoiceTint) == SGHomeCustomTintIndex(); };
+    edit.value = ^NSString *{ return [NSString stringWithFormat:@"#%06X", SGHomeTint(SGHomeCustomTintIndex(), YES)]; };
+    edit.swatch = ^UIColor *{ return SGColorRGB(SGHomeTint(SGHomeCustomTintIndex(), YES)); };
+    edit.dimsWithout = SGKeyHomeGradient;
 
     NSArray<SGModSection *> *sections = @[
-        SGSection(SGL(@"settings.home.header", @"Home"), @[
-            SGWithSymbol(gradient, @"rectangle.tophalf.inset.filled"),
+        SGSection(SGL(@"settings.home.gradient.header", @"Gradient"), @[
+            gradient, colorRow(), SGWithStyle(edit, SGActionStyleEdit),
+            choiceRow(SGL(@"settings.home.gradient.strength.title", @"Strength"), SGHomeChoiceStrength),
+            choiceRow(SGL(@"settings.home.gradient.height.title", @"Height"), SGHomeChoiceHeight),
+        ]),
+        SGSection(SGL(@"settings.home.on_home.header", @"On Home"), @[
+            SGShownRow(SGL(@"settings.home.hide.pills.title", @"Filter pills"), nil, SGHideHomePills),
+            SGShownRow(SGL(@"settings.home.hide.shortcuts.title", @"Shortcuts grid"), nil, SGHideHomeShortcuts),
+            SGShownRow(SGL(@"settings.home.hide.promo.title", @"Promo cards"), nil, SGHideHomePromo),
+            SGShownRow(SGL(@"settings.home.hide.previews.title", @"Preview cards"), nil, SGHideHomePreviews),
+        ]),
+        SGNotedSection(SGL(@"settings.artist.spotify_own.header", @"Spotify's own"), @[
             SGFlagRow(SGL(@"settings.home.pull_to_refresh.title", @"Pull to refresh"), @"ios-home-evopage-impl.pull_to_refresh_enabled"),
-        ]),
-        SGSection(SGL(@"settings.home.hide.header", @"Hide on Home"), @[
-            SGHideRow(SGL(@"settings.home.hide.pills.title", @"Filter pills"), nil, SGHideHomePills),
-            SGHideRow(SGL(@"settings.home.hide.shortcuts.title", @"Shortcuts grid"), nil, SGHideHomeShortcuts),
-            SGHideRow(SGL(@"settings.home.hide.promo.title", @"Promo cards"), nil, SGHideHomePromo),
-            SGHideRow(SGL(@"settings.home.hide.previews.title", @"Preview cards"), nil, SGHideHomePreviews),
-        ]),
+        ], SGL(@"settings.flags.force_note", @"On forces this feature on. Off lets Spotify decide.")),
     ];
     return [[SGModPage alloc] initWithTitle:SGL(@"settings.main.home.title", @"Home") intro:SGRestartNote sections:sections footer:nil];
 }

@@ -84,3 +84,4 @@ void SGAlbumQueueMarkSource(UIView *view) {}
 void SGRClearPageNavigationBar(UIView *view) {}
 UIView *SGRPlaylistPageOf(UIView *view) { return nil; }
 BOOL SGMotionAppleMusicOn(void) { return YES; }
+void SGRRowPlaceMore(UIView *row, UIView *title) {}

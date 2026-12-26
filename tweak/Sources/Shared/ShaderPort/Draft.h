@@ -3,3 +3,7 @@
 
 // Returns a self-contained Workshop package; never extracts paths from the archive.
 NSData *CloverDraftPackage(NSData *zip, NSString **problem);
+
+typedef NSData *(^CloverZipRead)(void);
+BOOL CloverZipEntries(NSData *zip, void (^visit)(NSString *name, NSUInteger size, CloverZipRead read));
+static const NSUInteger CloverShaderBytes = 8 << 20;

@@ -6,6 +6,8 @@
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 #import "Redesigned/ArtworkStudio/SGRArtworkStudio.h"
 #import "Redesigned/Kit/SGRTokens.h"
+#import "Redesigned/Kit/SGRLogoMotion.h"
+#import "Redesigned/Kit/SGRLogoTrim.h"
 
 static NSString *chooseTitle(void) { return SGL(@"settings.artist.logo.choose", @"Choose Logo"); }
 static NSString *automaticTitle(void) { return SGL(@"settings.artist.logo.automatic", @"Use Automatic"); }
@@ -68,6 +70,11 @@ static const CGFloat minimumStageHeight = 104;
     NSProgress *_selection;
     SGArtistLogoAdjustments _draft;
     SGRHeaderInfo *_preview;
+    SGRLogoLook *_look;
+    SGRLogoTrimView *_crop;
+    UIColorWell *_color;
+    UISlider *_size, *_place;
+    BOOL _savedLook, _transparent;
     UISlider *_scale, *_offset;
     UISlider *_x, *_y;
     UIButton *_effect;
@@ -82,6 +89,8 @@ static const CGFloat minimumStageHeight = 104;
 }
 
 - (void)discard {
+    if (_preview) SGRStopLogo(_preview);
+    _look = nil;
     [_selection cancel];
     [_work cancel];
     [_provider cancel];
@@ -195,14 +204,18 @@ static const CGFloat minimumStageHeight = 104;
     SGPresentDark(alert);
     [self presentViewController:alert animated:YES completion:nil];
 }
+- (BOOL)albumIsCurrent {
+    NSDictionary *logos = SGAlbumLogoRevisions(nil);
+    NSString *revision = logos[self.albumURI];
+    NSNumber *generation = SGAlbumCoverGeneration(self.albumURI);
+    return logos && (revision == self.logoRevision || [revision isEqual:self.logoRevision]) &&
+        (generation == self.coverGeneration || [generation isEqual:self.coverGeneration]);
+}
 - (BOOL)canEdit {
     if (_submitting) return NO;
     if (!self.current()) { [self close]; return NO; }
     if (self.albumURI) {
-        NSString *revision = SGAlbumLogoRevisions(nil)[self.albumURI];
-        NSNumber *generation = SGAlbumCoverGeneration(self.albumURI);
-        if ((revision == self.logoRevision || [revision isEqual:self.logoRevision]) &&
-            (generation == self.coverGeneration || [generation isEqual:self.coverGeneration])) return YES;
+        if ([self albumIsCurrent]) return YES;
         [self failure:nil reason:staleProblem()];
         return NO;
     }
@@ -227,6 +240,7 @@ static const CGFloat minimumStageHeight = 104;
     _editingCover = NO;
     _albumPNG = nil;
     _coverPreview = nil;
+    _savedLook = NO;
     [self page:editTitle()];
     [self label:SGL(@"settings.artist.logo.loading", @"Loading image…")];
     UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
@@ -255,19 +269,32 @@ static const CGFloat minimumStageHeight = 104;
     [self loading];
     NSProgress *selection = _work;
     _editingCover = cover;
-    void (^show)(UIImage *, CGRect, NSError *) = ^(UIImage *image, CGRect ink, NSError *error) {
+    void (^display)(UIImage *, CGRect, NSError *, SGRLogoLook *, BOOL) = ^(UIImage *image, CGRect ink, NSError *error, SGRLogoLook *look, BOOL transparent) {
         [self afterDismissalDecision:^{
             if (selection.cancelled) return;
             if (![self active]) { [self close]; return; }
             if (self.edit.superseded) { [self menu]; [self failure:nil reason:staleProblem()]; return; }
+            if (self.albumURI && ![self albumIsCurrent]) { [self menu]; [self failure:nil reason:staleProblem()]; return; }
             if (!image) { [self menu]; [self failure:error reason:imageProblem()]; return; }
             self->_image = image; self->_ink = ink; self->_draft = self.edit ? self.edit.adjustments : defaultDraft();
+            self->_transparent = transparent;
+            self->_savedLook = look != nil;
+            self->_look = look ?: [SGRLogoLook new];
             SGArtworkKind kind = cover ? SGArtworkCover : self.albumURI ? SGArtworkAlbumLogo : SGArtworkArtistLogo;
             NSDictionary *record = SGArtworkRecord(kind, self.albumURI ?: self.edit.artistURI);
             self->_design = SGArtworkReadDesign(record);
             if (record) self->_draft.scale = self->_design.scale;
             [self editor];
         }];
+    };
+    NSString *revision = self.albumURI ? SGRAlbumLogoLookID(self.albumURI, self.logoRevision) : self.edit.revisionID;
+    void (^show)(UIImage *, CGRect, NSError *) = ^(UIImage *image, CGRect ink, NSError *error) {
+        if (cover || !image) { display(image, ink, error, nil, NO); return; }
+        SGArtistLogoPerformMedia(^{
+            SGRLogoLook *look = [SGRLogoLook readAt:SGRLogoFolder(revision)];
+            BOOL clear = look.frames ? look.frames.clear : SGRLogoHasTransparency(image);
+            dispatch_async(dispatch_get_main_queue(), ^{ display(image, ink, error, look, clear); });
+        });
     };
     if (cover) {
         NSURL *file = SGAlbumCoverPassiveStillURL(self.albumURI);
@@ -283,6 +310,7 @@ static const CGFloat minimumStageHeight = 104;
     if (![self canEdit]) return;
     PHPickerConfiguration *config = [PHPickerConfiguration new];
     config.filter = PHPickerFilter.imagesFilter; config.selectionLimit = 1;
+    config.preferredAssetRepresentationMode = PHPickerConfigurationAssetRepresentationModeCurrent;
     PHPickerViewController *picker = [[PHPickerViewController alloc] initWithConfiguration:config];
     picker.delegate = self;
     SGPresentDark(picker);
@@ -297,39 +325,54 @@ static const CGFloat minimumStageHeight = 104;
 }
 
 - (void)copied:(NSURL *)file error:(NSError *)reason progress:(NSProgress *)progress {
+    __block SGRLogoFrames *frames;
     void (^finish)(NSData *, CGRect, NSError *) = ^(NSData *png, CGRect rect, NSError *error) {
         UIImage *image = png ? [UIImage imageWithData:png] : nil;
-        if (image && self.albumURI && !progress.cancelled) {
-            // The album studio saves the image it previews, unlike artist logos with a separate trim record.
+        BOOL transparent = frames ? frames.clear : image && SGRLogoHasTransparency(image);
+        if (image && self.albumURI && !frames && !transparent && !progress.cancelled) {
             image = SGArtistLogoForeground(image, &rect);
-            CGRect pixels = CGRectApplyAffineTransform(rect, CGAffineTransformMakeScale(image.size.width, image.size.height));
-            CGImageRef trimmed = CGImageCreateWithImageInRect(image.CGImage, CGRectIntegral(pixels));
-            image = trimmed ? [UIImage imageWithCGImage:trimmed] : nil;
-            CGImageRelease(trimmed);
-            png = image ? UIImagePNGRepresentation(image) : nil;
+            png = UIImagePNGRepresentation(image);
+            transparent = SGRLogoHasTransparency(image);
             if (!png) image = nil;
-            rect = CGRectMake(0, 0, 1, 1);
         }
         dispatch_async(dispatch_get_main_queue(), ^{
             [self afterDismissalDecision:^{
-                if (progress.cancelled || !image || ![self active] || self.edit.superseded) {
+                BOOL stale = self.edit.superseded || (self.albumURI && ![self albumIsCurrent]);
+                if (progress.cancelled || !image || ![self active] || stale) {
                     if (file) [NSFileManager.defaultManager removeItemAtURL:file error:nil];
                     if (progress.cancelled) return;
                     if (![self active]) { [self close]; return; }
                     [self menu];
-                    if (self.edit.superseded) [self failure:nil reason:staleProblem()];
+                    if (stale) [self failure:nil reason:staleProblem()];
+                    else if ([error.domain isEqual:NSCocoaErrorDomain] && error.code == NSFileReadTooLargeError)
+                        [self failure:error reason:SGL(@"studio.logo.large", @"This image is too large. Try a smaller image or a shorter animation.")];
                     else if (!([error.domain isEqual:NSCocoaErrorDomain] && error.code == NSUserCancelledError)) [self failure:error reason:imageProblem()];
                     return;
                 }
                 self->_file = file; self->_ink = rect; self->_image = image; self->_draft = defaultDraft();
                 self->_design = SGArtworkDefault;
+                self->_transparent = transparent;
+                self->_look = [SGRLogoLook new];
+                self->_look.frames = frames;
+                if (frames) self->_look.trim = frames.ink;
+                else if (self.albumURI) self->_look.trim = rect;
+                else self->_draft.trim = YES;
                 if (self.albumURI) self->_albumPNG = png;
                 [self editor];
             }];
         });
     };
     if (!file) finish(nil, CGRectZero, reason);
-    else SGArtistLogoNormalize(file, progress, finish);
+    else SGArtistLogoPerformMedia(^{
+        NSError *error = nil;
+        frames = [SGRLogoFrames readPick:file progress:progress error:&error];
+        if (frames && ![UIImagePNGRepresentation(frames.poster) writeToURL:file options:NSDataWritingAtomic error:&error]) {
+            finish(nil, CGRectZero, error);
+            return;
+        }
+        if (error) finish(nil, CGRectZero, error);
+        else SGArtistLogoNormalize(file, progress, finish);
+    });
 }
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
     NSItemProvider *item = results.firstObject.itemProvider;
@@ -373,7 +416,10 @@ static const CGFloat minimumStageHeight = 104;
         _coverPreview.contentMode = UIViewContentModeScaleAspectFit;
         [_coverPreview.heightAnchor constraintEqualToConstant:212].active = YES;
         [_stack addArrangedSubview:_coverPreview];
-    } else [self logoStage];
+    } else {
+        [self logoStage];
+        [self logoControls];
+    }
     _scale = [self slider:SGL(@"settings.artist.logo.scale", @"Scale") minimum:SGArtworkMinScale maximum:SGArtworkMaxScale];
     _x = [self slider:SGL(@"studio.x", @"Horizontal focus") minimum:0 maximum:1];
     _y = [self slider:SGL(@"studio.y", @"Vertical focus") minimum:0 maximum:1];
@@ -405,20 +451,55 @@ static const CGFloat minimumStageHeight = 104;
     _preview.titleGeometryChanged = ^{ [weakStage setNeedsLayout]; };
     [stage addSubview:_preview];
 }
+- (void)logoControls {
+    [self label:SGL(@"studio.trim", @"Crop logo")];
+    _crop = [SGRLogoTrimView new];
+    [_crop.heightAnchor constraintEqualToConstant:212].active = YES;
+    [_stack addArrangedSubview:_crop];
+    __weak typeof(self) weak = self;
+    _crop.changed = ^(CGRect trim) {
+        SGRArtistLogoSheet *sheet = weak;
+        if (!sheet) return;
+        sheet->_look.trim = trim;
+        sheet->_trim.on = NO;
+        [sheet adjust];
+    };
+    _size = [self slider:SGL(@"studio.logo.size", @"Logo size") minimum:SGArtworkMinScale maximum:_preview.titleImageMostScale];
+    _place = [self slider:SGL(@"studio.logo.position", @"Horizontal position") minimum:-1 maximum:1];
+    _color = [UIColorWell new];
+    _color.supportsAlpha = NO;
+    _color.title = SGL(@"studio.logo.color", @"Custom color");
+    _color.accessibilityLabel = _color.title;
+    [_color addTarget:self action:@selector(customColor) forControlEvents:UIControlEventValueChanged];
+    [self label:_color.title];
+    [_color.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+    [_stack addArrangedSubview:_color];
+}
+- (void)customColor {
+    _look.color = _color.selectedColor;
+    _tint.selectedSegmentIndex = UISegmentedControlNoSegment;
+    [self adjust];
+}
+- (void)selectTint {
+    _look.color = nil;
+    [self adjust];
+}
 - (void)artistControls {
     if (@available(iOS 17.0, *)) {
-        NSString *title = SGL(@"settings.artist.logo.remove_background", @"Remove background");
-        [self label:title];
-        _removeBackground = [UISwitch new];
-        _removeBackground.accessibilityLabel = title;
-        [_removeBackground addTarget:self action:@selector(selectBackground) forControlEvents:UIControlEventValueChanged];
-        [_stack addArrangedSubview:_removeBackground];
+        if (!_look.frames) {
+            NSString *title = SGL(@"settings.artist.logo.remove_background", @"Remove background");
+            [self label:title];
+            _removeBackground = [UISwitch new];
+            _removeBackground.accessibilityLabel = title;
+            [_removeBackground addTarget:self action:@selector(selectBackground) forControlEvents:UIControlEventValueChanged];
+            [_stack addArrangedSubview:_removeBackground];
+        }
     }
     NSString *trim = SGL(@"settings.artist.logo.trim", @"Trim transparent edges");
     [self label:trim];
     _trim = [UISwitch new];
     _trim.accessibilityLabel = trim;
-    [_trim addTarget:self action:@selector(adjust) forControlEvents:UIControlEventValueChanged];
+    [_trim addTarget:self action:@selector(trimEdges) forControlEvents:UIControlEventValueChanged];
     [_stack addArrangedSubview:_trim];
     _offset = [self slider:SGL(@"settings.artist.logo.offset", @"Vertical offset") minimum:-32 maximum:32];
     NSString *tint = SGL(@"settings.artist.logo.tint", @"Tint");
@@ -426,8 +507,12 @@ static const CGFloat minimumStageHeight = 104;
     _tint = [[UISegmentedControl alloc] initWithItems:@[SGL(@"settings.artist.logo.original", @"Original"),
         SGL(@"settings.artist.logo.white", @"White"), SGL(@"settings.artist.logo.accent", @"Accent")]];
     _tint.accessibilityLabel = tint;
-    [_tint addTarget:self action:@selector(adjust) forControlEvents:UIControlEventValueChanged];
+    [_tint addTarget:self action:@selector(selectTint) forControlEvents:UIControlEventValueChanged];
     [_stack addArrangedSubview:_tint];
+}
+- (void)trimEdges {
+    _look.trim = _trim.on && _look.frames ? _look.frames.ink : CGRectMake(0,0,1,1);
+    [self adjust];
 }
 - (void)effectMenu {
     NSMutableArray *actions = [NSMutableArray array];
@@ -450,8 +535,12 @@ static const CGFloat minimumStageHeight = 104;
 - (void)updateControls {
     [self effectMenu];
     _x.value = _design.x; _y.value = _design.y;
-    _trim.on = _draft.trim; _scale.value = _draft.scale; _offset.value = _draft.offsetY;
-    _tint.selectedSegmentIndex = _draft.tint;
+    _trim.on = _look.frames ? CGRectEqualToRect(_look.trim, _look.frames.ink) : _draft.trim;
+    _scale.value = _draft.scale; _offset.value = _draft.offsetY;
+    _tint.selectedSegmentIndex = _look.color ? UISegmentedControlNoSegment : _draft.tint;
+    _size.value = _look.size;
+    _place.value = _look.place;
+    _color.selectedColor = _look.color ?: SGRAccent();
     _removeBackground.on = _draft.removeBackground;
     [self selectBackground];
 }
@@ -483,9 +572,17 @@ static const CGFloat minimumStageHeight = 104;
         }];
     });
 }
-- (void)reset { _design = SGArtworkDefault; _draft = defaultDraft(); [self updateControls]; }
+- (void)reset {
+    _design = SGArtworkDefault;
+    _draft = defaultDraft();
+    SGRLogoFrames *frames = _look.frames;
+    _look = [SGRLogoLook new];
+    _look.frames = frames;
+    [self updateControls];
+}
 - (void)adjust {
-    _draft.trim = _trim.on; _draft.scale = _scale.value; _draft.offsetY = _offset.value; _draft.tint = _tint.selectedSegmentIndex;
+    _draft.trim = _trim.on && !_look.frames; _draft.scale = _scale.value; _draft.offsetY = _offset.value;
+    _draft.tint = _look.color ? SGArtistLogoTintOriginal : _tint.selectedSegmentIndex;
     _scale.accessibilityValue = [NSString stringWithFormat:SGL(@"settings.artist.logo.percent", @"%.0f percent"), 100 * _draft.scale];
     _offset.accessibilityValue = [NSString stringWithFormat:SGL(@"settings.artist.logo.points", @"%.1f points"), _draft.offsetY];
     BOOL cut = _draft.removeBackground && _foreground;
@@ -495,9 +592,21 @@ static const CGFloat minimumStageHeight = 104;
         return;
     }
     CGRect ink = cut ? _foregroundInk : _ink;
+    UIImage *master = cut ? _foreground : _image;
+    _crop.picture = master;
+    _crop.trim = _draft.trim ? ink : _look.trim;
+    _look.place = _place.value;
+    _look.size = _size.value;
+    _color.enabled = _transparent || cut;
+    if (!_color.enabled && !_draft.removeBackground) {
+        _look.color = nil;
+        if (_tint.selectedSegmentIndex == UISegmentedControlNoSegment) _tint.selectedSegmentIndex = SGArtistLogoTintOriginal;
+    }
     SGArtistLogoAdjustments adjustments = _draft;
-    UIImage *image = SGArtworkRenderLogo(cut ? _foreground : _image, _design, &ink, &adjustments, SGRAccent(), 0);
+    UIImage *image = SGRLogoRender(master, _look, _design, &ink, &adjustments, SGRAccent());
+    SGRStopLogo(_preview);
     [_preview showTitleImage:image trimRect:ink adjustments:adjustments];
+    SGRPlayLogo(_preview, _look, _design, _draft, SGRAccent());
 }
 - (void)setSubmitting:(BOOL)submitting {
     _submitting = submitting;
@@ -521,10 +630,53 @@ static const CGFloat minimumStageHeight = 104;
 }
 - (void)save {
     if (![self canEdit]) return;
+    if (!_editingCover && (_look.active || _savedLook)) {
+        [self setSubmitting:YES];
+        NSString *revision = self.albumURI ? NSUUID.UUID.UUIDString : _edit.replacementRevisionID;
+        SGRReserveLogoRevision(revision);
+        NSURL *folder = SGRLogoFolder(revision);
+        SGRLogoLook *look = _look;
+        UIImage *master = _image;
+        NSURL *file = _file;
+        SGArtistLogoPerformMedia(^{
+            NSError *error = nil;
+            NSData *png = UIImagePNGRepresentation(master);
+            BOOL staged = png && (!look.active || (folder && [look writeTo:folder error:&error]));
+            NSURL *replacement = file;
+            if (staged && !self.albumURI && !replacement) {
+                replacement = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:NSUUID.UUID.UUIDString];
+                staged = [png writeToURL:replacement options:NSDataWritingWithoutOverwriting error:&error];
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                void (^complete)(NSError *) = ^(NSError *failure) {
+                    // Do not retire a possible winner while the Studio store is unavailable.
+                    BOOL keep = !failure || (self.albumURI && !SGAlbumLogoRevisions(nil));
+                    SGRFinishLogoRevision(revision, keep);
+                    if (replacement && !file) [NSFileManager.defaultManager removeItemAtURL:replacement error:nil];
+                    [self finished:failure];
+                };
+                if (!staged || ![self active] || self.edit.superseded || (self.albumURI && ![self albumIsCurrent])) {
+                    complete(error ?: [NSError errorWithDomain:NSCocoaErrorDomain code:staged ? NSUserCancelledError : NSFileWriteUnknownError userInfo:nil]);
+                    return;
+                }
+                if (!self.albumURI) {
+                    SGArtworkSaveArtist(self.edit, self.artist, replacement, self->_work, self->_draft, self->_design, complete);
+                    return;
+                }
+                NSError *why = nil;
+                BOOL saved = SGRSaveAlbumLogo(self.albumURI, self.logoRevision, self.albumTitle, self.artist,
+                                              self->_design, png, look.active ? revision : nil, &why);
+                complete(saved ? nil : why ?: [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileWriteUnknownError userInfo:nil]);
+            });
+        });
+        return;
+    }
     if (self.albumURI) {
         NSError *error = nil;
-        if (SGArtworkSave(_editingCover ? SGArtworkCover : SGArtworkAlbumLogo, self.albumURI, self.albumTitle,
-                          self.artist, _design, _albumPNG, &error)) [self close];
+        BOOL saved = _editingCover
+            ? SGArtworkSave(SGArtworkCover, self.albumURI, self.albumTitle, self.artist, _design, nil, &error)
+            : SGRSaveAlbumLogo(self.albumURI, self.logoRevision, self.albumTitle, self.artist, _design, _albumPNG, nil, &error);
+        if (saved) [self close];
         else [self failure:error reason:writeProblem()];
         return;
     }

@@ -2,6 +2,7 @@
 // on a row that stops being the top, covers rounded but an artist's circle kept, and the live suggestions inked by
 // what is typed under a hairline.
 #import "result-mocks.h"
+#import "Redesigned/Kit/SGRRestingCovers.h"
 #import "Redesigned/Kit/SGRGlass.h"
 #import "Core/SGGlassTouch.h"
 #import "Core/SGLegacyGlass.h"
@@ -461,6 +462,11 @@ static CGFloat placeRow(UICollectionViewCell *cell, NSInteger item) {
     return cell.bounds.size.height;
 }
 
+@interface Search11ElementView : UIView @end
+@implementation Search11ElementView @end
+extern SGRRestingPicture searchPicture;
+extern SGRRestingAlbum searchAlbum;
+
 static void measuredResults(BOOL typing) {
     SearchPage page = searchPage();
     // The mock window cannot supply UIKit's inherited tint to the pill's button configuration.
@@ -496,9 +502,12 @@ static void measuredResults(BOOL typing) {
             HARNESS_CHECK(page.list.banner.contentView.hidden && page.list.suggestion.contentView.hidden);
             UIScrollView *pills = (id)page.list.banner.subviews.lastObject;
             HARNESS_CHECK([pills isKindOfClass:UIScrollView.class]);
+            pills.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;
+            pills.bounds = (CGRect){pills.bounds.origin, {320, 50}};
             [pills layoutSubviews];
             UIButton *blue = (id)SGFirstView(pills, ^BOOL(UIView *view) { return [view isKindOfClass:UIButton.class]; });
             HARNESS_CHECK([blue.configuration.attributedTitle.string isEqual:@"Blue"]);
+            HARNESS_CHECK(CGRectGetMaxX(blue.frame) - pills.contentOffset.x == 304);
             HARNESS_CHECK(SGFirstView(blue, ^BOOL(UIView *view) { return [view isKindOfClass:UIVisualEffectView.class] && view.bounds.size.height == 34; }));
             tap(blue);
             HARNESS_CHECK(((SuggestionRow *)second.superview).opened && !((SuggestionRow *)first.superview).opened);
@@ -509,7 +518,7 @@ static void measuredResults(BOOL typing) {
     }
     ResultRow *row = resultRow(page.list, 0);
     page.list.first = row.cell;
-    UIView *track = [[UIView alloc] initWithFrame:row.cell.bounds];
+    UIView *track = [[Search11ElementView alloc] initWithFrame:row.cell.bounds];
     track.accessibilityIdentifier = @"Components.UI.TrackRowSearch";
     [row.cell.contentView addSubview:track];
     CGRect original = row.cover.frame;
@@ -537,6 +546,10 @@ static void measuredResults(BOOL typing) {
     if (plain) HARNESS_CHECK(!cardOf(row));
     else {
         HARNESS_CHECK(CGRectEqualToRect(cardOf(row).frame, CGRectMake(16, 4, 268, 96)));
+        HARNESS_CHECK(searchPicture && searchPicture(row.cell) == row.cover && searchAlbum);
+        SGRRestingCover *motion = searchAlbum(row.cell);
+        HARNESS_CHECK([motion.link isEqual:@"spotify:album:0000000000000000000001"] && [motion.title isEqual:@"Album"] &&
+                      [motion.artist isEqual:@"Artist"] && motion.movesOnNextPage);
         CGRect visible = SGFrameIn(row.cover, track);
         if (holder) {
             HARNESS_CHECK(holder.clipsToBounds && holder.layer.cornerRadius == 6);
@@ -548,12 +561,16 @@ static void measuredResults(BOOL typing) {
             return view.superview == track && [view isKindOfClass:UILabel.class] &&
                    [((UILabel *)view).text isEqual:@"Title"] && ((UILabel *)view).font.pointSize > 15;
         }));
+        row.cell.frame = CGRectMake(0, 0, 1024, 104);
+        [row.cell layoutSubviews];
+        HARNESS_CHECK(CGRectEqualToRect(cardOf(row).frame, CGRectMake(192, 4, 640, 96)));
     }
     if (getenv("SEARCH_NO_WASH")) {
         page.list.first = resultRow(page.list, 0).cell;
         [page.list layoutSubviews];
     } else [row.cell prepareForReuse];
     HARNESS_CHECK(!cardOf(row) && column.alpha == 1);
+    if (!plain) HARNESS_CHECK(!searchPicture(row.cell));
     HARNESS_CHECK(CGAffineTransformIsIdentity(row.cover.transform) && CGRectEqualToRect(SGFrameIn(row.cover, track), original));
     if (holder) HARNESS_CHECK(CGAffineTransformIsIdentity(holder.transform) && CGRectEqualToRect(holder.frame, original));
     if (typing) {

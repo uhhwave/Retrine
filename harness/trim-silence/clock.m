@@ -257,6 +257,7 @@ static void test(double ours, double native) {
     location(YES);
     SGPlayerSetTrimsSilence(NO, YES);
     reportAt(2000, NO);
+    HARNESS_CHECK(snapshot.playbackSpeed == own);
     sg_now += 30;
     double back = 2000 + 30 * own;
     HARNESS_CHECK(fabs(snapshot.position - back) < 0.002);

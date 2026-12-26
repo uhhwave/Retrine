@@ -30,8 +30,10 @@ static CGFloat wrapWide(NSString *text, UIFont *font) {
 }
 
 static UIView *wrapView(SGKaraokeLine *line, CGFloat width, id style) {
-    return ((id (*)(id, SEL, id, CGFloat, id, id, BOOL, BOOL))objc_msgSend)([NSClassFromString(@"SGRKaraokeLineView") alloc],
+    UIView *view = ((id (*)(id, SEL, id, CGFloat, id, id, BOOL, BOOL))objc_msgSend)([NSClassFromString(@"SGRKaraokeLineView") alloc],
         NSSelectorFromString(@"initWithLine:width:style:under:blurred:sweepsEstimates:"), line, width, style, nil, NO, NO);
+    view.traitOverrides.displayScale = 2;
+    return view;
 }
 
 static void wrapExtras(id style, SGKaraokeLine *line, NSArray<SGLyricsRuby *> *ruby, NSString *reading) {
@@ -60,8 +62,9 @@ static void wrapRubyCheck(id style, NSArray<NSString *> *texts, CGFloat width, N
     UIView *view = wrapView(line, width, style);
     NSArray<UILabel *> *labels = [view valueForKey:@"furigana"];
     NSArray<UIView *> *words = [view valueForKey:@"lyricWords"];
-    check([[labels valueForKey:@"text"] isEqual:expected],
-        [NSString stringWithFormat:@"wrapped ruby preserves whole reading graphemes: %@", expected]);
+    NSArray *actual = [labels valueForKey:@"text"];
+    check([actual isEqual:expected],
+        [NSString stringWithFormat:@"wrapped ruby preserves whole reading graphemes: %@ (expected %@)", actual, expected]);
     BOOL placed = labels.count == anchors.count;
     for (NSUInteger i = 0; i < MIN(labels.count, anchors.count); i++) {
         CGRect frame = [labels[i] convertRect:labels[i].bounds toView:view];
@@ -74,8 +77,7 @@ static void wrapRubyCheck(id style, NSArray<NSString *> *texts, CGFloat width, N
 
 // The rows and sweep offsets the line view gives each word, as the row's index by the word view's centre.
 static void wrapPlaces(NSArray<NSString *> *texts, NSIndexSet *joined, CGFloat width, id style, NSArray<NSNumber *> **rows, NSArray<NSNumber *> **offsets) {
-    UIView *lineView = ((id (*)(id, SEL, id, CGFloat, id, id, BOOL, BOOL))objc_msgSend)([NSClassFromString(@"SGRKaraokeLineView") alloc],
-        NSSelectorFromString(@"initWithLine:width:style:under:blurred:sweepsEstimates:"), wrapLine(texts, joined), width, style, nil, NO, NO);
+    UIView *lineView = wrapView(wrapLine(texts, joined), width, style);
     NSMutableArray<NSNumber *> *ys = [NSMutableArray array], *found = [NSMutableArray array], *sweep = [NSMutableArray array];
     for (UIView *word in [lineView valueForKey:@"words"]) {
         if (![ys containsObject:@(word.center.y)]) [ys addObject:@(word.center.y)];
@@ -89,12 +91,131 @@ static void wrapPlaces(NSArray<NSString *> *texts, NSIndexSet *joined, CGFloat w
     *offsets = sweep;
 }
 
+static NSString *acrossRow(NSArray<UIView *> *words) {
+    NSArray *across = [words sortedArrayUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+        return [@(a.center.x) compare:@(b.center.x)];
+    }];
+    NSMutableString *text = [NSMutableString string];
+    UIView *left = nil;
+    for (UIView *word in across) {
+        if (left) {
+            CGFloat gap = CGRectGetMinX(word.frame) - CGRectGetMaxX(left.frame);
+            if (gap < 0 || left.center.y != word.center.y) return nil;
+            [text appendString:gap ? @" " : @"+"];
+        }
+        [text appendString:[word valueForKeyPath:@"word.text"]];
+        left = word;
+    }
+    return text;
+}
+
+static void mixedRowChecks(SGRKaraokeStyle *style) {
+    for (NSArray *pair in @[
+        @[@"يا صديقي we go home", @"we go home صديقي يا"],
+        @[@"Oh يا صديقي yes", @"Oh صديقي يا yes"],
+        @[@"ليلة Road 66", @"Road 66 ليلة"],
+        @[@"يا one - two - ليلة", @"ليلة - one - two يا"],
+    ]) {
+        SGKaraokeLine *line = wrapLine([pair[0] componentsSeparatedByString:@" "], nil);
+        NSArray *words = [wrapView(line, 700, style) valueForKey:@"lyricWords"];
+        check([acrossRow(words) isEqual:pair[1]], [NSString stringWithFormat:@"mixed verse reads in visual order: %@", pair[1]]);
+    }
+    SGKaraokeLine *arabic = wrapLine(@[@"مرحبا", @"يا", @"صديقي"], nil);
+    arabic.pronunciation = wrapLine(@[@"mar", @"haba", @"ya", @"sadiqi"], [NSIndexSet indexSetWithIndex:1]);
+    arabic.pronunciation.words[0].end = arabic.pronunciation.words[1].start = 100;
+    arabic.pronunciation.words[1].end = arabic.pronunciation.words[2].start = 200;
+    arabic.pronunciation.words[2].end = arabic.pronunciation.words[3].start = 400;
+    SGRKaraokeStyle *paired = [[SGRKaraokeStyle alloc] initWithSize:30 order:@[@0,@1] pronunciation:YES translation:NO romanised:NO];
+    NSArray *words = [wrapView(arabic, 700, paired) valueForKey:@"words"];
+    check(words.count == 7 && [acrossRow([words subarrayWithRange:NSMakeRange(3, 4)]) isEqual:@"sadiqi ya mar+haba"],
+          @"a Latin reading keeps joined syllables in order under their Arabic word");
+    SGKaraokeLine *held = wrapLine(@[@"Oh", @"صديقي", @"yes"], nil);
+    held.words[1].end = held.words[2].start = 2000;
+    held.words[2].end = held.end = 2200;
+    SGRKaraokeLineView *view = (id)wrapView(held, 700, style);
+    view.active = YES;
+    [view showTime:1100];
+    UIView *lit = [[view valueForKey:@"words"][1] valueForKey:@"lit"];
+    CAGradientLayer *fill = (id)lit.layer.mask;
+    check([lit isKindOfClass:UILabel.class] && fill.startPoint.x == 1 && fill.endPoint.x == 0,
+          @"a held Arabic word in an English line stays joined and fills from the right");
+}
+
+static NSData *sweepPixels(UIView *row) {
+    const CGFloat scale = 2;
+    size_t width = ceil(scale * row.bounds.size.width), height = ceil(scale * row.bounds.size.height);
+    NSMutableData *pixels = [NSMutableData dataWithLength:4 * width * height];
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(pixels.mutableBytes, width, height, 8, 4 * width, space,
+                                                 kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGColorSpaceRelease(space);
+    CGContextScaleCTM(context, scale, scale);
+    [row.layer renderInContext:context];
+    CGContextRelease(context);
+    return pixels;
+}
+
+static void sweepFrameChecks(SGRKaraokeStyle *style) {
+    SGKaraokeLine *line = wrapLine(@[@"Paper", @"boats", @"drift", @"under", @"lamps"], nil);
+    SGRKaraokeLineView *row = (id)wrapView(line, 400, style);
+    row.active = YES;
+    NSArray<UIView *> *words = [row valueForKey:@"words"];
+    NSArray<UIView *> *ink = [words valueForKey:@"lit"];
+    NSData *start = nil;
+    for (NSNumber *ms in @[@0, @500, @1000, @100]) {
+        [row showTime:ms.doubleValue];
+        NSData *drawn = sweepPixels(row);
+        if (!ms.integerValue) start = drawn;
+        if (ms.integerValue == 500)
+            check(!ink[0].hidden && !ink[0].layer.mask && !ink[1].hidden && !ink[1].layer.mask &&
+                  !ink[2].hidden && ink[2].layer.mask && ink[3].hidden && ink[4].hidden,
+                  @"only the word being sung needs a visible sweep mask");
+        if (ms.integerValue == 1000) check(![start isEqual:drawn], @"the sweep changes the rendered ink");
+        if (ms.integerValue == 100)
+            check(!ink[0].hidden && ink[0].layer.mask && !ink[0].layer.mask.animationKeys.count && ink[1].hidden,
+                  @"a backward seek restores the feather immediately");
+
+        SGRKaraokeLineView *reference = (id)wrapView(line, 400, style);
+        reference.active = YES;
+        [reference showTime:ms.doubleValue];
+        for (UIView *word in [reference valueForKey:@"words"]) {
+            UIView *lit = [word valueForKey:@"lit"];
+            lit.hidden = NO;
+            lit.layer.mask = [word valueForKey:@"fill"];
+        }
+        NSData *masked = sweepPixels(reference);
+        const uint8_t *a = drawn.bytes, *b = masked.bytes;
+        int difference = 0;
+        for (NSUInteger i = 0; i < drawn.length; i++) difference = MAX(difference, abs(a[i] - b[i]));
+        // A mask adds another alpha rounding pass.
+        check(difference <= 2, [NSString stringWithFormat:@"trimmed sweep matches fully masked pixels at %@ ms (max delta %d)", ms, difference]);
+    }
+}
+
 static void wrapChecks(void) {
     id style = ((id (*)(id, SEL, CGFloat, NSArray *, BOOL, BOOL, BOOL))objc_msgSend)([NSClassFromString(@"SGRKaraokeStyle") alloc],
         NSSelectorFromString(@"initWithSize:order:pronunciation:translation:romanised:"), 30, SGRLyricsTextOrder(), NO, NO, NO);
     UIFont *font = [style valueForKey:@"lyrics"];
     CGFloat space = wrapWide(@" ", font);
     NSArray<NSNumber *> *rows, *offsets;
+    mixedRowChecks(style);
+    sweepFrameChecks(style);
+
+    CGFloat three = 3 * wrapWide(@"word", font) + 2 * space + 1;
+    wrapPlaces(@[@"word", @"word", @"word", @"word"], nil, three, style, &rows, &offsets);
+    check([rows isEqual:@[@0,@0,@1,@1]], @"four words that fit three across leave no orphan");
+    wrapPlaces(@[@"あ", @"あ", @"あ", @"あ"], [NSIndexSet indexSetWithIndexesInRange:NSMakeRange(1, 3)],
+               3 * wrapWide(@"あ", font) + 1, style, &rows, &offsets);
+    check([rows isEqual:@[@0,@0,@1,@1]], @"four joined kana balance without spaces");
+    SGKaraokeLine *aside = wrapLine(@[@"la"], nil);
+    aside.translation = @"word word word word";
+    SGRKaraokeStyle *translated = [[SGRKaraokeStyle alloc] initWithSize:30 order:@[@0,@2] pronunciation:NO translation:YES romanised:NO];
+    CGFloat translationWidth = 3 * wrapWide(@"word", translated.translation) + 2 * wrapWide(@" ", translated.translation) + 1;
+    UIView *row = wrapView(aside, translationWidth, translated);
+    UILabel *translation = [row valueForKey:@"translation"];
+    check([translation.text isEqual:@"word word\u2028word word"] && [row.accessibilityValue isEqual:@"word word word word"] &&
+          CGRectGetMaxY(translation.frame) <= row.bounds.size.height,
+          @"balanced translation rows fit the view and VoiceOver reads the original text");
 
     // One syllable still fits where its row ends and the next does not: "cra" + "zy" goes down whole, "one two" stays.
     CGFloat edge = wrapWide(@"one", font) + space + wrapWide(@"two", font) + space + wrapWide(@"cra", font) + wrapWide(@"zy", font) - 1;
@@ -120,6 +241,8 @@ static void wrapChecks(void) {
 
     [style setValue:[UIFont systemFontOfSize:12] forKey:@"furigana"];
     CGFloat han = wrapWide(@"甲", font), edgeTwo = 2 * han + 1;
+    wrapRubyCheck(style, @[@"甲", @"乙", @"丙", @"丁"], 3 * han + 1, @"あいうえ",
+        @[@"あい", @"うえ"], @[@0, @2], NO);
     wrapRubyCheck(style, @[@"甲", @"乙", @"丙", @"丁"], edgeTwo, @"か\u3099きくけ",
         @[@"か\u3099き", @"くけ"], @[@0, @2], NO);
     wrapRubyCheck(style, @[@"甲", @"乙", @"丙"], han + 1, @"あいうえおか",
@@ -296,10 +419,11 @@ static void wrapChecks(void) {
     NSNumber *savedReduced = SGHarnessReducedMotion;
     SGRLyricsLook savedLook = SGRLyricsLookNow();
     SGHarnessReducedMotion = @NO;
-    SGRKaraokeSetWordScales(1, 1);
     SGRLyricsLook motionLook = savedLook;
+    motionLook.glow = motionLook.wave = 1;
     motionLook.motion = SGRLyricsMotionNatural;
     SGRSetLyricsLook(motionLook, nil);
+    style = [[SGRKaraokeStyle alloc] initWithSize:30 order:SGRLyricsTextOrder() pronunciation:NO translation:NO romanised:NO];
 
     // 1) Held word (1200 ms >= 900 ms) split into two fragments each < 900 ms still glows and waves continuously.
     SGKaraokeLine *shortHeld = wrapLine(@[cjkLine], NSIndexSet.indexSet);

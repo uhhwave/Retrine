@@ -27,6 +27,7 @@ void SGRAlbumNotesWillChangeSections(UICollectionView *list, NSIndexSet *section
 // The last computed evidence, without walking views.
 NSDictionary *SGRAlbumNotesEdition(UIView *page);
 NSString *SGRAlbumMetadataLine(NSArray<NSString *> *parts, UIView *page, UIFont *font, CGFloat width);
+NSString *SGRAlbumJoinedMetadata(NSArray<NSString *> *parts, UIView *page);
 void SGRAlbumDisplayMetadata(NSArray<NSString *> *parts, UIView *page, UIFont *font, CGFloat width,
                              void (^display)(NSString *line));
 // AlbumSections owns the copyright cell and its extra lead, never the track list's data source.

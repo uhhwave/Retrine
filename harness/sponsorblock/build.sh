@@ -10,8 +10,10 @@ xcrun --sdk macosx clang -fobjc-arc -fblocks -Wall -I"$SRC" \
     "$SRC/Shared/SponsorBlock/SponsorBlockPrefs.m" \
     "$SRC/App/About/SGDiagnosticRedaction.m" "$SRC/Core/SGPrefs.m" \
     "$SRC/Shared/SponsorBlock/SponsorBlockAPI.m" \
-    -framework Foundation -o "$BUILD/sponsorblock"
-"$BUILD/sponsorblock" "$HERE/segments.json"
+    "$SRC/Shared/AnimatedArtwork/SGCatalogStore.m" "$SRC/Core/SGDataRoot.m" "$SRC/Core/SGFolderLimit.m" \
+    "$SRC/Shared/SponsorBlock/SGSponsorBlockContribute.m" "$HERE/keychain-stub.m" \
+    -framework Foundation -framework Security -o "$BUILD/sponsorblock"
+python3 "$HERE/mock.py" 2 "$BUILD/sponsorblock" "$HERE/segments.json"
 "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Shared/SponsorBlock/SponsorBlockPlayback.x" > "$BUILD/SponsorBlockPlayback.m"
 SDK=$(xcrun --sdk macosx --show-sdk-path)
 xcrun --sdk macosx clang -target "$(uname -m)-apple-ios17.0-macabi" -isysroot "$SDK" \

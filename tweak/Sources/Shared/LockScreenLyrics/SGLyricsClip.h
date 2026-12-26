@@ -9,7 +9,14 @@
 typedef NS_ENUM(NSInteger, SGLyricsClipStyle) {
     SGLyricsClipStill = 0,   // one frame, held
     SGLyricsClipAnimated,    // the cover breathes behind the words, in a loop; a scene's one frame is held as long
+    SGLyricsClipStylePoster,
+    SGLyricsClipRecord,
+    SGLyricsClipChat,
 };
+
+static inline BOOL SGLyricsClipHasDesign(SGLyricsClipStyle style) {
+    return style >= SGLyricsClipStylePoster && style <= SGLyricsClipChat;
+}
 
 typedef NS_ENUM(NSInteger, SGLyricsClipTextSize) {
     SGLyricsClipTextSmall = 0,
@@ -74,7 +81,7 @@ CGImageRef SGLyricsClipFrameWithLayout(CGImageRef backdrop, CGImageRef cover, NS
 CGImageRef SGLyricsClipFrameWithTextSize(CGImageRef backdrop, CGImageRef cover, NSString *previous, NSString *line,
                                        NSString *translation, NSString *next, CGSize size, SGLyricsClipLayout layout, SGLyricsClipTextSize textSize) CF_RETURNS_RETAINED;
 CGImageRef SGLyricsClipFrameWithFont(CGImageRef backdrop, CGImageRef cover, NSString *previous, NSString *line,
-                                       NSString *translation, NSString *next, CGSize size, SGLyricsClipLayout layout, SGLyricsClipTextSize textSize, SGLyricsClipFont face) CF_RETURNS_RETAINED;
+                                       NSString *translation, NSString *next, CGSize size, SGLyricsClipStyle style, SGLyricsClipLayout layout, SGLyricsClipTextSize textSize, SGLyricsClipFont face) CF_RETURNS_RETAINED;
 // Writes H.264 on a worker, replacing `file` only after completion. `current`, if supplied, is
 // checked between encoder frames; NO cancels an obsolete render without publishing it.
 BOOL SGLyricsClipWriteWithLayout(NSURL *file, CGImageRef backdrop, CGImageRef cover, NSString *previous, NSString *line,

@@ -20,7 +20,7 @@ static const NSInteger kBreakMinMs = 7000;
 // A position that has not moved for this long is a paused player, not two frames between readings.
 static const CFTimeInterval kStillFor = 0.1;
 // How long after the last thing set moving the page's link drops its rate: past the longest placement
-// (0.3 s of delay and a 0.7 s spring) and a sung line's 0.9 s sink.
+// (0.6 s of delay and a 0.9 s spring) and a sung line's 0.9 s sink.
 static const CFTimeInterval kCalmAfter = 1.5;
 
 typedef struct {
@@ -50,7 +50,7 @@ static int compareVoiceEvents(const void *a, const void *b) {
 // phone locked on the player kept the card ticking at 120 Hz against a screen that was off: 117 of
 // the 137 wake ups a second the mod cost over stock Spotify were this one link, measured with
 // scripts/battery-probe.sh. Nothing of the card is seen from the background, so nothing is drawn.
-- (void)scheduleLink {
+- (void)stopLink {
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(startLink) object:nil];
     [_boundaryWake invalidate];
     _boundaryWake = nil;
@@ -58,10 +58,26 @@ static int compareVoiceEvents(const void *a, const void *b) {
     [_link invalidate];
     _link = nil;
     [self holdAwake:NO];   // held again by the next frame, while the song plays
-    if (_renderingSuspended || !self.window) return;
+}
+
+- (void)tellLink:(NSString *)state {
+    if (_sample || [state isEqual:_linkState]) return;
+    _linkState = state;
+    SGLog(@"lyrics: the page's clock %@ (in %@)", state, self.window ? NSStringFromClass(self.window.class) : @"no window");
+}
+
+- (void)scheduleLink {
+    [self stopLink];
+    if (_renderingSuspended || !self.window) {
+        [self tellLink:self.window ? @"stops: suspended" : @"stops: no window"];
+        return;
+    }
     NSTimeInterval wait = SGPlayerRenderHoldEnds() - CACurrentMediaTime();
     if (wait <= 0) [self startLink];
-    else [self performSelector:@selector(startLink) withObject:nil afterDelay:wait + kTransitionSlack inModes:@[NSRunLoopCommonModes]];
+    else {
+        [self tellLink:@"waits: the player moves"];
+        [self performSelector:@selector(startLink) withObject:nil afterDelay:wait + kTransitionSlack inModes:@[NSRunLoopCommonModes]];
+    }
 }
 
 - (void)sceneActivityChanged:(NSNotification *)note {
@@ -71,7 +87,9 @@ static int compareVoiceEvents(const void *a, const void *b) {
 }
 
 - (void)resignActive {
-    [self scheduleLink];
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(followSong) object:nil];
+    [self stopLink];
+    [self tellLink:@"stops: inactive"];
 }
 
 - (void)becomeActive {
@@ -94,7 +112,12 @@ static void setLyricsFrameRate(CADisplayLink *link, CAFrameRateRange range) {
 }
 
 - (void)startLink {
-    if (_renderingSuspended || _link || !SGViewForegroundActive(self)) return;
+    if (_renderingSuspended || _link) return;
+    if (!SGViewForegroundActive(self)) {
+        [self tellLink:@"stops: inactive"];
+        return;
+    }
+    [self tellLink:@"runs"];
     _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(displayTick:)];
     _link.preferredFrameRateRange = lyricsFrameRate();
     _stirredAt = CACurrentMediaTime();
@@ -379,6 +402,16 @@ static SPTPlayerState *lyricsPlayerState(void) {
     }
 }
 
+// The keeper owns selection and merges annotations. The page can reuse the same verse positions
+// when a slower source supplies finer clocks for exactly the displayed words.
+static BOOL finerTiming(NSArray<SGKaraokeLine *> *shown, NSArray<SGKaraokeLine *> *kept) {
+    if (shown.count != kept.count || SGKaraokeLinesTiming(kept) >= SGKaraokeLinesTiming(shown)) return NO;
+    for (NSUInteger i = 0; i < kept.count; i++) {
+        if (![SGKaraokeLineText(kept[i]) isEqual:SGKaraokeLineText(shown[i])]) return NO;
+    }
+    return YES;
+}
+
 - (void)tick {
     if (_seekAt || _scroll.isTracking || _scroll.isDragging || _scroll.isDecelerating) [self stir];
     NSString *track = _sample ? @"sample" : SGKaraokePlayingTrack();
@@ -396,14 +429,19 @@ static SPTPlayerState *lyricsPlayerState(void) {
     NSArray<SGKaraokeLine *> *kept = track ? [self linesFor:track] : nil;
     if (kept && !kept.count && _lines) [self dropLines];
     if (_lines && kept && kept != _lines && kept != _reconciled) {
+        _reconciled = nil;
+        BOOL finer = !_plain && finerTiming(_lines, kept);
         if (SGRKaraokeSamePresentedLines(_lines, kept)) {
             // Pending analysis, prepared extras and row actions belong to this snapshot's object identities.
             _reconciled = kept;
             [self creditTo:SGLyricsCreditFor(track)];
-        } else if (SGRKaraokeSameSourceLines(_lines, kept) && SGRKaraokeTranslationsDiffer(_lines, kept)) {
-            // The keeper replaces provider translations on a target change. Adopt removals and
-            // replacements through the same in-place restyle as the first community reply.
-            SGLog(@"karaoke: translations of %@ changed", track);
+        } else if (finer || (SGRKaraokeSameSourceLines(_lines, kept) && SGRKaraokeTranslationsDiffer(_lines, kept))) {
+            SGLog(@"karaoke: %@ of %@ changed", finer ? @"timing" : @"translations", track);
+            if (finer) {
+                [self creditTo:nil];
+                _dotsLine = -1;
+                _backingUntil = -INFINITY;
+            }
             if (_tops) {
                 _lines = kept;
                 [self timeLines];

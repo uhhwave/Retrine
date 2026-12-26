@@ -9,6 +9,8 @@
 #import "Redesigned/Kit/SGRPagePreview.h"
 #import "Redesigned/Kit/SGRDiscView.h"
 #import "Redesigned/Kit/SGRHeaderInfo.h"
+#import "Redesigned/Kit/SGRMiniatures.h"
+#import "Redesigned/Kit/SGRRestingCovers.h"
 #import "Album.h"
 #import "AlbumNotes.h"
 #import "SGRCoverBeside.h"
@@ -46,6 +48,7 @@ static SGRPagePreview *albumPreview(NSDictionary<NSString *, NSString *> *names)
     SGRDiscView *disc = [SGRDiscView new];
     disc.covered = YES;
     disc.artwork = SGRPreviewArt(kCover);
+    disc.albumColour = SGRPreviewColor(kCover);
     header.disc = disc;
     UIView *notesUnderPlay = SGRPreviewAddParagraph(card, kNoteLines);
     SGRPreviewTracks *tracks = SGRPreviewAddTracks(card, kTracks, NO, 0);
@@ -70,6 +73,9 @@ static SGRPagePreview *albumPreview(NSDictionary<NSString *, NSString *> *names)
         state[SGRKeyAlbumMotion] = @(SGEnabled(SGRKeyAlbumMotion) && SGMotionAppleMusicOn());
         state[SGRKeyAlbumFullCover] = @(SGRPageFullCover(SGRKeyAlbumFullCover));
         state[SGRKeyAlbumDisc] = @(SGHidden(SGRKeyAlbumDisc));
+        state[SGRKeyAlbumHeaderStyle] = @(SGRPageStyleFor(SGRKeyAlbumHeaderStyle));
+        state[SGRKeyAlbumDiscPrint] = @(SGRAlbumDiscStyle());
+        state[SGRKeyAlbumDiscVideo] = @(SGHidden(SGRKeyAlbumDiscVideo));
         state[SGRKeyAlbumNotesPlace] = @(SGRAlbumNotesWhere());
         state[SGRKeyAlbumPlayCountsPlace] = @(SGRAlbumPlayCountsWhere());
         state[SGRKeyAlbumPlayCountsSource] = @(SGRAlbumUsesSpotifyCounts());
@@ -79,10 +85,18 @@ static SGRPagePreview *albumPreview(NSDictionary<NSString *, NSString *> *names)
     };
     card.apply = ^(SGRPagePreview *preview, NSDictionary *state) {
         BOOL motion = [state[SGRKeyAlbumMotion] boolValue];
-        BOOL cd = [state[SGRKeyAlbumDisc] boolValue];
-        BOOL fullCover = !cd && [state[SGRKeyAlbumFullCover] boolValue];
-        if (header.fullCover != fullCover || disc.covered == cd) [preview revealPart:header.part];
-        disc.covered = !cd;
+        SGRPageStyle style = [state[SGRKeyAlbumHeaderStyle] integerValue];
+        BOOL cd = style == SGRPageClassic && [state[SGRKeyAlbumDisc] boolValue];
+        BOOL fullCover = style == SGRPageClassic && !cd && [state[SGRKeyAlbumFullCover] boolValue];
+        BOOL video = cd && motion && [state[SGRKeyAlbumDiscVideo] boolValue];
+        SGRDiscPrint print = [state[SGRKeyAlbumDiscPrint] integerValue];
+        if (video && print != SGRDiscVinyl) print = SGRDiscArtwork;
+        if (header.fullCover != fullCover || disc.covered == cd || header.pageStyle != style ||
+            disc.print != print || header.badgeOnDisc != video) [preview revealPart:header.part];
+        header.pageStyle = style;
+        header.badgeOnDisc = video;
+        disc.print = print;
+        disc.covered = !cd || print == SGRDiscNone;
         header.fullCover = fullCover;
         if (header.badge.alpha != motion) [preview revealPart:header.part];
         header.badge.alpha = motion;
@@ -108,16 +122,41 @@ static SGRPagePreview *albumPreview(NSDictionary<NSString *, NSString *> *names)
     return card;
 }
 
+static SGModRow *drawn(SGModRow *row, SGRMiniature kind) {
+    row.thumbnail = ^UIImage *(CGSize size) { return SGRMiniatureImage(kind, size); };
+    return row;
+}
+
 UIViewController *SGRAlbumSettingsPage(void) {
-    SGModRow *cover = SGChoiceRow(SGL(@"settings.album.cover_layout", @"Cover layout"), nil, SGRKeyAlbumFullCover,
-        @[SGL(@"settings.cover_layout.card", @"Card"), SGL(@"settings.cover_layout.full_screen", @"Full screen")],
-        SGRPageFullCover(SGRKeyAlbumFullCover));
+    SGModRow *style = SGAppliesAtOnce(SGChoiceRow(SGL(@"settings.album.header_style", @"Header style"), nil, SGRKeyAlbumHeaderStyle,
+        @[SGL(@"settings.album.header_classic", @"Classic"), SGL(@"settings.album.header_round", @"Round"),
+          SGL(@"settings.album.header_beside", @"Beside")], SGRPageStyleFor(SGRKeyAlbumHeaderStyle)));
+    SGModRow *cover = SGRCoverPictureRow(SGL(@"settings.album.cover_layout", @"Cover layout"), SGRKeyAlbumFullCover);
     // Only the Full screen cover has a picture to read for the page and to keep sharp under the title. In a section of
     // its own, so its footer goes with it.
     SGModRow *adaptive = SGOptionRow(SGL(@"settings.album.adaptive_cover.title", @"Picture-aware cover"), nil, SGRKeyAlbumAdaptiveCover);
-    adaptive.visible = ^BOOL { return !SGHidden(SGRKeyAlbumDisc) && SGRPageFullCover(SGRKeyAlbumFullCover); };
+    adaptive.visible = ^BOOL { return SGRPageStyleFor(SGRKeyAlbumHeaderStyle) == SGRPageClassic &&
+        !SGHidden(SGRKeyAlbumDisc) && SGRPageFullCover(SGRKeyAlbumFullCover); };
     SGModRow *disc = SGOptionRow(SGL(@"settings.album.disc.title", @"CD cover"),
-                                SGL(@"settings.album.disc.subtitle", @"A square cover with a disc of it that slides out from behind; an animated cover still fills the top"), SGRKeyAlbumDisc);
+                                SGL(@"settings.album.disc.subtitle", @"Show a square sleeve. Tap the disc to zoom in or spin it."), SGRKeyAlbumDisc);
+    cover.visible = disc.visible = ^BOOL { return SGRPageStyleFor(SGRKeyAlbumHeaderStyle) == SGRPageClassic; };
+    NSArray<NSString *> *prints =
+        @[SGL(@"settings.album.disc.art", @"Cover art"), SGL(@"settings.album.disc.colour", @"Album colour"),
+          SGL(@"settings.album.disc.silver", @"Silver"), SGL(@"settings.album.disc.none", @"None"),
+          SGL(@"settings.album.disc.vinyl", @"Vinyl")];
+    SGModRow *print = SGSearchIdentified(SGMenuRow(SGL(@"settings.album.disc.print", @"Disc style"), prints,
+        ^NSString *{ return prints[SGRAlbumDiscStyle()]; }, ^(NSInteger index) {
+            BOOL vinyl = index == SGRDiscVinyl;
+            if (!vinyl) SGSetInt(SGRKeyAlbumDiscPrint, index);
+            if (vinyl != SGHidden(SGRKeyDiscVinyl)) SGSetEnabled(SGRKeyDiscVinyl, vinyl);
+        }), SGRKeyAlbumDiscPrint);
+    SGModRow *entrance = SGSwitchRow(SGL(@"settings.album.disc.entrance", @"Slide out on open"), nil, SGRKeyAlbumDiscEntrance);
+    SGModRow *shine = SGSwitchRow(SGL(@"settings.album.disc.shine", @"Shine with tilt"), nil, SGRKeyAlbumDiscShine);
+    SGModRow *video = SGOptionRow(SGL(@"settings.album.disc.video", @"Animated cover on disc"),
+        SGL(@"settings.album.disc.video.subtitle", @"When off, animated covers fill the top instead."), SGRKeyAlbumDiscVideo);
+    print.visible = entrance.visible = shine.visible = video.visible = ^BOOL {
+        return SGRPageStyleFor(SGRKeyAlbumHeaderStyle) == SGRPageClassic && SGHidden(SGRKeyAlbumDisc);
+    };
     // Read on every pass of the header, so unlike the page's other switches it applies to the albums open.
     SGModRow *artistPicture = SGSwitchRow(SGL(@"settings.album.artist_picture.title", @"Artist picture"),
                                           SGL(@"settings.album.artist_picture.subtitle", @"Shows the artists' pictures beside their names."),
@@ -133,14 +172,16 @@ UIViewController *SGRAlbumSettingsPage(void) {
     SGModRow *plays = SGChoiceRow(SGL(@"settings.album.play_counts.title", @"Play counts"), nil, SGRKeyAlbumPlayCountsPlace,
                                   @[SGL(@"settings.album.play_counts.choice.off", @"Off"), SGL(@"settings.album.play_counts.choice.in_row", @"In the row"),
                                     SGL(@"settings.album.play_counts.choice.in_menu", @"In menu")], SGRAlbumPlayCountsWhere());
-    SGModRow *trackArtists = SGSwitchRow(SGL(@"settings.album.hide_track_artists.title", @"Repeated track artists"), SGL(@"settings.album.hide_track_artists.subtitle", @"The artist under a track when it is the album's own"), SGRKeyAlbumHideTrackArtists);
+    SGModRow *trackArtists = SGHiddenAtFirstRow(SGL(@"settings.album.track_artists.title", @"Artist under every track"),
+        SGL(@"settings.album.track_artists.subtitle", @"Even when it is the album's own"), SGRKeyAlbumHideTrackArtists);
+    SGSearchKeywords(trackArtists, SGL(@"settings.album.hide_track_artists.title", @"Repeated track artists"));
     NSArray<SGModRow *> *underTracks = @[
-        SGSwitchRow(SGL(@"settings.album.hide.more_by_artist.title", @"More by the artist"), nil, SGRKeyAlbumHideMoreBy),
-        SGSwitchRow(SGL(@"settings.album.hide.related_videos.title", @"Related music videos"), nil, SGRKeyAlbumHideVideos),
-        SGSwitchRow(SGL(@"settings.album.hide.concerts.title", @"Concerts"), nil, SGRKeyAlbumHideConcerts),
-        SGSwitchRow(SGL(@"settings.album.hide.merch.title", @"Merch"), nil, SGRKeyAlbumHideMerch),
-        SGSwitchRow(SGL(@"settings.album.hide.you_might_like.title", @"You might also like"), nil, SGRKeyAlbumHideYouMightLike),
-        SGSwitchRow(SGL(@"settings.album.hide.everything_else.title", @"Everything else"), SGL(@"settings.album.hide.everything_else.subtitle", @"Any other section Spotify sends"), SGRKeyAlbumHideOther),
+        SGHiddenAtFirstRow(SGL(@"settings.album.hide.more_by_artist.title", @"More by the artist"), nil, SGRKeyAlbumHideMoreBy),
+        SGHiddenAtFirstRow(SGL(@"settings.album.hide.related_videos.title", @"Related music videos"), nil, SGRKeyAlbumHideVideos),
+        SGHiddenAtFirstRow(SGL(@"settings.album.hide.concerts.title", @"Concerts"), nil, SGRKeyAlbumHideConcerts),
+        SGHiddenAtFirstRow(SGL(@"settings.album.hide.merch.title", @"Merch"), nil, SGRKeyAlbumHideMerch),
+        SGHiddenAtFirstRow(SGL(@"settings.album.hide.you_might_like.title", @"You might also like"), nil, SGRKeyAlbumHideYouMightLike),
+        SGHiddenAtFirstRow(SGL(@"settings.album.hide.everything_else.title", @"Everything else"), SGL(@"settings.album.hide.everything_else.subtitle", @"Any other section Spotify sends"), SGRKeyAlbumHideOther),
     ];
     // The card names what it shows by the rows' own titles, by their keys; a choice row keeps no key of its own.
     NSMutableDictionary<NSString *, NSString *> *names = [NSMutableDictionary dictionary];
@@ -150,26 +191,28 @@ UIViewController *SGRAlbumSettingsPage(void) {
     names[SGRKeyAlbumPlayCountsPlace] = plays.title;
 
     return SGRPagePreviewPage(SGL(@"settings.album.title", @"Albums"), albumPreview(names), SGRestartNote, @[
-        SGSection(SGL(@"settings.album.cover.header", @"Cover"), @[cover, disc]),
+        SGSection(SGL(@"settings.album.cover.header", @"Cover"), @[style, cover, drawn(SGAppliesAtOnce(disc), SGRMiniatureDiscCover),
+            SGAppliesAtOnce(print), SGAppliesAtOnce(entrance), SGAppliesAtOnce(shine), SGAppliesAtOnce(video)]),
         SGNotedSection(nil, @[adaptive], SGL(@"settings.album.adaptive_cover.footer",
                                              @"Picks the page colour from the cover and keeps it sharp under the title.")),
-        SGSection(nil, @[artistPicture,
-            SGOptionRow(SGL(@"settings.album.download_menu", @"Move Download to the ⋯ menu"), nil, SGKeyAlbumDownloadMenu),
-            SGSwitchRow(SGL(@"settings.album.countdown", @"Countdown to album release"), nil, SGRKeyAlbumCountdown),
-            SGOptionRow(SGL(@"settings.album.compact_metadata", @"Compact album metadata"), nil, SGRKeyAlbumCompactMetadata)]),
+        SGSection(nil, @[SGAppliesAtOnce(artistPicture),
+            SGAppliesAtOnce(SGOptionRow(SGL(@"settings.album.download_menu", @"Move Download to the ⋯ menu"), nil, SGKeyAlbumDownloadMenu)),
+            SGAppliesAtOnce(SGSwitchRow(SGL(@"settings.album.countdown", @"Countdown to album release"), nil, SGRKeyAlbumCountdown)),
+            SGAppliesAtOnce(SGOptionRow(SGL(@"settings.album.compact_metadata", @"Compact album metadata"), nil, SGRKeyAlbumCompactMetadata))]),
         SGNotedSection(SGL(@"settings.album.apple_music.header", @"Apple Music"), @[
-            motion,
-            notes,
-            SGOptionRow(SGL(@"settings.album.genre", @"Album genre"), nil, SGRKeyAlbumGenre),
-        ], SGL(@"settings.album.apple_music.note", @"The artist's name and album title are sent to Apple Music. A cover stays still in Low Power Mode.")),
+            SGAppliesAtOnce(motion),
+            SGAppliesAtOnce(SGOptionRow(SGL(@"settings.album.resting_covers.title", @"Animated covers on Home and Search"),
+                SGL(@"settings.album.resting_covers.subtitle", @"One at a time when you stop scrolling or typing, only on Wi-Fi"), SGRKeyRestingCovers)),
+            drawn(SGAppliesAtOnce(notes), SGRMiniatureNote),
+            SGAppliesAtOnce(SGOptionRow(SGL(@"settings.album.genre", @"Album genre"), nil, SGRKeyAlbumGenre)),
+        ], SGL(@"settings.album.apple_music.note", @"Apple Music receives album and artist names and may also receive album or track identifiers. Animated covers on Home and Search include visible albums and the top search result. Covers stay still in Low Power Mode.")),
         SGNotedSection(SGL(@"settings.album.tracks.header", @"Tracks"), @[
-            SGAlbumSearchRow(),
-            SGAlbumSearchButtonRow(),
-            SGOptionRow(SGL(@"settings.album.track_numbers", @"Track numbers"), nil, SGRKeyAlbumTrackNumbers), plays, source],
+            SGAppliesAtOnce(SGAlbumSearchRow()),
+            SGAppliesAtOnce(SGAlbumSearchButtonRow()),
+            drawn(SGOptionRow(SGL(@"settings.album.track_numbers", @"Track numbers"), nil, SGRKeyAlbumTrackNumbers), SGRMiniatureTrackNumbers),
+            drawn(SGAppliesAtOnce(plays), SGRMiniaturePlayCounts), SGAppliesAtOnce(source), trackArtists],
                        SGL(@"settings.album.play_counts.sources_note", @"Your plays uses Listening stats on this phone, matched by album and track names. Spotify plays uses Spotify's track metadata and may be unavailable.")),
-        SGSection(SGL(@"settings.album.hide_on_page.header", @"Hide on an album's page"), @[trackArtists]),
-        SGNotedSection(SGL(@"settings.album.hide_under_tracks.header", @"Hide under an album's tracks"), underTracks,
-                       SGL(@"settings.album.hide_under_tracks.note", @"Sections are told apart by their English names. With Spotify in another language, Everything else "
-                           @"covers them all.")),
+        SGNotedSection(SGL(@"settings.album.under_tracks", @"Under an album's tracks"), underTracks,
+                       SGL(@"settings.album.under_tracks.note", @"Everything else controls sections Retrine doesn’t recognize in Spotify’s language.")),
     ]);
 }

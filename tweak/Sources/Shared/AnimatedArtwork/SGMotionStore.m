@@ -78,10 +78,13 @@ static char leaseKey;
 NSURL *SGMotionHandoffAddress(NSURL *file) {
     return ((SGMotionFileLease *)objc_getAssociatedObject(file, &leaseKey)).remote;
 }
-static BOOL handOff(NSURL *file, NSURL *remote, uint64_t generation) {
-    if (generation != atomic_load(&sg_clearGeneration)) return NO;
+static void used(NSURL *file) {
     [NSFileManager.defaultManager setAttributes:@{NSFileModificationDate: NSDate.date} ofItemAtPath:file.path error:nil];
     [file removeCachedResourceValueForKey:NSURLContentModificationDateKey];
+}
+static BOOL handOff(NSURL *file, NSURL *remote, uint64_t generation) {
+    if (generation != atomic_load(&sg_clearGeneration)) return NO;
+    used(file);
     NSString *path = file.URLByResolvingSymlinksInPath.path;
     [sg_pendingClear removeObject:path];
     if (objc_getAssociatedObject(file, &leaseKey)) return YES;
@@ -109,7 +112,9 @@ CGFloat SGMotionPixels(void) {
 }
 
 NSURL *SGMotionMadeFile(NSString *key) {
-    return localFor([@"made\n" stringByAppendingString:key], NO);
+    NSURL *file = localFor([@"made\n" stringByAppendingString:key], NO);
+    if (file) dispatch_async(SGMotionStoreQueue(), ^{ used(file); });
+    return file;
 }
 
 NSURL *SGMotionCardFile(NSString *key) {
@@ -195,6 +200,11 @@ static const int64_t kFinishWithoutConsumerDivisor = 2;
 static NSMutableDictionary<NSURL *, SGMotionDownload *> *sg_downloads; // main queue
 static void download(SGMotionDownload *owner);
 
+static BOOL wanted(SGMotionDownload *owner) {
+    for (SGMotionWaiter *waiter in owner.waiters) if (!waiter.ahead) return YES;
+    return NO;
+}
+
 static BOOL transientFailure(NSError *error, NSInteger status) {
     if (!error) return status == 0 || status == 408 || status == 429 || (status >= 500 && status < 600);
     if (![error.domain isEqual:NSURLErrorDomain]) return NO;
@@ -243,7 +253,7 @@ static BOOL transientFailure(NSError *error, NSInteger status) {
     if (self.status != 200) return;
     NSError *error = nil;
     if (![self.output writeData:data error:&error]) {
-        SGLog(@"motion: cannot write clip: %@", error.localizedDescription);
+        SGLog(@"motion: cannot write clip: %@", SGErrorCode(error));
         self.rejected = YES;
         [task cancel];
     }
@@ -299,10 +309,13 @@ static BOOL hasValidISOBMFFHeader(NSURL *file, uint64_t totalBytes) {
     if (!kept && self.temporary) {
         NSError *cleanup = nil;
         if (![NSFileManager.defaultManager removeItemAtURL:self.temporary error:&cleanup])
-            SGLog(@"motion: cannot remove partial clip: %@", cleanup.localizedDescription);
+            SGLog(@"motion: cannot remove partial clip: %@", SGErrorCode(cleanup));
     }
     BOOL cancelled = [error.domain isEqual:NSURLErrorDomain] && error.code == NSURLErrorCancelled;
-    BOOL again = !kept && !self.rejected && !cancelled && !self.cancelled && self.retries > 0 &&
+    NSNumber *reason = error.userInfo[NSURLErrorNetworkUnavailableReasonKey];
+    BOOL refused = reason && reason.integerValue == NSURLErrorNetworkUnavailableReasonExpensive &&
+        !task.originalRequest.allowsExpensiveNetworkAccess;
+    BOOL again = !refused && !kept && !self.rejected && !cancelled && !self.cancelled && self.retries > 0 &&
         transientFailure(error, self.status);
     SGLog(@"motion: %@ %@ (%llu bytes, HTTP %ld)%@", self.remote.lastPathComponent, kept ? @"kept" : @"failed",
           (unsigned long long)self.received, (long)self.status,
@@ -310,8 +323,8 @@ static BOOL hasValidISOBMFFHeader(NSURL *file, uint64_t totalBytes) {
     [session finishTasksAndInvalidate];
     dispatch_async(dispatch_get_main_queue(), ^{
         if (sg_downloads[self.remote] != self) return;
-        if (again && !self.cancelled && self.waiters.count) {
-            self.retries--;
+        if (!self.cancelled && self.waiters.count && (again || (refused && wanted(self)))) {
+            if (!refused) self.retries--;
             download(self);
             return;
         }
@@ -339,6 +352,7 @@ static void download(SGMotionDownload *owner) {
     NSURLSession *session = [NSURLSession sessionWithConfiguration:NSURLSessionConfiguration.defaultSessionConfiguration
                                                         delegate:owner delegateQueue:queue];
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:owner.remote];
+    request.allowsExpensiveNetworkAccess = wanted(owner);
     request.allowsConstrainedNetworkAccess = SGFlag(SGKeyMotionLowData, NO);
     owner.task = [session dataTaskWithRequest:request];
     [owner.task resume];
@@ -442,7 +456,7 @@ static NSArray<NSURL *> *ownedFiles(NSURL *directory, BOOL cleanStages, BOOL *co
                                                                              options:NSDirectoryEnumerationSkipsHiddenFiles error:&listing];
     if (!files) {
         if (![NSFileManager.defaultManager fileExistsAtPath:directory.path]) return @[];
-        SGLog(@"motion: cannot list clips: %@", listing.localizedDescription);
+        SGLog(@"motion: cannot list clips: %@", SGErrorCode(listing));
         if (complete) *complete = NO;
         return @[];
     }

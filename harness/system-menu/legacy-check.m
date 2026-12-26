@@ -76,6 +76,27 @@ void testPageSlider(UIWindow *window) {
     [page removeFromParentViewController];
 }
 
+static void testBridgedSwitch(UIViewController *root) {
+    UITableViewController *page = [[UITableViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    [root addChildViewController:page];
+    SGPageLoads(page);
+    [root.view addSubview:page.view];
+    [page didMoveToParentViewController:root];
+    UISwitch *toggle = [UISwitch new];
+    toggle.bounds = CGRectMake(0, 0, 51, 31);
+    [page.view addSubview:toggle];
+    [toggle layoutIfNeeded];
+    CGPoint track = CGPointMake(-4, CGRectGetMidY(toggle.bounds));
+    check([toggle pointInside:track withEvent:nil] == legacyExpected(), @"bridged settings switch missed the requested glass style");
+    [toggle removeFromSuperview];
+    [root.view addSubview:toggle];
+    check(![toggle pointInside:track withEvent:nil], @"switch carried the settings hit target to an ordinary page");
+    [toggle removeFromSuperview];
+    [page willMoveToParentViewController:nil];
+    [page.view removeFromSuperview];
+    [page removeFromParentViewController];
+}
+
 static void testControls(UIView *host) {
     UISwitch *toggle = [UISwitch new];
     // Test the pre-26 51pt native switch, not the host runtime's wider intrinsic size.
@@ -154,6 +175,7 @@ static void testAlert(UIWindow *window) {
         UIView *screen = alert.textFields.firstObject;
         while (screen && ![screen isKindOfClass:SGRAlertScreen.class]) screen = screen.superview;
         check(screen.window != nil, @"glass card did not retain the original text field");
+        check(screen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark, @"glass alert did not stay dark");
         alert.textFields.firstObject.text = @"확인";
         UIButton *choice = row(screen, @"삭제");
         check(choice.enabled, @"destructive button missing");
@@ -164,18 +186,25 @@ static void testAlert(UIWindow *window) {
     }];
 }
 
-static void testCancellation(UIWindow *window) {
+static void testCancellation(UIWindow *window, BOOL escape) {
     UIViewController *presenter = window.rootViewController;
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"확인" message:nil preferredStyle:UIAlertControllerStyleAlert];
     __weak UIAlertController *original = alert;
     [alert addAction:[UIAlertAction actionWithTitle:@"취소" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
         check(original.actions.firstObject == action && !presenter.presentedViewController, @"cancel changed its action or fired before dismissal");
-        testAlert(window);
+        if (escape) testAlert(window);
+        else testCancellation(window, YES);
     }]];
     [presenter presentViewController:alert animated:NO completion:^{
         UIButton *button = row(window, @"취소");
         check(button != nil, @"missing cancel action");
-        [button sendActionsForControlEvents:UIControlEventTouchUpInside];
+        if (!escape) {
+            [button sendActionsForControlEvents:UIControlEventTouchUpInside];
+            return;
+        }
+        UIView *screen = button;
+        while (screen && ![screen isKindOfClass:SGRAlertScreen.class]) screen = screen.superview;
+        check([screen accessibilityPerformEscape], @"VoiceOver could not cancel the alert");
     }];
 }
 
@@ -193,7 +222,7 @@ static void testLateAlertContent(UIWindow *window) {
         [alert.view layoutIfNeeded];
         check(progress.window && alert.view.alpha == 1 && !alert.view.accessibilityElementsHidden && !overlayAction.window &&
               [alert.textFields.firstObject isDescendantOfView:alert.view], @"late custom content did not restore the native alert and field");
-        [alert dismissViewControllerAnimated:NO completion:^{ testCancellation(window); }];
+        [alert dismissViewControllerAnimated:NO completion:^{ testCancellation(window, NO); }];
     }];
 }
 
@@ -234,12 +263,17 @@ static void testDeferredCommand(UIWindow *window, UIButton *anchor) {
     CommandTrigger *trigger = [[CommandTrigger alloc] initWithFrame:anchor.frame];
     [anchor.superview addSubview:trigger];
     UICommand *command = [UICommand commandWithTitle:@"소스" image:nil action:@selector(chooseSource:) propertyList:nil];
+    __block NSUInteger changes = 0;
+    UIAction *adjust = [UIAction actionWithTitle:@"조정" image:nil identifier:nil handler:^(UIAction *item) { changes++; }];
+    adjust.attributes = UIMenuElementAttributesKeepsMenuPresented;
     UIDeferredMenuElement *pending = [UIDeferredMenuElement elementWithUncachedProvider:^(void (^reply)(NSArray *)) { reply(@[command]); }];
-    check(SGRDropdownPresent(trigger, trigger, [UIMenu menuWithChildren:@[pending]], ^{
+    check(SGRDropdownPresent(trigger, trigger, [UIMenu menuWithChildren:@[adjust, pending]], ^{
         check(trigger.received == command, @"deferred command did not reach its responder");
         testAlertFallback(window);
     }), @"deferred command menu did not open");
     HarnessWhen(@"deferred source command", ^BOOL { return row(window, @"소스") != nil; }, ^{
+        [row(window, @"조정") sendActionsForControlEvents:UIControlEventTouchUpInside];
+        check(changes == 1 && SGRDropdownSource(window) == trigger, @"adjustment did not fire in the open menu");
         [row(window, @"소스") sendActionsForControlEvents:UIControlEventTouchUpInside];
     });
 }
@@ -396,6 +430,8 @@ static void testHostedReturn(UIWindow *window, UIButton *anchor) {
 
 void runLegacyCheck(UIWindow *window) {
     UIView *host = window.rootViewController.view;
+    host.traitOverrides.displayScale = 2;
+    testBridgedSwitch(window.rootViewController);
     watchDisplayLinks();
     testRedrawnInk(host);
     testDetentFilm(host);

@@ -10,6 +10,7 @@ xcrun --sdk macosx clang -fobjc-arc -O2 -Wall -Werror -target $(uname -m)-apple-
     -I "$SRC" -I "$SRC/Shared/Sing" -I "$HERE/shim" \
     "-DSG_SING_ENGINE_SOURCE=\"$ENGINE\"" \
     "$HERE/render-regressions.m" "$SRC/Shared/Sing/SGSingSeparator.m" "$SRC/Core/SGLocalize.m" \
+    "$SRC/Shared/Sing/SGSingCache.m" "$SRC/Shared/Sing/SGSingMasks.m" "$SRC/Core/SGDataRoot.m" -lz \
     -framework Foundation -framework AudioToolbox -framework Accelerate -framework CoreML \
     -o "$OUT/render-regressions"
 "$OUT/render-regressions"

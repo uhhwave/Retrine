@@ -5,14 +5,15 @@
 NSNotificationName const SGRLyricsLookDidChangeNotification = @"spotifyglass.redesign.lyricsLookDidChange";
 
 // The sliders' ranges, which a stored look is held to as well.
-static const SGRLyricsLook kLeast = {22, 12, 0, 0, 0}, kMost = {40, 40, 2, 2, 2};
+const SGRLyricsLook SGRLyricsLookMin = {22, 12, 0, 0, 0, 0.3, 0.1, 0, 0.6, 0, 0.8, 0.6};
+const SGRLyricsLook SGRLyricsLookMax = {40, 40, 2, 2, 2, 2, 2, 1.6, 1.8, 2, 1.5, 1.25};
 
-static SGRLyricsLook presets[] = {
-    {30, 24, 1, 1, 1},          // Apple Music
-    {36, 28, 1, 1, 1},          // Large
-    {25, 16, 1, 1, 1},          // Compact
-    {30, 24, 0, 0, 0},          // Calm: every line sharp, and nothing held glows or waves
-    {32, 26, 1.4, 1.6, 1.8},    // Vivid
+static const SGRLyricsLook presets[] = {
+    {30, 24, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1},
+    {36, 28, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1},
+    {25, 16, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1},
+    {30, 24, 0, 0, 0, 1, 1, 1, 1, 1, 1, 1},
+    {32, 26, 1.4, 1.6, 1.8, 1, 1, 1, 1, 1, 1, 1},
 };
 
 NSArray<NSString *> *SGRLyricsLookPresetNames(void) {
@@ -50,11 +51,19 @@ SGRLyricsLook SGRLyricsLookNow(void) {
     SGRLyricsLook look = presets[0];
     NSDictionary *saved = [NSUserDefaults.standardUserDefaults dictionaryForKey:SGRKeyLyricsLook];
     if (!saved) return look;
+    SGRLyricsLook kLeast = SGRLyricsLookMin, kMost = SGRLyricsLookMax;
     look.size = stored(saved, @"size", look.size, kLeast.size, kMost.size);
     look.spacing = stored(saved, @"spacing", look.spacing, kLeast.spacing, kMost.spacing);
     look.blur = stored(saved, @"blur", look.blur, kLeast.blur, kMost.blur);
     look.glow = stored(saved, @"glow", look.glow, kLeast.glow, kMost.glow);
     look.wave = stored(saved, @"wave", look.wave, kLeast.wave, kMost.wave);
+    look.haloReach = stored(saved, @"haloReach", look.haloReach, kLeast.haloReach, kMost.haloReach);
+    look.sweepEdge = stored(saved, @"sweepEdge", look.sweepEdge, kLeast.sweepEdge, kMost.sweepEdge);
+    look.rise = stored(saved, @"rise", look.rise, kLeast.rise, kMost.rise);
+    look.waitingInk = stored(saved, @"waitingInk", look.waitingInk, kLeast.waitingInk, kMost.waitingInk);
+    look.lineTrail = stored(saved, @"lineTrail", look.lineTrail, kLeast.lineTrail, kMost.lineTrail);
+    look.harmonyScale = stored(saved, @"harmonyScale", look.harmonyScale, kLeast.harmonyScale, kMost.harmonyScale);
+    look.harmonyInk = stored(saved, @"harmonyInk", look.harmonyInk, kLeast.harmonyInk, kMost.harmonyInk);
     look.motion = motionChoice(saved[@"motion"]);
     look.anchor = validChoice(saved[@"anchor"], SGRLyricsAnchorCenter);
     look.context = validChoice(saved[@"context"], SGRLyricsContextBalanced);
@@ -62,12 +71,20 @@ SGRLyricsLook SGRLyricsLookNow(void) {
 }
 
 void SGRSetLyricsLook(SGRLyricsLook look, id changer) {
+    SGRLyricsLook kLeast = SGRLyricsLookMin, kMost = SGRLyricsLookMax;
     [NSUserDefaults.standardUserDefaults setObject:@{
         @"size": @(held(look.size, kLeast.size, kMost.size)),
         @"spacing": @(held(look.spacing, kLeast.spacing, kMost.spacing)),
         @"blur": @(held(look.blur, kLeast.blur, kMost.blur)),
         @"glow": @(held(look.glow, kLeast.glow, kMost.glow)),
         @"wave": @(held(look.wave, kLeast.wave, kMost.wave)),
+        @"haloReach": @(held(look.haloReach, kLeast.haloReach, kMost.haloReach)),
+        @"sweepEdge": @(held(look.sweepEdge, kLeast.sweepEdge, kMost.sweepEdge)),
+        @"rise": @(held(look.rise, kLeast.rise, kMost.rise)),
+        @"waitingInk": @(held(look.waitingInk, kLeast.waitingInk, kMost.waitingInk)),
+        @"lineTrail": @(held(look.lineTrail, kLeast.lineTrail, kMost.lineTrail)),
+        @"harmonyScale": @(held(look.harmonyScale, kLeast.harmonyScale, kMost.harmonyScale)),
+        @"harmonyInk": @(held(look.harmonyInk, kLeast.harmonyInk, kMost.harmonyInk)),
         @"motion": @(motionChoice(@(look.motion))),
         @"anchor": @(validChoice(@(look.anchor), SGRLyricsAnchorCenter)),
         @"context": @(validChoice(@(look.context), SGRLyricsContextBalanced)),
@@ -84,9 +101,18 @@ NSInteger SGRLyricsLookPresetIndex(SGRLyricsLook look) {
     for (NSUInteger i = 0; i < sizeof(presets) / sizeof(*presets); i++) {
         SGRLyricsLook preset = presets[i];
         if (same(look.size, preset.size) && same(look.spacing, preset.spacing) && same(look.blur, preset.blur)
-            && same(look.glow, preset.glow) && same(look.wave, preset.wave)) return (NSInteger)i;
+            && same(look.glow, preset.glow) && same(look.wave, preset.wave)
+            && same(look.haloReach, preset.haloReach) && same(look.sweepEdge, preset.sweepEdge)
+            && same(look.rise, preset.rise) && same(look.waitingInk, preset.waitingInk)
+            && same(look.lineTrail, preset.lineTrail) && same(look.harmonyScale, preset.harmonyScale)
+            && same(look.harmonyInk, preset.harmonyInk)) return (NSInteger)i;
     }
     return -1;
+}
+
+NSString *SGRLyricsLookSummary(void) {
+    NSInteger preset = SGRLyricsLookPresetIndex(SGRLyricsLookNow());
+    return preset < 0 ? SGL(@"settings.lyricslook.adjust.value.custom", @"Custom") : SGRLyricsLookPresetNames()[(NSUInteger)preset];
 }
 
 #pragma mark - the preview's song
@@ -122,6 +148,7 @@ NSArray<SGKaraokeLine *> *SGRLyricsSampleLines(void) {
             sampleLine(@[@[@"until", @9800, @10100], @[@"the", @10100, @10300], @[@"morning", @10300, @10700], @[@"light", @10700, @12000]]),
         ];
         ((SGKaraokeLine *)lines[1]).align = SGKaraokeAlignTrailing;
+        ((SGKaraokeLine *)lines[2]).backing = sampleLine(@[@[@"sing", @7800, @8300], @[@"along", @8300, @9500]]);
         ((SGKaraokeLine *)lines[3]).align = SGKaraokeAlignTrailing;
     });
     return lines;

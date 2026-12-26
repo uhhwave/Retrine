@@ -23,6 +23,7 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Lyrics/LyricsLook.h"
 #import "Player.h"
+#import "Redesigned/Theme/PlayerSkin.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/Player/PlayerEvents.h"
 #import "Shared/Player/SGPlayingArtwork.h"
@@ -241,13 +242,14 @@ BOOL SGRPlayerNoClipHoldEnabled(void) {
 // the field: an animated artwork's clip, which covers it (PlayerMotion.x), or the Visualizer's hills, which are
 // the one thing moving.
 static BOOL fieldHeld(BOOL withoutClip) {
-    return sg_field.offscreen || SGPlayerState().isPaused ||
+    return sg_field.offscreen || SGPlayerState().isPaused || SGRPlayerSkinShowing() ||
         SGRPlayerMotionShowing() || SGRPlayerVisualiserShowing() || SGRPlayerBackdropShowing() ||
         (withoutClip && SGRPlayerNoClipHoldEnabled());
 }
 
 void SGRPlayerHoldField(void) {
     if (!sg_field) return;
+    SGRPlayerLandscapeBackgroundChanged();
     BOOL withoutClip = SGRPlayerTrackHasNoClip();
     updateFieldVisibility(SGRPlayerIsVisible());
     SGRPlayerConfigureField(sg_field, withoutClip);

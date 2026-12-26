@@ -48,6 +48,7 @@ xcrun clang -target "$TARGET" -fobjc-arc -g -O0 -DSG_MEDIA_CLOCK=SGBarFixtureClo
     -I"$SRC" -I"$SRC/Redesigned/NowPlayingBar" -I"$OUT" -Wall -Werror -Wno-unused-parameter -Wno-unused-function -Wno-deprecated-declarations \
     -I"$SRC/Shared/Haptics" -I"$SRC/Shared/Player" "$OUT/ControlHaptics.gen.m" "$OUT/PlayerEvents.gen.m" \
     "$SRC/Redesigned/NowPlayingBar/BarSwipe.m" "$SRC/Redesigned/NowPlayingBar/BarSwipeArtwork.m" \
+    "$SRC/Redesigned/Player/PlayerTrackMotion.m" \
     "$@" "$HERE/check.m" "$HERE/../scene.m" "$HERE/stubs.m" "$OUT/BarConnect.gen.m" \
     "$SRC/Shared/Connect/ListeningBanner.m" "$OUT/tooltip.o" \
     -L"$(dirname "$(xcrun --find swiftc)")/../lib/swift/$SWIFT_PLATFORM" -L"$SDK/usr/lib/swift" \

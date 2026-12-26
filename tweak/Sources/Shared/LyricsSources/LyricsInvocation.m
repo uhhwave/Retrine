@@ -30,6 +30,7 @@ static NSArray<SGLyricsQuery *> *nameRetries(NSString *key, SGLyricsQuery *stric
         next.artist = artist;
         next.album = album;
         next.seconds = strict.seconds;
+        next.video = strict.video;
         next.omitDuration = omitDuration;
         next.requestContext = strict.requestContext;
         [queries addObject:next];
@@ -121,6 +122,17 @@ static void askNames(SGLyricsAsk ask, NSString *key, SGLyricsQuery *query, NSArr
                     return;
                 }
             }
+            if (query.video && [key isEqual:@"musixmatch"] && result.synced &&
+                !SGKaraokeVideoKeepsTimes(query.seconds * 1000, result.seconds * 1000)) {
+                SGLyricsResult *plain = SGLyricsSnapshot(result);
+                plain.karaokeLines = SGKaraokeLinesUntimed(result.karaokeLines);
+                NSMutableArray *starts = [NSMutableArray arrayWithCapacity:result.texts.count];
+                for (NSUInteger i = 0; i < result.texts.count; i++) [starts addObject:@0];
+                plain.starts = starts;
+                plain.synced = plain.wordTimed = NO;
+                complete(plain, context.failed);
+                return;
+            }
             SGLyricsResult *bounded = SGLyricsWithinRecording(result, query.seconds);
             if (result && !bounded) context.definiteMiss = YES;
             complete(bounded, context.failed);
@@ -135,6 +147,7 @@ static SGLyricsRequestContext *invoke(SGLyricsRequestContext *context, SGLyricsP
     invocation.trackID = query.trackID;
     invocation.title = query.title; invocation.artist = query.artist; invocation.album = query.album;
     invocation.seconds = query.seconds;
+    invocation.video = query.video;
     invocation.requestContext = context;
     // One deadline covers the entire adapter, including token/ISRC/search/lyrics subrequests.
     // A late provider callback cannot re-enter the walk after it has fallen through.
@@ -213,6 +226,7 @@ SGLyricsRequestContext *SGLyricsAskBatch(SGLyricsBatch batch, NSString *key, SGL
             reply = ((filter == SGLyricsTypesWords && timing != SGKaraokeTimingWords) ||
                 (filter == SGLyricsTypesSynced && timing == SGKaraokeTimingNone)) ? SGBulkFiltered : SGBulkFound;
             result = SGLyricsSnapshot(result);
+            result.lineSource = key;
             if (!result.provider) result.provider = provider.name;
         } else if (context.credentialRejected) reply = SGBulkCredentialRejected;
         else if (context.rateLimitUntil > 0) reply = SGBulkRateLimited;

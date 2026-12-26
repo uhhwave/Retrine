@@ -1,5 +1,8 @@
 #import "tests.h"
 #import "../../tweak/Sources/Redesigned/Player/PlayerMenu.m"
+UIAction *SGRPlayerSkinDeviceItem(void) { return nil; }
+BOOL SGRIsLandscapePlayer(UIWindow *window) { return NO; }
+UIView *SGRPlayerSpotifyView(void) { return nil; }
 
 // ContextMenu.x's button beside the title, kept with the items it was handed; the title row's buttons are not under test.
 // The button stands in the player's window, as Spotify's ⋯ (the test source) does. It is not put in the row: UIKit
@@ -91,7 +94,7 @@ void SGTestRedesignMenu(void) {
         @"redesign preserves sound, queue, lyric search, lyric style and background items");
     for (NSString *subtitle in @[@"Still", @"Colors", @"Fluid", @"Animated", @"Visualizer · Cut", @"Pure Black", @"Your Photo"]) {
         UIAction *item = (UIAction *)menuItems(button)[8];
-        SGTestAssert([item.title isEqual:@"Background"] && [item.subtitle isEqual:subtitle], @"live background choice when rebuilding the song menu");
+        SGTestAssert([item.title isEqual:@"Customize Player"] && [item.subtitle isEqual:subtitle], @"live background choice when rebuilding the song menu");
         if (background != SGRPlayerBackgroundPhoto) background++;
     }
     UIAction *pip = items[4];
@@ -111,7 +114,7 @@ void SGTestRedesignMenu(void) {
     SGTestAssert([((UIAction *)menuItems(button)[4]).title isEqual:@"Close lyrics Picture in Picture"], @"redesign active entry is close");
     SGTestSetTrack(@"spotify:episode:episode", nil);
     items = menuItems(button);
-    SGTestAssert(items.count == 5 && [menuKind() isEqual:@"episode"] && [((UIAction *)items[4]).title isEqual:@"Background"] &&
-        [((UIAction *)items[4]).subtitle isEqual:@"Your Photo"], @"podcast keeps PiP, Playing Next and Background, and excludes lyric search and style");
+    SGTestAssert(items.count == 5 && [menuKind() isEqual:@"episode"] && [((UIAction *)items[4]).title isEqual:@"Customize Player"] &&
+        [((UIAction *)items[4]).subtitle isEqual:@"Your Photo"], @"podcast keeps PiP, Playing Next and Customize Player, and excludes lyric search and style");
     SGTestPiPState(NO, NO, NO);
 }

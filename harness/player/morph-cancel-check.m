@@ -14,6 +14,8 @@ static UIImageView *sleeve;
 static const CGFloat SGRRadiusArtwork = 12;
 static NSString *const SGCurrentArtworkDidChange = @"harness.art";
 static CGFloat SGRPlayerCoverScale(void) { return 0.80; }
+static CGFloat SGRPlayerCoverRadius(void) { return SGRRadiusArtwork; }
+static BOOL SGRPlayerSkinShowing(void) { return NO; }
 static CGRect SGRPlayerCoverFrameIn(UIView *host) { return [host convertRect:sleeve.bounds fromView:sleeve]; }
 static CGRect SGRPlayerOpeningCoverIn(UIView *host) { return CGRectNull; }
 static BOOL fullBleed, fieldOwnsPicture;
@@ -70,6 +72,8 @@ static UIView *SGRNowPlayingCardSource(UIView **glass) {
 #define SGRRestoreInlineGlass() ((void)0)
 #define SGShapeGlass(view, radius, dark)
 #define SGLog(...) ((void)0)
+static BOOL allowPull = YES;
+static BOOL SGEnabled(NSString *key) { return allowPull; }
 static __weak UIView *expectedOverlay;
 static __weak id retiredMorph;
 static NSUInteger retirements;
@@ -144,6 +148,12 @@ static void checkPull(id<DismissActions> coordinator, UIView *bar, BOOL cancel) 
 }
 
 int main(void) { @autoreleasepool { @try {
+    HARNESS_CHECK(elasticOffset(-844, 844, YES) == 0);
+    HARNESS_CHECK(fabs(elasticOffset(-944, 844, YES) + 30.463766) < .00001);
+    HARNESS_CHECK(fabs(elasticOffset(944, 844, NO) - 30.463766) < .00001);
+    HARNESS_CHECK(fabs(elasticOffset(-100, 844, NO) + 30.463766) < .00001);
+    HARNESS_CHECK(fabs(elasticOffset(2000, 844, YES) - 40) < .00001);
+    puts("PASS compact translation: both ends and saturation");
     UIView *container = [[MorphContainer alloc] initWithFrame:CGRectMake(0, 0, 393, 852)];
     UIView *overlay = [[UIView alloc] initWithFrame:container.bounds];
     [container addSubview:overlay];
@@ -153,6 +163,15 @@ int main(void) { @autoreleasepool { @try {
     installCompactDismiss();
     id<DismissActions> coordinator = [NSClassFromString(@"MainUI_TabBarUIImpl.CompactGestureCoordinator") new];
     UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(12, 720, 369, 58)];
+    allowPull = NO;
+    pan.phase = UIGestureRecognizerStateBegan;
+    [coordinator handlePresentPan:pan];
+    allowPull = YES;
+    pan.phase = UIGestureRecognizerStateChanged;
+    [coordinator handlePresentPan:pan];
+    pan.phase = UIGestureRecognizerStateEnded;
+    [coordinator handlePresentPan:pan];
+    HARNESS_CHECK(!coordinator.active && !coordinator.released);
     checkPull(coordinator, bar, NO);
     bar.frame = CGRectMake(72, 780, 249, 58);
     checkPull(coordinator, bar, YES);

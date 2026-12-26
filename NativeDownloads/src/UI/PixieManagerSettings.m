@@ -20,6 +20,7 @@
 #import "GitHubIcon.h"
 #import "PixiePageNavigation.h"
 #import "PixiePageController.h"
+#import "RetrineLook.h"
 #include <math.h>
 
 static NSString *const SAPUIChanged=@"SAPDownloadSettingsChanged";
@@ -91,6 +92,11 @@ static CGFloat SAPBottomInset(UIScrollView *scroll,SAPBottomChrome *chrome,CGFlo
     return MAX(base,[chrome coveredBottomOfScroll:scroll]+12-automatic);
 }
 
+static UIImage *SAPGitHubLogo(void) {
+    static UIImage *logo;static dispatch_once_t once;
+    dispatch_once(&once,^{logo=[UIImage imageWithData:[NSData dataWithBytesNoCopy:(void *)SAPGitHubIconPNG length:sizeof(SAPGitHubIconPNG) freeWhenDone:NO]];});
+    return logo;
+}
 static UIImage *SAPSettingsIcon(NSString *symbol,UIColor *color,UITraitCollection *traits) {
     static NSCache *cache;static dispatch_once_t once;
     dispatch_once(&once,^{cache=[NSCache new];cache.countLimit=64;});
@@ -103,9 +109,7 @@ static UIImage *SAPSettingsIcon(NSString *symbol,UIColor *color,UITraitCollectio
         UIBezierPath *shape=[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0,0,30,30) cornerRadius:8];
         if([symbol isEqual:@"pixie.github"]) {
             [UIColor.whiteColor setFill];[shape fill];
-            static UIImage *logo;static dispatch_once_t logoOnce;
-            dispatch_once(&logoOnce,^{logo=[UIImage imageWithData:[NSData dataWithBytesNoCopy:(void *)SAPGitHubIconPNG length:sizeof(SAPGitHubIconPNG) freeWhenDone:NO]];});
-            [logo drawInRect:CGRectMake(3,3,24,24)];return;
+            [SAPGitHubLogo() drawInRect:CGRectMake(3,3,24,24)];return;
         }
         CGContextSaveGState(context.CGContext);[shape addClip];
         NSArray *colors=@[(id)[resolved colorWithAlphaComponent:0.85].CGColor,(id)resolved.CGColor];
@@ -118,7 +122,36 @@ static UIImage *SAPSettingsIcon(NSString *symbol,UIColor *color,UITraitCollectio
     }];
     [cache setObject:result forKey:key];return result;
 }
-static UITableViewCell *SAPSettingsCell(UITableView *table,NSString *title,NSString *subtitle,NSString *symbol,UIColor *color,BOOL chevron) {
+typedef NS_ENUM(NSInteger,SAPRowTap) {SAPRowStays,SAPRowOpensPage,SAPRowLeaves,SAPRowActs,SAPRowErases};
+
+static UIImage *SAPRetrineTile(const SAPRetrine *look,NSString *symbol,UIColor *color) {
+    if(![symbol isEqual:@"pixie.github"])return look->SGTileImageTinted(symbol,color);
+    UIImage *square=look->SGTileImageTinted(@"",color);CGRect box={CGPointZero,square.size};
+    UIImage *tile=[[[UIGraphicsImageRenderer alloc]initWithSize:box.size]imageWithActions:^(UIGraphicsImageRendererContext *context){
+        [square drawInRect:box];[SAPGitHubLogo() drawInRect:CGRectInset(box,3,3)];
+    }];
+    return [tile imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+}
+static UITableViewCell *SAPSettingsCell(UITableView *table,NSString *title,NSString *subtitle,NSString *symbol,UIColor *color,SAPRowTap tap) {
+    const SAPRetrine *look=SAPRetrineLook();
+    if(look) {
+        UITableViewCell *cell=look->SGDequeueCell(table,@"SAPRetrineRow");
+        UIColor *ink=tap==SAPRowErases?look->SGRed():tap==SAPRowActs||tap==SAPRowLeaves?look->SGAccentMark():nil;
+        look->SGFillCell(cell,title,subtitle,ink,symbol);
+        UIListContentConfiguration *content=(id)cell.contentConfiguration;
+        if(symbol)content.image=SAPRetrineTile(look,symbol,color);
+        content.textProperties.numberOfLines=0;content.secondaryTextProperties.numberOfLines=0;
+        cell.contentConfiguration=content;
+        look->SGSeparatorFrom(cell,symbol?*look->SGTileRowInset:content.directionalLayoutMargins.leading);
+        if(tap==SAPRowOpensPage)cell.accessoryView=look->SGChevronView();
+        if(tap==SAPRowLeaves)cell.accessoryView=look->SGOutsideArrow();
+        cell.userInteractionEnabled=YES;
+        cell.selectionStyle=tap==SAPRowStays?UITableViewCellSelectionStyleNone:UITableViewCellSelectionStyleDefault;
+        cell.accessibilityLabel=title;cell.accessibilityValue=nil;
+        cell.accessibilityTraits=tap==SAPRowStays?UIAccessibilityTraitNone:UIAccessibilityTraitButton;
+        return cell;
+    }
+    BOOL chevron=tap==SAPRowOpensPage||tap==SAPRowLeaves;
     UITableViewCell *cell=[table dequeueReusableCellWithIdentifier:@"SAPSettingsRow"];
     if(!cell){cell=[[UITableViewCell alloc]initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"SAPSettingsRow"];
         [cell.contentView.heightAnchor constraintGreaterThanOrEqualToConstant:64].active=YES;}
@@ -138,6 +171,21 @@ static UITableViewCell *SAPSettingsCell(UITableView *table,NSString *title,NSStr
     return cell;
 }
 
+static void SAPEndWithValue(UITableView *table,UITableViewCell *cell,NSString *value) {
+    const SAPRetrine *look=SAPRetrineLook();
+    if(!look) {
+        UILabel *label=[UILabel new];label.text=value;label.textColor=UIColor.secondaryLabelColor;
+        label.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];[label sizeToFit];cell.accessoryView=label;return;
+    }
+    cell.accessibilityValue=value;
+    UILabel *label=look->SGValueLabel(value);
+    CGFloat width=table.bounds.size.width-table.layoutMargins.left-table.layoutMargins.right;
+    if(!look->SGAccessibilityTextSize() && label.bounds.size.width<=width/2){cell.accessoryView=label;return;}
+    UIListContentConfiguration *content=(id)cell.contentConfiguration;
+    content.secondaryText=content.secondaryText.length?[NSString stringWithFormat:@"%@\n%@",value,content.secondaryText]:value;
+    cell.contentConfiguration=content;
+}
+
 @interface SAPSettingsTable : SAPPixiePageController
 @property(nonatomic,strong) NSDictionary *snapshot;
 @property(nonatomic,strong) id changeObserver;
@@ -148,18 +196,25 @@ static UITableViewCell *SAPSettingsCell(UITableView *table,NSString *title,NSStr
 @implementation SAPSettingsTable
 - (instancetype)init {return [super initWithStyle:UITableViewStyleInsetGrouped];}
 - (void)viewDidLoad {
-    [super viewDidLoad];self.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
-    self.tableView.backgroundColor=UIColor.blackColor;self.tableView.rowHeight=UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight=70;self.tableView.separatorInset=UIEdgeInsetsMake(0,64,0,20);
-    self.bottomChrome=[SAPBottomChrome new];
-    self.baseBottom=self.appliedBottom=self.tableView.contentInset.bottom;
+    [super viewDidLoad];
+    const SAPRetrine *look=SAPRetrineLook();
+    if(look)look->SGPageLoads(self);
+    else {
+        self.overrideUserInterfaceStyle=UIUserInterfaceStyleDark;
+        self.tableView.backgroundColor=UIColor.blackColor;self.tableView.rowHeight=UITableViewAutomaticDimension;
+        self.tableView.estimatedRowHeight=70;self.tableView.separatorInset=UIEdgeInsetsMake(0,64,0,20);
+        self.bottomChrome=[SAPBottomChrome new];
+        self.baseBottom=self.appliedBottom=self.tableView.contentInset.bottom;
+    }
     self.navigationItem.rightBarButtonItem=[[UIBarButtonItem alloc]initWithImage:[UIImage systemImageNamed:@"arrow.clockwise"] style:UIBarButtonItemStylePlain target:self action:@selector(refresh)];
 }
+- (void)viewWillLayoutSubviews {[super viewWillLayoutSubviews];const SAPRetrine *look=SAPRetrineLook();if(look)look->SGFitPageColumn(self);}
 - (void)viewDidLayoutSubviews {[super viewDidLayoutSubviews];[self updateBottomInset];}
 - (void)viewDidAppear:(BOOL)animated {[super viewDidAppear:animated];SAP_TRACE("ui","pixie_page_appeared",0,@{@"title":self.title?:@"",@"controller":NSStringFromClass(self.class)});}
 - (void)viewSafeAreaInsetsDidChange {[super viewSafeAreaInsetsDidChange];[self updateBottomInset];}
 - (void)updateBottomInset {
     if(!self.tableView.window)return;
+    const SAPRetrine *look=SAPRetrineLook();if(look){look->SGInsetForBars(self.tableView);return;}
     UIEdgeInsets inset=self.tableView.contentInset;
     if(fabs(inset.bottom-self.appliedBottom)>0.5)self.baseBottom=inset.bottom;
     self.appliedBottom=SAPBottomInset(self.tableView,self.bottomChrome,self.baseBottom);
@@ -171,14 +226,37 @@ static UITableViewCell *SAPSettingsCell(UITableView *table,NSString *title,NSStr
 }
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];[self refresh];
+    const SAPRetrine *look=SAPRetrineLook();if(look)look->SGPageAppears(self);
     __weak typeof(self) weak=self;
     self.changeObserver=[NSNotificationCenter.defaultCenter addObserverForName:SAPUIChanged object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){[weak refresh];}];
 }
 - (void)viewWillDisappear:(BOOL)animated {
     [super viewWillDisappear:animated];if(self.changeObserver)[NSNotificationCenter.defaultCenter removeObserver:self.changeObserver];self.changeObserver=nil;
+    const SAPRetrine *look=SAPRetrineLook();if(look)look->SGPageGoes(self);
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if(SAPRetrineLook() && ![previous.preferredContentSizeCategory isEqual:self.traitCollection.preferredContentSizeCategory])[self.tableView reloadData];
 }
 - (void)dealloc {if(_changeObserver)[NSNotificationCenter.defaultCenter removeObserver:_changeObserver];}
 - (void)refresh {self.snapshot=[SAPSettingsActions snapshot];[self.tableView reloadData];}
+- (UIView *)tableView:(UITableView *)table viewForHeaderInSection:(NSInteger)section {
+    const SAPRetrine *look=SAPRetrineLook();NSString *title=look?[self tableView:table titleForHeaderInSection:section]:nil;
+    return title.length?look->SGSectionHeader(table,title):nil;
+}
+- (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section {
+    const SAPRetrine *look=SAPRetrineLook();if(!look)return UITableViewAutomaticDimension;
+    return [self tableView:table titleForHeaderInSection:section].length?look->SGSectionHeaderHeight():*look->SGSectionGap;
+}
+- (UIView *)tableView:(UITableView *)table viewForFooterInSection:(NSInteger)section {
+    const SAPRetrine *look=SAPRetrineLook();NSString *note=look?[self tableView:table titleForFooterInSection:section]:nil;
+    return note.length?look->SGSectionFooter(table,note):nil;
+}
+- (CGFloat)tableView:(UITableView *)table heightForFooterInSection:(NSInteger)section {
+    const SAPRetrine *look=SAPRetrineLook();if(!look)return UITableViewAutomaticDimension;
+    NSString *note=[self tableView:table titleForFooterInSection:section];
+    return note.length?look->SGSectionFooterHeight(table,note):CGFLOAT_MIN;
+}
 - (void)tableView:(UITableView *)table willDisplayHeaderView:(UIView *)view forSection:(NSInteger)section {
     if([view isKindOfClass:UITableViewHeaderFooterView.class]) {
         UITableViewHeaderFooterView *header=(id)view;
@@ -193,7 +271,8 @@ static NSString *SAPObservedValue(id value) {
     if([value isKindOfClass:NSNumber.class])return [value stringValue];
     return [value isKindOfClass:NSString.class]&&[value length]?value:SAPL(@"settings.pixie.ui.unavailable",@"Unavailable");
 }
-static UITableViewCell *SAPPlainSettingsCell(NSString *label,NSString *value) {
+static UITableViewCell *SAPPlainSettingsCell(UITableView *table,NSString *label,NSString *value) {
+    if(SAPRetrineLook()){UITableViewCell *row=SAPSettingsCell(table,label,nil,nil,nil,SAPRowStays);SAPEndWithValue(table,row,value);return row;}
     UITableViewCell *cell=[[UITableViewCell alloc]initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
     cell.textLabel.text=label;cell.textLabel.numberOfLines=0;
     cell.textLabel.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];
@@ -225,7 +304,7 @@ static UITableViewCell *SAPPlainSettingsCell(NSString *label,NSString *value) {
     return SAPL(@"settings.pixie.diagnostics.send_log_hint",@"Detailed events remain in Send log.");
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)index {
-    if(index.section==2 && index.row==5)return SAPSettingsCell(table,SAPL(@"settings.pixie.action.verify_current_track",@"Check current track"),SAPL(@"settings.pixie.track.native_status",@"Read this track's native offline status"),@"checkmark.circle.fill",UIColor.systemGreenColor,NO);
+    if(index.section==2 && index.row==5)return SAPSettingsCell(table,SAPL(@"settings.pixie.action.verify_current_track",@"Check current track"),SAPL(@"settings.pixie.track.native_status",@"Read this track's native offline status"),@"checkmark.circle.fill",UIColor.systemGreenColor,SAPRowActs);
     NSDictionary *report=self.snapshot[@"report"]?:@{};NSString *label,*value;
     if(index.section==1) {
         NSArray *labels=@[SAPL(@"settings.pixie.ui.downloaded",@"Downloaded"),SAPL(@"settings.pixie.ui.downloading",@"Downloading"),SAPL(@"settings.pixie.ui.waiting",@"Waiting"),SAPL(@"settings.pixie.ui.paused",@"Paused"),SAPL(@"settings.pixie.ui.errors",@"Errors"),SAPL(@"settings.pixie.ui.limit_reached",@"Limit reached"),SAPL(@"settings.pixie.ui.not_downloaded",@"Not downloaded"),SAPL(@"settings.pixie.ui.expired",@"Expired")];
@@ -251,7 +330,7 @@ static UITableViewCell *SAPPlainSettingsCell(NSString *label,NSString *value) {
         label=@[SAPL(@"settings.pixie.diagnostics.av_hooks",@"AV hooks"),SAPL(@"settings.pixie.diagnostics.au_calls",@"AU calls"),SAPL(@"settings.pixie.diagnostics.callback_errors",@"Callback errors"),SAPL(@"settings.pixie.diagnostics.trace_active",@"Trace active"),SAPL(@"settings.pixie.diagnostics.trace_run",@"Trace run")][index.row];
         value=index.row<3?SAPObservedValue(report[@[@"objc_hooks",@"au_set_calls",@"callback_errors"][index.row]]):SAPObservedValue(report[@"trace_coverage"][index.row==3?@"active":@"run_id"]);
     }
-    return SAPPlainSettingsCell(label,value);
+    return SAPPlainSettingsCell(table,label,value);
 }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)index {
     [table deselectRowAtIndexPath:index animated:YES];
@@ -313,17 +392,17 @@ static UITableViewCell *SAPPlainSettingsCell(NSString *label,NSString *value) {
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)index {
     if(index.section==2) {
         NSString *value=index.row==0?SAPObservedValue(self.plan[@"native_read_status"]):index.row==1?SAPObservedValue(self.plan[@"direct_read_status"]):self.plan[@"free_licenses"]?[NSString stringWithFormat:@"%@ / %@",self.plan[@"free_licenses"],self.plan[@"max_licenses"]]:SAPL(@"settings.pixie.ui.unavailable",@"Unavailable");
-        return SAPPlainSettingsCell(@[SAPL(@"settings.pixie.devices.native_source",@"Native source"),SAPL(@"settings.pixie.devices.direct_source",@"Direct source"),[NSString stringWithFormat:SAPL(@"settings.pixie.devices.free_maximum",@"Free / maximum slots (%@)"),self.plan[@"quota_source"]?:SAPDeviceL(@"unavailable")]][index.row],value);
+        return SAPPlainSettingsCell(table,@[SAPL(@"settings.pixie.devices.native_source",@"Native source"),SAPL(@"settings.pixie.devices.direct_source",@"Direct source"),[NSString stringWithFormat:SAPL(@"settings.pixie.devices.free_maximum",@"Free / maximum slots (%@)"),self.plan[@"quota_source"]?:SAPDeviceL(@"unavailable")]][index.row],value);
     }
     if(index.section==1) {
         BOOL enable=self.actionsAllowed&&self.currentDevice&&![self.currentDevice[@"offline_enabled"]boolValue];
         NSString *title=self.actionsAllowed&&[self.currentDevice[@"offline_enabled"]boolValue]?SAPL(@"settings.pixie.devices.enabled_here",@"Offline enabled on this device"):SAPL(@"settings.pixie.devices.enable_here",@"Enable offline on this device");
-        UITableViewCell *cell=SAPSettingsCell(table,title,self.busy?SAPL(@"settings.pixie.ui.checking",@"Checking…"):self.actionsAllowed&&[self.currentDevice[@"offline_enabled"]boolValue]?SAPDeviceL(@"enabled"):enable?SAPL(@"settings.pixie.devices.uses_slot",@"Uses one available slot"):SAPL(@"settings.pixie.devices.refresh_registration",@"Refresh to confirm the current registration"),@"iphone.badge.play",UIColor.systemBlueColor,NO);
+        UITableViewCell *cell=SAPSettingsCell(table,title,self.busy?SAPL(@"settings.pixie.ui.checking",@"Checking…"):self.actionsAllowed&&[self.currentDevice[@"offline_enabled"]boolValue]?SAPDeviceL(@"enabled"):enable?SAPL(@"settings.pixie.devices.uses_slot",@"Uses one available slot"):SAPL(@"settings.pixie.devices.refresh_registration",@"Refresh to confirm the current registration"),@"iphone.badge.play",UIColor.systemBlueColor,enable?SAPRowActs:SAPRowStays);
         cell.userInteractionEnabled=enable;cell.selectionStyle=enable?UITableViewCellSelectionStyleDefault:UITableViewCellSelectionStyleNone;return cell;
     }
     if(!self.devices.count) {
         BOOL unavailable=!self.plan||self.readError;
-        return SAPPlainSettingsCell(self.busy?SAPL(@"settings.pixie.devices.title",@"Offline devices"):unavailable?SAPL(@"settings.pixie.devices.list_unavailable",@"Device list unavailable"):SAPL(@"settings.pixie.devices.no_enabled",@"No offline-enabled devices"),
+        return SAPPlainSettingsCell(table,self.busy?SAPL(@"settings.pixie.devices.title",@"Offline devices"):unavailable?SAPL(@"settings.pixie.devices.list_unavailable",@"Device list unavailable"):SAPL(@"settings.pixie.devices.no_enabled",@"No offline-enabled devices"),
             self.busy?SAPL(@"settings.pixie.ui.loading",@"Loading…"):unavailable?SAPL(@"settings.pixie.devices.refresh_list",@"Refresh to read the current list"):SAPL(@"settings.pixie.devices.no_registrations",@"No active offline registrations in this snapshot"));
     }
     NSDictionary *device=self.devices[index.row];NSString *cache=device[@"cache_id"]?:@"";
@@ -340,9 +419,11 @@ static UITableViewCell *SAPPlainSettingsCell(NSString *label,NSString *value) {
     }
     if(matchingNames>1)subtitle=[NSString stringWithFormat:SAPL(@"settings.pixie.devices.device_suffix",@"%@ · Device %@"),subtitle,deviceSuffix];
     if(matchingIdentifiers>1)subtitle=[NSString stringWithFormat:SAPL(@"settings.pixie.devices.cache_suffix",@"%@ · Cache %@"),subtitle,suffix];
+    if([device[@"is_current_device"]boolValue])name=[NSString stringWithFormat:SAPL(@"settings.pixie.devices.current_name",@"%@ (current)"),name];
+    if(SAPRetrineLook())return SAPSettingsCell(table,name,subtitle,nil,nil,SAPRowStays);
     UITableViewCell *cell=[[UITableViewCell alloc]initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     UIListContentConfiguration *content=[UIListContentConfiguration subtitleCellConfiguration];
-    content.text=[device[@"is_current_device"]boolValue]?[name stringByAppendingString:@" (current)"]:name;content.secondaryText=subtitle;
+    content.text=name;content.secondaryText=subtitle;
     content.textProperties.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];
     content.secondaryTextProperties.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
     content.secondaryTextProperties.color=UIColor.secondaryLabelColor;content.secondaryTextProperties.numberOfLines=0;
@@ -353,7 +434,7 @@ static UITableViewCell *SAPPlainSettingsCell(NSString *label,NSString *value) {
 - (void)showResult:(NSString *)title message:(NSString *)message {
     if(!self.view.window)return;
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:SAPL(@"common.ok",@"OK") style:UIAlertActionStyleCancel handler:nil]];[self presentViewController:alert animated:YES completion:nil];
+    [alert addAction:[UIAlertAction actionWithTitle:SAPL(@"common.ok",@"OK") style:UIAlertActionStyleCancel handler:nil]];SAPPresentAlert(self,alert);
 }
 - (void)enableCurrent {
     if(!self.actionsAllowed||!self.currentDevice||[self.currentDevice[@"offline_enabled"]boolValue])return;
@@ -373,7 +454,7 @@ static UITableViewCell *SAPPlainSettingsCell(NSString *label,NSString *value) {
         SAPDisableOfflineDevice(self.plan[@"id"],device[@"selection_token"],^(NSDictionary *result,NSString *error){
             self.busy=NO;[self refresh];[self showResult:error?SAPL(@"settings.pixie.devices.disable_unconfirmed",@"Disable not confirmed"):SAPL(@"settings.pixie.devices.access_disabled",@"Offline access disabled") message:error?:[NSString stringWithFormat:SAPL(@"settings.pixie.devices.free_slots",@"Free device slots: %@ / %@."),result[@"free_licenses"],result[@"max_licenses"]]];
         });
-    }]];[self presentViewController:confirm animated:YES completion:nil];
+    }]];SAPPresentAlert(self,confirm);
 }
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)table trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)index {
     if(index.section!=0||(NSUInteger)index.row>=self.devices.count||!self.actionsAllowed)return nil;
@@ -440,20 +521,20 @@ static NSString *SAPLyricsCountsText(NSString *text) {
     BOOL continuing=self.tableView.tableHeaderView==self.progressHeader && self.displayedScan==self.scanning && self.displayedRefresh==refresh;
     if(!self.progressHeader) {
         self.progressHeader=UIView.new;self.progressHeader.autoresizingMask=UIViewAutoresizingFlexibleWidth;
-        self.progressPanel=UIView.new;self.progressPanel.backgroundColor=[UIColor colorWithWhite:1 alpha:0.1008];self.progressPanel.translatesAutoresizingMaskIntoConstraints=NO;
-        self.progressPanel.layer.cornerRadius=24;self.progressPanel.layer.cornerCurve=kCACornerCurveContinuous;
-        self.progressTitle=UILabel.new;self.progressTitle.font=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];self.progressTitle.textColor=UIColor.labelColor;self.progressTitle.adjustsFontForContentSizeCategory=YES;
+        self.progressPanel=UIView.new;self.progressPanel.translatesAutoresizingMaskIntoConstraints=NO;
+        self.progressTitle=UILabel.new;self.progressTitle.adjustsFontForContentSizeCategory=YES;
         self.progressTitle.numberOfLines=1;self.progressTitle.lineBreakMode=NSLineBreakByTruncatingTail;
-        self.progressDetail=UILabel.new;self.progressDetail.font=[UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];self.progressDetail.textColor=UIColor.secondaryLabelColor;self.progressDetail.adjustsFontForContentSizeCategory=YES;
+        self.progressDetail=UILabel.new;self.progressDetail.adjustsFontForContentSizeCategory=YES;
         self.progressDetail.numberOfLines=2;self.progressDetail.lineBreakMode=NSLineBreakByTruncatingTail;
         for(UILabel *label in @[self.progressTitle,self.progressDetail]) {
             label.translatesAutoresizingMaskIntoConstraints=NO;[label setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
         }
-        self.progressBar=[[UIProgressView alloc]initWithProgressViewStyle:UIProgressViewStyleDefault];self.progressBar.progressTintColor=UIColor.systemGreenColor;self.progressBar.translatesAutoresizingMaskIntoConstraints=NO;
+        self.progressBar=[[UIProgressView alloc]initWithProgressViewStyle:UIProgressViewStyleDefault];self.progressBar.translatesAutoresizingMaskIntoConstraints=NO;
+        SAPStyleProgressPanel(self.progressPanel,self.progressTitle,self.progressDetail,self.progressBar);
         self.progressAction=[UIButton buttonWithType:UIButtonTypeSystem];self.progressAction.translatesAutoresizingMaskIntoConstraints=NO;
         UIButtonConfiguration *button=[UIButtonConfiguration filledButtonConfiguration];button.buttonSize=UIButtonConfigurationSizeSmall;button.baseForegroundColor=UIColor.whiteColor;button.baseBackgroundColor=UIColor.systemGray4Color;button.cornerStyle=UIButtonConfigurationCornerStyleCapsule;
         button.contentInsets=NSDirectionalEdgeInsetsMake(5,10,5,10);button.titleLineBreakMode=NSLineBreakByTruncatingTail;
-        button.titleTextAttributesTransformer=^NSDictionary *(NSDictionary *attributes){NSMutableDictionary *result=[attributes mutableCopy];result[NSFontAttributeName]=[UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];return result;};
+        button.titleTextAttributesTransformer=^NSDictionary *(NSDictionary *attributes){NSMutableDictionary *result=[attributes mutableCopy];result[NSFontAttributeName]=SAPSubtitleFont(UIFontTextStyleCaption1);return result;};
         self.progressAction.configuration=button;[self.progressAction setTitle:SAPL(@"common.cancel",@"Cancel") forState:UIControlStateNormal];
         [self.progressAction addTarget:self action:@selector(cancelDownload) forControlEvents:UIControlEventTouchUpInside];
         self.progressAction.titleLabel.numberOfLines=1;self.progressAction.titleLabel.adjustsFontSizeToFitWidth=YES;self.progressAction.titleLabel.minimumScaleFactor=0.6;
@@ -504,7 +585,7 @@ static NSString *SAPLyricsCountsText(NSString *text) {
     UIEdgeInsets margins=self.tableView.layoutMargins;
     UIEdgeInsets headerMargins=UIEdgeInsetsMake(0,MAX(16,margins.left),0,MAX(16,margins.right));
     if(!UIEdgeInsetsEqualToEdgeInsets(headerMargins,self.progressHeader.layoutMargins))self.progressHeader.layoutMargins=headerMargins;
-    CGFloat actionHeight=ceil(MAX(30,MAX(self.progressTitle.font.lineHeight,[UIFont preferredFontForTextStyle:UIFontTextStyleCaption1].lineHeight+10)));
+    CGFloat actionHeight=ceil(MAX(30,MAX(self.progressTitle.font.lineHeight,SAPSubtitleFont(UIFontTextStyleCaption1).lineHeight+10)));
     if(fabs(self.progressActionHeight.constant-actionHeight)>.5)self.progressActionHeight.constant=actionHeight;
     CGFloat detailWidth=MAX(1,width-headerMargins.left-headerMargins.right-32);
     if(fabs(self.progressDetail.preferredMaxLayoutWidth-detailWidth)>.5)self.progressDetail.preferredMaxLayoutWidth=detailWidth;
@@ -533,18 +614,17 @@ static NSString *SAPLyricsCountsText(NSString *text) {
         if(index.row==0){
             NSUInteger count=[self.lyrics[@"tracks"]unsignedIntegerValue];
             NSString *title=[NSString stringWithFormat:SAPL(@"settings.pixie.lyrics.count",@"Lyrics for %lu songs"),(unsigned long)count];
-            UITableViewCell *cell=SAPSettingsCell(table,title,nil,@"music.note.list",UIColor.systemPurpleColor,NO);
-            UILabel *size=[UILabel new];size.text=[NSByteCountFormatter stringFromByteCount:[self.lyrics[@"bytes"]longLongValue] countStyle:NSByteCountFormatterCountStyleFile];
-            size.textColor=UIColor.secondaryLabelColor;size.font=[UIFont preferredFontForTextStyle:UIFontTextStyleBody];[size sizeToFit];
-            cell.accessoryView=size;cell.selectionStyle=UITableViewCellSelectionStyleNone;return cell;
+            UITableViewCell *cell=SAPSettingsCell(table,title,nil,@"music.note.list",UIColor.systemPurpleColor,SAPRowStays);
+            SAPEndWithValue(table,cell,[NSByteCountFormatter stringFromByteCount:[self.lyrics[@"bytes"]longLongValue] countStyle:NSByteCountFormatterCountStyleFile]);
+            cell.selectionStyle=UITableViewCellSelectionStyleNone;return cell;
         }
-        UITableViewCell *cell=SAPSettingsCell(table,SAPL(@"settings.pixie.lyrics.delete",@"Delete saved lyrics"),nil,@"trash.fill",UIColor.systemRedColor,NO);
+        UITableViewCell *cell=SAPSettingsCell(table,SAPL(@"settings.pixie.lyrics.delete",@"Delete saved lyrics"),nil,@"trash.fill",UIColor.systemRedColor,SAPRowErases);
         cell.userInteractionEnabled=!self.clearing;return cell;
     }
     if(index.row==0) {
         NSString *title=SAPL(@"settings.pixie.lyrics.toggle",@"Download lyrics");
-        UITableViewCell *cell=SAPSettingsCell(table,title,nil,@"text.quote",UIColor.systemPurpleColor,NO);
-        UISwitch *toggle=[UISwitch new];toggle.on=[self.lyrics[@"enabled"]boolValue];toggle.enabled=SAPLyricsBridge()!=Nil && !self.clearing;toggle.accessibilityLabel=title;
+        UITableViewCell *cell=SAPSettingsCell(table,title,nil,@"text.quote",UIColor.systemPurpleColor,SAPRowStays);
+        UISwitch *toggle=SAPNewSwitch();toggle.on=[self.lyrics[@"enabled"]boolValue];toggle.enabled=SAPLyricsBridge()!=Nil && !self.clearing;toggle.accessibilityLabel=title;
         [toggle addTarget:self action:@selector(enabledChanged:) forControlEvents:UIControlEventValueChanged];cell.accessoryView=toggle;cell.selectionStyle=UITableViewCellSelectionStyleNone;return cell;
     }
     NSString *reason=self.lyrics[@"unavailable_reason"];
@@ -557,8 +637,9 @@ static NSString *SAPLyricsCountsText(NSString *text) {
     else if(![self busy] && [self.lyrics[@"library_known"]boolValue] && !allSaved)
         detail=[NSString stringWithFormat:SAPL(@"settings.pixie.lyrics.missing",@"Missing lyrics for %@ songs"),self.lyrics[@"library_missing"]?:@0];
     NSString *title=allSaved?([self.lyrics[@"library_total"]unsignedIntegerValue]?SAPL(@"settings.pixie.lyrics.all_saved",@"All lyrics are downloaded"):SAPL(@"settings.pixie.lyrics.no_songs",@"No downloaded songs")):SAPL(@"settings.pixie.lyrics.download_missing",@"Download missing lyrics");
-    UITableViewCell *cell=SAPSettingsCell(table,title,detail,allSaved?@"checkmark.circle.fill":@"arrow.down.circle.fill",UIColor.systemGreenColor,NO);
-    cell.userInteractionEnabled=[self.lyrics[@"enabled"]boolValue]&&[self.lyrics[@"available"]boolValue]&&![self busy]&&!self.clearing&&!checking;
+    BOOL acts=[self.lyrics[@"enabled"]boolValue]&&[self.lyrics[@"available"]boolValue]&&![self busy]&&!self.clearing&&!checking;
+    UITableViewCell *cell=SAPSettingsCell(table,title,detail,allSaved?@"checkmark.circle.fill":@"arrow.down.circle.fill",UIColor.systemGreenColor,acts?SAPRowActs:SAPRowStays);
+    cell.userInteractionEnabled=acts;
     if(!cell.userInteractionEnabled)cell.selectionStyle=UITableViewCellSelectionStyleNone;
     return cell;
 }
@@ -570,7 +651,7 @@ static NSString *SAPLyricsCountsText(NSString *text) {
 - (void)showError:(NSString *)error {
     if(!self.viewIfLoaded.window || self.presentedViewController)return;
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:SAPL(@"settings.pixie.header.lyrics",@"Lyrics") message:error preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:SAPL(@"common.ok",@"OK") style:UIAlertActionStyleCancel handler:nil]];[self presentViewController:alert animated:YES completion:nil];
+    [alert addAction:[UIAlertAction actionWithTitle:SAPL(@"common.ok",@"OK") style:UIAlertActionStyleCancel handler:nil]];SAPPresentAlert(self,alert);
 }
 - (void)downloadExisting {
     if([self busy] || self.clearing)return;
@@ -586,7 +667,7 @@ static NSString *SAPLyricsCountsText(NSString *text) {
         self.clearing=YES;[self refresh];Class cls=SAPLyricsBridge();SEL selector=NSSelectorFromString(@"deleteSavedLyricsWithCompletion:");
         if([cls respondsToSelector:selector])((void(*)(id,SEL,id))objc_msgSend)(cls,selector,^(NSString *error){self.clearing=NO;[self refresh];if(error)[self showError:error];});
         else {self.clearing=NO;[self refresh];}
-    }]];[self presentViewController:alert animated:YES completion:nil];
+    }]];SAPPresentAlert(self,alert);
 }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)index {
     [table deselectRowAtIndexPath:index animated:YES];
@@ -616,27 +697,31 @@ static NSString *SAPLyricsCountsText(NSString *text) {
         NSString *title=@[SAPL(@"settings.pixie.header.diagnostics",@"Diagnostics"),SAPL(@"settings.pixie.diagnostics.audio",@"Audio diagnostics"),SAPL(@"settings.pixie.entry.send_log.title",@"Send log"),SAPL(@"settings.pixie.log.reset",@"Reset log")][index.row];
         NSString *symbol=@[@"slider.horizontal.3",@"waveform.path.ecg",@"square.and.arrow.up",@"trash.fill"][index.row];
         UITableViewCell *cell=SAPSettingsCell(table,title,index.row==3?SAPL(@"settings.pixie.log.reset_detail",@"Clear previous logs and start a fresh history"):nil,symbol,
-            index.row==3?UIColor.systemGrayColor:UIColor.systemTealColor,index.row==1);
+            index.row==3?UIColor.systemGrayColor:UIColor.systemTealColor,(SAPRowTap[]){SAPRowStays,SAPRowOpensPage,SAPRowActs,SAPRowErases}[index.row]);
         if(index.row==0) {
-            UISwitch *toggle=[UISwitch new];toggle.on=SAPDiagnosticsEnabled();
+            UISwitch *toggle=SAPNewSwitch();toggle.on=SAPDiagnosticsEnabled();
             toggle.accessibilityLabel=SAPL(@"settings.pixie.header.diagnostics",@"Diagnostics");toggle.accessibilityIdentifier=@"SpotifyDiagnosticsSwitch";
             [toggle addTarget:self action:@selector(diagnosticsChanged:) forControlEvents:UIControlEventValueChanged];cell.accessoryView=toggle;
         }
         return cell;
     }
-    if(index.row==2)return SAPSettingsCell(table,SAPL(@"settings.pixie.devices.title",@"Offline devices"),SAPL(@"settings.pixie.devices.review",@"Review registrations and offline access"),@"externaldrive.badge.person.crop",UIColor.systemOrangeColor,YES);
-    if(index.row==1)return SAPSettingsCell(table,SAPL(@"settings.pixie.row.refresh_quotas.title",@"Refresh quotas and licenses"),self.checkingCompatibility?SAPL(@"settings.pixie.row.refresh_quotas.checking",@"Checking Spotify's reported state…"):SAPL(@"settings.pixie.row.refresh_quotas.idle",@"Read only · no licenses or downloads are reset"),@"arrow.clockwise",UIColor.systemBlueColor,NO);
+    if(index.row==2)return SAPSettingsCell(table,SAPL(@"settings.pixie.devices.title",@"Offline devices"),SAPL(@"settings.pixie.devices.review",@"Review registrations and offline access"),@"externaldrive.badge.person.crop",UIColor.systemOrangeColor,SAPRowOpensPage);
+    if(index.row==1)return SAPSettingsCell(table,SAPL(@"settings.pixie.row.refresh_quotas.title",@"Refresh quotas and licenses"),self.checkingCompatibility?SAPL(@"settings.pixie.row.refresh_quotas.checking",@"Checking Spotify's reported state…"):SAPL(@"settings.pixie.row.refresh_quotas.idle",@"Read only · no licenses or downloads are reset"),@"arrow.clockwise",UIColor.systemBlueColor,self.checkingCompatibility?SAPRowStays:SAPRowActs);
     NSDictionary *mode=self.snapshot[@"key_request_mode"];
     NSInteger configured=[mode[@"configured_mode"]integerValue];
     NSNumber *last=mode[@"last_selector_returned_mode"];
     NSString *subtitle=self.checkingCompatibility?SAPL(@"settings.pixie.row.request_mode.checking",@"Checking quotas and licenses…"):([mode[@"configuration_source"]isEqual:@"verified_direct_instruction"]||[mode[@"configuration_source"]isEqual:@"verified_static_trace_argument"])?SAPL(@"settings.pixie.row.request_mode.verified_executable",@"Verified fixed argument in the executable"):
         (last && last.integerValue>=0?[NSString stringWithFormat:SAPL(@"settings.pixie.row.request_mode.last_selector_format",@"Last selector returned %@ · authorization unconfirmed"),last]:SAPL(@"settings.pixie.row.request_mode.no_invocation",@"No selector invocation observed this launch"));
-    UITableViewCell *cell=SAPSettingsCell(table,SAPL(@"settings.pixie.row.request_mode.title",@"Configured request mode"),subtitle,@"arrow.triangle.2.circlepath",UIColor.systemOrangeColor,YES);
-    UILabel *status=[UILabel new];status.font=[UIFont monospacedDigitSystemFontOfSize:17 weight:UIFontWeightBold];
-    status.text=configured<0?@"?":configured==0?@"0":@"1";
-    status.textColor=configured==0?UIColor.systemGreenColor:configured==1?UIColor.systemRedColor:UIColor.secondaryLabelColor;
-    [status sizeToFit];cell.accessoryView=status;
     BOOL restore=[mode[@"restore_zero_supported"]boolValue];
+    UITableViewCell *cell=SAPSettingsCell(table,SAPL(@"settings.pixie.row.request_mode.title",@"Configured request mode"),subtitle,@"arrow.triangle.2.circlepath",UIColor.systemOrangeColor,restore?SAPRowActs:SAPRowStays);
+    NSString *value=configured<0?@"?":configured==0?@"0":@"1";
+    const SAPRetrine *look=SAPRetrineLook();
+    if(look)SAPEndWithValue(table,cell,value);
+    else {
+        UILabel *status=[UILabel new];status.font=[UIFont monospacedDigitSystemFontOfSize:17 weight:UIFontWeightBold];
+        status.text=value;[status sizeToFit];cell.accessoryView=status;
+    }
+    ((UILabel *)cell.accessoryView).textColor=configured==0?SAPAccentColor():configured==1?(look?look->SGRed():UIColor.systemRedColor):SAPSubtitleColor();
     cell.selectionStyle=restore?UITableViewCellSelectionStyleDefault:UITableViewCellSelectionStyleNone;
     cell.userInteractionEnabled=restore;
     return cell;
@@ -651,7 +736,7 @@ static NSString *SAPLyricsCountsText(NSString *text) {
     UIAlertController *confirm=[UIAlertController alertControllerWithTitle:SAPL(@"settings.pixie.confirm",@"Are you sure?") message:SAPL(@"settings.pixie.diagnostics.enable_confirm",@"Enable detailed diagnostics logging?") preferredStyle:UIAlertControllerStyleAlert];
     [confirm addAction:[UIAlertAction actionWithTitle:SAPL(@"player.audio_quality.no",@"No") style:UIAlertActionStyleCancel handler:nil]];
     [confirm addAction:[UIAlertAction actionWithTitle:SAPL(@"player.audio_quality.yes",@"Yes") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action){[self applyDiagnostics:YES];}]];
-    [self presentViewController:confirm animated:YES completion:nil];
+    SAPPresentAlert(self,confirm);
 }
 - (void)diagnosticsChanged:(UISwitch *)toggle {
     BOOL requested=toggle.on;[toggle setOn:SAPDiagnosticsEnabled() animated:YES];[self requestDiagnostics:requested];
@@ -659,7 +744,7 @@ static NSString *SAPLyricsCountsText(NSString *text) {
 - (void)slotMessage:(NSString *)title message:(NSString *)message {
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:SAPL(@"common.ok",@"OK") style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
+    SAPPresentAlert(self,alert);
 }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)index {
     [table deselectRowAtIndexPath:index animated:YES];
@@ -678,7 +763,7 @@ static NSString *SAPLyricsCountsText(NSString *text) {
             self.checkingCompatibility=NO;[self refresh];
             UIAlertController *status=[UIAlertController alertControllerWithTitle:SAPL(@"settings.pixie.alert.quota_check.title",@"Quota and license check") message:SAPDownloadCompatibilityText(result) preferredStyle:UIAlertControllerStyleAlert];
             [status addAction:[UIAlertAction actionWithTitle:SAPL(@"common.ok",@"OK") style:UIAlertActionStyleCancel handler:nil]];
-            [self presentViewController:status animated:YES completion:nil];
+            SAPPresentAlert(self,status);
         }];return;
     }
     NSDictionary *mode=self.snapshot[@"key_request_mode"];
@@ -692,7 +777,7 @@ static NSString *SAPLyricsCountsText(NSString *text) {
         }];
     }]];
     [choice addAction:[UIAlertAction actionWithTitle:SAPL(@"common.cancel",@"Cancel") style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:choice animated:YES completion:nil];
+    SAPPresentAlert(self,choice);
 }
 @end
 
@@ -744,7 +829,7 @@ typedef NS_ENUM(NSInteger, SAPManagerTopic) {SAPTopicDownload, SAPTopicExport, S
             if(accepted||page.presentedViewController||!page.viewIfLoaded.window)return;
             UIAlertController *alert=[UIAlertController alertControllerWithTitle:SAPL(@"settings.pixie.backup.title",@"Offline Backup") message:[NSString stringWithFormat:SAPL(@"settings.pixie.backup.unchanged",@"Spotify did not change Offline access. %@"),error?:@""] preferredStyle:UIAlertControllerStyleAlert];
             [alert addAction:[UIAlertAction actionWithTitle:SAPL(@"common.ok",@"OK") style:UIAlertActionStyleCancel handler:nil]];
-            [page presentViewController:alert animated:YES completion:nil];
+            SAPPresentAlert(page,alert);
         });
     });
 }
@@ -758,16 +843,21 @@ typedef NS_ENUM(NSInteger, SAPManagerTopic) {SAPTopicDownload, SAPTopicExport, S
         if(accepted||page.presentedViewController||!page.viewIfLoaded.window)return;
         UIAlertController *alert=[UIAlertController alertControllerWithTitle:SAPL(@"settings.pixie.backup.title",@"Offline Backup") message:SAPL(@"settings.pixie.backup.visibility_error",@"Spotify couldn't update Your Library. Try again.") preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:SAPL(@"common.ok",@"OK") style:UIAlertActionStyleCancel handler:nil]];
-        [page presentViewController:alert animated:YES completion:nil];
+        SAPPresentAlert(page,alert);
     });
 }
 - (void)backupChanged:(UISwitch *)toggle {
     BOOL requested=toggle.on;[toggle setOn:SAPOfflineAccessLastState()==1 animated:YES];
     if(requested){[self setBackup:YES];return;}
     // Turning Offline access off removes every download, so it is confirmed first, as Spotify's own switch does.
-    UIAlertController *confirm=[UIAlertController alertControllerWithTitle:SAPL(@"settings.pixie.backup.off_confirm.title",@"Turn off offline access?") message:SAPL(@"settings.pixie.backup.off_confirm.message",@"You won't be able to play content when you're offline on this device. All your downloads will be removed.") preferredStyle:UIAlertControllerStyleAlert];
+    NSString *title=SAPL(@"settings.pixie.backup.off_confirm.title",@"Turn off offline access?");
+    NSString *message=SAPL(@"settings.pixie.backup.off_confirm.message",@"You won't be able to play content when you're offline on this device. All your downloads will be removed.");
+    NSString *button=SAPL(@"settings.pixie.backup.off_confirm.action",@"Turn off");
+    const SAPRetrine *look=SAPRetrineLook();
+    if(look){look->SGAskToErase(title,message,button,^{[self setBackup:NO];});return;}
+    UIAlertController *confirm=[UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
     [confirm addAction:[UIAlertAction actionWithTitle:SAPL(@"common.cancel",@"Cancel") style:UIAlertActionStyleCancel handler:nil]];
-    [confirm addAction:[UIAlertAction actionWithTitle:SAPL(@"settings.pixie.backup.off_confirm.action",@"Turn off") style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action){[self setBackup:NO];}]];
+    [confirm addAction:[UIAlertAction actionWithTitle:button style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action){[self setBackup:NO];}]];
     [self presentViewController:confirm animated:YES completion:nil];
 }
 - (void)updateQualityOffer {
@@ -789,9 +879,9 @@ typedef NS_ENUM(NSInteger, SAPManagerTopic) {SAPTopicDownload, SAPTopicExport, S
         UIButton *button=[UIButton buttonWithType:UIButtonTypeSystem];
         UIButtonConfiguration *configuration=[UIButtonConfiguration plainButtonConfiguration];
         configuration.title=SAPL(@"settings.pixie.quality.offer",@"Downloads are set to Normal; switch to High in Spotify settings.");
-        configuration.baseForegroundColor=UIColor.systemGreenColor;
+        configuration.baseForegroundColor=SAPAccentColor();
         configuration.contentInsets=NSDirectionalEdgeInsetsMake(12,0,12,0);
-        configuration.titleTextAttributesTransformer=^NSDictionary *(NSDictionary *attributes){NSMutableDictionary *result=attributes.mutableCopy;result[NSFontAttributeName]=[UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];return result;};
+        configuration.titleTextAttributesTransformer=^NSDictionary *(NSDictionary *attributes){NSMutableDictionary *result=attributes.mutableCopy;result[NSFontAttributeName]=SAPTitleFont(UIFontTextStyleFootnote);return result;};
         button.configuration=configuration;button.contentHorizontalAlignment=UIControlContentHorizontalAlignmentLeading;
         button.titleLabel.numberOfLines=0;button.titleLabel.adjustsFontForContentSizeCategory=YES;
         [button addTarget:self action:@selector(qualityOfferTapped) forControlEvents:UIControlEventTouchUpInside];
@@ -858,41 +948,42 @@ typedef NS_ENUM(NSInteger, SAPManagerTopic) {SAPTopicDownload, SAPTopicExport, S
         case SAPTopicDownload:{
             if(index.row==[self backupRow]) {
                 NSInteger state=SAPOfflineAccessLastState();NSString *title=SAPL(@"settings.pixie.backup.access",@"Offline access");
-                UITableViewCell *cell=SAPSettingsCell(table,title,[self backupDetail],@"clock.arrow.circlepath",UIColor.systemIndigoColor,NO);
-                UISwitch *toggle=[UISwitch new];toggle.on=state==1;toggle.enabled=state>=0&&!self.changingBackup;toggle.accessibilityLabel=title;
+                UITableViewCell *cell=SAPSettingsCell(table,title,[self backupDetail],@"clock.arrow.circlepath",UIColor.systemIndigoColor,SAPRowStays);
+                UISwitch *toggle=SAPNewSwitch();toggle.on=state==1;toggle.enabled=state>=0&&!self.changingBackup;toggle.accessibilityLabel=title;
                 [toggle addTarget:self action:@selector(backupChanged:) forControlEvents:UIControlEventValueChanged];cell.accessoryView=toggle;
                 cell.selectionStyle=state==1&&!SAPOfflineBackupHidden()?UITableViewCellSelectionStyleDefault:UITableViewCellSelectionStyleNone;
                 return cell;
             }
             if(index.row==[self backupRow]+1) {
                 NSString *title=SAPL(@"settings.pixie.backup.hide",@"Hide Offline Backup");
-                UITableViewCell *cell=SAPSettingsCell(table,title,nil,@"eye.slash",UIColor.systemIndigoColor,NO);
-                UISwitch *toggle=[UISwitch new];toggle.on=SAPOfflineBackupHidden();toggle.enabled=!self.changingBackup;toggle.accessibilityLabel=title;
+                UITableViewCell *cell=SAPSettingsCell(table,title,nil,@"eye.slash",UIColor.systemIndigoColor,SAPRowStays);
+                UISwitch *toggle=SAPNewSwitch();toggle.on=SAPOfflineBackupHidden();toggle.enabled=!self.changingBackup;toggle.accessibilityLabel=title;
                 [toggle addTarget:self action:@selector(visibilityChanged:) forControlEvents:UIControlEventValueChanged];
                 cell.accessoryView=toggle;cell.selectionStyle=UITableViewCellSelectionStyleNone;
                 return cell;
             }
             if(index.row==[self likeRow]) {
-                UITableViewCell *cell=SAPSettingsCell(table,SAPL(@"settings.pixie.auto_like.title",@"Add single-track downloads to Liked Songs"),nil,@"heart.fill",UIColor.systemGreenColor,NO);
-                UISwitch *toggle=[UISwitch new];toggle.on=SAPAutoLikeDownloadsEnabled();
+                NSString *title=SAPL(@"settings.pixie.auto_like.title",@"Add single-track downloads to Liked Songs");
+                UITableViewCell *cell=SAPSettingsCell(table,title,nil,@"heart.fill",UIColor.systemGreenColor,SAPRowStays);
+                UISwitch *toggle=SAPNewSwitch();toggle.on=SAPAutoLikeDownloadsEnabled();toggle.accessibilityLabel=title;
                 [toggle addTarget:self action:@selector(autoLikeChanged:) forControlEvents:UIControlEventValueChanged];
                 cell.accessoryView=toggle;cell.selectionStyle=UITableViewCellSelectionStyleNone;return cell;
             }
             NSArray *titles=@[[self downloadActive]?SAPL(@"settings.pixie.action.track_status",@"Track download status"):SAPL(@"settings.pixie.action.download_current_track",@"Download current track"),SAPL(@"settings.pixie.action.download_current_album",@"Download current track's album"),SAPL(@"settings.pixie.action.cancel_download",@"Cancel download")];
-            return SAPSettingsCell(table,titles[index.row],nil,@[@"arrow.down.circle.fill",@"square.stack.fill",@"xmark.circle.fill"][index.row],index.row==2?UIColor.systemOrangeColor:UIColor.systemGreenColor,NO);
+            return SAPSettingsCell(table,titles[index.row],nil,@[@"arrow.down.circle.fill",@"square.stack.fill",@"xmark.circle.fill"][index.row],index.row==2?UIColor.systemOrangeColor:UIColor.systemGreenColor,SAPRowActs);
         }
         case SAPTopicExport:{
-            if(index.row==1)return SAPSettingsCell(table,SAPL(@"settings.pixie.library.title",@"Downloaded tracks"),SAPL(@"settings.pixie.library.browse",@"Browse Spotify offline music"),@"music.note.list",UIColor.systemGreenColor,YES);
-            UITableViewCell *cell=SAPSettingsCell(table,SAPL(@"settings.pixie.export.ogg",@"Use Ogg format"),nil,@"waveform",UIColor.systemBlueColor,NO);
-            UISwitch *toggle=[UISwitch new];toggle.on=[SAPAudioExportFormat()isEqual:@"ogg"];toggle.accessibilityLabel=SAPL(@"settings.pixie.export.ogg",@"Use Ogg format");
+            if(index.row==1)return SAPSettingsCell(table,SAPL(@"settings.pixie.library.title",@"Downloaded tracks"),SAPL(@"settings.pixie.library.browse",@"Browse Spotify offline music"),@"music.note.list",UIColor.systemGreenColor,SAPRowOpensPage);
+            UITableViewCell *cell=SAPSettingsCell(table,SAPL(@"settings.pixie.export.ogg",@"Use Ogg format"),nil,@"waveform",UIColor.systemBlueColor,SAPRowStays);
+            UISwitch *toggle=SAPNewSwitch();toggle.on=[SAPAudioExportFormat()isEqual:@"ogg"];toggle.accessibilityLabel=SAPL(@"settings.pixie.export.ogg",@"Use Ogg format");
             [toggle addTarget:self action:@selector(oggFormatChanged:) forControlEvents:UIControlEventValueChanged];cell.accessoryView=toggle;
             cell.selectionStyle=UITableViewCellSelectionStyleNone;return cell;
         }
-        case SAPTopicLyrics:return SAPSettingsCell(table,SAPL(@"settings.pixie.lyrics.row",@"Lyrics downloads"),nil,@"text.quote",UIColor.systemPurpleColor,YES);
-        case SAPTopicTroubleshooting:return SAPSettingsCell(table,SAPL(@"settings.pixie.troubleshooting.title",@"Troubleshooting"),SAPL(@"settings.pixie.troubleshooting.detail",@"Quotas, offline devices and logs"),@"wrench.and.screwdriver.fill",UIColor.systemGrayColor,YES);
+        case SAPTopicLyrics:return SAPSettingsCell(table,SAPL(@"settings.pixie.lyrics.row",@"Lyrics downloads"),nil,@"text.quote",UIColor.systemPurpleColor,SAPRowOpensPage);
+        case SAPTopicTroubleshooting:return SAPSettingsCell(table,SAPL(@"settings.pixie.troubleshooting.title",@"Troubleshooting"),SAPL(@"settings.pixie.troubleshooting.detail",@"Quotas, offline devices and logs"),@"wrench.and.screwdriver.fill",UIColor.systemGrayColor,SAPRowOpensPage);
         case SAPTopicAbout:
             return SAPSettingsCell(table,index.row==0?@"GitHub":SAPL(@"settings.pixie.row.telegram.title",@"Telegram channel"),index.row==0?@"Glongq/Vitrine-Pixie":@"@glongqforks",
-                index.row==0?@"pixie.github":@"paperplane.fill",index.row==0?UIColor.whiteColor:UIColor.systemBlueColor,YES);
+                index.row==0?@"pixie.github":@"paperplane.fill",index.row==0?UIColor.whiteColor:UIColor.systemBlueColor,SAPRowLeaves);
     }
     return [UITableViewCell new];
 }
@@ -965,7 +1056,7 @@ typedef NS_ENUM(NSInteger, SAPManagerTopic) {SAPTopicDownload, SAPTopicExport, S
     }
 }
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)index {
-    return SAPSettingsCell(table,SAPL(@"settings.pixie.entry.manage_downloads.title",@"Manage downloads"),SAPL(@"settings.pixie.entry.manage_downloads.subtitle",@"Current track, mode and download status"),@"arrow.down.circle.fill",UIColor.systemGreenColor,YES);
+    return SAPSettingsCell(table,SAPL(@"settings.pixie.entry.manage_downloads.title",@"Manage downloads"),SAPL(@"settings.pixie.entry.manage_downloads.subtitle",@"Current track, mode and download status"),@"arrow.down.circle.fill",UIColor.systemGreenColor,SAPRowOpensPage);
 }
 - (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)index {
     [table deselectRowAtIndexPath:index animated:YES];
@@ -1049,38 +1140,43 @@ static void SAPAttachSettings(UIViewController *host) {
 }
 static void SAPSettingsLoaded(id self,SEL selector) {originalSettingsLoad(self,selector);SAPAttachSettings(self);}
 static void SAPSettingsLayout(id self,SEL selector) {originalSettingsLayout(self,selector);SAPAttachSettings(self);}
+@protocol SAPRetrineRow <NSObject>
+@property(nonatomic,copy) NSString *searchIdentifier;
+@property(nonatomic,copy) NSString *symbol;
+@property(nonatomic,copy) UIViewController *(^page)(void);
+@property(nonatomic,copy) NSString *(^value)(void);
+@end
+@protocol SAPRetrineSection <NSObject>
+@property(nonatomic,copy) NSArray<id<SAPRetrineRow>> *rows;
+@end
+
+static id<SAPRetrineSection> SAPMoreSection(NSArray<id<SAPRetrineSection>> *sections) {
+    for(id<SAPRetrineSection> section in sections) {
+        for(id<SAPRetrineRow> row in section.rows) {
+            if([row respondsToSelector:@selector(searchIdentifier)]) {
+                if([row.searchIdentifier isEqual:@"page.mod"])return section;
+            }else if([row.symbol isEqual:@"info.circle"] && row.page && row.value)return section;
+        }
+    }
+    return nil;
+}
 static void *SAPModPageInit(void *self,SEL selector,NSString *title,NSString *intro,NSArray *sections,NSString *footer) {
     if([title isEqualToString:@"Retrine"] || [title isEqualToString:@"Vitrine"]) {
         id (*pageRow)(NSString *,UIViewController *(^)(void))=dlsym(RTLD_DEFAULT,"SGPageRow");
         id (*identify)(id,NSString *)=dlsym(RTLD_DEFAULT,"SGSearchIdentified");
         id (*keywords)(id,NSString *)=dlsym(RTLD_DEFAULT,"SGSearchKeywords");
         id (*withTile)(id,NSString *,UIColor *)=dlsym(RTLD_DEFAULT,"SGWithTile");
-        id (*section)(NSString *,NSArray *)=dlsym(RTLD_DEFAULT,"SGSection");
-        if(pageRow && withTile && section) {
-            id row=pageRow(SAPL(@"settings.pixie.downloads.title",@"Pixie downloads"),^UIViewController *{return [SAPDownloadsSettings new];});
+        id<SAPRetrineSection> more=SAPMoreSection(sections);
+        if(pageRow && withTile && more) {
+            id<SAPRetrineRow> row=pageRow(SAPL(@"settings.pixie.downloads.title",@"Pixie downloads"),^UIViewController *{return [SAPDownloadsSettings new];});
             row=withTile(row,@"arrow.down.circle.fill",UIColor.systemGreenColor);
+            row.value=^NSString *{return @"1.5";};
             if(identify)identify(row,@"page.pixie");
             if(keywords)keywords(row,SAPL(@"settings.pixie.downloads.keywords",@"downloads offline files diagnostics send log"));
-            // Find Privacy by its stable page ID, not its translated heading or the number of warning cards.
-            BOOL placed=NO;
-            for(id group in sections) {
-                if(![group respondsToSelector:@selector(rows)] || ![group respondsToSelector:@selector(setRows:)])continue;
-                NSArray *rows=[group valueForKey:@"rows"];
-                for(id entry in rows) {
-                    if(![entry respondsToSelector:@selector(searchIdentifier)] || ![[entry valueForKey:@"searchIdentifier"] isEqual:@"page.ads"])continue;
-                    [group setValue:[rows arrayByAddingObject:row] forKey:@"rows"];
-                    placed=YES;break;
-                }
-                if(placed)break;
-            }
-            if(!placed) {
-                NSMutableArray *groups=[sections mutableCopy] ?: [NSMutableArray array];
-                [groups insertObject:section(nil,@[row]) atIndex:groups.count ? groups.count-1 : 0];
-                sections=groups;
-            }
+            more.rows=[more.rows arrayByAddingObject:row];
             SAP_TRACE("ui","pixie_rows_added_to_retrine",0,@{@"added_rows":@1,@"root_title":title});
         }else {
-            settingsInstallStatus=@"retrine_row_factories_unavailable";
+            settingsInstallStatus=more?@"retrine_row_factories_unavailable":@"retrine_more_section_unavailable";
         }
     }
     return originalModPageInit(self,selector,title,intro,sections,footer);

@@ -98,6 +98,8 @@ static void traceFieldArriving(UIView *button) {
     sampleField(button, 0);
 }
 
+static const CGFloat kSearchCornerLimit = 26;
+
 static UIView *fieldGlass(UIView *host) {
     UIView *glass = SGGlassAt(host, 0);
     // The listener's material, tint and touch response (Appearance), once per pane: a pass hands back the same one.
@@ -108,20 +110,22 @@ static UIView *fieldGlass(UIView *host) {
     UIUserInterfaceStyle style = SGPageColors ? SGPageColors.style : UIUserInterfaceStyleDark;
     if (glass.overrideUserInterfaceStyle != style) glass.overrideUserInterfaceStyle = style;
     glass.frame = host.bounds;
-    SGShapeGlass(glass, host.bounds.size.height / 2, YES);
+    CGFloat radius = host.bounds.size.height / 2;
+    SGShapeGlass(glass, MIN(radius, kSearchCornerLimit), radius <= kSearchCornerLimit);
     return glass;
 }
 
 static void styleSearchField(UIView *button) {
     CGSize size = button.bounds.size;
-    if (size.width < 200 || size.height < 40 || size.height > 60) return;
+    if (size.width < 200 || size.height < 40) return;
+    if (size.height > 60 && ![button.accessibilityIdentifier isEqual:@"SearchHeaderFind.SearchBar"]) return;
     BOOL styled = [objc_getAssociatedObject(button, &kStyledKey) boolValue];
     if (!styled && !isSearchField(button)) return;
     if (!styled) objc_setAssociatedObject(button, &kStyledKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (sg_searchField != button) sg_searchField = button;
 
     button.layer.backgroundColor = NULL;
-    button.layer.cornerRadius = size.height / 2;
+    button.layer.cornerRadius = MIN(size.height / 2, kSearchCornerLimit);
     button.layer.cornerCurve = kCACornerCurveContinuous;
     SGGlassInteractive(button, fieldGlass(button));
 

@@ -9,6 +9,7 @@ CGColorRef (*SGBackgroundPaint)(CALayer *, CGColorRef);
 static NSMapTable<UIView *, SGAppBackgroundView *> *hosts;
 static NSMapTable<UIView *, id> *fills;
 static NSHashTable<UIView *> *decorations;
+static NSMapTable<UIView *, NSNumber *> *returning;
 static BOOL updating;
 
 @interface SGBackgroundSizing : NSObject
@@ -104,11 +105,16 @@ static BOOL candidate(UIView *view, CGColorRef color) {
 }
 
 static BOOL participating(UIView *view) {
-    for (UIView *v = view; v; v = v.superview) {
-        if (excluded(v) || decoration(v)) return NO;
-        if ([hosts objectForKey:v]) return YES;
-    }
-    return NO;
+    if (!view) return NO;
+    // Siblings arriving before their parent can share its path only until the parent's own callback.
+    NSNumber *checked = updating ? [returning objectForKey:view] : nil;
+    if (checked.boolValue) return YES;
+    // Before a page's first attachment, there is no host. Don't ask every ancestor
+    // for its accessibility metadata for each surface painted during construction.
+    if (![hosts objectForKey:view] && !participating(view.superview)) return NO;
+    if (excluded(view) || decoration(view)) return NO;
+    if (checked) [returning setObject:@YES forKey:view];
+    return YES;
 }
 
 // Auto Layout can attach a painted list or wrapper before it has a height. A hairline
@@ -122,15 +128,21 @@ static BOOL readyToClear(UIView *view) {
     return NO;
 }
 
+static void saveFill(UIView *view, CGColorRef color) {
+    if (color) [fills setObject:(__bridge id)color forKey:view];
+    else [fills removeObjectForKey:view];
+    objc_setAssociatedObject(view, &fills, (__bridge id)color, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 static CGColorRef repaint(CALayer *layer, CGColorRef color) {
     if (updating) return color;
     UIView *view = (id)layer.delegate;
     if (![view isKindOfClass:UIView.class] || view.layer != layer) return color;
     if (candidate(view, color) && participating(view) && readyToClear(view)) {
-        [fills setObject:(__bridge id)color forKey:view];
+        saveFill(view, color);
         return NULL;
     }
-    [fills removeObjectForKey:view];
+    if ([fills objectForKey:view]) saveFill(view, NULL);
     return color;
 }
 
@@ -143,7 +155,7 @@ static void bind(UIView *view) {
     } else {
         CGColorRef color = view.layer.backgroundColor;
         if (candidate(view, color) && readyToClear(view)) {
-            [fills setObject:(__bridge id)color forKey:view];
+            saveFill(view, color);
             view.layer.backgroundColor = NULL;
         }
     }
@@ -166,7 +178,7 @@ static void restore(UIView *view) {
     stopSizing(view.layer);
     id fill = [fills objectForKey:view];
     if (fill) {
-        [fills removeObjectForKey:view];
+        saveFill(view, NULL);
         if (!view.layer.backgroundColor) view.layer.backgroundColor = (__bridge CGColorRef)fill;
     }
     if ([decorations containsObject:view]) {
@@ -210,22 +222,42 @@ static void scan(UIView *view, BOOL inside) {
     for (UIView *child in view.subviews) scan(child, inside);
 }
 
+static BOOL canHost(UIView *view) {
+    for (UIView *v = view.superview; v; v = v.superview)
+        if (excluded(v) || SGBrowsingPage(v)) return NO;
+    return YES;
+}
+
 static void moved(UIView *view) {
     if (updating || !NSThread.isMainThread || [view isKindOfClass:UILabel.class] || [view isKindOfClass:UIImageView.class]) return;
     updating = YES;
-    restore(view);
-    if (view.window && !excluded(view)) {
+    if (!view.window) {
+        if (SGNativeUI()) restore(view);
+        else {
+            stopSizing(view.layer);
+            [returning setObject:@NO forKey:view];
+        }
+    } else {
+        BOOL returningPage = [returning objectForKey:view] != nil;
+        [returning removeObjectForKey:view];
+        BOOL hosted = [hosts objectForKey:view] != nil;
+        BOOL allowed = !excluded(view);
+        BOOL page = allowed && ![view isKindOfClass:UIScrollView.class] && SGBrowsingPage(view);
+        BOOL root = page && canHost(view);
+        BOOL veil = allowed && pageVeil(view) && participating(view.superview);
+        if (hosted && !root && !veil) {
+            // Children may already have seen the old host before it moved into an excluded subtree.
+            SGForEachView(view, ^(UIView *child) { restore(child); });
+        }
         // A switcher child arrives with its list already painted, without a fresh UIView callback for every descendant.
-        if ((searchSwitcher(view.superview) || pageVeil(view)) && participating(view.superview)) {
-            scan(view, YES);
-        } else if (SGBrowsingPage(view) && ![view isKindOfClass:UIScrollView.class]) {
-            BOOL allowed = YES;
-            for (UIView *v = view.superview; v; v = v.superview) {
-                if (excluded(v) || SGBrowsingPage(v)) { allowed = NO; break; }
-            }
-            if (allowed) scan(view, NO);
-            else if (participating(view.superview)) scan(view, YES);
-        } else if ((decoration(view) || candidate(view, view.layer.backgroundColor)) && participating(view.superview)) bind(view);
+        if (root || veil) {
+            if (hosted) bind(view);
+            else scan(view, veil);
+        } else if (allowed && (searchSwitcher(view.superview) || (page && (!returningPage || hosted))) && participating(view.superview)) scan(view, YES);
+        else if (allowed && (decoration(view) || candidate(view, SGBackgroundUnderlyingFill(view))) && participating(view.superview)) {
+            if ([fills objectForKey:view] && SGKeepsColor(view)) restore(view);
+            bind(view);
+        } else if ([fills objectForKey:view] || [decorations containsObject:view]) restore(view);
     }
     updating = NO;
 }
@@ -241,6 +273,7 @@ static void moved(UIView *view) {
 
 static void stop(void) {
     SGBackgroundPaint = NULL;
+    [returning removeAllObjects];
     for (CALayer *layer in awaitingSize.allObjects) stopSizing(layer);
     for (UIView *view in fills.keyEnumerator.allObjects) restore(view);
     for (UIView *view in decorations.allObjects) restore(view);
@@ -260,9 +293,10 @@ static void reconcile(void) {
     }
     if (SGBackgroundPaint) { refreshAll(); return; }
     if (!hosts) {
-        hosts = [NSMapTable weakToStrongObjectsMapTable];
-        fills = [NSMapTable weakToStrongObjectsMapTable];
+        hosts = [NSMapTable weakToWeakObjectsMapTable];
+        fills = [NSMapTable weakToWeakObjectsMapTable];
         decorations = [NSHashTable weakObjectsHashTable];
+        returning = [NSMapTable weakToStrongObjectsMapTable];
         awaitingSize = [NSHashTable weakObjectsHashTable];
         sizing = [SGBackgroundSizing new];
         %init(SGBackgroundAttachments);

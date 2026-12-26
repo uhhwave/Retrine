@@ -63,6 +63,11 @@ extension_plist "$ROOT/extension/LiveActivity" "$APPEX"
 # The taps', the shortcuts' and the controls' intents run inside Spotify, so Spotify's metadata has to
 # name them too, under the module the tweak compiles them in (Theos names it after the tweak instance).
 metadata spotifyglass 16.0 "$OUT/app" "$SHARED" "$SHORTCUTS"
+for locale in "$ROOT"/extension/LiveActivity/*.lproj; do
+  mkdir -p "$APPEX/${locale##*/}" "$OUT/app/${locale##*/}"
+  cp "$locale/RetrineDJ.strings" "$APPEX/${locale##*/}/"
+  cp "$locale"/{RetrineDJ,AppShortcuts}.strings "$OUT/app/${locale##*/}/"
+done
 
 if [[ "$HOST_PLIST" != --template ]]; then codesign -f -s - "$APPEX" >/dev/null 2>&1; fi
 

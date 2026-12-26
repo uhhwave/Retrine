@@ -33,7 +33,6 @@
 // The size of the words and the room between lines are the Lyrics page's (LyricsLook.h). The lines stand the Music
 // app's 32 pt in from the sides, as the player's title and bar do (Redesigned/Player/Player.h, SGRPlayerSideMargin).
 static const CGFloat kMargin = 32;
-static const CGFloat kAnchor = 0.28;   // where the sung line rests, as a share of the height
 // In the player, the Music app's: its translation button and Sing's slider are 38 pt across and stand 32 pt over the
 // bottom of its lyrics view, as measured on its player.
 static const CGFloat kPlayerExtrasSide = 38, kPlayerExtrasBottom = 32;
@@ -170,6 +169,7 @@ static char kExtrasGlassKey;
     for (NSNotificationName name in @[SGPlayerSpeedDidChangeNotification, SGPlayerSilenceTrimmedNotification, SGSingChangedNotification])
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(playbackClockChanged:) name:name object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(stir) name:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(voiceOverChanged) name:UIAccessibilityVoiceOverStatusDidChangeNotification object:nil];
     // A translator switched on or off on the Lyrics page leaves or joins the menu.
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(offerExtras) name:SGLyricsTranslationServiceSettingsDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(pinChanged:) name:SGLyricsPinDidChangeNotification object:nil];
@@ -247,8 +247,6 @@ static char kExtrasGlassKey;
     free(_breaks);
 }
 
-// The Lyrics page's look: the size and the room are the lines' layout, the blur their placing, the glow
-// and the wave every held word's, so a change is the song measured again in it and crossfaded over.
 - (void)takeLook {
     SGRLyricsLook look = SGRLyricsLookNow();
     // The size chosen for the place the view shows in, the look's own until one is.
@@ -259,7 +257,6 @@ static char kExtrasGlassKey;
     _maxBlur = kMaxBlur * look.blur;
     _anchor = look.anchor;
     _contextRadius = look.context == SGRLyricsContextCompact ? 1 : look.context == SGRLyricsContextBalanced ? 3 : NSIntegerMax;
-    SGRKaraokeSetWordScales(look.glow, look.wave);
 }
 
 - (void)playerPaletteChanged:(NSNotification *)note {
@@ -659,10 +656,16 @@ static char kTranslationCoverContext;
     [self stir];
     _plain = NO;
     _lines = nil;
+    _reconciled = nil;
     _builtWidth = 0;
     [self creditTo:nil];
     [self dropMeasuredLines];
     [self offerExtras];
+}
+
+- (void)voiceOverChanged {
+    _placedHeight = 0;
+    [self setNeedsLayout];
 }
 
 // The host supplies the default. User positions stay inside its lyrics viewport.
@@ -673,7 +676,7 @@ static char kTranslationCoverContext;
         CGFloat center = _anchor == SGRLyricsAnchorCenter ? 0.5 : 1.0 / 3;
         return MAX(height * kEdgeFade, height * center - _font.lineHeight / 2);
     }
-    return _anchorTop > 0 ? _anchorTop : self.bounds.size.height * kAnchor;
+    return _anchorTop > 0 ? _anchorTop : SGRKaraokeAnchorIn(self.bounds.size.height);
 }
 
 #if SG_CLOVER

@@ -158,23 +158,21 @@ static void besideResizable(UIView *root, CGFloat width) {
     HARNESS_CHECK(self.cardCover.accessibilityElementsHidden == self.cardAccessibilityHidden);
 }
 - (void)checkPhoneFrames {
-    // Independent pre-beside captures, not the current implementation with its setting off.
-    // The README records the source commit and fixture environment.
-    static const CGRect album[][8] = {
-        {{0,0,430,486.67}, {0,0,430,412}, {20,342,390,27}, {160,371,111,24},
-         {20,399,390,15}, {77,430,48,48}, {141,430,148,48}, {305,430,48,48}},
-        {{0,0,390,486.67}, {0,0,390,412}, {20,342,350,27}, {140,371,111,24},
-         {20,399,350,15}, {57,430,48,48}, {121,430,148,48}, {285,430,48,48}},
-        {{0,0,320,486.67}, {0,0,320,412}, {20,342,280,27}, {105,371,111,24},
-         {20,399,280,15}, {22,430,48,48}, {86,430,148,48}, {250,430,48,48}}
+    static const CGRect album[][9] = {
+        {{0,0,430,575}, {0,0,430,412}, {20,424,390,27}, {160,453,111,24},
+         {20,481,390,16}, {45,513,48,48}, {105,513,160,48}, {277,513,48,48}, {337,513,48,48}},
+        {{0,0,390,535}, {0,0,390,412}, {20,384,350,27}, {140,413,111,24},
+         {20,441,350,16}, {25,473,48,48}, {85,473,160,48}, {257,473,48,48}, {317,473,48,48}},
+        {{0,0,320,486.67}, {0,0,320,412}, {20,314,280,27}, {105,343,111,24},
+         {20,371,280,16}, {20,403,48,48}, {80,403,100,48}, {192,403,48,48}, {252,403,48,48}}
     };
-    static const CGRect playlist[][9] = {
-        {{0,266.67,430,178.33}, {0,0,430,305}, {20,-18,390,27}, {160,11,111,24},
-         {20,39,390,15}, {20,132,390,32}, {77,70,48,48}, {141,70,148,48}, {305,70,48,48}},
-        {{0,266.67,390,178.33}, {0,0,390,305}, {20,-18,350,27}, {140,11,111,24},
-         {20,39,350,15}, {20,132,350,32}, {57,70,48,48}, {121,70,148,48}, {285,70,48,48}},
-        {{0,266.67,320,178.33}, {0,0,320,305}, {20,-18,280,27}, {105,11,111,24},
-         {20,39,280,15}, {20,132,280,32}, {22,70,48,48}, {86,70,148,48}, {250,70,48,48}}
+    static const CGRect playlist[][10] = {
+        {{0,266.67,430,178.33}, {0,0,430,304}, {20,-19,390,27}, {160,10,111,24},
+         {20,38,390,16}, {20,132,390,32}, {45,70,48,48}, {105,70,160,48}, {277,70,48,48}, {337,70,48,48}},
+        {{0,266.67,390,178.33}, {0,0,390,304}, {20,-19,350,27}, {140,10,111,24},
+         {20,38,350,16}, {20,132,350,32}, {25,70,48,48}, {85,70,160,48}, {257,70,48,48}, {317,70,48,48}},
+        {{0,266.67,320,178.33}, {0,0,320,304}, {20,-19,280,27}, {105,10,111,24},
+         {20,38,280,16}, {20,132,280,32}, {20,70,48,48}, {80,70,100,48}, {192,70,48,48}, {252,70,48,48}}
     };
     CGFloat width = self.info.bounds.size.width;
     HARNESS_CHECK(width == 430 || width == 390 || width == 320);
@@ -182,7 +180,13 @@ static void besideResizable(UIView *root, CGFloat width) {
     BOOL isAlbum = [self.kind isEqualToString:@"Album"];
     const CGRect *expected = isAlbum ? album[variant] : playlist[variant];
     NSArray<NSValue *> *actual = self.frames;
-    HARNESS_CHECK(actual.count == (isAlbum ? 8 : 9));
+    HARNESS_CHECK(actual.count == (isAlbum ? 9 : 10));
+    if (isAlbum) {
+        UIView *art = [self.hero valueForKey:@"extension"] ?: [self.hero valueForKey:@"picture"];
+        CGRect square = [art convertRect:art.bounds toView:self.info];
+        HARNESS_CHECK(CGRectEqualToRect(square, CGRectMake(68, 114, width - 136, width - 136)));
+        HARNESS_CHECK(CGRectGetMinY(actual[2].CGRectValue) - CGRectGetMaxY(square) == 16);
+    }
     for (NSUInteger i = 0; i < actual.count; i++) {
         CGRect a = actual[i].CGRectValue, e = expected[i];
         if (fabs(a.origin.x-e.origin.x) >= 0.01 || fabs(a.origin.y-e.origin.y) >= 0.01 ||

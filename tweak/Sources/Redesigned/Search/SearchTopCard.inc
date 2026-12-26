@@ -4,6 +4,29 @@ static const CGFloat kTallestRow = 70;
 static const NSInteger kLastRowLookedAt = 10;
 static char kSuggestionsKey, kTopKey;
 
+@interface SGRSearchResultAlbum : NSObject
++ (NSArray<NSString *> *)albumIn:(UIView *)element;
+@end
+
+static SGRRestingCover *albumOf(UICollectionViewCell *cell) {
+    UIView *element = SGFirstView(cell.contentView, ^BOOL(UIView *view) { return SGClassNamed(view.class, @"11ElementView"); });
+    NSArray<NSString *> *album = element ? [SGRSearchResultAlbum albumIn:element] : nil;
+    if (!album) return nil;
+    SGRRestingCover *cover = [SGRRestingCover new];
+    cover.movesOnNextPage = YES;
+    cover.link = album[0];
+    cover.title = album[1];
+    cover.artist = album[2];
+    return cover;
+}
+
+static CGRect cardColumn(CGRect bounds) {
+    CGFloat width = MIN(bounds.size.width, SGRHeaderColumn);
+    bounds.origin.x += round((bounds.size.width - width) / 2);
+    bounds.size.width = width;
+    return bounds;
+}
+
 static BOOL isTopResult(UICollectionView *list, NSIndexPath *path, BOOL suggestion) {
     if (!path || path.section != 0 || path.item > kLastRowLookedAt) return NO;
     if (!autocomplete(list)) return [list.accessibilityIdentifier isEqual:@"search.results"] && path.item == 0;
@@ -71,6 +94,7 @@ static BOOL readText(SGRSearchCard *card) {
     NSString *title = lines.firstObject, *under = lines.count > 1 ? lines[1] : @"";
     NSArray *read = @[title, under, @(explicitMark)];
     if ([read isEqualToArray:card.read]) return YES;
+    SGRRestingCoversMoved();
     card.read = read;
     card.largeTitle.text = title;
     NSMutableAttributedString *subtitle = [[NSMutableAttributedString alloc] initWithString:under];
@@ -93,7 +117,8 @@ static UIFont *searchFont(UIFontTextStyle style, UIFontWeight weight) {
 static BOOL layoutCard(UICollectionViewCell *cell, SGRSearchCard *card, CGFloat natural) {
     UIView *content = cell.contentView;
     CGSize size = cell.bounds.size;
-    CGRect held = CGRectMake(kCardInset, round((size.height - natural) / 2), size.width - 2 * kCardInset, natural);
+    CGRect columnBounds = cardColumn(cell.bounds);
+    CGRect held = CGRectMake(columnBounds.origin.x + kCardInset, round((size.height - natural) / 2), columnBounds.size.width - 2 * kCardInset, natural);
     if (!card.holding || !CGRectEqualToRect(content.frame, held)) {
         if (!card.holding) card.resizing = content.autoresizingMask;
         card.holding = YES;

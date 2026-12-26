@@ -30,7 +30,6 @@ static const CGFloat kOverscroll = 600;
 //
 // Sampled off the design: #0B4110 at the top of the screen, level behind the header, gone by 390pt,
 // which is Medium at Medium. The other seven colors are that one taken around the wheel.
-static const uint32_t kTints[] = {0x0B4110, 0x0B4138, 0x0B2B41, 0x160B41, 0x330B41, 0x410B2E, 0x410B10, 0x412A0B};
 static const CGFloat kStrengths[] = {0.62, 1.0, 1.45};
 // 0 stands for the whole screen, which is only known once the page has been laid out.
 static const CGFloat kHeights[] = {260, 390, 560, 0};
@@ -208,7 +207,7 @@ static void layoutFeedGradient(UIView *page) {
     if (!SGNativeUI() || !SGFlag(SGKeyHomeGradient, NO)) return;
     SGObserveNativePreferences(^{
         gradientHeight = kHeights[clamp(SGHomeChoiceValue(SGHomeChoiceHeight), SGCount(kHeights))];
-        gradientColor = strengthened(kTints[clamp(SGHomeChoiceValue(SGHomeChoiceTint), SGCount(kTints))],
+        gradientColor = strengthened(SGHomeTint(SGHomeChoiceValue(SGHomeChoiceTint), NO),
                                      kStrengths[clamp(SGHomeChoiceValue(SGHomeChoiceStrength), SGCount(kStrengths))]);
     });
     %init;

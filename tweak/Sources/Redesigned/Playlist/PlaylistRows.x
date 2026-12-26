@@ -7,8 +7,7 @@
 // is cleared here rather than left to the Kit's repaint hook, which only hears about a color when Spotify
 // sets it and not when a reused cell already carries one.
 //
-// Spotify's type and its spacing are left alone: the row is 64pt for a title of 18pt, and a larger font of
-// the Kit's would be cut off by the box the element framework measured for it.
+// Spotify measures the text; only the space above and below the cover changes.
 //
 // The pills over the first row (own-playlist/01.txt:33) are a cell of the list: Add, Mix, Notes, Video,
 // Edit, Sort and Name & details. Unless switched off (SGRKeyPlaylistHideCuration), the row is closed up -- ListUXPlatform_LayoutKit.ListLayout gives every
@@ -26,10 +25,22 @@
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Kit/SGRPress.h"
 #import "Playlist.h"
+#import "Redesigned/Album/Album.h"
 #import "Redesigned/Kit/SGRPlayingBarsView.h"
 
 // Under the text rather than the whole row, as the Music app draws it; the trailing end clears the page margin.
 static const CGFloat kHairline = 0.5, kHairlineGap = 12;
+static const CGFloat kArtSide = 48;
+const CGFloat SGRPlaylistTrackHeight = kArtSide + 2 * SGRTrackArtPadding;
+
+@interface SGRMeasuredRow : NSObject
+@property (nonatomic, weak) UIView *row;
+@property (nonatomic) CGFloat width;
+@property (nonatomic, copy) UIContentSizeCategory textSize;
+@end
+@implementation SGRMeasuredRow
+@end
+static char kMeasuredKey;
 
 static char kRowKey, kTrackRowKey, kArtKey, kArtHolderKey, kSubtitleKey, kLineKey, kToolbarKey, kTitleKey;
 
@@ -43,7 +54,7 @@ static void clearSurface(UIView *view) {
 
 // `leading`: how far in from the row's leading edge the line starts; it ends SGRSideMargin short of the trailing edge,
 // both mirrored right to left.
-static void applyHairline(UIView *row, CGFloat leading, BOOL rtl) {
+static void applyHairline(UIView *cell, UIView *row, CGFloat leading, BOOL rtl) {
     CALayer *line = objc_getAssociatedObject(row, &kLineKey);
     if (!line) {
         line = [CALayer layer];
@@ -53,7 +64,7 @@ static void applyHairline(UIView *row, CGFloat leading, BOOL rtl) {
     line.backgroundColor = SGRHairline().CGColor;
     if (line.superlayer != row.layer) [row.layer addSublayer:line];
     CGRect bounds = row.bounds;
-    CGFloat width = MAX(0, bounds.size.width - leading - SGRSideMargin);
+    CGFloat width = MAX(0, cell.bounds.size.width - leading - SGRSideMargin);
     CGRect frame = CGRectMake(rtl ? SGRSideMargin : leading, bounds.size.height - kHairline, width, kHairline);
     if (CGRectEqualToRect(line.frame, frame)) return;
     [CATransaction begin];
@@ -106,7 +117,7 @@ static void fitLine(UIView *cell, const void *key, UIView *row, UILabel *label, 
                     BOOL rtl, UIView *const __strong *marks, NSUInteger count) {
     if (label.numberOfLines == 1 && label.lineBreakMode != NSLineBreakByTruncatingTail)
         label.lineBreakMode = NSLineBreakByTruncatingTail;
-    if (key == &kSubtitleFit && ![label.textColor isEqual:SGRSecondary()]) label.textColor = SGRSecondary();
+    if (key == &kSubtitleFit && ![label.textColor isEqual:SGRPageSecondary()]) label.textColor = SGRPageSecondary();
     CGRect box = [label convertRect:label.bounds toView:row];
     CGFloat width = row.bounds.size.width;
     CGFloat start = rtl ? width - CGRectGetMaxX(box) : CGRectGetMinX(box);
@@ -145,7 +156,9 @@ static BOOL applyRow(UIView *cell) {
 
     // From the leading edge: right to left the artwork is on the right and the text ends at its left edge.
     BOOL rtl = row.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
-    CGFloat leading = SGRSideMargin + 48 + kHairlineGap;
+    CGFloat leading = SGRSideMargin + kArtSide + kHairlineGap;
+    if (UIContentSizeCategoryIsAccessibilityCategory(cell.traitCollection.preferredContentSizeCategory))
+        [row layoutIfNeeded];
     UIView *art = SGRFindByIdentifier(row, @"Encore.ImageView", &kArtKey) ?: artHolderIn(row);
     if (art) {
         if (art.layer.cornerRadius != SGRRadiusThumb) {
@@ -159,6 +172,7 @@ static BOOL applyRow(UIView *cell) {
 
     UIView *subtitle = SGRFindByIdentifier(row, @"Track.Row.Content.Subtitle", &kSubtitleKey);
     UIView *title = SGRFindByIdentifier(row, @"Track.Row.Content.Title", &kTitleKey);
+    SGRRowPlaceMore(row, title);
     UIView *menu = SGRFindByIdentifier(row, @"Components.UI.ContextMenuButton*", NULL);
     CGFloat end = row.bounds.size.width - SGRSideMargin;
     if (menu && SGRVisibleThroughRow(menu, row)) {
@@ -178,7 +192,7 @@ static BOOL applyRow(UIView *cell) {
         if (detail) fitLine(cell, &kSubtitleFit, row, detail, leading, end, rtl, marks, count);
     }
 
-    applyHairline(row, leading, rtl);
+    applyHairline(cell, row, leading, rtl);
     return YES;
 }
 
@@ -216,12 +230,32 @@ static void updateBars(UIView *cell, UIView *row) {
     updateBars(cell, track);
     SGRClearCellPaint(cell);
     // A track row is not the curation row, so only the other cells are searched for its toolbar.
-    if (!applyRow(cell)) SGRPlaylistTakeCuration(cell);
+    if (!applyRow(cell)) {
+        SGRPlaylistTakeCuration(cell);
+        SGRLiftGrays(cell);
+    }
 }
 
 - (UICollectionViewLayoutAttributes *)preferredLayoutAttributesFittingAttributes:(UICollectionViewLayoutAttributes *)attributes {
+    UIView *cell = (UIView *)self;
+    UIView *row = SGRListRowIn(cell);
+    BOOL padded = row && SGRSetRowPadding(row, SGRTrackArtPadding);
+    UIContentSizeCategory size = cell.traitCollection.preferredContentSizeCategory;
+    SGRMeasuredRow *measured = objc_getAssociatedObject(cell, &kMeasuredKey);
+    if (!padded && row && measured.row == row && fabs(measured.width - attributes.size.width) < 0.5 &&
+        fabs(attributes.size.height - SGRPlaylistTrackHeight) < 0.5 && [measured.textSize isEqualToString:size] &&
+        !UIContentSizeCategoryIsAccessibilityCategory(size)) return attributes;
     UICollectionViewLayoutAttributes *result = %orig;
-    if (!sg_hideCuration || !SGRFindByIdentifier((UIView *)self, SGRPlaylistCurationIdentifier, &kToolbarKey)) return result;
+    BOOL track = row && rowIn(cell);
+    SGRMeasuredRow *now = nil;
+    if (track && fabs(result.size.height - SGRPlaylistTrackHeight) < 0.5) {
+        now = [SGRMeasuredRow new];
+        now.row = row;
+        now.width = result.size.width;
+        now.textSize = size;
+    }
+    objc_setAssociatedObject(cell, &kMeasuredKey, now, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!sg_hideCuration || track || !SGRFindByIdentifier(cell, SGRPlaylistCurationIdentifier, &kToolbarKey)) return result;
     result.size = CGSizeMake(result.size.width, 0);
     ((UIView *)self).clipsToBounds = YES;
     static dispatch_once_t once;
@@ -234,6 +268,7 @@ static void updateBars(UIView *cell, UIView *row) {
     SGRBarsRowMoved((UIView *)self);
 }
 - (void)prepareForReuse {
+    objc_setAssociatedObject(self, &kMeasuredKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     restoreFit((UIView *)self, &kTitleFit);
     restoreFit((UIView *)self, &kSubtitleFit);
     SGRFieldForgetTrack((UIView *)self);

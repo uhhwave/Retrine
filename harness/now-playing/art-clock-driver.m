@@ -30,17 +30,17 @@ static void artHandler(dispatch_source_t source, dispatch_block_t block) {
 #import <UIKit/UIKit.h>
 #import <stdatomic.h>
 #import "Core/SGFileHash.h"
-NSUInteger harnessArtworkHashes;
+atomic_uint harnessReadingHashes;
 atomic_uint harnessArtworkPNGEncodes;
-static NSString *countArtworkHash(NSData *data) {
-    harnessArtworkHashes++;
+static NSString *countReadingHash(NSData *data, const char *caller) {
+    if (!strcmp(caller, "readingKey")) atomic_fetch_add(&harnessReadingHashes, 1);
     return SGDataSHA256(data);
 }
 __attribute__((unused)) static NSData *countArtworkPNG(UIImage *image) {
     atomic_fetch_add(&harnessArtworkPNGEncodes, 1);
     return UIImagePNGRepresentation(image);
 }
-#define SGDataSHA256 countArtworkHash
+#define SGDataSHA256(data) countReadingHash(data, __func__)
 #define UIImagePNGRepresentation countArtworkPNG
 #include "LyricsArtwork.m"
 

@@ -6,6 +6,11 @@
 #import "Shared/ListeningStats/SGPlayLog.h"
 #import "Shared/ListeningStats/SGTopCharts.h"
 #import "Shared/ListeningStats/SGRecap.h"
+#import "Shared/ListeningStats/SGTimes.h"
+#import "Shared/ListeningStats/SGOtherPlays.h"
+#import "Shared/AdBlock/Protobuf.h"
+#include <math.h>
+#include <stdlib.h>
 #include <sys/resource.h>
 #include <signal.h>
 #include <sys/clonefile.h>
@@ -710,6 +715,307 @@ static void localHistoryChecks(NSString *dir, NSArray<SGPlay *> *existing) {
     CHECK(done && corrupt.loadError != nil, "async TSV load: corrupt encoding is an explicit error, not empty history");
 }
 
+static void historicalRanks(int64_t now, int64_t day) {
+    NSMutableArray<SGPlay *> *plays = [NSMutableArray array];
+    srand(7);
+    for (int i = 0; i < 6000; i++) {
+        double ago = (rand() % 730000) / 1000.0;
+        NSString *title = [NSString stringWithFormat:@"T%d", (int)(pow(rand() / (double)RAND_MAX, 2) * 60 + ago / 40)];
+        [plays addObject:play(now - (int64_t)(ago * day), 60000 + rand() % 200000, title,
+                              [@"A" stringByAppendingString:[title substringToIndex:2]], [@"L" stringByAppendingString:title])];
+    }
+    NSUInteger asked = 0, wrong = 0;
+    for (NSNumber *length in @[@7, @30, @365, @0]) {
+        NSInteger days = length.integerValue;
+        SGSpan span = {days ? now - days * day : INT64_MIN, INT64_MAX};
+        SGStats *stats = SGStatsOver(plays, days, span, now, 10, NO);
+        for (NSUInteger i = 0; i < stats.days.count; i++) @autoreleasepool {
+            int64_t then = stats.days[i].longLongValue;
+            // A plain, untruncated list sees only the history available at that instant.
+            SGStats *shown = SGStatsBetween(plays, days ? then - days * day : INT64_MIN, then + 1, NSUIntegerMax);
+            for (NSArray *pair in @[@[stats.tracks, shown.tracks], @[stats.artists, shown.artists], @[stats.albums, shown.albums]]) {
+                NSArray<SGStatEntry *> *previous = pair[1];
+                for (SGStatEntry *entry in pair[0]) {
+                    NSUInteger rank = 0, count = 0;
+                    for (NSUInteger j = 0; j < previous.count; j++) {
+                        if (![previous[j].name isEqual:entry.name]) continue;
+                        rank = j + 1;
+                        count = previous[j].plays;
+                        break;
+                    }
+                    asked++;
+                    if (entry.places.count != stats.days.count || entry.valuesThen.count != stats.days.count ||
+                        entry.places[i].unsignedIntegerValue != rank || entry.valuesThen[i].unsignedIntegerValue != count) wrong++;
+                }
+            }
+        }
+        BOOL current = stats.tracks.count > 0;
+        for (NSUInteger i = 0; i < stats.tracks.count; i++) {
+            SGStatEntry *entry = stats.tracks[i];
+            current &= entry.places.lastObject.unsignedIntegerValue == i + 1 &&
+                       entry.valuesThen.lastObject.unsignedIntegerValue == entry.plays;
+        }
+        CHECK(current, "places: final ranks and counts match the current %ld-day list (0 = all time)", (long)days);
+    }
+    CHECK(asked > 900 && !wrong, "places: %lu historical ranks and counts checked, %lu wrong", (unsigned long)asked, (unsigned long)wrong);
+}
+
+static void movementChecks(void) {
+    int64_t now = 1800000000, day = 86400;
+    NSMutableArray *plays = [NSMutableArray array];
+    void (^heard)(NSString *, double, int) = ^(NSString *title, double ago, int count) {
+        for (int i = 0; i < count; i++)
+            [plays addObject:play(now - (int64_t)(ago * day) - i * 300, 200000 + ago, title, title, @"Album")];
+    };
+    heard(@"Old", 100, 1);
+    heard(@"Faller", 10.5, 9);
+    for (int d = 0; d < 14; d++) heard(@"Steady", d + .5, 1);
+    heard(@"Riser", 8.5, 2);
+    heard(@"Riser", 2.5, 8);
+    heard(@"Newcomer", 1.5, 3);
+    SGSpan span = {now - 7 * day, INT64_MAX};
+    SGStats *week = SGStatsOver(plays, 7, span, now, 25, NO);
+    CHECK(week.days.count == 8 && week.days.firstObject.longLongValue == now - 7 * day && week.tracks.count == 3,
+          "places: week starts seven days ago; expired tracks leave the list");
+    CHECK(([week.tracks[0].places isEqual:@[@3,@3,@3,@3,@2,@1,@1,@1]] &&
+           [week.artists[1].valuesThen isEqual:@[@7,@7,@7,@7,@7,@7,@7,@7]] &&
+           [week.albums[2].places isEqual:@[@0,@0,@0,@0,@0,@0,@3,@3]]),
+          "places: rising track, steady artist and new album keep daily ranks and counts");
+    [plays removeAllObjects];
+    for (int d = 0; d < 20; d++) {
+        for (int i = 0; i < 3; i++) [plays addObject:play(now - d * day - i * 300, 60000, @"Short", @"S", @"")];
+        if (d < 5) [plays addObject:play(now - d * day - 1000, 900000, @"Long", @"L", @"")];
+    }
+    SGStats *byTime = SGStatsOver(plays, 7, span, now, 5, YES);
+    CHECK(([byTime.tracks[0].places isEqual:@[@0,@0,@0,@2,@1,@1,@1,@1]] &&
+           byTime.tracks[0].valuesThen.lastObject.longLongValue == 4500000 &&
+           [SGStatsOver(plays, 7, span, now, 5, NO).tracks[0].name isEqual:@"Short"]),
+          "places: sorting by time changes both ranking and chart values");
+    SGStats *early = SGStatsOver(plays, 0, (SGSpan){INT64_MIN,INT64_MAX}, now, 25, NO);
+    CHECK(!early.days.count && early.daysFrom > now && early.tracks.count == 2, "places: insufficient history leaves the top list intact");
+    [plays addObject:play(now - 800 * day, 60000, @"First", @"F", @"")];
+    [plays addObject:play(now + 120, 60000, @"Ahead", @"A", @"")];
+    SGStats *all = SGStatsOver(plays, 0, (SGSpan){INT64_MIN, INT64_MAX}, now, 25, NO);
+    CHECK(all.days.count == 13 && all.tracks[2].places.lastObject.integerValue == 3, "places: all-time chart includes clock rollback on the final date");
+    [plays removeAllObjects];
+    heard(@"Long ago", 400, 20);
+    heard(@"Back", 4.5, 3);
+    heard(@"Back", .5, 3);
+    SGStats *back = SGStatsOver(plays, 7, span, now, 5, NO);
+    CHECK(back.days.count == 5 && ![back.tracks.firstObject.places containsObject:@0], "places: a long break starts the chart at the first new play");
+    [plays removeAllObjects];
+    SGStats *empty = SGStatsOver(plays, 7, span, now, 5, NO);
+    CHECK(!empty.days.count && !empty.daysFrom && !empty.tracks.count, "places: empty history promises no date");
+    for (int i = 0; i < 400; i++) [plays addObject:play(now - 5 * day + i * day / 2, 60000, @"Daily", @"D", @"")];
+    for (NSNumber *length in @[@7, @30, @365, @0]) {
+        NSInteger days = length.integerValue;
+        SGStats *(^asOf)(int64_t) = ^SGStats *(int64_t then) {
+            SGSpan window = {days ? then - days * day : INT64_MIN, then + 1};
+            return SGStatsOver(plays, days, window, then, 5, NO);
+        };
+        SGStats *start = asOf(now);
+        CHECK(start.tracks.firstObject.plays && !start.tracks.firstObject.places.count && !start.days.count &&
+              start.daysFrom > now && !asOf(start.daysFrom - 3600).days.count && asOf(start.daysFrom).days.count >= 3,
+              "places: %ld-day chart opens on the promised date, not an hour before", (long)days);
+    }
+    historicalRanks(now, day);
+}
+
+static void timesChecks(void) {
+    NSCalendar *cal = [NSCalendar calendarWithIdentifier:NSCalendarIdentifierGregorian];
+    cal.timeZone = [NSTimeZone timeZoneWithName:@"Europe/Prague"];
+    int64_t now = unixOf(@"2026-12-24T15:30:00+01:00");
+    SGSpan seven = SGSpanOfPastDays(7, now, cal), before = SGSpanBefore(seven, now, cal);
+    CHECK(seven.from == unixOf(@"2026-12-18T00:00:00+01:00") && before.from == unixOf(@"2026-12-11T00:00:00+01:00") &&
+          before.to == unixOf(@"2026-12-17T15:30:00+01:00"), "rolling comparison cuts the earlier week at the same local time");
+    SGSpan picked = SGSpanOfDays(unixOf(@"2026-03-01T15:30:00+01:00"), unixOf(@"2026-03-31T12:00:00+02:00"), cal);
+    CHECK(picked.to == unixOf(@"2026-04-01T00:00:00+02:00") && SGSpanBefore(picked, now, cal).from == unixOf(@"2026-01-29T00:00:00+01:00"),
+          "chosen dates include their whole last day across spring DST");
+    NSArray *fall = @[dated(@"2026-10-25T02:05:00+02:00", 60000), dated(@"2026-10-25T02:05:00+01:00", 60000)];
+    int64_t autumn = unixOf(@"2026-10-27T12:00:00+01:00");
+    SGTimes *times = SGTimesOver(fall, SGSpanOfPastDays(7, autumn, cal), autumn, cal);
+    CHECK(times.parts.count == 7 && times.parts[4].ms == 120000 && times.hours[2].integerValue == 120000, "both fall-back hours belong to one day and hour");
+    NSMutableArray *daily = [NSMutableArray array];
+    for (int i = 0; i < 61; i++) [daily addObject:play(now - 3600 - i * 86400, 60000, @"Song", @"Artist", @"Record")];
+    SGSpan month = SGSpanOfPastDays(30, now, cal);
+    times = SGTimesOver(daily, month, now, cal);
+    CHECK(times.compared && times.playsBefore == 30 && times.msBefore == 1800000 && times.parts.count == 30 &&
+          [[times.weekdays valueForKeyPath:@"@sum.self"] integerValue] == 420000, "weekday averages and a complete 30-day comparison");
+    CHECK(!SGTimesOver([daily subarrayWithRange:NSMakeRange(0, 45)], month, now, cal).compared,
+          "insufficient prior history does not imply a zero comparison");
+    cal.timeZone = [NSTimeZone timeZoneWithName:@"Asia/Kathmandu"];
+    NSArray *nepal = @[dated(@"2026-03-01T18:14:00Z", 40000), dated(@"2026-03-01T18:16:00Z", 60000)];
+    int64_t midnight = unixOf(@"2026-03-01T18:30:00Z");
+    times = SGTimesOver(nepal, SGSpanOfPastDays(1, midnight, cal), midnight, cal);
+    CHECK(times.hours[0].integerValue == 60000 && !times.hours[23].integerValue, "today respects a 45-minute time-zone offset");
+    SGPlay *song = play(now - 120, 40000, @"Song", @"Tyler, The Creator", @"Single");
+    song.uri = @"spotify:track:known";
+    NSArray *history = @[song, play(now, 70000, @"song", @"Tyler, The Creator", @"Record"),
+        play(now - 90, 40000, @"Else", @"Tyler, The Creator", @"Record"),
+        play(now - 86400, 90000, @"Song", @"Other", @"Record")];
+    SGOneStats *one = SGStatsOfOne(history, SGChartKindSongs, song.uri, @"Renamed", @"Guest", now, cal);
+    CHECK(one.plays == 2 && one.ms == 110000 && one.first == now - 120 && one.last == now && one.since == now - 86400 &&
+          one.parts.firstObject.plays == 2, "one track merges releases by recorded credit and excludes namesakes");
+    one = SGStatsOfOne(history, SGChartKindAlbums, @"spotify:album:record", @"Record", @"Album • Tyler, The Creator, Guest", now, cal);
+    CHECK(one.plays == 2 && one.tracks.count == 2, "album menu resolves a comma in the first artist's name");
+    one = SGStatsOfOne(history, SGChartKindArtists, nil, @"Tyler, The Creator", nil, now, cal);
+    CHECK(one.plays == 3 && one.tracks.count == 2 && one.tracks[0].plays == 2, "artist page ranks its own songs");
+}
+
+static SGPBField *message(uint32_t field, NSArray *children) {
+    return SGPBBytes(field, SGPBSerialize(children));
+}
+
+static SGPBField *item(NSString *uri, int64_t at, NSString *type) {
+    return message(3, @[SGPBString(1, uri), message(2, @[SGPBVarint(2, at * 1000), message(11, @[SGPBString(1, type)])])]);
+}
+
+typedef struct { double skips, pauses, repeats; BOOL marks; } ListeningHabits;
+
+static void twoDevices(NSString *dir, const char *scenario, ListeningHabits habits, BOOL enforce) {
+    NSURL *file = [NSURL fileURLWithPath:[dir stringByAppendingPathComponent:NSUUID.UUID.UUIDString]];
+    SGOtherPlays *store = [[SGOtherPlays alloc] initWithURL:file];
+    // Private equivalent of srand48(526), shared by the four upstream scenarios.
+    unsigned short seed[] = {0x330e, 526, 0};
+    unsigned short *state = seed;
+    double (^between)(double, double) = ^double(double low, double high) {
+        return low + (high - low) * erand48(state);
+    };
+    double lengths[400];
+    NSMutableDictionary *names = [NSMutableDictionary dictionary];
+    for (int i = 0; i < 400; i++) {
+        lengths[i] = floor(between(120, 300));
+        NSString *title = [NSString stringWithFormat:@"s%d", i];
+        names[[@"spotify:track:" stringByAppendingString:title]] = @[title, @"Singer", @"Record", @((int64_t)lengths[i] * 1000)];
+    }
+    NSMutableArray *local = [NSMutableArray array];
+    NSMutableDictionary *listed = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, NSMutableDictionary<NSNumber *, NSNumber *> *> *truth = [NSMutableDictionary dictionary];
+    NSUInteger expected = 0;
+    double seconds = 0, clock = 1700000000;
+    for (int day = 0; day < 90; day++) {
+        double morning = 1700000000 + day * 86400 + between(7, 10) * 3600;
+        clock = MAX(clock, morning);
+        for (int sitting = 1 + (int)(erand48(seed) * 4); sitting > 0; sitting--) @autoreleasepool {
+            BOOL here = erand48(seed) < .5;
+            NSMutableDictionary<NSString *, NSNumber *> *latest = [NSMutableDictionary dictionary];
+            NSMutableDictionary<NSString *, NSNumber *> *heardHere = [NSMutableDictionary dictionary];
+            int songs = 3 + (int)(erand48(seed) * 23), first = (int)(erand48(seed) * 370);
+            for (int i = 0; i < songs; i++) {
+                int which = first + (i && erand48(seed) < habits.repeats ? (int)(erand48(seed) * i) : i);
+                NSString *uri = [NSString stringWithFormat:@"spotify:track:s%d", which];
+                double heard = erand48(seed) < habits.skips ? between(3, lengths[which]) : lengths[which];
+                double pause = erand48(seed) < habits.pauses ? -180 * log1p(-erand48(seed)) : 0;
+                if (i == songs - 1) {
+                    if (erand48(seed) < .8) heard = between(5, lengths[which]);
+                    pause = between(20 * 60, 5 * 3600);
+                }
+                double stopped = clock + heard;
+                clock = stopped + pause;
+                latest[uri] = @((int64_t)(clock + between(-1, 1)));
+                heardHere[uri] = @(heard);
+                if (here && habits.marks) [store leftAt:(int64_t)clock];
+                if (heard < 30) continue;
+                if (here) {
+                    SGPlay *own = play((int64_t)stopped, (int64_t)heard * 1000, names[uri][0], @"Singer", @"Record");
+                    own.uri = uri;
+                    [local addObject:own];
+                } else {
+                    expected++;
+                    seconds += heard;
+                }
+            }
+            // Spotify retains the last occurrence of a song in each sitting.
+            for (NSString *uri in latest) {
+                NSNumber *at = latest[uri];
+                listed[[NSString stringWithFormat:@"%@ %@", at, uri]] = at;
+                if (here || heardHere[uri].doubleValue < 30) continue;
+                if (!truth[uri]) truth[uri] = [NSMutableDictionary dictionary];
+                truth[uri][at] = heardHere[uri];
+            }
+        }
+    }
+    [store take:listed account:@"one"];
+    [store name:names account:@"one"];
+    NSArray<SGPlay *> *found = [store playsBeside:local account:@"one"];
+    NSUInteger timed = 0, right = 0, wrong = 0, strangers = 0;
+    double said = 0;
+    for (SGPlay *entry in found) {
+        NSNumber *heard = truth[entry.uri][@(entry.end)];
+        if (!entry.ms && !heard) {
+            // A long pause moves an untimed entry's estimated end before its list timestamp.
+            for (NSNumber *at in truth[entry.uri]) {
+                if (at.longLongValue < entry.end || at.longLongValue > entry.end + 6 * 86400) continue;
+                heard = truth[entry.uri][at];
+                break;
+            }
+        }
+        if (!heard) strangers++;
+        if (!entry.ms) continue;
+        timed++;
+        said += entry.ms / 1000.0;
+        double error = heard ? fabs(entry.ms / 1000.0 - heard.doubleValue) : INFINITY;
+        if (error <= 5) right++;
+        else if (error > 30) wrong++;
+    }
+    printf("      %s: %lu/%lu plays, %lu strangers, %lu timed, %lu within 5s, %lu off by >30s, %.1f/%.1f hours\n",
+           scenario, (unsigned long)found.count, (unsigned long)expected, (unsigned long)strangers,
+           (unsigned long)timed, (unsigned long)right, (unsigned long)wrong, said / 3600, seconds / 3600);
+    if (enforce) {
+        CHECK(timed && right >= timed * .95 && said <= seconds, "%s: at least 95%% of durations within 5s, hours not inflated", scenario);
+        CHECK(found.count <= expected && found.count >= expected * .8 && strangers <= found.count / 50,
+              "%s: 80–100%% coverage, at most 2%% false positives", scenario);
+    }
+}
+
+static void othersChecks(NSString *dir) {
+    NSString *played = @"recent_type_played", *track = @"spotify:track:A";
+    NSData *reply = SGPBSerialize(@[message(5, @[
+        item(@"spotify:episode:gap", 1700000000, played), item(track, 1700000200, played),
+        item(@"spotify:album:hidden", 1700000200, played), item(track, 1700000240, @"recent_type_saved"),
+        item(track, 0, played), item(@"spotify:track:x\nbad", 1700000400, played)])]);
+    SGRecentTimes *times = SGListedPlaysIn(reply, 1700001000);
+    CHECK(times.count == 2 && !SGListedPlaysIn([reply subdataWithRange:NSMakeRange(0, reply.length - 1)], 1700001000),
+          "recents protobuf accepts played songs and episode boundaries, rejects malformed data");
+    NSArray *fields = @[SGPBString(2, @"Name"), message(3, @[SGPBString(2, @"Album")]),
+        message(4, @[SGPBString(2, @"Artist")]), message(4, @[SGPBString(2, @"Guest")]), SGPBVarint(7, 400000)];
+    NSData *names = SGPBSerialize(@[message(2, @[SGPBVarint(2, 10), message(3, @[message(1, @[SGPBVarint(1, 200)]),
+        SGPBString(2, track), message(3, @[SGPBString(1, @"type.googleapis.com/spotify.metadata.Track"), message(2, fields)])])])]);
+    SGRecentSongs *songs = SGSongNamesIn(names, @[track]);
+    CHECK(([songs[track] isEqual:@[@"Name",@"Artist",@"Album",@200000]]), "track protobuf uses first artist and signed duration");
+    NSURL *file = [NSURL fileURLWithPath:[dir stringByAppendingPathComponent:@"OtherDevices.plist"]];
+    SGOtherPlays *store = [[SGOtherPlays alloc] initWithURL:file];
+    CHECK([store take:times account:@"one"] && [[store unnamed:@"one"] isEqual:@[track]] &&
+          [store name:songs account:@"one"], "new recents ask for just the unknown song");
+    [store take:@{@"1700000210 spotify:track:B":@1700000210, @"1700000310 spotify:track:A":@1700000310,
+                  @"1700000810 spotify:track:A":@1700000810} account:@"one"];
+    store = [[SGOtherPlays alloc] initWithURL:file];
+    NSArray<SGPlay *> *plays = [store playsBeside:@[] account:@"one"];
+    CHECK(![store take:times account:@"one"] && ![store unnamed:@"one"].count && ![store playsBeside:@[] account:@"two"].count &&
+          plays.count == 3 && plays[0].ms == 200000 && !plays[1].ms && !plays[2].ms && plays[2].end == 1700000510,
+          "reopen: account isolation, skip, full play, partial play and pause without invented time");
+    SGPlay *own = play(1700000199, 190000, @"Other", @"Singer", @"");
+    CHECK([store playsBeside:@[own] account:@"one"].count == 2, "local transition replaces a relinked song");
+    own.title = @"Name";
+    own.end = 1700000430;
+    CHECK([store playsBeside:@[own] account:@"one"].count == 1, "a paused or remote play seen by the recorder is not counted twice");
+    [store leftAt:1700000201];
+    SGPlay *first = play(1700000300, 40000, @"First", @"A", @""), *last = play(1700000900, 40000, @"Last", @"Z", @"");
+    first.fromSpotify = last.fromSpotify = YES;
+    CHECK((![store playsBeside:@[first,last] account:@"one"].count), "skips and the imported interval exclude overlapping recents");
+    [store recording:NO at:1700000900];
+    [store recording:YES at:1700001300];
+    CHECK(![store take:@{@"1700001000 spotify:track:C":@1700001000} account:@"one"], "do not backfill disabled recording");
+    [store eraseAt:1700002000];
+    store = [[SGOtherPlays alloc] initWithURL:file];
+    CHECK(![store take:times account:@"one"] && ![store name:songs account:@"one"] &&
+          ![store playsBeside:@[] account:@"one"].count, "erase blocks old recents and late metadata after reopening");
+    twoDevices(dir, "few pauses", (ListeningHabits){.20, .03, .03, YES}, YES);
+    twoDevices(dir, "ordinary listening", (ListeningHabits){.25, .08, .05, YES}, YES);
+    twoDevices(dir, "before the switch", (ListeningHabits){.25, .08, .05, NO}, NO);
+    twoDevices(dir, "many pauses, skips and repeats", (ListeningHabits){.35, .20, .15, YES}, NO);
+}
+
 static void importOrderChecks(NSString *dir) {
     int64_t start = 1800000000;
     NSDictionary *a = extendedRow(start, 40000, @"Short Song", @"Artist", @"Album");
@@ -736,7 +1042,7 @@ static void importOrderChecks(NSString *dir) {
         SGHistoryImport *input = SGReadHistoryURLs(selection);
         log = fresh();
         BOOL exact = [selection containsObject:backup];
-        CHECK(input.files == 3 && !input.skipped && [log merge:input.plays] == (exact ? 1 : 3) &&
+        CHECK(input.files == 3 && !input.skipped && [log merge:input.plays] == (exact ? 2 : 3) &&
               [log.plays.firstObject.album isEqual:exact ? @"Backup" : @"Album"] &&
               [log merge:SGReadHistoryURLs(selection).plays] == 0,
               "selected files: %s wins in either order and overlapping plays are counted once", exact ? "backup" : "extended");
@@ -748,18 +1054,19 @@ static void importOrderChecks(NSString *dir) {
                                 basicRow(ten + 120, 40000, @"Overlap", @"Artist"), middle,
                                 basicRow(ten + 240, 40000, @"Overlap", @"Artist")]));
     NSURL *fileB = write(json(@[middle]));
-    NSArray *expected = @[@(ten), @(ten + 120), @(ten + 240)];
+    NSArray *expected = @[@(ten), @(ten + 120), @(ten + 180), @(ten + 240)];
     for (NSArray *selection in @[@[atTen, fileA, fileB], @[atTen, fileB, fileA]]) {
         SGHistoryImport *input = SGReadHistoryURLs(selection);
         log = fresh();
-        CHECK(input.files == 3 && !input.skipped && [log merge:input.plays] == 3 &&
+        CHECK(input.files == 3 && !input.skipped && [log merge:input.plays] == 4 &&
               [[log.plays valueForKey:@"end"] isEqual:expected] && [log merge:SGReadHistoryURLs(selection).plays] == 0,
-              "overlapping basic exports %s retain 10:00, 10:02 and 10:04 once", selection[1] == fileA ? "A/B" : "B/A");
+              "overlapping basic exports %s retain 10:00, 10:02, 10:03 and 10:04 once", selection[1] == fileA ? "A/B" : "B/A");
     }
     log = fresh();
     [log record:play(start - 50, 31000, @"SHORT\nSong", @"ARTIST", @"Recorded")];
-    CHECK(!writesAndWait(log) && [log merge:precise] == 0 && [log.plays.firstObject.album isEqual:@"Recorded"],
-          "extended rows still match a normalized recorded title and artist at up to 90 s drift");
+    CHECK(!writesAndWait(log) && [log merge:precise] == 1 && [log.plays.firstObject.album isEqual:@"Recorded"] &&
+          log.plays.lastObject.end == start + 40, "one normalized recording matches one row and keeps its short repeat");
+    log = fresh();
     NSMutableArray *rows = [NSMutableArray array];
     for (NSNumber *delta in @[@-91, @-90, @90, @91]) {
         NSString *title = delta.stringValue;
@@ -767,8 +1074,54 @@ static void importOrderChecks(NSString *dir) {
         [rows addObject:basicRow(start, 40000, title, @"Artist")];
     }
     CHECK((!writesAndWait(log) && [log merge:SGPlaysFromExport(json(rows))] == 2 &&
-           [[[log playsFromIndex:5] valueForKey:@"title"] isEqual:@[@"-91", @"91"]]),
+           [[[log playsFromIndex:4] valueForKey:@"title"] isEqual:@[@"-91", @"91"]]),
           "basic Spotify minute stamps match both signs at 90 s but neither at 91 s");
+    NSMutableArray *quick = [NSMutableArray array], *longForm = [NSMutableArray array];
+    for (NSNumber *offset in @[@0,@41,@83,@125]) {
+        [quick addObject:basicRow(start + offset.intValue, 40000, @"Repeat", @"Artist")];
+        [longForm addObject:extendedRow(start + offset.intValue, 40000, @"Repeat", @"Artist", @"Record")];
+    }
+    NSArray *shortRows = SGPlaysFromExport(json(quick)), *fullRows = SGPlaysFromExport(json(longForm));
+    log = fresh();
+    CHECK([log merge:shortRows] == 4, "basic export retains both equal 40-second plays in the first minute");
+    NSData *repeats = SGHistoryJSON(log.plays, nil);
+    NSURL *original = write(repeats), *copy = write(repeats);
+    [log erase];
+    NSArray *ends = @[@1800000000, @1800000000, @1800000060, @1800000120];
+    CHECK([log merge:SGPlaysFromExport(repeats)] == 4 && [[log.plays valueForKey:@"end"] isEqual:ends] &&
+          ![log merge:SGPlaysFromExport(repeats)], "Retrine JSON restores equal repeats after erase and adds nothing on reimport");
+    [log erase];
+    SGHistoryImport *twice = SGReadHistoryURLs(@[original, copy]);
+    CHECK(twice.files == 2 && [log merge:twice.plays] == 4 && [[log.plays valueForKey:@"end"] isEqual:ends] &&
+          ![log merge:twice.plays], "selecting the same backup twice restores each occurrence once");
+    for (NSArray *order in @[@[shortRows,fullRows], @[fullRows,shortRows]]) {
+        log = fresh();
+        CHECK([log merge:order.firstObject] == 4 && ![log merge:order.firstObject] && ![log merge:order.lastObject],
+              "four quick repeats including two in one minute survive once across both formats");
+        log = fresh();
+        for (NSNumber *offset in @[@44,@86,@128]) [log record:play(start + offset.intValue, 40000, @"Repeat", @"Artist", @"")];
+        CHECK(!writesAndWait(log) && [log merge:order.firstObject] == 1 && ![log merge:order.firstObject] && ![log merge:order.lastObject],
+              "three recorded plays cover only three of four repeats, including on reimport");
+    }
+    NSString *border = [dir stringByAppendingPathComponent:@"border.tsv"];
+    log = openLog(border);
+    CHECK([log merge:[fullRows subarrayWithRange:NSMakeRange(0, 3)]] == 3, "first file preserves short repeats");
+    log = openLog(border);
+    CHECK([log merge:[fullRows subarrayWithRange:NSMakeRange(1, 3)]] == 1 && ![log merge:fullRows] &&
+          ![log merge:SGPlaysFromExport(SGHistoryJSON(log.plays, nil))],
+          "overlapping files across a reopen add just the new repeat; Retrine export matches the tagged TSV");
+    SGPlay *renamed = play(start, 40000, @"Repeat - Live", @"Artist, Guest", @"");
+    renamed.uri = @"spotify:track:Repeat";
+    log = fresh();
+    [log record:renamed];
+    CHECK((!writesAndWait(log) && ![log merge:@[fullRows.firstObject, shortRows.firstObject]]),
+          "track URI matches a changed title and artist across both exports");
+    log = fresh();
+    [log record:play(start, 40000, @"Song", @"Artist, Guest", @"Album")];
+    CHECK(!writesAndWait(log) && ![log merge:SGPlaysFromExport(json(@[basicRow(start, 40000, @"Song", @"Various Artists")]))],
+          "a matching play credited to a compilation in the basic export is not double-counted");
+    CHECK([log merge:SGPlaysFromExport(json(@[basicRow(start, 90000, @"Song", @"Someone Else")]))] == 1,
+          "a namesake with a different play length is retained");
 }
 
 static void persistenceChecks(NSString *dir) {
@@ -846,6 +1199,12 @@ static void recorderClockChecks(void) {
     [forward setPlaying:NO elapsed:560 at:13660]; // calendar moved forward an hour
     CHECK(forward.listenedSeconds == 60 && forward.endedAt == 13660,
           "a forward calendar jump does not add an hour to a sixty-second play");
+    SGPlayClock *suspended = [SGPlayClock new];
+    suspended.secondsPerPlay = 200;
+    [suspended setPlaying:YES elapsed:500 at:10000];
+    [suspended setPlaying:NO elapsed:7700 at:17200];
+    CHECK(suspended.listenedSeconds == 200 && suspended.endedAt == 10200,
+          "hours without a report count at most one play and end at its last audible second");
 }
 
 // An import blocked while serializing its staged row. Neither the main-thread recorder nor
@@ -1130,6 +1489,9 @@ int main(int argc, const char **argv) {
 
         // A fixed "now" on a whole minute, so the basic export's minute stamps land exactly.
         snapshotChecks(dir);
+        movementChecks();
+        timesChecks();
+        othersChecks(dir);
         int64_t now = 1790000000 - 1790000000 % 60, day = 86400;
 
         // Extended: Song A twice and Song B 3 days ago, Song C 20 days ago, Song D 200 days ago, Song A

@@ -223,6 +223,8 @@ int main(void) {
         check(!trimmed[SGKeyDSPBassGain], @"a value of the wrong type is dropped");
         check(!trimmed[SGKeyDSPConvolverFile] && !trimmed[SGKeyDSPDDCFile] && [trimmed[SGKeyDSPLiveprogFile] isEqual:@"ok.eel"], @"a file name with a path or a dot first is dropped");
         check([name isEqualToString:@"From file"], @"a blank name takes the file's");
+        check(!readFile(json(@{@"format": @"vitrine.audio-preset", @"version": @1, @"values": @{SGKeyDSPDDCFile: @"a.vdc\0b.vdc"}}), NULL, &error),
+              @"embedded NUL is not part of a library file name");
         NSString *longName = [@"" stringByPaddingToLength:120 withString:@"가" startingAtIndex:0];
         readFile(json(@{@"format": @"vitrine.audio-preset", @"version": @1, @"name": longName, @"values": @{SGKeyDSPBass: @YES}}), &name, NULL);
         check(name.length == 80, @"a long name is cut to 80 characters");

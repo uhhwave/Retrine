@@ -1,0 +1,21 @@
+"""Build the simulator companion from the same generated includes as the Pixie settings fixtures."""
+from pathlib import Path
+import platform
+import subprocess
+import sys
+
+here = Path(__file__).resolve().parent
+pixie = here.parents[1] / "NativeDownloads"
+sys.path.insert(0, str(pixie / "tools"))
+from settings_fixture import fixture_includes
+
+out = Path(sys.argv[1])
+sdk = subprocess.check_output(["xcrun", "--sdk", "iphonesimulator", "--show-sdk-path"], text=True).strip()
+cc = ["xcrun", "--sdk", "iphonesimulator", "clang", "-target", platform.machine() + "-apple-ios17.0-simulator",
+      "-isysroot", sdk, "-fobjc-arc", "-std=gnu11", "-g", *fixture_includes(out)]
+sources = ["UI/PixieManagerSettings.m", "UI/PixiePageController.m", "UI/Localization.m",
+           "UI/ArtistDownloadComponents.m", "Library/OfflineLibraryUI.m", "Library/OfflineLibraryChrome.m",
+           "Library/OfflineLibraryProgress.m", "UI/RetrineLook.m"]
+subprocess.run([*cc, "-dynamiclib", *(pixie / "src" / name for name in sources), pixie / "tests/admitted_host.c",
+                here / "pixie-stubs.m", "-framework", "UIKit", "-framework", "QuartzCore", "-framework", "CoreGraphics",
+                "-framework", "Foundation", "-o", out / "ModSettingsHarness.app/pixie.dylib"], check=True)

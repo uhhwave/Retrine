@@ -202,10 +202,10 @@ public final class SGOnDeviceTranslation: NSObject {
     @objc public static func translate(_ lines: [String], to languageTag: String, from view: UIView?, done: @escaping ([String]?, String?) -> Void) {
         guard #available(iOS 26.0, *) else { return finish(done, nil, "Translating on this iPhone needs iOS 26.") }
         let target = Locale.Language(identifier: languageTag)
-        let analysis = SGTranslationLanguage(lines, target: target)
-        guard let source = analysis.source else { return finish(done, nil, "The song's language could not be told from its words.") }
-        if same(source, target) { return finish(done, lines, nil) }
         Task {
+            let analysis = SGTranslationLanguage(lines, target: target)
+            guard let source = analysis.source else { return finish(done, nil, "The song's language could not be told from its words.") }
+            if same(source, target) { return finish(done, lines, nil) }
             switch await LanguageAvailability().status(from: source, to: target) {
             case .unsupported:
                 return finish(done, nil, "Apple's Translate does not translate \(name(source)) into \(name(target)).")

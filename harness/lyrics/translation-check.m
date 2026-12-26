@@ -17,6 +17,11 @@
 #endif
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
 #import "Shared/LyricsSources/LyricsSources.h"
+#import "lyrics-player-events.inc"
+#if TARGET_OS_MACCATALYST
+#import "Settings/SGModPage.h"
+#import "lyrics-style.inc"
+#endif
 
 extern NSMutableDictionary<NSString *, NSDictionary<NSString *, NSString *> *> *SGHarnessSavedTranslations;
 extern void (^SGHarnessGoogle)(NSArray<SGKaraokeLine *> *lines, void (^done)(NSArray<NSString *> *translations, NSString *error));
@@ -245,6 +250,22 @@ static void readingClocks(void) {
     SGKaraokeLine *winner = SGLyricsMergeTiming(@[annotated[0]], @[native]).firstObject;
     check(!winner.pronunciationMade && [SGKaraokeLineText(winner.pronunciation) isEqual:@"native"] &&
         winner.pronunciation.words.firstObject.start == 1100, @"native word-timed reading wins over AI");
+
+    check(SGKaraokeVideoKeepsTimes(120000, 122000) && !SGKaraokeVideoKeepsTimes(122001, 120000) &&
+          !SGKaraokeVideoKeepsTimes(0, 0), @"only known video cuts within two seconds keep the recording clock");
+    SGKaraokeLine *recording = sungLine(3000, @"filled words");
+    recording.sourceWords = sungLine(3000, @"****** words").words;
+    recording.filledWords = recording.words;
+    recording.backing = sungLine(3500, @"echo");
+    recording.translation = @"Test";
+    recording.translationMade = YES;
+    NSArray<SGKaraokeLine *> *untimed = SGKaraokeLinesUntimed(@[recording, sungLine(4000, @"♪")]);
+    SGKaraokeLine *video = untimed.firstObject;
+    check(untimed.count == 1 && video.timing == SGKaraokeTimingNone && !video.start && !video.words.lastObject.end &&
+          video.backing.timing == SGKaraokeTimingNone && !video.backing.start &&
+          [SGKaraokeLineText(video) isEqual:@"filled words"] && [SGKaraokeSourceText(video) isEqual:@"****** words"] &&
+          [video.translation isEqual:@"Test"] && video.translationMade && recording.words.firstObject.start == 3000,
+          @"a different video cut keeps text variants and annotations without borrowing or changing the recording clocks");
 }
 
 static void finishTranslationCheck(void) {
@@ -289,6 +310,9 @@ void SGHarnessRunTranslationCheck(UIWindow *window) {
         finishTranslationCheck();
     }
     readingClocks();
+#if TARGET_OS_MACCATALYST
+    check(appleMusicMarks(styleSliders()), @"Adjust style marks the 30 pt Apple Music preset on every slider");
+#endif
     addToLookupChecks();
     if (getenv("SG_LYRICS_REVIEW_ONLY")) {
         [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:NO block:^(NSTimer *timer) {

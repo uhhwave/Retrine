@@ -21,7 +21,7 @@ SGModRow *SGLyricsRomanisedRow(void);
 // Inline choices beneath the pronunciation switch.
 SGModRow *SGLyricsJapaneseReadingRow(void);
 SGModRow *SGLyricsAlphabetRow(void);
-SGModRow *SGLyricsDelayRow(void);
+NSArray<SGModRow *> *SGLyricsDelayRows(void);
 
 // Shows a line written in another alphabet (Japanese, Korean, Chinese, Cyrillic, Greek, Thai, Arabic,
 // Hebrew, Devanagari...) again under itself in Latin letters, before its translation. Off by default.
@@ -193,6 +193,7 @@ NSInteger SGKaraokeMsToChange(NSArray<SGKaraokeLine *> *lines, NSInteger positio
 // Whether the text is written in a script that does not space its words, so the pieces of a line
 // are words in their own right rather than halves of one.
 BOOL SGKaraokeUnspacedScript(NSString *text);
+BOOL SGKaraokeWrapsBetweenPieces(NSString *text);
 BOOL SGKaraokeNeedsSpace(NSString *left, NSString *right);
 // Only for newly parsed clocks, before publication.
 BOOL SGKaraokeRepairClocks(NSArray<SGKaraokeLine *> *lines, NSInteger limitMs);
@@ -221,6 +222,11 @@ SGKaraokeLine *SGKaraokePieceLine(NSArray<SGKaraokePiece *> *pieces, NSInteger s
 NSArray<SGKaraokeLine *> *SGKaraokeEstimatedLines(NSArray<NSNumber *> *starts, NSArray<NSString *> *texts);
 // Lines with no time at all, for lyrics that come as plain text; a ♪ or empty text is dropped.
 NSArray<SGKaraokeLine *> *SGKaraokeStaticLines(NSArray<NSString *> *texts);
+NSArray<SGKaraokeLine *> *SGKaraokeLinesUntimed(NSArray<SGKaraokeLine *> *lines);
+static inline BOOL SGKaraokeVideoKeepsTimes(NSInteger video, NSInteger recording) {
+    const NSInteger toleranceMs = 2000;
+    return video > 0 && recording > 0 && labs(video - recording) <= toleranceMs;
+}
 // The finest timing any of the lines has; SGKaraokeTimingNone for none at all.
 SGKaraokeTiming SGKaraokeLinesTiming(NSArray<SGKaraokeLine *> *lines);
 // Diagnostic text for the finest timing, including "untimed" for no lines.
@@ -230,6 +236,8 @@ NSString *SGKaraokeTimingName(NSArray<SGKaraokeLine *> *lines);
 NSArray<SGKaraokeLine *> *SGKaraokeInTimeOrder(NSArray<SGKaraokeLine *> *lines);
 
 NSArray<SGKaraokeLine *> *SGKaraokeLinesForTrack(NSString *trackID);   // nil until the lyrics came
+// The video's song when its words stand in for the video's, otherwise the track itself.
+NSString *SGKaraokeLinesTrack(NSString *trackID);
 void SGKaraokeKeepLines(NSString *trackID, NSArray<SGKaraokeLine *> *lines);
 // Shared/Pixie/OfflineLyrics.x: the lines Pixie saved for a downloaded track, after a Retrine disk miss.
 // YES when it looks, and then `done` comes on the main queue, with nil lines for none; NO at once, and
@@ -269,6 +277,7 @@ BOOL SGEeveeSpotifyInjected(void);
 BOOL SGEeveeLyricsOn(void);
 // The Lyrics page's "Use these sources anyway", for an EeveeSpotify whose settings read wrong.
 #define SGKeyLyricsBesideEevee @"spotifyglass.lyrics.besideEevee"
+void SGKaraokeReaderWillChange(void);
 // Keep received lyrics on disk; absent means on. Read at every request/write.
 #define SGKeyLyricsOffline @"spotifyglass.lyrics.offline"
 // SGEeveeLyricsOn, unless the user asked for the mod's sources beside it.
@@ -276,13 +285,18 @@ BOOL SGLyricsStandAsideForEevee(void);
 // The base62 id, a local file's lyrics key (Shared/LocalFiles), nil before the player reported.
 NSString *SGKaraokePlayingTrack(void);
 NSInteger SGKaraokePositionMs(void);     // negative when unknown
-// The Lyrics page's Delay plus the playing track's and current output's offsets. Positive shows
+// The output's custom delay (otherwise General delay) plus track and route offsets. Positive shows
 // lines later, negative earlier: compare with position less this, and seek to a line's start plus
 // this. Kept in memory and safe on any thread; no defaults read on the frame's clock.
 #define SGKeyLyricsDelay @"spotifyglass.lyricsDelay"
 #define SGKeyLyricsTrackOffsets @"spotifyglass.lyrics.trackOffsets"
 #define SGKeyLyricsRouteOffsets @"spotifyglass.lyrics.routeOffsets"
 NSInteger SGKaraokeDelayMs(void);
+NSString *SGLyricsOutputName(void);
+NSInteger SGLyricsDelayMs(void);
+// A negative value means the output uses General delay; zero is a valid custom delay.
+NSInteger SGLyricsOutputDelayMs(void);
+void SGLyricsSetOutputDelayMs(NSInteger ms);
 // Main queue, after an offset is set or the output changes.
 extern NSNotificationName const SGLyricsOffsetsDidChangeNotification;
 NSInteger SGLyricsTrackOffsetMs(NSString *trackID);

@@ -14,11 +14,16 @@ static NSString *const kNavbarStock = @"spotifyglass.redesign.navbar.stock";
 static NSString *const kNavbarSplit = @"spotifyglass.redesign.navbar.apart";
 static NSString *const kNavbarSplitWas = @"spotifyglass.redesign.navbar.split";
 
-// Only property list types go in, so a corrupt read cannot be anything but an array of dictionaries.
 static NSArray *listOfKind(NSUserDefaults *store, NSString *key, Class kind) {
     NSArray *list = [store arrayForKey:key];
-    for (id item in list) if (![item isKindOfClass:kind]) return @[];
-    return list ?: @[];
+    return [(list ?: @[]) filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(id item, NSDictionary *bindings) {
+        if (![item isKindOfClass:kind]) return NO;
+        if (kind != NSDictionary.class) return YES;
+        for (NSString *name in @[SGRNavbarTitle, SGRNavbarURI, SGRNavbarIcon, SGRNavbarIconSet])
+            if (item[name] && ![item[name] isKindOfClass:NSString.class]) return NO;
+        return [item[SGRNavbarID] isKindOfClass:NSString.class] &&
+            (!item[SGRNavbarHidden] || [item[SGRNavbarHidden] isKindOfClass:NSNumber.class]);
+    }]];
 }
 
 NSArray<NSDictionary *> *SGRNavbarLayout(void) {

@@ -61,6 +61,11 @@ selection or dismissal, then deliver or withhold Spotify's sheet.
   in a second menu whose rows never come (after 4 s); neither the X, the add button nor a row fires. In a third menu
   left up with no rows coming, Don't play this comes back after the quick row once they are given up on. In a
   fourth, in a playlist whose Hide is grayed out, the X's item stays once the live rows are in.
+- `songs`: two song buttons pressed together, a custom popover supplied by Spotify's transition delegate,
+  the live rows and highlight, then a cached Search pick that waits for that song's own rows.
+  `songcredits` opens a second popover from the hidden table, moves the ⋯, checks the visible
+  popover's anchor after the backing sheet goes away, and closes Credits by touch.
+  `songreuse` reuses the first row while its menu waits; `songnever` leaves the sheet empty until fallback.
 - `popover`: Spotify's sheet a popover from its ⋯ in the app's window, as on an iPad (kept a popover at any width):
   it is up in the mod's window, unseen, and the menu lays out its rows as `rows` does; picking Go to album taps
   Spotify's row. Without the source moved into the mod's window, UIKit drops the popover and the sheet never comes up.

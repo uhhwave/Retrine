@@ -1,6 +1,7 @@
 // The presets: built-in ones over a reset, and the user's own as a copy of every dsp key. Everything goes back
 // in through AudioEffects.h's setters, so it is clamped and applied the way the page's own changes are.
 #import "Core/SGLocalize.h"
+#import "Core/SGFileName.h"
 #import "AudioEffects.h"
 #import "AudioEffectsApply.h"
 #import "AudioEffectsPresets.h"
@@ -228,8 +229,7 @@ static NSDictionary<NSString *, id> *presetFileValues(NSDictionary *values, BOOL
                 if ([text lengthOfBytesUsingEncoding:NSUTF8StringEncoding] > 64 * 1024) continue;
                 BOOL file = [key isEqualToString:SGKeyDSPConvolverFile] || [key isEqualToString:SGKeyDSPDDCFile]
                             || [key isEqualToString:SGKeyDSPLiveprogFile];
-                if (file && text.length && (![text isEqualToString:text.lastPathComponent]
-                    || [text containsString:@"/"] || [text containsString:@"\\"] || [text hasPrefix:@"."])) continue;
+                if (file && text.length && (!SGIsFileName(text) || [text containsString:@"\\"] || [text hasPrefix:@"."])) continue;
             }
             kept[key] = text;
         } else {

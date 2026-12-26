@@ -1,7 +1,7 @@
 // The Gestures page: the grid over a player-shaped preview, a cell tapped to say what a double tap
 // there does, under it the split, the seek step and a reset.
 #import "Core/SGCore.h"
-#import "Settings/SGPage.h"
+#import "Settings/SGModPage.h"
 #import "Settings/SGPageStyle.h"
 #import "Gestures.h"
 
@@ -48,7 +48,7 @@ static NSString *cellLabel(SGGestureAction action) {
 
 - (void)reload {
     self.userInteractionEnabled = SGFlag(SGKeyGestures, NO);
-    self.alpha = self.userInteractionEnabled ? 1 : 0.45;
+    self.alpha = self.userInteractionEnabled ? 1 : SGWaitingAlpha;
     NSArray<NSNumber *> *zones = SGGestureZones();
     while (_labels.count > zones.count) {
         [_labels.lastObject removeFromSuperview];
@@ -56,10 +56,9 @@ static NSString *cellLabel(SGGestureAction action) {
     }
     while (_labels.count < zones.count) {
         UILabel *label = [UILabel new];
-        label.font = SGCappedFont(SGSubtitleFont(), 15);   // inside a drawing of the screen, of fixed size
         label.textColor = UIColor.whiteColor;
         label.textAlignment = NSTextAlignmentCenter;
-        label.numberOfLines = 2;
+        label.numberOfLines = 0;
         label.layer.borderWidth = 0.5;
         label.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.18].CGColor;
         [_frame addSubview:label];
@@ -78,13 +77,24 @@ static NSString *cellLabel(SGGestureAction action) {
     [super layoutSubviews];
     CGFloat height = self.bounds.size.height;
     CGFloat width = height * kPreviewRatio;
-    _frame.frame = CGRectMake((self.bounds.size.width - width) / 2, 0, width, height);
+    UIEdgeInsets sides = SGPageColumnSides(self);
+    _frame.frame = CGRectMake((self.bounds.size.width + sides.left - sides.right - width) / 2, 0, width, height);
 
     NSInteger columns, rows;
     SGGestureGrid(&columns, &rows);
     CGFloat cellWidth = width / columns, cellHeight = height / rows;
+    UIFont *font = SGCappedFont(SGSubtitleFont(), 15);
+    __block CGFloat longest = 1;
+    for (UILabel *label in _labels) {
+        [label.text enumerateSubstringsInRange:NSMakeRange(0, label.text.length) options:NSStringEnumerationByWords
+            usingBlock:^(NSString *word, NSRange range, NSRange enclosing, BOOL *stop) {
+                longest = MAX(longest, [word sizeWithAttributes:@{NSFontAttributeName: font}].width);
+            }];
+    }
+    UIFont *fitted = SGCappedFont(font, MAX(9, font.pointSize * (cellWidth - 2) / longest));
     [_labels enumerateObjectsUsingBlock:^(UILabel *label, NSUInteger index, BOOL *stop) {
         NSInteger column = (NSInteger)index % columns, row = (NSInteger)index / columns;
+        label.font = fitted;
         label.frame = CGRectMake(column * cellWidth, row * cellHeight, cellWidth, cellHeight);
     }];
 }
@@ -98,51 +108,26 @@ static NSString *cellLabel(SGGestureAction action) {
 
 #pragma mark - the page
 
-@interface SGGesturesPage : SGPage
+@interface SGGesturesPage : SGModPage
+@property (nonatomic, strong) SGZoneGridView *grid;
 @end
 
-@implementation SGGesturesPage {
-    SGZoneGridView *_grid;
-    UIView *_header;
-    UIView *_footer;
-}
-
-- (instancetype)init {
-    if (!(self = [super initWithStyle:UITableViewStyleInsetGrouped])) return nil;
-    self.title = SGL(@"settings.gestures.title", @"Gestures");
-    return self;
-}
+@implementation SGGesturesPage
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     _grid = [[SGZoneGridView alloc] initWithFrame:CGRectMake(0, 12, 0, kPreviewHeight)];
     __weak typeof(self) weakSelf = self;
     _grid.picked = ^(NSInteger cell) { [weakSelf pickActionFor:cell]; };
-    // The table sets its header's width itself, and the grid follows it, so the header never has to
-    // be handed back during layout: doing that lays the table out again and never settles.
-    _grid.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    _header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, kPreviewHeight + 24)];
-    _header.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    [_header addSubview:_grid];
-    self.tableView.tableHeaderView = _header;
-    _footer = SGNote(SGL(@"settings.gestures.footer.note", @"Spotify's own buttons keep their taps."));
-    self.tableView.tableFooterView = _footer;
+    [self leadWithPreview:_grid below:nil];
 }
 
-- (void)viewWillLayoutSubviews {
-    [super viewWillLayoutSubviews];
-    SGFitNote(self.tableView, _footer, 16, 24);
+- (CGFloat)layOutHeaderForWidth:(CGFloat)width {
+    _grid.frame = CGRectMake(0, 12, width, kPreviewHeight);
+    return CGRectGetMaxY(_grid.frame);
 }
 
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];
-    SGInsetForBars(self.tableView);
-}
-
-- (void)refresh {
-    [_grid reload];
-    [self.tableView reloadData];
-}
+- (BOOL)previewStays { return NO; }
 
 - (void)pickActionFor:(NSInteger)cell {
     NSArray<NSString *> *names = SGGestureActionNames();
@@ -152,7 +137,7 @@ static NSString *cellLabel(SGGestureAction action) {
     [names enumerateObjectsUsingBlock:^(NSString *name, NSUInteger index, BOOL *stop) {
         [sheet addAction:[UIAlertAction actionWithTitle:name style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
             SGSetGestureZone(cell, (SGGestureAction)index);
-            [self refresh];
+            [self.grid reload];
         }]];
     }];
     [sheet addAction:[UIAlertAction actionWithTitle:SGL(@"common.cancel", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
@@ -165,133 +150,43 @@ static NSString *cellLabel(SGGestureAction action) {
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)table {
-    return 6;
-}
-
-// The hold's speeds are listed only while the hold is on.
-- (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-    switch (section) {
-        case 1: return (NSInteger)SGGestureSplitNames().count;
-        case 2: return (NSInteger)SGGestureStepChoices().count;
-        case 4: return SGGestureHoldEnabled() ? (NSInteger)SGGestureHoldSpeedChoices().count : 0;
-        default: return 1;
-    }
-}
-
-- (NSString *)holdSpeedNote {
-    return SGL(@"settings.gestures.hold_speed.note", @"With Pitch follows speed on, the pitch rises with the speed.");
-}
-
-- (UIView *)tableView:(UITableView *)table viewForHeaderInSection:(NSInteger)section {
-    if (section == 1) return SGSectionHeader(table, SGL(@"settings.gestures.split.header", @"Split"));
-    if (section == 2) return SGSectionHeader(table, SGL(@"settings.gestures.step.header", @"Seek step"));
-    if (section == 4 && SGGestureHoldEnabled()) return SGSectionHeader(table, SGL(@"settings.gestures.hold_speed.header", @"Hold speed"));
-    return nil;
-}
-
-- (CGFloat)tableView:(UITableView *)table heightForHeaderInSection:(NSInteger)section {
-    if (section == 4) return SGGestureHoldEnabled() ? SGSectionHeaderHeight() : CGFLOAT_MIN;
-    return section == 1 || section == 2 ? SGSectionHeaderHeight() : SGSectionGap;
-}
-
-- (UIView *)tableView:(UITableView *)table viewForFooterInSection:(NSInteger)section {
-    return section == 4 && SGGestureHoldEnabled() ? SGSectionFooter(table, [self holdSpeedNote]) : nil;
-}
-
-- (CGFloat)tableView:(UITableView *)table heightForFooterInSection:(NSInteger)section {
-    return section == 4 && SGGestureHoldEnabled() ? SGSectionFooterHeight(table, [self holdSpeedNote]) : CGFLOAT_MIN;
-}
-
-- (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
-    UITableViewCell *cell = SGDequeueCell(table, @"gesture");
-    switch (path.section) {
-        case 0: {
-            SGFillCell(cell, SGL(@"settings.gestures.enable.title", @"Double tap the player"), SGL(@"settings.gestures.enable.subtitle", @"Tap a cell to set it"), nil, nil);
-            UISwitch *toggle = [UISwitch new];
-            toggle.onTintColor = SGGreen();
-            toggle.on = SGFlag(SGKeyGestures, NO);
-            toggle.tag = path.section;
-            [toggle addTarget:self action:@selector(toggled:) forControlEvents:UIControlEventValueChanged];
-            cell.accessoryView = toggle;
-            break;
-        }
-        case 3: {
-            SGFillCell(cell, [NSString stringWithFormat:SGL(@"settings.gestures.hold.title", @"Hold edge for %@"), SGGestureHoldSpeedLabel(SGGestureHoldSpeed())],
-                       SGL(@"settings.gestures.hold.subtitle", @"Either side of the cover, until you let go"), nil, nil);
-            UISwitch *toggle = [UISwitch new];
-            toggle.onTintColor = SGGreen();
-            toggle.on = SGGestureHoldEnabled();
-            toggle.tag = path.section;
-            [toggle addTarget:self action:@selector(toggled:) forControlEvents:UIControlEventValueChanged];
-            cell.accessoryView = toggle;
-            break;
-        }
-        case 4: {
-            SGFillCell(cell, SGGestureHoldSpeedLabel(SGGestureHoldSpeedChoices()[(NSUInteger)path.row].doubleValue), nil, nil, nil);
-            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-            if (path.row == SGGestureHoldSpeedChoice()) {
-                UIImageView *tick = SGSymbolView(@"checkmark", 13, UIImageSymbolWeightSemibold, 16);
-                tick.tintColor = SGGreen();
-                cell.accessoryView = tick;
-            }
-            break;
-        }
-        case 1:
-        case 2: {
-            BOOL split = path.section == 1;
-            NSString *title = split ? SGGestureSplitNames()[(NSUInteger)path.row]
-                                    : [NSString stringWithFormat:SGL(@"settings.gestures.step_seconds.format", @"%@ seconds"), SGGestureStepChoices()[(NSUInteger)path.row]];
-            SGFillCell(cell, title, nil, nil, nil);
-            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-            if (path.row == (split ? SGGestureSplit() : SGGestureStepChoice())) {
-                UIImageView *tick = SGSymbolView(@"checkmark", 13, UIImageSymbolWeightSemibold, 16);
-                tick.tintColor = SGGreen();
-                cell.accessoryView = tick;
-            }
-            break;
-        }
-        default:
-            SGFillCell(cell, SGL(@"settings.gestures.reset.title", @"Start over"), nil, nil, @"arrow.uturn.backward");
-            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
-            break;
-    }
-    BOOL enabled = [self sectionEnabled:path.section];
-    cell.userInteractionEnabled = enabled;
-    cell.contentView.alpha = cell.accessoryView.alpha = enabled ? 1 : 0.45;
-    if (enabled) cell.accessibilityTraits &= ~UIAccessibilityTraitNotEnabled;
-    else cell.accessibilityTraits |= UIAccessibilityTraitNotEnabled;
-    return cell;
-}
-
-- (BOOL)sectionEnabled:(NSInteger)section {
-    // Edge holds have their own switch, independent of double taps.
-    return (section != 1 && section != 2 && section != 5) || SGFlag(SGKeyGestures, NO);
-}
-
-- (void)tableView:(UITableView *)table didSelectRowAtIndexPath:(NSIndexPath *)path {
-    [table deselectRowAtIndexPath:path animated:YES];
-    if (![self sectionEnabled:path.section]) return;
-    if (path.section == 1) SGSetInt(SGKeyGestureSplit, path.row);
-    else if (path.section == 2) SGSetInt(SGKeyGestureStep, path.row);
-    else if (path.section == 4) SGSetInt(SGKeyGestureHoldSpeed, path.row);
-    else if (path.section == 5) SGResetGestureZones();
-    else return;
-    [self refresh];
-}
-
-- (void)toggled:(UISwitch *)toggle {
-    if (toggle.tag == 3) {
-        SGSetEnabled(SGKeyGestureHold, toggle.on);
-        [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:4] withRowAnimation:UITableViewRowAnimationFade];
-    } else {
-        SGSetEnabled(SGKeyGestures, toggle.on);
-        [self refresh];
-    }
-}
-
 @end
 
 UIViewController *SGGesturesSettingsPage(void) {
-    return [SGGesturesPage new];
+    __block __weak SGGesturesPage *page;
+    SGModRow *on = SGOptionRow(SGL(@"settings.gestures.enable.title", @"Double tap the player"), SGL(@"settings.gestures.enable.subtitle", @"Tap a cell to set it"), SGKeyGestures);
+    on.changed = ^(BOOL value) { [page.grid reload]; };
+    NSArray *splits = SGGestureSplitNames();
+    SGModRow *split = SGMenuRow(SGL(@"settings.gestures.split.header", @"Split"), splits, ^{ return splits[SGGestureSplit()]; }, ^(NSInteger index) {
+        SGSetInt(SGKeyGestureSplit, index);
+        [page.grid reload];
+    });
+    NSMutableArray<NSString *> *steps = [NSMutableArray array], *speeds = [NSMutableArray array];
+    for (NSNumber *step in SGGestureStepChoices()) [steps addObject:[NSString stringWithFormat:SGL(@"settings.gestures.step_seconds.format", @"%@ seconds"), step]];
+    for (NSNumber *speed in SGGestureHoldSpeedChoices()) [speeds addObject:SGGestureHoldSpeedLabel(speed.doubleValue)];
+    SGModRow *step = SGMenuRow(SGL(@"settings.gestures.step.header", @"Seek step"), steps, ^{ return steps[SGGestureStepChoice()]; }, ^(NSInteger index) {
+        SGSetInt(SGKeyGestureStep, index);
+        [page.grid reload];
+    });
+    SGModRow *hold = SGSwitchRow(SGL(@"settings.gestures.hold.edge", @"Hold edge to change speed"),
+        SGL(@"settings.gestures.hold.subtitle", @"Either side of the cover, until you let go"), SGKeyGestureHold);
+    SGModRow *speed = SGMenuRow(SGL(@"settings.gestures.hold_speed.header", @"Hold speed"), speeds,
+        ^{ return speeds[SGGestureHoldSpeedChoice()]; }, ^(NSInteger index) { SGSetInt(SGKeyGestureHoldSpeed, index); });
+    speed.visible = ^BOOL { return SGGestureHoldEnabled(); };
+    SGModRow *reset = SGEraseRow(SGL(@"settings.gestures.reset", @"Reset gestures"), nil, ^{
+        SGAskToErase(SGL(@"settings.gestures.confirm", @"Reset gestures?"), SGL(@"settings.gestures.reset.note", @"Every zone goes back to its first gesture."), SGL(@"common.reset", @"Reset"), ^{
+            SGResetGestureZones();
+            [page.grid reload];
+        });
+    });
+    split.waitsOn = step.waitsOn = reset.waitsOn = SGKeyGestures;
+    SGGesturesPage *made = [[SGGesturesPage alloc] initWithTitle:on.title intro:nil sections:@[
+        SGNotedSection(nil, @[on, SGSearchIdentified(split, SGKeyGestureSplit), SGSearchIdentified(step, SGKeyGestureStep)],
+                       SGL(@"settings.gestures.footer.note", @"Spotify's own buttons keep their taps.")),
+        SGNotedSection(nil, @[hold, SGSearchIdentified(speed, SGKeyGestureHoldSpeed)],
+                       SGL(@"settings.gestures.hold_speed.note", @"With Pitch follows speed on, the pitch rises with the speed.")),
+        SGSection(nil, @[reset]),
+    ] footer:nil];
+    page = made;
+    return made;
 }

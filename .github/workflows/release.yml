@@ -11,7 +11,7 @@ on:
         default: ""
         type: string
       runner:
-        description: "macOS kit runner. After 480 s in the queue the watchdog tries the other pool"
+        description: "macOS kit runner. After 30 s in the queue the watchdog tries the other pool"
         default: macos-latest
         type: choice
         options: [macos-latest, macos-26-intel]
@@ -114,7 +114,7 @@ jobs:
           TAG: ${{ needs.release-please.outputs.tag || inputs.kit_tag }}
           CURRENT_RUNNER: ${{ inputs.runner || 'macos-latest' }}
           HOPS: ${{ inputs.runner_hops || 0 }}
-          RUNNER_WAIT_SECONDS: "480"
+          RUNNER_WAIT_SECONDS: "30"
         shell: python3 -B {0}
         run: |
           import json

@@ -50,12 +50,26 @@ static char kSubscribers;
 - (void)refresh { _refresh(); }
 @end
 
+NSNotificationName const SGRControllersDidMoveNotification = @"SGRControllersDidMove";
+
+static void controllersMoved(void) {
+    static BOOL scheduled;
+    if (scheduled) return;
+    scheduled = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        scheduled = NO;
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRControllersDidMoveNotification object:nil];
+    });
+}
+
 void SGRHeaderPageWillDisappear(UIViewController *owner) {
+    controllersMoved();
     SGRHeaderSubscribers *subscribers = objc_getAssociatedObject(owner, &kSubscribers);
     subscribers.leaving = YES;
 }
 
 void SGRHeaderPageDidAppear(UIViewController *owner, BOOL appeared) {
+    controllersMoved();
     SGRHeaderSubscribers *subscribers = objc_getAssociatedObject(owner, &kSubscribers);
     if (!subscribers) return;
     subscribers.leaving = NO;

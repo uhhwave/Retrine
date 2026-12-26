@@ -758,16 +758,57 @@ static void refreshHistory(void) {
     printf("PASS aggregation unchanged return 0 traversals; burst %u traversals for two periods; append, replacement, DST, retry, announcement, erase\n", 2 * onePeriod);
 }
 
+- (void)detailPages:(SGModPage *)page {
+    [SGListeningLog() erase];
+    int64_t now = (int64_t)NSDate.date.timeIntervalSince1970;
+    seedPlays(@[play(now - 60, 60000, @"Steady", @"Singer", @"Record"),
+                play(now - 2 * 86400, 60000, @"Steady", @"Singer", @"Record"),
+                play(now - 11 * 86400, 60000, @"Former", @"Singer", @"Record"),
+                play(now - 20 * 86400, 60000, @"Older", @"Singer", @"Record")]);
+    HARNESS_AWAIT(settled(page));
+    SGModRow *week = page.sections[6].rows[1];
+    SGModPage *period = (id)week.page();
+    [self.nav pushViewController:period animated:NO];
+    HARNESS_AWAIT(period.sections.lastObject.rows.firstObject.page != nil);
+    SGModRow *track = period.sections.lastObject.rows.firstObject;
+    HARNESS_CHECK([track.title containsString:@"Steady"] && [track.value() isEqual:@"2 plays"]);
+    NSUInteger rankSection = period.sections.count - 2;
+    UITableViewCell *cell = [period tableView:period.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:rankSection]];
+    NSMutableArray<UIView *> *plots = [NSMutableArray array];
+    findViews(cell, NSClassFromString(@"SGStatsPlot"), plots);
+    UIView *plot = plots.firstObject;
+    NSString *latest = plot.accessibilityValue;
+    [plot accessibilityDecrement];
+    HARNESS_CHECK([latest containsString:@"Steady"] && ![plot.accessibilityValue isEqual:latest]);
+    SGModPage *one = (id)track.page();
+    [self.nav pushViewController:one animated:NO];
+    HARNESS_AWAIT(one.sections.firstObject.rows.count == 4);
+    HARNESS_CHECK([one.title isEqual:@"Your plays"] && [one.sections.firstObject.rows[0].value() isEqual:@"2"]);
+    [self.nav popToViewController:page animated:NO];
+    SGModPage *dates = (id)page.sections[6].rows[4].page();
+    [self.nav pushViewController:dates animated:NO];
+    HARNESS_AWAIT(dates.sections.count > 1);
+    UITableViewCell *range = [dates tableView:dates.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+    NSMutableArray<UIDatePicker *> *pickers = [NSMutableArray array];
+    findViews(range, UIDatePicker.class, pickers);
+    HARNESS_CHECK(pickers.count == 2);
+    pickers[0].date = [NSDate dateWithTimeIntervalSince1970:now - 21 * 86400];
+    [pickers[0] sendActionsForControlEvents:UIControlEventValueChanged];
+    HARNESS_AWAIT([dates.sections[1].rows[1].value() isEqual:@"4"]);
+    puts("PASS rolling ranks, VoiceOver, Your plays and chosen dates");
+}
+
 - (void)run:(NSString *)action {
     NSArray<NSString *> *parts = [action componentsSeparatedByString:@"="];
     NSString *verb = parts.firstObject, *value = parts.count > 1 ? parts[1] : @"";
     UITableView *table = self.table;
-    if ([@[@"recapedges", @"pickeredges", @"aggregateedges"] containsObject:verb]) {
+    if ([@[@"recapedges", @"pickeredges", @"aggregateedges", @"detailpages"] containsObject:verb]) {
         SGModPage *page = (id)self.nav.topViewController;
         HarnessWhen(@"initial stats", ^BOOL { return settled(page); }, ^{
             if ([verb isEqual:@"recapedges"]) [self recapEdges:page];
             if ([verb isEqual:@"pickeredges"]) [self pickerEdges:page];
             if ([verb isEqual:@"aggregateedges"]) [self aggregateEdges:page];
+            if ([verb isEqual:@"detailpages"]) [self detailPages:page];
             exit(0);
         });
     } else if ([verb isEqualToString:@"erase"]) {

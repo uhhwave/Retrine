@@ -112,7 +112,10 @@ void SGRHomeStyleTile(UIView *tile);
 // tile's surface and glass otherwise.
 void SGRHomeUnstyleTile(UIView *button);
 // A tile's corner radius: 14, measured off the reference's 48pt pills (41px at 3px/pt), continuous.
-extern const CGFloat SGRHomeTileRadius;
+extern CGFloat SGRHomeTileRadius;
+extern CGFloat SGRHomeCardRadius;
+UIImageView *SGRHomeLargeCardCover(UIView *card);
+void SGRHomeNoteMovingCard(UIView *card, BOOL entered);
 
 // The surface color a cover gives a tile or a card (Kit/SGRPalette.h, +tintForImage:), kept by the image while it
 // lives: from the cache at once, else worked out off the main thread. nil when the image has no bitmap to read.

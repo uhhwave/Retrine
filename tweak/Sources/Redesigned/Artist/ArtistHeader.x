@@ -26,6 +26,10 @@
 // section. The Kit's SGRHeaderInfo reads the name and the listeners off Spotify's concealed labels and draws
 // and fires Spotify's shuffle, play and Follow, Follow as a glyph from the collection (SGArtistFollow.x). More stays in Spotify's row, where the row needs it (ArtistField.x), and the Kit's pinned ⋯
 // (SGRPinnedMore) draws and fires it from the top trailing corner of the page, level with the back button.
+//
+// With the Portrait or Circle header style (ArtistPhotoShape.h) the same photo views stand in a shape under the page's
+// bar, over a blur of the photo that has dissolved into the page by the time the name starts below the shape. As the
+// page scrolls the shape shrinks onto the name, never under the bar, and is gone before it.
 #import "Redesigned/Kit/SGRMotionBudget.h"
 #import "Shared/ArtistProfile/SGArtistIdentity.h"
 #import "Shared/ArtistProfile/SGArtistProfileClip.h"
@@ -47,6 +51,8 @@ static char kBoundHeroKey;
 #import "Artist.h"
 #import "ArtistArtwork.h"
 #import "ArtistLogoBinding.h"
+#import "ArtistLogoEffect.h"
+#import "ArtistPhotoShape.h"
 #import "ArtistShuffleHold.h"
 
 static NSString *canonicalArtist(NSString *identifier) {
@@ -87,11 +93,14 @@ static const CGFloat kMinHero = 120;
 static const CGFloat kTopOverscanMax = 36;
 // On wide/landscape windows, cap artwork height to a share of the page so name, actions and list stay reachable.
 static const CGFloat kMaxHeroPageShare = 0.60;
-static const CGFloat kBar = 100;
+static const CGFloat kBar = 100, kSidewaysBar = 78, kSidewaysFade = 100;
+// A shaped photo: the room over it, under the page's bar, and under it, over the name; and the share of the header its
+// backdrop takes to dissolve, down to the name.
+static const CGFloat kShapeAbove = 8, kShapeBelow = 18, kShapeDissolve = 0.72;
 
 static char kInfoKey, kHeroKey, kContainerHeightKey, kRowWatchedKey, kSizeKey, kTabsShiftKey, kHeaderShiftKey;
 static char kTitleKey, kMetaKey, kShuffleKey, kPlayKey, kFollowKey, kArtworkKey, kBarKey, kMoreKey, kMoreButtonKey;
-static char kPageHeaderKey;
+static char kPageHeaderKey, kBarFootKey;
 
 @interface SGRArtistHeaderReference : NSObject
 @property (nonatomic, weak) UIView *header;
@@ -207,10 +216,10 @@ static void mountInfo(SGRHeaderInfo *info, UIView *container, UIView *host, UIVi
 }
 
 static void placeInfo(SGRHeaderInfo *info, UIView *container, UIView *host, UIView *tabs,
-                      CGFloat width, CGFloat height, CGFloat offsetY, BOOL withoutAnimation) {
+                      CGRect room, CGFloat height, CGFloat offsetY, BOOL withoutAnimation) {
     mountInfo(info, container, host, tabs);
     CGPoint origin = host == container ? CGPointZero : container.frame.origin;
-    setFrame(info, CGRectMake(origin.x, origin.y + offsetY, width, height), withoutAnimation);
+    setFrame(info, CGRectMake(origin.x + CGRectGetMinX(room), origin.y + offsetY, room.size.width, height), withoutAnimation);
 }
 
 static SGRArtistTabsShift *tabsShiftState(UIView *header, UIView *container, SGRHeaderInfo *info) {
@@ -303,6 +312,10 @@ static void blurReflection(CAReplicatorLayer *layer, CGFloat fold) {
 - (void)followArtwork:(UIImageView *)source;
 - (void)updateAppleArtwork:(UIView *)header name:(NSString *)name;
 - (void)updateAppleArtwork:(UIView *)header name:(NSString *)name cell:(UICollectionViewCell *)cell;
+// The photo full bleed, or in a shape: `frame` in the container's coordinates, `whole` the share of its height there is
+// room for, and the name's top, where the backdrop behind it has dissolved.
+@property (nonatomic) SGRArtistPhotoStyle photoStyle;
+- (void)standShape:(CGRect)frame whole:(CGFloat)whole titleTop:(CGFloat)titleTop;
 // The scroll veil over the photo (Kit/SGRHeroVeil.h); nil while it is off.
 @property (nonatomic, readonly) SGRHeroVeil *veil;
 @end
@@ -347,6 +360,13 @@ static BOOL adaptivePhotoOn(void) {
     BOOL _adaptive;
     UIImage *_photoImage;              // the photo read, or being read
     SGRPhotoReading *_photoReading;    // its reading, nil until it is in
+    // The shape the photo stands in and the blur of it behind, made with the first style that has one.
+    SGRArtistPhotoShape *_shape;
+    UIImageView *_backdrop;
+    UIImage *_backdropOf;
+    CGRect _shapeFrame;
+    CGFloat _shapeWhole, _titleTop;
+    BOOL _laidShaped;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -388,6 +408,8 @@ static BOOL adaptivePhotoOn(void) {
     // The color is read off the main thread, so it can land after the last layout pass of the page.
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sgr_fieldColorDidChange)
                                                name:SGRFieldColorDidChangeNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sgr_lookDidChange)
+                                               name:SGRArtistLookDidChange object:nil];
     // The picture-aware colour waits on the field's palette for the same photo, which can land after the read.
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sgr_showPhotoColor)
                                                name:SGRFieldPaletteDidChangeNotification object:nil];
@@ -411,6 +433,69 @@ static BOOL adaptivePhotoOn(void) {
     if (!color || [_fieldColor isEqual:color]) return;
     _fieldColor = [color copy];
     _veil.color = color;
+    _shape.fieldColor = color;
+}
+
+- (void)sgr_lookDidChange {
+    SGRArtistHeaderReference *reference = objc_getAssociatedObject(SGRArtistPageOf(self), &kPageHeaderKey);
+    [reference.header setNeedsLayout];
+}
+
+- (void)setPhotoStyle:(SGRArtistPhotoStyle)style {
+    if (_photoStyle == style) return;
+    _photoStyle = style;
+    BOOL shaped = style != SGRArtistPhotoClassic;
+    if (shaped && !_shape) {
+        _shape = [SGRArtistPhotoShape new];
+        _shape.fieldColor = _fieldColor;
+        // Over the scrim behind the status bar.
+        _shape.layer.zPosition = 2;
+        [self addSubview:_shape];
+        _backdrop = [UIImageView new];
+        _backdrop.contentMode = UIViewContentModeScaleAspectFill;
+        _backdrop.clipsToBounds = YES;
+        [_stage insertSubview:_backdrop atIndex:0];
+    }
+    if (shaped) _shape.style = style;
+    _shape.hidden = _backdrop.hidden = !shaped;
+    UIView *home = shaped ? _shape.media : _stage;
+    for (UIView *view in @[_picture, _motion]) if (view.superview != home) [home addSubview:view];
+    _veil.art = shaped ? @[_backdrop.layer] : @[_picture.layer, _motion.layer];
+    if (shaped) [self sgr_showBackdrop:_motion.visiblePoster ?: _picture.image];
+    [self setNeedsLayout];
+}
+
+- (void)standShape:(CGRect)frame whole:(CGFloat)whole titleTop:(CGFloat)titleTop {
+    if (_titleTop != titleTop) [self setNeedsLayout];
+    _shapeFrame = frame;
+    _shapeWhole = whole;
+    _titleTop = titleTop;
+    [self sgr_placeShape];
+}
+
+// Pulled down, the hero grows upward: the shape keeps to its foot, where the name under it is.
+- (void)sgr_placeShape {
+    if (_photoStyle == SGRArtistPhotoClassic) return;
+    CGPoint foot = CGPointMake(CGRectGetMidX(_shapeFrame), self.topOverhang + CGRectGetMaxY(_shapeFrame) + self.stretch);
+    [UIView performWithoutAnimation:^{ [self->_shape standAt:foot size:self->_shapeFrame.size whole:self->_shapeWhole]; }];
+}
+
+- (void)sgr_showBackdrop:(UIImage *)image {
+    if (_photoStyle == SGRArtistPhotoClassic || image == _backdropOf) return;
+    _backdropOf = image;
+    if (!image) { _backdrop.image = nil; return; }
+    __weak SGRArtistHero *weakSelf = self;
+    SGRArtistPhotoBackdrop(image, ^(UIImage *backdrop) {
+        SGRArtistHero *hero = weakSelf;
+        if (!hero || hero->_backdropOf != image) return;
+        if (hero.window && hero->_backdrop.image) {
+            CATransition *fade = [CATransition animation];
+            fade.type = kCATransitionFade;
+            fade.duration = SGRCrossfade;
+            [hero->_backdrop.layer addAnimation:fade forKey:@"contents"];
+        }
+        hero->_backdrop.image = backdrop;
+    });
 }
 
 - (void)setFitHeight:(BOOL)fitHeight {
@@ -426,12 +511,19 @@ static BOOL adaptivePhotoOn(void) {
 }
 
 - (void)sgr_place {
+    if (self.sideways) {
+        SGRFadeUnderPlayer(self, nil);
+        [super sgr_place];
+        return;
+    }
     if (!self.superview || self.restHeight <= 0) return;
     CGFloat pull = self.pull;
     CGFloat offset = pull > 0 ? 0 : _collapseOffset;
-    CGRect frame = CGRectMake(0, -pull - self.topOverhang + offset,
-                              self.superview.bounds.size.width, self.restHeight + pull);
+    CGRect across = SGRCoverAcross(self.superview);
+    CGRect frame = CGRectMake(CGRectGetMinX(across), -pull - self.topOverhang + offset,
+                              across.size.width, self.restHeight + pull);
     if (!CGRectEqualToRect(self.frame, frame)) self.frame = frame;
+    SGRFadeUnderPlayer(self, self.superview);
 }
 
 - (void)layoutSubviews {
@@ -440,6 +532,7 @@ static BOOL adaptivePhotoOn(void) {
     CGRect photo = bounds;
     photo.size.height -= _reflectionHeight;
     CGRect media = photo;
+    BOOL shaped = _photoStyle != SGRArtistPhotoClassic;
     if (_fitHeight && bounds.size.width > photo.size.height && photo.size.height > 0) {
         CGFloat side = photo.size.height;
         media = CGRectMake(round((bounds.size.width - side) / 2), 0, side, side);
@@ -448,10 +541,12 @@ static BOOL adaptivePhotoOn(void) {
     [CATransaction setDisableActions:YES];
     [_veil artWillLayOut];
     CAReplicatorLayer *reflection = (CAReplicatorLayer *)_stage.superview.layer;
-    if (!CGRectEqualToRect(reflection.frame, bounds) || !CGRectEqualToRect(_stage.frame, photo)) {
+    if (!CGRectEqualToRect(reflection.frame, bounds) || !CGRectEqualToRect(_stage.frame, photo) || _laidShaped != shaped) {
+        _laidShaped = shaped;
         _stage.frame = photo;
         reflection.frame = bounds;
-        if (!CGRectIsEmpty(bounds)) blurReflection(reflection, photo.size.height);
+        if (shaped) reflection.filters = nil;
+        else if (!CGRectIsEmpty(bounds)) blurReflection(reflection, photo.size.height);
     }
     reflection.instanceCount = _reflectionHeight > 0 ? 2 : 1;
     // Overlap by a texel even at 1x so a fractional pull cannot expose the field at the fold.
@@ -468,10 +563,16 @@ static BOOL adaptivePhotoOn(void) {
     BOOL custom = SGBackgroundEffectiveMode() != SGBackgroundDefault;
     CAGradientLayer *mask = (CAGradientLayer *)self.content.layer.mask;
     CGFloat title = photo.size.height - SGRHeaderInfoTitleRise;
-    mask.endPoint = CGPointMake(0.5, custom && title > 0 ? title / bounds.size.height : 1);
+    if (shaped) title = self.topOverhang + _titleTop;
+    mask.endPoint = CGPointMake(0.5, (custom || shaped) && title > 0 ? MIN(1, title / bounds.size.height) : 1);
     SGRHeroTitleScrim(_titleShade, shade, SGRHeaderInfoTitleRise + _reflectionHeight, SGRHeroScrimLead,
                       light ? palette.canvas : UIColor.blackColor,
-                      custom ? 0 : light ? lightShade : _fitHeight ? fittedShade : SGRHeroTitleShade);
+                      self.sideways || custom || shaped ? 0 : light ? lightShade : _fitHeight ? fittedShade : SGRHeroTitleShade);
+    if (shaped) {
+        _backdrop.frame = photo;
+        [self sgr_placeShape];
+        media = _shape.bounds;
+    }
     _picture.frame = media;
     _motion.frame = media;
     [_veil artDidLayOut];
@@ -523,6 +624,7 @@ static BOOL adaptivePhotoOn(void) {
 - (void)sgr_updateArtworkColor {
     UIImage *image = _motion.visiblePoster ?: _picture.image;
     SGRArtistSetArtwork(self, image);
+    [self sgr_showBackdrop:image];
     if (_adaptive) [self sgr_readPhoto:image];
 }
 
@@ -565,7 +667,12 @@ static BOOL adaptivePhotoOn(void) {
     }
     if (header && previous != header) objc_setAssociatedObject(header, &kBoundHeroKey, self, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     _profileHeader = header;
-    SGArtistProfile *local = [SGArtistProfile forArtist:SGArtistIdentity(header)];
+    UIView *more = header ? SGRFindByIdentifier(header, @"Components.UI.ContextMenuButton*", &kMoreKey) : nil;
+    NSString *identifier = more.accessibilityIdentifier;
+    NSString *identity = [identifier hasPrefix:@"Components.UI.ContextMenuButton-"] ? SGRArtistURI(page, identifier) : nil;
+    // Profile and account changes refresh the bound header. Its cells only contribute title evidence.
+    BOOL evidenceOnly = cell && previous == header && !_profile && [_artistIdentity isEqual:identity];
+    SGArtistProfile *local = evidenceOnly ? nil : [SGArtistProfile forArtist:SGArtistIdentity(header)];
     if (local != _profile) {
         _profile = local;
         _request = [SGRArtistArtworkRequest new];
@@ -604,11 +711,6 @@ static BOOL adaptivePhotoOn(void) {
     _artistSources = sources;
     _artistMotion = motion;
     if (!photo && !motion) return;
-    UIView *more = SGRFindByIdentifier(header, @"Components.UI.ContextMenuButton*", &kMoreKey);
-    NSString *identifier = more.accessibilityIdentifier;
-    // A generic identifier is not a page identity.
-    if (![identifier hasPrefix:@"Components.UI.ContextMenuButton-"]) return;
-    NSString *identity = SGRArtistURI(page, identifier);
     if (!identity) return; // a transient missing button must not erase displayed artwork
     if (![_artistIdentity isEqual:identity]) {
         _artistIdentity = [identity copy];
@@ -663,7 +765,7 @@ static void detachProfile(UIView *header) {
 
 #ifndef SG_ARTIST_HEADER_ARTWORK_TEST
 // The dissolve follows the resting container and the measured title, not the stretched photo.
-static void applyHero(UIView *container, UIView *artwork, CGFloat bottom, CGFloat totalH, CGFloat collapseOffset, BOOL fitHeight, UIColor *fieldColor) {
+static SGRArtistHero *applyHero(UIView *container, UIView *artwork, SGRArtistPhotoStyle style, CGFloat bottom, CGFloat totalH, CGFloat collapseOffset, BOOL fitHeight, UIColor *fieldColor) {
     SGRArtistHero *hero = objc_getAssociatedObject(container, &kHeroKey);
     if (!hero) {
         hero = [[SGRArtistHero alloc] initWithFrame:CGRectZero];
@@ -672,14 +774,22 @@ static void applyHero(UIView *container, UIView *artwork, CGFloat bottom, CGFloa
     if (hero.superview != container) [container insertSubview:hero atIndex:0];
     else if (container.subviews.firstObject != hero) [container sendSubviewToBack:hero];
 
+    hero.photoStyle = style;
+    hero.sidewaysFrame = SGRSidewaysCoverIn(container);
+    if (hero.sideways) {
+        hero.reflectionHeight = 0;
+        hero.fieldColor = fieldColor;
+        [hero followArtwork:SGRHeaderArtworkIn(artwork)];
+        return hero;
+    }
     // The photo also reaches under the status bar, up to kTopOverscanMax above the container; its bottom stays where
     // it was, so nothing new covers the list.
     CGFloat overhang = container.window ? MIN(kTopOverscanMax, MAX(0, container.window.safeAreaInsets.top)) : 0;
     CGFloat visible = MAX(kMinHero, round(bottom));
     // Keep the original framing; only the mirrored edge continues under the actions to the tabs.
-    hero.reflectionHeight = MAX(0, totalH - visible);
+    hero.reflectionHeight = style == SGRArtistPhotoClassic ? MAX(0, totalH - visible) : 0;
     CGFloat target = visible + overhang + hero.reflectionHeight;
-    hero.dissolveHeight = hero.reflectionHeight + SGRHeaderInfoTitleRise;
+    hero.dissolveHeight = style == SGRArtistPhotoClassic ? hero.reflectionHeight + SGRHeaderInfoTitleRise : round(target * kShapeDissolve);
     if (hero.restHeight != target) {
         hero.restHeight = target;
         [hero setNeedsLayout];
@@ -693,6 +803,22 @@ static void applyHero(UIView *container, UIView *artwork, CGFloat bottom, CGFloa
     [hero sgr_place];
     hero.fieldColor = fieldColor;
     [hero followArtwork:SGRHeaderArtworkIn(artwork)];
+    return hero;
+}
+
+// The foot of the page's bar (the back button, Share and the ⋯) in the container's coordinates with the page at rest,
+// where it was last measured; before that, the height Spotify's own bar keeps at the top of the screen.
+static CGFloat barFoot(UIView *container, UIScrollView *list) {
+    UIWindow *window = container.window;
+    if (window && (!list || fabs(list.contentOffset.y + list.adjustedContentInset.top) < 0.5)) {
+        CGRect placed = [container convertRect:container.bounds toView:nil];
+        CGFloat foot = window.safeAreaInsets.top + SGRGlassCircleSize - CGRectGetMinY(placed);
+        // A page still zooming or sliding in is not where it will stand.
+        if (fabs(placed.size.width - container.bounds.size.width) < 0.5 && foot >= SGRGlassCircleSize && foot <= kBar + kTopOverscanMax)
+            objc_setAssociatedObject(container, &kBarFootKey, @(foot), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    NSNumber *foot = objc_getAssociatedObject(container, &kBarFootKey);
+    return foot ? foot.doubleValue : kBar;
 }
 
 #pragma mark - the header's pass
@@ -778,12 +904,21 @@ static void applyHeader(UIView *header, BOOL full) {
         objc_setAssociatedObject(container, &kInfoKey, info, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     BOOL firstPlacement = CGRectIsEmpty(info.bounds);
+    BOOL sideways = SGRSideways(container);
+    if (sideways && !info.leading) [container setNeedsLayout];
+    info.leading = sideways;
+    SGRForgetSideways(header, ^{
+        objc_setAssociatedObject(container, &kContainerHeightKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    });
     SGRArtistTabsShift *shiftState = tabsShiftState(header, container, info);
     [shiftState setStackHosted:host != container];
     mountInfo(info, container, host, tabs);
-    if (container.bounds.size.width > 0 && container.bounds.size.height > 0 && info.bounds.size.width != container.bounds.size.width) {
+    CGRect room = SGRHeaderRoom(container);
+    if (sideways) {
+        setFrame(info, [container convertRect:room toView:host], firstPlacement);
+    } else if (room.size.width > 0 && room.size.height > 0 && info.bounds.size.width != room.size.width) {
         CGFloat offsetY = firstPlacement ? 0 : (info.frame.origin.y - (host == container ? 0 : container.frame.origin.y));
-        placeInfo(info, container, host, tabs, container.bounds.size.width,
+        placeInfo(info, container, host, tabs, room,
                   MAX(container.bounds.size.height, info.bounds.size.height), offsetY, firstPlacement);
     }
 
@@ -824,6 +959,7 @@ static void applyHeader(UIView *header, BOOL full) {
     UIView *button = SGRFindByIdentifier(header, @"Components.UI.ContextMenuButton*", &kMoreKey);
     NSString *pageArtist = SGRArtistURI(page, button.accessibilityIdentifier);
     [binding bindURI:header.window ? pageArtist : nil name:name];
+    SGRArtistLogoEffectApply(info);
     if (pageArtist != reference.artist && ![pageArtist isEqual:reference.artist]) {
         reference.artist = pageArtist;
         full = YES;
@@ -840,26 +976,29 @@ static void applyHeader(UIView *header, BOOL full) {
     }
 
     SGRLayoutCompactTitle(page, info, name, bar);
-    info.alpha = info.compactTitle ? 1 : SGRHeroVeilRamp((size.height - kBar) / SGRGlassCircleSize);
+    info.alpha = sideways ? MAX(0, MIN(1, (size.height - kSidewaysBar) / kSidewaysFade)) :
+        info.compactTitle ? 1 : SGRHeroVeilRamp((size.height - kBar) / SGRGlassCircleSize);
 
     // HeaderContainer keeps its native full height while ElementView/ImageHeaderView collapses toward kBar.
     // Only content below the dissolve needs additional space before the tabs.
     NSNumber *rest = objc_getAssociatedObject(container, &kContainerHeightKey);
     UIScrollView *list = SGRStretchHeroScrollAbove(container);
-    CGFloat width = container.bounds.size.width;
+    CGFloat width = room.size.width;
     if (width <= 0) {
         detachProfile(header);
         setTabsShift(shiftState, tabs, 0);
         return;
     }
-    if (container.bounds.size.height >= kMinHero && (!list || list.contentOffset.y + list.adjustedContentInset.top >= 0)) {
+    if (sideways) {
+        rest = @(SGRSidewaysHeaderHeight());
+    } else if (container.bounds.size.height >= kMinHero && (!list || list.contentOffset.y + list.adjustedContentInset.top >= 0)) {
         rest = @(container.bounds.size.height);
         objc_setAssociatedObject(container, &kContainerHeightKey, rest, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (!rest) {
         detachProfile(header);
         setTabsShift(shiftState, tabs, 0);
-        placeInfo(info, container, host, tabs, width, container.bounds.size.height, 0, firstPlacement);
+        placeInfo(info, container, host, tabs, room, container.bounds.size.height, 0, firstPlacement);
         return;
     }
     CGFloat nativeH = rest.doubleValue;
@@ -870,17 +1009,38 @@ static void applyHeader(UIView *header, BOOL full) {
     if (pageH > 0) targetArt = MIN(targetArt, round(pageH * kMaxHeroPageShare));
     targetArt = MAX(kMinHero, targetArt);
     CGFloat belowArt = contentH + SGRHeaderInfoBottom - SGRHeaderInfoTitleRise;
-    CGFloat extra = tabs ? MAX(0, round(targetArt + belowArt - nativeH)) : 0;
+    SGRArtistPhotoStyle style = sideways ? SGRArtistPhotoClassic : SGRArtistPhotoStyleNow();
+    CGFloat foot = 0;
+    CGSize shape = CGSizeZero;
+    if (style != SGRArtistPhotoClassic) {
+        foot = barFoot(container, list);
+        CGFloat above = foot + kShapeAbove;
+        shape = SGRArtistPhotoShapeSize(style, width, pageH, tabs ? CGFLOAT_MAX : nativeH - above - kShapeBelow - contentH - SGRHeaderInfoBottom);
+        // The name starts under the shape rather than on the photo's foot.
+        targetArt = above + shape.height + kShapeBelow + SGRHeaderInfoTitleRise;
+    }
+    CGFloat extra = tabs && !sideways ? MAX(0, round(targetArt + belowArt - nativeH)) : 0;
     CGFloat totalH = nativeH + extra;
     CGFloat collapseRange = nativeH - kBar;
     CGFloat progress = collapseRange > 0 ? MAX(0, MIN(1, (nativeH - header.bounds.size.height) / collapseRange)) : 1;
     CGFloat shift = round(extra * (1 - progress));
     CGFloat collapseOffset = shift - extra;
     setTabsShift(shiftState, tabs, shift);
-    placeInfo(info, container, host, tabs, width, totalH, collapseOffset, firstPlacement);
+    if (!sideways) placeInfo(info, container, host, tabs, room, totalH, collapseOffset, firstPlacement);
     CGFloat bottom = tabs ? targetArt : MIN(targetArt, nativeH - SGRHeaderInfoBottom - contentH + SGRHeaderInfoTitleRise);
-    applyHero(container, artwork, bottom, totalH, collapseOffset, targetArt < fullArt, fieldColor);
-    SGRArtistHero *hero = objc_getAssociatedObject(container, &kHeroKey);
+    BOOL shaped = style != SGRArtistPhotoClassic;
+    SGRArtistHero *hero = applyHero(container, artwork, style, shaped ? totalH : bottom, totalH, collapseOffset, !shaped && targetArt < fullArt, fieldColor);
+    if (shaped) {
+        CGFloat titleTop = totalH - SGRHeaderInfoBottom - contentH;
+        // A header taller than all this needs leaves the shape in the middle of what is over the name.
+        CGFloat slack = MAX(0, titleTop - kShapeBelow - shape.height - foot - kShapeAbove);
+        CGFloat middle = CGRectGetMidX(room) - CGRectGetMinX(hero.frame);
+        CGRect frame = CGRectMake(round(middle - shape.width / 2), foot + kShapeAbove + round(slack / 2), shape.width, shape.height);
+        CGFloat scrolled = MAX(0, nativeH - header.bounds.size.height);
+        CGFloat whole = (CGRectGetMaxY(frame) + collapseOffset - scrolled - foot) / shape.height;
+        [hero standShape:frame whole:whole titleTop:titleTop];
+    }
+    if (SGRAppTurns()) hero.alpha = sideways ? info.alpha : 1;
     // The container scrolls with the page's scroll view, the hero and the info with it.
     SGRHeroVeil *veil = hero.veil;
     [info clipUnderTopBarFollowing:list onPage:page hero:hero];
@@ -999,10 +1159,35 @@ void SGRArtistSupplyCellEvidence(UICollectionViewCell *cell) {
 }
 %end
 
+static id ivarNamed(UIView *view, const char *name) {
+    Ivar ivar = class_getInstanceVariable(view.class, name);
+    return ivar ? object_getIvar(view, ivar) : nil;
+}
+
+// Spotify subtracts the scroll distance from a header as tall as the page is wide.
+%group SGRArtistSideways
+%hook SGHeaderContainer
+- (void)layoutSubviews {
+    %orig;
+    UIView *container = (UIView *)self;
+    if (!SGRSideways(container) || !objc_getAssociatedObject(container, &kInfoKey)) return;
+    NSLayoutConstraint *room = ivarNamed(container, "containerHeightConstraint"), *header = ivarNamed(container, "headerViewHeightConstraint");
+    UIView *tracker = ivarNamed(container, "tracker");
+    room.constant = SGRSidewaysHeaderHeight();
+    header.constant = SGRSidewaysHeaderHeight() - CGRectGetMinY(tracker.frame);
+}
+%end
+%end
+
 %ctor {
     if (!SGRedesignedUI()) return;
     dispatch_async(dispatch_get_main_queue(), ^{ [SGRArtistLogoBinding preloadChoices:nil]; });
     %init;
+    if (SGRAppTurns()) {
+        Class container = SGRPrivateSwiftClass(@"CreativeWorkPlatform_TemplateKit", @"HeaderContainer");
+        if (container) %init(SGRArtistSideways, SGHeaderContainer = container);
+        else SGLog(@"redesign artist: no HeaderContainer, so the header does not collapse on a phone on its side");
+    }
     SGRequireClasses(@[@"_TtC35CreativeWorkPlatform_ImageHeaderKit15ImageHeaderView"]);
 }
 #endif

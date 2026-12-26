@@ -162,6 +162,7 @@ static void checkIdleLaunchTrim(NSURL *folder) {
 
 // Controlled NSURLSession boundary: progress, cancellation, stale completion and retry.
 @interface StoreTask : NSObject
+@property (nonatomic, copy) NSURLRequest *originalRequest;
 @property (nonatomic) int64_t countOfBytesExpectedToReceive, countOfBytesReceived;
 @property (nonatomic) BOOL cancelled;
 - (void)resume;
@@ -195,6 +196,7 @@ static NSMutableArray<StoreSession *> *sessions;
 - (id)dataTaskWithRequest:(NSURLRequest *)request {
     self.url = request.URL;
     self.task = [StoreTask new];
+    self.task.originalRequest = request;
     self.task.countOfBytesExpectedToReceive = -1;
     return self.task;
 }
@@ -336,7 +338,7 @@ static void checkDeferredClear(void (^clear)(void), UIImage *frame) {
     NSURL *path = SGMotionMadeFile(@"overlap");
     NSURL *poster = [path URLByAppendingPathExtension:@"jpg"];
     @autoreleasepool {
-        NSURL *first = SGMotionMadeFile(@"overlap");
+        __attribute__((objc_precise_lifetime)) NSURL *first = SGMotionMadeFile(@"overlap");
         @autoreleasepool {
             NSURL *second = SGMotionMadeFile(@"overlap");
             CHECK(first != second);
@@ -355,6 +357,8 @@ static void checkDeferredClear(void (^clear)(void), UIImage *frame) {
         frameReply(frame.CGImage, kCMTimeZero, nil);
         frameReply = nil;
         waitFor(^BOOL { return delivered; });
+        // Image delivery can precede the sidecar write on the store queue.
+        dispatch_sync(SGMotionStoreQueue(), ^{});
         CHECK([fm fileExistsAtPath:poster.path]);
     }
     dispatch_sync(SGMotionStoreQueue(), ^{});
@@ -555,6 +559,22 @@ static void checkCancellation(void) {
     [permanent finish:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorServerCertificateUntrusted userInfo:nil]];
     waitFor(^BOOL { return delivered; });
     CHECK(sessions.count == count + 1);
+    NSURL *nextURL = [NSURL URLWithString:@"https://fixture.invalid/next.mp4"];
+    SGMotionTicket *walk = [SGMotionTicket new];
+    walk.ahead = YES;
+    walk.child = SGMotionRequestFile(nextURL, ^(NSURL *file) { CHECK(file); });
+    StoreSession *ahead = latestAfter(sessions.count);
+    CHECK(!ahead.task.originalRequest.allowsExpensiveNetworkAccess);
+    delivered = NO;
+    SGMotionRequestFile(nextURL, ^(NSURL *file) { CHECK(file); delivered = YES; });
+    count = sessions.count;
+    [ahead finish:[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorNotConnectedToInternet
+        userInfo:@{NSURLErrorNetworkUnavailableReasonKey:@(NSURLErrorNetworkUnavailableReasonExpensive)}]];
+    StoreSession *playing = latestAfter(count);
+    CHECK(playing.task.originalRequest.allowsExpensiveNetworkAccess);
+    [playing receive:100 expected:100];
+    [playing finish:nil];
+    CHECK(delivered);
     // Two transient failures terminate the request; there must be no third transfer.
     count = sessions.count; delivered = NO;
     SGMotionRequestFile([NSURL URLWithString:@"https://fixture.invalid/retry.mp4"], ^(NSURL *file) {

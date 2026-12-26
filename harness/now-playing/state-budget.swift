@@ -25,7 +25,7 @@ func makeState(explicit: Bool, line: String = "lyrics", cover: Data? = nil) -> S
         view: 0, paused: false, line: line, nextLine: "",
         titles: ["next"], artists: [""], uris: ["spotify:track:next"],
         tab: 0, title: "Same title", artist: "", shuffle: false, repeatMode: 0,
-        timerEnd: nil, timerEndOfTrack: false, timerEndOfAlbum: false,
+        timerEnd: nil, timerEndOfTrack: false, timerEndOfAlbum: false, timerEndOfChapter: nil,
         tint: nil, trackStart: nil, trackEnd: nil, pausedAt: nil, translation: nil,
         cover: cover, textSize: 1, alignment: 1, noLyrics: false, withoutLyrics: 0,
         colors: 0, accent: nil, progressBar: true, explicitBadge: explicit,

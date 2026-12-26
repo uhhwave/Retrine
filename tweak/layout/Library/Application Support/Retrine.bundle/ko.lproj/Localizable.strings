@@ -1,5 +1,8 @@
 /* Retrine's Korean. Historical license and Pixie lookup keys remain stable. Follow existing terminology and tone. */
 
+"common.hide" = "숨기기";
+"library.pin.move_earlier" = "앞으로 이동";
+"library.pin.move_later" = "뒤로 이동";
 "menu.chapters" = "챕터";
 "menu.releases" = "이 곡이 수록된 발매작 보기";
 "menu.releases.current" = "현재 발매작";
@@ -65,12 +68,92 @@
 "menu.spotify_item_fallback" = "Spotify 옵션 (%@)";
 "menu.spotify_other" = "기타 Spotify 옵션";
 
+"player.landscape.exit" = "전체 화면 종료";
+"player.track.position" = "재생 위치";
+"settings.album.disc.vinyl" = "바이닐";
+"settings.album.resting_covers.subtitle" = "스크롤이나 입력을 멈췄을 때 한 번에 하나씩, Wi-Fi에서만 재생";
+"settings.album.resting_covers.title" = "홈 및 검색에서 움직이는 커버";
+"settings.album.track_artists.subtitle" = "앨범 아티스트와 같을 때도 표시";
+"settings.album.track_artists.title" = "모든 트랙 아래 아티스트";
+"settings.album.under_tracks" = "앨범 트랙 아래";
+"settings.album.under_tracks.note" = "그 외 항목은 Retrine이 Spotify 언어에서 인식하지 못하는 섹션을 제어합니다.";
+"settings.api_keys.add" = "키 추가";
+"settings.api_keys.saved" = "키 저장됨";
+"settings.appearance.explicit_badge.note" = "E 표시입니다. 콘텐츠 제한과 VoiceOver는 그대로 유지됩니다.";
+"settings.appearance.glass.bar_note" = "탭 막대 및 미니 플레이어에서 탭 막대의 글래스 색상을 선택하세요.";
+"settings.appearance.native.note" = "성인 콘텐츠 배지는 즉시 적용됩니다. 일부 색상 및 레이아웃 변경은 Spotify를 재시작해야 합니다.";
+"settings.audioeffects.graphiceq.reset.confirm" = "그래픽 EQ를 재설정할까요?";
+"settings.audioeffects.graphiceq.reset.note" = "텍스트를 바꾸고 곡선을 평탄하게 되돌립니다.";
+"settings.audioeffects.outputcontrol.note" = "효과가 켜져 있는 동안 게인, 밸런스 및 리미터가 적용됩니다. 밸런스와 프리셋은 현재 출력에 속합니다.";
+"settings.audioeffects.outputcontrol.requires" = "먼저 효과를 켜세요.";
+"settings.dj.retrine.guest_short" = "아침까지 학습 안 함";
+"settings.dj.retrine.previous" = "이전 세트";
+"settings.dj.retrine.requests.local" = "자동은 이 iPhone의 Apple Intelligence를 사용합니다. 사용자가 선택한 AI가 요청한 단어를 받습니다.";
+"settings.dj.retrine.requests.remote" = "사용자가 선택한 AI가 요청한 단어를 받습니다.";
+"settings.dj.retrine.summary" = "내가 아는 곡, 새로운 곡, 믹스 및 차트로 구성된 짧은 세트를 재생합니다. 내 라이브러리나 플레이어의 DJ 버튼에서 시작하세요.";
+"settings.flags.force_note" = "켜면 이 기능을 강제로 켭니다. 끄면 Spotify가 결정합니다.";
+"settings.font.manage" = "무료 글꼴 찾아보기 또는 가져온 글꼴 관리";
+"settings.font.preview.note" = "탭하여 미리 봅니다. 적용하려면 Spotify를 재시작하세요. 가져온 글꼴을 길게 눌러 삭제할 수 있습니다.";
+"settings.font.previous.artist" = "The Quiet Rooms";
+"settings.font.previous.title" = "Paper Planes at Dawn";
+"settings.font.recent" = "최근 재생한 항목";
+"settings.font.sample.artist" = "Nova Harbor";
+"settings.font.sample.title" = "Midnight Drive";
+"settings.gestures.confirm" = "제스처를 재설정할까요?";
+"settings.gestures.hold.edge" = "가장자리를 길게 눌러 속도 변경";
+"settings.gestures.reset" = "제스처 재설정";
+"settings.gestures.reset.note" = "모든 영역이 처음 제스처로 돌아갑니다.";
+"settings.headgestures.chime.result" = "올라가는 두 음은 제스처가 확인되었음을 나타냅니다. 낮은 음은 작동하지 않았음을 의미합니다.";
+"settings.headgestures.help" = "재생 또는 일시 정지는 곡이 일시 정지된 상태에서도 동작합니다. 무음 모드에서도 알림음이 재생됩니다.";
+"settings.headgestures.requirements" = "AirPods Pro, AirPods Max, AirPods 3 이상 또는 일부 Beats가 필요합니다. iOS가 동작 및 피트니스 접근 권한을 한 번 요청합니다.";
+"settings.home.styled" = "스타일 적용된 홈";
+"settings.home.styled.note" = "인기 추천, 색상이 입혀진 단축키 및 글래스 제목";
+"settings.karaoke.lyrics_button" = "가사 화면의 노래방 버튼";
+"settings.karaoke.model.chip.full" = "%@ 칩에 권장되는 전체 모델";
+"settings.karaoke.model.chip.light" = "%@ 칩에 권장되는 경량 모델입니다. 목소리 아래에서 음악이 작아집니다";
+"settings.karaoke.model.chip.slow" = "전체 모델입니다. %@ 칩에서는 속도를 따라가지 못할 수 있습니다";
+"settings.karaoke.model.chip.warning_full" = "\n\n노래방은 iPhone 15 Pro에서 테스트되었습니다. %@ 칩에서는 속도를 따라가지 못할 수 있으며, 경량 모델이 더 원활할 수 있습니다.";
+"settings.karaoke.model.chip.warning_small" = "\n\n노래방은 iPhone 15 Pro에서 테스트되었습니다. %@ 칩에서는 경량 모델로도 속도를 따라가지 못할 수 있습니다.";
+"settings.labs.sleep_fade" = "Spotify 자체 페이드 아웃";
+"settings.labs.spotify_mix" = "DJ의 Spotify 자동 믹스";
+"settings.labs.spotify_mix_menu" = "⋯ 메뉴의 Spotify 자동 믹스";
+"settings.library.pin_order.note" = "내 라이브러리에서 고정된 항목을 이동하려면 떠오를 때까지 길게 누른 다음 바로 드래그하세요. 순서는 이 기기에만 저장됩니다.";
+"settings.library.pinned_row" = "고정된 항목을 한 줄로";
+"settings.library.pinned_row.subtitle" = "내 라이브러리 목록 위에 큰 커버를 표시하고 옆으로 스크롤해요";
+"settings.liveactivity.card.platforms" = "Apple Watch(iOS 18) 및 CarPlay(iOS 26)에서도 표시됩니다. 카드를 탭하여 iPhone에서 Spotify를 여세요.";
+"settings.liveactivity.colors.info" = "Spotify는 Spotify 녹색 뒤에 커버 색상을 배치합니다. 아트워크도 커버에서 강조 색상을 가져옵니다. 일반은 잠금 화면 배경 위에 흰색을 사용합니다.";
+"settings.lockscreen.artwork.where" = "잠금 화면의 플레이어 뒤";
+"settings.lockscreen.star_toggle" = "별 버튼으로 아트워크 및 가사 전환";
+"settings.lockscreen.star_toggle.note" = "Spotify의 좋아요 및 싫어요 버튼 대신 사용";
+"settings.look.areas" = "홈, 라이브러리, 탭 막대 및 미니 플레이어용";
+"settings.look.bubbles" = "거품";
+"settings.look.day" = "광택 낮";
+"settings.look.night" = "광택 밤";
+"settings.look.pixel" = "픽셀 밤";
+"settings.look.title" = "앱 모습";
 "settings.lyrics.load_failed" = "가사를 불러오지 못했어요 · 다시 시도";
+"settings.lyrics.prefer_words.note" = "순서대로 요청할 때, 전체 줄로 대체하기 전에 각 소스에서 단어별 타이밍을 먼저 시도합니다.";
 "settings.lyrics.retry" = "다시 시도";
 "settings.lyrics.pip.open_retry" = "Spotify를 열어 다시 시도";
 
+"settings.lyrics.sources.page" = "가사 소스";
+"settings.lyrics.while_open" = "가사가 열려 있는 동안";
+"settings.lyricslook.adjust" = "스타일 조정";
+"settings.lyricstext.order.hint" = "가장 크게 표시할 항목 선택: 가사, 발음 또는 번역";
+"settings.main.about" = "정보";
+"settings.main.sound" = "오디오, 재생 및 진동";
+"settings.mod.keychain.delete.subtitle" = "API 키, SponsorBlock ID 및 네트워크 자격 증명";
+"settings.mod.keychain.delete.title" = "저장된 키 삭제";
+"settings.onboarding.ads.offers" = "광고 없음, Premium 제안 없음, Premium 위장.";
+"settings.onboarding.sponsorblock.podcasts" = "5자리 에피소드 해시 접두사와 선택한 카테고리를 %@에 전송합니다. 화면 › 팟캐스트 › SponsorBlock에서 서버와 카테고리를 변경할 수 있습니다.";
+"settings.onboarding.tabbar.note" = "탭을 “오른쪽에 별도로”로 이동하면 별도의 막대가 생깁니다.\n모양 및 탐색 › 탭 막대 및 미니 플레이어";
+"settings.player.cards" = "플레이어 아래 카드";
+"settings.player.chat_button" = "AI 채팅 버튼";
+"settings.player.dislike_button" = "싫어요 버튼";
+"settings.player.like_dislike.note" = "별 버튼이 아트워크와 가사를 전환하는 동안 꺼지고 잠깁니다";
 "settings.player.model.forget" = "지정 안 함";
 "settings.player.model.title" = "%@ 모델";
+"settings.player.on_player" = "플레이어 화면";
 "settings.player.queue.autoplay" = "자동 재생";
 "settings.player.queue.autoplaying" = "비슷한 음악 자동 재생 중";
 "settings.player.queue.clear" = "지우기";
@@ -91,7 +174,39 @@
 "settings.player.queue_style.spotify_note" = "Spotify의 대기열 화면이 플레이어 위에 열리며, 곡의 순서를 바꾸거나 뺄 수 있습니다.";
 "settings.player.queue_style.subtitle" = "다시 시작한 뒤 대기열을 여는 방식을 선택합니다. iPad의 두 열 플레이어에서는 항상 옆 열에 표시됩니다.";
 "settings.player.queue_style.title" = "대기열";
+"settings.player.sleep_fade.note" = "실험실에서 Spotify 자체 페이드 아웃이 켜져 있으면 Spotify가 자체 타이머를 제어합니다.";
+"settings.player.style.handheld" = "휴대기기";
+"settings.player.style.print" = "인쇄";
+"settings.player.style.record" = "레코드";
+"settings.player.style.subtitle" = "세로로 든 iPhone에서 노래를 재생할 때 쓰입니다. 가사 페이지와 나머지는 표준 플레이어를 유지합니다";
+"settings.player.style.title" = "플레이어 스타일";
+"settings.player.style.water" = "깊은 물";
+"settings.player.tint_buttons" = "커버 색상에 맞춘 버튼";
+"settings.player.tint_buttons.subtitle" = "좋아요, 셔플 및 반복";
+"settings.player.volume_slider" = "음량 슬라이더";
+"settings.player.volume_slider.subtitle" = "컨트롤 아래, 현재 재생 중인 기기용";
+"settings.playlist.above_tracks" = "트랙 위";
+"settings.privacy.blocked" = "지금까지 차단됨";
+"settings.privacy.counter.changed" = "광고 설정 변경됨";
+"settings.privacy.counter.offer_services" = "제안 서비스";
+"settings.privacy.hide_offers" = "Premium 제안 숨기기";
+"settings.privacy.offer_flags" = "광고 및 제안 플래그";
+"settings.privacy.offers" = "제안";
+"settings.privacy.offers.note" = "Premium 제안 숨기기가 켜져 있는 동안 잠깁니다.";
+"settings.privacy.opening_card" = "시작 광고 카드 차단";
+"settings.privacy.reset.confirm" = "카운터를 재설정할까요?";
+"settings.privacy.reset.note" = "0부터 다시 시작합니다.";
+"settings.privacy.reset_telemetry.confirm" = "원격 측정 카운터를 재설정할까요?";
+"settings.privacy.shuffle_offer" = "셔플 토글 제안 숨기기";
+"settings.privacy.suggestions_offer" = "플레이어 추천 제안 숨기기";
+"settings.privacy.video_offer" = "비디오 플레이어에서 셔플 제안 숨기기";
+"settings.redesign.help.off" = "각 화면에 추가 옵션이 있는 Spotify 기본 화면입니다.";
+"settings.redesign.help.on" = "Apple Music에서 영감을 받은 Retrine 플레이어, 가사 및 글래스 탭 막대입니다.";
+"settings.redesign.help.shared" = "각 모양은 자체 설정을 유지합니다. 공유 기능은 두 모양 모두에서 작동합니다. 모양을 전환하려면 Spotify를 재시작하세요.";
+"settings.sponsorblock.ask_after_seek" = "탐색 또는 재개 후 묻기";
+"settings.sponsorblock.categories_help" = "자동 건너뛰기는 구간 끝으로 이동합니다. 묻기는 건너뛰기 버튼을 표시합니다. 표시만 하기는 진행 막대에 구간을 표시만 합니다. 끄기는 요청에서 해당 카테고리를 제외합니다.";
 "settings.sponsorblock.enabled" = "팟캐스트 구간 건너뛰기";
+"settings.sponsorblock.shortest" = "건너뛸 최소 구간 길이";
 "settings.sponsorblock.subtitle" = "SponsorBlock 커뮤니티가 표시한 구간을 건너뜁니다. 음악에는 영향을 주지 않습니다.";
 "settings.sponsorblock.title" = "SponsorBlock";
 "settings.sponsorblock.footer" = "%@에 에피소드 ID의 SHA-256 해시 앞 다섯 자리(16진수), 선택한 카테고리, 서비스 이름(Spotify), Retrine 클라이언트 이름을 보냅니다. 서버는 IP 주소를 볼 수 있지만 전체 에피소드 ID나 Spotify 계정 정보는 받지 않습니다.";
@@ -99,7 +214,6 @@
 "settings.sponsorblock.auto" = "자동으로 건너뛰기";
 "settings.sponsorblock.ask" = "먼저 묻기";
 "settings.sponsorblock.show_only" = "표시만 하기";
-"settings.sponsorblock.behavior_note" = "‘먼저 묻기’는 건너뛰기 버튼을 표시합니다. ‘표시만 하기’는 재생을 끊지 않고 진행 막대에 구간을 표시합니다. ‘끔’을 선택한 카테고리는 서버에 요청하지 않습니다.";
 "settings.sponsorblock.server" = "SponsorBlock 서버";
 "settings.sponsorblock.server_note" = "로그인 정보, 쿼리, 프래그먼트가 없는 HTTPS 서버 주소를 입력하세요. 비워 두면 sponsor.ajay.app을 사용합니다.";
 "settings.sponsorblock.minimum" = "최소 구간 길이";
@@ -113,6 +227,9 @@
 "settings.sponsorblock.stats" = "통계";
 "settings.sponsorblock.count" = "건너뛴 횟수";
 "settings.sponsorblock.saved" = "절약한 시간";
+"settings.tabbar.combined" = "탭 막대 및 미니 플레이어";
+"settings.tabbar.old_mini" = "지금 재생 중 막대";
+"settings.tabbar.system.labels" = "탭 막대가 화면 하단에 있을 때 이름이 표시됩니다.";
 "settings.trim_silence.section" = "팟캐스트";
 "settings.trim_silence.title" = "무음 구간 줄이기";
 "settings.trim_silence.subtitle" = "팟캐스트와 오디오북의 긴 침묵을 줄입니다. 음악에는 적용되지 않습니다.";
@@ -121,7 +238,6 @@
 "settings.sponsorblock.prompt" = "이 팟캐스트 구간을 건너뛸까요?";
 "settings.sponsorblock.skip" = "건너뛰기";
 "settings.onboarding.sponsorblock.subtitle" = "청취자가 표시한 팟캐스트 구간을 건너뜁니다. 실행 취소를 누르면 해당 구간을 재생합니다.";
-"settings.onboarding.sponsorblock.note" = "에피소드 해시의 앞 다섯 자리와 선택한 카테고리를 %@에 보냅니다. 개인정보 보호, 네트워크 및 다운로드 › Premium, 광고 및 개인정보 보호 › SponsorBlock에서 서버와 카테고리를 변경할 수 있습니다.";
 "settings.sponsorblock.sponsor" = "스폰서 광고";
 "settings.sponsorblock.selfpromo" = "자체 홍보";
 "settings.sponsorblock.interaction" = "구독·좋아요 요청";
@@ -150,6 +266,7 @@
 "settings.karaoke.note.stopped_for_good" = "이 iPhone에서 노래방 기능이 %d번 연속으로 따라가지 못해 중단되었으며, 이후 노래는 원곡 그대로 재생됩니다. 다시 시도하려면 노래방 기능을 껐다가 켜거나 다른 '실행 장치'를 선택하세요.";
 "settings.karaoke.note.stopped_memory" = "메모리를 확보하기 위해 노래방 기능이 중단되어 노래가 원곡 그대로 재생됩니다. 여유가 있으면 다음 노래에서 음성 모델을 다시 불러오며, 노래방 기능을 껐다가 켜도 됩니다.";
 "settings.liveactivity.sleep.end_of_album" = "이 앨범 또는 플레이리스트가 끝나면 Spotify가 일시 정지됩니다.";
+"settings.liveactivity.sleep.end_of_chapter" = "이 챕터가 끝나면 Spotify가 일시 정지됩니다.";
 "settings.liveactivity.sleep.end_of_track" = "이 트랙이 끝나면 Spotify가 일시 정지됩니다.";
 "settings.liveactivity.sleep.in_minutes" = "%ld분 후 Spotify가 일시 정지됩니다.";
 "settings.liveactivity.sleep.off" = "수면 타이머가 꺼져 있습니다.";
@@ -166,7 +283,6 @@
 "settings.onboarding.look.redesigned.untested" = "Apple Music과 비슷한 모양입니다. iOS %@에서는 테스트되지 않았습니다.";
 "settings.onboarding.report_bug" = "버그 신고";
 "settings.onboarding.restart" = "Spotify 다시 시작";
-"settings.onboarding.split_tabs.subtitle" = "탭을 ‘오른쪽에 따로 분리’로 옮기면 별도의 막대에 표시됩니다.\n모양 및 탐색 › 탭 막대";
 "settings.onboarding.start" = "듣기 시작";
 "settings.onboarding.tips.airpods.text" = "고개를 두 번 끄덕이거나 가로저어 신호음과 함께 음악을 제어할 수 있습니다. 어느 모양에서든 사용할 수 있습니다.\nSpotify 외부 및 기기 › AirPods 제스처";
 "settings.onboarding.tips.airpods.text_live" = "고개를 두 번 끄덕이거나 가로저어 신호음과 함께 음악을 제어하고, 잠금 화면에서 현재 곡을 확인할 수 있습니다. 어느 모양에서든 사용할 수 있습니다.\nSpotify 외부 및 기기 › AirPods 제스처, 실시간 현황";
@@ -177,6 +293,8 @@
 "settings.player.landscape.pause" = "일시 정지";
 "settings.player.landscape.play" = "재생";
 "settings.tabbar.minimized.hint" = "모든 탭 보기";
+"settings.vibrations.buttons" = "버튼 및 컨트롤";
+"settings.visibility.on_page" = "페이지 내";
 "settings.whatsnew.continue" = "계속";
 "settings.whatsnew.kind.features" = "새 기능";
 "settings.whatsnew.kind.fixes" = "수정 사항";
@@ -189,7 +307,7 @@
 "clover.draft.export" = "이 드래프트는 생성된 Metal이 포함된 Workshop 내보내기 파일이 필요합니다. 라이브러리, 이미지, 라벨을 확인하세요.";
 "clover.draft.feature" = "지원하지 않는 드래프트 기능: %@. 대신 생성된 Workshop JSON을 가져오세요.";
 "clover.draft.params" = "매개변수 또는 WGSL 속성이 올바르지 않습니다. 셰이더 진입점과 바인딩은 Clover가 제공합니다.";
-"clover.draft.source" = "Contract 1 플레이어 매니페스트와 UTF-8 WGSL 소스가 필요합니다.";
+"clover.draft.source" = "플레이어나 탭 막대용 Contract 1 매니페스트와 UTF-8 WGSL 소스가 필요합니다.";
 "clover.draft.zip" = "manifest.json과 shader.wgsl(최대 16 KB 및 128 KB)이 포함된 올바른 드래프트 ZIP을 선택하세요.";
 
 "clover.import.added" = "%@을(를) %@에 추가했습니다.";
@@ -199,7 +317,12 @@
 "clover.import.metal" = "Metal을 사용할 수 없습니다.";
 "clover.import.size" = "읽을 수 있고 비어 있지 않은 8 MB 이하의 파일을 선택하세요.";
 "clover.import.success" = "가져오기 완료";
-"clover.import.tabbar" = "탭 막대에는 내장 셰이더만 사용할 수 있습니다.";
+"clover.library.beads" = "물방울";
+"clover.library.glint" = "은빛 반짝임";
+"clover.library.intensity" = "강도";
+"clover.library.layers" = "behind, glass, front 중 하나 이상의 레이어를 지정하세요.";
+"clover.library.signal" = "소리 물결";
+"clover.library.tide" = "원형 파문";
 "clover.import.unsupported" = "지원하지 않는 파일입니다. WGSL의 경우 내부 파일 하나가 아니라 드래프트 ZIP 전체를 선택하세요.";
 "clover.import.use" = "지금 사용";
 
@@ -249,6 +372,15 @@
 "clover.metal.uniform" = "프래그먼트 buffer(0)에 상수 uniform 구조체가 필요합니다.";
 "clover.metal.vertex" = "버텍스 함수는 vertex_id만으로 삼각형을 생성해야 합니다.";
 
+"clover.pack.damaged" = "ZIP 파일이 손상되었습니다. 다시 다운로드하세요.";
+"clover.pack.damaged_file" = "ZIP 안에 손상된 파일이 있습니다.";
+"clover.pack.empty" = "ZIP에 셰이더가 없습니다.";
+"clover.pack.enable" = "이 셰이더를 사용하려면 Clover를 켜세요.";
+"clover.pack.failed" = "가져오지 못함: %lu";
+"clover.pack.formats" = "ZIP 형식의 전체 팩 또는 셰이더 1개";
+"clover.pack.full" = "가져온 셰이더 소스는 총 64 MB를 넘을 수 없습니다. 파일 앱에서 일부를 삭제하세요.";
+"clover.pack.large" = "압축을 푼 셰이더 팩이 512 MB를 초과합니다.";
+"clover.pack.success" = "셰이더 팩을 가져왔습니다";
 "clover.settings.adjust" = "선택한 셰이더 조절";
 "clover.settings.card" = "동기화된 잠금 화면 카드";
 "clover.card.interlude" = "간주";
@@ -263,7 +395,8 @@
 "clover.performance.balanced" = "균형";
 "clover.performance.device" = "이 기기에서 적용되는 모드: %@";
 "clover.performance.full" = "최대 %ld FPS · 셰이더 원본 해상도";
-"clover.performance.note" = "기기가 뜨거워지면 플레이어와 가사 효과의 프레임 속도가 낮아집니다. 셰이더에 따라 최대 프레임 속도가 더 낮을 수 있습니다.";
+"clover.performance.heat" = "발열 제한 무시";
+"clover.performance.note" = "기본적으로 기기가 뜨거워지면 효과가 느려지거나 멈춥니다. 이 옵션을 켜도 기기 온도가 위험 수준에 이르거나 저전력 모드가 켜지면 효과가 멈춥니다. 부하가 큰 셰이더는 더 느리게 실행될 수 있습니다.";
 "clover.performance.quality" = "고화질";
 "clover.performance.saver" = "배터리 절약";
 "clover.performance.scaled" = "최대 %ld FPS · 플레이어 해상도 %ld%%";
@@ -274,7 +407,7 @@
 "clover.settings.formats" = "WGSL 드래프트 ZIP, Workshop JSON 또는 Metal 소스";
 "clover.settings.github" = "GitHub";
 "clover.settings.import" = "파일에서 셰이더 가져오기";
-"clover.settings.info" = "파일 앱에서 WGSL 드래프트 ZIP, Workshop JSON 패키지 또는 Metal 파일을 가져옵니다. Clover는 기기에서 셰이더를 직접 컴파일합니다. 셰이더는 음악, 재생 위치, 커버 색상에 반응할 수 있습니다. 잠금 화면 동영상은 Spotify가 활성화되어 있는 동안 준비됩니다.";
+"clover.settings.info" = "파일 앱에서 셰이더 팩이나 WGSL 드래프트 ZIP, Workshop JSON 패키지 또는 Metal 파일을 가져옵니다. Clover는 기기에서 셰이더를 직접 컴파일합니다. 셰이더는 음악, 재생 위치, 커버 색상에 반응할 수 있습니다. 잠금 화면 동영상은 Spotify가 활성화되어 있는 동안 준비됩니다.";
 "clover.settings.issues" = "문제: %lu개";
 "clover.settings.lock" = "잠금 화면 셰이더";
 "clover.settings.lock_note" = "끄기 전까지 잠금 화면 아트워크와 가사를 대체합니다";
@@ -299,6 +432,10 @@
 "common.cancel" = "취소";
 
 "common.delete" = "삭제";
+"studio.logo.color" = "사용자 지정 색상";
+"studio.logo.large" = "이미지가 너무 큽니다. 더 작은 이미지나 더 짧은 애니메이션을 사용해 보세요.";
+"studio.logo.position" = "가로 위치";
+"studio.logo.size" = "로고 크기";
 "studio.title" = "커버 및 로고 스튜디오";
 "studio.keywords" = "사용자 지정 커스텀 앨범 커버 표지 아티스트 로고 이미지 사진 디자인 효과 초점 크기";
 "studio.all" = "전체";
@@ -308,6 +445,12 @@
 "folder.cover.error" = "폴더 커버를 변경하지 못했어요. 사진과 남은 저장 공간을 확인해 주세요.";
 "studio.album_logo" = "앨범 로고";
 "studio.edit_cover" = "커버 편집";
+"studio.trim" = "로고 자르기";
+"studio.trim.amount" = "%.0f%% 잘림";
+"studio.trim.bottom" = "아래쪽 가장자리";
+"studio.trim.left" = "왼쪽 가장자리";
+"studio.trim.right" = "오른쪽 가장자리";
+"studio.trim.top" = "위쪽 가장자리";
 "studio.x" = "가로 초점";
 "studio.y" = "세로 초점";
 
@@ -409,6 +552,8 @@
 "player.automix.crossfading.accessibility" = "다음 곡으로 크로스페이드 중입니다";
 "player.automix.mixing" = "믹싱 중";
 "player.automix.mixing.accessibility" = "다음 곡으로 믹싱 중입니다";
+"player.chorus.next" = "다음 후렴구";
+"player.chorus.title" = "후렴구";
 "player.grabber.close" = "플레이어 닫기";
 "player.video.add" = "동영상 추가";
 "player.video.confirm" = "이 뮤직비디오를 삭제할까요?";
@@ -428,7 +573,7 @@
 "player.speed_pitch.collapsed" = "접힘";
 "player.speed_pitch.expanded" = "펼쳐짐";
 "player.speed_pitch.follows_speed" = "속도에 맞춤";
-"player.speed_pitch.keep_song" = "이 곡에 유지";
+"player.speed_pitch.keep_song" = "곡별 속도와 피치 유지";
 "player.speed_pitch.off" = "끔";
 "player.speed_pitch.original_pitch" = "원래 피치";
 "player.video_switch.audio" = "오디오로 전환";
@@ -492,7 +637,7 @@
 "settings.album.animated_covers.subtitle" = "해당 기능이 있는 앨범 상단에 표시되며 각 약 5MB입니다";
 "settings.album.animated_covers.title" = "움직이는 커버";
 "settings.album.apple_music.header" = "Apple Music";
-"settings.album.apple_music.note" = "아티스트 이름과 앨범 제목이 Apple Music으로 전송됩니다. 저전력 모드에서는 커버가 움직이지 않습니다.";
+"settings.album.apple_music.note" = "Apple Music은 앨범 및 아티스트 이름을 수신하며 앨범 또는 트랙 식별자도 수신할 수 있습니다. 홈 및 검색에서 움직이는 커버에는 화면에 표시된 앨범과 검색 최상단 결과가 포함됩니다. 저전력 모드에서는 커버가 움직이지 않습니다.";
 "settings.album.artist_picture.subtitle" = "아티스트 이름 옆에 아티스트 사진을 표시합니다.";
 "settings.album.artist_picture.title" = "아티스트 사진";
 "settings.album.artwork_background.title" = "아트워크 배경";
@@ -505,7 +650,21 @@
 "settings.album.cover.header" = "커버";
 "settings.album.cover_layout" = "커버 레이아웃";
 "settings.album.disc.title" = "CD 커버";
-"settings.album.disc.subtitle" = "정사각형 커버 뒤에서 같은 그림의 디스크가 미끄러져 나옵니다. 애니메이션 커버는 그대로 상단을 채워요";
+"settings.album.disc.subtitle" = "정사각형 재킷을 표시해요. 디스크를 탭하면 확대하거나 돌릴 수 있어요.";
+"settings.album.disc.label" = "앨범 디스크";
+"settings.album.disc.entrance" = "열 때 디스크 꺼내기";
+"settings.album.disc.shine" = "기울이면 반짝이기";
+"settings.album.disc.video" = "디스크에 움직이는 커버 표시";
+"settings.album.disc.video.subtitle" = "끄면 움직이는 커버가 디스크 대신 화면 상단을 채워요.";
+"settings.album.disc.print" = "디스크 스타일";
+"settings.album.disc.art" = "커버 이미지";
+"settings.album.disc.colour" = "앨범 색상";
+"settings.album.disc.silver" = "은색";
+"settings.album.disc.none" = "없음";
+"settings.album.header_style" = "헤더 스타일";
+"settings.album.header_classic" = "클래식";
+"settings.album.header_round" = "원형";
+"settings.album.header_beside" = "나란히";
 "settings.album.cover_viewer.cover" = "앨범 커버";
 "settings.album.download_menu" = "다운로드 버튼을 ⋯ 메뉴로 이동";
 "settings.album.cover_choice.action" = "커버 선택";
@@ -540,14 +699,7 @@
 "settings.album.hide.more_by_artist.title" = "아티스트의 다른 작품";
 "settings.album.hide.related_videos.title" = "관련 뮤직비디오";
 "settings.album.hide.you_might_like.title" = "추천 음악";
-"settings.album.hide_in_header.header" = "헤더에서 숨기기";
-"settings.album.hide_on_page.header" = "앨범 페이지에서 숨기기";
-"settings.album.hide_on_page.note" = "Spotify가 영어로 설정되어 있을 때만 작동합니다.";
-"settings.album.hide_track_artists.subtitle" = "해당 앨범의 고유 아티스트와 일치할 때 트랙 아래에 표시되는 아티스트";
 "settings.album.hide_track_artists.title" = "중복되는 트랙 아티스트";
-"settings.album.hide_under_tracks.header" = "앨범 트랙 아래에서 숨기기";
-"settings.album.hide_under_tracks.note" = "섹션은 영어 이름으로 구분됩니다. Spotify가 다른 언어로 설정되어 있으면 '기타 모든 항목'이 모든 섹션에 적용됩니다.";
-"settings.album.native.hide_on_page.header" = "페이지에서 숨기기";
 "settings.album.notes.off" = "끔";
 "settings.album.notes.open" = "전체 앨범 소개 읽기";
 "settings.album.notes.title" = "앨범 소개";
@@ -589,12 +741,18 @@
 "settings.album.search_button" = "검색 버튼 표시";
 "settings.album.search_hint" = "앨범이나 EP 맨 위에서 아래로 당기면 곡 제목이나 피처링을 포함한 참여 아티스트 이름으로 검색할 수 있어요.";
 "settings.album.tracks.header" = "트랙";
+"settings.api_keys.keywords" = "가사 번역 AI Gemini Claude OpenAI DeepL Spicy Lyrics Deezer";
+"settings.api_keys.lyrics_note" = "모드 설정의 API 키에서 번역 키와 모델을 설정하세요.";
+"settings.api_keys.provider_key" = "%@ API 키";
+"settings.api_keys.timeout" = "AI나 번역기가 응답할 때까지 기다리는 시간입니다.";
 
 "settings.appearance.accent.choice.custom" = "사용자 지정";
+"settings.appearance.accent.classic" = "Apple Music (기존)";
 "settings.appearance.accent.mode.automatic" = "자동";
 "settings.appearance.accent.mode.picked" = "직접 선택";
 "settings.appearance.accent.mode.subtitle" = "자동은 현재 화면을 따르고 그 다음으로 재생 중인 커버를 따릅니다. 직접 선택은 지정한 색상으로 복원합니다.";
 "settings.appearance.accent.mode.title" = "강조 색상 출처";
+"settings.appearance.accent.orange" = "주황색";
 "settings.appearance.accent_color.title" = "강조 색상";
 "settings.appearance.accent_picker.title" = "강조 색상";
 "settings.appearance.accent_preset.choice.custom" = "사용자 지정";
@@ -607,7 +765,6 @@
 "settings.appearance.explicit_badge.spotify" = "Spotify 기본";
 "settings.appearance.explicit_badge.subtitle" = "콘텐츠 제한이나 VoiceOver를 변경하지 않고 리디자인의 유해 콘텐츠 표시 방식을 바꿉니다";
 "settings.appearance.explicit_badge.title" = "유해 콘텐츠 배지";
-"settings.appearance.hide_explicit.subtitle" = "콘텐츠 제한이나 VoiceOver를 변경하지 않고 E 표시를 숨깁니다";
 "settings.appearance.hide_explicit.title" = "E 표시 숨기기";
 "settings.appearance.glass_material.clear" = "투명";
 "settings.appearance.glass_material.regular" = "기본";
@@ -616,7 +773,6 @@
 "settings.appearance.legacy_glass.subtitle" = "이 iOS 버전에서 Liquid Glass와 비슷한 효과를 냅니다. 끄면 어두운 흐림 효과를 사용합니다.";
 "settings.appearance.legacy_glass.pending" = "기기 지원 여부를 확인하려면 재설계 UI로 재시작하세요.";
 "settings.appearance.legacy_glass.unavailable" = "이 기기에서는 사용할 수 없습니다. 버튼에 어두운 흐림 효과를 사용합니다.";
-"settings.appearance.legacy_glass.restart" = "유리 설정을 적용하려면 Spotify를 재시작하세요.";
 "settings.appearance.glass_material.title" = "유리 재질";
 "settings.appearance.glass_tint.accent" = "강조 색상";
 "settings.appearance.glass_tint.dark" = "어둡게";
@@ -632,6 +788,7 @@
 "settings.appearance.saved_mark.dot" = "점";
 "settings.appearance.saved_mark.heart" = "하트";
 "settings.appearance.saved_mark.plain_checkmark" = "단순 체크표시";
+"settings.appearance.saved_mark.plain_plus" = "일반 체크 표시를 쓰면 플러스(+) 주변의 원도 사라집니다.";
 "settings.appearance.saved_mark.spotify" = "Spotify 기본";
 "settings.appearance.saved_mark.subtitle" = "저장된 노래에 Spotify의 원 안 체크표시 또는 강조 색상의 체크표시, 점, 하트를 표시합니다";
 "settings.appearance.saved_mark.title" = "저장 표시";
@@ -694,6 +851,13 @@
 "settings.artist.disc.unlink" = "앨범 연결 해제";
 "settings.artist.follow_heart.title" = "팔로우 버튼을 하트로 표시";
 "settings.artist.header.header" = "헤더";
+"settings.artist.header_style.circle" = "원형";
+"settings.artist.header_style.circle.note" = "흐리게 한 사진 위에 원형으로 표시합니다";
+"settings.artist.header_style.classic" = "클래식";
+"settings.artist.header_style.classic.note" = "사진이 페이지 상단을 가득 채웁니다";
+"settings.artist.header_style.portrait" = "세로 카드";
+"settings.artist.header_style.portrait.note" = "흐리게 한 사진 위에 세로 카드로 표시합니다";
+"settings.artist.header_style.title" = "헤더 스타일";
 "settings.artist.hidden_releases.empty" = "숨긴 릴리스 없음";
 "settings.artist.hidden_releases.footer" = "아티스트 페이지나 모두 보기 목록에서 릴리스를 길게 누르면 그곳에서 숨길 수 있습니다. 여기서 쓸어넘기면 다시 표시됩니다.";
 "settings.artist.hidden_releases.hide.action" = "릴리스 숨기기";
@@ -727,12 +891,23 @@
 "settings.artist.hide.verified_badge.title" = "인증 배지";
 "settings.artist.hide.videos.subtitle" = "음악 목록 및 비디오 탭에서 숨김";
 "settings.artist.hide.videos.title" = "비디오";
-"settings.artist.hide_in_header.header" = "헤더에서 숨기기";
-"settings.artist.hide_on_page.footer" = "비디오와 탭은 처음부터 숨겨져 있으며, 스위치를 끄면 다시 표시됩니다. 나머지는 처음에 표시됩니다.";
-"settings.artist.hide_on_page.header" = "아티스트 페이지에서 숨기기";
 "settings.artist.hide_on_page.note" = "Spotify의 언어 설정에 따라 일부 섹션은 숨겨지지 않을 수 있습니다.";
 "settings.artist.listeners_in_about.subtitle" = "월별 리스너 수는 Spotify의 정보 섹션에 표시됩니다. 정보 섹션을 숨기면 아티스트 이름 아래에 그대로 표시됩니다.";
 "settings.artist.listeners_in_about.title" = "정보에 월별 청취자 표시";
+"settings.artist.logo_effect.chrome" = "크롬";
+"settings.artist.logo_effect.emboss" = "엠보싱";
+"settings.artist.logo_effect.glass" = "반투명 유리";
+"settings.artist.logo_effect.gold" = "금박";
+"settings.artist.logo_effect.holographic" = "홀로그램";
+"settings.artist.logo_effect.neon" = "네온";
+"settings.artist.logo_effect.pearl" = "자개";
+"settings.artist.logo_effect.rainbow" = "무지개";
+"settings.artist.logo_effect.sheen" = "광택";
+"settings.artist.logo_effect.sparkle" = "반짝임";
+"settings.artist.logo_effect.subtitle" = "직접 고른 로고를 포함한 아티스트 로고에 적용됩니다.";
+"settings.artist.logo_effect.title" = "로고 효과";
+"settings.artist.logo_tilt.subtitle" = "휴대폰을 기울이면 로고 효과의 빛이 움직입니다.";
+"settings.artist.logo_tilt.title" = "기울기에 반응";
 "settings.artist.logos.subtitle" = "아티스트의 이름이나 로고를 길게 눌러 원하는 로고를 선택하세요.";
 "settings.artist.logos.title" = "Apple Music 로고 사용";
 "settings.artist.preview.logos" = "아티스트 로고";
@@ -771,7 +946,6 @@
 "settings.artist.more_in_nav.title" = "내비게이션 막대의 추가 옵션";
 "settings.artist.motion.title" = "움직이는 아티스트 아트워크";
 "settings.artist.native.hide.music_videos.title" = "뮤직비디오";
-"settings.artist.native.hide_on_page.header" = "페이지에서 숨기기";
 "settings.artist.profile.busy" = "아티스트 프로필을 준비하는 중…";
 "settings.artist.profile.edit" = "아티스트 사진 또는 동영상 변경";
 "settings.artist.profile.error" = "프로필을 변경하지 못했어요. 파일과 저장 공간을 확인해 주세요.";
@@ -785,7 +959,6 @@
 "settings.artist.preview.a11y" = "아티스트 미리보기";
 "settings.artist.share_in_header.title" = "헤더의 공유 버튼";
 "settings.artist.spotify_own.header" = "Spotify 자체 기능";
-"settings.artist.tabs.header" = "탭";
 "settings.artist.title" = "아티스트";
 "settings.artist.top_collaborators.title" = "주요 공동 작업자";
 
@@ -803,7 +976,6 @@
 "settings.artistblock.nothing_playing.alert.title" = "재생 중인 항목 없음";
 "settings.artistblock.pick.action_sheet.title" = "차단";
 "settings.artistblock.pick.featured.format" = "%@(피처링)";
-"settings.artistblock.title" = "차단한 아티스트";
 "settings.songblock.block" = "이 곡 차단";
 "settings.songblock.unblock" = "이 곡 차단 해제";
 "settings.songblock.title" = "차단한 곡";
@@ -963,7 +1135,6 @@
 "settings.audioeffects.optimization.title" = "최적화";
 "settings.audioeffects.output.factory" = "내장";
 "settings.audioeffects.output.yours" = "내 프리셋";
-"settings.audioeffects.outputcontrol.subtitle" = "게인 및 리미터, 항상 켬";
 "settings.audioeffects.outputcontrol.title" = "출력 제어";
 "settings.audioeffects.postgain.title" = "포스트 게인";
 "settings.audioeffects.preset.bass_boost" = "베이스 부스트";
@@ -1155,7 +1326,7 @@
 "settings.flags.action.force" = "강제 적용";
 "settings.flags.edit.hint.unknown" = "true 또는 false, 숫자, 텍스트 값";
 "settings.flags.forced.format" = "강제 적용: %@";
-"settings.flags.header.note" = "'자동'은 Spotify의 값을 유지합니다. 변경 사항은 Spotify를 다시 시작한 후에 적용됩니다.";
+"settings.flags.header.note" = "자동은 Spotify의 기본값을 유지합니다.";
 "settings.flags.search.placeholder" = "플래그 %lu개 검색";
 "settings.flags.segment.choice.auto" = "자동";
 "settings.flags.state.default_off" = "기본값: 끔";
@@ -1166,13 +1337,13 @@
 "settings.labs.retrine.header" = "Retrine 실험실";
 "settings.pixie.footer.version" = "Spotify %@ · Vitrine-Pixie v1.5.";
 
-"settings.font.action.restart_now" = "지금 다시 시작";
 "settings.font.add_file.title" = "서체 파일 추가";
 "settings.font.choice.custom" = "내 서체";
 "settings.font.choice.default" = "기본값";
 "settings.font.failed.alert.title" = "서체를 가져오지 못함";
-"settings.font.failed.invalid_files.alert.message" = "올바른 .ttf, .otf, .ttc 또는 .otc 서체 파일을 선택하세요.";
+"settings.font.failed.invalid_files.alert.message" = "iOS에서 이 파일을 서체로 읽을 수 없습니다. 손상되었거나 서체 파일이 아닐 수 있습니다. 다른 .ttf, .otf, .ttc 또는 .otc 파일을 선택하세요.";
 "settings.font.failed.multiple_families.alert.message" = "이 파일들은 둘 이상의 서체 패밀리에 속합니다. 하나의 패밀리에 속한 파일들을 함께 선택하세요.";
+"settings.font.failed.save.alert.message" = "서체를 저장할 수 없습니다. 이 기기의 저장 공간을 확보한 뒤 다시 추가하세요.";
 "settings.font.footer.family_style" = "내 서체는 파일 앱에서 가져옵니다. .ttf 또는 .otf 파일이거나, 볼드와 이탤릭을 유지하도록 하나의 서체 패밀리에 속한 모든 파일을 함께 선택한 항목입니다. ";
 "settings.font.footer.restart_note" = "Spotify가 직접 그리는 텍스트는 자체 서체를 유지할 수 있습니다. 변경 사항은 Spotify를 다시 시작한 후에 적용됩니다.";
 "settings.font.footer.single_style" = "내 서체는 파일 앱의 .ttf 또는 .otf 파일입니다. 이 서체는 단일 스타일이므로 볼드 텍스트가 레귤러로 표시됩니다. 볼드를 유지하려면 서체 패밀리의 모든 파일을 함께 선택하세요. ";
@@ -1180,8 +1351,6 @@
 "settings.font.free.get.title" = "무료 서체 받기";
 "settings.font.free.header" = "무료 서체";
 "settings.font.free.more.title" = "무료 서체 더 보기";
-"settings.font.imported.alert.message" = "Spotify를 다시 시작하면 %@ 서체가 앱에 적용됩니다.";
-"settings.font.imported.alert.title" = "서체 가져옴";
 "settings.font.library.a11y.download_hint" = "서체를 다운로드하고 앱의 서체로 설정합니다";
 "settings.font.library.a11y.downloading" = "%@ 다운로드 중";
 "settings.font.library.a11y.stop_hint" = "다운로드를 중단합니다";
@@ -1202,7 +1371,6 @@
 "settings.font.library.intro" = "Google Fonts에서 제공하며 자유롭게 사용할 수 있는 SIL Open Font License 서체 패밀리입니다. 각 파일은 확인을 거쳐 이 iPhone에 보관됩니다. 다운로드한 패밀리는 Spotify를 다시 시작하면 앱의 서체로 적용됩니다. 패밀리를 왼쪽으로 쓸어넘기면 삭제하거나 라이선스를 확인할 수 있습니다.";
 "settings.font.library.korean.header" = "한글";
 "settings.font.library.latin.header" = "라틴";
-"settings.font.library.ready.alert.title" = "서체 준비됨";
 "settings.font.library.stop.alert.title" = "%@ 다운로드를 중단하겠습니까?";
 "settings.font.library.styles.plural" = "%lu개 스타일";
 "settings.font.library.styles.singular" = "%lu개 스타일";
@@ -1224,13 +1392,11 @@
 "settings.gestures.enable.title" = "플레이어 이중 탭";
 "settings.gestures.footer.note" = "Spotify 자체 버튼의 탭 동작은 그대로 유지됩니다.";
 "settings.gestures.hold.subtitle" = "커버 양쪽 어느 쪽이든, 손을 뗄 때까지";
-"settings.gestures.hold.title" = "가장자리를 누르고 있으면 %@";
 "settings.gestures.hold_announcement.format" = "%g배속으로 재생 중";
 "settings.gestures.hold_speed.format" = "%g×";
 "settings.gestures.hold_speed.header" = "누르고 있을 때 속도";
 "settings.gestures.hold_speed.note" = "피치가 속도를 따름이 켜져 있으면 속도에 맞춰 음높이도 올라갑니다.";
 "settings.gestures.pick_action.title" = "여기서 이중 탭 동작";
-"settings.gestures.reset.title" = "처음부터 다시 설정";
 "settings.gestures.seek_back.format" = "−%g초";
 "settings.gestures.seek_forward.format" = "+%g초";
 "settings.gestures.split.header" = "화면 분할";
@@ -1239,7 +1405,6 @@
 "settings.gestures.split.two_columns" = "2열";
 "settings.gestures.step.header" = "탐색 간격";
 "settings.gestures.step_seconds.format" = "%@초";
-"settings.gestures.title" = "제스처";
 
 "settings.headgestures.action.back_15" = "15초 뒤로";
 "settings.headgestures.action.forget" = "동작 잊기";
@@ -1262,7 +1427,6 @@
 "settings.headgestures.section.fit.footer" = "학습 기능은 회원님의 동작 5번으로 감지할 움직임의 크기를 정하고, 20초간의 평소 움직임으로 확인합니다. 민감도는 두 동작 모두에 배율을 적용합니다. '테스트해 보기'는 음악에 영향을 주지 않으므로 노래를 재생하면서 조절할 수 있습니다.";
 "settings.headgestures.section.fit.header" = "맞춤 설정";
 "settings.headgestures.section.gestures" = "제스처";
-"settings.headgestures.section.gestures.footer" = "머리 움직임을 추적하는 헤드폰(AirPods Pro, AirPods(3세대 이상), AirPods Max 및 일부 Beats)으로 Spotify를 재생하는 동안 작동합니다. '재생 또는 일시 정지'로 설정하면 노래가 일시 정지된 상태에서도 동작을 감지합니다. 신호음을 켜면 동작 감지 시 음악 안에서 신호음으로 확인해 줍니다. 성공하면 음이 올라가는 두 음이, 실패하면 낮은 음이 울리며 iPhone이 무음 모드일 때도 들립니다. Spotify가 움직임을 읽으려면 iOS에서 한 번 '동작 및 피트니스' 액세스 권한을 요청합니다.";
 "settings.headgestures.sensitivity.format" = "%ld%%";
 "settings.headgestures.sensitivity.subtitle" = "높을수록 더 작은 움직임도 인식합니다";
 "settings.headgestures.sensitivity.title" = "민감도";
@@ -1328,8 +1492,6 @@
 "settings.home.gradient.height.tall" = "길게";
 "settings.home.gradient.height.title" = "높이";
 "settings.home.gradient.height.whole_screen" = "화면 전체";
-"settings.home.gradient.intro" = "켜거나 끈 설정은 Spotify를 다시 시작한 후에 적용됩니다.";
-"settings.home.gradient.row.title" = "그라데이션";
 "settings.home.gradient.show.title" = "표시";
 "settings.home.gradient.strength.bold" = "진하게";
 "settings.home.gradient.strength.medium" = "중간";
@@ -1344,11 +1506,9 @@
 "settings.home.gradient.tint.spotify_green" = "Spotify 초록색";
 "settings.home.gradient.tint.teal" = "청록색";
 "settings.home.gradient.title" = "그라데이션";
-"settings.home.header" = "홈";
 "settings.home.hide.dj_beta_badge.title" = "DJ 베타 배지";
 "settings.home.hide.dj_button.title" = "DJ 버튼";
 "settings.home.hide.dj_card.title" = "DJ 카드";
-"settings.home.hide.header" = "홈에서 숨기기";
 "settings.home.hide.pills.title" = "필터 버튼";
 "settings.home.hide.previews.title" = "미리보기 카드";
 "settings.home.hide.promo.title" = "프로모션 카드";
@@ -1363,7 +1523,6 @@
 "settings.home.library.recents_sort_order.title" = "최근 항목 정렬 순서";
 "settings.home.library.sort_artists_recent.title" = "최근 업데이트순으로 아티스트 정렬";
 "settings.home.library.sort_playlists_recent.title" = "최근 업데이트순으로 플레이리스트 정렬";
-"settings.home.look.subtitle" = "추천 항목과 그 색상, 제목의 글래스 버튼. 끄면 재설계 초기 홈으로 표시됩니다";
 "settings.home.look.title" = "홈 화면 모양";
 "settings.home.on_home.header" = "홈 화면 표시 항목";
 "settings.home.pill.devices" = "기기";
@@ -1467,7 +1626,6 @@
 "settings.karaoke.model.action.remove" = "음성 모델 제거";
 "settings.karaoke.model.download.message" = "%@%@Hugging Face에서 %@을(를) 다운로드합니다. 셀룰러 데이터 사용을 허용하지 않는 한 Wi-Fi 연결을 기다립니다. 파일은 이 iPhone에 보관되며 어떤 오디오도 외부로 전송되지 않습니다.";
 "settings.karaoke.model.download.updatenote" = "새로운 음성 모델은 Neural Engine에서 더 빠르고 발열 없이 실행되며, 다운로드가 완료될 때까지 노래방 기능은 기존 모델을 유지합니다. ";
-"settings.karaoke.model.download.warning.full" = "\n\n노래방 기능은 iPhone 15 Pro에서 테스트되었습니다. iPhone 12 이전 모델에서는 원활히 따라가지 못할 수 있으며, 라이트 모델을 사용하는 편이 좋습니다.";
 "settings.karaoke.model.footer" = "모델은 각각 따로 다운로드해 보관합니다. 노래방에는 선택한 모델만 필요하며, 결합 모델은 최고 품질과 악기 모델을 함께 사용합니다. Spotify를 다시 시작하지 않아도 변경되며, 모델을 불러오는 몇 초 동안은 원곡 그대로 재생됩니다.";
 "settings.karaoke.model.name.full" = "최고 품질";
 "settings.karaoke.model.name.light" = "라이트";
@@ -1552,9 +1710,7 @@
 
 "settings.labs.ai_badges.title" = "AI 콘텐츠 배지";
 "settings.labs.comments_card.title" = "댓글 카드";
-"settings.labs.dj_auto_mix.title" = "자동 믹스";
-"settings.labs.dj_auto_mix_menu.title" = "컨텍스트 메뉴의 자동 믹스";
-"settings.labs.intro" = "아직 출시되지 않은 기능입니다. 일부 기능은 현재 버전에서 작동하지 않을 수 있습니다. 스위치를 켜면 기능을 강제로 켜고, 끄면 Spotify에 맡기므로 Spotify가 켤 수도 있습니다. 변경 사항은 Spotify를 다시 시작한 후에 적용됩니다.";
+"settings.labs.intro" = "아직 정식 출시되지 않은 기능으로, 사용 중인 버전에서는 동작하지 않을 수 있습니다. 스위치를 켜면 기능을 강제로 켜고, 끄면 Spotify 설정에 따릅니다(Spotify가 자체적으로 켤 수 있음).";
 "settings.labs.library.header" = "라이브러리";
 "settings.labs.likely_ai_badges.title" = "AI 추정 콘텐츠 배지";
 "settings.labs.local_files.title" = "파일 앱의 로컬 파일";
@@ -1631,7 +1787,6 @@
 "settings.liveactivity.alignment.title" = "정렬";
 "settings.liveactivity.artwork.subtitle" = "트랙 이름 옆 및 Dynamic Island에 커버 표시";
 "settings.liveactivity.artwork.title" = "아트워크";
-"settings.liveactivity.card.footer" = "색상: Spotify는 커버의 색상을 Spotify 녹색 뒤에 배치하고, 아트워크는 녹색 또한 커버에서 가져오며, 단색은 잠금 화면 자체 배경 위에 흰색으로 표시됩니다. 이 카드는 또한 페어링된 Apple Watch의 스마트 스택(iOS 18부터)과 CarPlay(iOS 26부터)에 가사 줄 또는 트랙을 보여주는 더 작은 카드로 표시됩니다. 그곳을 탭하면 iPhone에서 Spotify가 열립니다.";
 "settings.liveactivity.card.header" = "카드";
 "settings.liveactivity.colors.choice.artwork" = "아트워크";
 "settings.liveactivity.colors.choice.plain" = "단색";
@@ -1673,6 +1828,7 @@
 "settings.liveactivity.shows.choice.queue" = "대기열";
 "settings.liveactivity.shows.title" = "표시 항목";
 "settings.liveactivity.sleeptimer.footer" = "수면 타이머가 Spotify를 일시 정지하기 전에 소리가 서서히 줄어드는 시간입니다. 타이머 탭, 수면 타이머 단축어 또는 제어 센터에서 설정한 타이머와 플레이어 ⋯ 메뉴의 Spotify 자체 타이머에 적용됩니다.";
+"settings.liveactivity.system_off.title" = "iOS 설정에서 꺼져 있음";
 "settings.liveactivity.textsize.choice.large" = "크게";
 "settings.liveactivity.textsize.choice.medium" = "중간";
 "settings.liveactivity.textsize.choice.small" = "작게";
@@ -1782,13 +1938,17 @@
 "settings.lockscreen.lyrics_size.subtitle" = "잠금 화면에 표시할 가사와 번역의 글자 크기입니다.";
 "settings.lockscreen.lyrics_size.title" = "잠금 화면 가사 크기";
 "settings.lockscreen.lyrics_style.choice.animated" = "움직임";
+"settings.lockscreen.lyrics_style.choice.chat" = "채팅";
+"settings.lockscreen.lyrics_style.choice.poster" = "포스터";
+"settings.lockscreen.lyrics_style.choice.record" = "레코드";
 "settings.lockscreen.lyrics_style.choice.still" = "정지";
-"settings.lockscreen.lyrics_style.subtitle" = "'정지'는 각 줄을 한 번만 그립니다. '움직임'은 선택한 배경을 부드럽게 움직입니다. 움직이는 아트워크를 사용할 수 없을 때 적용됩니다.";
+"settings.lockscreen.lyrics_style.sample.line" = "밤의 도시가 노래해";
+"settings.lockscreen.lyrics_style.sample.next" = "우리도 따라 불러";
+"settings.lockscreen.lyrics_style.subtitle" = "움직이는 아트워크가 없을 때 가사 한 줄을 표시하는 방식입니다.";
 "settings.lockscreen.lyrics_style.title" = "가사 스타일";
 "settings.lockscreen.needs_ios26.alert.message" = "이 iPhone의 소프트웨어 버전은 iOS %@입니다. 잠금 화면은 iOS 26부터 앱의 움직이는 아트워크를 지원하므로, iPhone을 업데이트하면 Canvas 및 Apple Music의 움직이는 커버를 표시할 수 있습니다.";
 "settings.lockscreen.needs_ios26.alert.title" = "iOS 26 필요";
 "settings.lockscreen.needs_ios26.status" = "iOS 26 필요";
-"settings.lockscreen.star_switch.subtitle" = "잠금 화면 위젯의 별로 움직이는 아트워크와 가사를 서로 전환합니다. Spotify의 좋아요 및 싫어요 버튼을 대체합니다";
 "settings.lockscreen.star_switch.title" = "별로 전환";
 "settings.lockscreen.translations.subtitle" = "가사에 번역이 있거나 자동 번역이 만들면 줄 아래에 표시";
 "settings.lockscreen.translations.title" = "번역";
@@ -1820,15 +1980,15 @@
 "settings.lyrics.auto_translation.ondevice.note" = "이 iPhone에서 번역. 번역 앱에 두 언어를 내려받아 두어야 함";
 "settings.lyrics.auto_translation.openai" = "내 AI 서비스";
 "settings.lyrics.auto_translation.openai.note" = "본인 키로 가사를 설정한 서비스에 전송";
-"settings.lyrics.auto_translation.order.footer" = "자체 번역 없이 가사가 표시되면 위에서부터 서비스마다 한 번씩 요청합니다. 번역하지 못한 줄이나 실패한 노래는 다음 서비스로 넘어갑니다. 회색 서비스는 가사 › 번역 및 AI에서 설정할 때까지 건너뜁니다. iPhone에서 처리하는 서비스가 아니면 가사가 해당 서비스로 전송되며, 본인 키를 쓰는 서비스는 노래마다 사용량과 요금이 발생할 수 있습니다.";
+"settings.lyrics.auto_translation.order.footer" = "자체 번역이 없는 가사가 표시될 때 위에서부터 각 서비스에 한 번씩 요청합니다. 번역되지 않은 줄이 있거나 곡 전체가 실패하면 다음 서비스로 넘어갑니다. 회색으로 표시된 서비스는 가사 › 번역 및 AI 또는 모드 설정 › API 키에서 설정하세요. 이 iPhone에서 처리하는 경우를 제외하면 가사가 해당 서비스로 전송되며, 개인 키를 쓰는 서비스는 곡마다 사용량과 요금이 청구됩니다.";
 "settings.lyrics.auto_translation.order.header" = "위에서부터 차례로 요청";
 "settings.lyrics.auto_translation.order.none" = "준비된 서비스 없음";
 "settings.lyrics.auto_translation.order.title" = "번역 순서";
 "settings.lyrics.auto_translation.skip.device" = "건너뜀: 이 iPhone에서 사용할 수 없음";
 "settings.lyrics.auto_translation.skip.intelligence" = "건너뜀: Apple Intelligence가 켜져 있고 번역 언어를 지원해야 함";
-"settings.lyrics.auto_translation.skip.key" = "건너뜀: 가사 › 번역 및 AI에 API 키 없음";
+"settings.lyrics.auto_translation.skip.key" = "건너뜀: 모드 설정 › API 키에 API 키가 없음";
 "settings.lyrics.auto_translation.skip.language" = "건너뜀: 현재 번역 언어로는 번역할 수 없음";
-"settings.lyrics.auto_translation.skip.settings" = "건너뜀: 가사 › 번역 및 AI에서 기본 URL과 모델 확인 필요";
+"settings.lyrics.auto_translation.skip.settings" = "건너뜀: 모드 설정 › API 키에서 기본 URL과 모델을 확인하세요";
 "settings.lyrics.auto_translation.skip.switch" = "건너뜀: 가사 › 번역 및 AI에서 꺼져 있음";
 "settings.lyrics.auto_translation.subtitle" = "번역이 없는 가사를 자동으로 번역";
 "settings.lyrics.auto_translation.title" = "자동 번역";
@@ -1845,9 +2005,9 @@
 "settings.lyrics.card.share.label" = "가사 카드 공유";
 "settings.lyrics.card.title" = "가사 카드";
 "settings.lyrics.delay.format" = "%ld ms";
-"settings.lyrics.delay.title" = "지연 시간";
+"settings.lyrics.delay.title" = "일반 지연";
 "settings.lyrics.display.header" = "표시";
-"settings.lyrics.fill_words.subtitle" = "별표로 가려진 단어를 다른 활성 가사 소스에서 찾아 채웁니다";
+"settings.lyrics.fill_words.subtitle" = "별표나 대시로 가린 단어를 사용 중인 다른 가사 소스에서 찾아 채웁니다";
 "settings.lyrics.fill_words.title" = "가려진 가사 복원";
 "settings.lyrics.full_rate.subtitle" = "끄면 가사를 최대 60Hz로 그려 배터리를 덜 씁니다. ProMotion 화면에서만 차이가 납니다.";
 "settings.lyrics.full_rate.title" = "부드러운 가사 (120Hz)";
@@ -1876,7 +2036,6 @@
 "settings.lyrics.hold.share.line" = "가사 줄 공유";
 "settings.lyrics.imported_lrc.title" = "가져온 가사 파일";
 "settings.lyrics.imported_lrc.value.none" = "없음";
-"settings.lyrics.intro" = "모양, 발음 표기, 후리가나, 단어 단위 싱크 추정, 지연 및 자동 번역은 다시 시작하지 않아도 적용됩니다. 그 밖의 변경 사항은 Spotify를 다시 시작해야 적용될 수 있습니다.";
 "settings.lyrics.japanese_reading.hiragana" = "히라가나";
 "settings.lyrics.japanese_reading.romaji" = "로마자";
 "settings.lyrics.japanese_reading.title" = "일본어 읽기";
@@ -1904,7 +2063,7 @@
 "settings.lyrics.meanings.title" = "가사 줄 의미";
 "settings.lyrics.offline.delete" = "저장된 가사 삭제";
 "settings.lyrics.offline.none" = "없음";
-"settings.lyrics.offline.subtitle" = "연결 없이도 저장된 가사를 볼 수 있습니다.";
+"settings.lyrics.offline.subtitle" = "저장된 가사는 오프라인에서도 볼 수 있습니다. 삭제하면 곡마다 선택한 가사 소스도 초기화됩니다.";
 "settings.lyrics.offline.title" = "오프라인 감상을 위해 가사 저장";
 "settings.lyrics.pixie.capacity" = "가사 저장 공간이 가득 찼습니다.";
 "settings.lyrics.pixie.counts" = "저장됨: %@ · 미저장: %@ · 보류: %@";
@@ -1964,7 +2123,6 @@
 "settings.lyrics.pip.weight.medium" = "중간";
 "settings.lyrics.pip.weight.regular" = "보통";
 "settings.lyrics.pip.weight.semibold" = "조금 굵게";
-"settings.lyrics.prefer_words.subtitle" = "순서대로 모드에서도 줄 단위 싱크 가사를 지나 단어 단위 싱크를 계속 찾습니다";
 "settings.lyrics.prefer_words.title" = "단어 단위 싱크 끝까지 찾기";
 "settings.lyrics.pronunciation.alphabet" = "발음 표기 문자";
 "settings.lyrics.progressive_backing.subtitle" = "서브 가사를 부르는 시점에 맞춰 펼쳐 표시합니다";
@@ -1982,10 +2140,9 @@
 "settings.lyrics.simulate_word_timing.title" = "단어 단위 싱크 추정";
 "settings.lyrics.sources.eevee_conflict.footer" = "EeveeSpotify의 가사가 켜져 있어 Spotify 가사를 처리하므로 이 소스는 꺼진 상태로 유지됩니다. 둘 다 응답하면 실행 후 Spotify가 멈출 수 있습니다. 이 소스를 사용하려면 EeveeSpotify 자체 설정에서 가사를 끄세요.";
 "settings.lyrics.sources.header" = "소스";
-"settings.lyrics.sources.row.title" = "소스";
 "settings.lyrics.sources.summary.format" = "%@ +%lu";
-"settings.lyrics.timing.footer" = "가사보다 약간 늦게 재생되는 Bluetooth 헤드폰을 위해 모든 줄이 노래보다 이 시간만큼 늦게 표시됩니다. 즉시 적용됩니다.";
-"settings.lyrics.timing.footer.redesigned" = "Bluetooth 헤드폰처럼 가사보다 조금 늦게 들리는 경우를 위해 모든 줄을 이만큼 늦게 표시합니다. 가사 모서리 메뉴의 싱크에서 곡별 오프셋과 지금 쓰는 헤드폰의 오프셋을 따로 더할 수 있습니다. 바로 적용됩니다.";
+"settings.lyrics.timing.footer" = "가사를 더 늦게 표시해요. 블루투스 헤드폰이 가사보다 늦게 재생될 때 써요. 사용자 지정 지연은 해당 출력으로 재생할 때마다 일반 지연을 대신해요.";
+"settings.lyrics.timing.footer.redesigned" = "사용자 지정 지연은 해당 출력이 재생될 때마다 일반 지연을 대체합니다. 가사 메뉴의 동기화는 곡과 헤드폰의 오프셋을 추가합니다.";
 "settings.lyrics.timing.header" = "타이밍";
 "settings.lyrics.title" = "가사";
 "settings.lyrics.translation_ai.automatic.header" = "자동 번역";
@@ -2018,7 +2175,7 @@
 "settings.lyrics.rhymes.title" = "영어 가사 라임 강조";
 "settings.lyrics.study.actions" = "가사 줄 메뉴";
 "settings.lyrics.study.loading" = "단어를 찾는 중…";
-"settings.lyrics.study.setup" = "뜻과 쓰임을 보려면 가사 › 번역 및 AI에서 서비스를 설정하세요.";
+"settings.lyrics.study.setup" = "단어 뜻과 용법 설명을 보려면 모드 설정 › API 키에서 서비스를 설정하세요.";
 "settings.lyrics.study.subtitle" = "현재 줄에 단어별 발음을 표시해요. 길게 누르면 문맥 해설을 볼 수 있어요. AI를 설정하면 뜻을 찾기 위해 가사를 한 줄씩 전송해요.";
 "settings.lyrics.study.title" = "단어별 뜻·발음 학습";
 "settings.lyrics.tap_highlight.subtitle" = "가사를 누르거나 탭하면 해당 줄에 배경을 표시합니다";
@@ -2041,6 +2198,17 @@
 "settings.lyricslook.format.percent" = "%.0f%%";
 "settings.lyricslook.format.pt" = "%g pt";
 "settings.lyricslook.glow.title" = "발광";
+"settings.lyricslook.halo.title" = "빛 번짐 범위";
+"settings.lyricslook.edge.title" = "채우기 경계 부드러움";
+"settings.lyricslook.rise.title" = "단어가 떠오르는 높이";
+"settings.lyricslook.waiting.title" = "부르기 전 밝기";
+"settings.lyricslook.trail.title" = "다음 줄이 따라오는 시차";
+"settings.lyricslook.harmony.size" = "코러스 글자 크기";
+"settings.lyricslook.harmony.brightness" = "코러스 밝기";
+"settings.lyricslook.lines" = "가사 줄";
+"settings.lyricslook.words" = "단어 효과";
+"settings.lyricslook.harmony" = "코러스";
+"settings.lyricslook.tuning.note" = "아직 부르지 않은 가사의 밝기와 줄마다 따라오는 시차를 조절합니다. 단어를 부를 때 빛이 퍼지는 범위, 색이 부드럽게 차오르는 정도와 단어가 떠오르는 높이도 바꿀 수 있습니다.";
 "settings.lyricslook.motion.choice" = "단어 움직임: %@";
 "settings.lyricslook.motion.default" = "기본";
 "settings.lyricslook.motion.expressive" = "풍부하게";
@@ -2105,7 +2273,6 @@
 "settings.lyricssources.spicy.row.title" = "Spicy Lyrics 키";
 "settings.lyricssources.spicy.status.needs_key" = "키 필요";
 "settings.lyricssources.spicy.status.rejected" = "거부됨";
-"settings.lyricssources.spicy.status.set" = "설정됨";
 "settings.lyricssources.spicylyrics.subtitle" = "커뮤니티 단어 단위 싱크, 직접 발급한 키";
 "settings.lyricssources.timing.lines" = "줄 단위 싱크";
 "settings.lyricssources.timing.none" = "싱크 없음";
@@ -2248,8 +2415,7 @@
 "settings.main.automix.title" = "AutoMix";
 "settings.main.entry.title" = "Retrine 설정";
 "settings.main.home.title" = "홈";
-"settings.main.advanced.header" = "고급 및 정보";
-"settings.main.audio.header" = "오디오 및 재생";
+"settings.main.advanced.header" = "더 보기";
 "settings.main.labs.title" = "실험실";
 "settings.main.look.header" = "모양 및 탐색";
 "settings.main.listening_stats.title" = "감상 통계";
@@ -2281,19 +2447,19 @@
 "settings.mod.export_settings.title" = "설정 내보내기";
 "settings.mod.import_settings.title" = "설정 가져오기";
 "settings.mod.include_betas.subtitle" = "정식 릴리스 전에 테스트 빌드 제공";
-"settings.mod.include_betas.title" = "베타 포함";
 "settings.mod.language.title" = "Retrine 언어";
 "settings.mod.language.system" = "시스템";
 "settings.mod.language.chinese" = "简体中文";
 "settings.mod.language.czech" = "Čeština";
 
 "settings.mod.language.english" = "English";
+"settings.mod.language.italian" = "Italiano";
 "settings.mod.language.korean" = "한국어";
+"settings.mod.language.polish" = "Polski";
 "settings.mod.language.spanish" = "Español";
 "settings.mod.language.vietnamese" = "Tiếng Việt";
 "settings.mod.language.ukrainian" = "Українська";
 "settings.mod.language.russian" = "Русский";
-"settings.mod.language.footer" = "Spotify를 다시 시작하면 적용됩니다.";
 "settings.mod.storage.title" = "저장 공간";
 "settings.mod.storage.covers" = "직접 고른 앨범 커버";
 "settings.mod.storage.covers.usage" = "앨범 %lu개 · %@";
@@ -2307,17 +2473,19 @@
 "settings.mod.storage.profiles.incomplete" = "일부 파일이 남아 있어요. 모두 삭제를 다시 눌러 정리해 주세요.";
 "settings.mod.storage.profiles.unavailable" = "현재 계정의 아티스트 프로필 저장 공간을 사용할 수 없어요.";
 "settings.mod.storage.footer" = "Spotify가 설정한 크기에 맞춰 캐시를 정리하고 다운로드한 곡은 그대로 둡니다. 캐시가 작으면 Pixie가 스트리밍으로 들은 곡을 내보내기 전에 다시 다운로드해야 할 수 있습니다.";
-"settings.mod.keychain.action.clear" = "키체인 비우기";
+"settings.mod.keychain.action.clear" = "삭제";
 "settings.mod.keychain.alert.message" = "가사 및 번역 키, Deezer ARL, WireGuard 프로필과 프록시 자격 증명을 삭제합니다. WireGuard와 프록시 설정도 지워지며, 둘 중 하나가 사용 중이면 Spotify를 재시작합니다.";
-"settings.mod.keychain.alert.title" = "키체인을 비울까요?";
+"settings.mod.keychain.alert.title" = "저장된 키를 삭제할까요?";
 "settings.mod.keychain.title" = "키체인 비우기";
 "settings.mod.licenses.autoeq.subtitle" = "헤드폰 보정 · MIT License";
 "settings.mod.licenses.bs2b.subtitle" = "크로스피드 · MIT License";
 "settings.mod.licenses.dj.note" = "Track2Vec by GD Studio, https://huggingface.co/GD-Studio/embeat-track2vec, whose README puts the code and the weights under the MIT License.\nThe two files Retrine DJ downloads: Vitrine, from its song vectors, rounded and packed.\n\nCopyright (c) GD Studio (the README gives no year)\n\n";
 "settings.mod.licenses.dj.subtitle" = "Embeat Track2Vec · MIT License";
 "settings.mod.licenses.dj.title" = "Retrine DJ의 어울림 파일";
-"settings.mod.licenses.eevee.note" = "Retrine과 마찬가지로 GNU General Public License v3.0에 따라 whoeevee(whoeevee/EeveeSpotify)가 제작했습니다.\n\n이 프로젝트에서 이식되어 'Premium, 광고 및 개인정보 보호' 페이지에 포함된 기능: 광고 숨기기(광고 서비스 시작 차단, 홈 및 검색에서 광고 컴포넌트 제거, 피드에서 광고 섹션 제거, 광고 요청에 빈 응답 반환), 업셀 숨기기(Premium 팝업 및 관련 광고/업셀 플래그 끄기) 및 Premium 위장(계정 속성 및 플래그 규칙 재작성, 해당 상태에서의 크로스페이드).";
-"settings.mod.licenses.eevee.subtitle" = "광고, 업셀, Premium 위장 · GNU GPL v3.0";
+"settings.mod.licenses.eevee.note" = "whoeevee(whoeevee/EeveeSpotify) 제작, Retrine과 동일한 GNU General Public License v3.0 라이선스.
+
+Premium, 광고 및 개인정보 페이지에서 포팅된 기능: 광고 숨기기(광고 서비스 시작 차단, 홈 및 검색에서 광고 구성 요소 제거, 피드에서 광고 섹션 제거, 광고 요청에 빈 응답 반환), Premium 제안 숨기기(Premium 팝업, 광고 및 제안 플래그 비활성화), Premium 위장(계정 속성 및 플래그 규칙 재작성, 크로스페이드 포함).";
+"settings.mod.licenses.eevee.subtitle" = "광고, 제안, Premium 위장 · GNU GPL v3.0";
 "settings.mod.licenses.intro" = "모드 자체 라이선스 및 모드에 포함된 타사 코드의 라이선스입니다.";
 "settings.mod.licenses.light_voice_model.subtitle" = "Mini-BS-RoFormer-18M · MIT License";
 "settings.mod.licenses.light_voice_model.title" = "노래방 경량 음성 모델";
@@ -2345,7 +2513,7 @@
 "settings.mod.update.app_source.sheet.message" = "추가하면 서명에 쓰는 앱에서 새 빌드를 업데이트로 받을 수 있습니다.";
 "settings.mod.update.app_source.subtitle" = "SideStore, AltStore, Feather, RyukSign에서 업데이트 받기";
 "settings.mod.update.app_source.title" = "앱 소스 추가";
-"settings.mod.update.auto_check.title" = "업데이트 자동 확인";
+"settings.mod.update.auto_check.title" = "자동으로 확인";
 "settings.mod.update.beta.subtitle" = "베타 버전 · GitHub";
 "settings.mod.update.came_out_on" = " 출시일: ";
 "settings.mod.update.changes.header" = "변경 사항";
@@ -2370,15 +2538,19 @@
 "settings.mod.update.status.is_out" = " 출시됨";
 "settings.mod.update.status.not_checked" = "확인하지 않음";
 "settings.mod.update.status.rate_limited" = "요청 횟수 초과";
-"settings.mod.update.status.up_to_date" = "최신 상태임";
+"settings.mod.update.status.up_to_date" = "최신 버전";
 "settings.mod.updates.title" = "업데이트";
 "settings.mod.version.title" = "버전";
 "settings.mod.whats_new.title" = "새로운 기능";
 
+"settings.nowplayingbar.animated_cover.subtitle" = "앨범당 한 번 재생됩니다. 아티스트와 앨범 이름을 Apple Music으로 전송하며 모바일 데이터를 사용할 수 있습니다. 로컬 전용 애니메이션이 우선 적용됩니다.";
+"settings.nowplayingbar.animated_cover.title" = "움직이는 미니 플레이어 커버";
 "settings.nowplayingbar.artists.all" = "모두";
 "settings.nowplayingbar.artists.main" = "대표 아티스트";
 "settings.nowplayingbar.artists.none" = "없음";
 "settings.nowplayingbar.artists.title" = "아티스트";
+"settings.nowplayingbar.compact.subtitle" = "작은 아트워크로 더 얇은 막대를 표시합니다";
+"settings.nowplayingbar.compact.title" = "컴팩트 미니 플레이어";
 "settings.nowplayingbar.artwork_shape.circle" = "원형";
 "settings.nowplayingbar.artwork_shape.rounded_square" = "둥근 사각형";
 "settings.nowplayingbar.artwork_shape.title" = "아트워크 모양";
@@ -2397,16 +2569,15 @@
 "settings.nowplayingbar.minimize.subtitle" = "페이지를 아래로 스크롤할 때 두 탭 사이에 배치";
 "settings.nowplayingbar.minimize.title" = "스크롤할 때 최소화";
 "settings.nowplayingbar.miniplayer_transition_animations.title" = "미니 플레이어 전환 애니메이션";
+"settings.nowplayingbar.motion.title" = "곡 전환 애니메이션";
 "settings.nowplayingbar.next_button.subtitle" = "미니 플레이어를 펼쳤을 때 재생 버튼 뒤에 표시합니다.";
 "settings.nowplayingbar.next_button.title" = "다음 곡 버튼";
 "settings.nowplayingbar.queue_badge.title" = "대기열 배지";
 "settings.nowplayingbar.save_button.title" = "저장 버튼";
-"settings.nowplayingbar.spotify_flags.header" = "Spotify 플래그";
 "settings.nowplayingbar.two_lines_info.title" = "두 줄 트랙 정보";
 "settings.nowplayingbar.video_miniplayer.title" = "미니 플레이어의 비디오";
 
 "settings.onboarding.ads.note" = "Premium, 광고 및 개인정보 보호의 세 스위치가 다시 시작한 후 적용됩니다. 끄면 각 설정을 그대로 둡니다. Premium 위장은 테스트되지 않았으며 강제로 로그아웃될 수 있습니다. Premium 계정에는 이점이 없습니다. 오프라인 재생, 음질 및 세션은 여전히 서버에서 결정합니다.";
-"settings.onboarding.ads.subtitle" = "광고와 Premium 가입 권유를 숨기고 Premium으로 위장합니다.";
 "settings.onboarding.ads.title" = "광고 없음";
 "settings.onboarding.look.heading" = "모양을 선택하세요.";
 "settings.onboarding.look.native" = "네이티브";
@@ -3194,7 +3365,14 @@
 "settings.player.background.black" = "완전한 검정";
 "settings.player.background.colors" = "색상";
 "settings.player.background.fluid" = "플루이드";
-"settings.player.background.sheet" = "배경 및 비주얼라이저";
+"settings.player.chorus.subtitle" = "진행 막대에 각 후렴구를 표시하고, 가사에 후렴구가 표시되면 다음 후렴구로 이동합니다.";
+"settings.player.chorus.title" = "후렴구 표시";
+"settings.player.cover.rounded" = "둥글게";
+"settings.player.cover.shape" = "커버 모양";
+"settings.player.cover.size" = "커버 크기";
+"settings.player.cover.square" = "사각형";
+"settings.player.cover.styled" = "이 스타일에는 고유한 배경과 커버가 있습니다";
+"settings.player.customize" = "플레이어 사용자화";
 "settings.player.background.still" = "정지";
 "settings.player.background.visualizer" = "비주얼라이저";
 "settings.player.behind.artwork" = "아트워크";
@@ -3217,7 +3395,6 @@
 "settings.player.buttons.video" = "비디오";
 "settings.player.connect_bottom_sheet.title" = "하단 시트 형태의 연결";
 "settings.player.connect_sheet_switcher.title" = "비디오 전환기에서 연결 시트 열기";
-"settings.player.controls.footer" = "음량 설정은 이 iPhone의 음량 슬라이더를 컨트롤 아래에 추가하고, 다른 기기에서 재생 중일 때는 스피커 음량 슬라이더를 추가합니다. '커버 색상 따르기'를 켜면 좋아요, 셔플, 반복 버튼이 재생 중인 노래의 색상으로 표시됩니다. '음악 앱 아이콘'과 '기기 버튼에 색상 표시'는 즉시 적용됩니다. 일부 다른 설정은 Spotify를 다시 시작해야 적용됩니다.";
 "settings.player.controls.header" = "컨트롤";
 "settings.player.elements.header" = "플레이어 요소";
 "settings.player.elements.hidden" = "숨김";
@@ -3251,8 +3428,6 @@
 "settings.player.header_glass.subtitle" = "AI DJ 플레이어 상단의 닫기 및 ⋯ 버튼 뒤에 글래스 원형 배경을 표시합니다. 일반 플레이어 상단에는 그래버만 있습니다.";
 "settings.player.header_glass.title" = "헤더 글래스";
 "settings.player.hide_context.title" = "재생 출처";
-"settings.player.hide_ai_chat.title" = "AI 채팅 버튼 숨기기";
-"settings.player.hide_dislike.title" = "싫어요 버튼 숨기기";
 "settings.player.hide_dislike.keywords" = "X 마이너스 곡 숨기기 재생 안 함";
 "settings.player.device_symbols.title" = "오디오 출력 기기 아이콘";
 "settings.player.device_symbols.subtitle" = "AirPlay 아이콘 대신 연결된 기기의 아이콘을 표시합니다.";
@@ -3274,8 +3449,6 @@
 "settings.player.hide.share.title" = "공유";
 "settings.player.hide.shuffle.title" = "셔플";
 "settings.player.hide.song_dna.title" = "SongDNA";
-"settings.player.hide_cards.header" = "플레이어 아래 카드 숨기기";
-"settings.player.hide_on_player.header" = "플레이어에서 숨기기";
 "settings.player.hide_video_switch.subtitle" = "뮤직비디오가 있는 노래 제목 위의 칩";
 "settings.player.hide_video_switch.title" = "비디오로 전환";
 "settings.player.ipad.queue" = "대기열";
@@ -3300,23 +3473,24 @@
 "settings.player.landscape.first" = "가사가 있으면 먼저 표시";
 "settings.player.landscape.awake" = "재생 중 화면 켜짐 유지";
 "settings.player.landscape.tap" = "탭할 때만 컨트롤 숨기기";
-"settings.player.like_dislike.subtitle" = "'별로 전환'이 켜져 있으면 끔으로 고정되며 별이 이 자리를 대신합니다";
 "settings.player.like_dislike.title" = "좋아요 및 싫어요 버튼";
 "settings.player.lockscreen.title" = "잠금 화면";
 "settings.player.lyric_line.hint" = "가사를 엽니다.";
 "settings.player.lyric_line.subtitle" = "커버 아래에 지금 부르는 가사를 보여 줍니다. 탭하면 가사가 열립니다.";
+"settings.player.lyric_line.progress" = "진행 막대 위에 가사 표시";
 "settings.player.lyric_line.title" = "가사 한 줄";
 "settings.player.lyric_line.size" = "가사 줄 크기";
 "settings.player.lyric_line.size_17" = "17 pt";
 "settings.player.lyric_line.size_19" = "19 pt";
 "settings.player.music_close.subtitle" = "탭해서 닫으면 플레이어가 단계적으로 접혀 미니 플레이어로 바뀝니다. 아래로 끌면 손가락을 따라 움직입니다. Spotify를 다시 시작하면 적용됩니다.";
 "settings.player.music_close.title" = "음악 앱처럼 플레이어 닫기";
+"settings.player.music_drag_up.subtitle" = "미니 플레이어를 위로 끌어 올리면 전체 플레이어가 열립니다.";
+"settings.player.music_drag_up.title" = "위로 끌어서 열기";
 "settings.player.lyrics.thumb_a11y" = "플레이어 표시";
 "settings.player.lyrics_line.choice.original" = "원문";
 "settings.player.lyrics_line.choice.translation" = "번역";
 "settings.player.lyrics_line.subtitle" = "번역이 없는 줄은 원문으로 표시합니다";
 "settings.player.lyrics_line.title" = "가사 줄";
-"settings.player.mini_player.footer" = "Apple Music 스타일은 아래로 스크롤할 때 미니 플레이어를 두 탭 사이로 이동시킵니다.";
 "settings.player.mini_player.header" = "미니 플레이어";
 "settings.player.motion_low_data.subtitle" = "노래당 최대 약 7MB. Retrine 전체의 움직이는 아트워크에 적용됩니다.";
 "settings.player.motion_low_data.title" = "저데이터 모드에서 다운로드";
@@ -3336,7 +3510,8 @@
 "settings.player.no_clip.title" = "클립이 없는 노래";
 "settings.player.not_playing" = "재생 중이 아님";
 "settings.appearance.accent.header" = "강조 색상";
-"settings.appearance.font_icon.header" = "서체 및 앱 아이콘";
+"settings.appearance.landscape.title" = "앱 가로 모드";
+"settings.appearance.landscape.subtitle" = "플레이어뿐 아니라 모든 페이지가 휴대폰을 따라 회전합니다. 앱을 다시 시작하면 적용됩니다";
 "settings.appearance.glass.header" = "글래스";
 "settings.appearance.motion.header" = "동작 및 햅틱";
 "settings.appearance.motion.title" = "동작";
@@ -3348,7 +3523,6 @@
 "settings.appearance.haptics.light" = "약하게";
 "settings.appearance.haptics.subtitle" = "약하게를 선택하면 항목을 선택할 때와 같은 짧은 진동을 사용합니다. 재생 제어와 탭 막대의 햅틱 설정은 그대로 적용되며 음악 햅틱에는 영향을 주지 않습니다.";
 "settings.appearance.intro" = "유해 콘텐츠 배지는 즉시 적용됩니다. 저장 표시와 일부 색상 및 레이아웃 변경은 Spotify를 다시 시작해야 적용됩니다.";
-"settings.appearance.native.intro" = "유해 콘텐츠 배지 숨기기는 즉시 적용됩니다. 일부 색상 및 레이아웃 변경은 Spotify를 다시 시작해야 적용됩니다.";
 "settings.appearance.pages.header" = "페이지 및 배지";
 "settings.appearance.theme.header" = "테마";
 "settings.mod.support" = "지원 및 진단";
@@ -3364,6 +3538,8 @@
 "settings.privacy.statistics.summary" = "광고 %@ · 원격 측정 %@";
 "settings.privacy.statistics.title" = "차단 통계";
 "settings.player.photo.choose" = "사진 선택";
+"settings.player.picture_in_picture.subtitle" = "Spotify를 나가도 동영상을 작은 창에서 계속 재생합니다. 다음 동영상부터 적용됩니다.";
+"settings.player.picture_in_picture.title" = "화면 속 화면";
 "settings.player.play_next_menu.title" = "컨텍스트 메뉴의 다음에 재생";
 "settings.player.player_screen.header" = "플레이어 화면";
 "settings.player.preview.a11y" = "플레이어 미리보기";
@@ -3393,7 +3569,8 @@
 "settings.player.rolling_digits.title" = "롤링 시간 숫자";
 "settings.player.sheet_style.title" = "시트 스타일 플레이어";
 "settings.player.shrink_on_pause.title" = "일시 정지 시 커버 축소";
-"settings.player.sleep_fade.subtitle" = "실험실의 페이드 아웃을 강제로 켜 두면 Spotify 자체 타이머는 Spotify 방식으로 페이드됩니다.";
+"settings.player.skip_animation.subtitle" = "커버를 옆으로 밀면 곡 제목도 손가락을 따라 움직입니다.";
+"settings.player.skip_animation.title" = "곡 전환 애니메이션";
 "settings.player.song_card.menu" = "곡 카드 공유";
 "settings.player.sound_menu" = "속도, 음정 및 리버브";
 "settings.player.title" = "플레이어";
@@ -3417,7 +3594,6 @@
 "settings.player.visualizers.intro" = "재설계 플레이어의 비주얼라이저 배경을 위한 로컬 스타일입니다.";
 "settings.player.visualizers.note" = "언덕: 부드러운 스펙트럼 형태의 언덕. 막대: 실제 오디오 파형을 반영하는 대칭형 스펙트럼 막대. 성운: 커버 색상으로 천천히 움직이는 구름. 헤일로: 스펙트럼 고리가 둘러진 어두운 커버가 천천히 회전합니다. 가사: 낮아진 언덕 위에 현재 부르는 가사를 크게 표시합니다. 포스터: 커버에 인쇄된 듯한 타이포그래피로 단어를 하나씩 채워 표시합니다. 컷: 노래에 맞춰 장면이 전환되듯 커버 위에 단어를 하나씩 표시합니다. 마지막 세 가지 스타일에는 싱크 가사가 필요합니다.";
 "settings.player.visualizers.title" = "비주얼라이저";
-"settings.player.volume.title" = "음량";
 "settings.player.widget.header" = "위젯";
 
 "settings.playlist.artwork_background.title" = "아트워크 배경";
@@ -3427,6 +3603,7 @@
 "settings.playlist.creator_picture" = "만든 사람 사진";
 "settings.playlist.description" = "설명";
 "settings.playlist.cover_layout" = "커버 레이아웃";
+"settings.playlist.header_style" = "헤더 스타일";
 "settings.pages.cover_beside" = "제목 옆에 커버 표시";
 "settings.pages.cover_beside.subtitle" = "넓은 iPad 윈도우의 앨범과 플레이리스트에 바로 적용됩니다.";
 "settings.playlist.cover_viewer.cover" = "플레이리스트 커버";
@@ -3448,9 +3625,6 @@
 "settings.playlist.hide.recommendations.title" = "추천 곡";
 "settings.playlist.hide.share.title" = "공유";
 "settings.playlist.hide.video.title" = "비디오";
-"settings.playlist.hide_above_tracks.header" = "트랙 위에서 숨기기";
-"settings.playlist.hide_buttons.header" = "플레이리스트 버튼 숨기기";
-"settings.playlist.hide_in_header.header" = "플레이리스트 헤더에서 숨기기";
 "settings.playlist.hide_on_page.header" = "플레이리스트 페이지에서 숨기기";
 "settings.playlist.more_menu.header" = "더보기 메뉴";
 "settings.playlist.motion" = "움직이는 커버";
@@ -3465,12 +3639,10 @@
 "settings.playlist.title" = "플레이리스트";
 
 "settings.privacy.ad_flags.row.title" = "광고 및 업셀 플래그";
-"settings.privacy.ad_flags.title" = "광고 및 업셀 플래그";
 "settings.privacy.ads.footer" = "'광고 숨기기'가 켜져 있는 동안 잠깁니다.";
 "settings.privacy.ads.footer_note" = "노래 사이의 오디오 광고를 차단하려면 'Premium 위장'이 필요합니다.";
 "settings.privacy.ads.header" = "광고";
 "settings.privacy.ads_section.header" = "광고";
-"settings.privacy.block_cta_card.title" = "CTA 카드 차단";
 "settings.privacy.block_open_ad.title" = "앱이 열릴 때 광고 차단";
 "settings.privacy.block_telemetry.subtitle" = "최근 재생 항목을 구성하는 데 사용되므로 Spotify 자체 이벤트는 계속 전송됩니다";
 "settings.privacy.block_telemetry.title" = "원격 측정 차단";
@@ -3480,12 +3652,10 @@
 "settings.privacy.clean_links.title" = "공유 링크 정리";
 "settings.privacy.count.format" = "%lu / %lu";
 "settings.privacy.counter.ad_services" = "광고 서비스";
-"settings.privacy.counter.config_rewrites" = "구성 재작성";
 "settings.privacy.counter.feed_sections" = "피드 섹션";
 "settings.privacy.counter.page_components" = "페이지 컴포넌트";
 "settings.privacy.counter.popups" = "팝업";
 "settings.privacy.counter.requests" = "요청";
-"settings.privacy.counter.upsell_services" = "업셀 서비스";
 "settings.privacy.hide_account_switch_tip.title" = "계정 전환 팁 숨기기";
 "settings.privacy.hide_ads.title" = "광고 숨기기";
 "settings.privacy.hide_ai_playlist_tip.title" = "AI 플레이리스트 생성 팁 숨기기";
@@ -3496,7 +3666,6 @@
 "settings.privacy.hide_search_carousel.title" = "검색에서 비디오 캐러셀 숨기기";
 "settings.privacy.hide_shuffle_upsell.title" = "셔플 전환 업셀 숨기기";
 "settings.privacy.hide_smart_shuffle_tip.title" = "스마트 셔플 도움말 숨기기";
-"settings.privacy.hide_suggestions_upsell.title" = "플레이어 추천 업셀 숨기기";
 "settings.privacy.hide_upsells.title" = "업셀 숨기기";
 "settings.privacy.hide_venue_tip.title" = "라이브 이벤트 공연장 팁 숨기기";
 "settings.privacy.hide_video_shuffle_upsell.title" = "비디오 플레이어에서 셔플 업셀 숨기기";
@@ -3515,8 +3684,6 @@
 "settings.privacy.title" = "Premium, 광고 및 개인정보 보호";
 "settings.privacy.tooltips.header" = "툴팁";
 "settings.privacy.total.title" = "총계";
-"settings.privacy.upsells.footer" = "'업셀 숨기기'가 켜져 있는 동안 잠깁니다.";
-"settings.privacy.upsells.header" = "업셀";
 
 "settings.redesign.action.restart_now" = "지금 다시 시작";
 "settings.redesign.action.turn_on_and_restart" = "켜고 다시 시작";
@@ -3524,8 +3691,6 @@
 "settings.redesign.confirm_restart.alert.message" = "\n\n이를 켜기 위해 Spotify가 다시 시작됩니다.";
 "settings.redesign.info" = "'재설계'는 Apple Music에서 영감을 받은 Retrine 인터페이스를 사용하고, '네이티브'는 Spotify의 기존 인터페이스를 유지합니다. 화면 모양 설정은 각 인터페이스에 별도로 적용되며, 공통 기능은 두 인터페이스 모두에서 작동합니다. 인터페이스를 전환하려면 Spotify를 다시 시작해야 합니다.";
 "settings.redesign.restart.alert.title" = "Spotify 다시 시작";
-"settings.redesign.restart_off.alert.message" = "Spotify를 다시 시작하면 기존 모양으로 돌아옵니다. 지금 Spotify를 닫습니다. 앱을 다시 여세요.";
-"settings.redesign.restart_on.alert.message" = "Spotify를 다시 시작하면 재설계가 적용됩니다. 지금 Spotify를 닫습니다. 적용된 모습을 보려면 앱을 다시 여세요.";
 "settings.redesign.title" = "재설계 UI";
 "settings.redesign.untested.alert.message" = "iOS %@에서 재설계 UI는 어두운 흐림 효과를 사용합니다. 지원되는 기기에서는 모양 설정에서 레거시 Liquid Glass를 사용해 볼 수 있습니다. 이 버전에서는 재설계 UI를 테스트하지 않아 화면 배치가 어긋나거나 시작할 때 Spotify가 멈출 수 있습니다. 시작하지 못하면 다음 실행 시 네이티브로 돌아갑니다.";
 "settings.redesign.untested.subtitle" = "iOS %@에서 테스트되지 않음";
@@ -3561,8 +3726,14 @@
 "settings.report.what.note" = "무엇을 하고 있었는지, 어떤 곡이었는지, 화면이 어떻게 됐는지 적어 주세요. 보내기 전까지는 이 휴대폰에만 남습니다.";
 "settings.report.what.placeholder" = "무엇이 잘못됐나요?";
 "settings.report.what.title" = "무엇이 잘못됐나요";
+"settings.restart.button" = "재시작";
+"settings.restart.count" = "변경 사항 %d개를 적용하려면 재시작이 필요해요";
+"settings.restart.message" = "변경 사항은 Spotify를 다시 시작하면 적용돼요. 지금 Spotify가 종료돼요. 다시 열어 확인하세요.";
+"settings.restart.one" = "변경 사항 1개를 적용하려면 재시작이 필요해요";
 
 "settings.search.accept" = "검색어 자동 완성";
+"settings.search.accessibility" = "Retrine 설정 검색";
+"settings.search.action" = "설정 검색";
 "settings.search.airpods.keywords" = "머리 제스처 끄덕이기 흔들기 헤드폰 이어폰 airpods 에어팟";
 "settings.search.albums.keywords" = "앨범 커버 소개 크레딧 노트";
 "settings.search.all_flags.keywords" = "원격 구성 피처 플래그 오버라이드 remote config feature flags";
@@ -3572,6 +3743,7 @@
 "settings.search.artists.keywords" = "아티스트 헤더 사진 바이오 정보 프로필";
 "settings.search.audio_effects.keywords" = "이퀄라이저 eq 이큐 베이스 고음 크로스피드 리버브 컴프레서 리미터 음향 효과";
 "settings.search.automix.keywords" = "오토믹스 크로스페이드 갭리스 트랜지션 믹스 automix";
+"settings.search.close" = "설정 검색 닫기";
 "settings.search.dj.keywords" = "AI DJ 디제이 대기열 다음 세트 홈 카드 버튼 베타 배지 자동 믹스";
 "settings.search.home.keywords" = "홈 페이지 그라데이션 그라디언트";
 "settings.search.labs.keywords" = "실험실 실험 플래그 labs flags";
@@ -3659,7 +3831,6 @@
 "settings.stats.a11y.next_month" = "다음 달";
 "settings.stats.a11y.next_week" = "다음 주";
 "settings.stats.a11y.next_year" = "다음 연도";
-"settings.stats.a11y.no_plays" = "이 기간에 재생 기록 없음";
 "settings.stats.a11y.open_chart" = "이 기간의 차트를 엽니다";
 "settings.stats.a11y.period" = "기간";
 "settings.stats.a11y.preparing_export" = "내보내기 준비 중";
@@ -3805,7 +3976,6 @@
 "settings.streams.artist_liked" = "아티스트별 좋아요 표시한 곡";
 "settings.streams.show" = "Spotify 재생 횟수 표시";
 
-"settings.tabbar.action.add_tab" = "탭 추가…";
 "settings.tabbar.add_tab.title" = "탭 추가";
 "settings.tabbar.custom.title" = "사용자 지정 탭 막대";
 "settings.tabbar.custom_bar.subtitle" = "직접 설정한 순서, 숨겨진 탭 및 직접 추가한 탭";
@@ -3814,7 +3984,7 @@
 "settings.tabbar.fade.subtitle" = "화면 하단으로 갈수록 탭 막대와 지금 재생 중 막대 뒤의 페이지가 어두워집니다";
 "settings.tabbar.fade.title" = "막대 아래 페이드 효과";
 "settings.tabbar.shader.title" = "탭 막대 셰이더";
-"settings.tabbar.shader.subtitle" = "페이드 효과를 꺼도 탭 막대 뒤에 은은하게 움직이는 빛을 표시합니다";
+"settings.tabbar.shader.subtitle" = "탭 막대의 유리 뒤나 안쪽, 앞쪽에 표시할 효과를 선택하세요. 페이드 효과를 꺼도 표시됩니다.";
 "settings.tabbar.blur" = "배경 흐림 강도";
 "settings.tabbar.strength" = "페이드 강도";
 "settings.tabbar.range" = "막대 위로 퍼지는 높이";
@@ -3853,14 +4023,12 @@
 "settings.tabbar.preset.your_library" = "내 라이브러리";
 "settings.tabbar.preview.a11y" = "탭 막대 미리보기";
 "settings.tabbar.reset.alert.message" = "모든 Spotify 기본 탭이 원래 위치로 돌아오고, 회원님이 추가한 탭은 제거되며, 분리된 탭이 해제됩니다.";
-"settings.tabbar.reset.alert.title" = "Spotify 기본 순서 사용";
 "settings.tabbar.reset.title" = "Spotify 기본 순서 사용";
 "settings.tabbar.reset_alert.title" = "Spotify 탭 사용";
 "settings.tabbar.split.intro" = "여기서 켠 탭은 음악 앱이 검색을 따로 두는 것처럼 탭 막대의 오른쪽 끝에 다른 탭과 떨어져 배치됩니다. 숨겨진 탭은 숨겨진 상태로 유지됩니다.";
 "settings.tabbar.split.status.default" = "다른 탭과 함께 표시";
 "settings.tabbar.split.status.hidden" = "숨김";
 "settings.tabbar.split.status.right" = "오른쪽 끝에 분리됨";
-"settings.tabbar.split.title" = "탭 분리";
 "settings.tabbar.split_row.subtitle" = "선택한 탭을 오른쪽에 분리하여 배치";
 "settings.tabbar.split_row.title" = "탭 분리";
 "settings.tabbar.status.hidden" = "숨김";
@@ -3890,7 +4058,6 @@
 "settings.tabbar.tab.search" = "검색";
 "settings.tabbar.tab.your_episodes" = "내 에피소드";
 "settings.tabbar.tabs.header" = "탭";
-"settings.tabbar.title" = "탭 막대";
 "settings.tabbar.use_spotify_tabs.title" = "Spotify 탭 사용";
 
 "settings.theme.artwork" = "커버 색상";
@@ -3939,17 +4106,17 @@
 "settings.translation.bing.title" = "Bing 번역기";
 "settings.translation.claude.error.badrequest" = "Claude가 요청을 받지 않았습니다: %@";
 "settings.translation.claude.error.busy" = "현재 Claude가 혼잡합니다. 잠시 후 다시 시도해 주세요.";
-"settings.translation.claude.error.keyinvalid" = "Claude가 키를 거부했습니다. 가사 › 번역 및 AI에서 확인해 주세요.";
-"settings.translation.claude.error.nokey" = "먼저 가사 › 번역 및 AI에서 Claude API 키를 추가해 주세요.";
+"settings.translation.claude.error.keyinvalid" = "Claude에서 키를 거부했습니다. 모드 설정 › API 키에서 확인하세요.";
+"settings.translation.claude.error.nokey" = "먼저 모드 설정 › API 키에서 Claude API 키를 추가하세요.";
 "settings.translation.claude.error.status" = "Claude가 요청을 마치지 못했습니다(%ld).";
 "settings.translation.claude.error.unreachable" = "Claude에 연결할 수 없습니다.";
 "settings.translation.claude.error.unreadable" = "Claude의 응답을 읽을 수 없습니다. 다시 시도해 주세요.";
 "settings.translation.claudekey.message" = "본인의 API 키로 곡의 가사를 Anthropic에 보냅니다. 키는 이 iPhone에 보관됩니다.";
 "settings.translation.claudekey.title" = "Claude API 키";
 "settings.translation.deepl.error.busy" = "현재 DeepL이 혼잡합니다. 잠시 후 다시 시도해 주세요.";
-"settings.translation.deepl.error.keyinvalid" = "DeepL이 키를 거부했습니다. 가사 › 번역 및 AI에서 확인해 주세요.";
+"settings.translation.deepl.error.keyinvalid" = "DeepL에서 키를 거부했습니다. 모드 설정 › API 키에서 확인하세요.";
 "settings.translation.deepl.error.language" = "DeepL이 지원하지 않는 번역 언어입니다.";
-"settings.translation.deepl.error.nokey" = "먼저 가사 › 번역 및 AI에서 DeepL API 키를 추가해 주세요.";
+"settings.translation.deepl.error.nokey" = "먼저 모드 설정 › API 키에서 DeepL API 키를 추가하세요.";
 "settings.translation.deepl.error.quota" = "이 DeepL 키의 번역 할당량을 모두 사용했습니다.";
 "settings.translation.deepl.error.status" = "DeepL이 곡을 번역하지 못했습니다(%ld).";
 "settings.translation.deepl.error.toolong" = "곡의 가사가 너무 길어 DeepL에 보낼 수 없습니다.";
@@ -3966,16 +4133,16 @@
 "settings.translation.error.badrequest" = "Gemini에서 요청을 처리하지 못했습니다(400).";
 "settings.translation.error.badrequestformat" = "Gemini에서 요청을 처리하지 못했습니다: %@";
 "settings.translation.error.busy" = "현재 Gemini 서버가 혼잡합니다. 1분 후에 다시 시도하세요.";
-"settings.translation.error.keyinvalid" = "Gemini에서 API 키가 거부되었습니다. 가사 › 번역 및 AI에서 키를 확인하세요.";
+"settings.translation.error.keyinvalid" = "Gemini에서 키를 거부했습니다. 모드 설정 › API 키에서 확인하세요.";
 "settings.translation.error.linecount" = "Gemini가 %lu줄을 응답했습니다(노래 가사 %lu줄). 다시 시도하세요.";
-"settings.translation.error.nokey" = "먼저 가사 › 번역 및 AI에서 Gemini API 키를 추가하세요.";
+"settings.translation.error.nokey" = "먼저 모드 설정 › API 키에서 Gemini API 키를 추가하세요.";
 "settings.translation.error.ratelimit" = "이 키에 대한 Gemini의 사용 한도에 도달했습니다.";
 "settings.translation.error.recitation" = "Gemini의 답변에 이미 출판된 가사가 반복되어 번역이 중단되었습니다.";
 "settings.translation.error.safety" = "Gemini 필터가 이 노래의 가사를 차단했습니다.";
 "settings.translation.error.status" = "Gemini에서 노래를 번역하지 못했습니다(%ld).";
 "settings.translation.error.stopped" = "노래를 번역하기 전에 Gemini가 중단되었습니다(%@).";
-"settings.translation.error.modelunavailable" = "이 Gemini 모델은 사용할 수 없습니다. Retrine 설정 > 가사 > 번역 및 AI > Gemini에서 다른 모델을 선택하세요.";
-"settings.translation.error.timeout" = "Gemini 응답 대기 시간이 초과되었습니다. Retrine 설정 > 가사 > 번역 및 AI > Gemini에서 대기 시간을 늘리거나 다른 모델을 선택하세요.";
+"settings.translation.error.modelunavailable" = "이 Gemini 모델은 사용할 수 없습니다. 모드 설정 > API 키 > Gemini에서 다른 모델을 선택하세요.";
+"settings.translation.error.timeout" = "Gemini 응답 시간이 초과되었습니다. 모드 설정 > API 키에서 제한 시간을 늘리거나 다른 모델을 선택하세요.";
 "settings.translation.error.toolong" = "Gemini의 1회 답변 허용 길이에 비해 노래가 너무 깁니다.";
 "settings.translation.error.unreachable" = "Gemini에 연결할 수 없습니다.";
 "settings.translation.error.unreadable" = "Gemini의 응답을 읽을 수 없습니다. 다시 시도하세요.";
@@ -4036,9 +4203,9 @@
 "settings.translation.openai.diagnose.models.subtitle" = "번역 요청을 보내지 않고 주소와 모델 목록을 확인합니다.";
 "settings.translation.openai.diagnose.models.title" = "연결 확인";
 "settings.translation.openai.error.busy" = "현재 번역 서비스가 혼잡합니다. 잠시 후 다시 시도해 주세요.";
-"settings.translation.openai.error.keyinvalid" = "번역 서비스가 키를 거부했습니다. 가사 › 번역 및 AI에서 확인해 주세요.";
-"settings.translation.openai.error.nokey" = "먼저 가사 › 번역 및 AI에서 OpenAI 호환 API 키를 추가해 주세요.";
-"settings.translation.openai.error.settings" = "가사 › 번역 및 AI에서 번역 서비스의 기본 URL과 모델을 확인해 주세요.";
+"settings.translation.openai.error.keyinvalid" = "번역 서비스에서 키를 거부했습니다. 모드 설정 › API 키에서 확인하세요.";
+"settings.translation.openai.error.nokey" = "먼저 모드 설정 › API 키에서 OpenAI 호환 API 키를 추가하세요.";
+"settings.translation.openai.error.settings" = "모드 설정 › API 키에서 번역 서비스의 기본 URL과 모델을 확인하세요.";
 "settings.translation.openai.error.status" = "서비스가 곡을 번역하지 못했습니다(%ld).";
 "settings.translation.openai.error.toolong" = "곡의 가사가 너무 길어 번역 서비스에 보낼 수 없습니다.";
 "settings.translation.openai.error.unreachable" = "번역 서비스에 연결할 수 없습니다.";
@@ -4050,7 +4217,7 @@
 "settings.translation.openai.test.failed" = "✕ 실패";
 "settings.translation.openai.test.failed.message" = "서비스가 테스트 문장을 번역하지 못했습니다.";
 "settings.translation.openai.test.failed.title" = "테스트 실패";
-"settings.translation.openai.test.modelstatus" = "모델 목록이 거부되었습니다(%ld). 가사 › 번역 및 AI에서 주소와 모델을 확인하세요.";
+"settings.translation.openai.test.modelstatus" = "모델 목록 요청이 거부되었습니다 (%ld). 모드 설정 › API 키에서 주소와 모델을 확인하세요.";
 "settings.translation.openai.test.nokey" = "API 키 필요";
 "settings.translation.openai.test.nomodels" = "이 서비스는 모델 목록을 제공하지 않습니다. 연결은 작동하니 '번역 테스트'로 모델을 확인하세요.";
 "settings.translation.openai.test.passed" = "✓ 작동함";
@@ -4123,6 +4290,7 @@
 "settings.translation.timeout.subtitle" = "각 AI 응답을 기다리는 최대 시간입니다. '제한 없음'은 서비스가 응답하거나 요청이 취소될 때까지 계속 기다립니다.";
 "settings.translation.timeout.title" = "응답 대기 시간";
 "settings.translation.timeout.unlimited" = "제한 없음";
+"settings.translation.title" = "번역";
 "settings.translation.titles.subtitle" = "제목과 아티스트를 켜 둔 첫 번역기로 보냄";
 "settings.translation.titles.title" = "곡 제목 번역";
 "settings.translation.translateanysong.subtitle" = "이미 회원님의 언어로 인식된 노래에도 가사 번역 메뉴 표시";
@@ -4298,6 +4466,78 @@
 "settings.wireguard.unsupported_title" = "지원되지 않음";
 "settings.wireguard.username" = "사용자 이름";
 "settings.wireguard.yes" = "예";
+"sponsorblock.action" = "동작";
+"sponsorblock.category" = "카테고리";
+"sponsorblock.changed" = "다른 항목이 재생 중입니다";
+"sponsorblock.clear" = "모든 비공개 SponsorBlock ID도 함께 삭제됩니다. 복구할 수 없습니다.";
+"sponsorblock.contribute" = "기여";
+"sponsorblock.contribute_note" = "에피소드의 플레이어 ⋯ 메뉴에 SponsorBlock을 추가하고 건너뛰기 배너에 투표 버튼을 추가합니다. 보내는 내용은 공개됩니다.";
+"sponsorblock.delete" = "초안 삭제";
+"sponsorblock.delete_confirm" = "초안을 삭제할까요?";
+"sponsorblock.draft_note" = "초안은 제출하거나 삭제할 때까지 이 휴대전화에 남습니다. Retrine은 건너뛰기 구간에만 동작합니다.";
+"sponsorblock.drafts" = "초안";
+"sponsorblock.empty" = "이 에피소드에는 아직 구간이 없습니다.";
+"sponsorblock.enable" = "제출 및 투표";
+"sponsorblock.end" = "끝";
+"sponsorblock.end_now" = "끝을 현재 위치로";
+"sponsorblock.episode" = "에피소드";
+"sponsorblock.first_use" = "처음 사용할 때 생성";
+"sponsorblock.full" = "에피소드 전체";
+"sponsorblock.id_error" = "키체인에서 비공개 ID를 업데이트할 수 없습니다.";
+"sponsorblock.identity" = "비공개 사용자 ID";
+"sponsorblock.invalid_action" = "이 카테고리에서는 이 동작을 쓸 수 없습니다";
+"sponsorblock.load_error" = "구간을 불러올 수 없습니다.";
+"sponsorblock.mark_end" = "끝을 표시하세요";
+"sponsorblock.mark_start" = "시작을 표시하세요";
+"sponsorblock.mute" = "음소거";
+"sponsorblock.new" = "여기부터 새 구간 표시";
+"sponsorblock.new_id" = "새 ID 만들기";
+"sponsorblock.no_id" = "이 서버에 대한 비공개 ID가 없습니다";
+"sponsorblock.now" = "지금";
+"sponsorblock.order" = "끝은 시작보다 뒤여야 합니다";
+"sponsorblock.other" = "다른 서버";
+"sponsorblock.other_note" = "비공개 ID는 %@의 것입니다. 현재 서버는 %@입니다. 이 ID로 제출한 모든 것을 관리하므로 신뢰하는 서버에만 보내세요.";
+"sponsorblock.paste" = "기존 ID 사용";
+"sponsorblock.paste_note" = "비공개 SponsorBlock 사용자 ID를 붙여넣으세요. 절대 타인에게 알리지 마세요.\n서버: %@";
+"sponsorblock.pause" = "일시정지";
+"sponsorblock.play" = "재생";
+"sponsorblock.preview_end" = "끝 지점 들어보기";
+"sponsorblock.preview_start" = "시작 지점 들어보기";
+"sponsorblock.privacy" = "구간 조회: %@\n\n제출에는 전체 에피소드 ID가 포함됩니다. 제출과 투표에는 Spotify 계정이 아니라 비공개 SponsorBlock ID가 포함됩니다.";
+"sponsorblock.public" = "투표는 공개됩니다.";
+"sponsorblock.public_server" = "투표는 공개됩니다.\n서버: %@";
+"sponsorblock.publish" = "공개로 제출";
+"sponsorblock.range" = "%@ · %@ – %@";
+"sponsorblock.refused" = "제출이 거부됨";
+"sponsorblock.reset" = "ID 재설정";
+"sponsorblock.reset_confirm" = "ID를 재설정할까요?";
+"sponsorblock.reset_note" = "다음에 제출하거나 투표할 때 새 ID가 만들어집니다. 이전 ID는 복구할 수 없으므로 기존에 제출한 항목에 대한 권한을 잃게 됩니다.\n\n서버: %@";
+"sponsorblock.reuse" = "기존 ID 사용하기";
+"sponsorblock.review" = "검토 후 제출";
+"sponsorblock.right" = "이 구간이 맞습니다";
+"sponsorblock.saved" = "저장됨";
+"sponsorblock.saved_for" = "%@용으로 저장됨";
+"sponsorblock.segments" = "제출된 구간";
+"sponsorblock.server" = "서버";
+"sponsorblock.start" = "시작";
+"sponsorblock.start_now" = "시작을 현재 위치로";
+"sponsorblock.submit" = "구간 제출";
+"sponsorblock.submit_note" = "이 구간은 비공개 ID에서 만든 공개 ID로 SponsorBlock 데이터베이스에 공개됩니다. 보내기 전에 시간을 확인하세요.";
+"sponsorblock.submitted" = "구간을 제출했습니다";
+"sponsorblock.suggest" = "다른 카테고리 제안";
+"sponsorblock.too_long" = "끝이 에피소드 길이를 넘습니다";
+"sponsorblock.too_short" = "스폰서 구간은 1초 이상이어야 합니다";
+"sponsorblock.undo_vote" = "내 투표 취소";
+"sponsorblock.unknown" = "제출 확인 안 됨";
+"sponsorblock.unknown_note" = "구간이 정상적으로 전송되었는지 확인할 수 없습니다. 다시 보내기 전에 제출된 구간을 먼저 확인하세요.\n\n%@";
+"sponsorblock.vote" = "이 구간에 투표";
+"sponsorblock.vote_hint" = "구간을 탭하여 투표하세요.";
+"sponsorblock.vote_note" = "%@, %@\n%@";
+"sponsorblock.vote_refused" = "투표가 거부됨";
+"sponsorblock.vote_sent" = "투표를 보냈습니다";
+"sponsorblock.vote_unknown" = "투표 확인 안 됨";
+"sponsorblock.wrong" = "이 구간이 틀렸습니다";
+"sponsorblock.yours" = "내 구간";
 
 "settings.playback.data" = "데이터 및 미리 불러오기";
 "settings.playback.local" = "로컬 오디오 및 무손실";
@@ -4460,7 +4700,6 @@
 "settings.dj.reason.usual" = "평소에 듣는 음악과 비슷한 곡";
 "settings.dj.retrine.artists_only" = "DJ는 아티스트만 뺄 수 있습니다.";
 "settings.dj.retrine.automatic" = "자동";
-"settings.dj.retrine.back" = "이전 세트로 돌아가기";
 "settings.dj.retrine.claude" = "Claude로 번역하면 곡의 가사가, Retrine DJ가 Claude에 물어보면 내 요청이 Anthropic으로 전송돼요. Claude Console에서 받은 내 키를 사용하세요. 키는 이 iPhone에만 남아요.";
 "settings.dj.retrine.empty" = "Retrine DJ가 곡을 찾지 못했습니다. 다시 시도하세요.";
 "settings.dj.retrine.every_set" = "세트마다";
@@ -4494,8 +4733,6 @@
 "settings.dj.retrine.quoted" = "“%@”";
 "settings.dj.retrine.rephrase" = "다른 말로 신청해 보세요.";
 "settings.dj.retrine.requests" = "곡 신청";
-"settings.dj.retrine.requests_apple" = "DJ에게 신청한 내용에 맞는 곡을 고르는 주체. 자동은 Apple Intelligence를 사용합니다.";
-"settings.dj.retrine.requests_detail" = "DJ에게 신청한 내용에 맞는 곡을 고르는 주체";
 "settings.dj.retrine.restart" = "Retrine DJ를 켜려면 Spotify를 다시 시작하세요.";
 "settings.dj.retrine.sometimes" = "가끔";
 "settings.dj.retrine.start" = "Retrine DJ 시작";
@@ -4671,7 +4908,6 @@
 "settings.karaoke.model.others_title" = "다른 모델을 삭제할까요?";
 "settings.karaoke.model.removal" = "보컬 제거";
 "settings.karaoke.model.remove_combined" = "최고 품질과 악기 모델을 모두 삭제해 %@의 공간을 확보합니다. 결합 모델을 다시 사용하려면 두 모델이 모두 필요합니다.";
-"settings.karaoke.model.warning_small" = "\n\n노래방 기능은 iPhone 15 Pro에서 테스트했습니다. iPhone 12 이전 모델에서는 소형 모델도 재생 속도를 따라가지 못할 수 있습니다.";
 "settings.karaoke.other" = "나머지";
 "settings.karaoke.part.all" = "모든 보컬";
 "settings.karaoke.part.all_note" = "곡 전체에서 보컬 음량을 줄입니다";
@@ -4762,4 +4998,387 @@
 "settings.stage.voice_only" = "보컬만";
 "settings.stage.width" = "스테레오 폭";
 "settings.stage.you" = "나";
+
+/* W3-2 */
+"playback.resume.album" = "앨범으로 돌아가기";
+"playback.resume.continue_album" = "이 앨범 이어 듣기";
+"playback.resume.episode" = "에피소드로 돌아가기";
+"playback.resume.hint" = "멈춘 부분부터 재생합니다.";
+"playback.resume.playlist" = "플레이리스트로 돌아가기";
+"playback.resume.song" = "곡으로 돌아가기";
+"playback.resume.timer.detail" = "타이머를 설정한 위치";
+"playback.resume.timer.title" = "%@(으)로 돌아가기";
+"settings.audioeffects.error.stopped" = "이 효과가 작동을 멈춰서 껐어요. 다시 시도하려면 설정 중 하나를 바꾸세요";
+"settings.audioeffects.library.error.ddc" = "%@은(는) DDC 파일이 아니에요";
+"settings.audioeffects.library.error.file" = "파일";
+"settings.audioeffects.library.error.impulse" = "%@은(는) 임펄스 응답이 아니에요";
+"settings.audioeffects.library.error.liveprog" = "%@은(는) Liveprog 스크립트가 아니에요";
+"settings.audioeffects.library.error.read" = "%@을(를) 읽을 수 없어요";
+"settings.episode_step.title" = "일시 정지 후 되감기";
+"settings.episode_step.subtitle" = "팟캐스트와 오디오북은 5분 일시정지 후 5초, 1시간 후 10초, 6시간 후 15초 뒤로 돌아갑니다. 수면 타이머로 에피소드가 멈춘 경우 이 설정이 꺼져 있어도 타이머를 설정한 위치로 돌아갈지 묻습니다.";
+"settings.lyrics.delay.custom" = "사용자 지정 지연";
+"settings.lyrics.delay.mode" = "이 출력의 지연";
+"settings.lyrics.delay.mode.general" = "일반";
+"settings.lyrics.delay.output" = "재생 중인 출력";
+"settings.stats.one" = "내 재생";
+"settings.vibrations.preview.covered" = "이 곡의 음악 햅틱은 iOS가 재생하고 있어요. 탭 진동을 느끼려면 컨트롤을 켜세요";
+"settings.stats.menu" = "메뉴에 내 재생 표시";
+"settings.stats.menu.note" = "곡, 아티스트, 앨범 메뉴에 내 재생을 표시합니다.";
+"settings.stats.others" = "다른 기기에서 재생한 기록";
+"settings.stats.others.note" = "청취 통계를 열 때 최대 한 시간에 한 번 Spotify의 최근 재생을 확인합니다. 반복 재생은 빠질 수 있습니다. 청취 시간은 끝까지 재생된 것으로 보이는 곡만 계산합니다. 이 재생 기록은 내보내지지 않습니다.";
+"settings.stats.period.dates" = "날짜 선택";
+"settings.stats.period.seven" = "최근 7일";
+"settings.stats.period.thirty" = "최근 30일";
+"settings.stats.period.today" = "오늘";
+"settings.stats.period.year" = "최근 365일";
+"settings.audioeffects.error.curve_memory" = "곡선을 처리할 메모리가 부족해요";
+"settings.audioeffects.error.ddc_format" = "ViPER DDC 파일이 아니에요. SR_44100과 SR_48000용 필터가 숫자 다섯 개씩 있어야 해요";
+"settings.audioeffects.error.ddc_memory" = "DDC 파일을 처리할 메모리가 부족해요";
+"settings.audioeffects.error.ddc_read" = "DDC 파일을 읽을 수 없어요";
+"settings.audioeffects.error.ddc_unstable" = "DDC 파일의 필터는 피드백 부호를 어느 쪽으로 읽어도 안정적이지 않아요";
+"settings.audioeffects.error.graphic_format" = "AutoEq의 GraphicEQ 형식이 아니에요(\"GraphicEQ: 20 -1.2; 21 -1.1; ...\")";
+"settings.audioeffects.error.impulse_empty" = "임펄스 응답이 비어 있어요";
+"settings.audioeffects.error.impulse_memory" = "임펄스 응답을 처리할 메모리가 부족해요";
+"settings.audioeffects.error.impulse_read" = "임펄스 응답을 읽을 수 없어요. 1, 2 또는 4채널의 WAV나 FLAC 파일이어야 해요";
+"settings.audioeffects.error.impulse_silent" = "임펄스 응답에 소리가 없어요";
+"settings.audioeffects.error.sample_missing" = "@sample 섹션이 없어요. Liveprog는 스크립트의 @sample을 샘플마다 실행해요";
+"settings.audioeffects.error.script_memory" = "스크립트를 처리할 메모리가 부족해요";
+"settings.audioeffects.error.script_read" = "스크립트를 읽을 수 없어요";
+"player.sleep_timer.chapter" = "챕터 끝";
+"settings.karaoke.note.saved" = "노래방이 이 곡을 마지막으로 불렀을 때 저장된 결과를 사용하므로 음성 모델을 다시 실행할 필요가 없습니다.";
+"settings.karaoke.saved.delete" = "저장된 Karaoke를 삭제할까요?";
+"settings.karaoke.saved.footer" = "오디오가 아닌 음성 모델의 결과를 저장합니다. 500 MB를 넘으면 가장 오래 부르지 않은 곡부터 삭제됩니다.";
+"settings.karaoke.saved.message" = "다음에 각 곡을 부를 때 음성 모델이 다시 처리합니다. Spotify의 곡은 그대로 유지됩니다.";
+"settings.karaoke.saved.none" = "없음";
+"settings.karaoke.saved.subtitle" = "이전에 불렀던 곡은 더 빨리 시작되고 배터리를 덜 사용합니다.";
+"settings.karaoke.saved.title" = "저장된 Karaoke";
+"settings.karaoke.status.saved" = "켬, 저장됨";
+"settings.stats.chart.by_year" = "연도별 청취 시간";
+"settings.stats.first" = "첫 재생";
+"settings.stats.from" = "시작일";
+"settings.stats.last" = "마지막 재생";
+"settings.stats.list" = "순위 목록";
+"settings.stats.no_time" = "청취 시간 기록 없음";
+"settings.stats.plays_over_time" = "재생 변화";
+"settings.stats.previous" = "이전 기간: %@";
+"settings.stats.ranks" = "순위 변화";
+"settings.stats.ranks.from" = "%@부터 볼 수 있습니다.";
+"settings.stats.since" = "기록은 %@부터 시작됩니다.";
+"settings.stats.sort" = "정렬 기준";
+"settings.stats.through" = "까지";
+"settings.stats.weekdays" = "요일별 평균 청취 시간";
+"sponsorblock.vote_unknown_note" = "투표가 도착했는지 알 수 없습니다.";
+
+"settings.mod.update.show_betas" = "베타 표시";
+"update.ota.consent" = "로컬 설치에는 신뢰할 수 있는 루트 인증서가 필요합니다. 프로필을 저장하면 로컬 HTTPS용 인증서가 이 기기에 생성됩니다. 전체 신뢰는 기기 전체에 영향을 미칩니다. 이 변경 사항을 이해한 경우에만 계속하세요. 설정을 건너뛰려면 대신 서명된 IPA를 공유하세요.";
+"update.ota.guide" = "파일에 저장한 다음 거기서 프로필을 여세요. 설정 → 일반 → VPN 및 기기 관리에서 “%@”만 설치하세요. 일반 → 정보 → 인증서 신뢰 설정에서 해당 이름에 대한 전체 신뢰를 활성화하세요. 여기로 돌아와 신뢰 상태를 확인하세요. 더 이상 필요하지 않으면 프로필을 제거하세요.";
+"update.ota.install" = "신뢰 확인 및 설치 요청";
+"update.ota.ready" = "IPA 서명이 완료되었습니다. 이 기기의 임시 HTTPS 서버를 통해 설치를 요청하거나 파일을 공유하세요.";
+"update.ota.requested" = "요청을 보냈지만 아직 확인되지 않았습니다. 전송 중에는 이 화면을 열어 두세요. 홈 화면에서 설치를 확인하세요. 완료를 누르면 로컬 공유가 중지됩니다.";
+"update.ota.setup" = "신뢰 프로필 저장";
+"update.ota.share" = "서명된 IPA 공유";
+"update.ota.unavailable" = "로컬 설치를 사용할 수 없거나 요청이 만료되었습니다. 다시 시도하기 전에 홈 화면을 확인하거나 서명된 IPA를 공유하세요.";
+"updater.add" = "인증서 추가";
+"updater.adhoc" = "Ad Hoc";
+"updater.beta" = "베타";
+"updater.bundle" = "번들 ID";
+"updater.cancelling" = "취소 중…";
+"updater.certificate" = "서명 인증서";
+"updater.cleanup_error" = "임시 파일을 지울 수 없습니다. Retrine을 다시 시작해 다시 시도하세요.";
+"updater.copy" = "번들 ID를 변경하면 별도의 앱으로 하나 더 설치됩니다.";
+"updater.details" = "%@ · 만료: %@\n번들 ID: %@";
+"updater.development" = "Development";
+"updater.enterprise" = "Enterprise";
+"updater.expired" = "서명 인증서 또는 프로필이 만료되었습니다.";
+"updater.files" = ".p12 및 해당 .mobileprovision 파일을 선택하세요";
+"updater.import_error" = ".p12 암호를 확인하고 일치하는 유효한 프로필을 선택하세요.";
+"updater.importing" = "인증서 확인 중…";
+"updater.inspect" = "Spotify 확인 중…";
+"updater.install" = "밀어서 설치";
+"updater.installed" = "설치됨 (%@)";
+"updater.invalid" = "com.example.app 같은 점으로 구분된 ID를 사용하세요. 각 부분에는 영문자, 숫자, 하이픈만 사용할 수 있습니다.";
+"updater.ipa_error" = "읽을 수 있는 복호화된 Spotify .ipa를 선택하세요.";
+"updater.mismatch" = "이 번들 ID가 위의 프로필과 일치하지 않습니다.";
+"updater.no_release" = "먼저 릴리스를 확인하세요";
+"updater.package_error" = "서명된 IPA를 열 수 없습니다. 여유 공간을 확인하고 다시 시도하세요.";
+"updater.packaging" = "Retrine 패키징 중…";
+"updater.password" = "인증서 암호";
+"updater.pick_ipa" = "복호화된 Spotify .ipa 선택";
+"updater.preparing" = "Retrine 준비 중…";
+"updater.ready" = "서명된 IPA 준비됨";
+"updater.reinstall" = "밀어서 다시 설치";
+"updater.release" = "Retrine 버전";
+"updater.remove" = "선택한 인증서 제거";
+"updater.remove_error" = "인증서를 제거할 수 없습니다.";
+"updater.removing" = "인증서 제거 중…";
+"updater.sign_error" = "서명에 실패했습니다. 인증서, 프로필 및 번들 ID를 확인하세요.";
+"updater.signing" = "Retrine 서명 중…";
+"updater.space" = "임시 저장 공간을 준비할 수 없습니다. 여유 공간을 확인하세요.";
+"updater.spotify" = "Spotify 버전";
+"updater.stable" = "정식";
+"updater.stage_error" = "이 릴리스를 준비할 수 없습니다. 연결과 여유 공간을 확인하거나 다른 버전을 시도하세요.";
+"updater.store" = "App Store";
+"updater.store_error" = "App Store 프로필로는 직접 설치할 수 없습니다.";
+"updater.widgets" = "이 프로필로 설치하면 위젯이 유지되지 않습니다.";
+"updater.continue" = "이 기능 없이 계속";
+"updater.no_spotify_widget" = "이번 설치에는 Spotify 위젯이 포함되지 않습니다.";
+"updater.omitted" = "포함되지 않는 확장 프로그램: %@";
+
+"settings.dj.retrine.a_few_sets_for_christmas_and_halloween_close_to_the_day_automatic_waits_until_you_play_or_ask_for_such_songs" = "크리스마스와 할로윈이 가까워지면 몇 세트를 재생합니다. 자동은 그런 노래를 재생하거나 요청할 때까지 기다립니다.";
+
+"settings.dj.retrine.add_an_artist" = "아티스트 추가";
+
+"settings.dj.retrine.added_to_the_queue" = "대기열에 추가했습니다";
+
+"settings.dj.retrine.an_ai_can_put_each_introduction_in_new_words_if_you_choose_one_with_your_own_key_it_gets_the_song_the_artist_and_why_they_were_picked" = "AI가 소개를 매번 새로운 말로 바꿀 수 있습니다. 내 키를 쓰는 AI를 고르면 곡, 아티스트, 고른 이유가 전달됩니다.";
+
+"settings.dj.retrine.back_to_name" = "‘{name}’(으)로 돌아가기";
+
+"settings.dj.retrine.because_you_liked_seed" = "{seed} 곡에 좋아요를 눌러서";
+
+"settings.dj.retrine.because_you_queued_seed" = "{seed} 곡을 대기열에 추가해서";
+
+"settings.dj.retrine.calm_songs" = "차분한 곡";
+
+"settings.dj.retrine.christmas" = "크리스마스";
+
+"settings.dj.retrine.christmas_music" = "크리스마스 음악";
+
+"settings.dj.retrine.classical_music" = "클래식 음악";
+
+"settings.dj.retrine.close_to_request" = "비슷한 음악: {request}";
+
+"settings.dj.retrine.close_to_what_you_asked_for" = "요청하신 것과 비슷한 음악";
+
+"settings.dj.retrine.continue_when_your_music_ends" = "음악이 끝나면 이어서 재생";
+
+"settings.dj.retrine.dark_songs" = "어두운 곡";
+
+"settings.dj.retrine.did_you_hear_these_genre_songs_in_year" = "{year}년의 이 {genre} 곡들, 들어 보셨나요?";
+
+"settings.dj.retrine.dj_s_words" = "DJ의 말";
+
+"settings.dj.retrine.do_you_remember_these" = "이 곡들 기억나세요?";
+
+"settings.dj.retrine.energetic_songs" = "에너지 넘치는 곡";
+
+"settings.dj.retrine.fast_songs" = "빠른 곡";
+
+"settings.dj.retrine.finding_out_what_you_re_in_the_mood_for" = "지금 듣고 싶은 음악을 찾는 중";
+
+"settings.dj.retrine.forget_everything" = "모두 잊기";
+
+"settings.dj.retrine.forget_everything_confirm" = "모두 잊을까요?";
+
+"settings.dj.retrine.forget_this" = "이 항목 잊기";
+
+"settings.dj.retrine.from_your_liked_songs" = "내 좋아요 표시한 곡에서";
+
+"settings.dj.retrine.genre_songs" = "{genre} 곡";
+
+"settings.dj.retrine.good_pick_seed_let_s_stay_with_that" = "{seed}, 좋은 선택이에요. 이 느낌으로 계속 갈게요.";
+
+"settings.dj.retrine.halloween" = "할로윈";
+
+"settings.dj.retrine.halloween_is_close_so_here_are_some_songs_for_it" = "곧 할로윈이니 어울리는 노래를 들려드릴게요.";
+
+"settings.dj.retrine.halloween_music" = "할로윈 음악";
+
+"settings.dj.retrine.happy_songs" = "밝은 곡";
+
+"settings.dj.retrine.hello_name_this_is_retrine_your_dj_nice_of_you_to_stop_by" = "어서 오세요, {name}님. 당신의 DJ, Retrine이에요. 들러 주셔서 고마워요.";
+
+"settings.dj.retrine.here_are_some_of_the_best_genre_songs_of_year" = "{year}년 최고의 {genre} 곡들을 들려드릴게요.";
+
+"settings.dj.retrine.here_are_some_of_your_liked_songs" = "좋아요 표시한 곡 중에서 몇 곡 골랐어요.";
+
+"settings.dj.retrine.here_are_some_songs_you_used_to_play_a_lot" = "예전에 자주 듣던 곡들이에요.";
+
+"settings.dj.retrine.here_s_more_that_goes_with_request" = "함께 듣기 좋은 곡을 더 준비했어요: {request}.";
+
+"settings.dj.retrine.here_s_something_for_right_now" = "지금 듣기 좋은 곡들이에요.";
+
+"settings.dj.retrine.hey_name_it_s_retrine_your_dj_good_to_have_you_here" = "안녕하세요, {name}님. 당신의 DJ, Retrine이에요. 와 주셔서 좋아요.";
+
+"settings.dj.retrine.hi_name_i_m_retrine_your_dj_glad_you_re_here" = "반가워요, {name}님. 저는 당신의 DJ, Retrine이에요. 함께해서 기뻐요.";
+
+"settings.dj.retrine.holiday_music" = "시즌 음악";
+
+"settings.dj.retrine.how_about_some_christmas_songs" = "크리스마스 노래 어떠세요?";
+
+"settings.dj.retrine.how_about_some_halloween_music" = "할로윈 음악 어떠세요?";
+
+"settings.dj.retrine.i_played_you_this_first_one_before_after_it_songs_you_know" = "첫 곡은 전에 틀어 드렸어요. 그다음은 아는 곡들이에요.";
+
+"settings.dj.retrine.i_saw_you_liked_seed_here_s_more_of_that" = "{seed} 곡에 좋아요를 누르셨네요. 비슷한 곡을 더 들려드릴게요.";
+
+"settings.dj.retrine.in_the_dj_s_own_sets_a_song_with_a_long_intro_starts_a_few_seconds_before_the_singing_not_with_crossfade_on" = "DJ가 직접 고른 세트에서 전주가 긴 곡은 보컬이 시작되기 몇 초 전부터 재생됩니다. 크로스페이드가 켜져 있으면 작동하지 않습니다";
+
+"settings.dj.retrine.it_adds_a_playlist_with_lu_songs_to_your_library" = "%lu곡이 담긴 플레이리스트를 내 라이브러리에 추가합니다.";
+
+"settings.dj.retrine.it_s_december_so_here_s_some_christmas_music" = "12월이니 크리스마스 음악을 들려드릴게요.";
+
+"settings.dj.retrine.latin_songs" = "라틴 곡";
+
+"settings.dj.retrine.learn_from_what_i_play" = "내가 듣는 곡에서 학습";
+
+"settings.dj.retrine.leave_it_empty_and_the_dj_uses_no_name" = "비워 두면 DJ가 이름을 부르지 않습니다.";
+
+"settings.dj.retrine.leave_out" = "제외";
+
+"settings.dj.retrine.less_often" = "덜 자주";
+
+"settings.dj.retrine.let_s_go_back_to_songs_you_played_a_lot_before" = "예전에 자주 듣던 곡으로 돌아가 볼게요.";
+
+"settings.dj.retrine.let_s_look_back_at_the_genre_songs_of_year" = "{year}년의 {genre} 곡들을 돌아볼게요.";
+
+"settings.dj.retrine.let_s_play_some_songs_you_liked" = "좋아요를 누른 곡들을 들어 볼게요.";
+
+"settings.dj.retrine.let_s_put_on_some_christmas_music" = "크리스마스 음악을 틀어 볼게요.";
+
+"settings.dj.retrine.let_s_put_on_some_halloween_music" = "할로윈 음악을 틀어 볼게요.";
+
+"settings.dj.retrine.let_s_start_with_one_i_played_you_before" = "전에 틀어 드린 곡으로 시작할게요.";
+
+"settings.dj.retrine.let_the_dj_decide" = "DJ에게 맡기기";
+
+"settings.dj.retrine.let_the_dj_pick_it_again" = "DJ가 다시 고를 수 있게 하기";
+
+"settings.dj.retrine.liked_songs" = "좋아요 표시한 곡";
+
+"settings.dj.retrine.more_often" = "더 자주";
+
+"settings.dj.retrine.more_songs_close_to_what_you_asked_for" = "요청하신 음악과 비슷한 곡을 더 들려드릴게요.";
+
+"settings.dj.retrine.new_music" = "새로운 음악";
+
+"settings.dj.retrine.no_holiday_music" = "시즌 음악 끄기";
+
+"settings.dj.retrine.no_preference" = "선호 없음";
+
+"settings.dj.retrine.one_from_an_earlier_set_first_then_songs_you_know" = "먼저 예전 세트에서 한 곡, 그다음은 아는 곡들이에요.";
+
+"settings.dj.retrine.picked_for_right_now" = "지금에 맞춰 골랐어요";
+
+"settings.dj.retrine.press_play_to_try_again" = "다시 시도하려면 재생을 누르세요";
+
+"settings.dj.retrine.radios" = "라디오";
+
+"settings.dj.retrine.ready_made" = "준비된 문장";
+
+"settings.dj.retrine.refuse" = "이 노래는 아니에요";
+
+"settings.dj.retrine.retrine_here_your_dj_great_to_have_you_along_name" = "당신의 DJ, Retrine이에요. 함께해서 정말 좋아요, {name}님.";
+
+"settings.dj.retrine.romantic_songs" = "로맨틱한 곡";
+
+"settings.dj.retrine.sad_songs" = "슬픈 곡";
+
+"settings.dj.retrine.save_as_playlist" = "플레이리스트로 저장";
+
+"settings.dj.retrine.save_this_set_as_a_playlist" = "이 세트를 플레이리스트로 저장할까요?";
+
+"settings.dj.retrine.saved_to_your_library" = "내 라이브러리에 저장됨";
+
+"settings.dj.retrine.shown_while_retrine_dj_is_on" = "Retrine DJ가 켜져 있을 때 표시";
+
+"settings.dj.retrine.since_you_liked_seed_try_these" = "{seed} 곡이 마음에 드셨다면 이 곡들도 들어보세요.";
+
+"settings.dj.retrine.slow_songs" = "느린 곡";
+
+"settings.dj.retrine.songs_at_a_medium_tempo" = "중간 템포의 곡";
+
+"settings.dj.retrine.songs_liked_or_added_to_a_playlist_lu" = "좋아요를 누르거나 플레이리스트에 추가한 곡: %lu";
+
+"settings.dj.retrine.songs_played_lu_skipped_lu" = "재생한 곡: %lu, 건너뛴 곡: %lu";
+
+"settings.dj.retrine.songs_the_dj_no_longer_picks" = "DJ가 더 이상 고르지 않는 노래";
+
+"settings.dj.retrine.songs_you_used_to_play_a_lot" = "예전에 자주 듣던 곡";
+
+"settings.dj.retrine.songs_you_ve_heard_before" = "들어 본 곡";
+
+"settings.dj.retrine.spotify_did_not_make_the_playlist" = "Spotify가 플레이리스트를 만들지 않았습니다";
+
+"settings.dj.retrine.spotify_is_not_playing_this_song_right_now" = "Spotify가 지금 이 곡을 재생하지 못하고 있어요";
+
+"settings.dj.retrine.start_near_the_singing" = "보컬 시작 직전부터 재생";
+
+"settings.dj.retrine.staying_close_to_request" = "계속 비슷한 느낌으로 갈게요: {request}.";
+
+"settings.dj.retrine.stop_after_this_set" = "이 세트 후에 멈추기";
+
+"settings.dj.retrine.tap_one_to_change_it" = "변경하려면 항목을 탭하세요.";
+
+"settings.dj.retrine.that_was_seed_and_these_go_well_with_it" = "지금까지 {seed}, 이제 잘 어울리는 곡들이에요.";
+
+"settings.dj.retrine.that_was_seed_here_s_more_like_it" = "방금 들으신 건 {seed}, 비슷한 곡들을 이어 갈게요.";
+
+"settings.dj.retrine.the_best_genre_songs_of_year" = "{year}년 최고의 {genre} 곡";
+
+"settings.dj.retrine.the_best_of_the_year" = "연간 베스트";
+
+"settings.dj.retrine.the_dj_goes_on" = "DJ가 계속합니다";
+
+"settings.dj.retrine.the_dj_goes_on_when_a_song_plays_again" = "곡이 다시 재생되면 DJ가 이어 가요";
+
+"settings.dj.retrine.the_dj_greets_you_by_it_now_and_then_it_stays_on_this_iphone" = "DJ가 가끔 이름을 부르며 인사합니다. 이름은 이 iPhone에만 남습니다.";
+
+"settings.dj.retrine.the_dj_learns_from_the_songs_you_finish_skip_like_hide_or_add_to_a_playlist_it_learns_their_artists_genres_moods_and_tempos_this_stays_on_this_iphone_when_this_is_off_the_dj_still_uses_what_it_learned_before" = "DJ는 끝까지 들은 곡, 건너뛴 곡, 좋아요를 누른 곡, 숨긴 곡, 플레이리스트에 추가한 곡에서 학습합니다. 아티스트, 장르, 분위기, 템포를 학습합니다. 이 정보는 이 iPhone에만 남습니다. 꺼도 DJ는 이전에 학습한 내용을 계속 사용합니다.";
+
+"settings.dj.retrine.the_dj_stops_after_it" = "이 세트가 끝나면 DJ가 멈춥니다";
+
+"settings.dj.retrine.these_genre_songs_stood_out_in_year" = "{year}년에 주목받은 {genre} 곡들이에요.";
+
+"settings.dj.retrine.these_go_well_with_what_you_asked_for" = "요청하신 음악과 잘 어울리는 곡들이에요.";
+
+"settings.dj.retrine.this_deletes_what_the_dj_learned_and_what_you_told_it_this_cannot_be_undone" = "DJ가 학습한 내용과 DJ에게 알려준 내용이 삭제됩니다. 이 작업은 취소할 수 없습니다.";
+
+"settings.dj.retrine.this_is_the_last_set" = "마지막 세트입니다";
+
+"settings.dj.retrine.this_one_fits_the_moment" = "지금 이 순간에 어울리는 곡들이에요.";
+
+"settings.dj.retrine.time_for_a_few_christmas_songs" = "크리스마스 노래를 들을 시간이에요.";
+
+"settings.dj.retrine.time_for_a_few_halloween_songs" = "할로윈 노래를 들을 시간이에요.";
+
+"settings.dj.retrine.unknown_song" = "알 수 없는 노래";
+
+"settings.dj.retrine.what_it_thinks_you_like_and_why" = "DJ가 생각하는 취향과 그 이유";
+
+"settings.dj.retrine.what_the_dj_learned" = "DJ가 학습한 내용";
+
+"settings.dj.retrine.what_you_told_the_dj" = "DJ에게 알려준 내용";
+
+"settings.dj.retrine.when_an_album_or_playlist_is_over_the_dj_plays_songs_like_it_in_place_of_spotify_s_autoplay_it_stays_out_if_autoplay_is_off_in_spotify_in_a_jam_while_a_sleep_timer_runs_and_with_crossfade_on" = "앨범이나 플레이리스트가 끝나면 Spotify 자동 재생 대신 DJ가 비슷한 곡을 재생합니다. Spotify에서 자동 재생이 꺼져 있거나, Jam 중이거나, 수면 타이머나 크로스페이드가 켜져 있으면 재생하지 않습니다.";
+
+"settings.dj.retrine.you_can_turn_it_on_again_in_the_dj_s_settings" = "DJ 설정에서 다시 켤 수 있습니다";
+
+"settings.dj.retrine.you_chose_seed_and_these_go_well_with_it" = "{seed} 곡을 고르셨네요. 잘 어울리는 곡들이에요.";
+
+"settings.dj.retrine.you_have_no_liked_songs_yet" = "아직 좋아요 표시한 곡이 없어요";
+
+"settings.dj.retrine.you_heard_this_first_one_from_me_before_the_rest_you_know" = "첫 곡은 전에 저한테서 들으셨어요. 나머지는 아는 곡들이에요.";
+
+"settings.dj.retrine.you_hid_these_songs_or_tapped_the_x_on_them_the_dj_still_plays_one_when_you_ask_for_the_song_or_its_album_tap_one_to_change_it" = "숨겼거나 X를 탭한 노래입니다. 그 노래나 앨범을 요청하면 DJ가 여전히 재생합니다. 변경하려면 노래를 탭하세요.";
+
+"settings.dj.retrine.you_just_heard_seed_let_s_stay_with_that_sound" = "방금 {seed} 들으셨어요. 이 느낌으로 계속 갈게요.";
+
+"settings.dj.retrine.you_liked_all_of_these" = "모두 좋아요를 누른 곡이에요.";
+
+"settings.dj.retrine.you_liked_seed_so_here_s_more_like_it" = "{seed} 곡을 좋아하시니 비슷한 곡을 더 들려드릴게요.";
+
+"settings.dj.retrine.you_put_on_seed_so_here_s_more_like_it" = "{seed} 곡을 트셨으니 비슷한 곡을 더 들려드릴게요.";
+
+"settings.dj.retrine.you_seem_to_like" = "좋아하시는 것 같아요";
+
+"settings.dj.retrine.you_seem_to_like_less" = "덜 좋아하시는 것 같아요";
+
+"settings.dj.retrine.your_choices_go_before_what_the_dj_learns_an_artist_you_leave_out_plays_only_when_you_ask_for_that_artist" = "직접 선택한 내용이 DJ가 학습한 내용보다 우선합니다. 제외한 아티스트는 그 아티스트를 요청할 때만 재생됩니다.";
+
+"settings.dj.retrine.your_daylist" = "내 daylist";
+
+"settings.dj.retrine.your_mixes" = "내 믹스";
+
+"settings.dj.retrine.your_name" = "내 이름";
 "settings.plan_label.preset.retrine.title" = "Retrine 사용";

@@ -234,8 +234,12 @@ void SGNowPlayingSetHideExplicit(BOOL hide) {
             }
             if (title && sg_cleared.count) {
                 for (NSString *owner in sg_cleared.allKeys) {
-                    if ([title isEqual:sg_clearedTitles[owner]]) continue;
                     NSDictionary *stale = sg_cleared[owner];
+                    if ([title isEqual:sg_clearedTitles[owner]]) {
+                        if (!added) added = [NSMutableDictionary dictionary];
+                        [added addEntriesFromDictionary:stale];
+                        continue;
+                    }
                     for (id key in stale) {
                         if (![info[key] isEqual:stale[key]]) continue;
                         if (!removed) removed = [NSMutableArray array];
@@ -294,6 +298,14 @@ void SGNowPlayingSetHideExplicit(BOOL hide) {
     SGAddPlayerStateObserver(observer);
     [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerSpeedDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         atomic_store(&sg_playerClockNewer, true);
+        SPTPlayerState *state = SGPlayerState();
+        double rate = state.playbackSpeed;
+        if (state.isPaused || !isfinite(rate) || rate <= 0) return;
+        @synchronized (sg_lock) {
+            if (!sg_clockAt || sg_rate <= 0 || fabs(rate - sg_rate) < 0.001) return;
+        }
+        NSDictionary *info = MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo;
+        if ([state.track.trackTitle isEqual:info[MPMediaItemPropertyTitle]]) SGNowPlayingResend(nil, nil);
     }];
     [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerSilenceTrimmedNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         atomic_store(&sg_playerClockNewer, true);

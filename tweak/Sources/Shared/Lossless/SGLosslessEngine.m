@@ -319,7 +319,7 @@ static BOOL load(NSString *path, double rate, NSString **error) {
     if (status) { *error = @"could not decode the search copy"; drop(); return NO; }
     sg_path = path;
     sg_fileGeneration = generation;
-    SGLog(@"lossless: read %@, %llu frames at %.0f Hz in %.2f s", path.lastPathComponent, at, rate, CFAbsoluteTimeGetCurrent() - start);
+    SGLog(@"lossless: read %llu frames at %.0f Hz in %.2f s", at, rate, CFAbsoluteTimeGetCurrent() - start);
     if (at + kChunk < sg_reader.frames) { *error = @"the file ended early"; drop(); return NO; }
     return YES;
 }

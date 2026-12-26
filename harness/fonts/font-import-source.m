@@ -5,11 +5,13 @@
 #import "Settings/SGPageStyle.h"
 bool harnessRegister(CFURLRef url, CTFontManagerScope scope, CFErrorRef *error);
 bool harnessUnregister(CFURLRef url, CTFontManagerScope scope, CFErrorRef *error);
+CFArrayRef harnessDescriptors(CFURLRef url) CF_RETURNS_RETAINED;
 #define CTFontManagerRegisterFontsForURL harnessRegister
 #define CTFontManagerUnregisterFontsForURL harnessUnregister
 static BOOL inspected;
 static CFArrayRef inspectFont(CFURLRef url) CF_RETURNS_RETAINED {
     inspected = YES;
+    if ([((__bridge NSURL *)url).lastPathComponent isEqual:@"Harness.ttf"]) return harnessDescriptors(url);
     return CTFontManagerCreateFontDescriptorsFromURL(url);
 }
 #define CTFontManagerCreateFontDescriptorsFromURL inspectFont

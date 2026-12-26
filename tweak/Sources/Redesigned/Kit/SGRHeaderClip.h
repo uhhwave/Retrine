@@ -23,3 +23,6 @@
 @end
 void SGRHeaderPageDidAppear(UIViewController *owner, BOOL appeared);
 void SGRHeaderPageWillDisappear(UIViewController *owner);
+// Posted on the main queue after any controller has come, gone or begun to go. A sheet over a page moves nothing of the
+// page itself, so what has to know it is covered reads presentedViewController again on this.
+FOUNDATION_EXPORT NSNotificationName const SGRControllersDidMoveNotification;

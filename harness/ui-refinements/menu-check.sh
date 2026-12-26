@@ -8,8 +8,11 @@ SRC=${SRC:-$(cd "$HERE/../../tweak/Sources" && pwd)}
 LOGOS=${THEOS:-$HOME/theos}/bin/logos.pl
 if [ -n "${OUT:-}" ]; then mkdir -p "$OUT"; else OUT=$(mktemp -d /tmp/ui-refinements-menu.XXXXXX); trap 'rm -rf "$OUT"' EXIT; fi
 APP=$OUT/UIRefinementsMenuCheck.app
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/Retrine.bundle/ko.lproj"
-cp "$SRC/../layout/Library/Application Support/Retrine.bundle/ko.lproj/Localizable.strings" "$APP/Contents/Resources/Retrine.bundle/ko.lproj/"
+mkdir -p "$APP/Contents/MacOS"
+for language in ko es; do
+    mkdir -p "$APP/Contents/Resources/Retrine.bundle/$language.lproj"
+    cp "$SRC/../layout/Library/Application Support/Retrine.bundle/$language.lproj/Localizable.strings" "$APP/Contents/Resources/Retrine.bundle/$language.lproj/"
+done
 "$LOGOS" -c generator=internal "$SRC/Redesigned/Album/AlbumPlaysMenu.x" > "$OUT/AlbumPlaysMenu.m"
 "$LOGOS" -c generator=internal "$SRC/Redesigned/Album/AlbumRows.x" > "$OUT/AlbumRows.m"
 SDK=$(xcrun --sdk macosx --show-sdk-path)
@@ -61,3 +64,6 @@ check row-ko 'Spotify row' \
 check row-ko-numbered 'Spotify row' \
     -spotifyglass.redesign.album.playCounts.source 1 -spotifyglass.redesign.album.playCounts.place 1 \
     -spotifyglass.redesign.album.trackNumbers YES -spotifyglass.language 2 -AppleLanguages '(ko)' -AppleLocale ko_KR
+check row-es-numbered 'Spotify row' \
+    -spotifyglass.redesign.album.playCounts.source 1 -spotifyglass.redesign.album.playCounts.place 1 \
+    -spotifyglass.redesign.album.trackNumbers YES -spotifyglass.language 3 -AppleLanguages '(es)' -AppleLocale en_US

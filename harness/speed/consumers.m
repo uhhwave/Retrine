@@ -243,6 +243,7 @@ double SGPlayerSpeed(void) { return 1; }
 BOOL SGPlayerSpeedAllowed(void) { return sg_speedAllowed; }
 void SGPlayerInvalidateSource(void) {}
 NSNotificationName const SGLosslessSourceDidChange = @"lossless.source";
+NSNotificationName const SGWillRestartNotification = @"spotifyglass.willRestart";
 NSString *const SGSingChangedNotification = @"SGSingChangedNotification";
 BOOL SGLyricsPageVisible(void) { return NO; }
 void SGKaraokeSeek(NSInteger ms) {}
@@ -278,6 +279,7 @@ static SGSingLoaderState sg_loaderState = SGSingLoaderReady;
 SGSingLoaderState SGSingLoaderCurrentState(void) { return sg_loaderState; }
 BOOL SGSingLoaderHasRoom(void) { return YES; }
 NSArray<NSURL *> *SGSingModelURLs(void) { return @[SGSingModelURL()]; }
+NSString *SGSingModelIdentity(NSArray<NSURL *> *urls) { return urls.firstObject.lastPathComponent; }
 NSArray<NSURL *> *SGSingLoaderURLs(void) { return SGSingModelURLs(); }
 SGSingSeparator *SGSingLoaderSeparator(void) { return sg_testSep; }
 NSString *SGSingLoaderError(void) { return nil; }

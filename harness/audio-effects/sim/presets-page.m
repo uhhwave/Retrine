@@ -17,6 +17,8 @@
 - (void)askForName;
 @end
 
+typedef NS_ENUM(NSInteger, ImportCase) { InvalidExtension, InvalidScript, InvalidPreset, KeepBoth, Replace };
+
 @interface PresetsPageHarness : UIResponder <UIApplicationDelegate>
 @property (nonatomic, strong) UIWindow *window;
 @property (nonatomic, strong) UINavigationController *nav;
@@ -64,6 +66,7 @@
     self.window.rootViewController = self.nav;
     [self.window makeKeyAndVisible];
     NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    [store removeObjectForKey:SGKeyDSPUserPresets];
     for (NSString *key in store.dictionaryRepresentation.allKeys) {
         if ([key hasPrefix:@"spotifyglass.dsp"]) [store removeObjectForKey:key];
     }
@@ -106,6 +109,82 @@ static void checkOutputPicker(void) {
     NSLog(@"[harness] ok   G2/G4: only the selected section checks Bass boost; unresolved presets show None");
 }
 
+- (void)checkImport:(ImportCase)scenario {
+    BOOL preset = scenario >= InvalidPreset;
+    BOOL duplicate = scenario >= KeepBoth;
+    NSString *extension = preset ? @"json" : scenario == InvalidExtension ? @"txt" : @"eel";
+    NSURL *url = [NSFileManager.defaultManager.temporaryDirectory URLByAppendingPathComponent:
+                  [NSUUID.UUID.UUIDString stringByAppendingPathExtension:extension]];
+    NSString *name = scenario == Replace ? @"Replace me" : @"Keep me";
+    NSData *data = [@"invalid" dataUsingEncoding:NSUTF8StringEncoding];
+    if (duplicate) {
+        SGDSPSaveUserPresetValues(name, @{SGKeyDSPBass: @YES});
+        data = [NSJSONSerialization dataWithJSONObject:@{@"format": @"retrine.audio-preset", @"version": @1,
+                @"name": name, @"values": @{SGKeyDSPTube: @YES}} options:0 error:nil];
+    }
+    HARNESS_CHECK([data writeToURL:url atomically:YES]);
+    UITableViewController *page = (id)(preset ? SGDSPPresetsPage() : SGDSPLibraryPage(SGDSPFileLiveprog));
+    [self.nav pushViewController:page animated:NO];
+    HarnessWhen(@"visible audio import page", ^BOOL { return page.view.window && !self.nav.transitionCoordinator; }, ^{
+        [page.tableView.delegate tableView:page.tableView didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:preset ? 1 : 0 inSection:2]];
+        HarnessWhen(@"attached document picker", ^BOOL {
+            UIViewController *dialog = self.nav.presentedViewController;
+            return [dialog isKindOfClass:UIDocumentPickerViewController.class] && dialog.view.window && !dialog.transitionCoordinator;
+        }, ^{
+            UIDocumentPickerViewController *picker = (id)self.nav.presentedViewController;
+            id<UIDocumentPickerDelegate> delegate = picker.delegate;
+            HARNESS_CHECK((id)delegate == page);
+            if (scenario == InvalidExtension || scenario == Replace) [picker dismissViewControllerAnimated:YES completion:nil];
+            [delegate documentPicker:picker didPickDocumentsAtURLs:@[url]];
+            HarnessWhen(@"dark result after document picker dismissal", ^BOOL {
+                UIViewController *dialog = self.nav.presentedViewController;
+                return !picker.viewIfLoaded.window && [dialog isKindOfClass:UIAlertController.class] && dialog.view.window && !dialog.transitionCoordinator;
+            }, ^{
+                HARNESS_CHECK([NSFileManager.defaultManager removeItemAtURL:url error:nil]);
+                UIAlertController *alert = (id)self.nav.presentedViewController;
+                HARNESS_CHECK(alert.overrideUserInterfaceStyle == UIUserInterfaceStyleDark);
+                void (^next)(void) = ^{
+                    [self.nav popViewControllerAnimated:NO];
+                    NSLog(@"[harness] ok   picker import %ld", (long)scenario);
+                    if (scenario == Replace) {
+                        NSLog(@"[harness] all passed");
+                        exit(0);
+                    }
+                    [self checkImport:scenario + 1];
+                };
+                if (!duplicate) {
+                    NSString *expected = scenario == InvalidExtension ? @"Not a file this effect takes" :
+                                         scenario == InvalidScript ? @"Could not import the file" : @"Preset not imported";
+                    HARNESS_CHECK([alert.title isEqual:expected] && alert.actions.count == 1);
+                    [alert dismissViewControllerAnimated:NO completion:next];
+                    return;
+                }
+                HARNESS_CHECK(alert.actions.count == 3 && [alert.title containsString:name]);
+                HARNESS_CHECK([SGDSPUserPresetValues(name)[SGKeyDSPBass] boolValue]);
+                UIAlertAction *action = alert.actions[scenario == Replace ? 2 : 1];
+                HARNESS_CHECK([action.title isEqual:scenario == Replace ? @"Replace" : @"Keep both"]);
+                void (^handler)(UIAlertAction *) = [action valueForKey:@"handler"];
+                HARNESS_CHECK(handler && action.enabled);
+                [alert dismissViewControllerAnimated:YES completion:nil];
+                handler(action);
+                HarnessWhen(@"preset saved and confirmation replaced with success notice", ^BOOL {
+                    UIViewController *notice = self.nav.presentedViewController;
+                    return notice != alert && [notice.title isEqual:@"Preset imported"] && notice.view.window && !notice.transitionCoordinator;
+                }, ^{
+                    if (scenario == KeepBoth) {
+                        HARNESS_CHECK([SGDSPUserPresetValues(@"Keep me")[SGKeyDSPBass] boolValue]);
+                        HARNESS_CHECK([SGDSPUserPresetValues(@"Keep me 2")[SGKeyDSPTube] boolValue]);
+                    } else {
+                        HARNESS_CHECK([SGDSPUserPresetValues(@"Replace me")[SGKeyDSPTube] boolValue]);
+                        HARNESS_CHECK(!SGDSPUserPresetExists(@"Replace me 2"));
+                    }
+                    [self.nav dismissViewControllerAnimated:NO completion:next];
+                });
+            });
+        });
+    });
+}
+
 - (void)run {
     checkOutputPicker();
     [self round:nil done:^(BOOL pageFreed, BOOL alertFreed) {
@@ -118,8 +197,7 @@ static void checkOutputPicker(void) {
             HARNESS_CHECK(alertFreed);
             HARNESS_CHECK(pageFreed);
             NSLog(@"[harness] ok   a saved dialog and its popped page are freed");
-            NSLog(@"[harness] all passed");
-            exit(0);
+            [self checkImport:InvalidExtension];
         }];
     }];
 }

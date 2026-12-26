@@ -198,15 +198,15 @@ NSArray<NSString *> *SGGeminiReplyIn(id root, NSInteger status, NSError *error, 
     NSString *googleSays = [failed isKindOfClass:NSString.class] ? failed : nil;
     if (error) {
         *problem = [error.domain isEqualToString:NSURLErrorDomain] && error.code == NSURLErrorTimedOut
-            ? SGL(@"settings.translation.error.timeout", @"Gemini timed out. Try a longer timeout or choose another model in Retrine Settings > Lyrics > Translation & AI > Gemini.")
+            ? SGL(@"settings.translation.error.timeout", @"Gemini timed out. Try a longer timeout or choose another model in Retrine Settings > API keys.")
             : SGL(@"settings.translation.error.unreachable", @"Gemini could not be reached.");
     } else if (SGGeminiKeyRejected(reply, status)) {
-        *problem = SGL(@"settings.translation.error.keyinvalid", @"Gemini turned the key down. Check it in Lyrics › Translation & AI.");
+        *problem = SGL(@"settings.translation.error.keyinvalid", @"Gemini turned the key down. Check it in Mod Settings › API keys.");
     } else if (status == 400 || (status == 403 && googleSays.length)) {
         *problem = googleSays.length ? [NSString stringWithFormat:SGL(@"settings.translation.error.badrequestformat", @"Gemini did not take the request: %@"), googleSays]
                                      : SGL(@"settings.translation.error.badrequest", @"Gemini did not take the request (400).");
     } else if (status == 404) {
-        *problem = SGL(@"settings.translation.error.modelunavailable", @"This Gemini model is unavailable. Choose another model in Retrine Settings > Lyrics > Translation & AI > Gemini.");
+        *problem = SGL(@"settings.translation.error.modelunavailable", @"This Gemini model is unavailable. Choose another model in Retrine Settings > API keys > Gemini.");
     } else if (status == 429) {
         *problem = SGL(@"settings.translation.error.ratelimit", @"Gemini's limit for this key is reached for now.");
     } else if (status == 503 || status == 500) {
@@ -301,7 +301,7 @@ void SGGeminiTranslateLyrics(NSString *trackID, NSArray *lines, NSString *langua
                              SGTranslationTransport transport, SGLyricsTranslated done) {
     NSString *key = storedKey();
     if (!key) {
-        done(nil, SGL(@"settings.translation.error.nokey", @"Add a Gemini API key in Lyrics › Translation & AI first."));
+        done(nil, SGL(@"settings.translation.error.nokey", @"Add a Gemini API key in Mod Settings › API keys first."));
         return;
     }
     NSString *instruction = SGLyricsTranslationInstructionForLanguage(format, languageTag);
@@ -410,6 +410,6 @@ NSURLRequest *SGGeminiAIRequest(NSString *system, NSString *prompt, NSString **p
 }
 NSURLRequest *SGGeminiAIRequestWithFormat(NSString *system, NSString *prompt, SGLyricsReplyFormat format, NSString **problem) {
     NSString *key = storedKey();
-    if (!key) { *problem = SGL(@"settings.translation.error.nokey", @"Add a Gemini API key in Lyrics › Translation & AI first."); return nil; }
+    if (!key) { *problem = SGL(@"settings.translation.error.nokey", @"Add a Gemini API key in Mod Settings › API keys first."); return nil; }
     return geminiRequest(key, geminiBody(system, prompt, format));
 }

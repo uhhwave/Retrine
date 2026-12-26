@@ -245,7 +245,12 @@ static void installInfoFixture(void) {
         fields[0].text = @"One More Time (Edit)";
         [fields[0] sendActionsForControlEvents:UIControlEventEditingChanged];
         CHECK(@"a typed name turns Save on and holds a swipe", editor.navigationItem.rightBarButtonItem.enabled && editor.modalInPresentation);
-        [editor performSelector:@selector(useCover:) withObject:redSquare()];
+        [editor performSelector:@selector(loadCoverFromURL:image:) withObject:nil withObject:redSquare()];
+        CHECK(@"Save waits for cover preparation", !editor.navigationItem.rightBarButtonItem.enabled);
+    });
+    STEP([self editorOver:player].navigationItem.rightBarButtonItem.enabled, ^{
+        UIViewController *editor = [self editorOver:player];
+        NSArray<UITextField *> *fields = [editor valueForKey:@"fields"];
         CHECK(@"a picked cover is not stored before Save", !SGLocalFileEditFor(kURI));
         [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationProtectedDataWillBecomeUnavailable object:nil];
         [editor performSelector:@selector(save)];

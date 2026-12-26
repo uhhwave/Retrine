@@ -22,6 +22,8 @@ void SGRLayoutFeedIndicator(UIScrollView *feed);
 @property (nonatomic, readonly) CGRect restBounds;
 @property (nonatomic, readonly) CGFloat pull;
 @property (nonatomic, readonly) CGFloat stretch;
+@property (nonatomic) CGRect sidewaysFrame;
+@property (nonatomic, readonly) BOOL sideways;
 // A square cover stays in its rest placement until a full-bleed animated cover takes over.
 @property (nonatomic) BOOL stretchesContent;
 @property (nonatomic) BOOL dissolves;

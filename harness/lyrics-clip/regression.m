@@ -226,14 +226,14 @@ static void checkFonts(CGImageRef blank, CGSize size) {
         CGImageRelease(system);
         if (layout == SGLyricsClipLeft) {
             SGLyricsClipFont missing = {SGLyricsClipFontFamily, @"Retrine Missing Font Fixture"};
-            CGImageRef fallback = SGLyricsClipFrameWithFont(blank, NULL, nil, line, @"번역", @"Next", size, layout, SGLyricsClipTextMedium, missing);
+            CGImageRef fallback = SGLyricsClipFrameWithFont(blank, NULL, nil, line, @"번역", @"Next", size, SGLyricsClipStill, layout, SGLyricsClipTextMedium, missing);
             check(fallback && [reference isEqual:pixels(fallback)], @"an unavailable family uses the original system faces");
             CGImageRelease(fallback);
         }
         NSMutableSet *looks = [NSMutableSet setWithObject:SGLyricsClipLook(nil, SGLyricsClipStill, layout, NO)];
         for (size_t i = 0; i < sizeof(faces) / sizeof(faces[0]); i++) {
             SGLyricsClipFont face = faces[i];
-            CGImageRef styled = SGLyricsClipFrameWithFont(blank, NULL, nil, line, @"번역", @"Next", size, layout, SGLyricsClipTextMedium, face);
+            CGImageRef styled = SGLyricsClipFrameWithFont(blank, NULL, nil, line, @"번역", @"Next", size, SGLyricsClipStill, layout, SGLyricsClipTextMedium, face);
             check(styled && ![reference isEqual:pixels(styled)], [NSString stringWithFormat:@"font %zu changes the pixels of layout %ld", i, (long)layout]);
             CGImageRelease(styled);
             [looks addObject:SGLyricsClipLookWithFont(nil, SGLyricsClipStill, layout, NO, SGLyricsClipTextMedium, face)];

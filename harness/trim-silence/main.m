@@ -71,10 +71,17 @@ typedef struct {
     Show show;
     size_t at;
     double queued, refill;
+    bool failAhead;
+    size_t available;
+    unsigned failures;
 } Source;
 
 static OSStatus pull(void *context, UInt32 frames, AudioBufferList *data, UInt32 *sounding) {
     Source *s = context;
+    if (s->failAhead && s->at + frames > s->available) {
+        s->failures++;
+        return -1;
+    }
     UInt32 got = (UInt32)MIN(frames, s->show.frames - s->at);
     if (s->refill) got = MIN(got, (UInt32)s->queued);
     s->queued -= got;
@@ -91,10 +98,10 @@ static UInt32 bufferSize(size_t index, int pattern) {
 }
 
 typedef struct { float *out[2]; size_t frames; } Run;
-typedef enum { Off, Unity, On, Drain, Seek } Mode;
+typedef enum { Off, Unity, On, Drain, Seek, AheadFailure } Mode;
 
 static Run play(Show show, SGTrimSilence *trim, int pattern, Mode mode, double refill, unsigned channels) {
-    Source s = {show, 0, show.rate, refill};
+    Source s = {show, 0, show.rate, refill, mode == AheadFailure, 0, 0};
     Run run = {0};
     for (int c = 0; c < 2; c++) run.out[c] = calloc(show.frames + 9001, sizeof(float));
     HARNESS_CHECK(run.out[0] && run.out[1]);
@@ -118,6 +125,7 @@ static Run play(Show show, SGTrimSilence *trim, int pattern, Mode mode, double r
         struct { AudioBufferList list; AudioBuffer more; } data = {
             {channels, {{1, frames * 4, run.out[0] + run.frames}}}, {1, frames * 4, run.out[1] + run.frames}};
         size_t before = s.at;
+        s.available = before + frames;
         if (refill) s.queued = MIN(s.queued + frames * refill, show.rate);
         sg_rendering = true;
         uint64_t start = mach_absolute_time();
@@ -141,7 +149,8 @@ static Run play(Show show, SGTrimSilence *trim, int pattern, Mode mode, double r
         double rare = [times sortedArrayUsingSelector:@selector(compare:)][times.count - 1 - times.count / 1000].doubleValue;
         printf("%.0f Hz, %u frames: mean %.1f us, p99.9 %.1f us\n", show.rate, bufferSize(0, pattern), micros / times.count, rare);
     }
-    if (mode == Off || mode == Unity)
+    if (mode == AheadFailure) HARNESS_CHECK(s.failures > 0);
+    if (mode == Off || mode == Unity || mode == AheadFailure)
         for (int c = 0; c < 2; c++) HARNESS_CHECK(!memcmp(run.out[c], show.sound[c], show.frames * 4));
     if (mode == Drain) {
         HARNESS_CHECK(SGTrimSilenceCuts(trim) > 3 && !SGTrimSilenceNeeded(trim));
@@ -223,6 +232,7 @@ int main(void) {
                     exercise(speech, pattern, mode, 0, false, false, 2);
             }
             exercise(speech, 0, Seek, 0, false, true, 2);
+            exercise(speech, 0, AheadFailure, 0, false, false, 2);
             for (int q = 0; q < 3; q++) exercise(speech, 0, On, (double[]){2.4, 1.2, 1.02}[q], false, false, 2);
             freeShow(speech);
             for (int n = 0; n < 5; n++) {

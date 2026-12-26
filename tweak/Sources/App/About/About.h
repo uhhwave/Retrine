@@ -21,11 +21,15 @@ extern NSString *const SGUpdateCheckedNotification;   // on the main thread, aft
 @property (nonatomic, copy) NSString *url;    // the commit, nil for a line written by hand
 @end
 
+#define SGUpdateKitArchive @"retrine-prebuilt-kit.tar.gz"
+#define SGUpdateKitChecksum SGUpdateKitArchive @".sha256"
+
 // One GitHub release, as the last check stored it.
 @interface SGUpdateRelease : NSObject
 @property (nonatomic, copy) NSString *version;   // without the tag's v
 @property (nonatomic, copy) NSString *date;      // ISO 8601, as GitHub publishes it
 @property (nonatomic, copy) NSString *url;       // the release page
+@property (nonatomic, copy) NSDictionary<NSString *, NSString *> *kitDigests; // SHA-256 by asset name; nil on older checks
 @property (nonatomic, copy) NSArray<SGUpdateChange *> *changes;
 @property (nonatomic) BOOL prerelease;   // a beta, by GitHub's mark or the "-" in its version
 @end

@@ -21,9 +21,18 @@
 
 static BOOL sg_pageOpen, sg_twoColumns, sg_musicIcons = YES;
 static int checked, failed;
+static BOOL chosen;
+static int refusals;
+static __weak id<SGPlayerStateObserver> observer;
+BOOL SGVitrineDJOn(void) { return YES; }
+BOOL SGVitrineDJCanRefuse(void) { return chosen; }
+void SGVitrineDJRefuse(void) { refusals++; }
+void SGAddPlayerStateObserver(id<SGPlayerStateObserver> value) { observer = value; }
 
 SGAppFont SGAppFontDrawn(void) { return SGAppFontSystem; }
 BOOL SGRStarAddOn(void) { return YES; }
+SGRPlayerBackgroundKind SGRPlayerBackground(void) { return SGRPlayerBackgroundStill; }
+BOOL SGRPlayerLyricLineOn(void) { return NO; }
 BOOL SGRedesignedUI(void) { return YES; }
 BOOL SGEnabled(NSString *key) { return [key isEqualToString:SGRKeyPlayerMusicIcons] ? sg_musicIcons : NO; }
 BOOL SGFlag(NSString *key, BOOL fallback) { return fallback; }
@@ -438,6 +447,27 @@ static void verifyFourSlotFooter(DJScene s, BOOL rtl, CGPoint oldSlotWin, NSStri
           [NSString stringWithFormat:@"%@: no hit target remains at old title slot", label]);
 }
 
+static void verifyRefuse(DJScene s, BOOL rtl) {
+    chosen = YES;
+    [observer playerStateDidChange:[SPTPlayerState new]];
+    [s.window layoutIfNeeded];
+    UIControl *refuse = (UIControl *)SGRFindByIdentifier(s.row, @"retrine.player.refuse", NULL);
+    UIView *bridge = findByClassName(s.row, @"SGRTitleDJBridge");
+    CGRect title = [s.row convertRect:s.title.bounds fromView:s.title];
+    check(refuse && bridge && CGRectGetWidth(refuse.frame) == 44 &&
+          (rtl ? CGRectGetMinX(refuse.frame) == CGRectGetMaxX(s.addSlot.frame) && CGRectGetMinX(bridge.frame) == CGRectGetMaxX(refuse.frame)
+               : CGRectGetMaxX(refuse.frame) == CGRectGetMinX(s.addSlot.frame) && CGRectGetMaxX(bridge.frame) == CGRectGetMinX(refuse.frame)) &&
+          !CGRectIntersectsRect(title, bridge.frame), @"DJ choice: X between the waveform and Add");
+    CGPoint center = [s.window convertPoint:refuse.center fromView:s.row];
+    check(refuse && [[s.window hitTest:center withEvent:nil] isDescendantOfView:refuse], @"X takes its own touches");
+    int before = refusals;
+    [refuse sendActionsForControlEvents:UIControlEventTouchUpInside];
+    check(refusals == before + 1, @"X sends one refusal");
+    chosen = NO;
+    [observer playerStateDidChange:[SPTPlayerState new]];
+    check(!SGRFindByIdentifier(s.row, @"retrine.player.refuse", NULL), @"queued song: no X");
+}
+
 static void runChecks(UIWindowScene *scene) {
     // 1. LTR: Footer settles AFTER title.
     {
@@ -445,6 +475,7 @@ static void runChecks(UIWindowScene *scene) {
         SGRShownTitleWatch(s.infoVC.view);
         [s.row layoutIfNeeded];
         [s.footerVC viewDidLayoutSubviews];
+        verifyRefuse(s, NO);
         verifyRelocated(s, NO, @"LTR footer-after-title");
 
         UIView *bridge = findByClassName(s.row, @"SGRTitleDJBridge");
@@ -495,6 +526,7 @@ static void runChecks(UIWindowScene *scene) {
         SGRShownTitleWatch(s.infoVC.view);
         [s.row layoutIfNeeded];
         [s.footerVC viewDidLayoutSubviews];
+        verifyRefuse(s, YES);
         verifyRelocated(s, YES, @"RTL footer-after-title");
         UIView *bridge = findByClassName(s.row, @"SGRTitleDJBridge");
         CGPoint oldSlotWin = [s.window convertPoint:CGPointMake(CGRectGetMidX(bridge.frame), CGRectGetMidY(bridge.frame)) fromView:s.row];

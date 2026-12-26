@@ -6,6 +6,7 @@
 // Only a page's own scroll views count: those inside Spotify's tab bar container. The player and the now
 // playing bar are outside it, and a shelf scrolling sideways has nothing to scroll down.
 #import "Core/SGCore.h"
+#import "Redesigned/Kit/SGRSideways.h"
 #import "Navbar.h"
 #import "MinimizeStep.h"
 #import "Shared/Player/PlayerEvents.h"
@@ -68,7 +69,11 @@ static void applyScroll(void) {
     } else sg_dragging = NO;
     BOOL legacy = SGBelowiOS26();
     BOOL minimized = SGRMinimizeStepEx(&sg_track, offset, 0, range, !legacy || SGEnabled(SGRKeyNavbarExpandOnScrollUp));
-    if (minimized == SGRTabBarMinimized() || (minimized && !SGEnabled(SGRKeyNavbarMinimize))) return;
+    BOOL sideways = SGRSideways(scrollView.window);
+    if (minimized == SGRTabBarMinimized() || (minimized ? !sideways && !SGEnabled(SGRKeyNavbarMinimize) : sideways)) {
+        sg_track.minimized = SGRTabBarMinimized();
+        return;
+    }
     if (minimized && sg_waitForTouch) return;
     SGRSetTabBarMinimized(minimized, !legacy || !SGRLegacyNowPlayingHeld());
     // A slot that was not ready is not a tab tap: the rest of the fling still counts.

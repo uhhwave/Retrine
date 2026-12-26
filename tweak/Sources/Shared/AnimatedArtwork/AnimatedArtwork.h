@@ -55,6 +55,9 @@ static inline BOOL SGLockArtworkShowsLyrics(SGLockArtwork artwork) {
 // choice the star left, to go back to.
 #define SGKeyLockScreenStar @"spotifyglass.lockscreen.star"
 #define SGKeyLockScreenStarBack @"spotifyglass.lockscreen.star.back"
+// Called just before a write to the star's switch or the artwork: like and dislike buttons switched on are forced off
+// or left on at launch, so that part of the change waits for a restart (SGRestartWillChange). Main thread.
+void SGLockScreenStarWillChange(void);
 // Off until switched on: download in Low Data Mode too.
 #define SGKeyMotionLowData @"spotifyglass.motion.lowdata"
 
@@ -101,6 +104,8 @@ SGMotionTicket *SGMotionRequestFile(NSURL *remote, void (^done)(NSURL *file));
 SGMotionTicket *SGMotionPeekFile(NSURL *remote, void (^done)(NSURL *file));
 NSURL *SGMotionHandoffAddress(NSURL *file);
 SGMotionTicket *SGMotionRequestAlbumCover(NSString *artist, NSString *album, CGFloat pixels, void (^done)(NSURL *file));
+// Smallest square stream. A temporary failure is not a definitive absence. Main queue.
+SGMotionTicket *SGMotionSmallCover(NSString *artist, NSString *album, void (^done)(NSURL *file, BOOL answered));
 SGMotionTicket *SGMotionRequestClip(NSString *uri, NSURL *canvas, NSString *artist, NSString *album, CGFloat pixels,
                                    void (^done)(NSURL *file, NSString *source));
 // When the artist credit is a song's, pass that song's full title as evidence.
@@ -158,6 +163,8 @@ SGMotionTicket *SGMotionRequestAlbumSongClip(NSString *uri, NSURL *canvas, NSStr
                         found:(void (^)(NSString *uri, NSURL *file))found;
 // The track is walked again from the player's last state: a setting it depends on changed.
 - (void)restart;
+@property (nonatomic, copy) void (^waiting)(NSString *uri);
+@property (nonatomic, copy) void (^fetchedAhead)(NSString *uri, NSURL *file);
 // Relinquish pending work until a new track or an explicit restart.
 - (void)suspend;
 // Re-evaluates speculative next-track fetching when owner demand changes.

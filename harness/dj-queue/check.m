@@ -1,4 +1,4 @@
-#import "../harness-fail.h"
+#import "../harness-wait.h"
 #import "Shared/AlbumQueue/AlbumQueueNotice.h"
 #import "Shared/Player/DJPick.x"
 static BOOL remotePlayback, localOutput;
@@ -34,7 +34,8 @@ SGPaneKind SGGlassPaneKind(void) { return SGPaneSystem; }
 UIView *SGRGlassCapsuleInside(UIView *host, const void *key, CGSize size, BOOL prominent) { return nil; }
 BOOL SGNativeUI(void) { return !redesigned; }
 BOOL SGRHomeLook(void) { return NO; }
-const CGFloat SGRHomeTileRadius = 14, SGRRadiusCover = 8;
+CGFloat SGRHomeTileRadius = 14;
+const CGFloat SGRRadiusCover = 8;
 NSString *SGL(NSString *key, NSString *english) { return @"한국어"; }
 void SGRequireClasses(NSArray *names) {}
 AudioUnit SGPlayerMusicOutput(void) { return localOutput ? (AudioUnit)1 : NULL; }
@@ -1902,14 +1903,16 @@ static void artworkChecks(void) {
     art.accessibilityIdentifier = @"Encore.ImageView";
     row.accessibilityLabel = @"Intro";
     enter();
-    loadCardAvatar(@"https://fixture.invalid/old");
+    loadCardAvatar(@"https://fixture.invalid/old", @"a");
     SPTPlayerTrack *untitled = song(@"cover",@"spotify:track:cover");
     askName(SGURIString(untitled.URI));
     send(snapshot(@"spotify:album:other")); enter();
     sCardTitle = @"Intro";
-    loadCardAvatar(@"https://fixture.invalid/new");
+    loadCardAvatar(@"https://fixture.invalid/new", @"b");
     askName(SGURIString(untitled.URI));
-    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(2,2)];
+    UIGraphicsImageRendererFormat *format = UIGraphicsImageRendererFormat.defaultFormat;
+    format.scale = 1;
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(2,2) format:format];
     NSData *png = [renderer PNGDataWithActions:^(UIGraphicsImageRendererContext *context) { [context fillRect:CGRectMake(0,0,2,2)]; }];
     ((Reply)replies[0])(png,nil,nil); drain(); drawAvatarInRow(row);
     HARNESS_CHECK(!art.subviews.count);
@@ -1918,7 +1921,13 @@ static void artworkChecks(void) {
     drain();
     SPTPlayerTrack *display = withoutCard(untitled);
     HARNESS_CHECK(!display.metadata[@"title"] && !display.metadata[@"artist_name"]);
-    ((Reply)replies[2])(png,nil,nil);
+    ((Reply)replies[2])(nil,nil,nil);
+    drain();
+    loadCardAvatar(@"https://fixture.invalid/new", @"b");
+    HARNESS_CHECK(replies.count == 4);
+    loadCardAvatar(@"https://fixture.invalid/new", @"c");
+    HARNESS_CHECK(replies.count == 5);
+    ((Reply)replies[4])(png,nil,nil);
     ((Reply)replies[3])([@"{\"title\":\"Fresh\"}" dataUsingEncoding:NSUTF8StringEncoding],nil,nil);
     ((Reply)artists[1])([@"<title>Song by Current | Spotify</title>" dataUsingEncoding:NSUTF8StringEncoding],nil,nil);
     drain(); drawAvatarInRow(row);
@@ -1980,6 +1989,7 @@ static void artworkChecks(void) {
     __block UIImage *diskImage = nil;
     Method disk = class_getClassMethod(UIImage.class, @selector(imageWithContentsOfFile:));
     IMP originalDisk = method_setImplementation(disk, imp_implementationWithBlock(^UIImage *(id cls, NSString *path) {
+        HARNESS_CHECK(!NSThread.isMainThread);
         HARNESS_CHECK([path.lastPathComponent isEqual:@"SG-DJ-cover-v2.png"]);
         reads++;
         return diskImage;
@@ -1988,6 +1998,8 @@ static void artworkChecks(void) {
     Method date = class_getClassMethod(NSDate.class, @selector(date));
     IMP originalDate = method_setImplementation(date, imp_implementationWithBlock(^NSDate *(id cls) { return expired; }));
     [holder layoutSubviews];
+    [holder layoutSubviews];
+    HARNESS_AWAIT(replies.count || holder.subviews.count);
     method_setImplementation(date, originalDate);
     HARNESS_CHECK(reads == 1 && replies.count == 1 && !holder.subviews.count);
     ((Reply)replies.firstObject)(nil,nil,[NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorTimedOut userInfo:nil]);
@@ -1997,13 +2009,24 @@ static void artworkChecks(void) {
     ((Reply)replies.lastObject)(png,nil,nil);
     drain();
     HARNESS_CHECK(!holder.subviews.count);
-    diskImage = [UIImage imageWithData:png];
+    diskImage = [renderer imageWithActions:^(UIGraphicsImageRendererContext *context) {
+        [UIColor.redColor setFill];
+        [context fillRect:CGRectMake(0,0,2,2)];
+    }];
     [holder layoutSubviews];
     [holder layoutSubviews];
+    HARNESS_AWAIT(holder.subviews.count || replies.count > 2);
     method_setImplementation(disk, originalDisk);
     method_setImplementation(task,orig);
-    HARNESS_CHECK(reads == 2 && replies.count == 2 && holder.subviews.count == 1 &&
-                  [(UIImageView *)holder.subviews.firstObject image] == diskImage);
+    HARNESS_CHECK(reads == 2 && replies.count == 2 && holder.subviews.count == 1);
+    HARNESS_CHECK([holder.subviews.firstObject isKindOfClass:UIImageView.class]);
+    UIImage *shown = [(UIImageView *)holder.subviews.firstObject image];
+    NSData *(^pixels)(UIImage *) = ^NSData *(UIImage *image) {
+        return [renderer PNGDataWithActions:^(UIGraphicsImageRendererContext *context) {
+            [image drawInRect:CGRectMake(0,0,2,2)];
+        }];
+    };
+    HARNESS_CHECK(shown && [pixels(shown) isEqual:pixels(diskImage)]);
     card.accessibilityLabel = @"DJ, Playlist, Listener";
     [holder layoutSubviews];
     HARNESS_CHECK(!holder.subviews.count);

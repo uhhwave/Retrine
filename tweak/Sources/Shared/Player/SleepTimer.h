@@ -5,7 +5,7 @@
 // volume. The Live Activity's Timer tab, the Sleep Timer shortcut and its Control Center control set it
 // (Shared/LiveActivity), and the card reads it back.
 //
-// It lasts until it is up or canceled, or Spotify quits; nothing is stored but the fade's length. While one
+// The timer itself ends at quit. A held repeat setting and an episode's return point survive. While one
 // is set, known deadlines sleep until the fade; the fade samples on a quarter-second grid.
 //
 // Threading: main thread only.
@@ -18,6 +18,7 @@ typedef NS_ENUM(NSInteger, SGSleepTimerMode) {
     SGSleepTimerAtTime,      // at SGSleepTimerEnd()
     SGSleepTimerEndOfTrack,  // just before the end of the track playing when it was set
     SGSleepTimerEndOfAlbum,  // just before the end of the last track of the album or playlist playing
+    SGSleepTimerEndOfChapter,
 };
 
 // The fade's length, an index into SGSleepTimerFadeNames() (Playback & local files). Read
@@ -25,6 +26,7 @@ typedef NS_ENUM(NSInteger, SGSleepTimerMode) {
 // before the end; at the end of the track or the album over the last seconds of the (last) track, by the
 // player's position and the track's length, and over the whole track when the track is shorter.
 #define SGKeySleepTimerFade @"spotifyglass.sleepTimer.fade"
+#define SGKeySleepTimerRepeatHeld @"spotifyglass.sleepTimer.repeatHeld"
 NSArray<NSString *> *SGSleepTimerFadeNames(void);
 // The index picked, the default for none or one out of range.
 NSInteger SGSleepTimerFadeChoice(void);
@@ -40,6 +42,9 @@ NSDate *SGSleepTimerEnd(void);
 // Sets a timer up `seconds` from now (SGSleepTimerAtTime, `seconds` then counting) or at the end of the
 // track or the album (`seconds` ignored), in place of any set before. SGSleepTimerOff cancels.
 void SGSetSleepTimer(SGSleepTimerMode mode, NSTimeInterval seconds);
+void SGSleepTimerNoteNativeCleared(void);
+void SGSleepTimerNoteSkip(void);
+void SGSleepTimerNoteStepBack(double seconds);
 // Moves an SGSleepTimerAtTime timer's end `seconds` on; starts one from now when none is set or another kind is.
 void SGSleepTimerAdd(NSTimeInterval seconds);
 
@@ -53,8 +58,7 @@ NSTimeInterval SGSleepTimerPutOff(NSTimeInterval left, NSTimeInterval boundary, 
 // way when `fade` is 0.
 float SGSleepTimerGain(NSTimeInterval left, NSTimeInterval fade);
 // Whether the playing track is the last of its album or playlist: no track of the context follows it in
-// the state's tracks to come (tracks queued by hand and autoplay's don't count), or the next one already
-// played, which is repeat starting the album over.
+// the state's tracks to come before the delimiter, or the current track repeats by itself.
 BOOL SGSleepTimerOnLastOfContext(SPTPlayerState *state);
 // Seconds of the playing track left, by the player's position and the track's length; -1 when either is
 // not known. Spotify's own timer's End of track fades by it too (SpotifySleepTimer.m).

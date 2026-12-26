@@ -11,9 +11,7 @@
 #import "Settings/SGModPage.h"
 
 SGModRow *SGNativeVideoSwitchRow(void) {
-    SGModRow *video = SGHideRow(SGL(@"settings.player.hide_video_switch.title", @"Switch to video"), SGL(@"settings.player.hide_video_switch.subtitle", @"The chip over the title of a song with a music video"), SGKeyHideVideoSwitch);
-    video.readSwitch = ^BOOL { return SGVideoSwitchHiddenForLook(NO); };
-    return video;
+    return SGShownRow(SGL(@"settings.player.hide_video_switch.title", @"Switch to video"), SGL(@"settings.player.hide_video_switch.subtitle", @"The chip over the title of a song with a music video"), SGKeyHideVideoSwitch);
 }
 
 static UIView *switchIn(UIView *root, int depth) {

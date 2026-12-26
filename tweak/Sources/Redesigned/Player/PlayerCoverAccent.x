@@ -66,6 +66,10 @@ static UIColor *coverColor(void) {
     return made;
 }
 
+UIColor *SGRPlayerLitColor(void) {
+    return SGRPlayerFollowsCover() && sg_cover >= 0 ? coverColor() : SGRAccent();
+}
+
 BOOL SGRPlayerAccentLike(UIColor *color) {
     if (SGRAccentIsToken(color)) return YES;
     // The footer also uses this public query to classify a lit Spotify control during its natural

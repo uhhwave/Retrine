@@ -13,6 +13,7 @@
 #import "Shared/Lyrics/KaraokeTiming.h"
 #import "Shared/Player/NowPlayingExtras.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Player/PlayerVoice.h"
 #import "Shared/Player/SpeedPitch.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
 #import "Headers/SPTPlayer.h"
@@ -189,6 +190,7 @@ static NSString *lineFor(NSDictionary *info, double elapsed, NSTimeInterval *wai
     *wait = -1;
     if (intervalStartMs) *intervalStartMs = NSIntegerMin;
     if (intervalEndMs) *intervalEndMs = NSIntegerMax;
+    if (SGPlayerVoice()) return nil;
 #if SG_CLOVER
     if (SGShaderPortLockOverride()) return nil;
 #endif
@@ -365,7 +367,7 @@ static void lookIn(NSTimeInterval wait, double rate) {
 
 static void recordRowArmed(NSDictionary *info, NSUInteger infoRevision, NSInteger startMs, NSInteger endMs) {
     SPTPlayerState *state = [(id<SPTPlayer>)SGKaraokePlayer() state];
-    BOOL matched = info[MPNowPlayingInfoPropertyElapsedPlaybackTime] != nil &&
+    BOOL matched = !SGPlayerVoice() && info[MPNowPlayingInfoPropertyElapsedPlaybackTime] != nil &&
         [state.track.trackTitle isEqualToString:info[MPMediaItemPropertyTitle]];
     NSString *track = matched ? SGKaraokePlayingTrack() : nil;
     NSArray<SGKaraokeLine *> *lines = track ? SGKaraokeLinesForTrack(track) : nil;
@@ -478,6 +480,7 @@ static void lookNow(void) {
 @implementation SGLockRowPlayer
 - (void)playerStateDidChange:(SPTPlayerState *)state {} // DidReport already ran.
 - (void)playerStateDidReport:(SPTPlayerState *)state {
+    if (SGPlayerVoice()) return;
     NSString *title = state.track.trackTitle;
     BOOL paused = state.isPaused;
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
@@ -517,6 +520,8 @@ static void lookNow(void) {
     static SGLockRowPlayer *player;
     player = [SGLockRowPlayer new];
     SGAddPlayerStateObserver(player);
+    [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerVoiceDidChangeNotification object:nil queue:nil
+        usingBlock:^(NSNotification *note) { tick(NO); }];
 #if SG_CLOVER
     [NSNotificationCenter.defaultCenter addObserverForName:SGLockArtworkOverrideChanged object:nil queue:nil
         usingBlock:^(NSNotification *note) { tick(NO); }];

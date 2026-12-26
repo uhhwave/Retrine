@@ -2,6 +2,7 @@
 // state, captured as Spotify makes it, and the probe.
 #import "Core/SGCore.h"
 #import "Shared/AdBlock/AdBlock.h"
+#import "Shared/Account/SGAccountScope.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/SpotifyPrefs/SpotifyPrefs.h"
 #import "Shared/WireGuard/SGWGABI.h"
@@ -25,16 +26,28 @@ static BOOL sg_transitionAPI;
 }
 %end
 
+static __weak SPTPreferences *sg_transitionPreferences;
+static SGAccountScope *sg_transitionAccount;
+static SGTransitionSettings sg_settings;
+static BOOL sg_settingsKnown;
+static NSUInteger sg_readRevision;
+
+static BOOL currentSettings(void) {
+    return sg_settingsKnown && sg_transitionAccount == SGAccountScope.current &&
+        sg_transitionPreferences && sg_transitionPreferences == SGSpotifyPreferences();
+}
+
 BOOL SGTransitionSettingsRead(SGTransitionSettings *settings) {
-    SPTPreferences *preferences = SGSpotifyPreferences();
-    if (!sg_transitionAPI || !preferences) return NO;
-    *settings = (SGTransitionSettings){preferences.audioAutomix, preferences.audioCrossfade, preferences.audioCrossfadeTime};
+    if (!currentSettings()) return NO;
+    *settings = sg_settings;
     return YES;
 }
 
 BOOL SGTransitionSettingsWrite(SGTransitionSettings settings) {
-    SPTPreferences *preferences = SGSpotifyPreferences();
-    if (!sg_transitionAPI || !preferences) return NO;
+    SPTPreferences *preferences = sg_transitionPreferences;
+    if (!preferences || !currentSettings()) return NO;
+    ++sg_readRevision;
+    sg_settings = settings;
     // The time first: under Spoof Premium Crossfade.x turns crossfade on or off with it.
     preferences.audioCrossfadeTime = settings.milliseconds;
     preferences.audioCrossfade = settings.crossfade;
@@ -62,6 +75,23 @@ static void applyStyle(SGAutoMixStyle style, NSInteger milliseconds) {
 
 static void startProbe(void);
 
+static NSString *savedKey(void) {
+    NSString *account = sg_transitionAccount.key;
+    if (!account.length) return nil;
+    NSString *key = [SGKeyAutoMixSaved stringByAppendingFormat:@".%@", account];
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSArray *legacy = [defaults arrayForKey:SGKeyAutoMixSaved];
+    if (legacy) {
+        if (![defaults objectForKey:key]) [defaults setObject:legacy forKey:key];
+        [defaults removeObjectForKey:SGKeyAutoMixSaved];
+    }
+    return key;
+}
+
+static SGAutoMixStyle storedStyle(void) {
+    return SGInt(SGKeyAutoMixStyle, SGAutoMixBeatMatched) == SGAutoMixCrossfade ? SGAutoMixCrossfade : SGAutoMixBeatMatched;
+}
+
 void SGAutoMixApply(BOOL on) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     SGTransitionSettings now;
@@ -69,34 +99,66 @@ void SGAutoMixApply(BOOL on) {
         SGLog(@"automix: Spotify's settings not read yet, applied once they are");
         return;
     }
-    NSArray<NSNumber *> *saved = [defaults arrayForKey:SGKeyAutoMixSaved];
+    NSString *key = savedKey();
+    NSArray<NSNumber *> *saved = [defaults arrayForKey:key];
     if (on) {
         if (saved.count != 3) {
-            [defaults setObject:@[@(now.automix), @(now.crossfade), @(now.milliseconds)] forKey:SGKeyAutoMixSaved];
+            [defaults setObject:@[@(now.automix), @(now.crossfade), @(now.milliseconds)] forKey:key];
             SGLog(@"automix: on, Spotify was %@", describe(now));
         }
-        applyStyle(SGInt(SGKeyAutoMixStyle, SGAutoMixBeatMatched), now.milliseconds);
+        applyStyle(storedStyle(), now.milliseconds);
         startProbe();
     } else if (saved.count == 3) {
         SGTransitionSettings before = {saved[0].boolValue, saved[1].boolValue, saved[2].integerValue};
-        SGTransitionSettingsWrite(before);
-        [defaults removeObjectForKey:SGKeyAutoMixSaved];
+        if (!SGTransitionSettingsWrite(before)) return;
+        [defaults removeObjectForKey:key];
         SGLog(@"automix: off, Spotify back to %@", describe(before));
     }
+    [defaults removeObjectForKey:SGKeyAutoMixImported];
 }
 
-// The saved array is there exactly while the switch has taken effect, so a mismatch is a switch flipped before
-// Spotify's settings were read. Reapplying an applied switch would undo a change made since in Settings > Playback.
-void SGAutoMixReconcile(void) {
-    BOOL on = SGFlag(SGKeyAutoMix, NO);
-    if (on != ([NSUserDefaults.standardUserDefaults arrayForKey:SGKeyAutoMixSaved].count == 3)) SGAutoMixApply(on);
+static void publishSettings(void) {
     SGAutoMixRefreshTransition();
+    [NSNotificationCenter.defaultCenter postNotificationName:SGTransitionSettingsDidChangeNotification object:nil];
+}
+
+// Transition facts are read on every player report. Never wait for three CoreThread getters there.
+static void readSettings(void) {
+    SPTPreferences *preferences = sg_transitionPreferences;
+    SGAccountScope *account = sg_transitionAccount;
+    if (!preferences || !account || account != SGAccountScope.current) return;
+    NSUInteger revision = ++sg_readRevision;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        SGTransitionSettings now = {preferences.audioAutomix, preferences.audioCrossfade, preferences.audioCrossfadeTime};
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (revision != sg_readRevision || account != SGAccountScope.current || preferences != SGSpotifyPreferences()) return;
+            BOOL initial = !sg_settingsKnown;
+            sg_settingsKnown = YES;
+            sg_settings = now;
+            if (initial) {
+                // Reapplying an applied switch would undo an edit in Spotify's Playback settings.
+                NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+                BOOL on = SGFlag(SGKeyAutoMix, NO);
+                if (on != ([defaults arrayForKey:savedKey()].count == 3) || [defaults boolForKey:SGKeyAutoMixImported])
+                    SGAutoMixApply(on);
+            }
+            publishSettings();
+        });
+    });
+}
+
+void SGAutoMixReconcile(void) {
+    if (!sg_transitionAPI) return;
+    sg_transitionPreferences = SGSpotifyPreferences();
+    sg_transitionAccount = SGAccountScope.current;
+    sg_settingsKnown = NO;
+    readSettings();
 }
 
 SGAutoMixStyle SGAutoMixCurrentStyle(void) {
     SGTransitionSettings s;
     if (SGFlag(SGKeyAutoMix, NO) && SGTransitionSettingsRead(&s)) return s.automix ? SGAutoMixBeatMatched : SGAutoMixCrossfade;
-    return SGInt(SGKeyAutoMixStyle, SGAutoMixBeatMatched);
+    return storedStyle();
 }
 
 void SGAutoMixSetStyle(SGAutoMixStyle style) {
@@ -161,8 +223,9 @@ static NSString *trackLine(id track) {
     if (![track isKindOfClass:NSClassFromString(@"SPTPlayerTrack")]) return @"none";
     SPTPlayerTrack *t = track;
     NSDictionary *metadata = t.metadata;
-    return [NSString stringWithFormat:@"%@ \"%@\" album \"%@\" provider %@, %@", SGURIString(t.URI), t.trackTitle ?: metadata[@"title"],
-            metadata[@"album_title"], t.provider, automixKeys(t)];
+    NSString *uri = SGURIString(t.URI);
+    return [NSString stringWithFormat:@"%@ \"%@\" album \"%@\" provider %@, %@", uri, SGLogName(uri, t.trackTitle ?: metadata[@"title"]),
+            SGLogName(uri, metadata[@"album_title"]), t.provider, automixKeys(t)];
 }
 
 // The previous state, kept from every report so the line can say how much of the old track was left at the change:
@@ -227,10 +290,7 @@ NSNotificationName const SGTransitionSettingsDidChangeNotification = @"SGTransit
 
 // Read after the setter batch: the facts, then whoever shows the settings.
 static void settingsChanged(void) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        SGAutoMixRefreshTransition();
-        [NSNotificationCenter.defaultCenter postNotificationName:SGTransitionSettingsDidChangeNotification object:nil];
-    });
+    dispatch_async(dispatch_get_main_queue(), ^{ readSettings(); });
 }
 
 // Observe Spotify's own Playback page as well as the mod's writes. None of the facts machinery writes preferences,
@@ -290,7 +350,7 @@ NSDictionary *SGAutoMixProbeCommand(NSDictionary *p, NSString **error) {
             @"type" : productString(@"type", NULL) ?: @"unknown",
             @"catalogue" : productString(@"catalogue", NULL) ?: @"unknown",
             @"switch" : @(SGFlag(SGKeyAutoMix, NO)), @"style" : @(SGAutoMixCurrentStyle()),
-            @"saved" : [NSUserDefaults.standardUserDefaults arrayForKey:SGKeyAutoMixSaved] ?: @[],
+            @"saved" : [NSUserDefaults.standardUserDefaults arrayForKey:savedKey()] ?: @[],
             @"allows" : @(SGAutoMixAccountAllows()),
             // Every metadata key of the playing track and the next, to look for what a transition carries.
             @"now" : SGPlayerState().track.metadata ?: @{},
@@ -319,6 +379,14 @@ NSDictionary *SGAutoMixProbeCommand(NSDictionary *p, NSString **error) {
     }
     SGRequireClasses(@[@"SPTCoreProductState"]);
     if (SGFlag(SGKeyAutoMix, NO)) startProbe();
+    [NSNotificationCenter.defaultCenter addObserverForName:SGAccountDidChange object:nil queue:nil usingBlock:^(NSNotification *note) {
+        // A signed-out session's preferences must never be adopted by the next account.
+        if (!sg_transitionAccount && sg_transitionPreferences && SGAccountScope.current) SGAutoMixReconcile();
+        else if (sg_transitionAccount != SGAccountScope.current) {
+            sg_settingsKnown = NO;
+            publishSettings();
+        }
+    }];
     dispatch_async(dispatch_get_main_queue(), ^{
         SGAutoMixStartTransitionObserver();
         SGAutoMixStartActivity();

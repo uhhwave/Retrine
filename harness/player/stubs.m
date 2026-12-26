@@ -8,6 +8,7 @@
 #import "Shared/Lyrics/Lyrics.h"
 #import "Headers/SPTPlayer.h"
 #import "Shared/Player/PlayerState.h"
+#import "../prefs/last-track-account.h"
 #import "Shared/Player/DJQueue.h"
 #import "Shared/Lyrics/PixieLyricsQueue.h"
 #import "Shared/Player/SGMusicSpectrum.h"
@@ -36,6 +37,8 @@ void SGSetSleepTimer(SGSleepTimerMode mode, NSTimeInterval seconds) {}
 #pragma mark - LyricsSettings.m's lyrics sources and Pixie lyrics queue
 
 #import "Settings/SGModPage.h"
+#import "Redesigned/Player/Player.h"
+#import "Redesigned/Kit/SGRRefinements.h"
 BOOL SGPixieLyricsAvailable(void) { return [NSProcessInfo.processInfo.environment[@"HARNESS_SCENARIO"] isEqual:@"offline-lyrics-toggle"]; }
 BOOL SGLyricsEnabled(void) { return SGPixieLyricsAvailable(); }
 void SGPixieLyricsSettingsChanged(void) {}
@@ -47,6 +50,7 @@ NSNotificationName const SGPixieLyricsProgress = @"SGPixieLyricsProgress";
 #pragma mark - SGRAccent.x, SGRRepaint.x
 
 UIColor *SGRAccentColor(void) { return nil; }
+BOOL SGRPlainCheckOn(void) { return NO; }
 // Spotify's own green is kept, so no color is swapped (PlayerCoverAccent.x asks).
 NSInteger SGRAccentRGB(void) { return 0x1ED760; }
 BOOL SGRAccentSwap(CGFloat *r, CGFloat *g, CGFloat *b) { return NO; }
@@ -65,9 +69,12 @@ UIImage *SGRAccentTintedImage(UIImage *image, UIColor *override) { return image;
 void SGRAccentSetLayerOverride(CALayer *layer, UIColor *override) {}
 // NowPlayingBar.x: no now playing bar follows the tab bar here.
 void SGRNowPlayingBarFollowTabBar(void) {}
+BOOL SGRPageFullCover(NSString *key) { return NO; }
 __weak UIView *sgr_hiddenBarProgress;
 UIView *SGRInlineGlassSource(CGFloat *shift) { return nil; }
 void SGRRestoreInlineGlass(void) {}
+BOOL SGRAppTurns(void) { return NO; }
+void SGRAppPlaceUnderPlayer(void) {}
 
 #pragma mark - Shared/Player/PlayerEvents.x
 
@@ -202,6 +209,22 @@ void SGRHarnessSetTrack(NSString *uri, NSString *imageURI, BOOL paused) {
 #pragma mark - Shared/Haptics
 
 void SGPlayFeedback(NSInteger feedback) {}
+void SGScrubBegan(float position) {}
+void SGScrubMoved(float position) {}
+BOOL SGRSystemMenuHolds(UIViewController *sheet) { return NO; }
+BOOL SGRSystemMenuShowsSheet(void) { return NO; }
+NSNotificationName const SGTrackColorsChanged = @"harness.ink";
+NSNumber *SGTrackColorRGB(NSString *field, NSString *track, NSString *album) { return nil; }
+NSString *const SGDJMark = @"fixture.dj:";
+void SGGestureAttach(UIView *host) {}
+SGRSavedMark SGRSavedMarkChosen(void) { return SGRSavedMarkSpotify; }
+BOOL SGPlayerIsOpen(void) { return SGRPlayerIsVisible(); }
+UIButton *SGRPlayerMenuIn(UIView *host, dispatch_block_t turnBack) {
+    UIButton *button = [UIButton new];
+    button.accessibilityLabel = @"More";
+    [host addSubview:button];
+    return button;
+}
 void SGPrepareFeedback(NSInteger feedback) {}
 void SGInstallVolumeFeedback(UISlider *slider) {}
 
@@ -432,6 +455,10 @@ BOOL SGEeveeLyricsOn(void) { return NO; }
 NSInteger SGLyricsTrackOffsetMs(NSString *trackID) { return 0; }
 void SGLyricsSetTrackOffsetMs(NSString *trackID, NSInteger ms) {}
 NSString *SGLyricsRouteName(void) { return nil; }
+NSString *SGLyricsOutputName(void) { return nil; }
+NSInteger SGLyricsOutputDelayMs(void) { return -1; }
+NSInteger SGLyricsDelayMs(void) { return SGKaraokeDelayMs(); }
+void SGLyricsSetOutputDelayMs(NSInteger ms) {}
 NSInteger SGLyricsRouteOffsetMs(void) { return 0; }
 void SGLyricsSetRouteOffsetMs(NSInteger ms) {}
 void SGLyricsReload(NSString *trackID) {
@@ -441,7 +468,9 @@ BOOL SGLyricsLoadFailed(NSString *trackID) { return NO; }
 void SGLyricsRetry(NSString *trackID) { SGLyricsReload(trackID); }
 
 // PlayerTitle.x's engine: the title as the metadata has it.
-#import "Redesigned/Player/Player.h"
+UIFont *SGRPlayerTitleFont(UIContentSizeCategory largest) { return [UIFont systemFontOfSize:20 weight:UIFontWeightSemibold]; }
+UIFont *SGRPlayerArtistFont(UIContentSizeCategory largest) { return [UIFont systemFontOfSize:20]; }
+UIColor *SGRPlayerArtistColor(SGRArtworkField *field) { return UIColor.whiteColor; }
 NSString *SGRShownTitle(NSString *trackID, NSString *title, NSString *artist, NSString **shownArtist) {
     if (shownArtist) *shownArtist = artist;
     return title;
@@ -453,10 +482,17 @@ void SGRShownTitleRestyle(void) {
     SGRHarnessTitleRestyle = nil;
     if (restyle) restyle();
 }
-void SGRShownTitleSlide(CGFloat slide) {}
 BOOL SGRPlayerTitleSetVideoSwitch(UIControl *control, BOOL videoActive, BOOL (^onTap)(void)) { return NO; }
 void SGRPlayerTitleSetFloatingObserver(void (^observer)(void)) {}
 void SGRPlayerTitleBindDJ(UIView *footerHost, UIView *djHolder, void (^place)(void)) {}
+void SGRPlayerTitleSetDJRefuse(UIControl *button) {}
+BOOL SGVitrineDJOn(void) { return NO; }
+BOOL SGVitrineDJPlays(void) { return NO; }
+BOOL SGVitrineDJCanRefuse(void) { return NO; }
+void SGVitrineDJRefuse(void) {}
+BOOL SGPlayerVoice(void) { return NO; }
+UIImage *SGPlayerVoiceArtwork(void) { return nil; }
+NSNotificationName const SGPlayerVoiceDidChangeNotification = @"fixture.djVoice";
 BOOL SGRPlayerTitleDJSlotRectIn(UIView *host, CGRect *rectOut) { if (rectOut) *rectOut = CGRectNull; return NO; }
 
 // Speed and pitch: a number the harness keeps, with no audio behind it.

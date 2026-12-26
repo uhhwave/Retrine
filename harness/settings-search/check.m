@@ -15,6 +15,7 @@
 #import "Settings/SGSettingsIndex.h"
 #import "Settings/SGSettingsSearch.h"
 #import "Shared/Player/PlayerSettings.h"
+#import "Redesigned/NowPlayingBar/NowPlayingBar.h"
 #import "Shared/Player/DJQueue.h"
 
 static NSUInteger checks, failures;
@@ -240,6 +241,62 @@ static void runChecks(void) {
     check(rowHits.count == 1 && !rowHits.firstObject.opens && rowHits.firstObject.open != nil &&
           [[rowHits.firstObject.open() title] isEqualToString:@"Live Activity"],
           @"a row of a page opens the page it sits on");
+
+    for (NSArray<NSString *> *words in @[@[@"Karaoke", @"Stage", @"Combined"], @[@"노래방", @"무대", @"결합"]]) {
+        SGModRow *(^voiceModel)(void) = ^SGModRow *{
+            return SGSearchKeywords(SGSearchIdentified(row(@"Voice model", nil), @"spotifyglass.sing.model"), words[2]);
+        };
+        SGModRow *sing = pageRow(words[0], ^UIViewController *{ return pageOf(words[0], @[voiceModel()]); });
+        SGModRow *stage = pageRow(words[1], ^UIViewController *{
+            SGModRow *shared = voiceModel();
+            shared.searchExcluded = YES;
+            return pageOf(words[1], @[shared, row(@"Venue", nil)]);
+        });
+        sing.searchDescendantKeywords = stage.title;
+        stage.searchDescendantKeywords = sing.title;
+        SGSettingsIndex *sound = [SGSettingsIndex new];
+        [sound startWithRoot:pageOf(@"Root", @[sing, stage])];
+        while (sound.running) pass(sound);
+        for (NSString *trail in @[sing.title, stage.title]) {
+            NSString *query = [NSString stringWithFormat:@"%@ %@", trail, words[2]];
+            NSArray<SGSettingsHit *> *models = [sound hitsForQuery:query];
+            check(models.count == 1 && [models.firstObject.place.lastObject isEqual:@"spotifyglass.sing.model"] &&
+                  [models.firstObject.open().title isEqual:sing.title], [query stringByAppendingString:@" opens one voice model"]);
+        }
+        check([titles([sound hitsForQuery:@"Venue"]) isEqual:@[@"Venue"]], @"Stage's own row remains searchable");
+    }
+
+    for (NSArray<NSString *> *words in @[@[@"Lyrics", @"Model", @"Timeout", @"Translation & AI", @"Retrine DJ"],
+                                        @[@"가사", @"모델", @"시간 제한", @"번역 및 AI", @"리트린 DJ"]]) {
+        SGModRow *keys = pageRow(@"API keys", ^UIViewController *{
+            SGModRow *gemini = pageRow(@"Gemini", ^UIViewController *{
+                SGModRow *model = pageRow(words[1], ^UIViewController *{ return pageOf(@"Choose model", @[]); });
+                return pageOf(@"Gemini", @[SGSearchIdentified(model, @"model")]);
+            });
+            return pageOf(@"API keys", @[gemini, SGSearchIdentified(row(words[2], nil), @"timeout")]);
+        });
+        SGModRow *dj = pageRow(words[4], ^UIViewController *{
+            SGModRow *link = pageRow(@"API keys", keys.page);
+            link.searchLinkOnly = YES;
+            return pageOf(words[4], @[link]);
+        });
+        keys.searchDescendantKeywords = [@[words[0], words[3], dj.title] componentsJoinedByString:@" "];
+        SGSettingsIndex *api = [SGSettingsIndex new];
+        [api startWithRoot:pageOf(@"Root", @[dj, keys])];
+        while (api.running) pass(api);
+        NSCountedSet *matches = [NSCountedSet setWithArray:titles([api hitsForQuery:@"DJ API keys"])];
+        check([matches countForObject:@"API keys"] == 1, @"only the DJ link represents its API keys landing page");
+        for (NSString *trail in @[words[0], words[3], @"DJ", dj.title]) {
+            NSArray<SGSettingsHit *> *models = [api hitsForQuery:[NSString stringWithFormat:@"%@ Gemini %@", trail, words[1]]];
+            SGSettingsHit *model = models.firstObject;
+            check(models.count == 1 && [model.place.lastObject isEqual:@"model"] && model.opens && [model.open().title isEqual:@"Choose model"],
+                  [trail stringByAppendingString:@" reaches the provider's model picker once"]);
+            NSArray<SGSettingsHit *> *timeouts = [api hitsForQuery:[NSString stringWithFormat:@"%@ %@", trail, words[2]]];
+            SGSettingsHit *timeout = timeouts.firstObject;
+            check(timeouts.count == 1 && [timeout.place.lastObject isEqual:@"timeout"] && !timeout.opens && [timeout.open().title isEqual:@"API keys"],
+                  [trail stringByAppendingString:@" reveals the timeout row once"]);
+        }
+    }
 
     // A build is stepped one page at a time, and the pass after each of them is asked for through the run loop, not
     // run here: one call builds one page, so the field and the page under it stay answerable between them.
@@ -482,9 +539,8 @@ static void runChecks(void) {
 - (UIColor *)hairline { return UIColor.grayColor; }
 @end
 
-static BOOL styled(UISearchBar *bar, UIColor *color, UIUserInterfaceStyle style) {
-    return [bar.tintColor isEqual:color] && [bar.searchTextField.tintColor isEqual:color] &&
-           bar.overrideUserInterfaceStyle == style;
+static BOOL styled(UITextField *field, UIColor *color, UIUserInterfaceStyle style) {
+    return [field.tintColor isEqual:color] && field.overrideUserInterfaceStyle == style;
 }
 
 static UIButton *clearButton(UIView *view) {
@@ -513,12 +569,12 @@ static void deliverDefaults(void) {
 }
 
 static void checkRebuilds(SGModPage *page, BOOL active) {
-    UISearchController *search = SGSettingsSearchField(page);
-    UITableView *table = ((UITableViewController *)search.searchResultsController).tableView;
+    SGSettingsResults *search = SGSettingsSearchField(page);
+    UITableView *table = search.tableView;
     __block NSUInteger builds = 0;
     SGSettingsIndexRenamesWith(page, ^{ builds++; });
-    search.searchBar.text = @"Conditional";
-    [search.searchResultsUpdater updateSearchResultsForSearchController:search];
+    search.field.text = @"Conditional";
+    [search.field sendActionsForControlEvents:UIControlEventEditingChanged];
     HARNESS_CHECK((table.window != nil) == active);
     HARNESS_CHECK([table numberOfRowsInSection:1] == 0);
     NSUInteger baseline = builds;
@@ -536,35 +592,37 @@ static void checkRebuilds(SGModPage *page, BOOL active) {
     HARNESS_CHECK([store dictionaryForKey:@"spotifyglass.adblock.counts"][@"Flush"] != nil);
     [store setObject:value forKey:@"host.unrelated"];
     deliverDefaults();
-    if (!active) [search.searchResultsController viewWillAppear:NO];
+    if (!active) [search viewWillAppear:NO];
     HARNESS_CHECK(builds == baseline);
     SGSetEnabled(kGate, YES);
     deliverDefaults();
     if (!active) {
         HARNESS_CHECK(builds == baseline);
-        [search.searchResultsController viewWillAppear:NO];
+        [search viewWillAppear:NO];
     }
     HARNESS_CHECK(builds == baseline + 1 && [table numberOfRowsInSection:1] == 1);
     NSLog(@"[harness] %@ bookkeeping rebuilds 0, visibility rebuilds 1", active ? @"active" : @"hidden");
     SGSetEnabled(kGate, NO);
     deliverDefaults();
-    search.searchBar.text = @"";
-    [search.searchResultsUpdater updateSearchResultsForSearchController:search];
+    search.field.text = @"";
+    [search.field sendActionsForControlEvents:UIControlEventEditingChanged];
     HARNESS_CHECK([table numberOfRowsInSection:0] == 1);
 }
 
 static void checkSearchMargins(SGModPage *page) {
     UITableView *table = page.tableView;
     [table.window layoutIfNeeded];
-    UISearchController *search = SGSettingsSearchField(page);
-    UISearchBar *bar = search.searchBar;
-    UISearchTextField *field = bar.searchTextField;
+    SGSettingsResults *search = SGSettingsSearchField(page);
+    UITextField *field = search.field;
+    UIView *bar = field.superview.superview;
     CGRect frame = [bar convertRect:bar.bounds toView:table];
     CGRect pill = [field convertRect:field.bounds toView:table];
     NSLog(@"[harness] active=%d bar=%@ field=%@", search.active, NSStringFromCGRect(frame), NSStringFromCGRect(pill));
     HARNESS_CHECK(fabs(CGRectGetMidX(frame) - CGRectGetMidX(table.bounds)) <= 0.5);
-    HARNESS_CHECK(fabs(CGRectGetMinX(pill) - table.layoutMargins.left) <= 0.5);
-    if (!search.active) HARNESS_CHECK(fabs(CGRectGetMidX(pill) - CGRectGetMidX(table.bounds)) <= 0.5);
+    HARNESS_CHECK(CGRectContainsRect(frame, pill));
+    HARNESS_CHECK(CGRectGetHeight(frame) >= 44 && CGRectGetMaxY(frame) <= CGRectGetMaxY(table.bounds));
+    CGFloat wide = MIN(table.bounds.size.width - 2 * MAX(16, table.layoutMargins.left), 480);
+    HARNESS_CHECK(fabs(frame.size.width - wide) <= 0.5);
 }
 
 @interface SearchScene : UIResponder <UIWindowSceneDelegate>
@@ -584,10 +642,16 @@ static void checkSearchMargins(SGModPage *page) {
     SGSetEnabled(SGKeyRedesign, redesign);
     SGSetEnabled(SGKeyRedesignUntested, redesign);
     HARNESS_CHECK(SGRedesignedUI() == redesign);
+    SGSetFlagOverride(SGRBarAddFlag, @YES);
+    HARNESS_CHECK(SGRestartCount() == 1);
+    SGSetFlagOverride(SGRBarAddFlag, @NO);
+    HARNESS_CHECK(SGRestartCount() == (redesign ? 0 : 1));
+    SGSetFlagOverride(SGRBarAddFlag, nil);
+    HARNESS_CHECK(SGRestartCount() == 0);
     NSString *key = redesign ? @"spotifyglass.redesign.accent" : @"spotifyglass.accent";
     [[SGSettingsIndex new] rememberPlace:@[@"row.Example"]];
     SGModPage *cached = searchPage();
-    UISearchBar *bar = SGSettingsSearchField(cached).searchBar;
+    UITextField *bar = SGSettingsSearchField(cached).field;
     UIColor *green = [UIColor colorWithRed:30/255.0 green:215/255.0 blue:96/255.0 alpha:1];
     HARNESS_CHECK(styled(bar, green, UIUserInterfaceStyleDark));
     SGSetInt(key, 0xFF00FF);
@@ -600,31 +664,31 @@ static void checkSearchMargins(SGModPage *page) {
         return styled(bar, UIColor.magentaColor, UIUserInterfaceStyleDark);
     }, ^{
         SGModPage *page = searchPage();
-        UISearchController *search = SGSettingsSearchField(page);
-        HARNESS_CHECK(styled(search.searchBar, UIColor.magentaColor, UIUserInterfaceStyleDark));
+        SGSettingsResults *search = SGSettingsSearchField(page);
+        HARNESS_CHECK(styled(search.field, UIColor.magentaColor, UIUserInterfaceStyleDark));
         [nav pushViewController:page animated:NO];
         HARNESS_AWAIT(page.view.window && !nav.transitionCoordinator);
         checkSearchMargins(page);
         search.active = YES;
-        [search.searchResultsUpdater updateSearchResultsForSearchController:search];
-        UITableView *results = ((UITableViewController *)search.searchResultsController).tableView;
+        [search.field sendActionsForControlEvents:UIControlEventEditingChanged];
+        UITableView *results = search.tableView;
         HARNESS_CHECK([results numberOfRowsInSection:0] == 1);
         HARNESS_AWAIT(search.active && results.window && !search.transitionCoordinator);
         checkSearchMargins(page);
         HARNESS_AWAIT(clearButton(results) != nil);
         HARNESS_CHECK([clearButton(results).tintColor isEqual:UIColor.magentaColor]);
         SGSetInt(key, 0x00FFFF);
-        HARNESS_AWAIT(styled(search.searchBar, UIColor.cyanColor, UIUserInterfaceStyleDark) &&
+        HARNESS_AWAIT(styled(search.field, UIColor.cyanColor, UIUserInterfaceStyleDark) &&
                       styled(bar, UIColor.cyanColor, UIUserInterfaceStyleDark) &&
                       [clearButton(results).tintColor isEqual:UIColor.cyanColor]);
         SGPageColors = [SearchLightTheme new];
         [NSNotificationCenter.defaultCenter postNotificationName:SGPageThemeDidChange object:SGPageColors];
-        HARNESS_CHECK(styled(search.searchBar, UIColor.blueColor, UIUserInterfaceStyleLight));
+        HARNESS_CHECK(styled(search.field, UIColor.blueColor, UIUserInterfaceStyleLight));
         HARNESS_CHECK(styled(bar, UIColor.blueColor, UIUserInterfaceStyleLight));
         HARNESS_AWAIT([clearButton(results).tintColor isEqual:UIColor.blueColor]);
         SGPageColors = nil;
         [NSNotificationCenter.defaultCenter postNotificationName:SGPageThemeDidChange object:nil];
-        HARNESS_CHECK(styled(search.searchBar, UIColor.cyanColor, UIUserInterfaceStyleDark));
+        HARNESS_CHECK(styled(search.field, UIColor.cyanColor, UIUserInterfaceStyleDark));
         HARNESS_CHECK(styled(bar, UIColor.cyanColor, UIUserInterfaceStyleDark));
         HARNESS_AWAIT([clearButton(results).tintColor isEqual:UIColor.cyanColor]);
         HARNESS_CHECK(search.active && results.window);

@@ -10,6 +10,7 @@
 #import "Settings/SGModPage.h"
 #import "Settings/SGSettingsIndex.h"
 #import "About.h"
+#import "Updater/SGUpdaterFlow.h"
 
 // "2026-09-18T17:25:02Z" written out, and the empty string for a release GitHub never dated. Every
 // word of the mod's is English, so the month is too, whatever the phone is set to.
@@ -34,6 +35,20 @@ static NSString *shortDate(NSString *published) {   // 18 Sep 2026
 
 static NSString *longDate(NSString *published) {    // 18 September 2026
     return dateInWords(published, @"d MMMM yyyy");
+}
+
+static NSString *plainChange(NSString *text) {
+    static NSRegularExpression *part, *number;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        part = [NSRegularExpression regularExpressionWithPattern:@"^[a-z][a-z0-9 ,_/-]{0,30}: +" options:0 error:nil];
+        number = [NSRegularExpression regularExpressionWithPattern:@"\\s*\\(#\\d+\\)" options:0 error:nil];
+    });
+    NSString *plain = [number stringByReplacingMatchesInString:text options:0 range:NSMakeRange(0, text.length) withTemplate:@""];
+    plain = [part stringByReplacingMatchesInString:plain options:0 range:NSMakeRange(0, plain.length) withTemplate:@""];
+    if (!plain.length) return text;
+    NSRange first = [plain rangeOfComposedCharacterSequenceAtIndex:0];
+    return [plain stringByReplacingCharactersInRange:first withString:[plain substringWithRange:first].uppercaseString];
 }
 
 #pragma mark - the app source
@@ -98,12 +113,13 @@ static void showAppSource(void) {
 
 #pragma mark - the page
 
-@interface SGUpdatePageController : SGPage <SGSettingsSearchPages>
+@interface SGUpdatePageController : SGPage <SGSettingsSearchPages, SGUpdaterNotes>
 @end
 
 @implementation SGUpdatePageController {
     NSArray<SGModSection *> *_groups;
     UIView *_intro;
+    SGUpdaterFlow *_installer;
 }
 
 - (instancetype)init {
@@ -116,6 +132,7 @@ static void showAppSource(void) {
 }
 
 - (void)dealloc {
+    [_installer cancel];
     [NSNotificationCenter.defaultCenter removeObserver:self];
 }
 
@@ -153,20 +170,19 @@ static NSArray<SGUpdateRelease *> *releasesToShow(void) {
     NSMutableArray<SGModSection *> *groups = [NSMutableArray array];
     SGModRow *check = [SGModRow new];
     check.title = SGL(@"settings.mod.update.check_now.title", @"Check now");
-    check.symbol = @"arrow.clockwise";
     check.value = ^NSString *{ return SGUpdateStatus(); };
     check.action = ^{ SGCheckForUpdate(YES); };
     NSMutableArray<SGModRow *> *top = [NSMutableArray arrayWithObject:check];
     SGUpdateRelease *newest = SGUpdateNewestRelease();
     if (SGUpdateVersion() && newest.url.length)
-        [top addObject:SGWithSymbol(SGLinkRow([SGL(@"settings.mod.update.get_version.title_prefix", @"Release notes for ") stringByAppendingString:newest.version],
-                                              newest.prerelease ? SGL(@"settings.mod.update.beta.subtitle", @"A beta, on GitHub") : SGL(@"settings.mod.update.release.subtitle", @"On GitHub"),
-                                              newest.url), @"doc.text")];
-    if (SGRepoURL) [top addObject:SGWithSymbol(SGLinkRow(SGL(@"settings.mod.update.all_releases.title", @"All releases"), SGL(@"settings.mod.update.all_releases.subtitle", @"Every version, this one and the ones before it"),
-                                                         [SGRepoURL stringByAppendingString:@"/releases"]), @"clock.arrow.circlepath")];
-    [top addObject:SGWithSymbol(SGActionRow(SGL(@"settings.mod.update.app_source.title", @"Add the app source"),
-                                            SGL(@"settings.mod.update.app_source.subtitle", @"Updates in SideStore, AltStore, Feather or RyukSign"),
-                                            ^{ showAppSource(); }), @"plus.app")];
+        [top addObject:SGLinkRow([SGL(@"settings.mod.update.get_version.title_prefix", @"Release notes for ") stringByAppendingString:newest.version],
+                                 newest.prerelease ? SGL(@"settings.mod.update.beta.subtitle", @"A beta, on GitHub") : SGL(@"settings.mod.update.release.subtitle", @"On GitHub"),
+                                 newest.url)];
+    if (SGRepoURL) [top addObject:SGLinkRow(SGL(@"settings.mod.update.all_releases.title", @"All releases"), SGL(@"settings.mod.update.all_releases.subtitle", @"Every version, this one and the ones before it"),
+                                            [SGRepoURL stringByAppendingString:@"/releases"])];
+    [top addObject:SGActionRow(SGL(@"settings.mod.update.app_source.title", @"Add the app source"),
+                               SGL(@"settings.mod.update.app_source.subtitle", @"Updates in SideStore, AltStore, Feather or RyukSign"),
+                               ^{ showAppSource(); })];
     [groups addObject:SGSection(nil, top)];
 
     [groups addObject:SGSection(nil, self.sg_searchPageRows)];
@@ -177,7 +193,23 @@ static NSArray<SGUpdateRelease *> *releasesToShow(void) {
         SGWithSymbol(SGLinkRow(@"Telegram", SGL(@"settings.community.release_help", @"Questions, setup help, and release news"), SGTelegramURL), @"paperplane"),
     ])];
 
-    for (SGUpdateRelease *release in releasesToShow()) {
+    [self appendChanges:releasesToShow() to:groups];
+    return groups;
+}
+
+- (void)showNotesForRelease:(SGUpdateRelease *)release {
+    NSMutableArray<SGModSection *> *groups = [NSMutableArray array];
+    [self appendChanges:@[release] to:groups];
+    if (release.url.length && release.changes.count) {
+        NSString *title = [SGL(@"settings.mod.update.get_version.title_prefix", @"Release notes for ") stringByAppendingString:release.version];
+        [groups addObject:SGSection(nil, @[SGLinkRow(title, SGL(@"settings.mod.update.release.subtitle", @"On GitHub"), release.url)])];
+    }
+    SGShowPage(self, [[SGModPage alloc] initWithTitle:SGL(@"settings.mod.whats_new.title", @"What's New")
+        intro:nil sections:groups footer:nil]);
+}
+
+- (void)appendChanges:(NSArray<SGUpdateRelease *> *)releases to:(NSMutableArray<SGModSection *> *)groups {
+    for (SGUpdateRelease *release in releases) {
         NSMutableArray<NSString *> *kinds = [NSMutableArray array];
         NSMutableDictionary<NSString *, NSMutableArray<SGModRow *> *> *byKind = [NSMutableDictionary dictionary];
         for (SGUpdateChange *change in release.changes) {
@@ -188,7 +220,8 @@ static NSArray<SGUpdateRelease *> *releasesToShow(void) {
                 [kinds addObject:change.kind];
             }
             SGModRow *row = [SGModRow new];
-            row.title = change.text;
+            row.title = plainChange(change.text);
+            row.actionStyle = SGActionStylePlain;
             if (change.url.length) row.action = ^{ SGOpenURL(change.url); };
             [rows addObject:row];
         }
@@ -197,7 +230,10 @@ static NSArray<SGUpdateRelease *> *releasesToShow(void) {
             SGModRow *empty = [SGModRow new];
             empty.title = SGL(@"settings.mod.update.empty.title", @"Nothing written down");
             empty.subtitle = release.url.length ? SGL(@"settings.mod.update.empty.subtitle", @"Tap to read the release on GitHub") : nil;
-            if (release.url.length) empty.action = ^{ SGOpenURL(release.url); };
+            if (release.url.length) {
+                empty.actionStyle = SGActionStyleLeave;
+                empty.action = ^{ SGOpenURL(release.url); };
+            }
             [groups addObject:SGSection([NSString stringWithFormat:@"%@%@", release.version,
                                          date.length ? [@" · " stringByAppendingString:date] : @""], @[empty])];
             continue;
@@ -209,19 +245,29 @@ static NSArray<SGUpdateRelease *> *releasesToShow(void) {
             [groups addObject:SGSection(title, byKind[kind])];
         }];
     }
-    return groups;
 }
 
 - (NSArray<SGModRow *> *)sg_searchPageRows {
-    SGModRow *notice = SGWithSymbol(SGSwitchRow(SGL(@"settings.mod.update.auto_check.title", @"Auto check updates"), nil, SGKeyUpdateNotice), @"bell");
-    SGModRow *betas = SGSwitchRow(SGL(@"settings.mod.include_betas.title", @"Include betas"), SGL(@"settings.mod.include_betas.subtitle", @"Offer test builds ahead of each release"), SGKeyUpdateBetas);
+    SGModRow *notice = SGSwitchRow(SGL(@"settings.mod.update.auto_check.title", @"Check automatically"), nil, SGKeyUpdateNotice);
+    SGModRow *betas = SGSwitchRow(SGL(@"settings.mod.update.show_betas", @"Show betas"), SGL(@"settings.mod.include_betas.subtitle", @"Offer test builds ahead of each release"), SGKeyUpdateBetas);
     betas.defaultOn = SGBuildIsBeta();
-    betas.changed = ^(BOOL on) { SGCheckForUpdate(YES); };
+    __weak typeof(self) weakSelf = self;
+    betas.changed = ^(BOOL on) {
+        [weakSelf refreshInstaller];
+        SGCheckForUpdate(YES);
+    };
     return @[notice, betas];
+}
+
+- (void)refreshInstaller {
+    [_installer setReleases:SGUpdateReleases()];
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    _installer = [[SGUpdaterFlow alloc] initWithPage:self];
+    [self refreshInstaller];
+    self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
     _intro = SGNote([self introText]);
     self.tableView.tableHeaderView = _intro;
 }
@@ -239,17 +285,27 @@ static NSArray<SGUpdateRelease *> *releasesToShow(void) {
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self.tableView reloadData];
-    // Only the status reads out on the right, and only it moves on its own while the page is open;
+    // Only the status moves on its own while the page is open;
     // it is written into the cell so that a reload never lands under a tap.
     self.refreshSelector = @selector(readStatus);
 }
 
 - (void)readStatus {
+    [_installer refreshProgress];
     for (UITableViewCell *cell in self.tableView.visibleCells) {
         SGModRow *row = [self rowAt:[self.tableView indexPathForCell:cell]];
+        if (!row.value) continue;
+        NSString *next = row.value();
         UILabel *label = (UILabel *)cell.accessoryView;
-        if (!row.value || ![label isKindOfClass:UILabel.class]) continue;
-        label.text = row.value();
+        if (![label isKindOfClass:UILabel.class]) {
+            UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
+            if ([content.secondaryText isEqual:next]) continue;
+            content.secondaryText = next;
+            cell.contentConfiguration = content;
+            continue;
+        }
+        if ([label.text isEqual:next]) continue;
+        label.text = next;
         [label sizeToFit];
         [cell setNeedsLayout];
     }
@@ -259,6 +315,7 @@ static NSArray<SGUpdateRelease *> *releasesToShow(void) {
 // intro and all, and faded in where it stands.
 - (void)checkLanded {
     _groups = [self build];
+    [self refreshInstaller];
     UILabel *note = (UILabel *)_intro.subviews.firstObject;
     note.text = [self introText];
     [self.view setNeedsLayout];
@@ -268,7 +325,8 @@ static NSArray<SGUpdateRelease *> *releasesToShow(void) {
 
 - (SGModRow *)rowAt:(NSIndexPath *)path {
     if (!path) return nil;
-    return _groups[(NSUInteger)path.section].rows[(NSUInteger)path.row];
+    NSInteger row = path.row - (path.section == 1);
+    return row < 0 ? nil : _groups[(NSUInteger)path.section].rows[(NSUInteger)row];
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)table {
@@ -276,7 +334,7 @@ static NSArray<SGUpdateRelease *> *releasesToShow(void) {
 }
 
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
-    return (NSInteger)_groups[(NSUInteger)section].rows.count;
+    return (NSInteger)_groups[(NSUInteger)section].rows.count + (section == 1);
 }
 
 - (UIView *)tableView:(UITableView *)table viewForHeaderInSection:(NSInteger)section {
@@ -298,29 +356,34 @@ static NSArray<SGUpdateRelease *> *releasesToShow(void) {
 
 - (UITableViewCell *)tableView:(UITableView *)table cellForRowAtIndexPath:(NSIndexPath *)path {
     SGModRow *row = [self rowAt:path];
+    if (!row) return _installer;
     UITableViewCell *cell = SGDequeueCell(table, row.symbol ? @"tiled" : @"line");
-    SGFillCell(cell, row.title, row.subtitle, nil, nil);
+    BOOL under = row.value && SGAccessibilityTextSize();
+    BOOL reads = row.actionStyle == SGActionStylePlain;
+    SGFillCell(cell, row.title, under ? row.value() : row.subtitle, row.action && !reads ? SGAccentMark() : nil, nil);
     if (row.symbol) {
         UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
         content.image = SGTileImage(row.symbol);
         content.imageToTextPadding = 14;
         cell.contentConfiguration = content;
     }
-    cell.separatorInset = UIEdgeInsetsMake(0, row.symbol ? 58 : 16, 0, 0);
+    if (row.symbol) SGSeparatorFrom(cell, SGTileRowInset);
     if (row.key) {
         UISwitch *toggle = [UISwitch new];
-        toggle.onTintColor = SGGreen();
+        toggle.onTintColor = SGAccentFill();
         toggle.on = SGFlag(row.key, row.defaultOn);
         toggle.accessibilityLabel = row.title;
         [toggle addTarget:self action:@selector(toggled:) forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = toggle;
-    } else if (row.value) {
+    } else if (row.value && !under) {
         UILabel *label = [UILabel new];
-        label.font = SGCappedFont(SGTitleFont(), 18);   // beside the title, which keeps its room
+        label.font = SGTitleFont();
         label.textColor = SGGrey();
         label.text = row.value();
         [label sizeToFit];
         cell.accessoryView = label;
+    } else {
+        cell.accessoryView = row.action && (reads || row.actionStyle == SGActionStyleLeave) ? SGOutsideArrow() : nil;
     }
     cell.selectionStyle = row.action ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
     cell.accessibilityTraits = row.action ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;

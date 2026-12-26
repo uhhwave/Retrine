@@ -21,6 +21,16 @@
 #import "Native/Album/Album.h"
 #import "Native/Artist/Artist.h"
 #import "Redesigned/Home/Home.h"
+#import "Redesigned/Player/Player.h"
+#import "Redesigned/Player/PlayerBackgroundSheet.h"
+#import "Redesigned/Player/PlayerTrackMotion.h"
+#import "Redesigned/Navbar/Navbar.h"
+#import "Redesigned/Navbar/BarTint.h"
+#import "Redesigned/NowPlayingBar/NowPlayingBar.h"
+#import "Shared/Player/EpisodeStep.h"
+#import "Shared/VitrineDJ/VitrineDJ.h"
+#import "Redesigned/Lyrics/LyricsLook.h"
+#import "Redesigned/Library/Library.h"
 #import "Shared/AdBlock/AdBlock.h"
 #import "Shared/Flags/Flags.h"
 #import "Shared/AudioEffects/AudioEffectsPage.h"
@@ -143,6 +153,19 @@ static NSArray *canonicalPlace(NSArray *place) {
     BOOL player = [root isEqual:@"page.player.native"] || [root isEqual:@"page.player.redesigned"];
     NSArray *prefix = nil;
     if ([root isEqual:@"page.library.redesigned"]) prefix = @[@"page.search.redesigned"];
+    else if ([root isEqual:@"page.player.native"] && [child isEqual:@"page.player.nowplayingbar"])
+        prefix = @[@"page.tabbar.native"];
+    else if (([root isEqual:@"page.albums.redesigned"] && [child isEqual:SGRKeyBarMotion]) ||
+             ([root isEqual:@"page.player.redesigned"] && child &&
+              [@[SGRKeyNavbarMinimize, SGRKeyNavbarExpandOnScrollUp, SGRKeyBarInlineConnect, SGRKeyBarInlineArtist,
+                 SGRKeyBarArtists, SGRKeyBarTrackDepth, SGRKeyBarNextButton, SGRKeyBarCompact, SGRKeyBarArtworkShape,
+                 SGRKeyBarMotion, SGRKeyMiniTintMode, SGRKeyMiniTint, SGRHideBarConnect, SGRHideBarProgress,
+                 SGHideListeningBanner, SGRBarAddFlag] containsObject:child]))
+        prefix = @[@"page.tabbar.redesigned"];
+    else if ([root isEqual:@"page.ads"] && child &&
+             [@[@"page.sponsorblock", SGKeyTrimSilence, SGKeyTrimSilenceSaved, SGKeyEpisodeStep] containsObject:child])
+        prefix = @[@"page.podcasts"];
+    else if ([child isEqual:@"page.startpage"] && [root hasPrefix:@"page.tabbar."]) return @[root, child];
     else if ((player && [@[SGKeyDJQueue, SGKeyDJQueuePickButton, SGKeyDJQueueSetMode] containsObject:child]) ||
              (([root isEqual:@"page.home.native"] || [root isEqual:@"page.home.redesigned"]) &&
               [@[SGHideHomeDJ, SGRKeyHomeHideDJ, @"ios-home-evopage-impl.idj_show_dj_button", @"ios-home-evopage-impl.dj_mdc_beta_badge_enabled"] containsObject:child]))
@@ -160,6 +183,10 @@ static NSArray *canonicalPlace(NSArray *place) {
         return @[namedForLook(@"lyrics"), child, place.lastObject];
     else if (lyrics && [child isEqual:@"page.lyrics.translation"] && [place.lastObject isEqual:SGKeyLyricsTranslationPrompt])
         prefix = @[namedForLook(@"lyrics")];
+    else if (lyrics && [child isEqual:@"page.lyrics.translation"] && place.count > 2 &&
+             [@[@"page.lyrics.gemini", @"page.lyrics.claude", @"page.lyrics.openai"] containsObject:place[2]])
+        return [@[@"page.apiKeys"] arrayByAddingObjectsFromArray:[place subarrayWithRange:NSMakeRange(2, place.count - 2)]];
+    else if ([child isEqual:@"menu.redesigned.accentPreset"]) return @[root, @"spotifyglass.redesign.accent"];
     else if (lyrics && [child isEqual:SGKeyLockScreenLyrics]) prefix = @[@"page.lockscreen"];
     else if (lyrics && [child isEqual:@"page.lyrics.sing"])
         return [@[@"page.sing"] arrayByAddingObjectsFromArray:[place subarrayWithRange:NSMakeRange(2, place.count - 2)]];
@@ -219,17 +246,21 @@ static UIViewController *modSettingsPage(void) {
     if (SGSigningWeekLong()) [warnings addObject:SGWithSymbol(SGSigningExpiryRow(), @"clock.badge.exclamationmark")];
     if (warnings.count) [sections addObject:SGSection(nil, warnings)];
 
-    // The tile colors are the system palette's, in dark mode except where SGColorRGB gives a lighter or deeper shade.
+    UIColor *look = UIColor.systemIndigoColor, *screen = SGColorRGB(0x0A78F0), *sound = SGColorRGB(0xE0305A);
+    NSMutableArray *tabs = [NSMutableArray arrayWithObjects:SGL(@"settings.search.tabbar.keywords", @"navigation bar tabs bottom"),
+        SGL(@"settings.main.tabbar.title", @"Tab bar"), SGL(@"settings.tabbar.custom.title", @"Custom navbar"),
+        SGL(@"settings.tabbar.custom_bar.title", @"Custom tab bar"), SGL(@"settings.tabbar.add_tab.title", @"Add a tab"),
+        SGL(@"settings.tabbar.split_row.title", @"Split tabs"), SGL(@"settings.taps.title", @"Double tap and hold"),
+        SGL(@"settings.tabbar.reset.title", @"Use Spotify's order"), SGL(@"settings.tabbar.use_spotify_tabs.title", @"Use Spotify's tabs"),
+        SGL(@"settings.tabbar.old_mini", @"Now playing bar"), nil];
+    if (SGBelowiOS26() && SGRedesignedUIStored()) [tabs addObject:SGL(@"settings.tabbar.lens_accent.title", @"Tabs in the accent")];
     [sections addObject:SGNotedSection(SGL(@"settings.main.look.header", @"Look & navigation"), @[
         SGRedesignedUIRow(),
-        foundByLook(looked, pageRow(SGL(@"settings.main.appearance.title", @"Appearance"), @"paintpalette.fill", UIColor.systemPurpleColor, ^UIViewController *{ return SGAppearancePage(); }),
+        foundByLook(looked, pageRow(SGL(@"settings.main.appearance.title", @"Appearance"), @"paintpalette.fill", look, ^UIViewController *{ return SGAppearancePage(); }),
                 @"appearance",
                 SGL(@"settings.search.appearance.keywords", @"theme colour color typeface font amoled black dark icon")),
-        foundByLook(looked, pageRow(SGL(@"settings.main.tabbar.title", @"Tab bar"), @"rectangle.bottomthird.inset.filled", UIColor.systemGrayColor, ^UIViewController *{ return SGNavbarPage(); }),
-                @"tabbar",
-                SGBelowiOS26() && SGRedesignedUIStored() ?
-                    [SGL(@"settings.search.tabbar.keywords", @"navigation bar tabs bottom") stringByAppendingFormat:@" %@", SGL(@"settings.tabbar.lens_accent.title", @"Tabs in the accent")] :
-                    SGL(@"settings.search.tabbar.keywords", @"navigation bar tabs bottom")),
+        foundByLook(looked, pageRow(SGL(@"settings.tabbar.combined", @"Tab bar & mini player"), @"rectangle.bottomthird.inset.filled", look, ^UIViewController *{ return SGNavbarPage(); }),
+                @"tabbar", [tabs componentsJoinedByString:@" "]),
     ], SGRestartNote)];
 
     // Each row opens the screen settings of the look currently selected.
@@ -259,20 +290,37 @@ static UIViewController *modSettingsPage(void) {
     SGModRow *home = foundByLook(looked, pageRow(SGL(@"settings.main.home.title", @"Home"), @"house.fill", UIColor.systemBrownColor, ^UIViewController *{ return SGRedesignedUIStored() ? SGRHomeSettingsPage() : SGHomeSettingsPage(); }),
                                        @"home",
                                        SGL(@"settings.search.home.keywords", @"home page gradient"));
-    [sections addObject:SGSection(SGL(@"settings.main.screens.header", @"Screens"), @[
-        home, search,
-        foundByLook(looked, pageRow(SGL(@"settings.main.player.title", @"Player"), @"play.fill", UIColor.systemPinkColor, ^UIViewController *{ return SGPlayerSettingsPage(); }),
+    SGModRow *player = foundByLook(looked, pageRow(SGL(@"settings.main.player.title", @"Player"), @"play.fill", UIColor.systemPinkColor, ^UIViewController *{ return SGPlayerSettingsPage(); }),
                 @"player",
-                SGL(@"settings.search.player.keywords", @"now playing shuffle repeat gestures queue")),
-        foundByLook(looked, pageRow(SGL(@"settings.main.lyrics.title", @"Lyrics"), @"quote.bubble.fill", UIColor.systemOrangeColor, ^UIViewController *{ return SGLyricsSettingsPage(); }),
-                @"lyrics",
-                SGL(@"settings.search.lyrics.keywords", @"karaoke translation romanization furigana sync delay")),
+                SGL(@"settings.search.player.keywords", @"now playing shuffle repeat gestures queue"));
+    player.value = ^NSString *{ return SGRedesignedUIStored() ? SGRPlayerPrimaryBackgroundNames()[(NSUInteger)SGRPlayerBackground()] : @""; };
+    NSString *lyricsKeywords = SGL(@"settings.search.lyrics.keywords", @"karaoke translation romanization furigana sync delay");
+    if (SGRedesignedUIStored()) lyricsKeywords = [@[lyricsKeywords, SGL(@"settings.lyricslook.title", @"Tune look"),
+        SGL(@"settings.lyricslook.size.title", @"Base lyrics size"), SGL(@"settings.lyricslook.spacing.title", @"Line spacing"),
+        SGL(@"settings.lyricslook.blur.title", @"Blur"), SGL(@"settings.lyricslook.glow.title", @"Glow"),
+        SGL(@"settings.lyricslook.wave.title", @"Wave"), SGL(@"settings.lyricslook.halo.title", @"Glow spread"),
+        SGL(@"settings.lyricslook.edge.title", @"Fill softness"), SGL(@"settings.lyricslook.rise.title", @"Word lift"),
+        SGL(@"settings.lyricslook.waiting.title", @"Unsung brightness"), SGL(@"settings.lyricslook.trail.title", @"Line cascade"),
+        SGL(@"settings.lyricslook.harmony", @"Backing vocals"), SGL(@"settings.lyricslook.harmony.size", @"Backing size"),
+        SGL(@"settings.lyricslook.harmony.brightness", @"Backing brightness")] componentsJoinedByString:@" "];
+    SGModRow *lyrics = foundByLook(looked, pageRow(SGL(@"settings.main.lyrics.title", @"Lyrics"), @"quote.bubble.fill", UIColor.systemOrangeColor, ^UIViewController *{ return SGLyricsSettingsPage(); }),
+                @"lyrics", lyricsKeywords);
+    lyrics.value = ^NSString *{ return SGRedesignedUIStored() ? SGRLyricsLookSummary() : @""; };
+    SGModRow *dj = foundByLook(looked, pageRow(SGL(@"settings.dj.retrine.title", @"Retrine DJ"), @"dot.radiowaves.left.and.right", screen, ^UIViewController *{ return SGDJSettingsPage(); }),
+                               @"dj", SGL(@"settings.search.dj.keywords", @"AI DJ queue next set home card button beta badge auto mix"));
+    dj.value = ^NSString *{ return onOff(SGFlag(SGKeyVitrineDJ, NO)); };
+    SGModRow *podcasts = foundBy(pageRow(SGL(@"settings.trim_silence.section", @"Podcasts"), @"mic.badge.plus", screen,
+        ^UIViewController *{ return SGPodcastsSettingsPage(); }), namedFor(@"podcasts"), SGL(@"settings.sponsorblock.title", @"SponsorBlock"));
+    podcasts.searchDescendantKeywords = SGL(@"settings.main.premium_ads_privacy.title", @"Premium, ads & privacy");
+    for (SGModRow *row in @[home, search, player, lyrics, albums, artists, playlists]) row.tint = screen;
+    [sections addObject:SGSection(SGL(@"settings.main.screens.header", @"Screens"), @[
+        home, search, player, lyrics,
 #if SG_CLOVER
         clover,
 #endif
         albums,
         artists,
-        playlists,
+        playlists, dj, podcasts,
     ])];
 
     // Sing and the audio effects work on the sound, so both looks have them; Audio effects says how many are on.
@@ -284,10 +332,13 @@ static UIViewController *modSettingsPage(void) {
                               namedFor(@"stage"), SGL(@"settings.search.spatial_voice.keywords", @"spatial audio surround head tracking headphone motion"));
     stage.value = ^NSString *{ return SGStageOn() ? SGL(@"common.on", @"On") : SGL(@"common.off", @"Off"); };
     stage.visible = ^BOOL { return SGSingOSSupported(); };
+    stage.searchDescendantKeywords = sing.title;
+    if (stage.visible()) sing.searchDescendantKeywords = stage.title;
     SGModRow *audioEffects = foundBy(pageRow(SGL(@"settings.main.audio_effects.title", @"Audio effects"), @"slider.vertical.3", UIColor.systemRedColor, ^UIViewController *{ return SGDSPSettingsPage(); }),
                                      namedFor(@"audioeffects"),
                                      [@[SGL(@"settings.search.audio_effects.keywords", @"equalizer eq bass treble crossfeed reverb compressor limiter"),
-                                        SGL(@"settings.audioeffects.ambient.title", @"Ambient sound"), [SGDSPAmbientSoundNames() componentsJoinedByString:@" "]]
+                                        SGL(@"settings.audioeffects.ambient.title", @"Ambient sound"), SGL(@"settings.audioeffects.ambient.level", @"Level"),
+                                        SGL(@"settings.audioeffects.ambient.sound", @"Sound"), [SGDSPAmbientSoundNames() componentsJoinedByString:@" "]]
                                          componentsJoinedByString:@" "]);
     audioEffects.value = ^NSString *{ return SGDSPSummary(); };
     // AutoMix sets Spotify's own Automix and Crossfade, which its player does under either look.
@@ -307,7 +358,6 @@ static UIViewController *modSettingsPage(void) {
     SGModRow *stats = foundBy(pageRow(SGL(@"settings.main.listening_stats.title", @"Listening stats"), @"chart.bar.fill", UIColor.systemBlueColor, ^UIViewController *{ return SGListeningStatsPage(); }),
         namedFor(@"listeningstats"), SGL(@"settings.search.listening_stats.keywords", @"statistics history top songs streaks charts"));
     stats.value = ^NSString *{ return SGListeningStatsSummary(); };
-    [sections addObject:SGSection(SGL(@"settings.main.audio.header", @"Audio & playback"), @[audioEffects, sing, stage, autoMix, playback, stats])];
 
     SGModRow *lock = foundBy(pageRow(SGL(@"settings.main.lock_screen.title", @"Lock screen"), @"lock.iphone", SGColorRGB(0x32ADE6), ^UIViewController *{ return SGLockScreenWidgetPage(); }),
         namedFor(@"lockscreen"), SGL(@"settings.search.lock_screen.keywords", @"lock screen wallpaper moving artwork lyrics widget"));
@@ -345,7 +395,11 @@ static UIViewController *modSettingsPage(void) {
             return controls ? SGL(@"settings.vibrations.both", @"Controls & music") : SGL(@"settings.vibrations.music.title", @"Music Haptics");
         return controls ? SGL(@"settings.vibrations.controls.title", @"Controls") : onOff(NO);
     };
-    [outside addObjectsFromArray:@[pip, airpods, vibrations]];
+    NSArray *audio = @[audioEffects, sing, stage, autoMix, playback, vibrations];
+    for (SGModRow *row in audio) row.tint = sound;
+    [sections addObject:SGSection(SGL(@"settings.main.sound", @"Audio, playback & vibrations"), audio)];
+    [outside addObjectsFromArray:@[pip, airpods]];
+    for (SGModRow *row in outside) row.tint = SGColorRGB(0xDB5F00);
     [sections addObject:SGSection(SGL(@"settings.main.outside.header", @"Outside Spotify & devices"), outside)];
     NSMutableArray *privacy = [NSMutableArray arrayWithObject:
         foundBy(pageRow(SGL(@"settings.main.premium_ads_privacy.title", @"Premium, ads & privacy"), @"hand.raised.fill", UIColor.systemBlueColor, ^UIViewController *{ return SGAdsSettingsPage(); }),
@@ -374,10 +428,10 @@ static UIViewController *modSettingsPage(void) {
 #endif
     [sections addObject:SGSection(SGL(@"settings.main.privacy.header", @"Privacy, network & downloads"), privacy)];
 
-    SGModRow *mod = foundBy(pageRow(SGL(@"settings.main.mod.title", @"Mod"), @"info.circle", SGColorRGB(0x7D7D81), ^UIViewController *{ return SGAboutPage(); }),
+    SGModRow *mod = foundBy(pageRow(SGL(@"settings.main.about", @"About"), @"info.circle", SGColorRGB(0x7D7D81), ^UIViewController *{ return SGAboutPage(); }),
                             namedFor(@"mod"),
-                            SGL(@"settings.search.mod.keywords", @"about version update export import backup diagnostics"));
-    mod.value = ^NSString *{ return @(SG_VERSION); };
+                            [@[SGL(@"settings.main.mod.title", @"Mod"), SGL(@"settings.search.mod.keywords", @"about version update export import backup diagnostics")] componentsJoinedByString:@" "]);
+    mod.value = ^NSString *{ return SGUpdateVersion() ? SGUpdateStatus() : @(SG_VERSION); };
     SGModRow *flags = foundBy(pageRow(SGL(@"settings.main.all_flags.title", @"All flags"), @"flag.fill", UIColor.systemOrangeColor, ^UIViewController *{ return SGAllFlagsPage(); }),
                               namedFor(@"allflags"),
                               SGL(@"settings.search.all_flags.keywords", @"remote config feature flags overrides"));
@@ -385,20 +439,21 @@ static UIViewController *modSettingsPage(void) {
         NSUInteger forced = cachedFlagOverrideCount();
         return forced ? @(forced).stringValue : nil;
     };
-    [sections addObject:SGSection(SGL(@"settings.main.advanced.header", @"Advanced & about"), @[
+    SGModRow *apiKeys = foundBy(pageRow(SGL(@"settings.dj.retrine.keys", @"API keys"), @"key.fill", UIColor.systemGrayColor, ^UIViewController *{ return SGAPIKeysPage(); }),
+                                namedFor(@"apiKeys"), SGL(@"settings.api_keys.keywords", @"lyrics translation AI Gemini Claude OpenAI DeepL Spicy Lyrics Deezer"));
+    apiKeys.searchDescendantKeywords = [@[lyrics.title, SGL(@"settings.lyrics.translation_ai.title", @"Translation & AI"), dj.title] componentsJoinedByString:@" "];
+    [sections addObject:SGSection(SGL(@"settings.main.advanced.header", @"More"), @[
             foundBy(pageRow(SGL(@"settings.main.labs.title", @"Labs"), @"testtube.2", UIColor.systemGreenColor, ^UIViewController *{ return SGLabsPage(); }),
                     namedFor(@"labs"),
                     SGL(@"settings.search.labs.keywords", @"experimental experiments flags")),
-            foundByLook(looked, pageRow(SGL(@"settings.dj.retrine.title", @"Retrine DJ"), @"music.mic", SGColorRGB(0x4857D9), ^UIViewController *{ return SGDJSettingsPage(); }),
-                        @"dj", SGL(@"settings.search.dj.keywords", @"AI DJ queue next set home card button beta badge auto mix")),
+            stats,
+            apiKeys,
             flags,
             mod,
     ])];
     SGModPage *page = [[SGModPage alloc] initWithTitle:@"Retrine" intro:nil sections:sections footer:nil];
     page.tiles = YES;
     page.searchable = YES;
-    // Read once, as the rows are: a switch flipped while the page is open does not move it.
-    page.searchStartsHidden = SGRedesignedUIStored();
     SGSettingsIndexMovesWith(page, ^NSArray *(NSArray *place) { return canonicalPlace(place); });
     // The page can stay open as Redesigned UI is flipped and the root is not rebuilt (the restart can be put off), so
     // the search names these rows again whenever it reads the page, with the page each of them opens.
@@ -485,9 +540,13 @@ static UIViewController *modSettingsPage(void) {
     [super layoutSubviews];
     _title.font = SGSpotifyListFont();
     CGFloat width = self.bounds.size.width, height = self.bounds.size.height, lead = self.drawer ? 4 : 0;
-    _icon.frame = CGRectMake(12 + lead, (height - 24) / 2, 24, 24);
-    _title.frame = CGRectMake(48 + lead, 0, width - 96, height);
-    _chevron.frame = CGRectMake(width - 24, (height - 12) / 2, 12, 12);
+    BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    _icon.frame = CGRectMake(rtl ? width - 36 - lead : 12 + lead, (height - 24) / 2, 24, 24);
+    _title.textAlignment = rtl ? NSTextAlignmentRight : NSTextAlignmentLeft;
+    _title.frame = CGRectMake(rtl ? 48 - lead : 48 + lead, 0, width - 96, height);
+    _chevron.bounds = CGRectMake(0, 0, 12, 12);
+    _chevron.center = CGPointMake(rtl ? 18 : width - 18, height / 2);
+    _chevron.transform = CGAffineTransformMakeScale(rtl ? -1 : 1, 1);
     _chevron.hidden = self.drawer;
 }
 
@@ -543,7 +602,11 @@ static void placeRow(UICollectionView *list, SGModSettingsRow *row) {
     SGAdoptFonts(list, row);
     CGFloat bottom = list.contentSize.height;
     row.hidden = !row.drawer && bottom <= 0;
-    row.frame = CGRectMake(0, row.drawer ? -kRowHeight : bottom, list.bounds.size.width, kRowHeight);
+    // UIKit counter-mirrors cells in a flipped collection, but this is a direct subview.
+    BOOL mirrored = [list convertPoint:CGPointMake(1, 0) toView:list.superview].x < [list convertPoint:CGPointZero toView:list.superview].x;
+    row.transform = CGAffineTransformMakeScale(mirrored ? -1 : 1, 1);
+    row.bounds = CGRectMake(0, 0, list.bounds.size.width, kRowHeight);
+    row.center = CGPointMake(list.bounds.size.width / 2, row.drawer ? -kRowHeight / 2 : bottom + kRowHeight / 2);
 
     UIEdgeInsets inset = list.contentInset;
     NSValue *applied = objc_getAssociatedObject(list, &kInsetKey);
@@ -651,6 +714,7 @@ static void attachDrawerRow(UICollectionView *list) {
 %end
 
 %ctor {
+    if (!SGRedesignedUI()) SGRLibraryRestorePinLayout();
     SGWarmSigningProfile();
     sg_drawerList = SGFileprivateViewClass("_TtC23SideDrawer_ListPageImplP33_EC26843CE7F7B34D401C435D0D00839328SideDrawerListCollectionView", UICollectionView.class);
     %init;

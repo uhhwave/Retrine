@@ -22,6 +22,7 @@
 #import "Headers/SPTPlayer.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Player/PlayerState.h"
+#import "Shared/Player/EpisodeStep.h"
 #import "Shared/Player/SleepTimer.h"
 #import "Shared/Player/SpeedPitch.h"
 
@@ -71,6 +72,7 @@ static void restoreGain(BOOL now) {
 }
 
 static void wentOff(NSString *why) {
+    SGEpisodeTimerEnded();
     SGLog(@"sleep timer: Spotify's up (%@, %.1f s left), gain held until its pause", why, sg_left);
     sg_wentOff = sg_following;
     sg_following = (SGSpotifyTimer){0};
@@ -83,6 +85,7 @@ static void follow(SPTPlayerState *state, SGSpotifyTimer timer, NSDate *at) {
     NSUInteger type = timer.type;
     NSString *track = SGURIString(state.track.URI);
     if (!sameTimer(timer, sg_following)) {
+        SGEpisodeTimerSet(state);
         sg_following = timer;
         sg_track = track;
         sg_stoodAside = NO;
@@ -90,14 +93,7 @@ static void follow(SPTPlayerState *state, SGSpotifyTimer timer, NSDate *at) {
               type == kAtTime ? [NSString stringWithFormat:@"ends in %.0f s", at.timeIntervalSinceNow] : @"end of track",
               SGSleepTimerFade());
     }
-    if ([SGForcedFlagValue(kSpotifyFadeFlag) boolValue]) {
-        if (!sg_stoodAside) SGLog(@"sleep timer: Spotify's own Fade out is forced on, its fade is left to it");
-        sg_stoodAside = YES;
-        sg_left = -1;
-        if (sg_lowered) restoreGain(YES);
-        return;
-    }
-    sg_stoodAside = NO;
+    if (type == kEndOfTrack && !track) return;
     if (type == kEndOfTrack && !(track == sg_track || [track isEqualToString:sg_track])) {
         if (sg_left >= 0 && sg_left < kUpWithin) {
             wentOff(@"the track ended");
@@ -111,10 +107,17 @@ static void follow(SPTPlayerState *state, SGSpotifyTimer timer, NSDate *at) {
         wentOff(@"its time came");
         return;
     }
-    if (state.isPaused && sg_lowered && left >= 0 && left < kUpWithin) {
+    if (state.isPaused && left >= 0 && left < kUpWithin) {
         wentOff(@"Spotify paused");
         return;
     }
+    if ([SGForcedFlagValue(kSpotifyFadeFlag) boolValue]) {
+        if (!sg_stoodAside) SGLog(@"sleep timer: Spotify's own Fade out is forced on, its fade is left to it");
+        sg_stoodAside = YES;
+        if (sg_lowered) restoreGain(YES);
+        return;
+    }
+    sg_stoodAside = NO;
     NSTimeInterval fade = SGSleepTimerFade();
     double duration = [state respondsToSelector:@selector(duration)] ? state.duration : 0;
     if (type == kEndOfTrack && duration > 0) fade = MIN(fade, duration);
@@ -166,21 +169,21 @@ static void schedule(SPTPlayerState *state, BOOL sampled) {
         return;
     }
     BOOL ownTimerHasGain = SGSleepTimerCurrentMode() != SGSleepTimerOff;
-    if (timer.type && !sg_holdUntil && !sg_lowered &&
-        (ownTimerHasGain || (sameTimer(timer, sg_following) && sg_stoodAside && [SGForcedFlagValue(kSpotifyFadeFlag) boolValue]))) {
+    if (timer.type && !sg_holdUntil && !sg_lowered && ownTimerHasGain) {
         [sg_check invalidate];
         sg_check = nil;
         sg_due = nil; // The other owner holds gain; handback, reports and flag edits reconcile it.
         return;
     }
     double wait = 0;
-    if (sameTimer(timer, sg_following) && timer.type && !sg_lowered && !sg_holdUntil && !sg_stoodAside &&
+    if (sameTimer(timer, sg_following) && timer.type && !sg_lowered && !sg_holdUntil &&
         !ownTimerHasGain) {
         double rate = timer.type == kAtTime ? 1 : state.playbackSpeed;
         double left = timer.type == kAtTime ? at.timeIntervalSinceNow : SGSleepTimerTrackLeft(state);
         if (isfinite(rate) && rate > 0 && (timer.type == kAtTime ||
             (state.isPlaying && !state.isPaused && [SGURIString(state.track.URI) isEqual:sg_track])))
-            wait = SGSleepTimerPutOff(timer.type == kAtTime ? MAX(0, left) : left, MAX(SGSleepTimerFade(), kUpWithin), rate);
+            wait = SGSleepTimerPutOff(timer.type == kAtTime ? MAX(0, left) : left,
+                sg_stoodAside && [SGForcedFlagValue(kSpotifyFadeFlag) boolValue] ? kUpWithin : MAX(SGSleepTimerFade(), kUpWithin), rate);
     }
     // Re-arm from the remaining wall time even when the target date is unchanged.
     sg_due = SGSleepTimerNextSample(&sg_grid, wait);

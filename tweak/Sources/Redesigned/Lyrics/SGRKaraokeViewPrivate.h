@@ -85,6 +85,7 @@ static inline BOOL timedVerse(SGKaraokeLine *line) {
     double _backingFrom, _backingUntil;
     BOOL _progressiveBacking;
     CADisplayLink *_link;
+    NSString *_linkState;
     CFTimeInterval _displayTarget;
     NSTimer *_boundaryWake;      // instead of polling when an advancing clock has a known static interval
     NSTimer *_plainRelease;      // the one screen-awake deadline of a stationary sheet

@@ -40,6 +40,7 @@ struct SGLiveActivityBundle: WidgetBundle {
         if #available(iOS 18.0, *) {
             SGLyricsWatchLiveActivity()
             SGLikeControl()
+            SGDJControl()
             SGSingControl()
             SGSleepTimerControl()
         }
@@ -586,6 +587,8 @@ private struct Summary: View {
                     Text("Music stops at the end of this track")
                 } else if state.timerEndOfAlbum == true {
                     Text("Music stops at the end of this album")
+                } else if state.timerEndOfChapter == true {
+                    Text("Music stops at the end of this chapter")
                 } else {
                     Text("No sleep timer")
                 }
@@ -778,7 +781,7 @@ private struct TimerPage: View {
         let now = Date()
         let end = runningTimer(state, at: now)
         Group {
-            if end != nil || state.timerEndOfTrack || state.timerEndOfAlbum == true {
+            if end != nil || state.timerEndOfTrack || state.timerEndOfAlbum == true || state.timerEndOfChapter == true {
                 HStack(alignment: .center, spacing: 12) {
                     VStack(alignment: .leading, spacing: 0) {
                         Text("Music stops")
@@ -789,7 +792,7 @@ private struct TimerPage: View {
                                 .font(.system(size: 34, weight: .bold).monospacedDigit())
                                 .foregroundStyle(accent)
                         } else {
-                            Text(state.timerEndOfAlbum == true ? "End of album" : "End of track")
+                            Text(state.timerEndOfChapter == true ? "End of chapter" : state.timerEndOfAlbum == true ? "End of album" : "End of track")
                                 .font(.title2.weight(.bold))
                                 .foregroundStyle(accent)
                         }
@@ -809,7 +812,11 @@ private struct TimerPage: View {
                     ChipButton(action: "timer:30", symbol: "moon", label: "30m", spoken: "30 minutes")
                     ChipButton(action: "timer:60", symbol: "moon", label: "1h", spoken: "1 hour")
                     ChipButton(action: "timer:track", symbol: "music.note", label: "Track", spoken: "End of track")
-                    ChipButton(action: "timer:album", symbol: "square.stack", label: "Album", spoken: "End of album")
+                    if state.timerEndOfChapter != nil {
+                        ChipButton(action: "timer:chapter", symbol: "list.bullet", label: "Chapter", spoken: "End of chapter")
+                    } else {
+                        ChipButton(action: "timer:album", symbol: "square.stack", label: "Album", spoken: "End of album")
+                    }
                 }
             }
         }

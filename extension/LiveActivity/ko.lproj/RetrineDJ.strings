@@ -1,0 +1,9 @@
+"Retrine DJ" = "Retrine DJ 재생";
+"Start the DJ" = "DJ 시작";
+"Start Retrine DJ" = "Retrine DJ 시작";
+"Ask Retrine DJ" = "Retrine DJ에게 신청";
+"Starts a Retrine DJ set in Spotify, or plays another set if one is playing." = "Spotify에서 Retrine DJ 세트를 재생합니다. 이미 재생 중이라면 다른 세트로 넘어갑니다.";
+"Ask Retrine DJ to play an artist, song, mood, genre or decade in Spotify." = "아티스트, 곡, 분위기, 장르 또는 연대를 알려 주면 Retrine DJ가 Spotify에서 음악을 재생합니다.";
+"Request" = "신청 내용";
+"What do you want to hear?" = "어떤 음악을 듣고 싶으세요?";
+"Ask Retrine DJ for ${request}" = "Retrine DJ에게 ${request} 신청";

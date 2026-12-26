@@ -273,7 +273,7 @@ static void studyChecks(UIWindow *window) {
             UITableViewCell *cell = [list tableView:list.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:i inSection:0]];
             return ((UIListContentConfiguration *)cell.contentConfiguration).text;
         };
-        check([title(0) isEqual:@"one two three four five six"] && [title(1) containsString:@"Translation & AI"] &&
+        check([title(0) isEqual:@"one two three four five six"] && [title(1) containsString:@"Mod Settings › API keys"] &&
               [title(2) isEqual:@"two  ·  tuː"] && list.navigationItem.leftBarButtonItem,
               @"holding the second token presents it first with full line, setup guidance and line menu access");
         UIBarButtonItem *done = list.navigationItem.rightBarButtonItem;

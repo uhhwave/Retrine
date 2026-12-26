@@ -711,6 +711,9 @@ static void verifyProlific(UICollectionView *list, SGRListSource *source, UIView
             HARNESS_CHECK([rail numberOfItemsInSection:0] <= 12 && holdEngages([rail cellForItemAtIndexPath:discPath(0)]));
         }
         UICollectionView *albums = (id)view.subviews[1];
+        UICollectionViewCell *visible = [albums cellForItemAtIndexPath:discPath(0)];
+        publishArchive(YES);
+        HARNESS_CHECK(visible && [albums cellForItemAtIndexPath:discPath(0)] == visible);
         verifyNativeLatest(latest, view, ^{
         verifyScrolledSelection(view, albums);
         albums.contentOffset = CGPointMake(100, 0);

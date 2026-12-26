@@ -90,6 +90,15 @@ void SGRDropdownReturnFocus(UIView *trigger) {
     self.sourceRows = nil;
     self.waiting = NO;
 }
+- (void)performItem:(UIMenuElement *)item {
+    UIControl *anchor = self.source;
+    if ([item isKindOfClass:UIAction.class]) [anchor sendAction:(UIAction *)item];
+    if ([item isKindOfClass:UICommand.class]) {
+        UICommand *command = (UICommand *)item;
+        id target = [anchor targetForAction:command.action withSender:command];
+        [UIApplication.sharedApplication sendAction:command.action to:target from:command forEvent:nil];
+    }
+}
 - (void)finish:(UIMenuElement *)item {
     UIWindow *host = self.host;
     if (!host || objc_getAssociatedObject(host, &kShowing) != self) return;
@@ -106,12 +115,7 @@ void SGRDropdownReturnFocus(UIView *trigger) {
     SGRGlassGroupMenuClosed(anchor);
     [self removeFromSuperview];
     if (self.trigger.window == host) SGRDropdownReturnFocus(self.trigger);
-    if ([item isKindOfClass:UIAction.class]) [anchor sendAction:(UIAction *)item];
-    if ([item isKindOfClass:UICommand.class]) {
-        UICommand *command = (UICommand *)item;
-        id target = [anchor targetForAction:command.action withSender:command];
-        [UIApplication.sharedApplication sendAction:command.action to:target from:command forEvent:nil];
-    }
+    [self performItem:item];
     if (self.ended) self.ended();
 }
 - (void)didMoveToWindow {
@@ -273,9 +277,10 @@ void SGRDropdownReturnFocus(UIView *trigger) {
             }
             UIButton *button = [self row:item.title image:item.image subtitle:item.subtitle stack:destination tap:^{
                 if (weak.waiting || weak.closing) return;
-                if (SGUseLegacyGlass() && (preview || [key isEqual:@"Vitrine.Dropdown.DJPreview"] ||
-                    (weak.liveRows && [key isEqual:SGRDropdownDJBackAction]))) {
-                    [weak.source sendAction:action];
+                if ((attributes & UIMenuElementAttributesKeepsMenuPresented) ||
+                    (SGUseLegacyGlass() && (preview || [key isEqual:@"Vitrine.Dropdown.DJPreview"] ||
+                    (weak.liveRows && [key isEqual:SGRDropdownDJBackAction])))) {
+                    [weak performItem:item];
                 } else if (SGUseLegacyGlass() && ([key isEqual:SGRDropdownDJPickerAction] ||
                     (weak.pages.count == 1 && [key isEqual:SGRDropdownSortAction]))) {
                     [weak.source sendAction:action];

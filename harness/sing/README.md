@@ -12,10 +12,25 @@ post-command timestamps for seek/skip landings, worker wakeups after parking, an
 audio contract. Mock Core ML loads also check that a purge abandons prepare-ahead, the CPU fallback survives
 19 successful Neural Engine windows but is freed on the 20th, and a later failure leaves no separator
 until a new CPU copy is ready, even in background playback. `build/sing-thread commands` runs just the command cases.
+`build/sing turns` holds the first CPU load, switches models, advances its deadline in the background,
+then checks foreground handoff and retries after low memory. `build/sing wakes` compares thread switches
+with and without active separation. `build/sing memory <voice model> <instruments model>` and
+`build/sing skipped <model>` exercise Core ML with installed model folders.
+
+`build/sing spatial` includes `store`, `kept`, `kept-seek`, `kept-next`, `kept-48`, `kept-quiet`,
+`kept-races`, `silence`, `failing` and `buffers`. To compare in two processes using a local recording
+at least 40 seconds long, use `build/sing save <model> <recording> <new directory>` followed by
+`build/sing again <recording> <directory>`. `settings.sh` also runs `songs.m` for controller decisions.
+Replay skips running the selected model; the model files still need to be installed.
+
+`check.sh` also runs `bash download/background/check.sh` to test background sessions across Mac launches
+against a loopback server. With a booted simulator run `bash download/background/check.sh <udid>`
+and `bash download/background/check.sh <udid> own` to test real iOS relaunch, both without and with
+an existing delegate method. The harness signs and removes only its own temporary app.
 
 For the controller and worker power checks, build with `OUT=<absolute build directory> ./build-sim.sh battery`,
 install `SingHarness.app` on a booted iPhone simulator and launch `com.vojta.singharness` with `simctl launch
---console-pty`. This model-free run measures condition-wait returns during PCM stalls and actual 500 ms timer
+--console-pty`. This model-free run checks zero worker wakeups during PCM stalls and actual 500 ms timer
 deliveries. It checks parking and re-arm, render-only recovery, audible handback, superseded seeks, and background
 CPU fallback both before and after the fast copy's probation.
 

@@ -594,7 +594,7 @@ static BOOL detect(CGImageRef bitmap, BOOL salient, NSArray<NSValue *> **faces, 
         static BOOL logged;
         if (!logged) {
             logged = YES;
-            SGLog(@"redesign kit: cover read without Vision, %@", error.localizedDescription);
+            SGLog(@"redesign kit: cover read without Vision, %@", SGErrorCode(error));
         }
         return NO;
     }

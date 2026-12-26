@@ -293,7 +293,7 @@ static void recordFailure(NSString *operation, NSError *error) {
     NSString *key = error ? [NSString stringWithFormat:@"%@:%ld", error.domain, (long)error.code] : operation;
     if (![sg_failures containsObject:key]) {
         [sg_failures addObject:key];
-        SGLog(@"music haptics: %@: %@", operation, error);
+        SGLog(@"music haptics: %@: %@", operation, SGErrorCode(error));
     }
 }
 
@@ -730,7 +730,10 @@ void SGMusicHapticsSetSystemCovers(BOOL covers) {
     if (atomic_exchange(&sg_systemCovers, covers) == covers || !sg_wake) return;
     if (SGMusicHapticsOn()) SGLog(@"music haptics: %@", covers ? @"iOS's own covers this song, standing down" : @"iOS's own does not play this song, playing along");
     updateListening();
+    [NSNotificationCenter.defaultCenter postNotificationName:SGSystemMusicHapticsChangedNotification object:nil];
 }
+
+BOOL SGMusicHapticsSystemCovers(void) { return atomic_load(&sg_systemCovers); }
 
 static void readSettings(void) {
     storeDouble(&sg_strengthBits, SGHapticsStrength(SGKeyMusicStrength));

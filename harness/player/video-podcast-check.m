@@ -19,13 +19,16 @@ extern void vp_scrubLook(UISlider *slider, BOOL on);
 @property (nonatomic, weak) UIView *host;
 @end
 @implementation SGRBarRail
+- (void)markChoruses {}
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) vp_barRailCreatedCount++;
     return self;
 }
 @end
 
-@interface SGRShadowPlate : UIView @end
+@interface SGRShadowPlate : UIView
+@property (nonatomic) CGFloat cornerRadius;
+@end
 @implementation SGRShadowPlate @end
 @interface VPFakeImageProxy : UIView @end
 @implementation VPFakeImageProxy @end
@@ -526,10 +529,10 @@ int main(void) {
         CGRect rendered = [audioCover convertRect:audioCover.bounds toView:vp_screen];
         HARNESS_CHECK(CGRectEqualToRect(rendered, CGRectMake(24, 80, 342, 342)));
         vp_reportPaused(YES);
-        HARNESS_CHECK(fabs(audioCover.frame.size.width - 273.6) < 0.01 && audioCover.alpha == 1);
+        HARNESS_CHECK(fabs(audioCover.frame.size.width - 249.66) < 0.01 && audioCover.alpha == 1);
         audioCover.transform = CGAffineTransformIdentity;
         vp_reportPaused(YES);
-        HARNESS_CHECK(fabs(audioCover.transform.a - 0.80) < 0.001);
+        HARNESS_CHECK(fabs(audioCover.transform.a - 0.73) < 0.001);
         vp_shrinkEnabled(NO);
         HARNESS_CHECK(audioCover.transform.a == 1 && audioCover.alpha == 1);
         vp_reduceMotion = YES;
@@ -542,19 +545,19 @@ int main(void) {
         vp_reduceMotion = NO;
         [audioTilt setNeedsLayout];
         [audioTilt layoutIfNeeded];
-        HARNESS_CHECK(fabs(audioCover.transform.a - 0.80) < 0.001 && audioCover.alpha == 1);
+        HARNESS_CHECK(fabs(audioCover.transform.a - 0.73) < 0.001 && audioCover.alpha == 1);
         vp_shrinkEnabled(NO);
         vp_shrinkEnabled(YES);
-        HARNESS_CHECK(fabs(audioCover.transform.a - 0.80) < 0.001);
+        HARNESS_CHECK(fabs(audioCover.transform.a - 0.73) < 0.001);
         vp_tap();
         HARNESS_CHECK(audioCover.transform.a == 1);
         vp_reportPaused(NO);
         dispatch_block_t rejected = vp_tap();
-        HARNESS_CHECK(fabs(audioCover.transform.a - 0.80) < 0.001);
+        HARNESS_CHECK(fabs(audioCover.transform.a - 0.73) < 0.001);
         [audioTilt setNeedsLayout];
         [audioTilt layoutIfNeeded];
         vp_reportPaused(NO);
-        HARNESS_CHECK(fabs(audioCover.transform.a - 0.80) < 0.001);
+        HARNESS_CHECK(fabs(audioCover.transform.a - 0.73) < 0.001);
         rejected();
         HARNESS_CHECK(audioCover.transform.a == 1);
         dispatch_block_t first = vp_tap();
@@ -565,13 +568,13 @@ int main(void) {
         HARNESS_CHECK(audioCover.transform.a == 1);
         vp_reportPaused(NO);
         vp_reportPaused(YES);
-        HARNESS_CHECK(fabs(audioCover.transform.a - 0.80) < 0.001);
+        HARNESS_CHECK(fabs(audioCover.transform.a - 0.73) < 0.001);
         vp_tap();
         vp_reportTrack(@"B", YES);
-        HARNESS_CHECK(fabs(audioCover.transform.a - 0.80) < 0.001);
+        HARNESS_CHECK(fabs(audioCover.transform.a - 0.73) < 0.001);
         vp_hold(YES);
         vp_reportPaused(NO);
-        HARNESS_CHECK(fabs(audioCover.transform.a - 0.80) < 0.001 && [vp_glyph() isEqual:@"play.fill"]);
+        HARNESS_CHECK(fabs(audioCover.transform.a - 0.73) < 0.001 && [vp_glyph() isEqual:@"play.fill"]);
         vp_reduceMotion = YES;
         vp_reportPaused(NO);
         HARNESS_CHECK(audioCover.transform.a == 1 && audioCover.alpha == 0.75);
@@ -585,7 +588,7 @@ int main(void) {
         stale();
         vp_reportPaused(YES);
         vp_hold(NO);
-        HARNESS_CHECK(fabs(audioCover.transform.a - 0.80) < 0.001 && [vp_glyph() isEqual:@"play.fill"]);
+        HARNESS_CHECK(fabs(audioCover.transform.a - 0.73) < 0.001 && [vp_glyph() isEqual:@"play.fill"]);
         vp_reportPaused(NO);
         HARNESS_CHECK(CGRectEqualToRect([audioCover convertRect:audioCover.bounds toView:vp_screen], rendered));
         CGFloat audioCenter = CGRectGetMidY(rendered);

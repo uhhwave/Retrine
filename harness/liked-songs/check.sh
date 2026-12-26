@@ -16,6 +16,7 @@ CC=(xcrun clang -target "$TARGET" -fobjc-arc -Werror -Wno-deprecated-declaration
 "${CC[@]}" -include "$HERE/PhoneBodyFont.h" -c "$SRC/Shared/LikedSongs/ArtistControls.m" -o "$OUT/ArtistControls.o"
 "${CC[@]}" -c "$SRC/Shared/LikedSongs/LikedMarks.m" -o "$OUT/LikedMarks.o"
 "${CC[@]}" -c "$SRC/Settings/SGPageStyle.m" -o "$OUT/SGPageStyle.o"
+"${CC[@]}" -c "$HERE/../shared/settings-bars.m" -o "$OUT/settings-bars.o"
 "${CC[@]}" -c "$SRC/Redesigned/Kit/SGRAccentContext.m" -o "$OUT/SGRAccentContext.o"
 sed '/^%hook/,$d' "$SRC/Shared/LikedSongs/LikedSelection.x" > "$OUT/LikedSelection.inc"
 sed -n '/^@protocol SGCollectionPlatform/,/^@end/p; /^static __weak id sg_platform;/p; /^BOOL SGAddLikedTracks(/,/^}/p' \
@@ -39,7 +40,7 @@ xcrun swiftc -target "$TARGET" -sdk "$SDK" -Fsystem "$SDK/System/iOSSupport/Syst
     -warnings-as-errors -parse-as-library -module-name CreatorPages_CreatorPageImpl "$SRC/Shared/AlbumQueue/AlbumPage.swift" \
     "$SRC/Shared/SongStats/SongRow.swift" "$HERE/SongFixture.swift" "$OUT/SearchFixture.o" "$OUT/Popular.o" "$OUT/StreamLabel.o" \
     "$SRC/Shared/LikedSongs/LikedTracks.swift" "$HERE/Fixture.swift" \
-    "$OUT/ArtistList.o" "$OUT/ArtistControls.o" "$OUT/LikedMarks.o" "$OUT/SGPageStyle.o" "$OUT/SGRAccentContext.o" \
+    "$OUT/ArtistList.o" "$OUT/ArtistControls.o" "$OUT/LikedMarks.o" "$OUT/SGPageStyle.o" "$OUT/settings-bars.o" "$OUT/SGRAccentContext.o" \
     "$OUT/LikedSearch.o" "$OUT/Protobuf.o" "$OUT/SGViewTree.o" "$OUT/SGRThemeStore.o" \
     "$OUT/SGSpotifyCounts.o" "$OUT/SGDataRoot.o" "$OUT/TrackInk.o" \
     "$OUT/check.o" "$OUT/catalyst-start.o" -Xlinker -dead_strip -framework UIKit -framework QuartzCore \

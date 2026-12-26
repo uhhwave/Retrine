@@ -27,24 +27,28 @@ static char kFieldKey;
 
 #pragma mark - the page's field
 
+SGRArtworkField *SGRPlaylistField(UIView *view) {
+    return SGRPageFieldOn(view, &kFieldKey);
+}
+
 UIColor *SGRPlaylistFieldColor(UIView *view) {
-    SGRArtworkField *field = SGRPageFieldOn(view, &kFieldKey);
+    SGRArtworkField *field = SGRPlaylistField(view);
     return field.fieldColor ?: SGRNeutralField();
 }
 
 UIColor *SGRPlaylistResolvedColor(UIView *view) {
-    return SGRPageFieldOn(view, &kFieldKey).resolvedColor;
+    return SGRPlaylistField(view).resolvedColor;
 }
 
 BOOL SGRPlaylistSetArtwork(UIView *view, UIImage *image) {
-    SGRArtworkField *field = SGRPageFieldOn(view, &kFieldKey);
+    SGRArtworkField *field = SGRPlaylistField(view);
     if (image) [field setArtwork:image identity:nil animated:YES];
     else [field clearArtwork];
     return field != nil;
 }
 
 void SGRPlaylistShowPage(UIView *view) {
-    [SGRPageFieldOn(view, &kFieldKey) showPage];
+    [SGRPlaylistField(view) showPage];
 }
 
 // The field goes under the page as its bottom-most view and the repaint hook keeps what Spotify paints over it
@@ -89,6 +93,38 @@ static SGRArtworkField *putFieldUnder(UIView *page) {
 }
 %end
 
+static char kMarginsKey, kFromSafeAreaKey;
+static BOOL sWritingMargins;
+
+static NSDirectionalEdgeInsets songMargins(UIView *list, NSDirectionalEdgeInsets margins) {
+    UIView *page = SGRPlaylistPageOf(list);
+    if (![SGRWidePane on:page]) {
+        objc_setAssociatedObject(list, &kMarginsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return margins;
+    }
+    objc_setAssociatedObject(list, &kMarginsKey, [NSValue valueWithDirectionalEdgeInsets:margins], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return NSDirectionalEdgeInsetsMake(0, 0, 0, SGRRightToLeft(list) ? page.safeAreaInsets.left : page.safeAreaInsets.right);
+}
+
+void SGRPlaylistWideMargins(UIScrollView *list) {
+    if (!list.window) return;
+    NSValue *before = objc_getAssociatedObject(list, &kMarginsKey);
+    NSNumber *safe = objc_getAssociatedObject(list, &kFromSafeAreaKey);
+    if (![SGRWidePane on:SGRPlaylistPageOf(list)]) {
+        if (safe.boolValue) list.insetsLayoutMarginsFromSafeArea = YES;
+        objc_setAssociatedObject(list, &kFromSafeAreaKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (before) list.directionalLayoutMargins = before.directionalEdgeInsetsValue;
+        return;
+    }
+    if (!safe) objc_setAssociatedObject(list, &kFromSafeAreaKey, @(list.insetsLayoutMarginsFromSafeArea), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (list.insetsLayoutMarginsFromSafeArea) list.insetsLayoutMarginsFromSafeArea = NO;
+    NSDirectionalEdgeInsets wide = songMargins(list, before ? before.directionalEdgeInsetsValue : list.directionalLayoutMargins);
+    if (NSDirectionalEdgeInsetsEqualToDirectionalEdgeInsets(list.directionalLayoutMargins, wide)) return;
+    sWritingMargins = YES;
+    list.directionalLayoutMargins = wide;
+    sWritingMargins = NO;
+}
+
 // The list paints itself the base surface from its own pass rather than through a layer that the repaint
 // hook would hear about, so it is cleared where it is laid out. So is the recommendations heading at the
 // bottom of some playlists (This Is ...): Spotify mounts it as a plain UICollectionViewCell straight into the
@@ -96,7 +132,31 @@ static SGRArtworkField *putFieldUnder(UIView *page) {
 // the track cells are subclasses, which PlaylistRows.x already clears.
 %group PlaylistList
 %hook SGRPlaylistList
+- (void)setDirectionalLayoutMargins:(NSDirectionalEdgeInsets)margins {
+    BOOL writing = sWritingMargins;
+    if (!writing) margins = songMargins((UIView *)self, margins);
+    sWritingMargins = YES;
+    %orig(margins);
+    sWritingMargins = writing;
+}
+
+- (void)setLayoutMargins:(UIEdgeInsets)margins {
+    BOOL writing = sWritingMargins;
+    if (!writing) {
+        BOOL rtl = SGRRightToLeft((UIView *)self);
+        NSDirectionalEdgeInsets own = NSDirectionalEdgeInsetsMake(margins.top, rtl ? margins.right : margins.left,
+                                                                  margins.bottom, rtl ? margins.left : margins.right);
+        own = songMargins((UIView *)self, own);
+        margins = UIEdgeInsetsMake(own.top, rtl ? own.trailing : own.leading, own.bottom, rtl ? own.leading : own.trailing);
+    }
+    sWritingMargins = YES;
+    %orig(margins);
+    sWritingMargins = writing;
+}
+
 - (void)layoutSubviews {
+    // On 9.1.x Spotify adds the notch to margins that already hold the songs in a column.
+    if (SGRAppTurns()) ((UIView *)self).insetsLayoutMarginsFromSafeArea = NO;
     %orig;
     UIScrollView *list = (UIScrollView *)self;
     if (list.backgroundColor && SGIsBaseSurface(list.backgroundColor.CGColor)) list.backgroundColor = UIColor.clearColor;

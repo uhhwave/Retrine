@@ -51,7 +51,7 @@ static void translationStyleChecks(void) {
           solo.translationDim == 0.4 && solo.translationLit == 0.7,
           @"a sole translation is semibold 21 under 34 pt lyrics and brighter waiting and sung");
     check(both.pronunciation.pointSize == 23 && both.translation.pointSize == 18 &&
-          both.translationDim == 0.3 && both.translationLit == 0.6,
+          both.translationDim == 0.35 && both.translationLit == 0.6,
           @"pronunciation keeps the translation in the third tier");
     SGRSetLyricsTextLook(SGRLyricsTextTranslation, (SGRLyricsTextLook){115, 0, 80});
     solo = style(NO);
@@ -162,20 +162,26 @@ static void toolsChecks(UIWindow *window) {
     [NSNotificationCenter.defaultCenter postNotificationName:SGKaraokeLinesKeptNotification object:track];
     check(extrasWait(^BOOL { return row(4) && !view.hidden && !toolNamed(view, @"Retry"); }),
           @"incoming lyrics replace the recovery actions");
-    check(CGRectGetMinY(row(2).frame) == 168 && row(4).alpha == 1, @"untouched viewport keeps the 28 percent anchor and full context");
-    view.anchorTop = 90;
-    [view layoutIfNeeded];
-    check(CGRectGetMinY(row(2).frame) == 90, @"untouched player honors the host anchor");
+    check(CGRectGetMinY(row(2).frame) == 90 && row(4).alpha == 1, @"a tall viewport caps the default anchor at 90 pt and keeps full context");
+    HARNESS_AWAIT(row(0) && row(1));
+    check(row(0).alpha == 0 && row(1).alpha == 1 && ![view lineUnder:row(0).center],
+          @"a clipped earlier verse leaves as a whole and is not a seek target");
     UIScrollView *scroll = [view valueForKey:@"scroll"];
+    [scroll.delegate scrollViewWillBeginDragging:scroll];
+    check(row(0).alpha == 1, @"hand browsing restores earlier verses");
+    [view followSong];
+    view.anchorTop = 100;
+    [view layoutIfNeeded];
+    check(CGRectGetMinY(row(2).frame) == 100, @"untouched player honors the host anchor");
     CAGradientLayer *mask = (id)scroll.layer.mask;
     CGFloat height = view.bounds.size.height;
-    check(fabs(mask.locations[0].doubleValue * height - 12) < 0.01 && mask.locations[1].doubleValue > mask.locations[0].doubleValue,
-          @"player lyrics start fading in 12 points below the collapsed cover");
+    check(fabs(mask.locations[0].doubleValue * height - 12) < 0.01 && fabs(mask.locations[1].doubleValue * height - 36) < 0.01,
+          @"player lyrics start fading in 12 points below the collapsed cover and finish at 36");
     UIView *extras = [view valueForKey:@"extrasBox"];
     check(!extras.hidden && fabs(mask.locations[3].doubleValue * height - CGRectGetMinY(extras.frame) + 8) < 0.01,
           @"lyrics are fully clear eight points above the player controls");
     view.extrasHidden = YES;
-    check(mask.locations[3].doubleValue == 1 && CGRectGetMinY(row(2).frame) == 90,
+    check(mask.locations[3].doubleValue == 1 && CGRectGetMinY(row(2).frame) == 100,
           @"tucking the player controls frees their strip without moving the active lyric");
     view.extrasHidden = NO;
     CGFloat (^baseline)(void) = ^CGFloat {

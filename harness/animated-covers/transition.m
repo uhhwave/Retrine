@@ -48,6 +48,7 @@ void SGRPlayerLandOpeningCover(UIView *host) {}
 CGRect SGRPlayerCoverCDFrameIn(UIView *host, CFTimeInterval *phase) { return CGRectNull; }
 void SGRPlayerSetCoverHidden(BOOL hidden) {}
 CGFloat SGRPlayerCoverScale(void) { return 1; }
+CGFloat SGRPlayerCoverRadius(void) { return 12; }
 BOOL SGRPlayerCoverHidden(void) { return NO; }
 SGRArtworkField *SGRPlayerField(void) { return nil; }
 void SGRPlayerFieldMorphChanged(id morph, BOOL active) {}

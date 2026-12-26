@@ -7,16 +7,25 @@
 #import "landscape-lifecycle.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Player/Player.h"
+#import "Shared/Player/PlayerVoice.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
 
 @interface SGRLandscapeLyricsController : UIViewController
-- (void)setControlsShown:(BOOL)shown;
-- (void)updateBare:(BOOL)mayGoBare;
+- (void)wake;
+- (void)rest;
+- (void)showLyrics;
 @end
 
 static int failed, checked;
 static SGRLandscapeLyricsController *screen;
+
+@interface _TtCE14Encore_TextKitO16EncoreFoundation6Encore12MarqueeLabel : UIView
+@end
+@implementation _TtCE14Encore_TextKitO16EncoreFoundation6Encore12MarqueeLabel
+- (CGSize)intrinsicContentSize { return self.bounds.size; }
+- (void)layoutSubviews { [super layoutSubviews]; }
+@end
 
 @interface LandscapeBounds : UIView
 @property(nonatomic) UIEdgeInsets insets;
@@ -42,7 +51,7 @@ static id field(NSString *name) {
     return object_getIvar(screen, ivar);
 }
 static void controlsShown(BOOL shown) {
-    check(((UIView *)field(@"controls")).alpha == (shown ? 1 : 0),
+    check(((UIView *)field(@"queue")).alpha == (shown ? 1 : 0),
           shown ? @"title delivery leaves controls visible" : @"title delivery does not reveal hidden controls");
 }
 static void textIs(NSString *title, NSString *artist, NSString *context) {
@@ -61,7 +70,7 @@ static void asyncTitle(NSString *track, dispatch_block_t continuation) {
     });
 }
 static void finish(void) {
-    [screen setControlsShown:YES];
+    [screen wake];
     __weak id weakScreen = screen, weakTitle = field(@"title");
     // Attach landscape controller to a real window so SGMarqueeLabel installs sg.marquee,
     // then verify app resign and scene-only background pause it and block new animations on track change.
@@ -84,7 +93,7 @@ static void finish(void) {
     NSTimer *timer = field(@"rest");
     for (NSString *event in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification]) {
         post(event, nil);
-        [screen setControlsShown:YES];
+        [screen wake];
         check(!timer.valid && !field(@"rest"), @"inactive controls cannot rearm the rest timer");
         check(![titleLayer animationForKey:@"sg.marquee"] || titleLayer.speed == 0,
               @"inactive landscape player pauses its marquee layer");
@@ -185,7 +194,7 @@ static void afterVisibleCompletion(void) {
     post(SGTranslatedTitleDidChangeNotification, nil);
     post(SGTranslatedTitleDidChangeNotification, @17);
     textIs(@"번역 A", @"가수 A", @"irrelevant event objects leave metadata intact");
-    [screen setControlsShown:NO];
+    [screen rest];
     SGTitleHarnessState([NSURL URLWithString:@"spotify:track:B"], @"Song B", @"Artist B", NO);
     textIs(@"Song B", @"Artist B", @"player-state observer changes to track B");
     SGTitleHarnessAnswer(@"A", @"Stale A", @"Stale artist A");
@@ -216,16 +225,19 @@ static void checkLayout(CGSize size, UIEdgeInsets insets, BOOL cinema, BOOL righ
     CGRect safe = UIEdgeInsetsInsetRect(view.bounds, insets);
     UIView *cover = field(@"cover"), *stage = field(@"stage"), *title = field(@"title");
     HARNESS_CHECK((stage.superview == nil) == bare);
-    UIStackView *controls = field(@"controls");
-    HARNESS_CHECK(controls.arrangedSubviews.count == 3 + actions);
-    for (UIView *button in controls.arrangedSubviews) {
-        HARNESS_CHECK(CGRectContainsRect(controls.bounds, button.frame) && button.bounds.size.width == 44 && button.bounds.size.height == 44);
-        for (UIView *other in controls.arrangedSubviews)
-            if (button != other) HARNESS_CHECK(!CGRectIntersectsRect(button.frame, other.frame));
+    NSArray *buttons = [@[field(@"previous"), field(@"play"), field(@"next"), field(@"close"), field(@"more"),
+                           field(@"lyricsButton"), field(@"route"), field(@"queue")] arrayByAddingObjectsFromArray:field(@"actions")];
+    HARNESS_CHECK(buttons.count == 8 + actions);
+    for (UIView *button in buttons) {
+        CGRect box = [button convertRect:button.bounds toView:view];
+        HARNESS_CHECK(CGRectContainsRect(view.bounds, box) && button.bounds.size.width == 44 && button.bounds.size.height == 44);
+        HARNESS_CHECK(button.accessibilityLabel.length);
+        for (UIView *other in buttons)
+            if (button != other) HARNESS_CHECK(!CGRectIntersectsRect(box, [other convertRect:other.bounds toView:view]));
     }
-    NSMutableArray *views = [@[@"title", @"artist", @"controls", @"close"] mutableCopy];
-    if (details) [views addObjectsFromArray:@[@"clock", @"progress", @"elapsed", @"remaining"]];
-    if (!bare) [views addObject:@"stage"];
+    NSMutableArray *views = [@[@"title", @"artist", @"close"] mutableCopy];
+    if (details) [views addObjectsFromArray:@[@"clock", @"scrubber"]];
+    if (!bare) HARNESS_CHECK(CGRectGetMinY(stage.frame) >= CGRectGetMaxY([field(@"artist") frame]));
     if (cinema) {
         SGRArtworkField *background = field(@"field");
         HARNESS_CHECK(background.backdropCovered && !field(@"cd") &&
@@ -233,13 +245,12 @@ static void checkLayout(CGSize size, UIEdgeInsets insets, BOOL cinema, BOOL righ
         UIView *scrim = field(@"scrim");
         HARNESS_CHECK(!scrim.hidden && CGRectEqualToRect(cover.frame, view.bounds) && CGRectEqualToRect(scrim.frame, view.bounds));
     } else {
-        [views addObject:@"cover"];
-        UIView *other = bare ? title : stage;
-        HARNESS_CHECK(right ? CGRectGetMinX(cover.frame) > CGRectGetMaxX(other.frame) : CGRectGetMaxX(cover.frame) < CGRectGetMinX(other.frame));
+        HARNESS_CHECK(right ? CGRectGetMinX(cover.frame) > CGRectGetMaxX(title.frame) : CGRectGetMaxX(cover.frame) < CGRectGetMinX(title.frame));
+        HARNESS_CHECK(CGRectContainsRect(view.bounds, cover.frame));
     }
     for (NSString *key in views) {
         UIView *item = field(key);
-        HARNESS_CHECK(!item.hidden && item.superview == view && !CGRectIsEmpty(item.frame) && CGRectContainsRect(safe, item.frame));
+        HARNESS_CHECK(!item.hidden && [item isDescendantOfView:view] && !CGRectIsEmpty(item.frame) && CGRectContainsRect(safe, item.frame));
         for (NSString *other in views) {
             if ([other isEqual:key]) break;
             if (CGRectIntersectsRect(item.frame, [field(other) frame])) HARNESS_FAIL(@"%@ overlaps %@", key, other);
@@ -247,6 +258,30 @@ static void checkLayout(CGSize size, UIEdgeInsets insets, BOOL cinema, BOOL righ
     }
     screen = nil;
 }
+static void checkVoice(UIImageView *still) {
+    UIView *marquee = [[_TtCE14Encore_TextKitO16EncoreFoundation6Encore12MarqueeLabel alloc] initWithFrame:CGRectMake(0, 0, 220, 40)];
+    marquee.traitOverrides.displayScale = 3;
+    marquee.accessibilityIdentifier = @"now-playing-title-label";
+    UILabel *label = [[UILabel alloc] initWithFrame:marquee.bounds];
+    label.attributedText = [[NSAttributedString alloc] initWithString:@"Song A"];
+    [marquee addSubview:label];
+    [marquee setNeedsLayout];
+    [marquee layoutIfNeeded];
+    UIImage *song = still.image;
+    SGMarqueeLabel *title = field(@"title"), *artist = field(@"artist");
+    UIView *scrubber = field(@"scrubber");
+    UIView *stage = field(@"stage");
+    check(stage.superview && stage.alpha == 1, @"the song's lines are open before speech");
+    SGPlayerSetVoice(YES);
+    check([label.text isEqual:@"DJ"], @"pre-song DJ replaces the host's song marquee");
+    check([title.text isEqual:@"DJ"] && !artist.text.length && !scrubber.userInteractionEnabled &&
+          !stage.superview && still.image && still.image != song, @"landscape presents the DJ without lines, artist or seeking");
+    SGPlayerSetVoice(NO);
+    check([label.text isEqual:@"Song A"] && still.image == song && scrubber.userInteractionEnabled &&
+          stage.superview && stage.alpha == 1, @"the same song, lines, artwork and seeking return after speech");
+    textIs(@"Song A", @"Artist A", @"landscape restores song metadata without a new track report");
+}
+
 static void runChecks(void) {
     Method category = class_getInstanceMethod(UIApplication.class, @selector(preferredContentSizeCategory));
     IMP large = imp_implementationWithBlock(^UIContentSizeCategory(id app) { return UIContentSizeCategoryExtraExtraExtraLarge; });
@@ -279,7 +314,8 @@ static void runChecks(void) {
     screen.view.traitOverrides.displayScale = 3;
     screen.view.frame = CGRectMake(0, 0, 844, 390);
     [screen.view layoutIfNeeded];
-    UIImageView *cover = field(@"cover");
+    UIView *cover = field(@"cover");
+    UIImageView *still = [cover valueForKey:@"_still"];
     UIView *disc = field(@"cd");
     HARNESS_CHECK(disc && disc.superview == cover.superview);
     SGRArtworkField *backdrop = field(@"field");
@@ -289,55 +325,56 @@ static void runChecks(void) {
     SGTitleHarnessMissingLines = NO;
     SGTitleHarnessState(@"spotify:track:A", @"Song A", @"Artist A", NO);
     [screen.view layoutIfNeeded];
-    HARNESS_CHECK(!disc.superview && CGRectGetWidth(cover.frame) == CGRectGetHeight(cover.frame) &&
-                  CGRectGetMaxY(cover.frame) < CGRectGetMinY([field(@"title") frame]));
+    HARNESS_CHECK(!disc.superview && CGRectGetHeight(cover.frame) == 390 &&
+                  CGRectGetMaxX(cover.frame) < CGRectGetMinX([field(@"title") frame]));
+    checkVoice(still);
     CGRect split = cover.frame;
     UIView *stage = field(@"stage");
     SGTitleHarnessLoading = YES;
-    [screen updateBare:YES];
+    [screen showLyrics];
     HARNESS_CHECK(stage.superview && CGRectEqualToRect(cover.frame, split));
     SGTitleHarnessLoading = NO;
     SGTitleHarnessMissingLines = YES;
-    [screen updateBare:YES];
-    HARNESS_CHECK(!stage.superview && cover.frame.size.width > split.size.width);
+    [screen showLyrics];
+    HARNESS_CHECK(!stage.superview && field(@"cd") && CGRectContainsRect(split, cover.frame));
     SGTitleHarnessMissingLines = NO;
     SGTitleHarnessLoading = YES;
-    [screen updateBare:YES];
+    [screen showLyrics];
     HARNESS_CHECK(stage.superview && CGRectEqualToRect(cover.frame, split));
     SGTitleHarnessLyricsClosed = YES;
-    [screen updateBare:YES];
-    HARNESS_CHECK(!stage.superview && cover.frame.size.width > split.size.width);
+    [screen showLyrics];
+    HARNESS_CHECK(!stage.superview && field(@"cd") && CGRectContainsRect(split, cover.frame));
     SGTitleHarnessLoading = SGTitleHarnessLyricsClosed = NO;
-    [screen updateBare:YES];
+    [screen showLyrics];
     check(stage.superview && CGRectEqualToRect(cover.frame, split), @"loading stays split; confirmed none and closed use bare mode");
     id oldPixels = backdrop.layer.contents;
-    HARNESS_CHECK(cover.image == SGTitleHarnessArtwork && oldPixels);
+    HARNESS_CHECK(still.image == SGTitleHarnessArtwork && oldPixels);
     UIImage *artA = SGTitleHarnessArtwork;
     SGTitleHarnessState(@"spotify:track:pendingB", @"Song Pending B", @"Artist Pending B", NO);
-    check(cover.image == artA && backdrop.layer.contents == oldPixels,
+    check(still.image == artA && backdrop.layer.contents == oldPixels,
           @"delayed track B retains A's cover and backdrop");
     SGTitleHarnessArtwork = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(8, 8) format:format] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         [UIColor.blueColor setFill]; UIRectFill(CGRectMake(0, 0, 8, 8));
     }];
     SGTitleHarnessArtworkOwner = @"spotify:track:pendingB";
     [NSNotificationCenter.defaultCenter postNotificationName:SGRNowPlayingArtworkDidChangeNotification object:nil];
-    check(cover.image == SGTitleHarnessArtwork && backdrop.layer.contents == (__bridge id)SGTitleHarnessArtwork.CGImage &&
+    check(still.image == SGTitleHarnessArtwork && backdrop.layer.contents == (__bridge id)SGTitleHarnessArtwork.CGImage &&
           backdrop.layer.contents != oldPixels, @"B's publication replaces both landscape images");
     SGTitleHarnessState(@"spotify:track:no-source", @"No source", @"Artist", NO);
-    check(!cover.image && !backdrop.layer.contents && black.superview == backdrop && backdrop.backdropCovered,
+    check(!still.image && !backdrop.layer.contents && black.superview == backdrop && backdrop.backdropCovered,
           @"a missing source clears both images but preserves the black background");
     SGTitleHarnessArtwork = artA;
     SGTitleHarnessArtworkOwner = @"spotify:track:A";
     SGTitleHarnessState(@"spotify:track:A", @"Song A", @"Artist A", NO);
-    HARNESS_CHECK(cover.image == artA && backdrop.layer.contents == oldPixels);
+    HARNESS_CHECK(still.image == artA && backdrop.layer.contents == oldPixels);
     SGTitleHarnessClearState();
-    check(!cover.image && !backdrop.layer.contents, @"cleared playback removes both images while Kit still holds A");
+    check(!still.image && !backdrop.layer.contents, @"cleared playback removes both images while Kit still holds A");
     SGTitleHarnessState(@"spotify:track:A", @"Song A", @"Artist A", NO);
-    HARNESS_CHECK(cover.image == artA && backdrop.layer.contents == oldPixels);
+    HARNESS_CHECK(still.image == artA && backdrop.layer.contents == oldPixels);
     SGTitleHarnessArtwork = nil;
     SGTitleHarnessArtworkOwner = nil;
     [NSNotificationCenter.defaultCenter postNotificationName:SGRNowPlayingArtworkDidChangeNotification object:nil];
-    check(!cover.image && !backdrop.layer.contents, @"revoked artwork removes the cover and resets its field");
+    check(!still.image && !backdrop.layer.contents, @"revoked artwork removes the cover and resets its field");
     textIs(@"Song A", @"Artist A", @"viewDidLoad displays original metadata");
     SGTitleHarnessAnswer(@"A", @"번역 A", @"가수 A");
     textIs(@"Song A", @"Artist A", @"provider answer alone cannot update labels before notification");
@@ -373,6 +410,11 @@ static void coldPlayerTitle(void) {
 @interface SGTitleCheckApp : UIResponder <UIApplicationDelegate>
 @end
 @implementation SGTitleCheckApp
+- (UIInterfaceOrientationMask)application:(UIApplication *)app supportedInterfaceOrientationsForWindow:(UIWindow *)window {
+    UIViewController *top = window.rootViewController.presentedViewController;
+    return top && !(top.supportedInterfaceOrientations & UIInterfaceOrientationMaskPortrait)
+        ? UIInterfaceOrientationMaskLandscape : UIInterfaceOrientationMaskPortrait;
+}
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 45 * NSEC_PER_SEC), dispatch_get_global_queue(0, 0), ^{
         fputs("FAIL landscape title checks timed out\n", stderr);
@@ -382,10 +424,18 @@ static void coldPlayerTitle(void) {
 }
 @end
 @interface SGTitleCheckScene : UIResponder <UIWindowSceneDelegate>
+@property(nonatomic, strong) UIWindow *window;
 @end
 @implementation SGTitleCheckScene
+- (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
+    self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
+    self.window.rootViewController = [UIViewController new];
+    [self.window makeKeyAndVisible];
+}
 - (void)sceneDidBecomeActive:(UIScene *)scene {
-    if (getenv("LANDSCAPE_DEVICE")) dispatch_async(dispatch_get_main_queue(), ^{ checkLandscapeLifecycle((UIWindowScene *)scene); });
+    extern void checkSkins(UIWindowScene *scene);
+    if (getenv("CHECK_SKINS")) dispatch_async(dispatch_get_main_queue(), ^{ checkSkins((UIWindowScene *)scene); });
+    else if (getenv("LANDSCAPE_DEVICE")) dispatch_async(dispatch_get_main_queue(), ^{ checkLandscapeLifecycle((UIWindowScene *)scene); });
     else dispatch_async(dispatch_get_main_queue(), ^{ coldPlayerTitle(); });
 }
 @end

@@ -143,6 +143,40 @@ static void checkEditDuringDownload(NSString *what, SGAutoEqHeadphone *headphone
     check(done && expected(), what);
 }
 
+static void checkOwnCurve(void) {
+    clearDefaults();
+    SGDSPSetString(SGKeyDSPGraphicEqNodes, @"GraphicEQ: 1000 3;");
+    SGDSPSetSwitch(SGKeyDSPGraphicEq, YES);
+    SGAutoEqApplyText(@"a/b", @"GraphicEQ: 20 -1; 21 -1;");
+    SGAutoEqApplyText(@"c/d", @"GraphicEQ: 20 -2; 21 -2;");
+    SGAutoEqTakeOff();
+    check([SGDSPString(SGKeyDSPGraphicEqNodes) isEqual:@"GraphicEQ: 1000 3;"] && SGDSPSwitch(SGKeyDSPGraphicEq)
+          && !SGDSPString(SGKeyDSPGraphicEqHeadphone).length, @"None after two picks restores the user's own curve");
+
+    SGAutoEqOutputChanged(@"remembered", @"Remembered");
+    SGAutoEqRememberOutput(YES);
+    SGAutoEqApplyText(@"r/r", @"GraphicEQ: 20 -5; 21 -5;");
+    SGAutoEqOutputChanged(@"plain", @"Plain");
+    check([SGDSPString(SGKeyDSPGraphicEqNodes) isEqual:@"GraphicEQ: 1000 3;"], @"leaving a remembered output restores the user's own curve");
+    SGAutoEqApplyText(@"a/b", @"GraphicEQ: 20 -1; 21 -1;");
+    SGAutoEqOutputChanged(@"remembered", @"Remembered");
+    check([SGDSPString(SGKeyDSPGraphicEqHeadphone) isEqual:@"r/r"], @"the remembered correction plays over a plain pick");
+    SGAutoEqOutputChanged(@"plain", @"Plain");
+    check([SGDSPString(SGKeyDSPGraphicEqHeadphone) isEqual:@"a/b"], @"the plain pick is back");
+    SGAutoEqTakeOff();
+    check([SGDSPString(SGKeyDSPGraphicEqNodes) isEqual:@"GraphicEQ: 1000 3;"] && SGDSPSwitch(SGKeyDSPGraphicEq)
+          && !SGDSPString(SGKeyDSPGraphicEqHeadphone).length, @"None restores the curve underneath both corrections");
+
+    SGAutoEqApplyText(@"h/2", @"GraphicEQ: 20 -2; 21 -2;");
+    SGDSPSaveUserPreset(@"H2");
+    SGAutoEqTakeOff();
+    SGAutoEqApplyText(@"h/1", @"GraphicEQ: 20 -1; 21 -1;");
+    SGDSPLoadUserPreset(@"H2");
+    SGAutoEqApplyText(@"h/3", @"GraphicEQ: 20 -3; 21 -3;");
+    SGAutoEqTakeOff();
+    check(!SGDSPString(SGKeyDSPGraphicEqHeadphone).length, @"None does not bring back a preset's correction");
+}
+
 static void checkStaleDownload(void) {
     pending = [NSMutableArray array];
     [NSURLProtocol registerClass:AuditProtocol.class];
@@ -208,6 +242,25 @@ static void checkStaleDownload(void) {
         return !SGDSPSwitch(SGKeyDSPGraphicEq) && !SGDSPString(SGKeyDSPGraphicEqHeadphone).length
                && [SGDSPString(SGKeyDSPGraphicEqNodes) isEqualToString:@"GraphicEQ: 0.0 0.0;"];
     });
+    SGAutoEqOutputChanged(@"audit-A", @"A");
+    SGAutoEqRememberOutput(YES);
+    SGAutoEqOutputChanged(@"audit-B", @"B");
+    SGAutoEqApplyText(@"Audit/B", @"GraphicEQ: 20 -3;");
+    SGAutoEqOutputChanged(@"audit-A", @"A");
+    checkEditDuringDownload(@"a late pick on remembered A leaves B untouched", headphone, ^{
+        SGAutoEqOutputChanged(@"audit-B", @"B");
+    }, ^BOOL {
+        return [SGDSPString(SGKeyDSPGraphicEqHeadphone) isEqual:@"Audit/B"] && [SGDSPString(SGKeyDSPGraphicEqNodes) isEqual:@"GraphicEQ: 20 -3;"];
+    });
+    SGAutoEqOutputChanged(@"audit-A", @"A");
+    check([SGDSPString(SGKeyDSPGraphicEqHeadphone) isEqual:@"Audit/A"] && [SGDSPString(SGKeyDSPGraphicEqNodes) isEqual:@"GraphicEQ: 20 -9;"],
+          @"the late pick plays when A comes back");
+    SGAutoEqOutputChanged(@"audit-speaker", @"Speaker");
+    checkEditDuringDownload(@"a late plain pick leaves B's correction on top", headphone, ^{
+        SGAutoEqOutputChanged(@"audit-B", @"B");
+    }, ^BOOL { return [SGDSPString(SGKeyDSPGraphicEqHeadphone) isEqual:@"Audit/B"]; });
+    SGAutoEqOutputChanged(@"audit-speaker", @"Speaker");
+    check([SGDSPString(SGKeyDSPGraphicEqHeadphone) isEqual:@"Audit/A"], @"the plain pick plays back on the speaker");
     [NSURLProtocol unregisterClass:AuditProtocol.class];
 }
 
@@ -273,6 +326,7 @@ int main(int argc, char **argv) {
         checkForms();
         checkPresets();
         checkStaleDownload();
+        checkOwnCurve();
         if (argc > 1 && !strcmp(argv[1], "online")) checkOnline();
         clearDefaults();
         printf("%d failed\n", failures);

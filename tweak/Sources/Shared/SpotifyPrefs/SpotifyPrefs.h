@@ -18,6 +18,11 @@
 @end
 @compatibility_alias SPTPreferences _TtC31Preferences_CorePreferencesImpl28SPTPreferencesImplementation;
 
-// Main thread. Nil until Spotify has made the object and read its user's settings into it, about 3 s into a launch:
+// Only main probes readiness. Nil until Spotify has read its user's settings, about 3 s into a launch:
 // before that every user setting reads 0, which is not the user's.
 SPTPreferences *SGSpotifyPreferences(void);
+
+// The DJ reads the last complete snapshot on main, without waiting for Spotify's audio thread.
+typedef struct { BOOL known, automix, crossfade; NSInteger milliseconds; } SGSpotifyBlends;
+SGSpotifyBlends SGSpotifyKeptBlends(void);
+void SGSpotifyReadBlends(void);

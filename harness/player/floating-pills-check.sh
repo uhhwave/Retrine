@@ -13,7 +13,7 @@ mkdir -p "$APP/Contents/MacOS"
 "$LOGOS" -c generator=internal "${PLAYER_TITLE_SOURCE:-$SRC/Redesigned/Player/PlayerTitle.x}" > "$OUT/PlayerTitle.m"
 "$LOGOS" -c generator=internal "${PLAYER_LYRIC_LINE_SOURCE:-$SRC/Redesigned/Player/PlayerLyricLine.x}" > "$OUT/PlayerLyricLine.m"
 "$LOGOS" -c generator=internal "${VIDEO_SWITCH_SOURCE:-$SRC/Shared/Player/VideoSwitch.x}" > "$OUT/VideoSwitch.m"
-python3 -B - "${PLAYER_LYRICS_SOURCE:-$SRC/Redesigned/Player/PlayerLyrics.x}" "$OUT/PlayerLyricsUnits.x" <<'PY'
+python3 -B - "${PLAYER_LYRICS_SOURCE:-$SRC/Redesigned/Player/PlayerLyrics.x}" "$OUT/PlayerLyricsUnits.x" "$SRC/Redesigned/Player/PlayerFooter.x" <<'PY'
 from pathlib import Path
 import sys
 
@@ -32,6 +32,7 @@ preamble = "\n".join([
     '#import "Core/SGCore.h"',
     '#import "Redesigned/Kit/SGRKit.h"',
     '#import "Redesigned/Player/Player.h"',
+    '#import "Diagnostics/SGPlayerLayout.h"',
     'static char kTitleKey;',
     'static __weak UIView *sg_host, *sg_titleElement;',
     'static __weak UIViewController *sg_info, *sg_floating;',
@@ -47,7 +48,9 @@ preamble = "\n".join([
     '}',
     '%end',
 ]) + "\n"
-Path(sys.argv[2]).write_text(preamble + unit_code + "\n%ctor { if (SGRedesignedUI()) %init; }\n")
+footer = Path(sys.argv[3]).read_text()
+margins = footer[footer.index("static char kMarginInsetKey"):footer.index("\n}", footer.index("void SGRPlayerHoldMargin(")) + 2]
+Path(sys.argv[2]).write_text(preamble + margins + "\n" + unit_code + "\n%ctor { if (SGRedesignedUI()) %init; }\n")
 PY
 "$LOGOS" -c generator=internal "$OUT/PlayerLyricsUnits.x" > "$OUT/PlayerLyricsUnits.m"
 SDK=$(xcrun --sdk macosx --show-sdk-path)
@@ -56,11 +59,12 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     -I"$SRC" -I"$SRC/Redesigned/Player" -I"$SRC/Shared/Player" -I"$HERE" \
     -Wall -Wno-unused-parameter -Wno-deprecated-declarations \
     "$OUT/PlayerTitle.m" "$OUT/PlayerLyricLine.m" "$OUT/PlayerLyricsUnits.m" "$OUT/VideoSwitch.m" \
-    "$HERE/floating-pills-check.m" \
+    "$HERE/floating-pills-check.m" "$SRC/Shared/Player/PlayerVoice.m" \
+    "$SRC/Diagnostics/SGPlayerLayout.m" "$SRC/Core/SGDataRoot.m" \
     "$SRC/Redesigned/ContextMenu/FireControl.m" \
     "$SRC/Redesigned/Player/PlayerLyricFit.m" \
     "$SRC/Shared/Lyrics/KaraokeTiming.m" "$SRC/Shared/AdBlock/Protobuf.m" \
-    "$SRC/Settings/SGPageStyle.m" "$SRC/Redesigned/Kit/SGRTokens.m" \
+    "$SRC/Settings/SGPageStyle.m" "$SRC/../../harness/shared/settings-bars.m" "$SRC/Redesigned/Kit/SGRTokens.m" \
     "$SRC/Core/SGViewTree.m" "$SRC/Core/SGLocalize.m" "$HERE/../no-restart.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation \
     "$HERE/../catalyst-start.c" -o "$APP/Contents/MacOS/Check"

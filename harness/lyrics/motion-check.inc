@@ -37,9 +37,9 @@ static void wordMotionChecks(void) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     [defaults setObject:@{@"size": @32} forKey:SGRKeyLyricsLook];
     SGRLyricsLook look = SGRLyricsLookNow();
-    SGRKaraokeStyle *style = [[SGRKaraokeStyle alloc] initWithSize:32 order:@[@(SGRLyricsTextLyrics)]
-                                                    pronunciation:NO translation:NO romanised:NO];
     SGRKaraokeLineView *(^render)(SGKaraokeLine *, double) = ^(SGKaraokeLine *line, double ms) {
+        SGRKaraokeStyle *style = [[SGRKaraokeStyle alloc] initWithSize:32 order:@[@(SGRLyricsTextLyrics)]
+                                                        pronunciation:NO translation:NO romanised:NO];
         SGRKaraokeLineView *row = [[SGRKaraokeLineView alloc] initWithLine:line width:400 style:style under:nil
                                                                    blurred:NO sweepsEstimates:YES];
         row.traitOverrides.displayScale = 2;
@@ -53,6 +53,49 @@ static void wordMotionChecks(void) {
     CGAffineTransform original = firstMotionWord(render(held, 3400)).transform;
     check(look.motion == SGRLyricsMotionDefault && original.ty == -2.5 && original.a == 1,
           @"a pre-motion look keeps the original unscaled spring");
+    held.backing = sungLine(0, @"Echo echo echo echo echo echo echo echo echo");
+    SGRKaraokeLineView *legacy = render(held, 1200);
+    UIView *legacyWord = firstMotionWord(legacy), *legacyBacking = [legacy valueForKey:@"backing"];
+    CALayer *legacyLit = [[legacyWord valueForKey:@"lit"] layer];
+    CGFloat (^edgeWidth)(CALayer *) = ^CGFloat(CALayer *lit) {
+        CAGradientLayer *mask = (id)lit.mask;
+        return mask.bounds.size.width * (1 - mask.locations[1].doubleValue);
+    };
+    CGFloat (^waiting)(UIView *) = ^CGFloat(UIView *word) {
+        UILabel *letter = [[word valueForKey:@"dim"] subviews].firstObject;
+        return CGColorGetAlpha(letter.textColor.CGColor);
+    };
+    check(legacyLit.shadowRadius == 6.75 && fabs(edgeWidth(legacyLit) - 22) < 0.01 &&
+          fabs(waiting(legacyWord) - 0.35) < 0.01 && fabs(legacyBacking.alpha - 0.8) < 0.01 &&
+          [[firstMotionWord((id)legacyBacking) valueForKey:@"font"] pointSize] == 20,
+          @"untuned controls use the default glow, feather, dim ink and backing");
+    [defaults setObject:@{@"haloReach":@3, @"sweepEdge":@(-1), @"rise":@(NAN), @"lineTrail":@"slow",
+                          @"waitingInk":@0, @"harmonyScale":@2, @"harmonyInk":@9, @"unknown":@1} forKey:SGRKeyLyricsLook];
+    SGRLyricsLook fine = SGRLyricsLookNow();
+    check(fine.haloReach == 2 && fine.sweepEdge == 0.1 && fine.rise == 0 && fine.lineTrail == 1 &&
+          fine.waitingInk == 0.6 && fine.harmonyScale == 1.5 && fine.harmonyInk == 1.25,
+          @"stored fine controls clamp invalid numbers and ignore non-numbers");
+    fine.sweepEdge = 2;
+    fine.harmonyInk = 0.6;
+    SGRSetLyricsLook(fine, nil);
+    SGRKaraokeLineView *tuned = render(held, 1200);
+    UIView *wordNow = firstMotionWord(tuned), *child = [tuned valueForKey:@"backing"];
+    CALayer *lit = [[wordNow valueForKey:@"lit"] layer];
+    check(lit.shadowRadius == 13.5 && lit.shadowOpacity == legacyLit.shadowOpacity, @"spread widens only the halo");
+    check(fabs(edgeWidth(lit) - 44) < 0.01, @"soft fill widens the gradient");
+    check(wordNow.transform.ty == 0 && legacyWord.transform.ty < 0, @"zero lift leaves a sung word on its baseline");
+    check(fabs(waiting(wordNow) - 0.21) < 0.01, @"waiting words dim without disappearing");
+    check(fabs(child.alpha - 0.48) < 0.01, @"backing brightness acts on the backing row");
+    check(child.bounds.size.height > legacyBacking.bounds.size.height &&
+          fabs(CGRectGetMaxY(child.frame) - tuned.bounds.size.height) < 0.01,
+          @"larger backing wraps and reserves the entire row height");
+    held.backing = nil;
+    for (NSUInteger i = 0; i < SGRLyricsLookPresetNames().count; i++) {
+        SGRLyricsLook preset = SGRLyricsLookPreset(i);
+        check(SGRLyricsLookPresetIndex(preset) == (NSInteger)i, @"a neutral fine look identifies its preset");
+        preset.rise = 1.2;
+        check(SGRLyricsLookPresetIndex(preset) == -1, @"changing only lift makes the preset custom");
+    }
     look.motion = SGRLyricsMotionNatural;
     SGRSetLyricsLook(look, nil);
     SGKaraokeLine *mixed = sungLine(0, @"Go hold go go go");

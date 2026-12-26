@@ -10,10 +10,12 @@ SGModSection *SGDJSettingsSection(void);
 #define SGKeyTrimSilenceSaved @"spotifyglass.trimSilence.saved"
 SGModRow *SGTrimSilenceRow(void);
 SGModRow *SGTrimSavedRow(void);
+SGModRow *SGEpisodeStepRow(void);
 SGModSection *SGPlaybackRulesSection(SGModRow *blockedArtists, SGModRow *blockedSongs);
 
 // YES hides Spotify's chip. With no override, only the redesigned player hides it.
 #define SGKeyHideVideoSwitch @"spotifyglass.hide.videoSwitch"
+#define SGKeyPictureInPicture @"spotifyglass.pictureInPicture"
 #define SGVideoSwitchIdentifier @"nowplaying-npv-musicvideos-switch"
 SGModRow *SGNativeVideoSwitchRow(void);
 static inline BOOL SGVideoSwitchHiddenForLook(BOOL redesigned) { return SGFlag(SGKeyHideVideoSwitch, redesigned); }

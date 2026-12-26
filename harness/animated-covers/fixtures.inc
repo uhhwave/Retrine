@@ -880,6 +880,8 @@ static void checkRowsAndBar(void) {
     setting(NO);
     [outer removeFromSuperview]; [bar removeFromSuperview];
 }
+#import "moving.inc"
+
 static void checkExtraCovers(void) {
     @autoreleasepool { checkRowsAndBar(); }
     @autoreleasepool { diffableLibrary(NO); }
@@ -889,6 +891,7 @@ static void checkExtraCovers(void) {
     @autoreleasepool { artistAndRevision(); }
     CoverFixtureAwaitRelease();
     HARNESS_CHECK(peakAllocated == 1);
+    @autoreleasepool { checkMovingCovers(); }
     puts("PASS local cover election, row, hero, nested scroll, reuse and layer order");
     exit(0);
 }

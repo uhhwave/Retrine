@@ -1,6 +1,43 @@
 #import "Redesigned/Kit/SGRTokens.h"
+#import "Shared/Player/PlayerState.h"
 
-// Each surface owns one pair of presentation animations. No snapshots or model-layer changes survive a handoff.
+#define SGRKeyBarTrackDepth @"spotifyglass.redesign.nowPlayingBar.trackDepth"
+#define SGRKeyPlayerTrackDepth @"spotifyglass.redesign.player.trackDepth"
+
+NSString *SGRTrackQueueID(SPTPlayerTrack *track);
+UIImage *SGRTrackVisiblePicture(UIImageView *host, SPTPlayerTrack *track);
+BOOL SGRTrackWentBack(NSString *origin, SPTPlayerState *state);
+
+typedef struct {
+    CGFloat scale, alpha, blur;
+} SGRTrackDepth;
+
+SGRTrackDepth SGRTrackDrag(CGFloat progress, BOOL incoming);
+SGRTrackDepth SGRTrackRestore(SGRTrackDepth depth, CGFloat phase);
+SGRMotionTiming SGRTrackSettle(void);
+CGFloat SGRTrackSpring(SGRMotionTiming timing, NSTimeInterval elapsed, CGFloat velocity);
+void SGRTrackBlur(CALayer *layer, CGFloat radius);
+
+@interface SGRTrackFace : NSObject
+@property(nonatomic, readonly, weak) UIView *view;
+- (instancetype)initWithView:(UIView *)view;
+- (void)show:(SGRTrackDepth)depth shift:(CGFloat)x;
+- (void)clear;
+@end
+
+static const NSTimeInterval SGRTrackHandoffSeconds = 3;
+
+typedef struct { BOOL cover, text; } SGRTrackContent;
+
+@interface SGRTrackChange : NSObject
+@property(nonatomic, readonly) UIView *oldCover;
+@property(nonatomic, readonly) UIView *oldText;
+- (instancetype)initWithCover:(UIView *)cover metadata:(UIView *)metadata width:(CGFloat)width backwards:(BOOL)backwards
+                  leavingCover:(UIView *)oldCover text:(UIView *)oldText
+                    whileValid:(BOOL (^)(void))valid arriving:(SGRTrackContent (^)(void))arriving;
+- (void)cancel;
+@end
+
 static inline void SGRTrackMotion(UIView *cover, UIView *metadata, BOOL fadeCover) {
     static __weak CALayer *lastCover, *lastMetadata;
     NSString *key = @"retrine.track";

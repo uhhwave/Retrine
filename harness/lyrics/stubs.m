@@ -8,11 +8,13 @@
 
 UIColor *SGRAccentColor(void) { return nil; }
 
-NSString *const SGPlayerTransitionNotification = @"spotifyglass.playerTransition";
 NSNotificationName const SGPlayerSpeedDidChangeNotification = @"spotifyglass.player.speedChanged";
+#ifndef SG_HARNESS_LYRICS_TOOLS
+NSString *const SGPlayerTransitionNotification = @"spotifyglass.playerTransition";
 NSString *const SGPlayerTransitionEndedNotification = @"spotifyglass.playerTransitionEnded";
 CFTimeInterval SGPlayerTransitionEnds(void) { return 0; }
 CFTimeInterval SGPlayerRenderHoldEnds(void) { return 0; }
+#endif
 
 void SGRPlayFeedback(NSInteger feedback) {}
 void SGPlayFeedback(NSInteger feedback) {}   // the name it has had since Haptics moved to Shared
@@ -198,7 +200,7 @@ SPTPlayerTrack *SGKaraokeTrackFor(NSString *trackID) {
 }
 // lyrics-page links the real Settings/ framework, which has both.
 #ifndef SG_HARNESS_SETTINGS
-id SGChoiceRow(NSString *title, NSString *subtitle, NSString *key, NSArray *choices, NSInteger fallback) { return nil; }
+id SGPickRow(NSString *title, NSString *subtitle, NSString *key, NSArray *choices, NSInteger fallback) { return nil; }
 UIViewController *SGTopController(void) {
     // The harness owns this window; Catalyst may put an auxiliary window first in the scene.
     UIViewController *top = UIApplication.sharedApplication.delegate.window.rootViewController;

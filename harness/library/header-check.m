@@ -83,7 +83,7 @@ static void expectLibrary(Page *page, UIView *header, NSArray<UIView *> *buttons
     CGRect glass = pill(first.superview, page);
     CGRect ends = CGRectUnion([first convertRect:first.bounds toView:page], [last convertRect:last.bounds toView:page]);
     HARNESS_CHECK(CGRectEqualToRect(glass, CGRectInset(ends, 2, 2)));
-    HARNESS_CHECK((rtl ? CGRectGetMinX(ends) - page.exclusions.left : 390 - page.exclusions.right - CGRectGetMaxX(ends)) == 8);
+    HARNESS_CHECK((rtl ? CGRectGetMinX(glass) - page.exclusions.left : 390 - page.exclusions.right - CGRectGetMaxX(glass)) == 16);
     HARNESS_CHECK((rtl ? 390 - page.exclusions.right - CGRectGetMaxX(title.frame) : CGRectGetMinX(title.frame) - page.exclusions.left) == 16);
 }
 
@@ -186,7 +186,7 @@ static void retiredControl(void) {
         UIView *search = button(row, @"YourLibraryHeader.search", 282);
         [page setNeedsLayout];
         [page layoutIfNeeded];
-        HARNESS_CHECK(CGRectGetMaxX(SGFrameIn(search, header)) == 382);
+        HARNESS_CHECK(CGRectGetMaxX(SGFrameIn(search, header)) == 376);
         layer = search.layer;
         retired = search;
         [search removeFromSuperview];
@@ -212,7 +212,7 @@ static void folder(UIEdgeInsets insets, BOOL rtl) {
     [page layoutIfNeeded];
     expectRow(page, @[back, largeTitle(header), more, plus, play], rtl);
     HARNESS_CHECK(CGRectEqualToRect(pill(row, page), CGRectInset(CGRectUnion(SGFrameIn(more, page), SGFrameIn(plus, page)), 2, 2)));
-    HARNESS_CHECK((rtl ? CGRectGetMinX(play.frame) - insets.left : 390 - insets.right - CGRectGetMaxX(play.frame)) == 8);
+    HARNESS_CHECK((rtl ? CGRectGetMinX(play.frame) - insets.left : 390 - insets.right - CGRectGetMaxX(play.frame)) == 14);
 }
 
 static void browse(UIEdgeInsets insets, BOOL rtl, BOOL flush) {
@@ -243,8 +243,8 @@ static void browse(UIEdgeInsets insets, BOOL rtl, BOOL flush) {
     [controller viewDidLayoutSubviews];
     UIView *title = largeTitle(row);
     if (UIEdgeInsetsEqualToEdgeInsets(insets, UIEdgeInsetsZero)) {
-        HARNESS_CHECK(face.frame.origin.x == 326 && title.frame.origin.x == 0 && title.frame.size.width == (camera.alpha ? 270 : 318));
-        rtl = NO;
+        HARNESS_CHECK(face.frame.origin.x == (rtl ? 0 : 326) && title.frame.size.width == (camera.alpha ? 270 : 318));
+        HARNESS_CHECK(rtl ? CGRectGetMaxX(title.frame) == 358 : CGRectGetMinX(title.frame) == 0);
     }
     CGRect avatar = SGFrameIn(face, page);
     CGFloat clearance = rtl ? CGRectGetMinX(avatar) - insets.left : 390 - insets.right - CGRectGetMaxX(avatar);
@@ -392,8 +392,11 @@ static void playlistDescription(void) {
     puts("PASS playlist description: the page's two lines beside the cover, the songs' column's under it, both ways");
 }
 
+void checkRotation(void);
+
 int main(void) {
     @autoreleasepool {
+        checkRotation();
         heldCell();
         headerColumn();
         playlistDescription();

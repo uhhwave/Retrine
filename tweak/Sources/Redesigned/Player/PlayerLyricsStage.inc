@@ -301,8 +301,10 @@ static void setOpen(BOOL open, BOOL animated) {
     stopRiding();
     sg_moving = YES;
     sg_preparingFade = YES;
+    BOOL styled = SGRPlayerSkinShowing();
     sg_open = open;
     SGRPlayerLyricsChanged();
+    styled = styled || SGRPlayerSkinShowing();
 
     if (!open) {
         [sg_rest invalidate];
@@ -325,7 +327,7 @@ static void setOpen(BOOL open, BOOL animated) {
     CGAffineTransform away = thumbTransform(l);
     // Over an animated artwork the cover is hidden, so the thumbnail fades where it sits rather than flying
     // to or from an empty slot.
-    BOOL fades = SGRPlayerMotionShowing();
+    BOOL fades = styled || SGRPlayerMotionShowing();
     // The state it starts from, so the animation has both ends of every value and nothing jumps into it.
     if (!reversing) {
         overlay.thumb.transform = open && !fades ? CGAffineTransformIdentity
@@ -334,7 +336,7 @@ static void setOpen(BOOL open, BOOL animated) {
         overlay.cover.layer.cornerRadius = thumbRadius(l, fades || !open);
     }
     // Under Reduce Motion the lines only fade, without growing.
-    CGAffineTransform entering = SGRReduceMotion() ? CGAffineTransformIdentity : CGAffineTransformMakeScale(kLyricsEnterScale, kLyricsEnterScale);
+    CGAffineTransform entering = styled || SGRReduceMotion() ? CGAffineTransformIdentity : CGAffineTransformMakeScale(kLyricsEnterScale, kLyricsEnterScale);
     if (open) {
         // Spotify's cover goes as the thumbnail appears: the same picture, whether the Kit's has been read or not.
         overlay.cover.image = thumbPicture(YES);
@@ -352,12 +354,15 @@ static void setOpen(BOOL open, BOOL animated) {
         replaceCoverList(YES);
     }
 
+    // A style covers the title until the lyrics open and again before they go back.
+    if (styled && open) [UIView performWithoutAnimation:^{ placeTitleRow(l); }];
+
     // Moves and fades apart, as in setAlone: Reduce Motion takes the move and keeps the thumbnail's fade over
     // an animated artwork and the chips'.
     void (^move)(void) = ^{
         overlay.thumb.transform = open || fades ? away : CGAffineTransformIdentity;
         overlay.cover.layer.cornerRadius = thumbRadius(l, open || fades);
-        placeTitleRow(l);
+        if (!styled) placeTitleRow(l);
     };
     void (^fade)(void) = ^{
         sg_preparingFade = NO;
@@ -378,6 +383,7 @@ static void setOpen(BOOL open, BOOL animated) {
             [host setNeedsLayout];
             return;   // opened again while it was going away
         }
+        if (styled) [UIView performWithoutAnimation:^{ placeTitleRow(l); }];
         finishClose(host, overlay);
     };
 
@@ -513,6 +519,7 @@ static void leaveWide(UIView *host) {
     abandonStageTurn();
     sg_wide = NO;
     sg_open = NO;
+    SGRPlayerBindColumnCover(nil);
     SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(host, &kOverlayKey);
     clearStage(overlay.stage);
     [overlay removeFromSuperview];
@@ -547,13 +554,11 @@ static BOOL placeWide(UIView *host) {
     if (entering) SGRPlayerCancelTrackMotion();
     sg_wide = YES;
     SGRPlayerLyricsOverlay *overlay = overlayIn(host);
-    // The cover stands where the column wants it, untransformed, with the player's own corners.
+    // Keep the column slot full-sized; the sleeve and its shadow scale about its center.
     l.cover = l.thumb;
     place(overlay, host, l);
-    overlay.thumb.transform = CGAffineTransformIdentity;
-    overlay.thumb.alpha = 1;
+    SGRPlayerBindColumnCover(overlay.cover);
     overlay.thumb.isAccessibilityElement = NO;
-    overlay.cover.layer.cornerRadius = thumbRadius(l, NO);
     if (overlay.cover.image != picture) overlay.cover.image = picture;
     overlay.stage.alpha = 1;
     overlay.stage.transform = CGAffineTransformIdentity;
