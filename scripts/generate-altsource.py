@@ -51,8 +51,8 @@ def build_source(releases, repo=REPO):
     return {
         "name": "Retrine",
         "identifier": "com.uhhwave.retrine",
-        "subtitle": "Liquid Glass Spotify IPA builds",
-        "description": "Retrine builds assembled from your own decrypted Spotify IPA.",
+        "subtitle": "Retrine IPA source",
+        "description": "Retrine builds",
         "website": EMAIL,
         "iconURL": ICON,
         "tintColor": TINT,
@@ -61,12 +61,8 @@ def build_source(releases, repo=REPO):
             "name": "Retrine",
             "bundleIdentifier": BUNDLE_ID,
             "developerName": "uhhwave",
-            "subtitle": "Liquid Glass Spotify IPA",
-            "localizedDescription": (
-                "Retrine tweak built into Spotify. Bundle ID com.spotify.client: "
-                "turn off PPQ protection in your signing app before installing, "
-                "and supply a decrypted IPA when signing yourself."
-            ),
+            "subtitle": "Retrine for Spotify",
+            "localizedDescription": "Liquid Glass, lyrics, DJ and more",
             "iconURL": ICON,
             "tintColor": TINT,
             "category": "entertainment",
